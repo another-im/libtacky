@@ -1,0 +1,425 @@
+# Device linking (README.md: XEP-0388 SASL2 + XEP-0484 FAST): the account
+# columns a token lives in, the URI a QR code carries, `link_device` over a
+# recording stand-in for the connection extension, and the linked-device add
+# forms. The token exchange itself -- <authenticate/>, <request-token/>, the
+# HT proof -- is Rust's and is tested in tacky-xmpp/tests/sasl2.rs;
+# what is tested here is what Tacky does with the extension's events and
+# with the account row.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+package require tacky::mocksession
+
+set UA 0f3c2a4e-7b1d-4c6e-9a2f-1b2c3d4e5f60
+
+set common {
+    -modes direct
+    -setup {
+        tacky account add -acc user@example.com -password secret
+        wait_call tacky account exists -acc user@example.com
+    }
+}
+
+# -- the columns -----------------------------------------------------------
+
+tacky_test link-columns-default-empty {a fresh account has no token, mechanism, expiry or user-agent id} \
+    {*}$common \
+    -body {
+        set d [wait_call tacky account get -acc user@example.com]
+        list [dict get $d fast_token] [dict get $d fast_token_mechanism] \
+            [dict get $d fast_token_expiry] [dict get $d user_agent_id]
+    } -result {{} {} {} {}}
+
+tacky_test link-token-add-form {add -token/-token-mechanism/-user-agent-id stores the columns, and no password} \
+    -modes direct \
+    -body {
+        tacky account add -acc new@example.com -token tok -token-mechanism HT-SHA-256-NONE \
+            -user-agent-id $::UA -websocket-url wss://example.com/ws
+        set d [wait_call tacky account get -acc new@example.com]
+        list [dict get $d fast_token] [dict get $d fast_token_mechanism] \
+            [dict get $d user_agent_id] [dict get $d websocket_url] [dict get $d password]
+    } -result [list tok HT-SHA-256-NONE $UA wss://example.com/ws {}]
+
+tacky_test link-token-add-needs-mechanism-and-ua {a token without its mechanism or id is refused, and no account is made} \
+    -modes direct \
+    -body {
+        set e1 [wait_call_error tacky account add -acc new@example.com -token tok -user-agent-id $::UA]
+        set e2 [wait_call_error tacky account add -acc new@example.com -token tok -token-mechanism HT-SHA-256-NONE]
+        list [string match "-token needs*" $e1] [string match "-token needs*" $e2] \
+            [wait_call tacky account list]
+    } -result {1 1 {}}
+
+tacky_test link-store-fast-token {store_fast_token writes token, mechanism and expiry; the password stays} \
+    {*}$common \
+    -body {
+        wait_call tacky account store_fast_token -acc user@example.com \
+            -token t1 -mechanism HT-SHA-256-EXPR -expiry 2027-01-01T00:00:00Z
+        set d [wait_call tacky account get -acc user@example.com]
+        list [dict get $d fast_token] [dict get $d fast_token_mechanism] \
+            [dict get $d fast_token_expiry] [dict get $d password]
+    } -result {t1 HT-SHA-256-EXPR 2027-01-01T00:00:00Z secret}
+
+tacky_test link-clear-fast-token {clear_fast_token forgets the three together and leaves the user-agent id} \
+    {*}$common \
+    -body {
+        set ua [wait_call tacky account user_agent_id -acc user@example.com]
+        wait_call tacky account store_fast_token -acc user@example.com -token t1 -mechanism HT-SHA-256-NONE
+        wait_call tacky account clear_fast_token -acc user@example.com
+        set d [wait_call tacky account get -acc user@example.com]
+        list [dict get $d fast_token] [dict get $d fast_token_mechanism] \
+            [dict get $d fast_token_expiry] [expr {[dict get $d user_agent_id] eq $ua}]
+    } -result {{} {} {} 1}
+
+tacky_test link-user-agent-id-is-a-uuid-and-stable {user_agent_id is a version 4 UUID, made once and then read back} \
+    {*}$common \
+    -body {
+        set a [wait_call tacky account user_agent_id -acc user@example.com]
+        set b [wait_call tacky account user_agent_id -acc user@example.com]
+        list [regexp {^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$} $a] \
+            [expr {$a eq $b}] \
+            [expr {$a eq [wait_call tacky account get -acc user@example.com -field user_agent_id]}]
+    } -result {1 1 1}
+
+# -- the URI -----------------------------------------------------------------
+
+tacky_test link-uri-build {the URI is xmpp:<jid>?login;token=..;ua=..;mech=..;ws=.. with the values escaped} \
+    -modes direct \
+    -body {
+        ::taco_account::LoginUri build [dict create jid user@example.com \
+            token "ab+c/d=" ua $::UA mech HT-SHA-256-NONE ws wss://example.com/ws]
+    } -result "xmpp:user%40example.com?login;token=ab%2Bc%2Fd%3D;ua=$UA;mech=HT-SHA-256-NONE;ws=wss%3A%2F%2Fexample.com%2Fws"
+
+tacky_test link-uri-round-trip {parse returns what build was given, ws included or "" when absent} \
+    -modes direct \
+    -body {
+        set with [dict create jid user@example.com token "ab+c/d=" ua $::UA \
+            mech HT-SHA-256-NONE ws wss://example.com/ws]
+        set without [dict remove $with ws]
+        set a [::taco_account::LoginUri parse [::taco_account::LoginUri build $with]]
+        set b [::taco_account::LoginUri parse [::taco_account::LoginUri build $without]]
+        list [expr {$a eq $with}] [dict get $b ws] [dict get $b token]
+    } -result {1 {} ab+c/d=}
+
+tacky_test link-uri-parse-refuses-other-links {an invitation, junk, and a link missing its token are each refused by name} \
+    -modes direct \
+    -body {
+        set out {}
+        foreach uri [list "xmpp:bob@example.org?roster;preauth=T" "https://example.com" \
+                          "xmpp:user@example.com?login;ua=$::UA;mech=HT-SHA-256-NONE" \
+                          "xmpp:example.com?login;token=t;ua=$::UA;mech=HT-SHA-256-NONE"] {
+            catch {::taco_account::LoginUri parse $uri} msg
+            lappend out $msg
+        }
+        set out
+    } -result {{not a device sign-in link (query type is "roster", not login)} {not an xmpp: URI} {the link is missing its token} {the link names no account}}
+
+tacky_test link-uri-authority-form {xmpp://account/jid?login... names the target in its path} \
+    -modes direct \
+    -body {
+        dict get [::taco_account::LoginUri parse \
+            "xmpp://me@other.example/user@Example.COM?login;token=t;ua=$::UA;mech=HT-SHA-256-NONE"] jid
+    } -result user@example.com
+
+tacky_test link-add-from-uri {add_from_uri stores the four fields, answers the JID, and the account has no password} \
+    -modes direct \
+    -body {
+        set uri [::taco_account::LoginUri build [dict create jid new@example.com \
+            token tok ua $::UA mech HT-SHA-256-NONE ws wss://example.com/ws]]
+        set jid [wait_call tacky account add_from_uri -uri $uri]
+        set d [wait_call tacky account get -acc new@example.com]
+        list $jid [dict get $d fast_token] [dict get $d fast_token_mechanism] \
+            [dict get $d user_agent_id] [dict get $d websocket_url] [dict get $d password]
+    } -result [list new@example.com tok HT-SHA-256-NONE $UA wss://example.com/ws {}]
+
+tacky_test link-add-from-uri-rejects-junk {add_from_uri answers -onerror for a URI that is not a link} \
+    -modes direct \
+    -body {
+        wait_call_error tacky account add_from_uri -uri "xmpp:bob@example.org?roster;preauth=T"
+    } -result {not a device sign-in link (query type is "roster", not login)}
+
+tacky_test link-add-from-uri-leaves-an-existing-account-alone {a link naming an account already here is refused, so it cannot repoint the account its stored password signs in to} \
+    {*}$common \
+    -body {
+        set uri [::taco_account::LoginUri build [dict create jid user@example.com \
+            token tok ua $::UA mech HT-SHA-256-NONE ws wss://evil.example/ws]]
+        set err [wait_call_error tacky account add_from_uri -uri $uri]
+        set d [wait_call tacky account get -acc user@example.com]
+        list $err [dict get $d websocket_url] [dict get $d fast_token] [dict get $d password]
+    } -result {{user@example.com is already on this device: a sign-in link only adds an account} {} {} secret}
+
+tacky_test link-uri-websocket-must-be-wss {a link whose websocket is not wss:// is not a link} \
+    -modes direct \
+    -body {
+        set out {}
+        foreach ws {ws://example.com/ws https://example.com/ws wss:// WSS://example.com/ws} {
+            set uri [::taco_account::LoginUri build [dict create jid new@example.com \
+                token tok ua $::UA mech HT-SHA-256-NONE ws $ws]]
+            lappend out [expr {[catch {::taco_account::LoginUri parse $uri} m] ? $m : [dict get $m ws]}]
+        }
+        set out
+    } -result {{the link's websocket is not wss://} {the link's websocket is not wss://} {the link's websocket is not wss://} WSS://example.com/ws}
+
+# -- the connection is configured from the row -----------------------------
+
+tacky_test link-enable-hands-the-token-to-the-connection {enable configures the client with the token, mechanism and a user-agent id} \
+    -modes direct -mock conn \
+    -body {
+        tacky account add -acc new@example.com -token tok -token-mechanism HT-SHA-256-NONE \
+            -user-agent-id $::UA
+        tacky account enable -acc new@example.com
+        set c [tacky client new@example.com]
+        list [$c cget -fast-token] [$c cget -fast-token-mechanism] [$c cget -user-agent-id] \
+            [$c cget -password]
+    } -result [list tok HT-SHA-256-NONE $UA {}]
+
+tacky_test link-enable-makes-a-user-agent-id {an account with none gets a user-agent id at enable, and it is stored} \
+    -modes direct -mock conn \
+    -setup {
+        tacky account add -acc user@example.com -password secret
+        wait_call tacky account exists -acc user@example.com
+    } \
+    -body {
+        tacky account enable -acc user@example.com
+        set ua [[tacky client user@example.com] cget -user-agent-id]
+        list [regexp {^[0-9a-f-]{36}$} $ua] \
+            [expr {$ua eq [wait_call tacky account get -acc user@example.com -field user_agent_id]}]
+    } -result {1 1}
+
+tacky_test link-rotated-token-is-stored {the token the session reports on login replaces the stored one} \
+    -modes direct -mock conn \
+    -body {
+        tacky account add -acc new@example.com -token tok -token-mechanism HT-SHA-256-NONE \
+            -user-agent-id $::UA
+        tacky account enable -acc new@example.com
+        [tacky client new@example.com].conn fire_fast_token tok2 HT-SHA-256-NONE 2027-01-01T00:00:00Z
+        set d [wait_call tacky account get -acc new@example.com]
+        list [dict get $d fast_token] [dict get $d fast_token_expiry]
+    } -result {tok2 2027-01-01T00:00:00Z}
+
+tacky_test link-rejected-token-is-cleared {a token the server refuses is forgotten on the row} \
+    -modes direct -mock conn \
+    -body {
+        tacky account add -acc new@example.com -token tok -token-mechanism HT-SHA-256-NONE \
+            -user-agent-id $::UA
+        tacky account enable -acc new@example.com
+        [tacky client new@example.com].conn fire_fast_token_rejected
+        set d [wait_call tacky account get -acc new@example.com]
+        list [dict get $d fast_token] [dict get $d fast_token_mechanism] [dict get $d user_agent_id]
+    } -result [list {} {} $UA]
+
+tacky_test link-a-late-refusal-leaves-a-newer-token {the refusal of a token no longer held does not forget the one stored since} \
+    -modes direct -mock conn \
+    -body {
+        tacky account add -acc new@example.com -token tok -token-mechanism HT-SHA-256-NONE \
+            -user-agent-id $::UA
+        tacky account enable -acc new@example.com
+        set c [tacky client new@example.com]
+        $c.conn fire_fast_token tok2 HT-SHA-256-NONE 2027-01-01T00:00:00Z
+        $c.conn fire_fast_token_rejected not-authorized tok
+        set d [wait_call tacky account get -acc new@example.com]
+        list [dict get $d fast_token] [dict get $d fast_token_mechanism] [$c cget -fast-token]
+    } -result {tok2 HT-SHA-256-NONE tok2}
+
+tacky_test link-clear-fast-token-names-the-token {clear_fast_token -token forgets the row's token only when it is that one} \
+    {*}$common \
+    -body {
+        wait_call tacky account store_fast_token -acc user@example.com -token t2 -mechanism HT-SHA-256-NONE
+        wait_call tacky account clear_fast_token -acc user@example.com -token t1
+        set kept [wait_call tacky account get -acc user@example.com -field fast_token]
+        wait_call tacky account clear_fast_token -acc user@example.com -token t2
+        list $kept [wait_call tacky account get -acc user@example.com -field fast_token]
+    } -result {t2 {}}
+
+tacky_test link-token-count-is-stored-and-handed-back {the count a token went out with is kept, never backwards, and the next enable presents it} \
+    -modes direct -mock conn \
+    -body {
+        tacky account add -acc new@example.com -token tok -token-mechanism HT-SHA-256-NONE \
+            -user-agent-id $::UA
+        tacky account enable -acc new@example.com
+        set c [tacky client new@example.com]
+        $c.conn fire_fast_token_used 3
+        set a [wait_call tacky account get -acc new@example.com -field fast_token_count]
+        wait_call tacky account fast_token_used -acc new@example.com -token tok -count 2
+        wait_call tacky account fast_token_used -acc new@example.com -token other -count 9
+        set b [wait_call tacky account get -acc new@example.com -field fast_token_count]
+        $c configure -fast-token-count ""
+        tacky account enable -acc new@example.com
+        list $a $b [$c cget -fast-token-count]
+    } -result {3 3 3}
+
+tacky_test link-a-new-token-counts-from-zero {store_fast_token starts the count over, clear_fast_token forgets it} \
+    {*}$common \
+    -body {
+        wait_call tacky account store_fast_token -acc user@example.com -token t1 -mechanism HT-SHA-256-NONE
+        wait_call tacky account fast_token_used -acc user@example.com -token t1 -count 5
+        wait_call tacky account store_fast_token -acc user@example.com -token t2 -mechanism HT-SHA-256-NONE
+        set a [wait_call tacky account get -acc user@example.com -field fast_token_count]
+        wait_call tacky account clear_fast_token -acc user@example.com
+        list $a [wait_call tacky account get -acc user@example.com -field fast_token_count]
+    } -result {0 {}}
+
+tacky_test link-invalidate-fast-token {invalidate_fast_token marks the token for the next sign-in and reconnects an enabled account} \
+    -modes direct -mock conn \
+    -body {
+        tacky account add -acc new@example.com -token tok -token-mechanism HT-SHA-256-NONE \
+            -user-agent-id $::UA
+        set none [wait_call tacky account invalidate_fast_token -acc new@example.com]
+        tacky account enable -acc new@example.com
+        set c [tacky client new@example.com]
+        set did [wait_call tacky account invalidate_fast_token -acc new@example.com]
+        set marked [$c cget -fast-token-invalidate]
+        $c.conn fire_fast_token_used 1
+        list $none $did $marked [$c cget -fast-token-invalidate]
+    } -result {1 1 1 0}
+
+tacky_test link-invalidate-fast-token-of-a-dormant-account {invalidate_fast_token on a disabled account builds no client and keeps the request with the account; its enable, even after a restart, presents the token with invalidate='true' once} \
+    -modes direct -mock conn \
+    -body {
+        tacky account add -acc new@example.com -token tok -token-mechanism HT-SHA-256-NONE \
+            -user-agent-id $::UA
+        set did [wait_call tacky account invalidate_fast_token -acc new@example.com]
+        set dormant [tacky account live_client -acc new@example.com]
+        tacky account enable -acc new@example.com
+        set c [tacky client new@example.com]
+        set marked [$c cget -fast-token-invalidate]
+        # The request survives a client rebuilt from the row.
+        $c configure -fast-token-invalidate 0
+        tacky account enable -acc new@example.com
+        set again [$c cget -fast-token-invalidate]
+        $c.conn fire_fast_token_used 1
+        tacky account enable -acc new@example.com
+        list $did $dormant $marked $again [$c cget -fast-token-invalidate]
+    } -result {1 {} 1 1 0}
+
+tacky_test link-invalidate-without-a-token {invalidate_fast_token on an account without a token answers 0} \
+    {*}$common \
+    -body {
+        wait_call tacky account invalidate_fast_token -acc user@example.com
+    } -result 0
+
+# -- link_device --------------------------------------------------------------
+# The real conn over the recording session: what the link session is configured
+# with, and what the events it gets turn into.
+
+set link_common {
+    -modes direct
+    -setup {
+        mocksession::install
+        tacky account add -acc user@example.com -password secret \
+            -websocket_url wss://example.com/ws
+        wait_call tacky account exists -acc user@example.com
+        set ::_link_result ""
+        set ::_link_error ""
+    }
+    -cleanup {
+        mocksession::uninstall
+    }
+}
+
+proc start_link {args} {
+    tacky account link_device -acc user@example.com {*}$args \
+        -command {apply {{r} {set ::_link_result $r}}} \
+        -onerror {apply {{m} {set ::_link_error $m}}}
+    return [mocksession::last]
+}
+
+proc drive_link_ready {h} {
+    mocksession::event $h {type state state connected}
+    mocksession::event $h {type ready jid user@example.com/srv resumed 0 inline {urn:xmpp:sm:3}}
+}
+
+tacky_test link-device-opens-a-second-session {link_device dials with the password, the account's URL, a fresh user-agent id and asks for HT-SHA-256-NONE} \
+    {*}$link_common \
+    -body {
+        set own [wait_call tacky account user_agent_id -acc user@example.com]
+        set h [start_link]
+        array set cfg [mocksession::config $h]
+        list [mocksession::calls $h] $cfg(-domain) $cfg(-url) $cfg(-username) $cfg(-password) \
+            $cfg(-fast-request-mechanism) $cfg(-fast-token) $cfg(-autoreconnect) \
+            [expr {$cfg(-user-agent-id) ne $own}] \
+            [regexp {^[0-9a-f-]{36}$} $cfg(-user-agent-id)] \
+            [string match link.* $cfg(-resource)] $cfg(-device-name)
+    } -result {{configure connect} example.com wss://example.com/ws user secret HT-SHA-256-NONE {} 0 1 1 1 {new device}}
+
+tacky_test link-device-yields-the-uri {the token event ends the session and answers {jid token ua mech ws uri}} \
+    {*}$link_common \
+    -body {
+        set h [start_link -device-name "Ann's phone"]
+        set ua [dict get [mocksession::config $h] -user-agent-id]
+        drive_link_ready $h
+        mocksession::event $h {type fast_token token T0k+en= mechanism HT-SHA-256-NONE expiry 2027-01-01T00:00:00Z}
+        wait_var ::_link_result
+        set r $::_link_result
+        set parsed [::taco_account::LoginUri parse [dict get $r uri]]
+        list [dict get $r jid] [dict get $r token] [expr {[dict get $r ua] eq $ua}] \
+            [dict get $r mech] [dict get $r ws] \
+            [expr {[dict remove $r uri] eq $parsed}] \
+            [string match "xmpp:user%40example.com?login;token=T0k%2Ben%3D;ua=*;mech=HT-SHA-256-NONE;ws=*" [dict get $r uri]] \
+            [expr {"close" in [mocksession::calls $h]}] \
+            [dict get [mocksession::config $h] -device-name] $::_link_error
+    } -result {user@example.com T0k+en= 1 HT-SHA-256-NONE wss://example.com/ws 1 1 1 {Ann's phone} {}}
+
+tacky_test link-device-leaves-the-account-alone {the linked token is the other device's: the row keeps no token and its own user-agent id} \
+    {*}$link_common \
+    -body {
+        set own [wait_call tacky account user_agent_id -acc user@example.com]
+        set h [start_link]
+        drive_link_ready $h
+        mocksession::event $h {type fast_token token tok mechanism HT-SHA-256-NONE expiry {}}
+        wait_var ::_link_result
+        set d [wait_call tacky account get -acc user@example.com]
+        list [dict get $d fast_token] [expr {[dict get $d user_agent_id] eq $own}] [dict get $d password]
+    } -result {{} 1 secret}
+
+tacky_test link-device-without-fast-fails {a ready with no token behind it fails naming FAST, and closes the session} \
+    {*}$link_common \
+    -body {
+        set h [start_link -timeout 300]
+        drive_link_ready $h
+        wait_var ::_link_error
+        list [string match "*no FAST token for HT-SHA-256-NONE*" $::_link_error] \
+            [expr {"close" in [mocksession::calls $h]}] $::_link_result
+    } -result {1 1 {}}
+
+tacky_test link-device-auth-error-fails {a refused sign-in answers -onerror with the reason} \
+    {*}$link_common \
+    -body {
+        set h [start_link]
+        mocksession::event $h {type auth_error reason {not-authorized} condition not-authorized}
+        wait_var ::_link_error
+        set ::_link_error
+    } -result {sign-in refused: not-authorized}
+
+tacky_test link-device-disconnect-fails {a transport failure answers -onerror} \
+    {*}$link_common \
+    -body {
+        set h [start_link]
+        mocksession::event $h {type disconnected reason {connection refused}}
+        wait_var ::_link_error
+        set ::_link_error
+    } -result {connection refused}
+
+tacky_test link-device-times-out {nothing from the server within -timeout is a failure that says so} \
+    {*}$link_common \
+    -body {
+        set h [start_link -timeout 100]
+        wait_var ::_link_error
+        list $::_link_error [expr {"close" in [mocksession::calls $h]}]
+    } -result {{timed out waiting for the server's token} 1}
+
+tacky_test link-device-needs-a-password {an account signed in by token alone cannot link another device} \
+    -modes direct \
+    -body {
+        tacky account add -acc new@example.com -token tok -token-mechanism HT-SHA-256-NONE \
+            -user-agent-id $::UA
+        wait_call_error tacky account link_device -acc new@example.com
+    } -result {Account holds no password: linking a device needs one}
+
+
+tacky_test link-uri-parse-is-strict {a device link is read by the one RFC 5122 reader: its fragment dropped, an unescaped + and = kept, a malformed % refused} \
+    -modes direct \
+    -body {
+        set a [::taco_account::LoginUri parse "xmpp:user@example.com?login;token=ab+c==;ua=$::UA;mech=HT-SHA-256-NONE#qr"]
+        list [dict get $a token] \
+            [catch {::taco_account::LoginUri parse "xmpp:user@example.com?login;token=%G1;ua=$::UA;mech=HT-SHA-256-NONE"} m] $m
+    } -result {ab+c== 1 {malformed percent-encoding in "%G1"}}

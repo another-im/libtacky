@@ -1,0 +1,347 @@
+# Tests for taco_bookmarks: the room actions that go through the bookmark
+# (nick, leave, force_join) and the failures of a publish or retract.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+
+set bookmarks_common [tacky_env -mock conn -taco-client {
+    -host test.example.com -port 5222
+    -username user -password pass -resource res
+}]
+
+proc bma_insert {jid args} {
+    array set opts {name "" autojoin 0 nick "" password ""}
+    array set opts $args
+    c bookmarks Put [dict create jid $jid name $opts(name) autojoin $opts(autojoin) \
+        nick $opts(nick) password $opts(password) extensions_xml ""]
+}
+
+proc bma_row {jid} { c bookmarks Row $jid }
+
+# Every stanza written since the last `c.conn clear`, by tag.
+proc bma_written {tag} {
+    lmap s [c.conn get_written] {
+        if {[dict get $s tag] ne $tag} continue
+        set s
+    }
+}
+
+# Answer the last written iq (sent to our own server) with $type.
+proc bma_answer {type script} {
+    set req [lindex [bma_written iq] end]
+    c.conn feed [uplevel 1 [list j iq -type $type -id [xsearch $req -get @id] $script]]
+}
+
+test bookmarks-nick-updates-row-and-room {nick stores the new nick, republishes it and changes it in the room} \
+    {*}$bookmarks_common \
+    -body {
+        bma_insert room@muc.example.com name Room nick old autojoin 1
+        c.conn clear
+        c bookmarks nick -jid Room@muc.example.com/whatever -nick new
+        set iq [lindex [bma_written iq] end]
+        set pres [lindex [bma_written presence] end]
+        list [dict get [bma_row room@muc.example.com] nick] \
+             [xsearch $iq pubsub publish item conference nick -get body] \
+             [xsearch $pres -get @to]
+    } -result {new new room@muc.example.com/new}
+
+test bookmarks-leave-clears-autojoin {leave turns autojoin off in the bookmark and leaves the room} \
+    {*}$bookmarks_common \
+    -body {
+        bma_insert room@muc.example.com name Room nick me autojoin 1
+        c muc join -jid room@muc.example.com -nick me
+        c.conn feed [j presence -from room@muc.example.com/me {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation member
+                j status -code 110
+            }
+        }]
+        c.conn clear
+        c bookmarks leave -jid room@muc.example.com?join
+        set iq [lindex [bma_written iq] end]
+        set pres [lindex [bma_written presence] end]
+        list [dict get [bma_row room@muc.example.com] autojoin] \
+             [xsearch $iq pubsub publish item conference -get @autojoin] \
+             [xsearch $pres -get @to] [xsearch $pres -get @type]
+    } -result {0 false room@muc.example.com/me unavailable}
+
+test bookmarks-forcejoin-uses-stored-nick-and-password {force_join joins with the bookmark's nick and password} \
+    {*}$bookmarks_common \
+    -body {
+        bma_insert room@muc.example.com nick stored password pw autojoin 0
+        c.conn clear
+        c bookmarks force_join -jid room@muc.example.com
+        set p [lindex [bma_written presence] end]
+        list [xsearch $p -get @to] \
+             [xsearch $p x -ns http://jabber.org/protocol/muc password -get body] \
+             [dict get [bma_row room@muc.example.com] autojoin] \
+             [llength [lmap iq [bma_written iq] {
+                 if {[xsearch $iq pubsub] eq ""} continue
+                 set iq
+             }]]
+    } -result {room@muc.example.com/stored pw 0 0}
+
+test bookmarks-forcejoin-unknown-room-default-nick {force_join on a room with no bookmark joins with the default nick and no password} \
+    {*}$bookmarks_common \
+    -body {
+        c.conn clear
+        c bookmarks force_join -jid other@muc.example.com
+        set p [lindex [bma_written presence] end]
+        list [xsearch $p -get @to] \
+             [llength [xsearch $p x -ns http://jabber.org/protocol/muc password]] \
+             [bma_row other@muc.example.com]
+    } -result {other@muc.example.com/user 0 {}}
+
+test bookmarks-publish-error-raises {a refused bookmark publish raises with the room and the condition} \
+    {*}$bookmarks_common \
+    -body {
+        c.conn clear
+        c bookmarks item -jid room@muc.example.com -name Room -autojoin 1
+        list [catch {bma_answer error {
+            j error -type cancel {
+                j not-allowed -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }} msg] $msg
+    } -result {1 {Could not save bookmark for room@muc.example.com: not-allowed}}
+
+test bookmarks-publish-result-is-quiet {an accepted bookmark publish raises nothing} \
+    {*}$bookmarks_common \
+    -body {
+        c.conn clear
+        c bookmarks item -jid room@muc.example.com -name Room
+        bma_answer result {}
+    } -result {}
+
+test bookmarks-retract-error-raises {a refused retract raises, so the lost removal is not silent} \
+    {*}$bookmarks_common \
+    -body {
+        bma_insert room@muc.example.com name Room
+        c.conn clear
+        c bookmarks remove -jid room@muc.example.com
+        list [catch {bma_answer error {
+            j error -type auth {
+                j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }} msg] $msg
+    } -result {1 {Could not remove bookmark for room@muc.example.com: forbidden}}
+
+test bookmarks-retract-error-without-condition {an error reply with no condition element reads unknown} \
+    {*}$bookmarks_common \
+    -body {
+        bma_insert room@muc.example.com name Room
+        c.conn clear
+        c bookmarks remove -jid room@muc.example.com
+        list [catch {bma_answer error {}} msg] $msg
+    } -result {1 {Could not remove bookmark for room@muc.example.com: unknown}}
+
+test bookmarks-retract-result-is-quiet {an accepted retract raises nothing} \
+    {*}$bookmarks_common \
+    -body {
+        bma_insert room@muc.example.com name Room
+        c.conn clear
+        c bookmarks remove -jid room@muc.example.com
+        bma_answer result {}
+    } -result {}
+
+# -- set_nick_all: one publish per bookmark, as item makes it -----------------
+
+test bookmarks-setnickall-publishes-each-bookmark-alone {every bookmark is republished in its own publish, one item each, with the whitelist publish-options} \
+    {*}$bookmarks_common \
+    -body {
+        bma_insert a@muc.example.com nick old
+        bma_insert b@muc.example.com nick old
+        c.conn clear
+        c bookmarks set_nick_all -nick new
+        lmap iq [bma_written iq] {
+            list [llength [xsearch $iq pubsub publish item]] \
+                 [xsearch $iq pubsub publish item -get @id] \
+                 [xsearch $iq pubsub publish item conference nick -get body] \
+                 [xsearch $iq pubsub publish-options x field @var pubsub#access_model value -get body]
+        }
+    } -result {{1 a@muc.example.com new whitelist} {1 b@muc.example.com new whitelist}}
+
+test bookmarks-setnickall-without-bookmarks-publishes-nothing {with no bookmarks there is nothing to republish, and no itemless publish goes out} \
+    {*}$bookmarks_common \
+    -body {
+        c.conn clear
+        c bookmarks set_nick_all -nick new
+        bma_written iq
+    } -result {}
+
+test bookmarks-setnickall-refusal-raises {a refused republish of the nick is not silent} \
+    {*}$bookmarks_common \
+    -body {
+        bma_insert room@muc.example.com nick old
+        c.conn clear
+        c bookmarks set_nick_all -nick new
+        list [catch {bma_answer error {
+            j error -type cancel { j not-allowed -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }} msg] $msg
+    } -result {1 {Could not save bookmark for room@muc.example.com: not-allowed}}
+
+test bookmarks-item-answers-its-caller {item, a request on the wire, answers -command when the server takes the publish and -onerror when it refuses} \
+    {*}$bookmarks_common \
+    -body {
+        set ::bma_got {}
+        c.conn clear
+        c bookmarks item -jid a@muc.example.com -name A \
+            -command {apply {{r} { lappend ::bma_got ok }}} \
+            -onerror {apply {{m} { lappend ::bma_got [list err $m] }}}
+        bma_answer result {}
+        c bookmarks item -jid b@muc.example.com -name B \
+            -command {apply {{r} { lappend ::bma_got ok }}} \
+            -onerror {apply {{m} { lappend ::bma_got [list err $m] }}}
+        bma_answer error { j error -type cancel { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas } }
+        set ::bma_got
+    } -result {ok {err {Could not save bookmark for b@muc.example.com: forbidden}}}
+
+# -- another device's changes (XEP-0402 events on our own node) ---------------
+
+proc bma_joined {jid nick} {
+    c muc join -jid $jid -nick $nick
+    c.conn feed [j presence -from $jid/$nick {
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item -role participant -affiliation member
+            j status -code 110
+        }
+    }]
+}
+
+proc bma_event {script} {
+    c.conn feed [j message -from user@test.example.com {
+        j event -ns http://jabber.org/protocol/pubsub#event {
+            j items -node urn:xmpp:bookmarks:1 $script
+        }
+    }]
+}
+
+proc bma_item {jid autojoin} {
+    return [list j item -id $jid [list j conference -ns urn:xmpp:bookmarks:1 \
+        -autojoin $autojoin [list j nick -body me]]]
+}
+
+test bookmarks-event-turning-autojoin-off-leaves-the-room \
+    {an update from another device that turns autojoin off leaves the room we are in} \
+    {*}$bookmarks_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        bma_insert room@muc.example.com nick me autojoin 1
+        bma_joined room@muc.example.com me
+        c.conn clear
+        bma_event [bma_item room@muc.example.com false]
+        set pres [lindex [bma_written presence] end]
+        list [dict get [bma_row room@muc.example.com] autojoin] \
+             [xsearch $pres -get @to] [xsearch $pres -get @type]
+    } -result {0 room@muc.example.com/me unavailable}
+
+test bookmarks-event-turning-autojoin-on-joins-the-room \
+    {an update from another device that turns autojoin on joins the room} \
+    {*}$bookmarks_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        bma_insert room@muc.example.com nick me autojoin 0
+        c.conn clear
+        bma_event [bma_item room@muc.example.com true]
+        set pres [lindex [bma_written presence] end]
+        list [xsearch $pres -get @to] [expr {[xsearch $pres x -ns http://jabber.org/protocol/muc] ne ""}]
+    } -result {room@muc.example.com/me 1}
+
+test bookmarks-own-autojoin-echo-changes-nothing \
+    {the echo of our own `leave` (autojoin already off in the row) neither joins nor leaves} \
+    {*}$bookmarks_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        bma_insert room@muc.example.com nick me autojoin 0
+        c.conn clear
+        bma_event [bma_item room@muc.example.com false]
+        llength [bma_written presence]
+    } -result 0
+
+test bookmarks-retract-from-another-device-leaves-the-room \
+    {a retraction of a bookmark we hold leaves its room; the echo of our own remove -leave 0 does not} \
+    {*}$bookmarks_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        bma_insert a@muc.example.com nick me autojoin 1
+        bma_insert b@muc.example.com nick me autojoin 1
+        bma_joined a@muc.example.com me
+        bma_joined b@muc.example.com me
+        c bookmarks remove -jid b@muc.example.com -leave 0
+        c.conn clear
+        bma_event { j retract -id a@muc.example.com; j retract -id b@muc.example.com }
+        list [lmap p [bma_written presence] { xsearch $p -get @to }] \
+            [c muc is_joined -jid b@muc.example.com] [bma_row a@muc.example.com]
+    } -result {a@muc.example.com/me 1 {}}
+
+test bookmarks-purge-drops-every-bookmark-and-leaves-their-rooms \
+    {a purge (or delete) of the bookmarks node drops every row and leaves the rooms they kept} \
+    {*}$bookmarks_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        set ::actions {}
+        tacky listen bookmarks <Changed> {apply {{ev} { lappend ::actions [dict get $ev -action] }}}
+        bma_insert a@muc.example.com nick me autojoin 1
+        bma_insert b@muc.example.com nick me autojoin 0
+        bma_joined a@muc.example.com me
+        c.conn clear
+        c.conn feed [j message -from user@test.example.com {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j purge -node urn:xmpp:bookmarks:1
+            }
+        }]
+        set purged [list [llength [c bookmarks Rows]] \
+            [lmap p [bma_written presence] { xsearch $p -get @to }] $::actions]
+        bma_insert c@muc.example.com nick me
+        c.conn feed [j message -from user@test.example.com {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j delete -node urn:xmpp:bookmarks:1
+            }
+        }]
+        list $purged [llength [c bookmarks Rows]]
+    } -result {{0 a@muc.example.com/me clear} 0}
+
+test bookmarks-purge-from-another-account-is-dropped \
+    {a purge of the bookmarks node from anyone but us changes nothing} \
+    {*}$bookmarks_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        bma_insert a@muc.example.com nick me
+        c.conn feed [j message -from mallory@example.com {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j purge -node urn:xmpp:bookmarks:1
+            }
+        }]
+        llength [c bookmarks Rows]
+    } -result 1
+
+test bookmarks-compat-reads-the-accounts-feature \
+    {compat answers whether the account announces urn:xmpp:bookmarks:1#compat} \
+    {*}$bookmarks_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        set before [c bookmarks compat]
+        c pubsub OnOwnInfo [j iq -type result {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category pubsub -type pep
+                j feature -var urn:xmpp:bookmarks:1#compat
+            }
+        }]
+        list $before [c bookmarks compat]
+    } -result {unknown supported}
+
+test bookmarks-publish-precondition-configures-the-node-privately \
+    {a publish refused with precondition-not-met is not retried bare: the node's configuration is asked for} \
+    {*}$bookmarks_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        c bookmarks item -jid room@muc.example.com -name Room -onerror {apply {{m} {}}}
+        bma_answer error {
+            j error -type cancel {
+                j conflict -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                j precondition-not-met -ns http://jabber.org/protocol/pubsub#errors
+            }
+        }
+        set iq [lindex [bma_written iq] end]
+        list [xsearch $iq -get @type] [xsearch $iq pubsub -get ns] \
+            [xsearch $iq pubsub configure -get @node]
+    } -result {get http://jabber.org/protocol/pubsub#owner urn:xmpp:bookmarks:1}

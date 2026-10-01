@@ -1,0 +1,314 @@
+# The stranger rule (MEDIA.md §5.4) at the MUC module's door: what it claims
+# outside a joined room's traffic -- invitations, declines, voice requests, an
+# affiliation change while out -- passes only on the word of the party that
+# really sent it, and only as the normal message XEP-0045 and XEP-0249 send;
+# a stanza of any other type is no invitation and meets the rule wherever its
+# type takes it. Beside test_message_strangers.tcl, which holds the 1:1 side.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+
+set acc user@test.example.com
+set ms_common [tacky_env -mock conn -account $acc -capture-emit 1]
+
+proc ms_closed {} { tacky setting set -key messages_from_strangers -value 0 }
+
+proc ms_friend {jid} {
+    $::_client roster StoreItem [j item -jid $jid -subscription both]
+}
+
+proc ms_blocked {} {
+    lmap e $::_emitted {
+        if {[lindex $e 0] ne "message" || [lindex $e 1] ne "<Blocked>"} continue
+        dict get [lrange $e 2 end] -from
+    }
+}
+
+proc ms_events {name} {
+    llength [lsearch -all -index 1 [lsearch -all -inline -index 0 $::_emitted muc] $name]
+}
+
+proc ms_event {name} {
+    set e [lindex [lsearch -all -inline -index 1 \
+        [lsearch -all -inline -index 0 $::_emitted muc] $name] end]
+    lrange $e 2 end
+}
+
+proc ms_join {room} {
+    $::_client muc join -jid $room -nick me
+    $::_client conn feed [j presence -from $room/me {
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item -role participant -affiliation member
+            j status -code 110
+        }
+    }]
+}
+
+proc ms_rows {chat} {
+    llength [dict get [$::_client message messagestore get latest $chat] messages]
+}
+
+# A mediated invitation as $from sends it, naming $inviter.
+proc ms_invite {from inviter args} {
+    $::_client conn feed [j message -from $from {*}$args {
+        j x -ns http://jabber.org/protocol/muc#user {
+            j invite -from $inviter { j reason -body "come in" }
+        }
+    }]
+}
+
+# -- Mediated invitations: the room vouches, not the name inside -------------
+
+# The disco#info query sent to $to, or "".
+proc ms_info_query {to} {
+    set found ""
+    foreach st [$::_client conn get_written] {
+        if {[dict get $st tag] eq "iq" && [xsearch $st -get @to] eq $to
+                && [xsearch $st query -ns http://jabber.org/protocol/disco#info] ne ""} {
+            set found $st
+        }
+    }
+    return $found
+}
+
+# $to answers its disco#info query with one identity of $category/$type, or
+# with an item-not-found error when $category is "error".
+proc ms_info_answer {to category {type text}} {
+    set q [ms_info_query $to]
+    if {$category eq "error"} {
+        $::_client conn feed [j iq -type error -from $to -id [xsearch $q -get @id] {
+            j error -type cancel {
+                j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+        return
+    }
+    $::_client conn feed [j iq -type result -from $to -id [xsearch $q -get @id] {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category $category -type $type
+        }
+    }]
+}
+
+test muc-strangers-forged-mediated-invite-naming-a-contact-is-dropped \
+    {a stranger sending a muc#user invite from its own JID, naming a contact as the inviter, is told as <Blocked> and invites nobody once its JID answers as no room} \
+    {*}$ms_common -body {
+        ms_closed
+        ms_friend friend@example.org
+        ms_invite mallory@evil.example friend@example.org/pc
+        set before [list [ms_events <Invite>] [ms_blocked]]
+        ms_info_answer mallory@evil.example account registered
+        list $before [ms_events <Invite>] [ms_blocked]
+    } -result {{0 {}} 0 mallory@evil.example}
+
+test muc-strangers-contact-named-invite-from-an-unknown-room-is-a-request \
+    {a mediated invitation from a room we do not know, naming a contact, is asked of the room and, as it answers as a conference, comes as an <Invite> with request 1 for the host to accept or decline} \
+    {*}$ms_common -body {
+        ms_closed
+        ms_friend friend@example.org
+        ms_invite new@muc.example.org friend@example.org/pc
+        set asked [expr {[ms_info_query new@muc.example.org] ne ""}]
+        ms_info_answer new@muc.example.org conference
+        set ev [ms_event <Invite>]
+        list $asked [ms_events <Invite>] [dict get $ev -jid] [dict get $ev -from] \
+            [dict get $ev -request] [ms_blocked]
+    } -result {1 1 new@muc.example.org friend@example.org/pc 1 {}}
+
+test muc-strangers-contact-named-invite-from-a-room-that-does-not-answer-is-dropped \
+    {a contact-named invitation whose room answers its disco#info with an error is told as <Blocked>} \
+    {*}$ms_common -body {
+        ms_closed
+        ms_friend friend@example.org
+        ms_invite gone@muc.example.org friend@example.org/pc
+        ms_info_answer gone@muc.example.org error
+        list [ms_events <Invite>] [ms_blocked]
+    } -result {0 gone@muc.example.org}
+
+test muc-strangers-stranger-named-invite-from-an-unknown-room-is-dropped-unasked \
+    {a mediated invitation from an unknown room naming a stranger is told as <Blocked> at once, and the room is not asked} \
+    {*}$ms_common -body {
+        ms_closed
+        ms_invite new@muc.example.org nobody@example.net/pc
+        list [ms_events <Invite>] [ms_blocked] \
+            [expr {[ms_info_query new@muc.example.org] ne ""}]
+    } -result {0 new@muc.example.org 0}
+
+test muc-strangers-repeated-invites-ask-the-room-once \
+    {invitations from one unknown room while its answer is pending ask it once and come as one request} \
+    {*}$ms_common -body {
+        ms_closed
+        ms_friend friend@example.org
+        ms_invite new@muc.example.org friend@example.org/pc
+        ms_invite new@muc.example.org friend@example.org/pc
+        set n [llength [lmap st [$::_client conn get_written] {
+            if {[xsearch $st query -ns http://jabber.org/protocol/disco#info] eq ""} continue
+            set st
+        }]]
+        ms_info_answer new@muc.example.org conference
+        list $n [ms_events <Invite>]
+    } -result {1 1}
+
+test muc-strangers-mediated-invite-from-a-joined-room-passes \
+    {a room we are in relays an invitation, whoever it names} \
+    {*}$ms_common -body {
+        ms_closed
+        ms_join room@muc.example.org
+        ms_invite room@muc.example.org someone@example.net/pc
+        set ev [ms_event <Invite>]
+        list [ms_events <Invite>] [dict get $ev -from] [dict get $ev -request] [ms_blocked]
+    } -result {1 someone@example.net/pc 0 {}}
+
+test muc-strangers-mediated-invite-from-a-room-being-joined-passes \
+    {a room we are joining is a room we know} \
+    {*}$ms_common -body {
+        ms_closed
+        $::_client muc join -jid room@muc.example.org -nick me
+        ms_invite room@muc.example.org someone@example.net/pc
+        list [ms_events <Invite>] [ms_blocked]
+    } -result {1 {}}
+
+test muc-strangers-mediated-invite-from-an-occupant-is-no-invitation \
+    {an invite from room/nick is an occupant's word, not the room's: no <Invite>} \
+    {*}$ms_common -body {
+        ms_closed
+        ms_join room@muc.example.org
+        ms_invite room@muc.example.org/mallory friend@example.org/pc
+        ms_events <Invite>
+    } -result 0
+
+test muc-strangers-mediated-invite-sent-carbon-is-no-invitation \
+    {the sent carbon of an invitation we relayed through a room invites nobody} \
+    {*}$ms_common -body {
+        ms_closed
+        $::_client conn feed [j message -from user@test.example.com \
+                -to user@test.example.com/res {
+            j sent -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -from user@test.example.com/phone -to room@muc.example.org {
+                        j x -ns http://jabber.org/protocol/muc#user {
+                            j invite -to friend@example.org
+                        }
+                    }
+                }
+            }
+        }]
+        list [ms_events <Invite>] [ms_blocked]
+    } -result {0 {}}
+
+test muc-strangers-decline-from-a-stranger-is-dropped \
+    {a decline from a party that is neither a known room nor admitted is told as <Blocked>} \
+    {*}$ms_common -body {
+        ms_closed
+        ms_friend friend@example.org
+        $::_client conn feed [j message -from mallory@evil.example {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j decline -from friend@example.org
+            }
+        }]
+        list [ms_events <Decline>] [ms_blocked]
+    } -result {0 mallory@evil.example}
+
+# -- The message type is no way around the rule ------------------------------
+
+test muc-strangers-headline-invite-from-a-stranger-is-dropped \
+    {a stranger's invite typed headline is no invitation, and its body meets the rule as any headline} \
+    {*}$ms_common -body {
+        ms_closed
+        $::_client conn feed [j message -type headline -from mallory@evil.example {
+            j body -body "buy now"
+            j x -ns http://jabber.org/protocol/muc#user {
+                j invite -from mallory@evil.example
+            }
+        }]
+        list [ms_events <Invite>] [ms_rows mallory@evil.example] [ms_blocked]
+    } -result {0 0 mallory@evil.example}
+
+test muc-strangers-groupchat-invite-from-an-unknown-room-is-dropped \
+    {an invite typed groupchat from a room we are not in invites nobody and stores nothing} \
+    {*}$ms_common -body {
+        ms_closed
+        ms_invite room@muc.example.org friend@example.org/pc -type groupchat
+        list [ms_events <Invite>] [ms_rows room@muc.example.org] \
+            [ms_rows room@muc.example.org?join]
+    } -result {0 0 0}
+
+test muc-strangers-error-typed-invite-is-no-invitation \
+    {an invite typed error (which the rule lets by as a bounce) invites nobody} \
+    {*}$ms_common -body {
+        ms_closed
+        ms_invite room@muc.example.org friend@example.org/pc -type error
+        ms_events <Invite>
+    } -result 0
+
+test muc-strangers-headline-direct-invite-from-a-stranger-is-dropped \
+    {a XEP-0249 invitation typed headline is no invitation; the rule drops it as a headline} \
+    {*}$ms_common -body {
+        ms_closed
+        $::_client conn feed [j message -type headline -from mallory@evil.example/pc {
+            j x -ns jabber:x:conference -jid room@muc.example.org
+        }]
+        list [ms_events <Invite>] [ms_blocked]
+    } -result {0 mallory@evil.example}
+
+test muc-strangers-chat-direct-invite-from-a-contact-passes \
+    {a contact's XEP-0249 invitation sent as a chat is still an invitation} \
+    {*}$ms_common -body {
+        ms_closed
+        ms_friend friend@example.org
+        $::_client conn feed [j message -type chat -from friend@example.org/pc {
+            j x -ns jabber:x:conference -jid room@muc.example.org
+        }]
+        list [ms_events <Invite>] [ms_blocked]
+    } -result {1 {}}
+
+test muc-strangers-headline-voice-request-is-no-request \
+    {a voice request form typed headline from a room we are not in is no request} \
+    {*}$ms_common -body {
+        ms_closed
+        $::_client conn feed [j message -type headline -from room@muc.example.org {
+            j x -ns jabber:x:data -type submit {
+                j field -var FORM_TYPE { j value -body http://jabber.org/protocol/muc#request }
+                j field -var muc#roomnick { j value -body spam }
+            }
+        }]
+        list [ms_events <VoiceRequest>] [ms_blocked]
+    } -result {0 room@muc.example.org}
+
+test muc-strangers-voice-request-from-an-occupant-is-no-request \
+    {in a room we are in, a voice request form from room/nick is an occupant's, not the room's} \
+    {*}$ms_common -body {
+        ms_closed
+        ms_join room@muc.example.org
+        $::_client conn feed [j message -from room@muc.example.org/mallory {
+            j x -ns jabber:x:data -type submit {
+                j field -var FORM_TYPE { j value -body http://jabber.org/protocol/muc#request }
+                j field -var muc#roomnick { j value -body mallory }
+            }
+        }]
+        ms_events <VoiceRequest>
+    } -result 0
+
+test muc-strangers-chat-affiliation-change-is-no-change \
+    {a status 101 typed chat from a room we neither know nor are in changes nothing} \
+    {*}$ms_common -body {
+        ms_closed
+        $::_client conn feed [j message -type chat -from unknown@muc.example.org {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -jid user@test.example.com -affiliation owner
+                j status -code 101
+            }
+        }]
+        list [ms_events <AffiliationChanged>] [ms_blocked]
+    } -result {0 unknown@muc.example.org}
+
+test muc-strangers-headline-with-a-body-from-a-stranger-is-blocked \
+    {message.tcl's rule covers a headline: a stranger's is neither stored nor shown} \
+    {*}$ms_common -body {
+        ms_closed
+        $::_client conn feed [j message -type headline -from mallory@evil.example/pc {
+            j body -body "buy now"
+        }]
+        list [ms_rows mallory@evil.example] [llength [lsearch -all -index 1 $::_emitted <New>]] \
+            [ms_blocked]
+    } -result {0 0 mallory@evil.example}
+

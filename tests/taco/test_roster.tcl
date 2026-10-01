@@ -1,0 +1,343 @@
+# Unit tests for roster subscription management (RFC 6121 §3)
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+
+set roster_common [tacky_env -mock conn \
+    -account user@example.com \
+    -bound-jid user@example.com/res1 \
+    -extra-setup {$::_client.conn clear}]
+
+# -- Outgoing: subscribe ------------------------------------------------------
+
+test roster-subscribe-sends-stanza {subscribe sends correct presence stanza} \
+    {*}$roster_common \
+    -body {
+        tacky roster subscribe -acc user@example.com -jid alice@example.com
+        set sent [lindex [$_client.conn get_written] 0]
+        list [xsearch $sent -get @type] [xsearch $sent -get @to]
+    } -result {subscribe alice@example.com}
+
+# -- Outgoing: approve --------------------------------------------------------
+
+test roster-approve-sends-stanza {approve sends correct presence stanza} \
+    {*}$roster_common \
+    -body {
+        tacky roster approve -acc user@example.com -jid alice@example.com
+        set sent [lindex [$_client.conn get_written] 0]
+        list [xsearch $sent -get @type] [xsearch $sent -get @to]
+    } -result {subscribed alice@example.com}
+
+# -- Outgoing: unsubscribe ----------------------------------------------------
+
+test roster-unsubscribe-sends-stanza {unsubscribe sends correct presence stanza} \
+    {*}$roster_common \
+    -body {
+        tacky roster unsubscribe -acc user@example.com -jid alice@example.com
+        set sent [lindex [$_client.conn get_written] 0]
+        list [xsearch $sent -get @type] [xsearch $sent -get @to]
+    } -result {unsubscribe alice@example.com}
+
+# -- Outgoing: deny -----------------------------------------------------------
+
+test roster-deny-sends-stanza {deny sends correct presence stanza} \
+    {*}$roster_common \
+    -body {
+        tacky roster deny -acc user@example.com -jid alice@example.com
+        set sent [lindex [$_client.conn get_written] 0]
+        list [xsearch $sent -get @type] [xsearch $sent -get @to]
+    } -result {unsubscribed alice@example.com}
+
+# -- Outgoing: add (convenience) ----------------------------------------------
+
+test roster-add-sends-item-and-subscribe {add sends roster item IQ + subscribe presence} \
+    {*}$roster_common \
+    -body {
+        tacky roster add -acc user@example.com -jid alice@example.com -name Alice
+        set written [$_client.conn get_written]
+        # First stanza: IQ set with roster item
+        set iq [lindex $written 0]
+        set iqType [xsearch $iq -get @type]
+        set itemJid [xsearch $iq query item -get @jid]
+        # Second stanza: presence subscribe
+        set pres [lindex $written 1]
+        set presType [xsearch $pres -get @type]
+        set presTo [xsearch $pres -get @to]
+        list $iqType $itemJid $presType $presTo
+    } -result {set alice@example.com subscribe alice@example.com}
+
+# -- Incoming: subscribe emits event ------------------------------------------
+
+test roster-incoming-subscribe-emits {incoming subscribe emits roster <Subscribe>} \
+    {*}$roster_common \
+    -body {
+        set _got {}
+        tacky listen roster <Subscribe> -type subscribe {apply {{ev} {
+            set ::_got $ev
+        }}}
+        $_client.conn feed [j presence -type subscribe -from bob@example.com/res]
+        list [dict get $_got -jid] [dict get $_got -type]
+    } -result {bob@example.com subscribe}
+
+# -- Incoming: subscribed emits event -----------------------------------------
+
+test roster-incoming-subscribed-emits {incoming subscribed emits roster <Subscribe>} \
+    {*}$roster_common \
+    -body {
+        set _got {}
+        tacky listen roster <Subscribe> -type subscribed {apply {{ev} {
+            set ::_got $ev
+        }}}
+        $_client.conn feed [j presence -type subscribed -from bob@example.com/res]
+        list [dict get $_got -jid] [dict get $_got -type]
+    } -result {bob@example.com subscribed}
+
+# -- Incoming: unsubscribe emits event ----------------------------------------
+
+test roster-incoming-unsubscribe-emits {incoming unsubscribe emits roster <Subscribe>} \
+    {*}$roster_common \
+    -body {
+        set _got {}
+        tacky listen roster <Subscribe> -type unsubscribe {apply {{ev} {
+            set ::_got $ev
+        }}}
+        $_client.conn feed [j presence -type unsubscribe -from bob@example.com/res]
+        list [dict get $_got -jid] [dict get $_got -type]
+    } -result {bob@example.com unsubscribe}
+
+# -- Incoming: unsubscribed emits event ---------------------------------------
+
+test roster-incoming-unsubscribed-emits {incoming unsubscribed emits roster <Subscribe>} \
+    {*}$roster_common \
+    -body {
+        set _got {}
+        tacky listen roster <Subscribe> -type unsubscribed {apply {{ev} {
+            set ::_got $ev
+        }}}
+        $_client.conn feed [j presence -type unsubscribed -from bob@example.com/res]
+        list [dict get $_got -jid] [dict get $_got -type]
+    } -result {bob@example.com unsubscribed}
+
+# -- Incoming: subscription presence does not reach presencemod ----------------
+
+test roster-subscription-not-tracked-as-availability {subscription presence is not tracked as availability} \
+    {*}$roster_common \
+    -body {
+        $_client.conn feed [j presence -type subscribe -from bob@example.com/res]
+        tacky presence is_online -acc user@example.com -jid bob@example.com
+    } -result {0}
+
+# -- XEP-0379: invitations and pre-authenticated subscription ------------------
+
+proc roster_written_types {} {
+    lmap st [$::_client.conn get_written] {
+        list [dict get $st tag] [xsearch $st -get @type] [xsearch $st -get @to]
+    }
+}
+
+test roster-invite-mints-a-token {invite returns an xmpp: URI carrying a token, which invites lists} \
+    {*}$roster_common \
+    -body {
+        set uri [tacky roster invite -acc user@example.com]
+        regexp {^xmpp:user@example\.com\?roster;preauth=([A-Za-z0-9_-]{20,})$} $uri -> token
+        set listed [tacky roster invites -acc user@example.com]
+        list [expr {[info exists token]}] [llength $listed] \
+            [expr {[dict get [lindex $listed 0] token] eq $token}] [dict get [lindex $listed 0] reusable]
+    } -result {1 1 1 0}
+
+test roster-invite-tokens-do-not-come-from-rand {two tokens differ even when rand() repeats itself, because an invite token is what auto-approves a subscription} \
+    {*}$roster_common \
+    -body {
+        rename ::tcl::mathfunc::rand ::roster_test_rand
+        proc ::tcl::mathfunc::rand {} { return 0.5 }
+        try {
+            set a [tacky roster invite -acc user@example.com]
+            set b [tacky roster invite -acc user@example.com]
+        } finally {
+            rename ::tcl::mathfunc::rand {}
+            rename ::roster_test_rand ::tcl::mathfunc::rand
+        }
+        expr {$a ne $b}
+    } -result 1
+
+test roster-invited-subscribe-is-approved-without-asking {a subscribe carrying our token is approved, added and reciprocated, and the token is spent} \
+    {*}$roster_common \
+    -body {
+        set uri [tacky roster invite -acc user@example.com]
+        regexp {preauth=(.*)$} $uri -> token
+        set ::ev ""
+        tacky listen roster <Subscribe> {apply {{ev} { set ::ev $ev }}}
+        $_client.conn clear
+        $_client.conn feed [j presence -type subscribe -from bob@example.com/res {
+            j nick -ns http://jabber.org/protocol/nick -body Bob
+            j preauth -ns urn:xmpp:pars:0 -token $token
+        }]
+        update idletasks
+        set types [roster_written_types]
+        set item [lindex [$_client.conn get_written] 1]
+        list $types [xsearch $item query item -get @name] \
+            [dict get $::ev -preauth] [dict get $::ev -nick] [dict get $::ev -type] \
+            [llength [tacky roster invites -acc user@example.com]]
+    } -result {{{presence subscribed bob@example.com} {iq set {}} {presence subscribe bob@example.com}} Bob 1 Bob subscribe 0}
+
+test roster-unknown-token-is-just-a-request {a subscribe with a token we never issued is an ordinary request} \
+    {*}$roster_common \
+    -body {
+        set ::ev ""
+        tacky listen roster <Subscribe> {apply {{ev} { set ::ev $ev }}}
+        $_client.conn feed [j presence -type subscribe -from eve@example.com/res {
+            j status -body "Hi, it's Eve"
+            j preauth -ns urn:xmpp:pars:0 -token nottheone
+        }]
+        update idletasks
+        list [llength [$_client.conn get_written]] [dict get $::ev -preauth] [dict get $::ev -status]
+    } -result {0 0 {Hi, it's Eve}}
+
+test roster-reusable-invite-survives-use {a reusable token stays after it is used} \
+    {*}$roster_common \
+    -body {
+        set uri [tacky roster invite -acc user@example.com -reusable 1]
+        regexp {preauth=(.*)$} $uri -> token
+        $_client.conn feed [j presence -type subscribe -from bob@example.com/res {
+            j preauth -ns urn:xmpp:pars:0 -token $token
+        }]
+        update idletasks
+        set left [tacky roster invites -acc user@example.com]
+        tacky roster revoke_invite -acc user@example.com -token $token
+        list [llength $left] [dict get [lindex $left 0] reusable] [llength [tacky roster invites -acc user@example.com]]
+    } -result {1 1 0}
+
+test roster-accept-invite-sends-item-and-tokened-subscribe {accept_invite adds the inviter and subscribes with the token and our nick} \
+    {*}$roster_common \
+    -body {
+        set who [tacky roster accept_invite -acc user@example.com \
+            -uri "xmpp:alice@example.com?roster;preauth=T0k3n_-x;name=Alice%20A" -nick Me]
+        set written [$_client.conn get_written]
+        set iq [lindex $written 0]
+        set pres [lindex $written 1]
+        list $who [xsearch $iq query item -get @jid] [xsearch $iq query item -get @name] \
+            [xsearch $pres -get @type] [xsearch $pres -get @to] \
+            [xsearch $pres preauth -ns urn:xmpp:pars:0 -get @token] \
+            [xsearch $pres nick -ns http://jabber.org/protocol/nick -get body]
+    } -result {alice@example.com alice@example.com {Alice A} subscribe alice@example.com T0k3n_-x Me}
+
+test roster-accept-invite-rejects-junk {a URI that names no account is an error} \
+    {*}$roster_common \
+    -body {
+        list [catch {tacky roster accept_invite -acc user@example.com -uri "https://example.com/x"} e1] \
+             [catch {tacky roster accept_invite -acc user@example.com -uri "xmpp:example.com?roster"} e2]
+    } -result {1 1}
+
+test roster-subscribe-carries-nick-and-status {subscribe -nick -status puts both on the stanza} \
+    {*}$roster_common \
+    -body {
+        tacky roster subscribe -acc user@example.com -jid alice@example.com -nick Me -status "It's me"
+        set pres [lindex [$_client.conn get_written] end]
+        list [xsearch $pres status -get body] [xsearch $pres nick -ns http://jabber.org/protocol/nick -get body] \
+             [llength [xsearch $pres preauth]]
+    } -result {{It's me} Me 0}
+
+# -- RFC 3986 / RFC 5122: the URI is decoded strictly, never evaluated ---------
+
+test roster-uri-decode-is-strict-percent-decoding {%XX is its byte and the bytes are UTF-8; + and backslashes are themselves} -body {
+    list [::tacky::UriDecode caf%C3%A9] [::tacky::UriDecode a+b] \
+        [::tacky::UriDecode {a\x41\n[exit]$x}] [::tacky::UriDecode %25%2B%3D]
+} -result [list café a+b {a\x41\n[exit]$x} %+=]
+
+test roster-uri-decode-refuses-malformed-percent {a % without two hex digits, or bytes that are not UTF-8, is an error, not a guess} -body {
+    lmap s {%zz abc% %4 %FF %C3} {
+        list [catch {::tacky::UriDecode $s} m] $m
+    }
+} -result {{1 {malformed percent-encoding in "%zz"}} {1 {malformed percent-encoding in "abc%"}} {1 {malformed percent-encoding in "%4"}} {1 {percent-encoding in "%FF" is not UTF-8}} {1 {percent-encoding in "%C3" is not UTF-8}}}
+
+test roster-xmpp-uri-parts {an xmpp: URI splits into authority, path, query type, pairs at their first = and the fragment} -body {
+    ::tacky::XmppUri {XMPP://me@example.com/bob%40example.org?roster;preauth=YWJj+/==;name=Bob%20B;flag#frag%21}
+} -result {authority me@example.com jid bob@example.org action roster params {preauth YWJj+/== name {Bob B} flag {}} fragment frag!}
+
+test roster-accept-invite-keeps-an-unescaped-equals-sign {a token's unescaped base64 = and + reach the subscribe as they were} \
+    {*}$roster_common \
+    -body {
+        tacky roster accept_invite -acc user@example.com -uri "xmpp:alice@example.com?roster;preauth=ab+c/d==#x"
+        set pres [lindex [$_client.conn get_written] 1]
+        xsearch $pres preauth -ns urn:xmpp:pars:0 -get @token
+    } -result {ab+c/d==}
+
+test roster-accept-invite-refuses-other-query-types {a URI whose query type is not roster is no invitation, and nothing is sent} \
+    {*}$roster_common \
+    -body {
+        list [catch {tacky roster accept_invite -acc user@example.com -uri "xmpp:alice@example.com?message;body=hi"} m] $m \
+            [catch {tacky roster accept_invite -acc user@example.com -uri "xmpp:alice@example.com?roster;preauth=%zz"} m2] \
+            [llength [$_client.conn get_written]]
+    } -result {1 {not a roster invitation (query type is "message", not roster)} 1 0}
+
+test roster-accept-invite-authority-form {xmpp://account/jid?roster... names the inviter in its path} \
+    {*}$roster_common \
+    -body {
+        tacky roster accept_invite -acc user@example.com -uri "xmpp://user@example.com/Alice@Example.COM?roster;preauth=T"
+    } -result alice@example.com
+
+# -- XEP-0379: tokens expire, and the invitee approves the inviter back -----------
+
+test roster-invite-carries-an-expiry {an invitation expires after -ttl, 7 days by default, never with 0} \
+    {*}$roster_common \
+    -body {
+        set now [clock seconds]
+        tacky roster invite -acc user@example.com
+        tacky roster invite -acc user@example.com -ttl 0 -reusable 1
+        set e [lmap i [tacky roster invites -acc user@example.com] { dict get $i expires }]
+        list [expr {abs([lindex $e 0] - ($now + 604800)) < 5}] [lindex $e 1]
+    } -result {1 0}
+
+test roster-expired-token-is-just-a-request {a subscribe carrying a token past its expiry is an ordinary request, and the token is gone} \
+    {*}$roster_common \
+    -body {
+        $_client roster SaveInvites [dict create OldTok [dict create reusable 0 expires [expr {[clock seconds] - 1}]]]
+        set ::ev ""
+        tacky listen roster <Subscribe> {apply {{ev} { set ::ev $ev }}}
+        $_client.conn feed [j presence -type subscribe -from bob@example.com/res {
+            j preauth -ns urn:xmpp:pars:0 -token OldTok
+        }]
+        update idletasks
+        list [dict get $::ev -preauth] [llength [$_client.conn get_written]] \
+            [llength [tacky roster invites -acc user@example.com]]
+    } -result {0 0 0}
+
+test roster-older-invite-store-still-reads {a token stored the old way (token -> reusable flag) is still ours, with no expiry} \
+    {*}$roster_common \
+    -body {
+        $_client roster SaveInvites {OldStyle 1}
+        tacky roster invites -acc user@example.com
+    } -result {{token OldStyle reusable 1 expires 0}}
+
+test roster-idn-contact-stored-by-alpha1-is-still-found \
+    {a contact stored under its xn-- domain, as 0.9.9-alpha1 kept it, is still found by that JID} \
+    {*}$roster_common \
+    -body {
+        [$_client roster S] commit [list [::tacky::storage::op_roster_put \
+            [$_client roster A] user@xn--mnchen-3ya.de -name "" \
+            -subscription both -ask "" -groups {} -approved 0]]
+        list [tacky roster subscription -acc user@example.com -jid user@xn--mnchen-3ya.de] \
+            [tacky roster subscription -acc user@example.com -jid User@XN--MNCHEN-3YA.DE]
+    } -result {both both}
+
+test roster-accept-invite-preapproves-the-inviter {with pre-approval offered, accepting an invitation also sends subscribed to the inviter} \
+    {*}$roster_common \
+    -body {
+        $_client.conn set_features {urn:xmpp:features:pre-approval}
+        tacky roster accept_invite -acc user@example.com -uri "xmpp:alice@example.com?roster;preauth=T"
+        roster_written_types
+    } -result {{iq set {}} {presence subscribe alice@example.com} {presence subscribed alice@example.com}}
+
+test roster-accept-invite-approves-the-inviters-request {without pre-approval, the inviter's subscribe back is approved on arrival, once, and a stranger's is not} \
+    {*}$roster_common \
+    -body {
+        tacky roster accept_invite -acc user@example.com -uri "xmpp:alice@example.com?roster;preauth=T"
+        set ::evs {}
+        tacky listen roster <Subscribe> {apply {{ev} { lappend ::evs [list [dict get $ev -jid] [dict get $ev -preauth]] }}}
+        $_client.conn clear
+        $_client.conn feed [j presence -type subscribe -from eve@example.com/x]
+        $_client.conn feed [j presence -type subscribe -from alice@example.com/phone]
+        $_client.conn feed [j presence -type subscribe -from alice@example.com/phone]
+        update idletasks
+        list [roster_written_types] $::evs
+    } -result {{{presence subscribed alice@example.com}} {{eve@example.com 0} {alice@example.com 1} {alice@example.com 0}}}

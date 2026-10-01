@@ -1,0 +1,236 @@
+# Test of the tackykeyring extension under tclsh 9 and of the typed Tcl
+# layer over it (lib/tackykeyring/tackykeyring.tcl, package tacky::keyring).
+# No tcltest (its 9.1 package is broken on this machine, see tests/run.tcl);
+# plain asserts like the sibling suites.
+#
+# Covered: the command surface and its arity, the errorcode shape, the
+# keyring file through every secret kind (new, unwrap, a wrong secret,
+# set_slot, clear_slot and the last slot, autolock, pending_rekey, exists,
+# delete), the primitives the sealed backup is built from (argon2id
+# determinism and a known answer, seal/open and a tampered box, random), the
+# Tcl layer's own argument checks, and the profile lock.
+#
+# Usage: tclsh9.0 test_tackykeyring.tcl /path/to/ext-tcl9/tackykeyring
+set extdir [file normalize [lindex $argv 0]]
+lappend auto_path $extdir
+set here [file dirname [file normalize [info script]]]
+# The typed layer, from the checkout (its package index is lib/'s, which is
+# not on this suite's path).
+source [file join $here .. .. .. lib tackykeyring tackykeyring.tcl]
+
+set fails 0
+proc check {name cond} {
+    if {[uplevel 1 [list expr $cond]]} { puts "ok   $name" } else { puts "FAIL $name"; incr ::fails }
+}
+proc errname {script} {
+    if {[catch [list uplevel 1 $script] msg]} {
+        if {[lindex $::errorCode 0] eq "ATCL"} { return [lindex $::errorCode 3] }
+        return TCL
+    }
+    return OK
+}
+proc errmsg {script} {
+    if {[catch [list uplevel 1 $script] msg]} { return $msg }
+    return ""
+}
+proc hex {bytes} { binary encode hex $bytes }
+
+set tmp [expr {[info exists ::env(TMPDIR)] ? $::env(TMPDIR) : "/tmp"}]
+set dir [file join $tmp tackykeyring-test-[pid]]
+file delete -force $dir
+file mkdir $dir
+set keys [file join $dir store.keys]
+
+# =============================================================================
+puts "-- package and command surface"
+check "package version" {[package present tackykeyring] eq "0.1"}
+check "the typed layer is tacky::keyring" {[package present tacky::keyring] eq "0.1"}
+check "three commands from the extension" {[lsort [info commands ::tackykeyring::call]] eq {::tackykeyring::call} && [info commands ::tackykeyring::lock_profile] ne "" && [info commands ::tackykeyring::unlock_profile] ne ""}
+check "call is wrong # args without a document" {[string match {wrong # args*} [errmsg {tackykeyring::call exists}]]}
+check "call is wrong # args with a third argument" {[string match {wrong # args*} [errmsg {tackykeyring::call exists {{}} x}]]}
+check "an unknown method is ARG" {[errname {tackykeyring::call nope {{}}}] eq "ARG"}
+check "errorcode is {ATCL tackykeyring <int> NAME}" {[catch {tackykeyring::call nope {{}}}] && [lrange $::errorCode 0 1] eq {ATCL tackykeyring} && [string is integer [lindex $::errorCode 2]] && [lindex $::errorCode 2] == 1}
+check "what is not JSON is ARG" {[errname {tackykeyring::call exists {not json}}] eq "ARG"}
+check "a document missing its fields is ARG" {[errname {tackykeyring::call exists {{}}}] eq "ARG"}
+check "the raw call answers JSON" {[string match {*"exists":false*} [tackykeyring::call exists "{\"path\":\"$keys\"}"]]}
+
+# =============================================================================
+puts "-- the keyring file: passphrase"
+check "no file yet" {![tackykeyring::exists $keys]}
+check "info on a missing file is an error" {[errname {tackykeyring::info $keys}] in {IO ARG OTHER}}
+check "unwrap on a missing file is an error" {[errname {tackykeyring::unwrap $keys {kind passphrase secret x}}] in {IO ARG OTHER}}
+set pass [dict create kind passphrase secret "correct horse é battery"]
+set dek [tackykeyring::new $keys $pass]
+check "new hands back a 32-byte dek" {[string length $dek] == 32}
+check "and writes the file" {[tackykeyring::exists $keys] && [file exists $keys]}
+set info [tackykeyring::info $keys]
+check "info: one software slot, no autolock, no pending rekey" {[dict get $info slots] eq {passphrase} && [dict get $info hardware] eq {} && [dict get $info autolock] == 0 && [dict get $info pending_rekey] == 0}
+check "unwrap with the passphrase gives the dek back" {[tackykeyring::unwrap $keys $pass] eq $dek}
+check "a wrong passphrase is WRONG_SECRET" {[errname {tackykeyring::unwrap $keys {kind passphrase secret wrong}}] eq "WRONG_SECRET"}
+check "a slot that is not there is ARG, not WRONG_SECRET" {[errname {tackykeyring::unwrap $keys {kind pin secret 1234}}] eq "ARG"}
+check "the dek is not derived from the passphrase: a second keyring differs" {[tackykeyring::new [file join $dir other.keys] $pass] ne $dek}
+
+puts "-- pin, device, pin_device"
+set pin [dict create kind pin secret 1234]
+tackykeyring::set_slot $keys $pin $dek
+set info [tackykeyring::info $keys]
+check "set_slot adds the pin slot" {[lsort [dict get $info slots]] eq {passphrase pin}}
+check "a pin slot brings the default autolock" {[dict get $info autolock] == 900}
+check "the pin unwraps the same dek" {[tackykeyring::unwrap $keys $pin] eq $dek}
+check "a wrong pin is WRONG_SECRET" {[errname {tackykeyring::unwrap $keys {kind pin secret 0000}}] eq "WRONG_SECRET"}
+set device [tackykeyring::random 32]
+set dev [dict create kind device device $device]
+tackykeyring::set_slot $keys $dev $dek
+set info [tackykeyring::info $keys]
+# `hardware` names the slots that need the device key *beside* a typed
+# secret (Keyring::is_hardware): a plain device slot is not one.
+check "a device slot is a slot, not a hardware-bound one" {[lsort [dict get $info slots]] eq {device passphrase pin} && [dict get $info hardware] eq {}}
+check "the device key unwraps" {[tackykeyring::unwrap $keys $dev] eq $dek}
+check "another device key is WRONG_SECRET" {[errname {tackykeyring::unwrap $keys [dict create kind device device [tackykeyring::random 32]]}] eq "WRONG_SECRET"}
+set pindev [dict create kind pin_device secret 1234 device $device]
+tackykeyring::set_slot $keys $pindev $dek
+set info [tackykeyring::info $keys]
+check "pin_device replaces the pin slot and makes it hardware" {[lsort [dict get $info slots]] eq {device passphrase pin} && [dict get $info hardware] eq {pin}}
+check "pin_device unwraps" {[tackykeyring::unwrap $keys $pindev] eq $dek}
+check "the pin alone is refused as ARG, told the slot is device-bound" {[errname {tackykeyring::unwrap $keys $pin}] eq "ARG" && [string match {*bound to this device*} [errmsg {tackykeyring::unwrap $keys $pin}]]}
+check "the pin with another device does not either" {[errname {tackykeyring::unwrap $keys [dict create kind pin_device secret 1234 device [tackykeyring::random 32]]}] eq "WRONG_SECRET"}
+check "set_slot refuses a dek that is not the one the keyring wraps" {[errname {tackykeyring::set_slot $keys $pin [tackykeyring::random 32]}] eq "ARG" && [tackykeyring::unwrap $keys $pindev] eq $dek}
+tackykeyring::set_slot $keys $pin $dek
+
+puts "-- clear_slot"
+tackykeyring::clear_slot $keys device
+check "clear_slot removes it" {[lsort [dict get [tackykeyring::info $keys] slots]] eq {passphrase pin}}
+check "clearing a slot that is not there is ARG" {[errname {tackykeyring::clear_slot $keys device}] eq "ARG"}
+tackykeyring::clear_slot $keys pin
+check "down to one slot" {[dict get [tackykeyring::info $keys] slots] eq {passphrase}}
+check "the last slot cannot be cleared" {[errname {tackykeyring::clear_slot $keys passphrase}] eq "ARG" && [string match {*only way*} [errmsg {tackykeyring::clear_slot $keys passphrase}]]}
+check "and it still unwraps" {[tackykeyring::unwrap $keys $pass] eq $dek}
+
+puts "-- autolock and pending_rekey"
+check "without a pin the autolock is back to 0" {[dict get [tackykeyring::info $keys] autolock] == 0}
+tackykeyring::set_autolock $keys 60
+check "set_autolock is kept" {[dict get [tackykeyring::info $keys] autolock] == 60}
+tackykeyring::set_slot $keys $pin $dek
+check "and outranks the pin default" {[dict get [tackykeyring::info $keys] autolock] == 60}
+tackykeyring::set_autolock $keys 0
+check "0 is never" {[dict get [tackykeyring::info $keys] autolock] == 0}
+tackykeyring::set_pending_rekey $keys 1
+check "pending_rekey set" {[dict get [tackykeyring::info $keys] pending_rekey] == 1}
+tackykeyring::set_pending_rekey $keys false
+check "and cleared" {[dict get [tackykeyring::info $keys] pending_rekey] == 0}
+
+puts "-- exists and delete"
+tackykeyring::delete $keys
+check "delete removes the file" {![tackykeyring::exists $keys] && ![file exists $keys]}
+check "deleting again is not an error" {[errname {tackykeyring::delete $keys}] eq "OK"}
+check "new on a path whose directory is missing is IO" {[errname {tackykeyring::new [file join $dir nowhere deep.keys] $pass}] eq "IO"}
+
+# =============================================================================
+puts "-- argon2id"
+# The secret is text (a passphrase, as the crate derives from it), the
+# salt bytes.
+set salt [binary format a16 somesalt]
+set k1 [tackykeyring::argon2id password $salt 64 2 1]
+check "32 bytes" {[string length $k1] == 32}
+check "deterministic" {[tackykeyring::argon2id password $salt 64 2 1] eq $k1}
+check "another salt, another key" {[tackykeyring::argon2id password [binary format a16 diffsalt] 64 2 1] ne $k1}
+check "another secret, another key" {[tackykeyring::argon2id passwore $salt 64 2 1] ne $k1}
+check "text crosses as UTF-8" {[tackykeyring::argon2id "p\u00e4ss" $salt 64 2 1] eq [tackykeyring::argon2id [encoding convertfrom utf-8 [encoding convertto utf-8 "p\u00e4ss"]] $salt 64 2 1] && [tackykeyring::argon2id "p\u00e4ss" $salt 64 2 1] ne [tackykeyring::argon2id "pass" $salt 64 2 1]}
+check "a salt shorter than 8 bytes is ARG" {[errname {tackykeyring::argon2id password short 64 2 1}] eq "ARG"}
+check "another cost, another key" {[tackykeyring::argon2id password $salt 64 3 1] ne $k1}
+# The reference implementation's known answer for Argon2id v1.3
+# (test.c: t=2, m=2^16 KiB, p=1, "password", "somesalt").
+check "the reference vector" {[hex [tackykeyring::argon2id password somesalt 65536 2 1]] eq "09316115d5cf24ed5a15a31a3ba326e5cf32edc24702987c02b6566f61913cf7"}
+check "t=0 is refused" {[errname {tackykeyring::argon2id password $salt 64 0 1}] eq "ARG"}
+check "less than 8 KiB per lane is refused" {[errname {tackykeyring::argon2id password $salt 8 1 2}] eq "ARG"}
+check "more than the build's ceiling is refused before allocating" {[errname {tackykeyring::argon2id password $salt 2000000 1 1}] eq "ARG"}
+check "a negative parameter is ARG at the Tcl layer" {[errname {tackykeyring::argon2id password $salt 64 -1 1}] eq "ARG"}
+
+puts "-- seal and open"
+set key [tackykeyring::random 32]
+set nonce [tackykeyring::random 24]
+set plain [binary format c* {0 1 2 255 254 128 10 13 0 0 7}]
+set box [tackykeyring::seal $key $nonce "aad text" $plain]
+check "the box is the plaintext plus a 16-byte tag" {[string length $box] == [string length $plain] + 16}
+check "open gives the plaintext back" {[tackykeyring::open $key $nonce "aad text" $box] eq $plain}
+check "an empty message seals to a tag alone" {[string length [tackykeyring::seal $key $nonce "" ""]] == 16 && [tackykeyring::open $key $nonce "" [tackykeyring::seal $key $nonce "" ""]] eq ""}
+set bad [string replace $box 3 3 [binary format c [expr {[scan [string index $box 3] %c] ^ 1}]]]
+check "a flipped bit is TAMPERED" {[errname {tackykeyring::open $key $nonce "aad text" $bad}] eq "TAMPERED"}
+check "other aad is TAMPERED" {[errname {tackykeyring::open $key $nonce "aad" $box}] eq "TAMPERED"}
+check "another key is TAMPERED" {[errname {tackykeyring::open [tackykeyring::random 32] $nonce "aad text" $box}] eq "TAMPERED"}
+check "another nonce is TAMPERED" {[errname {tackykeyring::open $key [tackykeyring::random 24] "aad text" $box}] eq "TAMPERED"}
+check "a truncated box is TAMPERED" {[errname {tackykeyring::open $key $nonce "aad text" [string range $box 0 end-1]}] eq "TAMPERED"}
+check "a box shorter than a tag is TAMPERED or ARG" {[errname {tackykeyring::open $key $nonce "aad text" abc}] in {TAMPERED ARG}}
+check "a 16-byte key is ARG" {[errname {tackykeyring::seal [tackykeyring::random 16] $nonce "" $plain}] eq "ARG"}
+check "a 12-byte nonce is ARG" {[errname {tackykeyring::seal $key [tackykeyring::random 12] "" $plain}] eq "ARG"}
+check "the same box twice: deterministic under one nonce" {[tackykeyring::seal $key $nonce "aad text" $plain] eq $box}
+
+puts "-- random"
+check "random 16 is 16 bytes" {[string length [tackykeyring::random 16]] == 16}
+check "random 0 is empty" {[tackykeyring::random 0] eq ""}
+check "two draws differ" {[tackykeyring::random 32] ne [tackykeyring::random 32]}
+check "random -1 is ARG" {[errname {tackykeyring::random -1}] eq "ARG"}
+check "random x is ARG" {[errname {tackykeyring::random x}] eq "ARG"}
+
+# =============================================================================
+puts "-- the Tcl layer's own checks"
+check "a secret that is not a dict is ARG" {[errname {tackykeyring::new $keys "\{"}] eq "ARG"}
+check "a secret without a kind is ARG" {[errname {tackykeyring::new $keys {secret x}}] eq "ARG"}
+check "an unknown kind is ARG and named" {[errname {tackykeyring::new $keys {kind key secret x}}] eq "ARG" && [string match {*unknown kind "key"*} [errmsg {tackykeyring::new $keys {kind key secret x}}]]}
+check "a device kind without its key is ARG" {[errname {tackykeyring::new $keys {kind device}}] eq "ARG"}
+check "a device key of the wrong length is ARG" {[errname {tackykeyring::new $keys {kind device device short}}] eq "ARG"}
+check "a passphrase without text is the crate's ARG" {[errname {tackykeyring::new $keys {kind passphrase}}] eq "ARG"}
+check "set_slot with a 31-byte dek is ARG" {[errname {tackykeyring::set_slot $keys $pass [tackykeyring::random 31]}] eq "ARG"}
+check "clear_slot with an unknown slot name is ARG" {[errname {tackykeyring::clear_slot $keys pin_device}] eq "ARG"}
+check "set_autolock wants a count" {[errname {tackykeyring::set_autolock $keys soon}] eq "ARG"}
+check "set_pending_rekey wants a boolean" {[errname {tackykeyring::set_pending_rekey $keys maybe}] eq "ARG"}
+check "the checks come before any file is touched" {![file exists $keys]}
+check "wrong arity at the Tcl layer is a Tcl error" {[errname {tackykeyring::new $keys}] eq "TCL" && [errname {tackykeyring::seal $key $nonce}] eq "TCL"}
+
+# =============================================================================
+puts "-- the profile lock"
+check "lock_profile is wrong # args without a dir" {[string match {wrong # args*} [errmsg {tackykeyring::lock_profile}]]}
+check "unlock_profile is wrong # args without a handle" {[string match {wrong # args*} [errmsg {tackykeyring::unlock_profile}]]}
+set L [tackykeyring::lock_profile $dir label-one]
+check "lock_profile hands back a handle" {[regexp {^tackykeyringlock\d+$} $L]}
+set f [open [file join $dir .lock]]; set stamp [split [string trim [read $f]] \n]; close $f
+check "and stamps the holder's pid and label" {[lindex $stamp 0] == [pid] && [lindex $stamp 1] eq "label-one"}
+check "a second lock on the same profile is LOCK_HELD, naming the holder" {[errname {tackykeyring::lock_profile $dir label-two}] eq "LOCK_HELD" && [string match "*label-one (pid [pid])*" [errmsg {tackykeyring::lock_profile $dir label-two}]]}
+check "the errorcode's package is tackykeyring" {[catch {tackykeyring::lock_profile $dir}] && [lrange $::errorCode 0 1] eq {ATCL tackykeyring}}
+tackykeyring::unlock_profile $L
+check "after unlock the profile can be taken again" {[errname {set L2 [tackykeyring::lock_profile $dir]}] eq "OK"}
+check "unlock of an unknown handle is BAD_HANDLE" {[errname {tackykeyring::unlock_profile tackykeyringlock999}] eq "BAD_HANDLE"}
+check "unlock twice is BAD_HANDLE" {[errname {tackykeyring::unlock_profile $L}] eq "BAD_HANDLE"}
+check "a directory that does not exist is LOCK_IO" {[errname {tackykeyring::lock_profile [file join $dir nowhere]}] eq "LOCK_IO"}
+# Deleting an interpreter releases what it held.
+set kid [interp create]
+$kid eval [list lappend auto_path $extdir]
+$kid eval {package require tackykeyring}
+tackykeyring::unlock_profile $L2
+$kid eval [list tackykeyring::lock_profile $dir kid]
+check "the child holds the profile" {[errname {tackykeyring::lock_profile $dir}] eq "LOCK_HELD"}
+interp delete $kid
+check "deleting the child releases it" {[errname {set L3 [tackykeyring::lock_profile $dir]}] eq "OK"}
+tackykeyring::unlock_profile $L3
+set L4 [tackykeyring::lock_profile $dir ""]
+check "a holder stamped with no label is named by its pid alone" {[string match "*is already open by pid [pid]" [errmsg {tackykeyring::lock_profile $dir}]]}
+tackykeyring::unlock_profile $L4
+# The directory name is Tcl's text, and what the OS is handed has to be its
+# native form: on Windows the ANSI CreateFileA read Tcl's UTF-8 in the code
+# page, so a profile under C:\Users\Jürgen was a path that does not exist.
+# A system encoding other than UTF-8 makes the same mismatch here: the
+# directory Tcl creates is named in it, and the lock has to find it.
+set savedEnc [encoding system]
+encoding system iso8859-1
+set wide [file join $dir J\u00fcrgen]
+file mkdir $wide
+set r [errname {set L5 [tackykeyring::lock_profile $wide]}]
+check "a profile whose name is not ASCII is locked where Tcl put it" {$r eq "OK" && [file exists [file join $wide .lock]]}
+check "and a second lock on it is LOCK_HELD, naming the holder" {[errname {tackykeyring::lock_profile $wide}] eq "LOCK_HELD" && [string match "*(pid [pid])*" [errmsg {tackykeyring::lock_profile $wide}]]}
+catch {tackykeyring::unlock_profile $L5}
+encoding system $savedEnc
+
+file delete -force $dir
+puts ""
+if {$fails} { puts "$fails FAILED"; exit 1 }
+puts "all ok"

@@ -1,0 +1,606 @@
+
+if 0 {
+    MAM (XEP-0313) query engine.
+
+    Sends MAM IQ queries, collects streamed <result> messages by queryid,
+    processes the <fin> IQ response, and calls back with parsed results.
+
+    Usage:
+        set qid [$client mam query -with juliet@capulet.li -before {} -max 50 \
+                      -command [list mycallback]]
+        $client mam query -with juliet@capulet.li -start 2020-01-01T00:00:00Z \
+                   -fulltext "hello" -max 50 -command [list mycallback]
+        $client mam cancel $qid
+
+    The callback receives a dict:
+        messages  - list of raw <result> node dicts (as returned by xsearch)
+        complete  - 1 if archive start/end reached
+        first     - RSM first stanza-id
+        last      - RSM last stanza-id
+
+    For MUC archives, pass -to $roomJid (no -with).
+    For DM archives on user's server, omit -to (or pass -with $contactJid).
+}
+
+snit::type taco_mam {
+    option -client -readonly yes
+
+    variable client
+    variable Results     ;# array: Results($queryId) = list of <result> node dicts
+    variable Callbacks   ;# array: Callbacks($queryId) = command prefix
+    variable Archives    ;# array: Archives($queryId) = bare archive JID ("" = own archive)
+    variable FieldCache  ;# array: FieldCache($target) = fulltext field name or ""
+
+    # The resource is persisted (account.tcl `resource`), so a later run or a
+    # second tacky answers to the same full JID and receives whatever the
+    # archives queued for it. A bare counter restarts at 1 each run, so the
+    # Nth query of two sessions names different archives under one id, and a
+    # room's page arrives against another room's query, where it is refused
+    # and lost. Minted once, not per session: a resumed query is answered
+    # with the id we already sent.
+    variable idTag ""
+    variable idCounter 0
+
+    typevariable KnownFulltextFields [list withtext {{urn:xmpp:fulltext:0}fulltext}]
+
+    constructor {args} {
+        $self configurelist $args
+        set client $options(-client)
+        array set Results {}
+        array set Callbacks {}
+        array set Archives {}
+        array set FieldCache {}
+        binary scan [tacky::omemo::random 8] H* idTag
+        $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
+        # An interruption the session retries by itself (LIVENESS.md §4) is
+        # a disconnect as far as the cache goes: the next stream may be a
+        # fresh bind to a server that answers the form differently.
+        $client bus subscribe $self <Interrupted> [mymethod OnDisconnect]
+    }
+
+    destructor {
+        catch {$client bus unsubscribe $self}
+    }
+
+    # Only the field cache is session state. A query has to outlive the drop:
+    # iq keeps its handler and re-arms the timer on connect, so either
+    # resumption replays it or the timeout answers it - and OnFin bails on a
+    # missing Callbacks entry, so dropping one here loses both.
+    method OnDisconnect {args} {
+        array unset FieldCache
+    }
+
+    # =================================================================
+    # Public API
+    # =================================================================
+
+    # query ?-with jid? ?-to jid? ?-start ts? ?-end ts? ?-fulltext str?
+    #        ?-before sid? ?-after sid? ?-max n? -command cmd
+    # Returns queryId (use as cancellation token)
+    # -start/-end are XEP-0082 timestamps (e.g. 2020-01-01T00:00:00Z)
+    method query {args} {
+        set defaults [dict create -with "" -to "" -start "" -end "" -fulltext "" \
+                  -after "" -max "" -field-var "" -command ""]
+        set opts [dict merge $defaults $args]
+
+        set queryId mam-$idTag-[incr idCounter]
+
+        # Track -before presence (special: empty string = "before end")
+        dict set opts -has-before [dict exists $opts -before]
+        if {![dict exists $opts -before]} {
+            dict set opts -before ""
+        }
+
+        set Results($queryId) {}
+        set Callbacks($queryId) [dict get $opts -command]
+        set archiveTo [dict get $opts -to]
+        set Archives($queryId) [expr {$archiveTo eq "" \
+            ? "" : [jid norm [jid bare $archiveTo]]}]
+
+        set ftVal [dict get $opts -fulltext]
+        set cacheKey [dict get $opts -to]
+        set fieldVar [dict get $opts -field-var]
+
+        if {$fieldVar ne ""} {
+            # Explicit field var — skip discovery
+            $self SendQuery $queryId $opts
+        } elseif {$ftVal ne "" && ![info exists FieldCache($cacheKey)]} {
+            # Discover fulltext field before sending query
+            set ffArgs [list -command [mymethod OnFieldsThenQuery $queryId $opts]]
+            if {$cacheKey ne ""} {
+                lappend ffArgs -to $cacheKey
+            }
+            $self formfields {*}$ffArgs
+        } else {
+            $self SendQuery $queryId $opts
+        }
+
+        return $queryId
+    }
+
+    # discover_fields ?-to jid?
+    # Eagerly discover fulltext field name for a target.
+    # No-op if already cached. A tokened call hears -command with "" once
+    # the fields are known (at once when they were).
+    method discover_fields {args} {
+        set defaults [dict create -to "" -command ""]
+        set opts [dict merge $defaults $args]
+        set toJid [dict get $opts -to]
+        set callback [dict get $opts -command]
+
+        if {[info exists FieldCache($toJid)]} {
+            if {$callback ne ""} { {*}$callback "" }
+            return
+        }
+
+        set ffArgs [list -command [mymethod OnDiscoverFields $toJid $callback]]
+        if {$toJid ne ""} {
+            lappend ffArgs -to $toJid
+        }
+        $self formfields {*}$ffArgs
+    }
+
+    # fulltextVar ?target?
+    # Returns cached fulltext field name for target, or "" if not cached.
+    method fulltextVar {{target ""}} {
+        if {[info exists FieldCache($target)]} {
+            return $FieldCache($target)
+        }
+        return ""
+    }
+
+    # fulltext_supported -chat $jid -command cb
+    # Whether this chat's archive advertises a fulltext field, discovering
+    # and caching it first when unknown. Routes like queryChat: a room asks
+    # its own archive, a DM the user's. Callback receives a boolean.
+    method fulltext_supported {args} {
+        set defaults [dict create -chat "" -command ""]
+        set opts [dict merge $defaults $args]
+        set callback [dict get $opts -command]
+        if {![regexp {(.*)\?join$} [dict get $opts -chat] -> target]} {
+            set target ""
+        }
+
+        if {[info exists FieldCache($target)]} {
+            {*}$callback [expr {$FieldCache($target) ne ""}]
+            return
+        }
+
+        set ffArgs [list -command [mymethod OnSupportedFields $target $callback]]
+        if {$target ne ""} {
+            lappend ffArgs -to $target
+        }
+        $self formfields {*}$ffArgs
+    }
+
+    method OnSupportedFields {target callback fields} {
+        $self CacheFields $target $fields [list apply {{self target callback} {
+            {*}$callback [expr {[$self fulltextVar $target] ne ""}]
+        }} $self $target $callback]
+    }
+
+    # queryChat $chatJid ?extra-args...?
+    # Convenience: routes to MUC or DM based on ?join suffix
+    method queryChat {chatJid args} {
+        if {[regexp {(.*)\?join$} $chatJid -> mucjid]} {
+            $self query -to $mucjid {*}$args
+        } else {
+            $self query -with $chatJid {*}$args
+        }
+    }
+
+    method cancel {queryId} {
+        unset -nocomplain Results($queryId)
+        unset -nocomplain Callbacks($queryId)
+        unset -nocomplain Archives($queryId)
+    }
+
+    # =================================================================
+    # Private: Field Discovery & Query Sending
+    # =================================================================
+
+    method SendQuery {queryId opts} {
+        if {![info exists Callbacks($queryId)]} return
+
+        set withJid  [dict get $opts -with]
+        set startVal [dict get $opts -start]
+        set endVal   [dict get $opts -end]
+        set ftVal    [dict get $opts -fulltext]
+        set hasBefore [dict get $opts -has-before]
+        set beforeVal [dict get $opts -before]
+        set afterVal [dict get $opts -after]
+        set maxVal   [dict get $opts -max]
+
+        # Resolve fulltext field name
+        set cacheKey [dict get $opts -to]
+        set fieldVar [dict get $opts -field-var]
+        if {$fieldVar ne ""} {
+            set ftVar $fieldVar
+        } elseif {[info exists FieldCache($cacheKey)]} {
+            set ftVar $FieldCache($cacheKey)
+        } else {
+            set ftVar [lindex $KnownFulltextFields 0]
+        }
+
+        # A search the archive can't run must not degrade into an unfiltered
+        # one: dropping the term here would return the tail of the archive as
+        # if every message matched.
+        if {$ftVal ne "" && $ftVar eq ""} {
+            set callback $Callbacks($queryId)
+            unset -nocomplain Results($queryId)
+            unset -nocomplain Callbacks($queryId)
+            unset -nocomplain Archives($queryId)
+            {*}$callback [dict create messages {} complete 0 first "" last "" \
+                error 1 error_condition fulltext-unsupported]
+            $client emit mam <QueryEnd> -id $queryId
+            return
+        }
+
+        set payload [j query -queryid $queryId -ns urn:xmpp:mam:2 {
+            j x -ns jabber:x:data -type submit {
+                j field -var FORM_TYPE -type hidden {
+                    j value -body urn:xmpp:mam:2
+                }
+                if {$withJid ne ""} {
+                    j field -var with {
+                        j value -body $withJid
+                    }
+                }
+                if {$startVal ne ""} {
+                    j field -var start {
+                        j value -body $startVal
+                    }
+                }
+                if {$endVal ne ""} {
+                    j field -var end {
+                        j value -body $endVal
+                    }
+                }
+                if {$ftVal ne "" && $ftVar ne ""} {
+                    j field -var $ftVar {
+                        j value -body $ftVal
+                    }
+                }
+            }
+            if {$maxVal ne "" || $hasBefore || $afterVal ne ""} {
+                j set -ns http://jabber.org/protocol/rsm {
+                    if {$maxVal ne ""} {
+                        j max -body $maxVal
+                    }
+                    if {$hasBefore} {
+                        j before -body $beforeVal
+                    }
+                    if {$afterVal ne ""} {
+                        j after -body $afterVal
+                    }
+                }
+            }
+        }]
+
+        set iqArgs [list -type set \
+                        -payload $payload \
+                        -command [mymethod OnFin $queryId]]
+        if {$cacheKey ne ""} {
+            lappend iqArgs -to $cacheKey
+        }
+
+        $client iq request {*}$iqArgs
+    }
+
+    method OnFieldsThenQuery {queryId opts fields} {
+        set cacheKey [dict get $opts -to]
+        $self CacheFields $cacheKey $fields [mymethod FieldsThenQuery $queryId $opts]
+    }
+
+    method FieldsThenQuery {queryId opts} {
+        if {![info exists Callbacks($queryId)]} {
+            return
+        }
+
+        $self SendQuery $queryId $opts
+    }
+
+    method OnDiscoverFields {cacheKey callback fields} {
+        $self CacheFields $cacheKey $fields \
+            [list apply {{callback} { if {$callback ne ""} { {*}$callback "" } }} $callback]
+    }
+
+    # Cache the archive's fulltext field from its form, then run $then. A form
+    # naming one we know settles it. One naming neither is asked the XEP-0431
+    # way as well: an archive advertising urn:xmpp:fulltext:0 in its
+    # disco#info takes the XEP's {urn:xmpp:fulltext:0}fulltext field whether
+    # or not its form lists it (XEP-0431 §3); one that does not has no
+    # fulltext search, and a search there answers `unsupported`.
+    method CacheFields {cacheKey fields {then ""}} {
+        foreach f $fields {
+            if {$f in $KnownFulltextFields} {
+                set FieldCache($cacheKey) $f
+                if {$then ne ""} { {*}$then }
+                return
+            }
+        }
+        if {$then eq ""} {
+            set FieldCache($cacheKey) ""
+            return
+        }
+        set to [expr {$cacheKey eq "" ? [jid bare [$client cget -jid]] : $cacheKey}]
+        $client iq request -type get -to $to \
+            -payload [j query -ns http://jabber.org/protocol/disco#info] \
+            -command [mymethod OnFulltextDisco $cacheKey $then]
+    }
+
+    method OnFulltextDisco {cacheKey then stanza} {
+        set feats {}
+        if {[xsearch $stanza -get @type] eq "result"} {
+            set feats [xsearch $stanza query -ns http://jabber.org/protocol/disco#info \
+                feature -gather @var]
+        }
+        set FieldCache($cacheKey) [expr {"urn:xmpp:fulltext:0" in $feats
+            ? "{urn:xmpp:fulltext:0}fulltext" : ""}]
+        {*}$then
+    }
+
+    # metadata ?-to jid? -command cmd
+    # Queries the MAM archive metadata (oldest/newest message info).
+    # Callback receives dict: start_id start_timestamp end_id end_timestamp
+    # Empty archive: all values are empty strings.
+    # IQ error: dict includes {error 1}.
+    method metadata {args} {
+        set defaults [dict create -to "" -command ""]
+        set opts [dict merge $defaults $args]
+
+        set payload [j metadata -ns urn:xmpp:mam:2]
+
+        set iqArgs [list -type get \
+                        -payload $payload \
+                        -command [mymethod OnMetadataResponse [dict get $opts -command]]]
+        set toJid [dict get $opts -to]
+        if {$toJid ne ""} {
+            lappend iqArgs -to $toJid
+        }
+
+        $client iq request {*}$iqArgs
+    }
+
+    method OnMetadataResponse {callback stanza} {
+        set iqType [xsearch $stanza -get @type]
+        if {$iqType eq "error"} {
+            set errText [xsearch $stanza error text -get body]
+            if {$errText eq ""} {
+                set errChild [xsearch $stanza error 0 -get node]
+                if {$errChild ne ""} {
+                    set errText [dict get $errChild tag]
+                }
+            }
+            {*}$callback [dict create \
+                start_id "" start_timestamp "" \
+                end_id "" end_timestamp "" \
+                error 1 error_text $errText]
+            return
+        }
+
+        set startId ""
+        set startTs ""
+        set endId ""
+        set endTs ""
+
+        set metaNode [xsearch $stanza metadata -ns urn:xmpp:mam:2]
+        if {$metaNode ne ""} {
+            set metaNode [lindex $metaNode 0]
+
+            set startStamp [xsearch $metaNode start -get @timestamp]
+            if {$startStamp ne ""} {
+                set startId [xsearch $metaNode start -get @id]
+                set startTs [ParseTimestamp $startStamp]
+            }
+
+            set endStamp [xsearch $metaNode end -get @timestamp]
+            if {$endStamp ne ""} {
+                set endId [xsearch $metaNode end -get @id]
+                set endTs [ParseTimestamp $endStamp]
+            }
+        }
+
+        {*}$callback [dict create \
+            start_id $startId start_timestamp $startTs \
+            end_id $endId end_timestamp $endTs]
+    }
+
+    # formfields ?-to jid? -command cmd
+    # Queries the MAM archive for supported query filter fields.
+    # Callback receives a list of field var names
+    # (e.g. {with start end {{urn:xmpp:fulltext:0}fulltext}}).
+    # On error, callback receives empty list.
+    method formfields {args} {
+        set defaults [dict create -to "" -command ""]
+        set opts [dict merge $defaults $args]
+
+        set payload [j query -ns urn:xmpp:mam:2]
+
+        set iqArgs [list -type get \
+                        -payload $payload \
+                        -command [mymethod OnFormFields [dict get $opts -command]]]
+        set toJid [dict get $opts -to]
+        if {$toJid ne ""} {
+            lappend iqArgs -to $toJid
+        }
+
+        $client iq request {*}$iqArgs
+    }
+
+    method OnFormFields {callback stanza} {
+        set iqType [xsearch $stanza -get @type]
+        if {$iqType eq "error"} {
+            {*}$callback {}
+            return
+        }
+
+        set queryNode [xsearch $stanza query -ns urn:xmpp:mam:2]
+        if {$queryNode eq ""} {
+            {*}$callback {}
+            return
+        }
+        set queryNode [lindex $queryNode 0]
+
+        set fields {}
+        set formNodes [xsearch $queryNode x -ns jabber:x:data]
+        if {[llength $formNodes] > 0} {
+            set formNode [lindex $formNodes 0]
+            xsearch $formNode field -script fieldNode {
+                set var [xsearch $fieldNode -get @var]
+                if {$var ne "" && $var ne "FORM_TYPE"} {
+                    lappend fields $var
+                }
+            }
+        }
+
+        {*}$callback $fields
+    }
+
+    # =================================================================
+    # Message Collection (called by messagemod for result stanzas)
+    # =================================================================
+
+    # Called when a <message> containing <result xmlns='urn:xmpp:mam:2'> arrives
+    method onResultMessage {stanza} {
+        set resultNode [xsearch $stanza result -ns urn:xmpp:mam:2]
+        if {$resultNode eq ""} { return 0 }
+        set resultNode [lindex $resultNode 0]
+        set queryId [xsearch $resultNode -get @queryid]
+        # A <result/> is an archive's answer to a query of ours and nothing
+        # else: one naming no query we have open (an answer to a query we
+        # cancelled or never sent, a peer's forgery) is dropped here rather
+        # than handed down the chain, where the <forwarded/> inside it would
+        # read as a message from whoever it names (XEP-0313 §5.1.2).
+        if {![info exists Results($queryId)]} {
+            jlog debug "Dropping MAM result for unknown query '$queryId'" -stanza $stanza
+            return 1
+        }
+
+        # XEP-0313 6: only accept results from the archive we queried.
+        # Own-archive results arrive with no from or our own bare JID.
+        set from [xsearch $stanza -get @from]
+        set archive ""
+        if {[info exists Archives($queryId)]} {
+            set archive $Archives($queryId)
+        }
+        if {$archive eq ""} {
+            set ok [jid fromMe $from [$client cget -jid]]
+        } else {
+            set ok [expr {[jid valid $from] && [jid matches-bare $from $archive]}]
+        }
+        if {!$ok} {
+            jlog error "Dropping MAM result from '$from' for archive '$archive'" \
+                -stanza $stanza
+            return 1
+        }
+
+        lappend Results($queryId) $resultNode
+        return 1
+    }
+
+    # =================================================================
+    # IQ Response (fin)
+    # =================================================================
+
+    method OnFin {queryId stanza} {
+        if {![info exists Callbacks($queryId)]} return
+
+        set callback $Callbacks($queryId)
+        set messages {}
+        if {[info exists Results($queryId)]} {
+            set messages $Results($queryId)
+        }
+
+        # Parse <fin>
+        set finNode [xsearch $stanza query -ns urn:xmpp:mam:2]
+        if {$finNode eq ""} {
+            set finNode [xsearch $stanza fin -ns urn:xmpp:mam:2]
+        }
+        set complete 0
+        set first ""
+        set last ""
+
+        if {$finNode ne ""} {
+            set finNode [lindex $finNode 0]
+            # xs:boolean: "true" or "1" (XEP-0313 §4.3's <fin complete/>).
+            set completeAttr [xsearch $finNode -get @complete]
+            if {$completeAttr in {true 1}} {
+                set complete 1
+            }
+            set first [xsearch $finNode set -ns http://jabber.org/protocol/rsm first -get body]
+            set last [xsearch $finNode set -ns http://jabber.org/protocol/rsm last -get body]
+        }
+
+        # Check IQ type for errors
+        set iqType [xsearch $stanza -get @type]
+
+        # Cleanup
+        unset -nocomplain Results($queryId)
+        unset -nocomplain Callbacks($queryId)
+        unset -nocomplain Archives($queryId)
+
+        if {$iqType eq "error"} {
+            set errCond ""
+            set condNode [xsearch $stanza error 0 -get node]
+            if {$condNode ne ""} {
+                set errCond [dict get $condNode tag]
+            }
+            {*}$callback [dict create messages {} complete 0 first "" last "" \
+                error 1 error_condition $errCond]
+            $client emit mam <QueryEnd> -id $queryId
+            return
+        }
+
+        {*}$callback [dict create \
+            messages $messages \
+            complete $complete \
+            first $first \
+            last $last]
+        # Fires AFTER the callback so consumers (e.g. taco_omemo's
+        # post-MAM flush) see whatever state the callback's per-result
+        # processing left behind. One emit per query — including the
+        # initial catchup query — so omemo's mamHadOmemo / Postponed
+        # bookkeeping closes the window at the right moment.
+        $client emit mam <QueryEnd> -id $queryId
+    }
+}
+
+# Parse XEP-0203 delay timestamp (ISO 8601) to epoch microseconds
+proc ParseTimestamp {stamp} {
+    # XEP-0082 DateTime: 2002-09-10T23:08:25Z, with optional fractional
+    # seconds (.123456) and a zone of Z or +hh:mm / -hh:mm (a stamp with no
+    # zone is read as UTC, as before). An offset is the local time's
+    # distance ahead of UTC, so it is taken off.
+    if {![regexp {^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(Z|([+-])(\d\d):(\d\d))?$} \
+            $stamp -> base frac zone sign oh om]} {
+        return ""
+    }
+    # Pad or truncate to 6 digits (microseconds)
+    set fracUs 0
+    if {$frac ne ""} {
+        set fracUs [scan [string range "${frac}000000" 0 5] %d]
+    }
+    if {[catch {clock scan $base -format "%Y-%m-%dT%H:%M:%S" -gmt 1} result]} {
+        return ""
+    }
+    if {$sign ne ""} {
+        scan $oh %d oh
+        scan $om %d om
+        if {$oh > 23 || $om > 59} { return "" }
+        set offset [expr {($oh * 3600 + $om * 60) * ($sign eq "-" ? -1 : 1)}]
+        set result [expr {$result - $offset}]
+    }
+    return [expr {$result * 1000000 + $fracUs}]
+}
+
+# Inverse of ParseTimestamp: epoch microseconds → ISO 8601 string
+proc FormatTimestampISO {us} {
+    set secs [expr {$us / 1000000}]
+    set fracUs [expr {$us % 1000000}]
+    set base [clock format $secs -format "%Y-%m-%dT%H:%M:%S" -gmt 1]
+    if {$fracUs != 0} {
+        return "${base}.[format %06d $fracUs]Z"
+    }
+    return "${base}Z"
+}

@@ -1,0 +1,2163 @@
+# Peer-to-peer file transfer: XEP-0234 Jingle File Transfer over a WebRTC
+# data channel (XEP-0343 as Conversations speaks it) with in-band bytestreams
+# (XEP-0261 over XEP-0047) as the floor. JINGLE-FT.md is the contract.
+#
+# Hosts never talk to this module: `message send_file` decides when a file
+# goes direct (message.tcl, DirectTarget: since 2026-09-28 nowhere but the
+# suites that switch it on) and calls `send` here; an offer that
+# arrives becomes a message row (message.tcl, insert_p2p_offer) and a transfer
+# of the file module, whose `file <Update>` events, `file accept` and `file
+# decline` are the host's whole view of it. `-transport p2p|ibb`, `-peer`
+# and `-message` (the row's timestamp) on those events say which row a
+# transfer belongs to.
+#
+# The wire, sending (we are the initiator):
+#
+#   session-initiate  <content creator=initiator senders=initiator name=MID>
+#                       <description xmlns=file-transfer:5><file>name size media-type
+#                         <hash algo=sha-256/> (of the wire bytes)</file></description>
+#                       [<security xmlns=jet:0 name=MID cipher=aes-128-gcm-nopadding type=axolotl><encrypted/></security>]
+#                       <transport xmlns=webrtc-datachannel:1 sctp-port max-message-size>
+#                         <transport xmlns=ice-udp:1 ufrag pwd><fingerprint/><candidate/>...</transport>
+#                       </transport>
+#                     | <transport xmlns=ibb:1 block-size sid/>
+#   transport-info    candidates, inside the same wrapper
+#   <- session-accept the peer's transport (the answer SDP) with the description echoed
+#   dataChannel open  -> the file, DATA_CHUNK at a time, DATA_WINDOW in flight
+#   session-info      <checksum name=MID><file><hash algo=sha-256/></file></checksum>  (of the wire bytes)
+#   <- session-info   <received name=MID/>, then <- session-terminate <success/>  -> done
+#   no word within DONE_GRACE_MS -> failed `unconfirmed` (no upload: the peer
+#   may hold the file); <- session-terminate <media-error/> -> the receiver
+#   refused bytes that did not verify, and the file goes by upload
+#
+#   ICE failed as the initiator, the peer speaks IBB and the file is small
+#   enough: transport-replace with an ibb transport; transport-accept
+#   restarts the pump over `ibb`. Anything else that ends the session
+#   before the last byte ends it `failed`, and the caller falls back to
+#   HTTP unless the peer said `decline` or `cancel`.
+#
+# Asking again (XEP-0234 §5): `file request_direct` on an offer's row that
+# ended without its file sends a session-initiate with senders=responder
+# and the <file/> the offer named (its hashes, and <range offset/> when the
+# start was kept); the device holding the file answers with a
+# session-accept and sends (it opens the IBB stream, or answers the data
+# channel the requester offered). Resuming (§6): a session-accept, or a
+# request, carrying <range offset=N/> makes the sender start at N. See the
+# section "Asking again" below for what is kept and what may be asked for.
+#
+# Receiving mirrors it: the initiate is parsed and the row inserted; a
+# contact's offer under the autofetch cap is accepted at once, another
+# waits `offered` for `file accept`/`file decline`; the accept stands up
+# the pc (or the ibb handler), the bytes land in a .part, and at the last
+# byte the session is `verifying`: the file is taken only once every hash
+# the sender gave -- the offer's <hash/>, a <checksum/> -- that we can
+# compute (file.tcl's hash_check: sha-256, sha-512, sha3-256, sha3-512)
+# matches; with none yet the checksum is waited for CHECKSUM_WAIT_MS. A
+# plain file with no hash we can compute (none in the offer, or only in
+# functions we lack, and no checksum by the end of the wait or the
+# sender's terminate: Dino may send none) is kept, marked unverified (a
+# JET file's GCM tag is its check). A mismatch ends the session
+# media-error with nothing filed; a match sends `received` and the
+# terminate, and the file module files the bytes under
+# `p2p:<sha-256 of the bytes as stored>/<name>` (file.tcl, p2p_land),
+# ciphertext with its key row for a JET transfer.
+#
+# JET (XEP-0391 + XEP-0396): the file key is a fresh 16-byte key wrapped in
+# an OMEMO key-transport message (the legacy profile's); the IV is the
+# message's header IV; the wire carries AES-128-GCM(key, iv, file) with the
+# 16-byte tag appended, so the wire size is the size plus sixteen and the
+# <size> stays the file's. The primitives are the omemo module's
+# `keyTransport` / `openKeyTransport` and tackyomemo's `media_encrypt_with`;
+# a build without them sends nothing direct in an OMEMO chat (the caller
+# falls back to HTTP, which has its own aesgcm) and answers a JET offer
+# with security-error.
+
+package require tackymedia
+package require tackyomemo
+
+snit::type taco_jinglefile {
+    option -client -readonly yes
+
+    typevariable NS_JINGLE  urn:xmpp:jingle:1
+    typevariable NS_FT      urn:xmpp:jingle:apps:file-transfer:5
+    typevariable NS_FT_ERR  urn:xmpp:jingle:apps:file-transfer:errors:0
+    typevariable NS_DC      urn:xmpp:jingle:transports:webrtc-datachannel:1
+    typevariable NS_ICE     urn:xmpp:jingle:transports:ice-udp:1
+    typevariable NS_IBB     urn:xmpp:jingle:transports:ibb:1
+    typevariable NS_IBB_XEP http://jabber.org/protocol/ibb
+    typevariable NS_JET     urn:xmpp:jingle:jet:0
+    typevariable NS_JET_OMEMO urn:xmpp:jingle:jet-omemo:0
+    typevariable NS_HASHES  urn:xmpp:hashes:2
+    typevariable NS_THUMBS  urn:xmpp:thumbs:1
+    typevariable NS_AXOLOTL eu.siacs.conversations.axolotl
+    typevariable JET_CIPHER urn:xmpp:ciphers:aes-128-gcm-nopadding:0
+    typevariable JET_KEY_LEN 16
+    typevariable GCM_TAG_LEN 16
+
+    typevariable IBB_MAX    1048576   ;# a bigger file over IBB would take minutes
+    typevariable IBB_BLOCK  4096
+    typevariable CONNECT_TIMEOUT_MS 60000
+    # An active transfer with no byte moving for this long has stalled: a
+    # peer gone quiet, a channel that stopped draining. It fails as a
+    # transport that died, as a connect that never came does.
+    typevariable STALL_TIMEOUT_MS   60000
+    typevariable OFFER_TTL_MS       600000
+    typevariable DONE_GRACE_MS      30000
+    # A received file with no hash yet waits this long after its last byte
+    # for the sender's <checksum/> (Verify): then a file with no hash we can
+    # compute is kept unverified. The
+    # checksum leaves right behind the last byte (SentEverything) and needs
+    # one trip through the server, well under a second on a live stream;
+    # ten seconds covers a slow link many times over, and stays a third of
+    # DONE_GRACE_MS so our receipt still reaches a sender that, like ours,
+    # gives up on it after that.
+    typevariable CHECKSUM_WAIT_MS   10000
+    typevariable ROW_MEMORY_MS      600000
+    typevariable MAX_PENDING_CANDIDATES 64
+    # Kept for asking again and resuming (Request, MaybeKeepPartial).
+    typevariable SENT_MAX     64
+    typevariable PARTIALS_MAX 8
+    typevariable SCTP_PORT 5000
+
+    variable client
+    variable Sessions   ;# sid -> dict (see NewSession)
+    variable RowBySid   ;# sid -> {chat ts}: rows this device made for an offer,
+                        ;# kept ROW_MEMORY_MS past the end for the announcement's merge
+    variable Fd         ;# array: sid -> open channel (the file being sent or received)
+
+    constructor args {
+        $self configurelist $args
+        set client $options(-client)
+        set Sessions [dict create]
+        set RowBySid [dict create]
+        array set Fd {}
+        $client caps addFeature $NS_FT
+        $client caps addFeature $NS_IBB
+        if {[$self HaveDataChannel]} {
+            $client caps addFeature $NS_DC
+        }
+        # Claimed only with a ratchet and the key-transport primitive behind
+        # it, as calls.tcl claims its draft.
+        if {[$self HaveJet]} {
+            $client caps addFeature $NS_JET
+            $client caps addFeature $NS_JET_OMEMO
+        }
+        $client bus subscribe $self <Ready> [mymethod OnFreshStream]
+    }
+
+    destructor {
+        catch {$client bus unsubscribe $self}
+        foreach sid [dict keys $Sessions] {
+            catch {$self Teardown $sid}
+        }
+        # Teardown arms the row memory's ForgetRow, and the offer and
+        # connect clocks of sessions it did not reach would fire too: all
+        # into a command gone with this instance (calls.tcl has the proc).
+        cancel_instance_timers $selfns
+    }
+
+    # =========================================================================
+    # What this build can do
+    # =========================================================================
+
+    method HaveDataChannel {} {
+        return [expr {![catch {::tacky::media capability dataChannel} v] && $v}]
+    }
+
+    # JET needs the omemo module's key-transport pair and tackyomemo's keyed
+    # cipher (stream O of JINGLE-FT.md); a build without either sends no
+    # direct file in an OMEMO chat.
+    method HaveJet {} {
+        if {![::taco::omemo::extension_present]} { return 0 }
+        if {[llength [info commands ::tacky::omemo::media_encrypt_with]] == 0} { return 0 }
+        return 1
+    }
+
+    # The features one resource of a bare JID advertises, {} when unknown.
+    method PeerFeatures {full} {
+        set bare [jid bare $full]
+        set res [jid resource $full]
+        set entries [$client presence resources -jid $bare]
+        if {![dict exists $entries $res]} { return {} }
+        set info [dict get $entries $res client]
+        if {$info eq "" || ![dict exists $info features]} { return {} }
+        return [dict get $info features]
+    }
+
+    # Which transports a transfer of $size bytes to $full may use, best
+    # first: `datachannel` when both ends have it, `ibb` when the peer
+    # speaks it and the file is small enough. {} means no direct transfer.
+    method Transports {full size} {
+        set feats [$self PeerFeatures $full]
+        if {$NS_FT ni $feats} { return {} }
+        set out {}
+        if {[$self HaveDataChannel] && $NS_DC in $feats} { lappend out datachannel }
+        if {$NS_IBB in $feats && $size <= $IBB_MAX} { lappend out ibb }
+        return $out
+    }
+
+    # The full JID a direct transfer of $size bytes to $bare would go to, or
+    # "": the highest-priority resource whose caps hold XEP-0234 and a
+    # transport we can use; a tie goes to the first in presence order.
+    method target {bare size} {
+        set best ""
+        set bestPri ""
+        dict for {res entry} [$client presence resources -jid $bare] {
+            set full $bare/$res
+            if {[llength [$self Transports $full $size]] == 0} continue
+            set pri [dict get $entry priority]
+            if {![string is integer -strict $pri]} { set pri 0 }
+            if {$best eq "" || $pri > $bestPri} {
+                set best $full
+                set bestPri $pri
+            }
+        }
+        return $best
+    }
+
+    # =========================================================================
+    # Sending
+    # =========================================================================
+
+    # send -id TS -chat CHAT -oid OID -to FULL -path P -att DICT -encrypt 0|1
+    #      -command CB
+    # Starts a direct transfer of the file at -path to -to. Returns 1 when a
+    # session was started (the -command will be called exactly once with
+    # `ok URL`, `failed REASON FALLBACK` or `cancelled`), 0 when nothing
+    # direct is possible right now and the caller should upload instead.
+    method send {args} {
+        array set opts {-id "" -chat "" -oid "" -to "" -path "" -att {} \
+            -encrypt 0 -command ""}
+        array set opts $args
+        set path $opts(-path)
+        set full $opts(-to)
+        if {$full eq "" || ![jid valid $full] || [jid resource $full] eq ""} { return 0 }
+        if {![file isfile $path] || ![file readable $path]} { return 0 }
+        set size [file size $path]
+        set transports [$self Transports $full $size]
+        if {[llength $transports] == 0} { return 0 }
+        set jet 0
+        set key ""
+        set iv ""
+        set enc ""
+        if {$opts(-encrypt)} {
+            if {![$self HaveJet]} { return 0 }
+            # XEP-0391 §3: JET only to a peer that says it speaks it, with
+            # the OMEMO envelope we wrap the key in. A peer without it would
+            # take the ciphertext for the file.
+            set feats [$self PeerFeatures $full]
+            if {$NS_JET ni $feats || $NS_JET_OMEMO ni $feats} { return 0 }
+            if {[catch {$client omemo keyTransport [jid bare $full] $JET_KEY_LEN} kt]} {
+                jlog inform "direct transfer to $full: no JET key ($kt); uploading instead"
+                return 0
+            }
+            set jet 1
+            set key [dict get $kt key]
+            set iv [dict get $kt iv]
+            set enc [dict get $kt enc]
+        }
+        set sid [$self NewSid]
+        set att $opts(-att)
+        set name [dict getdef $att name [file tail $path]]
+        if {$name eq ""} { set name [file tail $path] }
+        set mime [dict getdef $att mime [attachment_mime $name]]
+        set s [$self NewSession $sid $full 1 send]
+        dict set s transfer_id $opts(-id)
+        dict set s chat $opts(-chat)
+        dict set s oid $opts(-oid)
+        dict set s row_ts $opts(-id)
+        dict set s name $name
+        dict set s size $size
+        dict set s mime $mime
+        dict set s path $path
+        dict set s jet $jet
+        dict set s key $key
+        dict set s iv $iv
+        dict set s security $enc
+        dict set s cmd $opts(-command)
+        # XEP-0264 in the offer's <file/>: the host's thumbnail, served by
+        # cid (XEP-0231: an IQ has room for one payload, so the bytes are
+        # fetched, never inlined). Not under JET: the description and the
+        # fetch cross the server in clear, and the picture would with them.
+        if {!$jet} {
+            lassign [thumb_data_parts [dict getdef $att thumb ""]] tMime tData
+            if {$tData ne ""} {
+                set cid [$client file BobPublish -mime $tMime -data $tData]
+                if {$cid ne ""} {
+                    dict set s thumb [dict create cid $cid mime $tMime \
+                        width [dict getdef $att thumb_width 0] height [dict getdef $att thumb_height 0]]
+                }
+            }
+        }
+        dict set s transports $transports
+        dict set s transport [lindex $transports 0]
+        dict set Sessions $sid $s
+        # The bytes that cross: the file, or its ciphertext under the JET key.
+        if {$jet} {
+            if {[catch {$self EncryptToCache $sid $path $key $iv} wire]} {
+                dict unset Sessions $sid
+                jlog inform "direct transfer to $full: encrypt failed ($wire); uploading instead"
+                return 0
+            }
+            dict set Sessions $sid wirepath $wire
+        } else {
+            dict set Sessions $sid wirepath $path
+        }
+        dict set Sessions $sid wiresize [file size [dict get $Sessions $sid wirepath]]
+        # The hash the offer and the checksum carry: of the bytes that cross,
+        # which under JET is the ciphertext (a hash of the plaintext in a
+        # description the server reads would let it confirm a file it
+        # knows).
+        dict set Sessions $sid wire_hash [$self WireHash $sid [dict get $Sessions $sid wirepath]]
+        # A plain file sent is one its receiver may ask for again (Request).
+        if {!$jet} { $self KeepSent $sid }
+        $client file p2p_open -id $opts(-id) -direction upload \
+            -transport [$self TransportName [dict get $Sessions $sid transport]] \
+            -peer $full -total $size -path $path -sid $sid -message $opts(-id)
+        $self ArmConnectTimer $sid
+        if {[dict get $Sessions $sid transport] eq "datachannel"} {
+            dict set Sessions $sid state offering
+            $client extdisco fetch -command [mymethod StartOffer $sid]
+        } else {
+            dict set Sessions $sid ibb_sid [$self NewSid]
+            dict set Sessions $sid content_name file
+            dict set Sessions $sid state offering
+            $self ShipInitiate $sid [$self IbbTransportNode $sid]
+        }
+        return 1
+    }
+
+    # The initiator's pc: the channel is opened before the offer, and the
+    # offer arrives as a localDescription event (OnMediaEvent).
+    method StartOffer {sid iceServers} {
+        if {![dict exists $Sessions $sid]} return
+        if {[catch {$self CreatePc $sid $iceServers} err]} {
+            $self Fail $sid "media: $err" failed-transport 1
+            return
+        }
+        set pc [dict get $Sessions $sid pc]
+        ::tacky::media openDataChannel $pc -label file
+        if {![dict exists $Sessions $sid]} return
+        ::tacky::media setLocalDescription $pc -type offer
+    }
+
+    # The session-initiate: description, JET security, the transport node.
+    method ShipInitiate {sid transportNode} {
+        set s [dict get $Sessions $sid]
+        set me [$client cget -jid]
+        set cname [dict get $s content_name]
+        set jingle [j jingle -ns $NS_JINGLE -action session-initiate -sid $sid \
+                -initiator $me {
+            j content -creator initiator -senders [dict get $s senders] -name $cname {
+                j #as-is [$self DescriptionNode $s]
+                if {[dict get $s jet]} {
+                    # The element's own namespace: OMEMO 2 or legacy, as
+                    # omemo keyTransport chose for the peer.
+                    j security -ns $NS_JET -name $cname -cipher $JET_CIPHER \
+                            -type [dict get [dict get $s security] ns] {
+                        j #as-is [dict get $s security]
+                    }
+                }
+                j #as-is $transportNode
+            }
+        }]
+        jlog debug "direct transfer $sid: session-initiate to [dict get $s peer] ([dict get $s transport])"
+        $client iq request -type set -to [dict get $s peer] -payload $jingle \
+            -command [mymethod OnInitiateAck $sid]
+    }
+
+    method OnInitiateAck {sid stanza} {
+        if {![dict exists $Sessions $sid]} return
+        if {[xsearch $stanza -get @type] ne "error"} return
+        set condition [dict get [stanza_error $stanza] condition]
+        # A peer that answers with an error never had the session: the
+        # transport is not the fault, but nothing direct is possible.
+        $self Fail $sid "session-initiate rejected ($condition)" "" 1
+    }
+
+    # The session-accept from the peer: its transport is the answer for
+    # our pc, or the go-ahead for IBB.
+    method HandleSessionAccept {stanza jingle sid from} {
+        set s [dict get $Sessions $sid]
+        if {![dict get $s initiator]} {
+            $self IqError $stanza out-of-order
+            return
+        }
+        $self AckIq $stanza
+        # XEP-0234 §6: the receiver's <range/>, where it already has the
+        # file's start (a resumed transfer).
+        if {[dict get $s direction] eq "send"} {
+            $self TakeRange $sid [xsearch $jingle content description file -get node]
+        }
+        switch -- [dict get $s transport] {
+            datachannel {
+                set pc [dict get $s pc]
+                if {$pc eq ""} {
+                    $self Fail $sid "session-accept before our offer" failed-transport 1
+                    return
+                }
+                if {[catch {::jinglesdp::to_sdp $jingle -initiator 0} sdp]} {
+                    $self Fail $sid "malformed session-accept: $sdp" failed-application 1
+                    return
+                }
+                dict set Sessions $sid state connecting
+                ::tacky::media setRemoteDescription $pc -sdp $sdp -type answer
+                $self DrainCandidates $sid
+            }
+            ibb {
+                $self TakeIbbBlockSize $sid $jingle
+                dict set Sessions $sid state connecting
+                # The sender opens the stream: we for an offer; for our
+                # request the responder, whose <open/> the handler awaits.
+                if {[dict get $s direction] eq "send"} { $self IbbStartSending $sid }
+            }
+        }
+    }
+
+    # A <range offset/> in a <file/>: the sender starts there. Not under
+    # JET (the ciphertext is under this session's key, the start the
+    # receiver kept under another's), and only strictly inside the file; a
+    # <range/>'s length, a part of the file only, is not honoured: the rest
+    # of the file follows the offset, and the receiver checks the whole.
+    method TakeRange {sid fileNode} {
+        if {$fileNode eq ""} return
+        set off [xsearch $fileNode range -get @offset]
+        if {$off eq "" || [dict get $Sessions $sid jet]} return
+        if {[string is entier -strict $off] && $off > 0 && $off < [dict get $Sessions $sid wiresize]} {
+            dict set Sessions $sid range_offset $off
+        }
+    }
+
+    # XEP-0261 §2: the responder may answer a smaller block-size than the
+    # one offered, and the initiator then opens with that one. A larger one,
+    # or none, leaves ours.
+    method TakeIbbBlockSize {sid jingle} {
+        set ibb [xsearch $jingle content transport -ns $NS_IBB -get node]
+        if {$ibb eq ""} return
+        set bs [xsearch $ibb -get @block-size]
+        if {[string is integer -strict $bs] && $bs >= 1 && $bs < [dict get $Sessions $sid ibb_block]} {
+            dict set Sessions $sid ibb_block $bs
+        }
+    }
+
+    # =========================================================================
+    # Receiving
+    # =========================================================================
+
+    # A session-initiate carrying a file-transfer description (calls.tcl
+    # sends every such one here, and every action for a sid we hold).
+    method HandleSessionInitiate {stanza jingle sid from} {
+        if {[dict exists $Sessions $sid]} {
+            $self IqError $stanza conflict
+            return
+        }
+        if {![jid valid $from] || [jid resource $from] eq ""} {
+            $self IqError $stanza bad-request
+            return
+        }
+        set content [lindex [xsearch $jingle content -gather node] 0]
+        set desc [xsearch $content description -ns $NS_FT -get node]
+        set fileNode [xsearch $desc file -get node]
+        if {$content eq "" || $desc eq "" || $fileNode eq ""} {
+            $self IqError $stanza bad-request
+            return
+        }
+        set cname [xsearch $content -get @name]
+        set name [attachment_display_name [xsearch $fileNode name -get body]]
+        set size [xsearch $fileNode size -get body]
+        set mime [xsearch $fileNode media-type -get body]
+        if {$name eq "" || ![string is entier -strict $size] || $size < 0 || $cname eq ""} {
+            $self IqError $stanza bad-request
+            return
+        }
+        if {$mime eq ""} { set mime [attachment_mime $name] }
+        # XEP-0234 §5: senders=responder asks us for a file we hold.
+        if {[xsearch $content -get @senders] eq "responder"} {
+            $self HandleRequest $stanza $jingle $sid $from $content $fileNode
+            return
+        }
+        set bare [jid bare $from]
+        set s [$self NewSession $sid $from 0 recv]
+        dict set s content_name $cname
+        dict set s name $name
+        dict set s size $size
+        dict set s mime $mime
+        # The row goes under the sender's bare JID.
+        dict set s chat [jid norm $bare]
+        dict set s desc $desc
+        # XEP-0234 §5: the <hash/> the offer names, of the bytes that will
+        # cross (the ciphertext under JET), checked before the file is taken.
+        dict set s offered_hashes [hash_nodes $fileNode]
+        # JET: openable, or the session ends before anything else happens.
+        set security [xsearch $content security -ns $NS_JET -get node]
+        if {$security ne ""} {
+            set encNode [$client omemo FindEncrypted $security]
+            set cipher [xsearch $security -get @cipher]
+            set why ""
+            if {$encNode eq "" || $cipher ne $JET_CIPHER || ![$self HaveJet]} {
+                set why "no JET here"
+            } elseif {[xsearch $security -get @name] ne $cname} {
+                # XEP-0391 §4: the <security/> names the content it keys; one
+                # naming another is not this file's key.
+                set why "the security element names another content"
+            } elseif {[catch {$client omemo openKeyTransport $encNode $bare} kt]} {
+                set why $kt
+            } elseif {[dict get $kt status] ne "ok"} {
+                set why "[dict get $kt status] [dict getdef $kt reason {}]"
+            } elseif {[dict getdef $kt trust ""] in {untrusted compromised}} {
+                # The ratchet opened it, but from a device the user refused:
+                # a file from it is refused as its messages are.
+                set why "a device marked [dict get $kt trust]"
+            }
+            if {$why ne ""} {
+                jlog inform "direct transfer $sid from $from: cannot open its JET key ($why)"
+                $self AckIq $stanza
+                $self SendTerminate $sid $from security-error
+                return
+            }
+            dict set s jet 1
+            dict set s key [dict get $kt key]
+            dict set s iv [dict get $kt iv]
+            dict set s omemo_device [dict getdef $kt device ""]
+            dict set s omemo_trust [dict getdef $kt trust ""]
+        }
+        dict set s wiresize [expr {[dict get $s jet] ? $size + $GCM_TAG_LEN : $size}]
+        # The transport: the wrapper when we have a channel, else IBB.
+        set wrapped [xsearch $content transport -ns $NS_DC -get node]
+        set ibb [xsearch $content transport -ns $NS_IBB -get node]
+        if {$wrapped ne "" && [$self HaveDataChannel]
+                && [::jinglesdp::unwrap_transport $wrapped] ne ""} {
+            dict set s transport datachannel
+            dict set s offer $jingle
+        } elseif {$ibb ne "" && [xsearch $ibb -get @sid] ne ""} {
+            dict set s transport ibb
+            dict set s ibb_sid [xsearch $ibb -get @sid]
+            dict set s ibb_block [ibb_answer_block [xsearch $ibb -get @block-size] $IBB_BLOCK]
+        } else {
+            $self AckIq $stanza
+            $self SendTerminate $sid $from unsupported-transports
+            return
+        }
+        dict set Sessions $sid $s
+        $self AckIq $stanza
+        # The start of this very file from an earlier session with this
+        # peer, kept for a resume: the accept asks for the rest (<range/>).
+        $self TakePartial $sid
+        # The row, then the transfer the host sees it through.
+        set att [ShareAttachment -name $name -size $size -mime $mime]
+        dict set att url ""
+        dict set att p2p 1
+        dict set att p2p_sid $sid
+        # XEP-0264: the offer's thumbnail, drawn now when its bytes are kept
+        # already, else asked of the offerer once the row exists (Thumbnail).
+        set thumb [$self OfferedThumbnail $fileNode $s]
+        if {$thumb ne ""} {
+            dict set att thumb_width [dict get $thumb width]
+            dict set att thumb_height [dict get $thumb height]
+            set kept [$client file BobGet -cid [dict get $thumb cid]]
+            if {$kept ne {}} {
+                set uri [thumb_data_uri [dict get $thumb mime] [lindex $kept 1]]
+                if {$uri ne ""} { dict set att thumb $uri; set thumb "" }
+            }
+        }
+        set enc [expr {[dict get $s jet] ? "omemo" : ""}]
+        set ts [$client message insert_p2p_offer -chat [dict get $s chat] -from $from \
+            -att $att -encryption $enc]
+        dict set Sessions $sid row_ts $ts
+        dict set RowBySid $sid [list [dict get $s chat] $ts]
+        $self KeepOffer $sid
+        if {$thumb ne ""} {
+            $client file BobFetch -from $from -cid [dict get $thumb cid] \
+                -command [mymethod OnThumbnail [dict get $s chat] $ts [dict get $thumb mime]]
+        }
+        set id [$client file p2p_open -direction download \
+            -transport [$self TransportName [dict get $s transport]] \
+            -peer $from -total $size -sid $sid -message $ts]
+        dict set Sessions $sid transfer_id $id
+        if {[$client file AutofetchAllowed $from] && $size <= [$client file AutofetchMax]} {
+            $self Accept $sid
+            return
+        }
+        dict set Sessions $sid state offered
+        $client file p2pState $id offered
+        dict set Sessions $sid offer_timer \
+            [after $OFFER_TTL_MS [mymethod OnOfferExpired $sid]]
+    }
+
+    # {cid mime width height} of the XEP-0264 thumbnail an offer names by a
+    # cid, or "": none, one that is not a cid, a type we would not draw, or
+    # an offer under JET (whose picture must not cross the server in clear,
+    # which the fetch would make it).
+    method OfferedThumbnail {fileNode s} {
+        if {[dict get $s jet]} { return "" }
+        set t [xsearch $fileNode thumbnail -ns $NS_THUMBS -get node]
+        if {$t eq ""} { return "" }
+        set uri [xsearch $t -get @uri]
+        set mime [string tolower [xsearch $t -get @media-type]]
+        if {![regexp {^cid:(.+)$} $uri -> cid] || ![bob_cid_valid $cid] || ![is_thumb_mime $mime]} {
+            return ""
+        }
+        set out [dict create cid $cid mime $mime width 0 height 0]
+        foreach k {width height} {
+            set v [xsearch $t -get @$k]
+            if {[string is entier -strict $v] && $v > 0 && $v < 100000} { dict set out $k $v }
+        }
+        return $out
+    }
+
+    # The offer's thumbnail came back checked (file.tcl, BobFetch): onto
+    # its row, which may have outlived the session.
+    method OnThumbnail {chat ts mime blob} {
+        if {$blob eq {}} return
+        set uri [thumb_data_uri $mime [lindex $blob 1]]
+        if {$uri eq ""} return
+        catch {$client message MarkP2pThumb -chat $chat -timestamp $ts -thumb $uri}
+    }
+
+    method OnOfferExpired {sid} {
+        if {![dict exists $Sessions $sid]} return
+        if {[dict get $Sessions $sid state] ne "offered"} return
+        jlog inform "direct transfer $sid: offer unanswered, declined"
+        $self decline -sid $sid
+    }
+
+    # accept -sid SID (through `file accept -id`): stand the transport up.
+    method accept {args} {
+        array set opts {-sid ""}
+        array set opts $args
+        set sid $opts(-sid)
+        if {![dict exists $Sessions $sid]} { error "no such transfer" }
+        if {[dict get $Sessions $sid state] ne "offered"} return
+        $self Accept $sid
+    }
+
+    # decline -sid SID (through `file decline -id`).
+    method decline {args} {
+        array set opts {-sid ""}
+        array set opts $args
+        set sid $opts(-sid)
+        if {![dict exists $Sessions $sid]} { error "no such transfer" }
+        if {[dict get $Sessions $sid state] ne "offered"} return
+        set s [dict get $Sessions $sid]
+        $self SendTerminate $sid [dict get $s peer] decline
+        $self EndRow $sid declined
+        $client file p2pFail [dict get $s transfer_id] declined
+        $self Teardown $sid
+    }
+
+    method Accept {sid} {
+        set s [dict get $Sessions $sid]
+        catch {after cancel [dict get $s offer_timer]}
+        dict set Sessions $sid offer_timer ""
+        dict set Sessions $sid state connecting
+        $self ArmConnectTimer $sid
+        if {[catch {$self OpenPart $sid} err]} {
+            $self Fail $sid "cannot write: $err" failed-application 0
+            return
+        }
+        switch -- [dict get $s transport] {
+            datachannel { $client extdisco fetch -command [mymethod StartAnswer $sid] }
+            ibb {
+                # The handler first, so the peer's <open/> that follows the
+                # accept is expected; then the accept, echoing its transport.
+                $self IbbStartReceiving $sid
+                if {![dict exists $Sessions $sid]} return
+                $self ShipAccept $sid [j transport -ns $NS_IBB \
+                    -block-size [dict get $s ibb_block] -sid [dict get $s ibb_sid]]
+            }
+        }
+    }
+
+    # The responder's pc: the offer applied, the answer generated (by the
+    # backend for `autoAnswer`, else asked for), candidates drained.
+    method StartAnswer {sid iceServers} {
+        if {![dict exists $Sessions $sid]} return
+        set s [dict get $Sessions $sid]
+        # -initiator names the author of the content map (jinglesdp): the
+        # offer is the initiator's, and an answer read by the initiator the
+        # responder's (-initiator 0 at the session-accept and the
+        # transport-accept). A data-channel m-line carries no direction, so
+        # the flag changed nothing here while it was inverted.
+        if {[catch {::jinglesdp::to_sdp [dict get $s offer] -initiator 1} sdp]} {
+            $self Fail $sid "malformed session-initiate: $sdp" failed-application 0
+            return
+        }
+        if {[catch {$self CreatePc $sid $iceServers} err]} {
+            $self Fail $sid "media: $err" failed-transport 0
+            return
+        }
+        set pc [dict get $Sessions $sid pc]
+        ::tacky::media setRemoteDescription $pc -sdp $sdp -type offer
+        if {![dict exists $Sessions $sid]} return
+        if {![::tacky::media capability autoAnswer]} {
+            ::tacky::media setLocalDescription $pc -type answer
+            if {![dict exists $Sessions $sid]} return
+        }
+        $self DrainCandidates $sid
+    }
+
+    # The session-accept: the description echoed, our transport.
+    method ShipAccept {sid transportNode} {
+        set s [dict get $Sessions $sid]
+        set me [$client cget -jid]
+        set cname [dict get $s content_name]
+        set jingle [j jingle -ns $NS_JINGLE -action session-accept -sid $sid \
+                -responder $me {
+            j content -creator initiator -senders [dict get $s senders] -name $cname {
+                j #as-is [$self AcceptDescription $s]
+                j #as-is $transportNode
+            }
+        }]
+        $client iq request -type set -to [dict get $s peer] -payload $jingle \
+            -command [mymethod OnAcceptAck $sid]
+    }
+
+    method OnAcceptAck {sid stanza} {
+        if {![dict exists $Sessions $sid]} return
+        if {[xsearch $stanza -get @type] ne "error"} {
+            # Our accept of a request, over IBB: we hold the file, so the
+            # stream is ours to open, now that the requester has the accept.
+            set s [dict get $Sessions $sid]
+            if {[dict get $s direction] eq "send" && [dict get $s transport] eq "ibb"
+                    && [dict get $s state] eq "connecting"} {
+                $self IbbStartSending $sid
+            }
+            return
+        }
+        $self Fail $sid "session-accept rejected" "" 0
+    }
+
+    # The description a session-accept echoes: the offer's, with a <range/>
+    # added to its <file/> when we resume it.
+    method AcceptDescription {s} {
+        set desc [dict get $s desc]
+        set off [dict get $s range_offset]
+        if {$off <= 0 || [dict get $s direction] ne "recv"} { return $desc }
+        set kids {}
+        foreach k [dict get $desc children] {
+            if {[dict get $k tag] eq "file"} {
+                dict lappend k children [j range -ns $NS_FT -offset $off]
+            }
+            lappend kids $k
+        }
+        dict set desc children $kids
+        return $desc
+    }
+
+    # =========================================================================
+    # Asking again (XEP-0234 §5, senders=responder) and resuming (§6, <range/>)
+    # =========================================================================
+    #
+    # A received offer that named a hash we compute is remembered with its
+    # row (module state p2p_offer: the offering device, the file's name,
+    # size, type and hashes), and a plain file we sent with its row
+    # (p2p_sent, under the receiver's bare JID and the wire's sha-256, with
+    # the full JID it went to). When
+    # the transfer of such an offer ends without the file -- declined,
+    # cancelled, failed, expired -- the host may ask the offering device for
+    # it again (`file request_direct`, Request): a session-initiate with
+    # senders=responder whose <file/> names the hashes. The device serves
+    # it only from p2p_sent -- a file it sent to that same full JID (not
+    # another resource of the account: anyone the peer's server lets speak
+    # as one would otherwise have it), still at its path and still hashing
+    # to what was asked -- and answers
+    # anything else with cancel and <file-not-available/>; nothing else of
+    # its disk can be named. A JET file is neither remembered nor served
+    # (its bytes were under a key of that session only).
+    #
+    # A plain receive that fails after its first bytes keeps its .part
+    # (p2p_partial, under the peer's bare JID, the hash and the size; at
+    # most PARTIALS_MAX, the oldest dropped) unless the peer or the user
+    # ended it or the bytes did not verify. The next offer or request of
+    # the same file from that JID takes it: the accept, or the request,
+    # carries <range offset=N/>, and the sender starts at N. The whole file
+    # is verified at the end as ever.
+
+    # Request -chat CHAT -timestamp TS: ask the device that offered the
+    # row's file for it again. Answers the transfer's id, or an error
+    # saying why not.
+    method Request {args} {
+        array set opts {-chat "" -timestamp ""}
+        array set opts $args
+        set chat $opts(-chat)
+        set ts $opts(-timestamp)
+        set info [$self StateGet p2p_offer "$chat|$ts"]
+        if {$info eq ""} { error "no direct offer to ask again for" }
+        dict for {other os} $Sessions {
+            if {[dict get $os chat] eq $chat && [dict get $os row_ts] eq $ts} {
+                error "a transfer of it is in progress"
+            }
+        }
+        set peer [dict get $info peer]
+        set size [dict get $info size]
+        set transports [$self Transports $peer $size]
+        if {[llength $transports] == 0} {
+            error "the offering device is not online, or offers no transport we can use"
+        }
+        set sid [$self NewSid]
+        set s [$self NewSession $sid $peer 1 recv]
+        dict set s senders responder
+        dict set s chat $chat
+        dict set s row_ts $ts
+        dict set s name [dict get $info name]
+        dict set s size $size
+        dict set s mime [dict get $info mime]
+        dict set s offered_hashes [dict get $info hashes]
+        dict set s wiresize $size
+        dict set s transports $transports
+        dict set s transport [lindex $transports 0]
+        dict set Sessions $sid $s
+        dict set RowBySid $sid [list $chat $ts]
+        $self TakePartial $sid
+        if {[catch {$self OpenPart $sid} err]} {
+            dict unset Sessions $sid
+            error "cannot write: $err"
+        }
+        set id [$client file p2p_open -direction download \
+            -transport [$self TransportName [dict get $s transport]] \
+            -peer $peer -total $size -sid $sid -message $ts]
+        dict set Sessions $sid transfer_id $id
+        catch {$client message MarkP2pRetry -chat $chat -timestamp $ts -sid $sid}
+        $self ArmConnectTimer $sid
+        dict set Sessions $sid state offering
+        if {[dict get $s transport] eq "datachannel"} {
+            $client extdisco fetch -command [mymethod StartOffer $sid]
+        } else {
+            dict set Sessions $sid ibb_sid [$self NewSid]
+            dict set Sessions $sid content_name file
+            $self IbbStartReceiving $sid
+            if {[dict exists $Sessions $sid]} {
+                $self ShipInitiate $sid [$self IbbTransportNode $sid]
+            }
+        }
+        return $id
+    }
+
+    # A session-initiate with senders=responder: the peer asks for a file.
+    method HandleRequest {stanza jingle sid from content fileNode} {
+        set bare [jid norm [jid bare $from]]
+        set cname [xsearch $content -get @name]
+        set found ""
+        foreach pair [hash_nodes $fileNode] {
+            lassign $pair algo value
+            if {$algo ne "sha-256"} continue
+            set found [$self StateGet p2p_sent "$bare|sha-256|$value"]
+            if {$found ne ""} { set want $value; break }
+        }
+        # Asked by the very device it was sent to (an entry from before the
+        # device was kept names none, and is served to nobody), held, at its
+        # path, the same bytes: only then is it served.
+        if {$found ne "" && (![dict exists $found peer]
+                || [jid norm [dict get $found peer]] ne [jid norm $from]
+                || ![file isfile [dict get $found path]]
+                || [$self WireHash $sid [dict get $found path]] ne $want)} {
+            set found ""
+        }
+        if {$found eq "" || [llength [xsearch $content security -ns $NS_JET]] > 0} {
+            jlog inform "direct transfer $sid: $from asked for a file we do not hold for it"
+            $self AckIq $stanza
+            $self SendTerminate $sid $from cancel [j file-not-available -ns $NS_FT_ERR]
+            return
+        }
+        set s [$self NewSession $sid $from 0 send]
+        dict set s senders responder
+        dict set s content_name $cname
+        dict set s desc [xsearch $content description -ns $NS_FT -get node]
+        dict set s chat [dict get $found chat]
+        dict set s row_ts [dict get $found ts]
+        dict set s name [dict get $found name]
+        dict set s mime [dict get $found mime]
+        dict set s path [dict get $found path]
+        dict set s wirepath [dict get $found path]
+        dict set s size [file size [dict get $found path]]
+        dict set s wiresize [dict get $s size]
+        dict set s wire_hash $want
+        set wrapped [xsearch $content transport -ns $NS_DC -get node]
+        set ibb [xsearch $content transport -ns $NS_IBB -get node]
+        if {$wrapped ne "" && [$self HaveDataChannel]
+                && [::jinglesdp::unwrap_transport $wrapped] ne ""} {
+            dict set s transport datachannel
+            dict set s offer $jingle
+        } elseif {$ibb ne "" && [xsearch $ibb -get @sid] ne "" && [$self HaveIbb]} {
+            dict set s transport ibb
+            dict set s ibb_sid [xsearch $ibb -get @sid]
+            dict set s ibb_block [ibb_answer_block [xsearch $ibb -get @block-size] $IBB_BLOCK]
+        } else {
+            $self AckIq $stanza
+            $self SendTerminate $sid $from unsupported-transports
+            return
+        }
+        dict set Sessions $sid $s
+        $self AckIq $stanza
+        $self TakeRange $sid $fileNode
+        set id [$client file p2p_open -direction upload \
+            -transport [$self TransportName [dict get $s transport]] \
+            -peer $from -total [dict get $s size] -path [dict get $s path] -sid $sid \
+            -message [dict get $s row_ts]]
+        dict set Sessions $sid transfer_id $id
+        jlog inform "direct transfer $sid: $from asked again for [dict get $s name]; sending it"
+        dict set Sessions $sid state connecting
+        $self ArmConnectTimer $sid
+        switch -- [dict get $s transport] {
+            datachannel { $client extdisco fetch -command [mymethod StartAnswer $sid] }
+            ibb {
+                # The accept first; its ack opens our stream (OnAcceptAck).
+                $self ShipAccept $sid [j transport -ns $NS_IBB \
+                    -block-size [dict get $s ibb_block] -sid [dict get $s ibb_sid]]
+            }
+        }
+    }
+
+    # The offer of a received session, kept with its row for Request when it
+    # named a hash we compute and is not under JET.
+    method KeepOffer {sid} {
+        set s [dict get $Sessions $sid]
+        if {[dict get $s jet] || [dict get $s row_ts] eq ""} return
+        set hashes [dict get $s offered_hashes]
+        if {[hash_check $hashes ""] eq "unknown"} return
+        $self StatePut p2p_offer "[dict get $s chat]|[dict get $s row_ts]" \
+            [dict create peer [dict get $s peer] name [dict get $s name] size [dict get $s size] \
+                mime [dict get $s mime] hashes $hashes]
+    }
+
+    # A plain file we sent, for a request from its receiver (HandleRequest).
+    method KeepSent {sid} {
+        set s [dict get $Sessions $sid]
+        if {[dict get $s wire_hash] eq ""} return
+        set key "[jid norm [jid bare [dict get $s peer]]]|sha-256|[dict get $s wire_hash]"
+        $self StatePut p2p_sent $key [dict create path [dict get $s path] chat [dict get $s chat] \
+            ts [dict get $s row_ts] name [dict get $s name] mime [dict get $s mime] \
+            peer [dict get $s peer]]
+        $self StateTrim p2p_sent $SENT_MAX
+    }
+
+    # The resume key of a receive: the peer's bare JID, a hash of the file
+    # we compute, the wire size; "" when there is none or under JET.
+    method ResumeKey {sid} {
+        set s [dict get $Sessions $sid]
+        if {[dict get $s jet]} { return "" }
+        foreach pair [dict get $s offered_hashes] {
+            lassign $pair algo value
+            if {$algo in [hash_algos]} {
+                return "[jid norm [jid bare [dict get $s peer]]]|$algo|$value|[dict get $s wiresize]"
+            }
+        }
+        return ""
+    }
+
+    # A kept start of this file, taken by the session: its .part, the count,
+    # the offset its <range/> asks from.
+    method TakePartial {sid} {
+        set key [$self ResumeKey $sid]
+        dict set Sessions $sid resume_key $key
+        if {$key eq ""} return
+        set part [$self StateGet p2p_partial $key]
+        if {$part eq ""} return
+        $self StateDrop p2p_partial $key
+        if {![file isfile $part]} return
+        set n [file size $part]
+        if {$n <= 0 || $n >= [dict get $Sessions $sid wiresize]} {
+            catch {file delete -- $part}
+            return
+        }
+        dict set Sessions $sid part $part
+        dict set Sessions $sid received $n
+        dict set Sessions $sid range_offset $n
+    }
+
+    # A receive that failed after its first bytes keeps them for a resume,
+    # unless it was ended on purpose or its bytes were refused.
+    method MaybeKeepPartial {sid why} {
+        set s [dict get $Sessions $sid]
+        set key [dict get $s resume_key]
+        if {$key eq "" || [dict get $s part] eq "" || ![file isfile [dict get $s part]]} return
+        if {$why in {cancelled declined unconfirmed "checksum mismatch" "more bytes than announced"}
+                || [string match "cannot *" $why]} return
+        catch {close $Fd($sid)}
+        unset -nocomplain Fd($sid)
+        if {[file size [dict get $s part]] <= 0} return
+        dict set Sessions $sid keep_part 1
+        $self StatePut p2p_partial $key [dict get $s part]
+        # At most PARTIALS_MAX starts are kept; the oldest go, files and all.
+        set all [$self StateList p2p_partial]
+        if {[dict size $all] > $PARTIALS_MAX} {
+            set aged {}
+            dict for {k p} $all {
+                lappend aged [list [expr {[file exists $p] ? [file mtime $p] : 0}] $k $p]
+            }
+            foreach e [lrange [lsort -integer -index 0 $aged] 0 end-$PARTIALS_MAX] {
+                lassign $e - k p
+                catch {file delete -- $p}
+                $self StateDrop p2p_partial $k
+            }
+        }
+    }
+
+    # Module state of this account (the store's), text values.
+    method StateGet {module key} {
+        if {[catch {[$client store] module_get_text [$client account_id] $module $key} v]} { return "" }
+        return $v
+    }
+    method StatePut {module key value} {
+        catch {[$client store] commit [list [::tacky::storage::op_module_put_text \
+            [$client account_id] $module $key $value]]}
+    }
+    method StateDrop {module key} {
+        catch {[$client store] commit [list [::tacky::storage::op_module_delete \
+            [$client account_id] $module $key]]}
+    }
+    method StateList {module} {
+        set out [dict create]
+        if {[catch {[$client store] module_prefix [$client account_id] $module} rows]} { return $out }
+        foreach {k v} $rows { dict set out $k [encoding convertfrom utf-8 $v] }
+        return $out
+    }
+    # The oldest (by row timestamp) past $max go.
+    method StateTrim {module max} {
+        set all [$self StateList $module]
+        if {[dict size $all] <= $max} return
+        set aged {}
+        dict for {k v} $all { lappend aged [list [dict getdef $v ts 0] $k] }
+        foreach e [lrange [lsort -index 0 $aged] 0 end-$max] {
+            $self StateDrop $module [lindex $e 1]
+        }
+    }
+
+    # =========================================================================
+    # The Jingle IQs (dispatched by calls.tcl)
+    # =========================================================================
+
+    # Whether a Jingle IQ is ours: a session we hold, or an initiate with
+    # a file-transfer description.
+    method ClaimsJingle {jingle sid from} {
+        if {[dict exists $Sessions $sid]} { return 1 }
+        if {[xsearch $jingle -get @action] ne "session-initiate"} { return 0 }
+        return [expr {[llength [xsearch $jingle content description -ns $NS_FT]] > 0}]
+    }
+
+    method OnJingleIq {stanza jingle action sid from} {
+        if {$action ne "session-initiate"} {
+            if {![$self PeerMatches $sid $from]} {
+                $self IqError $stanza unknown-session
+                return
+            }
+        }
+        switch -- $action {
+            session-initiate  { $self HandleSessionInitiate $stanza $jingle $sid $from }
+            session-accept    { $self HandleSessionAccept $stanza $jingle $sid $from }
+            session-info      { $self HandleSessionInfo $stanza $jingle $sid $from }
+            session-terminate { $self HandleSessionTerminate $stanza $jingle $sid $from }
+            transport-info    { $self HandleTransportInfo $stanza $jingle $sid $from }
+            transport-replace { $self HandleTransportReplace $stanza $jingle $sid $from }
+            transport-accept  { $self HandleTransportAccept $stanza $jingle $sid $from }
+            transport-reject  { $self HandleTransportReject $stanza $jingle $sid $from }
+            default           { $self AckIq $stanza }
+        }
+    }
+
+    # Candidates, inside the wrapper (or bare, from a peer that trickles
+    # them so); buffered until the pc exists.
+    method HandleTransportInfo {stanza jingle sid from} {
+        $self AckIq $stanza
+        set pc [dict get $Sessions $sid pc]
+        xsearch $jingle content -script content {
+            set name [xsearch $content -get @name]
+            set transport [::jinglesdp::unwrap_transport \
+                [lindex [xsearch $content transport -gather node] 0]]
+            if {$transport eq ""} continue
+            xsearch $transport candidate -script cand {
+                if {[catch {::jinglesdp::CandidateToSdp $cand} value]} continue
+                set full "candidate:$value"
+                if {$pc eq "" || [dict get $Sessions $sid state] eq "offered"} {
+                    set buffered [dict getdef $Sessions $sid pending_candidates {}]
+                    if {[llength $buffered] >= $MAX_PENDING_CANDIDATES} continue
+                    dict update Sessions $sid s {
+                        dict lappend s pending_candidates [list $name $full]
+                    }
+                } else {
+                    ::tacky::media addRemoteCandidate $pc -candidate $full -mid $name
+                }
+            }
+        }
+    }
+
+    method DrainCandidates {sid} {
+        if {![dict exists $Sessions $sid]} return
+        set pc [dict get $Sessions $sid pc]
+        foreach entry [dict getdef $Sessions $sid pending_candidates {}] {
+            lassign $entry name full
+            ::tacky::media addRemoteCandidate $pc -candidate $full -mid $name
+        }
+        dict unset Sessions $sid pending_candidates
+    }
+
+    # <checksum/> from the sender, <received/> from the receiver. A
+    # checksum is only the receiving side's to hear; one that comes after
+    # the last byte is what the file has been waiting for (Verify).
+    method HandleSessionInfo {stanza jingle sid from} {
+        $self AckIq $stanza
+        set s [dict get $Sessions $sid]
+        set checksum [xsearch $jingle checksum -ns $NS_FT -get node]
+        if {$checksum ne ""} {
+            if {[dict get $s direction] ne "recv"} return
+            set hashes [hash_nodes [xsearch $checksum file -get node]]
+            if {[llength $hashes] == 0} return
+            dict set Sessions $sid remote_hashes $hashes
+            if {[dict get $s state] eq "verifying"} { $self Verify $sid }
+            return
+        }
+        if {[llength [xsearch $jingle received -ns $NS_FT]] > 0} {
+            if {[dict get $s direction] eq "send" && [dict get $s state] in {active flushing}} {
+                $self Done $sid
+            }
+        }
+    }
+
+    method HandleSessionTerminate {stanza jingle sid from} {
+        $self AckIq $stanza
+        set s [dict get $Sessions $sid]
+        set reason [lindex [xsearch $jingle reason * -get tag] 0]
+        if {$reason eq ""} { set reason cancel }
+        if {[dict get $s state] eq "complete" || [dict get $s state] eq "done"} {
+            $self Teardown $sid
+            return
+        }
+        # Every byte is here and the sender is done with the session: the
+        # file is judged on the hashes in hand, with nothing more to wait for.
+        if {[dict get $s state] eq "verifying"} {
+            dict set Sessions $sid peer_ended 1
+            $self Verify $sid 1
+            return
+        }
+        if {$reason eq "success" && [dict get $s direction] eq "send"
+                && [dict get $s state] in {active flushing}} {
+            $self Done $sid
+            return
+        }
+        # The peer ended it: no terminate of ours goes back. The reason
+        # reaches the host in its own words: `declined`, `cancelled`.
+        dict set Sessions $sid peer_ended 1
+        set fallback [expr {$reason ni {decline cancel}}]
+        $self Fail $sid [reason_word $reason] "" $fallback
+    }
+
+    # The initiator wants another transport: IBB is the one we take.
+    method HandleTransportReplace {stanza jingle sid from} {
+        set s [dict get $Sessions $sid]
+        if {[dict get $s initiator]} {
+            $self IqError $stanza out-of-order
+            return
+        }
+        $self AckIq $stanza
+        # A request's session (we hold the file, senders=responder) is not
+        # moved: the requester asks again instead.
+        if {[dict get $s senders] ne "initiator"} {
+            $self SendTransportVerdict $sid transport-reject ""
+            return
+        }
+        set content [lindex [xsearch $jingle content -gather node] 0]
+        # A fresh data channel from the initiator (its one retry): a new
+        # pc of ours, the new offer applied, the answer as transport-accept.
+        set wrapped [xsearch $content transport -ns $NS_DC -get node]
+        if {$wrapped ne "" && [dict get $s state] ne "offered"} {
+            if {![$self HaveDataChannel] || [::jinglesdp::unwrap_transport $wrapped] eq ""} {
+                $self SendTransportVerdict $sid transport-reject ""
+                return
+            }
+            jlog inform "direct transfer $sid: the peer replaces its data channel; answering the new one"
+            $self DropPc $sid
+            dict unset Sessions $sid pending_candidates
+            if {[catch {$self RestartPart $sid} err]} {
+                $self Fail $sid "cannot rewrite: $err" failed-application 0
+                return
+            }
+            dict set Sessions $sid transport datachannel
+            dict set Sessions $sid offer $jingle
+            dict set Sessions $sid replacing_dc 1
+            dict set Sessions $sid state connecting
+            $self ArmConnectTimer $sid
+            $client extdisco fetch -command [mymethod StartAnswer $sid]
+            return
+        }
+        set ibb [xsearch $content transport -ns $NS_IBB -get node]
+        if {$ibb eq "" || [xsearch $ibb -get @sid] eq "" || [dict get $s state] eq "offered"} {
+            $self SendTransportVerdict $sid transport-reject $ibb
+            return
+        }
+        $self DropPc $sid
+        dict set Sessions $sid transport ibb
+        dict set Sessions $sid ibb_sid [xsearch $ibb -get @sid]
+        dict set Sessions $sid ibb_block [ibb_answer_block [xsearch $ibb -get @block-size] $IBB_BLOCK]
+        dict set Sessions $sid state connecting
+        $self ArmConnectTimer $sid
+        $client file p2pTransport [dict get $s transfer_id] ibb
+        $self IbbStartReceiving $sid
+        $self SendTransportVerdict $sid transport-accept $ibb
+    }
+
+    method HandleTransportAccept {stanza jingle sid from} {
+        $self AckIq $stanza
+        set s [dict get $Sessions $sid]
+        if {![dict get $s initiator] || [dict get $s state] ne "replacing"} return
+        dict set Sessions $sid state connecting
+        $self ArmConnectTimer $sid
+        if {[dict get $s transport] eq "datachannel"} {
+            # The peer's answer for our second pc.
+            set pc [dict get $s pc]
+            if {$pc eq "" || [catch {::jinglesdp::to_sdp $jingle -initiator 0} sdp]} {
+                $self Fail $sid "malformed transport-accept" failed-transport 1
+                return
+            }
+            ::tacky::media setRemoteDescription $pc -sdp $sdp -type answer
+            $self DrainCandidates $sid
+            return
+        }
+        $self TakeIbbBlockSize $sid $jingle
+        $self IbbStartSending $sid
+    }
+
+    method HandleTransportReject {stanza jingle sid from} {
+        $self AckIq $stanza
+        set s [dict get $Sessions $sid]
+        if {![dict get $s initiator] || [dict get $s state] ne "replacing"} return
+        $self Fail $sid "transport-replace rejected" failed-transport 1
+    }
+
+    method SendTransportVerdict {sid action transportNode} {
+        set s [dict get $Sessions $sid]
+        set jingle [j jingle -ns $NS_JINGLE -action $action -sid $sid {
+            j content -creator initiator -name [dict get $s content_name] {
+                if {$transportNode ne ""} { j #as-is $transportNode }
+            }
+        }]
+        $client iq request -type set -to [dict get $s peer] -payload $jingle
+    }
+
+    # =========================================================================
+    # The data channel
+    # =========================================================================
+
+    method CreatePc {sid iceServers} {
+        set pc $self/$sid
+        # -sid and -emit are for the remote backend, whose events go out on
+        # the calls module under this sid (JINGLE-FT.md §2.3).
+        ::tacky::media createPeer $pc -command [mymethod OnMediaEvent $sid] \
+            -ice-servers $iceServers -data 1 \
+            -sid $sid -emit [list $client emit calls]
+        dict set Sessions $sid pc $pc
+        return $pc
+    }
+
+    method DropPc {sid} {
+        if {![dict exists $Sessions $sid]} return
+        set pc [dict get $Sessions $sid pc]
+        if {$pc ne ""} { catch {::tacky::media closePeer $pc} }
+        dict set Sessions $sid pc ""
+        dict set Sessions $sid channel_open 0
+    }
+
+    method OnMediaEvent {sid ev} {
+        if {![dict exists $Sessions $sid]} return
+        set type [dict get $ev type]
+        if {$type ni {localDescription dataMessage dataLow}} {
+            jlog debug "direct transfer $sid media event: [dict remove $ev pc]"
+        }
+        switch -- $type {
+            localDescription {
+                $self OnLocalDescription $sid [dict get $ev sdp] [dict get $ev sdpType]
+            }
+            iceCandidate {
+                $self OnLocalCandidate $sid [dict get $ev candidate] [dict get $ev mid]
+            }
+            connectionState { $self OnPcState $sid [dict get $ev state] }
+            dataChannel {
+                if {[dict get $ev state] eq "open"} {
+                    $self OnChannelOpen $sid
+                } else {
+                    $self OnChannelClosed $sid
+                }
+            }
+            dataMessage { $self OnBytes $sid [dict get $ev bytes] }
+            dataLow     { $self OnLow $sid }
+            error {
+                if {[dict get $ev fatal]} {
+                    $self OnTransportFailed $sid "media: [dict get $ev reason]"
+                } else {
+                    jlog inform "direct transfer $sid media warning: [dict get $ev reason]"
+                }
+            }
+        }
+    }
+
+    # The offer or the answer: the content named by the SDP's mid, its
+    # wrapped transport, shipped as the initiate or the accept.
+    method OnLocalDescription {sid sdp sdpType} {
+        set s [dict get $Sessions $sid]
+        if {[catch {::jinglesdp::from_sdp $sdp -creator initiator \
+                -initiator [dict get $s initiator]} jingle]} {
+            $self Fail $sid "cannot read our own SDP: $jingle" failed-transport 1
+            return
+        }
+        set content ""
+        foreach c [xsearch $jingle content -gather node] {
+            if {[llength [xsearch $c transport -ns $NS_DC]] > 0} { set content $c; break }
+        }
+        if {$content eq ""} {
+            $self Fail $sid "our SDP carries no data channel" failed-transport 1
+            return
+        }
+        set transport [xsearch $content transport -ns $NS_DC -get node]
+        # A second data pc's offer or answer is a transport-replace or a
+        # transport-accept under the content name the session already has
+        # (JINGLE-FT.md §9, T's addendum), never a new initiate.
+        if {[dict get $s replacing_dc]} {
+            dict set Sessions $sid replacing_dc 0
+            if {$sdpType eq "offer"} {
+                $self SendTransportVerdict $sid transport-replace $transport
+            } elseif {$sdpType eq "answer"} {
+                $self SendTransportVerdict $sid transport-accept $transport
+            }
+            return
+        }
+        if {$sdpType eq "offer"} {
+            dict set Sessions $sid content_name [xsearch $content -get @name]
+            $self ShipInitiate $sid $transport
+        } elseif {$sdpType eq "answer"} {
+            # The responder answers under the initiator's content name.
+            $self ShipAccept $sid $transport
+        }
+    }
+
+    method OnLocalCandidate {sid cand mid} {
+        set s [dict get $Sessions $sid]
+        set value $cand
+        if {[string match "candidate:*" $value]} { set value [string range $value 10 end] }
+        set candNode [::jinglesdp::BuildCandidate $value]
+        if {$candNode eq ""} return
+        set cname [dict get $s content_name]
+        if {$cname eq ""} { set cname $mid }
+        set inner [j transport -ns $NS_ICE { j #as-is $candNode }]
+        set jingle [j jingle -ns $NS_JINGLE -action transport-info -sid $sid {
+            j content -creator initiator -name $cname {
+                j #as-is [::jinglesdp::wrap_transport $inner]
+            }
+        }]
+        if {[dict get $s initiator]} {
+            dict set jingle attrs initiator [$client cget -jid]
+        } else {
+            dict set jingle attrs responder [$client cget -jid]
+        }
+        $client iq request -type set -to [dict get $s peer] -payload $jingle
+    }
+
+    # A transport that ends while this side is `flushing` (every byte handed
+    # over, the checksum out, the receipt awaited) is not a failure: the
+    # receiver closes its pc right after its `received` and its terminate,
+    # and the DTLS close reaches us directly while those two stanzas take
+    # the server's road, so the close is usually seen first. The receiver's
+    # word decides (success, or a cancel that ends the row without an
+    # upload); the grace timer SentEverything arms is the floor.
+    method OnPcState {sid state} {
+        if {$state in {failed closed} && [$self AllSent $sid]} {
+            $self SentEverything $sid
+            return
+        }
+        switch -- $state {
+            failed {
+                if {[dict get $Sessions $sid state] eq "flushing"} {
+                    jlog debug "direct transfer $sid: peer connection failed while flushing; waiting for the receipt"
+                    return
+                }
+                $self OnTransportFailed $sid "ICE failed"
+            }
+            closed {
+                if {[dict get $Sessions $sid state] ni {complete done flushing verifying}} {
+                    $self OnTransportFailed $sid "peer connection closed"
+                }
+            }
+        }
+    }
+
+    method OnChannelOpen {sid} {
+        set s [dict get $Sessions $sid]
+        if {[dict get $s channel_open]} return
+        dict set Sessions $sid channel_open 1
+        dict set Sessions $sid state active
+        $self ArmStallTimer $sid
+        # The side that holds the file sends: the initiator of an offer, the
+        # responder to a request (senders=responder).
+        if {[dict get $s direction] eq "send"} {
+            if {[catch {$self OpenWire $sid} err]} {
+                $self Fail $sid "cannot read the file: $err" failed-application 1
+                return
+            }
+            dict set Sessions $sid window 0
+            $self Pump $sid
+        }
+    }
+
+    # The wire file opened for sending, at the receiver's <range/> offset
+    # when it asked for one (a resumed transfer), the count of what was sent
+    # starting there.
+    method OpenWire {sid} {
+        set Fd($sid) [open [dict get $Sessions $sid wirepath] rb]
+        set off [dict get $Sessions $sid range_offset]
+        if {$off > 0} { seek $Fd($sid) $off }
+        dict set Sessions $sid sent $off
+    }
+
+    method OnChannelClosed {sid} {
+        set s [dict get $Sessions $sid]
+        if {[dict get $s state] in {complete done flushing verifying}} return
+        if {[$self AllSent $sid]} {
+            $self SentEverything $sid
+            return
+        }
+        # A closed channel with bytes still to hand over is a failure.
+        $self OnTransportFailed $sid "data channel closed"
+    }
+
+    # The send buffer drained below the mark: another window may go.
+    method OnLow {sid} {
+        if {[dict get $Sessions $sid direction] ne "send"} return
+        dict set Sessions $sid window 0
+        $self Pump $sid
+    }
+
+    # Hand the backend up to a window of chunks, then wait for dataLow.
+    method Pump {sid} {
+        if {![info exists Fd($sid)]} return
+        set s [dict get $Sessions $sid]
+        if {[dict get $s state] ne "active"} return
+        set pc [dict get $s pc]
+        while {[dict get $Sessions $sid window] < $::tacky::media::DATA_WINDOW} {
+            set chunk [read $Fd($sid) $::tacky::media::DATA_CHUNK]
+            if {$chunk eq ""} {
+                if {[eof $Fd($sid)]} {
+                    $self SentEverything $sid
+                    return
+                }
+                return
+            }
+            if {[catch {::tacky::media sendData $pc $chunk} err]} {
+                $self Fail $sid "send: $err" connectivity-error 1
+                return
+            }
+            if {![dict exists $Sessions $sid]} return
+            set n [string length $chunk]
+            dict set Sessions $sid sent [expr {[dict get $Sessions $sid sent] + $n}]
+            dict set Sessions $sid window [expr {[dict get $Sessions $sid window] + $n}]
+            $self Progress $sid
+            # The last byte handed over: flushing from this moment, not from
+            # the next dataLow. The receiver has every byte as soon as the
+            # backend has drained, and closes its pc right after its receipt
+            # -- which reached the sender as a closed channel while it still
+            # thought itself `active`, and failed the transfer it had just
+            # finished (JINGLE-FT.md §9, T's addendum).
+            if {[dict get $Sessions $sid sent] >= [dict get $Sessions $sid wiresize]} {
+                $self SentEverything $sid
+                return
+            }
+        }
+    }
+
+    # Whether the sender has handed over every byte: a channel or pc that
+    # goes away then is the receiver done, not a failure.
+    method AllSent {sid} {
+        set s [dict get $Sessions $sid]
+        return [expr {[dict get $s direction] eq "send" && [dict get $s state] eq "active"
+            && [dict get $s sent] >= [dict get $s wiresize] && [dict get $s wiresize] > 0}]
+    }
+
+    # The last byte went: the checksum follows, and the receiver's word
+    # (or a grace period) ends the session.
+    method SentEverything {sid} {
+        catch {close $Fd($sid)}
+        unset -nocomplain Fd($sid)
+        set s [dict get $Sessions $sid]
+        dict set Sessions $sid state flushing
+        set hash [dict get $s wire_hash]
+        set cname [dict get $s content_name]
+        set creator [dict get $s content_creator]
+        set jingle [j jingle -ns $NS_JINGLE -action session-info -sid $sid {
+            j checksum -ns $NS_FT -creator $creator -name $cname {
+                j file -ns $NS_FT {
+                    j hash -ns $NS_HASHES -algo sha-256 -body $hash
+                }
+            }
+        }]
+        $client iq request -type set -to [dict get $s peer] -payload $jingle
+        dict set Sessions $sid done_timer [after $DONE_GRACE_MS [mymethod OnDoneGrace $sid]]
+    }
+
+    # No word from the receiver within the grace: the transfer fails
+    # `unconfirmed`, with no fallback to HTTP. The receiver takes a file
+    # only once it verifies and then says so (<received/>, a success
+    # terminate), so silence is not a delivery -- it used to be reported
+    # `done`, a file the peer may never have kept (the audit of
+    # 2026-09-30). No upload follows, since the peer may hold the file
+    # after all; the user may send it again.
+    method OnDoneGrace {sid} {
+        if {![dict exists $Sessions $sid]} return
+        if {[dict get $Sessions $sid state] ne "flushing"} return
+        $self Fail $sid unconfirmed "" 0
+    }
+
+    # Bytes from the peer, over either transport.
+    method OnBytes {sid bytes} {
+        if {![dict exists $Sessions $sid]} return
+        set s [dict get $Sessions $sid]
+        # A byte past the last one announced, in the chunk that completes
+        # the file or after it, is a sender that lied about the size.
+        if {[dict get $s state] eq "verifying" && $bytes ne ""} {
+            $self Fail $sid "more bytes than announced" failed-application 0
+            return
+        }
+        if {![info exists Fd($sid)]} return
+        if {[dict get $s state] ni {active connecting}} return
+        set n [string length $bytes]
+        set received [expr {[dict get $s received] + $n}]
+        if {$received > [dict get $s wiresize]} {
+            $self Fail $sid "more bytes than announced" failed-application 0
+            return
+        }
+        if {[catch {puts -nonewline $Fd($sid) $bytes} err]} {
+            $self Fail $sid "write: $err" failed-application 0
+            return
+        }
+        dict set Sessions $sid received $received
+        if {[dict get $s state] eq "connecting"} {
+            dict set Sessions $sid state active
+        }
+        $self Progress $sid
+        if {$received == [dict get $s wiresize]} {
+            $self Complete $sid
+        }
+    }
+
+    method Progress {sid} {
+        if {[dict get $Sessions $sid state] eq "active"} { $self ArmStallTimer $sid }
+        set s [dict get $Sessions $sid]
+        set loaded [expr {[dict get $s direction] eq "send" ? [dict get $s sent] : [dict get $s received]}]
+        if {$loaded > [dict get $s size]} { set loaded [dict get $s size] }
+        $client file p2pProgress [dict get $s transfer_id] $loaded
+    }
+
+    # The receiver has every byte. The file is taken only once it verifies
+    # (XEP-0234 §8, the audit of 2026-09-30: the checksum used to follow
+    # the last byte, so a mismatch was found after the file had been
+    # accepted and only logged): `verifying` until Verify says.
+    method Complete {sid} {
+        catch {close $Fd($sid)}
+        unset -nocomplain Fd($sid)
+        dict set Sessions $sid state verifying
+        $self CancelConnectTimer $sid
+        $self Verify $sid
+    }
+
+    # Judge the bytes in the .part against every hash the sender gave, in
+    # the offer or a <checksum/> (hash_check: all that we can compute must
+    # match). A match is taken (Received); a mismatch ends the session
+    # media-error and nothing is filed. With no hash we can compute yet the
+    # checksum is waited for, CHECKSUM_WAIT_MS; $final (the sender has
+    # ended the session, or the wait ran out) decides on what is here.
+    # A JET file needs no hash: its GCM tag, under a key only the sender
+    # and we hold, is checked when it lands (p2p_land), which is stronger.
+    # A plain file with no hash we can compute -- none at all, or only in
+    # functions we lack, which vouch for nothing more -- is kept, marked
+    # unverified (the user's call of 2026-10-01: some clients send none).
+    method Verify {sid {final 0}} {
+        set s [dict get $Sessions $sid]
+        set hashes [concat [dict get $s offered_hashes] [dict get $s remote_hashes]]
+        if {[catch {read_file [dict get $s part]} bytes]} {
+            $self Fail $sid "cannot read the received bytes: $bytes" failed-application 0
+            return
+        }
+        set verdict [hash_check $hashes $bytes]
+        if {$verdict eq "unknown" && [dict get $s jet]} { set verdict ok }
+        switch -- $verdict {
+            ok {
+                catch {after cancel [dict get $s verify_timer]}
+                $self Received $sid
+            }
+            mismatch {
+                $self Fail $sid "checksum mismatch" media-error 0
+            }
+            default {
+                if {$final} {
+                    $self Received $sid 0
+                } elseif {[dict get $s verify_timer] eq ""} {
+                    dict set Sessions $sid verify_timer \
+                        [after $CHECKSUM_WAIT_MS [mymethod OnChecksumWait $sid]]
+                }
+            }
+        }
+    }
+
+    method OnChecksumWait {sid} {
+        if {![dict exists $Sessions $sid]} return
+        dict set Sessions $sid verify_timer ""
+        if {[dict get $Sessions $sid state] ne "verifying"} return
+        $self Verify $sid 1
+    }
+
+    # The file verified ($verified 0: it came with no hash at all and is
+    # kept unverified): it goes to rest first (a JET file's tag is checked
+    # there), then the receipt and the terminate. A file that will not land
+    # ends the session media-error instead, so the sender never hears
+    # success for a file we threw away.
+    method Received {sid {verified 1}} {
+        set s [dict get $Sessions $sid]
+        dict set Sessions $sid state complete
+        set part [dict get $s part]
+        if {[catch {
+            set landed [$client file p2p_land -id [dict get $s transfer_id] -part $part \
+                -name [dict get $s name] -key [dict get $s key] -iv [dict get $s iv] \
+                -verified $verified]
+        } err]} {
+            jlog warn "direct transfer $sid: filing the received bytes failed: $err"
+            if {![dict get $s peer_ended]} {
+                $self SendTerminate $sid [dict get $s peer] media-error
+            }
+            $self EndRow $sid failed
+            $client file p2pFail [dict get $s transfer_id] "at rest: $err"
+            $self Teardown $sid
+            return
+        }
+        if {![dict get $s peer_ended]} {
+            set cname [dict get $s content_name]
+            set creator [dict get $s content_creator]
+            set jingle [j jingle -ns $NS_JINGLE -action session-info -sid $sid {
+                j received -ns $NS_FT -creator $creator -name $cname
+            }]
+            $client iq request -type set -to [dict get $s peer] -payload $jingle
+            $self SendTerminate $sid [dict get $s peer] success
+        }
+        $client message mark_p2p_received -chat [dict get $s chat] \
+            -timestamp [dict get $s row_ts] -url [dict get $landed url] -verified $verified
+        $self StateDrop p2p_offer "[dict get $s chat]|[dict get $s row_ts]"
+        if {[dict get $s resume_key] ne ""} { $self StateDrop p2p_partial [dict get $s resume_key] }
+        $client file p2pDone [dict get $s transfer_id] [dict get $landed url]
+        jlog inform "direct transfer $sid: received [dict get $s name] ([dict get $s size] bytes) from [dict get $s peer][expr {$verified ? "" : ", unverified: the sender gave no hash"}]"
+        $self Teardown $sid
+    }
+
+    # The sender's end: the receiver said so, or the grace ran out.
+    method Done {sid} {
+        set s [dict get $Sessions $sid]
+        dict set Sessions $sid state done
+        catch {after cancel [dict get $s done_timer]}
+        set hash [$self WireHash $sid [dict get $s path]]
+        set url [p2p_url $hash [dict get $s name]]
+        $client file p2pDone [dict get $s transfer_id] $url
+        jlog inform "direct transfer $sid: sent [dict get $s name] ([dict get $s size] bytes) to [dict get $s peer]"
+        set cmd [dict get $s cmd]
+        $self Teardown $sid
+        if {$cmd ne ""} { {*}$cmd ok $url $sid [dict get $s peer] }
+    }
+
+    # =========================================================================
+    # IBB (stream O's module, through its API of JINGLE-FT.md §3.4)
+    # =========================================================================
+
+    method HaveIbb {} {
+        return [expr {![catch {$client ibb info type}]}]
+    }
+
+    method IbbTransportNode {sid} {
+        set s [dict get $Sessions $sid]
+        return [j transport -ns $NS_IBB -block-size [dict get $s ibb_block] -sid [dict get $s ibb_sid]]
+    }
+
+    method IbbStartSending {sid} {
+        set s [dict get $Sessions $sid]
+        if {![$self HaveIbb]} {
+            $self Fail $sid "no IBB in this build" failed-transport 1
+            return
+        }
+        if {[catch {$self OpenWire $sid} err]} {
+            $self Fail $sid "cannot read the file: $err" failed-application 1
+            return
+        }
+        $client ibb open -to [dict get $s peer] -sid [dict get $s ibb_sid] \
+            -block-size [dict get $s ibb_block] -command [mymethod OnIbbOpened $sid] \
+            -events [mymethod OnIbbOutEvent $sid]
+    }
+
+    # The receiver closed the stream we send on: done when every byte went
+    # (its word follows), a transport that died when not.
+    method OnIbbOutEvent {sid event args} {
+        if {![dict exists $Sessions $sid] || $event ne "close"} return
+        if {[dict get $Sessions $sid state] ne "active"} return
+        $self OnTransportFailed $sid "IBB closed by the peer"
+    }
+
+    method OnIbbOpened {sid result} {
+        if {![dict exists $Sessions $sid]} return
+        if {$result ne "ok"} {
+            $self Fail $sid "IBB open refused: $result" failed-transport 1
+            return
+        }
+        dict set Sessions $sid state active
+        $self ArmStallTimer $sid
+        $self IbbSendNext $sid
+    }
+
+    # One block in flight at a time: the IQ result is the ack.
+    method IbbSendNext {sid} {
+        if {![info exists Fd($sid)] || ![dict exists $Sessions $sid]} return
+        set s [dict get $Sessions $sid]
+        if {[dict get $s state] ne "active"} return
+        set chunk [read $Fd($sid) [dict get $s ibb_block]]
+        if {$chunk eq "" && [eof $Fd($sid)]} {
+            # The checksum before the close, so a receiver that reads the
+            # close as the end has the hash in hand.
+            $self SentEverything $sid
+            catch {$client ibb close -sid [dict get $s ibb_sid]}
+            return
+        }
+        if {[catch {$client ibb send -sid [dict get $s ibb_sid] -bytes $chunk \
+                -command [mymethod OnIbbSent $sid [string length $chunk]]} err]} {
+            $self OnTransportFailed $sid "IBB: $err"
+        }
+    }
+
+    method OnIbbSent {sid n result} {
+        if {![dict exists $Sessions $sid]} return
+        if {$result ne "ok"} {
+            $self Fail $sid "IBB block refused: $result" connectivity-error 1
+            return
+        }
+        dict set Sessions $sid sent [expr {[dict get $Sessions $sid sent] + $n}]
+        $self Progress $sid
+        $self IbbSendNext $sid
+    }
+
+    method IbbStartReceiving {sid} {
+        set s [dict get $Sessions $sid]
+        if {![$self HaveIbb]} {
+            $self Fail $sid "no IBB in this build" unsupported-transports 0
+            return
+        }
+        # Only the session's peer may open the stream, and a sid another
+        # session's stream already holds is refused rather than taken over.
+        if {[catch {$client ibb handler -sid [dict get $s ibb_sid] \
+                -peer [dict get $s peer] -command [mymethod OnIbbEvent $sid]} err]} {
+            # Not ours to forget on the way out: it is the other session's.
+            dict set Sessions $sid ibb_sid ""
+            $self Fail $sid $err failed-transport 0
+        }
+    }
+
+    method OnIbbEvent {sid event args} {
+        if {![dict exists $Sessions $sid]} return
+        set s [dict get $Sessions $sid]
+        switch -- $event {
+            open  {
+                $client ibb accept -sid [dict get $s ibb_sid]
+                dict set Sessions $sid state active
+                $self ArmStallTimer $sid
+            }
+            data  { $self OnBytes $sid [dict get $args -bytes] }
+            close {
+                if {[dict get $s state] ni {complete done verifying}} {
+                    $self OnTransportFailed $sid "IBB closed early"
+                }
+            }
+            error { $self OnTransportFailed $sid "IBB: [dict getdef $args -reason error]" }
+        }
+    }
+
+    # =========================================================================
+    # Failure, the fallback and the end
+    # =========================================================================
+
+    # The transport died. As the initiator with IBB still to try and a file
+    # small enough, transport-replace; else the session fails, and the
+    # caller falls back to HTTP.
+    method OnTransportFailed {sid why} {
+        if {![dict exists $Sessions $sid]} return
+        set s [dict get $Sessions $sid]
+        if {[dict get $s state] in {complete done verifying}} return
+        # A data pc that failed before its channel ever opened is tried
+        # once more with a fresh pc (transport-replace with a new wrapped
+        # ice-udp transport); a peer connection that dies this early on a
+        # LAN is a gathering or ordering race, not a path that will not
+        # connect. Once. Then IBB, then HTTP, as below.
+        if {[dict get $s initiator] && [dict get $s senders] eq "initiator"
+                && [dict get $s transport] eq "datachannel"
+                && ![dict get $s dc_retried] && ![dict get $s channel_open]
+                && [dict get $s state] ni {active flushing}} {
+            jlog inform "direct transfer $sid: $why; retrying the data channel once"
+            $self DropPc $sid
+            dict set Sessions $sid dc_retried 1
+            dict set Sessions $sid replacing_dc 1
+            dict set Sessions $sid state replacing
+            $self ArmConnectTimer $sid
+            $client extdisco fetch -command [mymethod StartOffer $sid]
+            return
+        }
+        if {[dict get $s initiator] && [dict get $s senders] eq "initiator"
+                && [dict get $s transport] eq "datachannel"
+                && "ibb" in [dict get $s transports] && [$self HaveIbb]
+                && [dict get $s state] ni {replacing}} {
+            jlog inform "direct transfer $sid: $why; trying IBB"
+            $self DropPc $sid
+            catch {close $Fd($sid)}
+            unset -nocomplain Fd($sid)
+            dict set Sessions $sid sent 0
+            dict set Sessions $sid transport ibb
+            dict set Sessions $sid ibb_sid [$self NewSid]
+            dict set Sessions $sid state replacing
+            $self ArmConnectTimer $sid
+            $client file p2pTransport [dict get $s transfer_id] ibb
+            set jingle [j jingle -ns $NS_JINGLE -action transport-replace -sid $sid \
+                    -initiator [$client cget -jid] {
+                j content -creator initiator -name [dict get $s content_name] {
+                    j #as-is [$self IbbTransportNode $sid]
+                }
+            }]
+            $client iq request -type set -to [dict get $s peer] -payload $jingle
+            return
+        }
+        $self Fail $sid $why connectivity-error [expr {[dict get $s direction] eq "send"}]
+    }
+
+    # The session is over without the file. $jingleReason names what we
+    # tell the peer ("" for nothing: the peer ended it); $fallback is what
+    # the sender's caller is told about HTTP.
+    method Fail {sid why {jingleReason ""} {fallback 0}} {
+        if {![dict exists $Sessions $sid]} return
+        set s [dict get $Sessions $sid]
+        jlog inform "direct transfer $sid failed: $why"
+        if {$jingleReason ne "" && ![dict get $s peer_ended]} {
+            $self SendTerminate $sid [dict get $s peer] $jingleReason
+        }
+        set reason $why
+        if {[dict get $s peer_ended]} { set reason $why }
+        if {[dict get $s direction] eq "recv"} {
+            $self EndRow $sid [expr {$why in {cancelled declined} ? $why : "failed"}]
+            $self MaybeKeepPartial $sid $why
+        }
+        $client file p2pFail [dict get $s transfer_id] $reason
+        set cmd [dict get $s cmd]
+        $self Teardown $sid
+        if {$cmd ne ""} { {*}$cmd failed $reason $fallback }
+    }
+
+    # cancel -sid SID: the user stopped it (the file module's `cancel`
+    # reaches here through the transfer's cancel hook).
+    method cancel {args} {
+        array set opts {-sid ""}
+        array set opts $args
+        set sid $opts(-sid)
+        if {![dict exists $Sessions $sid]} return
+        set s [dict get $Sessions $sid]
+        if {[dict get $s state] in {complete done}} return
+        if {[dict get $s state] eq "offered"} {
+            $self decline -sid $sid
+            return
+        }
+        jlog inform "direct transfer $sid cancelled"
+        $self SendTerminate $sid [dict get $s peer] cancel
+        if {[dict get $s direction] eq "recv"} { $self EndRow $sid cancelled }
+        set cmd [dict get $s cmd]
+        $self Teardown $sid
+        if {$cmd ne ""} { {*}$cmd cancelled }
+    }
+
+    # An incoming row that will never get its file says so.
+    method EndRow {sid state} {
+        set s [dict get $Sessions $sid]
+        if {[dict get $s row_ts] eq ""} return
+        catch {
+            $client message mark_p2p_state -chat [dict get $s chat] \
+                -timestamp [dict get $s row_ts] -state $state
+        }
+    }
+
+    # A fresh stream invalidates every sid: nothing routes back to a
+    # session that died with the old stream. The sender's rows fail (a
+    # retry is an upload); the receiver's say so.
+    method OnFreshStream {args} {
+        foreach sid [dict keys $Sessions] {
+            dict set Sessions $sid peer_ended 1
+            $self Fail $sid "stream lost" "" 0
+        }
+    }
+
+    method Teardown {sid} {
+        if {![dict exists $Sessions $sid]} return
+        set s [dict get $Sessions $sid]
+        foreach t {timer offer_timer done_timer verify_timer} {
+            catch {after cancel [dict get $s $t]}
+        }
+        catch {close $Fd($sid)}
+        unset -nocomplain Fd($sid)
+        $self DropPc $sid
+        if {[dict get $s ibb_sid] ne "" && [$self HaveIbb]} {
+            if {[dict get $s direction] eq "send" && [dict get $s state] ni {flushing done}} {
+                catch {$client ibb close -sid [dict get $s ibb_sid]}
+            }
+            catch {$client ibb forget -sid [dict get $s ibb_sid]}
+        }
+        # The ciphertext staged for a JET send, and a .part left behind.
+        if {[dict get $s jet] && [dict get $s direction] eq "send"
+                && [dict get $s wirepath] ne "" && [dict get $s wirepath] ne [dict get $s path]} {
+            catch {file delete -- [dict get $s wirepath]}
+        }
+        # A .part kept for a resume (MaybeKeepPartial) stays.
+        if {[dict get $s part] ne "" && [file exists [dict get $s part]] && ![dict get $s keep_part]} {
+            catch {file delete -- [dict get $s part]}
+        }
+        dict unset Sessions $sid
+        if {[dict exists $RowBySid $sid]} {
+            after $ROW_MEMORY_MS [mymethod ForgetRow $sid]
+        }
+    }
+
+    method ForgetRow {sid} { dict unset RowBySid $sid }
+
+    # =========================================================================
+    # The announcement's other end (message.tcl asks)
+    # =========================================================================
+
+    # {chat ts} of the row this device made for the offer $sid, or "".
+    method RowForSid {sid} {
+        if {[dict exists $RowBySid $sid]} { return [dict get $RowBySid $sid] }
+        return ""
+    }
+
+    # The pc a page's report is for (calls.tcl RemotePc), "" when none.
+    method RemotePc {sid} {
+        if {![dict exists $Sessions $sid]} { return "" }
+        return [dict get $Sessions $sid pc]
+    }
+
+    # =========================================================================
+    # Helpers
+    # =========================================================================
+
+    method NewSession {sid peer initiator direction} {
+        return [dict create sid $sid peer $peer initiator $initiator direction $direction \
+            transfer_id "" chat "" oid "" row_ts "" name "" size 0 mime "" \
+            path "" wirepath "" wiresize 0 part "" transport "" transports {} \
+            content_name "" pc "" channel_open 0 ibb_sid "" ibb_block $IBB_BLOCK \
+            jet 0 key "" iv "" security "" desc "" offer "" \
+            omemo_device "" omemo_trust "" thumb "" \
+            sent 0 received 0 window 0 state new offered_hashes {} remote_hashes {} \
+            wire_hash "" verify_timer "" content_creator initiator \
+            senders initiator range_offset 0 keep_part 0 resume_key "" \
+            timer "" offer_timer "" done_timer "" peer_ended 0 cmd "" \
+            dc_retried 0 replacing_dc 0]
+    }
+
+    method NewSid {} {
+        binary scan [tacky::omemo::random 16] H* hex
+        return "ft-$hex"
+    }
+
+    # The host-facing name of a transport: p2p for the data channel.
+    method TransportName {transport} {
+        return [expr {$transport eq "datachannel" ? "p2p" : $transport}]
+    }
+
+    # The <file/> of our initiate: an offer's (the file we send: its hash,
+    # its thumbnail) or a request's (XEP-0234 §5, the file we want: the
+    # hashes it was offered with, and a <range/> when we hold its start).
+    method DescriptionNode {s} {
+        set request [expr {[dict get $s direction] eq "recv"}]
+        return [j description -ns $NS_FT {
+            j file -ns $NS_FT {
+                j media-type -ns $NS_FT -body [dict get $s mime]
+                j name -ns $NS_FT -body [dict get $s name]
+                j size -ns $NS_FT -body [dict get $s size]
+                if {$request} {
+                    foreach pair [dict get $s offered_hashes] {
+                        j hash -ns $NS_HASHES -algo [lindex $pair 0] -body [lindex $pair 1]
+                    }
+                    if {[dict get $s range_offset] > 0} {
+                        j range -ns $NS_FT -offset [dict get $s range_offset]
+                    }
+                } elseif {[dict get $s wire_hash] ne ""} {
+                    j hash -ns $NS_HASHES -algo sha-256 -body [dict get $s wire_hash]
+                }
+                set t [dict get $s thumb]
+                if {$t ne ""} {
+                    set dims {}
+                    foreach k {width height} {
+                        set v [dict get $t $k]
+                        if {[string is entier -strict $v] && $v > 0} { lappend dims -$k $v }
+                    }
+                    j thumbnail -ns $NS_THUMBS -uri cid:[dict get $t cid] \
+                        -media-type [dict get $t mime] {*}$dims
+                }
+            }
+        }]
+    }
+
+    # The receiver's .part under the cache dir. The sid is the peer's word
+    # and could be `../x` or an absolute path, so the name is a random one
+    # of ours, kept for the session (a replaced transport reopens it).
+    method OpenPart {sid} {
+        set dir [file join [$client file Root -cache-dir] attachments p2p]
+        file mkdir $dir
+        set part [dict get $Sessions $sid part]
+        if {$part eq ""} { set part [file join $dir [$self NewSid].part] }
+        # A resumed file keeps its first `received` bytes, and nothing past
+        # them: the sender goes on from there.
+        set keep [dict get $Sessions $sid received]
+        if {$keep > 0 && [file isfile $part]} {
+            set fd [open $part {WRONLY CREAT}]
+            fconfigure $fd -translation binary
+            chan truncate $fd $keep
+            seek $fd $keep
+            set Fd($sid) $fd
+        } else {
+            dict set Sessions $sid received 0
+            set Fd($sid) [open $part wb]
+        }
+        dict set Sessions $sid part $part
+        return $part
+    }
+
+    # A replaced transport starts the bytes over from where the session
+    # started (the <range/> offset, 0 for a fresh one): the .part is
+    # truncated there and the count reset.
+    method RestartPart {sid} {
+        catch {close $Fd($sid)}
+        unset -nocomplain Fd($sid)
+        dict set Sessions $sid received [dict get $Sessions $sid range_offset]
+        return [$self OpenPart $sid]
+    }
+
+    # A JET send's ciphertext, staged under the cache dir.
+    method EncryptToCache {sid path key iv} {
+        set fh [open $path rb]
+        try { set plain [read $fh] } finally { close $fh }
+        set ct [::tacky::omemo::media_encrypt_with $key $iv $plain]
+        set dir [file join [$client file Root -cache-dir] attachments p2p]
+        file mkdir $dir
+        set tmp [file join $dir $sid.enc]
+        write_file_atomic $tmp $ct
+        return $tmp
+    }
+
+    # The sha-256 of a file's bytes, base64 as XEP-0300 carries it.
+    method WireHash {sid path} {
+        if {[catch {sha256_file_b64 $path} h]} { return "" }
+        return $h
+    }
+
+    method ArmConnectTimer {sid} {
+        $self CancelConnectTimer $sid
+        dict set Sessions $sid timer [after $CONNECT_TIMEOUT_MS [mymethod OnConnectTimeout $sid]]
+    }
+
+    method CancelConnectTimer {sid} {
+        if {![dict exists $Sessions $sid]} return
+        catch {after cancel [dict get $Sessions $sid timer]}
+        dict set Sessions $sid timer ""
+    }
+
+    # The connect timer's slot holds the stall watch once bytes may move;
+    # every byte that moves (Progress) re-arms it.
+    method ArmStallTimer {sid} {
+        $self CancelConnectTimer $sid
+        dict set Sessions $sid timer [after $STALL_TIMEOUT_MS [mymethod OnStall $sid]]
+    }
+
+    method OnStall {sid} {
+        if {![dict exists $Sessions $sid]} return
+        dict set Sessions $sid timer ""
+        if {[dict get $Sessions $sid state] ne "active"} return
+        $self OnTransportFailed $sid "no byte moved for [expr {$STALL_TIMEOUT_MS / 1000}] s"
+    }
+
+    method OnConnectTimeout {sid} {
+        if {![dict exists $Sessions $sid]} return
+        if {[dict get $Sessions $sid state] in {active flushing verifying complete done offered}} return
+        $self OnTransportFailed $sid "no transport within [expr {$CONNECT_TIMEOUT_MS / 1000}] s"
+    }
+
+    method SendTerminate {sid peer reason {detail ""}} {
+        set jingle [j jingle -ns $NS_JINGLE -action session-terminate -sid $sid {
+            j reason {
+                j $reason
+                if {$detail ne ""} { j #as-is $detail }
+            }
+        }]
+        $client iq request -type set -to $peer -payload $jingle
+    }
+
+    # The full JID a session is latched to, exactly.
+    method PeerMatches {sid from} {
+        if {![dict exists $Sessions $sid] || ![jid valid $from]} { return 0 }
+        return [expr {[jid norm [dict get $Sessions $sid peer]] eq [jid norm $from]}]
+    }
+
+    method AckIq {stanza} {
+        lassign [xsearch $stanza -get {@from @id}] from id
+        set ackArgs [list -type result -id $id]
+        if {$from ne ""} { lappend ackArgs -to $from }
+        $client write [j iq {*}$ackArgs]
+    }
+
+    # XEP-0166 §8: a Jingle condition (urn:xmpp:jingle:errors:1) rides
+    # beside the stanza condition it refines -- out-of-order with
+    # unexpected-request, unknown-session with item-not-found; any other
+    # condition is a stanza one alone.
+    typevariable JINGLE_ERRORS {
+        out-of-order     {unexpected-request wait}
+        unknown-session  {item-not-found cancel}
+    }
+
+    method IqError {stanza condition} {
+        set jcond ""
+        set type cancel
+        if {[dict exists $JINGLE_ERRORS $condition]} {
+            set jcond $condition
+            lassign [dict get $JINGLE_ERRORS $condition] condition type
+        }
+        set payload [j error -type $type {
+            j $condition -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            if {$jcond ne ""} {
+                j $jcond -ns urn:xmpp:jingle:errors:1
+            }
+        }]
+        $client iq respond -type error -for $stanza -payload $payload
+    }
+
+    # The live sessions, for the suites: sid -> dict.
+    method sessions {} { return $Sessions }
+}
+
+# The url a directly transferred file is filed under: the sha-256 of its
+# bytes as stored, base64 from XEP-0300 made url-safe, and the name with its
+# extension, which kind detection reads.
+proc p2p_url {hashB64 name} {
+    set hex [binary encode hex [binary decode base64 $hashB64]]
+    return "p2p:$hex/[attachment_display_name $name]"
+}
+
+# The block-size a responder answers an offered one with (XEP-0261 §2): the
+# offer when XEP-0047 allows it, 65535 for a larger one (a responder may
+# answer smaller), the default for none or nonsense.
+proc ibb_answer_block {offered default} {
+    if {![string is integer -strict $offered] || $offered < 1} { return $default }
+    return [expr {min($offered, 65535)}]
+}
+
+proc is_p2p_url {url} {
+    return [string match -nocase "p2p:*" $url]
+}
+
+# A Jingle reason as a host reads it: what the row's fail_reason and the
+# transfer's -error say.
+proc reason_word {reason} {
+    switch -- $reason {
+        decline { return declined }
+        cancel  { return cancelled }
+        default { return $reason }
+    }
+}

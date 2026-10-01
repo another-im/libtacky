@@ -1,0 +1,1094 @@
+//! Blocking transports.
+//!
+//! The one place in this library that touches a socket. Everything above is
+//! sans-io, so this is a thin adapter rather than the architecture: TLS wraps a
+//! byte transport, and framing sits above that. TLS is not a peer of TCP or
+//! WebSocket, which is the usual mistake (§3).
+
+use std::io::{Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::Arc;
+use std::time::Duration;
+
+use rustls::pki_types::ServerName;
+use rustls::{ClientConnection, StreamOwned};
+use sasl::common::ChannelBinding;
+
+use crate::error::Error;
+
+// Where to connect is not a property of *how* one connects, so it lives in
+// `api`, which a browser build compiles and this module it does not.
+pub use crate::api::Endpoint;
+
+type Tls = StreamOwned<ClientConnection, TcpStream>;
+
+enum Inner {
+    Plain(TcpStream),
+    Tls(Box<Tls>),
+    #[cfg(feature = "net")]
+    Ws(Box<tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<TcpStream>>>),
+    /// Held while STARTTLS swaps the socket out from under us.
+    Swapping,
+}
+
+/// A connected transport.
+pub struct Transport {
+    inner: Inner,
+    domain: String,
+}
+
+impl core::fmt::Debug for Transport {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let kind = match self.inner {
+            Inner::Plain(_) => "plain",
+            Inner::Tls(_) => "tls",
+            #[cfg(feature = "net")]
+            Inner::Ws(_) => "websocket",
+            Inner::Swapping => "swapping",
+        };
+        f.debug_struct("Transport").field("kind", &kind).finish()
+    }
+}
+
+/// Which certificates the client will accept.
+///
+/// The default is the machine's own trust store and nothing else. `extra_roots`
+/// adds DER-encoded certificates to it, for the case the native store cannot
+/// cover: a server behind an organisation's private CA, which is ordinary in a
+/// self-hosted XMPP deployment. It is additive on purpose -- there is no option
+/// here that turns verification off, and none should be added, because a
+/// silently unverified stream is worse than a plain one (the user is told it is
+/// secure).
+///
+/// It is also what lets the TLS paths be *executed*: the test suite generates a
+/// certificate for `localhost`, hands it to the in-process peer as its identity
+/// and to the client as an extra root, and the handshake that follows is a real
+/// one with real verification.
+///
+/// `overrides` are the one way past a refusal, and each is the user's own
+/// decision about one host (see [`crate::certtrust`]): the pin of an exact
+/// certificate, or a time-limited exception. They are consulted only after
+/// the normal verification refused, and never excuse the handshake
+/// signature. A refusal they do not answer is reported to `rejected`.
+#[derive(Debug, Clone, Default)]
+pub struct TlsTrust {
+    /// DER-encoded certificates to trust in addition to the native store.
+    pub extra_roots: Vec<Vec<u8>>,
+    /// Per-host pins and exceptions the user accepted.
+    pub overrides: Vec<crate::certtrust::CertOverride>,
+    /// Where a refused certificate's report is left (shared by clones).
+    pub rejected: crate::certtrust::RejectionSlot,
+}
+
+impl TlsTrust {
+    /// Trust the native store only.
+    pub fn native() -> Self {
+        Self::default()
+    }
+
+    /// Whether anything was added to the native store.
+    pub fn is_native_only(&self) -> bool {
+        self.extra_roots.is_empty()
+    }
+
+    /// The native store plus every `CERTIFICATE` block in a PEM text.
+    ///
+    /// The shape a host has a trust anchor in: the `.crt` a self-hosted
+    /// server was given, or the one a test generated for the server it just
+    /// started. Decoding only -- a block that is not a certificate is caught
+    /// where the roots are loaded, at connect time. A text with no block at
+    /// all is refused here, because a trust anchor that silently added
+    /// nothing would leave the handshake failing for a reason nothing names.
+    pub fn from_pem(pem: &str) -> Result<Self, Error> {
+        let extra_roots = pem_certificates(pem)?;
+        if extra_roots.is_empty() {
+            return Err(Error::Io("pem: no CERTIFICATE block".into()));
+        }
+        Ok(Self { extra_roots, ..Self::default() })
+    }
+}
+
+/// Every CERTIFICATE block in a PEM text, as DER. Text outside the blocks is
+/// ignored, which is what lets a file that carries a human-readable dump
+/// beside each certificate (Android's system store does) be read as it is.
+/// A block that does not close, or one that is not base64, is an error: a
+/// trust anchor that silently added nothing would leave the handshake failing
+/// for a reason nothing names.
+fn pem_certificates(pem: &str) -> Result<Vec<Vec<u8>>, Error> {
+    use base64::Engine;
+    use base64::prelude::BASE64_STANDARD;
+
+    let mut certs = Vec::new();
+    let mut body: Option<String> = None;
+    for line in pem.lines() {
+        let line = line.trim();
+        if line == "-----BEGIN CERTIFICATE-----" {
+            body = Some(String::new());
+        } else if line == "-----END CERTIFICATE-----" {
+            let b64 = body
+                .take()
+                .ok_or_else(|| Error::Io("pem: END CERTIFICATE without BEGIN".into()))?;
+            let der = BASE64_STANDARD
+                .decode(b64)
+                .map_err(|e| Error::Io(format!("pem: bad base64 in certificate: {e}")))?;
+            certs.push(der);
+        } else if let Some(b) = body.as_mut() {
+            b.push_str(line);
+        }
+    }
+    if body.is_some() {
+        return Err(Error::Io("pem: BEGIN CERTIFICATE without END".into()));
+    }
+    Ok(certs)
+}
+
+/// The certificates in a directory of PEM files, as DER: one file per
+/// certificate is how Android keeps its system store, each file the PEM
+/// followed by a text dump of it. A file that is not PEM, or a subdirectory,
+/// contributes nothing; a directory that is not there is empty.
+pub fn roots_from_dir(dir: &std::path::Path) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return out;
+    };
+    let mut paths: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+    paths.sort();
+    for path in paths {
+        if !path.is_file() {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        if let Ok(certs) = pem_certificates(&text) {
+            out.extend(certs);
+        }
+    }
+    out
+}
+
+/// Where Android keeps the system's root certificates: since Android 14 in
+/// the Conscrypt APEX, before that under /system. rustls-native-certs (through
+/// openssl-probe) knows neither, so a phone would trust nothing and every
+/// connection fail with "no trusted root certificates found". Both are read,
+/// in this order; a certificate present in both is added once.
+#[cfg(target_os = "android")]
+const ANDROID_CA_DIRS: &[&str] = &[
+    "/apex/com.android.conscrypt/cacerts",
+    "/system/etc/security/cacerts",
+];
+
+/// The rustls client configuration every TLS connection of the workspace is
+/// built from: the platform's roots (Android's directories, Mozilla's with
+/// `bundled-roots`) plus `trust`'s extra anchors, no client certificate,
+/// verified by the normal WebPKI verifier behind `trust`'s overrides
+/// ([`crate::certtrust::TrustingVerifier`]).
+/// Public for tacky-core's sans-io TLS object (`ffi::tls`, the Tcl channel
+/// under the transfers' HTTP), which clones it to set ALPN: one set of roots
+/// for the XMPP connection and the transfers alike.
+pub fn tls_config(trust: &TlsTrust) -> Result<Arc<rustls::ClientConfig>, Error> {
+    let mut roots = platform_roots().clone();
+    for der in &trust.extra_roots {
+        roots
+            .add(rustls::pki_types::CertificateDer::from(der.clone()))
+            .map_err(|e| Error::Io(format!("bad trust anchor: {e}")))?;
+    }
+    if roots.is_empty() {
+        return Err(Error::Io("no trusted root certificates found".into()));
+    }
+    let webpki = rustls::client::WebPkiServerVerifier::builder(Arc::new(roots))
+        .build()
+        .map_err(|e| Error::Io(format!("tls verifier: {e}")))?;
+    let verifier = crate::certtrust::TrustingVerifier::new(webpki, trust.overrides.clone(), trust.rejected.clone());
+    Ok(Arc::new(
+        rustls::ClientConfig::builder()
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(verifier))
+            .with_no_client_auth(),
+    ))
+}
+
+/// The ALPN protocol id of XEP-0368 direct TLS.
+const ALPN_XMPP_CLIENT: &[u8] = b"xmpp-client";
+
+/// How many times this process has loaded the platform's roots: once.
+#[cfg(test)]
+static PLATFORM_LOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The platform's roots, read and parsed on first use and kept for the
+/// process. They were reloaded for every XMPP dial and STARTTLS and, since
+/// the transfers' HTTP went to Tcl over `ffi::tls`, for every HTTPS request:
+/// a gallery of thumbnails re-parsed the whole system bundle per picture. A
+/// bundle changed while running is seen at the next start.
+fn platform_roots() -> &'static rustls::RootCertStore {
+    static ROOTS: std::sync::OnceLock<rustls::RootCertStore> = std::sync::OnceLock::new();
+    ROOTS.get_or_init(|| {
+        #[cfg(test)]
+        PLATFORM_LOADS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let mut roots = rustls::RootCertStore::empty();
+        let loaded = rustls_native_certs::load_native_certs();
+        for cert in loaded.certs {
+            let _ = roots.add(cert);
+        }
+        #[cfg(target_os = "android")]
+        for dir in ANDROID_CA_DIRS {
+            for der in roots_from_dir(std::path::Path::new(dir)) {
+                let _ = roots.add(rustls::pki_types::CertificateDer::from(der));
+            }
+        }
+        // With `bundled-roots`, Mozilla's store as well: on iOS the native
+        // load above yields nothing, and a connection that trusts nothing is
+        // not one.
+        #[cfg(feature = "bundled-roots")]
+        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        roots
+    })
+}
+
+/// TLS over a socket already dialled, verified against `trust` for `domain`,
+/// the handshake left to the first read or write. `direct` is XEP-0368's
+/// direct TLS, which says `xmpp-client` in ALPN: such an endpoint often sits
+/// behind a 443 multiplexer (sslh, nginx `ssl_preread`, the servers' own
+/// ALPN routing) that would otherwise hand the stream to HTTPS. STARTTLS
+/// says nothing, as before.
+fn wrap_tls(tcp: TcpStream, domain: &str, trust: &TlsTrust, direct: bool) -> Result<Box<Tls>, Error> {
+    let name = ServerName::try_from(domain.to_owned())
+        .map_err(|e| Error::Io(format!("bad server name {domain:?}: {e}")))?;
+    let mut config = tls_config(trust)?;
+    if direct {
+        let mut c = (*config).clone();
+        c.alpn_protocols = vec![ALPN_XMPP_CLIENT.to_vec()];
+        config = Arc::new(c);
+    }
+    let conn = ClientConnection::new(config, name)
+        .map_err(|e| Error::Io(format!("tls setup: {e}")))?;
+    Ok(Box::new(StreamOwned::new(conn, tcp)))
+}
+
+/// How long one TCP connect attempt may take before the next address is tried.
+///
+/// Without a bound, a host whose firewall drops SYNs silently holds the dial
+/// for the kernel's own timeout, which is minutes.
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Resolve and dial, trying every address the name resolves to. `trace`
+/// hears what was resolved and which addresses failed, one line each.
+///
+/// Blocking and unbounded but for [`CONNECT_TIMEOUT`] per address: the XMPP
+/// dial, whose thread the runner's watchdog abandons.
+pub(crate) fn dial(host: &str, port: u16, trace: &dyn Fn(String)) -> Result<TcpStream, Error> {
+    let addrs = resolve(host, port, trace)?;
+    try_each(host, port, &addrs, CONNECT_TIMEOUT, trace)
+}
+
+fn resolve(host: &str, port: u16, trace: &dyn Fn(String)) -> Result<Vec<std::net::SocketAddr>, Error> {
+    let addrs: Vec<_> = (host, port)
+        .to_socket_addrs()
+        .map_err(|e| Error::Io(format!("resolving {host}: {e}")))?
+        .collect();
+    if addrs.is_empty() {
+        return Err(Error::Io(format!("{host} resolved to no addresses")));
+    }
+    trace(format!(
+        "{host}:{port} resolves to {}",
+        addrs.iter().map(|a| a.ip().to_string()).collect::<Vec<_>>().join(", ")
+    ));
+    Ok(addrs)
+}
+
+/// One connect attempt per address, `per_attempt` each, stopping at the
+/// first that succeeds.
+fn try_each(
+    host: &str,
+    port: u16,
+    addrs: &[std::net::SocketAddr],
+    per_attempt: Duration,
+    trace: &dyn Fn(String),
+) -> Result<TcpStream, Error> {
+    let mut last = None;
+    for addr in addrs {
+        let t0 = std::time::Instant::now();
+        match TcpStream::connect_timeout(addr, per_attempt) {
+            Ok(s) => {
+                let _ = s.set_nodelay(true);
+                trace(format!("tcp {addr}: connected in {}ms", t0.elapsed().as_millis()));
+                return Ok(s);
+            }
+            Err(e) => {
+                trace(format!("tcp {addr}: {e} after {}ms", t0.elapsed().as_millis()));
+                last = Some(e);
+            }
+        }
+    }
+    let e = last.map(|e| e.to_string()).unwrap_or_default();
+    Err(Error::Io(format!("connecting to {host}:{port}: {e}")))
+}
+
+/// How long the XEP-0156 lookup may take, each of the connect, the TLS
+/// handshake and every read: it runs only after every TCP endpoint failed,
+/// inside the connect watchdog.
+pub const HOST_META_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// XEP-0156: the `wss://` endpoint `domain`'s host-meta document names,
+/// fetched from `https://<domain>/.well-known/host-meta` over rustls with
+/// `trust` (the account's roots, pins and exceptions), the certificate
+/// verified for the domain. No redirect is followed: the answer must be the
+/// domain's own.
+pub fn discover_websocket(domain: &str, trust: &TlsTrust, trace: &dyn Fn(String)) -> Result<String, Error> {
+    discover_websocket_at(domain, 443, domain, trust, trace)
+}
+
+/// [`discover_websocket`] from `host:port`, for a test's server.
+#[doc(hidden)]
+pub fn discover_websocket_at(
+    host: &str,
+    port: u16,
+    domain: &str,
+    trust: &TlsTrust,
+    trace: &dyn Fn(String),
+) -> Result<String, Error> {
+    let addrs = resolve(host, port, trace)?;
+    let tcp = try_each(host, port, &addrs, HOST_META_TIMEOUT, trace)?;
+    tcp.set_read_timeout(Some(HOST_META_TIMEOUT))?;
+    tcp.set_write_timeout(Some(HOST_META_TIMEOUT))?;
+    let mut tls = wrap_tls(tcp, domain, trust, false)?;
+    tls.write_all(crate::hostmeta::request(domain).as_bytes())
+        .map_err(|e| Error::Io(format!("host-meta: {e}")))?;
+    let mut raw = Vec::new();
+    let mut chunk = [0u8; 8192];
+    loop {
+        match tls.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                raw.extend_from_slice(chunk.get(..n).unwrap_or_default());
+                if raw.len() > crate::hostmeta::MAX_BYTES + 16 * 1024 {
+                    return Err(Error::Io("host-meta: the response is too long".into()));
+                }
+            }
+            // A close without close_notify is the end, as for the stream.
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+            Err(e) => return Err(Error::Io(format!("host-meta: {e}"))),
+        }
+    }
+    let body = crate::hostmeta::response_body(&raw).map_err(|e| Error::Io(format!("host-meta: {e}")))?;
+    crate::hostmeta::websocket_from_xrd(&body)
+        .ok_or_else(|| Error::Io(format!("host-meta: {domain} names no wss:// WebSocket endpoint")))
+}
+
+/// The `Host` a WebSocket handshake to `url` carries (RFC 6455 §4.1, RFC
+/// 9110 §7.2): the URL's host, with its port when that is not the scheme's
+/// default.
+#[cfg(feature = "net")]
+fn ws_host_header(url: &str) -> Result<String, Error> {
+    let uri: tungstenite::http::Uri =
+        url.parse().map_err(|e| Error::Io(format!("bad websocket url {url}: {e}")))?;
+    let host = uri.host().ok_or_else(|| Error::Io(format!("websocket url has no host: {url}")))?;
+    let default = match uri.scheme_str() {
+        Some("wss") => 443,
+        _ => 80,
+    };
+    Ok(match uri.port_u16() {
+        Some(p) if p != default => format!("{host}:{p}"),
+        _ => host.to_owned(),
+    })
+}
+
+impl Transport {
+    /// Dial an endpoint. `trace` is handed the addresses resolved and each
+    /// one's outcome, for the driver's log; pass `&|_| ()` to hear nothing.
+    pub fn connect(endpoint: &Endpoint, domain: &str, trust: &TlsTrust, trace: &dyn Fn(String)) -> Result<Self, Error> {
+        let inner = match endpoint {
+            // The runner resolves this into the two kinds below before it
+            // dials (`srv::resolve`); a transport has nothing to look up with.
+            Endpoint::Srv => {
+                return Err(Error::Io(format!(
+                    "{domain}: an SRV endpoint must be resolved before it is dialled"
+                )));
+            }
+            Endpoint::StartTls { host, port } => Inner::Plain(dial(host, *port, trace)?),
+            Endpoint::DirectTls { host, port } => {
+                let tcp = dial(host, *port, trace)?;
+                Inner::Tls(wrap_tls(tcp, domain, trust, true)?)
+            }
+            #[cfg(feature = "net")]
+            Endpoint::WebSocket { url } => {
+                // RFC 7395 requires this subprotocol; a server that does not see
+                // it will happily complete the handshake and then speak nothing
+                // either side understands.
+                let host_header = ws_host_header(url)?;
+                let request = tungstenite::http::Request::builder()
+                    .uri(url.as_str())
+                    .header("Sec-WebSocket-Protocol", "xmpp")
+                    .header("Sec-WebSocket-Version", "13")
+                    .header(
+                        "Sec-WebSocket-Key",
+                        tungstenite::handshake::client::generate_key(),
+                    )
+                    // The URL's authority, not the account's domain: the
+                    // endpoint is often another host (XEP-0156) behind a
+                    // proxy that routes on this header.
+                    .header("Host", host_header)
+                    .header("Connection", "Upgrade")
+                    .header("Upgrade", "websocket")
+                    .body(())
+                    .map_err(|e| Error::Io(format!("bad websocket request: {e}")))?;
+                // Dialled here rather than by tungstenite::connect, and wrapped
+                // with our own rustls config: `connect` would load its own
+                // native root store, so `extra_roots` would apply to
+                // DirectTls and not to wss://, which is exactly the kind of
+                // difference nobody notices until a private CA works on one
+                // port and not the other.
+                let uri = request.uri().clone();
+                let host = uri
+                    .host()
+                    .ok_or_else(|| Error::Io(format!("websocket url has no host: {url}")))?;
+                let secure = match uri.scheme_str() {
+                    Some("wss") => true,
+                    Some("ws") => false,
+                    other => {
+                        return Err(Error::Io(format!(
+                            "websocket url scheme {other:?} is not ws or wss"
+                        )));
+                    }
+                };
+                let port = uri.port_u16().unwrap_or(if secure { 443 } else { 80 });
+                let tcp = dial(host, port, trace)?;
+                let _ = tcp.set_nodelay(true);
+                let connector = if secure {
+                    tungstenite::Connector::Rustls(tls_config(trust)?)
+                } else {
+                    tungstenite::Connector::Plain
+                };
+                let (ws, _) =
+                    tungstenite::client_tls_with_config(request, tcp, None, Some(connector))
+                        .map_err(|e| Error::Io(format!("websocket: {e}")))?;
+                Inner::Ws(Box::new(ws))
+            }
+            #[cfg(not(feature = "net"))]
+            Endpoint::WebSocket { .. } => {
+                return Err(Error::Io(
+                    "websocket support needs the `net` feature".into(),
+                ));
+            }
+        };
+        Ok(Self {
+            inner,
+            domain: domain.to_owned(),
+        })
+    }
+
+    /// The socket underneath, whatever is layered on it. `None` only while a
+    /// STARTTLS upgrade is in flight.
+    ///
+    /// Exposed so a driver can wait on the descriptor with `poll(2)` and shut
+    /// the socket down from another thread; nothing should read or write it.
+    pub fn tcp(&self) -> Option<&TcpStream> {
+        match &self.inner {
+            Inner::Plain(s) => Some(s),
+            Inner::Tls(s) => Some(s.get_ref()),
+            #[cfg(feature = "net")]
+            Inner::Ws(ws) => match ws.get_ref() {
+                tungstenite::stream::MaybeTlsStream::Plain(s) => Some(s),
+                tungstenite::stream::MaybeTlsStream::Rustls(s) => Some(s.get_ref()),
+                #[allow(unreachable_patterns)]
+                _ => None,
+            },
+            Inner::Swapping => None,
+        }
+    }
+
+    /// Whether this is a WebSocket transport, which delivers whole frames and
+    /// may hold more of them buffered than the socket shows as readable.
+    pub fn is_websocket(&self) -> bool {
+        #[cfg(feature = "net")]
+        {
+            matches!(self.inner, Inner::Ws(_))
+        }
+        #[cfg(not(feature = "net"))]
+        {
+            false
+        }
+    }
+
+    /// Whether TLS holds decrypted bytes that a `poll(2)` on the socket would
+    /// not reveal. A driver that waits on the descriptor must ask this first
+    /// or it parks on a socket whose data has already arrived.
+    pub fn buffered_plaintext(&mut self) -> bool {
+        match &mut self.inner {
+            Inner::Tls(s) => s
+                .conn
+                .process_new_packets()
+                .map(|st| st.plaintext_bytes_to_read() > 0)
+                .unwrap_or(false),
+            _ => false,
+        }
+    }
+
+    /// Bound how long a read blocks, so a caller can also flush output and
+    /// release acks on a quiet connection instead of parking forever.
+    pub fn set_read_timeout(&mut self, dur: Option<std::time::Duration>) -> Result<(), Error> {
+        match self.tcp() {
+            Some(tcp) => Ok(tcp.set_read_timeout(dur)?),
+            None => Ok(()),
+        }
+    }
+
+    /// Shut the socket down in both directions. Safe to call from another
+    /// thread through a `try_clone`d handle; a blocked `read` returns at once.
+    pub fn shutdown(&self) {
+        if let Some(tcp) = self.tcp() {
+            let _ = tcp.shutdown(std::net::Shutdown::Both);
+        }
+    }
+
+    /// Whether the transport is encrypted.
+    ///
+    /// Read off the socket, not off the endpoint: `wss://` is TLS and `ws://`
+    /// is not, and answering "a WebSocket, so encrypted" would be a lie that
+    /// SASL acts on -- [`crate::auth::select`] uses this to decide whether a
+    /// plaintext mechanism may be offered at all.
+    pub fn is_encrypted(&self) -> bool {
+        match &self.inner {
+            Inner::Plain(_) => false,
+            Inner::Tls(_) => true,
+            #[cfg(feature = "net")]
+            Inner::Ws(ws) => !matches!(
+                ws.get_ref(),
+                tungstenite::stream::MaybeTlsStream::Plain(_)
+            ),
+            Inner::Swapping => false,
+        }
+    }
+
+    /// Upgrade a plain TCP connection in place, for STARTTLS.
+    pub fn upgrade_tls(&mut self, trust: &TlsTrust) -> Result<(), Error> {
+        let taken = core::mem::replace(&mut self.inner, Inner::Swapping);
+        let Inner::Plain(tcp) = taken else {
+            self.inner = taken;
+            return Err(Error::Negotiation("transport is already encrypted".into()));
+        };
+        self.inner = Inner::Tls(wrap_tls(tcp, &self.domain, trust, false)?);
+        Ok(())
+    }
+
+    /// The rustls connection under this transport: direct TLS, STARTTLS
+    /// once upgraded, or `wss://`.
+    fn tls_conn(&self) -> Option<&ClientConnection> {
+        match &self.inner {
+            Inner::Tls(tls) => Some(&tls.conn),
+            #[cfg(feature = "net")]
+            Inner::Ws(ws) => match ws.get_ref() {
+                tungstenite::stream::MaybeTlsStream::Rustls(s) => Some(&s.conn),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Channel-binding material for `SCRAM-*-PLUS` and `HT-SHA-256-EXPR`.
+    ///
+    /// RFC 9266 `tls-exporter`, over direct TLS, STARTTLS and `wss://` alike.
+    /// Only under TLS 1.3: RFC 9266 §4.2 allows the exporter over TLS 1.2
+    /// only when the extended master secret was negotiated, and rustls does
+    /// not say whether it was, so a TLS 1.2 connection offers no binding at
+    /// all (`None`: SCRAM's `n`, since no `-PLUS` could be honest) rather
+    /// than one that may be forgeable. `Unsupported` on a plain connection.
+    ///
+    /// The exporter exists only once the handshake is complete, which rustls
+    /// finishes on the first read after the connection (or the STARTTLS
+    /// upgrade) was made. Asking before that is the caller's mistake, not a
+    /// transport without binding: the runner asks at its first read, never
+    /// right after the upgrade.
+    pub fn channel_binding(&mut self) -> ChannelBinding {
+        let Some(conn) = self.tls_conn() else {
+            return ChannelBinding::Unsupported;
+        };
+        debug_assert!(
+            !conn.is_handshaking(),
+            "channel binding asked for before the TLS handshake completed"
+        );
+        exporter_binding(conn)
+    }
+
+    /// The exporter of a TLS 1.2 connection, which
+    /// [`Self::channel_binding`] leaves out. Only an `HT-SHA-256-EXPR` FAST
+    /// token issued earlier is presented with it, as alpha1 presented every
+    /// one: without it a device holding just the token loses the account on
+    /// a server that exports under TLS 1.2. `None` under TLS 1.3 (the
+    /// channel binding has it), on a plain connection or before the
+    /// handshake.
+    pub fn tls12_exporter(&self) -> Option<Vec<u8>> {
+        let conn = self.tls_conn()?;
+        if conn.is_handshaking() || conn.protocol_version() != Some(rustls::ProtocolVersion::TLSv1_2) {
+            return None;
+        }
+        let mut out = [0u8; 32];
+        conn.export_keying_material(&mut out, b"EXPORTER-Channel-Binding", None).ok()?;
+        Some(out.to_vec())
+    }
+
+    /// RFC 5929 `tls-server-end-point`: the server certificate's hash (see
+    /// [`crate::certtrust::tls_server_end_point`]), what `HT-SHA-256-ENDP`
+    /// binds a FAST token to. Unlike the exporter it holds under TLS 1.2
+    /// too. `None` on a plain connection or before the handshake.
+    pub fn tls_server_end_point(&self) -> Option<Vec<u8>> {
+        let conn = self.tls_conn()?;
+        let leaf = conn.peer_certificates()?.first()?;
+        Some(crate::certtrust::tls_server_end_point(leaf))
+    }
+
+    /// Read some bytes. For WebSocket this is one frame's payload.
+    ///
+    /// The count is of progress, not of bytes appended: zero means the peer
+    /// has gone, anything else means the socket moved, and `buf` may then
+    /// have grown by nothing: over a WebSocket that is a control frame (see
+    /// `read_ws_frame`).
+    pub fn read(&mut self, buf: &mut Vec<u8>) -> Result<usize, Error> {
+        read_raw(&mut self.inner, buf)
+    }
+
+    /// Write bytes. For WebSocket the bytes must be exactly one element (RFC
+    /// 7395 delivers one complete element per frame).
+    pub fn write_all(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        write_raw(&mut self.inner, bytes)
+    }
+}
+
+/// The exporter of a finished handshake, TLS 1.3 only (see
+/// [`Transport::channel_binding`]).
+fn exporter_binding(conn: &ClientConnection) -> ChannelBinding {
+    if conn.protocol_version() != Some(rustls::ProtocolVersion::TLSv1_3) {
+        return ChannelBinding::None;
+    }
+    let mut out = [0u8; 32];
+    match conn.export_keying_material(&mut out, b"EXPORTER-Channel-Binding", None) {
+        Ok(_) => ChannelBinding::TlsExporter(out.to_vec()),
+        Err(_) => ChannelBinding::Unsupported,
+    }
+}
+
+fn read_raw(inner: &mut Inner, buf: &mut Vec<u8>) -> Result<usize, Error> {
+    match inner {
+        Inner::Plain(s) => read_into(s, buf),
+        Inner::Tls(s) => read_into(&mut **s, buf),
+        #[cfg(feature = "net")]
+        Inner::Ws(ws) => read_ws_frame(ws, buf),
+        Inner::Swapping => Err(Error::Io("transport mid-upgrade".into())),
+    }
+}
+
+/// One WebSocket frame, sorted by what it is rather than what it carries.
+///
+/// Only Text and Binary frames are the XMPP stream (RFC 7395 §3.3). tungstenite
+/// hands the control frames to the caller as well, and `Message::into_data`
+/// yields their payload -- a Ping's, a Pong's, or the *reason text* of a
+/// Close -- which is not XML and must not reach the parser. Worse, the usual
+/// keepalive Ping has an empty payload, and an empty read is this crate's
+/// end-of-stream, so a server that pings (ejabberd does, on a timer) turned
+/// the native WebSocket transport into a reconnect loop with the ping
+/// interval as its period.
+///
+/// A control frame is therefore reported as progress that appended nothing
+/// ([`Transport::read`]'s convention): the count says "the socket moved",
+/// `buf` says what arrived. Zero stays reserved for the peer going away. An empty Text frame gets the same floor, so the
+/// two never collide.
+///
+/// The Pong that answers a Ping is queued by tungstenite and only written on
+/// its next read or write. The runner reads only when poll says the socket is
+/// readable, so a queued Pong could otherwise wait behind a silent server
+/// until its keepalive gave up on us; hence the explicit flush here.
+///
+/// The browser driver (`browser.rs`) is untouched by all this: a browser
+/// WebSocket answers pings itself and delivers only messages and `close`.
+#[cfg(feature = "net")]
+fn read_ws_frame(
+    ws: &mut tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<TcpStream>>,
+    buf: &mut Vec<u8>,
+) -> Result<usize, Error> {
+    use tungstenite::Message;
+    match ws.read() {
+        Ok(Message::Text(t)) => {
+            buf.extend_from_slice(t.as_bytes());
+            Ok(t.len().max(1))
+        }
+        Ok(Message::Binary(b)) => {
+            buf.extend_from_slice(&b);
+            Ok(b.len().max(1))
+        }
+        Ok(Message::Ping(_)) => match ws.flush() {
+            Ok(()) => Ok(1),
+            Err(tungstenite::Error::Io(e)) => Err(e.into()),
+            Err(tungstenite::Error::ConnectionClosed)
+            | Err(tungstenite::Error::AlreadyClosed) => Ok(0),
+            Err(e) => Err(Error::Io(format!("websocket: {e}"))),
+        },
+        Ok(Message::Pong(_) | Message::Frame(_)) => Ok(1),
+        // Our own Close in answer is queued; writing it completes the closing
+        // handshake for a peer that waits for one, and failing to (the peer
+        // may already be gone) changes nothing about what we report.
+        Ok(Message::Close(_)) => {
+            let _ = ws.flush();
+            Ok(0)
+        }
+        Err(tungstenite::Error::Io(e)) => Err(e.into()),
+        Err(tungstenite::Error::ConnectionClosed) | Err(tungstenite::Error::AlreadyClosed) => {
+            Ok(0)
+        }
+        Err(e) => Err(Error::Io(format!("websocket: {e}"))),
+    }
+}
+
+fn write_raw(inner: &mut Inner, bytes: &[u8]) -> Result<(), Error> {
+    match inner {
+        Inner::Plain(s) => Ok(s.write_all(bytes)?),
+        Inner::Tls(s) => Ok(s.write_all(bytes)?),
+        #[cfg(feature = "net")]
+        Inner::Ws(ws) => {
+            let text = String::from_utf8_lossy(bytes).into_owned();
+            ws.send(tungstenite::Message::Text(text.into()))
+                .map_err(|e| Error::Io(format!("websocket: {e}")))
+        }
+        Inner::Swapping => Err(Error::Io("transport mid-upgrade".into())),
+    }
+}
+
+fn read_into<R: Read>(r: &mut R, buf: &mut Vec<u8>) -> Result<usize, Error> {
+    let mut chunk = [0u8; 8192];
+    let n = match r.read(&mut chunk) {
+        Ok(n) => n,
+        // rustls reports a TCP close without a TLS close_notify as
+        // UnexpectedEof, with a manual URL in the text. Servers and
+        // middleboxes do that all the time, and XMPP has its own end-of-stream
+        // marker, so it is the same event as a plain EOF: the connection is
+        // gone, the session is kept for resumption, and the reconnect follows.
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => 0,
+        Err(e) => return Err(e.into()),
+    };
+    buf.extend_from_slice(&chunk[..n]);
+    Ok(n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{roots_from_dir, TlsTrust};
+
+    const ONE: &str = "-----BEGIN CERTIFICATE-----\nAAECAwQF\nBgcI\n-----END CERTIFICATE-----\n";
+
+    #[test]
+    fn pem_blocks_become_der_roots() {
+        let trust = TlsTrust::from_pem(&format!("# a comment\n{ONE}{ONE}")).unwrap();
+        assert_eq!(trust.extra_roots.len(), 2);
+        assert_eq!(trust.extra_roots[0], vec![0, 1, 2, 3, 4, 5, 6, 7, 8]);
+        assert!(!trust.is_native_only());
+    }
+
+    // A directory in the shape of Android's system store: hash-named files,
+    // each a certificate with its text dump after it; anything else in the
+    // directory is passed over, and a directory that is not there is empty.
+    #[test]
+    fn a_directory_of_pem_files_is_read_the_way_android_keeps_its_store() {
+        let dir = std::env::temp_dir().join(format!("axs-roots-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(
+            dir.join("3513523f.0"),
+            format!("{ONE}SHA1 Fingerprint=00:11
+Certificate:
+    Data:
+        Version: 3
+"),
+        )
+        .unwrap();
+        std::fs::write(dir.join("5ad8a5d6.0"), format!("{ONE}{ONE}")).unwrap();
+        std::fs::write(dir.join("README"), "not a certificate
+").unwrap();
+        std::fs::write(dir.join("broken.0"), "-----BEGIN CERTIFICATE-----
+AAAA
+").unwrap();
+        let roots = roots_from_dir(&dir);
+        assert_eq!(roots.len(), 3);
+        assert_eq!(roots[0], vec![0, 1, 2, 3, 4, 5, 6, 7, 8]);
+        assert!(roots_from_dir(&dir.join("missing")).is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_text_with_no_certificate_is_refused() {
+        assert!(TlsTrust::from_pem("-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n").is_err());
+        assert!(TlsTrust::from_pem("").is_err());
+        assert!(TlsTrust::from_pem("-----BEGIN CERTIFICATE-----\nAAAA\n").is_err());
+        assert!(TlsTrust::from_pem("-----BEGIN CERTIFICATE-----\n!!!!\n-----END CERTIFICATE-----\n").is_err());
+    }
+}
+
+/// The transport's refusals and edge states: the ones a live connection
+/// reaches only by accident (a read in the middle of a STARTTLS swap),
+/// dial refusals that need no network, and
+/// the WebSocket frames other than Text a server may send.
+#[cfg(test)]
+mod cov_tests {
+    use super::{ALPN_XMPP_CLIENT, Endpoint, Inner, TlsTrust, Transport, roots_from_dir, tls_config, wrap_tls};
+    use crate::error::Error;
+    use std::io::Read;
+    use std::net::{TcpListener, TcpStream};
+    use std::time::Duration;
+
+    fn transport(inner: Inner) -> Transport {
+        Transport {
+            inner,
+            domain: "localhost".into(),
+        }
+    }
+
+    /// A connected loopback pair: the client end, and the server end the
+    /// test reads to see what the client did.
+    fn tcp_pair() -> (TcpStream, TcpStream) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let c = TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        let (s, _) = l.accept().unwrap();
+        (c, s)
+    }
+
+    fn io_msg(r: Result<impl core::fmt::Debug, Error>) -> String {
+        let text = format!("{r:?}");
+        let Err(Error::Io(m)) = r else { panic!("expected an io error, got {text}") };
+        m
+    }
+
+    #[test]
+    fn the_debug_form_names_the_layer() {
+        let (c, _s) = tcp_pair();
+        let t = transport(Inner::Plain(c));
+        assert_eq!(format!("{t:?}"), "Transport { kind: \"plain\" }");
+        assert_eq!(format!("{:?}", transport(Inner::Swapping)), "Transport { kind: \"swapping\" }");
+        let (c, _s) = tcp_pair();
+        let tls = wrap_tls(c, "localhost", &TlsTrust::native(), false).unwrap();
+        assert!(format!("{:?}", transport(Inner::Tls(tls))).contains("\"tls\""));
+    }
+
+    /// XEP-0368 direct TLS says `xmpp-client` in its ClientHello's ALPN, so
+    /// a 443 multiplexer routes it to the XMPP server; it said nothing, and
+    /// such an endpoint handed the stream to HTTPS. STARTTLS still says
+    /// nothing.
+    #[test]
+    fn direct_tls_offers_the_xmpp_client_alpn_and_starttls_does_not() {
+        let hello = |direct: bool| {
+            let (c, mut s) = tcp_pair();
+            let mut tls = wrap_tls(c, "localhost", &TlsTrust::native(), direct).unwrap();
+            tls.conn.write_tls(&mut tls.sock).unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut buf = vec![0u8; 4096];
+            let n = s.read(&mut buf).unwrap();
+            buf.truncate(n);
+            buf
+        };
+        let has = |b: &[u8]| b.windows(ALPN_XMPP_CLIENT.len()).any(|w| w == ALPN_XMPP_CLIENT);
+        assert!(has(&hello(true)), "no xmpp-client in the direct TLS ClientHello");
+        assert!(!has(&hello(false)), "STARTTLS offered an ALPN");
+    }
+
+    #[test]
+    fn mid_upgrade_the_transport_has_no_socket_and_refuses_io() {
+        let mut t = transport(Inner::Swapping);
+        assert!(t.tcp().is_none());
+        assert!(!t.is_encrypted());
+        assert!(!t.buffered_plaintext());
+        // Nothing to bound or to shut: both are no-ops, not failures.
+        t.set_read_timeout(Some(Duration::from_millis(1))).unwrap();
+        t.shutdown();
+        assert_eq!(io_msg(t.read(&mut Vec::new())), "transport mid-upgrade");
+        assert_eq!(io_msg(t.write_all(b"<x/>")), "transport mid-upgrade");
+        assert!(matches!(t.channel_binding(), sasl::common::ChannelBinding::Unsupported));
+    }
+
+    #[test]
+    fn upgrading_a_transport_that_is_not_plain_is_refused_and_leaves_it_as_it_was() {
+        let mut t = transport(Inner::Swapping);
+        let r = t.upgrade_tls(&TlsTrust::native());
+        assert!(matches!(&r, Err(Error::Negotiation(m)) if m == "transport is already encrypted"), "{r:?}");
+        assert!(matches!(t.inner, Inner::Swapping));
+
+        let (c, _s) = tcp_pair();
+        let mut t = transport(Inner::Plain(c));
+        t.upgrade_tls(&TlsTrust::native()).unwrap();
+        assert!(t.is_encrypted());
+        assert!(matches!(t.upgrade_tls(&TlsTrust::native()), Err(Error::Negotiation(_))));
+        assert!(t.is_encrypted() && t.tcp().is_some());
+    }
+
+    #[test]
+    fn shutdown_ends_the_socket_for_the_peer_and_bounded_reads_time_out() {
+        let (c, mut s) = tcp_pair();
+        let mut t = transport(Inner::Plain(c));
+        t.set_read_timeout(Some(Duration::from_millis(20))).unwrap();
+        assert!(matches!(t.read(&mut Vec::new()), Err(Error::Timeout)));
+        t.write_all(b"<x/>").unwrap();
+        t.shutdown();
+        let mut got = Vec::new();
+        s.read_to_end(&mut got).unwrap();
+        assert_eq!(got, b"<x/>", "what was written arrives, then the end");
+        assert_eq!(t.read(&mut Vec::new()).unwrap(), 0, "our own read end is shut too");
+    }
+
+    /// The platform's roots are read once per process, not per connection:
+    /// every dial and every HTTPS request through `ffi::tls` builds its
+    /// config from the one parsed store, extra anchors added to a copy.
+    #[test]
+    fn the_platform_roots_are_loaded_once_for_every_config() {
+        let (c, _s) = tcp_pair();
+        drop(wrap_tls(c, "localhost", &TlsTrust::native(), true).unwrap());
+        let base = tls_config(&TlsTrust::native()).unwrap();
+        for _ in 0..3 {
+            let _ = tls_config(&TlsTrust::native()).unwrap();
+        }
+        assert_eq!(super::PLATFORM_LOADS.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let _ = base;
+    }
+
+    #[test]
+    fn an_srv_endpoint_is_not_dialled_unresolved() {
+        let m = io_msg(Transport::connect(&Endpoint::Srv, "example.test", &TlsTrust::native(), &|_| ()));
+        assert!(m.contains("an SRV endpoint must be resolved before it is dialled"), "{m}");
+    }
+
+    #[test]
+    fn a_websocket_url_that_is_not_ws_or_wss_is_refused_before_dialling() {
+        let traced = std::sync::Mutex::new(Vec::new());
+        let r = Transport::connect(
+            &Endpoint::WebSocket { url: "http://127.0.0.1:1/xmpp-websocket".into() },
+            "example.test",
+            &TlsTrust::native(),
+            &|l| traced.lock().unwrap().push(l),
+        );
+        let m = io_msg(r);
+        assert!(m.contains("is not ws or wss"), "{m}");
+        assert!(traced.lock().unwrap().is_empty(), "nothing was resolved or dialled");
+    }
+
+    #[test]
+    fn a_file_that_is_not_text_in_a_roots_directory_is_passed_over() {
+        let dir = std::env::temp_dir().join(format!("axs-roots-bin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("0.bin"), [0xff, 0xfe, 0x00, 0x80]).unwrap();
+        std::fs::write(
+            dir.join("1.pem"),
+            "-----BEGIN CERTIFICATE-----\nAAECAwQF\n-----END CERTIFICATE-----\n",
+        )
+        .unwrap();
+        let roots = roots_from_dir(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(roots, vec![vec![0, 1, 2, 3, 4, 5]]);
+    }
+
+    /// Run in a child process whose environment points the native store at
+    /// nothing (rustls-native-certs reads only SSL_CERT_FILE/SSL_CERT_DIR
+    /// when either is set); ignored when run directly.
+    #[test]
+    #[ignore = "run by no_trusted_roots_at_all_is_an_error_not_a_silent_handshake_failure"]
+    fn child_tls_config_with_an_empty_native_store() {
+        let r = tls_config(&TlsTrust::native()).map(|_| "a config that trusts nothing was built");
+        assert!(matches!(&r, Err(Error::Io(m)) if m == "no trusted root certificates found"), "{r:?}");
+    }
+
+    #[test]
+    fn no_trusted_roots_at_all_is_an_error_not_a_silent_handshake_failure() {
+        let missing = std::env::temp_dir().join(format!("axs-no-roots-{}", std::process::id()));
+        let st = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "transport::cov_tests::child_tls_config_with_an_empty_native_store",
+                "--ignored",
+                "--test-threads=1",
+            ])
+            .env("SSL_CERT_FILE", missing.join("none.pem"))
+            .env("SSL_CERT_DIR", &missing)
+            .status()
+            .unwrap();
+        assert!(st.success(), "the child's assertion failed: {st:?}");
+    }
+
+    // The panic is a debug_assert!, so a release build has nothing to catch.
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "before the TLS handshake completed")]
+    fn channel_binding_before_the_handshake_is_a_caller_bug() {
+        let (c, _s) = tcp_pair();
+        let mut t = transport(Inner::Tls(wrap_tls(c, "localhost", &TlsTrust::native(), false).unwrap()));
+        let _ = t.channel_binding();
+    }
+
+    // -- WebSocket frames -------------------------------------------------
+
+    type ServerWs = tungstenite::WebSocket<TcpStream>;
+
+    /// A `ws://` server on loopback that accepts one client (answering the
+    /// `xmpp` subprotocol) and hands the socket to `script`.
+    fn ws_server(script: impl FnOnce(&mut ServerWs) + Send + 'static) -> (String, std::thread::JoinHandle<()>) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("ws://127.0.0.1:{}/xmpp-websocket", l.local_addr().unwrap().port());
+        let h = std::thread::spawn(move || {
+            let (s, _) = l.accept().unwrap();
+            let mut ws = tungstenite::accept_hdr(
+                s,
+                |_req: &tungstenite::handshake::server::Request,
+                 mut res: tungstenite::handshake::server::Response| {
+                    res.headers_mut().insert(
+                        "Sec-WebSocket-Protocol",
+                        tungstenite::http::HeaderValue::from_static("xmpp"),
+                    );
+                    Ok(res)
+                },
+            )
+            .unwrap();
+            script(&mut ws);
+        });
+        (url, h)
+    }
+
+    fn ws_client(url: &str) -> Transport {
+        Transport::connect(&Endpoint::WebSocket { url: url.into() }, "localhost", &TlsTrust::native(), &|_| ()).unwrap()
+    }
+
+    #[test]
+    fn a_binary_frame_is_stream_bytes_and_a_pong_is_progress_with_none() {
+        let (url, h) = ws_server(|ws| {
+            ws.send(tungstenite::Message::Binary(b"<a/>".to_vec().into())).unwrap();
+            ws.send(tungstenite::Message::Binary(Vec::new().into())).unwrap();
+            ws.send(tungstenite::Message::Pong(b"p".to_vec().into())).unwrap();
+            ws.send(tungstenite::Message::Text("<b/>".into())).unwrap();
+            // Wait for the client to go before dropping the socket.
+            let _ = ws.read();
+        });
+        let mut t = ws_client(&url);
+        assert!(t.is_websocket() && !t.is_encrypted());
+        assert!(format!("{t:?}").contains("\"websocket\""));
+        let mut buf = Vec::new();
+        assert_eq!(t.read(&mut buf).unwrap(), 4);
+        assert_eq!(buf, b"<a/>");
+        // An empty frame is not the end of the stream.
+        assert_eq!(t.read(&mut buf).unwrap(), 1);
+        assert_eq!(buf, b"<a/>");
+        assert_eq!(t.read(&mut buf).unwrap(), 1, "a Pong moves the socket");
+        assert_eq!(buf, b"<a/>", "and appends nothing");
+        assert_eq!(t.read(&mut buf).unwrap(), 4);
+        assert_eq!(buf, b"<a/><b/>");
+        t.shutdown();
+        h.join().unwrap();
+    }
+
+    #[test]
+    fn reading_again_after_the_server_closed_is_still_the_end() {
+        let (url, h) = ws_server(|ws| {
+            ws.close(None).unwrap();
+            // Read until the client's answering Close completes the handshake.
+            while ws.read().is_ok() {}
+        });
+        let mut t = ws_client(&url);
+        let mut buf = Vec::new();
+        assert_eq!(t.read(&mut buf).unwrap(), 0, "the Close frame");
+        h.join().unwrap();
+        assert_eq!(t.read(&mut buf).unwrap(), 0, "and every read after it");
+        assert!(buf.is_empty());
+    }
+}

@@ -1,0 +1,451 @@
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+
+set common {
+    -setup {
+        tacky account add -acc user@example.com
+        wait_call tacky account exists -acc user@example.com
+    }
+}
+
+# -- exists ----------------------------------------------------------------
+
+tacky_test account-exists-true {exists returns 1 for known account} \
+    {*}$common \
+    -body {
+        wait_call tacky account exists -acc user@example.com
+    } -result 1
+
+tacky_test account-exists-false {exists returns 0 for unknown account} \
+    {*}$common \
+    -body {
+        wait_call tacky account exists -acc nobody@example.com
+    } -result 0
+
+# -- list ------------------------------------------------------------------
+
+tacky_test account-list-one {list returns JID after one add} \
+    {*}$common \
+    -body {
+        wait_call tacky account list
+    } -result {user@example.com}
+
+tacky_test account-list-empty {list returns empty when no accounts} \
+    -body {
+        wait_call tacky account list
+    } -result {}
+
+# -- get -------------------------------------------------------------------
+
+tacky_test account-get-all {get returns dict of all fields} \
+    {*}$common \
+    -body {
+        set d [wait_call tacky account get -acc user@example.com]
+        list [dict get $d jid] [dict get $d username] [dict get $d domain]
+    } -result {user@example.com user example.com}
+
+tacky_test account-get-field {get -field returns single value} \
+    {*}$common \
+    -body {
+        wait_call tacky account get -acc user@example.com -field username
+    } -result user
+
+tacky_test account-get-noexist {get routes missing account to -onerror} \
+    {*}$common \
+    -body {
+        wait_call_error tacky account get -acc nobody@example.com
+    } -result {Account doesn't exist: nobody@example.com}
+
+tacky_test account-get-badfield {get routes invalid field name to -onerror} \
+    {*}$common \
+    -body {
+        wait_call_error tacky account get -acc user@example.com -field bogus
+    } -result {Invalid field: bogus}
+
+# -- token bookkeeping -----------------------------------------------------
+# Only one of -command/-onerror fires, and a caller gating on `listening $tag`
+# never asks again if the other is left behind.
+
+tacky_test account-listening-clears-after-a-result \
+    {a result releases the tag even though -onerror was supplied} \
+    {*}$common \
+    -body {
+        set ::_done 0
+        tacky account list -tag probe \
+            -command {apply {{r} { set ::_done 1 }}} \
+            -onerror {apply {{m} { set ::_done 1 }}}
+        if {!$::_done} { vwait ::_done }
+        tacky listening probe
+    } -result 0
+
+tacky_test account-listening-clears-after-an-error \
+    {an error releases the tag even though -command was supplied} \
+    {*}$common \
+    -body {
+        set ::_done 0
+        tacky account get -acc user@example.com -field bogus -tag probe \
+            -command {apply {{r} { set ::_done 1 }}} \
+            -onerror {apply {{m} { set ::_done 1 }}}
+        if {!$::_done} { vwait ::_done }
+        tacky listening probe
+    } -result 0
+
+# -- MethodError -----------------------------------------------------------
+# Must behave identically in all three transports; process used to swallow it.
+
+tacky_test account-methoderror-fields {-command without -onerror emits MethodError} \
+    {*}$common \
+    -body {
+        set e [wait_call_methoderror tacky account get -acc nobody@example.com]
+        list [dict get $e -module] [dict get $e -method] \
+            [dict get $e -acc] [dict get $e -message]
+    } -result {account get nobody@example.com {Account doesn't exist: nobody@example.com}}
+
+tacky_test account-methoderror-no-acc {MethodError omits -acc when the call had none} \
+    {*}$common \
+    -body {
+        set e [wait_call_methoderror tacky account get]
+        list [dict get $e -module] [dict exists $e -acc]
+    } -result {account 0}
+
+# -- resource --------------------------------------------------------------
+
+tacky_test account-resource-format {resource returns tacky.<hex>} \
+    {*}$common \
+    -body {
+        regexp {^tacky\.[0-9a-f]{8}$} [wait_call tacky account resource -acc user@example.com]
+    } -result 1
+
+tacky_test account-resource-stable {resource is stable across calls} \
+    {*}$common \
+    -body {
+        set a [wait_call tacky account resource -acc user@example.com]
+        set b [wait_call tacky account resource -acc user@example.com]
+        expr {$a eq $b}
+    } -result 1
+
+tacky_test account-resource-persisted {resource is stored in the resource column} \
+    {*}$common \
+    -body {
+        set r [wait_call tacky account resource -acc user@example.com]
+        expr {$r eq [wait_call tacky account get -acc user@example.com -field resource]}
+    } -result 1
+
+tacky_test account-reroll-changes {reroll_resource yields a new persisted resource} \
+    {*}$common \
+    -body {
+        set a [wait_call tacky account resource -acc user@example.com]
+        set b [wait_call tacky account reroll_resource -acc user@example.com]
+        set c [wait_call tacky account resource -acc user@example.com]
+        expr {$a ne $b && $b eq $c}
+    } -result 1
+
+# With a -client-name (taco's, what the hosts pass: "another.im (Qt)") the
+# resource is that name, a stored resource of another kind is replaced once,
+# and a conflict rerolls to "<name> 2", "<name> 3", ... (account.tcl).
+set named {
+    -taco-args {-client-name {another.im (Qt)}}
+    -setup {
+        tacky account add -acc user@example.com
+        wait_call tacky account exists -acc user@example.com
+    }
+}
+
+tacky_test account-resource-client-name {resource is the client name verbatim} \
+    {*}$named \
+    -body {
+        wait_call tacky account resource -acc user@example.com
+    } -result {another.im (Qt)}
+
+tacky_test account-resource-client-name-persisted {the client name is what the row stores} \
+    {*}$named \
+    -body {
+        wait_call tacky account resource -acc user@example.com
+        wait_call tacky account get -acc user@example.com -field resource
+    } -result {another.im (Qt)}
+
+tacky_test account-reroll-numbers {a conflict rerolls to the name with a counter, kept afterwards} \
+    {*}$named \
+    -body {
+        wait_call tacky account resource -acc user@example.com
+        set a [wait_call tacky account reroll_resource -acc user@example.com]
+        set b [wait_call tacky account reroll_resource -acc user@example.com]
+        set c [wait_call tacky account resource -acc user@example.com]
+        list $a $b $c
+    } -result {{another.im (Qt) 2} {another.im (Qt) 3} {another.im (Qt) 3}}
+
+# Direct only: the row is written behind the API's back, which needs the
+# component in this interpreter.
+tacky_test account-resource-replaces-old-kind {a stored tacky.<hex> resource is replaced by the client name once} \
+    {*}$named -modes direct \
+    -body {
+        # What an installation from before the name, or another host's build,
+        # left in the row.
+        set acct [set [tacky info vars account]]
+        [$acct cget -store] commit [list \
+            [::tacky::storage::op_account_settings [$acct Id user@example.com] -resource tacky.0badf00d]]
+        wait_call tacky account resource -acc user@example.com
+    } -result {another.im (Qt)}
+
+# -- websocket_url ---------------------------------------------------------
+# The endpoint an account dials instead of its domain's TCP port (RFC 7395);
+# the browser client has no other way in. A real column, so it survives a
+# restart, and "" means TCP, as NULL does in the file.
+
+tacky_test account-websocket-url-default {a fresh account has no WebSocket URL} \
+    {*}$common \
+    -body {
+        wait_call tacky account get -acc user@example.com -field websocket_url
+    } -result {}
+
+tacky_test account-websocket-url-set-get {set stores the URL and get returns it} \
+    {*}$common \
+    -body {
+        tacky account set -acc user@example.com -websocket_url wss://example.com/xmpp-websocket
+        wait_call tacky account get -acc user@example.com -field websocket_url
+    } -result wss://example.com/xmpp-websocket
+
+tacky_test account-websocket-url-in-get-all {the URL is one of the fields get returns} \
+    {*}$common \
+    -body {
+        tacky account add -acc user@example.com -websocket_url wss://example.com/ws
+        dict get [wait_call tacky account get -acc user@example.com] websocket_url
+    } -result wss://example.com/ws
+
+tacky_test account-websocket-url-keeps-password {setting the URL leaves the password alone} \
+    {*}$common \
+    -body {
+        tacky account set -acc user@example.com -password hunter2
+        tacky account set -acc user@example.com -websocket_url wss://example.com/ws
+        set d [wait_call tacky account get -acc user@example.com]
+        list [dict get $d password] [dict get $d websocket_url]
+    } -result {hunter2 wss://example.com/ws}
+
+tacky_test account-websocket-url-clear {an empty string clears the URL, back to TCP} \
+    {*}$common \
+    -body {
+        tacky account set -acc user@example.com -websocket_url wss://example.com/ws
+        tacky account set -acc user@example.com -websocket_url ""
+        wait_call tacky account get -acc user@example.com -field websocket_url
+    } -result {}
+
+# -- host / port / tls -----------------------------------------------------
+# A TCP endpoint named by hand (schema v8): where to dial for a domain whose
+# XMPP host is not itself. Three real columns; "" is unset, as NULL is in the
+# file, and `port` comes back as the number it went in as.
+
+tacky_test account-endpoint-default {a fresh account names no host, port or TLS mode} \
+    {*}$common \
+    -body {
+        set d [wait_call tacky account get -acc user@example.com]
+        list [dict get $d host] [dict get $d port] [dict get $d tls]
+    } -result {{} {} {}}
+
+tacky_test account-endpoint-set-get {set stores host, port and tls; get returns them} \
+    {*}$common \
+    -body {
+        tacky account set -acc user@example.com -host xmpp.example.com -port 5223 -tls direct
+        set d [wait_call tacky account get -acc user@example.com]
+        list [dict get $d host] [dict get $d port] [dict get $d tls]
+    } -result {xmpp.example.com 5223 direct}
+
+tacky_test account-endpoint-add-form {add takes the three too, and get -field reads each} \
+    -body {
+        tacky account add -acc user@example.com -host xmpp.example.com -port 15222 -tls starttls
+        list [wait_call tacky account get -acc user@example.com -field host] \
+            [wait_call tacky account get -acc user@example.com -field port] \
+            [wait_call tacky account get -acc user@example.com -field tls]
+    } -result {xmpp.example.com 15222 starttls}
+
+tacky_test account-endpoint-keeps-the-rest {setting the host leaves the password and URL alone} \
+    {*}$common \
+    -body {
+        tacky account set -acc user@example.com -password hunter2 -websocket_url wss://example.com/ws
+        tacky account set -acc user@example.com -host xmpp.example.com
+        set d [wait_call tacky account get -acc user@example.com]
+        list [dict get $d password] [dict get $d websocket_url] [dict get $d host] [dict get $d port]
+    } -result {hunter2 wss://example.com/ws xmpp.example.com {}}
+
+tacky_test account-endpoint-clear {an empty string clears each column on its own} \
+    {*}$common \
+    -body {
+        tacky account set -acc user@example.com -host xmpp.example.com -port 5223 -tls direct
+        tacky account set -acc user@example.com -host "" -port ""
+        set d [wait_call tacky account get -acc user@example.com]
+        list [dict get $d host] [dict get $d port] [dict get $d tls]
+    } -result {{} {} direct}
+
+tacky_test account-endpoint-bad-port {a port that is not 1..65535 is refused before it is stored} \
+    {*}$common \
+    -body {
+        list [wait_call_error tacky account set -acc user@example.com -port abc] \
+            [wait_call_error tacky account set -acc user@example.com -port 0] \
+            [wait_call_error tacky account set -acc user@example.com -port 65536] \
+            [wait_call tacky account get -acc user@example.com -field port]
+    } -result {{Invalid port: abc} {Invalid port: 0} {Invalid port: 65536} {}}
+
+tacky_test account-endpoint-bad-tls {a TLS mode other than starttls or direct is refused} \
+    {*}$common \
+    -body {
+        list [wait_call_error tacky account set -acc user@example.com -tls ssl] \
+            [wait_call tacky account get -acc user@example.com -field tls]
+    } -result {{Invalid tls: ssl (starttls or direct)} {}}
+
+# What the account's conn is configured with, for each way of saying where
+# the server is. Direct mode with the mock conn: the client is built in this
+# interpreter and its delegated options can be read back.
+
+tacky_test account-endpoint-conn-lookup {nothing named: the conn gets no URL, host or port, and the session looks the domain up} \
+    -modes direct -mock conn \
+    -body {
+        tacky account add -acc user@example.com
+        set c [tacky client user@example.com]
+        list [$c cget -host] [$c cget -url] [$c cget -connect-host] [$c cget -port] [$c cget -tls]
+    } -result {example.com {} {} {} starttls}
+
+tacky_test account-endpoint-conn-host {a host and port: the conn dials them for the domain} \
+    -modes direct -mock conn \
+    -body {
+        tacky account add -acc user@example.com -host xmpp.example.com -port 5223 -tls direct
+        set c [tacky client user@example.com]
+        list [$c cget -host] [$c cget -url] [$c cget -connect-host] [$c cget -port] [$c cget -tls]
+    } -result {example.com {} xmpp.example.com 5223 direct}
+
+tacky_test account-endpoint-conn-url-wins {a WebSocket URL is handed over beside the host; conn prefers it} \
+    -modes direct -mock conn \
+    -body {
+        tacky account add -acc user@example.com -websocket_url wss://example.com/ws -host xmpp.example.com
+        set c [tacky client user@example.com]
+        list [$c cget -url] [$c cget -connect-host] [$c cget -port]
+    } -result {wss://example.com/ws xmpp.example.com {}}
+
+tacky_test account-endpoint-conn-set-and-cleared {a host set later reaches the conn at enable; cleared, it is gone again} \
+    -modes direct -mock conn \
+    -body {
+        tacky account add -acc user@example.com
+        set c [tacky client user@example.com]
+        tacky account set -acc user@example.com -host xmpp.example.com
+        tacky account enable -acc user@example.com
+        set own [list [$c cget -connect-host] [$c cget -port]]
+        tacky account set -acc user@example.com -host ""
+        tacky account enable -acc user@example.com
+        set back [list [$c cget -connect-host] [$c cget -port]]
+        list $own $back
+    } -result {{xmpp.example.com {}} {{} {}}}
+
+# The process-wide dial override (taco -connect-host, the test rigs' way of
+# pointing a domain at 127.0.0.1) is what an account without a host of its
+# own dials; one with a host outranks it. taco's option is read-only, so the
+# module is given a stand-in taco here rather than the suite's.
+snit::type fake_taco_for_endpoints { option -connect-host -default 127.0.0.1 }
+test direct/account-endpoint-options-fold-in-the-process-override {endpointOptions: the row's host, else taco's -connect-host; URL passed through; tls defaults} \
+    -setup {
+        set _ft [fake_taco_for_endpoints %AUTO%]
+        set _acct [taco_account %AUTO% -taco $_ft]
+    } -cleanup {
+        $_acct destroy
+        $_ft destroy
+    } -body {
+        set none [$_acct endpointOptions {websocket_url "" host "" port "" tls ""}]
+        set own [$_acct endpointOptions {websocket_url "" host xmpp.example.com port 5223 tls direct}]
+        set url [$_acct endpointOptions {websocket_url wss://example.com/ws host "" port "" tls ""}]
+        list $none $own $url
+    } -result {{-url {} -connect-host 127.0.0.1 -port {} -tls starttls} {-url {} -connect-host xmpp.example.com -port 5223 -tls direct} {-url wss://example.com/ws -connect-host 127.0.0.1 -port {} -tls starttls}}
+
+tacky_test account-endpoint-enable-reconfigures {enable hands the row's endpoint to a client built before it was set} \
+    -modes direct -mock conn \
+    -body {
+        tacky account add -acc user@example.com
+        set c [tacky client user@example.com]
+        tacky account set -acc user@example.com -host xmpp.example.com -port 5223 -tls direct \
+            -websocket_url wss://example.com/ws
+        tacky account enable -acc user@example.com
+        list [$c cget -url] [$c cget -connect-host] [$c cget -port] [$c cget -tls]
+    } -result {wss://example.com/ws xmpp.example.com 5223 direct}
+
+tacky_test account-set-badfield {set rejects a field that is not a column} \
+    {*}$common \
+    -body {
+        wait_call_error tacky account set -acc user@example.com -bogus 1
+    } -result {Invalid field: bogus}
+
+# -- add validation --------------------------------------------------------
+
+tacky_test account-add-rejects-bad-domain {a comma for a dot is rejected, not silently added} \
+    -body {
+        catch {tacky account add -acc wusspuss@draugr,de}
+        wait_call tacky account list
+    } -result {}
+
+tacky_test account-add-rejects-non-bare {a JID carrying a resource is rejected} \
+    -body {
+        catch {tacky account add -acc user@example.com/phone}
+        wait_call tacky account list
+    } -result {}
+
+tacky_test account-add-rejects-no-localpart {a bare domain is not an account JID} \
+    -body {
+        catch {tacky account add -acc example.com}
+        wait_call tacky account list
+    } -result {}
+
+tacky_test account-add-single-label-domain {a single-label domain is accepted} \
+    -body {
+        tacky account add -acc a@test
+        wait_call tacky account list
+    } -result {a@test}
+
+# -- a plain method's synchronous error reaches the caller ------------------
+#
+# `add` is not a tackymethod, so before taco_call its error escaped the
+# transport: it threw at the call site in direct mode and vanished into a
+# background handler in the others, leaving the caller waiting forever. A
+# regression is a failure rather than a hung suite because the wait itself has
+# a deadline — these tests used to arm an `after` guard by hand for that.
+
+tacky_test account-add-error-to-onerror {a plain method's error answers -onerror} \
+    -body {
+        wait_call_error tacky account add -acc "user@example,com"
+    } -match glob -result {Invalid JID:*}
+
+tacky_test account-add-error-methoderror {with -command alone the error becomes <MethodError>} \
+    -body {
+        set ev [wait_call_methoderror tacky account add -acc "user@example,com"]
+        list [dict get $ev -module] [dict get $ev -method] \
+            [string match {Invalid JID:*} [dict get $ev -message]]
+    } -result {account add 1}
+
+# -- remove takes the account's files with it -------------------------------
+#
+# The per-account store is <jid>.aps in the data directory (taco.tcl's
+# client). `remove` deleted <jid>.db, the upstream name no
+# store has had since, so the archive, the OMEMO keys and the roster
+# stayed on disk and came back when the JID was added again.
+
+test account-remove-deletes-the-account-files {remove deletes the account's store with its sidecars, and leaves every other account's} \
+    -setup {
+        catch {rename ::tacky {}}
+        proc ::tacky {args} {}
+        set cfg [file tempdir tacky-account-test]
+        set data [file join $cfg data]
+        set cache [file join $cfg cache]
+        file mkdir $data $cache
+        taco_type create ::t -media-backend datachannel -transient 0 \
+            -config-dir $cfg -data-dir $data -cache-dir $cache
+        foreach jid {foo@example.com bar@example.com} {
+            t account add -acc $jid
+            # Building the client opens (and so creates) its store.
+            t client $jid
+            foreach f [list $jid.aps-wal $jid.aps-shm $jid.aps-journal] {
+                set fh [open [file join $data $f] a]; close $fh
+            }
+        }
+    } -cleanup {
+        t destroy
+        rename ::tacky {}
+        file delete -force $cfg
+    } -body {
+        t account remove -acc foo@example.com
+        list [lsort [glob -nocomplain -directory $data -tails *]] [t account list]
+    } -result {{bar@example.com.aps bar@example.com.aps-journal bar@example.com.aps-shm bar@example.com.aps-wal} bar@example.com}

@@ -1,0 +1,500 @@
+# The backend-neutral media API: the one boundary taco_calls, taco_audio and
+# taco_video talk to. `datachannel` (libdatachannel + rtc-ma + rtc-mv, in process) is
+# the backend that ships today; `webrtc` (libtacky_webrtc.so) and `host`
+# (media owned by the embedding app) plug in the same way.
+#
+# Shape is RTCPeerConnection's: peer connections, tracks, local/remote
+# descriptions, candidates, state. Every command is asynchronous - none
+# returns a value the caller needs. The caller names the peer connections it
+# creates and the tracks it adds; the backend names the tracks the peer adds.
+# Only strings and dicts cross the boundary, so the same conversation carries
+# over JSON, JNI, JS and Objective-C.
+#
+# Events for a pc go to the -command it was created with, one dict each. Every
+# dict carries `pc` and `type`:
+#
+#   localDescription  sdp <s> sdpType offer|answer
+#   iceCandidate      candidate <c> mid <m>
+#   gatheringState    state new|inprogress|complete
+#   connectionState   state new|connecting|connected|disconnected|failed|closed
+#   track             track <handle> kind audio|video mid <m>
+#   videoChannel      track <h> direction incoming|preview mid <m> channel <desc>
+#   deviceFallback    kind capture|playback|camera id <requested> reason <t>
+#   error             op <command> reason <text> fatal 0|1
+#
+# An event may be delivered before the command that caused it returns, so
+# re-check your own state after every call. `error` with fatal 1 means the pc
+# is unusable; fatal 0 is advisory and the call goes on.
+#
+# A video channel descriptor is opaque to the caller and always carries a
+# `kind`: {kind stream name <n>} for a backend writing an rtc-mv frame stream,
+# {kind host id <i>} for one rendering in the embedding app. Open takes
+# -frame-dir, the directory frame streams listen in.
+#
+# Device ids are opaque strings from enumerate*, and a stored preference
+# outlives the backend that produced it. A backend asked for an id it does
+# not know opens its default instead and reports `deviceFallback`; it never
+# fails a call over a stale preference.
+#
+# Capabilities (`tacky::media capabilities` -> flag -> 0|1) let callers skip
+# what a backend cannot do:
+#
+#   audioDevices  enumerate and select capture / playback devices
+#   audioVolume   per-kind gain
+#   cameras       enumerate cameras
+#   videoDevice   select and hot-swap the camera
+#   videoChannel  video arrives as a channel descriptor
+#   autoAnswer    setRemoteDescription(offer) also generates the answer, so
+#                 the callee must not call setLocalDescription itself
+#   sdpSanitize   local SDP needs extmap / transport-cc stripped before it
+#                 goes on the wire
+#   trickleIce    candidates arrive one at a time as iceCandidate events
+#   sharedCapture one microphone and one camera can feed several peer
+#                 connections at once (a mesh group call). datachannel and webrtc
+#                 open the camera once per pc, so they leave it 0 and a
+#                 group call sends them no video; the page and the app own
+#                 their devices and declare 1
+#   audioCalls    the backend can carry an audio call: a sendrecv audio
+#                 track to and from the peer (the lib/stubs stand-ins, the
+#                 browser build's datachannel natives, cannot)
+#   videoCalls    and a video one
+#   iceRestart    a pc that is up takes a second setRemoteDescription(offer)
+#                 carrying new ICE credentials and answers it (the peer's
+#                 ICE restart); without it the caller does not try
+#
+# Commands:
+#
+#   tacky::media register <name> <cmdprefix>   ;# a backend offers itself
+#   tacky::media loader <name> <probe> <load>  ;# a backend compiled in but not
+#                                              ;# registered until loaded (webrtc)
+#   tacky::media available                     -> list of registered names
+#   tacky::media backends                      -> dict name -> open|available|loadable:
+#                                              ;# every backend compiled into this build
+#   tacky::media open <name> ?-opt val ...?    ;# throws if it will not start
+#   tacky::media init -backend <b> ?-fallback <f>? ?-options {name {-opt v ...} ...}?
+#                                              ;# open b, or f when b will not
+#                                              ;# initialise; -> the name opened
+#   tacky::media status                        -> dict backend requested fallback reason
+#   tacky::media backend                       -> open backend's name, "" if none
+#   tacky::media capabilities                  -> dict of flag -> 0|1
+#   tacky::media capability <flag>             -> 0|1
+#   tacky::media codecs                        -> {audio {...} video {...}}
+#   tacky::media close                         ;# drop everything
+#
+#   tacky::media createPeer <pc> -command <cb> ?-ice-servers <list>? ?-opt v ...?
+#     ;# further options reach the backend as they are, for what its
+#     ;# events need beyond the API (see media_remote.tcl); one ignores
+#     ;# what it does not know
+#   tacky::media closePeer  <pc>
+#   tacky::media addTrack   <pc> <track> -kind audio|video ?-direction <d>?
+#   tacky::media setLocalDescription  <pc> ?-sdp <s>? ?-type offer|answer?
+#   tacky::media setRemoteDescription <pc> -sdp <s> -type offer|answer
+#   tacky::media addRemoteCandidate   <pc> -candidate <c> ?-mid <m>?
+#
+#   tacky::media attachAudio <pc> <track> ?-input <id>? ?-output <id>?
+#                                         ?-input-volume <v>? ?-output-volume <v>?
+#   tacky::media setAudioDevice <pc> -kind capture|playback -id <id>
+#   tacky::media setAudioVolume <pc> -kind capture|playback -volume <v>
+#   tacky::media attachVideoSender   <pc> <track> ?-device-id <id>?
+#   tacky::media attachVideoReceiver <pc> <track>
+#   tacky::media setVideoEnabled <pc> -on 0|1
+#   tacky::media setVideoDevice  <pc> -id <id>
+#
+#   tacky::media enumerateAudioDevices -command <cb>  ;# {capture {...} playback {...}}
+#   tacky::media enumerateCameras      -command <cb>  ;# list of {name id facing}
+#
+# The data channel (JINGLE-FT.md §2). A pc created with `-data 1` carries one
+# data channel and no media: the initiator opens it before its offer, the
+# responder learns of it from the event. Only a backend declaring the
+# `dataChannel` capability accepts `-data 1`; the others throw at createPeer.
+#
+#   tacky::media createPeer <pc> -command <cb> ?-ice-servers L? -data 1
+#   tacky::media openDataChannel <pc> ?-label file?  ;# initiator only
+#   tacky::media sendData <pc> <bytes>               ;# one message, in order
+#   tacky::media closeData <pc>                      ;# closePeer closes it too
+#
+# events:
+#   dataChannel  state open|closed   ;# open: sendData may be called
+#   dataMessage  bytes <binary>      ;# one message, as sent
+#   dataLow                          ;# the send buffer fell below the low mark
+#                                    ;# (64 KiB), and once right after open
+#
+# Pacing is the caller's: at most DATA_WINDOW bytes handed to sendData and
+# not yet followed by a dataLow; the chunk is DATA_CHUNK.
+#
+# Backends implement the same verbs, capitalised, behind their command prefix
+# (Open, CreatePeer, AddTrack, ...) and push events with ::tacky::media::emit.
+
+package provide tackymedia 0.1
+
+namespace eval ::tacky::media {
+    variable Backends {}   ;# name -> command prefix
+    variable Loaders {}    ;# name -> {probe load}: compiled in, loaded on demand
+    variable Status {backend "" requested "" fallback 0 reason ""}
+    variable Active ""     ;# name of the open backend, "" when none
+    variable ActiveCmd ""
+    variable Caps {}
+    variable PcCb          ;# pc -> event callback
+    array set PcCb {}
+
+    # Every flag any backend may declare. An omitted one is 0; an unknown one
+    # is a typo and throws at open time.
+    variable CAPABILITIES {
+        audioDevices audioVolume cameras videoDevice videoChannel
+        autoAnswer sdpSanitize trickleIce sharedCapture dataChannel
+        audioCalls videoCalls iceRestart
+    }
+
+    # The data channel's pacing constants, shared by every sender over it.
+    variable DATA_CHUNK  16384
+    variable DATA_WINDOW 262144
+    variable DATA_LOW    65536
+
+    namespace export register loader backends init status available open backend capabilities capability \
+        codecs close createPeer closePeer addTrack setLocalDescription \
+        setRemoteDescription addRemoteCandidate attachAudio setAudioDevice \
+        setAudioVolume attachVideoSender attachVideoReceiver setVideoEnabled \
+        setVideoDevice enumerateAudioDevices enumerateCameras \
+        openDataChannel sendData closeData
+    namespace ensemble create -command ::tacky::media
+}
+
+# ==========================================================================
+# Backend registry
+# ==========================================================================
+
+proc ::tacky::media::register {name cmdprefix} {
+    variable Backends
+    dict set Backends $name $cmdprefix
+    return
+}
+
+proc ::tacky::media::available {} {
+    variable Backends
+    return [lsort [dict keys $Backends]]
+}
+
+# A backend this build carries but that registers itself only once loaded
+# (webrtc: libtacky_webrtc beside the executable). $probe returns "" when it
+# can be loaded and the reason when it cannot; $load loads it, after which it
+# is registered like any other.
+proc ::tacky::media::loader {name probe load} {
+    variable Loaders
+    dict set Loaders $name [list $probe $load]
+    return
+}
+
+# Is $name in this build? A registered backend is unless it says otherwise
+# (the datachannel adapter answers `Compiled` 0 over the lib/stubs stand-ins
+# of its natives); a loader's backend is when its probe finds nothing wrong.
+# Returns "" or the reason it is not.
+proc ::tacky::media::Missing {name} {
+    variable Backends
+    variable Loaders
+    if {[dict exists $Backends $name]} {
+        set cmd [dict get $Backends $name]
+        if {[catch {{*}$cmd Compiled} compiled]} { return "" }
+        if {$compiled} { return "" }
+        return "its native extensions are not in this build"
+    }
+    if {[dict exists $Loaders $name]} {
+        if {[catch {{*}[lindex [dict get $Loaders $name] 0]} why]} { return $why }
+        return $why
+    }
+    return "not in this build"
+}
+
+# Every backend compiled into this build, and how far along it is: open (the
+# one calls run on), available (registered, ready to open), loadable (in the
+# build, registered once loaded).
+proc ::tacky::media::backends {} {
+    variable Backends
+    variable Loaders
+    variable Active
+    set out {}
+    foreach name [lsort -unique [concat [dict keys $Backends] [dict keys $Loaders]]] {
+        if {[Missing $name] ne ""} continue
+        if {$name eq $Active} {
+            dict set out $name open
+        } elseif {[dict exists $Backends $name]} {
+            dict set out $name available
+        } else {
+            dict set out $name loadable
+        }
+    }
+    return $out
+}
+
+# Open $backend -- loading it first when it is a loader's -- or, when it will
+# not initialise and a -fallback is named and is in this build, that one
+# instead. -options gives each backend its own open arguments. Returns the
+# name opened; throws with the primary's reason when neither opens. What
+# happened is `status`: the backend open, the one asked for, whether it is
+# the fallback, and why the primary would not open.
+proc ::tacky::media::init {args} {
+    variable Status
+    set opts [dict merge {-backend "" -fallback "" -options {}} $args]
+    set primary [dict get $opts -backend]
+    set fallback [dict get $opts -fallback]
+    if {$primary eq ""} { error "media init: -backend is required" }
+    set Status [dict create backend "" requested $primary fallback 0 reason ""]
+    if {[catch {InitOne $primary [dict get $opts -options]} reason]} {
+        if {$fallback eq "" || $fallback eq $primary
+                || [Missing $fallback] ne ""} {
+            dict set Status reason $reason
+            error $reason
+        }
+        if {[catch {InitOne $fallback [dict get $opts -options]} why]} {
+            dict set Status reason $reason
+            error "$reason (and the fallback $fallback: $why)"
+        }
+        set Status [dict create backend $fallback requested $primary \
+            fallback 1 reason $reason]
+        return $fallback
+    }
+    dict set Status backend $primary
+    return $primary
+}
+
+proc ::tacky::media::InitOne {name options} {
+    variable Backends
+    variable Loaders
+    set why [Missing $name]
+    if {$why ne ""} { error $why }
+    if {![dict exists $Backends $name]} {
+        {*}[lindex [dict get $Loaders $name] 1]
+        if {![dict exists $Backends $name]} {
+            error "loading it registered no backend"
+        }
+    }
+    set openArgs {}
+    if {[dict exists $options $name]} { set openArgs [dict get $options $name] }
+    open $name {*}$openArgs
+    return
+}
+
+proc ::tacky::media::status {} {
+    variable Status
+    return $Status
+}
+
+proc ::tacky::media::backend {} {
+    variable Active
+    return $Active
+}
+
+# Throws if $name was never registered or its Open refuses; the caller decides
+# whether that is fatal or worth falling back from.
+proc ::tacky::media::open {name args} {
+    variable Backends
+    variable Active
+    variable ActiveCmd
+    variable Caps
+    variable CAPABILITIES
+    if {![dict exists $Backends $name]} {
+        error "no such media backend: $name"
+    }
+    if {$Active ne ""} { close }
+    set cmd [dict get $Backends $name]
+    {*}$cmd Open {*}$args
+    set declared [{*}$cmd Capabilities]
+    foreach flag [dict keys $declared] {
+        if {$flag ni $CAPABILITIES} {
+            catch {{*}$cmd Close}
+            error "media backend $name declares unknown capability: $flag"
+        }
+    }
+    set Caps {}
+    foreach flag $CAPABILITIES {
+        dict set Caps $flag [expr {
+            [dict exists $declared $flag] && [dict get $declared $flag] ? 1 : 0}]
+    }
+    set Active $name
+    set ActiveCmd $cmd
+    return
+}
+
+proc ::tacky::media::close {} {
+    variable Active
+    variable ActiveCmd
+    variable Caps
+    variable PcCb
+    if {$Active eq ""} return
+    catch {{*}$ActiveCmd Close}
+    array unset PcCb
+    set Active ""
+    set ActiveCmd ""
+    set Caps {}
+    return
+}
+
+proc ::tacky::media::capabilities {} {
+    variable Caps
+    return $Caps
+}
+
+# Codec names a backend can actually decode, per media kind. An empty list
+# means "no opinion" - don't filter. Callers use it to keep a negotiation
+# honest: a codec offered but not decodable arrives as noise.
+proc ::tacky::media::codecs {} {
+    return [Dispatch Codecs]
+}
+
+proc ::tacky::media::capability {flag} {
+    variable Caps
+    variable CAPABILITIES
+    if {$flag ni $CAPABILITIES} { error "no such media capability: $flag" }
+    if {![dict exists $Caps $flag]} { return 0 }
+    return [dict get $Caps $flag]
+}
+
+# ==========================================================================
+# Dispatch
+# ==========================================================================
+
+proc ::tacky::media::Dispatch {op args} {
+    variable ActiveCmd
+    if {$ActiveCmd eq ""} { error "no media backend is open" }
+    return [{*}$ActiveCmd $op {*}$args]
+}
+
+# Backends call this; it routes to the pc's own callback. A pc that has
+# already been closed swallows its late events rather than throwing on a dead
+# callback - the backend's queue can outlive closePeer.
+proc ::tacky::media::emit {pc type args} {
+    variable PcCb
+    if {![info exists PcCb($pc)]} return
+    uplevel #0 [list {*}$PcCb($pc) [dict create pc $pc type $type {*}$args]]
+}
+
+# ==========================================================================
+# Peer connections
+# ==========================================================================
+
+proc ::tacky::media::createPeer {pc args} {
+    variable PcCb
+    set opts [dict merge {-command "" -ice-servers {} -data 0} $args]
+    if {[dict get $opts -command] eq ""} {
+        error "createPeer: -command required"
+    }
+    if {[dict get $opts -data] && ![capability dataChannel]} {
+        error "createPeer: the [backend] media backend has no data channel"
+    }
+    set PcCb($pc) [dict get $opts -command]
+    if {[catch {Dispatch CreatePeer $pc {*}[dict remove $opts -command]} err]} {
+        unset -nocomplain PcCb($pc)
+        error $err
+    }
+    return
+}
+
+proc ::tacky::media::closePeer {pc} {
+    variable PcCb
+    catch {Dispatch ClosePeer $pc}
+    unset -nocomplain PcCb($pc)
+    return
+}
+
+proc ::tacky::media::addTrack {pc track args} {
+    Dispatch AddTrack $pc $track \
+        {*}[dict merge {-kind audio -direction sendrecv} $args]
+    return
+}
+
+# No caller-supplied type by default: the backend infers offer or answer from
+# its own signaling state, the way setLocalDescription() does.
+proc ::tacky::media::setLocalDescription {pc args} {
+    Dispatch SetLocalDescription $pc {*}[dict merge {-sdp "" -type ""} $args]
+    return
+}
+
+proc ::tacky::media::setRemoteDescription {pc args} {
+    Dispatch SetRemoteDescription $pc {*}[dict merge {-sdp "" -type ""} $args]
+    return
+}
+
+proc ::tacky::media::addRemoteCandidate {pc args} {
+    Dispatch AddRemoteCandidate $pc {*}[dict merge {-candidate "" -mid ""} $args]
+    return
+}
+
+# ==========================================================================
+# The data channel
+# ==========================================================================
+
+proc ::tacky::media::openDataChannel {pc args} {
+    Dispatch OpenDataChannel $pc {*}[dict merge {-label file} $args]
+    return
+}
+
+proc ::tacky::media::sendData {pc bytes} {
+    Dispatch SendData $pc $bytes
+    return
+}
+
+proc ::tacky::media::closeData {pc} {
+    Dispatch CloseData $pc
+    return
+}
+
+# ==========================================================================
+# Media attachment
+# ==========================================================================
+
+proc ::tacky::media::attachAudio {pc track args} {
+    Dispatch AttachAudio $pc $track {*}[dict merge \
+        {-input "" -output "" -input-volume 1.0 -output-volume 1.0} $args]
+    return
+}
+
+proc ::tacky::media::setAudioDevice {pc args} {
+    Dispatch SetAudioDevice $pc {*}[dict merge {-kind "" -id ""} $args]
+    return
+}
+
+proc ::tacky::media::setAudioVolume {pc args} {
+    Dispatch SetAudioVolume $pc {*}[dict merge {-kind "" -volume 1.0} $args]
+    return
+}
+
+proc ::tacky::media::attachVideoSender {pc track args} {
+    Dispatch AttachVideoSender $pc $track {*}[dict merge {-device-id ""} $args]
+    return
+}
+
+proc ::tacky::media::attachVideoReceiver {pc track args} {
+    Dispatch AttachVideoReceiver $pc $track {*}$args
+    return
+}
+
+proc ::tacky::media::setVideoEnabled {pc args} {
+    Dispatch SetVideoEnabled $pc {*}[dict merge {-on 1} $args]
+    return
+}
+
+proc ::tacky::media::setVideoDevice {pc args} {
+    Dispatch SetVideoDevice $pc {*}[dict merge {-id ""} $args]
+    return
+}
+
+# ==========================================================================
+# Device enumeration (process-global, not tied to a pc)
+# ==========================================================================
+
+proc ::tacky::media::enumerateAudioDevices {args} {
+    set opts [dict merge {-command ""} $args]
+    if {[dict get $opts -command] eq ""} {
+        error "enumerateAudioDevices: -command required"
+    }
+    Dispatch EnumerateAudioDevices {*}$opts
+    return
+}
+
+proc ::tacky::media::enumerateCameras {args} {
+    set opts [dict merge {-command ""} $args]
+    if {[dict get $opts -command] eq ""} {
+        error "enumerateCameras: -command required"
+    }
+    Dispatch EnumerateCameras {*}$opts
+    return
+}

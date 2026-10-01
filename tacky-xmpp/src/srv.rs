@@ -1,0 +1,388 @@
+//! Finding the server from the domain: RFC 6120 §3.2.1 and XEP-0368.
+//!
+//! A domain's XMPP host is usually not the domain itself -- `example.com`
+//! is a web server, `xmpp.example.com` speaks XMPP -- and DNS SRV records
+//! are how the domain says so. Two names are asked:
+//!
+//! * `_xmpps-client._tcp.<domain>` (XEP-0368): TLS from the first byte,
+//!   conventionally on 5223;
+//! * `_xmpp-client._tcp.<domain>` (RFC 6120): TCP, upgraded by STARTTLS,
+//!   conventionally on 5222.
+//!
+//! XEP-0368 §3 says to treat the two answers as one set, so they are
+//! merged before ordering: lower priority first, and within a priority the
+//! weighted shuffle of RFC 2782 §"Weight", so a domain that spreads load
+//! across hosts gets it spread. The runner then dials the targets in that
+//! order until one answers.
+//!
+//! When there are no records, or the lookup fails, the fallback of RFC 6120
+//! §3.2.1 step 3 applies: the domain itself on 5222 with STARTTLS -- which is
+//! what every client did before there was a lookup. The lookup is made to
+//! fail *fast* rather than well: a stub-resolver timeout of a few hundred
+//! milliseconds and one attempt, because on Android the system resolver's
+//! configuration is not readable (there is no `/etc/resolv.conf`), and an
+//! account there must fall back to its domain at once rather than hang
+//! behind a resolver that will never answer. A host that knows its server
+//! names it with a host and port and never gets here; that is also the way
+//! round a broken or lying SRV set.
+//!
+//! One thing is not fallen back from: a single record whose target is `.`.
+//! RFC 2782 defines that as "the service is decidedly not available at this
+//! domain", and RFC 6120 says a client MUST abort on it, so [`candidates`]
+//! answers an empty list and the runner reports the domain as offering no
+//! service instead of knocking on a port the domain said is closed.
+
+use std::collections::hash_map::RandomState;
+use std::hash::{BuildHasher, Hasher};
+use std::time::Duration;
+
+use crate::api::Endpoint;
+
+/// One SRV record, as either query answered it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SrvRecord {
+    /// Lower is tried first.
+    pub priority: u16,
+    /// Within a priority, the share of first tries this target gets.
+    pub weight: u16,
+    /// The port on the target.
+    pub port: u16,
+    /// The host to dial; `.` means the service is not offered.
+    pub target: String,
+    /// From `_xmpps-client` (TLS from the first byte) rather than
+    /// `_xmpp-client` (STARTTLS).
+    pub direct_tls: bool,
+}
+
+/// How long one query may take. Short on purpose: see the module
+/// documentation for why a lookup that cannot succeed must fail quickly.
+pub const LOOKUP_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// The default STARTTLS port, and the fallback endpoint's.
+pub const DEFAULT_PORT: u16 = 5222;
+
+/// What to dial when the domain publishes nothing usable.
+pub fn fallback(domain: &str) -> Endpoint {
+    Endpoint::StartTls {
+        host: domain.to_owned(),
+        port: DEFAULT_PORT,
+    }
+}
+
+/// The two SRV names for a domain: the direct-TLS one first, because that
+/// is the order XEP-0368 lists them and the one a reader expects.
+pub fn names(domain: &str) -> [(String, bool); 2] {
+    [
+        (format!("_xmpps-client._tcp.{domain}."), true),
+        (format!("_xmpp-client._tcp.{domain}."), false),
+    ]
+}
+
+/// Order records as RFC 2782 says: by priority, then a weighted shuffle
+/// within each priority. `random` answers a number in `0..=bound`; it is a
+/// parameter so the order is testable, and so production can use the
+/// standard library's entropy without another dependency.
+pub fn order(mut records: Vec<SrvRecord>, random: &mut impl FnMut(u32) -> u32) -> Vec<SrvRecord> {
+    records.sort_by_key(|r| r.priority);
+    let mut out = Vec::with_capacity(records.len());
+    let mut rest = records.into_iter().peekable();
+    while let Some(first) = rest.next() {
+        let priority = first.priority;
+        let mut group = vec![first];
+        while let Some(r) = rest.next_if(|r| r.priority == priority) {
+            group.push(r);
+        }
+        // RFC 2782: zero-weight records go to the front of the group before
+        // the selection, so they get a small chance rather than none.
+        group.sort_by_key(|r| r.weight != 0);
+        while !group.is_empty() {
+            let total: u32 = group.iter().map(|r| u32::from(r.weight)).sum();
+            let pick = random(total);
+            let mut running = 0u32;
+            let idx = group
+                .iter()
+                .position(|r| {
+                    running += u32::from(r.weight);
+                    running >= pick
+                })
+                .unwrap_or(0);
+            out.push(group.remove(idx));
+        }
+    }
+    out
+}
+
+/// The endpoints to try for `domain`, in order, given a way to look SRV
+/// records up. `lookup` takes a name and answers its records or why not;
+/// an error or an empty answer for a name simply contributes nothing.
+///
+/// * No records from either name (including both lookups failing): the
+///   fallback, the domain itself on 5222 with STARTTLS.
+/// * Records: their targets, each as a [`Endpoint::DirectTls`] or
+///   [`Endpoint::StartTls`] according to which name answered it.
+/// * Only `.` targets: an empty list -- the domain offers no service.
+pub fn candidates(
+    domain: &str,
+    lookup: &mut impl FnMut(&str) -> Result<Vec<SrvRecord>, String>,
+    random: &mut impl FnMut(u32) -> u32,
+) -> Vec<Endpoint> {
+    let mut records = Vec::new();
+    for (name, direct_tls) in names(domain) {
+        if let Ok(mut found) = lookup(&name) {
+            for r in &mut found {
+                r.direct_tls = direct_tls;
+            }
+            records.append(&mut found);
+        }
+    }
+    if records.is_empty() {
+        return vec![fallback(domain)];
+    }
+    let refused = records.iter().all(|r| r.target == ".");
+    if refused {
+        return Vec::new();
+    }
+    order(records, random)
+        .into_iter()
+        .filter(|r| r.target != ".")
+        .map(|r| {
+            let host = r.target.trim_end_matches('.').to_owned();
+            if r.direct_tls {
+                Endpoint::DirectTls { host, port: r.port }
+            } else {
+                Endpoint::StartTls { host, port: r.port }
+            }
+        })
+        .collect()
+}
+
+/// Look the domain up with the system's resolver and answer what to dial;
+/// see the module documentation for the fallbacks. Never blocks for longer
+/// than the two queries' [`LOOKUP_TIMEOUT`]s.
+pub fn resolve(domain: &str) -> Vec<Endpoint> {
+    let mut rng = random_below;
+    let resolver = match system_resolver() {
+        Ok(r) => r,
+        // No readable resolver configuration (Android, a chroot, a sandbox):
+        // the fallback, at once.
+        Err(_) => return vec![fallback(domain)],
+    };
+    let mut lookup = |name: &str| -> Result<Vec<SrvRecord>, String> {
+        let answer = resolver.srv_lookup(name).map_err(|e| e.to_string())?;
+        Ok(answer
+            .iter()
+            .map(|srv| SrvRecord {
+                priority: srv.priority(),
+                weight: srv.weight(),
+                port: srv.port(),
+                target: srv.target().to_utf8(),
+                direct_tls: false,
+            })
+            .collect())
+    };
+    candidates(domain, &mut lookup, &mut rng)
+}
+
+/// The machine's stub resolver, with this module's timeout and a single
+/// attempt in place of the configuration's own.
+fn system_resolver() -> std::io::Result<hickory_resolver::Resolver> {
+    let (config, mut opts) = hickory_resolver::system_conf::read_system_conf()?;
+    opts.timeout = LOOKUP_TIMEOUT;
+    opts.attempts = 1;
+    hickory_resolver::Resolver::new(config, opts)
+}
+
+/// A number in `0..=bound` from the standard library's per-process random
+/// hasher seed. Load spreading needs no more than that.
+fn random_below(bound: u32) -> u32 {
+    if bound == 0 {
+        return 0;
+    }
+    let mut h = RandomState::new().build_hasher();
+    h.write_u32(bound);
+    // The modulo bias over a u64 is immaterial at this size.
+    (h.finish() % (u64::from(bound) + 1)) as u32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rec(priority: u16, weight: u16, port: u16, target: &str) -> SrvRecord {
+        SrvRecord {
+            priority,
+            weight,
+            port,
+            target: target.to_owned(),
+            direct_tls: false,
+        }
+    }
+
+    fn targets(eps: &[Endpoint]) -> Vec<String> {
+        eps.iter()
+            .map(|e| match e {
+                Endpoint::StartTls { host, port } => format!("starttls {host}:{port}"),
+                Endpoint::DirectTls { host, port } => format!("directtls {host}:{port}"),
+                Endpoint::WebSocket { url } => format!("ws {url}"),
+                Endpoint::Srv => "srv".to_owned(),
+            })
+            .collect()
+    }
+
+    /// Priority decides first, whatever the weights; within a priority the
+    /// weighted pick follows the random number handed in, so a fixed
+    /// sequence gives a fixed order.
+    #[test]
+    fn ordering_is_by_priority_then_weighted_within_it() {
+        let records = vec![
+            rec(20, 100, 5222, "backup."),
+            rec(10, 10, 5222, "light."),
+            rec(10, 30, 5222, "heavy."),
+            rec(10, 0, 5222, "never."),
+            rec(5, 1, 5223, "first."),
+        ];
+        // Draws: priority 5 has one record (total 1, draw 0 picks it);
+        // priority 10 totals 40 with `never.` (0) in front: a draw of 40
+        // walks past 0 and 10 to `heavy.`, then out of the remaining 10 a
+        // draw of 1 lands on `light.`, leaving `never.`; priority 20 is one.
+        let mut draws = vec![0u32, 40, 1, 0, 0].into_iter();
+        let mut random = |bound: u32| {
+            let d = draws.next().unwrap();
+            assert!(d <= bound, "the draw must lie within the group's total");
+            d
+        };
+        let ordered = order(records, &mut random);
+        let names: Vec<&str> = ordered.iter().map(|r| r.target.as_str()).collect();
+        assert_eq!(names, ["first.", "heavy.", "light.", "never.", "backup."]);
+
+        // A draw of 0 always takes the front of the group: a zero-weight
+        // record gets its small chance, as RFC 2782 wants.
+        let mut zero = |_bound: u32| 0;
+        let ordered = order(vec![rec(1, 50, 1, "a."), rec(1, 0, 1, "z.")], &mut zero);
+        assert_eq!(ordered.first().map(|r| r.target.as_str()), Some("z."));
+    }
+
+    /// The two names are one set: a direct-TLS record at a better priority
+    /// is tried before a STARTTLS one, and each target keeps the kind of
+    /// the name that answered it, port included.
+    #[test]
+    fn both_names_merge_into_one_ordered_set() {
+        let mut lookup = |name: &str| -> Result<Vec<SrvRecord>, String> {
+            Ok(match name {
+                "_xmpps-client._tcp.example.com." => vec![rec(5, 0, 5223, "tls.example.com.")],
+                "_xmpp-client._tcp.example.com." => {
+                    vec![rec(10, 0, 5222, "xmpp.example.com."), rec(1, 0, 15222, "fast.example.com.")]
+                }
+                other => return Err(format!("unexpected name {other}")),
+            })
+        };
+        let mut zero = |_bound: u32| 0;
+        let eps = candidates("example.com", &mut lookup, &mut zero);
+        assert_eq!(
+            targets(&eps),
+            [
+                "starttls fast.example.com:15222",
+                "directtls tls.example.com:5223",
+                "starttls xmpp.example.com:5222",
+            ]
+        );
+    }
+
+    /// A resolver that fails -- no configuration, a timeout, a refusal --
+    /// yields the domain on 5222 with STARTTLS, as does one that answers
+    /// nothing. That is what keeps an Android account connecting.
+    #[test]
+    fn a_failing_or_empty_lookup_falls_back_to_the_domain() {
+        let mut failing = |_name: &str| -> Result<Vec<SrvRecord>, String> { Err("no /etc/resolv.conf".to_owned()) };
+        let mut zero = |_bound: u32| 0;
+        assert_eq!(
+            targets(&candidates("example.com", &mut failing, &mut zero)),
+            ["starttls example.com:5222"]
+        );
+        let mut empty = |_name: &str| -> Result<Vec<SrvRecord>, String> { Ok(Vec::new()) };
+        assert_eq!(
+            targets(&candidates("example.com", &mut empty, &mut zero)),
+            ["starttls example.com:5222"]
+        );
+        // One name failing does not hide the other's answer.
+        let mut half = |name: &str| -> Result<Vec<SrvRecord>, String> {
+            if name.starts_with("_xmpps-") {
+                Err("timed out".to_owned())
+            } else {
+                Ok(vec![rec(0, 0, 5222, "xmpp.example.com.")])
+            }
+        };
+        assert_eq!(
+            targets(&candidates("example.com", &mut half, &mut zero)),
+            ["starttls xmpp.example.com:5222"]
+        );
+    }
+
+    /// RFC 2782's `.` target: the domain says there is no service, and the
+    /// answer is nothing to dial rather than a knock on 5222.
+    #[test]
+    fn a_dot_target_means_no_service() {
+        let mut refused = |_name: &str| -> Result<Vec<SrvRecord>, String> { Ok(vec![rec(0, 0, 0, ".")]) };
+        let mut zero = |_bound: u32| 0;
+        assert!(candidates("example.com", &mut refused, &mut zero).is_empty());
+        // Beside a real record it is merely skipped.
+        let mut mixed = |name: &str| -> Result<Vec<SrvRecord>, String> {
+            Ok(if name.starts_with("_xmpps-") {
+                vec![rec(0, 0, 0, ".")]
+            } else {
+                vec![rec(0, 0, 5222, "xmpp.example.com.")]
+            })
+        };
+        assert_eq!(
+            targets(&candidates("example.com", &mut mixed, &mut zero)),
+            ["starttls xmpp.example.com:5222"]
+        );
+    }
+
+    /// The production draw stays inside the bound `order` asks for, a zero
+    /// bound (a group of zero-weight records) always answers 0, and with it
+    /// every record of a group comes out exactly once.
+    #[test]
+    fn the_system_draw_lies_within_its_bound_and_orders_every_record() {
+        assert_eq!(random_below(0), 0);
+        for bound in [1u32, 2, 7, 100, u32::MAX] {
+            for _ in 0..50 {
+                assert!(random_below(bound) <= bound);
+            }
+        }
+        let records = vec![
+            rec(10, 5, 1, "a."),
+            rec(10, 0, 1, "b."),
+            rec(10, 60, 1, "c."),
+            rec(20, 0, 1, "d."),
+            rec(20, 0, 1, "e."),
+        ];
+        for _ in 0..20 {
+            let ordered = order(records.clone(), &mut random_below);
+            let mut first: Vec<&str> = ordered[..3].iter().map(|r| r.target.as_str()).collect();
+            first.sort_unstable();
+            assert_eq!(first, ["a.", "b.", "c."], "priority 10 comes first, all of it");
+            let mut rest: Vec<&str> = ordered[3..].iter().map(|r| r.target.as_str()).collect();
+            rest.sort_unstable();
+            assert_eq!(rest, ["d.", "e."]);
+        }
+    }
+
+    /// The real entry point never hangs: without a resolver it answers the
+    /// fallback, and with one it is bounded by the two timeouts. Either way
+    /// an unresolvable domain comes back as itself.
+    #[test]
+    fn resolve_answers_within_the_timeouts() {
+        let started = std::time::Instant::now();
+        let eps = resolve("invalid");
+        assert!(!eps.is_empty());
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "the lookup took {:?}",
+            started.elapsed()
+        );
+        // Whatever DNS said, `invalid` has no SRV records (RFC 6761), so
+        // the fallback is what comes back.
+        assert_eq!(targets(&eps), ["starttls invalid:5222"]);
+    }
+}

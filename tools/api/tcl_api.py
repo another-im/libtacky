@@ -1,0 +1,380 @@
+"""Read the wire API off libtacky's Tcl sources.
+
+What a frame ["module","method",{args},token?] reaches is decided in three
+places, and this module reads all three the way they route:
+
+  lib/tackywire/tackywire.tcl      `::tacky::wire::dispatch`: ["tackyd","shutdown"] is
+                                   answered there; everything else becomes
+                                   `taco_call ::taco <module> <method> -k v ...`
+  lib/taco/taco.tcl                taco_type: a `component X -public X` is a
+                                   process-wide module (account, storage, ...);
+                                   `method conn` fans five verbs out over the
+                                   accounts and routes the rest; every
+                                   other module goes through `delegate method
+                                   *` to `_routeToClient`, i.e. to
+                                   `[taco client -acc] <module> <method>`
+  lib/taco/modules/client.tcl      taco_client: its `mods` list (each a
+                                   taco_<mod> component) plus conn, iq and bus
+
+A method is reachable over the wire when its name starts with a lower-case
+letter (the tree's convention: an upper-case first letter is private) and its
+argument list is exactly `args` -- a frame always carries `-k v` pairs, and a
+positional parameter would receive "-acc". `delegate method {m x} to c as y`
+adds `x` to module `m`.
+
+The reply kind is read off the body: a `tackymethod` answers -command itself
+(taco.tcl's macro), a plain method that reads its caller's -command or
+-onerror (`dict get $args -command`, `$opts(-command)`, ...) answers it by
+hand, and one that only forwards `{*}$args` answers the way its target does.
+A `-command [mymethod ...]` the body hands an iq of its own is not an answer:
+the caller's token is never heard of. Everything else is a notify: a token
+sent to it is never answered.
+"""
+import os
+import re
+
+TYPE_RE = re.compile(r'^snit::type\s+(\S+)\s*\{', re.M)
+METHOD_RE = re.compile(
+    r'^    (tackymethod|method)\s+(\{[^}]*\}|\S+)\s+(\{[^}]*\}|\S+)', re.M)
+DELEGATE_RE = re.compile(
+    r'^    delegate method\s+(\{[^}]*\}|\S+)\s+(?:to\s+(\S+)(?:\s+as\s+(\S+))?|using\s+(.*))$',
+    re.M)
+COMPONENT_RE = re.compile(r'^    component\s+(\S+)(\s+-public\s+(\S+))?', re.M)
+INSTALL_RE = re.compile(r'install\s+(\S+)\s+using\s+(\S+)')
+EMIT_RE = re.compile(
+    r'(?:\bemit\b|\(-emit\))\s+([a-z][a-z0-9_]*)\s+<([A-Za-z][A-Za-z0-9]*)>((?:[^\n]*\\\n)*[^\n]*)')
+EMIT_KEY_RE = re.compile(r'(?<![\w$])-([a-z][A-Za-z0-9_]*)\b')
+ARG_RES = [
+    re.compile(r'dict\s+(?:get|exists|getdef|getwithdefault)\s+\$args\s+-([A-Za-z][A-Za-z0-9_-]*[A-Za-z0-9_])'),
+    re.compile(r'\bopts\(-([A-Za-z][A-Za-z0-9_-]*[A-Za-z0-9_])\)'),
+    re.compile(r'\$a\(-([A-Za-z][A-Za-z0-9_-]*[A-Za-z0-9_])\)'),
+]
+FORWARD_RE = re.compile(
+    r'\$(client|self|taco|\w+)\s+([a-z]\w*)(?:\s+([a-z]\w*))?\s+\{\*\}'
+    r'(?:\$args|\[(?:dict\s+(?:set|remove|merge|replace)\s+\$?args|array\s+get\s+opts)[^\]]*\])')
+
+# A read of the caller's own -command or -onerror: out of the argument dict
+# (or a dict merged from it) or out of an array set from it.
+READS_COMMAND_RE = re.compile(
+    r'dict\s+(?:get|getdef|getwithdefault|exists)\s+\$\w+\s+-(?:command|onerror)\b'
+    r'|\b\w+\(-(?:command|onerror)\)')
+
+
+def reads_command(text):
+    """Does a method body read the caller's -command or -onerror? Naming
+    `-command` is not enough: `$client iq request ... -command [mymethod X]`
+    is the iq's, and a method that only has that answers nobody."""
+    return bool(READS_COMMAND_RE.search(text))
+
+
+# Keys every frame may carry that are the transport's, not the method's.
+TRANSPORT_KEYS = {'command', 'onerror'}
+
+
+def strip(name):
+    return name[1:-1].strip() if name.startswith('{') else name
+
+
+def type_bodies(src):
+    """-> {type name: body text} for every top-level snit::type."""
+    out = {}
+    for m in TYPE_RE.finditer(src):
+        start = m.end()
+        end = re.compile(r'^\}', re.M).search(src, start)
+        out[m.group(1)] = src[start:end.start() if end else len(src)]
+    return out
+
+
+def method_bodies(body):
+    """-> [(macro, name, arglist, text)] for the type's own methods."""
+    marks = list(METHOD_RE.finditer(body))
+    out = []
+    for i, m in enumerate(marks):
+        stop = marks[i + 1].start() if i + 1 < len(marks) else len(body)
+        text = body[m.start():stop]
+        close = re.compile(r'^    \}', re.M).search(text)
+        if close:
+            text = text[:close.end()]
+        out.append((m.group(1), strip(m.group(2)), strip(m.group(3)), text))
+    return out
+
+
+def comment_above(body, name):
+    """The comment block directly above `method name`, as one string."""
+    m = re.search(r'((?:^    #[^\n]*\n)+)^    (?:tackymethod|method)\s+%s\s'
+                  % re.escape(name), body, re.M)
+    if not m:
+        return ''
+    lines = [l.strip()[1:].strip() for l in m.group(1).splitlines()]
+    return ' '.join(l for l in lines if l)
+
+
+class TclType:
+    def __init__(self, name, path, body):
+        self.name = name
+        self.path = path
+        self.body = body
+        self.methods = {}      # wire name -> dict
+        self.private = set()   # names not reachable over the wire
+        self.components = {}   # component -> public name or None
+        self.delegates = {}    # wire name -> (component, target)
+        for macro, name_, arglist, text in method_bodies(body):
+            if ' ' in name_:
+                continue
+            if name_[0].islower() and arglist == 'args':
+                args = set()
+                for rx in ARG_RES:
+                    args |= set(rx.findall(text))
+                fwd = [(a, b, c) for a, b, c in FORWARD_RE.findall(text)]
+                self.methods[name_] = {
+                    'macro': macro,
+                    'args': sorted(args - TRANSPORT_KEYS),
+                    'answers': macro == 'tackymethod' or reads_command(text),
+                    'forwards': fwd,
+                    'comment': comment_above(body, name_),
+                    'text': text,
+                }
+            else:
+                self.private.add(name_)
+        # A body that hands $args to a private helper answering -command
+        # (engine's) answers through it.
+        helpers = {}
+        for macro, name_, arglist, text in method_bodies(body):
+            if name_[:1].isupper() and reads_command(text):
+                helpers[name_] = True
+        for info in self.methods.values():
+            if info['answers']:
+                continue
+            for hm in re.finditer(r'\$self\s+([A-Z]\w*)\b([^\n\]]*)', info['text']):
+                if hm.group(1) in helpers and '$args' in hm.group(2):
+                    info['answers'] = True
+                    break
+        for m in COMPONENT_RE.finditer(body):
+            self.components[m.group(1)] = m.group(3)
+        for m in DELEGATE_RE.finditer(body):
+            name_ = strip(m.group(1))
+            self.delegates[name_] = (m.group(2), m.group(3), m.group(4))
+
+
+class TclTree:
+    """The Tcl side of the API, as the frames reach it."""
+
+    def __init__(self, tacky_dir):
+        self.root = tacky_dir
+        self.types = {}
+        mod_dir = os.path.join(tacky_dir, 'lib', 'taco', 'modules')
+        files = [os.path.join(tacky_dir, 'lib', 'taco', 'taco.tcl')]
+        files += sorted(os.path.join(mod_dir, f) for f in os.listdir(mod_dir)
+                        if f.endswith('.tcl'))
+        self.sources = {}
+        for path in files:
+            src = open(path, encoding='utf-8').read()
+            self.sources[path] = src
+            for tname, body in type_bodies(src).items():
+                self.types[tname] = TclType(tname, path, body)
+        self.dispatch_path = os.path.join(tacky_dir, 'lib', 'tackywire',
+                                          'tackywire.tcl')
+        self.modules = self._route()
+
+    def rel(self, path):
+        return os.path.relpath(path, self.root)
+
+    def _route(self):
+        """-> {wire module: [(scope, TclType)]} in routing order."""
+        taco = self.types['taco_type']
+        taco_src = self.sources[os.path.join(self.root, 'lib', 'taco', 'taco.tcl')]
+        installs = {}
+        for m in INSTALL_RE.finditer(taco_src):
+            installs[m.group(1)] = m.group(2)
+        mods = {}
+        for comp, public in taco.components.items():
+            tname = installs.get(comp)
+            if public and tname in self.types:
+                mods.setdefault(public, []).append(('process', self.types[tname]))
+        client = self.types['taco_client']
+        m = re.search(r'set mods \{([^}]*)\}', client.body)
+        for mod in m.group(1).split():
+            mods.setdefault(mod, []).append(('account', self.types['taco_' + mod]))
+        for comp, tname in (('conn', 'conn'), ('iq', 'iq'),
+                            ('bus', 'taco_client_bus')):
+            mods.setdefault(comp, []).append(('account', self.types[tname]))
+        # `gateway resolve -acc` is the client's delegate to search.
+        self.client_delegates = client.delegates
+        self.taco_delegates = taco.delegates
+        return mods
+
+    def verbs(self):
+        """-> {(module, method): info} for every verb a frame can reach."""
+        out = {}
+        for mod, owners in self.modules.items():
+            for scope, t in owners:
+                for name, info in t.methods.items():
+                    key = (mod, name)
+                    if key in out:
+                        out[key]['owners'].append(t.name)
+                        continue
+                    out[key] = dict(info, scope=scope, owners=[t.name],
+                                    path=self.rel(t.path))
+        # snit's own `info`/`destroy` on an instance, renamed by a delegate.
+        for delegates, scope in ((self.taco_delegates, 'process'),
+                                 (self.client_delegates, 'account')):
+            for name, (comp, target, using) in delegates.items():
+                if using or ' ' not in name:
+                    continue
+                mod, verb = name.split()
+                src = None
+                for s, t in self.modules.get(comp, []) + self.modules.get(mod, []):
+                    if target in t.methods or target in t.private:
+                        src = t
+                        break
+                if src is None:
+                    continue
+                info = src.methods.get(target)
+                if info is None:
+                    info = {'macro': 'method', 'args': [], 'answers': False,
+                            'forwards': [], 'comment': '', 'text': ''}
+                    # A positional target (disco describe):
+                    # read its body for the answer and the options anyway.
+                    for macro, n, _a, text in method_bodies(src.body):
+                        if n == target:
+                            args = set()
+                            for rx in ARG_RES:
+                                args |= set(rx.findall(text))
+                            info = {'macro': macro, 'args': sorted(args - TRANSPORT_KEYS),
+                                    'answers': macro == 'tackymethod' or reads_command(text),
+                                    'forwards': [], 'comment': comment_above(src.body, target),
+                                    'text': text}
+                out[(mod, verb)] = dict(info, scope=scope, owners=[src.name],
+                                        path=self.rel(src.path), delegate=target)
+        # The taco's own fan-out verbs of `conn` (no -acc) answer nothing
+        # (they return a count, which no -command ever hears); with -acc they
+        # reach the connection's own method of the same name.
+        taco_src = self.sources[os.path.join(self.root, 'lib', 'taco', 'taco.tcl')]
+        m = re.search(r'method conn \{method args\} \{\s*if \{\$method ni \{([^}]*)\}',
+                      taco_src)
+        self.conn_fanout = m.group(1).split() if m else []
+        for verb in self.conn_fanout:
+            key = ('conn', verb)
+            base = out.get(key, {'macro': 'method', 'args': [], 'forwards': [],
+                                 'comment': '', 'text': '', 'owners': ['taco_type'],
+                                 'path': 'lib/taco/taco.tcl'})
+            out[key] = dict(base, answers=False, scope='both', fanout=True)
+        # `_routeToClient`'s own detour: the host's answers to `file
+        # <Transfer>` (`file transfer_progress|transfer_done`) carry no -acc and
+        # reach the taco's transfer object as `progress` / `done`.
+        m = re.search(r'method _routeToClient \{module method args\} \{(.*?)^    \}', taco_src, re.S | re.M)
+        if m:
+            for dm in re.finditer(r'\$module eq "(\w+)" && \$method in \{([^}]*)\}', m.group(1)):
+                mod = dm.group(1)
+                for verb in dm.group(2).split():
+                    target = verb[len('transfer_'):] if verb.startswith('transfer_') else verb
+                    tinfo = self.types['taco_transfer'].methods.get(target)
+                    if tinfo is None:
+                        continue
+                    out[(mod, verb)] = dict(tinfo, scope='process', owners=['taco_transfer'],
+                                            path=self.rel(self.types['taco_transfer'].path),
+                                            delegate=target)
+        # tackywire answers this one itself.
+        disp = open(self.dispatch_path, encoding='utf-8').read()
+        if '$module eq "tackyd" && $method eq "shutdown"' in disp:
+            out[('tackyd', 'shutdown')] = {
+                'macro': 'dispatch', 'args': [], 'answers': True, 'forwards': [],
+                'comment': '', 'text': '', 'scope': 'process',
+                'owners': ['::tacky::wire::dispatch'], 'path': self.rel(self.dispatch_path)}
+        self._resolve_forwards(out)
+        return out
+
+    def _resolve_forwards(self, verbs):
+        """A plain method that only forwards {*}$args answers as its target."""
+        by_type = {}
+        for (mod, verb), info in verbs.items():
+            for owner in info['owners']:
+                by_type.setdefault(owner, {})[verb] = info
+
+        def target(owner_type, holder, a, b):
+            if holder == 'client' and b and (a, b) in verbs:
+                return verbs.get((a, b))
+            if holder == 'client':
+                # A taco_client method of its own (change_password, unregister).
+                return self.types['taco_client'].methods.get(a)
+            if holder == 'self' and not b:
+                return by_type.get(owner_type, {}).get(a)
+            if holder == 'self' and b:
+                # $self <component> <method> {*}$args
+                t = self.types.get(owner_type)
+                comp_type = None
+                if t and a in t.components:
+                    for s, tt in self.modules.get(a, []):
+                        comp_type = tt
+                if comp_type:
+                    return comp_type.methods.get(b)
+            return None
+
+        for _ in range(4):
+            for (mod, verb), info in verbs.items():
+                if info.get('answers') or info.get('fanout'):
+                    continue
+                for holder, a, b in info.get('forwards', []):
+                    tgt = target(info['owners'][0], holder, a, b)
+                    if tgt and tgt.get('answers'):
+                        info['answers'] = True
+                        break
+
+    def events(self):
+        """-> {(module, Event): set(arg keys)} for every literal emit."""
+        out = {}
+        paths = [p for p in self.sources]
+        extra_dirs = [os.path.join(self.root, 'lib', d) for d in ('media',)]
+        for d in extra_dirs:
+            if os.path.isdir(d):
+                paths += [os.path.join(d, f) for f in sorted(os.listdir(d))
+                          if f.endswith('.tcl')]
+        for path in paths:
+            src = self.sources.get(path) or open(path, encoding='utf-8').read()
+            for m in EMIT_RE.finditer(src):
+                mod, ev, rest = m.group(1), m.group(2), m.group(3)
+                if mod in ('callback',):
+                    continue
+                keys = set(EMIT_KEY_RE.findall(rest.split(';')[0]))
+                out.setdefault((mod, ev), set()).update(keys)
+        return out
+
+
+def reply_table(tacky_dir):
+    """tackywire's -types and -schemas tables, parsed as Tcl lists."""
+    path = os.path.join(tacky_dir, 'lib', 'tackywire', 'tackywire.tcl')
+    src = open(path, encoding='utf-8').read()
+    out = {}
+    for opt in ('-types', '-schemas', '-argschemas'):
+        m = re.search(re.escape(opt) + r' \{\n(.*?)\n    \}', src, re.S)
+        table = {}
+        if m:
+            words = tcl_list(m.group(1))
+            for i in range(0, len(words) - 1, 2):
+                table[words[i]] = words[i + 1]
+        out[opt[1:]] = table
+    return out
+
+
+def tcl_list(text):
+    """Split a Tcl list (braces only, which is all these tables use)."""
+    out, i, n = [], 0, len(text)
+    while i < n:
+        while i < n and text[i].isspace():
+            i += 1
+        if i >= n:
+            break
+        if text[i] == '{':
+            depth, j = 1, i + 1
+            while j < n and depth:
+                depth += (text[j] == '{') - (text[j] == '}')
+                j += 1
+            out.append(text[i + 1:j - 1])
+            i = j
+        else:
+            j = i
+            while j < n and not text[j].isspace():
+                j += 1
+            out.append(text[i:j])
+            i = j
+    return out

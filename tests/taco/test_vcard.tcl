@@ -1,0 +1,275 @@
+# Tests for taco_vcard's name fields: what the profile screen publishes when
+# a person agrees to be listed, and what a request card fetches about a
+# stranger (docs/discovery.md).
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+
+set vcard_common [tacky_env -mock conn -taco-client {
+    -host test.example.com -port 5222
+    -username user -password pass -resource res
+}]
+
+# The last vcard-temp iq written, or "".
+proc last_vcard_iq {} {
+    set found ""
+    foreach iq [c.conn get_written] {
+        if {[xsearch $iq vCard -ns vcard-temp] ne ""} { set found $iq }
+    }
+    return $found
+}
+
+proc own_vcard_result {iq children} {
+    j iq -type result -id [xsearch $iq -get @id] {
+        j vCard -ns vcard-temp {
+            foreach c_ $children { j #as-is $c_ }
+        }
+    }
+}
+
+test vcard-get-before-fetch {get is empty and unfetched before the server answers} \
+    {*}$vcard_common \
+    -body { c vcard get } -result {fn {} given {} family {} nickname {} email {} tel {} url {} org {} orgunit {} title {} role {} bday {} desc {} fetched 0}
+
+test vcard-setname-fetches-then-publishes {set_name fetches the vCard first, then publishes FN, N and NICKNAME beside what was there} \
+    {*}$vcard_common \
+    -body {
+        set ::done ""
+        c.conn clear
+        c vcard set_name -fn "Igor Žaikovski" -given Igor -family Žaikovski -nickname Igor \
+            -command {apply {{f} { set ::done $f }}}
+        set fetch [last_vcard_iq]
+        set fetchType [xsearch $fetch -get @type]
+        c.conn feed [own_vcard_result $fetch [list [j PHOTO { j TYPE -body image/png; j BINVAL -body abcd }]]]
+        update idletasks
+        set publish [last_vcard_iq]
+        c.conn feed [j iq -type result -id [xsearch $publish -get @id]]
+        update idletasks
+        list $fetchType [xsearch $publish -get @type] \
+            [lsort [lmap c_ [dict get [xsearch $publish vCard -get node] children] {dict get $c_ tag}]] \
+            [xsearch $publish vCard FN -get body] [xsearch $publish vCard N GIVEN -get body] \
+            [xsearch $publish vCard N FAMILY -get body] [xsearch $publish vCard PHOTO BINVAL -get body] \
+            $::done [dict get [c vcard get] fn]
+    } -result {get set {FN N NICKNAME PHOTO} {Igor Žaikovski} Igor Žaikovski abcd {fn {Igor Žaikovski} given Igor family Žaikovski nickname Igor} {Igor Žaikovski}}
+
+test vcard-clearname-drops-the-name-and-keeps-the-photo {clear_name removes FN, N and NICKNAME only} \
+    {*}$vcard_common \
+    -body {
+        c.conn clear
+        c vcard set_name -fn X -given X -family Y -command {}
+        set fetch [last_vcard_iq]
+        c.conn feed [own_vcard_result $fetch [list [j PHOTO { j TYPE -body image/png; j BINVAL -body abcd }] [j FN -body Old] [j NICKNAME -body old]]]
+        update idletasks
+        c.conn feed [j iq -type result -id [xsearch [last_vcard_iq] -get @id]]
+        update idletasks
+        c.conn clear
+        c vcard clear_name -command {}
+        set publish [last_vcard_iq]
+        lsort [lmap c_ [dict get [xsearch $publish vCard -get node] children] {dict get $c_ tag}]
+    } -result {PHOTO}
+
+test vcard-setname-refused {a refused publish reaches -onerror and the cache forgets the claim} \
+    {*}$vcard_common \
+    -body {
+        set ::err ""
+        c.conn clear
+        c vcard set_name -fn X -command {} -onerror {apply {{m} { set ::err $m }}}
+        c.conn feed [own_vcard_result [last_vcard_iq] {}]
+        update idletasks
+        set publish [last_vcard_iq]
+        c.conn feed [j iq -type error -id [xsearch $publish -get @id] {
+            j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        update idletasks
+        list $::err [dict get [c vcard get] fetched]
+    } -result {forbidden 0}
+
+test vcard-fetch-another-jid {fetch asks the JID for its vCard and returns the name fields} \
+    {*}$vcard_common \
+    -body {
+        set ::got ""
+        c.conn clear
+        c vcard fetch -jid zllsvemtjjqp@test.example.com/phone -command {apply {{f} { set ::got $f }}}
+        set iq [last_vcard_iq]
+        c.conn feed [j iq -type result -id [xsearch $iq -get @id] -from zllsvemtjjqp@test.example.com {
+            j vCard -ns vcard-temp {
+                j FN -body "Jaak-Kristjan Jõeorg"
+                j N { j FAMILY -body Jõeorg; j GIVEN -body Jaak-Kristjan }
+            }
+        }]
+        update idletasks
+        list [xsearch $iq -get @to] [xsearch $iq -get @type] $::got
+    } -result {zllsvemtjjqp@test.example.com get {fn {Jaak-Kristjan Jõeorg} given Jaak-Kristjan family Jõeorg nickname {} email {} tel {} url {} org {} orgunit {} title {} role {} bday {} desc {}}}
+
+test vcard-fetch-nothing-published {item-not-found is an empty name, not an error} \
+    {*}$vcard_common \
+    -body {
+        set ::got ""
+        set ::err ""
+        c.conn clear
+        c vcard fetch -jid nobody@test.example.com -command {apply {{f} { set ::got $f }}} \
+            -onerror {apply {{m} { set ::err $m }}}
+        set iq [last_vcard_iq]
+        c.conn feed [j iq -type error -id [xsearch $iq -get @id] -from nobody@test.example.com {
+            j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        update idletasks
+        list $::got $::err
+    } -result {{fn {} given {} family {} nickname {} email {} tel {} url {} org {} orgunit {} title {} role {} bday {} desc {}} {}}
+
+
+# -- a fetch that fails is not an empty vCard ----------------------------------
+
+proc vcard_fetch_error {iq condition} {
+    j iq -type error -id [xsearch $iq -get @id] {
+        j error -type wait {
+            j $condition -ns urn:ietf:params:xml:ns:xmpp-stanzas
+        }
+    }
+}
+
+test vcard-setnick-after-a-failed-fetch-publishes-nothing {a fetch that timed out fails the nick change instead of publishing a vCard holding only the nick} \
+    {*}$vcard_common \
+    -body {
+        set ::res ""
+        c.conn clear
+        c vcard set_nick -nick Igor -command {apply {{s m} { set ::res [list $s $m] }}}
+        c.conn feed [vcard_fetch_error [last_vcard_iq] remote-server-timeout]
+        update idletasks
+        list [llength [lmap iq [c.conn get_written] {
+                 if {[xsearch $iq -get @type] ne "set"} continue; set iq }]] \
+             [lindex $::res 0] [dict get [c vcard get] fetched]
+    } -result {0 error 0}
+
+test vcard-setname-after-a-failed-fetch-reaches-onerror {set_name's -onerror hears a failed fetch, and nothing is published} \
+    {*}$vcard_common \
+    -body {
+        set ::err ""
+        c.conn clear
+        c vcard set_name -fn X -command {} -onerror {apply {{m} { set ::err $m }}}
+        c.conn feed [vcard_fetch_error [last_vcard_iq] internal-server-error]
+        update idletasks
+        list $::err [xsearch [last_vcard_iq] -get @type]
+    } -result {internal-server-error get}
+
+test vcard-setphoto-after-item-not-found-publishes {item-not-found is a vCard that is not there yet, so the photo is published alone} \
+    {*}$vcard_common \
+    -body {
+        c.conn clear
+        c vcard set_photo -type image/png -data png
+        c.conn feed [vcard_fetch_error [last_vcard_iq] item-not-found]
+        update idletasks
+        set publish [last_vcard_iq]
+        list [xsearch $publish -get @type] \
+            [lmap c_ [dict get [xsearch $publish vCard -get node] children] {dict get $c_ tag}]
+    } -result {set PHOTO}
+
+test vcard-refused-nick-publish-forgets-the-claim {a refused set_nick leaves no unpublished nick in the cache for the next change to carry} \
+    {*}$vcard_common \
+    -body {
+        c.conn clear
+        c vcard set_nick -nick New -command {apply {{s m} {}}}
+        c.conn feed [own_vcard_result [last_vcard_iq] [list [j NICKNAME -body Old]]]
+        update idletasks
+        c.conn feed [j iq -type error -id [xsearch [last_vcard_iq] -get @id] {
+            j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        update idletasks
+        list [c vcard nick] [dict get [c vcard get] fetched]
+    } -result {{} 0}
+
+# -- the other common fields (XEP-0054) --------------------------------------------
+
+proc vc_card {} {
+    list [j FN -body "Ann Example"] \
+        [j EMAIL { j HOME; j INTERNET; j PREF; j USERID -body ann@home.example }] \
+        [j EMAIL { j WORK; j INTERNET; j USERID -body ann@work.example }] \
+        [j TEL { j CELL; j VOICE; j NUMBER -body "+372 555 0101" }] \
+        [j ORG { j ORGNAME -body "Example Ltd"; j ORGUNIT -body Research }] \
+        [j ADR { j HOME; j LOCALITY -body Tartu }] \
+        [j URL -body https://ann.example] \
+        [j X-CUSTOM -ns urn:example:ext -body keep] \
+        [j PHOTO { j TYPE -body image/png; j BINVAL -body abcd }]
+}
+
+test vcard-get-reads-the-common-fields \
+    {get answers email and tel as lists, and url, org and orgunit, off the fetched vCard} \
+    {*}$vcard_common \
+    -body {
+        c.conn clear
+        c vcard set_nick -nick x
+        c.conn feed [own_vcard_result [last_vcard_iq] [vc_card]]
+        update idletasks
+        set f [c vcard get]
+        list [dict get $f email] [dict get $f tel] [dict get $f url] \
+            [dict get $f org] [dict get $f orgunit] [dict get $f title] [dict get $f fetched]
+    } -result {{ann@home.example ann@work.example} {{+372 555 0101}} https://ann.example {Example Ltd} Research {} 1}
+
+test vcard-fetch-another-jid-reads-the-common-fields \
+    {fetch answers another JID's email, tel and org as get does} \
+    {*}$vcard_common \
+    -body {
+        set ::got ""
+        c vcard fetch -jid bob@example.com -command {apply {{f} { set ::got $f }}}
+        set req [last_vcard_iq]
+        c.conn feed [j iq -type result -from bob@example.com -id [xsearch $req -get @id] {
+            j vCard -ns vcard-temp { foreach c_ [vc_card] { j #as-is $c_ } }
+        }]
+        update idletasks
+        list [dict get $::got email] [dict get $::got org]
+    } -result {{ann@home.example ann@work.example} {Example Ltd}}
+
+test vcard-set-fields-replaces-what-is-given-and-keeps-the-rest \
+    {set_fields replaces email, tel, org and title as given -- a kept address keeps its TYPE flags, a new one is INTERNET -- and leaves FN, ADR, URL, PHOTO and an unknown element as they were} \
+    {*}$vcard_common \
+    -body {
+        set ::done ""
+        c.conn clear
+        c vcard set_fields -email {ann@work.example ann@new.example} -tel {} \
+            -orgunit "" -title Engineer -command {apply {{f} { set ::done $f }}}
+        c.conn feed [own_vcard_result [last_vcard_iq] [vc_card]]
+        update idletasks
+        set pub [last_vcard_iq]
+        c.conn feed [j iq -type result -id [xsearch $pub -get @id]]
+        update idletasks
+        set v [xsearch $pub vCard -get node]
+        set emails [xsearch $v EMAIL]
+        list [xsearch $pub -get @type] \
+            [lmap c_ [dict get $v children] { dict get $c_ tag }] \
+            [lmap e $emails { lmap k [dict get $e children] { dict get $k tag } }] \
+            [xsearch $v ORG ORGNAME -get body] [llength [xsearch $v ORG ORGUNIT]] \
+            [xsearch $v TITLE -get body] [xsearch $v X-CUSTOM -get body] \
+            [dict get $::done email] [dict get $::done title]
+    } -result {set {FN EMAIL EMAIL ORG ADR URL X-CUSTOM PHOTO TITLE} {{WORK INTERNET USERID} {INTERNET USERID}} {Example Ltd} 0 Engineer keep {ann@work.example ann@new.example} Engineer}
+
+test vcard-set-fields-refused-reaches-onerror \
+    {a refused set_fields answers -onerror and the cache forgets the claim} \
+    {*}$vcard_common \
+    -body {
+        set ::err ""
+        c vcard set_fields -url https://x.example -onerror {apply {{m} { set ::err $m }}}
+        c.conn feed [own_vcard_result [last_vcard_iq] [vc_card]]
+        update idletasks
+        c.conn feed [j iq -type error -id [xsearch [last_vcard_iq] -get @id] {
+            j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        update idletasks
+        list $::err [dict get [c vcard get] fetched]
+    } -result {forbidden 0}
+
+test vcard-clearphoto-on-the-wire \
+    {clear_photo publishes the whole vCard again without PHOTO, everything else in place} \
+    {*}$vcard_common \
+    -body {
+        set ::st ""
+        c.conn clear
+        c vcard clear_photo -command {apply {{s m} { set ::st $s }}}
+        set fetch [last_vcard_iq]
+        c.conn feed [own_vcard_result $fetch [vc_card]]
+        update idletasks
+        set pub [last_vcard_iq]
+        c.conn feed [j iq -type result -id [xsearch $pub -get @id]]
+        update idletasks
+        list [xsearch $fetch -get @type] [xsearch $pub -get @type] \
+            [lmap c_ [dict get [xsearch $pub vCard -get node] children] { dict get $c_ tag }] $::st
+    } -result {get set {FN EMAIL EMAIL TEL ORG ADR URL X-CUSTOM} ok}

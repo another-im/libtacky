@@ -1,0 +1,342 @@
+# taco_notify - which arriving message deserves an alert.
+#
+# The gate is the read watermark, not window focus: a message alerts only
+# while it sits past chat_own_read, and the watermark moving is what cancels
+# or dismisses it. So there is no "I am looking at this chat" call to make.
+#
+# A live alert waits out notify_delay_ms first. The chat view marks the tail
+# read on focus, scroll and arrival, so a message landing in a chat the user
+# is already reading is read inside that window and never alerts.
+#
+# Policy per chat is `muted` plus `mentions`, and a mention overrides the
+# mute; a room nobody set a policy for here follows its bookmark's XEP-0492
+# setting (ShouldNotify says the order). Rooms default to muted, which leaves a public room pinging on your
+# nick alone. A mute may carry `until` (NOTIFY.md 2): "" for no limit on an
+# unmuted chat, `never` for a permanent mute, or epoch seconds after which
+# the chat counts as unmuted again -- applied on every read, so nothing has
+# to fire at the moment it expires. The policy is device-local here; the
+# chatsync module mirrors it to the account's other devices over PEP.
+#
+#   notify get -chat J                 -> {muted B mentions B until U}
+#                                         (U "" | never | RFC 3339 on the wire;
+#                                         ShouldNotify's precedence applied)
+#   notify set -chat J ?-muted B? ?-mentions B? ?-until ""|never|<epoch>?
+#
+#   notify <Notify>   -jid J -timestamp T -nick N -body S -unread C -mention B
+#   notify <Settings> -jid J -muted B -mentions B -until U
+
+snit::type taco_notify {
+    option -client -readonly yes
+
+    variable client
+    # {chat_jid timestamp} -> after token for an alert not yet fired.
+    variable Pending
+    # chat_jid -> newest timestamp already alerted. Memory-only, so a
+    # restart re-announces a backlog that is still unread.
+    variable LastAlerted
+
+    # Alerts emitted for one chat in one catch-up; `unread` still carries
+    # the true total.
+    typevariable CatchupBurstMax 10
+    typevariable DefaultDelayMs 500
+
+    constructor args {
+        $self configurelist $args
+        set client $options(-client)
+        set Pending [dict create]
+        set LastAlerted [dict create]
+        $client bus subscribe $self message:<New> [mymethod OnNew]
+        $client bus subscribe $self message:<OwnRead> [mymethod OnOwnRead]
+        $client bus subscribe $self message:<CatchupDone> [mymethod OnCatchupDone]
+        $client bus subscribe $self <Ready> [mymethod OnReady]
+    }
+
+    destructor {
+        catch {$client bus unsubscribe $self}
+        dict for {key token} $Pending { catch {after cancel $token} }
+    }
+
+    # -- policy ---------------------------------------------------------
+
+    # The policy that applies to the chat, by ShouldNotify's precedence:
+    # what the chat list shows and every alert follows.
+    tackymethod get {args} {
+        array set opts $args
+        set chat $opts(-chat)
+        set policy [$self OwnPolicy $chat]
+        if {![$self HasPolicy $chat]} {
+            switch -- [$self RoomSetting $chat] {
+                always     { set policy {muted 0 mentions 1 until ""} }
+                on-mention { set policy {muted 1 mentions 1 until ""} }
+                never      { set policy {muted 1 mentions 0 until ""} }
+            }
+        }
+        dict set policy until [UntilWire [dict get $policy until]]
+        return $policy
+    }
+
+    # Our own policy for the chat, or its kind's default when none was set:
+    # {muted B mentions B until U}, U "" | never | epoch seconds, the expiry
+    # applied. A room's XEP-0492 setting plays no part.
+    method OwnPolicy {chat} {
+        set policy [$self Store notifyPolicy $chat]
+        set until [$self Until $chat]
+        if {[string is entier -strict $until] && $until <= [clock seconds]} {
+            # Expired: the chat is unmuted from here on, and stays so.
+            set until ""
+            if {[dict get $policy muted]} {
+                dict set policy muted 0
+                $self Store setNotifyPolicy $chat 0 [dict get $policy mentions]
+            }
+            $self SetUntil $chat ""
+        }
+        dict set policy until $until
+        return $policy
+    }
+
+    tackymethod set {args} {
+        array set opts $args
+        set chat $opts(-chat)
+        set policy [$self Store notifyPolicy $chat]
+        foreach key {muted mentions} {
+            if {[info exists opts(-$key)]} {
+                dict set policy $key [AsBool $opts(-$key)]
+            }
+        }
+        if {[info exists opts(-until)]} {
+            $self SetUntil $chat $opts(-until)
+        }
+        if {![dict get $policy muted]} { $self SetUntil $chat "" }
+        $self Store setNotifyPolicy $chat \
+            [dict get $policy muted] [dict get $policy mentions]
+        $client emit notify <Settings> -jid $chat \
+            -muted [dict get $policy muted] \
+            -mentions [dict get $policy mentions] \
+            -until [UntilWire [$self Until $chat]]
+    }
+
+    # The mute's end, per chat, in the account's settings: "" | never | epoch.
+    method Until {chat} {
+        set all [$client setting get -key notify_until]
+        if {$all eq "" || [catch {dict size $all}]} { return "" }
+        if {![dict exists $all $chat]} { return "" }
+        return [dict get $all $chat]
+    }
+
+    method SetUntil {chat until} {
+        set all [$client setting get -key notify_until]
+        if {$all eq "" || [catch {dict size $all}]} { set all {} }
+        if {$until eq ""} {
+            if {![dict exists $all $chat]} return
+            dict unset all $chat
+        } else {
+            dict set all $chat $until
+        }
+        $client setting set -key notify_until -value $all
+    }
+
+    proc UntilWire {until} {
+        if {[string is entier -strict $until]} {
+            return [clock format $until -format "%Y-%m-%dT%H:%M:%SZ" -gmt 1]
+        }
+        return $until
+    }
+
+    # Precedence, first that speaks wins:
+    #   1. a policy set for the chat (notify set, chats mute/unmute -- what
+    #      chatsync mirrors to the account's devices): muted, a mention
+    #      getting through when mentions is on;
+    #   2. for a room, the bookmark's XEP-0492 setting as it applies to this
+    #      client's identity (bookmarks notification_get): always alerts on
+    #      every message, on-mention on mentions only, never not even then;
+    #   3. the default of the chat's kind (messagestore notifyPolicy): a room
+    #      muted with mentions on, a 1:1 chat unmuted.
+    # So a choice made in this client stays the user's, and one made in
+    # another XEP-0492 client governs a room nobody here has set.
+    # notify get applies it, so the chat list shows what the alerts do.
+    method ShouldNotify {chatJid mention} {
+        set policy [$self get -chat $chatJid]
+        if {$mention && [dict get $policy mentions]} { return 1 }
+        return [expr {![dict get $policy muted]}]
+    }
+
+    # Our own policy (OwnPolicy) as one level for the whole chat, for the
+    # fpush mute lists (push.tcl): {level all|mentions|none until U}. Only
+    # what this account set, synced over chatsync, or the default of the
+    # chat's kind: a room's XEP-0492 setting is left to the client that
+    # fetches its messages, never put in a server's push filter. A 1:1 chat
+    # has no mention to let through, so its mute reads none whatever
+    # mentions says.
+    method ownLevel {chat} {
+        set policy [$self OwnPolicy $chat]
+        if {![dict get $policy muted]} { return {level all until ""} }
+        set room [string match {*\?join} $chat]
+        set level [expr {$room && [dict get $policy mentions] ? "mentions" : "none"}]
+        return [dict create level $level until [dict get $policy until]]
+    }
+
+    method HasPolicy {chatJid} {
+        expr {![catch {$client chatsync hasPolicy $chatJid} has] && $has}
+    }
+
+    # The XEP-0492 level for a room's chat JID (room@service?join), or
+    # unspecified for anything else.
+    method RoomSetting {chatJid} {
+        if {![string match {*\?join} $chatJid]} { return unspecified }
+        if {[catch {$client bookmarks notification_get -jid [jid noquery $chatJid]} level]} {
+            return unspecified
+        }
+        return $level
+    }
+
+    # -- arrival --------------------------------------------------------
+
+    method OnNew {args} {
+        array set opts {-jid "" -message ""}
+        array set opts $args
+        if {$opts(-jid) eq "" || $opts(-message) eq ""} return
+        if {[dict get $opts(-message) is_outgoing]} return
+        # A logged call is history, not a message to alert about; the call
+        # itself rang while it was live.
+        if {[dict exists $opts(-message) content]
+                && [dict get $opts(-message) content type] eq "call"} return
+        set ts [dict get $opts(-message) timestamp]
+        if {$ts < [$self Floor]} return
+        if {$ts <= [$self Watermark $opts(-jid)]} return
+        set mention [$self Store mentionAt $opts(-jid) $ts]
+        if {![$self ShouldNotify $opts(-jid) $mention]} return
+        $self Schedule [dict create jid $opts(-jid) ts $ts mention $mention \
+            from [dict get $opts(-message) from_jid] \
+            body [ContentPreview $opts(-message)]]
+    }
+
+    method Schedule {alert} {
+        set key [PendingKey $alert]
+        if {[dict exists $Pending $key]} return
+        set delay [$self Delay]
+        if {$delay <= 0} {
+            $self Fire $alert
+            return
+        }
+        dict set Pending $key [after $delay [mymethod Fire $alert]]
+    }
+
+    method Fire {alert} {
+        dict unset Pending [PendingKey $alert]
+        set chatJid [dict get $alert jid]
+        if {[dict get $alert ts] <= [$self Watermark $chatJid]} return
+        $self Notify $alert
+    }
+
+    # Forward-only per chat, so a catch-up sweep and a live arrival can't
+    # announce the same message twice.
+    method Notify {alert} {
+        set chatJid [dict get $alert jid]
+        set ts [dict get $alert ts]
+        if {[dict exists $LastAlerted $chatJid]
+            && $ts <= [dict get $LastAlerted $chatJid]} return
+        dict set LastAlerted $chatJid $ts
+        $client emit notify <Notify> -jid $chatJid -timestamp $ts \
+            -nick [$self SenderName $chatJid [dict get $alert from]] \
+            -body [dict get $alert body] \
+            -unread [$self Store unreadCount $chatJid] \
+            -mention [dict get $alert mention]
+    }
+
+    # Who to put on the notification: the room nick, or the contact's name
+    # in a 1:1. The author module already owns that rule.
+    method SenderName {chatJid fromJid} {
+        if {$fromJid eq ""} { return "" }
+        set names [$client author get -chat $chatJid]
+        if {[dict exists $names $fromJid]} { return [dict get $names $fromJid] }
+        return $fromJid
+    }
+
+    # Reading cancels anything still waiting out its delay. Dismissing an
+    # alert already shown is the frontend's job, off the same event.
+    method OnOwnRead {args} {
+        array set opts {-jid "" -timestamp 0}
+        array set opts $args
+        set stale {}
+        dict for {key token} $Pending {
+            lassign $key jid ts
+            if {$jid eq $opts(-jid) && $ts <= $opts(-timestamp)} {
+                after cancel $token
+                lappend stale $key
+            }
+        }
+        foreach key $stale { dict unset Pending $key }
+    }
+
+    # Messages that arrived while we were away. No delay: there is no live
+    # arrival to lose a race against.
+    method OnCatchupDone {args} {
+        array set opts {-jid "" -count 0}
+        array set opts $args
+        if {$opts(-jid) eq ""} return
+        set rows [$self Store unreadTail \
+            $opts(-jid) [$self Floor] $CatchupBurstMax]
+        foreach row [lreverse $rows] {
+            lassign $row ts mention fromJid body attachments
+            if {![$self ShouldNotify $opts(-jid) $mention]} continue
+            $self Notify [dict create jid $opts(-jid) ts $ts mention $mention \
+                from $fromJid body [RowPreview $body $attachments]]
+        }
+    }
+
+    # Nothing older than the account's first connect ever alerts, so the
+    # opening archive fetch stays silent.
+    method OnReady {args} {
+        if {[taco_setting_get $client notify_floor] ne ""} return
+        catch {
+            [$client cget -taco] setting set \
+                -key notify_floor -value [clock microseconds]
+        }
+    }
+
+    # -- helpers --------------------------------------------------------
+
+    method Store {args} {
+        return [$client message messagestore {*}$args]
+    }
+
+    method Watermark {chatJid} {
+        return [dict get [$self Store ownRead $chatJid] read_ts]
+    }
+
+    method Floor {} {
+        return [taco_setting_get $client notify_floor 0]
+    }
+
+    method Delay {} {
+        set ms [taco_setting_get $client notify_delay_ms]
+        return [expr {[string is entier -strict $ms] ? $ms : $DefaultDelayMs}]
+    }
+
+    proc AsBool {value} {
+        return [expr {$value in {1 true yes on}}]
+    }
+
+    proc PendingKey {alert} {
+        return [list [dict get $alert jid] [dict get $alert ts]]
+    }
+
+    # Preview text, from a message dict and from a stored row respectively. An
+    # attachment carries a caption in place of a body, and nothing at all when
+    # the body was only the URL; a retracted row has no content to show.
+    proc ContentPreview {msg} {
+        if {![dict exists $msg content]} { return "" }
+        set content [dict get $msg content]
+        # A logged call has nothing to quote; the front end words it.
+        if {[dict get $content type] eq "call"} { return "" }
+        foreach key {body caption} {
+            if {[dict exists $content $key]} { return [dict get $content $key] }
+        }
+        return ""
+    }
+
+    proc RowPreview {body attachments} {
+        if {[llength $attachments] == 0} { return $body }
+        return [attachment_caption $body $attachments]
+    }
+}

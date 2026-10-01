@@ -1,0 +1,681 @@
+# Tests for taco_avatar: cache priming on visible, XEP-0084 over XEP-0153
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+
+set avatar_common [tacky_env -mock conn -taco-client {
+    -host test.example.com -port 5222
+    -username user -password pass -resource res
+}]
+
+# Helper: seed a cached avatar. -data "" stores metadata without the blob.
+proc avatar_seed {jid hash args} {
+    array set opts {-source pubsub -data "imagebytes" -width 64 -height 64}
+    array set opts $args
+    set bytes [string length $opts(-data)]
+    if {$opts(-data) ne ""} {
+        c avatar Cache $jid $hash $opts(-data) image/png $bytes \
+            $opts(-width) $opts(-height) $opts(-source)
+    } else {
+        c avatar PutMeta $jid $hash image/png $bytes $opts(-width) $opts(-height) $opts(-source)
+    }
+}
+
+# Helper: collect avatar <Update> events as {jid hash} pairs
+proc avatar_watch {} {
+    set ::avatar_updates {}
+    tacky listen avatar <Update> {apply {{ev} {
+        lappend ::avatar_updates [list [dict get $ev -jid] [dict get $ev -hash]]
+    }}}
+}
+
+proc avatar_row {jid} {
+    set meta [c avatar Meta $jid]
+    if {$meta eq ""} { return {} }
+    return [list [dict get $meta hash] [dict get $meta width] [dict get $meta source]]
+}
+
+# Helper: a vCard IQ result carrying a PHOTO
+proc vcard_result {jid data} {
+    set b64 [binary encode base64 -maxlen 0 $data]
+    j iq -type result -from $jid {
+        j vCard -ns vcard-temp {
+            j PHOTO {
+                j TYPE -body image/png
+                j BINVAL -body $b64
+            }
+        }
+    }
+}
+
+# Helper: presence with <x xmlns='vcard-temp:x:update'>; empty hash = an
+# empty <photo/> (no avatar), -not-ready = no <photo> at all (XEP-0153 §3.2)
+proc vcard_presence {from hash} {
+    if {$hash eq "-not-ready"} {
+        return [j presence -from $from {
+            j x -ns vcard-temp:x:update
+        }]
+    }
+    if {$hash eq ""} {
+        return [j presence -from $from {
+            j x -ns vcard-temp:x:update { j photo }
+        }]
+    }
+    j presence -from $from {
+        j x -ns vcard-temp:x:update {
+            j photo -body $hash
+        }
+    }
+}
+
+# visible primes from cache
+
+test avatar-visible-primes-cached {visible surfaces an already-cached avatar} \
+    {*}$avatar_common \
+    -body {
+        avatar_seed room@muc.example.com abc123 -source vcard
+        avatar_watch
+        c avatar visible -jid room@muc.example.com
+        update idletasks
+        set ::avatar_updates
+    } -result {{room@muc.example.com abc123}}
+
+test avatar-visible-primes-strips-join {a group chat JID's ?join suffix is not part of the lookup} \
+    {*}$avatar_common \
+    -body {
+        avatar_seed room@muc.example.com abc123 -source vcard
+        avatar_watch
+        c avatar visible -jid room@muc.example.com?join
+        update idletasks
+        set ::avatar_updates
+    } -result {{room@muc.example.com abc123}}
+
+test avatar-visible-no-data-silent {an <Update> waits for the bytes, it does not announce a hash the cache cannot serve} \
+    {*}$avatar_common \
+    -body {
+        avatar_seed room@muc.example.com abc123 -source vcard -data ""
+        avatar_watch
+        c avatar visible -jid room@muc.example.com
+        update idletasks
+        set ::avatar_updates
+    } -result {}
+
+test avatar-visible-primes-every-mark {a re-mark primes again, not only the first mark} \
+    {*}$avatar_common \
+    -body {
+        avatar_seed room@muc.example.com abc123 -source vcard
+        avatar_watch
+        c avatar visible -jid room@muc.example.com
+        c avatar visible -jid room@muc.example.com
+        update idletasks
+        llength $::avatar_updates
+    } -result 2
+
+test avatar-visible-reprimes-after-invisible {a dropped mark is no bar to the next one priming} \
+    {*}$avatar_common \
+    -body {
+        avatar_seed room@muc.example.com abc123 -source vcard
+        avatar_watch
+        c avatar visible -jid room@muc.example.com
+        c avatar invisible -jid room@muc.example.com
+        c avatar visible -jid room@muc.example.com
+        update idletasks
+        llength $::avatar_updates
+    } -result 2
+
+# Helper: a PEP metadata push announcing $hash
+proc pep_metadata {from hash} {
+    j message -from $from {
+        j event -ns http://jabber.org/protocol/pubsub#event {
+            j items -node urn:xmpp:avatar:metadata {
+                j item -id $hash {
+                    j metadata -ns urn:xmpp:avatar:metadata {
+                        j info -id $hash -type image/png -bytes 10 \
+                            -width 64 -height 64
+                    }
+                }
+            }
+        }
+    }
+}
+
+proc avatar_data_requested {} {
+    foreach stanza [c.conn get_written] {
+        if {[xsearch $stanza pubsub items -get @node] eq "urn:xmpp:avatar:data"} {
+            return 1
+        }
+    }
+    return 0
+}
+
+proc avatar_vcard_requested {} {
+    foreach stanza [c.conn get_written] {
+        if {[xsearch $stanza vCard -ns vcard-temp] ne ""} {
+            return 1
+        }
+    }
+    return 0
+}
+
+test avatar-visible-survives-disconnect {a dropped connection leaves a visible JID marked} \
+    {*}$avatar_common \
+    -body {
+        c avatar visible -jid alice@example.com
+        c bus publish <Disconnect>
+        c.conn clear
+        c.conn feed [pep_metadata alice@example.com [::sha1::sha1 -hex newimage]]
+        avatar_data_requested
+    } -result 1
+
+test avatar-invisible-parks-fetch {an unmarked JID's new hash is parked, not fetched} \
+    {*}$avatar_common \
+    -body {
+        c.conn clear
+        c.conn feed [pep_metadata alice@example.com [::sha1::sha1 -hex newimage]]
+        avatar_data_requested
+    } -result 0
+
+# Bytes missing behind a cached hash: what a failed fetch, or a process that
+# ended between the announcement and the download, leaves in the metadata table.
+# The pending-hash dicts that would re-ask are dropped with the session, so a
+# mark - or the session coming up under one already placed - is what re-asks.
+
+test avatar-visible-refetches-missing-pubsub-bytes {a mark re-fetches PEP bytes the cache is missing} \
+    {*}$avatar_common \
+    -body {
+        avatar_seed alice@example.com abc123 -data ""
+        c.conn clear
+        c avatar visible -jid alice@example.com
+        avatar_data_requested
+    } -result 1
+
+test avatar-visible-refetches-missing-vcard-bytes {a vCard avatar is re-asked of the JID, not of its PEP node} \
+    {*}$avatar_common \
+    -body {
+        avatar_seed room@muc.example.com/nick abc123 -source vcard -data ""
+        c.conn clear
+        c avatar visible -jid room@muc.example.com/nick
+        list [avatar_vcard_requested] [avatar_data_requested]
+    } -result {1 0}
+
+test avatar-visible-refetches-missing-bytes-once {a repeated mark does not re-ask for bytes this session already went after} \
+    {*}$avatar_common \
+    -body {
+        avatar_seed alice@example.com abc123 -data ""
+        c avatar visible -jid alice@example.com
+        c.conn clear
+        c avatar visible -jid alice@example.com
+        avatar_data_requested
+    } -result 0
+
+test avatar-visible-refetches-changed-hash {a hash that moved on since the unanswered fetch is asked for} \
+    {*}$avatar_common \
+    -body {
+        avatar_seed alice@example.com abc123 -data ""
+        c avatar visible -jid alice@example.com
+        avatar_seed alice@example.com def456 -data ""
+        c.conn clear
+        c avatar visible -jid alice@example.com
+        avatar_data_requested
+    } -result 1
+
+# A session coming up is the other end of that throttle: a frontend that lived
+# through the reconnect has no list to rebuild, so nothing places the mark that
+# would otherwise carry the re-ask.
+
+# <Ready> reaches every module, and the rest want a bound JID to work from, so
+# these run against a session that came up once already.
+set avatar_ready_common [tacky_env -mock conn -taco-client {
+    -host test.example.com -port 5222
+    -username user -password pass -resource res
+} -bound-jid user@test.example.com/res]
+
+test avatar-ready-refetches-missing-bytes {a new session goes after bytes a marked JID is still missing} \
+    {*}$avatar_ready_common \
+    -body {
+        avatar_seed alice@example.com abc123 -data ""
+        c avatar visible -jid alice@example.com
+        c bus publish <Disconnect>
+        c.conn clear
+        c.conn fire_ready 0
+        avatar_data_requested
+    } -result 1
+
+test avatar-ready-leaves-a-served-jid-alone {a session up is silent about avatars the cache can serve} \
+    {*}$avatar_ready_common \
+    -body {
+        avatar_seed alice@example.com abc123
+        c avatar visible -jid alice@example.com
+        c bus publish <Disconnect>
+        c.conn clear
+        avatar_watch
+        c.conn fire_ready 0
+        update idletasks
+        list $::avatar_updates [avatar_data_requested]
+    } -result {{} 0}
+
+test avatar-ready-ignores-an-unmarked-jid {an unmarked JID is not re-asked for} \
+    {*}$avatar_ready_common \
+    -body {
+        avatar_seed alice@example.com abc123 -data ""
+        c bus publish <Disconnect>
+        c.conn clear
+        c.conn fire_ready 0
+        avatar_data_requested
+    } -result 0
+
+test avatar-visible-cached-asks-for-nothing {bytes already held are served without a round trip} \
+    {*}$avatar_common \
+    -body {
+        avatar_seed alice@example.com abc123
+        c.conn clear
+        c avatar visible -jid alice@example.com
+        list [avatar_vcard_requested] [avatar_data_requested]
+    } -result {0 0}
+
+test avatar-visible-unknown-jid-asks-for-nothing {a JID with no metadata row has nothing to re-fetch} \
+    {*}$avatar_common \
+    -body {
+        c.conn clear
+        c avatar visible -jid stranger@example.com
+        list [avatar_vcard_requested] [avatar_data_requested]
+    } -result {0 0}
+
+# XEP-0084 (PEP) beats XEP-0153 (vCard)
+
+test avatar-vcard-keeps-pubsub {a vCard result never overwrites a PEP avatar} \
+    {*}$avatar_common \
+    -body {
+        avatar_seed alice@example.com pephash -source pubsub
+        avatar_watch
+        c avatar OnVCardResult alice@example.com \
+            [vcard_result alice@example.com "legacybytes"]
+        update idletasks
+        list [avatar_row alice@example.com] $::avatar_updates
+    } -result {{pephash 64 pubsub} {}}
+
+test avatar-vcard-presence-no-wipe {an empty vCard photo does not clear a PEP avatar} \
+    {*}$avatar_common \
+    -body {
+        avatar_seed alice@example.com pephash -source pubsub
+        avatar_watch
+        c avatar OnVCardPresence alice@example.com \
+            [vcard_presence alice@example.com ""]
+        update idletasks
+        list [avatar_row alice@example.com] $::avatar_updates
+    } -result {{pephash 64 pubsub} {}}
+
+test avatar-vcard-presence-clears-vcard {an empty vCard photo does clear a vCard avatar} \
+    {*}$avatar_common \
+    -body {
+        avatar_seed room@muc.example.com/nick vc -source vcard
+        avatar_watch
+        c avatar OnVCardPresence room@muc.example.com/nick \
+            [vcard_presence room@muc.example.com/nick ""]
+        update idletasks
+        list [avatar_row room@muc.example.com/nick] $::avatar_updates
+    } -result {{} {{room@muc.example.com/nick {}}}}
+
+test avatar-vcard-presence-not-ready-keeps-vcard {an update element with no <photo> is a client not ready to say, and leaves the vCard avatar alone} \
+    {*}$avatar_common \
+    -body {
+        avatar_seed room@muc.example.com/nick vc -source vcard
+        avatar_watch
+        c avatar OnVCardPresence room@muc.example.com/nick \
+            [vcard_presence room@muc.example.com/nick -not-ready]
+        update idletasks
+        list [avatar_row room@muc.example.com/nick] $::avatar_updates
+    } -result {{vc 64 vcard} {}}
+
+# inject: offline cache seeding
+
+test avatar-inject-seeds-cache {inject caches bytes and metadata and emits <Update>} \
+    {*}$avatar_common \
+    -body {
+        avatar_watch
+        set hash [c avatar inject -jid alice@example.com -data "seededbytes" \
+                      -width 64 -height 64]
+        update idletasks
+        list [expr {$hash eq [::sha1::sha1 -hex "seededbytes"]}] \
+             [c avatar metadata -jid alice@example.com] \
+             [c avatar data -hash $hash] \
+             $::avatar_updates
+    } -result [list 1 \
+        [list hash [::sha1::sha1 -hex "seededbytes"] type image/png bytes 11 \
+              width 64 height 64] \
+        seededbytes \
+        [list [list alice@example.com [::sha1::sha1 -hex "seededbytes"]]]]
+
+test avatar-inject-outranks-vcard {an injected avatar is not clobbered by a vCard presence} \
+    {*}$avatar_common \
+    -body {
+        set hash [c avatar inject -jid room@muc.example.com/nick -data "seededbytes"]
+        avatar_watch
+        c avatar OnVCardPresence room@muc.example.com/nick \
+            [vcard_presence room@muc.example.com/nick otherhash]
+        update idletasks
+        list [lindex [avatar_row room@muc.example.com/nick] 0] $::avatar_updates
+    } -result [list [::sha1::sha1 -hex "seededbytes"] {}]
+
+test avatar-inject-empty-clears {empty -data clears the JID and signals removal} \
+    {*}$avatar_common \
+    -body {
+        c avatar inject -jid alice@example.com -data "seededbytes"
+        avatar_watch
+        set res [c avatar inject -jid alice@example.com -data ""]
+        update idletasks
+        list $res [avatar_row alice@example.com] $::avatar_updates
+    } -result {{} {} {{alice@example.com {}}}}
+
+test avatar-inject-empty-uncached-silent {clearing a JID with no avatar emits nothing} \
+    {*}$avatar_common \
+    -body {
+        avatar_watch
+        c avatar inject -jid alice@example.com -data ""
+        update idletasks
+        set ::avatar_updates
+    } -result {}
+
+# publish/disable: local cache and the -command/-onerror contract
+
+proc avatar_iq_error {id text} {
+    j iq -type error -id $id {
+        j error -type cancel {
+            j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body $text
+        }
+    }
+}
+
+test avatar-publish-caches-before-echo {a confirmed publish caches locally and answers -command} \
+    {*}$avatar_common \
+    -body {
+        avatar_watch
+        set ::avatar_reply pending
+        c.conn clear
+        c avatar publish -acc user@test.example.com -data "pngbytes" \
+            -width 128 -height 128 \
+            -command {apply {{msg} {set ::avatar_reply [list replied $msg]}}}
+        c.conn feed [j iq -type result \
+            -id [xsearch [lindex [c.conn get_written] end] -get @id]]
+        c.conn feed [j iq -type result \
+            -id [xsearch [lindex [c.conn get_written] end] -get @id]]
+        update idletasks
+        list $::avatar_reply [avatar_row user@test.example.com] $::avatar_updates
+    } -result [list {replied {}} \
+        [list [::sha1::sha1 -hex pngbytes] 128 pubsub] \
+        [list [list user@test.example.com [::sha1::sha1 -hex pngbytes]]]]
+
+test avatar-publish-rejected {a rejected publish reports through -onerror} \
+    {*}$avatar_common \
+    -body {
+        set ::avatar_err ""
+        c.conn clear
+        c avatar publish -acc user@test.example.com -data "pngbytes" \
+            -onerror {apply {{msg} {set ::avatar_err $msg}}}
+        c.conn feed [avatar_iq_error \
+            [xsearch [lindex [c.conn get_written] end] -get @id] "No room"]
+        list $::avatar_err [avatar_row user@test.example.com]
+    } -result {{No room} {}}
+
+test avatar-publish-early-failure-answers {a publish failing before the wire still answers} \
+    {*}$avatar_common \
+    -body {
+        set ::avatar_err ""
+        c avatar publish -acc user@test.example.com \
+            -onerror {apply {{msg} {set ::avatar_err $msg}}}
+        expr {$::avatar_err ne ""}
+    } -result 1
+
+test avatar-disable-clears-own-cache {a confirmed disable drops the local copy and signals removal} \
+    {*}$avatar_common \
+    -body {
+        avatar_seed user@test.example.com abc123
+        avatar_watch
+        c.conn clear
+        c avatar disable
+        c.conn feed [j iq -type result \
+            -id [xsearch [lindex [c.conn get_written] end] -get @id]]
+        update idletasks
+        list [avatar_row user@test.example.com] $::avatar_updates
+    } -result {{} {{user@test.example.com {}}}}
+
+test avatar-disable-rejected {a rejected disable keeps the cache and reports through -onerror} \
+    {*}$avatar_common \
+    -body {
+        avatar_seed user@test.example.com abc123
+        avatar_watch
+        set ::avatar_err ""
+        c.conn clear
+        c avatar disable -onerror {apply {{msg} {set ::avatar_err $msg}}}
+        c.conn feed [avatar_iq_error \
+            [xsearch [lindex [c.conn get_written] end] -get @id] "No room"]
+        update idletasks
+        list $::avatar_err [lindex [avatar_row user@test.example.com] 0] \
+            $::avatar_updates
+    } -result {{No room} abc123 {}}
+
+test avatar-vcard-writes-when-no-pubsub {vCard still stores an avatar for a JID with no PEP row} \
+    {*}$avatar_common \
+    -body {
+        avatar_watch
+        set data "occupantbytes"
+        c avatar OnVCardResult room@muc.example.com/nick \
+            [vcard_result room@muc.example.com/nick $data]
+        update idletasks
+        set hash [::sha1::sha1 $data]
+        list [avatar_row room@muc.example.com/nick] \
+             [expr {$::avatar_updates eq [list [list room@muc.example.com/nick $hash]]}]
+    } -result [list [list [::sha1::sha1 "occupantbytes"] 0 vcard] 1]
+
+# XEP-0398: on <Ready>, disco#info our own bare JID for
+# urn:xmpp:pep-vcard-conversion:0, and mirror our own PEP avatar into
+# vcard-temp only when the server does not advertise it.
+
+proc discoinfo_result {id jid features} {
+    j iq -type result -id $id -from $jid {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category pubsub -type pep
+            foreach f $features {
+                j feature -var $f
+            }
+        }
+    }
+}
+
+# taco_vcard also fetches on <Ready>, and taco_push now probes its own bare
+# JID too. avatar subscribes to <Ready> before push, so its otherwise
+# indistinguishable self-directed disco#info is the first matching IQ.
+# taco_blocking probes the server domain, hence the -to filter.
+proc avatar_disco_info_iq {} {
+    set found {}
+    foreach iq [c.conn get_written] {
+        if {[xsearch $iq query -ns http://jabber.org/protocol/disco#info] ne ""
+                && [xsearch $iq -get @to] eq "user@test.example.com"} {
+            return $iq
+        }
+    }
+    return $found
+}
+
+test avatar-vcard-conversion-disco-sent-on-ready \
+    {<Ready> disco#info's our own bare JID for the conversion feature} \
+    {*}$avatar_ready_common \
+    -body {
+        set iq [avatar_disco_info_iq]
+        list [xsearch $iq -get @type] [xsearch $iq -get @to] [expr {$iq ne ""}]
+    } -result {get user@test.example.com 1}
+
+test avatar-publish-mirrors-vcard-when-unsupported \
+    {publish also writes vcard-temp when the server never confirmed the conversion feature} \
+    {*}$avatar_common \
+    -body {
+        c.conn clear
+        c avatar publish -acc user@test.example.com -data "pngbytes"
+        c.conn feed [j iq -type result \
+            -id [xsearch [lindex [c.conn get_written] end] -get @id]]
+        c.conn feed [j iq -type result \
+            -id [xsearch [lindex [c.conn get_written] end] -get @id]]
+        update idletasks
+        # vCard mirror: GET (fetch current vCard) then SET (with PHOTO)
+        set fetchIq [lindex [c.conn get_written] end]
+        c.conn feed [j iq -type result -id [xsearch $fetchIq -get @id] {
+            j vCard -ns vcard-temp
+        }]
+        update idletasks
+        set setIq [lindex [c.conn get_written] end]
+        list [xsearch $fetchIq -get @type] \
+            [expr {[xsearch $fetchIq vCard] ne ""}] \
+            [xsearch $setIq -get @type] \
+            [xsearch $setIq vCard PHOTO TYPE -get body]
+    } -result {get 1 set image/png}
+
+test avatar-publish-skips-vcard-mirror-when-supported \
+    {publish does not touch vcard-temp once the server confirmed the conversion feature} \
+    {*}$avatar_ready_common \
+    -body {
+        set discoIq [avatar_disco_info_iq]
+        c.conn feed [discoinfo_result [xsearch $discoIq -get @id] \
+            user@test.example.com {urn:xmpp:pep-vcard-conversion:0}]
+        update idletasks
+        c.conn clear
+        c avatar publish -acc user@test.example.com -data "pngbytes"
+        c.conn feed [j iq -type result \
+            -id [xsearch [lindex [c.conn get_written] end] -get @id]]
+        c.conn feed [j iq -type result \
+            -id [xsearch [lindex [c.conn get_written] end] -get @id]]
+        update idletasks
+        llength [c.conn get_written]
+    } -result 2
+
+# -- sizes: ints the schema promises, a cap, and bytes nobody names --------
+
+proc pep_metadata_sized {from hash bytes width height} {
+    j message -from $from {
+        j event -ns http://jabber.org/protocol/pubsub#event {
+            j items -node urn:xmpp:avatar:metadata {
+                j item -id $hash {
+                    j metadata -ns urn:xmpp:avatar:metadata {
+                        j info -id $hash -type image/png -bytes $bytes \
+                            -width $width -height $height
+                    }
+                }
+            }
+        }
+    }
+}
+
+test avatar-metadata-sizes-that-are-not-integers-are-empty {an info whose bytes, width or height is not a size records no size, not a string the wire's int cannot carry} \
+    {*}$avatar_common \
+    -body {
+        c.conn feed [pep_metadata_sized alice@example.com \
+            [::sha1::sha1 -hex img] lots 1e3 -3]
+        set m [c avatar metadata -jid alice@example.com]
+        list [dict get $m bytes] [dict get $m width] [dict get $m height]
+    } -result {{} {} {}}
+
+test avatar-metadata-over-the-cap-is-ignored {an image announced larger than the cap is neither recorded nor fetched} \
+    {*}$avatar_common \
+    -body {
+        c avatar visible -jid alice@example.com
+        c.conn clear
+        c.conn feed [pep_metadata_sized alice@example.com \
+            [::sha1::sha1 -hex img] 99999999 64 64]
+        list [c avatar metadata -jid alice@example.com] [avatar_data_requested]
+    } -result {{} 0}
+
+test avatar-data-over-the-cap-stores-nothing {a data answer past the cap is not decoded or stored, whatever the metadata claimed} \
+    {*}$avatar_common \
+    -body {
+        set ::taco_avatar::MaxBytes 16
+        try {
+            set big [string repeat x 64]
+            set hash [::sha1::sha1 -hex $big]
+            c avatar visible -jid alice@example.com
+            c.conn clear
+            c.conn feed [pep_metadata_sized alice@example.com $hash 8 64 64]
+            set req [lindex [c.conn get_written] end]
+            c.conn feed [j iq -type result -from alice@example.com -id [xsearch $req -get @id] {
+                j pubsub -ns http://jabber.org/protocol/pubsub {
+                    j items -node urn:xmpp:avatar:data {
+                        j item -id $hash {
+                            j data -ns urn:xmpp:avatar:data -body [binary encode base64 $big]
+                        }
+                    }
+                }
+            }]
+            c avatar data -hash $hash
+        } finally {
+            set ::taco_avatar::MaxBytes 1048576
+        }
+    } -result {}
+
+test avatar-vcard-photo-over-the-cap-stores-nothing {a vCard PHOTO past the cap is not stored} \
+    {*}$avatar_common \
+    -body {
+        set ::taco_avatar::MaxBytes 16
+        try {
+            c avatar OnVCardResult room@muc.example.com/nick \
+                [vcard_result room@muc.example.com/nick [string repeat x 64]]
+            c avatar metadata -jid room@muc.example.com/nick
+        } finally {
+            set ::taco_avatar::MaxBytes 1048576
+        }
+    } -result {}
+
+test avatar-vcard-photo-is-stored-under-its-hex-sha1 {a vCard PHOTO is stored under the same hex SHA-1 a PEP id would name it by} \
+    {*}$avatar_common \
+    -body {
+        c avatar OnVCardResult room@muc.example.com/nick \
+            [vcard_result room@muc.example.com/nick "legacybytes"]
+        expr {[lindex [avatar_row room@muc.example.com/nick] 0] eq [::sha1::sha1 -hex legacybytes]}
+    } -result 1
+
+test avatar-bytes-no-jid-names-are-dropped {the bytes of an image go when the last JID naming it moves on or forgets it} \
+    {*}$avatar_common \
+    -body {
+        avatar_seed alice@example.com aaaa -data one
+        avatar_seed bob@example.com aaaa -data one
+        avatar_seed alice@example.com bbbb -data two
+        set shared [c avatar data -hash aaaa]
+        c avatar Forget bob@example.com
+        list $shared [c avatar data -hash aaaa] [c avatar data -hash bbbb]
+    } -result {one {} two}
+
+# XEP-0398: the disable path's vCard mirror.
+test avatar-disable-clears-the-vcard-photo-when-the-server-does-not-convert \
+    {a confirmed disable, with no pep-vcard-conversion on the account, publishes the vCard again without its PHOTO} \
+    {*}$avatar_common \
+    -body {
+        c.conn clear
+        c avatar disable
+        c.conn feed [j iq -type result -id [xsearch [lindex [c.conn get_written] end] -get @id]]
+        update idletasks
+        set fetch [lindex [c.conn get_written] end]
+        c.conn feed [j iq -type result -id [xsearch $fetch -get @id] {
+            j vCard -ns vcard-temp {
+                j FN -body Me
+                j PHOTO { j TYPE -body image/png; j BINVAL -body abcd }
+            }
+        }]
+        update idletasks
+        set set_ [lindex [c.conn get_written] end]
+        list [xsearch $fetch -get @type] [xsearch $fetch vCard -get ns] \
+            [xsearch $set_ -get @type] [xsearch $set_ vCard FN -get body] \
+            [llength [xsearch $set_ vCard PHOTO]]
+    } -result {get vcard-temp set Me 0}
+
+test avatar-disable-leaves-the-vcard-when-the-server-converts \
+    {a confirmed disable on an account with pep-vcard-conversion writes no vCard} \
+    {*}$avatar_ready_common \
+    -body {
+        set discoIq [avatar_disco_info_iq]
+        c.conn feed [discoinfo_result [xsearch $discoIq -get @id] \
+            user@test.example.com {urn:xmpp:pep-vcard-conversion:0}]
+        update idletasks
+        c.conn clear
+        c avatar disable
+        c.conn feed [j iq -type result -id [xsearch [lindex [c.conn get_written] end] -get @id]]
+        update idletasks
+        llength [c.conn get_written]
+    } -result 1

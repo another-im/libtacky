@@ -1,0 +1,136 @@
+# Helpers for the sealed-drafts suites (chatsync.tcl): a client brought up
+# with an OMEMO identity against omemo_fake_server's PEP, and other devices
+# of the same account played with a bare tackyomemo handle and a drafts
+# keypair of their own, sealing and opening with ::taco::drafts the way the
+# module does.
+package provide tacky::draftsharness 0.1
+
+package require tacky::omemoharness
+
+# What omemo_fake_server answers through: a client's connection.
+snit::type drafts_probe {
+    option -client -default ""
+    method written {} { return [$options(-client) conn get_written] }
+    method feed {stanza} { $options(-client) conn feed $stanza }
+    method clear {} { $options(-client) conn clear }
+}
+
+namespace eval ::drafts_h {
+    variable NS_DRAFT urn:another-im:drafts:0
+    variable NS_SEALED urn:another-im:drafts:1
+    variable NS_KEYS urn:another-im:drafts-keys:0
+    # dev -> {h H dev D priv P pub Q}: the other devices of the account
+    variable Others {}
+}
+
+# Bind and fire <Ready>, answering what the client writes from a fake PEP
+# service until it is quiet: OMEMO generates and publishes its identity,
+# chatsync its drafts key.
+proc ::drafts_h::up {client acc resource} {
+    if {[info commands ::drafts_srv] eq ""} { omemo_fake_server create ::drafts_srv }
+    if {[info commands ::drafts_probe_c] eq ""} { drafts_probe create ::drafts_probe_c -client $client }
+    $client conn configure -bound-jid $acc/$resource
+    $client conn fire_ready 0
+    settle $acc
+}
+
+proc ::drafts_h::settle {acc} {
+    for {set i 0} {$i < 12} {incr i} {
+        update
+        if {[::drafts_srv answer ::drafts_probe_c $acc] == 0} {
+            update
+            if {[::drafts_srv answer ::drafts_probe_c $acc] == 0} return
+        }
+    }
+}
+
+proc ::drafts_h::cleanup {} {
+    variable Others
+    dict for {dev o} $Others { catch {tacky::omemo::close [dict get $o h]} }
+    set Others {}
+    catch {::drafts_probe_c destroy}
+    catch {::drafts_srv destroy}
+}
+
+# Another device of $acc: an OMEMO identity under $dev on the legacy list
+# and its bundle on the server (so the client pins its key when it comes
+# up), and a drafts keypair. Its key item is published with publishKey.
+proc ::drafts_h::other {acc dev} {
+    variable Others
+    if {[info commands ::drafts_srv] eq ""} { omemo_fake_server create ::drafts_srv }
+    set h [tacky::omemo::new $acc $dev 10 [clock seconds]]
+    tacky::omemo::pending_clear $h
+    lassign [tclcrypto::generate_keypair] priv pub
+    set devices [list $dev]
+    set node [::drafts_srv item $acc [tacky::omemo::devices_node legacy] current]
+    if {$node ne ""} {
+        set devices [concat [::taco::omemo::deviceListFromNode $node] $dev]
+    }
+    ::drafts_srv put $acc [tacky::omemo::devices_node legacy] current \
+        [::taco::omemo::deviceListToNode legacy $devices]
+    ::drafts_srv put $acc [tacky::omemo::bundles_node legacy $dev] current \
+        [::taco::omemo::bundleToNode [tacky::omemo::bundle $h legacy]]
+    set o [dict create h $h dev $dev priv $priv pub $pub]
+    dict set Others $dev $o
+    return $o
+}
+
+# The key item for device $o; $signer (an omemo handle) signs it, $o's own
+# identity by default, and $pub stands in for its key when given.
+proc ::drafts_h::keyItem {acc o {signer ""} {pub ""}} {
+    variable NS_KEYS
+    if {$signer eq ""} { set signer [dict get $o h] }
+    if {$pub eq ""} { set pub [dict get $o pub] }
+    set dev [dict get $o dev]
+    set sig [tacky::omemo::sign $signer [::taco::drafts::keyMessage $acc $dev $pub]]
+    return [j key -ns $NS_KEYS -device $dev {
+        j pub -body [binary encode base64 $pub]
+        j sig -body [binary encode base64 $sig]
+    }]
+}
+
+proc ::drafts_h::publishKey {acc o {signer ""} {pub ""}} {
+    variable NS_KEYS
+    ::drafts_srv put $acc $NS_KEYS [dict get $o dev] [keyItem $acc $o $signer $pub]
+}
+
+# A PEP event from $from carrying $item under $node.
+proc ::drafts_h::event {client from node itemId payload} {
+    $client conn feed [j message -from $from -type headline {
+        j event -ns http://jabber.org/protocol/pubsub#event {
+            j items -node $node {
+                j item -id $itemId { j #as-is $payload }
+            }
+        }
+    }]
+}
+
+# This client's own device: {dev D priv P pub Q}.
+proc ::drafts_h::self {client} {
+    lassign [::taco::keypair::ensure $client chatsync drafts_private_key drafts_public_key] priv pub
+    return [dict create dev [$client omemo device_id] priv $priv pub $pub]
+}
+
+# The <draft/> the server holds for $chat, "" when none.
+proc ::drafts_h::stored {acc chat} {
+    variable NS_DRAFT
+    ::drafts_srv item $acc $NS_DRAFT $chat
+}
+
+# The rids a stored sealed draft carries a key for, sorted.
+proc ::drafts_h::rids {draft} {
+    set out {}
+    xsearch $draft key -script k { lappend out [xsearch $k -get @rid] }
+    lsort -integer $out
+}
+
+# The microsecond stamp a <draft/> carries.
+proc ::drafts_h::stamp {draft} {
+    set secs [clock scan [xsearch $draft -get @ts] -format "%Y-%m-%dT%H:%M:%SZ" -gmt 1]
+    expr {$secs * 1000000 + [xsearch $draft -get @usec]}
+}
+
+# $draft opened as device $o ({dev priv ...}) would open it.
+proc ::drafts_h::open {chat draft o} {
+    ::taco::drafts::open $chat [stamp $draft] $draft [dict get $o dev] [dict get $o priv]
+}

@@ -1,0 +1,597 @@
+//! XEP-0388 SASL2, XEP-0386 Bind 2 and XEP-0484 FAST against recorded server
+//! transcripts, sans-io.
+//!
+//! PLAIN over a stream declared encrypted is what keeps these deterministic:
+//! SCRAM carries a random nonce and a canned `<success/>` could not verify,
+//! while PLAIN's first message is the credentials and nothing else. The
+//! mechanisms themselves are exercised for real against the in-process peer
+//! in `tests/sasl2.rs`; what is pinned here is the wire shape -- which
+//! elements go where, in which namespace -- at every byte boundary (§12).
+
+use tacky_xmpp::auth::{Credentials, FastToken, ht_responder};
+use tacky_xmpp::stream::{Event, Mode, Resume, State, Stream};
+use tacky_xmpp::xmlstream::Framing;
+use base64::Engine;
+use base64::prelude::BASE64_STANDARD;
+use minidom::Element;
+
+const SASL: &str = "urn:ietf:params:xml:ns:xmpp-sasl";
+const SASL2: &str = "urn:xmpp:sasl:2";
+const BIND: &str = "urn:ietf:params:xml:ns:xmpp-bind";
+const BIND2: &str = "urn:xmpp:bind:0";
+const SM: &str = "urn:xmpp:sm:3";
+const FAST: &str = "urn:xmpp:fast:0";
+const CARBONS: &str = "urn:xmpp:carbons:2";
+
+fn header() -> String {
+    "<?xml version='1.0'?><stream:stream id='s1' from='example.com' version='1.0' \
+     xmlns='jabber:client' xmlns:stream='http://etherx.jabber.org/streams'>"
+        .into()
+}
+
+/// The offer ejabberd makes a header that names its account: PLAIN in both
+/// lists, Bind 2 with carbons and SM inline, inline resume, FAST.
+fn sasl2_features(fast: bool) -> String {
+    let fast = if fast {
+        format!("<fast xmlns='{FAST}'><mechanism>HT-SHA-256-NONE</mechanism><mechanism>HT-SHA-256-EXPR</mechanism></fast>")
+    } else {
+        String::new()
+    };
+    format!(
+        "{}<stream:features>\
+         <mechanisms xmlns='{SASL}'><mechanism>PLAIN</mechanism></mechanisms>\
+         <authentication xmlns='{SASL2}'><mechanism>PLAIN</mechanism><inline>\
+         <bind xmlns='{BIND2}'><inline><feature var='{CARBONS}'/><feature var='{SM}'/></inline></bind>\
+         <sm xmlns='{SM}'/>{fast}\
+         </inline></authentication>\
+         </stream:features>",
+        header()
+    )
+}
+
+fn bound_success() -> String {
+    format!(
+        "<success xmlns='{SASL2}'>\
+         <authorization-identifier>me@example.com/abc</authorization-identifier>\
+         <bound xmlns='{BIND2}'><enabled xmlns='{SM}' id='resume-1' resume='true'/></bound>\
+         <token xmlns='{FAST}' token='tok-1' expiry='2036-01-01T00:00:00Z'/>\
+         </success>"
+    )
+}
+
+fn stream(creds: Credentials) -> Stream {
+    Stream::new(Framing::Open, "example.com", creds).with_encrypted(true)
+}
+
+/// Feed `parts` in `chunk`-byte pieces (0 = whole), collecting events as
+/// strings and every element the client wrote, parsed.
+fn drive(s: &mut Stream, parts: &[String], chunk: usize) -> (Vec<String>, Vec<Element>) {
+    let mut events = Vec::new();
+    let mut written = Vec::new();
+    let _ = s.take_output(); // the header
+    for part in parts {
+        let bytes = part.as_bytes();
+        let step = if chunk == 0 { bytes.len().max(1) } else { chunk };
+        for piece in bytes.chunks(step) {
+            s.feed(piece);
+            loop {
+                match s.poll() {
+                    Ok(Some(ev)) => events.push(describe(ev)),
+                    Ok(None) => break,
+                    Err(e) => {
+                        events.push(format!("error {e}"));
+                        break;
+                    }
+                }
+            }
+        }
+        let out = String::from_utf8(s.take_output()).unwrap();
+        if !out.is_empty() {
+            // Everything the client writes after its header is whole elements.
+            // A stanza in `Open` framing inherits `jabber:client` from the
+            // header rather than declaring it, so it is parsed under one.
+            for el in split_elements(&out) {
+                let parsed = el.parse::<Element>().or_else(|_| {
+                    format!("<root xmlns='jabber:client'>{el}</root>")
+                        .parse::<Element>()
+                        .map(|root| root.children().next().cloned().expect("one child"))
+                });
+                written.push(parsed.unwrap_or_else(|e| panic!("{e}: {el}")));
+            }
+        }
+    }
+    (events, written)
+}
+
+fn describe(ev: Event) -> String {
+    match ev {
+        Event::Ready { jid, resumed } => format!(
+            "ready jid={} resumed={resumed}",
+            jid.map(|j| j.to_string()).unwrap_or_default()
+        ),
+        Event::FastTokenIssued { token, expiry, mechanism } => {
+            format!("token {token} {} {mechanism}", expiry.unwrap_or_default())
+        }
+        Event::FastTokenRejected { condition } => format!("token-rejected {condition}"),
+        Event::Stanza(el) => format!("stanza {}", el.name()),
+        other => format!("{other:?}").to_lowercase(),
+    }
+}
+
+/// Split a run of top-level elements the client wrote. Good enough for the
+/// shapes here: no `>` inside attribute values or text.
+fn split_elements(out: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut depth = 0i32;
+    let mut start = 0;
+    let b = out.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'<' {
+            let close = out[i..].find('>').map(|c| i + c).unwrap();
+            let tag = &out[i..=close];
+            if tag.starts_with("</") {
+                depth -= 1;
+            } else if !tag.ends_with("/>") && !tag.starts_with("<?") {
+                depth += 1;
+            }
+            i = close + 1;
+            if depth == 0 {
+                parts.push(out[start..i].to_owned());
+                start = i;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    parts
+}
+
+fn creds() -> Credentials {
+    Credentials::new("me", "secret")
+}
+
+fn token_creds(password: &str) -> Credentials {
+    Credentials {
+        username: "me".into(),
+        password: password.into(),
+        fast_token: Some(FastToken::new("secret-token", "HT-SHA-256-NONE")),
+    }
+}
+
+#[test]
+fn the_header_names_the_account() {
+    let mut s = Stream::new(Framing::Open, "example.com", creds());
+    let opening = String::from_utf8(s.take_output()).unwrap();
+    assert!(opening.contains(" from='me@example.com'"), "{opening}");
+
+    // RFC 7395 `<open/>` carries it too.
+    let mut s = Stream::new(Framing::Framed, "example.com", creds());
+    let opening = String::from_utf8(s.take_output()).unwrap();
+    assert!(opening.starts_with("<open ") && opening.contains(" from='me@example.com'"), "{opening}");
+
+    // A bare stream has no account yet and a component has none at all.
+    let mut s = Stream::new(Framing::Open, "example.com", creds()).with_mode(Mode::Bare);
+    assert!(!String::from_utf8(s.take_output()).unwrap().contains("from="));
+    let mut s = Stream::new(Framing::Open, "comp.example.com", Credentials::new("", "s"))
+        .with_mode(Mode::Component);
+    assert!(!String::from_utf8(s.take_output()).unwrap().contains("from="));
+}
+
+#[test]
+fn a_password_login_authenticates_binds_and_asks_for_a_token_in_one_element() {
+    let mut s = stream(creds());
+    let (events, written) = drive(&mut s, &[sasl2_features(true), bound_success()], 0);
+
+    assert_eq!(written.len(), 1, "one <authenticate/> and nothing else: {written:?}");
+    let auth = &written[0];
+    assert!(auth.is("authenticate", SASL2));
+    assert_eq!(auth.attr("mechanism"), Some("PLAIN"));
+    assert_eq!(
+        auth.get_child("initial-response", SASL2).unwrap().text(),
+        BASE64_STANDARD.encode(b"\0me\0secret")
+    );
+    let ua = auth.get_child("user-agent", SASL2).expect("user-agent");
+    let id = ua.attr("id").expect("a user-agent id");
+    assert_eq!(id.len(), 36, "a UUID: {id}");
+    assert_eq!(id.matches('-').count(), 4, "a UUID: {id}");
+    assert_eq!(ua.get_child("software", SASL2).unwrap().text(), "another-im");
+    let bind = auth.get_child("bind", BIND2).expect("bind 2 inline");
+    assert_eq!(bind.get_child("tag", BIND2).unwrap().text(), "another-im");
+    assert_eq!(bind.get_child("enable", SM).and_then(|e| e.attr("resume")), Some("true"));
+    assert!(bind.get_child("enable", CARBONS).is_some(), "carbons inside the bind");
+    assert_eq!(
+        auth.get_child("request-token", FAST).and_then(|r| r.attr("mechanism")),
+        Some("HT-SHA-256-NONE"),
+        "-NONE: the stream has no exporter, so -EXPR cannot be asked for"
+    );
+    assert!(auth.get_child("fast", FAST).is_none(), "no token was presented");
+    assert!(auth.get_child("resume", SM).is_none(), "nothing to resume");
+
+    assert_eq!(
+        events,
+        vec![
+            "ready jid=me@example.com/abc resumed=false",
+            "token tok-1 2036-01-01T00:00:00Z HT-SHA-256-NONE",
+        ]
+    );
+    assert_eq!(s.state(), State::Active);
+    assert!(s.sm_enabled());
+    assert_eq!(s.resume_id(), Some("resume-1"));
+    assert_eq!(s.inline_enabled(), [SM.to_owned(), CARBONS.to_owned()]);
+}
+
+#[test]
+fn the_sasl2_login_is_identical_at_every_byte_boundary() {
+    let mut s = stream(creds());
+    let (reference, _) = drive(&mut s, &[sasl2_features(true), bound_success()], 0);
+    for chunk in [1, 2, 3, 7, 13, 64] {
+        let mut s = stream(creds());
+        let (events, written) = drive(&mut s, &[sasl2_features(true), bound_success()], chunk);
+        assert_eq!(events, reference, "chunk size {chunk}");
+        assert_eq!(written.len(), 1, "chunk size {chunk}");
+        assert_eq!(s.state(), State::Active, "chunk size {chunk}");
+    }
+}
+
+#[test]
+fn the_user_agent_id_is_stable_and_the_hosts_when_given() {
+    let a = stream(creds()).with_resource("desk").user_agent_id();
+    let b = stream(creds()).with_resource("desk").user_agent_id();
+    let c = stream(creds()).with_resource("phone").user_agent_id();
+    assert_eq!(a, b, "the same account and resource derive the same id");
+    assert_ne!(a, c, "another resource is another device");
+    assert_eq!(
+        stream(creds()).with_user_agent("11111111-2222-4333-8444-555555555555").user_agent_id(),
+        "11111111-2222-4333-8444-555555555555"
+    );
+}
+
+#[test]
+fn a_token_signs_in_with_ht_sha_256_none_and_checks_the_servers_proof() {
+    let mut s = stream(token_creds(""));
+    let (events, written) = drive(&mut s, &[sasl2_features(true)], 0);
+    assert!(events.is_empty());
+    let auth = &written[0];
+    assert_eq!(auth.attr("mechanism"), Some("HT-SHA-256-NONE"));
+    // `me NUL HMAC-SHA-256("secret-token", "Initiator")`, the known answer
+    // from auth.rs, base64.
+    assert_eq!(
+        auth.get_child("initial-response", SASL2).unwrap().text(),
+        "bWUAP23pK0XN3FDGAa0WZFj3tYdFZeOZ8wBrGvsD8LsD/4g="
+    );
+    let fast = auth.get_child("fast", FAST).expect("<fast/> announces a token login");
+    assert_eq!(fast.attr("count"), Some("1"), "the first presentation of a token never used");
+    assert_eq!(s.take_fast_count(), Some(1), "and the session hears of it, once");
+    assert_eq!(s.take_fast_count(), None);
+    assert_eq!(fast.attr("invalidate"), None);
+    assert!(auth.get_child("request-token", FAST).is_none(), "a token login does not ask for another");
+    assert!(auth.get_child("bind", BIND2).is_some());
+
+    // The right "Responder" proof is accepted; the token event's mechanism
+    // is the one the token was issued for.
+    let success = format!(
+        "<success xmlns='{SASL2}'><additional-data>{}</additional-data>\
+         <authorization-identifier>me@example.com/abc</authorization-identifier>\
+         <bound xmlns='{BIND2}'/></success>",
+        BASE64_STANDARD.encode(ht_responder("secret-token", b""))
+    );
+    let (events, _) = drive(&mut s, &[success], 0);
+    assert_eq!(events, vec!["ready jid=me@example.com/abc resumed=false"]);
+    assert!(!s.sm_enabled(), "no <enabled/> in <bound/>");
+    assert_eq!(s.inline_enabled(), [CARBONS.to_owned()]);
+}
+
+#[test]
+fn a_wrong_or_missing_responder_proof_is_refused() {
+    for data in [
+        BASE64_STANDARD.encode(ht_responder("other-token", b"")),
+        String::new(),
+    ] {
+        let mut s = stream(token_creds(""));
+        let success = format!(
+            "<success xmlns='{SASL2}'><additional-data>{data}</additional-data>\
+             <authorization-identifier>me@example.com/abc</authorization-identifier>\
+             <bound xmlns='{BIND2}'/></success>"
+        );
+        let (events, _) = drive(&mut s, &[sasl2_features(true), success], 0);
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert!(
+            events[0].starts_with("error authentication failed: server signature rejected"),
+            "{events:?}"
+        );
+        assert_ne!(s.state(), State::Active);
+    }
+}
+
+#[test]
+fn a_rotated_token_arrives_with_the_mechanism_it_was_issued_for() {
+    let mut s = stream(token_creds(""));
+    let success = format!(
+        "<success xmlns='{SASL2}'><additional-data>{}</additional-data>\
+         <authorization-identifier>me@example.com/abc</authorization-identifier>\
+         <bound xmlns='{BIND2}'/>\
+         <token xmlns='{FAST}' token='tok-2' expiry='2036-02-01T00:00:00Z'/></success>",
+        BASE64_STANDARD.encode(ht_responder("secret-token", b""))
+    );
+    let (events, _) = drive(&mut s, &[sasl2_features(true), success], 0);
+    assert_eq!(
+        events,
+        vec![
+            "ready jid=me@example.com/abc resumed=false",
+            "token tok-2 2036-02-01T00:00:00Z HT-SHA-256-NONE",
+        ]
+    );
+}
+
+#[test]
+fn count_and_invalidate_travel_with_the_token_and_invalidate_asks_for_a_replacement() {
+    let mut creds = token_creds("");
+    let t = creds.fast_token.as_mut().unwrap();
+    t.count = Some(3);
+    t.invalidate = true;
+    let mut s = stream(creds);
+    let (_, written) = drive(&mut s, &[sasl2_features(true)], 0);
+    let auth = &written[0];
+    let fast = auth.get_child("fast", FAST).unwrap();
+    assert_eq!(fast.attr("count"), Some("4"), "one more than the three before");
+    assert_eq!(fast.attr("invalidate"), Some("true"));
+    assert_eq!(
+        auth.get_child("request-token", FAST).and_then(|r| r.attr("mechanism")),
+        Some("HT-SHA-256-NONE")
+    );
+}
+
+#[test]
+fn a_refused_token_falls_back_to_the_password_on_the_same_stream() {
+    let mut s = stream(token_creds("secret"));
+    let failure = format!("<failure xmlns='{SASL2}'><not-authorized xmlns='{SASL}'/></failure>");
+    let (events, written) = drive(&mut s, &[sasl2_features(true), failure], 0);
+    assert_eq!(events, vec!["token-rejected not-authorized"]);
+    assert_eq!(written.len(), 2, "{written:?}");
+    assert_eq!(written[0].attr("mechanism"), Some("HT-SHA-256-NONE"));
+    assert_eq!(written[1].attr("mechanism"), Some("PLAIN"));
+    assert!(written[1].get_child("fast", FAST).is_none());
+    assert!(
+        written[1].get_child("request-token", FAST).is_some(),
+        "the password login asks for a replacement token"
+    );
+    assert_eq!(s.state(), State::Authenticating);
+    let (events, _) = drive(&mut s, &[bound_success()], 0);
+    assert_eq!(events[0], "ready jid=me@example.com/abc resumed=false");
+}
+
+#[test]
+fn a_refused_token_with_no_password_is_final() {
+    let mut s = stream(token_creds(""));
+    let failure = format!("<failure xmlns='{SASL2}'><not-authorized xmlns='{SASL}'/></failure>");
+    let (events, written) = drive(&mut s, &[sasl2_features(true), failure], 0);
+    assert_eq!(written.len(), 1);
+    assert_eq!(
+        events,
+        vec!["token-rejected not-authorized", "error authentication failed: not-authorized"]
+    );
+}
+
+#[test]
+fn a_none_token_is_not_presented_on_a_cleartext_stream() {
+    // Not `stream()`: this one is unencrypted and allowed to stay so.
+    let mut s = Stream::new(Framing::Open, "example.com", token_creds("secret")).with_allow_plain(true);
+    let feats = format!(
+        "{}<stream:features>\
+         <mechanisms xmlns='{SASL}'><mechanism>SCRAM-SHA-256</mechanism></mechanisms>\
+         <authentication xmlns='{SASL2}'><mechanism>SCRAM-SHA-256</mechanism><inline>\
+         <fast xmlns='{FAST}'><mechanism>HT-SHA-256-NONE</mechanism></fast>\
+         </inline></authentication></stream:features>",
+        header()
+    );
+    let (_, written) = drive(&mut s, &[feats], 0);
+    assert_eq!(written[0].attr("mechanism"), Some("SCRAM-SHA-256"), "the password, not the token");
+    assert!(written[0].get_child("request-token", FAST).is_none(), "and no unbound token is asked for");
+}
+
+#[test]
+fn a_token_for_a_binding_the_stream_lacks_is_an_explicit_error() {
+    let creds = Credentials {
+        username: "me".into(),
+        password: String::new(),
+        fast_token: Some(FastToken::new("t", "HT-SHA-256-EXPR")),
+    };
+    let mut s = stream(creds);
+    let (events, written) = drive(&mut s, &[sasl2_features(true)], 0);
+    assert!(written.is_empty());
+    assert_eq!(events.len(), 1);
+    assert!(events[0].contains("HT-SHA-256-EXPR") && events[0].contains("no password"), "{events:?}");
+}
+
+#[test]
+fn a_continue_with_an_unknown_task_is_a_failure() {
+    let mut s = stream(creds());
+    let cont = format!(
+        "<continue xmlns='{SASL2}'><tasks><task>UPGR-SCRAM-SHA-512</task></tasks></continue>"
+    );
+    let (events, _) = drive(&mut s, &[sasl2_features(false), cont], 0);
+    assert_eq!(events.len(), 1);
+    assert!(events[0].contains("UPGR-SCRAM-SHA-512"), "{events:?}");
+}
+
+#[test]
+fn a_success_without_bound_continues_with_the_features_and_no_restart() {
+    let mut s = stream(creds());
+    let success = format!(
+        "<success xmlns='{SASL2}'><authorization-identifier>me@example.com</authorization-identifier></success>"
+    );
+    let feats = format!("<stream:features><bind xmlns='{BIND}'/><sm xmlns='{SM}'/></stream:features>");
+    let (events, written) = drive(&mut s, &[sasl2_features(false), success, feats], 0);
+    assert!(events.is_empty(), "{events:?}");
+    assert_eq!(written.len(), 2, "{written:?}");
+    assert!(written[0].is("authenticate", SASL2));
+    assert_eq!(written[1].name(), "iq", "the RFC 6120 bind, with no header between");
+    assert_eq!(s.state(), State::Binding);
+}
+
+#[test]
+fn a_resume_goes_inline_and_a_resumed_stream_is_ready_at_once() {
+    let resume = Resume { id: "prev-1".into(), inbound_h: 5, sent_h: 0 };
+    let mut s = stream(creds()).with_resume(resume.clone());
+    let (_, written) = drive(&mut s, &[sasl2_features(false)], 0);
+    let auth = &written[0];
+    let r = auth.get_child("resume", SM).expect("inline resume");
+    assert_eq!(r.attr("previd"), Some("prev-1"));
+    assert_eq!(r.attr("h"), Some("5"));
+    assert!(auth.get_child("bind", BIND2).is_some(), "and bind, should the resume fail");
+
+    let success = format!(
+        "<success xmlns='{SASL2}'><authorization-identifier>me@example.com/abc</authorization-identifier>\
+         <resumed xmlns='{SM}' previd='prev-1' h='2'/></success>"
+    );
+    let (events, _) = drive(&mut s, &[success], 0);
+    assert_eq!(events, vec!["ready jid= resumed=true"]);
+    assert!(s.sm_enabled());
+    assert_eq!(s.resume_id(), Some("prev-1"));
+    assert_eq!(s.outbound_h(), 2);
+    assert_eq!(s.inbound_h(), 5);
+
+    // The refusal: the count the server reports is kept, the bind stands.
+    let mut s = stream(creds()).with_resume(resume);
+    let failed = format!(
+        "<success xmlns='{SASL2}'><authorization-identifier>me@example.com/abc</authorization-identifier>\
+         <failed xmlns='{SM}' h='1'><item-not-found xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></failed>\
+         <bound xmlns='{BIND2}'><enabled xmlns='{SM}' id='resume-2' resume='true'/></bound></success>"
+    );
+    let (events, _) = drive(&mut s, &[sasl2_features(false), failed], 0);
+    assert_eq!(events, vec!["ready jid=me@example.com/abc resumed=false"]);
+    assert_eq!(s.resume_failed_h(), Some(1));
+    assert_eq!(s.inbound_h(), 0);
+    assert_eq!(s.resume_id(), Some("resume-2"));
+}
+
+#[test]
+fn a_server_without_sasl2_gets_the_rfc_6120_login() {
+    let mut s = stream(creds());
+    let feats = format!(
+        "{}<stream:features><mechanisms xmlns='{SASL}'><mechanism>PLAIN</mechanism></mechanisms></stream:features>",
+        header()
+    );
+    let (_, written) = drive(&mut s, &[feats], 0);
+    assert!(written[0].is("auth", SASL), "{:?}", written[0]);
+}
+
+fn token_success(extra: &str) -> String {
+    format!(
+        "<success xmlns='{SASL2}'><additional-data>{}</additional-data>\
+         <authorization-identifier>me@example.com/abc</authorization-identifier>\
+         <bound xmlns='{BIND2}'/>{extra}</success>",
+        BASE64_STANDARD.encode(ht_responder("secret-token", b""))
+    )
+}
+
+/// A token past the expiry the server gave is presented all the same: the
+/// expiry is read against the device's clock, which may run ahead, so the
+/// server judges it. With a password and without one, it is the token that
+/// goes out, and nothing is reported dead before the server says so.
+#[test]
+fn a_token_past_its_stored_expiry_is_still_presented() {
+    for password in ["secret", ""] {
+        let mut creds = token_creds(password);
+        creds.fast_token.as_mut().unwrap().expiry = Some("2020-01-01T00:00:00Z".into());
+        let mut s = stream(creds);
+        let (events, written) = drive(&mut s, &[sasl2_features(true)], 0);
+        assert!(events.is_empty(), "{events:?}");
+        assert_eq!(written[0].attr("mechanism"), Some("HT-SHA-256-NONE"), "the token, password {password:?}");
+        assert_eq!(s.take_fast_count(), Some(1));
+    }
+}
+
+/// XEP-0484 §3.5: a token presented with `invalidate` is gone once it has
+/// worked. A `<success/>` that brings a replacement replaces it; one that
+/// does not leaves the host nothing, and says so.
+#[test]
+fn an_invalidated_token_without_a_replacement_is_reported_dead() {
+    let mut creds = token_creds("");
+    creds.fast_token.as_mut().unwrap().invalidate = true;
+    let mut s = stream(creds.clone());
+    let (events, _) = drive(&mut s, &[sasl2_features(true), token_success("")], 0);
+    assert_eq!(events, vec!["ready jid=me@example.com/abc resumed=false", "token-rejected invalidated"]);
+    let mut s = stream(creds);
+    let (events, _) = drive(
+        &mut s,
+        &[sasl2_features(true), token_success(&format!("<token xmlns='{FAST}' token='tok-3'/>"))],
+        0,
+    );
+    assert_eq!(events, vec!["ready jid=me@example.com/abc resumed=false", "token tok-3  HT-SHA-256-NONE"]);
+}
+
+fn upgrade_features() -> String {
+    format!(
+        "{}<stream:features><authentication xmlns='{SASL2}'><mechanism>PLAIN</mechanism>\
+         <upgrade xmlns='urn:xmpp:sasl:upgrade:0'>UPGR-SCRAM-SHA-256</upgrade>\
+         <upgrade xmlns='urn:xmpp:sasl:upgrade:0'>UPGR-SCRAM-SHA-512</upgrade>\
+         </authentication></stream:features>",
+        header()
+    )
+}
+
+/// XEP-0480 on the wire: the upgrades this client can compute are asked
+/// for, `<next/>` names the one the server's `<continue/>` chose, and the
+/// salt is answered with the salted password -- RFC 5802's Hi() of the
+/// password, which PBKDF2 gives independently.
+#[test]
+fn an_upgrade_is_asked_for_and_its_salt_answered_with_the_salted_password() {
+    let mut s = stream(creds());
+    let (_, written) = drive(&mut s, &[upgrade_features()], 0);
+    let ups: Vec<String> = written[0]
+        .children()
+        .filter(|c| c.is("upgrade", "urn:xmpp:sasl:upgrade:0"))
+        .map(|c| c.text())
+        .collect();
+    assert_eq!(ups, vec!["UPGR-SCRAM-SHA-256"], "only what this client can compute");
+    let (events, written) = drive(
+        &mut s,
+        &[format!("<continue xmlns='{SASL2}'><tasks><task>UPGR-SCRAM-SHA-256</task></tasks></continue>")],
+        0,
+    );
+    assert!(events.is_empty(), "{events:?}");
+    assert!(written[0].is("next", SASL2) && written[0].attr("task") == Some("UPGR-SCRAM-SHA-256"), "{:?}", written[0]);
+    let (events, written) = drive(
+        &mut s,
+        &[format!(
+            "<task-data xmlns='{SASL2}'><salt xmlns='urn:xmpp:scram-upgrade:0' iterations='4096'>{}</salt></task-data>",
+            BASE64_STANDARD.encode(b"salt")
+        )],
+        0,
+    );
+    assert!(events.is_empty(), "{events:?}");
+    let hash = written[0].get_child("hash", "urn:xmpp:scram-upgrade:0").expect("the hash").text();
+    // PBKDF2-HMAC-SHA-256("secret", "salt", 4096), 32 bytes (Python's hashlib).
+    assert_eq!(hash, "YJpitbaHumWSsSpVLHn+O/GeThRaFnt5W3rKteifoPY=");
+    let (events, _) = drive(
+        &mut s,
+        &[format!(
+            "<success xmlns='{SASL2}'><authorization-identifier>me@example.com/abc</authorization-identifier>\
+             <bound xmlns='{BIND2}'/></success>"
+        )],
+        0,
+    );
+    assert_eq!(events, vec!["ready jid=me@example.com/abc resumed=false"]);
+}
+
+#[test]
+fn an_upgrade_that_would_cost_too_many_iterations_is_refused() {
+    let mut s = stream(creds());
+    let _ = drive(&mut s, &[upgrade_features()], 0);
+    let _ = drive(
+        &mut s,
+        &[format!("<continue xmlns='{SASL2}'><tasks><task>UPGR-SCRAM-SHA-256</task></tasks></continue>")],
+        0,
+    );
+    let (events, written) = drive(
+        &mut s,
+        &[format!(
+            "<task-data xmlns='{SASL2}'><salt xmlns='urn:xmpp:scram-upgrade:0' iterations='2000000'>c2FsdA==</salt></task-data>"
+        )],
+        0,
+    );
+    assert!(written.is_empty());
+    assert!(events.len() == 1 && events[0].contains("more than the 1000000"), "{events:?}");
+}

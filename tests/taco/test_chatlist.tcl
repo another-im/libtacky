@@ -1,0 +1,868 @@
+# Tests for taco_chatlist (one flat list of chat entries)
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+
+set chatlist_common [tacky_env -mock conn -taco-client {
+    -host test.example.com -port 5222
+    -username user -password pass -resource res
+}]
+
+# Helper: insert a roster item
+proc roster_insert {jid args} {
+    array set opts {name "" subscription none ask "" approved 0}
+    array set opts $args
+    set groups [expr {[info exists opts(groups)] ? $opts(groups) : {}}]
+    c roster StoreItem [j item -jid $jid -name $opts(name) -subscription $opts(subscription) \
+            -ask $opts(ask) -approved $opts(approved) {
+        foreach g $groups { j group -body $g }
+    }]
+}
+
+# Helper: drop a roster item behind the module's back, as a stale row would be
+proc roster_delete {jid} {
+    [c store] commit [list [::tacky::storage::op_roster_remove [c account_id] $jid]]
+}
+
+# Helper: insert a bookmark
+proc bookmark_insert {jid args} {
+    array set opts {name "" autojoin 0 nick "" password ""}
+    array set opts $args
+    c bookmarks Put [dict create jid $jid name $opts(name) autojoin $opts(autojoin) \
+        nick $opts(nick) password $opts(password) extensions_xml ""]
+}
+
+# Helper: insert a chat message (reuses pattern from test_chats.tcl)
+proc chatlist_chat_insert {chat_jid args} {
+    set defaults [dict create \
+        timestamp [clock microseconds] \
+        from_jid "$chat_jid/someone" \
+        body "hello" \
+        server_id "" \
+        own_id "" \
+        raw_xml "" \
+        server_status ""]
+    set msg [dict merge $defaults [dict create chat_jid $chat_jid] $args]
+    c message messagestore store [list $msg]
+}
+
+# Helper: build a jid -> field dict from a flat get result
+proc by_jid {entries {field ""}} {
+    set out [dict create]
+    foreach e $entries {
+        if {$field eq ""} {
+            dict set out [dict get $e jid] $e
+        } else {
+            dict set out [dict get $e jid] [dict get $e $field]
+        }
+    }
+    return $out
+}
+
+test chatlist-empty {empty DB returns an empty list} \
+    {*}$chatlist_common \
+    -body {
+        c chatlist get
+    } -result {}
+
+test chatlist-get-unions-sources {get unions roster, bookmarks, and free chats} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert contact@example.com name Contact
+        bookmark_insert room@muc.example.com name Room
+        chatlist_chat_insert stranger@example.com
+        by_jid [c chatlist get] source
+    } -result {contact@example.com roster room@muc.example.com?join bookmarks stranger@example.com free}
+
+test chatlist-groupchat-flag {bookmark rooms carry ?join and groupchat=1; contacts do not} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert contact@example.com name Contact
+        bookmark_insert room@muc.example.com name Room
+        by_jid [c chatlist get] groupchat
+    } -result {contact@example.com 0 room@muc.example.com?join 1}
+
+test chatlist-last-activity {entries carry last_activity; unmessaged contacts are 0} \
+    {*}$chatlist_common \
+    -body {
+        set ts [clock microseconds]
+        chatlist_chat_insert active@example.com timestamp $ts
+        roster_insert active@example.com name Active
+        roster_insert quiet@example.com name Quiet
+        set act [by_jid [c chatlist get] last_activity]
+        list [expr {[dict get $act active@example.com] == $ts}] \
+            [dict get $act quiet@example.com]
+    } -result {1 0}
+
+test chatlist-unread-counts {entries carry unread; a read chat and a quiet contact are 0} \
+    {*}$chatlist_common \
+    -body {
+        chatlist_chat_insert loud@example.com timestamp 100 body a
+        chatlist_chat_insert loud@example.com timestamp 200 body b
+        chatlist_chat_insert seen@example.com timestamp 300 body c
+        roster_insert quiet@example.com name Quiet
+        c message messagestore markOwnRead seen@example.com 300
+        set unread [by_jid [c chatlist get] unread]
+        list [dict get $unread loud@example.com] \
+            [dict get $unread seen@example.com] \
+            [dict get $unread quiet@example.com]
+    } -result {2 0 0}
+
+test chatlist-unread-mentions {entries count the unread messages that named us} \
+    {*}$chatlist_common \
+    -body {
+        chatlist_chat_insert room@muc.example.com?join timestamp 100 body a
+        chatlist_chat_insert room@muc.example.com?join timestamp 200 body b \
+            mentions_me 1
+        chatlist_chat_insert alice@example.com timestamp 300 body c
+        set entries [by_jid [c chatlist get]]
+        list [dict get [dict get $entries room@muc.example.com?join] unread] \
+            [dict get [dict get $entries room@muc.example.com?join] unread_mentions] \
+            [dict get [dict get $entries alice@example.com] unread_mentions]
+    } -result {2 1 0}
+
+test chatlist-ownread-reemits-item {a watermark move re-emits the entry with a fresh count} \
+    {*}$chatlist_common \
+    -body {
+        chatlist_chat_insert alice@example.com timestamp 100 body a
+        set counts {}
+        tacky listen chatlist <Item> \
+            {apply {{ev} {
+                lappend ::counts [dict get [dict get $ev -item] unread]
+            }}}
+        c message messagestore markOwnRead alice@example.com 100
+        c bus publish message:<OwnRead> -jid alice@example.com -timestamp 100
+        set ::counts
+    } -result {0}
+
+test chatlist-name-resolution {roster/bookmark names pass through; free chats have empty name} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert alice@example.com name "Alice R"
+        bookmark_insert room@muc.example.com name "Room B"
+        chatlist_chat_insert stranger@example.com
+        by_jid [c chatlist get] name
+    } -result {alice@example.com {Alice R} room@muc.example.com?join {Room B} stranger@example.com {}}
+
+test chatlist-roster-groups {roster entries include the groups field} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert alice@example.com name Alice groups {Friends Work}
+        dict get [lindex [c chatlist get] 0] groups
+    } -result {Friends Work}
+
+test chatlist-bookmark-fields {bookmark entries carry autojoin, nick, password, room_state} \
+    {*}$chatlist_common \
+    -body {
+        bookmark_insert room@muc.example.com name Room \
+            autojoin 1 nick me password pw
+        set bm [lindex [c chatlist get] 0]
+        list [dict get $bm autojoin] [dict get $bm nick] \
+            [dict get $bm password] [dict get $bm room_state]
+    } -result {1 me pw idle}
+
+test chatlist-changed-on-clear {wholesale source replacement emits <Changed>} \
+    {*}$chatlist_common \
+    -body {
+        set got 0
+        tacky listen chatlist <Changed> \
+            {apply {{args} { incr ::got }}}
+        c bus publish roster:<Changed> -action clear
+        c bus publish bookmarks:<Changed> -action clear
+        set got
+    } -result {2}
+
+test chatlist-item-roster-add {roster add funnels one <Item> with source roster} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert alice@example.com name "Alice R"
+        set evs {}
+        tacky listen chatlist <Item> \
+            {apply {{ev} {
+                set item [dict get $ev -item]
+                lappend ::evs [dict get $ev -jid] [dict get $item source] \
+                    [dict get $item name]
+            }}}
+        c bus publish roster:<Changed> -action add -jid alice@example.com
+        set evs
+    } -result {alice@example.com roster {Alice R}}
+
+test chatlist-roster-remove-to-free {removing a contact with history re-emits as source=free} \
+    {*}$chatlist_common \
+    -body {
+        chatlist_chat_insert alice@example.com
+        roster_insert alice@example.com name Alice
+        roster_delete alice@example.com
+        set evs {}
+        tacky listen chatlist <Item> \
+            {apply {{ev} { lappend ::evs item \
+                [dict get [dict get $ev -item] source] }}}
+        tacky listen chatlist <Remove> \
+            {apply {{ev} { lappend ::evs remove }}}
+        c bus publish roster:<Changed> -action remove -jid alice@example.com
+        set evs
+    } -result {item free}
+
+test chatlist-roster-remove-gone {removing a contact with no history emits <Remove>} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert bob@example.com name Bob
+        roster_delete bob@example.com
+        set evs {}
+        tacky listen chatlist <Item> \
+            {apply {{ev} { lappend ::evs item }}}
+        tacky listen chatlist <Remove> \
+            {apply {{ev} { lappend ::evs remove [dict get $ev -jid] }}}
+        c bus publish roster:<Changed> -action remove -jid bob@example.com
+        set evs
+    } -result {remove bob@example.com}
+
+test chatlist-item-bookmark-add {bookmark add funnels one <Item> with ?join and source bookmarks} \
+    {*}$chatlist_common \
+    -body {
+        bookmark_insert room@muc.example.com name "Room B"
+        set evs {}
+        tacky listen chatlist <Item> \
+            {apply {{ev} {
+                set item [dict get $ev -item]
+                lappend ::evs [dict get $ev -jid] \
+                    [dict get $item jid] [dict get $item source]
+            }}}
+        c bus publish bookmarks:<Changed> -action add -jid room@muc.example.com
+        set evs
+    } -result {room@muc.example.com?join room@muc.example.com?join bookmarks}
+
+test chatlist-remove-bookmark-gone {removing a bookmark with no history emits <Remove> for ?join} \
+    {*}$chatlist_common \
+    -body {
+        bookmark_insert room@muc.example.com name Room
+        c bookmarks Delete room@muc.example.com
+        set evs {}
+        tacky listen chatlist <Remove> \
+            {apply {{ev} { lappend ::evs [dict get $ev -jid] }}}
+        c bus publish bookmarks:<Changed> -action remove -jid room@muc.example.com
+        set evs
+    } -result {room@muc.example.com?join}
+
+test chatlist-chats-updated-item {chats:<Updated> emits <Item>, not <RecentTop>, with fresh activity} \
+    {*}$chatlist_common \
+    -body {
+        set ts [clock microseconds]
+        chatlist_chat_insert alice@example.com timestamp $ts
+        set ev {}
+        tacky listen chatlist <Item> \
+            {apply {{e} { set ::ev $e }}}
+        c bus publish chats:<Updated> -jid alice@example.com
+        set item [dict get $ev -item]
+        list [dict get $ev -jid] [dict get $item source] \
+            [expr {[dict get $item last_activity] == $ts}]
+    } -result {alice@example.com free 1}
+
+test chatlist-roomstate-funnel {a room_state change funnels as a single <Item> carrying room_state} \
+    {*}$chatlist_common \
+    -body {
+        bookmark_insert room@muc.example.com name Room autojoin 1
+        set states {}
+        tacky listen chatlist <Item> \
+            {apply {{ev} {
+                if {[dict get $ev -jid] eq "room@muc.example.com?join"} {
+                    lappend ::states [dict get [dict get $ev -item] room_state]
+                }
+            }}}
+        c bus publish muc:<Error> -jid room@muc.example.com \
+            -error registration-required -stanza {}
+        lindex $states end
+    } -result {error}
+
+# --- The newest message rides along, for the list to preview -----------------
+
+test chatlist-last-message {an entry carries its newest message whole; a quiet contact has none} \
+    {*}$chatlist_common \
+    -body {
+        chatlist_chat_insert alice@example.com timestamp 100 body first
+        chatlist_chat_insert alice@example.com timestamp 200 body latest
+        roster_insert alice@example.com name Alice
+        roster_insert quiet@example.com name Quiet
+        set entries [by_jid [c chatlist get]]
+        set alice [dict get $entries alice@example.com]
+        set tail [dict get $alice last_message]
+        list [dict get $tail timestamp] [dict get $tail content] \
+            [dict get $tail is_outgoing] [dict get $alice last_activity] \
+            [dict exists [dict get $entries quiet@example.com] last_message]
+    } -result {200 {type text body latest} 0 200 0}
+
+test chatlist-last-message-per-chat {get picks each chat's own tail in one pass} \
+    {*}$chatlist_common \
+    -body {
+        chatlist_chat_insert alice@example.com timestamp 300 body a-new
+        chatlist_chat_insert alice@example.com timestamp 100 body a-old
+        chatlist_chat_insert bob@example.com timestamp 200 body b-only
+        set out {}
+        dict for {jid e} [by_jid [c chatlist get]] {
+            lappend out $jid [dict get [dict get $e last_message] content body]
+        }
+        lsort -stride 2 $out
+    } -result {alice@example.com a-new bob@example.com b-only}
+
+test chatlist-last-message-skips-hole {a tail hole is not a message and never previews} \
+    {*}$chatlist_common \
+    -body {
+        chatlist_chat_insert alice@example.com timestamp 100 body real server_id s1
+        c message messagestore hole add alice@example.com newer 100
+        set e [lindex [c chatlist get] 0]
+        list [dict get $e last_activity] \
+            [dict get [dict get $e last_message] content body]
+    } -result {100 real}
+
+test chatlist-item-carries-last-message {the event path resolves the tail the same way} \
+    {*}$chatlist_common \
+    -body {
+        chatlist_chat_insert alice@example.com timestamp 100 body old
+        chatlist_chat_insert alice@example.com timestamp 200 body new
+        set ev {}
+        tacky listen chatlist <Item> \
+            {apply {{e} { set ::ev $e }}}
+        c bus publish chats:<Updated> -jid alice@example.com
+        dict get [dict get [dict get $ev -item] last_message] content body
+    } -result {new}
+
+test chatlist-edit-of-tail-reemits {editing the tail message re-emits the entry with the new body} \
+    {*}$chatlist_common \
+    -body {
+        chatlist_chat_insert alice@example.com timestamp 100 body old server_id sid1
+        c message messagestore applyEdit alice@example.com sid1 fixed "<xml/>" 150 \
+            {encryption "" sender_fp ""}
+        set bodies {}
+        tacky listen chatlist <Item> \
+            {apply {{e} {
+                lappend ::bodies [dict get [dict get [dict get $e -item] last_message] content body]
+            }}}
+        set msg [c message messagestore lastMessage alice@example.com]
+        c bus publish message:<Edited> -jid alice@example.com -message $msg
+        set bodies
+    } -result {fixed}
+
+test chatlist-edit-of-older-is-silent {a change behind the tail changes nothing a list shows} \
+    {*}$chatlist_common \
+    -body {
+        chatlist_chat_insert alice@example.com timestamp 100 body old server_id sid1
+        chatlist_chat_insert alice@example.com timestamp 200 body tail
+        set n 0
+        tacky listen chatlist <Item> \
+            {apply {{e} { incr ::n }}}
+        set msg [lindex [c message messagestore get ids alice@example.com 100] 0]
+        c bus publish message:<Edited> -jid alice@example.com -message $msg
+        c bus publish message:<Retracted> -jid alice@example.com -timestamp 100
+        c bus publish message:<Status> -jid alice@example.com -timestamp 100 \
+            -remote_status read
+        set n
+    } -result {0}
+
+test chatlist-retract-of-tail-reemits {retracting the tail re-emits a tombstone entry} \
+    {*}$chatlist_common \
+    -body {
+        chatlist_chat_insert alice@example.com timestamp 100 body gone server_id sid1
+        c message messagestore applyRetract alice@example.com sid1
+        set got {}
+        tacky listen chatlist <Item> \
+            {apply {{e} {
+                set m [dict get [dict get $e -item] last_message]
+                lappend ::got [dict get $m retracted] [dict exists $m content]
+            }}}
+        c bus publish message:<Retracted> -jid alice@example.com -timestamp 100
+        set got
+    } -result {1 0}
+
+test chatlist-status-of-tail-reemits {a delivery mark on the tail re-emits it with the mark} \
+    {*}$chatlist_common \
+    -body {
+        chatlist_chat_insert alice@example.com timestamp 100 body mine own_id oid1
+        c message messagestore markRemoteStatus alice@example.com oid1 read
+        set got {}
+        tacky listen chatlist <Item> \
+            {apply {{e} {
+                lappend ::got [dict get [dict get [dict get $e -item] last_message] remote_status]
+            }}}
+        c bus publish message:<Status> -jid alice@example.com -timestamp 100 \
+            -remote_status read
+        set got
+    } -result {read}
+
+test chatlist-confirm-reemits-at-new-slot {a confirmation that moved the tail row is judged where it landed} \
+    {*}$chatlist_common \
+    -body {
+        chatlist_chat_insert alice@example.com timestamp 100 body mine own_id oid1 \
+            server_status pending
+        # The server's echo lands at 150: the pending row moves there.
+        chatlist_chat_insert alice@example.com timestamp 150 body mine own_id oid1 \
+            server_id srv1
+        set got {}
+        tacky listen chatlist <Item> \
+            {apply {{e} {
+                set m [dict get [dict get $e -item] last_message]
+                lappend ::got [dict get $m timestamp] [dict get $m server_status]
+            }}}
+        c bus publish message:<Confirmed> -jid alice@example.com \
+            -timestamp 100 -newtimestamp 150 -server_status ""
+        set got
+    } -result {150 {}}
+
+# --- Pinned chats: a device-local order over the top of the list -------------
+
+test chatlist-pinned-default-zero {every entry carries pinned, 0 when nothing is pinned} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert alice@example.com name Alice
+        bookmark_insert room@muc.example.com name Room
+        chatlist_chat_insert stranger@example.com
+        by_jid [c chatlist get] pinned
+    } -result {alice@example.com 0 room@muc.example.com?join 0 stranger@example.com 0}
+
+test chatlist-pin-orders {pins count from 1 in the order they were made} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert alice@example.com name Alice
+        roster_insert bob@example.com name Bob
+        bookmark_insert room@muc.example.com name Room
+        c chatlist pin -jid bob@example.com
+        c chatlist pin -jid room@muc.example.com?join
+        by_jid [c chatlist get] pinned
+    } -result {alice@example.com 0 bob@example.com 1 room@muc.example.com?join 2}
+
+test chatlist-pin-twice-keeps-place {pinning a pinned chat again leaves the order alone} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert alice@example.com name Alice
+        roster_insert bob@example.com name Bob
+        c chatlist pin -jid alice@example.com
+        c chatlist pin -jid bob@example.com
+        c chatlist pin -jid alice@example.com
+        by_jid [c chatlist get] pinned
+    } -result {alice@example.com 1 bob@example.com 2}
+
+test chatlist-unpin-closes-the-gap {unpinning moves the chats behind it up} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert alice@example.com name Alice
+        roster_insert bob@example.com name Bob
+        roster_insert cy@example.com name Cy
+        c chatlist pin -jid alice@example.com
+        c chatlist pin -jid bob@example.com
+        c chatlist pin -jid cy@example.com
+        c chatlist unpin -jid alice@example.com
+        by_jid [c chatlist get] pinned
+    } -result {alice@example.com 0 bob@example.com 1 cy@example.com 2}
+
+test chatlist-pin-emits-every-pinned-item {a pin change re-emits each chat whose place moved} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert alice@example.com name Alice
+        roster_insert bob@example.com name Bob
+        c chatlist pin -jid alice@example.com
+        c chatlist pin -jid bob@example.com
+        set evs {}
+        tacky listen chatlist <Item> \
+            {apply {{ev} {
+                lappend ::evs [dict get $ev -jid] [dict get [dict get $ev -item] pinned]
+            }}}
+        c chatlist unpin -jid alice@example.com
+        lsort -stride 2 $evs
+    } -result {alice@example.com 0 bob@example.com 1}
+
+test chatlist-pin-item-path-carries-pinned {the event path reads the same order as get} \
+    {*}$chatlist_common \
+    -body {
+        chatlist_chat_insert alice@example.com timestamp 100 body a
+        c chatlist pin -jid alice@example.com
+        set ev {}
+        tacky listen chatlist <Item> \
+            {apply {{e} { set ::ev $e }}}
+        c bus publish chats:<Updated> -jid alice@example.com
+        dict get [dict get $ev -item] pinned
+    } -result {1}
+
+test chatlist-pin-unknown-chat-refused {a chat the list has no row for cannot be pinned} \
+    {*}$chatlist_common \
+    -body {
+        catch {c chatlist pin -jid nobody@example.com} err
+        set err
+    } -result {no such chat: nobody@example.com}
+
+test chatlist-pin-needs-jid {pin without a chat is an error, not a silent no-op} \
+    {*}$chatlist_common \
+    -body {
+        catch {c chatlist pin} err
+        set err
+    } -result {chatlist pin/unpin needs -jid}
+
+test chatlist-unpin-unpinned-is-quiet {unpinning a chat that was not pinned changes nothing} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert alice@example.com name Alice
+        set n 0
+        tacky listen chatlist <Item> \
+            {apply {{e} { incr ::n }}}
+        c chatlist unpin -jid alice@example.com
+        list $n [by_jid [c chatlist get] pinned]
+    } -result {0 {alice@example.com 0}}
+
+test chatlist-pins-live-in-the-account-setting {the order is the account's chatlist_pinned setting, device-local} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert alice@example.com name Alice
+        roster_insert bob@example.com name Bob
+        c chatlist pin -jid bob@example.com
+        c chatlist pin -jid alice@example.com
+        c setting get -key chatlist_pinned
+    } -result {bob@example.com alice@example.com}
+
+test chatlist-json-pinned-typed {pinned goes over the wire as a number} \
+    -setup {package require tackywire} \
+    -body {
+        ::tacky::wire::jsonify convert chatlist/<Item> [dict create jid a@b item [dict create \
+            jid a@b unread 0 last_activity 0 pinned 2]]
+    } -result {{"jid":"a@b","item":{"jid":"a@b","unread":0,"last_activity":0,"pinned":2}}}
+
+# --- On the JSON wire, the tail is a typed message, nested --------------------
+
+test chatlist-json-last-message-typed {a chat entry's last_message is typed as a message, nested} \
+    -setup {package require tackywire} \
+    -body {
+        ::tacky::wire::jsonify convert chatlist/<Item> [dict create jid a@b item [dict create \
+            jid a@b unread 2 last_activity 1700 \
+            last_message [dict create timestamp 1700 is_outgoing 1 retracted 0 \
+                content {type text body hi}]]]
+    } -result {{"jid":"a@b","item":{"jid":"a@b","unread":2,"last_activity":1700,"last_message":{"timestamp":1700,"is_outgoing":true,"retracted":false,"content":{"type":"text","body":"hi"}}}}}
+
+test chatlist-json-no-last-message {a chat with no history has no last_message key, not a null} \
+    -setup {package require tackywire} \
+    -body {
+        ::tacky::wire::jsonify convert chatlist/get [list [dict create jid a@b last_activity 0 unread 0]]
+    } -result {[{"jid":"a@b","last_activity":0,"unread":0}]}
+
+# --- callable: the peer advertised the audio call the calls module places ---
+
+# The disco#info of a client that takes calls, and of one that only types.
+proc calling_disco {} {
+    j query -ns http://jabber.org/protocol/disco#info {
+        j identity -category client -type phone -name Conversations
+        foreach f {
+            urn:xmpp:jingle:1 urn:xmpp:jingle:apps:rtp:1 urn:xmpp:jingle:apps:rtp:audio
+            urn:xmpp:jingle:apps:dtls:0 urn:xmpp:jingle:transports:ice-udp:1
+            urn:xmpp:jingle-message:0 urn:xmpp:receipts
+        } { j feature -var $f }
+    }
+}
+proc textonly_disco {} {
+    j query -ns http://jabber.org/protocol/disco#info {
+        j identity -category client -type pc -name Notepad
+        j feature -var urn:xmpp:receipts
+    }
+}
+
+# Available presence from a full JID carrying the hash of a disco query,
+# then the disco#info answer the hash provokes (none when the hash is
+# already known). -answer 0 leaves the hash unresolved.
+proc presence_with_caps {from query args} {
+    set opts [dict merge {-answer 1 -show ""} $args]
+    set ver [c.caps HashDiscoQuery $query]
+    set show [dict get $opts -show]
+    c.conn feed [j presence -from $from {
+        if {$show ne ""} { j show -body $show }
+        j c -ns http://jabber.org/protocol/caps -hash sha-1 -node http://example.test -ver $ver
+    }]
+    if {![dict get $opts -answer]} return
+    set asked [lindex [c.conn get_written] end]
+    if {[llength [xsearch $asked query -ns http://jabber.org/protocol/disco#info]] > 0} {
+        c.conn feed [j iq -type result -from $from -id [xsearch $asked -get @id] {
+            j #as-is $query
+        }]
+    }
+}
+
+test chatlist-callable-with-jingle-caps {a contact whose resource resolved to the Jingle set is callable} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert alice@example.com name Alice
+        presence_with_caps alice@example.com/phone [calling_disco]
+        by_jid [c chatlist get] callable
+    } -result {alice@example.com 1}
+
+test chatlist-callable-text-only-client {a contact whose caps hold no Jingle is not} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert bob@example.com name Bob
+        roster_insert cy@example.com name Cy
+        presence_with_caps bob@example.com/pc [textonly_disco]
+        # Online, but saying nothing about itself.
+        c.conn feed [j presence -from cy@example.com/pc]
+        by_jid [c chatlist get] callable
+    } -result {bob@example.com 0 cy@example.com 0}
+
+test chatlist-callable-offline-is-unknown {a contact with nothing online is not callable, nor is a stranger chat} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert alice@example.com name Alice
+        chatlist_chat_insert stranger@example.com
+        by_jid [c chatlist get] callable
+    } -result {alice@example.com 0 stranger@example.com 0}
+
+test chatlist-callable-unresolved-hash-waits {a hash still being resolved counts for nothing until the answer lands} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert alice@example.com name Alice
+        presence_with_caps alice@example.com/phone [calling_disco] -answer 0
+        set before [by_jid [c chatlist get] callable]
+        set evs {}
+        tacky listen chatlist <Item> \
+            {apply {{ev} {
+                lappend ::evs [dict get $ev -jid] [dict get [dict get $ev -item] callable]
+            }}}
+        set asked [lindex [c.conn get_written] end]
+        c.conn feed [j iq -type result -from alice@example.com/phone -id [xsearch $asked -get @id] {
+            j #as-is [calling_disco]
+        }]
+        list $before $evs [by_jid [c chatlist get] callable]
+    } -result {{alice@example.com 0} {alice@example.com 1} {alice@example.com 1}}
+
+test chatlist-callable-room-never {a room is never callable, whatever its occupants run, and its bare JID is no chat} \
+    {*}$chatlist_common \
+    -body {
+        bookmark_insert room@muc.example.com name Room
+        set evs {}
+        tacky listen chatlist <Item> {apply {{ev} { lappend ::evs item [dict get $ev -jid] }}}
+        tacky listen chatlist <Remove> {apply {{ev} { lappend ::evs remove [dict get $ev -jid] }}}
+        presence_with_caps room@muc.example.com/caller [calling_disco]
+        list [by_jid [c chatlist get] callable] $evs
+    } -result {{room@muc.example.com?join 0} {}}
+
+test chatlist-callable-muc-pm-never {a MUC PM has a nick where the device would be} \
+    {*}$chatlist_common \
+    -body {
+        chatlist_chat_insert room@muc.example.com/caller
+        presence_with_caps room@muc.example.com/caller [calling_disco]
+        by_jid [c chatlist get] callable
+    } -result {room@muc.example.com/caller 0}
+
+test chatlist-callable-any-one-resource {one calling device among text-only ones is enough, and its leaving takes it away} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert alice@example.com name Alice
+        presence_with_caps alice@example.com/pc [textonly_disco]
+        set only_pc [by_jid [c chatlist get] callable]
+        presence_with_caps alice@example.com/phone [calling_disco]
+        set both [by_jid [c chatlist get] callable]
+        set evs {}
+        tacky listen chatlist <Item> \
+            {apply {{ev} { lappend ::evs [dict get [dict get $ev -item] callable] }}}
+        c.conn feed [j presence -from alice@example.com/phone -type unavailable]
+        list $only_pc $both $evs [by_jid [c chatlist get] callable]
+    } -result {{alice@example.com 0} {alice@example.com 1} 0 {alice@example.com 0}}
+
+# The first presence lands before its hash resolves, so the dot comes
+# first (callable still 0) and the caps a moment later.
+test chatlist-callable-flip-reemits-once {a caps change re-emits the entry, a show change too (CHATLIST.md 4), a repeat of the same presence not} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert alice@example.com name Alice
+        set evs {}
+        tacky listen chatlist <Item> \
+            {apply {{ev} {
+                set item [dict get $ev -item]
+                lappend ::evs [dict get $item callable][dict get $item presence]
+            }}}
+        presence_with_caps alice@example.com/phone [calling_disco]
+        presence_with_caps alice@example.com/phone [calling_disco]
+        presence_with_caps alice@example.com/phone [calling_disco] -show away
+        presence_with_caps alice@example.com/phone [calling_disco] -show away
+        presence_with_caps alice@example.com/phone [calling_disco] -show dnd
+        presence_with_caps alice@example.com/phone [textonly_disco] -show dnd
+        set evs
+    } -result {0available 1available 1away 1dnd 0dnd}
+
+test chatlist-callable-cleared-with-the-session {a disconnect re-emits only the chats that were callable or online, as neither} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert alice@example.com name Alice
+        roster_insert bob@example.com name Bob
+        presence_with_caps alice@example.com/phone [calling_disco]
+        presence_with_caps bob@example.com/pc [textonly_disco]
+        c chatlist get
+        set evs {}
+        tacky listen chatlist <Item> \
+            {apply {{ev} {
+                lappend ::evs [dict get $ev -jid] [dict get [dict get $ev -item] callable]
+            }}}
+        c.conn fire_disconnect gone
+        set evs
+    } -result {alice@example.com 0 bob@example.com 0}
+
+test chatlist-callable-item-path {the event path carries the same callable as get} \
+    {*}$chatlist_common \
+    -body {
+        chatlist_chat_insert alice@example.com timestamp 100 body a
+        presence_with_caps alice@example.com/phone [calling_disco]
+        set ev {}
+        tacky listen chatlist <Item> {apply {{e} { set ::ev $e }}}
+        c bus publish chats:<Updated> -jid alice@example.com
+        dict get [dict get $ev -item] callable
+    } -result {1}
+
+test chatlist-json-callable-typed {callable goes over the wire as a boolean} \
+    -setup {package require tackywire} \
+    -body {
+        ::tacky::wire::jsonify convert chatlist/<Item> [dict create jid a@b item [dict create \
+            jid a@b unread 0 last_activity 0 callable 1]]
+    } -result {{"jid":"a@b","item":{"jid":"a@b","unread":0,"last_activity":0,"callable":true}}}
+
+# --- kind and encrypted_possible ---------------------------------------------
+
+test chatlist-kind-chat-and-muc {a contact is kind chat, a bookmarked room kind muc; both may encrypt} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert contact@example.com name Contact
+        bookmark_insert room@muc.example.com name Room
+        list [by_jid [c chatlist get] kind] [by_jid [c chatlist get] encrypted_possible]
+    } -result {{contact@example.com chat room@muc.example.com?join muc} {contact@example.com 1 room@muc.example.com?join 1}}
+
+test chatlist-kind-free-groupchat {a groupchat known only from history is kind muc} \
+    {*}$chatlist_common \
+    -body {
+        chatlist_chat_insert room@muc.example.com?join
+        chatlist_chat_insert stranger@example.com
+        lsort -stride 2 [by_jid [c chatlist get] kind]
+    } -result {room@muc.example.com?join muc stranger@example.com chat}
+
+test chatlist-item-path-carries-kind {the event path carries kind like get} \
+    {*}$chatlist_common \
+    -body {
+        bookmark_insert room@muc.example.com name Room
+        set ev {}
+        tacky listen chatlist <Item> {apply {{e} { set ::ev $e }}}
+        c bus publish bookmarks:<Changed> -action update -jid room@muc.example.com
+        list [dict get [dict get $ev -item] kind] [dict get [dict get $ev -item] encrypted_possible]
+    } -result {muc 1}
+
+test chatlist-json-kind-and-encrypted-typed {kind is a string and encrypted_possible a boolean on the wire} \
+    -setup {package require tackywire} \
+    -body {
+        ::tacky::wire::jsonify convert chatlist/<Item> [dict create jid a@b item [dict create \
+            jid a@b unread 0 last_activity 0 kind muc encrypted_possible 0]]
+    } -result {{"jid":"a@b","item":{"jid":"a@b","unread":0,"last_activity":0,"kind":"muc","encrypted_possible":false}}}
+
+# --- presence and notify: what the row's dot and bell are drawn from (CHATLIST.md 4) ---
+
+test chatlist-presence-of-contact {a contact carries the best resource's show; offline is ""} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert alice@example.com name Alice
+        roster_insert bob@example.com name Bob
+        set offline [by_jid [c chatlist get] presence]
+        c.conn feed [j presence -from alice@example.com/phone { j show -body away }]
+        c.conn feed [j presence -from bob@example.com/pc]
+        set online [by_jid [c chatlist get] presence]
+        c.conn feed [j presence -from alice@example.com/phone -type unavailable]
+        list $offline $online [by_jid [c chatlist get] presence]
+    } -result {{alice@example.com {} bob@example.com {}} {alice@example.com away bob@example.com available} {alice@example.com {} bob@example.com available}}
+
+test chatlist-presence-best-resource {two resources: the higher priority's show is the row's} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert alice@example.com name Alice
+        c.conn feed [j presence -from alice@example.com/phone { j show -body dnd; j priority -body 1 }]
+        c.conn feed [j presence -from alice@example.com/pc { j show -body xa; j priority -body 10 }]
+        by_jid [c chatlist get] presence
+    } -result {alice@example.com xa}
+
+test chatlist-presence-room-and-pm-none {a room and a MUC PM carry no presence, whatever their occupants show} \
+    {*}$chatlist_common \
+    -body {
+        bookmark_insert room@muc.example.com name Room
+        chatlist_chat_insert room@muc.example.com/caller timestamp 100 body hi
+        c.conn feed [j presence -from room@muc.example.com/caller { j show -body chat }]
+        by_jid [c chatlist get] presence
+    } -result {room@muc.example.com?join {} room@muc.example.com/caller {}}
+
+test chatlist-presence-change-reemits {a show change re-emits the row with the new presence; the same show again does not} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert alice@example.com name Alice
+        c chatlist get
+        set evs {}
+        tacky listen chatlist <Item> \
+            {apply {{ev} {
+                lappend ::evs [dict get $ev -jid] [dict get [dict get $ev -item] presence]
+            }}}
+        c.conn feed [j presence -from alice@example.com/phone]
+        c.conn feed [j presence -from alice@example.com/phone { j status -body "a new status line" }]
+        c.conn feed [j presence -from alice@example.com/phone { j show -body dnd }]
+        c.conn feed [j presence -from alice@example.com/phone -type unavailable]
+        set evs
+    } -result {alice@example.com available alice@example.com dnd alice@example.com {}}
+
+test chatlist-presence-of-stranger-not-emitted {presence from a JID that is no chat emits nothing, not a <Remove>} \
+    {*}$chatlist_common \
+    -body {
+        set evs {}
+        tacky listen chatlist <Item> {apply {{ev} { lappend ::evs item }}}
+        tacky listen chatlist <Remove> {apply {{ev} { lappend ::evs remove }}}
+        c.conn feed [j presence -from nobody@example.com/pc]
+        set evs
+    } -result {}
+
+test chatlist-presence-cleared-with-the-session {a disconnect re-emits the chats that had a dot, as offline} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert alice@example.com name Alice
+        roster_insert bob@example.com name Bob
+        c.conn feed [j presence -from alice@example.com/phone { j show -body away }]
+        c chatlist get
+        set evs {}
+        tacky listen chatlist <Item> \
+            {apply {{ev} {
+                lappend ::evs [dict get $ev -jid] [dict get [dict get $ev -item] presence]
+            }}}
+        c.conn fire_disconnect gone
+        set evs
+    } -result {alice@example.com {}}
+
+test chatlist-presence-item-path {the event path carries the same presence as get} \
+    {*}$chatlist_common \
+    -body {
+        chatlist_chat_insert alice@example.com timestamp 100 body a
+        c.conn feed [j presence -from alice@example.com/phone { j show -body chat }]
+        set ev {}
+        tacky listen chatlist <Item> {apply {{e} { set ::ev $e }}}
+        c bus publish chats:<Updated> -jid alice@example.com
+        dict get [dict get $ev -item] presence
+    } -result {chat}
+
+test chatlist-notify-words {notify is all for an unmuted chat, mentions for a room's default mute, none for a mute outright} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert alice@example.com name Alice
+        bookmark_insert room@muc.example.com name Room
+        set defaults [by_jid [c chatlist get] notify]
+        c notify set -chat alice@example.com -muted 1 -mentions 0
+        c notify set -chat room@muc.example.com?join -muted 0
+        list $defaults [by_jid [c chatlist get] notify]
+    } -result {{alice@example.com all room@muc.example.com?join mentions} {alice@example.com none room@muc.example.com?join all}}
+
+test chatlist-notify-follows-the-mute {a mute change re-emits the row with notify moved} \
+    {*}$chatlist_common \
+    -body {
+        bookmark_insert room@muc.example.com name Room
+        set evs {}
+        tacky listen chatlist <Item> \
+            {apply {{ev} { lappend ::evs [dict get [dict get $ev -item] notify] }}}
+        c notify set -chat room@muc.example.com?join -muted 0
+        c notify set -chat room@muc.example.com?join -muted 1 -mentions 1
+        set evs
+    } -result {all mentions}
+
+test chatlist-json-presence-notify-strings {presence and notify go over the wire as strings} \
+    -setup {package require tackywire} \
+    -body {
+        ::tacky::wire::jsonify convert chatlist/<Item> [dict create jid a@b item [dict create \
+            jid a@b unread 0 last_activity 0 presence away notify all]]
+    } -result {{"jid":"a@b","item":{"jid":"a@b","unread":0,"last_activity":0,"presence":"away","notify":"all"}}}

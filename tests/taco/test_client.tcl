@@ -1,0 +1,471 @@
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+
+set common [tacky_env -capture-emit 1 -mock conn -taco-client {
+    -host test.example.com -port 5222
+    -username user -password pass -resource res
+}]
+
+# -- connection options ------------------------------------------------------
+
+test client-delegates-the-endpoint-options {-connect-host, -port, -tls and -url reach the conn} \
+    {*}$common \
+    -body {
+        c configure -connect-host xmpp.example.com -port 5223 -tls direct -url wss://example.com/ws
+        list [c.conn cget -host] [c.conn cget -connect-host] [c.conn cget -port] \
+            [c.conn cget -tls] [c.conn cget -url]
+    } -result {test.example.com xmpp.example.com 5223 direct wss://example.com/ws}
+
+# -- OnReady ----------------------------------------------------------------
+
+test client-onready-sets-jid {OnReady stores bound JID} \
+    {*}$common \
+    -body {
+        c.conn configure -bound-jid "user@test.example.com/res1"
+        c.conn fire_ready 0
+        c cget -jid
+    } -result {user@test.example.com/res1}
+
+test client-onready-emits-state {a session coming up emits conn <State> connected} \
+    {*}$common \
+    -body {
+        c.conn configure -bound-jid "user@test.example.com/res1"
+        c.conn fire_ready 0
+        set found {}
+        foreach ev $_emitted {
+            if {[lindex $ev 1] eq "<State>"} {
+                set found $ev
+                break
+            }
+        }
+        list [lindex $found 0] [lindex $found 1] [lindex $found 2] [lindex $found 3] [lindex $found 4] [lindex $found 5]
+    } -result {conn <State> -acc user@test.example.com -state connected}
+
+# -- OnDisconnect -----------------------------------------------------------
+
+test client-ondisconnect-emits {OnDisconnect emits conn <Disconnected>} \
+    {*}$common \
+    -body {
+        c.conn configure -bound-jid "user@test.example.com/res1"
+        c.conn fire_ready 0
+        set ::_emitted {}
+        c.conn fire_disconnect "connection lost"
+        # Find the <Disconnected> event
+        set found {}
+        foreach ev $_emitted {
+            if {[lindex $ev 1] eq "<Disconnected>"} {
+                set found $ev
+                break
+            }
+        }
+        list [lindex $found 0] [lindex $found 1] [lindex $found 2] [lindex $found 3] [lindex $found 4] [lindex $found 5]
+    } -result {conn <Disconnected> -acc user@test.example.com -message {connection lost}}
+
+# -- OnAuthError ------------------------------------------------------------
+
+test client-onautherror-emits {OnAuthError emits conn <AuthError>} \
+    {*}$common \
+    -body {
+        c.conn configure -bound-jid "user@test.example.com/res1"
+        c.conn fire_ready 0
+        set ::_emitted {}
+        c.conn fire_autherror "bad pw"
+        # Find the <AuthError> event
+        set found {}
+        foreach ev $_emitted {
+            if {[lindex $ev 1] eq "<AuthError>"} {
+                set found $ev
+                break
+            }
+        }
+        list [lindex $found 0] [lindex $found 1] [lindex $found 2] [lindex $found 3] [lindex $found 4] [lindex $found 5]
+    } -result {conn <AuthError> -acc user@test.example.com -message {bad pw}}
+
+# -- OnStanza routing -------------------------------------------------------
+
+test client-stanza-routes-iq {OnStanza routes iq stanzas to iq component} \
+    {*}$common \
+    -body {
+        set received {}
+        c.iq handler get urn:test:client {apply {{stanza} {
+            lappend ::received $stanza
+        }}}
+        c.conn feed [j iq -type get -id 42 -from peer@example.org {
+            j query -ns urn:test:client
+        }]
+        llength $received
+    } -result {1}
+
+# -- Bus lifecycle ----------------------------------------------------------
+
+test client-bus-ready-fires {bus publishes <Ready> on non-resumed connect} \
+    {*}$common \
+    -body {
+        set got 0
+        c bus subscribe _ <Ready> {apply {{args} { incr ::got }}}
+        c.conn configure -bound-jid "user@test.example.com/res1"
+        c.conn fire_ready 0
+        set got
+    } -result {1}
+
+test client-bus-ready-skipped-on-resume {bus does not publish <Ready> on resume} \
+    {*}$common \
+    -body {
+        set got 0
+        c bus subscribe _ <Ready> {apply {{args} { incr ::got }}}
+        c.conn configure -bound-jid "user@test.example.com/res1"
+        c.conn fire_ready 1
+        set got
+    } -result {0}
+
+test client-bus-disconnect-fires {bus publishes <Disconnect> on disconnect} \
+    {*}$common \
+    -body {
+        set got 0
+        c bus subscribe _ <Disconnect> {apply {{args} { incr ::got }}}
+        c.conn configure -bound-jid "user@test.example.com/res1"
+        c.conn fire_ready 0
+        c.conn fire_disconnect "gone"
+        set got
+    } -result {1}
+
+test client-bus-emit-publishes {emit publishes module:event on bus} \
+    {*}$common \
+    -body {
+        set got {}
+        c bus subscribe _ test:<Ping> {apply {{args} { set ::got $args }}}
+        c emit test <Ping> -data hello
+        set got
+    } -result {-data hello}
+
+# -- XEP-0280 carbons ------------------------------------------------------
+
+# Helper: find the first enable-carbons IQ in mock_conn's written log.
+proc ::find_enable_carbons {written} {
+    foreach s $written {
+        if {[xsearch $s -get tag] ne "iq"} continue
+        if {[xsearch $s enable -ns urn:xmpp:carbons:2 -get node] ne ""} {
+            return $s
+        }
+    }
+    return ""
+}
+
+test client-carbons-enabled-on-ready {OnReady sends <enable xmlns=carbons:2/> on fresh session} \
+    {*}$common \
+    -body {
+        c.conn configure -bound-jid "user@test.example.com/res1"
+        c.conn fire_ready 0
+        set iq [::find_enable_carbons [c.conn get_written]]
+        expr {$iq ne "" && [xsearch $iq -get @type] eq "set"}
+    } -result {1}
+
+test client-carbons-not-re-enabled-on-resume {resumed stream preserves carbons state — no re-enable} \
+    {*}$common \
+    -body {
+        c.conn configure -bound-jid "user@test.example.com/res1"
+        c.conn fire_ready 1
+        ::find_enable_carbons [c.conn get_written]
+    } -result {}
+
+test client-carbons-not-enabled-twice-after-bind2 {carbons Bind 2 enabled inline are not asked for again} \
+    {*}$common \
+    -body {
+        c.conn configure -bound-jid "user@test.example.com/res1"
+        c.conn set_inline {urn:xmpp:sm:3 urn:xmpp:carbons:2}
+        c.conn fire_ready 0
+        ::find_enable_carbons [c.conn get_written]
+    } -result {}
+
+test client-carbons-enabled-when-bind2-did-not {an inline list without carbons still gets the IQ} \
+    {*}$common \
+    -body {
+        c.conn configure -bound-jid "user@test.example.com/res1"
+        c.conn set_inline {urn:xmpp:sm:3}
+        c.conn fire_ready 0
+        expr {[::find_enable_carbons [c.conn get_written]] ne ""}
+    } -result 1
+
+test client-carbons-unwraps-self-sent {<sent> carbon from our own bare JID returns the forwarded inner message} \
+    {*}$common \
+    -body {
+        c.conn configure -bound-jid "user@test.example.com/res1"
+        set carbon [j message -from user@test.example.com -to user@test.example.com {
+            j sent -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -from user@test.example.com/res2 -to peer@example.org/x -type chat {
+                        j body -body hello
+                    }
+                }
+            }
+        }]
+        set inner [c UnwrapCarbon $carbon]
+        list [xsearch $inner -get tag] \
+             [xsearch $inner -get @from] \
+             [xsearch $inner body -get body]
+    } -result {message user@test.example.com/res2 hello}
+
+test client-carbons-unwraps-received {<received> carbon also unwraps} \
+    {*}$common \
+    -body {
+        c.conn configure -bound-jid "user@test.example.com/res1"
+        set carbon [j message -from user@test.example.com -to user@test.example.com {
+            j received -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -from peer@example.org/x -to user@test.example.com/res2 -type chat {
+                        j body -body howdy
+                    }
+                }
+            }
+        }]
+        xsearch [c UnwrapCarbon $carbon] body -get body
+    } -result {howdy}
+
+test client-carbons-drops-forged {carbon envelope from a foreign bare JID is dropped per XEP-0280 §11} \
+    {*}$common \
+    -body {
+        c.conn configure -bound-jid "user@test.example.com/res1"
+        # Attacker-shaped envelope: outer @from is not our bare JID.
+        # Returning the inner would let any peer inject stanzas as us.
+        set carbon [j message -from attacker@evil.org -to user@test.example.com {
+            j sent -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -from user@test.example.com/res2 -to peer@example.org/x {
+                        j body -body forged
+                    }
+                }
+            }
+        }]
+        c UnwrapCarbon $carbon
+    } -result {}
+
+test client-carbons-drops-own-other-resource {a carbon envelope from one of our own full JIDs is another session's forgery, not the server's (XEP-0280 §11: our bare JID)} \
+    {*}$common \
+    -body {
+        c.conn configure -bound-jid "user@test.example.com/res1"
+        set carbon [j message -from user@test.example.com/res2 -to user@test.example.com/res1 {
+            j received -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -from peer@example.org/x -to user@test.example.com/res2 {
+                        j body -body forged
+                    }
+                }
+            }
+        }]
+        c UnwrapCarbon $carbon
+    } -result {}
+
+test client-carbons-ignores-plain {a regular message with no carbon wrapper returns empty} \
+    {*}$common \
+    -body {
+        c.conn configure -bound-jid "user@test.example.com/res1"
+        set m [j message -from peer@example.org/x -to user@test.example.com -type chat {
+            j body -body hi
+        }]
+        c UnwrapCarbon $m
+    } -result {}
+
+# -- Ingress addressing -----------------------------------------------------
+
+test client-ingress-fills-absent-from \
+    {RFC 6120 §8.1.1.1: a stanza with no from comes from our own account} \
+    {*}$common \
+    -body {
+        c.conn configure -bound-jid "user@test.example.com/res1"
+        xsearch [c ingressAddresses [j message -type chat {
+            j body -body hi
+        }]] -get @from
+    } -result {user@test.example.com}
+
+test client-ingress-keeps-absent-iq-from \
+    {an iq keeps its absent from: response routing reads it as our server} \
+    {*}$common \
+    -body {
+        c.conn configure -bound-jid "user@test.example.com/res1"
+        xsearch [c ingressAddresses [j iq -type result -id 7] 0] -get @from
+    } -result {}
+
+test client-ingress-accepts-a-dotless-domain \
+    {a server named localhost, or a LAN host name, is routable: a domain needs no dot} \
+    {*}$common \
+    -body {
+        c.conn configure -bound-jid "user@test.example.com/res1"
+        list [xsearch [c ingressAddresses [j message -from admin@localhost/x -type chat {
+                  j body -body hi
+              }]] -get @from] \
+             [xsearch [c ingressAddresses [j presence -from localhost]] -get @from] \
+             [c ingressAddresses [j message -from "evil host.example" -type chat {
+                  j body -body hi
+              }]]
+    } -result {admin@localhost/x localhost {}}
+
+test client-ingress-refuses-unparseable-address \
+    {a from we cannot read as a JID leaves nothing to attribute the stanza to} \
+    {*}$common \
+    -body {
+        c.conn configure -bound-jid "user@test.example.com/res1"
+        list [c ingressAddresses [j message -from @@@//.. -type chat {
+                  j body -body hi
+              }]] \
+             [c ingressAddresses [j message -from peer@example.org -to @@@ \
+                  -type chat {j body -body hi}]]
+    } -result {{} {}}
+
+test client-stanza-unaddressed-does-not-throw \
+    {an absent or unparseable address costs the stanza, not the stream} \
+    {*}$common \
+    -body {
+        c.conn configure -bound-jid "user@test.example.com/res1"
+        list [catch {c.conn feed [j message -type chat {j body -body hi}]}] \
+             [catch {c.conn feed [j message -from @@@//.. -type chat {
+                  j body -body hi
+              }]}] \
+             [catch {c.conn feed [j presence -from @@@]}]
+    } -result {0 0 0}
+
+# -- change_password ---------------------------------------------------------
+
+set pw_common [tacky_env -mock conn -account user@test.example.com]
+
+proc pw_reply {args} {
+    $::_client.conn feed [j iq -from test.example.com \
+        -id [xsearch [lindex [$::_client.conn get_written] end] -get @id] {*}$args]
+}
+
+test client-password-stored-without-callback {a confirmed change is stored with no -command} \
+    {*}$pw_common \
+    -body {
+        $::_client change_password -password newpass
+        pw_reply -type result
+        list [$::_client cget -password] \
+            [tacky account get -acc user@test.example.com -field password]
+    } -result {newpass newpass}
+
+test client-password-answers-command {a confirmed change answers -command with an empty result} \
+    {*}$pw_common \
+    -body {
+        set ::pw_reply pending
+        $::_client change_password -password newpass \
+            -command {apply {{msg} {set ::pw_reply [list replied $msg]}}}
+        pw_reply -type result
+        set ::pw_reply
+    } -result {replied {}}
+
+test client-password-rejected {a rejected change reports through -onerror and changes nothing} \
+    {*}$pw_common \
+    -body {
+        set ::pw_err ""
+        set before [$::_client cget -password]
+        $::_client change_password -password newpass \
+            -onerror {apply {{msg} {set ::pw_err $msg}}}
+        pw_reply -type error {
+            j error -type modify {
+                j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body "Too weak"
+            }
+        }
+        list $::pw_err [expr {[$::_client cget -password] eq $before}]
+    } -result {{Too weak} 1}
+
+test client-password-rejected-no-text {a rejected change with no text falls back to the condition} \
+    {*}$pw_common \
+    -body {
+        set ::pw_err ""
+        $::_client change_password -password newpass \
+            -onerror {apply {{msg} {set ::pw_err $msg}}}
+        pw_reply -type error {
+            j error -type modify {
+                j not-allowed -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }
+        set ::pw_err
+    } -result {not-allowed}
+
+
+# -- unregister (XEP-0077 <remove/>) -------------------------------------------
+
+test client-unregister-asks-the-server {unregister sends <remove/> to the account's server} \
+    {*}$pw_common \
+    -body {
+        $::_client unregister
+        set iq [lindex [$::_client.conn get_written] end]
+        list [xsearch $iq -get @type] [xsearch $iq -get @to] \
+            [llength [xsearch $iq query -ns jabber:iq:register remove]]
+    } -result {set test.example.com 1}
+
+test client-unregister-answers-command {a confirmed removal answers -command with an empty result and removes nothing locally} \
+    {*}$pw_common \
+    -body {
+        set ::unreg pending
+        $::_client unregister -command {apply {{msg} {set ::unreg [list gone $msg]}}}
+        pw_reply -type result
+        list $::unreg [tacky account exists -acc user@test.example.com]
+    } -result {{gone {}} 1}
+
+test client-unregister-rejected {a refused removal reports through -onerror} \
+    {*}$pw_common \
+    -body {
+        set ::unreg_err ""
+        $::_client unregister -onerror {apply {{msg} {set ::unreg_err $msg}}}
+        pw_reply -type error {
+            j error -type cancel { j not-allowed -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }
+        set ::unreg_err
+    } -result {not-allowed}
+
+test client-unregister-routes-through-account {tacky account unregister reaches the client with -acc removed} \
+    {*}$pw_common \
+    -body {
+        tacky account unregister -acc user@test.example.com
+        set iq [lindex [$::_client.conn get_written] end]
+        llength [xsearch $iq query -ns jabber:iq:register remove]
+    } -result 1
+
+# -- durable (LOCALSTORE.md §4) ----------------------------------------------
+
+test client-durable-once-per-batch {a batch of inbound stanzas is followed by one durable, from the idle callback} \
+    -setup [dict get $common -setup] -cleanup [dict get $common -cleanup] \
+    -body {
+        c.conn feed [j message -from a@example.org -type chat {j body -body one}]
+        c.conn feed [j message -from b@example.org -type chat {j body -body two}]
+        set before [c.conn get_durables]
+        update idletasks
+        list $before [c.conn get_durables]
+    } -result {0 1}
+
+test client-durable-stands-down-for-the-host {with ::tacky::durable_by_host set the client says nothing: the host's sync loop owns the receipt} \
+    -setup [dict get $common -setup] -cleanup [concat [dict get $common -cleanup] {; unset -nocomplain ::tacky::durable_by_host}] \
+    -body {
+        namespace eval ::tacky {variable durable_by_host 1}
+        c.conn feed [j message -from a@example.org -type chat {j body -body one}]
+        update idletasks
+        c.conn get_durables
+    } -result 0
+
+test client-close-publishes-disconnect {closing the account's connection is a <Disconnect> on the bus} \
+    {*}$common \
+    -body {
+        set got 0
+        c bus subscribe _ <Disconnect> {apply {{args} { incr ::got }}}
+        c.conn configure -bound-jid "user@test.example.com/res1"
+        c.conn fire_ready 0
+        c disconnect
+        set got
+    } -result {1}
+
+test client-suspend-holds-the-iq-clock {a request made before a suspend does not time out while the session is held} \
+    {*}$common \
+    -body {
+        c.conn configure -bound-jid "user@test.example.com/res1"
+        c.conn connect
+        c.conn fire_ready 0
+        set ::iq_got {}
+        c iq request -to peer@example.org -timeout 30 -payload [j query -ns urn:test] \
+            -command {apply {{stanza} { lappend ::iq_got [xsearch $stanza -get @type] }}}
+        c suspend
+        set ::idle 0
+        after 200 {set ::idle 1}
+        vwait ::idle
+        set ::iq_got
+    } -result {}

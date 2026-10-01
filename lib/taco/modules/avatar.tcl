@@ -1,0 +1,767 @@
+package require sha1
+
+if 0 {
+    taco_avatar - manages XEP-0084 User Avatar support.
+
+    Listens for avatar metadata PubSub notifications, auto-fetches
+    avatar image data, caches the master image in SQLite, and emits
+    events through the tacky event system. Resizing/cropping is the
+    frontend's job: the backend stores and serves the master bytes as-is.
+
+    XEP-0398 (own avatar only): on every <Ready>, our own bare JID's
+    disco#info (pubsub.tcl asks it) is read for
+    urn:xmpp:pep-vcard-conversion:0. When the server does
+    not advertise it, publish/disable additionally mirrors the PEP
+    avatar into vcard-temp (via taco_vcard) for XEP-0153-only contacts;
+    when it does, the server is trusted to do that conversion itself and
+    we do not double-publish.
+
+    Tacky API:
+        tacky avatar metadata -acc $acc -jid $jid
+            Returns metadata dict: hash type bytes width height
+        tacky avatar data -acc $acc -hash $hash
+            Returns raw master image bytes
+        tacky avatar publish -acc $acc -data $bytes ?-type $mime? ?-width $w? ?-height $h? ?-png $pngBytes? ?-tag $tag? ?-command $cb? ?-onerror $ecb?
+            Publish own avatar. Bytes are stored and sent as-is; the
+            frontend prepares them (crop/scale/encode) before calling.
+            -data of any -type but image/png needs -png beside it: XEP-0084
+            has every avatar offer an image/png.
+        tacky avatar disable -acc $acc ?-tag $tag? ?-command $cb? ?-onerror $ecb?
+            Disable own avatar and drop the local copy
+        tacky avatar cancel -acc $acc -tag $tag
+            Cancel a pending -command callback by tag
+        tacky avatar inject -acc $acc -jid $jid -data $bytes ?-type $mime? ?-width $w? ?-height $h?
+            Seed the local cache for any JID without touching the network.
+            Empty -data clears. Returns the hash.
+        tacky avatar visible -acc $acc -jid $jid
+            Mark a JID as shown: its avatar is kept current, and every mark
+            re-emits <Update> for what the cache already holds.
+        tacky avatar invisible -acc $acc -jid $jid
+            Drop the mark. An unmarked JID's new hash is parked, not fetched.
+        tacky avatar refresh -acc $acc -jid $jid
+            Re-read a JID's metadata node instead of trusting the cached hash.
+
+    Events:
+        tacky listen avatar <Update> -acc ...
+            Payload: -jid <bare-jid> -hash <sha1>
+                  (-hash "" when the avatar was removed)
+        tacky listen avatar <Progress> -acc ...
+            Payload: -acc <bare-jid> -message <status string>
+}
+
+snit::type taco_avatar {
+
+    # XEP-0398: when the server advertises this on our own bare JID, it
+    # mirrors our PEP avatar into vcard-temp itself, so we don't have to.
+    typevariable PEP_VCARD_CONVERSION_FEATURE urn:xmpp:pep-vcard-conversion:0
+
+    # The largest image kept for anyone else, PEP or vCard.  Avatars are a
+    # few kilobytes to a few hundred; anything past this is refused rather
+    # than decoded and stored.
+    typevariable MaxBytes 1048576
+
+    variable client
+    variable ServerConvertsVCard 0
+    variable VisibleJids
+    variable PendingVCardHash
+    variable PendingPubSubHash
+    variable RefetchedHash
+    variable ActiveTags
+
+    option -client -readonly yes
+
+    constructor args {
+        $self configurelist $args
+        set client $options(-client)
+        array set VisibleJids {}
+        set PendingVCardHash [dict create]
+        set PendingPubSubHash [dict create]
+        set RefetchedHash [dict create]
+        array set ActiveTags {}
+        $client pubsub handler urn:xmpp:avatar:metadata \
+            [mymethod OnMetadataNotification]
+        $client caps addFeature urn:xmpp:avatar:metadata+notify
+        $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
+        $client bus subscribe $self <Ready> [mymethod OnReady]
+        $client bus subscribe $self pubsub:<OwnInfo> [mymethod OnOwnInfo]
+    }
+
+    # VisibleJids survives: it tracks what the frontend displays, not the session.
+    method OnDisconnect {args} {
+        set PendingVCardHash [dict create]
+        set PendingPubSubHash [dict create]
+        set RefetchedHash [dict create]
+        set ServerConvertsVCard 0
+        array unset ActiveTags
+    }
+
+    # XEP-0398 support is per-account (the server acts for our own bare
+    # JID), so it is read off the account's own disco#info on every fresh
+    # session -- the one pubsub.tcl asks for every module -- rather than
+    # cached across accounts or across a server change.
+    method OnOwnInfo {args} {
+        set ServerConvertsVCard [expr {$PEP_VCARD_CONVERSION_FEATURE in [dict get $args -features]}]
+    }
+
+    destructor {
+        catch {$client bus unsubscribe $self}
+        catch {$client pubsub unhandler urn:xmpp:avatar:metadata}
+    }
+
+    # Return avatar metadata for a JID
+    tackymethod metadata {args} {
+        set jid [jid norm [jid noquery [dict get $args -jid]]]
+        set meta [$self Meta $jid]
+        if {$meta ne ""} {
+            return [list hash [dict get $meta hash] type [dict get $meta type] \
+                        bytes [dict get $meta bytes] \
+                        width [dict get $meta width] height [dict get $meta height]]
+        }
+        return {}
+    }
+
+    # Get raw avatar image bytes by hash
+    tackymethod data {args} {
+        set hash [dict get $args -hash]
+        [$client store] module_get [$client account_id] avatar_data $hash
+    }
+
+    # Fetch vCard avatar for a JID if not already cached.
+    method ensureVCard {jid} {
+        set jid [jid norm $jid]
+        if {[$self Meta $jid] eq ""} {
+            $self FetchVCard $jid
+        }
+    }
+
+    # Publish own avatar. -data is stored and sent verbatim - the frontend
+    # crops/scales/encodes before calling. -type/-width/-height describe those
+    # bytes and are advertised in the XEP-0084 <info>. XEP-0084 has every
+    # avatar carry an image/png: -data that is not one needs -png, the same
+    # picture as a PNG, published beside it (and it is the PNG's hash that
+    # names the avatar: the metadata item id, the cache, <Update>).
+    method publish {args} {
+        array set opts {-type image/png -width "" -height "" -png "" \
+                        -command "" -onerror "" -tag ""}
+        array set opts $args
+        if {$opts(-tag) ne ""} {
+            set ActiveTags($opts(-tag)) 1
+        }
+        # A failure before the wire still owes the caller an answer.
+        if {[catch {$self StartPublish [array get opts]} err]} {
+            $self Answer $opts(-tag) $opts(-onerror) $err
+        }
+    }
+
+    method StartPublish {optList} {
+        array set opts $optList
+        set acc $opts(-acc)
+        if {$opts(-data) eq ""} { error "avatar publish: -data is required" }
+
+        # One rendition per <info/> and data item, the PNG first.
+        set renditions {}
+        if {$opts(-type) ne "image/png"} {
+            if {$opts(-png) eq ""} {
+                error "avatar publish: XEP-0084 needs an image/png; -data is\
+                    $opts(-type), so give the PNG as -png"
+            }
+            lappend renditions [Rendition $opts(-png) image/png "" ""]
+        }
+        lappend renditions [Rendition $opts(-data) $opts(-type) \
+            $opts(-width) $opts(-height)]
+        set png [lindex $renditions 0]
+
+        # Always chain: data IQs -> wait for each result -> metadata IQ.
+        # Publishing metadata before the server confirms data storage
+        # causes races on ejabberd/MongooseIM where subscribers try to
+        # fetch data that isn't committed yet.
+        set publishCtx [list acc $acc renditions $renditions png $png]
+        $client emit avatar <Progress> -acc $acc -message "Uploading avatar data..."
+        $self PublishData $publishCtx 0 $opts(-tag) $opts(-command) $opts(-onerror)
+    }
+
+    # {data type bytes hash width height} of one image.
+    proc Rendition {data mime width height} {
+        dict create data $data type $mime bytes [string length $data] \
+            hash [::sha1::sha1 -hex $data] width $width height $height
+    }
+
+    # The <info/> of a rendition: id its SHA-1, bytes, type, and the size
+    # when the caller gave one (XEP-0084 §4.2.1).
+    proc InfoAttrs {r} {
+        set attrs [list -bytes [dict get $r bytes] -id [dict get $r hash] \
+            -type [dict get $r type]]
+        foreach k {width height} {
+            if {[dict get $r $k] ne ""} { lappend attrs -$k [dict get $r $k] }
+        }
+        return $attrs
+    }
+
+    # Data item $i of the renditions, id = its SHA-1, base64 without breaks.
+    method PublishData {publishCtx i tag command onerror} {
+        set r [lindex [dict get $publishCtx renditions] $i]
+        set base64Data [binary encode base64 -maxlen 0 [dict get $r data]]
+        $client pubsub publishItem urn:xmpp:avatar:data [j item -id [dict get $r hash] {
+            j data -ns urn:xmpp:avatar:data -body $base64Data
+        }] {} [mymethod OnDataPublished $publishCtx $i $tag $command $onerror]
+    }
+
+    method OnDataPublished {publishCtx i tag command onerror stanza} {
+        set type_ [xsearch $stanza -get @type]
+        if {$type_ eq "error"} {
+            $self Answer $tag $onerror \
+                [$self ErrorText $stanza "Avatar data publish failed"]
+            return
+        }
+        set renditions [dict get $publishCtx renditions]
+        if {$i + 1 < [llength $renditions]} {
+            $self PublishData $publishCtx [expr {$i + 1}] $tag $command $onerror
+            return
+        }
+        set acc [dict get $publishCtx acc]
+        $client emit avatar <Progress> -acc $acc -message "Updating metadata..."
+        # The metadata item id is the PNG's SHA-1 (XEP-0084 §4.2).
+        $client pubsub publishItem urn:xmpp:avatar:metadata \
+            [j item -id [dict get $publishCtx png hash] {
+                j metadata -ns urn:xmpp:avatar:metadata {
+                    foreach r $renditions { j info {*}[InfoAttrs $r] }
+                }
+            }] {} [mymethod OnPublishComplete $publishCtx $tag $command $onerror]
+    }
+
+    method OnPublishComplete {publishCtx tag command onerror stanza} {
+        if {[xsearch $stanza -get @type] eq "error"} {
+            $self Answer $tag $onerror \
+                [$self ErrorText $stanza "Avatar publish failed"]
+            return
+        }
+        # Cache locally and emit update so UI reflects the change
+        # immediately, without waiting for the server PEP echo: the PNG, as
+        # every reader of the metadata picks it.
+        set jid [dict get $publishCtx acc]
+        set png [dict get $publishCtx png]
+        set hash [dict get $png hash]
+        set rawData [dict get $png data]
+        $self Cache $jid $hash $rawData image/png [dict get $png bytes] \
+            [dict get $png width] [dict get $png height] pubsub
+        $client emit avatar <Update> -jid $jid -hash $hash
+        if {!$ServerConvertsVCard} {
+            $client vcard set_photo -type image/png -data $rawData
+        }
+        $self Answer $tag $command ""
+    }
+
+    # Disable own avatar: publish an empty <metadata/>.
+    method disable {args} {
+        array set opts {-command "" -onerror "" -tag ""}
+        array set opts $args
+        if {$opts(-tag) ne ""} {
+            set ActiveTags($opts(-tag)) 1
+        }
+        if {[catch {$self StartDisable [array get opts]} err]} {
+            $self Answer $opts(-tag) $opts(-onerror) $err
+        }
+    }
+
+    # The completion handler is unconditional: it drops the local copy.
+    method StartDisable {optList} {
+        array set opts $optList
+        $client pubsub publishItem urn:xmpp:avatar:metadata [j item {
+            j metadata -ns urn:xmpp:avatar:metadata
+        }] {} [mymethod OnDisableComplete $opts(-tag) $opts(-command) $opts(-onerror)]
+    }
+
+    method OnDisableComplete {tag command onerror stanza} {
+        if {[xsearch $stanza -get @type] eq "error"} {
+            $self Answer $tag $onerror \
+                [$self ErrorText $stanza "Avatar disable failed"]
+            return
+        }
+        $self Forget [jid norm [jid bare [$client cget -jid]]]
+        if {!$ServerConvertsVCard} {
+            $client vcard clear_photo
+        }
+        $self Answer $tag $command ""
+    }
+
+    # The server's <text>, or $fallback when it sent none.
+    method ErrorText {stanza fallback} {
+        set text [dict get [stanza_error $stanza] text]
+        if {$text eq ""} { return $fallback }
+        return $text
+    }
+
+    # Drop a JID's avatar and tell the frontend, but only if there was one:
+    # a JID with no cached avatar has nothing to update.
+    method Forget {jid} {
+        lassign [$self CachedRow $jid] old
+        set had [expr {$old ne ""}]
+        [$client store] commit [list [::tacky::storage::op_module_delete [$client account_id] \
+            avatar_meta $jid]]
+        $self Release $old
+        if {$had} {
+            $client emit avatar <Update> -jid $jid -hash ""
+        }
+    }
+
+    # Run a -command/-onerror prefix unless the call was cancelled by tag.
+    method Answer {tag callback message} {
+        if {$callback eq ""} return
+        if {$tag ne "" && ![info exists ActiveTags($tag)]} return
+        {*}$callback $message
+    }
+
+    method cancel {args} {
+        unset -nocomplain ActiveTags([dict get $args -tag])
+    }
+
+    # Seed the cache for any JID with no server round-trip: writes the rows a
+    # PEP arrival would. Empty -data clears. Bytes stored verbatim.
+    tackymethod inject {args} {
+        array set opts {-data "" -type image/png -width "" -height ""}
+        array set opts $args
+        set jid [jid norm [jid noquery [dict get $args -jid]]]
+        set rawData $opts(-data)
+
+        if {$rawData eq ""} {
+            $self Forget $jid
+            return ""
+        }
+
+        set hash [::sha1::sha1 -hex $rawData]
+        set bytes [string length $rawData]
+        set type_ $opts(-type)
+        set width $opts(-width)
+        set height $opts(-height)
+        # pubsub so an injected avatar outranks vCard presence, like a real one.
+        $self Cache $jid $hash $rawData $type_ $bytes $width $height pubsub
+        $client emit avatar <Update> -jid $jid -hash $hash
+        return $hash
+    }
+
+    method OnMetadataNotification {stanza} {
+        set from [jid norm [jid bare [xsearch $stanza -get @from]]]
+        $self ProcessMetadata $from $stanza
+    }
+
+    # Shared by PEP notifications (<event> wrapper) and the IQ result of a
+    # forced refresh (<pubsub> wrapper); the <metadata><info> shape is identical.
+    # The owning JID is passed in rather than read from @from, since a refresh
+    # result may omit it.
+    method ProcessMetadata {from stanza} {
+        set meta [lindex [xsearch $stanza event items item metadata] 0]
+        if {$meta eq ""} {
+            set meta [lindex [xsearch $stanza pubsub items item metadata] 0]
+        }
+        # No <metadata> element at all (e.g. a refresh against a JID with no PEP
+        # avatar node): leave any existing cached avatar untouched.  A real
+        # disable carries an empty-but-present <metadata/>, handled below.
+        if {$meta eq ""} return
+
+        # Empty metadata means the avatar was disabled.
+        set infos [xsearch $meta info]
+        if {[llength $infos] == 0} {
+            $self Forget $from
+            return
+        }
+        set info [PickInfo $infos]
+
+        lassign [xsearch $info -get {@id @type @bytes @width @height @url}] \
+            hash type_ bytes width height url
+        # The id is the image's SHA-1 in hex (XEP-0084 §4.2.1), and it is
+        # what the bytes are stored under - shared by every JID naming it - and
+        # what a frontend builds a path from.  Anything else is not an id.
+        set hash [string tolower $hash]
+        if {![regexp {^[0-9a-f]{40}$} $hash]} {
+            jlog error "Dropping avatar metadata from '$from' with id '$hash'" \
+                -stanza $stanza
+            return
+        }
+
+        # The schema's ints: a value that is not a size is no size.
+        foreach v {bytes width height} {
+            if {![regexp {^[0-9]{1,9}$} [set $v]]} { set $v "" }
+        }
+        if {$bytes ne "" && $bytes > $MaxBytes} {
+            jlog error "Dropping avatar metadata from '$from': $bytes bytes\
+                is over the $MaxBytes cap"
+            return
+        }
+
+        # Upsert metadata; a url says where the bytes are when they are not
+        # in the data node (XEP-0084 §4.2.1).
+        $self PutMeta $from $hash $type_ $bytes $width $height pubsub $url
+
+        # Check if data already cached
+        if {[$self HasBytes $hash]} {
+            $client emit avatar <Update> -jid $from -hash $hash
+        } elseif {[$self IsVisible $from]} {
+            $self FetchData $from $hash
+        } else {
+            dict set PendingPubSubHash $from $hash
+        }
+    }
+
+    # The <info/> to fetch of several renditions (XEP-0084 §4.2.1): the
+    # image/png every publisher must offer, from the data node (no url);
+    # else any rendition in the data node; else one over HTTPS, the PNG
+    # first. The first of each kind wins.
+    proc PickInfo {infos} {
+        foreach want {{png 0} {any 0} {png 1} {any 1}} {
+            lassign $want kind byUrl
+            foreach info $infos {
+                set url [xsearch $info -get @url]
+                if {($url ne "") != $byUrl} continue
+                if {$byUrl && ![string match -nocase https://* $url]} continue
+                if {$kind eq "png" && [xsearch $info -get @type] ne "image/png"} continue
+                return $info
+            }
+        }
+        # Nothing fetchable (a url that is not https): the first, which
+        # names the avatar and fetches nothing.
+        return [lindex $infos 0]
+    }
+
+    # Membership, not a count: the frontend collapses every tracker of a JID
+    # into one mark.  Every mark primes, not only the first: a frontend rebuilt
+    # over a backend that kept running - the ordinary Android lifecycle - has no
+    # other way back to what the cache holds.
+    method visible {args} {
+        set jid [jid norm [jid noquery [dict get $args -jid]]]
+        set VisibleJids($jid) 1
+
+        set fetching 0
+        if {[dict exists $PendingVCardHash $jid]} {
+            dict unset PendingVCardHash $jid
+            $self FetchVCard $jid
+            set fetching 1
+        }
+        if {[dict exists $PendingPubSubHash $jid]} {
+            set hash [dict get $PendingPubSubHash $jid]
+            dict unset PendingPubSubHash $jid
+            $self FetchData $jid $hash
+            set fetching 1
+        }
+        if {!$fetching} {
+            $self PrimeFromCache $jid
+        }
+    }
+
+    # Contacts get a PEP re-push every connect; a room's vCard avatar is only
+    # fetched on a cache miss at join, so without this a cached room avatar
+    # never reaches the frontend again.
+    method PrimeFromCache {jid} {
+        lassign [$self CachedRow $jid] hash source
+        if {$hash eq ""} return
+        if {[$self HasBytes $hash]} {
+            $client emit avatar <Update> -jid $jid -hash $hash
+            return
+        }
+        $self RefetchMissing $jid $hash $source
+    }
+
+    # A row whose bytes are missing is fetched rather than skipped.  The
+    # metadata is written when the hash is announced and the bytes arrive after,
+    # so a fetch that failed - or a process that ended in between - leaves an
+    # entry naming an image nothing holds.  The pending-hash dicts are what would
+    # normally re-ask, and they do not survive the session.  <Update> still waits
+    # for the bytes: it is emitted from the fetch, as everywhere else.
+    #
+    # Once per session per hash, like those dicts: marks come round every time
+    # the frontend rebuilds a list, while a row the server would not serve stays
+    # unservable.
+    method RefetchMissing {jid hash source} {
+        if {[dict exists $RefetchedHash $jid]
+            && [dict get $RefetchedHash $jid] eq $hash} return
+        dict set RefetchedHash $jid $hash
+        if {$source eq "vcard"} {
+            $self FetchVCard $jid
+        } else {
+            $self FetchData $jid $hash
+        }
+    }
+
+    method HasBytes {hash} {
+        expr {[[$client store] module_get [$client account_id] avatar_data $hash] ne ""}
+    }
+
+    # ---- the cache: metadata per JID, bytes per hash, both as module state ----
+    #
+    # Metadata is keyed by the JID exactly as avatars are addressed, which for
+    # a room occupant is room@muc/nick; that is why it is module state rather
+    # than a PEP item, whose publisher is a bare JID.
+
+    # {hash type bytes width height source} for a JID, or "" when none is cached.
+    method Meta {jid} {
+        [$client store] module_get_text [$client account_id] avatar_meta $jid
+    }
+
+    method PutMeta {jid hash mime bytes width height source {url ""}} {
+        set old [lindex [$self CachedRow $jid] 0]
+        [$client store] commit [list [$self MetaOp $jid $hash $mime $bytes $width $height $source $url]]
+        $self Release $old $hash
+    }
+
+    method MetaOp {jid hash mime bytes width height source {url ""}} {
+        set meta [dict create hash $hash type $mime bytes $bytes \
+            width $width height $height source $source]
+        if {$url ne ""} { dict set meta url $url }
+        ::tacky::storage::op_module_put_text [$client account_id] avatar_meta $jid $meta
+    }
+
+    # Bytes and metadata in one group.
+    method Cache {jid hash data mime bytes width height source} {
+        set old [lindex [$self CachedRow $jid] 0]
+        [$client store] commit [list \
+            [::tacky::storage::op_module_put [$client account_id] avatar_data $hash $data] \
+            [$self MetaOp $jid $hash $mime $bytes $width $height $source]]
+        $self Release $old $hash
+    }
+
+    # A JID moved off $old (to $new, or to nothing): drop the bytes stored
+    # under $old unless another JID still names that image.  The walk over
+    # every metadata row happens only when a hash changes, which is rare.
+    method Release {old {new ""}} {
+        if {$old eq "" || $old eq $new} return
+        foreach {key value} [[$client store] module_prefix [$client account_id] avatar_meta] {
+            set meta [encoding convertfrom utf-8 $value]
+            if {[dict exists $meta hash] && [dict get $meta hash] eq $old} return
+        }
+        [$client store] commit [list \
+            [::tacky::storage::op_module_delete [$client account_id] avatar_data $old]]
+    }
+
+    # Base64 of $b64 decoded, or "" with a log line when it is past MaxBytes;
+    # the encoded length is checked first so an oversized payload is never
+    # decoded at all.
+    method Decode {jid b64} {
+        set b64 [string map {\n "" \r "" " " "" \t ""} $b64]
+        if {[string length $b64] > ($MaxBytes + 2) / 3 * 4} {
+            jlog error "Dropping avatar from '$jid': over the $MaxBytes byte cap"
+            return ""
+        }
+        return [::base64::decode $b64]
+    }
+
+    method PutData {hash data} {
+        [$client store] commit [list \
+            [::tacky::storage::op_module_put [$client account_id] avatar_data $hash $data]]
+    }
+
+    # The re-ask normally rides a mark, and a reconnect provokes none: the
+    # frontend that lived through it has no list to rebuild.  Rows the cache can
+    # serve are left alone; whoever marked them has their hash already.
+    method OnReady {args} {
+        foreach jid [array names VisibleJids] {
+            lassign [$self CachedRow $jid] hash source
+            if {$hash eq "" || [$self HasBytes $hash]} continue
+            $self RefetchMissing $jid $hash $source
+        }
+    }
+
+    method invisible {args} {
+        set jid [jid norm [jid noquery [dict get $args -jid]]]
+        unset -nocomplain VisibleJids($jid)
+    }
+
+    method IsVisible {jid} {
+        info exists VisibleJids($jid)
+    }
+
+    # XEP-0153: detect vCard avatar hash in presence.
+    # Compares to cached hash; triggers FetchVCard only if different.
+    # jid: bare JID for rooms, occupant JID (room@muc/nick) for participants.
+    # XEP-0084 wins: a JID whose avatar came from PEP ignores the legacy hash.
+    method OnVCardPresence {jid stanza} {
+        set jid [jid norm $jid]
+        set xNode [xsearch $stanza x -ns vcard-temp:x:update]
+        if {$xNode eq ""} return
+
+        lassign [$self CachedRow $jid] existing source
+
+        # XEP-0153 §3.2: no <photo> is a client not ready to advertise one,
+        # which says nothing; an empty <photo/> is no avatar.
+        if {[xsearch $stanza x -ns vcard-temp:x:update photo] eq ""} return
+        set hash [string trim [xsearch $stanza x -ns vcard-temp:x:update photo -get body]]
+        if {$hash eq ""} {
+            if {$existing ne "" && $source ne "pubsub"} {
+                $self Forget $jid
+            }
+            return
+        }
+
+        if {$existing eq $hash || $source eq "pubsub"} return
+        if {[$self IsVisible $jid]} {
+            $self FetchVCard $jid
+        } else {
+            dict set PendingVCardHash $jid $hash
+        }
+    }
+
+    method FetchVCard {jid} {
+        $client iq request -to $jid -payload \
+            [j vCard -ns vcard-temp] \
+            -command [mymethod OnVCardResult $jid]
+    }
+
+    method CachedRow {jid} {
+        set meta [$self Meta $jid]
+        if {$meta ne ""} {
+            return [list [dict get $meta hash] [dict get $meta source]]
+        }
+        return [list "" ""]
+    }
+
+    method OnVCardResult {jid stanza} {
+        if {[xsearch $stanza -get @type] eq "error"} return
+
+        if {[lindex [$self CachedRow $jid] 1] eq "pubsub"} return
+
+        set base64Data [xsearch $stanza vCard PHOTO BINVAL -get body]
+        if {$base64Data eq ""} return
+
+        set type_ [xsearch $stanza vCard PHOTO TYPE -get body]
+        if {$type_ eq ""} { set type_ "image/png" }
+
+        set rawData [$self Decode $jid $base64Data]
+        if {$rawData eq ""} return
+        set hash [::sha1::sha1 -hex $rawData]
+
+        set bytes [string length $rawData]
+        $self Cache $jid $hash $rawData $type_ $bytes 0 0 vcard
+
+        $client emit avatar <Update> -jid $jid -hash $hash
+    }
+
+    # Force a re-fetch from the server, bypassing the hash cache.  Re-requests
+    # the PEP metadata node; the result is parsed by the same code as a PEP
+    # notification, which then re-fetches the data when the hash differs.
+    method refresh {args} {
+        set jid [jid norm [jid noquery [dict get $args -jid]]]
+        $client iq request -to $jid -payload \
+            [j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:avatar:metadata
+            }] -command [mymethod OnRefreshResult $jid [dict getdef $args -command ""] \
+                [dict getdef $args -onerror ""]]
+    }
+
+    # A tokened `refresh` hears $command with "" once the metadata is read
+    # (the image itself, when it changed, follows as <Changed>), or $onerror
+    # with the refusal.
+    method OnRefreshResult {jid command onerror stanza} {
+        if {[xsearch $stanza -get @type] eq "error"} {
+            if {$onerror ne ""} {
+                set err [stanza_error $stanza]
+                set text [dict get $err text]
+                if {$text eq ""} { set text [dict get $err condition] }
+                {*}$onerror "Could not refresh the avatar of $jid: $text"
+            }
+            return
+        }
+        $self ProcessMetadata $jid $stanza
+        if {$command ne ""} { {*}$command "" }
+    }
+
+    # Fetch the current avatar image from the data node.  We request the
+    # latest item rather than the item whose id equals $hash: XEP-0084 says
+    # the data item id should be the image SHA-1 (matching the metadata info
+    # id), but some servers (e.g. yax.im via mod_vcard_legacy) store the data
+    # under a different id, so a by-id request comes back empty.  $hash is
+    # still the key we store under, so the metadata->data join stays intact.
+    method FetchData {jid hash} {
+        set meta [$self Meta $jid]
+        if {$meta ne "" && [dict get $meta hash] eq $hash
+                && [dict exists $meta url] && [dict get $meta url] ne ""} {
+            $self FetchUrl $jid $hash [dict get $meta url]
+            return
+        }
+        $client iq request -to $jid -payload \
+            [j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:avatar:data -max_items 1
+            }] -command [mymethod OnDataResult $jid $hash 0]
+    }
+
+    # The newest item is not the image asked for when the node holds more
+    # than one rendition (a JPEG published after the PNG): the item under
+    # the announced id is asked for once more.
+    method FetchDataById {jid hash} {
+        $client iq request -to $jid -payload \
+            [j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:avatar:data { j item -id $hash }
+            }] -command [mymethod OnDataResult $jid $hash 1]
+    }
+
+    method OnDataResult {jid hash byId stanza} {
+        set type_ [xsearch $stanza -get @type]
+        if {$type_ eq "error"} {
+            return
+        }
+
+        set base64Data [xsearch $stanza pubsub items item data -get body]
+        if {$base64Data eq ""} {
+            return
+        }
+
+        set rawData [$self Decode $jid $base64Data]
+        if {$rawData eq ""} return
+
+        # The bytes are stored under the hash the metadata announced, and one
+        # stored copy serves every JID announcing that hash: bytes that are
+        # not that image would replace it for all of them.
+        if {[::sha1::sha1 -hex $rawData] ne $hash} {
+            if {!$byId} {
+                $self FetchDataById $jid $hash
+                return
+            }
+            jlog error "Dropping avatar data from '$jid': not the image $hash" \
+                -stanza $stanza
+            return
+        }
+
+        $self PutData $hash $rawData
+
+        $client emit avatar <Update> -jid $jid -hash $hash
+    }
+
+    # A rendition published by url (XEP-0084 §4.2.1), fetched as every
+    # automatic download is (http.tcl -auto: https, and the account's
+    # domain unless attachment_autofetch_foreign says any host), at most
+    # MaxBytes, and kept only when its SHA-1 is the announced id.
+    variable UrlSeq 0
+    method FetchUrl {jid hash url} {
+        # A peer's url: never in the clear, not even to "this machine".
+        if {![string match -nocase https://* $url]} {
+            $self OnUrlError $jid $url "not an https URL"
+            return
+        }
+        set acc [jid norm [jid bare [$client cget -jid]]]
+        if {[catch {
+            [$client cget -taco] http download -id avatar-[incr UrlSeq]-$hash \
+                -url $url -acc $acc -auto 1 -max_bytes $MaxBytes \
+                -command [mymethod OnUrlResult $jid $hash $url] \
+                -onerror [mymethod OnUrlError $jid $url]
+        } err]} {
+            $self OnUrlError $jid $url $err
+        }
+    }
+
+    method OnUrlError {jid url why} {
+        jlog inform "avatar: not fetching $jid's avatar from $url: $why"
+    }
+
+    method OnUrlResult {jid hash url result} {
+        set status [dict get $result status]
+        if {$status < 200 || $status >= 300} {
+            $self OnUrlError $jid $url "HTTP $status"
+            return
+        }
+        set rawData [dict get $result data]
+        if {[::sha1::sha1 -hex $rawData] ne $hash} {
+            jlog error "Dropping avatar from '$jid' at $url: not the image $hash"
+            return
+        }
+        $self PutData $hash $rawData
+        $client emit avatar <Update> -jid $jid -hash $hash
+    }
+
+}

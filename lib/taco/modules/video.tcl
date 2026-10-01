@@ -1,0 +1,74 @@
+# Process-global camera selection. Mirrors audio.tcl: cameras belong to
+# the machine, not an XMPP account, so enumeration and the preferred
+# camera live here on taco_type.
+#
+# tacky video enumerate_cameras  ?-command $cb?
+#   ;# $cb receives a list of {name <str> id <str> facing <int>}. Empty on a
+#   ;# backend that does not declare the `cameras` capability.
+# tacky video get_preferred_camera ?-command $cb?
+#   ;# "" means "let the backend pick" (rtc-mv takes the first V4L2 device,
+#   ;# or the test source).
+# tacky video set_preferred_camera -id $id
+#   ;# persists, hot-swaps the camera on every live video call, emits
+#   ;# <PreferredCamera>.
+#
+# tacky listen video <PreferredCamera> $cmd  ;# -id $id
+#
+# Preference is stored in the shared `setting` table under `video_camera`.
+# An id the active backend does not recognise falls back to that backend's
+# default camera, the same way audio device preferences do.
+
+package require tackymedia
+
+snit::type taco_video {
+    option -taco -default ""
+
+    # Where a synchronous backend's camera list lands, see enumerate_cameras.
+    variable Enumerated {}
+
+    constructor args {
+        $self configurelist $args
+    }
+
+    # Plain method, not tackymethod: asynchronous, for the reasons in
+    # taco_audio's enumerate_devices.
+    method enumerate_cameras {args} {
+        set cmd ""
+        if {[dict exists $args -command]} { set cmd [dict get $args -command] }
+        set Enumerated {}
+        if {[::tacky::media capability cameras]} {
+            if {$cmd ne ""} {
+                ::tacky::media enumerateCameras -command $cmd
+                return
+            }
+            ::tacky::media enumerateCameras -command [mymethod Collected]
+        }
+        if {$cmd ne ""} {
+            uplevel #0 [list {*}$cmd $Enumerated]
+            return
+        }
+        return $Enumerated
+    }
+
+    method Collected {result} {
+        set Enumerated $result
+    }
+
+    tackymethod get_preferred_camera {args} {
+        return [$options(-taco) setting get -key video_camera]
+    }
+
+    tackymethod set_preferred_camera {args} {
+        array set opts {-id ""}
+        array set opts $args
+        $options(-taco) setting set -key video_camera -value $opts(-id)
+        foreach jid [$options(-taco) account list] {
+            set client [$options(-taco) account live_client -acc $jid]
+            if {$client eq ""} continue
+            $client calls apply_preferred_camera -id $opts(-id)
+
+        }
+        $options(-taco) emit video <PreferredCamera> -id $opts(-id)
+        return
+    }
+}

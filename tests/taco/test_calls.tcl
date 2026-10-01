@@ -1,0 +1,823 @@
+# Unit tests for taco_calls
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+package require tacky::callshelpers
+
+set calls_env [tacky_env -mock conn -capture-emit 1 -taco-client {
+    -host test.example.com -port 5222
+    -username user -password pass -resource res
+} -bound-jid user@test.example.com/res]
+
+set PEER peer@example.com/phone
+
+# -- Helpers --
+
+# The JMI action carried by a written message, with its sid.
+proc calls_jmi_sent {stanza} {
+    set ns urn:xmpp:jingle-message:0
+    foreach action {propose proceed ringing reject retract} {
+        set child [xsearch $stanza $action -ns $ns -get node]
+        if {$child ne ""} { return [list $action [xsearch $child -get @id]] }
+    }
+    return ""
+}
+
+proc calls_error_condition {stanza} {
+    set node [xsearch $stanza error * \
+        -ns urn:ietf:params:xml:ns:xmpp-stanzas -get node]
+    if {$node eq ""} { return "" }
+    return [dict get $node tag]
+}
+
+# The stanza condition and the XEP-0166 Jingle condition beside it.
+proc calls_jingle_error {stanza} {
+    list [calls_error_condition $stanza] \
+        [xsearch $stanza error * -ns urn:xmpp:jingle:errors:1 -get tag]
+}
+
+# Accept an inbound propose, leaving the call proceeded with no pc yet.
+proc calls_accepted {sid peer} {
+    c.conn feed [calls_jmi_in propose $sid $peer]
+    c.calls accept -sid $sid
+    c.conn clear
+}
+
+proc calls_session_iq {action sid from} {
+    j iq -type set -from $from -to user@test.example.com -id si1 {
+        j jingle -ns urn:xmpp:jingle:1 -action $action -sid $sid {
+            j content -creator initiator -name audio {
+                j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio {
+                    j payload-type -id 111 -name opus -clockrate 48000 -channels 2
+                }
+            }
+        }
+    }
+}
+
+proc calls_transport_info_flood {sid from count} {
+    j iq -type set -from $from -to user@test.example.com -id ti2 {
+        j jingle -ns urn:xmpp:jingle:1 -action transport-info -sid $sid {
+            j content -creator initiator -name audio {
+                j transport -ns urn:xmpp:jingle:transports:ice-udp:1 {
+                    for {set i 1} {$i <= $count} {incr i} {
+                        j candidate -foundation $i -component 1 -protocol udp \
+                            -priority 2122260222 -ip 192.0.2.1 \
+                            -port [expr {50000 + $i}] -type host
+                    }
+                }
+            }
+        }
+    }
+}
+
+proc calls_transport_info {sid from} {
+    j iq -type set -from $from -to user@test.example.com -id ti1 {
+        j jingle -ns urn:xmpp:jingle:1 -action transport-info -sid $sid {
+            j content -creator initiator -name audio {
+                j transport -ns urn:xmpp:jingle:transports:ice-udp:1 {
+                    j candidate -foundation 1 -component 1 -protocol tcp \
+                        -priority 2122260223 -ip 192.0.2.9 -port 9 -type host
+                    j candidate -foundation 2 -component 1 -protocol udp \
+                        -priority 2122260222 -ip 192.0.2.1 -port 54321 -type host
+                }
+            }
+        }
+    }
+}
+
+# -- Outbound JMI --
+
+test calls-start-proposes {start rings the bare JID and emits <Outgoing>} \
+    {*}$calls_env -body {
+        set sid [c.calls start -to peer@example.com/phone]
+        set m [calls_last_written]
+        set desc [xsearch $m propose description \
+            -ns urn:xmpp:jingle:apps:rtp:1 -get @media]
+        string map [list $sid SID] [list \
+            [regexp {^tk-[0-9a-f]{32}$} $sid] \
+            [calls_jmi_sent $m] \
+            [xsearch $m -get @to] \
+            $desc \
+            [calls_events]]
+    } -result [list 1 {propose SID} peer@example.com audio \
+        {{<Outgoing> -sid SID -to peer@example.com}}]
+
+test calls-hangup-while-proposed-retracts {a call cancelled before proceed retracts} \
+    {*}$calls_env -body {
+        set sid [c.calls start -to peer@example.com]
+        c.conn clear
+        c.calls hangup -sid $sid
+        string map [list $sid SID] [list \
+            [calls_jmi_sent [calls_last_written]] \
+            [dict exists [calls_state] $sid] \
+            [lindex [calls_events] end]]
+    } -result [list {retract SID} 0 {<Ended> -sid SID -outcome unanswered -direction out -duration_ms 0 -video 0}]
+
+test calls-reject-while-proposed-retracts {rejecting a call we placed retracts it} \
+    {*}$calls_env -body {
+        set sid [c.calls start -to peer@example.com]
+        c.conn clear
+        c.calls reject -sid $sid
+        string map [list $sid SID] [list \
+            [calls_jmi_sent [calls_last_written]] \
+            [dict exists [calls_state] $sid] \
+            [lindex [calls_events] end]]
+    } -result [list {retract SID} 0 {<Ended> -sid SID -outcome unanswered -direction out -duration_ms 0 -video 0}]
+
+# -- Inbound JMI --
+
+test calls-propose-alerts {an inbound propose replies <ringing> and emits <Incoming>} \
+    {*}$calls_env -body {
+        c.conn feed [calls_jmi_in propose tk-in1 $::PEER]
+        list \
+            [calls_jmi_sent [calls_last_written]] \
+            [dict get [dict get [calls_state] tk-in1] state] \
+            [calls_events]
+    } -result {{ringing tk-in1} ringing {{<Incoming> -sid tk-in1 -from peer@example.com -video 0}}}
+
+test calls-propose-carbon-ignored {our own propose carboned back is not a new call} \
+    {*}$calls_env -body {
+        c.conn clear
+        c.conn feed [calls_jmi_in propose tk-in2 user@test.example.com/other]
+        list [calls_state] [c.conn get_written] [calls_events]
+    } -result {{} {} {}}
+
+test calls-propose-duplicate-ignored {a repeated sid does not re-ring} \
+    {*}$calls_env -body {
+        c.conn feed [calls_jmi_in propose tk-in3 $::PEER]
+        c.conn clear
+        c.conn feed [calls_jmi_in propose tk-in3 $::PEER]
+        list [c.conn get_written] [llength [calls_events]]
+    } -result {{} 1}
+
+test calls-accept-proceeds {accept answers <proceed> and latches proceeded} \
+    {*}$calls_env -body {
+        c.conn feed [calls_jmi_in propose tk-in4 $::PEER]
+        c.conn clear
+        c.calls accept -sid tk-in4
+        list \
+            [calls_jmi_sent [calls_last_written]] \
+            [dict get [dict get [calls_state] tk-in4] state]
+    } -result {{proceed tk-in4} proceeded}
+
+test calls-reject-declines {reject answers <reject>, ends the call and forgets it} \
+    {*}$calls_env -body {
+        c.conn feed [calls_jmi_in propose tk-in5 $::PEER]
+        c.conn clear
+        c.calls reject -sid tk-in5
+        list \
+            [calls_jmi_sent [calls_last_written]] \
+            [dict exists [calls_state] tk-in5] \
+            [lindex [calls_events] end]
+    } -result {{reject tk-in5} 0 {<Ended> -sid tk-in5 -outcome declined -direction in -duration_ms 0 -video 0}}
+
+# -- Multi-device carbons --
+
+test calls-proceed-by-sibling-ends-ring {another of our resources answering stops our ring} \
+    {*}$calls_env -body {
+        c.conn feed [calls_jmi_in propose tk-in6 $::PEER]
+        c.conn clear
+        c.conn feed [calls_jmi_in proceed tk-in6 user@test.example.com/desktop]
+        list \
+            [dict exists [calls_state] tk-in6] \
+            [lindex [calls_events] end]
+    } -result {0 {<Ended> -sid tk-in6 -outcome other_device -direction in -duration_ms 0 -video 0}}
+
+test calls-reject-by-sibling-ends-ring {another of our resources declining stops our ring} \
+    {*}$calls_env -body {
+        c.conn feed [calls_jmi_in propose tk-in7 $::PEER]
+        c.conn clear
+        c.conn feed [calls_jmi_in reject tk-in7 user@test.example.com/desktop]
+        list \
+            [dict exists [calls_state] tk-in7] \
+            [lindex [calls_events] end]
+    } -result {0 {<Ended> -sid tk-in7 -outcome other_device -direction in -duration_ms 0 -video 0}}
+
+# -- XEP-0353 details --
+
+proc calls_jmi_child {stanza action} {
+    xsearch $stanza $action -ns urn:xmpp:jingle-message:0 -get node
+}
+
+test calls-jmi-messages-carry-store-and-reasons {every JMI message has the store hint; a retract says cancel and a reject decline} \
+    {*}$calls_env -body {
+        set sid [c.calls start -to peer@example.com]
+        set propose [calls_last_written]
+        c.calls hangup -sid $sid
+        set retract [calls_last_written]
+        c.conn feed [calls_jmi_in propose tk-st1 $::PEER]
+        set ringing [calls_last_written]
+        c.calls reject -sid tk-st1
+        set reject [calls_last_written]
+        list [lmap m [list $propose $retract $ringing $reject] {
+                expr {[xsearch $m store -ns urn:xmpp:hints -get node] ne ""} }] \
+            [xsearch [calls_jmi_child $retract retract] reason * -get tag] \
+            [xsearch [calls_jmi_child $reject reject] reason * -get tag]
+    } -result {{1 1 1 1} cancel decline}
+
+test calls-retract-after-proceed-ends-the-call {a caller retracting after our proceed, before any session, ends the call at once as missed} \
+    {*}$calls_env -body {
+        calls_accepted tk-rp1 $::PEER
+        c.conn feed [calls_jmi_in retract tk-rp1 $::PEER]
+        list [dict exists [calls_state] tk-rp1] [lindex [calls_events] end]
+    } -result {0 {<Ended> -sid tk-rp1 -outcome missed -direction in -duration_ms 0 -video 0}}
+
+test calls-accept-from-a-sibling-ends-the-ring {the old <accept/> from another of our devices stops our ring as other_device} \
+    {*}$calls_env -body {
+        c.conn feed [calls_jmi_in propose tk-ac1 $::PEER]
+        c.conn feed [calls_jmi_in accept tk-ac1 user@test.example.com/desktop]
+        set sibling [list [dict exists [calls_state] tk-ac1] [lindex [calls_events] end]]
+        c.conn feed [calls_jmi_in propose tk-ac2 $::PEER]
+        c.conn feed [calls_jmi_in accept tk-ac2 $::PEER]
+        list $sibling [dict get [calls_state] tk-ac2 state]
+    } -result {{0 {<Ended> -sid tk-ac1 -outcome other_device -direction in -duration_ms 0 -video 0}} ringing}
+
+test calls-crossing-propose-with-the-higher-sid-is-rejected \
+    {their propose crossing ours with a higher sid is rejected with tie-break and expired, and does not ring} \
+    {*}$calls_env -body {
+        set sid [c.calls start -to peer@example.com]
+        c.conn clear
+        c.conn feed [calls_jmi_in propose "${sid}z" $::PEER]
+        set m [calls_last_written]
+        set r [calls_jmi_child $m reject]
+        string map [list $sid SID] [list [xsearch $r -get @id] [xsearch $m -get @to] \
+            [xsearch $r reason * -get tag] [expr {[xsearch $r tie-break -get node] ne ""}] \
+            [dict keys [calls_state]] [llength [lsearch -all -index 0 [calls_events] <Incoming>]]]
+    } -result {SIDz peer@example.com/phone expired 1 SID 0}
+
+test calls-crossing-propose-with-the-lower-sid-wins \
+    {their propose crossing ours with a lower sid wins: ours ends unanswered (tie-break) and theirs rings} \
+    {*}$calls_env -body {
+        set sid [c.calls start -to peer@example.com]
+        c.conn feed [calls_jmi_in propose tk-0 $::PEER]
+        string map [list $sid SID] [list [dict keys [calls_state]] \
+            [lsearch -inline -index 0 [calls_events] <Ended>] \
+            [dict get [calls_state] tk-0 state]]
+    } -result {tk-0 {<Ended> -sid SID -outcome unanswered -direction out -duration_ms 0 -video 0} ringing}
+
+test calls-crossing-propose-with-the-same-sid-goes-to-the-lower-jid \
+    {proposes crossing with one sid are decided by JID: peer@example.com is below user@test.example.com, so theirs rings in place of ours} \
+    {*}$calls_env -body {
+        set sid [c.calls start -to peer@example.com]
+        c.conn feed [calls_jmi_in propose $sid $::PEER]
+        string map [list $sid SID] [list [dict get [calls_state] $sid initiator] \
+            [dict get [calls_state] $sid state] [lindex [lsearch -inline -index 0 [calls_events] <Ended>] 4]]
+    } -result {0 ringing unanswered}
+
+test calls-message-without-a-to-is-still-read {a JMI message the server delivered with no to attribute is handled, not refused} \
+    {*}$calls_env -body {
+        set m [calls_jmi_in propose tk-nt1 $::PEER]
+        dict unset m attrs to
+        c.conn feed $m
+        dict get [calls_state] tk-nt1 state
+    } -result ringing
+
+test calls-tie-break-reject-is-not-a-decline {a reject carrying tie-break ends our propose unanswered, not declined} \
+    {*}$calls_env -body {
+        set sid [c.calls start -to peer@example.com]
+        set m [calls_jmi_in reject $sid $::PEER]
+        set r [xsearch $m reject -ns urn:xmpp:jingle-message:0 -get node]
+        dict lappend r children [j tie-break -ns urn:xmpp:jingle-message:0]
+        dict set m children [list $r]
+        c.conn feed $m
+        dict get [lrange [lindex [calls_events] end] 1 end] -outcome
+    } -result unanswered
+
+proc calls_delayed_propose {sid from by age} {
+    set m [calls_jmi_in propose $sid $from]
+    set stamp [clock format [expr {[clock seconds] - $age}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+    dict lappend m children [j delay -ns urn:xmpp:delay -from $by -stamp $stamp]
+    return $m
+}
+
+test calls-stale-propose-does-not-ring {a propose our server held longer than a ring is logged missed, rings nobody and tells the caller nothing} \
+    {*}$calls_env -body {
+        c.conn clear
+        c.conn feed [calls_delayed_propose tk-old1 $::PEER test.example.com 600]
+        list [c.conn get_written] [llength [lsearch -all -index 0 [calls_events] <Incoming>]] \
+            [dict exists [calls_state] tk-old1] \
+            [lmap m [dict get [c message messagestore get latest peer@example.com] messages] {
+                dict get $m content state }]
+    } -result {{} 0 0 missed}
+
+test calls-sender-delay-is-not-trusted {a propose whose delay the sender stamped itself rings as a live one} \
+    {*}$calls_env -body {
+        c.conn feed [calls_delayed_propose tk-old2 $::PEER peer@example.com 600]
+        c.conn feed [calls_delayed_propose tk-old3 $::PEER test.example.com 5]
+        list [dict get [calls_state] tk-old2 state] [dict get [calls_state] tk-old3 state]
+    } -result {ringing ringing}
+
+test calls-late-second-proceed-is-retracted {a second resource of the peer proceeding after the first is sent a retract of its own} \
+    {*}$calls_env -body {
+        set sid [c.calls start -to peer@example.com]
+        c.conn feed [calls_jmi_in proceed $sid $::PEER]
+        c.conn clear
+        c.conn feed [calls_jmi_in proceed $sid peer@example.com/laptop]
+        set m [lindex [lsearch -all -inline -index 0 [lmap w [c.conn get_written] { list [dict get $w tag] $w }] message] end 1]
+        string map [list $sid SID] [list [xsearch $m -get @to] [calls_jmi_sent $m] \
+            [dict get [calls_state] $sid peer]]
+    } -result {peer@example.com/laptop {retract SID} peer@example.com/phone}
+
+# Carbons (XEP-0280): a sibling's own JMI message comes back as a <sent>
+# carbon, the peer's to a sibling as a <received> one.
+proc calls_carbon {kind inner} {
+    j message -from user@test.example.com -to user@test.example.com/res -type chat {
+        j $kind -ns urn:xmpp:carbons:2 {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j #as-is $inner
+            }
+        }
+    }
+}
+
+proc calls_jmi_out {action sid from to} {
+    set m [calls_jmi_in $action $sid $from]
+    dict set m attrs to $to
+    return $m
+}
+
+test calls-carbon-of-a-sibling-proceed-ends-the-ring {a sent carbon of another device's proceed stops our ring as other_device} \
+    {*}$calls_env -body {
+        c.conn feed [calls_jmi_in propose tk-cb1 $::PEER]
+        c.conn feed [calls_carbon sent [calls_jmi_out proceed tk-cb1 user@test.example.com/desktop $::PEER]]
+        list [dict exists [calls_state] tk-cb1] [lindex [lindex [calls_events] end] 0] \
+            [dict get [lrange [lindex [calls_events] end] 1 end] -outcome]
+    } -result {0 <Ended> other_device}
+
+test calls-carbon-of-a-sibling-reject-ends-the-ring {a sent carbon of another device's reject stops our ring as other_device} \
+    {*}$calls_env -body {
+        c.conn feed [calls_jmi_in propose tk-cb2 $::PEER]
+        c.conn feed [calls_carbon sent [calls_jmi_out reject tk-cb2 user@test.example.com/desktop $::PEER]]
+        dict get [lrange [lindex [calls_events] end] 1 end] -outcome
+    } -result other_device
+
+test calls-carbon-of-a-retract-to-a-sibling-is-not-ours {the peer's retract to the sibling that proceeded late, carboned to us, does not end the call we took} \
+    {*}$calls_env -body {
+        calls_accepted tk-cb3 $::PEER
+        c.conn feed [calls_carbon received [calls_jmi_out retract tk-cb3 $::PEER user@test.example.com/desktop]]
+        dict get [calls_state] tk-cb3 state
+    } -result proceeded
+
+test calls-forged-carbon-is-not-a-sibling {a carbon wrapper from another account is not our device's word} \
+    {*}$calls_env -body {
+        c.conn feed [calls_jmi_in propose tk-cb4 $::PEER]
+        set forged [calls_carbon sent [calls_jmi_out proceed tk-cb4 user@test.example.com/desktop $::PEER]]
+        dict set forged attrs from mallory@example.com/x
+        c.conn feed $forged
+        dict get [calls_state] tk-cb4 state
+    } -result ringing
+
+test calls-stranger-proceed-reject-retract-change-nothing {a proceed, reject or retract from another account is ignored on either side of a call} \
+    {*}$calls_env -body {
+        set sid [c.calls start -to peer@example.com]
+        c.conn feed [calls_jmi_in propose tk-sx1 other@example.com/pad]
+        set out {}
+        foreach action {proceed reject retract} {
+            c.conn feed [calls_jmi_in $action $sid stranger@example.com/x]
+            c.conn feed [calls_jmi_in $action tk-sx1 stranger@example.com/x]
+        }
+        list [dict get [calls_state] $sid state] [dict get [calls_state] $sid peer] \
+            [dict get [calls_state] tk-sx1 state]
+    } -result {proposed peer@example.com ringing}
+
+# -- Sender binding --
+
+test calls-ringing-binds-to-peer {only the called account's resources may report ringing} \
+    {*}$calls_env -body {
+        set sid [c.calls start -to peer@example.com]
+        c.conn feed [calls_jmi_in ringing $sid stranger@example.com/x]
+        set afterStranger [llength [calls_events]]
+        c.conn feed [calls_jmi_in ringing $sid $::PEER]
+        string map [list $sid SID] [list $afterStranger [lindex [calls_events] end]]
+    } -result [list 1 {<Ringing> -sid SID}]
+
+test calls-session-initiate-hides-unknown-sid \
+    {a guessed sid and a wrong sender get the same answer} \
+    {*}$calls_env -body {
+        calls_accepted tk-in8 $::PEER
+        c.conn feed [calls_session_iq session-initiate tk-nosuch $::PEER]
+        set unknown [calls_jingle_error [calls_last_written]]
+        c.conn feed [calls_session_iq session-initiate tk-in8 stranger@example.com/x]
+        set stranger [calls_jingle_error [calls_last_written]]
+        list $unknown $stranger
+    } -result {{item-not-found unknown-session} {item-not-found unknown-session}}
+
+# -- IQ ordering --
+
+test calls-session-initiate-needs-proceed {a session-initiate we never agreed to is out of order} \
+    {*}$calls_env -body {
+        c.conn feed [calls_jmi_in propose tk-in9 $::PEER]
+        c.conn clear
+        c.conn feed [calls_session_iq session-initiate tk-in9 $::PEER]
+        calls_jingle_error [calls_last_written]
+    } -result {unexpected-request out-of-order}
+
+test calls-session-accept-needs-pc {a session-accept with no pc yet is out of order} \
+    {*}$calls_env -body {
+        set sid [c.calls start -to peer@example.com]
+        c.conn clear
+        c.conn feed [calls_session_iq session-accept $sid $::PEER]
+        calls_jingle_error [calls_last_written]
+    } -result {unexpected-request out-of-order}
+
+test calls-session-accept-to-the-callee-is-out-of-order {only the initiator takes a session-accept} \
+    {*}$calls_env -body {
+        calls_accepted tk-acc1 $::PEER
+        c.conn feed [calls_session_iq session-accept tk-acc1 $::PEER]
+        calls_jingle_error [calls_last_written]
+    } -result {unexpected-request out-of-order}
+
+test calls-session-terminate-from-a-stranger-is-refused-unacked \
+    {a terminate from anyone but the peer is unknown-session, never acked, and the call goes on} \
+    {*}$calls_env -body {
+        calls_accepted tk-term1 $::PEER
+        c.conn feed [calls_session_iq session-terminate tk-term1 peer@example.com/laptop]
+        set other [calls_last_written]
+        c.conn feed [calls_session_iq session-terminate tk-term1 stranger@example.com/x]
+        set stranger [calls_last_written]
+        list [xsearch $other -get @type] [calls_jingle_error $other] \
+            [xsearch $stranger -get @type] [calls_jingle_error $stranger] \
+            [dict get [calls_state] tk-term1 state] [calls_events]
+    } -result {error {item-not-found unknown-session} error {item-not-found unknown-session} proceeded {{<Incoming> -sid tk-term1 -from peer@example.com -video 0}}}
+
+test calls-unknown-action-is-bad-request {an action XEP-0166 does not define is bad-request} \
+    {*}$calls_env -body {
+        calls_accepted tk-act1 $::PEER
+        c.conn feed [calls_session_iq session-dance tk-act1 $::PEER]
+        calls_jingle_error [calls_last_written]
+    } -result {bad-request {}}
+
+test calls-mid-session-action-before-the-session-is-out-of-order \
+    {a session-info, content-add or transport-replace before any session-initiate is out of order} \
+    {*}$calls_env -body {
+        calls_accepted tk-act2 $::PEER
+        set out {}
+        foreach action {session-info content-add transport-replace} {
+            c.conn feed [calls_session_iq $action tk-act2 $::PEER]
+            lappend out [calls_jingle_error [calls_last_written]]
+        }
+        set out
+    } -result {{unexpected-request out-of-order} {unexpected-request out-of-order} {unexpected-request out-of-order}}
+
+test calls-our-own-sid-as-an-initiate-is-a-tie-break \
+    {a session-initiate for a call we placed, once the peer proceeded, loses to ours: conflict and tie-break} \
+    {*}$calls_env -body {
+        set sid [c.calls start -to peer@example.com]
+        c.conn feed [calls_jmi_in proceed $sid $::PEER]
+        c.conn feed [calls_session_iq session-initiate $sid $::PEER]
+        calls_jingle_error [calls_last_written]
+    } -result {conflict tie-break}
+
+# -- transport-info --
+
+test calls-transport-info-skips-unusable-candidate \
+    {a tcp candidate is dropped; the udp one still buffers and the iq is acked} \
+    {*}$calls_env -body {
+        calls_accepted tk-test1 $::PEER
+        c.conn feed [calls_transport_info tk-test1 $::PEER]
+        set call [dict get [calls_state] tk-test1]
+        list \
+            [dict get $call pending_remote_candidates] \
+            [xsearch [calls_last_written] -get @type]
+    } -result {{{audio {candidate:2 1 udp 2122260222 192.0.2.1 54321 typ host}}} result}
+
+test calls-transport-info-buffer-capped {a peer cannot buffer candidates without bound} \
+    {*}$calls_env -body {
+        calls_accepted tk-in10 $::PEER
+        c.conn feed [calls_transport_info_flood tk-in10 $::PEER 100]
+        set call [dict get [calls_state] tk-in10]
+        list \
+            [llength [dict get $call pending_remote_candidates]] \
+            [xsearch [calls_last_written] -get @type]
+    } -result {64 result}
+
+# -- Peer connection state --
+
+test calls-pc-disconnected-warns {a faltering media path warns without ending the call} \
+    {*}$calls_env -body {
+        c.conn feed [calls_jmi_in propose tk-in11 $::PEER]
+        c.calls accept -sid tk-in11
+        c.calls OnPcState tk-in11 disconnected
+        list \
+            [lindex [calls_events] end] \
+            [dict get [dict get [calls_state] tk-in11] state]
+    } -result {{<Warning> -sid tk-in11 -reason {media path interrupted}} proceeded}
+
+# -- Stream reset --
+
+test calls-fresh-stream-ends-calls {a new session invalidates every sid we held} \
+    {*}$calls_env -body {
+        c.conn feed [calls_jmi_in propose tk-in12 $::PEER]
+        c.conn fire_ready 0
+        list [calls_state] [lindex [calls_events] end]
+    } -result {{} {<Ended> -sid tk-in12 -outcome failed -direction in -duration_ms 0 -video 0}}
+
+test calls-resumed-stream-keeps-calls {resumption keeps the session, so calls survive} \
+    {*}$calls_env -body {
+        c.conn feed [calls_jmi_in propose tk-in13 $::PEER]
+        c.conn fire_ready 1
+        dict get [dict get [calls_state] tk-in13] state
+    } -result ringing
+
+# -- Enumeration --
+
+test calls-list-empty {nothing in flight is an empty list, not an error} \
+    {*}$calls_env -body {
+        c.calls list
+    } -result {}
+
+test calls-list-outgoing {a call we placed reports outgoing, proposed and a bare peer} \
+    {*}$calls_env -body {
+        set sid [c.calls start -to peer@example.com/phone]
+        set rows [c.calls list]
+        string map [list $sid SID] [list [llength $rows] [lindex $rows 0]]
+    } -result {1 {sid SID peer peer@example.com direction outgoing state proposed peer_ringing 0 video_local 0 video_remote 0 held 0 audio_muted 0 video_muted 0 peer_held 0 peer_audio_muted 0 peer_video_muted 0 encryption none omemo_trust {} sas {} sas_emoji {} sas_names {}}}
+
+test calls-list-incoming {a call rung at us reports incoming, in tacky's own word for it} \
+    {*}$calls_env -body {
+        c.conn feed [calls_jmi_in propose tk-in20 $::PEER]
+        lindex [c.calls list] 0
+    } -result {sid tk-in20 peer peer@example.com direction incoming state ringing peer_ringing 0 video_local 0 video_remote 0 held 0 audio_muted 0 video_muted 0 peer_held 0 peer_audio_muted 0 peer_video_muted 0 encryption none omemo_trust {} sas {} sas_emoji {} sas_names {}}
+
+test calls-list-peer-ringing {a peer device alerting is recorded, and moves no state} \
+    {*}$calls_env -body {
+        set sid [c.calls start -to peer@example.com]
+        c.conn feed [calls_jmi_in ringing $sid $::PEER]
+        set entry [lindex [c.calls list] 0]
+        list [dict get $entry peer_ringing] [dict get $entry state] \
+            [dict get [dict get [calls_state] $sid] state]
+    } -result {1 proposed proposed}
+
+test calls-list-drops-ended {a call that ended is gone, so a snapshot never carries one} \
+    {*}$calls_env -body {
+        set sid [c.calls start -to peer@example.com]
+        c.calls hangup -sid $sid
+        c.calls list
+    } -result {}
+
+test calls-list-drops-on-fresh-stream {a new session leaves nothing to re-seed from} \
+    {*}$calls_env -body {
+        c.conn feed [calls_jmi_in propose tk-in21 $::PEER]
+        c.conn fire_ready 0
+        c.calls list
+    } -result {}
+
+test calls-list-two-calls {nothing caps this at one, and each call keeps its own direction} \
+    {*}$calls_env -body {
+        c.calls start -to peer@example.com
+        c.conn feed [calls_jmi_in propose tk-in22 other@example.com/tablet]
+        set out {}
+        foreach entry [c.calls list] {
+            lappend out [dict get $entry peer] [dict get $entry direction]
+        }
+        lsort -stride 2 $out
+    } -result {other@example.com incoming peer@example.com outgoing}
+
+# -- Codec filtering --
+
+test calls-filter-codecs-audio {non-opus payload-types are stripped from audio, other children kept} \
+    {*}$calls_env -body {
+        set jingle [j jingle -ns urn:xmpp:jingle:1 {
+            j content -creator initiator -name audio {
+                j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio {
+                    j payload-type -id 111 -name opus -clockrate 48000
+                    j payload-type -id 0 -name PCMU -clockrate 8000
+                    j payload-type -id 101 -name telephone-event -clockrate 8000
+                    j rtcp-mux -ns urn:xmpp:jingle:apps:rtp:1
+                }
+            }
+        }]
+        set filtered [c.calls FilterCodecs $jingle]
+        set desc [xsearch $filtered content description \
+            -ns urn:xmpp:jingle:apps:rtp:1 -get node]
+        list \
+            [xsearch $desc payload-type -gather @name] \
+            [llength [xsearch $desc rtcp-mux -gather node]]
+    } -result {opus 1}
+
+test calls-filter-codecs-video {video keeps VP8, drops H264/VP9/rtx} \
+    {*}$calls_env -body {
+        set jingle [j jingle -ns urn:xmpp:jingle:1 {
+            j content -creator initiator -name video {
+                j description -ns urn:xmpp:jingle:apps:rtp:1 -media video {
+                    j payload-type -id 96 -name VP8 -clockrate 90000
+                    j payload-type -id 98 -name VP9 -clockrate 90000
+                    j payload-type -id 102 -name H264 -clockrate 90000
+                    j payload-type -id 97 -name rtx -clockrate 90000
+                    j rtcp-mux -ns urn:xmpp:jingle:apps:rtp:1
+                }
+            }
+        }]
+        set filtered [c.calls FilterCodecs $jingle]
+        set desc [xsearch $filtered content description \
+            -ns urn:xmpp:jingle:apps:rtp:1 -get node]
+        xsearch $desc payload-type -gather @name
+    } -result {VP8}
+
+# -- The remote engine's reports do not count here --
+
+test calls-native-ignores-remote-reports {with the native engine, a page's reports are dropped} \
+    {*}$calls_env -body {
+        set sid [c.calls start -to peer@example.com]
+        c.conn clear
+        c.calls local_description -sid $sid -sdp "v=0\r\n" -type offer
+        c.calls local_candidate -sid $sid -candidate candidate:x -mid 0
+        c.calls media_state -sid $sid -state connected
+        c.calls media_failed -sid $sid -reason x
+        list [llength [c.conn get_written]] [dict get [calls_state] $sid state]
+    } -result {0 proposed}
+
+# -- What a call leaves behind ------------------------------------------------
+#
+# Every way a call ends names its outcome on <Ended>/<Failed> and writes one
+# row into the peer's chat, so history reads "Missed call" or "Outgoing call,
+# 3 min" the way Dino's does.
+
+# The call rows of a chat, newest first: {state direction duration_ms video sid}.
+proc calls_logged {peerBare} {
+    set out {}
+    foreach m [dict get [c message messagestore get latest $peerBare] messages] {
+        set c [dict get $m content]
+        if {[dict get $c type] ne "call"} continue
+        lappend out [list [dict get $c state] [dict get $c direction] \
+            [dict get $c duration_ms] [dict get $c video] [dict get $c sid]]
+    }
+    return $out
+}
+
+test calls-retracted-ring-is-a-missed-call {a caller who takes the call back leaves a missed call in the chat} \
+    {*}$calls_env -body {
+        c.conn feed [calls_jmi_in propose tk-log1 $PEER]
+        c.conn feed [calls_jmi_in retract tk-log1 $PEER]
+        set new [lmap e $::_emitted {
+            if {[lindex $e 0] ne "message" || [lindex $e 1] ne "<New>"} continue
+            dict get [dict get [lrange $e 2 end] -message] content type
+        }]
+        list [calls_logged peer@example.com] [lindex [calls_events] end] $new
+    } -result {{{missed in 0 0 tk-log1}} {<Ended> -sid tk-log1 -outcome missed -direction in -duration_ms 0 -video 0} call}
+
+test calls-peer-reject-is-declined {a callee's reject of our propose is logged as declined, outgoing} \
+    {*}$calls_env -body {
+        set sid [c.calls start -to peer@example.com]
+        c.conn feed [calls_jmi_in reject $sid $PEER]
+        calls_logged peer@example.com
+    } -match glob -result {{declined out 0 0 tk-*}}
+
+test calls-our-reject-is-declined-incoming {our own reject is logged as declined, incoming} \
+    {*}$calls_env -body {
+        c.conn feed [calls_jmi_in propose tk-log3 $PEER]
+        c.calls reject -sid tk-log3
+        calls_logged peer@example.com
+    } -result {{declined in 0 0 tk-log3}}
+
+test calls-sibling-answer-is-other-device {a sibling device answering is logged as other_device} \
+    {*}$calls_env -body {
+        c.conn feed [calls_jmi_in propose tk-log4 $PEER]
+        c.conn feed [calls_jmi_in proceed tk-log4 user@test.example.com/tablet]
+        calls_logged peer@example.com
+    } -result {{other_device in 0 0 tk-log4}}
+
+test calls-ring-times-out-as-missed {an incoming call nobody answers rings out as missed, with no reject sent} \
+    {*}$calls_env -body {
+        set ::taco_calls::RING_TIMEOUT_MS 40
+        try {
+            c.conn feed [calls_jmi_in propose tk-log5 $PEER]
+            c.conn clear
+            after 120 {set ::rang 1}; vwait ::rang
+            list [calls_logged peer@example.com] [llength [c.conn get_written]] \
+                [dict exists [calls_state] tk-log5]
+        } finally { set ::taco_calls::RING_TIMEOUT_MS 60000 }
+    } -result {{{missed in 0 0 tk-log5}} 0 0}
+
+test calls-answered-call-with-no-session-fails {a call we answered whose session-initiate never comes fails after the setup timeout, instead of staying proceeded} \
+    {*}$calls_env -body {
+        set ::taco_calls::SETUP_TIMEOUT_MS 40
+        try {
+            calls_accepted tk-setup1 $PEER
+            set before [dict get [calls_state] tk-setup1 state]
+            after 120 {set ::rang 1}; vwait ::rang
+            set term [xsearch [calls_last_written] jingle -get @action]
+            list $before [calls_logged peer@example.com] $term \
+                [dict exists [calls_state] tk-setup1]
+        } finally { set ::taco_calls::SETUP_TIMEOUT_MS 60000 }
+    } -result {proceeded {{failed in 0 0 tk-setup1}} session-terminate 0}
+
+test calls-answered-call-hung-up-is-not-failed-later {a call hung up before the setup timeout hears nothing more from it} \
+    {*}$calls_env -body {
+        set ::taco_calls::SETUP_TIMEOUT_MS 40
+        try {
+            calls_accepted tk-setup2 $PEER
+            c.calls hangup -sid tk-setup2
+            after 120 {set ::rang 1}; vwait ::rang
+            llength [lsearch -all -index 1 $::_emitted <Failed>]
+        } finally { set ::taco_calls::SETUP_TIMEOUT_MS 60000 }
+    } -result 0
+
+test calls-destroyed-module-leaves-no-timer-behind {a call ringing when the module is destroyed does not fire its ring timer into a command that is gone} \
+    {*}$calls_env -body {
+        set ::taco_calls::RING_TIMEOUT_MS 40
+        set saved [interp bgerror {}]
+        set ::calls_bg {}
+        interp bgerror {} [list apply {{msg opts} { lappend ::calls_bg $msg }}]
+        try {
+            c.conn feed [calls_jmi_in propose tk-gone1 $PEER]
+            c.calls destroy
+            after 120 {set ::rang 1}; vwait ::rang
+            set ::calls_bg
+        } finally {
+            interp bgerror {} $saved
+            set ::taco_calls::RING_TIMEOUT_MS 60000
+        }
+    } -result {}
+
+test calls-outgoing-times-out-as-unanswered {our propose nobody answers is retracted and logged unanswered} \
+    {*}$calls_env -body {
+        set ::taco_calls::RING_TIMEOUT_MS 40
+        try {
+            set sid [c.calls start -to peer@example.com]
+            c.conn clear
+            after 120 {set ::rang 1}; vwait ::rang
+            list [calls_logged peer@example.com] [calls_jmi_sent [calls_last_written]]
+        } finally { set ::taco_calls::RING_TIMEOUT_MS 60000 }
+    } -match glob -result {{{unanswered out 0 0 tk-*}} {retract tk-*}}
+
+test calls-logged-row-is-not-unread {a logged call is neither a message nor unread} \
+    {*}$calls_env -body {
+        c.conn feed [calls_jmi_in propose tk-log7 $PEER]
+        c.conn feed [calls_jmi_in retract tk-log7 $PEER]
+        set row [lindex [dict get [c message messagestore get latest peer@example.com] messages] 0]
+        list [dict get $row is_outgoing] [dict exists $row body] \
+            [dict get [c message messagestore unreadTally peer@example.com] unread]
+    } -result {0 0 0}
+
+
+# -- History --
+
+test calls-history-lists-logged-calls-newest-first {history is the logged calls across chats, newest first, as call rows} \
+    {*}$calls_env -body {
+        c message log_call -chat peer@example.com -call {state ended direction out duration_ms 5000 video 0 sid s1 reason ""}
+        after 2 {set ::_tick 1}; vwait ::_tick
+        c message log_call -chat other@example.com -call {state missed direction in duration_ms 0 video 1 sid s2 reason ""}
+        set rows [c.calls history]
+        list [llength $rows] \
+            [lmap r $rows { list [dict get $r chat_jid] [dict get $r content type] [dict get $r content state] }] \
+            [dict get [lindex $rows 0] content video]
+    } -result {2 {{other@example.com call missed} {peer@example.com call ended}} 1}
+
+test calls-history-pages-back {-limit and -before page through the log} \
+    {*}$calls_env -body {
+        foreach n {1 2 3} {
+            c message log_call -chat peer@example.com -call [list state ended direction out duration_ms $n video 0 sid s$n reason ""]
+            after 2 {set ::_tick 1}; vwait ::_tick
+        }
+        set first [c.calls history -limit 1]
+        set rest [c.calls history -before [dict get [lindex $first 0] timestamp]]
+        list [llength $first] [dict get [lindex $first 0] content duration_ms] \
+            [lmap r $rest { dict get $r content duration_ms }]
+    } -result {1 3 {2 1}}
+
+test calls-history-hide-leaves-the-row-out-and-tops-the-page-up {a hidden call is gone from history, the page still fills from further back, and the chat keeps its row} \
+    {*}$calls_env -body {
+        foreach n {1 2 3} {
+            c message log_call -chat peer@example.com -call [list state ended direction out duration_ms $n video 0 sid s$n reason ""]
+            after 2 {set ::_tick 1}; vwait ::_tick
+        }
+        set newest [lindex [c.calls history -limit 1] 0]
+        c.calls hide -chat peer@example.com -timestamp [dict get $newest timestamp]
+        set page [c.calls history -limit 2]
+        set chat [dict get [c message messagestore get latest peer@example.com] messages]
+        list [lmap r $page { dict get $r content duration_ms }] [llength $chat]
+    } -result {{2 1} 3}
+
+test calls-history-empty {no calls logged is an empty list, not an error} \
+    {*}$calls_env -body {
+        c.calls history
+    } -result {}
+
+# -- What we advertise --
+
+test calls-features-follow-the-backend {calls claim RTP, audio, JMI, DTLS and ICE only on a backend that carries a call, and video only with video} \
+    -body {
+        list [calls_features {audioCalls 0 videoCalls 0 dataChannel 0}] \
+            [calls_features {audioCalls 0 videoCalls 0 dataChannel 1}] \
+            [calls_features {audioCalls 1 videoCalls 0 dataChannel 1}] \
+            [lsort [calls_features {audioCalls 1 videoCalls 1 dataChannel 0}]]
+    } -result {urn:xmpp:jingle:1 {urn:xmpp:jingle:1 urn:xmpp:jingle:apps:dtls:0 urn:xmpp:jingle:transports:ice-udp:1} {urn:xmpp:jingle:1 urn:xmpp:jingle:apps:rtp:1 urn:xmpp:jingle:apps:rtp:audio urn:xmpp:jingle-message:0 urn:xmpp:jingle:apps:dtls:0 urn:xmpp:jingle:transports:ice-udp:1} {urn:xmpp:jingle-message:0 urn:xmpp:jingle:1 urn:xmpp:jingle:apps:dtls:0 urn:xmpp:jingle:apps:rtp:1 urn:xmpp:jingle:apps:rtp:audio urn:xmpp:jingle:apps:rtp:video urn:xmpp:jingle:transports:ice-udp:1}}
+
+test calls-stub-backend-advertises-no-call \
+    {over the lib/stubs stand-ins (the natives refusing) the datachannel backend claims no call, so neither does calls} \
+    -body {
+        set saved {}
+        foreach ns {rtc audio video} {
+            set v ::tacky::media::datachannel::${ns}::stub
+            lappend saved $v [expr {[info exists $v] ? [set $v] : ""}]
+            set $v 1
+        }
+        try {
+            set caps [::tacky::media::datachannel::Capabilities]
+            list [dict get $caps audioCalls] [dict get $caps videoCalls] [calls_features $caps]
+        } finally {
+            foreach {v old} $saved { if {$old eq ""} { unset -nocomplain $v } else { set $v $old } }
+        }
+    } -result {0 0 urn:xmpp:jingle:1}

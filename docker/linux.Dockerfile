@@ -1,0 +1,85 @@
+# libtacky's own build image: the backend compiled and tested against Debian
+# stable with nothing of the machine it runs on (ARCHITECTURE.md §9.2 in the
+# workspace: the backend is self-contained and depends on nothing outside
+# this repository). The toolchain layers of the workspace's
+# docker/linux.Dockerfile, without the clients' (no Qt, no AppImage tooling,
+# no Go, no PostgreSQL):
+#
+#   build-essential, cmake, ninja, ccache   the C and C++ halves (LibreSSL,
+#                        tacky-omemo, libdatachannel, rtc-ma, rtc-mv, the Tcl
+#                        extensions) and the bundled interpreter
+#   rustc, cargo         Debian's own 1.85, the floor the crates claim
+#   tcl9.0, tcl9.0-dev   the interpreter the suites and ext-tcl9/ run on
+#   tdom, tcllib         tests/taco/xmlpeer.tcl plays the server with tdom
+#   tk9.0, xvfb, xauth   the Tk half of rtc-mv's viewer and the Tk client's
+#                        smoke test, headless
+#   nasm, patch, zip     libvpx's assembly, the interpreter build's patches,
+#                        Tk's configure
+#   libx11-dev & co.     Tk built into the bundled interpreter (tacky-tk)
+#   libspeexdsp-dev      rtc-ma includes <speex/speex_jitter.h>
+#   no libssl-dev: the crypto library is LibreSSL, built from its pinned
+#   tarball by deps.mk; leaving OpenSSL out proves nothing reaches for it.
+#   emscripten, nodejs   the wasm floor (make release's libtacky-wasm) and
+#                        tclemnotify's suite, which runs a wasm Tcl under node
+#
+# Driven by docker/run.sh; the image is libtacky-build:linux, never the
+# workspace's another-im-build tags.
+FROM docker.io/library/debian:trixie-slim@sha256:d7e12182ce18b85b93007c1dedf31f2d29e01ccf3182cc4017c709b6259bc132
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        build-essential pkg-config cmake ninja-build ccache \
+        git curl ca-certificates zip unzip xz-utils bzip2 file patch \
+        diffutils nasm python3 \
+        rustc cargo \
+        tcl9.0 tcl9.0-dev tdom tcllib tk9.0 xvfb xauth \
+        zlib1g-dev libspeexdsp-dev \
+        libx11-dev libxext-dev libxss-dev libxft-dev libxcursor-dev \
+        libfontconfig-dev libfreetype-dev \
+        emscripten nodejs \
+        llvm-19 \
+    && rm -rf /var/lib/apt/lists/*
+
+# The interpreter the makefiles read (deps.mk: TCLSH9, TCL9_INCLUDE,
+# TCL9_STUB default to these when set). Debian stable is a minor version
+# behind the reference machine's 9.1, which is the point: every extension is a
+# stubs build and must load into either.
+ENV ANOTHER_IM_TCLSH9=/usr/bin/tclsh9.0
+ENV ANOTHER_IM_TCL9_INCLUDE=/usr/include/tcl9.0
+ENV ANOTHER_IM_TCL9_STUB=/usr/lib/x86_64-linux-gnu/libtclstub9.0.a
+ENV PATH=/usr/lib/ccache:$PATH
+
+# A second Rust, for wasm only: Debian's rustc has no wasm32-unknown-emscripten
+# std, so rustup installs the same version with that one target under /opt,
+# off PATH, and the wasm build is handed its cargo and rustc by name.
+ARG RUST_WASM_VERSION=1.85.1
+ENV RUSTUP_HOME=/opt/rust-wasm/rustup
+# rustup-init itself pinned by version and checksum, as common.Dockerfile
+# pins it (until 2026-09-29 this ran https://sh.rustup.rs, whatever it served
+# that day: the review's M5).
+ARG RUSTUP_VERSION=1.29.1
+ARG RUSTUP_SHA256=dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71
+RUN curl -fsSL -o /tmp/rustup-init \
+        https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init \
+    && printf '%s  %s\n' "${RUSTUP_SHA256}" /tmp/rustup-init | sha256sum -c - \
+    && chmod +x /tmp/rustup-init \
+    && CARGO_HOME=/opt/rust-wasm/cargo RUSTUP_INIT_SKIP_PATH_CHECK=yes \
+       /tmp/rustup-init -y --no-modify-path \
+        --profile minimal --default-toolchain ${RUST_WASM_VERSION} \
+        --target wasm32-unknown-emscripten \
+    && rm -f /tmp/rustup-init \
+    && chmod -R a+rX /opt/rust-wasm
+ENV ANOTHER_IM_WASM_CARGO=/opt/rust-wasm/cargo/bin/cargo
+ENV ANOTHER_IM_WASM_RUSTC=/opt/rust-wasm/rustup/toolchains/${RUST_WASM_VERSION}-x86_64-unknown-linux-gnu/bin/rustc
+
+# Debian's emscripten config freezes its cache (a read-only prebuilt sysroot
+# with no ports); the same config with the freeze off, EM_CACHE pointed at a
+# writable copy docker/in-image.sh seeds under the build tree.
+RUN sed 's/^FROZEN_CACHE *=.*/FROZEN_CACHE = False/' /usr/share/emscripten/.emscripten \
+        > /opt/emscripten.config \
+    && grep -q 'FROZEN_CACHE = False' /opt/emscripten.config
+ENV EM_CONFIG=/opt/emscripten.config
+
+WORKDIR /src

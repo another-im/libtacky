@@ -1,0 +1,78 @@
+//! The transport's dial as the runner reaches it, through
+//! `Transport::connect` with a StartTls endpoint: a dial that connects and a
+//! refused port, with the trace lines each says. Loopback only.
+//!
+//! Until 2026-09-29 this file drove `transport::dial_with`, the cancellable
+//! dial tacky-core's HTTP client shared with the runner; that client moved to
+//! Tcl (HTTP-TCL.md §4) and took the abort, the deadline and the helper thread
+//! with it, so only the resolve-and-connect cases remain.
+
+use std::net::TcpListener;
+use std::sync::Mutex;
+
+use tacky_xmpp::error::Error;
+use tacky_xmpp::transport::{Endpoint, TlsTrust, Transport};
+
+fn starttls(port: u16) -> Endpoint {
+    Endpoint::StartTls { host: "127.0.0.1".into(), port }
+}
+
+#[test]
+fn a_dial_to_a_listening_port_connects_and_traces_the_address_and_the_connect() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let lines = Mutex::new(Vec::new());
+    let trace = |l: String| lines.lock().unwrap().push(l);
+    let t = Transport::connect(&starttls(port), "localhost", &TlsTrust::native(), &trace).unwrap();
+    assert_eq!(t.tcp().unwrap().peer_addr().unwrap().port(), port);
+    assert!(!t.is_encrypted());
+    let lines = lines.into_inner().unwrap();
+    assert_eq!(lines[0], format!("127.0.0.1:{port} resolves to 127.0.0.1"), "{lines:?}");
+    assert!(lines[1].starts_with(&format!("tcp 127.0.0.1:{port}: connected in ")), "{lines:?}");
+}
+
+#[test]
+fn a_refused_port_names_the_host_the_port_and_the_error() {
+    // A port that was listening a moment ago and is not now.
+    let port = {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap().port()
+    };
+    let lines = Mutex::new(Vec::new());
+    let trace = |l: String| lines.lock().unwrap().push(l);
+    let m = match Transport::connect(&starttls(port), "localhost", &TlsTrust::native(), &trace) {
+        Err(Error::Io(m)) => m,
+        other => panic!("expected an io error, got {:?}", other.map(|_| ())),
+    };
+    assert!(m.starts_with(&format!("connecting to 127.0.0.1:{port}: ")), "{m}");
+    let lines = lines.into_inner().unwrap();
+    assert!(lines.iter().any(|l| l.starts_with(&format!("tcp 127.0.0.1:{port}: ")) && l.contains(" after ")), "{lines:?}");
+}
+
+/// The WebSocket handshake's `Host` is the URL's authority. It was the
+/// account's domain, so `ws://xmpp.example.com:5443/ws` for `example.com`
+/// asked `xmpp.example.com` for `example.com`, and a proxy routing on the
+/// virtual host sent it elsewhere or answered 404.
+#[test]
+fn a_websocket_handshake_names_the_urls_host_and_port_not_the_account_domain() {
+    use std::io::{BufRead, BufReader};
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let peer = std::thread::spawn(move || {
+        let (sock, _) = listener.accept().unwrap();
+        let mut head = Vec::new();
+        for line in BufReader::new(sock).lines() {
+            let line = line.unwrap();
+            if line.is_empty() {
+                break;
+            }
+            head.push(line);
+        }
+        head // dropped here: the handshake fails, which is not the point
+    });
+    let url = format!("ws://127.0.0.1:{port}/xmpp-websocket");
+    let _ = Transport::connect(&Endpoint::WebSocket { url }, "example.test", &TlsTrust::native(), &|_| ());
+    let head = peer.join().unwrap();
+    let host: Vec<_> = head.iter().filter(|l| l.to_ascii_lowercase().starts_with("host:")).collect();
+    assert_eq!(host, [&format!("Host: 127.0.0.1:{port}")], "{head:?}");
+}

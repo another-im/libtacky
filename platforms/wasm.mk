@@ -1,0 +1,402 @@
+# platforms/wasm.mk -- the backend for the browser: everything a WebAssembly
+# host links and preloads, compiled with Emscripten, into one directory.
+#
+#   make -f platforms/wasm.mk wasm      -> dist/wasm/   (WASM_OUT moves it)
+#   make -f platforms/wasm.mk help
+#
+# The host is anotherim-web's worker (worker/Makefile there): it compiles
+# its own three entry points (src/spike.c, src/tclboot.c, src/tacky.c), adds
+# its stand-in packages (tcl/stubs) to the staged tree and links. Everything
+# else it used to build itself from this checkout's sources until
+# 2026-09-29 and now takes from here, so the backend's pins, flags and
+# source lists live in the backend, as android.mk's and ios.mk's do:
+#
+#   WASM_OUT/lib/libtcl9.0.a        Tcl 9 for wasm32-unknown-emscripten, static,
+#                                   no loading (tcl.mk's pinned tarball)
+#   WASM_OUT/lib/libtacky-wasm.a    our C, as static packages without stubs:
+#                                   tackykeyring, tackyxml, tackycore,
+#                                   tackyomemo with tacky-omemo and its
+#                                   protobuf-c runtime, tclcrypto, the
+#                                   sqlite3 package
+#                                   (SQLCipher's amalgamation and tclsqlite.c
+#                                   WITHOUT the codec: LOCALSTORE.md §2's wasm
+#                                   paragraph) and the Emscripten notifier
+#                                   (tclemnotify)
+#   WASM_OUT/lib/libomemo-c.a       the ratchet
+#   WASM_OUT/lib/libcrypto.a        LibreSSL's libcrypto (deps.mk's tarball)
+#   WASM_OUT/lib/libtacky_core.a    tacky-core with the session's browser
+#                                   driver and the keyring, -C panic=abort,
+#                                   WASM_PROFILE (release unless told debug)
+#   WASM_OUT/include/               tcl.h and the headers it includes,
+#                                   tclemnotify.h
+#   WASM_OUT/fs/                    the interpreter's filesystem, for emcc's
+#                                   --preload-file: tcl/library (Tcl's
+#                                   script library), tcl/tcllib/<module> (the
+#                                   modules TCLLIB_MODULES names),
+#                                   tcl/tacky (lib/), tcl/bin/tacky-embed.tcl
+#   WASM_OUT/VERSION                the checkout's commit and the pins
+#
+# Link order does not matter (wasm-ld resolves archives lazily), and the
+# host's link line is `-sUSE_ZLIB=1` plus the archives: Tcl takes zlib from
+# Emscripten's port.
+#
+# Nothing here writes into the checkout outside WASM_OUT and WASM_BUILD
+# (default dist/wasm and _build/wasm), so a host may build a read-only nested
+# checkout by naming both under its own tree. The source tarballs come
+# through the backend's own make -- tcl.mk's DEPSDIR for Tcl and tcllib,
+# deps.mk's LIBRESSL_BUILD and SQLCIPHER_BUILD for LibreSSL and SQLCipher --
+# with their checksums; a caller names those trees the way it names them for
+# the native build, and one copy serves both.
+#
+# Needs emcc (3.1.69 is what the build images carry), node for nothing, and
+# a Rust with the wasm32-unknown-emscripten std: WASM_CARGO / WASM_RUSTC, or
+# ANOTHER_IM_WASM_CARGO / ANOTHER_IM_WASM_RUSTC in the environment, which is
+# how the build images name theirs (a distribution rustc has no such std).
+
+TACKY_DIR ?= .
+override TACKY_DIR := $(abspath $(TACKY_DIR))
+
+WASM_OUT   ?= $(TACKY_DIR)/dist/wasm
+WASM_BUILD ?= $(TACKY_DIR)/_build/wasm
+override WASM_OUT   := $(abspath $(WASM_OUT))
+override WASM_BUILD := $(abspath $(WASM_BUILD))
+
+# The source trees, the backend's defaults unless a caller moves them (the
+# containers put all three under build-linux/, anotherim-web's standalone
+# build under its build/backend/).
+DEPSDIR         ?= $(TACKY_DIR)/_build/deps
+LIBRESSL_BUILD  ?= $(TACKY_DIR)/_build/libressl
+SQLCIPHER_BUILD ?= $(TACKY_DIR)/_build/sqlcipher
+override DEPSDIR         := $(abspath $(DEPSDIR))
+override LIBRESSL_BUILD  := $(abspath $(LIBRESSL_BUILD))
+override SQLCIPHER_BUILD := $(abspath $(SQLCIPHER_BUILD))
+
+# The pins, read from the files that own them so the two cannot drift.
+pin = $(shell sed -n 's/^$(1) *:= *//p' $(TACKY_DIR)/$(2))
+TCL_VER          := $(call pin,TCL_VER,tcl.mk)
+TCLLIB_VER       := $(call pin,TCLLIB_VER,tcl.mk)
+LIBRESSL_VER     := $(call pin,LIBRESSL_VER,deps.mk)
+SQLCIPHER_VER    := $(call pin,SQLCIPHER_VER,deps.mk)
+
+EMCC    ?= emcc
+EMAR    ?= emar
+EMCONF  ?= emconfigure
+EMCMAKE ?= emcmake
+EMMAKE  ?= emmake
+CMAKE   ?= cmake
+CARGO   ?= cargo
+JOBS    ?= $(shell n=$$(nproc 2>/dev/null || echo 4); echo $$(( n > 1 ? n - 1 : 1 )))
+
+# The Rust half. WASM_PROFILE=debug for a build that keeps debug assertions
+# and overflow checks (the browser's worker dies on one, panic=abort); what
+# ships is release (the review of 2026-09-29, M4: the worker had built debug).
+WASM_PROFILE    ?= release
+WASM_CARGO      ?= $(if $(ANOTHER_IM_WASM_CARGO),$(ANOTHER_IM_WASM_CARGO),$(CARGO))
+WASM_RUSTC      ?= $(ANOTHER_IM_WASM_RUSTC)
+WASM_TARGET_DIR ?= $(WASM_BUILD)/target
+override WASM_TARGET_DIR := $(abspath $(WASM_TARGET_DIR))
+CARGO_LOCKED    ?= --locked
+RUST_TGT        := wasm32-unknown-emscripten
+RUST_A          := $(WASM_TARGET_DIR)/$(RUST_TGT)/$(WASM_PROFILE)/libtacky_core.a
+
+EXT       := $(TACKY_DIR)/ext
+EXT_COMMON := $(EXT)/common
+FFI       := $(TACKY_DIR)/tacky-core
+XMPP      := $(TACKY_DIR)/tacky-xmpp
+KEYRING   := $(TACKY_DIR)/tacky-keyring
+OMEMO     := $(TACKY_DIR)/tacky-omemo
+OMEMO_TCL := $(OMEMO)/tcl
+TCLCRYPTO := $(TACKY_DIR)/tclcrypto
+NOTIFY    := $(TACKY_DIR)/tclemnotify
+EMBED_TCL := $(TACKY_DIR)/bin/tacky-embed.tcl
+RUST_SRCS := $(shell find $(FFI)/src $(XMPP)/src $(KEYRING)/src -name '*.rs' 2>/dev/null) \
+             $(FFI)/Cargo.toml $(XMPP)/Cargo.toml $(KEYRING)/Cargo.toml \
+             $(TACKY_DIR)/Cargo.toml $(TACKY_DIR)/Cargo.lock
+
+# Tcl, from the tarball tcl.mk downloads, extracted and configured here:
+# that tree carries the native build's objects, and a second architecture's
+# must not land beside them.
+TCL_TAR    := $(DEPSDIR)/tcl$(TCL_VER)-src.tar.gz
+TCLLIB_DIR := $(DEPSDIR)/tcllib-$(TCLLIB_VER)
+TCL_SRC    := $(WASM_BUILD)/tcl$(TCL_VER)
+TCL_OBJ    := $(WASM_BUILD)/tclwasm
+TCL_LIB    := $(TCL_OBJ)/libtcl9.0.a
+
+# Only the tcllib modules the Tcl tree requires (`grep -rhoE 'package require
+# +[A-Za-z0-9_:.-]+' lib/ bin/`): all of tcllib is 56 MB, these under 1.5.
+TCLLIB_MODULES ?= snit json base64 sha1 control
+
+SSL_TAR := $(LIBRESSL_BUILD)/libressl-$(LIBRESSL_VER).tar.gz
+SSL_SRC := $(WASM_BUILD)/libressl-$(LIBRESSL_VER)
+SSL_OBJ := $(WASM_BUILD)/libressl
+SSL_LIB := $(SSL_OBJ)/crypto/libcrypto.a
+
+LIBOMEMO_SRC := $(OMEMO)/third_party/libomemo-c
+LIBOMEMO_OBJ := $(WASM_BUILD)/libomemo
+LIBOMEMO_LIB := $(LIBOMEMO_OBJ)/src/libomemo-c.a
+PBC_SRC      := $(OMEMO)/third_party/protobuf-c-runtime
+OBJ          := $(WASM_BUILD)/obj
+OMEMO_SRCS   := $(wildcard $(OMEMO)/src/*.c)
+OMEMO_OBJS   := $(patsubst $(OMEMO)/src/%.c,$(OBJ)/omemo/%.o,$(OMEMO_SRCS)) $(OBJ)/omemo/protobuf-c.o
+OMEMO_INCLUDES := -I$(OMEMO)/include -I$(OMEMO)/src -I$(LIBOMEMO_SRC)/src -I$(PBC_SRC) -I$(SSL_SRC)/include
+
+# The sqlite3 package without the codec: deps.mk's SQLCIPHER_CFLAGS minus
+# SQLITE_HAS_CODEC, EXTRA_INIT and the provider; THREADSAFE=0 (one thread,
+# no pthreads), OMIT_LOAD_EXTENSION (nothing to dlopen). A `PRAGMA key`
+# against it is an unknown pragma, which lib/tackystorage refuses up front.
+SQLCIPHER_SRC    := $(SQLCIPHER_BUILD)/sqlcipher-$(SQLCIPHER_VER)
+SQLCIPHER_AMALG  := $(SQLCIPHER_SRC)/sqlite3.c
+SQLCIPHER_TCLSRC := $(SQLCIPHER_SRC)/src/tclsqlite.c
+SQLITE_CFLAGS := -DSQLITE_TEMP_STORE=2 -DSQLITE_THREADSAFE=0 -DSQLITE_DQS=0 -DSQLITE_ENABLE_FTS5 \
+                 -DSQLITE_OMIT_LOAD_EXTENSION -DHAVE_STDINT_H=1
+
+# -fexceptions: Tcl's and the extensions' objects meet Rust's panic=abort
+# archive and emcc's exception runtime in one link. No -DUSE_TCL_STUBS: there
+# is no loading, and Tcl_InitStubs is then Tcl_PkgInitStubsCheck, which
+# libtcl9.0.a provides.
+EMFLAGS  := -O2 -fexceptions -sUSE_ZLIB=1
+INCLUDES := -I$(TCL_SRC)/generic -I$(TCL_SRC)/unix -I$(TCL_OBJ) -I$(NOTIFY)
+EXT_INCLUDES := -I$(EXT_COMMON) -I$(EXT)/tackykeyring -I$(EXT)/tackyxml -I$(EXT)/tackycore
+
+PKG_OBJS := $(OBJ)/tackykeyring.o $(OBJ)/tackyxml.o $(OBJ)/tackycore.o $(OBJ)/tackyomemo.o \
+            $(OBJ)/tclcrypto.o $(OBJ)/sqlite3.o $(OBJ)/tclsqlite.o \
+            $(OBJ)/tclemnotify.o $(OMEMO_OBJS)
+
+OUT_LIBS := $(WASM_OUT)/lib/libtcl9.0.a $(WASM_OUT)/lib/libtacky-wasm.a $(WASM_OUT)/lib/libomemo-c.a \
+            $(WASM_OUT)/lib/libcrypto.a $(WASM_OUT)/lib/libtacky_core.a
+OUT_HDRS := $(WASM_OUT)/include/.stamp
+OUT_FS   := $(WASM_OUT)/fs/.stamp
+STAGED_SRCS := $(shell find $(TACKY_DIR)/lib -type f 2>/dev/null) $(EMBED_TCL)
+
+# Emscripten's cache, where its sysroot and ports live (zlib, for Tcl).
+# Debian's emscripten keeps a prebuilt, read-only and frozen one under
+# /usr/share (FROZEN_CACHE), so `-sUSE_ZLIB=1` dies fetching the port into
+# it, and a user's own cache elsewhere starts empty. Unless the caller has
+# set them (the build images set EM_CONFIG, docker/in-image-linux.sh
+# EM_CACHE), a cache that is not writable, or empty where a seed exists, is
+# replaced by a copy under WASM_BUILD seeded from the distribution's, and a
+# frozen config by the same config thawed. (anotherim-web's worker does the
+# same for its own emcc runs.)
+EM_SEED     ?= /usr/share/emscripten/cache
+EM_DEB_CONF ?= /usr/share/emscripten/.emscripten
+EM_READY    :=
+ifeq ($(EM_CACHE),)
+EM_CACHE_DEFAULT := $(shell em-config CACHE 2>/dev/null)
+ifeq ($(shell [ -n "$(EM_CACHE_DEFAULT)" ] && [ -w "$(EM_CACHE_DEFAULT)" ] && { [ -e "$(EM_CACHE_DEFAULT)/sysroot_install.stamp" ] || [ ! -e "$(EM_SEED)/sysroot_install.stamp" ]; } && echo ok),)
+export EM_CACHE := $(WASM_BUILD)/.emcache
+EM_READY += $(WASM_BUILD)/.emcache/.seeded
+endif
+endif
+ifeq ($(EM_CONFIG),)
+ifneq ($(shell grep -qs '^FROZEN_CACHE *= *True' $(EM_DEB_CONF) && echo frozen),)
+export EM_CONFIG := $(WASM_BUILD)/emscripten.config
+EM_READY += $(WASM_BUILD)/emscripten.config
+endif
+endif
+
+.PHONY: help wasm wasm-toolchain wasm-sources wasm-clean
+.DEFAULT_GOAL := help
+
+help:
+	@echo "platforms/wasm.mk - the backend for wasm32-unknown-emscripten, into $(WASM_OUT)"
+	@echo
+	@echo "  wasm            lib/ (Tcl, our packages, the ratchet, libcrypto, the Rust core),"
+	@echo "                  include/, fs/ (the preloaded tree) and VERSION"
+	@echo "  wasm-sources    only fetch the source tarballs (through the backend's make)"
+	@echo "  wasm-toolchain  say what is missing: emcc, a Rust with the $(RUST_TGT) std"
+	@echo "  wasm-clean      drop $(WASM_OUT) and $(WASM_BUILD)"
+	@echo
+	@echo "WASM_PROFILE=$(WASM_PROFILE) (release|debug), WASM_OUT, WASM_BUILD, DEPSDIR,"
+	@echo "LIBRESSL_BUILD, SQLCIPHER_BUILD, WASM_CARGO, WASM_RUSTC, WASM_TARGET_DIR."
+
+## wasm: everything a browser host links and preloads, into WASM_OUT
+wasm: wasm-toolchain $(OUT_LIBS) $(OUT_HDRS) $(OUT_FS) $(WASM_OUT)/VERSION
+	@echo "$(WASM_OUT) ready ($(WASM_PROFILE) Rust core)"
+
+wasm-sources: $(TCL_TAR) $(TCLLIB_DIR) $(SSL_TAR) $(SQLCIPHER_AMALG)
+
+wasm-toolchain:
+	@command -v $(EMCC) >/dev/null 2>&1 || { \
+	    echo "emcc not found: the wasm backend is compiled with Emscripten."; \
+	    echo "    sudo apt install emscripten   # or emsdk, then EMCC=<path>"; exit 1; }
+	@rustc="$(if $(WASM_RUSTC),$(WASM_RUSTC),rustc)"; \
+	 sysroot=$$("$$rustc" --print sysroot 2>/dev/null) && [ -d "$$sysroot/lib/rustlib/$(RUST_TGT)" ] || { \
+	    echo "no Rust standard library for $(RUST_TGT) ($$rustc: $${sysroot:-not found})."; \
+	    echo "    rustup target add $(RUST_TGT), or WASM_CARGO=<cargo> WASM_RUSTC=<rustc>"; exit 1; }
+
+wasm-clean:
+	rm -rf $(WASM_OUT) $(WASM_BUILD)
+
+$(WASM_BUILD)/.emcache/.seeded:
+	mkdir -p $(@D)
+	if [ -e $(EM_SEED)/sysroot_install.stamp ]; then cp -a $(EM_SEED)/. $(@D)/; fi
+	touch $@
+
+$(WASM_BUILD)/emscripten.config: $(EM_DEB_CONF)
+	mkdir -p $(@D)
+	sed 's/^FROZEN_CACHE *=.*/FROZEN_CACHE = False/' $< > $@
+
+# ---------------------------------------------------------------------------
+# The sources, through the backend's own make (the Makefile includes tcl.mk
+# and deps.mk): their pins and checksums, one copy of each. MAKEOVERRIDES is
+# emptied so this file's command line (WASM_OUT=..., a caller's own names)
+# does not reach that make, where it would mean nothing or something else;
+# the trees it needs are passed by name.
+$(TCL_TAR) $(TCLLIB_DIR) $(SSL_TAR) $(SQLCIPHER_AMALG): MAKEOVERRIDES :=
+$(TCL_TAR) $(TCLLIB_DIR):
+	$(MAKE) -C $(TACKY_DIR) DEPSDIR=$(DEPSDIR) $@
+$(SSL_TAR):
+	$(MAKE) -C $(TACKY_DIR) LIBRESSL_BUILD=$(LIBRESSL_BUILD) $@
+$(SQLCIPHER_AMALG):
+	$(MAKE) -C $(TACKY_DIR) SQLCIPHER_BUILD=$(SQLCIPHER_BUILD) $@
+
+# ---------------------------------------------------------------------------
+# Tcl. Two things configure has to be told, both found by running it:
+# USE_ZLIB (Tcl's bundled zlib is only on tclZlib.c's include path, so
+# tclEvent.c fails with "zlib.h not found" once configure picks it; the port
+# gives a system header), and no sys/epoll.h (emscripten ships one, the epoll
+# notifier then wants sys/queue.h, which it does not; the select notifier
+# compiles and tclemnotify replaces it at run time).
+$(TCL_SRC)/unix/configure: $(TCL_TAR)
+	mkdir -p $(WASM_BUILD)
+	tar -xzf $(TCL_TAR) -C $(WASM_BUILD)
+	touch $@
+
+$(TCL_OBJ)/Makefile: $(TCL_SRC)/unix/configure | $(EM_READY)
+	mkdir -p $(TCL_OBJ)
+	cd $(TCL_OBJ) && $(EMCONF) $(TCL_SRC)/unix/configure \
+	    --host=wasm32-unknown-emscripten \
+	    --disable-shared --disable-load --prefix=/tclwasm \
+	    CFLAGS="-O2 -sUSE_ZLIB=1" LDFLAGS="-sUSE_ZLIB=1" \
+	    ac_cv_header_sys_epoll_h=no
+
+$(TCL_LIB): $(TCL_OBJ)/Makefile | $(EM_READY)
+	cd $(TCL_OBJ) && $(EMMAKE) $(MAKE) libtcl9.0.a
+
+# LibreSSL's libcrypto: its cmake knows Emscripten (no assembly), only the
+# crypto target (tackyomemo and tclcrypto need no TLS).
+$(SSL_LIB): $(SSL_TAR) | $(EM_READY)
+	mkdir -p $(WASM_BUILD)
+	rm -rf $(SSL_SRC) $(SSL_OBJ)
+	tar -xzf $(SSL_TAR) -C $(WASM_BUILD)
+	$(EMCMAKE) $(CMAKE) -S $(SSL_SRC) -B $(SSL_OBJ) \
+	    -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+	    -DBUILD_SHARED_LIBS=OFF -DLIBRESSL_APPS=OFF -DLIBRESSL_TESTS=OFF \
+	    -DENABLE_ASM=OFF -DCMAKE_C_FLAGS="-O2 -fexceptions"
+	$(CMAKE) --build $(SSL_OBJ) --target crypto -j $(JOBS)
+
+# The ratchet, through its own portable cmake tree (only the vendored
+# protobuf-c headers are named). tacky-omemo itself is compiled straight
+# below: its cmake's find_package(OpenSSL) would find the *host's* libcrypto,
+# the one failure here that produces a binary rather than an error.
+$(LIBOMEMO_LIB): | $(EM_READY)
+	$(EMCMAKE) $(CMAKE) -S $(LIBOMEMO_SRC) -B $(LIBOMEMO_OBJ) \
+	    -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+	    -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF \
+	    -DCMAKE_C_FLAGS="-O2 -fexceptions -I$(PBC_SRC)"
+	$(CMAKE) --build $(LIBOMEMO_OBJ) -j $(JOBS)
+
+$(OBJ)/omemo/protobuf-c.o: $(PBC_SRC)/protobuf-c/protobuf-c.c | $(EM_READY)
+	mkdir -p $(@D)
+	$(EMCC) $(EMFLAGS) -w -I$(PBC_SRC) -c $< -o $@
+
+$(OBJ)/omemo/%.o: $(OMEMO)/src/%.c $(SSL_LIB) | $(EM_READY)
+	mkdir -p $(@D)
+	$(EMCC) $(EMFLAGS) $(OMEMO_INCLUDES) -c $< -o $@
+
+# Our packages, for the interpreter above.
+$(OBJ)/tackyomemo.o: $(OMEMO_TCL)/tackyomemo.c $(OMEMO)/include/tacky_omemo.h $(TCL_LIB) | $(EM_READY)
+	mkdir -p $(@D)
+	$(EMCC) $(EMFLAGS) $(INCLUDES) -I$(OMEMO)/include -c $< -o $@
+
+$(OBJ)/tclcrypto.o: $(TCLCRYPTO)/tclcrypto.c $(SSL_LIB) $(TCL_LIB) | $(EM_READY)
+	mkdir -p $(@D)
+	$(EMCC) $(EMFLAGS) $(INCLUDES) -I$(SSL_SRC)/include -c $< -o $@
+
+$(OBJ)/sqlite3.o: $(SQLCIPHER_AMALG) | $(EM_READY)
+	mkdir -p $(@D)
+	$(EMCC) $(EMFLAGS) $(SQLITE_CFLAGS) -w -c $< -o $@
+
+$(OBJ)/tclsqlite.o: $(SQLCIPHER_AMALG) $(TCL_LIB) | $(EM_READY)
+	mkdir -p $(@D)
+	$(EMCC) $(EMFLAGS) $(SQLITE_CFLAGS) $(INCLUDES) -I$(SQLCIPHER_SRC) -c $(SQLCIPHER_TCLSRC) -o $@
+
+$(OBJ)/tackykeyring.o: $(EXT)/tackykeyring/tackykeyring.c $(EXT)/tackykeyring/tackykeyring.h $(EXT_COMMON)/another_tcl.h \
+                       $(FFI)/include/tacky_ffi.h $(TCL_LIB) | $(EM_READY)
+	mkdir -p $(@D)
+	$(EMCC) $(EMFLAGS) $(INCLUDES) $(EXT_INCLUDES) -c $< -o $@
+
+$(OBJ)/tackyxml.o: $(EXT)/tackyxml/tackyxml.c $(EXT)/tackyxml/tackyxml.h $(EXT_COMMON)/atcl_json.h \
+                   $(EXT_COMMON)/another_tcl.h $(FFI)/include/tacky_ffi.h $(TCL_LIB) | $(EM_READY)
+	mkdir -p $(@D)
+	$(EMCC) $(EMFLAGS) $(INCLUDES) $(EXT_INCLUDES) -c $< -o $@
+
+$(OBJ)/tackycore.o: $(EXT)/tackycore/tackycore.c $(EXT)/tackycore/tackycore.h $(EXT_COMMON)/atcl_json.h \
+                    $(EXT_COMMON)/another_tcl.h $(FFI)/include/tacky_core.h $(FFI)/include/tacky_ffi.h \
+                    $(TCL_LIB) | $(EM_READY)
+	mkdir -p $(@D)
+	$(EMCC) $(EMFLAGS) $(INCLUDES) $(EXT_INCLUDES) -c $< -o $@
+
+$(OBJ)/tclemnotify.o: $(NOTIFY)/tclemnotify.c $(NOTIFY)/tclemnotify.h $(TCL_LIB) | $(EM_READY)
+	mkdir -p $(@D)
+	$(EMCC) $(EMFLAGS) $(INCLUDES) -c $< -o $@
+
+# The Rust half as one static archive. `cargo rustc --crate-type staticlib`
+# rather than `cargo build`: the crate also declares a cdylib, and a cdylib
+# for wasm has to be a position-independent side module; everything here
+# links into one binary. `--no-default-features --features browser` is the
+# session driver the page's WebSocket and timer callbacks wake. `-C
+# panic=abort` is not a size tweak: Rust's emscripten target unwinds with
+# the wasm exception proposal, which leaves __cpp_exception undefined against
+# the runtime emcc links, and a browser backend has no thread boundary for a
+# panic to stop at. `--lib`: the crate has a [[bin]] too (its fake engine).
+$(RUST_A): $(RUST_SRCS) | $(EM_READY)
+	cd $(FFI) && CARGO_TARGET_DIR=$(WASM_TARGET_DIR) \
+	    $(if $(WASM_RUSTC),RUSTC=$(WASM_RUSTC)) RUSTFLAGS="-C panic=abort" \
+	    $(WASM_CARGO) rustc $(CARGO_LOCKED) --lib --target $(RUST_TGT) \
+	    $(if $(filter release,$(WASM_PROFILE)),--release) \
+	    --no-default-features --features browser --crate-type staticlib
+
+# ---------------------------------------------------------------------------
+# What a host takes.
+$(WASM_OUT)/lib/libtacky-wasm.a: $(PKG_OBJS)
+	mkdir -p $(@D)
+	rm -f $@
+	$(EMAR) rcs $@ $(PKG_OBJS)
+
+$(WASM_OUT)/lib/libtcl9.0.a: $(TCL_LIB)
+	mkdir -p $(@D)
+	cp -f $< $@
+$(WASM_OUT)/lib/libomemo-c.a: $(LIBOMEMO_LIB)
+	mkdir -p $(@D)
+	cp -f $< $@
+$(WASM_OUT)/lib/libcrypto.a: $(SSL_LIB)
+	mkdir -p $(@D)
+	cp -f $< $@
+$(WASM_OUT)/lib/libtacky_core.a: $(RUST_A)
+	mkdir -p $(@D)
+	cp -f $< $@
+
+$(OUT_HDRS): $(TCL_LIB) $(NOTIFY)/tclemnotify.h
+	rm -rf $(@D)
+	mkdir -p $(@D)
+	cp $(TCL_SRC)/generic/tcl.h $(TCL_SRC)/generic/tclDecls.h $(TCL_SRC)/generic/tclPlatDecls.h $(@D)/
+	cp $(NOTIFY)/tclemnotify.h $(@D)/
+	touch $@
+
+# The interpreter's tree, copied rather than symlinked: emcc's file packager
+# follows what it is given, and the checkout stays read-only. Tcl's encodings
+# are most of its library; they stay until a profiler says otherwise.
+$(OUT_FS): $(TCL_SRC)/unix/configure $(TCLLIB_DIR) $(STAGED_SRCS)
+	rm -rf $(@D)
+	mkdir -p $(@D)/tcl/tcllib $(@D)/tcl/bin
+	cp -r $(TCL_SRC)/library $(@D)/tcl/library
+	for m in $(TCLLIB_MODULES); do cp -r $(TCLLIB_DIR)/modules/$$m $(@D)/tcl/tcllib/$$m; done
+	cp -r $(TACKY_DIR)/lib $(@D)/tcl/tacky
+	cp $(EMBED_TCL) $(@D)/tcl/bin/
+	touch $@
+
+$(WASM_OUT)/VERSION: $(OUT_LIBS) $(OUT_FS)
+	{ echo "commit $$(git -C $(TACKY_DIR) rev-parse HEAD 2>/dev/null || echo unknown)"; \
+	  echo "tcl $(TCL_VER)"; echo "tcllib $(TCLLIB_VER)"; echo "libressl $(LIBRESSL_VER)"; \
+	  echo "sqlcipher $(SQLCIPHER_VER) (without the codec)"; echo "rust $(WASM_PROFILE)"; } > $@

@@ -1,0 +1,437 @@
+# taco_jinglefile's clocks and its refusals: an offer nobody answers, a
+# transport that never comes up, a receiver that never confirms, the row
+# memory running out, and the session-initiates it answers with an iq
+# error. The same two clients as test_jinglefile.tcl -- juliet (c) and
+# romeo (d) on mock conns, this file carrying stanzas between them -- with
+# the module's timers shortened so each one fires within the test.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+package require tacky::mockrtc
+
+namespace eval ::fjt {
+    variable JBARE juliet@capulet.lit
+    variable JFULL juliet@capulet.lit/balcony
+    variable RBARE romeo@montague.lit
+    variable RFULL romeo@montague.lit/garden
+    variable NS_FT  urn:xmpp:jingle:apps:file-transfer:5
+    variable NS_DC  urn:xmpp:jingle:transports:webrtc-datachannel:1
+    variable NS_IBB urn:xmpp:jingle:transports:ibb:1
+    variable NS_JINGLE urn:xmpp:jingle:1
+    variable NS_STANZAS urn:ietf:params:xml:ns:xmpp-stanzas
+    variable Wire   ;# who -> stanzas it wrote for the other, in order
+    variable Drop {} ;# a command prefix; a stanza it returns 1 for is not carried
+    variable Dirs
+    variable TIMERS {CONNECT_TIMEOUT_MS STALL_TIMEOUT_MS OFFER_TTL_MS DONE_GRACE_MS ROW_MEMORY_MS}
+    variable Saved
+}
+
+set ::fjt::root [file join [temporaryDirectory] fjt]
+foreach who {c d} {
+    set ::fjt::Dirs($who) [list [file join $::fjt::root $who data] [file join $::fjt::root $who cache]]
+}
+
+set ::fjt::common [tacky_env -mock conn -capture-emit 1 \
+    -taco-client [list -host capulet.lit -port 5222 -username juliet -password pass \
+        -resource balcony -taco ::tacky \
+        -data-dir [lindex $::fjt::Dirs(c) 0] -cache-dir [lindex $::fjt::Dirs(c) 1]] \
+    -extra-setup {
+        file delete -force -- $::fjt::root
+        foreach who {c d} { foreach dir $::fjt::Dirs($who) { file mkdir $dir } }
+        taco_client d -host montague.lit -port 5222 -username romeo -password pass \
+            -resource garden -taco ::tacky \
+            -data-dir [lindex $::fjt::Dirs(d) 0] -cache-dir [lindex $::fjt::Dirs(d) 1]
+        foreach {cl full} [list c $::fjt::JFULL d $::fjt::RFULL] {
+            $cl conn configure -bound-jid $full
+            $cl conn fire_ready 0
+            $cl conn clear
+        }
+        array unset ::fjt::Wire
+        array set ::fjt::Wire {c {} d {}}
+        set ::fjt::Drop {}
+        mockrtc::reset
+        catch {tacky setting set -key file_transfer_p2p -value ""}
+        set ::taco_message::DirectEverywhereForTest 1
+        c omemo set_enabled -jid $::fjt::RBARE -value 0
+        d omemo set_enabled -jid $::fjt::JBARE -value 0
+        foreach t $::fjt::TIMERS {
+            set ::fjt::Saved($t) [set ::taco_jinglefile::$t]
+        }
+    } -extra-cleanup {
+        foreach t $::fjt::TIMERS {
+            set ::taco_jinglefile::$t $::fjt::Saved($t)
+        }
+        catch {d destroy}
+        file delete -force -- $::fjt::root
+    }]
+
+mockrtc::install
+
+# ---- the two servers ------------------------------------------------------
+
+proc ::fjt::pump {{rounds 40}} {
+    variable Wire
+    variable Drop
+    set moved 1
+    for {set i 0} {$i < $rounds && $moved} {incr i} {
+        update
+        set moved 0
+        foreach {src dst dstBare} [list c d $::fjt::RBARE d c $::fjt::JBARE] {
+            set stanzas [$src conn get_written]
+            $src conn clear
+            foreach s $stanzas {
+                if {[dict get $s tag] ni {iq message}} continue
+                set to ""
+                if {[dict exists $s attrs to]} { set to [dict get $s attrs to] }
+                if {$to eq "" || [string first @ $to] < 0} {
+                    if {[::fjt::answer_server $src $s]} { set moved 1 }
+                    continue
+                }
+                if {[jid bare $to] ne $dstBare} continue
+                dict set s attrs from [$src cget -jid]
+                lappend Wire($src) $s
+                if {$Drop ne "" && [{*}$Drop $src $s]} continue
+                $dst conn feed $s
+                set moved 1
+            }
+        }
+        update
+    }
+}
+
+proc ::fjt::answer_server {src st} {
+    if {[dict get $st tag] ne "iq"} { return 0 }
+    if {![llength [dict get $st children]]} { return 0 }
+    set child [lindex [dict get $st children] 0]
+    if {[dict get $child tag] ne "services"} { return 0 }
+    set full [$src cget -jid]
+    jid explode $full e
+    $src conn feed [j iq -type result -from $e(domain) -to $full \
+        -id [dict get $st attrs id] {
+        j services -ns urn:xmpp:extdisco:2
+    }]
+    return 1
+}
+
+# Pump, letting timers run, until $cond holds; 1 if it did.
+proc ::fjt::until {cond {ms 3000}} {
+    set deadline [expr {[clock milliseconds] + $ms}]
+    while {![uplevel 1 [list expr $cond]]} {
+        if {[clock milliseconds] > $deadline} { return 0 }
+        after 10 {set ::fjt::tick 1}
+        vwait ::fjt::tick
+        ::fjt::pump 5
+    }
+    return 1
+}
+
+proc ::fjt::give_caps {who peerFull features} {
+    set queryNode [j query -ns http://jabber.org/protocol/disco#info {
+        j identity -category client -type pc -name Other
+        foreach f $features { j feature -var $f }
+    }]
+    set ver [$who caps HashDiscoQuery $queryNode]
+    $who conn feed [j presence -from $peerFull {
+        j c -ns http://jabber.org/protocol/caps -hash sha-1 \
+            -node http://other.example -ver $ver
+    }]
+    foreach s [$who conn get_written] {
+        if {[dict get $s tag] eq "iq"
+                && [llength [xsearch $s query -ns http://jabber.org/protocol/disco#info]] > 0
+                && [xsearch $s -get @to] eq $peerFull} {
+            $who conn feed [j iq -type result -from $peerFull -to [$who cget -jid] \
+                -id [xsearch $s -get @id] {
+                j #as-is $queryNode
+            }]
+        }
+    }
+    $who conn clear
+}
+
+proc ::fjt::contacts {} {
+    c roster StoreItem [j item -jid $::fjt::RBARE -subscription both]
+    d roster StoreItem [j item -jid $::fjt::JBARE -subscription both]
+}
+
+proc ::fjt::write_file {name n} {
+    set path [file join $::fjt::root $name]
+    set f [open $path wb]
+    puts -nonewline $f [string repeat "0123456789abcdef" [expr {$n / 16}]]
+    close $f
+    return $path
+}
+
+proc ::fjt::updates {who} {
+    set acc [jid bare [$who cget -jid]]
+    set out {}
+    foreach e $::_emitted {
+        if {[lindex $e 0] ne "file" || [lindex $e 1] ne "<Update>"} continue
+        set args [lrange $e 2 end]
+        if {[dict get $args -acc] ne $acc} continue
+        lappend out [dict remove $args -acc]
+    }
+    return $out
+}
+
+proc ::fjt::last_update {who} {
+    set u [lindex [::fjt::updates $who] end]
+    return [list [dict get $u -state] [dict get $u -error]]
+}
+
+proc ::fjt::sids {who} { return [dict keys [$who jinglefile sessions]] }
+
+proc ::fjt::session {who sid} { return [dict get [$who jinglefile sessions] $sid] }
+
+proc ::fjt::pc {who sid} {
+    return [::tacky::media::datachannel::pc-id [dict get [::fjt::session $who $sid] pc]]
+}
+proc ::fjt::dc {who sid} {
+    return [set ::tacky::media::datachannel::Dc([dict get [::fjt::session $who $sid] pc])]
+}
+
+proc ::fjt::sdp {type} {
+    set setup [expr {$type eq "offer" ? "actpass" : "active"}]
+    return [join [list "v=0" "o=- 1 1 IN IP4 0.0.0.0" "s=-" "t=0 0" \
+        "a=group:BUNDLE 0" \
+        "m=application 9 UDP/DTLS/SCTP webrtc-datachannel" \
+        "c=IN IP4 0.0.0.0" \
+        "a=ice-ufrag:abcd" "a=ice-pwd:xyzxyzxyzxyzxyzxyzxyzx" "a=ice-options:trickle" \
+        "a=fingerprint:sha-256 AA:BB:CC:DD" "a=setup:$setup" "a=mid:0" \
+        "a=sctp-port:5000" "a=max-message-size:262144"] "\r\n"]\r\n
+}
+
+# The jingle payloads of $action $who wrote for the other.
+proc ::fjt::jingles {who action} {
+    set out {}
+    foreach s $::fjt::Wire($who) {
+        set jg [xsearch $s jingle -ns $::fjt::NS_JINGLE -get node]
+        if {$jg ne "" && [xsearch $jg -get @action] eq $action} { lappend out $jg }
+    }
+    return $out
+}
+
+# An IBB offer of a small text file from juliet, straight into romeo's conn.
+proc ::fjt::ibb_offer {sid {fileScript default}} {
+    if {$fileScript eq "default"} {
+        set fileScript {
+            j file {
+                j name -body notes.txt
+                j size -body 100
+                j media-type -body text/plain
+            }
+        }
+    }
+    return [j iq -type set -from $::fjt::JFULL -to $::fjt::RFULL -id i-$sid {
+        j jingle -ns $::fjt::NS_JINGLE -action session-initiate -sid $sid \
+                -initiator $::fjt::JFULL {
+            j content -creator initiator -senders initiator -name file {
+                j description -ns $::fjt::NS_FT $fileScript
+                j transport -ns $::fjt::NS_IBB -block-size 4096 -sid ibb-$sid
+            }
+        }
+    }]
+}
+
+# The stanza-error condition romeo answered the iq $id with, or "".
+proc ::fjt::refusal {id} {
+    foreach s [d conn get_written] {
+        if {[dict get $s tag] ne "iq" || [xsearch $s -get @id] ne $id} continue
+        if {[xsearch $s -get @type] ne "error"} { return "" }
+        return [list [xsearch $s -get @to] \
+            [xsearch $s error * -ns $::fjt::NS_STANZAS -get tag]]
+    }
+    return ""
+}
+
+# ---- refusals ----------------------------------------------------------------
+
+test jinglefile-offer-without-a-file-is-bad-request \
+    {a file-transfer offer whose description holds no <file/> is refused bad-request and starts nothing} \
+    {*}$::fjt::common -body {
+    d conn feed [::fjt::ibb_offer ft-nofile {}]
+    list [::fjt::refusal i-ft-nofile] [::fjt::sids d] [::fjt::updates d]
+} -result [list [list $::fjt::JFULL bad-request] {} {}]
+
+test jinglefile-offer-with-a-bad-size-is-bad-request \
+    {an offer whose size is not a number is refused bad-request} \
+    {*}$::fjt::common -body {
+    d conn feed [::fjt::ibb_offer ft-badsize {
+        j file {
+            j name -body notes.txt
+            j size -body lots
+        }
+    }]
+    list [::fjt::refusal i-ft-badsize] [::fjt::sids d]
+} -result [list [list $::fjt::JFULL bad-request] {}]
+
+test jinglefile-offer-from-a-bare-jid-is-bad-request \
+    {an offer that names no resource to answer is refused bad-request} \
+    {*}$::fjt::common -body {
+    set iq [::fjt::ibb_offer ft-bare]
+    dict set iq attrs from $::fjt::JBARE
+    d conn feed $iq
+    list [lindex [::fjt::refusal i-ft-bare] 1] [::fjt::sids d]
+} -result {bad-request {}}
+
+test jinglefile-second-offer-for-a-sid-is-a-conflict \
+    {a session-initiate for a sid already in progress is refused conflict, the first left standing} \
+    {*}$::fjt::common -body {
+    d conn feed [::fjt::ibb_offer ft-twice]
+    set iq [::fjt::ibb_offer ft-twice]
+    dict set iq attrs id again
+    d conn feed $iq
+    list [::fjt::refusal again] [::fjt::sids d] \
+        [dict get [::fjt::session d ft-twice] state]
+} -result [list [list $::fjt::JFULL conflict] ft-twice offered]
+
+# ---- the offer's clock ------------------------------------------------------------
+
+test jinglefile-unanswered-offer-is-declined \
+    {an offer the user never answers is declined when its time runs out} \
+    {*}$::fjt::common -body {
+    set ::taco_jinglefile::OFFER_TTL_MS 20
+    d conn feed [::fjt::ibb_offer ft-wait]
+    set waited [dict get [::fjt::session d ft-wait] state]
+    set gone [::fjt::until {[llength [::fjt::sids d]] == 0}]
+    set term [lindex [::fjt::jingles d session-terminate] 0]
+    list $waited $gone [xsearch $term -get @sid] [xsearch $term reason * -get tag] \
+        [::fjt::last_update d]
+} -result {offered 1 ft-wait decline {failed declined}}
+
+test jinglefile-answered-offer-is-not-expired \
+    {an offer declined before its time is not declined a second time when the clock runs out} \
+    {*}$::fjt::common -body {
+    set ::taco_jinglefile::OFFER_TTL_MS 30
+    d conn feed [::fjt::ibb_offer ft-early]
+    d jinglefile decline -sid ft-early
+    ::fjt::pump
+    after 60 {set ::fjt::tick 1}
+    vwait ::fjt::tick
+    ::fjt::pump
+    llength [::fjt::jingles d session-terminate]
+} -result 1
+
+test jinglefile-row-memory-runs-out \
+    {the row an offer made is found by its sid after the session ends, until its memory runs out} \
+    {*}$::fjt::common -body {
+    set ::taco_jinglefile::ROW_MEMORY_MS 40
+    d conn feed [::fjt::ibb_offer ft-row]
+    d jinglefile decline -sid ft-row
+    set kept [llength [d jinglefile RowForSid ft-row]]
+    set forgot [::fjt::until {[d jinglefile RowForSid ft-row] eq ""}]
+    list $kept [::fjt::sids d] $forgot
+} -result {2 {} 1}
+
+# ---- the transport's clock ----------------------------------------------------------
+
+test jinglefile-accepted-offer-with-no-transport-fails \
+    {an accepted offer whose transport never opens fails with connectivity-error} \
+    {*}$::fjt::common -body {
+    ::fjt::contacts
+    set ::taco_jinglefile::CONNECT_TIMEOUT_MS 20
+    # The offer was hand-made, so juliet holds no session to open IBB on:
+    # romeo's accept is kept from her and nothing ever opens.
+    set ::fjt::Drop {apply {{src s} { expr {$src eq "d"} }}}
+    d conn feed [::fjt::ibb_offer ft-silent]
+    set accepted [dict get [::fjt::session d ft-silent] state]
+    set gone [::fjt::until {[llength [::fjt::sids d]] == 0}]
+    set term [lindex [::fjt::jingles d session-terminate] 0]
+    lassign [::fjt::last_update d] state why
+    list $accepted $gone [xsearch $term reason * -get tag] $state \
+        [string match "no transport within * s" $why]
+} -result {connecting 1 connectivity-error failed 1}
+
+# ---- the receipt's clock ------------------------------------------------------------
+
+test jinglefile-sender-unconfirmed-without-a-receipt \
+    {a sender whose receiver never confirms fails unconfirmed once the grace period ends, and nothing is uploaded} \
+    {*}$::fjt::common -body {
+    ::fjt::contacts
+    ::fjt::give_caps c $::fjt::RFULL [list $::fjt::NS_FT $::fjt::NS_DC $::fjt::NS_IBB]
+    set ::taco_jinglefile::DONE_GRACE_MS 500
+    set path [::fjt::write_file pic.png 20000]
+    c message send_file -chat $::fjt::RBARE -path $path
+    ::fjt::pump
+    set sid [lindex [::fjt::sids c] 0]
+    mockrtc::fire [::fjt::pc c $sid] local-description [::fjt::sdp offer] offer
+    ::fjt::pump
+    mockrtc::fire [::fjt::pc d $sid] local-description [::fjt::sdp answer] answer
+    ::fjt::pump
+    # From here romeo's word never reaches juliet: no receipt, no terminate.
+    set ::fjt::Drop {apply {{src s} { expr {$src eq "d"} }}}
+    set ddc [mockrtc::peerChannel [::fjt::pc d $sid]]
+    mockrtc::fireDc $ddc open
+    set cdc [::fjt::dc c $sid]
+    mockrtc::fireDc $cdc open
+    update
+    foreach chunk [mockrtc::sent $cdc] {
+        mockrtc::fireDc $ddc message $chunk
+        update
+    }
+    ::fjt::pump
+    set flushing [dict get [::fjt::session c $sid] state]
+    set gone [::fjt::until {[llength [::fjt::sids c]] == 0}]
+    set crow [lindex [c message messagestore rows $::fjt::RBARE] 0]
+    list $flushing $gone [::fjt::last_update c] \
+        [llength [::fjt::jingles c session-info]] \
+        [dict get $crow server_status]/[dict get $crow fail_reason] \
+        [llength [lsearch -all -index 1 $::_emitted <UploadNeeded>]]
+} -result {flushing 1 {failed unconfirmed} 1 failed/unconfirmed 0}
+
+# ---- the stall watch ------------------------------------------------------------
+
+test jinglefile-stalled-receive-fails \
+    {a transfer whose bytes stop moving once the channel is open fails, rather than waiting for ever} \
+    {*}$::fjt::common -body {
+    ::fjt::contacts
+    ::fjt::give_caps c $::fjt::RFULL [list $::fjt::NS_FT $::fjt::NS_DC]
+    set ::taco_jinglefile::STALL_TIMEOUT_MS 40
+    set path [::fjt::write_file pic.png 20000]
+    c message send_file -chat $::fjt::RBARE -path $path
+    ::fjt::pump
+    set sid [lindex [::fjt::sids c] 0]
+    mockrtc::fire [::fjt::pc c $sid] local-description [::fjt::sdp offer] offer
+    ::fjt::pump
+    mockrtc::fire [::fjt::pc d $sid] local-description [::fjt::sdp answer] answer
+    ::fjt::pump
+    # Both channels open, one chunk crosses, and then nothing more does.
+    set ddc [mockrtc::peerChannel [::fjt::pc d $sid]]
+    mockrtc::fireDc $ddc open
+    set cdc [::fjt::dc c $sid]
+    mockrtc::fireDc $cdc open
+    update
+    mockrtc::fireDc $ddc message [lindex [mockrtc::sent $cdc] 0]
+    update
+    set active [dict get [::fjt::session d $sid] state]
+    set gone [::fjt::until {$sid ni [::fjt::sids d]}]
+    lassign [::fjt::last_update d] state why
+    list $active $gone $state [string match "no byte moved for * s" $why]
+} -result {active 1 failed 1}
+
+test jinglefile-destroyed-module-leaves-no-timer-behind \
+    {the module destroyed with an offer pending leaves neither the offer's clock nor the row memory to fire into a command that is gone} \
+    {*}$::fjt::common -body {
+    ::fjt::contacts
+    set ::taco_jinglefile::OFFER_TTL_MS 30
+    set ::taco_jinglefile::ROW_MEMORY_MS 30
+    # Over the autofetch cap, so the offer waits for the user.
+    d conn feed [::fjt::ibb_offer ft-gone {
+        j file {
+            j name -body big.bin
+            j size -body 900000000
+        }
+    }]
+    set offered [dict get [::fjt::session d ft-gone] state]
+    set saved [interp bgerror {}]
+    set ::fjt::bg {}
+    interp bgerror {} [list apply {{msg opts} { lappend ::fjt::bg $msg }}]
+    try {
+        d.jinglefile destroy
+        after 100 {set ::fjt::tick 1}; vwait ::fjt::tick
+        list $offered $::fjt::bg
+    } finally {
+        interp bgerror {} $saved
+    }
+} -result {offered {}}
+
+mockrtc::uninstall

@@ -1,0 +1,353 @@
+# taco_pubsub - dispatches XEP-0060 PubSub event stanzas to per-node
+# handlers, knows what our own PEP service offers, and publishes for the
+# modules that keep data there.
+#
+# Other modules register a handler for a node URI in their constructor:
+#     $client pubsub handler urn:xmpp:avatar:metadata [mymethod OnNotification]
+# and unregister in their destructor:
+#     $client pubsub unhandler urn:xmpp:avatar:metadata
+#
+# Nodes whose events are only meaningful from the account's own PEP
+# service (e.g. bookmarks) register with -own-only; events for them from
+# any other sender are dropped before dispatch:
+#     $client pubsub handler urn:xmpp:bookmarks:1 -own-only [mymethod OnNotification]
+#
+# Events from a full JID are dropped for every node: PEP publishes from the
+# bare JID. An event with no `from` is our own account's (RFC 6120 §8.1.2.1),
+# and reaches the handler with our bare JID filled in.
+#
+# An <event/> may carry several children -- <items/>, <purge/>, <delete/>,
+# <configuration/> (XEP-0060 §7.1.2, §8.5, §8.4, §8.2.3), one or more, for
+# one node or several -- and more than one <event/> may ride one message.
+# Each child is handed to its node's handler on its own, as a copy of the
+# stanza whose one <event/> holds just that child, so a handler reads
+# `event items item`, `event purge` or `event delete` exactly as before and
+# never sees another node's items.
+#
+# Sits in the client.tcl message dispatch chain between muc and message:
+# returns 1 if the stanza was a PubSub event with a registered handler
+# (claiming the stanza), 0 otherwise.
+#
+# Our own PEP service (XEP-0163 §6.1, XEP-0223 §4): on every fresh <Ready>
+# the account's bare JID is asked for its disco#info, once for every module:
+#     $client pubsub pep                  -> unknown|supported|unsupported
+#                                            (a pubsub/pep identity)
+#     $client pubsub ownFeature $var      -> unknown|supported|unsupported
+#     bus pubsub:<OwnInfo> -pep P -features {...}   when the answer lands
+#
+# Publishing (for the modules that write PEP; the answer stanza, or a
+# synthesised error one, goes to $command as an `iq request -command` does):
+#     $client pubsub publishItem $node $itemNode $fields $command
+#         An item with publish-options $fields ({var value ...}, "" for none).
+#         Refused without a wire write once the server is known to lack PEP.
+#     $client pubsub publishPrivate $node $itemNode $fields $command
+#         XEP-0223 private storage: $fields must carry access_model whitelist
+#         and persist_items. Refused once the server is known to lack PEP or
+#         publish-options (§4: private data MUST NOT be stored then). A
+#         precondition-not-met (a node that exists with another
+#         configuration, or a server that does not take max_items=max) is
+#         recovered by configuring the node to $fields -- max_items falling
+#         back to a number the server takes -- and publishing again with the
+#         configuration the node now has, never by a bare publish, so the
+#         node never goes out at the server's default access model.
+#
+# Generic subscribe/unsubscribe/subscriptions are not offered: every node
+# libtacky reads is PEP, which delivers through +notify filtered
+# notifications (XEP-0163 §4.3) and our own nodes' events unasked, and no
+# host has a pubsub service of its own to browse.
+
+snit::type taco_pubsub {
+    option -client -readonly yes
+
+    typevariable NS http://jabber.org/protocol/pubsub
+    typevariable NS_EVENT http://jabber.org/protocol/pubsub#event
+    typevariable NS_OWNER http://jabber.org/protocol/pubsub#owner
+    typevariable NS_ERRORS http://jabber.org/protocol/pubsub#errors
+    typevariable NS_STANZAS urn:ietf:params:xml:ns:xmpp-stanzas
+    typevariable PUBLISH_OPTIONS http://jabber.org/protocol/pubsub#publish-options
+    # The children of <event/> a handler is handed.
+    typevariable EVENT_KINDS {items purge delete configuration}
+    # max_items for a node that should hold "every item" when the server
+    # does not take `max` (XEP-0060 §16.4.1 allows it; not every server does).
+    typevariable MaxItemsFallback 1000
+
+    variable client
+    variable PubSubHandlers
+    variable OwnOnly
+    variable Pep unknown
+    variable OwnFeatures {}
+    variable OwnKnown 0
+
+    constructor {args} {
+        $self configurelist $args
+        set client $options(-client)
+        array set PubSubHandlers {}
+        array set OwnOnly {}
+        $client bus subscribe $self <Ready> [mymethod OnReady]
+        $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
+    }
+
+    destructor {
+        catch {$client bus unsubscribe $self}
+    }
+
+    method OnMessage {stanza} {
+        set parts {}
+        set others {}
+        foreach child [dict get $stanza children] {
+            if {[dict get $child tag] ne "event" || [dict get $child ns] ne $NS_EVENT} {
+                lappend others $child
+                continue
+            }
+            foreach sub [dict get $child children] {
+                if {[dict get $sub tag] ni $EVENT_KINDS} continue
+                set node [expr {[dict exists $sub attrs node]
+                    ? [dict get $sub attrs node] : ""}]
+                if {$node eq "" || ![info exists PubSubHandlers($node)]} continue
+                lappend parts $node [dict replace $child children [list $sub]]
+            }
+        }
+        if {[llength $parts] == 0} { return 0 }
+        # A PEP service is a bare JID (XEP-0163 §4), and the handlers file
+        # an event under the bare JID it came from: one from a full JID - a
+        # room occupant's private message, say - would be written for the
+        # room, or for a contact by any of its resources.
+        set from [xsearch $stanza -get @from]
+        if {$from ne "" && (![jid valid $from] || [jid resource $from] ne "")} {
+            jlog error "Dropping [lindex $parts 0] event from full JID '$from'" -stanza $stanza
+            return 1
+        }
+        if {$from eq ""} {
+            set from [jid norm [jid bare [$client cget -jid]]]
+            dict set stanza attrs from $from
+        }
+        foreach {node event} $parts {
+            if {$OwnOnly($node) && ![jid fromMe $from [$client cget -jid]]} {
+                jlog error "Dropping $node event from '$from'" -stanza $stanza
+                continue
+            }
+            # The handler may have gone with an earlier part's work.
+            if {![info exists PubSubHandlers($node)]} continue
+            {*}$PubSubHandlers($node) [dict replace $stanza children \
+                [list {*}$others $event]]
+        }
+        return 1
+    }
+
+    # handler $node ?-own-only? $command
+    method handler {node args} {
+        set ownOnly 0
+        if {[lindex $args 0] eq "-own-only"} {
+            set ownOnly 1
+            set args [lrange $args 1 end]
+        }
+        set PubSubHandlers($node) [lindex $args 0]
+        set OwnOnly($node) $ownOnly
+    }
+
+    method unhandler {node} {
+        unset -nocomplain PubSubHandlers($node)
+        unset -nocomplain OwnOnly($node)
+    }
+
+    # -- our own PEP service ------------------------------------------------
+
+    method OnReady {args} {
+        set Pep unknown
+        set OwnFeatures {}
+        set OwnKnown 0
+        $client iq request -type get \
+            -to [jid bare [$client cget -jid]] \
+            -payload [j query -ns http://jabber.org/protocol/disco#info] \
+            -command [mymethod OnOwnInfo]
+    }
+
+    method OnDisconnect {args} {
+        set Pep unknown
+        set OwnFeatures {}
+        set OwnKnown 0
+    }
+
+    method OnOwnInfo {stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} {
+            # Only an answer that says "nothing here" is a no; a timeout
+            # leaves it unknown, and publishing is still tried.
+            set condition [dict get [stanza_error $stanza] condition]
+            if {$condition ni {feature-not-implemented service-unavailable item-not-found}} return
+            set Pep unsupported
+            set OwnKnown 1
+        } else {
+            set pep 0
+            xsearch $stanza query identity -script i {
+                if {[xsearch $i -get @category] eq "pubsub"
+                        && [xsearch $i -get @type] eq "pep"} { set pep 1 }
+            }
+            set feats {}
+            xsearch $stanza query feature -script f {
+                set var [xsearch $f -get @var]
+                if {$var ne ""} { lappend feats $var }
+            }
+            set Pep [expr {$pep ? "supported" : "unsupported"}]
+            set OwnFeatures [lsort -unique $feats]
+            set OwnKnown 1
+        }
+        $client bus publish pubsub:<OwnInfo> -pep $Pep -features $OwnFeatures
+    }
+
+    method pep {} { return $Pep }
+
+    method ownFeature {var} {
+        if {!$OwnKnown} { return unknown }
+        return [expr {$var in $OwnFeatures ? "supported" : "unsupported"}]
+    }
+
+    # -- publishing ----------------------------------------------------------
+
+    method publishItem {node item fields command} {
+        if {$Pep eq "unsupported"} {
+            $self Refuse $command feature-not-implemented \
+                "The server offers no PEP service"
+            return
+        }
+        $self SendPublish $node $item $fields [list {*}$command]
+    }
+
+    method publishPrivate {node item fields command} {
+        if {$Pep eq "unsupported"} {
+            $self Refuse $command feature-not-implemented \
+                "The server offers no PEP service"
+            return
+        }
+        if {[$self ownFeature $PUBLISH_OPTIONS] eq "unsupported"} {
+            $self Refuse $command feature-not-implemented \
+                "The server cannot keep a PEP node private (no publish-options)"
+            return
+        }
+        $self SendPublish $node $item $fields \
+            [mymethod OnPrivatePublished $node $item $fields $command]
+    }
+
+    # A refusal answers after the caller's own call has returned, as an iq
+    # answer would.
+    method Refuse {command condition text} {
+        if {$command eq ""} return
+        after idle [list {*}$command [ErrorStanza $condition $text]]
+    }
+
+    proc ErrorStanza {condition text} {
+        j iq -type error {
+            j error -type cancel {
+                j $condition -ns $NS_STANZAS
+                j text -ns $NS_STANZAS -body $text
+            }
+        }
+    }
+
+    method SendPublish {node item fields command} {
+        $client iq request -type set -command $command -payload [j pubsub -ns $NS {
+            j publish -node $node {
+                j #as-is $item
+            }
+            if {[llength $fields]} {
+                j publish-options {
+                    j x -ns jabber:x:data -type submit {
+                        j field -var FORM_TYPE -type hidden {
+                            j value -body $PUBLISH_OPTIONS
+                        }
+                        foreach {var value} $fields {
+                            j field -var $var { j value -body $value }
+                        }
+                    }
+                }
+            }
+        }]
+    }
+
+    proc IsPrecondition {stanza} {
+        expr {[xsearch $stanza -get @type] eq "error"
+            && [llength [xsearch $stanza error precondition-not-met -ns $NS_ERRORS]]}
+    }
+
+    method OnPrivatePublished {node item fields command stanza} {
+        if {![IsPrecondition $stanza]} {
+            if {$command ne ""} { {*}$command $stanza }
+            return
+        }
+        jlog inform "pubsub: $node refused its publish-options; configuring the node"
+        $client iq request -type get \
+            -payload [j pubsub -ns $NS_OWNER { j configure -node $node }] \
+            -command [mymethod OnConfigForm $node $item $fields $command $stanza]
+    }
+
+    # The node's form, with $fields put in. A max_items the form's options do
+    # not offer becomes the largest it does, or the fallback number.
+    method OnConfigForm {node item fields command refusal stanza} {
+        set formNode [xsearch $stanza pubsub configure x -ns jabber:x:data -get node]
+        if {[xsearch $stanza -get @type] eq "error" || $formNode eq ""} {
+            if {$command ne ""} { {*}$command $refusal }
+            return
+        }
+        set form [::tacky::forms::parse $formNode]
+        set values {}
+        foreach {var value} $fields {
+            set field [FormField $form $var]
+            if {$field eq ""} continue
+            if {$var eq "pubsub#max_items" && $value eq "max"
+                    && [dict exists $field options] && [llength [dict get $field options]]} {
+                set offered [lmap o [dict get $field options] { dict get $o value }]
+                if {"max" ni $offered} {
+                    set value $MaxItemsFallback
+                    set numbers {}
+                    foreach o $offered {
+                        if {[string is entier -strict $o]} { lappend numbers $o }
+                    }
+                    if {[llength $numbers]} {
+                        set value [lindex [lsort -integer -decreasing $numbers] 0]
+                    }
+                }
+            }
+            dict set values $var $value
+        }
+        $self Configure $node $item $fields $command $refusal $form $values 1
+    }
+
+    proc FormField {form var} {
+        foreach f [dict get $form fields] {
+            if {[dict get $f var] eq $var} { return $f }
+        }
+        return ""
+    }
+
+    method Configure {node item fields command refusal form values firstTry} {
+        $client iq request -type set -payload [j pubsub -ns $NS_OWNER {
+            j configure -node $node {
+                j #as-is [::tacky::forms::serialize [::tacky::forms::apply $form $values]]
+            }
+        }] -command [mymethod OnConfigured $node $item $fields $command $refusal \
+            $form $values $firstTry]
+    }
+
+    # Configured: publish again, with the options the node now has. A server
+    # that would not take max_items=max in its form is asked once more with
+    # a number; one that refuses the form otherwise leaves the data unstored.
+    method OnConfigured {node item fields command refusal form values firstTry stanza} {
+        if {[xsearch $stanza -get @type] eq "error"} {
+            if {$firstTry && [dict exists $values pubsub#max_items]
+                    && [dict get $values pubsub#max_items] eq "max"} {
+                dict set values pubsub#max_items $MaxItemsFallback
+                $self Configure $node $item $fields $command $refusal $form $values 0
+                return
+            }
+            jlog warn "pubsub: $node configuration refused\
+                ([xsearch $stanza error * -gather tag]); not stored"
+            if {$command ne ""} { {*}$command $refusal }
+            return
+        }
+        set now {}
+        foreach {var value} $fields {
+            if {[dict exists $values $var]} { set value [dict get $values $var] }
+            lappend now $var $value
+        }
+        $self SendPublish $node $item $now [list {*}$command]
+    }
+}

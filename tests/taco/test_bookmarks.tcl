@@ -1,0 +1,497 @@
+# Tests for taco_bookmarks room join-state tracking
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+
+set bookmarks_common [tacky_env -mock conn -taco-client {
+    -host test.example.com -port 5222
+    -username user -password pass -resource res
+}]
+
+# Helper: insert a bookmark row directly
+proc bm_insert {jid args} {
+    array set opts {name "" autojoin 0 nick "" password ""}
+    array set opts $args
+    c bookmarks Put [dict create jid $jid name $opts(name) autojoin $opts(autojoin) \
+        nick $opts(nick) password $opts(password) extensions_xml ""]
+}
+
+# Helper: {jid name autojoin} of every stored bookmark, flattened, in JID order
+proc bm_rows {} {
+    set out {}
+    foreach r [c bookmarks Rows] {
+        lappend out [dict get $r jid] [dict get $r name] [dict get $r autojoin]
+    }
+    return $out
+}
+
+# Helper: {room_state room_reason} for $jid as reported by bookmarks get
+proc bm_state {jid} {
+    foreach item [c bookmarks get] {
+        if {[dict get $item jid] eq $jid} {
+            return [list [dict get $item room_state] \
+                [dict get $item room_reason]]
+        }
+    }
+    return missing
+}
+
+test bookmarks-get-item-shape {get returns the full item dict incl. derived room state} \
+    {*}$bookmarks_common \
+    -body {
+        bm_insert room@muc.example.com name "Room" autojoin 1 nick me password pw
+        c bookmarks get
+    } -result {{jid room@muc.example.com name Room autojoin 1 nick me password pw room_state idle room_reason {}}}
+
+test bookmarks-jid-input-canonicalized {-jid accepts a chat JID with ?join suffix} \
+    {*}$bookmarks_common \
+    -body {
+        bm_insert room@muc.example.com autojoin 1
+        c bookmarks autojoin -jid room@muc.example.com?join
+    } -result {1}
+
+test bookmarks-item-join-suffix-one-row \
+    {item -jid with a ?join suffix updates the bare-keyed row, not a second one} \
+    {*}$bookmarks_common \
+    -body {
+        bm_insert room@muc.example.com name "Room" nick me
+        c bookmarks item -jid room@muc.example.com?join -autojoin 1
+        bm_rows
+    } -result {room@muc.example.com Room 1}
+
+test bookmarks-item-join-suffix-publishes-bare-jid \
+    {the published item id is the bare room JID, not the ?join chat JID} \
+    {*}$bookmarks_common \
+    -body {
+        bm_insert room@muc.example.com name "Room" nick me
+        c.conn clear
+        c bookmarks item -jid room@muc.example.com?join -autojoin 1
+        set iq [lindex [c.conn get_written] end]
+        xsearch $iq pubsub publish item -get @id
+    } -result {room@muc.example.com}
+
+test bookmarks-room-state-lifecycle {room state follows the muc join lifecycle, last event wins} \
+    {*}$bookmarks_common \
+    -body {
+        bm_insert room@muc.example.com name "Room"
+        set states [list [bm_state room@muc.example.com]]
+        c bus publish muc:<Joining> -jid room@muc.example.com
+        lappend states [bm_state room@muc.example.com]
+        c bus publish muc:<Joined> -jid room@muc.example.com -nick me
+        lappend states [bm_state room@muc.example.com]
+        c bus publish muc:<Error> -jid room@muc.example.com -error not-authorized -stanza {}
+        lappend states [bm_state room@muc.example.com]
+        c bus publish muc:<Joined> -jid room@muc.example.com -nick me
+        lappend states [bm_state room@muc.example.com]
+        set states
+    } -result {{idle {}} {joining {}} {joined {}} {error {Password required or incorrect}} {joined {}}}
+
+test bookmarks-room-state-left {a dropped room reads disconnected for members, idle otherwise} \
+    {*}$bookmarks_common \
+    -body {
+        bm_insert member@muc.example.com name "Member" autojoin 1
+        bm_insert guest@muc.example.com name "Guest" autojoin 0
+        foreach jid {member@muc.example.com guest@muc.example.com} {
+            c bus publish muc:<Joined> -jid $jid -nick me
+            c bus publish muc:<Left> -jid $jid -nick me
+        }
+        list [bm_state member@muc.example.com] [bm_state guest@muc.example.com]
+    } -result {{disconnected {}} {idle {}}}
+
+test bookmarks-room-state-event {<RoomState> carries jid, state and reason} \
+    {*}$bookmarks_common \
+    -body {
+        set ev {}
+        tacky listen bookmarks <RoomState> \
+            {apply {{ev} { set ::ev $ev }}}
+        c bus publish muc:<Error> -jid room@muc.example.com -error forbidden -stanza {}
+        set err [list [dict get $ev -jid] [dict get $ev -state] [dict get $ev -reason]]
+        c bus publish muc:<Joined> -jid room@muc.example.com -nick me
+        set ok [list [dict get $ev -state] [dict get $ev -reason]]
+        list $err $ok
+    } -result {{room@muc.example.com error {You are banned from this room}} {joined {}}}
+
+test bookmarks-room-state-disconnect-resets {disconnect clears tracked room state back to idle} \
+    {*}$bookmarks_common \
+    -body {
+        bm_insert room@muc.example.com name "Room" autojoin 1
+        c bus publish muc:<Error> -jid room@muc.example.com -error forbidden -stanza {}
+        c bus publish <Disconnect>
+        bm_state room@muc.example.com
+    } -result {idle {}}
+
+test bookmarks-wire-publish {item publishes a XEP-0402 item with whitelist publish-options} \
+    {*}$bookmarks_common \
+    -body {
+        c bookmarks item -jid room@muc.example.com -name "Room" -autojoin 1 -nick me
+        set iq [lindex [c.conn get_written] end]
+        set item [lindex [xsearch $iq pubsub publish item] 0]
+        set conf [lindex [xsearch $item conference -ns urn:xmpp:bookmarks:1] 0]
+        set access ""
+        foreach f [xsearch $iq pubsub publish-options x field] {
+            if {[xsearch $f -get @var] eq "pubsub#access_model"} {
+                set access [xsearch $f value -get body]
+            }
+        }
+        list [xsearch $iq -get @type] \
+            [xsearch $iq pubsub publish -get @node] \
+            [xsearch $item -get @id] \
+            [xsearch $conf -get @autojoin] \
+            [xsearch $conf -get @name] \
+            [xsearch $conf nick -get body] \
+            $access
+    } -result {set urn:xmpp:bookmarks:1 room@muc.example.com true Room me whitelist}
+
+test bookmarks-wire-retract {remove sends a notifying retract for the item} \
+    {*}$bookmarks_common \
+    -body {
+        bm_insert room@muc.example.com name "Room"
+        c.conn clear
+        c bookmarks remove -jid room@muc.example.com
+        set iq [lindex [c.conn get_written] end]
+        list [xsearch $iq pubsub retract -get @node] \
+            [xsearch $iq pubsub retract -get @notify] \
+            [xsearch $iq pubsub retract item -get @id]
+    } -result {urn:xmpp:bookmarks:1 true room@muc.example.com}
+
+# The <items/> result carrying one bookmark for $room, with an optional
+# extensions script.
+proc bm_items_result {room {extScript ""}} {
+    c bookmarks request
+    set req [lindex [c.conn get_written] end]
+    c.conn clear
+    c.conn feed [j iq -type result -id [xsearch $req -get @id] {
+        j pubsub -ns http://jabber.org/protocol/pubsub {
+            j items -node urn:xmpp:bookmarks:1 {
+                j item -id $room {
+                    j conference -ns urn:xmpp:bookmarks:1 \
+                        -autojoin true -name "Room" {
+                        j nick -body me
+                        if {$extScript ne ""} { j extensions $extScript }
+                    }
+                }
+            }
+        }
+    }]
+}
+
+test bookmarks-wire-result {items result populates the store and triggers autojoin} \
+    {*}$bookmarks_common \
+    -body {
+        bm_items_result room@muc.example.com
+        set p [lindex [c.conn get_written] end]
+        list [bm_state room@muc.example.com] \
+            [xsearch $p -get @to] \
+            [expr {[xsearch $p x -ns http://jabber.org/protocol/muc] ne ""}]
+    } -result {{joining {}} room@muc.example.com/me 1}
+
+test bookmarks-wire-notification {pubsub notifications add and retract bookmarks} \
+    {*}$bookmarks_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        set actions {}
+        tacky listen bookmarks <Changed> \
+            {apply {{ev} { lappend ::actions [dict get $ev -action] }}}
+        c.conn feed [j message -from user@test.example.com {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:bookmarks:1 {
+                    j item -id room@muc.example.com {
+                        j conference -ns urn:xmpp:bookmarks:1 \
+                            -autojoin true -name "Room" {
+                            j nick -body me
+                        }
+                    }
+                }
+            }
+        }]
+        set joined [expr {[llength [c.conn get_written]] > 0}]
+        set stored [bm_state room@muc.example.com]
+        c.conn feed [j message -from user@test.example.com {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:bookmarks:1 {
+                    j retract -id room@muc.example.com
+                }
+            }
+        }]
+        set gone [expr {[bm_state room@muc.example.com] eq "missing"}]
+        list $actions $joined $stored $gone
+    } -result {{add remove} 1 {joining {}} 1}
+
+test bookmarks-unparsable-item-ids-are-skipped {an item with no id, or one that is no JID, is skipped in a result and in a notification, and the rest still land} \
+    {*}$bookmarks_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        c bookmarks request
+        set req [lindex [c.conn get_written] end]
+        c.conn feed [j iq -type result -id [xsearch $req -get @id] {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:bookmarks:1 {
+                    j item { j conference -ns urn:xmpp:bookmarks:1 }
+                    j item -id a@b@c { j conference -ns urn:xmpp:bookmarks:1 }
+                    j item -id one@muc.example.com { j conference -ns urn:xmpp:bookmarks:1 }
+                }
+            }
+        }]
+        c.conn feed [j message -from user@test.example.com {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:bookmarks:1 {
+                    j item -id x@y@z { j conference -ns urn:xmpp:bookmarks:1 }
+                    j item -id two@muc.example.com { j conference -ns urn:xmpp:bookmarks:1 }
+                    j retract -id p@q@r
+                }
+            }
+        }]
+        lmap r [c bookmarks Rows] { dict get $r jid }
+    } -result {one@muc.example.com two@muc.example.com}
+
+test bookmarks-wire-extensions-preserved {republish keeps extensions from the server copy} \
+    {*}$bookmarks_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        c.conn feed [j message -from user@test.example.com {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:bookmarks:1 {
+                    j item -id room@muc.example.com {
+                        j conference -ns urn:xmpp:bookmarks:1 \
+                            -autojoin false -name "Room" {
+                            j nick -body me
+                            j extensions {
+                                j pinned -ns urn:example:pinning
+                            }
+                        }
+                    }
+                }
+            }
+        }]
+        c.conn clear
+        c bookmarks item -jid room@muc.example.com -name "Renamed"
+        set iq [lindex [c.conn get_written] end]
+        set conf [lindex [xsearch $iq pubsub publish item conference] 0]
+        list [xsearch $conf -get @name] \
+            [llength [xsearch $conf extensions pinned -ns urn:example:pinning]]
+    } -result {Renamed 1}
+
+test bookmarks-notification-default-unspecified {no extensions at all resolves to unspecified} \
+    {*}$bookmarks_common \
+    -body {
+        bm_insert room@muc.example.com name "Room"
+        c bookmarks notification_get -jid room@muc.example.com
+    } -result unspecified
+
+test bookmarks-notification-set-then-get {notification_set is visible to notification_get} \
+    {*}$bookmarks_common \
+    -body {
+        bm_insert room@muc.example.com name "Room"
+        c bookmarks notification_set -jid room@muc.example.com -value always
+        c bookmarks notification_get -jid room@muc.example.com
+    } -result always
+
+test bookmarks-notification-specificity {a setting for this client's own identity (client/pc) wins over the account-wide one, and another client kind reads the account-wide one} \
+    {*}$bookmarks_common \
+    -body {
+        bm_insert room@muc.example.com name "Room"
+        c bookmarks notification_set -jid room@muc.example.com -value never
+        c bookmarks notification_set -jid room@muc.example.com \
+            -category client -type pc -value always
+        list [c bookmarks notification_get -jid room@muc.example.com] \
+            [c bookmarks notification_get -jid room@muc.example.com \
+                -category client -type phone]
+    } -result {always never}
+
+test bookmarks-notification-get-reads-the-reading-clients-identity \
+    {XEP-0492's selectors are the reading client's disco identity: a client/pc setting another client wrote applies here, a room-identity one does not} \
+    {*}$bookmarks_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        c.conn feed [j message -from user@test.example.com {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:bookmarks:1 {
+                    j item -id room@muc.example.com {
+                        j conference -ns urn:xmpp:bookmarks:1 -autojoin false {
+                            j extensions {
+                                j notify -ns urn:xmpp:notification-settings:1 {
+                                    j never -identity-category client -identity-type phone
+                                    j on-mention -identity-category client -identity-type pc
+                                    j always -identity-category conference -identity-type text
+                                    j always
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }]
+        list [c bookmarks notification_get -jid room@muc.example.com] \
+            [c bookmarks notification_get -jid room@muc.example.com -category client -type phone] \
+            [c bookmarks notification_get -jid room@muc.example.com -category gateway]
+    } -result {on-mention never always}
+
+proc bm_feed_notify {args} {
+    c configure -jid user@test.example.com/res
+    c.conn feed [j message -from user@test.example.com {
+        j event -ns http://jabber.org/protocol/pubsub#event {
+            j items -node urn:xmpp:bookmarks:1 {
+                j item -id room@muc.example.com {
+                    j conference -ns urn:xmpp:bookmarks:1 -autojoin false {
+                        j extensions {
+                            j notify -ns urn:xmpp:notification-settings:1 {
+                                foreach {tag attrs} $args { j $tag {*}$attrs }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }]
+}
+
+test bookmarks-notification-alpha1-conference-text-reads-as-unscoped \
+    {a conference/text setting, which 0.9.9-alpha1 wrote for an unscoped notificationSet, still mutes the room after the upgrade} \
+    {*}$bookmarks_common \
+    -body {
+        bm_feed_notify never {-identity-category conference -identity-type text}
+        list [c bookmarks notification_get -jid room@muc.example.com] \
+            [c bookmarks notification_get -jid room@muc.example.com \
+                -category client -type phone]
+    } -result {never never}
+
+test bookmarks-notification-alpha1-setting-yields-to-unscoped-and-is-replaced \
+    {a real unscoped setting wins over the alpha1 conference/text one, and setting the unscoped value drops the alpha1 one} \
+    {*}$bookmarks_common \
+    -body {
+        bm_feed_notify never {-identity-category conference -identity-type text} \
+            always {}
+        set before [c bookmarks notification_get -jid room@muc.example.com]
+        c bookmarks notification_set -jid room@muc.example.com -value on-mention
+        set iq [lindex [c.conn get_written] end]
+        set notify [lindex [xsearch $iq pubsub publish item conference extensions notify \
+            -ns urn:xmpp:notification-settings:1] 0]
+        list $before [lmap ch [dict get $notify children] { dict get $ch tag }] \
+            [c bookmarks notification_get -jid room@muc.example.com]
+    } -result {always on-mention on-mention}
+
+test bookmarks-notification-type-needs-category \
+    {notification_set refuses -type without -category (XEP-0492)} \
+    {*}$bookmarks_common \
+    -body {
+        bm_insert room@muc.example.com name "Room"
+        catch {c bookmarks notification_set -jid room@muc.example.com -type pc -value never} err
+        set err
+    } -match glob -result {*-type needs -category*}
+
+test bookmarks-notification-set-keeps-advanced \
+    {setting the account-wide value keeps <advanced/> and the other clients' settings inside <notify/>} \
+    {*}$bookmarks_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        c.conn feed [j message -from user@test.example.com {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:bookmarks:1 {
+                    j item -id room@muc.example.com {
+                        j conference -ns urn:xmpp:bookmarks:1 -autojoin false {
+                            j extensions {
+                                j notify -ns urn:xmpp:notification-settings:1 {
+                                    j never -identity-category client -identity-type phone
+                                    j always
+                                    j advanced {
+                                        j quiet-hours -ns urn:example:quiet -from 22:00
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }]
+        c.conn clear
+        c bookmarks notification_set -jid room@muc.example.com -value on-mention
+        set iq [lindex [c.conn get_written] end]
+        set notify [lindex [xsearch $iq pubsub publish item conference extensions notify \
+            -ns urn:xmpp:notification-settings:1] 0]
+        list [lmap ch [dict get $notify children] { dict get $ch tag }] \
+            [xsearch $notify advanced quiet-hours -get @from]
+    } -result {{never advanced on-mention} 22:00}
+
+test bookmarks-notification-unspecified-clears {setting back to unspecified removes the entry, not just its value} \
+    {*}$bookmarks_common \
+    -body {
+        bm_insert room@muc.example.com name "Room"
+        c bookmarks notification_set -jid room@muc.example.com -value always
+        c bookmarks notification_set -jid room@muc.example.com -value unspecified
+        c bookmarks notification_get -jid room@muc.example.com
+    } -result unspecified
+
+test bookmarks-notification-wire-shape {notification_set republishes urn:xmpp:notification-settings:1 inside extensions} \
+    {*}$bookmarks_common \
+    -body {
+        bm_insert room@muc.example.com name "Room"
+        c.conn clear
+        c bookmarks notification_set -jid room@muc.example.com -value on-mention
+        set iq [lindex [c.conn get_written] end]
+        set conf [lindex [xsearch $iq pubsub publish item conference] 0]
+        set setting [lindex [xsearch $conf extensions notify \
+            -ns urn:xmpp:notification-settings:1 on-mention] 0]
+        list [expr {$setting ne ""}] [dict get $setting attrs]
+    } -result {1 {}}
+
+test bookmarks-notification-scoped-wire-shape {a scoped notification_set writes the client identity it names} \
+    {*}$bookmarks_common \
+    -body {
+        bm_insert room@muc.example.com name "Room"
+        c.conn clear
+        c bookmarks notification_set -jid room@muc.example.com \
+            -category client -type phone -value never
+        set iq [lindex [c.conn get_written] end]
+        set setting [lindex [xsearch $iq pubsub publish item conference extensions notify \
+            -ns urn:xmpp:notification-settings:1 never] 0]
+        list [xsearch $setting -get @identity-category] \
+            [xsearch $setting -get @identity-type]
+    } -result {client phone}
+
+test bookmarks-notification-preserves-foreign-extensions \
+    {notification_set keeps another client's unrelated extensions element} \
+    {*}$bookmarks_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        c.conn feed [j message -from user@test.example.com {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:bookmarks:1 {
+                    j item -id room@muc.example.com {
+                        j conference -ns urn:xmpp:bookmarks:1 \
+                            -autojoin false -name "Room" {
+                            j nick -body me
+                            j extensions {
+                                j pinned -ns urn:example:pinning
+                            }
+                        }
+                    }
+                }
+            }
+        }]
+        c.conn clear
+        c bookmarks notification_set -jid room@muc.example.com -value never
+        set iq [lindex [c.conn get_written] end]
+        set conf [lindex [xsearch $iq pubsub publish item conference] 0]
+        list [llength [xsearch $conf extensions pinned -ns urn:example:pinning]] \
+            [llength [xsearch $conf extensions notify \
+                -ns urn:xmpp:notification-settings:1 never]]
+    } -result {1 1}
+
+test bookmarks-wire-foreign-notification-dropped {bookmark events from other senders are ignored} \
+    {*}$bookmarks_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        c.conn feed [j message -from attacker@evil.example {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:bookmarks:1 {
+                    j item -id trap@muc.evil.example {
+                        j conference -ns urn:xmpp:bookmarks:1 \
+                            -autojoin true -name "Trap" {
+                            j nick -body me
+                        }
+                    }
+                }
+            }
+        }]
+        list [bm_state trap@muc.evil.example] [llength [c.conn get_written]]
+    } -result {missing 0}

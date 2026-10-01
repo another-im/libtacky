@@ -1,0 +1,769 @@
+package provide tackywire 0.1
+package require json
+package require json::write
+package require snit
+package require taco
+
+# The JSON wire protocol, the one package both of Tacky's JSON hosts load:
+# the stdio daemon examples/tackyd-json/tackyd-json.tcl (length-prefixed
+# frames on stdin/stdout, its own reader and sender) and the archive's entry
+# bin/tacky-embed.tcl (the host's native emit callback, inside libtacky.a).
+# Here: the schema conversion (jsonify), the emit sink behind `tacky`, the
+# request dispatcher, the argv and secret handling both entries share, and a
+# bgerror that reaches jlog. Only the transport differs between the two.
+#
+# Named tackyd / tackyd-json (two packages, after the daemon) until
+# 2026-09-29.
+
+namespace eval ::tacky::wire {
+    # Set by bin/tacky-embed.tcl: the backend runs in the host's own process,
+    # so `tackyd shutdown` must not exit (dispatch).
+    variable embedded 0
+}
+
+json::write indented false
+
+# -- jsonify: Tcl-to-JSON converter with schema-based type hints --------
+#
+# Type expressions:
+#   string         -> JSON string (default for unlisted fields)
+#   int            -> JSON number
+#   double         -> JSON number (floating point)
+#   bool           -> JSON true/false
+#   list           -> JSON array of strings
+#   {list T}       -> JSON array of T
+#   {dict S}       -> JSON object, S is {field type ...}, unlisted fields -> string
+#   {map T}        -> JSON object with arbitrary keys, every value coerced to T
+#   base64         -> binary data encoded as base64 JSON string
+#   {tuples S}     -> flat list grouped by fields of S into JSON array of objects
+#   <name>         -> named type lookup (always a dict schema)
+#
+# Arguments pass through untouched unless -argschemas declares them, where
+# base64 is the only type.
+#
+# Usage:
+#   ::tacky::wire::jsonify to_json $value $type
+#   ::tacky::wire::jsonify convert $schema_key $value
+#   ::tacky::wire::jsonify decode_args $schema_key $args
+#
+# ::tacky::wire::jsonify is the shared instance the wire serialises with;
+# ::tacky::wire::jsonify_type makes private converters with tables of their own.
+
+# $value as a finite double, or "" when it is not a number or is Inf/NaN.
+proc ::tacky::wire::finite {value} {
+    if {![string is double -strict $value]
+            || [catch {expr {double($value)}} d]
+            || $d != $d || abs($d) == Inf} {
+        return ""
+    }
+    return $d
+}
+
+snit::type ::tacky::wire::jsonify_type {
+    variable types {}
+    variable schemas {}
+    variable argschemas {}
+
+    constructor {args} {
+        array set opts {-types {} -schemas {} -argschemas {}}
+        array set opts $args
+        set types $opts(-types)
+        set schemas $opts(-schemas)
+        set argschemas $opts(-argschemas)
+    }
+
+    method to_json {value hint} {
+        set base [lindex $hint 0]
+        switch $base {
+            string {
+                return [json::write string $value]
+            }
+            int {
+                # A value that is not a finite number is null, never a throw
+                # (the whole reply or event would be lost) nor a bare
+                # Inf/NaN (not JSON): a stored `1e999` volume, an unchecked
+                # peer attribute.
+                if {[string is entier -strict $value]} {
+                    return [expr {entier($value)}]
+                }
+                set d [::tacky::wire::finite $value]
+                if {$d eq ""} { return "null" }
+                return [expr {entier($d)}]
+            }
+            double {
+                set d [::tacky::wire::finite $value]
+                if {$d eq ""} { return "null" }
+                return $d
+            }
+            bool {
+                if {![string is boolean -strict $value]} { return "false" }
+                return [expr {$value ? "true" : "false"}]
+            }
+            base64 {
+                return [json::write string [binary encode base64 $value]]
+            }
+            tuples {
+                set schema [lindex $hint 1]
+                set keys [dict keys $schema]
+                set items {}
+                foreach $keys $value {
+                    set d {}
+                    foreach k $keys {
+                        dict set d $k [set $k]
+                    }
+                    lappend items [$self to_json $d [list dict $schema]]
+                }
+                return [json::write array {*}$items]
+            }
+            list {
+                set subhint [lindex $hint 1]
+                if {$subhint eq ""} { set subhint string }
+                return [json::write array {*}[lmap v $value {
+                    $self to_json $v $subhint
+                }]]
+            }
+            dict {
+                set schema [lindex $hint 1]
+                set pairs {}
+                dict for {k v} $value {
+                    set vhint string
+                    if {[dict exists $schema $k]} {
+                        set vhint [dict get $schema $k]
+                    }
+                    lappend pairs $k [$self to_json $v $vhint]
+                }
+                return [json::write object {*}$pairs]
+            }
+            map {
+                set vhint [lindex $hint 1]
+                if {$vhint eq ""} { set vhint string }
+                set pairs {}
+                dict for {k v} $value {
+                    lappend pairs $k [$self to_json $v $vhint]
+                }
+                return [json::write object {*}$pairs]
+            }
+            default {
+                # Named type lookup
+                if {[dict exists $types $base]} {
+                    return [$self to_json $value [list dict [dict get $types $base]]]
+                }
+                # Unknown type -> string fallback
+                return [json::write string $value]
+            }
+        }
+    }
+
+    method has_schema {schema_key} {
+        dict exists $schemas $schema_key
+    }
+
+    # `default` is the hint used when schema_key is unregistered. Events pass a
+    # dict (the built-in default); the result path passes `string`, so a scalar
+    # return serializes as a JSON string instead of being parsed as a dict.
+    method convert {schema_key value {default {dict {}}}} {
+        if {[dict exists $schemas $schema_key]} {
+            set hint [dict get $schemas $schema_key]
+        } else {
+            set hint $default
+        }
+        return [$self to_json $value $hint]
+    }
+
+    # Keyed like the result schemas but a separate table, since a method can
+    # declare both. Keys are dashless, so this runs before add_dashes.
+    method decode_args {schema_key d} {
+        if {![dict exists $argschemas $schema_key]} {
+            return $d
+        }
+        dict for {arg hint} [dict get $argschemas $schema_key] {
+            if {$hint ne "base64" || ![dict exists $d $arg]} {
+                continue
+            }
+            if {[catch {
+                binary decode base64 -strict [dict get $d $arg]
+            } decoded]} {
+                error "argument $arg is not valid base64: $decoded"
+            }
+            dict set d $arg $decoded
+        }
+        return $d
+    }
+}
+
+::tacky::wire::jsonify_type ::tacky::wire::jsonify \
+    -types {
+        message     {timestamp int newtimestamp int is_outgoing bool edited bool edited_ts int retracted bool reply_to_ts int forward_date int reactions {map {dict {reactors list mine bool}}} styled {list styled_block} content {dict {type string body string caption string state string direction string duration_ms int video bool sid string reason string matches {tuples {offset int length int}} attachments {list {dict {url string path string type string name string size int mime string thumb string thumb_width int thumb_height int kind string duration int hash string downloaded bool localpath string encrypted bool p2p bool p2p_sid string p2p_state string date int desc string width int height int sfs_id string verified bool}}}}} links {list string} media string mentions {list {dict {begin int end int}}}}
+        styled_run  {styles list marker bool}
+        styled_block {runs {list styled_run} blocks {list styled_block} depth int fence bool}
+        occupant    {caps {dict {kick bool ban bool make_moderator bool grant_voice bool revoke_voice bool grant_membership bool revoke_membership bool}}}
+        room_info   {fetched bool features list members_only bool non_anonymous bool moderated bool password_protected bool persistent bool public bool occupant_id bool moderation bool archived bool occupants int contacts list form form}
+        roster_item {approved bool groups list}
+        bookmark    {autojoin bool}
+        chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int approved bool groups list}
+        avatar_meta {bytes int width int height int}
+        presence    {priority int idle_since int client {dict {features list}}}
+        omemo_trust {device int active bool profiles list downgrade bool last_active int}
+        omemo_room_status {eligible bool enabled bool reasons list members list unreachable {list {dict {}}}}
+        omemo_own_device {device int this bool lists list bundles list}
+        omemo_wipe  {ok bool renewed bool device int results {list {dict {device int this bool}}}}
+        audio_device {default bool}
+        camera      {facing int}
+        call_row    {peer_ringing bool video_local bool video_remote bool sas {list int} sas_emoji list sas_names list held bool audio_muted bool video_muted bool peer_held bool peer_audio_muted bool peer_video_muted bool}
+        ice_server  {}
+        goto_result {messages {list message} anchor int bounded_before bool bounded_after bool}
+        form        {legacy bool fields {list form_field} reported {list {dict {}}} items {list {list {dict {value list}}}}}
+        form_field  {required bool value list options {list {dict {label string value string}}} media {dict {cid string type string uri string uri_type string uris {list {dict {}}} width int height int}}}
+        service     {features list identities {list {dict {}}}}
+        search_row  {fields {map string} values {map list}}
+        adhoc_stage {actions list form form notes {list {dict {}}} media {map {dict {type string data string}}}}
+        disco_info  {identities {list {dict {}}} features list forms {list form}}
+        disco_item  {}
+        gateway_target {ok bool}
+        invite      {reusable bool expires int}
+    } \
+    -schemas {
+        message/history         {list message}
+        http/request            {dict {status int body string url string}}
+        http/upload             {dict {status int body string url string}}
+        http/download           {dict {status int size int url string path string data base64}}
+        message/goto            goto_result
+        message/goto_reply      goto_result
+        message/threads         {list {dict {count int first_ts int last_ts int root_ts int root message}}}
+        message/media           {list message}
+        message/media_counts     {map int}
+        file/describe           {dict {hash string downloaded bool localpath string encrypted bool verified bool}}
+        file/read               base64
+        file/request_direct     int
+        file/export             string
+        file/plain_copy         string
+        message/search          {dict {messages {list message} complete bool last int last_chat_jid string last_id string error bool unsupported bool}}
+        muc/join                {dict {}}
+        muc/get_list            {list {dict {}}}
+        muc/discover_rooms      {list {dict {}}}
+        muc/reserved_nick       string
+        muc/get_subject         string
+        muc/my_nick             string
+        muc/my_role             string
+        muc/my_affiliation      string
+        muc/have_voice          bool
+        muc/is_joined           bool
+        muc/occupant            occupant
+        muc/occupants           {list occupant}
+        muc/rooms               list
+        muc/config_get          form
+        muc/register_get        form
+        muc/room_info           room_info
+        muc/members             {list {dict {}}}
+        roster/get              {list roster_item}
+        roster/subscription     string
+        roster/preapprove       string
+        captcha/answer          string
+        bookmarks/get           {list bookmark}
+        bookmarks/autojoin      bool
+        bookmarks/default_nick  string
+        bookmarks/notification_get string
+        blocking/supported      bool
+        blocking/list           list
+        account/list            list
+        account/exists          bool
+        account/get             {dict {enabled bool port int fast_token_count int}}
+        account/link_device     {dict {}}
+        account/add_from_uri    string
+        account/user_agent_id   string
+        account/invalidate_fast_token bool
+        account/certificates    {list {dict {trusted_at int ignore_until int ignored_at int expired bool}}}
+        account/trust_certificate {dict {}}
+        account/ignore_certificate_errors int
+        account/untrust_certificate string
+        setting/certificates    {list {dict {trusted_at int ignore_until int ignored_at int expired bool}}}
+        setting/trust_certificate {dict {}}
+        setting/ignore_certificate_errors int
+        setting/untrust_certificate string
+        chats/latest            list
+        chats/drafts            {map {dict {ts int}}}
+        presence/get            presence
+        presence/is_online      bool
+        presence/resources      {map presence}
+        presence/own            {dict {priority int idle_since int}}
+        caps/software_version   {dict {}}
+        audio/get_volume        double
+        audio/get_preferred_device string
+        audio/enumerate_devices {dict {capture {list audio_device} playback {list audio_device}}}
+        audio/engine            string
+        video/enumerate_cameras {list camera}
+        video/get_preferred_camera string
+        media/backend           string
+        media/list              list
+        media/capabilities      {map bool}
+        media/backends          {map string}
+        media/status            {dict {backend string requested string fallback bool reason string}}
+        calls/start             string
+        calls/list              {list call_row}
+        calls/status            {dict {media {dict {backend string requested string fallback bool reason string}} backends {map string}}}
+        calls/history           {list message}
+        caps/server_features    list
+        caps/server_identities  {list {dict {}}}
+        author/get              {dict {}}
+        register/media          base64
+        register/form           form
+        avatar/metadata         avatar_meta
+        avatar/data             base64
+        avatar/inject           string
+        nick/get                string
+        color/for               {dict {angle double rgb {list int}}}
+        color/batch             {map string}
+        vcard/nick              string
+        vcard/get               {dict {fetched bool email list tel list}}
+        vcard/set_name          {dict {}}
+        vcard/fetch             {dict {email list tel list}}
+        vcard/set_fields        {dict {email list tel list}}
+        search/services         {list service}
+        search/form             form
+        search/submit           {dict {reported {list list} rows {list search_row}}}
+        adhoc/list              {list {dict {}}}
+        adhoc/execute           adhoc_stage
+        disco/info              disco_info
+        disco/items             {list disco_item}
+        gateway/resolve         gateway_target
+        gateway/prompt          {dict {}}
+        search/gateway_prompt   {dict {}}
+        gateway/translate       string
+        roster/invite           string
+        roster/invites          {list invite}
+        roster/accept_invite    string
+        setting/list            list
+        log/getlevel            string
+        log/getfile             string
+        log/read                {dict {text string truncated bool path string}}
+        debugtap/on             int
+        message/rawxml          string
+        message/own_read        {dict {timestamp int unread int}}
+        message/pending_uploads {list {dict {chat string timestamp int path string server_status string}}}
+        message/upload_slot     {dict {put_url string get_url string headers list max_file_size int encrypt bool}}
+        mam/query               {dict {messages list complete bool}}
+        mam/metadata            {dict {start_timestamp int end_timestamp int error bool}}
+        mam/formfields          list
+        mam/fulltext_supported  bool
+        omemo/trust_list        {list omemo_trust}
+        omemo/room_status       omemo_room_status
+        omemo/own_devices       {list omemo_own_device}
+        omemo/wipe_own_device   omemo_wipe
+        omemo/wipe_own_devices  omemo_wipe
+        omemo/devicelist        {list int}
+        omemo/own_fingerprint   string
+        omemo/device_id         int
+        omemo/reset_sessions    int
+        omemo/account_jid       string
+        omemo/blind_trust       bool
+        omemo/is_enabled        bool
+        omemo/set_blind_trust   bool
+        omemo/set_enabled       bool
+        chatlist/get            {list chat_entry}
+        notify/get              {dict {muted bool mentions bool}}
+        push/decrypt_envelope   {dict {kind string ns string attrs {map string} fields {map string} xml string}}
+        storage/info            {dict {autolock int slots list hardware list}}
+        storage/export          {dict {bytes int accounts list entries {list {dict {size int}}}}}
+        storage/import          {dict {bytes int accounts list entries {list {dict {size int}}}}}
+        storage/inspect_backup  {dict {version int created int entries int encrypted bool}}
+
+
+        conn/<State>            {dict {retry_in int attempt int}}
+        account/<CertificateUntrusted> {dict {not_before int not_after int changed bool exception_ended bool registration bool}}
+        setting/<CertificateUntrusted> {dict {not_before int not_after int changed bool exception_ended bool}}
+        presence/<Own>          {dict {priority int idle_since int}}
+        message/<New>           {dict {message message}}
+        message/<Status>        {dict {timestamp int server_status string remote_status string fail_reason string encryption string}}
+        message/<Confirmed>     {dict {timestamp int newtimestamp int server_status string}}
+        message/<Reactions>     {dict {timestamp int reactions {map {dict {reactors list mine bool}}}}}
+        message/<Edited>        {dict {message message}}
+        message/<Retracted>     {dict {timestamp int}}
+        message/<OwnRead>       {dict {timestamp int}}
+        message/<CatchupDone>   {dict {count int}}
+        message/<Tail>          {dict {timestamp int}}
+        message/<Blocked>       {dict {from string reason string}}
+        file/<Update>           {dict {id int direction string state string loaded int total int url string localpath string encrypted bool error string transport string peer string message int verified bool}}
+        message/<UploadNeeded>  {dict {timestamp int path string}}
+        file/<Transfer>         {dict {headers {map string} timeout_ms int max_bytes int}}
+        file/<TransferCancel>   {dict {}}
+        http/<Progress>         {dict {loaded int total int}}
+        muc/<Presence>          {dict {occupant occupant}}
+        muc/<Unavailable>       {dict {codes {list int} occupant occupant}}
+        muc/<Left>              {dict {involuntary bool codes {list int}}}
+        muc/<NickChanged>       {dict {self bool}}
+        muc/<ConfigChanged>     {dict {codes {list int}}}
+        muc/<VoiceRequest>      {dict {form form}}
+        muc/<RoomInfo>          {dict {info room_info}}
+        chatlist/<Item>         {dict {item chat_entry}}
+        notify/<Notify>         {dict {timestamp int nick string unread int mention bool}}
+        notify/<Settings>       {dict {muted bool mentions bool}}
+        blocking/<Changed>      {dict {list list}}
+        disco/<Truncated>       {dict {received int}}
+        captcha/<Challenge>     {dict {known bool form form media {map {dict {type string data string}}}}}
+        roster/<Subscribe>      {dict {preauth bool}}
+        search/<Services>       {dict {services {list service}}}
+        storage/<Exported>      {dict {bytes int entries int accounts list}}
+        storage/<Imported>      {dict {accounts list}}
+
+        omemo/<TrustList>          {dict {trustList {list omemo_trust}}}
+        omemo/<RoomStatus>         {dict {status omemo_room_status}}
+        omemo/<MembersUnreachable> {dict {members {list {dict {}}}}}
+        omemo/<BlindTrust>         {dict {value bool}}
+        omemo/<Enabled>            {dict {value bool}}
+        omemo/<TrustChanged>       {dict {device int}}
+        omemo/<FingerprintChanged> {dict {device int}}
+        omemo/<DecryptFailed>      {dict {device int}}
+        omemo/<IdentityReady>      {dict {device int}}
+
+        audio/<Volume>          {dict {volume double}}
+        calls/<Incoming>        {dict {video bool}}
+        calls/<Ended>           {dict {duration_ms int video bool}}
+        calls/<Failed>          {dict {duration_ms int video bool}}
+        calls/<Encryption>      {dict {device int}}
+        calls/<Security>        {dict {device int sas {list int} sas_emoji list sas_names list}}
+        calls/<MediaOpen>       {dict {video bool data bool ice_servers {list ice_server}}}
+        calls/<MediaData>       {dict {b64 string}}
+        calls/<PeerState>       {dict {held bool audio_muted bool video_muted bool}}
+        media/<HostCommand>     {dict {iceServers list on bool volume double inputVolume double outputVolume double}}
+        debugtap/<Stanza>       {dict {tap int}}
+    } \
+    -argschemas {
+        avatar/publish          {data base64 png base64}
+        avatar/inject           {data base64}
+        storage/unlock          {key base64 deviceKey base64}
+        storage/set_pin         {deviceKey base64}
+        storage/set_device_key  {key base64}
+        http/upload             {data base64}
+        push/decrypt_envelope   {envelope base64}
+        muc/set_avatar          {data base64}
+    }
+
+# -- helpers shared with entry-point dispatch ---------------------------
+
+namespace eval ::tacky::wire {
+
+# jlog configureDebug's options; anything else on the command line is a
+# taco_type option. lib/libtacky/tacky.tcl carries its own copy for the GUI
+# side of the wire, which cannot reach this package.
+variable debug_flags {
+    -debug-level -debug-file
+    -libdatachannel-debug-level -rtcma-debug-level
+    -rtcmv-debug-level -webrtc-debug-level
+}
+
+# Split an argv into {debugFlags tacoArgs}. Both -foo and --foo spellings are
+# accepted, for every option and not just the debug ones: taco_type takes a
+# single dash, so passing the rest through verbatim made --debug-file work and
+# --config-dir an error. The rest still reach taco_type, which rejects unknown
+# options.
+proc split_argv {argv} {
+    set debug {}
+    set rest {}
+    foreach {k v} $argv {
+        set norm -[string trimleft $k -]
+        if {$norm in $::tacky::wire::debug_flags} {
+            lappend debug $norm $v
+        } else {
+            lappend rest $norm $v
+        }
+    }
+    return [list $debug $rest]
+}
+
+# The role dict (-directory) carries secrets: the XEP-0114 password the
+# component authenticates with, and the directory's bearer token for the
+# broker. On the command line they are public -- /proc/<pid>/cmdline, ps and
+# the container engine's inspect show argv to every user of the host for as
+# long as the daemon runs -- so each has a way in that is not argv: a file,
+# named by an option of its own, or an environment variable, read once and
+# removed from the environment, so no child the process spawns inherits it.
+# A key already in the dict wins, so the old
+# spelling keeps working: {role key file-option environment-variable}.
+variable secret_slots {
+    {-directory secret -directory-secret-file TACKYD_DIRECTORY_SECRET}
+    {-directory token  -directory-token-file  TACKYD_DIRECTORY_TOKEN}
+}
+
+# Take the *-file options out of tacoArgs, fill the role dicts from them and
+# from the environment, and return the tacoArgs taco_type gets.
+proc fill_secrets {tacoArgs} {
+    set files {}
+    set rest {}
+    foreach {k v} $tacoArgs {
+        if {[lsearch -exact -index 2 $::tacky::wire::secret_slots $k] >= 0} {
+            dict set files $k $v
+        } else {
+            lappend rest $k $v
+        }
+    }
+    foreach slot $::tacky::wire::secret_slots {
+        lassign $slot role key fileOpt envName
+        set value ""
+        if {[info exists ::env($envName)]} {
+            set value $::env($envName)
+            unset ::env($envName)
+        }
+        if {[dict exists $files $fileOpt]} {
+            set path [dict get $files $fileOpt]
+            if {[catch {
+                set f [open $path r]
+                set value [string trim [read $f] "\r\n"]
+                close $f
+            } err]} {
+                return -code error "$fileOpt $path: $err"
+            }
+        }
+        if {$value eq ""} continue
+        set i [lsearch -exact $rest $role]
+        while {$i >= 0 && $i % 2 == 1} {
+            set i [lsearch -exact -start [expr {$i + 1}] $rest $role]
+        }
+        if {$i < 0} {
+            ::jlog warn "tackyd: $envName / $fileOpt given but no $role role: ignored"
+            continue
+        }
+        set cfg [lindex $rest [expr {$i + 1}]]
+        if {![dict exists $cfg $key]} {
+            dict set cfg $key $value
+            lset rest [expr {$i + 1}] $cfg
+        }
+    }
+    return $rest
+}
+
+# A token goes back the way it came: a JSON number stays a number, anything
+# else (a string token, "t1") is quoted -- spliced raw it made the reply
+# frame invalid JSON, and the host's promise never resolved.
+proc token_json {token} {
+    if {[regexp {^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?$} $token]} {
+        return $token
+    }
+    return [json::write string $token]
+}
+
+proc strip_dashes {d} {
+    set out {}
+    dict for {k v} $d { lappend out [string trimleft $k -] $v }
+    return $out
+}
+
+proc wire_event {event} {
+    string trim $event <>
+}
+
+proc tcl_event {event} {
+    return <[string trim $event <>]>
+}
+
+# Keys pick up a dash; an event name picks up the <> the Tcl side switches on.
+proc add_dashes {d} {
+    set out {}
+    dict for {k v} $d {
+        if {$k eq "event"} { set v [tcl_event $v] }
+        lappend out -$k $v
+    }
+    return $out
+}
+
+# The methods a frame may name (methods.tcl, generated from the schema).
+source [file join [file dirname [info script]] methods.tcl]
+variable admitted [dict create]
+dict for {_mod _names} $methods {
+    foreach _name $_names { dict set admitted $_mod/$_name 1 }
+}
+unset -nocomplain _mod _names _name
+
+# An argument whose value Tcl runs as a command prefix: -command and -onerror
+# are the transport's (dispatch sets them for a token and nothing else may),
+# and a progress or callback key names a script the same way. No schema
+# argument is spelt like one, so a frame carrying one is refused rather than
+# have its value run.
+proc callback_key {k} {
+    expr {$k in {command onerror progress callback}
+          || [string match *-callback $k] || [string match *_callback $k]
+          || [string match *command $k] || [string match *Command $k]
+          || [string match *Callback $k]}
+}
+
+# Why a frame's (module, method, args) may not be dispatched, or "".
+proc refusal {module method d} {
+    variable admitted
+    if {![dict exists $admitted $module/$method]} {
+        return "unknown method: $module $method"
+    }
+    if {[catch {dict size $d}]} {
+        return "$module $method: the arguments are not an object"
+    }
+    foreach k [dict keys $d] {
+        if {[callback_key $k]} {
+            return "$module $method: argument \"$k\" is not accepted over the wire"
+        }
+    }
+    return ""
+}
+
+# Entry-point glue shared by examples/tackyd-json/tackyd-json.tcl (lenpipe)
+# and bin/tacky-embed.tcl (native callback); only the sink differs.
+
+# Maps callback token -> schema key (e.g. "roster/get") so the emit path can
+# serialise the result with the right schema.
+variable token_schemas [dict create]
+
+# $sink is a command prefix taking one complete JSON message. Install before
+# creating taco_type: the constructor emits for already-known accounts.
+#
+# The `tacky` command is an ensemble over the namespace ::tacky::wire::out;
+# deleting that namespace removes the command with it.
+proc install_emit {sink} {
+    namespace eval ::tacky::wire::out [list variable sink $sink]
+    namespace eval ::tacky::wire::out {
+        namespace export emit
+        namespace ensemble create -command ::tacky
+        proc emit {module event args} {
+            variable sink
+            # Callback results/errors -> ["result", token, data] / ["error", token, msg]
+            if {$module eq "callback" && [dict exists $args -token]} {
+                set token [dict get $args -token]
+                if {[dict exists $::tacky::wire::token_schemas $token]} {
+                    set schema [dict get $::tacky::wire::token_schemas $token]
+                    dict unset ::tacky::wire::token_schemas $token
+                } else {
+                    set schema $module/$event
+                }
+                set result [dict get $args -result]
+                set token [::tacky::wire::token_json $token]
+                if {$event eq "<Error>"} {
+                    {*}$sink [json::write array \
+                        [json::write string error] \
+                        $token \
+                        [json::write string $result]]
+                } else {
+                    {*}$sink [json::write array \
+                        [json::write string result] \
+                        $token \
+                        [::tacky::wire::jsonify convert $schema $result string]]
+                }
+                return
+            }
+            # Broadcast events -> ["event", module, "Event", {args}]
+            # $event stays bracketed as the schema key.
+            set args [::tacky::wire::strip_dashes $args]
+            set json_args [::tacky::wire::jsonify convert $module/$event $args]
+            {*}$sink [json::write array \
+                [json::write string event] \
+                [json::write string $module] \
+                [json::write string [::tacky::wire::wire_event $event]] \
+                $json_args]
+        }
+    }
+}
+
+# Surrogates the JSON parser left as characters: a high one followed by a
+# low one is the pair's character (the parser does not always join them), and
+# any other is U+FFFD, as a UTF-8 decoder would read it. Only called when
+# there is one, which a frame from a host almost never has.
+proc scrub_surrogates {s} {
+    while {[regexp -indices {[\uD800-\uDBFF][\uDC00-\uDFFF]} $s m]} {
+        lassign $m a b
+        scan [string index $s $a] %c hi
+        scan [string index $s $b] %c lo
+        set s [string replace $s $a $b \
+            [format %c [expr {0x10000 + (($hi - 0xD800) << 10) + ($lo - 0xDC00)}]]]
+    }
+    regsub -all {[\uD800-\uDFFF]} $s \uFFFD
+}
+
+# Dispatch one JSON request array.
+#   ["chatlist","search",{"acc":"a@b"},5] -> taco chatlist search -acc a@b (token 5)
+proc dispatch {msg} {
+    set parts [::json::json2dict $msg]
+    # A lone UTF-16 surrogate (JSON.stringify writes one for a string cut
+    # with .slice, and tcllib's parser decodes `\ud83d` to it) is no
+    # character: stored, it made every reply and event that later carried the
+    # text unencodable.
+    if {[regexp {[\uD800-\uDFFF]} $parts]} {
+        set parts [scrub_surrogates $parts]
+    }
+    set module [lindex $parts 0]
+    set method [lindex $parts 1]
+    # Optional token (4th element) -> wire up -command/-onerror internally.
+    set token [lindex $parts 3]
+    # Only what the schema names for hosts, and never a command prefix: every
+    # key becomes an option, and taco runs -command, -onerror and their kin
+    # as Tcl, so an unchecked frame is a Tcl eval for whoever can write one
+    # (a webview's script, in the Tauri shell).
+    set why [refusal $module $method [lindex $parts 2]]
+    if {$why ne ""} {
+        if {$token eq ""} {
+            return -code error $why
+        }
+        tacky emit callback <Error> -token $token -result $why
+        return
+    }
+    # ["tackyd","shutdown",{}]: the same end as an EOF on stdin -- taco
+    # destroyed, so every session and a component stream close politely --
+    # for a host whose stdin cannot reach EOF: a server image holds it open
+    # on a fifo and sends this from its SIGTERM trap (TRANSFER.md §7). Answered before the exit when tokened.
+    #
+    # Only the daemon's: inside libtacky.a (bin/tacky-embed.tcl sets
+    # ::tacky::wire::embedded) the backend runs in the host's own process, and
+    # `exit` would end the host -- the Qt client, the Tauri shell -- not the
+    # backend. There it is an error; the host stops the backend with
+    # tacky_destroy.
+    if {$module eq "tackyd" && $method eq "shutdown"} {
+        variable embedded
+        if {$embedded} {
+            set err "tackyd shutdown: not available in an embedded backend (the host stops it with tacky_destroy)"
+            if {$token eq ""} {
+                return -code error $err
+            }
+            tacky emit callback <Error> -token $token -result $err
+            return
+        }
+        if {$token ne ""} {
+            tacky emit callback <Result> -token $token -result {}
+        }
+        catch {taco destroy}
+        exit 0
+    }
+    # taco never sees a decode failure (or a refusal, above), so taco_call
+    # cannot route it; answer the token here. Nothing times out a request, so
+    # an escaping throw would hang the caller.
+    if {[catch {
+        add_dashes [jsonify decode_args $module/$method [lindex $parts 2]]
+    } args]} {
+        if {$token eq ""} {
+            return -code error $args
+        }
+        tacky emit callback <Error> -token $token -result $args
+        return
+    }
+    if {$token ne ""} {
+        # Only a known schema is worth recording: an unknown key serialises
+        # the same either way, and a method that never replies (send,
+        # send_file, retry_upload) would pin its entry forever.
+        if {[jsonify has_schema $module/$method]} {
+            variable token_schemas
+            dict set token_schemas $token $module/$method
+        }
+        dict set args -command \
+            [list tacky emit callback <Result> -token $token -result]
+        dict set args -onerror \
+            [list tacky emit callback <Error> -token $token -result]
+    }
+    # Every request is user activity as far as the storage lock is concerned:
+    # the inactivity timer restarts here, before the request runs, so the UI
+    # only has to report the taps that cause no request (`storage touch`).
+    # A request that arrives while locked restarts nothing, and `lock`
+    # itself cancels the timer it just restarted.
+    catch {::taco storage touch}
+    # taco_call, not taco: it routes a synchronous error to -onerror, and lets a
+    # tokenless one reach bgerror instead of dropping it.
+    taco_call ::taco $module $method {*}$args
+}
+}
+
+# At load, not from a host's main: bin/tacky-embed.tcl brings taco up its own
+# way and still wants background errors in jlog, since a host embedding us
+# has no console to lose them to.
+taco_install_bgerror

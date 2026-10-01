@@ -1,0 +1,594 @@
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+
+# -- level resolution ------------------------------------------------------
+#
+# On a private instance: these move levels around, and the singleton is what
+# the rest of the suite logs through.
+
+proc jlog_probe {} {
+    jlog_type create jprobe -defaultlevel warning \
+        -logproc {apply {{opts} {lappend ::jlog_seen $opts}}}
+    set ::jlog_seen {}
+}
+
+set probe {
+    -setup {jlog_probe}
+    -cleanup {jprobe destroy; unset -nocomplain ::jlog_seen}
+}
+
+test jlog-inherit-after-child-logged {a parent level reaches a child that already logged} \
+    {*}$probe -body {
+        # Resolve the child before the parent moves.
+        jprobe getLevel ::a.b
+        jprobe setLevel ::a debug
+        jprobe getLevel ::a.b
+    } -result debug
+
+test jlog-explicit-child-wins {an explicit child level survives a parent change} \
+    {*}$probe -body {
+        jprobe setLevel ::a.b error
+        jprobe setLevel ::a debug
+        jprobe getLevel ::a.b
+    } -result error
+
+test jlog-normalizes-both-ways {setLevel on a bare name reaches a bare child} \
+    {*}$probe -body {
+        jprobe setLevel gui verbose
+        list [jprobe getLevel gui.chatarea] [jprobe getLevel ::gui.chatarea]
+    } -result {verbose verbose}
+
+test jlog-defaultlevel-applies-late {changing -defaultlevel reaches objects that already logged} \
+    {*}$probe -body {
+        jprobe getLevel ::a.b
+        jprobe configure -defaultlevel verbose
+        jprobe getLevel ::a.b
+    } -result verbose
+
+test jlog-defaultlevel-rejected-at-construction {a bad -defaultlevel never reaches an instance} \
+    -body {
+        jlog_type create jbad -defaultlevel dbeug
+    } -cleanup {
+        catch {jbad destroy}
+    } -returnCodes error -match glob -result {*unknown log level "dbeug"*}
+
+test jlog-configuredebug-rejects-unknown-level {--debug-level is not a way around the check} \
+    {*}$probe -body {
+        jprobe configureDebug -debug-level dbeug
+    } -returnCodes error -match glob -result {unknown log level "dbeug"*}
+
+test jlog-setlevel-rejects-unknown-for-subtree {a bad level is refused for an object too} \
+    {*}$probe -body {
+        jprobe setLevel ::a dbeug
+    } -returnCodes error -match glob -result {unknown log level "dbeug"*}
+
+# stdout is the daemon's wire (tackyd-json's lenpipe). In a child, to tell the
+# two channels apart.
+test jlog-no-logproc-avoids-stdout {a logger with no sink writes to stderr, not stdout} \
+    -setup {
+        set root [file normalize [file join [file dirname [info script]] .. ..]]
+        set child [makeFile [subst -nocommands {
+            lappend auto_path [file join $root lib] [file join $root lib stubs] \
+                {*}[glob -nocomplain -type d [file join $root ext-tcl9 *]]
+            package require taco
+            jlog_type create t -defaultlevel debug
+            t log error "sink probe" -obj ::c
+        }] jlog-sink.tcl]
+        set outfile [file join [temporaryDirectory] jlog-sink.out]
+        set errfile [file join [temporaryDirectory] jlog-sink.err]
+    } -body {
+        exec [info nameofexecutable] $child > $outfile 2> $errfile
+        list [string match "*sink probe*" [viewFile jlog-sink.out]] \
+             [string match "*sink probe*" [viewFile jlog-sink.err]]
+    } -cleanup {
+        removeFile jlog-sink.tcl
+        file delete -force $outfile $errfile
+    } -result {0 1}
+
+# -- write -----------------------------------------------------------------
+
+test jlog-write-rejects-unknown-level {write rejects a level outside the vocabulary} \
+    {*}$probe -body {
+        jprobe write -level chatty -text hi
+    } -returnCodes error -match glob -result {unknown log level "chatty"*}
+
+test jlog-log-rejects-unknown-level {a misspelled level is refused, not dropped} \
+    {*}$probe -body {
+        jprobe log warnign "vanishes without this"
+    } -returnCodes error -match glob -result {unknown log level "warnign"*}
+
+test jlog-native-unknown-level-survives {an unknown native level is logged, not lost} \
+    {*}$probe -body {
+        jprobe setLevel ::rtcma debug
+        jprobe nativeLog rtcma 0 trace "from the future"
+        set rec [lindex $::jlog_seen 0]
+        list [dict get $rec -level] [dict get $rec -text]
+    } -result {error {[trace] from the future}}
+
+test jlog-write-none-is-silent {write drops a record at the silence threshold} \
+    {*}$probe -body {
+        jprobe setLevel frontend verbose
+        jprobe write -level none -text hi
+        llength $::jlog_seen
+    } -result 0
+
+test jlog-write-defaults-obj {write without -obj does not guess from the calling frame} \
+    {*}$probe -body {
+        jprobe setLevel frontend debug
+        jprobe write -level debug -text hi
+        dict get [lindex $::jlog_seen 0] -obj
+    } -result frontend
+
+# -- line format -----------------------------------------------------------
+
+test jlog-format-timestamp-and-acc {a line carries date, milliseconds and the account} \
+    {*}$probe -body {
+        jprobe FormatLine {-level error -text boom -obj ::c -acc user@example.com}
+    } -match regexp \
+      -result {^\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} error\] user@example\.com ::c: boom$}
+
+test jlog-format-omits-empty-acc {an accountless line has no stray separator} \
+    {*}$probe -body {
+        string match {*] ::c: boom} [jprobe FormatLine {-level error -text boom -obj ::c}]
+    } -result 1
+
+# -- choosing the sink -----------------------------------------------------
+
+# Every stanza is logged at debug level as it went over the wire; the secrets
+# some carry are blanked in the line (review 2026-09-29 tcl M16).
+test jlog-format-blanks-stanza-secrets \
+    {register and MUC passwords, a <secret/> element and private form fields are blanked} \
+    {*}$probe -body {
+        set lines {}
+        foreach xml {
+            {<iq xmlns='jabber:client' type='set' id='a'><query xmlns='jabber:iq:register'><username>al</username><password>SECRET1</password></query></iq>}
+            {<presence xmlns='jabber:client' to='r@muc/n'><x xmlns='http://jabber.org/protocol/muc'><password>SECRET2</password></x></presence>}
+            {<iq xmlns='jabber:client' type='set' id='b'><pubsub xmlns='http://jabber.org/protocol/pubsub'><publish node='urn:example:secrets'><item><secret>SECRET3</secret></item></publish></pubsub></iq>}
+            {<iq xmlns='jabber:client' type='set' id='c'><command xmlns='http://jabber.org/protocol/commands'><x xmlns='jabber:x:data' type='submit'><field var='passphrase'><value>SECRET4</value></field><field var='device' type='text-private'><value>SECRET5</value></field><field var='nick'><value>kept</value></field></x></command></iq>}
+        } {
+            lappend lines [jprobe FormatLine [list -level debug -text "stanza out" -obj ::c \
+                -stanza [::tacky::xml::parse $xml]]]
+        }
+        set all [join $lines \n]
+        list [regexp {SECRET} $all] [regexp {<value>kept</value>} $all] \
+            [regexp {<username>al</username>} $all]
+    } -result {0 1 1}
+
+test jlog-setfile-redirects {setfile points later records at the new file} \
+    {*}$probe -body {
+        set path [makeFile {} jlog-setfile.log]
+        jprobe setfile -path $path
+        jprobe setLevel ::c debug
+        jprobe log error "to the file" -obj ::c
+        set fh [open $path r]
+        set text [read $fh]
+        close $fh
+        list [string match "*::c: to the file*" $text] [jprobe getfile]
+    } -cleanup {
+        removeFile jlog-setfile.log
+        jprobe destroy
+        unset -nocomplain ::jlog_seen
+    } -match glob -result {1 *jlog-setfile.log}
+
+test jlog-setfile-empty-returns-to-stderr {an empty path drops the file sink} \
+    {*}$probe -body {
+        jprobe setfile -path [makeFile {} jlog-setfile.log]
+        jprobe setfile -path ""
+        list [jprobe getfile] [lindex [jprobe cget -logproc] end]
+    } -cleanup {
+        removeFile jlog-setfile.log
+        jprobe destroy
+        unset -nocomplain ::jlog_seen
+    } -result {{} stderrWriter}
+
+test jlog-setenabled-names-the-file {enabling puts tacky.log in the given directory} \
+    {*}$probe -body {
+        set dir [makeDirectory jlog-cache]
+        jprobe setenabled -enabled 1 -dir $dir
+        string equal [jprobe getfile] [file join $dir tacky.log]
+    } -cleanup {
+        removeDirectory jlog-cache
+        jprobe destroy
+        unset -nocomplain ::jlog_seen
+    } -result 1
+
+test jlog-setenabled-off-returns-to-stderr {disabling drops the file sink} \
+    {*}$probe -body {
+        jprobe setenabled -enabled 1 -dir [makeDirectory jlog-cache]
+        jprobe setenabled -enabled 0
+        list [jprobe getfile] [lindex [jprobe cget -logproc] end]
+    } -cleanup {
+        removeDirectory jlog-cache
+        jprobe destroy
+        unset -nocomplain ::jlog_seen
+    } -result {{} stderrWriter}
+
+# Without a cache dir the file would land in the process's cwd.
+test jlog-setenabled-needs-a-directory {enabling with no directory refuses} \
+    {*}$probe -body {
+        jprobe setenabled -enabled 1
+    } -cleanup {
+        jprobe destroy
+        unset -nocomplain ::jlog_seen
+    } -returnCodes error -result {cannot write a log file: no directory configured}
+
+test jlog-setenabled-rejects-non-boolean {enabling takes only a boolean} \
+    {*}$probe -body {
+        jprobe setenabled -enabled maybe
+    } -cleanup {
+        jprobe destroy
+        unset -nocomplain ::jlog_seen
+    } -returnCodes error -match glob -result {invalid -enabled "maybe"*}
+
+# An embedded host names a cache dir taco honours; the log follows it there.
+test log-setenabled-uses-taco-cache-dir {the module logs into taco's cache dir} \
+    -setup {set logdir [makeDirectory jlog-cache]} -body {
+        taco_log create logprobe -cache-dir $logdir
+        logprobe setenabled -enabled 1 -dir /should/be/overridden
+        string equal [jlog getfile] [file join $logdir tacky.log]
+    } -cleanup {
+        jlog setfile -path ""
+        logprobe destroy
+        removeDirectory jlog-cache
+    } -result 1
+
+# -- native loggers --------------------------------------------------------
+#
+# calls.tcl hard-requires rtc and rtcma, so these drive the real commands.
+
+set native {
+    -setup {jlog_probe}
+    -cleanup {
+        jprobe setnativelevel -level none
+        jprobe destroy
+        unset -nocomplain ::jlog_seen
+    }
+}
+
+test jlog-setnativelevel-round-trips {a source reads back the level it was set to} \
+    {*}$native -body {
+        jprobe setnativelevel -source rtcma -level debug
+        list [jprobe getnativelevel -source rtcma] \
+             [jprobe getnativelevel -source libdatachannel]
+    } -result {debug none}
+
+test jlog-setnativelevel-covers-every-source {omitting -source drives them all} \
+    {*}$native -body {
+        jprobe setnativelevel -level info
+        list [jprobe getnativelevel -source rtcma] \
+             [jprobe getnativelevel -source libdatachannel]
+    } -result {info info}
+
+test jlog-setnativelevel-none-turns-off {none reads back as off} \
+    {*}$native -body {
+        jprobe setnativelevel -source rtcma -level verbose
+        jprobe setnativelevel -source rtcma -level none
+        jprobe getnativelevel -source rtcma
+    } -result none
+
+test jlog-setnativelevel-stops-jlog-refiltering {the library's own filter is the only one} \
+    {*}$native -body {
+        jprobe setnativelevel -source rtcma -level debug
+        jprobe getLevel ::rtcma
+    } -result verbose
+
+test jlog-setnativelevel-rejects-unknown-source {a bad source name is refused} \
+    {*}$native -body {
+        jprobe setnativelevel -source telepathy -level debug
+    } -returnCodes error -match glob -result {unknown native log source "telepathy"*}
+
+# webrtc lives in a library loaded later, if at all: the level is kept for
+# it (applynative applies it once the library registers) and its absence is
+# not an error.
+test jlog-setnativelevel-keeps-a-level-for-a-library-not-yet-loaded \
+    {a source whose library is not here yet takes the level quietly} \
+    {*}$native -body {
+        jprobe setnativelevel -source webrtc -level debug
+        jprobe getnativelevel -source webrtc
+    } -result debug
+
+test jlog-getnativelevel-needs-a-source {there is no single native level to report} \
+    {*}$native -body {
+        jprobe getnativelevel
+    } -returnCodes error -match glob -result {-source is required*}
+
+# -- writer robustness -----------------------------------------------------
+
+test jlog-file-failure-does-not-throw {an unwritable log file never throws into the caller} \
+    {*}$probe -body {
+        # A path under a plain file cannot be opened, on any platform.
+        set blocker [makeFile {} jlog-blocker]
+        jprobe fileWriter [file join $blocker nested.log] {-level error -text boom -obj ::c}
+        return reached
+    } -cleanup {
+        removeFile jlog-blocker
+        jprobe destroy
+        unset -nocomplain ::jlog_seen
+    } -result reached
+
+# ~46 bytes a line, so 100 of them cross a 4k cap exactly once: a second
+# rotation would need roughly twice as many.
+proc jlog_fill {n} {
+    jprobe setLevel ::c debug
+    for {set i 0} {$i < $n} {incr i} {
+        jprobe log error "record $i" -obj ::c
+    }
+}
+
+test jlog-rotate-moves-the-old-records {past the cap the earlier records are in .1} \
+    {*}$probe -body {
+        set path [file join [makeDirectory jlog-rot] app.log]
+        jprobe configure -maxlogbytes 4096
+        jprobe setfile -path $path
+        jlog_fill 100
+        list [string match "*record 0*" [viewFile app.log [file join [temporaryDirectory] jlog-rot]]] \
+             [string match "*record 0*" [viewFile app.log.1 [file join [temporaryDirectory] jlog-rot]]] \
+             [string match "*record 99*" [viewFile app.log [file join [temporaryDirectory] jlog-rot]]]
+    } -cleanup {
+        removeDirectory jlog-rot
+        jprobe destroy
+        unset -nocomplain ::jlog_seen
+    } -result {0 1 1}
+
+test jlog-rotate-disabled-by-zero {a zero cap leaves the file alone} \
+    {*}$probe -body {
+        set path [file join [makeDirectory jlog-rot] app.log]
+        jprobe configure -maxlogbytes 0
+        jprobe setfile -path $path
+        jlog_fill 100
+        list [string match "*record 0*" [viewFile app.log [file join [temporaryDirectory] jlog-rot]]] \
+             [file exists $path.1]
+    } -cleanup {
+        removeDirectory jlog-rot
+        jprobe destroy
+        unset -nocomplain ::jlog_seen
+    } -result {1 0}
+
+test jlog-rotate-keeps-both-private {neither generation is left world-readable} \
+    -constraints unix {*}$probe -body {
+        set path [file join [makeDirectory jlog-rot] app.log]
+        jprobe configure -maxlogbytes 4096
+        jprobe setfile -path $path
+        jlog_fill 100
+        list [string range [file attributes $path -permissions] end-2 end] \
+             [string range [file attributes $path.1 -permissions] end-2 end]
+    } -cleanup {
+        removeDirectory jlog-rot
+        jprobe destroy
+        unset -nocomplain ::jlog_seen
+    } -result {600 600}
+
+test jlog-setfile-creates-private-file {a log file is readable only by its owner} \
+    -constraints unix {*}$probe -body {
+        jprobe setfile -path [file join [makeDirectory jlog-perm] app.log]
+        string range [file attributes [jprobe getfile] -permissions] end-2 end
+    } -cleanup {
+        removeDirectory jlog-perm
+        jprobe destroy
+        unset -nocomplain ::jlog_seen
+    } -result 600
+
+test jlog-file-recreated-stays-private {a log deleted underneath comes back owner-only} \
+    -constraints unix {*}$probe -body {
+        jprobe setfile -path [file join [makeDirectory jlog-perm] app.log]
+        file delete [jprobe getfile]
+        jprobe setLevel ::c debug
+        jprobe log error "recreated" -obj ::c
+        string range [file attributes [jprobe getfile] -permissions] end-2 end
+    } -cleanup {
+        removeDirectory jlog-perm
+        jprobe destroy
+        unset -nocomplain ::jlog_seen
+    } -result 600
+
+# -- the log module over each transport ------------------------------------
+
+tacky_test log-getlevel-default {getlevel with no -obj reports the default level} \
+    -body {
+        wait_call tacky log getlevel
+    } -result warning
+
+tacky_test log-setlevel-roundtrip {a level set for an object reads back for its children} \
+    -body {
+        tacky log setlevel -obj ::probe -level verbose
+        list [wait_call tacky log getlevel -obj ::probe] \
+             [wait_call tacky log getlevel -obj ::probe.child]
+    } -result {verbose verbose}
+
+tacky_test log-setlevel-rejects-unknown {a bad level reaches -onerror across the wire} \
+    -body {
+        wait_call_error tacky log setlevel -obj ::probe -level chatty
+    } -match glob -result {unknown log level "chatty"*}
+
+tacky_test log-write-sugar {the level-first sugar reaches write across the wire} \
+    -body {
+        # Silenced first, so the record never reaches the suite's own output.
+        tacky log setlevel -obj gui.testcase -level none
+        tacky log warning "quiet please" -obj gui.testcase
+        return reached
+    } -result reached
+
+# getlevel hands out "none" and setlevel takes it, so a caller piping a
+# configured level into write will sooner or later pass it one.
+tacky_test log-write-takes-a-level-from-getlevel {writing at a level the API returned does not throw} \
+    -body {
+        tacky log setlevel -obj gui.testcase -level none
+        tacky log [wait_call tacky log getlevel -obj gui.testcase] \
+            "goes nowhere" -obj gui.testcase
+        return reached
+    } -result reached
+
+# -- reading the log back (log read) ---------------------------------------
+
+test jlog-read-answers-the-newest-lines {read -lines answers the last lines, oldest first} \
+    {*}$probe -body {
+        jprobe setfile -path [file join [makeDirectory jlog-read] app.log]
+        jlog_fill 10
+        set r [jprobe read -lines 3]
+        list [regsub -all {\[[^]]*\] } [dict get $r text] {}] \
+             [dict get $r truncated] [string equal [dict get $r path] [jprobe getfile]]
+    } -cleanup {
+        removeDirectory jlog-read
+        jprobe destroy
+        unset -nocomplain ::jlog_seen
+    } -result [list "::c: record 7\n::c: record 8\n::c: record 9" 1 1]
+
+test jlog-read-whole-file-is-not-truncated {a log within both bounds comes back whole} \
+    {*}$probe -body {
+        jprobe setfile -path [file join [makeDirectory jlog-read] app.log]
+        jlog_fill 3
+        set r [jprobe read]
+        list [llength [split [dict get $r text] \n]] [dict get $r truncated] \
+             [string match "*record 0*record 2" [dict get $r text]]
+    } -cleanup {
+        removeDirectory jlog-read
+        jprobe destroy
+        unset -nocomplain ::jlog_seen
+    } -result {3 0 1}
+
+test jlog-read-puts-the-rotated-file-in-front {a log just rotated still shows what came before} \
+    {*}$probe -body {
+        set path [file join [makeDirectory jlog-read] app.log]
+        jprobe configure -maxlogbytes 4096
+        jprobe setfile -path $path
+        jlog_fill 100
+        set lines [split [dict get [set r [jprobe read -lines 1000]] text] \n]
+        list [file exists $path.1] [llength $lines] [dict get $r truncated] \
+             [string match "*record 0" [lindex $lines 0]] \
+             [string match "*record 99" [lindex $lines end]]
+    } -cleanup {
+        removeDirectory jlog-read
+        jprobe destroy
+        unset -nocomplain ::jlog_seen
+    } -result {1 100 0 1 1}
+
+test jlog-read-byte-bound-leaves-out-the-cut-line {a read that starts mid-line drops that line} \
+    {*}$probe -body {
+        jprobe setfile -path [file join [makeDirectory jlog-read] app.log]
+        jlog_fill 20
+        set r [jprobe read -bytes 100]
+        set lines [split [dict get $r text] \n]
+        list [dict get $r truncated] [expr {[llength $lines] >= 1}] \
+             [lsearch -not -glob $lines {\[*}] [string match "*record 19" [lindex $lines end]]
+    } -cleanup {
+        removeDirectory jlog-read
+        jprobe destroy
+        unset -nocomplain ::jlog_seen
+    } -result {1 1 -1 1}
+
+test jlog-read-byte-bound-reaches-into-the-rotated-file {the byte bound spans both generations} \
+    {*}$probe -body {
+        set path [file join [makeDirectory jlog-read] app.log]
+        jprobe configure -maxlogbytes 4096
+        jprobe setfile -path $path
+        jlog_fill 100
+        # The current file holds the few records since rotation; the rest of
+        # the budget comes from the end of .1, cut mid-line.
+        set budget [expr {[file size $path] + 200}]
+        set r [jprobe read -bytes $budget]
+        set lines [split [dict get $r text] \n]
+        list [dict get $r truncated] [lsearch -not -glob $lines {\[*}] \
+             [expr {[string length [dict get $r text]] <= $budget}] \
+             [string match "*record 99" [lindex $lines end]]
+    } -cleanup {
+        removeDirectory jlog-read
+        jprobe destroy
+        unset -nocomplain ::jlog_seen
+    } -result {1 -1 1 1}
+
+test jlog-read-without-a-file-is-empty {no log file answers nothing, not an error} \
+    {*}$probe -body {
+        jprobe setfile -path ""
+        jprobe read
+    } -cleanup {
+        jprobe destroy
+        unset -nocomplain ::jlog_seen
+    } -result {text {} truncated 0 path {}}
+
+test jlog-read-falls-back-to-a-log-switched-off {a log no longer written can still be read} \
+    {*}$probe -body {
+        set path [file join [makeDirectory jlog-read] app.log]
+        jprobe setfile -path $path
+        jlog_fill 2
+        jprobe setfile -path ""
+        set r [jprobe read -fallback $path]
+        list [string equal [dict get $r path] $path] \
+             [string match "*record 0*record 1" [dict get $r text]]
+    } -cleanup {
+        removeDirectory jlog-read
+        jprobe destroy
+        unset -nocomplain ::jlog_seen
+    } -result {1 1}
+
+test jlog-read-replaces-bytes-that-are-not-utf8 {a stray byte from a native library does not fail the read} \
+    {*}$probe -body {
+        set path [file join [makeDirectory jlog-read] app.log]
+        set fd [open $path wb]
+        puts -nonewline $fd "ok \xff\xfe line\n\xc3\xa9t\xc3\xa9\n"
+        close $fd
+        jprobe setfile -path $path
+        dict get [jprobe read] text
+    } -cleanup {
+        removeDirectory jlog-read
+        jprobe destroy
+        unset -nocomplain ::jlog_seen
+    } -result "ok �� line\nété"
+
+test jlog-read-rejects-a-bound-that-is-not-positive {a zero or non-numeric bound is refused} \
+    {*}$probe -body {
+        list [catch {jprobe read -lines 0} e1] $e1 [catch {jprobe read -bytes lots} e2] $e2
+    } -cleanup {
+        jprobe destroy
+        unset -nocomplain ::jlog_seen
+    } -result {1 {invalid -lines "0": must be a positive integer} 1 {invalid -bytes "lots": must be a positive integer}}
+
+test jlog-read-caps-a-bound-past-the-maximum {an oversized bound is clamped, not refused} \
+    {*}$probe -body {
+        jprobe setfile -path [file join [makeDirectory jlog-read] app.log]
+        jlog_fill 2
+        dict get [jprobe read -lines 999999999 -bytes 999999999999] truncated
+    } -cleanup {
+        removeDirectory jlog-read
+        jprobe destroy
+        unset -nocomplain ::jlog_seen
+    } -result 0
+
+# The module names the file to fall back to; a host cannot point it elsewhere.
+test log-read-falls-back-to-taco-cache-dir-only {the module reads its own tacky.log, never one the host names} \
+    -setup {
+        set logdir [makeDirectory jlog-cache]
+        set other [makeFile "secret elsewhere" jlog-other.log]
+        jlog setfile -path ""
+        set fd [open [file join $logdir tacky.log] w]
+        puts $fd "\[old\] from before"
+        close $fd
+    } -body {
+        taco_log create logprobe -cache-dir $logdir
+        set r [logprobe read -fallback $other]
+        list [string equal [dict get $r path] [file join $logdir tacky.log]] [dict get $r text]
+    } -cleanup {
+        logprobe destroy
+        removeFile jlog-other.log
+        removeDirectory jlog-cache
+    } -result {1 {[old] from before}}
+
+tacky_test log-read-over-the-wire {a host reads back a line it wrote} \
+    -setup {
+        set logdir [makeDirectory jlog-wire]
+        jlog setfile -path [file join $logdir wire.log]
+    } -body {
+        tacky log write -level error -text "seen from the host" -obj gui.logread
+        set r [wait_call tacky log read -lines 1]
+        list [string match "*gui.logread: seen from the host" [dict get $r text]] \
+             [dict get $r path]
+    } -cleanup {
+        jlog setfile -path ""
+        removeDirectory jlog-wire
+    } -match glob -result {1 */jlog-wire/wire.log}
+
+test log-read-json-shape {log read's reply goes over the wire typed} \
+    -setup {package require tackywire} \
+    -body {
+        ::tacky::wire::jsonify convert log/read [dict create text "a\nb" truncated 1 path /x/tacky.log]
+    } -result {{"text":"a\nb","truncated":true,"path":"/x/tacky.log"}}

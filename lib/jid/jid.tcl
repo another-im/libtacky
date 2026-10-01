@@ -1,0 +1,318 @@
+package provide jid 0.1
+
+# JIDs (RFC 7622), as far as Tcl allows without a Unicode normalisation
+# table:
+#
+#   parsing     [local@]domain[/resource][?query], the ?query being Tacky's
+#               own addressing (room@muc?join), never a JID's
+#   valid       parses, each part at most 1023 bytes of UTF-8 (3.2-3.4), no
+#               control character anywhere, no space or " & ' / : < > @ in
+#               a localpart (3.3.1), no space in a domain, and a domain's
+#               xn-- labels decode as Punycode
+#   norm        the PRECIS-like preparation JIDs are compared by:
+#                 localpart  UsernameCaseMapped: fullwidth forms to their
+#                            ASCII (width mapping), then Unicode lower case
+#                 domain     the IDNA mapping this can do: width mapping,
+#                            the ideographic full stops to '.', a final dot
+#                            dropped, lower case; an xn-- A-label is kept
+#                            as written (the key 0.9.9-alpha1 stored rows
+#                            under, and what the Rust side keeps)
+#                 resource   OpaqueString: non-ASCII spaces to U+0020, and
+#                            otherwise as it is (case counts)
+#               NFC is not applied (Tcl has no table for it): a JID written
+#               precomposed and the same one decomposed stay two JIDs here.
+#               The Rust side (the jid crate) prepares with stringprep --
+#               nodeprep and resourceprep, NFKC and case folding -- so it
+#               also equates compatibility forms (a ligature and its
+#               letters, superscripts) that this does not.
+#
+# Everything that compares JIDs goes through the preparation: matches-bare,
+# forMe and fromMe compare prepared forms, not `string equal -nocase`, and
+# beyond norm they read an A-label as the U-label it spells, so
+# user@xn--mnchen-3ya.de and user@münchen.de are one JID to them (RFC 7622
+# 3.2). norm itself does not decode: it names the stored rows, and decoding
+# there re-keyed every IDN contact an older build had stored.
+
+namespace eval ::jid {
+    # RFC 7622 3.2-3.4: every part at most 1023 octets.
+    variable MAX_PART 1023
+    # No space in a localpart or a domain (RFC 7622 §3.3, §3.2); a resource
+    # - a room nick - may have them.
+    variable pattern {^(?:([^@/?\s]+)@)?([^/@?\s]+)(?:/(.+?))?(?:\?(.+))?$}
+
+    # Width mapping (PRECIS 4.2, IDNA 2008's mapping): U+FF01..U+FF5E are
+    # the fullwidth forms of U+0021..U+007E.
+    variable WIDTH {}
+    for {set c 0xFF01} {$c <= 0xFF5E} {incr c} {
+        lappend WIDTH [format %c $c] [format %c [expr {$c - 0xFF01 + 0x21}]]
+    }
+    unset c
+    # The full stops IDNA 2008 (RFC 5895) reads as '.'.
+    variable DOTS [list \u3002 . \uFF0E . \uFF61 .]
+    # Non-ASCII spaces (Unicode Zs), which OpaqueString maps to U+0020.
+    variable SPACES {}
+    foreach c {00A0 1680 2000 2001 2002 2003 2004 2005 2006 2007 2008 2009 200A 202F 205F 3000} {
+        lappend SPACES [format %c 0x$c] " "
+    }
+    unset c
+}
+
+# The localpart as compared: width-mapped, lower case (UsernameCaseMapped
+# without NFC).
+proc ::jid::PrepLocal {s} {
+    variable WIDTH
+    if {![string is ascii $s]} { set s [string map $WIDTH $s] }
+    string tolower $s
+}
+
+# The domain as norm writes it: see the header. With decode 1, as the
+# comparisons read it, its A-labels as their U-labels. Errors when an xn--
+# label does not decode, either way.
+proc ::jid::PrepDomain {s {decode 1}} {
+    variable WIDTH
+    variable DOTS
+    if {![string is ascii $s]} { set s [string map [concat $WIDTH $DOTS] $s] }
+    set s [string tolower $s]
+    if {[string index $s end] eq "." && [string length $s] > 1} {
+        set s [string range $s 0 end-1]
+    }
+    if {[string first xn-- $s] < 0} { return $s }
+    set labels {}
+    foreach label [split $s .] {
+        if {[string match xn--* $label]} {
+            set u [string tolower [PunyDecode [string range $label 4 end]]]
+            if {$decode} { set label $u }
+        }
+        lappend labels $label
+    }
+    join $labels .
+}
+
+# A JID as the comparisons read it: norm, with A-labels decoded.
+proc ::jid::Compared {j} {
+    jid explode $j e
+    set e(username) [PrepLocal $e(username)]
+    if {[catch {PrepDomain $e(domain) 1} domain]} {
+        error "Invalid JID: $j"
+    }
+    set e(domain) $domain
+    set e(resource) [PrepResource $e(resource)]
+    jid assemble e
+}
+
+# The resource as compared: OpaqueString's one mapping.
+proc ::jid::PrepResource {s} {
+    variable SPACES
+    if {[string is ascii $s]} { return $s }
+    string map $SPACES $s
+}
+
+# RFC 3492 Punycode, the decoding half: the code points an A-label's tail
+# names. Errors on anything that is not Punycode.
+proc ::jid::PunyDecode {input} {
+    if {$input eq "" || ![string is ascii $input] || [string length $input] > 1023} {
+        error "not punycode"
+    }
+    set n 128
+    set i 0
+    set bias 72
+    set output {}
+    set b [string last - $input]
+    set in 0
+    if {$b >= 0} {
+        set output [split [string range $input 0 [expr {$b - 1}]] ""]
+        set in [expr {$b + 1}]
+    }
+    set len [string length $input]
+    while {$in < $len} {
+        set oldi $i
+        set w 1
+        for {set k 36} {1} {incr k 36} {
+            if {$in >= $len} { error "not punycode" }
+            set c [string index $input $in]
+            incr in
+            if {[string is digit $c]} {
+                set digit [expr {[scan $c %c] - 22}]
+            } elseif {[string is alpha $c]} {
+                set digit [expr {[scan [string tolower $c] %c] - 97}]
+            } else {
+                error "not punycode"
+            }
+            set i [expr {$i + $digit * $w}]
+            if {$i > 0x10FFFF * 64} { error "not punycode" }
+            set t [expr {$k <= $bias ? 1 : ($k >= $bias + 26 ? 26 : $k - $bias)}]
+            if {$digit < $t} break
+            set w [expr {$w * (36 - $t)}]
+        }
+        set count [expr {[llength $output] + 1}]
+        set bias [PunyAdapt [expr {$i - $oldi}] $count [expr {$oldi == 0}]]
+        set n [expr {$n + $i / $count}]
+        set i [expr {$i % $count}]
+        if {$n > 0x10FFFF || ($n >= 0xD800 && $n <= 0xDFFF)} { error "not punycode" }
+        set output [linsert $output $i [format %c $n]]
+        incr i
+    }
+    join $output ""
+}
+
+proc ::jid::PunyAdapt {delta numpoints first} {
+    set delta [expr {$first ? $delta / 700 : $delta / 2}]
+    incr delta [expr {$delta / $numpoints}]
+    set k 0
+    while {$delta > 455} {
+        set delta [expr {$delta / 35}]
+        incr k 36
+    }
+    expr {$k + (36 * $delta) / ($delta + 38)}
+}
+
+# Why the parts of a parsed JID are not a JID, or "".
+proc ::jid::Problem {local domain resource} {
+    variable MAX_PART
+    foreach part [list $local $domain $resource] name {localpart domain resource} {
+        if {[string length [encoding convertto utf-8 $part]] > $MAX_PART} {
+            return "the $name is longer than $MAX_PART bytes"
+        }
+        if {[regexp {[\x00-\x1f\x7f-\x9f]} $part]} {
+            return "the $name has a control character"
+        }
+    }
+    if {[regexp {["&'/:<>@]} $local]} {
+        return "the localpart has a character RFC 7622 3.3.1 forbids"
+    }
+    if {[string first xn-- [string tolower $domain]] >= 0
+            && [catch {PrepDomain $domain}]} {
+        return "the domain has a label that is not punycode"
+    }
+    return ""
+}
+
+proc jid {cmd args} {
+    set pattern $::jid::pattern
+
+    switch -- $cmd {
+        explode {lassign $args jid varName
+            upvar $varName e
+            # A domain needs no dot (RFC 7622 §3.2): localhost and a LAN
+            # host name are servers too.
+            if {![regexp $pattern $jid -> e(username) e(domain) e(resource) e(query)]} {
+                error "Invalid JID: $jid"
+            }
+        }
+
+        assemble {lassign $args varName
+            upvar $varName e
+            if {$e(username) ne ""} {
+                set res $e(username)@$e(domain)
+            } else {
+                set res $e(domain)
+            }
+            if {[info exists e(resource)] && $e(resource) ne ""} {
+                append res /$e(resource)
+            }
+            if {[info exists e(query)] && $e(query) ne ""} {
+                append res ?$e(query)
+            }
+            return $res
+        }
+
+        bare {lassign $args jid
+            jid explode $jid e
+            if {$e(username) ne ""} {
+                return $e(username)@$e(domain)
+            }
+            return $e(domain)
+        }
+
+        norm {lassign $args jid
+            jid explode $jid e
+            set e(username) [::jid::PrepLocal $e(username)]
+            if {[catch {::jid::PrepDomain $e(domain) 0} domain]} {
+                error "Invalid JID: $jid"
+            }
+            set e(domain) $domain
+            set e(resource) [::jid::PrepResource $e(resource)]
+            jid assemble e
+        }
+
+        noquery {lassign $args jid
+            jid explode $jid e
+            set e(query) ""
+            jid assemble e
+        }
+
+        matches-bare {lassign $args a b
+            string equal [::jid::Compared [jid bare $a]] [::jid::Compared [jid bare $b]]
+        }
+
+        forMe {lassign $args to myjid
+            if {$to eq ""} {
+                return 1
+            }
+            if {![jid valid $to]} {
+                return 0
+            }
+            if {[jid resource $to] eq ""} {
+                string equal [::jid::Compared $to] [::jid::Compared [jid bare $myjid]]
+            } else {
+                string equal [::jid::Compared $to] [::jid::Compared $myjid]
+            }
+        }
+
+        fromMe {lassign $args from myjid
+            # True when from is empty (our server acting for our account)
+            # or is our own bare JID. Not one of our full JIDs: roster and
+            # blocking pushes, carbons and server-directed IQ results come
+            # from the account, and another session on it - any of our
+            # resources - could forge them. The bare server domain does NOT
+            # match: that is the server speaking as itself, which only IQ
+            # response routing accepts (separately). False for malformed
+            # JIDs and when myjid is "" (pre-bind).
+            if {$from eq ""} {
+                return 1
+            }
+            if {$myjid eq "" || ![jid valid $from] || [jid resource $from] ne ""} {
+                return 0
+            }
+            jid matches-bare $from $myjid
+        }
+
+        valid {lassign $args jid
+            if {![regexp $pattern $jid -> local domain resource]} {
+                return 0
+            }
+            expr {[::jid::Problem $local $domain $resource] eq ""}
+        }
+
+        why {lassign $args jid
+            # Why a string is not a JID, "" when it is one.
+            if {![regexp $pattern $jid -> local domain resource]} {
+                return {it does not parse as [local@]domain[/resource]}
+            }
+            ::jid::Problem $local $domain $resource
+        }
+
+        valid-account {lassign $args jid
+            # For a JID a user typed, not one off the wire: `valid` only asks
+            # whether we can parse and compare a JID, which is all the receive
+            # path needs. An account JID must also be bare, have a localpart,
+            # and have a domain of hostname labels - that last one catches
+            # typos like a comma for a dot.
+            if {![jid valid $jid]} {
+                return 0
+            }
+            jid explode $jid e
+            expr {$e(username) ne "" && $e(resource) eq "" && $e(query) eq ""
+                && ![regexp {[[:space:]"&'<>:]} $e(username)]
+                && [regexp {^[[:alnum:]-]+(\.[[:alnum:]-]+)*$} $e(domain)]}
+        }
+
+        default {lassign $args jid
+            if {$cmd ni {username domain resource query}} {
+                error "Unknown jid subcommand: $cmd"
+            }
+            jid explode $jid arr
+            return $arr($cmd)
+        }
+    }
+}

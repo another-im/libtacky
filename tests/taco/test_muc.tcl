@@ -1,0 +1,3051 @@
+# Unit tests for taco_muc
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+
+set muc_common [tacky_env -mock conn -taco-client {
+    -host test.example.com -port 5222
+    -username user -password pass -resource res
+}]
+
+# -- Helpers --
+
+# Build a MUC presence stanza with <x xmlns='muc#user'> containing an <item>.
+# Defaults to self-presence (status code 110).
+proc muc_presence {args} {
+    set defaults {
+        from room@muc.example.com/me
+        role participant affiliation member jid ""
+        self 1 codes {} type "" occupant ""
+    }
+    set opts [dict merge $defaults $args]
+    set from [dict get $opts from]
+    set role [dict get $opts role]
+    set affil [dict get $opts affiliation]
+    set realJid [dict get $opts jid]
+    set isSelf [dict get $opts self]
+    set extraCodes [dict get $opts codes]
+    set type_ [dict get $opts type]
+    set occ [dict get $opts occupant]
+
+    set presAttrs [list -from $from]
+    if {$type_ ne ""} {
+        lappend presAttrs -type $type_
+    }
+
+    set itemAttrs [list -role $role -affiliation $affil]
+    if {$realJid ne ""} {
+        lappend itemAttrs -jid $realJid
+    }
+
+    j presence {*}$presAttrs {
+        if {$occ ne ""} {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ
+        }
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item {*}$itemAttrs
+            if {$isSelf} {
+                j status -code 110
+            }
+            foreach code $extraCodes {
+                j status -code $code
+            }
+        }
+    }
+}
+
+# The disco#info query the join sent the room, or "".
+proc muc_info_query {room} {
+    foreach st [c.conn get_written] {
+        if {[dict get $st tag] eq "iq" && [xsearch $st -get @to] eq $room
+                && [xsearch $st query -ns http://jabber.org/protocol/disco#info] ne ""} {
+            set found $st
+        }
+    }
+    if {[info exists found]} { return $found }
+    return ""
+}
+
+# The room's disco#info answer to the last query: $features, a conference
+# identity named $name, and a muc#roominfo form of $fields ({var value ...}).
+proc muc_info_answer {room features {name ""} {fields {}}} {
+    set q [muc_info_query $room]
+    c.conn feed [j iq -type result -from $room -id [xsearch $q -get @id] {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category conference -type text -name $name
+            foreach f $features { j feature -var $f }
+            if {$fields ne ""} {
+                j x -ns jabber:x:data -type result {
+                    j field -var FORM_TYPE -type hidden {
+                        j value -body http://jabber.org/protocol/muc#roominfo
+                    }
+                    foreach {var val} $fields {
+                        j field -var $var {
+                            foreach v $val { j value -body $v }
+                        }
+                    }
+                }
+            }
+        }
+    }]
+}
+
+# What a room of ours says it does unless a test says otherwise: XEP-0421
+# occupant ids (so the room vouches for them) and XEP-0425 moderation.
+set muc_features {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0 urn:xmpp:message-moderate:1 urn:xmpp:sid:0 urn:xmpp:mam:2}
+
+# Simulate a full join: send the join command, answer the room's disco#info
+# with -features, then feed self-presence back.
+proc muc_join {room nick args} {
+    set defaults [list -role participant -affiliation member -occupant "" \
+        -features $::muc_features]
+    set opts [dict merge $defaults $args]
+    c muc join -jid $room -nick $nick
+    muc_info_answer [jid norm $room] [dict get $opts -features]
+    c.conn feed [muc_presence \
+        from $room/$nick \
+        role [dict get $opts -role] \
+        affiliation [dict get $opts -affiliation] \
+        occupant [dict get $opts -occupant] \
+        self 1]
+}
+
+# -- Join / Leave lifecycle ---------------------------------------------------
+
+test muc-join-sends-presence {join sends presence with MUC namespace} \
+    {*}$muc_common \
+    -body {
+        c muc join -jid room@muc.example.com -nick me
+        set written [c.conn get_written]
+        set p [lindex $written end]
+        list [dict get $p tag] \
+             [xsearch $p -get @to] \
+             [expr {[xsearch $p x -ns http://jabber.org/protocol/muc] ne ""}]
+    } -result {presence room@muc.example.com/me 1}
+
+test muc-join-with-password {join includes password in MUC element} \
+    {*}$muc_common \
+    -body {
+        c muc join -jid room@muc.example.com -nick me -password secret
+        set p [lindex [c.conn get_written] end]
+        xsearch $p x -ns http://jabber.org/protocol/muc password -get body
+    } -result {secret}
+
+test muc-join-with-history {join includes history attributes} \
+    {*}$muc_common \
+    -body {
+        c muc join -jid room@muc.example.com -nick me -history {maxstanzas 20}
+        set p [lindex [c.conn get_written] end]
+        xsearch $p x -ns http://jabber.org/protocol/muc history -get @maxstanzas
+    } -result {20}
+
+test muc-join-with-every-history-field {each of the four history fields becomes its <history/> attribute} \
+    {*}$muc_common \
+    -body {
+        c muc join -jid room@muc.example.com -nick me \
+            -history {maxchars 0 maxstanzas 5 seconds 180 since 2026-09-30T12:00:00Z}
+        set p [lindex [c.conn get_written] end]
+        lmap a {maxchars maxstanzas seconds since} {
+            xsearch $p x -ns http://jabber.org/protocol/muc history -get @$a
+        }
+    } -result {0 5 180 2026-09-30T12:00:00Z}
+
+test muc-join-without-password-or-history {a join with neither carries an empty muc <x/>} \
+    {*}$muc_common \
+    -body {
+        c muc join -jid room@muc.example.com -nick me
+        set p [lindex [c.conn get_written] end]
+        list [llength [xsearch $p x -ns http://jabber.org/protocol/muc]] \
+            [llength [xsearch $p x -ns http://jabber.org/protocol/muc *]]
+    } -result {1 0}
+
+test muc-join-refuses-unknown-history-fields {a history field that is not one of the four is refused before anything is sent} \
+    {*}$muc_common \
+    -body {
+        c.conn clear
+        set r [catch {c muc join -jid room@muc.example.com -nick me \
+            -history {maxstanzas 5 onload evil}} err]
+        list $r $err [llength [c.conn get_written]] [c muc IsKnown room@muc.example.com]
+    } -result {1 {muc join: history has no field "onload"} 0 0}
+
+test muc-join-refuses-bad-history-values {a count that is no count and a since that is no date are refused} \
+    {*}$muc_common \
+    -body {
+        list [catch {c muc join -jid room@muc.example.com -nick me -history {maxstanzas -1}} e1] $e1 \
+             [catch {c muc join -jid room@muc.example.com -nick me -history {seconds lots}} e2] $e2 \
+             [catch {c muc join -jid room@muc.example.com -nick me -history {since yesterday}} e3] $e3
+    } -result {1 {muc join: history maxstanzas must be a count, not "-1"} 1 {muc join: history seconds must be a count, not "lots"} 1 {muc join: history since must be an XEP-0082 date and time, not "yesterday"}}
+
+test muc-not-joined-before-presence {not joined before self-presence arrives} \
+    {*}$muc_common \
+    -body {
+        c muc join -jid room@muc.example.com -nick me
+        c muc is_joined -jid room@muc.example.com
+    } -result {0}
+
+test muc-joined-after-self-presence {joined after self-presence with 110} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c muc is_joined -jid room@muc.example.com
+    } -result {1}
+
+test muc-joining-event {<Joining> event fires when a join is requested} \
+    {*}$muc_common \
+    -body {
+        set got {}
+        tacky listen muc <Joining> {apply {{ev} { set ::got $ev }}}
+        c muc join -jid room@muc.example.com -nick me
+        dict get $got -jid
+    } -result {room@muc.example.com}
+
+test muc-joined-event {<Joined> event fires on self-presence} \
+    {*}$muc_common \
+    -body {
+        set got {}
+        tacky listen muc <Joined> {apply {{ev} { set ::got $ev }}}
+        muc_join room@muc.example.com me
+        list [dict get $got -jid] [dict get $got -nick]
+    } -result {room@muc.example.com me}
+
+test muc-leave-sends-unavailable {leave sends unavailable presence} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c muc leave -jid room@muc.example.com
+        set p [lindex [c.conn get_written] end]
+        list [xsearch $p -get @to] [xsearch $p -get @type]
+    } -result {room@muc.example.com/me unavailable}
+
+test muc-leave-with-status {leave includes status message} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c muc leave -jid room@muc.example.com -status "goodbye"
+        set p [lindex [c.conn get_written] end]
+        xsearch $p status -get body
+    } -result {goodbye}
+
+test muc-left-event {<Left> event fires on self-unavailable} \
+    {*}$muc_common \
+    -body {
+        set got {}
+        tacky listen muc <Left> {apply {{ev} { set ::got $ev }}}
+        muc_join room@muc.example.com me
+        # Server sends back unavailable with 110
+        c.conn feed [muc_presence \
+            from room@muc.example.com/me type unavailable self 1]
+        list [dict get $got -jid] [dict get $got -nick]
+    } -result {room@muc.example.com me}
+
+test muc-not-joined-after-leave {not joined after leave} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn feed [muc_presence \
+            from room@muc.example.com/me type unavailable self 1]
+        c muc is_joined -jid room@muc.example.com
+    } -result {0}
+
+# -- State queries ------------------------------------------------------------
+
+test muc-mynick {my_nick returns our nick} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c muc my_nick -jid room@muc.example.com
+    } -result {me}
+
+test muc-myrole {my_role returns our role} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -role moderator
+        c muc my_role -jid room@muc.example.com
+    } -result {moderator}
+
+test muc-myaffiliation {my_affiliation returns our affiliation} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -affiliation owner
+        c muc my_affiliation -jid room@muc.example.com
+    } -result {owner}
+
+test muc-havevoice-participant {participant has voice} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -role participant
+        c muc have_voice -jid room@muc.example.com
+    } -result {1}
+
+test muc-havevoice-moderator {moderator has voice} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -role moderator
+        c muc have_voice -jid room@muc.example.com
+    } -result {1}
+
+test muc-havevoice-visitor {visitor does not have voice} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -role visitor
+        c muc have_voice -jid room@muc.example.com
+    } -result {0}
+
+test muc-rooms {rooms returns list of joined rooms} \
+    {*}$muc_common \
+    -body {
+        muc_join room1@muc.example.com me
+        muc_join room2@muc.example.com me
+        lsort [c muc rooms]
+    } -result {room1@muc.example.com room2@muc.example.com}
+
+test muc-rooms-excludes-unjoined {rooms excludes pending joins} \
+    {*}$muc_common \
+    -body {
+        muc_join room1@muc.example.com me
+        c muc join -jid room2@muc.example.com -nick me
+        c muc rooms
+    } -result {room1@muc.example.com}
+
+# -- Occupant tracking -------------------------------------------------------
+
+test muc-occupants-listed {occupants returns all occupant dicts} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        # Another occupant joins
+        c.conn feed [muc_presence \
+            from room@muc.example.com/other \
+            role participant affiliation member self 0]
+        llength [c muc occupants -jid room@muc.example.com]
+    } -result {2}
+
+test muc-occupant-cap {occupants past the cap are dropped, not tracked} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        set ::taco_muc::MaxOccupants 3
+        try {
+            for {set i 0} {$i < 6} {incr i} {
+                c.conn feed [muc_presence \
+                    from room@muc.example.com/o$i \
+                    role participant affiliation member self 0]
+            }
+            llength [c muc occupants -jid room@muc.example.com]
+        } finally {
+            set ::taco_muc::MaxOccupants 10000
+        }
+    } -result 3
+
+test muc-occupant-by-nick {occupant returns dict for a specific nick} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn feed [muc_presence \
+            from room@muc.example.com/other \
+            role moderator affiliation admin self 0]
+        set occ [c muc occupant -jid room@muc.example.com -nick other]
+        list [dict get $occ nick] [dict get $occ role] [dict get $occ affiliation]
+    } -result {other moderator admin}
+
+test muc-occupant-unknown-nick {occupant returns empty for unknown nick} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c muc occupant -jid room@muc.example.com -nick ghost
+    } -result {}
+
+test muc-occupant-caps-moderator {owner gets role caps on a participant} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -role moderator -affiliation owner
+        c.conn feed [muc_presence \
+            from room@muc.example.com/other \
+            role participant affiliation member self 0]
+        set caps [dict get [c muc occupant -jid room@muc.example.com -nick other] caps]
+        list [dict get $caps kick] [dict get $caps make_moderator] \
+             [dict get $caps revoke_voice] [dict get $caps grant_voice]
+    } -result {1 1 1 0}
+
+test muc-occupant-caps-ban {admin can ban/revoke a member with a known jid} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -role moderator -affiliation admin
+        c.conn feed [muc_presence \
+            from room@muc.example.com/other \
+            role participant affiliation member self 0 jid other@example.com]
+        set caps [dict get [c muc occupant -jid room@muc.example.com -nick other] caps]
+        list [dict get $caps ban] [dict get $caps revoke_membership] \
+             [dict get $caps grant_membership]
+    } -result {1 1 0}
+
+test muc-occupant-caps-self {self carries no moderation caps} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -role moderator -affiliation owner
+        set caps [dict get [c muc occupant -jid room@muc.example.com -nick me] caps]
+        list [dict get $caps kick] [dict get $caps ban] [dict get $caps make_moderator]
+    } -result {0 0 0}
+
+test muc-occupant-caps-none {a plain participant gets no caps over others} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -role participant -affiliation member
+        c.conn feed [muc_presence \
+            from room@muc.example.com/other \
+            role participant affiliation member self 0]
+        set caps [dict get [c muc occupant -jid room@muc.example.com -nick other] caps]
+        list [dict get $caps kick] [dict get $caps make_moderator] [dict get $caps ban]
+    } -result {0 0 0}
+
+test muc-action-error-maps-condition {a failed moderation action reports friendly text} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -role moderator -affiliation admin
+        set got ""
+        c muc role -jid room@muc.example.com -nick other -role none \
+            -onerror [list apply {{msg} { set ::got $msg }}]
+        set req [lindex [c.conn get_written] end]
+        c.conn feed [j iq -type error -id [xsearch $req -get @id] \
+            -from room@muc.example.com {
+            j error -type auth {
+                j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+        set got
+    } -result {You do not have permission to do that}
+
+test muc-action-success-invokes-command {a successful moderation action invokes -command} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -role moderator -affiliation admin
+        set got no
+        c muc kick -jid room@muc.example.com -nick other \
+            -command [list apply {{stanza} { set ::got yes }}]
+        set req [lindex [c.conn get_written] end]
+        c.conn feed [j iq -type result -id [xsearch $req -get @id] \
+            -from room@muc.example.com {}]
+        set got
+    } -result {yes}
+
+test muc-presence-event {<Presence> event fires for occupant} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        set got {}
+        tacky listen muc <Presence> {apply {{ev} { lappend ::got $ev }}}
+        c.conn feed [muc_presence \
+            from room@muc.example.com/other \
+            role participant affiliation member self 0]
+        set ev [lindex $got end]
+        list [dict get $ev -jid] [dict get $ev -nick] \
+             [dict get [dict get $ev -occupant] role]
+    } -result {room@muc.example.com other participant}
+
+test muc-unavailable-event {<Unavailable> event fires when occupant leaves} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn feed [muc_presence \
+            from room@muc.example.com/other \
+            role participant affiliation member self 0]
+        set got {}
+        tacky listen muc <Unavailable> {apply {{ev} { set ::got $ev }}}
+        c.conn feed [muc_presence \
+            from room@muc.example.com/other type unavailable self 0]
+        list [dict get $got -jid] [dict get $got -nick]
+    } -result {room@muc.example.com other}
+
+test muc-occupant-removed-on-leave {occupant removed from list on departure} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn feed [muc_presence \
+            from room@muc.example.com/other \
+            role participant affiliation member self 0]
+        c.conn feed [muc_presence \
+            from room@muc.example.com/other type unavailable self 0]
+        llength [c muc occupants -jid room@muc.example.com]
+    } -result {1}
+
+# -- Nick change --------------------------------------------------------------
+
+test muc-nick-sends-presence {nick sends presence to new nick} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c muc nick -jid room@muc.example.com -nick newme
+        set p [lindex [c.conn get_written] end]
+        xsearch $p -get @to
+    } -result {room@muc.example.com/newme}
+
+test muc-nick-changed-event {<NickChanged> event fires on 303} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        set got {}
+        tacky listen muc <NickChanged> {apply {{ev} { set ::got $ev }}}
+        # Server sends unavailable with 303 + new nick in item
+        c.conn feed [j presence -from room@muc.example.com/me -type unavailable {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation member -nick newme
+                j status -code 303
+                j status -code 110
+            }
+        }]
+        list [dict get $got -oldNick] [dict get $got -newNick] [dict get $got -self]
+    } -result {me newme 1}
+
+test muc-nick-changed-updates-mynick {nick change updates my_nick} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn feed [j presence -from room@muc.example.com/me -type unavailable {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation member -nick newme
+                j status -code 303
+                j status -code 110
+            }
+        }]
+        c muc my_nick -jid room@muc.example.com
+    } -result {newme}
+
+# -- Messaging ----------------------------------------------------------------
+
+test muc-nick-change-without-a-new-nick-keeps-ours {a 303 for us naming no nick keeps our nick and the room; nothing is renamed to ""} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        set ::got {}
+        tacky listen muc <NickChanged> {apply {{ev} { lappend ::got [dict get $ev -newNick] }}}
+        tacky listen muc <Left> {apply {{ev} { lappend ::got left }}}
+        c.conn feed [j presence -from room@muc.example.com/me -type unavailable {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation member
+                j status -code 303
+                j status -code 110
+            }
+        }]
+        set before [list [c muc my_nick -jid room@muc.example.com] [c muc is_joined -jid room@muc.example.com]]
+        # The room's presence under the new nick settles it.
+        c.conn feed [muc_presence from room@muc.example.com/me2 self 1]
+        list {*}$before $::got [c muc my_nick -jid room@muc.example.com]
+    } -result {me 1 {} me2}
+
+test muc-nick-change-of-another-without-a-new-nick-is-a-departure \
+    {another occupant's 303 naming no nick is an <Unavailable>, not a rename to ""} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn feed [muc_presence from room@muc.example.com/bob self 0]
+        set ::got {}
+        tacky listen muc <NickChanged> {apply {{ev} { lappend ::got renamed }}}
+        tacky listen muc <Unavailable> {apply {{ev} { lappend ::got [dict get $ev -nick] [dict get $ev -codes] }}}
+        c.conn feed [j presence -from room@muc.example.com/bob -type unavailable {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation member -nick ""
+                j status -code 303
+            }
+        }]
+        list $::got [c muc occupant -jid room@muc.example.com -nick bob]
+    } -result {{bob 303} {}}
+
+# -- Removals by the room: 321, 322, 332 --------------------------------------
+
+foreach {code why} {
+    321 {an affiliation change}
+    322 {the room turning members-only}
+    332 {a service shutdown}
+} {
+    test muc-removal-$code-puts-us-out "status $code ($why) with 110 is an involuntary <Left> carrying the code" \
+        {*}$muc_common \
+        -body [string map [list @CODE@ $code] {
+            muc_join room@muc.example.com me
+            set ::got {}
+            tacky listen muc <Left> {apply {{ev} { set ::got [list [dict get $ev -involuntary] [dict get $ev -codes]] }}}
+            c.conn feed [muc_presence from room@muc.example.com/me type unavailable \
+                role none affiliation none self 1 codes @CODE@]
+            list {*}$::got [c muc is_joined -jid room@muc.example.com]
+        }] -result [list 1 [list 110 $code] 0]
+
+    test muc-removal-$code-of-another "status $code for another occupant is an <Unavailable> carrying the code" \
+        {*}$muc_common \
+        -body [string map [list @CODE@ $code] {
+            muc_join room@muc.example.com me
+            c.conn feed [muc_presence from room@muc.example.com/bob self 0]
+            set ::got {}
+            tacky listen muc <Unavailable> {apply {{ev} { set ::got [list [dict get $ev -nick] [dict get $ev -codes]] }}}
+            c.conn feed [muc_presence from room@muc.example.com/bob type unavailable \
+                role none affiliation none self 0 codes @CODE@]
+            list {*}$::got [c muc is_joined -jid room@muc.example.com] \
+                [c muc occupant -jid room@muc.example.com -nick bob]
+        }] -result [list bob $code 1 {}]
+}
+
+test muc-say-sends-groupchat {say sends groupchat message with id} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn clear
+        c muc say -jid room@muc.example.com -body "hello room"
+        set m [lindex [c.conn get_written] end]
+        list [xsearch $m -get @type] \
+             [xsearch $m -get @to] \
+             [xsearch $m body -get body] \
+             [expr {[xsearch $m -get @id] ne ""}]
+    } -result {groupchat room@muc.example.com {hello room} 1}
+
+test muc-message-event {groupchat message emits message <New> only} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        set got {}
+        tacky listen message <New> {apply {{ev} { set ::got $ev }}}
+        c.conn feed [j message -type groupchat -from room@muc.example.com/someone {
+            j body -body "hi all"
+        }]
+        list [dict get $got -jid] [dict get $got -message content body]
+    } -result {room@muc.example.com?join {hi all}}
+
+test muc-pm-sends-chat {pm sends chat message with muc#user marker} \
+    {*}$muc_common \
+    -body {
+        c muc pm -jid room@muc.example.com/someone -body "psst"
+        set m [lindex [c.conn get_written] end]
+        list [xsearch $m -get @type] \
+             [xsearch $m -get @to] \
+             [xsearch $m body -get body] \
+             [expr {[xsearch $m x -ns http://jabber.org/protocol/muc#user] ne ""}]
+    } -result {chat room@muc.example.com/someone psst 1}
+
+test muc-private-message-event {private message emits message <New> only} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        set got {}
+        tacky listen message <New> {apply {{ev} { set ::got $ev }}}
+        c.conn feed [j message -type chat -from room@muc.example.com/someone {
+            j body -body "secret"
+        }]
+        list [dict get $got -jid] [dict get $got -message content body]
+    } -result {room@muc.example.com/someone secret}
+
+# -- Subject ------------------------------------------------------------------
+
+test muc-subject-sends {subject sends groupchat with subject element} \
+    {*}$muc_common \
+    -body {
+        c muc subject -jid room@muc.example.com -body "new topic"
+        set m [lindex [c.conn get_written] end]
+        list [xsearch $m -get @type] [xsearch $m subject -get body]
+    } -result {groupchat {new topic}}
+
+test muc-subject-event {<Subject> event fires and updates get_subject} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        set got {}
+        tacky listen muc <Subject> {apply {{ev} { set ::got $ev }}}
+        c.conn feed [j message -type groupchat -from room@muc.example.com/admin {
+            j subject -body "welcome"
+        }]
+        list [dict get $got -nick] [dict get $got -subject] \
+             [c muc get_subject -jid room@muc.example.com]
+    } -result {admin welcome welcome}
+
+# -- Kick / Ban ---------------------------------------------------------------
+
+test muc-kicked-event {<Kicked> event fires on 307} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn feed [muc_presence \
+            from room@muc.example.com/other \
+            role participant affiliation member self 0]
+        set got {}
+        tacky listen muc <Kicked> {apply {{ev} { set ::got $ev }}}
+        c.conn feed [j presence -from room@muc.example.com/other -type unavailable {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role none -affiliation none {
+                    j actor -nick admin
+                    j reason -body "behave"
+                }
+                j status -code 307
+            }
+        }]
+        list [dict get $got -nick] [dict get $got -actor] [dict get $got -reason]
+    } -result {other admin behave}
+
+test muc-banned-event {<Banned> event fires on 301} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn feed [muc_presence \
+            from room@muc.example.com/troll \
+            role participant affiliation member self 0]
+        set got {}
+        tacky listen muc <Banned> {apply {{ev} { set ::got $ev }}}
+        c.conn feed [j presence -from room@muc.example.com/troll -type unavailable {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role none -affiliation outcast {
+                    j actor -nick admin
+                    j reason -body "spam"
+                }
+                j status -code 301
+            }
+        }]
+        list [dict get $got -nick] [dict get $got -reason]
+    } -result {troll spam}
+
+# -- Invite / Decline ---------------------------------------------------------
+
+test muc-invite-sends {invite sends mediated invitation} \
+    {*}$muc_common \
+    -body {
+        c muc invite -jid room@muc.example.com -to bob@example.com -reason "join us"
+        set m [lindex [c.conn get_written] end]
+        list [xsearch $m -get @to] \
+             [xsearch $m x -ns http://jabber.org/protocol/muc#user invite -get @to] \
+             [xsearch $m x -ns http://jabber.org/protocol/muc#user invite reason -get body]
+    } -result {room@muc.example.com bob@example.com {join us}}
+
+test muc-invite-event {<Invite> event fires on incoming invitation} \
+    {*}$muc_common \
+    -body {
+        set got {}
+        tacky listen muc <Invite> {apply {{ev} { set ::got $ev }}}
+        c.conn feed [j message -from room@muc.example.com {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j invite -from alice@example.com {
+                    j reason -body "come join"
+                }
+                j password -body roompass
+            }
+        }]
+        list [dict get $got -jid] [dict get $got -from] \
+             [dict get $got -reason] [dict get $got -password]
+    } -result {room@muc.example.com alice@example.com {come join} roompass}
+
+test muc-decline-event {<Decline> event fires on incoming decline} \
+    {*}$muc_common \
+    -body {
+        set got {}
+        tacky listen muc <Decline> {apply {{ev} { set ::got $ev }}}
+        c.conn feed [j message -from room@muc.example.com {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j decline -from bob@example.com {
+                    j reason -body "busy"
+                }
+            }
+        }]
+        list [dict get $got -jid] [dict get $got -from] [dict get $got -reason]
+    } -result {room@muc.example.com bob@example.com busy}
+
+# -- Direct invitations (XEP-0249) --------------------------------------------
+
+test muc-direct-invite-event {<Invite> fires on a XEP-0249 direct invitation, same shape as mediated} \
+    {*}$muc_common \
+    -body {
+        set got {}
+        tacky listen muc <Invite> {apply {{ev} { set ::got $ev }}}
+        c.conn feed [j message -from alice@example.com {
+            j x -ns jabber:x:conference \
+                -jid room@muc.example.com -reason "come join" -password roompass
+        }]
+        list [dict get $got -jid] [dict get $got -from] \
+             [dict get $got -reason] [dict get $got -password]
+    } -result {room@muc.example.com alice@example.com {come join} roompass}
+
+test muc-direct-invite-continue {a direct invite's continue+thread map to -continue like the mediated form} \
+    {*}$muc_common \
+    -body {
+        set got {}
+        tacky listen muc <Invite> {apply {{ev} { set ::got $ev }}}
+        c.conn feed [j message -from alice@example.com {
+            j x -ns jabber:x:conference \
+                -jid room@muc.example.com -continue true -thread abc123
+        }]
+        dict get $got -continue
+    } -result abc123
+
+test muc-direct-invite-not-continuing {continue absent means -continue is empty, not the stray thread} \
+    {*}$muc_common \
+    -body {
+        set got {}
+        tacky listen muc <Invite> {apply {{ev} { set ::got $ev }}}
+        c.conn feed [j message -from alice@example.com {
+            j x -ns jabber:x:conference -jid room@muc.example.com
+        }]
+        dict get $got -continue
+    } -result {}
+
+test muc-direct-invite-sends-every-attribute {direct_invite sends a jabber:x:conference <x/> to the invitee with the room, reason, password, continue and thread} \
+    {*}$muc_common \
+    -body {
+        c muc direct_invite -jid Room@MUC.example.com -to bob@example.com \
+            -reason "join us" -password pw -continue 1 -thread t1
+        set m [lindex [c.conn get_written] end]
+        list [dict get $m tag] [xsearch $m -get @to] [xsearch $m -get @type] \
+            {*}[lmap a {jid reason password continue thread} {
+                xsearch $m x -ns jabber:x:conference -get @$a
+            }]
+    } -result {message bob@example.com {} room@muc.example.com {join us} pw true t1}
+
+test muc-direct-invite-sends-only-the-room {direct_invite with nothing else carries the room alone} \
+    {*}$muc_common \
+    -body {
+        c muc direct_invite -jid room@muc.example.com -to bob@example.com
+        set x [lindex [xsearch [lindex [c.conn get_written] end] x -ns jabber:x:conference] 0]
+        lsort [dict keys [dict get $x attrs]]
+    } -result {jid}
+
+test muc-direct-invite-refuses-a-non-room {direct_invite to a JID with no localpart, a resource, or a bad invitee sends nothing} \
+    {*}$muc_common \
+    -body {
+        c.conn clear
+        list [catch {c muc direct_invite -jid muc.example.com -to bob@example.com}] \
+            [catch {c muc direct_invite -jid room@muc.example.com/nick -to bob@example.com}] \
+            [catch {c muc direct_invite -jid room@muc.example.com -to "bob @example.com"}] \
+            [catch {c muc direct_invite -jid room@muc.example.com -to bob@example.com -continue maybe}] \
+            [llength [c.conn get_written]]
+    } -result {1 1 1 1 0}
+
+test muc-direct-invite-without-a-room-is-dropped {an incoming jabber:x:conference with no @jid, or one that is no room, is no <Invite> and no error} \
+    {*}$muc_common \
+    -body {
+        set ::got 0
+        tacky listen muc <Invite> {apply {{ev} { incr ::got }}}
+        foreach attrs {{} {-jid ""} {-jid "not a jid"} {-jid muc.example.com} {-jid room@muc.example.com/nick}} {
+            c.conn feed [j message -from alice@example.com/pc {
+                j x -ns jabber:x:conference {*}$attrs
+            }]
+        }
+        list $::got [llength [dict get [c message messagestore get latest alice@example.com] messages]]
+    } -result {0 0}
+
+test muc-direct-invite-sent-carbon-is-no-invitation {the sent carbon of our own direct invitation is no <Invite> to us} \
+    {*}$muc_common \
+    -body {
+        set ::got 0
+        tacky listen muc <Invite> {apply {{ev} { incr ::got }}}
+        c.conn feed [j message -from user@test.example.com -to user@test.example.com/res {
+            j sent -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -from user@test.example.com/phone -to bob@example.com {
+                        j x -ns jabber:x:conference -jid room@muc.example.com
+                    }
+                }
+            }
+        }]
+        set ::got
+    } -result 0
+
+test muc-advertises-muc-and-direct-invitations {our disco#info names http://jabber.org/protocol/muc and jabber:x:conference} \
+    {*}$muc_common \
+    -body {
+        c.conn feed [j iq -type get -from peer@example.com/phone -id d1 {
+            j query -ns http://jabber.org/protocol/disco#info
+        }]
+        set features [xsearch [lindex [c.conn get_written] end] query feature -gather @var]
+        list [expr {"http://jabber.org/protocol/muc" in $features}] \
+            [expr {"jabber:x:conference" in $features}]
+    } -result {1 1}
+
+# -- Self-ping on resume (XEP-0410) -------------------------------------------
+
+# Other modules may issue IQs on <Resumed> too (notably push's disco probe).
+# Select the self-ping by payload rather than assuming it is the last write.
+proc muc_self_ping_iqs {} {
+    set pings {}
+    foreach iq [c.conn get_written] {
+        if {[xsearch $iq -get @type] eq "get"
+            && [xsearch $iq ping -ns urn:xmpp:ping] ne ""} {
+            lappend pings $iq
+        }
+    }
+    return $pings
+}
+
+proc muc_last_self_ping_iq {} {
+    lindex [muc_self_ping_iqs] end
+}
+
+test muc-self-ping-sent-only-for-joined-rooms-on-resumed \
+    {<Resumed> pings every joined room's own occupant, nothing else} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn clear
+        c bus publish <Resumed>
+        set iq [muc_last_self_ping_iq]
+        list [xsearch $iq -get @type] [xsearch $iq -get @to] \
+             [expr {[xsearch $iq ping -ns urn:xmpp:ping] ne ""}]
+    } -result {get room@muc.example.com/me 1}
+
+test muc-self-ping-not-sent-for-unjoined-room \
+    {a room whose join never completed is not pinged on resume} \
+    {*}$muc_common \
+    -body {
+        c muc join -jid room@muc.example.com -nick me
+        c.conn clear
+        c bus publish <Resumed>
+        llength [muc_self_ping_iqs]
+    } -result 0
+
+test muc-self-ping-result-keeps-room-joined \
+    {a successful pong leaves the room's join state alone} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn clear
+        c bus publish <Resumed>
+        c.conn feed [j iq -type result -from room@muc.example.com/me \
+            -id [xsearch [muc_last_self_ping_iq] -get @id]]
+        update idletasks
+        c muc is_joined -jid room@muc.example.com
+    } -result 1
+
+# Answer the last self-ping with an error of $condition ($kind type).
+proc muc_self_ping_error {condition {kind cancel}} {
+    set id [xsearch [muc_last_self_ping_iq] -get @id]
+    c.conn feed [j iq -type error -id $id -from room@muc.example.com/me {
+        j error -type $kind {
+            j $condition -ns urn:ietf:params:xml:ns:xmpp-stanzas
+        }
+    }]
+    update idletasks
+}
+
+# Run $script with the self-ping clock at $tick/$idle/$retry ms, restored
+# afterwards whatever the script does.
+proc muc_with_ping_clock {tick idle retry script} {
+    set old [list $::taco_muc::PingTickMs $::taco_muc::PingIdleMs $::taco_muc::PingRetryMs]
+    set ::taco_muc::PingTickMs $tick
+    set ::taco_muc::PingIdleMs $idle
+    set ::taco_muc::PingRetryMs $retry
+    try {
+        uplevel 1 $script
+    } finally {
+        lassign $old ::taco_muc::PingTickMs ::taco_muc::PingIdleMs ::taco_muc::PingRetryMs
+    }
+}
+
+proc muc_wait {ms} {
+    after $ms {set ::muc_waited 1}
+    vwait ::muc_waited
+}
+
+test muc-self-ping-item-not-found-keeps-room-joined \
+    {item-not-found means we are joined and our nick changed elsewhere (XEP-0410 3.1): no <Left>} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        set left {}
+        tacky listen muc <Left> {apply {{ev} { set ::left $ev }}}
+        c.conn clear
+        c bus publish <Resumed>
+        muc_self_ping_error item-not-found
+        list [c muc is_joined -jid room@muc.example.com] $left
+    } -result {1 {}}
+
+# The last disco#info query sent to the room since the clear, or "".
+proc muc_last_room_info_iq {room} {
+    set found ""
+    foreach iq [c.conn get_written] {
+        if {[xsearch $iq -get @to] eq $room
+                && [xsearch $iq query -ns http://jabber.org/protocol/disco#info] ne ""} {
+            set found $iq
+        }
+    }
+    return $found
+}
+
+test muc-self-ping-item-not-found-from-a-vanished-room-marks-left \
+    {item-not-found to the self-ping and again to the room's disco#info means the room is gone (a temporary room after a server restart): an involuntary <Left>, not joined for good} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        set left {}
+        tacky listen muc <Left> {apply {{ev} { set ::left $ev }}}
+        c.conn clear
+        c bus publish <Resumed>
+        muc_self_ping_error item-not-found
+        set q [muc_last_room_info_iq room@muc.example.com]
+        c.conn feed [j iq -type error -id [xsearch $q -get @id] -from room@muc.example.com {
+            j error -type cancel {
+                j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+        update idletasks
+        list [expr {$q ne ""}] [c muc is_joined -jid room@muc.example.com] \
+            [dict getdef $left -jid ""] [dict getdef $left -involuntary ""]
+    } -result {1 0 room@muc.example.com 1}
+
+test muc-self-ping-item-not-found-from-a-room-that-still-exists-keeps-it-joined \
+    {item-not-found to the self-ping from a room whose disco#info still answers is a nick changed elsewhere: still joined} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        set left {}
+        tacky listen muc <Left> {apply {{ev} { set ::left $ev }}}
+        c.conn clear
+        c bus publish <Resumed>
+        muc_self_ping_error item-not-found
+        set q [muc_last_room_info_iq room@muc.example.com]
+        c.conn feed [j iq -type result -id [xsearch $q -get @id] -from room@muc.example.com {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category conference -type text
+                j feature -var http://jabber.org/protocol/muc
+            }
+        }]
+        update idletasks
+        list [c muc is_joined -jid room@muc.example.com] $left
+    } -result {1 {}}
+
+test muc-self-ping-not-acceptable-marks-left \
+    {not-acceptable means the room does not have us: an involuntary <Left>} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        set left {}
+        tacky listen muc <Left> {apply {{ev} { set ::left $ev }}}
+        c.conn clear
+        c bus publish <Resumed>
+        muc_self_ping_error not-acceptable
+        list [c muc is_joined -jid room@muc.example.com] \
+             [dict get $left -jid] [dict get $left -involuntary]
+    } -result {0 room@muc.example.com 1}
+
+test muc-self-ping-other-error-marks-left \
+    {any other error means we are probably out (XEP-0410 3.1): an involuntary <Left>} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn clear
+        c bus publish <Resumed>
+        muc_self_ping_error forbidden auth
+        c muc is_joined -jid room@muc.example.com
+    } -result 0
+
+test muc-self-ping-feature-not-implemented-keeps-room-joined \
+    {feature-not-implemented is our other client not doing pings: still joined} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn clear
+        c bus publish <Resumed>
+        muc_self_ping_error feature-not-implemented
+        c muc is_joined -jid room@muc.example.com
+    } -result 1
+
+test muc-self-ping-remote-server-not-found-keeps-room-joined \
+    {remote-server-not-found is transient: still joined} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn clear
+        c bus publish <Resumed>
+        muc_self_ping_error remote-server-not-found
+        c muc is_joined -jid room@muc.example.com
+    } -result 1
+
+test muc-self-ping-retries-after-a-transient-error \
+    {a transient answer asks again after the retry delay, not the idle one} \
+    {*}$muc_common \
+    -body {
+        muc_with_ping_clock 10 100000 30 {
+            muc_join room@muc.example.com me
+            c.conn clear
+            c bus publish <Resumed>
+            muc_self_ping_error remote-server-timeout wait
+            set first [llength [muc_self_ping_iqs]]
+            muc_wait 150
+            list $first [llength [muc_self_ping_iqs]] [c muc is_joined -jid room@muc.example.com]
+        }
+    } -result {1 2 1}
+
+test muc-self-ping-after-a-result-waits-the-idle-time \
+    {a pong puts the next ping a full idle time away, not the retry delay} \
+    {*}$muc_common \
+    -body {
+        muc_with_ping_clock 10 100000 30 {
+            muc_join room@muc.example.com me
+            c.conn clear
+            c bus publish <Resumed>
+            c.conn feed [j iq -type result -from room@muc.example.com/me \
+                -id [xsearch [muc_last_self_ping_iq] -get @id]]
+            muc_wait 150
+            llength [muc_self_ping_iqs]
+        }
+    } -result 1
+
+test muc-self-ping-idle-room-in-a-live-session \
+    {a joined room silent for the idle time is pinged during the session, once while the ping is out} \
+    {*}$muc_common \
+    -body {
+        muc_with_ping_clock 10 40 30 {
+            muc_join room@muc.example.com me
+            c.conn clear
+            muc_wait 200
+            set pings [muc_self_ping_iqs]
+            list [llength $pings] [xsearch [lindex $pings 0] -get @to]
+        }
+    } -result {1 room@muc.example.com/me}
+
+test muc-self-ping-busy-room-is-not-pinged \
+    {traffic from the room keeps pushing the next ping away} \
+    {*}$muc_common \
+    -body {
+        muc_with_ping_clock 10 400 30 {
+            muc_join room@muc.example.com me
+            c.conn clear
+            for {set i 0} {$i < 6} {incr i} {
+                muc_wait 40
+                c.conn feed [j message -type groupchat -from room@muc.example.com/bob \
+                    -id m$i { j body -body "msg $i" }]
+            }
+            llength [muc_self_ping_iqs]
+        }
+    } -result 0
+
+test muc-self-ping-not-sent-before-the-join-completes \
+    {a room still joining is never pinged} \
+    {*}$muc_common \
+    -body {
+        muc_with_ping_clock 10 20 20 {
+            muc_join room1@muc.example.com me
+            c muc join -jid room2@muc.example.com -nick me
+            c.conn clear
+            muc_wait 150
+            lsort -unique [lmap iq [muc_self_ping_iqs] { xsearch $iq -get @to }]
+        }
+    } -result {room1@muc.example.com/me}
+
+test muc-self-ping-answer-for-an-earlier-join-is-ignored \
+    {an answer to a ping of a room since left and joined again does not act on the new join} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn clear
+        c bus publish <Resumed>
+        set id [xsearch [muc_last_self_ping_iq] -get @id]
+        c.conn feed [muc_presence from room@muc.example.com/me type unavailable self 1]
+        muc_join room@muc.example.com me
+        c.conn feed [j iq -type error -id $id -from room@muc.example.com/me {
+            j error -type cancel {
+                j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+        update idletasks
+        c muc is_joined -jid room@muc.example.com
+    } -result 1
+
+test muc-self-ping-service-unavailable-keeps-room-joined \
+    {a server/occupant that just doesn't answer pings is not treated as a departure} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn clear
+        c bus publish <Resumed>
+        set id [xsearch [muc_last_self_ping_iq] -get @id]
+        c.conn feed [j iq -type error -id $id -from room@muc.example.com/me {
+            j error -type cancel {
+                j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+        update idletasks
+        c muc is_joined -jid room@muc.example.com
+    } -result 1
+
+test muc-self-ping-remote-server-timeout-keeps-room-joined \
+    {a transient remote-server-timeout is not treated as a departure} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn clear
+        c bus publish <Resumed>
+        set id [xsearch [muc_last_self_ping_iq] -get @id]
+        c.conn feed [j iq -type error -id $id -from room@muc.example.com/me {
+            j error -type wait {
+                j remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+        update idletasks
+        c muc is_joined -jid room@muc.example.com
+    } -result 1
+
+# -- Error handling -----------------------------------------------------------
+
+test muc-error-event {<Error> event fires on presence error} \
+    {*}$muc_common \
+    -body {
+        set got {}
+        tacky listen muc <Error> {apply {{ev} { set ::got $ev }}}
+        c muc join -jid room@muc.example.com -nick me
+        c.conn feed [j presence -from room@muc.example.com/me -type error {
+            j error -type auth {
+                j not-authorized
+            }
+        }]
+        list [dict get $got -jid] [dict get $got -error]
+    } -result {room@muc.example.com not-authorized}
+
+test muc-error-cleans-up-room {error before join cleans up room state} \
+    {*}$muc_common \
+    -body {
+        c muc join -jid room@muc.example.com -nick me
+        c.conn feed [j presence -from room@muc.example.com/me -type error {
+            j error -type auth {
+                j not-authorized
+            }
+        }]
+        c muc is_joined -jid room@muc.example.com
+    } -result {0}
+
+test muc-join-callback-on-error {a refused join answers -onerror with the refusal, never -command} \
+    {*}$muc_common \
+    -body {
+        set got {}
+        c muc join -jid room@muc.example.com -nick me \
+            -command [list apply {{r} { lappend ::got ok $r }}] \
+            -onerror [list apply {{e} { lappend ::got error $e }}]
+        c.conn feed [j presence -from room@muc.example.com/me -type error {
+            j error -type auth {
+                j registration-required -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+        set got
+    } -result {error {Membership required to join}}
+
+test muc-join-error-text-from-the-room {a refusal carrying the room's own text answers with that text} \
+    {*}$muc_common \
+    -body {
+        set got {}
+        c muc join -jid room@muc.example.com -nick me \
+            -onerror [list apply {{e} { set ::got $e }}]
+        c.conn feed [j presence -from room@muc.example.com/me -type error {
+            j error -type cancel {
+                j conflict -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body "Pick another nick"
+            }
+        }]
+        set got
+    } -result {Pick another nick}
+
+test muc-join-refusal-after-join-leaves-the-room-alone \
+    {an error presence once we are in (a refused nick change) is no failed join} \
+    {*}$muc_common \
+    -body {
+        set got {}
+        c muc join -jid room@muc.example.com -nick me \
+            -command [list apply {{r} { lappend ::got ok }}] \
+            -onerror [list apply {{e} { lappend ::got error }}]
+        c.conn feed [muc_presence from room@muc.example.com/me self 1]
+        c.conn feed [j presence -from room@muc.example.com/taken -type error {
+            j error -type cancel {
+                j conflict -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+        list $got [c muc is_joined -jid room@muc.example.com]
+    } -result {ok 1}
+
+# XEP-0045 7.2: a room that never answers the join presence.
+proc muc_join_timeout {ms} {
+    set ::taco_muc::JoinTimeoutMs $ms
+}
+
+test muc-join-times-out {a join the room never answers fails after the timeout, leaves, and reports remote-server-timeout} \
+    {*}$muc_common \
+    -body {
+        set old $::taco_muc::JoinTimeoutMs
+        muc_join_timeout 20
+        set ::got {}
+        set ::errev {}
+        tacky listen muc <Error> {apply {{ev} { set ::errev [dict get $ev -error] }}}
+        c muc join -jid room@muc.example.com -nick me \
+            -command [list apply {{r} { set ::got [list ok $r] }}] \
+            -onerror [list apply {{e} { set ::got [list error $e] }}]
+        c.conn clear
+        after 200 {set ::muc_waited 1}
+        vwait ::muc_waited
+        muc_join_timeout $old
+        set p [lindex [c.conn get_written] end]
+        list $::got $::errev [xsearch $p -get @to] [xsearch $p -get @type] \
+            [c muc is_joined -jid room@muc.example.com] [c muc IsKnown room@muc.example.com]
+    } -result {{error {The room did not answer}} remote-server-timeout room@muc.example.com/me unavailable 0 0}
+
+test muc-join-answered-in-time-does-not-time-out {a join the room answers is not given up later} \
+    {*}$muc_common \
+    -body {
+        set old $::taco_muc::JoinTimeoutMs
+        muc_join_timeout 20
+        set ::got {}
+        c muc join -jid room@muc.example.com -nick me \
+            -command [list apply {{r} { lappend ::got ok }}] \
+            -onerror [list apply {{e} { lappend ::got error }}]
+        c.conn feed [muc_presence from room@muc.example.com/me self 1]
+        c.conn clear
+        after 200 {set ::muc_waited 1}
+        vwait ::muc_waited
+        muc_join_timeout $old
+        list $::got [c muc is_joined -jid room@muc.example.com] [llength [c.conn get_written]]
+    } -result {ok 1 0}
+
+test muc-join-refuses-an-empty-nick {a join with no nick writes nothing and answers -onerror} \
+    {*}$muc_common \
+    -body {
+        set got {}
+        c.conn clear
+        c muc join -jid room@muc.example.com -nick "" \
+            -onerror [list apply {{e} { set ::got $e }}]
+        list $got [llength [c.conn get_written]] [c muc IsKnown room@muc.example.com]
+    } -result {{Invalid nickname} 0 0}
+
+# -- Room destroyed -----------------------------------------------------------
+
+test muc-destroyed-event {<Destroyed> event fires} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        set got {}
+        tacky listen muc <Destroyed> {apply {{ev} { set ::got $ev }}}
+        c.conn feed [j presence -from room@muc.example.com/me -type unavailable {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role none -affiliation none
+                j destroy -jid newroom@muc.example.com {
+                    j reason -body "moved"
+                }
+                j status -code 110
+            }
+        }]
+        list [dict get $got -jid] [dict get $got -altRoom] [dict get $got -reason]
+    } -result {room@muc.example.com newroom@muc.example.com moved}
+
+test muc-destroyed-cleans-up {destroyed cleans up room state} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn feed [j presence -from room@muc.example.com/me -type unavailable {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role none -affiliation none
+                j destroy
+                j status -code 110
+            }
+        }]
+        c muc is_joined -jid room@muc.example.com
+    } -result {0}
+
+# -- Room created (201) ------------------------------------------------------
+
+test muc-room-created-event {<RoomCreated> fires on status 201} \
+    {*}$muc_common \
+    -body {
+        set got {}
+        tacky listen muc <RoomCreated> {apply {{ev} { set ::got $ev }}}
+        c muc join -jid room@muc.example.com -nick me
+        c.conn feed [muc_presence \
+            from room@muc.example.com/me \
+            role moderator affiliation owner \
+            self 1 codes {201}]
+        dict get $got -jid
+    } -result {room@muc.example.com}
+
+# -- Config changed -----------------------------------------------------------
+
+test muc-config-changed-event {<ConfigChanged> fires on status codes in groupchat} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        set got {}
+        tacky listen muc <ConfigChanged> {apply {{ev} { set ::got $ev }}}
+        c.conn feed [j message -type groupchat -from room@muc.example.com {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j status -code 104
+            }
+        }]
+        list [dict get $got -jid] [dict get $got -codes]
+    } -result {room@muc.example.com 104}
+
+# -- Voice request ------------------------------------------------------------
+
+test muc-request-voice-sends {request_voice sends form submission} \
+    {*}$muc_common \
+    -body {
+        c muc request_voice -jid room@muc.example.com
+        set m [lindex [c.conn get_written] end]
+        list [xsearch $m -get @to] \
+             [xsearch $m x -ns jabber:x:data -get @type] \
+             [xsearch $m x -ns jabber:x:data field @var muc#role value -get body]
+    } -result {room@muc.example.com submit participant}
+
+test muc-voice-request-event {<VoiceRequest> event fires} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -role moderator
+        set got {}
+        tacky listen muc <VoiceRequest> {apply {{ev} { set ::got $ev }}}
+        c.conn feed [j message -from room@muc.example.com {
+            j x -ns jabber:x:data -type submit {
+                j field -var FORM_TYPE {
+                    j value -body http://jabber.org/protocol/muc#request
+                }
+                j field -var muc#jid {
+                    j value -body visitor@example.com
+                }
+                j field -var muc#roomnick {
+                    j value -body newbie
+                }
+            }
+        }]
+        list [dict get $got -jid] [dict get $got -from] [dict get $got -nick]
+    } -result {room@muc.example.com visitor@example.com newbie}
+
+test muc-answer-voice-request-approves {answer_voice_request -allow 1 sends the request form back with muc#request_allow true} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -role moderator
+        c muc answer_voice_request -jid room@muc.example.com -nick newbie \
+            -requester visitor@example.com/pc -allow 1
+        set m [lindex [c.conn get_written] end]
+        set x [lindex [xsearch $m x -ns jabber:x:data] 0]
+        list [xsearch $m -get @to] [xsearch $x -get @type] \
+            [xsearch $x field @var FORM_TYPE value -get body] \
+            [xsearch $x field @var muc#role value -get body] \
+            [xsearch $x field @var muc#jid value -get body] \
+            [xsearch $x field @var muc#roomnick value -get body] \
+            [xsearch $x field @var muc#request_allow value -get body]
+    } -result {room@muc.example.com submit http://jabber.org/protocol/muc#request participant visitor@example.com/pc newbie true}
+
+test muc-answer-voice-request-denies {answer_voice_request -allow 0 says false, and leaves muc#jid out when the room named none} \
+    {*}$muc_common \
+    -body {
+        c muc answer_voice_request -jid room@muc.example.com -nick newbie -allow false
+        set m [lindex [c.conn get_written] end]
+        list [xsearch $m x -ns jabber:x:data field @var muc#request_allow value -get body] \
+            [llength [xsearch $m x -ns jabber:x:data field @var muc#jid]]
+    } -result {false 0}
+
+test muc-answer-voice-request-refuses-a-non-answer {an -allow that is no boolean, or no nick, sends nothing} \
+    {*}$muc_common \
+    -body {
+        c.conn clear
+        list [catch {c muc answer_voice_request -jid room@muc.example.com -nick n -allow maybe} e1] $e1 \
+            [catch {c muc answer_voice_request -jid room@muc.example.com -nick "" -allow 1} e2] $e2 \
+            [llength [c.conn get_written]]
+    } -result {1 {muc answer_voice_request: -allow is true or false, not "maybe"} 1 {muc answer_voice_request: the requester's -nick is needed} 0}
+
+# -- Room configuration -------------------------------------------------------
+
+test muc-config-get-returns-form {config_get delivers a parsed form dict} \
+    {*}$muc_common \
+    -body {
+        set got {}
+        c muc config_get -jid room@muc.example.com \
+            -command [list apply {{form} { set ::got $form }}]
+        set req [lindex [c.conn get_written] end]
+        c.conn feed [j iq -type result -id [xsearch $req -get @id] \
+            -from room@muc.example.com {
+            j query -ns http://jabber.org/protocol/muc#owner {
+                j x -ns jabber:x:data -type form {
+                    j field -var FORM_TYPE -type hidden {
+                        j value -body http://jabber.org/protocol/muc#roomconfig
+                    }
+                    j field -var muc#roomconfig_roomname -type text-single {
+                        j value -body Lobby
+                    }
+                }
+            }
+        }]
+        list [dict get $got type] \
+             [lmap f [dict get $got fields] {dict get $f var}]
+    } -result {form {FORM_TYPE muc#roomconfig_roomname}}
+
+test muc-discover-rooms-occupants-from-form {discover_rooms reads occupancy from the disco form} \
+    {*}$muc_common \
+    -body {
+        set got {}
+        c muc discover_rooms -jid muc.example.com \
+            -command [list apply {{rooms} { set ::got $rooms }}]
+        set req [lindex [c.conn get_written] end]
+        c.conn feed [j iq -type result -id [xsearch $req -get @id] \
+            -from muc.example.com {
+            j query -ns http://jabber.org/protocol/disco#items {
+                j item -jid room@muc.example.com -name Lobby {
+                    j x -ns jabber:x:data -type result {
+                        j field -var FORM_TYPE -type hidden {
+                            j value -body http://jabber.org/protocol/muc#roominfo
+                        }
+                        j field -var muc#roominfo_occupants {
+                            j value -body 42
+                        }
+                    }
+                }
+            }
+        }]
+        set room [lindex $got 0]
+        list [dict get $room jid] [dict get $room occupants]
+    } -result {room@muc.example.com 42}
+
+test muc-discover-rooms-error {a rejected discovery reports through -onerror} \
+    {*}$muc_common \
+    -body {
+        set ::muc_err ""
+        c muc discover_rooms -jid muc.example.com \
+            -command [list apply {{rooms} {set ::muc_err unexpected}}] \
+            -onerror [list apply {{msg} {set ::muc_err $msg}}]
+        set req [lindex [c.conn get_written] end]
+        c.conn feed [j iq -type error -id [xsearch $req -get @id] \
+            -from muc.example.com {
+            j error -type cancel {
+                j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+        set ::muc_err
+    } -result {You do not have permission to do that}
+
+# -- Role/affiliation change via presence ------------------------------------
+
+test muc-role-change-updates-state {role change via presence updates have_voice} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -role visitor
+        set before [c muc have_voice -jid room@muc.example.com]
+        # Moderator grants voice (role changes to participant)
+        c.conn feed [muc_presence \
+            from room@muc.example.com/me \
+            role participant affiliation member \
+            self 1]
+        set after [c muc have_voice -jid room@muc.example.com]
+        list $before $after
+    } -result {0 1}
+
+# -- Disconnect clears state --------------------------------------------------
+
+test muc-disconnect-clears-rooms {disconnect clears all room state} \
+    {*}$muc_common \
+    -body {
+        muc_join room1@muc.example.com me
+        muc_join room2@muc.example.com me
+        c.conn fire_disconnect "gone"
+        list [c muc is_joined -jid room1@muc.example.com] \
+             [c muc is_joined -jid room2@muc.example.com] \
+             [llength [c muc rooms]]
+    } -result {0 0 0}
+
+# -- tacky listen filtering ---------------------------------------------------
+
+test muc-listen-filters-by-jid {tacky listen filters message <New> by -jid} \
+    {*}$muc_common \
+    -body {
+        muc_join room1@muc.example.com me
+        muc_join room2@muc.example.com me
+        set got {}
+        tacky listen message <New> -jid room1@muc.example.com?join \
+            {apply {{ev} { lappend ::got [dict get $ev -jid] }}}
+        c.conn feed [j message -type groupchat -from room1@muc.example.com/nick {
+            j body -body "yes"
+        }]
+        c.conn feed [j message -type groupchat -from room2@muc.example.com/nick {
+            j body -body "no"
+        }]
+        set got
+    } -result {room1@muc.example.com?join}
+
+# -- Affiliation changed while not in room ------------------------------------
+
+test muc-affiliation-changed-event {<AffiliationChanged> fires on status 101} \
+    {*}$muc_common \
+    -body {
+        set got {}
+        tacky listen muc <AffiliationChanged> {apply {{ev} { set ::got $ev }}}
+        c.conn feed [j message -from room@muc.example.com {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -jid user@example.com -affiliation member
+                j status -code 101
+            }
+        }]
+        list [dict get $got -jid] [dict get $got -target] \
+             [dict get $got -affiliation]
+    } -result {room@muc.example.com user@example.com member}
+
+# A room we are in tells its occupants of an affiliation change for someone
+# not in it with a message from its bare JID (what Prosody sends); who reads
+# a members-only room is what it says (taco_omemo), and it was dropped.
+foreach {::kind ::type} {normal "" groupchat groupchat} {
+    test muc-affiliation-notice-for-an-absent-member-$::kind \
+        "the room's notice of an absent member's new affiliation fires <AffiliationChanged> ($::kind)" \
+        {*}$muc_common \
+        -body {
+            muc_join room@muc.example.com me
+            set got {}
+            tacky listen muc <AffiliationChanged> {apply {{ev} { lappend ::got $ev }}}
+            set attrs [list -from room@muc.example.com]
+            if {$::type ne ""} { lappend attrs -type $::type }
+            c.conn feed [j message {*}$attrs {
+                j x -ns http://jabber.org/protocol/muc#user {
+                    j item -jid Absent@Example.com/phone -affiliation none
+                }
+            }]
+            # From an occupant it is the occupant's word, and not the room's.
+            c.conn feed [j message -from room@muc.example.com/other -type groupchat {
+                j x -ns http://jabber.org/protocol/muc#user {
+                    j item -jid victim@example.com -affiliation none
+                }
+            }]
+            lmap ev $got { list [dict get $ev -jid] [dict get $ev -target] [dict get $ev -affiliation] }
+        } -result {{room@muc.example.com absent@example.com none}}
+}
+unset ::kind ::type
+
+test muc-affiliation-notice-of-a-room-not-joined-is-ignored {an affiliation notice from a room we are not in changes nothing} \
+    {*}$muc_common \
+    -body {
+        set got {}
+        tacky listen muc <AffiliationChanged> {apply {{ev} { lappend ::got $ev }}}
+        c.conn feed [j message -from other@muc.example.com {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -jid someone@example.com -affiliation member
+            }
+        }]
+        set got
+    } -result {}
+
+# -- Join callback on success -------------------------------------------------
+
+test muc-join-callback-on-success {join -command hears the room and the nick it gave us} \
+    {*}$muc_common \
+    -body {
+        set got {}
+        c muc join -jid room@muc.example.com -nick me \
+            -command [list apply {{ev} { set ::got $ev }}]
+        # The room rewrote the nick (status 210).
+        c.conn feed [muc_presence \
+            from room@muc.example.com/me2 \
+            role participant affiliation member self 1 codes 210]
+        list [dict get $got jid] [dict get $got nick]
+    } -result {room@muc.example.com me2}
+
+# -- Case insensitivity -------------------------------------------------------
+
+test muc-jid-case-insensitive {room JID is case-insensitive} \
+    {*}$muc_common \
+    -body {
+        muc_join Room@MUC.Example.Com me
+        list [c muc is_joined -jid room@muc.example.com] \
+             [c muc my_nick -jid ROOM@MUC.EXAMPLE.COM]
+    } -result {1 me}
+
+# -- Message storage -----------------------------------------------------------
+
+test muc-groupchat-stored {groupchat messages stored under room@muc?join} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn feed [j message -type groupchat -from room@muc.example.com/someone {
+            j body -body "stored msg"
+        }]
+        set msgs [dict get [c message messagestore get latest room@muc.example.com?join] messages]
+        list [llength $msgs] [dict get [lindex $msgs 0] content body]
+    } -result {1 {stored msg}}
+
+test muc-groupchat-emits-received {groupchat message emits message <New> with ?join jid} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        set got {}
+        tacky listen message <New> {apply {{ev} { set ::got $ev }}}
+        c.conn feed [j message -type groupchat -from room@muc.example.com/someone {
+            j body -body "event msg"
+        }]
+        list [dict get $got -jid] [dict get $got -message content body]
+    } -result {room@muc.example.com?join {event msg}}
+
+test muc-groupchat-own-id-set-for-own-nick {own message via echo sets own_id} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn feed [j message -type groupchat -id my-msg-id \
+            -from room@muc.example.com/me {
+            j body -body "my echo"
+        }]
+        set msg [lindex [dict get [c message messagestore get latest room@muc.example.com?join] messages] 0]
+        dict get $msg own_id
+    } -result {my-msg-id}
+
+test muc-groupchat-own-id-empty-for-other-nick {other user message has empty own_id} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn feed [j message -type groupchat -id some-id \
+            -from room@muc.example.com/someone {
+            j body -body "their msg"
+        }]
+        set msg [lindex [dict get [c message messagestore get latest room@muc.example.com?join] messages] 0]
+        dict get $msg own_id
+    } -result {}
+
+test muc-groupchat-other-id-no-false-confirm {other user's @id matching pending own_id does not confirm} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        # Send a message (stores as pending with own_id)
+        c message send -chat room@muc.example.com?join -body "test"
+        set msgs [dict get [c message messagestore get latest room@muc.example.com?join] messages]
+        set oid [dict get [lindex $msgs 0] own_id]
+        # Someone else sends a message with that same @id
+        c.conn feed [j message -type groupchat -id $oid \
+            -from room@muc.example.com/someone {
+            j body -body "coincidence"
+        }]
+        # Pending message should still be pending
+        lindex [lmap r [c message messagestore rows room@muc.example.com?join] {
+            if {[dict get $r own_id] eq ""} continue
+            dict get $r server_status
+        }] 0
+    } -result {pending}
+
+test muc-groupchat-occupant-id-not-own-without-self-id \
+    {a stanza with an occupant-id is not own while our own occupant-id is unknown} \
+    {*}$muc_common \
+    -body {
+        # join sent, self-presence not back yet: my_occupant_id still "",
+        # though the room vouches for occupant ids
+        c muc join -jid room@muc.example.com -nick me
+        muc_info_answer room@muc.example.com $::muc_features
+        c.conn feed [j message -type groupchat -id spoof-id \
+            -from room@muc.example.com/me {
+            j body -body "not mine"
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id imposter
+        }]
+        set msg [lindex [dict get [c message messagestore get latest room@muc.example.com?join] messages] 0]
+        dict get $msg own_id
+    } -result {}
+
+test muc-groupchat-own-by-occupant-id-not-nick \
+    {a matching occupant-id marks a message own even under a different nick} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        c.conn feed [j message -type groupchat -id my-msg-id \
+            -from room@muc.example.com/renamed {
+            j body -body "my echo"
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-me
+        }]
+        set msg [lindex [dict get [c message messagestore get latest room@muc.example.com?join] messages] 0]
+        dict get $msg own_id
+    } -result {my-msg-id}
+
+test muc-stanza-id-not-from-room-ignored \
+    {a <stanza-id> stamped by anyone but the room is not the room's server_id} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn feed [j message -type groupchat -from room@muc.example.com/someone {
+            j body -body "forged sid"
+            j stanza-id -ns urn:xmpp:sid:0 -id forged -by user@test.example.com
+        }]
+        set msg [lindex [dict get [c message messagestore get latest room@muc.example.com?join] messages] 0]
+        dict get $msg server_id
+    } -result {}
+
+test muc-pm-stored {private messages stored under room@muc/nick} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn feed [j message -type chat -from room@muc.example.com/someone {
+            j body -body "secret msg"
+        }]
+        set msgs [dict get [c message messagestore get latest room@muc.example.com/someone] messages]
+        list [llength $msgs] [dict get [lindex $msgs 0] content body]
+    } -result {1 {secret msg}}
+
+test muc-pm-emits-received {private message emits message <New> with full occupant jid} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        set got {}
+        tacky listen message <New> {apply {{ev} { set ::got $ev }}}
+        c.conn feed [j message -type chat -from room@muc.example.com/someone {
+            j body -body "secret event"
+        }]
+        list [dict get $got -jid] [dict get $got -message content body]
+    } -result {room@muc.example.com/someone {secret event}}
+
+test muc-groupchat-not-in-message-module {groupchat messages don't reach message module} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn feed [j message -type groupchat -from room@muc.example.com/someone {
+            j body -body "only in muc"
+        }]
+        llength [dict get [c message messagestore get latest room@muc.example.com] messages]
+    } -result {0}
+
+test muc-pm-not-in-message-module {MUC PMs don't reach message module} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn feed [j message -type chat -from room@muc.example.com/someone {
+            j body -body "private"
+        }]
+        # message module would store under bare JID; should be empty
+        llength [dict get [c message messagestore get latest room@muc.example.com] messages]
+    } -result {0}
+
+test muc-dm-passes-through {DM from non-MUC contact passes through to message module} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn feed [j message -type chat -from alice@example.com/phone {
+            j body -body "regular dm"
+        }]
+        set msgs [dict get [c message messagestore get latest alice@example.com] messages]
+        list [llength $msgs] [dict get [lindex $msgs 0] content body]
+    } -result {1 {regular dm}}
+
+test muc-store-delayed-uses-stamp {stored MUC message uses delay timestamp} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn feed [j message -type groupchat -from room@muc.example.com/someone {
+            j body -body "old msg"
+            j delay -ns urn:xmpp:delay -from room@muc.example.com -stamp 2024-06-15T12:00:00Z
+        }]
+        set msg [lindex [dict get [c message messagestore get latest room@muc.example.com?join] messages] 0]
+        set expected [ParseTimestamp 2024-06-15T12:00:00Z]
+        expr {[dict get $msg timestamp] == $expected}
+    } -result {1}
+
+test muc-store-extracts-stanza-id {stored MUC message extracts stanza-id} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn feed [j message -type groupchat -from room@muc.example.com/someone {
+            j body -body "with sid"
+            j stanza-id -ns urn:xmpp:sid:0 -id srv99 -by room@muc.example.com
+        }]
+        set msg [lindex [dict get [c message messagestore get latest room@muc.example.com?join] messages] 0]
+        dict get $msg server_id
+    } -result {srv99}
+
+test muc-groupchat-unknown-room-dropped {groupchat from a room we never joined is ignored} \
+    {*}$muc_common \
+    -body {
+        c.conn feed [j message -type groupchat -from evil@muc.evil.example/mallory {
+            j body -body "injected"
+        }]
+        list [llength [dict get [c message messagestore get latest evil@muc.evil.example?join] messages]] \
+            [c muc get_subject -jid evil@muc.evil.example]
+    } -result {0 {}}
+
+# -- Reactions (XEP-0444) -----------------------------------------------------
+
+test muc-reaction-occupant-id {a groupchat reaction keyed by occupant-id aggregates onto the target} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn feed [j message -type groupchat -id srv1 \
+            -from room@muc.example.com/someone {
+            j stanza-id -ns urn:xmpp:sid:0 -id srv1 -by room@muc.example.com
+            j body -body "hi all"
+        }]
+        c.conn feed [j message -type groupchat -from room@muc.example.com/other {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-other
+            j reactions -ns urn:xmpp:reactions:0 -id srv1 { j reaction -body 👍 }
+        }]
+        set msgs [dict get [c message messagestore get latest room@muc.example.com?join] messages]
+        dict get [lindex $msgs 0] reactions
+    } -result {👍 {reactors other mine 0}}
+
+test muc-reaction-no-occupant-id-dropped {a groupchat reaction with no occupant-id is dropped (fail-closed)} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn feed [j message -type groupchat -id srv1 \
+            -from room@muc.example.com/someone {
+            j stanza-id -ns urn:xmpp:sid:0 -id srv1 -by room@muc.example.com
+            j body -body "hi all"
+        }]
+        c.conn feed [j message -type groupchat -from room@muc.example.com/other {
+            j reactions -ns urn:xmpp:reactions:0 -id srv1 { j reaction -body 👍 }
+        }]
+        set msgs [dict get [c message messagestore get latest room@muc.example.com?join] messages]
+        dict exists [lindex $msgs 0] reactions
+    } -result 0
+
+# -- Own occupant-id (XEP-0421) -----------------------------------------------
+
+test muc-self-occupant-id-tracked {self-presence occupant-id is captured and exposed} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        c muc my_occupant_id -jid room@muc.example.com
+    } -result {occ-me}
+
+test muc-self-occupant-id-absent {no occupant-id in self-presence leaves it empty (non-0421 room)} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c muc my_occupant_id -jid room@muc.example.com
+    } -result {}
+
+test muc-own-message-by-occupant-id-despite-nick \
+    {our own message is detected by occupant-id even when the nick was service-rewritten} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        c.conn feed [j message -type groupchat -id my-msg-id \
+            -from room@muc.example.com/me-renamed {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-me
+            j body -body "still mine"
+        }]
+        set msg [lindex [dict get [c message messagestore get latest room@muc.example.com?join] messages] 0]
+        dict get $msg is_outgoing
+    } -result {1}
+
+test muc-own-message-not-fooled-by-nick-spoof \
+    {a message using our nick but a different occupant-id is not treated as ours} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        c.conn feed [j message -type groupchat -id spoof-id \
+            -from room@muc.example.com/me {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-impostor
+            j body -body "not mine"
+        }]
+        set msg [lindex [dict get [c message messagestore get latest room@muc.example.com?join] messages] 0]
+        dict get $msg is_outgoing
+    } -result {0}
+
+test muc-own-reaction-keyed-by-occupant-id \
+    {our own reaction keys by occupant-id, so the reflected echo does not double-count} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        c.conn feed [j message -type groupchat -id srv1 \
+            -from room@muc.example.com/someone {
+            j stanza-id -ns urn:xmpp:sid:0 -id srv1 -by room@muc.example.com
+            j body -body "hi all"
+        }]
+        set ts [dict get [lindex [dict get [c message messagestore get latest room@muc.example.com?join] messages] 0] timestamp]
+        c message react -chat room@muc.example.com?join -timestamp $ts -emoji 👍
+        # Room reflects our reaction back stamped with our occupant-id.
+        c.conn feed [j message -type groupchat -from room@muc.example.com/me {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-me
+            j reactions -ns urn:xmpp:reactions:0 -id srv1 { j reaction -body 👍 }
+        }]
+        set msgs [dict get [c message messagestore get latest room@muc.example.com?join] messages]
+        dict get [lindex $msgs 0] reactions
+    } -result {👍 {reactors me mine 1}}
+
+test muc-occupant-id-stored-on-message {a peer message persists its occupant-id} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        c.conn feed [j message -type groupchat -from room@muc.example.com/someone {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-someone
+            j body -body "hi"
+        }]
+        set msg [lindex [dict get [c message messagestore get latest room@muc.example.com?join] messages] 0]
+        dict get $msg occupant_id
+    } -result {occ-someone}
+
+# -- Edits (XEP-0308) / moderation (XEP-0425) in a MUC ------------------------
+
+proc muc_msgs {} {
+    dict get [c message messagestore get latest room@muc.example.com?join] messages
+}
+
+test muc-edit-by-occupant-id \
+    {a groupchat correction from the same occupant-id swaps the body} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        c.conn feed [j message -type groupchat -id srv1 \
+            -from room@muc.example.com/other {
+            j stanza-id -ns urn:xmpp:sid:0 -id srv1 -by room@muc.example.com
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-other
+            j body -body "helo"
+        }]
+        c.conn feed [j message -type groupchat -from room@muc.example.com/other {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-other
+            j replace -ns urn:xmpp:message-correct:0 -id srv1
+            j body -body "hello"
+        }]
+        set m [lindex [muc_msgs] 0]
+        list [dict get $m content body] [dict get $m edited] [llength [muc_msgs]]
+    } -result {hello 1 1}
+
+test muc-edit-occupant-spoof-rejected \
+    {a correction from a different occupant-id does not edit the original} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        c.conn feed [j message -type groupchat -id srv1 \
+            -from room@muc.example.com/other {
+            j stanza-id -ns urn:xmpp:sid:0 -id srv1 -by room@muc.example.com
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-other
+            j body -body "helo"
+        }]
+        c.conn feed [j message -type groupchat -from room@muc.example.com/impostor {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-impostor
+            j replace -ns urn:xmpp:message-correct:0 -id srv1
+            j body -body "HACKED"
+        }]
+        set m [lindex [muc_msgs] 0]
+        list [dict get $m content body] [dict get $m edited]
+    } -result {helo 0}
+
+test muc-moderation-tombstones \
+    {a moderated retraction broadcast from the room bare jid tombstones the message} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        c.conn feed [j message -type groupchat -id srv1 \
+            -from room@muc.example.com/other {
+            j stanza-id -ns urn:xmpp:sid:0 -id srv1 -by room@muc.example.com
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-other
+            j body -body "spam"
+        }]
+        c.conn feed [j message -type groupchat -from room@muc.example.com {
+            j retract -ns urn:xmpp:message-retract:1 -id srv1 {
+                j moderated -ns urn:xmpp:message-moderate:1 \
+                    -by room@muc.example.com/mod
+            }
+        }]
+        dict get [lindex [muc_msgs] 0] retracted
+    } -result {1}
+
+test muc-occupant-retract-own-message-honoured \
+    {a <retract> from an occupant naming its own message, by its occupant-id, tombstones it} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        c.conn feed [j message -type groupchat -id srv1 \
+            -from room@muc.example.com/other {
+            j stanza-id -ns urn:xmpp:sid:0 -id srv1 -by room@muc.example.com
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-other
+            j body -body "oops"
+        }]
+        c.conn feed [j message -type groupchat -from room@muc.example.com/other {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-other
+            j retract -ns urn:xmpp:message-retract:1 -id srv1
+        }]
+        dict get [lindex [muc_msgs] 0] retracted
+    } -result {1}
+
+test muc-occupant-retract-of-anothers-message-ignored \
+    {a <retract> from an occupant whose occupant-id is not the author's is not honored, whatever its nick} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        c.conn feed [j message -type groupchat -id srv1 \
+            -from room@muc.example.com/other {
+            j stanza-id -ns urn:xmpp:sid:0 -id srv1 -by room@muc.example.com
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-other
+            j body -body "keep me"
+        }]
+        # The author's nick, taken over by someone else.
+        c.conn feed [j message -type groupchat -from room@muc.example.com/other {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-evil
+            j retract -ns urn:xmpp:message-retract:1 -id srv1
+        }]
+        dict get [lindex [muc_msgs] 0] retracted
+    } -result {0}
+
+test muc-occupant-retract-without-occupant-id-ignored \
+    {in a room without occupant-ids an occupant's <retract> has no identity to check and is not honored} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn feed [j message -type groupchat -id srv1 \
+            -from room@muc.example.com/other {
+            j stanza-id -ns urn:xmpp:sid:0 -id srv1 -by room@muc.example.com
+            j body -body "keep me"
+        }]
+        c.conn feed [j message -type groupchat -from room@muc.example.com/other {
+            j retract -ns urn:xmpp:message-retract:1 -id srv1
+        }]
+        dict get [lindex [muc_msgs] 0] retracted
+    } -result {0}
+
+test muc-own-retract-goes-out \
+    {retract of our own room message sends a groupchat <retract> naming the room's stanza-id and tombstones it} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        c message send -chat room@muc.example.com?join -body "oops"
+        set oid [dict get [lindex [muc_msgs] 0] own_id]
+        c.conn feed [j message -type groupchat -id $oid \
+            -from room@muc.example.com/me {
+            j stanza-id -ns urn:xmpp:sid:0 -id srvA -by room@muc.example.com
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-me
+            j body -body "oops"
+        }]
+        set ts [dict get [lindex [muc_msgs] 0] timestamp]
+        c message retract -chat room@muc.example.com?join -timestamp $ts
+        set out [lindex [c.conn get_written] end]
+        list [xsearch $out -get @type] [xsearch $out -get @to] \
+            [xsearch $out retract -ns urn:xmpp:message-retract:1 -get @id] \
+            [llength [xsearch $out store -ns urn:xmpp:hints]] \
+            [dict get [lindex [muc_msgs] 0] retracted]
+    } -result {groupchat room@muc.example.com srvA 1 1}
+
+test muc-retract-of-anothers-message-sends-nothing \
+    {retract of another occupant's room message sends nothing: that is moderation} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        c.conn feed [j message -type groupchat -id srv1 \
+            -from room@muc.example.com/other {
+            j stanza-id -ns urn:xmpp:sid:0 -id srv1 -by room@muc.example.com
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-other
+            j body -body "theirs"
+        }]
+        set n [llength [c.conn get_written]]
+        c message retract -chat room@muc.example.com?join -timestamp [dict get [lindex [muc_msgs] 0] timestamp]
+        list [expr {[llength [c.conn get_written]] - $n}] [dict get [lindex [muc_msgs] 0] retracted]
+    } -result {0 0}
+
+test muc-moderate-sends-iq \
+    {moderate sends a XEP-0425 moderate IQ to the room referencing the stanza-id} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        c.conn feed [j message -type groupchat -id srv1 \
+            -from room@muc.example.com/other {
+            j stanza-id -ns urn:xmpp:sid:0 -id srv1 -by room@muc.example.com
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-other
+            j body -body "spam"
+        }]
+        set ts [dict get [lindex [muc_msgs] 0] timestamp]
+        c message moderate -chat room@muc.example.com?join -timestamp $ts
+        set iq [lindex [c.conn get_written] end]
+        list [xsearch $iq moderate -ns urn:xmpp:message-moderate:1 -get @id] \
+             [llength [xsearch $iq moderate retract \
+                 -ns urn:xmpp:message-retract:1]]
+    } -result {srv1 1}
+
+# -- Editing our OWN MUC message (occupant-id backfill + auth) ----------------
+
+test muc-own-edit-roundtrip-no-duplicate \
+    {our own message's echo backfills occupant_id, and the correction echo re-applies without duplicating} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        c message send -chat room@muc.example.com?join -body "а"
+        set oid [dict get [lindex [muc_msgs] 0] own_id]
+        # Room echoes our message back with a stanza-id + our occupant-id.
+        c.conn feed [j message -type groupchat -id $oid \
+            -from room@muc.example.com/me {
+            j stanza-id -ns urn:xmpp:sid:0 -id srvA -by room@muc.example.com
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-me
+            j body -body "а"
+        }]
+        set m [lindex [muc_msgs] 0]
+        set backfilled [dict get $m occupant_id]
+        # Correct it. The edit references the origin-id (our @id, oid), NOT
+        # the stanza-id, so a strict peer can correlate it (XEP-0308).
+        c message edit -chat room@muc.example.com?join \
+            -timestamp [dict get $m timestamp] -body "б"
+        # Room echoes the correction back, reflecting our <replace id=oid>.
+        c.conn feed [j message -type groupchat -id corr1 \
+            -from room@muc.example.com/me {
+            j stanza-id -ns urn:xmpp:sid:0 -id srvB -by room@muc.example.com
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-me
+            j replace -ns urn:xmpp:message-correct:0 -id $oid
+            j body -body "б"
+        }]
+        set msgs [muc_msgs]
+        list $backfilled [llength $msgs] \
+            [dict get [lindex $msgs 0] content body] [dict get [lindex $msgs 0] edited]
+    } -result {occ-me 1 б 1}
+
+test muc-edit-replace-id-is-origin-not-stanza-id \
+    {a MUC correction references the origin-id, never the room stanza-id (XEP-0308)} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        c message send -chat room@muc.example.com?join -body "а"
+        set oid [dict get [lindex [muc_msgs] 0] own_id]
+        # Confirm the send so the row carries a stanza-id distinct from oid.
+        c.conn feed [j message -type groupchat -id $oid \
+            -from room@muc.example.com/me {
+            j stanza-id -ns urn:xmpp:sid:0 -id srvA -by room@muc.example.com
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-me
+            j body -body "а"
+        }]
+        set m [lindex [muc_msgs] 0]
+        c message edit -chat room@muc.example.com?join \
+            -timestamp [dict get $m timestamp] -body "б"
+        set sent [lindex [c.conn get_written] end]
+        set replaceId [xsearch $sent replace \
+            -ns urn:xmpp:message-correct:0 -get @id]
+        list [expr {$replaceId eq $oid}] [expr {$replaceId eq "srvA"}]
+    } -result {1 0}
+
+test muc-own-edit-spoof-still-rejected \
+    {a correction of our own message from a different occupant-id is not applied to it} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        c message send -chat room@muc.example.com?join -body "mine"
+        set oid [dict get [lindex [muc_msgs] 0] own_id]
+        c.conn feed [j message -type groupchat -id $oid \
+            -from room@muc.example.com/me {
+            j stanza-id -ns urn:xmpp:sid:0 -id srvA -by room@muc.example.com
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-me
+            j body -body "mine"
+        }]
+        c.conn feed [j message -type groupchat -from room@muc.example.com/impostor {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-evil
+            j replace -ns urn:xmpp:message-correct:0 -id srvA
+            j body -body "HACKED"
+        }]
+        set mine ""
+        foreach msg [muc_msgs] {
+            if {[dict get $msg own_id] eq $oid} { set mine $msg }
+        }
+        list [dict get $mine content body] [dict get $mine edited]
+    } -result {mine 0}
+
+# -- Error stanzas from a room ------------------------------------------------
+#
+# Some servers report putting us out of a room by returning the broadcast
+# they could not deliver as type=error, with the removal notice folded in:
+# `role none` + status 110 is about us, while the body and occupant-id still
+# belong to whoever wrote the message. XEP-0045 7.14 asks for a
+# <presence type='unavailable'> instead, so nothing else recognises it.
+
+proc muc_error {args} {
+    set defaults {
+        from room@muc.example.com/me by room@muc.example.com
+        role none codes 110 body "" occupant "" sid "" x 1
+    }
+    set opts [dict merge $defaults $args]
+    set from [dict get $opts from]
+    set by [dict get $opts by]
+    set role [dict get $opts role]
+    set codes [dict get $opts codes]
+    set body [dict get $opts body]
+    set occ [dict get $opts occupant]
+    set sid [dict get $opts sid]
+    set withX [dict get $opts x]
+
+    j message -type error -from $from -id 60f2fa56-6ebc-40d2-aa72-99b3f7a5c5a7 {
+        if {$sid ne ""} {
+            j stanza-id -ns urn:xmpp:sid:0 -id $sid -by $by
+        }
+        if {$occ ne ""} {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ
+        }
+        j error -type cancel {
+            j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            j text -ns urn:ietf:params:xml:ns:xmpp-stanzas \
+                -body "User session terminated"
+        }
+        if {$withX} {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -jid user@test.example.com/res -role $role \
+                    -affiliation member
+                foreach code $codes {
+                    j status -code $code
+                }
+            }
+        }
+        if {$body ne ""} {
+            j body -body $body
+        }
+    }
+}
+
+test muc-error-no-phantom-chat {a room's error stanza never becomes a 1:1 chat} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn feed [muc_error body "no see how." occupant other-occ \
+                         sid 1787209304870024]
+        list [c message messagestore count room@muc.example.com] \
+             [c message messagestore count room@muc.example.com?join message]
+    } -result {0 0}
+
+test muc-error-bodyless-no-chat {a bodyless room error makes no chat row either} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn feed [muc_error]
+        c message messagestore count
+    } -result 0
+
+test muc-error-removal-leaves-room {110 with role none in an error puts us out} \
+    {*}$muc_common \
+    -body {
+        set ::got {}
+        tacky listen muc <Left> {apply {{ev} { set ::got $ev }}}
+        muc_join room@muc.example.com me
+        c.conn feed [muc_error]
+        list [dict get $::got -jid] [dict get $::got -nick] \
+             [dict get $::got -involuntary] \
+             [c muc is_joined -jid room@muc.example.com]
+    } -result {room@muc.example.com me 1 0}
+
+test muc-error-without-removal-notice-stays {an error with no 110 leaves us joined} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn feed [muc_error codes {} body "bounced"]
+        list [c muc is_joined -jid room@muc.example.com] \
+             [c message messagestore count]
+    } -result {1 0}
+
+test muc-error-unknown-room-not-claimed {an error from a room we are not in stores nothing} \
+    {*}$muc_common \
+    -body {
+        c.conn feed [muc_error from other@muc.example.com/me \
+                         by other@muc.example.com body "bounced"]
+        c message messagestore count
+    } -result 0
+
+test muc-error-removal-rejoins-autojoin-room {being put out re-enters an autojoin room} \
+    {*}$muc_common \
+    -body {
+        c bookmarks Put [dict create jid room@muc.example.com name Room autojoin 1 nick me password "" extensions_xml ""]
+        muc_join room@muc.example.com me
+        c.conn clear
+        c.conn feed [muc_error]
+        set tos {}
+        foreach st [c.conn get_written] {
+            if {[dict get $st tag] ne "presence"} continue
+            lappend tos [xsearch $st -get @to]
+        }
+        set tos
+    } -result {room@muc.example.com/me}
+
+test muc-error-removal-skips-non-autojoin-room {a room we do not autojoin is left alone} \
+    {*}$muc_common \
+    -body {
+        c bookmarks Put [dict create jid room@muc.example.com name Room autojoin 0 nick me password "" extensions_xml ""]
+        muc_join room@muc.example.com me
+        c.conn clear
+        c.conn feed [muc_error]
+        llength [c.conn get_written]
+    } -result 0
+
+test muc-error-removal-rejoins-once-per-stream {a room that keeps ejecting us gets one answer} \
+    {*}$muc_common \
+    -body {
+        c bookmarks Put [dict create jid room@muc.example.com name Room autojoin 1 nick me password "" extensions_xml ""]
+        muc_join room@muc.example.com me
+        c.conn clear
+        c.conn feed [muc_error]
+        muc_join room@muc.example.com me
+        c.conn feed [muc_error]
+        set joins 0
+        foreach st [c.conn get_written] {
+            if {[xsearch $st -get @to] eq "room@muc.example.com/me"} {
+                incr joins
+            }
+        }
+        set joins
+    } -result 2
+
+test muc-left-voluntary-not-involuntary {leaving on purpose is not a removal} \
+    {*}$muc_common \
+    -body {
+        set ::got {}
+        tacky listen muc <Left> {apply {{ev} { set ::got $ev }}}
+        muc_join room@muc.example.com me
+        c muc leave -jid room@muc.example.com
+        c.conn feed [muc_presence from room@muc.example.com/me \
+                         type unavailable role none self 1]
+        dict get $::got -involuntary
+    } -result 0
+
+test muc-left-kick-reports-codes {a kick reports its status codes on <Left>} \
+    {*}$muc_common \
+    -body {
+        set ::got {}
+        tacky listen muc <Left> {apply {{ev} { set ::got $ev }}}
+        muc_join room@muc.example.com me
+        c.conn feed [muc_presence from room@muc.example.com/me \
+                         type unavailable role none self 1 codes 307]
+        list [dict get $::got -involuntary] [dict get $::got -codes]
+    } -result {1 {110 307}}
+
+test muc-left-kick-not-rejoined {a kick is an answer, not a failure to retry} \
+    {*}$muc_common \
+    -body {
+        c bookmarks Put [dict create jid room@muc.example.com name Room autojoin 1 nick me password "" extensions_xml ""]
+        muc_join room@muc.example.com me
+        c.conn clear
+        c.conn feed [muc_presence from room@muc.example.com/me \
+                         type unavailable role none self 1 codes 307]
+        llength [c.conn get_written]
+    } -result 0
+
+test muc-left-voluntary-writes-no-rejoin {leaving an autojoin room on purpose stays left} \
+    {*}$muc_common \
+    -body {
+        c bookmarks Put [dict create jid room@muc.example.com name Room autojoin 1 nick me password "" extensions_xml ""]
+        muc_join room@muc.example.com me
+        c muc leave -jid room@muc.example.com
+        c.conn clear
+        c.conn feed [muc_presence from room@muc.example.com/me \
+                         type unavailable role none self 1]
+        list [llength [c.conn get_written]] \
+             [c muc is_joined -jid room@muc.example.com]
+    } -result {0 0}
+
+test muc-error-after-leave-not-rejoined {a room answering our leave with an error stays left} \
+    {*}$muc_common \
+    -body {
+        set ::got {}
+        tacky listen muc <Left> {apply {{ev} { set ::got $ev }}}
+        c bookmarks Put [dict create jid room@muc.example.com name Room autojoin 1 nick me password "" extensions_xml ""]
+        muc_join room@muc.example.com me
+        c muc leave -jid room@muc.example.com
+        c.conn clear
+        c.conn feed [muc_error]
+        list [dict get $::got -involuntary] [llength [c.conn get_written]]
+    } -result {0 0}
+
+# -- Room information (disco#info on join) -------------------------------------
+
+test muc-join-asks-the-room-first {join asks the room's disco#info before sending the join presence} \
+    {*}$muc_common \
+    -body {
+        c.conn clear
+        c muc join -jid room@muc.example.com -nick me
+        lmap st [c.conn get_written] {
+            list [dict get $st tag] [xsearch $st -get @to] \
+                [expr {[xsearch $st query -ns http://jabber.org/protocol/disco#info] ne ""}]
+        }
+    } -result {{iq room@muc.example.com 1} {presence room@muc.example.com/me 0}}
+
+test muc-room-info-reads-the-features-and-the-form \
+    {the room's answer is told as <RoomInfo> and kept for room_info: its flags, name and muc#roominfo fields} \
+    {*}$muc_common \
+    -body {
+        set ::got {}
+        tacky listen muc <RoomInfo> {apply {{ev} { set ::got $ev }}}
+        c muc join -jid room@muc.example.com -nick me
+        muc_info_answer room@muc.example.com {
+            http://jabber.org/protocol/muc muc_membersonly muc_nonanonymous
+            muc_moderated muc_passwordprotected muc_persistent muc_hidden
+            urn:xmpp:occupant-id:0 urn:xmpp:mam:2
+        } Lobby {
+            muc#roominfo_description {{The lobby}}
+            muc#roominfo_occupants 7
+            muc#roominfo_lang en
+            muc#roominfo_contactjid {owner@example.com admin@example.com}
+            muc#roominfo_avatarhash a94a8fe5ccb19ba61c4c0873d391e987982fbbd3
+        }
+        set i [c muc room_info -jid room@muc.example.com]
+        list [dict get $::got -jid] [expr {[dict get $::got -info] eq $i}] \
+            {*}[lmap k {fetched name description members_only non_anonymous moderated
+                        password_protected persistent public occupant_id moderation
+                        archived occupants lang contacts avatar_hash} { dict get $i $k }] \
+            [dict get $i form type]
+    } -result {room@muc.example.com 1 1 Lobby {The lobby} 1 1 1 1 1 0 1 0 1 7 en {owner@example.com admin@example.com} a94a8fe5ccb19ba61c4c0873d391e987982fbbd3 result}
+
+test muc-room-info-before-the-answer {room_info for a room not yet described, or not ours, says fetched 0 and nothing else} \
+    {*}$muc_common \
+    -body {
+        c muc join -jid room@muc.example.com -nick me
+        set a [c muc room_info -jid room@muc.example.com]
+        set b [c muc room_info -jid other@muc.example.com]
+        list [dict get $a fetched] [dict get $a members_only] [dict get $a features] \
+            [dict get $b fetched] [dict get $b jid] [dict exists $b form]
+    } -result {0 0 {} 0 other@muc.example.com 0}
+
+test muc-room-info-asked-again-for-a-room-just-created \
+    {a room that answered item-not-found (the join creates it) is asked again once we are in} \
+    {*}$muc_common \
+    -body {
+        c muc join -jid room@muc.example.com -nick me
+        set q [muc_info_query room@muc.example.com]
+        c.conn feed [j iq -type error -from room@muc.example.com -id [xsearch $q -get @id] {
+            j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        c.conn clear
+        c.conn feed [muc_presence from room@muc.example.com/me role moderator \
+            affiliation owner self 1 codes 201]
+        set again [expr {[muc_info_query room@muc.example.com] ne ""}]
+        muc_info_answer room@muc.example.com {http://jabber.org/protocol/muc muc_temporary}
+        list $again [dict get [c muc room_info -jid room@muc.example.com] fetched]
+    } -result {1 1}
+
+test muc-room-info-asked-again-on-a-configuration-change \
+    {status 104 or 172 in the room asks its disco#info again; another code does not} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        set n {}
+        foreach code {104 172 110} {
+            c.conn clear
+            c.conn feed [j message -type groupchat -from room@muc.example.com {
+                j x -ns http://jabber.org/protocol/muc#user { j status -code $code }
+            }]
+            lappend n [expr {[muc_info_query room@muc.example.com] ne ""}]
+            if {[lindex $n end]} { muc_info_answer room@muc.example.com {muc_membersonly} }
+        }
+        list $n [dict get [c muc room_info -jid room@muc.example.com] members_only]
+    } -result {{1 1 0} 1}
+
+test muc-room-info-asked-again-after-configuration \
+    {an accepted config_set asks the room what it is now} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -role moderator -affiliation owner
+        c muc config_set -jid room@muc.example.com -form {type submit fields {}}
+        set req [lindex [c.conn get_written] end]
+        c.conn clear
+        c.conn feed [j iq -type result -from room@muc.example.com -id [xsearch $req -get @id]]
+        expr {[muc_info_query room@muc.example.com] ne ""}
+    } -result 1
+
+# -- XEP-0421: occupant ids only where the room vouches ------------------------
+
+test muc-occupant-id-untrusted-in-a-room-without-0421 \
+    {in a room that does not advertise urn:xmpp:occupant-id:0 no occupant-id is taken: not ours, not an occupant's, not a message's} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me -features {http://jabber.org/protocol/muc}
+        c.conn feed [muc_presence from room@muc.example.com/bob self 0 occupant occ-bob]
+        c.conn feed [j message -type groupchat -from room@muc.example.com/bob {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-bob
+            j body -body "hi"
+        }]
+        list [c muc my_occupant_id -jid room@muc.example.com] \
+            [dict get [c muc occupant -jid room@muc.example.com -nick bob] occupant_id] \
+            [dict get [lindex [muc_msgs] 0] occupant_id]
+    } -result {{} {} {}}
+
+test muc-occupant-id-untrusted-before-the-room-answers \
+    {while the room's disco#info is not in, an occupant-id is not taken either} \
+    {*}$muc_common \
+    -body {
+        c muc join -jid room@muc.example.com -nick me
+        c.conn feed [muc_presence from room@muc.example.com/me self 1 occupant occ-me]
+        c muc my_occupant_id -jid room@muc.example.com
+    } -result {}
+
+test muc-forged-occupant-id-cannot-edit-in-a-room-without-0421 \
+    {where the room does not vouch, an occupant writing another's occupant-id cannot correct their message} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -features {http://jabber.org/protocol/muc}
+        c.conn feed [j message -type groupchat -id srv1 -from room@muc.example.com/alice {
+            j stanza-id -ns urn:xmpp:sid:0 -id srv1 -by room@muc.example.com
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-alice
+            j body -body "hello"
+        }]
+        c.conn feed [j message -type groupchat -from room@muc.example.com/mallory {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-alice
+            j replace -ns urn:xmpp:message-correct:0 -id srv1
+            j body -body "HACKED"
+        }]
+        set m [lindex [muc_msgs] 0]
+        list [dict get $m content body] [dict get $m edited]
+    } -result {hello 0}
+
+test muc-own-message-by-nick-in-a-room-without-0421 \
+    {where occupant ids mean nothing, our nick is how our echo is known, whatever occupant-id it carries} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -features {http://jabber.org/protocol/muc}
+        c.conn feed [j message -type groupchat -id my-id -from room@muc.example.com/me {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id whatever
+            j body -body "mine"
+        }]
+        dict get [lindex [muc_msgs] 0] is_outgoing
+    } -result 1
+
+test muc-own-reaction-not-by-nick-while-our-id-is-unknown \
+    {in a room that vouches for ids, a reaction under our nick with an occupant-id is not ours while ours is unknown (message.tcl agrees with muc.tcl)} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn feed [j message -type groupchat -id srv1 -from room@muc.example.com/someone {
+            j stanza-id -ns urn:xmpp:sid:0 -id srv1 -by room@muc.example.com
+            j body -body "hi all"
+        }]
+        c.conn feed [j message -type groupchat -from room@muc.example.com/me {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-other
+            j reactions -ns urn:xmpp:reactions:0 -id srv1 { j reaction -body 👍 }
+        }]
+        dict get [lindex [muc_msgs] 0] reactions
+    } -result {👍 {reactors me mine 0}}
+
+test muc-occupant-id-from-presence {an occupant's occupant-id is kept from its presence and shown where the room vouches} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        set ::got {}
+        tacky listen muc <Presence> {apply {{ev} {
+            if {[dict get $ev -nick] eq "bob"} { set ::got [dict get $ev -occupant occupant_id] }
+        }}}
+        c.conn feed [muc_presence from room@muc.example.com/bob self 0 occupant occ-bob]
+        list $::got [dict get [c muc occupant -jid room@muc.example.com -nick bob] occupant_id] \
+            [lmap o [c muc occupants -jid room@muc.example.com] { dict get $o occupant_id }]
+    } -result {occ-bob occ-bob {occ-me occ-bob}}
+
+test muc-occupant-ids-shown-once-the-room-vouches \
+    {occupants heard before the room's answer are told again, with their ids, when it vouches} \
+    {*}$muc_common \
+    -body {
+        c muc join -jid room@muc.example.com -nick me
+        c.conn feed [muc_presence from room@muc.example.com/bob self 0 occupant occ-bob]
+        c.conn feed [muc_presence from room@muc.example.com/me self 1 occupant occ-me]
+        set ::got {}
+        tacky listen muc <Presence> {apply {{ev} {
+            lappend ::got [dict get $ev -nick] [dict get $ev -occupant occupant_id]
+        }}}
+        muc_info_answer room@muc.example.com $::muc_features
+        list [lsort -stride 2 $::got] [c muc my_occupant_id -jid room@muc.example.com]
+    } -result {{bob occ-bob me occ-me} occ-me}
+
+test muc-unavailable-occupant-id-withheld-in-a-room-without-0421 \
+    {an <Unavailable>'s occupant carries no occupant-id where the room does not vouch} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -features {http://jabber.org/protocol/muc}
+        c.conn feed [muc_presence from room@muc.example.com/bob self 0 occupant occ-bob]
+        set ::got unset
+        tacky listen muc <Unavailable> {apply {{ev} { set ::got [dict get $ev -occupant occupant_id] }}}
+        c.conn feed [muc_presence from room@muc.example.com/bob type unavailable self 0 occupant occ-bob]
+        set ::got
+    } -result {}
+
+# -- members: the owner, admin and member lists together ------------------------
+
+proc muc_members_answer {affil script} {
+    foreach st [c.conn get_written] {
+        if {[xsearch $st query -ns http://jabber.org/protocol/muc#admin item -get @affiliation] eq $affil} {
+            set q $st
+        }
+    }
+    c.conn feed [uplevel 1 [list j iq -type result -from room@muc.example.com \
+        -id [xsearch $q -get @id] [list j query -ns http://jabber.org/protocol/muc#admin $script]]]
+}
+
+test muc-members-merges-the-three-lists {members asks the owner, admin and member lists and answers one entry per JID} \
+    {*}$muc_common \
+    -body {
+        set ::got unset
+        c.conn clear
+        c muc members -jid room@muc.example.com -command [list apply {{m} { set ::got $m }}]
+        set asked [lmap st [c.conn get_written] {
+            xsearch $st query -ns http://jabber.org/protocol/muc#admin item -get @affiliation
+        }]
+        muc_members_answer owner { j item -jid boss@example.com -affiliation owner }
+        muc_members_answer admin { j item -jid Mod@Example.com/pc -affiliation admin -nick mod }
+        muc_members_answer member {
+            j item -jid alice@example.com -affiliation member -nick alice
+            j item -jid boss@example.com -affiliation member
+            j item -affiliation member
+        }
+        list $asked [lsort -index 1 $::got]
+    } -result {{owner admin member} {{jid alice@example.com affiliation member nick alice} {jid boss@example.com affiliation owner nick {}} {jid mod@example.com affiliation admin nick mod}}}
+
+test muc-members-leaves-out-a-refused-list {a list the room will not show is left out; the others answer} \
+    {*}$muc_common \
+    -body {
+        set ::got unset
+        c.conn clear
+        c muc members -jid room@muc.example.com -command [list apply {{m} { set ::got $m }}] \
+            -onerror [list apply {{e} { set ::got [list error $e] }}]
+        set qs [c.conn get_written]
+        c.conn feed [j iq -type error -from room@muc.example.com -id [xsearch [lindex $qs 0] -get @id] {
+            j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        c.conn feed [j iq -type error -from room@muc.example.com -id [xsearch [lindex $qs 1] -get @id] {
+            j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        muc_members_answer member { j item -jid alice@example.com -affiliation member }
+        set ::got
+    } -result {{jid alice@example.com affiliation member nick {}}}
+
+test muc-members-all-refused-is-an-error {when the room refuses all three lists, members fails} \
+    {*}$muc_common \
+    -body {
+        set ::got unset
+        c.conn clear
+        c muc members -jid room@muc.example.com -command [list apply {{m} { set ::got ok }}] \
+            -onerror [list apply {{e} { set ::got [list error $e] }}]
+        foreach q [c.conn get_written] {
+            c.conn feed [j iq -type error -from room@muc.example.com -id [xsearch $q -get @id] {
+                j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+        }
+        set ::got
+    } -result {error {You do not have permission to do that}}
+
+# -- XEP-0425 moderation: who and why, the legacy form, the room's feature -----
+
+# A message from room/other with stanza-id srv1, as the room stamps it.
+proc muc_spam {} {
+    c.conn feed [j message -type groupchat -id srv1 -from room@muc.example.com/other {
+        j stanza-id -ns urn:xmpp:sid:0 -id srv1 -by room@muc.example.com
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-other
+        j body -body "spam"
+    }]
+}
+
+proc muc_retracted_events {} {
+    lmap e $::retracted {
+        list [dict get $e -moderated_by] [dict get $e -reason]
+    }
+}
+
+test muc-moderation-tells-who-and-why \
+    {a moderated retraction's <Retracted> carries the moderator and the reason} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        muc_spam
+        set ::retracted {}
+        tacky listen message <Retracted> {apply {{ev} { lappend ::retracted $ev }}}
+        c.conn feed [j message -type groupchat -from room@muc.example.com {
+            j retract -ns urn:xmpp:message-retract:1 -id srv1 {
+                j moderated -ns urn:xmpp:message-moderate:1 -by room@muc.example.com/mod {
+                    j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-mod
+                }
+                j reason -body "off topic"
+            }
+        }]
+        list [dict get [lindex [muc_msgs] 0] retracted] [muc_retracted_events]
+    } -result {1 {{room@muc.example.com/mod {off topic}}}}
+
+test muc-moderation-legacy-apply-to \
+    {the legacy urn:xmpp:message-moderate:0 broadcast in a fastened <apply-to/> tombstones the message too, with who and why} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        muc_spam
+        set ::retracted {}
+        tacky listen message <Retracted> {apply {{ev} { lappend ::retracted $ev }}}
+        c.conn feed [j message -type groupchat -from room@muc.example.com {
+            j apply-to -ns urn:xmpp:fasten:0 -id srv1 {
+                j moderated -ns urn:xmpp:message-moderate:0 -by room@muc.example.com/mod {
+                    j retract -ns urn:xmpp:message-retract:0
+                    j reason -body "spam"
+                }
+            }
+        }]
+        list [dict get [lindex [muc_msgs] 0] retracted] [muc_retracted_events]
+    } -result {1 {{room@muc.example.com/mod spam}}}
+
+test muc-moderation-legacy-from-an-occupant-is-ignored \
+    {a legacy <apply-to/> moderation from room/nick is an occupant's, not the room's} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        muc_spam
+        c.conn feed [j message -type groupchat -from room@muc.example.com/mallory {
+            j apply-to -ns urn:xmpp:fasten:0 -id srv1 {
+                j moderated -ns urn:xmpp:message-moderate:0 -by room@muc.example.com/mallory {
+                    j retract -ns urn:xmpp:message-retract:0
+                }
+            }
+        }]
+        dict get [lindex [muc_msgs] 0] retracted
+    } -result 0
+
+test muc-moderation-legacy-without-retract-is-ignored \
+    {an <apply-to/> whose <moderated/> retracts nothing is no retraction} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        muc_spam
+        c.conn feed [j message -type groupchat -from room@muc.example.com {
+            j apply-to -ns urn:xmpp:fasten:0 -id srv1 {
+                j moderated -ns urn:xmpp:message-moderate:0 -by room@muc.example.com/mod
+            }
+        }]
+        dict get [lindex [muc_msgs] 0] retracted
+    } -result 0
+
+test muc-moderation-by-that-is-no-jid-is-dropped \
+    {a moderator named by something that is no JID is told as "", the retraction still stands} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        muc_spam
+        set ::retracted {}
+        tacky listen message <Retracted> {apply {{ev} { lappend ::retracted $ev }}}
+        c.conn feed [j message -type groupchat -from room@muc.example.com {
+            j retract -ns urn:xmpp:message-retract:1 -id srv1 {
+                j moderated -ns urn:xmpp:message-moderate:1 -by "not a jid"
+            }
+        }]
+        list [dict get [lindex [muc_msgs] 0] retracted] [muc_retracted_events]
+    } -result {1 {{{} {}}}}
+
+test muc-moderate-refused-where-the-room-does-not-moderate \
+    {moderate in a room whose disco#info shows no moderation fails and sends nothing} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me \
+            -features {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0}
+        muc_spam
+        set ts [dict get [lindex [muc_msgs] 0] timestamp]
+        c.conn clear
+        list [catch {c message moderate -chat room@muc.example.com?join -timestamp $ts} err] \
+            $err [llength [c.conn get_written]]
+    } -result {1 {The room does not support moderation} 0}
+
+test muc-moderate-legacy-room-gets-the-legacy-request \
+    {a room advertising only urn:xmpp:message-moderate:0 is asked in that protocol} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me \
+            -features {http://jabber.org/protocol/muc urn:xmpp:message-moderate:0}
+        muc_spam
+        set ts [dict get [lindex [muc_msgs] 0] timestamp]
+        c message moderate -chat room@muc.example.com?join -timestamp $ts -reason spam
+        set iq [lindex [c.conn get_written] end]
+        list [xsearch $iq apply-to -ns urn:xmpp:fasten:0 -get @id] \
+            [llength [xsearch $iq apply-to moderate -ns urn:xmpp:message-moderate:0 \
+                retract -ns urn:xmpp:message-retract:0]] \
+            [xsearch $iq apply-to moderate reason -get body] \
+            [llength [xsearch $iq moderate -ns urn:xmpp:message-moderate:1]]
+    } -result {srv1 1 spam 0}
+
+test muc-moderate-before-the-room-answers-asks-the-current-protocol \
+    {until the room's disco#info is in, moderate asks in urn:xmpp:message-moderate:1 and lets the room answer} \
+    {*}$muc_common \
+    -body {
+        c muc join -jid room@muc.example.com -nick me
+        c.conn feed [muc_presence from room@muc.example.com/me self 1]
+        muc_spam
+        set ts [dict get [lindex [muc_msgs] 0] timestamp]
+        c message moderate -chat room@muc.example.com?join -timestamp $ts
+        xsearch [lindex [c.conn get_written] end] moderate -ns urn:xmpp:message-moderate:1 -get @id
+    } -result srv1
+
+# The room's MAM query of this join, or "".
+proc muc_room_mam_iq {} {
+    foreach st [c.conn get_written] {
+        if {[xsearch $st query -ns urn:xmpp:mam:2] ne ""
+                && [xsearch $st -get @to] eq "room@muc.example.com"} {
+            return $st
+        }
+    }
+    return ""
+}
+
+test muc-moderation-through-the-room-archive \
+    {a moderation broadcast in the room's MAM page tombstones the message it names, with who and why} \
+    {*}$muc_common \
+    -body {
+        c.conn configure -bound-jid user@test.example.com/res
+        c.conn fire_ready 0
+        muc_join room@muc.example.com me -occupant occ-me
+        set iq [muc_room_mam_iq]
+        set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+        set ::retracted {}
+        tacky listen message <Retracted> {apply {{ev} { lappend ::retracted $ev }}}
+        foreach {rid stamp script} {
+            srv1 2026-09-30T10:00:00Z {
+                j message -type groupchat -from room@muc.example.com/other {
+                    j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-other
+                    j body -body "spam"
+                }
+            }
+            srv2 2026-09-30T10:01:00Z {
+                j message -type groupchat -from room@muc.example.com {
+                    j retract -ns urn:xmpp:message-retract:1 -id srv1 {
+                        j moderated -ns urn:xmpp:message-moderate:1 -by room@muc.example.com/mod
+                        j reason -body "spam"
+                    }
+                }
+            }
+        } {
+            c mam onResultMessage [j message -from room@muc.example.com {
+                j result -ns urn:xmpp:mam:2 -id $rid -queryid $qid {
+                    j forwarded -ns urn:xmpp:forward:0 {
+                        j delay -ns urn:xmpp:delay -stamp $stamp
+                        eval $script
+                    }
+                }
+            }]
+        }
+        c iq feed [j iq -type result -id [xsearch $iq -get @id] -from room@muc.example.com {
+            j fin -ns urn:xmpp:mam:2 -complete true {
+                j set -ns http://jabber.org/protocol/rsm {
+                    j first -body srv1
+                    j last -body srv2
+                }
+            }
+        }]
+        set msgs [muc_msgs]
+        list [llength $msgs] [dict get [lindex $msgs 0] server_id] \
+            [dict get [lindex $msgs 0] retracted] [muc_retracted_events]
+    } -result {1 srv1 1 {{room@muc.example.com/mod spam}}}
+
+# -- XEP-0486: the room's avatar ------------------------------------------------
+
+# The vCard requests written to $to since the last clear.
+proc muc_vcard_iqs {to {type get}} {
+    lmap st [c.conn get_written] {
+        if {[dict get $st tag] ne "iq" || [xsearch $st -get @to] ne $to
+            || [xsearch $st -get @type] ne $type
+            || [xsearch $st vCard -ns vcard-temp] eq ""} continue
+        set st
+    }
+}
+
+set muc_hash a94a8fe5ccb19ba61c4c0873d391e987982fbbd3
+
+test muc-room-presence-announces-the-avatar \
+    {a presence from the bare room JID with a new photo hash fetches the room's vCard (a shown room)} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c avatar visible -jid room@muc.example.com
+        c.conn clear
+        c.conn feed [j presence -from room@muc.example.com {
+            j x -ns vcard-temp:x:update { j photo -body $::muc_hash }
+        }]
+        list [llength [muc_vcard_iqs room@muc.example.com]] [c muc is_joined -jid room@muc.example.com]
+    } -result {1 1}
+
+test muc-room-presence-of-a-room-not-ours-is-ignored \
+    {a bare-JID presence from a room we are not in fetches nothing} \
+    {*}$muc_common \
+    -body {
+        c avatar visible -jid other@muc.example.com
+        c.conn clear
+        c.conn feed [j presence -from other@muc.example.com {
+            j x -ns vcard-temp:x:update { j photo -body $::muc_hash }
+        }]
+        llength [muc_vcard_iqs other@muc.example.com]
+    } -result 0
+
+test muc-status-104-reads-the-new-avatar-hash \
+    {a 104 asks the room's disco#info again, and a new muc#roominfo_avatarhash fetches the vCard} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c avatar visible -jid room@muc.example.com
+        c.conn clear
+        c.conn feed [j message -type groupchat -from room@muc.example.com {
+            j x -ns http://jabber.org/protocol/muc#user { j status -code 104 }
+        }]
+        set asked [expr {[muc_info_query room@muc.example.com] ne ""}]
+        muc_info_answer room@muc.example.com $::muc_features "" \
+            [list muc#roominfo_avatarhash $::muc_hash]
+        list $asked [llength [muc_vcard_iqs room@muc.example.com]] \
+            [dict get [c muc room_info -jid room@muc.example.com] avatar_hash]
+    } -result [list 1 1 $muc_hash]
+
+test muc-status-104-without-a-hash-reads-the-vcard \
+    {a room whose disco#info names no avatar hash has its vCard read after a 104} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn clear
+        c.conn feed [j message -type groupchat -from room@muc.example.com {
+            j x -ns http://jabber.org/protocol/muc#user { j status -code 104 }
+        }]
+        muc_info_answer room@muc.example.com $::muc_features
+        llength [muc_vcard_iqs room@muc.example.com]
+    } -result 1
+
+test muc-room-info-empty-avatar-hash-forgets-the-avatar \
+    {an empty muc#roominfo_avatarhash drops the room's cached avatar} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c avatar Cache room@muc.example.com $::muc_hash abc image/png 3 0 0 vcard
+        set ::got unset
+        tacky listen avatar <Update> {apply {{ev} { set ::got [dict get $ev -hash] }}}
+        c.conn feed [j message -type groupchat -from room@muc.example.com {
+            j x -ns http://jabber.org/protocol/muc#user { j status -code 104 }
+        }]
+        muc_info_answer room@muc.example.com $::muc_features "" {muc#roominfo_avatarhash {{}}}
+        list $::got [c avatar metadata -jid room@muc.example.com]
+    } -result {{} {}}
+
+test muc-room-info-malformed-avatar-hash-is-ignored \
+    {a muc#roominfo_avatarhash that is no SHA-1 fetches and forgets nothing} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c avatar visible -jid room@muc.example.com
+        c.conn clear
+        c.conn feed [j message -type groupchat -from room@muc.example.com {
+            j x -ns http://jabber.org/protocol/muc#user { j status -code 104 }
+        }]
+        muc_info_answer room@muc.example.com $::muc_features "" {muc#roominfo_avatarhash ../../etc}
+        llength [muc_vcard_iqs room@muc.example.com]
+    } -result 0
+
+test muc-set-avatar-keeps-the-rest-of-the-vcard \
+    {set_avatar reads the room's vCard and stores it with the new PHOTO, the rest kept, then reads our copy back} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -role moderator -affiliation owner
+        set ::got unset
+        c.conn clear
+        c muc set_avatar -jid room@muc.example.com -data "PNGDATA" -type image/png \
+            -command [list apply {{r} { set ::got [list ok $r] }}] \
+            -onerror [list apply {{e} { set ::got [list error $e] }}]
+        set get [lindex [muc_vcard_iqs room@muc.example.com] 0]
+        c.conn feed [j iq -type result -from room@muc.example.com -id [xsearch $get -get @id] {
+            j vCard -ns vcard-temp {
+                j FN -body "The Lobby"
+                j PHOTO { j TYPE -body image/jpeg; j BINVAL -body b2xk }
+            }
+        }]
+        set set_ [lindex [muc_vcard_iqs room@muc.example.com set] 0]
+        set shape [list [xsearch $set_ vCard FN -get body] \
+            [llength [xsearch $set_ vCard PHOTO]] \
+            [xsearch $set_ vCard PHOTO TYPE -get body] \
+            [binary decode base64 [xsearch $set_ vCard PHOTO BINVAL -get body]]]
+        c.conn clear
+        c.conn feed [j iq -type result -from room@muc.example.com -id [xsearch $set_ -get @id]]
+        list {*}$shape $::got [llength [muc_vcard_iqs room@muc.example.com]]
+    } -result {{The Lobby} 1 image/png PNGDATA {ok {}} 1}
+
+test muc-set-avatar-without-data-removes-it \
+    {set_avatar with no data stores the vCard without a PHOTO, for a room with no vCard yet too} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -role moderator -affiliation owner
+        c.conn clear
+        c muc set_avatar -jid room@muc.example.com
+        set get [lindex [muc_vcard_iqs room@muc.example.com] 0]
+        c.conn feed [j iq -type error -from room@muc.example.com -id [xsearch $get -get @id] {
+            j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        set set_ [lindex [muc_vcard_iqs room@muc.example.com set] 0]
+        list [expr {$set_ ne ""}] [llength [xsearch $set_ vCard PHOTO]]
+    } -result {1 0}
+
+test muc-set-avatar-refused {a room that refuses the new vCard answers -onerror} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        set ::got unset
+        c muc set_avatar -jid room@muc.example.com -data X \
+            -command [list apply {{r} { set ::got ok }}] \
+            -onerror [list apply {{e} { set ::got [list error $e] }}]
+        set get [lindex [muc_vcard_iqs room@muc.example.com] end]
+        c.conn feed [j iq -type result -from room@muc.example.com -id [xsearch $get -get @id]]
+        set set_ [lindex [muc_vcard_iqs room@muc.example.com set] 0]
+        c.conn feed [j iq -type error -from room@muc.example.com -id [xsearch $set_ -get @id] {
+            j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        set ::got
+    } -result {error {You do not have permission to do that}}
+
+test muc-set-avatar-refuses-what-is-no-image {set_avatar with a type that is no image type, or too many bytes, sends nothing} \
+    {*}$muc_common \
+    -body {
+        c.conn clear
+        list [catch {c muc set_avatar -jid room@muc.example.com -data X -type text/html}] \
+            [catch {c muc set_avatar -jid room@muc.example.com -data [string repeat x 1048577]}] \
+            [llength [c.conn get_written]]
+    } -result {1 1 0}

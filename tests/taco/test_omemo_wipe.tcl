@@ -1,0 +1,480 @@
+# taco_omemo's own identities, listed and wiped by hand (own_devices,
+# wipe_own_device, wipe_own_devices): the user's ruling of 2026-10-01, no
+# automatic cleanup but a manual call to wipe them, all or one by one,
+# OMEMO 2 included. The harness (omemo_harness.tcl) plays the client and the
+# PEP service; our other devices are bare tackyomemo accounts whose keys the
+# test publishes under our JID, as an old install or 0.9.9-alpha1 left them.
+#
+# juliet@capulet.lit is the account under test. Her other devices: 111 on
+# both lists with a bundle under each (an alpha1 install), 222 on the :2 list
+# alone with a label, and 333 a legacy bundle no list names any more.
+
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::omemoharness
+
+namespace eval ::test::omwipe {
+    variable JULIET  juliet@capulet.lit/balcony
+    variable JBARE   juliet@capulet.lit
+    variable NS_EVENT http://jabber.org/protocol/pubsub#event
+}
+
+set common [list -setup {
+    omemo_fake_server create srv
+    omemo_test_client create c -jid $::test::omwipe::JULIET
+    unset -nocomplain ::got ::err
+} -cleanup {
+    ::test::omwipe::cleanup
+}]
+
+proc ::test::omwipe::cleanup {} {
+    foreach v {::O111 ::O222 ::O333} {
+        if {[info exists $v]} { catch {tacky::omemo::close [set $v]} }
+    }
+    catch {c destroy}
+    catch {srv destroy}
+    unset -nocomplain ::O111 ::O222 ::O333 ::got ::err
+}
+
+# ---- helpers ------------------------------------------------------------------
+
+proc ::test::omwipe::settle {} {
+    variable JBARE
+    for {set i 0} {$i < 40} {incr i} {
+        update
+        if {[srv answer c $JBARE] == 0} {
+            update
+            if {[srv answer c $JBARE] == 0} return
+        }
+    }
+}
+
+proc ::test::omwipe::up {} { c ready; settle }
+
+proc ::test::omwipe::dnode {p} { tacky::omemo::devices_node $p }
+proc ::test::omwipe::bnode {p dev} { tacky::omemo::bundles_node $p $dev }
+
+# Our list under $p as the server holds it, sorted.
+proc ::test::omwipe::served {p} {
+    variable JBARE
+    set node [srv item $JBARE [dnode $p] current]
+    if {$node eq ""} { return {} }
+    lsort -integer [::taco::omemo::deviceListFromNode $node]
+}
+
+# Device $dev's bundle under $p, from account $h, put on the server.
+proc ::test::omwipe::putBundle {p dev h} {
+    variable JBARE
+    srv put $JBARE [bnode $p $dev] [expr {$p eq "v2" ? $dev : "current"}] \
+        [::taco::omemo::bundleToNode [tacky::omemo::bundle $h $p]]
+}
+proc ::test::omwipe::hasBundle {p dev} {
+    variable JBARE
+    expr {[srv item $JBARE [bnode $p $dev] [expr {$p eq "v2" ? $dev : "current"}]] ne ""}
+}
+
+# What 0.9.9-alpha1 and the installs before it left on the server; with
+# $self, this device's id on the :2 list too, its :2 bundle beside it.
+proc ::test::omwipe::seed {{self 0}} {
+    variable JBARE
+    foreach dev {111 222 333} {
+        set ::O$dev [tacky::omemo::new $JBARE $dev 5 [clock seconds]]
+        tacky::omemo::pending_clear [set ::O$dev]
+    }
+    set own [c omemo device_id]
+    srv put $JBARE [dnode legacy] current \
+        [::taco::omemo::deviceListToNode legacy [list $own 111]]
+    set v2 {111 222}
+    if {$self} { lappend v2 $own }
+    srv put $JBARE [dnode v2] current [::taco::omemo::deviceListToNode v2 $v2 \
+        {222 {label Phone labelsig c2lnbmVk}}]
+    putBundle legacy 111 $::O111
+    putBundle v2 111 $::O111
+    putBundle v2 222 $::O222
+    putBundle legacy 333 $::O333
+    if {$self} {
+        set ownV2 [tacky::omemo::new $JBARE $own 5 [clock seconds]]
+        putBundle v2 $own $ownV2
+        tacky::omemo::close $ownV2
+    }
+}
+
+# Connected, seeded, and the lists read once more, as a reconnect would:
+# our own devices' bundles fetched, so 111 has a trust row.
+proc ::test::omwipe::upSeeded {{self 0}} {
+    up
+    seed $self
+    c disconnect
+    up
+}
+
+# A call with -command and -onerror, run until the server has answered.
+proc ::test::omwipe::call {method args} {
+    unset -nocomplain ::got ::err
+    c omemo $method {*}$args -command {set ::got} -onerror {set ::err}
+    settle
+    if {[info exists ::err]} { return [list error $::err] }
+    return $::got
+}
+
+# own_devices as {device this lists bundles label} rows.
+proc ::test::omwipe::listing {} {
+    lmap row [call own_devices] {
+        list [dict get $row device] [dict get $row this] [dict get $row lists] \
+            [dict get $row bundles] [dict get $row label]
+    }
+}
+
+# A wipe's rows as {device profile list bundle}, and the rest of the reply.
+proc ::test::omwipe::rows {reply} {
+    lmap r [dict get $reply results] {
+        list [dict get $r device] [dict get $r profile] [dict get $r list] [dict get $r bundle]
+    }
+}
+
+# Every publish written to a :2 node.
+proc ::test::omwipe::v2Writes {} {
+    set n 0
+    foreach s [c written] {
+        if {[dict get $s tag] ne "iq" || [xsearch $s -get @type] ne "set"} continue
+        foreach path {{pubsub publish} {pubsub retract} {pubsub delete}} {
+            if {[string match urn:xmpp:omemo:2* [xsearch $s {*}$path -get @node]]} { incr n }
+        }
+    }
+    return $n
+}
+
+# Our trust_list rows' device ids.
+proc ::test::omwipe::ownRows {} {
+    lsort -integer [lmap r [c omemo trust_list -jid $::test::omwipe::JBARE] {
+        dict get $r device
+    }]
+}
+
+# ---- own_devices --------------------------------------------------------------
+
+test omemo-own-devices-lists-both-profiles {own_devices names every device on either list or with a bundle under either profile, this device marked, while OMEMO 2 is off} \
+    {*}$common -body {
+        ::test::omwipe::upSeeded
+        set own [c omemo device_id]
+        c clear
+        set rows [::test::omwipe::listing]
+        set others [lsort -integer -index 0 [lmap r $rows {
+            if {[lindex $r 0] == $own} continue
+            set r
+        }]]
+        list $others [expr {[lsearch -inline -index 0 $rows $own] eq [list $own 1 legacy legacy {}]}] \
+            [::test::omwipe::v2Writes]
+    } -result {{{111 0 {legacy v2} {legacy v2} {}} {222 0 v2 v2 Phone} {333 0 {} legacy {}}} 1 0}
+
+test omemo-own-devices-fingerprints {a device's fingerprint is its legacy bundle's key, this device's its own} \
+    {*}$common -body {
+        ::test::omwipe::upSeeded
+        set rows [::test::omwipe::call own_devices]
+        set fp {}
+        foreach r $rows { dict set fp [dict get $r device] [dict get $r fingerprint] }
+        list [expr {[dict get $fp 111] eq [tacky::omemo::fingerprint $::O111]}] \
+            [expr {[dict get $fp 333] eq [tacky::omemo::fingerprint $::O333]}] \
+            [expr {[dict get $fp [c omemo device_id]] eq [c omemo own_fingerprint]}]
+    } -result {1 1 1}
+
+test omemo-own-devices-changes-nothing {listing applies nothing: our :2 list read is not taken for our devices, and nothing is published} \
+    {*}$common -body {
+        ::test::omwipe::upSeeded
+        set before [c omemo devicelist -jid $::test::omwipe::JBARE]
+        srv clear_publishes
+        ::test::omwipe::call own_devices
+        list [expr {[c omemo devicelist -jid $::test::omwipe::JBARE] eq $before}] \
+            [srv publishes] [srv removals]
+    } -result {1 {} {}}
+
+test omemo-own-devices-without-disco {a server that does not list our nodes still has each legacy bundle asked for} \
+    {*}$common -body {
+        ::test::omwipe::upSeeded
+        # disco#items refused: 333 is named by no list, so nothing finds it,
+        # and 111's bundle is still read.
+        rename srv srv_real
+        proc srv {args} {
+            if {[lindex $args 0] eq "answer"} {
+                foreach s [c written] {
+                    if {[llength [xsearch $s query -ns http://jabber.org/protocol/disco#items]]
+                            && ![info exists ::refusedDisco([xsearch $s -get @id])]} {
+                        set ::refusedDisco([xsearch $s -get @id]) 1
+                        c feed [j iq -type error -id [xsearch $s -get @id] -from [lindex $args 2] {
+                            j error -type cancel {
+                                j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                            }
+                        }]
+                    }
+                }
+            }
+            uplevel 1 [list srv_real {*}$args]
+        }
+        set rows [::test::omwipe::listing]
+        rename srv {}
+        rename srv_real srv
+        array unset ::refusedDisco
+        lsort -integer -index 0 [lmap r $rows {
+            if {[lindex $r 1]} continue
+            set r
+        }]
+    } -result {{111 0 {legacy v2} {legacy v2} {}} {222 0 v2 v2 Phone}}
+
+test omemo-own-devices-unreadable-list-is-an-error {a device list the server will not let us read fails the listing, rather than answering half of it} \
+    {*}$common -body {
+        ::test::omwipe::up
+        rename srv srv_real
+        proc srv {args} {
+            if {[lindex $args 0] eq "answer"} {
+                foreach s [c written] {
+                    set id [xsearch $s -get @id]
+                    if {[xsearch $s pubsub items -get @node] eq [::test::omwipe::dnode v2]
+                            && ![info exists ::refused($id)]} {
+                        set ::refused($id) 1
+                        c feed [j iq -type error -id $id -from [lindex $args 2] {
+                            j error -type auth {
+                                j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                            }
+                        }]
+                    }
+                }
+            }
+            uplevel 1 [list srv_real {*}$args]
+        }
+        set out [::test::omwipe::call own_devices]
+        rename srv {}
+        rename srv_real srv
+        array unset ::refused
+        list [lindex $out 0] [string match *forbidden* [lindex $out 1]]
+    } -result {error 1}
+
+# ---- wipe_own_device ----------------------------------------------------------
+
+test omemo-wipe-one-under-v2-only {wiping a device under v2 takes it off the :2 list, the other entries and labels as they were, and retracts its :2 bundle; legacy is untouched, and so is this device} \
+    {*}$common -body {
+        ::test::omwipe::upSeeded
+        set own [c omemo device_id]
+        set reply [::test::omwipe::call wipe_own_device -device 111 -profile v2]
+        set v2 [srv item $::test::omwipe::JBARE [::test::omwipe::dnode v2] current]
+        set labels {}
+        ::taco::omemo::deviceListFromNode $v2 skipped labels
+        list [::test::omwipe::rows $reply] [dict get $reply ok] [dict get $reply renewed] \
+            [expr {[dict get $reply device] == $own}] \
+            [::test::omwipe::served v2] $labels \
+            [::test::omwipe::hasBundle v2 111] [::test::omwipe::hasBundle v2 222] \
+            [expr {[::test::omwipe::served legacy] eq [lsort -integer [list $own 111]]}] \
+            [::test::omwipe::hasBundle legacy 111] [expr {[c omemo device_id] == $own}]
+    } -result {{{111 v2 removed removed}} 1 0 1 222 {222 {label Phone labelsig c2lnbmVk}} 0 1 1 1 1}
+
+test omemo-wipe-one-under-both {wiping a device under both profiles takes it off both lists, deletes its legacy bundle node and its :2 item, and its trust row goes} \
+    {*}$common -body {
+        ::test::omwipe::upSeeded
+        set own [c omemo device_id]
+        set before [expr {111 in [::test::omwipe::ownRows]}]
+        set reply [::test::omwipe::call wipe_own_device -device 111]
+        list $before [::test::omwipe::rows $reply] [dict get $reply ok] \
+            [expr {[::test::omwipe::served legacy] eq $own}] [::test::omwipe::served v2] \
+            [srv has $::test::omwipe::JBARE [::test::omwipe::bnode legacy 111]] \
+            [::test::omwipe::hasBundle v2 111] [::test::omwipe::hasBundle v2 222] \
+            [expr {111 in [::test::omwipe::ownRows]}] \
+            [lsearch -all -inline [srv removals] *111*]
+    } -result [list 1 {{111 legacy removed removed} {111 v2 removed removed}} 1 1 222 0 0 1 0 \
+        [list [list juliet@capulet.lit delete eu.siacs.conversations.axolotl.bundles:111] \
+              [list juliet@capulet.lit retract urn:xmpp:omemo:2:bundles 111]]]
+
+test omemo-wipe-one-keeps-what-the-other-list-still-names {a device wiped under v2 alone keeps its key and trust, being still on our legacy list; only its :2 session goes} \
+    {*}$common -body {
+        ::test::omwipe::upSeeded
+        set before [lsearch -inline -index 1 [lmap r [c omemo trust_list -jid $::test::omwipe::JBARE] {
+            list [dict get $r fingerprint] [dict get $r device]
+        }] 111]
+        ::test::omwipe::call wipe_own_device -device 111 -profile v2
+        set after [lsearch -inline -index 1 [lmap r [c omemo trust_list -jid $::test::omwipe::JBARE] {
+            list [dict get $r fingerprint] [dict get $r device]
+        }] 111]
+        list [expr {$before ne "" && $before eq $after}] [lindex $after 0 0]
+    } -match glob -result {1 ?*}
+
+test omemo-wipe-one-orphan-bundle {a legacy bundle no list names is deleted, and its row says the list had nothing to take} \
+    {*}$common -body {
+        ::test::omwipe::upSeeded
+        set reply [::test::omwipe::call wipe_own_device -device 333]
+        list [::test::omwipe::rows $reply] \
+            [srv has $::test::omwipe::JBARE [::test::omwipe::bnode legacy 333]]
+    } -result {{{333 legacy absent removed}} 0}
+
+test omemo-wipe-one-unknown-device {a device on none of our lists and with no bundle is refused, and nothing is written} \
+    {*}$common -body {
+        ::test::omwipe::upSeeded
+        srv clear_publishes
+        set out [::test::omwipe::call wipe_own_device -device 999]
+        list [lindex $out 0] [string match *999* [lindex $out 1]] [srv publishes] [srv removals]
+    } -result {error 1 {} {}}
+
+test omemo-wipe-refusals {a wipe is refused before the identity exists, for a bad profile or device, and while another runs} \
+    {*}$common -body {
+        set out {}
+        lappend out [catch {c omemo wipe_own_devices} msg] [lindex $::errorCode 1]
+        ::test::omwipe::upSeeded
+        lappend out [catch {c omemo wipe_own_devices -profile omemo3} msg] [lindex $::errorCode 1]
+        lappend out [catch {c omemo wipe_own_device -device 0} msg] [lindex $::errorCode 1]
+        c omemo wipe_own_devices -command {set ::got}
+        lappend out [catch {c omemo wipe_own_device -device 111} msg] [lindex $::errorCode 1]
+        ::test::omwipe::settle
+        lappend out [dict get $::got ok]
+    } -result {1 NOT_READY 1 BAD_ARGS 1 BAD_ARGS 1 BUSY 1}
+
+# ---- wipe_own_devices ---------------------------------------------------------
+
+test omemo-wipe-all-keeps-this-device {wiping everything keeps this device under the profile it speaks, takes every other device off both lists and deletes their bundles; the :2 nodes go whole} \
+    {*}$common -body {
+        ::test::omwipe::upSeeded
+        set own [c omemo device_id]
+        set reply [::test::omwipe::call wipe_own_devices]
+        list [::test::omwipe::rows $reply] [dict get $reply ok] [dict get $reply renewed] \
+            [expr {[c omemo device_id] == $own}] \
+            [expr {[::test::omwipe::served legacy] eq $own}] \
+            [srv has $::test::omwipe::JBARE [::test::omwipe::dnode v2]] \
+            [srv has $::test::omwipe::JBARE [::test::omwipe::bnode v2 1]] \
+            [srv has $::test::omwipe::JBARE [::test::omwipe::bnode legacy 111]] \
+            [srv has $::test::omwipe::JBARE [::test::omwipe::bnode legacy 333]] \
+            [::test::omwipe::hasBundle legacy $own] \
+            [expr {[::test::omwipe::ownRows] eq $own}] \
+            [expr {[lmap r [::test::omwipe::listing] { lrange $r 0 3 }]
+                eq [list [list $own 1 legacy legacy]]}]
+    } -result {{{111 legacy removed removed} {111 v2 removed removed} {222 v2 removed removed} {333 legacy absent removed}} 1 0 1 1 0 0 0 0 1 1 1}
+
+test omemo-wipe-all-takes-this-devices-v2-leftover {this device's own :2 publication, a profile it does not speak, goes without -include_self, and nothing puts it back: not our list's +notify, a label, a reconnect} \
+    {*}$common -constraints omemoLegacyOnly -body {
+        ::test::omwipe::upSeeded 1
+        set own [c omemo device_id]
+        set reply [::test::omwipe::call wipe_own_devices -profile v2]
+        set rows [::test::omwipe::rows $reply]
+        c clear
+        c feed [j message -from $::test::omwipe::JBARE -to $::test::omwipe::JULIET {
+            j event -ns $::test::omwipe::NS_EVENT {
+                j items -node [::test::omwipe::dnode legacy] {
+                    j item -id current {
+                        j #as-is [::taco::omemo::deviceListToNode legacy [list $own 111]]
+                    }
+                }
+            }
+        }]
+        c omemo set_device_label -label Laptop
+        c disconnect
+        ::test::omwipe::up
+        list [lsearch -inline -index 0 $rows $own] [dict get $reply renewed] \
+            [expr {[c omemo device_id] == $own}] \
+            [srv has $::test::omwipe::JBARE [::test::omwipe::dnode v2]] \
+            [srv has $::test::omwipe::JBARE [::test::omwipe::bnode v2 1]] \
+            [::test::omwipe::v2Writes]
+    } -match glob -result {{* v2 removed removed} 0 1 0 0 0}
+
+test omemo-wipe-all-include-self-renews-the-identity {with -include_self, this device's legacy publication goes too, and a fresh identity takes its place: a new device id on our list, its bundle published, <IdentityReady> sent} \
+    {*}$common -body {
+        ::test::omwipe::upSeeded
+        set old [c omemo device_id]
+        set oldFp [c omemo own_fingerprint]
+        c clear
+        set reply [::test::omwipe::call wipe_own_devices -profile legacy -include_self 1]
+        set new [c omemo device_id]
+        set ev [c events <IdentityReady>]
+        list [lsearch -inline -index 0 [::test::omwipe::rows $reply] $old] \
+            [dict get $reply renewed] [expr {[dict get $reply device] == $new}] \
+            [expr {$new != $old && $new ni {111 222 333}}] \
+            [expr {[c omemo own_fingerprint] ne $oldFp}] \
+            [expr {[::test::omwipe::served legacy] eq $new}] \
+            [::test::omwipe::hasBundle legacy $new] \
+            [srv has $::test::omwipe::JBARE [::test::omwipe::bnode legacy $old]] \
+            [llength $ev] [expr {[dict get [lindex $ev 0] -device] == $new}] \
+            [::test::omwipe::served v2]
+    } -match glob -result {{* legacy removed removed} 1 1 1 1 1 1 0 1 1 {111 222}}
+
+test omemo-wipe-this-device-renews-and-keeps-peers {wiping this device by its id under legacy renews the identity, and what we know of peers and our other devices stays} \
+    {*}$common -body {
+        ::test::omwipe::upSeeded
+        set old [c omemo device_id]
+        set reply [::test::omwipe::call wipe_own_device -device $old -profile legacy]
+        set new [c omemo device_id]
+        list [::test::omwipe::rows $reply] [dict get $reply renewed] [expr {$new != $old}] \
+            [expr {[::test::omwipe::served legacy] eq [lsort -integer [list $new 111]]}] \
+            [expr {111 in [::test::omwipe::ownRows]}] \
+            [expr {[lsearch -inline -index 0 [::test::omwipe::listing] 111]
+                eq {111 0 {legacy v2} {legacy v2} {}}}]
+    } -match glob -result {{{* legacy removed removed}} 1 1 1 1 1}
+
+# ---- what puts a device back, and what does not ----------------------------------
+
+test omemo-wipe-is-not-undone-by-a-republish-in-flight {a republish of our list built while a wipe is in flight leaves the wiped device off} \
+    {*}$common -body {
+        ::test::omwipe::upSeeded
+        set own [c omemo device_id]
+        c clear
+        c omemo wipe_own_device -device 111 -profile legacy -command {set ::got}
+        # Answer the reads, but not the wipe's writes.
+        for {set i 0} {$i < 10} {incr i} {
+            set wrote 0
+            foreach s [c written] {
+                if {[xsearch $s pubsub publish -get @node] eq [::test::omwipe::dnode legacy]} {
+                    set wrote 1
+                }
+            }
+            if {$wrote} break
+            srv answer c $::test::omwipe::JBARE
+            update
+        }
+        # Our list's +notify without this device -- a stale one, still naming
+        # 111 -- has the module put this device back on it.
+        c feed [j message -from $::test::omwipe::JBARE -to $::test::omwipe::JULIET {
+            j event -ns $::test::omwipe::NS_EVENT {
+                j items -node [::test::omwipe::dnode legacy] {
+                    j item -id current { j #as-is [::taco::omemo::deviceListToNode legacy {111}] }
+                }
+            }
+        }]
+        ::test::omwipe::settle
+        list $wrote [dict get $::got ok] [expr {[::test::omwipe::served legacy] eq $own}] \
+            [expr {[c omemo devicelist -jid $::test::omwipe::JBARE] eq $own}]
+    } -result {1 1 1 1}
+
+test omemo-wipe-is-not-undone-by-our-list-coming-back {after a wipe our own list's +notify, without the wiped device, republishes nothing} \
+    {*}$common -body {
+        ::test::omwipe::upSeeded
+        set own [c omemo device_id]
+        ::test::omwipe::call wipe_own_device -device 111
+        srv clear_publishes
+        c feed [j message -from $::test::omwipe::JBARE -to $::test::omwipe::JULIET {
+            j event -ns $::test::omwipe::NS_EVENT {
+                j items -node [::test::omwipe::dnode legacy] {
+                    j item -id current { j #as-is [::taco::omemo::deviceListToNode legacy [list $own]] }
+                }
+            }
+        }]
+        ::test::omwipe::settle
+        list [srv publishes] [expr {[::test::omwipe::served legacy] eq $own}]
+    } -result {{} 1}
+
+# ---- errors -------------------------------------------------------------------
+
+test omemo-wipe-reports-errors {a server's refusal is the row's outcome and ok goes false; item-not-found counts as nothing there; the refused device keeps its local rows} \
+    {*}$common -body {
+        ::test::omwipe::upSeeded
+        srv refuse [::test::omwipe::bnode legacy 111] forbidden
+        srv refuse [::test::omwipe::bnode legacy 333] item-not-found
+        set reply [::test::omwipe::call wipe_own_device -device 111 -profile legacy]
+        set reply2 [::test::omwipe::call wipe_own_device -device 333]
+        list [::test::omwipe::rows $reply] [dict get $reply ok] \
+            [::test::omwipe::rows $reply2] [dict get $reply2 ok] \
+            [::test::omwipe::hasBundle legacy 111] [expr {111 in [::test::omwipe::ownRows]}]
+    } -result {{{111 legacy removed forbidden}} 0 {{333 legacy absent absent}} 1 1 1}
+
+test omemo-wipe-list-refused {a list the server will not take is the row's error, and the device stays on our list as known here} \
+    {*}$common -body {
+        ::test::omwipe::upSeeded
+        set own [c omemo device_id]
+        srv refuse [::test::omwipe::dnode legacy] forbidden
+        set reply [::test::omwipe::call wipe_own_device -device 111 -profile legacy]
+        list [::test::omwipe::rows $reply] [dict get $reply ok] \
+            [expr {[lsort -integer [c omemo devicelist -jid $::test::omwipe::JBARE]]
+                eq [lsort -integer [list $own 111]]}]
+    } -result {{{111 legacy forbidden removed}} 0 1}

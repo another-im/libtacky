@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# in_image.sh — run <command> inside libtacky's build image (docker/run.sh)
+# on the host's network, with what the server launchers export passed in.
+#
+# Usage, from the libtacky root:
+#   tests/servers/with_prosody.sh tests/servers/omemo-bot/with_bot.sh \
+#       tests/servers/in_image.sh tclsh9.0 tests/run.tcl -v -integration
+#
+# The launchers run on the host (they start containers), and the image is
+# the one place with the Tcl 9 extensions the suites load. The server and
+# the bot listen on the host's loopback (--network host), so the image joins
+# that network; the CA the launcher generated lives outside the checkout, so
+# its directory is mounted at the same path, and SPOOF_SSL_CERT means the
+# same file inside.
+set -euo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+
+run_args=(--network host)
+for v in XMPP_SERVER SPOOF_SSL_CERT XMPP_CONNECT_HOST \
+         OMEMO_BOT_JID OMEMO_BOT_PASSWORD OMEMO_BOT_CONTAINER; do
+  if [ -n "${!v-}" ]; then run_args+=(-e "$v=${!v}"); fi
+done
+if [ -n "${SPOOF_SSL_CERT-}" ]; then
+  certs=$(dirname "$SPOOF_SSL_CERT")
+  run_args+=(-v "$certs:$certs:ro")
+fi
+
+# docker/run.sh splits LIBTACKY_RUN_ARGS on spaces; none of these has one.
+LIBTACKY_RUN_ARGS="${LIBTACKY_RUN_ARGS:+$LIBTACKY_RUN_ARGS }${run_args[*]}" \
+  exec "$root/docker/run.sh" "$@"

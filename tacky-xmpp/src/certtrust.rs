@@ -1,0 +1,796 @@
+//! Certificates the user chose to accept although they do not verify.
+//!
+//! A self-hosted server with a self-signed certificate, or one whose
+//! certificate lapsed last night, is refused by the normal verification, and
+//! rightly: nothing tells such a certificate from an attacker's. What the
+//! user can tell is that it is *their* server, and this module is how the
+//! two choices they are offered (CERTPIN, 2026-09-29) are honoured:
+//!
+//! - **a pin**: the SHA-256 of one exact leaf certificate, for one host,
+//!   permanent until removed. That certificate is accepted however the
+//!   normal verification judged it (unknown issuer, expired, wrong name);
+//!   any other certificate on that host is judged normally.
+//! - **an exception**: for one host, until a moment (the host sets it seven
+//!   days ahead): any certificate on that host that fails verification is
+//!   accepted until then, and refused again after.
+//!
+//! Both only replace the verdict on the *certificate*. The handshake's own
+//! signature -- the proof that the peer holds the key of the certificate it
+//! presented -- is checked exactly as always ([`TrustingVerifier`] hands
+//! `verify_tls12_signature`/`verify_tls13_signature` to the normal
+//! verifier), so a pin is a pin of a key, not of bytes anyone can replay.
+//!
+//! When a certificate is refused, the facts a user needs to decide are left
+//! in the connection's [`RejectionSlot`] as a [`CertReport`]: the host, why,
+//! the leaf's fingerprint, its subject and issuer, and its validity. The
+//! connection fails as it always did; the host reads the slot beside the
+//! failure and asks the user (the `<CertificateUntrusted>` event).
+//!
+//! Hosts are compared as the TLS layer sees them: the server name the
+//! certificate is verified against (the XMPP domain; an HTTPS URL's host),
+//! ASCII case ignored.
+
+use std::sync::{Arc, Mutex};
+
+use rustls::client::WebPkiServerVerifier;
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::{CertificateError, DigitallySignedStruct, Error as TlsError, SignatureScheme};
+use sha2::{Digest, Sha256};
+
+/// One host's accepted exception to certificate verification: a pin, an
+/// exception with its end, or both (an exception taken while a pin is held
+/// leaves the pin, so a changed certificate is still flagged once the
+/// exception ends).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CertOverride {
+    /// The server name the override is for.
+    pub host: String,
+    /// The SHA-256 of the one leaf certificate accepted on that host.
+    pub sha256: Option<[u8; 32]>,
+    /// Seconds since the epoch until which any failing certificate on that
+    /// host is accepted; at and after it, none is.
+    pub ignore_until: Option<u64>,
+}
+
+/// Why a certificate was refused, as the facts a user needs to decide on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CertReport {
+    /// The server name the certificate was verified against.
+    pub host: String,
+    /// One word: `self_signed`, `unknown_issuer`, `expired`,
+    /// `not_yet_valid`, `hostname_mismatch`, `revoked` or `other`.
+    pub reason: &'static str,
+    /// The TLS library's own words for the failure.
+    pub detail: String,
+    /// The SHA-256 of the leaf certificate's DER.
+    pub sha256: [u8; 32],
+    /// The leaf's subject, `CN=..., O=...` in the certificate's order; empty
+    /// when the certificate could not be read.
+    pub subject: String,
+    /// The leaf's issuer, the same way.
+    pub issuer: String,
+    /// notBefore, seconds since the epoch.
+    pub not_before: Option<i64>,
+    /// notAfter, seconds since the epoch.
+    pub not_after: Option<i64>,
+}
+
+impl CertReport {
+    /// The fingerprint for display: upper-case hex, colon-separated.
+    pub fn sha256_hex(&self) -> String {
+        fingerprint_hex(&self.sha256)
+    }
+}
+
+/// Where a connection's verifier leaves the report of the certificate it
+/// refused, for the code that sees the connection fail. Clones share the
+/// slot; the last refusal wins.
+#[derive(Debug, Clone, Default)]
+pub struct RejectionSlot(Arc<Mutex<Option<CertReport>>>);
+
+impl RejectionSlot {
+    /// Take the report, leaving the slot empty.
+    pub fn take(&self) -> Option<CertReport> {
+        self.0.lock().map(|mut g| g.take()).unwrap_or(None)
+    }
+
+    /// The report, left in place.
+    pub fn peek(&self) -> Option<CertReport> {
+        self.0.lock().map(|g| g.clone()).unwrap_or(None)
+    }
+
+    fn set(&self, r: CertReport) {
+        if let Ok(mut g) = self.0.lock() {
+            *g = Some(r);
+        }
+    }
+}
+
+/// The SHA-256 of a certificate's DER.
+pub fn fingerprint(der: &[u8]) -> [u8; 32] {
+    Sha256::digest(der).into()
+}
+
+/// RFC 5929 §4.1's `tls-server-end-point` channel binding for a server
+/// certificate: its DER hashed with the hash of its own signature algorithm,
+/// SHA-256 where that is MD5 or SHA-1 -- and here also where the algorithm
+/// names no hash of its own (Ed25519, Ed448) or one this cannot read, the
+/// choice other XMPP implementations make, since RFC 5929 has no rule for
+/// them. What `HT-SHA-256-ENDP` (XEP-0484) binds a FAST token to.
+pub fn tls_server_end_point(der: &[u8]) -> Vec<u8> {
+    use sha2::{Sha384, Sha512};
+    match end_point_hash(der) {
+        EndPointHash::Sha384 => Sha384::digest(der).to_vec(),
+        EndPointHash::Sha512 => Sha512::digest(der).to_vec(),
+        EndPointHash::Sha256 => Sha256::digest(der).to_vec(),
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum EndPointHash {
+    Sha256,
+    Sha384,
+    Sha512,
+}
+
+/// The hash `tls_server_end_point` uses for a certificate, read off its
+/// outer `signatureAlgorithm` (RFC 5280 §4.1.1.2).
+fn end_point_hash(der: &[u8]) -> EndPointHash {
+    // sha384WithRSAEncryption, sha512WithRSAEncryption; ecdsa-with-SHA384,
+    // -SHA512 (the OIDs' DER contents).
+    const RSA_SHA384: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0c];
+    const RSA_SHA512: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0d];
+    const RSA_PSS: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0a];
+    const ECDSA_SHA384: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x03];
+    const ECDSA_SHA512: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x04];
+    // id-sha384, id-sha512 (NIST), as RSASSA-PSS names its hash.
+    const SHA384: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02];
+    const SHA512: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03];
+    let alg = || -> Option<(&[u8], &[u8])> {
+        let (cert, _) = der_expect(der, 0x30)?;
+        let (_, rest) = der_expect(cert, 0x30)?; // tbsCertificate
+        let (alg, _) = der_expect(rest, 0x30)?; // signatureAlgorithm
+        let (oid, params) = der_expect(alg, 0x06)?;
+        Some((oid, params))
+    };
+    let Some((oid, params)) = alg() else { return EndPointHash::Sha256 };
+    match oid {
+        RSA_SHA384 | ECDSA_SHA384 => EndPointHash::Sha384,
+        RSA_SHA512 | ECDSA_SHA512 => EndPointHash::Sha512,
+        RSA_PSS => {
+            // RSASSA-PSS-params: [0] EXPLICIT hashAlgorithm, SHA-1 when absent.
+            let hash = der_expect(params, 0x30)
+                .and_then(|(p, _)| der_expect(p, 0xa0))
+                .and_then(|(h, _)| der_expect(h, 0x30))
+                .and_then(|(h, _)| der_expect(h, 0x06))
+                .map(|(o, _)| o);
+            match hash {
+                Some(SHA384) => EndPointHash::Sha384,
+                Some(SHA512) => EndPointHash::Sha512,
+                _ => EndPointHash::Sha256,
+            }
+        }
+        _ => EndPointHash::Sha256,
+    }
+}
+
+/// `AB:CD:...`, the way certificate dialogs show a fingerprint.
+pub fn fingerprint_hex(d: &[u8; 32]) -> String {
+    d.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(":")
+}
+
+/// A SHA-256 fingerprint in hex, with or without colons or spaces, either
+/// case; `None` when it is not 32 bytes of hex.
+pub fn parse_fingerprint(s: &str) -> Option<[u8; 32]> {
+    let hex: Vec<u8> = s.bytes().filter(|c| !matches!(c, b':' | b' ')).collect();
+    if hex.len() != 64 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (o, pair) in out.iter_mut().zip(hex.chunks(2)) {
+        let text = std::str::from_utf8(pair).ok()?;
+        *o = u8::from_str_radix(text, 16).ok()?;
+    }
+    Some(out)
+}
+
+/// The normal verifier, and the overrides consulted only when it refuses.
+#[derive(Debug)]
+pub struct TrustingVerifier {
+    inner: Arc<WebPkiServerVerifier>,
+    overrides: Vec<CertOverride>,
+    slot: RejectionSlot,
+}
+
+impl TrustingVerifier {
+    /// Wrap `inner`; a refusal no override answers is reported to `slot`.
+    pub fn new(inner: Arc<WebPkiServerVerifier>, overrides: Vec<CertOverride>, slot: RejectionSlot) -> Self {
+        Self { inner, overrides, slot }
+    }
+}
+
+impl ServerCertVerifier for TrustingVerifier {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        server_name: &ServerName<'_>,
+        ocsp_response: &[u8],
+        now: UnixTime,
+    ) -> Result<ServerCertVerified, TlsError> {
+        let err = match self.inner.verify_server_cert(end_entity, intermediates, server_name, ocsp_response, now) {
+            Ok(v) => return Ok(v),
+            Err(e) => e,
+        };
+        let host = server_name.to_str().into_owned();
+        let digest = fingerprint(end_entity.as_ref());
+        for o in self.overrides.iter().filter(|o| o.host.eq_ignore_ascii_case(&host)) {
+            if o.sha256 == Some(digest) {
+                return Ok(ServerCertVerified::assertion());
+            }
+            if o.ignore_until.is_some_and(|until| now.as_secs() < until) {
+                return Ok(ServerCertVerified::assertion());
+            }
+        }
+        let info = parse_certificate(end_entity.as_ref());
+        let self_signed = info.as_ref().is_some_and(|i| i.subject_der == i.issuer_der);
+        let (subject, issuer, not_before, not_after) = match info {
+            Some(i) => (i.subject, i.issuer, i.not_before, i.not_after),
+            None => (String::new(), String::new(), None, None),
+        };
+        self.slot.set(CertReport {
+            host,
+            reason: reason_of(&err, self_signed),
+            detail: err.to_string(),
+            sha256: digest,
+            subject,
+            issuer,
+            not_before,
+            not_after,
+        });
+        Err(err)
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, TlsError> {
+        self.inner.verify_tls12_signature(message, cert, dss)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, TlsError> {
+        self.inner.verify_tls13_signature(message, cert, dss)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.inner.supported_verify_schemes()
+    }
+}
+
+fn reason_of(e: &TlsError, self_signed: bool) -> &'static str {
+    let TlsError::InvalidCertificate(ce) = e else {
+        return "other";
+    };
+    match ce {
+        CertificateError::UnknownIssuer if self_signed => "self_signed",
+        CertificateError::UnknownIssuer => "unknown_issuer",
+        CertificateError::Expired | CertificateError::ExpiredContext { .. } => "expired",
+        CertificateError::NotValidYet | CertificateError::NotValidYetContext { .. } => "not_yet_valid",
+        CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. } => "hostname_mismatch",
+        CertificateError::Revoked => "revoked",
+        _ => "other",
+    }
+}
+
+// -- the few fields of a certificate a user is shown --------------------------
+//
+// A DER walk over TBSCertificate (RFC 5280 §4.1) to the issuer, the validity
+// and the subject, rather than an X.509 crate: the workspace links none
+// outside its dev-dependencies, and these three fields are all a dialog
+// shows. Anything unexpected is `None`, and the report goes out without them.
+
+struct CertInfo {
+    subject: String,
+    issuer: String,
+    subject_der: Vec<u8>,
+    issuer_der: Vec<u8>,
+    not_before: Option<i64>,
+    not_after: Option<i64>,
+}
+
+/// One DER element: its tag, its contents, and what follows it.
+fn der_next(b: &[u8]) -> Option<(u8, &[u8], &[u8])> {
+    let tag = *b.first()?;
+    let first = *b.get(1)?;
+    let (len, hdr) = if first < 0x80 {
+        (first as usize, 2)
+    } else {
+        let n = (first & 0x7f) as usize;
+        if n == 0 || n > 4 {
+            return None;
+        }
+        let mut len = 0usize;
+        for byte in b.get(2..2 + n)? {
+            len = (len << 8) | *byte as usize;
+        }
+        (len, 2 + n)
+    };
+    let content = b.get(hdr..hdr.checked_add(len)?)?;
+    let rest = b.get(hdr + len..)?;
+    Some((tag, content, rest))
+}
+
+fn der_expect(b: &[u8], want: u8) -> Option<(&[u8], &[u8])> {
+    let (tag, content, rest) = der_next(b)?;
+    (tag == want).then_some((content, rest))
+}
+
+fn parse_certificate(der: &[u8]) -> Option<CertInfo> {
+    let (cert, _) = der_expect(der, 0x30)?;
+    let (tbs, _) = der_expect(cert, 0x30)?;
+    let mut r = tbs;
+    // [0] EXPLICIT version, absent in a v1 certificate.
+    if let Some((0xa0, _, rest)) = der_next(r) {
+        r = rest;
+    }
+    let (_, r) = der_expect(r, 0x02)?; // serialNumber
+    let (_, r) = der_expect(r, 0x30)?; // signature AlgorithmIdentifier
+    let (issuer, r) = der_expect(r, 0x30)?;
+    let (validity, r) = der_expect(r, 0x30)?;
+    let (subject, _) = der_expect(r, 0x30)?;
+    let (nb_tag, nb, rest) = der_next(validity)?;
+    let (na_tag, na, _) = der_next(rest)?;
+    Some(CertInfo {
+        subject: name_text(subject),
+        issuer: name_text(issuer),
+        subject_der: subject.to_vec(),
+        issuer_der: issuer.to_vec(),
+        not_before: time_of(nb_tag, nb),
+        not_after: time_of(na_tag, na),
+    })
+}
+
+/// A Name (an RDNSequence) as `CN=a, O=b`; a multi-valued RDN joined by `+`.
+fn name_text(mut name: &[u8]) -> String {
+    let mut parts = Vec::new();
+    while let Some((0x31, set, rest)) = der_next(name) {
+        let mut atvs = Vec::new();
+        let mut s = set;
+        while let Some((0x30, atv, more)) = der_next(s) {
+            if let Some((oid, value)) = der_expect(atv, 0x06) {
+                if let Some((tag, v, _)) = der_next(value) {
+                    atvs.push(format!("{}={}", oid_label(oid), string_of(tag, v)));
+                }
+            }
+            s = more;
+        }
+        if !atvs.is_empty() {
+            parts.push(atvs.join("+"));
+        }
+        name = rest;
+    }
+    parts.join(", ")
+}
+
+fn oid_label(oid: &[u8]) -> String {
+    match oid {
+        [0x55, 0x04, 0x03] => "CN".into(),
+        [0x55, 0x04, 0x05] => "serialNumber".into(),
+        [0x55, 0x04, 0x06] => "C".into(),
+        [0x55, 0x04, 0x07] => "L".into(),
+        [0x55, 0x04, 0x08] => "ST".into(),
+        [0x55, 0x04, 0x0a] => "O".into(),
+        [0x55, 0x04, 0x0b] => "OU".into(),
+        [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x01] => "emailAddress".into(),
+        _ => oid_dotted(oid),
+    }
+}
+
+fn oid_dotted(oid: &[u8]) -> String {
+    let mut arcs: Vec<u64> = Vec::new();
+    let mut acc: u64 = 0;
+    for &b in oid {
+        acc = (acc << 7) | u64::from(b & 0x7f);
+        if b & 0x80 == 0 {
+            if arcs.is_empty() {
+                let first = (acc / 40).min(2);
+                arcs.push(first);
+                arcs.push(acc - first * 40);
+            } else {
+                arcs.push(acc);
+            }
+            acc = 0;
+        }
+    }
+    arcs.iter().map(u64::to_string).collect::<Vec<_>>().join(".")
+}
+
+fn string_of(tag: u8, v: &[u8]) -> String {
+    match tag {
+        // UTF8String, PrintableString, IA5String, VisibleString
+        0x0c | 0x13 | 0x16 | 0x1a => String::from_utf8_lossy(v).into_owned(),
+        // TeletexString: Latin-1 in practice.
+        0x14 => v.iter().map(|&b| char::from(b)).collect(),
+        // BMPString: UTF-16BE.
+        0x1e => {
+            let units: Vec<u16> = v.chunks(2).map(|c| match c {
+                [hi, lo] => u16::from_be_bytes([*hi, *lo]),
+                _ => 0xfffd,
+            }).collect();
+            String::from_utf16_lossy(&units)
+        }
+        _ => v.iter().map(|b| format!("{b:02x}")).collect(),
+    }
+}
+
+/// UTCTime (`YYMMDDHHMMSSZ`, RFC 5280's years 1950-2049) or GeneralizedTime
+/// (`YYYYMMDDHHMMSSZ`) as seconds since the epoch.
+fn time_of(tag: u8, v: &[u8]) -> Option<i64> {
+    let s = std::str::from_utf8(v).ok()?;
+    let s = s.strip_suffix('Z')?;
+    let (year, rest) = match tag {
+        0x17 if s.len() == 12 => {
+            let yy: i64 = s.get(0..2)?.parse().ok()?;
+            (if yy < 50 { 2000 + yy } else { 1900 + yy }, s.get(2..)?)
+        }
+        0x18 if s.len() == 14 => (s.get(0..4)?.parse().ok()?, s.get(4..)?),
+        _ => return None,
+    };
+    let field = |i: usize| -> Option<i64> { rest.get(i..i + 2)?.parse().ok() };
+    let (mo, d, h, mi, se) = (field(0)?, field(2)?, field(4)?, field(6)?, field(8)?);
+    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) {
+        return None;
+    }
+    Some(days_from_civil(year, mo, d) * 86_400 + h * 3600 + mi * 60 + se)
+}
+
+/// Days since 1970-01-01 of a proleptic Gregorian date (Howard Hinnant's
+/// `days_from_civil`).
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustls::pki_types::PrivateKeyDer;
+    use rustls::{ClientConnection, RootCertStore, ServerConfig, ServerConnection};
+
+    struct Made {
+        der: Vec<u8>,
+        key: PrivateKeyDer<'static>,
+    }
+
+    fn key_der(k: &rcgen::KeyPair) -> PrivateKeyDer<'static> {
+        PrivateKeyDer::try_from(k.serialize_der()).unwrap()
+    }
+
+    /// A self-signed certificate for `names`, with `edit` applied first.
+    fn self_signed(names: &[&str], edit: impl FnOnce(&mut rcgen::CertificateParams)) -> Made {
+        let mut p = rcgen::CertificateParams::new(names.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap();
+        p.distinguished_name.push(rcgen::DnType::CommonName, names.first().copied().unwrap_or("x"));
+        p.distinguished_name.push(rcgen::DnType::OrganizationName, "Self Hosted");
+        edit(&mut p);
+        let k = rcgen::KeyPair::generate().unwrap();
+        let c = p.self_signed(&k).unwrap();
+        Made { der: c.der().to_vec(), key: key_der(&k) }
+    }
+
+    /// A CA, and a leaf it signs for `names` with `edit` applied.
+    fn ca_and_leaf(names: &[&str], edit: impl FnOnce(&mut rcgen::CertificateParams)) -> (Vec<u8>, Made) {
+        let mut ca = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+        ca.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        ca.distinguished_name.push(rcgen::DnType::CommonName, "Test Root");
+        let ca_key = rcgen::KeyPair::generate().unwrap();
+        let ca_cert = ca.self_signed(&ca_key).unwrap();
+        let issuer = rcgen::Issuer::new(ca, ca_key);
+        let mut p = rcgen::CertificateParams::new(names.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap();
+        p.distinguished_name.push(rcgen::DnType::CommonName, names.first().copied().unwrap_or("x"));
+        edit(&mut p);
+        let k = rcgen::KeyPair::generate().unwrap();
+        let leaf = p.signed_by(&k, &issuer).unwrap();
+        (ca_cert.der().to_vec(), Made { der: leaf.der().to_vec(), key: key_der(&k) })
+    }
+
+    fn verifier(extra_root: Option<&[u8]>, overrides: Vec<CertOverride>) -> (TrustingVerifier, RejectionSlot) {
+        let mut roots = RootCertStore::empty();
+        if let Some(r) = extra_root {
+            roots.add(CertificateDer::from(r.to_vec())).unwrap();
+        } else {
+            // Something unrelated, so the store is not empty.
+            let (ca, _) = ca_and_leaf(&["unrelated.test"], |_| ());
+            roots.add(CertificateDer::from(ca)).unwrap();
+        }
+        let inner = WebPkiServerVerifier::builder(Arc::new(roots)).build().unwrap();
+        let slot = RejectionSlot::default();
+        (TrustingVerifier::new(inner, overrides, slot.clone()), slot)
+    }
+
+    fn check(v: &TrustingVerifier, der: &[u8], host: &str, now: u64) -> Result<(), TlsError> {
+        let name = ServerName::try_from(host.to_owned()).unwrap();
+        v.verify_server_cert(&CertificateDer::from(der.to_vec()), &[], &name, &[], UnixTime::since_unix_epoch(std::time::Duration::from_secs(now)))
+            .map(|_| ())
+    }
+
+    fn now() -> u64 {
+        UnixTime::now().as_secs()
+    }
+
+    fn pin(host: &str, der: &[u8]) -> CertOverride {
+        CertOverride { host: host.into(), sha256: Some(fingerprint(der)), ignore_until: None }
+    }
+
+    #[test]
+    fn a_self_signed_certificate_is_refused_and_reported_with_its_facts() {
+        let c = self_signed(&["chat.example"], |_| ());
+        let (v, slot) = verifier(None, vec![]);
+        assert!(check(&v, &c.der, "chat.example", now()).is_err());
+        let r = slot.take().expect("a report");
+        assert_eq!(r.host, "chat.example");
+        assert_eq!(r.reason, "self_signed");
+        assert_eq!(r.sha256, fingerprint(&c.der));
+        assert_eq!(r.sha256_hex().len(), 95);
+        assert_eq!(r.subject, "CN=chat.example, O=Self Hosted");
+        assert_eq!(r.issuer, r.subject);
+        // rcgen's defaults: 1975-01-01 to 4096-01-01.
+        assert_eq!(r.not_before, Some(157_766_400));
+        assert_eq!(r.not_after, Some(67_090_118_400));
+        assert!(!r.detail.is_empty());
+        assert!(slot.take().is_none(), "take empties the slot");
+    }
+
+    #[test]
+    fn an_expired_certificate_from_a_trusted_ca_is_refused_as_expired() {
+        let (ca, leaf) = ca_and_leaf(&["chat.example"], |p| {
+            p.not_before = rcgen::date_time_ymd(2020, 1, 1);
+            p.not_after = rcgen::date_time_ymd(2021, 1, 1);
+        });
+        let (v, slot) = verifier(Some(&ca), vec![]);
+        assert!(check(&v, &leaf.der, "chat.example", now()).is_err());
+        let r = slot.take().unwrap();
+        assert_eq!(r.reason, "expired");
+        assert_eq!(r.issuer, "CN=Test Root");
+        assert_eq!(r.not_after, Some(1_609_459_200));
+    }
+
+    #[test]
+    fn a_certificate_not_yet_valid_is_refused_as_such() {
+        let (ca, leaf) = ca_and_leaf(&["chat.example"], |p| {
+            p.not_before = rcgen::date_time_ymd(2090, 1, 1);
+        });
+        let (v, slot) = verifier(Some(&ca), vec![]);
+        assert!(check(&v, &leaf.der, "chat.example", now()).is_err());
+        assert_eq!(slot.take().unwrap().reason, "not_yet_valid");
+    }
+
+    #[test]
+    fn a_trusted_certificate_for_another_name_is_refused_as_a_hostname_mismatch() {
+        let (ca, leaf) = ca_and_leaf(&["other.example"], |_| ());
+        let (v, slot) = verifier(Some(&ca), vec![]);
+        assert!(check(&v, &leaf.der, "chat.example", now()).is_err());
+        let r = slot.take().unwrap();
+        assert_eq!(r.reason, "hostname_mismatch");
+        assert_eq!(r.host, "chat.example");
+    }
+
+    #[test]
+    fn a_certificate_that_verifies_needs_no_override_and_leaves_no_report() {
+        let (ca, leaf) = ca_and_leaf(&["chat.example"], |_| ());
+        let (v, slot) = verifier(Some(&ca), vec![]);
+        check(&v, &leaf.der, "chat.example", now()).unwrap();
+        assert!(slot.peek().is_none());
+    }
+
+    #[test]
+    fn a_pin_of_the_exact_leaf_accepts_it_whatever_its_errors() {
+        let expired_wrong_name = self_signed(&["somewhere.else"], |p| {
+            p.not_after = rcgen::date_time_ymd(2001, 1, 1);
+        });
+        let (v, slot) = verifier(None, vec![pin("Chat.Example", &expired_wrong_name.der)]);
+        check(&v, &expired_wrong_name.der, "chat.example", now()).unwrap();
+        assert!(slot.peek().is_none());
+    }
+
+    #[test]
+    fn a_pin_does_not_accept_a_different_certificate_or_the_same_one_on_another_host() {
+        let pinned = self_signed(&["chat.example"], |_| ());
+        let other = self_signed(&["chat.example"], |_| ());
+        let (v, slot) = verifier(None, vec![pin("chat.example", &pinned.der)]);
+        assert!(check(&v, &other.der, "chat.example", now()).is_err());
+        let r = slot.take().unwrap();
+        assert_eq!(r.sha256, fingerprint(&other.der), "the report is of what was presented");
+        assert!(check(&v, &pinned.der, "upload.chat.example", now()).is_err());
+    }
+
+    #[test]
+    fn an_exception_accepts_any_failing_certificate_on_its_host_until_it_ends() {
+        let c = self_signed(&["chat.example"], |_| ());
+        let t = now();
+        let exc = CertOverride { host: "chat.example".into(), sha256: None, ignore_until: Some(t + 7 * 86_400) };
+        let (v, slot) = verifier(None, vec![exc]);
+        check(&v, &c.der, "chat.example", t).unwrap();
+        check(&v, &self_signed(&["x"], |_| ()).der, "chat.example", t + 3600).unwrap();
+        assert!(slot.peek().is_none());
+        assert!(check(&v, &c.der, "elsewhere.example", t).is_err(), "only on its host");
+    }
+
+    #[test]
+    fn an_exception_that_has_ended_accepts_nothing_and_the_refusal_is_reported_again() {
+        let c = self_signed(&["chat.example"], |_| ());
+        let t = now();
+        let exc = CertOverride { host: "chat.example".into(), sha256: None, ignore_until: Some(t) };
+        let (v, slot) = verifier(None, vec![exc]);
+        assert!(check(&v, &c.der, "chat.example", t).is_err(), "the end itself is outside it");
+        assert_eq!(slot.take().unwrap().reason, "self_signed");
+    }
+
+    #[test]
+    fn fingerprints_read_back_in_either_case_with_or_without_colons() {
+        let d = fingerprint(b"abc");
+        let hex = fingerprint_hex(&d);
+        assert!(hex.starts_with("BA:78:16:BF"));
+        assert_eq!(parse_fingerprint(&hex), Some(d));
+        assert_eq!(parse_fingerprint(&hex.replace(':', "").to_lowercase()), Some(d));
+        assert_eq!(parse_fingerprint("BA:78"), None);
+        assert_eq!(parse_fingerprint(&"zz".repeat(32)), None);
+    }
+
+    #[test]
+    fn a_certificate_that_is_not_der_is_still_reported_by_its_fingerprint() {
+        let (v, slot) = verifier(None, vec![]);
+        assert!(check(&v, b"not a certificate", "chat.example", now()).is_err());
+        let r = slot.take().unwrap();
+        assert_eq!(r.sha256, fingerprint(b"not a certificate"));
+        assert_eq!((r.subject.as_str(), r.not_after), ("", None));
+        assert_eq!(r.reason, "other");
+    }
+
+    // -- the handshake signature is still the normal verifier's -------------
+
+    #[derive(Debug)]
+    struct Mismatched(Arc<rustls::sign::CertifiedKey>);
+    impl rustls::server::ResolvesServerCert for Mismatched {
+        fn resolve(&self, _: rustls::server::ClientHello<'_>) -> Option<Arc<rustls::sign::CertifiedKey>> {
+            Some(self.0.clone())
+        }
+    }
+
+    fn server_presenting(cert: &[u8], key: PrivateKeyDer<'static>) -> ServerConnection {
+        let provider = rustls::crypto::aws_lc_rs::default_provider();
+        let signing = provider.key_provider.load_private_key(key).unwrap();
+        let ck = rustls::sign::CertifiedKey::new(vec![CertificateDer::from(cert.to_vec())], signing);
+        let config = ServerConfig::builder().with_no_client_auth().with_cert_resolver(Arc::new(Mismatched(Arc::new(ck))));
+        ServerConnection::new(Arc::new(config)).unwrap()
+    }
+
+    fn client_with(overrides: Vec<CertOverride>, slot: RejectionSlot) -> ClientConnection {
+        let (v, _) = verifier(None, vec![]);
+        let v = TrustingVerifier::new(v.inner, overrides, slot);
+        let config = rustls::ClientConfig::builder()
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(v))
+            .with_no_client_auth();
+        ClientConnection::new(Arc::new(config), ServerName::try_from("chat.example").unwrap()).unwrap()
+    }
+
+    /// Shuttle records until both sides are done; the client's error if it
+    /// failed.
+    fn handshake(c: &mut ClientConnection, s: &mut ServerConnection) -> Result<(), TlsError> {
+        for _ in 0..16 {
+            let mut buf = Vec::new();
+            while c.wants_write() {
+                c.write_tls(&mut buf).unwrap();
+            }
+            let mut rd = &buf[..];
+            while !rd.is_empty() {
+                s.read_tls(&mut rd).unwrap();
+            }
+            if s.process_new_packets().is_err() {
+                return c.process_new_packets().map(|_| ()).and(Err(TlsError::General("server failed".into())));
+            }
+            let mut buf = Vec::new();
+            while s.wants_write() {
+                s.write_tls(&mut buf).unwrap();
+            }
+            let mut rd = &buf[..];
+            while !rd.is_empty() {
+                c.read_tls(&mut rd).unwrap();
+            }
+            c.process_new_packets()?;
+            if !c.is_handshaking() && !s.is_handshaking() {
+                return Ok(());
+            }
+        }
+        Err(TlsError::General("the handshake did not finish".into()))
+    }
+
+    #[test]
+    fn a_pinned_certificate_completes_a_real_handshake() {
+        let c = self_signed(&["chat.example"], |_| ());
+        let mut server = server_presenting(&c.der, c.key.clone_key());
+        let slot = RejectionSlot::default();
+        let mut client = client_with(vec![pin("chat.example", &c.der)], slot.clone());
+        handshake(&mut client, &mut server).unwrap();
+        assert!(slot.peek().is_none());
+    }
+
+    #[test]
+    fn a_pinned_certificate_presented_without_its_key_still_fails_the_signature_check() {
+        let c = self_signed(&["chat.example"], |_| ());
+        let impostor = self_signed(&["chat.example"], |_| ());
+        // The pinned certificate, but the handshake signed with another key:
+        // someone who copied the certificate and not the key.
+        let mut server = server_presenting(&c.der, impostor.key);
+        let slot = RejectionSlot::default();
+        let mut client = client_with(vec![pin("chat.example", &c.der)], slot.clone());
+        let r = handshake(&mut client, &mut server);
+        assert!(r.is_err(), "{r:?}");
+        assert!(slot.peek().is_none(), "the certificate itself was accepted; the signature is what failed");
+    }
+
+    #[test]
+    fn an_exception_does_not_excuse_the_signature_either() {
+        let c = self_signed(&["chat.example"], |_| ());
+        let impostor = self_signed(&["chat.example"], |_| ());
+        let mut server = server_presenting(&c.der, impostor.key);
+        let exc = CertOverride { host: "chat.example".into(), sha256: None, ignore_until: Some(now() + 3600) };
+        let mut client = client_with(vec![exc], RejectionSlot::default());
+        assert!(handshake(&mut client, &mut server).is_err());
+    }
+
+    /// RFC 5929 §4.1: the certificate's own signature hash, SHA-256 in
+    /// place of a weaker one. rcgen signs with the key's algorithm, so the
+    /// key picks the hash.
+    #[test]
+    fn the_end_point_binding_hashes_with_the_certificates_signature_hash() {
+        use sha2::Sha384;
+        let made = |alg: &'static rcgen::SignatureAlgorithm| {
+            let key = rcgen::KeyPair::generate_for(alg).unwrap();
+            let params = rcgen::CertificateParams::new(vec!["example.test".to_string()]).unwrap();
+            params.self_signed(&key).unwrap().der().to_vec()
+        };
+        let p256 = made(&rcgen::PKCS_ECDSA_P256_SHA256);
+        assert_eq!(end_point_hash(&p256), EndPointHash::Sha256);
+        assert_eq!(tls_server_end_point(&p256), Sha256::digest(&p256).to_vec());
+        let p384 = made(&rcgen::PKCS_ECDSA_P384_SHA384);
+        assert_eq!(end_point_hash(&p384), EndPointHash::Sha384);
+        assert_eq!(tls_server_end_point(&p384), Sha384::digest(&p384).to_vec());
+        let ed = made(&rcgen::PKCS_ED25519);
+        assert_eq!(tls_server_end_point(&ed), Sha256::digest(&ed).to_vec(), "no hash of its own: SHA-256");
+        // Not a certificate at all: still a binding, never a panic.
+        assert_eq!(tls_server_end_point(b"junk"), Sha256::digest(b"junk").to_vec());
+    }
+
+    #[test]
+    fn dates_convert_the_way_the_calendar_says() {
+        assert_eq!(days_from_civil(1970, 1, 1), 0);
+        assert_eq!(days_from_civil(2000, 3, 1), 11_017);
+        assert_eq!(time_of(0x17, b"491231235959Z"), Some(2_524_607_999));
+        assert_eq!(time_of(0x17, b"500101000000Z"), Some(-631_152_000));
+        assert_eq!(time_of(0x18, b"20210101000000Z"), Some(1_609_459_200));
+        assert_eq!(time_of(0x18, b"2021010100000Z"), None);
+        assert_eq!(time_of(0x17, b"211301000000Z"), None);
+    }
+
+    #[test]
+    fn names_render_known_attributes_by_label_and_others_dotted() {
+        assert_eq!(oid_dotted(&[0x2b, 0x06, 0x01, 0x04, 0x01, 0x82, 0x37]), "1.3.6.1.4.1.311");
+        assert_eq!(string_of(0x1e, &[0, b'h', 0, b'i']), "hi");
+        assert_eq!(string_of(0x14, &[0xe9]), "é");
+        assert_eq!(string_of(0x04, &[0xab]), "ab");
+    }
+}

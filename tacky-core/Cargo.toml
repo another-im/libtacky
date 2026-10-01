@@ -1,0 +1,76 @@
+[package]
+name = "tacky-core"
+description = "The messenger core under every host: one Backend trait (XMPP in-process), accounts in a client or component role, one frame dispatcher, and the C ABI every host links (tacky_core_*, tacky_keyring_*, the XML boundary and a sans-io TLS client)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+
+[package.metadata.docs.rs]
+all-features = true
+
+[lib]
+name = "tacky_core"
+# The one library every host links, as a static archive (libtacky.a merges
+# libtacky_core.a; the wasm worker builds the staticlib alone) or a shared
+# object (the Tcl extensions in ext/ share one libtacky_core.so). The C ABI is
+# the `ffi` module (src/ffi/, another-xmpp-ffi until 2026-09-29): one crate
+# for all of it, because two Rust staticlibs in one binary carry two standard
+# libraries and collide, and two cdylibs would give a process two copies of
+# everything under them.
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[example]]
+# The HTTPS peer of the Tcl suites for tacky::tls and tacky::http
+# (ext/tackytls/tests, tests/taco/test_tackyhttp.tcl): HTTP/1.1 over rustls
+# with an rcgen certificate it writes as PEM. An example so that rcgen and
+# the server side of rustls stay dev-dependencies. Not shipped anywhere.
+name = "tls-test-server"
+path = "examples/tls_test_server.rs"
+
+[dependencies]
+# The keyring (src/ffi/keyring.rs): what remains of the storage crate on
+# the Rust side since 2026-09-29 (LOCALSTORE.md §3). Pure Rust, so the
+# browser build has it too.
+tacky-keyring = { path = "../tacky-keyring" }
+# The keyring ABI's bytes: base64 inside JSON (§9), the alphabet the keyring
+# file itself uses.
+base64 = "0.23"
+tacky-xmpp = { path = "../tacky-xmpp", default-features = false }
+minidom = "0.19"
+rxml = "0.14.0"
+jid = { version = "0.12", features = ["serde"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+# The TLS object of the transfers' channel (src/ffi/tls.rs, HTTP-TCL.md §1):
+# the rustls tacky-xmpp already links, driven sans-io over the session
+# crate's `tls_config`, so the lockfile gains no crate.
+rustls = { version = "0.23.45", optional = true }
+
+[dev-dependencies]
+# A certificate for the TLS peer of tests/cov_xmpp.rs (FAST tokens are only
+# issued over TLS), made in the test as tacky-xmpp's tests make theirs.
+rcgen = { version = "0.14.7", default-features = false, features = ["aws_lc_rs"] }
+# The TLS peers of the tls module's tests (src/ffi/tls.rs) and of the
+# tls-test-server example: rustls's server half, the rustls tacky-xmpp
+# already links, so the lockfile gains no crate.
+rustls = "0.23.45"
+
+[features]
+default = ["net"]
+## The XMPP backend over the threaded runner (a desktop, a phone, a daemon).
+## Off (with `browser` instead), the ffi module is the keyring and XML ABI
+## without the session's thread.
+net = ["tacky-xmpp/net", "dep:rustls"]
+## The XMPP backend over the browser driver instead (wasm32-unknown-emscripten).
+## Without `net` it takes the place of the runner.
+browser = ["tacky-xmpp/browser"]
+## Mozilla's roots compiled into the session's TLS trust (iOS; see the session
+## crate's feature of the same name).
+bundled-roots = ["tacky-xmpp/bundled-roots"]
+
+[lints]
+workspace = true

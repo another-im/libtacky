@@ -1,0 +1,341 @@
+package provide tacky::mockconn 0.1
+package require snit
+
+snit::type mock_conn {
+    variable written
+    variable connected
+    variable closed
+    variable mockState disconnected
+    variable mockLastError ""
+    # How many times the client said everything it was handed is on disk
+    # (the real conn's `durable`, LOCALSTORE.md §4).
+    variable durables 0
+
+    # Connection options (stored, not used)
+    option -host -default ""
+    # The TCP endpoint as the real conn takes it: "" for port and connect-host
+    # is "not named", and with -url "" too the session looks the domain up.
+    option -connect-host -default ""
+    option -tls-ca -default ""
+    option -port -default ""
+    option -tls -default starttls
+    # The account's WebSocket endpoint, as the real conn takes it; "" is TCP.
+    option -url -default ""
+    option -username -default ""
+    option -password -default ""
+    option -resource -default ""
+    # The device credentials the real conn takes (connection.tcl's header).
+    option -user-agent-id -default ""
+    option -device-name -default ""
+    option -fast-token -default ""
+    option -fast-token-mechanism -default ""
+    option -fast-token-count -default ""
+    option -fast-token-expiry -default ""
+    option -fast-token-invalidate -default 0
+    option -fast-request-mechanism -default ""
+    option -onfasttoken -default ""
+    option -onfasttokenrejected -default ""
+    option -onfasttokenused -default ""
+    # CERTPIN: the certificates the user accepted, and who hears of a refusal.
+    option -tls-overrides -default {}
+    option -oncertificate -default ""
+    option -autoreconnect -default 0
+    option -connect-timeout -default 20000
+    # The liveness knobs and the interruption callback (LIVENESS.md §3-§4),
+    # as conn takes them; the mock only holds them.
+    option -ack-timeout -default 60000
+    option -probe-grace -default 1000
+    option -resume-timeout -default 5000
+    option -ping-interval -default 90000
+    option -oninterrupted -default ""
+    option -onclosed -default ""
+    option -onsuspended -default ""
+    # The taco's tacky::core the real conn's session is an account on.
+    option -core -default ""
+
+    # Event callback
+    option -emit -default ""
+
+    # Callbacks
+    option -onready -default ""
+    option -onbound -default ""
+    option -onautherror -default ""
+    option -onresourceconflict -default ""
+    option -ondisconnect -default ""
+    option -onstanza -default ""
+    option -ondebugstanza -default ""
+
+    # Read-only state
+    option -bound-jid -default ""
+
+    constructor {args} {
+        $self configurelist $args
+        set written {}
+        set connected 0
+        set closed 0
+    }
+
+    # -- Real interface (as called by client) --
+
+    method state {args} {
+        return $mockState
+    }
+
+    method connect {} {
+        set connected 1
+    }
+
+    method close {} {
+        set closed 1
+        if {$options(-onclosed) ne ""} { {*}$options(-onclosed) }
+    }
+
+    # The session's status, as the real conn's (connection.tcl): only what a
+    # module reads of it. sm_enabled is the test's to set (set_sm).
+    variable smEnabled 0
+    method status {args} {
+        return [dict create state $mockState sm_enabled $smEnabled unacked 0 pending 0]
+    }
+    method set_sm {on} { set smEnabled $on }
+
+    method durable {args} { incr durables }
+    method get_durables {} { return $durables }
+
+    method write {stanza} {
+        lappend written $stanza
+    }
+
+    method writeImmediate {stanza} {
+        lappend written $stanza
+    }
+
+    # The phone's lifecycle, as the real conn answers it: 1 when there was a
+    # connection to act on, 0 otherwise. Recorded for the test to read back.
+    variable suspended 0
+    variable resumes 0
+    variable netchanged 0
+    variable active 1
+
+    method suspend {args} {
+        if {!$connected || $suspended} { return 0 }
+        set suspended 1
+        set mockState suspended
+        if {$options(-onsuspended) ne ""} { {*}$options(-onsuspended) }
+        return 1
+    }
+
+    method resume {args} {
+        if {!$suspended} { return 0 }
+        set suspended 0
+        incr resumes
+        set mockState connecting
+        return 1
+    }
+
+    method network_changed {args} {
+        if {!$connected || $suspended} { return 0 }
+        incr netchanged
+        return 1
+    }
+
+    method set_active {on} {
+        set active [expr {!!$on}]
+    }
+
+    variable online 1
+    # As the real one: 1 when the session did something with the word (a
+    # live or waiting connection), 0 when it only remembered it.
+    method set_online {on} {
+        set online [expr {!!$on}]
+        return [expr {$connected && !$suspended}]
+    }
+
+    # The server's post-auth stream features; a test sets them (roster
+    # versioning, pre-approval) before it asks.
+    variable mockFeatures {}
+    method features {args} { return $mockFeatures }
+    method set_features {list} { set mockFeatures $list }
+    method csi_supported {args} { return 0 }
+    # What Bind 2 enabled inline; a test sets it before firing ready.
+    variable mockInline {}
+    method inline {args} { return $mockInline }
+    method set_inline {list} { set mockInline $list }
+
+    # Mirrors taco_connection pull. `tacky observe` calls it, so a widget that
+    # observes conn cannot be built against the mock without this.
+    method pull {args} {
+        if {$options(-emit) eq ""} return
+        array set opts $args
+        switch -- $opts(-event) {
+            <State> {
+                {*}$options(-emit) conn <State> -state $mockState
+            }
+            <ConnError> {
+                if {$mockLastError ne ""} {
+                    {*}$options(-emit) conn <ConnError> -message $mockLastError
+                }
+            }
+            default {
+                return -code error \
+                    "conn pull: event $opts(-event) is not pullable"
+            }
+        }
+    }
+
+    # -- Test helpers --
+
+    method feed {stanza} {
+        if {$options(-onstanza) ne ""} {
+            {*}$options(-onstanza) $stanza
+        }
+    }
+
+    method fire_state {s} {
+        set mockState $s
+        # Real conn drops the last error once it reaches connected.
+        if {$s eq "connected"} { set mockLastError "" }
+        if {$options(-emit) ne ""} {
+            {*}$options(-emit) conn <State> -state $s
+        }
+    }
+
+    method fire_connerror {msg} {
+        set mockLastError $msg
+        if {$options(-emit) ne ""} {
+            {*}$options(-emit) conn <ConnError> -message $msg
+        }
+    }
+
+    # A fresh bind, as the real conn reports it before ready: the client
+    # sends its initial presence from -onbound.
+    method fire_bound {} {
+        if {$options(-onbound) ne ""} {
+            {*}$options(-onbound)
+        }
+    }
+
+    method fire_ready {resumed} {
+        $self fire_state connected
+        if {$options(-onready) ne ""} {
+            {*}$options(-onready) $resumed
+        }
+    }
+
+    # The session issued or refused a FAST token, as the real conn reports
+    # them: the token is kept for the next connect and the callback told.
+    method fire_fast_token {token mechanism {expiry ""}} {
+        set options(-fast-token) $token
+        set options(-fast-token-mechanism) $mechanism
+        if {$options(-onfasttoken) ne ""} {
+            {*}$options(-onfasttoken) $token $mechanism $expiry
+        }
+    }
+    # The session refused the server's certificate: `report` as the real
+    # conn hands it on (host reason sha256 subject issuer not_before
+    # not_after detail).
+    method fire_certificate_untrusted {report} {
+        if {$options(-oncertificate) ne ""} {
+            {*}$options(-oncertificate) $report
+        }
+    }
+
+    # The real conn forgets only the token that died, and hands it on.
+    method fire_fast_token_rejected {{condition not-authorized} {token ""}} {
+        if {$token eq ""} { set token $options(-fast-token) }
+        if {$token eq $options(-fast-token)} {
+            set options(-fast-token) ""
+            set options(-fast-token-mechanism) ""
+        }
+        if {$options(-onfasttokenrejected) ne ""} {
+            {*}$options(-onfasttokenrejected) $condition $token
+        }
+    }
+
+    method fire_fast_token_used {count} {
+        set options(-fast-token-count) $count
+        set options(-fast-token-invalidate) 0
+        if {$options(-onfasttokenused) ne ""} {
+            {*}$options(-onfasttokenused) $options(-fast-token) $count
+        }
+    }
+
+    method fire_autherror {msg} {
+        if {$options(-emit) ne ""} {
+            {*}$options(-emit) conn <AuthError> -message $msg
+        }
+        if {$options(-onautherror) ne ""} {
+            {*}$options(-onautherror) $msg
+        }
+    }
+
+    # The session retrying a transport failure by itself, as conn reports
+    # it: the error, then the callback the modules settle on.
+    method fire_interrupted {msg} {
+        set mockLastError $msg
+        if {$options(-emit) ne ""} {
+            {*}$options(-emit) conn <ConnError> -message $msg
+        }
+        if {$options(-oninterrupted) ne ""} {
+            {*}$options(-oninterrupted) $msg
+        }
+    }
+
+    method fire_disconnect {msg} {
+        if {$options(-emit) ne ""} {
+            {*}$options(-emit) conn <Disconnected> -message $msg
+        }
+        if {$options(-ondisconnect) ne ""} {
+            {*}$options(-ondisconnect) $msg
+        }
+    }
+
+    method get_written {} {
+        return $written
+    }
+
+    method get_closed {} {
+        return $closed
+    }
+
+    method get_suspended {} { return $suspended }
+    method get_resumed {} { return $resumes }
+    method get_netchanged {} { return $netchanged }
+    method get_active {} { return $active }
+    method get_online {} { return $online }
+
+    method clear {} {
+        set written {}
+    }
+}
+
+# Swapping the mock into place is a rename dance with an easy failure mode: a
+# half-done swap leaves the real conn shadowed and every later test in the file
+# builds against the wrong type. Keeping the pair here — the same shape as
+# mockrtc::install/uninstall — gives the six call sites one thing to call.
+#
+# Idempotent on purpose. The unqualified `rename conn _real_conn` this replaces
+# errored outright when a test-local swap nested inside tacky_env's ("command
+# already exists"); a second install is now a no-op.
+#
+# Names are fully qualified because tcltest may run a setup body inside the
+# test's own namespace, where `rename mock_conn conn` would install the mock as
+# a namespace-local command and leave the real conn in place at global scope.
+namespace eval mockconn {
+    variable Installed 0
+}
+
+proc mockconn::install {} {
+    variable Installed
+    if {$Installed} return
+    rename ::conn ::conn__real
+    rename ::mock_conn ::conn
+    set Installed 1
+}
+
+proc mockconn::uninstall {} {
+    variable Installed
+    if {!$Installed} return
+    rename ::conn ::mock_conn
+    rename ::conn__real ::conn
+    set Installed 0
+}

@@ -1,0 +1,141 @@
+# ::tacky::wire::dispatch (tackywire.tcl), the one entry both JSON hosts
+# (tackyd-json's stdin, the embedded backend's tacky_send) hand a frame to:
+# what a frame may reach, and what the reply frame looks like. taco itself is
+# a recording stub here -- what is under test is what dispatch lets through
+# to it and what it answers on the token.
+package require tcltest
+namespace import ::tcltest::*
+package require json
+package require tackywire
+
+proc dwSink {msg} { lappend ::dwFrames $msg }
+
+proc dwSetup {} {
+    set ::dwFrames {}
+    set ::dwCalls {}
+    unset -nocomplain ::dwRan
+    ::tacky::wire::install_emit dwSink
+    # taco_call's target: record the call, answer a token the way a
+    # tackymethod does.
+    proc ::taco {args} {
+        if {$args eq {storage touch}} return
+        lappend ::dwCalls $args
+        set d [lrange $args 2 end]
+        if {[dict exists $d -command]} {
+            {*}[dict get $d -command] ok
+        }
+    }
+}
+
+proc dwCleanup {} {
+    catch {rename ::taco {}}
+    catch {namespace delete ::tacky::wire::out}
+    unset -nocomplain ::dwRan
+}
+
+set dw {-setup dwSetup -cleanup dwCleanup}
+
+# -- what a frame may reach ---------------------------------------------------
+
+test dispatch-a-command-key-on-a-tokenless-frame-is-refused-and-never-runs \
+    {a notify carrying "command" is refused before taco sees it, so its value never runs as Tcl} \
+    {*}$dw -body {
+        set code [catch {::tacky::wire::dispatch {["account","list",{"command":"set ::dwRan 1"}]}} err]
+        update
+        list $code [info exists ::dwRan] $::dwCalls [string match {*argument "command" is not accepted*} $err]
+    } -result {1 0 {} 1}
+
+test dispatch-an-onerror-key-is-refused-on-the-token-and-never-runs \
+    {a request carrying "onerror" gets an error reply on its token, and the script is not run} \
+    {*}$dw -body {
+        ::tacky::wire::dispatch {["account","exists",{"acc":"a@b","onerror":"set ::dwRan 1"},4]}
+        update
+        set f [::json::json2dict [lindex $::dwFrames 0]]
+        list [lrange $f 0 1] [info exists ::dwRan] $::dwCalls \
+            [string match {*argument "onerror" is not accepted*} [lindex $f 2]]
+    } -result {{error 4} 0 {} 1}
+
+test dispatch-callback-shaped-keys-are-refused \
+    {progress, callback and any *-callback or *command key are refused whatever the method} \
+    {*}$dw -body {
+        lmap key {progress callback on-callback x_callback doneCommand} {
+            catch {::tacky::wire::dispatch [format {["account","list",{"%s":"set ::dwRan 1"}]} $key]}
+        }
+    } -result {1 1 1 1 1}
+
+test dispatch-an-internal-method-is-unknown-to-a-frame \
+    {transfer request, whose -progress is a command prefix, is internal and a frame cannot name it} \
+    {*}$dw -body {
+        ::tacky::wire::dispatch {["transfer","request",{"url":"http://x/","method":"GET"},7]}
+        set f [::json::json2dict [lindex $::dwFrames 0]]
+        list [lrange $f 0 2] $::dwCalls
+    } -result {{error 7 {unknown method: transfer request}} {}}
+
+test dispatch-snit-configure-on-a-component-is-unknown-to-a-frame \
+    {a component's snit configure (and cget, destroy) cannot be named by a frame} \
+    {*}$dw -body {
+        lmap m {configure cget destroy} {
+            catch {::tacky::wire::dispatch [format {["media","%s",{"x-callback":"set ::dwRan 1"}]} $m]} err
+            set err
+        }
+    } -result {{unknown method: media configure} {unknown method: media cget} {unknown method: media destroy}}
+
+test dispatch-a-module-the-schema-lacks-is-unknown \
+    {a frame naming no schema module is refused, with or without a token} \
+    {*}$dw -body {
+        set code [catch {::tacky::wire::dispatch {["exec","sh",{}]}} err]
+        list $code $err $::dwCalls
+    } -result {1 {unknown method: exec sh} {}}
+
+test dispatch-a-schema-method-reaches-taco-with-dashed-args-and-the-token-wired \
+    {a listed method goes on to taco_call with its keys as options and the token's -command answering} \
+    {*}$dw -body {
+        ::tacky::wire::dispatch {["account","user_agent_id",{"acc":"a@b"},9]}
+        set call [lindex $::dwCalls 0]
+        list [lrange $call 0 3] [dict exists [lrange $call 2 end] -onerror] $::dwFrames
+    } -result {{account user_agent_id -acc a@b} 1 {{["result",9,"ok"]}}}
+
+test dispatch-storage-info-and-destroy-stay-reachable \
+    {the schema's own storage info and storage destroy (snit names taco.tcl routes) are admitted} \
+    {*}$dw -body {
+        ::tacky::wire::dispatch {["storage","info",{},1]}
+        ::tacky::wire::dispatch {["storage","destroy",{},2]}
+        lmap c $::dwCalls { lrange $c 0 1 }
+    } -result {{storage info} {storage destroy}}
+
+test dispatch-every-admitted-method-is-a-schema-method \
+    {the generated table admits tackyd shutdown and no internal verb} \
+    -body {
+        set t $::tacky::wire::methods
+        list [expr {"shutdown" in [dict get $t tackyd]}] \
+            [expr {"request" in [dict get $t http]}] \
+            [dict exists $t transfer] [expr {"p2p_open" in [dict get $t file]}]
+    } -result {1 1 0 0}
+
+# -- the reply frame -----------------------------------------------------------
+
+test dispatch-a-string-token-comes-back-quoted \
+    {a string token ("t1") is answered as a JSON string, so the reply frame parses} \
+    {*}$dw -body {
+        ::tacky::wire::dispatch {["account","user_agent_id",{"acc":"a@b"},"t1"]}
+        ::tacky::wire::dispatch {["nope","nope",{},"t\"2"]}
+        list {*}$::dwFrames [lmap f $::dwFrames { lindex [::json::json2dict $f] 1 }]
+    } -result {{["result","t1","ok"]} {["error","t\"2","unknown method: nope nope"]} {t1 t\"2}}
+
+test dispatch-a-number-token-stays-a-number \
+    {an integer token is answered unquoted, as hosts that match tokens by number expect} \
+    {*}$dw -body {
+        ::tacky::wire::dispatch {["account","user_agent_id",{"acc":"a@b"},42]}
+        set ::dwFrames
+    } -result {{["result",42,"ok"]}}
+
+# -- text that is not characters ----------------------------------------------
+
+test dispatch-a-lone-surrogate-reaches-taco-as-the-replacement-character \
+    {\ud83d alone (JSON.stringify of a string cut in a pair) arrives as U+FFFD, a pair as its one character} \
+    {*}$dw -body {
+        ::tacky::wire::dispatch {["setting","set",{"key":"k","value":"a\ud83db\ude00c\ud83d\ude00"}]}
+        set v [dict get [lrange [lindex $::dwCalls 0] 2 end] -value]
+        list [lmap c [split $v ""] { format %X [scan $c %c] }] \
+            [binary encode hex [encoding convertto utf-8 $v]]
+    } -result {{61 FFFD 62 FFFD 63 1F600} 61efbfbd62efbfbd63f09f9880}

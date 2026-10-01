@@ -1,0 +1,519 @@
+package require snit
+
+snit::type jlog_type {
+    # Levels set through setLevel; everything else inherits, resolved per call.
+    # Caching a resolved level here would freeze descendants that had already
+    # logged when their ancestor moved.
+    variable explicit
+    variable nativelevel
+    variable filewarned 0
+    variable logfile ""
+    option -logproc
+    option -defaultlevel -default warning -configuremethod SetDefaultLevel
+    # Past this the log rotates to <path>.1; 0 disables rotation.
+    option -maxlogbytes 4194304
+
+    # Shared with the native loggers (libdatachannel / rtc-ma); ordered least
+    # to most severe, with "none" last as a silence-everything threshold.
+    typevariable LEVELS {verbose debug info warning error fatal none}
+
+    typevariable NATIVE {
+        libdatachannel ::tacky::media::datachannel::rtc::set-log-level
+        rtcma          ::tacky::media::datachannel::audio::set-log-level
+        rtcmv          ::tacky::media::datachannel::video::set-log-level
+        webrtc         ::tacky::media::webrtc::set-log-level
+    }
+
+    constructor args {
+        array set explicit {}
+        foreach src [dict keys $NATIVE] {
+            set nativelevel($src) none
+        }
+        $self configurelist $args
+    }
+
+    method log {level text args} {
+        $self Log -level $level -text $text {*}$args
+    }
+
+    method Log {args} {
+        array set opts {-obj "" -level debug}
+        array set opts $args
+        $self CheckLevel $opts(-level)
+        # Usually the logger is gonna be invoked from a snit object,
+        # which I hope all will have somewhat descriptive names, so
+        # it's handy to include that name if available.
+        if {$opts(-obj) eq ""} {
+            catch {set opts(-obj) [uplevel 2 set self]}
+        }
+        # Will print if the level of the message is bigger than the
+        # level of the object
+        set objlevel [$self getLevel $opts(-obj)]
+        if {[lsearch $LEVELS $opts(-level)] >= [lsearch $LEVELS $objlevel]} {
+            if {$options(-logproc) ne ""} {
+                {*}$options(-logproc) [array get opts]
+            } else {
+                # Never stdout: that is the daemon's wire.
+                $self stderrWriter [array get opts]
+            }
+        }
+    }
+    method warn {text args} {
+        $self Log -level warning -text $text {*}$args
+    }
+    method inform {text args} {
+        $self Log -level info -text $text {*}$args
+    }
+
+    method debug {text args} {
+        $self Log -level debug -text $text {*}$args
+    }
+
+    method error {text args} {
+        $self Log -level error -text $text {*}$args
+    }
+
+    method getLevel obj {
+        set obj [$self NormalizeObj $obj]
+        while {1} {
+            if {[info exists explicit($obj)]} {
+                return $explicit($obj)
+            }
+            if {![regexp {(.*)\.[^.]+$} $obj -> parent]} {
+                return $options(-defaultlevel)
+            }
+            set obj $parent
+        }
+    }
+
+    method setLevel {obj level} {
+        $self CheckLevel $level
+        set explicit([$self NormalizeObj $obj]) $level
+    }
+
+    # An unvalidated threshold loses every comparison in Log, so a typo would
+    # log everything rather than nothing.
+    method SetDefaultLevel {opt level} {
+        $self CheckLevel $level
+        set options($opt) $level
+    }
+
+    method NormalizeObj {obj} {
+        # If it's already fully qualified, return as-is
+        if {[string match ::* $obj]} {
+            return $obj
+        }
+        # Otherwise, prepend ::
+        return ::$obj
+    }
+
+    # -- named-arg surface, driven by the `log` module ----------------------
+    # The positional methods above stay for the in-process callers; these take
+    # the option lists a transport can carry.
+
+    method write {args} {
+        array set opts {-obj "" -level "" -text "" -acc ""}
+        array set opts $args
+        $self CheckLevel $opts(-level)
+        # getlevel and --debug-level both hand out "none", so a caller piping a
+        # configured level through lands here asking for no output.
+        if {$opts(-level) eq "none"} {
+            return
+        }
+        # Name it here, or the -obj guess in Log grabs the transport's frame.
+        if {$opts(-obj) eq ""} {
+            set opts(-obj) frontend
+        }
+        $self Log -level $opts(-level) -text $opts(-text) \
+            -obj $opts(-obj) -acc $opts(-acc)
+    }
+
+    method setlevel {args} {
+        array set opts {-obj "" -level ""}
+        array set opts $args
+        if {$opts(-obj) eq ""} {
+            $self configure -defaultlevel $opts(-level)
+        } else {
+            $self setLevel $opts(-obj) $opts(-level)
+        }
+        return
+    }
+
+    method getlevel {args} {
+        array set opts {-obj ""}
+        array set opts $args
+        if {$opts(-obj) eq ""} {
+            return $options(-defaultlevel)
+        }
+        return [$self getLevel $opts(-obj)]
+    }
+
+    # An empty path sends records back to stderr. The writer holds the file
+    # open only for the length of a record, so rotation needs no coordination
+    # and a host may truncate underneath us; the next record recreates it.
+    method setfile {args} {
+        array set opts {-path ""}
+        array set opts $args
+        set logfile $opts(-path)
+        if {$logfile eq ""} {
+            $self configure -logproc [list $self stderrWriter]
+            return
+        }
+        # Create the parent dir; the per-line writer fails otherwise.
+        file mkdir [file dirname $logfile]
+        $self MakePrivate $logfile
+        # A new file earns a fresh complaint if it turns out to be unwritable.
+        set filewarned 0
+        $self configure -logproc [list $self fileWriter $logfile]
+        return
+    }
+
+    # setfile by boolean. The directory is ours here, so it can be restricted.
+    method setenabled {args} {
+        array set opts {-enabled 0 -dir ""}
+        array set opts $args
+        if {![string is boolean -strict $opts(-enabled)]} {
+            error "invalid -enabled \"$opts(-enabled)\": must be a boolean"
+        }
+        if {[string is true $opts(-enabled)]} {
+            if {$opts(-dir) eq ""} {
+                error "cannot write a log file: no directory configured"
+            }
+            appdirs_mkprivate $opts(-dir)
+            return [$self setfile -path [file join $opts(-dir) tacky.log]]
+        }
+        return [$self setfile -path ""]
+    }
+
+    method getfile {args} {
+        return $logfile
+    }
+
+    # The tail of the log for a host to show: the last -lines lines of what
+    # the file and the generation rotation left in <path>.1 hold together,
+    # read from at most the last -bytes bytes of the two, so a file just
+    # rotated still shows what came before. -fallback is the file to read
+    # when no log is being written (the one setenabled would write), so a
+    # log switched off can still be looked at. The text is the file's as
+    # written: secrets never reach it (FormatLine redacts a stanza's, and
+    # nothing logs one in clear), so reading it hands out nothing more.
+    typevariable READ_LINES 2000
+    typevariable READ_MAX_LINES 100000
+    typevariable READ_MAX_BYTES 2097152
+    method read {args} {
+        array set opts [list -lines $READ_LINES -bytes $READ_MAX_BYTES -fallback ""]
+        array set opts $args
+        foreach o {-lines -bytes} {
+            if {![string is wideinteger -strict $opts($o)] || $opts($o) < 1} {
+                error "invalid $o \"$opts($o)\": must be a positive integer"
+            }
+        }
+        set lines [expr {min($opts(-lines), $READ_MAX_LINES)}]
+        set bytes [expr {min($opts(-bytes), $READ_MAX_BYTES)}]
+        set path $logfile
+        if {$path eq "" && $opts(-fallback) ne ""
+                && ([file isfile $opts(-fallback)] || [file isfile $opts(-fallback).1])} {
+            set path $opts(-fallback)
+        }
+        if {$path eq ""} {
+            return [dict create text "" truncated 0 path ""]
+        }
+        # Newest last: the current file's tail, then what room is left taken
+        # from the end of the previous generation, in front of it.
+        set data ""
+        set whole 1
+        set partial 0
+        foreach f [list $path $path.1] {
+            set want [expr {$bytes - [string length $data]}]
+            if {$want <= 0} {
+                if {[file isfile $f] && [file size $f] > 0} {
+                    set whole 0
+                }
+                continue
+            }
+            if {[catch {$self ReadTail $f $want} got]} {
+                continue
+            }
+            lassign $got chunk partial
+            set data $chunk$data
+            if {$partial} {
+                set whole 0
+            }
+        }
+        # A read that began mid-file began mid-line too: drop that partial
+        # line, which may also have split a UTF-8 sequence.
+        if {$partial} {
+            set nl [string first \n $data]
+            set data [expr {$nl < 0 ? "" : [string range $data $nl+1 end]}]
+        }
+        set text [encoding convertfrom -profile replace utf-8 $data]
+        set text [string trimright $text \n]
+        set all [split $text \n]
+        if {[llength $all] > $lines} {
+            set all [lrange $all end-[expr {$lines - 1}] end]
+            set whole 0
+        }
+        return [dict create text [join $all \n] truncated [expr {!$whole}] path $path]
+    }
+
+    # The last max bytes of a file, as bytes, and whether anything before
+    # them was left out.
+    method ReadTail {file max} {
+        set fd [open $file rb]
+        try {
+            set size [file size $file]
+            set cut [expr {$size > $max}]
+            if {$cut} {
+                seek $fd [expr {$size - $max}] start
+            }
+            return [list [read $fd $max] $cut]
+        } finally {
+            close $fd
+        }
+    }
+
+    # Omitting -source drives every native logger.
+    method setnativelevel {args} {
+        array set opts {-source "" -level none}
+        array set opts $args
+        $self CheckLevel $opts(-level)
+        foreach src [$self NativeSources $opts(-source)] {
+            set cmd [dict get $NATIVE $src]
+            # Kept for a library loaded later; see applynative.
+            set nativelevel($src) $opts(-level)
+            if {[info commands $cmd] eq ""} continue
+            # The command existing is not the same as the library being here.
+            # lib/stubs defines every call site as a proc that refuses loudly
+            # rather than returning a plausible value (ROBOTS.md 2.4), and a
+            # build may hold some of these libraries and not others -- rtcmv
+            # has no source at all, so it is the stub everywhere. A refusal
+            # means this source is absent: skip it, leave its recorded level
+            # alone, and carry on with the rest. Anything else is a real
+            # failure and is raised.
+            if {[catch {
+                if {$opts(-level) eq "none"} {
+                    # Dropping only the callback leaves the library on its own
+                    # stderr sink, so the level has to say none too.
+                    {*}$cmd none
+                } else {
+                    {*}$cmd $opts(-level) [list $self nativeLog $src]
+                }
+            } err]} {
+                if {[string match "* is not available in this build*" $err]} {
+                    continue
+                }
+                error $err
+            }
+            # Native verbosity is the library's job; don't let jlog re-filter.
+            # After the call, so a source that refused is not left with jlog's
+            # own filter switched off for it.
+            $self setLevel $src verbose
+        }
+        return
+    }
+
+    # Apply a level asked for before the library behind the source was loaded.
+    method applynative {args} {
+        array set opts {-source ""}
+        array set opts $args
+        foreach src [$self NativeSources $opts(-source)] {
+            if {$nativelevel($src) ne "none"} {
+                $self setnativelevel -source $src -level $nativelevel($src)
+            }
+        }
+        return
+    }
+
+    method getnativelevel {args} {
+        array set opts {-source ""}
+        array set opts $args
+        if {$opts(-source) eq ""} {
+            error "-source is required: one of [join [dict keys $NATIVE] {, }]"
+        }
+        $self NativeSources $opts(-source)
+        return $nativelevel($opts(-source))
+    }
+
+    method NativeSources {source} {
+        if {$source eq ""} {
+            return [dict keys $NATIVE]
+        }
+        if {![dict exists $NATIVE $source]} {
+            error "unknown native log source \"$source\": must be one of\
+                [join [dict keys $NATIVE] {, }]"
+        }
+        return [list $source]
+    }
+
+    # Only the file: setfile's directory may be anywhere the caller named, and
+    # 0700 on a shared /tmp would be vandalism.
+    method MakePrivate {file} {
+        catch {
+            if {![file exists $file]} {
+                close [open $file a]
+            }
+            if {$::tcl_platform(platform) eq "unix"} {
+                file attributes $file -permissions 0600
+            }
+        }
+    }
+
+    method CheckLevel {level} {
+        if {$level ni $LEVELS} {
+            error "unknown log level \"$level\": must be one of [join $LEVELS {, }]"
+        }
+    }
+
+    # One record, one write, so concurrent appenders can't interleave a line.
+    method FormatLine {opts_list} {
+        array set opts {-obj "" -level debug -text "" -acc ""}
+        array set opts $opts_list
+        set now [clock milliseconds]
+        set ts [clock format [expr {$now / 1000}] -format {%Y-%m-%d %H:%M:%S}]
+        append ts [format .%03d [expr {$now % 1000}]]
+        set who $opts(-obj)
+        if {$opts(-acc) ne ""} {
+            set who "$opts(-acc) $who"
+        }
+        set line "\[$ts $opts(-level)\] $who: $opts(-text)"
+        if {[info exists opts(-stanza)]} {
+            # Serialised by the same writer the stream uses. It lands on one
+            # line: the indenting version was the old Tcl serialiser's, and Tcl no longer
+            # writes XML.
+            append line \n [$self RedactXml [::tacky::xml::write $opts(-stanza)]]
+        }
+        return $line
+    }
+
+    # Every stanza goes to the debug log as-is, and some carry a secret in
+    # clear: the XEP-0077 password change and registration (<password/>), a
+    # MUC room password, a <secret/> element, and a form's private field (a
+    # registration form's password, a passphrase). Blanked here, on the text
+    # the log keeps; the stream and the debug tap see the stanza whole.
+    method RedactXml {xml} {
+        set xml [regsub -all {<(password|secret)(\s[^>]*)?>[^<]*</\1>} $xml {<\1\2>[redacted]</\1>}]
+        set out ""
+        set re {<field\s[^>]*?(?:var=['"](?:password|passphrase|secret|pin)['"]|type=['"]text-private['"])[^>]*>.*?</field>}
+        while {[regexp -indices $re $xml m]} {
+            lassign $m a b
+            append out [string range $xml 0 $a-1]
+            append out [regsub -all {<value>[^<]*</value>} [string range $xml $a $b] {<value>[redacted]</value>}]
+            set xml [string range $xml $b+1 end]
+        }
+        append out $xml
+        return $out
+    }
+
+    # -logproc target: one timestamped line per record on stderr.
+    method stderrWriter {opts_list} {
+        puts stderr [$self FormatLine $opts_list]
+    }
+
+    # -logproc target: one file for every account plus native (libdatachannel /
+    # rtc-ma) lines. Open/append/close per line so it survives a crash.
+    #
+    # A log call must never throw into the handler that made it, so an
+    # unwritable file costs that record a stderr line instead. Later records
+    # still try the file: the cause may be transient.
+    method fileWriter {file opts_list} {
+        set line [$self FormatLine $opts_list]
+        if {[catch {
+            # Absent reads as -1, which is also what rotating leaves behind:
+            # either way open remakes the file with the umask's mode, not ours.
+            set size [expr {[catch {file size $file} n] ? -1 : $n}]
+            if {$size >= 0 && $options(-maxlogbytes) > 0
+                    && $size >= $options(-maxlogbytes)} {
+                # Losing a rotation is survivable; throwing at the caller is not.
+                catch {file rename -force $file $file.1}
+                set size -1
+            }
+            set fd [open $file a]
+            try {
+                puts $fd $line
+            } finally {
+                close $fd
+            }
+            if {$size < 0} {
+                $self MakePrivate $file
+            }
+        } err]} {
+            if {!$filewarned} {
+                set filewarned 1
+                catch {puts stderr "jlog: cannot write $file: $err"}
+            }
+            catch {puts stderr $line}
+        }
+    }
+
+    # Native log callback sink, invoked as `jlog nativeLog source id level msg`
+    # (id unused). jlog shares the native level vocabulary, so a known level
+    # passes through unchanged.
+    method nativeLog {source id level message} {
+        # Never throw back into C, and never lose the record: a library that
+        # grew a level gets logged loudly instead.
+        if {$level ni $LEVELS} {
+            set message "\[$level\] $message"
+            set level error
+        }
+        $self log $level $message -obj ::$source
+    }
+
+    # Apply resolved debug settings in this process. Native loggers are wired
+    # only where rtc / rtc-ma are loaded, so they're skipped in the process-mode
+    # GUI; there the daemon (tackyd-json) calls configureDebug on its
+    # own side and captures the native logs.
+    method configureDebug {args} {
+        array set o {
+            -debug-level "" -debug-file ""
+            -libdatachannel-debug-level "" -rtcma-debug-level ""
+            -rtcmv-debug-level "" -webrtc-debug-level ""
+        }
+        array set o $args
+        if {$o(-debug-level) ne ""} {
+            $self configure -defaultlevel $o(-debug-level)
+        }
+        # Absent flag, not "go to stderr": leave the installed sink alone.
+        if {$o(-debug-file) ne ""} {
+            $self setfile -path $o(-debug-file)
+        }
+        foreach {opt src} {
+            -libdatachannel-debug-level libdatachannel
+            -rtcma-debug-level          rtcma
+            -rtcmv-debug-level          rtcmv
+            -webrtc-debug-level         webrtc
+        } {
+            if {$o($opt) ne ""} {
+                $self setnativelevel -source $src -level $o($opt)
+            }
+        }
+    }
+}
+
+if {[info commands jlog] eq ""} {
+    jlog_type jlog
+}
+
+# The `log` module: the singleton above reached through the tacky API, so a
+# frontend writes into the same file as the backend.
+snit::type taco_log {
+    # taco's own cache dir, so an embedded host's sandbox and -transient's temp
+    # root each get the log instead of the real user's.
+    option -cache-dir -default "" -readonly yes
+
+    tackymethod write {args} { jlog write {*}$args }
+    tackymethod setlevel {args} { jlog setlevel {*}$args }
+    tackymethod getlevel {args} { jlog getlevel {*}$args }
+    tackymethod setnativelevel {args} { jlog setnativelevel {*}$args }
+    tackymethod getnativelevel {args} { jlog getnativelevel {*}$args }
+    tackymethod setfile {args} { jlog setfile {*}$args }
+    # Ours last: the directory is not the caller's to name.
+    tackymethod setenabled {args} {
+        jlog setenabled {*}$args -dir $options(-cache-dir)
+    }
+    tackymethod getfile {args} { jlog getfile {*}$args }
+    # Ours last too: a host reads the log, never a file it names.
+    tackymethod read {args} {
+        jlog read {*}$args -fallback [expr {$options(-cache-dir) eq "" ? ""
+            : [file join $options(-cache-dir) tacky.log]}]
+    }
+}

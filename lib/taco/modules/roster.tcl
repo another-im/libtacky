@@ -1,0 +1,662 @@
+# tacky roster get -acc $jid
+# tacky roster request -acc $jid
+# tacky roster item -acc $jid -jid $contactJid ?-name ...? ?-groups ...?
+# tacky roster remove -acc $jid -jid $contactJid
+# tacky roster subscription -acc $jid -jid $contactJid
+# tacky roster subscribe -acc $jid -jid $contact
+# tacky roster approve -acc $jid -jid $contact
+# tacky roster preapprove -acc $jid -jid $contact   (RFC 6121 3.4; errors
+#   when the server did not offer urn:xmpp:features:pre-approval)
+# tacky roster unsubscribe -acc $jid -jid $contact
+# tacky roster deny -acc $jid -jid $contact
+# tacky roster add -acc $jid -jid $contact ?-name ...? ?-groups ...? ?-nick ...? ?-status ...?
+#
+# XEP-0379 pre-authenticated roster subscription (docs/discovery.md): an
+# invitation is a token the account hands out in person -- shown as a QR code
+# or sent by any channel -- and a subscribe carrying it is answered without
+# asking. No server support is needed; the token lives in the account's
+# module state.
+# tacky roster invite -acc $jid ?-reusable 0|1? ?-ttl seconds?
+#   -> xmpp:me@domain?roster;preauth=TOKEN   (XEP-0147 URI). The token
+#   expires after -ttl (7 days by default, 0 never).
+# tacky roster invites -acc $jid   -> {{token T reusable 0|1 expires E} ...}
+# tacky roster revoke_invite -acc $jid -token T
+# tacky roster accept_invite -acc $jid -uri $uri ?-name ...? ?-nick ...?
+#   Adds the inviter to the roster and sends subscribe with the token, and
+#   approves the inviter's own subscribe ahead (pre-approval where the
+#   server offers it, else when it arrives: -preauth 1 on <Subscribe>).
+#   Returns the inviter's bare JID. Errors on a URI that is not a roster
+#   query, names no account, or does not decode.
+#
+# tacky listen roster <Changed> -acc $jid $command
+#   -action clear | add | update | remove
+#   -jid $contactJid  (present when action is add/update/remove)
+#
+# tacky listen roster <Subscribe> -acc $jid $command
+#   -jid $contactJid
+#   -type subscribe | subscribed | unsubscribe | unsubscribed
+#   -nick $nick      the XEP-0172 nick the stanza carried, or ""
+#   -status $text    the <status/> line, or ""
+#   -preauth 0|1     1 when a subscribe carried one of our tokens and was
+#                    approved (and reciprocated) here without asking
+
+namespace eval ::tacky {}
+# Percent-decoding for the xmpp: URIs invitations and device links travel as
+# (RFC 5122 over RFC 3986 2.1): every %XX is the byte it names, the bytes are
+# UTF-8, and nothing else changes -- a + is a +, a backslash a backslash
+# (the text is data, never run through subst). A % not followed by two hex
+# digits, or bytes that are not UTF-8, is an error: a URI that does not
+# decode is not guessed at.
+proc ::tacky::UriDecode {s} {
+    set bytes [encoding convertto utf-8 $s]
+    set out ""
+    set at 0
+    while {[set pct [string first % $bytes $at]] >= 0} {
+        append out [string range $bytes $at [expr {$pct - 1}]]
+        set hex [string range $bytes [expr {$pct + 1}] [expr {$pct + 2}]]
+        if {![regexp {^[0-9A-Fa-f]{2}$} $hex]} {
+            error "malformed percent-encoding in \"$s\""
+        }
+        append out [binary format c [scan $hex %x]]
+        set at [expr {$pct + 3}]
+    }
+    append out [string range $bytes $at end]
+    if {[catch {encoding convertfrom -profile strict utf-8 $out} text]} {
+        error "percent-encoding in \"$s\" is not UTF-8"
+    }
+    return $text
+}
+
+# The inverse, for building one: everything but RFC 3986's unreserved
+# characters is escaped, so a base64 token's + / = and a JID's @ survive
+# any reader of the query, however it treats them.
+proc ::tacky::UriEncode {s} {
+    set out ""
+    foreach byte [split [encoding convertto utf-8 $s] ""] {
+        if {[regexp {^[A-Za-z0-9._~-]$} $byte]} {
+            append out $byte
+        } else {
+            binary scan $byte cu n
+            append out [format %%%02X $n]
+        }
+    }
+    return $out
+}
+
+# An RFC 5122 xmpp: URI, parsed the one way every reader here uses (roster
+# invitations, account.tcl's device links):
+#
+#   xmpp:[//authority/]path[?querytype[;key=value]*][#fragment]
+#
+# -> {authority A jid J action Q params {key value ...} fragment F}, each
+# part percent-decoded; jid is the path as it is (the caller normalises),
+# action the query type, "" without a query. The scheme is case-blind; a
+# pair splits at its first =, so an unescaped base64 = stays in the value;
+# a pair without = is a key with an empty value; an empty pair is skipped.
+# Errors on anything that is not such a URI, or that does not decode.
+proc ::tacky::XmppUri {uri} {
+    set uri [string trim $uri]
+    set fragment ""
+    set hash [string first # $uri]
+    if {$hash >= 0} {
+        set fragment [::tacky::UriDecode [string range $uri [expr {$hash + 1}] end]]
+        set uri [string range $uri 0 [expr {$hash - 1}]]
+    }
+    if {![regexp -nocase {^xmpp:(.*)$} $uri -> rest]} {
+        error "not an xmpp: URI"
+    }
+    set authority ""
+    if {[string range $rest 0 1] eq "//"} {
+        # xmpp://authority/path: the authority is the account to act from.
+        set slash [string first / $rest 2]
+        if {$slash < 0} { error "not an xmpp: URI" }
+        set authority [::tacky::UriDecode [string range $rest 2 [expr {$slash - 1}]]]
+        set rest [string range $rest [expr {$slash + 1}] end]
+    }
+    set q [string first ? $rest]
+    if {$q < 0} {
+        set path $rest
+        set query ""
+    } else {
+        set path [string range $rest 0 [expr {$q - 1}]]
+        set query [string range $rest [expr {$q + 1}] end]
+    }
+    set pairs [split $query ";"]
+    set action [::tacky::UriDecode [lindex $pairs 0]]
+    set params {}
+    foreach pair [lrange $pairs 1 end] {
+        if {$pair eq ""} continue
+        set eq [string first = $pair]
+        if {$eq < 0} {
+            set k [::tacky::UriDecode $pair]
+            set v ""
+        } else {
+            set k [::tacky::UriDecode [string range $pair 0 [expr {$eq - 1}]]]
+            set v [::tacky::UriDecode [string range $pair [expr {$eq + 1}] end]]
+        }
+        if {![dict exists $params $k]} { dict set params $k $v }
+    }
+    dict create authority $authority jid [::tacky::UriDecode $path] \
+        action $action params $params fragment $fragment
+}
+
+if 0 {
+    taco_roster - manages XMPP roster (contact list).
+
+    Writes the stanza's own fields to storage (no intermediary item dicts);
+    it reads them off the node with xsearch and never sees XML.
+    Fires events via $client emit for change notification.
+
+    Usage:
+        Instantiated by Client, not directly.
+        $client roster get                                  - return full roster from local store
+        $client roster request                              - request roster from server
+        $client roster item -jid $jid ?-name ...? ?-groups ...? - add or update contact
+        $client roster remove -jid $jid                     - remove contact
+        $client roster subscription -jid $jid               - query subscription state
+
+    Events (via $client emit roster ...):
+        <Changed> -action clear                     - full roster replaced
+        <Changed> -action add -jid <jid>            - item added
+        <Changed> -action update -jid <jid>         - item updated
+        <Changed> -action remove -jid <jid>         - item removed
+}
+
+snit::type taco_roster {
+    variable client
+
+    option -client -readonly yes
+
+    constructor args {
+        $self configurelist $args
+        set client $options(-client)
+        $client iq handler set jabber:iq:roster [mymethod OnPush]
+        $client bus subscribe $self <Ready> [mymethod OnReady]
+    }
+
+    destructor {
+        catch {$client bus unsubscribe $self}
+    }
+
+    method OnReady {args} {
+        $self request
+    }
+
+    # The account's store and storage id, where the roster lives as typed rows.
+    method S {} { $client store }
+    method A {} { $client account_id }
+
+    # Return full roster from local store
+    tackymethod get {args} {
+        set results {}
+        foreach item [[$self S] roster_items [$self A]] {
+            lappend results [list jid [dict get $item jid] name [dict get $item name] \
+                subscription [dict get $item subscription] ask [dict get $item ask] \
+                approved [dict get $item approved] \
+                groups [lsort [dict get $item groups]]]
+        }
+        return $results
+    }
+
+    # The display name of one contact, "" for a stranger or an item that has
+    # none. For a caller holding a bare JID that wants what the chat list
+    # would show beside it -- a forward's header names its author this way --
+    # without walking the whole list.
+    method nameOf {jid} {
+        set item [[$self S] roster_item [$self A] [jid norm $jid]]
+        if {$item eq ""} { return "" }
+        return [dict get $item name]
+    }
+
+    # The groups of one stored item, sorted; empty for a stranger.
+    method Groups {jid} {
+        set item [[$self S] roster_item [$self A] $jid]
+        if {$item eq ""} { return {} }
+        return [lsort [dict get $item groups]]
+    }
+
+    # Whether the server's post-authentication stream features named $ns
+    # (urn:xmpp:features:rosterver, urn:xmpp:features:pre-approval).
+    method StreamHas {ns} {
+        if {[catch {$client conn features} have]} { return 0 }
+        expr {$ns in $have}
+    }
+
+    # Whether the features known are the pre-authentication ones (a SASL
+    # offer among them), which say nothing of the session's features.
+    method PostAuthFeaturesUnknown {} {
+        if {[catch {$client conn features} have]} { return 0 }
+        foreach ns {urn:xmpp:sasl:2 urn:ietf:params:xml:ns:xmpp-sasl} {
+            if {$ns in $have} { return 1 }
+        }
+        return 0
+    }
+
+    # Request roster from server. RFC 6121 2.6.1: `ver` goes only to a
+    # server that advertised roster versioning, and it is "" when nothing
+    # is stored yet (2.6.2), which asks for the whole roster and a version.
+    #
+    # A session bound inside SASL2 (XEP-0386 Bind 2) may get no
+    # post-authentication features at all, and then the list known is the
+    # pre-authentication one (SASL mechanisms, no rosterver: Prosody and
+    # ejabberd advertise it only after authentication). There whether the
+    # server versions is unknown, and `ver` is sent anyway, as a server
+    # that does not version ignores it; otherwise every login fetched,
+    # cleared and re-announced the whole roster.
+    method request {args} {
+        set verAttr {}
+        if {[$self StreamHas urn:xmpp:features:rosterver]
+                || [$self PostAuthFeaturesUnknown]} {
+            dict set verAttr -ver [[$self S] roster_version [$self A]]
+        }
+        $client iq request \
+            -payload [j query -ns jabber:iq:roster {*}$verAttr] \
+            -command [mymethod OnResult [dict getdef $args -command ""] \
+                [dict getdef $args -onerror ""]]
+    }
+
+    # Add or update a roster item (atomic replace per RFC 6121 2.4): what the
+    # call leaves out is what the stored item has, so -groups alone keeps the
+    # name and -name alone keeps the groups; -name "" clears the name.
+    method item {args} {
+        set jid [jid norm [dict get $args -jid]]
+        array set opts [dict remove $args -jid]
+        if {![info exists opts(-groups)]} {
+            set opts(-groups) [$self Groups $jid]
+        }
+        if {![info exists opts(-name)]} {
+            set opts(-name) [$self nameOf $jid]
+        }
+
+        set itemAttrs [list -jid $jid]
+        if {$opts(-name) ne ""} {
+            lappend itemAttrs -name $opts(-name)
+        }
+
+        $client iq request -type set -payload [j query -ns jabber:iq:roster {
+            j item {*}$itemAttrs {
+                foreach group $opts(-groups) {
+                    j group -body $group
+                }
+            }
+        }]
+    }
+
+    # Return subscription state for a JID (none/to/from/both or "" if absent)
+    tackymethod subscription {args} {
+        set jid [jid norm [dict get $args -jid]]
+        set item [[$self S] roster_item [$self A] $jid]
+        expr {$item eq "" ? "" : [dict get $item subscription]}
+    }
+
+    # Remove a roster item
+    method remove {args} {
+        set jid [jid norm [dict get $args -jid]]
+        $client iq request -type set -payload [j query -ns jabber:iq:roster {
+            j item -jid $jid -subscription remove
+        }]
+    }
+
+    # The answer to `request`: a tokened call hears $command with "" once the
+    # roster is stored (or the server said nothing changed), or $onerror
+    # with the refusal.
+    method OnResult {command onerror stanza} {
+        if {[xsearch $stanza -get @type] eq "error"} {
+            if {$onerror ne ""} {
+                set err [stanza_error $stanza]
+                set text [dict get $err text]
+                if {$text eq ""} { set text [dict get $err condition] }
+                {*}$onerror "Could not fetch the roster: $text"
+            }
+            return
+        }
+        $self StoreResult $stanza
+        if {$command ne ""} { {*}$command "" }
+    }
+
+    # Handle roster query result (full roster)
+    method StoreResult {stanza} {
+        set type_ [xsearch $stanza -get @type]
+
+        # Server returned an error (e.g. item-not-found, internal-server-error)
+        if {$type_ eq "error"} {
+            return
+        }
+
+        # Empty IQ-result (no query child) means server has nothing new
+        # and will send changes via roster pushes (roster versioning)
+        if {[llength [xsearch $stanza query]] == 0} {
+            return
+        }
+
+        # One group: the old roster goes and the new one lands together.
+        set ops [list [::tacky::storage::op_roster_clear [$self A]] \
+                      [::tacky::storage::op_roster_version [$self A] [xsearch $stanza query -get @ver]]]
+
+        xsearch $stanza query item -script itemNode {
+            set raw [xsearch $itemNode -get @jid]
+            if {![jid valid $raw]} {
+                jlog error "Ignoring roster item with JID '$raw'" -stanza $itemNode
+                continue
+            }
+            set subscription [xsearch $itemNode -get @subscription]
+            if {$subscription eq ""} {
+                dict set itemNode attrs subscription none
+            }
+
+            # In a roster result, ignore invalid subscription values
+            if {$subscription ni {none to from both ""}} {
+                jlog error "Ignoring subscription='$subscription' for [xsearch $itemNode -get @jid]" -stanza $itemNode
+                dict set itemNode attrs subscription none
+            }
+
+            lappend ops [$self ItemOp $itemNode]
+        }
+        [$self S] commit $ops
+
+        $client emit roster <Changed> -action clear
+    }
+
+    # Handle roster push (single item update from server)
+    method OnPush {stanza} {
+        # RFC 6121 2.1.6: MUST ignore unless from is absent or matches
+        # the user's bare JID
+        set from [xsearch $stanza -get @from]
+        if {![jid fromMe $from [$client cget -jid]]} {
+            return
+        }
+
+        # Respond to the push with an empty result (RFC 6121 2.1.6)
+        $client iq respond -for $stanza
+
+        xsearch $stanza query item -script itemNode {
+            # An item we cannot parse is skipped like one with a bad
+            # subscription: a throw here would abandon the rest of the push.
+            set raw [xsearch $itemNode -get @jid]
+            if {![jid valid $raw]} {
+                jlog error "Ignoring roster item with JID '$raw'" -stanza $itemNode
+                continue
+            }
+            set jid [jid norm $raw]
+            set subscription [xsearch $itemNode -get @subscription]
+            if {$subscription eq ""} {
+                set subscription none
+            }
+
+            # In a roster push, skip items with an invalid subscription. A
+            # return here would abandon the rest of a multi-item push.
+            if {$subscription ni {none to from both remove}} {
+                jlog error "Ignoring subscription='$subscription' for $jid" -stanza $itemNode
+                continue
+            }
+
+            if {$subscription eq "remove"} {
+                [$self S] commit [list [::tacky::storage::op_roster_remove [$self A] $jid]]
+                $client emit roster <Changed> -action remove -jid $jid
+            } else {
+                set existed [expr {[[$self S] roster_item [$self A] $jid] ne ""}]
+                $self StoreItem $itemNode
+                if {$existed} {
+                    $client emit roster <Changed> -action update -jid $jid
+                } else {
+                    $client emit roster <Changed> -action add -jid $jid
+                }
+            }
+        }
+
+        # The version last: it claims the items above are applied.
+        [$self S] commit [list [::tacky::storage::op_roster_version [$self A] \
+            [xsearch $stanza query -get @ver]]]
+    }
+
+    # The subscribe stanza, with what the other side's request card shows:
+    # our nick (XEP-0172) and a line of text, when given. -preauth adds the
+    # XEP-0379 token.
+    method SubscribeStanza {jid args} {
+        array set opts {-nick "" -status "" -preauth ""}
+        array set opts $args
+        j presence -type subscribe -to $jid {
+            if {$opts(-status) ne ""} { j status -body $opts(-status) }
+            if {$opts(-nick) ne ""} { j nick -ns http://jabber.org/protocol/nick -body $opts(-nick) }
+            if {$opts(-preauth) ne ""} { j preauth -ns urn:xmpp:pars:0 -token $opts(-preauth) }
+        }
+    }
+
+    method subscribe {args} {
+        set jid [jid norm [dict get $args -jid]]
+        $client write [$self SubscribeStanza $jid {*}[dict remove $args -jid -acc]]
+    }
+
+    method approve {args} {
+        set jid [jid norm [dict get $args -jid]]
+        $client write [j presence -type subscribed -to $jid]
+    }
+
+    # RFC 6121 3.4: approve a subscription before it is asked for, so the
+    # contact's subscribe is answered by the server without a question.
+    # Only a server that advertised urn:xmpp:features:pre-approval holds
+    # one (3.4.1: a client MUST NOT send it otherwise); the roster item
+    # then carries approved='true'. `deny` cancels it (3.4.2).
+    tackymethod preapprove {args} {
+        set jid [jid norm [dict get $args -jid]]
+        if {![$self StreamHas urn:xmpp:features:pre-approval]} {
+            error "the server does not support subscription pre-approval"
+        }
+        $client write [j presence -type subscribed -to $jid]
+        return ""
+    }
+
+    method unsubscribe {args} {
+        set jid [jid norm [dict get $args -jid]]
+        $client write [j presence -type unsubscribe -to $jid]
+    }
+
+    method deny {args} {
+        set jid [jid norm [dict get $args -jid]]
+        $client write [j presence -type unsubscribed -to $jid]
+    }
+
+    # Convenience: add roster item + request subscription in one call
+    method add {args} {
+        $self item {*}[dict remove $args -nick -status -preauth]
+        $self subscribe -jid [dict get $args -jid] {*}[dict remove $args -jid -acc -name -groups]
+    }
+
+    # Handle incoming subscription presence (called from client OnStanza)
+    method OnSubscription {stanza} {
+        set from [xsearch $stanza -get @from]
+        if {$from eq ""} return
+        set type_ [xsearch $stanza -get @type]
+        set bare [jid norm [jid bare $from]]
+        set nick [string trim [xsearch $stanza nick -ns http://jabber.org/protocol/nick -get body]]
+        set status [string trim [xsearch $stanza status -get body]]
+        set preauth 0
+        if {$type_ eq "subscribe"} {
+            set token [xsearch $stanza preauth -ns urn:xmpp:pars:0 -get @token]
+            if {[$self TakeExpected $bare]} {
+                # An inviter whose invitation we accepted asks back.
+                set preauth 1
+                $self approve -jid $bare
+            } elseif {$token ne "" && [$self TakeInvite $token]} {
+                # Ours: they were invited, so approve, add them, and ask for
+                # their presence back, all without a question.
+                set preauth 1
+                $self approve -jid $bare
+                set nameArgs {}
+                if {$nick ne ""} { lappend nameArgs -name $nick }
+                $self item -jid $bare {*}$nameArgs
+                $self subscribe -jid $bare
+            }
+        }
+        $client emit roster <Subscribe> -jid $bare -type $type_ \
+            -nick $nick -status $status -preauth $preauth
+    }
+
+    # -- XEP-0379 invitations -----------------------------------------------
+
+    # A token lasts this long unless `invite -ttl` says otherwise (0: until
+    # revoked). It auto-approves whoever presents it, so one that was shown
+    # once and forgotten should not do so for ever.
+    typevariable INVITE_TTL 604800
+
+    # The tokens this account has handed out: a dict token -> {reusable R
+    # expires E} (E seconds since the epoch, 0 never), in the account's
+    # module state; the expired ones are dropped as they are read. An older
+    # store held token -> reusable flag, read as never expiring.
+    method Invites {} {
+        set text [[$self S] module_get_text [$self A] roster preauth]
+        if {$text eq ""} { return {} }
+        set now [clock seconds]
+        set out {}
+        set dropped 0
+        dict for {token v} $text {
+            if {[llength $v] == 1} { set v [dict create reusable $v expires 0] }
+            set e [dict get $v expires]
+            if {$e != 0 && $e <= $now} { set dropped 1; continue }
+            dict set out $token $v
+        }
+        if {$dropped} { $self SaveInvites $out }
+        return $out
+    }
+
+    method SaveInvites {invites} {
+        [$self S] commit [list [::tacky::storage::op_module_put_text [$self A] roster preauth $invites]]
+    }
+
+    # True, and the token spent (unless reusable), when it is one of ours
+    # and has not expired.
+    method TakeInvite {token} {
+        set invites [$self Invites]
+        if {![dict exists $invites $token]} { return 0 }
+        if {![dict get $invites $token reusable]} {
+            $self SaveInvites [dict remove $invites $token]
+        }
+        return 1
+    }
+
+    tackymethod invite {args} {
+        array set opts [list -reusable 0 -ttl $INVITE_TTL]
+        array set opts $args
+        if {![string is entier -strict $opts(-ttl)] || $opts(-ttl) < 0} {
+            error "invite: -ttl must be seconds, 0 for no expiry"
+        }
+        # 20 bytes from the CSPRNG (a token auto-approves whoever presents
+        # it, and rand() is a clock-seeded LCG one token predicts the next
+        # from), base64url: 27 characters that survive a URI and a QR code's
+        # alphanumeric mode alike.
+        set bytes [tacky::omemo::random 20]
+        set token [string map {+ - / _ = ""} [binary encode base64 $bytes]]
+        set invites [$self Invites]
+        set expires [expr {$opts(-ttl) == 0 ? 0 : [clock seconds] + $opts(-ttl)}]
+        dict set invites $token [dict create reusable [expr {$opts(-reusable) ? 1 : 0}] expires $expires]
+        $self SaveInvites $invites
+        return "xmpp:[jid bare [$client cget -jid]]?roster;preauth=$token"
+    }
+
+    tackymethod invites {args} {
+        set out {}
+        dict for {token v} [$self Invites] {
+            lappend out [dict create token $token reusable [dict get $v reusable] \
+                expires [dict get $v expires]]
+        }
+        return $out
+    }
+
+    tackymethod revoke_invite {args} {
+        set token [dict get $args -token]
+        $self SaveInvites [dict remove [$self Invites] $token]
+        return ""
+    }
+
+    # xmpp:bob@example.org?roster;preauth=TOKEN;name=Bob -> {jid token name}
+    # (XEP-0379 3, XEP-0147's roster query type). Anything but a roster
+    # query is not an invitation.
+    proc ParseInviteUri {uri} {
+        set u [::tacky::XmppUri $uri]
+        if {[dict get $u action] ne "roster"} {
+            error "not a roster invitation (query type is \"[dict get $u action]\", not roster)"
+        }
+        set raw [dict get $u jid]
+        if {![jid valid $raw]} { error "the invitation names no account" }
+        set address [jid norm [jid bare $raw]]
+        if {![jid valid-account $address]} { error "the invitation names no account" }
+        set params [dict get $u params]
+        dict create jid $address token [dict getdef $params preauth ""] \
+            name [dict getdef $params name ""] action roster
+    }
+
+    # The inviters whose invitation we accepted, whose own subscribe back
+    # (XEP-0379 3: the inviter asks for ours in return) is approved without
+    # asking: bare JID -> when that stops (seconds), in module state. Used
+    # when the server offers no pre-approval (RFC 6121 3.4) to do it for us.
+    typevariable EXPECT_TTL 604800
+
+    method Expected {} {
+        set text [[$self S] module_get_text [$self A] roster expect]
+        set now [clock seconds]
+        set out {}
+        dict for {j until} $text {
+            if {$until > $now} { dict set out $j $until }
+        }
+        return $out
+    }
+
+    method SaveExpected {expected} {
+        [$self S] commit [list [::tacky::storage::op_module_put_text [$self A] roster expect $expected]]
+    }
+
+    # True, and forgotten, when $bare's subscribe is one we expect.
+    method TakeExpected {bare} {
+        set expected [$self Expected]
+        if {![dict exists $expected $bare]} { return 0 }
+        $self SaveExpected [dict remove $expected $bare]
+        return 1
+    }
+
+    tackymethod accept_invite {args} {
+        array set opts {-name "" -nick ""}
+        array set opts $args
+        set parsed [ParseInviteUri [dict get $args -uri]]
+        set jid [dict get $parsed jid]
+        set name [expr {$opts(-name) ne "" ? $opts(-name) : [dict get $parsed name]}]
+        set itemArgs [list -jid $jid]
+        if {$name ne ""} { lappend itemArgs -name $name }
+        $self item {*}$itemArgs
+        set subArgs [list -jid $jid]
+        if {[dict get $parsed token] ne ""} { lappend subArgs -preauth [dict get $parsed token] }
+        if {$opts(-nick) ne ""} { lappend subArgs -nick $opts(-nick) }
+        $self subscribe {*}$subArgs
+        # The inviter will ask for our presence back: approve it ahead,
+        # through the server when it can hold that (pre-approval), else here
+        # when the request arrives.
+        if {[$self StreamHas urn:xmpp:features:pre-approval]} {
+            $client write [j presence -type subscribed -to $jid]
+        } else {
+            set expected [$self Expected]
+            dict set expected $jid [expr {[clock seconds] + $EXPECT_TTL}]
+            $self SaveExpected $expected
+        }
+        return $jid
+    }
+
+    # Store one roster <item/> node, committed on its own.
+    method StoreItem {itemNode} {
+        [$self S] commit [list [$self ItemOp $itemNode]]
+    }
+
+    # The storage op that stores one roster <item/> node.
+    method ItemOp {itemNode} {
+        set jid [jid norm [xsearch $itemNode -get @jid]]
+        set subscription [xsearch $itemNode -get @subscription]
+        if {$subscription eq ""} {
+            set subscription none
+        }
+        set approved [xsearch $itemNode -get @approved]
+        set groups [lsort -unique [xsearch $itemNode group -gather body]]
+        ::tacky::storage::op_roster_put [$self A] $jid \
+            -name [xsearch $itemNode -get @name] -subscription $subscription \
+            -ask [xsearch $itemNode -get @ask] -groups $groups \
+            -approved [expr {$approved in {true 1}}]
+    }
+
+}

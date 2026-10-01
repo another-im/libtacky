@@ -1,0 +1,281 @@
+# Tests for taco_pubsub (XEP-0060 events, XEP-0163 own PEP service,
+# XEP-0223 private publishing): how events reach node handlers, what our own
+# bare JID's disco#info says, and publishing that keeps a node private.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+
+set ps_common [tacky_env -mock conn -taco-client {
+    -host test.example.com -port 5222
+    -username user -password pass -resource res
+} -bound-jid user@test.example.com/res -extra-setup {
+    set ::ps_seen {}
+    foreach n {test:a test:b} {
+        c pubsub handler $n [list apply {{node stanza} {
+            lappend ::ps_seen [list $node [xsearch $stanza -get @from] \
+                [lmap e [xsearch $stanza event *] {
+                    list [dict get $e tag] [xsearch $e item -gather @id]
+                }]]
+        }} $n]
+    }
+    c pubsub handler test:own -own-only {apply {{stanza} {
+        lappend ::ps_seen [list test:own [xsearch $stanza -get @from]]
+    }}}
+}]
+
+set NS_EVENT http://jabber.org/protocol/pubsub#event
+
+# The disco#info pubsub.tcl asks of our own bare JID: the first one written
+# (pubsub is the first module on <Ready>).
+proc own_disco_iq {} {
+    foreach iq [c.conn get_written] {
+        if {[xsearch $iq query -ns http://jabber.org/protocol/disco#info] ne ""
+                && [xsearch $iq -get @to] eq "user@test.example.com"} {
+            return $iq
+        }
+    }
+    return ""
+}
+
+proc own_disco_answer {pep features} {
+    set iq [own_disco_iq]
+    c.conn feed [j iq -type result -id [xsearch $iq -get @id] -from user@test.example.com {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category account -type registered
+            if {$pep} { j identity -category pubsub -type pep }
+            foreach f $features { j feature -var $f }
+        }
+    }]
+}
+
+proc answer_last {type {script {}}} {
+    set req [lindex [c.conn get_written] end]
+    c.conn feed [j iq -type $type -id [xsearch $req -get @id] $script]
+    update
+}
+
+proc precondition_error {} {
+    return {
+        j error -type cancel {
+            j conflict -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            j precondition-not-met -ns http://jabber.org/protocol/pubsub#errors
+        }
+    }
+}
+
+set PRIVATE {pubsub#persist_items true pubsub#max_items max pubsub#access_model whitelist}
+
+# -- events -------------------------------------------------------------
+
+test pubsub-event-with-items-for-two-nodes-reaches-each-handler-alone \
+    {one <event/> carrying <items/> for two nodes hands each handler its own items only} \
+    {*}$ps_common -body {
+        c.conn feed [j message -from alice@example.com {
+            j event -ns $::NS_EVENT {
+                j items -node test:a { j item -id a1; j item -id a2 }
+                j items -node test:b { j item -id b1 }
+            }
+        }]
+        set ::ps_seen
+    } -result {{test:a alice@example.com {{items {a1 a2}}}} {test:b alice@example.com {{items b1}}}}
+
+test pubsub-two-event-elements-are-both-dispatched \
+    {a message with two <event/> elements delivers both, not just the first} \
+    {*}$ps_common -body {
+        c.conn feed [j message -from alice@example.com {
+            j event -ns $::NS_EVENT { j items -node test:a { j item -id a1 } }
+            j event -ns $::NS_EVENT { j items -node test:a { j item -id a2 } }
+        }]
+        set ::ps_seen
+    } -result {{test:a alice@example.com {{items a1}}} {test:a alice@example.com {{items a2}}}}
+
+test pubsub-purge-and-delete-reach-the-node-handler \
+    {<purge/> and <delete/> events are handed to the node's handler as event purge and event delete} \
+    {*}$ps_common -body {
+        c.conn feed [j message -from alice@example.com {
+            j event -ns $::NS_EVENT { j purge -node test:a }
+        }]
+        c.conn feed [j message -from alice@example.com {
+            j event -ns $::NS_EVENT { j delete -node test:b }
+        }]
+        c.conn feed [j message -from alice@example.com {
+            j event -ns $::NS_EVENT { j configuration -node test:b }
+        }]
+        set ::ps_seen
+    } -result {{test:a alice@example.com {{purge {}}}} {test:b alice@example.com {{delete {}}}} {test:b alice@example.com {{configuration {}}}}}
+
+test pubsub-event-without-from-is-our-own \
+    {an event with no from is our account's (RFC 6120), handed on with our bare JID, and passes -own-only} \
+    {*}$ps_common -body {
+        c.conn feed [j message {
+            j event -ns $::NS_EVENT {
+                j items -node test:a { j item -id a1 }
+                j items -node test:own { j item -id o1 }
+            }
+        }]
+        set ::ps_seen
+    } -result {{test:a user@test.example.com {{items a1}}} {test:own user@test.example.com}}
+
+test pubsub-own-only-event-from-another-jid-is-dropped \
+    {an -own-only node's event from another bare JID reaches no handler, but the stanza is claimed} \
+    {*}$ps_common -body {
+        set claimed [c pubsub OnMessage [j message -from mallory@example.com {
+            j event -ns $::NS_EVENT { j items -node test:own { j item -id o1 } }
+        }]]
+        list $claimed $::ps_seen
+    } -result {1 {}}
+
+test pubsub-event-for-an-unhandled-node-is-not-claimed \
+    {an event for a node nobody handles is left to the rest of the chain} \
+    {*}$ps_common -body {
+        c pubsub OnMessage [j message -from alice@example.com {
+            j event -ns $::NS_EVENT { j items -node test:nobody { j item -id x } }
+        }]
+    } -result 0
+
+# -- our own PEP service --------------------------------------------------
+
+test pubsub-own-disco-reads-pep-identity-and-features \
+    {<Ready> asks our bare JID's disco#info; a pubsub/pep identity and its features are what pep and ownFeature answer} \
+    {*}$ps_common -body {
+        set before [list [c pubsub pep] [c pubsub ownFeature \
+            http://jabber.org/protocol/pubsub#publish-options]]
+        own_disco_answer 1 {http://jabber.org/protocol/pubsub#publish-options}
+        list $before [c pubsub pep] \
+            [c pubsub ownFeature http://jabber.org/protocol/pubsub#publish-options] \
+            [c pubsub ownFeature urn:xmpp:pep-vcard-conversion:0]
+    } -result {{unknown unknown} supported supported unsupported}
+
+test pubsub-own-disco-without-pep-identity-is-unsupported \
+    {an answer with no pubsub/pep identity says the server has no PEP} \
+    {*}$ps_common -body {
+        own_disco_answer 0 {}
+        c pubsub pep
+    } -result unsupported
+
+test pubsub-publish-refused-without-pep \
+    {once the server is known to have no PEP, a publish writes nothing and answers an error} \
+    {*}$ps_common -body {
+        own_disco_answer 0 {}
+        c.conn clear
+        set ::ans ""
+        c pubsub publishItem test:a [j item -id x] {} {apply {{s} { set ::ans $s }}}
+        update
+        list [llength [c.conn get_written]] [xsearch $::ans -get @type] \
+            [dict get [stanza_error $::ans] condition]
+    } -result {0 error feature-not-implemented}
+
+test pubsub-private-publish-refused-without-publish-options \
+    {XEP-0223: a server with PEP but no publish-options stores no private data} \
+    {*}$ps_common -body {
+        own_disco_answer 1 {}
+        c.conn clear
+        set ::ans ""
+        c pubsub publishPrivate test:a [j item -id x] $::PRIVATE {apply {{s} { set ::ans $s }}}
+        update
+        list [llength [c.conn get_written]] [dict get [stanza_error $::ans] condition]
+    } -result {0 feature-not-implemented}
+
+test pubsub-private-publish-carries-its-options \
+    {a private publish goes out with the publish-options form, FORM_TYPE first} \
+    {*}$ps_common -body {
+        c.conn clear
+        c pubsub publishPrivate test:a [j item -id x] $::PRIVATE {}
+        set iq [lindex [c.conn get_written] end]
+        list [xsearch $iq pubsub publish -get @node] [xsearch $iq pubsub publish item -get @id] \
+            [xsearch $iq pubsub publish-options x field -gather @var] \
+            [xsearch $iq pubsub publish-options x field @var pubsub#access_model value -get body]
+    } -result {test:a x {FORM_TYPE pubsub#persist_items pubsub#max_items pubsub#access_model} whitelist}
+
+# The node's form as a server answers `configure`: max_items as a list the
+# server offers (no `max`), access_model at the default.
+proc config_form_answer {} {
+    answer_last result {
+        j pubsub -ns http://jabber.org/protocol/pubsub#owner {
+            j configure -node test:a {
+                j x -ns jabber:x:data -type form {
+                    j field -var FORM_TYPE -type hidden {
+                        j value -body http://jabber.org/protocol/pubsub#node_config
+                    }
+                    j field -var pubsub#persist_items -type boolean { j value -body 0 }
+                    j field -var pubsub#max_items -type list-single {
+                        j value -body 10
+                        j option { j value -body 10 }
+                        j option { j value -body 250 }
+                    }
+                    j field -var pubsub#access_model -type list-single {
+                        j value -body presence
+                        j option { j value -body presence }
+                        j option { j value -body whitelist }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test pubsub-private-precondition-configures-the-node-and-republishes \
+    {precondition-not-met: the node is configured to whitelist with the largest max_items offered, and the item is published again with the options the node now has} \
+    {*}$ps_common -body {
+        set ::ans ""
+        c pubsub publishPrivate test:a [j item -id x] $::PRIVATE {apply {{s} { set ::ans $s }}}
+        answer_last error [precondition_error]
+        set get [lindex [c.conn get_written] end]
+        config_form_answer
+        set set_ [lindex [c.conn get_written] end]
+        set form [xsearch $set_ pubsub configure x -get node]
+        answer_last result
+        set again [lindex [c.conn get_written] end]
+        answer_last result
+        list [xsearch $get -get @type] [xsearch $get pubsub configure -get @node] \
+            [xsearch $set_ -get @type] \
+            [xsearch $form field @var pubsub#access_model value -get body] \
+            [xsearch $form field @var pubsub#max_items value -get body] \
+            [xsearch $form field @var pubsub#persist_items value -get body] \
+            [xsearch $again pubsub publish item -get @id] \
+            [xsearch $again pubsub publish-options x field @var pubsub#max_items value -get body] \
+            [xsearch $again pubsub publish-options x field @var pubsub#access_model value -get body] \
+            [xsearch $::ans -get @type]
+    } -result {get test:a set whitelist 250 1 x 250 whitelist result}
+
+test pubsub-private-precondition-never-publishes-bare \
+    {a node the server will not configure stays unwritten: the caller hears the refusal, and no publish without options goes out} \
+    {*}$ps_common -body {
+        set ::ans ""
+        c pubsub publishPrivate test:a [j item -id x] $::PRIVATE {apply {{s} { set ::ans $s }}}
+        answer_last error [precondition_error]
+        config_form_answer
+        set req [lindex [c.conn get_written] end]
+        c.conn clear
+        c.conn feed [j iq -type error -id [xsearch $req -get @id] {
+            j error -type cancel { j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        update
+        list [llength [c.conn get_written]] [xsearch $::ans error precondition-not-met -get tag]
+    } -result {0 precondition-not-met}
+
+test pubsub-private-precondition-with-a-text-max-items-falls-back-to-a-number \
+    {a server that refuses max_items=max in the configuration form is asked again with a number} \
+    {*}$ps_common -body {
+        c pubsub publishPrivate test:a [j item -id x] $::PRIVATE {}
+        answer_last error [precondition_error]
+        answer_last result {
+            j pubsub -ns http://jabber.org/protocol/pubsub#owner {
+                j configure -node test:a {
+                    j x -ns jabber:x:data -type form {
+                        j field -var pubsub#max_items -type text-single { j value -body 10 }
+                        j field -var pubsub#access_model -type list-single { j value -body presence }
+                    }
+                }
+            }
+        }
+        set first [xsearch [lindex [c.conn get_written] end] pubsub configure x field @var pubsub#max_items value -get body]
+        answer_last error {
+            j error -type modify { j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }
+        set second [xsearch [lindex [c.conn get_written] end] pubsub configure x field @var pubsub#max_items value -get body]
+        answer_last result
+        set again [lindex [c.conn get_written] end]
+        list $first $second \
+            [xsearch $again pubsub publish-options x field @var pubsub#max_items value -get body]
+    } -result {max 1000 1000}

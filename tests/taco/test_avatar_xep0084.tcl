@@ -1,0 +1,249 @@
+# Tests for taco_avatar against XEP-0084 on the wire: the stanzas our own
+# publish writes (nodes, item ids, base64, <info/> attributes, the image/png
+# every avatar offers), and which of several <info/>s a reader fetches, from
+# the data node or over HTTPS.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+package require sha1
+
+set av_common [tacky_env -mock conn -taco-client {
+    -host test.example.com -port 5222
+    -username user -password pass -resource res
+} -extra-setup {
+    c configure -jid user@test.example.com/res
+    set ::av_updates {}
+    tacky listen avatar <Update> {apply {{ev} {
+        lappend ::av_updates [list [dict get $ev -jid] [dict get $ev -hash]]
+    }}}
+}]
+
+set av_png "\x89PNG\r\n\x1a\n[string repeat \xff\x00 40]"
+set av_jpg "\xff\xd8\xff\xe0jpeg[string repeat \x01 60]"
+set av_hpng [::sha1::sha1 -hex $av_png]
+set av_hjpg [::sha1::sha1 -hex $av_jpg]
+
+proc av_last {} { lindex [c.conn get_written] end }
+
+proc av_ok {} {
+    c.conn feed [j iq -type result -id [xsearch [av_last] -get @id]]
+    update idletasks
+}
+
+proc av_metadata {from infos} {
+    j message -from $from {
+        j event -ns http://jabber.org/protocol/pubsub#event {
+            j items -node urn:xmpp:avatar:metadata {
+                j item -id [lindex [lindex $infos 0] 1] {
+                    j metadata -ns urn:xmpp:avatar:metadata {
+                        foreach i $infos { j info {*}$i }
+                    }
+                }
+            }
+        }
+    }
+}
+
+# -- our own publish ---------------------------------------------------------------
+
+test avatar-publish-png-wire-shape \
+    {a PNG publish writes the data item (id = SHA-1, one unbroken base64 line) and then the metadata item (id = SHA-1) with one info naming it} \
+    {*}$av_common -body {
+        c.conn clear
+        c avatar publish -acc user@test.example.com -data $::av_png -width 96 -height 64
+        set data [av_last]
+        av_ok
+        set meta [av_last]
+        av_ok
+        set b64 [xsearch $data pubsub publish item data -get body]
+        set info [lindex [xsearch $meta pubsub publish item metadata info] 0]
+        list [xsearch $data pubsub publish -get @node] \
+            [expr {[xsearch $data pubsub publish item -get @id] eq $::av_hpng}] \
+            [xsearch $data pubsub publish item data -get ns] \
+            [expr {[string first \n $b64] < 0 && [binary decode base64 $b64] eq $::av_png}] \
+            [xsearch $meta pubsub publish -get @node] \
+            [expr {[xsearch $meta pubsub publish item -get @id] eq $::av_hpng}] \
+            [xsearch $meta pubsub publish item metadata -get ns] \
+            [expr {[dict get $info attrs id] eq $::av_hpng}] \
+            [dict get $info attrs bytes] [dict get $info attrs type] \
+            [dict get $info attrs width] [dict get $info attrs height] \
+            [dict exists $info attrs url]
+    } -result [list urn:xmpp:avatar:data 1 urn:xmpp:avatar:data 1 \
+        urn:xmpp:avatar:metadata 1 urn:xmpp:avatar:metadata 1 \
+        [string length $av_png] image/png 96 64 0]
+
+test avatar-publish-without-a-png-is-refused \
+    {-data that is not image/png, with no -png beside it, writes nothing and answers -onerror (XEP-0084 has every avatar offer an image/png)} \
+    {*}$av_common -body {
+        c.conn clear
+        set ::err ""
+        c avatar publish -acc user@test.example.com -data $::av_jpg -type image/jpeg \
+            -onerror {apply {{m} { set ::err $m }}}
+        list [llength [c.conn get_written]] [string match *image/png* $::err]
+    } -result {0 1}
+
+test avatar-publish-jpeg-carries-its-png \
+    {a JPEG publish with -png writes the PNG's data item first, then the JPEG's, and metadata named by the PNG's hash with both infos, the PNG first; the PNG is what we cache} \
+    {*}$av_common -body {
+        c.conn clear
+        c avatar publish -acc user@test.example.com -data $::av_jpg -type image/jpeg \
+            -width 64 -height 64 -png $::av_png
+        set d1 [av_last]; av_ok
+        set d2 [av_last]; av_ok
+        set meta [av_last]; av_ok
+        list [expr {[xsearch $d1 pubsub publish item -get @id] eq $::av_hpng}] \
+            [expr {[xsearch $d2 pubsub publish item -get @id] eq $::av_hjpg}] \
+            [expr {[xsearch $meta pubsub publish item -get @id] eq $::av_hpng}] \
+            [xsearch $meta pubsub publish item metadata info -gather @type] \
+            [expr {[xsearch $meta pubsub publish item metadata info -gather @id] eq [list $::av_hpng $::av_hjpg]}] \
+            [expr {[c avatar data -hash $::av_hpng] eq $::av_png}] \
+            [expr {$::av_updates eq [list [list user@test.example.com $::av_hpng]]}]
+    } -result {1 1 1 {image/png image/jpeg} 1 1 1}
+
+test avatar-disable-publishes-empty-metadata \
+    {disable publishes a <metadata/> with no info to the metadata node} \
+    {*}$av_common -body {
+        c.conn clear
+        c avatar disable
+        set iq [av_last]
+        list [xsearch $iq pubsub publish -get @node] \
+            [llength [xsearch $iq pubsub publish item metadata]] \
+            [llength [xsearch $iq pubsub publish item metadata info]]
+    } -result {urn:xmpp:avatar:metadata 1 0}
+
+# -- reading several infos -------------------------------------------------------
+
+test avatar-reader-prefers-the-png-info \
+    {of a JPEG info listed before a PNG one, the PNG is recorded and fetched} \
+    {*}$av_common -body {
+        c avatar visible -jid alice@example.com
+        c.conn clear
+        c.conn feed [av_metadata alice@example.com [list \
+            [list -id $::av_hjpg -type image/jpeg -bytes [string length $::av_jpg]] \
+            [list -id $::av_hpng -type image/png -bytes [string length $::av_png]]]]
+        set req [av_last]
+        c.conn feed [j iq -type result -from alice@example.com -id [xsearch $req -get @id] {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:avatar:data {
+                    j item -id $::av_hpng {
+                        j data -ns urn:xmpp:avatar:data -body [binary encode base64 $::av_png]
+                    }
+                }
+            }
+        }]
+        list [expr {[dict get [c avatar metadata -jid alice@example.com] hash] eq $::av_hpng}] \
+            [dict get [c avatar metadata -jid alice@example.com] type] \
+            [expr {[c avatar data -hash $::av_hpng] eq $::av_png}]
+    } -result {1 image/png 1}
+
+test avatar-reader-asks-by-id-when-the-newest-item-is-another-rendition \
+    {when the data node's newest item is not the announced image, the item under its id is asked for} \
+    {*}$av_common -body {
+        c avatar visible -jid alice@example.com
+        c.conn clear
+        c.conn feed [av_metadata alice@example.com [list \
+            [list -id $::av_hpng -type image/png -bytes [string length $::av_png]]]]
+        set req [av_last]
+        c.conn feed [j iq -type result -from alice@example.com -id [xsearch $req -get @id] {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:avatar:data {
+                    j item -id $::av_hjpg {
+                        j data -ns urn:xmpp:avatar:data -body [binary encode base64 $::av_jpg]
+                    }
+                }
+            }
+        }]
+        set again [av_last]
+        c.conn feed [j iq -type result -from alice@example.com -id [xsearch $again -get @id] {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:avatar:data {
+                    j item -id $::av_hpng {
+                        j data -ns urn:xmpp:avatar:data -body [binary encode base64 $::av_png]
+                    }
+                }
+            }
+        }]
+        list [expr {[xsearch $again pubsub items item -get @id] eq $::av_hpng}] \
+            [expr {[c avatar data -hash $::av_hpng] eq $::av_png}] \
+            [c avatar data -hash $::av_hjpg]
+    } -result {1 1 {}}
+
+# The taco's http module, faked: the download asked for, answered with $::av_http.
+proc av_fake_taco {args} {
+    if {[lrange $args 0 1] ne {http download}} { return -code error "fake taco: $args" }
+    set ::av_download [lrange $args 2 end]
+    set o [dict create {*}[lrange $args 2 end]]
+    {*}[dict get $o -command] $::av_http
+}
+
+test avatar-reader-fetches-a-url-info-as-an-automatic-https-download \
+    {an info with only a url is fetched through http download -auto with the size cap, and its bytes kept under the announced id} \
+    {*}$av_common -body {
+        set ::av_http [dict create status 200 size 1 url "" path "" data $::av_png]
+        set saved [c cget -taco]
+        c configure -taco av_fake_taco
+        try {
+            c avatar visible -jid alice@example.com
+            c.conn feed [av_metadata alice@example.com [list \
+                [list -id $::av_hpng -type image/png -bytes [string length $::av_png] \
+                    -url https://example.com/a.png]]]
+        } finally {
+            c configure -taco $saved
+        }
+        set o [dict create {*}$::av_download]
+        list [dict get $o -url] [dict get $o -auto] [dict get $o -acc] [dict get $o -max_bytes] \
+            [expr {[c avatar data -hash $::av_hpng] eq $::av_png}] \
+            [expr {$::av_updates eq [list [list alice@example.com $::av_hpng]]}]
+    } -result {https://example.com/a.png 1 user@test.example.com 1048576 1 1}
+
+test avatar-reader-drops-url-bytes-that-are-not-the-image \
+    {bytes fetched from a url whose SHA-1 is not the announced id are not stored} \
+    {*}$av_common -body {
+        set ::av_http [dict create status 200 size 1 url "" path "" data $::av_jpg]
+        set saved [c cget -taco]
+        c configure -taco av_fake_taco
+        try {
+            c avatar visible -jid alice@example.com
+            c.conn feed [av_metadata alice@example.com [list \
+                [list -id $::av_hpng -type image/png -bytes 10 -url https://example.com/a.png]]]
+        } finally {
+            c configure -taco $saved
+        }
+        list [c avatar data -hash $::av_hpng] $::av_updates
+    } -result {{} {}}
+
+test avatar-reader-never-fetches-a-plain-http-url \
+    {an info whose url is not https is recorded but fetched from nowhere} \
+    {*}$av_common -body {
+        set ::av_download ""
+        set saved [c cget -taco]
+        c configure -taco av_fake_taco
+        try {
+            c avatar visible -jid alice@example.com
+            c.conn clear
+            c.conn feed [av_metadata alice@example.com [list \
+                [list -id $::av_hpng -type image/png -bytes 10 -url http://example.com/a.png]]]
+        } finally {
+            c configure -taco $saved
+        }
+        list $::av_download [llength [c.conn get_written]] \
+            [expr {[dict get [c avatar metadata -jid alice@example.com] hash] eq $::av_hpng}]
+    } -result {{} 0 1}
+
+test avatar-metadata-without-from-is-our-own \
+    {a metadata event with no from is filed under our own bare JID} \
+    {*}$av_common -body {
+        c.conn feed [j message {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:avatar:metadata {
+                    j item -id $::av_hpng {
+                        j metadata -ns urn:xmpp:avatar:metadata {
+                            j info -id $::av_hpng -type image/png -bytes 10
+                        }
+                    }
+                }
+            }
+        }]
+        list [expr {[dict get [c avatar metadata -jid user@test.example.com] hash] eq $::av_hpng}] \
+            [c avatar Meta ""]
+    } -result {1 {}}

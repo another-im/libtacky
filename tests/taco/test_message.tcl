@@ -1,0 +1,7023 @@
+# Unit tests for taco_message
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+
+set acc user@test.example.com
+
+set msg_common [tacky_env -mock conn -account $acc]
+
+# Helper: build a message dict
+proc msg_msg {args} {
+    set defaults {
+        timestamp 1000000 chat_jid alice@example.com
+        from_jid alice@example.com/phone body hello
+        server_id "" own_id "" raw_xml ""
+    }
+    return [dict merge $defaults $args]
+}
+
+# Helper: store messages directly via the message module's messagestore
+proc msg_store {msgs} {
+    $::_client message messagestore store $msgs
+}
+
+# Helper: unwrap {messages bounded} from get
+proc msg_store_latest {jid args} {
+    dict get [$::_client message messagestore get latest $jid {*}$args] messages
+}
+
+# Helper: the last stored row whose columns equal every pair in $match (a dict
+# of column -> value), as a plain column dict ({} if none).
+proc msg_row {match} {
+    set found {}
+    foreach row [$::_client message messagestore rows] {
+        set ok 1
+        dict for {col val} $match {
+            if {[dict get $row $col] ne $val} { set ok 0; break }
+        }
+        if {$ok} { set found $row }
+    }
+    return $found
+}
+
+# Helper: call history and collect result via -command
+proc msg_history {args} {
+    set ::_msg_hist_result {}
+    tacky message history -acc $::acc {*}$args \
+        -command [list apply {{result} { set ::_msg_hist_result $result }}]
+    set ::_msg_hist_result
+}
+
+# Helper: build a MAM <result> node wrapping a message
+proc mam_result {args} {
+    set defaults {id sid1 queryid "" from alice@example.com to "" body hello stamp 2024-01-01T00:00:00Z origin_id "" type ""}
+    set opts [dict merge $defaults $args]
+    set oid [dict get $opts origin_id]
+    set qid [dict get $opts queryid]
+    set rid [dict get $opts id]
+    set toJid [dict get $opts to]
+    set msgType [dict get $opts type]
+    set msgAttrs [list -from [dict get $opts from]]
+    if {$toJid ne ""} {
+        lappend msgAttrs -to $toJid
+    }
+    if {$msgType ne ""} {
+        lappend msgAttrs -type $msgType
+    }
+    if {$oid ne ""} {
+        lappend msgAttrs -id $oid
+    }
+    j result -ns urn:xmpp:mam:2 -id $rid -queryid $qid {
+        j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp [dict get $opts stamp]
+            j message {*}$msgAttrs {
+                j body -body [dict get $opts body]
+            }
+        }
+    }
+}
+
+# A MAM <result/> carrying a ready-made <message/> node.
+proc mam_result_with {id stamp msgNode} {
+    j result -ns urn:xmpp:mam:2 -id $id {
+        j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp $stamp
+            j #as-is $msgNode
+        }
+    }
+}
+
+# Helper: drive one account-catchup page as a whole run. A result with no RSM
+# `first` has no cursor to page from, so it settles the run on its own.
+proc msg_catchup {mamResult} {
+    $::_client message OnCatchup [dict create counts {} mins {} floor ""] 1 $mamResult
+}
+
+# Helper: extract the MAM queryid from the last written IQ
+proc mam_queryid {} {
+    set written [$::_client conn get_written]
+    set iqStanza [lindex $written end]
+    xsearch $iqStanza query -ns urn:xmpp:mam:2 -get @queryid
+}
+
+# Helper: trigger OnReady (sets bound-jid, fires ready)
+proc msg_ready {} {
+    $::_client conn configure -bound-jid user@test.example.com/res
+    $::_client conn fire_ready 0
+}
+
+# Helper: find the MAM IQ among written stanzas (multiple modules write IQs on ready)
+proc mam_catchup_iq {} {
+    foreach stanza [$::_client conn get_written] {
+        if {[xsearch $stanza query -ns urn:xmpp:mam:2] ne ""} {
+            return $stanza
+        }
+    }
+    return ""
+}
+
+# Helper: the MAM query IQ addressed to $toJid. Room archives are queried
+# with the room as `to`, so several queries can be outstanding at once and
+# picking by position isn't safe.
+proc mam_iq_to {toJid} {
+    foreach stanza [$::_client conn get_written] {
+        if {[xsearch $stanza query -ns urn:xmpp:mam:2] ne ""
+            && [xsearch $stanza -get @to] eq $toJid} {
+            return $stanza
+        }
+    }
+    return ""
+}
+
+# Helper: simulate a room join - send it, then feed back the self-presence
+# that makes muc emit <Joined>.
+proc msg_muc_join {room nick} {
+    $::_client muc join -jid $room -nick $nick
+    $::_client conn feed [j presence -from $room/$nick {
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item -role participant -affiliation member
+            j status -code 110
+        }
+    }]
+}
+
+# Helper: complete a catchup by feeding MAM results + fin IQ
+proc msg_catchup_finish {results {complete true}} {
+    msg_mam_finish [mam_catchup_iq] $results $complete
+}
+
+# Helper: how many MAM queries have gone out.
+proc msg_mam_query_count {} {
+    set n 0
+    foreach stanza [$::_client conn get_written] {
+        if {[xsearch $stanza query -ns urn:xmpp:mam:2] ne ""} { incr n }
+    }
+    return $n
+}
+
+# Helper: the most recently written MAM query IQ - the continuation a paging
+# run just asked for, where mam_catchup_iq keeps returning the first one.
+proc msg_last_mam_iq {} {
+    set found ""
+    foreach stanza [$::_client conn get_written] {
+        if {[xsearch $stanza query -ns urn:xmpp:mam:2] ne ""} {
+            set found $stanza
+        }
+    }
+    return $found
+}
+
+# Helper: answer the catchup query, then end the run by giving its
+# continuation an empty page. The archive has nothing more to hand over but
+# never claims the start, which is how a run stops short of it.
+proc msg_catchup_finish_short {results} {
+    msg_catchup_finish $results false
+    msg_mam_finish [msg_last_mam_iq] {} false
+}
+
+# Helper: answer a MAM query IQ with a stanza error of $condition.
+proc msg_mam_fail {iqStanza condition} {
+    set iqId [dict get $iqStanza attrs id]
+    set finAttrs [list -type error -id $iqId]
+    set queriedTo [xsearch $iqStanza -get @to]
+    if {$queriedTo ne ""} { lappend finAttrs -from $queriedTo }
+    $::_client iq feed [j iq {*}$finAttrs {
+        j error -type cancel {
+            j $condition -ns urn:ietf:params:xml:ns:xmpp-stanzas
+        }
+    }]
+}
+
+# Helper: end the account run under way short of now -- its latest page
+# errors, and so does the one retry (LIVENESS.md §4).
+proc msg_catchup_stop_short {} {
+    msg_mam_fail [msg_last_mam_iq] remote-server-timeout
+    msg_mam_fail [msg_last_mam_iq] remote-server-timeout
+}
+
+# Helper: the RSM cursor of a MAM query IQ (`after` or `before`), "" if none.
+proc mam_iq_rsm {iq which} {
+    xsearch $iq query -ns urn:xmpp:mam:2 set -ns http://jabber.org/protocol/rsm $which -get body
+}
+
+# Helper: whether a MAM query IQ carries an RSM element at all of $which.
+proc mam_iq_has_rsm {iq which} {
+    expr {[xsearch $iq query -ns urn:xmpp:mam:2 set -ns http://jabber.org/protocol/rsm $which] ne ""}
+}
+
+# Helper: a data-form field's value in a MAM query IQ, "" if absent.
+proc mam_iq_field {iq var} {
+    set qnode [lindex [xsearch $iq query -ns urn:xmpp:mam:2] 0]
+    foreach f [xsearch $qnode x field] {
+        if {[xsearch $f -get @var] eq $var} {
+            return [xsearch $f value -get body]
+        }
+    }
+    return ""
+}
+
+# Helper: trigger OnReady for a resumed stream (client publishes <Resumed>).
+proc msg_ready_resumed {} {
+    $::_client conn configure -bound-jid user@test.example.com/res
+    $::_client conn fire_ready 1
+}
+
+# Helper: how many message stanzas have been written, ignoring the IQ traffic
+# a catchup run generates on its own.
+proc msg_written_messages {} {
+    set n 0
+    foreach stanza [$::_client conn get_written] {
+        if {[dict get $stanza tag] eq "message"} { incr n }
+    }
+    return $n
+}
+
+# Helper: feed MAM results + fin for one specific query IQ. A room query is
+# addressed to the room, so both its results and its fin must come back from
+# the room - mam drops mismatched results, and iq keys responses on from+id.
+proc msg_mam_finish {iqStanza results {complete true}} {
+    set iqId [dict get $iqStanza attrs id]
+    set qid [xsearch $iqStanza query -ns urn:xmpp:mam:2 -get @queryid]
+    set queriedTo [xsearch $iqStanza -get @to]
+    set archive [expr {$queriedTo ne "" ? $queriedTo : "user@test.example.com"}]
+    set finAttrs [list -type result -id $iqId]
+    if {$queriedTo ne ""} {
+        lappend finAttrs -from $queriedTo
+    }
+
+    foreach rn $results {
+        $::_client mam onResultMessage [j message -from $archive {
+            j #as-is $rn
+        }]
+    }
+
+    set first ""
+    set last ""
+    if {[llength $results] > 0} {
+        set first [xsearch [lindex $results 0] -get @id]
+        set last [xsearch [lindex $results end] -get @id]
+    }
+
+    $::_client iq feed [j iq {*}$finAttrs {
+        j fin -ns urn:xmpp:mam:2 -complete $complete {
+            j set -ns http://jabber.org/protocol/rsm {
+                if {$first ne ""} {
+                    j first -body $first
+                    j last -body $last
+                }
+            }
+        }
+    }]
+}
+
+# Helper: number of MAM query IQs written so far (the fill loop issues one
+# per page, so this counts how many archive pages were requested).
+proc mam_iq_count {} {
+    set n 0
+    foreach stanza [$::_client conn get_written] {
+        if {[xsearch $stanza query -ns urn:xmpp:mam:2] ne ""} { incr n }
+    }
+    return $n
+}
+
+# Helper: respond to the most recently written MAM query IQ. `specs` is a
+# list of dicts, each passed to `mam_result` (with the live queryid filled
+# in) to build a <result>; then a <fin> closes the page. RSM first/last
+# default to the edge result ids; override via -first/-last for a page with
+# no results (so the fill loop still has a cursor to advance from).
+proc msg_mam_respond {specs args} {
+    set opts [dict merge {-complete true -first "" -last ""} $args]
+    set iqStanza ""
+    foreach stanza [$::_client conn get_written] {
+        if {[xsearch $stanza query -ns urn:xmpp:mam:2] ne ""} { set iqStanza $stanza }
+    }
+    set iqId [dict get $iqStanza attrs id]
+    set qid [xsearch $iqStanza query -ns urn:xmpp:mam:2 -get @queryid]
+    set ids {}
+    foreach spec $specs {
+        set rn [mam_result {*}[dict merge $spec [list queryid $qid]]]
+        lappend ids [xsearch $rn -get @id]
+        $::_client mam onResultMessage [j message -from user@test.example.com {
+            j #as-is $rn
+        }]
+    }
+    set first [dict get $opts -first]
+    set last [dict get $opts -last]
+    if {$first eq "" && [llength $ids] > 0} {
+        set first [lindex $ids 0]
+        set last [lindex $ids end]
+    }
+    $::_client iq feed [j iq -type result -id $iqId {
+        j fin -ns urn:xmpp:mam:2 -complete [dict get $opts -complete] {
+            j set -ns http://jabber.org/protocol/rsm {
+                if {$first ne ""} {
+                    j first -body $first
+                    j last -body $last
+                }
+            }
+        }
+    }]
+}
+
+# Helper: prime MAM fulltext field cache (avoids formfields discovery IQ in search tests)
+proc msg_prime_search {{chatJid alice@example.com}} {
+    if {[regexp {(.*)\?join$} $chatJid -> mucjid]} {
+        $::_client mam discover_fields -to $mucjid
+    } else {
+        $::_client mam discover_fields
+    }
+    set iqId [dict get [lindex [$::_client conn get_written] end] attrs id]
+    $::_client iq feed [j iq -type result -id $iqId {
+        j query -ns urn:xmpp:mam:2 {
+            j x -ns jabber:x:data -type form {
+                j field -var FORM_TYPE -type hidden {
+                    j value -body urn:xmpp:mam:2
+                }
+                j field -var with
+                j field -var start
+                j field -var end
+                j field -var withtext
+            }
+        }
+    }]
+}
+
+# Helper: prime the field cache with an archive that advertises no fulltext
+# field - the common case, since few servers implement one.
+proc msg_prime_search_unsupported {} {
+    $::_client mam discover_fields
+    set iqId [dict get [lindex [$::_client conn get_written] end] attrs id]
+    $::_client iq feed [j iq -type result -id $iqId {
+        j query -ns urn:xmpp:mam:2 {
+            j x -ns jabber:x:data -type form {
+                j field -var FORM_TYPE -type hidden {
+                    j value -body urn:xmpp:mam:2
+                }
+                j field -var with
+                j field -var start
+                j field -var end
+            }
+        }
+    }]
+    # No field named: the archive's disco#info is asked (XEP-0431), and it
+    # advertises nothing of the kind.
+    set iqId [dict get [lindex [$::_client conn get_written] end] attrs id]
+    $::_client iq feed [j iq -type result -id $iqId {
+        j query -ns http://jabber.org/protocol/disco#info { j feature -var urn:xmpp:mam:2 }
+    }]
+}
+
+# Helper: how many MAM query IQs have been written
+proc mam_query_count {} {
+    set n 0
+    foreach stanza [$::_client conn get_written] {
+        if {[xsearch $stanza query -ns urn:xmpp:mam:2 -get @queryid] ne ""} {
+            incr n
+        }
+    }
+    return $n
+}
+
+# Helper: call goto and collect result via -command
+proc msg_goto {args} {
+    set ::_msg_goto_result {}
+    tacky message goto -acc $::acc {*}$args \
+        -command [list apply {{result} { set ::_msg_goto_result $result }}]
+    set ::_msg_goto_result
+}
+
+# Helper: call search and collect result via -command
+proc msg_search {args} {
+    set ::_msg_search_result {}
+    tacky message search -acc $::acc {*}$args \
+        -command [list apply {{result} { set ::_msg_search_result $result }}]
+    set ::_msg_search_result
+}
+
+# =============================================================================
+# ParseResultNode
+# =============================================================================
+
+test message-parseresultnode-basic {ParseResultNode extracts all fields} \
+    {*}$msg_common \
+    -body {
+        set rn [mam_result id sid42 from juliet@capulet.li/phone \
+                    body "hello romeo" stamp 2024-06-15T12:30:00Z origin_id oid99]
+        set msg [dict get [$::_client message ParseResultNode $rn chat@example.com] msg]
+        list [dict get $msg server_id] \
+             [dict get $msg from_jid] \
+             [dict get $msg body] \
+             [dict get $msg own_id] \
+             [dict get $msg chat_jid] \
+             [expr {[dict get $msg timestamp] > 0}]
+    } -result {sid42 juliet@capulet.li {hello romeo} {} chat@example.com 1}
+
+test message-parseresultnode-keeps-muc-resource {ParseResultNode keeps resource on MUC chats (resource is the nick)} \
+    {*}$msg_common \
+    -body {
+        set rn [mam_result id sid7 from room@muc.example.com/alice \
+                    body "hi all" stamp 2024-06-15T12:30:00Z]
+        set msg [dict get [$::_client message ParseResultNode $rn room@muc.example.com?join] msg]
+        dict get $msg from_jid
+    } -result {room@muc.example.com/alice}
+
+test message-parseresultnode-keeps-muc-pm-resource {ParseResultNode keeps resource on MUC PM chats} \
+    {*}$msg_common \
+    -body {
+        set rn [mam_result id sid8 from room@muc.example.com/alice \
+                    body "psst" stamp 2024-06-15T12:30:00Z]
+        set msg [dict get [$::_client message ParseResultNode $rn room@muc.example.com/alice] msg]
+        dict get $msg from_jid
+    } -result {room@muc.example.com/alice}
+
+test message-parseresultnode-1to1-captures-from-resource {1:1 from_resource captures the sending client tag} \
+    {*}$msg_common \
+    -body {
+        set rn [mam_result id sid9 from juliet@capulet.li/phone \
+                    body "hi" stamp 2024-06-15T12:30:00Z]
+        set msg [dict get [$::_client message ParseResultNode $rn juliet@capulet.li] msg]
+        dict get $msg from_resource
+    } -result {phone}
+
+test message-parseresultnode-muc-empty-from-resource {MUC from_resource is empty (nick already lives in from_jid)} \
+    {*}$msg_common \
+    -body {
+        set rn [mam_result id sid10 from room@muc.example.com/alice \
+                    body "hi" stamp 2024-06-15T12:30:00Z]
+        set msg [dict get [$::_client message ParseResultNode $rn room@muc.example.com?join] msg]
+        dict get $msg from_resource
+    } -result {}
+
+# =============================================================================
+# Live message receiving
+# =============================================================================
+
+test message-live-fields {stored live message has correct fields} \
+    {*}$msg_common \
+    -body {
+        $::_client conn feed [j message -type chat -id orig7 -from alice@example.com/phone {
+            j body -body hi
+            j stanza-id -ns urn:xmpp:sid:0 -id srv42 -by user@test.example.com
+        }]
+        set msg [lindex [msg_store_latest alice@example.com] 0]
+        list [dict get $msg chat_jid] \
+             [dict get $msg from_jid] \
+             [dict get $msg content body] \
+             [dict get $msg server_id] \
+             [dict get $msg own_id] \
+             [expr {[dict get $msg timestamp] > 0}] \
+             [expr {[dict get $msg raw_xml] ne ""}]
+    } -result {alice@example.com alice@example.com hi srv42 {} 1 1}
+
+test message-live-delayed-uses-stamp {an offline message the server stamped right after we came online keeps the server's stamp} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        $::_client conn feed [j message -type chat -from alice@example.com/phone {
+            j body -body "offline msg"
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp 2024-06-15T12:00:00Z
+        }]
+        set msg [lindex [msg_store_latest alice@example.com] 0]
+        set expected [ParseTimestamp 2024-06-15T12:00:00Z]
+        expr {[dict get $msg timestamp] == $expected}
+    } -result {1}
+
+test message-live-unparseable-stamp-uses-arrival \
+    {a delay stamp we cannot parse falls back to arrival time} \
+    {*}$msg_common \
+    -body {
+        set before [clock microseconds]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone {
+            j body -body "bad stamp"
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp 9999999999999-13-45T99:99:99Z
+        }]
+        set msg [lindex [msg_store_latest alice@example.com] 0]
+        list [dict get $msg content body] \
+             [expr {[dict get $msg timestamp] >= $before}]
+    } -result {{bad stamp} 1}
+
+test message-live-sender-stamp-in-the-future-uses-arrival \
+    {a stamp of 2099 the sender wrote itself is not the row time, so it cannot pin the chat} \
+    {*}$msg_common \
+    -body {
+        set before [clock microseconds]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone {
+            j body -body "from the future"
+            j delay -ns urn:xmpp:delay -from alice@example.com/phone -stamp 2099-01-01T00:00:00Z
+        }]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone {
+            j body -body "no from"
+            j delay -ns urn:xmpp:delay -stamp 2099-01-01T00:00:00Z
+        }]
+        set after [clock microseconds]
+        lmap m [msg_store_latest alice@example.com] {
+            list [dict get $m content body] \
+                [expr {[dict get $m timestamp] >= $before && [dict get $m timestamp] <= $after}]
+        }
+    } -result {{{from the future} 1} {{no from} 1}}
+
+test message-live-sender-stamp-in-1970-uses-arrival \
+    {a stamp of 1970 from a stranger's own delay does not bury the message} \
+    {*}$msg_common \
+    -body {
+        set before [clock microseconds]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone {
+            j body -body "old"
+            j delay -ns urn:xmpp:delay -from example.com -stamp 1970-01-02T00:00:00Z
+        }]
+        set msg [lindex [msg_store_latest alice@example.com] 0]
+        expr {[dict get $msg timestamp] >= $before}
+    } -result {1}
+
+test message-live-server-stamp-in-the-future-is-clamped-to-now \
+    {even our own server's stamp is never later than the arrival} \
+    {*}$msg_common \
+    -body {
+        $::_client conn feed [j message -type chat -from alice@example.com/phone {
+            j body -body "skewed"
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp 2099-01-01T00:00:00Z
+        }]
+        set after [clock microseconds]
+        set msg [lindex [msg_store_latest alice@example.com] 0]
+        expr {[dict get $msg timestamp] <= $after}
+    } -result {1}
+
+test message-live-room-stamp-honoured-occupant-stamp-not \
+    {a room's history stamp is the row time, a stamp an occupant wrote is not} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        msg_muc_join room@muc.example.com me
+        set before [clock microseconds]
+        $::_client conn feed [j message -type groupchat -from room@muc.example.com/alice {
+            j body -body "history"
+            j delay -ns urn:xmpp:delay -from room@muc.example.com -stamp 2024-01-01T10:00:00Z
+        }]
+        $::_client conn feed [j message -type groupchat -from room@muc.example.com/bob {
+            j body -body "forged"
+            j delay -ns urn:xmpp:delay -from bob@example.com -stamp 2024-01-01T11:00:00Z
+        }]
+        set rows [msg_store_latest room@muc.example.com?join]
+        lmap m $rows {
+            list [dict get $m content body] \
+                [expr {[dict get $m timestamp] == [ParseTimestamp 2024-01-01T10:00:00Z]
+                       ? "stamp" : ([dict get $m timestamp] >= $before ? "arrival" : "?")}]
+        }
+    } -result {{history stamp} {forged arrival}}
+
+test message-live-forged-server-delay-outside-the-offline-window-uses-arrival \
+    {a 1:1 peer writing our server's domain in its own <delay/> does not backdate its message} \
+    {*}$msg_common \
+    -body {
+        # No fresh session, so no offline flush: the stamp is the peer's.
+        set before [clock microseconds]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone {
+            j body -body "backdated"
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp 1970-01-02T00:00:00Z
+        }]
+        expr {[dict get [lindex [msg_store_latest alice@example.com] 0] timestamp] >= $before}
+    } -result {1}
+
+test message-live-forged-server-delay-after-the-offline-flush-uses-arrival \
+    {once a live message has arrived the offline flush is over, and a server-looking stamp after it is the peer's} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        $::_client conn feed [j message -type chat -id live1 -from bob@example.com/pc {
+            j body -body "live"
+        }]
+        set before [clock microseconds]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone {
+            j body -body "backdated"
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp 1970-01-02T00:00:00Z
+        }]
+        expr {[dict get [lindex [msg_store_latest alice@example.com] 0] timestamp] >= $before}
+    } -result {1}
+
+test message-live-offline-window-closes-by-itself \
+    {the offline window ends on its timer, after which a server-looking stamp is the peer's} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        $::_client message CloseOfflineWindow
+        set before [clock microseconds]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone {
+            j body -body "late"
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp 2024-06-15T12:00:00Z
+        }]
+        expr {[dict get [lindex [msg_store_latest alice@example.com] 0] timestamp] >= $before}
+    } -result {1}
+
+# A stamp a minute old, as the server writes one on a queued stanza.
+proc msg_recent_stamp {{ago 60}} {
+    clock format [expr {[clock seconds] - $ago}] -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC
+}
+
+test message-live-resumed-queue-keeps-our-account-stamp \
+    {a peer's message the server queued while the link was down and resent on resume keeps the stamp Prosody writes with our bare JID} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        msg_ready_resumed
+        set stamp [msg_recent_stamp]
+        $::_client conn feed [j message -type chat -id q1 -from alice@example.com/phone {
+            j body -body "sent while we were away"
+            j delay -ns urn:xmpp:delay -from user@test.example.com -stamp $stamp
+        }]
+        expr {[dict get [lindex [msg_store_latest alice@example.com] 0] timestamp] == [ParseTimestamp $stamp]}
+    } -result {1}
+
+test message-live-resumed-queue-keeps-our-domain-stamp \
+    {a peer's message resent on resume with the stamp ejabberd writes with our domain keeps it, long after the fresh session's offline flush} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        $::_client conn feed [j message -type chat -id l1 -from bob@example.com/pc { j body -body live }]
+        msg_ready_resumed
+        set stamp [msg_recent_stamp]
+        $::_client conn feed [j message -type chat -id q2 -from alice@example.com/phone {
+            j body -body "queued"
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp $stamp
+        }]
+        expr {[dict get [lindex [msg_store_latest alice@example.com] 0] timestamp] == [ParseTimestamp $stamp]}
+    } -result {1}
+
+test message-live-resumed-stamp-before-the-session-uses-arrival \
+    {a resent stamp from before the resumed session began is no queued stanza's, and the row gets the arrival time} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        msg_ready_resumed
+        set before [clock microseconds]
+        $::_client conn feed [j message -type chat -id q3 -from alice@example.com/phone {
+            j body -body "backdated"
+            j delay -ns urn:xmpp:delay -from user@test.example.com -stamp 1970-01-02T00:00:00Z
+        }]
+        expr {[dict get [lindex [msg_store_latest alice@example.com] 0] timestamp] >= $before}
+    } -result {1}
+
+test message-live-resume-window-ends-with-the-first-live-message \
+    {once a message with no server stamp arrives after a resume the queue is over, and a server-looking stamp after it is the peer's} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        msg_ready_resumed
+        $::_client conn feed [j message -type chat -id l2 -from bob@example.com/pc { j body -body live }]
+        set before [clock microseconds]
+        $::_client conn feed [j message -type chat -id q4 -from alice@example.com/phone {
+            j body -body "late"
+            j delay -ns urn:xmpp:delay -from user@test.example.com -stamp [msg_recent_stamp]
+        }]
+        expr {[dict get [lindex [msg_store_latest alice@example.com] 0] timestamp] >= $before}
+    } -result {1}
+
+test message-live-forged-own-account-delay-uses-arrival \
+    {a peer writing our own bare JID in its <delay/> does not backdate its message} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        set before [clock microseconds]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone {
+            j body -body "as if from us"
+            j delay -ns urn:xmpp:delay -from user@test.example.com -stamp 1970-01-02T00:00:00Z
+        }]
+        expr {[dict get [lindex [msg_store_latest alice@example.com] 0] timestamp] >= $before}
+    } -result {1}
+
+test message-live-forged-room-delay-after-the-subject-uses-arrival \
+    {a room stamp on a groupchat after the room's subject ended its history is an occupant's forgery} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        msg_muc_join room@muc.example.com me
+        $::_client conn feed [j message -type groupchat -from room@muc.example.com/alice {
+            j subject -body "topic"
+        }]
+        set before [clock microseconds]
+        $::_client conn feed [j message -type groupchat -from room@muc.example.com/mallory {
+            j body -body "backdated"
+            j delay -ns urn:xmpp:delay -from room@muc.example.com -stamp 1970-01-02T00:00:00Z
+        }]
+        expr {[dict get [lindex [msg_store_latest room@muc.example.com?join] 0] timestamp] >= $before}
+    } -result {1}
+
+test message-live-forged-room-delay-after-a-live-groupchat-uses-arrival \
+    {a groupchat the room did not stamp ends the history, even with no subject} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        msg_muc_join room@muc.example.com me
+        $::_client conn feed [j message -type groupchat -from room@muc.example.com/alice {
+            j body -body "live"
+        }]
+        set before [clock microseconds]
+        $::_client conn feed [j message -type groupchat -from room@muc.example.com/mallory {
+            j body -body "backdated"
+            j delay -ns urn:xmpp:delay -from room@muc.example.com -stamp 1970-01-02T00:00:00Z
+        }]
+        set rows [msg_store_latest room@muc.example.com?join]
+        expr {[dict get [lindex $rows end] timestamp] >= $before}
+    } -result {1}
+
+test message-live-room-delay-on-a-pm-uses-arrival \
+    {a private message is no part of the room's history: a room stamp on it is the occupant's} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        $::_client message CloseOfflineWindow
+        msg_muc_join room@muc.example.com me
+        set before [clock microseconds]
+        $::_client conn feed [j message -type chat -from room@muc.example.com/mallory {
+            j body -body "pm"
+            j x -ns http://jabber.org/protocol/muc#user
+            j delay -ns urn:xmpp:delay -from room@muc.example.com -stamp 1970-01-02T00:00:00Z
+        }]
+        expr {[dict get [lindex [msg_store_latest room@muc.example.com/mallory] 0] timestamp] >= $before}
+    } -result {1}
+
+test message-live-no-body-ignored {message without body is not stored} \
+    {*}$msg_common \
+    -body {
+        $::_client conn feed [j message -type chat -from alice@example.com/phone {
+            j active -ns http://jabber.org/protocol/chatstates
+        }]
+        llength [msg_store_latest alice@example.com]
+    } -result {0}
+
+test message-live-pubsub-not-stored {PubSub messages are dispatched, not stored} \
+    {*}$msg_common \
+    -body {
+        set got 0
+        $::_client pubsub handler urn:xmpp:avatar:metadata \
+            [list apply {{stanza} { set ::got 1 }}]
+        $::_client conn feed [j message -from alice@example.com {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:avatar:metadata
+            }
+        }]
+        list $got [llength [msg_store_latest alice@example.com]]
+    } -result {1 0}
+
+test message-live-server-id-not-timestamp {server_id in DB is the stanza-id, not the timestamp} \
+    {*}$msg_common \
+    -body {
+        $::_client conn feed [j message -type chat -from alice@example.com/phone {
+            j body -body hi
+            j stanza-id -ns urn:xmpp:sid:0 -id srv42 -by user@test.example.com
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp 2024-06-15T12:00:00Z
+        }]
+        set r [msg_row {chat_jid alice@example.com kind message}]
+        set sid [dict get $r server_id]
+        set ts  [dict get $r timestamp]
+        set xml [dict get $r raw_xml]
+        list [expr {$sid eq "srv42"}] \
+             [expr {$sid ne $ts}] \
+             [string match {*<message*} $xml]
+    } -result {1 1 1}
+
+# Our account's disco#info answer, advertising $features.
+proc msg_own_features {features} {
+    $::_client message OnOwnFeatures [j iq -type result {
+        j query -ns http://jabber.org/protocol/disco#info {
+            foreach f $features { j feature -var $f }
+        }
+    }]
+}
+
+test message-live-stanza-id-of-an-account-without-sid-ignored \
+    {a stanza-id by our account is not taken when our account advertises neither urn:xmpp:sid:0 nor MAM} \
+    {*}$msg_common \
+    -body {
+        msg_own_features {http://jabber.org/protocol/disco#info}
+        $::_client conn feed [j message -type chat -id m1 -from alice@example.com/phone {
+            j body -body hi
+            j stanza-id -ns urn:xmpp:sid:0 -id forged -by user@test.example.com
+        }]
+        dict get [lindex [msg_store_latest alice@example.com] 0] server_id
+    } -result {}
+
+test message-live-stanza-id-of-an-account-with-sid-kept \
+    {a stanza-id by our account is its archive's when the account advertises urn:xmpp:sid:0} \
+    {*}$msg_common \
+    -body {
+        msg_own_features {urn:xmpp:sid:0}
+        $::_client conn feed [j message -type chat -id m1 -from alice@example.com/phone {
+            j body -body hi
+            j stanza-id -ns urn:xmpp:sid:0 -id srv1 -by user@test.example.com
+        }]
+        dict get [lindex [msg_store_latest alice@example.com] 0] server_id
+    } -result {srv1}
+
+test message-live-stanza-id-taken-on-trust-is-taken-back \
+    {an id taken while the account's features were unknown leaves its row when they turn out to lack sid} \
+    {*}$msg_common \
+    -body {
+        $::_client conn feed [j message -type chat -id m1 -from alice@example.com/phone {
+            j body -body hi
+            j stanza-id -ns urn:xmpp:sid:0 -id forged -by user@test.example.com
+        }]
+        set before [dict get [lindex [msg_store_latest alice@example.com] 0] server_id]
+        msg_own_features {http://jabber.org/protocol/disco#info}
+        list $before [dict get [lindex [msg_store_latest alice@example.com] 0] server_id]
+    } -result {forged {}}
+
+test message-live-stanza-id-kept-when-the-disco-answer-says-nothing \
+    {a disco#info result with no <query/> is no answer: the ids taken on trust stay} \
+    {*}$msg_common \
+    -body {
+        $::_client conn feed [j message -type chat -id m1 -from alice@example.com/phone {
+            j body -body hi
+            j stanza-id -ns urn:xmpp:sid:0 -id srv1 -by user@test.example.com
+        }]
+        $::_client message OnOwnFeatures [j iq -type result]
+        dict get [lindex [msg_store_latest alice@example.com] 0] server_id
+    } -result {srv1}
+
+test message-own-features-asked-once-when-first-needed \
+    {our account's disco#info is asked by this module when a stanza-id first needs it, once} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        set own {apply {{} {
+            set n 0
+            foreach st [$::_client conn get_written] {
+                if {[llength [xsearch $st query -ns http://jabber.org/protocol/disco#info]]
+                        && [xsearch $st -get @to] eq "user@test.example.com"} { incr n }
+            }
+            return $n
+        }}}
+        set atReady [{*}$own]
+        foreach id {m1 m2} {
+            $::_client conn feed [j message -type chat -id $id -from alice@example.com/phone {
+                j body -body "hi $id"
+                j stanza-id -ns urn:xmpp:sid:0 -id s$id -by user@test.example.com
+            }]
+        }
+        # Other modules ask it at <Ready> for their own reasons (avatar.tcl);
+        # this module adds one question, when the first id needs it.
+        expr {[{*}$own] - $atReady}
+    } -result {1}
+
+test message-live-room-stanza-id-needs-the-rooms-sid \
+    {a room's stanza-id is kept when its disco#info advertises urn:xmpp:sid:0, and dropped (and taken back) when it does not} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        msg_muc_join room@muc.example.com me
+        msg_muc_join room2@muc.example.com me
+        foreach room {room@muc.example.com room2@muc.example.com} id {r1 r2} {
+            $::_client conn feed [j message -type groupchat -from $room/alice {
+                j body -body hi
+                j stanza-id -ns urn:xmpp:sid:0 -id $id -by $room
+            }]
+        }
+        set asked {}
+        foreach st [$::_client conn get_written] {
+            if {[llength [xsearch $st query -ns http://jabber.org/protocol/disco#info]]
+                    && [string match room* [xsearch $st -get @to]]} {
+                lappend asked [xsearch $st -get @to]
+                set feats [expr {[xsearch $st -get @to] eq "room@muc.example.com" ? "urn:xmpp:sid:0" : "http://jabber.org/protocol/muc"}]
+                $::_client iq feed [j iq -type result -id [xsearch $st -get @id] -from [xsearch $st -get @to] {
+                    j query -ns http://jabber.org/protocol/disco#info { j feature -var $feats }
+                }]
+            }
+        }
+        $::_client conn feed [j message -type groupchat -from room2@muc.example.com/alice {
+            j body -body again
+            j stanza-id -ns urn:xmpp:sid:0 -id r3 -by room2@muc.example.com
+        }]
+        list [lsort $asked] \
+            [dict get [lindex [msg_store_latest room@muc.example.com?join] 0] server_id] \
+            [lmap m [msg_store_latest room2@muc.example.com?join] { dict get $m server_id }]
+    } -result {{room2@muc.example.com room@muc.example.com} r1 {{} {}}}
+
+test message-live-foreign-stanza-id-ignored \
+    {a <stanza-id> stamped by anyone but our archive is not the server_id} \
+    {*}$msg_common \
+    -body {
+        $::_client conn feed [j message -type chat -from alice@example.com/phone {
+            j body -body hi
+            j stanza-id -ns urn:xmpp:sid:0 -id forged -by alice@example.com
+        }]
+        dict get [lindex [msg_store_latest alice@example.com] 0] server_id
+    } -result {}
+
+test message-live-stanza-id-picks-archive-owner \
+    {the archive owner's <stanza-id> wins over one injected ahead of it} \
+    {*}$msg_common \
+    -body {
+        $::_client conn feed [j message -type chat -from alice@example.com/phone {
+            j body -body hi
+            j stanza-id -ns urn:xmpp:sid:0 -id forged -by alice@example.com
+            j stanza-id -ns urn:xmpp:sid:0 -id genuine -by user@test.example.com
+        }]
+        dict get [lindex [msg_store_latest alice@example.com] 0] server_id
+    } -result {genuine}
+
+test message-mam-server-id-not-timestamp {MAM result server_id in DB is archive ID, not timestamp} \
+    {*}$msg_common \
+    -body {
+        set result {}
+        tacky message history -acc $acc -chat alice@example.com -limit 5 \
+            -command [list apply {{r} { set ::result $r }}]
+
+        set iqId [dict get [lindex [$::_client conn get_written] end] attrs id]
+        set qid [mam_queryid]
+
+        $::_client mam onResultMessage [j message -from user@test.example.com {
+            j #as-is [mam_result id archive-uuid-42 queryid $qid \
+                from alice@example.com/phone body "mam msg" \
+                stamp 2024-06-15T12:00:00Z]
+        }]
+
+        $::_client iq feed [j iq -type result -id $iqId {
+            j fin -ns urn:xmpp:mam:2 -complete true {
+                j set -ns http://jabber.org/protocol/rsm {
+                    j first -body archive-uuid-42
+                    j last -body archive-uuid-42
+                }
+            }
+        }]
+
+        set r [msg_row {chat_jid alice@example.com kind message}]
+        set sid [dict get $r server_id]
+        set ts  [dict get $r timestamp]
+        set xml [dict get $r raw_xml]
+        list [expr {$sid eq "archive-uuid-42"}] \
+             [expr {$sid ne $ts}] \
+             [string match {*<message*} $xml]
+    } -result {1 1 1}
+
+test message-live-emits-event {incoming message emits message <New>} \
+    {*}$msg_common \
+    -body {
+        set ::_got {}
+        tacky listen message <New> {apply {{ev} {
+            set ::_got $ev
+        }}}
+        $::_client conn feed [j message -type chat -from alice@example.com/phone {
+            j body -body "event test"
+        }]
+        list [dict get $_got -jid] \
+             [dict get $_got -message from_jid] \
+             [dict get $_got -message content body]
+    } -result {alice@example.com alice@example.com {event test}}
+
+test message-live-dup-no-event {duplicate message does not emit <New>} \
+    {*}$msg_common \
+    -body {
+        set ::_count 0
+        tacky listen message <New> {apply {{ev} {
+            incr ::_count
+        }}}
+        set stanza [j message -type chat -from alice@example.com/phone \
+            -id dup-test {
+            j body -body "dup test"
+            j stanza-id -ns urn:xmpp:sid:0 -id sid-dup1
+        }]
+        $::_client conn feed $stanza
+        $::_client conn feed $stanza
+        set ::_count
+    } -result {1}
+
+# =============================================================================
+# Send (outgoing -> pending -> confirmed)
+# =============================================================================
+
+test message-send-stored-as-pending {sent message stored with empty server_id and pending status} \
+    {*}$msg_common \
+    -body {
+        # Plaintext-path test — OMEMO defaults on, so disable it here.
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        tacky message send -acc $acc -chat alice@example.com -body "outgoing"
+        set msg [lindex [msg_store_latest alice@example.com] 0]
+        list [dict get $msg server_id] \
+             [dict get $msg server_status] \
+             [expr {[dict get $msg own_id] ne ""}]
+    } -result {{} pending 1}
+
+# The message row dict carries `encryption` (intent) and `fail_reason`
+# (why a send failed) so the GUI can tell "couldn't encrypt" from a
+# delivery failure and render the right resend affordance. fail_reason
+# is distinct from encryption — outcome vs intent.
+test message-row-exposes-encryption-and-failreason \
+    {get row dicts include the encryption stamp and fail_reason} \
+    {*}$msg_common \
+    -body {
+        msg_store [list \
+            [msg_msg chat_jid alice@example.com body clear own_id o1 \
+                encryption "" fail_reason ""] \
+            [msg_msg chat_jid alice@example.com body secret own_id o2 \
+                encryption omemo server_status failed fail_reason encrypt]]
+        set rows [msg_store_latest alice@example.com]
+        set r0 [lindex $rows 0]
+        set r1 [lindex $rows 1]
+        list \
+            [dict get $r0 encryption] [dict get $r0 fail_reason] \
+            [dict get $r1 encryption] [dict get $r1 fail_reason]
+    } -result {{} {} omemo encrypt}
+
+# Incoming encryption stamp comes from the decrypt path's `decrypted` key,
+# not the EME marker. A peer can put an EME marker on a cleartext body, so
+# reading it would show the lock on an unencrypted message.
+test message-incoming-decrypted-stamps-encryption \
+    {ParseMessage stamps encryption='omemo' only for decrypted nodes} \
+    {*}$msg_common \
+    -body {
+        set decryptedNode [j message -from alice@example.com/x -type chat {
+            j body -body "secret"
+            j encryption -ns urn:xmpp:eme:0 \
+                -namespace eu.siacs.conversations.axolotl -name OMEMO
+        }]
+        dict set decryptedNode decrypted 1
+        # Same stanza off the wire: EME marker, but never decrypted.
+        set spoofedNode [j message -from alice@example.com/x -type chat {
+            j body -body "not really encrypted"
+            j encryption -ns urn:xmpp:eme:0 \
+                -namespace eu.siacs.conversations.axolotl -name OMEMO
+        }]
+        set plainNode [j message -from alice@example.com/x -type chat {
+            j body -body "hi there"
+        }]
+        set m1 [$::_client message ParseMessage $decryptedNode \
+            -chat_jid alice@example.com -timestamp 1000 -server_id ""]
+        set m2 [$::_client message ParseMessage $spoofedNode \
+            -chat_jid alice@example.com -timestamp 1001 -server_id ""]
+        set m3 [$::_client message ParseMessage $plainNode \
+            -chat_jid alice@example.com -timestamp 1002 -server_id ""]
+        list decrypted [dict get $m1 encryption] \
+            spoofed [dict get $m2 encryption] \
+            plain [dict get $m3 encryption]
+    } -result {decrypted omemo spoofed {} plain {}}
+
+# raw_xml stores the readable form, never ciphertext: for OMEMO that's
+# the real body + EME marker (the wire stanza, with <encrypted>, is
+# separate); for plaintext just the body.
+test message-readable-form-not-ciphertext \
+    {readable mode yields body (+EME for omemo), never <encrypted>} \
+    {*}$msg_common \
+    -body {
+        set om [$::_client message BuildMessageStanza readable bob@example.com \
+            "secret text" o1 chat bob@example.com omemo]
+        set pl [$::_client message BuildMessageStanza readable bob@example.com \
+            "hi there" o2 chat bob@example.com ""]
+        list \
+            om_body [xsearch $om body -get body] \
+            om_eme [xsearch $om encryption -ns urn:xmpp:eme:0 -get @namespace] \
+            om_noct [llength [xsearch $om encrypted]] \
+            pl_body [xsearch $pl body -get body] \
+            pl_noeme [llength [xsearch $pl encryption]]
+    } -result {om_body {secret text} om_eme eu.siacs.conversations.axolotl om_noct 0 pl_body {hi there} pl_noeme 0}
+
+# Self-echo dedup: our own message coming back (self-chat, carbon, MAM)
+# carries the @id we set on send, so ExtractEnvelopeIds derives own_id
+# from it (for stanzas from our own bare JID) and messagestore dedups
+# against the sent row instead of showing a duplicate. Keyed on @id, not
+# <origin-id>.
+test message-extractenvelopeids-ownid-from-id-when-from-self \
+    {ExtractEnvelopeIds sets own_id from @id for our own stanzas, '' for peers} \
+    {*}$msg_common -body {
+        set mine [j message -from $acc/phone -to bob@example.com -type chat \
+                -id uuid-mine { j body -body "from my phone" }]
+        set peer [j message -from bob@example.com/x -to $acc -type chat \
+                -id peer-id { j body -body "from bob" }]
+        lassign [$::_client message ExtractEnvelopeIds $mine bob@example.com] \
+            _s1 own1 _o1
+        lassign [$::_client message ExtractEnvelopeIds $peer bob@example.com] \
+            _s2 own2 _o2
+        list mine $own1 peer $own2
+    } -result {mine uuid-mine peer {}}
+
+test message-self-echo-dedups-not-duplicate \
+    {an echo of our own message (same @id) confirms the sent row, no new row} \
+    {*}$msg_common -body {
+        # The row we stored on send (pending, on the wire).
+        msg_store [list [msg_msg chat_jid bob@example.com body "hello" \
+            from_jid $acc own_id uuid-7 server_status pending \
+           ]]
+        # The echo comes back from our own jid (carbon / MAM) with same @id
+        # and a server stanza-id; ExtractEnvelopeIds derives own_id from @id,
+        # which ParseMessage carries through.
+        set echo [j message -from $acc/phone -to bob@example.com -type chat \
+                -id uuid-7 {
+            j body -body "hello"
+            j stanza-id -ns urn:xmpp:sid:0 -id srv-99 -by user@test.example.com
+        }]
+        lassign [$::_client message ExtractEnvelopeIds $echo bob@example.com] \
+            sid ownId originId
+        set m [$::_client message ParseMessage $echo \
+            -chat_jid bob@example.com -timestamp 2000 \
+            -server_id $sid -own_id $ownId -origin_id $originId]
+        set res [$::_client message messagestore store [list $m]]
+        set rows [msg_store_latest bob@example.com]
+        list nrows [llength $rows] \
+            inserted [llength [dict get $res inserted]] \
+            confirmed [llength [dict get $res confirmed]] \
+            status [dict get [lindex $rows 0] server_status]
+    } -result {nrows 1 inserted 0 confirmed 1 status {}}
+
+# resend: user-driven retry. Default honors the row's stamped
+# encryption; -plaintext downgrades (the only path that may).
+
+test message-resend-plaintext-downgrades \
+    {resend -plaintext rewrites the stamp to '' and sends cleartext} \
+    {*}$msg_common \
+    -body {
+        # Synthetic stuck OMEMO message: stamped omemo, never wire-built.
+        msg_store [list [msg_msg chat_jid alice@example.com body "secret" \
+            from_jid $acc own_id oid-pt server_status pending \
+            encryption omemo]]
+        set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        set before [llength [$::_client conn get_written]]
+        tacky message resend -acc $acc -chat alice@example.com \
+            -timestamp $ts -plaintext 1
+        set last [lindex [$::_client conn get_written] end]
+        set enc [dict get [msg_row [list timestamp $ts]] encryption]
+        list enc $enc \
+            has_body [expr {[llength [xsearch $last body]] > 0}] \
+            has_enc [expr {[llength [xsearch $last encrypted]] > 0}] \
+            wrote [expr {[llength [$::_client conn get_written]] > $before}]
+    } -result {enc {} has_body 1 has_enc 0 wrote 1}
+
+test message-resend-plaintext-status-carries-stamp \
+    {the downgrade rides the <Status>, so the row loses its padlock} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid alice@example.com body "secret" \
+            from_jid $acc own_id oid-ps server_status pending \
+            encryption omemo]]
+        set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        set ::_st {}
+        set tag [tacky listen message <Status> {apply {{ev} {
+            lappend ::_st [expr {[dict exists $ev -encryption]
+                ? [list enc [dict get $ev -encryption]] : "no-enc"}]
+        }}}]
+        tacky message resend -acc $acc -chat alice@example.com \
+            -timestamp $ts -plaintext 1
+        tacky unlisten $tag
+        set ::_st
+    } -result {{enc {}}}
+
+test message-resend-honors-stamp \
+    {plain resend re-attempts OMEMO (no silent downgrade)} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid alice@example.com body "secret" \
+            from_jid $acc own_id oid-st server_status pending \
+            encryption omemo]]
+        set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        set before [llength [$::_client conn get_written]]
+        tacky message resend -acc $acc -chat alice@example.com \
+            -timestamp $ts
+        set r [msg_row [list timestamp $ts]]
+        # Store is uninitialised here (no OnReady), so encrypt is
+        # NOT_READY: the row stays pending, NOT downgraded to plaintext
+        # (encryption still 'omemo', nothing written to the wire).
+        list status [dict get $r server_status] enc [dict get $r encryption] \
+            wrote [expr {[llength [$::_client conn get_written]] > $before}]
+    } -result {status pending enc omemo wrote 0}
+
+# Fail-closed against a dropped stamp: if the in-flight retry dict loses
+# its `encryption` field (e.g. crossing a thread/process bridge) the
+# stored row is still authoritative. A row stamped omemo must stay omemo
+# and fail closed (NOT_READY here, store uninit) rather than going out in
+# cleartext - the downgrade we observed in the wild.
+test message-retrysend-missing-stamp-no-downgrade \
+    {RetrySend reads the omemo stamp from the DB when the dict drops it} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid alice@example.com body "secret" \
+            from_jid $acc own_id oid-drop server_status pending \
+            encryption omemo]]
+        set before [llength [$::_client conn get_written]]
+        # Dict deliberately omits `encryption` - the bridge-drop case.
+        $::_client message RetrySend [dict create \
+            chat_jid alice@example.com body "secret" own_id oid-drop]
+        set r [msg_row {own_id oid-drop}]
+        list status [dict get $r server_status] enc [dict get $r encryption] \
+            wrote [expr {[llength [$::_client conn get_written]] > $before}]
+    } -result {status pending enc omemo wrote 0}
+
+# OnOmemoSelfReady must retry only sends that aren't currently in flight -
+# never one SM is still holding, which would duplicate it.
+test message-omemo-selfready-skips-on-wire \
+    {OnOmemoSelfReady leaves in-flight rows alone (no double-send)} \
+    {*}$msg_common \
+    -body {
+        # Plaintext row already written and awaiting ack.
+        msg_store [list [msg_msg chat_jid alice@example.com body clear \
+            from_jid $acc own_id o-clear server_status pending \
+            encryption ""]]
+        $::_client message MarkWired o-clear
+        # OMEMO row that never reached the wire (encrypt NOT_READY).
+        msg_store [list [msg_msg chat_jid bob@example.com body secret \
+            from_jid $acc own_id o-omemo server_status pending \
+            encryption omemo]]
+        set before [llength [$::_client conn get_written]]
+        $::_client message OnOmemoSelfReady
+        # In-flight plaintext row not re-sent; the omemo row retries but
+        # NOT_READYs (store uninit), so the wire count is unchanged.
+        expr {[llength [$::_client conn get_written]] - $before}
+    } -result {0}
+
+# The omemo scopes feed the warm retry ticks, so they must exclude rows SM
+# is still holding - re-sending one would duplicate it. (The sibling test
+# above can't prove this: its in-flight row is plaintext, so the scope's
+# encryption filter excludes it regardless.)
+test message-pendingsends-omemo-scope-excludes-in-flight \
+    {parked-omemo skips an OMEMO row that is in flight} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid alice@example.com body wired \
+            from_jid $acc own_id o-wired server_status pending \
+            encryption omemo timestamp 1000000]]
+        msg_store [list [msg_msg chat_jid alice@example.com body parked \
+            from_jid $acc own_id o-parked server_status pending \
+            encryption omemo timestamp 2000000]]
+        $::_client message MarkWired o-wired
+        lmap m [$::_client message PendingSends parked-omemo] {
+            dict get $m own_id
+        }
+    } -result {o-parked}
+
+# encrypt() holds a send until every announced device is warm, so a peer
+# with several devices coming online produces several NOT_READY retries in
+# a row. None of them may fail the message: warming ends on its own (omemo's
+# per-device fetch deadline), and a row that never gets out is failed by the
+# archive-floor rule on the next connect, not by an attempt counter here.
+test message-omemo-warming-ticks-keep-row-pending \
+    {repeated NOT_READY retries during warming do not fail the message} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid bob@example.com body secret \
+            from_jid $acc own_id o-warm server_status pending \
+            encryption omemo]]
+        # Store is uninitialised here, so every retry NOT_READYs.
+        for {set i 0} {$i < 20} {incr i} {
+            $::_client message OnOmemoSessionReady -jid bob@example.com
+        }
+        set r [msg_row {own_id o-warm}]
+        list status [dict get $r server_status] reason [dict get $r fail_reason]
+    } -result {status pending reason {}}
+
+# A re-delivered own message with no displayable body (OMEMO keytransport
+# or a dropped EKEYGONE/EUSER duplicate) must still confirm a pending send
+# from its envelope - otherwise the send stays pending and gets re-sent.
+test message-catchup-displayless-confirms-send \
+    {displayless own re-delivery in catchup confirms the pending send} \
+    {*}$msg_common \
+    -body {
+        # Pending OMEMO send, already on the wire, awaiting confirmation.
+        msg_store [list [msg_msg chat_jid alice@example.com body "secret" \
+            from_jid $acc own_id oid-conf server_status pending \
+            encryption omemo]]
+        # Our own message comes back via catchup but carries no body.
+        set rn [mam_result id arch-1 from $acc to alice@example.com \
+            origin_id oid-conf body ""]
+        msg_catchup [dict create messages [list $rn] complete 1]
+        # Confirmed in place (no duplicate inserted, original body intact).
+        set rows [msg_store_latest alice@example.com]
+        list nrows [llength $rows] \
+            status [dict get [lindex $rows 0] server_status] \
+            body [dict get [lindex $rows 0] content body]
+    } -result {nrows 1 status {} body secret}
+
+# A reconnect brackets every chat with a `newer` hole. One archive answered the
+# catchup page, so RSM proves that span contiguous for every chat it covers -
+# including chats whose messages all happen to be new. Sweeping only the chats
+# that dedup leaves the others bracketed mid-history, where `get latest` truncates
+# and the chat repaints as if its history were gone.
+test message-catchup-floor-sweeps-undeduped-chat \
+    {a catchup page lifts a reconnect bracket without a per-chat duplicate} \
+    {*}$msg_common \
+    -body {
+        # alice's newest sits above the page floor, bob's below it.
+        msg_store [list [msg_msg chat_jid alice@example.com \
+            timestamp 1704067230000000 server_id sa1 body old-alice]]
+        msg_store [list [msg_msg chat_jid bob@example.com \
+            from_jid bob@example.com/phone \
+            timestamp 1704067100000000 server_id sb1 body old-bob]]
+        $::_client message PlaceReconnectHoles
+        # The floor is bob's 00:00:00 message; nothing in the page dedups.
+        msg_catchup [dict create complete 1 messages [list \
+            [mam_result id sb2 from bob@example.com \
+                stamp 2024-01-01T00:00:00Z body new-bob] \
+            [mam_result id sa2 from alice@example.com \
+                stamp 2024-01-01T00:01:00Z body new-alice]]]
+        # alice's bracket sat inside the covered span; bob's sits below it, where
+        # the page says nothing, so it stays.
+        list alice [llength [$::_client message messagestore hole list \
+                alice@example.com]] \
+             bob [llength [$::_client message messagestore hole list \
+                bob@example.com]]
+    } -result {alice 0 bob 1}
+
+# notify alerts off <CatchupDone>, so a run that emitted per page would alert
+# on page one and alert again on page two for the same chat.
+test message-catchup-pages-settle-once \
+    {a paged run reports each chat once, carrying every page's count} \
+    {*}$msg_common \
+    -body {
+        set ::_done {}
+        tacky listen -tag catchupdone message <CatchupDone> \
+            {apply {{ev} {
+                if {[dict get $ev -jid] ne ""} {
+                    lappend ::_done [dict get $ev -jid] [dict get $ev -count]
+                }
+            }}}
+        msg_ready
+        set qid [xsearch [mam_catchup_iq] query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_catchup_finish [list \
+            [mam_result id p1 queryid $qid from alice@example.com to $acc \
+                body one stamp 2024-01-01T00:01:00Z]] false
+        # The continuation resumes from the page's oldest id.
+        set cont [msg_last_mam_iq]
+        set cursor [xsearch $cont query -ns urn:xmpp:mam:2 \
+            set -ns http://jabber.org/protocol/rsm before -get body]
+        set qid2 [xsearch $cont query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $cont [list \
+            [mam_result id p2 queryid $qid2 from alice@example.com to $acc \
+                body two stamp 2024-01-01T00:00:00Z]] true
+        tacky unlisten catchupdone
+        list cursor $cursor done $::_done
+    } -result {cursor p1 done {alice@example.com 2}}
+
+# =============================================================================
+# Stranded sends: settle pending rows against the archive after catchup
+#
+# A send that reached the wire but never got an SM ack survives a restart as
+# `pending`, with nothing in memory marking it in flight. The reconnect
+# catchup confirms whatever the server really archived; RetryPending then
+# judges the rest by the span catchup
+# covered. Inside that span the archive would have shown the message and
+# didn't, so the server never got it -> re-send. Older than the span the
+# archive can't say either way -> fail, and let the user decide.
+# =============================================================================
+
+# 2024-01-01T00:00:00Z, the floor the fixtures below establish.
+set ::floor_2024 1704067200000000
+# Between that floor and now.
+set ::inside_2025 1735689600000000
+
+test message-catchup-resends-row-inside-archive-span \
+    {a pending row newer than the archive floor is re-sent} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid alice@example.com body "stranded" \
+            from_jid $acc own_id oid-inside server_status pending \
+            encryption "" timestamp $::inside_2025]]
+        set before [llength [$::_client conn get_written]]
+        # Archive floor is 2024; the row sits above it and was not echoed.
+        msg_catchup [dict create complete 0 messages [list \
+            [mam_result id arch-a from bob@example.com to $acc \
+                body "other" stamp 2024-01-01T00:00:00Z]]]
+        set r [msg_row {own_id oid-inside}]
+        list status [dict get $r server_status] reason [dict get $r fail_reason] \
+            wrote [expr {[llength [$::_client conn get_written]] > $before}]
+    } -result {status pending reason {} wrote 1}
+
+test message-catchup-fails-row-predating-archive \
+    {a pending row older than the archive floor is marked delivery-failed} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid alice@example.com body "ancient" \
+            from_jid $acc own_id oid-old server_status pending \
+            encryption "" timestamp 1000000]]
+        set before [llength [$::_client conn get_written]]
+        msg_catchup [dict create complete 0 messages [list \
+            [mam_result id arch-b from bob@example.com to $acc \
+                body "other" stamp 2024-01-01T00:00:00Z]]]
+        set r [msg_row {own_id oid-old}]
+        list status [dict get $r server_status] reason [dict get $r fail_reason] \
+            wrote [expr {[llength [$::_client conn get_written]] > $before}]
+    } -result {status failed reason delivery wrote 0}
+
+# complete=1 means the page IS the whole archive, so nothing falls outside
+# the evidence and age can never be the reason to give up.
+test message-catchup-complete-archive-never-fails \
+    {with a complete archive even an ancient row is re-sent, not failed} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid alice@example.com body "ancient" \
+            from_jid $acc own_id oid-comp server_status pending \
+            encryption "" timestamp 1000000]]
+        msg_catchup [dict create complete 1 messages [list \
+            [mam_result id arch-c from bob@example.com to $acc \
+                body "other" stamp 2024-01-01T00:00:00Z]]]
+        set r [msg_row {own_id oid-comp}]
+        list status [dict get $r server_status] reason [dict get $r fail_reason]
+    } -result {status pending reason {}}
+
+# A failed MAM query is no evidence at all - it must not be read as proof
+# that anything went undelivered.
+test message-catchup-error-retries-without-failing \
+    {a MAM error retries pending rows and fails none} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid alice@example.com body "ancient" \
+            from_jid $acc own_id oid-err server_status pending \
+            encryption "" timestamp 1000000]]
+        set before [llength [$::_client conn get_written]]
+        msg_catchup [dict create error timeout]
+        set r [msg_row {own_id oid-err}]
+        list status [dict get $r server_status] reason [dict get $r fail_reason] \
+            wrote [expr {[llength [$::_client conn get_written]] > $before}]
+    } -result {status pending reason {} wrote 1}
+
+# The floor must come from EVERY archived item, not just the citizens the
+# storing loop keeps. A displayless (drop-verdict) node that predates the
+# citizens still proves the page reached that far back, so a row between
+# the two is inside the evidence and must be re-sent rather than failed.
+test message-catchup-floor-spans-displayless-nodes \
+    {a displayless archive node still lowers the floor} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid alice@example.com body "mid" \
+            from_jid $acc own_id oid-mid server_status pending \
+            encryption "" timestamp 1500000000000000]]
+        msg_catchup [dict create complete 0 messages [list \
+            [mam_result id arch-d from bob@example.com to $acc \
+                body "" stamp 2017-01-01T00:00:00Z] \
+            [mam_result id arch-e from bob@example.com to $acc \
+                body "later" stamp 2024-01-01T00:00:00Z]]]
+        set r [msg_row {own_id oid-mid}]
+        list status [dict get $r server_status] reason [dict get $r fail_reason]
+    } -result {status pending reason {}}
+
+# Catchup runs while the connection is live, so a message sent during the
+# round-trip is in flight and owned by SM's replay queue - not ours to
+# re-send or judge. Note it predates the archive floor, so without the
+# in-flight check it would be judged undelivered, not merely re-sent.
+test message-catchup-skips-send-made-during-catchup \
+    {a row in flight on this stream is left alone} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        set qid [xsearch [mam_catchup_iq] query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_store [list [msg_msg chat_jid alice@example.com body "live" \
+            from_jid $acc own_id oid-live server_status pending \
+            encryption "" timestamp 1000000]]
+        # Written to the current stream, awaiting its ack.
+        $::_client message MarkWired oid-live
+        set before [msg_written_messages]
+        msg_catchup_finish_short [list \
+            [mam_result id arch-f queryid $qid from bob@example.com to $acc \
+                body "other" stamp 2024-01-01T00:00:00Z]]
+        set r [msg_row {own_id oid-live}]
+        list status [dict get $r server_status] reason [dict get $r fail_reason] \
+            wrote [expr {[msg_written_messages] > $before}]
+    } -result {status pending reason {} wrote 0}
+
+# Confirmation has to win over both other outcomes: the row is settled
+# before RetryPending ever looks at it, even though it predates the floor.
+test message-catchup-confirmed-row-not-resent-or-failed \
+    {a row the archive confirms is neither re-sent nor failed} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid alice@example.com body "landed" \
+            from_jid $acc own_id oid-conf2 server_status pending \
+            encryption "" timestamp 1000000]]
+        set before [llength [$::_client conn get_written]]
+        msg_catchup [dict create complete 0 messages [list \
+            [mam_result id arch-g from $acc to alice@example.com \
+                origin_id oid-conf2 body "landed" stamp 2024-06-01T00:00:00Z] \
+            [mam_result id arch-h from bob@example.com to $acc \
+                body "other" stamp 2024-01-01T00:00:00Z]]]
+        set r [msg_row {own_id oid-conf2}]
+        list status [dict get $r server_status] reason [dict get $r fail_reason] \
+            wrote [expr {[llength [$::_client conn get_written]] > $before}]
+    } -result {status {} reason {} wrote 0}
+
+# The account archive holds no room traffic, so the floor can say nothing
+# about a MUC send: it keeps waiting for the join instead.
+test message-catchup-muc-row-defers-not-failed \
+    {an old MUC row defers to the room join rather than being failed} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid room@conf.example.com?join \
+            body "to room" from_jid $acc own_id oid-muc \
+            server_status pending encryption "" timestamp 1000000]]
+        msg_catchup [dict create complete 0 messages [list \
+            [mam_result id arch-i from bob@example.com to $acc \
+                body "other" stamp 2024-01-01T00:00:00Z]]]
+        set r [msg_row {own_id oid-muc}]
+        list status [dict get $r server_status] reason [dict get $r fail_reason]
+    } -result {status pending reason {}}
+
+# In-flight is per-connection state held in memory, so a row left pending
+# by a previous run can never look in flight - there is nothing to reset.
+test message-previous-run-row-not-in-flight \
+    {a pending row from a previous run is not treated as in flight} \
+    {*}$msg_common \
+    -body {
+        # Freshly constructed module, as at process start.
+        msg_store [list [msg_msg chat_jid alice@example.com body "p" \
+            from_jid $acc own_id oid-prev server_status pending \
+            timestamp 1000000]]
+        $::_client message IsWired oid-prev
+    } -result 0
+
+# ...and a row written to an earlier stream without SM stops being in
+# flight when a fresh <Ready> arrives, so it becomes retryable again:
+# nothing kept it. This is the stranding regression: it used to stay
+# marked and be skipped forever.
+test message-fresh-ready-releases-previous-stream \
+    {a row written to an earlier stream without SM is released by the next fresh Ready} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid alice@example.com body "s" \
+            from_jid $acc own_id oid-strand server_status pending \
+            timestamp 1000000]]
+        msg_ready
+        $::_client message MarkWired oid-strand
+        set duringStream [$::_client message IsWired oid-strand]
+        msg_ready
+        list during $duringStream after [$::_client message IsWired oid-strand]
+    } -result {during 1 after 0}
+
+# A row the session holds under SM stays in flight across a fresh <Ready>:
+# the session replays its unacknowledged queue onto the new stream itself
+# (a refused resume, CHAOS-FINDINGS.md §1), so RetryPending must not send
+# it a second time. It leaves when an ack covers it.
+test message-fresh-ready-keeps-sm-held \
+    {a row SM holds is not resent by the catch-up after a fresh Ready, and an ack releases it} \
+    {*}$msg_common \
+    -body {
+        $::_client conn set_sm 1
+        msg_ready
+        msg_store [list [msg_msg chat_jid alice@example.com body "h" \
+            from_jid $acc own_id oid-held server_status pending \
+            timestamp 1000000]]
+        $::_client message MarkWired oid-held
+        msg_ready
+        set kept [$::_client message IsWired oid-held]
+        $::_client message RetryPending "" 1
+        set resent [msg_written_messages]
+        $::_client message OnSmAck -stanzas [list [::tacky::xml::parse \
+            "<message xmlns='jabber:client' id='oid-held' to='alice@example.com'/>"]]
+        list kept $kept resent $resent after [$::_client message IsWired oid-held]
+    } -result {kept 1 resent 0 after 0}
+
+# Queued while there was no stream: the session drains it onto the next one,
+# so a fresh <Ready> onto a stream with SM keeps it in flight.
+test message-fresh-ready-keeps-queued-before-stream \
+    {a row sent before any stream is held across the first fresh Ready with SM} \
+    {*}$msg_common \
+    -body {
+        $::_client conn set_sm 1
+        $::_client message MarkWired oid-queued
+        msg_ready
+        $::_client message IsWired oid-queued
+    } -result 1
+
+# =============================================================================
+# Envelope-first dedup: messagestore reconcile
+# =============================================================================
+
+# A pending send echoed back by the archive is confirmed on its envelope
+# alone: flipped to received, server_id captured, timestamp relocated to
+# the server value - no decrypt, no duplicate row.
+test message-reconcile-confirms-pending \
+    {reconcile flips a pending send by own_id, captures server_id, relocates ts} \
+    {*}$msg_common -body {
+        msg_store [list [msg_msg chat_jid alice@example.com body "hi" \
+            from_jid $acc own_id oid-r1 server_status pending \
+            encryption omemo timestamp 1000000]]
+        set v [$::_client message messagestore reconcile \
+            alice@example.com srv-r1 oid-r1 oid-r1 5000000]
+        set rows [msg_store_latest alice@example.com]
+        list verdict [dict get $v verdict] \
+            nrows [llength $rows] \
+            status [dict get [lindex $rows 0] server_status] \
+            sid [dict get [lindex $rows 0] server_id] \
+            ts [dict get [lindex $rows 0] timestamp]
+    } -result {verdict confirmed nrows 1 status {} sid srv-r1 ts 5000000}
+
+# A match against a row we already hold (not pending) is a duplicate: drop
+# it, never decrypt.
+test message-reconcile-duplicate-on-citizen \
+    {reconcile reports duplicate for a non-pending row} \
+    {*}$msg_common -body {
+        msg_store [list [msg_msg chat_jid alice@example.com body "hi" \
+            from_jid bob@example.com/x server_id srv-r2 server_status ""]]
+        dict get [$::_client message messagestore reconcile \
+            alice@example.com srv-r2 "" "" 5000000] verdict
+    } -result {duplicate}
+
+test message-reconcile-new-when-no-match \
+    {reconcile reports new when no id matches} \
+    {*}$msg_common -body {
+        dict get [$::_client message messagestore reconcile \
+            alice@example.com srv-missing "" "" 5000000] verdict
+    } -result {new}
+
+# An id-less stanza always falls through to new; store's content-based
+# dedup is the backstop for those (IRC-bridge messages etc.).
+test message-reconcile-new-when-idless \
+    {reconcile reports new for an id-less stanza} \
+    {*}$msg_common -body {
+        dict get [$::_client message messagestore reconcile \
+            alice@example.com "" "" "" 5000000] verdict
+    } -result {new}
+
+# A duplicate own re-delivery in catchup is dropped on its envelope without
+# being re-decrypted (the case that used to produce EKEYGONE noise): the
+# row stays put, no second copy.
+test message-catchup-duplicate-own-no-redecrypt \
+    {a re-delivered own message already received is dropped, not re-stored} \
+    {*}$msg_common -body {
+        msg_store [list [msg_msg chat_jid alice@example.com body "secret" \
+            from_jid $acc own_id oid-dup server_id arch-9 \
+            server_status "" encryption omemo]]
+        set rn [mam_result id arch-9 from $acc to alice@example.com \
+            origin_id oid-dup body ""]
+        msg_catchup [dict create messages [list $rn] complete 1]
+        set rows [msg_store_latest alice@example.com]
+        list nrows [llength $rows] \
+            body [dict get [lindex $rows 0] content body]
+    } -result {nrows 1 body secret}
+
+# =============================================================================
+# Displayless classification (ParseMessage returns "" for control stanzas)
+# =============================================================================
+
+test message-classify-receipt {a receipt is recognised and parses to nothing} \
+    {*}$msg_common -body {
+        set n [j message -from bob@example.com/x -type chat {
+            j received -ns urn:xmpp:receipts -id abc
+        }]
+        list [ClassifyMessage $n ""] \
+            [$::_client message ParseMessage $n \
+                -chat_jid bob@example.com -timestamp 1000 -server_id ""]
+    } -result {receipt {}}
+
+test message-classify-marker {a chat marker is recognised and parses to nothing} \
+    {*}$msg_common -body {
+        set n [j message -from bob@example.com/x -type chat {
+            j displayed -ns urn:xmpp:chat-markers:0 -id abc
+        }]
+        list [ClassifyMessage $n ""] \
+            [$::_client message ParseMessage $n \
+                -chat_jid bob@example.com -timestamp 1000 -server_id ""]
+    } -result {marker {}}
+
+test message-classify-chatstate {a chat state is recognised and parses to nothing} \
+    {*}$msg_common -body {
+        set n [j message -from bob@example.com/x -type chat {
+            j composing -ns http://jabber.org/protocol/chatstates
+        }]
+        list [ClassifyMessage $n ""] \
+            [$::_client message ParseMessage $n \
+                -chat_jid bob@example.com -timestamp 1000 -server_id ""]
+    } -result {chatstate {}}
+
+test message-classify-body-is-message {a body is a normal stored message} \
+    {*}$msg_common -body {
+        set n [j message -from bob@example.com/x -type chat { j body -body "hi" }]
+        list [ClassifyMessage $n "hi"] \
+            [dict get [$::_client message ParseMessage $n \
+                -chat_jid bob@example.com -timestamp 1000 -server_id ""] body]
+    } -result {message hi}
+
+# Incoming read receipts / chat markers advance remote_status (XEP-0184/0333).
+test message-marker-received-marks-delivered \
+    {a XEP-0184 receipt from the peer advances the sent message to delivered} \
+    {*}$msg_common -body {
+        tacky message send -acc $acc -chat alice@example.com -body "hi"
+        set oid [dict get [lindex [msg_store_latest alice@example.com] 0] own_id]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone {
+            j received -ns urn:xmpp:receipts -id $oid
+        }]
+        dict get [lindex [msg_store_latest alice@example.com] 0] remote_status
+    } -result delivered
+
+test message-marker-displayed-marks-read \
+    {a XEP-0333 displayed marker advances the sent message to read} \
+    {*}$msg_common -body {
+        tacky message send -acc $acc -chat alice@example.com -body "hi"
+        set oid [dict get [lindex [msg_store_latest alice@example.com] 0] own_id]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone {
+            j displayed -ns urn:xmpp:chat-markers:0 -id $oid
+        }]
+        dict get [lindex [msg_store_latest alice@example.com] 0] remote_status
+    } -result read
+
+test message-marker-displayed-covers-the-burst \
+    {a displayed marker on the newest send marks the whole burst read} \
+    {*}$msg_common -body {
+        foreach body {one two three} {
+            tacky message send -acc $acc -chat alice@example.com -body $body
+        }
+        set oid [dict get [lindex [msg_store_latest alice@example.com] end] own_id]
+        set ::_st {}
+        set tag [tacky listen message <Status> {apply {{ev} {
+            lappend ::_st [dict get $ev -remote_status]
+        }}}]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone {
+            j displayed -ns urn:xmpp:chat-markers:0 -id $oid
+        }]
+        tacky unlisten $tag
+        list [lmap m [msg_store_latest alice@example.com] {
+            dict get $m remote_status
+        }] $::_st
+    } -result {{read read read} {read read read}}
+
+test message-marker-displayed-then-received-no-regress \
+    {a receipt arriving after a displayed marker does not downgrade read} \
+    {*}$msg_common -body {
+        tacky message send -acc $acc -chat alice@example.com -body "hi"
+        set oid [dict get [lindex [msg_store_latest alice@example.com] 0] own_id]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone {
+            j displayed -ns urn:xmpp:chat-markers:0 -id $oid
+        }]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone {
+            j received -ns urn:xmpp:receipts -id $oid
+        }]
+        dict get [lindex [msg_store_latest alice@example.com] 0] remote_status
+    } -result read
+
+test message-marker-wrong-peer-ignored \
+    {a marker from a different peer leaves the sent message untouched} \
+    {*}$msg_common -body {
+        tacky message send -acc $acc -chat alice@example.com -body "hi"
+        set oid [dict get [lindex [msg_store_latest alice@example.com] 0] own_id]
+        $::_client conn feed [j message -type chat -from carol@example.com/x {
+            j displayed -ns urn:xmpp:chat-markers:0 -id $oid
+        }]
+        dict get [lindex [msg_store_latest alice@example.com] 0] remote_status
+    } -result none
+
+test message-marker-not-stored-as-message \
+    {a marker stanza is consumed, not stored as its own message row} \
+    {*}$msg_common -body {
+        tacky message send -acc $acc -chat alice@example.com -body "hi"
+        set oid [dict get [lindex [msg_store_latest alice@example.com] 0] own_id]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone {
+            j received -ns urn:xmpp:receipts -id $oid
+        }]
+        llength [msg_store_latest alice@example.com]
+    } -result 1
+
+# Our own read watermark: our reads, not the peer's (that is remote_status).
+proc msg_own_read {jid} {
+    dict get [$::_client message messagestore ownRead $jid] read_ts
+}
+
+# A `displayed` marker we sent from another device, as the server carbons it.
+proc msg_own_marker_carbon {chat targetId} {
+    $::_client conn feed [j message -type chat -from $::acc {
+        j sent -ns urn:xmpp:carbons:2 {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j message -type chat -from $::acc/other -to $chat {
+                    j displayed -ns urn:xmpp:chat-markers:0 -id $targetId
+                }
+            }
+        }
+    }]
+}
+
+test message-own-marker-advances-watermark \
+    {a displayed marker from another of our devices marks the chat read here} \
+    {*}$msg_common -body {
+        $::_client conn feed [j message -type chat -id m1 \
+            -from alice@example.com/phone { j body -body hi }]
+        set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        msg_own_marker_carbon alice@example.com m1
+        expr {[msg_own_read alice@example.com] == $ts}
+    } -result 1
+
+test message-own-marker-emits-ownread \
+    {the watermark move is announced once, and not again for a replay} \
+    {*}$msg_common -body {
+        $::_client conn feed [j message -type chat -id m1 \
+            -from alice@example.com/phone { j body -body hi }]
+        set ::evs {}
+        tacky listen message <OwnRead> \
+            {apply {{ev} { lappend ::evs [dict get $ev -jid] }}}
+        msg_own_marker_carbon alice@example.com m1
+        msg_own_marker_carbon alice@example.com m1
+        set ::evs
+    } -result {alice@example.com}
+
+test message-own-marker-unknown-id-noop \
+    {a marker naming a message we don't have leaves the watermark alone} \
+    {*}$msg_common -body {
+        $::_client conn feed [j message -type chat -id m1 \
+            -from alice@example.com/phone { j body -body hi }]
+        msg_own_marker_carbon alice@example.com nosuch
+        msg_own_read alice@example.com
+    } -result 0
+
+test message-peer-marker-leaves-watermark \
+    {the peer reading our message is not us reading theirs} \
+    {*}$msg_common -body {
+        tacky message send -acc $acc -chat alice@example.com -body "hi"
+        set oid [dict get [lindex [msg_store_latest alice@example.com] 0] own_id]
+        set before [msg_own_read alice@example.com]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone {
+            j displayed -ns urn:xmpp:chat-markers:0 -id $oid
+        }]
+        list [dict get [lindex [msg_store_latest alice@example.com] 0] remote_status] \
+            [expr {[msg_own_read alice@example.com] == $before}]
+    } -result {read 1}
+
+test message-own-carbon-marks-read \
+    {a message we sent from another device catches this one up} \
+    {*}$msg_common -body {
+        $::_client conn feed [j message -type chat -id m1 \
+            -from alice@example.com/phone { j body -body hi }]
+        $::_client conn feed [j message -type chat -from $::acc {
+            j sent -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -type chat -id m2 -from $::acc/other \
+                        -to alice@example.com { j body -body "from my phone" }
+                }
+            }
+        }]
+        $::_client message messagestore unreadCount alice@example.com
+    } -result 0
+
+test message-send-marks-read \
+    {writing in a chat clears what was unread above} \
+    {*}$msg_common -body {
+        $::_client conn feed [j message -type chat -id m1 \
+            -from alice@example.com/phone { j body -body hi }]
+        tacky message send -acc $acc -chat alice@example.com -body "reply"
+        $::_client message messagestore unreadCount alice@example.com
+    } -result 0
+
+test message-send-then-receive-earlier-ts {incoming with earlier timestamp inserts before sent} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        tacky message send -acc $acc -chat alice@example.com -body "outgoing"
+        set sentTs [dict get \
+            [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        # Incoming message with delay stamp placing it 1 second before our send
+        set earlyTs [expr {$sentTs - 1000000}]
+        set earlyStamp [FormatTimestampISO $earlyTs]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone {
+            j body -body "earlier"
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp $earlyStamp
+        }]
+        # Both messages should be in DB
+        set all [msg_store_latest alice@example.com]
+        # Chronological order: earlier first, then our sent
+        list [llength $all] \
+             [dict get [lindex $all 0] content body] \
+             [dict get [lindex $all 1] content body]
+    } -result {2 earlier outgoing}
+
+test message-get-latest-real-plus-pending {get latest returns real + pending interleaved} \
+    {*}$msg_common \
+    -body {
+        msg_store [list \
+            [msg_msg timestamp 100 server_id s1 body a] \
+            [msg_msg timestamp 200 server_id s2 body b]]
+        tacky message send -acc $acc -chat alice@example.com -body "sent"
+        set all [msg_store_latest alice@example.com]
+        list [llength $all] \
+             [dict get [lindex $all 0] content body] \
+             [dict get [lindex $all 1] content body] \
+             [dict get [lindex $all 2] content body]
+    } -result {3 a b sent}
+
+test message-self-echo-confirms {1:1 self-echo confirms pending, emits Confirmed not New} \
+    {*}$msg_common \
+    -body {
+        # Plaintext-path test — OMEMO defaults on, so disable it here.
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        tacky message send -acc $acc -chat alice@example.com -body "echo me"
+        set msgs [msg_store_latest alice@example.com]
+        set oid [dict get [lindex $msgs 0] own_id]
+
+        set patches {}
+        set received {}
+        tacky listen -tag selfecho message <Confirmed> -jid alice@example.com \
+            {apply {{ev} { lappend ::patches $ev }}}
+        tacky listen -tag selfecho message <New> -jid alice@example.com \
+            {apply {{ev} { lappend ::received $ev }}}
+
+        # Server reflects the message back: from=self, to=contact, same @id
+        $::_client conn feed [j message -type chat \
+            -from user@test.example.com/res \
+            -to alice@example.com \
+            -id $oid {
+            j body -body "echo me"
+            j stanza-id -ns urn:xmpp:sid:0 -id srv-echo1 -by user@test.example.com
+        }]
+
+        tacky unlisten selfecho
+
+        # DB should have exactly one row, now confirmed
+        set dbRows [$::_client message messagestore count alice@example.com message]
+        set status [dict get [msg_row {chat_jid alice@example.com kind message}] server_status]
+        list $dbRows $status [llength $patches] [llength $received] \
+             [dict get [lindex $patches 0] -server_status]
+    } -result {1 {} 1 0 {}}
+
+# =============================================================================
+# History: local-first (no MAM)
+# =============================================================================
+
+test message-history-local-satisfies {local result satisfying limit returns without MAM} \
+    {*}$msg_common \
+    -body {
+        msg_store [list \
+            [msg_msg timestamp 100 server_id s1 body a] \
+            [msg_msg timestamp 200 server_id s2 body b] \
+            [msg_msg timestamp 300 server_id s3 body c]]
+        set result [msg_history -chat alice@example.com -limit 2]
+        list [llength $result] \
+             [dict get [lindex $result 0] content body] \
+             [dict get [lindex $result 1] content body]
+    } -result {2 b c}
+
+test message-history-local-before {local -before returns correct slice} \
+    {*}$msg_common \
+    -body {
+        msg_store [list \
+            [msg_msg timestamp 100 server_id s1 body a] \
+            [msg_msg timestamp 200 server_id s2 body b] \
+            [msg_msg timestamp 300 server_id s3 body c]]
+        set result [msg_history -chat alice@example.com -before 300 -limit 2]
+        list [llength $result] \
+             [dict get [lindex $result 0] content body] \
+             [dict get [lindex $result 1] content body]
+    } -result {2 a b}
+
+test message-history-local-no-hole-no-mam {local data with no hole returns without MAM} \
+    {*}$msg_common \
+    -body {
+        msg_store [list \
+            [msg_msg timestamp 100 server_id s1 body a] \
+            [msg_msg timestamp 200 server_id s2 body b]]
+        set written1 [$::_client conn get_written]
+        set result [msg_history -chat alice@example.com -limit 50]
+        set written2 [$::_client conn get_written]
+        list [llength $result] \
+             [dict get [lindex $result 0] content body] \
+             [dict get [lindex $result 1] content body] \
+             [expr {[llength $written1] == [llength $written2]}]
+    } -result {2 a b 1}
+
+test message-history-after-at-latest-no-mam {-after at latest message returns empty without MAM} \
+    {*}$msg_common \
+    -body {
+        msg_store [list \
+            [msg_msg timestamp 100 server_id s1 body a] \
+            [msg_msg timestamp 200 server_id s2 body b]]
+        set written1 [$::_client conn get_written]
+        set result [msg_history -chat alice@example.com -after 200 -limit 50]
+        set written2 [$::_client conn get_written]
+        list [llength $result] \
+             [expr {[llength $written1] == [llength $written2]}]
+    } -result {0 1}
+
+test message-history-preserves-join {history preserves ?join suffix in chatJid} \
+    {*}$msg_common \
+    -body {
+        msg_store [list \
+            [msg_msg timestamp 100 chat_jid room@muc.example.com?join server_id s1 body hi]]
+        set result [msg_history -chat room@muc.example.com?join -limit 1]
+        list [llength $result] [dict get [lindex $result 0] content body]
+    } -result {1 hi}
+
+test message-reply-author-muc {reply_author_jid keeps the room nick for MUC replies} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg \
+            timestamp 100 chat_jid room@muc.example.com?join \
+            from_jid room@muc.example.com/alice body hi \
+            reply_id abc reply_to room@muc.example.com/bob]]
+        set m [lindex [msg_history -chat room@muc.example.com?join -limit 1] 0]
+        dict get $m reply_author_jid
+    } -result {room@muc.example.com/bob}
+
+test message-reply-author-direct {reply_author_jid is bare for 1:1 replies} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg \
+            timestamp 100 chat_jid alice@example.com body hi \
+            reply_id abc reply_to alice@example.com/phone]]
+        set m [lindex [msg_history -chat alice@example.com -limit 1] 0]
+        dict get $m reply_author_jid
+    } -result {alice@example.com}
+
+# =============================================================================
+# History: MAM fallback
+# =============================================================================
+
+test message-history-before-empty-queries-mam {-before with empty local still queries MAM} \
+    {*}$msg_common \
+    -body {
+        # Store one message as the cursor anchor
+        msg_store [list [msg_msg timestamp 500 server_id s1 body anchor]]
+        set written1 [$::_client conn get_written]
+        # -before 500: no local data before the cursor -> should trigger MAM
+        tacky message history -acc $acc -chat alice@example.com \
+            -before 500 -limit 50 \
+            -command [list apply {{r} {}}]
+        set written2 [$::_client conn get_written]
+        expr {[llength $written2] > [llength $written1]}
+    } -result {1}
+
+test message-history-mam-results-parsed-and-stored {MAM results are correctly parsed, stored, and retrievable} \
+    {*}$msg_common \
+    -body {
+        set result {}
+        tacky message history -acc $acc -chat alice@example.com -limit 5 \
+            -command [list apply {{r} { set ::result $r }}]
+
+        set iqId [dict get [lindex [$::_client conn get_written] end] attrs id]
+        set qid [mam_queryid]
+
+        # Feed two MAM result messages with full fields
+        foreach {sid from body stamp oid} {
+            mam1 bob@example.com/phone  "first msg"  2024-01-01T10:00:00Z  orig1
+            mam2 bob@example.com/laptop "second msg" 2024-01-01T11:00:00Z  orig2
+        } {
+            set rn [mam_result id $sid queryid $qid from $from body $body \
+                        stamp $stamp origin_id $oid]
+            $::_client mam onResultMessage [j message -from user@test.example.com {
+                j #as-is $rn
+            }]
+        }
+
+        $::_client iq feed [j iq -type result -id $iqId {
+            j fin -ns urn:xmpp:mam:2 -complete true {
+                j set -ns http://jabber.org/protocol/rsm {
+                    j first -body mam1
+                    j last -body mam2
+                }
+            }
+        }]
+
+        # Verify callback result has correct fields
+        set m1 [lindex $result 0]
+        set m2 [lindex $result 1]
+        list [llength $result] \
+             [dict get $m1 content body] [dict get $m1 from_jid] \
+             [dict get $m1 server_id] [dict get $m1 own_id] \
+             [dict get $m1 chat_jid] \
+             [expr {[dict get $m1 timestamp] > 0}] \
+             [expr {[dict get $m1 raw_xml] ne ""}] \
+             [dict get $m2 content body] [dict get $m2 server_id]
+    } -result {2 {first msg} bob@example.com mam1 {} alice@example.com 1 1 {second msg} mam2}
+
+# A chat's first open fills from the archive; the page it stores holds the
+# chat's newest row, so a host tracking the tail from <Tail> learns it here
+# (the reference Tk client's scroll-to-newest waits on it).
+test message-history-mam-page-emits-tail {an archive page stored by history re-emits message <Tail> with the newest stamp} \
+    {*}$msg_common \
+    -body {
+        set ::_tail ""
+        tacky listen -tag mamtail message <Tail> -jid alice@example.com \
+            {apply {{ev} { set ::_tail [dict get $ev -timestamp] }}}
+        tacky message history -acc $acc -chat alice@example.com -limit 5 \
+            -command [list apply {{r} {}}]
+        set iqId [dict get [lindex [$::_client conn get_written] end] attrs id]
+        set qid [mam_queryid]
+        foreach {sid stamp} {mt1 2024-01-01T10:00:00Z mt2 2024-01-01T11:00:00Z} {
+            set rn [mam_result id $sid queryid $qid from alice@example.com/phone \
+                        body "row $sid" stamp $stamp origin_id o-$sid]
+            $::_client mam onResultMessage [j message -from user@test.example.com {
+                j #as-is $rn
+            }]
+        }
+        $::_client iq feed [j iq -type result -id $iqId {
+            j fin -ns urn:xmpp:mam:2 -complete true {
+                j set -ns http://jabber.org/protocol/rsm {
+                    j first -body mt1
+                    j last -body mt2
+                }
+            }
+        }]
+        tacky unlisten mamtail
+        expr {$::_tail ne ""
+            && $::_tail == [$::_client message max_timestamp -chat alice@example.com]}
+    } -result 1
+
+test message-history-mam-before-timestamp {-before with no local citizen pages by time: -end plus an empty RSM before, no -start} \
+    {*}$msg_common \
+    -body {
+        set ts [ParseTimestamp 2024-06-15T12:00:00Z]
+        tacky message history -acc $acc -chat alice@example.com \
+            -before $ts -limit 10 \
+            -command [list apply {{r} { set ::result $r }}]
+        set iqStanza [lindex [$::_client conn get_written] end]
+        set qnode [lindex [xsearch $iqStanza query -ns urn:xmpp:mam:2] 0]
+        # No citizen to anchor an RSM cursor on: a fully cursorless query
+        # would answer with the archive's newest page and read as "no more
+        # history", so QueryServer pages by time instead -- -end at the cursor
+        # plus RSM's empty <before/> ("last page at or before that time").
+        set hasEnd [expr {[xsearch $qnode x field @var end] ne ""}]
+        set hasStart [expr {[xsearch $qnode x field @var start] ne ""}]
+        set hasBefore [expr {[xsearch $qnode set before] ne ""}]
+        list $hasEnd $hasStart $hasBefore
+    } -result {1 0 1}
+
+test message-history-mam-after-timestamp {-after with no at-or-before citizen pages by time: -start at the cursor, no RSM after} \
+    {*}$msg_common \
+    -body {
+        set ts [ParseTimestamp 2024-06-15T12:00:00Z]
+        # Store a message newer than the cursor so MAM fires (latestTs > after)
+        msg_store [list [msg_msg timestamp [expr {$ts + 1000000}] \
+            chat_jid alice@example.com server_id s-later body later]]
+        # Place a hole between cursor and latest so get after is bounded
+        $::_client message messagestore hole add alice@example.com newer $ts
+        tacky message history -acc $acc -chat alice@example.com \
+            -after $ts -limit 10 \
+            -command [list apply {{r} { set ::result $r }}]
+        set iqStanza [lindex [$::_client conn get_written] end]
+        set qnode [lindex [xsearch $iqStanza query -ns urn:xmpp:mam:2] 0]
+        # The only citizen is newer than the cursor, so none anchors -after;
+        # the symmetric time bound is -start at the cursor, and no RSM after.
+        set hasStart [expr {[xsearch $qnode x field @var start] ne ""}]
+        set hasEnd [expr {[xsearch $qnode x field @var end] ne ""}]
+        set hasAfter [expr {[xsearch $qnode set after] ne ""}]
+        list $hasStart $hasEnd $hasAfter
+    } -result {1 0 0}
+
+test message-history-mam-default-cursor {default (no timestamp) uses cursor-based -before} \
+    {*}$msg_common \
+    -body {
+        # Pre-store a message so there's a cursor server_id
+        msg_store [list [msg_msg timestamp 100 chat_jid bob@example.com \
+            server_id srv99 body old]]
+        # Use a different chat that has no local data -> triggers cursor-less MAM
+        tacky message history -acc $acc -chat carol@example.com -limit 10 \
+            -command [list apply {{r} { set ::result $r }}]
+        set iqStanza [lindex [$::_client conn get_written] end]
+        set qnode [lindex [xsearch $iqStanza query -ns urn:xmpp:mam:2] 0]
+        # Should NOT have start or end fields
+        set hasStart [expr {[xsearch $qnode x field @var start] ne ""}]
+        set hasEnd [expr {[xsearch $qnode x field @var end] ne ""}]
+        list $hasStart $hasEnd
+    } -result {0 0}
+
+# =============================================================================
+# History: poisoned-cursor recovery (demote on item-not-found + retry)
+# =============================================================================
+
+test message-history-nearest-citizen-skips-noncitizen \
+    {cursor selection skips a non-citizen boundary row and anchors on the nearest citizen} \
+    {*}$msg_common \
+    -body {
+        set tsN [ParseTimestamp 2024-03-01T10:00:00Z]
+        set tsC [ParseTimestamp 2024-03-01T11:00:00Z]
+        # Boundary row is a non-citizen (no server_id); a citizen sits just newer.
+        msg_store [list \
+            [msg_msg timestamp $tsN server_id "" body n] \
+            [msg_msg timestamp $tsC server_id Cgood body c]]
+        tacky message history -acc $acc -chat alice@example.com \
+            -before $tsN -limit 50 \
+            -command [list apply {{r} {}}]
+        set q1 [lindex [xsearch [lindex [$::_client conn get_written] end] \
+            query -ns urn:xmpp:mam:2] 0]
+        xsearch $q1 set before -get body
+    } -result {Cgood}
+
+test message-history-demote-retry-recovers-older \
+    {item-not-found on a poisoned cursor demotes it and retries from the next citizen} \
+    {*}$msg_common \
+    -body {
+        set tsP [ParseTimestamp 2024-03-01T10:00:00Z]
+        set tsQ [ParseTimestamp 2024-03-01T11:00:00Z]
+        # Two citizens at/after the boundary; the nearer one carries a poisoned
+        # server_id (a live stanza-id the server never archived).
+        msg_store [list \
+            [msg_msg timestamp $tsP server_id Pbad body p] \
+            [msg_msg timestamp $tsQ server_id Qgood body q]]
+
+        set ::result {}
+        tacky message history -acc $acc -chat alice@example.com \
+            -before $tsP -limit 50 \
+            -command [list apply {{r} { set ::result $r }}]
+
+        # First page must carry the nearest citizen, Pbad.
+        set iq1 [lindex [$::_client conn get_written] end]
+        set firstCursor [xsearch [lindex [xsearch $iq1 query -ns urn:xmpp:mam:2] 0] \
+            set before -get body]
+
+        # Server rejects it: not present in the archive.
+        $::_client iq feed [j iq -type error -id [dict get $iq1 attrs id] {
+            j error -type cancel {
+                j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+
+        # Retry must reselect the next citizen, Qgood.
+        set iq2 [lindex [$::_client conn get_written] end]
+        set retryCursor [xsearch [lindex [xsearch $iq2 query -ns urn:xmpp:mam:2] 0] \
+            set before -get body]
+
+        # That page succeeds with an older archived message.
+        msg_mam_respond {{id arcA from bob@example.com body {older one} stamp 2024-01-01T09:00:00Z}} -complete true
+
+        set pSid [dict get [msg_row {chat_jid alice@example.com body p}] server_id]
+
+        list $firstCursor $retryCursor $pSid [llength $::result] \
+            [dict get [lindex $::result 0] content body]
+    } -result {Pbad Qgood {} 1 {older one}}
+
+test message-history-transient-error-no-demote \
+    {a transient MAM error does not demote the cursor or retry} \
+    {*}$msg_common \
+    -body {
+        set tsP [ParseTimestamp 2024-03-01T10:00:00Z]
+        msg_store [list [msg_msg timestamp $tsP server_id Pbad body p]]
+        set ::result none
+        tacky message history -acc $acc -chat alice@example.com \
+            -before $tsP -limit 50 \
+            -command [list apply {{r} { set ::result $r }}]
+        set queriesBefore [mam_iq_count]
+        set iq1id [dict get [lindex [$::_client conn get_written] end] attrs id]
+        $::_client iq feed [j iq -type error -id $iq1id {
+            j error -type wait {
+                j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+        set queriesAfter [mam_iq_count]
+        set pSid [dict get [msg_row {chat_jid alice@example.com body p}] server_id]
+        list $queriesBefore $queriesAfter $pSid [llength $::result]
+    } -result {1 1 Pbad 0}
+
+# Answer the archive query just written with an IQ error.
+proc msg_history_fails {} {
+    set iqId [dict get [lindex [$::_client conn get_written] end] attrs id]
+    $::_client iq feed [j iq -type error -id $iqId {
+        j error -type wait {
+            j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+        }
+    }]
+}
+
+test message-history-archive-error-with-nothing-local-is-reported \
+    {an unreachable archive and an empty page is a failure, not "no more history"} \
+    {*}$msg_common \
+    -body {
+        set tsP [ParseTimestamp 2024-03-01T10:00:00Z]
+        msg_store [list [msg_msg timestamp $tsP server_id Pbad body p]]
+        set ::result none
+        set ::failure none
+        tacky message history -acc $acc -chat alice@example.com \
+            -before $tsP -limit 50 \
+            -command [list apply {{r} { set ::result $r }}] \
+            -onerror [list apply {{m} { set ::failure $m }}]
+        msg_history_fails
+        list $::result $::failure
+    } -result {none {This server keeps no message archive}}
+
+test message-history-archive-error-without-onerror-falls-back-to-local \
+    {a caller with no -onerror still gets the empty page it always did} \
+    {*}$msg_common \
+    -body {
+        set tsP [ParseTimestamp 2024-03-01T10:00:00Z]
+        msg_store [list [msg_msg timestamp $tsP server_id Pbad body p]]
+        set ::result none
+        tacky message history -acc $acc -chat alice@example.com \
+            -before $tsP -limit 50 \
+            -command [list apply {{r} { set ::result $r }}]
+        msg_history_fails
+        llength $::result
+    } -result 0
+
+test message-history-archive-error-still-answers-a-partial-page \
+    {rows to show make it an ordinary short page, not a failure} \
+    {*}$msg_common \
+    -body {
+        msg_store [list \
+            [msg_msg timestamp 300 server_id s3 body c] \
+            [msg_msg timestamp 500 server_id s5 body e]]
+        $::_client message messagestore hole add alice@example.com newer 100
+        set ::result none
+        set ::failure none
+        tacky message history -acc $acc -chat alice@example.com \
+            -before 500 -limit 50 \
+            -command [list apply {{r} { set ::result $r }}] \
+            -onerror [list apply {{m} { set ::failure $m }}]
+        msg_history_fails
+        list [llength $::result] $::failure
+    } -result {1 none}
+
+test message-goto-remote-error-with-nothing-local-is-reported \
+    {a jump that reached neither the archive nor the store failed} \
+    {*}$msg_common \
+    -body {
+        set ::result none
+        set ::failure none
+        tacky message goto -acc $acc -chat alice@example.com \
+            -date 500 -source remote -limit 50 \
+            -command [list apply {{r} { set ::result $r }}] \
+            -onerror [list apply {{m} { set ::failure $m }}]
+        msg_history_fails
+        list $::result $::failure
+    } -result {none {This server keeps no message archive}}
+
+# =============================================================================
+# History: empty-body filtering + internal fill loop
+# =============================================================================
+
+test message-history-mam-drops-empty-body {empty-body MAM stanzas (receipts/markers) are parsed but never stored} \
+    {*}$msg_common \
+    -body {
+        set result {}
+        tacky message history -acc $acc -chat alice@example.com -limit 50 \
+            -command [list apply {{r} { set ::result $r }}]
+        msg_mam_respond {
+            {id m1 from bob@example.com body "" stamp 2024-01-01T09:00:00Z}
+            {id m2 from bob@example.com body "real" stamp 2024-01-01T09:01:00Z}
+        } -complete true
+        list [llength $result] \
+             [dict get [lindex $result 0] content body] \
+             [llength [msg_store_latest alice@example.com]]
+    } -result {1 real 1}
+
+test message-history-mam-fill-loop-stops-on-progress {a page with any displayable message responds immediately} \
+    {*}$msg_common \
+    -body {
+        set result {}
+        tacky message history -acc $acc -chat alice@example.com -limit 3 \
+            -command [list apply {{r} { set ::result $r }}]
+        set pagesBefore [mam_iq_count]
+        # 3 stanzas, 1 displayable, archive not exhausted: one message is
+        # progress enough; scroll-back paging fetches the rest later
+        msg_mam_respond {
+            {id e1 from bob@example.com body "" stamp 2024-01-01T09:00:00Z}
+            {id r1 from bob@example.com body "one" stamp 2024-01-01T09:01:00Z}
+            {id e2 from bob@example.com body "" stamp 2024-01-01T09:02:00Z}
+        } -complete false
+        list [lmap m $result { dict get $m content body }] \
+            [expr {[mam_iq_count] == $pagesBefore}]
+    } -result {one 1}
+
+test message-history-mam-fill-loop-stops-on-complete {fill loop stops at archive end even with a short page} \
+    {*}$msg_common \
+    -body {
+        set result {}
+        tacky message history -acc $acc -chat alice@example.com -limit 5 \
+            -command [list apply {{r} { set ::result $r }}]
+        set pagesBefore [mam_iq_count]
+        msg_mam_respond {
+            {id r1 from bob@example.com body "only" stamp 2024-01-01T09:00:00Z}
+        } -complete true
+        list [llength $result] [expr {[mam_iq_count] == $pagesBefore}]
+    } -result {1 1}
+
+test message-history-mam-fill-loop-pages-through-empty {a wholly empty-body page is paged through, not surfaced as a stall} \
+    {*}$msg_common \
+    -body {
+        set result {}
+        tacky message history -acc $acc -chat alice@example.com -limit 2 \
+            -command [list apply {{r} { set ::result $r }}]
+        # page 1: entirely receipts/markers, more behind them
+        msg_mam_respond {
+            {id e1 from bob@example.com body "" stamp 2024-01-01T09:00:00Z}
+            {id e2 from bob@example.com body "" stamp 2024-01-01T09:01:00Z}
+        } -complete false
+        # page 2: the real messages
+        msg_mam_respond {
+            {id r1 from bob@example.com body "x" stamp 2024-01-01T08:00:00Z}
+            {id r2 from bob@example.com body "y" stamp 2024-01-01T08:30:00Z}
+        } -complete true
+        lmap m $result { dict get $m content body }
+    } -result {x y}
+
+test message-history-fill-loop-stops-at-page-cap \
+    {an unbroken run of displayless pages stops rather than walking the archive} \
+    {*}$msg_common \
+    -body {
+        set ::result pending
+        tacky message history -acc $acc -chat alice@example.com -limit 2 \
+            -command [list apply {{r} { set ::result $r }}]
+        # Every page is receipts and the archive always claims more behind
+        # them, so nothing but the cap ends this.
+        for {set i 0} {$i < 25} {incr i} {
+            msg_mam_respond [list [list id e$i from bob@example.com body "" \
+                stamp 2024-01-01T09:00:00Z]] -complete false
+        }
+        list queries [msg_mam_query_count] answered [expr {$::result ne "pending"}]
+    } -result {queries 20 answered 1}
+
+# =============================================================================
+# History: hole-aware
+# =============================================================================
+
+test message-history-hole-triggers-mam-on-pagination {cursor-based pagination across a hole triggers MAM fill} \
+    {*}$msg_common \
+    -body {
+        msg_store [list \
+            [msg_msg timestamp 100 server_id s1 body a] \
+            [msg_msg timestamp 500 server_id s5 body e]]
+        $::_client message messagestore hole add alice@example.com newer 100
+        # -before 500: local returns empty (hole sits between 100
+        # and 500, truncating). bounded=true with cursor -> MAM fires.
+        set written1 [$::_client conn get_written]
+        tacky message history -acc $acc -chat alice@example.com \
+            -before 500 -limit 50 \
+            -command [list apply {{r} {}}]
+        set written2 [$::_client conn get_written]
+        expr {[llength $written2] > [llength $written1]}
+    } -result {1}
+
+test message-history-hole-initial-no-mam {bounded result on initial load (no cursor) does not trigger MAM} \
+    {*}$msg_common \
+    -body {
+        msg_store [list \
+            [msg_msg timestamp 100 server_id s1 body a]]
+        $::_client message messagestore hole add alice@example.com newer 100
+        msg_store [list \
+            [msg_msg timestamp 500 server_id s5 body e]]
+        # get latest returns [e], bounded=true. Initial load (no
+        # cursor): we show what we have without firing MAM. User
+        # triggers fill by scrolling into the hole.
+        set written1 [$::_client conn get_written]
+        tacky message history -acc $acc -chat alice@example.com -limit 50 \
+            -command [list apply {{r} {}}]
+        set written2 [$::_client conn get_written]
+        expr {[llength $written2] == [llength $written1]}
+    } -result {1}
+
+test message-history-mam-sweeps-bounding-hole {MAM response with overlap sweeps prior hole} \
+    {*}$msg_common \
+    -body {
+        msg_store [list \
+            [msg_msg timestamp 100 server_id s1 body anchor]]
+        $::_client message messagestore hole add alice@example.com newer 100
+        set sentBefore [llength [$::_client message messagestore hole list alice@example.com]]
+        # Trigger -before pagination past the hole (should hit MAM)
+        tacky message history -acc $acc -chat alice@example.com \
+            -before 100 -limit 50 \
+            -command [list apply {{r} {}}]
+        set iqId [dict get [lindex [$::_client conn get_written] end] attrs id]
+        set qid [mam_queryid]
+        # MAM returns older history (no overlap with current cache,
+        # complete=false -> places a new hole at the far older edge)
+        $::_client mam onResultMessage [j message -from user@test.example.com {
+            j #as-is [mam_result id mam1 queryid $qid \
+                from alice@example.com/phone body older \
+                stamp 2024-01-01T10:00:00Z]
+        }]
+        $::_client iq feed [j iq -type result -id $iqId {
+            j fin -ns urn:xmpp:mam:2 -complete false {
+                j set -ns http://jabber.org/protocol/rsm {
+                    j first -body mam1
+                    j last -body mam1
+                }
+            }
+        }]
+        set sentAfter [llength [$::_client message messagestore hole list alice@example.com]]
+        # Sweep removed the cursor-side hole; placement added a new
+        # one at the far older edge. Net: still 1.
+        list $sentBefore $sentAfter
+    } -result {1 1}
+
+test message-history-mam-complete-removes-bounding-hole {MAM complete=true on a bounded fetch clears the bounding hole} \
+    {*}$msg_common \
+    -body {
+        msg_store [list \
+            [msg_msg timestamp 100 server_id s1 body anchor]]
+        $::_client message messagestore hole add alice@example.com older 100
+        # -before 100: local empty + bounded (hole older than cursor)
+        # -> MAM fires. Server says "complete=true" -> archive exhausted
+        # in the older direction. The bounding hole must clear.
+        tacky message history -acc $acc -chat alice@example.com \
+            -before 100 -limit 50 \
+            -command [list apply {{r} {}}]
+        set iqId [dict get [lindex [$::_client conn get_written] end] attrs id]
+        $::_client iq feed [j iq -type result -id $iqId {
+            j fin -ns urn:xmpp:mam:2 -complete true {
+                j set -ns http://jabber.org/protocol/rsm
+            }
+        }]
+        llength [$::_client message messagestore hole list \
+            alice@example.com]
+    } -result {0}
+
+# =============================================================================
+# History: cancel
+# =============================================================================
+
+test message-history-cancel-suppresses-callback {cancel tag prevents fetch callback} \
+    {*}$msg_common \
+    -body {
+        set ::result UNTOUCHED
+        tacky message history -acc $acc -chat bob@example.com -limit 50 \
+            -tag mytag \
+            -command [list apply {{r} { set ::result $r }}]
+
+        set iqId [dict get [lindex [$::_client conn get_written] end] attrs id]
+        set qid [mam_queryid]
+
+        # Cancel before MAM response arrives
+        tacky message cancel -acc $acc -tag mytag
+
+        # Feed a MAM result + fin
+        $::_client mam onResultMessage [j message -from user@test.example.com {
+            j #as-is [mam_result id sid1 queryid $qid from bob@example.com \
+                          body "hello" stamp 2024-01-01T10:00:00Z]
+        }]
+        $::_client iq feed [j iq -type result -id $iqId {
+            j fin -ns urn:xmpp:mam:2 -complete true {
+                j set -ns http://jabber.org/protocol/rsm {
+                    j first -body sid1
+                    j last -body sid1
+                }
+            }
+        }]
+
+        # Callback should NOT have fired
+        set ::result
+    } -result UNTOUCHED
+
+test message-history-cancel-still-stores {cancel suppresses callback but stores messages} \
+    {*}$msg_common \
+    -body {
+        tacky message history -acc $acc -chat bob@example.com -limit 50 \
+            -tag mytag \
+            -command [list apply {{r} {}}]
+
+        set iqId [dict get [lindex [$::_client conn get_written] end] attrs id]
+        set qid [mam_queryid]
+
+        tacky message cancel -acc $acc -tag mytag
+
+        $::_client mam onResultMessage [j message -from user@test.example.com {
+            j #as-is [mam_result id sid1 queryid $qid from bob@example.com \
+                          body "stored msg" stamp 2024-01-01T10:00:00Z]
+        }]
+        $::_client iq feed [j iq -type result -id $iqId {
+            j fin -ns urn:xmpp:mam:2 -complete true {
+                j set -ns http://jabber.org/protocol/rsm {
+                    j first -body sid1
+                    j last -body sid1
+                }
+            }
+        }]
+
+        # Messages should still be in local store
+        set local [msg_store_latest bob@example.com]
+        list [llength $local] [dict get [lindex $local 0] content body]
+    } -result {1 {stored msg}}
+
+test message-history-no-tag-unaffected-by-cancel {cancel with unknown tag is harmless} \
+    {*}$msg_common \
+    -body {
+        tacky message cancel -acc $acc -tag nonexistent
+        set result [msg_history -chat bob@example.com -limit 50]
+        # Should proceed normally (triggers MAM since no local)
+        set written [$::_client conn get_written]
+        expr {[llength $written] > 0}
+    } -result 1
+
+# =============================================================================
+# Goto
+# =============================================================================
+
+test message-goto-local {goto -source local returns getAround result with anchor} \
+    {*}$msg_common \
+    -body {
+        msg_store [list \
+            [msg_msg timestamp 100 body a] \
+            [msg_msg timestamp 200 body b] \
+            [msg_msg timestamp 300 body c] \
+            [msg_msg timestamp 400 body d] \
+            [msg_msg timestamp 500 body e]]
+        set written1 [$::_client conn get_written]
+        set result [msg_goto -chat alice@example.com -date 300 -source local -limit 4]
+        set written2 [$::_client conn get_written]
+        set msgs [dict get $result messages]
+        list [llength $msgs] \
+             [dict get [lindex $msgs 0] content body] \
+             [dict get [lindex $msgs 2] content body] \
+             [dict get [lindex $msgs end] content body] \
+             [dict get $result anchor] \
+             [expr {[llength $written1] == [llength $written2]}]
+    } -result {5 a c e 300 1}
+
+test message-goto-remote {goto -source remote fetches MAM then returns getAround} \
+    {*}$msg_common \
+    -body {
+        set result {}
+        tacky message goto -acc $acc -chat alice@example.com \
+            -date [ParseTimestamp 2024-06-15T12:00:00Z] \
+            -source remote -limit 50 \
+            -command [list apply {{r} { set ::result $r }}]
+
+        set iqId [dict get [lindex [$::_client conn get_written] end] attrs id]
+        set qid [mam_queryid]
+
+        $::_client mam onResultMessage [j message -from user@test.example.com {
+            j #as-is [mam_result id sid1 queryid $qid \
+                from alice@example.com/phone body "remote msg" \
+                stamp 2024-06-15T12:00:00Z]
+        }]
+        $::_client iq feed [j iq -type result -id $iqId {
+            j fin -ns urn:xmpp:mam:2 -complete true {
+                j set -ns http://jabber.org/protocol/rsm {
+                    j first -body sid1
+                    j last -body sid1
+                }
+            }
+        }]
+
+        set msgs [dict get $result messages]
+        list [llength $msgs] \
+             [dict get [lindex $msgs 0] content body] \
+             [expr {[dict get $result anchor] ne ""}]
+    } -result {1 {remote msg} 1}
+
+test message-goto-remote-error-falls-back {goto -source remote falls back to local on MAM error} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg timestamp 100 body local-only]]
+        set result {}
+        tacky message goto -acc $acc -chat alice@example.com \
+            -date 100 -source remote -limit 50 \
+            -command [list apply {{r} { set ::result $r }}]
+
+        set iqId [dict get [lindex [$::_client conn get_written] end] attrs id]
+        $::_client iq feed [j iq -type error -id $iqId {
+            j error -type cancel { j feature-not-implemented }
+        }]
+
+        set msgs [dict get $result messages]
+        list [llength $msgs] [dict get [lindex $msgs 0] content body]
+    } -result {1 local-only}
+
+# goto -source remote fetches an island: nothing older than -start was
+# queried, and a short page leaves archive above it. Both edges get a hole.
+
+test message-goto-remote-wraps-page-with-holes {a short goto page gets holes on both edges} \
+    {*}$msg_common \
+    -body {
+        tacky message goto -acc $acc -chat alice@example.com \
+            -date [ParseTimestamp 2024-06-15T12:00:00Z] \
+            -source remote -limit 50 \
+            -command [list apply {{r} {}}]
+        msg_mam_respond {
+            {id sid1 body first stamp 2024-06-15T12:00:00Z}
+            {id sid2 body second stamp 2024-06-15T12:05:00Z}
+        } -complete false
+
+        set holes [$::_client message messagestore hole list alice@example.com]
+        set minTs [ParseTimestamp 2024-06-15T12:00:00Z]
+        set maxTs [ParseTimestamp 2024-06-15T12:05:00Z]
+        list [llength $holes] \
+             [expr {[lindex $holes 0] < $minTs}] \
+             [expr {[lindex $holes 1] > $maxTs}]
+    } -result {2 1 1}
+
+test message-goto-remote-complete-leaves-newer-edge-open {a goto page reaching the archive end gets no newer hole} \
+    {*}$msg_common \
+    -body {
+        tacky message goto -acc $acc -chat alice@example.com \
+            -date [ParseTimestamp 2024-06-15T12:00:00Z] \
+            -source remote -limit 50 \
+            -command [list apply {{r} {}}]
+        msg_mam_respond {
+            {id sid1 body first stamp 2024-06-15T12:00:00Z}
+            {id sid2 body second stamp 2024-06-15T12:05:00Z}
+        } -complete true
+
+        set holes [$::_client message messagestore hole list alice@example.com]
+        list [llength $holes] \
+             [expr {[lindex $holes 0] < [ParseTimestamp 2024-06-15T12:00:00Z]}]
+    } -result {1 1}
+
+test message-goto-remote-sweeps-hole-inside-page {jumping to a search hit sweeps the wrap hole the search left inside the fetched run} \
+    {*}$msg_common \
+    -body {
+        msg_prime_search
+        tacky message search -source remote -acc $acc -chat alice@example.com \
+            -query "needle" -limit 10 -command [list apply {{r} {}}]
+        msg_mam_respond {
+            {id sid1 body "needle in haystack" stamp 2024-06-15T12:00:00Z}
+        } -complete true
+
+        # The jump refetches the hit plus its neighbour, proving that span
+        # contiguous and the wrap hole between them false.
+        set result {}
+        tacky message goto -acc $acc -chat alice@example.com \
+            -date [ParseTimestamp 2024-06-15T12:00:00Z] \
+            -source remote -limit 50 \
+            -command [list apply {{r} { set ::result $r }}]
+        msg_mam_respond {
+            {id sid1 body "needle in haystack" stamp 2024-06-15T12:00:00Z}
+            {id sid2 body after stamp 2024-06-15T12:05:00Z}
+        } -complete false
+
+        set holes [$::_client message messagestore hole list alice@example.com]
+        list [llength [dict get $result messages]] \
+             [llength $holes] \
+             [expr {[lindex $holes 0] < [ParseTimestamp 2024-06-15T12:00:00Z]}] \
+             [expr {[lindex $holes 1] > [ParseTimestamp 2024-06-15T12:05:00Z]}]
+    } -result {2 2 1 1}
+
+# =============================================================================
+# Catchup
+# =============================================================================
+
+test message-catchup-on-ready {OnReady sends global MAM query with before and no with} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        set iq [mam_catchup_iq]
+        set qnode [lindex [xsearch $iq query -ns urn:xmpp:mam:2] 0]
+        set hasWith [expr {[xsearch $qnode x field @var with] ne ""}]
+        set hasBefore [expr {[xsearch $iq query set before] ne ""}]
+        list [expr {!$hasWith}] $hasBefore
+    } -result {1 1}
+
+test message-catchup-routes-incoming {catchup stores incoming message under sender's bare JID} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        set qid [xsearch [mam_catchup_iq] query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_catchup_finish [list \
+            [mam_result id s1 queryid $qid \
+                from alice@example.com/phone to user@test.example.com \
+                body "hi there" stamp 2024-01-01T10:00:00Z]]
+        set msgs [msg_store_latest alice@example.com]
+        list [llength $msgs] [dict get [lindex $msgs 0] content body]
+    } -result {1 {hi there}}
+
+test message-catchup-routes-outgoing {catchup stores outgoing message under recipient's bare JID} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        set qid [xsearch [mam_catchup_iq] query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_catchup_finish [list \
+            [mam_result id s1 queryid $qid \
+                from user@test.example.com/res to bob@example.com \
+                body "hey bob" stamp 2024-01-01T10:00:00Z]]
+        set msgs [msg_store_latest bob@example.com]
+        list [llength $msgs] [dict get [lindex $msgs 0] content body]
+    } -result {1 {hey bob}}
+
+test message-catchup-emits-done {catchup emits CatchupDone with correct count} \
+    {*}$msg_common \
+    -body {
+        set ::_done {}
+        tacky listen message <CatchupDone> {apply {{ev} { set ::_done $ev }}}
+        msg_ready
+        set qid [xsearch [mam_catchup_iq] query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_catchup_finish [list \
+            [mam_result id s1 queryid $qid \
+                from alice@example.com/phone to user@test.example.com \
+                body msg1 stamp 2024-01-01T10:00:00Z] \
+            [mam_result id s2 queryid $qid \
+                from bob@example.com/laptop to user@test.example.com \
+                body msg2 stamp 2024-01-01T11:00:00Z]]
+        dict get $_done -count
+    } -result {2}
+
+# An errored page is asked for once more (LIVENESS.md §4), then the run
+# settles with what it has; the next connect walks again from the same
+# anchor.
+test message-catchup-mam-error {a MAM error is retried once, then CatchupDone carries count 0} \
+    {*}$msg_common \
+    -body {
+        set ::_done {}
+        tacky listen message <CatchupDone> {apply {{ev} { set ::_done $ev }}}
+        msg_ready
+        msg_mam_fail [mam_catchup_iq] feature-not-implemented
+        set retried [msg_mam_query_count]
+        set doneAfterOne [expr {$::_done ne ""}]
+        msg_mam_fail [msg_last_mam_iq] feature-not-implemented
+        list $retried $doneAfterOne [dict get $_done -count] [msg_mam_query_count]
+    } -result {2 0 0 2}
+
+test message-catchup-skips-empty-body {catchup skips messages without body} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        set qid [xsearch [mam_catchup_iq] query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_catchup_finish [list \
+            [mam_result id s1 queryid $qid \
+                from alice@example.com/phone to user@test.example.com \
+                body "" stamp 2024-01-01T10:00:00Z]]
+        llength [msg_store_latest alice@example.com]
+    } -result {0}
+
+test message-catchup-dedup-with-live {catchup deduplicates against live messages} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        # Live message arrives with server_id
+        $::_client conn feed [j message -type chat -from alice@example.com/phone {
+            j body -body "live msg"
+            j stanza-id -ns urn:xmpp:sid:0 -id s1 -by user@test.example.com
+        }]
+        # Catchup returns same message
+        set qid [xsearch [mam_catchup_iq] query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_catchup_finish [list \
+            [mam_result id s1 queryid $qid \
+                from alice@example.com/phone to user@test.example.com \
+                body "live msg" stamp 2024-01-01T10:00:00Z]]
+        llength [msg_store_latest alice@example.com]
+    } -result {1}
+
+test message-catchup-dedup-no-ids {catchup deduplicates messages without server/origin IDs (IRC bridges)} \
+    {*}$msg_common \
+    -body {
+        msg_store [list \
+            [msg_msg timestamp [ParseTimestamp 2024-01-01T10:00:00Z] \
+                chat_jid alice@example.com from_jid alice@example.com \
+                body "bridge msg" server_id "" own_id ""] \
+            [msg_msg timestamp [ParseTimestamp 2024-01-01T11:00:00Z] \
+                chat_jid alice@example.com from_jid alice@example.com \
+                body "bridge msg 2" server_id "" own_id ""]]
+        msg_ready
+        set qid [xsearch [mam_catchup_iq] query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_catchup_finish [list \
+            [mam_result id "" queryid $qid \
+                from alice@example.com/phone to user@test.example.com \
+                body "bridge msg" stamp 2024-01-01T10:00:00Z] \
+            [mam_result id "" queryid $qid \
+                from alice@example.com/phone to user@test.example.com \
+                body "bridge msg 2" stamp 2024-01-01T11:00:00Z]]
+        $::_client message messagestore count alice@example.com message
+    } -result {2}
+
+test message-catchup-emits-no-new {catchup stores without announcing arrivals} \
+    {*}$msg_common \
+    -body {
+        set ::_count 0
+        tacky listen message <New> {apply {{ev} { incr ::_count }}}
+        msg_ready
+        set qid [xsearch [mam_catchup_iq] query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_catchup_finish [list \
+            [mam_result id s1 queryid $qid \
+                from alice@example.com/phone to user@test.example.com \
+                body msg1 stamp 2024-01-01T10:00:00Z] \
+            [mam_result id s2 queryid $qid \
+                from bob@example.com/phone to user@test.example.com \
+                body msg2 stamp 2024-01-01T11:00:00Z] \
+            [mam_result id s3 queryid $qid \
+                from alice@example.com/phone to user@test.example.com \
+                body msg3 stamp 2024-01-01T12:00:00Z]]
+        list $::_count \
+             [llength [msg_store_latest alice@example.com]] \
+             [llength [msg_store_latest bob@example.com]]
+    } -result {0 2 1}
+
+test message-catchup-done-per-chat {CatchupDone fires per chat that gained messages, then account-wide} \
+    {*}$msg_common \
+    -body {
+        set ::_events {}
+        tacky listen message <CatchupDone> {apply {{ev} {
+            lappend ::_events [dict get $ev -jid]:[dict get $ev -count]
+        }}}
+        # The first chat already holds s1, so that entry dedups and only
+        # its second message counts; the other chat is wholly new.
+        msg_store [list [msg_msg timestamp [ParseTimestamp 2024-01-01T10:00:00Z] \
+            chat_jid alice@example.com server_id s1 body msg1]]
+        msg_ready
+        set qid [xsearch [mam_catchup_iq] query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_catchup_finish [list \
+            [mam_result id s1 queryid $qid \
+                from alice@example.com/phone to user@test.example.com \
+                body msg1 stamp 2024-01-01T10:00:00Z] \
+            [mam_result id s2 queryid $qid \
+                from alice@example.com/phone to user@test.example.com \
+                body msg2 stamp 2024-01-01T11:00:00Z] \
+            [mam_result id s3 queryid $qid \
+                from bob@example.com/phone to user@test.example.com \
+                body msg3 stamp 2024-01-01T12:00:00Z]]
+        set ::_events
+    } -result {alice@example.com:1 bob@example.com:1 :2}
+
+test message-catchup-done-skips-untouched-chat {a chat whose page entries all dedup emits no CatchupDone} \
+    {*}$msg_common \
+    -body {
+        set ::_jids {}
+        tacky listen message <CatchupDone> {apply {{ev} {
+            lappend ::_jids [dict get $ev -jid]
+        }}}
+        msg_store [list [msg_msg timestamp [ParseTimestamp 2024-01-01T10:00:00Z] \
+            chat_jid alice@example.com server_id s1 body msg1]]
+        msg_ready
+        set qid [xsearch [mam_catchup_iq] query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_catchup_finish [list \
+            [mam_result id s1 queryid $qid \
+                from alice@example.com/phone to user@test.example.com \
+                body msg1 stamp 2024-01-01T10:00:00Z]]
+        set ::_jids
+    } -result {{}}
+
+test message-catchup-brackets-account-sync {the account sync opens with CatchupStarted and closes with CatchupDone} \
+    {*}$msg_common \
+    -body {
+        set ::_events {}
+        foreach ev {<CatchupStarted> <CatchupDone>} {
+            tacky listen message $ev [list apply {{name ev} {
+                lappend ::_events $name:[dict get $ev -jid]
+            }} $ev]
+        }
+        msg_ready
+        set opened $::_events
+        msg_catchup_finish {}
+        list $opened $::_events
+    } -result {<CatchupStarted>: {<CatchupStarted>: <CatchupDone>:}}
+
+test message-catchup-disconnect-closes-bracket {a disconnect settles a sync whose results never arrive} \
+    {*}$msg_common \
+    -body {
+        set ::_events {}
+        tacky listen message <CatchupDone> {apply {{ev} {
+            lappend ::_events [dict get $ev -jid]:[dict get $ev -count]
+        }}}
+        msg_ready
+        set before $::_events
+        # The query outlives the drop, but it cannot answer until the session
+        # is back - too long to leave the sync showing as running.
+        $::_client conn fire_disconnect "network gone"
+        list $before $::_events
+    } -result {{} :0}
+
+test message-catchup-settles-once-across-a-drop {the query answering later does not re-close a settled bracket} \
+    {*}$msg_common \
+    -body {
+        set ::_events {}
+        tacky listen message <CatchupDone> {apply {{ev} {
+            lappend ::_events [dict get $ev -jid]:[dict get $ev -count]
+        }}}
+        msg_ready
+        $::_client conn fire_disconnect "network gone"
+        set afterDrop $::_events
+        # mam kept the callback, so the sync's own query still lands.
+        msg_catchup_finish {}
+        list $afterDrop $::_events
+    } -result {:0 :0}
+
+test message-muc-catchup-start-carries-room {a room sync opens under the room's jid, not the account's} \
+    {*}$msg_common \
+    -body {
+        set ::_jids {}
+        tacky listen message <CatchupStarted> {apply {{ev} {
+            lappend ::_jids [dict get $ev -jid]
+        }}}
+        msg_ready
+        msg_catchup_finish {}
+        set ::_jids {}
+        msg_muc_join room@muc.example.com me
+        set ::_jids
+    } -result {room@muc.example.com?join}
+
+test message-catchup-still-moves-chatlist {a stored catchup message still updates chat ordering} \
+    {*}$msg_common \
+    -body {
+        set ::_updated {}
+        tacky listen chats <Updated> {apply {{ev} {
+            lappend ::_updated [dict get $ev -jid]
+        }}}
+        msg_ready
+        set qid [xsearch [mam_catchup_iq] query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_catchup_finish [list \
+            [mam_result id s1 queryid $qid \
+                from alice@example.com/phone to user@test.example.com \
+                body msg1 stamp 2024-01-01T10:00:00Z]]
+        # chats debounces its emits on `after idle`.
+        update idletasks
+        set ::_updated
+    } -result {alice@example.com}
+
+test message-catchup-still-patches {a reaction in a catchup page still patches in place} \
+    {*}$msg_common \
+    -body {
+        set ::_reactions 0
+        tacky listen message <Reactions> {apply {{ev} { incr ::_reactions }}}
+        msg_store [list [msg_msg timestamp [ParseTimestamp 2024-01-01T10:00:00Z] \
+            chat_jid alice@example.com server_id s1 body target]]
+        msg_ready
+        set qid [xsearch [mam_catchup_iq] query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_catchup_finish [list \
+            [j result -ns urn:xmpp:mam:2 -id r1 -queryid $qid {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j delay -ns urn:xmpp:delay -stamp 2024-01-01T11:00:00Z
+                    j message -from alice@example.com/phone \
+                            -to user@test.example.com {
+                        j reactions -ns urn:xmpp:reactions:0 -id s1 {
+                            j reaction -body 👍
+                        }
+                    }
+                }
+            }]]
+        set ::_reactions
+    } -result {1}
+
+# Mention detection (feeds the notification policy; rooms only).
+proc msg_mention_at {jid ts} {
+    return [$::_client message messagestore mentionAt $jid $ts]
+}
+
+proc msg_room_says {nick body} {
+    $::_client conn feed [j message -type groupchat \
+        -from room@muc.example.com/$nick { j body -body $body }]
+    set res [$::_client message messagestore get latest room@muc.example.com?join]
+    set ts [dict get [lindex [dict get $res messages] end] timestamp]
+    return [msg_mention_at room@muc.example.com?join $ts]
+}
+
+test message-mention-nick-match {a room message naming our nick is flagged} \
+    {*}$msg_common \
+    -body {
+        msg_muc_join room@muc.example.com bob
+        list [msg_room_says alice "bob: ping"] [msg_room_says alice "hi BOB"]
+    } -result {1 1}
+
+test message-mention-word-boundary {a longer word containing the nick is not a mention} \
+    {*}$msg_common \
+    -body {
+        msg_muc_join room@muc.example.com bob
+        msg_room_says alice "bobby was here"
+    } -result {0}
+
+test message-mention-nick-is-literal {regex characters in a nick match literally} \
+    {*}$msg_common \
+    -body {
+        msg_muc_join room@muc.example.com a.b
+        list [msg_room_says alice "axb"] [msg_room_says alice "a.b hello"]
+    } -result {0 1}
+
+test message-mention-own-message-never {our own room message never mentions us} \
+    {*}$msg_common \
+    -body {
+        msg_muc_join room@muc.example.com bob
+        msg_room_says bob "bob: talking to myself"
+    } -result {0}
+
+test message-mention-direct-chat-never {a 1:1 message is never a mention} \
+    {*}$msg_common \
+    -body {
+        $::_client conn feed [j message -type chat -id d1 \
+            -from alice@example.com/phone { j body -body "user hello" }]
+        set res [$::_client message messagestore get latest alice@example.com]
+        set ts [dict get [lindex [dict get $res messages] end] timestamp]
+        msg_mention_at alice@example.com $ts
+    } -result {0}
+
+test message-mention-set-on-mam-path {the flag is stamped on the MAM path too} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        msg_muc_join room@muc.example.com bob
+        set iq [mam_iq_to room@muc.example.com]
+        set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $iq [list \
+            [mam_result id r9 queryid $qid \
+                from room@muc.example.com/alice type groupchat \
+                body "bob: from the archive" stamp 2024-01-01T10:00:00Z]]
+        set res [$::_client message messagestore get latest room@muc.example.com?join]
+        set ts [dict get [lindex [dict get $res messages] end] timestamp]
+        msg_mention_at room@muc.example.com?join $ts
+    } -result {1}
+
+test message-muc-catchup-on-join {joining a room queries its own archive} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        msg_muc_join room@muc.example.com me
+        set iq [mam_iq_to room@muc.example.com]
+        set qnode [lindex [xsearch $iq query -ns urn:xmpp:mam:2] 0]
+        set hasWith [expr {[xsearch $qnode x field @var with] ne ""}]
+        list [expr {$iq ne ""}] [expr {!$hasWith}] \
+             [expr {[xsearch $iq query set before] ne ""}]
+    } -result {1 1 1}
+
+test message-muc-catchup-stores-under-join-jid {room catchup stores under the ?join chat JID} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        msg_muc_join room@muc.example.com me
+        set iq [mam_iq_to room@muc.example.com]
+        set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $iq [list \
+            [mam_result id r1 queryid $qid \
+                from room@muc.example.com/alice type groupchat \
+                body "room msg" stamp 2024-01-01T10:00:00Z]]
+        list [llength [msg_store_latest room@muc.example.com?join]] \
+             [llength [msg_store_latest room@muc.example.com]] \
+             [dict get [lindex [msg_store_latest room@muc.example.com?join] 0] \
+                content body]
+    } -result {1 0 {room msg}}
+
+test message-muc-catchup-done-carries-room {room catchup settles with the room's jid} \
+    {*}$msg_common \
+    -body {
+        set ::_events {}
+        tacky listen message <CatchupDone> {apply {{ev} {
+            lappend ::_events [dict get $ev -jid]:[dict get $ev -count]
+        }}}
+        msg_ready
+        msg_catchup_finish {}
+        set ::_events {}
+        msg_muc_join room@muc.example.com me
+        set iq [mam_iq_to room@muc.example.com]
+        set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $iq [list \
+            [mam_result id r1 queryid $qid \
+                from room@muc.example.com/alice type groupchat \
+                body "room msg" stamp 2024-01-01T10:00:00Z]]
+        set ::_events
+    } -result {room@muc.example.com?join:1}
+
+test message-muc-catchup-incomplete-places-hole {an incomplete room catchup leaves an older-edge hole} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        msg_muc_join room@muc.example.com me
+        set iq [mam_iq_to room@muc.example.com]
+        set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $iq [list \
+            [mam_result id r1 queryid $qid \
+                from room@muc.example.com/alice type groupchat \
+                body "room msg" stamp 2024-01-01T10:00:00Z]] false
+        llength [$::_client message messagestore hole list \
+            room@muc.example.com?join]
+    } -result {1}
+
+test message-muc-catchup-dedups-join-replay {a replayed message already stored is not duplicated} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        msg_muc_join room@muc.example.com me
+        # The room replays a message before the catchup page lands.
+        $::_client conn feed [j message -type groupchat \
+            -from room@muc.example.com/alice {
+            j body -body "room msg"
+            j stanza-id -ns urn:xmpp:sid:0 -id r1 -by room@muc.example.com
+            j delay -ns urn:xmpp:delay -from room@muc.example.com -stamp 2024-01-01T10:00:00Z
+        }]
+        set iq [mam_iq_to room@muc.example.com]
+        set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $iq [list \
+            [mam_result id r1 queryid $qid \
+                from room@muc.example.com/alice type groupchat \
+                body "room msg" stamp 2024-01-01T10:00:00Z]]
+        llength [msg_store_latest room@muc.example.com?join]
+    } -result {1}
+
+# A forward walk that stopped short leaves a bracket right after the anchor;
+# the next walk proves the archive contiguous from the anchor up, so its
+# page sweeps the bracket even though the anchor itself is not on the page.
+test message-catchup-overlap-clears-reconnect-hole {the next forward walk sweeps the reconnect hole} \
+    {*}$msg_common \
+    -body {
+        msg_store [list \
+            [msg_msg timestamp [ParseTimestamp 2024-01-01T09:00:00Z] \
+                chat_jid alice@example.com server_id s_old body anchor]]
+        msg_ready
+        msg_catchup_stop_short
+        set sentBefore [llength [$::_client message messagestore hole list \
+            alice@example.com]]
+        msg_ready
+        set qid [xsearch [msg_last_mam_iq] query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish [msg_last_mam_iq] [list \
+            [mam_result id s_new queryid $qid \
+                from alice@example.com/phone to user@test.example.com \
+                body "new live" stamp 2024-01-01T11:00:00Z]]
+        set sentAfter [llength [$::_client message messagestore hole list \
+            alice@example.com]]
+        list $sentBefore $sentAfter
+    } -result {1 0}
+
+test message-catchup-incomplete-places-hole {catchup with complete=false places older-edge hole for new chats} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        set qid [xsearch [mam_catchup_iq] query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_catchup_finish_short [list \
+            [mam_result id s1 queryid $qid \
+                from alice@example.com/phone to user@test.example.com \
+                body msg1 stamp 2024-01-01T10:00:00Z]]
+        # alice@example.com had no pre-existing citizens, so catchup
+        # adds an older-edge hole below the catchup message.
+        llength [$::_client message messagestore hole list alice@example.com]
+    } -result {1}
+
+# =============================================================================
+# Reconnect holes (LIVENESS.md §4: placed when a forward walk stops short)
+# =============================================================================
+
+test message-reconnect-places-holes {a forward walk that stops short places a newer-hole after each chat's newest citizen} \
+    {*}$msg_common \
+    -body {
+        msg_store [list \
+            [msg_msg timestamp 100 chat_jid alice@example.com \
+                server_id s1 body alice-old]]
+        msg_store [list \
+            [msg_msg timestamp 200 chat_jid bob@example.com \
+                server_id b1 body bob-old]]
+        msg_ready
+        set before [list [llength [$::_client message messagestore hole list \
+                  alice@example.com]] \
+             [llength [$::_client message messagestore hole list \
+                  bob@example.com]]]
+        msg_catchup_stop_short
+        list {*}$before [llength [$::_client message messagestore hole list \
+                  alice@example.com]] \
+             [llength [$::_client message messagestore hole list \
+                  bob@example.com]]
+    } -result {0 0 1 1}
+
+# The anchor chat's bracket goes once a walk from the anchor completes, even
+# with nothing new on the page to sweep it; another chat's stays for its
+# own page to prove (the walk said nothing about what is older than the
+# anchor).
+test message-reconnect-complete-walk-clears-the-anchor-bracket {a complete forward walk clears the bracket after the anchor} \
+    {*}$msg_common \
+    -body {
+        msg_store [list \
+            [msg_msg timestamp 100 chat_jid alice@example.com \
+                server_id s1 body alice-old]]
+        msg_store [list \
+            [msg_msg timestamp 200 chat_jid bob@example.com \
+                server_id b1 body bob-old]]
+        msg_ready
+        msg_catchup_stop_short
+        msg_ready
+        msg_mam_finish [msg_last_mam_iq] {} true
+        list [llength [$::_client message messagestore hole list \
+                  alice@example.com]] \
+             [llength [$::_client message messagestore hole list \
+                  bob@example.com]]
+    } -result {1 0}
+
+test message-reconnect-no-hole-without-citizens {chats without citizens get no hole} \
+    {*}$msg_common \
+    -body {
+        # Pending outgoing exists but no real citizens
+        msg_store [list \
+            [msg_msg timestamp 100 chat_jid alice@example.com \
+                own_id oid1 body pending server_status pending]]
+        msg_ready
+        llength [$::_client message messagestore hole list alice@example.com]
+    } -result {0}
+
+test message-reconnect-idempotent {repeated walks that stop short don't pile up holes} \
+    {*}$msg_common \
+    -body {
+        msg_store [list \
+            [msg_msg timestamp 100 chat_jid alice@example.com \
+                server_id s1 body anchor]]
+        foreach _ {1 2 3} {
+            msg_ready
+            msg_catchup_stop_short
+        }
+        llength [$::_client message messagestore hole list \
+            alice@example.com]
+    } -result {1}
+
+# =============================================================================
+# The link stays honest (LIVENESS.md §4-§5, §7)
+# =============================================================================
+
+test message-catchup-on-resumed {a resumed stream runs the catch-up too} \
+    {*}$msg_common \
+    -body {
+        msg_store [list \
+            [msg_msg timestamp 100 chat_jid alice@example.com server_id s1 body anchor]]
+        msg_ready_resumed
+        set iq [mam_catchup_iq]
+        list [expr {$iq ne ""}] [mam_iq_rsm $iq after]
+    } -result {1 s1}
+
+test message-catchup-forward-from-the-newest-id {with a message in the store the walk asks -after the newest 1:1 server id, no -before} \
+    {*}$msg_common \
+    -body {
+        # In time order: the store keeps a batch's stamps monotonic.
+        msg_store [list \
+            [msg_msg timestamp 100 chat_jid alice@example.com server_id s1 body older] \
+            [msg_msg timestamp 200 chat_jid alice@example.com server_id s2 body newer] \
+            [msg_msg timestamp 300 chat_jid bob@example.com from_jid bob@example.com/laptop \
+                server_id b2 body newest]]
+        # A room's newer message is not the account archive's anchor.
+        msg_store [list \
+            [msg_msg timestamp 900 chat_jid room@muc.example.com?join \
+                from_jid room@muc.example.com/x server_id r9 body room]]
+        msg_ready
+        set iq [mam_catchup_iq]
+        list [mam_iq_rsm $iq after] [mam_iq_has_rsm $iq before] [mam_iq_field $iq start]
+    } -result {b2 0 {}}
+
+test message-catchup-forward-pages-to-complete-with-no-cap {the forward walk pages -after the last id until complete, past the first walk's page cap} \
+    {*}$msg_common \
+    -body {
+        set ::_done {}
+        tacky listen -tag catchupdone message <CatchupDone> \
+            {apply {{ev} { if {[dict get $ev -jid] eq ""} { set ::_done [dict get $ev -count] } }}}
+        msg_store [list \
+            [msg_msg timestamp 100 chat_jid alice@example.com server_id s0 body anchor]]
+        msg_ready
+        set cursors {}
+        set pages [expr {$::taco_message::MaxCatchupPages + 5}]
+        for {set n 1} {$n <= $pages} {incr n} {
+            set iq [msg_last_mam_iq]
+            lappend cursors [mam_iq_rsm $iq after]
+            set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+            set stamp [clock format [expr {1704100000 + $n * 60}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+            msg_mam_finish $iq [list \
+                [mam_result id s$n queryid $qid from alice@example.com/phone \
+                    to user@test.example.com body "page $n" stamp $stamp]] \
+                [expr {$n == $pages ? "true" : "false"}]
+        }
+        tacky unlisten catchupdone
+        list [lindex $cursors 0] [lindex $cursors 1] [lindex $cursors end] \
+            [msg_mam_query_count] $::_done \
+            [llength [msg_store_latest alice@example.com 100]]
+    } -result [list s0 s1 s[expr {$::taco_message::MaxCatchupPages + 4}] \
+        [expr {$::taco_message::MaxCatchupPages + 5}] [expr {$::taco_message::MaxCatchupPages + 5}] \
+        [expr {$::taco_message::MaxCatchupPages + 6}]]
+
+test message-catchup-unknown-anchor-falls-back-to-start {item-not-found for the anchor id asks from five minutes before its time, oldest first} \
+    {*}$msg_common \
+    -body {
+        set ts [ParseTimestamp 2024-01-01T09:00:00Z]
+        msg_store [list \
+            [msg_msg timestamp $ts chat_jid alice@example.com server_id gone body anchor]]
+        msg_ready
+        msg_mam_fail [mam_catchup_iq] item-not-found
+        set iq [msg_last_mam_iq]
+        set start [mam_iq_field $iq start]
+        # Paging continues -after the page's last id, under the same start.
+        set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $iq [list \
+            [mam_result id n1 queryid $qid from alice@example.com/phone \
+                to user@test.example.com body one stamp 2024-01-01T09:30:00Z]] false
+        set next [msg_last_mam_iq]
+        list $start [mam_iq_has_rsm $iq after] [mam_iq_has_rsm $iq before] \
+            [mam_iq_rsm $next after] [mam_iq_field $next start]
+    } -result {2024-01-01T08:55:00Z 0 0 n1 2024-01-01T08:55:00Z}
+
+test message-catchup-interrupted-clears-the-guard {an interruption settles the run so the next connect walks again} \
+    {*}$msg_common \
+    -body {
+        set ::_done {}
+        tacky listen -tag catchupdone message <CatchupDone> \
+            {apply {{ev} { if {[dict get $ev -jid] eq ""} { lappend ::_done [dict get $ev -count] } }}}
+        msg_store [list \
+            [msg_msg timestamp 100 chat_jid alice@example.com server_id s1 body anchor]]
+        msg_ready
+        set one [msg_mam_query_count]
+        $::_client conn fire_interrupted "no answer from the server within 1000ms of a probe"
+        set settled $::_done
+        # The stream resumed: a second walk goes out at once.
+        msg_ready_resumed
+        tacky unlisten catchupdone
+        list $one $settled [msg_mam_query_count]
+    } -result {1 0 2}
+
+test message-catchup-ready-settles-a-stale-guard {a fresh ready settles a bracket its dead stream left open} \
+    {*}$msg_common \
+    -body {
+        set ::_done {}
+        tacky listen -tag catchupdone message <CatchupDone> \
+            {apply {{ev} { if {[dict get $ev -jid] eq ""} { lappend ::_done [dict get $ev -count] } }}}
+        msg_store [list \
+            [msg_msg timestamp 100 chat_jid alice@example.com server_id s1 body anchor]]
+        msg_ready
+        # No <Interrupted>, no answer: an older extension, or a host that
+        # missed it. The next ready must not be blocked by it.
+        msg_ready
+        tacky unlisten catchupdone
+        list $::_done [msg_mam_query_count]
+    } -result {0 2}
+
+test message-first-walk-window {an empty store walks the last 30 days newest-first, up to the page cap, with older holes} \
+    {*}$msg_common \
+    -body {
+        set ::_done {}
+        tacky listen -tag catchupdone message <CatchupDone> \
+            {apply {{ev} { if {[dict get $ev -jid] eq ""} { set ::_done [dict get $ev -count] } }}}
+        msg_ready
+        set iq [mam_catchup_iq]
+        set start [ParseTimestamp [mam_iq_field $iq start]]
+        set want [expr {[clock microseconds] - 30 * 86400 * 1000000}]
+        set window [expr {abs($start - $want) < 60 * 1000000}]
+        set cap $::taco_message::MaxCatchupPages
+        for {set n 1} {$n <= $cap} {incr n} {
+            set iq [msg_last_mam_iq]
+            set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+            set stamp [clock format [expr {1704100000 - $n * 60}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+            msg_mam_finish $iq [list \
+                [mam_result id p$n queryid $qid from alice@example.com/phone \
+                    to user@test.example.com body "page $n" stamp $stamp]] false
+        }
+        tacky unlisten catchupdone
+        list $window [mam_iq_has_rsm [mam_catchup_iq] before] [mam_iq_has_rsm [mam_catchup_iq] after] \
+            [msg_mam_query_count] $::_done \
+            [llength [$::_client message messagestore hole list alice@example.com]]
+    } -result [list 1 1 0 $::taco_message::MaxCatchupPages $::taco_message::MaxCatchupPages 1]
+
+test message-first-walk-waits-for-bookmarks {the first walk waits for the bookmarks result} \
+    {*}$msg_common \
+    -body {
+        set ::taco_message::FirstWalkWaitMs 3000
+        try {
+            msg_ready
+            set beforeBookmarks [msg_mam_query_count]
+            $::_client emit bookmarks <Changed> -action clear
+            set afterBookmarks [msg_mam_query_count]
+            # A second connect in the same session does not wait again.
+            msg_mam_fail [mam_catchup_iq] remote-server-timeout
+            msg_mam_fail [msg_last_mam_iq] remote-server-timeout
+            msg_ready_resumed
+            list $beforeBookmarks $afterBookmarks [msg_mam_query_count]
+        } finally {
+            set ::taco_message::FirstWalkWaitMs 0
+        }
+    } -result {0 1 3}
+
+test message-first-walk-waits-three-seconds-at-most {without a bookmarks result the first walk starts on its own} \
+    {*}$msg_common \
+    -body {
+        set ::taco_message::FirstWalkWaitMs 50
+        try {
+            msg_ready
+            set atOnce [msg_mam_query_count]
+            set ::_tick 0
+            after 150 {set ::_tick 1}
+            vwait ::_tick
+            list $atOnce [msg_mam_query_count]
+        } finally {
+            set ::taco_message::FirstWalkWaitMs 0
+        }
+    } -result {0 1}
+
+test message-first-walk-interrupted-while-waiting {an interruption during the wait cancels the walk} \
+    {*}$msg_common \
+    -body {
+        set ::taco_message::FirstWalkWaitMs 50
+        try {
+            msg_ready
+            $::_client conn fire_interrupted "connection closed by the server"
+            set ::_tick 0
+            after 150 {set ::_tick 1}
+            vwait ::_tick
+            msg_mam_query_count
+        } finally {
+            set ::taco_message::FirstWalkWaitMs 0
+        }
+    } -result {0}
+
+test message-muc-catchup-forward-from-the-room-id {a rejoined room walks forward from its newest archived id} \
+    {*}$msg_common \
+    -body {
+        msg_store [list \
+            [msg_msg timestamp 100 chat_jid room@muc.example.com?join \
+                from_jid room@muc.example.com/alice server_id r1 body old]]
+        msg_ready
+        msg_muc_join room@muc.example.com me
+        set iq [mam_iq_to room@muc.example.com]
+        set first [list [mam_iq_rsm $iq after] [mam_iq_has_rsm $iq before]]
+        set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $iq [list \
+            [mam_result id r2 queryid $qid from room@muc.example.com/alice \
+                type groupchat body two stamp 2024-01-01T10:00:00Z]] false
+        set next [msg_last_mam_iq]
+        set qid2 [xsearch $next query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $next [list \
+            [mam_result id r3 queryid $qid2 from room@muc.example.com/alice \
+                type groupchat body three stamp 2024-01-01T10:01:00Z]] true
+        list {*}$first [xsearch $next -get @to] [mam_iq_rsm $next after] \
+            [llength [msg_store_latest room@muc.example.com?join]] \
+            [llength [$::_client message messagestore hole list room@muc.example.com?join]]
+    } -result {r1 0 room@muc.example.com r2 3 0}
+
+test message-muc-catchup-unknown-id-gets-the-page {a room id the archive does not know falls back to the newest page} \
+    {*}$msg_common \
+    -body {
+        msg_store [list \
+            [msg_msg timestamp 100 chat_jid room@muc.example.com?join \
+                from_jid room@muc.example.com/alice server_id gone body old]]
+        msg_ready
+        msg_muc_join room@muc.example.com me
+        msg_mam_fail [mam_iq_to room@muc.example.com] item-not-found
+        set next [msg_last_mam_iq]
+        list [xsearch $next -get @to] [mam_iq_has_rsm $next before] [mam_iq_has_rsm $next after]
+    } -result {room@muc.example.com 1 0}
+
+# =============================================================================
+# Search
+# =============================================================================
+
+test message-search-sends-mam-fulltext {search sends MAM query with fulltext field} \
+    {*}$msg_common \
+    -body {
+        msg_prime_search
+        tacky message search -source remote -acc $acc -chat alice@example.com \
+            -query "hello world" -limit 10 \
+            -command [list apply {{r} {}}]
+        set iqStanza [lindex [$::_client conn get_written] end]
+        set qnode [lindex [xsearch $iqStanza query -ns urn:xmpp:mam:2] 0]
+        set ftVal [xsearch $qnode x field @var withtext value -get body]
+        set beforeVal [xsearch $qnode set before -get body]
+        list [expr {$ftVal eq "hello world"}] \
+             [expr {$beforeVal eq ""}]
+    } -result {1 1}
+
+test message-search-results-parsed-and-stored {search results parsed and stored in DB} \
+    {*}$msg_common \
+    -body {
+        msg_prime_search
+        set result {}
+        tacky message search -source remote -acc $acc -chat alice@example.com \
+            -query "test" -limit 10 \
+            -command [list apply {{r} { set ::result $r }}]
+
+        set iqId [dict get [lindex [$::_client conn get_written] end] attrs id]
+        set qid [mam_queryid]
+
+        $::_client mam onResultMessage [j message -from user@test.example.com {
+            j #as-is [mam_result id sid1 queryid $qid \
+                from alice@example.com/phone body "found it" \
+                stamp 2024-01-01T10:00:00Z]
+        }]
+        $::_client mam onResultMessage [j message -from user@test.example.com {
+            j #as-is [mam_result id sid2 queryid $qid \
+                from alice@example.com/phone body "found another" \
+                stamp 2024-06-15T12:00:00Z]
+        }]
+
+        $::_client iq feed [j iq -type result -id $iqId {
+            j fin -ns urn:xmpp:mam:2 -complete false {
+                j set -ns http://jabber.org/protocol/rsm {
+                    j first -body sid1
+                    j last -body sid2
+                }
+            }
+        }]
+
+        set msgs [dict get $result messages]
+        set dbCount [$::_client message messagestore count alice@example.com message]
+        list [llength $msgs] \
+             [dict get [lindex $msgs 0] content body] \
+             [dict get [lindex $msgs 0] server_id] \
+             [dict get [lindex $msgs 1] content body] \
+             [dict get $result complete] \
+             [dict get $result last_id] \
+             [dict get $result last] \
+             $dbCount
+    } -result {2 {found it} sid1 {found another} 0 sid2 {} 2}
+
+test message-search-remote-hits-carry-match-ranges {an archive hit is annotated like a local one} \
+    {*}$msg_common \
+    -body {
+        msg_prime_search
+        set result {}
+        tacky message search -source remote -acc $acc -chat alice@example.com \
+            -query "needle" -limit 10 \
+            -command [list apply {{r} { set ::result $r }}]
+
+        set iqId [dict get [lindex [$::_client conn get_written] end] attrs id]
+        set qid [mam_queryid]
+        $::_client mam onResultMessage [j message -from user@test.example.com {
+            j #as-is [mam_result id sid1 queryid $qid \
+                from alice@example.com/phone body "a needle here" \
+                stamp 2024-01-01T10:00:00Z]
+        }]
+        # The archive matched this one on a stem or synonym we can't point
+        # at; it reports no range rather than a guess.
+        $::_client mam onResultMessage [j message -from user@test.example.com {
+            j #as-is [mam_result id sid2 queryid $qid \
+                from alice@example.com/phone body "a pin here" \
+                stamp 2024-06-15T12:00:00Z]
+        }]
+        $::_client iq feed [j iq -type result -id $iqId {
+            j fin -ns urn:xmpp:mam:2 -complete true {
+                j set -ns http://jabber.org/protocol/rsm {
+                    j first -body sid1
+                    j last -body sid2
+                }
+            }
+        }]
+        lmap m [dict get $result messages] {dict get $m content matches}
+    } -result {{2 6} {}}
+
+test message-search-skips-empty-body {search skips results with empty body} \
+    {*}$msg_common \
+    -body {
+        msg_prime_search
+        set result {}
+        tacky message search -source remote -acc $acc -chat alice@example.com \
+            -query "test" \
+            -command [list apply {{r} { set ::result $r }}]
+
+        set iqId [dict get [lindex [$::_client conn get_written] end] attrs id]
+        set qid [mam_queryid]
+
+        # Feed one result with empty body and one with content
+        $::_client mam onResultMessage [j message -from user@test.example.com {
+            j #as-is [mam_result id sid1 queryid $qid \
+                from alice@example.com/phone body "" \
+                stamp 2024-01-01T10:00:00Z]
+        }]
+        $::_client mam onResultMessage [j message -from user@test.example.com {
+            j #as-is [mam_result id sid2 queryid $qid \
+                from alice@example.com/phone body "has content" \
+                stamp 2024-01-01T11:00:00Z]
+        }]
+
+        $::_client iq feed [j iq -type result -id $iqId {
+            j fin -ns urn:xmpp:mam:2 -complete true {
+                j set -ns http://jabber.org/protocol/rsm {
+                    j first -body sid1
+                    j last -body sid2
+                }
+            }
+        }]
+
+        set msgs [dict get $result messages]
+        list [llength $msgs] [dict get [lindex $msgs 0] content body]
+    } -result {1 {has content}}
+
+test message-search-pagination-before {search with -before_id sends RSM before element} \
+    {*}$msg_common \
+    -body {
+        msg_prime_search
+        tacky message search -source remote -acc $acc -chat alice@example.com \
+            -query "test" -before_id "page-cursor-id" -limit 10 \
+            -command [list apply {{r} {}}]
+        set iqStanza [lindex [$::_client conn get_written] end]
+        set qnode [lindex [xsearch $iqStanza query -ns urn:xmpp:mam:2] 0]
+        set beforeVal [xsearch $qnode set before -get body]
+        expr {$beforeVal eq "page-cursor-id"}
+    } -result {1}
+
+test message-search-cancel-suppresses-callback {cancel tag prevents search callback} \
+    {*}$msg_common \
+    -body {
+        msg_prime_search
+        set ::result UNTOUCHED
+        tacky message search -source remote -acc $acc -chat alice@example.com \
+            -query "test" -tag searchtag \
+            -command [list apply {{r} { set ::result $r }}]
+
+        set iqId [dict get [lindex [$::_client conn get_written] end] attrs id]
+        set qid [mam_queryid]
+
+        tacky message cancel -acc $acc -tag searchtag
+
+        $::_client mam onResultMessage [j message -from user@test.example.com {
+            j #as-is [mam_result id sid1 queryid $qid \
+                from alice@example.com/phone body "found" \
+                stamp 2024-01-01T10:00:00Z]
+        }]
+        $::_client iq feed [j iq -type result -id $iqId {
+            j fin -ns urn:xmpp:mam:2 -complete true {
+                j set -ns http://jabber.org/protocol/rsm {
+                    j first -body sid1
+                    j last -body sid1
+                }
+            }
+        }]
+
+        set ::result
+    } -result UNTOUCHED
+
+test message-search-error-returns-error-dict {search error returns error dict} \
+    {*}$msg_common \
+    -body {
+        msg_prime_search
+        set result {}
+        tacky message search -source remote -acc $acc -chat alice@example.com \
+            -query "test" \
+            -command [list apply {{r} { set ::result $r }}]
+
+        set iqId [dict get [lindex [$::_client conn get_written] end] attrs id]
+        $::_client iq feed [j iq -type error -id $iqId {
+            j error -type cancel { j feature-not-implemented }
+        }]
+
+        list [dict get $result error] \
+             [dict get $result messages] \
+             [dict get $result complete]
+    } -result {1 {} 0}
+
+# Search: hole wrapping
+#
+# A remote search hit is an island — we know nothing about the messages
+# surrounding it in archive time. OnSearch wraps each newly-inserted hit
+# with older+newer holes so future pagination across the hit falls
+# through to MAM.
+
+test message-search-wraps-inserted-hit-with-holes {a new search hit gets older and newer holes} \
+    {*}$msg_common \
+    -body {
+        msg_prime_search
+        set result {}
+        tacky message search -source remote -acc $acc -chat alice@example.com \
+            -query "needle" -limit 10 \
+            -command [list apply {{r} { set ::result $r }}]
+
+        set iqId [dict get [lindex [$::_client conn get_written] end] attrs id]
+        set qid [mam_queryid]
+
+        $::_client mam onResultMessage [j message -from user@test.example.com {
+            j #as-is [mam_result id sid1 queryid $qid \
+                from alice@example.com/phone body "needle in haystack" \
+                stamp 2024-01-01T10:00:00Z]
+        }]
+        $::_client iq feed [j iq -type result -id $iqId {
+            j fin -ns urn:xmpp:mam:2 -complete true {
+                j set -ns http://jabber.org/protocol/rsm {
+                    j first -body sid1
+                    j last -body sid1
+                }
+            }
+        }]
+
+        set hitTs [dict get [lindex [dict get $result messages] 0] timestamp]
+        set sents [$::_client message messagestore hole list alice@example.com]
+        # Two holes straddling the hit (BumpTs places them +-1us).
+        list [llength $sents] \
+             [expr {[lindex $sents 0] < $hitTs}] \
+             [expr {[lindex $sents 1] > $hitTs}]
+    } -result {2 1 1}
+
+test message-search-dedup-hit-adds-no-holes {a search hit that dedups against a citizen adds no holes} \
+    {*}$msg_common \
+    -body {
+        # Pre-seed an existing citizen with server_id="sid1" so the
+        # search result will dedup against it.
+        msg_store [list [msg_msg timestamp 1000000 server_id sid1 \
+            body "needle in haystack"]]
+
+        msg_prime_search
+        set result {}
+        tacky message search -source remote -acc $acc -chat alice@example.com \
+            -query "needle" -limit 10 \
+            -command [list apply {{r} { set ::result $r }}]
+
+        set iqId [dict get [lindex [$::_client conn get_written] end] attrs id]
+        set qid [mam_queryid]
+
+        $::_client mam onResultMessage [j message -from user@test.example.com {
+            j #as-is [mam_result id sid1 queryid $qid \
+                from alice@example.com/phone body "needle in haystack" \
+                stamp 2024-01-01T10:00:00Z]
+        }]
+        $::_client iq feed [j iq -type result -id $iqId {
+            j fin -ns urn:xmpp:mam:2 -complete true {
+                j set -ns http://jabber.org/protocol/rsm {
+                    j first -body sid1
+                    j last -body sid1
+                }
+            }
+        }]
+
+        # Dedup path adds no holes and reports the cached row (at its
+        # stored timestamp) as the hit.
+        set msgs [dict get $result messages]
+        list [llength $msgs] \
+             [dict get [lindex $msgs 0] timestamp] \
+             [llength [$::_client message messagestore hole list \
+                          alice@example.com]]
+    } -result {1 1000000 0}
+
+test message-search-hit-confirming-own-send-is-reported {a hit matching a pending send confirms it and reports the row} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg timestamp 1000000 body "needle in haystack" \
+            from_jid $acc own_id uuid-s1 server_status pending]]
+
+        msg_prime_search
+        set result {}
+        tacky message search -source remote -acc $acc -chat alice@example.com \
+            -query "needle" -limit 10 \
+            -command [list apply {{r} { set ::result $r }}]
+        msg_mam_respond {
+            {id sid1 from user@test.example.com/phone to alice@example.com
+             origin_id uuid-s1 body "needle in haystack"
+             stamp 2024-01-01T10:00:00Z}
+        }
+
+        set msgs [dict get $result messages]
+        list [llength $msgs] \
+             [dict get [lindex $msgs 0] server_status] \
+             [dict get [lindex $msgs 0] server_id]
+    } -result {1 {} sid1}
+
+test message-search-repeat-does-not-pile-holes {repeating the same search does not pile up holes} \
+    {*}$msg_common \
+    -body {
+        msg_prime_search
+
+        # Run the same search twice; second run dedups (same server_id),
+        # so hole count must not change.
+        for {set i 0} {$i < 2} {incr i} {
+            tacky message search -source remote -acc $acc -chat alice@example.com \
+                -query "needle" -limit 10 \
+                -command [list apply {{r} {}}]
+            set iqId [dict get [lindex [$::_client conn get_written] end] attrs id]
+            set qid [mam_queryid]
+            $::_client mam onResultMessage [j message -from user@test.example.com {
+                j #as-is [mam_result id sid1 queryid $qid \
+                    from alice@example.com/phone body "needle in haystack" \
+                    stamp 2024-01-01T10:00:00Z]
+            }]
+            $::_client iq feed [j iq -type result -id $iqId {
+                j fin -ns urn:xmpp:mam:2 -complete true {
+                    j set -ns http://jabber.org/protocol/rsm {
+                        j first -body sid1
+                        j last -body sid1
+                    }
+                }
+            }]
+        }
+        llength [$::_client message messagestore hole list alice@example.com]
+    } -result 2
+
+test message-search-multiple-hits-share-middle-hole {two hits with no citizens between them share the in-between hole} \
+    {*}$msg_common \
+    -body {
+        msg_prime_search
+        set result {}
+        tacky message search -source remote -acc $acc -chat alice@example.com \
+            -query "needle" -limit 10 \
+            -command [list apply {{r} { set ::result $r }}]
+
+        set iqId [dict get [lindex [$::_client conn get_written] end] attrs id]
+        set qid [mam_queryid]
+
+        # Two hits, far apart in archive time.
+        $::_client mam onResultMessage [j message -from user@test.example.com {
+            j #as-is [mam_result id sid1 queryid $qid \
+                from alice@example.com/phone body "needle one" \
+                stamp 2024-01-01T10:00:00Z]
+        }]
+        $::_client mam onResultMessage [j message -from user@test.example.com {
+            j #as-is [mam_result id sid2 queryid $qid \
+                from alice@example.com/phone body "needle two" \
+                stamp 2024-06-15T12:00:00Z]
+        }]
+        $::_client iq feed [j iq -type result -id $iqId {
+            j fin -ns urn:xmpp:mam:2 -complete false {
+                j set -ns http://jabber.org/protocol/rsm {
+                    j first -body sid1
+                    j last -body sid2
+                }
+            }
+        }]
+
+        # Three gaps total: (-inf, hit1), (hit1, hit2), (hit2, +inf) —
+        # each holds one hole. The "newer than hit1" hole
+        # placed by hit1's wrap is in the same gap as the "older than
+        # hit2" hole hit2 would otherwise add, so hit2's older-add
+        # is a no-op (at-most-one-per-gap invariant).
+        set sents [$::_client message messagestore hole list alice@example.com]
+        set msgs [dict get $result messages]
+        set ts1 [dict get [lindex $msgs 0] timestamp]
+        set ts2 [dict get [lindex $msgs 1] timestamp]
+        list [llength $sents] \
+             [expr {[lindex $sents 0] < $ts1}] \
+             [expr {[lindex $sents 1] > $ts1 && [lindex $sents 1] < $ts2}] \
+             [expr {[lindex $sents 2] > $ts2}]
+    } -result {3 1 1 1}
+
+# Search: source local (synchronous LIKE over the local store)
+
+test message-search-local-basic {source local returns matching message dicts newest-first with complete/last} \
+    {*}$msg_common \
+    -body {
+        msg_store [list \
+            [msg_msg timestamp 100 body {find me}] \
+            [msg_msg timestamp 200 body {find me too}] \
+            [msg_msg timestamp 300 body other]]
+        set r [msg_search -chat alice@example.com -query {find me} -source local]
+        list [lmap m [dict get $r messages] {dict get $m timestamp}] \
+             [dict get [lindex [dict get $r messages] 0] content body] \
+             [dict get $r complete] \
+             [dict get $r last]
+    } -result {{200 100} {find me too} 1 100}
+
+test message-search-local-complete-flag {source local marks complete false and reports last when the limit is hit} \
+    {*}$msg_common \
+    -body {
+        msg_store [list \
+            [msg_msg timestamp 100 body x1] \
+            [msg_msg timestamp 200 body x2] \
+            [msg_msg timestamp 300 body x3]]
+        set r [msg_search -chat alice@example.com -query x -source local -limit 2]
+        list [lmap m [dict get $r messages] {dict get $m timestamp}] \
+             [dict get $r complete] \
+             [dict get $r last]
+    } -result {{300 200} 0 200}
+
+test message-search-local-before {source local -before pages to older matches} \
+    {*}$msg_common \
+    -body {
+        msg_store [list \
+            [msg_msg timestamp 100 body x1] \
+            [msg_msg timestamp 200 body x2] \
+            [msg_msg timestamp 300 body x3]]
+        set r [msg_search -chat alice@example.com -query x -source local -before 300]
+        lmap m [dict get $r messages] {dict get $m timestamp}
+    } -result {200 100}
+
+# Search: where the hit matched
+
+proc msg_search_matches {args} {
+    lmap m [dict get [msg_search {*}$args] messages] {
+        dict get $m content matches
+    }
+}
+
+test message-search-reports-every-match-range {a hit says where it matched, once per occurrence} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg timestamp 100 body {the cat sat on the cat mat}]]
+        msg_search_matches -chat alice@example.com -query cat -source local
+    } -result {{4 3 19 3}}
+
+test message-search-ranges-index-the-display-body {offsets index the body as rendered, styling delimiters gone} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg timestamp 100 body {say *needle* now}]]
+        set m [lindex [dict get [msg_search -chat alice@example.com \
+            -query needle -source local] messages] 0]
+        set body [dict get $m content body]
+        lassign [dict get $m content matches] offset length
+        string range $body $offset [expr {$offset + $length - 1}]
+    } -result {needle}
+
+test message-search-ranges-index-a-caption {a media hit's offsets index its caption, not its raw body} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg timestamp 100 body {look, a cat http://ex/a.png} \
+            attachments {{url http://ex/a.png type image name a.png size "" mime ""}}]]
+        set m [lindex [dict get [msg_search -chat alice@example.com \
+            -query cat -source local] messages] 0]
+        set caption [dict get $m content caption]
+        lassign [dict get $m content matches] offset length
+        string range $caption $offset [expr {$offset + $length - 1}]
+    } -result {cat}
+
+test message-search-match-outside-the-rendered-text-reports-no-range {a hit on text that isn't drawn reports no range rather than a wrong one} \
+    {*}$msg_common \
+    -body {
+        # The body is the attachment URL, so the caption is empty: the row
+        # matches, but there is nothing on screen to point at.
+        msg_store [list [msg_msg timestamp 100 body http://ex/a.png \
+            attachments {{url http://ex/a.png type image name a.png size "" mime ""}}]]
+        msg_search_matches -chat alice@example.com -query a.png -source local
+    } -result {{}}
+
+test message-search-folds-case-like-the-store {a lowercase query marks an uppercase hit} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg timestamp 100 body {The Needle}]]
+        msg_search_matches -chat alice@example.com -query needle -source local
+    } -result {{4 6}}
+
+test message-search-ranges-fold-every-script {folding follows the tokenizer past ASCII} \
+    -body {
+        list [search_match_ranges "Привет мир" привет] \
+             [search_match_ranges "привет мир" ПРИВЕТ]
+    } -result {{0 6} {0 6}}
+
+test message-search-ranges-mark-the-typed-prefix {a prefix hit marks what was typed, not the whole word} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg timestamp 100 body {нужный человек}]]
+        msg_search_matches -chat alice@example.com -query нужн -source local
+    } -result {{0 4}}
+
+test message-search-ranges-start-at-a-word {the same letters inside a word are not marked} \
+    -body {
+        # Only the second is a word the store could have matched.
+        search_match_ranges "aneedle needle" needle
+    } -result {8 6}
+
+test message-search-ranges-cover-each-query-word {every word of the query is marked, in body order} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg timestamp 100 body {the haystack and the needle}]]
+        msg_search_matches -chat alice@example.com -query {needle haystack} -source local
+    } -result {{4 8 21 6}}
+
+test message-search-diacritic-hit-reports-no-range {the tokenizer strips diacritics and the scanner can't follow} \
+    {*}$msg_common \
+    -body {
+        # A real hit, but nothing in the text reads "grun" to mark.
+        msg_store [list [msg_msg timestamp 100 body {STRASSE GRÜN}]]
+        set r [msg_search -chat alice@example.com -query grun -source local]
+        list [llength [dict get $r messages]] \
+             [dict get [lindex [dict get $r messages] 0] content matches]
+    } -result {1 {}}
+
+# Search: an archive that cannot run the search
+#
+# Dropping the term and querying anyway would return the tail of the archive
+# as if every message matched, and store+hole each row on the way out.
+
+test message-search-remote-unsupported-sends-no-query {an archive advertising no fulltext field is never queried with the term dropped} \
+    {*}$msg_common \
+    -body {
+        msg_prime_search_unsupported
+        set ::result {}
+        tacky message search -source remote -acc $acc -chat alice@example.com \
+            -query "needle" -limit 10 \
+            -command [list apply {{r} { set ::result $r }}]
+        list [mam_query_count] \
+             [dict get $::result error] \
+             [dict get $::result unsupported] \
+             [llength [dict get $::result messages]]
+    } -result {0 1 1 0}
+
+test message-search-remote-unsupported-leaves-cache-alone {a search the archive cannot run stores nothing and holes nothing} \
+    {*}$msg_common \
+    -body {
+        msg_prime_search_unsupported
+        tacky message search -source remote -acc $acc -chat alice@example.com \
+            -query "needle" -limit 10 -command [list apply {{r} {}}]
+        list [llength [$::_client message messagestore hole list alice@example.com]] \
+             [llength [msg_store_latest alice@example.com]]
+    } -result {0 0}
+
+test message-search-remote-cancelled-hears-no-error \
+    {a remote search cancelled by its tag hears nothing when the archive then answers with an error} \
+    {*}$msg_common \
+    -body {
+        msg_prime_search
+        set ::result NEVER
+        tacky message search -source remote -acc $acc -chat alice@example.com \
+            -query "needle" -limit 10 -tag s1 \
+            -command [list apply {{r} { set ::result $r }}]
+        set iqId [dict get [lindex [$::_client conn get_written] end] attrs id]
+        tacky message cancel -acc $acc -tag s1
+        $::_client iq feed [j iq -type error -id $iqId {
+            j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        set ::result
+    } -result {NEVER}
+
+# Search: source both (remote fills the store, the store answers)
+
+test message-search-both-answers-from-store {both ingests the remote page, then answers from the store} \
+    {*}$msg_common \
+    -body {
+        msg_prime_search
+        msg_store [list [msg_msg timestamp 100 body {a local needle}]]
+        set ::result {}
+        tacky message search -source both -acc $acc -chat alice@example.com \
+            -query "needle" -limit 10 \
+            -command [list apply {{r} { set ::result $r }}]
+
+        set iqId [dict get [lindex [$::_client conn get_written] end] attrs id]
+        set qid [mam_queryid]
+        $::_client mam onResultMessage [j message -from user@test.example.com {
+            j #as-is [mam_result id sid1 queryid $qid \
+                from alice@example.com/phone body "a remote needle" \
+                stamp 2024-01-01T10:00:00Z]
+        }]
+        $::_client iq feed [j iq -type result -id $iqId {
+            j fin -ns urn:xmpp:mam:2 -complete true {
+                j set -ns http://jabber.org/protocol/rsm {
+                    j first -body sid1
+                    j last -body sid1
+                }
+            }
+        }]
+
+        # Both the pre-existing local row and the freshly stored remote hit,
+        # newest first, and `last` is a timestamp rather than an RSM id.
+        list [lmap m [dict get $::result messages] {dict get $m content body}] \
+             [dict get $::result last]
+    } -result {{{a remote needle} {a local needle}} 100}
+
+test message-search-both-degrades-to-local-when-unsupported {both answers from the store when the archive cannot search} \
+    {*}$msg_common \
+    -body {
+        msg_prime_search_unsupported
+        msg_store [list [msg_msg timestamp 100 body {a local needle}]]
+        set ::result {}
+        tacky message search -source both -acc $acc -chat alice@example.com \
+            -query "needle" -limit 10 \
+            -command [list apply {{r} { set ::result $r }}]
+        list [mam_query_count] \
+             [lmap m [dict get $::result messages] {dict get $m content body}] \
+             [dict exists $::result error]
+    } -result {0 {{a local needle}} 0}
+
+test message-search-both-before-pages-locally {a -before cursor walks the fetched result set without re-querying the archive} \
+    {*}$msg_common \
+    -body {
+        msg_prime_search
+        msg_store [list \
+            [msg_msg timestamp 100 body {needle one}] \
+            [msg_msg timestamp 200 body {needle two}]]
+        set ::result {}
+        tacky message search -source both -acc $acc -chat alice@example.com \
+            -query "needle" -limit 10 -before 200 \
+            -command [list apply {{r} { set ::result $r }}]
+        list [mam_query_count] \
+             [lmap m [dict get $::result messages] {dict get $m timestamp}]
+    } -result {0 100}
+
+test message-search-both-cancel-suppresses-callback {cancelling during the remote leg drops the callback} \
+    {*}$msg_common \
+    -body {
+        msg_prime_search
+        msg_store [list [msg_msg timestamp 100 body {a local needle}]]
+        set ::result UNTOUCHED
+        tacky message search -source both -acc $acc -chat alice@example.com \
+            -query "needle" -limit 10 -tag searchtag \
+            -command [list apply {{r} { set ::result $r }}]
+
+        set iqId [dict get [lindex [$::_client conn get_written] end] attrs id]
+        tacky message cancel -acc $acc -tag searchtag
+        $::_client iq feed [j iq -type result -id $iqId {
+            j fin -ns urn:xmpp:mam:2 -complete true {}
+        }]
+
+        set ::result
+    } -result UNTOUCHED
+
+# XEP-0461 replies: ingest parsing + goto_reply
+
+test message-live-reply-fields {reply target id + author parsed into stored fields} \
+    {*}$msg_common \
+    -body {
+        $::_client conn feed [j message -type chat -id origA -from alice@example.com/phone {
+            j body -body "my reply"
+            j stanza-id -ns urn:xmpp:sid:0 -id srvA -by user@test.example.com
+            j reply -ns urn:xmpp:reply:0 -to alice@example.com -id TARGET99
+        }]
+        set msg [lindex [msg_store_latest alice@example.com] 0]
+        list [dict get $msg reply_id] [dict get $msg reply_to]
+    } -result {TARGET99 alice@example.com}
+
+test message-reply-fallback-codepoints {fallback offsets count Unicode codepoints, not bytes} \
+    {*}$msg_common \
+    -body {
+        $::_client conn feed [j message -type chat -id rf3 -from alice@example.com/phone {
+            j body -body "> café\nreply"
+            j stanza-id -ns urn:xmpp:sid:0 -id srvRF3 -by user@test.example.com
+            j reply -ns urn:xmpp:reply:0 -to alice@example.com -id TGT
+            j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:reply:0 {
+                j body -start 0 -end 7
+            }
+        }]
+        dict get [msg_row {server_id srvRF3}] body
+    } -result {reply}
+
+test message-reply-fallback-for-mismatch {a fallback for a different feature is left in the body} \
+    {*}$msg_common \
+    -body {
+        $::_client conn feed [j message -type chat -id rf2 -from alice@example.com/phone {
+            j body -body "> hi\nactual reply"
+            j stanza-id -ns urn:xmpp:sid:0 -id srvRF2 -by user@test.example.com
+            j reply -ns urn:xmpp:reply:0 -to alice@example.com -id TGT
+            j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:other:0 {
+                j body -start 0 -end 5
+            }
+        }]
+        dict get [msg_row {server_id srvRF2}] body
+    } -result "> hi\nactual reply"
+
+test message-live-origin-id-captured {origin-id element is captured and resolvable} \
+    {*}$msg_common \
+    -body {
+        $::_client conn feed [j message -type chat -id atA -from alice@example.com/phone {
+            j body -body hi
+            j stanza-id -ns urn:xmpp:sid:0 -id srvX -by user@test.example.com
+            j origin-id -ns urn:xmpp:sid:0 -id ORIG-A
+        }]
+        set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        expr {[$::_client message messagestore resolveReply \
+                   alice@example.com ORIG-A alice@example.com] == $ts}
+    } -result {1}
+
+test message-live-origin-id-fallback {origin_id falls back to @id when no origin-id element} \
+    {*}$msg_common \
+    -body {
+        $::_client conn feed [j message -type chat -id ATID -from alice@example.com/phone {
+            j body -body hi
+            j stanza-id -ns urn:xmpp:sid:0 -id srvB -by user@test.example.com
+        }]
+        set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        expr {[$::_client message messagestore resolveReply \
+                   alice@example.com ATID alice@example.com] == $ts}
+    } -result {1}
+
+test message-live-nonreply-empty {non-reply message has empty reply fields} \
+    {*}$msg_common \
+    -body {
+        $::_client conn feed [j message -type chat -from alice@example.com/phone {
+            j body -body plain
+        }]
+        set msg [lindex [msg_store_latest alice@example.com] 0]
+        list [dict get $msg reply_id] [dict get $msg reply_to]
+    } -result {{} {}}
+
+test message-gotoreply-local {goto_reply resolves a reply target locally and returns it as the anchor} \
+    {*}$msg_common \
+    -body {
+        $::_client conn feed [j message -type chat -id t1 -from alice@example.com/phone {
+            j body -body "the original"
+            j stanza-id -ns urn:xmpp:sid:0 -id SRV-TGT -by user@test.example.com
+        }]
+        $::_client conn feed [j message -type chat -id r1 -from alice@example.com/phone {
+            j body -body "the reply"
+            j stanza-id -ns urn:xmpp:sid:0 -id SRV-RPL -by user@test.example.com
+            j reply -ns urn:xmpp:reply:0 -to alice@example.com -id SRV-TGT
+        }]
+        set ::_gr {}
+        tacky message goto_reply -acc $acc -chat alice@example.com \
+            -reply_id SRV-TGT -reply_to alice@example.com -source local \
+            -command [list apply {{r} {set ::_gr $r}}]
+        set bodies {}
+        foreach m [dict get $::_gr messages] { lappend bodies [dict get $m content body] }
+        list [expr {[dict get $::_gr anchor] ne ""}] \
+             [expr {"the original" in $bodies}]
+    } -result {1 1}
+
+test message-send-reply-stanza {1:1 reply cites origin-id, quotes the full multi-line body, stores a clean reply} \
+    {*}$msg_common \
+    -body {
+        # Plaintext-path test — OMEMO defaults on, so disable it here.
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        set orig "line one\nline two is long enough to clearly exceed the eighty-character display preview cap"
+        $::_client conn feed [j message -type chat -id tOrig -from alice@example.com/phone {
+            j body -body $orig
+            j stanza-id -ns urn:xmpp:sid:0 -id SRV1 -by user@test.example.com
+            j origin-id -ns urn:xmpp:sid:0 -id ORIG1
+        }]
+        set tgtTs [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        tacky message send -acc $acc -chat alice@example.com \
+            -body "my answer" -reply_to_ts $tgtTs
+        set stanza [lindex [$::_client conn get_written] end]
+        set fb [lindex [xsearch $stanza fallback -ns urn:xmpp:fallback:0] 0]
+        set fbEnd [xsearch [lindex [xsearch $fb body] 0] -get @end]
+        set wireBody [xsearch $stanza body -get body]
+        set stored [lindex [msg_store_latest alice@example.com] end]
+        set quote "> line one\n> line two is long enough to clearly exceed the eighty-character display preview cap\n"
+        list [xsearch $stanza reply -ns urn:xmpp:reply:0 -get @id] \
+             [xsearch $stanza reply -ns urn:xmpp:reply:0 -get @to] \
+             [expr {$wireBody eq "${quote}my answer"}] \
+             [expr {$fbEnd == [string length $quote]}] \
+             [dict get $stored content body] \
+             [dict get $stored reply_id]
+    } -result {ORIG1 alice@example.com 1 1 {my answer} ORIG1}
+
+test message-send-reply-own-pending {replying to our own pending message cites its origin/own id (no server_id yet)} \
+    {*}$msg_common \
+    -body {
+        # Plaintext-path test — OMEMO defaults on, so disable it here.
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        tacky message send -acc $acc -chat alice@example.com -body "mine"
+        set own [lindex [msg_store_latest alice@example.com] end]
+        set ownTs [dict get $own timestamp]
+        set ownOid [dict get $own own_id]
+        tacky message send -acc $acc -chat alice@example.com \
+            -body "follow up" -reply_to_ts $ownTs
+        set stanza [lindex [$::_client conn get_written] end]
+        set reply [lindex [msg_store_latest alice@example.com] end]
+        list [dict get $own server_id] \
+             [expr {[xsearch $stanza reply -ns urn:xmpp:reply:0 -get @id] eq $ownOid}] \
+             [expr {[dict get $reply reply_id] eq $ownOid}]
+    } -result {{} 1 1}
+
+test message-maxts-ignores-hole \
+    {max_timestamp reflects the newest message, not a tail hole} \
+    {*}$msg_common \
+    -body {
+        set room room@muc.example.com?join
+        set ts [clock microseconds]
+        msg_store [list [msg_msg chat_jid $room timestamp $ts \
+            from_jid $room/someone server_id sid-1]]
+        # A 'newer' hole marks an unfetched tail gap one usec past the
+        # newest message; it must not be mistaken for the newest message.
+        $::_client message messagestore hole add $room newer $ts
+        expr {[$::_client message max_timestamp -chat $room] == $ts}
+    } -result 1
+
+test message-maxts-after-confirm-move \
+    {max_timestamp tracks a pending row whose timestamp moves on confirmation} \
+    {*}$msg_common \
+    -body {
+        set room room@muc.example.com?join
+        set oid [clock microseconds]
+        msg_store [list [msg_msg chat_jid $room timestamp $oid \
+            from_jid $room/someone own_id $oid server_status pending]]
+        # Room echoes it back with a later stamp; the pending row's timestamp
+        # is moved in place via UPDATE (which the insert trigger misses).
+        set echoTs [expr {$oid + 5000}]
+        msg_store [list [msg_msg chat_jid $room timestamp $echoTs \
+            from_jid $room/someone own_id $oid server_id sid-echo]]
+        expr {[$::_client message max_timestamp -chat $room] == $echoTs}
+    } -result 1
+
+# The GUI tracks the conversation tail from the pushed message <Tail> event
+# instead of polling max_timestamp (which only resolves inline in the direct
+# transport). A live insert must push the current newest timestamp.
+test message-tail-emitted-on-live \
+    {a live message emits message <Tail> carrying the newest timestamp} \
+    {*}$msg_common \
+    -body {
+        set ::_tail ""
+        tacky listen message <Tail> -jid alice@example.com \
+            {apply {{ev} { set ::_tail [dict get $ev -timestamp] }}}
+        $::_client conn feed [j message -type chat -from alice@example.com/phone {
+            j body -body "hi"
+        }]
+        expr {$::_tail ne ""
+            && $::_tail == [$::_client message max_timestamp -chat alice@example.com]}
+    } -result 1
+
+# The confirmation rekey (echo stamp replaces the local send stamp) can move
+# the tail, so HandleConfirmation must re-push <Tail> with the corrected max.
+test message-tail-repushed-on-confirm-move \
+    {a self-echo that moves the pending row's timestamp re-emits message <Tail>} \
+    {*}$msg_common \
+    -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        tacky message send -acc $acc -chat alice@example.com -body "echo me"
+        set oid [dict get [lindex [msg_store_latest alice@example.com] 0] own_id]
+        set ::_tail ""
+        tacky listen -tag tailmove message <Tail> -jid alice@example.com \
+            {apply {{ev} { set ::_tail [dict get $ev -timestamp] }}}
+        $::_client conn feed [j message -type chat \
+            -from user@test.example.com/res -to alice@example.com -id $oid {
+            j body -body "echo me"
+            j stanza-id -ns urn:xmpp:sid:0 -id srv-echo-tail -by user@test.example.com
+        }]
+        tacky unlisten tailmove
+        expr {$::_tail ne ""
+            && $::_tail == [$::_client message max_timestamp -chat alice@example.com]}
+    } -result 1
+
+# XEP-0184/0333 marker sending.
+
+# A roster contact with the given subscription: one that sees our presence
+# (`from`, `both`) is the one a receipt or a marker may go to.
+proc msg_contact {jid {sub both}} {
+    $::_client roster StoreItem [j item -jid $jid -subscription $sub]
+}
+
+# Id of the first written marker <element> in namespace $ns, or "".
+proc msg_written_marker {element ns} {
+    foreach s [$::_client conn get_written] {
+        set id [xsearch $s $element -ns $ns -get @id]
+        if {$id ne ""} { return $id }
+    }
+    return ""
+}
+
+# Count of written <message> stanzas bearing <element xmlns=ns>.
+proc msg_written_marker_count {element ns} {
+    set n 0
+    foreach s [$::_client conn get_written] {
+        if {[llength [xsearch $s $element -ns $ns]] > 0} { incr n }
+    }
+    return $n
+}
+
+test message-autoreceipt-request \
+    {incoming <request> triggers a XEP-0184 received echoing the message id} \
+    {*}$msg_common \
+    -body {
+        msg_contact alice@example.com
+        $::_client conn feed [j message -type chat -id m1 -from alice@example.com/phone {
+            j body -body hi
+            j request -ns urn:xmpp:receipts
+        }]
+        msg_written_marker received urn:xmpp:receipts
+    } -result m1
+
+test message-autoreceipt-markable \
+    {incoming <markable> triggers a XEP-0333 received echoing the message id} \
+    {*}$msg_common \
+    -body {
+        msg_contact alice@example.com
+        $::_client conn feed [j message -type chat -id m2 -from alice@example.com/phone {
+            j body -body hi
+            j markable -ns urn:xmpp:chat-markers:0
+        }]
+        msg_written_marker received urn:xmpp:chat-markers:0
+    } -result m2
+
+test message-autoreceipt-none \
+    {a plain message triggers no receipt} \
+    {*}$msg_common \
+    -body {
+        $::_client conn feed [j message -type chat -id m3 -from alice@example.com/phone {
+            j body -body hi
+        }]
+        list [msg_written_marker_count received urn:xmpp:receipts] \
+             [msg_written_marker_count received urn:xmpp:chat-markers:0]
+    } -result {0 0}
+
+test message-autoreceipt-not-for-a-received-carbon \
+    {the carbon of a message another of our devices got asks for nothing from this one} \
+    {*}$msg_common \
+    -body {
+        msg_contact alice@example.com
+        $::_client conn feed [j message -type chat -from $::acc {
+            j received -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -type chat -id m5 -from alice@example.com/phone -to $::acc/other {
+                        j body -body hi
+                        j request -ns urn:xmpp:receipts
+                        j markable -ns urn:xmpp:chat-markers:0
+                    }
+                }
+            }
+        }]
+        # The row is stored all the same; the next direct message is answered.
+        $::_client conn feed [j message -type chat -id m6 -from alice@example.com/phone {
+            j body -body again
+            j request -ns urn:xmpp:receipts
+        }]
+        list [llength [msg_store_latest alice@example.com]] \
+             [msg_written_marker_count received urn:xmpp:receipts] \
+             [msg_written_marker_count received urn:xmpp:chat-markers:0]
+    } -result {2 1 0}
+
+test message-autoreceipt-disabled \
+    {send_chat_markers=0 suppresses the auto receipt} \
+    {*}$msg_common \
+    -body {
+        msg_contact alice@example.com
+        [$::_client cget -taco] setting set -key send_chat_markers -value 0
+        $::_client conn feed [j message -type chat -id m4 -from alice@example.com/phone {
+            j body -body hi
+            j request -ns urn:xmpp:receipts
+        }]
+        msg_written_marker_count received urn:xmpp:receipts
+    } -result 0
+
+test message-autoreceipt-not-to-who-cannot-see-our-presence \
+    {no receipt or received marker goes to a stranger or to a contact with no subscription to our presence (XEP-0184 §8)} \
+    {*}$msg_common \
+    -body {
+        msg_contact bob@example.com to
+        foreach from {alice@example.com/phone bob@example.com/pc} id {s1 s2} {
+            $::_client conn feed [j message -type chat -id $id -from $from {
+                j body -body hi
+                j request -ns urn:xmpp:receipts
+                j markable -ns urn:xmpp:chat-markers:0
+            }]
+        }
+        list [msg_written_marker_count received urn:xmpp:receipts] \
+             [msg_written_marker_count received urn:xmpp:chat-markers:0]
+    } -result {0 0}
+
+test message-autoreceipt-goes-to-the-full-jid-with-a-store-hint \
+    {the receipt is addressed to the device that asked, and asks the archive to keep it} \
+    {*}$msg_common \
+    -body {
+        msg_contact alice@example.com from
+        $::_client conn feed [j message -type chat -id m1 -from alice@example.com/phone {
+            j body -body hi
+            j request -ns urn:xmpp:receipts
+        }]
+        set r {}
+        foreach st [$::_client conn get_written] {
+            if {[llength [xsearch $st received -ns urn:xmpp:receipts]]} { set r $st }
+        }
+        list [xsearch $r -get @to] [llength [xsearch $r store -ns urn:xmpp:hints]]
+    } -result {alice@example.com/phone 1}
+
+# The raw_xml of an incoming message that asked for markers.
+set msg_markable_xml {<message xmlns='jabber:client' from='alice@example.com/phone' type='chat'><body>hi</body><markable xmlns='urn:xmpp:chat-markers:0'/></message>}
+
+test message-markdisplayed-sends \
+    {mark_displayed sends a displayed marker referencing the stored origin id} \
+    {*}$msg_common \
+    -body {
+        msg_contact alice@example.com
+        msg_store [list [msg_msg timestamp 5000000 origin_id oid9 raw_xml $::msg_markable_xml]]
+        tacky message mark_displayed -acc $acc \
+            -chat alice@example.com -timestamp 5000000
+        msg_written_marker displayed urn:xmpp:chat-markers:0
+    } -result oid9
+
+test message-markdisplayed-live-markable-message \
+    {a live message with <markable/> is marked displayed, one without is not} \
+    {*}$msg_common \
+    -body {
+        msg_contact alice@example.com
+        $::_client conn feed [j message -type chat -id lm1 -from alice@example.com/phone {
+            j origin-id -ns urn:xmpp:sid:0 -id lm1
+            j body -body one
+            j markable -ns urn:xmpp:chat-markers:0
+        }]
+        $::_client conn feed [j message -type chat -id lm2 -from alice@example.com/phone {
+            j origin-id -ns urn:xmpp:sid:0 -id lm2
+            j body -body two
+        }]
+        set out {}
+        foreach m [msg_store_latest alice@example.com] {
+            $::_client conn clear
+            tacky message mark_displayed -acc $acc -chat alice@example.com \
+                -timestamp [dict get $m timestamp]
+            lappend out [msg_written_marker displayed urn:xmpp:chat-markers:0]
+        }
+        set out
+    } -result {lm1 {}}
+
+test message-markdisplayed-names-the-message-id-not-a-different-origin-id \
+    {a displayed marker names the message's own id attribute, which XEP-0333 marks by, even when its origin-id differs} \
+    {*}$msg_common \
+    -body {
+        msg_contact alice@example.com
+        $::_client conn feed [j message -type chat -id stanza7 -from alice@example.com/phone {
+            j origin-id -ns urn:xmpp:sid:0 -id origin7
+            j body -body hi
+            j markable -ns urn:xmpp:chat-markers:0
+        }]
+        $::_client conn clear
+        tacky message mark_displayed -acc $acc -chat alice@example.com \
+            -timestamp [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        set m {}
+        foreach st [$::_client conn get_written] {
+            if {[llength [xsearch $st displayed -ns urn:xmpp:chat-markers:0]]} { set m $st }
+        }
+        list [xsearch $m displayed -ns urn:xmpp:chat-markers:0 -get @id] \
+             [llength [xsearch $m store -ns urn:xmpp:hints]]
+    } -result {stanza7 1}
+
+test message-markdisplayed-not-to-who-cannot-see-our-presence \
+    {no displayed marker goes to a party without a subscription to our presence} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg timestamp 5000000 origin_id oid9 raw_xml $::msg_markable_xml]]
+        tacky message mark_displayed -acc $acc -chat alice@example.com -timestamp 5000000
+        msg_written_marker_count displayed urn:xmpp:chat-markers:0
+    } -result 0
+
+test message-mam-displayed-marks-our-message-read \
+    {a displayed marker the archive holds from the peer moves our message to read, and is no row} \
+    {*}$msg_common -body {
+        tacky message send -acc $acc -chat alice@example.com -body "hi"
+        set oid [dict get [lindex [msg_store_latest alice@example.com] 0] own_id]
+        msg_catchup [dict create complete 1 first "" last "" messages [list \
+            [mam_result_with s9 2024-01-01T10:00:00Z [j message -from alice@example.com/phone -to $::acc -type chat -id d1 {
+                j displayed -ns urn:xmpp:chat-markers:0 -id $oid
+            }]]]]
+        set rows [msg_store_latest alice@example.com]
+        list [llength $rows] [dict get [lindex $rows 0] remote_status]
+    } -result {1 read}
+
+test message-mam-receipt-marks-our-message-delivered \
+    {a receipt the archive holds from the peer moves our message to delivered} \
+    {*}$msg_common -body {
+        tacky message send -acc $acc -chat alice@example.com -body "hi"
+        set oid [dict get [lindex [msg_store_latest alice@example.com] 0] own_id]
+        msg_catchup [dict create complete 1 first "" last "" messages [list \
+            [mam_result_with s9 2024-01-01T10:00:00Z [j message -from alice@example.com/phone -to $::acc -type chat -id d1 {
+                j received -ns urn:xmpp:receipts -id $oid
+            }]]]]
+        dict get [lindex [msg_store_latest alice@example.com] 0] remote_status
+    } -result {delivered}
+
+test message-mam-own-displayed-moves-our-read-point \
+    {a displayed marker another device of ours sent, found in the archive, moves our read point} \
+    {*}$msg_common -body {
+        $::_client conn feed [j message -type chat -id m1 -from alice@example.com/phone { j body -body hi }]
+        set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        msg_catchup [dict create complete 1 first "" last "" messages [list \
+            [mam_result_with s9 2024-01-01T10:00:00Z [j message -from $::acc/other -to alice@example.com -type chat -id d1 {
+                j displayed -ns urn:xmpp:chat-markers:0 -id m1
+            }]]]]
+        expr {[msg_own_read alice@example.com] == $ts}
+    } -result 1
+
+test message-markdisplayed-not-for-an-unmarkable-message \
+    {a message that carried no <markable/> gets no displayed marker (XEP-0333)} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg timestamp 5000000 origin_id oid8 \
+            raw_xml {<message xmlns='jabber:client' from='alice@example.com/phone' type='chat'><body>hi</body></message>}]]
+        tacky message mark_displayed -acc $acc \
+            -chat alice@example.com -timestamp 5000000
+        msg_written_marker_count displayed urn:xmpp:chat-markers:0
+    } -result 0
+
+test message-markdisplayed-own-row-sends-no-marker \
+    {mark_displayed on our own message sends no displayed marker (a marker is the recipient's, XEP-0333), also in the chat with oneself} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg timestamp 5100000 origin_id own9 own_id own9 \
+            from_jid user@test.example.com]]
+        tacky message mark_displayed -acc $acc \
+            -chat alice@example.com -timestamp 5100000
+        msg_store [list [msg_msg chat_jid user@test.example.com timestamp 5200000 \
+            origin_id own10 own_id own10 from_jid user@test.example.com]]
+        tacky message mark_displayed -acc $acc \
+            -chat user@test.example.com -timestamp 5200000
+        msg_written_marker_count displayed urn:xmpp:chat-markers:0
+    } -result 0
+
+test message-markdisplayed-muc-noop \
+    {mark_displayed is a no-op for MUC chats} \
+    {*}$msg_common \
+    -body {
+        tacky message mark_displayed -acc $acc \
+            -chat room@conf.example.com?join -timestamp 6000000
+        msg_written_marker_count displayed urn:xmpp:chat-markers:0
+    } -result 0
+
+test message-markdisplayed-disabled \
+    {send_chat_markers=0 suppresses the displayed marker} \
+    {*}$msg_common \
+    -body {
+        [$::_client cget -taco] setting set -key send_chat_markers -value 0
+        msg_store [list [msg_msg timestamp 7000000 origin_id oid7]]
+        tacky message mark_displayed -acc $acc \
+            -chat alice@example.com -timestamp 7000000
+        msg_written_marker_count displayed urn:xmpp:chat-markers:0
+    } -result 0
+
+test message-outgoing-requests-markers \
+    {1:1 outgoing message asks for delivery and read markers} \
+    {*}$msg_common \
+    -body {
+        set s [$::_client message BuildMessageStanza wire \
+            alice@example.com body oid1 chat alice@example.com ""]
+        list [llength [xsearch $s request -ns urn:xmpp:receipts]] \
+             [llength [xsearch $s markable -ns urn:xmpp:chat-markers:0]]
+    } -result {1 1}
+
+test message-outgoing-groupchat-no-markers \
+    {groupchat outgoing omits receipt/marker requests} \
+    {*}$msg_common \
+    -body {
+        set s [$::_client message BuildMessageStanza wire \
+            room@conf.example.com body oid2 groupchat room@conf.example.com ""]
+        list [llength [xsearch $s request -ns urn:xmpp:receipts]] \
+             [llength [xsearch $s markable -ns urn:xmpp:chat-markers:0]]
+    } -result {0 0}
+
+# =============================================================================
+# Reactions (XEP-0444)
+# =============================================================================
+
+test message-classify-reaction {a reactions stanza is recognised as a reaction control kind} \
+    {*}$msg_common -body {
+        set n [j message -from bob@example.com/x -type chat {
+            j reactions -ns urn:xmpp:reactions:0 -id abc { j reaction -body 👍 }
+        }]
+        ClassifyMessage $n ""
+    } -result reaction
+
+test message-reaction-incoming-1to1 {a peer reaction aggregates onto the target message} \
+    {*}$msg_common -body {
+        tacky message send -acc $acc -chat alice@example.com -body "hi"
+        set oid [dict get [lindex [msg_store_latest alice@example.com] 0] own_id]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone {
+            j reactions -ns urn:xmpp:reactions:0 -id $oid { j reaction -body 👍 }
+        }]
+        dict get [lindex [msg_store_latest alice@example.com] 0] reactions
+    } -result {👍 {reactors alice@example.com mine 0}}
+
+test message-react-sends-reactions {react writes a <reactions> carrying the emoji and a store hint} \
+    {*}$msg_common -body {
+        tacky message send -acc $acc -chat alice@example.com -body "hi"
+        set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        tacky message react -acc $acc -chat alice@example.com -timestamp $ts -emoji 👍
+        set stanza [lindex [$::_client conn get_written] end]
+        list [xsearch $stanza reactions -ns urn:xmpp:reactions:0 reaction -get body] \
+             [llength [xsearch $stanza store -ns urn:xmpp:hints]]
+    } -result {👍 1}
+
+test message-react-own-shows-mine {our own reaction is marked mine on the message} \
+    {*}$msg_common -body {
+        tacky message send -acc $acc -chat alice@example.com -body "hi"
+        set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        tacky message react -acc $acc -chat alice@example.com -timestamp $ts -emoji 👍
+        dict get [lindex [msg_store_latest alice@example.com] 0] reactions
+    } -result {👍 {reactors user@test.example.com mine 1}}
+
+test message-react-toggle-off-retracts {toggling the same emoji twice sends an empty reactions set} \
+    {*}$msg_common -body {
+        tacky message send -acc $acc -chat alice@example.com -body "hi"
+        set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        tacky message react -acc $acc -chat alice@example.com -timestamp $ts -emoji 👍
+        tacky message react -acc $acc -chat alice@example.com -timestamp $ts -emoji 👍
+        set stanza [lindex [$::_client conn get_written] end]
+        list [llength [xsearch $stanza reactions -ns urn:xmpp:reactions:0 reaction]] \
+             [dict exists [lindex [msg_store_latest alice@example.com] 0] reactions]
+    } -result {0 0}
+
+test message-reaction-from-mam {a reaction arriving via MAM catchup aggregates onto the target} \
+    {*}$msg_common -body {
+        tacky message send -acc $acc -chat alice@example.com -body "hi"
+        set oid [dict get [lindex [msg_store_latest alice@example.com] 0] own_id]
+        set rn [j result -ns urn:xmpp:mam:2 -id arch-r {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j delay -ns urn:xmpp:delay -stamp 2024-01-02T00:00:00Z
+                j message -type chat -from alice@example.com/phone -to $acc {
+                    j reactions -ns urn:xmpp:reactions:0 -id $oid {
+                        j reaction -body 👍
+                    }
+                }
+            }
+        }]
+        msg_catchup [dict create messages [list $rn] complete 1]
+        dict get [lindex [msg_store_latest alice@example.com] 0] reactions
+    } -result {👍 {reactors alice@example.com mine 0}}
+
+test message-reaction-mam-parsed-has-timestamp \
+    {a reaction in a scroll-back MAM page carries a timestamp so hole-sweep can span it} \
+    {*}$msg_common -body {
+        tacky message send -acc $acc -chat alice@example.com -body "hi"
+        set oid [dict get [lindex [msg_store_latest alice@example.com] 0] own_id]
+        set rn [j result -ns urn:xmpp:mam:2 -id arch-r {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j delay -ns urn:xmpp:delay -stamp 2024-01-02T00:00:00Z
+                j message -type chat -from alice@example.com/phone -to $acc {
+                    j reactions -ns urn:xmpp:reactions:0 -id $oid {
+                        j reaction -body 👍
+                    }
+                }
+            }
+        }]
+        lassign [$::_client message IngestMamBatch alice@example.com \
+            [dict create messages [list $rn]]] parsed toStore
+        # SweepFetchedRange / PlaceFarEdgeHole lmap `dict get $m timestamp`
+        # over parsed; a reaction disp lacking the key would throw here.
+        list [llength [lmap m $parsed {dict get $m timestamp}]] [llength $toStore]
+    } -result {1 0}
+
+# --- Edits (XEP-0308) / retractions (XEP-0424), 1:1 ------------------------
+
+test message-edit-incoming-1to1 {a peer correction swaps the body and marks edited} \
+    {*}$msg_common -body {
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id m1 {
+            j origin-id -ns urn:xmpp:sid:0 -id m1
+            j body -body "helo"
+        }]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id m2 {
+            j replace -ns urn:xmpp:message-correct:0 -id m1
+            j body -body "hello world"
+        }]
+        set m [lindex [msg_store_latest alice@example.com] 0]
+        list [dict get $m content body] [dict get $m edited] \
+             [llength [msg_store_latest alice@example.com]]
+    } -result {{hello world} 1 1}
+
+# Feed an incoming message the decrypt path's way: `decrypted` and `sender_fp`
+# ride the node dict, not the XML.
+proc msg_feed_decrypted {id body fp {replaceId ""}} {
+    set node [j message -type chat -from alice@example.com/phone -id $id {
+        j origin-id -ns urn:xmpp:sid:0 -id $id
+        j body -body $body
+        if {$replaceId ne ""} {
+            j replace -ns urn:xmpp:message-correct:0 -id $replaceId
+        }
+    }]
+    dict set node decrypted 1
+    dict set node sender_fp $fp
+    $::_client conn feed $node
+}
+
+# A correction inherits the target row's padlock, so an unencrypted one must
+# not rewrite an encrypted message: authorship alone is server-asserted.
+test message-edit-cleartext-cannot-rewrite-omemo \
+    {a cleartext correction of an OMEMO message is not applied in place} \
+    {*}$msg_common -body {
+        msg_feed_decrypted m1 "secret" "aabb ccdd"
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id m2 {
+            j replace -ns urn:xmpp:message-correct:0 -id m1
+            j body -body "attacker text"
+        }]
+        set rows [msg_store_latest alice@example.com]
+        set m [lindex $rows 0]
+        list [dict get $m content body] [dict get $m encryption] \
+             [dict get $m edited] [llength $rows]
+    } -result {secret omemo 0 2}
+
+test message-edit-other-identity-cannot-rewrite-omemo \
+    {an encrypted correction from a different sender identity is not applied} \
+    {*}$msg_common -body {
+        msg_feed_decrypted m1 "secret" "aabb ccdd"
+        msg_feed_decrypted m2 "attacker text" "eeff 0011" m1
+        set rows [msg_store_latest alice@example.com]
+        set m [lindex $rows 0]
+        list [dict get $m content body] [dict get $m edited] [llength $rows]
+    } -result {secret 0 2}
+
+test message-edit-same-identity-rewrites-omemo \
+    {an encrypted correction from the same sender identity swaps the body} \
+    {*}$msg_common -body {
+        msg_feed_decrypted m1 "helo" "aabb ccdd"
+        msg_feed_decrypted m2 "hello world" "aabb ccdd" m1
+        set rows [msg_store_latest alice@example.com]
+        set m [lindex $rows 0]
+        list [dict get $m content body] [dict get $m encryption] \
+             [dict get $m edited] [llength $rows]
+    } -result {{hello world} omemo 1 1}
+
+test message-edit-own-1to1 {editing our own message swaps its body and marks edited} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        tacky message send -acc $acc -chat alice@example.com -body "helo"
+        set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        tacky message edit -acc $acc -chat alice@example.com -timestamp $ts -body "hello"
+        set m [lindex [msg_store_latest alice@example.com] 0]
+        list [dict get $m content body] [dict get $m edited]
+    } -result {hello 1}
+
+test message-edit-sends-replace {edit puts <replace> referencing the original id on the wire} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        tacky message send -acc $acc -chat alice@example.com -body "helo"
+        set oid [dict get [lindex [msg_store_latest alice@example.com] 0] own_id]
+        set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        tacky message edit -acc $acc -chat alice@example.com -timestamp $ts -body "hello"
+        set stanza [lindex [$::_client conn get_written] end]
+        list [expr {[xsearch $stanza replace -ns urn:xmpp:message-correct:0 -get @id] eq $oid}] \
+             [xsearch $stanza body -get body]
+    } -result {1 hello}
+
+test message-edit-preserves-reaction-target \
+    {a reaction still resolves onto a message after it is edited} \
+    {*}$msg_common -body {
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id m1 {
+            j origin-id -ns urn:xmpp:sid:0 -id m1
+            j body -body "hi"
+        }]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone {
+            j replace -ns urn:xmpp:message-correct:0 -id m1
+            j body -body "hi there"
+        }]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone {
+            j reactions -ns urn:xmpp:reactions:0 -id m1 { j reaction -body 👍 }
+        }]
+        dict get [lindex [msg_store_latest alice@example.com] 0] reactions
+    } -result {👍 {reactors alice@example.com mine 0}}
+
+test message-edit-before-its-target-waits-for-it \
+    {a correction the archive hands over before the message it corrects is kept, not stored, and applied when the message lands} \
+    {*}$msg_common -body {
+        # A backward walk: the newer page (the correction) comes first.
+        msg_catchup [dict create complete 0 first "" last "" messages [list \
+            [mam_result_with s2 2024-01-01T10:05:00Z [j message -from alice@example.com/phone -type chat -id m2 {
+                j replace -ns urn:xmpp:message-correct:0 -id m1
+                j body -body "hello world"
+            }]]]]
+        set before [list [$::_client message messagestore count alice@example.com message] \
+            [$::_client message messagestore pendingPatchCount alice@example.com]]
+        msg_catchup [dict create complete 1 first "" last "" messages [list \
+            [mam_result_with s1 2024-01-01T10:00:00Z [j message -from alice@example.com/phone -type chat -id m1 {
+                j body -body "helo"
+            }]]]]
+        set rows [msg_store_latest alice@example.com]
+        list $before [llength $rows] [dict get [lindex $rows 0] content body] \
+            [dict get [lindex $rows 0] edited] [$::_client message messagestore pendingPatchCount alice@example.com]
+    } -result {{0 1} 1 {hello world} 1 0}
+
+test message-retract-before-its-target-tombstones-it \
+    {a retraction that arrives before its target tombstones the target when it lands} \
+    {*}$msg_common -body {
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id r1 {
+            j retract -ns urn:xmpp:message-retract:1 -id m1
+            j body -body "This message was retracted."
+            j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:message-retract:1
+        }]
+        set before [$::_client message messagestore count alice@example.com message]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id m1 {
+            j body -body "secret"
+        }]
+        set rows [msg_store_latest alice@example.com]
+        list $before [llength $rows] [dict get [lindex $rows 0] retracted]
+    } -result {0 1 1}
+
+test message-edit-pending-from-another-identity-is-dropped \
+    {a waiting correction is checked against the message when it lands: another sender identity rewrites nothing} \
+    {*}$msg_common -body {
+        msg_feed_decrypted m2 "attacker text" "eeff 0011" m1
+        msg_feed_decrypted m1 "secret" "aabb ccdd"
+        set rows [msg_store_latest alice@example.com]
+        list [llength $rows] [dict get [lindex $rows 0] content body] [dict get [lindex $rows 0] edited] \
+            [$::_client message messagestore pendingPatchCount alice@example.com]
+    } -result {1 secret 0 0}
+
+test message-edit-pending-retraction-from-another-sender-is-dropped \
+    {a waiting retraction from someone other than the author (here our own other device) does not tombstone the message} \
+    {*}$msg_common -body {
+        msg_catchup [dict create complete 0 first "" last "" messages [list \
+            [mam_result_with s2 2024-01-01T10:05:00Z [j message -from user@test.example.com/other -to alice@example.com -type chat -id r1 {
+                j retract -ns urn:xmpp:message-retract:1 -id m1
+            }]]]]
+        msg_catchup [dict create complete 1 first "" last "" messages [list \
+            [mam_result_with s1 2024-01-01T10:00:00Z [j message -from alice@example.com/phone -type chat -id m1 {
+                j body -body "keep"
+            }]]]]
+        dict get [lindex [msg_store_latest alice@example.com] 0] retracted
+    } -result {0}
+
+test message-edit-chain-reaches-the-original \
+    {a correction naming an earlier correction rewrites the original message} \
+    {*}$msg_common -body {
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id m1 {
+            j body -body "helo"
+        }]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id m2 {
+            j replace -ns urn:xmpp:message-correct:0 -id m1
+            j body -body "hello"
+        }]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id m3 {
+            j replace -ns urn:xmpp:message-correct:0 -id m2
+            j body -body "hello world"
+        }]
+        set rows [msg_store_latest alice@example.com]
+        list [llength $rows] [dict get [lindex $rows 0] content body]
+    } -result {1 {hello world}}
+
+test message-edit-chain-waits-for-the-correction-it-names \
+    {a correction of a correction that arrives before either applies once the chain is complete} \
+    {*}$msg_common -body {
+        foreach {id stamp names body} {
+            m3 2024-01-01T10:10:00Z m2 third
+            m2 2024-01-01T10:05:00Z m1 second
+            m1 2024-01-01T10:00:00Z "" first
+        } {
+            set node [j message -from alice@example.com/phone -type chat -id $id {
+                if {$names ne ""} { j replace -ns urn:xmpp:message-correct:0 -id $names }
+                j body -body $body
+            }]
+            msg_catchup [dict create complete 0 first "" last "" messages [list \
+                [mam_result_with s$id $stamp $node]]]
+        }
+        set rows [msg_store_latest alice@example.com]
+        list [llength $rows] [dict get [lindex $rows 0] content body]
+    } -result {1 third}
+
+test message-own-edit-chain-reaches-the-original \
+    {our correction of our own correction rewrites the message we first sent} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        tacky message send -acc $acc -chat alice@example.com -body "a"
+        set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        tacky message edit -acc $acc -chat alice@example.com -timestamp $ts -body "b"
+        set e1 [xsearch [lindex [$::_client conn get_written] end] -get @id]
+        # Another device of ours corrects the correction (a sent carbon).
+        $::_client conn feed [j message -from user@test.example.com -to user@test.example.com/res {
+            j sent -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -type chat -from user@test.example.com/other -to alice@example.com -id e2 {
+                        j replace -ns urn:xmpp:message-correct:0 -id $e1
+                        j body -body "c"
+                    }
+                }
+            }
+        }]
+        set rows [msg_store_latest alice@example.com]
+        list [llength $rows] [dict get [lindex $rows 0] content body]
+    } -result {1 c}
+
+test message-retract-incoming-1to1 {a peer self-retraction tombstones the message} \
+    {*}$msg_common -body {
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id m1 {
+            j origin-id -ns urn:xmpp:sid:0 -id m1
+            j body -body "secret"
+        }]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone {
+            j retract -ns urn:xmpp:message-retract:1 -id m1
+        }]
+        set m [lindex [msg_store_latest alice@example.com] 0]
+        list [dict get $m retracted] [llength [msg_store_latest alice@example.com]]
+    } -result {1 1}
+
+test message-retract-wipes-what-rawxml-returns \
+    {once a peer retracts its message, neither the row nor message rawxml hands back its text} \
+    {*}$msg_common -body {
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id m1 {
+            j origin-id -ns urn:xmpp:sid:0 -id m1
+            j body -body "secret"
+        }]
+        set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone {
+            j retract -ns urn:xmpp:message-retract:1 -id m1
+        }]
+        list [tacky message rawxml -acc $acc -chat alice@example.com -timestamp $ts] \
+            [dict get [$::_client message messagestore rowAt alice@example.com $ts] body]
+    } -result {{} {}}
+
+test message-retract-own-1to1 {retract tombstones our message and sends <retract>} \
+    {*}$msg_common -body {
+        tacky message send -acc $acc -chat alice@example.com -body "oops"
+        set oid [dict get [lindex [msg_store_latest alice@example.com] 0] own_id]
+        set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        tacky message retract -acc $acc -chat alice@example.com -timestamp $ts
+        set stanza [lindex [$::_client conn get_written] end]
+        set m [lindex [msg_store_latest alice@example.com] 0]
+        list [expr {[xsearch $stanza retract -ns urn:xmpp:message-retract:1 -get @id] eq $oid}] \
+             [dict get $m retracted]
+    } -result {1 1}
+
+test message-retract-own-carries-the-store-hint \
+    {our retraction asks the archive to keep it (XEP-0334 <store/>), with its XEP-0428 fallback body} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        tacky message send -acc $acc -chat alice@example.com -body "oops"
+        set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        tacky message retract -acc $acc -chat alice@example.com -timestamp $ts
+        set st [lindex [$::_client conn get_written] end]
+        list [llength [xsearch $st store -ns urn:xmpp:hints]] \
+            [xsearch $st fallback -ns urn:xmpp:fallback:0 -get @for] \
+            [expr {[xsearch $st body -get body] ne ""}]
+    } -result {1 urn:xmpp:message-retract:1 1}
+
+test message-incoming-no-store-hints-are-the-servers \
+    {a message the sender marked no-store or no-permanent-store is kept in local history: the hints are for the servers on its path} \
+    {*}$msg_common -body {
+        foreach {id hint} {n1 no-store n2 no-permanent-store} {
+            $::_client conn feed [j message -type chat -id $id -from alice@example.com/phone {
+                j body -body "kept $hint"
+                j $hint -ns urn:xmpp:hints
+            }]
+        }
+        lmap m [msg_store_latest alice@example.com] { dict get $m content body }
+    } -result {{kept no-store} {kept no-permanent-store}}
+
+test message-edit-and-retract-refuse-a-peer-row \
+    {edit and retract of a message the peer wrote send nothing and leave the row as it was} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id p1 {
+            j origin-id -ns urn:xmpp:sid:0 -id p1
+            j body -body "theirs"
+        }]
+        set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        $::_client conn clear
+        tacky message edit -acc $acc -chat alice@example.com -timestamp $ts -body "rewritten"
+        tacky message retract -acc $acc -chat alice@example.com -timestamp $ts
+        set m [lindex [msg_store_latest alice@example.com] 0]
+        list [msg_written_messages] [dict get $m content body] [dict get $m edited] [dict get $m retracted]
+    } -result {0 theirs 0 0}
+
+# Helper: store an incoming room message and return its timestamp. Enters via
+# ingestLive, the same door the MUC module uses for groupchat.
+proc msg_feed_room {{id srv1}} {
+    $::_client message ingestLive room@conf.example.com?join \
+        [j message -type groupchat -from room@conf.example.com/bob {
+            j body -body "spam"
+            j stanza-id -ns urn:xmpp:sid:0 -id $id -by room@conf.example.com
+        }]
+    dict get [lindex [msg_store_latest room@conf.example.com?join] 0] timestamp
+}
+
+# Helper: reply to the last written IQ with an error condition.
+proc msg_fail_last_iq {condition} {
+    set req [lindex [$::_client conn get_written] end]
+    $::_client iq feed [j iq -type error -id [xsearch $req -get @id] \
+        -from room@conf.example.com {
+        j error -type auth {
+            j $condition -ns urn:ietf:params:xml:ns:xmpp-stanzas
+        }
+    }]
+}
+
+test message-moderate-sends-request {moderate asks the room to retract by stanza-id} \
+    {*}$msg_common -body {
+        set ts [msg_feed_room srv1]
+        tacky message moderate -acc $acc -chat room@conf.example.com?join \
+            -timestamp $ts -reason spam
+        set req [lindex [$::_client conn get_written] end]
+        list [xsearch $req moderate -ns urn:xmpp:message-moderate:1 -get @id] \
+             [xsearch $req moderate reason -get body]
+    } -result {srv1 spam}
+
+test message-moderate-error-maps-condition \
+    {a rejected moderation request reports friendly text} \
+    {*}$msg_common -body {
+        set ts [msg_feed_room srv1]
+        set got ""
+        tacky message moderate -acc $acc -chat room@conf.example.com?join \
+            -timestamp $ts -onerror [list apply {{msg} { set ::got $msg }}]
+        msg_fail_last_iq forbidden
+        set got
+    } -result {You do not have permission to delete messages in this room}
+
+test message-moderate-error-unknown-condition {an unmapped condition still reports} \
+    {*}$msg_common -body {
+        set ts [msg_feed_room srv1]
+        set got ""
+        tacky message moderate -acc $acc -chat room@conf.example.com?join \
+            -timestamp $ts -onerror [list apply {{msg} { set ::got $msg }}]
+        msg_fail_last_iq service-unavailable
+        set got
+    } -result {The message could not be deleted}
+
+test message-moderate-rejection-leaves-message-intact \
+    {a rejected moderation request does not tombstone the message} \
+    {*}$msg_common -body {
+        set ts [msg_feed_room srv1]
+        tacky message moderate -acc $acc -chat room@conf.example.com?join \
+            -timestamp $ts -onerror [list apply {{msg} {}}]
+        msg_fail_last_iq forbidden
+        dict get [lindex [msg_store_latest room@conf.example.com?join] 0] retracted
+    } -result {0}
+
+test message-moderate-success-is-silent {a successful moderation request does not report an error} \
+    {*}$msg_common -body {
+        set ts [msg_feed_room srv1]
+        set got none
+        tacky message moderate -acc $acc -chat room@conf.example.com?join \
+            -timestamp $ts -onerror [list apply {{msg} { set ::got $msg }}]
+        set req [lindex [$::_client conn get_written] end]
+        $::_client iq feed [j iq -type result -id [xsearch $req -get @id] \
+            -from room@conf.example.com]
+        set got
+    } -result {none}
+
+# Search
+
+# Helper: call search and collect the result via -command
+proc msg_search {args} {
+    set ::_msg_search_result {}
+    tacky message search -acc $::acc {*}$args \
+        -command [list apply {{result} { set ::_msg_search_result $result }}]
+    set ::_msg_search_result
+}
+
+test message-search-unscoped-covers-every-chat {omitting -chat searches the whole account} \
+    {*}$msg_common -body {
+        msg_store [list [msg_msg chat_jid alice@example.com timestamp 100 body needle]]
+        msg_store [list [msg_msg chat_jid bob@example.com timestamp 200 body needle]]
+        lmap m [dict get [msg_search -query needle] messages] {
+            dict get $m chat_jid
+        }
+    } -result {bob@example.com alice@example.com}
+
+test message-search-unscoped-cursor-carries-the-chat {an account-wide cursor names the chat it stopped in} \
+    {*}$msg_common -body {
+        msg_store [list [msg_msg chat_jid bob@example.com timestamp 200 body needle]]
+        set r [msg_search -query needle]
+        list [dict get $r last] [dict get $r last_chat_jid]
+    } -result {200 bob@example.com}
+
+test message-search-scoped-cursor-stays-a-timestamp {naming a chat leaves the chat half of the cursor empty} \
+    {*}$msg_common -body {
+        msg_store [list [msg_msg chat_jid bob@example.com timestamp 200 body needle]]
+        set r [msg_search -chat bob@example.com -query needle]
+        list [dict get $r last] [dict get $r last_chat_jid] [dict get $r last_id]
+    } -result {200 {} {}}
+
+test message-search-unscoped-pages-without-dropping-a-tie {feeding both cursor halves back resumes mid-tie} \
+    {*}$msg_common -body {
+        msg_store [list [msg_msg chat_jid alice@example.com timestamp 200 body needle]]
+        msg_store [list [msg_msg chat_jid bob@example.com timestamp 200 body needle]]
+        set first [msg_search -query needle -limit 1]
+        set rest [msg_search -query needle \
+            -before [dict get $first last] \
+            -before_chat_jid [dict get $first last_chat_jid]]
+        list [lmap m [dict get $first messages] {dict get $m chat_jid}] \
+             [lmap m [dict get $rest messages] {dict get $m chat_jid}]
+    } -result {bob@example.com alice@example.com}
+
+test message-search-unscoped-refuses-a-remote-source {MAM queries one archive, so an unscoped remote search is an error} \
+    {*}$msg_common -body {
+        set got none
+        tacky message search -acc $acc -query needle -source both \
+            -command [list apply {{r} {}}] \
+            -onerror [list apply {{msg} { set ::got $msg }}]
+        set got
+    } -result {search: -source "both" needs a -chat}
+
+# Search: cursors that belong to another search shape
+
+# Helper: run a search expected to be refused, returning the error message
+proc msg_search_refused {args} {
+    set ::_msg_search_error none
+    tacky message search -acc $::acc -query needle {*}$args \
+        -command [list apply {{r} {}}] \
+        -onerror [list apply {{msg} { set ::_msg_search_error $msg }}]
+    set ::_msg_search_error
+}
+
+test message-search-refuses-an-archive-cursor-locally {an RSM id can't page the store, where it would match every row} \
+    {*}$msg_common -body {
+        msg_search_refused -chat alice@example.com -source local \
+            -before_id archive-uuid-42
+    } -result {search: -before_id needs -source "remote"}
+
+test message-search-refuses-a-store-cursor-remotely {a timestamp can't page the archive} \
+    {*}$msg_common -body {
+        msg_search_refused -chat alice@example.com -source remote -before 200
+    } -result {search: -source "remote" pages with -before_id}
+
+test message-search-refuses-a-non-timestamp-before {anything but a timestamp is refused} \
+    {*}$msg_common -body {
+        msg_search_refused -chat alice@example.com -before archive-uuid-42
+    } -result {search: -before is a timestamp, got "archive-uuid-42"}
+
+test message-search-refuses-a-chat-half-when-scoped {the tie-break half belongs to an account-wide search} \
+    {*}$msg_common -body {
+        msg_search_refused -chat alice@example.com -before 200 \
+            -before_chat_jid alice@example.com
+    } -result {search: -before_chat_jid belongs to a search with no -chat}
+
+test message-search-refuses-half-an-account-wide-cursor {an account-wide cursor is both halves or neither} \
+    {*}$msg_common -body {
+        msg_search_refused -before 200
+    } -result {search: an account-wide cursor is -before and -before_chat_jid together}
+
+# -- Error stanzas are never content ------------------------------------------
+#
+# A type=error stanza reports a failed delivery and echoes the original back.
+# Classify must refuse all of it, and above the reaction/edit branches: those
+# patch a message already stored, so an echoed payload reaching them rewrites
+# someone else's message instead of adding one.
+
+test message-error-verdict-drop {an error stanza's echoed body is not stored} \
+    {*}$msg_common \
+    -body {
+        set node [j message -type error -from alice@example.com/phone {
+            j body -body "echoed back"
+        }]
+        dict get [$::_client message Classify \
+            alice@example.com $node 1000 {{} {} {}}] verdict
+    } -result drop
+
+test message-error-reactions-drop {an error echoing <reactions> patches nothing} \
+    {*}$msg_common \
+    -body {
+        set node [j message -type error -from alice@example.com/phone {
+            j reactions -ns urn:xmpp:reactions:0 -id target-1 {
+                j reaction -body "ok"
+            }
+        }]
+        dict get [$::_client message Classify \
+            alice@example.com $node 1000 {{} {} {}}] verdict
+    } -result drop
+
+test message-error-replace-drop {an error echoing <replace> edits nothing} \
+    {*}$msg_common \
+    -body {
+        set node [j message -type error -from alice@example.com/phone {
+            j replace -ns urn:xmpp:message-correct:0 -id target-1
+            j body -body "edited"
+        }]
+        dict get [$::_client message Classify \
+            alice@example.com $node 1000 {{} {} {}}] verdict
+    } -result drop
+
+test message-error-mam-wrapped-drop {an error nested in a MAM result is not content} \
+    {*}$msg_common \
+    -body {
+        set rn [mam_result id sid9 from room@muc.example.com/alice type error \
+                    body "echoed back" stamp 2024-06-15T12:30:00Z]
+        dict get [$::_client message ParseResultNode \
+            $rn room@muc.example.com?join] verdict
+    } -result drop
+
+test message-carbon-reply-resolves \
+    {a reply carbon-copied from another device resolves reply_body/reply_to_ts against its target} \
+    {*}$msg_common \
+    -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        $::_client conn feed [j message -type chat -from $::acc {
+            j sent -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -type chat -id 1788479977524793 \
+                        -from "$::acc/another.im Desktop.10d63b5f" \
+                        -to alice@example.com {
+                        j body -body "original text"
+                    }
+                }
+            }
+        }]
+        $::_client conn feed [j message -type chat -from $::acc {
+            j sent -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -type chat -id 79a0c2cb-7f2d-4d8f-b34f-f6c02baa37b3 \
+                        -from "$::acc/another.im Desktop.10d63b5f" \
+                        -to alice@example.com {
+                        j reply -ns urn:xmpp:reply:0 \
+                            -to "$::acc/another.im Desktop.10d63b5f" \
+                            -id 1788479977524793
+                        j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:reply:0 {
+                            j body -start 0 -end 16
+                        }
+                        j body -body "> original text\nreply text"
+                    }
+                }
+            }
+        }]
+        set reply [lindex [msg_store_latest alice@example.com] 1]
+        list [dict get $reply reply_id] \
+            [dict get $reply reply_body] \
+            [expr {[dict get $reply reply_to_ts] ne ""}]
+    } -result {1788479977524793 {original text} 1}
+
+# A build with no ratchet cannot clear an OMEMO row's parking: warming needs
+# the extension it does not have, so `pending` means "for ever, in silence".
+# Failed instead -- and not downgraded, which is the other half of the rule
+# that message-retrysend-missing-stamp-no-downgrade pins: a row stamped omemo
+# never goes out in clear, whatever the reason it cannot be encrypted.
+test message-retrysend-omemo-without-extension \
+    {a stored-encrypted row fails rather than parking for ever or going in clear} \
+    {*}$msg_common \
+    -body {
+        # Inside the body, not -setup: $msg_common brings its own -setup and
+        # the later one would replace it, leaving no client to test against.
+        rename ::taco::omemo::extension_present ::taco::omemo::extension_present.real
+        proc ::taco::omemo::extension_present {} { return 0 }
+        try {
+            msg_store [list [msg_msg chat_jid alice@example.com body "secret" \
+                from_jid $acc own_id oid-noext server_status pending \
+                encryption omemo]]
+            set before [llength [$::_client conn get_written]]
+            $::_client message RetrySend [dict create \
+                chat_jid alice@example.com body "secret" own_id oid-noext \
+                encryption omemo]
+            set r [msg_row {own_id oid-noext}]
+            list status [dict get $r server_status] why [dict get $r fail_reason] \
+                enc [dict get $r encryption] \
+                wrote [expr {[llength [$::_client conn get_written]] > $before}]
+        } finally {
+            rename ::taco::omemo::extension_present {}
+            rename ::taco::omemo::extension_present.real ::taco::omemo::extension_present
+        }
+    } -result {status failed why encrypt enc omemo wrote 0}
+
+# =============================================================================
+# A bounced message: the error stanza the server echoes marks our row failed
+# with its condition, which is how the stranger rule shows (docs/discovery.md).
+# =============================================================================
+
+test message-bounce-marks-failed-with-condition \
+    {an error echo of our message flips the row to failed with the stanza's condition} \
+    {*}$msg_common \
+    -body {
+        set ::st {}
+        tacky listen message <Status> {apply {{ev} { lappend ::st [dict get $ev -server_status] [dict get $ev -fail_reason] }}}
+        # A bound, ready session, or the send waits for one instead of going out.
+        $::_client conn configure -bound-jid user@example.com/res
+        $::_client conn fire_ready 0
+        # In clear: an OMEMO chat parks the send until the peer's keys arrive.
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        $::_client conn clear
+        $::_client message send -chat alice@example.com -body "tere"
+        update
+        set id ""
+        foreach st [$::_client conn get_written] {
+            if {[dict exists $st tag] && [dict get $st tag] eq "message"} { set id [xsearch $st -get @id] }
+        }
+        $::_client conn feed [j message -type error -id $id -from alice@example.com -to user@example.com/res {
+            j body -body "tere"
+            j error -type cancel {
+                j policy-violation -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body "Messages from strangers are rejected"
+            }
+        }]
+        update idletasks
+        set row [lindex [dict get [$::_client message messagestore get latest alice@example.com] messages] end]
+        list [expr {$id ne ""}] [dict get $row server_status] [dict get $row fail_reason] [lrange $::st end-1 end]
+    } -result {1 failed policy-violation {failed policy-violation}}
+
+
+# =============================================================================
+# Chat states (XEP-0085)
+# =============================================================================
+
+set msg_emit_common [tacky_env -mock conn -account $acc -capture-emit 1]
+
+proc msg_emitted {module event} {
+    set out {}
+    foreach e $::_emitted {
+        if {[lindex $e 0] eq $module && [lindex $e 1] eq $event} {
+            lappend out [dict remove [lrange $e 2 end] -acc]
+        }
+    }
+    return $out
+}
+
+# The peer says its client takes chat states (XEP-0085 §5.1).
+proc msg_peer_states {jid} {
+    $::_client conn feed [j message -type chat -from $jid/phone {
+        j active -ns http://jabber.org/protocol/chatstates
+    }]
+}
+
+test message-chatstate-out {chat_state sends a bodyless typing notice with a no-store hint} \
+    {*}$msg_common \
+    -body {
+        msg_peer_states alice@example.com
+        tacky message chat_state -acc $acc -chat alice@example.com -state composing
+        set s [lindex [$::_client conn get_written] end]
+        list [xsearch $s -get @type] [xsearch $s -get @to] \
+            [llength [xsearch $s composing -ns http://jabber.org/protocol/chatstates]] \
+            [llength [xsearch $s no-store -ns urn:xmpp:hints]] [llength [xsearch $s body]]
+    } -result {chat alice@example.com 1 1 0}
+
+test message-chatstate-out-rejects-garbage {chat_state wants one of the five states} \
+    {*}$msg_common \
+    -body {
+        catch {tacky message chat_state -acc $acc -chat alice@example.com -state typing} err
+        set err
+    } -result {chat_state: unknown state "typing"}
+
+test message-chatstate-out-waits-for-the-peer \
+    {no standalone chat state goes to a peer not known to take them, nor to one that answered without them (XEP-0085 §5.1)} \
+    {*}$msg_common \
+    -body {
+        tacky message chat_state -acc $acc -chat alice@example.com -state composing
+        set unknown [llength [$::_client conn get_written]]
+        msg_peer_states alice@example.com
+        $::_client conn feed [j message -type chat -id b1 -from alice@example.com/phone {
+            j body -body "my client has no chat states now"
+        }]
+        $::_client conn clear
+        tacky message chat_state -acc $acc -chat alice@example.com -state composing
+        list $unknown [llength [$::_client conn get_written]]
+    } -result {0 0}
+
+test message-chatstate-out-active-on-a-body-until-the-peer-says-no \
+    {a message carries <active/> while support is unknown or known, and not once the peer answered without chat states} \
+    {*}$msg_common \
+    -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        tacky message send -acc $acc -chat alice@example.com -body "hi"
+        set first [llength [xsearch [lindex [$::_client conn get_written] end] active \
+            -ns http://jabber.org/protocol/chatstates]]
+        $::_client conn feed [j message -type chat -id b1 -from alice@example.com/phone {
+            j body -body "hello"
+        }]
+        tacky message send -acc $acc -chat alice@example.com -body "again"
+        set second [llength [xsearch [lindex [$::_client conn get_written] end] active \
+            -ns http://jabber.org/protocol/chatstates]]
+        list $first $second
+    } -result {1 0}
+
+test message-chatstate-out-to-a-joined-room \
+    {chat_state in a room we are in goes to the room as groupchat, with the no-store hint} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        msg_muc_join room@muc.example.com me
+        tacky message chat_state -acc $acc -chat room@muc.example.com?join -state composing
+        set s [lindex [$::_client conn get_written] end]
+        list [xsearch $s -get @type] [xsearch $s -get @to] \
+            [llength [xsearch $s composing -ns http://jabber.org/protocol/chatstates]] \
+            [llength [xsearch $s no-store -ns urn:xmpp:hints]]
+    } -result {groupchat room@muc.example.com 1 1}
+
+test message-chatstate-in-from-a-room-occupant \
+    {an occupant's composing is told with the room chat and its nick; our own echo is not} \
+    {*}$msg_emit_common \
+    -body {
+        msg_ready
+        msg_muc_join room@muc.example.com me
+        $::_client conn feed [j message -type groupchat -from room@muc.example.com/alice {
+            j composing -ns http://jabber.org/protocol/chatstates
+        }]
+        $::_client conn feed [j message -type groupchat -from room@muc.example.com/me {
+            j paused -ns http://jabber.org/protocol/chatstates
+        }]
+        list [msg_emitted message <ChatState>] \
+            [$::_client message messagestore count room@muc.example.com?join message]
+    } -result {{{-jid room@muc.example.com?join -state composing -nick alice}} 0}
+
+test message-chatstate-out-not-in-rooms {chat_state says nothing to a room we are not in} \
+    {*}$msg_common \
+    -body {
+        set before [llength [$::_client conn get_written]]
+        tacky message chat_state -acc $acc -chat room@conf.example.com?join -state composing
+        expr {[llength [$::_client conn get_written]] - $before}
+    } -result 0
+
+test message-chatstate-out-setting {send_chat_states=0 suppresses it} \
+    {*}$msg_common \
+    -body {
+        [$::_client cget -taco] setting set -key send_chat_states -value 0
+        set before [llength [$::_client conn get_written]]
+        tacky message chat_state -acc $acc -chat alice@example.com -state composing
+        expr {[llength [$::_client conn get_written]] - $before}
+    } -result 0
+
+test message-chatstate-in-is-told-not-stored {a peer's composing is an event, and no row} \
+    {*}$msg_emit_common \
+    -body {
+        $::_client conn feed [j message -from alice@example.com/phone -type chat {
+            j composing -ns http://jabber.org/protocol/chatstates
+        }]
+        list [msg_emitted message <ChatState>] [$::_client message messagestore count alice@example.com]
+    } -result {{{-jid alice@example.com -state composing}} 0}
+
+test message-chatstate-in-beside-a-body {an active state beside a body is told, and the body stored} \
+    {*}$msg_emit_common \
+    -body {
+        $::_client conn feed [j message -from alice@example.com/phone -type chat -id x1 {
+            j body -body hello
+            j active -ns http://jabber.org/protocol/chatstates
+        }]
+        list [msg_emitted message <ChatState>] [$::_client message messagestore count alice@example.com message]
+    } -result {{{-jid alice@example.com -state active}} 1}
+
+# =============================================================================
+# Displayed synchronisation (XEP-0490)
+# =============================================================================
+
+test message-mds-published-with-displayed {mark_displayed also publishes the read point to PEP, keyed by the chat and the stanza-id} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg timestamp 5100000 origin_id oid1 server_id sid1]]
+        tacky message mark_displayed -acc $acc -chat alice@example.com -timestamp 5100000
+        set pubs {}
+        foreach s [$::_client conn get_written] {
+            if {[xsearch $s pubsub publish -get @node] eq "urn:xmpp:mds:displayed:0"} { lappend pubs $s }
+        }
+        set p [lindex $pubs 0]
+        list [llength $pubs] [xsearch $p pubsub publish item -get @id] \
+            [xsearch $p pubsub publish item displayed -ns urn:xmpp:mds:displayed:0 stanza-id -get @id] \
+            [xsearch $p pubsub publish item displayed -ns urn:xmpp:mds:displayed:0 stanza-id -get @by] \
+            [llength [xsearch $p pubsub publish-options x field]]
+    } -result {1 alice@example.com sid1 user@test.example.com 5}
+
+# The MDS publish IQs written so far.
+proc mds_publishes {} {
+    set pubs {}
+    foreach s [$::_client conn get_written] {
+        if {[xsearch $s pubsub publish -get @node] eq "urn:xmpp:mds:displayed:0"} { lappend pubs $s }
+    }
+    return $pubs
+}
+
+test message-mds-published-when-markers-are-off \
+    {send_chat_markers=0 stops the marker to the peer, not the read point our own devices sync} \
+    {*}$msg_common \
+    -body {
+        msg_contact alice@example.com
+        [$::_client cget -taco] setting set -key send_chat_markers -value 0
+        msg_store [list [msg_msg timestamp 5100000 origin_id oid1 server_id sid1 raw_xml $::msg_markable_xml]]
+        tacky message mark_displayed -acc $acc -chat alice@example.com -timestamp 5100000
+        list [llength [mds_publishes]] [msg_written_marker_count displayed urn:xmpp:chat-markers:0]
+    } -result {1 0}
+
+test message-mds-precondition-not-met-configures-the-node-and-publishes-again \
+    {a node configured otherwise is configured to the XEP-0490 options once and the item published again} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg timestamp 5100000 origin_id oid1 server_id sid1]]
+        tacky message mark_displayed -acc $acc -chat alice@example.com -timestamp 5100000
+        set refuse {apply {{iq} {
+            $::_client iq feed [j iq -type error -id [xsearch $iq -get @id] {
+                j error -type cancel {
+                    j conflict -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                    j precondition-not-met -ns http://jabber.org/protocol/pubsub#errors
+                }
+            }]
+        }}}
+        {*}$refuse [lindex [mds_publishes] 0]
+        set conf [lindex [$::_client conn get_written] end]
+        set node [xsearch $conf pubsub -ns http://jabber.org/protocol/pubsub#owner configure -get @node]
+        set access [xsearch $conf pubsub -ns http://jabber.org/protocol/pubsub#owner configure x \
+            field @var pubsub#access_model value -get body]
+        $::_client iq feed [j iq -type result -id [xsearch $conf -get @id]]
+        set n [llength [mds_publishes]]
+        # Refused again: no second round.
+        set again [lindex [mds_publishes] end]
+        $::_client conn clear
+        {*}$refuse $again
+        list $node $access $n [llength [$::_client conn get_written]]
+    } -result {urn:xmpp:mds:displayed:0 whitelist 2 0}
+
+test message-mds-not-published-where-pep-has-no-publish-options \
+    {a PEP service known not to take publish-options gets no read point, since its default node is public to contacts} \
+    {*}$msg_common \
+    -body {
+        $::_client message OnOwnFeatures [j iq -type result {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j feature -var http://jabber.org/protocol/pubsub#publish
+                j feature -var urn:xmpp:mam:2
+            }
+        }]
+        msg_store [list [msg_msg timestamp 5100000 origin_id oid1 server_id sid1]]
+        tacky message mark_displayed -acc $acc -chat alice@example.com -timestamp 5100000
+        llength [mds_publishes]
+    } -result {0}
+
+test message-mds-not-published-without-a-stanza-id {a message the server never archived has no id to publish} \
+    {*}$msg_common \
+    -body {
+        msg_contact alice@example.com
+        msg_store [list [msg_msg timestamp 5200000 origin_id oid2 server_id "" raw_xml $::msg_markable_xml]]
+        tacky message mark_displayed -acc $acc -chat alice@example.com -timestamp 5200000
+        set n 0
+        foreach s [$::_client conn get_written] {
+            if {[xsearch $s pubsub publish -get @node] eq "urn:xmpp:mds:displayed:0"} { incr n }
+        }
+        list [msg_written_marker displayed urn:xmpp:chat-markers:0] $n
+    } -result {oid2 0}
+
+test message-mds-event-advances-own-read {a sibling device's displayed item moves our read point to that message} \
+    {*}$msg_emit_common \
+    -body {
+        msg_store [list [msg_msg timestamp 5300000 server_id sid3] [msg_msg timestamp 5400000 server_id sid4]]
+        $::_client conn feed [j message -from $acc {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:mds:displayed:0 {
+                    j item -id alice@example.com {
+                        j displayed -ns urn:xmpp:mds:displayed:0 {
+                            j stanza-id -ns urn:xmpp:sid:0 -by $acc -id sid3
+                        }
+                    }
+                }
+            }
+        }]
+        list [dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp] \
+            [msg_emitted message <OwnRead>]
+    } -result {5300000 {{-jid alice@example.com -timestamp 5300000}}}
+
+test message-mds-event-from-a-stranger-is-dropped {only our own PEP service may move our read point} \
+    {*}$msg_emit_common \
+    -body {
+        msg_store [list [msg_msg timestamp 5500000 server_id sid5]]
+        $::_client conn feed [j message -from mallory@example.com {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:mds:displayed:0 {
+                    j item -id alice@example.com {
+                        j displayed -ns urn:xmpp:mds:displayed:0 {
+                            j stanza-id -ns urn:xmpp:sid:0 -by $acc -id sid5
+                        }
+                    }
+                }
+            }
+        }]
+        dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp
+    } -result 0
+
+test message-mds-fetched-on-ready {a fresh session asks the node and applies what it holds} \
+    {*}$msg_emit_common \
+    -body {
+        msg_store [list [msg_msg timestamp 5600000 server_id sid6]]
+        $::_client conn configure -bound-jid $acc/res
+        $::_client conn fire_ready 0
+        set fetch ""
+        foreach s [$::_client conn get_written] {
+            if {[xsearch $s pubsub items -get @node] eq "urn:xmpp:mds:displayed:0"} { set fetch $s }
+        }
+        $::_client conn feed [j iq -type result -id [xsearch $fetch -get @id] {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:mds:displayed:0 {
+                    j item -id alice@example.com {
+                        j displayed -ns urn:xmpp:mds:displayed:0 {
+                            j stanza-id -ns urn:xmpp:sid:0 -by $acc -id sid6
+                        }
+                    }
+                }
+            }
+        }]
+        list [expr {$fetch ne ""}] [dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp]
+    } -result {1 5600000}
+
+
+test message-catchup-own-row-advances-own-read {a message of ours in the archive moves the read point to it: what came before it is read, what follows is not} \
+    {*}$msg_emit_common \
+    -body {
+        msg_catchup [dict create complete 1 messages [list \
+            [mam_result id ca1 from alice@example.com to $acc stamp 2024-01-01T00:00:00Z body one] \
+            [mam_result id co1 from $acc to alice@example.com stamp 2024-01-01T00:00:10Z body mine] \
+            [mam_result id ca2 from alice@example.com to $acc stamp 2024-01-01T00:00:20Z body two]]]
+        list [dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp] \
+            [$::_client message messagestore unreadCount alice@example.com] \
+            [msg_emitted message <OwnRead>]
+    } -result {1704067210000000 1 {{-jid alice@example.com -timestamp 1704067210000000}}}
+
+test message-catchup-own-row-never-moves-the-read-point-back {paging back through old history of ours leaves a later read point where it is} \
+    {*}$msg_emit_common \
+    -body {
+        msg_store [list [msg_msg timestamp 1704067300000000 server_id sx1]]
+        tacky message mark_own_read -acc $acc -chat alice@example.com -timestamp 1704067300000000
+        msg_catchup [dict create complete 1 messages [list \
+            [mam_result id co2 from $acc to alice@example.com stamp 2024-01-01T00:00:10Z body old-mine]]]
+        dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp
+    } -result 1704067300000000
+
+test message-mds-item-for-a-row-not-yet-held-waits-for-the-archive {a displayed item read at <Ready> names a message the catch-up has yet to land; the read point moves when the row arrives} \
+    {*}$msg_emit_common \
+    -body {
+        $::_client conn feed [j message -from $acc {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:mds:displayed:0 {
+                    j item -id alice@example.com {
+                        j displayed -ns urn:xmpp:mds:displayed:0 {
+                            j stanza-id -ns urn:xmpp:sid:0 -by $acc -id ca9
+                        }
+                    }
+                }
+            }
+        }]
+        set before [dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp]
+        msg_catchup [dict create complete 1 messages [list \
+            [mam_result id ca8 from alice@example.com to $acc stamp 2024-01-01T00:00:00Z body eight] \
+            [mam_result id ca9 from alice@example.com to $acc stamp 2024-01-01T00:00:20Z body nine] \
+            [mam_result id ca10 from alice@example.com to $acc stamp 2024-01-01T00:00:30Z body ten]]]
+        list $before [dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp] \
+            [$::_client message messagestore unreadCount alice@example.com]
+    } -result {0 1704067220000000 1}
+
+# =============================================================================
+# clear_history
+# =============================================================================
+
+test message-clearhistory-one-chat {clear_history empties one chat, its watermark too, and leaves the others} \
+    {*}$msg_emit_common \
+    -body {
+        # A batch is one chat's, so bob's row goes in on its own.
+        msg_store [list [msg_msg timestamp 6100000 body a] [msg_msg timestamp 6200000 body b]]
+        msg_store [list [msg_msg timestamp 6300000 chat_jid bob@example.com from_jid bob@example.com body c]]
+        tacky message mark_own_read -acc $acc -chat alice@example.com -timestamp 6200000
+        set n [tacky message clear_history -acc $acc -chat alice@example.com]
+        list $n [$::_client message messagestore count alice@example.com] \
+            [$::_client message messagestore count bob@example.com] \
+            [dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp] \
+            [msg_emitted message <Cleared>] [llength [msg_emitted chatlist <Changed>]]
+    } -result {2 0 1 0 {{-jid alice@example.com}} 1}
+
+test message-clearhistory-everything {clear_history with no chat empties the account} \
+    {*}$msg_emit_common \
+    -body {
+        msg_store [list [msg_msg timestamp 6400000 body a]]
+        msg_store [list [msg_msg timestamp 6500000 chat_jid bob@example.com from_jid bob@example.com body c]]
+        set n [tacky message clear_history -acc $acc]
+        list $n [$::_client message messagestore count] [msg_emitted message <Cleared>]
+    } -result {2 0 {{-jid {}}}}
+
+
+# =============================================================================
+# Forwarding (XEP-0297), outgoing
+# =============================================================================
+#
+# A forward is a send: it goes through BuildMessageStanza, so the target
+# chat's encryption decides the wire and receipts are asked for like any
+# other message. What is checked here is what is on the wire, what the row
+# says, and that the two agree with what the receiving side reads back.
+
+# Helper: the row a forward left in $chat, as `get` hands it to a view.
+proc fwd_row {chat} {
+    lindex [msg_store_latest $chat] 0
+}
+
+# Helper: the last written stanza as the peer receives it -- stamped with our
+# full address, which the server adds and an outgoing stanza does not carry.
+proc fwd_as_received {} {
+    set stanza [lindex [$::_client conn get_written] end]
+    dict set stanza attrs from $::acc/res
+    return $stanza
+}
+
+# Helper: how many <message/> stanzas were written (an upload also writes IQs).
+proc fwd_messages_written {} {
+    llength [lmap s [$::_client conn get_written] {
+        if {[dict get $s tag] ne "message"} continue
+        set s
+    }]
+}
+
+test message-forward-text-plaintext-wire \
+    {a text forward carries <forwarded/>, its <delay/>, the marker and a receipts request} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        $::_client roster StoreItem [j item -jid alice@example.com -name "Alice R" -subscription both]
+        msg_store [list [msg_msg timestamp 1000000 body "hello there"]]
+        $::_client conn clear
+        tacky message forward -acc $acc -chat alice@example.com -timestamp 1000000 -to bob@example.com
+        set stanza [lindex [$::_client conn get_written] end]
+        set fwd [lindex [xsearch $stanza forwarded -ns urn:xmpp:forward:0] 0]
+        list [xsearch $stanza -get @to] [xsearch $stanza -get @type] \
+             [string equal [xsearch $stanza body -get body] "Forwarded from Alice R:\nhello there"] \
+             [xsearch $fwd delay -ns urn:xmpp:delay -get @stamp] \
+             [xsearch $fwd message -get @from] [xsearch $fwd message body -get body] \
+             [xsearch $stanza fallback -ns urn:xmpp:fallback:0 -get @for] \
+             [llength [xsearch $stanza request -ns urn:xmpp:receipts]] \
+             [llength [xsearch $stanza markable -ns urn:xmpp:chat-markers:0]]
+    } -result {bob@example.com chat 1 1970-01-01T00:00:01Z alice@example.com {hello there} urn:xmpp:forward:0 1 1}
+
+test message-forward-text-plaintext-row \
+    {the target row carries the header with the roster name, the author and the date} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        $::_client roster StoreItem [j item -jid alice@example.com -name "Alice R" -subscription both]
+        msg_store [list [msg_msg timestamp 1000000 body "hello there"]]
+        tacky message forward -acc $acc -chat alice@example.com -timestamp 1000000 -to bob@example.com
+        set row [fwd_row bob@example.com]
+        list [dict get $row content body] [dict get $row forward_author] \
+             [dict get $row forward_from] [dict get $row forward_date] \
+             [dict get $row server_status] [dict get $row is_outgoing]
+    } -result {{hello there} {Alice R} alice@example.com 1 pending 1}
+
+test message-forward-name-falls-back-to-nothing \
+    {a sender not in the roster leaves the name empty, so a view shows the address} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        msg_store [list [msg_msg timestamp 1000000 body "hi" \
+            from_jid carol@example.com/pc chat_jid carol@example.com]]
+        tacky message forward -acc $acc -chat carol@example.com -timestamp 1000000 -to bob@example.com
+        set row [fwd_row bob@example.com]
+        list [dict get $row forward_author] [dict get $row forward_from]
+    } -result {carol@example.com carol@example.com}
+
+test message-forward-room-row-names-the-nick \
+    {a room message forwards under the participant's nick} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        msg_store [list [msg_msg timestamp 1000000 body "from the room" \
+            chat_jid room@muc.example.com?join from_jid room@muc.example.com/alice]]
+        $::_client conn clear
+        tacky message forward -acc $acc -chat room@muc.example.com?join -timestamp 1000000 -to bob@example.com
+        set row [fwd_row bob@example.com]
+        set fwd [lindex [xsearch [lindex [$::_client conn get_written] end] \
+            forwarded -ns urn:xmpp:forward:0] 0]
+        list [dict get $row forward_author] [dict get $row forward_from] \
+             [xsearch $fwd message -get @from] [xsearch $fwd message -get @type]
+    } -result {alice room@muc.example.com/alice room@muc.example.com/alice groupchat}
+
+# What we send is what we read: the same stanza through the receiving parser
+# gives the header the row above has, so two of our clients agree on it.
+test message-forward-round-trips \
+    {the emitted stanza parses back to a forward with from and date} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        msg_store [list [msg_msg timestamp 1000000 body "hello there"]]
+        $::_client conn clear
+        tacky message forward -acc $acc -chat alice@example.com -timestamp 1000000 -to bob@example.com
+        set m [$::_client message ParseMessage [fwd_as_received] \
+            -chat_jid $acc -timestamp 5000000 -server_id ""]
+        set fw [dict get $m forward]
+        list [dict get $m body] [dict get $fw from] [dict get $fw date]
+    } -result {{hello there} alice@example.com 1}
+
+test message-forward-media-wire \
+    {a media forward carries the url as body, OOB, SIMS and XEP-0447 beside the wrapper} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        set url https://dl.example/GET/note.ogg
+        msg_store [list [msg_msg timestamp 2000000 body $url \
+            attachments [list [dict create url $url path "" type file name note.ogg \
+                size 1234 mime audio/ogg kind voice duration 3200]]]]
+        $::_client conn clear
+        tacky message forward -acc $acc -chat alice@example.com -timestamp 2000000 -to bob@example.com
+        set stanza [lindex [$::_client conn get_written] end]
+        set fwd [lindex [xsearch $stanza forwarded -ns urn:xmpp:forward:0] 0]
+        list [xsearch $stanza body -get body] \
+             [xsearch $stanza x -ns jabber:x:oob url -get body] \
+             [xsearch $stanza reference -ns urn:xmpp:reference:0 \
+                 media-sharing -ns urn:xmpp:sims:1 sources reference -get @uri] \
+             [xsearch $stanza file-sharing -ns urn:xmpp:sfs:0 sources url-data -get @target] \
+             [xsearch $stanza file-sharing -ns urn:xmpp:sfs:0 file name -get body] \
+             [xsearch $fwd message -get @from] [xsearch $fwd message body -get body]
+    } -result {https://dl.example/GET/note.ogg https://dl.example/GET/note.ogg https://dl.example/GET/note.ogg https://dl.example/GET/note.ogg note.ogg alice@example.com https://dl.example/GET/note.ogg}
+
+test message-forward-media-row \
+    {the target row is a media row with the kind, the duration and the header} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        set url https://dl.example/GET/note.ogg
+        msg_store [list [msg_msg timestamp 2000000 body $url \
+            attachments [list [dict create url $url path /tmp/cached-note.ogg type file \
+                name note.ogg size 1234 mime audio/ogg kind voice duration 3200]]]]
+        tacky message forward -acc $acc -chat alice@example.com -timestamp 2000000 -to bob@example.com
+        set row [fwd_row bob@example.com]
+        set att [lindex [dict get $row content attachments] 0]
+        list [dict get $row content type] [dict get $row content caption] \
+             [dict get $att url] [dict get $att path] [dict get $att kind] \
+             [dict get $att duration] [dict get $att name] \
+             [dict get $row forward_from] [dict get $row forward_date]
+    } -result {media {} https://dl.example/GET/note.ogg /tmp/cached-note.ogg voice 3200 note.ogg alice@example.com 2}
+
+test message-forward-media-round-trips \
+    {the emitted media forward parses back to an attachment with its header} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        set url https://dl.example/GET/note.ogg
+        msg_store [list [msg_msg timestamp 2000000 body $url \
+            attachments [list [dict create url $url path "" type file name note.ogg \
+                size 1234 mime audio/ogg kind voice duration 3200]]]]
+        $::_client conn clear
+        tacky message forward -acc $acc -chat alice@example.com -timestamp 2000000 -to bob@example.com
+        set m [$::_client message ParseMessage [fwd_as_received] \
+            -chat_jid $acc -timestamp 5000000 -server_id ""]
+        set att [lindex [dict get $m attachments] 0]
+        list [dict get $att url] [dict get $att name] [dict get $att size] \
+             [dict get [dict get $m forward] from]
+    } -result {https://dl.example/GET/note.ogg note.ogg 1234 alice@example.com}
+
+test message-forward-received-stamp-with-fraction-and-offset \
+    {a received forward's <delay/> is read as XEP-0082: fractional seconds and a zone offset are a date, not 0} \
+    {*}$msg_common -body {
+        lmap stamp {2024-01-01T12:00:00.250Z 2024-01-01T13:00:00+01:00 2024-01-01T12:00:00Z} {
+            set node [j message -type chat -from bob@example.com/x {
+                j body -body "Forwarded from alice:\nhi"
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j delay -ns urn:xmpp:delay -stamp $stamp
+                    j message -from alice@example.com/phone -type chat { j body -body hi }
+                }
+                j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:forward:0
+            }]
+            set m [$::_client message ParseMessage $node -chat_jid bob@example.com \
+                -timestamp 5000000 -server_id ""]
+            expr {[dict get $m forward date] == [clock scan 2024-01-01T12:00:00Z -format %Y-%m-%dT%H:%M:%SZ -gmt 1]}
+        }
+    } -result {1 1 1}
+
+test message-forward-received-room-author-keeps-the-nick \
+    {a forwarded groupchat message names its author by room/nick and shows the nick; the chat it went to is the peer} \
+    {*}$msg_common -body {
+        set node [j message -type chat -from bob@example.com/x {
+            j body -body "Forwarded from carol:\nhi"
+            j forwarded -ns urn:xmpp:forward:0 {
+                j delay -ns urn:xmpp:delay -stamp 2024-01-01T12:00:00Z
+                j message -from room@muc.example.com/carol -to room@muc.example.com -type groupchat {
+                    j body -body hi
+                }
+            }
+            j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:forward:0
+        }]
+        set m [$::_client message ParseMessage $node -chat_jid bob@example.com \
+            -timestamp 5000000 -server_id ""]
+        set fw [dict get $m forward]
+        list [dict get $fw name] [dict get $fw from] [dict get $fw peer] [dict get $m body]
+    } -result {carol room@muc.example.com/carol room@muc.example.com hi}
+
+# The store is uninitialised here (no OnReady), so a real encrypt is
+# NOT_READY: the row parks pending under its omemo stamp and nothing reaches
+# the wire -- the same parking a first send to the peer gets.
+test message-forward-omemo-parks-pending \
+    {a forward into an OMEMO chat that is not ready parks, and puts nothing on the wire} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 1
+        msg_store [list [msg_msg timestamp 3000000 body "secret original"]]
+        $::_client conn clear
+        tacky message forward -acc $acc -chat alice@example.com -timestamp 3000000 -to bob@example.com
+        set row [fwd_row bob@example.com]
+        list [llength [$::_client conn get_written]] [dict get $row server_status] \
+             [dict get $row encryption] [dict get $row forward_from] [dict get $row content body]
+    } -result {0 pending omemo alice@example.com {secret original}}
+
+# The wire, with the ratchet stood in for: the original's text and author are
+# handed to `encrypt` -- the text in the body, the <forwarded/> and its marker
+# as envelope content -- and appear nowhere on the stanza outside it.
+test message-forward-omemo-wire-keeps-the-original-inside \
+    {an OMEMO forward puts the wrapper inside the envelope and nothing of the original in the clear} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 1
+        msg_store [list [msg_msg timestamp 3000000 body "secret original"]]
+        set ::_enc_seen {}
+        rename ::taco_omemo::Snit_methodencrypt_message ::taco_omemo::Snit_methodencrypt_message.real
+        proc ::taco_omemo::Snit_methodencrypt_message {type selfns win self chatJid plaintext {extra {}}} {
+            set ::_enc_seen [list $plaintext $extra]
+            return [list [j encrypted -ns [::taco::omemo::ns legacy] { j payload -body ZmFrZQ== }]]
+        }
+        try {
+            $::_client conn clear
+            tacky message forward -acc $acc -chat alice@example.com -timestamp 3000000 -to bob@example.com
+            set stanza [lindex [$::_client conn get_written] end]
+            set xml [::tacky::xml::write $stanza]
+            lassign $::_enc_seen plain extra
+            list [string first "secret original" $xml] [string first alice@example.com $xml] \
+                 [llength [xsearch $stanza forwarded -ns urn:xmpp:forward:0]] \
+                 [llength [xsearch $stanza encrypted]] \
+                 [string equal $plain "Forwarded from alice@example.com:\nsecret original"] \
+                 [lmap n $extra {dict get $n tag}] \
+                 [xsearch [lindex $extra 0] message body -get body] \
+                 [dict get [fwd_row bob@example.com] encryption]
+        } finally {
+            rename ::taco_omemo::Snit_methodencrypt_message {}
+            rename ::taco_omemo::Snit_methodencrypt_message.real ::taco_omemo::Snit_methodencrypt_message
+        }
+    } -result {-1 -1 0 1 1 {forwarded fallback} {secret original} omemo}
+
+# A share that was uploaded in the clear, forwarded into an OMEMO chat: the
+# url is reused, and the share is described inside the envelope with the url
+# as its source -- no OOB beside the ciphertext, and under the legacy profile
+# its metadata as a sourceless SIMS (never XEP-0447: see
+# message-legacy-omemo-picture-has-no-file-sharing).
+test message-forward-omemo-media-describes-the-share-inside \
+    {a plaintext share into an OMEMO chat rides inside the envelope; beside the legacy ciphertext stands its metadata alone as SIMS: no OOB, no <file-sharing/>, no source} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 1
+        set url https://dl.example/GET/pic.png
+        msg_store [list [msg_msg timestamp 2000000 body $url \
+            attachments [list [dict create url $url path "" type image name pic.png \
+                size 2048 mime image/png kind "" duration 0]]]]
+        set ::_enc_seen {}
+        rename ::taco_omemo::Snit_methodencrypt_message ::taco_omemo::Snit_methodencrypt_message.real
+        proc ::taco_omemo::Snit_methodencrypt_message {type selfns win self chatJid plaintext {extra {}}} {
+            set ::_enc_seen [list $plaintext $extra]
+            return [list [j encrypted -ns [::taco::omemo::ns legacy] { j payload -body ZmFrZQ== }]]
+        }
+        try {
+            $::_client conn clear
+            tacky message forward -acc $acc -chat alice@example.com -timestamp 2000000 -to bob@example.com
+            set stanza [lindex [$::_client conn get_written] end]
+            lassign $::_enc_seen plain extra
+            set sfs [lindex [lsearch -inline -index 1 [lmap n $extra {list $n [dict get $n tag]}] file-sharing] 0]
+            list $plain [llength [xsearch $stanza x -ns jabber:x:oob]] \
+                 [llength [xsearch $stanza reference -ns urn:xmpp:reference:0]] \
+                 [llength [xsearch $stanza file-sharing -ns urn:xmpp:sfs:0]] \
+                 [llength [xsearch $stanza file-sharing -ns urn:xmpp:sfs:0 sources]] \
+                 [lmap n $extra {dict get $n tag}] \
+                 [xsearch $sfs sources url-data -get @target] \
+                 [dict get [lindex [dict get [fwd_row bob@example.com] content attachments] 0] url]
+        } finally {
+            rename ::taco_omemo::Snit_methodencrypt_message {}
+            rename ::taco_omemo::Snit_methodencrypt_message.real ::taco_omemo::Snit_methodencrypt_message
+        }
+    } -result {https://dl.example/GET/pic.png 0 1 0 0 {file-sharing forwarded fallback} https://dl.example/GET/pic.png https://dl.example/GET/pic.png}
+
+# Encrypted media into a chat that is not encrypted: the aesgcm:// url holds
+# the media key, so it is never reused there. With a local copy the bytes go
+# up again in the clear, as a fresh send_file of them would.
+set fwd_aesgcm "aesgcm://dl.example/GET/pic.png#[string repeat 0a 12][string repeat 1b 32]"
+
+test message-forward-aesgcm-into-plaintext-reuploads \
+    {encrypted media forwarded into a plaintext chat leaves an uploading row and no key on the wire} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        set tmp /tmp/fwdtest_[pid].png
+        set f [open $tmp w]; puts -nonewline $f "data"; close $f
+        msg_store [list [msg_msg timestamp 2000000 body "" \
+            attachments [list [dict create url $fwd_aesgcm path $tmp type image name pic.png \
+                size 4 mime image/png kind "" duration 0]]]]
+        $::_client conn clear
+        # Upload stalls at discovery (mock server never replies) -> stays uploading.
+        tacky message forward -acc $acc -chat alice@example.com -timestamp 2000000 -to bob@example.com
+        set row [fwd_row bob@example.com]
+        set att [lindex [dict get $row content attachments] 0]
+        set res [list [fwd_messages_written] [dict get $row server_status] \
+            [dict get $att url] [dict get $att path] [dict get $row forward_from]]
+        file delete $tmp
+        set res
+    } -result [list 0 uploading "" /tmp/fwdtest_[pid].png alice@example.com]
+
+test message-forward-aesgcm-reupload-completes \
+    {the fresh cleartext url takes the key-bearing one's place on the wire and the row} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        set tmp /tmp/fwdtest_[pid].png
+        set f [open $tmp w]; puts -nonewline $f "data"; close $f
+        msg_store [list [msg_msg timestamp 2000000 body "" \
+            attachments [list [dict create url $fwd_aesgcm path $tmp type image name pic.png \
+                size 4 mime image/png kind "" duration 0]]]]
+        $::_client conn clear
+        tacky message forward -acc $acc -chat alice@example.com -timestamp 2000000 -to bob@example.com
+        set row [fwd_row bob@example.com]
+        set att [lindex [dict get $row content attachments] 0]
+        $::_client message OnForwardUploaded bob@example.com [dict get $row own_id] \
+            [dict get $row timestamp] $att \
+            [dict create name "" from alice@example.com date 2 peer "" id ""] "" \
+            https://dl.example/GET/fresh.png
+        set stanza [lindex [$::_client conn get_written] end]
+        set xml [::tacky::xml::write $stanza]
+        set row [fwd_row bob@example.com]
+        set res [list [string first aesgcm $xml] [xsearch $stanza body -get body] \
+            [xsearch $stanza x -ns jabber:x:oob url -get body] \
+            [llength [xsearch $stanza forwarded -ns urn:xmpp:forward:0]] \
+            [dict get $row server_status] \
+            [dict get [lindex [dict get $row content attachments] 0] url]]
+        file delete $tmp
+        set res
+    } -result {-1 https://dl.example/GET/fresh.png https://dl.example/GET/fresh.png 1 pending https://dl.example/GET/fresh.png}
+
+test message-forward-aesgcm-without-copy-refuses \
+    {encrypted media with no local copy is refused rather than sent without its key or with it in clear} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        msg_store [list [msg_msg timestamp 2000000 body "" \
+            attachments [list [dict create url $fwd_aesgcm path "" type image name pic.png \
+                size 4 mime image/png kind "" duration 0]]]]
+        $::_client conn clear
+        set code [catch {tacky message forward -acc $acc -chat alice@example.com \
+            -timestamp 2000000 -to bob@example.com} err]
+        list $code [string match "*no local copy*" $err] \
+             [llength [$::_client conn get_written]] \
+             [$::_client message messagestore count bob@example.com]
+    } -result {1 1 0 0}
+
+# A parked forward leaves by RetrySend, which rebuilds the wrapper from the
+# row: the header survives the retry, as the share does.
+test message-forward-retry-rebuilds-the-wrapper \
+    {RetrySend of a forward row carries <forwarded/> and the stand-in body again} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        msg_store [list [msg_msg timestamp 1000000 body "hello there"]]
+        tacky message forward -acc $acc -chat alice@example.com -timestamp 1000000 -to bob@example.com
+        set row [fwd_row bob@example.com]
+        $::_client conn clear
+        # A later stream's retry: the row is no longer on the wire.
+        $::_client message ClearWired [dict get $row own_id]
+        $::_client message RetrySend [dict create chat_jid bob@example.com \
+            body [dict get $row content body] own_id [dict get $row own_id] encryption ""]
+        set stanza [lindex [$::_client conn get_written] end]
+        set fwd [lindex [xsearch $stanza forwarded -ns urn:xmpp:forward:0] 0]
+        list [string equal [xsearch $stanza body -get body] "Forwarded from alice@example.com:\nhello there"] \
+             [xsearch $fwd message -get @from] [xsearch $fwd delay -ns urn:xmpp:delay -get @stamp]
+    } -result {1 alice@example.com 1970-01-01T00:00:01Z}
+
+test message-strip-fallback-several-namespaces \
+    {reply::strip_fallback removes the spans of every named namespace in one pass} \
+    {*}$msg_common \
+    -body {
+        set node [j message {
+            j body -body "bob: > quoted\nreal text"
+            j fallback -ns urn:xmpp:fallback:0 -for urn:example:prefix:0 { j body -start 0 -end 5 }
+            j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:reply:0 { j body -start 5 -end 14 }
+        }]
+        set body [xsearch $node body -get body]
+        list [reply::strip_fallback $node $body] \
+            [reply::strip_fallback $node $body urn:example:prefix:0] \
+            [reply::strip_fallback $node $body {urn:example:prefix:0 urn:xmpp:reply:0}]
+    } -result {{bob: real text} {> quoted
+real text} {real text}}
+# XEP-0201 threads (THREADS.md): the <thread parent/> child is a row's
+# thread and parent, a send carries it and replies to the thread's root, a
+# page scopes on it, `threads` lists a chat's threads, `thread_id` names the
+# thread a message would open.
+
+test message-thread-live-fields {a <thread parent/> child lands in the row and on the wire dict} \
+    {*}$msg_common -body {
+        $::_client conn feed [j message -type chat -id th1 -from alice@example.com/phone {
+            j body -body "in a thread"
+            j stanza-id -ns urn:xmpp:sid:0 -id srvTH1 -by user@test.example.com
+            j thread -parent PARENT1 -body THREAD1
+        }]
+        set row [msg_row {server_id srvTH1}]
+        set msg [lindex [msg_store_latest alice@example.com] 0]
+        list [dict get $row thread] [dict get $row thread_parent] \
+             [dict get $msg thread] [dict get $msg thread_parent] [dict get $msg content body]
+    } -result {THREAD1 PARENT1 THREAD1 PARENT1 {in a thread}}
+
+test message-thread-absent-is-empty {a message without <thread/> is on the timeline} \
+    {*}$msg_common -body {
+        $::_client conn feed [j message -type chat -id th0 -from alice@example.com/phone {
+            j body -body plain
+            j stanza-id -ns urn:xmpp:sid:0 -id srvTH0 -by user@test.example.com
+        }]
+        set row [msg_row {server_id srvTH0}]
+        list [dict get $row thread] [dict get $row thread_parent]
+    } -result {{} {}}
+
+test message-thread-send-replies-to-root {send -thread carries <thread/>, replies to the root with the quote, stores the clean body} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        msg_store [list [msg_msg timestamp 1000000 body "the root" server_id srvROOT origin_id ORIG-ROOT]]
+        $::_client conn clear
+        tacky message send -acc $acc -chat alice@example.com -body "in thread" -thread ORIG-ROOT
+        set s [lindex [$::_client conn get_written] end]
+        set row [msg_row {thread ORIG-ROOT}]
+        list [xsearch $s thread -get body] [xsearch $s thread -get @parent] \
+             [xsearch $s reply -ns urn:xmpp:reply:0 -get @id] \
+             [xsearch $s body -get body] \
+             [dict get $row body] [dict get $row reply_id] [dict get $row thread_parent]
+    } -result {ORIG-ROOT {} ORIG-ROOT {> the root
+in thread} {in thread} ORIG-ROOT {}}
+
+test message-thread-send-explicit-reply-wins {a -reply_to_ts inside a thread replies to that message, not the root} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        msg_store [list [msg_msg timestamp 1000000 body "the root" server_id srvR2 origin_id ORIG-R2] \
+                        [msg_msg timestamp 2000000 body "earlier in thread" server_id srvE2 origin_id ORIG-E2 thread ORIG-R2]]
+        $::_client conn clear
+        tacky message send -acc $acc -chat alice@example.com -body "answer" -thread ORIG-R2 -reply_to_ts 2000000
+        set s [lindex [$::_client conn get_written] end]
+        list [xsearch $s thread -get body] [xsearch $s reply -ns urn:xmpp:reply:0 -get @id]
+    } -result {ORIG-R2 ORIG-E2}
+
+test message-thread-send-unknown-root {a thread whose root is not stored carries the thread and its parent, and no reply} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        $::_client conn clear
+        tacky message send -acc $acc -chat alice@example.com -body hello -thread 3d0f2b5e-uuid -thread_parent PARENT-X
+        set s [lindex [$::_client conn get_written] end]
+        set row [msg_row {thread 3d0f2b5e-uuid}]
+        list [xsearch $s thread -get body] [xsearch $s thread -get @parent] \
+             [llength [xsearch $s reply -ns urn:xmpp:reply:0]] [xsearch $s body -get body] \
+             [dict get $row thread_parent]
+    } -result {3d0f2b5e-uuid PARENT-X 0 hello PARENT-X}
+
+test message-thread-history-scopes {history -thread "" pages the timeline, -thread T one thread, none pages every row} \
+    {*}$msg_common -body {
+        msg_store [list [msg_msg timestamp 1000000 body root server_id s1 origin_id o1] \
+                        [msg_msg timestamp 2000000 body t1 server_id s2 origin_id o2 thread o1] \
+                        [msg_msg timestamp 3000000 body main server_id s3 origin_id o3] \
+                        [msg_msg timestamp 4000000 body t2 server_id s4 origin_id o4 thread o1]]
+        set bodies {{msgs} { lmap m $msgs { dict get $m content body } }}
+        list [apply $bodies [msg_history -chat alice@example.com -limit 10]] \
+             [apply $bodies [msg_history -chat alice@example.com -limit 10 -thread ""]] \
+             [apply $bodies [msg_history -chat alice@example.com -limit 10 -thread o1]] \
+             [apply $bodies [msg_history -chat alice@example.com -limit 10 -thread "" -before 3000000]]
+    } -result {{root t1 main t2} {root main} {t1 t2} root}
+
+test message-threads-lists-with-root {threads lists each thread, newest activity first, with its root row when stored} \
+    {*}$msg_common -body {
+        msg_store [list [msg_msg timestamp 1000000 body root server_id s1 origin_id o1] \
+                        [msg_msg timestamp 2000000 body t1 server_id s2 origin_id o2 thread o1] \
+                        [msg_msg timestamp 3000000 body other server_id s3 origin_id o3 thread 3d0f2b5e-uuid] \
+                        [msg_msg timestamp 4000000 body t2 server_id s4 origin_id o4 thread o1 thread_parent x]]
+        lmap t [tacky message threads -acc $acc -chat alice@example.com] {
+            list [dict get $t thread] [dict get $t count] [dict get $t first_ts] [dict get $t last_ts] \
+                 [dict get $t root_ts] [expr {[dict exists $t root] ? [dict get $t root content body] : "-"}]
+        }
+    } -result {{o1 2 2000000 4000000 1000000 root} {3d0f2b5e-uuid 1 3000000 3000000 0 -}}
+
+test message-thread-id-picks-the-reply-id {thread_id names the root by the id a reply would, and says which thread it is in} \
+    {*}$msg_common -body {
+        msg_store [list [msg_msg timestamp 1000000 body a server_id s1 origin_id o1] \
+                        [msg_msg timestamp 2000000 body b server_id s2 origin_id o2 thread o1]]
+        msg_store [list [msg_msg timestamp 3000000 chat_jid room@muc.example.com?join \
+                        from_jid room@muc.example.com/bob body c server_id room-s3 origin_id o3]]
+        list [tacky message thread_id -acc $acc -chat alice@example.com -timestamp 1000000] \
+             [tacky message thread_id -acc $acc -chat alice@example.com -timestamp 2000000] \
+             [tacky message thread_id -acc $acc -chat room@muc.example.com?join -timestamp 3000000] \
+             [tacky message thread_id -acc $acc -chat alice@example.com -timestamp 9000000]
+    } -result {{thread o1 parent {}} {thread o2 parent o1} {thread room-s3 parent {}} {thread {} parent {}}}
+
+test message-thread-retry-keeps-thread {RetrySend rebuilds the <thread/> from the row} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        msg_store [list [msg_msg timestamp 1000000 body root server_id s1 origin_id o1]]
+        tacky message send -acc $acc -chat alice@example.com -body "in thread" -thread o1
+        set row [msg_row {thread o1}]
+        $::_client conn clear
+        # A later stream's retry: the row is no longer on the wire.
+        $::_client message ClearWired [dict get $row own_id]
+        $::_client message RetrySend [dict create chat_jid alice@example.com body "in thread" \
+            own_id [dict get $row own_id] encryption "" reply_id o1 reply_to alice@example.com]
+        set s [lindex [$::_client conn get_written] end]
+        list [xsearch $s thread -get body] [xsearch $s reply -ns urn:xmpp:reply:0 -get @id]
+    } -result {o1 o1}
+
+test message-thread-edit-keeps-thread {a correction of a threaded message carries its <thread parent/> again} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        tacky message send -acc $acc -chat alice@example.com -body typo -thread 3d0f2b5e-uuid -thread_parent P0
+        set row [msg_row {thread 3d0f2b5e-uuid}]
+        $::_client conn clear
+        tacky message edit -acc $acc -chat alice@example.com -timestamp [dict get $row timestamp] -body fixed
+        set s [lindex [$::_client conn get_written] end]
+        list [string equal [xsearch $s replace -ns urn:xmpp:message-correct:0 -get @id] [dict get $row own_id]] \
+             [xsearch $s thread -get body] [xsearch $s thread -get @parent] [xsearch $s body -get body]
+    } -result {1 3d0f2b5e-uuid P0 fixed}
+
+test message-tail-names-the-scope {<Tail> says which thread the newest message is in} \
+    {*}$msg_common -body {
+        set ::_tails {}
+        tacky listen message <Tail> -jid alice@example.com \
+            {apply {{ev} { lappend ::_tails [dict get $ev -thread] }}}
+        $::_client conn feed [j message -type chat -id tl1 -from alice@example.com/phone {
+            j body -body "on the timeline"
+            j stanza-id -ns urn:xmpp:sid:0 -id srvTL1 -by user@test.example.com
+        }]
+        $::_client conn feed [j message -type chat -id tl2 -from alice@example.com/phone {
+            j body -body "in a thread"
+            j stanza-id -ns urn:xmpp:sid:0 -id srvTL2 -by user@test.example.com
+            j thread -body srvTL1
+        }]
+        set ::_tails
+    } -result {{} srvTL1}
+
+test message-thread-goto-scopes {goto -thread anchors on the nearest row in scope} \
+    {*}$msg_common -body {
+        msg_store [list [msg_msg timestamp 1000000 body root server_id s1 origin_id o1] \
+                        [msg_msg timestamp 2000000 body t1 server_id s2 origin_id o2 thread o1] \
+                        [msg_msg timestamp 3000000 body main server_id s3 origin_id o3]]
+        set ::_goto {}
+        tacky message goto -acc $acc -chat alice@example.com -date 1900000 -source local -thread "" \
+            -command [list apply {{r} { set ::_goto $r }}]
+        list [dict get $::_goto anchor] [lmap m [dict get $::_goto messages] { dict get $m content body }]
+    } -result {1000000 {root main}}
+
+# ---- the legacy OMEMO profile and the share (reviews/2026-09-28/tacky.md M1) --
+#
+# The legacy profile has no envelope: `encrypt` takes the body text alone,
+# so a share's metadata and a direct file's <p2p/> ride beside the
+# ciphertext -- the metadata only (no thumbnail, no hash, no source: the
+# source is the aesgcm:// body the ratchet covers) -- and the reader takes
+# the body as the share's source. An uploaded share's metadata is XEP-0385
+# SIMS, never XEP-0447: a reader of that XEP (Dino, 2026-09-28) takes any
+# <file-sharing/> as the share and, finding no source, shows the body as
+# text; SIMS the legacy readers ignore, and the aesgcm:// body is a file to
+# them as it always was. A direct file, which has no url for anyone, keeps
+# XEP-0447 beside its <p2p/>. Under :2 nothing of it stands outside.
+
+proc msg_with_legacy_encrypt {profile script} {
+    rename ::taco_omemo::Snit_methodencrypt_message ::taco_omemo::Snit_methodencrypt_message.real
+    proc ::taco_omemo::Snit_methodencrypt_message {type selfns win self chatJid plaintext {extra {}}} \
+        [format {
+            set ::_enc_seen [list $plaintext $extra]
+            return [list [j encrypted -ns [::taco::omemo::ns %s] { j payload -body ZmFrZQ== }]]
+        } $profile]
+    try {
+        uplevel 1 $script
+    } finally {
+        rename ::taco_omemo::Snit_methodencrypt_message {}
+        rename ::taco_omemo::Snit_methodencrypt_message.real ::taco_omemo::Snit_methodencrypt_message
+    }
+}
+
+set legacy_note_url "aesgcm://dl.example/GET/note.ogg#[string repeat 0a 12][string repeat 1b 32]"
+set legacy_thumb "data:image/webp;base64,UklGRiQAAABXRUJQVlA4"
+
+test message-legacy-omemo-share-rides-outside {under the legacy profile a voice note's share rides beside the ciphertext as SIMS: name, size and length, no thumbnail, no hash, no source, no <file-sharing/>, no fallback; the reader takes the aesgcm body as its source and the length makes it a note} \
+    {*}$msg_common -body {
+        set path [makeFile "not really ogg" note.ogg]
+        set share [dict create url $legacy_note_url path $path type file name note.ogg \
+            size 1234 mime audio/ogg kind voice duration 3200 thumb $legacy_thumb \
+            thumb_width 16 thumb_height 16]
+        msg_with_legacy_encrypt legacy {
+            set stanza [$::_client message BuildMessageStanza wire bob@example.com \
+                $legacy_note_url o1 chat bob@example.com omemo "" "" 0 "" "" $share]
+        }
+        set xml [::tacky::xml::write $stanza]
+        set ms [lindex [xsearch $stanza reference -ns urn:xmpp:reference:0 media-sharing -ns urn:xmpp:sims:1] 0]
+        set seen [$::_client omemo SynthesisePlain $stanza $legacy_note_url fp legacy]
+        set att [lindex [ExtractAttachments $seen $legacy_note_url] 0]
+        list [llength [xsearch $stanza encrypted]] [llength [xsearch $stanza file-sharing -ns urn:xmpp:sfs:0]] \
+             [llength [xsearch $stanza reference -ns urn:xmpp:reference:0]] \
+             [xsearch $ms file media-type -get body] [xsearch $ms file name -get body] \
+             [xsearch $ms file length -get body] [xsearch $ms file size -get body] \
+             [llength [xsearch $ms file thumbnail]] [llength [xsearch $ms file hash]] \
+             [llength [xsearch $ms sources]] [llength [xsearch $stanza data -ns urn:xmpp:bob]] \
+             [llength [xsearch $stanza fallback -ns urn:xmpp:fallback:0]] \
+             [llength [xsearch $stanza x -ns jabber:x:oob]] \
+             [string first aesgcm $xml] [string first UklGR $xml] [string first 1b1b1b $xml] \
+             [llength [ExtractAttachments $seen $legacy_note_url]] \
+             [dict get $att url] [dict get $att kind] [dict get $att duration] [dict get $att name] \
+             [dict get $att size]
+    } -result [list 1 0 1 audio/ogg note.ogg 3200 1234 0 0 0 0 0 0 -1 -1 -1 \
+        1 $legacy_note_url voice 3200 note.ogg 1234]
+
+set legacy_pic_url "aesgcm://dl.example/GET/pic.png#[string repeat 0a 12][string repeat 1b 32]"
+
+test message-legacy-omemo-picture-has-no-file-sharing {under the legacy profile a picture's wire carries no <file-sharing/> at all (Dino takes any as the share and then finds no source): SIMS with name, size and type, no length, and the reader gets a picture, not a note} \
+    {*}$msg_common -body {
+        set share [dict create url $legacy_pic_url path "" type image name pic.png \
+            size 597667 mime image/png kind "" duration 0 thumb $legacy_thumb \
+            thumb_width 16 thumb_height 16]
+        msg_with_legacy_encrypt legacy {
+            set stanza [$::_client message BuildMessageStanza wire bob@example.com \
+                $legacy_pic_url o3 chat bob@example.com omemo "" "" 0 "" "" $share]
+        }
+        set ms [lindex [xsearch $stanza reference -ns urn:xmpp:reference:0 media-sharing -ns urn:xmpp:sims:1] 0]
+        set seen [$::_client omemo SynthesisePlain $stanza $legacy_pic_url fp legacy]
+        set att [lindex [ExtractAttachments $seen $legacy_pic_url] 0]
+        list [llength [xsearch $stanza file-sharing -ns urn:xmpp:sfs:0]] \
+             [llength [xsearch $stanza fallback -ns urn:xmpp:fallback:0]] \
+             [xsearch $ms file name -get body] [xsearch $ms file size -get body] \
+             [llength [xsearch $ms file length]] [llength [xsearch $ms sources]] \
+             [dict get $att url] [dict get $att type] [dict get $att kind] [dict get $att name]
+    } -result [list 0 0 pic.png 597667 0 0 $legacy_pic_url image "" pic.png]
+
+# The fallback body goes with every OMEMO message (the user, 2026-10-01), a
+# correction and a file share among them, and the reader takes the decrypted
+# text in its place: the url a share's attachment comes from, never the
+# fallback text.
+test message-omemo-correction-and-share-carry-the-fallback-body {an OMEMO correction and an OMEMO file share each go out with the fallback body and the marker, and the share read back has the decrypted url as its body and source} \
+    {*}$msg_common -body {
+        set share [dict create url $legacy_pic_url path "" type image name pic.png \
+            size 597667 mime image/png kind "" duration 0]
+        msg_with_legacy_encrypt legacy {
+            set fix [$::_client message BuildMessageStanza wire bob@example.com \
+                "fixed" o5 chat bob@example.com omemo "" "" 0 m1]
+            set pic [$::_client message BuildMessageStanza wire bob@example.com \
+                $legacy_pic_url o6 chat bob@example.com omemo "" "" 0 "" "" $share]
+        }
+        set seen [$::_client omemo SynthesisePlain $pic $legacy_pic_url fp legacy]
+        set out {}
+        foreach s [list $fix $pic] {
+            lappend out [expr {[lmap b [xsearch $s body] {dict get $b body}] eq [list $::taco::omemo::FALLBACK_BODY]}] \
+                [xsearch $s encryption -ns urn:xmpp:eme:0 -get @name]
+        }
+        list {*}$out [xsearch $fix replace -get @id] [lmap b [xsearch $seen body] {dict get $b body}] \
+            [dict get [lindex [ExtractAttachments $seen $legacy_pic_url] 0] url]
+    } -result [list 1 OMEMO 1 OMEMO m1 [list $legacy_pic_url] $legacy_pic_url]
+
+test message-plain-sims-without-sources-is-not-an-attachment {a SIMS with no <sources/> on a plaintext message whose body is prose is no attachment; only an aesgcm or upload url body stands in for the missing source} \
+    {*}$msg_common -body {
+        set node [j message -type chat {
+            j body -body "hello"
+            j reference -ns urn:xmpp:reference:0 -type data {
+                j media-sharing -ns urn:xmpp:sims:1 {
+                    j file -ns urn:xmpp:jingle:apps:file-transfer:5 { j name -body x.png }
+                }
+            }
+        }]
+        llength [ExtractAttachments $node "hello"]
+    } -result 0
+
+test message-legacy-omemo-p2p-announcement-rides-outside {under the legacy profile a direct file's announcement carries the share and the <p2p/> beside the ciphertext, and the reader gets a p2p row} \
+    {*}$msg_common -body {
+        set share [dict create url "" path "" type file name plan.pdf size 99 mime application/pdf \
+            kind "" duration 0 p2p 1 p2p_sid ft-77 p2p_to bob@example.com/phone]
+        msg_with_legacy_encrypt legacy {
+            set stanza [$::_client message BuildMessageStanza wire bob@example.com \
+                [p2p_fallback_body plan.pdf] o2 chat bob@example.com omemo "" "" 0 "" "" $share]
+        }
+        set fs [lindex [xsearch $stanza file-sharing -ns urn:xmpp:sfs:0] 0]
+        set seen [$::_client omemo SynthesisePlain $stanza [p2p_fallback_body plan.pdf] fp legacy]
+        set att [lindex [ExtractAttachments $seen [p2p_fallback_body plan.pdf]] 0]
+        list [llength [xsearch $stanza file-sharing -ns urn:xmpp:sfs:0]] [xsearch $fs file name -get body] \
+             [llength [xsearch $fs sources]] \
+             [xsearch $stanza p2p -ns urn:another-im:p2p:0 -get @sid] \
+             [xsearch $stanza p2p -ns urn:another-im:p2p:0 -get @to] \
+             [xsearch $stanza fallback -ns urn:xmpp:fallback:0 -get @for] \
+             [dict get $att p2p] [dict get $att p2p_sid] [dict get $att name]
+    } -result {1 plan.pdf 0 ft-77 bob@example.com/phone urn:xmpp:sfs:0 1 ft-77 plan.pdf}
+
+test message-v2-omemo-share-stays-inside {under :2 the share rides in the envelope alone: nothing of it beside the ciphertext} \
+    {*}$msg_common -body {
+        set share [dict create url $legacy_note_url path "" type file name note.ogg \
+            size 1234 mime audio/ogg kind voice duration 3200 thumb "" thumb_width 0 thumb_height 0]
+        msg_with_legacy_encrypt v2 {
+            set stanza [$::_client message BuildMessageStanza wire bob@example.com \
+                $legacy_note_url o3 chat bob@example.com omemo "" "" 0 "" "" $share]
+        }
+        lassign $::_enc_seen plain extra
+        list [llength [xsearch $stanza file-sharing -ns urn:xmpp:sfs:0]] \
+             [llength [xsearch $stanza fallback -ns urn:xmpp:fallback:0]] \
+             [lmap n $extra {dict get $n tag}]
+    } -result {0 0 file-sharing}
+
+# ---- the forward walk's end against a server that never says complete (M2) --
+
+test message-catchup-forward-stops-on-a-repeating-last {a forward walk whose archive answers the same last id again settles short: <CatchupDone> says repeating-last and the reconnect bracket is placed} \
+    {*}$msg_common -body {
+        set ::_done {}
+        tacky listen -tag catchupdone message <CatchupDone> \
+            {apply {{ev} { if {[dict get $ev -jid] eq ""} {
+                set ::_done [list [dict get $ev -count] [dict getdef $ev -reason none]] } }}}
+        msg_store [list \
+            [msg_msg timestamp 100 chat_jid alice@example.com server_id s0 body anchor]]
+        msg_ready
+        foreach n {1 2} {
+            set iq [msg_last_mam_iq]
+            set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+            msg_mam_finish $iq [list \
+                [mam_result id s1 queryid $qid from alice@example.com/phone \
+                    to user@test.example.com body "page $n" stamp 2024-01-01T09:0${n}:00Z]] false
+        }
+        tacky unlisten catchupdone
+        list [msg_mam_query_count] $::_done \
+            [llength [$::_client message messagestore hole list alice@example.com]]
+    } -result {2 {1 repeating-last} 1}
+
+test message-catchup-forward-stops-at-the-page-cap {a forward walk whose archive hands a fresh last id per page and never says complete stops at MaxForwardPages: <CatchupDone> says page-cap} \
+    {*}$msg_common -body {
+        set ::_done {}
+        tacky listen -tag catchupdone message <CatchupDone> \
+            {apply {{ev} { if {[dict get $ev -jid] eq ""} {
+                set ::_done [list [dict get $ev -count] [dict getdef $ev -reason none]] } }}}
+        set ::taco_message::MaxForwardPages 3
+        try {
+            msg_store [list \
+                [msg_msg timestamp 100 chat_jid alice@example.com server_id s0 body anchor]]
+            msg_ready
+            for {set n 1} {$n <= 3} {incr n} {
+                set iq [msg_last_mam_iq]
+                set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+                msg_mam_finish $iq [list \
+                    [mam_result id s$n queryid $qid from alice@example.com/phone \
+                        to user@test.example.com body "page $n" stamp 2024-01-01T09:0${n}:00Z]] false
+            }
+            tacky unlisten catchupdone
+            list [msg_mam_query_count] $::_done
+        } finally {
+            set ::taco_message::MaxForwardPages 400
+        }
+    } -result {3 {3 page-cap}}
+
+test message-muc-catchup-forward-stops-on-a-repeating-last {a room's forward walk whose archive answers the same last id again settles short with the reason and the bracket after the room's newest} \
+    {*}$msg_common -body {
+        set room room@muc.example.com
+        set ::_done {}
+        tacky listen -tag catchupdone message <CatchupDone> \
+            {apply {{ev} { if {[dict get $ev -jid] eq "room@muc.example.com?join"} {
+                set ::_done [list [dict get $ev -count] [dict getdef $ev -reason none]] } }}}
+        msg_store [list \
+            [msg_msg timestamp 100 chat_jid $room?join from_jid $room/alice server_id r1 body old]]
+        msg_ready
+        msg_muc_join $room me
+        set iq [mam_iq_to $room]
+        set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $iq [list \
+            [mam_result id r2 queryid $qid from $room/alice \
+                type groupchat body two stamp 2024-01-01T10:00:00Z]] false
+        set next [msg_last_mam_iq]
+        set qid2 [xsearch $next query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $next [list \
+            [mam_result id r2 queryid $qid2 from $room/alice \
+                type groupchat body two stamp 2024-01-01T10:00:00Z]] false
+        tacky unlisten catchupdone
+        list [mam_iq_rsm $next after] [msg_mam_query_count] $::_done \
+            [llength [$::_client message messagestore hole list $room?join]]
+    } -result {r2 3 {1 repeating-last} 1}
+
+# ---- the first walk's wait (L1) ----------------------------------------------
+
+test message-first-walk-double-ready-walks-once {a second <Ready> inside the first walk's wait re-arms it: one walk, one query} \
+    {*}$msg_common -body {
+        set ::taco_message::FirstWalkWaitMs 50
+        try {
+            msg_ready
+            msg_ready
+            set ::_tick 0
+            after 200 {set ::_tick 1}
+            vwait ::_tick
+            msg_mam_query_count
+        } finally {
+            set ::taco_message::FirstWalkWaitMs 0
+        }
+    } -result {1}
+
+# =============================================================================
+# MUC private messages the MUC module does not claim (review 2026-09-29 M11)
+# =============================================================================
+
+# Every chat JID a row is stored under, sorted and unique.
+proc msg_chat_jids {} {
+    lsort -unique [lmap row [$::_client message messagestore rows] { dict get $row chat_jid }]
+}
+
+test message-pm-chat-state-goes-to-the-pm-chat \
+    {an occupant's bodiless chat state is told for room/nick, not for a phantom room@muc chat} \
+    {*}$msg_emit_common \
+    -body {
+        msg_ready
+        msg_muc_join room@muc.example.com me
+        $::_client conn feed [j message -type chat -from room@muc.example.com/alice {
+            j composing -ns http://jabber.org/protocol/chatstates
+            j x -ns http://jabber.org/protocol/muc#user
+        }]
+        msg_emitted message <ChatState>
+    } -result {{-jid room@muc.example.com/alice -state composing}}
+
+test message-pm-type-normal-is-filed-under-room-nick \
+    {a type=normal PM from a joined room's occupant is stored under room/nick} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        msg_muc_join room@muc.example.com me
+        $::_client conn feed [j message -type normal -from room@muc.example.com/alice {
+            j body -body "psst"
+        }]
+        msg_chat_jids
+    } -result {room@muc.example.com/alice}
+
+test message-pm-sent-carbon-is-filed-under-room-nick \
+    {the sent carbon of our own PM from another device goes to the room/nick chat} \
+    {*}$msg_common \
+    -body {
+        $::_client conn feed [j message -type chat -from $::acc {
+            j sent -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -type chat -from $::acc/other -to room@muc.example.com/alice -id pm1 {
+                        j body -body "hi alice"
+                        j x -ns http://jabber.org/protocol/muc#user
+                    }
+                }
+            }
+        }]
+        msg_chat_jids
+    } -result {room@muc.example.com/alice}
+
+test message-pm-received-carbon-for-a-room-joined-elsewhere \
+    {the received carbon of a PM from a room joined only on another device goes to room/nick} \
+    {*}$msg_common \
+    -body {
+        $::_client conn feed [j message -type chat -from $::acc {
+            j received -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -type chat -from room@muc.example.com/alice -to $::acc/other -id pm2 {
+                        j body -body "hi you"
+                        j x -ns http://jabber.org/protocol/muc#user
+                    }
+                }
+            }
+        }]
+        msg_chat_jids
+    } -result {room@muc.example.com/alice}
+
+test message-pm-in-the-account-archive-is-filed-under-room-nick \
+    {a PM in the account archive goes to its room/nick chat, not to room@muc} \
+    {*}$msg_common \
+    -body {
+        msg_catchup [dict create messages [list [j result -ns urn:xmpp:mam:2 -id a1 {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j delay -ns urn:xmpp:delay -stamp 2024-01-01T10:00:00Z
+                j message -type chat -from room@muc.example.com/alice -to $::acc {
+                    j body -body "archived pm"
+                    j x -ns http://jabber.org/protocol/muc#user
+                }
+            }
+        }]] complete 1]
+        msg_chat_jids
+    } -result {room@muc.example.com/alice}
+
+test message-full-jid-peer-without-muc-marks-stays-bare \
+    {a 1:1 message from a full JID that is no room is still filed under the bare JID} \
+    {*}$msg_common \
+    -body {
+        $::_client conn feed [j message -type normal -from alice@example.com/phone {
+            j body -body "plain"
+        }]
+        msg_chat_jids
+    } -result {alice@example.com}
+
+# =============================================================================
+# A catch-up run settled on a drop (review 2026-09-29 M14)
+# =============================================================================
+
+test message-catchup-settled-run-does-not-walk-beside-the-new-one \
+    {the old run's page answering after a resume neither settles the new run nor tells its chats} \
+    {*}$msg_common \
+    -body {
+        set ::_events {}
+        tacky listen -tag m14 message <CatchupDone> {apply {{ev} {
+            lappend ::_events [dict get $ev -jid]:[dict get $ev -count]
+        }}}
+        msg_store [list \
+            [msg_msg timestamp 100 chat_jid alice@example.com server_id s1 body anchor]]
+        msg_ready
+        set old [msg_last_mam_iq]
+        $::_client conn fire_interrupted "connection closed by the server"
+        msg_ready_resumed
+        set new [msg_last_mam_iq]
+        # The first run's query was kept by mam and answers now.
+        msg_mam_finish $old [list [mam_result id b1 from bob@example.com body late \
+            queryid [xsearch $old query -ns urn:xmpp:mam:2 -get @queryid]]]
+        set afterOld $::_events
+        msg_mam_finish $new [list [mam_result id b1 from bob@example.com body late \
+            queryid [xsearch $new query -ns urn:xmpp:mam:2 -get @queryid]]]
+        tacky unlisten m14
+        list [expr {$old ne $new}] $afterOld $::_events
+    } -result {1 :0 {:0 bob@example.com:1 :1}}
+
+test message-catchup-settled-room-run-does-not-close-the-rejoin \
+    {a room page of the sync a drop settled does not close the sync the rejoin opened} \
+    {*}$msg_common \
+    -body {
+        set ::_events {}
+        tacky listen -tag m14r message <CatchupDone> {apply {{ev} {
+            if {[dict get $ev -jid] ne ""} { lappend ::_events [dict get $ev -jid]:[dict get $ev -count] }
+        }}}
+        msg_ready
+        msg_muc_join room@muc.example.com me
+        set old [mam_iq_to room@muc.example.com]
+        $::_client conn fire_interrupted "connection closed by the server"
+        $::_client conn clear
+        msg_ready
+        msg_muc_join room@muc.example.com me
+        set new [mam_iq_to room@muc.example.com]
+        msg_mam_finish $old [list [mam_result id r1 from room@muc.example.com/alice \
+            type groupchat body "old run" \
+            queryid [xsearch $old query -ns urn:xmpp:mam:2 -get @queryid]]]
+        set afterOld $::_events
+        msg_mam_finish $new [list [mam_result id r1 from room@muc.example.com/alice \
+            type groupchat body "old run" \
+            queryid [xsearch $new query -ns urn:xmpp:mam:2 -get @queryid]]]
+        tacky unlisten m14r
+        list $afterOld $::_events
+    } -result {room@muc.example.com?join:0 {room@muc.example.com?join:0 room@muc.example.com?join:1}}
+
+# =============================================================================
+# Pending room sends (review 2026-09-29 M13)
+# =============================================================================
+
+# How many message stanzas carrying $body went to $to.
+proc msg_sent_to {to body} {
+    set n 0
+    foreach s [$::_client conn get_written] {
+        if {[dict get $s tag] eq "message" && [xsearch $s -get @to] eq $to
+            && [xsearch $s body -get body] eq $body} { incr n }
+    }
+    return $n
+}
+
+proc msg_pending_room_row {oid} {
+    msg_store [list [msg_msg chat_jid room@conf.example.com?join \
+        body "to room" from_jid $::acc own_id $oid \
+        server_status pending encryption "" timestamp 1000000]]
+}
+
+test message-pending-room-send-goes-out-when-the-room-joined-first \
+    {a room that joined before the catch-up settled gets its pending message when it settles} \
+    {*}$msg_common \
+    -body {
+        $::_client omemo set_enabled -jid room@conf.example.com -value 0
+        msg_pending_room_row oid-r1
+        msg_ready
+        msg_muc_join room@conf.example.com me
+        set beforeSettle [msg_sent_to room@conf.example.com "to room"]
+        msg_catchup_finish {}
+        list $beforeSettle [msg_sent_to room@conf.example.com "to room"]
+    } -result {0 1}
+
+test message-pending-room-send-confirmed-meanwhile-is-not-resent \
+    {a room message confirmed after the catch-up marked the room is not sent again on join} \
+    {*}$msg_common \
+    -body {
+        $::_client omemo set_enabled -jid room@conf.example.com -value 0
+        msg_pending_room_row oid-r2
+        msg_ready
+        msg_catchup_finish {}
+        # The resumed stream's SM ack confirms it before the room joins.
+        $::_client message messagestore confirmByOwnIds [list oid-r2]
+        msg_muc_join room@conf.example.com me
+        msg_sent_to room@conf.example.com "to room"
+    } -result {0}
+
+test message-pending-room-send-marked-twice-goes-out-once \
+    {two retry runs before the join send the room's pending message once} \
+    {*}$msg_common \
+    -body {
+        $::_client omemo set_enabled -jid room@conf.example.com -value 0
+        msg_pending_room_row oid-r3
+        $::_client message RetryPending
+        $::_client message RetryPending
+        msg_ready
+        msg_muc_join room@conf.example.com me
+        msg_sent_to room@conf.example.com "to room"
+    } -result {1}
+
+test message-retrysend-skips-a-row-no-longer-pending \
+    {RetrySend of a row the server confirmed writes nothing} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid alice@example.com body "done" \
+            from_jid $::acc own_id oid-c1 server_status pending timestamp 1000000]]
+        $::_client message messagestore confirmByOwnIds [list oid-c1]
+        $::_client conn clear
+        $::_client message RetrySend [dict create chat_jid alice@example.com \
+            body done own_id oid-c1 encryption ""]
+        llength [$::_client conn get_written]
+    } -result {0}
+
+# =============================================================================
+# A MUC PM is a 1:1 chat for ids and authorisation (review 2026-09-29 L26)
+# =============================================================================
+
+test message-pm-reference-id-is-the-origin-id \
+    {a reply or reaction in a PM names the origin-id the partner saw, not our archive's id} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid room@muc.example.com/alice \
+            from_jid room@muc.example.com/alice timestamp 2000000 \
+            server_id our-archive-id origin_id alice-oid body hi]]
+        list [$::_client message ReferenceId room@muc.example.com/alice 2000000] \
+             [dict get [$::_client message thread_id -chat room@muc.example.com/alice -timestamp 2000000] thread]
+    } -result {alice-oid alice-oid}
+
+test message-pm-room-reference-id-stays-the-stanza-id \
+    {in the room's groupchat the reference is still the room's stanza-id} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid room@muc.example.com?join \
+            from_jid room@muc.example.com/alice timestamp 2000000 \
+            server_id room-sid origin_id alice-oid body hi]]
+        $::_client message ReferenceId room@muc.example.com?join 2000000
+    } -result {room-sid}
+
+test message-pm-partner-retraction-is-honoured \
+    {the PM partner's retraction of its own message tombstones it; one aimed at ours does not} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        msg_muc_join room@muc.example.com me
+        msg_store [list [msg_msg chat_jid room@muc.example.com/alice \
+            from_jid $::acc own_id mine origin_id mine timestamp 1000000 body "ours"]]
+        $::_client conn feed [j message -type chat -from room@muc.example.com/alice -id a1 {
+            j origin-id -ns urn:xmpp:sid:0 -id a1
+            j body -body "hers"
+            j x -ns http://jabber.org/protocol/muc#user
+        }]
+        foreach target {a1 mine} {
+            $::_client conn feed [j message -type chat -from room@muc.example.com/alice {
+                j retract -ns urn:xmpp:message-retract:1 -id $target
+                j x -ns http://jabber.org/protocol/muc#user
+            }]
+        }
+        lmap m [msg_store_latest room@muc.example.com/alice] {
+            list [expr {[dict get $m own_id] ne "" ? "ours" : "hers"}] [dict get $m retracted]
+        }
+    } -result {{ours 0} {hers 1}}
+
+test message-pm-own-retraction-goes-out \
+    {retract in a PM sends the <retract/> to the partner rather than doing nothing} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        msg_muc_join room@muc.example.com me
+        $::_client omemo set_enabled -jid room@muc.example.com/alice -value 0
+        tacky message send -acc $acc -chat room@muc.example.com/alice -body "oops"
+        set ts [dict get [lindex [msg_store_latest room@muc.example.com/alice] 0] timestamp]
+        $::_client conn clear
+        tacky message retract -acc $acc -chat room@muc.example.com/alice -timestamp $ts
+        set s [lindex [$::_client conn get_written] end]
+        list [xsearch $s -get @to] [xsearch $s -get @type] \
+             [expr {[xsearch $s retract -ns urn:xmpp:message-retract:1 -get @id] ne ""}]
+    } -result {room@muc.example.com/alice chat 1}
+
+# =============================================================================
+# XEP-0490 for rooms (review 2026-09-29 L27)
+# =============================================================================
+
+proc msg_mds_event {itemId by sid} {
+    $::_client conn feed [j message -from $::acc {
+        j event -ns http://jabber.org/protocol/pubsub#event {
+            j items -node urn:xmpp:mds:displayed:0 {
+                j item -id $itemId {
+                    j displayed -ns urn:xmpp:mds:displayed:0 {
+                        j stanza-id -ns urn:xmpp:sid:0 -by $by -id $sid
+                    }
+                }
+            }
+        }
+    }]
+}
+
+test message-mds-room-read-point-is-published \
+    {mark_displayed in a room publishes the room's item with the room's stanza-id and sends no marker} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid room@muc.example.com?join from_jid room@muc.example.com/alice \
+            timestamp 5100000 origin_id oid1 server_id room-sid1]]
+        tacky message mark_displayed -acc $acc -chat room@muc.example.com?join -timestamp 5100000
+        set pubs {}
+        foreach s [$::_client conn get_written] {
+            if {[xsearch $s pubsub publish -get @node] eq "urn:xmpp:mds:displayed:0"} { lappend pubs $s }
+        }
+        set p [lindex $pubs 0]
+        list [llength $pubs] [xsearch $p pubsub publish item -get @id] \
+            [xsearch $p pubsub publish item displayed -ns urn:xmpp:mds:displayed:0 stanza-id -get @id] \
+            [xsearch $p pubsub publish item displayed -ns urn:xmpp:mds:displayed:0 stanza-id -get @by] \
+            [msg_written_marker displayed urn:xmpp:chat-markers:0]
+    } -result {1 room@muc.example.com room-sid1 room@muc.example.com {}}
+
+test message-mds-room-item-moves-the-room-read-point \
+    {a sibling's item for a room, by the room, moves the read point of room?join} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid room@muc.example.com?join from_jid room@muc.example.com/alice \
+            timestamp 5300000 server_id rs3] \
+            [msg_msg chat_jid room@muc.example.com?join from_jid room@muc.example.com/alice \
+            timestamp 5400000 server_id rs4]]
+        msg_mds_event room@muc.example.com room@muc.example.com rs3
+        dict get [tacky message own_read -acc $acc -chat room@muc.example.com?join] timestamp
+    } -result {5300000}
+
+test message-mds-item-by-a-third-party-resolves-nothing \
+    {a stanza-id by neither our account nor the room is not ours to resolve} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg timestamp 5300000 server_id sid3]]
+        msg_mds_event alice@example.com mallory@example.com sid3
+        dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp
+    } -result {0}
+
+# ---- the outside of an OMEMO message (reports/OMEMO_issues.md §7) ------------
+#
+# XEP-0384's fallback body (the user, 2026-10-01: "OMEMO message should
+# carry a fallback body") -- never the text --, a <store/> hint, one XEP-0380
+# marker named OMEMO for the profile that goes out (OMEMO 2's when the :2
+# element does, else 0.3's), and nothing the caller brings that is the
+# encryption's or the server's.
+
+proc msg_omemo_wire {profile {extra {}}} {
+    msg_with_legacy_encrypt $profile {
+        set s [$::_client message BuildMessageStanza wire bob@example.com \
+            "the real text" o1 chat bob@example.com omemo "" "" 0 "" "" {} $extra]
+    }
+    return $s
+}
+
+test message-omemo-wire-has-the-fallback-body \
+    {an OMEMO message goes out with XEP-0384's fallback text as its one <body/> under either profile, never the real text, while the readable record keeps the real text} \
+    {*}$msg_common -body {
+        set readable [$::_client message BuildMessageStanza readable bob@example.com \
+            "the real text" o1 chat bob@example.com omemo]
+        set out {}
+        foreach p {v2 legacy} {
+            set s [msg_omemo_wire $p]
+            lappend out [lmap b [xsearch $s body] {dict get $b body}] \
+                [string first "the real text" [::tacky::xml::write $s]]
+        }
+        list {*}$out [xsearch $readable body -get body]
+    } -result [list [list $::taco::omemo::FALLBACK_BODY] -1 [list $::taco::omemo::FALLBACK_BODY] -1 {the real text}]
+
+test message-omemo-fallback-text-is-xep-0384s \
+    {the fallback body is the text XEP-0384 suggests} \
+    -body { set ::taco::omemo::FALLBACK_BODY } \
+    -result "I sent you an OMEMO encrypted message but your client doesn't support OMEMO."
+
+test message-omemo-wire-asks-to-be-stored \
+    {an OMEMO message carries one <store xmlns='urn:xmpp:hints'/> under either profile, and a plaintext one none} \
+    {*}$msg_common -body {
+        set plain [$::_client message BuildMessageStanza wire bob@example.com \
+            "hi" o2 chat bob@example.com ""]
+        list [llength [xsearch [msg_omemo_wire v2] store -ns urn:xmpp:hints]] \
+             [llength [xsearch [msg_omemo_wire legacy] store -ns urn:xmpp:hints]] \
+             [llength [xsearch $plain store -ns urn:xmpp:hints]] \
+             [llength [xsearch [msg_omemo_wire v2] no-store -ns urn:xmpp:hints]]
+    } -result {1 1 0 0}
+
+test message-omemo-eme-names-omemo-2 \
+    {an OMEMO 2 message carries one XEP-0380 marker for urn:xmpp:omemo:2 named OMEMO} \
+    {*}$msg_common -body {
+        set eme [xsearch [msg_omemo_wire v2] encryption -ns urn:xmpp:eme:0]
+        list [llength $eme] [xsearch [lindex $eme 0] -get @namespace] \
+             [xsearch [lindex $eme 0] -get @name]
+    } -result {1 urn:xmpp:omemo:2 OMEMO}
+
+test message-omemo-legacy-has-its-eme \
+    {a message sent under the legacy profile alone carries one XEP-0380 marker for OMEMO 0.3 named OMEMO} \
+    {*}$msg_common -body {
+        set eme [xsearch [msg_omemo_wire legacy] encryption -ns urn:xmpp:eme:0]
+        list [llength $eme] [xsearch [lindex $eme 0] -get @namespace] \
+             [xsearch [lindex $eme 0] -get @name]
+    } -result {1 eu.siacs.conversations.axolotl OMEMO}
+
+test message-extra-refuses-the-encryptions-own-elements \
+    {BuildMessageStanza refuses extra nodes that are a ciphertext, an SCE envelope, an XEP-0380 marker or an XEP-0334 hint, in the clear and under OMEMO} \
+    {*}$msg_common -body {
+        set out {}
+        foreach node [list \
+                [j encrypted -ns urn:xmpp:omemo:2 { j payload -body AAAA }] \
+                [j encrypted -ns eu.siacs.conversations.axolotl { j payload -body AAAA }] \
+                [j envelope -ns urn:xmpp:sce:1 { j content }] \
+                [j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2] \
+                [j no-store -ns urn:xmpp:hints]] {
+            set r1 [catch {msg_omemo_wire v2 [list $node]} e1 o1]
+            set r2 [catch {$::_client message BuildMessageStanza wire bob@example.com \
+                hi o3 chat bob@example.com "" "" "" 0 "" "" {} [list $node]} e2 o2]
+            lappend out [list $r1 [dict getdef $o1 -errorcode ""] $r2 [dict getdef $o2 -errorcode ""]]
+        }
+        set out
+    } -result [lrepeat 5 {1 {TACO_MESSAGE BAD_EXTRA} 1 {TACO_MESSAGE BAD_EXTRA}}]
+
+test message-extra-keeps-what-a-forward-wraps \
+    {an <encrypted/> or a hint inside a <forwarded/> wrapper is the original's, and passes} \
+    {*}$msg_common -body {
+        set fwd [j forwarded -ns urn:xmpp:forward:0 {
+            j message -from carol@example.com -type chat {
+                j encrypted -ns urn:xmpp:omemo:2 { j payload -body AAAA }
+                j store -ns urn:xmpp:hints
+                j body -body old
+            }
+        }]
+        set s [$::_client message BuildMessageStanza wire bob@example.com \
+            hi o4 chat bob@example.com "" "" "" 0 "" "" {} [list $fwd]]
+        list [llength [xsearch $s forwarded message encrypted]] \
+             [llength [xsearch $s encrypted]] [llength [xsearch $s store]]
+    } -result {1 0 0}
+
+# The double envelope (omemo.tcl EncryptDual; the user's ruling of
+# 2026-10-01): `encrypt_message` hands back a 0.3 element and a :2 one, and
+# the stanza carries both, legacy first, with the one :2 marker; the
+# pointers ride inside the :2 envelope for its readers and beside the
+# ciphertext for the 0.3 ones, as each profile's reader looks for them.
+test message-omemo-double-envelope-on-the-wire \
+    {a double envelope goes out as its 0.3 element then its :2 one, one :2 marker, and the <replace/> and <reply/> both inside the envelope and beside the ciphertext} \
+    {*}$msg_common -body {
+        rename ::taco_omemo::Snit_methodencrypt_message ::taco_omemo::Snit_methodencrypt_message.real
+        proc ::taco_omemo::Snit_methodencrypt_message {type selfns win self chatJid plaintext {extra {}}} {
+            set ::_enc_seen [list $plaintext $extra]
+            return [list [j encrypted -ns [::taco::omemo::ns legacy] { j payload -body ZmFrZQ== }] \
+                [j encrypted -ns [::taco::omemo::ns v2] { j payload -body ZmFrZQ== }]]
+        }
+        try {
+            set s [$::_client message BuildMessageStanza wire bob@example.com \
+                "fixed" o1 chat bob@example.com omemo r1 bob@example.com 0 m1]
+        } finally {
+            rename ::taco_omemo::Snit_methodencrypt_message {}
+            rename ::taco_omemo::Snit_methodencrypt_message.real ::taco_omemo::Snit_methodencrypt_message
+        }
+        set eme [xsearch $s encryption -ns urn:xmpp:eme:0]
+        list [lmap e [xsearch $s encrypted] {dict get $e ns}] \
+            [llength $eme] [xsearch [lindex $eme 0] -get @namespace] \
+            [xsearch $s replace -get @id] [xsearch $s reply -get @id] \
+            [lmap n [lindex $::_enc_seen 1] {dict get $n tag}] \
+            [expr {[xsearch $s body -get body] eq $::taco::omemo::FALLBACK_BODY}]
+    } -result {{eu.siacs.conversations.axolotl urn:xmpp:omemo:2} 1 urn:xmpp:omemo:2 m1 r1 {replace reply} 1}
+
+# An OMEMO wire never carries a cleartext XEP-0066 <x/>: the url is the
+# encrypted body's (BuildMessageStanza's own contract for oobUrl), and a
+# caller that passed one anyway would have put it beside the ciphertext.
+test message-omemo-wire-drops-a-cleartext-oob-url \
+    {an OMEMO wire form has no <x xmlns='jabber:x:oob'/> even when the caller passes an oobUrl, under either profile, while the plaintext wire keeps it} \
+    {*}$msg_common -body {
+        set url https://dl.example/GET/leak.png
+        set out {}
+        foreach p {legacy v2} {
+            msg_with_legacy_encrypt $p {
+                set s [$::_client message BuildMessageStanza wire bob@example.com \
+                    $url o1 chat bob@example.com omemo "" "" 0 "" $url]
+            }
+            lappend out [llength [xsearch $s x -ns jabber:x:oob]] \
+                [string first $url [::tacky::xml::write $s]]
+        }
+        set plain [$::_client message BuildMessageStanza wire bob@example.com \
+            $url o2 chat bob@example.com "" "" "" 0 "" $url]
+        lappend out [xsearch $plain x -ns jabber:x:oob url -get body]
+    } -result {0 -1 0 -1 https://dl.example/GET/leak.png}

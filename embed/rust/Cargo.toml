@@ -1,0 +1,26 @@
+# The safe Rust binding over embed/tacky.h, for a host written in Rust: the
+# GTK client links it, the Tauri shell carries the same code in its own
+# crate for now. Its own workspace root, deliberately: this directory sits
+# under libtacky's, whose Cargo.toml is a workspace of the three library
+# crates the backend is made of, and cargo would otherwise take this package
+# for a member of it and refuse ("file found in workspace root but not in
+# members"). No dependencies: the whole crate is three C functions, a boxed
+# closure and a build script that finds dist/libtacky.a.
+[workspace]
+
+[package]
+name = "tacky-embed"
+description = "libtacky.a in process: the safe Rust binding over embed/tacky.h"
+version = "1.0.0-beta1"
+edition = "2021"
+rust-version = "1.85"
+license = "GPL-3.0-or-later"
+build = "build.rs"
+# `links`: one crate in a build may claim libtacky, so two hosts of it in one
+# binary is a cargo error rather than a duplicate-symbol link failure.
+links = "tacky"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]

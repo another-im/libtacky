@@ -1,0 +1,181 @@
+# XEP-0461 replies and the XEP-0428 fallback spans a reply's body carries
+# (reply.tcl): what strip_fallback removes, and what it refuses to guess at.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+
+set acc user@test.example.com
+set common [tacky_env -mock conn -account $acc]
+
+# A <message/> node with a body and the given fallback nodes (each a
+# {for {{start end} ...}} pair; a pair of "" "" is a <body/> with neither
+# attribute, and a for with no pairs at all is a <fallback/> with no <body/>).
+proc fb_node {body fallbacks} {
+    j message {
+        j body -body $body
+        foreach {for spans} $fallbacks {
+            j fallback -ns urn:xmpp:fallback:0 -for $for {
+                foreach span $spans {
+                    lassign $span s e
+                    set a {}
+                    if {$s ne ""} { lappend a -start $s }
+                    if {$e ne ""} { lappend a -end $e }
+                    j body {*}$a
+                }
+            }
+        }
+    }
+}
+
+proc strip {body fallbacks} {
+    reply::strip_fallback [fb_node $body $fallbacks] $body
+}
+
+test reply-fallback-with-no-body-child-strips-the-whole-body \
+    {a <fallback for=reply/> naming no <body/> says the whole body is fallback} \
+    -body {
+        strip "> quoted\nreal" {urn:xmpp:reply:0 {}}
+    } -result {}
+
+test reply-fallback-overlapping-spans-are-merged \
+    {two overlapping spans remove their union once, not the second against shifted offsets} \
+    -body {
+        # 0123456789
+        # abcdefghij: spans 1-5 and 3-8 are one span 1-8, leaving a, i, j.
+        strip abcdefghij {urn:xmpp:reply:0 {{1 5} {3 8}}}
+    } -result {aij}
+
+test reply-fallback-nested-span-is-merged \
+    {a span inside another removes nothing more} \
+    -body {
+        strip abcdefghij {urn:xmpp:reply:0 {{2 4} {0 6}}}
+    } -result {ghij}
+
+test reply-fallback-disjoint-spans-index-the-original-body \
+    {two disjoint spans each cut what they name in the body as sent} \
+    -body {
+        strip abcdefghij {urn:xmpp:reply:0 {{0 2} {5 7}}}
+    } -result {cdehij}
+
+test reply-fallback-malformed-offsets-are-skipped \
+    {a span whose offsets are not non-negative integers is skipped, the others still apply} \
+    -body {
+        list [strip abcdef {urn:xmpp:reply:0 {{x 2}}}] \
+             [strip abcdef {urn:xmpp:reply:0 {{0 1.5}}}] \
+             [strip abcdef {urn:xmpp:reply:0 {{-3 2}}}] \
+             [strip abcdef {urn:xmpp:reply:0 {{0 -1}}}] \
+             [strip abcdef {urn:xmpp:reply:0 {{x y} {0 2}}}]
+    } -result {abcdef abcdef abcdef abcdef cdef}
+
+test reply-fallback-inverted-or-empty-span-strips-nothing \
+    {start at or past end names no text} \
+    -body {
+        list [strip abcdef {urn:xmpp:reply:0 {{4 2}}}] \
+             [strip abcdef {urn:xmpp:reply:0 {{3 3}}}]
+    } -result {abcdef abcdef}
+
+test reply-fallback-end-past-the-body-is-clamped \
+    {an end beyond the body stops at its end} \
+    -body {
+        strip abcdef {urn:xmpp:reply:0 {{2 999}}}
+    } -result {ab}
+
+test reply-fallback-open-ended-body-runs-to-the-end \
+    {a <body/> with a start and no end runs to the body's end, one with neither is the whole body} \
+    -body {
+        list [strip abcdef {urn:xmpp:reply:0 {{2 ""}}}] \
+             [strip abcdef {urn:xmpp:reply:0 {{"" ""}}}]
+    } -result {ab {}}
+
+test reply-fallback-ranges-and-offsets \
+    {fallback_ranges merges, and map_offset moves an offset past the removed spans} \
+    -body {
+        set node [fb_node abcdefghij {urn:xmpp:reply:0 {{1 5} {3 8}}}]
+        set r [reply::fallback_ranges $node abcdefghij]
+        list $r [reply::map_offset $r 0] [reply::map_offset $r 4] [reply::map_offset $r 8] \
+            [reply::map_offset $r 10]
+    } -result {{{1 8}} 0 -1 1 3}
+
+test reply-fallback-live-reply-that-is-all-fallback \
+    {a live reply whose fallback names no span has nothing of its own to show and is not stored} \
+    {*}$common -body {
+        $::_client conn feed [j message -type chat -id w1 -from alice@example.com/phone {
+            j body -body "> all of it is quote"
+            j reply -ns urn:xmpp:reply:0 -to alice@example.com -id x1
+            j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:reply:0
+        }]
+        $::_client message messagestore count alice@example.com
+    } -result {0}
+
+
+test message-advertises-what-it-reads \
+    {corrections, retractions, fallbacks, styling, replies, OOB and SIMS are in our disco features} \
+    {*}$common -body {
+        set vars [xsearch [$::_client caps BuildQueryNode] feature -gather @var]
+        lmap f {urn:xmpp:message-correct:0 urn:xmpp:message-retract:1 urn:xmpp:fallback:0
+                urn:xmpp:styling:0 urn:xmpp:reply:0 jabber:x:oob urn:xmpp:sims:1} {
+            expr {$f in $vars}
+        }
+    } -result {1 1 1 1 1 1 1}
+
+test message-send-carries-an-origin-id \
+    {a message, a correction, a reaction and a retraction each carry a XEP-0359 origin-id equal to their id} \
+    {*}$common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        tacky message send -acc $acc -chat alice@example.com -body "helo"
+        set ts [dict get [lindex [dict get [$::_client message messagestore get latest alice@example.com] messages] 0] timestamp]
+        tacky message edit -acc $acc -chat alice@example.com -timestamp $ts -body "hello"
+        tacky message react -acc $acc -chat alice@example.com -timestamp $ts -emoji 👍
+        tacky message retract -acc $acc -chat alice@example.com -timestamp $ts
+        lmap st [$::_client conn get_written] {
+            if {[dict get $st tag] ne "message"} continue
+            expr {[xsearch $st origin-id -ns urn:xmpp:sid:0 -get @id] eq [xsearch $st -get @id]
+                  && [xsearch $st -get @id] ne ""}
+        }
+    } -result {1 1 1 1}
+
+# message send with the ratchet stood in for, under profile $p: what encrypt
+# was handed ({plaintext extra}) and the stanza written.
+proc reply_under_omemo {p} {
+    set ::_enc_seen {}
+    set ::_enc_profile $p
+    rename ::taco_omemo::Snit_methodencrypt_message ::taco_omemo::Snit_methodencrypt_message.real
+    proc ::taco_omemo::Snit_methodencrypt_message {type selfns win self chatJid plaintext {extra {}}} {
+        set ::_enc_seen [list $plaintext $extra]
+        return [list [j encrypted -ns [::taco::omemo::ns $::_enc_profile] { j payload -body ZmFrZQ== }]]
+    }
+    try {
+        $::_client omemo set_enabled -jid alice@example.com -value 1
+        $::_client message messagestore store [list [dict create timestamp 1000000 \
+            chat_jid alice@example.com from_jid alice@example.com body "hi there" \
+            origin_id q1 server_id "" own_id ""]]
+        $::_client conn clear
+        tacky message send -acc $::acc -chat alice@example.com -body "hello" -reply_to_ts 1000000
+        return [list {*}$::_enc_seen [lindex [$::_client conn get_written] end]]
+    } finally {
+        rename ::taco_omemo::Snit_methodencrypt_message {}
+        rename ::taco_omemo::Snit_methodencrypt_message.real ::taco_omemo::Snit_methodencrypt_message
+    }
+}
+
+test reply-under-omemo-2-quotes-inside-the-envelope \
+    {a reply in an OMEMO 2 chat encrypts the quote with the body and carries its fallback inside the envelope} \
+    {*}$common -body {
+        lassign [reply_under_omemo v2] plain extra stanza
+        set fb ""
+        foreach n $extra { if {[dict get $n tag] eq "fallback"} { set fb $n } }
+        list [string equal $plain "> hi there\nhello"] \
+            [lsort [lmap n $extra {dict get $n tag}]] \
+            [xsearch $fb body -get @end] \
+            [llength [xsearch $stanza fallback -ns urn:xmpp:fallback:0]]
+    } -result {1 {fallback reply} 11 0}
+
+test reply-under-legacy-omemo-quotes-with-the-fallback-beside \
+    {under the legacy profile the quote is in the encrypted body and its fallback beside the ciphertext, where legacy readers look} \
+    {*}$common -body {
+        lassign [reply_under_omemo legacy] plain extra stanza
+        list [string equal $plain "> hi there\nhello"] \
+            [xsearch $stanza fallback -ns urn:xmpp:fallback:0 -get @for] \
+            [xsearch $stanza fallback -ns urn:xmpp:fallback:0 body -get @end] \
+            [llength [xsearch $stanza reply -ns urn:xmpp:reply:0]]
+    } -result {1 urn:xmpp:reply:0 11 1}

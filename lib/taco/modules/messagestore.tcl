@@ -1,0 +1,1523 @@
+# Overview
+#
+# The local sparse cache, and we track which spans are
+# known-contiguous and which are gaps (holes).  Server doesn't tell us
+# what ids are assigned to outgoing messages and keeps us guessing, so
+# the outgoing messages don't participate in contiguity logic until we
+# happen to get them back in a mam page.
+
+# Why the cache can have holes: if the user was away for a long time,
+# they re-open the app, and instead of fetching all history ever we
+# fetch it starting from latest, and we'll stop at a threshold to
+# not fetch everything ever. Therefore there's a disconnect there - a
+# hole, which we mark with a special message table entry with
+# kind=hole. Also - we may jump to date in the past (the user may
+# intentionally fetch a disconnected region). Also - we can do server
+# search - and all results in it are sparse.
+
+# === The three server-relationship fields ===
+#
+# Distinct, not redundant - each answers a different question:
+#
+#   kind           is this row a real message or a gap-marker?
+#                  'message' | 'hole'. A hole carries only timestamp +
+#                  chat_jid; see Holes.
+#   server_id      XEP-0359 stanza-id - empty until the server
+#                  hands us one.
+#   server_status  does the server have this exact message?
+#                  '' = yes (incoming, MAM, carbon, or a confirmed send);
+#                  'pending'/'uploading'/'failed' = our outgoing message,
+#                  server state not yet known.
+#
+# server_id != '' implies server_status == '', but not the reverse: a send
+# confirmed by SM ack is on the server ('') with no archive id yet.
+#
+#   An outgoing message's server_status flips to "" by:
+#     A. live echo / carbon
+#     B. SM ack <a h='N'/>
+#     C. MAM re-delivery
+
+# === Contiguity ===
+#
+# Citizen predicate: kind='message' AND server_id != ''. Only citizens anchor
+# holes and cursors; holes and pending sends (server_id='') are skipped by
+# neighbour lookups, cursor selection, and dedup. A pending send still shows
+# in `get` results; it joins contiguity once MAM gives it a server_id.
+#
+# === Holes ===
+#
+# A hole marks "unfetched history may exist here" - e.g. we page back from the
+# newest message and stop at a threshold, leaving a gap below.
+#   place:   `hole add $jid $direction $anchorTs`
+#   remove:  `hole remove` (RSM-complete), `hole removeBetween` (post-MAM
+#            sweep), or implicitly when `store` proves overlap with cache.
+# Older/newer sense is positional, from where the hole's timestamp falls.
+#
+# === Pagination ===
+#
+# `get before`/`after`/`latest` return {messages bounded}; bounded=1 means a
+# hole truncated the queried side, so fall through to MAM. `get around`
+# returns {messages anchor bounded_before bounded_after}.
+#
+
+
+
+# === Storage ===
+#
+# Every operation below is SQL against the account's store, run through the
+# sqlite3 command `taco_store` hands out (`$store db`, LOCALSTORE.md §7). The
+# store is one connection per process, so a read here always sees the write
+# before it; a call that reads and then writes on what it read (dedup then
+# insert, compare then update) runs in one `transaction`, so a failure half
+# way leaves nothing behind. What stays above the SQL is the shape of the
+# results and the one enrichment step, RowToDict.
+#
+# Binding: a `$name` in a statement is the Tcl variable of the method running
+# it (tclsqlite's rule); one that is unset binds NULL, which is how an
+# optional filter is left out. Every timestamp and count goes through Int so
+# it binds as an INTEGER rather than the text of a number.
+
+snit::type taco_messagestore {
+    # The account's taco_store and its storage account id.
+    option -store -default "" -readonly yes
+    option -account -default "" -readonly yes
+    # Optional: the client whose bus hears messagestore:<Inserted> after every
+    # `store` that added rows. The chats module keeps its recency order from it.
+    option -client -default "" -readonly yes
+
+    variable store ""
+    variable account ""
+    # The store's sqlite3 command.
+    variable db ""
+
+    constructor args {
+        $self configurelist $args
+        set store $options(-store)
+        if {$store eq "" || $options(-account) eq ""} {
+            error "taco_messagestore needs -store and -account"
+        }
+        set account [Int $options(-account)]
+        set db [$store db]
+    }
+
+    # --- SQL helpers ------------------------------------------------------
+
+    # The columns a row dict carries, in this order; `COLS` in a statement
+    # is their list. A row's identity is (chat_jid, timestamp).
+    proc Cols {} {
+        return {timestamp chat_jid from_jid from_resource body server_id own_id
+                origin_id occupant_id edited_ts retracted reply_id reply_to raw_xml
+                kind server_status remote_status encryption sender_fp fail_reason
+                mentions_me attachments call forward thread thread_parent media mentions}
+    }
+    proc Sql {text} {
+        string map [list COLS [join [Cols] ", "]] $text
+    }
+
+    # A value history bound as an integer: the number, with an integer rep.
+    proc Int {v} { expr {int($v)} }
+
+    # The rows of a `SELECT COLS ...` as dicts in column order. The statement
+    # binds the caller's variables, as every helper here does.
+    proc Rows {db sql} {
+        set vals [uplevel 1 [list $db eval [Sql $sql]]]
+        set cols [Cols]
+        set n [llength $cols]
+        set rows {}
+        for {set i 0} {$i < [llength $vals]} {incr i $n} {
+            set d {}
+            foreach c $cols v [lrange $vals $i [expr {$i + $n - 1}]] { dict set d $c $v }
+            lappend rows $d
+        }
+        return $rows
+    }
+
+    # The first column of the first row, or "" when there is none (or it is
+    # NULL): what an aggregate over nothing and a missing row both answer.
+    proc One {db sql} {
+        uplevel 1 [list $db onecolumn $sql]
+    }
+
+    proc Exists {db sql} {
+        expr {[llength [uplevel 1 [list $db eval $sql]]] > 0}
+    }
+
+    # --- Holes ------------------------------------------------------
+    # Bounds of the gap immediately $direction of $anchor, inclusive of the
+    # anchor on its side; holes are found via timestamp > lo AND timestamp < hi.
+    # A citizen (kind='message' with a server_id) bounds the far side; with
+    # none, the gap runs to the end of time.
+    proc GapBounds {db account jid direction anchor} {
+        switch -- $direction {
+            older {
+                set bound [One $db {SELECT MAX(timestamp) FROM chat_message
+                    WHERE account_id=$account AND chat_jid=$jid
+                      AND kind='message' AND server_id != '' AND timestamp < $anchor}]
+                if {$bound eq ""} { set bound -9223372036854775807 }
+                return [list $bound $anchor]
+            }
+            newer {
+                set bound [One $db {SELECT MIN(timestamp) FROM chat_message
+                    WHERE account_id=$account AND chat_jid=$jid
+                      AND kind='message' AND server_id != '' AND timestamp > $anchor}]
+                if {$bound eq ""} { set bound 9223372036854775807 }
+                return [list $anchor $bound]
+            }
+            default { error "direction must be older or newer, got: $direction" }
+        }
+    }
+
+    # Walk from $ts in steps of $step until a free microsecond.
+    proc BumpTs {db account jid ts step} {
+        while {[Exists $db {SELECT 1 FROM chat_message
+                WHERE account_id=$account AND chat_jid=$jid AND timestamp=$ts}]} {
+            incr ts $step
+        }
+        return $ts
+    }
+
+    # Insert a hole in the gap immediately $direction of $anchorTs.
+    # direction is `older` | `newer`. At most one per gap; landing outside the
+    # gap (a packed run of stamps) means there is no gap to mark.
+    method "hole add" {jid direction anchorTs} {
+        set anchor [Int $anchorTs]
+        $db transaction {
+            lassign [GapBounds $db $account $jid $direction $anchor] lo hi
+            if {[Exists $db {SELECT 1 FROM chat_message
+                    WHERE account_id=$account AND chat_jid=$jid AND kind='hole'
+                      AND timestamp > $lo AND timestamp < $hi LIMIT 1}]} {
+                return
+            }
+            set step [expr {$direction eq "older" ? -1 : 1}]
+            set ts [BumpTs $db $account $jid [expr {$anchor + $step}] $step]
+            # Landing outside the gap would mark a gap that is not there;
+            # nowhere to land means the two citizens came out of one
+            # contiguous batch.
+            if {$ts <= $lo || $ts >= $hi} { return }
+            $db eval {INSERT INTO chat_message(account_id, timestamp, chat_jid, kind)
+                VALUES ($account, $ts, $jid, 'hole')}
+        }
+        return
+    }
+
+    # Remove any hole(s) in the gap immediately $direction of $anchorTs.
+    method "hole remove" {jid direction anchorTs} {
+        set anchor [Int $anchorTs]
+        $db transaction {
+            lassign [GapBounds $db $account $jid $direction $anchor] lo hi
+            $db eval {DELETE FROM chat_message WHERE account_id=$account AND chat_jid=$jid
+                AND kind='hole' AND timestamp > $lo AND timestamp < $hi}
+        }
+        return
+    }
+
+    # Delete holes strictly between $loTs and $hiTs (post-MAM sweep).
+    method "hole removeBetween" {jid loTs hiTs} {
+        set lo [Int $loTs]
+        set hi [Int $hiTs]
+        $db eval {DELETE FROM chat_message WHERE account_id=$account AND chat_jid=$jid
+            AND kind='hole' AND timestamp > $lo AND timestamp < $hi}
+        return
+    }
+
+    # Tests-only: ordered list of hole timestamps.
+    method "hole list" {jid} {
+        $db eval {SELECT timestamp FROM chat_message WHERE account_id=$account
+            AND chat_jid=$jid AND kind='hole' ORDER BY timestamp ASC}
+    }
+
+    # Blank a server_id the server rejected as not-in-archive.
+    method demote {jid serverId} {
+        if {$serverId eq ""} return
+        $db eval {UPDATE chat_message SET server_id='' WHERE account_id=$account
+            AND chat_jid=$jid AND server_id=$serverId}
+        return
+    }
+
+    # --- Store ----------------------------------------------------------
+
+    # Insert messages. Deduplicates by server_id/own_id (or content fallback).
+    # Pending outgoings matched by own_id are confirmed (server_id captured,
+    # timestamp moved to the server's). A batch that proves overlap with the
+    # cache sweeps holes inside its bracket. Returns {confirmed L inserted L}.
+    method store {messages} {
+        if {[llength $messages] == 0} { return {} }
+        set jid [dict get [lindex $messages 0] chat_jid]
+        set confirmed {}
+        set inserted {}
+        $db transaction {
+            set batchMin ""
+            set batchMax ""
+            foreach m $messages {
+                set t [Int [dict get $m timestamp]]
+                if {$batchMin eq "" || $t < $batchMin} { set batchMin $t }
+                if {$batchMax eq "" || $t > $batchMax} { set batchMax $t }
+            }
+            set hadRealOverlap 0
+            set prevTs -1
+            foreach m $messages {
+                set m [MessageRow $m]
+                lassign [IsDuplicate $db $account $jid $m] dupTs status
+                if {$dupTs ne ""} {
+                    if {$status eq "pending"} {
+                        set newTs [ConfirmPending $db $account $jid $dupTs \
+                            [dict get $m timestamp] [dict get $m server_id] \
+                            [dict get $m occupant_id]]
+                        lappend confirmed [dict create own_id [dict get $m own_id] \
+                            timestamp $dupTs newtimestamp $newTs]
+                    } else {
+                        set hadRealOverlap 1
+                    }
+                    continue
+                }
+                set ts [dict get $m timestamp]
+                if {$ts <= $prevTs} { set ts [expr {$prevTs + 1}] }
+                set ts [BumpTs $db $account $jid $ts 1]
+                dict with m {
+                    $db eval {INSERT INTO chat_message(account_id, timestamp, chat_jid,
+                            from_jid, from_resource, body, server_id, own_id, origin_id,
+                            occupant_id, reply_id, reply_to, raw_xml, server_status,
+                            encryption, sender_fp, fail_reason, mentions_me, attachments,
+                            call, forward, thread, thread_parent, media, mentions)
+                        VALUES ($account, $ts, $jid, $from_jid, $from_resource, $body,
+                            $server_id, $own_id, $origin_id, $occupant_id, $reply_id,
+                            $reply_to, $raw_xml, $server_status, $encryption, $sender_fp,
+                            $fail_reason, $mentions_me, $attachments, $call, $forward,
+                            $thread, $thread_parent, $media, $mentions)}
+                }
+                set prevTs $ts
+                lappend inserted $ts
+            }
+            if {$hadRealOverlap} {
+                $db eval {DELETE FROM chat_message WHERE account_id=$account AND chat_jid=$jid
+                    AND kind='hole' AND timestamp > $batchMin AND timestamp < $batchMax}
+            }
+        }
+        if {$options(-client) ne "" && [llength $inserted]} {
+            $options(-client) bus publish messagestore:<Inserted> \
+                -jid $jid -timestamps $inserted
+        }
+        return [dict create confirmed $confirmed inserted $inserted]
+    }
+
+    # The row form of a message dict: every text field present ("" for what
+    # the stanza did not carry), the timestamp an integer, mentions_me 0|1.
+    proc MessageRow {m} {
+        set row [dict create timestamp [Int [dict get $m timestamp]] \
+                     chat_jid [dict get $m chat_jid]]
+        foreach k {from_jid from_resource body server_id own_id origin_id occupant_id
+                   reply_id reply_to raw_xml server_status encryption sender_fp
+                   fail_reason attachments call forward thread thread_parent media mentions} {
+            dict set row $k [dict getdef $m $k ""]
+        }
+        # The media-kinds set (MEDIA.md §3) is derived here, once, from what
+        # the row carries, so no caller that builds a message dict has to
+        # know the column exists; a caller that computed it itself is
+        # believed.
+        if {![dict exists $m media]} {
+            dict set row media [MediaKinds [dict getdef $m attachments {}] [dict getdef $m body ""]]
+        }
+        set mentions [dict getdef $m mentions_me ""]
+        dict set row mentions_me [expr {$mentions ne "" && $mentions ? 1 : 0}]
+        return $row
+    }
+
+    # A stored row's {timestamp server_status}, found by id or by content, or
+    # "" when the message is new. The ids: the sender's XEP-0359 origin-id
+    # (or @id) from the same full sender -- another sender may pick the same
+    # @id -- then the server's stanza-id, then our own send id. A XEP-0198
+    # replay from a server that adds no stanza-id is caught by the first
+    # (CHAOS-FINDINGS.md §4).
+    proc IsDuplicate {db account jid m} {
+        set server_id [dict get $m server_id]
+        set own_id [dict get $m own_id]
+        set origin_id [dict get $m origin_id]
+        set from_jid [dict get $m from_jid]
+        set from_resource [dict get $m from_resource]
+        if {$server_id ne "" || $own_id ne "" || $origin_id ne ""} {
+            set hit [$db eval {SELECT timestamp, server_status FROM chat_message
+                WHERE account_id=$account AND chat_jid=$jid AND kind='message'
+                  AND ( ($origin_id != '' AND origin_id=$origin_id
+                         AND from_jid=$from_jid AND from_resource=$from_resource)
+                     OR ($server_id != '' AND server_id=$server_id)
+                     OR ($own_id != '' AND own_id=$own_id) )
+                LIMIT 1}]
+            # An origin-id alone that matched nothing still gets the content
+            # check below, as an id-less stanza always did.
+            if {$hit ne "" || $server_id ne "" || $own_id ne ""} { return $hit }
+        }
+        if {[dict get $m call] ne ""} {
+            # A call log has no ids and no body, and two calls with the same
+            # peer in one second are two calls -- a decline and the retry
+            # right after it. Until 2026-09-23 the content fallback below took
+            # the second for a duplicate of the first and the history showed
+            # one.
+            return ""
+        }
+        # Content fallback for id-less stanzas (bridges), within the same
+        # second: BumpTs may have shifted the stored stamp by a few
+        # microseconds. Never against a call log, whose empty body would match
+        # any other, and only against a row with the same attachments: two
+        # direct-file offers from one sender in one second (JINGLE-FT.md
+        # §3.3) have no ids and no body, and are two files, told apart by
+        # their attachment (its session id) alone.
+        set base [expr {[dict get $m timestamp] / 1000000 * 1000000}]
+        set end [expr {$base + 999999}]
+        set body [dict get $m body]
+        set attachments [dict get $m attachments]
+        $db eval {SELECT timestamp, server_status FROM chat_message
+            WHERE account_id=$account AND chat_jid=$jid AND kind='message' AND call=''
+              AND timestamp BETWEEN $base AND $end AND from_jid=$from_jid AND body=$body
+              AND attachments=$attachments
+            LIMIT 1}
+    }
+
+    # A pending send the server echoed: it leaves the pending state, takes the
+    # server's stamp (bumped past any row already there) and the ids the echo
+    # carried. Answers the row's new stamp.
+    proc ConfirmPending {db account jid dupTs incomingTs serverId occupantId} {
+        set newTs [expr {$incomingTs == $dupTs ? $dupTs : [BumpTs $db $account $jid $incomingTs 1]}]
+        $db eval {UPDATE chat_message
+            SET timestamp=$newTs, server_status='',
+                server_id = CASE WHEN $serverId != '' THEN $serverId ELSE server_id END,
+                occupant_id = CASE WHEN $occupantId != '' THEN $occupantId ELSE occupant_id END
+            WHERE account_id=$account AND chat_jid=$jid AND timestamp=$dupTs}
+        return $newTs
+    }
+
+    # --- Get ------------------------------------------------------------
+
+    # Every page call takes `?-thread $scope?`, the XEP-0201 scope: absent
+    # pages every row of the chat, threads inline; "" the chat's timeline
+    # alone; an id one thread. Holes bound a page whatever the scope. The
+    # page procs take the scope as a variable name: unset is no scope (the
+    # statement's `$thread IS NULL`), set is the timeline or one thread.
+    proc ThreadScope {args} {
+        expr {[dict exists $args -thread] ? [list [dict get $args -thread]] : {}}
+    }
+
+    # Messages older than cursor, truncated at the nearest older hole:
+    # {rows bounded}, bounded=1 iff a hole exists older than the cursor and
+    # the limit was not satisfied.
+    proc PageBefore {db account jid cursor limit scope} {
+        if {[llength $scope]} { set thread [lindex $scope 0] }
+        set hole [One $db {SELECT MAX(timestamp) FROM chat_message WHERE account_id=$account
+            AND chat_jid=$jid AND kind='hole' AND timestamp < $cursor}]
+        if {$hole eq ""} {
+            set rows [Rows $db {SELECT * FROM (SELECT COLS FROM chat_message
+                WHERE account_id=$account AND chat_jid=$jid AND kind='message' AND timestamp < $cursor
+                  AND ($thread IS NULL OR thread = $thread)
+                ORDER BY timestamp DESC LIMIT $limit) ORDER BY timestamp ASC}]
+            return [list $rows 0]
+        }
+        set rows [Rows $db {SELECT * FROM (SELECT COLS FROM chat_message
+            WHERE account_id=$account AND chat_jid=$jid AND kind='message'
+              AND timestamp < $cursor AND timestamp > $hole AND ($thread IS NULL OR thread = $thread)
+            ORDER BY timestamp DESC LIMIT $limit) ORDER BY timestamp ASC}]
+        return [list $rows [expr {[llength $rows] < $limit ? 1 : 0}]]
+    }
+
+    # Symmetric to PageBefore.
+    proc PageAfter {db account jid cursor limit scope} {
+        if {[llength $scope]} { set thread [lindex $scope 0] }
+        set hole [One $db {SELECT MIN(timestamp) FROM chat_message WHERE account_id=$account
+            AND chat_jid=$jid AND kind='hole' AND timestamp > $cursor}]
+        if {$hole eq ""} {
+            set rows [Rows $db {SELECT COLS FROM chat_message
+                WHERE account_id=$account AND chat_jid=$jid AND kind='message' AND timestamp > $cursor
+                  AND ($thread IS NULL OR thread = $thread)
+                ORDER BY timestamp ASC LIMIT $limit}]
+            return [list $rows 0]
+        }
+        set rows [Rows $db {SELECT COLS FROM chat_message
+            WHERE account_id=$account AND chat_jid=$jid AND kind='message'
+              AND timestamp > $cursor AND timestamp < $hole AND ($thread IS NULL OR thread = $thread)
+            ORDER BY timestamp ASC LIMIT $limit}]
+        return [list $rows [expr {[llength $rows] < $limit ? 1 : 0}]]
+    }
+
+    # Messages older than cursor, truncated at the nearest older hole.
+    # {messages $list bounded $b}: bounded=1 iff a hole exists older than the
+    # cursor and the limit was not satisfied (fall through to MAM).
+    method "get before" {jid cursor {limit 50} args} {
+        $self Page [PageBefore $db $account $jid [Int $cursor] [Int $limit] [ThreadScope {*}$args]]
+    }
+
+    # Symmetric to `get before`.
+    method "get after" {jid cursor {limit 50} args} {
+        $self Page [PageAfter $db $account $jid [Int $cursor] [Int $limit] [ThreadScope {*}$args]]
+    }
+
+    # Most recent messages, never spanning a hole between clusters. A hole newer
+    # than every message does not truncate but flips bounded=1.
+    method "get latest" {jid {limit 50} args} {
+        set limit [Int $limit]
+        set scope [ThreadScope {*}$args]
+        if {[llength $scope]} { set thread [lindex $scope 0] }
+        set latest [One $db {SELECT MAX(timestamp) FROM chat_message WHERE account_id=$account
+            AND chat_jid=$jid AND kind='message' AND ($thread IS NULL OR thread = $thread)}]
+        if {$latest eq ""} { return [dict create messages {} bounded 0] }
+        # The truncating hole is the newest one strictly older than the newest
+        # message; a hole newer than every message separates no clusters.
+        set trunc [One $db {SELECT MAX(timestamp) FROM chat_message WHERE account_id=$account
+            AND chat_jid=$jid AND kind='hole' AND timestamp < $latest}]
+        set anyHole [Exists $db {SELECT 1 FROM chat_message WHERE account_id=$account
+            AND chat_jid=$jid AND kind='hole'}]
+        if {$trunc eq ""} {
+            set rows [Rows $db {SELECT * FROM (SELECT COLS FROM chat_message
+                WHERE account_id=$account AND chat_jid=$jid AND kind='message'
+                  AND ($thread IS NULL OR thread = $thread)
+                ORDER BY timestamp DESC LIMIT $limit) ORDER BY timestamp ASC}]
+        } else {
+            set rows [Rows $db {SELECT * FROM (SELECT COLS FROM chat_message
+                WHERE account_id=$account AND chat_jid=$jid AND kind='message' AND timestamp > $trunc
+                  AND ($thread IS NULL OR thread = $thread)
+                ORDER BY timestamp DESC LIMIT $limit) ORDER BY timestamp ASC}]
+        }
+        $self Page [list $rows [expr {$anyHole && [llength $rows] < $limit ? 1 : 0}]]
+    }
+
+    # The chat's XEP-0201 threads, newest activity first: dicts {thread parent
+    # count first_ts last_ts root_ts}, root_ts "" when the thread id names no
+    # stored message of the chat (message.tcl `threads` adds the root row).
+    # The root is the message of this chat whose stanza-id, origin-id or own
+    # id *is* the thread id: that is how a thread opened from a message names
+    # it (THREADS.md §2), and a thread another client started under an id of
+    # its own simply has none.
+    method threads {jid} {
+        set out {}
+        $db eval {SELECT m.thread AS thread, MIN(m.thread_parent) AS parent, COUNT(*) AS count,
+                    MIN(m.timestamp) AS first_ts, MAX(m.timestamp) AS last_ts,
+                    (SELECT r.timestamp FROM chat_message r
+                       WHERE r.account_id = m.account_id AND r.chat_jid = m.chat_jid
+                         AND r.kind = 'message'
+                         AND (r.server_id = m.thread OR r.origin_id = m.thread OR r.own_id = m.thread)
+                       ORDER BY r.timestamp ASC LIMIT 1) AS root_ts
+               FROM chat_message m
+              WHERE m.account_id = $account AND m.chat_jid = $jid AND m.kind = 'message' AND m.thread != ''
+              GROUP BY m.thread
+              ORDER BY MAX(m.timestamp) DESC} t {
+            lappend out [dict create thread $t(thread) parent $t(parent) count $t(count) \
+                first_ts $t(first_ts) last_ts $t(last_ts) root_ts $t(root_ts)]
+        }
+        return $out
+    }
+
+    # {rows bounded} -> {messages $dicts bounded $b}.
+    method Page {page} {
+        lassign $page rows bounded
+        dict create messages [lmap row $rows { $self RowToDict $row }] \
+            bounded [expr {$bounded ? 1 : 0}]
+    }
+
+    # Full-text search: each query word matches a body word by prefix, and a
+    # body must match every word. Newest first, capped at -limit. An empty jid
+    # searches every chat; -before is then the {timestamp chat_jid} pair.
+    method search {jid query args} {
+        array set opts {-limit 500 -before ""}
+        array set opts $args
+        set match [fts_match_expr $query]
+        if {$match eq ""} { return {} }
+        set limit [Int $opts(-limit)]
+        if {$jid ne ""} {
+            if {$opts(-before) ne ""} { set beforeTs [Int $opts(-before)] }
+            set rows [Rows $db {SELECT COLS FROM chat_message
+                WHERE account_id=$account AND kind='message' AND retracted=0
+                  AND rowid IN (SELECT rowid FROM chat_fts WHERE chat_fts MATCH $match)
+                  AND chat_jid=$jid AND ($beforeTs IS NULL OR timestamp < $beforeTs)
+                ORDER BY timestamp DESC LIMIT $limit}]
+        } else {
+            if {$opts(-before) ne ""} {
+                lassign $opts(-before) beforeTs beforeChat
+                set beforeTs [Int $beforeTs]
+            }
+            set rows [Rows $db {SELECT COLS FROM chat_message
+                WHERE account_id=$account AND kind='message' AND retracted=0
+                  AND rowid IN (SELECT rowid FROM chat_fts WHERE chat_fts MATCH $match)
+                  AND ($beforeTs IS NULL OR timestamp < $beforeTs
+                       OR (timestamp = $beforeTs AND chat_jid < $beforeChat))
+                ORDER BY timestamp DESC, chat_jid DESC LIMIT $limit}]
+        }
+        lmap row $rows { $self RowToDict $row }
+    }
+
+    # Context around the message nearest to timestamp: limit/2 either side,
+    # each side truncated at the nearest hole.
+    method "get around" {jid timestamp limit args} {
+        set ts [Int $timestamp]
+        set scope [ThreadScope {*}$args]
+        if {[llength $scope]} { set thread [lindex $scope 0] }
+        set anchor [One $db {SELECT timestamp FROM chat_message WHERE account_id=$account
+            AND chat_jid=$jid AND kind='message' AND ($thread IS NULL OR thread = $thread)
+            ORDER BY ABS(timestamp - $ts) LIMIT 1}]
+        if {$anchor eq ""} {
+            return [dict create messages {} anchor "" bounded_before 0 bounded_after 0]
+        }
+        set half [expr {[Int $limit] / 2}]
+        lassign [PageBefore $db $account $jid $anchor $half $scope] before boundedBefore
+        lassign [PageAfter $db $account $jid $anchor $half $scope] after boundedAfter
+        set target [Rows $db {SELECT COLS FROM chat_message WHERE account_id=$account
+            AND chat_jid=$jid AND kind='message' AND timestamp=$anchor}]
+        dict create \
+            messages [lmap row [list {*}$before {*}$target {*}$after] { $self RowToDict $row }] \
+            anchor $anchor \
+            bounded_before [expr {$boundedBefore ? 1 : 0}] \
+            bounded_after  [expr {$boundedAfter ? 1 : 0}]
+    }
+
+    # Fetch rows by exact timestamps.
+    method "get ids" {jid timestamps} {
+        if {![llength $timestamps]} { return {} }
+        set out {}
+        foreach t $timestamps {
+            set ts [Int $t]
+            foreach row [Rows $db {SELECT COLS FROM chat_message WHERE account_id=$account
+                    AND chat_jid=$jid AND kind='message' AND timestamp=$ts}] {
+                lappend out [$self RowToDict $row]
+            }
+        }
+        return $out
+    }
+
+    # Resolve an XEP-0461 reply target to its stored timestamp, or "". A
+    # stanza-id match wins; else the origin-id/own-id candidates: a lone 1:1
+    # candidate is trusted even if the peer names the wrong author, while in
+    # a MUC client ids are not unique across senders, so the author must
+    # match.
+    method resolveReply {jid replyId {replyTo ""}} {
+        if {$replyId eq ""} { return "" }
+        set isMuc [IsMucChatJid $jid]
+        set ts [One $db {SELECT timestamp FROM chat_message WHERE account_id=$account
+            AND chat_jid=$jid AND kind='message' AND server_id != '' AND server_id=$replyId LIMIT 1}]
+        if {$ts ne ""} { return $ts }
+        set candidates [$db eval {SELECT timestamp, from_jid FROM chat_message
+            WHERE account_id=$account AND chat_jid=$jid AND kind='message'
+              AND ( (origin_id != '' AND origin_id=$replyId) OR (own_id != '' AND own_id=$replyId) )}]
+        if {[llength $candidates] == 2 && !$isMuc} { return [lindex $candidates 0] }
+        foreach {ts from} $candidates {
+            if {$replyTo eq "" || ($isMuc && $from eq $replyTo)
+                || (!$isMuc && [Bare $from] eq [Bare $replyTo])} {
+                return $ts
+            }
+        }
+        return ""
+    }
+
+    proc Bare {j} { lindex [split $j /] 0 }
+
+    # --- Outgoing upload lifecycle -------------------------------------
+
+    method markUploaded {jid ownId url rawXml attachments {encryption ""} {media __derive__}} {
+        # The uploaded row's body becomes the url, which is the share's own
+        # and so never a `link`; the kinds come from the attachments.
+        if {$media eq "__derive__"} { set media [MediaKinds $attachments $url] }
+        $db eval {UPDATE chat_message SET body=$url, raw_xml=$rawXml, attachments=$attachments,
+                server_status='pending', encryption=$encryption, media=$media
+            WHERE account_id=$account AND chat_jid=$jid AND own_id=$ownId AND server_status='uploading'}
+        return
+    }
+
+    # The message module's `media_kinds` (MEDIA.md §3) when it is loaded;
+    # a store used on its own (the messagestore suite) classifies nothing.
+    proc MediaKinds {attachments body} {
+        if {[llength [info commands ::media_kinds]] == 0} { return "" }
+        return [::media_kinds $attachments $body]
+    }
+
+    method markUploadFailed {jid ownId} {
+        $db eval {UPDATE chat_message SET server_status='failed'
+            WHERE account_id=$account AND chat_jid=$jid AND own_id=$ownId AND server_status='uploading'}
+        return
+    }
+
+    # A direct transfer's row (JINGLE-FT.md §3.3, §3.7): the fields given
+    # are set, the rest kept. -attachments is the whole list; -media is
+    # derived from it unless given.
+    method setP2pRow {chatJid ts args} {
+        array set opts {-body "" -attachments "" -media "" -server_id "" \
+            -origin_id "" -raw_xml "" -fail_reason ""}
+        array set opts $args
+        set timestamp [Int $ts]
+        if {$opts(-media) eq "" && $opts(-attachments) ne ""} {
+            set opts(-media) [MediaKinds $opts(-attachments) $opts(-body)]
+        }
+        # A field left empty is not given: its variable stays unset and binds
+        # NULL, which COALESCE resolves to the column's current value.
+        foreach k {body attachments media server_id origin_id raw_xml fail_reason} {
+            if {$opts(-$k) ne ""} { set $k $opts(-$k) }
+        }
+        $db eval {UPDATE chat_message SET body=COALESCE($body, body),
+                attachments=COALESCE($attachments, attachments),
+                media=COALESCE($media, media),
+                server_id=COALESCE($server_id, server_id),
+                origin_id=COALESCE($origin_id, origin_id),
+                raw_xml=COALESCE($raw_xml, raw_xml),
+                fail_reason=COALESCE($fail_reason, fail_reason)
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$timestamp}
+        return
+    }
+
+    # A row's fail_reason cleared (a direct offer asked for again), which
+    # setP2pRow cannot do: an empty value there means "unchanged".
+    method clearFailReason {chatJid ts} {
+        set timestamp [Int $ts]
+        $db eval {UPDATE chat_message SET fail_reason=''
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$timestamp}
+        return
+    }
+
+    # An incoming direct offer from a previous run that never completed
+    # (JINGLE-FT.md §9, stream T): its row gets fail_reason `expired`, so
+    # a host tells it from a file another device received.
+    method failStaleP2pOffers {} {
+        # An attachment dict with an empty url, mid-list or last. The second
+        # pattern's braces do not balance, so they are escaped and the two
+        # are bound rather than written into the statement.
+        set urlMid "%url \{\} %"
+        set urlLast "%url \{\}\}%"
+        $db eval {UPDATE chat_message SET fail_reason='expired'
+            WHERE account_id=$account AND kind='message' AND own_id='' AND server_id=''
+              AND origin_id='' AND fail_reason='' AND attachments LIKE '%p2p 1%'
+              AND (attachments LIKE $urlMid OR attachments LIKE $urlLast)}
+        return
+    }
+
+    method markUploading {jid ownId} {
+        $db eval {UPDATE chat_message SET server_status='uploading'
+            WHERE account_id=$account AND chat_jid=$jid AND own_id=$ownId AND server_status='failed'}
+        return
+    }
+
+    method failStaleUploads {} {
+        $db eval {UPDATE chat_message SET server_status='failed'
+            WHERE account_id=$account AND kind='message' AND server_status='uploading'}
+        return
+    }
+
+    # Our rows whose file has not reached the server: `uploading`, or `failed`
+    # and waiting for retry_upload. What a host that keeps the files it sent
+    # (its outbox) must not remove, whatever else it clears; oldest first.
+    method pendingUploads {} {
+        Rows $db {SELECT COLS FROM chat_message
+            WHERE account_id=$account AND kind='message' AND own_id<>''
+              AND server_status IN ('uploading', 'failed')
+            ORDER BY timestamp}
+    }
+
+    # Flip pending -> '' for each own_id (SM ack). Returns {chat_jid timestamp} dicts.
+    method confirmByOwnIds {ownIds} {
+        set rows {}
+        $db transaction {
+            foreach oid $ownIds {
+                if {$oid eq ""} continue
+                foreach {chatJid ts} [$db eval {SELECT chat_jid, timestamp FROM chat_message
+                        WHERE account_id=$account AND own_id=$oid AND server_status='pending'}] {
+                    lappend rows [dict create chat_jid $chatJid timestamp $ts]
+                }
+                $db eval {UPDATE chat_message SET server_status=''
+                    WHERE account_id=$account AND own_id=$oid AND server_status='pending'}
+            }
+        }
+        return $rows
+    }
+
+    # Advance outgoing rows' remote_status from a XEP-0184/0333 marker.
+    # Returns {chat_jid timestamp remote_status} dicts for every row that moved.
+    # A read marker covers everything up to the row it names; a receipt only
+    # the row itself; neither moves a row backwards.
+    method markRemoteStatus {chatJid targetId status} {
+        if {$targetId eq ""} { return {} }
+        set rows {}
+        $db transaction {
+            set targetTs [One $db {SELECT timestamp FROM chat_message
+                WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND own_id != ''
+                  AND (own_id=$targetId OR origin_id=$targetId) LIMIT 1}]
+            if {$targetTs eq ""} { return {} }
+            set from [expr {$status eq "read" ? 0 : $targetTs}]
+            set rank [RemoteRank $status]
+            foreach {ts current} [$db eval {SELECT timestamp, remote_status FROM chat_message
+                    WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND own_id != ''
+                      AND timestamp BETWEEN $from AND $targetTs AND remote_status != $status
+                    ORDER BY timestamp}] {
+                if {$rank > [RemoteRank $current]} {
+                    $db eval {UPDATE chat_message SET remote_status=$status
+                        WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts}
+                    lappend rows [dict create chat_jid $chatJid timestamp $ts remote_status $status]
+                }
+            }
+        }
+        return $rows
+    }
+
+    proc RemoteRank {status} {
+        switch -- $status { read { return 2 } delivered { return 1 } default { return 0 } }
+    }
+
+    # --- Own read watermark ----------------------------------------
+
+    method ownRead {chatJid} {
+        lassign [$db eval {SELECT read_ts, read_id FROM chat_own_read
+            WHERE account_id=$account AND chat_jid=$chatJid}] readTs readId
+        if {$readTs eq ""} { set readTs 0 }
+        dict create read_ts $readTs read_id $readId
+    }
+
+    method markOwnRead {chatJid ts} {
+        if {![string is entier -strict $ts] || $ts <= 0} { return 0 }
+        set ts [Int $ts]
+        set moved 0
+        $db transaction {
+            set prev [One $db {SELECT read_ts FROM chat_own_read
+                WHERE account_id=$account AND chat_jid=$chatJid}]
+            if {$prev ne "" && $ts <= $prev} { return 0 }
+            set refId [One $db {SELECT CASE WHEN server_id != '' THEN server_id ELSE origin_id END
+                FROM chat_message WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts}]
+            $db eval {INSERT OR REPLACE INTO chat_own_read(account_id, chat_jid, read_ts, read_id)
+                VALUES ($account, $chatJid, $ts, $refId)}
+            set moved 1
+        }
+        return $moved
+    }
+
+    # Newest unread past $floorTs, newest first, as {timestamp mention from_jid body attachments}.
+    method unreadTail {chatJid floorTs limit} {
+        set floorTs [Int $floorTs]
+        set limit [Int $limit]
+        set out {}
+        $db eval {SELECT timestamp, mentions_me, from_jid, body, attachments FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND call=''
+              AND own_id='' AND retracted=0 AND timestamp > $floorTs
+              AND timestamp > COALESCE((SELECT read_ts FROM chat_own_read
+                                        WHERE account_id=$account AND chat_jid=$chatJid), 0)
+            ORDER BY timestamp DESC LIMIT $limit} r {
+            lappend out [list $r(timestamp) $r(mentions_me) $r(from_jid) $r(body) $r(attachments)]
+        }
+        return $out
+    }
+
+    method unreadTally {chatJid} {
+        lassign [$db eval {SELECT COUNT(*), COALESCE(SUM(mentions_me=1),0) FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND call=''
+              AND own_id='' AND retracted=0
+              AND timestamp > COALESCE((SELECT read_ts FROM chat_own_read
+                                        WHERE account_id=$account AND chat_jid=$chatJid), 0)}] \
+            unread mentions
+        list unread $unread mentions $mentions
+    }
+
+    method unreadCount {chatJid} {
+        dict get [$self unreadTally $chatJid] unread
+    }
+
+    method unreadTallies {} {
+        set tallies {}
+        $db eval {SELECT m.chat_jid AS chat_jid, COUNT(*) AS unread,
+                    COALESCE(SUM(m.mentions_me=1),0) AS mentions
+            FROM chat_message m
+            LEFT JOIN chat_own_read r ON r.account_id=m.account_id AND r.chat_jid=m.chat_jid
+            WHERE m.account_id=$account AND m.kind='message' AND m.call='' AND m.own_id='' AND m.retracted=0
+              AND m.timestamp > COALESCE(r.read_ts, 0)
+            GROUP BY m.chat_jid} r {
+            dict set tallies $r(chat_jid) [list unread $r(unread) mentions $r(mentions)]
+        }
+        return $tallies
+    }
+
+    method unreadCounts {} {
+        set counts {}
+        dict for {jid tally} [$self unreadTallies] {
+            dict set counts $jid [dict get $tally unread]
+        }
+        return $counts
+    }
+
+    method mentionAt {chatJid ts} {
+        set ts [Int $ts]
+        set n [One $db {SELECT mentions_me FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts}]
+        expr {$n eq "" ? 0 : $n}
+    }
+
+    method mentionCount {chatJid} {
+        dict get [$self unreadTally $chatJid] mentions
+    }
+
+    method mentionCounts {} {
+        set counts {}
+        dict for {jid tally} [$self unreadTallies] {
+            set n [dict get $tally mentions]
+            if {$n > 0} { dict set counts $jid $n }
+        }
+        return $counts
+    }
+
+    # --- Notification policy ---------------------------------------
+
+    # {muted mentions}; without an override rooms start muted, 1:1 chats do not.
+    method notifyPolicy {chatJid} {
+        set res [dict create \
+            muted [expr {[string match {*\?join} $chatJid] ? 1 : 0}] mentions 1]
+        lassign [$db eval {SELECT muted, mentions FROM chat_notify
+            WHERE account_id=$account AND chat_jid=$chatJid}] muted mentions
+        if {$muted ne ""} {
+            dict set res muted $muted
+            dict set res mentions $mentions
+        }
+        return $res
+    }
+
+    method setNotifyPolicy {chatJid muted mentions} {
+        set muted [expr {$muted ? 1 : 0}]
+        set mentions [expr {$mentions ? 1 : 0}]
+        $db eval {INSERT OR REPLACE INTO chat_notify(account_id, chat_jid, muted, mentions)
+            VALUES ($account, $chatJid, $muted, $mentions)}
+        return
+    }
+
+    # --- Reactions (XEP-0444) --------------------------------------
+
+    # One reactor's whole current set, last writer wins by $ts. Answers the
+    # target's stored timestamp, or "" when the reaction was stale or its
+    # target is not stored (it is kept for when the target arrives).
+    #
+    # One reactor has one set per message, whichever of the message's ids
+    # it named it by: a sender citing it once by origin-id and once by
+    # stanza-id (or by a correction's id, message_alias) replaces its own
+    # earlier set rather than adding a second. So the set is filed under the
+    # id given (the original's, for a correction's), and every set of this
+    # reactor filed under another id of the same message is weighed against
+    # it and removed.
+    method applyReaction {chatJid targetId senderId senderLabel isOwn emojis ts} {
+        if {$targetId eq "" || $senderId eq ""} { return "" }
+        set ts [Int $ts]
+        set isOwn [expr {$isOwn ? 1 : 0}]
+        set out ""
+        $db transaction {
+            set targetId [CanonicalId $db $account $chatJid $targetId]
+            set targetTs [ResolveTargetTs $db $account $chatJid $targetId]
+            set ids [TargetIds $db $account $chatJid $targetTs $targetId]
+            set prev ""
+            foreach id $ids {
+                set t [One $db {SELECT ts FROM message_reaction WHERE account_id=$account
+                    AND chat_jid=$chatJid AND target_id=$id AND sender_id=$senderId}]
+                if {$t ne "" && ($prev eq "" || $t > $prev)} { set prev $t }
+            }
+            if {$prev ne "" && $ts <= $prev} { return "" }
+            foreach id $ids {
+                $db eval {DELETE FROM message_reaction WHERE account_id=$account
+                    AND chat_jid=$chatJid AND target_id=$id AND sender_id=$senderId}
+            }
+            $db eval {INSERT INTO message_reaction(account_id, chat_jid, target_id,
+                    sender_id, sender_label, is_own, emojis, ts)
+                VALUES ($account, $chatJid, $targetId, $senderId, $senderLabel, $isOwn, $emojis, $ts)}
+            set out $targetTs
+        }
+        return $out
+    }
+
+    # Every wire id the message at $targetTs goes by -- its stanza-id,
+    # origin-id and own id, and the ids of its corrections -- with $given
+    # among them; just $given when the message is not stored.
+    proc TargetIds {db account chatJid targetTs given} {
+        set ids [list $given]
+        if {$targetTs ne ""} {
+            foreach id [$db eval {SELECT server_id, origin_id, own_id FROM chat_message
+                    WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs}] {
+                if {$id ne ""} { lappend ids $id }
+            }
+            foreach id [$db eval {SELECT alias_id FROM message_alias
+                    WHERE account_id=$account AND chat_jid=$chatJid AND target_id IN
+                        (SELECT server_id FROM chat_message WHERE account_id=$account
+                           AND chat_jid=$chatJid AND timestamp=$targetTs AND server_id != ''
+                         UNION SELECT origin_id FROM chat_message WHERE account_id=$account
+                           AND chat_jid=$chatJid AND timestamp=$targetTs AND origin_id != ''
+                         UNION SELECT own_id FROM chat_message WHERE account_id=$account
+                           AND chat_jid=$chatJid AND timestamp=$targetTs AND own_id != '')}] {
+                lappend ids $id
+            }
+        }
+        lsort -unique $ids
+    }
+
+    # Our own current set on a message, for toggling: the newest one we filed
+    # under any of its ids.
+    method ownReactions {chatJid targetId ownSenderId} {
+        set targetId [CanonicalId $db $account $chatJid $targetId]
+        set targetTs [ResolveTargetTs $db $account $chatJid $targetId]
+        set best ""
+        set bestTs ""
+        foreach id [TargetIds $db $account $chatJid $targetTs $targetId] {
+            foreach {e t} [$db eval {SELECT emojis, ts FROM message_reaction WHERE account_id=$account
+                    AND chat_jid=$chatJid AND target_id=$id AND sender_id=$ownSenderId}] {
+                if {$bestTs eq "" || $t > $bestTs} { set best $e; set bestTs $t }
+            }
+        }
+        return $best
+    }
+
+    # The message matching a wire id (server_id, origin_id or own_id), or "".
+    # A stanza-id match wins: it is the one id unique across a room's
+    # senders. An id no row carries may be a correction's (message_alias),
+    # which names the message it corrected.
+    proc ResolveTargetTs {db account chatJid targetId} {
+        if {$targetId eq ""} { return "" }
+        set ts [DirectTargetTs $db $account $chatJid $targetId]
+        if {$ts ne ""} { return $ts }
+        set orig [One $db {SELECT target_id FROM message_alias
+            WHERE account_id=$account AND chat_jid=$chatJid AND alias_id=$targetId}]
+        if {$orig eq ""} { return "" }
+        DirectTargetTs $db $account $chatJid $orig
+    }
+
+    proc DirectTargetTs {db account chatJid targetId} {
+        One $db {SELECT timestamp FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+              AND ( (server_id != '' AND server_id=$targetId)
+                 OR (origin_id != '' AND origin_id=$targetId)
+                 OR (own_id    != '' AND own_id=$targetId) )
+            ORDER BY (server_id = $targetId) DESC
+            LIMIT 1}
+    }
+
+    # The original a wire id stands for: itself, or what the alias it is
+    # names (message_alias holds originals only, so one hop is the chain).
+    proc CanonicalId {db account chatJid id} {
+        set orig [One $db {SELECT target_id FROM message_alias
+            WHERE account_id=$account AND chat_jid=$chatJid AND alias_id=$id}]
+        expr {$orig eq "" ? $id : $orig}
+    }
+
+    # --- Aliases and pending patches (XEP-0308 / XEP-0424) ---------
+
+    # Record that $aliasId (a correction's own id) names the message $targetId
+    # names. An alias of an alias is stored against the original, so every
+    # chain is one hop; an id that is itself a stored message's is no alias.
+    method addAlias {chatJid aliasId targetId} {
+        if {$aliasId eq "" || $targetId eq "" || $aliasId eq $targetId} return
+        $db transaction {
+            if {[DirectTargetTs $db $account $chatJid $aliasId] ne ""} return
+            set orig [CanonicalId $db $account $chatJid $targetId]
+            if {$orig eq $aliasId} return
+            $db eval {INSERT OR REPLACE INTO message_alias(account_id, chat_jid, alias_id, target_id)
+                VALUES ($account, $chatJid, $aliasId, $orig)}
+        }
+        return
+    }
+
+    # A correction or retraction whose target is not stored, kept for when it
+    # is (message.tcl ApplyPendingPatches). At most MaxPendingPatches per
+    # chat: past it the oldest go, as a correction to a message no page ever
+    # brings is not worth keeping forever.
+    typevariable MaxPendingPatches 500
+    method addPendingPatch {chatJid targetId kind ts patch} {
+        if {$targetId eq ""} return
+        set ts [Int $ts]
+        set targetId [CanonicalId $db $account $chatJid $targetId]
+        $db transaction {
+            $db eval {INSERT INTO message_patch(account_id, chat_jid, target_id, kind, ts, patch)
+                VALUES ($account, $chatJid, $targetId, $kind, $ts, $patch)}
+            set cap $MaxPendingPatches
+            $db eval {DELETE FROM message_patch WHERE account_id=$account AND chat_jid=$chatJid
+                AND seq NOT IN (SELECT seq FROM message_patch WHERE account_id=$account
+                                AND chat_jid=$chatJid ORDER BY seq DESC LIMIT $cap)}
+        }
+        return
+    }
+
+    # The pending patches naming any of $ids, oldest first, as {kind ts patch}
+    # triples, taken out of the table.
+    method takePendingPatches {chatJid ids} {
+        set out {}
+        $db transaction {
+            foreach id [lsort -unique $ids] {
+                if {$id eq ""} continue
+                foreach {seq kind ts patch} [$db eval {SELECT seq, kind, ts, patch FROM message_patch
+                        WHERE account_id=$account AND chat_jid=$chatJid AND target_id=$id}] {
+                    lappend out [list $seq $kind $ts $patch]
+                }
+                $db eval {DELETE FROM message_patch WHERE account_id=$account
+                    AND chat_jid=$chatJid AND target_id=$id}
+            }
+        }
+        lmap p [lsort -integer -index 0 $out] { lrange $p 1 end }
+    }
+
+    # Tests and diagnostics: how many patches wait in a chat.
+    method pendingPatchCount {chatJid} {
+        One $db {SELECT COUNT(*) FROM message_patch WHERE account_id=$account AND chat_jid=$chatJid}
+    }
+
+    method resolveTargetTs {chatJid targetId} {
+        ResolveTargetTs $db $account $chatJid $targetId
+    }
+
+    # --- Corrections (XEP-0308) / retractions (XEP-0424/0425) ------
+
+    # Apply a correction unless the target is retracted or a newer one was
+    # applied already; answers the target's timestamp, or "".
+    method applyEdit {chatJid targetId newBody rawXml ts stamp} {
+        set ts [Int $ts]
+        set encryption [dict get $stamp encryption]
+        set senderFp [dict get $stamp sender_fp]
+        set out ""
+        $db transaction {
+            set targetTs [ResolveTargetTs $db $account $chatJid $targetId]
+            if {$targetTs eq ""} { return "" }
+            lassign [$db eval {SELECT edited_ts, retracted FROM chat_message
+                WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs}] prev retracted
+            if {$prev eq ""} { set prev 0; set retracted 0 }
+            if {$retracted != 0 || $ts <= $prev} { return "" }
+            $db eval {UPDATE chat_message SET body=$newBody, raw_xml=$rawXml, edited_ts=$ts,
+                    encryption=$encryption, sender_fp=$senderFp
+                WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs}
+            set out $targetTs
+        }
+        return $out
+    }
+
+    method applyRetract {chatJid targetId} {
+        set out ""
+        $db transaction {
+            set targetTs [ResolveTargetTs $db $account $chatJid $targetId]
+            if {$targetTs eq ""} { return "" }
+            # A tombstone keeps nothing of what was said: not the text, not
+            # the stanza it came in, not its files or mentions. `retracted`
+            # is what is left, with the header a view redraws it by.
+            $db eval {UPDATE chat_message SET retracted=1, body='', raw_xml='',
+                    attachments='', media='', forward='', mentions=''
+                WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs}
+            set out $targetTs
+        }
+        return $out
+    }
+
+    # Per-emoji aggregation of reactions on a displayed message:
+    #   {emoji {reactors {Alice Bob} mine 0|1} ...}
+    # Each reactor counts once, with its newest set: two sets it filed under
+    # two of the message's ids before the message was stored (so before
+    # applyReaction could tell they were one) are one reactor's.
+    method reactionsForMessage {chatJid ts} {
+        set ts [Int $ts]
+        set order {}
+        array set reactors {}
+        array set mine {}
+        set latest [dict create]
+        foreach id [TargetIds $db $account $chatJid $ts ""] {
+            if {$id eq ""} continue
+            foreach {sender label own emojis rts} [$db eval {SELECT sender_id, sender_label, is_own,
+                    emojis, ts FROM message_reaction WHERE account_id=$account
+                    AND chat_jid=$chatJid AND target_id=$id}] {
+                if {[dict exists $latest $sender] && [lindex [dict get $latest $sender] 3] >= $rts} continue
+                dict set latest $sender [list $label $own $emojis $rts]
+            }
+        }
+        # In the order the sets arrived, as the rows were read before.
+        foreach {sender entry} [concat {*}[lsort -integer -index {1 3} [lmap {k v} $latest { list $k $v }]]] {
+            lassign $entry label own emojis
+            foreach e $emojis {
+                if {![info exists reactors($e)]} {
+                    set reactors($e) {}
+                    set mine($e) 0
+                    lappend order $e
+                }
+                lappend reactors($e) $label
+                if {$own} { set mine($e) 1 }
+            }
+        }
+        set agg [dict create]
+        foreach e $order {
+            dict set agg $e [dict create reactors $reactors($e) mine $mine($e)]
+        }
+        return $agg
+    }
+
+    # Dedup by server_id/own_id before any decrypt. Verdicts: confirmed (a
+    # pending send matched: flipped to '', server_id captured, moved to the
+    # server ts), duplicate (stored_ts), new.
+    method reconcile {jid serverId ownId originId timestamp {occupantId ""}} {
+        if {$serverId eq "" && $ownId eq ""} {
+            return [dict create verdict new]
+        }
+        set timestamp [Int $timestamp]
+        set out [dict create verdict new]
+        $db transaction {
+            lassign [$db eval {SELECT timestamp, server_status FROM chat_message
+                WHERE account_id=$account AND chat_jid=$jid AND kind='message'
+                  AND ( ($serverId != '' AND server_id=$serverId) OR ($ownId != '' AND own_id=$ownId) )
+                LIMIT 1}] dupTs status
+            if {$dupTs eq ""} { return [dict create verdict new] }
+            if {$status ne "pending"} {
+                return [dict create verdict duplicate stored_ts $dupTs]
+            }
+            set newTs [ConfirmPending $db $account $jid $dupTs $timestamp $serverId $occupantId]
+            set out [dict create verdict confirmed chat_jid $jid timestamp $dupTs newtimestamp $newTs]
+        }
+        return $out
+    }
+
+    # --- Point lookups and maintenance (callers: taco_message and friends) ----
+
+    # The stored row at a stamp (any kind), as a plain column dict, or "".
+    method rowAt {chatJid ts} {
+        set ts [Int $ts]
+        lindex [Rows $db {SELECT COLS FROM chat_message WHERE account_id=$account
+            AND chat_jid=$chatJid AND timestamp=$ts}] 0
+    }
+
+    # The message matching a wire id (server_id, origin_id or own_id, or a
+    # correction's id standing for the message it corrected), or "".
+    method rowByTarget {chatJid targetId} {
+        set ts [ResolveTargetTs $db $account $chatJid $targetId]
+        if {$ts eq ""} { return "" }
+        $self rowAt $chatJid $ts
+    }
+
+    method rowByOwnId {chatJid ownId} {
+        if {$ownId eq ""} { return "" }
+        lindex [Rows $db {SELECT COLS FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND own_id=$ownId
+            LIMIT 1}] 0
+    }
+
+    # Forget one chat's rows (messages, holes, call logs, their reactions and
+    # the read watermark), or every chat's with "". Returns the row count.
+    # The notification policy stays: a muted chat emptied is still muted. The
+    # full-text index follows through the delete trigger; the v10 WebXDC
+    # tables (an experimental build's XEP-0491 app state) are cleared too.
+    method clearChat {{chatJid ""}} {
+        set n 0
+        $db transaction {
+            $db eval {DELETE FROM chat_message WHERE account_id=$account
+                AND ($chatJid = '' OR chat_jid=$chatJid)}
+            set n [$db changes]
+            $db eval {DELETE FROM message_reaction WHERE account_id=$account
+                AND ($chatJid = '' OR chat_jid=$chatJid)}
+            $db eval {DELETE FROM message_patch WHERE account_id=$account
+                AND ($chatJid = '' OR chat_jid=$chatJid)}
+            $db eval {DELETE FROM message_alias WHERE account_id=$account
+                AND ($chatJid = '' OR chat_jid=$chatJid)}
+            $db eval {DELETE FROM chat_own_read WHERE account_id=$account
+                AND ($chatJid = '' OR chat_jid=$chatJid)}
+            $db eval {DELETE FROM webxdc_update WHERE account_id=$account
+                AND ($chatJid = '' OR chat_jid=$chatJid)}
+            $db eval {DELETE FROM webxdc_instance WHERE account_id=$account
+                AND ($chatJid = '' OR chat_jid=$chatJid)}
+        }
+        return $n
+    }
+
+    # Logged calls across every chat, newest first; $before "" for the newest
+    # page, else the stamp to page back from.
+    method callRows {limit {before ""}} {
+        set limit [expr {max([Int $limit], 0)}]
+        if {$before ne ""} { set beforeTs [Int $before] }
+        lmap row [Rows $db {SELECT COLS FROM chat_message
+            WHERE account_id=$account AND kind='message' AND call != ''
+              AND ($beforeTs IS NULL OR timestamp < $beforeTs)
+            ORDER BY timestamp DESC LIMIT $limit}] { $self RowToDict $row }
+    }
+
+    # The media browser's page (MEDIA.md §3): rows of $chatJid ("" for the
+    # account) carrying media, newest first, $limit at a time; $kind "" for
+    # any, `media` for image or video, else one kind; $before "" for the
+    # newest page, else the stamp to page back from.
+    method mediaRows {chatJid kind limit {before ""}} {
+        set limit [expr {max([Int $limit], 0)}]
+        if {$chatJid eq ""} { unset chatJid }
+        if {$kind eq ""} { unset kind }
+        if {$before ne ""} { set beforeTs [Int $before] }
+        lmap row [Rows $db {SELECT COLS FROM chat_message
+            WHERE account_id=$account AND kind='message' AND retracted=0 AND media != ''
+              AND ($chatJid IS NULL OR chat_jid=$chatJid)
+              AND ($kind IS NULL
+                   OR ($kind='media' AND (instr(' '||media||' ', ' image ') > 0
+                                       OR instr(' '||media||' ', ' video ') > 0))
+                   OR instr(' '||media||' ', ' '||$kind||' ') > 0)
+              AND ($beforeTs IS NULL OR timestamp < $beforeTs)
+            ORDER BY timestamp DESC LIMIT $limit}] { $self RowToDict $row }
+    }
+
+    # kind -> count over the rows mediaRows pages, every kind present (0
+    # when none) plus `media`, the image-or-video union.
+    method mediaCounts {chatJid} {
+        if {$chatJid eq ""} { unset chatJid }
+        set kinds {image video audio file link}
+        set out [dict create]
+        foreach k $kinds { dict set out $k 0 }
+        set media 0
+        foreach kindSet [$db eval {SELECT media FROM chat_message
+                WHERE account_id=$account AND kind='message' AND retracted=0 AND media != ''
+                  AND ($chatJid IS NULL OR chat_jid=$chatJid)}] {
+            set visual 0
+            foreach word [split $kindSet " "] {
+                if {$word in $kinds} {
+                    dict incr out $word
+                    if {$word in {image video}} { set visual 1 }
+                }
+            }
+            if {$visual} { incr media }
+        }
+        dict set out media $media
+        return $out
+    }
+
+    # The newest message of one chat as a message dict, or "" when it has
+    # none. A hole is not a message and is never the answer.
+    method lastMessage {chatJid} {
+        set row [lindex [Rows $db {SELECT COLS FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+            ORDER BY timestamp DESC LIMIT 1}] 0]
+        if {$row eq ""} { return "" }
+        return [$self RowToDict $row]
+    }
+
+    # chat_jid -> newest message dict, for every chat with history, in one
+    # pass. What a chat list previews from without a `get` per row.
+    # timestamp is unique within a chat, so the join picks one row per chat.
+    method lastMessages {} {
+        set out {}
+        foreach row [Rows $db {SELECT COLS FROM chat_message
+                JOIN (SELECT chat_jid AS tail_jid, MAX(timestamp) AS tail_ts
+                      FROM chat_message WHERE account_id=$account AND kind='message'
+                      GROUP BY chat_jid) tail
+                  ON chat_jid=tail_jid AND timestamp=tail_ts
+                WHERE account_id=$account AND kind='message'
+                ORDER BY timestamp DESC}] {
+            dict set out [dict get $row chat_jid] [$self RowToDict $row]
+        }
+        return $out
+    }
+
+    # chat_jid -> newest message timestamp, most recent chat first.
+    method activity {} {
+        $db eval {SELECT chat_jid, MAX(timestamp) FROM chat_message
+            WHERE account_id=$account AND kind='message'
+            GROUP BY chat_jid ORDER BY MAX(timestamp) DESC}
+    }
+
+    # Newest real message timestamp for a chat, or "". One chat's MAX on
+    # the (account, chat, timestamp) index: every live row's <Tail> asks
+    # this, and the whole account's `activity` GROUP BY per arrival grew
+    # with the store.
+    method maxTimestamp {chatJid} {
+        One $db {SELECT MAX(timestamp) FROM chat_message WHERE account_id=$account
+            AND chat_jid=$chatJid AND kind='message'}
+    }
+
+    # chat_jid -> newest server_id-bearing timestamp; one chat or every chat.
+    method newestArchived {{chatJid ""}} {
+        if {$chatJid ne ""} {
+            set ts [One $db {SELECT MAX(timestamp) FROM chat_message WHERE account_id=$account
+                AND chat_jid=$chatJid AND kind='message' AND server_id != ''}]
+            return [expr {$ts eq "" ? {} : [list $chatJid $ts]}]
+        }
+        $db eval {SELECT chat_jid, MAX(timestamp) FROM chat_message
+            WHERE account_id=$account AND kind='message' AND server_id != ''
+            GROUP BY chat_jid}
+    }
+
+    # Distinct senders stored for a chat.
+    method authors {chatJid} {
+        $db eval {SELECT DISTINCT from_jid FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'}
+    }
+
+    # The archive cursor for a MAM page: mode `before` (first citizen at or
+    # after ts), `after` (last citizen at or before ts), `first`.
+    method cursorServerId {chatJid mode {ts ""}} {
+        if {$ts ne ""} { set ts [Int $ts] }
+        if {$mode eq "before" && $ts ne ""} {
+            return [One $db {SELECT server_id FROM chat_message WHERE account_id=$account
+                AND chat_jid=$chatJid AND kind='message' AND server_id != '' AND timestamp >= $ts
+                ORDER BY timestamp ASC LIMIT 1}]
+        }
+        if {$mode eq "after" && $ts ne ""} {
+            return [One $db {SELECT server_id FROM chat_message WHERE account_id=$account
+                AND chat_jid=$chatJid AND kind='message' AND server_id != '' AND timestamp <= $ts
+                ORDER BY timestamp DESC LIMIT 1}]
+        }
+        One $db {SELECT server_id FROM chat_message WHERE account_id=$account
+            AND chat_jid=$chatJid AND kind='message' AND server_id != ''
+            ORDER BY timestamp ASC LIMIT 1}
+    }
+
+    # Pending sends, oldest first, optionally narrowed by encryption and chat.
+    method pendingSends {{encryption ""} {chatJid ""}} {
+        if {$encryption eq ""} { unset encryption }
+        if {$chatJid eq ""} { unset chatJid }
+        Rows $db {SELECT COLS FROM chat_message
+            WHERE account_id=$account AND kind='message' AND server_status='pending'
+              AND ($encryption IS NULL OR encryption=$encryption)
+              AND ($chatJid IS NULL OR chat_jid=$chatJid)
+            ORDER BY timestamp}
+    }
+
+    method setRawXml {chatJid ownId rawXml} {
+        $db eval {UPDATE chat_message SET raw_xml=$rawXml
+            WHERE account_id=$account AND chat_jid=$chatJid AND own_id=$ownId}
+        return
+    }
+
+    method setEncryption {chatJid ts encryption} {
+        set ts [Int $ts]
+        $db eval {UPDATE chat_message SET encryption=$encryption
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts}
+        return
+    }
+
+    # Back to pending with the failure cleared, for a retry.
+    method retryPending {chatJid ts} {
+        set ts [Int $ts]
+        $db eval {UPDATE chat_message SET server_status='pending', fail_reason=''
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts}
+        return
+    }
+
+    # Pending -> failed with a reason; returns the row's timestamp, or "".
+    method markFailed {chatJid ownId reason} {
+        $db eval {UPDATE chat_message SET server_status='failed', fail_reason=$reason
+            WHERE account_id=$account AND chat_jid=$chatJid AND own_id=$ownId AND server_status='pending'}
+        One $db {SELECT timestamp FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND own_id=$ownId}
+    }
+
+    # Every stored row (holes included) of one chat or of the account, as plain
+    # column dicts in (chat, timestamp) order. For tests and diagnostics.
+    method rows {{chatJid ""}} {
+        Rows $db {SELECT COLS FROM chat_message WHERE account_id=$account
+            AND ($chatJid = '' OR chat_jid=$chatJid) ORDER BY chat_jid, timestamp}
+    }
+
+    # The attachments column of every row that may name an aesgcm:// url
+    # (file.tcl's at-rest walk), and nothing else of the rows.
+    method omemoAttachmentLists {} {
+        $db eval {SELECT attachments FROM chat_message WHERE account_id=$account
+            AND attachments LIKE '%aesgcm:%'}
+    }
+
+    # Row count, for tests: every row, one chat, one kind.
+    method count {{chatJid ""} {kind ""}} {
+        One $db {SELECT COUNT(*) FROM chat_message WHERE account_id=$account
+            AND ($chatJid = '' OR chat_jid=$chatJid) AND ($kind = '' OR kind=$kind)}
+    }
+
+    # Single enrichment point for stored rows -> message dicts. All get methods
+    # funnel through here; event emitters read back via `get ids` so live
+    # messages are enriched too.
+    method RowToDict {row} {
+        # `body` is the text as it was sent, directives and all: XEP-0393 §8
+        # says the directives stay on screen, and the search's match offsets
+        # index this same string. The tree the clients draw (`styled`,
+        # styling.tcl) is built from it below and is the only styled form.
+        set d $row
+        # Direction is a protocol fact: a message is ours iff it carries an
+        # own_id, which ingest sets when it resolves the sender as us.
+        dict set d is_outgoing [expr {[dict get $d own_id] ne ""}]
+        dict set d edited [expr {[dict get $d edited_ts] != 0}]
+        dict set d retracted [expr {[dict get $d retracted] != 0}]
+        if {[dict exists $d reply_id] && [dict get $d reply_id] ne ""} {
+            set chatJid [dict get $d chat_jid]
+            set targetTs [$self resolveReply $chatJid \
+                [dict get $d reply_id] [dict get $d reply_to]]
+            if {$targetTs ne ""} {
+                dict set d reply_to_ts $targetTs
+                # Trust the resolved row's own from_jid over the stanza's
+                # reply-to attribute, which peer clients can get wrong.
+                set target [$self rowAt $chatJid $targetTs]
+                set targetFrom [expr {$target eq "" ? "" : [dict get $target from_jid]}]
+                set targetBody [expr {$target eq "" ? "" : [dict get $target body]}]
+                dict set d reply_author_jid [NormalizeAuthorJid $chatJid $targetFrom]
+                if {$targetBody ne ""} {
+                    dict set d reply_body [ReplyPreview $targetBody]
+                }
+            } else {
+                dict set d reply_author_jid \
+                    [NormalizeAuthorJid $chatJid [dict get $d reply_to]]
+            }
+        }
+        # A forward is a message with a header, like a reply: who wrote the
+        # original and when. The row keeps a dict {name from date peer id};
+        # the wire gets the two a view draws.
+        if {[dict exists $d forward] && [dict get $d forward] ne ""} {
+            set fw [dict get $d forward]
+            set author [expr {[dict exists $fw name] && [dict get $fw name] ne "" \
+                ? [dict get $fw name] : [expr {[dict exists $fw from] ? [dict get $fw from] : ""}]}]
+            dict set d forward_author $author
+            dict set d forward_from [expr {[dict exists $fw from] ? [dict get $fw from] : ""}]
+            dict set d forward_date [expr {[dict exists $fw date] ? [dict get $fw date] : 0}]
+        }
+        # Fold the payload into a typed content union; a retracted row is a
+        # tombstone with no content. A logged call is its own content type:
+        # the call record, nothing of a message's (see message.tcl log_call).
+        if {[dict exists $d call] && [dict get $d call] ne ""} {
+            dict set d content [dict merge \
+                {type call state ended direction in duration_ms 0 video 0 sid "" reason ""} \
+                [dict get $d call]]
+            dict set d content type call
+        } elseif {![dict get $d retracted]} {
+            if {[dict exists $d attachments]
+                && [llength [dict get $d attachments]] > 0} {
+                set atts [lmap a [dict get $d attachments] {
+                    set a [dict merge \
+                        {url "" path "" type file name "" size "" mime "" \
+                         thumb "" thumb_width 0 thumb_height 0 kind "" duration 0} $a]
+                }]
+                set content [dict create type media \
+                    attachments $atts \
+                    caption [attachment_caption [dict get $d body] $atts]]
+            } else {
+                set content [dict create type text body [dict get $d body]]
+            }
+            dict set d content $content
+            # XEP-0393: `styled` beside the plain body, for the text the
+            # bubble shows -- a share whose body is only its url has none.
+            set shownText [expr {[dict get $content type] eq "media"
+                ? [dict get $content caption] : [dict get $content body]}]
+            set styled [styling::row_blocks $shownText [dict get $d raw_xml] \
+                [expr {[dict exists $d unstyled] && [dict get $d unstyled]}]]
+            if {$styled ne ""} { dict set d styled $styled }
+        }
+        # XEP-0372: the mentions the body carries, {begin end uri} each;
+        # absent when it has none (and on a tombstone, which has no body).
+        if {[dict getdef $d mentions ""] ne "" && ![dict get $d retracted]} {
+            set m [dict get $d mentions]
+            if {[catch {llength $m}]} { set m {} }
+            dict set d mentions $m
+        } else {
+            dict unset d mentions
+        }
+        foreach k {body caption attachments mentions_me kind call forward unstyled} { dict unset d $k }
+        set reactions [$self reactionsForMessage \
+            [dict get $d chat_jid] [dict get $d timestamp]]
+        if {[dict size $reactions] > 0} {
+            dict set d reactions $reactions
+        }
+        return $d
+    }
+}
+
+# The words of a search query. A word with nothing alphanumeric in it indexes
+# to no token, so it can only make the query unparseable.
+proc search_query_words {query} {
+    lmap w [regexp -all -inline {\S+} $query] {
+        if {![regexp {[[:alnum:]]} $w]} continue
+        set w
+    }
+}
+
+# FTS5 expression matching every query word by prefix. Quoting each word (and
+# doubling any quote of its own) is what keeps `AND`, a stray bracket and the
+# rest of the query syntax as text to match rather than operators to obey.
+proc fts_match_expr {query} {
+    join [lmap w [search_query_words $query] {
+        format {"%s"*} [string map {\" \"\"} $w]
+    }] " "
+}
+
+proc ReplyPreview {body} {
+    set line [lindex [split $body \n] 0]
+    if {[string length $line] > 80} {
+        set line "[string range $line 0 79]…"
+    }
+    return $line
+}

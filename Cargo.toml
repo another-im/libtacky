@@ -1,0 +1,51 @@
+[workspace]
+resolver = "3"
+members = [
+    "tacky-keyring",
+    "tacky-xmpp",
+    "tacky-core",
+]
+# The workspace lives here, at libtacky's root, since the restructure of
+# 2026-09-24. tacky-keyring is what remains of the storage crate (the
+# keyring file and its primitives; Tcl owns SQLite since 2026-09-29,
+# LOCALSTORE.md), tacky-xmpp the session, and tacky-core the core the two
+# sit under (ARCHITECTURE.md §8.5 step 2) with the C ABI every host links.
+# Nothing else with a Cargo.toml lives under this root.
+
+[workspace.package]
+version = "1.0.0-beta1"
+edition = "2024"
+rust-version = "1.85"
+license = "GPL-3.0-or-later"
+repository = "https://dev.another.im/another-im/libtacky"
+
+[workspace.lints.rust]
+missing_debug_implementations = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+# Every public item is documented: these crates are the API third parties see.
+missing_docs = "warn"
+# `docsrs` is set by docs.rs (rustdoc-args in the crates' metadata) and gates
+# the doc(cfg(...)) feature markers; declare it so the check-cfg lint knows it.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(docsrs)'] }
+
+[workspace.lints.rustdoc]
+# `make doc` builds with -D warnings; these make the same rules bite in cargo
+# check and clippy too, where they are seen first.
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "warn"
+bare_urls = "warn"
+
+[workspace.lints.clippy]
+indexing_slicing = "warn"
+
+[profile.release]
+debug = 1
+
+# The KDF underneath the keyring, optimised even in debug builds: a
+# memory-hard function interpreted rather than compiled made every unlock in
+# a debug `cargo test` take about a second (the storage suite took minutes
+# of it on 2026-09-24). Nothing of ours is optimised here, so the crates
+# under test keep their debug assertions and overflow checks; only the
+# library they call runs at the speed a shipped build has.
+[profile.dev.package.argon2]
+opt-level = 3

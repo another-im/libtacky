@@ -1,0 +1,131 @@
+# The debug tap (modules/debugtap.tcl): a front end's XML console on one
+# account's stream or on a registration's pre-auth stream. A tap asks the conn
+# for its -ondebugstanza hook, turns what the conn reports into debugtap
+# <Stanza> events, and lets the console write raw stanzas out.
+#
+# The registration path runs the real bareconn over the recording session
+# (mock_session.tcl), so a stanza written through the tap is the one the
+# session is handed. The account path runs over mock_conn, which keeps the hook
+# and lets the test play the conn reporting a stanza.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+package require tacky::mocksession
+
+set acc juliet@capulet.lit
+
+set reg_common [tacky_env -capture-emit 1 -extra-setup {
+    mocksession::install
+    jlog configure -logproc {apply {{opts} {}}}
+    tacky register connect -host example.com
+} -extra-cleanup {
+    catch {tacky register cancel}
+    jlog configure -logproc {}
+    mocksession::uninstall
+}]
+
+set acc_common [tacky_env -mock conn -capture-emit 1 -account $acc]
+
+# The debugtap <Stanza> events captured so far, as {tap dir tag} triples.
+proc tapped {} {
+    set out {}
+    foreach e $::_emitted {
+        if {[lindex $e 0] ne "debugtap" || [lindex $e 1] ne "<Stanza>"} continue
+        set d [lrange $e 2 end]
+        lappend out [list [dict get $d -tap] [dict get $d -dir] [dict get [dict get $d -stanza] tag]]
+    }
+    return $out
+}
+
+# The registration's stream: the bareconn its session installed as `conn`.
+proc regconn {} { return [tacky register session -token ""].conn }
+
+# -- the registration stream -------------------------------------------------
+
+test debugtap-register-session-is-the-live-one {register session hands out the token's session object, whose conn is the pre-auth stream} \
+    {*}$reg_common -body {
+        set s [tacky register session -token ""]
+        list [expr {[info commands $s] ne ""}] [$s conn connState]
+    } -result {1 connecting}
+
+test debugtap-register-session-unknown-token {register session on a token with no registration is refused} \
+    {*}$reg_common -body {
+        tacky register session -token nope
+    } -returnCodes error -result {No registration session for token "nope"}
+
+test debugtap-on-a-registration-hooks-its-stream {a tap on a registration token sets the bareconn's -ondebugstanza} \
+    {*}$reg_common -body {
+        set before [[regconn] cget -ondebugstanza]
+        tacky debugtap on -token ""
+        list $before [expr {[[regconn] cget -ondebugstanza] ne ""}]
+    } -result {{} 1}
+
+test debugtap-write-goes-out-and-is-reported {a stanza written through the tap reaches the session and comes back as an out <Stanza>} \
+    {*}$reg_common -body {
+        set id [tacky debugtap on -token ""]
+        tacky debugtap write -tap $id -stanza [j iq -type get -id console-1 {j ping -ns urn:xmpp:ping}]
+        set h [mocksession::last]
+        list [xsearch [lindex [mocksession::sent $h] end] -get @id] [tapped]
+    } -result [list console-1 [list [list 1 out iq]]]
+
+test debugtap-inbound-stanza-is-reported {a stanza the session delivers is an in <Stanza> to every tap on the stream, and the registration query it draws an out one} \
+    {*}$reg_common -body {
+        set t1 [tacky debugtap on -token ""]
+        set t2 [tacky debugtap on -token ""]
+        mocksession::event [mocksession::last] [list type stanza h 0 \
+            node [j features {j register -ns http://jabber.org/features/iq-register}]]
+        tapped
+    } -result {{1 in features} {2 in features} {1 out iq} {2 out iq}}
+
+test debugtap-off-last-tap-unhooks {the last tap going off clears the hook; a second tap going off first leaves it in place} \
+    {*}$reg_common -body {
+        set t1 [tacky debugtap on -token ""]
+        set t2 [tacky debugtap on -token ""]
+        set conn [regconn]
+        tacky debugtap off -tap $t1
+        set mid [expr {[$conn cget -ondebugstanza] ne ""}]
+        tacky debugtap off -tap $t2
+        set after [$conn cget -ondebugstanza]
+        mocksession::event [mocksession::last] [list type stanza h 0 node [j features]]
+        list $mid $after [tapped]
+    } -result {1 {} {}}
+
+test debugtap-off-leaves-the-other-tap-reporting {a stanza after one of two taps went off is reported to the remaining one only} \
+    {*}$reg_common -body {
+        set t1 [tacky debugtap on -token ""]
+        set t2 [tacky debugtap on -token ""]
+        tacky debugtap off -tap $t1
+        mocksession::event [mocksession::last] [list type stanza h 0 node [j features]]
+        tapped
+    } -result {{2 in features}}
+
+test debugtap-off-unknown-tap-is-a-no-op {turning off a tap that does not exist changes nothing} \
+    {*}$reg_common -body {
+        set t1 [tacky debugtap on -token ""]
+        tacky debugtap off -tap 99
+        tacky debugtap off -tap $t1
+        tacky debugtap off -tap $t1
+        [regconn] cget -ondebugstanza
+    } -result {}
+
+# -- an account's stream -----------------------------------------------------
+
+test debugtap-account-tap-reports-both-directions {a tap on an account turns what its conn reports into <Stanza> events carrying the stanza} \
+    {*}$acc_common -body {
+        set id [tacky debugtap on -acc $acc]
+        set hook [[tacky client $acc].conn cget -ondebugstanza]
+        {*}$hook in [j message -from romeo@montague.lit -id m1 {j body -body hi}]
+        {*}$hook out [j presence]
+        set first [lindex $::_emitted [lsearch -index 0 $::_emitted debugtap]]
+        list [tapped] [xsearch [dict get [lrange $first 2 end] -stanza] -get @id]
+    } -result [list [list [list 1 in message] [list 1 out presence]] m1]
+
+test debugtap-account-report-after-off-is-dropped {a report that arrives after the account's last tap went off raises nothing} \
+    {*}$acc_common -body {
+        set id [tacky debugtap on -acc $acc]
+        set hook [[tacky client $acc].conn cget -ondebugstanza]
+        tacky debugtap off -tap $id
+        # A conn that had already taken the hook before it was cleared.
+        {*}$hook in [j presence]
+        list [[tacky client $acc].conn cget -ondebugstanza] [tapped]
+    } -result {{} {}}

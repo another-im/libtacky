@@ -1,0 +1,54 @@
+# What the taco remembers of the host's lifecycle words (taco.tcl `conn
+# set_active` / `conn set_online` with no -acc): `active` and `online` read the
+# last word back, and it is what a client built later starts from.
+# test_lifecycle.tcl shows the fan-out to the live accounts.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+
+# The taco behind the in-process front end.
+proc the_taco {} { return [info object namespace ::tacky]::taco }
+
+set common [tacky_env -mock conn -stub-emit 1 -extra-setup {
+    tacky account add -acc a@example.com -password pw
+    tacky account enable -acc a@example.com
+}]
+
+test taco-active-and-online-start-true {a fresh taco takes the host to be in the foreground and on a network} \
+    {*}$common -body {
+        list [[the_taco] active] [[the_taco] online]
+    } -result {1 1}
+
+test taco-active-remembers-set-active {active reads what conn set_active last said, as a 0 or a 1} \
+    {*}$common -body {
+        tacky conn set_active -active false
+        set off [[the_taco] active]
+        tacky conn set_active -active yes
+        list $off [[the_taco] active] [[the_taco] online]
+    } -result {0 1 1}
+
+test taco-online-remembers-set-online {online reads what conn set_online last said, and leaves active alone} \
+    {*}$common -body {
+        tacky conn set_online -online 0
+        set off [[the_taco] online]
+        set act [[the_taco] active]
+        tacky conn set_online -online 1
+        list $off $act [[the_taco] online]
+    } -result {0 1 1}
+
+test taco-online-is-kept-when-refused {a set_online that is refused leaves the remembered word as it was} \
+    {*}$common -body {
+        tacky conn set_online -online 0
+        catch {tacky conn set_online -online perhaps}
+        [the_taco] online
+    } -result 0
+
+test taco-online-without-accounts-still-remembers {with no live account the word is still kept for the first client} \
+    -setup {
+        tacky_type create ::tacky -media-backend datachannel -transfer builtin
+    } -cleanup {
+        tacky destroy
+    } -body {
+        set n [tacky conn set_online -online 0]
+        list $n [[the_taco] online]
+    } -result {0 0}

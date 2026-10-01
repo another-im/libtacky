@@ -1,0 +1,268 @@
+package require tcltest
+namespace import ::tcltest::*
+package require libtacky
+
+set common {
+    -setup   {tacky_type create ::tacky -media-backend datachannel}
+    -cleanup {tacky destroy}
+}
+
+proc ::_test_cb {result} {
+    lappend ::_cb $result
+}
+
+# -- get -------------------------------------------------------------------
+
+test setting-get-value {get returns stored value} \
+    {*}$common \
+    -body {
+        tacky setting set -key theme -value dark
+        tacky setting get -key theme
+    } -result {dark}
+
+test setting-get-missing {get returns empty string for missing key} \
+    {*}$common \
+    -body {
+        tacky setting get -key nonexistent
+    } -result {}
+
+test setting-get-command {get with -command calls back result} \
+    {*}$common \
+    -body {
+        tacky setting set -key lang -value en
+        set ::_cb {}
+        tacky setting get -key lang -command ::_test_cb
+        set ::_cb
+    } -result {en}
+
+test setting-get-missing-command {get with -command calls back empty string for missing key} \
+    {*}$common \
+    -body {
+        set ::_cb {}
+        tacky setting get -key missing -command ::_test_cb
+        set ::_cb
+    } -result {{}}
+
+# -- set -------------------------------------------------------------------
+
+test setting-set-insert {set inserts a new key} \
+    {*}$common \
+    -body {
+        tacky setting set -key color -value blue
+        tacky setting get -key color
+    } -result {blue}
+
+test setting-set-overwrite {set overwrites an existing key} \
+    {*}$common \
+    -body {
+        tacky setting set -key color -value blue
+        tacky setting set -key color -value red
+        tacky setting get -key color
+    } -result {red}
+
+# -- list ------------------------------------------------------------------
+
+test setting-list-empty {list returns empty when no settings} \
+    {*}$common \
+    -body {
+        tacky setting list
+    } -result {}
+
+test setting-list-populated {list returns all keys} \
+    {*}$common \
+    -body {
+        tacky setting set -key a -value 1
+        tacky setting set -key b -value 2
+        lsort [tacky setting list]
+    } -result {a b}
+
+test setting-list-command {list with -command calls back result} \
+    {*}$common \
+    -body {
+        tacky setting set -key x -value 1
+        set ::_cb {}
+        tacky setting list -command ::_test_cb
+        set ::_cb
+    } -result {x}
+
+# -- event -----------------------------------------------------------------
+
+test setting-event-changed {set emits setting <Changed> with correct args} \
+    {*}$common \
+    -body {
+        set ::_events {}
+        tacky listen setting <Changed> {apply {{ev} {
+            lappend ::_events $ev
+        }}}
+        tacky setting set -key font -value mono
+        set ::_events
+    } -result {{-key font -value mono}}
+
+# -- pull ------------------------------------------------------------------
+
+test setting-pull-emits-current {pull emits <Changed> with current value} \
+    {*}$common \
+    -body {
+        tacky setting set -key theme -value dark
+        set ::_events {}
+        tacky listen setting <Changed> {apply {{ev} {
+            lappend ::_events $ev
+        }}}
+        tacky setting pull -key theme
+        set ::_events
+    } -result {{-key theme -value dark}}
+
+test setting-pull-missing {pull emits <Changed> with empty value for absent key} \
+    {*}$common \
+    -body {
+        set ::_events {}
+        tacky listen setting <Changed> {apply {{ev} {
+            lappend ::_events $ev
+        }}}
+        tacky setting pull -key nope
+        set ::_events
+    } -result {{-key nope -value {}}}
+
+# -- observe ---------------------------------------------------------------
+
+test setting-observe-initial {observe fires once with the current value on subscribe} \
+    {*}$common \
+    -body {
+        tacky setting set -key theme -value dark
+        set ::_events {}
+        tacky observe setting <Changed> -key theme {apply {{ev} {
+            lappend ::_events $ev
+        }}}
+        set ::_events
+    } -result {{-key theme -value dark}}
+
+test setting-observe-initial-missing {observe fires with empty value for unset key} \
+    {*}$common \
+    -body {
+        set ::_events {}
+        tacky observe setting <Changed> -key blank {apply {{ev} {
+            lappend ::_events $ev
+        }}}
+        set ::_events
+    } -result {{-key blank -value {}}}
+
+test setting-observe-subsequent {observe continues to fire on later set} \
+    {*}$common \
+    -body {
+        tacky setting set -key theme -value dark
+        set ::_events {}
+        tacky observe setting <Changed> -key theme {apply {{ev} {
+            lappend ::_events $ev
+        }}}
+        tacky setting set -key theme -value light
+        set ::_events
+    } -result {{-key theme -value dark} {-key theme -value light}}
+
+test setting-observe-filter {observe -key filter ignores other keys} \
+    {*}$common \
+    -body {
+        tacky setting set -key theme -value dark
+        set ::_events {}
+        tacky observe setting <Changed> -key theme {apply {{ev} {
+            lappend ::_events $ev
+        }}}
+        tacky setting set -key lang -value en
+        tacky setting set -key theme -value light
+        set ::_events
+    } -result {{-key theme -value dark} {-key theme -value light}}
+
+test setting-observe-unlisten {unlisten by tag stops further dispatches} \
+    {*}$common \
+    -body {
+        tacky setting set -key theme -value dark
+        set ::_events {}
+        tacky observe -tag mytag setting <Changed> -key theme {apply {{ev} {
+            lappend ::_events $ev
+        }}}
+        tacky unlisten mytag
+        tacky setting set -key theme -value light
+        set ::_events
+    } -result {{-key theme -value dark}}
+
+# -- tls_ca_file: the user's trust anchor -------------------------------------
+
+test setting-tls-ca-file-reaches-every-connection {a readable tls_ca_file is handed to every client's conn beside -tls-ca} \
+    {*}$common \
+    -body {
+        set pem [makeFile "-----BEGIN CERTIFICATE-----\nAAECAwQF\n-----END CERTIFICATE-----\n" corp.pem]
+        set before [dict exists [[info object namespace ::tacky]::taco connOptions] -tls-ca]
+        tacky setting set -key tls_ca_file -value $pem
+        set after [dict get [[info object namespace ::tacky]::taco connOptions] -tls-ca]
+        removeFile corp.pem
+        list $before $after
+    } -result [list 0 [list [file join [temporaryDirectory] corp.pem]]]
+
+test setting-tls-ca-file-that-is-gone-is-left-out {a tls_ca_file that no longer reads is logged and the system's roots stand alone} \
+    {*}$common \
+    -body {
+        set warned {}
+        jlog configure -logproc {apply {{msg} {lappend ::warned $msg}}}
+        tacky setting set -key tls_ca_file -value /nonexistent/corp.pem
+        set opts [[info object namespace ::tacky]::taco connOptions]
+        jlog configure -logproc {apply {{msg} {}}}
+        list [dict exists $opts -tls-ca] [expr {[llength $::warned] > 0}]
+    } -result {0 1}
+
+test setting-tls-ca-file-configures-transfer {the setting reaches the transfer object's -ca-file as it is set, and "" takes it back} \
+    {*}$common \
+    -body {
+        set pem [makeFile "-----BEGIN CERTIFICATE-----\nAAECAwQF\n-----END CERTIFICATE-----\n" corp.pem]
+        set taco [info object namespace ::tacky]::taco
+        tacky setting set -key tls_ca_file -value $pem
+        set set [$taco transfer cget -ca-file]
+        tacky setting set -key tls_ca_file -value ""
+        set cleared [$taco transfer cget -ca-file]
+        removeFile corp.pem
+        list [expr {$set eq $pem}] $cleared
+    } -result {1 {}}
+
+test setting-tls-ca-file-reaches-built-clients {a client built before the setting learns it, and a withdrawn file leaves its conn} \
+    {*}$common \
+    -body {
+        set pem [makeFile "-----BEGIN CERTIFICATE-----\nAAECAwQF\n-----END CERTIFICATE-----\n" corp.pem]
+        tacky account add -acc user@example.com
+        set taco [info object namespace ::tacky]::taco
+        set client [$taco client user@example.com]
+        set before [$client cget -tls-ca]
+        tacky setting set -key tls_ca_file -value $pem
+        set after [$client cget -tls-ca]
+        tacky setting set -key tls_ca_file -value ""
+        set cleared [$client cget -tls-ca]
+        removeFile corp.pem
+        list $before [expr {$after eq [list $pem]}] $cleared
+    } -result {{} 1 {}}
+
+# -- per account through the installation's module ------------------------
+
+test setting-acc-scopes-to-the-account {-acc reads and writes that account's own settings, apart from the installation's and each other's} \
+    {*}$common \
+    -body {
+        tacky account add -acc a@example.com
+        tacky account add -acc b@example.com
+        tacky setting set -acc a@example.com -key profile_answered -value 1
+        list [tacky setting get -acc a@example.com -key profile_answered] \
+             [tacky setting get -acc b@example.com -key profile_answered] \
+             [tacky setting get -key profile_answered]
+    } -result {1 {} {}}
+
+test setting-acc-get-command-answers-once {a -command get with -acc calls back exactly once} \
+    {*}$common \
+    -body {
+        tacky account add -acc a@example.com
+        tacky setting set -acc a@example.com -key k -value v
+        set ::_cb {}
+        tacky setting get -acc a@example.com -key k -command ::_test_cb
+        set ::_cb
+    } -result {v}
+
+test setting-acc-unknown-account-is-an-error {-acc naming no account refuses} \
+    {*}$common \
+    -body {
+        catch {tacky setting get -acc nobody@example.com -key k} msg
+        set msg
+    } -result {Account does not exist: nobody@example.com}

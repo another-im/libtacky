@@ -1,0 +1,908 @@
+/*
+ * tackytls.c - Tcl 9 extension: TLS as a stacked channel, over tacky-core's
+ * sans-io rustls object (tacky_tls_*, src/ffi/tls.rs). The transport under
+ * the transfers' HTTP client (lib/tackyhttp, in Tcl over a plain socket,
+ * HTTP-TCL.md §2): the XMPP connection's own roots and anchors, from Tcl.
+ *
+ *   tacky::tls::import CHAN -servername HOST ?-cafile PATH? ?-pin SHA256?
+ *                           ?-ignore-until SECONDS?               -> CHAN
+ *   tacky::tls::socket ?-cafile PATH? ?-servername HOST? ?-pin SHA256?
+ *                      ?-ignore-until SECONDS? ?socket options...? HOST PORT
+ *                                                                  -> CHAN
+ *   tacky::tls::handshake CHAN   -> 1 done, 0 in progress; raises on failure
+ *   tacky::tls::status CHAN      -> dict {handshake done|pending protocol
+ *                                   cipher alpn server_name peer_closed error
+ *                                   certificate}
+ *
+ * -pin and -ignore-until are the certificates the user accepted for HOST
+ * although they do not verify (CERTPIN; tacky_tls_new_trusting): the SHA-256
+ * of the one leaf accepted, and/or the moment until which any failing
+ * certificate is. They are consulted only after the normal verification
+ * refused, and the handshake signature is checked as always. `certificate`
+ * in the status is "" or, after a refusal, the refused leaf's report: a
+ * dict {host reason sha256 subject issuer not_before not_after detail}.
+ *
+ * `socket` is `::socket` (options passed through, -async included) and then
+ * `import -servername HOST`: what `http::register https 443
+ * tacky::tls::socket` calls. `-server` is refused: this is a client.
+ *
+ * The channel. A transform in the manner of `zlib push` and tcltls: the
+ * layer below is any byte channel, normally a TCP socket. The input proc
+ * reads ciphertext below with Tcl_ReadRaw, feeds it and answers plaintext;
+ * the output proc hands plaintext to rustls and writes what it produced
+ * below with Tcl_WriteRaw. The handshake is driven by I/O: a first read or
+ * write, `tacky::tls::handshake`, or (with an interest registered) the
+ * readable events below. Non-blocking mode works: EAGAIN is EAGAIN, and
+ * ciphertext the socket would not take waits here, watched for writable.
+ *
+ * Events. The watch proc forwards the interest from above, plus writable
+ * while ciphertext waits and readable while the handshake does; the handler
+ * proc (the events below) flushes, advances a handshake, and passes up only
+ * what is true above: readable when there is or may be plaintext (or an
+ * error or the end to report), writable when a write would be taken.
+ * Plaintext rustls already holds raises no event below, so a zero-length
+ * timer announces it, as zlib's transform does for its buffered output.
+ *
+ * Errors. A TLS failure (a certificate that does not verify, a bad record,
+ * an alert, a truncated stream) is a channel error whose message names the
+ * reason and whose -errorcode is {ATCL tackytls 2 TLS}: `read`, `gets`,
+ * `puts` and `flush` raise it, and the http package reports it as the
+ * transfer's error. The commands raise with -errorcode
+ * {ATCL tackytls <code> <NAME>}: ARG, TLS, PANIC, UNAVAILABLE, IO (the
+ * channel below failed, errno's message), BAD_CHANNEL (not a TLS channel).
+ *
+ * Close. A full close queues close_notify and writes it below behind any
+ * ciphertext still held here, waiting for the socket at most CLOSE_FLUSH_MS
+ * (a non-blocking write is done once rustls has its plaintext, so a close
+ * right after one must still send it), then the whole stack closes.
+ * Half-closes are refused (EINVAL), as `zlib push` refuses them.
+ *
+ * Built with -DUSE_TCL_STUBS against the Tcl 9 stub library (ROBOTS.md §7.1).
+ */
+#include <errno.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#ifndef _WIN32
+#include <poll.h>
+#endif
+
+#include "another_tcl.h"
+#include "atcl_json.h"
+#include "tackytls.h"
+
+#define PKG "tackytls"
+#define PKG_VERSION "0.1"
+
+/* One read below: a whole TLS record (16 KiB and its overhead) fits. */
+#define READ_CHUNK 18432
+/* Non-blocking backpressure: ciphertext waiting for the socket, and
+ * plaintext held for a handshake still running, beyond which a write
+ * answers EAGAIN. */
+#define OUT_HIGH (256 * 1024)
+#define HS_HIGH (64 * 1024)
+/* How long a close waits for the socket to take what this layer holds. */
+#define CLOSE_FLUSH_MS 3000
+
+typedef struct {
+    Tcl_Channel self;          /* this layer */
+    Tcl_Channel parent;        /* the channel below */
+    TackyTls *tls;
+    int upmask;                /* the interest from above */
+    int nonblocking;
+    int below_eof;             /* the channel below reached its end */
+    int failed;                /* a TLS failure stands; message in error */
+    int below_errno;           /* a write below failed: the errno stands */
+    Tcl_Obj *error;
+    unsigned char *out;        /* ciphertext the channel below has not taken */
+    size_t out_off, out_len, out_cap;
+    size_t hs_plain;           /* plaintext written while handshaking */
+    int busy;                  /* inside a raw read or write below */
+    Tcl_TimerToken timer;
+} tls_chan;
+
+static const Tcl_ChannelType TlsChannelType;
+
+/* ------------------------------------------------------------------------- */
+/* Errors                                                                      */
+
+static const char *
+code_name(int rc)
+{
+    switch (rc) {
+    case TACKY_TLS_E_ARG:         return "ARG";
+    case TACKY_TLS_E_TLS:         return "TLS";
+    case TACKY_TLS_E_PANIC:       return "PANIC";
+    case TACKY_TLS_E_UNAVAILABLE: return "UNAVAILABLE";
+    default:                      return "OTHER";
+    }
+}
+
+static int
+tls_fail(Tcl_Interp *interp, int rc)
+{
+    return atcl_error(interp, PKG, rc, code_name(rc), tacky_tls_last_error());
+}
+
+/* Record the standing failure: the message is the library's last error. */
+static void
+set_failed(tls_chan *c)
+{
+    if (c->failed) return;
+    c->failed = 1;
+    c->error = Tcl_NewStringObj(tacky_tls_last_error(), -1);
+    Tcl_IncrRefCount(c->error);
+}
+
+static void
+set_failed_msg(tls_chan *c, const char *msg)
+{
+    if (c->failed) return;
+    c->failed = 1;
+    c->error = Tcl_NewStringObj(msg, -1);
+    Tcl_IncrRefCount(c->error);
+}
+
+/* The failure as the channel's error (the message a read or write raises,
+ * with the ATCL errorcode), and -1 with EIO for the generic layer. Only
+ * from inside a driver proc. */
+static int
+report_failure(tls_chan *c, int *errorCodePtr)
+{
+    Tcl_Obj *opts = Tcl_NewListObj(0, NULL);
+    Tcl_Obj *ec = Tcl_NewListObj(0, NULL);
+    Tcl_ListObjAppendElement(NULL, ec, Tcl_NewStringObj("ATCL", -1));
+    Tcl_ListObjAppendElement(NULL, ec, Tcl_NewStringObj(PKG, -1));
+    Tcl_ListObjAppendElement(NULL, ec, Tcl_NewIntObj(TACKY_TLS_E_TLS));
+    Tcl_ListObjAppendElement(NULL, ec, Tcl_NewStringObj("TLS", -1));
+    Tcl_ListObjAppendElement(NULL, opts, Tcl_NewStringObj("-code", -1));
+    Tcl_ListObjAppendElement(NULL, opts, Tcl_NewIntObj(TCL_ERROR));
+    Tcl_ListObjAppendElement(NULL, opts, Tcl_NewStringObj("-level", -1));
+    Tcl_ListObjAppendElement(NULL, opts, Tcl_NewIntObj(0));
+    Tcl_ListObjAppendElement(NULL, opts, Tcl_NewStringObj("-errorcode", -1));
+    Tcl_ListObjAppendElement(NULL, opts, ec);
+    Tcl_ListObjAppendElement(NULL, opts, c->error ? c->error : Tcl_NewStringObj("tls: failed", -1));
+    Tcl_SetChannelError(c->self, opts);
+    *errorCodePtr = EIO;
+    return -1;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Ciphertext out and in                                                      */
+
+/* Move what rustls has to send into c->out. */
+static void
+take_all(tls_chan *c)
+{
+    uint8_t *p = NULL;
+    size_t n = 0;
+    if (tacky_tls_take(c->tls, &p, &n) != TACKY_TLS_OK || p == NULL) return;
+    if (c->out_off > 0 && c->out_off == c->out_len) {
+        c->out_off = c->out_len = 0;
+    }
+    if (c->out_len + n > c->out_cap) {
+        size_t cap = c->out_cap ? c->out_cap : 16384;
+        if (c->out_off > 0) {
+            memmove(c->out, c->out + c->out_off, c->out_len - c->out_off);
+            c->out_len -= c->out_off;
+            c->out_off = 0;
+        }
+        while (cap < c->out_len + n) cap *= 2;
+        if (cap != c->out_cap) {
+            c->out = (unsigned char *) Tcl_Realloc(c->out, cap);
+            c->out_cap = cap;
+        }
+    }
+    memcpy(c->out + c->out_len, p, n);
+    c->out_len += n;
+    tacky_tls_free(p, n);
+}
+
+static size_t
+out_pending(const tls_chan *c)
+{
+    return c->out_len - c->out_off;
+}
+
+/* Write the waiting ciphertext below. 1 all written, 0 the channel below
+ * would block (the rest waits), -1 it failed (*err its errno). */
+static int
+flush_below(tls_chan *c, int *err)
+{
+    /* The channel below can notify from inside a raw call (a TCP socket
+     * finishing its async connect does), which reaches this layer's handler
+     * and would write the same bytes again: a nested call does nothing. */
+    if (c->busy) return 0;
+    if (c->below_errno) { *err = c->below_errno; return -1; }
+    take_all(c);
+    while (out_pending(c) > 0) {
+        size_t want = out_pending(c);
+        Tcl_Size n;
+        c->busy = 1;
+        n = Tcl_WriteRaw(c->parent, (const char *) c->out + c->out_off,
+                         (Tcl_Size) (want > (1u << 30) ? (1u << 30) : want));
+        c->busy = 0;
+        if (n < 0) {
+            int e = Tcl_GetErrno();
+            if (e == EAGAIN || e == EWOULDBLOCK) return 0;
+            /* It stands: the ciphertext can never go out, and an event
+             * handler that dropped it kept asking for writable on a socket
+             * in an error state, which is writable every pass. */
+            c->below_errno = e ? e : EIO;
+            *err = c->below_errno;
+            return -1;
+        }
+        if (n == 0) return 0;
+        c->out_off += (size_t) n;
+    }
+    c->out_off = c->out_len = 0;
+    return 1;
+}
+
+/* One read below, fed to rustls. 1 something was fed, 0 nothing there yet,
+ * 2 the channel below is at its end (and rustls has been told), -1 a
+ * failure: *err an errno from below, or c->failed for TLS. */
+static int
+read_below(tls_chan *c, int *err)
+{
+    char buf[READ_CHUNK];
+    Tcl_Size n;
+    if (c->below_eof) return 2;
+    if (c->busy) return 0;     /* nested, as in flush_below */
+    c->busy = 1;
+    n = Tcl_ReadRaw(c->parent, buf, (Tcl_Size) sizeof buf);
+    c->busy = 0;
+    if (n < 0) {
+        int e = Tcl_GetErrno();
+        if (e == EAGAIN || e == EWOULDBLOCK) return 0;
+        *err = e ? e : EIO;
+        return -1;
+    }
+    if (n == 0) {
+        if (!Tcl_Eof(c->parent)) return 0;
+        c->below_eof = 1;
+        if (tacky_tls_eof(c->tls) != TACKY_TLS_OK) {
+            set_failed(c);
+            *err = EIO;
+            return -1;
+        }
+        return 2;
+    }
+    if (tacky_tls_feed(c->tls, (const uint8_t *) buf, (size_t) n) != TACKY_TLS_OK) {
+        int ignored;
+        set_failed(c);
+        (void) flush_below(c, &ignored);   /* the alert, if the socket takes it */
+        *err = EIO;
+        return -1;
+    }
+    return 1;
+}
+
+static int
+handshaking(const tls_chan *c)
+{
+    int st = tacky_tls_state(c->tls);
+    return st >= 0 && (st & TACKY_TLS_HANDSHAKING);
+}
+
+/* Advance the handshake: 1 done, 0 still running (non-blocking and nothing
+ * more to read), -1 failed (*err, or c->failed). Blocking, it runs to the
+ * end. */
+static int
+drive_handshake(tls_chan *c, int blocking, int *err)
+{
+    for (;;) {
+        int r;
+        if (c->failed) { *err = EIO; return -1; }
+        if (flush_below(c, err) < 0) return -1;
+        if (!handshaking(c)) return 1;
+        r = read_below(c, err);
+        if (r < 0) return -1;
+        if (r == 2) {
+            set_failed_msg(c, "tls: the connection closed during the handshake");
+            *err = EIO;
+            return -1;
+        }
+        if (r == 0 && !blocking) return 0;
+    }
+}
+
+/* ------------------------------------------------------------------------- */
+/* Events                                                                      */
+
+static void
+timer_kill(tls_chan *c)
+{
+    if (c->timer) {
+        Tcl_DeleteTimerHandler(c->timer);
+        c->timer = NULL;
+    }
+}
+
+static void
+timer_run(void *cd)
+{
+    tls_chan *c = (tls_chan *) cd;
+    c->timer = NULL;
+    Tcl_NotifyChannel(c->self, TCL_READABLE);
+}
+
+/* Tell the channel below what this layer needs from it, and arm the timer
+ * for what it holds already. */
+static void
+update_watch(tls_chan *c)
+{
+    int st = tacky_tls_state(c->tls);
+    int below = 0;
+    Tcl_DriverWatchProc *watch;
+    if (st < 0) st = 0;
+    if (c->upmask & TCL_READABLE) below |= TCL_READABLE;
+    if ((st & TACKY_TLS_HANDSHAKING) && c->upmask) below |= TCL_READABLE;
+    if (!c->below_errno && (out_pending(c) > 0 || (st & TACKY_TLS_WANTS_WRITE))) below |= TCL_WRITABLE;
+    if ((c->upmask & TCL_WRITABLE) && !c->below_errno) {
+        if (!(st & TACKY_TLS_HANDSHAKING) || c->hs_plain < HS_HIGH) {
+            below |= TCL_WRITABLE;
+        } else {
+            below |= TCL_READABLE;
+        }
+    }
+    watch = Tcl_ChannelWatchProc(Tcl_GetChannelType(c->parent));
+    if (watch) watch(Tcl_GetChannelInstanceData(c->parent), below);
+    if ((c->upmask & TCL_READABLE)
+        && ((st & (TACKY_TLS_HAS_PLAINTEXT | TACKY_TLS_FAILED)) || c->failed || c->below_eof
+            || c->below_errno)) {
+        if (!c->timer) c->timer = Tcl_CreateTimerHandler(0, timer_run, c);
+    } else {
+        timer_kill(c);
+    }
+}
+
+static void
+TlsWatch(void *cd, int mask)
+{
+    tls_chan *c = (tls_chan *) cd;
+    c->upmask = mask & (TCL_READABLE | TCL_WRITABLE | TCL_EXCEPTION);
+    update_watch(c);
+}
+
+/* An event from below: flush, advance a handshake, pass up what is true. */
+static int
+TlsHandler(void *cd, int mask)
+{
+    tls_chan *c = (tls_chan *) cd;
+    int err = 0, up = 0, st;
+    if (c->busy) {
+        /* From inside a raw call below: pass the event on, touch nothing. */
+        return mask & c->upmask;
+    }
+    timer_kill(c);
+    if (mask & TCL_WRITABLE) (void) flush_below(c, &err);
+    /* The handshake's records are read here, so a host that waits for
+     * readable to call tacky::tls::handshake still hears of each step (its
+     * read answers EAGAIN meanwhile), and one waiting for writable hears
+     * of the end. */
+    if ((mask & TCL_READABLE) && !c->failed && handshaking(c)) {
+        int r = drive_handshake(c, 0, &err);
+        if (r < 0) {
+            up |= c->upmask & (TCL_READABLE | TCL_WRITABLE);
+        } else if (r == 1) {
+            up |= c->upmask & TCL_WRITABLE;
+        }
+    }
+    st = tacky_tls_state(c->tls);
+    if (st < 0) st = 0;
+    if ((mask & TCL_READABLE) && (c->upmask & TCL_READABLE)) up |= TCL_READABLE;
+    if ((mask & TCL_WRITABLE) && (c->upmask & TCL_WRITABLE)
+        && (!(st & TACKY_TLS_HANDSHAKING) || c->hs_plain < HS_HIGH)
+        && out_pending(c) < OUT_HIGH) {
+        up |= TCL_WRITABLE;
+    }
+    if (c->failed || c->below_errno) up |= c->upmask & (TCL_READABLE | TCL_WRITABLE);
+    up |= mask & c->upmask & TCL_EXCEPTION;
+    update_watch(c);
+    return up;
+}
+
+/* ------------------------------------------------------------------------- */
+/* The driver                                                                  */
+
+static int
+TlsInput(void *cd, char *buf, int toRead, int *errorCodePtr)
+{
+    tls_chan *c = (tls_chan *) cd;
+    *errorCodePtr = 0;
+    if (toRead <= 0) return 0;
+    if (c->below_errno) {
+        *errorCodePtr = c->below_errno;
+        return -1;
+    }
+    for (;;) {
+        size_t got = 0;
+        int err = 0, r;
+        int rc = tacky_tls_read(c->tls, (uint8_t *) buf, (size_t) toRead, &got);
+        if (rc == TACKY_TLS_OK) return (int) got;
+        if (rc == TACKY_TLS_EOF) return 0;
+        if (rc != TACKY_TLS_WOULDBLOCK) {
+            set_failed(c);
+            return report_failure(c, errorCodePtr);
+        }
+        if (c->failed) return report_failure(c, errorCodePtr);
+        if (c->below_eof) {
+            /* The end below was told and the library still has nothing to
+             * say about it: no close_notify came, and nothing more will.
+             * Reading again would only spin. */
+            set_failed_msg(c, "tls: the connection closed without close_notify (truncated)");
+            return report_failure(c, errorCodePtr);
+        }
+        /* Nothing yet: what is owed goes out first (the handshake's
+         * answers), then the channel below is read. */
+        if (flush_below(c, &err) < 0) {
+            *errorCodePtr = err;
+            return -1;
+        }
+        r = read_below(c, &err);
+        if (r < 0) {
+            if (c->failed) return report_failure(c, errorCodePtr);
+            *errorCodePtr = err;
+            return -1;
+        }
+        if (r == 0 && c->nonblocking) {
+            (void) flush_below(c, &err);
+            update_watch(c);
+            *errorCodePtr = EAGAIN;
+            return -1;
+        }
+        /* 1: fed, read again; 2: the end, the next read says how it ended. */
+    }
+}
+
+static int
+TlsOutput(void *cd, const char *buf, int toWrite, int *errorCodePtr)
+{
+    tls_chan *c = (tls_chan *) cd;
+    int err = 0, was_hs;
+    *errorCodePtr = 0;
+    if (c->failed) return report_failure(c, errorCodePtr);
+    if (c->below_errno) {
+        *errorCodePtr = c->below_errno;
+        return -1;
+    }
+    if (toWrite <= 0) return 0;
+    if (handshaking(c)) {
+        int r = drive_handshake(c, !c->nonblocking, &err);
+        if (r < 0) {
+            if (c->failed) return report_failure(c, errorCodePtr);
+            *errorCodePtr = err;
+            return -1;
+        }
+        if (r == 0 && c->hs_plain >= HS_HIGH) {
+            update_watch(c);
+            *errorCodePtr = EAGAIN;
+            return -1;
+        }
+    }
+    if (c->nonblocking && out_pending(c) >= OUT_HIGH) {
+        if (flush_below(c, &err) < 0) {
+            *errorCodePtr = err;
+            return -1;
+        }
+        if (out_pending(c) >= OUT_HIGH) {
+            update_watch(c);
+            *errorCodePtr = EAGAIN;
+            return -1;
+        }
+    }
+    was_hs = handshaking(c);
+    if (tacky_tls_write(c->tls, (const uint8_t *) buf, (size_t) toWrite) != TACKY_TLS_OK) {
+        set_failed(c);
+        return report_failure(c, errorCodePtr);
+    }
+    if (was_hs) c->hs_plain += (size_t) toWrite;
+    for (;;) {
+        int r = flush_below(c, &err);
+        if (r < 0) {
+            *errorCodePtr = err;
+            return -1;
+        }
+        if (r == 1 || c->nonblocking) break;
+    }
+    update_watch(c);
+    return toWrite;
+}
+
+/* The ciphertext this layer holds when the stack closes: a non-blocking
+ * write answers once its plaintext is in rustls, so up to OUT_HIGH of it
+ * can still be here, and Tcl's background flush only knows the generic
+ * buffer -- one try and a free cut the stream short. It goes out now,
+ * waiting for the socket below (poll on its fd, or short sleeps for a
+ * channel with none) for at most CLOSE_FLUSH_MS, so a peer that stopped
+ * reading costs a bounded wait and not a hang. */
+static Tcl_WideInt
+now_us(void)
+{
+    Tcl_Time t;
+    Tcl_GetTime(&t);
+    return (Tcl_WideInt) t.sec * 1000000 + t.usec;
+}
+
+static void
+flush_on_close(tls_chan *c)
+{
+    Tcl_WideInt deadline = now_us() + (Tcl_WideInt) CLOSE_FLUSH_MS * 1000;
+    int err = 0;
+#ifndef _WIN32
+    void *h = NULL;
+    int fd = -1;
+    if (Tcl_GetChannelHandle(c->parent, TCL_WRITABLE, &h) == TCL_OK) fd = (int) (intptr_t) h;
+#endif
+    for (;;) {
+        Tcl_WideInt left;
+        if (flush_below(c, &err) != 0) return;
+        left = deadline - now_us();
+        if (left <= 0) return;
+#ifndef _WIN32
+        if (fd >= 0) {
+            struct pollfd p = { fd, POLLOUT, 0 };
+            int ms = (int) (left / 1000) + 1;
+            if (poll(&p, 1, ms > 100 ? 100 : ms) < 0 && errno != EINTR) return;
+            continue;
+        }
+#endif
+        Tcl_Sleep(10);
+    }
+}
+
+static int
+TlsClose2(void *cd, Tcl_Interp *interp, int flags)
+{
+    tls_chan *c = (tls_chan *) cd;
+    (void) interp;
+    if ((flags & (TCL_CLOSE_READ | TCL_CLOSE_WRITE)) != 0) return EINVAL;
+    timer_kill(c);
+    if (!c->failed) {
+        /* close_notify behind whatever ciphertext is still here. */
+        (void) tacky_tls_close(c->tls);
+    }
+    flush_on_close(c);
+    tacky_tls_destroy(c->tls);
+    if (c->error) Tcl_DecrRefCount(c->error);
+    if (c->out) Tcl_Free(c->out);
+    Tcl_Free(c);
+    return 0;
+}
+
+static int
+TlsBlockMode(void *cd, int mode)
+{
+    tls_chan *c = (tls_chan *) cd;
+    /* Tcl sets the mode of every layer of the stack itself. */
+    c->nonblocking = (mode == TCL_MODE_NONBLOCKING);
+    return 0;
+}
+
+static int
+TlsSetOption(void *cd, Tcl_Interp *interp, const char *name, const char *value)
+{
+    tls_chan *c = (tls_chan *) cd;
+    Tcl_DriverSetOptionProc *p = Tcl_ChannelSetOptionProc(Tcl_GetChannelType(c->parent));
+    if (p) return p(Tcl_GetChannelInstanceData(c->parent), interp, name, value);
+    return Tcl_BadChannelOption(interp, name, "");
+}
+
+/* Every driver option is the one below's (-peername, -sockname, -error,
+ * ...): what the http package asks of a socket. */
+static int
+TlsGetOption(void *cd, Tcl_Interp *interp, const char *name, Tcl_DString *ds)
+{
+    tls_chan *c = (tls_chan *) cd;
+    Tcl_DriverGetOptionProc *p = Tcl_ChannelGetOptionProc(Tcl_GetChannelType(c->parent));
+    if (p) return p(Tcl_GetChannelInstanceData(c->parent), interp, name, ds);
+    if (name == NULL) return TCL_OK;
+    return Tcl_BadChannelOption(interp, name, "");
+}
+
+static int
+TlsGetHandle(void *cd, int direction, void **handlePtr)
+{
+    tls_chan *c = (tls_chan *) cd;
+    return Tcl_GetChannelHandle(c->parent, direction, handlePtr);
+}
+
+static const Tcl_ChannelType TlsChannelType = {
+    "tackytls",
+    TCL_CHANNEL_VERSION_5,
+    NULL,                 /* closeProc: close2Proc only */
+    TlsInput,
+    TlsOutput,
+    NULL,                 /* seekProc */
+    TlsSetOption,
+    TlsGetOption,
+    TlsWatch,
+    TlsGetHandle,
+    TlsClose2,
+    TlsBlockMode,
+    NULL,                 /* flushProc */
+    TlsHandler,
+    NULL,                 /* wideSeekProc */
+    NULL,                 /* threadActionProc */
+    NULL,                 /* truncateProc */
+};
+
+/* ------------------------------------------------------------------------- */
+/* Commands                                                                    */
+
+/* The TLS layer of the channel named by obj (the top or any layer below
+ * it), or NULL with a BAD_CHANNEL error. */
+static tls_chan *
+find_layer(Tcl_Interp *interp, Tcl_Obj *obj)
+{
+    int mode;
+    Tcl_Channel ch = Tcl_GetChannel(interp, Tcl_GetString(obj), &mode);
+    if (!ch) return NULL;
+    /* Tcl_GetChannel answers the bottom of a stack. */
+    for (ch = Tcl_GetTopChannel(ch); ch; ch = Tcl_GetStackedChannel(ch)) {
+        if (Tcl_GetChannelType(ch) == &TlsChannelType) {
+            return (tls_chan *) Tcl_GetChannelInstanceData(ch);
+        }
+    }
+    atcl_error(interp, PKG, TACKY_TLS_E_ARG, "BAD_CHANNEL", "not a TLS channel");
+    return NULL;
+}
+
+/* Stack a TLS client layer on `ch` for `server` (with `cafile`, or NULL).
+ * TCL_OK with the channel's name as the result. */
+/* The certificate options of import and socket: -pin and -ignore-until. */
+typedef struct { const char *pin, *until; } trust_opts;
+
+static int
+trust_opt(const char *opt, Tcl_Obj *val, trust_opts *t)
+{
+    if (strcmp(opt, "-pin") == 0) { t->pin = Tcl_GetString(val); return 1; }
+    if (strcmp(opt, "-ignore-until") == 0) { t->until = Tcl_GetString(val); return 1; }
+    return 0;
+}
+
+/* The one-entry overrides array for `server`, or "" for none. */
+static int
+trust_json(Tcl_Interp *interp, const char *server, const trust_opts *t, Tcl_DString *ds)
+{
+    Tcl_WideInt secs;
+    Tcl_Obj *o;
+    char num[48];
+    int has_pin = t->pin && *t->pin, has_until = t->until && *t->until;
+    if (!has_pin && !has_until) return TCL_OK;
+    Tcl_DStringAppend(ds, "[{\"host\":", -1);
+    o = Tcl_NewStringObj(server, -1);
+    Tcl_IncrRefCount(o);
+    json_string(ds, o);
+    Tcl_DecrRefCount(o);
+    if (has_pin) {
+        Tcl_DStringAppend(ds, ",\"sha256\":", -1);
+        o = Tcl_NewStringObj(t->pin, -1);
+        Tcl_IncrRefCount(o);
+        json_string(ds, o);
+        Tcl_DecrRefCount(o);
+    }
+    if (has_until) {
+        o = Tcl_NewStringObj(t->until, -1);
+        Tcl_IncrRefCount(o);
+        if (Tcl_GetWideIntFromObj(NULL, o, &secs) != TCL_OK || secs < 0) {
+            Tcl_DecrRefCount(o);
+            return atcl_error(interp, PKG, TACKY_TLS_E_ARG, "ARG", "-ignore-until takes seconds since the epoch");
+        }
+        Tcl_DecrRefCount(o);
+        snprintf(num, sizeof num, ",\"ignore_until\":%lld", (long long) secs);
+        Tcl_DStringAppend(ds, num, -1);
+    }
+    Tcl_DStringAppend(ds, "}]", 2);
+    return TCL_OK;
+}
+
+static int
+do_import(Tcl_Interp *interp, Tcl_Channel ch, const char *server, const char *cafile, const trust_opts *trust)
+{
+    TackyTls *t = NULL;
+    tls_chan *c;
+    Tcl_DString ds;
+    Tcl_Channel top;
+    int mode;
+    int rc;
+    /* The layer this one goes on: the current top (Tcl_GetChannel answers
+     * the bottom). */
+    ch = Tcl_GetTopChannel(ch);
+    mode = Tcl_GetChannelMode(ch) & (TCL_READABLE | TCL_WRITABLE);
+    if (mode != (TCL_READABLE | TCL_WRITABLE)) {
+        return atcl_error(interp, PKG, TACKY_TLS_E_ARG, "ARG", "the channel must be readable and writable");
+    }
+    Tcl_DStringInit(&ds);
+    if (trust_json(interp, server, trust, &ds) != TCL_OK) {
+        Tcl_DStringFree(&ds);
+        return TCL_ERROR;
+    }
+    rc = tacky_tls_new_trusting(server, cafile, Tcl_DStringValue(&ds), &t);
+    Tcl_DStringFree(&ds);
+    if (rc != TACKY_TLS_OK) return tls_fail(interp, rc);
+    c = (tls_chan *) Tcl_Alloc(sizeof *c);
+    memset(c, 0, sizeof *c);
+    c->tls = t;
+    c->parent = ch;
+    Tcl_DStringInit(&ds);
+    if (Tcl_GetChannelOption(NULL, ch, "-blocking", &ds) == TCL_OK) {
+        c->nonblocking = strcmp(Tcl_DStringValue(&ds), "0") == 0;
+    }
+    Tcl_DStringFree(&ds);
+    top = Tcl_StackChannel(interp, &TlsChannelType, c, mode, ch);
+    if (!top) {
+        tacky_tls_destroy(t);
+        Tcl_Free(c);
+        return TCL_ERROR;
+    }
+    c->self = top;
+    Tcl_SetObjResult(interp, Tcl_NewStringObj(Tcl_GetChannelName(top), -1));
+    return TCL_OK;
+}
+
+static int
+ImportCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    const char *server = NULL, *cafile = NULL;
+    trust_opts trust = {NULL, NULL};
+    Tcl_Channel ch;
+    int mode;
+    Tcl_Size i;
+    (void) cd;
+    if (objc < 2 || objc % 2 != 0) {
+        Tcl_WrongNumArgs(interp, 1, objv, "channel -servername host ?-cafile path? ?-pin sha256? ?-ignore-until seconds?");
+        return TCL_ERROR;
+    }
+    for (i = 2; i < objc; i += 2) {
+        const char *opt = Tcl_GetString(objv[i]);
+        if (strcmp(opt, "-servername") == 0) {
+            server = Tcl_GetString(objv[i + 1]);
+        } else if (strcmp(opt, "-cafile") == 0) {
+            cafile = Tcl_GetString(objv[i + 1]);
+        } else if (trust_opt(opt, objv[i + 1], &trust)) {
+            continue;
+        } else {
+            char msg[200];
+            snprintf(msg, sizeof msg, "unknown option \"%.100s\": must be -servername, -cafile, -pin or -ignore-until", opt);
+            return atcl_error(interp, PKG, TACKY_TLS_E_ARG, "ARG", msg);
+        }
+    }
+    if (!server || !*server) {
+        return atcl_error(interp, PKG, TACKY_TLS_E_ARG, "ARG", "-servername is required");
+    }
+    ch = Tcl_GetChannel(interp, Tcl_GetString(objv[1]), &mode);
+    if (!ch) return TCL_ERROR;
+    return do_import(interp, ch, server, cafile, &trust);
+}
+
+static int
+SocketCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    const char *server = NULL, *cafile = NULL;
+    trust_opts trust = {NULL, NULL};
+    Tcl_Obj *cmd;
+    Tcl_Channel ch;
+    Tcl_Size i;
+    int mode, code;
+    (void) cd;
+    if (objc < 3) {
+        Tcl_WrongNumArgs(interp, 1, objv, "?-cafile path? ?-servername host? ?-pin sha256? ?-ignore-until seconds? ?options...? host port");
+        return TCL_ERROR;
+    }
+    cmd = Tcl_NewListObj(0, NULL);
+    Tcl_IncrRefCount(cmd);
+    Tcl_ListObjAppendElement(NULL, cmd, Tcl_NewStringObj("::socket", -1));
+    for (i = 1; i < objc - 2; i++) {
+        const char *opt = Tcl_GetString(objv[i]);
+        if ((strcmp(opt, "-cafile") == 0 || strcmp(opt, "-servername") == 0) && i + 1 < objc - 2) {
+            if (opt[1] == 'c') cafile = Tcl_GetString(objv[i + 1]);
+            else server = Tcl_GetString(objv[i + 1]);
+            i++;
+        } else if (i + 1 < objc - 2 && trust_opt(opt, objv[i + 1], &trust)) {
+            i++;
+        } else if (strcmp(opt, "-server") == 0) {
+            Tcl_DecrRefCount(cmd);
+            return atcl_error(interp, PKG, TACKY_TLS_E_ARG, "ARG", "tacky::tls::socket is a client: no -server");
+        } else {
+            Tcl_ListObjAppendElement(NULL, cmd, objv[i]);
+        }
+    }
+    Tcl_ListObjAppendElement(NULL, cmd, objv[objc - 2]);
+    Tcl_ListObjAppendElement(NULL, cmd, objv[objc - 1]);
+    if (!server) server = Tcl_GetString(objv[objc - 2]);
+    code = Tcl_EvalObjEx(interp, cmd, TCL_EVAL_DIRECT);
+    Tcl_DecrRefCount(cmd);
+    if (code != TCL_OK) return code;
+    ch = Tcl_GetChannel(interp, Tcl_GetString(Tcl_GetObjResult(interp)), &mode);
+    if (!ch) return TCL_ERROR;
+    if (do_import(interp, ch, server, cafile, &trust) != TCL_OK) {
+        Tcl_Obj *saved = Tcl_GetObjResult(interp);
+        Tcl_Obj *opts;
+        Tcl_IncrRefCount(saved);
+        opts = Tcl_GetReturnOptions(interp, TCL_ERROR);
+        Tcl_IncrRefCount(opts);
+        Tcl_UnregisterChannel(interp, ch);
+        Tcl_SetObjResult(interp, saved);
+        Tcl_SetReturnOptions(interp, opts);
+        Tcl_DecrRefCount(saved);
+        Tcl_DecrRefCount(opts);
+        return TCL_ERROR;
+    }
+    return TCL_OK;
+}
+
+static int
+HandshakeCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    tls_chan *c;
+    int err = 0, r;
+    (void) cd;
+    if (objc != 2) {
+        Tcl_WrongNumArgs(interp, 1, objv, "channel");
+        return TCL_ERROR;
+    }
+    c = find_layer(interp, objv[1]);
+    if (!c) return TCL_ERROR;
+    r = drive_handshake(c, !c->nonblocking, &err);
+    update_watch(c);
+    if (r < 0) {
+        if (c->failed) {
+            return atcl_error(interp, PKG, TACKY_TLS_E_TLS, "TLS", Tcl_GetString(c->error));
+        }
+        Tcl_SetErrno(err);
+        return atcl_error(interp, PKG, err, "IO", Tcl_ErrnoMsg(err));
+    }
+    Tcl_SetObjResult(interp, Tcl_NewBooleanObj(r == 1));
+    return TCL_OK;
+}
+
+static int
+StatusCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    tls_chan *c;
+    uint8_t *p = NULL;
+    size_t n = 0;
+    Tcl_Obj *d;
+    int rc;
+    (void) cd;
+    if (objc != 2) {
+        Tcl_WrongNumArgs(interp, 1, objv, "channel");
+        return TCL_ERROR;
+    }
+    c = find_layer(interp, objv[1]);
+    if (!c) return TCL_ERROR;
+    rc = tacky_tls_info(c->tls, &p, &n);
+    if (rc != TACKY_TLS_OK) return tls_fail(interp, rc);
+    d = json_parse(interp, p, n);
+    tacky_tls_free(p, n);
+    if (!d) return TCL_ERROR;
+    /* A failure found at this layer (a cut during the handshake) that the
+     * library did not see. */
+    if (c->failed && c->error) {
+        Tcl_Obj *e = NULL;
+        (void) dict_get_or_empty(NULL, d, "error", &e);
+        if (!e || !*Tcl_GetString(e)) Tcl_DictObjPut(NULL, d, Tcl_NewStringObj("error", -1), c->error);
+    }
+    Tcl_SetObjResult(interp, d);
+    return TCL_OK;
+}
+
+#ifdef _WIN32
+#define TACKYTLS_EXPORT __declspec(dllexport)
+#else
+#define TACKYTLS_EXPORT __attribute__((visibility("default")))
+#endif
+
+TACKYTLS_EXPORT int
+Tackytls_Init(Tcl_Interp *interp)
+{
+    ATCL_INIT_STUBS(interp, "9.0");
+    Tcl_CreateObjCommand2(interp, "::tacky::tls::import",    ImportCmd,    NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::tls::socket",    SocketCmd,    NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::tls::handshake", HandshakeCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::tls::status",    StatusCmd,    NULL, NULL);
+    return Tcl_PkgProvide(interp, PKG, PKG_VERSION);
+}

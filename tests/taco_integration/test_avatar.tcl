@@ -1,0 +1,364 @@
+# Backported from legacy-tacky/tests/taco_integration/test_avatar.tcl on
+# 2026-09-18. The one change: `tacky_init` in setup became `server_tacky`,
+# which makes the front end transient and hands it the test server's
+# certificate (`-tls-ca $::env(SPOOF_SSL_CERT)`); without it no connection
+# completes against the launcher's self-signed server. `tacky avatar
+# publish/disable/data/metadata/visible`, `avatar <Update>`, `tacky roster
+# subscribe/approve` and `presence <Changed>` are unchanged in this tree, so
+# every test body is as it was.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers::integration
+package require libtacky
+package require taco
+package require base64
+package require sha1
+
+namespace eval ::test::avatar_int {
+
+    variable HOST "example.local"
+    variable PORT 5222
+    variable TIMEOUT 10000
+
+    variable ROMEO "romeo@example.local"
+    variable JULIET "juliet@example.local"
+
+    # 1x1 transparent PNG pixel (~68 bytes). publish is passthrough: the bytes
+    # are stored and sent verbatim, so the on-wire hash is over these bytes.
+    variable SAMPLE_PNG_B64 "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg=="
+    variable SAMPLE_PNG_RAW [::base64::decode $SAMPLE_PNG_B64]
+    variable SAMPLE_PNG_HASH [::sha1::sha1 -hex $SAMPLE_PNG_RAW]
+
+    # Helper: awaitEvent
+    #
+    # Registers a tacky listener with filters, runs a script, waits for the
+    # event via wait_var. Returns the event args list.
+    #
+    # Usage:
+    #   awaitEvent module <Event> ?-field value ...? script
+
+    proc awaitEvent {args} {
+        variable TIMEOUT
+        set script [lindex $args end]
+        set listenerArgs [lrange $args 0 end-1]
+
+        set var [namespace current]::_await_[incr [namespace current]::_awaitCounter]
+        set $var ""
+
+        set tag [tacky listen {*}$listenerArgs [list apply {{var argsL} {
+            set $var $argsL
+        }} $var]]
+
+        uplevel 1 $script
+
+        try {
+            wait_var $var $TIMEOUT
+        } on error {msg} {
+            tacky unlisten $tag
+            error "awaitEvent timeout waiting for [lrange $listenerArgs 0 1]: $msg"
+        }
+
+        tacky unlisten $tag
+        return [set $var]
+    }
+
+    variable _awaitCounter 0
+
+    proc publishAndWait {script} {
+        set pubVar [namespace current]::_pubDone
+        set $pubVar 0
+        uplevel 1 $script
+        wait_var $pubVar 5000
+    }
+
+    proc setup {} {
+        variable ROMEO
+        variable JULIET
+        variable HOST
+
+        server_tacky
+        tacky account add -acc $ROMEO -password romeopass -domain $HOST -username romeo
+        tacky account add -acc $JULIET -password julietpass -domain $HOST -username juliet
+
+        # Armed before the accounts connect. From the second test on the
+        # subscription already exists on the server, and the contact's
+        # presence then comes with the initial probe, ahead of the
+        # subscribe/approve below; ejabberd sends nothing for the redundant
+        # approve, so a wait armed after it would never be met.
+        set seen [expect_events {
+            {presence <Changed> -acc romeo@example.local -jid juliet@example.local}
+            {presence <Changed> -acc juliet@example.local -jid romeo@example.local}
+        }]
+        tacky account enable -acc $ROMEO
+        tacky account enable -acc $JULIET
+        wait_events {
+            {conn <State> -acc romeo@example.local -state connected}
+            {conn <State> -acc juliet@example.local -state connected}
+        }
+        tacky roster subscribe -acc $ROMEO -jid $JULIET
+        tacky roster subscribe -acc $JULIET -jid $ROMEO
+        tacky roster approve -acc $ROMEO -jid $JULIET
+        tacky roster approve -acc $JULIET -jid $ROMEO
+        wait_expected $seen
+        tacky avatar visible -acc $JULIET -jid $ROMEO
+    }
+
+    proc cleanup {} {
+        variable ROMEO
+        variable TIMEOUT
+
+        catch {
+            set var [namespace current]::_disableDone
+            set $var 0
+            tacky avatar disable -acc $ROMEO -command [list apply {{var result} {
+                set $var 1
+            }} $var]
+            wait_var $var $TIMEOUT
+        }
+
+        catch {tacky destroy}
+    }
+
+    set common {
+        -constraints withServer
+        -setup { ::test::avatar_int::setup }
+        -cleanup { ::test::avatar_int::cleanup }
+    }
+
+    # --- Romeo publishes, Juliet receives notification ---
+
+    test avatar-int-publish "Romeo publishes avatar, Juliet receives Update with correct hash" {*}$common -body {
+        variable SAMPLE_PNG_RAW
+        variable SAMPLE_PNG_HASH
+        variable ROMEO
+        variable JULIET
+
+        set eventArgs [awaitEvent avatar <Update> -acc $JULIET -jid $ROMEO {
+            set pubVar [namespace current]::_pubDone
+            set $pubVar 0
+            tacky avatar publish -acc $ROMEO -data $SAMPLE_PNG_RAW -type image/png \
+                -command [list apply {{var result} {
+                    set $var 1
+                }} $pubVar]
+            wait_var $pubVar 5000
+        }]
+
+        set hash [dict get $eventArgs -hash]
+        expr {$hash eq $SAMPLE_PNG_HASH}
+    } -result 1
+
+    # --- Juliet can fetch the actual image data ---
+
+    test avatar-int-fetch-data "Juliet retrieves avatar data matching what Romeo published" {*}$common -body {
+        variable SAMPLE_PNG_RAW
+        variable SAMPLE_PNG_HASH
+        variable ROMEO
+        variable JULIET
+
+        awaitEvent avatar <Update> -acc $JULIET -jid $ROMEO {
+            set pubVar [namespace current]::_pubDone
+            set $pubVar 0
+            tacky avatar publish -acc $ROMEO -data $SAMPLE_PNG_RAW -type image/png \
+                -command [list apply {{var result} {
+                    set $var 1
+                }} $pubVar]
+            wait_var $pubVar 5000
+        }
+
+        set data [tacky avatar data -acc $JULIET -hash $SAMPLE_PNG_HASH]
+        expr {$data eq $SAMPLE_PNG_RAW}
+    } -result 1
+
+    # --- Juliet has correct metadata ---
+
+    test avatar-int-metadata "Juliet has correct avatar metadata for Romeo" {*}$common -body {
+        variable SAMPLE_PNG_RAW
+        variable SAMPLE_PNG_HASH
+        variable ROMEO
+        variable JULIET
+
+        awaitEvent avatar <Update> -acc $JULIET -jid $ROMEO {
+            set pubVar [namespace current]::_pubDone
+            set $pubVar 0
+            tacky avatar publish -acc $ROMEO -data $SAMPLE_PNG_RAW -type image/png \
+                -width 128 -height 128 \
+                -command [list apply {{var result} {
+                    set $var 1
+                }} $pubVar]
+            wait_var $pubVar 5000
+        }
+
+        # Passthrough advertises the caller-supplied type/width/height in <info>.
+        set meta [tacky avatar metadata -acc $JULIET -jid $ROMEO]
+        list [expr {[dict get $meta hash] eq $SAMPLE_PNG_HASH}] \
+            [dict get $meta type] \
+            [expr {[dict get $meta bytes] > 0}] \
+            [dict get $meta width] [dict get $meta height]
+    } -result {1 image/png 1 128 128}
+
+    # --- Fresh-startup: Juliet loads Romeo's pre-existing avatar on connect ---
+
+    test avatar-int-fresh-startup "Juliet loads Romeo's pre-existing avatar via initial PEP push on a fresh connect" {*}$common -body {
+        variable SAMPLE_PNG_RAW
+        variable SAMPLE_PNG_HASH
+        variable ROMEO
+        variable JULIET
+
+        # Juliet goes offline (simulate app shutdown).
+        awaitEvent conn <State> -acc $JULIET -state disconnected {
+            tacky account disable -acc $JULIET
+        }
+
+        # Romeo publishes an avatar while Juliet is offline, so Juliet never
+        # sees a live notification and has nothing cached.
+        set pubVar [namespace current]::_pubDone
+        set $pubVar 0
+        tacky avatar publish -acc $ROMEO -data $SAMPLE_PNG_RAW -type image/png \
+            -command [list apply {{var result} {
+                set $var 1
+            }} $pubVar]
+        wait_var $pubVar 5000
+
+        # Juliet starts fresh: reconnect, mark Romeo visible, and expect the
+        # avatar to arrive via the server's initial PEP push.
+        set eventArgs [awaitEvent avatar <Update> -acc $JULIET -jid $ROMEO {
+            tacky account enable -acc $JULIET
+            wait_events {
+                {conn <State> -acc juliet@example.local -state connected}
+            }
+            tacky avatar visible -acc $JULIET -jid $ROMEO
+        }]
+
+        set hash [dict get $eventArgs -hash]
+        expr {$hash eq $SAMPLE_PNG_HASH}
+    } -result 1
+
+    # --- Reconnect: visibility set once (as the GUI does) survives a reconnect ---
+
+    test avatar-int-reconnect-visibility "Avatar still fetched after a reconnect without re-marking visible" {*}$common -body {
+        variable SAMPLE_PNG_RAW
+        variable SAMPLE_PNG_HASH
+        variable ROMEO
+        variable JULIET
+
+        # setup already marked Romeo visible for Juliet, once. The GUI never
+        # re-marks visibility across a reconnect, so model that: bounce Juliet's
+        # connection without calling `avatar visible` again.
+        awaitEvent conn <State> -acc $JULIET -state disconnected {
+            tacky account disable -acc $JULIET
+        }
+        tacky account enable -acc $JULIET
+        wait_events {
+            {conn <State> -acc juliet@example.local -state connected}
+        }
+
+        # Romeo now publishes. Juliet should still receive and fetch it.
+        set eventArgs [awaitEvent avatar <Update> -acc $JULIET -jid $ROMEO {
+            set pubVar [namespace current]::_pubDone
+            set $pubVar 0
+            tacky avatar publish -acc $ROMEO -data $SAMPLE_PNG_RAW -type image/png \
+                -command [list apply {{var result} {
+                    set $var 1
+                }} $pubVar]
+            wait_var $pubVar 5000
+        }]
+
+        set hash [dict get $eventArgs -hash]
+        expr {$hash eq $SAMPLE_PNG_HASH}
+    } -result 1
+
+    # --- Romeo disables avatar ---
+
+    # XEP-0398: neither rig's server advertises urn:xmpp:pep-vcard-conversion:0
+    # (Prosody without mod_vcard_legacy, ejabberd without mod_avatar), so the
+    # PEP publish must be mirrored into vcard-temp by us for XEP-0153-only
+    # contacts. A server that does convert would leave the same PHOTO there,
+    # so the assertion holds either way; what it catches is a mirror that
+    # never runs or never clears.
+
+    # The PHOTO/BINVAL body of $jid's vcard-temp as $acc sees it, or "".
+    proc vcardPhoto {acc jid} {
+        variable TIMEOUT
+        set var [namespace current]::_vcard_[incr [namespace current]::_awaitCounter]
+        set $var ""
+        [tacky client $acc] iq request -type get -to $jid \
+            -payload [j vCard -ns vcard-temp] \
+            -command [list apply {{var stanza} { set $var $stanza }} $var]
+        wait_var $var $TIMEOUT
+        set stanza [set $var]
+        if {[xsearch $stanza -get @type] ne "result"} { return "" }
+        return [string map {"\n" "" " " ""} [xsearch $stanza vCard PHOTO BINVAL -get body]]
+    }
+
+    # The mirror runs after publish's own callback (fetch the vCard, then set
+    # it), so poll rather than race it.
+    proc vcardPhotoBecomes {acc jid want} {
+        set deadline [expr {[clock milliseconds] + 5000}]
+        while {[clock milliseconds] < $deadline} {
+            set got [vcardPhoto $acc $jid]
+            if {$got eq $want} { return 1 }
+            after 100
+        }
+        return 0
+    }
+
+    test avatar-int-vcard-mirror "Romeo's PEP avatar is mirrored into vcard-temp and cleared with it" {*}$common -body {
+        variable SAMPLE_PNG_RAW
+        variable SAMPLE_PNG_B64
+        variable ROMEO
+        variable JULIET
+
+        awaitEvent avatar <Update> -acc $JULIET -jid $ROMEO {
+            set pubVar [namespace current]::_pubDone
+            set $pubVar 0
+            tacky avatar publish -acc $ROMEO -data $SAMPLE_PNG_RAW -type image/png \
+                -command [list apply {{var result} {
+                    set $var 1
+                }} $pubVar]
+            wait_var $pubVar 5000
+        }
+        set mirrored [vcardPhotoBecomes $JULIET $ROMEO $SAMPLE_PNG_B64]
+
+        awaitEvent avatar <Update> -acc $JULIET -hash "" {
+            set disVar [namespace current]::_disDone
+            set $disVar 0
+            tacky avatar disable -acc $ROMEO -command [list apply {{var result} {
+                set $var 1
+            }} $disVar]
+            wait_var $disVar 5000
+        }
+        set cleared [vcardPhotoBecomes $JULIET $ROMEO ""]
+
+        list $mirrored $cleared
+    } -result {1 1}
+
+    test avatar-int-disable "Romeo disables avatar, Juliet receives disabled Update" {*}$common -body {
+        variable SAMPLE_PNG_RAW
+        variable ROMEO
+        variable JULIET
+
+        # Publish first
+        awaitEvent avatar <Update> -acc $JULIET -jid $ROMEO {
+            set pubVar [namespace current]::_pubDone
+            set $pubVar 0
+            tacky avatar publish -acc $ROMEO -data $SAMPLE_PNG_RAW -type image/png \
+                -command [list apply {{var result} {
+                    set $var 1
+                }} $pubVar]
+            wait_var $pubVar 5000
+        }
+
+        # Disable and wait for the empty-hash removal notification
+        set eventArgs [awaitEvent avatar <Update> -acc $JULIET -hash "" {
+            set disVar [namespace current]::_disDone
+            set $disVar 0
+            tacky avatar disable -acc $ROMEO -command [list apply {{var result} {
+                set $var 1
+            }} $disVar]
+            wait_var $disVar 5000
+        }]
+
+        set meta [tacky avatar metadata -acc $JULIET -jid $ROMEO]
+        list [dict get $eventArgs -hash] [expr {$meta eq {}}]
+    } -result {{} 1}
+}

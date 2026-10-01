@@ -1,0 +1,1772 @@
+# taco_jinglefile (JINGLE-FT.md): two real clients -- juliet (c) and romeo
+# (d) -- each on a mock conn, this file playing both servers by carrying
+# every stanza one wrote for the other and answering the XEP-0215 fetch.
+# The data channel is tacky::mockrtc: the SDP a real libdatachannel would
+# produce for a data-only pc is fed as the local description, the bytes a
+# sender hands `send-message` are read back and fired into the receiver's
+# channel. The IBB path runs with nothing mocked at all.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+package require tacky::mockrtc
+
+namespace eval ::ftt {
+    variable JBARE juliet@capulet.lit
+    variable JFULL juliet@capulet.lit/balcony
+    variable RBARE romeo@montague.lit
+    variable RFULL romeo@montague.lit/garden
+    variable NS_FT  urn:xmpp:jingle:apps:file-transfer:5
+    variable NS_DC  urn:xmpp:jingle:transports:webrtc-datachannel:1
+    variable NS_ICE urn:xmpp:jingle:transports:ice-udp:1
+    variable NS_IBB urn:xmpp:jingle:transports:ibb:1
+    variable NS_JINGLE urn:xmpp:jingle:1
+    variable Wire   ;# who -> stanzas it wrote for the other, in order
+    variable Dirs   ;# who -> {data cache}
+}
+
+set ::ftt::root [file join [temporaryDirectory] ftt]
+foreach who {c d} {
+    set ::ftt::Dirs($who) [list [file join $::ftt::root $who data] [file join $::ftt::root $who cache]]
+}
+
+set ::ftt::common [tacky_env -mock conn -capture-emit 1 \
+    -taco-client [list -host capulet.lit -port 5222 -username juliet -password pass \
+        -resource balcony -taco ::tacky \
+        -data-dir [lindex $::ftt::Dirs(c) 0] -cache-dir [lindex $::ftt::Dirs(c) 1]] \
+    -extra-setup {
+        file delete -force -- $::ftt::root
+        foreach who {c d} { foreach dir $::ftt::Dirs($who) { file mkdir $dir } }
+        taco_client d -host montague.lit -port 5222 -username romeo -password pass \
+            -resource garden -taco ::tacky \
+            -data-dir [lindex $::ftt::Dirs(d) 0] -cache-dir [lindex $::ftt::Dirs(d) 1]
+        foreach {cl full} [list c $::ftt::JFULL d $::ftt::RFULL] {
+            $cl conn configure -bound-jid $full
+            $cl conn fire_ready 0
+            $cl conn clear
+        }
+        array unset ::ftt::Wire
+        array set ::ftt::Wire {c {} d {}}
+        mockrtc::reset
+        catch {tacky setting set -key file_transfer_p2p -value ""}
+        set ::taco_message::DirectEverywhereForTest 1
+        ::ftt::plain
+    } -extra-cleanup {
+        catch {d destroy}
+        file delete -force -- $::ftt::root
+    }]
+
+mockrtc::install
+
+# ---- the two servers ------------------------------------------------------
+
+# Move what each client wrote to the other, stamping the sender's full JID;
+# answer the XEP-0215 fetch a session makes before it stands up a pc; drop
+# the rest of what goes to a server (presence, disco, carbons).
+proc ::ftt::pump {{rounds 40}} {
+    variable Wire
+    set moved 1
+    for {set i 0} {$i < $rounds && $moved} {incr i} {
+        update
+        set moved 0
+        foreach {src dst dstBare} [list c d $::ftt::RBARE d c $::ftt::JBARE] {
+            set stanzas [$src conn get_written]
+            $src conn clear
+            foreach s $stanzas {
+                if {[dict get $s tag] ni {iq message}} continue
+                set to ""
+                if {[dict exists $s attrs to]} { set to [dict get $s attrs to] }
+                if {$to eq "" || [string first @ $to] < 0} {
+                    if {[::ftt::answer_server $src $s]} { set moved 1 }
+                    continue
+                }
+                if {[jid bare $to] ne $dstBare} continue
+                dict set s attrs from [$src cget -jid]
+                lappend Wire($src) $s
+                $dst conn feed $s
+                set moved 1
+            }
+        }
+        update
+    }
+}
+
+proc ::ftt::answer_server {src st} {
+    if {[dict get $st tag] ne "iq"} { return 0 }
+    if {![llength [dict get $st children]]} { return 0 }
+    set child [lindex [dict get $st children] 0]
+    if {[dict get $child tag] ne "services"} { return 0 }
+    set full [$src cget -jid]
+    jid explode $full e
+    $src conn feed [j iq -type result -from $e(domain) -to $full \
+        -id [dict get $st attrs id] {
+        j services -ns urn:xmpp:extdisco:2
+    }]
+    return 1
+}
+
+# Pump until $cond holds; 1 if it did, 0 after $rounds rounds.
+proc ::ftt::until {cond {rounds 200}} {
+    for {set i 0} {$i < $rounds} {incr i} {
+        if {[uplevel 1 [list expr $cond]]} { return 1 }
+        ::ftt::pump 5
+    }
+    return [uplevel 1 [list expr $cond]]
+}
+
+# ---- caps ----------------------------------------------------------------
+
+# Give $who's view of $peerFull a resolved caps entry with $features: the
+# presence with the hash, then the disco#info result to the query it wrote.
+proc ::ftt::give_caps {who peerFull features {priority 0}} {
+    set queryNode [j query -ns http://jabber.org/protocol/disco#info {
+        j identity -category client -type pc -name Other
+        foreach f $features { j feature -var $f }
+    }]
+    set ver [$who caps HashDiscoQuery $queryNode]
+    $who conn feed [j presence -from $peerFull {
+        if {$priority != 0} { j priority -body $priority }
+        j c -ns http://jabber.org/protocol/caps -hash sha-1 \
+            -node http://other.example -ver $ver
+    }]
+    set written [$who conn get_written]
+    set query ""
+    foreach s $written {
+        if {[dict get $s tag] eq "iq"
+                && [llength [xsearch $s query -ns http://jabber.org/protocol/disco#info]] > 0
+                && [xsearch $s -get @to] eq $peerFull} {
+            set query $s
+        }
+    }
+    if {$query ne ""} {
+        $who conn feed [j iq -type result -from $peerFull -to [$who cget -jid] \
+            -id [xsearch $query -get @id] {
+            j #as-is $queryNode
+        }]
+    }
+    $who conn clear
+}
+
+set ::ftt::FEATS_DC  [list $::ftt::NS_FT $::ftt::NS_DC $::ftt::NS_IBB]
+set ::ftt::FEATS_IBB [list $::ftt::NS_FT $::ftt::NS_IBB]
+
+proc ::ftt::contacts {} {
+    c roster StoreItem [j item -jid $::ftt::RBARE -subscription both]
+    d roster StoreItem [j item -jid $::ftt::JBARE -subscription both]
+}
+
+# A plaintext chat: no OMEMO account is set up here, so a JET send would
+# find no key and go by upload instead (the OMEMO path is
+# test_jinglefile_rtc.tcl's, with the fake PEP service).
+proc ::ftt::plain {} {
+    c omemo set_enabled -jid $::ftt::RBARE -value 0
+    d omemo set_enabled -jid $::ftt::JBARE -value 0
+}
+
+# ---- files and events ----------------------------------------------------
+
+proc ::ftt::bytes {n} {
+    set l {}
+    for {set i 0} {$i < $n} {incr i} { lappend l [expr {($i * 7 + $i / 251) % 256}] }
+    return [binary format c* $l]
+}
+
+# {algo base64} of bytes, as a <hash/> carries it.
+proc ::ftt::sha {algo bytes} { return [list $algo [binary encode base64 [hash_digest $algo $bytes]]] }
+
+proc ::ftt::write_file {name n} {
+    set path [file join $::ftt::root $name]
+    set f [open $path wb]
+    puts -nonewline $f [::ftt::bytes $n]
+    close $f
+    return $path
+}
+
+proc ::ftt::read_file {path} {
+    set f [open $path rb]
+    set b [read $f]
+    close $f
+    return $b
+}
+
+# `file <Update>` events one account emitted, oldest first, -acc removed.
+proc ::ftt::updates {who} {
+    set acc [jid bare [$who cget -jid]]
+    set out {}
+    foreach e $::_emitted {
+        if {[lindex $e 0] ne "file" || [lindex $e 1] ne "<Update>"} continue
+        set args [lrange $e 2 end]
+        if {[dict get $args -acc] ne $acc} continue
+        lappend out [dict remove $args -acc]
+    }
+    return $out
+}
+
+proc ::ftt::last_update {who} { return [lindex [::ftt::updates $who] end] }
+
+# Events of one module and kind for one account.
+proc ::ftt::events {who module event} {
+    set acc [jid bare [$who cget -jid]]
+    set out {}
+    foreach e $::_emitted {
+        if {[lindex $e 0] ne $module || [lindex $e 1] ne $event} continue
+        set args [lrange $e 2 end]
+        if {[dict get $args -acc] ne $acc} continue
+        lappend out [dict remove $args -acc]
+    }
+    return $out
+}
+
+proc ::ftt::rows {who chat} {
+    return [$who message messagestore rows $chat]
+}
+
+proc ::ftt::sids {who} { return [dict keys [$who jinglefile sessions]] }
+
+proc ::ftt::session {who sid} { return [dict get [$who jinglefile sessions] $sid] }
+
+# The mock pc and data channel of a session on $who.
+proc ::ftt::pc {who sid} {
+    return [::tacky::media::datachannel::pc-id [dict get [::ftt::session $who $sid] pc]]
+}
+proc ::ftt::dc {who sid} {
+    return [set ::tacky::media::datachannel::Dc([dict get [::ftt::session $who $sid] pc])]
+}
+
+# What libdatachannel writes for a data-only pc.
+proc ::ftt::sdp {type} {
+    set setup [expr {$type eq "offer" ? "actpass" : "active"}]
+    return [join [list "v=0" "o=- 1 1 IN IP4 0.0.0.0" "s=-" "t=0 0" \
+        "a=group:BUNDLE 0" \
+        "m=application 9 UDP/DTLS/SCTP webrtc-datachannel" \
+        "c=IN IP4 0.0.0.0" \
+        "a=ice-ufrag:abcd" "a=ice-pwd:xyzxyzxyzxyzxyzxyzxyzx" "a=ice-options:trickle" \
+        "a=fingerprint:sha-256 AA:BB:CC:DD" "a=setup:$setup" "a=mid:0" \
+        "a=sctp-port:5000" "a=max-message-size:262144"] "\r\n"]\r\n
+}
+
+# The stanzas of one kind $who wrote for the other, by a child's tag/ns.
+proc ::ftt::wrote {who tag {ns ""}} {
+    set out {}
+    foreach s $::ftt::Wire($who) {
+        if {$ns eq ""} {
+            if {[llength [xsearch $s $tag]] > 0} { lappend out $s }
+        } elseif {[llength [xsearch $s $tag -ns $ns]] > 0} {
+            lappend out $s
+        }
+    }
+    return $out
+}
+
+# The jingle payloads $who wrote carrying a child of $tag in $ns.
+proc ::ftt::wrote_jingle {who tag ns} {
+    set out {}
+    foreach s $::ftt::Wire($who) {
+        if {[llength [xsearch $s jingle $tag -ns $ns]] > 0} { lappend out $s }
+    }
+    return $out
+}
+
+proc ::ftt::jingles {who action} {
+    set out {}
+    foreach s $::ftt::Wire($who) {
+        set jg [xsearch $s jingle -ns $::ftt::NS_JINGLE -get node]
+        if {$jg ne "" && [xsearch $jg -get @action] eq $action} { lappend out $jg }
+    }
+    return $out
+}
+
+# Start a send from c to romeo (the bare chat, or $chat) and drive it to
+# the point where c's offer is written: answers the extdisco fetch, fires
+# the local offer. Returns the sid.
+proc ::ftt::start_send {path {chat ""}} {
+    if {$chat eq ""} { set chat $::ftt::RBARE }
+    c message send_file -chat $chat -path $path
+    ::ftt::pump
+    set sid [lindex [::ftt::sids c] 0]
+    if {$sid eq ""} { error "no session started" }
+    mockrtc::fire [::ftt::pc c $sid] local-description [::ftt::sdp offer] offer
+    ::ftt::pump
+    return $sid
+}
+
+# The receiver's half once its pc exists: fire the local answer, hand it a
+# channel, open both channels, move the bytes across.
+proc ::ftt::connect_and_stream {sid} {
+    mockrtc::fire [::ftt::pc d $sid] local-description [::ftt::sdp answer] answer
+    ::ftt::pump
+    set ddc [mockrtc::peerChannel [::ftt::pc d $sid]]
+    mockrtc::fireDc $ddc open
+    set cdc [::ftt::dc c $sid]
+    mockrtc::fireDc $cdc open
+    update
+    foreach chunk [mockrtc::sent $cdc] {
+        mockrtc::fireDc $ddc message $chunk
+        update
+    }
+    ::ftt::pump
+}
+
+# ---- the features ---------------------------------------------------------
+
+test jinglefile-features {the client advertises XEP-0234, the data channel and IBB} \
+    {*}$::ftt::common -body {
+    set feats [xsearch [c caps BuildQueryNode] feature -gather @var]
+    list [expr {$::ftt::NS_FT in $feats}] [expr {$::ftt::NS_DC in $feats}] \
+        [expr {$::ftt::NS_IBB in $feats}]
+} -result {1 1 1}
+
+# ---- the policy -----------------------------------------------------------
+#
+# Since 2026-09-28 (JINGLE-FT.md §0.1) a contact's chat uploads however
+# capable its devices are. The harness sets
+# DirectEverywhereForTest so the cases below this section keep exercising
+# the plain-chat path (the announcement, the IBB floor, the HTTP fallback),
+# which is kept for the day the policy is restored; the cases here switch
+# it off and see the policy as shipped.
+
+proc ::ftt::policy {} { set ::taco_message::DirectEverywhereForTest 0 }
+
+test jinglefile-target-needs-caps {a contact with no resolved caps is not a target} \
+    {*}$::ftt::common -body {
+    ::ftt::policy
+    c message p2p_target -chat $::ftt::RBARE -size 1000
+} -result {}
+
+test jinglefile-target-contact-uploads {a contact's chat is never a target, however capable its device: it uploads} \
+    {*}$::ftt::common -body {
+    ::ftt::policy
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    list [c message p2p_target -chat $::ftt::RBARE -size 1000] \
+        [c message p2p_target -chat $::ftt::RBARE -size 2000000]
+} -result {{} {}}
+
+test jinglefile-target-rooms-and-self {a room, an occupant and oneself are never targets} \
+    {*}$::ftt::common -body {
+    ::ftt::policy
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    list [c message p2p_target -chat room@conference.capulet.lit?join -size 10] \
+        [c message p2p_target -chat room@conference.capulet.lit/romeo -size 10] \
+        [c message p2p_target -chat $::ftt::JBARE -size 10]
+} -result {{} {} {}}
+
+# The earlier policy's resource choice, under the harness's switch.
+
+test jinglefile-target-datachannel {kept: a resource speaking XEP-0234 over the data channel is the target} \
+    {*}$::ftt::common -body {
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    c message p2p_target -chat $::ftt::RBARE -size 1000
+} -result romeo@montague.lit/garden
+
+test jinglefile-target-ibb-only-small {kept: an IBB-only peer takes a small file} \
+    {*}$::ftt::common -body {
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_IBB
+    list [c message p2p_target -chat $::ftt::RBARE -size 1000] \
+        [c message p2p_target -chat $::ftt::RBARE -size 2000000]
+} -result {romeo@montague.lit/garden {}}
+
+test jinglefile-target-priority {kept: the highest-priority capable resource wins} \
+    {*}$::ftt::common -body {
+    ::ftt::give_caps c $::ftt::RBARE/phone $::ftt::FEATS_DC 5
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC 10
+    ::ftt::give_caps c $::ftt::RBARE/tablet [list urn:xmpp:receipts] 50
+    c message p2p_target -chat $::ftt::RBARE -size 1000
+} -result romeo@montague.lit/garden
+
+# ---- sending over the data channel ---------------------------------------
+
+test jinglefile-initiate-shape {the session-initiate carries the description and the wrapped transport} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    set path [::ftt::write_file pic.png 50000]
+    set sid [::ftt::start_send $path]
+    set jg [lindex [::ftt::jingles c session-initiate] 0]
+    set content [lindex [xsearch $jg content -gather node] 0]
+    set desc [xsearch $content description -ns $::ftt::NS_FT -get node]
+    set wrapped [xsearch $content transport -ns $::ftt::NS_DC -get node]
+    set inner [xsearch $wrapped transport -ns $::ftt::NS_ICE -get node]
+    list [xsearch $jg -get @sid] $sid \
+        [xsearch $content -get @name] [xsearch $content -get @senders] \
+        [xsearch $desc file name -get body] [xsearch $desc file size -get body] \
+        [xsearch $desc file media-type -get body] \
+        [xsearch $wrapped -get @sctp-port] [xsearch $inner -get @ufrag] \
+        [xsearch $inner fingerprint -get @setup] \
+        [llength [xsearch $content security]] \
+        [xsearch $desc file hash -get @algo] \
+        [expr {[xsearch $desc file hash -get body] eq [lindex [::ftt::sha sha-256 [::ftt::read_file $path]] 1]}]
+} -match glob -result {ft-* ft-* 0 initiator pic.png 50000 image/png 5000 abcd actpass 0 sha-256 1}
+
+test jinglefile-send-and-receive {a file crosses the data channel, both rows have it, the announcement goes out} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    set path [::ftt::write_file pic.png 200000]
+    set sid [::ftt::start_send $path]
+    # romeo: the row is there, the offer accepted (a contact, under the cap).
+    set drow [lindex [::ftt::rows d $::ftt::JBARE] 0]
+    set datt [lindex [dict get $drow attachments] 0]
+    set offered [dict get $datt p2p]
+    ::ftt::connect_and_stream $sid
+    ::ftt::until {[llength [::ftt::sids c]] == 0 && [llength [::ftt::sids d]] == 0}
+    set crow [lindex [::ftt::rows c $::ftt::RBARE] 0]
+    set drow [lindex [::ftt::rows d $::ftt::JBARE] 0]
+    set catt [lindex [dict get $crow attachments] 0]
+    set datt [lindex [dict get $drow attachments] 0]
+    set stored [d file describe -url [dict get $datt url]]
+    set same [expr {[::ftt::read_file [dict get $stored localpath]] eq [::ftt::read_file $path]}]
+    set ann [lindex [::ftt::wrote c file-sharing urn:xmpp:sfs:0] 0]
+    set cu [::ftt::last_update c]
+    set du [::ftt::last_update d]
+    list offered=$offered \
+        crow=[dict get $crow server_status]/[string range [dict get $catt url] 0 3]/[dict get $catt p2p] \
+        drow=[string range [dict get $datt url] 0 3]/[dict get $datt p2p_state]/[dict get $drow from_jid] \
+        same=$same \
+        ann=[llength [xsearch $ann file-sharing sources]]/[xsearch $ann p2p -get @sid]/[string map {" " _} [xsearch $ann body -get body]]/[xsearch $ann fallback -get @for] \
+        c=[dict get $cu -state]/[dict get $cu -transport]/[dict get $cu -message] \
+        d=[dict get $du -state]/[dict get $du -transport]/[dict get $du -peer]/[dict get $du -message] \
+        checks=[llength [::ftt::wrote_jingle c checksum $::ftt::NS_FT]]/[llength [::ftt::wrote_jingle d received $::ftt::NS_FT]]/[llength [::ftt::jingles d session-terminate]]
+} -match glob -result "offered=1 crow=pending/p2p:/1 drow=p2p:/received/juliet@capulet.lit same=1 ann=0/ft-*/📎_pic.png/urn:xmpp:sfs:0 c=done/p2p/* d=done/p2p/juliet@capulet.lit/* checks=1/1/1"
+
+test jinglefile-announcement-merges {the announcement lands on the receiver's row, not beside it} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    set path [::ftt::write_file pic.png 20000]
+    set sid [::ftt::start_send $path]
+    ::ftt::connect_and_stream $sid
+    ::ftt::until {[llength [::ftt::sids c]] == 0}
+    # The announcement crossed with the pump above; romeo has one row with
+    # juliet's id on it.
+    set rows [::ftt::rows d $::ftt::JBARE]
+    set crow [lindex [::ftt::rows c $::ftt::RBARE] 0]
+    list [llength $rows] [expr {[dict get [lindex $rows 0] origin_id] eq [dict get $crow own_id]}] \
+        [string range [dict get [lindex [dict get [lindex $rows 0] attachments] 0] url] 0 3]
+} -result {1 1 p2p:}
+
+test jinglefile-other-device-row {an announcement for a file sent elsewhere is a row with no bytes} \
+    {*}$::ftt::common -body {
+    c conn feed [j message -from $::ftt::RFULL -to $::ftt::JFULL -type chat -id m1 {
+        j body -body "📎 notes.pdf"
+        j file-sharing -ns urn:xmpp:sfs:0 -disposition attachment {
+            j file -ns urn:xmpp:file:metadata:0 {
+                j media-type -body application/pdf
+                j name -body notes.pdf
+                j size -body 4321
+            }
+        }
+        j p2p -ns urn:another-im:p2p:0 -sid ft-elsewhere -to romeo@montague.lit/tablet
+        j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }
+    }]
+    set row [lindex [::ftt::rows c $::ftt::RBARE] 0]
+    set att [lindex [dict get $row attachments] 0]
+    list [dict get $att url] [dict get $att p2p] [dict get $att p2p_sid] [dict get $att name] \
+        [dict get $att size] [dict get $row fail_reason]
+} -result {{} 1 ft-elsewhere notes.pdf 4321 {}}
+
+test jinglefile-offer-waits-then-declined {a stranger's offer waits, and a decline ends it on both sides} \
+    {*}$::ftt::common -body {
+    c roster StoreItem [j item -jid $::ftt::RBARE -subscription both]
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    set path [::ftt::write_file pic.png 3000]
+    set sid [::ftt::start_send $path]
+    set offered [::ftt::last_update d]
+    set drow [lindex [::ftt::rows d $::ftt::JBARE] 0]
+    d file decline -id [dict get $offered -id]
+    ::ftt::pump
+    set dfail [::ftt::last_update d]
+    set cfail [::ftt::last_update c]
+    set crow [lindex [::ftt::rows c $::ftt::RBARE] 0]
+    set drow [lindex [::ftt::rows d $::ftt::JBARE] 0]
+    set status [lindex [::ftt::events c message <Status>] end]
+    list [dict get $offered -state]/[dict get $offered -message]/[dict get $drow timestamp] \
+        [dict get $dfail -state]/[dict get $dfail -error] \
+        [dict get $cfail -state]/[dict get $cfail -error] \
+        [dict get $crow server_status]/[dict get $crow fail_reason] \
+        [dict get $drow fail_reason]/[dict get [lindex [dict get $drow attachments] 0] p2p_state] \
+        [dict get $status -server_status]/[dict get $status -fail_reason] \
+        [llength [::ftt::sids c]][llength [::ftt::sids d]]
+} -match glob -result {offered/*/* failed/declined failed/declined failed/declined declined/declined failed/declined 00}
+
+test jinglefile-accept-after-offer {an accepted offer connects and completes} \
+    {*}$::ftt::common -body {
+    c roster StoreItem [j item -jid $::ftt::RBARE -subscription both]
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    set path [::ftt::write_file doc.pdf 70000]
+    set sid [::ftt::start_send $path]
+    set offered [::ftt::last_update d]
+    d file accept -id [dict get $offered -id]
+    ::ftt::pump
+    ::ftt::connect_and_stream $sid
+    ::ftt::until {[llength [::ftt::sids c]] == 0 && [llength [::ftt::sids d]] == 0}
+    set datt [lindex [dict get [lindex [::ftt::rows d $::ftt::JBARE] 0] attachments] 0]
+    list [dict get $offered -state] [string range [dict get $datt url] 0 3] \
+        [dict get [::ftt::last_update d] -state] [dict get [::ftt::last_update c] -state]
+} -result {offered p2p: done done}
+
+test jinglefile-peer-error-falls-back-to-http {a transport failure the peer reports sends the same row by upload} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL [list $::ftt::NS_FT $::ftt::NS_DC]
+    set path [::ftt::write_file pic.png 3000]
+    set sid [::ftt::start_send $path]
+    c conn clear
+    c conn feed [j iq -type set -from $::ftt::RFULL -to $::ftt::JFULL -id t1 {
+        j jingle -ns $::ftt::NS_JINGLE -action session-terminate -sid $sid {
+            j reason { j connectivity-error }
+        }
+    }]
+    update
+    set crow [lindex [::ftt::rows c $::ftt::RBARE] 0]
+    # The upload began: the slot service discovery went to the server.
+    set disco 0
+    foreach s [c conn get_written] {
+        if {[llength [xsearch $s query -ns http://jabber.org/protocol/disco#items]] > 0} { set disco 1 }
+    }
+    set up [::ftt::last_update c]
+    list [dict get $crow server_status] $disco [dict get $up -transport] [dict get $up -state] \
+        [llength [::ftt::sids c]]
+} -result {uploading 1 http active 0}
+
+test jinglefile-ice-failure-replaces-with-ibb {ICE failing as the initiator asks for IBB} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    set path [::ftt::write_file pic.png 3000]
+    set sid [::ftt::start_send $path]
+    set firstPc [::ftt::pc c $sid]
+    mockrtc::fire $firstPc state-change failed
+    ::ftt::pump
+    # The one retry: a fresh pc, its offer as a transport-replace carrying a
+    # wrapped ice-udp transport, which romeo answers with transport-accept.
+    set secondPc [::ftt::pc c $sid]
+    mockrtc::fire $secondPc local-description [::ftt::sdp offer] offer
+    ::ftt::pump
+    set dcReplace [lindex [::ftt::jingles c transport-replace] 0]
+    set dcReplaced [llength [xsearch $dcReplace content transport -ns $::ftt::NS_DC]]
+    mockrtc::fire [::ftt::pc d $sid] local-description [::ftt::sdp answer] answer
+    ::ftt::pump
+    set dcAccepts [llength [::ftt::jingles d transport-accept]]
+    # The retry fails too: now IBB.
+    mockrtc::fire $secondPc state-change failed
+    ::ftt::until {[llength [::ftt::sids c]] == 0 && [llength [::ftt::sids d]] == 0} 400
+    set replace [lindex [::ftt::jingles c transport-replace] 1]
+    set ibb [xsearch $replace content transport -ns $::ftt::NS_IBB -get node]
+    # romeo took it: transport-accept came back, the stream opened and the
+    # whole file crossed over IBB.
+    set accept [lindex [::ftt::jingles d transport-accept] 0]
+    set datt [lindex [dict get [lindex [::ftt::rows d $::ftt::JBARE] 0] attachments] 0]
+    set stored [d file describe -url [dict get $datt url]]
+    set same [expr {[::ftt::read_file [dict get $stored localpath]] eq [::ftt::read_file $path]}]
+    list retry=$dcReplaced/$dcAccepts/[expr {$secondPc != $firstPc}] \
+        initiates=[llength [::ftt::jingles c session-initiate]] \
+        [xsearch $ibb -get @block-size] [expr {[xsearch $ibb -get @sid] ne ""}] \
+        [expr {$accept ne ""}] same=$same \
+        [dict get [::ftt::last_update c] -transport]/[dict get [::ftt::last_update c] -state] \
+        [dict get [::ftt::last_update d] -transport]/[dict get [::ftt::last_update d] -state]
+} -result {retry=1/1/1 initiates=1 4096 1 1 same=1 ibb/done ibb/done}
+
+test jinglefile-ibb-end-to-end {an IBB-only peer gets the file over the real IBB module} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_IBB
+    set path [::ftt::write_file notes.txt 30000]
+    c message send_file -chat $::ftt::RBARE -path $path
+    ::ftt::until {[llength [::ftt::sids c]] == 0 && [llength [::ftt::sids d]] == 0} 400
+    set drow [lindex [::ftt::rows d $::ftt::JBARE] 0]
+    set datt [lindex [dict get $drow attachments] 0]
+    set stored [d file describe -url [dict get $datt url]]
+    set same [expr {[::ftt::read_file [dict get $stored localpath]] eq [::ftt::read_file $path]}]
+    set du [::ftt::last_update d]
+    set cu [::ftt::last_update c]
+    # No checksum here: over IBB the receiver has the last block, and says
+    # so, before the sender has been acked for it, and the session is over
+    # by the time the sender would hash.
+    list same=$same [dict get $du -state]/[dict get $du -transport] [dict get $cu -state]/[dict get $cu -transport] \
+        [llength [::ftt::wrote_jingle d received $::ftt::NS_FT]] \
+        [dict get [lindex [::ftt::rows c $::ftt::RBARE] 0] server_status]
+} -result {same=1 done/ibb done/ibb 1 pending}
+
+test jinglefile-ibb-honours-the-answered-block-size {an IBB session-accept with a smaller block-size is what the stream opens with and every block keeps to} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_IBB
+    set path [::ftt::write_file notes.txt 3000]
+    c message send_file -chat $::ftt::RBARE -path $path
+    update
+    set sid [lindex [::ftt::sids c] 0]
+    set offered [dict get [::ftt::session c $sid] ibb_sid]
+    set offerBs ""
+    foreach s [c conn get_written] {
+        set t [xsearch $s jingle content transport -ns $::ftt::NS_IBB -get node]
+        if {$t ne ""} { set offerBs [xsearch $t -get @block-size] }
+    }
+    c conn clear
+    # romeo answers with 1024.
+    c conn feed [j iq -type set -from $::ftt::RFULL -to $::ftt::JFULL -id acc1 {
+        j jingle -ns $::ftt::NS_JINGLE -action session-accept -sid $sid -responder $::ftt::RFULL {
+            j content -creator initiator -senders initiator -name file {
+                j description -ns $::ftt::NS_FT {
+                    j file { j name -body notes.txt; j size -body 3000 }
+                }
+                j transport -ns $::ftt::NS_IBB -block-size 1024 -sid $offered
+            }
+        }
+    }]
+    update
+    set open ""
+    foreach s [c conn get_written] {
+        set o [xsearch $s open -ns http://jabber.org/protocol/ibb -get node]
+        if {$o ne ""} { set open $o; set openId [xsearch $s -get @id] }
+    }
+    set sizes {}
+    c conn clear
+    c conn feed [j iq -type result -from $::ftt::RFULL -to $::ftt::JFULL -id $openId]
+    for {set i 0} {$i < 5} {incr i} {
+        update
+        set data ""
+        foreach s [c conn get_written] {
+            if {[xsearch $s data -ns http://jabber.org/protocol/ibb -get node] ne ""} { set data $s }
+        }
+        c conn clear
+        if {$data eq ""} break
+        lappend sizes [string length [binary decode base64 [xsearch $data data -get body]]]
+        c conn feed [j iq -type result -from $::ftt::RFULL -to $::ftt::JFULL -id [xsearch $data -get @id]]
+    }
+    list $offerBs [xsearch $open -get @block-size] $sizes
+} -result {4096 1024 {1024 1024 952}}
+
+test jinglefile-ibb-peer-close-mid-send-fails-the-transport {the receiver closing the IBB stream before the last block ends the session as a transport that died} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_IBB
+    set path [::ftt::write_file notes.txt 30000]
+    c message send_file -chat $::ftt::RBARE -path $path
+    update
+    set sid [lindex [::ftt::sids c] 0]
+    set ibbSid [dict get [::ftt::session c $sid] ibb_sid]
+    c conn feed [j iq -type set -from $::ftt::RFULL -to $::ftt::JFULL -id acc1 {
+        j jingle -ns $::ftt::NS_JINGLE -action session-accept -sid $sid -responder $::ftt::RFULL {
+            j content -creator initiator -senders initiator -name file {
+                j transport -ns $::ftt::NS_IBB -block-size 4096 -sid $ibbSid
+            }
+        }
+    }]
+    update
+    foreach s [c conn get_written] {
+        if {[xsearch $s open -ns http://jabber.org/protocol/ibb -get node] ne ""} { set openId [xsearch $s -get @id] }
+    }
+    c conn clear
+    c conn feed [j iq -type result -from $::ftt::RFULL -to $::ftt::JFULL -id $openId]
+    update
+    c conn feed [j iq -type set -from $::ftt::RFULL -to $::ftt::JFULL -id cl1 {
+        j close -ns http://jabber.org/protocol/ibb -sid $ibbSid
+    }]
+    update
+    set reason ""
+    foreach s [c conn get_written] {
+        set jg [xsearch $s jingle -ns $::ftt::NS_JINGLE -get node]
+        if {$jg ne "" && [xsearch $jg -get @action] eq "session-terminate"} {
+            set reason [xsearch $jg reason * -get tag]
+        }
+    }
+    list [llength [::ftt::sids c]] $reason [dict get [::ftt::last_update c] -transport]
+} -result {0 connectivity-error http}
+
+test jinglefile-ibb-responder-caps-the-block-size {an offered block-size above XEP-0047's 65535 is answered with 65535} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    d conn feed [j iq -type set -from $::ftt::JFULL -to $::ftt::RFULL -id big1 {
+        j jingle -ns $::ftt::NS_JINGLE -action session-initiate -sid ft-big -initiator $::ftt::JFULL {
+            j content -creator initiator -senders initiator -name file {
+                j description -ns $::ftt::NS_FT {
+                    j file { j name -body notes.txt; j size -body 10 }
+                }
+                j transport -ns $::ftt::NS_IBB -block-size 100000 -sid ibb-big
+            }
+        }
+    }]
+    update
+    set bs ""
+    foreach s [d conn get_written] {
+        set jg [xsearch $s jingle -ns $::ftt::NS_JINGLE -get node]
+        if {$jg ne "" && [xsearch $jg -get @action] eq "session-accept"} {
+            set bs [xsearch $jg content transport -ns $::ftt::NS_IBB -get @block-size]
+        }
+    }
+    set bs
+} -result 65535
+
+# ---- the receiver's checks: the hash, the sender, the size -------------------
+#
+# juliet's side is played by hand here: the offer, the IBB stream and its
+# blocks are fed to romeo as juliet's server would carry them, so each can
+# say what a real sender would not.
+
+set ::ftt::NS_IBB_XEP http://jabber.org/protocol/ibb
+
+# Offer romeo $name of $size bytes over IBB as juliet, with $hashes as the
+# <file/>'s {algo base64} pairs. Returns the IBB sid.
+proc ::ftt::hand_offer {sid name size hashes} {
+    d conn feed [j iq -type set -from $::ftt::JFULL -to $::ftt::RFULL -id i-$sid {
+        j jingle -ns $::ftt::NS_JINGLE -action session-initiate -sid $sid -initiator $::ftt::JFULL {
+            j content -creator initiator -senders initiator -name file {
+                j description -ns $::ftt::NS_FT {
+                    j file {
+                        j name -body $name
+                        j size -body $size
+                        foreach h $hashes {
+                            j hash -ns urn:xmpp:hashes:2 -algo [lindex $h 0] -body [lindex $h 1]
+                        }
+                    }
+                }
+                j transport -ns $::ftt::NS_IBB -block-size 4096 -sid ibb-$sid
+            }
+        }
+    }]
+    update
+    return ibb-$sid
+}
+
+# The IBB stream of that offer, as juliet: the open, then $bytes in blocks.
+proc ::ftt::hand_stream {ibbSid bytes {from ""}} {
+    if {$from eq ""} { set from $::ftt::JFULL }
+    d conn feed [j iq -type set -from $from -to $::ftt::RFULL -id o-$ibbSid {
+        j open -ns $::ftt::NS_IBB_XEP -block-size 4096 -sid $ibbSid -stanza iq
+    }]
+    update
+    set seq 0
+    for {set off 0} {$off < [string length $bytes]} {incr off 4096} {
+        set block [string range $bytes $off [expr {$off + 4095}]]
+        d conn feed [j iq -type set -from $from -to $::ftt::RFULL -id b-$ibbSid-$seq {
+            j data -ns $::ftt::NS_IBB_XEP -sid $ibbSid -seq $seq -body [binary encode base64 $block]
+        }]
+        incr seq
+        update
+    }
+}
+
+proc ::ftt::hand_checksum {sid hashes {from ""}} {
+    if {$from eq ""} { set from $::ftt::JFULL }
+    d conn feed [j iq -type set -from $from -to $::ftt::RFULL -id c-$sid {
+        j jingle -ns $::ftt::NS_JINGLE -action session-info -sid $sid {
+            j checksum -ns $::ftt::NS_FT -creator initiator -name file {
+                j file -ns $::ftt::NS_FT {
+                    foreach h $hashes {
+                        j hash -ns urn:xmpp:hashes:2 -algo [lindex $h 0] -body [lindex $h 1]
+                    }
+                }
+            }
+        }
+    }]
+    update
+}
+
+
+# What romeo wrote to juliet: the actions of its jingles, and the reasons of
+# its terminates.
+proc ::ftt::romeo_said {} {
+    set out {}
+    foreach s [d conn get_written] {
+        set jg [xsearch $s jingle -ns $::ftt::NS_JINGLE -get node]
+        if {$jg eq ""} continue
+        set a [xsearch $jg -get @action]
+        if {$a eq "session-terminate"} { append a /[xsearch $jg reason * -get tag] }
+        if {$a eq "session-info" && [llength [xsearch $jg received]]} { set a received }
+        lappend out $a
+    }
+    return $out
+}
+
+test jinglefile-hash-verified-before-the-file-is-taken {a file whose offered hash matches is received, and only then confirmed} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    set payload [::ftt::bytes 10000]
+    set ibb [::ftt::hand_offer ft-good good.bin 10000 [list [::ftt::sha sha-256 $payload]]]
+    ::ftt::hand_stream $ibb $payload
+    set row [lindex [::ftt::rows d $::ftt::JBARE] 0]
+    set att [lindex [dict get $row attachments] 0]
+    set u [::ftt::last_update d]
+    list [::ftt::romeo_said] [dict get $att p2p_state] [dict get $u -state] \
+        [expr {[d file read -url [dict get $att url]] eq $payload}] [::ftt::sids d] \
+        [dict get $att verified] [dict get $u -verified] \
+        [dict get [d file describe -url [dict get $att url]] verified]
+} -result {{session-accept received session-terminate/success} received done 1 {} 1 1 1}
+
+# One offer per test: two id-less offer rows from one sender in the same
+# second are taken for one by the store's content fallback (messagestore
+# IsDuplicate), which is the messaging module's to fix.
+test jinglefile-hash-in-another-function-is-checked {an offer hashed in sha3-256 alone is checked in sha3-256} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    set payload [::ftt::bytes 6000]
+    set ibb [::ftt::hand_offer ft-sha3 good.bin 6000 [list [::ftt::sha sha3-256 $payload]]]
+    ::ftt::hand_stream $ibb $payload
+    ::ftt::romeo_said
+} -result {session-accept received session-terminate/success}
+
+test jinglefile-hash-mismatch-in-another-function-is-refused {an offer whose sha3-256 does not match is refused though no sha-256 was given} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    set payload [::ftt::bytes 6000]
+    set bad [::ftt::hand_offer ft-sha3b bad.bin 6000 [list [::ftt::sha sha3-256 other]]]
+    ::ftt::hand_stream $bad $payload
+    ::ftt::romeo_said
+} -result {session-accept session-terminate/media-error}
+
+test jinglefile-checksum-mismatch-refuses-the-file {bytes that do not match the offered hash are refused: media-error, no receipt, the row failed, nothing kept} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    set payload [::ftt::bytes 10000]
+    set ibb [::ftt::hand_offer ft-bad bad.bin 10000 [list [::ftt::sha sha-256 "some other file"]]]
+    set part [dict get [::ftt::session d ft-bad] part]
+    ::ftt::hand_stream $ibb $payload
+    set row [lindex [::ftt::rows d $::ftt::JBARE] 0]
+    set att [lindex [dict get $row attachments] 0]
+    set kept [glob -nocomplain -directory [file join [lindex $::ftt::Dirs(d) 0] attachments] *]
+    set u [::ftt::last_update d]
+    list [::ftt::romeo_said] [dict get $att url] [dict get $row fail_reason] \
+        [dict get $u -state]/[dict get $u -error] [file exists $part] $kept [::ftt::sids d]
+} -result {{session-accept session-terminate/media-error} {} failed {failed/checksum mismatch} 0 {} {}}
+
+test jinglefile-late-checksum-decides {an offer with no hash waits after its last byte for the checksum, which lets it in} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    set payload [::ftt::bytes 5000]
+    set ibb [::ftt::hand_offer ft-late late.bin 5000 {}]
+    ::ftt::hand_stream $ibb $payload
+    set waiting [dict get [::ftt::session d ft-late] state]
+    set before [::ftt::romeo_said]
+    d conn clear
+    ::ftt::hand_checksum ft-late [list [::ftt::sha sha-256 $payload]]
+    set att [lindex [dict get [lindex [::ftt::rows d $::ftt::JBARE] 0] attachments] 0]
+    list $waiting $before [::ftt::romeo_said] [::ftt::sids d] \
+        [dict get $att verified] [dict get [::ftt::last_update d] -verified]
+} -result {verifying session-accept {received session-terminate/success} {} 1 1}
+
+test jinglefile-late-checksum-mismatch-refuses {a checksum after the last byte that does not match refuses the file} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    set payload [::ftt::bytes 5000]
+    set ibb [::ftt::hand_offer ft-late2 late2.bin 5000 {}]
+    ::ftt::hand_stream $ibb $payload
+    ::ftt::hand_checksum ft-late2 [list [::ftt::sha sha-512 "not it"]]
+    list [::ftt::romeo_said] [::ftt::sids d]
+} -result {{session-accept session-terminate/media-error} {}}
+
+test jinglefile-no-hash-at-all-is-kept-unverified {a plain file whose sender never gives a hash is kept, marked unverified, once the wait runs out} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    set saved $::taco_jinglefile::CHECKSUM_WAIT_MS
+    set ::taco_jinglefile::CHECKSUM_WAIT_MS 20
+    try {
+        set payload [::ftt::bytes 3000]
+        set ibb [::ftt::hand_offer ft-none none.bin 3000 {}]
+        ::ftt::hand_stream $ibb $payload
+        set waiting [dict get [::ftt::session d ft-none] state]
+        after 60 {set ::ftt::tick 1}; vwait ::ftt::tick
+        set row [lindex [::ftt::rows d $::ftt::JBARE] 0]
+        set att [lindex [dict get $row attachments] 0]
+        set u [::ftt::last_update d]
+        list $waiting [::ftt::romeo_said] [dict get $u -state]/[dict get $u -error]/[dict get $u -verified] \
+            [dict get $att p2p_state] [dict get $att verified] \
+            [expr {[d file read -url [dict get $att url]] eq $payload}] \
+            [dict get [d file describe -url [dict get $att url]] verified] [::ftt::sids d]
+    } finally {
+        set ::taco_jinglefile::CHECKSUM_WAIT_MS $saved
+    }
+} -result {verifying {session-accept received session-terminate/success} done//0 received 0 1 0 {}}
+
+test jinglefile-no-hash-at-all-is-kept-at-the-senders-end {a plain file with no hash whose sender ends the session is kept unverified at once, with no receipt sent back} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    set payload [::ftt::bytes 3000]
+    set ibb [::ftt::hand_offer ft-none3 none3.bin 3000 {}]
+    ::ftt::hand_stream $ibb $payload
+    d conn feed [j iq -type set -from $::ftt::JFULL -to $::ftt::RFULL -id t-none3 {
+        j jingle -ns $::ftt::NS_JINGLE -action session-terminate -sid ft-none3 {
+            j reason { j success }
+        }
+    }]
+    update
+    set att [lindex [dict get [lindex [::ftt::rows d $::ftt::JBARE] 0] attachments] 0]
+    set u [::ftt::last_update d]
+    list [::ftt::romeo_said] [dict get $u -state]/[dict get $u -verified] \
+        [dict get $att p2p_state] [dict get $att verified] [::ftt::sids d]
+} -result {session-accept done/0 received 0 {}}
+
+test jinglefile-checksum-wait-is-short-of-the-senders-grace {the wait for a checksum ends well before a sender like ours gives up on its receipt} -body {
+    expr {$::taco_jinglefile::CHECKSUM_WAIT_MS > 0
+        && 2 * $::taco_jinglefile::CHECKSUM_WAIT_MS <= $::taco_jinglefile::DONE_GRACE_MS}
+} -result 1
+
+test jinglefile-uncheckable-hash-kept-unverified-at-the-senders-end {a file hashed only in a function we lack is kept unverified when the sender ends the session, no checksum having come} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    set payload [::ftt::bytes 3000]
+    set ibb [::ftt::hand_offer ft-none2 none2.bin 3000 {{blake2b-256 AAAA}}]
+    ::ftt::hand_stream $ibb $payload
+    d conn feed [j iq -type set -from $::ftt::JFULL -to $::ftt::RFULL -id t-none2 {
+        j jingle -ns $::ftt::NS_JINGLE -action session-terminate -sid ft-none2 {
+            j reason { j success }
+        }
+    }]
+    update
+    set att [lindex [dict get [lindex [::ftt::rows d $::ftt::JBARE] 0] attachments] 0]
+    set u [::ftt::last_update d]
+    list [::ftt::romeo_said] [dict get $u -state]/[dict get $u -error]/[dict get $u -verified] \
+        [dict get $att p2p_state] [dict get $att verified] \
+        [expr {[d file read -url [dict get $att url]] eq $payload}] [::ftt::sids d]
+} -result {session-accept done//0 received 0 1 {}}
+
+test jinglefile-more-bytes-than-announced-are-refused {a sender that streams past the announced size fails the transfer before anything is filed} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    set payload [::ftt::bytes 5000]
+    set ibb [::ftt::hand_offer ft-long long.bin 4000 [list [::ftt::sha sha-256 [string range $payload 0 3999]]]]
+    ::ftt::hand_stream $ibb $payload
+    set u [::ftt::last_update d]
+    list [::ftt::romeo_said] [dict get $u -state]/[dict get $u -error] \
+        [glob -nocomplain -directory [file join [lindex $::ftt::Dirs(d) 0] attachments] *] [::ftt::sids d]
+} -result {{session-accept session-terminate/failed-application} {failed/more bytes than announced} {} {}}
+
+test jinglefile-actions-from-a-spoofed-jid-are-refused {jingle actions for a live sid from anyone but its peer are item-not-found and change nothing} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    set payload [::ftt::bytes 5000]
+    set ibb [::ftt::hand_offer ft-live live.bin 5000 {}]
+    d conn clear
+    set answers {}
+    foreach {from action} [list juliet@capulet.lit/other session-terminate \
+            mallory@evil.example/x session-info $::ftt::JBARE session-terminate] {
+        d conn feed [j iq -type set -from $from -to $::ftt::RFULL -id s-$action {
+            j jingle -ns $::ftt::NS_JINGLE -action $action -sid ft-live {
+                if {$action eq "session-terminate"} {
+                    j reason { j success }
+                } else {
+                    j checksum -ns $::ftt::NS_FT -creator initiator -name file {
+                        j file -ns $::ftt::NS_FT {
+                            j hash -ns urn:xmpp:hashes:2 -algo sha-256 \
+                                -body [lindex [::ftt::sha sha-256 $payload] 1]
+                        }
+                    }
+                }
+            }
+        }]
+        update
+        set iq [lindex [d conn get_written] end]
+        lappend answers [xsearch $iq -get @to]/[xsearch $iq error * -get tag]/[xsearch $iq error unknown-session -ns urn:xmpp:jingle:errors:1 -get tag]
+    }
+    set live [dict get [::ftt::session d ft-live] state]/[dict get [::ftt::session d ft-live] remote_hashes]
+    # The IBB stream from the stranger is refused too; the real peer's goes on.
+    ::ftt::hand_stream $ibb $payload mallory@evil.example/x
+    set afterStranger [dict get [::ftt::session d ft-live] received]
+    list $answers $live $afterStranger
+} -result {{juliet@capulet.lit/other/item-not-found/unknown-session mallory@evil.example/x/item-not-found/unknown-session juliet@capulet.lit/item-not-found/unknown-session} connecting/ 0}
+
+test jinglefile-out-of-order-is-a-jingle-error {a session-accept to the session's responder is unexpected-request with the Jingle out-of-order condition} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::hand_offer ft-ooo x.bin 10 {}
+    d conn clear
+    d conn feed [j iq -type set -from $::ftt::JFULL -to $::ftt::RFULL -id acc-ooo {
+        j jingle -ns $::ftt::NS_JINGLE -action session-accept -sid ft-ooo -responder $::ftt::JFULL {
+            j content -creator initiator -name file {
+                j transport -ns $::ftt::NS_IBB -block-size 4096 -sid ibb-ft-ooo
+            }
+        }
+    }]
+    set iq [lindex [d conn get_written] end]
+    list [xsearch $iq -get @type] [xsearch $iq error -get @type] \
+        [xsearch $iq error * -ns urn:ietf:params:xml:ns:xmpp-stanzas -get tag] \
+        [xsearch $iq error * -ns urn:xmpp:jingle:errors:1 -get tag]
+} -result {error wait unexpected-request out-of-order}
+
+# ---- JET (XEP-0391): the peer's feature, the offer's key, the tag ------------
+#
+# The OMEMO key transport is stood in for: keyTransport and openKeyTransport
+# answer what a ratchet would, so each case can say what a peer or its
+# device would. The cipher is the real one (tackyomemo's media_encrypt_with).
+
+set ::ftt::NS_JET urn:xmpp:jingle:jet:0
+set ::ftt::NS_JET_OMEMO urn:xmpp:jingle:jet-omemo:0
+set ::ftt::JET_KEY [binary decode hex 00112233445566778899aabbccddeeff]
+set ::ftt::JET_IV  [binary decode hex 0102030405060708090a0b0c]
+
+# Run $body with openKeyTransport (and keyTransport) answering $kt.
+proc ::ftt::with_kt {kt body} {
+    rename ::taco_omemo::Snit_methodopenKeyTransport ::taco_omemo::Snit_methodopenKeyTransport.real
+    rename ::taco_omemo::Snit_methodkeyTransport ::taco_omemo::Snit_methodkeyTransport.real
+    proc ::taco_omemo::Snit_methodopenKeyTransport {type selfns win self encNode peer} \
+        [list return $kt]
+    proc ::taco_omemo::Snit_methodkeyTransport {type selfns win self peer {len 16}} {
+        return [dict create key $::ftt::JET_KEY iv $::ftt::JET_IV \
+            enc [j encrypted -ns eu.siacs.conversations.axolotl]]
+    }
+    try {
+        uplevel 1 $body
+    } finally {
+        rename ::taco_omemo::Snit_methodopenKeyTransport {}
+        rename ::taco_omemo::Snit_methodkeyTransport {}
+        rename ::taco_omemo::Snit_methodopenKeyTransport.real ::taco_omemo::Snit_methodopenKeyTransport
+        rename ::taco_omemo::Snit_methodkeyTransport.real ::taco_omemo::Snit_methodkeyTransport
+    }
+}
+
+# A JET offer of $size plaintext bytes, as juliet, over IBB; the <security/>
+# names $secName (the content is `file`).
+proc ::ftt::hand_jet_offer {sid size hashes {secName file}} {
+    d conn feed [j iq -type set -from $::ftt::JFULL -to $::ftt::RFULL -id i-$sid {
+        j jingle -ns $::ftt::NS_JINGLE -action session-initiate -sid $sid -initiator $::ftt::JFULL {
+            j content -creator initiator -senders initiator -name file {
+                j description -ns $::ftt::NS_FT {
+                    j file {
+                        j name -body secret.bin
+                        j size -body $size
+                        foreach h $hashes {
+                            j hash -ns urn:xmpp:hashes:2 -algo [lindex $h 0] -body [lindex $h 1]
+                        }
+                    }
+                }
+                j security -ns $::ftt::NS_JET -name $secName \
+                        -cipher urn:xmpp:ciphers:aes-128-gcm-nopadding:0 \
+                        -type eu.siacs.conversations.axolotl {
+                    j encrypted -ns eu.siacs.conversations.axolotl
+                }
+                j transport -ns $::ftt::NS_IBB -block-size 4096 -sid ibb-$sid
+            }
+        }
+    }]
+    update
+    return ibb-$sid
+}
+
+set ::ftt::KT_OK [dict create status ok key $::ftt::JET_KEY iv $::ftt::JET_IV device 7 trust trusted]
+
+test jinglefile-jet-needs-the-peers-feature {an encrypted chat's file goes direct only to a device advertising JET and its OMEMO envelope} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    set path [::ftt::write_file secret.png 3000]
+    ::ftt::with_kt $::ftt::KT_OK {
+        ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+        set without [c jinglefile send -id 11 -chat $::ftt::RBARE -to $::ftt::RFULL \
+            -path $path -encrypt 1]
+        ::ftt::give_caps c $::ftt::RFULL [concat $::ftt::FEATS_DC $::ftt::NS_JET]
+        set halfway [c jinglefile send -id 12 -chat $::ftt::RBARE -to $::ftt::RFULL \
+            -path $path -encrypt 1]
+        ::ftt::give_caps c $::ftt::RFULL [concat $::ftt::FEATS_DC $::ftt::NS_JET $::ftt::NS_JET_OMEMO]
+        set with [c jinglefile send -id 13 -chat $::ftt::RBARE -to $::ftt::RFULL \
+            -path $path -encrypt 1]
+    }
+    set sid [lindex [::ftt::sids c] 0]
+    list $without $halfway $with [llength [::ftt::sids c]] [dict get [::ftt::session c $sid] jet]
+} -result {0 0 1 1 1}
+
+test jinglefile-jet-offer-naming-another-content-is-refused {a <security/> whose name is not the content's is refused security-error before any row} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::with_kt $::ftt::KT_OK {
+        ::ftt::hand_jet_offer ft-jname 100 {} other-content
+    }
+    list [::ftt::romeo_said] [llength [::ftt::rows d $::ftt::JBARE]] [::ftt::sids d]
+} -result {session-terminate/security-error 0 {}}
+
+test jinglefile-jet-offer-from-an-untrusted-device-is-refused {a key transport the ratchet refuses as untrusted, or opens from a device marked untrusted, is refused security-error} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::with_kt {status untrusted reason untrusted device 7} {
+        ::ftt::hand_jet_offer ft-unt 100 {}
+    }
+    set first [::ftt::romeo_said]
+    d conn clear
+    ::ftt::with_kt [dict replace $::ftt::KT_OK trust untrusted] {
+        ::ftt::hand_jet_offer ft-unt2 100 {}
+    }
+    list $first [::ftt::romeo_said] [llength [::ftt::rows d $::ftt::JBARE]] [::ftt::sids d]
+} -result {session-terminate/security-error session-terminate/security-error 0 {}}
+
+test jinglefile-jet-offer-received {a JET file whose tag verifies lands as its plaintext} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    set plain [::ftt::bytes 5000]
+    set wire [::tacky::omemo::media_encrypt_with $::ftt::JET_KEY $::ftt::JET_IV $plain]
+    ::ftt::with_kt $::ftt::KT_OK {
+        set ibb [::ftt::hand_jet_offer ft-jet 5000 [list [::ftt::sha sha-256 $wire]]]
+        ::ftt::hand_stream $ibb $wire
+    }
+    set att [lindex [dict get [lindex [::ftt::rows d $::ftt::JBARE] 0] attachments] 0]
+    list [::ftt::romeo_said] [expr {[d file read -url [dict get $att url]] eq $plain}]
+} -result {{session-accept received session-terminate/success} 1}
+
+test jinglefile-jet-tampered-bytes-are-refused "a JET file whose GCM tag fails is refused media-error and nothing is kept" \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    set plain [::ftt::bytes 5000]
+    set wire [::tacky::omemo::media_encrypt_with $::ftt::JET_KEY $::ftt::JET_IV $plain]
+    binary scan $wire c* vals
+    lset vals 100 [expr {([lindex $vals 100] ^ 0x01) & 0xff}]
+    set wire [binary format c* $vals]
+    # The hash is of the tampered bytes: what a sender in the middle
+    # would announce. Only the tag can tell.
+    ::ftt::with_kt $::ftt::KT_OK {
+        set ibb [::ftt::hand_jet_offer ft-tamper 5000 [list [::ftt::sha sha-256 $wire]]]
+        ::ftt::hand_stream $ibb $wire
+    }
+    set row [lindex [::ftt::rows d $::ftt::JBARE] 0]
+    set att [lindex [dict get $row attachments] 0]
+    list [::ftt::romeo_said] [dict get $att url] [dict get $att p2p_state] \
+        [dict get [::ftt::last_update d] -state] \
+        [glob -nocomplain -directory [file join [lindex $::ftt::Dirs(d) 0] attachments] *]
+} -result {{session-accept session-terminate/media-error} {} failed failed {}}
+
+# ---- XEP-0264: the offer's thumbnail -----------------------------------------
+
+set ::ftt::THUMB_B64 UklGRiQAAABXRUJQVlA4
+set ::ftt::THUMB_URI "data:image/webp;base64,$::ftt::THUMB_B64"
+
+test jinglefile-offer-carries-the-thumbnail {the host's thumbnail rides in the offer by cid, and the receiver fetches it from the sender onto its row} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    set path [::ftt::write_file pic.png 3000]
+    c message send_file -chat $::ftt::RBARE -path $path -thumb $::ftt::THUMB_URI \
+        -thumb-width 160 -thumb-height 90
+    ::ftt::pump
+    set sid [lindex [::ftt::sids c] 0]
+    mockrtc::fire [::ftt::pc c $sid] local-description [::ftt::sdp offer] offer
+    ::ftt::pump
+    set jg [lindex [::ftt::jingles c session-initiate] 0]
+    set t [xsearch $jg content description file thumbnail -ns urn:xmpp:thumbs:1 -get node]
+    set asked 0
+    foreach st $::ftt::Wire(d) {
+        if {[xsearch $st data -ns urn:xmpp:bob -get @cid] ne ""} { incr asked }
+    }
+    set att [lindex [dict get [lindex [::ftt::rows d $::ftt::JBARE] 0] attachments] 0]
+    list [xsearch $t -get @uri] [xsearch $t -get @media-type] [xsearch $t -get @width] \
+        $asked [dict get $att thumb] [dict get $att thumb_width]
+} -result [list cid:[bob_cid [binary decode base64 $::ftt::THUMB_B64]] image/webp 160 1 $::ftt::THUMB_URI 160]
+
+test jinglefile-offered-thumbnail-must-be-its-cid {a thumbnail whose fetched bytes do not hash to its cid is not drawn} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    set cid [bob_cid "some other picture"]
+    d conn feed [j iq -type set -from $::ftt::JFULL -to $::ftt::RFULL -id i-th {
+        j jingle -ns $::ftt::NS_JINGLE -action session-initiate -sid ft-th -initiator $::ftt::JFULL {
+            j content -creator initiator -senders initiator -name file {
+                j description -ns $::ftt::NS_FT {
+                    j file {
+                        j name -body pic.png
+                        j size -body 10
+                        j thumbnail -ns urn:xmpp:thumbs:1 -uri cid:$cid -media-type image/webp
+                    }
+                }
+                j transport -ns $::ftt::NS_IBB -block-size 4096 -sid ibb-th
+            }
+        }
+    }]
+    update
+    set q ""
+    foreach st [d conn get_written] {
+        if {[xsearch $st data -ns urn:xmpp:bob -get @cid] eq $cid} { set q $st }
+    }
+    d conn feed [j iq -type result -id [xsearch $q -get @id] -from $::ftt::JFULL -to $::ftt::RFULL {
+        j data -ns urn:xmpp:bob -cid $cid -type image/webp -body $::ftt::THUMB_B64
+    }]
+    update
+    list [expr {$q ne ""}] [dict get [lindex [dict get [lindex [::ftt::rows d $::ftt::JBARE] 0] attachments] 0] thumb]
+} -result {1 {}}
+
+test jinglefile-jet-offer-has-no-thumbnail {under JET the offer names no thumbnail, and one a JET offer names is not fetched} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL [concat $::ftt::FEATS_DC $::ftt::NS_JET $::ftt::NS_JET_OMEMO]
+    set path [::ftt::write_file secret.png 3000]
+    ::ftt::with_kt $::ftt::KT_OK {
+        c jinglefile send -id 21 -chat $::ftt::RBARE -to $::ftt::RFULL -path $path -encrypt 1 \
+            -att [dict create name secret.png mime image/png thumb $::ftt::THUMB_URI]
+    }
+    set sid [lindex [::ftt::sids c] 0]
+    set sent [dict get [::ftt::session c $sid] thumb]
+    ::ftt::with_kt $::ftt::KT_OK {
+        d conn feed [j iq -type set -from $::ftt::JFULL -to $::ftt::RFULL -id i-jt {
+            j jingle -ns $::ftt::NS_JINGLE -action session-initiate -sid ft-jt -initiator $::ftt::JFULL {
+                j content -creator initiator -senders initiator -name file {
+                    j description -ns $::ftt::NS_FT {
+                        j file {
+                            j name -body s.png
+                            j size -body 10
+                            j thumbnail -ns urn:xmpp:thumbs:1 -uri cid:[bob_cid x] -media-type image/webp
+                        }
+                    }
+                    j security -ns $::ftt::NS_JET -name file \
+                            -cipher urn:xmpp:ciphers:aes-128-gcm-nopadding:0 \
+                            -type eu.siacs.conversations.axolotl {
+                        j encrypted -ns eu.siacs.conversations.axolotl
+                    }
+                    j transport -ns $::ftt::NS_IBB -block-size 4096 -sid ibb-jt
+                }
+            }
+        }]
+        update
+    }
+    set asked 0
+    foreach st [d conn get_written] {
+        if {[xsearch $st data -ns urn:xmpp:bob -get node] ne ""} { incr asked }
+    }
+    list $sent $asked
+} -result {{} 0}
+
+# ---- asking again (XEP-0234 §5) and resuming (§6) ------------------------------
+
+# juliet offers romeo a file over IBB and romeo declines it: the row a
+# request can ask again for. Returns {path ts}.
+proc ::ftt::declined_offer {{n 9000}} {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_IBB
+    ::ftt::give_caps d $::ftt::JFULL $::ftt::FEATS_IBB
+    # Over the cap, so the offer waits and can be declined.
+    tacky setting set -key attachment_autofetch_max -value 100
+    set path [::ftt::write_file notes.txt $n]
+    c message send_file -chat $::ftt::RBARE -path $path
+    ::ftt::pump
+    set offered [::ftt::last_update d]
+    d file decline -id [dict get $offered -id]
+    ::ftt::pump
+    tacky setting set -key attachment_autofetch_max -value ""
+    return [list $path [dict get $offered -message]]
+}
+
+test jinglefile-request-direct-asks-again {a declined offer's file is asked for again with senders=responder, and the offering device sends it} \
+    {*}$::ftt::common -body {
+    lassign [::ftt::declined_offer] path ts
+    set before [dict get [lindex [dict get [lindex [::ftt::rows d $::ftt::JBARE] 0] attachments] 0] p2p_state]
+    set ::ftt::Wire(d) {}
+    set id [d file request_direct -chat $::ftt::JBARE -timestamp $ts]
+    ::ftt::until {[llength [::ftt::sids c]] == 0 && [llength [::ftt::sids d]] == 0} 400
+    set init [lindex [::ftt::jingles d session-initiate] 0]
+    set row [lindex [::ftt::rows d $::ftt::JBARE] 0]
+    set att [lindex [dict get $row attachments] 0]
+    set du [::ftt::last_update d]
+    set cu [::ftt::last_update c]
+    list $before [xsearch $init content -get @senders] \
+        [expr {[xsearch $init content description file hash -get body] ne ""}] \
+        [expr {[dict get $du -id] == $id}] [dict get $du -state] [expr {[dict get $du -message] == $ts}] \
+        [dict get $att p2p_state] [dict get $row fail_reason] \
+        [expr {[d file read -url [dict get $att url]] eq [::ftt::read_file $path]}] \
+        [dict get $cu -direction]/[dict get $cu -state] [llength [::ftt::rows d $::ftt::JBARE]]
+} -result {declined responder 1 1 done 1 received {} 1 upload/done 1}
+
+test jinglefile-request-for-a-file-no-longer-held {a request for a file its sender no longer has is refused with file-not-available, and the row fails again} \
+    {*}$::ftt::common -body {
+    lassign [::ftt::declined_offer] path ts
+    file delete -- $path
+    set ::ftt::Wire(c) {}
+    d file request_direct -chat $::ftt::JBARE -timestamp $ts
+    ::ftt::until {[llength [::ftt::sids d]] == 0} 200
+    set term [lindex [::ftt::jingles c session-terminate] 0]
+    set row [lindex [::ftt::rows d $::ftt::JBARE] 0]
+    list [xsearch $term reason * -get tag] \
+        [llength [xsearch $term reason file-not-available -ns urn:xmpp:jingle:apps:file-transfer:errors:0]] \
+        [dict get [::ftt::last_update d] -state] [dict get $row fail_reason] [llength [::ftt::sids c]]
+} -result {cancel 1 failed cancelled 0}
+
+test jinglefile-request-from-another-account-is-refused {a request naming the hash of a file we sent to someone else is file-not-available} \
+    {*}$::ftt::common -body {
+    lassign [::ftt::declined_offer] path ts
+    set hash [lindex [::ftt::sha sha-256 [::ftt::read_file $path]] 1]
+    c conn clear
+    c conn feed [j iq -type set -from mallory@evil.example/x -to $::ftt::JFULL -id rq1 {
+        j jingle -ns $::ftt::NS_JINGLE -action session-initiate -sid ft-steal -initiator mallory@evil.example/x {
+            j content -creator initiator -senders responder -name file {
+                j description -ns $::ftt::NS_FT {
+                    j file { j name -body notes.txt; j size -body 9000
+                        j hash -ns urn:xmpp:hashes:2 -algo sha-256 -body $hash }
+                }
+                j transport -ns $::ftt::NS_IBB -block-size 4096 -sid ibb-steal
+            }
+        }
+    }]
+    update
+    set reason ""
+    foreach st [c conn get_written] {
+        set jg [xsearch $st jingle -ns $::ftt::NS_JINGLE -get node]
+        if {$jg ne "" && [xsearch $jg -get @action] eq "session-terminate"} {
+            set reason [xsearch $jg reason * -get tag]/[xsearch $jg reason file-not-available -get tag]
+        }
+    }
+    list $reason [llength [::ftt::sids c]]
+} -result {cancel/file-not-available 0}
+
+# Someone asking for a file over IBB as $from: what c writes back, the
+# action of each Jingle and the target of any IBB open, after acking c's sets.
+proc ::ftt::ask_over_ibb {from hash name size {sid ft-ask}} {
+    c conn clear
+    c conn feed [j iq -type set -from $from -to $::ftt::JFULL -id rq9 {
+        j jingle -ns $::ftt::NS_JINGLE -action session-initiate -sid $sid -initiator $from {
+            j content -creator initiator -senders responder -name file {
+                j description -ns $::ftt::NS_FT {
+                    j file { j name -body $name; j size -body $size
+                        j hash -ns urn:xmpp:hashes:2 -algo sha-256 -body $hash }
+                }
+                j transport -ns $::ftt::NS_IBB -block-size 4096 -sid ibb-$sid
+            }
+        }
+    }]
+    update
+    foreach st [c conn get_written] {
+        if {[dict get $st tag] eq "iq" && [xsearch $st -get @type] eq "set"} {
+            c conn feed [j iq -type result -from [xsearch $st -get @to] -to $::ftt::JFULL -id [xsearch $st -get @id]]
+        }
+    }
+    update
+    set out {}
+    foreach st [c conn get_written] {
+        set jg [xsearch $st jingle -ns $::ftt::NS_JINGLE -get node]
+        if {$jg ne ""} { lappend out [xsearch $jg -get @action]/[xsearch $jg reason * -get tag] }
+        if {[llength [xsearch $st open -ns http://jabber.org/protocol/ibb]]} { lappend out ibb-open }
+    }
+    return $out
+}
+
+test jinglefile-request-from-another-resource-is-refused {a request from another resource of the account a file was sent to is file-not-available: only the full JID it was offered to may ask} \
+    {*}$::ftt::common -body {
+    lassign [::ftt::declined_offer] path ts
+    set hash [lindex [::ftt::sha sha-256 [::ftt::read_file $path]] 1]
+    list [::ftt::ask_over_ibb $::ftt::RBARE/evil $hash notes.txt 9000] [llength [::ftt::sids c]]
+} -result {session-terminate/cancel 0}
+
+test jinglefile-request-direct-refusals {request_direct refuses a row that is no direct offer, one that has its file, and one already in flight} \
+    {*}$::ftt::common -body {
+    lassign [::ftt::declined_offer] path ts
+    set out {}
+    lappend out [catch {d file request_direct -chat $::ftt::JBARE -timestamp 12345} e] $e
+    d file request_direct -chat $::ftt::JBARE -timestamp $ts
+    lappend out [catch {d file request_direct -chat $::ftt::JBARE -timestamp $ts} e] $e
+    ::ftt::until {[llength [::ftt::sids d]] == 0} 400
+    lappend out [catch {d file request_direct -chat $::ftt::JBARE -timestamp $ts} e] $e
+} -result {1 {no such message} 1 {a transfer of it is in progress} 1 {not a direct offer still without its file}}
+
+test jinglefile-request-direct-over-the-data-channel {a request over the data channel: the requester offers the channel, the device holding the file answers and sends on it} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    ::ftt::give_caps d $::ftt::JFULL $::ftt::FEATS_DC
+    tacky setting set -key attachment_autofetch_max -value 100
+    set path [::ftt::write_file pic.png 20000]
+    set sid0 [::ftt::start_send $path]
+    set offered [::ftt::last_update d]
+    d file decline -id [dict get $offered -id]
+    ::ftt::pump
+    tacky setting set -key attachment_autofetch_max -value ""
+    set ts [dict get $offered -message]
+    d file request_direct -chat $::ftt::JBARE -timestamp $ts
+    ::ftt::pump
+    set sid [lindex [::ftt::sids d] 0]
+    mockrtc::fire [::ftt::pc d $sid] local-description [::ftt::sdp offer] offer
+    ::ftt::pump
+    mockrtc::fire [::ftt::pc c $sid] local-description [::ftt::sdp answer] answer
+    ::ftt::pump
+    set cdc [mockrtc::peerChannel [::ftt::pc c $sid]]
+    set ddc [::ftt::dc d $sid]
+    mockrtc::fireDc $ddc open
+    mockrtc::fireDc $cdc open
+    update
+    foreach chunk [mockrtc::sent $cdc] {
+        mockrtc::fireDc $ddc message $chunk
+        update
+    }
+    ::ftt::until {[llength [::ftt::sids c]] == 0 && [llength [::ftt::sids d]] == 0}
+    set att [lindex [dict get [lindex [::ftt::rows d $::ftt::JBARE] 0] attachments] 0]
+    list [expr {$sid in [::ftt::sids c]}] [dict get [::ftt::last_update d] -state] \
+        [expr {[d file read -url [dict get $att url]] eq [::ftt::read_file $path]}]
+} -result {0 done 1}
+
+test jinglefile-failed-receive-resumes-with-a-range {a receive that fails after its first bytes keeps them, and the next offer of the same file is accepted with a <range/> for the rest} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    set payload [::ftt::bytes 12000]
+    set hashes [list [::ftt::sha sha-256 $payload]]
+    set ibb [::ftt::hand_offer ft-r1 resume.bin 12000 $hashes]
+    ::ftt::hand_stream $ibb [string range $payload 0 8191]
+    # The stream closes early: a transport that died, not an end.
+    d conn feed [j iq -type set -from $::ftt::JFULL -to $::ftt::RFULL -id cl-r1 {
+        j close -ns $::ftt::NS_IBB_XEP -sid $ibb
+    }]
+    update
+    set first [dict get [::ftt::last_update d] -state]
+    # One offer row a second (the store's content fallback).
+    after 1100
+    d conn clear
+    set ibb2 [::ftt::hand_offer ft-r2 resume.bin 12000 $hashes]
+    set range ""
+    foreach st [d conn get_written] {
+        set jg [xsearch $st jingle -ns $::ftt::NS_JINGLE -get node]
+        if {$jg ne "" && [xsearch $jg -get @action] eq "session-accept"} {
+            set range [xsearch $jg content description file range -get @offset]
+        }
+    }
+    d conn feed [j iq -type set -from $::ftt::JFULL -to $::ftt::RFULL -id o-$ibb2 {
+        j open -ns $::ftt::NS_IBB_XEP -block-size 4096 -sid $ibb2 -stanza iq
+    }]
+    set rest [string range $payload 8192 end]
+    set seq 0
+    for {set off 0} {$off < [string length $rest]} {incr off 4096} {
+        d conn feed [j iq -type set -from $::ftt::JFULL -to $::ftt::RFULL -id b2-$seq {
+            j data -ns $::ftt::NS_IBB_XEP -sid $ibb2 -seq $seq \
+                -body [binary encode base64 [string range $rest $off [expr {$off + 4095}]]]
+        }]
+        incr seq
+        update
+    }
+    set att [lindex [dict get [lindex [::ftt::rows d $::ftt::JBARE] end] attachments] 0]
+    list $first $range [dict get [::ftt::last_update d] -state] \
+        [expr {[d file read -url [dict get $att url]] eq $payload}] \
+        [glob -nocomplain -directory [file join [lindex $::ftt::Dirs(d) 1] attachments p2p] *.part]
+} -result {failed 8192 done 1 {}}
+
+test jinglefile-declined-or-mismatched-receive-keeps-nothing {a receive the user cancels, or whose bytes do not verify, keeps no bytes for a resume} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    set payload [::ftt::bytes 9000]
+    set ibb [::ftt::hand_offer ft-k1 keep.bin 9000 [list [::ftt::sha sha-256 $payload]]]
+    ::ftt::hand_stream $ibb [string range $payload 0 4095]
+    d file cancel -id [dict get [::ftt::last_update d] -id]
+    update
+    after 1100
+    set ibb [::ftt::hand_offer ft-k2 keep2.bin 9000 [list [::ftt::sha sha-256 other]]]
+    ::ftt::hand_stream $ibb $payload
+    list [dict size [d jinglefile StateList p2p_partial]] \
+        [glob -nocomplain -directory [file join [lindex $::ftt::Dirs(d) 1] attachments p2p] *.part]
+} -result {0 {}}
+
+test jinglefile-sender-honours-the-range {a session-accept with a <range/> makes the sender start its bytes there} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_IBB
+    set path [::ftt::write_file range.bin 10000]
+    c message send_file -chat $::ftt::RBARE -path $path
+    update
+    set sid [lindex [::ftt::sids c] 0]
+    set ibbSid [dict get [::ftt::session c $sid] ibb_sid]
+    c conn clear
+    c conn feed [j iq -type set -from $::ftt::RFULL -to $::ftt::JFULL -id acc-rg {
+        j jingle -ns $::ftt::NS_JINGLE -action session-accept -sid $sid -responder $::ftt::RFULL {
+            j content -creator initiator -senders initiator -name file {
+                j description -ns $::ftt::NS_FT {
+                    j file { j name -body range.bin; j size -body 10000; j range -offset 6000 }
+                }
+                j transport -ns $::ftt::NS_IBB -block-size 4096 -sid $ibbSid
+            }
+        }
+    }]
+    update
+    foreach st [c conn get_written] {
+        if {[xsearch $st open -ns $::ftt::NS_IBB_XEP -get node] ne ""} { set openId [xsearch $st -get @id] }
+    }
+    c conn clear
+    c conn feed [j iq -type result -from $::ftt::RFULL -to $::ftt::JFULL -id $openId]
+    set got ""
+    for {set i 0} {$i < 5} {incr i} {
+        update
+        set data ""
+        foreach st [c conn get_written] {
+            if {[xsearch $st data -ns $::ftt::NS_IBB_XEP -get node] ne ""} { set data $st }
+        }
+        c conn clear
+        if {$data eq ""} break
+        append got [binary decode base64 [xsearch $data data -get body]]
+        c conn feed [j iq -type result -from $::ftt::RFULL -to $::ftt::JFULL -id [xsearch $data -get @id]]
+    }
+    list [string length $got] [expr {$got eq [string range [::ftt::read_file $path] 6000 end]}]
+} -result {4000 1}
+
+test jinglefile-request-carries-the-range {a request for a file whose start is kept asks for the rest} \
+    {*}$::ftt::common -body {
+    lassign [::ftt::declined_offer 12000] path ts
+    # romeo holds the first 5000 bytes of that file from before.
+    set key "[jid norm $::ftt::JBARE]|sha-256|[lindex [::ftt::sha sha-256 [::ftt::read_file $path]] 1]|12000"
+    set part [file join [lindex $::ftt::Dirs(d) 1] attachments p2p kept.part]
+    file mkdir [file dirname $part]
+    set f [open $part wb]; puts -nonewline $f [string range [::ftt::read_file $path] 0 4999]; close $f
+    d jinglefile StatePut p2p_partial $key $part
+    set ::ftt::Wire(d) {}
+    d file request_direct -chat $::ftt::JBARE -timestamp $ts
+    ::ftt::until {[llength [::ftt::sids c]] == 0 && [llength [::ftt::sids d]] == 0} 400
+    set init [lindex [::ftt::jingles d session-initiate] 0]
+    set att [lindex [dict get [lindex [::ftt::rows d $::ftt::JBARE] 0] attachments] 0]
+    list [xsearch $init content description file range -get @offset] \
+        [dict get [::ftt::last_update d] -state] \
+        [expr {[d file read -url [dict get $att url]] eq [::ftt::read_file $path]}]
+} -result {5000 done 1}
+
+test jinglefile-part-path-ignores-the-peers-sid {an offer whose sid climbs out of the cache dir still lands its .part inside it} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    set sid ../../../escaped
+    set outside [file join [lindex $::ftt::Dirs(d) 1] attachments p2p $sid.part]
+    d conn feed [j iq -type set -from $::ftt::JFULL -to $::ftt::RFULL -id evil1 {
+        j jingle -ns $::ftt::NS_JINGLE -action session-initiate -sid $sid -initiator $::ftt::JFULL {
+            j content -creator initiator -name a-file {
+                j description -ns $::ftt::NS_FT {
+                    j file -ns $::ftt::NS_FT {
+                        j name -ns $::ftt::NS_FT -body notes.txt
+                        j size -ns $::ftt::NS_FT -body 10
+                    }
+                }
+                j transport -ns $::ftt::NS_IBB -sid ibb1 -block-size 4096
+            }
+        }
+    }]
+    update
+    set id [dict get [::ftt::last_update d] -id]
+    catch {d file accept -id $id}
+    update
+    set part [dict get [::ftt::session d $sid] part]
+    set dir [file normalize [file join [lindex $::ftt::Dirs(d) 1] attachments p2p]]
+    list [file exists $outside] [expr {[file dirname [file normalize $part]] eq $dir}] [file exists $part]
+} -result {0 1 1}
+
+test jinglefile-cancel-by-sender {the sender's cancel terminates and fails its row} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    set path [::ftt::write_file pic.png 3000]
+    set sid [::ftt::start_send $path]
+    set ts [dict get [::ftt::last_update c] -id]
+    c file cancel -id $ts
+    ::ftt::pump
+    set term [lindex [::ftt::jingles c session-terminate] 0]
+    set crow [lindex [::ftt::rows c $::ftt::RBARE] 0]
+    set drow [lindex [::ftt::rows d $::ftt::JBARE] 0]
+    list [xsearch $term reason * -get tag] [dict get $crow server_status]/[dict get $crow fail_reason] \
+        [dict get $drow fail_reason] [dict get [::ftt::last_update d] -state]/[dict get [::ftt::last_update d] -error] \
+        [llength [::ftt::sids c]][llength [::ftt::sids d]]
+} -result {cancel failed/cancelled cancelled failed/cancelled 00}
+
+test jinglefile-fresh-stream-ends-sessions {a fresh stream ends every session; the row fails} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    set path [::ftt::write_file pic.png 3000]
+    set sid [::ftt::start_send $path]
+    c conn fire_ready 0
+    update
+    set crow [lindex [::ftt::rows c $::ftt::RBARE] 0]
+    list [llength [::ftt::sids c]] [dict get $crow server_status] [dict get [::ftt::last_update c] -state]
+} -result {0 failed failed}
+
+test jinglefile-p2p-url-serves-from-disk {a p2p url is read, described and served like a cached download} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    set path [::ftt::write_file pic.png 5000]
+    set sid [::ftt::start_send $path]
+    ::ftt::connect_and_stream $sid
+    ::ftt::until {[llength [::ftt::sids d]] == 0}
+    set url [dict get [lindex [dict get [lindex [::ftt::rows d $::ftt::JBARE] 0] attachments] 0] url]
+    set got ""
+    d file download -url $url -command [list apply {{v p} {set $v $p}} ::ftt::got]
+    update
+    set bytes [d file read -url $url]
+    set desc [d file describe -url $url]
+    list [expr {$bytes eq [::ftt::read_file $path]}] [dict get $desc downloaded] \
+        [expr {$::ftt::got eq [dict get $desc localpath]}] \
+        [dict get [d file describe -url p2p:0000/nothing.png] downloaded]
+} -result {1 1 1 0}
+
+test jinglefile-stale-offer-expires-at-start {an offer row from a previous run is marked expired when the module starts} \
+    {*}$::ftt::common -body {
+    set att [ShareAttachment -name old.png -size 10 -mime image/png]
+    dict set att url ""
+    dict set att p2p 1
+    dict set att p2p_sid ft-old
+    set ts [c message insert_p2p_offer -chat $::ftt::RBARE -from $::ftt::RFULL -att $att]
+    c message messagestore failStaleP2pOffers
+    set row [lindex [::ftt::rows c $::ftt::RBARE] 0]
+    # A row of a file another device received (an announcement: it has an
+    # origin id) is left alone.
+    c conn feed [j message -from $::ftt::RFULL -to $::ftt::JFULL -type chat -id m2 {
+        j body -body "📎 other.png"
+        j file-sharing -ns urn:xmpp:sfs:0 -disposition inline {
+            j file -ns urn:xmpp:file:metadata:0 { j name -body other.png }
+        }
+        j p2p -ns urn:another-im:p2p:0 -sid ft-x -to romeo@montague.lit/tablet
+    }]
+    c message messagestore failStaleP2pOffers
+    set rows [::ftt::rows c $::ftt::RBARE]
+    list [dict get $row fail_reason] [dict get [lindex $rows 1] fail_reason]
+} -result {expired {}}
+
+test jinglefile-upload-needed-for-a-host-without-http {a host that cannot upload is asked, and `uploaded` finishes the same row} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL [list $::ftt::NS_FT $::ftt::NS_DC]
+    set path [::ftt::write_file pic.png 3000]
+    set sid [::ftt::start_send $path]
+    # The browser's shape: no transfer backend, so the fallback is the host's.
+    set ::taco_message::HostUploadsForTest 0
+    try {
+        c conn feed [j iq -type set -from $::ftt::RFULL -to $::ftt::JFULL -id t2 {
+            j jingle -ns $::ftt::NS_JINGLE -action session-terminate -sid $sid {
+                j reason { j connectivity-error }
+            }
+        }]
+        update
+    } finally {
+        set ::taco_message::HostUploadsForTest ""
+    }
+    set needed [lindex [::ftt::events c message <UploadNeeded>] end]
+    set row [lindex [::ftt::rows c $::ftt::RBARE] 0]
+    c conn clear
+    c message uploaded -chat $::ftt::RBARE -timestamp [dict get $row timestamp] \
+        -url https://files.capulet.lit/pic.png
+    update
+    set row [lindex [::ftt::rows c $::ftt::RBARE] 0]
+    set wire [lindex [c conn get_written] end]
+    list [expr {[dict get $needed -timestamp] == [dict get $row timestamp]}] [dict get $needed -path] \
+        [dict get $row server_status] [dict get $row body] \
+        [xsearch $wire x -ns jabber:x:oob url -get body] \
+        [llength [::ftt::sids c]]
+} -match glob -result {1 */pic.png pending https://files.capulet.lit/pic.png https://files.capulet.lit/pic.png 0}
+
+# ---- the remote backend: the page owns the pc ----------------------------
+
+set ::ftt::remote [tacky_env -mock conn -capture-emit 1 \
+    -taco-client [list -host capulet.lit -port 5222 -username juliet -password pass \
+        -resource balcony -taco ::tacky \
+        -data-dir [lindex $::ftt::Dirs(c) 0] -cache-dir [lindex $::ftt::Dirs(c) 1]] \
+    -bound-jid $::ftt::JFULL -taco-args {-media remote} -extra-setup {
+        file delete -force -- $::ftt::root
+        foreach dir $::ftt::Dirs(c) { file mkdir $dir }
+        c conn clear
+        c roster StoreItem [j item -jid $::ftt::RBARE -subscription both]
+        c omemo set_enabled -jid $::ftt::RBARE -value 0
+        catch {tacky setting set -key file_transfer_p2p -value ""}
+        set ::taco_message::DirectEverywhereForTest 1
+    } -extra-cleanup {
+        file delete -force -- $::ftt::root
+    }]
+
+# Answer c's XEP-0215 fetch, the way the relay does with two clients.
+proc ::ftt::answer_own_server {} {
+    foreach s [c conn get_written] {
+        if {[dict get $s tag] eq "iq" && [llength [xsearch $s services]] > 0} {
+            ::ftt::answer_server c $s
+        }
+    }
+}
+
+proc ::ftt::calls_events {name} {
+    set out {}
+    foreach e $::_emitted {
+        if {[lindex $e 0] eq "calls" && [lindex $e 1] eq $name} {
+            lappend out [dict remove [lrange $e 2 end] -acc]
+        }
+    }
+    return $out
+}
+
+proc ::ftt::written_jingles {action} {
+    set out {}
+    foreach s [c conn get_written] {
+        set jg [xsearch $s jingle -ns $::ftt::NS_JINGLE -get node]
+        if {$jg ne "" && [xsearch $jg -get @action] eq $action} { lappend out $jg }
+    }
+    return $out
+}
+
+# A session-accept for $sid from romeo, built from the answer SDP the way
+# our own side would build it.
+proc ::ftt::remote_accept {sid} {
+    set jg [::jinglesdp::from_sdp [::ftt::sdp answer] -creator initiator -initiator 0]
+    set content [lindex [xsearch $jg content -gather node] 0]
+    dict set content attrs senders initiator
+    dict set jg children [list $content]
+    dict set jg attrs action session-accept
+    dict set jg attrs sid $sid
+    dict set jg attrs responder $::ftt::RFULL
+    return [j iq -type set -from $::ftt::RFULL -to $::ftt::JFULL -id acc1 { j #as-is $jg }]
+}
+
+test jinglefile-remote-send {with the page's pc, the offer, the bytes and the receipt cross as calls events} \
+    {*}$::ftt::remote -body {
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    set path [::ftt::write_file pic.png 40000]
+    c message send_file -chat $::ftt::RBARE -path $path
+    ::ftt::answer_own_server
+    update
+    set sid [lindex [::ftt::sids c] 0]
+    set open [lindex [::ftt::calls_events <MediaOpen>] 0]
+    # The page made the pc and its channel, and reports the offer.
+    c calls local_description -sid $sid -sdp [::ftt::sdp offer] -type offer
+    update
+    set initiates [llength [::ftt::written_jingles session-initiate]]
+    c conn feed [::ftt::remote_accept $sid]
+    update
+    set remote [lindex [::ftt::calls_events <MediaRemote>] 0]
+    c calls data_state -sid $sid -state open
+    update
+    c calls data_low -sid $sid
+    update
+    set data [::ftt::calls_events <MediaData>]
+    set bytes ""
+    foreach d $data { append bytes [binary decode base64 [dict get $d -b64]] }
+    set checks [llength [::ftt::written_jingles session-info]]
+    c conn feed [j iq -type set -from $::ftt::RFULL -to $::ftt::JFULL -id r1 {
+        j jingle -ns $::ftt::NS_JINGLE -action session-info -sid $sid {
+            j received -ns $::ftt::NS_FT -creator initiator -name 0
+        }
+    }]
+    update
+    set closes [llength [::ftt::calls_events <MediaDataClose>]]
+    list [dict get $open -role] [dict get $open -data] [dict exists $open -video] \
+        $initiates [dict get $remote -type] \
+        [llength $data] [expr {$bytes eq [::ftt::read_file $path]}] $checks \
+        [dict get [::ftt::last_update c] -state] [string range [dict get [::ftt::last_update c] -url] 0 3] \
+        [llength [::ftt::sids c]]
+} -result {offer 1 0 1 answer 3 1 1 done p2p: 0}
+
+test jinglefile-remote-receive {with the page's pc, an offer is accepted and the page's bytes land} \
+    {*}$::ftt::remote -body {
+    set sid ft-remote-in
+    set jg [::jinglesdp::from_sdp [::ftt::sdp offer] -creator initiator -initiator 1]
+    set content [lindex [xsearch $jg content -gather node] 0]
+    dict set content attrs senders initiator
+    set payload [::ftt::bytes 5000]
+    set desc [j description -ns $::ftt::NS_FT {
+        j file -ns $::ftt::NS_FT {
+            j media-type -ns $::ftt::NS_FT -body image/png
+            j name -ns $::ftt::NS_FT -body in.png
+            j size -ns $::ftt::NS_FT -body 5000
+            j hash -ns urn:xmpp:hashes:2 -algo sha-256 \
+                -body [binary encode base64 [hash_digest sha-256 $payload]]
+        }
+    }]
+    dict set content children [linsert [dict get $content children] 0 $desc]
+    dict set jg children [list $content]
+    dict set jg attrs action session-initiate
+    dict set jg attrs sid $sid
+    dict set jg attrs initiator $::ftt::RFULL
+    c conn feed [j iq -type set -from $::ftt::RFULL -to $::ftt::JFULL -id in1 { j #as-is $jg }]
+    ::ftt::answer_own_server
+    update
+    set open [lindex [::ftt::calls_events <MediaOpen>] 0]
+    set remote [lindex [::ftt::calls_events <MediaRemote>] 0]
+    c calls local_description -sid $sid -sdp [::ftt::sdp answer] -type answer
+    update
+    set accepts [::ftt::written_jingles session-accept]
+    c calls data_state -sid $sid -state open
+    c calls data_message -sid $sid -b64 [binary encode base64 [string range $payload 0 2999]]
+    c calls data_message -sid $sid -b64 [binary encode base64 [string range $payload 3000 end]]
+    update
+    set row [lindex [::ftt::rows c $::ftt::RBARE] 0]
+    set att [lindex [dict get $row attachments] 0]
+    set up [::ftt::last_update c]
+    list [dict get $open -role] [dict get $open -data] [dict get $remote -type] \
+        [llength $accepts] [llength [xsearch [lindex $accepts 0] content description -ns $::ftt::NS_FT]] \
+        [dict get $up -state] [dict get $up -transport] [expr {[dict get $up -message] == [dict get $row timestamp]}] \
+        [string range [dict get $att url] 0 3] \
+        [expr {[c file read -url [dict get $att url]] eq $payload}] \
+        [llength [::ftt::written_jingles session-terminate]]
+} -result {answer 1 offer 1 1 done p2p 1 p2p: 1 1}
+
+mockrtc::uninstall

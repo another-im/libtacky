@@ -1,0 +1,242 @@
+# libtacky
+
+An XMPP client library. The protocol, the local store, end-to-end
+encryption, calls and file transfer live here, behind one JSON wire API
+(`api/tacky.schema.json`). Clients are *hosts* of that API; none of them
+speaks XMPP itself.
+
+- **anotherim-web**: the browser client (libtacky compiled to wasm in a Web
+  Worker) and the Tauri desktop and Android shells (linking `libtacky.a`).
+- **anotherim-swift**: iOS and macOS, through `AnotherTacky.xcframework`.
+- **examples/**: `tacky-tk`, a reference Tk client, and `tackyd-json`, the
+  library as a daemon speaking the wire on stdin/stdout.
+
+Version 0.9.9, alpha: the API is frozen for this series but not yet stable, and breaking
+changes may still be made before 1.0. Licence GPL-3.0 (`LICENSE`); the clients are MPL-2.0.
+
+## Architecture
+
+<!-- stats:architecture -->
+| component | language | what it is | code | tests | coverage |
+|---|---|---|---:|---:|---|
+| `lib/taco` | Tcl 9 | the client: accounts, roster, messages, MUC, OMEMO, calls, files; one module per area | 30,484 | 53,389 | Tcl 99.3 % procs |
+| `lib/tackywire` | Tcl | the wire: dispatch through the schema's allow-list, replies, events | 602 | 208 | Tcl 95.5 % procs |
+| `lib/tackystorage`, `ext/sqlite3` | Tcl, C | the store: SQLCipher through the `sqlite3` package | 1,087 | 830 | Tcl 98.2 % procs · C 85.4 % lines |
+| `lib/tackyhttp`, `ext/tackytls` | Tcl, C | HTTP/1.1 over libtacky's TLS channel | 1,456 | 1,411 | Tcl 100.0 % procs · C 87.2 % lines |
+| `tacky-xmpp` | Rust | the sans-io XMPP session: SASL2, Bind 2, FAST, SCRAM, stream management, rustls, SRV, WebSocket | 7,493 | 8,418 | Rust 97.4 % lines |
+| `tacky-core` | Rust | the runner, the backend dispatcher, sans-io TLS and the C ABI | 2,788 | 1,778 | Rust 98.9 % lines |
+| `tacky-keyring` | Rust | the key vault: Argon2id, XChaCha20-Poly1305 | 581 | 422 | Rust 97.3 % lines |
+| `tacky-omemo` | C | OMEMO 0.3 and `urn:xmpp:omemo:2` over libomemo-c, and its Tcl binding | 5,482 | 4,230 | C 96.9 % lines |
+| `tclcrypto`, `tclemnotify` | C | the push envelope, the browser's event notifier | 612 | 379 | C 97.8 % lines |
+| `tacky-media` | C, C++, Tcl | call media: `datachannel` (libdatachannel, Opus, VP8) and `webrtc` (libwebrtc, loaded at run time), and the `tacky::media` backends | 10,986 | 7,352 | Tcl 98.6 % procs · C 91.2 % lines |
+| `embed/` | C, Rust | `tacky.h`: the three functions a host links against, and a Rust binding of them | 776 | 442 | C 97.6 % lines |
+| `ext/tackycore`, `ext/tackykeyring`, `ext/tackyxml` | C, Tcl | the Tcl bindings of tacky-core and tacky-keyring, the XML boundary, and the JSON helpers they share | 1,656 | 968 | Tcl 90.5 % procs · C 95.3 % lines |
+| `lib/jid`, `lib/xmppnode`, `lib/lenpipe`, `lib/libtacky` | Tcl | JIDs (RFC 7622), the stanza node, length-prefixed framing, the boot procedures a host calls | 818 | 275 | Tcl 100.0 % procs |
+| everything else | Tcl, Python, sh, make | examples/, bin/, tools/, the test runner and server scripts, the build files | 8,666 | 1,277 | -- |
+| **total** | | | **73,487** | **81,379** | Tcl 99.2 % procs · Rust 97.8 % lines · C 94.3 % lines |
+
+*code*: lines of code, without blank lines, comments and generated files. *tests*: the lines of test code that exercise the component (tools/stats.py's `COMPONENTS` and `TEST_RULES` say which go where). *coverage*: Tcl the procedures of lib/ some suite called, Rust and C the lines run, from the `make coverage-all` run on 2026-10-01 at commit `v0.9.9-alpha1-199-g4177d933-dirty`.
+<!-- /stats:architecture -->
+
+The architecture in brief: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+The wire reference is generated into [docs/API.md](docs/API.md). Rules for
+AI agents working here: [docs/ROBOTS.md](docs/ROBOTS.md).
+
+## Supported features
+
+Status, per specification:
+
+- 🔴 **TODO**: not implemented yet (at most stubbed or referenced).
+- 🟡 **WIP**: implemented but not finished (parts of the spec missing, known bugs) or not fully covered by tests.
+- 🔵 **MOSTLY**: implemented and its tests pass, but not verified by hand against real servers and clients.
+- 🟢 **DONE**: verified and stabilised. Only a maintainer sets this, by hand.
+
+The statuses come from a code-and-test audit on 2026-10-01, revised on 2026-10-02. OMEMO 2 (`urn:xmpp:omemo:2`) is implemented but switched off in this release (`V2_ENABLED` in `lib/taco/modules/omemo.tcl`): OMEMO is 0.3 alone, both ways, and the rows below say so.
+
+| Spec | Description | Status |
+|---|---|---|
+| RFC 4616 | **PLAIN SASL.** Offered only over TLS, and only when no SCRAM mechanism is available (via the `sasl` crate). | 🔵 MOSTLY |
+| RFC 5122 | **XMPP URIs.** One strict `xmpp:` parser (authority, path, query, fragment; RFC 3986 percent-decoding, `+` kept, non-UTF-8 refused) and builder, used for roster invitations and device-link logins. Only the `roster` and `login` query types are acted on. | 🔵 MOSTLY |
+| RFC 5929 | **tls-server-end-point binding.** Computed from the server certificate with its own signature hash (SHA-256 for MD5/SHA-1) on the native transports; used by HT-SHA-256-ENDP FAST tokens. Not used for SCRAM (the `sasl` crate cannot bind it). | 🔵 MOSTLY |
+| RFC 6120 | **XMPP Core.** Sans-io stream: mandatory STARTTLS, SASL, resource binding, stream errors, bound-JID check, stream header and bind-reply checks, `<see-other-host/>` redirects; unhandled IQs answered service-unavailable. | 🔵 MOSTLY |
+| RFC 6121 | **IM and Presence.** Roster fetch, versioning (when advertised after authentication, and on a Bind 2 session, which sees no post-auth features) and pushes (own account only); subscriptions and pre-approval; per-resource presence. | 🔵 MOSTLY |
+| RFC 7395 | **WebSocket.** Native and browser transport, `xmpp` subprotocol, `<open/>`/`<close/>` framing with the `<open/>` checked, `see-other-uri` redirects (wss:// never downgraded). | 🔵 MOSTLY |
+| RFC 7590 | **TLS.** rustls, TLS 1.2/1.3, WebPKI against the XMPP domain plus user pins; no plaintext fallback. | 🔵 MOSTLY |
+| RFC 7622 | **Address format.** JIDs split, length- and character-checked and case-folded in Tcl (width mapping; an `xn--` A-label kept as written, so 0.9.9-alpha1's stored JIDs are found, and compared as the U-label it spells), the `jid` crate in Rust. Missing: NFC and the PRECIS disallowed-code-point checks in Tcl, so Tcl and Rust can disagree on compatibility forms. | 🟡 WIP |
+| RFC 7677 | **SCRAM-SHA-256(-PLUS).** Preferred mechanism (RFC 5802 core via the `sasl` crate), then SCRAM-SHA-1(-PLUS); GS2 downgrade flag. | 🔵 MOSTLY |
+| RFC 9266 | **tls-exporter binding.** Channel binding for SCRAM-PLUS and FAST over direct TLS, STARTTLS and native wss://, on TLS 1.3 only; a FAST `-EXPR` token issued earlier is still presented over TLS 1.2 with that connection's exporter, and nothing new is bound to it. Not available in the browser build. | 🔵 MOSTLY |
+| XEP-0004 | **Data Forms.** Parse, fill, validate and serialize forms, including reported/items tables, options, media, var-less fields and cancel forms. | 🔵 MOSTLY |
+| XEP-0030 | **Service Discovery.** disco#info/#items queries (identities with xml:lang, extension forms kept); answers disco#info and disco#items for itself. | 🔵 MOSTLY |
+| XEP-0045 | **Multi-User Chat.** Join, occupants, nick changes, subject, PMs, invites (a room we know vouches for its own; a contact's mediated invitation to an unknown room becomes a request for the user once the room's disco#info answers as a conference, else it is blocked), owner/admin forms with refusals reported, voice requests and approval, kick/ban, destroy, room disco info, affiliation notices. | 🔵 MOSTLY |
+| XEP-0047 | **In-Band Bytestreams.** IQ open/data/close, seq check with wrap, block-size cap, sender bound, either side may close. The optional message-stanza form is refused. | 🔵 MOSTLY |
+| XEP-0050 | **Ad-Hoc Commands.** Client side: list and run multi-stage commands with forms (validated before submit), notes and errors. | 🔵 MOSTLY |
+| XEP-0054 | **vcard-temp.** Fetches and edits own vCard (name, nick, photo), keeping other fields; reads others' names. | 🔵 MOSTLY |
+| XEP-0055 | **Jabber Search.** Directory discovery and search, by data form or legacy fields, plus a server-side directory component. | 🔵 MOSTLY |
+| XEP-0059 | **Result Set Management.** A generic RSM helper; paging (max/before/after) for MAM queries, and disco#items listings followed page by page. | 🔵 MOSTLY |
+| XEP-0060 | **Publish-Subscribe.** Client subset: publish with options (private nodes reconfigured on precondition-not-met), retract, fetch, and items/purge/delete/configuration events routed per node. Missing: generic subscribe/unsubscribe/subscriptions, node creation, deletion and purge requests. | 🟡 WIP |
+| XEP-0066 | **Out of Band Data.** `jabber:x:oob` sent with shares and read on receipt (https/aesgcm only); never sent in the clear beside an OMEMO ciphertext. Automatic downloads (`file download -auto`, `http download -auto`) follow one never/own-server/foreign/contacts policy, a room's sender judged by the real JID the room gave. | 🔵 MOSTLY |
+| XEP-0068 | **Field Standardization for Data Forms.** `FORM_TYPE` kept and checked in forms, caps, MAM, push, registration, CAPTCHA and upload limits. | 🔵 MOSTLY |
+| XEP-0077 | **In-Band Registration.** Registration (form or legacy) with answers matched to requests, password change (retried once through the server's changepassword form), account removal. | 🔵 MOSTLY |
+| XEP-0082 | **Date and Time Profiles.** DateTime parsing and formatting with fractions and offsets. | 🔵 MOSTLY |
+| XEP-0084 | **User Avatar.** Publish and receive PEP avatars; the PNG picked among renditions, https url renditions fetched; SHA-1 verified, cached per hash, 1 MiB cap. | 🔵 MOSTLY |
+| XEP-0085 | **Chat State Notifications.** Typing states in 1:1 chats, room PMs and rooms, `<active/>` on sent bodies, §5.1 support negotiation. | 🔵 MOSTLY |
+| XEP-0092 | **Software Version.** Queries a peer's version. Private by default (`software_version_private`): queries are refused with service-unavailable; set to 0, name and version go only to roster contacts and our own resources. The OS is never sent. | 🔵 MOSTLY |
+| XEP-0100 | **Gateway Interaction.** Gateway discovery, E.164 mapping, `jabber:iq:gateway` prompt and translate; a completed ad-hoc `register` adds the gateway to the roster. Missing: registering with and unregistering from a gateway through `jabber:iq:register`, and removing its contacts on unregistering. | 🟡 WIP |
+| XEP-0103 | **URL Address Information.** `<url-data/>` as a file-sharing source. | 🔵 MOSTLY |
+| XEP-0114 | **Jabber Component Protocol.** Component handshake; the directory role runs as a component. | 🔵 MOSTLY |
+| XEP-0115 | **Entity Capabilities.** Publishes a SHA-1 caps hash; verifies peers' hashes before caching (identities sorted field by field, forms included, ill-formed FORM_TYPE refused). | 🔵 MOSTLY |
+| XEP-0128 | **Service Discovery Extensions.** Extended forms are read for caps hashes and handed to the host with disco#info answers. Missing: publishing forms in our own disco#info. | 🟡 WIP |
+| XEP-0147 | **XMPP URI Query Components.** `?roster;preauth=` invites and the device-link login URI, parsed strictly; other query types are refused. Missing: the other actions (message, join, subscribe…). | 🟡 WIP |
+| XEP-0153 | **vCard-Based Avatars.** Photo hashes from contacts' and rooms' presence fetch the vCard; own presence always carries `x:update`, with the photo hash once known, re-sent when it changes. | 🔵 MOSTLY |
+| XEP-0156 | **Alternative Connection Methods.** The WebSocket endpoint is read from the domain's XRD host-meta (wss:// only, verified HTTPS, no redirects), native and browser; the browser waits 5 s for it, then takes `wss://<domain>/xmpp-websocket`, and a named endpoint that fails before opening gives way to that URL and back. Missing: the JSON host-meta. Open issue: the browser runner itself is untested (only its URL choice is). | 🟡 WIP |
+| XEP-0158 | **CAPTCHA Forms.** Registration CAPTCHA images and SHA-256 proof-of-work solving; challenges arriving in a message (room join, held stanza) handed to the host and answered, a room's challenge holding its join until answered or expired; feature advertised. | 🔵 MOSTLY |
+| XEP-0163 | **Personal Eventing Protocol.** `+notify` interest via caps, own-account-only nodes, full-JID events dropped; our server's PEP support checked before publishing. | 🔵 MOSTLY |
+| XEP-0166 | **Jingle.** 1:1 sessions bound to the peer, errors in `urn:xmpp:jingle:errors:1`, initiator/responder checked; calls tie-break crossing initiates and refuse content-add and transport-replace. Open issues: file transfers still ack content-\*, description-info, security-info and unknown actions blindly, and have no tie-breaking. | 🟡 WIP |
+| XEP-0167 | **Jingle RTP Sessions.** Audio/video descriptions to and from SDP (ptime, maxptime, bandwidth included), codecs filtered to the backend; session-info hold, mute, active and ringing applied on receipt, hold and mute sent. Missing: sending `<ringing/>` and `<active/>` (a call is answered at the JMI proceed). | 🟡 WIP |
+| XEP-0172 | **User Nickname.** Publishes, clears and receives nicks through PEP (newest item only), and reads the nick in subscription requests. | 🔵 MOSTLY |
+| XEP-0176 | **Jingle ICE-UDP.** Candidates with credentials on every trickled transport-info, early candidates buffered, the peer's ICE restart followed (only when both ufrag and pwd are new; candidates under its known ufrag without a pwd applied). Not signalled: TCP candidates, our own restarts. | 🔵 MOSTLY |
+| XEP-0184 | **Delivery Receipts.** Requested on 1:1 sends and answered (only to those who see our presence); receipts found in MAM applied too. | 🔵 MOSTLY |
+| XEP-0191 | **Blocking Command.** Support read from the server's disco#info, blocklist fetch, block/unblock, strictly validated pushes from own account only, `<blocked/>` bounces reported. | 🔵 MOSTLY |
+| XEP-0198 | **Stream Management.** Enable/resume (also inline in SASL2), durable-gated acks, replay of unacked stanzas; a held resume id is always offered, so the server's `<failed h/>` trims the replay. | 🔵 MOSTLY |
+| XEP-0199 | **XMPP Ping.** Answers pings and advertises the feature; pings the server as keepalive when there is no stream management; pings rooms for MUC self-ping. | 🔵 MOSTLY |
+| XEP-0201 | **Message Threads.** `<thread parent/>` sent, parsed, stored and paged; per-chat thread lists. | 🔵 MOSTLY |
+| XEP-0203 | **Delayed Delivery.** A stamp is trusted by how the stanza arrived, not by its sender-written `from`: our server's only in the offline flush after login and in the queue resent on a resumed stream (never earlier than that session's start), a room's only in its join history; never later than now. Open issue: within the offline window (at most 15 s after login) or the resume window a peer can still backdate a message with a stamp naming our server. | 🟡 WIP |
+| XEP-0215 | **External Service Discovery.** STUN/TURN servers fetched for calls; credentials requested for restricted services, cached until they expire. | 🔵 MOSTLY |
+| XEP-0221 | **Data Forms Media Element.** Inline `cid:` media (checked against its cid), size hints and http(s) renderings handed to the host. | 🔵 MOSTLY |
+| XEP-0223 | **Private PEP storage.** Bookmarks, mute list, drafts (sealed to the account's own devices, `urn:another-im:drafts:1`) and read markers stored with whitelist and persistent options; never written without publish-options. | 🔵 MOSTLY |
+| XEP-0227 | **Portable Import/Export.** Export and import of the whole installation, plain or sealed with Argon2id and XChaCha20. | 🔵 MOSTLY |
+| XEP-0231 | **Bits of Binary.** `<data/>` taken only when its bytes hash to its cid, for thumbnails, CAPTCHA and command images; our cids served and missing ones fetched over IQ and cached for max-age. | 🔵 MOSTLY |
+| XEP-0234 | **Jingle File Transfer.** Push offers over a data channel with IBB fallback; the hash verified before a file is kept, a file with no hash we can compute kept marked unverified; a file can be requested again (served only to the full JID it went to) and an interrupted receive resumes with `<range/>`. | 🔵 MOSTLY |
+| XEP-0249 | **Direct MUC Invitations.** Sent and received, feature advertised, malformed invitations dropped. | 🔵 MOSTLY |
+| XEP-0261 | **Jingle IBB Transport.** IBB for file transfer, including transport-replace after ICE failure; the responder's block-size is honoured. | 🔵 MOSTLY |
+| XEP-0264 | **Thumbnails.** Inline `cid:` thumbnails (≤ 160 px, 64 KiB) in SIMS and SFS shares; Jingle offers name theirs by cid, fetched over BoB. | 🔵 MOSTLY |
+| XEP-0280 | **Message Carbons.** Enabled per session (or through Bind 2); only own-bare-JID wrappers unwrapped, OMEMO carbons included. | 🔵 MOSTLY |
+| XEP-0293 | **RTP Feedback.** `rtcp-fb` and `trr-int` mapped between SDP and Jingle. | 🔵 MOSTLY |
+| XEP-0294 | **RTP Header Extensions.** `extmap` mapped to `rtp-hdrext` both ways: id, direction (as `senders`), parameters, session-level `extmap-allow-mixed`; out-of-range ids refused. | 🔵 MOSTLY |
+| XEP-0297 | **Stanza Forwarding.** Forwarded wrappers for carbons and MAM; user-visible forwards, whose delay, author and peer are read like a sent forward's. | 🔵 MOSTLY |
+| XEP-0300 | **Hash Functions.** sha-256, sha-512, sha3-256 and sha3-512 computed and advertised; every received hash in a function we compute is checked before a file is kept, a file with none kept marked unverified; expected hashes are kept per sender, so one sender's bogus hash cannot block another's file. Missing: BLAKE2b; builds without tclcrypto compute sha-256 alone; outgoing hashes are always sha-256. | 🟡 WIP |
+| XEP-0308 | **Last Message Correction.** Own corrections; peers' accepted by bare JID or occupant-id; corrections arriving before their target held and applied, chains followed; feature advertised. | 🔵 MOSTLY |
+| XEP-0313 | **Message Archive Management.** Account and room archives, RSM paging, catch-up, hole tracking, form discovery; results naming no open query dropped. | 🔵 MOSTLY |
+| XEP-0319 | **Last User Interaction.** Reads contacts' idle time and sends our own in presence; `urn:xmpp:idle:1` advertised. | 🔵 MOSTLY |
+| XEP-0320 | **DTLS-SRTP in Jingle.** Fingerprint and setup role, optional OMEMO sealing, SAS. | 🔵 MOSTLY |
+| XEP-0333 | **Chat Markers.** markable/received/displayed in 1:1 chats, sent only to those who see our presence; archived markers applied on catch-up; own devices' markers move the read point. | 🔵 MOSTLY |
+| XEP-0334 | **Message Processing Hints.** `no-store` on chat states, `store` on retractions, reactions, receipts, markers, JMI and every OMEMO message carrying a payload; received hints never drop local history. | 🔵 MOSTLY |
+| XEP-0338 | **Jingle Grouping.** Every SDP group mapped to and from Jingle `<group/>`, limited to the session's contents. | 🔵 MOSTLY |
+| XEP-0339 | **Source-Specific Media.** `ssrc` and `ssrc-group` mapped to and from `<source/>`, 32-bit ssrcs only. | 🔵 MOSTLY |
+| XEP-0343 | **WebRTC Data Channels in Jingle.** Data-channel transport, used for file transfer. | 🔵 MOSTLY |
+| XEP-0352 | **Client State Indication.** `<active/>`/`<inactive/>` when offered, re-sent after resume. | 🔵 MOSTLY |
+| XEP-0353 | **Jingle Message Initiation.** propose/ringing/proceed/reject/retract/finish; `<accept/>` or another of our devices answering stops the ring; retract after proceed, §3.6 tie-breaking, stale offline proposes not rung. | 🔵 MOSTLY |
+| XEP-0357 | **Push Notifications.** Enable (node required)/disable with publish-options, targets re-registered each session; encrypted push envelopes opened for the host. fpush registrations (mod_another_fpush) carry the user's own mute lists (`fpushMuted`, `fpushMentionsOnly`, never a bookmark's XEP-0492 setting), re-sent when they change. | 🔵 MOSTLY |
+| XEP-0359 | **Stanza IDs.** `origin-id` on everything we send; `stanza-id` trusted only when `by` is our account or the room and that archive advertises `urn:xmpp:sid:0` or MAM. | 🔵 MOSTLY |
+| XEP-0363 | **HTTP File Upload.** https-only slots, PUT header allow-list, max-file-size read from the upload form only; empty files refused. | 🔵 MOSTLY |
+| XEP-0368 | **SRV for Direct TLS.** `_xmpps-client` and `_xmpp-client` merged, direct TLS with ALPN, fallback. | 🔵 MOSTLY |
+| XEP-0372 | **References.** Used as the SIMS wrapper; `type='mention'` sent and read (code-point ranges, kept past reply quotes); nick mentions match punctuated nicks; feature advertised. | 🔵 MOSTLY |
+| XEP-0379 | **Pre-Authenticated Subscription.** CSPRNG invite tokens with expiry, strict `xmpp:` URI decoding, auto-approve and reciprocate (by pre-approval when offered). | 🔵 MOSTLY |
+| XEP-0380 | **Explicit Message Encryption.** A message encrypted with something this client cannot read (OpenPGP, OTR, an unknown method) is stored as a notice naming it; the hint is never trusted for the lock state. Every OMEMO message with a payload carries the hint naming the profile sent (0.3 in this release, `:2` beside a `:2` element). | 🔵 MOSTLY |
+| XEP-0384 | **OMEMO.** OMEMO 0.3 (`eu.siacs.conversations.axolotl`) in 1:1 chats, members-only non-anonymous rooms (failing closed when a member cannot be reached), room PMs, carbons and MAM; every message with a payload carries the spec's fallback body, an EME hint and `<store/>`; BTBV/manual trust, healing, heartbeats, pre-key refill, own devices pruned when their bundle is gone or after 90 idle days (time offline not counted). A new device publishes its bundle before listing itself; a peer's device list failing with a transient error and a bundle not there yet are asked for again; a message arriving before this device has an identity becomes a placeholder. OMEMO 2, the protocol the current XEP-0384 defines, is implemented (double envelope, per-profile sessions and bundles) but switched off in this release. A profile from 0.9.9-alpha1 is to be wiped on upgrade; `omemo own_devices` lists the identities our account has published under either version, and `wipe_own_device` / `wipe_own_devices` remove them from the server, OMEMO 2's included. | 🟡 WIP |
+| XEP-0385 | **SIMS.** Media metadata, thumbnail and sources beside OOB; preferred on receipt; the advertised hash checked on download. Voice and video notes are told by a `<length/>`, sent only for them. | 🔵 MOSTLY |
+| XEP-0386 | **Bind 2.** Inline bind with `<tag/>`, SM and carbons enabled inline; roster versioning kept on such a session. | 🔵 MOSTLY |
+| XEP-0388 | **SASL2.** authenticate/challenge/success with user-agent and inline features; RFC 6120 fallback. | 🔵 MOSTLY |
+| XEP-0391 | **Jingle Encrypted Transports.** AES-128-GCM for Jingle file transfer, sent direct only to a device advertising JET and JET-OMEMO (else uploaded); a misnamed `<security/>`, a key from an untrusted device or a bad GCM tag refused. | 🔵 MOSTLY |
+| XEP-0392 | **Consistent Color Generation.** SHA-1 angle and HSLuv; the spec's test vectors pass. | 🔵 MOSTLY |
+| XEP-0393 | **Message Styling.** Bodies parsed into styled blocks and spans; unstyled hint; size and depth limits. | 🔵 MOSTLY |
+| XEP-0396 | **JET-OMEMO.** The JET key sent in an OMEMO 0.3 key-transport message, only to a device advertising JET and JET-OMEMO; refusal paths tested. | 🔵 MOSTLY |
+| XEP-0398 | **Avatar to vCard Conversion.** Detects server conversion; otherwise mirrors the PEP avatar into the vCard. | 🔵 MOSTLY |
+| XEP-0402 | **PEP Native Bookmarks.** Private publish-options, notifying retract, autojoin (toggles and retractions join or leave), purge/delete handled, foreign extensions kept. | 🔵 MOSTLY |
+| XEP-0410 | **MUC Self-Ping.** Pings joined rooms after stream resumption and idle rooms during a session; answers read as the XEP says (`item-not-found` still joined unless the room's disco#info says it is gone, which is reported Left and autojoin rejoins; transient errors retried, stale answers ignored). | 🔵 MOSTLY |
+| XEP-0420 | **Stanza Content Encryption.** The SCE envelope of OMEMO 2: content, padding, `<time/>`, `<to/>` and `<from/>` sent and checked on receipt. Used only under OMEMO 2, which this release switches off, so nothing sends or reads an envelope. | 🟡 WIP |
+| XEP-0421 | **Occupant IDs.** Used for own-message detection, reactions, corrections and retractions; trusted only where the room's disco#info advertises it. | 🔵 MOSTLY |
+| XEP-0424 | **Message Retraction.** Retract own 1:1, PM and room messages (rooms by stanza-id), honour peers' (in rooms by occupant-id); early retractions held until their target arrives; stored rows become tombstones; feature advertised. | 🔵 MOSTLY |
+| XEP-0425 | **Message Moderation.** Moderators retract by stanza-id, in the current and legacy protocols; only the room's retractions are honoured, with moderator and reason. | 🔵 MOSTLY |
+| XEP-0426 | **Character Counting.** Fallback offsets counted in Unicode code points. | 🔵 MOSTLY |
+| XEP-0428 | **Fallback Indication.** Fallback marking and stripping for replies, shares, forwards and retractions; overlapping spans merged, malformed ones skipped; feature advertised. | 🔵 MOSTLY |
+| XEP-0431 | **Full Text Search in MAM.** Search the remote archive, the local store, or both; support read from the MAM form or the archive's disco#info. | 🔵 MOSTLY |
+| XEP-0440 | **SASL Channel-Binding Type Capability.** The server's `<sasl-channel-binding/>` types decide which -PLUS mechanism is used; a list naming only types this stream lacks gets unbound SCRAM (gs2 `n`) when it names `tls-server-end-point`, and is refused otherwise (rule 6). | 🔵 MOSTLY |
+| XEP-0444 | **Message Reactions.** Full reaction set sent; each reaction one emoji (every fully-qualified Unicode 17 sequence accepted); per-sender last-writer-wins storage; rooms keyed by occupant-id. | 🔵 MOSTLY |
+| XEP-0446 | **File Metadata.** media-type, name, size, date, desc, width, height, duration, hashes, thumbnail, written and read. | 🔵 MOSTLY |
+| XEP-0447 | **Stateless File Sharing.** `<file-sharing/>` with url-data or encrypted sources; sources attached later by the share's author are read (only a share with no `<sources/>` waits for them; one whose sources we cannot fetch leaves the SIMS, OOB or aesgcm url beside it in charge); advertised hashes checked on download; feature advertised. Missing: sending late sources (the code exists but the host cannot call it). | 🟡 WIP |
+| XEP-0448 | **Encrypted File Sharing.** aes-256-gcm sources are read in shares, and a file whose hash or GCM tag fails is refused. They are sent only inside an OMEMO 2 envelope, which this release switches off: encrypted files go out as an OMEMO 0.3 `aesgcm://` body. | 🟡 WIP |
+| XEP-0454 | **OMEMO Media Sharing.** `aesgcm://` encrypted upload and download (12- and 16-byte IVs), the GCM tag checked when a download lands, files kept encrypted at rest unless `keep_attachments_decrypted` is set; the key-bearing fragment redacted from the file module's logs. The only encrypted-file path in this release. Not verified: that no debug stanza dump logs a decrypted body carrying the URL. | 🟡 WIP |
+| XEP-0461 | **Message Replies.** Replies with quoted fallback (in OMEMO chats too), code-point stripping, author-checked targets. | 🔵 MOSTLY |
+| XEP-0474 | **SASL SCRAM Downgrade Protection.** The server-first's hash of the offered mechanisms and channel-binding types is checked; a mismatch ends the authentication. | 🔵 MOSTLY |
+| XEP-0480 | **SASL Upgrade Tasks.** UPGR-SCRAM-SHA-256 and UPGR-SCRAM-SHA-1 requested on password logins and answered (iterations capped); tasks not asked for are refused. | 🔵 MOSTLY |
+| XEP-0484 | **FAST.** HT-SHA-256-EXPR/ENDP/NONE token request (-EXPR first, -ENDP on TLS 1.2) and login, server proof checked, password fallback; rotated tokens kept for reconnects and presented past their stored expiry for the server to judge; count and invalidate sent (an invalidate on a disabled account held until it is enabled). Not done: TLS 0-RTT (optional). | 🔵 MOSTLY |
+| XEP-0486 | **MUC Avatars.** Room vCard avatar fetched on join and refetched when the room announces a new hash (presence or status 104); owners set or remove it. | 🔵 MOSTLY |
+| XEP-0490 | **Message Displayed Sync.** Per-chat read point published to PEP (only where publish-options is supported) and applied forward-only. | 🔵 MOSTLY |
+| XEP-0491 | **WebXDC.** Storage tables only; no protocol code. | 🔴 TODO |
+| XEP-0492 | **Chat Notification Settings.** Stored in bookmark extensions, scoped to this client's identity, `<advanced/>` and foreign children kept; 0.9.9-alpha1's `conference/text`-scoped setting read as unscoped. Room alerts, `notify get` and the chat list follow our own mute policy, then this setting, then the default. | 🔵 MOSTLY |
+
+## Status and tests
+
+Alpha (0.9.9): breaking changes may still be made. Every layer is tested against in-process peers (a fake server with
+real SCRAM, TLS and WebSocket on loopback). The integration suites
+(`tests/taco_integration`, 78 tests) run the client against a real server in
+a container, with an OMEMO 0.3 echo bot beside it. On 2026-10-02, on the
+tree tagged v0.9.9-alpha3:
+
+| server | passed | failed | skipped |
+|---|---:|---:|---:|
+| Prosody | 78 | 0 | 0 |
+| ejabberd 26.09 | 75 | 0 | 3 (marked `notEjabberd`) |
+
+One call test (`calls-int-accept-active-hangup`) fails now and then when the
+whole suite runs, on this tree and before it alike; it passes when rerun.
+Nothing has yet been verified by hand against public servers or other
+clients, which is why no row above is DONE.
+
+<!-- stats:summary -->
+73,487 lines of code and 81,379 lines of tests (the table under Architecture), 2,883 of them the integration suites run against a real server; 4,809 test cases defined (below). Coverage: Tcl 99.2 % procs · Rust 97.8 % lines · C 94.3 % lines (the `make coverage-all` run on 2026-10-01 at commit `v0.9.9-alpha1-199-g4177d933-dirty`).
+<!-- /stats:summary -->
+
+The figures here and under Architecture are generated by `tools/stats.py`
+(`make docs`); the coverage ones come from the last `make coverage-all`,
+whose full report is `_build/cov/REPORT.md`. The test cases the tree
+defines, per suite family:
+
+<!-- stats:tests -->
+| suite family | files | cases |
+|---|---:|---:|
+| Tacky unit suites (tests/taco, tests/tcl) | 130 | 3595 |
+| Tacky integration suites (tests/taco_integration, need a server) | 15 | 78 |
+| Rust: tacky-xmpp | 32 | 340 |
+| Rust: tacky-core | 19 | 68 |
+| Rust: tacky-keyring | 3 | 23 |
+| Tcl extensions (ext/*, tacky-omemo/tcl, tclcrypto, tacky-media/tcl) | 10 | 670 |
+| C: tacky-omemo (ctest programs) | 5 | 5 |
+| C: tacky-media: rtc-ma, rtc-mv, webrtc (ctest programs) | 30 | 30 |
+| **total** | **244** | **4809** |
+<!-- /stats:tests -->
+
+## How to use it
+
+Everything builds and tests in libtacky's container image; the machine needs
+only git and docker or podman.
+
+```sh
+git clone --recurse-submodules ssh://git@dev.another.im:3022/another-im/libtacky.git
+cd libtacky
+docker/run.sh docker/in-image.sh                     # make all test
+docker/run.sh docker/in-image.sh all test REQUIRE=1  # the gate
+```
+
+| target | what it does |
+|---|---|
+| `make`, `make dist` | build everything; `dist/libtacky.a` |
+| `make test` | every suite that needs no server |
+| `make host-web` | what anotherim-web builds against (`libtacky.a`, the wasm backend, `api.ts`) |
+| `make host-swift` | on a Mac: `AnotherTacky.xcframework` and `TackyWire.swift` |
+| `make docker-windows` | from the host: `dist/libtacky-win.a` (MinGW-w64) and `dist/libtacky_webrtc-win.dll` in the Windows image (`docker/windows.Dockerfile`), every tree under `_build/windows/` |
+| `make gen-api`, `make check-api` | regenerate / check everything generated from the schema |
+| `make docs` | `docs/API.md` and the Rust API docs (rustdoc, not committed) |
+| `make help` | every target |
+
+A host links `embed/tacky.h`:
+
+```c
+tacky *tacky_create(const char *const *backend_args, tacky_emit_fn emit, void *ud);
+void   tacky_send(tacky *t, const char *json, size_t len);   /* ["module","method",{args},token] */
+void   tacky_destroy(tacky *t);                              /* replies and events arrive at emit */
+```
+
+The clients nest libtacky as `tacky/`, or use a sibling checkout:
+`libtacky/`, `anotherim-web/` and `anotherim-swift/` side by side.

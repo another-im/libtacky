@@ -1,0 +1,65 @@
+# tackywire's argv handling: the directory role's secrets (the component
+# password, the broker token) come in through a file or the environment and
+# never have to be on the command line, where every user of the host reads
+# them (lib/tackywire/tackywire.tcl, ::tacky::wire::fill_secrets).
+package require tcltest
+namespace import ::tcltest::*
+package require taco
+package require tackywire
+
+set secretFile [makeFile "hunter2\n" tackyd-secret.txt]
+set tokenFile [makeFile "tok-123" tackyd-token.txt]
+
+proc clearEnv {} {
+    foreach v {TACKYD_DIRECTORY_SECRET TACKYD_DIRECTORY_TOKEN} {
+        catch {unset ::env($v)}
+    }
+}
+
+test tackyd-1.1 {no roles, no secrets: the args pass through untouched} -setup clearEnv -body {
+    ::tacky::wire::fill_secrets {-transient 1 -config-dir /tmp/x}
+} -result {-transient 1 -config-dir /tmp/x}
+
+test tackyd-1.2 {the directory secret from a file lands in the -directory dict} -setup clearEnv -body {
+    set args [::tacky::wire::fill_secrets [list -directory-secret-file $secretFile \
+        -directory {domain people.test host 127.0.0.1 port 5347 name {My Directory}}]]
+    list [lsearch -exact $args -directory-secret-file] [dict get [lindex $args 1] secret] \
+        [dict get [lindex $args 1] name]
+} -result {-1 hunter2 {My Directory}}
+
+test tackyd-1.3 {the environment supplies the secret and is scrubbed afterwards} -setup clearEnv -body {
+    set ::env(TACKYD_DIRECTORY_SECRET) fromenv
+    set args [::tacky::wire::fill_secrets {-directory {domain people.test host 127.0.0.1 port 5347}}]
+    list [dict get [lindex $args 1] secret] [info exists ::env(TACKYD_DIRECTORY_SECRET)]
+} -result {fromenv 0}
+
+test tackyd-1.4 {a secret already in the dict wins over the environment} -setup clearEnv -body {
+    set ::env(TACKYD_DIRECTORY_SECRET) fromenv
+    set args [::tacky::wire::fill_secrets {-directory {domain people.test secret onargv}}]
+    dict get [lindex $args 1] secret
+} -result onargv
+
+test tackyd-1.5 {the directory takes its secret and token, from a file and the environment} -setup clearEnv -body {
+    set ::env(TACKYD_DIRECTORY_SECRET) dsec
+    set args [::tacky::wire::fill_secrets [list -directory-token-file $tokenFile \
+        -directory {domain people.test host 127.0.0.1 port 5347 broker http://localhost:8080}]]
+    set cfg [lindex $args 1]
+    list [lindex $args 0] [dict get $cfg secret] [dict get $cfg token] [dict get $cfg broker]
+} -result {-directory dsec tok-123 http://localhost:8080}
+
+test tackyd-1.6 {a secret for a role that is not configured is dropped, not passed to taco} -setup clearEnv -body {
+    set ::env(TACKYD_DIRECTORY_SECRET) unused
+    list [::tacky::wire::fill_secrets {-transient 1}] [info exists ::env(TACKYD_DIRECTORY_SECRET)]
+} -result {{-transient 1} 0}
+
+test tackyd-1.7 {a missing secret file is an error that names the option} -setup clearEnv -body {
+    catch {::tacky::wire::fill_secrets {-directory-secret-file /nonexistent/secret -directory {domain people.test}}} err
+    string match "-directory-secret-file /nonexistent/secret: *" $err
+} -result 1
+
+test tackyd-1.8 {::tacky::wire::split_argv still hands the file options to the taco side} -body {
+    lindex [::tacky::wire::split_argv {--debug-level info --directory-secret-file /run/s -directory {domain x}}] 1
+} -result {-directory-secret-file /run/s -directory {domain x}}
+
+removeFile tackyd-secret.txt
+removeFile tackyd-token.txt

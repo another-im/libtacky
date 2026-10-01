@@ -1,0 +1,802 @@
+# Tests for jinglesdp module (Jingle <-> SDP conversion).
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+
+namespace eval jinglesdp_test {}
+
+# Reset the candidate id counter so test results stay deterministic.
+proc jinglesdp_test::reset {} {
+    set ::jinglesdp::_candidateCounter 0
+}
+
+set NS_JINGLE       urn:xmpp:jingle:1
+set NS_RTP          urn:xmpp:jingle:apps:rtp:1
+set NS_DTLS         urn:xmpp:jingle:apps:dtls:0
+set NS_GROUPING     urn:xmpp:jingle:apps:grouping:0
+set NS_ICE_UDP      urn:xmpp:jingle:transports:ice-udp:1
+set NS_RTP_HDREXT   urn:xmpp:jingle:apps:rtp:rtp-hdrext:0
+set NS_RTP_FEEDBACK urn:xmpp:jingle:apps:rtp:rtcp-fb:0
+set NS_RTP_SSMA     urn:xmpp:jingle:apps:rtp:ssma:0
+
+proc jinglesdp_test::lines {s} {
+    set out {}
+    foreach line [split $s "\n"] {
+        set line [string trimright $line "\r"]
+        if {$line ne ""} { lappend out $line }
+    }
+    return $out
+}
+
+# --- to_sdp tests ---------------------------------------------------------
+
+test jinglesdp-to_sdp-minimal-audio "minimal audio: payload-types + ICE + fingerprint -> SDP" -body {
+    jinglesdp_test::reset
+    set jingle [j jingle -ns $NS_JINGLE {
+        j content -ns $NS_JINGLE -creator initiator -name audio -senders both {
+            j description -ns $NS_RTP -media audio {
+                j payload-type -id 111 -name opus -clockrate 48000 -channels 2
+                j payload-type -id 0 -name PCMU -clockrate 8000
+            }
+            j transport -ns $NS_ICE_UDP -ufrag abc -pwd xyz {
+                j fingerprint -ns $NS_DTLS -hash sha-256 -setup actpass -body AA:BB:CC
+            }
+        }
+    }]
+    set sdp [jinglesdp::to_sdp $jingle]
+    set ls [jinglesdp_test::lines $sdp]
+    list \
+        [lindex $ls 0] \
+        [expr {"a=msid-semantic: WMS my-media-stream" in $ls}] \
+        [expr {"m=audio 9 UDP/TLS/RTP/SAVPF 111 0" in $ls}] \
+        [expr {"c=IN IP4 0.0.0.0" in $ls}] \
+        [expr {"a=rtpmap:111 opus/48000/2" in $ls}] \
+        [expr {"a=rtpmap:0 PCMU/8000" in $ls}] \
+        [expr {"a=ice-ufrag:abc" in $ls}] \
+        [expr {"a=ice-pwd:xyz" in $ls}] \
+        [expr {"a=fingerprint:sha-256 AA:BB:CC" in $ls}] \
+        [expr {"a=setup:actpass" in $ls}] \
+        [expr {"a=mid:audio" in $ls}] \
+        [expr {"a=sendrecv" in $ls}]
+} -result {v=0 1 1 1 1 1 1 1 1 1 1 1}
+
+test jinglesdp-to_sdp-fmtp-and-rtcp-fb "payload parameters and rtcp-fb attach to right payload" -body {
+    jinglesdp_test::reset
+    set jingle [j jingle -ns $NS_JINGLE {
+        j content -ns $NS_JINGLE -creator initiator -name video {
+            j description -ns $NS_RTP -media video {
+                j payload-type -id 96 -name VP8 -clockrate 90000 {
+                    j parameter -ns $NS_RTP -name max-fr -value 60
+                    j rtcp-fb -ns $NS_RTP_FEEDBACK -type nack
+                    j rtcp-fb -ns $NS_RTP_FEEDBACK -type nack -subtype pli
+                }
+                j payload-type -id 97 -name rtx -clockrate 90000 {
+                    j parameter -ns $NS_RTP -name apt -value 96
+                    j parameter -ns $NS_RTP -name rtx-time -value 3000
+                }
+                j rtcp-fb -ns $NS_RTP_FEEDBACK -type goog-remb
+            }
+            j transport -ns $NS_ICE_UDP -ufrag abc -pwd xyz {
+                j fingerprint -ns $NS_DTLS -hash sha-256 -setup actpass -body AA
+            }
+        }
+    }]
+    set sdp [jinglesdp::to_sdp $jingle]
+    set ls [jinglesdp_test::lines $sdp]
+    list \
+        [expr {"a=fmtp:96 max-fr=60" in $ls}] \
+        [expr {"a=fmtp:97 apt=96;rtx-time=3000" in $ls}] \
+        [expr {"a=rtcp-fb:96 nack" in $ls}] \
+        [expr {"a=rtcp-fb:96 nack pli" in $ls}] \
+        [expr {"a=rtcp-fb:* goog-remb" in $ls}]
+} -result {1 1 1 1 1}
+
+test jinglesdp-to_sdp-candidates "ICE candidates -> a=candidate" -body {
+    jinglesdp_test::reset
+    set jingle [j jingle -ns $NS_JINGLE {
+        j content -ns $NS_JINGLE -creator initiator -name audio {
+            j description -ns $NS_RTP -media audio {
+                j payload-type -id 0 -name PCMU -clockrate 8000
+            }
+            j transport -ns $NS_ICE_UDP -ufrag abc -pwd xyz {
+                j fingerprint -ns $NS_DTLS -hash sha-256 -setup actpass -body AA
+                j candidate -foundation 1 -component 1 -protocol udp \
+                    -priority 2122260223 -ip 192.0.2.1 -port 54321 -type host -generation 0
+                j candidate -foundation 2 -component 1 -protocol udp \
+                    -priority 1686052607 -ip 198.51.100.1 -port 56789 \
+                    -type srflx -rel-addr 10.0.0.1 -rel-port 54321 -generation 0
+            }
+        }
+    }]
+    set sdp [jinglesdp::to_sdp $jingle]
+    set ls [jinglesdp_test::lines $sdp]
+    list \
+        [expr {"a=candidate:1 1 udp 2122260223 192.0.2.1 54321 typ host generation 0" in $ls}] \
+        [expr {"a=candidate:2 1 udp 1686052607 198.51.100.1 56789 typ srflx raddr 10.0.0.1 rport 54321 generation 0" in $ls}]
+} -result {1 1}
+
+test jinglesdp-to_sdp-bundle-and-extmap "BUNDLE group and extmap, the group naming only the contents present" -body {
+    jinglesdp_test::reset
+    set jingle [j jingle -ns $NS_JINGLE {
+        j group -ns $NS_GROUPING -semantics BUNDLE {
+            j content -ns $NS_GROUPING -name audio
+            j content -ns $NS_GROUPING -name video
+        }
+        j content -ns $NS_JINGLE -creator initiator -name audio {
+            j description -ns $NS_RTP -media audio {
+                j payload-type -id 111 -name opus -clockrate 48000 -channels 2
+                j rtp-hdrext -ns $NS_RTP_HDREXT -id 1 -uri urn:ietf:params:rtp-hdrext:ssrc-audio-level
+                j extmap-allow-mixed -ns $NS_RTP_HDREXT
+                j rtcp-mux -ns $NS_RTP
+            }
+            j transport -ns $NS_ICE_UDP -ufrag a -pwd b {
+                j fingerprint -ns $NS_DTLS -hash sha-256 -setup actpass -body AA
+            }
+        }
+    }]
+    set sdp [jinglesdp::to_sdp $jingle]
+    set ls [jinglesdp_test::lines $sdp]
+    list \
+        [expr {"a=group:BUNDLE audio" in $ls}] \
+        [expr {"a=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level" in $ls}] \
+        [expr {"a=extmap-allow-mixed" in $ls}] \
+        [expr {"a=rtcp-mux" in $ls}]
+} -result {1 1 1 1}
+
+test jinglesdp-to_sdp-sources "ssrc and ssrc-group" -body {
+    jinglesdp_test::reset
+    set jingle [j jingle -ns $NS_JINGLE {
+        j content -ns $NS_JINGLE -creator initiator -name video {
+            j description -ns $NS_RTP -media video {
+                j payload-type -id 96 -name VP8 -clockrate 90000
+                j ssrc-group -ns $NS_RTP_SSMA -semantics FID {
+                    j source -ns $NS_RTP_SSMA -ssrc 1111
+                    j source -ns $NS_RTP_SSMA -ssrc 2222
+                }
+                j source -ns $NS_RTP_SSMA -ssrc 1111 {
+                    j parameter -name cname -value alice
+                    j parameter -name msid -value "stream-id track-id"
+                }
+            }
+            j transport -ns $NS_ICE_UDP -ufrag a -pwd b {
+                j fingerprint -ns $NS_DTLS -hash sha-256 -setup actpass -body AA
+            }
+        }
+    }]
+    set sdp [jinglesdp::to_sdp $jingle]
+    set ls [jinglesdp_test::lines $sdp]
+    list \
+        [expr {"a=ssrc-group:FID 1111 2222" in $ls}] \
+        [expr {"a=ssrc:1111 cname:alice" in $ls}] \
+        [expr {"a=ssrc:1111 msid:stream-id track-id" in $ls}]
+} -result {1 1 1}
+
+test jinglesdp-to_sdp-senders "senders mapping respects initiator flag" -body {
+    jinglesdp_test::reset
+    set buildJingle [list apply {{senders} {
+        j jingle -ns urn:xmpp:jingle:1 {
+            j content -ns urn:xmpp:jingle:1 -creator initiator -name audio -senders $senders {
+                j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio {
+                    j payload-type -id 0 -name PCMU -clockrate 8000
+                }
+                j transport -ns urn:xmpp:jingle:transports:ice-udp:1 -ufrag a -pwd b {
+                    j fingerprint -ns urn:xmpp:jingle:apps:dtls:0 -hash sha-256 -setup actpass -body AA
+                }
+            }
+        }
+    }}]
+    set tests {}
+    foreach {senders init expected} {
+        both       1 sendrecv
+        none       1 inactive
+        initiator  1 sendonly
+        initiator  0 recvonly
+        responder  1 recvonly
+        responder  0 sendonly
+    } {
+        set s [{*}$buildJingle $senders]
+        set sdp [jinglesdp::to_sdp $s -initiator $init]
+        lappend tests [expr {"a=$expected" in [jinglesdp_test::lines $sdp]}]
+    }
+    set tests
+} -result {1 1 1 1 1 1}
+
+# --- from_sdp tests ------------------------------------------------------
+
+test jinglesdp-from_sdp-minimal "parses SDP into jingle with content/description/transport" -body {
+    jinglesdp_test::reset
+    set sdp "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111 0\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:111 opus/48000/2\r\na=rtpmap:0 PCMU/8000\r\na=ice-ufrag:abc\r\na=ice-pwd:xyz\r\na=fingerprint:sha-256 AA:BB:CC\r\na=setup:actpass\r\na=mid:audio\r\na=sendrecv\r\na=rtcp-mux\r\n"
+    set jingle [jinglesdp::from_sdp $sdp]
+    set content [xsearch $jingle content -get node]
+    set description [xsearch $content description -ns $::NS_RTP -get node]
+    set transport [xsearch $content transport -ns $::NS_ICE_UDP -get node]
+    set pt0 [lindex [xsearch $description payload-type -gather node] 0]
+    set fp [xsearch $transport fingerprint -ns $::NS_DTLS -get node]
+    list \
+        [dict get $jingle ns] \
+        [xsearch $content -get @name] \
+        [xsearch $content -get @creator] \
+        [xsearch $pt0 -get @id] \
+        [xsearch $pt0 -get @name] \
+        [xsearch $pt0 -get @clockrate] \
+        [xsearch $pt0 -get @channels] \
+        [xsearch $transport -get @ufrag] \
+        [xsearch $transport -get @pwd] \
+        [xsearch $fp -get @hash] \
+        [xsearch $fp -get @setup] \
+        [xsearch $fp -get body] \
+        [expr {[llength [xsearch $description rtcp-mux -ns $::NS_RTP]] > 0}]
+} -result [list $NS_JINGLE audio initiator 111 opus 48000 2 abc xyz sha-256 actpass AA:BB:CC 1]
+
+test jinglesdp-from_sdp-bundle "BUNDLE -> group element" -body {
+    jinglesdp_test::reset
+    set sdp "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\na=group:BUNDLE audio video\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:111 opus/48000/2\r\na=ice-ufrag:a\r\na=ice-pwd:b\r\na=fingerprint:sha-256 AA\r\na=setup:actpass\r\na=mid:audio\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:96 VP8/90000\r\na=ice-ufrag:a\r\na=ice-pwd:b\r\na=fingerprint:sha-256 AA\r\na=setup:actpass\r\na=mid:video\r\n"
+    set jingle [jinglesdp::from_sdp $sdp]
+    set group [xsearch $jingle group -ns $::NS_GROUPING -get node]
+    set groupContents [xsearch $group content -gather @name]
+    set jcontents [xsearch $jingle content -gather @name]
+    list \
+        [xsearch $group -get @semantics] \
+        [llength $groupContents] \
+        [lindex $groupContents 0] \
+        [lindex $groupContents 1] \
+        [llength $jcontents] \
+        [lindex $jcontents 0] \
+        [lindex $jcontents 1]
+} -result {BUNDLE 2 audio video 2 audio video}
+
+test jinglesdp-from_sdp-sources "ssrc lines become source elements with parameters" -body {
+    jinglesdp_test::reset
+    set sdp "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:96 VP8/90000\r\na=ice-ufrag:a\r\na=ice-pwd:b\r\na=fingerprint:sha-256 AA\r\na=setup:actpass\r\na=mid:video\r\na=ssrc-group:FID 1111 2222\r\na=ssrc:1111 cname:alice\r\na=ssrc:1111 msid:tacky v\r\na=ssrc:2222 cname:alice\r\n"
+    set jingle [jinglesdp::from_sdp $sdp]
+    set description [xsearch $jingle content description -ns $::NS_RTP -get node]
+    set sources [xsearch $description source -ns $::NS_RTP_SSMA -gather node]
+    set params [xsearch [lindex $sources 0] parameter -gather node]
+    list \
+        [llength $sources] \
+        [xsearch [lindex $sources 0] -get @ssrc] \
+        [xsearch [lindex $sources 1] -get @ssrc] \
+        [llength $params] \
+        [xsearch [lindex $params 0] -get @name] \
+        [xsearch [lindex $params 0] -get @value] \
+        [xsearch [lindex $params 1] -get @name] \
+        [xsearch [lindex $params 1] -get @value]
+} -result {2 1111 2222 2 cname alice msid {tacky v}}
+
+test jinglesdp-from_sdp-candidate "parses candidate line into <candidate> child" -body {
+    jinglesdp_test::reset
+    set sdp "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 0\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:0 PCMU/8000\r\na=ice-ufrag:a\r\na=ice-pwd:b\r\na=fingerprint:sha-256 AA\r\na=setup:actpass\r\na=mid:audio\r\na=candidate:1 1 udp 2122260223 192.0.2.1 54321 typ host generation 0\r\na=candidate:2 1 udp 1686052607 198.51.100.1 56789 typ srflx raddr 10.0.0.1 rport 54321 generation 0\r\n"
+    set jingle [jinglesdp::from_sdp $sdp]
+    set transport [xsearch $jingle content transport -ns $::NS_ICE_UDP -get node]
+    set cands [xsearch $transport candidate -gather node]
+    set c0 [lindex $cands 0]
+    set c1 [lindex $cands 1]
+    list \
+        [llength $cands] \
+        [xsearch $c0 -get @foundation] \
+        [xsearch $c0 -get @protocol] \
+        [xsearch $c0 -get @ip] \
+        [xsearch $c0 -get @type] \
+        [xsearch $c1 -get @type] \
+        [xsearch $c1 -get @rel-addr] \
+        [xsearch $c1 -get @rel-port]
+} -result {2 1 udp 192.0.2.1 host srflx 10.0.0.1 54321}
+
+test jinglesdp-from_sdp-fmtp-and-fb "fmtp + rtcp-fb attach to right payload-type" -body {
+    jinglesdp_test::reset
+    set sdp "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96 97\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:96 VP8/90000\r\na=rtpmap:97 rtx/90000\r\na=fmtp:96 max-fr=60\r\na=fmtp:97 apt=96;rtx-time=3000\r\na=rtcp-fb:96 nack\r\na=rtcp-fb:96 nack pli\r\na=rtcp-fb:* goog-remb\r\na=ice-ufrag:a\r\na=ice-pwd:b\r\na=fingerprint:sha-256 AA\r\na=setup:actpass\r\na=mid:video\r\n"
+    set jingle [jinglesdp::from_sdp $sdp]
+    set description [xsearch $jingle content description -ns $::NS_RTP -get node]
+    set pts [xsearch $description payload-type -gather node]
+    set descFbs [xsearch $description rtcp-fb -gather node]
+    set pt96 [lindex $pts 0]
+    set pt96Fbs [xsearch $pt96 rtcp-fb -gather node]
+    set pt96Params [xsearch $pt96 parameter -gather node]
+    set pt97 [lindex $pts 1]
+    set pt97Params [xsearch $pt97 parameter -gather node]
+    list \
+        [llength $pts] \
+        [llength $descFbs] \
+        [xsearch [lindex $descFbs 0] -get @type] \
+        [llength $pt96Fbs] \
+        [xsearch [lindex $pt96Fbs 0] -get @type] \
+        [xsearch [lindex $pt96Fbs 1] -get @subtype] \
+        [llength $pt96Params] \
+        [xsearch [lindex $pt96Params 0] -get @name] \
+        [xsearch [lindex $pt96Params 0] -get @value] \
+        [llength $pt97Params] \
+        [xsearch [lindex $pt97Params 0] -get @name] \
+        [xsearch [lindex $pt97Params 0] -get @value] \
+        [xsearch [lindex $pt97Params 1] -get @name] \
+        [xsearch [lindex $pt97Params 1] -get @value]
+} -result {2 1 goog-remb 2 nack pli 1 max-fr 60 2 apt 96 rtx-time 3000}
+
+test jinglesdp-from_sdp-senders "SDP direction -> content senders attr" -body {
+    jinglesdp_test::reset
+    set make [list apply {{direction} {
+        return "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 0\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:0 PCMU/8000\r\na=ice-ufrag:a\r\na=ice-pwd:b\r\na=fingerprint:sha-256 AA\r\na=setup:actpass\r\na=mid:audio\r\na=$direction\r\n"
+    }}]
+    set results {}
+    foreach {direction init expected} {
+        sendrecv 1 ""
+        inactive 1 none
+        sendonly 1 initiator
+        sendonly 0 responder
+        recvonly 1 responder
+        recvonly 0 initiator
+    } {
+        set sdp [{*}$make $direction]
+        set jingle [jinglesdp::from_sdp $sdp -initiator $init]
+        set content [xsearch $jingle content -get node]
+        lappend results [xsearch $content -get @senders]
+    }
+    set results
+} -result {{} none initiator responder responder initiator}
+
+test jinglesdp-from_sdp-garbage "input with no media sections yields an empty jingle" -body {
+    set jingle [jinglesdp::from_sdp "not an sdp at all\r\nrandom junk\r\n"]
+    list [dict get $jingle tag] [llength [xsearch $jingle content -gather node]]
+} -result {jingle 0}
+
+# --- candidate helpers ---------------------------------------------------
+
+test jinglesdp-BuildCandidate-incomplete "candidate value with fewer than six fields yields empty" -body {
+    list \
+        [jinglesdp::BuildCandidate ""] \
+        [jinglesdp::BuildCandidate "1 1 udp 2122260223 192.0.2.1"]
+} -result {{} {}}
+
+test jinglesdp-CandidateToSdp-non-udp "non-udp candidate is rejected" -body {
+    jinglesdp::CandidateToSdp [j candidate -foundation 1 -component 1 \
+        -protocol tcp -priority 2122260223 -ip 192.0.2.1 -port 9 -type host]
+} -returnCodes error -result {'tcp' is not a supported protocol}
+
+test jinglesdp-CandidateToSdp-missing-field "candidate without a port is rejected" -body {
+    jinglesdp::CandidateToSdp [j candidate -foundation 1 -component 1 \
+        -protocol udp -priority 2122260223 -ip 192.0.2.1 -type host]
+} -returnCodes error -result {candidate missing port}
+
+# --- roundtrip -----------------------------------------------------------
+
+test jinglesdp-roundtrip-audio "from_sdp -> to_sdp preserves key audio attributes" -body {
+    jinglesdp_test::reset
+    set sdp "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\na=group:BUNDLE audio\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111 0\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:111 opus/48000/2\r\na=rtpmap:0 PCMU/8000\r\na=fmtp:111 minptime=10;useinbandfec=1\r\na=rtcp-fb:111 transport-cc\r\na=ice-ufrag:abc\r\na=ice-pwd:xyz\r\na=fingerprint:sha-256 AA:BB:CC\r\na=setup:actpass\r\na=mid:audio\r\na=sendrecv\r\na=rtcp-mux\r\na=candidate:1 1 udp 2122260223 192.0.2.1 54321 typ host generation 0\r\n"
+    set jingle [jinglesdp::from_sdp $sdp]
+    set sdp2 [jinglesdp::to_sdp $jingle]
+    set ls [jinglesdp_test::lines $sdp2]
+    list \
+        [expr {"v=0" in $ls}] \
+        [expr {"m=audio 9 UDP/TLS/RTP/SAVPF 111 0" in $ls}] \
+        [expr {"a=group:BUNDLE audio" in $ls}] \
+        [expr {"a=rtpmap:111 opus/48000/2" in $ls}] \
+        [expr {"a=rtpmap:0 PCMU/8000" in $ls}] \
+        [expr {"a=fmtp:111 minptime=10;useinbandfec=1" in $ls}] \
+        [expr {"a=rtcp-fb:111 transport-cc" in $ls}] \
+        [expr {"a=ice-ufrag:abc" in $ls}] \
+        [expr {"a=ice-pwd:xyz" in $ls}] \
+        [expr {"a=fingerprint:sha-256 AA:BB:CC" in $ls}] \
+        [expr {"a=setup:actpass" in $ls}] \
+        [expr {"a=mid:audio" in $ls}] \
+        [expr {"a=sendrecv" in $ls}] \
+        [expr {"a=rtcp-mux" in $ls}] \
+        [expr {"a=candidate:1 1 udp 2122260223 192.0.2.1 54321 typ host generation 0" in $ls}]
+} -result {1 1 1 1 1 1 1 1 1 1 1 1 1 1 1}
+
+test jinglesdp-roundtrip-candidate "BuildCandidate -> CandidateToSdp preserves a trickled candidate" -body {
+    jinglesdp_test::reset
+    set value "1 1 udp 1686052607 198.51.100.1 56789 typ srflx raddr 10.0.0.1 rport 54321 generation 0"
+    jinglesdp::CandidateToSdp [jinglesdp::BuildCandidate $value]
+} -result {1 1 udp 1686052607 198.51.100.1 56789 typ srflx raddr 10.0.0.1 rport 54321 generation 0}
+
+# -- What a peer may not put in a description --
+
+proc jinglesdp_test_session {ptScript {transportAttrs {-ufrag abc -pwd xyzxyzxyzxyz}}} {
+    j jingle -ns urn:xmpp:jingle:1 -action session-initiate -sid s1 {
+        j content -creator initiator -name audio {
+            j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio $ptScript
+            j transport -ns urn:xmpp:jingle:transports:ice-udp:1 {*}$transportAttrs {
+                j fingerprint -ns urn:xmpp:jingle:apps:dtls:0 -hash sha-256 -setup actpass -body AA:BB
+            }
+        }
+    }
+}
+
+test jinglesdp-to_sdp-channels-not-a-number "a channels count that is a word is rejected, not string-compared into the SDP" -body {
+    jinglesdp::to_sdp [jinglesdp_test_session {
+        j payload-type -id 111 -name opus -clockrate 48000 -channels stereo
+    }]
+} -returnCodes error -result {payload-type 111 channels is not a count}
+
+test jinglesdp-to_sdp-clockrate-not-a-number "a clockrate that is a word is rejected" -body {
+    jinglesdp::to_sdp [jinglesdp_test_session {
+        j payload-type -id 111 -name opus -clockrate fast
+    }]
+} -returnCodes error -result {payload-type 111 clockrate is not a number}
+
+test jinglesdp-to_sdp-no-payload-types "a description with no payload-type is rejected" -body {
+    jinglesdp::to_sdp [jinglesdp_test_session {}]
+} -returnCodes error -result {description audio has no payload-type}
+
+test jinglesdp-to_sdp-no-usable-content "a session whose only content lacks a transport is rejected rather than an SDP with no media" -body {
+    jinglesdp::to_sdp [j jingle -ns urn:xmpp:jingle:1 -action session-initiate -sid s1 {
+        j content -creator initiator -name audio {
+            j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio {
+                j payload-type -id 0 -name PCMU -clockrate 8000
+            }
+        }
+    }]
+} -returnCodes error -result {no content carries both an RTP description and an ice-udp transport}
+
+test jinglesdp-to_sdp-transport-without-ufrag "a transport with no ufrag is rejected" -body {
+    jinglesdp::to_sdp [jinglesdp_test_session {
+        j payload-type -id 0 -name PCMU -clockrate 8000
+    } {}]
+} -returnCodes error -result {transport missing ufrag}
+
+# -- What a peer may not smuggle into the SDP --
+#
+# An XML attribute keeps &#13;&#10; through normalisation, so a value with
+# a line break in it is what a hostile server can hand in; the DTLS layer
+# takes the last a=fingerprint of the m-section, which is the line it
+# would add.
+
+set jinglesdp_test_evil "0\r\na=fingerprint:sha-256 EE:EE:EE"
+
+proc jinglesdp_test_fingerprints {sdp} {
+    lsearch -all -inline -glob [jinglesdp_test::lines $sdp] a=fingerprint:*
+}
+
+test jinglesdp-to_sdp-candidate-line-break "a candidate whose generation carries a line and a second fingerprint is dropped, and the SDP holds the sealed fingerprint alone" -body {
+    set sdp [jinglesdp::to_sdp [j jingle -ns urn:xmpp:jingle:1 {
+        j content -creator initiator -name audio {
+            j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio {
+                j payload-type -id 0 -name PCMU -clockrate 8000
+            }
+            j transport -ns urn:xmpp:jingle:transports:ice-udp:1 -ufrag abc -pwd xyz {
+                j fingerprint -ns urn:xmpp:jingle:apps:dtls:0 -hash sha-256 -setup actpass -body AA:BB
+                j candidate -foundation 1 -component 1 -protocol udp -priority 1 \
+                    -ip 192.0.2.1 -port 9 -type host -generation $::jinglesdp_test_evil
+            }
+        }
+    }]]
+    list [jinglesdp_test_fingerprints $sdp] [llength [lsearch -all -glob [jinglesdp_test::lines $sdp] a=candidate:*]]
+} -result {{{a=fingerprint:sha-256 AA:BB}} 0}
+
+test jinglesdp-CandidateToSdp-field-grammar "a trickled candidate is refused when any field breaks its word's grammar" -body {
+    set base {-foundation 1 -component 1 -protocol udp -priority 1 -ip 192.0.2.1 -port 9 -type host}
+    set out {}
+    foreach {attr value} [list \
+            foundation "1 2" component 0 component x priority -1 priority 4294967296 \
+            ip "192.0.2.1 9" port 65536 type "host\r\na=x" type bogus \
+            rel-addr "10.0.0.1\n" rel-port 1e3 generation $::jinglesdp_test_evil] {
+        set a [dict replace $base -$attr $value]
+        lappend out [catch {jinglesdp::CandidateToSdp [j candidate {*}$a]}]
+    }
+    set out
+} -result {1 1 1 1 1 1 1 1 1 1 1 1}
+
+test jinglesdp-to_sdp-ufrag-line-break "a ufrag or pwd that is not ice-chars is refused" -body {
+    list \
+        [catch {jinglesdp::to_sdp [jinglesdp_test_session {
+            j payload-type -id 0 -name PCMU -clockrate 8000
+        } [list -ufrag "abc\r\na=fingerprint:sha-256 EE" -pwd xyz]]} e1] $e1 \
+        [catch {jinglesdp::to_sdp [jinglesdp_test_session {
+            j payload-type -id 0 -name PCMU -clockrate 8000
+        } [list -ufrag abc -pwd "x y"]]} e2] $e2
+} -result {1 {transport ufrag is not ice-chars} 1 {transport pwd is not ice-chars}}
+
+test jinglesdp-to_sdp-fingerprint-grammar "a fingerprint, hash or setup that is not its grammar is refused" -body {
+    set out {}
+    foreach {hash setup body} [list \
+            sha-256 actpass "AA:BB\r\na=x" \
+            "sha-256 x" actpass AA:BB \
+            sha-256 "actpass\r\na=x" AA:BB] {
+        lappend out [catch {jinglesdp::to_sdp [j jingle -ns urn:xmpp:jingle:1 {
+            j content -creator initiator -name audio {
+                j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio {
+                    j payload-type -id 0 -name PCMU -clockrate 8000
+                }
+                j transport -ns urn:xmpp:jingle:transports:ice-udp:1 -ufrag abc -pwd xyz {
+                    j fingerprint -ns urn:xmpp:jingle:apps:dtls:0 -hash $hash -setup $setup -body $body
+                }
+            }
+        }]}]
+    }
+    set out
+} -result {1 1 1}
+
+test jinglesdp-to_sdp-content-name-line-break "a content name with a line break is refused, since it is the mid" -body {
+    jinglesdp::to_sdp [j jingle -ns urn:xmpp:jingle:1 {
+        j content -creator initiator -name "audio\r\na=fingerprint:sha-256 EE" {
+            j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio {
+                j payload-type -id 0 -name PCMU -clockrate 8000
+            }
+            j transport -ns urn:xmpp:jingle:transports:ice-udp:1 -ufrag abc -pwd xyz
+        }
+    }]
+} -returnCodes error -result {content name is not a token}
+
+test jinglesdp-to_sdp-any-value-line-break "a line break in any other value (a payload name, an fmtp value, an extmap uri) refuses the description" -body {
+    set out {}
+    foreach pt [list \
+            [list j payload-type -id 0 -name "PCMU/8000\r\na=fingerprint:sha-256 EE" -clockrate 8000] \
+            [list j payload-type -id 0 -name PCMU -clockrate 8000 [list j parameter -name a -value "1\na=x"]]] {
+        lappend out [catch {jinglesdp::to_sdp [jinglesdp_test_session $pt]} e] $e
+    }
+    lappend out [catch {jinglesdp::to_sdp [jinglesdp_test_session {
+        j payload-type -id 0 -name PCMU -clockrate 8000
+        j rtp-hdrext -ns urn:xmpp:jingle:apps:rtp:rtp-hdrext:0 -id 1 -uri "urn:x\r\na=x"
+    }]} e] $e
+} -result {1 {a value carries a control character} 1 {a value carries a control character} 1 {a value carries a control character}}
+
+test jinglesdp-to_sdp-datachannel-line-break "a data channel's candidate carrying a second fingerprint is dropped as well" -body {
+    set inner [j transport -ns urn:xmpp:jingle:transports:ice-udp:1 -ufrag abc -pwd xyz {
+        j fingerprint -ns urn:xmpp:jingle:apps:dtls:0 -hash sha-256 -setup actpass -body AA:BB
+        j candidate -foundation 1 -component 1 -protocol udp -priority 1 \
+            -ip 192.0.2.1 -port 9 -type host -generation $::jinglesdp_test_evil
+    }]
+    set sdp [jinglesdp::to_sdp [j jingle -ns urn:xmpp:jingle:1 {
+        j content -creator initiator -name 0 {
+            j #as-is [jinglesdp::wrap_transport $inner 5000]
+        }
+    }]]
+    jinglesdp_test_fingerprints $sdp
+} -result {{a=fingerprint:sha-256 AA:BB}}
+
+# -- fmtp that is not a list of pairs, and values holding `=` --
+
+proc jinglesdp_test_media {mline attrs} {
+    set sdp "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\n$mline\r\nc=IN IP4 0.0.0.0\r\n"
+    foreach a $attrs { append sdp "a=$a\r\n" }
+    append sdp "a=ice-ufrag:abc\r\na=ice-pwd:xyz\r\na=fingerprint:sha-256 AA:BB\r\na=setup:actpass\r\n"
+    return $sdp
+}
+
+test jinglesdp-from_sdp-fmtp-nameless "a nameless fmtp (telephone-event 0-16, RED 111/111) is one parameter with a value and no name, and goes back out as it came" -body {
+    set sdp [jinglesdp_test_media "m=audio 9 UDP/TLS/RTP/SAVPF 111 63 101" {
+        mid:audio {rtpmap:111 opus/48000/2} {rtpmap:63 red/48000/2}
+        {rtpmap:101 telephone-event/8000} {fmtp:63 111/111} {fmtp:101 0-16}
+    }]
+    set jingle [jinglesdp::from_sdp $sdp]
+    set out {}
+    foreach pt [xsearch $jingle content description payload-type -gather node] {
+        foreach p [xsearch $pt parameter -gather node] {
+            lappend out [xsearch $pt -get @id] [xsearch $p -get @name] [xsearch $p -get @value]
+        }
+    }
+    set ls [jinglesdp_test::lines [jinglesdp::to_sdp $jingle]]
+    list $out [expr {"a=fmtp:63 111/111" in $ls}] [expr {"a=fmtp:101 0-16" in $ls}]
+} -result {{63 {} 111/111 101 {} 0-16} 1 1}
+
+test jinglesdp-from_sdp-fmtp-value-with-equals "an fmtp value holding `=` (H.264 sprop-parameter-sets) is kept whole, both ways" -body {
+    set sdp [jinglesdp_test_media "m=video 9 UDP/TLS/RTP/SAVPF 102" {
+        mid:video {rtpmap:102 H264/90000}
+        {fmtp:102 packetization-mode=1;sprop-parameter-sets=Z0IAH5WoFAFuQA==,aM48gA==;level-asymmetry-allowed}
+    }]
+    set jingle [jinglesdp::from_sdp $sdp]
+    set params [xsearch $jingle content description payload-type parameter -gather node]
+    set ls [jinglesdp_test::lines [jinglesdp::to_sdp $jingle]]
+    list [lmap p $params { list [xsearch $p -get @name] [xsearch $p -get @value] }] \
+        [expr {"a=fmtp:102 packetization-mode=1;sprop-parameter-sets=Z0IAH5WoFAFuQA==,aM48gA==;level-asymmetry-allowed" in $ls}]
+} -result {{{packetization-mode 1} {sprop-parameter-sets Z0IAH5WoFAFuQA==,aM48gA==} {level-asymmetry-allowed {}}} 1}
+
+test jinglesdp-to_sdp-fmtp-separator-in-value "a parameter value carrying the pair separator is refused, since it would add a pair of the peer's choosing" -body {
+    jinglesdp::to_sdp [jinglesdp_test_session {
+        j payload-type -id 111 -name opus -clockrate 48000 {
+            j parameter -name minptime -value "10;useinbandfec=0"
+            j parameter -name stereo -value 1
+        }
+    }]
+} -returnCodes error -result {fmtp parameter value is not one word}
+
+# -- XEP-0294 header extensions --
+
+test jinglesdp-from_sdp-extmap "a=extmap lines become rtp-hdrext: the plain form, the direction form as senders, and the words after the URI as parameters" -body {
+    set sdp [jinglesdp_test_media "m=audio 9 UDP/TLS/RTP/SAVPF 111" {
+        mid:audio {rtpmap:111 opus/48000/2}
+        {extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level vad=on}
+        {extmap:2/recvonly urn:example:gps}
+        {extmap:3/sendonly urn:example:toffset flag}
+    }]
+    set out {}
+    foreach init {0 1} {
+        set jingle [jinglesdp::from_sdp $sdp -initiator $init]
+        foreach e [xsearch $jingle content description rtp-hdrext \
+                -ns urn:xmpp:jingle:apps:rtp:rtp-hdrext:0 -gather node] {
+            lappend out [list [xsearch $e -get @id] [xsearch $e -get @uri] [xsearch $e -get @senders] \
+                [lmap p [xsearch $e parameter -gather node] { list [xsearch $p -get @name] [xsearch $p -get @value] }]]
+        }
+    }
+    set out
+} -result {{1 urn:ietf:params:rtp-hdrext:ssrc-audio-level {} {{vad on}}} {2 urn:example:gps initiator {}} {3 urn:example:toffset responder {{flag {}}}} {1 urn:ietf:params:rtp-hdrext:ssrc-audio-level {} {{vad on}}} {2 urn:example:gps responder {}} {3 urn:example:toffset initiator {{flag {}}}}}
+
+test jinglesdp-to_sdp-extmap "rtp-hdrext senders and parameters go out as the direction form and extension attributes, seen from the SDP's author" -body {
+    set jingle [jinglesdp_test_session {
+        j payload-type -id 111 -name opus -clockrate 48000 -channels 2
+        j rtp-hdrext -ns urn:xmpp:jingle:apps:rtp:rtp-hdrext:0 -id 1 -uri urn:example:level {
+            j parameter -name vad -value on
+        }
+        j rtp-hdrext -ns urn:xmpp:jingle:apps:rtp:rtp-hdrext:0 -id 2 -uri urn:example:gps -senders initiator
+        j rtp-hdrext -ns urn:xmpp:jingle:apps:rtp:rtp-hdrext:0 -id 3 -uri urn:example:both -senders both
+    }]
+    set out {}
+    foreach init {1 0} {
+        lappend out [lsearch -all -inline -glob \
+            [jinglesdp_test::lines [jinglesdp::to_sdp $jingle -initiator $init]] a=extmap:*]
+    }
+    set out
+} -result {{{a=extmap:1 urn:example:level vad=on} {a=extmap:2/sendonly urn:example:gps} {a=extmap:3 urn:example:both}} {{a=extmap:1 urn:example:level vad=on} {a=extmap:2/recvonly urn:example:gps} {a=extmap:3 urn:example:both}}}
+
+test jinglesdp-to_sdp-extmap-id-not-a-number "an rtp-hdrext id that is not an extension id is refused" -body {
+    set out {}
+    foreach id {x 0 256 "1/sendonly" 4352} {
+        set script "j payload-type -id 111 -name opus -clockrate 48000\n"
+        append script [list j rtp-hdrext -ns urn:xmpp:jingle:apps:rtp:rtp-hdrext:0 -id $id -uri urn:x]
+        lappend out [catch {jinglesdp::to_sdp [jinglesdp_test_session $script]} e] $e
+    }
+    set out
+} -result {1 {rtp-hdrext id is not an extension id} 1 {rtp-hdrext id is not an extension id} 1 {rtp-hdrext id is not an extension id} 1 {rtp-hdrext id is not an extension id} 1 {rtp-hdrext id is not an extension id}}
+
+test jinglesdp-from_sdp-extmap-allow-mixed-session-level "a session-level a=extmap-allow-mixed lands in every RTP description" -body {
+    set sdp "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\na=extmap-allow-mixed\r\na=group:BUNDLE a v\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:111 opus/48000/2\r\na=ice-ufrag:a\r\na=ice-pwd:b\r\na=mid:a\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:96 VP8/90000\r\na=ice-ufrag:a\r\na=ice-pwd:b\r\na=mid:v\r\n"
+    set jingle [jinglesdp::from_sdp $sdp]
+    lmap d [xsearch $jingle content description -ns urn:xmpp:jingle:apps:rtp:1 -gather node] {
+        llength [xsearch $d extmap-allow-mixed -ns urn:xmpp:jingle:apps:rtp:rtp-hdrext:0 -gather node]
+    }
+} -result {1 1}
+
+test jinglesdp-roundtrip-extmap "an offer's extmap lines survive SDP -> Jingle -> SDP" -body {
+    set sdp [jinglesdp_test_media "m=audio 9 UDP/TLS/RTP/SAVPF 111" {
+        mid:audio {rtpmap:111 opus/48000/2} extmap-allow-mixed
+        {extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid}
+        {extmap:4/recvonly urn:example:x a=1 b}
+    }]
+    lsearch -all -inline -glob [jinglesdp_test::lines \
+        [jinglesdp::to_sdp [jinglesdp::from_sdp $sdp -initiator 0] -initiator 0]] a=extmap*
+} -result {{a=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid} {a=extmap:4/recvonly urn:example:x a=1 b} a=extmap-allow-mixed}
+
+# -- XEP-0339 sources --
+
+test jinglesdp-from_sdp-source-parameters-namespace "a source's parameters carry the ssma namespace, and a line whose ssrc is not a 32-bit number is left out" -body {
+    set sdp [jinglesdp_test_media "m=video 9 UDP/TLS/RTP/SAVPF 96" {
+        mid:video {rtpmap:96 VP8/90000}
+        {ssrc-group:FID 1111 2222} {ssrc-group:FID 1111 x}
+        {ssrc:1111 cname:alice} {ssrc:4294967296 cname:bob} {ssrc:-1 cname:eve} {ssrc:2222 cname:alice}
+    }]
+    set d [xsearch [jinglesdp::from_sdp $sdp] content description -ns $::NS_RTP -get node]
+    set srcs [xsearch $d source -ns $::NS_RTP_SSMA -gather node]
+    list [lmap x $srcs { xsearch $x -get @ssrc }] \
+        [llength [xsearch [lindex $srcs 0] parameter -ns $::NS_RTP_SSMA -gather node]] \
+        [llength [xsearch $d ssrc-group -ns $::NS_RTP_SSMA -gather node]] \
+        [xsearch $d ssrc-group source -ns $::NS_RTP_SSMA -gather @ssrc]
+} -result {{1111 2222} 1 1 {1111 2222}}
+
+test jinglesdp-to_sdp-ssrc-not-a-number "a source or ssrc-group whose ssrc is not a 32-bit number is refused" -body {
+    set out {}
+    foreach script {
+        {j source -ns urn:xmpp:jingle:apps:rtp:ssma:0 -ssrc 12x { j parameter -name cname -value a }}
+        {j source -ns urn:xmpp:jingle:apps:rtp:ssma:0 -ssrc 4294967296 { j parameter -name cname -value a }}
+        {j ssrc-group -ns urn:xmpp:jingle:apps:rtp:ssma:0 -semantics FID { j source -ssrc 1; j source -ssrc "2 3" }}
+        {j source -ns urn:xmpp:jingle:apps:rtp:ssma:0 -ssrc 1 { j parameter -name "cname x" -value a }}
+    } {
+        lappend out [catch {jinglesdp::to_sdp [jinglesdp_test_session \
+            "j payload-type -id 96 -name VP8 -clockrate 90000\n$script"]} e] $e
+    }
+    set out
+} -result {1 {source ssrc is not an ssrc} 1 {source ssrc is not an ssrc} 1 {ssrc-group source is not an ssrc} 1 {source parameter name is not a token}}
+
+# -- XEP-0338 groups --
+
+proc jinglesdp_test_two_contents {groupScript} {
+    j jingle -ns urn:xmpp:jingle:1 {
+        eval $groupScript
+        foreach {name media} {a audio v video} {
+            j content -creator initiator -name $name {
+                j description -ns urn:xmpp:jingle:apps:rtp:1 -media $media {
+                    j payload-type -id 96 -name X -clockrate 90000
+                }
+                if {$name eq "a"} {
+                    j transport -ns urn:xmpp:jingle:transports:ice-udp:1 -ufrag abc -pwd xyz
+                }
+            }
+        }
+    }
+}
+
+test jinglesdp-to_sdp-every-group-pruned "every group goes out, less the contents skipped for want of a transport, and one left empty is dropped" -body {
+    set sdp [jinglesdp::to_sdp [jinglesdp_test_two_contents {
+        j group -ns urn:xmpp:jingle:apps:grouping:0 -semantics BUNDLE {
+            j content -name a; j content -name v
+        }
+        j group -ns urn:xmpp:jingle:apps:grouping:0 -semantics LS {
+            j content -name a
+        }
+        j group -ns urn:xmpp:jingle:apps:grouping:0 -semantics FID {
+            j content -name v
+        }
+    }]]
+    lsearch -all -inline -glob [jinglesdp_test::lines $sdp] a=group:*
+} -result {{a=group:BUNDLE a} {a=group:LS a}}
+
+test jinglesdp-to_sdp-group-names-unknown-content "a group naming a content the session does not have leaves that name out" -body {
+    set sdp [jinglesdp::to_sdp [jinglesdp_test_two_contents {
+        j group -ns urn:xmpp:jingle:apps:grouping:0 -semantics BUNDLE {
+            j content -name a; j content -name zz
+        }
+    }]]
+    lsearch -all -inline -glob [jinglesdp_test::lines $sdp] a=group:*
+} -result {{a=group:BUNDLE a}}
+
+test jinglesdp-from_sdp-every-group "every a=group becomes a group, naming only mids the SDP has" -body {
+    set sdp "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\na=group:BUNDLE a v\r\na=group:LS a ghost\r\na=group:FID ghost\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:111 opus/48000/2\r\na=ice-ufrag:a\r\na=ice-pwd:b\r\na=mid:a\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:96 VP8/90000\r\na=ice-ufrag:a\r\na=ice-pwd:b\r\na=mid:v\r\n"
+    lmap g [xsearch [jinglesdp::from_sdp $sdp] group -ns $::NS_GROUPING -gather node] {
+        list [xsearch $g -get @semantics] [xsearch $g content -gather @name]
+    }
+} -result {{BUNDLE {a v}} {LS a}}
+
+# -- XEP-0320 fingerprints --
+
+test jinglesdp-from_sdp-fingerprint-without-setup "an SDP with a fingerprint and no a=setup keeps the fingerprint, with no setup" -body {
+    set sdp "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:111 opus/48000/2\r\na=ice-ufrag:a\r\na=ice-pwd:b\r\na=fingerprint:sha-256 AA:BB\r\na=mid:audio\r\n"
+    set fp [xsearch [jinglesdp::from_sdp $sdp] content transport fingerprint -ns $::NS_DTLS -get node]
+    list [xsearch $fp -get @hash] [xsearch $fp -get body] [dict exists $fp attrs setup]
+} -result {sha-256 AA:BB 0}
+
+# -- XEP-0167 ptime, maxptime and bandwidth --
+
+test jinglesdp-from_sdp-ptime-and-bandwidth "a=ptime, a=maxptime and b= lines become the payload-types' ptime and maxptime and <bandwidth/>" -body {
+    set sdp "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111 0\r\nc=IN IP4 0.0.0.0\r\nb=AS:64\r\na=rtpmap:111 opus/48000/2\r\na=rtpmap:0 PCMU/8000\r\na=ptime:20\r\na=maxptime:120\r\na=ice-ufrag:a\r\na=ice-pwd:b\r\na=mid:audio\r\n"
+    set d [xsearch [jinglesdp::from_sdp $sdp] content description -ns $::NS_RTP -get node]
+    list [lmap pt [xsearch $d payload-type -gather node] { list [xsearch $pt -get @ptime] [xsearch $pt -get @maxptime] }] \
+        [xsearch $d bandwidth -get @type] [xsearch $d bandwidth -get body]
+} -result {{{20 120} {20 120}} AS 64}
+
+test jinglesdp-to_sdp-ptime-and-bandwidth "a payload-type's ptime and maxptime and a <bandwidth/> go out as a=ptime, a=maxptime and b=" -body {
+    set ls [jinglesdp_test::lines [jinglesdp::to_sdp [jinglesdp_test_session {
+        j payload-type -id 111 -name opus -clockrate 48000 -channels 2 -ptime 20 -maxptime 60
+        j payload-type -id 0 -name PCMU -clockrate 8000 -ptime 30
+        j bandwidth -type AS -body 64
+    }]]]
+    list [lsearch -all -inline -regexp $ls {^(b=|a=ptime|a=maxptime)}] \
+        [expr {[lsearch $ls b=*] == [lsearch $ls c=*] + 1}]
+} -result {{b=AS:64 a=ptime:20 a=maxptime:60} 1}
+
+test jinglesdp-to_sdp-ptime-and-bandwidth-grammar "a ptime or bandwidth that is not a number is refused" -body {
+    set out {}
+    foreach script {
+        {j payload-type -id 0 -name PCMU -clockrate 8000 -ptime 2x}
+        {j payload-type -id 0 -name PCMU -clockrate 8000; j bandwidth -type AS -body "64 1"}
+        {j payload-type -id 0 -name PCMU -clockrate 8000; j bandwidth -type "A S" -body 64}
+    } {
+        lappend out [catch {jinglesdp::to_sdp [jinglesdp_test_session $script]} e] $e
+    }
+    set out
+} -result {1 {payload-type 0 ptime is not a duration} 1 {bandwidth is not a number} 1 {bandwidth type is not a token}}
+
+# -- XEP-0293 trr-int, both ways --
+
+test jinglesdp-trr-int-both-ways "a=rtcp-fb trr-int, per payload and for the section, becomes rtcp-fb-trr-int and goes back out" -body {
+    set sdp [jinglesdp_test_media "m=video 9 UDP/TLS/RTP/SAVPF 96" {
+        mid:video {rtpmap:96 VP8/90000} {rtcp-fb:96 trr-int 100} {rtcp-fb:* trr-int 250} {rtcp-fb:96 nack}
+    }]
+    set jingle [jinglesdp::from_sdp $sdp]
+    set d [xsearch $jingle content description -ns $::NS_RTP -get node]
+    set ls [jinglesdp_test::lines [jinglesdp::to_sdp $jingle]]
+    list [xsearch $d rtcp-fb-trr-int -ns $::NS_RTP_FEEDBACK -get @value] \
+        [xsearch $d payload-type rtcp-fb-trr-int -ns $::NS_RTP_FEEDBACK -get @value] \
+        [xsearch $d payload-type rtcp-fb -ns $::NS_RTP_FEEDBACK -gather @type] \
+        [lsearch -all -inline -glob $ls a=rtcp-fb:*]
+} -result {250 100 nack {{a=rtcp-fb:96 nack} {a=rtcp-fb:96 trr-int 100} {a=rtcp-fb:* trr-int 250}}}
+
+# -- XEP-0176 candidates we build --
+
+test jinglesdp-BuildCandidate-network-and-generation "a candidate with no generation or network-id gets 0 for each; given ones are kept" -body {
+    set a [jinglesdp::BuildCandidate "1 1 udp 2122260223 192.0.2.1 54321 typ host"]
+    set b [jinglesdp::BuildCandidate "1 1 udp 2122260223 192.0.2.1 54321 typ host generation 2 network-id 3"]
+    list [xsearch $a -get @generation] [xsearch $a -get @network] \
+        [xsearch $b -get @generation] [xsearch $b -get @network]
+} -result {0 0 2 3}
+
+test jinglesdp-BuildCandidate-tcp "a tcp candidate is not built, since XEP-0176 has no tcptype for a peer to use it by" -body {
+    jinglesdp::BuildCandidate "1 1 tcp 1518280447 192.0.2.1 9 typ host tcptype active"
+} -result {}

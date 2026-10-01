@@ -1,0 +1,36 @@
+# Build outputs. tcl.mk writes the interpreter build under _build/ and the
+# archives at the root; the root Makefile drops the shared extensions into
+# ext-tcl9/<name>/ (its README is the one file there that is source).
+#
+# The glob covers the per-target trees tcl.mk isolates by BUILDDIR: _build-win,
+# _build-android, and _build-container for the containerised Tauri AppImage,
+# which needs a Tcl toolchain of the image's own glibc rather than the host's.
+_build*/
+dist/
+libtacky.a
+*.debug
+tacky
+/tackyd-json
+/tacky-tk
+ext-tcl9/*/
+# tests/run.tcl's per-process child script, named by pid so two runners in
+# one checkout do not share it.
+tests/.run-one.tcl
+tests/.run-one-*.tcl
+# The Cargo workspace (Cargo.toml at this root, the three crates as
+# submodules) builds into target/ here.
+/target/
+
+# Build products (an Android build once got committed with them; see 2026-09-25)
+/build/
+# tests/run.tcl -j: per-suite tcltest tmpdirs, removed after a run
+tests/taco/.tmp/
+
+*.serena
+
+# A coverage run without LLVM_PROFILE_FILE writes default_*.profraw where it
+# ran; deps.mk coverage-rust puts its profiles under COV_DIR.
+*.profraw
+
+# tools/api's byte code.
+__pycache__/

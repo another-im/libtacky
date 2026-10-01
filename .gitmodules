@@ -1,0 +1,6 @@
+[submodule "tacky-omemo/third_party/libomemo-c"]
+	path = tacky-omemo/third_party/libomemo-c
+	url = https://github.com/dino/libomemo-c.git
+[submodule "tacky-media/third_party/libdatachannel"]
+	path = tacky-media/third_party/libdatachannel
+	url = https://github.com/paullouisageneau/libdatachannel.git

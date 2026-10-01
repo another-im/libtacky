@@ -1,0 +1,196 @@
+#!/usr/bin/env bash
+# _lib.sh — shared library for XMPP server bootstrap scripts.
+# Source this file; do not execute it directly.
+#
+# Backported from legacy-tacky/tests/servers (2026-09-18). Two things changed:
+# the container runtime is whichever of podman and docker is installed
+# (CONTAINER_RUNTIME overrides), and the command these scripts run is
+# tests/run.tcl -integration rather than test_all.tcl. Nothing here needs
+# root: the legacy scripts wrote the test domain into /etc/hosts so that it
+# would resolve, while these export XMPP_CONNECT_HOST=127.0.0.1 and the test
+# helper passes it as taco's -connect-host, which dials that address for the
+# account's domain (the domain, and the certificate, stay example.local).
+#
+# These suites are opt-in. Nothing in `make test` starts a container; the
+# in-process peers remain the method (ROBOTS.md 8), and these are the check
+# against a real server's idiosyncrasies that no fixture can stand in for.
+
+# ─── Container runtime ───────────────────────────────────────────────────────
+
+CTR="${CONTAINER_RUNTIME:-}"
+if [ -z "$CTR" ]; then
+  if command -v podman >/dev/null 2>&1; then
+    CTR=podman
+  elif command -v docker >/dev/null 2>&1; then
+    CTR=docker
+  else
+    echo "ERROR: neither podman nor docker is installed (set CONTAINER_RUNTIME)." >&2
+    exit 1
+  fi
+fi
+
+# ─── Constants ───────────────────────────────────────────────────────────────
+
+DOMAIN="example.local"
+PORT_HOST=5222
+# The address the suites dial for DOMAIN (helpers.tcl: server_args).
+export XMPP_CONNECT_HOST=127.0.0.1
+
+USERS=(
+  "test:testpass"
+  "romeo:romeopass"
+  "juliet:julietpass"
+  "omemoa:omemoapass"
+  "omemob:omemobpass"
+  "search1a:search1apass"
+  "search1b:search1bpass"
+  "search2a:search2apass"
+  "search2b:search2bpass"
+  "search3a:search3apass"
+  "search3b:search3bpass"
+  "search4a:search4apass"
+  "search4b:search4bpass"
+  "search5a:search5apass"
+  "search5b:search5bpass"
+  "search6a:search6apass"
+  "search6b:search6bpass"
+)
+
+# ─── Functions ───────────────────────────────────────────────────────────────
+
+# Remove stale containers from earlier runs of this launcher. Every launcher
+# names its container <prefix>-$$, so anything still carrying the prefix is a
+# leftover; with --network host nothing is "published", which is also why the
+# legacy publish= filter never found anything (and podman rejects it).
+lib_ensure_port_free() {
+  local container_name="$1"
+  local prefix="${container_name%-*}-"
+  local cid
+  for cid in $("$CTR" ps -a --filter "name=${prefix}" --format '{{.ID}}' 2>/dev/null || true); do
+    "$CTR" rm -f "$cid" >/dev/null 2>&1 || true
+  done
+  "$CTR" rm -f "$container_name" >/dev/null 2>&1 || true
+}
+
+# Pre-start cleanup: stale containers, temp dir.
+lib_cleanup_stale() {
+  local test_dir="$1"
+  local container_name="$2"
+  lib_ensure_port_free "$container_name"
+  rm -rf "$test_dir" >/dev/null 2>&1 || true
+}
+
+# Teardown: stop container, remove temp dir.
+lib_cleanup() {
+  local container_name="$1"
+  local test_dir="$2"
+  local display_name="$3"
+  "$CTR" rm -f "$container_name" >/dev/null 2>&1 || true
+  rm -rf "$test_dir"
+}
+
+# Generate a private CA and a server certificate it signs, for DOMAIN.
+# Sets SPOOF_SSL_CERT to the CA certificate: that is what the suites hand to
+# `taco -tls-ca`, a trust anchor. The legacy rig used one self-signed
+# certificate for both roles; rustls refuses that shape (an end entity with
+# CA:TRUE, "CaUsedAsEndEntity"), and a real CA is what -tls-ca is for.
+lib_generate_certs() {
+  local test_dir="$1"
+  local certs="${test_dir}/certs"
+  mkdir -p "$certs" "${test_dir}/conf"
+
+  openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
+    -subj "/CN=another-tacky test CA" \
+    -addext "basicConstraints=critical,CA:TRUE" \
+    -addext "keyUsage=critical,keyCertSign,cRLSign" \
+    -keyout "${certs}/ca.key" -out "${certs}/ca.crt" >/dev/null 2>&1
+
+  openssl req -nodes -newkey rsa:2048 \
+    -subj "/CN=${DOMAIN}" \
+    -addext "subjectAltName=DNS:${DOMAIN},IP:127.0.0.1" \
+    -addext "basicConstraints=critical,CA:FALSE" \
+    -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
+    -addext "extendedKeyUsage=serverAuth" \
+    -keyout "${certs}/${DOMAIN}.key" -out "${certs}/${DOMAIN}.csr" >/dev/null 2>&1
+
+  openssl x509 -req -days 365 -copy_extensions copy \
+    -in "${certs}/${DOMAIN}.csr" -CA "${certs}/ca.crt" -CAkey "${certs}/ca.key" \
+    -CAcreateserial -out "${certs}/${DOMAIN}.crt" >/dev/null 2>&1
+
+  rm -f "${certs}/${DOMAIN}.csr" "${certs}/ca.srl"
+  # The server reads its key as an unprivileged user inside the container.
+  chmod 644 "${certs}/${DOMAIN}.key" "${certs}/${DOMAIN}.crt" "${certs}/ca.crt"
+  export SPOOF_SSL_CERT="${certs}/ca.crt"
+}
+
+# Pull the Docker image.
+lib_pull_image() {
+  local image="$1"
+  echo ">>> Pulling image: ${image}"
+  "$CTR" pull --quiet "$image"
+}
+
+# Wait for the server to become ready.
+# $1 = display name, $2 = max wait seconds, $3 = interval seconds,
+# $4 = check function name (called with no args, must return 0 when ready).
+# $5, optional: the container whose log tail to print when the wait fails,
+# so a server that refuses its configuration says why before the rig tears
+# it down.
+lib_wait_for_ready() {
+  local display_name="$1"
+  local max_wait="$2"
+  local interval="$3"
+  local check_fn="$4"
+  local container_name="${5:-}"
+  local elapsed=0
+
+  until "$check_fn"; do
+    sleep "$interval"
+    elapsed=$((elapsed + interval))
+    if [ "$elapsed" -ge "$max_wait" ]; then
+      echo "ERROR: ${display_name} did not start within ${max_wait}s."
+      if [ -n "$container_name" ]; then
+        echo "--- last lines of the ${display_name} container log:"
+        "$CTR" logs --tail 40 "$container_name" 2>&1 | sed 's/^/    /'
+      fi
+      exit 1
+    fi
+  done
+}
+
+# Create test user accounts.
+# $1 = container name, $2 = register function name.
+# The register function is called as: $register_fn $username $domain $password
+lib_create_users() {
+  local container_name="$1"
+  local register_fn="$2"
+
+  for entry in "${USERS[@]}"; do
+    local username="${entry%%:*}"
+    local password="${entry##*:}"
+
+    "$register_fn" "$container_name" "$username" "$DOMAIN" "$password" || true
+  done
+}
+
+# Print a single-line ready banner.
+lib_banner() {
+  local display_name="$1"
+  echo ""
+  echo ">>> ${display_name} ready (${DOMAIN} at ${XMPP_CONNECT_HOST}:${PORT_HOST}, SPOOF_SSL_CERT=${SPOOF_SSL_CERT})"
+  echo ""
+}
+
+# Run the user's command with proper exit-code handling.
+lib_run_command() {
+  if [ "$#" -eq 0 ]; then
+    echo ">>> No command provided. Container will be torn down now."
+    return 0
+  fi
+
+  set +e
+  "$@"
+  local exit_code=$?
+  set -e
+  exit ${exit_code}
+}

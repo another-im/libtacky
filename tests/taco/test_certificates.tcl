@@ -1,0 +1,366 @@
+# Certificates that do not verify (CERTPIN, account.tcl's header): the
+# session's report becomes `account <CertificateUntrusted>`, the two answers
+# (trust_certificate, ignore_certificate_errors) are stored per account and
+# host and reach the next dial as -tls-overrides, and a certificate that
+# changed under a pin is flagged. The real conn and client over the
+# recording stand-in for the session (mock_session.tcl); what the verifier
+# does with the overrides is Rust's and is tested in tacky-xmpp's
+# certtrust.rs, tacky-core's tests/certtrust.rs and the tackytls suite.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+package require tacky::mocksession
+
+set SHA1 [join [lrepeat 32 AB] :]
+set SHA2 [join [lrepeat 32 CD] :]
+
+set common {
+    -modes direct
+    -setup {
+        # The emits recorded on their way through (not in place of them, as
+        # -capture-emit does: the replies the suite waits on are emits too).
+        set ::_emitted {}
+        oo::objdefine tacky method emit {module event args} {
+            lappend ::_emitted [list $module $event {*}$args]
+            next $module $event {*}$args
+        }
+        mocksession::install
+        tacky account add -acc user@example.com -password secret
+        wait_call tacky account exists -acc user@example.com
+        tacky account enable -acc user@example.com
+        set ::h [mocksession::last]
+    }
+    -cleanup {
+        set ::taco_account::CERT_IGNORE_SECONDS [expr {7 * 86400}]
+        mocksession::uninstall
+        catch {oo::objdefine tacky deletemethod emit}
+    }
+}
+
+# The session refusing the server's certificate, and the failure behind it.
+proc refuse {h sha {reason self_signed} {host example.com}} {
+    mocksession::event $h [dict create type certificate_untrusted host $host reason $reason \
+        sha256 $sha subject CN=$host issuer CN=$host not_before 1700000000 \
+        not_after 1800000000 detail "invalid peer certificate: UnknownIssuer"]
+    mocksession::event $h {type conn_error reason "invalid peer certificate: UnknownIssuer" condition "" retry_in_ms 1000}
+}
+
+# The <CertificateUntrusted> emits so far, each as its args dict.
+proc untrusted {} {
+    set out {}
+    foreach e $::_emitted {
+        if {[lindex $e 0] eq "account" && [lindex $e 1] eq "<CertificateUntrusted>"} {
+            lappend out [lrange $e 2 end]
+        }
+    }
+    return $out
+}
+
+proc overrides {h} { dict get [mocksession::config $h] -tls-overrides }
+
+tacky_test cert-refusal-is-an-event {a refused certificate is <CertificateUntrusted> with what a user needs to decide} \
+    {*}$common \
+    -body {
+        refuse $::h $::SHA1
+        set e [lindex [untrusted] 0]
+        list [llength [untrusted]] [dict get $e -acc] [dict get $e -source] [dict get $e -host] \
+            [dict get $e -reason] [expr {[dict get $e -sha256] eq $::SHA1}] [dict get $e -subject] \
+            [dict get $e -not_after] [dict get $e -changed] [dict get $e -previous_sha256] \
+            [dict get $e -exception_ended]
+    } -result {1 user@example.com xmpp example.com self_signed 1 CN=example.com 1800000000 0 {} 0}
+
+tacky_test cert-refusal-asked-once-per-retry-run {the session's retries do not ask again; a different certificate does} \
+    {*}$common \
+    -body {
+        refuse $::h $::SHA1
+        refuse $::h $::SHA1
+        refuse $::h $::SHA1 expired
+        refuse $::h $::SHA2
+        lmap e [untrusted] { list [string range [dict get $e -sha256] 0 1] [dict get $e -reason] }
+    } -result {{AB self_signed} {AB expired} {CD self_signed}}
+
+tacky_test cert-trust-reconnects-with-the-pin {trust_certificate stores the pin and the next dial carries it; the stream then comes up} \
+    {*}$common \
+    -body {
+        set before [overrides $::h]
+        refuse $::h $::SHA1
+        mocksession::clear $::h
+        set r [wait_call tacky account trust_certificate -acc user@example.com -host Example.COM \
+            -sha256 [string tolower [string map {: ""} $::SHA1]]]
+        set calls [mocksession::calls $::h]
+        mocksession::event $::h {type state state connected}
+        mocksession::event $::h {type ready jid user@example.com/r resumed 0}
+        set list [wait_call tacky account certificates -acc user@example.com]
+        list $before [expr {[dict get $r sha256] eq $::SHA1}] [dict get $r host] \
+            [expr {"configure" in $calls && "connect" in $calls}] \
+            [expr {[overrides $::h] eq [list [dict create host example.com sha256 $::SHA1]]}] \
+            [[tacky client user@example.com] conn state] \
+            [llength $list] [dict get [lindex $list 0] host] [dict get [lindex $list 0] ignore_until] \
+            [dict get [lindex $list 0] expired] [expr {[dict get [lindex $list 0] trusted_at] > 0}]
+    } -result {{} 1 example.com 1 1 connected 1 example.com 0 0 1}
+
+tacky_test cert-changed-under-a-pin-is-flagged {a certificate other than the pinned one is reported as changed, naming the pin} \
+    {*}$common \
+    -body {
+        wait_call tacky account trust_certificate -acc user@example.com -host example.com -sha256 $::SHA1
+        refuse $::h $::SHA2
+        set e [lindex [untrusted] end]
+        list [dict get $e -changed] [expr {[dict get $e -previous_sha256] eq $::SHA1}] \
+            [expr {[dict get $e -sha256] eq $::SHA2}]
+    } -result {1 1 1}
+
+tacky_test cert-ignore-for-seven-days {ignore_certificate_errors answers the end a week ahead and the next dial carries it} \
+    {*}$common \
+    -body {
+        refuse $::h $::SHA1
+        set t0 [clock seconds]
+        set until [wait_call tacky account ignore_certificate_errors -acc user@example.com -host example.com]
+        set o [lindex [overrides $::h] 0]
+        list [expr {$until - $t0 >= 7 * 86400 && $until - $t0 <= 7 * 86400 + 5}] \
+            [dict get $o host] [expr {[dict get $o ignore_until] == $until}] [dict exists $o sha256] \
+            [dict get [lindex [wait_call tacky account certificates -acc user@example.com] 0] expired]
+    } -result {1 example.com 1 0 0}
+
+tacky_test cert-ignore-ended-asks-again {once the exception has ended the refusal is reported again, saying so} \
+    {*}$common \
+    -body {
+        refuse $::h $::SHA1
+        # A week that is already over, so the dial after it is the one past it.
+        set ::taco_account::CERT_IGNORE_SECONDS -10
+        wait_call tacky account ignore_certificate_errors -acc user@example.com -host example.com
+        refuse $::h $::SHA1
+        set e [lindex [untrusted] end]
+        list [llength [untrusted]] [dict get $e -exception_ended] [dict get $e -changed] \
+            [dict get [lindex [wait_call tacky account certificates -acc user@example.com] 0] expired]
+    } -result {2 1 0 1}
+
+tacky_test cert-ignore-keeps-the-pin {an exception taken under a pin keeps the pin, so a change is still flagged after it} \
+    {*}$common \
+    -body {
+        wait_call tacky account trust_certificate -acc user@example.com -host example.com -sha256 $::SHA1
+        wait_call tacky account ignore_certificate_errors -acc user@example.com -host example.com
+        set o [lindex [overrides $::h] 0]
+        list [expr {[dict get $o sha256] eq $::SHA1}] [dict exists $o ignore_until]
+    } -result {1 1}
+
+tacky_test cert-untrust-forgets-the-host {untrust_certificate removes the pin and the exception; the next enable dials without them} \
+    {*}$common \
+    -body {
+        wait_call tacky account trust_certificate -acc user@example.com -host example.com -sha256 $::SHA1
+        wait_call tacky account untrust_certificate -acc user@example.com -host example.com
+        set list [wait_call tacky account certificates -acc user@example.com]
+        tacky account enable -acc user@example.com
+        list $list [overrides $::h]
+    } -result {{} {}}
+
+tacky_test cert-untrust-reaches-the-live-session {untrust_certificate hands the live client and its session the shorter list at once, so the session's own reconnects dial without the pin} \
+    {*}$common \
+    -body {
+        wait_call tacky account trust_certificate -acc user@example.com -host example.com -sha256 $::SHA1
+        wait_call tacky account ignore_certificate_errors -acc user@example.com -host other.example.com
+        set h [mocksession::last]
+        set client [tacky account live_client -acc user@example.com]
+        set before [lsort [lmap o [overrides $h] { dict get $o host }]]
+        wait_call tacky account untrust_certificate -acc user@example.com -host example.com
+        list $before [lmap o [$client cget -tls-overrides] { dict get $o host }] \
+            [lmap o [overrides $h] { dict get $o host }] [expr {[mocksession::last] eq $h}]
+    } -result {{example.com other.example.com} other.example.com other.example.com 1}
+
+tacky_test cert-refusals-of-bad-arguments {a missing host, a fingerprint that is not SHA-256, and an unknown account are refused by name} \
+    {*}$common \
+    -body {
+        list [wait_call_error tacky account trust_certificate -acc user@example.com -sha256 $::SHA1] \
+            [wait_call_error tacky account trust_certificate -acc user@example.com -host example.com -sha256 AB:CD] \
+            [wait_call_error tacky account trust_certificate -acc user@example.com -host example.com] \
+            [wait_call_error tacky account ignore_certificate_errors -acc nobody@example.com -host x]
+    } -result {{-host is required} {-sha256 is not a SHA-256 fingerprint: AB:CD} {-sha256 is required} {Account doesn't exist: nobody@example.com}}
+
+tacky_test cert-disabled-account-is-not-dialled {trusting for a disabled account only stores the answer} \
+    {*}$common \
+    -body {
+        tacky account disable -acc user@example.com
+        mocksession::clear $::h
+        wait_call tacky account trust_certificate -acc user@example.com -host example.com -sha256 $::SHA1
+        list [expr {"connect" in [mocksession::calls $::h]}] \
+            [llength [wait_call tacky account certificates -acc user@example.com]]
+    } -result {0 1}
+
+tacky_test cert-https-refusal-is-the-accounts {an HTTPS transfer of the account refusing a certificate reports it as source https} \
+    {*}$common \
+    -body {
+        tacky account CertificateRejected user@example.com https [dict create host upload.example.com \
+            reason expired sha256 $::SHA2 subject CN=upload issuer CN=ca not_before 1 not_after 2 detail x]
+        set e [lindex [untrusted] end]
+        list [dict get $e -source] [dict get $e -host] [dict get $e -reason]
+    } -result {https upload.example.com expired}
+
+tacky_test cert-transfers-carry-the-accounts-overrides {a transfer naming the account hands its overrides to the HTTP client} \
+    {*}$common \
+    -body {
+        wait_call tacky account trust_certificate -acc user@example.com -host upload.example.com -sha256 $::SHA1
+        set o [tacky transfer TlsOverrides user@example.com]
+        list [llength $o] [dict get [lindex $o 0] host] [tacky transfer TlsOverrides nobody@example.com]
+    } -result {1 upload.example.com {}}
+
+
+# -- an in-band registration's certificate (register.tcl's CERTPIN) ---------
+#
+# The registration's bareconn over the same recording session: the refusal
+# is asked about as the domain's, with -registration and -token, the account
+# methods answer it for the domain while no account has it, the session
+# dials again with the answer, and the account added there starts with it.
+
+# The registration session on example.com, and its bare handle.
+proc register_at {{token r1}} {
+    tacky register connect -host example.com -token $token
+    return [mocksession::last]
+}
+
+tacky_test cert-registration-refusal-is-the-domains {a registration's refused certificate is <CertificateUntrusted> for its domain, flagged as a registration} \
+    {*}$common \
+    -body {
+        set b [register_at]
+        refuse $b $::SHA1
+        refuse $b $::SHA1
+        set e [lindex [untrusted] end]
+        list [llength [untrusted]] [dict get $e -acc] [dict get $e -registration] [dict get $e -token] \
+            [dict get $e -source] [dict get $e -host] [dict get $e -changed] \
+            [dict get [mocksession::config $b] -tls-overrides]
+    } -cleanup {
+        tacky register cancel -token r1
+    } -result {1 example.com 1 r1 xmpp example.com 0 {}}
+
+tacky_test cert-registration-trust-redials-with-the-pin {trust_certificate for the domain holds the pin for the registration, which dials again with it; no store is written} \
+    {*}$common \
+    -body {
+        set b [register_at]
+        refuse $b $::SHA1
+        set r [wait_call tacky account trust_certificate -acc example.com -host example.com -sha256 $::SHA1]
+        set b2 [mocksession::last]
+        set list [wait_call tacky account certificates -acc example.com]
+        list [expr {$b2 ne $b}] [expr {[dict get $r sha256] eq $::SHA1}] \
+            [expr {[dict get [mocksession::config $b2] -tls-overrides] eq [list [dict create host example.com sha256 $::SHA1]]}] \
+            [expr {"connect" in [mocksession::calls $b2]}] \
+            [llength $list] [dict get [lindex $list 0] host] \
+            [wait_call tacky account certificates -acc user@example.com]
+    } -cleanup {
+        tacky register cancel -token r1
+    } -result {1 1 1 1 1 example.com {}}
+
+tacky_test cert-registration-answer-reaches-the-new-account {the account added on the domain after the registration starts with the held answer, once} \
+    {*}$common \
+    -body {
+        set b [register_at]
+        refuse $b $::SHA1
+        set until [wait_call tacky account ignore_certificate_errors -acc example.com -host example.com]
+        tacky register cancel -token r1
+        tacky account add -acc alice@example.com -password pw
+        set mine [wait_call tacky account certificates -acc alice@example.com]
+        tacky account add -acc bob@example.com -password pw
+        list [llength $mine] [dict get [lindex $mine 0] host] \
+            [expr {[dict get [lindex $mine 0] ignore_until] == $until}] \
+            [wait_call tacky account certificates -acc bob@example.com]
+    } -cleanup {
+        catch {tacky account remove -acc alice@example.com}
+        catch {tacky account remove -acc bob@example.com}
+    } -result {1 example.com 1 {}}
+
+tacky_test cert-registration-changed-and-untrust {a registration's other certificate under a held pin is flagged; untrust drops the held answer} \
+    {*}$common \
+    -body {
+        set b [register_at]
+        wait_call tacky account trust_certificate -acc example.com -host example.com -sha256 $::SHA1
+        set b [mocksession::last]
+        refuse $b $::SHA2
+        set e [lindex [untrusted] end]
+        wait_call tacky account untrust_certificate -acc example.com -host example.com
+        list [dict get $e -changed] [expr {[dict get $e -previous_sha256] eq $::SHA1}] \
+            [wait_call tacky account certificates -acc example.com]
+    } -cleanup {
+        tacky register cancel -token r1
+    } -result {1 1 {}}
+
+tacky_test cert-registration-gone-is-no-account {with no registration dialling it, a domain is an unknown account again} \
+    {*}$common \
+    -body {
+        register_at
+        tacky register cancel -token r1
+        wait_call_error tacky account trust_certificate -acc example.com -host example.com -sha256 $::SHA1
+    } -result {Account doesn't exist: example.com}
+
+# -- the installation's list (setting.tcl's CERTPIN) ------------------------
+#
+# The requests of no account -- `http request`, the directory lookup -- go
+# through the transfer object without -acc: they carry the installation's
+# answers, and a refusal is setting <CertificateUntrusted>.
+
+proc untrusted_global {} {
+    set out {}
+    foreach e $::_emitted {
+        if {[lindex $e 0] eq "setting" && [lindex $e 1] eq "<CertificateUntrusted>"} {
+            lappend out [lrange $e 2 end]
+        }
+    }
+    return $out
+}
+
+proc sso_report {sha {reason unknown_issuer}} {
+    dict create host SSO.example.com reason $reason sha256 $sha subject CN=sso \
+        issuer CN=private-ca not_before 1700000000 not_after 1800000000 detail x
+}
+
+tacky_test cert-global-refusal-is-the-installations {a request of no account refusing a certificate is setting <CertificateUntrusted>, asked once a minute at most} \
+    {*}$common \
+    -body {
+        tacky setting CertificateRejected https [sso_report $::SHA1]
+        tacky setting CertificateRejected https [sso_report $::SHA1]
+        set e [lindex [untrusted_global] 0]
+        list [llength [untrusted_global]] [dict exists $e -acc] [dict get $e -source] \
+            [dict get $e -host] [dict get $e -reason] [dict get $e -changed] [llength [untrusted]]
+    } -result {1 0 https sso.example.com unknown_issuer 0 0}
+
+tacky_test cert-global-trust-and-the-transfers {setting trust_certificate pins for the requests of no account only; an account's transfers do not get it} \
+    {*}$common \
+    -body {
+        set r [wait_call tacky setting trust_certificate -host sso.example.com -sha256 $::SHA1]
+        set list [wait_call tacky setting certificates]
+        set keys [wait_call tacky setting list]
+        list [dict get $r host] [expr {[dict get $r sha256] eq $::SHA1}] \
+            [llength $list] [dict get [lindex $list 0] host] [expr {[dict get [lindex $list 0] trusted_at] > 0}] \
+            [expr {[tacky transfer TlsOverrides ""] eq [list [dict create host sso.example.com sha256 $::SHA1]]}] \
+            [tacky transfer TlsOverrides user@example.com] [expr {"sso.example.com" in $keys}]
+    } -result {sso.example.com 1 1 sso.example.com 1 1 {} 0}
+
+tacky_test cert-global-ignore-change-untrust {the week's exception keeps the pin, a changed certificate is flagged, and untrust forgets the host} \
+    {*}$common \
+    -body {
+        wait_call tacky setting trust_certificate -host sso.example.com -sha256 $::SHA1
+        set t0 [clock seconds]
+        set until [wait_call tacky setting ignore_certificate_errors -host sso.example.com]
+        set o [lindex [tacky transfer TlsOverrides ""] 0]
+        tacky setting CertificateRejected https [sso_report $::SHA2]
+        set e [lindex [untrusted_global] end]
+        wait_call tacky setting untrust_certificate -host SSO.example.com
+        list [expr {$until - $t0 >= 7 * 86400 && $until - $t0 <= 7 * 86400 + 5}] \
+            [expr {[dict get $o sha256] eq $::SHA1}] [expr {[dict get $o ignore_until] == $until}] \
+            [dict get $e -changed] [expr {[dict get $e -previous_sha256] eq $::SHA1}] \
+            [wait_call tacky setting certificates] [tacky transfer TlsOverrides ""]
+    } -result {1 1 1 1 1 {} {}}
+
+tacky_test cert-global-answer-asks-again {an answer lets the next refusal through at once} \
+    {*}$common \
+    -body {
+        tacky setting CertificateRejected https [sso_report $::SHA1]
+        wait_call tacky setting ignore_certificate_errors -host sso.example.com
+        tacky setting CertificateRejected https [sso_report $::SHA1]
+        llength [untrusted_global]
+    } -result 2
+
+tacky_test cert-global-refusals {a missing host or fingerprint is refused, and an account's own setting object has no installation list} \
+    {*}$common \
+    -body {
+        list [wait_call_error tacky setting trust_certificate -sha256 $::SHA1] \
+            [wait_call_error tacky setting trust_certificate -host sso.example.com -sha256 12] \
+            [wait_call_error tacky setting ignore_certificate_errors] \
+            [catch {[tacky client user@example.com].setting certificates} err] $err
+    } -result {{-host is required} {-sha256 is not a SHA-256 fingerprint: 12} {-host is required} 1 {setting certificates is the installation's; an account's is account certificates}}

@@ -1,0 +1,304 @@
+if 0 {
+    To set up this module you need to give it a `-send-command` option and to call its `feed` method with incoming stanzas.
+
+    To use this module:
+    $client iq handler get|set $ns $command
+    $client iq request -payload $payload -command $command -to $jid
+    $client iq respond -for $stanza -payload [j query -ns ...]
+}
+
+snit::type iq {
+    # Array of incoming request handlers in the form
+    # RequestHandlers($type,$ns)=$cmdPref where $cmdPref gets called like
+    # {*}$cmdPref $stanza
+    variable RequestHandlers
+
+    # Array of incoming response handlers in the form
+    # ResponseHandlers($jid,$id)=$cmdPref $cmdPref gets called like
+    # {*}$cmdPref $stanza
+    variable ResponseHandlers
+
+    # Counter for generating unique IQ IDs
+    variable idCounter 0
+
+    # Command prefix to be invoke for sending stanzas (be that
+    # requests or responses) in the form {*}$cmdPrefix $jid $stanza
+    option -send-command
+
+    # Command prefix returning our bound JID ("" before bind); used to
+    # decide which senders may answer server-directed requests
+    option -own-jid-command -default ""
+
+    # Milliseconds to wait for a response before answering the handler
+    # ourselves. 0 waits forever.
+    option -default-timeout -default 60000
+
+    # Milliseconds a request may wait while there is no session to send it on.
+    # A request made offline is buffered rather than sent, so the clock above
+    # is not the right one: nothing has been asked of a server yet. But it
+    # cannot be "wait for the session", either, because the session may never
+    # come -- a wrong password, a host that does not resolve, a laptop that
+    # stays shut -- and every request the Qt host makes carries a token it
+    # waits on forever (README.md 4.5). So an offline request gets its own,
+    # longer deadline, and answers with the same timeout error a refusing
+    # server would have produced.
+    #
+    # 120s is one worst-case reconnect: a 20s connect timeout plus the 60s the
+    # backoff settles on, with room for the one before it. A reconnect that
+    # lands inside that window re-arms the live clock instead (see `live`), so
+    # this only fires for a session that is not coming.
+    option -offline-timeout -default 120000
+
+    # Pending timers, and {timeout to id deadline} per outstanding request,
+    # both keyed like ResponseHandlers. The deadline (clock milliseconds, ""
+    # for a request that waits forever) is the latest a request may be
+    # answered by, whatever the clocks do: its timeout plus one offline
+    # deadline from when it was made. Without it a link that flapped
+    # faster than either clock re-armed them for ever and the request never
+    # ended.
+    variable Timers
+    variable Pending
+
+    # Whether there is a session to send on. It picks which of the two clocks
+    # above a pending request is on, and switching it moves every one of them
+    # (`live`): a stream that drops must not time out a request that stream
+    # management will replay, and a stream that comes up must take its
+    # requests off the offline clock. `held` is a session the host
+    # suspended (conn suspend: the OS is freezing us): no clock runs until it
+    # is resumed or closed, and the deadlines move on by the time it was held,
+    # so a request does not time out on the thaw with its answer on the way.
+    variable Live 0
+    variable HeldSince ""
+
+    constructor args {
+        $self configurelist $args
+    }
+
+    destructor {
+        foreach key [array names Timers] {
+            after cancel $Timers($key)
+        }
+    }
+
+    # Invoke when we receive an incoming stanza
+    method feed {stanza} {
+        lassign [xsearch $stanza -get {@type @id @from}] type_ id from
+        set ns [xsearch $stanza 0 -get ns]
+
+        switch -- $type_ {
+            "get" -
+            "set" {
+                if {[info exists RequestHandlers($type_,$ns)]} {
+                    {*}$RequestHandlers($type_,$ns) $stanza
+                } else {
+                    # RFC 6120 8.4: a request for a namespace nobody here
+                    # handles is answered service-unavailable (not
+                    # feature-not-implemented, which would say we know the
+                    # namespace but lack this part of it).
+                    jlog debug "Unknown stanza" -stanza $stanza
+                    set errorResponse [j iq -type error -id $id {
+                        j error -type cancel {
+                            j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                        }
+                    }]
+                    if {$from ne ""} {
+                        dict set errorResponse attrs to $from
+                    }
+                    {*}$options(-send-command) $errorResponse
+                }
+            }
+            "error" -
+            "result" {
+                # RFC 6120 8.1.2.1: a response only counts when it comes
+                # from the entity the request was addressed to.  Requests
+                # with no -to (stored at ",$id") are answered by our own
+                # server with no from, our bare JID, or the bare domain;
+                # conversely a request to our own bare JID may be answered
+                # with no from.
+                set own ""
+                if {$options(-own-jid-command) ne ""} {
+                    set own [{*}$options(-own-jid-command)]
+                }
+                set fromSelf [jid fromMe $from $own]
+                if {!$fromSelf && $own ne "" && [jid valid $from]} {
+                    # The bare domain, compared prepared (an IDN domain
+                    # may be written either way).
+                    set fromSelf [expr {[jid resource $from] eq ""
+                        && [jid matches-bare $from [jid domain $own]]}]
+                }
+                set keys [list [Key $from $id]]
+                if {$fromSelf} {
+                    lappend keys ",$id"
+                    if {$own ne ""} {
+                        lappend keys [Key [jid bare $own] $id]
+                    }
+                }
+                set handler ""
+                foreach key $keys {
+                    if {[info exists ResponseHandlers($key)]} {
+                        set handler $ResponseHandlers($key)
+                        $self Forget $key
+                        break
+                    }
+                }
+                if {$handler ne ""} {
+                    {*}$handler $stanza
+                } else {
+                    jlog debug "Unrequested response?" -stanza $stanza
+                }
+            }
+        }
+    }
+
+    # The ResponseHandlers key for an answer from $jid to $id: localpart and
+    # domain are compared without case (RFC 7622), the resource as it is.
+    proc Key {jid id} {
+        if {$jid ne "" && [jid valid $jid]} { set jid [jid norm $jid] }
+        return $jid,$id
+    }
+
+    # Registers handler for incoming iq requests of $type (= get|set) and containing a payload of $ns
+    method handler {type_ ns command} {
+        set RequestHandlers($type_,$ns) $command
+    }
+
+    # Unregisters handler for incoming iq requests
+    method unhandler {type_ ns} {
+        unset -nocomplain RequestHandlers($type_,$ns)
+    }
+
+    # Move every outstanding request onto the other clock: 1 (a session),
+    # 0 (none yet, or it dropped) or held (suspended by the host). Re-arming
+    # from scratch is deliberate in both directions: a request that survived
+    # an outage gets the server its full response time once the stream is
+    # back, and one made while up gets the full offline deadline if it goes
+    # down -- each within the request's own deadline, so a flapping link
+    # still ends it.
+    method live {flag} {
+        if {$flag ne "held"} { set flag [expr {!!$flag}] }
+        if {$flag eq $Live} return
+        if {$Live eq "held"} {
+            # Held time is no one's: every deadline moves on by it.
+            set held [expr {[clock milliseconds] - $HeldSince}]
+            set HeldSince ""
+            foreach key [array names Pending] {
+                lassign $Pending($key) timeout to id deadline
+                if {$deadline ne ""} {
+                    set Pending($key) [list $timeout $to $id [expr {$deadline + $held}]]
+                }
+            }
+        }
+        set Live $flag
+        if {$flag eq "held"} { set HeldSince [clock milliseconds] }
+        foreach key [array names Pending] {
+            $self ArmTimer $key
+        }
+    }
+
+    method ArmTimer {key} {
+        $self CancelTimer $key
+        if {$Live eq "held"} return
+        lassign $Pending($key) timeout _to _id deadline
+        if {!$Live} {
+            # Waiting for a session, not for a server.
+            set timeout $options(-offline-timeout)
+        }
+        if {$timeout <= 0} return
+        if {$deadline ne ""} {
+            set timeout [expr {max(0, min($timeout, $deadline - [clock milliseconds]))}]
+        }
+        set Timers($key) [after $timeout [mymethod OnTimeout $key]]
+    }
+
+    method CancelTimer {key} {
+        if {[info exists Timers($key)]} {
+            after cancel $Timers($key)
+            unset Timers($key)
+        }
+    }
+
+    method Forget {key} {
+        $self CancelTimer $key
+        unset -nocomplain Pending($key)
+        unset -nocomplain ResponseHandlers($key)
+    }
+
+    # Answer with the error stanza a refusing server would have sent, so
+    # existing error branches handle it unchanged.
+    method OnTimeout {key} {
+        if {![info exists ResponseHandlers($key)]} return
+        set handler $ResponseHandlers($key)
+        lassign $Pending($key) _timeout to id
+        $self Forget $key
+        set optionalFrom {}
+        if {$to ne ""} {
+            set optionalFrom [list -from $to]
+        }
+        {*}$handler [j iq {*}$optionalFrom -type error -id $id {
+            j error -type wait {
+                j remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                j text -ns urn:ietf:params:xml:ns:xmpp-stanzas \
+                    -body "No response from the server"
+            }
+        }]
+    }
+
+    # Use: iq request get|set -payload $payload -command $command -to $jid
+    # Sends request of $type (=get|set) to $jid with $payload. If $command is specified, it will be called when we get a response
+    # -timeout overrides -default-timeout for this request; 0 waits forever.
+    method request {args} {
+        array set opts {-type get -command control::no-op -to ""}
+        array set opts $args
+
+        # Allow supplying custom id, otherwise fill automatically
+        if {![info exists opts(-id)]} {
+            set opts(-id) [incr idCounter]
+        }
+
+        # Stanzas can have no -to if they're addressed to the server
+        if {$opts(-to) eq ""} {
+            set optionalTo {}
+        } else {
+            set optionalTo [list -to $opts(-to)]
+        }
+        set key [Key $opts(-to) $opts(-id)]
+        set ResponseHandlers($key) $opts(-command)
+        if {![info exists opts(-timeout)]} {
+            set opts(-timeout) $options(-default-timeout)
+        }
+        set deadline ""
+        if {$opts(-timeout) > 0} {
+            # Made while held, it is on the held time's books from the
+            # start: the thaw moves it on by all of that time.
+            set made [expr {$Live eq "held" ? $HeldSince : [clock milliseconds]}]
+            set deadline [expr {$made + $opts(-timeout) + $options(-offline-timeout)}]
+        }
+        set Pending($key) [list $opts(-timeout) $opts(-to) $opts(-id) $deadline]
+        $self ArmTimer $key
+        set _iq [j iq \
+                                {*}$optionalTo \
+                                -type $opts(-type) \
+                                -id $opts(-id) {
+                                    j #as-is $opts(-payload)
+                                }]
+        {*}$options(-send-command) $_iq
+    }
+
+    # Use: $client iq respond result|error -for $stanza -payload $payload
+    # Sends response of $type (=result|error) in response to $stanza (i.e. the stanza's jid with the same id) with payload $payload
+    # An empty -payload answers with a bare result (a ping, a push ack).
+    tackymethod respond {args} {
+        array set opts {-type result -payload ""}
+        array set opts $args
+
+        lassign [xsearch $opts(-for) -get {@from @id}] from id
+        if {$from ne ""} {
+            set params(-to) $from
+        }
+        set params(-type) $opts(-type)
+        set params(-id) $id
+        {*}$options(-send-command) [j iq {*}[array get params] {
+            if {$opts(-payload) ne ""} { j #as-is $opts(-payload) }
+        }]
+    }
+}

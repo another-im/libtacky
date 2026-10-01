@@ -1,0 +1,180 @@
+# The media browser's query side (MEDIA.md §3, §4): the media-kinds set a
+# stored row gets, `message media` paging and kinds with the file module's
+# facts folded in, `message media_counts`, and the body's links.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+
+set acc user@test.example.com
+set mm_common [tacky_env -mock conn -account $acc]
+
+proc mm_att {url mime args} {
+    dict merge [dict create url $url path "" type file name [file tail $url] size 4 \
+        mime $mime thumb "" thumb_width 0 thumb_height 0 kind "" duration 0] $args
+}
+
+proc mm_msg {ts args} {
+    dict merge [dict create timestamp $ts chat_jid alice@example.com \
+        from_jid alice@example.com/phone body "" server_id "s$ts" own_id "" raw_xml ""] $args
+}
+
+proc mm_store {msgs} { $::_client message messagestore store $msgs }
+
+proc mm_stamps {rows} { lmap r $rows { dict get $r timestamp } }
+
+proc mm_seed {} {
+    mm_store [list \
+        [mm_msg 1000000 attachments [list [mm_att https://x/a.jpg image/jpeg]]] \
+        [mm_msg 2000000 body "just words"] \
+        [mm_msg 3000000 attachments [list [mm_att https://x/b.mp4 video/mp4]]] \
+        [mm_msg 4000000 body "read https://example.org/page, then" \
+            attachments [list [mm_att https://x/c.pdf application/pdf]]] \
+        [mm_msg 5000000 attachments [list [mm_att https://x/d.ogg audio/ogg kind voice]]] \
+        [mm_msg 6000000 body "https://x/e.png" attachments [list [mm_att https://x/e.png image/png]]] \
+        [mm_msg 7000000 body "see https://one.example and https://two.example."]]
+    mm_store [list [mm_msg 3500000 chat_jid bob@example.com from_jid bob@example.com/pc \
+        attachments [list [mm_att https://x/f.png image/png]]]]
+}
+
+# --- media_kinds -------------------------------------------------------------
+
+test media-kinds-by-mime-kind-and-body \
+    {each attachment classifies by mime, then kind, then type; the body adds link} -body {
+    list [media_kinds [list [mm_att https://x/a.jpg image/jpeg]] ""] \
+         [media_kinds [list [mm_att https://x/b.mp4 video/mp4]] ""] \
+         [media_kinds [list [mm_att https://x/b.bin "" kind video_note]] ""] \
+         [media_kinds [list [mm_att https://x/v.bin "" kind voice]] ""] \
+         [media_kinds [list [mm_att https://x/d.ogg audio/ogg]] ""] \
+         [media_kinds [list [mm_att https://x/c.pdf application/pdf]] ""] \
+         [media_kinds [list [mm_att https://x/x "" type image]] ""] \
+         [media_kinds {} "see https://example.org now"] \
+         [media_kinds {} "no links here"]
+} -result {image video video audio audio file image link {}}
+
+test media-kinds-is-an-ordered-set \
+    {several attachments and a link fold into one ordered, deduplicated set} -body {
+    media_kinds [list [mm_att https://x/c.pdf application/pdf] [mm_att https://x/a.jpg image/jpeg] \
+        [mm_att https://x/z.jpg image/jpeg]] "https://elsewhere.example"
+} -result {image file link}
+
+test media-kinds-own-url-is-no-link \
+    {a body that is the share's own url (the OOB duplicate) is not a link; another url is} -body {
+    list [media_kinds [list [mm_att https://x/a.jpg image/jpeg]] "https://x/a.jpg"] \
+         [media_kinds [list [mm_att https://x/a.jpg image/jpeg]] "https://x/a.jpg and https://other.example"]
+} -result {image {image link}}
+
+test body-links-extracts-and-trims \
+    {http(s) urls in order, trailing punctuation dropped, duplicates folded} -body {
+    body_links "see https://one.example/p?q=1, then (http://two.example). again https://one.example/p?q=1"
+} -result {https://one.example/p?q=1 http://two.example}
+
+# --- the stored column ------------------------------------------------------
+
+test media-store-derives-the-column \
+    {store fills `media` from the row's attachments and body when the caller gave none} \
+    {*}$mm_common -body {
+        mm_seed
+        lmap ts {1000000 2000000 4000000 5000000 6000000 7000000} {
+            dict get [$::_client message messagestore rowAt alice@example.com $ts] media
+        }
+    } -result {image {} {file link} audio image link}
+
+test media-store-believes-a-caller \
+    {a row stored with `media` already computed keeps it} \
+    {*}$mm_common -body {
+        mm_store [list [mm_msg 1000000 media "video" attachments [list [mm_att https://x/a.jpg image/jpeg]]]]
+        dict get [$::_client message messagestore rowAt alice@example.com 1000000] media
+    } -result video
+
+test media-markuploaded-derives-the-column \
+    {an upload that completes classifies the row from its attachments, its url body being no link} \
+    {*}$mm_common -body {
+        mm_store [list [mm_msg 1000000 own_id o1 server_id "" server_status uploading \
+            attachments [list [mm_att "" image/jpeg path /tmp/none.jpg]]]]
+        set before [dict get [$::_client message messagestore rowAt alice@example.com 1000000] media]
+        $::_client message messagestore markUploaded alice@example.com o1 https://x/up.jpg "" \
+            [list [mm_att https://x/up.jpg image/jpeg]] ""
+        set row [$::_client message messagestore rowAt alice@example.com 1000000]
+        list $before [dict get $row media] [dict get $row server_status]
+    } -result {image image pending}
+
+# --- message media ----------------------------------------------------------
+
+test media-page-newest-first-any-kind \
+    {message media lists the chat's media rows newest first, text left out} \
+    {*}$mm_common -body {
+        mm_seed
+        mm_stamps [tacky message media -acc $acc -chat alice@example.com]
+    } -result {7000000 6000000 5000000 4000000 3000000 1000000}
+
+test media-page-by-kind \
+    {-kind media is image or video; another kind is a whole-word match on the set} \
+    {*}$mm_common -body {
+        mm_seed
+        list [mm_stamps [tacky message media -acc $acc -chat alice@example.com -kind media]] \
+             [mm_stamps [tacky message media -acc $acc -chat alice@example.com -kind image]] \
+             [mm_stamps [tacky message media -acc $acc -chat alice@example.com -kind video]] \
+             [mm_stamps [tacky message media -acc $acc -chat alice@example.com -kind audio]] \
+             [mm_stamps [tacky message media -acc $acc -chat alice@example.com -kind file]] \
+             [mm_stamps [tacky message media -acc $acc -chat alice@example.com -kind link]]
+    } -result {{6000000 3000000 1000000} {6000000 1000000} 3000000 5000000 4000000 {7000000 4000000}}
+
+test media-page-limit-and-before \
+    {-limit caps a page and -before pages back from a stamp, exclusive} \
+    {*}$mm_common -body {
+        mm_seed
+        list [mm_stamps [tacky message media -acc $acc -chat alice@example.com -limit 2]] \
+             [mm_stamps [tacky message media -acc $acc -chat alice@example.com -before 4000000]]
+    } -result {{7000000 6000000} {3000000 1000000}}
+
+test media-page-spans-the-account \
+    {-chat "" lists every chat's media, newest first} \
+    {*}$mm_common -body {
+        mm_seed
+        lmap r [tacky message media -acc $acc -chat "" -kind image] {
+            list [dict get $r timestamp] [dict get $r chat_jid]
+        }
+    } -result {{6000000 alice@example.com} {3500000 bob@example.com} {1000000 alice@example.com}}
+
+test media-page-leaves-a-retracted-row \
+    {a retracted share is a tombstone and leaves the browser} \
+    {*}$mm_common -body {
+        mm_seed
+        $::_client message messagestore applyRetract alice@example.com s3000000
+        mm_stamps [tacky message media -acc $acc -chat alice@example.com -kind media]
+    } -result {6000000 1000000}
+
+test media-page-rows-are-message-dicts-with-facts \
+    {each row is the message dict a bubble draws, its attachments carrying the file module's facts and the body's links} \
+    {*}$mm_common -body {
+        mm_seed
+        set rows [tacky message media -acc $acc -chat alice@example.com -kind link]
+        set r4 [lindex $rows 1]
+        set att [lindex [dict get $r4 content attachments] 0]
+        list [dict get $r4 content type] [dict get $r4 links] \
+             [dict get [lindex $rows 0] links] \
+             [lmap k {hash downloaded localpath encrypted} {dict exists $att $k}] \
+             [lmap k {thumbpath hasthumb} {dict exists $att $k}] \
+             [dict get $att downloaded] [dict get $att url]
+    } -result {media https://example.org/page {https://one.example https://two.example} {1 1 1 1} {0 0} 0 https://x/c.pdf}
+
+test media-counts \
+    {media_counts reports every kind, 0 when none, and media as the image-or-video union} \
+    {*}$mm_common -body {
+        mm_seed
+        set c [tacky message media_counts -acc $acc -chat alice@example.com]
+        list [dict get $c image] [dict get $c video] [dict get $c audio] [dict get $c file] \
+             [dict get $c link] [dict get $c media] \
+             [dict get [tacky message media_counts -acc $acc -chat ""] image]
+    } -result {2 1 1 1 2 3 3}
+
+
+test media-two-direct-offers-in-one-second-are-two-rows \
+    {insert_p2p_offer twice from one sender in one second stores both offers, each its own row} \
+    {*}$mm_common -body {
+        set t1 [$::_client message insert_p2p_offer -chat bob@example.com -from bob@example.com/pc \
+            -att [dict create url "" name a.txt size 3 p2p 1 p2p_sid s1]]
+        set t2 [$::_client message insert_p2p_offer -chat bob@example.com -from bob@example.com/pc \
+            -att [dict create url "" name b.txt size 4 p2p 1 p2p_sid s2]]
+        list [expr {$t1 ne $t2}] [$::_client message messagestore count bob@example.com message]
+    } -result {1 2}

@@ -1,0 +1,435 @@
+# taco_chatlist - one flat list of chat entries (roster + bookmarks + chats).
+#
+# The list is the union of roster contacts, bookmarked rooms, and any chat
+# with message history. Each entry is keyed by its chat JID and carries a
+# `source`:
+#   roster     - a roster contact (bare JID)
+#   bookmarks  - a bookmarked room (room@muc?join)
+#   free       - has chat history but is in neither roster nor bookmarks
+#
+# Every jid is a chat JID, opened verbatim: bare = 1:1, room@muc?join = group
+# chat, room@muc/nick = MUC PM. The ?join suffix is the tell for group vs 1:1.
+#
+# Each entry also carries `unread`: how many of the other side's messages
+# sit past our own read watermark (see message mark_own_read), and
+# `unread_mentions`: how many of those named us. A chat with history carries
+# its newest message as `last_message` (a `history` dict), and `last_activity`
+# is that message's timestamp. Rendering a preview from it is the frontend's job.
+#
+# `pinned` is the chat's 1-based place among the chats the user pinned to the
+# top of the list, 0 for the rest; `pin` and `unpin` move it. The order lives
+# in the account's `setting` bucket (key chatlist_pinned, a list of chat JIDs),
+# so it is this device's alone: no XEP carries a pin for a 1:1 chat, and
+# XEP-0402 bookmarks would cover rooms only, so pins are not synced anywhere.
+#
+# `kind` is muc for a groupchat and chat for the rest; `encrypted_possible`
+# is 1 (the front ends' own groupchat rule decides the rest).
+#
+# `self` is 1 for the chat with one's own bare JID -- Saved messages
+# (STORAGE.md 6.2): a front end labels it so and draws no presence for it,
+# without comparing JIDs itself. It is a `free` entry like any chat that is
+# in neither roster nor bookmarks, so it appears once it has a message;
+# a front end opens it by the account's bare JID before that, as it opens
+# any chat with no history yet.
+#
+# `muted` and `muted_until` are the chat's notification policy with its
+# expiry applied (notify.tcl), `draft` and `draft_ts` its unsent text and
+# the stamp it was typed at (chatsync.tcl); both are synced to the account's
+# other devices over private PEP nodes (NOTIFY.md 2-3), and a change to
+# either re-emits the entry.
+#
+# `callable` is 1 when the peer can take the audio call the calls module
+# places: one of its online resources resolved (XEP-0115) to caps holding
+# every feature in taco_caps::CALL_FEATURES. It is 0 for a room and a MUC
+# PM, for a contact with nothing online, and while a resource's hash is
+# still being resolved, so a front end that hides the call button on 0
+# withholds it from a text-only client instead of letting
+# a call ring out unanswered.
+#
+# `presence` is the peer's best resource's show for a 1:1 contact
+# (available|chat|away|xa|dnd), "" while nothing is online and always "" for
+# a room and a MUC PM (CHATLIST.md 4): the dot on the row's avatar. Presence
+# flaps, so a presence change re-emits the entry only when `presence` or
+# `callable` moved, never on a status line or a priority alone.
+#
+# `notify` folds the notification policy into the one word a row draws a
+# bell from: all (not muted), mentions (muted, a mention still alerts) or
+# none (muted outright). `muted`/`muted_until` stay beside it for the
+# clients that act on the policy rather than draw it.
+#
+# The module is the sole funnel: it consumes roster/bookmarks/chats/room-state,
+# read-watermark and tail-message signals and normalizes them into three
+# protocol-agnostic events over the flat collection:
+#   chatlist <Item>   -jid $jid -item $entry   upsert (add/rename/activity/state)
+#   chatlist <Remove> -jid $jid                delete
+#   chatlist <Changed>                         reset (refetch via `get`)
+# Sorting, filtering, and any windowing are the frontend's job.
+
+snit::type taco_chatlist {
+    option -client -readonly yes
+
+    variable client
+
+    constructor args {
+        $self configurelist $args
+        set client $options(-client)
+
+        $client bus subscribe $self roster:<Changed> [mymethod OnRosterChanged]
+        $client bus subscribe $self bookmarks:<Changed> [mymethod OnBookmarkChanged]
+        $client bus subscribe $self bookmarks:<RoomState> [mymethod OnRoomState]
+        $client bus subscribe $self chats:<Updated> [mymethod OnChatUpdated]
+        # A mute or a draft changes the row (NOTIFY.md 2-3); both carry -jid.
+        $client bus subscribe $self notify:<Settings> [mymethod OnChatUpdated]
+        $client bus subscribe $self chats:<Draft> [mymethod OnChatUpdated]
+        $client bus subscribe $self message:<OwnRead> [mymethod OnOwnRead]
+        # chats:<Updated> covers a new tail; these cover changes to the
+        # existing one.
+        $client bus subscribe $self message:<Edited> [mymethod OnTailChanged]
+        $client bus subscribe $self message:<Retracted> [mymethod OnTailChanged]
+        $client bus subscribe $self message:<Status> [mymethod OnTailChanged]
+        $client bus subscribe $self message:<Confirmed> [mymethod OnTailConfirmed]
+        $client bus subscribe $self presence:<Changed> [mymethod OnPresenceChanged]
+        # An archive catch-up adds rows below a chat's newest, which
+        # chats:<Updated> skips as backfill, yet they move the unread tally:
+        # one re-emit per chat the walk brought anything for
+        # (CHAOS-FINDINGS.md §3).
+        $client bus subscribe $self message:<CatchupDone> [mymethod OnCatchupDone]
+    }
+
+    # bare JID -> the callable and the presence last put in an entry, to
+    # tell a presence change that moved one of them from the many that
+    # did not.
+    variable Callable -array {}
+    variable Shown -array {}
+
+    destructor {
+        catch {$client bus unsubscribe $self}
+    }
+
+    # -- the whole list -------------------------------------------------
+
+    tackymethod get {args} {
+        set tails [$client message messagestore lastMessages]
+        set tallies [$client message messagestore unreadTallies]
+        set pins [$self Pins]
+
+        set entries {}
+        set seen {}
+
+        foreach item [$client roster get] {
+            set bare [dict get $item jid]
+            lappend entries [$self MakeEntry $bare roster $item \
+                [$self Lookup $tails $bare] [$self Tally $tallies $bare] $pins]
+            dict set seen $bare 1
+        }
+        foreach item [$client bookmarks get] {
+            set chatJid [dict get $item jid]?join
+            lappend entries [$self MakeEntry $chatJid bookmarks $item \
+                [$self Lookup $tails $chatJid] [$self Tally $tallies $chatJid] $pins]
+            dict set seen $chatJid 1
+        }
+        dict for {chatJid tail} $tails {
+            if {[dict exists $seen $chatJid]} continue
+            lappend entries [$self MakeEntry $chatJid free {} $tail \
+                [$self Tally $tallies $chatJid] $pins]
+            dict set seen $chatJid 1
+        }
+        return $entries
+    }
+
+    # -- pinning --------------------------------------------------------
+
+    # pin -jid J: to the foot of the pinned run, or left where it is when it
+    # is already pinned. Every pinned entry is re-emitted rather than the one
+    # touched: an unpin moves the places of everything behind it, and the
+    # frontend sorts on the place, not on membership.
+    tackymethod pin {args} {
+        set chatJid [$self PinArg $args]
+        if {[$self EntryFor $chatJid] eq ""} {
+            error "no such chat: $chatJid"
+        }
+        set pins [$self Pins]
+        if {$chatJid ni $pins} {
+            lappend pins $chatJid
+            $self SetPins $pins
+        }
+        return $pins
+    }
+
+    tackymethod unpin {args} {
+        set chatJid [$self PinArg $args]
+        set pins [$self Pins]
+        set at [lsearch -exact $pins $chatJid]
+        if {$at >= 0} {
+            $self SetPins [lreplace $pins $at $at]
+        }
+        return [$self Pins]
+    }
+
+    method PinArg {opts} {
+        if {![dict exists $opts -jid] || [dict get $opts -jid] eq ""} {
+            error "chatlist pin/unpin needs -jid"
+        }
+        return [dict get $opts -jid]
+    }
+
+    # The pinned chat JIDs, first pinned first. Read from the store on every
+    # call rather than cached: a locked store answers with an error here, and a
+    # cache filled while it was locked would hold "nothing pinned" for good.
+    method Pins {} {
+        if {[catch {$client setting get -key chatlist_pinned} pins]} {
+            return {}
+        }
+        return $pins
+    }
+
+    method SetPins {pins} {
+        set before [$self Pins]
+        $client setting set -key chatlist_pinned -value $pins
+        # Both the old and the new order: a chat that left the run has to be
+        # told it did, and the ones behind it that they moved up.
+        set touched {}
+        foreach chatJid [concat $before $pins] {
+            if {$chatJid in $touched} continue
+            lappend touched $chatJid
+            $self EmitEntry $chatJid
+        }
+    }
+
+    # -- single-entry resolution (event path) ---------------------------
+
+    # The unified entry for one chat JID, or "" if it belongs to no source
+    # and has no chat history.
+    method EntryFor {chatJid} {
+        set bare [regsub {\?join$} $chatJid {}]
+        set isRoom [expr {$bare ne $chatJid}]
+        set tally [$client message messagestore unreadTally $chatJid]
+        set tail [$client message messagestore lastMessage $chatJid]
+        set pins [$self Pins]
+        if {$isRoom} {
+            set bm [$self BookmarkEntry $bare]
+            if {$bm ne ""} {
+                return [$self MakeEntry $chatJid bookmarks $bm $tail $tally $pins]
+            }
+        } else {
+            set r [$self RosterEntry $bare]
+            if {$r ne ""} {
+                return [$self MakeEntry $chatJid roster $r $tail $tally $pins]
+            }
+        }
+        if {$tail ne ""} {
+            return [$self MakeEntry $chatJid free {} $tail $tally $pins]
+        }
+        return ""
+    }
+
+    # tail is the chat's newest message dict, or "" for a chat with no history;
+    # pins is the pinned order, handed in so `get` reads it once for the list.
+    method MakeEntry {chatJid source base tail tally pins} {
+        set unread [dict get $tally unread]
+        set mentions [dict get $tally mentions]
+        set entry $base
+        dict set entry jid $chatJid
+        dict set entry source $source
+        dict set entry groupchat [expr {[string match {*\?join} $chatJid] ? 1 : 0}]
+        set isRoomEntry [dict get $entry groupchat]
+        # kind: muc for a groupchat, chat otherwise.
+        set kind [expr {$isRoomEntry ? "muc" : "chat"}]
+        set encPossible 1
+        dict set entry kind $kind
+        dict set entry encrypted_possible $encPossible
+        dict set entry self [expr {!$isRoomEntry &&
+            $chatJid eq [jid norm [jid bare [$client cget -jid]]]}]
+        if {$tail ne ""} {
+            dict set entry last_message $tail
+            dict set entry last_activity [dict get $tail timestamp]
+        } else {
+            dict set entry last_activity 0
+        }
+        dict set entry unread $unread
+        dict set entry unread_mentions $mentions
+        dict set entry pinned [expr {[lsearch -exact $pins $chatJid] + 1}]
+        # A call goes to a bare JID and one of its devices answers: a room
+        # has no device, and a MUC PM has a nick where the device would be.
+        set direct [expr {![dict get $entry groupchat] && [jid resource $chatJid] eq ""}]
+        dict set entry callable [expr {$direct ? [$client caps callable $chatJid] : 0}]
+        if {$direct} { set Callable($chatJid) [dict get $entry callable] }
+        # The show of the best resource, for the same bare JIDs a call
+        # would reach; a room's occupants and a PM's nick have no dot.
+        dict set entry presence [expr {$direct ? [$self ShowOf $chatJid] : ""}]
+        if {$direct} { set Shown($chatJid) [dict get $entry presence] }
+        # The mute policy (notify.tcl, expiry applied) and the draft
+        # (chatsync.tcl), both synced across the account's devices
+        # (NOTIFY.md 2-3): muted 0|1, muted_until "" | never | RFC 3339,
+        # draft the text ("" for none), draft_ts its microsecond stamp (0).
+        set policy [$client notify get -chat $chatJid]
+        dict set entry muted [dict get $policy muted]
+        dict set entry muted_until [dict get $policy until]
+        dict set entry notify [expr {![dict get $policy muted] ? "all"
+            : [dict get $policy mentions] ? "mentions" : "none"}]
+        set draft [$client chatsync draftFor $chatJid]
+        dict set entry draft [expr {$draft eq "" ? "" : [dict get $draft text]}]
+        dict set entry draft_ts [expr {$draft eq "" ? 0 : [dict get $draft ts]}]
+        if {![dict exists $entry name]} { dict set entry name "" }
+        if {![dict exists $entry autojoin]} { dict set entry autojoin 0 }
+        return $entry
+    }
+
+    # The show a row carries for a bare JID: the presence module's best
+    # resource, with its offline shape read as "" (no dot, not a fourth
+    # colour).
+    method ShowOf {bare} {
+        set show [dict get [$client presence get -jid $bare] show]
+        return [expr {$show eq "offline" ? "" : $show}]
+    }
+
+    # -- source lookups -------------------------------------------------
+
+    method RosterEntry {bare} {
+        foreach item [$client roster get] {
+            if {[dict get $item jid] eq $bare} { return $item }
+        }
+        return ""
+    }
+
+    method BookmarkEntry {bare} {
+        foreach item [$client bookmarks get] {
+            if {[dict get $item jid] eq $bare} { return $item }
+        }
+        return ""
+    }
+
+    # A per-chat map's value for one chat, "" when it has no entry.
+    method Lookup {map key} {
+        if {[dict exists $map $key]} { return [dict get $map $key] }
+        return ""
+    }
+
+    method Tally {tallies chatJid} {
+        if {[dict exists $tallies $chatJid]} {
+            return [dict get $tallies $chatJid]
+        }
+        return {unread 0 mentions 0}
+    }
+
+    # -- event funnel ---------------------------------------------------
+
+    method OnRosterChanged {args} {
+        array set opts {-action "" -jid ""}
+        array set opts $args
+        if {$opts(-action) eq "clear" || $opts(-jid) eq ""} {
+            $client emit chatlist <Changed>
+            return
+        }
+        $self EmitEntry $opts(-jid)
+    }
+
+    method OnBookmarkChanged {args} {
+        array set opts {-action "" -jid ""}
+        array set opts $args
+        if {$opts(-action) eq "clear" || $opts(-jid) eq ""} {
+            $client emit chatlist <Changed>
+            return
+        }
+        $self EmitEntry $opts(-jid)?join
+    }
+
+    method OnRoomState {args} {
+        array set opts {-jid ""}
+        array set opts $args
+        if {$opts(-jid) eq ""} return
+        $self EmitEntry $opts(-jid)?join
+    }
+
+
+    method OnChatUpdated {args} {
+        array set opts {-jid ""}
+        array set opts $args
+        if {$opts(-jid) eq ""} return
+        $self EmitEntry $opts(-jid)
+    }
+
+    method OnOwnRead {args} {
+        array set opts {-jid ""}
+        array set opts $args
+        if {$opts(-jid) eq ""} return
+        $self EmitEntry $opts(-jid)
+    }
+
+    # -jid "" is the account run's close, after its per-chat ones.
+    method OnCatchupDone {args} {
+        array set opts {-jid "" -count 0}
+        array set opts $args
+        if {$opts(-jid) eq "" || !$opts(-count)} return
+        $self EmitIfChat $opts(-jid)
+    }
+
+    # Only a change to the tail row is a chat-list change.
+    method OnTailChanged {args} {
+        array set opts {-jid "" -timestamp "" -message ""}
+        array set opts $args
+        if {$opts(-timestamp) eq "" && $opts(-message) ne ""} {
+            set opts(-timestamp) [dict get $opts(-message) timestamp]
+        }
+        $self EmitIfTail $opts(-jid) $opts(-timestamp)
+    }
+
+    # A confirmation may relocate the row: test where it landed.
+    method OnTailConfirmed {args} {
+        array set opts {-jid "" -newtimestamp ""}
+        array set opts $args
+        $self EmitIfTail $opts(-jid) $opts(-newtimestamp)
+    }
+
+    method EmitIfTail {chatJid ts} {
+        if {$chatJid eq "" || $ts eq ""} return
+        if {$ts ne [$client message max_timestamp -chat $chatJid]} return
+        $self EmitEntry $chatJid
+    }
+
+    # Every show change on every resource comes through here, so only a
+    # chat whose callable or presence moved is re-emitted: a status line
+    # or a priority change alone says nothing a row draws. A JID that is
+    # no chat is not emitted at all, and never as a <Remove>: to presence a
+    # room's occupants are resources of the room's bare JID, which is no
+    # chat.
+    method OnPresenceChanged {args} {
+        array set opts {-action "" -jid ""}
+        array set opts $args
+        if {$opts(-action) eq "clear"} {
+            # Every resource went with the session; only the chats that
+            # were callable or had a dot have anything new to say.
+            set were {}
+            foreach {bare v} [array get Callable] { if {$v} { lappend were $bare } }
+            foreach {bare show} [array get Shown] {
+                if {$show ne "" && $bare ni $were} { lappend were $bare }
+            }
+            array unset Callable *
+            array unset Shown *
+            foreach bare $were { $self EmitIfChat $bare }
+            return
+        }
+        if {$opts(-jid) eq ""} return
+        set bare $opts(-jid)
+        set was [expr {[info exists Callable($bare)] ? $Callable($bare) : 0}]
+        set shown [expr {[info exists Shown($bare)] ? $Shown($bare) : ""}]
+        if {[$client caps callable $bare] == $was && [$self ShowOf $bare] eq $shown} return
+        $self EmitIfChat $bare
+    }
+
+    method EmitIfChat {chatJid} {
+        set entry [$self EntryFor $chatJid]
+        if {$entry ne ""} {
+            $client emit chatlist <Item> -jid $chatJid -item $entry
+        }
+    }
+
+    method EmitEntry {chatJid} {
+        set entry [$self EntryFor $chatJid]
+        if {$entry eq ""} {
+            $client emit chatlist <Remove> -jid $chatJid
+        } else {
+            $client emit chatlist <Item> -jid $chatJid -item $entry
+        }
+    }
+}

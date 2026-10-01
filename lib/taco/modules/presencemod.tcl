@@ -1,0 +1,415 @@
+# tacky presence get -acc $jid -jid $bareJid
+# tacky presence resources -acc $jid -jid $bareJid
+# tacky presence is_online -acc $jid -jid $bareJid
+# tacky presence own -acc $jid                      -> {show status priority}
+# tacky presence set -acc $jid -show available|chat|away|xa|dnd \
+#     ?-status TEXT? ?-priority N?
+# tacky presence set_idle -acc $jid -since MICROSECONDS    (0: not idle)
+#     XEP-0319: our own <idle since=.../>, sent with our presence from now
+#     on; a time in the future is taken as now. Not kept across restarts.
+#
+# tacky listen presence <Changed> -acc $jid $command
+#   -action clear           (all presence wiped on disconnect)
+#   -jid $bareJid           (presence changed for specific JID)
+#     -show $show -status $text   (the best resource's, or offline/"")
+# tacky listen presence <Own> -acc $jid $command
+#   -show $show -status $text -priority $n -idle_since $us
+#                                            (our own presence was set)
+
+if 0 {
+    taco_presence - tracks 1-1 contact availability per resource:
+    show/status/priority, XEP-0319 idle time, XEP-0115 client details.
+
+    In-memory only — presence is ephemeral (re-received on every reconnect).
+    Trusts the server for presence authorization — any presence stanza
+    delivered by the server is tracked. A contact's XEP-0153 photo hash
+    (vcard-temp:x:update) is handed to the avatar module, which fetches the
+    vCard only when the hash is new and no PEP avatar outranks it; a
+    XEP-0319 idle time in the future is taken as now.
+
+    Our own presence carries <x xmlns='vcard-temp:x:update'/> always
+    (XEP-0153 §4.1): with <photo/> holding our vCard photo's hash once the
+    vCard module has read or written the vCard (ownPhoto), and empty before
+    that, which says "not ready to say". A change of the hash sends our
+    presence again. Our own XEP-0319 <idle/> rides with it once set_idle
+    set one.
+
+    Our own presence is the exception to "in-memory only": `set` keeps the
+    show, the status text and the priority per client and in the account's
+    settings (presence_show, presence_status, presence_priority), so a
+    restart comes back up as it was left. The client sends it at bind
+    (client.tcl OnBound, through ownStanza) and `set` sends it again on a
+    live stream; a resumed stream keeps the server's copy.
+
+    Usage:
+        Instantiated by Client, not directly.
+        $client presence get -jid $bareJid        - best-resource presence dict
+        $client presence resources -jid $bareJid  - full resource dict
+        $client presence is_online -jid $bareJid   - 1/0
+        $client presence own                      - {show status priority}
+        $client presence set -show S ?-status T? ?-priority N?
+        $client presence ownStanza                - the <presence/> to send
+
+    Events (via $client emit presence ...):
+        <Changed> -action clear                   - all presence wiped on disconnect
+        <Changed> -jid <bare-jid> -show -status   - presence changed for a specific JID
+        <Own> -show -status -priority             - our own presence was set
+}
+
+snit::type taco_presence {
+    variable client
+    # bareJid -> dict(resource -> {show status priority idle_since caps_node caps_ver})
+    variable Presence -array {}
+
+    # Cap on resources tracked per bare JID; new ones past it are dropped.
+    typevariable MaxResources 50
+
+    # The shows RFC 6121 §4.7.2.1 allows, `available` standing for none.
+    typevariable Shows {available chat away xa dnd}
+
+    # Our own presence: what `set` was last given, loaded from the account's
+    # settings when the client is built.
+    variable Own {show available status "" priority 0}
+
+    option -client -readonly yes
+
+    constructor args {
+        $self configurelist $args
+        set client $options(-client)
+        set Own [$self LoadOwn]
+        $client caps addFeature urn:xmpp:idle:1
+        $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
+        $client bus subscribe $self <CapsResolved> [mymethod OnCapsResolved]
+        # A set made while the link was down reaches the server at the
+        # bind of a fresh stream (client.tcl OnBound) -- and a resumed
+        # stream has no bind, so it goes out here instead
+        # (reviews/2026-09-28/tacky.md L2). Only then: a resume with
+        # nothing set keeps the server's copy, as LIVENESS.md says.
+        $client bus subscribe $self <Resumed> [mymethod OnResumed]
+        $client bus subscribe $self <Ready> [mymethod OnReady]
+    }
+
+    # Whether `set` changed the own presence while no stream was up.
+    variable OwnDirty 0
+
+    # XEP-0153: our vCard photo's hash, once the vCard module knows it
+    # ("" for no photo); PhotoKnown 0 until then. Kept across sessions, so
+    # a reconnect's bind says what the last vCard said.
+    variable PhotoKnown 0
+    variable PhotoHash ""
+
+    # XEP-0319: when we went idle, in microseconds; 0 when we are not.
+    variable IdleSince 0
+
+    method OnResumed {args} {
+        if {!$OwnDirty} return
+        set OwnDirty 0
+        $client write [$self ownStanza]
+    }
+
+    # The bind sent the stored presence (client.tcl OnBound).
+    method OnReady {args} {
+        set OwnDirty 0
+    }
+
+    destructor {
+        catch {$client bus unsubscribe $self}
+    }
+
+    method OnDisconnect {args} {
+        array unset Presence *
+        $client emit presence <Changed> -action clear
+    }
+
+    method OnCapsResolved {args} {
+        set bareJid [jid norm [jid bare [dict get $args -jid]]]
+        if {[info exists Presence($bareJid)]} {
+            $self EmitChanged $bareJid
+        }
+    }
+
+    # <Changed> carries the best resource's show and status beside the JID,
+    # so a host drawing a header needs no `get` round trip after it.
+    method EmitChanged {bareJid} {
+        set best [$self get -jid $bareJid]
+        $client emit presence <Changed> -jid $bareJid \
+            -show [dict get $best show] -status [dict get $best status]
+    }
+
+    # -- our own presence -------------------------------------------------
+
+    # The stored own presence, or the default for a key that is unset or
+    # unreadable: a value the settings never held is `available`, "" and 0.
+    method LoadOwn {} {
+        set show ""
+        catch {set show [$client setting get -key presence_show]}
+        if {$show ni $Shows} { set show available }
+        set status ""
+        catch {set status [$client setting get -key presence_status]}
+        set priority ""
+        catch {set priority [$client setting get -key presence_priority]}
+        if {![string is integer -strict $priority]
+                || $priority < -128 || $priority > 127} {
+            set priority 0
+        }
+        return [dict create show $show status $status priority $priority]
+    }
+
+    # {show status priority}: what we tell the server, or would if the
+    # stream were up.
+    tackymethod own {args} {
+        return [dict merge $Own [dict create idle_since $IdleSince]]
+    }
+
+    # set -show available|chat|away|xa|dnd ?-status TEXT? ?-priority N?
+    # An omitted -status or -priority keeps the current one; -status ""
+    # clears the text. Kept in the account's settings, sent at once when
+    # the stream is up (the bind sends it otherwise), and announced as
+    # <Own> either way so every host view of "me" moves together.
+    tackymethod set {args} {
+        set show [dict getdef $args -show [dict get $Own show]]
+        if {$show ni $Shows} {
+            error "presence set: -show must be one of {$Shows}, got \"$show\""
+        }
+        set status [dict getdef $args -status [dict get $Own status]]
+        set priority [dict getdef $args -priority [dict get $Own priority]]
+        if {![string is integer -strict $priority]
+                || $priority < -128 || $priority > 127} {
+            error "presence set: -priority must be an integer in -128..127,\
+                got \"$priority\""
+        }
+        set Own [dict create show $show status $status priority $priority]
+        $client setting set -key presence_show -value $show
+        $client setting set -key presence_status -value $status
+        $client setting set -key presence_priority -value $priority
+        $self SendOwn
+        return
+    }
+
+    # Write the own presence now when the stream is up, else at the bind
+    # or the resume, and announce <Own>.
+    method SendOwn {} {
+        if {[$client conn state] eq "connected"} {
+            set OwnDirty 0
+            $client write [$self ownStanza]
+        } else {
+            set OwnDirty 1
+        }
+        $client emit presence <Own> \
+            -show [dict get $Own show] -status [dict get $Own status] \
+            -priority [dict get $Own priority] -idle_since $IdleSince
+    }
+
+    # set_idle -since MICROSECONDS: our XEP-0319 idle time, 0 for none. A
+    # time in the future is now: nobody went idle later than this moment.
+    tackymethod set_idle {args} {
+        set since [dict getdef $args -since 0]
+        if {![string is entier -strict $since] || $since < 0} {
+            error "presence set_idle: -since must be microseconds since the epoch, or 0"
+        }
+        set now [clock microseconds]
+        if {$since > $now} { set since $now }
+        # The wire's stamp has whole seconds.
+        set since [expr {$since / 1000000 * 1000000}]
+        if {$since == $IdleSince} return
+        set IdleSince $since
+        $self SendOwn
+        return
+    }
+
+    # The vCard module's word on our photo (XEP-0153 §4.1): the hash of the
+    # PHOTO it read or wrote, "" for none. A change goes out at once.
+    method ownPhoto {hash} {
+        if {$PhotoKnown && $hash eq $PhotoHash} return
+        set PhotoKnown 1
+        set PhotoHash $hash
+        $self SendOwn
+    }
+
+    # The <presence/> that says who we are: <show/> unless available,
+    # <status/> when there is text, <priority/>, and the caps node
+    # (XEP-0115) the bare bind presence always carried.
+    method ownStanza {} {
+        set show [dict get $Own show]
+        set status [dict get $Own status]
+        set priority [dict get $Own priority]
+        set caps [$client caps cNode]
+        set photoKnown $PhotoKnown
+        set photo $PhotoHash
+        set idle $IdleSince
+        j presence {
+            if {$show ne "available"} { j show -body $show }
+            if {$status ne ""} { j status -body $status }
+            j priority -body $priority
+            j #as-is $caps
+            j x -ns vcard-temp:x:update {
+                if {$photoKnown} { j photo -body $photo }
+            }
+            if {$idle > 0} {
+                j idle -ns urn:xmpp:idle:1 -since [clock format [expr {$idle / 1000000}] \
+                    -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+            }
+        }
+    }
+
+    # Returns best-resource presence, or the offline shape if none are known.
+    tackymethod get {args} {
+        set bareJid [jid norm [dict get $args -jid]]
+        if {![info exists Presence($bareJid)]} {
+            return [Offline]
+        }
+        set resDict $Presence($bareJid)
+        set bestRes ""
+        set bestPri -129
+        dict for {res info} $resDict {
+            set pri [dict get $info priority]
+            if {$pri > $bestPri} {
+                set bestPri $pri
+                set bestRes $res
+            }
+        }
+        if {$bestRes eq ""} {
+            return [Offline]
+        }
+        return [$self Entry [dict get $resDict $bestRes]]
+    }
+
+    # Returns dict(resource -> presence), or {}
+    tackymethod resources {args} {
+        set bareJid [jid norm [dict get $args -jid]]
+        if {![info exists Presence($bareJid)]} {
+            return {}
+        }
+        set result {}
+        dict for {res info} $Presence($bareJid) {
+            dict set result $res [$self Entry $info]
+        }
+        return $result
+    }
+
+    proc Offline {} {
+        return {show offline status "" priority 0 idle_since 0 client_form "" client {}}
+    }
+
+    # Public shape of one stored resource.
+    method Entry {info} {
+        set ver [dict get $info caps_ver]
+        set disco [$client caps discoFor $ver]
+        if {$disco eq ""} {
+            set clientInfo {}
+        } else {
+            set clientInfo [dict merge \
+                [dict create node [dict get $info caps_node] ver $ver] $disco]
+        }
+        # client_form: the client identity's type from its caps (pc, phone,
+        # tablet, web, ...) so a client can draw a device glyph beside the
+        # resource; "" until the caps are resolved.
+        set form ""
+        if {$clientInfo ne "" && [dict exists $clientInfo type]} {
+            set form [dict get $clientInfo type]
+        }
+        return [dict create \
+            show [dict get $info show] \
+            status [dict get $info status] \
+            priority [dict get $info priority] \
+            idle_since [dict get $info idle_since] \
+            client_form $form \
+            client $clientInfo]
+    }
+
+    # Returns 1 if any resource is available, 0 otherwise
+    tackymethod is_online {args} {
+        set bareJid [jid norm [dict get $args -jid]]
+        info exists Presence($bareJid)
+    }
+
+    method OnPresence {stanza} {
+        set from [xsearch $stanza -get @from]
+        if {$from eq ""} return
+
+        set type_ [xsearch $stanza -get @type]
+
+        # An error presence reports a delivery failure, not an online resource.
+        if {$type_ eq "error"} return
+
+        # A room occupant's presence (XEP-0045: room@service/nick carrying
+        # <x xmlns='muc#user'/>) is the muc module's, already handled. Read
+        # here it made every occupant a "device" of the room: a big room
+        # reached the cap and logged a dropped occupant per join
+        # (xsf@muc.xmpp.org, 2026-09-28), the room's chat list row got a
+        # presence dot from its busiest occupant, and <Changed> for the
+        # room went out on every join and leave.
+        if {[llength [xsearch $stanza x -ns http://jabber.org/protocol/muc#user]]} return
+
+        set bare [jid norm [jid bare $from]]
+        set resource [jid resource $from]
+
+        if {$type_ eq "unavailable"} {
+            if {[info exists Presence($bare)]} {
+                if {$resource ne ""} {
+                    set d $Presence($bare)
+                    dict unset d $resource
+                    if {[dict size $d] == 0} {
+                        unset Presence($bare)
+                    } else {
+                        set Presence($bare) $d
+                    }
+                } else {
+                    unset Presence($bare)
+                }
+            }
+        } else {
+            # Available presence
+            set show [xsearch $stanza show -get body]
+            if {$show eq ""} { set show "available" }
+            set status [xsearch $stanza status -get body]
+            # RFC 6121 §4.7.2.3: an xs:byte.  Anything else is 0, the
+            # default, rather than a string where the wire promises an int.
+            set priority [string trim [xsearch $stanza priority -get body]]
+            if {![regexp {^[+-]?[0-9]{1,3}$} $priority]
+                    || [scan $priority %d priority] != 1
+                    || $priority < -128 || $priority > 127} {
+                set priority 0
+            }
+
+            set since [xsearch $stanza idle -ns urn:xmpp:idle:1 -get @since]
+            set idle [expr {$since ne "" ? [ParseTimestamp $since] : ""}]
+            if {$idle eq ""} { set idle 0 }
+            # Nobody went idle in the future: a peer's clock ahead of ours
+            # (or a lie) is taken as now.
+            set now [clock microseconds]
+            if {$idle > $now} { set idle $now }
+
+            set capsNs http://jabber.org/protocol/caps
+            set info [dict create show $show status $status priority $priority \
+                idle_since $idle \
+                caps_node [xsearch $stanza c -ns $capsNs -get @node] \
+                caps_ver [xsearch $stanza c -ns $capsNs -get @ver]]
+
+            if {![info exists Presence($bare)]} {
+                set Presence($bare) [dict create $resource $info]
+            } else {
+                if {![dict exists $Presence($bare) $resource]
+                    && [dict size $Presence($bare)] >= $MaxResources} {
+                    jlog debug "presence: $bare at resource cap\
+                        ($MaxResources); dropping $resource"
+                    return
+                }
+                dict set Presence($bare) $resource $info
+            }
+            # XEP-0153: a contact's photo hash. A room's and its occupants'
+            # are muc's (a room's own avatar presence comes from its bare
+            # JID, with no muc#user to tell it apart here), and a stranger's
+            # fetches nothing: no vCard request on the word of anyone who
+            # can address a presence to us.
+            if {[llength [xsearch $stanza x -ns vcard-temp:x:update]]
+                    && ![$client muc IsKnown $bare]
+                    && ($bare eq [jid norm [jid bare [$client cget -jid]]]
+                        || [$client roster subscription -jid $bare] in {to from both})} {
+                $client avatar OnVCardPresence $bare $stanza
+            }
+        }
+
+        $self EmitChanged $bare
+    }
+}

@@ -1,0 +1,60 @@
+# sas - the short authentication string: seven emoji from one or more key
+# fingerprints, for anything a user is asked to compare by eye.
+#
+# The caller (2026-09-28): calls.tcl, a DTLS-SRTP call: our DTLS
+# fingerprint and the peer's, so both ends of the call see the same seven
+# and read them aloud over it (ROBOTS.md 10.83, "The SAS" in calls.tcl).
+#
+# The derivation: every fingerprint normalised to its hex digits, upper
+# case; the set sorted (so a call's two ends agree whichever side is
+# "local"); SHA-256 over the concatenation; the first 42 bits read six at a
+# time are seven indices into the sixty-four SAS emoji Matrix standardised
+# (its client-server API, "SAS method: emoji"), so a reader of either spec
+# meets the same pictures. No XEP defines a SAS for Jingle: this
+# is ours, recorded here.
+#
+# The procs keep their `calls_` names (test_calls_omemo.tcl and calls.tcl
+# call them by those); `calls_sas` takes any number of fingerprints.
+
+package require sha256
+
+# index -> {emoji name}
+namespace eval ::taco_calls {}
+set ::taco_calls::SAS_EMOJI {
+    {🐶 Dog} {🐱 Cat} {🦁 Lion} {🐎 Horse} {🦄 Unicorn} {🐷 Pig} {🐘 Elephant} {🐰 Rabbit}
+    {🐼 Panda} {🐓 Rooster} {🐧 Penguin} {🐢 Turtle} {🐟 Fish} {🐙 Octopus} {🦋 Butterfly} {🌷 Flower}
+    {🌳 Tree} {🌵 Cactus} {🍄 Mushroom} {🌏 Globe} {🌙 Moon} {☁️ Cloud} {🔥 Fire} {🍌 Banana}
+    {🍎 Apple} {🍓 Strawberry} {🌽 Corn} {🍕 Pizza} {🎂 Cake} {❤️ Heart} {😀 Smiley} {🤖 Robot}
+    {🎩 Hat} {👓 Glasses} {🔧 Spanner} {🎅 Santa} {👍 {Thumbs Up}} {☂️ Umbrella} {⌛ Hourglass} {⏰ Clock}
+    {🎁 Gift} {💡 {Light Bulb}} {📕 Book} {✏️ Pencil} {📎 Paperclip} {✂️ Scissors} {🔒 Lock} {🔑 Key}
+    {🔨 Hammer} {☎️ Telephone} {🏁 Flag} {🚂 Train} {🚲 Bicycle} {✈️ Aeroplane} {🚀 Rocket} {🏆 Trophy}
+    {⚽ Ball} {🎸 Guitar} {🎺 Trumpet} {🔔 Bell} {⚓ Anchor} {🎧 Headphones} {📁 Folder} {📌 Pin}
+}
+
+# A fingerprint as the SAS hashes it: the hex digits alone, upper case
+# (colons and spaces stripped).
+proc calls_fp_normalise {fp} {
+    return [string toupper [regsub -all {[^0-9A-Fa-f]} $fp ""]]
+}
+
+# Seven indices into SAS_EMOJI from one or more fingerprints: SHA-256 over
+# the sorted normalised digit strings, the first 42 bits read six at a time.
+# Order-free, so the two ends of a call agree.
+proc calls_sas {args} {
+    set fps [lsort [lmap fp $args { calls_fp_normalise $fp }]]
+    set digest [::sha2::sha256 -bin [join $fps ""]]
+    binary scan $digest B48 bits
+    set out {}
+    for {set i 0} {$i < 7} {incr i} {
+        lappend out [scan [string range $bits [expr {$i * 6}] [expr {$i * 6 + 5}]] %b]
+    }
+    return $out
+}
+
+proc calls_sas_emoji {sas} {
+    lmap i $sas { lindex $::taco_calls::SAS_EMOJI $i 0 }
+}
+
+proc calls_sas_names {sas} {
+    lmap i $sas { lindex $::taco_calls::SAS_EMOJI $i 1 }
+}

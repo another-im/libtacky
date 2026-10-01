@@ -1,0 +1,270 @@
+/* V4L2 capture: mmap streaming, YUYV / NV12 / YV12 -> I420. MJPEG-only
+ * devices are rejected (no JPEG decoder here yet). */
+
+#include "rtcmv_internal.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+#include <linux/videodev2.h>
+
+#define NBUF 4
+
+typedef struct {
+    RtcmvCam  base;
+    int       fd;
+    uint32_t  pixfmt;
+    int       bytesperline;
+    void     *bufs[NBUF];
+    size_t    lens[NBUF];
+    pthread_t th;
+    int       running, stop;
+    uint8_t  *y, *u, *v;
+    int       cw, ch;
+} V4l2Cam;
+
+static int xioctl(int fd, unsigned long req, void *arg)
+{
+    int r;
+    do { r = ioctl(fd, req, arg); } while (r == -1 && errno == EINTR);
+    return r;
+}
+
+static void convert_and_emit(V4l2Cam *c, const uint8_t *src, size_t n)
+{
+    const int w = c->base.w, h = c->base.h;
+    switch (c->pixfmt) {
+    case V4L2_PIX_FMT_YUYV:
+        if (n < (size_t)c->bytesperline * h) return;
+        rtcmv_i420_from_yuyv(src, c->bytesperline, c->y, c->u, c->v, w, h);
+        break;
+    case V4L2_PIX_FMT_NV12: {
+        const uint8_t *sy = src;
+        const uint8_t *suv = src + (size_t)c->bytesperline * h;
+        rtcmv_i420_from_nv12(sy, c->bytesperline, suv, c->bytesperline,
+                             c->y, c->u, c->v, w, h);
+        break;
+    }
+    case V4L2_PIX_FMT_YUV420: {           /* I420 already - plain copy */
+        const uint8_t *sy = src;
+        const uint8_t *su = sy + (size_t)w * h;
+        const uint8_t *sv = su + (size_t)(w / 2) * (h / 2);
+        memcpy(c->y, sy, (size_t)w * h);
+        memcpy(c->u, su, (size_t)(w / 2) * (h / 2));
+        memcpy(c->v, sv, (size_t)(w / 2) * (h / 2));
+        break;
+    }
+    case V4L2_PIX_FMT_YVU420: {           /* YV12 */
+        const uint8_t *sy = src;
+        const uint8_t *sv = sy + (size_t)w * h;
+        const uint8_t *su = sv + (size_t)(w / 2) * (h / 2);
+        rtcmv_i420_from_yv12(sy, w, sv, w / 2, su, w / 2, c->y, c->u, c->v, w, h);
+        break;
+    }
+    default:
+        return;
+    }
+    c->base.cb(c->y, c->u, c->v, w, h, rtcmv_now_ns(), c->base.ud);
+}
+
+static void *run(void *arg)
+{
+    V4l2Cam *c = arg;
+    while (!__atomic_load_n(&c->stop, __ATOMIC_ACQUIRE)) {
+        struct v4l2_buffer b;
+        memset(&b, 0, sizeof(b));
+        b.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+        b.memory = V4L2_MEMORY_MMAP;
+        if (xioctl(c->fd, VIDIOC_DQBUF, &b) == -1) {
+            if (errno == EAGAIN) { usleep(2000); continue; }
+            RTCMV_ERR("VIDIOC_DQBUF: %s", strerror(errno));
+            break;
+        }
+        if (b.index < NBUF)
+            convert_and_emit(c, c->bufs[b.index], b.bytesused);
+        xioctl(c->fd, VIDIOC_QBUF, &b);
+    }
+    return NULL;
+}
+
+static void v4_close(RtcmvCam *base)
+{
+    V4l2Cam *c = (V4l2Cam *)base;
+    if (c->running) { __atomic_store_n(&c->stop, 1, __ATOMIC_RELEASE); pthread_join(c->th, NULL); }
+    if (c->fd >= 0) {
+        enum v4l2_buf_type t = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+        xioctl(c->fd, VIDIOC_STREAMOFF, &t);
+        for (int i = 0; i < NBUF; i++)
+            if (c->bufs[i] && c->bufs[i] != MAP_FAILED) munmap(c->bufs[i], c->lens[i]);
+        close(c->fd);
+    }
+    free(c->y); free(c->u); free(c->v);
+    free(c);
+}
+
+static int v4_start(RtcmvCam *base)
+{
+    V4l2Cam *c = (V4l2Cam *)base;
+    if (c->running) return 0;
+    for (int i = 0; i < NBUF; i++) {
+        struct v4l2_buffer b;
+        memset(&b, 0, sizeof(b));
+        b.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+        b.memory = V4L2_MEMORY_MMAP;
+        b.index = i;
+        if (xioctl(c->fd, VIDIOC_QBUF, &b) == -1) { RTCMV_ERR("QBUF: %s", strerror(errno)); return -1; }
+    }
+    enum v4l2_buf_type t = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    if (xioctl(c->fd, VIDIOC_STREAMON, &t) == -1) { RTCMV_ERR("STREAMON: %s", strerror(errno)); return -1; }
+    c->stop = 0;
+    if (pthread_create(&c->th, NULL, run, c) != 0) return -1;
+    c->running = 1;
+    return 0;
+}
+
+static int v4_stop(RtcmvCam *base)
+{
+    V4l2Cam *c = (V4l2Cam *)base;
+    if (!c->running) return 0;
+    __atomic_store_n(&c->stop, 1, __ATOMIC_RELEASE);
+    pthread_join(c->th, NULL);
+    enum v4l2_buf_type t = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    xioctl(c->fd, VIDIOC_STREAMOFF, &t);
+    c->running = 0;
+    return 0;
+}
+
+RtcmvCam *rtcmv_cam_v4l2_open(const char *id, int w, int h, int fps,
+                              RtcmvCamFrameFn cb, void *ud)
+{
+    char path[64];
+    if (id && *id) snprintf(path, sizeof(path), "%s", id);
+    else           snprintf(path, sizeof(path), "/dev/video0");
+    if (w & 1) w++;
+    if (h & 1) h++;
+
+    int fd = open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) { RTCMV_ERR("open(%s): %s", path, strerror(errno)); return NULL; }
+
+    struct v4l2_capability cap;
+    memset(&cap, 0, sizeof(cap));
+    if (xioctl(fd, VIDIOC_QUERYCAP, &cap) == -1 ||
+        !(cap.capabilities & V4L2_CAP_VIDEO_CAPTURE) ||
+        !(cap.capabilities & V4L2_CAP_STREAMING)) {
+        RTCMV_ERR("%s: not a streaming capture device", path);
+        close(fd);
+        return NULL;
+    }
+
+    const uint32_t tries[] = { V4L2_PIX_FMT_YUYV, V4L2_PIX_FMT_NV12,
+                               V4L2_PIX_FMT_YUV420, V4L2_PIX_FMT_YVU420 };
+    struct v4l2_format fmt;
+    uint32_t chosen = 0;
+    for (size_t i = 0; i < sizeof(tries) / sizeof(tries[0]); i++) {
+        memset(&fmt, 0, sizeof(fmt));
+        fmt.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+        fmt.fmt.pix.width = (unsigned)w;
+        fmt.fmt.pix.height = (unsigned)h;
+        fmt.fmt.pix.pixelformat = tries[i];
+        fmt.fmt.pix.field = V4L2_FIELD_ANY;
+        if (xioctl(fd, VIDIOC_S_FMT, &fmt) == 0 &&
+            fmt.fmt.pix.pixelformat == tries[i]) {
+            chosen = tries[i];
+            break;
+        }
+    }
+    if (!chosen) {
+        RTCMV_ERR("%s: no supported pixel format (need YUYV/NV12/I420/YV12)", path);
+        close(fd);
+        return NULL;
+    }
+    /* The driver's nearest size may be odd, and everything after this
+     * takes an even one: the chroma planes below are (w/2) x (h/2) while
+     * the preview reads (w+1)/2 x (h+1)/2 of them, the encoder refuses an
+     * odd size, and the plane offsets of the formats read here are the
+     * driver's. Such a camera is refused rather than read past. */
+    w = (int)fmt.fmt.pix.width;
+    h = (int)fmt.fmt.pix.height;
+    if (w <= 0 || h <= 0 || (w & 1) || (h & 1)) {
+        RTCMV_ERR("%s: driver size %dx%d is not an even one", path, w, h);
+        close(fd);
+        return NULL;
+    }
+
+    struct v4l2_streamparm sp;
+    memset(&sp, 0, sizeof(sp));
+    sp.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    sp.parm.capture.timeperframe.numerator = 1;
+    sp.parm.capture.timeperframe.denominator = (unsigned)fps;
+    xioctl(fd, VIDIOC_S_PARM, &sp);
+
+    struct v4l2_requestbuffers rb;
+    memset(&rb, 0, sizeof(rb));
+    rb.count = NBUF;
+    rb.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    rb.memory = V4L2_MEMORY_MMAP;
+    if (xioctl(fd, VIDIOC_REQBUFS, &rb) == -1 || rb.count < 2) {
+        RTCMV_ERR("REQBUFS: %s", strerror(errno));
+        close(fd);
+        return NULL;
+    }
+
+    V4l2Cam *c = calloc(1, sizeof(*c));
+    if (!c) { close(fd); return NULL; }
+    c->base.close_fn = v4_close;
+    c->base.start_fn = v4_start;
+    c->base.stop_fn  = v4_stop;
+    c->base.w = w; c->base.h = h; c->base.fps = fps;
+    c->base.cb = cb; c->base.ud = ud;
+    c->fd = fd;
+    c->pixfmt = chosen;
+    c->bytesperline = fmt.fmt.pix.bytesperline ? (int)fmt.fmt.pix.bytesperline
+                    : (chosen == V4L2_PIX_FMT_YUYV ? w * 2 : w);
+    c->cw = w / 2; c->ch = h / 2;
+    c->y = malloc((size_t)w * h);
+    c->u = malloc((size_t)c->cw * c->ch);
+    c->v = malloc((size_t)c->cw * c->ch);
+
+    for (int i = 0; i < NBUF; i++) {
+        struct v4l2_buffer b;
+        memset(&b, 0, sizeof(b));
+        b.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+        b.memory = V4L2_MEMORY_MMAP;
+        b.index = i;
+        if (xioctl(fd, VIDIOC_QUERYBUF, &b) == -1) { v4_close(&c->base); return NULL; }
+        c->lens[i] = b.length;
+        c->bufs[i] = mmap(NULL, b.length, PROT_READ | PROT_WRITE, MAP_SHARED, fd, b.m.offset);
+        if (c->bufs[i] == MAP_FAILED) { v4_close(&c->base); return NULL; }
+    }
+
+    RTCMV_INFO("v4l2 %s %dx%d fmt=%.4s bpl=%d", path, w, h, (char *)&chosen, c->bytesperline);
+    return &c->base;
+}
+
+int rtcmv_cam_v4l2_enumerate(RtcmvCameraList *out, int *cap)
+{
+    int added = 0;
+    for (int i = 0; i < 16; i++) {
+        char path[32];
+        snprintf(path, sizeof(path), "/dev/video%d", i);
+        int fd = open(path, O_RDWR | O_CLOEXEC);
+        if (fd < 0) continue;
+        struct v4l2_capability vc;
+        memset(&vc, 0, sizeof(vc));
+        if (xioctl(fd, VIDIOC_QUERYCAP, &vc) == 0 &&
+            (vc.capabilities & V4L2_CAP_VIDEO_CAPTURE) &&
+            (vc.capabilities & V4L2_CAP_STREAMING)) {
+            rtcmv_cam_list_add(out, cap, (const char *)vc.card, path, 0);
+            added++;
+        }
+        close(fd);
+    }
+    return added;
+}

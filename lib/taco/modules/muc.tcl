@@ -1,0 +1,2105 @@
+# tacky muc join -acc $jid -jid $room -nick $nick ?-password $pw? ?-history {maxstanzas N maxchars N seconds N since T}? ?-command $cb? ?-onerror $ecb?
+# tacky muc leave -acc $jid -jid $room ?-status $text?
+# tacky muc nick -acc $jid -jid $room -nick $newNick
+# tacky muc status -acc $jid -jid $room ?-show $val? ?-status $text?
+# tacky muc say -acc $jid -jid $room -body $text
+# tacky muc pm -acc $jid -jid $occupantJid -body $text
+# tacky muc subject -acc $jid -jid $room -body $text
+# tacky muc invite -acc $jid -jid $room -to $jid ?-reason $text?
+# tacky muc decline -acc $jid -jid $room -to $inviterJid ?-reason $text?
+# tacky muc direct_invite -acc $jid -jid $room -to $jid ?-reason $t? ?-password $pw? ?-continue $bool? ?-thread $id?
+# tacky muc request_voice -acc $jid -jid $room
+# tacky muc answer_voice_request -acc $jid -jid $room -nick $nick ?-requester $jid? -allow $bool
+# tacky muc kick -acc $jid -jid $room -nick $nick ?-reason $text? ?-command $cb?
+# tacky muc role -acc $jid -jid $room -nick $nick -role $role ?-reason $text? ?-command $cb?
+# tacky muc affiliation -acc $jid -jid $room -target $bareJid -affiliation $a ?-reason $t? ?-nick $n? ?-command $cb?
+# tacky muc get_list -acc $jid -jid $room -what $what ?-command $cb? ?-onerror $ecb?
+# tacky muc config_get -acc $jid -jid $room ?-command $cb? ?-onerror $ecb?   ;# cb gets a form dict
+# tacky muc config_set -acc $jid -jid $room -form $formDict ?-command $cb? ?-onerror $ecb?
+# tacky muc config_cancel -acc $jid -jid $room ?-command $cb? ?-onerror $ecb?
+# tacky muc create_instant -acc $jid -jid $room ?-command $cb? ?-onerror $ecb?
+# tacky muc destroy_room -acc $jid -jid $room ?-altRoom $jid? ?-reason $t? ?-password $pw? ?-command $cb?
+# tacky muc register_get -acc $jid -jid $room ?-command $cb? ?-onerror $ecb? ;# cb gets a form dict
+# tacky muc register_set -acc $jid -jid $room -form $formDict ?-command $cb? ?-onerror $ecb?
+# tacky muc discover_rooms -acc $jid -jid $serviceJid ?-command $cb? ?-onerror $ecb?
+# tacky muc reserved_nick -acc $jid -jid $room ?-command $cb?
+# tacky muc set_avatar -acc $jid -jid $room ?-data $bytes? ?-type $mime? ?-command $cb? ?-onerror $ecb?
+#
+# tacky muc get_subject -acc $jid -jid $room
+# tacky muc occupants -acc $jid -jid $room
+# tacky muc occupant -acc $jid -jid $room -nick $nick
+# tacky muc my_nick -acc $jid -jid $room
+# tacky muc my_role -acc $jid -jid $room
+# tacky muc my_affiliation -acc $jid -jid $room
+# tacky muc have_voice -acc $jid -jid $room
+# tacky muc is_joined -acc $jid -jid $room
+# tacky muc rooms -acc $jid
+# tacky muc room_info -acc $jid -jid $room      ;# MucRoomInfo: the room's disco#info
+# tacky muc members -acc $jid -jid $room ?-command $cb? ?-onerror $ecb?  ;# owners, admins, members
+#
+# tacky listen muc <Joined> $cmd             ;# -jid $room -nick $myNick
+# tacky listen muc <Left> $cmd               ;# -jid $room -nick $myNick -involuntary $bool -codes $codes
+# tacky listen muc <Error> $cmd              ;# -jid $room -error $errorType -stanza $stanza
+# tacky listen muc <Presence> $cmd           ;# -jid $room -nick $nick -occupant $dict
+# tacky listen muc <Unavailable> $cmd        ;# -jid $room -nick $nick -reason $r -codes $codes -occupant $dict
+# tacky listen muc <Subject> $cmd            ;# -jid $room -nick $nick -subject $text
+# NOTE: MUC messages are delivered via message <New>, not muc events.
+# tacky listen muc <Invite> $cmd             ;# -jid $room -from $inviterJid -reason $t -password $pw -continue $thread
+#   Fires for both XEP-0045 mediated invites and XEP-0249 direct ones (jabber:x:conference) -- identical event either way.
+# tacky listen muc <Decline> $cmd            ;# -jid $room -from $declinerJid -reason $text
+# tacky listen muc <NickChanged> $cmd        ;# -jid $room -oldNick $old -newNick $new -self $bool
+# tacky listen muc <Kicked> $cmd             ;# -jid $room -nick $nick -actor $actorNick -reason $text
+# tacky listen muc <Banned> $cmd             ;# -jid $room -nick $nick -actor $actorNick -reason $text
+# tacky listen muc <ConfigChanged> $cmd      ;# -jid $room -codes $statusCodes
+# tacky listen muc <RoomCreated> $cmd        ;# -jid $room
+# tacky listen muc <Destroyed> $cmd          ;# -jid $room -altRoom $jidOrEmpty -reason $text
+# tacky listen muc <VoiceRequest> $cmd       ;# -jid $room -from $jid -nick $nick -form $formDict
+# tacky listen muc <AffiliationChanged> $cmd ;# -jid $room -target $bareJid -affiliation $new
+# tacky listen muc <RoomInfo> $cmd           ;# -jid $room -info $MucRoomInfo, on each disco#info answer
+
+snit::type taco_muc {
+    variable client
+
+    # roomJid -> dict: nick, myOccupantId, subject, joined, leaving,
+    # occupants (dict nick->occupantDict), serial (this join's number),
+    # pinging and nextPing (XEP-0410), info and infoPending (the room's
+    # disco#info: {fetched features name form}), avatarCheck (XEP-0486)
+    # Each occupantDict: {nick $n jid $fullJid role $r affiliation $a show $s
+    # status $st occupant_id $id}, occupant_id as the stanza had it (Shown
+    # withholds it where the room does not vouch)
+    variable Rooms -array {}
+
+    # roomJid -> {command onerror} of a pending join
+    variable JoinCallbacks -array {}
+
+    # roomJid -> the `after` that gives a pending join up
+    variable JoinTimers -array {}
+
+    # How long a room has to answer a join.
+    typevariable JoinTimeoutMs 60000
+
+    # XEP-0410 self-pings: a joined room silent for PingIdleMs is pinged;
+    # a transient failure asks again after PingRetryMs; the rooms are
+    # looked over every PingTickMs.
+    typevariable PingIdleMs 600000
+    typevariable PingRetryMs 60000
+    typevariable PingTickMs 60000
+    variable PingTimer ""
+
+    # Tells one join of a room from the next, for answers still in flight.
+    variable JoinSerial 0
+
+    # A `members` call's three lists as they come in, by tag.
+    variable MembersPending -array {}
+
+    # Rooms we do not know whose mediated invitation, naming a contact, waits
+    # on their disco#info (VetInvite), so a burst asks each room once.
+    variable InviteVetting -array {}
+    variable MembersSerial 0
+
+    # The largest room avatar set_avatar sends (the avatar module keeps
+    # nothing larger either).
+    typevariable AvatarMaxBytes 1048576
+
+    # Cap on occupants tracked per room; new ones past it are dropped.
+    typevariable MaxOccupants 10000
+
+    option -client -readonly yes
+
+    constructor args {
+        $self configurelist $args
+        set client $options(-client)
+        $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
+        $client bus subscribe $self <Resumed> [mymethod OnResumed]
+        # XEP-0045 6.1 and XEP-0249 2: a client that joins rooms and takes
+        # direct invitations says so.
+        $client caps addFeature http://jabber.org/protocol/muc
+        $client caps addFeature jabber:x:conference
+    }
+
+    destructor {
+        catch {$client bus unsubscribe $self}
+        foreach t [array names JoinTimers] { after cancel $JoinTimers($t) }
+        if {$PingTimer ne ""} { after cancel $PingTimer }
+    }
+
+    method OnDisconnect {args} {
+        $self CancelPingTimer
+        array unset Rooms *
+        array unset JoinCallbacks *
+        foreach t [array names JoinTimers] { after cancel $JoinTimers($t) }
+        array unset JoinTimers *
+    }
+
+    # =====================================================================
+    # XEP-0410: MUC Self-Ping
+    # =====================================================================
+    # A room can put us out without our hearing of it: a server restart, a
+    # stream it lost to us, a s2s link that dropped the unavailable
+    # presence. So a joined room is pinged at our own occupant JID after
+    # PingIdleMs with nothing from it, and at once on a resumed stream
+    # (client.tcl's <Resumed>, fired instead of <Ready> on resume), which
+    # does not redo the join handshake. The answer settles it without a
+    # fresh <presence/>, which some servers would read as a nick change or
+    # a duplicate join (XEP-0410 3.1):
+    #   a result, service-unavailable, feature-not-implemented
+    #       joined (the last two: our other client does not do pings)
+    #   item-not-found
+    #       joined, the nick just changed (another client of ours)
+    #   remote-server-not-found, remote-server-timeout (also our own IQ
+    #   timeout)
+    #       nothing learned: asked again after PingRetryMs
+    #   not-acceptable, and any other error
+    #       not joined: an involuntary <Left>, on which bookmarks rejoins
+    #       an autojoin room
+
+    method OnResumed {args} {
+        foreach roomJid [array names Rooms] {
+            if {[dict get $Rooms($roomJid) joined]} {
+                $self SelfPing $roomJid
+            }
+        }
+    }
+
+    # The room was heard from: the next ping waits a full PingIdleMs.
+    method Touch {roomJid} {
+        if {![info exists Rooms($roomJid)]} return
+        dict set Rooms($roomJid) nextPing \
+            [expr {[clock milliseconds] + $PingIdleMs}]
+    }
+
+    method EnsurePingTimer {} {
+        if {$PingTimer ne ""} return
+        set PingTimer [after $PingTickMs [mymethod PingTick]]
+    }
+
+    method CancelPingTimer {} {
+        if {$PingTimer ne ""} {
+            after cancel $PingTimer
+            set PingTimer ""
+        }
+    }
+
+    # Ping each joined room that is due and not already being pinged; keep
+    # ticking while any room is joined.
+    method PingTick {} {
+        set PingTimer ""
+        set now [clock milliseconds]
+        set any 0
+        foreach roomJid [array names Rooms] {
+            if {![dict get $Rooms($roomJid) joined]} continue
+            set any 1
+            if {[dict get $Rooms($roomJid) pinging]} continue
+            if {$now >= [dict get $Rooms($roomJid) nextPing]} {
+                $self SelfPing $roomJid
+            }
+        }
+        if {$any} { $self EnsurePingTimer }
+    }
+
+    method SelfPing {roomJid} {
+        if {[dict get $Rooms($roomJid) pinging]} return
+        dict set Rooms($roomJid) pinging 1
+        set nick [dict get $Rooms($roomJid) nick]
+        $client iq request -type get -to ${roomJid}/${nick} \
+            -payload [j ping -ns urn:xmpp:ping] \
+            -command [mymethod OnSelfPingResult $roomJid \
+                [dict get $Rooms($roomJid) serial]]
+    }
+
+    method OnSelfPingResult {roomJid serial stanza} {
+        # The room may have been left (by us or a later <Left>), or left
+        # and joined again, while the ping was in flight.
+        if {![info exists Rooms($roomJid)]
+                || [dict get $Rooms($roomJid) serial] != $serial} return
+        dict set Rooms($roomJid) pinging 0
+        set type_ [xsearch $stanza -get @type]
+        if {$type_ ne "error"} {
+            $self Touch $roomJid
+            return
+        }
+
+        set condition [dict get [stanza_error $stanza] condition]
+        switch -- $condition {
+            service-unavailable -
+            feature-not-implemented {
+                # The room passed the ping on to another client of ours,
+                # which does not answer pings: we are that occupant.
+                $self Touch $roomJid
+            }
+            item-not-found {
+                # Still joined, the nick changed under us (another client
+                # of ours renamed the shared occupant; its presence tells
+                # the new one) -- or the room is gone, which answers the
+                # same (a temporary room after a server restart). The
+                # room's disco#info tells the two apart.
+                jlog debug "$roomJid: self-ping answered item-not-found; asking the room"
+                dict set Rooms($roomJid) pinging 1
+                $client iq request -type get -to $roomJid \
+                    -payload [j query -ns http://jabber.org/protocol/disco#info] \
+                    -command [mymethod OnSelfPingRoomCheck $roomJid $serial]
+            }
+            remote-server-not-found -
+            remote-server-timeout {
+                # Transient; do not declare the room lost over a network
+                # blip the server itself couldn't resolve. Ask again soon.
+                dict set Rooms($roomJid) nextPing \
+                    [expr {[clock milliseconds] + $PingRetryMs}]
+                $self EnsurePingTimer
+            }
+            default {
+                # not-acceptable (the room does not have us) and anything
+                # else unexpected both mean the room does not consider us
+                # present any more.
+                jlog inform "$roomJid: self-ping answered $condition; we are out"
+                $self SelfLeft $roomJid 1 {}
+            }
+        }
+    }
+
+    # The room's disco#info after a self-ping's item-not-found: the room
+    # missing too (item-not-found, gone) means it is gone and we with it;
+    # anything else, the room is there and has us under another nick.
+    method OnSelfPingRoomCheck {roomJid serial stanza} {
+        if {![info exists Rooms($roomJid)]
+                || [dict get $Rooms($roomJid) serial] != $serial} return
+        dict set Rooms($roomJid) pinging 0
+        if {[xsearch $stanza -get @type] eq "error"
+                && [dict get [stanza_error $stanza] condition] in {item-not-found gone}} {
+            jlog inform "$roomJid: the room is gone; we are out"
+            $self SelfLeft $roomJid 1 {}
+            return
+        }
+        $self Touch $roomJid
+    }
+
+    # =====================================================================
+    # Room information (XEP-0045 6.4: the room's disco#info)
+    # =====================================================================
+    # Asked on joining (before the join presence), again once in when the
+    # room did not answer then (a room the join creates), and whenever the
+    # room says its configuration changed. Each answer is told as
+    # <RoomInfo> and kept for room_info.
+
+    method FetchRoomInfo {roomJid} {
+        if {![info exists Rooms($roomJid)]} return
+        if {[dict get $Rooms($roomJid) infoPending]} return
+        dict set Rooms($roomJid) infoPending 1
+        $client iq request -type get -to $roomJid \
+            -payload [j query -ns http://jabber.org/protocol/disco#info] \
+            -command [mymethod OnRoomInfo $roomJid [dict get $Rooms($roomJid) serial]]
+    }
+
+    method OnRoomInfo {roomJid serial stanza} {
+        if {![info exists Rooms($roomJid)]
+                || [dict get $Rooms($roomJid) serial] != $serial} return
+        dict set Rooms($roomJid) infoPending 0
+        if {[xsearch $stanza -get @type] ne "result"} {
+            jlog debug "$roomJid: disco#info answered\
+                [dict get [stanza_error $stanza] condition]"
+            return
+        }
+        set query [lindex [xsearch $stanza query -ns http://jabber.org/protocol/disco#info] 0]
+        if {$query eq ""} return
+        set name ""
+        xsearch $query identity -script i {
+            if {[xsearch $i -get @category] eq "conference" && $name eq ""} {
+                set name [xsearch $i -get @name]
+            }
+        }
+        set form {}
+        foreach x [xsearch $query x -ns jabber:x:data] {
+            if {[xsearch $x field @var FORM_TYPE value -get body]
+                    eq "http://jabber.org/protocol/muc#roominfo"} {
+                set form [::tacky::forms::parse $x]
+                break
+            }
+        }
+        set trusted [$self TrustsOccupantId $roomJid]
+        dict set Rooms($roomJid) info [dict create fetched 1 \
+            features [lsort -unique [xsearch $query feature -gather @var]] \
+            name $name form $form]
+        $client emit muc <RoomInfo> -jid $roomJid -info [$self RoomInfoOf $roomJid]
+        $self CheckAvatar $roomJid $form
+        # The occupants' ids were withheld until the room vouched for them.
+        if {!$trusted && [$self TrustsOccupantId $roomJid]} {
+            dict for {onick occ} [dict get $Rooms($roomJid) occupants] {
+                $client emit muc <Presence> -jid $roomJid -nick $onick \
+                    -occupant [$self WithCaps $roomJid $occ]
+            }
+        }
+    }
+
+    # XEP-0486: the room's disco#info names its avatar's hash in
+    # muc#roominfo_avatarhash (empty for none), which the avatar module
+    # weighs as it does a presence's vcard-temp:x:update: fetched when new
+    # (and the room is shown), forgotten when gone. A room that does not
+    # say is asked for its vCard when a 104 may have changed it.
+    method CheckAvatar {roomJid form} {
+        set recheck [dict getdef $Rooms($roomJid) avatarCheck 0]
+        dict set Rooms($roomJid) avatarCheck 0
+        set hashes {}
+        set named 0
+        if {$form ne ""} {
+            foreach f [dict get $form fields] {
+                if {[dict get $f var] eq "muc#roominfo_avatarhash"} {
+                    set named 1
+                    set hashes [dict get $f value]
+                }
+            }
+        }
+        if {$named} {
+            set hash [string tolower [string trim [lindex $hashes 0]]]
+            if {$hash ne "" && ![regexp {^[0-9a-f]{40}$} $hash]} return
+            $client avatar OnVCardPresence $roomJid [j presence -from $roomJid {
+                j x -ns vcard-temp:x:update {
+                    j photo -body $hash
+                }
+            }]
+        } elseif {$recheck} {
+            $client avatar FetchVCard $roomJid
+        }
+    }
+
+    # The values of the muc#roominfo field $var, or {} when absent.
+    method RoomInfoField {form var} {
+        if {$form eq ""} { return {} }
+        foreach f [dict get $form fields] {
+            if {[dict get $f var] eq $var} { return [dict get $f value] }
+        }
+        return {}
+    }
+
+    method RoomInfoOf {roomJid} {
+        set info [dict create fetched 0 features {} name "" form {}]
+        if {[info exists Rooms($roomJid)]} {
+            set info [dict get $Rooms($roomJid) info]
+        }
+        set f [dict get $info features]
+        set form [dict get $info form]
+        set occupants [lindex [$self RoomInfoField $form muc#roominfo_occupants] 0]
+        if {![string is entier -strict $occupants]} { set occupants "" }
+        set out [dict create \
+            jid $roomJid \
+            fetched [dict get $info fetched] \
+            name [dict get $info name] \
+            description [lindex [$self RoomInfoField $form muc#roominfo_description] 0] \
+            features $f \
+            members_only [expr {"muc_membersonly" in $f}] \
+            non_anonymous [expr {"muc_nonanonymous" in $f}] \
+            moderated [expr {"muc_moderated" in $f}] \
+            password_protected [expr {"muc_passwordprotected" in $f}] \
+            persistent [expr {"muc_persistent" in $f}] \
+            public [expr {"muc_public" in $f}] \
+            occupant_id [expr {"urn:xmpp:occupant-id:0" in $f}] \
+            moderation [expr {"urn:xmpp:message-moderate:1" in $f
+                              || "urn:xmpp:message-moderate:0" in $f}] \
+            archived [expr {"urn:xmpp:mam:2" in $f}] \
+            occupants $occupants \
+            lang [lindex [$self RoomInfoField $form muc#roominfo_lang] 0] \
+            contacts [$self RoomInfoField $form muc#roominfo_contactjid] \
+            avatar_hash [lindex [$self RoomInfoField $form muc#roominfo_avatarhash] 0]]
+        if {$form ne ""} { dict set out form $form }
+        return $out
+    }
+
+    # Whether the room advertises $feature; 1 while its disco#info is not
+    # in (the room itself refuses what it does not do).
+    method MayHave {roomJid feature} {
+        set roomJid [jid norm $roomJid]
+        if {![info exists Rooms($roomJid)]} { return 1 }
+        set info [dict get $Rooms($roomJid) info]
+        if {![dict get $info fetched]} { return 1 }
+        expr {$feature in [dict get $info features]}
+    }
+
+    # members -jid $room: everyone with an affiliation, as
+    # {{jid J affiliation A nick N} ...} -- the owner, admin and member
+    # lists asked together (XEP-0045 9.5, 10.5, 10.8), which is who can
+    # read a members-only room's messages. A list the room will not show
+    # us is left out; only when all three are refused is it an error.
+    # -withrefused 1 (for taco_omemo, not the wire) calls -command with a
+    # second argument, how many of the three lists were refused, since a
+    # list left out is a reader not encrypted to.
+    method members {args} {
+        array set opts {-command "" -onerror "" -withrefused 0}
+        array set opts $args
+        set roomJid [jid norm $opts(-jid)]
+        set tag [incr MembersSerial]
+        set MembersPending($tag) [dict create left 3 items {} error "" \
+            command $opts(-command) onerror $opts(-onerror) \
+            withrefused $opts(-withrefused)]
+        foreach affil {owner admin member} {
+            $client iq request -type get -to $roomJid \
+                -command [mymethod OnMembersList $tag] \
+                -payload [j query -ns http://jabber.org/protocol/muc#admin {
+                    j item -affiliation $affil
+                }]
+        }
+    }
+
+    method OnMembersList {tag stanza} {
+        if {![info exists MembersPending($tag)]} return
+        set st $MembersPending($tag)
+        dict incr st left -1
+        if {[xsearch $stanza -get @type] eq "error"} {
+            if {[dict get $st error] eq ""} {
+                dict set st error [$self ActionErrorText \
+                    [dict get [stanza_error $stanza] condition]]
+            }
+            dict set st failed [expr {[dict getdef $st failed 0] + 1}]
+        } else {
+            xsearch $stanza query item -script it {
+                set jid_ [xsearch $it -get @jid]
+                set affil [xsearch $it -get @affiliation]
+                if {$jid_ eq "" || ![jid valid $jid_]
+                        || $affil ni {owner admin member}} continue
+                dict lappend st items [dict create jid [jid norm [jid bare $jid_]] \
+                    affiliation $affil nick [xsearch $it -get @nick]]
+            }
+        }
+        if {[dict get $st left] > 0} {
+            set MembersPending($tag) $st
+            return
+        }
+        unset MembersPending($tag)
+        if {[dict getdef $st failed 0] == 3} {
+            if {[dict get $st onerror] ne ""} {
+                {*}[dict get $st onerror] [dict get $st error]
+            }
+            return
+        }
+        # One entry per JID, the highest affiliation winning.
+        set rank {owner 3 admin 2 member 1}
+        set byJid [dict create]
+        foreach it [dict get $st items] {
+            set j_ [dict get $it jid]
+            if {![dict exists $byJid $j_] || [dict get $rank [dict get $it affiliation]]
+                    > [dict get $rank [dict get [dict get $byJid $j_] affiliation]]} {
+                dict set byJid $j_ $it
+            }
+        }
+        if {[dict get $st command] ne ""} {
+            if {[dict get $st withrefused]} {
+                {*}[dict get $st command] [dict values $byJid] [dict getdef $st failed 0]
+            } else {
+                {*}[dict get $st command] [dict values $byJid]
+            }
+        }
+    }
+
+    # =====================================================================
+    # Joining / Leaving
+    # =====================================================================
+
+    # join answers -command with {jid nick} once the room takes us in, and
+    # -onerror with the refusal's text -- or after JoinTimeoutMs without an
+    # answer, when the join is given up (an unavailable presence, in case
+    # the room is only slow) and <Error> says remote-server-timeout.
+    method join {args} {
+        array set opts {-password "" -history {} -command "" -onerror ""}
+        array set opts $args
+        set opts(-jid) [jid norm $opts(-jid)]
+        set historyAttrs [$self HistoryAttrs $opts(-history)]
+        # Not thrown: bookmarks joins every autojoin room in one loop, and
+        # one bad row must not keep the others out.
+        if {$opts(-nick) eq "" || ![jid valid $opts(-jid)/$opts(-nick)]} {
+            jlog warn "muc join: \"$opts(-nick)\" is no nick for $opts(-jid)"
+            if {$opts(-onerror) ne ""} {
+                {*}$opts(-onerror) "Invalid nickname"
+            }
+            $client emit muc <Error> -jid $opts(-jid) -error jid-malformed -stanza ""
+            return
+        }
+
+        # Initialize room tracking state
+        $self CancelJoinTimer $opts(-jid)
+        set Rooms($opts(-jid)) [dict create \
+            nick $opts(-nick) myOccupantId "" subject "" joined 0 \
+            leaving 0 occupants [dict create] \
+            serial [incr JoinSerial] pinging 0 nextPing 0 \
+            info [dict create fetched 0 features {} name "" form {}] \
+            infoPending 0]
+
+        unset -nocomplain JoinCallbacks($opts(-jid))
+        if {$opts(-command) ne "" || $opts(-onerror) ne ""} {
+            set JoinCallbacks($opts(-jid)) [list $opts(-command) $opts(-onerror)]
+        }
+        set JoinTimers($opts(-jid)) \
+            [after $JoinTimeoutMs [mymethod JoinTimedOut $opts(-jid)]]
+
+        # The room's disco#info before the presence, so the answer is in
+        # before the room's first message: what it vouches for (XEP-0421
+        # occupant ids) decides how those are read. A room this join
+        # creates answers item-not-found; it is asked again once in.
+        $self FetchRoomInfo $opts(-jid)
+
+        # Build <x xmlns='muc'> with optional children
+        set mucChildren {}
+        if {$opts(-password) ne ""} {
+            lappend mucChildren password $opts(-password)
+        }
+
+        $client write [j presence -to $opts(-jid)/$opts(-nick) {
+            j x -ns http://jabber.org/protocol/muc {
+                if {$mucChildren ne ""} {
+                    foreach {ctag cval} $mucChildren {
+                        j $ctag -body $cval
+                    }
+                }
+                if {$historyAttrs ne ""} {
+                    j history {*}$historyAttrs
+                }
+            }
+        }]
+
+        $client emit muc <Joining> -jid $opts(-jid)
+    }
+
+    # -history's {maxstanzas maxchars seconds since} as <history/>
+    # attributes. The keys become XML attribute names, so only these four
+    # are accepted, each with a value of its kind.
+    method HistoryAttrs {history} {
+        if {[catch {dict size $history}]} {
+            error "muc join: -history is not an object"
+        }
+        set attrs {}
+        dict for {k v} $history {
+            switch -- $k {
+                maxstanzas - maxchars - seconds {
+                    if {![string is entier -strict $v] || $v < 0} {
+                        error "muc join: history $k must be a count, not \"$v\""
+                    }
+                    lappend attrs -$k [expr {entier($v)}]
+                }
+                since {
+                    if {![regexp {^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$} $v]} {
+                        error "muc join: history since must be an XEP-0082 date and time, not \"$v\""
+                    }
+                    lappend attrs -since $v
+                }
+                default {
+                    error "muc join: history has no field \"$k\""
+                }
+            }
+        }
+        return $attrs
+    }
+
+    method CancelJoinTimer {roomJid} {
+        if {[info exists JoinTimers($roomJid)]} {
+            after cancel $JoinTimers($roomJid)
+            unset JoinTimers($roomJid)
+        }
+    }
+
+    # A XEP-0158 CAPTCHA from a room we are joining holds the join until
+    # the user answers (captcha.tcl): its timer is put off to $ms (the
+    # challenge's own lifetime) rather than giving the join up at
+    # JoinTimeoutMs while the user is still reading the image.
+    method HoldJoin {roomJid ms} {
+        if {![info exists JoinTimers($roomJid)]} return
+        after cancel $JoinTimers($roomJid)
+        jlog debug "$roomJid: the join waits on a CAPTCHA"
+        set JoinTimers($roomJid) [after $ms [mymethod JoinTimedOut $roomJid]]
+    }
+
+    # The challenge was answered or dropped: the join waits the usual
+    # time for the room again.
+    method ResumeJoin {roomJid} {
+        if {![info exists JoinTimers($roomJid)]} return
+        after cancel $JoinTimers($roomJid)
+        set JoinTimers($roomJid) \
+            [after $JoinTimeoutMs [mymethod JoinTimedOut $roomJid]]
+    }
+
+    # The room never answered the join: tell the caller and the listeners
+    # (bookmarks shows "Room server unreachable"), and take the request
+    # back, so a room that was only slow does not keep us as a ghost.
+    method JoinTimedOut {roomJid} {
+        unset -nocomplain JoinTimers($roomJid)
+        if {![info exists Rooms($roomJid)]
+                || [dict get $Rooms($roomJid) joined]} return
+        set nick [dict get $Rooms($roomJid) nick]
+        jlog inform "$roomJid: no answer to the join after [expr {$JoinTimeoutMs / 1000}] s"
+        $client write [j presence -to $roomJid/$nick -type unavailable]
+        $self FailJoin $roomJid "The room did not answer"
+        $self CleanupRoom $roomJid
+        $client emit muc <Error> -jid $roomJid -error remote-server-timeout -stanza ""
+    }
+
+    # Answer a pending join's -onerror, once.
+    method FailJoin {roomJid text} {
+        $self CancelJoinTimer $roomJid
+        if {![info exists JoinCallbacks($roomJid)]} return
+        lassign $JoinCallbacks($roomJid) _ onerror
+        unset JoinCallbacks($roomJid)
+        if {$onerror ne ""} { {*}$onerror $text }
+    }
+
+    method leave {args} {
+        array set opts {-status ""}
+        array set opts $args
+        set opts(-jid) [jid norm $opts(-jid)]
+
+        if {![info exists Rooms($opts(-jid))]} return
+        set nick [dict get $Rooms($opts(-jid)) nick]
+        # The room's unavailable echo is identical whether we left or were
+        # put out, so record that we asked.
+        dict set Rooms($opts(-jid)) leaving 1
+
+        if {$opts(-status) ne ""} {
+            $client write [j presence -to $opts(-jid)/$nick -type unavailable {
+                j status -body $opts(-status)
+            }]
+        } else {
+            $client write [j presence -to $opts(-jid)/$nick -type unavailable]
+        }
+    }
+
+    method nick {args} {
+        array set opts $args
+        set opts(-jid) [jid norm $opts(-jid)]
+        $client write [j presence -to $opts(-jid)/$opts(-nick)]
+    }
+
+    method status {args} {
+        array set opts {-show "" -status ""}
+        array set opts $args
+        set opts(-jid) [jid norm $opts(-jid)]
+
+        if {![info exists Rooms($opts(-jid))]} return
+        set nick [dict get $Rooms($opts(-jid)) nick]
+
+        $client write [j presence -to $opts(-jid)/$nick {
+            if {$opts(-show) ne ""} {
+                j show -body $opts(-show)
+            }
+            if {$opts(-status) ne ""} {
+                j status -body $opts(-status)
+            }
+        }]
+    }
+
+    # =====================================================================
+    # Messaging
+    # =====================================================================
+
+    method say {args} {
+        array set opts $args
+        $client message send -chat $opts(-jid)?join -body $opts(-body)
+    }
+
+    method pm {args} {
+        array set opts $args
+        $client write [j message -to $opts(-jid) -type chat {
+            j body -body $opts(-body)
+            j x -ns http://jabber.org/protocol/muc#user
+        }]
+    }
+
+    method subject {args} {
+        array set opts $args
+        $client write [j message -to $opts(-jid) -type groupchat {
+            j subject -body $opts(-body)
+        }]
+    }
+
+    # =====================================================================
+    # Invitations
+    # =====================================================================
+
+    method invite {args} {
+        array set opts {-reason ""}
+        array set opts $args
+
+        $client write [j message -to $opts(-jid) {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j invite -to $opts(-to) {
+                    if {$opts(-reason) ne ""} {
+                        j reason -body $opts(-reason)
+                    }
+                }
+            }
+        }]
+    }
+
+    # XEP-0249: invite $to straight to the room, not through it. The room
+    # never hears of it, so it grants nothing (a members-only room needs
+    # the owner's affiliation or a mediated invite for that); `continue`
+    # says the room carries on the 1:1 conversation of `thread`.
+    method direct_invite {args} {
+        array set opts {-reason "" -password "" -continue 0 -thread ""}
+        array set opts $args
+        set room [jid norm $opts(-jid)]
+        if {![jid valid $room] || [jid username $room] eq ""
+                || [jid resource $room] ne "" || [jid query $room] ne ""} {
+            error "muc direct_invite: \"$opts(-jid)\" is not a room's bare JID"
+        }
+        if {![jid valid $opts(-to)] || [jid query $opts(-to)] ne ""} {
+            error "muc direct_invite: \"$opts(-to)\" is not a JID"
+        }
+        if {![string is boolean -strict $opts(-continue)]} {
+            error "muc direct_invite: -continue is true or false, not \"$opts(-continue)\""
+        }
+        set attrs [list -jid $room]
+        if {$opts(-password) ne ""} { lappend attrs -password $opts(-password) }
+        if {$opts(-reason) ne ""} { lappend attrs -reason $opts(-reason) }
+        if {$opts(-continue)} { lappend attrs -continue true }
+        if {$opts(-thread) ne ""} { lappend attrs -thread $opts(-thread) }
+        $client write [j message -to $opts(-to) {
+            j x -ns jabber:x:conference {*}$attrs
+        }]
+    }
+
+    method decline {args} {
+        array set opts {-reason ""}
+        array set opts $args
+
+        $client write [j message -to $opts(-jid) {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j decline -to $opts(-to) {
+                    if {$opts(-reason) ne ""} {
+                        j reason -body $opts(-reason)
+                    }
+                }
+            }
+        }]
+    }
+
+    # =====================================================================
+    # Voice
+    # =====================================================================
+
+    method request_voice {args} {
+        set jid [dict get $args -jid]
+        $client write [j message -to $jid {
+            j x -ns jabber:x:data -type submit {
+                j field -var FORM_TYPE {
+                    j value -body http://jabber.org/protocol/muc#request
+                }
+                j field -var muc#role -type list-single -label {Requested role} {
+                    j value -body participant
+                }
+            }
+        }]
+    }
+
+    # A moderator's answer to a <VoiceRequest> (XEP-0045 8.6): the request
+    # form back to the room, with muc#request_allow saying whether the
+    # requester gets voice. The room grants it, and the requester's
+    # presence then shows the new role; a denial changes nothing.
+    method answer_voice_request {args} {
+        array set opts {-requester ""}
+        array set opts $args
+        if {![string is boolean -strict $opts(-allow)]} {
+            error "muc answer_voice_request: -allow is true or false, not \"$opts(-allow)\""
+        }
+        if {$opts(-nick) eq ""} {
+            error "muc answer_voice_request: the requester's -nick is needed"
+        }
+        set allow [expr {$opts(-allow) ? "true" : "false"}]
+        $client write [j message -to [jid norm $opts(-jid)] {
+            j x -ns jabber:x:data -type submit {
+                j field -var FORM_TYPE {
+                    j value -body http://jabber.org/protocol/muc#request
+                }
+                j field -var muc#role {
+                    j value -body participant
+                }
+                if {$opts(-requester) ne ""} {
+                    j field -var muc#jid {
+                        j value -body $opts(-requester)
+                    }
+                }
+                j field -var muc#roomnick {
+                    j value -body $opts(-nick)
+                }
+                j field -var muc#request_allow {
+                    j value -body $allow
+                }
+            }
+        }]
+    }
+
+    # =====================================================================
+    # Role management (by nick, muc#admin)
+    # =====================================================================
+
+    method kick {args} {
+        $self role {*}[dict set args -role none]
+    }
+
+    method role {args} {
+        array set opts {-reason "" -command "" -onerror ""}
+        array set opts $args
+
+        set itemAttrs [list -nick $opts(-nick) -role $opts(-role)]
+
+        $client iq request -type set -to $opts(-jid) \
+            -command [mymethod OnActionResult $opts(-command) $opts(-onerror)] \
+            -payload [j query -ns http://jabber.org/protocol/muc#admin {
+                j item {*}$itemAttrs {
+                    if {$opts(-reason) ne ""} {
+                        j reason -body $opts(-reason)
+                    }
+                }
+            }]
+    }
+
+    # =====================================================================
+    # Affiliation management (by bare JID, muc#admin)
+    # =====================================================================
+
+    method affiliation {args} {
+        array set opts {-reason "" -nick "" -command "" -onerror ""}
+        array set opts $args
+
+        set itemAttrs [list -jid $opts(-target) -affiliation $opts(-affiliation)]
+        if {$opts(-nick) ne ""} {
+            lappend itemAttrs -nick $opts(-nick)
+        }
+
+        $client iq request -type set -to $opts(-jid) \
+            -command [mymethod OnActionResult $opts(-command) $opts(-onerror)] \
+            -payload [j query -ns http://jabber.org/protocol/muc#admin {
+                j item {*}$itemAttrs {
+                    if {$opts(-reason) ne ""} {
+                        j reason -body $opts(-reason)
+                    }
+                }
+            }]
+    }
+
+    # =====================================================================
+    # List queries
+    # =====================================================================
+
+    method get_list {args} {
+        array set opts {-command "" -onerror ""}
+        array set opts $args
+
+        lassign [$self ListQuerySpec $opts(-what)] attr val
+
+        $client iq request -type get -to $opts(-jid) \
+            -command [mymethod OnListResult $opts(-command) $opts(-onerror)] \
+            -payload [j query -ns http://jabber.org/protocol/muc#admin {
+                j item -$attr $val
+            }]
+    }
+
+    # =====================================================================
+    # Room configuration (muc#owner)
+    # =====================================================================
+
+    method config_get {args} {
+        array set opts {-command "" -onerror ""}
+        array set opts $args
+
+        $client iq request -type get -to $opts(-jid) \
+            -command [mymethod OnConfigGetResult $opts(-command) $opts(-onerror)] \
+            -payload [j query -ns http://jabber.org/protocol/muc#owner]
+    }
+
+    method config_set {args} {
+        array set opts {-form "" -command "" -onerror ""}
+        array set opts $args
+
+        $client iq request -type set -to $opts(-jid) \
+            -command [mymethod OnOwnerResult [jid norm $opts(-jid)] $opts(-command) $opts(-onerror)] \
+            -payload [j query -ns http://jabber.org/protocol/muc#owner {
+                j #as-is [::tacky::forms::serialize $opts(-form)]
+            }]
+    }
+
+    method config_cancel {args} {
+        array set opts {-command "" -onerror ""}
+        array set opts $args
+
+        $client iq request -type set -to $opts(-jid) \
+            -command [mymethod OnActionResult $opts(-command) $opts(-onerror)] \
+            -payload [j query -ns http://jabber.org/protocol/muc#owner {
+                j x -ns jabber:x:data -type cancel
+            }]
+    }
+
+    method create_instant {args} {
+        array set opts {-command "" -onerror ""}
+        array set opts $args
+
+        $client iq request -type set -to $opts(-jid) \
+            -command [mymethod OnOwnerResult [jid norm $opts(-jid)] $opts(-command) $opts(-onerror)] \
+            -payload [j query -ns http://jabber.org/protocol/muc#owner {
+                j x -ns jabber:x:data -type submit
+            }]
+    }
+
+    # =====================================================================
+    # Room destruction (muc#owner)
+    # =====================================================================
+
+    method destroy_room {args} {
+        array set opts {-altRoom "" -reason "" -password "" -command "" -onerror ""}
+        array set opts $args
+
+        set destroyAttrs {}
+        if {$opts(-altRoom) ne ""} {
+            set destroyAttrs [list -jid $opts(-altRoom)]
+        }
+
+        # OnActionResult, like every muc#owner and muc#admin change: a
+        # destroy the server refuses comes back as an <iq type='error'>, and
+        # handing that to -command reports the room as destroyed.
+        # anotherim-desktop believes it -- MucRoomModel treats any result for
+        # an action token as the action having gone through, and only an
+        # error reply raises actionFailed.
+        $client iq request -type set -to $opts(-jid) \
+            -command [mymethod OnActionResult $opts(-command) $opts(-onerror)] \
+            -payload [j query -ns http://jabber.org/protocol/muc#owner {
+                j destroy {*}$destroyAttrs {
+                    if {$opts(-reason) ne ""} {
+                        j reason -body $opts(-reason)
+                    }
+                    if {$opts(-password) ne ""} {
+                        j password -body $opts(-password)
+                    }
+                }
+            }]
+    }
+
+    # =====================================================================
+    # The room's avatar (XEP-0486: the PHOTO of the room's vCard)
+    # =====================================================================
+
+    # set_avatar -jid $room ?-data $bytes? ?-type $mime?: an owner sets
+    # (or, with no -data, removes) the room's avatar. The room's vCard is
+    # read first, so whatever else it holds stays; then it is stored
+    # whole with the new PHOTO. The room tells its occupants (a 104, a
+    # presence with the new hash); our own copy is read back at once.
+    method set_avatar {args} {
+        array set opts {-data "" -type image/png -command "" -onerror ""}
+        array set opts $args
+        set roomJid [jid norm $opts(-jid)]
+        if {[string length $opts(-data)] > $AvatarMaxBytes} {
+            error "The image is too large for a room avatar"
+        }
+        if {$opts(-data) ne "" && ![regexp {^image/[A-Za-z0-9.+-]+$} $opts(-type)]} {
+            error "muc set_avatar: \"$opts(-type)\" is not an image type"
+        }
+        $client iq request -type get -to $roomJid -payload [j vCard -ns vcard-temp] \
+            -command [mymethod OnRoomVCard $roomJid $opts(-data) $opts(-type) \
+                $opts(-command) $opts(-onerror)]
+    }
+
+    method OnRoomVCard {roomJid data mimeType command onerror stanza} {
+        set children {}
+        if {[xsearch $stanza -get @type] eq "result"} {
+            set vcard [lindex [xsearch $stanza vCard -ns vcard-temp] 0]
+            if {$vcard ne ""} {
+                foreach child [dict get $vcard children] {
+                    if {[dict get $child tag] ne "PHOTO"} { lappend children $child }
+                }
+            }
+        } elseif {[dict get [stanza_error $stanza] condition] ni {item-not-found service-unavailable}} {
+            # A room with no vCard yet answers one of those; anything else
+            # (forbidden) will refuse the store as well.
+            $self ReportActionError $onerror $stanza
+            return
+        }
+        set b64 [binary encode base64 $data]
+        $client iq request -type set -to $roomJid \
+            -command [mymethod OnRoomAvatarSet $roomJid [expr {$data eq ""}] $command $onerror] \
+            -payload [j vCard -ns vcard-temp {
+                foreach child $children { j #as-is $child }
+                if {$data ne ""} {
+                    j PHOTO {
+                        j TYPE -body $mimeType
+                        j BINVAL -body $b64
+                    }
+                }
+            }]
+    }
+
+    method OnRoomAvatarSet {roomJid removed command onerror stanza} {
+        if {[$self ReportActionError $onerror $stanza]} return
+        if {$removed} {
+            $client avatar Forget $roomJid
+        } else {
+            $client avatar FetchVCard $roomJid
+        }
+        if {$command ne ""} { {*}$command "" }
+    }
+
+    # =====================================================================
+    # Registration (jabber:iq:register)
+    # =====================================================================
+
+    method register_get {args} {
+        array set opts {-command "" -onerror ""}
+        array set opts $args
+
+        $client iq request -type get -to $opts(-jid) \
+            -command [mymethod OnConfigGetResult $opts(-command) $opts(-onerror)] \
+            -payload [j query -ns jabber:iq:register]
+    }
+
+    method register_set {args} {
+        array set opts {-form "" -command "" -onerror ""}
+        array set opts $args
+
+        $client iq request -type set -to $opts(-jid) \
+            -command [mymethod OnActionResult $opts(-command) $opts(-onerror)] \
+            -payload [j query -ns jabber:iq:register {
+                j #as-is [::tacky::forms::serialize $opts(-form)]
+            }]
+    }
+
+    # =====================================================================
+    # Discovery helpers
+    # =====================================================================
+
+    method discover_rooms {args} {
+        array set opts {-command "" -onerror ""}
+        array set opts $args
+
+        $client iq request -type get -to $opts(-jid) \
+            -command [mymethod OnDiscoverRoomsResult $opts(-command) $opts(-onerror)] \
+            -payload [j query -ns http://jabber.org/protocol/disco#items]
+    }
+
+    method reserved_nick {args} {
+        array set opts {-command ""}
+        array set opts $args
+
+        $client iq request -type get -to $opts(-jid) \
+            -command [mymethod OnReservedNickResult $opts(-command)] \
+            -payload [j query -ns http://jabber.org/protocol/disco#info \
+                -node x-roomuser-item]
+    }
+
+    # =====================================================================
+    # Local state queries
+    # =====================================================================
+
+    tackymethod get_subject {args} {
+        set jid [jid norm [dict get $args -jid]]
+        if {![info exists Rooms($jid)]} {return ""}
+        return [dict get $Rooms($jid) subject]
+    }
+
+    tackymethod occupants {args} {
+        set jid [jid norm [dict get $args -jid]]
+        if {![info exists Rooms($jid)]} {return {}}
+        set result {}
+        dict for {nick occ} [dict get $Rooms($jid) occupants] {
+            lappend result [$self WithCaps $jid $occ]
+        }
+        return $result
+    }
+
+    tackymethod occupant {args} {
+        array set opts $args
+        set opts(-jid) [jid norm $opts(-jid)]
+        if {![info exists Rooms($opts(-jid))]} {return ""}
+        set occs [dict get $Rooms($opts(-jid)) occupants]
+        if {[dict exists $occs $opts(-nick)]} {
+            return [$self WithCaps $opts(-jid) [dict get $occs $opts(-nick)]]
+        }
+        return ""
+    }
+
+    tackymethod my_nick {args} {
+        set jid [jid norm [dict get $args -jid]]
+        if {![info exists Rooms($jid)]} {return ""}
+        return [dict get $Rooms($jid) nick]
+    }
+
+    # Our own XEP-0421 occupant-id in the room, captured from self-presence.
+    # Non-empty iff the room advertises urn:xmpp:occupant-id:0 (TrustsOccupantId)
+    # and stamped one on our presence; "" otherwise -- in a room that does
+    # not, an occupant-id is whatever the sender wrote.
+    tackymethod my_occupant_id {args} {
+        set jid [jid norm [dict get $args -jid]]
+        if {![$self TrustsOccupantId $jid]} {return ""}
+        return [dict get $Rooms($jid) myOccupantId]
+    }
+
+    # Whether the room vouches for XEP-0421 occupant ids: it advertises
+    # urn:xmpp:occupant-id:0, so it stamps every occupant's stanza and
+    # strips any the occupant put there itself. Anywhere else -- a room
+    # without the feature, or one whose disco#info has not answered -- an
+    # <occupant-id/> is the sender's own word, and taking it would let one
+    # occupant pass for another (an edit, a reaction, our own message).
+    method TrustsOccupantId {roomJid} {
+        set roomJid [jid norm $roomJid]
+        if {![info exists Rooms($roomJid)]} { return 0 }
+        set info [dict get $Rooms($roomJid) info]
+        expr {[dict get $info fetched]
+              && "urn:xmpp:occupant-id:0" in [dict get $info features]}
+    }
+
+    # The room's disco#info as a MucRoomInfo: what it is (members-only,
+    # non-anonymous, moderated, ...) and what it does. `fetched` is 0 until
+    # the room has answered, and then every other field is from its answer.
+    tackymethod room_info {args} {
+        $self RoomInfoOf [jid norm [dict get $args -jid]]
+    }
+
+    tackymethod my_role {args} {
+        $self MyOccupantField [jid norm [dict get $args -jid]] role
+    }
+
+    tackymethod my_affiliation {args} {
+        $self MyOccupantField [jid norm [dict get $args -jid]] affiliation
+    }
+
+    tackymethod have_voice {args} {
+        set role [$self MyOccupantField [jid norm [dict get $args -jid]] role]
+        expr {$role ne "" && $role ni {visitor none}}
+    }
+
+    tackymethod is_joined {args} {
+        set jid [jid norm [dict get $args -jid]]
+        if {![info exists Rooms($jid)]} {return 0}
+        return [dict get $Rooms($jid) joined]
+    }
+
+    # Whether $jid is a room this client is in, joining or leaving: the
+    # message module files an occupant's stanzas it gets under room/nick.
+    method IsKnown {jid} {
+        info exists Rooms([jid norm $jid])
+    }
+
+    tackymethod rooms {args} {
+        set result {}
+        foreach jid [array names Rooms] {
+            if {[dict get $Rooms($jid) joined]} {
+                lappend result $jid
+            }
+        }
+        return $result
+    }
+
+    # =====================================================================
+    # Internal: Presence handling
+    # =====================================================================
+
+    method OnPresence {stanza} {
+        set from [xsearch $stanza -get @from]
+        if {$from eq ""} return
+
+        if {![jid valid $from]} return
+        # The room's own presence, from its bare JID: how a room announces
+        # its avatar's hash (XEP-0486, XEP-0153's vcard-temp:x:update).
+        if {[jid resource $from] eq ""} {
+            set roomJid [jid norm $from]
+            if {![info exists Rooms($roomJid)]
+                    || [xsearch $stanza -get @type] ne ""} return
+            $self Touch $roomJid
+            $client avatar OnVCardPresence $roomJid $stanza
+            return
+        }
+
+        set roomJid [jid norm [jid bare $from]]
+        set nick [jid resource $from]
+
+        # Only process if we're tracking this room
+        if {![info exists Rooms($roomJid)]} return
+        $self Touch $roomJid
+
+        set type_ [xsearch $stanza -get @type]
+
+        # Handle error presences early
+        if {$type_ eq "error"} {
+            $self OnPresenceError $roomJid $nick $stanza
+            return
+        }
+
+        # Look for <x xmlns='muc#user'>
+        set mucX [xsearch $stanza x -ns http://jabber.org/protocol/muc#user]
+        if {[llength $mucX] == 0} return
+        set mucX [lindex $mucX 0]
+
+        if {$type_ eq "unavailable"} {
+            $self OnUnavailable $roomJid $nick $stanza $mucX
+            return
+        }
+
+        # Available presence
+        set codes [$self ParseStatusCodes $mucX]
+        set isSelf [expr {110 in $codes}]
+
+        if {$isSelf} {
+            $self OnSelfPresence $roomJid $nick $stanza $mucX $codes
+        } else {
+            $self OnOccupantPresence $roomJid $nick $stanza $mucX
+        }
+    }
+
+    method OnPresenceError {roomJid nick stanza} {
+        set errorType [xsearch $stanza error * -get tag]
+        if {$errorType eq ""} {
+            set errorType unknown
+        }
+
+        # A join still pending is refused (a refusal of a nick change or
+        # of a status in a room we are in leaves the join alone).
+        if {[info exists Rooms($roomJid)] && ![dict get $Rooms($roomJid) joined]} {
+            set text [dict get [stanza_error $stanza] text]
+            if {$text eq "" && [catch {$client bookmarks JoinErrorText $errorType} text]} {
+                set text "Could not join the room"
+            }
+            $self FailJoin $roomJid $text
+        }
+
+        # Clean up room tracking if we never joined
+        if {[info exists Rooms($roomJid)] && ![dict get $Rooms($roomJid) joined]} {
+            unset Rooms($roomJid)
+        }
+
+        $client emit muc <Error> -jid $roomJid -error $errorType -stanza $stanza
+    }
+
+    method OnSelfPresence {roomJid nick stanza mucX codes} {
+        set occupant [$self ParseItem $mucX $nick $stanza]
+
+        # Nick may have been rewritten by service (status 210)
+        dict set Rooms($roomJid) nick $nick
+        dict set Rooms($roomJid) occupants $nick $occupant
+
+        # Our own occupant-id is stable across nick changes, so capture it
+        # once; a stray self-presence without one must not clobber it.
+        set occId [xsearch $stanza occupant-id -ns urn:xmpp:occupant-id:0 -get @id]
+        if {$occId ne ""} {
+            dict set Rooms($roomJid) myOccupantId $occId
+        }
+
+        if {![dict get $Rooms($roomJid) joined]} {
+            # First self-presence = join complete
+            dict set Rooms($roomJid) joined 1
+            $self EnsurePingTimer
+
+            $self CancelJoinTimer $roomJid
+            if {[info exists JoinCallbacks($roomJid)]} {
+                set cmd [lindex $JoinCallbacks($roomJid) 0]
+                unset JoinCallbacks($roomJid)
+                if {$cmd ne ""} {
+                    {*}$cmd [dict create jid $roomJid nick $nick]
+                }
+            }
+
+            $client emit muc <Joined> -jid $roomJid -nick $nick
+
+            # A room this join created had nothing to describe before.
+            if {![dict get $Rooms($roomJid) info fetched]} {
+                $self FetchRoomInfo $roomJid
+            }
+
+            # Fetch room avatar for bookmark display
+            $client avatar ensureVCard $roomJid
+
+            # Status 201 = room was just created, needs configuration
+            if {201 in $codes} {
+                $client emit muc <RoomCreated> -jid $roomJid
+            }
+        }
+
+        $client avatar OnVCardPresence [xsearch $stanza -get @from] $stanza
+        $client emit muc <Presence> -jid $roomJid -nick $nick \
+            -occupant [$self WithCaps $roomJid $occupant]
+
+        # Every occupant's caps are relative to my role/affiliation, which may
+        # have just changed; refresh them all.
+        dict for {onick occ} [dict get $Rooms($roomJid) occupants] {
+            if {$onick eq $nick} continue
+            $client emit muc <Presence> -jid $roomJid -nick $onick \
+                -occupant [$self WithCaps $roomJid $occ]
+        }
+    }
+
+    method OnOccupantPresence {roomJid nick stanza mucX} {
+        set occs [dict get $Rooms($roomJid) occupants]
+        if {![dict exists $occs $nick]
+            && [dict size $occs] >= $MaxOccupants} {
+            jlog debug "muc: $roomJid at occupant cap\
+                ($MaxOccupants); dropping $nick"
+            return
+        }
+        set occupant [$self ParseItem $mucX $nick $stanza]
+        dict set Rooms($roomJid) occupants $nick $occupant
+        $client avatar OnVCardPresence [xsearch $stanza -get @from] $stanza
+        $client emit muc <Presence> -jid $roomJid -nick $nick \
+            -occupant [$self WithCaps $roomJid $occupant]
+    }
+
+    method OnUnavailable {roomJid nick stanza mucX} {
+        set codes [$self ParseStatusCodes $mucX]
+        set isSelf [expr {110 in $codes}]
+        set occupant [$self ParseItem $mucX $nick $stanza]
+
+        set actor [xsearch $mucX item actor -get @nick]
+        set reason [xsearch $mucX item reason -get body]
+
+        # Room destroyed
+        set destroyNode [xsearch $mucX destroy]
+        if {[llength $destroyNode] > 0} {
+            set destroyNode [lindex $destroyNode 0]
+            set altRoom [xsearch $destroyNode -get @jid]
+            set destroyReason [xsearch $destroyNode reason -get body]
+
+            $self CleanupRoom $roomJid
+            $client emit muc <Destroyed> -jid $roomJid -altRoom $altRoom -reason $destroyReason
+            return
+        }
+
+        # Nick change (status 303)
+        if {303 in $codes} {
+            set newNick [xsearch $mucX item -get @nick]
+            # Remove old nick from occupants
+            set occs [dict get $Rooms($roomJid) occupants]
+            dict unset occs $nick
+            dict set Rooms($roomJid) occupants $occs
+
+            if {$newNick ne "" && [jid valid $roomJid/$newNick]} {
+                if {$isSelf} {
+                    dict set Rooms($roomJid) nick $newNick
+                }
+                $client emit muc <NickChanged> -jid $roomJid -oldNick $nick -newNick $newNick -self $isSelf
+                return
+            }
+            # A 303 naming no new nick (or none a room could give) has
+            # nothing to rename to. Ours stays until the room's presence
+            # under the new one (with 110) sets it -- we are still in the
+            # room; another occupant's reads as a departure.
+            jlog debug "$roomJid: status 303 for $nick without a usable new nick"
+            if {$isSelf} return
+        }
+
+        # Remove from occupants
+        set occs [dict get $Rooms($roomJid) occupants]
+        dict unset occs $nick
+        dict set Rooms($roomJid) occupants $occs
+
+        # Kicked (307)
+        if {307 in $codes && !(333 in $codes)} {
+            $client emit muc <Kicked> -jid $roomJid -nick $nick -actor $actor -reason $reason
+        }
+
+        # Banned (301)
+        if {301 in $codes} {
+            $client emit muc <Banned> -jid $roomJid -nick $nick -actor $actor -reason $reason
+        }
+
+        if {$isSelf} {
+            $self SelfLeft $roomJid \
+                [expr {![dict get $Rooms($roomJid) leaving]}] $codes
+            return
+        }
+
+        $client emit muc <Unavailable> \
+            -jid $roomJid -nick $nick -reason $reason -codes $codes \
+            -occupant [$self Shown $roomJid $occupant]
+    }
+
+    # =====================================================================
+    # Internal: Message handling
+    # =====================================================================
+
+    # Returns 1 if the stanza was claimed (MUC message), 0 otherwise.
+    method OnMessage {stanza} {
+        set from [xsearch $stanza -get @from]
+        if {$from eq ""} { return 0 }
+
+        set type_ [xsearch $stanza -get @type]
+
+        # An error from a room we are in reports a failed delivery, not a
+        # message. Claim it: falling through reaches message.tcl, which files
+        # anything from a bare jid into a 1:1 chat - a phantom conversation
+        # with the room, holding whatever body the error echoed back.
+        if {$type_ eq "error" && [jid valid $from]} {
+            set errRoom [jid norm [jid bare $from]]
+            if {[info exists Rooms($errRoom)]} {
+                $self OnRoomError $errRoom $stanza
+                return 1
+            }
+        }
+
+        # What reaches us from outside a room's traffic -- a mediated
+        # invitation or a decline the room relays, a voice request, an
+        # affiliation change while we are out (XEP-0045 7.8, 8.6, 9.3), a
+        # direct invitation (XEP-0249) -- is a normal message. One of any
+        # other type is not taken for one: it goes where its type goes (a
+        # groupchat to its room, a headline or a chat to message.tcl and
+        # the stranger rule there, an error nowhere). The room-relayed ones
+        # come from the bare room JID: from room/nick they are an occupant's
+        # word, not the room's.
+        set plain [expr {$type_ in {"" normal}}]
+        set fromRoom [expr {$plain && [jid valid $from] && [jid resource $from] eq ""}]
+        set mucX [xsearch $stanza x -ns http://jabber.org/protocol/muc#user]
+        if {[llength $mucX] > 0} {
+            set mucX [lindex $mucX 0]
+
+            set inviteNodes [xsearch $mucX invite]
+            if {$fromRoom && [llength $inviteNodes] > 0} {
+                # The sent carbon of an invitation of ours.
+                if {[$self IsOwn $from]} { return 1 }
+                # Only the room vouches: the inner @from is the room's word
+                # when the room sent it, and anyone's when anyone did, so a
+                # contact named there proves nothing by itself.
+                if {[$self RoomKnownOrAdmitted $from $stanza]} {
+                    $self OnInvite $stanza $mucX 0
+                    return 1
+                }
+                # A room we do not know (members-only rooms invite this
+                # way, a contact's invitation to a new room among them):
+                # when it names a contact, the room is asked what it is, and
+                # a conference's invitation comes as a request for the host
+                # to accept or decline. Anything else meets the rule.
+                set inviter [xsearch [lindex $inviteNodes 0] -get @from]
+                if {[$self IsContact $inviter]} {
+                    $self VetInvite [jid norm $from] $stanza $mucX
+                    return 1
+                }
+                $self Stranger $from $stanza
+                return 1
+            }
+
+            set declineNodes [xsearch $mucX decline]
+            if {$fromRoom && [llength $declineNodes] > 0} {
+                if {[$self IsOwn $from]} { return 1 }
+                if {![$self RoomVouches $from $stanza]} { return 1 }
+                $self OnDecline $stanza $mucX
+                return 1
+            }
+        }
+
+        # XEP-0249 direct invitation: same <Invite> event as the mediated
+        # one above, since a frontend acts on either identically. A client
+        # may send it as a chat.
+        set directXNodes [xsearch $stanza x -ns jabber:x:conference]
+        if {$type_ in {"" normal chat} && [llength $directXNodes] > 0} {
+            # The sent carbon of our own invitation (direct_invite from
+            # another device, or this one) is no invitation to us.
+            if {[$self IsOwn $from]} { return 1 }
+            if {[$self Stranger $from $stanza]} { return 1 }
+            $self OnDirectInvite $stanza [lindex $directXNodes 0]
+            return 1
+        }
+
+        # Voice request form (message with x:data, FORM_TYPE=muc#request)
+        set xdataNodes [xsearch $stanza x -ns jabber:x:data]
+        if {$fromRoom && [llength $xdataNodes] > 0} {
+            set xdata [lindex $xdataNodes 0]
+            set formType [xsearch $xdata field @var FORM_TYPE value -get body]
+            if {$formType eq "http://jabber.org/protocol/muc#request"} {
+                if {[$self Stranger $from $stanza]} { return 1 }
+                $self OnVoiceRequest $stanza $xdata
+                return 1
+            }
+        }
+
+        # Groupchat messages
+        if {$type_ eq "groupchat"} {
+            if {![jid valid $from]} { return 1 }
+        set roomJid [jid norm [jid bare $from]]
+            set nick [jid resource $from]
+
+            # Drop groupchat from rooms we never requested to join
+            if {![info exists Rooms($roomJid)]} { return 1 }
+            $self Touch $roomJid
+
+            # Subject change: has <subject>, no <body>
+            set subjectText [xsearch $stanza subject -get body]
+            set subjectNodes [xsearch $stanza subject]
+            set bodyText [xsearch $stanza body -get body]
+
+            if {[llength $subjectNodes] > 0 && $bodyText eq ""} {
+                $self OnSubjectMessage $roomJid $nick $subjectText
+                return 1
+            }
+
+            # A bodyless groupchat message carrying an XEP-0444 <reactions>,
+            # an XEP-0424/0425 <retract> (moderation broadcast, or the legacy
+            # :0 one in an <apply-to/>) or an XEP-0085 chat state is
+            # forwarded too; ingestLive/Classify handle it. Other bodyless
+            # groupchat stanzas fall through to the status-code handling below.
+            set hasReactions [expr {[llength \
+                [xsearch $stanza reactions -ns urn:xmpp:reactions:0]] > 0}]
+            set hasRetract [expr {[llength \
+                [xsearch $stanza retract -ns urn:xmpp:message-retract:1]] > 0
+                || [llength [xsearch $stanza apply-to -ns urn:xmpp:fasten:0 \
+                    moderated -ns urn:xmpp:message-moderate:0]] > 0}]
+            set hasChatState [expr {[llength \
+                [xsearch $stanza * -ns http://jabber.org/protocol/chatstates]] > 0}]
+            # An OMEMO message may carry no body beside its ciphertext.
+            set hasOmemo [expr {[$client omemo FindEncrypted $stanza] ne ""}]
+            if {$bodyText ne "" || $hasReactions || $hasRetract || $hasChatState || $hasOmemo} {
+                $self OnGroupchatMessage $roomJid $nick $stanza
+                return 1
+            }
+
+            # An affiliation changed for someone not in the room: the room's
+            # own message, from its bare JID, naming them (what Prosody sends
+            # the occupants; XEP-0045 §9). Who reads a members-only room is
+            # what it says (taco_omemo).
+            if {$mucX ne "" && $nick eq "" && [$self RoomAffiliationNotice $roomJid $mucX]} {
+                return 1
+            }
+            # Config change notifications come as groupchat with muc#user status codes
+            if {$mucX ne ""} {
+                set codes [$self ParseStatusCodes $mucX]
+                if {[llength $codes] > 0} {
+                    $client emit muc <ConfigChanged> -jid $roomJid -codes $codes
+                    # 104 (a configuration change) and 170-174 (logging,
+                    # anonymity) change what the room is: ask it again.
+                    # 104 may be a new avatar (XEP-0486): the answer's
+                    # muc#roominfo_avatarhash says, or the vCard does.
+                    if {104 in $codes} {
+                        dict set Rooms($roomJid) avatarCheck 1
+                    }
+                    foreach c $codes {
+                        if {$c == 104 || ($c >= 170 && $c <= 174)} {
+                            $self FetchRoomInfo $roomJid
+                            break
+                        }
+                    }
+                }
+            }
+            return 1
+        }
+
+        # Private message (type=chat from occupant JID in a room we're in)
+        if {$type_ eq "chat" && [jid valid $from] && [jid resource $from] ne ""} {
+        set roomJid [jid norm [jid bare $from]]
+            if {[info exists Rooms($roomJid)] && [dict get $Rooms($roomJid) joined]} {
+                set nick [jid resource $from]
+                set bodyText [xsearch $stanza body -get body]
+                if {$bodyText ne ""} {
+                    $self OnPrivateMessage $roomJid $nick $stanza
+                    return 1
+                }
+            }
+        }
+
+        # The room's own notice of an affiliation change, sent as a normal
+        # message (see the groupchat case above).
+        if {$fromRoom && $mucX ne ""} {
+            set noticeRoom [jid norm $from]
+            if {[info exists Rooms($noticeRoom)] && [dict get $Rooms($noticeRoom) joined]
+                    && [$self ParseStatusCodes $mucX] eq ""
+                    && [$self RoomAffiliationNotice $noticeRoom $mucX]} {
+                return 1
+            }
+        }
+
+        # Status code 101: affiliation changed while not in room
+        if {$fromRoom && $mucX ne ""} {
+            set codes [$self ParseStatusCodes $mucX]
+            if {101 in $codes} {
+                set roomJid [jid norm [jid bare $from]]
+                # Sent while we are out of the room, so a room we know
+                # (bookmarked) vouches for itself where a joined one would.
+                if {![$client message IsKnownRoom $roomJid]
+                        && [$self Stranger $from $stanza]} { return 1 }
+                set itemAffil [xsearch $mucX item -get @affiliation]
+                set itemJid [xsearch $mucX item -get @jid]
+                $client emit muc <AffiliationChanged> \
+                    -jid $roomJid -target $itemJid -affiliation $itemAffil
+                return 1
+            }
+        }
+
+        return 0
+    }
+
+    # The stranger rule (message.tcl StrangerBlocked, MEDIA.md §5.4) for
+    # what this module claims outside a joined room -- invitations,
+    # declines, voice requests, an affiliation change while out: 1, and
+    # told once as message <Blocked>, when $from is a party the rule
+    # drops. Our own copies (a carbon of an invitation we sent) pass.
+    method Stranger {from stanza} {
+        if {![$self StrangerFrom $from $stanza]} { return 0 }
+        set bare [expr {[jid valid $from] ? [jid norm [jid bare $from]] : $from}]
+        jlog debug "muc: $bare dropped by the stranger rule"
+        $client emit message <Blocked> -from $bare -reason stranger
+        return 1
+    }
+
+    # Whether a room-relayed stanza (an invitation, a decline) from $from,
+    # the room's bare JID, may pass: a room we know (joined, joining or
+    # bookmarked) or one the stranger rule admits. Told as <Blocked> when
+    # not.
+    method RoomVouches {from stanza} {
+        if {[$client message IsKnownRoom [jid norm $from]]} { return 1 }
+        return [expr {![$self Stranger $from $stanza]}]
+    }
+
+    # The same verdict, untold.
+    method RoomKnownOrAdmitted {from stanza} {
+        if {[$client message IsKnownRoom [jid norm $from]]} { return 1 }
+        return [expr {![$self StrangerFrom $from $stanza]}]
+    }
+
+    # Whether $jid (as a mediated invitation names it) is a roster contact.
+    method IsContact {jid} {
+        if {$jid eq "" || ![jid valid $jid]} { return 0 }
+        set bare [jid norm [jid bare $jid]]
+        if {[catch {$client roster subscription -jid $bare} sub]} { return 0 }
+        expr {$sub in {to from both}}
+    }
+
+    # Ask $room, which sent a mediated invitation naming a contact, for its
+    # disco#info: a conference identity makes it an <Invite> with -request
+    # 1, anything else (an error, no answer, a user's account) a <Blocked>.
+    method VetInvite {room stanza mucX} {
+        if {[info exists InviteVetting($room)]} {
+            jlog debug "muc: invitation from $room while it is being asked: dropped"
+            return
+        }
+        set InviteVetting($room) 1
+        $client iq request -type get -to $room \
+            -payload [j query -ns http://jabber.org/protocol/disco#info] \
+            -command [mymethod OnInviteVetted $room $stanza $mucX]
+    }
+
+    method OnInviteVetted {room stanza mucX answer} {
+        unset -nocomplain InviteVetting($room)
+        set conference 0
+        if {[xsearch $answer -get @type] eq "result"} {
+            foreach i [xsearch $answer query -ns http://jabber.org/protocol/disco#info identity] {
+                if {[xsearch $i -get @category] eq "conference"} { set conference 1 }
+            }
+        }
+        if {!$conference} {
+            jlog debug "muc: $room is no room; its invitation dropped"
+            $client emit message <Blocked> -from $room -reason stranger
+            return
+        }
+        $self OnInvite $stanza $mucX 1
+    }
+
+    # Whether $from is one of our own resources (or our bare JID).
+    method IsOwn {from} {
+        expr {[jid valid $from]
+              && [jid matches-bare [jid norm [jid bare $from]] [$client cget -jid]]}
+    }
+
+    # The same verdict, untold.
+    method StrangerFrom {from stanza} {
+        if {![jid valid $from]} { return 1 }
+        set bare [jid norm [jid bare $from]]
+        if {[jid matches-bare $bare [$client cget -jid]]} { return 0 }
+        if {[catch {$client message StrangerBlocked $bare $stanza} blocked]} { return 0 }
+        return $blocked
+    }
+
+    method OnSubjectMessage {roomJid nick subjectText} {
+        if {[info exists Rooms($roomJid)]} {
+            dict set Rooms($roomJid) subject $subjectText
+        }
+        $client emit muc <Subject> -jid $roomJid -nick $nick -subject $subjectText
+    }
+
+    # 1 when $mucX of the room's own message names someone's new
+    # affiliation (<item jid=... affiliation=.../>), told as
+    # <AffiliationChanged>.
+    method RoomAffiliationNotice {roomJid mucX} {
+        set item [lindex [xsearch $mucX item] 0]
+        if {$item eq ""} { return 0 }
+        set target [xsearch $item -get @jid]
+        set affil [xsearch $item -get @affiliation]
+        if {$target eq "" || ![jid valid $target]
+                || $affil ni {owner admin member none outcast}} { return 0 }
+        $client emit muc <AffiliationChanged> \
+            -jid $roomJid -target [jid norm [jid bare $target]] -affiliation $affil
+        return 1
+    }
+
+    method OnGroupchatMessage {roomJid nick stanza} {
+        if {![info exists Rooms($roomJid)]} { return }
+        # OMEMO (XEP-0384 §5.7): the message is read as its sender's, whom
+        # the room names; what is taken in is the plaintext, or nothing.
+        set stanza [$client omemo decryptRoomMessage $roomJid $stanza]
+        if {$stanza eq ""} return
+        # Only an occupant-id the room vouches for is one (TrustsOccupantId);
+        # message.tcl's resolveSender reads it the same way.
+        set myOcc ""
+        set occ ""
+        if {[$self TrustsOccupantId $roomJid]} {
+            set myOcc [dict get $Rooms($roomJid) myOccupantId]
+            set occ [xsearch $stanza occupant-id -ns urn:xmpp:occupant-id:0 -get @id]
+        }
+        # Fail closed: with an occupant-id on the stanza but none captured for
+        # ourselves, nick equality would let another occupant take our nick and
+        # forge a first-person message.
+        if {$occ ne ""} {
+            set isOwn [expr {$myOcc ne "" && $occ eq $myOcc}]
+        } else {
+            set isOwn [expr {$nick eq [dict get $Rooms($roomJid) nick]}]
+        }
+        $client message ingestLive ${roomJid}?join $stanza $isOwn
+    }
+
+    method OnPrivateMessage {roomJid nick stanza} {
+        $client message ingestLive ${roomJid}/${nick} $stanza
+    }
+
+    # $request 1: from a room we do not know, passed on the contact it
+    # names (an unchecked name) and its saying it is a room; the host shows
+    # it as a request rather than acting on it.
+    method OnInvite {stanza mucX request} {
+        set roomJid [jid norm [jid bare [xsearch $stanza -get @from]]]
+        set inviteNode [lindex [xsearch $mucX invite] 0]
+        set inviterJid [xsearch $inviteNode -get @from]
+        set reason [xsearch $inviteNode reason -get body]
+        set password [xsearch $mucX password -get body]
+
+        set continueThread [xsearch $inviteNode continue -get @thread]
+
+        $client emit muc <Invite> \
+            -jid $roomJid -from $inviterJid -reason $reason \
+            -password $password -continue $continueThread -request $request
+    }
+
+    # XEP-0249: <x jid='...' password='...' reason='...' continue='true'
+    # thread='...'/>, all as attributes -- unlike the mediated form, which
+    # nests <reason/> and <password/> as children of <invite/>.
+    method OnDirectInvite {stanza xNode} {
+        # The room is the inviter's word: a room's bare JID, or no invite.
+        set rawRoom [xsearch $xNode -get @jid]
+        if {![jid valid $rawRoom] || [jid username $rawRoom] eq ""
+                || [jid resource $rawRoom] ne "" || [jid query $rawRoom] ne ""} {
+            jlog debug "muc: direct invite with no room JID (\"$rawRoom\") dropped"
+            return
+        }
+        set roomJid [jid norm $rawRoom]
+        set inviterJid [xsearch $stanza -get @from]
+        set reason [xsearch $xNode -get @reason]
+        set password [xsearch $xNode -get @password]
+        set continueFlag [xsearch $xNode -get @continue]
+        set thread [xsearch $xNode -get @thread]
+        set continueThread [expr {$continueFlag in {true 1} ? $thread : ""}]
+
+        $client emit muc <Invite> \
+            -jid $roomJid -from $inviterJid -reason $reason \
+            -password $password -continue $continueThread -request 0
+    }
+
+    method OnDecline {stanza mucX} {
+        set roomJid [jid norm [jid bare [xsearch $stanza -get @from]]]
+        set declineNode [lindex [xsearch $mucX decline] 0]
+        set declinerJid [xsearch $declineNode -get @from]
+        set reason [xsearch $declineNode reason -get body]
+
+        $client emit muc <Decline> \
+            -jid $roomJid -from $declinerJid -reason $reason
+    }
+
+    method OnVoiceRequest {stanza xdataNode} {
+        set roomJid [jid norm [jid bare [xsearch $stanza -get @from]]]
+        set reqJid [xsearch $xdataNode field @var muc#jid value -get body]
+        set reqNick [xsearch $xdataNode field @var muc#roomnick value -get body]
+
+        $client emit muc <VoiceRequest> \
+            -jid $roomJid -from $reqJid -nick $reqNick \
+            -form [::tacky::forms::parse $xdataNode]
+    }
+
+    # =====================================================================
+    # Internal: IQ result handlers
+    # =====================================================================
+
+    # Result handler for every change asked of a room (kick/ban/role/
+    # affiliation, the owner's configuration, instant creation and
+    # destruction, a registration). On an error stanza it hands -onerror a
+    # ready message; success goes to -command.
+    method OnActionResult {command onerror stanza} {
+        if {[$self ReportActionError $onerror $stanza]} return
+        if {$command ne ""} {
+            {*}$command $stanza
+        }
+    }
+
+    # A configuration or an instant creation went through: what the room
+    # is has changed (or, for a room just created, can now be asked).
+    method OnOwnerResult {roomJid command onerror stanza} {
+        if {[xsearch $stanza -get @type] ne "error"} {
+            $self FetchRoomInfo $roomJid
+        }
+        $self OnActionResult $command $onerror $stanza
+    }
+
+    # 1 if $stanza is an error (and $onerror, when set, has been told).
+    method ReportActionError {onerror stanza} {
+        if {[xsearch $stanza -get @type] ne "error"} { return 0 }
+        if {$onerror ne ""} {
+            {*}$onerror [$self ActionErrorText \
+                [dict get [stanza_error $stanza] condition]]
+        }
+        return 1
+    }
+
+    method ActionErrorText {condition} {
+        switch -- $condition {
+            forbidden      { return "You do not have permission to do that" }
+            not-allowed    { return "The server does not allow that action" }
+            not-acceptable { return "The server rejected that action" }
+            conflict       { return "That conflicts with the room's current state" }
+            item-not-found { return "That participant is no longer in the room" }
+            default        { return "The action could not be completed" }
+        }
+    }
+
+    method OnListResult {command onerror stanza} {
+        if {[$self ReportActionError $onerror $stanza]} return
+        if {$command eq ""} return
+
+        set items {}
+        xsearch $stanza query item -script itemNode {
+            set d {}
+            foreach attr {jid nick role affiliation} {
+                dict set d $attr [xsearch $itemNode -get @$attr]
+            }
+            set reason [xsearch $itemNode reason -get body]
+            if {$reason ne ""} {
+                dict set d reason $reason
+            }
+            lappend items $d
+        }
+        {*}$command $items
+    }
+
+    method OnConfigGetResult {command onerror stanza} {
+        if {[$self ReportActionError $onerror $stanza]} return
+        if {$command eq ""} return
+
+        set formNode [xsearch $stanza query x -ns jabber:x:data]
+        if {[llength $formNode] > 0} {
+            {*}$command [::tacky::forms::parse [lindex $formNode 0]]
+        } else {
+            {*}$command {}
+        }
+    }
+
+    method OnDiscoverRoomsResult {command onerror stanza} {
+        if {[$self ReportActionError $onerror $stanza]} return
+        if {$command eq ""} return
+
+        set rooms {}
+        xsearch $stanza query item -script itemNode {
+            set jid [xsearch $itemNode -get @jid]
+            set name [xsearch $itemNode -get @name]
+            if {$jid ne ""} {
+                set occupants ""
+                set formNodes [xsearch $itemNode x -ns jabber:x:data]
+                if {[llength $formNodes] > 0} {
+                    set form [::tacky::forms::parse [lindex $formNodes 0]]
+                    foreach field [dict get $form fields] {
+                        if {[dict get $field var] eq "muc#roominfo_occupants"} {
+                            set occupants [lindex [dict get $field value] 0]
+                            break
+                        }
+                    }
+                }
+                if {$occupants eq "" && [regexp {^(.*)\s+\((\d+)\)\s*$} $name -> stripped count]} {
+                    set name $stripped
+                    set occupants $count
+                }
+                lappend rooms [dict create jid $jid name $name occupants $occupants]
+            }
+        }
+        {*}$command $rooms
+    }
+
+    method OnReservedNickResult {command stanza} {
+        if {$command eq ""} return
+
+        set type_ [xsearch $stanza -get @type]
+        if {$type_ eq "error"} {
+            {*}$command ""
+            return
+        }
+
+        set nick [xsearch $stanza query identity -get @name]
+        {*}$command $nick
+    }
+
+    # =====================================================================
+    # Internal: helpers
+    # =====================================================================
+
+    # The occupant_id kept here is the stanza's, vouched for or not; what
+    # leaves the module passes Shown, which withholds it unless the room
+    # vouches (TrustsOccupantId).
+    method ParseItem {mucX nick stanza} {
+        set role [xsearch $mucX item -get @role]
+        set affiliation [xsearch $mucX item -get @affiliation]
+        set jid_ [xsearch $mucX item -get @jid]
+        set show [xsearch $stanza show -get body]
+        set statusText [xsearch $stanza status -get body]
+
+        return [dict create \
+            nick $nick \
+            jid $jid_ \
+            role $role \
+            affiliation $affiliation \
+            show $show \
+            status $statusText \
+            occupant_id [xsearch $stanza occupant-id -ns urn:xmpp:occupant-id:0 -get @id]]
+    }
+
+    # An occupant as it leaves the module: its occupant_id only where the
+    # room vouches for it.
+    method Shown {roomJid occupant} {
+        if {![$self TrustsOccupantId $roomJid]} {
+            dict set occupant occupant_id ""
+        }
+        return $occupant
+    }
+
+    method ParseStatusCodes {mucX} {
+        set codes {}
+        xsearch $mucX status -script snode {
+            set code [xsearch $snode -get @code]
+            if {$code ne ""} {
+                lappend codes [scan $code %d]
+            }
+        }
+        return $codes
+    }
+
+    # The schema long named the singular (owner, admin, member, outcast)
+    # where this took only the plural; both are taken.
+    method ListQuerySpec {what} {
+        switch -- $what {
+            member - members    {return {affiliation member}}
+            outcast - outcasts  {return {affiliation outcast}}
+            admin - admins      {return {affiliation admin}}
+            owner - owners      {return {affiliation owner}}
+            moderator - moderators {return {role moderator}}
+            participant - participants {return {role participant}}
+            visitor - visitors  {return {role visitor}}
+            default    {error "Unknown list type: $what"}
+        }
+    }
+
+    method MyOccupantField {jid field} {
+        if {![info exists Rooms($jid)]} {return ""}
+        set nick [dict get $Rooms($jid) nick]
+        set occs [dict get $Rooms($jid) occupants]
+        if {[dict exists $occs $nick]} {
+            return [dict get [dict get $occs $nick] $field]
+        }
+        return ""
+    }
+
+    method AffilLevel {affiliation} {
+        switch -- $affiliation {
+            owner   { return 4 }
+            admin   { return 3 }
+            member  { return 2 }
+            none    { return 1 }
+            outcast { return 0 }
+            default { return 1 }
+        }
+    }
+
+    method EmptyCaps {} {
+        return {kick 0 ban 0 make_moderator 0 grant_voice 0 \
+            revoke_voice 0 grant_membership 0 revoke_membership 0}
+    }
+
+    # Moderation actions the current user (myRole/myAffil) may take against one
+    # occupant, per XEP-0045 role/affiliation rules. Computed here so the GUI
+    # reads flags rather than re-deriving the authorization policy.
+    method OccupantCaps {myRole myAffil target} {
+        set caps [$self EmptyCaps]
+        set targetRole [dict get $target role]
+        set targetAffil [dict get $target affiliation]
+        set targetJid [dict get $target jid]
+        set iModerate [expr {$myRole eq "moderator"}]
+        set iAdmin [expr {[$self AffilLevel $myAffil] >= [$self AffilLevel admin]}]
+
+        if {$iModerate && $targetAffil ni {admin owner}} {
+            dict set caps kick 1
+        }
+        if {$iAdmin && [$self AffilLevel $targetAffil] < [$self AffilLevel $myAffil] \
+            && $targetJid ne ""} {
+            dict set caps ban 1
+        }
+        if {$iAdmin && $targetRole ne "moderator"} {
+            dict set caps make_moderator 1
+        }
+        if {$iModerate && $targetRole eq "visitor"} {
+            dict set caps grant_voice 1
+        }
+        if {$iModerate && $targetRole eq "participant"} {
+            dict set caps revoke_voice 1
+        }
+        if {$iAdmin && $targetAffil eq "none" && $targetJid ne ""} {
+            dict set caps grant_membership 1
+        }
+        if {$iAdmin && $targetAffil eq "member" && $targetJid ne ""} {
+            dict set caps revoke_membership 1
+        }
+        return $caps
+    }
+
+    # Stamp an occupant dict with the current user's caps against it. Self gets
+    # no caps (you don't moderate yourself).
+    method WithCaps {roomJid occupant} {
+        set occupant [$self Shown $roomJid $occupant]
+        if {![info exists Rooms($roomJid)]} {
+            dict set occupant caps [$self EmptyCaps]
+            return $occupant
+        }
+        set myNick [dict get $Rooms($roomJid) nick]
+        if {$myNick eq "" || [dict get $occupant nick] eq $myNick} {
+            dict set occupant caps [$self EmptyCaps]
+            return $occupant
+        }
+        set myRole [$self MyOccupantField $roomJid role]
+        set myAffil [$self MyOccupantField $roomJid affiliation]
+        dict set occupant caps [$self OccupantCaps $myRole $myAffil $occupant]
+        return $occupant
+    }
+
+    # The only part of a room's error worth acting on is a self-removal
+    # notice (110 with role none): some servers report putting us out this
+    # way instead of with the <presence type='unavailable'> XEP-0045 7.14
+    # asks for. Unhandled, the room stays marked joined for the session, so
+    # is_joined holds every rejoin path off it and its messages are lost.
+    method OnRoomError {roomJid stanza} {
+        set mucX [lindex [xsearch $stanza x \
+            -ns http://jabber.org/protocol/muc#user] 0]
+        if {$mucX eq ""} return
+        set codes [$self ParseStatusCodes $mucX]
+        if {110 ni $codes} return
+        if {[xsearch $mucX item -get @role] ne "none"} return
+        jlog inform "$roomJid: removed by an error stanza\
+            ([dict get [stanza_error $stanza] condition])"
+        # A room may answer a leave we asked for this way; re-entering
+        # would undo the request.
+        $self SelfLeft $roomJid \
+            [expr {![dict get $Rooms($roomJid) leaving]}] $codes
+    }
+
+    # We are out of this room: drop its state and say so. `involuntary` is 1
+    # when the server put us out rather than us asking, and `codes` carries
+    # the status codes behind it; bookmarks decides on re-entry from both.
+    method SelfLeft {roomJid involuntary codes} {
+        set myNick ""
+        if {[info exists Rooms($roomJid)]} {
+            set myNick [dict get $Rooms($roomJid) nick]
+        }
+        $self CleanupRoom $roomJid
+        $client emit muc <Left> -jid $roomJid -nick $myNick \
+            -involuntary $involuntary -codes $codes
+    }
+
+    method CleanupRoom {roomJid} {
+        unset -nocomplain Rooms($roomJid)
+        unset -nocomplain JoinCallbacks($roomJid)
+        $self CancelJoinTimer $roomJid
+    }
+}

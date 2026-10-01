@@ -1,0 +1,331 @@
+# platforms/ios.mk -- libtacky's iOS archives (device and simulator) and the
+# xcframework: the dependencies built with Xcode's toolchains, then the
+# Makefile's ios-lib per slice.
+#
+#   make -f platforms/ios.mk libtacky-ios     (on a Mac with Xcode)
+#
+# Moved here from the workspace's ios.mk on 2026-09-29 (ARCHITECTURE.md §9.2
+# there): the paths are inside this repository, the build tree is
+# _build/ios/ (IOS_OUT). The workspace's ios.mk is a wrapper over this file
+# (as its android.mk, windows.mk and webrtc.mk are over theirs), and
+# anotherim-swift's own Makefile runs it into that client's build/backend
+# (its `backend`), where its project.yml links the package from. iOS runs calls on
+# the host backend, so the archive carries no a/v natives (TACKY_WITHOUT_AV).
+#
+# ios.mk - the backend's dependencies cross-built for iOS, the archive per
+# slice, the xcframework the Swift client links, and the client itself.
+#
+#   make -f ios.mk ios-deps          # LibreSSL, tacky-omemo, the Rust archive: both slices
+#   make -f ios.mk libtacky-ios      # those, then libtacky's ios-lib per slice, then the xcframework
+#   make -f ios.mk another-im-swift     # xcodegen + xcodebuild of anotherim-swift for the simulator
+#   make -f ios.mk ios-check         # what each archive is (lipo, nm), for the eye
+#   make -f ios.mk help
+#
+# Runs on a Mac with Xcode and Homebrew's tcl-tk, cmake, ninja, rust (with the
+# two iOS targets) and xcodegen; nothing here builds anywhere else, and the
+# workspace's Makefile has mac-* targets that run it on one over ssh
+# (mac/run.sh). IOS_SDKS lists the slices; the default is both, since an
+# xcframework wants the device and the simulator apart.
+#
+# WHY A FILE OF ITS OWN: the reason android.mk and windows.mk give. build.mk
+# exports OPENSSL_ROOT_DIR and friends pointing at the host LibreSSL; a cross
+# build has to point the same names elsewhere per slice.
+#
+# WHAT IS HERE: the desktop archive's set minus the a/v stack. On the phone
+# media belongs to WebRTC.xcframework under Tacky's `host` media backend --
+# the app starts tacky with `-media-backend host`, the one backend an iOS
+# build has (ROBOTS.md §10.82; anotherim-swift/TACKY-MIGRATION.md) -- so
+# libdatachannel, rtc-ma, rtc-mv, opus and libvpx are not built, and the
+# archive carries no C++.
+#
+#   LibreSSL          libssl.a libcrypto.a      cmake, CMAKE_SYSTEM_NAME=iOS
+#   libomemo-c        libomemo-c.a              cmake
+#   tacky-omemo     libtacky-omemo.a
+#                     libprotobuf-c-runtime.a   cmake
+#   Rust FFI          libtacky_core.a           cargo --target aarch64-apple-ios[-sim],
+#                                               --features bundled-roots (see below)
+#
+# The store is none of these: it is the sqlite3 Tcl package (LOCALSTORE.md
+# §2), SQLCipher over the LibreSSL above, which the Makefile's ios-lib
+# compiles per slice from the shared amalgamation -- see SQLCIPHER_BUILD
+# below. The Rust archive is tacky-core: the keyring and the session.
+#
+# TLS ROOTS: rustls-native-certs has no iOS backend, so the session is built
+# with the `bundled-roots` feature of tacky-core -- Mozilla's store
+# compiled into tacky-xmpp, the way an embedded CA set is on a
+# platform with no usable system store. -tls-ca still adds a private CA on
+# top.
+#
+# UNEXECUTED as of 2026-09-23: written on a Linux machine with no Xcode, from
+# android.mk (which runs) and Apple's documented flags. Expect the first run
+# on a Mac to correct it; ROBOTS.md 10.47 lists where. "CHECK ON THE MAC"
+# marks the places most likely to need a hand.
+
+IOS_MIN  ?= 18.1
+IOS_SDKS ?= iphoneos iphonesimulator
+JOBS     ?= $(shell n=$$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4); echo $$(( n > 1 ? n - 1 : 1 )))
+CMAKE    ?= cmake
+NINJA    ?= ninja
+CARGO    ?= cargo
+# Cargo.lock is the pin (deps.mk says why); CARGO_LOCKED= to re-resolve on purpose.
+CARGO_LOCKED ?= --locked
+
+# Everything lands under one tree: build-ios/<sdk>/ per slice, build-ios/target
+# for cargo (its own target dir, so the native build never shares a lock with
+# it), build-ios/dist for the xcframework's staging.
+IOS_OUT ?= $(TACKY_DIR)/_build/ios
+# Defined before every simply-expanded path (:=) below: they would otherwise
+# see an empty root and land under /.
+TACKY_DIR    ?= .
+I_OUT   := $(abspath $(IOS_OUT))
+# Where ios-lib leaves each slice's libtacky-<sdk>.a; dist/ in the checkout by
+# default, elsewhere for a host that builds the nested checkout read-only.
+IOS_LIB_OUT ?= $(abspath $(TACKY_DIR)/dist)
+
+# The floor is under libtacky since 2026-09-24 (ROBOTS.md §10.103): the
+# C library, the Tcl extensions and the Cargo workspace (with the FFI crate
+# this build takes) are its submodules.
+OMEMO_DIR    := $(TACKY_DIR)/tacky-omemo
+LIBOMEMO_DIR := $(OMEMO_DIR)/third_party/libomemo-c
+CARGO_MANIFEST := $(TACKY_DIR)/Cargo.toml
+
+LIBRESSL_VER    ?= 4.3.2
+LIBRESSL_SHA256 ?= edf01aee24c65d69e6a9efcb9d44bcda682ff9d4f3bbbd95e794e1dfa90847b5
+LIBRESSL_TAR := $(abspath $(TACKY_DIR)/_build/libressl)/libressl-$(LIBRESSL_VER).tar.gz
+SHA256SUM    := shasum -a 256
+
+# SQLCipher, the source of the sqlite3 Tcl package (deps.mk: SQLCIPHER_VER,
+# `sqlcipher-sources`). Not built here: the Makefile's ios-lib compiles the
+# amalgamation, its tclsqlite.c and the tree's LibreSSL provider per slice
+# against that slice's prefix. The amalgamation is generated C, platform-
+# neutral, so every slice shares the one deps.mk generates at its default
+# location (as the LibreSSL tarball above is shared), and the sub-make
+# generates it there when missing -- with a tclsh, hence HOST_TCLSH passed
+# down as TCLSH9 (Homebrew's tclsh9.0). The tarball is fetched *here*, with
+# shasum: deps.mk's own fetch rule checks it with sha256sum, which a Mac has
+# only from coreutils. Same version and checksum as deps.mk, read from it so
+# the two cannot drift.
+SQLCIPHER_BUILD  ?= $(abspath $(TACKY_DIR)/_build/sqlcipher)
+SQLCIPHER_VER    := $(shell sed -n 's/^SQLCIPHER_VER *:= *//p' $(TACKY_DIR)/deps.mk)
+SQLCIPHER_SHA256 := $(shell sed -n 's/^SQLCIPHER_SHA256 *:= *//p' $(TACKY_DIR)/deps.mk)
+SQLCIPHER_TAR    := $(SQLCIPHER_BUILD)/sqlcipher-$(SQLCIPHER_VER).tar.gz
+HOST_TCLSH       ?= $(shell command -v tclsh9.0 || echo tclsh9.0)
+
+# Per-slice names, as functions of the SDK. The Rust target differs between
+# the device and the simulator; the clang target triple carries `-simulator`.
+rust_triple = $(if $(filter iphonesimulator,$(1)),aarch64-apple-ios-sim,aarch64-apple-ios)
+clang_target = $(if $(filter iphonesimulator,$(1)),arm64-apple-ios$(IOS_MIN)-simulator,arm64-apple-ios$(IOS_MIN))
+sdkroot = $(shell xcrun --sdk $(1) --show-sdk-path 2>/dev/null)
+prefix_of = $(I_OUT)/$(1)/prefix
+rust_ffi_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_core.a
+omemo_of = $(I_OUT)/$(1)/omemo/libtacky-omemo.a
+libomemo_of = $(I_OUT)/$(1)/libomemo-c/src/libomemo-c.a
+protobuf_of = $(I_OUT)/$(1)/omemo/libprotobuf-c-runtime.a
+
+# cmake for one slice. CMAKE_SYSTEM_NAME=iOS makes cmake pick the SDK by
+# CMAKE_OSX_SYSROOT and target it; the try-compile type is a static library
+# because an iOS executable try-compile wants a signing identity.
+cmake_flags = -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=$(1) \
+    -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=$(IOS_MIN) \
+    -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+    -DBUILD_SHARED_LIBS=OFF
+openssl_flags = -DOPENSSL_ROOT_DIR=$(call prefix_of,$(1)) -DOPENSSL_USE_STATIC_LIBS=TRUE \
+    -DOPENSSL_INCLUDE_DIR=$(call prefix_of,$(1))/include \
+    -DOPENSSL_CRYPTO_LIBRARY=$(call prefix_of,$(1))/lib/libcrypto.a \
+    -DOPENSSL_SSL_LIBRARY=$(call prefix_of,$(1))/lib/libssl.a
+
+ALL_ARCHIVES := $(foreach s,$(IOS_SDKS),$(call prefix_of,$(s))/lib/libssl.a \
+    $(call libomemo_of,$(s)) $(call omemo_of,$(s)) $(call rust_ffi_of,$(s)))
+
+.PHONY: help check-xcode ios-deps libtacky-ios xcframework ios-check clean-ios FORCE
+FORCE:
+.DEFAULT_GOAL := help
+
+help:
+	@echo "ios.mk - the backend cross-built for iOS (slices: $(IOS_SDKS), min $(IOS_MIN))"
+	@echo
+	@echo "  ios-deps        LibreSSL, tacky-omemo and the Rust archive, per slice"
+	@echo "  libtacky-ios    those, libtacky's archive per slice, then"
+	@echo "                  another-tacky/dist/ios/AnotherTacky.xcframework and its Swift package"
+	@echo "  ios-check       lipo/nm over every archive built"
+	@echo "  clean-ios       drop $(IOS_OUT)"
+	@echo
+	@echo "Runs on a Mac with Xcode. From elsewhere: make mac-libtacky-ios (mac/run.sh)."
+
+# The nested checkouts this build reads. libtacky keeps them as
+# submodules; an uninitialised one is an empty directory, which cmake and
+# cargo report as something else entirely, so say it here. The crates
+# (tacky-core, tacky-keyring, tacky-xmpp) and tacky-omemo are plain
+# directories of libtacky and need no check.
+IOS_SUBMODULES := tacky-omemo/third_party/libomemo-c
+
+check-xcode:
+	@[ "$$(uname -s)" = Darwin ] || { echo "ios.mk: this runs on macOS only; from elsewhere: make mac-libtacky-ios (mac/run.sh)" >&2; exit 1; }
+	@for m in $(IOS_SUBMODULES); do [ -n "$$(ls -A $(TACKY_DIR)/$$m 2>/dev/null)" ] \
+	    || { echo "ios.mk: $(TACKY_DIR)/$$m is empty: git -C $(TACKY_DIR) submodule update --init --recursive" >&2; exit 1; }; done
+	@command -v xcrun >/dev/null 2>&1 || { echo "ios.mk: no xcrun; this runs on a Mac with Xcode" >&2; exit 1; }
+	@for s in $(IOS_SDKS); do xcrun --sdk $$s --show-sdk-path >/dev/null 2>&1 || { echo "ios.mk: no $$s SDK" >&2; exit 1; }; done
+	@command -v $(CMAKE) >/dev/null 2>&1 || { echo "ios.mk: no cmake (brew install cmake)" >&2; exit 1; }
+	@command -v $(NINJA) >/dev/null 2>&1 || { echo "ios.mk: no ninja (brew install ninja)" >&2; exit 1; }
+	@command -v $(CARGO) >/dev/null 2>&1 || { echo "ios.mk: no cargo (rustup)" >&2; exit 1; }
+	@for t in $(foreach s,$(IOS_SDKS),$(call rust_triple,$(s))); do rustup target list --installed 2>/dev/null | grep -qx "$$t" \
+	    || { echo "ios.mk: rust has no $$t target: rustup target add $$t" >&2; exit 1; }; done
+
+ios-deps: check-xcode $(ALL_ARCHIVES) $(SQLCIPHER_TAR)
+	@echo "ios-deps: $(foreach s,$(IOS_SDKS),$(call prefix_of,$(s))) and the Rust archives ready"
+
+# ---------------------------------------------------------------------------
+# Sources: the same tarballs the native build pins, fetched into its cache.
+$(LIBRESSL_TAR):
+	mkdir -p $(@D)
+	curl -fsSL -o $@.part https://ftp.openbsd.org/pub/OpenBSD/LibreSSL/libressl-$(LIBRESSL_VER).tar.gz
+	echo '$(LIBRESSL_SHA256)  $@.part' | $(SHA256SUM) -c --quiet
+	mv $@.part $@
+
+$(SQLCIPHER_TAR):
+	mkdir -p $(@D)
+	curl -fsSL -o $@.part https://github.com/sqlcipher/sqlcipher/archive/refs/tags/v$(SQLCIPHER_VER).tar.gz
+	echo '$(SQLCIPHER_SHA256)  $@.part' | $(SHA256SUM) -c --quiet
+	mv $@.part $@
+
+# ---------------------------------------------------------------------------
+# One slice's recipes, instantiated per SDK below with $(eval $(call slice,SDK)).
+define slice
+# LibreSSL. CHECK ON THE MAC: LibreSSL's cmake probes for getentropy and
+# arc4random; the iOS SDK has both, so nothing should need forcing.
+$(call prefix_of,$(1))/lib/libssl.a $(call prefix_of,$(1))/lib/libcrypto.a &: $(LIBRESSL_TAR) | check-xcode
+	rm -rf $(I_OUT)/$(1)/libressl-$(LIBRESSL_VER)
+	mkdir -p $(I_OUT)/$(1)
+	tar xzf $(LIBRESSL_TAR) -C $(I_OUT)/$(1)
+	$(CMAKE) -S $(I_OUT)/$(1)/libressl-$(LIBRESSL_VER) -B $(I_OUT)/$(1)/libressl-build -G Ninja \
+	    $(call cmake_flags,$(1)) \
+	    -DCMAKE_INSTALL_PREFIX=$(call prefix_of,$(1)) -DCMAKE_INSTALL_LIBDIR=lib \
+	    -DLIBRESSL_APPS=OFF -DLIBRESSL_TESTS=OFF
+	$(NINJA) -C $(I_OUT)/$(1)/libressl-build -j $(JOBS) install
+
+# libomemo-c and tacky-omemo over the LibreSSL above.
+$(call libomemo_of,$(1)): $(call prefix_of,$(1))/lib/libcrypto.a
+	@test -d $(LIBOMEMO_DIR) || { echo "error: $(LIBOMEMO_DIR) is missing; init libtacky's submodules recursively"; exit 1; }
+	$(CMAKE) -S $(LIBOMEMO_DIR) -B $(I_OUT)/$(1)/libomemo-c -G Ninja $(call cmake_flags,$(1)) \
+	    -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+	    -DCMAKE_C_FLAGS="-I$(abspath $(OMEMO_DIR)/third_party/protobuf-c-runtime)" \
+	    $(call openssl_flags,$(1))
+	$(NINJA) -C $(I_OUT)/$(1)/libomemo-c -j $(JOBS)
+
+$(call omemo_of,$(1)) $(call protobuf_of,$(1)) &: $(call libomemo_of,$(1))
+	$(CMAKE) -S $(OMEMO_DIR) -B $(I_OUT)/$(1)/omemo -G Ninja $(call cmake_flags,$(1)) \
+	    -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+	    $(call openssl_flags,$(1)) \
+	    -DLIBOMEMO_C_ARCHIVE=$(call libomemo_of,$(1))
+	$(NINJA) -C $(I_OUT)/$(1)/omemo -j $(JOBS)
+
+# The Rust FFI archive for the slice (tacky-core: the keyring and the
+# session), with bundled roots. Nothing in it reads the LibreSSL above: the
+# session's TLS is rustls and the keyring is pure Rust (until 2026-09-29 the
+# storage crate compiled SQLCipher here, with OPENSSL_* and LIBSQLITE3_FLAGS
+# pointing it at the slice's LibreSSL; the store is the sqlite3 Tcl package
+# now, ios-lib's). SDKROOT and the deployment target reach cc-rs and
+# aws-lc-sys, which build C for the target through them. CHECK ON THE MAC:
+# aws-lc-sys cross-builds for iOS through cmake; if it balks, `rustls`'s
+# `ring` backend is the fallback.
+$(call rust_ffi_of,$(1)): $(RUST_SRCS)
+	env CARGO_TARGET_DIR=$(I_OUT)/target \
+	    SDKROOT=$(call sdkroot,$(1)) IPHONEOS_DEPLOYMENT_TARGET=$(IOS_MIN) \
+	  $(CARGO) build $(CARGO_LOCKED) --manifest-path $(CARGO_MANIFEST) --release --target $(call rust_triple,$(1)) \
+	    -p tacky-core --features bundled-roots
+
+# libtacky's archive for the slice. FORCE: this file cannot see the Tcl
+# scripts, the shim or the interpreter that go into it, so it always asks ios-lib, whose
+# own passes are incremental (android.mk's libtacky-android does the same).
+$(IOS_LIB_OUT)/libtacky-$(1).a: $(call prefix_of,$(1))/lib/libssl.a $(call omemo_of,$(1)) $(call rust_ffi_of,$(1)) $(SQLCIPHER_TAR) FORCE
+	$$(MAKE) -C $(TACKY_DIR) ios-lib IOS_LIB_OUT=$(IOS_LIB_OUT) \
+	    IOS_SDK=$(1) IOS_MIN=$(IOS_MIN) \
+	    IOS_PREFIX=$(call prefix_of,$(1)) \
+	    IOS_RUST_FFI=$(call rust_ffi_of,$(1)) \
+	    IOS_OMEMO_A=$(call omemo_of,$(1)) \
+	    IOS_LIBOMEMO_A=$(call libomemo_of,$(1)) \
+	    IOS_PROTOBUF_A=$(call protobuf_of,$(1)) \
+	    SQLCIPHER_BUILD=$(SQLCIPHER_BUILD) \
+	    TCLSH9=$(HOST_TCLSH)
+endef
+
+RUST_SRCS := $(shell find $(TACKY_DIR)/tacky-core $(TACKY_DIR)/tacky-keyring \
+                 $(TACKY_DIR)/tacky-xmpp -name '*.rs' -o -name 'Cargo.toml' 2>/dev/null) \
+             $(CARGO_MANIFEST) $(TACKY_DIR)/Cargo.lock
+
+$(foreach s,$(IOS_SDKS),$(eval $(call slice,$(s))))
+
+# ---------------------------------------------------------------------------
+# The xcframework: one slice per SDK plus the header, then a Swift package
+# around it that also names what the archive needs from the system (zlib,
+# CoreFoundation), which a binaryTarget alone cannot say.
+# XC_DIR: where the package lands (anotherim-swift names its build/backend).
+XC_DIR   ?= $(TACKY_DIR)/dist/ios
+XC_OUT   := $(XC_DIR)/AnotherTacky.xcframework
+XC_HDRS  := $(I_OUT)/dist/headers
+XC_PKG   := $(XC_DIR)/Package.swift
+
+libtacky-ios: ios-deps $(foreach s,$(IOS_SDKS),$(IOS_LIB_OUT)/libtacky-$(s).a) xcframework
+
+xcframework: $(XC_OUT) $(XC_PKG)
+
+$(XC_HDRS)/module.modulemap: $(TACKY_DIR)/embed/tacky.h
+	mkdir -p $(XC_HDRS)
+	cp -f $(TACKY_DIR)/embed/tacky.h $(XC_HDRS)/tacky.h
+	printf 'module CTacky {\n    header "tacky.h"\n    export *\n}\n' > $@
+
+$(XC_OUT): $(foreach s,$(IOS_SDKS),$(IOS_LIB_OUT)/libtacky-$(s).a) $(XC_HDRS)/module.modulemap
+	rm -rf $@
+	mkdir -p $(XC_DIR)
+	xcodebuild -create-xcframework \
+	    $(foreach s,$(IOS_SDKS),-library $(abspath $(IOS_LIB_OUT)/libtacky-$(s).a) -headers $(XC_HDRS)) \
+	    -output $@
+	@echo "$@ ready"
+
+# The package: `CTacky` is the binary target with the C header; `AnotherTacky`
+# wraps it so the linker settings ride along -- a Swift target depending on
+# `AnotherTacky` gets the archive, zlib and CoreFoundation. The one source
+# file exists because SwiftPM wants a target to have one.
+$(XC_PKG): $(lastword $(MAKEFILE_LIST))
+	mkdir -p $(XC_DIR)/Sources/AnotherTacky
+	printf '%s\n' \
+	  '// The archive is C; this target carries the link settings and re-exports' \
+	  '// the header module, so `import CTacky` works in a target that depends on' \
+	  '// the AnotherTacky product alone.' \
+	  '@_exported import CTacky' > $(XC_DIR)/Sources/AnotherTacky/AnotherTacky.swift
+	printf '%s\n' \
+	  '// swift-tools-version: 6.0' \
+	  '// Generated by another-tacky/platforms/ios.mk: the Tacky backend for iOS as a Swift package.' \
+	  '// The xcframework beside this file is built by `make -f platforms/ios.mk libtacky-ios`.' \
+	  'import PackageDescription' \
+	  '' \
+	  'let package = Package(' \
+	  '    name: "AnotherTacky",' \
+	  '    platforms: [.iOS(.v18)],' \
+	  '    products: [.library(name: "AnotherTacky", targets: ["AnotherTacky"])],' \
+	  '    targets: [' \
+	  '        .binaryTarget(name: "CTacky", path: "AnotherTacky.xcframework"),' \
+	  '        .target(' \
+	  '            name: "AnotherTacky",' \
+	  '            dependencies: ["CTacky"],' \
+	  '            path: "Sources/AnotherTacky",' \
+	  '            linkerSettings: [' \
+	  '                .linkedLibrary("z"),' \
+	  '                .linkedFramework("CoreFoundation"),' \
+	  '            ]' \
+	  '        ),' \
+	  '    ]' \
+	  ')' > $@
+	@echo "$@ ready"
+
+ios-check:
+	@for a in $(foreach s,$(IOS_SDKS),$(IOS_LIB_OUT)/libtacky-$(s).a) $(ALL_ARCHIVES); do \
+	  if [ -f "$$a" ]; then printf '%-70s %s\n' "$$a" "$$(lipo -archs "$$a" 2>/dev/null || echo '(not a Mach-O archive)')"; \
+	  else printf '%-70s missing\n' "$$a"; fi; done
+	@if [ -f $(IOS_LIB_OUT)/libtacky-iphoneos.a ]; then \
+	  echo "exports (should be the three of tacky.h):"; \
+	  nm -gU $(IOS_LIB_OUT)/libtacky-iphoneos.a 2>/dev/null | grep ' _tacky_' | sort -u; fi
+
+clean-ios:
+	rm -rf $(IOS_OUT) $(TACKY_DIR)/build/ios-iphoneos $(TACKY_DIR)/build/ios-iphonesimulator

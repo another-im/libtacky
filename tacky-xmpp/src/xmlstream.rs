@@ -1,0 +1,646 @@
+//! Incremental XML for an XMPP stream.
+//!
+//! An XMPP stream over TCP is one XML document whose root element never closes,
+//! chunked at arbitrary byte boundaries. Most parsers cannot express that; rxml
+//! can, and `minidom::TreeBuilder` turns its events into elements. Completed
+//! stanzas are pulled off with `unshift_child`, so memory does not grow with
+//! session length.
+//!
+//! Over WebSocket (RFC 7395) there is no `<stream:stream>`: each frame is one
+//! complete element and the header is `<open/>`. [`Framing`] selects which.
+
+use std::collections::HashSet;
+
+use minidom::Element;
+use minidom::tree_builder::TreeBuilder;
+use rxml::{Parse, RawEvent, RawParser, RawQName};
+
+use crate::error::Error;
+
+/// The stream namespace for TCP framing (RFC 6120).
+pub const NS_STREAM: &str = "http://etherx.jabber.org/streams";
+/// The framing namespace for WebSocket (RFC 7395).
+pub const NS_FRAMING: &str = "urn:ietf:params:xml:ns:xmpp-framing";
+/// The client stanza namespace.
+pub const NS_CLIENT: &str = "jabber:client";
+/// The XEP-0114 component stanza namespace.
+pub const NS_COMPONENT: &str = "jabber:component:accept";
+
+/// Which wire framing is in use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Framing {
+    /// RFC 6120: one unterminated `<stream:stream>` root.
+    Open,
+    /// RFC 7395: one complete element per frame, `<open/>` in place of a header.
+    Framed,
+}
+
+/// Something that arrived on the stream.
+#[derive(Debug, Clone)]
+pub enum Incoming {
+    /// The stream header, with its attributes.
+    Header(Element),
+    /// A complete top-level element.
+    Stanza(Element),
+    /// The peer closed the stream.
+    Closed,
+    /// The peer closed an RFC 7395 stream with `<close see-other-uri/>`
+    /// (§3.6.1): the stream is over, and this is where to go instead.
+    Redirect(String),
+}
+
+/// Per-stanza resource caps, tripping one tears the stream down (RFC 6120
+/// §13.12 policy-violation territory -- nothing here is a valid document, it
+/// is a peer trying to make this side hold unbounded memory for it). Values
+/// match the old Tcl `xmpprw` reader's defaults exactly: they sit well above
+/// any real stanza, so nothing legitimate trips them.
+///
+/// The same three guard [`parse_element`], and through it the FFI's carried
+/// XML (`axs_parse_element`); the FFI restates the depth as its own
+/// `AXS_MAX_ELEMENT_DEPTH` and asserts the two equal at compile time.
+///
+/// Bytes one top-level entity may span on the wire.
+pub const MAX_STANZA_BYTES: usize = 1_048_576;
+/// Nesting depth, the root counting as 1. An `Element` is dropped and
+/// serialised recursively, so this is also what keeps a hostile document off
+/// the stack: an overflow there is an abort, not a panic.
+pub const MAX_DEPTH: usize = 100;
+/// Elements one top-level entity may hold, nested or not.
+pub const MAX_ELEMENTS: usize = 65_536;
+/// Attributes one start tag may carry, namespace declarations included. No
+/// XEP comes near it; without it the byte cap alone admits some 80,000
+/// attributes in one tag, which minidom then stores and every consumer walks.
+pub const MAX_ATTRIBUTES: usize = 256;
+
+/// Parses a stream incrementally.
+pub struct Reader {
+    parser: RawParser,
+    builder: TreeBuilder,
+    pending: Vec<u8>,
+    framing: Framing,
+    /// Whether the header has been reported yet (`Open` framing only).
+    header_seen: bool,
+    closed: bool,
+    /// Bytes consumed, and elements opened, since the top-level entity now
+    /// in progress began -- reset at `content_depth()`, so a completed
+    /// stanza's cost never carries into the next one. Unlike the old Tcl
+    /// reader's tag-name-plus-attributes approximation, this counts every
+    /// byte the wire actually spent (tags, attributes, text, whitespace):
+    /// broader than the original, never narrower.
+    stanza_bytes: usize,
+    stanza_elements: usize,
+    /// The attribute names of the start tag being read, as written (prefix
+    /// and local name). XML 1.0 §3.1 makes a name given twice in one tag not
+    /// well-formed, and neither rxml's `RawParser` nor minidom's
+    /// `TreeBuilder` checks: the builder keeps the last value, so
+    /// `<message to='a' to='b'>` was delivered to `b` where a parser that
+    /// keeps the first reads `a`. RFC 6120 §11.4 answers such input with a
+    /// not-well-formed stream error, which is what an `Error::Xml` becomes.
+    /// This is the literal rule; two prefixes bound to one namespace naming
+    /// the same attribute (Namespaces in XML §6.3) still reach minidom,
+    /// which then holds one of them. A set, not a list: a scan per attribute
+    /// made one tag cost the square of its attribute count (80,000 of them
+    /// in a 1 MiB stanza took seconds under the session's lock), and
+    /// [`MAX_ATTRIBUTES`] bounds its size.
+    head_attrs: HashSet<RawQName>,
+}
+
+impl core::fmt::Debug for Reader {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Reader")
+            .field("framing", &self.framing)
+            .field("buffered", &self.pending.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Reader {
+    /// A reader for the given framing.
+    pub fn new(framing: Framing) -> Self {
+        Self {
+            parser: RawParser::new(),
+            builder: TreeBuilder::new(),
+            pending: Vec::new(),
+            framing,
+            header_seen: false,
+            closed: false,
+            stanza_bytes: 0,
+            stanza_elements: 0,
+            head_attrs: HashSet::new(),
+        }
+    }
+
+    /// The depth at which the top-level entity these caps guard begins.
+    ///
+    /// `Open`: 1, the stream root's own depth -- it is never a stanza, so
+    /// nothing is charged against it (the old Tcl reader's guard was the
+    /// same: its checks only ran once its node stack was non-empty). `Framed`:
+    /// 0 -- `next_document` gives every frame a fresh builder, so the frame's
+    /// own root *is* the stanza (see the module doc), and depth 0 is "no
+    /// document yet".
+    fn content_depth(&self) -> usize {
+        match self.framing {
+            Framing::Open => 1,
+            Framing::Framed => 0,
+        }
+    }
+
+    /// Discard all state, as after STARTTLS or SASL.
+    ///
+    /// A stream restart is a genuinely new document: the old parser state, the
+    /// namespace bindings and the half-read root all go.
+    pub fn reset(&mut self) {
+        *self = Self::new(self.framing);
+    }
+
+    /// Start a new document but keep unread bytes.
+    ///
+    /// RFC 7395 delivers one *complete* element per frame, so each frame is its
+    /// own document and the parser reaches end-of-document after every one.
+    /// Without this it would refuse everything after the first frame.
+    fn next_document(&mut self) {
+        self.parser = RawParser::new();
+        self.builder = TreeBuilder::new();
+        self.head_attrs.clear();
+    }
+
+    /// The framing this reader parses.
+    pub fn framing(&self) -> Framing {
+        self.framing
+    }
+
+    /// Add bytes from the transport.
+    pub fn feed(&mut self, bytes: &[u8]) {
+        self.pending.extend_from_slice(bytes);
+    }
+
+    /// Take the next complete item, if one is available.
+    pub fn next(&mut self) -> Result<Option<Incoming>, Error> {
+        loop {
+            if self.closed {
+                return Ok(None);
+            }
+
+            // A stanza finished during an earlier call.
+            //
+            // `Open` framing only. Depth 1 means "a direct child of the root",
+            // and the root there is `<stream:stream>`, so a completed child is
+            // a stanza. In `Framed` the root *is* the stanza, so depth 1 is
+            // inside it and this would hand back its first child -- the
+            // `<mechanisms/>` out of a `<stream:features/>`, the `<body/>` out
+            // of a `<message/>` -- and leave the frame itself empty. RFC 7395
+            // frames are whole documents; they are taken below, at `root`.
+            if self.framing == Framing::Open && self.builder.depth() == 1 {
+                if let Some(el) = self.builder.unshift_child() {
+                    return Ok(Some(Incoming::Stanza(el)));
+                }
+            }
+
+            let mut slice: &[u8] = &self.pending;
+            let result = self.parser.parse(&mut slice, false);
+            // rxml advances the slice even when it wants more data, so the
+            // consumed prefix must be dropped on every path or those bytes are
+            // fed twice.
+            let consumed = self.pending.len() - slice.len();
+            self.pending.drain(..consumed);
+
+            let depth_before = self.builder.depth();
+
+            let event = match result {
+                Ok(Some(ev)) => ev,
+                Ok(None) => {
+                    self.closed = true;
+                    return Ok(Some(Incoming::Closed));
+                }
+                // rxml reports "not enough input yet" as a variant rather
+                // than Ok(None), so it must be separated from a real failure.
+                //
+                // No event fired, so no element started or ended -- but a
+                // single start tag (or attribute, or text run) too long to
+                // finish tokenizing in one `feed` still spent real bytes, and
+                // the old reader counted those too (`OnCdata` has no event
+                // boundary either). Charge them against whatever entity is
+                // already in progress and check the size cap before waiting
+                // for more.
+                Err(rxml::error::EndOrError::NeedMoreData) => {
+                    self.stanza_bytes += consumed;
+                    if self.stanza_bytes > MAX_STANZA_BYTES {
+                        return Err(Error::Xml(format!(
+                            "stanza exceeds the {MAX_STANZA_BYTES}-byte parser limit"
+                        )));
+                    }
+                    return Ok(None);
+                }
+                Err(rxml::error::EndOrError::Error(e)) => return Err(Error::Xml(e.to_string())),
+            };
+
+            match &event {
+                RawEvent::ElementHeadOpen(..) | RawEvent::ElementHeadClose(..) => self.head_attrs.clear(),
+                RawEvent::Attribute(_, name, _) => {
+                    if self.head_attrs.len() >= MAX_ATTRIBUTES {
+                        return Err(Error::Xml(format!(
+                            "a start tag with more than {MAX_ATTRIBUTES} attributes"
+                        )));
+                    }
+                    if self.head_attrs.contains(name) {
+                        let (prefix, local) = name;
+                        let shown = match prefix {
+                            Some(p) => format!("{p}:{local}"),
+                            None => local.to_string(),
+                        };
+                        return Err(Error::Xml(format!("attribute {shown} given twice in one tag")));
+                    }
+                    self.head_attrs.insert(name.clone());
+                }
+                _ => {}
+            }
+
+            self.builder
+                .process_event(event)
+                .map_err(|e| Error::Xml(e.to_string()))?;
+
+            let depth_after = self.builder.depth();
+            let content_depth = self.content_depth();
+
+            // A new top-level entity's own start tag: its predecessor (if
+            // any) was already handed to the caller by `unshift_child`/`root`
+            // above in an earlier iteration, so nothing of its cost belongs
+            // here.
+            if depth_before == content_depth && depth_after > depth_before {
+                self.stanza_bytes = 0;
+                self.stanza_elements = 0;
+            }
+
+            self.stanza_bytes += consumed;
+
+            if depth_after > depth_before && depth_before >= content_depth {
+                self.stanza_elements += 1;
+            }
+
+            // The byte cap is checked at the content depth too: character
+            // data between stanzas lands in the stream root's own text node
+            // (minidom appends text to whatever is open, and `unshift_child`
+            // only drops what precedes the next child), so a peer sending
+            // text and never a tag would grow that node for as long as it
+            // liked. The count still resets at the next stanza's start tag,
+            // so a whitespace keepalive costs nothing that lasts.
+            let over_size = depth_after >= content_depth && self.stanza_bytes > MAX_STANZA_BYTES;
+            let over_shape = depth_after > content_depth
+                && (self.stanza_elements > MAX_ELEMENTS || depth_after - content_depth > MAX_DEPTH);
+            if over_size || over_shape {
+                return Err(Error::Xml(format!(
+                    "stanza exceeds parser limits (size {} depth {} elements {})",
+                    self.stanza_bytes,
+                    depth_after - content_depth,
+                    self.stanza_elements
+                )));
+            }
+
+            // In Open framing the root is <stream:stream>; reaching depth 1
+            // means the header is complete but the document is not.
+            if self.framing == Framing::Open && !self.header_seen && self.builder.depth() == 1 {
+                self.header_seen = true;
+                if let Some(top) = self.builder.top() {
+                    return Ok(Some(Incoming::Header(top.clone())));
+                }
+            }
+
+            // In Framed mode each frame is a whole element, so it lands as root.
+            if let Some(root) = self.builder.root.take() {
+                if self.framing == Framing::Open {
+                    self.closed = true;
+                    return Ok(Some(Incoming::Closed));
+                }
+                self.next_document();
+                return Ok(Some(if root.is("open", NS_FRAMING) {
+                    Incoming::Header(root)
+                } else if root.is("close", NS_FRAMING) {
+                    match root.attr("see-other-uri") {
+                        Some(uri) => {
+                            self.closed = true;
+                            Incoming::Redirect(uri.to_owned())
+                        }
+                        None => Incoming::Closed,
+                    }
+                } else {
+                    Incoming::Stanza(root)
+                }));
+            }
+        }
+    }
+}
+
+/// Parse one complete XML document into its root element, under the caps
+/// the stream itself is read with.
+///
+/// `text.parse::<Element>()` builds from an unbounded stack: minidom's
+/// `TreeBuilder` will nest as deep as the bytes say, and the `Element` that
+/// comes out is dropped, walked and written recursively, so a document nested
+/// a few hundred thousand deep -- a few hundred KB, small enough to have
+/// arrived inside one stanza -- overflows the stack of whoever touches it.
+/// This is the parser for XML that reached us *inside* a stanza (an OMEMO SCE
+/// envelope once decrypted, a bookmark's `<extensions/>` blob) and so never
+/// met the stream reader: it is the `Framed` reader on one buffer, refusing
+/// at [`MAX_DEPTH`], [`MAX_ELEMENTS`] and [`MAX_STANZA_BYTES`] while building
+/// rather than after.
+///
+/// Errors are [`Error::Xml`]: malformed, incomplete (`<a>` with no close),
+/// anything but whitespace after the root, an RFC 7395 framing element in
+/// place of content, or over a cap -- the message names the cap.
+pub fn parse_element(text: &str) -> Result<Element, Error> {
+    let mut r = Reader::new(Framing::Framed);
+    r.feed(text.as_bytes());
+    let el = match r.next()? {
+        Some(Incoming::Stanza(el)) => el,
+        Some(Incoming::Header(_) | Incoming::Closed | Incoming::Redirect(_)) => {
+            return Err(Error::Xml("a framing element, not content".into()));
+        }
+        None => return Err(Error::Xml("incomplete document".into())),
+    };
+    // Whatever follows the root must be whitespace: a second root or stray
+    // text is not "one element", and a `Framed` reader would happily start
+    // another document on it. Checked on the unread bytes rather than by
+    // parsing on: `next` drains what rxml consumed even when it then asks
+    // for more, so a second call would have eaten the evidence.
+    if r.pending.iter().all(|b| b.is_ascii_whitespace()) {
+        Ok(el)
+    } else {
+        Err(Error::Xml("content after the root element".into()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HEADER: &str = "<?xml version='1.0'?><stream:stream to='test' \
+        version='1.0' xmlns='jabber:client' xmlns:stream='http://etherx.jabber.org/streams'>";
+
+    /// Feeds the stream header and drains the resulting `Header` item, so a
+    /// test can start from "the next thing is a stanza" without repeating the
+    /// preamble every time.
+    fn opened() -> Reader {
+        let mut r = Reader::new(Framing::Open);
+        r.feed(HEADER.as_bytes());
+        assert!(matches!(r.next(), Ok(Some(Incoming::Header(_)))));
+        r
+    }
+
+    fn feed_str(r: &mut Reader, s: &str) {
+        r.feed(s.as_bytes());
+    }
+
+    #[test]
+    fn a_stanza_under_every_limit_still_parses() {
+        let mut r = opened();
+        feed_str(
+            &mut r,
+            "<message type='chat'><body>hello</body></message>",
+        );
+        match r.next() {
+            Ok(Some(Incoming::Stanza(el))) => assert!(el.is("message", "jabber:client")),
+            other => panic!("expected a stanza, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn oversized_stanza_is_refused() {
+        let mut r = opened();
+        // One attribute value well past MAX_STANZA_BYTES; a real peer would
+        // never send this, which is exactly why it must not be free to.
+        let filler = "x".repeat(MAX_STANZA_BYTES + 1);
+        feed_str(&mut r, &format!("<message><body>{filler}</body>"));
+        // Feeding it as one chunk may or may not close the tag before the
+        // limit trips; either a mid-parse `NeedMoreData` check or the
+        // eventual event's own check must catch it, so poll until one does.
+        let err = loop {
+            match r.next() {
+                Err(e) => break e,
+                Ok(None) => panic!("filler exceeding the byte cap should have been refused"),
+                Ok(Some(other)) => panic!("expected a refusal, got {other:?}"),
+            }
+        };
+        assert!(
+            format!("{err}").contains("limit") || format!("{err}").contains("MAX_STANZA_BYTES"),
+            "the error should name the size limit, got {err}"
+        );
+    }
+
+    #[test]
+    fn deep_nesting_is_refused() {
+        let mut r = opened();
+        let open: String = (0..MAX_DEPTH + 10).map(|_| "<a>").collect();
+        feed_str(&mut r, &open);
+        let err = loop {
+            match r.next() {
+                Err(e) => break e,
+                Ok(None) => panic!("nesting past MAX_DEPTH should have been refused"),
+                Ok(Some(other)) => panic!("expected a refusal, got {other:?}"),
+            }
+        };
+        assert!(format!("{err}").contains("depth"), "got {err}");
+    }
+
+    #[test]
+    fn element_bomb_is_refused() {
+        let mut r = opened();
+        // `<a/>` siblings, not nested: MAX_ELEMENTS trips well before
+        // MAX_STANZA_BYTES would on a payload this repetitive.
+        let bomb: String = std::iter::once("<root>".to_string())
+            .chain((0..MAX_ELEMENTS + 10).map(|_| "<a/>".to_string()))
+            .collect();
+        feed_str(&mut r, &bomb);
+        let err = loop {
+            match r.next() {
+                Err(e) => break e,
+                Ok(None) => panic!("more than MAX_ELEMENTS siblings should have been refused"),
+                Ok(Some(other)) => panic!("expected a refusal, got {other:?}"),
+            }
+        };
+        assert!(format!("{err}").contains("elements"), "got {err}");
+    }
+
+    /// `levels` of `<a>`, the root carrying the namespace the rest inherit
+    /// (an element without one is refused for that, before its depth).
+    fn nested(levels: usize, close: bool) -> String {
+        let mut s = String::from("<a xmlns='x'>");
+        s.extend((1..levels).map(|_| "<a>"));
+        if close {
+            s.extend((0..levels).map(|_| "</a>"));
+        }
+        s
+    }
+
+    #[test]
+    fn a_carried_document_parses_under_the_caps() {
+        let el = parse_element("<envelope xmlns='urn:xmpp:sce:1'><content><body xmlns='jabber:client'>x</body></content></envelope>  ")
+            .unwrap();
+        assert!(el.is("envelope", "urn:xmpp:sce:1"));
+        assert_eq!(el.get_child("content", "urn:xmpp:sce:1").unwrap().children().count(), 1);
+        // Sixty deep is far past any XEP and well inside the cap.
+        let el = parse_element(&nested(60, true)).unwrap();
+        let mut depth = 1;
+        let mut cur = &el;
+        while let Some(c) = cur.children().next() {
+            depth += 1;
+            cur = c;
+        }
+        assert_eq!(depth, 60);
+    }
+
+    #[test]
+    fn a_bottomless_carried_document_is_refused_while_building() {
+        // Ten thousand open tags and no close: the old `str::parse::<Element>`
+        // would either build it (then overflow on drop) or wait for more;
+        // this refuses at MAX_DEPTH with the cap named.
+        let err = parse_element(&nested(10_000, false)).expect_err("nesting past MAX_DEPTH");
+        assert!(format!("{err}").contains("depth"), "got {err}");
+        // Exactly at the cap is fine, one past is not.
+        assert!(parse_element(&nested(MAX_DEPTH, true)).is_ok());
+        let err = parse_element(&nested(MAX_DEPTH + 1, true)).unwrap_err();
+        assert!(format!("{err}").contains("depth"), "got {err}");
+    }
+
+    #[test]
+    fn a_carried_document_that_is_not_one_element_is_refused() {
+        for (text, what) in [
+            ("<a xmlns='x'>", "incomplete"),
+            ("<a xmlns='x'/><b xmlns='x'/>", "after the root"),
+            ("<a xmlns='x'/>tail", "after the root"),
+            ("", "incomplete"),
+            ("<open xmlns='urn:ietf:params:xml:ns:xmpp-framing'/>", "framing"),
+            ("<a>", ""),
+        ] {
+            let err = parse_element(text).expect_err(text);
+            assert!(format!("{err}").contains(what), "{text:?}: got {err}");
+        }
+        let bomb: String = std::iter::once("<root xmlns='x'>".to_string())
+            .chain((0..MAX_ELEMENTS + 10).map(|_| "<a/>".to_string()))
+            .chain(std::iter::once("</root>".to_string()))
+            .collect();
+        assert!(format!("{}", parse_element(&bomb).unwrap_err()).contains("elements"));
+    }
+
+    #[test]
+    fn limits_reset_between_stanzas() {
+        // A stanza right under the element cap, followed by another: the
+        // first must not leave the second starting already over budget.
+        let mut r = opened();
+        let big: String = std::iter::once("<root>".to_string())
+            .chain((0..MAX_ELEMENTS - 1).map(|_| "<a/>".to_string()))
+            .chain(std::iter::once("</root>".to_string()))
+            .collect();
+        feed_str(&mut r, &big);
+        assert!(matches!(r.next(), Ok(Some(Incoming::Stanza(_)))));
+
+        feed_str(&mut r, "<message><body>hi</body></message>");
+        match r.next() {
+            Ok(Some(Incoming::Stanza(el))) => assert!(el.is("message", "jabber:client")),
+            other => panic!("a small stanza after a large one should still parse, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn text_between_stanzas_is_bounded() {
+        // A server that sends character data and never a tag. minidom parks
+        // it in the stream root's own text node, where no stanza check ever
+        // ran, so the reader held it for as long as the server cared to send.
+        let mut r = opened();
+        feed_str(&mut r, "<message><body>hi</body></message>");
+        assert!(matches!(r.next(), Ok(Some(Incoming::Stanza(_)))));
+
+        feed_str(&mut r, &" ".repeat(MAX_STANZA_BYTES + 1024));
+        for _ in 0..8 {
+            match r.next() {
+                Err(Error::Xml(msg)) => {
+                    assert!(msg.contains("exceeds"), "{msg}");
+                    return;
+                }
+                Ok(None) => continue,
+                other => panic!("text is not a stanza, got {other:?}"),
+            }
+        }
+        panic!("text between stanzas was held without bound");
+    }
+
+    #[test]
+    fn whitespace_between_stanzas_still_passes() {
+        // The keepalive shape: a stanza, some whitespace, another stanza. The
+        // whitespace is charged until the next start tag resets the count,
+        // and the stanza after it is whole.
+        let mut r = opened();
+        feed_str(&mut r, "<message id='1'/>\n \n\t<message id='2'><body>hi</body></message>\n");
+        match r.next() {
+            Ok(Some(Incoming::Stanza(el))) => assert_eq!(el.attr("id"), Some("1")),
+            other => panic!("{other:?}"),
+        }
+        match r.next() {
+            Ok(Some(Incoming::Stanza(el))) => {
+                assert_eq!(el.attr("id"), Some("2"));
+                assert_eq!(el.get_child("body", "jabber:client").map(|b| b.text()), Some("hi".into()));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(r.next(), Ok(None)), "trailing whitespace is not a stanza");
+    }
+}
+
+/// Serialises the outbound side of a stream.
+#[derive(Debug, Clone)]
+pub struct Writer {
+    framing: Framing,
+}
+
+impl Writer {
+    /// A writer for the given framing.
+    pub fn new(framing: Framing) -> Self {
+        Self { framing }
+    }
+
+    /// The opening header.
+    ///
+    /// Deliberately hand-written rather than serialised from an `Element`: in
+    /// `Open` framing this tag is never closed, so it is not a well-formed
+    /// element and no element serialiser will emit it.
+    pub fn header(&self, domain: &str, from: Option<&str>) -> String {
+        self.header_in(domain, from, NS_CLIENT)
+    }
+
+    /// The opening header with `ns` as the stream's default namespace:
+    /// `jabber:client` for a client, `jabber:component:accept` for an
+    /// XEP-0114 component. Only `Open` framing has components.
+    ///
+    /// `from` is the account's bare JID, already escaped for an attribute.
+    /// RFC 6120 §4.7.1 makes it optional and most servers ignore it, but
+    /// XEP-0388 servers key their offer on it: ejabberd advertises SASL2,
+    /// Bind 2 and FAST only to a header that names the account, and a header
+    /// without one gets RFC 6120 SASL alone. RFC 7395 §3.4 gives `<open/>`
+    /// the same attributes, so it goes there too.
+    pub fn header_in(&self, domain: &str, from: Option<&str>, ns: &str) -> String {
+        let from = from.map(|f| format!(" from='{f}'")).unwrap_or_default();
+        match self.framing {
+            Framing::Open => {
+                format!(
+                    "<?xml version='1.0'?><stream:stream to='{domain}'{from} \
+                     version='1.0' xmlns='{ns}' xmlns:stream='{NS_STREAM}'>"
+                )
+            }
+            Framing::Framed => format!(
+                "<open xmlns='{NS_FRAMING}' to='{domain}'{from} version='1.0'/>"
+            ),
+        }
+    }
+
+    /// The closing tag.
+    pub fn footer(&self) -> String {
+        match self.framing {
+            Framing::Open => "</stream:stream>".into(),
+            Framing::Framed => format!("<close xmlns='{NS_FRAMING}'/>"),
+        }
+    }
+
+    /// One stanza, serialised.
+    pub fn stanza(&self, el: &Element) -> String {
+        String::from(el)
+    }
+}

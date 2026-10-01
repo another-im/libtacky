@@ -1,0 +1,1060 @@
+# tackystorage - Tacky's local store: `taco_store` over the sqlite3 Tcl package.
+#
+# One SQLite (SQLCipher) file per store, opened, keyed and checked here; the
+# modules hold a `taco_store` and call typed methods, or run their own SQL
+# through `$store db` (messagestore, backup). A write is a list of ops -- Tcl
+# dicts built by the `::tacky::storage::op_*` procs -- applied in one transaction by
+# `submit`; the sqlite3 package commits before returning, so durability is
+# the connection's business (`$conn durable`, LOCALSTORE.md §4), not this
+# file's.
+#
+# Layering:
+#
+#   sqlite3        the Tcl package over the SQLCipher amalgamation (ext/sqlite3)
+#   tackystorage        this file: the schema, one method per read, one arm per
+#                  op; no JSON, no base64
+#   taco modules   business logic, no storage vocabulary
+#
+# Bytes cross as Tcl byte arrays and are bound as BLOBs by name (`@value`), so
+# a value that has grown a string representation on the way still lands as
+# the bytes it is; the tables are STRICT and would refuse text in a BLOB
+# column otherwise.
+#
+# Errors carry -errorcode {ATCL tackystorage <code> <NAME>}, the shape the C
+# extension this replaces used, so `[lindex $::errorCode 3] eq "WRONG_KEY"`
+# in the callers keeps working.
+
+package require sqlite3
+package require snit
+
+package provide tacky::storage 0.1
+
+namespace eval ::tacky::storage {
+    # PRAGMA user_version of a file this code writes. The schema was reset
+    # with the move to the sqlite3 package (LOCALSTORE.md §6, the user's
+    # ruling of 2026-09-29) at v1: a fresh file gets the whole schema, a file
+    # at a version since the reset is brought up step by step (MIGRATIONS
+    # below), and a file at any other version -- a store from an earlier
+    # alpha at 12 or below, or something newer -- is refused, to be deleted
+    # by hand rather than migrated.
+    variable SCHEMA_VERSION 2
+
+    # The error names and their codes, as tackystorage.c numbered them.
+    variable Codes {
+        ARG 1 OPEN 2 WRONG_KEY 3 CORRUPT 4 SCHEMA 5
+        BACKEND 7 NOT_FOUND 8 DUPLICATE_ACCOUNT 9 CLOSED 10
+    }
+}
+
+proc ::tacky::storage::fail {name msg} {
+    variable Codes
+    return -code error -errorcode [list ATCL tackystorage [dict get $Codes $name] $name] $msg
+}
+
+# ---- the schema --------------------------------------------------------------
+#
+# Pure DDL, every statement idempotent, so the same text creates a fresh file
+# and fills in whatever an older file lacks. The per-connection pragmas
+# (foreign_keys, synchronous, busy_timeout) are set at open, not here: set in
+# DDL they would apply once, at creation.
+
+set ::tacky::storage::SCHEMA_SQL {
+    -- accounts: the storage owns the bare JID -> id mapping; callers never
+    -- invent an id. The connection settings are real columns because they
+    -- are read to decide what to dial and `enabled` is queried on its own.
+    CREATE TABLE IF NOT EXISTS accounts (
+        id        INTEGER PRIMARY KEY,
+        bare_jid  TEXT    NOT NULL UNIQUE,
+        created_at INTEGER NOT NULL,
+        -- The resource to bind, or NULL to let the server assign one.
+        resource  TEXT,
+        enabled   INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0,1)),
+        -- NULL means "no stored credential", not the same as an empty one.
+        password  TEXT,
+        -- An RFC 7395 WebSocket endpoint; NULL dials TCP.
+        websocket_url TEXT,
+        -- A TCP endpoint named by hand; all NULL means look the domain up.
+        host TEXT,
+        port INTEGER CHECK (port IS NULL OR (port BETWEEN 1 AND 65535)),
+        tls  TEXT CHECK (tls IS NULL OR tls IN ('starttls', 'direct')),
+        -- This device's XEP-0388 user-agent id and its XEP-0484 FAST token
+        -- with the mechanism it was issued for, the server's expiry and the
+        -- count of its last presentation (the next one sends one more).
+        user_agent_id TEXT,
+        fast_token TEXT,
+        fast_token_mechanism TEXT,
+        fast_token_expiry TEXT,
+        fast_token_count INTEGER CHECK (fast_token_count IS NULL OR fast_token_count >= 0)
+    ) STRICT;
+
+    CREATE TABLE IF NOT EXISTS roster (
+        account_id   INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        bare_jid     TEXT    NOT NULL,
+        name         TEXT,
+        subscription TEXT    NOT NULL,
+        ask          TEXT,
+        groups       TEXT    NOT NULL DEFAULT '',  -- newline-separated
+        -- RFC 6121 pre-approval flag.
+        approved     INTEGER NOT NULL DEFAULT 0 CHECK (approved IN (0,1)),
+        PRIMARY KEY (account_id, bare_jid)
+    ) STRICT;
+
+    -- The roster version string: what turns a roster fetch on every connect
+    -- into a no-op.
+    CREATE TABLE IF NOT EXISTS roster_meta (
+        account_id INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+        version    TEXT
+    ) STRICT;
+
+    -- PEP/pubsub payloads. OMEMO device bundles live here.
+    CREATE TABLE IF NOT EXISTS pep_items (
+        account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        publisher  TEXT    NOT NULL,
+        node       TEXT    NOT NULL,
+        item_id    TEXT    NOT NULL,
+        payload    BLOB    NOT NULL,
+        at         INTEGER NOT NULL,
+        PRIMARY KEY (account_id, publisher, node, item_id)
+    ) STRICT;
+
+    -- Opaque per-module, per-account state; OMEMO ratchet state above all.
+    -- Storing a message and the ratchet write that decrypted it in one
+    -- `submit` is what stops a crash between the two from making every
+    -- later message from that device undecryptable.
+    CREATE TABLE IF NOT EXISTS module_state (
+        account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        module     TEXT    NOT NULL,
+        key        TEXT    NOT NULL,
+        value      BLOB    NOT NULL,
+        PRIMARY KEY (account_id, module, key)
+    ) STRICT;
+
+    -- Opaque state of the installation rather than of an account. A table
+    -- of its own rather than module_state with a NULL account_id: SQLite
+    -- does not treat NULLs as equal in a primary key, so every write would
+    -- add a row.
+    CREATE TABLE IF NOT EXISTS app_state (
+        module TEXT NOT NULL,
+        key    TEXT NOT NULL,
+        value  BLOB NOT NULL,
+        PRIMARY KEY (module, key)
+    ) STRICT;
+
+    -- OTR's two tables, unused since OTR was removed (2026-10-01; the
+    -- otr-v3-secret-chats branch keeps it): a store made before keeps its
+    -- key and fingerprints here untouched, and Migrate below tells this
+    -- schema from the first alpha's by otr_fingerprint, so both stay.
+    -- The account's long-term DSA key.
+    CREATE TABLE IF NOT EXISTS otr_key (
+        account_id  INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+        dsa_private BLOB    NOT NULL,
+        created_ts  INTEGER NOT NULL
+    ) STRICT;
+
+    -- Every peer fingerprint seen, with the user's verification of it; keyed
+    -- by the peer's bare JID, since the key behind a session is the person's.
+    CREATE TABLE IF NOT EXISTS otr_fingerprint (
+        account_id    INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        peer_bare     TEXT    NOT NULL,
+        fingerprint   TEXT    NOT NULL,
+        trust         TEXT    NOT NULL,
+        first_seen_ts INTEGER NOT NULL,
+        last_seen_ts  INTEGER NOT NULL,
+        PRIMARY KEY (account_id, peer_bare, fingerprint)
+    ) STRICT;
+}
+
+# Chat history as the client keeps it: a sparse,
+# hole-marked cache of each conversation's archive, the tables
+# messagestore.tcl runs its SQL against. Every text column is NOT NULL
+# DEFAULT '': the client treats absent and empty alike.
+set ::tacky::storage::HISTORY_SQL {
+    CREATE TABLE IF NOT EXISTS chat_message (
+        account_id    INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        -- The conversation, verbatim: a bare JID, or room@muc?join for a room.
+        chat_jid      TEXT    NOT NULL,
+        -- Chat-local microsecond stamp; unique within a chat, the display order.
+        timestamp     INTEGER NOT NULL,
+        from_jid      TEXT    NOT NULL DEFAULT '',
+        from_resource TEXT    NOT NULL DEFAULT '',
+        body          TEXT    NOT NULL DEFAULT '',
+        -- XEP-0359 stanza-id; '' until the server hands one out.
+        server_id     TEXT    NOT NULL DEFAULT '',
+        -- Our own send's <message id>; '' for anything we did not send.
+        own_id        TEXT    NOT NULL DEFAULT '',
+        origin_id     TEXT    NOT NULL DEFAULT '',
+        occupant_id   TEXT    NOT NULL DEFAULT '',
+        -- XEP-0308: stamp of the applied edit, the last-writer-wins guard.
+        edited_ts     INTEGER NOT NULL DEFAULT 0,
+        -- XEP-0424: tombstone, sticky once set.
+        retracted     INTEGER NOT NULL DEFAULT 0 CHECK (retracted IN (0,1)),
+        reply_id      TEXT    NOT NULL DEFAULT '',
+        reply_to      TEXT    NOT NULL DEFAULT '',
+        raw_xml       TEXT    NOT NULL DEFAULT '',
+        -- 'message', or 'hole': unfetched history may exist here.
+        kind          TEXT    NOT NULL DEFAULT 'message' CHECK (kind IN ('message','hole')),
+        -- '' = the server has it; 'pending' / 'uploading' / 'failed' = ours,
+        -- server state unknown.
+        server_status TEXT    NOT NULL DEFAULT '',
+        -- Far-side progress from XEP-0184/0333: 'none' | 'delivered' | 'read'.
+        remote_status TEXT    NOT NULL DEFAULT 'none',
+        -- Intended encryption, stamped at send time: '' or 'omemo'.
+        encryption    TEXT    NOT NULL DEFAULT '',
+        -- Fingerprint of the OMEMO identity that decrypted this row, or ''.
+        sender_fp     TEXT    NOT NULL DEFAULT '',
+        fail_reason   TEXT    NOT NULL DEFAULT '',
+        mentions_me   INTEGER NOT NULL DEFAULT 0 CHECK (mentions_me IN (0,1)),
+        -- Tcl list of attachment dicts; '' for a plain text message.
+        attachments   TEXT    NOT NULL DEFAULT '',
+        -- A call that ended, logged like a message: a Tcl dict, or ''.
+        call          TEXT    NOT NULL DEFAULT '',
+        -- A forwarded message's header: a Tcl dict, or ''.
+        forward       TEXT    NOT NULL DEFAULT '',
+        -- XEP-0201: the thread this row belongs to ('' = the timeline)
+        -- and the thread it branched from.
+        thread        TEXT    NOT NULL DEFAULT '',
+        thread_parent TEXT    NOT NULL DEFAULT '',
+        -- The kinds of media the row carries (MEDIA.md §3): a
+        -- space-separated set of image video audio file webxdc link.
+        media         TEXT    NOT NULL DEFAULT '',
+        -- XEP-0372 mentions: a Tcl list of {begin end uri} dicts, the
+        -- offsets indexing `body` (v2).
+        mentions      TEXT    NOT NULL DEFAULT '',
+        PRIMARY KEY (account_id, chat_jid, timestamp)
+    ) STRICT;
+
+    CREATE INDEX IF NOT EXISTS chat_message_server_id
+        ON chat_message (account_id, chat_jid, server_id) WHERE server_id != '';
+    CREATE INDEX IF NOT EXISTS chat_message_own_id
+        ON chat_message (account_id, chat_jid, own_id) WHERE own_id != '';
+    CREATE INDEX IF NOT EXISTS chat_message_origin_id
+        ON chat_message (account_id, chat_jid, origin_id) WHERE origin_id != '';
+    CREATE INDEX IF NOT EXISTS chat_message_hole
+        ON chat_message (account_id, chat_jid, timestamp) WHERE kind = 'hole';
+    CREATE INDEX IF NOT EXISTS chat_message_pending
+        ON chat_message (account_id, own_id) WHERE own_id != '';
+    CREATE INDEX IF NOT EXISTS chat_message_thread
+        ON chat_message (account_id, chat_jid, thread) WHERE thread != '';
+    -- The media browser's paging order.
+    CREATE INDEX IF NOT EXISTS chat_message_media
+        ON chat_message (account_id, chat_jid, timestamp) WHERE media != '';
+
+    -- Full-text index behind `search`; external content, so the triggers
+    -- below are load-bearing.
+    CREATE VIRTUAL TABLE IF NOT EXISTS chat_fts USING fts5(
+        body,
+        content = chat_message,
+        content_rowid = rowid,
+        tokenize = 'unicode61'
+    );
+
+    CREATE TRIGGER IF NOT EXISTS chat_fts_insert
+    AFTER INSERT ON chat_message WHEN new.kind = 'message' BEGIN
+        INSERT INTO chat_fts (rowid, body) VALUES (new.rowid, new.body);
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS chat_fts_delete
+    AFTER DELETE ON chat_message WHEN old.kind = 'message' BEGIN
+        INSERT INTO chat_fts (chat_fts, rowid, body) VALUES ('delete', old.rowid, old.body);
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS chat_fts_update
+    AFTER UPDATE OF body ON chat_message WHEN old.kind = 'message' BEGIN
+        INSERT INTO chat_fts (chat_fts, rowid, body) VALUES ('delete', old.rowid, old.body);
+        INSERT INTO chat_fts (rowid, body) VALUES (new.rowid, new.body);
+    END;
+
+    -- XEP-0444 reactions: one row per (message, reactor), keyed by the wire
+    -- target id so a reaction that arrives before its target is kept.
+    CREATE TABLE IF NOT EXISTS message_reaction (
+        account_id   INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        chat_jid     TEXT    NOT NULL,
+        target_id    TEXT    NOT NULL,
+        sender_id    TEXT    NOT NULL,
+        sender_label TEXT    NOT NULL DEFAULT '',
+        is_own       INTEGER NOT NULL DEFAULT 0 CHECK (is_own IN (0,1)),
+        emojis       TEXT    NOT NULL DEFAULT '',
+        ts           INTEGER NOT NULL,
+        PRIMARY KEY (account_id, chat_jid, target_id, sender_id)
+    ) STRICT;
+
+    -- The v2 tables (MESSAGE_PATCH_SQL), fresh files get them here too.
+    @MESSAGE_PATCH_SQL@
+
+    -- How far we have read each chat ourselves.
+    CREATE TABLE IF NOT EXISTS chat_own_read (
+        account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        chat_jid   TEXT    NOT NULL,
+        read_ts    INTEGER NOT NULL DEFAULT 0,
+        read_id    TEXT    NOT NULL DEFAULT '',
+        PRIMARY KEY (account_id, chat_jid)
+    ) STRICT;
+
+    -- Per-chat notification policy; a row exists only where the user
+    -- overrode the default.
+    CREATE TABLE IF NOT EXISTS chat_notify (
+        account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        chat_jid   TEXT    NOT NULL,
+        muted      INTEGER NOT NULL DEFAULT 0 CHECK (muted IN (0,1)),
+        mentions   INTEGER NOT NULL DEFAULT 1 CHECK (mentions IN (0,1)),
+        PRIMARY KEY (account_id, chat_jid)
+    ) STRICT;
+
+    -- XEP-0491 WebXDC: the state updates of an app instance, numbered
+    -- per instance in arrival order (the local `serial`).
+    CREATE TABLE IF NOT EXISTS webxdc_update (
+        account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        chat_jid   TEXT    NOT NULL,
+        instance   TEXT    NOT NULL,
+        serial     INTEGER NOT NULL,
+        timestamp  INTEGER NOT NULL DEFAULT 0,
+        msg_id     TEXT    NOT NULL DEFAULT '',
+        sender     TEXT    NOT NULL DEFAULT '',
+        is_own     INTEGER NOT NULL DEFAULT 0 CHECK (is_own IN (0,1)),
+        payload    TEXT    NOT NULL DEFAULT '',
+        info       TEXT    NOT NULL DEFAULT '',
+        document   TEXT    NOT NULL DEFAULT '',
+        summary    TEXT    NOT NULL DEFAULT '',
+        PRIMARY KEY (account_id, chat_jid, instance, serial)
+    ) STRICT;
+
+    CREATE INDEX IF NOT EXISTS webxdc_update_msg_id
+        ON webxdc_update (account_id, chat_jid, instance, msg_id) WHERE msg_id != '';
+
+    -- What the launcher shows without reading every update.
+    CREATE TABLE IF NOT EXISTS webxdc_instance (
+        account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        chat_jid   TEXT    NOT NULL,
+        instance   TEXT    NOT NULL,
+        document   TEXT    NOT NULL DEFAULT '',
+        summary    TEXT    NOT NULL DEFAULT '',
+        max_serial INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (account_id, chat_jid, instance)
+    ) STRICT;
+}
+
+# Schema v2's message tables, in HISTORY_SQL for a fresh file and in the
+# v1 -> v2 step for an old one.
+set ::tacky::storage::MESSAGE_PATCH_SQL {
+    -- XEP-0308 corrections and XEP-0424 retractions whose target is not
+    -- stored yet (a page of the archive walked backwards brings the patch
+    -- before the message it patches): kept, keyed by the wire id they
+    -- name, and applied when a row with that id arrives. `patch` is a Tcl
+    -- dict of what applying and authorising it needs (message.tcl).
+    CREATE TABLE IF NOT EXISTS message_patch (
+        account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        chat_jid   TEXT    NOT NULL,
+        target_id  TEXT    NOT NULL,
+        kind       TEXT    NOT NULL CHECK (kind IN ('edit','retract')),
+        ts         INTEGER NOT NULL,
+        patch      TEXT    NOT NULL DEFAULT '',
+        seq        INTEGER PRIMARY KEY
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS message_patch_target
+        ON message_patch (account_id, chat_jid, target_id);
+
+    -- Another wire id of a stored message: a correction's own ids point at
+    -- the message it corrected, so a later correction, retraction or
+    -- reaction naming the correction resolves to the original (XEP-0308
+    -- chains). target_id is the original's id, never another alias.
+    CREATE TABLE IF NOT EXISTS message_alias (
+        account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        chat_jid   TEXT    NOT NULL,
+        alias_id   TEXT    NOT NULL,
+        target_id  TEXT    NOT NULL,
+        PRIMARY KEY (account_id, chat_jid, alias_id)
+    ) STRICT;
+}
+set ::tacky::storage::HISTORY_SQL [string map \
+    [list @MESSAGE_PATCH_SQL@ $::tacky::storage::MESSAGE_PATCH_SQL] $::tacky::storage::HISTORY_SQL]
+
+# The steps from each version since the reset to the next, each run in the
+# transaction that writes the version it reaches.
+set ::tacky::storage::MIGRATIONS [dict create \
+    1 [string cat {
+        ALTER TABLE chat_message ADD COLUMN mentions TEXT NOT NULL DEFAULT '';
+    } $::tacky::storage::MESSAGE_PATCH_SQL]]
+
+# ---- opening --------------------------------------------------------------
+
+# Create the database file before SQLite does, so it is born 0600: SQLite
+# creates a missing file 0644 less the umask, and the WAL and journal
+# sidecars inherit the main file's mode. An empty file is a valid empty
+# database. A file that exists keeps the mode it has; `file:` URIs are
+# SQLite's to interpret.
+proc ::tacky::storage::CreatePrivate {path} {
+    if {[string match file:* $path] || [file exists $path]} return
+    if {[catch {close [open $path {WRONLY CREAT EXCL} 0600]} err]} {
+        if {[file exists $path]} return
+        fail OPEN "cannot create $path: $err"
+    }
+}
+
+# A fresh, private, empty temp file for a transient store. A file rather
+# than `:memory:` on purpose: an in-memory database has table-level locks
+# instead of WAL's, and a transient store should behave like the real thing.
+proc ::tacky::storage::TempPath {} {
+    set ch [file tempfile path tackystorage-.db]
+    close $ch
+    return $path
+}
+
+# Whether this sqlite3 package carries the codec. `PRAGMA key` against
+# plain SQLite is an unknown pragma, ignored silently -- a key would appear
+# accepted and the file be written in the clear -- so a key is refused up
+# front when the codec is absent.
+proc ::tacky::storage::HasCodec {db} {
+    expr {[$db eval {PRAGMA cipher_version}] ne ""}
+}
+
+# The `PRAGMA <prefix>key = ...` statement for a raw key or a passphrase.
+# A raw key must be exactly 32 bytes: SQLCipher derives from any other
+# length as if it were a passphrase. An empty passphrase is no key at all
+# to SQLCipher, so it is refused rather than written in the clear.
+proc ::tacky::storage::KeyPragma {pragma rawkey passphrase} {
+    if {$rawkey ne ""} {
+        set hex [binary encode hex $rawkey]
+        if {[string length $hex] != 64} {
+            fail OPEN "a raw key must be exactly 32 bytes, not [expr {[string length $hex] / 2}]"
+        }
+        return "PRAGMA $pragma = \"x'$hex'\""
+    }
+    if {$passphrase eq ""} {
+        fail OPEN "an empty passphrase is refused: SQLCipher treats it as no key and would write the file in the clear"
+    }
+    set escaped [string map {' ''} $passphrase]
+    return "PRAGMA $pragma = '$escaped'"
+}
+
+# Distinguish a wrong key from an empty database. `PRAGMA key` succeeds
+# against any file; only the first read fails, with SQLITE_NOTADB (26),
+# which is also what an encrypted file opened with no key answers. Anything
+# else (busy, I/O, corrupt) passes through with its message.
+proc ::tacky::storage::ProbeKey {db} {
+    if {[catch {$db eval {SELECT count(*) FROM sqlite_master}} msg]} {
+        if {[$db errorcode] == 26 || [string match "*file is not a database*" $msg]} {
+            fail WRONG_KEY "storage key is incorrect"
+        }
+        fail BACKEND "cannot read the schema: $msg"
+    }
+}
+
+# Create the schema in a fresh file, or refuse a file that is not at this
+# schema. The version is written inside the transaction so it lands with the
+# schema it describes. A file at any other version is a store from before
+# the schema reset (or from something newer); it is named in the error and
+# left untouched, for the user to delete by hand.
+proc ::tacky::storage::Migrate {db path} {
+    variable SCHEMA_VERSION
+    variable SCHEMA_SQL; variable HISTORY_SQL
+    set version [$db onecolumn {PRAGMA user_version}]
+    set tables [$db onecolumn {SELECT count(*) FROM sqlite_master WHERE type = 'table'}]
+    if {$version == 0 && $tables == 0} {
+        $db transaction {
+            $db eval $SCHEMA_SQL
+            $db eval $HISTORY_SQL
+            $db eval "PRAGMA user_version = $SCHEMA_VERSION"
+        }
+        return
+    }
+    # The first alpha's files were v1 too, before the roster's `approved`
+    # and everything after; they have no OTR tables, this schema does (and
+    # keeps them for this test since OTR itself left).
+    variable MIGRATIONS
+    if {$version >= 1 && $version <= $SCHEMA_VERSION
+            && [$db onecolumn {SELECT count(*) FROM sqlite_master
+                               WHERE type = 'table' AND name = 'otr_fingerprint'}]} {
+        while {$version < $SCHEMA_VERSION} {
+            set next [expr {$version + 1}]
+            $db transaction {
+                $db eval [dict get $MIGRATIONS $version]
+                $db eval "PRAGMA user_version = $next"
+            }
+            set version $next
+        }
+        # Columns this schema added to a table an existing file already has,
+        # each nullable with nothing to fill in: added in place, whatever
+        # version the file came up from, rather than as a step of its own.
+        if {![$db onecolumn {SELECT count(*) FROM pragma_table_info('accounts')
+                             WHERE name = 'fast_token_count'}]} {
+            $db eval {ALTER TABLE accounts ADD COLUMN fast_token_count INTEGER
+                      CHECK (fast_token_count IS NULL OR fast_token_count >= 0)}
+        }
+        return
+    }
+    fail SCHEMA "cannot open $path: the store predates the schema reset\
+        (schema v$version, this build writes v$SCHEMA_VERSION and migrates only the stores since the reset);\
+        delete the profile and start again"
+}
+
+# ---- the store ---------------------------------------------------------------
+
+snit::type taco_store {
+    # The sqlite3 command. Empty once closed.
+    variable db ""
+    # The transient file's path, deleted on destroy; empty for a real store.
+    variable Temp ""
+
+    # Opened once per process by taco_type (accounts.db), and once per account
+    # by taco_client (<jid>.aps). -path "" or -transient 1 gives a temp file
+    # that vanishes on destroy, which is what the tests and a transient (no
+    # config dir) session use.
+    option -path -default "" -readonly yes
+    option -transient -default 0 -readonly yes
+    # A raw 32-byte key, used as-is: the DEK a keyring wraps, fetched by
+    # storage.tcl as each client is built. Empty means no key.
+    option -rawkey -default "" -readonly yes
+    # A passphrase, run through SQLCipher's own KDF: how every encrypted file
+    # was keyed before the keyring, and still how such a legacy file is
+    # opened the first time (storage.tcl adopts it onto a DEK from there).
+    option -passphrase -default "" -readonly yes
+
+    constructor args {
+        $self configurelist $args
+        if {$options(-passphrase) ne "" && $options(-rawkey) ne ""} {
+            error "taco_store: -passphrase and -rawkey are exclusive"
+        }
+        set keyed [expr {$options(-passphrase) ne "" || $options(-rawkey) ne ""}]
+        set path $options(-path)
+        if {$options(-transient) || $path eq ""} {
+            if {$keyed} { error "taco_store: a transient store takes no key" }
+            set Temp [::tacky::storage::TempPath]
+            set path $Temp
+        } else {
+            ::tacky::storage::CreatePrivate $path
+        }
+        set db ${selfns}::db
+        try {
+            sqlite3 $db $path
+            if {$keyed} {
+                if {![::tacky::storage::HasCodec $db]} {
+                    ::tacky::storage::fail OPEN "this build has no SQLCipher; only an unkeyed store can be opened"
+                }
+                # The first statement on the connection, before anything
+                # reads a page: a wrong key surfaces at the probe below,
+                # not as corruption.
+                $db eval [::tacky::storage::KeyPragma key $options(-rawkey) $options(-passphrase)]
+            }
+            ::tacky::storage::ProbeKey $db
+            # Per-connection state, so set here on every open. FULL: in WAL
+            # mode NORMAL does not fsync on commit, and a power cut could lose
+            # a write the connection has already acked to the server.
+            $db eval {PRAGMA foreign_keys = ON}
+            $db eval {PRAGMA journal_mode = WAL}
+            $db eval {PRAGMA synchronous = FULL}
+            $db eval {PRAGMA busy_timeout = 5000}
+            ::tacky::storage::Migrate $db $path
+        } on error {msg opts} {
+            $self Close
+            return -options $opts $msg
+        }
+    }
+
+    destructor { $self Close }
+
+    method Close {} {
+        if {$db ne ""} {
+            catch {$db close}
+            set db ""
+        }
+        if {$Temp ne ""} {
+            foreach f [list $Temp $Temp-wal $Temp-shm $Temp-journal] {
+                file delete -force $f
+            }
+            set Temp ""
+        }
+    }
+
+    # The sqlite3 command, for the modules that run SQL themselves
+    # (messagestore, backup). `$store db` is the handle; `[$store db] eval`
+    # runs in the caller's frame like any sqlite3 command.
+    method db {} {
+        if {$db eq ""} { ::tacky::storage::fail CLOSED "store is closed" }
+        return $db
+    }
+
+    # Whether this store's package carries the codec. What the vault asks
+    # before promising an encrypted file.
+    method has_codec {} { ::tacky::storage::HasCodec [$self db] }
+
+    # Stage a copy of this store at `path`: encrypted with a raw key
+    # (-rawkey BYTES), with a passphrase (-passphrase TEXT), or plaintext when
+    # neither is given. Never touches this file; refuses to overwrite `path`,
+    # since silently overwriting the staged copy of a half-finished migration
+    # is how the only good copy gets lost.
+    #
+    # `PRAGMA rekey` only re-keys an already-encrypted file, so the copy is
+    # written through an ATTACHed connection keyed on its own by
+    # sqlcipher_export, which works in both directions; without the codec
+    # (the browser build) a plaintext copy is VACUUM INTO.
+    method export_to {path args} {
+        $self db
+        if {[file exists $path]} { ::tacky::storage::fail OPEN "$path already exists" }
+        set rawkey [expr {[dict exists $args -rawkey] ? [dict get $args -rawkey] : ""}]
+        set passphrase [expr {[dict exists $args -passphrase] ? [dict get $args -passphrase] : ""}]
+        set keyed [expr {$rawkey ne "" || $passphrase ne ""}]
+        # Born private, like the store itself; ATTACH would create it 0644.
+        ::tacky::storage::CreatePrivate $path
+        set target [string map {' ''} $path]
+        try {
+            if {[::tacky::storage::HasCodec $db]} {
+                # ATTACH with an empty key, then key the attached schema
+                # separately: two steps keep the key out of a statement that
+                # already has a path interpolated into it.
+                $db eval "ATTACH DATABASE '$target' AS export_target KEY ''"
+                try {
+                    if {$keyed} {
+                        $db eval [::tacky::storage::KeyPragma export_target.key $rawkey $passphrase]
+                    }
+                    $db eval {SELECT sqlcipher_export('export_target')}
+                    # The export copies the schema and the rows, not the
+                    # header: the copy must open as this schema, not as v0.
+                    $db eval "PRAGMA export_target.user_version = $::tacky::storage::SCHEMA_VERSION"
+                } finally {
+                    catch {$db eval {DETACH DATABASE export_target}}
+                }
+            } else {
+                if {$keyed} {
+                    ::tacky::storage::fail OPEN "this build has no SQLCipher; only a plaintext copy can be staged"
+                }
+                $db eval "VACUUM INTO '$target'"
+            }
+        } on error {msg opts} {
+            file delete -force $path
+            return -options $opts $msg
+        }
+        return
+    }
+
+    # ---- writes ------------------------------------------------------------
+
+    # Apply a list of ops -- the dicts the `op_*` procs below build -- as one
+    # transaction: either every op lands or none does. Returns nothing; the
+    # sqlite3 package has committed before this returns.
+    method submit {ops} {
+        $self db
+        if {![llength $ops]} return
+        try {
+            $db transaction {
+                foreach op $ops { $self Apply $op }
+            }
+        } on error {msg opts} {
+            if {[lindex [dict get $opts -errorcode] 0] eq "ATCL"} {
+                return -options $opts $msg
+            }
+            ::tacky::storage::fail BACKEND "storage backend error: $msg"
+        }
+        return
+    }
+
+    # The same as `submit`: there is no queue to flush. Kept under its old
+    # name for the call sites that never had an ack to gate.
+    method commit {ops} { $self submit $ops }
+
+    # One op. Its fields become local variables so the SQL binds them by
+    # name; bytes are bound as BLOBs (`@value`) whatever their Tcl shape.
+    method Apply {op} {
+        set fields $op
+        foreach {k v} $fields { set $k $v }
+        switch -- $op {
+            put_app_state {
+                $db eval {
+                    INSERT INTO app_state (module, key, value) VALUES ($module, $key, @value)
+                    ON CONFLICT (module, key) DO UPDATE SET value = excluded.value
+                }
+            }
+            delete_app_state {
+                $db eval {DELETE FROM app_state WHERE module = $module AND key = $key}
+            }
+            put_module_state {
+                $db eval {
+                    INSERT INTO module_state (account_id, module, key, value)
+                    VALUES ($account, $module, $key, @value)
+                    ON CONFLICT (account_id, module, key) DO UPDATE SET value = excluded.value
+                }
+            }
+            delete_module_state {
+                $db eval {
+                    DELETE FROM module_state
+                    WHERE account_id = $account AND module = $module AND key = $key
+                }
+            }
+            set_account_settings {
+                # Only the fields present in the op change: a caller toggling
+                # `enabled` at startup must not wipe a saved password. An
+                # empty string clears a nullable column; `port` and
+                # `fast_token_count` are the numeric ones, "" for NULL.
+                set sets {}
+                foreach f {resource password websocket_url host tls
+                           user_agent_id fast_token fast_token_mechanism fast_token_expiry} {
+                    if {![dict exists $fields $f]} continue
+                    if {[dict get $fields $f] eq ""} {
+                        lappend sets "$f = NULL"
+                    } else {
+                        lappend sets "$f = \$$f"
+                    }
+                }
+                if {[dict exists $fields port]} {
+                    if {$port eq ""} {
+                        lappend sets "port = NULL"
+                    } else {
+                        set port [expr {int($port)}]
+                        lappend sets {port = $port}
+                    }
+                }
+                if {[dict exists $fields fast_token_count]} {
+                    if {$fast_token_count eq ""} {
+                        lappend sets "fast_token_count = NULL"
+                    } else {
+                        set fast_token_count [expr {int($fast_token_count)}]
+                        lappend sets {fast_token_count = $fast_token_count}
+                    }
+                }
+                if {[dict exists $fields enabled]} {
+                    set enabled [expr {$enabled ? 1 : 0}]
+                    lappend sets {enabled = $enabled}
+                }
+                if {![llength $sets]} { lappend sets "id = id" }
+                $db eval "UPDATE accounts SET [join $sets {, }] WHERE id = \$account"
+                if {[$db changes] == 0} {
+                    ::tacky::storage::fail NOT_FOUND "no such row: account $account"
+                }
+            }
+            remove_account {
+                # The cascade takes every row of the account with it.
+                $db eval {DELETE FROM accounts WHERE id = $account}
+                if {[$db changes] == 0} {
+                    ::tacky::storage::fail NOT_FOUND "no such row: account $account"
+                }
+            }
+            upsert_roster_item {
+                set groups [join $groups \n]
+                set approved [expr {$approved ? 1 : 0}]
+                if {$name eq ""} { unset name }
+                if {$ask eq ""} { unset ask }
+                $db eval {
+                    INSERT INTO roster (account_id, bare_jid, name, subscription, ask, groups, approved)
+                    VALUES ($account, $bare, $name, $subscription, $ask, $groups, $approved)
+                    ON CONFLICT (account_id, bare_jid) DO UPDATE SET
+                        name = excluded.name, subscription = excluded.subscription,
+                        ask = excluded.ask, groups = excluded.groups,
+                        approved = excluded.approved
+                }
+            }
+            remove_roster_item {
+                $db eval {DELETE FROM roster WHERE account_id = $account AND bare_jid = $bare}
+            }
+            clear_roster {
+                $db eval {DELETE FROM roster WHERE account_id = $account}
+            }
+            set_roster_version {
+                if {$version eq ""} { unset version }
+                $db eval {
+                    INSERT INTO roster_meta (account_id, version) VALUES ($account, $version)
+                    ON CONFLICT (account_id) DO UPDATE SET version = excluded.version
+                }
+            }
+            upsert_pep_item {
+                $db eval {
+                    INSERT INTO pep_items (account_id, publisher, node, item_id, payload, at)
+                    VALUES ($account, $publisher, $node, $item_id, @payload, $at)
+                    ON CONFLICT (account_id, publisher, node, item_id) DO UPDATE SET
+                        payload = excluded.payload, at = excluded.at
+                }
+            }
+            remove_pep_item {
+                $db eval {
+                    DELETE FROM pep_items
+                    WHERE account_id = $account AND publisher = $publisher
+                      AND node = $node AND item_id = $item_id
+                }
+            }
+            clear_pep_node {
+                $db eval {
+                    DELETE FROM pep_items
+                    WHERE account_id = $account AND publisher = $publisher AND node = $node
+                }
+            }
+            default {
+                ::tacky::storage::fail ARG "unknown store op \"$op\""
+            }
+        }
+    }
+
+    # ---- accounts ----------------------------------------------------------
+
+    # The storage owns the JID-to-id mapping; callers never invent an id.
+    # Returns the id, creating the account if it is new.
+    method account_id {jid} {
+        $self db
+        set id [$db onecolumn {SELECT id FROM accounts WHERE bare_jid = $jid}]
+        if {$id ne ""} { return $id }
+        set at [clock milliseconds]
+        $db eval {INSERT INTO accounts (bare_jid, created_at) VALUES ($jid, $at)}
+        return [$db last_insert_rowid]
+    }
+
+    method account_find {jid} {
+        $self db
+        $db onecolumn {SELECT id FROM accounts WHERE bare_jid = $jid}
+    }
+
+    # Every account with its settings, in creation order, as a list of dicts:
+    # {account N jid J resource R enabled 0|1 password P websocket_url U
+    #  host H port P tls starttls|direct
+    #  user_agent_id I fast_token T fast_token_mechanism M fast_token_expiry E
+    #  fast_token_count N}
+    # An unset resource, password, URL, endpoint column or device credential
+    # is "" here, NULL in the file; `port` is a number when set.
+    method account_list {} {
+        $self db
+        set out {}
+        $db eval {
+            SELECT id, bare_jid, resource, enabled, password, websocket_url,
+                   host, port, tls,
+                   user_agent_id, fast_token, fast_token_mechanism, fast_token_expiry,
+                   fast_token_count
+            FROM accounts ORDER BY id
+        } row {
+            lappend out [$self NormalizeAccount [array get row]]
+        }
+        return $out
+    }
+
+    method account_get {id} {
+        $self db
+        $db eval {
+            SELECT id, bare_jid, resource, enabled, password, websocket_url,
+                   host, port, tls,
+                   user_agent_id, fast_token, fast_token_mechanism, fast_token_expiry,
+                   fast_token_count
+            FROM accounts WHERE id = $id
+        } row {
+            return [$self NormalizeAccount [array get row]]
+        }
+        return ""
+    }
+
+    method NormalizeAccount {row} {
+        set out [dict create account [dict get $row id] jid [dict get $row bare_jid]]
+        foreach k {resource enabled password websocket_url host port tls
+                   user_agent_id fast_token fast_token_mechanism fast_token_expiry
+                   fast_token_count} {
+            dict set out $k [dict get $row $k]
+        }
+        dict set out enabled [expr {[dict get $row enabled] != 0}]
+        return $out
+    }
+
+    # ---- app state: arbitrary host preferences -----------------------------
+    #
+    # For keys the storage does not know. Anything with a shape gets a typed
+    # method instead -- an account is columns, not a blob.
+
+    # The value as bytes, "" when absent.
+    method app_get {module key} {
+        $self db
+        $db onecolumn {SELECT value FROM app_state WHERE module = $module AND key = $key}
+    }
+
+    # The same; kept under the name the callers that meant bytes used.
+    method app_get_bytes {module key} { $self app_get $module $key }
+
+    method app_keys {module {prefix ""}} {
+        $self db
+        # A literal-prefix range rather than LIKE, whose % and _ are wildcards.
+        $db eval {
+            SELECT key FROM app_state
+            WHERE module = $module AND substr(key, 1, length($prefix)) = $prefix
+            ORDER BY key
+        }
+    }
+
+    # ---- module state: opaque per-account state ----------------------------
+
+    method module_get {account module key} {
+        $self db
+        $db onecolumn {
+            SELECT value FROM module_state
+            WHERE account_id = $account AND module = $module AND key = $key
+        }
+    }
+
+    # Text stored as UTF-8 bytes in module state; "" when absent.
+    method module_get_text {account module key} {
+        set b [$self module_get $account $module $key]
+        if {$b eq ""} { return "" }
+        return [encoding convertfrom utf-8 $b]
+    }
+
+    # {key bytes key bytes ...} for every key under `prefix`, in key order.
+    # This is how OMEMO restores a ratchet store: it has no other list of which
+    # sessions exist.
+    method module_prefix {account module {prefix ""}} {
+        $self db
+        $db eval {
+            SELECT key, value FROM module_state
+            WHERE account_id = $account AND module = $module
+              AND substr(key, 1, length($prefix)) = $prefix
+            ORDER BY key
+        }
+    }
+
+    # ---- roster ------------------------------------------------------------
+
+    method roster_version {account} {
+        $self db
+        $db onecolumn {SELECT version FROM roster_meta WHERE account_id = $account}
+    }
+
+    # Every roster entry as a dict {jid name subscription ask groups approved},
+    # in JID order.
+    method roster_items {account} {
+        $self db
+        set out {}
+        $db eval {
+            SELECT bare_jid, name, subscription, ask, groups, approved FROM roster
+            WHERE account_id = $account ORDER BY bare_jid
+        } row {
+            lappend out [$self NormalizeRoster [array get row]]
+        }
+        return $out
+    }
+
+    method roster_item {account bare} {
+        $self db
+        $db eval {
+            SELECT bare_jid, name, subscription, ask, groups, approved FROM roster
+            WHERE account_id = $account AND bare_jid = $bare
+        } row {
+            return [$self NormalizeRoster [array get row]]
+        }
+        return ""
+    }
+
+    method NormalizeRoster {row} {
+        dict create jid [dict get $row bare_jid] \
+            name [dict get $row name] \
+            subscription [dict get $row subscription] \
+            ask [dict get $row ask] \
+            groups [lsearch -all -inline -not -exact [split [dict get $row groups] \n] ""] \
+            approved [expr {[dict get $row approved] != 0}]
+    }
+
+    # ---- PEP items -----------------------------------------------------------
+
+    # {item_id bytes item_id bytes ...} for every item of a node, in id order.
+    method pep_items {account publisher node} {
+        $self db
+        $db eval {
+            SELECT item_id, payload FROM pep_items
+            WHERE account_id = $account AND publisher = $publisher AND node = $node
+            ORDER BY item_id
+        }
+    }
+
+    # The payload bytes of one item, or "" when absent.
+    method pep_item {account publisher node itemId} {
+        $self db
+        $db onecolumn {
+            SELECT payload FROM pep_items
+            WHERE account_id = $account AND publisher = $publisher
+              AND node = $node AND item_id = $itemId
+        }
+    }
+
+    # The payload of one item as UTF-8 text, or "" when absent.
+    method pep_item_text {account publisher node itemId} {
+        set b [$self pep_item $account $publisher $node $itemId]
+        if {$b eq ""} { return "" }
+        return [encoding convertfrom utf-8 $b]
+    }
+}
+
+# ---- op builders -----------------------------------------------------------
+#
+# One proc per storage op, each producing a dict {op <name> field value ...}
+# for `submit`. They are procs rather than methods because a group is built
+# before it is submitted, and often by a different module than the one that
+# submits it. Bytes are passed as they are; "" in a nullable text field means
+# NULL.
+
+proc ::tacky::storage::op_app_put {module key value} {
+    dict create op put_app_state module $module key $key value $value
+}
+
+proc ::tacky::storage::op_app_delete {module key} {
+    dict create op delete_app_state module $module key $key
+}
+
+proc ::tacky::storage::op_module_put {account module key value} {
+    dict create op put_module_state account $account module $module key $key value $value
+}
+
+# Text as module state: stored as UTF-8 bytes, read back with module_get_text.
+proc ::tacky::storage::op_module_put_text {account module key text} {
+    op_module_put $account $module $key [encoding convertto utf-8 $text]
+}
+
+proc ::tacky::storage::op_module_delete {account module key} {
+    dict create op delete_module_state account $account module $module key $key
+}
+
+# Only the named fields are changed. Omitting one leaves it alone; passing an
+# empty string for resource/password clears it. That distinction is why the
+# op carries only the fields given: toggling `enabled` at startup must not
+# wipe a saved password. `-port` is the one numeric column: a number goes
+# through as one, "" as NULL.
+proc ::tacky::storage::op_account_settings {account args} {
+    set op [dict create op set_account_settings account $account]
+    foreach {opt name} {-resource resource -password password -websocket_url websocket_url
+                        -host host -port port -tls tls
+                        -user_agent_id user_agent_id -fast_token fast_token
+                        -fast_token_mechanism fast_token_mechanism
+                        -fast_token_expiry fast_token_expiry
+                        -fast_token_count fast_token_count} {
+        if {[dict exists $args $opt]} {
+            dict set op $name [dict get $args $opt]
+        }
+    }
+    if {[dict exists $args -enabled]} {
+        dict set op enabled [expr {[dict get $args -enabled] ? 1 : 0}]
+    }
+    return $op
+}
+
+# A roster entry. `groups` is a Tcl list; `approved` a boolean.
+proc ::tacky::storage::op_roster_put {account bare args} {
+    array set o {-name "" -subscription none -ask "" -groups {} -approved 0}
+    array set o $args
+    dict create op upsert_roster_item account $account bare $bare \
+        name $o(-name) subscription $o(-subscription) ask $o(-ask) \
+        groups $o(-groups) approved [expr {$o(-approved) ? 1 : 0}]
+}
+proc ::tacky::storage::op_roster_remove {account bare} {
+    dict create op remove_roster_item account $account bare $bare
+}
+proc ::tacky::storage::op_roster_clear {account} {
+    dict create op clear_roster account $account
+}
+proc ::tacky::storage::op_roster_version {account version} {
+    dict create op set_roster_version account $account version $version
+}
+
+# A PEP/pubsub item. `payload` is bytes; `at` milliseconds.
+proc ::tacky::storage::op_pep_put {account publisher node itemId payload {at ""}} {
+    if {$at eq ""} { set at [clock milliseconds] }
+    dict create op upsert_pep_item account $account \
+        publisher $publisher node $node item_id $itemId payload $payload at [expr {int($at)}]
+}
+proc ::tacky::storage::op_pep_remove {account publisher node itemId} {
+    dict create op remove_pep_item account $account \
+        publisher $publisher node $node item_id $itemId
+}
+proc ::tacky::storage::op_pep_clear {account publisher node} {
+    dict create op clear_pep_node account $account publisher $publisher node $node
+}
+
+proc ::tacky::storage::op_account_remove {account} {
+    dict create op remove_account account $account
+}

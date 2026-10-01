@@ -1,0 +1,929 @@
+# taco account list ?-command $cmd?
+# taco account exists -acc $jid ?-command $cmd?
+# taco account add -acc $jid ?-password ...? ?-domain ...? ?-username ...?
+#                            ?-websocket_url ...? ?-host ...? ?-port ...?
+#                            ?-tls starttls|direct?
+#   creates account if new; updates fields if it already exists
+# taco account add -acc $jid -token $t -token-mechanism $m -user-agent-id $ua
+#                            ?-websocket-url ...?
+#   the linked-device form: no password, a FAST token instead (see below)
+# taco account add_from_uri -uri xmpp:...?login;token=..;ua=..;mech=..;ws=..
+#   the same, from the URI a QR code carries; returns the JID
+# taco account link_device -acc $jid ?-device-name N? ?-timeout MS?
+#                            -command $cb ?-onerror $ecb?
+#   asks the server for a token a second device can sign in with; the
+#   result is {jid token ua mech ws uri}, `uri` being what to show as a QR
+#   code. Errors: no password held, sign-in refused, the server offers no
+#   FAST (XEP-0484) token for HT-SHA-256-NONE, timeout.
+# taco account user_agent_id -acc $jid
+#   this device's XEP-0388 id for the account, made on first use and kept
+# taco account store_fast_token -acc $jid -token $t -mechanism $m ?-expiry $e?
+# taco account clear_fast_token -acc $jid ?-token $t?
+# taco account fast_token_used -acc $jid -token $t -count $n
+#   what the connection does with a `fast_token` / `fast_token_rejected` /
+#   `fast_token_used` event
+# taco account invalidate_fast_token -acc $jid
+#   the next sign-in invalidates the FAST token and asks for another; an
+#   enabled account reconnects for it. Answers 0 when there is no token.
+# taco account remove -acc $jid
+#   error: account doesn't exist
+# taco account get -acc $jid ?-field $name? ?-command $cmd?
+#   error: account doesn't exist, invalid field
+# taco account set -acc $jid ?-password ...? ?-domain ...? ?-username ...?
+#                            ?-websocket_url ...? ?-host ...? ?-port ...?
+#                            ?-tls starttls|direct?
+#   error: account doesn't exist, invalid field, invalid port, invalid tls
+# taco account enable -acc $jid
+# taco account disable -acc $jid
+# taco account certificates -acc $jid
+# taco account trust_certificate -acc $jid -host $h -sha256 $fp
+# taco account ignore_certificate_errors -acc $jid -host $h
+# taco account untrust_certificate -acc $jid -host $h
+#   the certificates the user accepted although they do not verify (below)
+#
+# The account list is storage-owned: `tacky-storage` maps bare JID to id
+# and holds resource/enabled/password as real columns. `username` and `domain`
+# are no longer stored at all -- they are functions of the JID, and keeping a
+# second copy only created a way for them to disagree with it. They are still
+# accepted and returned, so the public surface is unchanged.
+#
+# `websocket_url` is an RFC 7395 endpoint (wss://host/xmpp-websocket) the
+# connection dials instead of the domain's TCP port; "" means TCP. The browser
+# client can only connect this way. Stored as a nullable column and handed to
+# the connection as `-url` when the account is enabled.
+#
+# `host`, `port` and `tls` name a TCP endpoint by hand (schema v8), for a
+# server whose XMPP host is not its domain: `host` is dialled in place of
+# the domain (the certificate is still checked against the domain), `port`
+# defaults to 5222, or 5223 when `tls` is `direct` (XEP-0368, TLS from the
+# first byte) rather than `starttls` (RFC 6120, also what "" means). All
+# three empty, the session looks the domain's SRV records up and falls back
+# to the domain itself on 5222. Precedence, as `endpointOptions` applies it:
+# `websocket_url` when set, else host/port/tls, else the lookup. A host
+# named here also wins over taco's process-wide `-connect-host`.
+#
+# Device linking (XEP-0388 SASL2 + XEP-0484 FAST). A second device signs in
+# without ever seeing the password: the signed-in device opens a short-lived
+# extra session (`link_device`) under a user-agent id made for the new device
+# and asks the server for a token bound to that id under HT-SHA-256-NONE --
+# the only mechanism a device that negotiates its own TLS connection can
+# present -- then shows token, id and mechanism as an xmpp: URI. The new
+# device stores them (`add -token ...` / `add_from_uri`) and connects; the
+# server rotates the token on every login, and the connection stores each
+# new one (`store_fast_token`). `user_agent_id` is per device: a backup
+# restored elsewhere loses it and gets a new one on first use, because two
+# devices under one id keep invalidating each other's tokens.
+
+# Certificates that do not verify (CERTPIN, 2026-09-29). When a connection's
+# certificate is refused -- unknown issuer or self-signed, expired or not yet
+# valid, a name it does not carry -- the connect fails as it always did and
+# `account <CertificateUntrusted>` says so, with what a user needs to decide:
+# the host (the name the certificate was checked against: the XMPP domain,
+# or an HTTPS transfer's host), the reason, the leaf's SHA-256 (AB:CD:...),
+# subject, issuer and validity, and `changed` when a pin for that host
+# existed and the certificate is another one (the case to warn loudly
+# about: it is what an attacker in the middle looks like). The user has two
+# answers:
+#
+#   trust_certificate           pin that exact certificate for that host,
+#                               until removed; only it is accepted, whatever
+#                               the verification said of it
+#   ignore_certificate_errors   for CERT_IGNORE_SECONDS (seven days), accept
+#                               any certificate on that host that fails
+#                               verification; after that the next connect
+#                               fails and reports again
+#
+# Either way the TLS handshake's signature is still checked (tacky-xmpp's
+# certtrust.rs), so a pin cannot be satisfied by a copied certificate. Both
+# live in the account's encrypted store (module state `certificate`, one key
+# per host), go to the session with every connect (-tls-overrides) and to
+# the account's HTTPS transfers (transfer.tcl), and trusting or ignoring
+# reconnects an enabled account. `untrust_certificate` forgets both for the
+# host. A report is emitted once per host, fingerprint and reason until the
+# user answers or the account is enabled again: the session's own retries
+# would otherwise ask every few seconds. The browser build cannot honour
+# any of this -- the page's TLS is the browser's -- and says so in its UI.
+#
+# The same answers are kept, the same way (certtrust.tcl), in two other
+# places: the installation's list for the requests of no account (`setting
+# trust_certificate` and the rest, setting.tcl), and an in-band
+# registration's, which these methods reach when -acc names a domain a
+# registration is dialling and no account (register.tcl): the event then
+# carries -registration 1 and the session's -token, the answer is held for
+# the domain and redialled with, and the account `add` makes there starts
+# with it.
+
+snit::type taco_account {
+    option -store -default ""
+    option -taco -default ""
+    option -data-dir -default ""
+    # taco's -client-name: the resource every account of this installation
+    # binds with ("another.im (Qt)"); "" keeps the tacky.<hex> kind.
+    option -client-name -default ""
+
+    # -username and -domain are accepted and ignored (derived from the JID);
+    # the rest are stored.
+    variable valid_columns {username domain password resource enabled websocket_url
+                            host port tls
+                            user_agent_id fast_token fast_token_mechanism fast_token_expiry
+                            fast_token_count}
+    variable derived_columns {username domain}
+    # Added by the transport when a request carries a token, not fields.
+    variable transport_opts {-command -onerror -tag}
+    # The linked-device add form spells its fields as the URI does; these are
+    # the columns they land in.
+    variable field_aliases {-token -fast_token -token-mechanism -fast_token_mechanism
+                            -user-agent-id -user_agent_id -websocket-url -websocket_url}
+    # Numbering for the link sessions, which outlive the call that made them.
+    variable LinkSeq 0
+    # How long ignore_certificate_errors lasts (see the header).
+    typevariable CERT_IGNORE_SECONDS [expr {7 * 86400}]
+    # Per account: {source host sha256 reason} of the last report emitted,
+    # so the session's retries do not ask again (see the header).
+    variable LastCert -array {}
+
+    constructor args {
+        $self configurelist $args
+    }
+
+    # Storage id for a JID, or "" when the account does not exist. Never
+    # creates: `exists` must not bring an account into being by asking.
+    method Id {jid} {
+        $options(-store) account_find $jid
+    }
+
+    method Row {jid} {
+        set id [$self Id $jid]
+        if {$id eq ""} { return "" }
+        return [$options(-store) account_get $id]
+    }
+
+    method Require {jid} {
+        set row [$self Row $jid]
+        if {$row eq ""} { error "Account doesn't exist: $jid" }
+        return $row
+    }
+
+    tackymethod exists {args} {
+        expr {[$self Id [dict get $args -acc]] ne ""}
+    }
+
+    tackymethod list {args} {
+        set out {}
+        foreach row [$options(-store) account_list] {
+            if {[dict exists $args -enabled] &&
+                [dict get $row enabled] != [dict get $args -enabled]} continue
+            lappend out [dict get $row jid]
+        }
+        return $out
+    }
+
+    method add {args} {
+        set jid [dict get $args -acc]
+        if {![jid valid-account $jid]} {
+            error "Invalid JID: $jid"
+        }
+        # The linked-device form spells its fields as the URI does.
+        set fields {}
+        dict for {k v} [dict remove $args -acc] {
+            if {[dict exists $field_aliases $k]} { set k [dict get $field_aliases $k] }
+            lappend fields $k $v
+        }
+        if {[dict exists $fields -fast_token]} {
+            # A token is bound to the user-agent id it was issued for and to
+            # its mechanism; without either it cannot be presented, so an
+            # account that would never sign in is refused before the row is
+            # made.
+            foreach need {-fast_token_mechanism -user_agent_id} {
+                if {![dict exists $fields $need] || [dict get $fields $need] eq ""} {
+                    error "-token needs -token-mechanism and -user-agent-id: the token is bound to both"
+                }
+            }
+        }
+        set exists [$self exists -acc $jid]
+
+        if {!$exists} {
+            # Creates the row and returns its id.
+            $options(-store) account_id $jid
+            # What the user answered about the server's certificate while
+            # registering this account (CERTPIN, register.tcl).
+            $self AdoptHeld $jid
+        }
+
+        if {[dict size $fields] > 0} {
+            $self set -acc $jid {*}$fields
+        }
+
+        if {!$exists} {
+            $options(-taco) emit account <Added> -acc $jid
+        }
+    }
+
+    # The linked-device form, from the URI the other device showed. Returns
+    # the JID, so the caller can enable it.
+    #
+    # Only for an account this device does not have: a link that could
+    # rewrite an existing row would keep its stored password beside the
+    # link's endpoint, and a server there that offers no FAST, only PLAIN,
+    # is handed that password (and the account stays pointed at it).
+    tackymethod add_from_uri {args} {
+        set parsed [LoginUri parse [dict get $args -uri]]
+        if {[$self exists -acc [dict get $parsed jid]]} {
+            error "[dict get $parsed jid] is already on this device: a sign-in link only adds an account"
+        }
+        set fields [list -acc [dict get $parsed jid] \
+            -token [dict get $parsed token] \
+            -token-mechanism [dict get $parsed mech] \
+            -user-agent-id [dict get $parsed ua]]
+        if {[dict get $parsed ws] ne ""} {
+            lappend fields -websocket-url [dict get $parsed ws]
+        }
+        $self add {*}$fields
+        return [dict get $parsed jid]
+    }
+
+    tackymethod get {args} {
+        set jid [dict get $args -acc]
+        set row [$self Require $jid]
+
+        if {[dict exists $args -field]} {
+            set field [dict get $args -field]
+            if {$field ni $valid_columns} {
+                error "Invalid field: $field"
+            }
+            return [$self Field $row $field]
+        }
+
+        set result {}
+        dict set result jid $jid
+        foreach field $valid_columns {
+            dict set result $field [$self Field $row $field]
+        }
+        return $result
+    }
+
+    method Field {row field} {
+        switch -- $field {
+            username { return [jid username [dict get $row jid]] }
+            domain   { return [jid domain [dict get $row jid]] }
+            enabled  { return [expr {[dict get $row enabled] ? 1 : 0}] }
+            default  { return [dict get $row $field] }
+        }
+    }
+
+    method set {args} {
+        set jid [dict get $args -acc]
+        $self Require $jid
+        set id [$self Id $jid]
+
+        set changes {}
+        dict for {key value} $args {
+            if {$key eq "-acc" || $key in $transport_opts} continue
+            set field [string range $key 1 end]
+            if {$field ni $valid_columns} {
+                error "Invalid field: $field"
+            }
+            # username/domain are derived from the JID. Accepting them keeps
+            # the caller's contract; storing them would let them drift.
+            if {$field in $derived_columns} continue
+            if {$field eq "enabled"} {
+                # enable/disable do more than write a column -- they connect and
+                # disconnect -- so they stay the only way through.
+                if {$value} { $self enable -acc $jid } else { $self disable -acc $jid }
+            } else {
+                # The endpoint columns are checked here, at the one door they
+                # come in by: the storage stores what it is given, and a
+                # port of "abc" would otherwise surface as a failed connect
+                # with nothing to say why.
+                if {$field eq "port" && $value ne "" &&
+                        (![string is integer -strict $value] || $value < 1 || $value > 65535)} {
+                    error "Invalid port: $value"
+                }
+                if {$field eq "tls" && $value ni {"" starttls direct}} {
+                    error "Invalid tls: $value (starttls or direct)"
+                }
+                lappend changes -$field $value
+            }
+        }
+        if {[llength $changes]} {
+            $options(-store) commit \
+                [list [::tacky::storage::op_account_settings $id {*}$changes]]
+        }
+    }
+
+    # The connection options that say where an account's row dials, for
+    # taco's client, `enable` and `link_device` alike, so the three cannot
+    # disagree: `-url` for the WebSocket endpoint, which conn prefers when
+    # set; else `-connect-host`/`-port`/`-tls` from the row, the host falling
+    # back to taco's process-wide `-connect-host` (the test rigs' dial
+    # override) so a row that names none keeps that behaviour -- and so
+    # clearing a host the row once had puts it back. With every one of them
+    # empty, conn hands the session nothing to dial and the session looks
+    # the domain up (SRV, then the domain on 5222).
+    method endpointOptions {row} {
+        set host [dict get $row host]
+        if {$host eq ""} { set host [$options(-taco) cget -connect-host] }
+        set tls [dict get $row tls]
+        if {$tls eq ""} { set tls starttls }
+        list -url [dict get $row websocket_url] \
+            -connect-host $host -port [dict get $row port] -tls $tls
+    }
+
+    # Stable per-account resource. With a -client-name it is that name
+    # verbatim ("another.im (Qt)"); a stored resource from before the name,
+    # or from another host's build, is replaced once. Without one it is
+    # tacky.<hex>, generated and persisted on first use. Either kind is
+    # reused across reconnects; see reroll_resource for conflicts.
+    tackymethod resource {args} {
+        set jid [dict get $args -acc]
+        set row [$self Require $jid]
+        set res [dict get $row resource]
+        set want [$self ResourceFor $res]
+        if {$want ne $res} {
+            set res $want
+            $options(-store) commit [list \
+                [::tacky::storage::op_account_settings [$self Id $jid] -resource $res]]
+        }
+        return $res
+    }
+
+    # A resource the server refused as taken (<conflict/>): with a client
+    # name, the name plus a counter ("another.im (Qt) 2", then 3, ...), so
+    # two desktops of one user stay apart and readable; without one, a fresh
+    # tacky.<hex>. Persisted, as the first one was.
+    tackymethod reroll_resource {args} {
+        set jid [dict get $args -acc]
+        set row [$self Require $jid]
+        set res [$self NextResource [dict get $row resource]]
+        $options(-store) commit [list \
+            [::tacky::storage::op_account_settings [$self Id $jid] -resource $res]]
+        return $res
+    }
+
+    # The resource this installation wants, given the stored one.
+    method ResourceFor {stored} {
+        set name $options(-client-name)
+        if {$name eq ""} {
+            if {$stored ne ""} { return $stored }
+            return [GenResource]
+        }
+        if {$stored eq $name || [IsNumbered $name $stored]} { return $stored }
+        return $name
+    }
+
+    method NextResource {stored} {
+        set name $options(-client-name)
+        if {$name eq ""} { return [GenResource] }
+        if {[IsNumbered $name $stored]} {
+            set n [string range $stored [expr {[string length $name] + 1}] end]
+            return "$name [expr {$n + 1}]"
+        }
+        return "$name 2"
+    }
+
+    # "<name> <n>" with n >= 2: a rerolled resource of this client name.
+    proc IsNumbered {name stored} {
+        set len [string length $name]
+        if {[string range $stored 0 [expr {$len - 1}]] ne $name} { return 0 }
+        return [regexp {^ [2-9][0-9]*$} [string range $stored $len end]]
+    }
+
+    proc GenResource {} {
+        return "tacky.[format %08x [expr {int(rand()*0x100000000)}]]"
+    }
+
+    # This device's XEP-0388 user-agent id for the account: made on first use
+    # and kept, as the resource is. Never copied to another device -- FAST
+    # tokens are issued per id -- which is why a restored backup arrives
+    # without one.
+    tackymethod user_agent_id {args} {
+        set jid [dict get $args -acc]
+        set row [$self Require $jid]
+        set ua [dict get $row user_agent_id]
+        if {$ua eq ""} {
+            set ua [GenUserAgentId]
+            $options(-store) commit [list \
+                [::tacky::storage::op_account_settings [$self Id $jid] -user_agent_id $ua]]
+        }
+        return $ua
+    }
+
+    # RFC 9562 version 4: sixteen random bytes with the version and variant
+    # bits set. tackyomemo's CSPRNG when the extension is loaded; the id is an
+    # identifier the server sees in the clear, not a secret, so rand() does
+    # without it.
+    proc GenUserAgentId {} {
+        if {[llength [info commands ::tacky::omemo::random]]} {
+            set bytes [tacky::omemo::random 16]
+        } else {
+            set bytes ""
+            for {set i 0} {$i < 16} {incr i} {
+                append bytes [binary format c [expr {int(rand() * 256)}]]
+            }
+        }
+        binary scan $bytes H* hex
+        set hex [string replace $hex 12 12 4]
+        set variant [string index 89ab [expr {"0x[string index $hex 16]" & 3}]]
+        set hex [string replace $hex 16 16 $variant]
+        return [join [list [string range $hex 0 7] [string range $hex 8 11] \
+            [string range $hex 12 15] [string range $hex 16 19] \
+            [string range $hex 20 31]] -]
+    }
+
+    # The connection got a token (issued on a password login, or rotated on
+    # a token login): it replaces whatever the row held, its count starting
+    # over, and from now on the account can sign in without its password.
+    tackymethod store_fast_token {args} {
+        set jid [dict get $args -acc]
+        $self Require $jid
+        set expiry ""
+        if {[dict exists $args -expiry]} { set expiry [dict get $args -expiry] }
+        $options(-store) commit [list \
+            [::tacky::storage::op_account_settings [$self Id $jid] \
+                -fast_token [dict get $args -token] \
+                -fast_token_mechanism [dict get $args -mechanism] \
+                -fast_token_expiry $expiry -fast_token_count 0]]
+        return ""
+    }
+
+    # The token is dead: it is forgotten with its mechanism, its expiry and
+    # its count. With -token, only when that is the token the row holds: a
+    # refusal that arrives after a newer token was stored must not take the
+    # newer one with it. The user-agent id stays -- it is the device's, and
+    # the next token the server issues (after a password login) is bound to
+    # it again.
+    tackymethod clear_fast_token {args} {
+        set jid [dict get $args -acc]
+        set row [$self Require $jid]
+        if {[dict exists $args -token] && [dict get $args -token] ne ""
+                && [dict get $args -token] ne [dict get $row fast_token]} {
+            return ""
+        }
+        $options(-store) commit [list \
+            [::tacky::storage::op_account_settings [$self Id $jid] \
+                -fast_token "" -fast_token_mechanism "" -fast_token_expiry "" \
+                -fast_token_count ""]]
+        return ""
+    }
+
+    # The connection presented the token with this count (XEP-0484): kept
+    # beside it, so the next process counts on from it. For the token the
+    # row holds only, and never backwards.
+    tackymethod fast_token_used {args} {
+        set jid [dict get $args -acc]
+        set row [$self Require $jid]
+        set count [dict get $args -count]
+        if {![string is entier -strict $count] || $count < 0} {
+            error "-count must be a count: $count"
+        }
+        if {[dict get $args -token] ne [dict get $row fast_token]} { return "" }
+        # Presented, with invalidate='true' when that was asked for: the
+        # request is done.
+        if {[$self InvalidatePending $jid]} {
+            $options(-store) commit [list [::tacky::storage::op_module_delete \
+                [$self Id $jid] account fast_token_invalidate]]
+        }
+        set held [dict get $row fast_token_count]
+        if {$held ne "" && $held >= $count} { return "" }
+        $options(-store) commit [list \
+            [::tacky::storage::op_account_settings [$self Id $jid] -fast_token_count $count]]
+        return ""
+    }
+
+    # The next sign-in with the account's FAST token asks the server to
+    # invalidate it and issue a replacement (XEP-0484), for a token the user
+    # thinks leaked -- a QR code photographed, a device lost with a copy of
+    # it. An enabled account reconnects to do it now. Answers whether there
+    # was a token to invalidate.
+    #
+    # The request is kept beside the account, naming the token it is for,
+    # so it outlives the process and reaches whichever client signs in
+    # next; a dormant account stays dormant (no client is built for it,
+    # see live_client), and its enable carries the request.
+    tackymethod invalidate_fast_token {args} {
+        set jid [dict get $args -acc]
+        set row [$self Require $jid]
+        if {[dict get $row fast_token] eq ""} { return 0 }
+        $options(-store) commit [list [::tacky::storage::op_module_put_text \
+            [$self Id $jid] account fast_token_invalidate [dict get $row fast_token]]]
+        set client [$self live_client -acc $jid]
+        if {$client ne ""} { $client configure -fast-token-invalidate 1 }
+        jlog inform "the FAST token is to be invalidated at the next sign-in" -acc $jid
+        if {[dict get $row enabled]} { $self enable -acc $jid }
+        return 1
+    }
+
+    # Whether the account's stored FAST token is to be presented with
+    # invalidate='true' (invalidate_fast_token): 1 while the request names
+    # the token the row holds.
+    method InvalidatePending {jid} {
+        set row [$self Row $jid]
+        if {$row eq "" || [dict get $row fast_token] eq ""} { return 0 }
+        set want [$options(-store) module_get_text [$self Id $jid] account fast_token_invalidate]
+        expr {$want eq [dict get $row fast_token]}
+    }
+
+    # Ask the server for a token a second device can sign in with, and
+    # answer -command with {jid token ua mech ws uri}. A plain method with
+    # its own delivery, since the answer comes from a session's events, not
+    # from the body: a synchronous error still reaches -onerror through
+    # taco_call, and an asynchronous one goes the way tackymethod's would.
+    #
+    # The session is a second one beside the account's own, with the
+    # password, a resource of its own and a FRESH user-agent id -- the new
+    # device's from now on, since the token is bound to it -- and it asks
+    # for HT-SHA-256-NONE: a device that negotiates its own TLS connection
+    # cannot present a binding this one computed. It is closed as soon as
+    # the token has arrived, or when it is clear none will: a ready with no
+    # token close behind it means the server offers no FAST, or none for
+    # that mechanism, and the failure says so.
+    method link_device {args} {
+        set jid [dict get $args -acc]
+        set row [$self Require $jid]
+        array set opts {-command "" -onerror "" -timeout 30000 -device-name "new device"}
+        array set opts $args
+        if {[dict get $row password] eq ""} {
+            error "Account holds no password: linking a device needs one"
+        }
+        set ua [GenUserAgentId]
+        set ws [dict get $row websocket_url]
+        set link ${selfns}::link[incr LinkSeq]
+        set st [dict create jid $jid ua $ua ws $ws \
+            command $opts(-command) onerror $opts(-onerror) timers {}]
+        conn $link \
+            -host [jid domain $jid] -username [jid username $jid] \
+            -password [dict get $row password] \
+            -resource "link.[format %08x [expr {int(rand()*0x100000000)}]]" \
+            -user-agent-id $ua -device-name $opts(-device-name) \
+            -fast-request-mechanism HT-SHA-256-NONE \
+            -tls-overrides [$self TlsOverrides $jid] \
+            -autoreconnect 0 \
+            {*}[$options(-taco) connOptions] \
+            {*}[$self endpointOptions $row] \
+            -onfasttoken [mymethod LinkToken $link] \
+            -onready [mymethod LinkReady $link $opts(-timeout)] \
+            -onautherror [mymethod LinkFail $link "sign-in refused: "] \
+            -ondisconnect [mymethod LinkFail $link ""]
+        dict lappend st timers [after $opts(-timeout) \
+            [mymethod LinkFail $link "" "timed out waiting for the server's token"]]
+        set Links($link) $st
+        $link connect
+        return ""
+    }
+
+    variable Links -array {}
+
+    method LinkToken {link token mechanism expiry} {
+        if {![info exists Links($link)]} return
+        set st $Links($link)
+        set result [dict create jid [dict get $st jid] token $token \
+            ua [dict get $st ua] mech $mechanism ws [dict get $st ws]]
+        dict set result uri [LoginUri build $result]
+        $self LinkFinish $link
+        if {[dict get $st command] ne ""} {
+            {*}[dict get $st command] $result
+        }
+    }
+
+    # Ready without a token: the token, when there is one, is queued right
+    # behind the ready from the same <success/>, so a short wait tells them
+    # apart from a server that will never send one. The session is up, so
+    # the overall deadline gives way to this one.
+    method LinkReady {link timeout resumed} {
+        if {![info exists Links($link)]} return
+        foreach t [dict get $Links($link) timers] { after cancel $t }
+        set grace [expr {min(1500, $timeout)}]
+        dict set Links($link) timers [list [after $grace [mymethod LinkFail $link "" \
+            "the server offers no FAST token for HT-SHA-256-NONE (XEP-0484); the device cannot be linked this way"]]]
+    }
+
+    method LinkFail {link prefix msg} {
+        if {![info exists Links($link)]} return
+        set st $Links($link)
+        $self LinkFinish $link
+        set msg "$prefix$msg"
+        if {[dict get $st onerror] ne ""} {
+            {*}[dict get $st onerror] $msg
+        } elseif {[dict get $st command] ne ""} {
+            tacky emit error <MethodError> -module account -method link_device \
+                -message $msg -errorinfo $msg -acc [dict get $st jid]
+        } else {
+            jlog error "link_device: $msg"
+        }
+    }
+
+    # Close the link session politely and let it go once its callbacks have
+    # unwound: this runs inside one of them. Whatever the session reports
+    # after this finds no entry and is ignored.
+    method LinkFinish {link} {
+        foreach t [dict get $Links($link) timers] { after cancel $t }
+        unset Links($link)
+        catch {$link close}
+        after idle [list catch [list $link destroy]]
+    }
+
+    # The device-link URI, one shape both ways:
+    #
+    #   xmpp:<jid>?login;token=<t>;ua=<ua>;mech=<mech>[;ws=<url>]
+    #
+    # An XEP-0147 URI with this application's own `login` query type
+    # (mirrored by the browser client's protocol/xmpp-uri.ts, which parses
+    # it too). Values are percent-encoded on the way out -- a token is
+    # base64 and carries + / = -- and decoded on the way in. `build` takes
+    # a dict {jid token ua mech ?ws?}; `parse` returns one, with ws "" when
+    # absent, and errors on anything that is not such a link.
+    proc LoginUri {op value} {
+        switch -- $op {
+            build {
+                set uri "xmpp:[::tacky::UriEncode [dict get $value jid]]?login"
+                foreach {key field} {token token ua ua mech mech ws ws} {
+                    if {![dict exists $value $field] || [dict get $value $field] eq ""} continue
+                    append uri ";$key=[::tacky::UriEncode [dict get $value $field]]"
+                }
+                return $uri
+            }
+            parse {
+                # The one RFC 5122 reader (roster.tcl ::tacky::XmppUri): a
+                # fragment, the xmpp://authority/ form (the account to act
+                # from, which a first run has none of) and strict decoding.
+                set u [::tacky::XmppUri $value]
+                set action [dict get $u action]
+                if {$action ne "login"} {
+                    error "not a device sign-in link (query type is \"$action\", not login)"
+                }
+                set raw [dict get $u jid]
+                if {![jid valid $raw]} { error "the link names no account" }
+                set address [jid norm [jid bare $raw]]
+                if {![jid valid-account $address]} {
+                    error "the link names no account"
+                }
+                set out [dict create jid $address token "" ua "" mech "" ws ""]
+                dict for {k v} [dict get $u params] {
+                    if {$k in {token ua mech ws}} { dict set out $k $v }
+                }
+                foreach k {token ua mech} {
+                    if {[dict get $out $k] eq ""} {
+                        error "the link is missing its $k"
+                    }
+                }
+                # The token goes to whatever the link names: never in clear.
+                if {[dict get $out ws] ne ""
+                        && ![string match -nocase wss://?* [dict get $out ws]]} {
+                    error "the link's websocket is not wss://"
+                }
+                return $out
+            }
+            default { error "LoginUri: build or parse, not $op" }
+        }
+    }
+
+    method remove {args} {
+        set jid [dict get $args -acc]
+        $self Require $jid
+        set id [$self Id $jid]
+
+        $options(-taco) emit account <Removed> -acc $jid
+
+        set client [$self live_client -acc $jid]
+        if {$client ne ""} {
+            catch {$client disconnect}
+            catch {$client destroy}
+        }
+
+        # Cascades: everything keyed by this account id goes with it.
+        $options(-store) commit [list [::tacky::storage::op_account_remove $id]]
+
+        # The account's own files go too: its store (history, OMEMO keys,
+        # roster, settings -- the client above has closed it) with
+        # every sidecar SQLite may leave, the upstream <jid>.db an old
+        # install may still hold.
+        # Attachments are hash-keyed and shared across accounts, so they stay.
+        if {$options(-data-dir) ne ""} {
+            foreach base [list [file join $options(-data-dir) $jid.aps] \
+                              [file join $options(-data-dir) $jid.db]] {
+                file delete -- $base $base-wal $base-shm $base-journal
+            }
+        }
+    }
+
+    method enable {args} {
+        set jid [dict get $args -acc]
+        set row [$self Require $jid]
+        set client [$options(-taco) client $jid]
+
+        # Always propagate the latest credentials and endpoint from storage
+        # to client/conn: a URL or host set after the client was built must
+        # reach the next connect, not the one after a restart. The FAST token
+        # counts as a credential; the user-agent id is made here on first use.
+        $client configure -password [dict get $row password] \
+            {*}[$self endpointOptions $row] \
+            -user-agent-id [$self user_agent_id -acc $jid] \
+            -fast-token [dict get $row fast_token] \
+            -fast-token-mechanism [dict get $row fast_token_mechanism] \
+            -fast-token-count [dict get $row fast_token_count] \
+            -fast-token-expiry [dict get $row fast_token_expiry] \
+            -fast-token-invalidate [$self InvalidatePending $jid] \
+            -tls-ca [$options(-taco) tlsCaFiles] \
+            -tls-overrides [$self TlsOverrides $jid]
+
+        # A refused certificate is worth one question per connect the user
+        # asked for, not one per retry.
+        array unset LastCert $jid
+        $client connect
+
+        if {![dict get $row enabled]} {
+            $options(-store) commit [list \
+                [::tacky::storage::op_account_settings [$self Id $jid] -enabled 1]]
+            $options(-taco) emit account <Enabled> -acc $jid
+        }
+    }
+
+    # Server-side password change (XEP-0077), delegates to client.
+    # tacky account change_password -acc $jid -password $new ?-old_password $old? ?-command $cb? ?-onerror $ecb?
+    method change_password {args} {
+        set jid [dict get $args -acc]
+        set client [$options(-taco) client $jid]
+        $client change_password {*}[dict remove $args -acc]
+    }
+
+    # XEP-0077 removal of the account at the server, delegated to the
+    # client. The row stays until the caller says `remove`.
+    # tacky account unregister -acc $jid ?-command $cb? ?-onerror $ecb?
+    method unregister {args} {
+        set jid [dict get $args -acc]
+        set client [$options(-taco) client $jid]
+        $client unregister {*}[dict remove $args -acc]
+    }
+
+    method disable {args} {
+        set jid [dict get $args -acc]
+        $options(-taco) emit account <Disabled> -acc $jid
+        set client [$self live_client -acc $jid]
+        if {$client ne ""} {
+            catch {$client disconnect}
+        }
+        $options(-store) commit [list \
+            [::tacky::storage::op_account_settings [$self Id $jid] -enabled 0]]
+    }
+
+    # ---- certificates that do not verify (the header's CERTPIN) ----------
+    #
+    # The records and their shapes are certtrust.tcl's (::taco_cert), shared
+    # with the installation's list (setting.tcl) and a registration's
+    # (register.tcl). A JID with no account behind it that an in-band
+    # registration is dialling (its domain: the certificate comes before the
+    # form that names the user) is answered for that registration: the
+    # answer is held there, the registration dials again with it, and the
+    # account `add` makes for it on that domain starts with it (TakeHeld).
+
+    # {host record ...} of the account.
+    method CertRecords {jid} {
+        set id [$self Id $jid]
+        if {$id eq ""} { return {} }
+        set out {}
+        foreach {host raw} [$options(-store) module_prefix $id certificate] {
+            dict set out $host [::taco_cert::decode $raw]
+        }
+        return $out
+    }
+
+    method PutCert {jid host rec} {
+        $options(-store) commit [list [::tacky::storage::op_module_put_text \
+            [$self Id $jid] certificate $host $rec]]
+    }
+
+    # What the session and the HTTPS transfers are given (::taco_cert::overrides).
+    method TlsOverrides {jid} {
+        return [::taco_cert::overrides [$self CertRecords $jid]]
+    }
+
+    # Whether a certificate method for $jid is a registration's: no account
+    # has it, and a registration is dialling it (register.tcl Registering).
+    method ForRegistration {jid} {
+        if {[$self Id $jid] ne ""} { return 0 }
+        if {[catch {$options(-taco) register Registering $jid} yes]} { return 0 }
+        return $yes
+    }
+
+    # The pins and exceptions of the account (or of the registration for
+    # that JID), one dict per host: host, sha256 ("" when none),
+    # trusted_at, ignore_until and ignored_at (seconds since the epoch, 0
+    # when none), and expired (the exception has ended).
+    tackymethod certificates {args} {
+        set jid [dict get $args -acc]
+        if {[$self ForRegistration $jid]} {
+            return [::taco_cert::listing [$options(-taco) register HeldRecords $jid]]
+        }
+        $self Require $jid
+        return [::taco_cert::listing [$self CertRecords $jid]]
+    }
+
+    # Pin the certificate a <CertificateUntrusted> named: that one leaf is
+    # accepted on the host from now on (an exception held there ends with
+    # it: the pin is the narrower answer). Reconnects an enabled account, or
+    # dials the registration again.
+    tackymethod trust_certificate {args} {
+        set jid [dict get $args -acc]
+        set reg [$self ForRegistration $jid]
+        if {!$reg} { $self Require $jid }
+        set host [::taco_cert::host {*}$args]
+        set fp [::taco_cert::fingerprint {*}$args]
+        set rec [::taco_cert::pinned $fp]
+        if {$reg} {
+            $options(-taco) register Hold $jid $host $rec
+        } else {
+            $self PutCert $jid $host $rec
+            jlog inform "certificate $fp pinned for $host" -acc $jid
+            $self CertAnswered $jid
+        }
+        return [dict create host $host sha256 $fp]
+    }
+
+    # Accept any certificate on the host that fails verification for seven
+    # days; a pin held there stays, so a changed certificate is flagged
+    # again once the week is over. Answers the end, seconds since the epoch.
+    # Reconnects an enabled account, or dials the registration again.
+    tackymethod ignore_certificate_errors {args} {
+        set jid [dict get $args -acc]
+        set reg [$self ForRegistration $jid]
+        if {!$reg} { $self Require $jid }
+        set host [::taco_cert::host {*}$args]
+        if {$reg} {
+            set rec [::taco_cert::ignored [$options(-taco) register HeldRecords $jid] $host]
+            $options(-taco) register Hold $jid $host $rec
+        } else {
+            set rec [::taco_cert::ignored [$self CertRecords $jid] $host]
+            $self PutCert $jid $host $rec
+            jlog inform "certificate errors ignored for $host until [clock format [dict get $rec ignore_until] -gmt 1]" -acc $jid
+            $self CertAnswered $jid
+        }
+        return [dict get $rec ignore_until]
+    }
+
+    # Forget the pin and the exception for the host: the next connect judges
+    # its certificate as any other -- a reconnect of the live client too,
+    # whose conn is handed the shorter list at once (it dials with what it
+    # holds, and without this kept accepting the certificate on every
+    # automatic reconnect until the account was enabled again). No
+    # reconnect of its own.
+    tackymethod untrust_certificate {args} {
+        set jid [dict get $args -acc]
+        set reg [$self ForRegistration $jid]
+        if {!$reg} { $self Require $jid }
+        set host [::taco_cert::host {*}$args]
+        if {$reg} {
+            $options(-taco) register Unhold $jid $host
+            return ""
+        }
+        $options(-store) commit [list [::tacky::storage::op_module_delete \
+            [$self Id $jid] certificate $host]]
+        array unset LastCert $jid
+        set client [$self live_client -acc $jid]
+        if {$client ne ""} {
+            $client configure -tls-overrides [$self TlsOverrides $jid]
+        }
+        return ""
+    }
+
+    # The user answered: ask again next time, and let an enabled account
+    # dial with the answer (enable reconfigures the session and connects).
+    method CertAnswered {jid} {
+        array unset LastCert $jid
+        set row [$self Row $jid]
+        if {$row ne "" && [dict get $row enabled]} {
+            $self enable -acc $jid
+        }
+    }
+
+    # A connection of the account (`source` xmpp or https) refused a
+    # certificate; `report` is the verifier's (host reason sha256 subject
+    # issuer not_before not_after detail). Emits <CertificateUntrusted>
+    # unless the same one was just reported.
+    method CertificateRejected {jid source report} {
+        set key [::taco_cert::key $source $report]
+        if {[info exists LastCert($jid)] && $key in $LastCert($jid)} return
+        lappend LastCert($jid) $key
+        $options(-taco) emit account <CertificateUntrusted> -acc $jid \
+            {*}[::taco_cert::judge [$self CertRecords $jid] $source $report -acc $jid]
+    }
+
+    # A new account starts with what the user answered while registering it
+    # (register.tcl TakeHeld): the records held for its domain are copied
+    # into its store, once.
+    method AdoptHeld {jid} {
+        if {[catch {$options(-taco) register TakeHeld $jid} held]} return
+        dict for {host rec} $held {
+            $self PutCert $jid $host $rec
+            jlog inform "certificate answer for $host carried over from the registration" -acc $jid
+        }
+    }
+
+    # The client object taco already built for an account, or "" when it has
+    # none. Unlike `taco client`, this never constructs one: a dormant account
+    # must stay dormant.
+    method live_client {args} {
+        set client $options(-taco).client([dict get $args -acc])
+        if {[info commands $client] eq ""} { return "" }
+        return $client
+    }
+}

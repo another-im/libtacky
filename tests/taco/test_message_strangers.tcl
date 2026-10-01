@@ -1,0 +1,261 @@
+# The stranger rule (MEDIA.md §5.4): with the installation setting
+# `messages_from_strangers` at "0" (the default), a 1:1 stanza from a bare
+# JID we have no subscription with is not stored and not shown, only told
+# as message <Blocked>; what mod_block_strangers would admit -- a roster
+# contact, a server or component, a joined room's occupants, our own copies
+# -- passes. "1" is the open door every client had before the rule.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+
+set acc user@test.example.com
+set st_common [tacky_env -mock conn -account $acc -capture-emit 1]
+
+proc st_closed {} { tacky setting set -key messages_from_strangers -value 0 }
+proc st_open   {} { tacky setting set -key messages_from_strangers -value 1 }
+proc st_unset  {} { tacky setting set -key messages_from_strangers -value "" }
+
+proc st_feed {from args} {
+    $::_client conn feed [j message -type chat -from $from {*}$args]
+}
+
+proc st_rows {chat} {
+    llength [dict get [$::_client message messagestore get latest $chat] messages]
+}
+
+proc st_blocked {} {
+    lmap e $::_emitted {
+        if {[lindex $e 0] ne "message" || [lindex $e 1] ne "<Blocked>"} continue
+        dict get [lrange $e 2 end] -from
+    }
+}
+
+proc st_events {name} {
+    llength [lsearch -all -index 1 $::_emitted $name]
+}
+
+# A joined room: our own occupant presence with status 110, as the MUC
+# suite's helper builds it.
+proc st_join {room} {
+    $::_client muc join -jid $room -nick me
+    $::_client conn feed [j presence -from $room/me {
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item -role participant -affiliation member
+            j status -code 110
+        }
+    }]
+}
+
+test strangers-default-is-closed \
+    {an unset setting reads as "0": a stranger's message is dropped and told as <Blocked>} \
+    {*}$st_common -body {
+        st_unset
+        st_feed stranger@example.org/pc {j body -body "buy now"}
+        list [st_rows stranger@example.org] [st_blocked] [st_events <New>]
+    } -result {0 stranger@example.org 0}
+
+test strangers-blocked-not-stored-not-shown \
+    {with "0" a stranger's body is neither stored nor emitted; <Blocked> names the bare jid and the reason} \
+    {*}$st_common -body {
+        st_closed
+        st_feed stranger@example.org/pc {j body -body "buy now"}
+        set ev [lindex [lsearch -all -inline -index 1 $::_emitted <Blocked>] 0]
+        list [st_rows stranger@example.org] [st_events <New>] \
+             [dict get [lrange $ev 2 end] -from] [dict get [lrange $ev 2 end] -reason]
+    } -result {0 0 stranger@example.org stranger}
+
+test strangers-open-door \
+    {with "1" the same message is stored and shown, as before the rule} \
+    {*}$st_common -body {
+        st_open
+        st_feed stranger@example.org/pc {j body -body "buy now"}
+        list [st_rows stranger@example.org] [st_blocked] [st_events <New>]
+    } -result {1 {} 1}
+
+test strangers-roster-contact-passes \
+    {a subscription to, from or both admits; none does not} \
+    {*}$st_common -body {
+        st_closed
+        foreach {who sub} {both@example.org both to@example.org to from@example.org from none@example.org none} {
+            $::_client roster StoreItem [j item -jid $who -subscription $sub]
+        }
+        foreach who {both@example.org to@example.org from@example.org none@example.org} {
+            st_feed $who/pc {j body -body hi}
+        }
+        list [st_rows both@example.org] [st_rows to@example.org] \
+             [st_rows from@example.org] [st_rows none@example.org] [st_blocked]
+    } -result {1 1 1 0 none@example.org}
+
+test strangers-component-passes \
+    {a message from a bare domain -- a server or a component such as a gateway -- is never a stranger's} \
+    {*}$st_common -body {
+        st_closed
+        st_feed mail.example.com {j body -body "link your account"}
+        st_feed example.com {j body -body "maintenance tonight"}
+        list [st_rows mail.example.com] [st_rows example.com] [st_blocked]
+    } -result {1 1 {}}
+
+test strangers-muc-pm-passes \
+    {a private message from an occupant of a joined room is claimed by the MUC module and stored} \
+    {*}$st_common -body {
+        st_closed
+        st_join room@muc.example.com
+        set ::_emitted {}
+        st_feed room@muc.example.com/other {j body -body psst}
+        list [st_rows room@muc.example.com/other] [st_blocked]
+    } -result {1 {}}
+
+test strangers-unjoined-room-pm-is-blocked \
+    {a "private message" from a room we are not in is a stranger's} \
+    {*}$st_common -body {
+        st_closed
+        st_feed spam@muc.example.com/other {j body -body psst}
+        list [st_rows spam@muc.example.com/other] [st_blocked]
+    } -result {0 spam@muc.example.com}
+
+test strangers-own-copies-pass \
+    {our own carbon (from our bare jid) is never blocked} \
+    {*}$st_common -body {
+        st_closed
+        $::_client conn feed [j message -type chat -id own1 -from $::acc/other \
+            -to stranger@example.org {j body -body "hello from my phone"}]
+        list [st_rows stranger@example.org] [st_blocked]
+    } -result {1 {}}
+
+test strangers-chatstate-receipt-marker-ignored \
+    {a stranger's chat state, receipt and marker are dropped the same way: no event but <Blocked>} \
+    {*}$st_common -body {
+        st_closed
+        st_feed stranger@example.org/pc {j composing -ns http://jabber.org/protocol/chatstates}
+        st_feed stranger@example.org/pc {j received -ns urn:xmpp:receipts -id m1}
+        st_feed stranger@example.org/pc {j displayed -ns urn:xmpp:chat-markers:0 -id m1}
+        list [st_events <ChatState>] [llength [st_blocked]] [$::_client conn get_written]
+    } -result {0 3 {}}
+
+test strangers-headline-is-gated \
+    {the rule reads every type but error: a stranger's headline is dropped and told like a chat, which it could otherwise have stood in for} \
+    {*}$st_common -body {
+        st_closed
+        $::_client conn feed [j message -type headline -from news@example.org {j body -body "news"}]
+        list [st_rows news@example.org] [st_blocked]
+    } -result {0 news@example.org}
+
+test strangers-normal-type-is-gated \
+    {a type-normal (or typeless) message from a stranger is blocked like a chat one} \
+    {*}$st_common -body {
+        st_closed
+        $::_client conn feed [j message -type normal -from stranger@example.org/pc {j body -body one}]
+        $::_client conn feed [j message -from other@example.org/pc {j body -body two}]
+        list [st_rows stranger@example.org] [st_rows other@example.org] [st_blocked]
+    } -result {0 0 {stranger@example.org other@example.org}}
+
+test strangers-flips-at-run-time \
+    {the setting is read per stanza: closing it mid-session blocks the next one} \
+    {*}$st_common -body {
+        st_open
+        st_feed stranger@example.org/pc {j body -body one}
+        st_closed
+        st_feed stranger@example.org/pc {j body -body two}
+        list [st_rows stranger@example.org] [st_blocked]
+    } -result {1 stranger@example.org}
+
+# A call is a stanza from the stranger too (XEP-0353): the propose rings,
+# answers <ringing/> and leaves a missed-call row unless the rule stops it.
+proc st_propose {from sid} {
+    $::_client conn feed [j message -type chat -from $from -id p$sid {
+        j propose -ns urn:xmpp:jingle-message:0 -id $sid {
+            j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio
+        }
+    }]
+}
+
+proc st_ringing_sent {} {
+    set n 0
+    foreach w [$::_client conn get_written] {
+        if {[xsearch $w ringing -ns urn:xmpp:jingle-message:0 -get node] ne ""} { incr n }
+    }
+    return $n
+}
+
+test strangers-call-propose-is-blocked \
+    {with "0" a stranger's call propose does not ring: no <ringing/> goes back, no <Incoming>, no call, and it is told as <Blocked>} \
+    {*}$st_common -body {
+        st_closed
+        st_propose stranger@example.org/pc st-c1
+        list [st_ringing_sent] [st_events <Incoming>] \
+            [llength [$::_client calls list]] [st_blocked]
+    } -result {0 0 0 stranger@example.org}
+
+test strangers-call-propose-from-a-contact-rings \
+    {with "0" a roster contact's propose rings as before, and with "1" a stranger's does} \
+    {*}$st_common -body {
+        st_closed
+        $::_client roster StoreItem [j item -jid friend@example.org -subscription both]
+        st_propose friend@example.org/pc st-c2
+        st_open
+        st_propose stranger@example.org/pc st-c3
+        list [st_ringing_sent] [st_events <Incoming>] [st_blocked]
+    } -result {2 2 {}}
+
+# What the MUC module claims outside a joined room (review 2026-09-29 L22).
+proc st_muc_events {name} {
+    llength [lsearch -all -index 1 [lsearch -all -inline -index 0 $::_emitted muc] $name]
+}
+
+test strangers-direct-invite-from-a-stranger-is-dropped \
+    {a XEP-0249 invitation from a stranger is told as <Blocked>, a contact's is an <Invite>} \
+    {*}$st_common -body {
+        st_closed
+        $::_client roster StoreItem [j item -jid friend@example.org -subscription both]
+        foreach who {stranger@example.org friend@example.org} {
+            $::_client conn feed [j message -from $who/pc {
+                j x -ns jabber:x:conference -jid room@muc.example.org
+            }]
+        }
+        list [st_muc_events <Invite>] [st_blocked]
+    } -result {1 stranger@example.org}
+
+test strangers-mediated-invite-needs-the-room \
+    {a room's invitation passes when the room is one we know; from a room we do not know it waits on the room's disco#info even when it names a contact (the name is the sender's word)} \
+    {*}$st_common -body {
+        st_closed
+        $::_client roster StoreItem [j item -jid friend@example.org -subscription both]
+        st_join known@muc.example.org
+        foreach room {unknown@muc.example.org known@muc.example.org} {
+            $::_client conn feed [j message -from $room {
+                j x -ns http://jabber.org/protocol/muc#user {
+                    j invite -from friend@example.org/pc
+                }
+            }]
+        }
+        list [st_muc_events <Invite>] [st_blocked]
+    } -result {1 {}}
+
+test strangers-voice-request-from-a-room-not-joined-is-dropped \
+    {a voice request form from a room we are not in never reaches the front end} \
+    {*}$st_common -body {
+        st_closed
+        $::_client conn feed [j message -from room@muc.example.org {
+            j x -ns jabber:x:data -type submit {
+                j field -var FORM_TYPE { j value -body http://jabber.org/protocol/muc#request }
+                j field -var muc#roomnick { j value -body spam }
+            }
+        }]
+        list [st_muc_events <VoiceRequest>] [st_blocked]
+    } -result {0 room@muc.example.org}
+
+test strangers-affiliation-change-from-an-unknown-room-is-dropped \
+    {a status 101 from a room we neither know nor are in is dropped, one from a known room passes} \
+    {*}$st_common -body {
+        st_closed
+        st_join known@muc.example.org
+        foreach room {unknown@muc.example.org known@muc.example.org} {
+            $::_client conn feed [j message -from $room {
+                j x -ns http://jabber.org/protocol/muc#user {
+                    j item -jid user@test.example.com -affiliation member
+                    j status -code 101
+                }
+            }]
+        }
+        list [st_muc_events <AffiliationChanged>] [st_blocked]
+    } -result {1 unknown@muc.example.org}

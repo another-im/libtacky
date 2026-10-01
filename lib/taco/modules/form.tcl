@@ -1,0 +1,289 @@
+namespace eval ::tacky {}
+namespace eval ::tacky::forms {}
+
+# XEP-0004 data forms as plain dicts. A form has a type (form/submit/cancel/
+# result), optional title and instructions (every <instructions> of the form,
+# one per line), a fields list, and for a result
+# form the table it reports (XEP-0004 3.4): `reported`, the columns as
+# {var type label} dicts, and `items`, one row per <item>, each a list of
+# {var value} dicts (value a list, like a field's). Each field is a dict of
+# var, type, label, required, desc (the <desc> body, "" when absent) and value
+# (always a list of strings, so single and multi-value fields read the same),
+# plus optional options and media. The media dict is a reference (XEP-0221):
+# {cid type} for XEP-0231 bits of binary, whose byte payload lives with
+# whoever owns the form, not in here; and/or {uri uri_type uris} for an
+# https rendering the host may fetch (plain http: is passed over); width and
+# height when the element gave them.
+#
+# A field's var is its key, and what an answer is sent under. A fixed field
+# may have none (XEP-0004 3.2) and gets a synthetic _fixedN key, never sent
+# (fixed fields are not); any other field without one is kept for display
+# with var "" and is never sent either: nothing could answer to it. Boolean
+# values read and go up as 1 or 0, whatever spelling (true/false) came.
+
+# XML <x jabber:x:data> node -> form dict.
+proc ::tacky::forms::parse {formNode} {
+    set type [xsearch $formNode -get @type]
+    if {$type eq ""} {
+        set type form
+    }
+    set form [dict create type $type fields {}]
+
+    set title [xsearch $formNode title -get body]
+    if {$title ne ""} {
+        dict set form title $title
+    }
+    # XEP-0004 3.1: a form may carry several <instructions>, each a line.
+    set instructions [xsearch $formNode instructions -gather body]
+    if {[llength $instructions]} {
+        dict set form instructions [join $instructions \n]
+    }
+
+    set fields {}
+    set fixedCounter 0
+    foreach fieldNode [xsearch $formNode field] {
+        set ftype [xsearch $fieldNode -get @type]
+        if {[dict exists $fieldNode attrs var] && [dict get $fieldNode attrs var] ne ""} {
+            set var [dict get $fieldNode attrs var]
+        } elseif {$ftype eq "fixed"} {
+            # var is optional for fixed fields; synthesise an internal key
+            set var _fixed[incr fixedCounter]
+        } else {
+            # Required on every other field: nothing can answer this one.
+            set var ""
+        }
+
+        set field [dict create var $var type text-single]
+        foreach k {type label} {
+            if {[dict exists $fieldNode attrs $k]} {
+                dict set field $k [dict get $fieldNode attrs $k]
+            }
+        }
+        if {![dict exists $field label]} {
+            dict set field label $var
+        }
+        dict set field required [expr {[xsearch $fieldNode required] ne ""}]
+
+        # Values are always a list, one element per <value> child.
+        set vals {}
+        xsearch $fieldNode value -script vnode {
+            lappend vals [xsearch $vnode -get body]
+        }
+        if {[dict get $field type] eq "boolean"} {
+            set vals [lmap v $vals { Boolean $v }]
+        }
+        dict set field value $vals
+
+        # Options (list-single / list-multi)
+        set opts {}
+        foreach optNode [xsearch $fieldNode option] {
+            set optLabel [xsearch $optNode -get @label]
+            set optValue [xsearch $optNode value -get body]
+            if {$optLabel eq ""} {
+                set optLabel $optValue
+            }
+            lappend opts [dict create label $optLabel value $optValue]
+        }
+        if {[llength $opts] > 0} {
+            dict set field options $opts
+        }
+
+        # <desc>: the field's help text (XEP-0004 3.2), "" when it has none.
+        dict set field desc [string trim [xsearch $fieldNode desc -get body]]
+
+        # Media (XEP-0221): a <media> holds one <uri> per rendering. The
+        # first cid: one (XEP-0231, the payload inline in the same stanza)
+        # is ours to decode, as `cid` and `type`. Every https: one is kept in
+        # `uris` as {type uri}, the first also as `uri` and `uri_type`, for
+        # the host, which may fetch it through `http download` -- the
+        # account's HTTP rules, its pins and https only -- when the user
+        # wants it (a XEP-0158 challenge often offers the image both ways, or
+        # only by URL); Tacky never dials a URL a form names by itself (a
+        # captcha service would learn the address of whoever merely looked
+        # at the form). Plain http: and other schemes are passed over. The
+        # <media>'s width and height (the rendering's size in pixels) ride
+        # along when given. Never an error: this runs inside an iq callback,
+        # and a throw there would leave the host's request unanswered.
+        set mediaNode [xsearch $fieldNode media -get node]
+        if {$mediaNode ne ""} {
+            set media {}
+            set uris {}
+            foreach uriNode [xsearch $mediaNode uri] {
+                set uri [string trim [dict get $uriNode body]]
+                set utype [xsearch $uriNode -get @type]
+                if {[regexp {^cid:(.+)$} $uri -> cid]} {
+                    if {![dict exists $media cid]} {
+                        dict set media cid $cid
+                        dict set media type $utype
+                    }
+                } elseif {[regexp -nocase {^https://[^\s]+$} $uri]} {
+                    lappend uris [dict create type $utype uri $uri]
+                }
+            }
+            if {[llength $uris]} {
+                if {![dict exists $media type]} {
+                    dict set media type [dict get [lindex $uris 0] type]
+                }
+                dict set media uri [dict get [lindex $uris 0] uri]
+                dict set media uri_type [dict get [lindex $uris 0] type]
+                dict set media uris $uris
+            }
+            if {[dict exists $media cid] || [dict exists $media uri]} {
+                foreach dim {width height} {
+                    set v [string trim [xsearch $mediaNode -get @$dim]]
+                    if {[string is entier -strict $v] && $v > 0 && $v < 100000} {
+                        dict set media $dim $v
+                    }
+                }
+                dict set field media $media
+            }
+        }
+
+        lappend fields $field
+    }
+    dict set form fields $fields
+
+    # A result form's table (XEP-0004 3.4): <reported> names the columns,
+    # each <item> is one row of <field>s. Both empty on any other form.
+    set reported {}
+    xsearch $formNode reported field -script f {
+        set var [xsearch $f -get @var]
+        set label [xsearch $f -get @label]
+        if {$label eq ""} { set label $var }
+        set ftype [xsearch $f -get @type]
+        if {$ftype eq ""} { set ftype text-single }
+        lappend reported [dict create var $var type $ftype label $label]
+    }
+    dict set form reported $reported
+    set items {}
+    xsearch $formNode item -script itemNode {
+        set row {}
+        xsearch $itemNode field -script f {
+            set vals {}
+            xsearch $f value -script vnode {
+                lappend vals [xsearch $vnode -get body]
+            }
+            lappend row [dict create var [xsearch $f -get @var] value $vals]
+        }
+        lappend items $row
+    }
+    dict set form items $items
+    return $form
+}
+
+# XEP-0004 3.3: a boolean is 0, 1, false or true; the dicts say 1 or 0.
+# Anything else is kept as it came, for validate to name.
+proc ::tacky::forms::Boolean {v} {
+    switch -- [string tolower [string trim $v]] {
+        1 - true { return 1 }
+        0 - false { return 0 }
+    }
+    return $v
+}
+
+# form dict -> a bare submit <x> node; the caller adds the <query> wrapper.
+# Fixed fields are dropped, hidden ones kept so FORM_TYPE round-trips, and a
+# field with no var is never sent. A cancel carries no fields (XEP-0004 3.1:
+# the form-submitting entity is only saying it will not fill it in).
+proc ::tacky::forms::serialize {form} {
+    set type [expr {[dict exists $form type] ? [dict get $form type] : "submit"}]
+    if {$type eq "form"} {
+        set type submit
+    }
+    j x -ns jabber:x:data -type $type {
+        if {$type ne "cancel"} {
+            foreach field [dict get $form fields] {
+                if {[dict get $field type] eq "fixed" || [dict get $field var] eq ""} {
+                    continue
+                }
+                j field -type [dict get $field type] -var [dict get $field var] {
+                    foreach v [dict get $field value] {
+                        j value -body $v
+                    }
+                }
+            }
+        }
+    }
+}
+
+# Fill field values from a {var value ...} map and mark the form submit.
+# Multi-value types take the input as a list; others keep it as one value.
+# A boolean's answer is normalised to 1 or 0.
+proc ::tacky::forms::apply {form values} {
+    dict set form type submit
+    set fields {}
+    foreach field [dict get $form fields] {
+        set var [dict get $field var]
+        if {$var ne "" && [dict exists $values $var]} {
+            set raw [dict get $values $var]
+            if {[dict get $field type] in {list-multi jid-multi text-multi}} {
+                dict set field value $raw
+            } elseif {[dict get $field type] eq "boolean"} {
+                dict set field value [list [Boolean $raw]]
+            } else {
+                dict set field value [list $raw]
+            }
+        }
+        lappend fields $field
+    }
+    dict set form fields $fields
+    return $form
+}
+
+# What is wrong with a filled form before it goes up, as one line per
+# problem ("" when nothing is): a required field left empty (XEP-0004 3.2),
+# a boolean that is not one, a single-valued field given several values.
+# The form-processing entity has the last word; this only spares a round
+# trip for what it would refuse anyway.
+proc ::tacky::forms::validate {form} {
+    set problems {}
+    foreach field [dict get $form fields] {
+        set type [dict get $field type]
+        if {$type eq "fixed" || [dict get $field var] eq ""} continue
+        set label [dict get $field label]
+        set vals [dict get $field value]
+        if {[dict get $field required] && [string trim [join $vals ""]] eq ""} {
+            lappend problems "$label is required"
+            continue
+        }
+        if {$type in {list-multi jid-multi text-multi}} continue
+        if {[llength $vals] > 1} {
+            lappend problems "$label takes one value"
+        } elseif {$type eq "boolean" && [llength $vals] && [lindex $vals 0] ni {0 1}} {
+            lappend problems "$label is not a yes or no"
+        }
+    }
+    return [join $problems \n]
+}
+
+# Copy field values from an old form into a refetched one, but only for fields
+# that have no value yet in the new form. Preserves user input across a resend.
+proc ::tacky::forms::restore {old new} {
+    set oldvals {}
+    foreach field [dict get $old fields] {
+        if {[dict get $field var] ne "" && [llength [dict get $field value]] > 0} {
+            dict set oldvals [dict get $field var] [dict get $field value]
+        }
+    }
+    set fields {}
+    foreach field [dict get $new fields] {
+        set var [dict get $field var]
+        if {$var ne "" && [llength [dict get $field value]] == 0 && [dict exists $oldvals $var]} {
+            dict set field value [dict get $oldvals $var]
+        }
+        lappend fields $field
+    }
+    dict set new fields $fields
+    return $new
+}
+
+# {cid var ...} lookup of the fields carrying media, for BOB payload matching.
+proc ::tacky::forms::mediaMap {form} {
+    set result {}
+    foreach field [dict get $form fields] {
+        if {[dict exists $field media cid]} {
+            lappend result [dict get $field media cid] [dict get $field var]
+        }
+    }
+    return $result
+}

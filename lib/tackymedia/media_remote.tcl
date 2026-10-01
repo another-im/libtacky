@@ -1,0 +1,362 @@
+# tacky::media with the peer connection on the other end of the JSON pipe: a
+# browser page and its RTCPeerConnection. This is the seam anotherim-web speaks
+# (its worker starts tacky with `-media remote`), kept as it was when the
+# media layer arrived: four events out on the `calls` module, four reports
+# back in through `calls` tackymethods, and the two strings libdatachannel
+# would have taken -- an SDP and a "candidate:" line -- so jinglesdp stays the
+# only Jingle<->SDP code and nothing is converted twice.
+#
+#   calls <MediaOpen>      -sid $sid -role offer|answer -video 0|1
+#                          -ice_servers {{urls u username n credential c} ...}
+#     -> role offer:  build a pc, add the local media, make an offer and
+#                     report it with `calls local_description`
+#     -> role answer: build a pc, add the local media, wait for <MediaRemote>
+#   calls <MediaRemote>    -sid $sid -sdp $sdp -type offer|answer
+#     -> apply it; for an offer, make the answer and report it
+#   calls <MediaCandidate> -sid $sid -mid $mid -candidate "candidate:..."
+#   calls <MediaClose>     -sid $sid
+#
+#   calls local_description -sid $sid -sdp $sdp -type offer|answer
+#   calls local_candidate  -sid $sid -candidate "candidate:..." -mid $mid
+#   calls media_state      -sid $sid -state $s   ;# RTCPeerConnectionState
+#   calls media_failed     -sid $sid -reason $text
+#
+# The data channel (JINGLE-FT.md §2.3): a pc created with `-data 1` is a
+# file transfer's. Its <MediaOpen> carries `-data 1` (and no -video); for
+# `role offer` the page creates the channel (label `file`, protocol
+# `xmpp-jingle`) before its offer, for `role answer` it takes the one that
+# arrives. The bytes cross base64:
+#
+#   calls <MediaData>      -sid $sid -b64 $chunk   ;# sendData
+#   calls <MediaDataClose> -sid $sid               ;# closeData
+#
+#   calls data_state       -sid $sid -state open|closed
+#   calls data_message     -sid $sid -b64 $chunk
+#   calls data_low         -sid $sid               ;# bufferedAmountLow, and once after open
+#
+# The `host` backend (media_host.tcl) is the general form of the same idea,
+# with a richer verb set; this one exists because the browser client already
+# works on these eight messages. The difference in shape is that a page
+# answers an offer by itself -- `autoAnswer` -- and owns its devices, mute
+# and camera outright, so this backend declares none of that and never asks.
+#
+# A pc here is one call. createPeer carries, beyond the ICE servers, what
+# these events need and the API does not: `-sid` (the call the page knows
+# the pc by), `-emit` (the client's `emit calls`, so the event carries the
+# account) and `-video` (whether local video was asked for; a track added
+# with -kind video says the same). For a pc created with `-room` and
+# `-participant`, every one of the four events for that pc then carries
+# `-room ROOM -participant FULLJID` after the `-sid`, so the
+# page files the pc under the room's call view and knows whose tile it is;
+# a 1:1 call's events carry neither. The reports come back by sid alone,
+# which is unique across calls and pairs.
+
+package provide tackymedia::remote 0.1
+
+package require tackymedia
+
+namespace eval ::tacky::media::remote {
+    variable Peer   ;# pc -> dict: sid emit iceServers video opened
+    array set Peer {}
+}
+
+::tacky::media register remote ::tacky::media::remote::Op
+
+proc ::tacky::media::remote::Op {op args} {
+    return [::tacky::media::remote::$op {*}$args]
+}
+
+namespace eval ::tacky::media::remote {
+    namespace export Open Close Capabilities Codecs CreatePeer ClosePeer \
+        AddTrack SetLocalDescription SetRemoteDescription AddRemoteCandidate \
+        AttachAudio SetAudioDevice SetAudioVolume AttachVideoSender \
+        AttachVideoReceiver SetVideoEnabled SetVideoDevice \
+        EnumerateAudioDevices EnumerateCameras \
+        OpenDataChannel SendData CloseData
+}
+
+# ==========================================================================
+# Lifecycle
+# ==========================================================================
+
+proc ::tacky::media::remote::Open {args} {
+    return
+}
+
+proc ::tacky::media::remote::Close {} {
+    variable Peer
+    foreach h [array names Peer] { ClosePeer $h }
+    return
+}
+
+# The page owns its devices, its mute and its camera, renders its own video
+# and answers an offer by itself. trickleIce because RTCPeerConnection does;
+# sharedCapture because a browser hands the same getUserMedia tracks (or a
+# second capture of the same device) to as many RTCPeerConnections as asked.
+proc ::tacky::media::remote::Capabilities {} {
+    return {
+        audioDevices 0 audioVolume 0 cameras 0 videoDevice 0 videoChannel 0
+        autoAnswer 1 sdpSanitize 0 trickleIce 1 sharedCapture 1 dataChannel 1
+        audioCalls 1 videoCalls 1
+    }
+}
+
+# No opinion: a browser honours what it negotiates, and gets every codec.
+proc ::tacky::media::remote::Codecs {} {
+    return {audio {} video {}}
+}
+
+# ==========================================================================
+# Peer connections
+# ==========================================================================
+
+proc ::tacky::media::remote::CreatePeer {h args} {
+    variable Peer
+    set opts [dict merge {-ice-servers {} -sid "" -emit "" -video 0
+                          -room "" -participant "" -data 0} $args]
+    if {[dict get $opts -sid] eq "" || [dict get $opts -emit] eq ""} {
+        error "remote media backend: createPeer needs -sid and -emit"
+    }
+    set Peer($h) [dict create \
+        sid         [dict get $opts -sid] \
+        emit        [dict get $opts -emit] \
+        iceServers  [dict get $opts -ice-servers] \
+        video       [expr {[dict get $opts -video] ? 1 : 0}] \
+        data        [expr {[dict get $opts -data] ? 1 : 0}] \
+        room        [dict get $opts -room] \
+        participant [dict get $opts -participant] \
+        opened      0]
+    return
+}
+
+# The page creates the offerer's channel itself when it opens the pc in the
+# offer role, so there is nothing to tell it here; the flag is what makes
+# SetLocalDescription open it as an offerer.
+proc ::tacky::media::remote::OpenDataChannel {h args} {
+    variable Peer
+    if {![info exists Peer($h)]} { error "no such peer connection: $h" }
+    dict set Peer($h) data 1
+    return
+}
+
+proc ::tacky::media::remote::SendData {h bytes} {
+    variable Peer
+    if {![info exists Peer($h)] || ![dict get $Peer($h) opened]} {
+        error "no open data channel on $h"
+    }
+    Event $h <MediaData> -b64 [binary encode base64 $bytes]
+    return
+}
+
+proc ::tacky::media::remote::CloseData {h} {
+    variable Peer
+    if {![info exists Peer($h)] || ![dict get $Peer($h) opened]} return
+    Event $h <MediaDataClose>
+    return
+}
+
+proc ::tacky::media::remote::ClosePeer {h} {
+    variable Peer
+    if {![info exists Peer($h)]} return
+    if {[dict get $Peer($h) opened]} {
+        Event $h <MediaClose>
+    }
+    unset Peer($h)
+    return
+}
+
+# A video track is the one thing a track tells the page: whether to ask for
+# the camera. The audio track is implied by there being a call at all.
+proc ::tacky::media::remote::AddTrack {h track args} {
+    variable Peer
+    set opts [dict merge {-kind audio -direction sendrecv} $args]
+    if {![info exists Peer($h)]} { error "no such peer connection: $h" }
+    if {[dict get $opts -kind] eq "video"} {
+        dict set Peer($h) video 1
+    }
+    return
+}
+
+# With no remote description this is the offer, and the page makes it: the
+# pc is opened in the offer role and the description comes back as a report.
+# An explicit answer is the page's already (autoAnswer), so nothing to do.
+proc ::tacky::media::remote::SetLocalDescription {h args} {
+    variable Peer
+    set opts [dict merge {-sdp "" -type ""} $args]
+    if {![info exists Peer($h)]} return
+    if {[dict get $opts -type] eq "answer"} return
+    OpenAs $h offer
+    return
+}
+
+# An offer opens the pc in the answer role first, then crosses; the page
+# answers it by itself. An answer crosses as it is.
+proc ::tacky::media::remote::SetRemoteDescription {h args} {
+    variable Peer
+    set opts [dict merge {-sdp "" -type ""} $args]
+    if {![info exists Peer($h)]} return
+    set type [dict get $opts -type]
+    if {$type eq "offer"} { OpenAs $h answer }
+    if {![dict get $Peer($h) opened]} return
+    Event $h <MediaRemote> -sdp [dict get $opts -sdp] -type $type
+    return
+}
+
+proc ::tacky::media::remote::AddRemoteCandidate {h args} {
+    variable Peer
+    set opts [dict merge {-candidate "" -mid ""} $args]
+    if {![info exists Peer($h)] || ![dict get $Peer($h) opened]} return
+    Event $h <MediaCandidate> -mid [dict get $opts -mid] \
+        -candidate [dict get $opts -candidate]
+    return
+}
+
+# ==========================================================================
+# Media attachment and devices: the page's own business, so no-ops
+# ==========================================================================
+
+proc ::tacky::media::remote::AttachAudio {h track args} { return }
+proc ::tacky::media::remote::SetAudioDevice {h args} { return }
+proc ::tacky::media::remote::SetAudioVolume {h args} { return }
+proc ::tacky::media::remote::AttachVideoSender {h track args} { return }
+proc ::tacky::media::remote::AttachVideoReceiver {h track args} { return }
+proc ::tacky::media::remote::SetVideoEnabled {h args} { return }
+proc ::tacky::media::remote::SetVideoDevice {h args} { return }
+
+# No device capability is declared, so a caller that gets here has already
+# been told what it will find.
+proc ::tacky::media::remote::EnumerateAudioDevices {args} {
+    Answer $args [dict create capture {} playback {}]
+    return
+}
+
+proc ::tacky::media::remote::EnumerateCameras {args} {
+    Answer $args {}
+    return
+}
+
+proc ::tacky::media::remote::Answer {opts value} {
+    if {![dict exists $opts -command] || [dict get $opts -command] eq ""} {
+        return
+    }
+    uplevel #0 [list {*}[dict get $opts -command] $value]
+    return
+}
+
+# ==========================================================================
+# The page's half
+# ==========================================================================
+
+# One report from the page for a pc: `localDescription sdp S sdpType T`,
+# `iceCandidate candidate C mid M`, `connectionState state S`, `track track T
+# kind K mid M`, or `error reason R` (fatal: the page could not do its half,
+# and the call ends). The caller (taco_calls) has already matched the sid to
+# a pc and dropped a report for a call with none; a pc this backend does not
+# hold is stale -- a page answering for a call already torn down -- and is
+# dropped quietly. A candidate with no mid means the audio m-line, the one a
+# call is guaranteed to have.
+proc ::tacky::media::remote::event {h type args} {
+    variable Peer
+    if {![info exists Peer($h)]} return
+    switch -- $type {
+        localDescription {
+            ::tacky::media::emit $h localDescription {*}$args
+        }
+        iceCandidate {
+            set mid audio
+            if {[dict exists $args mid] && [dict get $args mid] ne ""} {
+                set mid [dict get $args mid]
+            }
+            ::tacky::media::emit $h iceCandidate \
+                candidate [dict get $args candidate] mid $mid
+        }
+        connectionState {
+            ::tacky::media::emit $h connectionState state [dict get $args state]
+        }
+        track {
+            # Not something today's page sends -- it renders the peer's
+            # tracks itself -- but part of the contract, and the shape a
+            # page would use if it did.
+            set mid ""
+            if {[dict exists $args mid]} { set mid [dict get $args mid] }
+            ::tacky::media::emit $h track track [dict get $args track] \
+                kind [dict get $args kind] mid $mid
+        }
+        error {
+            ::tacky::media::emit $h error op page \
+                reason [dict get $args reason] fatal 1
+        }
+        dataState {
+            ::tacky::media::emit $h dataChannel state [dict get $args state]
+        }
+        dataMessage {
+            ::tacky::media::emit $h dataMessage \
+                bytes [binary decode base64 [dict get $args b64]]
+        }
+        dataLow {
+            ::tacky::media::emit $h dataLow
+        }
+        default { error "remote media backend: unknown report $type" }
+    }
+    return
+}
+
+# ==========================================================================
+# Internals
+# ==========================================================================
+
+# The page is asked for a pc once, in the role the first description decides.
+proc ::tacky::media::remote::OpenAs {h role} {
+    variable Peer
+    if {[dict get $Peer($h) opened]} return
+    dict set Peer($h) opened 1
+    set servers [lmap url [dict get $Peer($h) iceServers] {ice_server_dict $url}]
+    if {[dict get $Peer($h) data]} {
+        Event $h <MediaOpen> -role $role -data 1 -ice_servers $servers
+    } else {
+        Event $h <MediaOpen> -role $role -video [dict get $Peer($h) video] \
+            -ice_servers $servers
+    }
+    return
+}
+
+proc ::tacky::media::remote::Event {h name args} {
+    variable Peer
+    set peer $Peer($h)
+    set who {}
+    if {[dict get $peer room] ne ""} {
+        lappend who -room [dict get $peer room] -participant [dict get $peer participant]
+    }
+    uplevel #0 [list {*}[dict get $peer emit] $name -sid [dict get $peer sid] {*}$who {*}$args]
+    return
+}
+
+# One XEP-0215 service, from the libdatachannel URL extdisco renders it as
+# (`turn:user:pass@host:port?transport=udp`) into the shape RTCPeerConnection
+# takes: an `RTCIceServer` with the credentials beside the URL rather than in
+# it -- a browser rejects userinfo in a TURN URL outright. The URL stays the
+# internal form because the in-process backends take it as it is, and one
+# shape inside means one place to test. An unrecognised scheme yields {}.
+proc ::tacky::media::remote::ice_server_dict {url} {
+    if {![regexp {^(stuns?|turns?):(?:([^:@/?]*)(?::([^@/?]*))?@)?([^@]+)$} \
+            $url -> scheme user pass rest]} {
+        return {}
+    }
+    return [dict create urls "$scheme:$rest" \
+        username [url_decode $user] credential [url_decode $pass]]
+}
+
+# The inverse of extdisco's UrlEncode: every %XX is one byte of UTF-8. A
+# hand-rolled loop rather than the `subst` idiom, which would evaluate a
+# password containing brackets.
+proc ::tacky::media::remote::url_decode {s} {
+    set bytes ""
+    foreach piece [regexp -all -inline {%[0-9A-Fa-f]{2}|[^%]+|%} $s] {
+        if {[string length $piece] == 3 && [string index $piece 0] eq "%"} {
+            append bytes [binary format H2 [string range $piece 1 2]]
+        } else {
+            append bytes [encoding convertto utf-8 $piece]
+        }
+    }
+    return [encoding convertfrom utf-8 $bytes]
+}
