@@ -1,0 +1,254 @@
+/*
+ * rtcmv_tk.c - ::tacky::media::datachannel::video::view::* : blit an rtc-mv frame stream into a Tk
+ * photo image.
+ *
+ * A separate package from rtcmv_tcl.c (own Tackymediaview_Init / "rtcmv_tk")
+ * so the base ::tacky::media::datachannel::video:: package stays Tk-free for non-GUI consumers
+ * (tackyd-json, the embed lib, quack_qml/Android). Only tacky's
+ * own Tk GUI links this one.
+ *
+ * The stream is a Tcl channel with a readable handler: whenever bytes
+ * arrive they go through the frame reader, and the newest completed
+ * frame is converted I420 -> RGBA (the same BT.601 integer math as
+ * quack_qml's VideoSurface) and handed straight to Tk_PhotoPutBlock.
+ * No timer, no GPU surface (would need something like Togl).
+ */
+
+#include "rtcmv_tk.h"
+#include "rtcmv.h"
+
+#include <tk.h>
+
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
+
+#ifndef RTCMV_TK_PACKAGE_NAME
+#define RTCMV_TK_PACKAGE_NAME "tackymedia::datachannel::view"
+#endif
+#ifndef RTCMV_TK_PACKAGE_VERSION
+#define RTCMV_TK_PACKAGE_VERSION "0.1.0"
+#endif
+
+/* -- handle registry (mirrors rtcmv_tcl.c's, kept separate: different
+ *    translation unit, and this one only ever runs on the Tk thread) -- */
+
+#define READ_CHUNK (256 * 1024)
+
+typedef struct {
+    Tcl_Interp       *interp;
+    Tcl_Channel       chan;
+    int               watching;
+    Tcl_Obj          *photo;     /* photo image name                         */
+    RtcmvFrameReader *reader;
+    uint8_t          *chunk;     /* READ_CHUNK bytes off the channel         */
+    uint8_t          *rgba;      /* converted here, handed to Tk_PhotoPutBlock */
+    size_t            rgbacap;
+} View;
+
+static Tcl_HashTable g_views;
+static int           g_next_id = 1;
+static int           g_inited  = 0;
+
+static void EnsureRegistry(void) {
+    if (!g_inited) { Tcl_InitHashTable(&g_views, TCL_ONE_WORD_KEYS); g_inited = 1; }
+}
+
+static int InsertView(View *v) {
+    int id = g_next_id++;
+    int isNew;
+    Tcl_HashEntry *he = Tcl_CreateHashEntry(&g_views, (void *)(intptr_t)id, &isNew);
+    Tcl_SetHashValue(he, v);
+    return id;
+}
+
+static View *LookupView(Tcl_Interp *interp, Tcl_Obj *o) {
+    int id;
+    if (Tcl_GetIntFromObj(interp, o, &id) != TCL_OK) return NULL;
+    Tcl_HashEntry *he = Tcl_FindHashEntry(&g_views, (void *)(intptr_t)id);
+    View *v = he ? (View *)Tcl_GetHashValue(he) : NULL;
+    if (!v) {
+        Tcl_SetObjResult(interp, Tcl_ObjPrintf("invalid view handle: %d", id));
+        Tcl_SetErrorCode(interp, "RTCMV", "invalid-handle", (char *)NULL);
+    }
+    return v;
+}
+
+static void RemoveView(Tcl_Interp *interp, Tcl_Obj *o) {
+    int id;
+    if (Tcl_GetIntFromObj(interp, o, &id) != TCL_OK) return;
+    Tcl_HashEntry *he = Tcl_FindHashEntry(&g_views, (void *)(intptr_t)id);
+    if (he) Tcl_DeleteHashEntry(he);
+    (void)interp;
+}
+
+/* -- I420 -> RGBA, BT.601 limited range (same coefficients as
+ *    quack_qml/backend/VideoSurface.cpp's original CPU path) -------- */
+
+static inline uint8_t clamp255(int v) { return v < 0 ? 0 : (v > 255 ? 255 : (uint8_t)v); }
+
+static void i420_to_rgba(const uint8_t *y, const uint8_t *u, const uint8_t *v,
+                         int w, int h, uint8_t *dst /* w*h*4 */) {
+    const int cw = (w + 1) / 2;
+    for (int j = 0; j < h; j++) {
+        const uint8_t *yr = y + (size_t)j * w;
+        const uint8_t *ur = u + (size_t)(j / 2) * cw;
+        const uint8_t *vr = v + (size_t)(j / 2) * cw;
+        uint8_t *row = dst + (size_t)j * w * 4;
+        for (int i = 0; i < w; i++) {
+            const int C = yr[i] - 16;
+            const int D = ur[i / 2] - 128;
+            const int E = vr[i / 2] - 128;
+            row[i * 4 + 0] = clamp255((298 * C + 409 * E + 128) >> 8);
+            row[i * 4 + 1] = clamp255((298 * C - 100 * D - 208 * E + 128) >> 8);
+            row[i * 4 + 2] = clamp255((298 * C + 516 * D + 128) >> 8);
+            row[i * 4 + 3] = 255;
+        }
+    }
+}
+
+static void OnReadable(void *cd, int mask);
+
+static void Blit(View *v, const uint8_t *planes, const RtcmvFrameMeta *m) {
+    Tk_PhotoHandle photo = Tk_FindPhoto(v->interp, Tcl_GetString(v->photo));
+    if (!photo) return;
+    const size_t need = (size_t)m->width * m->height * 4;
+    if (need > v->rgbacap) {
+        v->rgba = (uint8_t *)ckrealloc((char *)v->rgba, need);
+        v->rgbacap = need;
+    }
+    const size_t ys = (size_t)m->width * m->height;
+    const size_t cs = (size_t)((m->width + 1) / 2) * ((m->height + 1) / 2);
+    i420_to_rgba(planes, planes + ys, planes + ys + cs, m->width, m->height, v->rgba);
+
+    Tk_PhotoImageBlock block;
+    block.pixelPtr = v->rgba;
+    block.width = m->width;
+    block.height = m->height;
+    block.pitch = m->width * 4;
+    block.pixelSize = 4;
+    block.offset[0] = 0; block.offset[1] = 1; block.offset[2] = 2; block.offset[3] = 3;
+
+    Tk_PhotoSetSize(v->interp, photo, m->width, m->height);
+    if (Tk_PhotoPutBlock(v->interp, photo, &block, 0, 0, m->width, m->height,
+                         TK_PHOTO_COMPOSITE_SET) != TCL_OK)
+        Tcl_BackgroundException(v->interp, TCL_ERROR);
+}
+
+static void StopWatching(View *v) {
+    if (!v->watching) return;
+    Tcl_DeleteChannelHandler(v->chan, OnReadable, v);
+    v->watching = 0;
+}
+
+/* Drain what the channel has, then show the newest completed frame. A
+ * closed or malformed stream just stops updating the photo. */
+static void OnReadable(void *cd, int mask) {
+    (void)mask;
+    View *v = (View *)cd;
+    Tcl_Size n;
+    while ((n = Tcl_ReadRaw(v->chan, (char *)v->chunk, READ_CHUNK)) > 0) {
+        if (rtcmv_frame_reader_feed(v->reader, v->chunk, (size_t)n) < 0) {
+            StopWatching(v);
+            return;
+        }
+    }
+    if (Tcl_Eof(v->chan) || (n < 0 && !Tcl_InputBlocked(v->chan)))
+        StopWatching(v);
+
+    RtcmvFrameMeta m;
+    const uint8_t *planes = rtcmv_frame_reader_take(v->reader, &m);
+    if (planes) Blit(v, planes, &m);
+}
+
+/* -- ::tacky::media::datachannel::video::view::open name photoName ------------------------------- */
+
+static int Cmd_view_open(void *cd, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[]) {
+    (void)cd;
+    if (objc != 3) { Tcl_WrongNumArgs(interp, 1, objv, "name photoName"); return TCL_ERROR; }
+
+    const intptr_t h = rtcmv_stream_connect(Tcl_GetString(objv[1]));
+    if (h == -1) {
+        Tcl_SetObjResult(interp, Tcl_ObjPrintf("could not connect to stream: %s",
+                                               Tcl_GetString(objv[1])));
+        Tcl_SetErrorCode(interp, "RTCMV", "failure", (char *)NULL);
+        return TCL_ERROR;
+    }
+    Tcl_Channel chan = Tcl_MakeFileChannel((void *)h, TCL_READABLE);
+    if (!chan) {
+#ifdef _WIN32
+        CloseHandle((HANDLE)h);
+#else
+        close((int)h);
+#endif
+        Tcl_SetObjResult(interp, Tcl_NewStringObj("could not wrap stream in a channel", -1));
+        Tcl_SetErrorCode(interp, "RTCMV", "failure", (char *)NULL);
+        return TCL_ERROR;
+    }
+    Tcl_RegisterChannel(NULL, chan);
+    Tcl_SetChannelOption(NULL, chan, "-blocking", "0");
+    Tcl_SetChannelOption(NULL, chan, "-translation", "binary");
+
+    View *v = (View *)ckalloc(sizeof(*v));
+    memset(v, 0, sizeof(*v));
+    v->interp = interp;
+    v->chan = chan;
+    v->photo = objv[2];
+    Tcl_IncrRefCount(v->photo);
+    v->reader = rtcmv_frame_reader_new();
+    v->chunk = (uint8_t *)ckalloc(READ_CHUNK);
+    Tcl_CreateChannelHandler(chan, TCL_READABLE, OnReadable, v);
+    v->watching = 1;
+
+    EnsureRegistry();
+    Tcl_SetObjResult(interp, Tcl_NewIntObj(InsertView(v)));
+    return TCL_OK;
+}
+
+static int Cmd_view_close(void *cd, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[]) {
+    (void)cd;
+    if (objc != 2) { Tcl_WrongNumArgs(interp, 1, objv, "handle"); return TCL_ERROR; }
+    View *v = LookupView(interp, objv[1]);
+    if (!v) return TCL_ERROR;
+    StopWatching(v);
+    Tcl_UnregisterChannel(NULL, v->chan);
+    rtcmv_frame_reader_free(v->reader);
+    Tcl_DecrRefCount(v->photo);
+    ckfree((char *)v->chunk);
+    if (v->rgba) ckfree((char *)v->rgba);
+    ckfree((char *)v);
+    RemoveView(interp, objv[1]);
+    Tcl_SetObjResult(interp, Tcl_NewIntObj(0));
+    return TCL_OK;
+}
+
+/* -- module init ---------------------------------------------------- */
+
+typedef struct { const char *name; Tcl_ObjCmdProc *proc; } Command;
+
+static const Command kCommands[] = {
+    { "::tacky::media::datachannel::video::view::open",    Cmd_view_open },
+    { "::tacky::media::datachannel::video::view::close",   Cmd_view_close },
+    { NULL, NULL }
+};
+
+int Tackymediaview_Init(Tcl_Interp *interp) {
+#ifdef USE_TCL_STUBS
+    if (Tcl_InitStubs(interp, "9.0", 0) == NULL) return TCL_ERROR;
+#endif
+#ifdef USE_TK_STUBS
+    if (Tk_InitStubs(interp, "9.0", 0) == NULL) return TCL_ERROR;
+#endif
+    EnsureRegistry();
+    Tcl_CreateNamespace(interp, "::tacky::media::datachannel::video::view", NULL, NULL);
+    for (const Command *c = kCommands; c->name; c++)
+        Tcl_CreateObjCommand(interp, c->name, c->proc, NULL, NULL);
+    if (Tcl_PkgProvide(interp, RTCMV_TK_PACKAGE_NAME, RTCMV_TK_PACKAGE_VERSION) != TCL_OK)
+        return TCL_ERROR;
+    return TCL_OK;
+}
