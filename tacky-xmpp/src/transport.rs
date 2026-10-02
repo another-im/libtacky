@@ -94,6 +94,17 @@ impl TlsTrust {
         self.extra_roots.is_empty()
     }
 
+    /// The same roots, pins and exceptions, with a rejection slot of its
+    /// own: for a connection whose refused certificate is not the account's
+    /// to report. The XEP-0156 host-meta fetch is one: a domain whose web
+    /// front serves a certificate for another name is not the XMPP server
+    /// presenting it, and a report of it in the account's slot would be
+    /// shown as the stream's refusal -- and an exception taken on it would
+    /// cover every later XMPP handshake to the domain.
+    pub fn with_fresh_rejections(&self) -> Self {
+        Self { extra_roots: self.extra_roots.clone(), overrides: self.overrides.clone(), rejected: Default::default() }
+    }
+
     /// The native store plus every `CERTIFICATE` block in a PEM text.
     ///
     /// The shape a host has a trust anchor in: the `.crt` a self-hosted
@@ -337,6 +348,12 @@ pub const HOST_META_TIMEOUT: Duration = Duration::from_secs(5);
 /// `trust` (the account's roots, pins and exceptions), the certificate
 /// verified for the domain. No redirect is followed: the answer must be the
 /// domain's own.
+///
+/// A certificate refused here is named in the error and nowhere else: the
+/// fetch runs on a copy of `trust` with a rejection slot of its own
+/// ([`TlsTrust::with_fresh_rejections`]), so the account's slot -- what the
+/// host turns into `CertificateUntrusted` -- only ever holds a certificate
+/// the XMPP stream itself was offered.
 pub fn discover_websocket(domain: &str, trust: &TlsTrust, trace: &dyn Fn(String)) -> Result<String, Error> {
     discover_websocket_at(domain, 443, domain, trust, trace)
 }
@@ -350,13 +367,29 @@ pub fn discover_websocket_at(
     trust: &TlsTrust,
     trace: &dyn Fn(String),
 ) -> Result<String, Error> {
+    let trust = trust.with_fresh_rejections();
     let addrs = resolve(host, port, trace)?;
     let tcp = try_each(host, port, &addrs, HOST_META_TIMEOUT, trace)?;
     tcp.set_read_timeout(Some(HOST_META_TIMEOUT))?;
     tcp.set_write_timeout(Some(HOST_META_TIMEOUT))?;
-    let mut tls = wrap_tls(tcp, domain, trust, false)?;
-    tls.write_all(crate::hostmeta::request(domain).as_bytes())
-        .map_err(|e| Error::Io(format!("host-meta: {e}")))?;
+    let mut tls = wrap_tls(tcp, domain, &trust, false)?;
+    // An I/O failure that the verifier's refusal caused says so, with the
+    // facts the slot holds; the runner logs it, and that is all it is for.
+    let failed = |e: std::io::Error| match trust.rejected.take() {
+        Some(r) => Error::Io(format!(
+            "host-meta: the certificate for {} was refused ({}, {}; sha256 {}): {e}",
+            r.host,
+            r.reason,
+            r.detail,
+            r.sha256_hex()
+        )),
+        None => Error::Io(format!("host-meta: {e}")),
+    };
+    tls.write_all(crate::hostmeta::request(domain).as_bytes()).map_err(&failed)?;
+    // Read until the response's own framing says it is whole, or the
+    // server closes: a keep-alive front end that ignores `Connection:
+    // close` holds the socket open after a complete answer, and waiting for
+    // its EOF was waiting for the read timeout.
     let mut raw = Vec::new();
     let mut chunk = [0u8; 8192];
     loop {
@@ -367,10 +400,23 @@ pub fn discover_websocket_at(
                 if raw.len() > crate::hostmeta::MAX_BYTES + 16 * 1024 {
                     return Err(Error::Io("host-meta: the response is too long".into()));
                 }
+                if crate::hostmeta::response_complete(&raw) {
+                    break;
+                }
             }
             // A close without close_notify is the end, as for the stream.
             Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
-            Err(e) => return Err(Error::Io(format!("host-meta: {e}"))),
+            // The read timeout, which the socket reports as EAGAIN: the
+            // response is still not whole by its framing and the server has
+            // not closed. Named, rather than "resource temporarily
+            // unavailable".
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+                return Err(Error::Io(format!(
+                    "host-meta: no complete response within {}s",
+                    HOST_META_TIMEOUT.as_secs()
+                )));
+            }
+            Err(e) => return Err(failed(e)),
         }
     }
     let body = crate::hostmeta::response_body(&raw).map_err(|e| Error::Io(format!("host-meta: {e}")))?;

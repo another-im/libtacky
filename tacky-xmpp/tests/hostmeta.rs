@@ -21,9 +21,16 @@ fn cert() -> Cert {
     Cert { der: c.der().to_vec(), key: key.serialize_der() }
 }
 
-/// One HTTPS answer: `reply` to whatever request arrives; the request is
-/// handed back when the thread is joined.
+/// One HTTPS answer: `reply` to whatever request arrives, then the close;
+/// the request is handed back when the thread is joined.
 fn serve(c: &Cert, reply: String) -> (u16, std::thread::JoinHandle<String>) {
+    serve_and(c, reply, false)
+}
+
+/// [`serve`], or with `hold` the keep-alive front end that ignores
+/// `Connection: close`: after the reply it keeps the connection and reads
+/// until the client is gone.
+fn serve_and(c: &Cert, reply: String, hold: bool) -> (u16, std::thread::JoinHandle<String>) {
     let cfg = Arc::new(
         rustls::ServerConfig::builder()
             .with_no_client_auth()
@@ -48,8 +55,13 @@ fn serve(c: &Cert, reply: String) -> (u16, std::thread::JoinHandle<String>) {
             }
         }
         let _ = tls.write_all(reply.as_bytes());
-        tls.conn.send_close_notify();
-        let _ = tls.flush();
+        if hold {
+            let _ = tls.flush();
+            while !matches!(tls.read(&mut buf), Ok(0) | Err(_)) {}
+        } else {
+            tls.conn.send_close_notify();
+            let _ = tls.flush();
+        }
         String::from_utf8_lossy(&req).into_owned()
     });
     (port, h)
@@ -83,6 +95,39 @@ fn a_host_meta_the_certificate_does_not_vouch_for_is_not_read() {
     let other = cert();
     let r = discover_websocket_at("127.0.0.1", port, "localhost", &trust(&other), &|_| ());
     assert!(r.is_err(), "{r:?}");
+    let _ = h.join();
+}
+
+/// A front end that keeps the connection open after a complete answer is
+/// read by the answer's own framing, not waited out to the read timeout.
+#[test]
+fn a_complete_host_meta_is_read_from_a_server_that_never_closes() {
+    let c = cert();
+    let (port, h) = serve_and(
+        &c,
+        format!("HTTP/1.1 200 OK\r\nContent-Type: application/xrd+xml\r\nContent-Length: {}\r\n\r\n{XRD}", XRD.len()),
+        true,
+    );
+    let t0 = std::time::Instant::now();
+    let url = discover_websocket_at("127.0.0.1", port, "localhost", &trust(&c), &|_| ()).unwrap();
+    assert_eq!(url, "wss://localhost:5281/xmpp-websocket");
+    assert!(t0.elapsed() < tacky_xmpp::transport::HOST_META_TIMEOUT, "not waited out: {:?}", t0.elapsed());
+    let _ = h.join();
+}
+
+/// The web front's certificate is not the XMPP server's: a refusal of it is
+/// said in the lookup's error, for the log, and never left in the account's
+/// slot, where the host would show it as the stream's refusal and an
+/// exception taken on it would cover every later XMPP handshake.
+#[test]
+fn a_refused_host_meta_certificate_is_named_in_the_error_and_kept_out_of_the_accounts_slot() {
+    let c = cert();
+    let (port, h) = serve(&c, format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{XRD}", XRD.len()));
+    let account = trust(&cert());
+    let e = discover_websocket_at("127.0.0.1", port, "localhost", &account, &|_| ()).unwrap_err();
+    assert!(e.to_string().contains("certificate for localhost was refused"), "{e}");
+    assert!(e.to_string().contains("sha256 "), "{e}");
+    assert_eq!(account.rejected.peek(), None, "the host-meta refusal is not the account's");
     let _ = h.join();
 }
 

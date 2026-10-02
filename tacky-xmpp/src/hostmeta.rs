@@ -107,24 +107,25 @@ pub fn request(domain: &str) -> String {
     )
 }
 
-/// The body of a complete HTTP/1.1 response (read until the server closed
-/// the connection), when its status is 200: `Content-Length`, chunked and
-/// close-delimited bodies alike, capped at [`MAX_BYTES`]. `Err` says why
-/// there is no document -- a redirect or an error status included, which
-/// are not followed: the endpoint has to come from the domain asked.
-pub fn response_body(raw: &[u8]) -> Result<String, String> {
-    let end = raw
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .ok_or("the response has no end of headers")?;
+/// An HTTP/1.1 response's status line, how its body is delimited, and the
+/// bytes after its headers.
+struct Framing<'a> {
+    status: &'a str,
+    chunked: bool,
+    length: Option<usize>,
+    body: &'a [u8],
+}
+
+/// The framing of `raw`, once its headers are all in; `Ok(None)` while
+/// they are not.
+fn framing(raw: &[u8]) -> Result<Option<Framing<'_>>, String> {
+    let Some(end) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
+        return Ok(None);
+    };
     let head = std::str::from_utf8(raw.get(..end).unwrap_or_default()).map_err(|_| "headers that are not text")?;
     let body = raw.get(end + 4..).unwrap_or_default();
     let mut lines = head.split("\r\n");
     let status = lines.next().unwrap_or_default();
-    let code = status.split(' ').nth(1).unwrap_or_default();
-    if !status.starts_with("HTTP/1.") || code != "200" {
-        return Err(format!("the server answered {status:?}"));
-    }
     let mut chunked = false;
     let mut length: Option<usize> = None;
     for line in lines {
@@ -135,6 +136,38 @@ pub fn response_body(raw: &[u8]) -> Result<String, String> {
         } else if name.eq_ignore_ascii_case("content-length") {
             length = Some(value.parse().map_err(|_| format!("a Content-Length of {value:?}"))?);
         }
+    }
+    Ok(Some(Framing { status, chunked, length, body }))
+}
+
+/// Whether `raw` holds a whole response by its own framing: the headers
+/// and, after them, `Content-Length` bytes or the terminal chunk. A reader
+/// stops here rather than at the server's close: a keep-alive front end
+/// that ignores `Connection: close` holds the socket open after a complete
+/// answer, and reading on to EOF turned a working host-meta into a read
+/// timeout. A response with neither (delimited by the close) is never
+/// complete by this measure, and one whose headers cannot be read is not
+/// either -- `response_body` says why.
+pub fn response_complete(raw: &[u8]) -> bool {
+    let Ok(Some(f)) = framing(raw) else { return false };
+    if f.chunked {
+        dechunk(f.body).is_ok()
+    } else {
+        f.length.is_some_and(|n| f.body.len() >= n)
+    }
+}
+
+/// The body of a complete HTTP/1.1 response (read until the server closed
+/// the connection, or [`response_complete`]), when its status is 200:
+/// `Content-Length`, chunked and close-delimited bodies alike, capped at
+/// [`MAX_BYTES`]. `Err` says why there is no document -- a redirect or an
+/// error status included, which are not followed: the endpoint has to come
+/// from the domain asked.
+pub fn response_body(raw: &[u8]) -> Result<String, String> {
+    let Framing { status, chunked, length, body } = framing(raw)?.ok_or("the response has no end of headers")?;
+    let code = status.split(' ').nth(1).unwrap_or_default();
+    if !status.starts_with("HTTP/1.") || code != "200" {
+        return Err(format!("the server answered {status:?}"));
     }
     let body = if chunked {
         dechunk(body)?
@@ -212,6 +245,23 @@ mod tests {
         assert_eq!(response_body(chunked.as_bytes()).unwrap(), doc);
         let closed = format!("HTTP/1.0 200 OK\r\n\r\n{doc}");
         assert_eq!(response_body(closed.as_bytes()).unwrap(), doc);
+    }
+
+    /// A server that never closes: the response is whole once its own
+    /// framing says so, and a reader need not wait for EOF.
+    #[test]
+    fn a_response_is_complete_by_its_content_length_or_terminal_chunk_before_the_server_closes() {
+        let doc = "<XRD/>";
+        let sized = format!("HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\n{doc}");
+        assert!(response_complete(sized.as_bytes()));
+        assert!(!response_complete(&sized.as_bytes()[..sized.len() - 1]), "one byte short");
+        assert!(!response_complete(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r"), "headers not in");
+        assert!(response_complete(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"), "any status");
+        let chunked = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\n<XR\r\n3\r\nD/>\r\n0\r\n\r\n";
+        assert!(response_complete(chunked.as_bytes()));
+        assert!(!response_complete(chunked.trim_end_matches("0\r\n\r\n").as_bytes()), "no terminal chunk yet");
+        assert!(!response_complete(format!("HTTP/1.0 200 OK\r\n\r\n{doc}").as_bytes()), "only the close ends it");
+        assert_eq!(response_body(sized.as_bytes()).unwrap(), doc, "and what is complete is read as before");
     }
 
     #[test]

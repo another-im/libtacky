@@ -658,12 +658,28 @@ fn dial_endpoint(ctx: &Ctx) -> Result<(Transport, &'static str), Error> {
     let srv = matches!(ctx.endpoint, Endpoint::Srv);
     let candidates = match &ctx.endpoint {
         Endpoint::Srv => {
-            let found = crate::srv::resolve(&cfg.domain);
+            let found = match &cfg.srv_lookup {
+                Some(lookup) => crate::srv::resolve_with(&cfg.domain, lookup),
+                None => crate::srv::resolve(&cfg.domain),
+            };
             let list: Vec<String> = found.iter().map(ToString::to_string).collect();
             ctx.log(
                 "verbose",
                 format!("SRV lookup for {}: {} candidate(s): {}", cfg.domain, found.len(), list.join(", ")),
             );
+            if found.is_empty() {
+                // Only an SRV set that said "no service here" (RFC 2782's
+                // `.` target) leaves nothing to dial; a lookup that merely
+                // failed falls back to the domain and gets an error from
+                // the dial. RFC 6120 §3.2.1 says to abort on it, so the
+                // domain's host-meta is not asked either: a WebSocket its
+                // web front names would be a way into a service the domain
+                // said it does not offer.
+                return Err(Error::Io(format!(
+                    "{}: the domain's SRV records say it offers no XMPP service",
+                    cfg.domain
+                )));
+            }
             found
         }
         named => vec![named.clone()],
@@ -683,13 +699,8 @@ fn dial_endpoint(ctx: &Ctx) -> Result<(Transport, &'static str), Error> {
             }
         }
     }
-    let last = last.unwrap_or_else(|| {
-        // Only an SRV set that said "no service here" (RFC 2782's `.`
-        // target) leaves nothing to dial; a lookup that merely failed
-        // falls back to the domain and gets an error from the dial.
-        Error::Io(format!("{}: the domain's SRV records say it offers no XMPP service", cfg.domain))
-    });
-    // Nothing named and no TCP endpoint answered: the domain may still say
+    let last = last.unwrap_or_else(|| Error::Io(format!("{}: nothing to dial", cfg.domain)));
+    // No TCP endpoint answered: the domain may still say
     // where its WebSocket is (XEP-0156), the last way in -- a network that
     // lets only HTTPS out, or a server that is reached through its web
     // front alone.
@@ -901,6 +912,11 @@ fn run(ctx: &Ctx) {
                     feed(&ctx.core, &mut g, now, Some(ctx.generation), Input::Tls12Exporter(exporter));
                 }
                 feed(&ctx.core, &mut g, now, Some(ctx.generation), Input::Link(link(&transport)));
+                // And the certificate was accepted: a refusal still in the
+                // slot is an earlier target's (an SRV candidate that failed
+                // before this one answered) and must not be reported as
+                // this connection's when it later fails for another reason.
+                ctx.cfg.tls_trust.rejected.take();
                 binding_pending = false;
             }
             if !buf.is_empty() && current(&g) {

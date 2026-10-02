@@ -692,6 +692,39 @@ fn an_srv_endpoint_logs_its_candidates_and_dials_the_fallback() {
     );
 }
 
+/// An SRV set whose only target is `.` says the domain offers no XMPP
+/// service, and RFC 6120 §3.2.1 says to abort on it: the dial ends with
+/// that, and the domain's host-meta is not asked for a WebSocket -- a way
+/// in through the web front to a service the domain said it does not
+/// offer.
+#[test]
+fn an_srv_set_that_refuses_the_service_ends_the_dial_without_asking_host_meta() {
+    use tacky_xmpp::srv::{SrvLookup, SrvRecord};
+    let sig = Signal::default();
+    let runner = Runner::new(sig.notify());
+    let mut cfg = Config::new("example.test", Endpoint::Srv, Credentials::new("me", "secret"));
+    cfg.srv_lookup = Some(SrvLookup(Arc::new(|_name: &str| {
+        Ok(vec![SrvRecord { priority: 0, weight: 0, port: 0, target: ".".into(), direct_tls: false }])
+    })));
+    runner.configure(cfg);
+    runner.connect().unwrap();
+    let mut logged = Vec::new();
+    let end = sig.next_matching(&runner, |e| {
+        if let Event::Log { text, .. } = e {
+            logged.push(text.clone());
+        }
+        terminal(e)
+    });
+    match end {
+        Some(Event::Disconnected { reason, .. } | Event::ConnError { reason, .. }) => {
+            assert!(reason.contains("offers no XMPP service"), "{reason}");
+        }
+        other => panic!("expected the dial to end, got {other:?}"),
+    }
+    assert!(logged.iter().any(|l| l == "SRV lookup for example.test: 0 candidate(s): "), "{logged:?}");
+    assert!(!logged.iter().any(|l| l.contains("XEP-0156") || l.contains("host-meta")), "{logged:?}");
+}
+
 /// A dial the host has already replaced says nothing when it fails: the
 /// runner is on the next connection, and an old thread's failure must not
 /// end it. The server holds both WebSocket upgrades unanswered, lets the
@@ -811,4 +844,56 @@ fn a_dial_whose_thread_cannot_start_is_a_transport_failure() {
         .status()
         .unwrap();
     assert!(st.success(), "the child's assertion failed: {st:?}");
+}
+
+/// A refusal the slot still holds when a handshake succeeds is an earlier
+/// target's (an SRV candidate refused before the next one answered, a
+/// host-meta front); the handshake that passed clears it, so a later
+/// failure of this connection -- the password wrong, the server gone -- is
+/// not reported behind a certificate it never presented.
+#[test]
+fn a_refusal_left_in_the_slot_is_cleared_once_a_handshake_succeeds() {
+    use rustls::client::danger::ServerCertVerifier;
+    use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+    use tacky_xmpp::certtrust::TrustingVerifier;
+
+    let id = identity();
+    let trust = TlsTrust { extra_roots: vec![id.cert_der.clone()], ..Default::default() };
+    // The stale refusal: another target's self-signed leaf, judged by the
+    // account's verifier -- the slot it writes is the one the dial shares.
+    let stranger = identity();
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(CertificateDer::from(id.cert_der.clone())).unwrap();
+    let webpki = rustls::client::WebPkiServerVerifier::builder(Arc::new(roots)).build().unwrap();
+    let verifier = TrustingVerifier::new(webpki, Vec::new(), trust.rejected.clone());
+    let judged = verifier.verify_server_cert(
+        &CertificateDer::from(stranger.cert_der),
+        &[],
+        &ServerName::try_from("localhost").unwrap(),
+        &[],
+        UnixTime::now(),
+    );
+    assert!(judged.is_err());
+    assert_eq!(trust.rejected.peek().map(|r| r.host), Some("localhost".to_owned()));
+
+    let peer = FakePeer::spawn(PeerConfig {
+        domain: "localhost".into(),
+        transport: PeerTransport::DirectTls,
+        tls: Some(id),
+        ..PeerConfig::default()
+    });
+    let sig = Signal::default();
+    let runner = Runner::new(sig.notify());
+    let mut cfg = Config::new(
+        "localhost",
+        Endpoint::DirectTls { host: "127.0.0.1".into(), port: peer.addr.port() },
+        Credentials { username: "me".into(), password: "secret".into(), fast_token: None },
+    );
+    cfg.resource = Some("desk".into());
+    cfg.tls_trust = trust.clone();
+    runner.configure(cfg);
+    runner.connect().unwrap();
+    expect_ready(&sig, &runner);
+    assert!(runner.status().encrypted);
+    assert_eq!(trust.rejected.peek(), None, "the handshake that passed clears the stale refusal");
 }

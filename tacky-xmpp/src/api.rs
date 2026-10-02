@@ -180,6 +180,12 @@ pub struct Config {
     /// nothing could honour would be worse than no field.
     #[cfg(feature = "net")]
     pub tls_trust: TlsTrust,
+    /// SRV records answered by this instead of the system's resolver, for
+    /// a test of what the runner makes of an answer (a domain that says it
+    /// offers no service, a set of targets to walk). `None`: the resolver.
+    #[doc(hidden)]
+    #[cfg(feature = "net")]
+    pub srv_lookup: Option<crate::srv::SrvLookup>,
 }
 
 impl Config {
@@ -208,6 +214,8 @@ impl Config {
             fast_request_mechanism: None,
             #[cfg(feature = "net")]
             tls_trust: TlsTrust::native(),
+            #[cfg(feature = "net")]
+            srv_lookup: None,
         }
     }
 }

@@ -156,6 +156,25 @@ pub fn candidates(
         .collect()
 }
 
+/// A way to look SRV records up in place of the system's resolver: a test's
+/// scripted answer for a domain that has none. Not a host's business.
+#[doc(hidden)]
+#[derive(Clone)]
+pub struct SrvLookup(pub std::sync::Arc<dyn Fn(&str) -> Result<Vec<SrvRecord>, String> + Send + Sync>);
+
+impl std::fmt::Debug for SrvLookup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SrvLookup")
+    }
+}
+
+/// [`resolve`] with `lookup` in place of the system's resolver.
+#[doc(hidden)]
+pub fn resolve_with(domain: &str, lookup: &SrvLookup) -> Vec<Endpoint> {
+    let mut rng = random_below;
+    candidates(domain, &mut |name| (lookup.0)(name), &mut rng)
+}
+
 /// Look the domain up with the system's resolver and answer what to dial;
 /// see the module documentation for the fallbacks. Never blocks for longer
 /// than the two queries' [`LOOKUP_TIMEOUT`]s.
