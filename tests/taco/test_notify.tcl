@@ -372,3 +372,93 @@ test notify-chatlist-row-follows-xep0492 \
             return [list [dict get $row muted] [dict get $row notify]]
         }
     } -result {0 all}
+
+# Grace period: busy on another device of ours, nothing alerts here.
+
+# Helper: a sent carbon - another device of ours wrote in $chat.
+proc notify_sent_elsewhere {chat body {id s1}} {
+    $::_client conn feed [j message -type chat -from $::acc {
+        j sent -ns urn:xmpp:carbons:2 {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j message -type chat -id $id -from $::acc/desktop -to $chat {
+                    j body -body $body
+                }
+            }
+        }
+    }]
+}
+
+# Helper: an inbound 1:1 message from bob.
+proc notify_incoming_bob {body {id b1}} {
+    $::_client conn feed [j message -type chat -id $id \
+        -from bob@example.com/phone { j body -body $body }]
+}
+
+test notify-grace-after-sent-carbon {a reply written on another device silences what follows} \
+    {*}$notify_common -body {
+        notify_incoming "first"
+        set ::alerts {}
+        notify_sent_elsewhere alice@example.com "my reply"
+        notify_incoming "second" m2
+        list [notify_jids] [$::_client message messagestore unreadCount alice@example.com]
+    } -result {{} 1}
+
+test notify-grace-any-chat {the grace period covers every chat of the account} \
+    {*}$notify_common -body {
+        notify_sent_elsewhere alice@example.com "busy here"
+        notify_incoming_bob "hello"
+        notify_jids
+    } -result {}
+
+test notify-grace-after-own-marker {another device's displayed marker starts the grace period} \
+    {*}$notify_common -body {
+        notify_incoming "first"
+        set ::alerts {}
+        $::_client conn feed [j message -type chat -from $::acc {
+            j sent -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -type chat -from $::acc/desktop -to alice@example.com {
+                        j displayed -ns urn:xmpp:chat-markers:0 -id m1
+                    }
+                }
+            }
+        }]
+        notify_incoming_bob "hello"
+        notify_jids
+    } -result {}
+
+test notify-grace-zero-disables {notify_grace_ms 0 keeps every alert} \
+    {*}$notify_common -body {
+        [$::_client cget -taco] setting set -key notify_grace_ms -value 0
+        notify_sent_elsewhere alice@example.com "busy here"
+        notify_incoming_bob "hello"
+        notify_jids
+    } -result {bob@example.com}
+
+test notify-grace-expires {once the grace period is over, alerts come again} \
+    {*}$notify_common -body {
+        # Inside the default two minutes, then a period of 1 ms that has
+        # certainly run out: no race with a loaded machine's clock.
+        notify_sent_elsewhere alice@example.com "busy here"
+        notify_incoming_bob "during" b1
+        [$::_client cget -taco] setting set -key notify_grace_ms -value 1
+        after 5
+        notify_incoming_bob "after" b2
+        lmap a $::alerts {lindex $a 4}
+    } -result {after}
+
+test notify-grace-not-reannounced {a message held back in the grace period does not alert at catch-up} \
+    {*}$notify_common -body {
+        notify_sent_elsewhere alice@example.com "busy here"
+        notify_incoming_bob "hello"
+        [$::_client cget -taco] setting set -key notify_grace_ms -value 0
+        $::_client bus publish message:<CatchupDone> -jid bob@example.com -count 0
+        notify_jids
+    } -result {}
+
+test notify-grace-not-from-own-send {a send from this device starts no grace period} \
+    {*}$notify_common -body {
+        tacky message send -acc $acc -chat alice@example.com -body "hi"
+        notify_incoming_bob "hello"
+        notify_jids
+    } -result {bob@example.com}

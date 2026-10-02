@@ -8,6 +8,13 @@
 # read on focus, scroll and arrival, so a message landing in a chat the user
 # is already reading is read inside that window and never alerts.
 #
+# Then a grace period, as Conversations keeps one: while the user is busy
+# on another device of the account -- a message of theirs from it, or its
+# displayed marker, seen live (message <Elsewhere>) -- nothing alerts here
+# for notify_grace_ms (default two minutes, 0 for none), in any chat. What
+# arrived in it counts as announced, so no catch-up brings it back; the
+# chat's unread count is untouched.
+#
 # Policy per chat is `muted` plus `mentions`, and a mention overrides the
 # mute; a room nobody set a policy for here follows its bookmark's XEP-0492
 # setting (ShouldNotify says the order). Rooms default to muted, which leaves a public room pinging on your
@@ -39,6 +46,10 @@ snit::type taco_notify {
     # the true total.
     typevariable CatchupBurstMax 10
     typevariable DefaultDelayMs 500
+    typevariable DefaultGraceMs 120000
+    # [clock milliseconds] of the last live sign of another device of ours
+    # at work, 0 for none since start.
+    variable ElsewhereAt 0
 
     constructor args {
         $self configurelist $args
@@ -47,6 +58,7 @@ snit::type taco_notify {
         set LastAlerted [dict create]
         $client bus subscribe $self message:<New> [mymethod OnNew]
         $client bus subscribe $self message:<OwnRead> [mymethod OnOwnRead]
+        $client bus subscribe $self message:<Elsewhere> [mymethod OnElsewhere]
         $client bus subscribe $self message:<CatchupDone> [mymethod OnCatchupDone]
         $client bus subscribe $self <Ready> [mymethod OnReady]
     }
@@ -236,6 +248,7 @@ snit::type taco_notify {
         if {[dict exists $LastAlerted $chatJid]
             && $ts <= [dict get $LastAlerted $chatJid]} return
         dict set LastAlerted $chatJid $ts
+        if {[$self InGrace]} return
         $client emit notify <Notify> -jid $chatJid -timestamp $ts \
             -nick [$self SenderName $chatJid [dict get $alert from]] \
             -body [dict get $alert body] \
@@ -266,6 +279,18 @@ snit::type taco_notify {
             }
         }
         foreach key $stale { dict unset Pending $key }
+    }
+
+    # Another device of ours is in use: the grace period starts over.
+    method OnElsewhere {args} {
+        set ElsewhereAt [clock milliseconds]
+    }
+
+    method InGrace {} {
+        if {$ElsewhereAt == 0} { return 0 }
+        set ms [taco_setting_get $client notify_grace_ms]
+        if {![string is entier -strict $ms]} { set ms $DefaultGraceMs }
+        return [expr {[clock milliseconds] - $ElsewhereAt < $ms}]
     }
 
     # Messages that arrived while we were away. No delay: there is no live

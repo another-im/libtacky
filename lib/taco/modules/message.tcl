@@ -55,6 +55,8 @@
 #   <Edited>    re-send a full row to redraw an edited message in place
 #   <Retracted> flip a displayed entry to a tombstone (jid + timestamp only)
 #   <OwnRead>   our own read watermark moved (this device or another one)
+#   <Elsewhere> (bus only, never on the wire) -jid J: another device of
+#               ours wrote in J or displayed it, live
 #
 snit::type taco_message {
     option -client -readonly yes
@@ -1212,6 +1214,7 @@ snit::type taco_message {
         if {$targetId eq ""} { return 0 }
         set ts [$messagestore resolveTargetTs $chatJid $targetId]
         if {$ts ne ""} { $self AdvanceOwnRead $chatJid $ts }
+        $client bus publish message:<Elsewhere> -jid $chatJid
         return 1
     }
 
@@ -1436,6 +1439,7 @@ snit::type taco_message {
                     $self HandleConfirmation $chatJid $confirmed
                 } else {
                     $self HandleInsertion $chatJid [dict get $result inserted]
+                    $self NoteElsewhere $chatJid [dict get $result inserted]
                 }
             }
         }
@@ -1508,6 +1512,18 @@ snit::type taco_message {
     }
 
     # Move the watermark, emitting only on a real move.
+    # A live message of ours that is no echo of a send here: another
+    # device of the account wrote in the chat just now. Bus only, for
+    # notify's grace period; a live displayed marker of ours says the same
+    # from HandleOwnMarker. Archive pages are history and say nothing
+    # about now.
+    method NoteElsewhere {chatJid inserted} {
+        if {[llength $inserted] == 0} return
+        set dbMsg [lindex [$messagestore get ids $chatJid $inserted] 0]
+        if {![dict get $dbMsg is_outgoing]} return
+        $client bus publish message:<Elsewhere> -jid $chatJid
+    }
+
     method AdvanceOwnRead {chatJid ts} {
         if {![$messagestore markOwnRead $chatJid $ts]} return
         $client emit message <OwnRead> -jid $chatJid -timestamp $ts
