@@ -68,9 +68,15 @@ for a in ${LIBTACKY_RUN_ARGS-}; do run_args+=("$a"); done
 
 # --init: make as PID 1 ignores the signal it re-raises at itself and spins
 # for ever once interrupted; an init reaps it and the orphans a suite leaves.
+# CCACHE_DIR: the image puts ccache in front of gcc (/usr/lib/ccache on
+# PATH), but under HOME=/tmp in a --rm container its cache died with every
+# run, so the SQLCipher amalgamation (one 250,000-line translation unit, one
+# cc1 for minutes) was compiled from scratch each time. _build/ is the
+# clone's own, gitignored.
 exec $engine run --rm --init "${tty_flags[@]}" \
     "${user_args[@]}" \
     -e HOME=/tmp \
+    -e CCACHE_DIR=/src/_build/.ccache \
     ${run_args[@]+"${run_args[@]}"} \
     -v "$root:/src" -w /src \
     "$tag" "$@"

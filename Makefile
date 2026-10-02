@@ -36,6 +36,16 @@ TCLLIB_INCLUDE := snit base64 json control sha1 md5 uuid
 TACKY_DIR ?= .
 include $(TACKY_DIR)/deps.mk
 
+# The top-level make runs its own recipes in parallel too, JOBS at a time
+# (deps.mk: every thread but one), unless the caller named -j itself. Before
+# 2026-10-02 only the sub-builds were parallel (ninja, Tcl's make -j, ctest)
+# and this file's own C objects -- the ext/ extensions, tclcrypto, embed/,
+# the coverage copies -- compiled one cc1 at a time (the user: "why cc1 is
+# in single thread?"). GNU make 4.4 honours -j added here.
+ifeq ($(filter -j%,$(MAKEFLAGS)),)
+MAKEFLAGS += -j$(JOBS)
+endif
+
 # The interpreter, the image and the archive merge (tcl.mk, this tree's own
 # since 2026-09-29; another-zippy before). It defines BUILDDIR, PREFIX,
 # DEPSDIR, TCLSH, WISH, the launchers, the `lib` target and $(tclimage).
