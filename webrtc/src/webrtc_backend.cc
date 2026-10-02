@@ -528,6 +528,14 @@ int OpCreatePeer(Tcl_Interp* ip, int objc, Tcl_Obj* const objv[]) {
         return TCL_ERROR;
     }
     std::string handle = Tcl_GetString(objv[2]);
+    // A second peer under a live handle used to replace the first in the
+    // map, destroying a Peer whose connection was never closed while
+    // libwebrtc could still call it back: refused instead.
+    if (b->peers.count(handle) != 0) {
+        Tcl_SetObjResult(ip, Tcl_ObjPrintf("peer %s already exists; close it first",
+                                           handle.c_str()));
+        return TCL_ERROR;
+    }
     auto peer = std::make_unique<Peer>(handle);
 
     // A data-only pc (JINGLE-FT.md §2.5): no transceivers are added; the

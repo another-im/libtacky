@@ -217,6 +217,22 @@ if(WIN32)
     return()
 endif()
 
+# The fan-out's contract (src/fanout.h, tests/fanout_test.cc): a plain C++
+# program over the compiler's own standard library -- the header needs nothing
+# of libwebrtc, and an executable could not link the archive's private libc++
+# anyway -- so it runs here as a ctest wherever the library is built natively
+# (`ctest --test-dir <build>`; platforms/webrtc.mk test-linux). Not when
+# cross-compiling: an arm64 Android executable has nowhere to run.
+if(NOT WEBRTC_ANDROID_NDK)
+    enable_testing()
+    add_executable(fanout_test ${CMAKE_CURRENT_LIST_DIR}/tests/fanout_test.cc)
+    target_include_directories(fanout_test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src)
+    target_compile_features(fanout_test PRIVATE cxx_std_17)
+    find_package(Threads REQUIRED)
+    target_link_libraries(fanout_test PRIVATE Threads::Threads)
+    add_test(NAME fanout COMMAND fanout_test)
+endif()
+
 # C++ (and, on macOS, Objective-C++); x11_stubs.c and rtc-mv are plain C.
 target_compile_options(tacky_webrtc PRIVATE
     -O2 -g0 -w

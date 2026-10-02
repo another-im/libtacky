@@ -82,8 +82,20 @@ loads it.
 
 ## Tests
 
+    ctest --test-dir build --output-on-failure
     TACKY_WEBRTC_FAKE_CAMERA=1 TACKY_WEBRTC_DUMMY_AUDIO=1 tclsh tests/loopback.tcl build/libtacky_webrtc.so
+    TACKY_WEBRTC_FAKE_CAMERA=1 TACKY_WEBRTC_DUMMY_AUDIO=1 tclsh tests/peer_handles.tcl build/libtacky_webrtc.so
+    TACKY_WEBRTC_DUMMY_AUDIO=1 tclsh tests/datachannel_glare.tcl build/libtacky_webrtc.so
     TACKY_WEBRTC_DUMMY_AUDIO=1 tclsh tests/ice_servers.tcl build/libtacky_webrtc.so
+
+The ctest is `tests/fanout_test.cc`, a plain C++ program (no libwebrtc) that
+holds `src/fanout.h` -- the camera's fan-out to its sinks, what libwebrtc's
+VideoBroadcaster does -- to the contract libwebrtc relies on: `RemoveSink`
+returns only once no delivery to that sink is in progress, since
+`PeerConnection::Close` destroys the encoder straight after detaching it.
+`peer_handles.tcl` has a second `createPeer` under a live handle refused and
+`attachVideoSender` twice on one peer still publishing into the new preview
+stream. `make test-media-webrtc` in libtacky runs all five.
 
 `TACKY_LIB` points at tacky's `lib/`; set it to `another-tacky/lib` (the
 scripts' built-in default still names a `tacky_t` checkout beside the
