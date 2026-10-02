@@ -1,8 +1,8 @@
 /* The receiver's keyframe gate (rtcmv_internal.h): once a frame is lost
- * or a decode fails, nothing but a keyframe is let through until one
- * actually decodes - an intact interframe decoded against a stale
- * reference doesn't error, it just comes out corrupted. Exercises the
- * exact functions rtcmv_receiver.c calls, not a reimplementation of the
+ * or a decode fails, nothing but a keyframe is let through until one is
+ * admitted - an intact interframe decoded against a stale reference
+ * doesn't error, it just comes out corrupted. Exercises the exact
+ * functions rtcmv_receiver.c calls, not a reimplementation of the
  * logic, so a wiring mistake there shows up here too. */
 
 #include "rtcmv_internal.h"
@@ -19,16 +19,17 @@ int main(void)
     assert(rtcmv_kfgate_admit(&need, 0) == 0);
     assert(rtcmv_kfgate_admit(&need, 1) == 1);
 
-    /* A keyframe decodes cleanly: gate opens for interframes too. */
-    rtcmv_kfgate_on_decode(&need, /*decode_ok=*/1, /*was_keyframe=*/1);
+    /* A keyframe is admitted: gate opens for interframes too, before it
+     * is decoded (the interframes queued behind it depend on it). */
+    rtcmv_kfgate_on_admit_keyframe(&need);
     assert(rtcmv_kfgate_admit(&need, 0) == 1);
     assert(rtcmv_kfgate_admit(&need, 1) == 1);
 
-    /* An interframe decoding cleanly does not touch the gate. */
-    rtcmv_kfgate_on_decode(&need, 1, 0);
+    /* Clean decodes, keyframe or not, do not touch the gate. */
+    rtcmv_kfgate_on_decode(&need, /*decode_ok=*/1);
     assert(rtcmv_kfgate_admit(&need, 0) == 1);
 
-    /* Reassembly loses a frame: gate shuts until a keyframe decodes,
+    /* Reassembly loses a frame: gate shuts until a keyframe is admitted,
      * regardless of how many intact interframes arrive meanwhile. */
     rtcmv_kfgate_on_loss(&need);
     assert(rtcmv_kfgate_admit(&need, 0) == 0);
@@ -37,16 +38,18 @@ int main(void)
 
     /* A keyframe arrives but fails to decode (e.g. lost itself in part):
      * still shut, and still asking. */
-    rtcmv_kfgate_on_decode(&need, /*decode_ok=*/0, /*was_keyframe=*/1);
+    rtcmv_kfgate_on_admit_keyframe(&need);
+    rtcmv_kfgate_on_decode(&need, /*decode_ok=*/0);
     assert(rtcmv_kfgate_admit(&need, 0) == 0);
 
-    /* The next keyframe decodes: open again. */
-    rtcmv_kfgate_on_decode(&need, 1, 1);
+    /* The next keyframe is admitted: open again. */
+    assert(rtcmv_kfgate_admit(&need, 1) == 1);
+    rtcmv_kfgate_on_admit_keyframe(&need);
     assert(rtcmv_kfgate_admit(&need, 0) == 1);
 
     /* A decode failure on an interframe (not just a reassembly-level
      * loss) shuts the gate the same way. */
-    rtcmv_kfgate_on_decode(&need, 0, 0);
+    rtcmv_kfgate_on_decode(&need, 0);
     assert(rtcmv_kfgate_admit(&need, 0) == 0);
     assert(rtcmv_kfgate_admit(&need, 1) == 1);
 
@@ -56,8 +59,29 @@ int main(void)
     rtcmv_kfgate_on_admit_keyframe(&need);
     assert(rtcmv_kfgate_admit(&need, 0) == 1);
     /* ...and it failing to decode shuts it again. */
-    rtcmv_kfgate_on_decode(&need, /*decode_ok=*/0, /*was_keyframe=*/1);
+    rtcmv_kfgate_on_decode(&need, /*decode_ok=*/0);
     assert(rtcmv_kfgate_admit(&need, 0) == 0);
+
+    /* A decode never opens the gate. Keyframe K is admitted and queued;
+     * before the decode thread reaches it, the reassembler loses I2 and
+     * shuts the gate (a keyframe is asked for); K then decodes cleanly.
+     * The gate must stay shut: the intact I3 depends on the lost I2, and
+     * decoding it against K would put corruption on the screen until the
+     * keyframe already asked for lands. The decode of K used to open it. */
+    atomic_store(&need, 1);
+    assert(rtcmv_kfgate_admit(&need, 1) == 1);          /* K admitted  */
+    rtcmv_kfgate_on_admit_keyframe(&need);
+    assert(rtcmv_kfgate_admit(&need, 0) == 1);          /* I1 admitted */
+    rtcmv_kfgate_on_loss(&need);                        /* I2 lost     */
+    rtcmv_kfgate_on_decode(&need, /*decode_ok=*/1);     /* K decoded   */
+    assert(atomic_load(&need) == 1);
+    assert(rtcmv_kfgate_admit(&need, 0) == 0);          /* I3 dropped  */
+    rtcmv_kfgate_on_decode(&need, 1);                   /* I1 decoded  */
+    assert(rtcmv_kfgate_admit(&need, 0) == 0);
+    /* Only the keyframe asked for reopens it. */
+    assert(rtcmv_kfgate_admit(&need, 1) == 1);
+    rtcmv_kfgate_on_admit_keyframe(&need);
+    assert(rtcmv_kfgate_admit(&need, 0) == 1);
 
     printf("test_kf_gate: OK\n");
     return 0;

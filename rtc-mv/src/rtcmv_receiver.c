@@ -112,7 +112,7 @@ static void *decode_loop(void *arg)
 
         if (f.buf && f.len) {
             const int ok = rtcmv_dec_frame(r->dec, f.buf, f.len, on_decoded, r) == 0;
-            rtcmv_kfgate_on_decode(&r->need_keyframe, ok, f.keyframe);
+            rtcmv_kfgate_on_decode(&r->need_keyframe, ok);
             RTCMV_DBG("decode %s ts=%u len=%zu keyframe=%d first_byte=0x%02x",
                      ok ? "ok" : "FAILED", f.ts, f.len, f.keyframe,
                      f.len ? f.buf[0] : 0);
