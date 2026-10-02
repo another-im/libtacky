@@ -76,8 +76,17 @@ meet. That session is never healed: a self message this device cannot open,
 including one from another identity under the same id, is `AO_E_NOT_FOR_US`.
 Until the receiving side answers -- it never does -- every self key stays a
 key exchange, as with any peer that has not replied; the receiving side
-recognises the base key and does not consume a second pre-key.
-`src/account.c` (`self_session`, `self_name`) holds it. XEP-0384 0.9 says a
+recognises the base key and does not consume a second pre-key. The receiving
+side is built the moment the sending side is: it reads a throwaway key
+exchange at once, so the one-time pre-key the exchange names is consumed,
+refilled and out of the published bundle right away
+(`ao_encrypt_result.bundle_changed`). Before 2026-10-02 that key stayed
+published until the device first read an own message back, and a peer that
+spent it first left every own message unreadable to the device for good; a
+store written in that state is repaired on restore and on the first send (the
+exchange read now if its pre-key is still there, the session replaced if it
+is gone). `src/account.c` (`self_session`, `self_consume`, `self_name`) holds
+it. XEP-0384 0.9 says a
 client "MUST only consider the devices on the devices node of each recipient
 (i.e. including their own devices node, but excluding itself)"; this library
 departs from that MUST on purpose, by the user's ruling (2026-09-25), so that

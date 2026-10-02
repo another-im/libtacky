@@ -10,9 +10,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
 
 #include "tacky_omemo.h"
 #include "internal.h"
+#include "store.h"
 
 static int failures = 0;
 static int checks = 0;
@@ -1025,6 +1027,15 @@ int main(void) {
                               1000 + AO_HEAL_WINDOW_SECONDS, &heal) == AO_OK);
         ao_encrypted_free(&heal);
 
+        /* Finding D: a `now` before the last heal is the host clock stepped
+         * backwards, not a window still running -- the window is over, so the
+         * heal is allowed rather than throttled on a time it can never catch
+         * up to. */
+        learn_bundle(a, b, BOB, AO_PROFILE_V2);
+        check("a clock stepped backwards is not throttled: the window is treated as expired",
+              ao_account_heal(a, AO_PROFILE_V2, BOB, 2222, 1, &heal) == AO_OK);
+        ao_encrypted_free(&heal);
+
         ao_account_set_trust(a, BOB, 2222, AO_TRUST_UNTRUSTED);
         check("an untrusted device is not healed",
               ao_account_heal(a, AO_PROFILE_V2, BOB, 2222, 99999, &heal)
@@ -1432,6 +1443,14 @@ int main(void) {
         ao_encrypt_result r;
         ao_status st = ao_account_encrypt(a, p, to, 1, (const uint8_t *)"note", 4, &r);
         check(pi == 0 ? "legacy: naming only oneself is OK" : ":2: naming only oneself is OK", st == AO_OK);
+        /* Building the session with oneself now reads its own key exchange at
+         * once, so the one-time pre-key it names is consumed and refilled by
+         * the send itself, not days later when the message is first read back
+         * (finding A). The result says to republish. */
+        check("the send consumed the self session's pre-key and refilled, asking a republish",
+              st == AO_OK && r.bundle_changed == 1
+              && ao_session_pre_key_count(ao_account_session(a)) == AO_PRE_KEY_TARGET
+              && keys_before < AO_PRE_KEY_TARGET);
         check("one key, for this device, a key exchange from its own bundle; it is the one recipient",
               st == AO_OK && r.enc.key_count == 1 && r.enc.keys[0].recipient_device_id == 1111
               && r.enc.keys[0].is_key_exchange == 1 && r.recipient_count == 1 && addressed(&r, 1111));
@@ -1444,9 +1463,9 @@ int main(void) {
         check("and the same device reads it", st == AO_OK && d.plaintext_len == 4 && !memcmp(d.plaintext, "note", 4));
         check("as its own, trusted, with its own fingerprint", st == AO_OK && d.sender_trust == AO_TRUST_TRUSTED
               && d.sender_device == 1111 && strlen(d.sender_fingerprint) == AO_FINGERPRINT_LEN);
-        check("the own key exchange consumed a pre-key and the bundle was refilled",
-              st == AO_OK && d.bundle_changed == 1
-              && ao_session_pre_key_count(ao_account_session(a)) >= keys_before);
+        check("reading the own message back spends no further pre-key (already consumed at send)",
+              st == AO_OK && d.bundle_changed == 0
+              && ao_session_pre_key_count(ao_account_session(a)) == AO_PRE_KEY_TARGET);
         check("the own device has no trust row and no pin to decide on",
               ao_account_trust(a, ALICE, 1111) == AO_TRUST_UNDECIDED);
         ao_decrypt_result_free(&d);
@@ -1629,6 +1648,172 @@ int main(void) {
         free(devs);
         ao_account_free(a); ao_account_free(a_new);
     }
+
+    /* Finding A. The session with oneself used to leave its one-time pre-key
+     * published until this device first read one of its own messages back; a
+     * peer that started a session against that pre-key in the meantime
+     * consumed it, and the read-back then found it gone -- AO_E_NOT_FOR_US,
+     * and, since the receiving side never answers, so did every own message
+     * after it. The send now consumes that pre-key itself, so the published
+     * bundle never offers it to a peer and the read-back always finds it. */
+    puts("the self session consumes its own pre-key at send, so a peer never races it");
+    for (int pi = 0; pi < 2; pi++) {
+        ao_profile p = pi == 0 ? AO_PROFILE_LEGACY : AO_PROFILE_V2;
+        ao_account *a = NULL;
+        ao_account_new(&a, ALICE, 1111, 8, 0);
+        learn_devices(a, ALICE, p, 1111);
+        const char *to[] = { ALICE };
+        ao_encrypt_result r;
+        check(pi == 0 ? "legacy: an own message encrypts" : ":2: an own message encrypts",
+              ao_account_encrypt(a, p, to, 1, (const uint8_t *)"note", 4, &r) == AO_OK);
+        /* The pre-key the self session's sending side named: the one a peer
+         * fetching the bundle at send time would have reached for. */
+        uint32_t named = 0;
+        check("the sending side still offers the key exchange, naming a pre-key",
+              ao_session_pending_pre_key(ao_account_session(a), p, ALICE, 1111, &named) == 1);
+        check("but the send already consumed that pre-key and refilled",
+              !ao_store_has_pre_key(ao_session_store(ao_account_session(a)), named)
+              && r.bundle_changed == 1
+              && ao_session_pre_key_count(ao_account_session(a)) == AO_PRE_KEY_TARGET);
+        /* The published bundle no longer carries it, so a peer takes a fresh
+         * key, never this one. */
+        ao_bundle pub;
+        check("fetches the bundle", ao_account_bundle(a, p, &pub) == AO_OK);
+        int offered = 0;
+        for (size_t i = 0; i < pub.pre_key_count; i++)
+            if (pub.pre_keys[i].id == named) offered = 1;
+        check("the consumed pre-key is not in the published bundle",
+              !offered && pub.pre_key_count == AO_PRE_KEY_TARGET);
+        ao_bundle_free(&pub);
+        /* A peer consuming that very id is now a no-op (it is already gone):
+         * before the fix it would have removed the live key the read-back
+         * needs. The read-back is AO_OK either way after the fix. */
+        check("a peer's consumption of that id finds nothing to take",
+              ao_store_remove_pre_key(ao_session_store(ao_account_session(a)), named) == 0);
+        ao_decrypt_result d;
+        check("the own message still reads back as ours",
+              ao_account_decrypt(a, ALICE, &r.enc, &d) == AO_OK
+              && d.plaintext_len == 4 && !memcmp(d.plaintext, "note", 4)
+              && d.sender_trust == AO_TRUST_TRUSTED);
+        ao_decrypt_result_free(&d);
+        ao_encrypt_result_free(&r);
+        ao_account_free(a);
+    }
+
+    /* Finding A, migration. A store written in the old kex-pending state --
+     * a sending side with oneself but no receiving side -- is repaired on
+     * restore: the exchange is read now if its pre-key is still there, or the
+     * session is re-created, both sides, if a peer has already taken it. */
+    puts("a restore repairs a self session left in the old kex-pending state");
+    {
+        /* The pre-key is still there: restore consumes it and the own message
+         * reads back. */
+        struct kv kv = {0};
+        ao_account *a = NULL, *a2 = NULL;
+        ao_account_new(&a, ALICE, 1111, 8, 0);
+        /* The sending side alone, as the old self_session built it (no
+         * receiving side, no consumption): straight through the session API. */
+        ao_bundle own;
+        check("builds the old-style sending side only",
+              ao_session_bundle(ao_account_session(a), AO_PROFILE_V2, &own) == AO_OK
+              && ao_session_start(ao_account_session(a), ALICE, 1111, &own, 0) == AO_OK);
+        uint32_t named = 0;
+        check("it names a pre-key and has no receiving side",
+              ao_session_pending_pre_key(ao_account_session(a), AO_PROFILE_V2, ALICE, 1111, &named) == 1);
+        ao_bundle_free(&own);
+        learn_devices(a, ALICE, AO_PROFILE_V2, 1111);
+        /* An own message built on that half-open session, to read back later. */
+        const char *to[] = { ALICE };
+        ao_encrypt_result r;
+        check("an own message goes out on it", ao_account_encrypt(a, AO_PROFILE_V2, to, 1,
+              (const uint8_t *)"pre", 3, &r) == AO_OK);
+        commit(a, &kv);
+        check("restore repairs it", restore(&kv, ALICE, &a2) == AO_OK);
+        {
+            char *ns = NULL;
+            /* the receiving-side address, "<jid>/self" */
+            size_t jn = strlen(ALICE);
+            ns = malloc(jn + 6);
+            memcpy(ns, ALICE, jn); memcpy(ns + jn, "/self", 6);
+            check("the receiving side now exists and the named pre-key is consumed",
+                  ao_session_exists(ao_account_session(a2), AO_PROFILE_V2, ns, 1111)
+                  && !ao_store_has_pre_key(ao_session_store(ao_account_session(a2)), named));
+            free(ns);
+        }
+        ao_decrypt_result d;
+        check("and the message sent before the repair reads back",
+              ao_account_decrypt(a2, ALICE, &r.enc, &d) == AO_OK
+              && d.plaintext_len == 3 && !memcmp(d.plaintext, "pre", 3));
+        ao_decrypt_result_free(&d);
+        ao_encrypt_result_free(&r);
+        kv_free(&kv);
+        ao_account_free(a); ao_account_free(a2);
+    }
+    {
+        /* The pre-key is already gone (a peer took it before restore): the
+         * session is re-created so the device recovers, and new own messages
+         * read back even though the one sent before does not. */
+        struct kv kv = {0};
+        ao_account *a = NULL, *a2 = NULL;
+        ao_account_new(&a, ALICE, 1111, 8, 0);
+        ao_bundle own;
+        ao_session_bundle(ao_account_session(a), AO_PROFILE_V2, &own);
+        ao_session_start(ao_account_session(a), ALICE, 1111, &own, 0);
+        uint32_t named = 0;
+        ao_session_pending_pre_key(ao_account_session(a), AO_PROFILE_V2, ALICE, 1111, &named);
+        ao_bundle_free(&own);
+        learn_devices(a, ALICE, AO_PROFILE_V2, 1111);
+        /* The peer's consumption: the named pre-key removed from the store. */
+        check("a peer took the named pre-key before restore",
+              ao_store_remove_pre_key(ao_session_store(ao_account_session(a)), named) == 1);
+        commit(a, &kv);
+        check("restore still succeeds, re-creating the session",
+              restore(&kv, ALICE, &a2) == AO_OK);
+        char *ns; size_t jn = strlen(ALICE);
+        ns = malloc(jn + 6); memcpy(ns, ALICE, jn); memcpy(ns + jn, "/self", 6);
+        check("both sides of the self session are present again",
+              ao_session_exists(ao_account_session(a2), AO_PROFILE_V2, ALICE, 1111)
+              && ao_session_exists(ao_account_session(a2), AO_PROFILE_V2, ns, 1111));
+        free(ns);
+        learn_devices(a2, ALICE, AO_PROFILE_V2, 1111);
+        const char *to[] = { ALICE };
+        ao_encrypt_result r;
+        ao_decrypt_result d;
+        check("a fresh own message encrypts and reads back after recovery",
+              ao_account_encrypt(a2, AO_PROFILE_V2, to, 1, (const uint8_t *)"after", 5, &r) == AO_OK
+              && ao_account_decrypt(a2, ALICE, &r.enc, &d) == AO_OK
+              && d.plaintext_len == 5 && !memcmp(d.plaintext, "after", 5));
+        ao_decrypt_result_free(&d);
+        ao_encrypt_result_free(&r);
+        kv_free(&kv);
+        ao_account_free(a); ao_account_free(a2);
+    }
+
+    /* Finding A for the double envelope: the sending device is a :2 recipient
+     * only (the legacy half is for legacy-only peers), so the dual send builds
+     * and consumes the :2 self session, asks a republish, and the :2 own half
+     * reads back. */
+    puts("a dual-envelope send builds and consumes the self session");
+    {
+        ao_account *a = NULL;
+        ao_account_new(&a, ALICE, 1111, 8, 0);
+        learn_devices(a, ALICE, AO_PROFILE_V2, 1111);
+        learn_devices(a, ALICE, AO_PROFILE_LEGACY, 1111);
+        ao_encrypt_result v2, legacy;
+        check("the dual send succeeds",
+              ao_account_encrypt_dual(a, NULL, 0, (const uint8_t *)"v2", 2,
+                                      (const uint8_t *)"lg", 2, &v2, &legacy) == AO_OK);
+        check("the :2 self session was consumed; the legacy half has no own recipient",
+              v2.bundle_changed == 1 && v2.enc.key_count == 1 && legacy.enc.key_count == 0);
+        ao_decrypt_result d;
+        check("the :2 own half reads back",
+              ao_account_decrypt(a, ALICE, &v2.enc, &d) == AO_OK && d.plaintext_len == 2);
+        ao_decrypt_result_free(&d);
+        ao_encrypt_result_free(&v2);
+        ao_encrypt_result_free(&legacy);
+        ao_account_free(a);
+    }
+
 
     puts("a device label is signed with the identity key and verified against the one on record");
     {
@@ -2821,6 +3006,44 @@ int main(void) {
         ao_account_free(back);
         ao_account_free(a);
         ao_account_free(b);
+    }
+
+    /* Finding B. stamp_active compared against last_active + AO_ACTIVE_STEP,
+     * which overflows (UB) for a row whose last_active the store hands back
+     * near INT64_MAX. As a difference it cannot, and a later message with a
+     * smaller time never rewrites the row backwards. */
+    puts("a trust row with last_active near INT64_MAX does not misbehave");
+    {
+        int64_t now = 2000000000;
+        ao_account *a = NULL, *b = NULL;
+        ao_account_new(&a, ALICE, 1111, 8, now);
+        ao_account_new(&b, BOB, 2222, 8, now);
+        introduce(a, ALICE, b, BOB, AO_PROFILE_V2);
+        const char *to[] = { ALICE };
+        ao_encrypt_result r;
+        ao_decrypt_result d;
+        check("bob sends and alice reads, building the trust row",
+              ao_account_encrypt(b, AO_PROFILE_V2, to, 1, (const uint8_t *)"hi", 2, &r) == AO_OK
+              && ao_account_decrypt_at(a, BOB, &r.enc, now, now, &d) == AO_OK);
+        ao_decrypt_result_free(&d);
+        ao_encrypt_result_free(&r);
+        /* Poke the row's last_active to just under INT64_MAX. */
+        ao_trust_rec meta;
+        ao_peer_meta_get(ao_account_session(a), BOB, 2222, &meta);
+        meta.last_active = INT64_MAX - 1;
+        check("the extreme time stores",
+              ao_peer_meta_set(ao_account_session(a), BOB, 2222, &meta) == AO_OK);
+        /* A further message with a far smaller time: the comparison must not
+         * overflow, and must not move last_active backwards. */
+        check("a later message with a smaller time decrypts",
+              ao_account_encrypt(b, AO_PROFILE_V2, to, 1, (const uint8_t *)"yo", 2, &r) == AO_OK
+              && ao_account_decrypt_at(a, BOB, &r.enc, now, now, &d) == AO_OK);
+        ao_decrypt_result_free(&d);
+        ao_encrypt_result_free(&r);
+        ao_peer_device row;
+        check("last_active is left at the extreme value, not rewound",
+              peer_row(a, BOB, 2222, &row) && row.last_active == INT64_MAX - 1);
+        ao_account_free(a); ao_account_free(b);
     }
 
     puts("note_seen stamps a first sighting only where there is none");

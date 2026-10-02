@@ -143,8 +143,27 @@ static int is_self(const ao_account *a, const char *jid, uint32_t device) {
  * (jid + AO_SELF_SUFFIX, device). A bare JID cannot contain '/', so the two
  * never meet. Being the sender's own line, that session is never healed:
  * a self message this device cannot open is AO_E_NOT_FOR_US.
+ *
+ * The receiving side is built the moment the sending side is: the sending
+ * side wraps a throwaway key, and the receiving side reads that key exchange
+ * at once (self_consume), the way a second device would read the first
+ * message. That consumes the one-time pre-key the exchange names, so it is
+ * refilled and leaves the bundle this device publishes right away. Until
+ * 2026-10-02 the pre-key stayed in the store and in every published bundle
+ * until this device first read one of its own messages back, which could be
+ * days later (an archive sync); a peer that started a session against the
+ * bundle with that very key in the meantime consumed it, and from then on
+ * every own message -- each repeats the same exchange, since the receiving
+ * side never answers -- was unreadable to this device for good. A store
+ * written in that state is repaired when it is restored and before any own
+ * key is wrapped (self_session): a sending side whose exchange still names a
+ * pre-key the store holds is read by the receiving side now; one naming a
+ * pre-key already gone is replaced, both sides, from the current bundle (the
+ * own messages it wrapped are lost to this device, as they already were).
  */
 #define AO_SELF_SUFFIX "/self"
+
+static ao_status self_session(ao_account *a, ao_profile p, int *bundle_changed);
 
 static char *self_name(const ao_account *a) {
     size_t n = strlen(a->jid);
@@ -378,7 +397,22 @@ ao_status ao_account_restore(ao_account *a, const uint8_t *record, size_t len) {
 
 ao_status ao_account_restore_finish(ao_account *a) {
     if (!a) return AO_E_ARG;
-    return ao_session_restore_finish(a->session);
+    ao_status st = ao_session_restore_finish(a->session);
+    if (st != AO_OK) return st;
+    /* A session with oneself whose receiving side was never built (a store
+     * from before the two were built together, "the session with oneself"
+     * above) is repaired here, before any message of ours is read back or
+     * wrapped: a profile with no sending side yet is left for the first
+     * send. The rows it writes are in the journal with the migration's; a
+     * repair that fails is retried by the next send (self_session), and does
+     * not make the restore one. */
+    static const ao_profile profiles[] = { AO_PROFILE_LEGACY, AO_PROFILE_V2 };
+    uint32_t self = ao_session_device_id(a->session);
+    for (size_t i = 0; i < sizeof profiles / sizeof *profiles; i++) {
+        if (!ao_session_exists(a->session, profiles[i], a->jid, self)) continue;
+        if (self_session(a, profiles[i], NULL) == AO_E_NOMEM) return AO_E_NOMEM;
+    }
+    return AO_OK;
 }
 
 void ao_account_clear_cache(ao_account *a) {
@@ -968,11 +1002,63 @@ static int target_push(struct target **list, size_t *count, size_t *cap,
     return 0;
 }
 
-/** The sending side of the session with oneself, started from our own bundle
- *  when there is none yet (is_self says why the receiving side lives elsewhere). */
-static ao_status self_session(ao_account *a, ao_profile p) {
+/** The receiving side of the session with oneself reads the sending side's
+ *  key exchange once: a throwaway key wrapped at (jid, self) is unwrapped at
+ *  (jid/self, self), which builds the receiving side and consumes the one-time
+ *  pre-key the exchange names, as any peer's first message would. The pre-keys
+ *  are refilled, and `*bundle_changed` (may be NULL) is set when that added
+ *  any: the bundle to publish no longer offers the consumed key. */
+static ao_status self_consume(ao_account *a, ao_profile p, int *bundle_changed) {
     uint32_t self = ao_session_device_id(a->session);
-    if (ao_session_exists(a->session, p, a->jid, self)) return AO_OK;
+    uint8_t key[AO_EMPTY_MESSAGE_KEY_LEN];
+    memset(key, 0, sizeof key);
+    uint8_t *wrapped = NULL;
+    size_t wrapped_len = 0;
+    int kex = 0;
+    ao_status st = ao_session_encrypt_key(a->session, p, a->jid, self, key, sizeof key,
+                                          &wrapped, &wrapped_len, &kex);
+    if (st != AO_OK) return st;
+    char *ns = self_name(a);
+    if (!ns) { free(wrapped); return AO_E_NOMEM; }
+    uint8_t *mk = NULL;
+    size_t mk_len = 0;
+    st = ao_session_decrypt_key(a->session, p, ns, self, kex, wrapped, wrapped_len, &mk, &mk_len);
+    free(ns);
+    free(wrapped);
+    if (mk) { memset(mk, 0, mk_len); free(mk); }
+    if (st != AO_OK) return st;
+    unsigned added = 0;
+    st = ao_session_refill_pre_keys(a->session, AO_PRE_KEY_TARGET, &added);
+    if (st != AO_OK) return st;
+    if (added && bundle_changed) *bundle_changed = 1;
+    return AO_OK;
+}
+
+/** The session with oneself under `p`, both sides, made from our own bundle
+ *  when there is none yet (is_self says why the receiving side lives
+ *  elsewhere). A sending side found without its receiving side is a store
+ *  from before the two were built together (the comment above): its exchange
+ *  is read now if the pre-key it names is still here, and the session is
+ *  replaced if that key is gone. `*bundle_changed` (may be NULL) is set when a
+ *  pre-key was consumed and refilled. */
+static ao_status self_session(ao_account *a, ao_profile p, int *bundle_changed) {
+    uint32_t self = ao_session_device_id(a->session);
+    char *ns = self_name(a);
+    if (!ns) return AO_E_NOMEM;
+    int sending = ao_session_exists(a->session, p, a->jid, self);
+    int receiving = ao_session_exists(a->session, p, ns, self);
+    free(ns);
+    if (sending && receiving) return AO_OK;
+    if (sending) {
+        uint32_t id = 0;
+        if (ao_session_pending_pre_key(a->session, p, a->jid, self, &id) == 1 &&
+            ao_store_has_pre_key(ao_session_store(a->session), id)) {
+            return self_consume(a, p, bundle_changed);
+        }
+        /* The exchange names a pre-key a peer has spent: nothing can read it
+         * any more, so the sending side goes and both are built afresh. */
+        ao_session_drop(a->session, p, a->jid, self);
+    }
     if (ao_session_pre_key_count(a->session) == 0) {
         unsigned added = 0;
         ao_status st = ao_session_refill_pre_keys(a->session, AO_PRE_KEY_TARGET, &added);
@@ -983,7 +1069,8 @@ static ao_status self_session(ao_account *a, ao_profile p) {
     if (st != AO_OK) return st;
     st = ao_session_start(a->session, a->jid, self, &own, pick_pre_key(own.pre_key_count));
     ao_bundle_free(&own);
-    return st;
+    if (st != AO_OK) return st;
+    return self_consume(a, p, bundle_changed);
 }
 
 /* Who a message goes to under one profile: the first half of an encryption.
@@ -1045,7 +1132,7 @@ static ao_status pick_targets(ao_account *a, ao_profile p,
              * whose session comes from our own bundle (self_session). Trust is
              * not asked: it is us. Under a double envelope it is a :2
              * recipient only. */
-            ao_status sst = self_session(a, p);
+            ao_status sst = self_session(a, p, &out->bundle_changed);
             if (sst != AO_OK) return sst;
             if (target_push(&pk->targets, &pk->count, &pk->cap, a->jid, self) != 0)
                 return AO_E_NOMEM;
@@ -1215,6 +1302,9 @@ static void beats_sent(ao_account *a, ao_profile p, const struct pick *pk) {
 /* What a failed call leaves in `out`: the lists that are its answer, and
  * nothing else. */
 static void settle_result(ao_status status, ao_encrypt_result *out) {
+    /* A pre-key the session with oneself consumed is consumed whatever the
+     * message's fate, so the republish it asks for stays with the answer. */
+    int bundle_changed = out->bundle_changed;
     if (status == AO_E_NO_RECIPIENTS) {
         /* The devices the downgrade rule left out are why there is no one to
          * address, so they stay; nothing else is an answer here. */
@@ -1225,6 +1315,7 @@ static void settle_result(ao_status status, ao_encrypt_result *out) {
         ao_encrypt_result_free(out);
         out->downgraded = dg;
         out->downgraded_count = dgn;
+        out->bundle_changed = bundle_changed;
     } else if (status != AO_OK && status != AO_E_NOT_READY) {
         ao_encrypt_result_free(out);
     } else if (status != AO_OK) {
@@ -1481,7 +1572,11 @@ static void stamp_active(ao_account *a, const char *jid, uint32_t device,
     ao_peer_meta_get(a->session, jid, device, &r);
     int changed = 0;
     if (r.first_seen == 0) { r.first_seen = now; changed = 1; }
-    if (r.last_active == 0 || when >= r.last_active + AO_ACTIVE_STEP) {
+    /* As a difference, not a sum: a row's time near INT64_MAX (not one
+     * this library wrote, but one the store could hand back) must not
+     * overflow the comparison. Both are non-negative, so the difference
+     * cannot. */
+    if (r.last_active == 0 || when - r.last_active >= AO_ACTIVE_STEP) {
         r.last_active = when;
         changed = 1;
     }
@@ -1804,7 +1899,9 @@ ao_status ao_account_heal(ao_account *a, ao_profile p, const char *jid, uint32_t
     /* Two clients that both decide the session is broken will each rebuild it
      * from the other's heal, forever. The window is what breaks the loop. */
     struct heal_slot *h = heal_find(a, jid, device, p);
-    if (h && now - h->when < AO_HEAL_WINDOW_SECONDS) return AO_E_THROTTLED;
+    /* A `now` before the last heal is a host clock stepped backwards, not a
+     * heal still in its window: the window is over. */
+    if (h && now >= h->when && now - h->when < AO_HEAL_WINDOW_SECONDS) return AO_E_THROTTLED;
 
     struct bundle_slot *slot = bundle_find(a, jid, device, p);
     /* A heal is always a profile's own: the bundle it builds from says which

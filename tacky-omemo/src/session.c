@@ -33,6 +33,8 @@
 #include "session_builder.h"
 #include "session_cipher.h"
 #include "session_pre_key.h"
+#include "session_record.h"
+#include "session_state.h"
 #include "signal_protocol.h"
 
 #include "tacky_omemo.h"
@@ -438,6 +440,32 @@ int ao_session_drop(ao_session_ctx *c, ao_profile p, const char *jid, uint32_t d
     int had = ao_store_remove_session(c->store, name, strlen(name), (int32_t)device) > 0;
     free(name);
     return had;
+}
+
+int ao_session_pending_pre_key(ao_session_ctx *c, ao_profile p, const char *jid, uint32_t device,
+                               uint32_t *pre_key_id) {
+    if (!c || !jid || !profile_ok(p) || !ready(c)) return -1;
+    signal_protocol_address addr;
+    char *name = NULL;
+    if (addr_of(&addr, &name, p, jid, device) != 0) return -1;
+    session_record *record = NULL;
+    int rc = signal_protocol_session_load_session(c->store_ctx, &record, &addr, version_of(p));
+    free(name);
+    if (rc < 0 || !record) return -1;
+    int pending = 0;
+    if (!session_record_is_fresh(record)) {
+        session_state *state = session_record_get_state(record);
+        if (state && session_state_has_unacknowledged_pre_key_message(state) &&
+            session_state_unacknowledged_pre_key_message_has_pre_key_id(state)) {
+            if (pre_key_id)
+                *pre_key_id = session_state_unacknowledged_pre_key_message_get_pre_key_id(state);
+            pending = 1;
+        }
+    } else {
+        pending = -1;
+    }
+    SIGNAL_UNREF(record);
+    return pending;
 }
 
 ao_status ao_session_encrypt_key(ao_session_ctx *c, ao_profile p, const char *peer_jid,

@@ -78,6 +78,11 @@ int ao_store_signed_pre_key_at(const ao_store *s, size_t i, uint32_t *id);
 size_t ao_store_signed_pre_key_count(const ao_store *s);
 
 /** Iterate live pre-keys. Returns 0 when `i` is past the end. */
+/** Whether the one-time pre-key `id` is still in the store (not consumed). */
+int ao_store_has_pre_key(const ao_store *s, uint32_t id);
+/** Remove one one-time pre-key by id, journaling a tombstone, as the ratchet
+ *  does when it consumes one. 1 if there was one, 0 if not, -1 on failure. */
+int ao_store_remove_pre_key(ao_store *s, uint32_t id);
 int ao_store_pre_key_at(const ao_store *s, size_t i, uint32_t *id,
                         const uint8_t **rec, size_t *len);
 size_t ao_store_pre_key_count(const ao_store *s);

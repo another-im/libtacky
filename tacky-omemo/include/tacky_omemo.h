@@ -797,6 +797,11 @@ typedef struct ao_encrypt_result {
      * to speak :2 (the downgrade rule, ao_account_encrypt). Filled whatever
      * the status, so a send that failed for want of them can say why. */
     ao_address *downgraded; size_t downgraded_count;
+    /** The session with oneself was built (or repaired) by this call and
+     *  consumed one of our own one-time pre-keys, since refilled: republish
+     *  the bundle. Kept with every answer (AO_E_NOT_READY and
+     *  AO_E_NO_RECIPIENTS too), since the key is spent either way. */
+    int bundle_changed;
 } ao_encrypt_result;
 
 void ao_encrypt_result_free(ao_encrypt_result *r);
@@ -826,7 +831,17 @@ void ao_encrypt_result_free(ao_encrypt_result *r);
  * messages back from the archive, and what lets an account with a single
  * device encrypt the chat with itself: a call naming no peer JID (or only
  * this account's) succeeds with that one key. `recipients` lists every
- * device a key was wrapped for, the sending one among them.
+ * device a key was wrapped for, the sending one among them. The session's
+ * receiving side (the one that reads our own messages back) is built the
+ * moment its sending side is, by reading the first key exchange at once,
+ * so the one-time pre-key that exchange names is consumed, refilled and out
+ * of the bundle right away (`out->bundle_changed`): until 2026-10-02 it stayed
+ * published until this device first read an own message back, and a peer
+ * that spent it first left every own message unreadable to this device for
+ * good. A store written in that state is repaired by ao_account_restore_finish
+ * (and by the first send): an exchange still naming a pre-key the store holds
+ * is read now; one naming a pre-key already spent has its session replaced,
+ * both sides, and the own messages it wrapped stay AO_E_NOT_FOR_US.
  *
  *   AO_OK             `out->enc` is ready to be serialised into a <message/>.
  *   AO_E_NOT_READY    some usable device has no session and no bundle, or a

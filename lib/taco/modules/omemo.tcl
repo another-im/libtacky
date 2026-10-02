@@ -2453,6 +2453,11 @@ snit::type taco_omemo {
         set ps [$self ProfilesFor $chatJid]
         set r [tacky::omemo::encrypt_dual $H [list $chatJid] \
             [$self Plaintext v2 $plaintext $extra $chatJid] [$self Plaintext legacy $plaintext]]
+        # The session with oneself, built by this send, spent one of our own
+        # pre-keys (tacky_omemo.h, ao_encrypt_result.bundle_changed): the
+        # bundle that offers it goes out again, whatever became of the
+        # message, since the key is spent either way.
+        if {[dict getdef $r bundle_changed 0]} { $self SchedulePublishBundle }
         switch -- [dict get $r status] {
             ok {
                 $self Commit
@@ -2525,6 +2530,7 @@ snit::type taco_omemo {
             set flags [expr {$p eq "legacy" && ![::taco::omemo::downgradeRule]
                 ? "lift_downgrade" : ""}]
             set r [tacky::omemo::$call $H $p [list $chatJid] [{*}$what $p] {*}$flags]
+            if {[dict getdef $r bundle_changed 0]} { $self SchedulePublishBundle }
             foreach addr [dict getdef $r downgraded {}] {
                 if {$addr ni $downgraded} { lappend downgraded $addr }
             }

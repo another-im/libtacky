@@ -745,6 +745,11 @@ test omemo-inbound-bounce-is-not-decrypted {a type='error' echo of our own messa
         catch {c omemo encrypt $::test::omemo::ROMEO x}
         ::test::omemo::settle
         set node [c omemo encrypt $::test::omemo::ROMEO "undeliverable"]
+        # Encrypting an own message builds the session with oneself, which
+        # consumes a one-time pre-key and schedules a bundle republish (the
+        # fix for the self-session pre-key leak); let it flush so what is
+        # measured below is the bounce's effect alone.
+        ::test::omemo::settle
         c clear
         set bounce [j message -from $::test::omemo::ROMEO -to $::test::omemo::JULIET -type error -id m1 {
             j #as-is $node

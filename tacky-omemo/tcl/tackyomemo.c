@@ -84,7 +84,9 @@
  *                                            | {status no_recipients}
  *                                              each with `downgraded`: the {jid dev}
  *                                              left out of a legacy message because
- *                                              they are proven to speak :2
+ *                                              they are proven to speak :2, and
+ *                                              `bundle_changed`: the session with
+ *                                              oneself spent a pre-key, republish
  *                                              FLAGS: {lift_downgrade} for a room
  *                                              that goes out legacy as a whole
  *                                              (AO_ENCRYPT_LIFT_DOWNGRADE)
@@ -94,7 +96,8 @@
  *                                               {{jid dev P} ...} missing_device_lists
  *                                               {{jid P} ...}}
  *                                            | {status no_recipients}
- *                                              each with `downgraded`; the double
+ *                                              each with `downgraded` and
+ *                                              `bundle_changed`; the double
  *                                              envelope (ao_account_encrypt_dual):
  *                                              `legacy` is {} when no device is on
  *                                              a legacy list alone
@@ -1308,6 +1311,7 @@ encrypt_result_obj(Tcl_Interp *interp, ao_status st, ao_encrypt_result *r, Tcl_O
     Tcl_Obj *d = Tcl_NewDictObj();
     if (st == AO_OK || st == AO_E_NOT_READY || st == AO_E_NO_RECIPIENTS) {
         dict_put(d, "downgraded", addresses_obj(r->downgraded, r->downgraded_count));
+        dict_put(d, "bundle_changed", Tcl_NewBooleanObj(r->bundle_changed));
     }
     switch (st) {
     case AO_OK:
@@ -1550,6 +1554,7 @@ EncryptDualCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
     }
     d = Tcl_NewDictObj();
     dict_put(d, "downgraded", addresses_obj(legacy.downgraded, legacy.downgraded_count));
+    dict_put(d, "bundle_changed", Tcl_NewBooleanObj(v2.bundle_changed || legacy.bundle_changed));
     if (st == AO_OK) {
         dict_put(d, "status", text("ok"));
         dict_put(d, "v2", half_obj(&v2));

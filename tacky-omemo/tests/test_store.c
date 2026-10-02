@@ -299,9 +299,40 @@ static void the_store_answers_libomemo_c_as_the_typed_calls_do(void) {
     ao_store_free(s);
 }
 
+/* Finding C. put_addressed counted a new row (vec_push) before naming it
+ * (rec_set_name); if the name's malloc failed the row stayed with name ==
+ * NULL, and ao_store_retag_sessions then ran strlen over that NULL. The name
+ * failure is now popped at its source, so a nameless row never exists, and
+ * retag guards the field besides -- a belt-and-braces pair neither of which
+ * is reachable through the public API without an allocator fault, so what is
+ * tested here is that retag still moves every real row (the loop the guard
+ * sits in), and the NULL case is covered by construction: no path leaves a
+ * row unnamed for the loop to meet. */
+static void retag_moves_every_session_and_meets_no_nameless_row(void) {
+    puts("retag moves every session row and meets no nameless row");
+    ao_store *s = ao_store_new();
+    const uint8_t rec[] = "ratchet";
+    check("three sessions go in",
+          s &&
+          ao_store_put_session(s, "bob@example.com", 15, 1, rec, sizeof rec) == 0 &&
+          ao_store_put_session(s, "carol@example.com", 17, 2, rec, sizeof rec) == 0 &&
+          ao_store_put_session(s, "bob@example.com", 15, 3, rec, sizeof rec) == 0);
+    int moved = ao_store_retag_sessions(s, "legacy");
+    check("retag reports all three moved", moved == 3);
+    const uint8_t *out = NULL; size_t out_len = 0;
+    check("each is now under its tagged name and gone from the old one",
+          ao_store_get_session(s, "legacy/bob@example.com", 22, 1, &out, &out_len) == 0 &&
+          ao_store_get_session(s, "legacy/carol@example.com", 24, 2, &out, &out_len) == 0 &&
+          ao_store_get_session(s, "legacy/bob@example.com", 22, 3, &out, &out_len) == 0 &&
+          !ao_store_has_session(s, "bob@example.com", 15, 1) &&
+          !ao_store_has_session(s, "carol@example.com", 17, 2));
+    ao_store_free(s);
+}
+
 int main(void) {
     trust_record_owns_its_key();
     the_store_answers_libomemo_c_as_the_typed_calls_do();
+    retag_moves_every_session_and_meets_no_nameless_row();
     puts("record format");
     {
         uint8_t *b = NULL; size_t n = 0;

@@ -392,6 +392,16 @@ int ao_store_signed_pre_key_at(const ao_store *s, size_t i, uint32_t *id) {
 
 size_t ao_store_pre_key_count(const ao_store *s) { return s ? s->pre_keys.count : 0; }
 
+int ao_store_has_pre_key(const ao_store *s, uint32_t id) {
+    return s && vec_by_id(&s->pre_keys, id) != NULL;
+}
+
+int ao_store_remove_pre_key(ao_store *s, uint32_t id) {
+    if (!s) return -1;
+    if (!vec_by_id(&s->pre_keys, id)) return 0;
+    return remove_keyed(s, &s->pre_keys, AO_REC_PRE_KEY, id) == 0 ? 1 : -1;
+}
+
 int ao_store_pre_key_at(const ao_store *s, size_t i, uint32_t *id,
                         const uint8_t **rec, size_t *len) {
     if (!s || i >= s->pre_keys.count) return 0;
@@ -409,7 +419,14 @@ static int put_addressed(ao_store *s, struct vec *v, ao_record_kind kind,
     struct rec *r = vec_by_name(v, name, name_len, device);
     if (!r) {
         r = vec_push(v);
-        if (!r || rec_set_name(r, name, name_len, device) != 0) return -1;
+        if (!r) return -1;
+        if (rec_set_name(r, name, name_len, device) != 0) {
+            /* The row was counted before it had a name; a nameless row
+             * would be read as one by every walk over the vector (retag's
+             * strlen among them), so it goes back off the end. */
+            vec_remove(v, (size_t)(r - v->items));
+            return -1;
+        }
     }
     if (rec_set(r, rec, len) != 0) return -1;
     return mark(s, kind, 0, name, name_len, device, rec, len, 0);
@@ -516,6 +533,7 @@ int ao_store_retag_sessions(ao_store *s, const char *tag) {
     int moved = 0;
     for (size_t i = 0; i < s->sessions.count; i++) {
         struct rec *r = &s->sessions.items[i];
+        if (!r->name) continue;   /* never, since put_addressed pops a nameless row */
         size_t old_len = strlen(r->name);
         char *name = malloc(tag_len + 1 + old_len + 1);
         if (!name) return -1;

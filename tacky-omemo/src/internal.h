@@ -50,6 +50,16 @@ char *ao_session_address_name(ao_profile p, const char *name);
 /** Drop the session with a device under one profile. 1 if there was one. */
 int ao_session_drop(ao_session_ctx *c, ao_profile p, const char *jid, uint32_t device);
 
+/**
+ * Whether the session with (jid, device) under `p` is still in its key
+ * exchange form naming one of the peer's one-time pre-keys: the sender's
+ * side of a session the peer has not answered yet. 1 and the pre-key id the
+ * exchange names (the id in the *peer's* store), 0 for a session past that
+ * or one started without a one-time key, -1 when there is no session.
+ */
+int ao_session_pending_pre_key(ao_session_ctx *c, ao_profile p, const char *jid, uint32_t device,
+                               uint32_t *pre_key_id);
+
 /* ---- peer metadata --------------------------------------------------------
  *
  * Trust state and profile for one peer device, in the AO_REC_TRUST record. Both
