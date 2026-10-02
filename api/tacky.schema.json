@@ -370,6 +370,16 @@
         "verified": {"type": "bool", "doc": "Whether the bytes on disk were checked when they were kept, as `Attachment.verified` defines it; false when nothing is on disk."}
       }
     },
+    "FileThumbnail": {
+      "doc": "A thumbnail kept with `file thumbnail_set`.",
+      "kind": "object",
+      "fields": {
+        "data": {"type": "base64", "doc": "The image's bytes; empty when none is kept."},
+        "height": {"type": "int", "doc": "The original's height in pixels, as the host gave it; 0 when not given."},
+        "mime": {"type": "string", "doc": "The image's type; empty when none is kept."},
+        "width": {"type": "int", "doc": "The original's width in pixels, as the host gave it; 0 when not given."}
+      }
+    },
     "FormField": {
       "doc": "One field of a data form.",
       "kind": "object",
@@ -3344,6 +3354,33 @@
           "reply": "string",
           "notes": "A refused slot is an error whose text says why: `slot refused: CONDITION` with the service's stanza error condition (`unknown` when it names none), and for XEP-0363's <file-too-large/> `slot refused: file-too-large max-file-size=N` when the service states its limit; `slot refused: not an https URL` for a slot that is not https. `message upload_slot` answers the same texts."
         },
+        "thumbnail_get": {
+          "kind": "request",
+          "doc": "The thumbnail a host kept for a source with `thumbnail_set`, from the account's store; `data` is empty when none is kept. Reading one marks it used, so the cap drops it last.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "path": {"type": "string", "required": false, "doc": "The source's path."},
+            "url": {"type": "string", "required": false, "doc": "The source's URL, exactly as the message carries it."}
+          },
+          "reply": "FileThumbnail"
+        },
+        "thumbnail_set": {
+          "kind": "notify",
+          "doc": "Keep a thumbnail the host drew from a source, so that rendering the chat again (this run or the next) needs neither the original's decode nor its download. Kept in the account's store, encrypted at rest with it, at most 256 KiB each and 64 MiB per account, the least recently used dropped first; `uncache` drops it with the file. Replaces one kept before.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "data": {"type": "base64", "required": true, "doc": "The thumbnail's bytes."},
+            "height": {"type": "int", "required": false, "doc": "The original's height in pixels."},
+            "mime": {"type": "string", "required": false, "doc": "The thumbnail's image type; image/webp when absent."},
+            "path": {"type": "string", "required": false, "doc": "The source's path."},
+            "url": {"type": "string", "required": false, "doc": "The source's URL, exactly as the message carries it."},
+            "width": {"type": "int", "required": false, "doc": "The original's width in pixels."}
+          }
+        },
         "transfer_done": {
           "kind": "notify",
           "doc": "The host finished a `file <Transfer>` (the host transfer backend).",
@@ -3372,9 +3409,9 @@
         },
         "uncache": {
           "kind": "notify",
-          "doc": "Drop a downloaded source and everything cached for it.",
+          "doc": "Drop a downloaded source and everything cached for it, its kept thumbnail included.",
           "since": "0.18.0-alpha1",
-          "hosts": ["desktop"],
+          "hosts": ["desktop", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "path": {"type": "string", "required": false, "doc": "The source's path."},

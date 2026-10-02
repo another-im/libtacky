@@ -69,8 +69,8 @@ namespace eval ::tacky::wire {
         }
         file {
             accept cancel decline describe download export keep plain_copy
-            read request_direct slot transfer_done transfer_progress uncache
-            upload
+            read request_direct slot thumbnail_get thumbnail_set transfer_done
+            transfer_progress uncache upload
         }
         gateway {
             prompt resolve translate

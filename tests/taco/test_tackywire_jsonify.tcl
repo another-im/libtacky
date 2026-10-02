@@ -70,6 +70,12 @@ test jsonify-message-thread-id-is-an-object {thread_id's reply crosses as {threa
              [::tacky::wire::jsonify convert message/thread_id {thread {} parent {}} string]
     } -result {{{"thread":"o1","parent":""}} {{"thread":"","parent":""}}}
 
+test jsonify-file-thumbnail-get {a kept thumbnail crosses as an object, its bytes base64} \
+    -body {
+        list [::tacky::wire::jsonify convert file/thumbnail_get {data "\x00\n" mime image/webp width 4 height 3} string] \
+             [::tacky::wire::jsonify convert file/thumbnail_get {data {} mime {} width 0 height 0} string]
+    } -result {{{"data":"AAo=","mime":"image/webp","width":4,"height":3}} {{"data":"","mime":"","width":0,"height":0}}}
+
 test jsonify-storage-lock-info-is-an-object {lock_info, which storage info delegates to, crosses as the same object} \
     -body {
         ::tacky::wire::jsonify convert storage/lock_info {status unlocked slots {} autolock 0 hardware {}} string

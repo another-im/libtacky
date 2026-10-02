@@ -243,6 +243,7 @@ snit::type ::tacky::wire::jsonify_type {
         file/request_direct     int
         file/export             string
         file/plain_copy         string
+        file/thumbnail_get      {dict {data base64 mime string width int height int}}
         message/search          {dict {messages {list message} complete bool last int last_chat_jid string last_id string error bool unsupported bool}}
         muc/join                {dict {}}
         muc/get_list            {list {dict {}}}

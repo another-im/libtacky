@@ -112,6 +112,9 @@ catch {package require tclcrypto}
 #   $client file services                                     ;# the two slot services
 #   $client file cancel   -id ID | -url U | -path P
 #   $client file uncache  -url U | -path P
+#   $client file thumbnail_set -url U | -path P -data BYTES [-mime M] \
+#       [-width W -height H]          ;# keep a thumbnail the host drew (see below)
+#   $client file thumbnail_get -url U | -path P  ;# -> {data mime width height}
 #
 # Two slot services (STORAGE.md 6.1). The domain's disco items are all
 # probed: the one advertising urn:another-im:storage:0 beside XEP-0363 is the
@@ -168,6 +171,12 @@ snit::type taco_file {
     variable ReadBytes 0
     typevariable FILE_READ_CACHE_BYTES 268435456
     typevariable FILE_READ_CACHE_COUNT 32
+    variable ThumbMeta        ;# array: hash -> {size stamp}, the thumbnails kept
+    variable ThumbLoaded 0
+    variable ThumbBytes 0
+    typevariable FILE_THUMB_CACHE_BYTES 67108864
+    typevariable FILE_THUMB_MAX_BYTES 262144
+    typevariable FILE_THUMB_REFRESH 86400
 
     constructor args {
         $self configurelist $args
@@ -175,6 +184,7 @@ snit::type taco_file {
         array set Transfers {}
         array set DownloadByUrl {}
         array set ReadCache {}
+        array set ThumbMeta {}
         $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
         # XEP-0447, whose shares message.tcl sends and reads (with XEP-0446
         # metadata, sources attached later, XEP-0448 encryption).
@@ -2082,6 +2092,125 @@ snit::type taco_file {
         catch {file delete -- $full}
         $self DropAttachKey $hash
         $self RecordVerified $hash 0
+        $self ThumbDrop $hash
+    }
+
+    # --- Thumbnails a host drew, kept -------------------------------------
+    #
+    # A host draws its own thumbnail from the plaintext (`read`, or a fetch
+    # of its own) and hands it back with `thumbnail_set`, so that the next
+    # time the chat is opened, this run or the next, the row draws from
+    # `thumbnail_get` without decoding the original again, or fetching it
+    # at all (the user, 2026-10-02: "previews generated each time we load
+    # chat"). They are kept as module state `thumbnail` under the source's
+    # hash, in the account's store: a store encrypted at rest keeps them
+    # encrypted, `storage lock` closes them with the rest, and nothing
+    # derived from a picture is written beside the attachments (a scaled
+    # private photograph is still the photograph). The value is one line,
+    # "mime width height" (the original's size, so a row reserves its box
+    # before paint), then the image's bytes; `thumbnail_meta` keeps "size
+    # stamp" per hash, so the cap is enforced without reading the images.
+    # Per account at most FILE_THUMB_CACHE_BYTES, the least recently used
+    # dropped first (a get refreshes a stamp older than FILE_THUMB_REFRESH
+    # seconds, so reading is not a write each time); one image over
+    # FILE_THUMB_MAX_BYTES is refused. `uncache` drops it with the file.
+
+    # The meta rows, read once per client into ThumbMeta.
+    method ThumbIndex {} {
+        if {$ThumbLoaded} return
+        array unset ThumbMeta
+        set ThumbBytes 0
+        foreach {hash value} [[$client store] module_prefix [$client account_id] thumbnail_meta] {
+            lassign [encoding convertfrom utf-8 $value] size stamp
+            if {![string is wide -strict $size] || ![string is wide -strict $stamp]} continue
+            set ThumbMeta($hash) [list $size $stamp]
+            incr ThumbBytes $size
+        }
+        set ThumbLoaded 1
+    }
+
+    method ThumbKey {cmd opts} {
+        set srcKey [$self SourceKey [dict get $opts -url] [dict get $opts -path]]
+        if {$srcKey eq ""} { error "file $cmd: -url or -path is required" }
+        return [$self UrlHash $srcKey]
+    }
+
+    # The ops that forget one thumbnail, the index updated to match.
+    method ThumbForget {hash} {
+        if {[info exists ThumbMeta($hash)]} {
+            incr ThumbBytes -[lindex $ThumbMeta($hash) 0]
+            unset ThumbMeta($hash)
+        }
+        set acc [$client account_id]
+        return [list [::tacky::storage::op_module_delete $acc thumbnail $hash] \
+                     [::tacky::storage::op_module_delete $acc thumbnail_meta $hash]]
+    }
+
+    method ThumbDrop {hash} {
+        $self ThumbIndex
+        [$client store] commit [$self ThumbForget $hash]
+    }
+
+    method thumbnail_set {args} {
+        set opts [dict merge {-url "" -path "" -data "" -mime image/webp -width 0 -height 0} $args]
+        set hash [$self ThumbKey thumbnail_set $opts]
+        set data [dict get $opts -data]
+        set mime [dict get $opts -mime]
+        set n [string length $data]
+        if {$n == 0} { error "file thumbnail_set: -data is empty" }
+        if {$n > $FILE_THUMB_MAX_BYTES} {
+            error "file thumbnail_set: $n bytes, at most $FILE_THUMB_MAX_BYTES"
+        }
+        if {![regexp {^image/[A-Za-z0-9.+-]+$} $mime]} {
+            error "file thumbnail_set: -mime must be an image type, got \"$mime\""
+        }
+        foreach o {-width -height} {
+            set v [dict get $opts $o]
+            if {![string is integer -strict $v] || $v < 0} {
+                error "file thumbnail_set: $o must be a non-negative integer"
+            }
+        }
+        $self ThumbIndex
+        set ops [$self ThumbForget $hash]
+        # Oldest first, until the new one fits.
+        set order [lsort -integer -index 1 [lmap h [array names ThumbMeta] {
+            list $h [lindex $ThumbMeta($h) 1]
+        }]]
+        foreach entry $order {
+            if {$ThumbBytes + $n <= $FILE_THUMB_CACHE_BYTES} break
+            lappend ops {*}[$self ThumbForget [lindex $entry 0]]
+        }
+        set stamp [clock seconds]
+        set acc [$client account_id]
+        set head [encoding convertto utf-8 "$mime [dict get $opts -width] [dict get $opts -height]"]
+        lappend ops [::tacky::storage::op_module_put $acc thumbnail $hash $head\n$data] \
+                    [::tacky::storage::op_module_put_text $acc thumbnail_meta $hash "$n $stamp"]
+        [$client store] commit $ops
+        set ThumbMeta($hash) [list $n $stamp]
+        incr ThumbBytes $n
+        return
+    }
+
+    # {data mime width height}: data '' (and mime '') when none is kept.
+    tackymethod thumbnail_get {args} {
+        set opts [dict merge {-url "" -path ""} $args]
+        set hash [$self ThumbKey thumbnail_get $opts]
+        set value [[$client store] module_get [$client account_id] thumbnail $hash]
+        set nl [string first \n $value]
+        if {$nl < 0} { return [dict create data "" mime "" width 0 height 0] }
+        lassign [encoding convertfrom utf-8 [string range $value 0 $nl-1]] mime width height
+        $self ThumbIndex
+        if {[info exists ThumbMeta($hash)]} {
+            lassign $ThumbMeta($hash) size stamp
+            set now [clock seconds]
+            if {$now - $stamp > $FILE_THUMB_REFRESH} {
+                [$client store] commit [list [::tacky::storage::op_module_put_text \
+                    [$client account_id] thumbnail_meta $hash "$size $now"]]
+                set ThumbMeta($hash) [list $size $now]
+            }
+        }
+        return [dict create data [string range $value $nl+1 end] mime $mime \
+            width $width height $height]
     }
 }
 
