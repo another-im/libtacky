@@ -676,13 +676,19 @@ test omemo-new-account-own-list-refused-gets-identity {a new account whose serve
         list [expr {$dev != 0}] $fetches [expr {$published > 0}]
     } -result {1 1 1}
 
-test omemo-new-account-own-list-failing-gets-identity-after-retries {a new account whose own device list fetch keeps failing for a passing reason asks NEW_DEVICE_RETRIES times more, then gets an identity} \
+test omemo-new-account-own-list-failing-gets-identity-after-retries {a new account whose own device list fetch keeps failing for a passing reason asks NEW_DEVICE_RETRIES times more, then gets an identity and publishes its bundle, but not its list: the one it could not read may name our other devices} \
     {*}$common -body {
         set ::taco::omemo::NEW_DEVICE_RETRY_MS 2
         c ready
         set fetches [::test::omemo::refuseOwnLists 10 wait internal-server-error]
-        list [expr {[c omemo device_id] != 0}] [expr {$fetches == $::taco::omemo::NEW_DEVICE_RETRIES + 1}]
-    } -result {1 1}
+        # The bundle is published and the hold on the list released.
+        ::test::omemo::settle
+        set dev [c omemo device_id]
+        list [expr {$dev != 0}] [expr {$fetches == $::taco::omemo::NEW_DEVICE_RETRIES + 1}] \
+            [lsort -unique [lmap pub [srv publishes] {
+                expr {[lindex $pub 1] eq [tacky::omemo::bundles_node legacy $dev] ? "bundle" : "list"}
+            }]]
+    } -result {1 1 bundle}
 
 test omemo-prepare-chat-warms-peer {prepare_chat fetches lists and bundles and calls back with the devices} \
     {*}$common -body {

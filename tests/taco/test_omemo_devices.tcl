@@ -43,6 +43,7 @@ proc ::test::omdev::cleanup {} {
     set ::taco::omemo::BUNDLE_FETCH_TIMEOUT_MS 10000
     set ::taco::omemo::MAX_BUNDLE_FETCHES 8
     set ::taco::omemo::NEW_DEVICE_RETRY_MS 5000
+    set ::taco::omemo::LIST_RETRY_MS 5000
     set ::taco::omemo::STALE_OWN_RECHECK_MS 60000
     set ::taco::omemo::PEER_BUNDLE_RECHECK_MS 2000
     ::test::omdev::realDraws
@@ -596,6 +597,221 @@ test omemo-new-device-list-waits-for-an-unanswered-bundle-publish {while the new
         list $before [::test::omdev::served $::test::omdev::JBARE $p]
     } -result {{999 {}} 999}
 
+# Our own list fetches under $p not yet answered, answered with a passing
+# error (a hiccup of the server, not item-not-found); returns how many. The
+# node is muted on the server (srv mute), so settle leaves them to this.
+proc ::test::omdev::failOwnListFetches {p} {
+    set n 0
+    foreach s [c written] {
+        if {[dict get $s tag] ne "iq" || [xsearch $s -get @type] ne "get"} continue
+        if {[xsearch $s pubsub items -get @node] ne [dnode $p]} continue
+        set id [xsearch $s -get @id]
+        if {[info exists ::test::omdev::answered($id)]} continue
+        set ::test::omdev::answered($id) 1
+        incr n
+        c feed [j iq -type error -id $id {
+            j error -type wait { j internal-server-error -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+    }
+    return $n
+}
+
+# A fresh identity, 999, whose own list under the first profile -- {888} on
+# the server, another device of ours -- fails with a hiccup at every fetch
+# until the identity exists; everything else is answered. Returns the
+# profile and how many fetches were failed.
+proc ::test::omdev::newDeviceWithUnreadList {} {
+    variable JBARE
+    set p [lindex $::taco::omemo::PROFILES 0]
+    set ::taco::omemo::NEW_DEVICE_RETRY_MS 2
+    srv put $JBARE [dnode $p] current [listNode $p {888}]
+    srv mute [dnode $p]
+    draws {999}
+    c ready
+    set fetches 0
+    for {set i 0} {$i < 20 && [c omemo device_id] == 0} {incr i} {
+        settle
+        incr fetches [failOwnListFetches $p]
+        pause 20
+    }
+    settle
+    return [list $p $fetches]
+}
+
+# What was published, by kind: bundle (this device's) or list.
+proc ::test::omdev::publishedKinds {} {
+    set dev [c omemo device_id]
+    set bundles [lmap p $::taco::omemo::PROFILES { tacky::omemo::bundles_node $p $dev }]
+    lsort -unique [lmap pub [srv publishes] {
+        expr {[lindex $pub 1] in $bundles ? "bundle" : "list"}
+    }]
+}
+
+test omemo-new-device-own-list-failing-through-every-try-is-made-but-put-on-no-list {a fresh identity whose own list fetch fails for a passing reason through every try is made -- device_id, <IdentityReady>, its bundle published -- but goes on no list: the one on the server, naming our other device, is not overwritten with this device alone, and a send waits for it} \
+    {*}$common -body {
+        lassign [::test::omdev::newDeviceWithUnreadList] p fetches
+        list [c omemo device_id] [llength [c events <IdentityReady>]] \
+            [expr {$fetches == $::taco::omemo::NEW_DEVICE_RETRIES + 1}] \
+            [::test::omdev::served $::test::omdev::JBARE $p] [::test::omdev::publishedKinds] \
+            [::test::omdev::errcode {c omemo encrypt $::test::omdev::JBARE x}]
+    } -result {999 1 1 888 bundle TACO_OMEMO_NOT_READY}
+
+test omemo-new-device-own-list-read-later-by-a-send-is-published-with-the-others {once a send's fetch reads the list the new device could not, it is published with this device added to the others on it, sends wake, and the send goes out} \
+    {*}$common -body {
+        ::test::omdev::watch omemo:<SelfReady>
+        lassign [::test::omdev::newDeviceWithUnreadList] p fetches
+        ::test::omdev::romeoOffers $p
+        srv unmute [::test::omdev::dnode $p]
+        # Romeo's keys first (the first send asks for his lists), then ours.
+        ::test::omdev::sendToRomeo
+        ::test::omdev::settle
+        set second [::test::omdev::sendToRomeo]
+        ::test::omdev::settle
+        list $second [::test::omdev::served $::test::omdev::JBARE $p] \
+            [expr {[llength [::test::omdev::busEvents omemo:<SelfReady>]] > 0}] \
+            [::test::omdev::sendToRomeo]
+    } -result {TACO_OMEMO_NOT_READY {888 999} 1 {to 4242}}
+
+test omemo-new-device-own-list-is-asked-for-again-until-it-is-read {the list the new device could not read is asked for again on its own, unprompted by any send, and published with this device on it once the server answers} \
+    {*}$common -body {
+        set ::taco::omemo::LIST_RETRY_MS 30
+        lassign [::test::omdev::newDeviceWithUnreadList] p fetches
+        srv unmute [::test::omdev::dnode $p]
+        set before [::test::omdev::fetchesOf $::test::omdev::JBARE [::test::omdev::dnode $p]]
+        ::test::omdev::pause 60
+        ::test::omdev::settle
+        list [expr {[::test::omdev::fetchesOf $::test::omdev::JBARE [::test::omdev::dnode $p]] > $before}] \
+            [::test::omdev::served $::test::omdev::JBARE $p]
+    } -result {1 {888 999}}
+
+# ---- replies from before a reconnect ------------------------------------------------
+
+# The module's connection generation, what a reply is stamped with.
+proc ::test::omdev::generation {} {
+    set [lindex [c omemo info vars Generation] 0]
+}
+
+# The last written fetch (pubsub items) of $node to $jid, as a stanza; "" if
+# none. The fake server answers it with `srv Reply $s $jid`, muted or not.
+proc ::test::omdev::lastFetch {jid node} {
+    variable JBARE
+    set found ""
+    foreach s [c written] {
+        if {[dict get $s tag] ne "iq" || [xsearch $s -get @type] ne "get"} continue
+        set to [xsearch $s -get @to]
+        if {$to ne $jid && !($to eq "" && $jid eq $JBARE)} continue
+        if {[xsearch $s pubsub items -get @node] eq $node} { set found $s }
+    }
+    return $found
+}
+
+# The IQ layer's own answer to a request nobody answered (iq.tcl OnTimeout),
+# or a server's late one: a wait-type remote-server-timeout from $jid to $id.
+proc ::test::omdev::timeoutReply {jid id} {
+    set from [expr {$jid eq $::test::omdev::JBARE ? {} : [list -from $jid]}]
+    j iq {*}$from -type error -id $id {
+        j error -type wait { j remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+    }
+}
+
+# Romeo's bundle fetch out on one connection and swallowed, a reconnect, and
+# the new connection's own fetch of it out too, with a parked send waiting on
+# it (::got gets its answer). Returns the old fetch and the new one.
+proc ::test::omdev::bundleFetchAcrossReconnect {} {
+    variable ROMEO; variable RDEV
+    set p [lindex $::taco::omemo::PROFILES 0]
+    set bnode [tacky::omemo::bundles_node $p $RDEV]
+    up
+    romeoOffers $p
+    srv mute $bnode
+    sendToRomeo
+    settle
+    set old [lastFetch $ROMEO $bnode]
+    c disconnect
+    up
+    sendToRomeo
+    settle
+    set new [lastFetch $ROMEO $bnode]
+    set ::got {}
+    c omemo FetchBundle $ROMEO $RDEV $p [list apply {{jid dev p ok} {lappend ::got $ok}}]
+    return [list $old $new]
+}
+
+test omemo-bundle-fetch-answered-with-an-error-after-a-reconnect-is-ignored {a bundle fetch in flight at <Disconnect> and answered with a timeout after the next <Ready> is no answer to the new connection's own fetch of that bundle: the send parked on it is not told the device failed, stays parked, and goes out to the device once the new fetch is answered} \
+    {*}$common -body {
+        lassign [::test::omdev::bundleFetchAcrossReconnect] old new
+        c feed [::test::omdev::timeoutReply $::test::omdev::ROMEO [xsearch $old -get @id]]
+        set during [list [expr {[xsearch $old -get @id] ne [xsearch $new -get @id]}] \
+            $::got [::test::omdev::sendToRomeo]]
+        c feed [srv Reply $new $::test::omdev::ROMEO]
+        list $during $::got [::test::omdev::sendToRomeo]
+    } -result {{1 {} TACO_OMEMO_NOT_READY} 1 {to 4242}}
+
+test omemo-bundle-fetch-answered-with-a-result-after-a-reconnect-is-ignored {a bundle fetch in flight at <Disconnect> and answered with the bundle after the next <Ready> fills nothing in the new connection's cache and answers no send: the new connection's own fetch does} \
+    {*}$common -body {
+        lassign [::test::omdev::bundleFetchAcrossReconnect] old new
+        c feed [srv Reply $old $::test::omdev::ROMEO]
+        set during [list $::got [::test::omdev::sendToRomeo]]
+        c feed [srv Reply $new $::test::omdev::ROMEO]
+        list $during $::got [::test::omdev::sendToRomeo]
+    } -result {{{} TACO_OMEMO_NOT_READY} 1 {to 4242}}
+
+test omemo-devicelist-fetch-answered-after-a-reconnect-is-ignored {a peer's device list fetch in flight at <Disconnect> and answered after the next <Ready> is not the peer's list on the new connection, whose own fetch is} \
+    {*}$common -body {
+        set p [lindex $::taco::omemo::PROFILES 0]
+        ::test::omdev::up
+        ::test::omdev::romeoOffers $p
+        srv mute [::test::omdev::dnode $p]
+        ::test::omdev::sendToRomeo
+        set old [::test::omdev::lastFetch $::test::omdev::ROMEO [::test::omdev::dnode $p]]
+        c disconnect
+        ::test::omdev::up
+        ::test::omdev::sendToRomeo
+        set new [::test::omdev::lastFetch $::test::omdev::ROMEO [::test::omdev::dnode $p]]
+        # The old connection's answer names a device the server no longer lists.
+        c feed [j iq -from $::test::omdev::ROMEO -type result -id [xsearch $old -get @id] {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node [::test::omdev::dnode $p] {
+                    j item -id current { j #as-is [::test::omdev::listNode $p {4242 5555}] }
+                }
+            }
+        }]
+        set during [c omemo devicelist -jid $::test::omdev::ROMEO]
+        c feed [srv Reply $new $::test::omdev::ROMEO]
+        list $during [c omemo devicelist -jid $::test::omdev::ROMEO]
+    } -result {{} 4242}
+
+test omemo-own-list-fetch-answered-after-a-reconnect-is-ignored {our own device list fetch in flight at <Disconnect> and answered after the next <Ready> with a list lacking this device republishes nothing: the new connection's own fetch says what the server holds} \
+    {*}$common -body {
+        set p [lindex $::taco::omemo::PROFILES 0]
+        ::test::omdev::up
+        set dev [c omemo device_id]
+        srv mute [::test::omdev::dnode $p]
+        c disconnect
+        ::test::omdev::up
+        set old [::test::omdev::lastFetch $::test::omdev::JBARE [::test::omdev::dnode $p]]
+        c disconnect
+        ::test::omdev::up
+        set new [::test::omdev::lastFetch $::test::omdev::JBARE [::test::omdev::dnode $p]]
+        srv clear_publishes
+        c feed [j iq -from $::test::omdev::JBARE -type result -id [xsearch $old -get @id] {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node [::test::omdev::dnode $p] {
+                    j item -id current { j #as-is [::test::omdev::listNode $p {777}] }
+                }
+            }
+        }]
+        ::test::omdev::settle
+        set listPublishes {apply {p {
+            llength [lsearch -all -exact [lmap pub [srv publishes] { lindex $pub 1 }] [::test::omdev::dnode $p]]
+        }}}
+        set during [{*}$listPublishes $p]
+        c feed [srv Reply $new $::test::omdev::JBARE]
+        ::test::omdev::settle
+        list [expr {[xsearch $old -get @id] ne [xsearch $new -get @id]}] $during \
+            [{*}$listPublishes $p] [expr {[::test::omdev::served $::test::omdev::JBARE $p] == $dev}]
+    } -result {1 0 0 1}
+
 # ---- our own devices that are gone -----------------------------------------------------
 
 # Our lists on the server: this device and $others under each profile in $ps.
@@ -683,10 +899,11 @@ test omemo-own-device-not-pruned-on-a-failed-fetch {a bundle fetch that times ou
         ::test::omdev::pause 120
         ::test::omdev::settle
         # And a server that answers with an error that is not item-not-found.
-        c omemo OnFetchedBundle $::test::omdev::JBARE 777 legacy [j iq -type error -id x {
+        set gen [::test::omdev::generation]
+        c omemo OnFetchedBundle $gen $::test::omdev::JBARE 777 legacy [j iq -type error -id x {
             j error -type wait { j internal-server-error -ns urn:ietf:params:xml:ns:xmpp-stanzas }
         }]
-        c omemo OnFetchedBundle $::test::omdev::JBARE 777 legacy [j iq -type error -id y {
+        c omemo OnFetchedBundle $gen $::test::omdev::JBARE 777 legacy [j iq -type error -id y {
             j error -type wait { j internal-server-error -ns urn:ietf:params:xml:ns:xmpp-stanzas }
         }]
         ::test::omdev::settle

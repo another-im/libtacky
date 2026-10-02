@@ -294,9 +294,13 @@ namespace eval ::taco::omemo {
     # a passing reason is asked for again after this long, doubled at each
     # try, NEW_DEVICE_RETRIES times. Then, or at once on an answer that will
     # not change (listErrorIsFinal), the identity is made against the lists
-    # that did answer, and the others are published with it alone: a server
-    # that never lets us read our list would otherwise leave the account
-    # without OMEMO for good (it had none, and dropped every message).
+    # that did answer: a server that never lets us read our list would
+    # otherwise leave the account without OMEMO for good (it had none, and
+    # dropped every message). A list the server refused for good is
+    # published with this device alone, there being none to merge with; one
+    # that only kept failing is not published at all until a fetch of it
+    # succeeds (OWN_LIST_RETRY_MAX_MS): what is there may well name our
+    # other devices, and a list with this device alone would delist them.
     variable NEW_DEVICE_RETRY_MS 5000
     variable NEW_DEVICE_RETRIES 4
     # A peer's list whose fetch failed for a passing reason (a timeout, the
@@ -306,6 +310,11 @@ namespace eval ::taco::omemo {
     # times; any send to the peer asks for it again too.
     variable LIST_RETRY_MS 5000
     variable LIST_RETRIES 5
+    # Our own list whose fetch failed for a passing reason is asked for
+    # again the same way, for as long as the connection lasts, the delay
+    # doubling up to this: until it is read this device is on no list under
+    # that profile, and a send asks for it again too (EncryptWith).
+    variable OWN_LIST_RETRY_MAX_MS 300000
     # The error conditions on a device list fetch that are the server's
     # settled answer, not a passing failure: there is no list to be had
     # (item-not-found, a server without PEP), or we may not see it. A
@@ -858,6 +867,17 @@ snit::type taco_omemo {
     variable RepublishToken ""
     # Whether there is a ratchet behind us at all; see the constructor.
     variable HaveExtension 1
+    # The connection the replies we wait for belong to: counted up at
+    # <Disconnect>, and stamped on every fetch and publish sent (the
+    # -command's first argument), so that a reply to one of them that
+    # arrives after the next connection is up -- the IQ layer keeps a
+    # request pending across a drop, and answers it itself with a
+    # remote-server-timeout if nothing else does -- is told from the new
+    # connection's own and dropped (Stale), instead of marking a bundle
+    # failed in the fresh cache, answering the new connection's fetch of the
+    # same key with the old connection's outcome, or releasing a list held
+    # for a bundle still going out.
+    variable Generation 0
     # A fresh identity waiting for our published lists (OnReady): whether it
     # is, profile -> the devices listed for each list that has answered, and
     # the timer of a list asked for again.
@@ -866,6 +886,10 @@ snit::type taco_omemo {
     variable NewDeviceRetry ""
     # How many times the lists of that fresh identity were asked for again.
     variable NewDeviceTries 0
+    # The profiles whose list kept failing for a passing reason through every
+    # try: the identity goes ahead without them, and they are published
+    # under nothing until a later fetch reads them (OnOwnListForNewDevice).
+    variable NewDeviceUnread {}
     # {jid profile} -> {token T tries N}: a peer's list asked for again after
     # a passing failure (OnFetchedDevicelist), T the timer while it waits.
     variable ListRetries {}
@@ -983,6 +1007,7 @@ snit::type taco_omemo {
         }
         catch {after cancel $RepublishToken}
         catch {after cancel $NewDeviceRetry}
+        dict for {key retry} $ListRetries { catch {after cancel [dict get $retry token]} }
         $self CancelOwnGone
         $self CancelBundleTimers
         if {$H ne ""} { catch {tacky::omemo::close $H}; set H "" }
@@ -1141,6 +1166,7 @@ snit::type taco_omemo {
         set AwaitingNewDevice 1
         set NewDeviceTries 0
         set NewDeviceLists [dict create]
+        set NewDeviceUnread {}
         foreach p $::taco::omemo::PROFILES {
             $self FetchDevicelist $accountJid $p [mymethod OnOwnListForNewDevice]
         }
@@ -1162,20 +1188,36 @@ snit::type taco_omemo {
                 }
                 return
             }
-            # The server's settled refusal, or still nothing after every try:
-            # the identity is made against what the other lists said, and
-            # this one is published with it alone.
-            jlog warn "OMEMO own $p device list cannot be read; the new device goes\
-                ahead without it"
-            set devices {}
+            if {$final} {
+                # The server's settled refusal: there is no list to merge
+                # with, and this one is published with the device alone.
+                jlog warn "OMEMO own $p device list cannot be read; the new device goes\
+                    ahead without it"
+                set devices {}
+            } else {
+                # Still nothing after every try. The identity is made, so
+                # this device reads what is sent to it and the host hears
+                # <IdentityReady>; but the list may be there, naming our
+                # other devices, and published with this device alone it
+                # would delist them until each put itself back. Nothing is
+                # published under $p until a fetch reads it: asked for
+                # again below (RetryDevicelist), by every send (EncryptWith)
+                # and by a +notify.
+                jlog warn "OMEMO own $p device list still unavailable after\
+                    $NewDeviceTries more tries; the new device goes ahead, and is put\
+                    on that list once it can be read"
+                lappend NewDeviceUnread $p
+            }
         }
-        dict set NewDeviceLists $p $devices
+        if {$p ni $NewDeviceUnread} { dict set NewDeviceLists $p $devices }
         foreach q $::taco::omemo::PROFILES {
-            if {![dict exists $NewDeviceLists $q]} return
+            if {![dict exists $NewDeviceLists $q] && $q ni $NewDeviceUnread} return
         }
         set lists $NewDeviceLists
+        set unread $NewDeviceUnread
         set AwaitingNewDevice 0
         set NewDeviceLists {}
+        set NewDeviceUnread {}
         set NewDeviceTries 0
         catch {after cancel $NewDeviceRetry}
         set NewDeviceRetry ""
@@ -1187,10 +1229,16 @@ snit::type taco_omemo {
         # other devices' bundles fetched. The bundle goes first and the list
         # waits for it (ListHeld), as XEP-0384 has a new device do: a peer
         # told of the device by the list's +notify fetches its bundle at
-        # once, and found none when the list went out first.
+        # once, and found none when the list went out first. A list that
+        # could not be read is applied by the fetch that reads it, through
+        # the same hold while the bundle is still going out.
         foreach q $::taco::omemo::PROFILES {
             $self PublishBundle $q 1
-            $self ApplyDevicelist $accountJid $q [dict get $lists $q]
+            if {$q in $unread} {
+                $self RetryDevicelist $accountJid $q
+            } else {
+                $self ApplyDevicelist $accountJid $q [dict get $lists $q]
+            }
         }
     }
 
@@ -1205,7 +1253,12 @@ snit::type taco_omemo {
 
     method OnDisconnect {args} {
         # Drop what the server said this connection; the next one asks again.
-        # HealAt is kept on purpose.
+        # HealAt is kept on purpose. What was asked and not answered is
+        # abandoned with it: its waiters are dropped below, and its reply,
+        # should it still come, is ignored (Generation); a send parked on it
+        # is driven again at the next <Ready> (message.tcl RetryPending,
+        # omemo:<SelfReady>), whose encrypt asks afresh.
+        incr Generation
         $self StoreWatched
         $self CancelBundleTimers
         catch {after cancel $RepublishToken}
@@ -1214,6 +1267,7 @@ snit::type taco_omemo {
         set NewDeviceRetry ""
         set AwaitingNewDevice 0
         set NewDeviceLists {}
+        set NewDeviceUnread {}
         set NewDeviceTries 0
         dict for {key retry} $ListRetries { catch {after cancel [dict get $retry token]} }
         set ListRetries [dict create]
@@ -1224,6 +1278,15 @@ snit::type taco_omemo {
         set mamHadOmemo 0
         set PostponedRepublish 0
         if {$H ne ""} { tacky::omemo::clear_cache $H }
+    }
+
+    # Whether a reply stamped $gen is from before the last <Disconnect>, and
+    # so answers nothing this connection asked; it is logged and dropped.
+    method Stale {gen what} {
+        if {$gen == $Generation} { return 0 }
+        jlog debug "OMEMO $what: answered after the connection it was asked on\
+            dropped; ignored"
+        return 1
     }
 
     method OnMamQueryEnd {args} {
@@ -1273,10 +1336,11 @@ snit::type taco_omemo {
             -payload [j pubsub -ns $::taco::omemo::NS_PUBSUB {
                 j items -node [tacky::omemo::devices_node $p]
             }] \
-            -command [mymethod OnFetchedDevicelist $jid $p]
+            -command [mymethod OnFetchedDevicelist $Generation $jid $p]
     }
 
-    method OnFetchedDevicelist {jid p stanza} {
+    method OnFetchedDevicelist {gen jid p stanza} {
+        if {[$self Stale $gen "$p device list of $jid"]} return
         set key [list $jid $p]
         set waiters [dict getdef $ListWaiters $key {}]
         dict unset ListWaiters $key
@@ -1296,7 +1360,10 @@ snit::type taco_omemo {
             # next send. Our own list is another matter: recording it empty
             # would republish it with this device alone and drop our other
             # devices, so there only item-not-found counts, and anything else
-            # leaves it unknown for a later +notify, send or reconnect.
+            # leaves it unknown, asked for again for as long as the
+            # connection lasts (RetryDevicelist) and by a later +notify or
+            # send -- unless a fresh identity is waiting for it, whose own
+            # retries run then (OnOwnListForNewDevice).
             set noNode [expr {[llength [xsearch $stanza error item-not-found]] > 0}]
             set final [::taco::omemo::listErrorIsFinal $stanza]
             set known [expr {$noNode || ($jid ne $accountJid && $final)}]
@@ -1305,7 +1372,7 @@ snit::type taco_omemo {
             if {$known} {
                 dict unset ListRetries $key
                 $self ApplyDevicelist $jid $p {}
-            } elseif {$jid ne $accountJid} {
+            } elseif {$jid ne $accountJid || !$AwaitingNewDevice} {
                 $self RetryDevicelist $jid $p
             }
             foreach cb $waiters { {*}$cb $jid $p {} $known $final }
@@ -1318,19 +1385,24 @@ snit::type taco_omemo {
         foreach cb $waiters { {*}$cb $jid $p $devices 1 1 }
     }
 
-    # A peer's list whose fetch failed for a passing reason, asked for again
-    # after LIST_RETRY_MS, doubled at each try, LIST_RETRIES times; the
-    # tries are counted until the list is had or the connection drops.
+    # A list whose fetch failed for a passing reason, asked for again after
+    # LIST_RETRY_MS, doubled at each try: a peer's LIST_RETRIES times, our
+    # own for as long as the connection lasts, the delay capped at
+    # OWN_LIST_RETRY_MAX_MS; the tries are counted until the list is had or
+    # the connection drops.
     method RetryDevicelist {jid p} {
         set key [list $jid $p]
         set tries [dict getdef $ListRetries $key tries 0]
-        if {$tries >= $::taco::omemo::LIST_RETRIES} {
+        if {$jid ne $accountJid && $tries >= $::taco::omemo::LIST_RETRIES} {
             jlog warn "OMEMO $p device list of $jid unavailable after $tries tries;\
                 asked for again at the next send"
             return
         }
-        set token [after [expr {$::taco::omemo::LIST_RETRY_MS << $tries}] \
-            [mymethod FetchDevicelist $jid $p [list apply {args {}}]]]
+        set delay [expr {$::taco::omemo::LIST_RETRY_MS << min($tries, 16)}]
+        if {$jid eq $accountJid} {
+            set delay [expr {min($delay, $::taco::omemo::OWN_LIST_RETRY_MAX_MS)}]
+        }
+        set token [after $delay [mymethod FetchDevicelist $jid $p [list apply {args {}}]]]
         dict set ListRetries $key [dict create token $token tries [expr {$tries + 1}]]
     }
 
@@ -1624,7 +1696,17 @@ snit::type taco_omemo {
                     }
                 }
             }
-        }] -command [list {*}$onDone $withOptions]
+        }] -command [mymethod OnPublished $Generation $onDone $withOptions $node]
+    }
+
+    # A publish's ack, to $onDone unless it is from before a <Disconnect>:
+    # the new connection reads the node afresh, and a list's publish is
+    # recorded only on its ack (OnDevicelistPublished), a bundle's releases
+    # the list held for it (OnBundlePublished), both of which belong to the
+    # connection that published.
+    method OnPublished {gen onDone withOptions node stanza} {
+        if {[$self Stale $gen "publish of $node"]} return
+        {*}$onDone $withOptions $stanza
     }
 
     # Widen a node we just published bare. At the server's default access
@@ -1691,10 +1773,11 @@ snit::type taco_omemo {
             j items -node [tacky::omemo::bundles_node $p $dev] {
                 if {$p eq "v2"} { j item -id $dev }
             }
-        }] -command [mymethod AfterFetchOwnBundle $p $holdList]
+        }] -command [mymethod AfterFetchOwnBundle $Generation $p $holdList]
     }
 
-    method AfterFetchOwnBundle {p holdList stanza} {
+    method AfterFetchOwnBundle {gen p holdList stanza} {
+        if {[$self Stale $gen "own $p bundle"]} return
         if {$H eq ""} return
         set local [tacky::omemo::bundle $H $p]
         if {[xsearch $stanza -get @type] eq "error"} {
@@ -1825,7 +1908,7 @@ snit::type taco_omemo {
                     if {$p eq "v2"} { j item -id $dev }
                 }
             }] \
-            -command [mymethod OnFetchedBundle $jid $dev $p]
+            -command [mymethod OnFetchedBundle $Generation $jid $dev $p]
     }
 
     # Waiters for a key, removing them and their timer, and sending the next
@@ -1857,7 +1940,11 @@ snit::type taco_omemo {
         $self ResolvedBundleFetch $jid
     }
 
-    method OnFetchedBundle {jid dev p stanza} {
+    method OnFetchedBundle {gen jid dev p stanza} {
+        # Before the waiters are taken: a stale reply must not answer the
+        # new connection's fetch of the same key, which keeps its timer and
+        # its waiters for its own reply.
+        if {[$self Stale $gen "bundle fetch $jid/$dev ($p)"]} return
         set waiters [$self TakeBundleWaiters [list $jid $dev $p]]
         if {$H eq ""} return
         set ok 0

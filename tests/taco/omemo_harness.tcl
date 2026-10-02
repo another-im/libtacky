@@ -172,6 +172,7 @@ snit::type omemo_fake_server {
     method publishes {} { return $Publishes }
     method clear_publishes {} { set Publishes {} }
     method mute {node} { lappend Muted $node }
+    method unmute {node} { set Muted [lsearch -all -inline -not -exact $Muted $node] }
     # Publishes to $node go unanswered until `unhold`, then are answered.
     method hold {node} { lappend Held $node }
     method unhold {node} { set Held [lsearch -all -inline -not -exact $Held $node] }
