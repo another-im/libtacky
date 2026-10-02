@@ -80,6 +80,12 @@ const CLOCK_JUMP: Duration = Duration::from_secs(10);
 /// is not an attempt.
 pub const OFFLINE_RETRY: Duration = Duration::from_secs(60);
 
+/// The same hedge while the host says the user is away (`SetActive(false)`):
+/// a phone in the background that the system has cut off would otherwise
+/// wake once a minute for a lookup that cannot succeed. The user coming back
+/// brings it down to [`OFFLINE_RETRY`] again.
+pub const OFFLINE_RETRY_AWAY: Duration = Duration::from_secs(600);
+
 /// A dial that ends within this of starting failed instantly: no route, no
 /// resolver, a refused port (LIVENESS.md §9.2.3).
 pub const FAST_FAILURE: Duration = Duration::from_secs(2);
@@ -87,6 +93,13 @@ pub const FAST_FAILURE: Duration = Duration::from_secs(2);
 /// The most an instant failure waits before the next dial, whatever the
 /// backoff entry says.
 pub const FAST_FAILURE_WAIT: Duration = Duration::from_secs(5);
+
+/// While the user is away, only this many instant failures in a row get
+/// [`FAST_FAILURE_WAIT`] (a radio still attaching); later ones follow the
+/// backoff schedule, so a network that stays gone is not dialled every five
+/// seconds for as long as it is gone. While the user is looking, every
+/// instant failure is capped.
+pub const FAST_FAILURE_ATTEMPTS: u32 = 3;
 
 /// The most the probe grace grows to with the link's round trip
 /// (LIVENESS.md §9.2.4).
@@ -679,6 +692,14 @@ impl Session {
             Command::SetActive(active) => {
                 // Recorded whatever the state: the next Ready re-says it.
                 self.active = active;
+                // Back in front while offline: the away hedge comes down to
+                // the short one.
+                if active && self.state == "offline" {
+                    let soon = self.now + OFFLINE_RETRY;
+                    if self.next_attempt.is_none_or(|t| t > soon) {
+                        self.next_attempt = Some(soon);
+                    }
+                }
                 if let Some(c) = self.conn.as_mut() {
                     if c.ready {
                         if let Some(s) = c.stream.as_mut() {
@@ -712,6 +733,12 @@ impl Session {
     fn event(&mut self, ev: Event) {
         self.events.push_back(ev);
         self.queued += 1;
+    }
+
+    /// The `offline` hedge dial's interval: [`OFFLINE_RETRY`], or
+    /// [`OFFLINE_RETRY_AWAY`] while the user is away.
+    fn offline_retry(&self) -> Duration {
+        if self.active { OFFLINE_RETRY } else { OFFLINE_RETRY_AWAY }
     }
 
     fn set_state(&mut self, s: &'static str) {
@@ -962,13 +989,14 @@ impl Session {
                 // or to announce, a wait for the host's next word
                 // (LIVENESS.md §9.2.1). The timer is the hedge against a
                 // host that was wrong.
-                self.next_attempt = Some(now + OFFLINE_RETRY);
+                let hedge = self.offline_retry();
+                self.next_attempt = Some(now + hedge);
                 self.dial_started = None;
                 self.set_state("offline");
                 self.log("debug", ended_line);
                 self.log(
                     "info",
-                    format!("no network: waiting for the host, a dial of our own in {}ms", OFFLINE_RETRY.as_millis()),
+                    format!("no network: waiting for the host, a dial of our own in {}ms", hedge.as_millis()),
                 );
             }
             Kind::Transport if auto => {
@@ -983,7 +1011,11 @@ impl Session {
                     Duration::ZERO
                 } else {
                     let entry = backoff.get(idx).copied().unwrap_or(Duration::from_secs(5));
-                    if fast { entry.min(FAST_FAILURE_WAIT) } else { entry }
+                    if fast && (self.active || self.attempt < FAST_FAILURE_ATTEMPTS) {
+                        entry.min(FAST_FAILURE_WAIT)
+                    } else {
+                        entry
+                    }
                 };
                 self.attempt += 1;
                 self.next_attempt = Some(now + delay);
@@ -1156,11 +1188,12 @@ impl Session {
                 self.attempt = 0;
                 self.redial_now = false;
                 self.dial_started = None;
-                self.next_attempt = Some(self.now + OFFLINE_RETRY);
+                let hedge = self.offline_retry();
+                self.next_attempt = Some(self.now + hedge);
                 self.set_state("offline");
                 self.log(
                     "info",
-                    format!("no network, says the host: holding the session, a dial of our own in {}ms", OFFLINE_RETRY.as_millis()),
+                    format!("no network, says the host: holding the session, a dial of our own in {}ms", hedge.as_millis()),
                 );
                 true
             }
@@ -2448,6 +2481,51 @@ mod tests {
         assert_eq!(r.states(), vec!["connecting"]);
         let orders = r.orders();
         assert!(matches!(orders.as_slice(), [Output::Dial(_)]), "{orders:?}");
+    }
+
+    #[test]
+    fn away_only_the_first_instant_failures_get_the_short_wait() {
+        let mut cfg = config();
+        cfg.auto_reconnect = true;
+        cfg.backoff = vec![Duration::from_secs(30)];
+        let mut r = Rig::new(cfg);
+        r.cmd(Command::SetActive(false));
+        r.cmd(Command::Connect);
+        r.events();
+        let mut waits = Vec::new();
+        for _ in 0..FAST_FAILURE_ATTEMPTS + 2 {
+            r.orders();
+            r.feed(Input::Closed { reason: "no address".into(), condition: None });
+            let evs = r.notable();
+            let wait = evs.iter().find_map(|e| match e {
+                Event::ConnError { retry_in, .. } => Some(*retry_in),
+                _ => None,
+            });
+            let wait = wait.expect("a ConnError with its wait");
+            waits.push(wait);
+            r.advance(wait);
+        }
+        let short = FAST_FAILURE_ATTEMPTS as usize;
+        assert!(waits[..short].iter().all(|w| *w == FAST_FAILURE_WAIT), "{waits:?}");
+        assert!(waits[short..].iter().all(|w| *w == Duration::from_secs(30)), "{waits:?}");
+    }
+
+    #[test]
+    fn away_the_offline_hedge_is_long_and_coming_back_shortens_it() {
+        let mut cfg = config();
+        cfg.auto_reconnect = true;
+        let mut r = Rig::new(cfg);
+        r.cmd(Command::Connect);
+        r.ready_fresh("sid-1");
+        r.cmd(Command::SetActive(false));
+        r.feed(Input::Closed { reason: "gone".into(), condition: None });
+        r.orders();
+        r.events();
+        assert!(r.cmd(Command::SetOnline(false)));
+        assert_eq!(r.s.status(r.now()).state, "offline");
+        assert_eq!(r.sleep(), Some(OFFLINE_RETRY_AWAY), "the away hedge");
+        assert!(r.cmd(Command::SetActive(true)));
+        assert_eq!(r.sleep(), Some(OFFLINE_RETRY), "back in front: the short hedge");
     }
 
     #[test]
