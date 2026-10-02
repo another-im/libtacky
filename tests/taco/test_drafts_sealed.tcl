@@ -1,9 +1,11 @@
 # Drafts sealed to the account's own devices (chatsync.tcl): each device's
 # drafts key published signed by its OMEMO identity, a draft sealed only to
-# the keys that verify under an identity OMEMO trusts for a device of ours,
-# opened by every one of them and by nobody else, a device without an OMEMO
-# identity keeping its drafts to itself, and the plaintext items of older
-# clients still read.
+# the keys that verify under an identity OMEMO trusts for a device of ours
+# and signed by the publishing device's identity, opened by every one of
+# them and by nobody else, applied only when that signature verifies under
+# a device of ours OMEMO trusts (so the server, which holds every drafts
+# key, cannot plant one), a device without an OMEMO identity keeping its
+# drafts to itself, and the plaintext items of older clients ignored.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -78,14 +80,28 @@ test draft-is-sealed-and-opens-on-another-own-device \
             [::drafts_h::open bob@example.com $draft $me]
     } -result {urn:another-im:drafts:1 0 1 {secret plans} {secret plans}}
 
-test draft-sealed-by-another-own-device-is-applied \
-    {a newer draft another device of ours sealed to this one is opened and applied} \
+test draft-is-signed-by-the-publishing-devices-identity \
+    {the published item carries a signature by this device's OMEMO identity over the item as it went out} \
     {*}$ds_env -body {
         ::drafts_h::up $::_client $acc laptop
+        tacky chats draft -acc $acc -jid bob@example.com -text "secret plans"
+        ::drafts_h::settle $acc
+        set draft [::drafts_h::stored $acc bob@example.com]
         set me [::drafts_h::self $::_client]
+        set h [$::_client omemo handle]
+        lassign [::taco::drafts::signature $acc bob@example.com [::drafts_h::stamp $draft] $draft] by msg sig
+        list [expr {$by == [dict get $me dev]}] [string length $sig] \
+            [tacky::omemo::verify_device_label $h $acc $by $msg $sig] \
+            [tacky::omemo::verify_device_label $h $acc $by [string replace $msg end end x] $sig]
+    } -result {1 64 ok bad}
+
+test draft-sealed-and-signed-by-another-own-device-is-applied \
+    {a newer draft another device of ours sealed to this one and signed is opened and applied} \
+    {*}$ds_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
         set ts [expr {([clock seconds] + 5) * 1000000 + 42}]
-        set draft [::taco::drafts::seal bob@example.com $ts "from the phone" \
-            [list [list [dict get $me dev] [dict get $me pub]]]]
+        set draft [::drafts_h::fromOther $::_client $other bob@example.com $ts "from the phone"]
         ::drafts_h::event $::_client $acc $NS_DRAFT bob@example.com $draft
         list [ds_texts] $::draft_events \
             [expr {[dict get [tacky chats drafts -acc $acc] bob@example.com ts] == $ts}]
@@ -207,14 +223,76 @@ test draft-without-an-omemo-identity-stays-on-this-device \
             [llength [lsearch -all -glob $::ds_log "*secret plans*"]]
     } -result {0 {bob@example.com {secret plans} carol@example.com more} 1 0}
 
+test draft-sealed-but-not-signed-is-refused \
+    {a draft sealed to this device that carries no signature, as the server could plant one, is refused with no event and one fixed reason logged} \
+    {*}$ds_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        set ts [expr {([clock seconds] + 5) * 1000000}]
+        set draft [::drafts_h::unsigned [::drafts_h::fromOther $::_client $other boss@corp.example $ts "I resign."]]
+        ::drafts_h::event $::_client $acc $NS_DRAFT boss@corp.example $draft
+        list [ds_texts] $::draft_events [llength [xsearch $draft sig]] \
+            [lsearch -all -inline -glob $::ds_log "chatsync: draft for boss@corp.example refused: *"] \
+            [llength [lsearch -all -glob $::ds_log "*I resign*"]]
+    } -result {{} {} 0 {{chatsync: draft for boss@corp.example refused: not signed}} 0}
+
+test draft-signed-by-an-identity-we-do-not-hold-is-refused \
+    {a sealed draft signed by an identity that is not the one OMEMO holds for that device of ours, or for no device of ours, is refused} \
+    {*}$ds_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        set me [::drafts_h::self $::_client]
+        set to [list [list [dict get $me dev] [dict get $me pub]]]
+        set ts [expr {([clock seconds] + 5) * 1000000}]
+        # Claims to be device 777, whose identity we hold: another key.
+        set impostor [tacky::omemo::new $acc 777 10 [clock seconds]]
+        ::drafts_h::event $::_client $acc $NS_DRAFT bob@example.com \
+            [::taco::drafts::seal bob@example.com $ts "planted" $to $impostor]
+        # A device id we hold no identity for at all.
+        set stranger [tacky::omemo::new $acc 888 10 [clock seconds]]
+        ::drafts_h::event $::_client $acc $NS_DRAFT carol@example.com \
+            [::taco::drafts::seal carol@example.com $ts "planted" $to $stranger]
+        tacky::omemo::close $impostor
+        tacky::omemo::close $stranger
+        list [ds_texts] $::draft_events \
+            [lsearch -all -inline -glob $::ds_log "chatsync: draft for *example.com refused: *"]
+    } -result {{} {} {{chatsync: draft for bob@example.com refused: the signature does not verify under a device of ours} {chatsync: draft for carol@example.com refused: the signature does not verify under a device of ours}}}
+
+test draft-signed-by-an-untrusted-own-device-is-refused \
+    {a sealed draft signed by an own device the user marked untrusted is refused, though its signature verifies} \
+    {*}$ds_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        tacky::omemo::set_trust [$::_client omemo handle] $acc 777 untrusted
+        set ts [expr {([clock seconds] + 5) * 1000000}]
+        ::drafts_h::event $::_client $acc $NS_DRAFT bob@example.com \
+            [::drafts_h::fromOther $::_client $other bob@example.com $ts "from a lost phone"]
+        list [ds_texts] $::draft_events \
+            [lsearch -all -inline -glob $::ds_log "chatsync: draft for bob@example.com refused: *"]
+    } -result {{} {} {{chatsync: draft for bob@example.com refused: signed by a device of ours that is not trusted}}}
+
+test draft-with-a-recipient-added-after-signing-is-refused \
+    {a sealed draft whose key list was added to after it was signed is refused: the signature covers the recipients} \
+    {*}$ds_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        set ts [expr {([clock seconds] + 5) * 1000000}]
+        set draft [::drafts_h::fromOther $::_client $other bob@example.com $ts "from the phone"]
+        set extra [lindex [xsearch $draft key] 0]
+        dict set extra attrs rid 999
+        dict lappend draft children $extra
+        ::drafts_h::event $::_client $acc $NS_DRAFT bob@example.com $draft
+        list [ds_texts] $::draft_events \
+            [lsearch -all -inline -glob $::ds_log "chatsync: draft for bob@example.com refused: *"]
+    } -result {{} {} {{chatsync: draft for bob@example.com refused: the signature does not verify under a device of ours}}}
+
 test draft-sealed-with-a-tampered-ciphertext-is-refused \
     {a sealed draft whose ciphertext was altered is not applied} \
     {*}$ds_env -body {
+        set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
-        set me [::drafts_h::self $::_client]
         set ts [expr {([clock seconds] + 5) * 1000000}]
-        set draft [::taco::drafts::seal bob@example.com $ts "real" \
-            [list [list [dict get $me dev] [dict get $me pub]]]]
+        set draft [::drafts_h::fromOther $::_client $other bob@example.com $ts "real"]
         set payload [lindex [xsearch $draft payload] 0]
         binary scan [binary decode base64 [xsearch $payload -get body]] c* vals
         lset vals 0 [expr {([lindex $vals 0] ^ 1) & 0xff}]
@@ -222,6 +300,7 @@ test draft-sealed-with-a-tampered-ciphertext-is-refused \
         set tampered [j draft -ns $NS_SEALED -ts [xsearch $draft -get @ts] -usec [xsearch $draft -get @usec] {
             j payload -iv [xsearch $payload -get @iv] -body $bad
             xsearch $draft key -script k { j #as-is $k }
+            xsearch $draft sig -script k { j #as-is $k }
         }]
         ::drafts_h::event $::_client $acc $NS_DRAFT bob@example.com $tampered
         list [ds_texts] $::draft_events
@@ -230,11 +309,10 @@ test draft-sealed-with-a-tampered-ciphertext-is-refused \
 test draft-sealed-with-a-moved-stamp-or-chat-is-refused \
     {a sealed draft replayed under a newer stamp or another chat does not open} \
     {*}$ds_env -body {
+        set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
-        set me [::drafts_h::self $::_client]
         set ts [expr {([clock seconds] + 5) * 1000000}]
-        set draft [::taco::drafts::seal bob@example.com $ts "for bob" \
-            [list [list [dict get $me dev] [dict get $me pub]]]]
+        set draft [::drafts_h::fromOther $::_client $other bob@example.com $ts "for bob"]
         ::drafts_h::event $::_client $acc $NS_DRAFT carol@example.com $draft
         set later [j draft -ns $NS_SEALED -ts [xsearch $draft -get @ts] -usec 999999 {
             foreach c [dict get $draft children] { j #as-is $c }
@@ -244,31 +322,36 @@ test draft-sealed-with-a-moved-stamp-or-chat-is-refused \
     } -result {{} {}}
 
 test draft-sealed-for-other-devices-only-is-left-alone \
-    {a sealed draft with no key for this device changes nothing here} \
+    {a sealed draft with no key for this device changes nothing here, and is no refusal} \
     {*}$ds_env -body {
+        set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
         tacky chats draft -acc $acc -jid bob@example.com -text "mine"
-        set other [::drafts_h::other $acc 777]
         set ts [expr {([clock seconds] + 5) * 1000000}]
         set draft [::taco::drafts::seal bob@example.com $ts "not for you" \
-            [list [list 777 [dict get $other pub]]]]
+            [list [list 777 [dict get $other pub]]] [dict get $other h]]
         set ::draft_events {}
         ::drafts_h::event $::_client $acc $NS_DRAFT bob@example.com $draft
-        list [ds_texts] $::draft_events
-    } -result {{bob@example.com mine} {}}
+        list [ds_texts] $::draft_events \
+            [llength [lsearch -all -glob $::ds_log "chatsync: draft for * refused: *"]] \
+            [llength [lsearch -all -glob $::ds_log "chatsync: draft for bob@example.com not readable here: *"]]
+    } -result {{bob@example.com mine} {} 0 1}
 
-test draft-legacy-plaintext-item-is-replaced-by-a-sealed-one \
-    {an older client's plaintext item is still read, and saving the draft here replaces it with a sealed item} \
+test draft-legacy-plaintext-item-is-ignored \
+    {an older client's plaintext item is not read (the server could have written it), said once, without its text; saving the chat's draft here replaces it with a sealed item} \
     {*}$ds_env -body {
         ::drafts_h::up $::_client $acc laptop
         set stamp [clock format [expr {[clock seconds] + 5}] -format "%Y-%m-%dT%H:%M:%SZ" -gmt 1]
-        set legacy [j draft -ns $NS_DRAFT -ts $stamp { j body -body "old client" }]
+        set legacy [j draft -ns $NS_DRAFT -ts $stamp { j body -body "I resign." }]
         ::drafts_srv put $acc $NS_DRAFT bob@example.com $legacy
         ::drafts_h::event $::_client $acc $NS_DRAFT bob@example.com $legacy
-        set read [ds_texts]
-        tacky chats draft -acc $acc -jid bob@example.com -text "old client, edited"
+        ::drafts_h::event $::_client $acc $NS_DRAFT carol@example.com $legacy
+        set read [list [ds_texts] $::draft_events]
+        tacky chats draft -acc $acc -jid bob@example.com -text "my own words"
         ::drafts_h::settle $acc
         set draft [::drafts_h::stored $acc bob@example.com]
-        list $read [dict get $draft ns] [llength [xsearch $draft body]] \
+        list $read [llength [lsearch -all -glob $::ds_log "chatsync: a plaintext draft item*ignored*"]] \
+            [llength [lsearch -all -glob $::ds_log "*I resign*"]] \
+            [dict get $draft ns] [llength [xsearch $draft body]] \
             [::drafts_h::open bob@example.com $draft [::drafts_h::self $::_client]]
-    } -result {{bob@example.com {old client}} urn:another-im:drafts:1 0 {old client, edited}}
+    } -result {{{} {}} 1 0 urn:another-im:drafts:1 0 {my own words}}

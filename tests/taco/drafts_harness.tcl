@@ -130,6 +130,27 @@ proc ::drafts_h::stamp {draft} {
     expr {$secs * 1000000 + [xsearch $draft -get @usec]}
 }
 
+# A draft for $chat at $ts (microseconds) as the other device $o (from
+# `other`) publishes it: sealed to this client's device and to $o, signed
+# by $o's OMEMO identity.
+proc ::drafts_h::fromOther {client o chat ts text} {
+    set me [self $client]
+    ::taco::drafts::seal $chat $ts $text \
+        [list [list [dict get $me dev] [dict get $me pub]] [list [dict get $o dev] [dict get $o pub]]] \
+        [dict get $o h]
+}
+
+# $draft with its <sig/> left out, as a device of v0.9.9-alpha3 (or the
+# server) would write it.
+proc ::drafts_h::unsigned {draft} {
+    set kept {}
+    foreach c [dict get $draft children] {
+        if {[dict get $c tag] ne "sig"} { lappend kept $c }
+    }
+    dict set draft children $kept
+    return $draft
+}
+
 # $draft opened as device $o ({dev priv ...}) would open it.
 proc ::drafts_h::open {chat draft o} {
     ::taco::drafts::open $chat [stamp $draft] $draft [dict get $o dev] [dict get $o priv]

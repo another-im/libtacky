@@ -3,7 +3,8 @@
 # applied when newer, `message send` clearing the draft. The account comes
 # up with an OMEMO identity, so what it publishes is sealed to this device
 # (test_drafts_sealed.tcl has the sealing itself); the items fed in from
-# "another device" are the plaintext :0 ones older clients still write.
+# "another device" are sealed to this one and signed by a second device of
+# the account, the phone (777), whose identity the client holds.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -18,6 +19,7 @@ set drafts_env [tacky_env -mock conn -account $acc -extra-setup {
         lappend ::draft_events [list [dict get $ev -jid] [dict get $ev -text] \
             [expr {[dict get $ev -ts] > 0}]]
     }}}
+    set ::phone [::drafts_h::other $::acc 777]
     ::drafts_h::up $::_client $::acc laptop
     $::_client conn clear
 } -extra-cleanup {
@@ -41,21 +43,30 @@ proc draft_iqs {} {
     return $out
 }
 
+# The draft the phone would publish for $jid, stamped $secs and $usec:
+# sealed to this device, signed by the phone. A usec that is not 0-999999
+# goes on the item as given, signed over the whole second, which is what a
+# reader counts such a stamp as.
+proc draft_from_phone {jid text secs usec} {
+    set ts [expr {$secs * 1000000}]
+    if {[regexp {^[0-9]{1,6}$} $usec]} { incr ts [scan $usec %d] }
+    set draft [::drafts_h::fromOther $::_client $::phone $jid $ts $text]
+    dict set draft attrs usec $usec
+    return $draft
+}
+
+# The item fed as an event, stamped the second and its microseconds.
+proc draft_remote_us {jid text secs usec} {
+    ::drafts_h::event $::_client $::acc $::NS_DRAFT $jid [draft_from_phone $jid $text $secs $usec]
+}
+
 proc draft_remote {jid text {stamp ""}} {
     if {$stamp eq ""} {
-        set stamp [clock format [expr {[clock seconds] + 5}] -format "%Y-%m-%dT%H:%M:%SZ" -gmt 1]
+        set secs [expr {[clock seconds] + 5}]
+    } else {
+        set secs [clock scan $stamp -format "%Y-%m-%dT%H:%M:%SZ" -gmt 1]
     }
-    $::_client conn feed [j message -from $::acc -type headline {
-        j event -ns http://jabber.org/protocol/pubsub#event {
-            j items -node $::NS_DRAFT {
-                j item -id $jid {
-                    j draft -ns $::NS_DRAFT -ts $stamp {
-                        j body -body $text
-                    }
-                }
-            }
-        }
-    }]
+    draft_remote_us $jid $text $secs 0
 }
 
 proc draft_remote_retract {jid} {
@@ -168,9 +179,8 @@ test draft-ready-reads-the-node {connecting reads the drafts node and applies it
                     j pubsub -ns http://jabber.org/protocol/pubsub {
                         j items -node $::NS_DRAFT {
                             j item -id carol@example.com {
-                                j draft -ns $::NS_DRAFT -ts 2030-01-01T00:00:00Z {
-                                    j body -body "from the server"
-                                }
+                                j #as-is [draft_from_phone carol@example.com "from the phone" \
+                                    [clock scan 2030-01-01T00:00:00Z -format "%Y-%m-%dT%H:%M:%SZ" -gmt 1] 0]
                             }
                         }
                     }
@@ -178,7 +188,7 @@ test draft-ready-reads-the-node {connecting reads the drafts node and applies it
             }
         }
         list $asked [draft_texts]
-    } -result {1 {carol@example.com {from the server}}}
+    } -result {1 {carol@example.com {from the phone}}}
 
 test draft-send-clears {sending a message clears and retracts the chat's draft} \
     {*}$drafts_env -body {
@@ -195,16 +205,15 @@ test draft-own-echo-after-send-does-not-return \
     {*}$drafts_env -body {
         draft_ready
         tacky chats draft -acc $acc -jid alice@example.com -text "on its way"
-        set stamp ""
+        set item ""
         foreach st [$::_client conn get_written] {
             if {[xsearch $st pubsub publish -get @node] eq $::NS_DRAFT} {
-                set stamp [xsearch $st pubsub publish item draft -get @ts]
+                set item [lindex [xsearch $st pubsub publish item draft] 0]
             }
         }
         $::_client message send -chat alice@example.com -body "on its way"
-        # The publish's own notification, with the stamp it went out with,
-        # lands now.
-        draft_remote alice@example.com "on its way" $stamp
+        # The publish's own notification, the item as it went out, lands now.
+        ::drafts_h::event $::_client $::acc $::NS_DRAFT alice@example.com $item
         set afterEcho [draft_texts]
         # A draft another device writes later still arrives.
         draft_remote alice@example.com "from the phone"
@@ -224,23 +233,6 @@ test drafts-node-purge-clears-every-draft \
         }]
         list [draft_texts] [draft_iqs]
     } -result {{} {}}
-
-# The stamp a draft carries, as an item would: the second and its microseconds.
-proc draft_remote_us {jid text secs usec} {
-    $::_client conn feed [j message -from $::acc -type headline {
-        j event -ns http://jabber.org/protocol/pubsub#event {
-            j items -node $::NS_DRAFT {
-                j item -id $jid {
-                    j draft -ns $::NS_DRAFT \
-                            -ts [clock format $secs -format "%Y-%m-%dT%H:%M:%SZ" -gmt 1] \
-                            -usec $usec {
-                        j body -body $text
-                    }
-                }
-            }
-        }
-    }]
-}
 
 test draft-item-carries-its-microseconds \
     {the published item carries the microseconds within its second beside the RFC 3339 stamp} \
@@ -298,17 +290,8 @@ test draft-from-a-contact-is-refused \
     {a drafts-node event from a contact's PEP is dropped: no draft, no event, nothing written} \
     {*}$drafts_env -body {
         $::_client conn clear
-        $::_client conn feed [j message -from mallory@example.com -type headline {
-            j event -ns http://jabber.org/protocol/pubsub#event {
-                j items -node $::NS_DRAFT {
-                    j item -id alice@example.com {
-                        j draft -ns $::NS_DRAFT -ts 2030-01-01T00:00:00Z {
-                            j body -body "planted"
-                        }
-                    }
-                }
-            }
-        }]
+        ::drafts_h::event $::_client mallory@example.com $::NS_DRAFT alice@example.com \
+            [draft_from_phone alice@example.com "planted" [expr {[clock seconds] + 5}] 0]
         list [draft_texts] $::draft_events [draft_iqs]
     } -result {{} {} {}}
 

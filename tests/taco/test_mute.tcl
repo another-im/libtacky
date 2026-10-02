@@ -157,6 +157,14 @@ test mute-remote-list-drops-the-unlisted \
             [mute_policy bob@example.com]
     } -result {{0 1 {}} {1 1 {}} {1 1 never}}
 
+test mute-remote-entry-that-is-no-chat-jid-is-dropped \
+    {a listed chat whose jid is no chat JID takes no policy (the list goes on to the push server); the rest is applied} \
+    {*}$mute_env -body {
+        mute_remote {{"@@not a jid" 1 0 never} {"" 1 0 never} {bob@example.com 1 0 never} {room@conf.example.com?join 0 1 ""}}
+        list [$::_client chatsync hasPolicy "@@not a jid"] [$::_client chatsync hasPolicy ""] \
+            [lsort [$::_client chatsync policyChats]] [mute_policy bob@example.com]
+    } -result {0 0 {bob@example.com room@conf.example.com?join} {1 0 never}}
+
 test mute-remote-until-in-the-past-is-unmuted {a remote mute already expired reads unmuted} \
     {*}$mute_env -body {
         mute_remote {{bob@example.com 1 1 2001-01-01T00:00:00Z}}

@@ -2057,7 +2057,7 @@ Per-chat mute policy and drafts, synced to our other devices (NOTIFY.md §2-§3)
 
 #### `chats.draft`
 
-Save a chat's draft and publish it sealed to our own devices whose OMEMO identity we trust (never in clear); without an OMEMO identity it stays on this device. An empty text retracts it.
+Save a chat's draft and publish it sealed to our own devices whose OMEMO identity we trust (never in clear) and signed by this device's OMEMO identity; a draft from another device is applied only when its signature verifies under an own device we trust, so the server cannot plant one, and a plaintext item of an older client is ignored. Without an OMEMO identity it stays on this device. An empty text retracts it.
 
 - Kind: request
 - Reply: `string`
@@ -2127,7 +2127,7 @@ Unmute a chat.
 
 #### `chats` event `Draft`
 
-A chat's draft arrived from another device.
+A chat's draft arrived from another of our devices, sealed to this one and signed by that one.
 
 - Since: 0.18.0-alpha1
 
