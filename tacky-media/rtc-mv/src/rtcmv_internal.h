@@ -135,6 +135,15 @@ int       rtcmv_enc_set_bitrate(RtcmvEnc *, int bps);
 int       rtcmv_enc_is_size(const RtcmvEnc *, int w, int h);
 /* The bitrate it runs at now, in bps. */
 int       rtcmv_enc_bitrate(const RtcmvEnc *);
+/* The configuration libvpx runs with: what rtcmv_enc_new tuned, with the
+ * bitrate set_bitrate last applied. A test reads it back; the caller
+ * does not include libvpx's headers for it. */
+struct vpx_codec_enc_cfg;
+const struct vpx_codec_enc_cfg *rtcmv_enc_cfg(const RtcmvEnc *);
+/* The quantizer the last frame was encoded at, on libvpx's 0..63 scale
+ * (the one rc_min/max_quantizer use), as libvpx reports it; -1 when it
+ * does not. */
+int       rtcmv_enc_last_quantizer(RtcmvEnc *);
 
 /* Encode one tightly-packed I420 frame. force_kf != 0 forces a keyframe.
  * emit(data, len, keyframe, ud) is called once per output packet (VP8:
@@ -178,15 +187,27 @@ typedef struct {
     uint64_t resets;             /* decoder torn down + reinited            */
 } RtcmvDecStats;
 void rtcmv_dec_stats(const RtcmvDec *, RtcmvDecStats *out);
+/* Test seam: while > 0 the decoder's (re)init fails, counting down one
+ * per attempt; a reset whose re-init failed is retried on the next frame. */
+extern int rtcmv_dec_fail_init_for_test;
 
 /* Keyframe gate: a dropped frame (reassembly loss) or a decode failure
  * leaves libvpx's reference state stale. The next interframe can still
  * reassemble cleanly and decode without error - it just comes out
  * decoded against the wrong reference, which is corrupted output rather
  * than a caught failure. So once either happens, nothing but a keyframe
- * is let through until one is actually decoded. Plain functions on an
+ * is let through until one is admitted. Plain functions on an
  * atomic_int the caller owns, so the receiver's real state and a test's
- * synthetic one go through the same logic. */
+ * synthetic one go through the same logic.
+ *
+ * The gate opens on admission (the rtc thread) and only shuts on the
+ * decode thread, never opens there. Admission is what the interframes
+ * queued behind a keyframe depend on, so it is where the gate opens; and
+ * a decode that opened it too would reopen it after a loss that came in
+ * between: keyframe K admitted and queued, interframe I2 lost (gate shut,
+ * keyframe asked for), K decoded - and the intact I3, depending on I2,
+ * admitted and decoded against a stale reference: corruption until the
+ * keyframe already asked for lands. */
 static inline int rtcmv_kfgate_admit(atomic_int *need_keyframe, int is_keyframe)
 {
     return is_keyframe || !atomic_load(need_keyframe);
@@ -200,11 +221,11 @@ static inline void rtcmv_kfgate_on_loss(atomic_int *need_keyframe)
 {
     atomic_store(need_keyframe, 1);
 }
-static inline void rtcmv_kfgate_on_decode(atomic_int *need_keyframe,
-                                          int decode_ok, int was_keyframe)
+/* A failed decode (keyframe or not) leaves the reference stale: shut. A
+ * successful one changes nothing, whatever the frame was. */
+static inline void rtcmv_kfgate_on_decode(atomic_int *need_keyframe, int decode_ok)
 {
-    if (!decode_ok)        atomic_store(need_keyframe, 1);
-    else if (was_keyframe) atomic_store(need_keyframe, 0);
+    if (!decode_ok) atomic_store(need_keyframe, 1);
 }
 
 /* ==================================================================== */
@@ -227,11 +248,19 @@ struct RtcmvCam {
     int  w, h, fps;
     RtcmvCamFrameFn cb;
     void *ud;
+    /* Set once (rtcmv_cam_fail) when the backend's capture thread quit on
+     * an error it cannot recover from - the device unplugged - so the
+     * frame callback will not fire again; start refuses such a camera
+     * and the sender says so. The synthetic camera never sets it. */
+    atomic_int failed;
 };
 typedef struct RtcmvCam RtcmvCam;
 
 void rtcmv_cam_list_add(RtcmvCameraList *l, int *cap,
                         const char *name, const char *id, int facing);
+/* A backend's capture thread has stopped for good: logs why, once, and
+ * marks the camera failed. */
+void rtcmv_cam_fail(RtcmvCam *, const char *why);
 
 RtcmvCam *rtcmv_cam_open(const char *device_id, int w, int h, int fps,
                          RtcmvCamFrameFn cb, void *ud);
@@ -239,6 +268,8 @@ void      rtcmv_cam_close(RtcmvCam *);
 int       rtcmv_cam_start(RtcmvCam *);
 int       rtcmv_cam_stop(RtcmvCam *);
 void      rtcmv_cam_geometry(RtcmvCam *, int *w, int *h);
+/* 1 once the camera's capture thread has quit on an error (see failed). */
+int       rtcmv_cam_failed(const RtcmvCam *);
 
 /* Backend enumerate hooks - each translation unit that is linked in
  * contributes; the dispatcher calls whichever exist. Return count added. */

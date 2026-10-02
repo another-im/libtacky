@@ -45,6 +45,15 @@ RtcmvCam *rtcmv_cam_open(const char *device_id, int w, int h, int fps,
 void rtcmv_cam_close(RtcmvCam *c)     { if (c && c->close_fn) c->close_fn(c); }
 int  rtcmv_cam_start(RtcmvCam *c)     { return (c && c->start_fn) ? c->start_fn(c) : -1; }
 int  rtcmv_cam_stop(RtcmvCam *c)      { return (c && c->stop_fn)  ? c->stop_fn(c)  : -1; }
+int  rtcmv_cam_failed(const RtcmvCam *c) { return c ? atomic_load(&c->failed) : 0; }
+
+void rtcmv_cam_fail(RtcmvCam *c, const char *why)
+{
+    if (!c) return;
+    if (!atomic_exchange(&c->failed, 1))
+        RTCMV_ERR("camera stopped delivering frames: %s (reopen it)",
+                  why ? why : "capture thread quit");
+}
 
 void rtcmv_cam_geometry(RtcmvCam *c, int *w, int *h)
 {

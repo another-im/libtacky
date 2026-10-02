@@ -10,6 +10,13 @@
 
 struct RtcmvEnc {
     vpx_codec_ctx_t  ctx;
+    /* The configuration libvpx runs with, kept so a retune can hand it
+     * back whole: vpx_codec_enc_config_set replaces the encoder's entire
+     * config with what it is given (vp8_cx_iface.c: ctx->cfg = *cfg), so
+     * one built afresh from the defaults for a bitrate change would reset
+     * the tuning below for the rest of the call. libvpx also keeps a
+     * pointer to the init-time config in ctx.config.enc. */
+    vpx_codec_enc_cfg_t cfg;
     vpx_image_t      img;          /* wraps caller planes, no copy        */
     int              w, h, fps;
     int              bitrate_kbps;
@@ -29,34 +36,34 @@ RtcmvEnc *rtcmv_enc_new(int w, int h, int fps, int bitrate_bps)
     e->bitrate_kbps = bitrate_bps / 1000;
     if (e->bitrate_kbps < 50) e->bitrate_kbps = 50;
 
-    vpx_codec_enc_cfg_t cfg;
-    if (vpx_codec_enc_config_default(vpx_codec_vp8_cx(), &cfg, 0)) {
+    vpx_codec_enc_cfg_t *cfg = &e->cfg;
+    if (vpx_codec_enc_config_default(vpx_codec_vp8_cx(), cfg, 0)) {
         RTCMV_ERR("vpx enc_config_default failed");
         free(e);
         return NULL;
     }
-    cfg.g_w = (unsigned)w;
-    cfg.g_h = (unsigned)h;
-    cfg.g_timebase.num = 1;
-    cfg.g_timebase.den = fps;
-    cfg.rc_target_bitrate = (unsigned)e->bitrate_kbps;
-    cfg.rc_end_usage = VPX_CBR;
-    cfg.g_pass = VPX_RC_ONE_PASS;
-    cfg.g_lag_in_frames = 0;             /* realtime: no lookahead        */
-    cfg.rc_min_quantizer = 4;
-    cfg.rc_max_quantizer = 56;
-    cfg.rc_buf_initial_sz = 500;
-    cfg.rc_buf_optimal_sz = 600;
-    cfg.rc_buf_sz = 1000;
-    cfg.rc_dropframe_thresh = 0;
-    cfg.rc_resize_allowed = 0;
-    cfg.kf_mode = VPX_KF_AUTO;
-    cfg.kf_min_dist = 0;
-    cfg.kf_max_dist = 300;               /* ~10 s ceiling; PLI drives most */
-    cfg.g_threads = 1;
-    cfg.g_error_resilient = VPX_ERROR_RESILIENT_DEFAULT;
+    cfg->g_w = (unsigned)w;
+    cfg->g_h = (unsigned)h;
+    cfg->g_timebase.num = 1;
+    cfg->g_timebase.den = fps;
+    cfg->rc_target_bitrate = (unsigned)e->bitrate_kbps;
+    cfg->rc_end_usage = VPX_CBR;
+    cfg->g_pass = VPX_RC_ONE_PASS;
+    cfg->g_lag_in_frames = 0;            /* realtime: no lookahead        */
+    cfg->rc_min_quantizer = 4;
+    cfg->rc_max_quantizer = 56;
+    cfg->rc_buf_initial_sz = 500;
+    cfg->rc_buf_optimal_sz = 600;
+    cfg->rc_buf_sz = 1000;
+    cfg->rc_dropframe_thresh = 0;
+    cfg->rc_resize_allowed = 0;
+    cfg->kf_mode = VPX_KF_AUTO;
+    cfg->kf_min_dist = 0;
+    cfg->kf_max_dist = 300;              /* ~10 s ceiling; PLI drives most */
+    cfg->g_threads = 1;
+    cfg->g_error_resilient = VPX_ERROR_RESILIENT_DEFAULT;
 
-    if (vpx_codec_enc_init(&e->ctx, vpx_codec_vp8_cx(), &cfg, 0)) {
+    if (vpx_codec_enc_init(&e->ctx, vpx_codec_vp8_cx(), cfg, 0)) {
         RTCMV_ERR("vpx_codec_enc_init: %s", vpx_codec_error(&e->ctx));
         free(e);
         return NULL;
@@ -82,24 +89,35 @@ void rtcmv_enc_free(RtcmvEnc *e)
 int rtcmv_enc_set_bitrate(RtcmvEnc *e, int bps)
 {
     if (!e || bps < 50000) return -1;
-    /* libvpx applies a runtime bitrate change through a fresh config. */
-    vpx_codec_enc_cfg_t c;
-    if (vpx_codec_enc_config_default(vpx_codec_vp8_cx(), &c, 0)) return -1;
-    c.g_w = (unsigned)e->w;
-    c.g_h = (unsigned)e->h;
-    c.g_timebase.num = 1;
-    c.g_timebase.den = e->fps;
-    c.rc_end_usage = VPX_CBR;
-    c.g_pass = VPX_RC_ONE_PASS;
-    c.g_lag_in_frames = 0;
-    c.g_threads = 1;
-    e->bitrate_kbps = bps / 1000;
-    c.rc_target_bitrate = (unsigned)e->bitrate_kbps;
+    /* libvpx applies a runtime bitrate change through a whole config: the
+     * one it runs with, with only the target changed. Until this was kept,
+     * the first REMB of a call (libwebrtc sends one within seconds) put a
+     * default-built config in its place, which quietly undid the tuning
+     * rtcmv_enc_new set for the rest of the call: rc_max_quantizer 56 ->
+     * 63, the rate-control buffers 500/600/1000 ms -> 4000/5000/6000 and
+     * error resilience off (vp8_change_config takes those from a changed
+     * config; kf_max_dist, also reset to 128, it reads at init only). */
+    vpx_codec_enc_cfg_t c = e->cfg;
+    c.rc_target_bitrate = (unsigned)(bps / 1000);
     if (vpx_codec_enc_config_set(&e->ctx, &c)) {
         RTCMV_WARN("enc_config_set(bitrate): %s", vpx_codec_error(&e->ctx));
         return -1;
     }
+    e->cfg = c;
+    e->bitrate_kbps = (int)c.rc_target_bitrate;
     return 0;
+}
+
+const struct vpx_codec_enc_cfg *rtcmv_enc_cfg(const RtcmvEnc *e)
+{
+    return e ? &e->cfg : NULL;
+}
+
+int rtcmv_enc_last_quantizer(RtcmvEnc *e)
+{
+    int q = -1;
+    if (!e || vpx_codec_control(&e->ctx, VP8E_GET_LAST_QUANTIZER_64, &q)) return -1;
+    return q;
 }
 
 int rtcmv_enc_is_size(const RtcmvEnc *e, int w, int h)

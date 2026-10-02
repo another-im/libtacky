@@ -16,7 +16,7 @@
 
 struct RtcmvDec {
     vpx_codec_ctx_t ctx;
-    int             have_ctx;
+    int             have_ctx;   /* 0 between a reset's destroy and a re-init that worked */
     int             consec_fail;
     RtcmvDecStats   stats;
 
@@ -34,11 +34,20 @@ void rtcmv_dec_stats(const RtcmvDec *d, RtcmvDecStats *out)
     if (d && out) *out = d->stats;
 }
 
+/* Test seam: while > 0, each dec_init_ctx fails (and counts one down),
+ * as vpx_codec_dec_init does out of memory. Nothing but a test sets it. */
+int rtcmv_dec_fail_init_for_test;
+
 static int dec_init_ctx(RtcmvDec *d)
 {
     vpx_codec_dec_cfg_t cfg;
     memset(&cfg, 0, sizeof(cfg));
     cfg.threads = 1;
+    if (rtcmv_dec_fail_init_for_test > 0) {
+        rtcmv_dec_fail_init_for_test--;
+        RTCMV_ERR("vpx_codec_dec_init: failed for the test");
+        return -1;
+    }
     if (vpx_codec_dec_init(&d->ctx, vpx_codec_vp8_dx(), &cfg, 0)) {
         RTCMV_ERR("vpx_codec_dec_init: %s", vpx_codec_error(&d->ctx));
         return -1;
@@ -96,10 +105,22 @@ int rtcmv_dec_frame(RtcmvDec *d, const uint8_t *data, size_t len,
         return -1;
     }
 
+    /* A reset whose re-init failed left no decoder: try again now. Until
+     * this did, every later frame was fed to the destroyed context and
+     * failed, and the reset branch below - guarded on have_ctx - never
+     * ran again, so the receiver stayed blind for the rest of the call. */
+    if (!d->have_ctx) {
+        if (dec_init_ctx(d) != 0) {
+            d->stats.frames_failed++;
+            return -1;
+        }
+        d->stats.resets++;
+    }
+
     if (vpx_codec_decode(&d->ctx, data, (unsigned int)len, NULL, 0)) {
         RTCMV_DBG("vpx_codec_decode: %s", vpx_codec_error(&d->ctx));
         d->stats.frames_failed++;
-        if (++d->consec_fail >= RTCMV_DEC_RESET_AFTER && d->have_ctx) {
+        if (++d->consec_fail >= RTCMV_DEC_RESET_AFTER) {
             RTCMV_WARN("%d consecutive decode failures - resetting VP8 decoder",
                        d->consec_fail);
             vpx_codec_destroy(&d->ctx);

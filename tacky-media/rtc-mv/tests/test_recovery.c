@@ -1,7 +1,10 @@
 /* Loss-recovery behaviour:
  *  1. the VP8 decoder tears down + reinits after a run of failures, and
  *     a fresh keyframe decodes cleanly afterwards;
- *  2. the reassembler keeps asking for keyframes while every start
+ *  2. a reset whose re-init fails (out of memory) is retried on the next
+ *     frame, so the decoder comes back instead of failing every frame
+ *     for the rest of the call;
+ *  3. the reassembler keeps asking for keyframes while every start
  *     packet is being lost, and emits a frame the moment loss stops -
  *     it never wedges.
  */
@@ -94,7 +97,67 @@ static void test_decoder_reset(void)
     printf("test_decoder_reset: OK\n");
 }
 
-/* -- 2. reassembler does not wedge under start-packet loss ---------- */
+/* -- 2. a failed re-init is retried on the next frame ---------------- */
+
+static void test_decoder_reinit_retry(void)
+{
+    RtcmvEnc *e = rtcmv_enc_new(W, H, 15, 200000);
+    assert(e);
+    RtcmvDec *d = rtcmv_dec_new();
+    assert(d);
+
+    uint8_t *kf; size_t kflen;
+    make_keyframe(e, &kf, &kflen);
+    g_dec_frames = 0;
+    assert(rtcmv_dec_frame(d, kf, kflen, on_dec, NULL) == 0);
+    assert(g_dec_frames == 1);
+
+    /* Garbage up to the reset, with the re-init made to fail once: the
+     * old context is gone and no new one came. */
+    uint8_t junk[400];
+    for (size_t i = 0; i < sizeof(junk); i++) junk[i] = (uint8_t)(i * 37 + 9);
+    rtcmv_dec_fail_init_for_test = 1;
+    for (int i = 0; i < 12; i++)
+        assert(rtcmv_dec_frame(d, junk, sizeof(junk), on_dec, NULL) == -1);
+    assert(rtcmv_dec_fail_init_for_test == 0);     /* it was asked */
+    RtcmvDecStats st;
+    rtcmv_dec_stats(d, &st);
+    assert(st.resets == 0 && st.frames_failed == 12);
+
+    /* The next frame re-inits the decoder and decodes. Until the retry,
+     * it and every frame after it went to the destroyed context, and
+     * the reset branch never ran again (it was guarded on having one). */
+    make_keyframe(e, &kf, &kflen);
+    g_dec_frames = 0;
+    assert(rtcmv_dec_frame(d, kf, kflen, on_dec, NULL) == 0);
+    assert(g_dec_frames == 1);
+    rtcmv_dec_stats(d, &st);
+    assert(st.resets == 1 && st.frames_ok == 2);
+
+    /* A retry that fails again fails only that frame; the one after
+     * tries once more. */
+    for (int i = 0; i < 12; i++)
+        rtcmv_dec_frame(d, junk, sizeof(junk), on_dec, NULL);
+    rtcmv_dec_stats(d, &st);
+    assert(st.resets == 2);
+    rtcmv_dec_fail_init_for_test = 2;
+    for (int i = 0; i < 12; i++)
+        rtcmv_dec_frame(d, junk, sizeof(junk), on_dec, NULL);
+    make_keyframe(e, &kf, &kflen);
+    assert(rtcmv_dec_frame(d, kf, kflen, on_dec, NULL) == -1);  /* retry failed */
+    assert(rtcmv_dec_fail_init_for_test == 0);
+    g_dec_frames = 0;
+    assert(rtcmv_dec_frame(d, kf, kflen, on_dec, NULL) == 0);   /* retried */
+    assert(g_dec_frames == 1);
+    rtcmv_dec_stats(d, &st);
+    assert(st.resets == 3);
+
+    rtcmv_dec_free(d);
+    rtcmv_enc_free(e);
+    printf("test_decoder_reinit_retry: OK\n");
+}
+
+/* -- 3. reassembler does not wedge under start-packet loss ---------- */
 
 static int      g_frames;
 static int      g_keyreqs;
@@ -156,6 +219,7 @@ int main(void)
 {
     rtcmvInitLogger(RTCMV_LOG_WARNING, NULL);
     test_decoder_reset();
+    test_decoder_reinit_retry();
     test_reasm_no_wedge();
     printf("test_recovery: OK\n");
     return 0;

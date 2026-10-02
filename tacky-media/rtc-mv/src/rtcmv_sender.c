@@ -304,6 +304,14 @@ int rtcmv_sender_detach(RtcmvSender *s)
 int rtcmv_sender_start(RtcmvSender *s)
 {
     if (!s || s->track < 0) return -1;
+    /* A camera whose capture thread quit (the device unplugged) delivers
+     * nothing more; starting it again is refused, so the caller knows to
+     * reopen rather than wait on a black picture. */
+    if (s->cam && rtcmv_cam_failed(s->cam)) {
+        RTCMV_ERR("camera %s has stopped; reopen it",
+                  s->cfg.device_id ? s->cfg.device_id : "(default)");
+        return -1;
+    }
     atomic_store(&s->started, 1);
     if (s->cam) return rtcmv_cam_start(s->cam);
     return 0;

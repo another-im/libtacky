@@ -60,6 +60,8 @@ endif()
 
 if(NOT RTCMV_CORE_ONLY)
   _rtcmv_add_test(test_vp8_roundtrip   TIMEOUT 30)
+  # A bitrate retune keeps the encoder's tuning.
+  _rtcmv_add_test(test_enc_retune      TIMEOUT 30)
   _rtcmv_add_test(test_recovery        TIMEOUT 30)
   _rtcmv_add_test(test_camera_enumerate TIMEOUT 10)
   _rtcmv_add_test(test_loopback        TIMEOUT 30)
