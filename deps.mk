@@ -1103,6 +1103,10 @@ INTEGRATION_SERVER ?=
 INTEGRATION_CA     ?=
 INTEGRATION_HOST   ?=
 INTEGRATION_SUITES ?=
+# The suites share the server's accounts and PEP nodes, so they run one at
+# a time (tests/run.tcl -integration, 144893b: a parallel run failed 50 of
+# 77); INTEGRATION_JOBS=N asks for N at once all the same.
+INTEGRATION_JOBS   ?=
 .PHONY: test-integration
 test-integration: another-tacky
 	@case "$(INTEGRATION_SERVER)" in prosody|ejabberd) ;; \
@@ -1111,7 +1115,7 @@ test-integration: another-tacky
 	  echo "test-integration: INTEGRATION_CA=<pem> is the server certificate's PEM" >&2; exit 2; }
 	cd $(TACKY_DIR) && XMPP_SERVER=$(INTEGRATION_SERVER) SPOOF_SSL_CERT=$(abspath $(INTEGRATION_CA)) \
 	    $(if $(INTEGRATION_HOST),XMPP_CONNECT_HOST=$(INTEGRATION_HOST)) \
-	    $(TCLSH9) tests/run.tcl -v -j $(JOBS) -integration $(INTEGRATION_SUITES)
+	    $(TCLSH9) tests/run.tcl -v $(if $(INTEGRATION_JOBS),-j $(INTEGRATION_JOBS)) -integration $(INTEGRATION_SUITES)
 
 ## test-tk-example: the reference Tk client (examples/tacky-tk, 2026-09-29) comes up
 ##   under Xvfb, takes an account and draws a chat with no server; skipped
