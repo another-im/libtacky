@@ -1572,6 +1572,14 @@ snit::type taco_muc {
         if {$type_ eq "chat" && [jid valid $from] && [jid resource $from] ne ""} {
         set roomJid [jid norm [jid bare $from]]
             if {[info exists Rooms($roomJid)] && [dict get $Rooms($roomJid) joined]} {
+                # An OMEMO private message is omemo's (its OnMessage reads
+                # it as the occupant's, through the sessions of the 1:1
+                # chat), whatever body stands beside its ciphertext: every
+                # OMEMO message carries XEP-0384's fallback body now, so a
+                # body is no longer the sign of a plaintext PM, and taking
+                # one here filed the fallback text as the message and left
+                # the ciphertext for the archive path.
+                if {[$client omemo FindEncrypted $stanza] ne ""} { return 0 }
                 set nick [jid resource $from]
                 set bodyText [xsearch $stanza body -get body]
                 if {$bodyText ne ""} {

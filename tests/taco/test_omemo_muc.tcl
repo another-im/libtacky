@@ -789,7 +789,10 @@ proc ::t::pm {h real nick text p} {
     set r [tacky::omemo::encrypt $h $p [list $JBARE] [encoding convertto utf-8 $pt]]
     if {[dict get $r status] ne "ok"} { error "cannot encrypt: $r" }
     tacky::omemo::pending_clear $h
+    # The fallback body every OMEMO message carries (XEP-0384 §4.7, what
+    # Conversations and Gajim send and what BuildMessageStanza writes).
     return [j message -from $ROOM/$nick -to $JFULL -type chat -id pm[incr ::t::seq] {
+        j body -body $::taco::omemo::FALLBACK_BODY
         j #as-is [::taco::omemo::encToNode [dict get $r enc]]
         j store -ns urn:xmpp:hints
         j x -ns http://jabber.org/protocol/muc#user
@@ -817,6 +820,25 @@ foreach ::p {legacy v2} {
         } -result {{{psst omemo}} {} {} {}}
 }
 unset ::p
+
+# A PM with the fallback body beside its ciphertext was muc's: its PM branch
+# took any body for a plaintext PM, filed the fallback text as the message
+# and handed the ciphertext to the archive path, which read it as an
+# occupant-id-only, MAM message (no live <DecryptFailed>, heals and key
+# exchange answers parked for a query end that never came).
+test omemo-muc-private-message-with-the-fallback-body-is-decrypted-live {a room's private message that carries the XEP-0384 fallback body beside its ciphertext is decrypted live as the occupant's, and the fallback text is never filed} \
+    {*}$::t::common -body {
+        ::t::privateRoom legacy
+        ::t::learnJuliet $::t::H($::t::ROMEO,11) legacy
+        c conn clear
+        set s [::t::pm $::t::H($::t::ROMEO,11) $::t::ROMEO romeo "psst" legacy]
+        c conn feed $s
+        ::t::settle
+        list [xsearch $s body -get body] \
+            [lmap r [c message messagestore rows $::t::ROOM/romeo] {dict get $r body}] \
+            [::t::events <DecryptFailed>] \
+            [expr {[llength [c conn get_written]] > 0}]
+    } -result [list $::taco::omemo::FALLBACK_BODY {psst} {} 1]
 
 test omemo-muc-private-message-from-an-unnamed-occupant {a private message from an occupant whose real JID the room never gave is a placeholder and a <DecryptFailed>, decrypted as nobody} \
     {*}$::t::common -body {
