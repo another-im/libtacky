@@ -398,8 +398,9 @@ pub struct Stream {
     /// them: what XEP-0474's hash in the SCRAM server-first is checked
     /// against.
     sasl_offered: Vec<String>,
-    /// The XEP-0440 channel-binding types the pre-authentication features
-    /// named, `None` when they had no `<sasl-channel-binding/>`.
+    /// The XEP-0440 channel-binding types the features that carried the
+    /// mechanisms named, `None` when they had no `<sasl-channel-binding/>`.
+    /// Read beside the mechanisms alone, and cleared at every restart.
     cb_types: Option<Vec<String>>,
     /// The next challenge is a SCRAM server-first, whose XEP-0474 `h` is
     /// still to be checked.
@@ -926,12 +927,21 @@ impl Stream {
     }
 
     /// Restart the stream: new header, fresh parser (RFC 6120 §4.3.3).
+    ///
+    /// What the last `<stream:features/>` said goes with it: the features
+    /// after the restart are a new offer, and nothing read before STARTTLS
+    /// was the server's to be trusted with. [`Stream::features`] reports
+    /// the new offer and not the old until it arrives; the XEP-0440 list
+    /// and `<sm/>` are read from the new offer alone.
     fn restart(&mut self) {
         self.reader.reset();
         let from = self.header_from();
         let header = self.writer.header(&self.domain, from.as_deref());
         self.out.extend_from_slice(header.as_bytes());
         self.state = State::Opening;
+        self.features.clear();
+        self.sm_offered = false;
+        self.cb_types = None;
     }
 
     /// Queue a stanza. Counts toward `h` once SM is enabled (§4.9).
@@ -1150,19 +1160,15 @@ impl Stream {
         }
 
         self.sm_offered = el.get_child("sm", NS_SM).is_some();
-        if let Some(cb) = el.get_child("sasl-channel-binding", NS_SASL_CB) {
-            self.cb_types = Some(
-                cb.children()
-                    .filter(|c| c.is("channel-binding", NS_SASL_CB))
-                    .filter_map(|c| c.attr("type").map(str::to_owned))
-                    .collect(),
-            );
-        }
 
         // SASL2 first: it is only ever offered before authentication, and
-        // when it is, resume, bind and SM all happen inside it.
+        // when it is, resume, bind and SM all happen inside it. The XEP-0440
+        // types are read from the features that carry the mechanisms, and
+        // from those alone: what another `<stream:features/>` named is not
+        // this offer's.
         if let Some(offer) = el.get_child("authentication", NS_SASL2) {
             let offer = offer.clone();
+            self.cb_types = channel_binding_types(&el);
             self.start_sasl2(&offer, true)?;
             return Ok(self.queued.pop_front());
         }
@@ -1194,10 +1200,12 @@ impl Stream {
                 .filter(|c| c.is("mechanism", NS_SASL))
                 .map(|c| c.text())
                 .collect();
+            self.cb_types = channel_binding_types(&el);
             let mut mech = auth::select_with(
                 &offered,
                 &self.creds,
                 self.channel_binding.clone(),
+                self.end_point.as_deref(),
                 self.encrypted,
                 self.cb_types.as_deref(),
             )?;
@@ -1398,6 +1406,7 @@ impl Stream {
                 &offered,
                 &self.creds,
                 self.channel_binding.clone(),
+                self.end_point.as_deref(),
                 self.encrypted,
                 self.cb_types.as_deref(),
             )?,
@@ -2029,6 +2038,18 @@ fn minidom_escape(s: &str) -> String {
         }
     }
     out
+}
+
+/// The XEP-0440 channel-binding types a `<stream:features/>` names in its
+/// `<sasl-channel-binding/>`, `None` when it has none.
+fn channel_binding_types(features: &Element) -> Option<Vec<String>> {
+    let cb = features.get_child("sasl-channel-binding", NS_SASL_CB)?;
+    Some(
+        cb.children()
+            .filter(|c| c.is("channel-binding", NS_SASL_CB))
+            .filter_map(|c| c.attr("type").map(str::to_owned))
+            .collect(),
+    )
 }
 
 /// The local name of the first child, which is how both stream errors and SASL

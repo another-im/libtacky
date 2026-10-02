@@ -548,11 +548,11 @@ fn a_peer_without_sasl2_still_binds_the_old_way() {
     both_ways(&h);
 }
 
-/// RFC 9266 §4.2: over TLS 1.2 the exporter may be used only when the
-/// extended master secret was negotiated, which rustls does not say. So
-/// nothing is bound to it there -- plain SCRAM, gs2 `n` -- and the token is
-/// asked for under the certificate's hash, which TLS 1.2 binds as well as
-/// 1.3 (RFC 5929 §4).
+/// Over TLS 1.2 SCRAM keeps to the 1.3 exporter it has not got, and a
+/// server that names no XEP-0440 types is taken at its word rather than
+/// guessed to bind the certificate's hash: plain SCRAM, gs2 `n`. The token
+/// is asked for under the certificate's hash, which TLS 1.2 binds as well
+/// as 1.3 (RFC 5929 §4).
 #[test]
 fn over_tls_1_2_nothing_is_bound_to_the_exporter_and_the_token_to_the_certificate() {
     let h = Harness::tls(|c| c.tls12_only = true);
@@ -580,6 +580,62 @@ fn over_tls_1_2_nothing_is_bound_to_the_exporter_and_the_token_to_the_certificat
         other => panic!("{other:?}"),
     }
     h2.expect_ready();
+}
+
+/// XEP-0440: a server that binds `-PLUS` to `tls-server-end-point` alone,
+/// as ejabberd does, gets it bound to its certificate's hash -- over TLS
+/// 1.3, where the exporter is there but not named, and over TLS 1.2, where
+/// the end point is all there is. Alpha3 took unbound SCRAM with gs2 `n`
+/// here, which a man in the middle with an accepted certificate could
+/// arrange by cutting the list down to that one type. The peer verifies
+/// `c=` against its own certificate, so the hash is the one it served.
+#[test]
+fn a_server_naming_only_tls_server_end_point_gets_scram_plus_bound_to_its_certificate() {
+    for tls12 in [false, true] {
+        let h = Harness::tls(|c| {
+            c.tls12_only = tls12;
+            c.channel_binding_types = Some(vec!["tls-server-end-point".into()]);
+        });
+        h.connect(Credentials::new("me", "secret"));
+        match h.peer_sasl2() {
+            PeerEvent::Sasl2 { mechanism, .. } => assert_eq!(mechanism, "SCRAM-SHA-256-PLUS", "tls12={tls12}"),
+            other => panic!("{other:?}"),
+        }
+        match h.peer.wait_for(T, |e| matches!(e, PeerEvent::Scram { .. })) {
+            Some(PeerEvent::Scram { binding }) => assert_eq!(binding.as_deref(), Some("tls-server-end-point")),
+            other => panic!("{other:?}"),
+        }
+        h.expect_ready();
+        both_ways(&h);
+    }
+    // Naming the exporter as well, the exporter is taken: it needs no
+    // certificate file to agree with what was served.
+    let h = Harness::tls(|c| {
+        c.channel_binding_types = Some(vec!["tls-server-end-point".into(), "tls-exporter".into()]);
+    });
+    h.connect(Credentials::new("me", "secret"));
+    match h.peer.wait_for(T, |e| matches!(e, PeerEvent::Scram { .. })) {
+        Some(PeerEvent::Scram { binding }) => assert_eq!(binding.as_deref(), Some("tls-exporter")),
+        other => panic!("{other:?}"),
+    }
+    h.expect_ready();
+}
+
+/// A list naming only a type this stream cannot compute is an edited list,
+/// or a server this client cannot bind to: refused before any proof goes
+/// out, never answered with unbound SCRAM.
+#[test]
+fn a_server_naming_only_a_binding_this_stream_lacks_is_refused() {
+    let h = Harness::tls(|c| c.channel_binding_types = Some(vec!["tls-unique".into()]));
+    h.connect(Credentials::new("me", "secret"));
+    match h.next_matching(Harness::terminal) {
+        Some(Event::AuthError { reason, .. }) => assert!(reason.contains("tls-unique"), "{reason}"),
+        other => panic!("expected the login refused, got {other:?}"),
+    }
+    assert!(
+        h.peer.drain().iter().all(|e| !matches!(e, PeerEvent::Sasl2 { .. })),
+        "no <authenticate/> was ever sent"
+    );
 }
 
 /// A device holding only an `-EXPR` token (linked by QR code, no password)

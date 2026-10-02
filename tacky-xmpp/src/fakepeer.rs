@@ -40,7 +40,9 @@ use sasl::common::Password;
 use sasl::common::scram::{ScramProvider, Sha256};
 
 use crate::auth::{ht_initiator, ht_responder};
-use crate::stream::{NS_BIND, NS_BIND2, NS_CARBONS, NS_FAST, NS_SASL, NS_SASL2, NS_SASL_UPGRADE, NS_SCRAM_UPGRADE, NS_SM};
+use crate::stream::{
+    NS_BIND, NS_BIND2, NS_CARBONS, NS_FAST, NS_SASL, NS_SASL2, NS_SASL_CB, NS_SASL_UPGRADE, NS_SCRAM_UPGRADE, NS_SM,
+};
 
 /// The salt the peer hands an XEP-0480 upgrade task.
 const UPGRADE_SALT: &[u8] = b"upgrade-salt-for-tests";
@@ -184,10 +186,16 @@ pub struct PeerConfig {
     /// with a token without first asking for one. Any `HT-SHA-256-*`
     /// mechanism the peer can bind on this connection is accepted for them.
     pub fast_tokens: Vec<String>,
-    /// Speak TLS 1.2 and nothing later: a server where RFC 9266's exporter
-    /// may not be used (the client cannot tell whether the extended master
-    /// secret was negotiated), and where `tls-server-end-point` still is.
+    /// Speak TLS 1.2 and nothing later: a server where the client binds
+    /// SCRAM to no exporter (it keeps to the 1.3 one), and where
+    /// `tls-server-end-point` still is.
     pub tls12_only: bool,
+    /// Name these XEP-0440 channel-binding types in a
+    /// `<sasl-channel-binding/>` beside the mechanisms, once TLS is up
+    /// (`tls-server-end-point` alone is what ejabberd names; `tls-exporter`
+    /// and `tls-unique` are the others a client knows). `None`, the
+    /// default, names nothing, as a server without XEP-0440 does.
+    pub channel_binding_types: Option<Vec<String>>,
     /// Rotate FAST tokens: every token login is answered with a new token
     /// in the `<success/>`, unasked (XEP-0484 §3.3), and the token used is
     /// forgotten, so presenting it again is refused.
@@ -224,6 +232,7 @@ impl Default for PeerConfig {
             offer_fast: false,
             fast_tokens: Vec::new(),
             tls12_only: false,
+            channel_binding_types: None,
             rotate_tokens: false,
             offer_upgrades: Vec::new(),
         }
@@ -297,6 +306,13 @@ pub enum PeerEvent {
         task: String,
         /// The hash matched the peer's own.
         ok: bool,
+    },
+    /// The client opened a SCRAM exchange that the peer answered: the
+    /// channel-binding type its gs2 header named (`tls-exporter` or
+    /// `tls-server-end-point`), `None` under the unbound mechanism.
+    Scram {
+        /// The binding, as the client's gs2 header named it.
+        binding: Option<String>,
     },
     /// Authentication succeeded.
     Authenticated,
@@ -810,6 +826,15 @@ fn serve_one(
                             if shared.cfg.offer_sasl2 {
                                 feats.push_str(&sasl2_feature(&shared.cfg, plus));
                             }
+                            if let Some(types) = &shared.cfg.channel_binding_types {
+                                let named: String = types
+                                    .iter()
+                                    .map(|t| format!("<channel-binding type='{t}'/>"))
+                                    .collect();
+                                feats.push_str(&format!(
+                                    "<sasl-channel-binding xmlns='{NS_SASL_CB}'>{named}</sasl-channel-binding>"
+                                ));
+                            }
                         }
                         // Two writes, not one: a WebSocket frame must hold
                         // exactly one element (RFC 7395), and in `Open` framing
@@ -900,19 +925,20 @@ fn serve_one(
                                 ));
                                 continue;
                             }
-                            let Some(exporter) = scram_binding(el.attr("mechanism").unwrap_or(""), &sock, &shared.cfg)
+                            let Some(bindings) = scram_binding(el.attr("mechanism").unwrap_or(""), &sock, &shared.cfg)
                             else {
                                 out!(format!("<failure xmlns='{NS_SASL}'><invalid-mechanism/></failure>"));
                                 continue;
                             };
                             let first = BASE64_STANDARD.decode(el.text().trim()).unwrap_or_default();
-                            let mut s = ScramServer::new(&shared.cfg.username, &shared.cfg.password, exporter);
+                            let mut s = ScramServer::new(&shared.cfg.username, &shared.cfg.password, bindings);
                             match s.first(&first) {
                                 Some(server_first) => {
                                     out!(format!(
                                         "<challenge xmlns='{NS_SASL}'>{}</challenge>",
                                         BASE64_STANDARD.encode(server_first)
                                     ));
+                                    let _ = events.send(PeerEvent::Scram { binding: s.binding_type() });
                                     scram = Some(s);
                                     phase = Phase::ScramFinal;
                                 }
@@ -973,14 +999,15 @@ fn serve_one(
                                 .get_child("initial-response", NS_SASL2)
                                 .and_then(|i| BASE64_STANDARD.decode(i.text().trim()).ok())
                                 .unwrap_or_default();
-                            if let Some(exporter) = scram_binding(&mechanism, &sock, &shared.cfg) {
-                                let mut s = ScramServer::new(&shared.cfg.username, &shared.cfg.password, exporter);
+                            if let Some(bindings) = scram_binding(&mechanism, &sock, &shared.cfg) {
+                                let mut s = ScramServer::new(&shared.cfg.username, &shared.cfg.password, bindings);
                                 match s.first(&initial) {
                                     Some(server_first) => {
                                         out!(format!(
                                             "<challenge xmlns='{NS_SASL2}'>{}</challenge>",
                                             BASE64_STANDARD.encode(server_first)
                                         ));
+                                        let _ = events.send(PeerEvent::Scram { binding: s.binding_type() });
                                         scram = Some(s);
                                         sasl2_req = Some(req);
                                         phase = Phase::Sasl2ScramFinal;
@@ -1566,14 +1593,22 @@ fn scram_plus_mechanism(plus: bool) -> &'static str {
 }
 
 /// What a SCRAM mechanism name binds to on this socket: `Some(None)` for
-/// plain `SCRAM-SHA-256`, `Some(Some(exporter))` for `-PLUS` on a TLS socket,
-/// and `None` for anything the peer does not offer -- `-PLUS` on plain TCP
-/// included, since it was never in the features there.
+/// plain `SCRAM-SHA-256`, `Some(Some(bindings))` for `-PLUS` on a TLS
+/// socket -- the exporter and the certificate's hash, the client's gs2
+/// header choosing between them -- and `None` for anything the peer does
+/// not offer: `-PLUS` on plain TCP included, since it was never in the
+/// features there.
 #[allow(clippy::option_option)]
-fn scram_binding(mechanism: &str, sock: &PeerSock, cfg: &PeerConfig) -> Option<Option<Vec<u8>>> {
+fn scram_binding(mechanism: &str, sock: &PeerSock, cfg: &PeerConfig) -> Option<Option<ScramBindings>> {
     match mechanism {
         "SCRAM-SHA-256" => Some(None),
-        "SCRAM-SHA-256-PLUS" => sock.ht_binding("HT-SHA-256-EXPR", cfg).map(Some),
+        "SCRAM-SHA-256-PLUS" => {
+            sock.tls()?;
+            Some(Some(ScramBindings {
+                exporter: sock.ht_binding("HT-SHA-256-EXPR", cfg),
+                end_point: sock.ht_binding("HT-SHA-256-ENDP", cfg),
+            }))
+        }
         _ => None,
     }
 }
@@ -1693,54 +1728,79 @@ fn starts_stanza(xml: &str) -> bool {
 // server mechanism insists on the `y` gs2 flag, which our client (correctly)
 // does not send when it has no channel binding, so the verification is
 // spelled out here instead. For `-PLUS` the peer holds its own side's
-// `tls-exporter` value and the client's `c=` must be the gs2 header followed
-// by exactly that, which is what makes a binding a binding: a client whose
-// exporter differs (one talking through something that terminated its TLS)
-// is refused even with the right password.
+// `tls-exporter` value and its certificate's hash, and the client's `c=`
+// must be the gs2 header followed by exactly the one that header names,
+// which is what makes a binding a binding: a client whose exporter or
+// certificate differs (one talking through something that terminated its
+// TLS) is refused even with the right password.
+
+/// What this connection can bind `-PLUS` to, as the peer computes it.
+struct ScramBindings {
+    /// RFC 9266's exporter, when the socket can export.
+    exporter: Option<Vec<u8>>,
+    /// RFC 5929's `tls-server-end-point`: the certificate's hash.
+    end_point: Option<Vec<u8>>,
+}
 
 struct ScramServer {
     username: String,
     password: String,
     salt: Vec<u8>,
     iterations: u32,
-    /// The exporter this connection binds to under `-PLUS`; `None` for the
-    /// plain mechanism, where the client must not claim a binding.
-    exporter: Option<Vec<u8>>,
+    /// What this connection binds to under `-PLUS`; `None` for the plain
+    /// mechanism, where the client must not claim a binding.
+    bindings: Option<ScramBindings>,
     /// The gs2 header the client opened with, which `c=` must repeat.
     gs2_header: String,
+    /// The binding data the client's gs2 header chose, which `c=` must
+    /// carry after the header; empty under the plain mechanism.
+    cb_data: Vec<u8>,
     client_first_bare: Vec<u8>,
     server_first: Vec<u8>,
     nonce: String,
 }
 
 impl ScramServer {
-    fn new(username: &str, password: &str, exporter: Option<Vec<u8>>) -> Self {
+    fn new(username: &str, password: &str, bindings: Option<ScramBindings>) -> Self {
         Self {
             username: username.into(),
             password: password.into(),
             salt: b"fixed-salt-for-tests".to_vec(),
             iterations: 4096,
-            exporter,
+            bindings,
             gs2_header: String::new(),
+            cb_data: Vec::new(),
             client_first_bare: Vec::new(),
             server_first: Vec::new(),
             nonce: String::new(),
         }
     }
 
+    /// The channel-binding type the client's gs2 header named, once
+    /// `first` took it; `None` under the plain mechanism.
+    fn binding_type(&self) -> Option<String> {
+        self.gs2_header
+            .strip_prefix("p=")
+            .and_then(|rest| rest.strip_suffix(",,"))
+            .map(str::to_owned)
+    }
+
     /// Consume client-first, produce server-first. `None` refuses.
     fn first(&mut self, msg: &[u8]) -> Option<Vec<u8>> {
         let text = core::str::from_utf8(msg).ok()?;
-        // gs2 header: "p=tls-exporter,," under `-PLUS`, "n,," or "y,,"
-        // (no channel binding either way) under the plain mechanism. A
-        // mismatch either way is refused: a `-PLUS` client that does not
-        // bind, or a plain one that claims to.
+        // gs2 header: "p=tls-exporter,," or "p=tls-server-end-point,,"
+        // under `-PLUS`, naming a binding this connection has; "n,," or
+        // "y,," (no channel binding either way) under the plain mechanism.
+        // A mismatch either way is refused: a `-PLUS` client that does not
+        // bind, or binds to what this connection cannot, or a plain one
+        // that claims to.
         let (gs2, bare) = split_gs2(text)?;
-        let expected_plus = self.exporter.is_some();
-        let claims_plus = gs2 == "p=tls-exporter,,";
-        if expected_plus != claims_plus || !(claims_plus || gs2.starts_with("n,") || gs2.starts_with("y,")) {
-            return None;
-        }
+        self.cb_data = match (&self.bindings, gs2) {
+            (None, g) if g.starts_with("n,") || g.starts_with("y,") => Vec::new(),
+            (Some(b), "p=tls-exporter,,") => b.exporter.clone()?,
+            (Some(b), "p=tls-server-end-point,,") => b.end_point.clone()?,
+            _ => return None,
+        };
         self.gs2_header = gs2.to_owned();
         let mut user = None;
         let mut cnonce = None;
@@ -1774,12 +1834,11 @@ impl ScramServer {
         let (without_proof, proof) = text.rsplit_once(",p=")?;
         let mut nonce_ok = false;
         let mut binding_ok = false;
-        // `c=` is base64(gs2-header || cb-data): the exporter this side
-        // computed under `-PLUS`, nothing under the plain mechanism.
+        // `c=` is base64(gs2-header || cb-data): the binding this side
+        // computed for the header's type under `-PLUS`, nothing under the
+        // plain mechanism.
         let mut expected_c = self.gs2_header.clone().into_bytes();
-        if let Some(exporter) = &self.exporter {
-            expected_c.extend_from_slice(exporter);
-        }
+        expected_c.extend_from_slice(&self.cb_data);
         let expected_c = BASE64_STANDARD.encode(expected_c);
         for part in without_proof.split(',') {
             if let Some(v) = part.strip_prefix("r=") {

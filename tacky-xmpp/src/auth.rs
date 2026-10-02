@@ -10,10 +10,12 @@
 //! a single HMAC each way, small enough to read in one sitting and with a
 //! known-answer test below, and not in the `sasl` crate at all.
 
+use base64::Engine;
+use base64::prelude::BASE64_STANDARD;
 use sasl::client::{Mechanism, MechanismError};
 use sasl::client::mechanisms::{Plain, Scram};
-use sasl::common::ChannelBinding;
-use sasl::common::scram::{ScramProvider, Sha1, Sha256};
+use sasl::common::{ChannelBinding, Password};
+use sasl::common::scram::{generate_nonce, ScramProvider, Sha1, Sha256};
 
 use crate::error::Error;
 
@@ -195,7 +197,7 @@ pub fn select(
     channel_binding: ChannelBinding,
     encrypted: bool,
 ) -> Result<Box<dyn Mechanism + Send>, Error> {
-    select_with(offered, creds, channel_binding, encrypted, None)
+    select_with(offered, creds, channel_binding, None, encrypted, None)
 }
 
 /// The name RFC 5056 gives the binding this data is for.
@@ -207,71 +209,106 @@ pub(crate) fn binding_type(channel_binding: &ChannelBinding) -> Option<&'static 
     }
 }
 
+/// What a `-PLUS` mechanism binds to: the `sasl` crate's own binding (the
+/// exporter, or `tls-unique`), or `tls-server-end-point`, which the crate
+/// has no variant for and [`ScramEndPoint`] carries.
+enum Binding {
+    Crate(ChannelBinding),
+    EndPoint(Vec<u8>),
+}
+
+/// `SCRAM-<S>-PLUS` for `creds`, bound as `binding` says.
+fn scram_plus<S: ScramProvider + Send + 'static>(
+    creds: &Credentials,
+    binding: Binding,
+) -> Result<Box<dyn Mechanism + Send>, Error> {
+    Ok(match binding {
+        Binding::Crate(cb) => Box::new(
+            Scram::<S>::new(creds.username.clone(), creds.password.clone(), cb)
+                .map_err(|e| Error::Auth(format!("{e:?}")))?,
+        ),
+        Binding::EndPoint(hash) => Box::new(ScramEndPoint::<S>::new(&creds.username, &creds.password, hash)?),
+    })
+}
+
 /// [`select`], knowing which channel-binding types the server named in its
 /// XEP-0440 `<sasl-channel-binding/>`, when it named any (`None` when the
-/// feature was absent).
+/// feature was absent), and holding `tls-server-end-point` (RFC 5929 §4,
+/// the server certificate's hash) when the transport could compute it.
 ///
-/// A server that names its types gets `-PLUS` only for one of them this
-/// stream can compute. One that offers `-PLUS` and names types of which this
-/// stream can compute none is refused when `tls-server-end-point` is not
-/// among them (XEP-0440 §6 rule 6): every server must name that type, so a
-/// list without it is one a man in the middle has edited. When it is named
-/// the mismatch is real -- `tls-server-end-point` is a type this client
-/// cannot use with SCRAM (the `sasl` crate has no such binding; an
-/// `HT-SHA-256-ENDP` token can) -- and the unbound mechanism is taken with
-/// gs2 `n`, which a server offering `-PLUS` accepts where it must refuse `y`
-/// (RFC 5802 §6). Alpha1 signed in to such a server with PLAIN; XEP-0474's
-/// hash still covers the list it was chosen from.
+/// A server that names its types gets `-PLUS` bound to one of them this
+/// stream can compute: the `sasl` crate's binding (the exporter, or
+/// `tls-unique`) when it is named, else `tls-server-end-point` when that is
+/// -- ejabberd binds `-PLUS` to the end point alone, and until alpha3 such a
+/// server got unbound SCRAM with gs2 `n`, as XEP-0440 §6 rule 6 permits.
+/// But the list comes from whoever terminates TLS: a man in the middle
+/// holding an accepted certificate (mis-issued, or the user's 7-day
+/// exception -- the cases a binding exists for) could cut it down to the end
+/// point and relay the unbound login, with only XEP-0474's hash in the way.
+/// So a stream that can bind, offered `-PLUS` with a list naming no type it
+/// has, is refused whatever the list says, and never falls to `n`.
+///
 /// A server that names no types is taken at its mechanism list, as before
-/// XEP-0440.
+/// XEP-0440: the crate's binding when there is one. A stream holding the end
+/// point alone (TLS 1.2, where the exporter is withheld) takes plain SCRAM
+/// with `n` there: RFC 5802 makes `tls-unique` the binding a server that
+/// names none means, and guessing the end point would fail the login
+/// outright. Not offered `-PLUS` at all, such a stream says `y`, as any
+/// stream that could bind does.
 pub fn select_with(
     offered: &[String],
     creds: &Credentials,
     channel_binding: ChannelBinding,
+    end_point: Option<&[u8]>,
     encrypted: bool,
     cb_types: Option<&[String]>,
 ) -> Result<Box<dyn Mechanism + Send>, Error> {
     let has = |m: &str| offered.iter().any(|o| o == m);
+    let named = |t: &str| cb_types.is_some_and(|types| types.iter().any(|x| x == t));
     let ours = binding_type(&channel_binding);
-    let bindable = ours.is_some();
+    let bindable = ours.is_some() || end_point.is_some();
     let plus_offered = has("SCRAM-SHA-256-PLUS") || has("SCRAM-SHA-1-PLUS");
-    let type_ok = match (ours, cb_types) {
-        (Some(t), Some(types)) => types.iter().any(|x| x == t),
-        (Some(_), None) => true,
-        (None, _) => false,
+
+    // What -PLUS binds to on this stream, if anything.
+    let binding = match cb_types {
+        Some(_) if ours.is_some_and(named) => Some(Binding::Crate(channel_binding)),
+        Some(_) => end_point
+            .filter(|_| named("tls-server-end-point"))
+            .map(|hash| Binding::EndPoint(hash.to_vec())),
+        None => ours.map(|_| Binding::Crate(channel_binding)),
     };
 
-    // The server binds -PLUS to types of which this stream has none.
-    let mismatch = bindable && plus_offered && !type_ok;
-    if mismatch && !cb_types.is_some_and(|t| t.iter().any(|x| x == "tls-server-end-point")) {
-        let named = cb_types.map(|t| t.join(", ")).unwrap_or_default();
+    if let (true, true, None, Some(types)) = (plus_offered, bindable, &binding, cb_types) {
+        // The server binds -PLUS to types of which this stream has none:
+        // an edited list, or a server this client cannot bind to. Refused
+        // either way; `n` here is what the edit would be for.
+        let mut have: Vec<&str> = ours.into_iter().collect();
+        if end_point.is_some() {
+            have.push("tls-server-end-point");
+        }
+        let named = if types.is_empty() { "no type".to_owned() } else { types.join(", ") };
         return Err(Error::Auth(format!(
-            "the server binds SCRAM only to {named}, without the tls-server-end-point every server names, \
-             and this stream can offer {} alone",
-            ours.unwrap_or("nothing")
+            "the server binds SCRAM only to {named}, and this stream can offer {} alone",
+            have.join(" and ")
         )));
     }
 
-    if type_ok {
+    if let Some(binding) = binding {
         if has("SCRAM-SHA-256-PLUS") {
-            let m = Scram::<Sha256>::new(creds.username.clone(), creds.password.clone(), channel_binding)
-                .map_err(|e| Error::Auth(format!("{e:?}")))?;
-            return Ok(Box::new(m));
+            return scram_plus::<Sha256>(creds, binding);
         }
         if has("SCRAM-SHA-1-PLUS") {
-            let m = Scram::<Sha1>::new(creds.username.clone(), creds.password.clone(), channel_binding)
-                .map_err(|e| Error::Auth(format!("{e:?}")))?;
-            return Ok(Box::new(m));
+            return scram_plus::<Sha1>(creds, binding);
         }
     }
 
     // RFC 5802 §6: a client that could bind but was not offered -PLUS says
     // so with `y`, so a server that does offer it can tell that someone
-    // stripped it from the list; `n` (no binding support at all) is only for
-    // a stream with nothing to bind to.
-    // A server whose -PLUS binds only to types this stream lacks is told
-    // `n`: with `y` it would take the -PLUS it offers as stripped and refuse.
-    let gs2 = || if bindable && !mismatch { ChannelBinding::Unsupported } else { ChannelBinding::None };
+    // stripped it from the list; `n` (no binding support at all) is for a
+    // stream with nothing to bind to, and for the one stream let through
+    // above -- the end point alone, no types named -- where `y` would be
+    // taken as a stripped -PLUS and refused.
+    let gs2 = || if bindable && !plus_offered { ChannelBinding::Unsupported } else { ChannelBinding::None };
     if has("SCRAM-SHA-256") {
         let m = Scram::<Sha256>::new(creds.username.clone(), creds.password.clone(), gs2())
             .map_err(|e| Error::Auth(format!("{e:?}")))?;
@@ -299,6 +336,156 @@ pub fn select_with(
     }
 
     Err(Error::NoMechanism)
+}
+
+// ---------------------------------------------------------------------------
+// SCRAM-*-PLUS bound to tls-server-end-point
+
+/// The gs2 header of a SCRAM exchange bound to `tls-server-end-point`.
+const GS2_END_POINT: &str = "p=tls-server-end-point,,";
+
+/// The client side of `SCRAM-*-PLUS` bound to `tls-server-end-point` (RFC
+/// 5929 §4: the hash of the server's certificate), the one binding the
+/// `sasl` crate's [`Scram`] cannot carry: its [`ChannelBinding`] knows
+/// `tls-unique` and `tls-exporter` only, and the gs2 header it writes from
+/// the variant is signed into the proof (`c=` is part of the auth message),
+/// so no wrapper can rename it. The exchange is RFC 5802 §3 as the crate
+/// spells it, with the crate's own hash, HMAC, PBKDF2 ([`ScramProvider`])
+/// and nonce, and the server's nonce is checked to extend the client's (RFC
+/// 5802 §5.1), which the crate leaves out. The known-answer test runs RFC
+/// 7677's vector through it, so a slip here fails there rather than against
+/// a server.
+pub struct ScramEndPoint<S: ScramProvider> {
+    name: String,
+    username: String,
+    password: Password,
+    gs2_header: String,
+    cb_data: Vec<u8>,
+    client_nonce: String,
+    state: EndPointState,
+    _marker: core::marker::PhantomData<S>,
+}
+
+enum EndPointState {
+    Init,
+    Sent { client_first_bare: Vec<u8> },
+    Proved { server_signature: Vec<u8> },
+    Done,
+}
+
+impl<S: ScramProvider> core::fmt::Debug for ScramEndPoint<S> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("ScramEndPoint")
+            .field("name", &self.name)
+            .field("username", &self.username)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<S: ScramProvider> ScramEndPoint<S> {
+    /// `SCRAM-<S>-PLUS` for `username` and `password`, bound to `end_point`,
+    /// the server certificate's hash.
+    pub fn new(username: &str, password: &str, end_point: Vec<u8>) -> Result<Self, Error> {
+        let nonce = generate_nonce().map_err(|e| Error::Auth(format!("no entropy for the SCRAM nonce: {e}")))?;
+        Ok(Self::with_nonce(username, password, GS2_END_POINT, end_point, nonce))
+    }
+
+    fn with_nonce(username: &str, password: &str, gs2_header: &str, cb_data: Vec<u8>, nonce: String) -> Self {
+        Self {
+            name: format!("SCRAM-{}-PLUS", S::name()),
+            username: username.to_owned(),
+            password: Password::Plain(password.to_owned()),
+            gs2_header: gs2_header.to_owned(),
+            cb_data,
+            client_nonce: nonce,
+            state: EndPointState::Init,
+            _marker: core::marker::PhantomData,
+        }
+    }
+}
+
+/// The value of `key=` in a comma-separated SCRAM message, if present.
+fn scram_attr<'a>(msg: &'a str, key: &str) -> Option<&'a str> {
+    msg.split(',').find_map(|part| part.strip_prefix(key).and_then(|v| v.strip_prefix('=')))
+}
+
+impl<S: ScramProvider> Mechanism for ScramEndPoint<S> {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn from_credentials(_: sasl::common::Credentials) -> Result<Self, MechanismError> {
+        // The crate's credentials carry no end point to bind to.
+        Err(MechanismError::InvalidState)
+    }
+
+    fn initial(&mut self) -> Vec<u8> {
+        let client_first_bare = format!("n={},r={}", self.username, self.client_nonce).into_bytes();
+        let mut msg = self.gs2_header.clone().into_bytes();
+        msg.extend_from_slice(&client_first_bare);
+        self.state = EndPointState::Sent { client_first_bare };
+        msg
+    }
+
+    fn response(&mut self, challenge: &[u8]) -> Result<Vec<u8>, MechanismError> {
+        let EndPointState::Sent { client_first_bare } = core::mem::replace(&mut self.state, EndPointState::Done)
+        else {
+            return Err(MechanismError::InvalidState);
+        };
+        let text = core::str::from_utf8(challenge).map_err(|_| MechanismError::CannotDecodeChallenge)?;
+        let server_nonce = scram_attr(text, "r").ok_or(MechanismError::NoServerNonce)?;
+        // RFC 5802 §5.1: the server's nonce is ours with its own appended;
+        // one that is not is some other exchange's, or nobody's.
+        if !server_nonce.starts_with(&self.client_nonce) || server_nonce.len() == self.client_nonce.len() {
+            return Err(MechanismError::NoServerNonce);
+        }
+        let salt = scram_attr(text, "s")
+            .and_then(|v| BASE64_STANDARD.decode(v).ok())
+            .ok_or(MechanismError::NoServerSalt)?;
+        let iterations: u32 = scram_attr(text, "i")
+            .and_then(|v| v.parse().ok())
+            .ok_or(MechanismError::NoServerIterations)?;
+
+        // c= is base64(gs2-header || cb-data): the binding, signed in.
+        let mut cbind_input = self.gs2_header.clone().into_bytes();
+        cbind_input.extend_from_slice(&self.cb_data);
+        let client_final_bare =
+            format!("c={},r={server_nonce}", BASE64_STANDARD.encode(&cbind_input)).into_bytes();
+
+        let salted = S::derive(&self.password, &salt, iterations)?;
+        let client_key = S::hmac(b"Client Key", &salted)?;
+        let server_key = S::hmac(b"Server Key", &salted)?;
+        let stored_key = S::hash(&client_key);
+        let mut auth_message = client_first_bare;
+        auth_message.push(b',');
+        auth_message.extend_from_slice(challenge);
+        auth_message.push(b',');
+        auth_message.extend_from_slice(&client_final_bare);
+        let client_signature = S::hmac(&auth_message, &stored_key)?;
+        let proof: Vec<u8> = client_key.iter().zip(&client_signature).map(|(k, s)| k ^ s).collect();
+        let server_signature = S::hmac(&auth_message, &server_key)?;
+
+        let mut out = client_final_bare;
+        out.extend_from_slice(b",p=");
+        out.extend_from_slice(BASE64_STANDARD.encode(proof).as_bytes());
+        self.state = EndPointState::Proved { server_signature };
+        Ok(out)
+    }
+
+    fn success(&mut self, data: &[u8]) -> Result<(), MechanismError> {
+        let EndPointState::Proved { server_signature } = &self.state else {
+            return Err(MechanismError::InvalidState);
+        };
+        let text = core::str::from_utf8(data).map_err(|_| MechanismError::CannotDecodeSuccessResponse)?;
+        let sig = scram_attr(text, "v")
+            .and_then(|v| BASE64_STANDARD.decode(v).ok())
+            .ok_or(MechanismError::NoSignatureInSuccessResponse)?;
+        if !ct_eq(&sig, server_signature) {
+            return Err(MechanismError::InvalidSignatureInSuccessResponse);
+        }
+        self.state = EndPointState::Done;
+        Ok(())
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -358,18 +545,22 @@ pub fn check_ssdp(
 /// name the HT family uses and lives here.
 #[derive(Debug, Clone)]
 pub struct HtBindings {
-    /// What SCRAM `-PLUS` would use: the exporter, or `tls-unique`.
+    /// What SCRAM `-PLUS` uses first: the exporter, or `tls-unique`.
     pub channel: ChannelBinding,
     /// `tls-server-end-point` (RFC 5929 §4), when the transport can produce
-    /// it: the native transports do, from the server's certificate.
+    /// it: the native transports do, from the server's certificate. SCRAM
+    /// `-PLUS` binds to it too, through [`ScramEndPoint`], when the server
+    /// names it and not `channel`'s type.
     pub end_point: Option<Vec<u8>>,
     /// The exporter of a TLS 1.2 connection, which `channel` leaves out
-    /// (RFC 9266 §4.2 wants the extended master secret there, and rustls
-    /// does not say whether it was negotiated). Only a token already issued
-    /// for `HT-SHA-256-EXPR` is presented with it, as alpha1 did: a device
-    /// holding nothing else would otherwise lose its account on a server
-    /// that exports under TLS 1.2 (ejabberd does). No new token is asked
-    /// for with it, and SCRAM never binds to it.
+    /// (RFC 9266 §4.2 wants the extended master secret there, which the
+    /// native transports' config requires of every TLS 1.2 handshake; a
+    /// transport on another config must promise the same before it fills
+    /// this). Only a token already issued for `HT-SHA-256-EXPR` is
+    /// presented with it, as alpha1 did: a device holding nothing else
+    /// would otherwise lose its account on a server that exports under TLS
+    /// 1.2 (ejabberd does). No new token is asked for with it, and SCRAM
+    /// never binds to it.
     pub tls12_exporter: Option<Vec<u8>>,
 }
 
@@ -618,26 +809,101 @@ mod tests {
         assert!(!t.expired_at(at(u64::MAX / 2)), "unreadable is not known to have expired");
     }
 
-    /// XEP-0440 §6 rule 6 aborts only when `tls-server-end-point` is not
-    /// named: a server binding SCRAM to that type alone, which this client
-    /// cannot, is signed in to unbound with gs2 `n` (alpha1 used PLAIN), and
-    /// one naming neither that nor a type this stream has is refused.
+    /// A server binding SCRAM to `tls-server-end-point` alone (ejabberd)
+    /// gets `-PLUS` bound to the certificate's hash, where alpha3 fell to
+    /// unbound SCRAM with gs2 `n` under XEP-0440 §6 rule 6: the list is the
+    /// TLS terminator's to write, and a man in the middle with an accepted
+    /// certificate could cut it down to the end point and relay the login.
+    /// A stream without the hash (a browser cannot see the certificate) is
+    /// refused rather than unbound, as is one offered only a type it lacks,
+    /// hash or no hash; a server naming the exporter as well gets that.
     #[test]
-    fn a_server_binding_only_to_tls_server_end_point_gets_unbound_scram_with_n() {
+    fn a_server_binding_only_to_tls_server_end_point_gets_scram_plus_bound_to_its_certificate() {
         let creds = Credentials::new("me", "pw");
         let ex = || ChannelBinding::TlsExporter(vec![1; 32]);
         let strs = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<String>>();
         let offered = strs(&["SCRAM-SHA-1-PLUS", "SCRAM-SHA-1", "PLAIN"]);
         let endp = strs(&["tls-server-end-point"]);
-        let mut m = select_with(&offered, &creds, ex(), true, Some(&endp)).unwrap();
-        assert_eq!(m.name(), "SCRAM-SHA-1");
-        let first = String::from_utf8(m.initial()).unwrap();
-        assert!(first.starts_with("n,,"), "{first}");
+        let hash = vec![9; 32];
+        let first_of = |m: &mut Box<dyn Mechanism + Send>| String::from_utf8(m.initial()).unwrap();
+        let mut m = select_with(&offered, &creds, ex(), Some(&hash), true, Some(&endp)).unwrap();
+        assert_eq!(m.name(), "SCRAM-SHA-1-PLUS");
+        let first = first_of(&mut m);
+        assert!(first.starts_with("p=tls-server-end-point,,n=me,r="), "{first}");
+        // No hash held: refused, never `n`.
+        match select_with(&offered, &creds, ex(), None, true, Some(&endp)) {
+            Err(Error::Auth(e)) => assert!(e.contains("tls-server-end-point") && e.contains("tls-exporter"), "{e}"),
+            other => panic!("{:?}", other.map(|m| m.name().to_owned())),
+        }
+        // Only a type this stream lacks: refused, hash or not.
         let unique = strs(&["tls-unique"]);
-        assert!(matches!(select_with(&offered, &creds, ex(), true, Some(&unique)), Err(Error::Auth(_))));
-        // A server that names the exporter still gets -PLUS.
+        assert!(matches!(select_with(&offered, &creds, ex(), Some(&hash), true, Some(&unique)), Err(Error::Auth(_))));
+        assert!(matches!(select_with(&offered, &creds, ex(), None, true, Some(&unique)), Err(Error::Auth(_))));
+        let none: Vec<String> = Vec::new();
+        assert!(matches!(select_with(&offered, &creds, ex(), Some(&hash), true, Some(&none)), Err(Error::Auth(_))));
+        // Both named: the exporter, which needs no certificate file to agree.
         let both = strs(&["tls-server-end-point", "tls-exporter"]);
-        assert_eq!(select_with(&offered, &creds, ex(), true, Some(&both)).unwrap().name(), "SCRAM-SHA-1-PLUS");
+        let mut m = select_with(&offered, &creds, ex(), Some(&hash), true, Some(&both)).unwrap();
+        assert_eq!(m.name(), "SCRAM-SHA-1-PLUS");
+        assert!(first_of(&mut m).starts_with("p=tls-exporter,,"));
+        // TLS 1.2: no exporter, the end point alone, and the server names
+        // it: bound to it.
+        let mut m = select_with(&offered, &creds, ChannelBinding::None, Some(&hash), true, Some(&endp)).unwrap();
+        assert_eq!(m.name(), "SCRAM-SHA-1-PLUS");
+        assert!(first_of(&mut m).starts_with("p=tls-server-end-point,,"));
+        // TLS 1.2 to a server that names no types: the end point is not
+        // guessed at, and the list is taken at its word -- `n`, as before.
+        let mut m = select_with(&offered, &creds, ChannelBinding::None, Some(&hash), true, None).unwrap();
+        assert_eq!(m.name(), "SCRAM-SHA-1");
+        assert!(first_of(&mut m).starts_with("n,,"));
+        // Not offered -PLUS at all: `y`, since the end point is a binding
+        // this client has.
+        let no_plus = strs(&["SCRAM-SHA-1", "PLAIN"]);
+        let mut m = select_with(&no_plus, &creds, ChannelBinding::None, Some(&hash), true, None).unwrap();
+        assert_eq!(m.name(), "SCRAM-SHA-1");
+        assert!(first_of(&mut m).starts_with("y,,"));
+    }
+
+    /// The end-point client's arithmetic is checked against RFC 7677's
+    /// vector (the gs2 header `n,,` and no binding, which the struct
+    /// permits only here), and its binding against an exchange computed
+    /// independently (Python's `hmac`, `hashlib.pbkdf2_hmac`) for the same
+    /// credentials under `p=tls-server-end-point,,` and a 32-byte hash. A
+    /// server nonce that does not extend ours, and a wrong server
+    /// signature, are refused.
+    #[test]
+    fn the_end_point_bound_scram_client_matches_rfc_7677_and_an_independent_exchange() {
+        let nonce = "rOprNGfwEbeRWgbNEkqO";
+        let server_first = b"r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096";
+        let mut m = ScramEndPoint::<Sha256>::with_nonce("user", "pencil", "n,,", Vec::new(), nonce.to_owned());
+        assert_eq!(m.initial(), b"n,,n=user,r=rOprNGfwEbeRWgbNEkqO");
+        assert_eq!(
+            m.response(server_first).unwrap(),
+            b"c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,p=dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ="
+        );
+        assert!(m.success(b"v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=").is_ok());
+
+        let hash: Vec<u8> = (0u8..32).collect();
+        let mut m = ScramEndPoint::<Sha256>::with_nonce("user", "pencil", GS2_END_POINT, hash, nonce.to_owned());
+        assert_eq!(m.name(), "SCRAM-SHA-256-PLUS");
+        assert_eq!(m.initial(), b"p=tls-server-end-point,,n=user,r=rOprNGfwEbeRWgbNEkqO");
+        assert_eq!(
+            m.response(server_first).unwrap(),
+            b"c=cD10bHMtc2VydmVyLWVuZC1wb2ludCwsAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=,\
+              r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,p=nY1Wus9a+gM2DrbQ1msXFgyhW6KM5ktOxWiU+/P/EGY="
+        );
+        assert!(matches!(
+            m.success(b"v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4="),
+            Err(MechanismError::InvalidSignatureInSuccessResponse)
+        ));
+        assert!(matches!(m.success(b""), Err(MechanismError::NoSignatureInSuccessResponse)));
+        assert!(m.success(b"v=RwppMGddhz/J0lFYaRReBjXcQeNUFP5Qc76Lo5Exrig=").is_ok());
+
+        let mut m = ScramEndPoint::<Sha256>::new("user", "pencil", vec![1; 32]).unwrap();
+        assert!(matches!(m.success(b"v=x"), Err(MechanismError::InvalidState)), "nothing sent yet");
+        let _ = m.initial();
+        assert!(matches!(m.response(b"r=somebodyelse,s=c2FsdA==,i=4096"), Err(MechanismError::NoServerNonce)));
+        assert!(matches!(m.response(server_first), Err(MechanismError::InvalidState)), "one chance");
     }
 
     /// XEP-0474's own example: SCRAM-SHA-1 and -PLUS, bound to

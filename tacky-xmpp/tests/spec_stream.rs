@@ -303,17 +303,31 @@ fn a_close_with_see_other_uri_is_a_redirect_and_a_bare_close_is_the_end() {
 /// A plain-TCP-free SCRAM login: the server's features, the client's
 /// `<auth/>`, and the nonce it chose.
 fn scram_started(inner: &str, cb: ChannelBinding) -> (Stream, String, String) {
+    scram_started_holding(inner, cb, None)
+}
+
+/// [`scram_started`] on a stream that also holds the server certificate's
+/// hash (`tls-server-end-point`), as the native transports supply it.
+fn scram_started_holding(inner: &str, cb: ChannelBinding, end_point: Option<Vec<u8>>) -> (Stream, String, String) {
     let mut s = Stream::new(Framing::Open, "example.com", Credentials::new("me", "secret"))
         .with_encrypted(true)
         .with_channel_binding(cb);
+    s.set_tls_server_end_point(end_point);
     let _ = s.take_output();
     let (_, err) = pump(&mut s, &features(inner));
     assert!(err.is_none(), "{err:?}");
     let auth = out(&mut s);
+    let (_, nonce) = first_message(&auth);
+    (s, auth, nonce)
+}
+
+/// The decoded client-first inside an `<auth/>` or `<response/>`, and the
+/// nonce after its `r=`.
+fn first_message(auth: &str) -> (String, String) {
     let b64 = auth.split('>').nth(1).unwrap().split('<').next().unwrap();
     let first = String::from_utf8(BASE64_STANDARD.decode(b64).unwrap()).unwrap();
     let nonce = first.split("r=").nth(1).unwrap().to_owned();
-    (s, auth, nonce)
+    (first, nonce)
 }
 
 fn challenge(nonce: &str, extra: &str) -> String {
@@ -390,28 +404,85 @@ fn plus_is_taken_only_for_a_channel_binding_type_the_server_named() {
         ChannelBinding::TlsExporter(vec![5; 32]),
     );
     assert!(auth.contains("SCRAM-SHA-256-PLUS"), "{auth}");
-    // Only tls-server-end-point, which SCRAM here cannot bind to: unbound,
-    // with gs2 `n`, as XEP-0440 §6 rule 6 allows (`y` the server refuses).
-    let (_, auth, _) = scram_started(
-        &named("<channel-binding type='tls-server-end-point'/>"),
-        ChannelBinding::TlsExporter(vec![5; 32]),
+    // Only tls-server-end-point (ejabberd), and the stream holds the
+    // certificate's hash: -PLUS bound to that, the hash signed into the
+    // proof behind the gs2 header. Alpha3 took unbound SCRAM with `n` here,
+    // which is what a man in the middle editing the list would want.
+    let hash = vec![9; 32];
+    let endp_only = named("<channel-binding type='tls-server-end-point'/>");
+    let (mut s, auth, nonce) = scram_started_holding(&endp_only, ChannelBinding::TlsExporter(vec![5; 32]), Some(hash.clone()));
+    assert!(auth.contains("mechanism='SCRAM-SHA-256-PLUS'"), "{auth}");
+    let (first, _) = first_message(&auth);
+    assert!(first.starts_with("p=tls-server-end-point,,"), "{first}");
+    let (_, err) = pump(&mut s, &challenge(&nonce, ""));
+    assert!(err.is_none(), "{err:?}");
+    let response = out(&mut s);
+    let (client_final, _) = first_message(&response);
+    let mut cbind_input = b"p=tls-server-end-point,,".to_vec();
+    cbind_input.extend_from_slice(&hash);
+    assert!(
+        client_final.starts_with(&format!("c={},r=", BASE64_STANDARD.encode(&cbind_input))),
+        "the proof covers the certificate's hash: {client_final}"
     );
-    assert!(auth.contains("mechanism='SCRAM-SHA-256'"), "{auth}");
-    let first = String::from_utf8(BASE64_STANDARD.decode(auth.split('>').nth(1).unwrap().split('<').next().unwrap()).unwrap()).unwrap();
-    assert!(first.starts_with("n,,"), "{first}");
-    // Only a binding this stream cannot compute, and no
-    // tls-server-end-point: an edited list, refused, not quietly unbound.
-    let mut s = Stream::new(Framing::Open, "example.com", Credentials::new("me", "secret"))
-        .with_encrypted(true)
-        .with_channel_binding(ChannelBinding::TlsExporter(vec![5; 32]));
-    let _ = s.take_output();
-    let (_, err) = pump(&mut s, &features(&named("<channel-binding type='tls-unique'/>")));
-    match err {
-        Some(Error::Auth(m)) => assert!(m.contains("tls-unique"), "{m}"),
-        other => panic!("{other:?}"),
-    }
-    assert!(!out(&mut s).contains("<auth"), "nothing was sent");
+    // The same list on a stream without the hash: refused, never `n`.
+    let refused = |inner: &str, end_point: Option<Vec<u8>>| {
+        let mut s = Stream::new(Framing::Open, "example.com", Credentials::new("me", "secret"))
+            .with_encrypted(true)
+            .with_channel_binding(ChannelBinding::TlsExporter(vec![5; 32]));
+        s.set_tls_server_end_point(end_point);
+        let _ = s.take_output();
+        let (_, err) = pump(&mut s, &features(inner));
+        assert!(!out(&mut s).contains("<auth"), "nothing was sent");
+        match err {
+            Some(Error::Auth(m)) => m,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert!(refused(&endp_only, None).contains("tls-server-end-point"));
+    // Only a binding this stream cannot compute: an edited list, refused,
+    // not quietly unbound -- hash or no hash.
+    let unique_only = named("<channel-binding type='tls-unique'/>");
+    assert!(refused(&unique_only, Some(hash.clone())).contains("tls-unique"));
+    assert!(refused(&unique_only, None).contains("tls-unique"));
     // No types named at all: the mechanism list is taken at its word.
     let (_, auth, _) = scram_started(&plus, ChannelBinding::TlsExporter(vec![5; 32]));
     assert!(auth.contains("SCRAM-SHA-256-PLUS"), "{auth}");
+}
+
+/// RFC 6120 §4.3.3: a restart begins the negotiation afresh, so nothing a
+/// `<stream:features/>` said before it is this offer's. Before STARTTLS
+/// anyone on the path could have written it: a `<sasl-channel-binding/>`
+/// there must not feed the `-PLUS` gate or XEP-0474's hash after the
+/// upgrade, and `features()` reports what the new offer carries, not what
+/// the old one did.
+#[test]
+fn the_features_seen_before_starttls_are_forgotten_at_the_restart() {
+    const TLS: &str = "urn:ietf:params:xml:ns:xmpp-tls";
+    let mut s = Stream::new(Framing::Open, "example.com", Credentials::new("me", "secret"));
+    let _ = s.take_output();
+    let before = format!(
+        "<starttls xmlns='{TLS}'/><sm xmlns='{SM}'/>\
+         <sasl-channel-binding xmlns='urn:xmpp:sasl-cb:0'><channel-binding type='tls-unique'/></sasl-channel-binding>"
+    );
+    let (_, err) = pump(&mut s, &features(&before));
+    assert!(err.is_none(), "{err:?}");
+    assert!(out(&mut s).contains("<starttls"));
+    let strs = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<String>>();
+    assert_eq!(s.features(), strs(&[TLS, SM, "urn:xmpp:sasl-cb:0"]).as_slice());
+    let (ev, err) = pump(&mut s, &format!("<proceed xmlns='{TLS}'/>"));
+    assert!(matches!(ev.as_slice(), [Event::UpgradeTls]), "{ev:?} {err:?}");
+    s.tls_established(ChannelBinding::TlsExporter(vec![5; 32]));
+    let _ = s.take_output();
+    assert!(s.features().is_empty(), "{:?}", s.features());
+    // After the upgrade the server offers -PLUS and names no types: taken
+    // at its word, bound to the exporter. The `tls-unique` named in the
+    // clear would have had it refused.
+    let after = format!(
+        "<mechanisms xmlns='{SASL}'><mechanism>SCRAM-SHA-256-PLUS</mechanism><mechanism>SCRAM-SHA-256</mechanism></mechanisms>"
+    );
+    let (_, err) = pump(&mut s, &features(&after));
+    assert!(err.is_none(), "{err:?}");
+    let auth = out(&mut s);
+    assert!(auth.contains("mechanism='SCRAM-SHA-256-PLUS'"), "{auth}");
+    assert_eq!(s.features(), strs(&[SASL]).as_slice());
 }

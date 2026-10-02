@@ -214,12 +214,19 @@ pub fn tls_config(trust: &TlsTrust) -> Result<Arc<rustls::ClientConfig>, Error> 
         .build()
         .map_err(|e| Error::Io(format!("tls verifier: {e}")))?;
     let verifier = crate::certtrust::TrustingVerifier::new(webpki, trust.overrides.clone(), trust.rejected.clone());
-    Ok(Arc::new(
-        rustls::ClientConfig::builder()
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(verifier))
-            .with_no_client_auth(),
-    ))
+    let mut config = rustls::ClientConfig::builder()
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(verifier))
+        .with_no_client_auth();
+    // RFC 9266 §4.2: the exporter over TLS 1.2 is a channel binding only
+    // with the extended master secret (RFC 7627) negotiated; without it the
+    // master secret, and so the exporter, can be the same on two
+    // connections. rustls offers the extension always, and the default
+    // config settles for a server that declines it; this one does not, so
+    // a TLS 1.2 connection that exists at all has it, and
+    // [`Transport::tls12_exporter`] may present an `-EXPR` token with it.
+    config.require_ems = true;
+    Ok(Arc::new(config))
 }
 
 /// The ALPN protocol id of XEP-0368 direct TLS.
@@ -668,10 +675,11 @@ impl Transport {
     ///
     /// RFC 9266 `tls-exporter`, over direct TLS, STARTTLS and `wss://` alike.
     /// Only under TLS 1.3: RFC 9266 §4.2 allows the exporter over TLS 1.2
-    /// only when the extended master secret was negotiated, and rustls does
-    /// not say whether it was, so a TLS 1.2 connection offers no binding at
-    /// all (`None`: SCRAM's `n`, since no `-PLUS` could be honest) rather
-    /// than one that may be forgeable. `Unsupported` on a plain connection.
+    /// only when the extended master secret was negotiated, and though
+    /// [`tls_config`] now requires that of every 1.2 handshake, SCRAM keeps
+    /// to the 1.3 exporter and to `tls-server-end-point`, so a TLS 1.2
+    /// connection offers no binding here (`None`); what it binds, it binds
+    /// through the end point. `Unsupported` on a plain connection.
     ///
     /// The exporter exists only once the handshake is complete, which rustls
     /// finishes on the first read after the connection (or the STARTTLS
@@ -696,6 +704,13 @@ impl Transport {
     /// a server that exports under TLS 1.2. `None` under TLS 1.3 (the
     /// channel binding has it), on a plain connection or before the
     /// handshake.
+    ///
+    /// It is a binding at all only under the extended master secret (RFC
+    /// 9266 §4.2, RFC 7627), which [`tls_config`] requires of every
+    /// connection it makes (`require_ems`): a TLS 1.2 server that declines
+    /// the extension gets no connection, not an exporter that two
+    /// connections could share. A transport built on another config would
+    /// have to make the same promise.
     pub fn tls12_exporter(&self) -> Option<Vec<u8>> {
         let conn = self.tls_conn()?;
         if conn.is_handshaking() || conn.protocol_version() != Some(rustls::ProtocolVersion::TLSv1_2) {
@@ -1013,6 +1028,22 @@ mod cov_tests {
     /// The platform's roots are read once per process, not per connection:
     /// every dial and every HTTPS request through `ffi::tls` builds its
     /// config from the one parsed store, extra anchors added to a copy.
+    /// RFC 9266 §4.2: the TLS 1.2 exporter binds the channel only under
+    /// the extended master secret, which rustls offers but by default does
+    /// not insist on. `tls12_exporter` presents a held `-EXPR` token with
+    /// that exporter, so the config it comes from must refuse a 1.2
+    /// handshake without the extension.
+    #[test]
+    fn the_client_config_requires_the_extended_master_secret() {
+        let config = tls_config(&TlsTrust::native()).unwrap();
+        assert!(config.require_ems, "a TLS 1.2 exporter without EMS is not a channel binding");
+        // Not an accident of the builder: rustls settles for less unless told.
+        let default = rustls::ClientConfig::builder()
+            .with_root_certificates(rustls::RootCertStore::empty())
+            .with_no_client_auth();
+        assert!(!default.require_ems);
+    }
+
     #[test]
     fn the_platform_roots_are_loaded_once_for_every_config() {
         let (c, _s) = tcp_pair();
