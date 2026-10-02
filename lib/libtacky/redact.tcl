@@ -14,7 +14,8 @@ namespace eval ::tacky::redact {
     # Tcl_EvalObjv puts into errorInfo whole. A message's text (`message
     # send` and `edit`'s -body, `send_file`'s -desc) goes the same way: it
     # is the user's, and under OMEMO plaintext the server never sees. A
-    # braced value may hold one level of braces of its own.
+    # value is read as the word of a Tcl list it is (`word`), whatever
+    # braces or backslashes it holds.
     variable secretKeys {secret|password|passphrase|pin|token|fast_token|key|deviceKey|body|desc}
 }
 
@@ -47,15 +48,83 @@ proc ::tacky::redact::url {text} {
 proc ::tacky::redact::trace {text args} {
     variable secretKeys
     set vals [values [join [list $text {*}$args] \n]]
-    set opt [string map [list @K $secretKeys] {(-(?:@K)\s+)(?:\{(?:[^{}]|\{[^{}]*\})*\}|"[^"]*"|\S+)}]
     set json [string map [list @K $secretKeys] {("(?:@K)"\s*:\s*)"(?:[^"\\]|\\.)*"}]
-    set text [regsub -all -nocase -- $opt $text {\1<redacted>}]
+    set text [options $text $secretKeys {<redacted>}]
     set text [regsub -all -nocase -- $json $text {\1"<redacted>"}]
     set text [url $text]
     if {[llength $vals]} {
         set text [string map [concat {*}[lmap v $vals {list $v {[redacted]}}]] $text]
     }
     return $text
+}
+
+# One word of a Tcl list -- how errorInfo prints a command and its
+# arguments -- starting at index `at` of `text`: braced (braces nest, a
+# backslash quotes the character after it), double-quoted, or bare, with
+# backslashes quoting the characters after them (`smiley\ :\}\ face`, how
+# `list` writes a value whose braces do not balance). Returns {end value}:
+# the index just past the word, and its text with the quoting undone. A
+# regular expression that allowed one level of braces (until 2026-10-02)
+# left the rest of a two-level body, or of a backslash-quoted one, in the
+# trace.
+proc ::tacky::redact::word {text at} {
+    set n [string length $text]
+    set c [string index $text $at]
+    if {$c eq "\{"} {
+        set depth 0
+        for {set i $at} {$i < $n} {incr i} {
+            switch -exact -- [string index $text $i] {
+                "\\" { incr i }
+                "\{" { incr depth }
+                "\}" {
+                    if {[incr depth -1] == 0} {
+                        return [list [expr {$i + 1}] [string range $text [expr {$at + 1}] [expr {$i - 1}]]]
+                    }
+                }
+            }
+        }
+        return [list $n [string range $text [expr {$at + 1}] end]]
+    }
+    if {$c eq "\""} {
+        for {set i [expr {$at + 1}]} {$i < $n} {incr i} {
+            switch -exact -- [string index $text $i] {
+                "\\" { incr i }
+                "\"" {
+                    return [list [expr {$i + 1}] [string range $text [expr {$at + 1}] [expr {$i - 1}]]]
+                }
+            }
+        }
+        return [list $n [string range $text [expr {$at + 1}] end]]
+    }
+    for {set i $at} {$i < $n} {incr i} {
+        set ch [string index $text $i]
+        if {$ch eq "\\"} { incr i; continue }
+        if {[string is space $ch]} break
+    }
+    set raw [string range $text $at [expr {$i - 1}]]
+    if {[string first "\\" $raw] >= 0} {
+        catch {set raw [subst -nocommands -novariables $raw]}
+    }
+    return [list $i $raw]
+}
+
+# Every `-key value` in `text` whose key is one of `keys` (a regular
+# expression alternation), the value read as the list word it is, replaced
+# by `with`; a key inside a value already replaced is not looked at again.
+proc ::tacky::redact::options {text keys with} {
+    set pat [string map [list @K $keys] {-(?:@K)\s+}]
+    set out ""
+    set at 0
+    foreach span [regexp -all -inline -indices -nocase -- $pat $text] {
+        lassign $span s e
+        if {$s < $at} continue
+        incr e
+        lassign [word $text $e] end -
+        append out [string range $text $at [expr {$e - 1}]] $with
+        set at $end
+    }
+    append out [string range $text $at end]
+    return $out
 }
 
 # The values a trace names that are blanked wherever they recur: those of
@@ -75,17 +144,19 @@ proc ::tacky::redact::values {text} {
     variable valueKeys
     variable MIN_VALUE
     set found {}
-    set opt [string map [list @K $valueKeys] {-(?:@K)\s+(\{(?:[^{}]|\{[^{}]*\})*\}|"[^"]*"|\S+)}]
-    foreach {- v} [regexp -all -inline -nocase -- $opt $text] {
-        if {[string index $v 0] eq "\{" && [string index $v end] eq "\}"
-                || [string index $v 0] eq "\"" && [string index $v end] eq "\""} {
-            set v [string range $v 1 end-1]
-        }
+    set pat [string map [list @K $valueKeys] {-(?:@K)\s+}]
+    foreach span [regexp -all -inline -indices -nocase -- $pat $text] {
+        lassign $span - e
+        lassign [word $text [incr e]] - v
         lappend found $v
     }
+    # A JSON string's value as written, and as it reads: `\"`, `\\`, `\/`,
+    # `\n`, `\t` and a `\uXXXX` (any non-ASCII character on the wire) undone,
+    # so a value an error quotes in the clear is found as well.
     set json [string map [list @K $valueKeys] {"(?:@K)"\s*:\s*"((?:[^"\\]|\\.)*)"}]
     foreach {- v} [regexp -all -inline -nocase -- $json $text] {
-        lappend found $v [string map {\\" \" \\\\ \\ \\/ / \\n \n \\t \t} $v]
+        lappend found $v
+        if {![catch {subst -nocommands -novariables $v} plain]} { lappend found $plain }
     }
     foreach {- v} [regexp -all -inline -nocase \
             {aesgcm(?::(?://|\\/\\/)|%3A%2F%2F)[^\s#"'<>{}\\]*?(?:#|%23)([^\s"'<>{}\\&]+)} $text] {

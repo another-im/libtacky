@@ -264,6 +264,52 @@ test bgerror-redacts-message-text {-body and -desc values and their JSON keys ar
             [string match {*"body":"<redacted>"*} $info]
     } -result {0 0 1 1 1}
 
+# errorInfo quotes a value as `list` would: in braces when they balance, to
+# any depth, and with backslashes when they do not. A regular expression
+# allowing one level of braces left `{ if (x) { y } } SECRET}` and
+# `:\}\ face\ SECRET` in the trace, and recorded only the short first
+# token as the value to blank elsewhere.
+test bgerror-redacts-a-body-with-nested-braces {a -body value holding two levels of braces is blanked whole, where it is named and where the message quotes it} \
+    {*}$bgenv -body {
+        set text "fn() { if (x) { y } } SECRETTEXT"
+        set ::errorInfo "expected integer but got \"$text\"
+    invoked from within
+\"::taco message send -acc a@b -chat r@m -body [list $text] -command x\""
+        ::taco_bg::report "expected integer but got \"$text\""
+        set eargs [lrange [lindex $::_emitted 0] 2 end]
+        set info [dict get $eargs -errorinfo]
+        list [regexp {SECRETTEXT|if \(x\)} [list [dict get $eargs -message] $info $::_bgLog]] \
+            [string match "*-body <redacted> -command x*" $info] \
+            [dict get $eargs -message]
+    } -result {0 1 {expected integer but got "[redacted]"}}
+
+test bgerror-redacts-a-body-with-an-unbalanced-brace {a -body value that list writes with backslashes is blanked whole, where it is named and where the message quotes it} \
+    {*}$bgenv -body {
+        set text "smiley :\} face SECRETTEXT"
+        set ::errorInfo "expected integer but got \"$text\"
+    invoked from within
+\"::taco message send -acc a@b -chat r@m -body [list $text] -command x\""
+        ::taco_bg::report "expected integer but got \"$text\""
+        set eargs [lrange [lindex $::_emitted 0] 2 end]
+        set info [dict get $eargs -errorinfo]
+        list [regexp {SECRETTEXT|smiley} [list [dict get $eargs -message] $info $::_bgLog]] \
+            [string match "*-body <redacted> -command x*" $info] \
+            [dict get $eargs -message]
+    } -result {0 1 {expected integer but got "[redacted]"}}
+
+test bgerror-redacts-a-json-value-as-it-reads {a body a JSON frame carries with \u escapes is blanked where the message quotes it decoded} \
+    {*}$bgenv -body {
+        set ::errorInfo "expected integer but got \"café SECRETTEXT\"
+    invoked from within
+\"::tacky::wire::dispatch {\[\"message\",\"send\",{\"acc\":\"a@b\",\"chat\":\"r@m\",\"body\":\"caf\\u00e9 SECRETTEXT\"},4\]}\""
+        ::taco_bg::report "expected integer but got \"café SECRETTEXT\""
+        set eargs [lrange [lindex $::_emitted 0] 2 end]
+        set info [dict get $eargs -errorinfo]
+        list [regexp {SECRETTEXT|caf} [list [dict get $eargs -message] $info $::_bgLog]] \
+            [string match {*"body":"<redacted>"*} $info] \
+            [dict get $eargs -message]
+    } -result {0 1 {expected integer but got "[redacted]"}}
+
 # A synchronous error answered as <MethodError> (taco_call, for a frame whose
 # -command has no -onerror) carries the call's trace: the password of the
 # call it names must not ride along.
