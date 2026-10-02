@@ -3044,6 +3044,42 @@ test file-log-url-redacts-an-aesgcm-fragment {an aesgcm:// URL's key is never sh
         [::taco_bg::redact "download -url aesgcm://h/x.png#$frag -command {cb}"]
 } -result {aesgcm://h/p/x.png#<redacted> https://h/p/x.png#top {fetch of aesgcm://h/x.png#<redacted> failed, and AESGCM://g/y#<redacted> too} {download -url aesgcm://h/x.png#<redacted> -command {cb}}}
 
+# One redaction serves the log lines, the traces and the stanza dumps
+# (log_redact, jlog.tcl), so it ends where the URL does in each of them: in
+# XML text and attributes, a JSON string, a Tcl list. The text after the URL
+# is kept, and a URL already redacted is not redacted again.
+test file-log-redact-ends-with-the-url {the fragment is cut at the end of the URL in XML, JSON and a list, and redacting twice changes nothing} -body {
+    set frag [string repeat ab 44]
+    set xml "<body>aesgcm://h/x.png#$frag</body><x url='aesgcm://h/y#$frag'/>"
+    set json "\{\"url\":\"aesgcm://h/x.png#$frag\",\"n\":1\}"
+    set lst "-url {aesgcm://h/x.png#$frag} -next 1"
+    set once [lmap t [list $xml $json $lst] {log_redact $t}]
+    list {*}$once [expr {[lmap t $once {log_redact $t}] eq $once}] \
+        [expr {[::taco_bg::redact $xml] eq [lindex $once 0]}]
+} -result [list "<body>aesgcm://h/x.png#<redacted></body><x url='aesgcm://h/y#<redacted>'/>" \
+    "\{\"url\":\"aesgcm://h/x.png#<redacted>\",\"n\":1\}" \
+    "-url {aesgcm://h/x.png#<redacted>} -next 1" 1 1]
+
+# The key travels in other spellings of the URL too: a JSON string that
+# escapes its slashes, a percent-encoded URL (a query parameter, a link
+# handed on), in any case of the scheme and of the hex escapes. Each is
+# redacted, the fragment (or its encoded `%23` form) and nothing more.
+test file-log-redact-takes-every-spelling-of-the-url {an escaped, a percent-encoded and an upper-case aesgcm URL lose their key, and a second pass changes nothing} -body {
+    set frag [string repeat ab 44]
+    set texts [list \
+        "AesGcm://h/x.png#$frag next" \
+        "\"url\":\"aesgcm:\\/\\/h\\/x.png#$frag\"" \
+        "open?u=aesgcm%3A%2F%2Fh%2Fx.png%23$frag&n=1" \
+        "open?u=AESGCM%3a%2f%2fh%2fx.png%23$frag" \
+        "u=aesgcm%3A%2F%2Fh%2Fx.png#$frag"]
+    set once [lmap t $texts {log_redact $t}]
+    list {*}$once [regexp $frag $once] [expr {[lmap t $once {log_redact $t}] eq $once}]
+} -result [list "AesGcm://h/x.png#<redacted> next" \
+    "\"url\":\"aesgcm:\\/\\/h\\/x.png#<redacted>\"" \
+    "open?u=aesgcm%3A%2F%2Fh%2Fx.png%23<redacted>&n=1" \
+    "open?u=AESGCM%3a%2f%2fh%2fx.png%23<redacted>" \
+    "u=aesgcm%3A%2F%2Fh%2Fx.png#<redacted>" 0 1]
+
 test file-download-log-lines-carry-no-key {the lines a redirected OMEMO download logs name its URL without the key} \
     {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
     lassign [image_share] png ct url

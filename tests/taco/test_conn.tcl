@@ -831,6 +831,40 @@ test conn-auth-error-logs {an auth failure logs at error level} \
         conn_logged error
     } -result {{SASL authentication failed}}
 
+# The stanza dumps at the most verbose level, into the --debug-file a host
+# names: a message that carries an aesgcm:// URL in the clear (a peer's,
+# or one replayed from an archive) is dumped in and out without the URL's
+# key, in the file and in what `log read` hands the host.
+test conn-stanza-dumps-carry-no-aesgcm-key {a stanza in or out with an aesgcm:// URL is dumped to the debug file without its fragment} \
+    {*}$common \
+    -body {
+        set frag [string repeat 0a 12][string repeat 1b 32]
+        set path [file join [temporaryDirectory] conn-aesgcm.log]
+        file delete -force $path
+        set saved [jlog cget -defaultlevel]
+        jlog configureDebug -debug-level verbose -debug-file $path
+        try {
+            c connect
+            mocksession::event [h] {type state state connected}
+            mocksession::event [h] [list type stanza h 1 node [j message \
+                -from romeo@montague.lit/garden -to user@test.example.com/res -type chat {
+                    j body -body "aesgcm://up.example/in.png#$frag"
+                }]]
+            c writeStanza [j message -to romeo@montague.lit -type chat {
+                j body -body "aesgcm://up.example/out.png#$frag"
+                j x -ns jabber:x:oob { j url -body "aesgcm://up.example/out.png#$frag" }
+            }]
+            set fh [open $path r]; set text [read $fh]; close $fh
+            list [regexp $frag $text] [regexp $frag [dict get [jlog read] text]] \
+                [regexp {stanza in\n<message[^\n]*aesgcm://up.example/in.png#<redacted>} $text] \
+                [regexp {stanza out\n<message[^\n]*aesgcm://up.example/out.png#<redacted>} $text]
+        } finally {
+            jlog configure -defaultlevel $saved
+            jlog setfile -path ""
+            file delete -force $path
+        }
+    } -result {0 0 1 1}
+
 # -- bareconn --------------------------------------------------------------------
 
 set bare {

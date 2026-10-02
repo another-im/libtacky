@@ -1,4 +1,61 @@
 package require snit
+package require tacky::redact
+
+# The one redaction of an aesgcm:// URL's key (::tacky::redact::url,
+# lib/libtacky/redact.tcl), for every log line, trace and debug view: the
+# fragment becomes `#<redacted>`, the rest of the URL is kept.
+proc log_redact {text} {
+    ::tacky::redact::url $text
+}
+
+# The same over a stanza node, for the stanza dumps and the debug tap
+# (debugtap.tcl). Every text and attribute is passed through log_redact,
+# and a node an OMEMO decryption produced (omemo.tcl SynthesisePlain marks
+# it `decrypted`) keeps only its outer attributes and the shape of its
+# children: their text and attribute values are end-to-end plaintext, the
+# body first of all, and are blanked whatever they hold.
+proc log_redact_node {node} {
+    if {[dict exists $node attrs]} {
+        dict set node attrs [dict map {k v} [dict get $node attrs] {log_redact $v}]
+    }
+    foreach k {body tail} {
+        if {[dict exists $node $k]} { dict set node $k [log_redact [dict get $node $k]] }
+    }
+    if {[dict exists $node decrypted] && [string is true -strict [dict get $node decrypted]]} {
+        return [log_blank_node $node 1]
+    }
+    # A XEP-0448 source holds the file's key and iv as elements of their
+    # own, base64 beside the https URL, wherever the stanza came from.
+    if {[dict getdef $node tag ""] eq "encrypted" && [dict getdef $node ns ""] eq "urn:xmpp:esfs:0"
+            && [dict exists $node children]} {
+        dict set node children [lmap c [dict get $node children] {
+            if {[dict getdef $c tag ""] in {key iv}} { log_blank_node $c } else { set c }
+        }]
+    }
+    if {[dict exists $node children]} {
+        dict set node children [lmap c [dict get $node children] {log_redact_node $c}]
+    }
+    return $node
+}
+
+# A decrypted node's text and, below it, its attribute values, as
+# `[redacted]`; the tags and namespaces stay, so a dump still shows what
+# kind of message it was. `outer` keeps the node's own attributes (its
+# from, to, type and id, which came in the clear).
+proc log_blank_node {node {outer 0}} {
+    if {!$outer && [dict exists $node attrs]} {
+        dict set node attrs [dict map {k v} [dict get $node attrs] {string cat {[redacted]}}]
+    }
+    foreach k {body tail} {
+        if {[dict exists $node $k] && [string trim [dict get $node $k]] ne ""} {
+            dict set node $k {[redacted]}
+        }
+    }
+    if {[dict exists $node children]} {
+        dict set node children [lmap c [dict get $node children] {log_blank_node $c}]
+    }
+    return $node
+}
 
 snit::type jlog_type {
     # Levels set through setLevel; everything else inherits, resolved per call.
@@ -50,6 +107,16 @@ snit::type jlog_type {
         # level of the object
         set objlevel [$self getLevel $opts(-obj)]
         if {[lsearch $LEVELS $opts(-level)] >= [lsearch $LEVELS $objlevel]} {
+            # Redacted here, once for every sink (an embedder's -logproc as
+            # much as the line format): no record leaves with an aesgcm://
+            # URL's key in its text or its stanza, nor with a decrypted
+            # message's content (log_redact, log_redact_node).
+            if {[info exists opts(-text)]} {
+                set opts(-text) [log_redact $opts(-text)]
+            }
+            if {[info exists opts(-stanza)]} {
+                set opts(-stanza) [log_redact_node $opts(-stanza)]
+            }
             if {$options(-logproc) ne ""} {
                 {*}$options(-logproc) [array get opts]
             } else {
@@ -380,16 +447,19 @@ snit::type jlog_type {
             # Serialised by the same writer the stream uses. It lands on one
             # line: the indenting version was the old Tcl serialiser's, and Tcl no longer
             # writes XML.
-            append line \n [$self RedactXml [::tacky::xml::write $opts(-stanza)]]
+            append line \n [$self RedactXml [::tacky::xml::write [log_redact_node $opts(-stanza)]]]
         }
-        return $line
+        # A record that came some other way than through Log, whose text or
+        # stanza was never redacted, still writes no key.
+        return [log_redact $line]
     }
 
     # Every stanza goes to the debug log as-is, and some carry a secret in
     # clear: the XEP-0077 password change and registration (<password/>), a
     # MUC room password, a <secret/> element, and a form's private field (a
     # registration form's password, a passphrase). Blanked here, on the text
-    # the log keeps; the stream and the debug tap see the stanza whole.
+    # the log keeps; the stream and the debug tap see the stanza whole. (An
+    # aesgcm:// URL's key is blanked before this, in Log, and in the tap.)
     method RedactXml {xml} {
         set xml [regsub -all {<(password|secret)(\s[^>]*)?>[^<]*</\1>} $xml {<\1\2>[redacted]</\1>}]
         set out ""

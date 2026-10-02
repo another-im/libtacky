@@ -60,6 +60,108 @@ test bgerror-frontend-side-logs-and-dispatches \
             [dict get [lindex $::_bgSeen 0] -errorinfo]
     } -result {1 1 boom boom-trace}
 
+# The front end's own reporter (libtacky's bgerror, the threaded GUI's) sends
+# its trace over the wire to the backend's log and hands it to its own
+# listeners: blanked first, with the same redaction as taco's, so the
+# secrets, a message's text and an aesgcm:// URL's key reach neither.
+test bgerror-frontend-side-trace-is-redacted {the transport's own reporter blanks secrets, message text and keys in what it logs and dispatches} \
+    {*}$bgenv -body {
+        set ::_bgSeen {}
+        tacky listen error <Background> {apply {{eargs} {lappend ::_bgSeen $eargs}}}
+        set ::errorInfo "boom\n    invoked from within\n\"tacky message send -chat r@m -body {SECRET1 here} -command x\"\n    invoked from within\n\"tacky account add -acc a@b -password SECRET2 -url aesgcm://h/x#[string repeat ab 44]\""
+        tacky bgerror "boom -password SECRET3"
+        set seen [lindex $::_bgSeen 0]
+        list [regexp {SECRET|abab} $::_bgLog] [regexp {SECRET|abab} $seen] \
+            [string match "*-body <redacted> -command x*-password <redacted> -url aesgcm://h/x#<redacted>*" \
+                [dict get $seen -errorinfo]]
+    } -result {0 0 1}
+
+# With the wire gone the front end's trace goes to stderr: blanked there too.
+# In a child that loads libtacky alone, as the threaded GUI's interpreter
+# does, to read its stderr.
+test bgerror-frontend-stderr-fallback-is-redacted {a front-end trace that cannot be logged reaches stderr without the secrets, the text or the key} \
+    -setup {
+        set root [file normalize [file join [file dirname [info script]] .. ..]]
+        set child [makeFile [subst -nocommands -nobackslashes {
+            lappend auto_path [file join $root lib]
+            package require libtacky
+            oo::class create probe {
+                superclass tacky_base
+                method _send {args} { error "the wire is gone" }
+            }
+            probe create p
+            set ::errorInfo "boom\n    invoked from within\n\"tacky message send -chat r@m -body SECRET1 -password SECRET2 -url aesgcm://h/x#[string repeat ab 44]\""
+            p bgerror boom
+            puts loaded=[expr {[info commands ::taco_bg::redact] eq ""}]
+        }] bg-frontend.tcl]
+        set errfile [file join [temporaryDirectory] bg-frontend.err]
+    } -body {
+        set out [exec [info nameofexecutable] $child 2> $errfile]
+        set err [viewFile bg-frontend.err]
+        list $out [regexp {SECRET|abab} $err] \
+            [string match "*-body <redacted> -password <redacted> -url aesgcm://h/x#<redacted>*" $err]
+    } -cleanup {
+        removeFile bg-frontend.tcl
+        file delete -force $errfile
+    } -result {loaded=1 0 1}
+
+# A trace blanks a value where the call names it, and everywhere else it
+# turns up too: an error's own message quoting the text it choked on, a
+# command further down that got the value as a plain argument, a key quoted
+# bare. A value shorter than four characters is left where it is not named
+# (it would shred the trace), and a `$var` in a frame's source text is not
+# a value.
+test bgerror-redacts-a-sensitive-value-wherever-it-is-quoted {the values of -body, -password and an aesgcm key are blanked in the message and every frame, short values and source text kept} \
+    {*}$bgenv -body {
+        set frag [string repeat ab 44]
+        set ::errorInfo "expected integer but got \"wherefore art thou\"
+    while executing
+\"incr n \$body\"
+    (procedure \"Count\" line 2)
+    invoked from within
+\"Count {wherefore art thou} hunter2-pw $frag\"
+    invoked from within
+\"::taco message send -acc a@b -chat r@m -body {wherefore art thou} -command x\"
+    (\"after\" script)
+    invoked from within
+\"::tacky::wire::dispatch {\[\"account\",\"add\",{\"acc\":\"a@b\",\"password\":\"hunter2-pw\",\"url\":\"aesgcm://h/x#$frag\",\"desc\":\"ok\"},3\]}\"
+    invoked from within
+\"j body -body \$text -tag ok\""
+        ::taco_bg::report "expected integer but got \"wherefore art thou\" (got \"ok\")"
+        set eargs [lrange [lindex $::_emitted 0] 2 end]
+        set all [list [dict get $eargs -message] [dict get $eargs -errorinfo] $::_bgLog]
+        list [regexp {wherefore|hunter2|abab} $all] \
+            [string match {expected integer but got "\[redacted\]" (got "ok")} [dict get $eargs -message]] \
+            [string match {*Count {\[redacted\]} \[redacted\] \[redacted\]*} [dict get $eargs -errorinfo]] \
+            [string match {*incr n $body*} [dict get $eargs -errorinfo]]
+    } -result {0 1 1 1}
+
+# A <MethodError>'s trace may not hold the call's arguments at all (only
+# taco_call's own frame, in its source text), while its message quotes one:
+# the values come from the call itself.
+test methoderror-redacts-the-calls-values-from-its-arguments {taco_call blanks a -body value its error message quotes though no frame names it} \
+    {*}$bgenv -body {
+        proc ::_bgCountingTaco {args} {
+            error "expected integer but got \"[dict get [lrange $args 2 end] -body]\""
+        }
+        taco_call ::_bgCountingTaco message send -acc a@b -chat r@m \
+            -body {to be or not to be} -command {list}
+        rename ::_bgCountingTaco {}
+        set eargs [lrange [lindex $::_emitted 0] 2 end]
+        list [regexp {to be or not} [list [dict get $eargs -message] [dict get $eargs -errorinfo]]] \
+            [dict get $eargs -message]
+    } -result {0 {expected integer but got "[redacted]"}}
+
+# The front end's reporter does the same with its own trace.
+test bgerror-frontend-redacts-a-quoted-value {the transport's own reporter blanks a -body value quoted in the message and the trace} \
+    {*}$bgenv -body {
+        set ::_bgSeen {}
+        tacky listen error <Background> {apply {{eargs} {lappend ::_bgSeen $eargs}}}
+        set ::errorInfo "expected integer but got \"a plague on both\"\n    invoked from within\n\"tacky message send -chat r@m -body {a plague on both}\""
+        tacky bgerror {expected integer but got "a plague on both"}
+        list [regexp {plague} $::_bgLog] [regexp {plague} $::_bgSeen]
+    } -result {0 0}
+
 test bgerror-does-not-recurse {a report raised while reporting is not re-entered} \
     {*}$bgenv -body {
         jlog configure -logproc _bgLogReenter
@@ -67,6 +169,30 @@ test bgerror-does-not-recurse {a report raised while reporting is not re-entered
         ::taco_bg::report boom
         list [llength $::_bgLog] [llength $::_emitted]
     } -result {1 1}
+
+# The re-entered report has no log to go to and writes its trace to stderr,
+# which a daemon's host may well keep: blanked like the rest. In a child, to
+# read its stderr.
+test bgerror-reentered-trace-is-redacted-on-stderr {a report raised while reporting writes its trace to stderr without the secrets, the text or the key} \
+    -setup {
+        set root [file normalize [file join [file dirname [info script]] .. ..]]
+        set child [makeFile [subst -nocommands -nobackslashes {
+            lappend auto_path [file join $root lib] [file join $root lib stubs] \
+                {*}[glob -nocomplain -type d [file join $root ext-tcl9 *]]
+            package require taco
+            set ::taco_bg::reporting 1
+            set ::errorInfo "boom\n    invoked from within\n\"::taco message send -chat r@m -body SECRET1 -password SECRET2 -url aesgcm://h/x#[string repeat ab 44]\""
+            ::taco_bg::report boom
+        }] bg-reenter.tcl]
+        set errfile [file join [temporaryDirectory] bg-reenter.err]
+    } -body {
+        exec [info nameofexecutable] $child 2> $errfile
+        set err [viewFile bg-reenter.err]
+        list [regexp {SECRET|abab} $err] [string match "*-body <redacted>*aesgcm://h/x#<redacted>*" $err]
+    } -cleanup {
+        removeFile bg-reenter.tcl
+        file delete -force $errfile
+    } -result {0 1}
 
 # The directory is handed its shared secret as -secret (directory.tcl), and
 # an account its password as -password; a throw beneath them puts the whole command in
@@ -112,6 +238,31 @@ test bgerror-redacts-tokens-and-keys {-token, -fast_token, -key and -deviceKey a
             [string match "*-token <redacted> -fast_token <redacted> -command x*" $info] \
             [string match {*"key":"<redacted>","deviceKey":"<redacted>","token":"<redacted>"*} $info]
     } -result {0 0 1 1}
+
+# A message's text is the user's, and under OMEMO it is end-to-end
+# plaintext the server never sees: a `message send` or `edit` that throws
+# beneath it puts -body in errorInfo (an `after` script, the embedded
+# backend's frame), and a `send_file` its -desc. Blanked like a secret, in
+# the log and in the event, braces and escaped quotes and all.
+test bgerror-redacts-message-text {-body and -desc values and their JSON keys are blanked} \
+    {*}$bgenv -body {
+        set ::errorInfo "boom
+    invoked from within
+\"::taco message send -acc a@b -chat r@m -body {wherefore {art} thou SECRET1} -command x\"
+    (\"after\" script)
+    invoked from within
+\"::taco message edit -acc a@b -chat r@m -body SECRET2\"
+    invoked from within
+\"::tacky::wire::dispatch {\[\"message\",\"send_file\",{\"acc\":\"a@b\",\"desc\":\"SECRET3 \\\"q\\\"\",\"url\":\"aesgcm://h/x#[string repeat ab 44]\"},3\]}\"
+    invoked from within
+\"::tacky::wire::dispatch {\[\"message\",\"send\",{\"acc\":\"a@b\",\"chat\":\"r@m\",\"body\":\"SECRET4\"},4\]}\""
+        ::taco_bg::report boom
+        set info [dict get [lrange [lindex $::_emitted 0] 2 end] -errorinfo]
+        list [regexp {SECRET|wherefore|abab} $info] [regexp {SECRET|wherefore|abab} [join $::_bgLog \n]] \
+            [string match "*-body <redacted> -command x*" $info] \
+            [string match {*"desc":"<redacted>","url":"aesgcm://h/x#<redacted>"*} $info] \
+            [string match {*"body":"<redacted>"*} $info]
+    } -result {0 0 1 1 1}
 
 # A synchronous error answered as <MethodError> (taco_call, for a frame whose
 # -command has no -onerror) carries the call's trace: the password of the

@@ -1136,3 +1136,143 @@ test omemo-client-explicit-enable-fails-closed-for-a-peer-without-omemo {switche
                 list [dict get $row server_status] [dict get $row fail_reason] [dict get $row encryption]
             }]
     } -result {0 {{failed encrypt omemo} {failed encrypt omemo}}}
+# ---- what a debug log keeps of an OMEMO file message ---------------------------
+#
+# The README's XEP-0454 row: no log at any level holds an aesgcm:// URL's key,
+# nor a decrypted OMEMO body. Here the whole way, end to end: the account on
+# the real conn (connection.tcl, over the recording session of
+# mock_session.tcl, so its verbose stanza in/out dumps run), the debug level
+# at verbose into the --debug-file a host names, a debug tap open on the
+# stream, and the transfer object on the host backend, which a test answers
+# as a host would. Romeo sends an aesgcm:// file and a text, we send a file
+# and a text back, and we download his file, which lands and decrypts; his
+# client also sends a file in the clear, and the host logs a line naming
+# his. Then the file, what `log read` hands the host and every tapped
+# stanza are searched for the three keys and the two texts.
+
+# The account's conn, as `omemo_fake_server answer` drives a client.
+snit::type omemo_session_probe {
+    variable n 0
+    method written {} { return [mocksession::sent [mocksession::last]] }
+    method feed {stanza} {
+        mocksession::event [mocksession::last] [list type stanza h [incr n] node $stanza]
+    }
+    method clear {} { mocksession::clear [mocksession::last] }
+}
+
+set ::test::omemoclient::wire [tacky_env -capture-emit 1 -taco-args {-transfer host} \
+    -extra-setup {
+        package require tacky::mocksession
+        mocksession::install
+        tacky account add -acc $::test::omemoclient::JBARE -password pass
+        interp alias {} c {} [tacky client $::test::omemoclient::JBARE]
+        omemo_fake_server create srv
+        omemo_session_probe create probe
+        set ::R [tacky::omemo::new $::test::omemoclient::ROMEO \
+                     $::test::omemoclient::RDEV 10 [clock seconds]]
+        tacky::omemo::pending_clear $::R
+        set ::_wireLog [file join [temporaryDirectory] omemo-wire.log]
+        file delete -force $::_wireLog $::_wireLog.1
+        set ::_wireLevel [jlog cget -defaultlevel]
+        jlog configureDebug -debug-level verbose -debug-file $::_wireLog
+    } -extra-cleanup {
+        jlog configure -defaultlevel $::_wireLevel
+        jlog setfile -path ""
+        file delete -force $::_wireLog $::_wireLog.1
+        catch {tacky::omemo::close $::R}
+        catch {probe destroy}
+        catch {srv destroy}
+        catch {c disconnect}
+        interp alias {} c {}
+        mocksession::uninstall
+        unset -nocomplain ::R ::_wireLog ::_wireLevel
+    }]
+
+# Connect, and let juliet's own lists and bundles go out and be answered.
+proc ::test::omemoclient::wireUp {} {
+    variable JFULL
+    c connect
+    set h [mocksession::last]
+    mocksession::event $h {type state state connected}
+    mocksession::event $h [list type ready jid $JFULL resumed 0 inline {}]
+    wireSettle
+}
+
+proc ::test::omemoclient::wireSettle {} {
+    variable JBARE
+    for {set i 0} {$i < 12} {incr i} {
+        update
+        if {[srv answer probe $JBARE] == 0} {
+            update
+            if {[srv answer probe $JBARE] == 0} return
+        }
+    }
+}
+
+test omemo-client-file-message-leaves-no-key-or-text-in-any-log \
+    {an OMEMO aesgcm:// file and text received, sent and downloaded at verbose level leave neither key nor text in the debug file, log read or the debug tap} \
+    {*}$::test::omemoclient::wire -body {
+        set ROMEO $::test::omemoclient::ROMEO
+        set png [string repeat "\x89PNG-bytes" 40]
+        set enc [::tacky::omemo::media_encrypt $png]
+        set inUrl [aesgcm_url https://capulet.lit/up/in.png [dict get $enc iv] [dict get $enc key]]
+        set outUrl [aesgcm_url https://capulet.lit/up/out.png [string repeat \x0a 12] [string repeat \x1b 32]]
+        set clearUrl [aesgcm_url https://capulet.lit/up/clear.png [string repeat \x0c 12] [string repeat \x2d 32]]
+        set keys [lmap u [list $inUrl $outUrl $clearUrl] {lindex [split $u #] 1}]
+        set texts {{a thousand times good night} {parting is such sweet sorrow}}
+        tacky debugtap on -acc $::test::omemoclient::JBARE
+
+        ::test::omemoclient::wireUp
+        ::test::omemoclient::romeoOffers legacy
+        ::test::omemoclient::romeoLearnsJuliet legacy
+        # Romeo's file and text, encrypted to us.
+        probe feed [::test::omemoclient::romeoSends $inUrl]
+        probe feed [::test::omemoclient::romeoSends [lindex $texts 0]]
+        # And one his client sent in the clear, which the stream dumps.
+        probe feed [j message -from $ROMEO/garden -to $::test::omemoclient::JFULL -type chat -id clear1 {
+            j body -body $clearUrl
+            j x -ns jabber:x:oob { j url -body $clearUrl }
+        }]
+        ::test::omemoclient::wireSettle
+        # The host's own line about the file, written into the same log.
+        tacky log write -level debug -text "opening $inUrl"
+        # Ours to him, under OMEMO.
+        c omemo set_enabled -jid $ROMEO -value 1
+        catch {c omemo encrypt $ROMEO warm-up}
+        ::test::omemoclient::wireSettle
+        c message send -chat $ROMEO -body [lindex $texts 1]
+        c message send_file -chat $ROMEO -url $outUrl -name out.png -size 10 -mime image/png
+        ::test::omemoclient::wireSettle
+        # His file fetched, the host backend's GET answered with the ciphertext.
+        c file download -url $inUrl
+        set t [lindex [lmap e $::_emitted {
+            if {[lrange $e 0 1] ne {file <Transfer>}} continue
+            lrange $e 2 end
+        }] end]
+        set fh [open [dict get $t -path] wb]; puts -nonewline $fh [dict get $enc ct]; close $fh
+        tacky file transfer_done -id [dict get $t -id] -status 200 -error ""
+        update
+
+        set fh [open $::_wireLog r]; set text [read $fh]; close $fh
+        set logs [list $text [dict get [jlog read] text]]
+        set tapped [lmap e $::_emitted {
+            if {[lrange $e 0 1] ne {debugtap <Stanza>}} continue
+            ::tacky::xml::write [dict get [lrange $e 2 end] -stanza]
+        }]
+        set leaks {}
+        foreach secret [list {*}$keys {*}$texts] {
+            foreach {where hay} [list file [lindex $logs 0] read [lindex $logs 1] tap $tapped] {
+                if {[string first $secret $hay] >= 0} { lappend leaks "$where: $secret" }
+            }
+        }
+        # The run did what it says: both texts and the file are stored, our
+        # two messages and his went over the wire and through the dumps and
+        # the tap, and the download landed whole.
+        set stored [::test::omemoclient::storedBodies $ROMEO]
+        list $leaks \
+            [expr {[lsort $stored] eq [lsort [list $inUrl $outUrl $clearUrl {*}$texts]]}] \
+            [expr {[c file read -url $inUrl] eq $png}] \
+            [expr {[regexp -all {stanza in\n<message } $text] >= 2}] \
+            [expr {[regexp -all {stanza out\n<message } $text] >= 2}] \
+            [expr {[llength $tapped] > 10}]
+    } -result {{} 1 1 1 1 1}

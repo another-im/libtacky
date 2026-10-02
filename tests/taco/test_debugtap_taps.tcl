@@ -120,6 +120,35 @@ test debugtap-account-tap-reports-both-directions {a tap on an account turns wha
         list [tapped] [xsearch [dict get [lrange $first 2 end] -stanza] -get @id]
     } -result [list [list [list 1 in message] [list 1 out presence]] m1]
 
+# A front end's XML console is a debug view a host may well keep: an
+# aesgcm:// URL's key (XEP-0454) does not reach it any more than it reaches
+# the log, in either direction; the rest of the stanza does.
+test debugtap-stanza-carries-no-aesgcm-key {a stanza with an aesgcm:// URL reaches the tap with its fragment redacted and everything else as it was} \
+    {*}$acc_common -body {
+        set frag [string repeat 0a 12][string repeat 1b 32]
+        set id [tacky debugtap on -acc $acc]
+        set hook [[tacky client $acc].conn cget -ondebugstanza]
+        {*}$hook in [j message -from romeo@montague.lit -id m1 {
+            j body -body "aesgcm://up.example/a.png#$frag"
+        }]
+        {*}$hook out [j message -to romeo@montague.lit -id m2 {
+            j x -ns jabber:x:oob { j url -body "aesgcm://up.example/b.png#$frag" }
+            j url-data -ns http://jabber.org/protocol/url-data -target "aesgcm://up.example/b.png#$frag"
+        }]
+        set stanzas [lmap e $::_emitted {
+            if {[lindex $e 0] ne "debugtap"} continue
+            dict get [lrange $e 2 end] -stanza
+        }]
+        set xml [lmap s $stanzas {::tacky::xml::write $s}]
+        list [tapped] [regexp $frag $stanzas] \
+            [xsearch [lindex $stanzas 0] body -get body] \
+            [xsearch [lindex $stanzas 1] x url -get body] \
+            [xsearch [lindex $stanzas 1] url-data -get @target] \
+            [xsearch [lindex $stanzas 1] -get @id]
+    } -result [list [list [list 1 in message] [list 1 out message]] 0 \
+        aesgcm://up.example/a.png#<redacted> aesgcm://up.example/b.png#<redacted> \
+        aesgcm://up.example/b.png#<redacted> m2]
+
 test debugtap-account-report-after-off-is-dropped {a report that arrives after the account's last tap went off raises nothing} \
     {*}$acc_common -body {
         set id [tacky debugtap on -acc $acc]

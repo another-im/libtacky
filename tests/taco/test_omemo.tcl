@@ -2102,6 +2102,40 @@ test omemo-outer-legacy-sims-kept-without-its-source {beside a legacy ciphertext
              [xsearch $ms file length -get body] [dict get $att url] [dict get $att kind] [dict get $att duration]
     } -result [list {body encryption reference stanza-id} 0 2300 $legacy_sims_url voice 2300]
 
+# A decrypted message is end-to-end plaintext: a stanza dump of the node
+# SynthesisePlain hands the message module -- at the most verbose level,
+# into the debug file -- shows its shape and its routing, never its body
+# (here an aesgcm:// URL, whose fragment is the file's key) nor the content
+# beside it.
+test omemo-decrypted-message-is-not-dumped-in-the-log {a stanza dump of a decrypted message writes its tags and outer attributes, not its body, its url's key or its content} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoLearnsJuliet legacy
+        c clear
+        set frag [string repeat 0a 12][string repeat 1b 32]
+        c feed [::test::omemo::romeoSends "aesgcm://dl.example/GET/secret-name.ogg#$frag" legacy "" [list \
+            [j reference -ns urn:xmpp:reference:0 -type data {
+                j media-sharing -ns urn:xmpp:sims:1 {
+                    j file -ns urn:xmpp:jingle:apps:file-transfer:5 { j name -body secret-name.ogg }
+                }
+            }]]]
+        c feed [::test::omemo::romeoSends "wherefore art thou"]
+        set path [file join [temporaryDirectory] omemo-dump.log]
+        file delete -force $path
+        set saved [jlog cget -defaultlevel]
+        jlog configureDebug -debug-level verbose -debug-file $path
+        try {
+            foreach s [c delivered] { jlog debug "delivered" -obj ::c.omemo -stanza $s }
+            set fh [open $path r]; set text [read $fh]; close $fh
+        } finally {
+            jlog configure -defaultlevel $saved
+            jlog setfile -path ""
+            file delete -force $path
+        }
+        list [llength [c delivered]] [regexp $frag $text] [regexp {secret-name|wherefore} $text] \
+            [regexp {<message[^>]* from='romeo@montague.lit/garden'[^>]*><body>\[redacted\]</body>} $text]
+    } -result {2 0 0 1}
+
 # ---- which <encrypted/> is read (reports/OMEMO_issues.md §6) ------------------
 #
 # A dual-stack sender puts a legacy and a :2 element in one message. The one

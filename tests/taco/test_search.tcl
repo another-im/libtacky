@@ -299,7 +299,7 @@ test search-asks-four-at-a-time-and-keeps-the-order {disco#info goes out four at
 
 # -- gateway resolve -----------------------------------------------------------
 
-# A discovery with the gateways named in $kinds (sip) and vjud.
+# A discovery with the gateways named in $kinds and vjud.
 proc discover_gateways {kinds} {
     set iq [search_iq_to test.example.com http://jabber.org/protocol/disco#items]
     set items {vjud.test.example.com ""}
@@ -315,28 +315,28 @@ proc discover_gateways {kinds} {
     update idletasks
 }
 
-test resolve-with-every-gateway {a phone number, a plain JID and nonsense (an @user:server id among it), each named for what it is} \
+test resolve-names-what-it-is {a plain JID is XMPP; a phone number and nonsense (an @user:server id among it) are not addresses, gateway or none} \
     {*}$search_common \
     -body {
-        discover_gateways {sip}
+        discover_gateways {irc}
         set out {}
         foreach a [list "+372 5550-0001" "(372) 555 00002" \
                        Bob@Example.org \
-                       "+37255500003@sip.test.example.com" "not an address" "alice@example.org/phone" @alice:example.org] {
+                       "+37255500003@irc.test.example.com" "not an address" "alice@example.org/phone" @alice:example.org] {
             set r [c gateway resolve -address $a]
             lappend out [list [dict get $r kind] [dict get $r jid] [dict get $r gateway] [dict get $r label] [dict get $r ok] [dict get $r error]]
         }
         set out
     } -result [list \
-        {sip +37255500001@sip.test.example.com sip.test.example.com {+372 5550-0001 by telephone} 1 {}} \
-        {sip +37255500002@sip.test.example.com sip.test.example.com {(372) 555 00002 by telephone} 1 {}} \
+        {unknown {} {} {+372 5550-0001} 0 not-an-address} \
+        {unknown {} {} {(372) 555 00002} 0 not-an-address} \
         {xmpp bob@example.org {} bob@example.org 1 {}} \
-        {sip +37255500003@sip.test.example.com sip.test.example.com {+37255500003 by telephone} 1 {}} \
+        {xmpp +37255500003@irc.test.example.com {} +37255500003@irc.test.example.com 1 {}} \
         {unknown {} {} {not an address} 0 not-an-address} \
         {unknown {} {} alice@example.org/phone 0 not-an-address} \
         {unknown {} {} @alice:example.org 0 not-an-address}]
 
-test resolve-without-gateways {no gateway: a number says no-gateway, a JID is still XMPP} \
+test resolve-without-gateways {no gateway: a number is not an address, a JID is still XMPP} \
     {*}$search_common \
     -body {
         discover_gateways {}
@@ -346,12 +346,12 @@ test resolve-without-gateways {no gateway: a number says no-gateway, a JID is st
             lappend out [list [dict get $r kind] [dict get $r jid] [dict get $r ok] [dict get $r error]]
         }
         set out
-    } -result {{sip {} 0 no-gateway} {xmpp bob@example.org 1 {}}}
+    } -result {{unknown {} 0 not-an-address} {xmpp bob@example.org 1 {}}}
 
 test resolve-touches-nothing {resolving writes no stanza: the roster is the client's move} \
     {*}$search_common \
     -body {
-        discover_gateways {sip}
+        discover_gateways {irc}
         c.conn clear
         foreach a {+37255500001 bob@example.org} {
             c gateway resolve -address $a
@@ -383,11 +383,11 @@ test resolve-by-the-wire-through-the-callback {the same with -command, the way t
 test resolve-through-the-callback {-command gets the dict, the way a host's request does} \
     {*}$search_common \
     -body {
-        discover_gateways {sip}
+        discover_gateways {irc}
         set ::got ""
-        c gateway resolve -address +37255500001 -command {apply {{r} { set ::got $r }}}
+        c gateway resolve -address Bob@Example.org -command {apply {{r} { set ::got $r }}}
         list [dict get $::got kind] [dict get $::got jid]
-    } -result {sip +37255500001@sip.test.example.com}
+    } -result {xmpp bob@example.org}
 
 # -- XEP-0055 without data forms goes back without one; multi-valued fields ----
 

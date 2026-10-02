@@ -22,6 +22,9 @@ package require base64
 package require snit
 package require control
 package require jid
+# The redaction of every log and trace (lib/libtacky/redact.tcl), shared with
+# the front end's bgerror.
+package require tacky::redact
 # The keyring (docs/LOCALSTORE.md §3): the <store>.keys file the vault
 # (modules/storage.tcl) locks and unlocks, and the profile lock. The typed
 # layer, which requires the extension.
@@ -104,7 +107,7 @@ namespace eval ::taco_bg {
         # Snapshot before the catches below overwrite ::errorInfo.
         set info $::errorInfo
         if {$reporting} {
-            catch {puts stderr $info}
+            catch {puts stderr [redact $info $message]}
             return
         }
         set reporting 1
@@ -112,28 +115,17 @@ namespace eval ::taco_bg {
         set reporting 0
     }
 
-    # errorInfo prints the failing commands with their arguments; a method
-    # handed a password, a PIN or a secret carries it as
-    # -secret/-password, `account add` a FAST token as -token/-fast_token,
-    # and `storage unlock` the key and device key, so all of them are
-    # blanked before the trace is logged or put on the front-end wire -- as
-    # options, and as the JSON keys of a frame the embedded backend's
-    # Tcl_EvalObjv puts into errorInfo whole.
-    variable secretKeys {secret|password|passphrase|pin|token|fast_token|key|deviceKey}
-    proc redact {text} {
-        variable secretKeys
-        set opt [string map [list @K $secretKeys] {(-(?:@K)\s+)(?:\{[^\}]*\}|"[^"]*"|\S+)}]
-        set json [string map [list @K $secretKeys] {("(?:@K)"\s*:\s*)"(?:[^"\\]|\\.)*"}]
-        set text [regsub -all -nocase -- $opt $text {\1<redacted>}]
-        set text [regsub -all -nocase -- $json $text {\1"<redacted>"}]
-        # An aesgcm:// URL's fragment is a file's key (XEP-0454), and a
-        # trace through file.tcl carries the URL as an argument.
-        regsub -all -nocase -- {(aesgcm://[^\s#"]*)#[^\s"\}]*} $text {\1#<redacted>}
+    # A trace's secrets, a message's text and an aesgcm:// URL's key,
+    # blanked by the redaction the front end's own bgerror shares
+    # (lib/libtacky/redact.tcl): where they are named, and wherever else
+    # the values named in `text` or in the `context` beside it (the message
+    # beside a trace, the failing call's arguments) turn up.
+    proc redact {text args} {
+        ::tacky::redact::trace $text {*}$args
     }
 
     proc Report {message info} {
-        set message [redact $message]
-        set info [redact $info]
+        lassign [list [redact $message $info] [redact $info $message]] message info
         if {[catch {jlog error $info -obj bgerror}]} {
             puts stderr $info
         }
@@ -186,8 +178,10 @@ snit::macro tackymethod {name arglist body} {
                     tacky emit error <MethodError> \
                         -module [regsub {^::taco_} $type {}] \
                         -method %NAME% \
-                        -message [::taco_bg::redact $_result] \
-                        -errorinfo [::taco_bg::redact [dict get $_opts -errorinfo]] \
+                        -message [::taco_bg::redact $_result \
+                            [dict get $_opts -errorinfo] $args] \
+                        -errorinfo [::taco_bg::redact [dict get $_opts -errorinfo] \
+                            $_result $args] \
                         {*}$_extra
                 }
                 return
@@ -229,8 +223,8 @@ proc taco_call {taco module method args} {
         # `account add`, the key of a `storage unlock` (::taco_bg::redact).
         tacky emit error <MethodError> \
             -module $module -method $method \
-            -message [::taco_bg::redact $result] \
-            -errorinfo [::taco_bg::redact [dict get $opts -errorinfo]] {*}$extra
+            -message [::taco_bg::redact $result [dict get $opts -errorinfo] $args] \
+            -errorinfo [::taco_bg::redact [dict get $opts -errorinfo] $result $args] {*}$extra
         return
     }
     return -options $opts $result

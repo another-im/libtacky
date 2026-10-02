@@ -51,8 +51,12 @@ snit::type taco_debugtap {
         {*}[dict get $Taps($opts(-tap)) conn] writeStanza $opts(-stanza)
     }
 
+    # A console is a debug view a host may keep, so the stanza reaches it
+    # as the log has it (log_redact_node, jlog.tcl): an aesgcm:// URL's key
+    # blanked, the rest as it went over the wire.
     method OnDebugStanza {connKey dir stanza} {
         if {![info exists ConnTaps($connKey)]} return
+        set stanza [log_redact_node $stanza]
         foreach id $ConnTaps($connKey) {
             $options(-taco) emit debugtap <Stanza> \
                 -tap $id -dir $dir -stanza $stanza

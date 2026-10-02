@@ -5,10 +5,9 @@
 # The account's server names its services in disco#items; each one is asked
 # disco#info, and the module keeps what came back: a directory (vjud on
 # ejabberd, mod_vjud on Prosody, our own personal-code component), the
-# gateways (identity gateway/sip and the like; XEP-0100
-# and the XEP-0030 registrar's gateway types), and anything else that
-# advertises jabber:iq:search. That list is what a "Find people" screen
-# starts from; the search itself is the form the service hands out (XEP-0004,
+# gateways (XEP-0100 and the XEP-0030 registrar's gateway types), and
+# anything else that advertises jabber:iq:search. That list is what a "Find
+# people" screen starts from; the search itself is the form the service hands out (XEP-0004,
 # or the legacy first/last/nick/email fields made into one) and the rows it
 # answers with.
 #
@@ -34,11 +33,6 @@
 #   tacky gateway resolve -acc $acc -address $text
 #       (client.tcl delegates it here.) What a typed address means on this
 #       account's domain: {kind jid gateway label ok error}.
-#         +digits (spaces, dashes, dots and parentheses dropped; E.164)
-#                                      kind sip, jid <E.164>@<sip gateway>;
-#                                      ok 0 error no-gateway without one
-#         any address at a discovered gateway
-#                                      kind sip, jid as typed
 #         a plausible bare JID          kind xmpp, jid lower-cased bare
 #         anything else                 kind unknown, ok 0 error not-an-address
 #       `label` is what a client shows for it. Resolving touches nothing:
@@ -198,16 +192,6 @@ snit::type taco_search {
     method Service {ij} {
         foreach s $Services {
             if {[string equal -nocase [dict get $s jid] $ij]} { return $s }
-        }
-        return ""
-    }
-
-    # The first discovered gateway of this type (sip), or "".
-    method Gateway {type_} {
-        foreach s $Services {
-            if {[dict get $s category] eq "gateway" && [dict get $s type] eq $type_} {
-                return $s
-            }
         }
         return ""
     }
@@ -383,47 +367,15 @@ snit::type taco_search {
         set address [string trim [dict get $args -address]]
         set r [dict create kind unknown jid "" gateway "" label $address ok 0 error ""]
 
-        # A telephone number: + and digits once spaces, dashes, dots and
-        # parentheses are dropped (E.164 is what mod_jingle dials).
-        set digits [string map {" " "" - "" . "" ( "" ) ""} $address]
-        if {[regexp {^\+?[0-9]{3,15}$} $digits]} {
-            # Not in an expr: there "+digits" is a number and loses its sign.
-            set e164 $digits
-            if {[string index $digits 0] ne "+"} { set e164 +$digits }
-            dict set r label "$address by telephone"
-            set sip [$self Gateway sip]
-            if {$sip ne ""} {
-                dict set r kind sip
-                dict set r gateway [dict get $sip jid]
-                dict set r jid "$e164@[dict get $sip jid]"
-                dict set r ok 1
-                return $r
-            }
-            dict set r kind sip
-            dict set r error no-gateway
-            return $r
-        }
-
-        # A bare JID: at a discovered gateway it is that gateway's kind;
-        # anywhere else it is plain XMPP.
+        # A plausible bare JID is plain XMPP.
         if {[jid valid $address] && [jid username $address] ne ""
             && [jid resource $address] eq "" && [jid query $address] eq ""
             && [string match *.* [jid domain $address]]} {
             set bare [jid norm $address]
-            set domain [jid domain $bare]
+            dict set r kind xmpp
             dict set r jid $bare
             dict set r label $bare
             dict set r ok 1
-            foreach type_ {sip} {
-                set gw [$self Gateway $type_]
-                if {$gw ne "" && [string equal -nocase [dict get $gw jid] $domain]} {
-                    dict set r kind $type_
-                    dict set r gateway [dict get $gw jid]
-                    dict set r label [$self GatewayLabel $type_ $bare]
-                    return $r
-                }
-            }
-            dict set r kind xmpp
             return $r
         }
 
@@ -502,13 +454,5 @@ snit::type taco_search {
             return
         }
         if {$command ne ""} { {*}$command $out }
-    }
-
-    # What a client shows for a peer reached through a gateway.
-    method GatewayLabel {type_ bare} {
-        switch -- $type_ {
-            sip { return "[jid username $bare] by telephone" }
-        }
-        return $bare
     }
 }

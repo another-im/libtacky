@@ -2206,18 +2206,11 @@ proc thumb_data_parts {uri} {
     return [list $mime $b64]
 }
 
-# A URL as a log line may show it (XEP-0454 §4, ROBOTS.md §6): an
-# aesgcm:// URL's fragment is the file's key and iv, and is never written
-# anywhere but the message and the row it came in. The fragment becomes
-# `#<redacted>`; any other URL is shown as it is.
+# A URL as a log line may show it: an aesgcm:// URL's fragment, the file's
+# key and iv, becomes `#<redacted>` (log_redact, jlog.tcl, which also
+# serves the errors and reasons logged here); any other URL is shown as it is.
 proc log_url {url} {
-    if {[is_aesgcm_url $url]} { regsub {#.*$} $url {#<redacted>} url }
-    return $url
-}
-
-# The same for every aesgcm:// URL inside a text: an error, a reason.
-proc log_redact {text} {
-    regsub -all -nocase {(aesgcm://[^\s#]*)#[^\s]*} $text {\1#<redacted>}
+    return [log_redact $url]
 }
 
 # XEP-0454 aesgcm:// URL helpers. The fragment is hex(iv) || hex(key): the

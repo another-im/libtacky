@@ -155,6 +155,65 @@ test jlog-format-blanks-stanza-secrets \
             [regexp {<username>al</username>} $all]
     } -result {0 1 1}
 
+# An aesgcm:// URL's fragment is the file's key (XEP-0454): no record
+# carries it, whatever logged it -- a module's text, a host's `log write`,
+# a stanza dump of a message that came in the clear -- and whichever sink
+# takes the record: a -logproc of the embedder's, the line format, the file.
+test jlog-record-carries-no-aesgcm-key \
+    {an aesgcm:// fragment in a record's text or stanza reaches neither the -logproc, nor the line, nor the log file} \
+    {*}$probe -body {
+        set frag [string repeat 0a 12][string repeat 1b 32]
+        set stanza [j message -from romeo@montague.lit/garden -type chat {
+            j body -body "aesgcm://up.example/pic.png#$frag"
+            j x -ns jabber:x:oob { j url -body "AESGCM://up.example/pic.png#$frag" }
+            j url-data -ns http://jabber.org/protocol/url-data -target "aesgcm://up.example/pic.png#$frag"
+        }]
+        jprobe setLevel ::c verbose
+        jprobe log debug "download of aesgcm://up.example/pic.png#$frag failed" -obj ::c -stanza $stanza
+        jprobe write -level error -text "host saw aesgcm://up.example/pic.png#$frag" -obj ::c
+        set recs $::jlog_seen
+        set lines [lmap r $recs {jprobe FormatLine $r}]
+        set path [makeFile {} jlog-aesgcm.log]
+        jprobe setfile -path $path
+        jprobe log debug "aesgcm://up.example/pic.png#$frag" -obj ::c -stanza $stanza
+        set fh [open $path r]; set text [read $fh]; close $fh
+        set dumps [lmap r $recs {expr {[dict exists $r -stanza] ? [::tacky::xml::write [dict get $r -stanza]] : ""}}]
+        list [regexp $frag $recs] [regexp $frag $dumps] [regexp $frag $lines] [regexp $frag $text] \
+            [regexp $frag [dict get [jprobe read] text]] \
+            [string match {*aesgcm://up.example/pic.png#<redacted>*} $text]
+    } -cleanup {
+        removeFile jlog-aesgcm.log
+        jprobe destroy
+        unset -nocomplain ::jlog_seen
+    } -result {0 0 0 0 0 1}
+
+# A XEP-0448 source carries the file's key and iv as elements of their own
+# (urn:xmpp:esfs:0), beside the https URL: a stanza dump blanks them,
+# decrypted or not; the rest of the source stays.
+test jlog-stanza-dump-blanks-an-esfs-key-and-iv \
+    {the <key/> and <iv/> of an esfs source are blanked in a dumped stanza, its cipher and url kept} \
+    {*}$probe -body {
+        set stanza [j message -from romeo@montague.lit/garden -type chat {
+            j file-sharing -ns urn:xmpp:sfs:0 {
+                j sources {
+                    j encrypted -ns urn:xmpp:esfs:0 -cipher urn:xmpp:ciphers:aes-256-gcm-nopadding:0 {
+                        j key -ns urn:xmpp:esfs:0 -body S0VZLUtFWS1LRVktS0VZLUtFWS1LRVkK
+                        j iv -ns urn:xmpp:esfs:0 -body SVYtSVYtSVYtSVYK
+                        j sources -ns urn:xmpp:sfs:0 {
+                            j url-data -ns http://jabber.org/protocol/url-data -target https://up.example/x.png
+                        }
+                    }
+                }
+            }
+        }]
+        jprobe setLevel ::c verbose
+        jprobe log debug "stanza in" -obj ::c -stanza $stanza
+        set line [jprobe FormatLine [lindex $::jlog_seen 0]]
+        list [regexp {S0VZ|SVYt} $line] [regexp {<key[^>]*>\[redacted\]</key>} $line] \
+            [regexp {<iv[^>]*>\[redacted\]</iv>} $line] \
+            [string match {*cipher='urn:xmpp:ciphers:aes-256-gcm-nopadding:0'*target='https://up.example/x.png'*} $line]
+    } -result {0 1 1 1}
+
 test jlog-setfile-redirects {setfile points later records at the new file} \
     {*}$probe -body {
         set path [makeFile {} jlog-setfile.log]
