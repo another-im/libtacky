@@ -22,6 +22,14 @@
 # so it is this device's alone: no XEP carries a pin for a 1:1 chat, and
 # XEP-0402 bookmarks would cover rooms only, so pins are not synced anywhere.
 #
+# `closed` is 1 for a chat the user closed (`close`): the row stays in the
+# collection -- a contact is still a contact, a bookmark still a bookmark,
+# and the history is kept -- but a front end leaves it out of its list of
+# conversations until it is opened again (`reopen`) or a new message, ours
+# or theirs, arrives in it (chats:<Updated>, which a backfilled older one
+# never raises). The closed chats are the account's `setting` bucket's
+# chatlist_closed, a list of chat JIDs: this device's alone, as pins are.
+#
 # `kind` is muc for a groupchat and chat for the rest; `encrypted_possible`
 # is 1 (the front ends' own groupchat rule decides the rest).
 #
@@ -77,7 +85,8 @@ snit::type taco_chatlist {
         $client bus subscribe $self roster:<Changed> [mymethod OnRosterChanged]
         $client bus subscribe $self bookmarks:<Changed> [mymethod OnBookmarkChanged]
         $client bus subscribe $self bookmarks:<RoomState> [mymethod OnRoomState]
-        $client bus subscribe $self chats:<Updated> [mymethod OnChatUpdated]
+        # A new message, either way, brings a closed chat back.
+        $client bus subscribe $self chats:<Updated> [mymethod OnNewMessage]
         # A mute or a draft changes the row (NOTIFY.md 2-3); both carry -jid.
         $client bus subscribe $self notify:<Settings> [mymethod OnChatUpdated]
         $client bus subscribe $self chats:<Draft> [mymethod OnChatUpdated]
@@ -112,6 +121,7 @@ snit::type taco_chatlist {
         set tails [$client message messagestore lastMessages]
         set tallies [$client message messagestore unreadTallies]
         set pins [$self Pins]
+        set closed [$self Closed]
 
         set entries {}
         set seen {}
@@ -119,19 +129,19 @@ snit::type taco_chatlist {
         foreach item [$client roster get] {
             set bare [dict get $item jid]
             lappend entries [$self MakeEntry $bare roster $item \
-                [$self Lookup $tails $bare] [$self Tally $tallies $bare] $pins]
+                [$self Lookup $tails $bare] [$self Tally $tallies $bare] $pins $closed]
             dict set seen $bare 1
         }
         foreach item [$client bookmarks get] {
             set chatJid [dict get $item jid]?join
             lappend entries [$self MakeEntry $chatJid bookmarks $item \
-                [$self Lookup $tails $chatJid] [$self Tally $tallies $chatJid] $pins]
+                [$self Lookup $tails $chatJid] [$self Tally $tallies $chatJid] $pins $closed]
             dict set seen $chatJid 1
         }
         dict for {chatJid tail} $tails {
             if {[dict exists $seen $chatJid]} continue
             lappend entries [$self MakeEntry $chatJid free {} $tail \
-                [$self Tally $tallies $chatJid] $pins]
+                [$self Tally $tallies $chatJid] $pins $closed]
             dict set seen $chatJid 1
         }
         return $entries
@@ -196,6 +206,60 @@ snit::type taco_chatlist {
         }
     }
 
+    # -- closing --------------------------------------------------------
+
+    # close -jid J: the chat leaves the list of conversations, its history,
+    # its roster item or bookmark, its pin and its mute all kept; the row is
+    # re-emitted with closed 1. A chat the list has no row for is refused,
+    # as a pin is.
+    tackymethod close {args} {
+        set chatJid [$self ChatArg close $args]
+        if {[$self EntryFor $chatJid] eq ""} {
+            error "no such chat: $chatJid"
+        }
+        set closed [$self Closed]
+        if {$chatJid ni $closed} {
+            lappend closed $chatJid
+            $client setting set -key chatlist_closed -value $closed
+            $self EmitEntry $chatJid
+        }
+        return ""
+    }
+
+    # reopen -jid J: back in the list, as the user opened it again. A chat
+    # that was not closed is left alone, and nothing is emitted for it.
+    tackymethod reopen {args} {
+        set chatJid [$self ChatArg reopen $args]
+        if {[$self Unclose $chatJid]} {
+            $self EmitEntry $chatJid
+        }
+        return ""
+    }
+
+    # Drop chatJid from the closed chats; 1 when it was there.
+    method Unclose {chatJid} {
+        set closed [$self Closed]
+        set at [lsearch -exact $closed $chatJid]
+        if {$at < 0} { return 0 }
+        $client setting set -key chatlist_closed -value [lreplace $closed $at $at]
+        return 1
+    }
+
+    method ChatArg {verb opts} {
+        if {![dict exists $opts -jid] || [dict get $opts -jid] eq ""} {
+            error "chatlist $verb needs -jid"
+        }
+        return [dict get $opts -jid]
+    }
+
+    # The closed chat JIDs, read from the store each time as the pins are.
+    method Closed {} {
+        if {[catch {$client setting get -key chatlist_closed} closed]} {
+            return {}
+        }
+        return $closed
+    }
+
     # -- single-entry resolution (event path) ---------------------------
 
     # The unified entry for one chat JID, or "" if it belongs to no source
@@ -206,26 +270,28 @@ snit::type taco_chatlist {
         set tally [$client message messagestore unreadTally $chatJid]
         set tail [$client message messagestore lastMessage $chatJid]
         set pins [$self Pins]
+        set closed [$self Closed]
         if {$isRoom} {
             set bm [$self BookmarkEntry $bare]
             if {$bm ne ""} {
-                return [$self MakeEntry $chatJid bookmarks $bm $tail $tally $pins]
+                return [$self MakeEntry $chatJid bookmarks $bm $tail $tally $pins $closed]
             }
         } else {
             set r [$self RosterEntry $bare]
             if {$r ne ""} {
-                return [$self MakeEntry $chatJid roster $r $tail $tally $pins]
+                return [$self MakeEntry $chatJid roster $r $tail $tally $pins $closed]
             }
         }
         if {$tail ne ""} {
-            return [$self MakeEntry $chatJid free {} $tail $tally $pins]
+            return [$self MakeEntry $chatJid free {} $tail $tally $pins $closed]
         }
         return ""
     }
 
     # tail is the chat's newest message dict, or "" for a chat with no history;
-    # pins is the pinned order, handed in so `get` reads it once for the list.
-    method MakeEntry {chatJid source base tail tally pins} {
+    # pins is the pinned order and closed the closed chats, handed in so
+    # `get` reads each once for the list.
+    method MakeEntry {chatJid source base tail tally pins closed} {
         set unread [dict get $tally unread]
         set mentions [dict get $tally mentions]
         set entry $base
@@ -249,6 +315,7 @@ snit::type taco_chatlist {
         dict set entry unread $unread
         dict set entry unread_mentions $mentions
         dict set entry pinned [expr {[lsearch -exact $pins $chatJid] + 1}]
+        dict set entry closed [expr {$chatJid in $closed}]
         # A call goes to a bare JID and one of its devices answers: a room
         # has no device, and a MUC PM has a nick where the device would be.
         set direct [expr {![dict get $entry groupchat] && [jid resource $chatJid] eq ""}]
@@ -341,6 +408,16 @@ snit::type taco_chatlist {
         $self EmitEntry $opts(-jid)?join
     }
 
+
+    # A genuinely new message in the chat (chats.tcl skips backfill): a
+    # closed chat comes back with it.
+    method OnNewMessage {args} {
+        array set opts {-jid ""}
+        array set opts $args
+        if {$opts(-jid) eq ""} return
+        $self Unclose $opts(-jid)
+        $self EmitEntry $opts(-jid)
+    }
 
     method OnChatUpdated {args} {
         array set opts {-jid ""}

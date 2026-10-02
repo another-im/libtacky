@@ -200,7 +200,7 @@ snit::type ::tacky::wire::jsonify_type {
         room_info   {fetched bool features list members_only bool non_anonymous bool moderated bool password_protected bool persistent bool public bool occupant_id bool moderation bool archived bool occupants int contacts list form form}
         roster_item {approved bool groups list}
         bookmark    {autojoin bool}
-        chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int approved bool groups list}
+        chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool approved bool groups list}
         avatar_meta {bytes int width int height int}
         presence    {priority int idle_since int client {dict {features list}}}
         omemo_trust {device int active bool profiles list downgrade bool last_active int}

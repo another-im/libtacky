@@ -232,6 +232,7 @@
         "ask": {"type": "string", "doc": "`subscribe` while our own request is unanswered."},
         "autojoin": {"type": "bool", "required": true},
         "callable": {"type": "bool", "doc": "Whether the peer can take a call right now: an online resource of a 1:1 contact advertises the Jingle call features (`taco_caps`)."},
+        "closed": {"type": "bool", "doc": "Whether the user closed the chat (`chatlist close`): the row stays -- a contact is still a contact, a room's bookmark still there -- but a front end leaves it out of its conversations until a new message or `chatlist reopen` clears it."},
         "draft": {"type": "string", "doc": "NOTIFY.md §3: the draft other devices published, and its stamp."},
         "draft_ts": {"type": "string"},
         "encrypted_possible": {"type": "bool"},
@@ -2559,6 +2560,17 @@
       "scope": "account",
       "tcl": ["lib/taco/modules/chatlist.tcl"],
       "methods": {
+        "close": {
+          "kind": "request",
+          "doc": "Close a chat: it leaves the list of conversations while its history, its roster item or bookmark, its pin and its mute are kept, and its row is re-emitted with `closed` set. A new message in it, ours or theirs, or `reopen` brings it back. Kept per account on this device (setting chatlist_closed), not synced. Fails on a chat the list has no row for.",
+          "since": "1.0.0-beta2",
+          "hosts": ["web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat's JID."}
+          },
+          "reply": "string"
+        },
         "get": {
           "kind": "request",
           "doc": "Every chat row, with its last message and unread counts.",
@@ -2574,6 +2586,17 @@
           "doc": "Pin a chat to the foot of the pinned run.",
           "since": "0.18.0-alpha1",
           "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat's JID."}
+          },
+          "reply": "string"
+        },
+        "reopen": {
+          "kind": "request",
+          "doc": "Bring a closed chat back into the list of conversations, as when the user opens it again; its row is re-emitted. A chat that was not closed is left alone.",
+          "since": "1.0.0-beta2",
+          "hosts": ["web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The chat's JID."}
@@ -6047,7 +6070,7 @@
         },
         "deny": {
           "kind": "notify",
-          "doc": "Deny a contact's subscription request.",
+          "doc": "Deny a contact's subscription request, or revoke the one we granted them so they stop receiving our presence (RFC 6121 3.2); it also cancels a pre-approval.",
           "since": "0.18.0-alpha1",
           "hosts": ["desktop", "swift", "web"],
           "args": {
@@ -6145,7 +6168,7 @@
           "kind": "notify",
           "doc": "Ask for a contact's presence.",
           "since": "0.18.0-alpha1",
-          "hosts": [],
+          "hosts": ["web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The contact's bare JID."},
@@ -6167,9 +6190,9 @@
         },
         "unsubscribe": {
           "kind": "notify",
-          "doc": "Stop receiving a contact's presence.",
+          "doc": "Stop receiving a contact's presence, or withdraw our own request for it while it is unanswered (RFC 6121 3.3).",
           "since": "0.18.0-alpha1",
-          "hosts": ["swift"],
+          "hosts": ["swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The contact's bare JID."}

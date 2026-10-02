@@ -516,6 +516,145 @@ test chatlist-pins-live-in-the-account-setting {the order is the account's chatl
         c setting get -key chatlist_pinned
     } -result {bob@example.com alice@example.com}
 
+# --- closed: the chat leaves the list until a new message or a reopen ------
+
+test chatlist-closed-default-zero {every entry carries closed, 0 when nothing was closed} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert alice@example.com name Alice
+        chatlist_chat_insert stranger@example.com
+        by_jid [c chatlist get] closed
+    } -result {alice@example.com 0 stranger@example.com 0}
+
+test chatlist-close-keeps-the-row-and-marks-it {a closed contact keeps its row, source and history, with closed 1} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert alice@example.com name Alice
+        chatlist_chat_insert alice@example.com timestamp 100 body hi
+        set evs {}
+        tacky listen chatlist <Item> \
+            {apply {{ev} {
+                set item [dict get $ev -item]
+                lappend ::evs [dict get $ev -jid] [dict get $item closed] [dict get $item source]
+            }}}
+        tacky listen chatlist <Remove> {apply {{ev} { lappend ::evs remove }}}
+        c chatlist close -jid alice@example.com
+        set e [dict get [by_jid [c chatlist get]] alice@example.com]
+        list $evs [dict get $e closed] [dict get $e source] [dict get $e last_activity]
+    } -result {{alice@example.com 1 roster} 1 roster 100}
+
+test chatlist-close-room-and-free-chat {a room and a chat with a stranger close the same way} \
+    {*}$chatlist_common \
+    -body {
+        bookmark_insert room@muc.example.com name Room
+        chatlist_chat_insert stranger@example.com
+        c chatlist close -jid room@muc.example.com?join
+        c chatlist close -jid stranger@example.com
+        by_jid [c chatlist get] closed
+    } -result {room@muc.example.com?join 1 stranger@example.com 1}
+
+test chatlist-closed-live-in-the-account-setting {the closed chats are the account's chatlist_closed setting, device-local} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert alice@example.com name Alice
+        roster_insert bob@example.com name Bob
+        c chatlist close -jid bob@example.com
+        c chatlist close -jid alice@example.com
+        c chatlist close -jid bob@example.com
+        c setting get -key chatlist_closed
+    } -result {bob@example.com alice@example.com}
+
+test chatlist-close-twice-is-quiet {closing a closed chat again emits nothing} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert alice@example.com name Alice
+        c chatlist close -jid alice@example.com
+        set n 0
+        tacky listen chatlist <Item> {apply {{e} { incr ::n }}}
+        c chatlist close -jid alice@example.com
+        set n
+    } -result {0}
+
+test chatlist-close-unknown-chat-refused {a chat the list has no row for cannot be closed} \
+    {*}$chatlist_common \
+    -body {
+        catch {c chatlist close -jid nobody@example.com} err
+        list $err [c setting get -key chatlist_closed]
+    } -result {{no such chat: nobody@example.com} {}}
+
+test chatlist-close-needs-jid {close and reopen without a chat are errors} \
+    {*}$chatlist_common \
+    -body {
+        catch {c chatlist close} a
+        catch {c chatlist reopen -jid ""} b
+        list $a $b
+    } -result {{chatlist close needs -jid} {chatlist reopen needs -jid}}
+
+test chatlist-reopen-brings-it-back {reopen clears the mark and re-emits the row} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert alice@example.com name Alice
+        c chatlist close -jid alice@example.com
+        set evs {}
+        tacky listen chatlist <Item> \
+            {apply {{ev} { lappend ::evs [dict get [dict get $ev -item] closed] }}}
+        c chatlist reopen -jid alice@example.com
+        list $evs [by_jid [c chatlist get] closed] [c setting get -key chatlist_closed]
+    } -result {0 {alice@example.com 0} {}}
+
+test chatlist-reopen-open-chat-is-quiet {reopening a chat that was not closed emits nothing} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert alice@example.com name Alice
+        set n 0
+        tacky listen chatlist <Item> {apply {{e} { incr ::n }}}
+        c chatlist reopen -jid alice@example.com
+        set n
+    } -result {0}
+
+test chatlist-new-message-reopens {chats:<Updated> -- a new message, ours or theirs -- clears closed} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert alice@example.com name Alice
+        chatlist_chat_insert alice@example.com timestamp 100 body a
+        c chatlist close -jid alice@example.com
+        set ev {}
+        tacky listen chatlist <Item> {apply {{e} { set ::ev $e }}}
+        c bus publish chats:<Updated> -jid alice@example.com
+        list [dict get [dict get $ev -item] closed] [c setting get -key chatlist_closed]
+    } -result {0 {}}
+
+test chatlist-stored-message-reopens-backfill-does-not {a newer stored message reopens the chat; an older backfilled one leaves it closed} \
+    {*}$chatlist_common \
+    -body {
+        chatlist_chat_insert stranger@example.com timestamp 2000 body b
+        update
+        c chatlist close -jid stranger@example.com
+        chatlist_chat_insert stranger@example.com timestamp 1000 body old own_id x1
+        update
+        set after_backfill [dict get [by_jid [c chatlist get] closed] stranger@example.com]
+        chatlist_chat_insert stranger@example.com timestamp 3000 body new own_id x2
+        update
+        list $after_backfill [dict get [by_jid [c chatlist get] closed] stranger@example.com]
+    } -result {1 0}
+
+test chatlist-draft-or-mute-keeps-closed {a draft or a mute from another device does not reopen a closed chat} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert alice@example.com name Alice
+        c chatlist close -jid alice@example.com
+        c bus publish chats:<Draft> -jid alice@example.com
+        c bus publish notify:<Settings> -jid alice@example.com
+        by_jid [c chatlist get] closed
+    } -result {alice@example.com 1}
+
+test chatlist-json-closed-typed {closed goes over the wire as a boolean} \
+    -setup {package require tackywire} \
+    -body {
+        ::tacky::wire::jsonify convert chatlist/<Item> [dict create jid a@b item [dict create \
+            jid a@b closed 1]]
+    } -result {{"jid":"a@b","item":{"jid":"a@b","closed":true}}}
+
 test chatlist-json-pinned-typed {pinned goes over the wire as a number} \
     -setup {package require tackywire} \
     -body {

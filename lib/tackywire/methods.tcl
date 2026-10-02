@@ -47,7 +47,7 @@ namespace eval ::tacky::wire {
             answer cancel
         }
         chatlist {
-            get pin unpin
+            close get pin reopen unpin
         }
         chats {
             draft drafts latest mute unmute
