@@ -235,6 +235,7 @@ snit::type ::tacky::wire::jsonify_type {
         message/goto            goto_result
         message/goto_reply      goto_result
         message/threads         {list {dict {count int first_ts int last_ts int root_ts int root message}}}
+        message/thread_id       {dict {thread string parent string}}
         message/media           {list message}
         message/media_counts     {map int}
         file/describe           {dict {hash string downloaded bool localpath string encrypted bool verified bool}}
@@ -371,6 +372,7 @@ snit::type ::tacky::wire::jsonify_type {
         notify/get              {dict {muted bool mentions bool}}
         push/decrypt_envelope   {dict {kind string ns string attrs {map string} fields {map string} xml string}}
         storage/info            {dict {autolock int slots list hardware list}}
+        storage/lock_info       {dict {autolock int slots list hardware list}}
         storage/export          {dict {bytes int accounts list entries {list {dict {size int}}}}}
         storage/import          {dict {bytes int accounts list entries {list {dict {size int}}}}}
         storage/inspect_backup  {dict {version int created int entries int encrypted bool}}

@@ -591,6 +591,14 @@
         "unread": {"type": "int"}
       }
     },
+    "MessageThreadAnchor": {
+      "doc": "What message thread_id answers: the thread a message opens and the thread it sits in.",
+      "kind": "object",
+      "fields": {
+        "parent": {"type": "string", "required": true, "doc": "The XEP-0201 thread the message is itself in, or \"\"."},
+        "thread": {"type": "string", "required": true, "doc": "The id a reply in a thread opened from this message carries (a room's stanza-id, else the origin-id, else our own id), or \"\" while the message has none and so cannot anchor a thread."}
+      }
+    },
     "MucHistory": {
       "doc": "How much of a room's history to ask for on joining (XEP-0045 §7.2.13); every field is optional, and the room applies all that are given.",
       "kind": "object",
@@ -4424,7 +4432,7 @@
         },
         "thread_id": {
           "kind": "request",
-          "doc": "The thread a client opens from a message: {thread parent}.",
+          "doc": "The thread a client opens from a message: the id that names it and the thread the message is itself in.",
           "since": "0.18.0-alpha1",
           "hosts": ["desktop", "web"],
           "args": {
@@ -4432,7 +4440,7 @@
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message."},
             "timestamp": {"type": "timestamp_us", "required": true, "doc": "The message's stamp in microseconds, its key within the chat."}
           },
-          "reply": "string"
+          "reply": "MessageThreadAnchor"
         },
         "threads": {
           "kind": "request",
@@ -6541,7 +6549,7 @@
           "hosts": [],
           "internal": true,
           "args": {},
-          "reply": "string"
+          "reply": "StorageInfoReply"
         },
         "request_decrypt": {
           "kind": "request",

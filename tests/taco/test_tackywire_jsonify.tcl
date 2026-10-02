@@ -57,3 +57,20 @@ test jsonify-scalars-that-are-not-finite-numbers-become-null \
              [lmap v {1e999 NaN abc 0.25 3 ""} { $j to_json $v double }] \
              [lmap v {maybe 1 no ""} { $j to_json $v bool }]
     } -result {{null null null null 7 1 null} {null null null 0.25 3.0 null} {false true false false}}
+
+# message thread_id answers a dict; typed "string" in the schema it crossed
+# as the text "thread o1 parent {}", so the web client read no thread from
+# any message and refused to open one (the user, 2026-10-02: "threads always
+# show that message does not have an id").
+test jsonify-message-thread-id-is-an-object {thread_id's reply crosses as {thread, parent}, not as a string} \
+    -body {
+        # `string` is the default a callback result is converted with when
+        # its method has no entry (install_emit's <Result>).
+        list [::tacky::wire::jsonify convert message/thread_id {thread o1 parent {}} string] \
+             [::tacky::wire::jsonify convert message/thread_id {thread {} parent {}} string]
+    } -result {{{"thread":"o1","parent":""}} {{"thread":"","parent":""}}}
+
+test jsonify-storage-lock-info-is-an-object {lock_info, which storage info delegates to, crosses as the same object} \
+    -body {
+        ::tacky::wire::jsonify convert storage/lock_info {status unlocked slots {} autolock 0 hardware {}} string
+    } -result {{"status":"unlocked","slots":[],"autolock":0,"hardware":[]}}
