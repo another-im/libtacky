@@ -308,7 +308,7 @@ MACOS_DYLIB := $(DIST)/libtacky_webrtc.dylib
 .PHONY: help status fetch fetch-linux fetch-android fetch-windows fetch-macos \
         xwin libcxx stage stage-linux stage-android stage-windows stage-macos \
         linux-so android android-so android-jar win-dll macos-dylib \
-        verify-linux verify-android verify-windows verify-macos \
+        test-linux verify-linux verify-android verify-windows verify-macos \
         verify-macos-dylib \
         floor-check link-check check-wrapper check-ndk \
         check-mingw-objdump clean-webrtc
@@ -334,6 +334,7 @@ help:
 	@echo "  android         android-so and android-jar"
 	@echo "  win-dll         $(WIN_DLL)     [common image]"
 	@echo "  macos-dylib     $(MACOS_DYLIB)       [on a Mac]"
+	@echo "  test-linux      the wrapper's own ctest suite in $(WEBRTC_BUILD) (the fan-out's contract)"
 	@echo "  verify-linux    what the desktop archive is, and for which libc"
 	@echo "  verify-android  that the archive is $(WEBRTC_ANDROID_ABI) and the jar is a jar"
 	@echo "  verify-windows  the DLL's format, exports and imports"
@@ -713,6 +714,15 @@ linux-so: check-wrapper stage-linux
 	mkdir -p $(DIST)
 	cp -f $(WEBRTC_BUILD)/libtacky_webrtc.so $(LINUX_SO)
 	@ls -l $(LINUX_SO)
+
+# The wrapper's own tests, which linux-so built beside the library: a plain
+# C++ program holding src/fanout.h to its contract (tests/fanout_test.cc), run
+# by ctest. deps.mk's test-media-webrtc runs it before the Tcl scripts.
+test-linux:
+	@test -f $(WEBRTC_BUILD)/CTestTestfile.cmake || { \
+	  echo "webrtc.mk: no test tree at $(WEBRTC_BUILD); build the library first (linux-so)"; \
+	  exit 1; }
+	ctest --test-dir $(WEBRTC_BUILD) --output-on-failure
 
 # macOS arm64, on the Mac itself -- there is no image with Xcode, and the
 # wrapper's camera is Objective-C++ against AVFoundation, which needs the macOS

@@ -1,5 +1,6 @@
 // Camera capture, and video frames published into rtc-mv frame streams.
 #include "backend.h"
+#include "fanout.h"
 
 #include <atomic>
 #include <chrono>
@@ -32,40 +33,23 @@ constexpr int kCaptureWidth = 640;
 constexpr int kCaptureHeight = 480;
 constexpr int kCaptureFps = 30;
 
-// VideoBroadcaster has no public header in the prebuilt.
+// VideoBroadcaster has no public header in the prebuilt; fanout.h stands in
+// and holds its contract (RemoveSink returns only once no delivery to that
+// sink is in progress, so the encoder may die the moment it returns). The
+// VideoSinkWants are ignored: the camera has one capability.
 class Fanout : public VideoSourceInterface<VideoFrame> {
  public:
     void AddOrUpdateSink(VideoSinkInterface<VideoFrame>* sink,
                          const VideoSinkWants&) override {
-        std::lock_guard<std::mutex> guard(mu_);
-        for (auto* s : sinks_) {
-            if (s == sink) return;
-        }
-        sinks_.push_back(sink);
+        fanout_.Add(sink);
     }
 
-    void RemoveSink(VideoSinkInterface<VideoFrame>* sink) override {
-        std::lock_guard<std::mutex> guard(mu_);
-        for (size_t i = 0; i < sinks_.size(); i++) {
-            if (sinks_[i] == sink) {
-                sinks_.erase(sinks_.begin() + i);
-                return;
-            }
-        }
-    }
+    void RemoveSink(VideoSinkInterface<VideoFrame>* sink) override { fanout_.Remove(sink); }
 
-    void Broadcast(const VideoFrame& frame) {
-        std::vector<VideoSinkInterface<VideoFrame>*> copy;
-        {
-            std::lock_guard<std::mutex> guard(mu_);
-            copy = sinks_;
-        }
-        for (auto* s : copy) s->OnFrame(frame);
-    }
+    void Broadcast(const VideoFrame& frame) { fanout_.Broadcast(frame); }
 
  private:
-    std::mutex mu_;
-    std::vector<VideoSinkInterface<VideoFrame>*> sinks_;
+    FanoutOf<VideoSinkInterface<VideoFrame>, VideoFrame> fanout_;
 };
 
 class Stream {
@@ -377,6 +361,10 @@ void VideoAttachSender(int objc, Tcl_Obj* const objv[]) {
         return;
     }
 opened:
+    // The camera is open again (Open restarts capture), and OnFrame reaches
+    // preview_ under the camera's lock: detach the old stream before it is
+    // destroyed, or a frame between the two lines publishes into freed memory.
+    v->camera->EnablePreview(nullptr);
     v->preview = std::make_unique<Stream>();
     if (!v->preview->Create("preview")) {
         v->preview.reset();

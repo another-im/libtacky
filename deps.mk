@@ -883,9 +883,13 @@ test-media-video: rtcmv
 	$(RTC_CMAKE_ENV) $(NINJA) -C $(MEDIA_BUILD)/rtcmv -j $(JOBS)
 	$(RTC_TEST_LDPATH) RTCMV_CAMERA=test $(CTEST) --test-dir $(MEDIA_BUILD)/rtcmv --output-on-failure -j $(JOBS)
 
-## test-media-webrtc: the libwebrtc backend's loopback -- two peer connections
-##   through tacky::media, audio and video both ways over the test camera and
-##   dummy audio -- its data-channel glare (both sides opening a channel, 30
+## test-media-webrtc: the libwebrtc backend's own ctest (the camera fan-out's
+##   contract, platforms/webrtc.mk test-linux: RemoveSink returns only once no
+##   delivery to that sink is in progress), its loopback -- two peer
+##   connections through tacky::media, audio and video both ways over the test
+##   camera and dummy audio -- its peer handles and preview re-attach (a second
+##   createPeer under a live handle is refused; attachVideoSender twice keeps
+##   publishing), its data-channel glare (both sides opening a channel, 30
 ##   rounds under a timeout: a hung round is the 2026-09-28 M2 deadlock), and
 ##   its ICE-server parsing, against the shared library platforms/webrtc.mk
 ##   makes (`make webrtc`, which fetches the pinned libwebrtc and its clang:
@@ -896,8 +900,11 @@ WEBRTC_GLARE_ROUNDS ?= 30
 test-media-webrtc:
 	@test -f $(WEBRTC_SO) || $(call skip,$(WEBRTC_SO) is not built (make webrtc)); \
 	 set -e; export TACKY_LIB=$(abspath $(TACKY_DIR)/lib); \
+	 $(MAKE) -C $(TACKY_DIR) -f platforms/webrtc.mk test-linux; \
 	 TACKY_WEBRTC_FAKE_CAMERA=1 TACKY_WEBRTC_DUMMY_AUDIO=1 \
 	    $(TCLSH9) $(MEDIA_DIR)/webrtc/tests/loopback.tcl $(abspath $(WEBRTC_SO)); \
+	 TACKY_WEBRTC_FAKE_CAMERA=1 TACKY_WEBRTC_DUMMY_AUDIO=1 \
+	    $(TCLSH9) $(MEDIA_DIR)/webrtc/tests/peer_handles.tcl $(abspath $(WEBRTC_SO)); \
 	 TACKY_WEBRTC_DUMMY_AUDIO=1 timeout 300 \
 	    $(TCLSH9) $(MEDIA_DIR)/webrtc/tests/datachannel_glare.tcl $(abspath $(WEBRTC_SO)) $(WEBRTC_GLARE_ROUNDS); \
 	 $(TCLSH9) $(MEDIA_DIR)/webrtc/tests/ice_servers.tcl $(abspath $(WEBRTC_SO))

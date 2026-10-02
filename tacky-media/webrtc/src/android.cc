@@ -123,9 +123,19 @@ bool AndroidCamera::Open(const std::string& device_id, int width, int height, in
         jni->DeleteLocalRef(e);
         return false;
     }
+    // Each Java call is checked before the next JNI call that is not one of
+    // the few allowed with an exception pending (DeleteLocalRef is; NewStringUTF
+    // and GetClass are not): a failed create used to leave its exception in
+    // place for the NewStringUTF below, which is undefined.
     jobject egl_context = jni->CallObjectMethod(
         egl_, jni->GetMethodID(egl_cls.obj(), "getEglBaseContext",
                                "()Lorg/webrtc/EglBase$Context;"));
+    if (!Ok(jni) || egl_context == nullptr) {
+        RTC_LOG(LS_WARNING) << "tacky: camera " << id << ": no EGL context";
+        jni->DeleteLocalRef(e);
+        Close();
+        return false;
+    }
 
     ScopedJavaLocalRef<jclass> helper_cls = GetClass(jni, "org/webrtc/SurfaceTextureHelper");
     jstring thread_name = jni->NewStringUTF("tacky-camera");
@@ -137,16 +147,20 @@ bool AndroidCamera::Open(const std::string& device_id, int width, int height, in
         thread_name, egl_context));
     jni->DeleteLocalRef(thread_name);
     jni->DeleteLocalRef(egl_context);
+    if (!Ok(jni) || helper_ == nullptr) {
+        RTC_LOG(LS_WARNING) << "tacky: camera " << id << ": no SurfaceTextureHelper";
+        jni->DeleteLocalRef(e);
+        Close();
+        return false;
+    }
 
     jstring name = jni->NewStringUTF(id.c_str());
-    if (Ok(jni) && helper_ != nullptr) {
-        capturer_ = Global(jni, jni->CallObjectMethod(
-            e,
-            jni->GetMethodID(enum_cls.obj(), "createCapturer",
-                             "(Ljava/lang/String;Lorg/webrtc/CameraVideoCapturer$CameraEventsHandler;)"
-                             "Lorg/webrtc/CameraVideoCapturer;"),
-            name, nullptr));
-    }
+    capturer_ = Global(jni, jni->CallObjectMethod(
+        e,
+        jni->GetMethodID(enum_cls.obj(), "createCapturer",
+                         "(Ljava/lang/String;Lorg/webrtc/CameraVideoCapturer$CameraEventsHandler;)"
+                         "Lorg/webrtc/CameraVideoCapturer;"),
+        name, nullptr));
     jni->DeleteLocalRef(name);
     jni->DeleteLocalRef(e);
     if (!Ok(jni) || capturer_ == nullptr) {

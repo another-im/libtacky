@@ -64,7 +64,7 @@ make test-media            # the three load; rtcma sees the audio devices, rtcmv
 make test-media-audio      # rtc-ma's ctest suite (the `audible` label left out)
 make test-media-video      # rtc-mv's, over the synthetic camera
 make webrtc                # libtacky_webrtc.so (fetches the pinned prebuilt)
-make test-media-webrtc     # its loopback, data-channel glare and ICE-server tests
+make test-media-webrtc     # its fan-out ctest, loopback, peer handles, data-channel glare and ICE-server tests
 ```
 
 Configuration, and why:
