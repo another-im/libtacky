@@ -101,6 +101,23 @@ test push-mute-enable-carries-both-lists-from-the-mute-state \
             [dict keys [lindex [mute_enables] 1 1]]
     } -result {tok {alice@example.com {loud@conf.example.com UNTIL}} {{quiet@conf.example.com bob}} list-multi 1 {FORM_TYPE secret}}
 
+test push-mute-a-room-xep0492-always-stays-off-the-lists \
+    {a bookmarked room nobody set a policy for here, whose XEP-0492 setting says always, is not sent as mentions-only (this device alerts on all of it), while one set to never or left unspecified still is; a local policy wins over the bookmark} \
+    {*}$mute_common -body {
+        $::_client bookmarks item -jid always@conf.example.com -nick bob
+        $::_client bookmarks notification_set -jid always@conf.example.com -value always
+        $::_client bookmarks item -jid never@conf.example.com -nick bob
+        $::_client bookmarks notification_set -jid never@conf.example.com -value never
+        $::_client bookmarks item -jid plain@conf.example.com -nick bob
+        $::_client bookmarks item -jid mine@conf.example.com -nick bob
+        $::_client bookmarks notification_set -jid mine@conf.example.com -value always
+        $::_client notify set -chat mine@conf.example.com?join -muted 1 -mentions 1
+        $::_client conn clear
+        fpush_target tok
+        lassign [lindex [mute_enables] 0] node fields
+        list [lsort [mute_field $fields fpushMentionsOnly]] [mute_field $fields fpushMuted]
+    } -result {{{mine@conf.example.com bob} {never@conf.example.com bob} {plain@conf.example.com bob}} -}
+
 test push-mute-room-mute-and-unmute-re-enable-an-fpush-target-once \
     {muting and then unmuting a room enables the fpush target again once each after the debounce, coalescing two changes, and never the plain XEP-0357 target} \
     {*}$mute_common -body {

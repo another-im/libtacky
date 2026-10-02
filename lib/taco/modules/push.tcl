@@ -64,7 +64,9 @@ if 0 {
         both hosts set them) also carries two list-multi fields this module
         fills from the account's own notification policy (notify ownLevel:
         chats mute/unmute, synced over urn:another-im:mute:0, or a room's
-        default of mentions only; never a bookmark's XEP-0492 setting):
+        default of mentions only; a bookmark's XEP-0492 setting only ever
+        takes a room off the lists, when it says `always` and nothing here
+        set a policy for the room):
         fpushMuted, one "<bare-jid>" or "<bare-jid> <unix-until>" per chat
         muted entirely, and fpushMentionsOnly, one "<room-bare-jid> <nick>"
         per room that alerts on mentions only (our nick there, or the
@@ -571,9 +573,10 @@ snit::type taco_push {
     # {muted {...} mentions {...}}, the two fields' values, from every chat
     # a policy was set for, every bookmarked room and every joined one, at
     # our own level for each (notify ownLevel). A room's XEP-0492 setting
-    # stays out: a server that drops a push the client would have let
-    # through loses that message's alert for good, while a push the client
-    # then reads as muted only fetches the messages. Re-arms the timer for the next
+    # may only loosen them (`always` takes the room off): a server that
+    # drops a push the client would have let through loses that message's
+    # alert for good, while a push the client then reads as muted only
+    # fetches the messages. Re-arms the timer for the next
     # mute's end.
     method MuteLists {} {
         set chats {}
@@ -604,6 +607,13 @@ snit::type taco_push {
             if {[dict exists $seen $bare]} continue
             dict set seen $bare 1
             if {[catch {$client notify ownLevel $chat} eff]} continue
+            # The one way a room's XEP-0492 setting does count: a room nobody
+            # set a policy for here whose bookmark says `always` alerts on
+            # every message on this device (notify ShouldNotify), so the
+            # server must not hold any of them as mentions-only.
+            if {$room && [dict get $eff level] ne "all"
+                    && ![$client notify HasPolicy $chat]
+                    && [$client notify RoomSetting $chat] eq "always"} continue
             set until [dict get $eff until]
             set future [expr {[string is entier -strict $until] && $until > $now}]
             if {$future && ($next eq "" || $until < $next)} { set next $until }
