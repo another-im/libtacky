@@ -376,10 +376,14 @@ snit::type taco_jinglefile {
     }
 
     # The session-accept from the peer: its transport is the answer for
-    # our pc, or the go-ahead for IBB.
+    # our pc, or the go-ahead for IBB. One accept answers our initiate
+    # (XEP-0166 §7.2.11): the responder has none to take, and a session
+    # past `offering` has had its answer, so a second one is out of order
+    # -- taken, it would re-run the range, open the wire file again over
+    # the channel in flight and, over IBB, open a stream already open.
     method HandleSessionAccept {stanza jingle sid from} {
         set s [dict get $Sessions $sid]
-        if {![dict get $s initiator]} {
+        if {![dict get $s initiator] || [dict get $s state] ni {offering replacing}} {
             $self IqError $stanza out-of-order
             return
         }
@@ -388,6 +392,14 @@ snit::type taco_jinglefile {
         # file's start (a resumed transfer).
         if {[dict get $s direction] eq "send"} {
             $self TakeRange $sid [xsearch $jingle content description file -get node]
+        }
+        # An accept crossing our transport-replace (the initiate's pc
+        # failed before its answer arrived): the session is accepted, its
+        # range taken, but the transport answered is the one given up;
+        # the transport-accept the peer owes carries the one that counts.
+        if {[dict get $s state] eq "replacing"} {
+            jlog debug "direct transfer $sid: session-accept crossed our transport-replace; awaiting the transport-accept"
+            return
         }
         switch -- [dict get $s transport] {
             datachannel {
@@ -471,6 +483,16 @@ snit::type taco_jinglefile {
             return
         }
         if {$mime eq ""} { set mime [attachment_mime $name] }
+        # An empty file never completes: the receiver completes on its last
+        # byte and the sender's AllSent wants a size, and no byte would
+        # cross; nothing of ours offers one (message.tcl's send_file refuses
+        # it), so a peer's is refused at once rather than left to the
+        # timers at both ends.
+        if {$size == 0} {
+            jlog inform "direct transfer $sid from $from: an empty file is refused"
+            $self IqError $stanza not-acceptable
+            return
+        }
         # XEP-0234 §5: senders=responder asks us for a file we hold.
         if {[xsearch $content -get @senders] eq "responder"} {
             $self HandleRequest $stanza $jingle $sid $from $content $fileNode
@@ -1035,8 +1057,28 @@ snit::type taco_jinglefile {
         return [expr {[llength [xsearch $jingle content description -ns $NS_FT]] > 0}]
     }
 
+    # Every action XEP-0166 §7.2 defines; anything else is bad-request.
+    typevariable JINGLE_ACTIONS {
+        content-accept content-add content-modify content-reject
+        content-remove description-info security-info session-accept
+        session-info session-initiate session-terminate transport-accept
+        transport-info transport-reject transport-replace
+    }
+
+    # The actions a transfer drives have their handlers; the rest are
+    # answered as XEP-0166 §7.2 has it, the way calls.tcl answers them for a
+    # call, so a peer learns what became of its action instead of reading
+    # a bare result as agreement: a transfer has its one content and takes
+    # no other (content-add is rejected), who sends it is the offer's
+    # (content-modify is answered with the current senders), removing it
+    # leaves a session with nothing in it (content-remove ends it), and
+    # nothing a transfer does rides in a description-info or security-info.
     method OnJingleIq {stanza jingle action sid from} {
         if {$action ne "session-initiate"} {
+            if {$action ni $JINGLE_ACTIONS} {
+                $self IqError $stanza bad-request
+                return
+            }
             if {![$self PeerMatches $sid $from]} {
                 $self IqError $stanza unknown-session
                 return
@@ -1051,8 +1093,68 @@ snit::type taco_jinglefile {
             transport-replace { $self HandleTransportReplace $stanza $jingle $sid $from }
             transport-accept  { $self HandleTransportAccept $stanza $jingle $sid $from }
             transport-reject  { $self HandleTransportReject $stanza $jingle $sid $from }
-            default           { $self AckIq $stanza }
+            content-add {
+                # §7.2.1: acknowledged, then rejected.
+                $self AckIq $stanza
+                $self SendContentAction $sid content-reject [$self ContentRefs $jingle] failed-application
+            }
+            content-modify {
+                # §7.2.4: a content-modify restoring the current direction
+                # is the refusal the XEP provides.
+                $self AckIq $stanza
+                $self SendContentAction $sid content-modify [$self ContentRefs $jingle] "" \
+                    [dict get $Sessions $sid senders]
+            }
+            content-remove {
+                # §7.2.6: the one content gone, the session is void and is
+                # ended, as the peer's cancel would end it.
+                $self AckIq $stanza
+                $self Fail $sid cancelled cancel 0
+            }
+            description-info - security-info {
+                # §7.2.5, §7.2.13: no payload of either is understood here.
+                $self IqError $stanza unsupported-info
+            }
+            content-accept - content-reject {
+                # Answers to a content-add, which a transfer never sends.
+                $self IqError $stanza out-of-order
+            }
+            default           { $self IqError $stanza bad-request }
         }
+    }
+
+    # {creator name} of each content a peer's jingle names, the creator
+    # `initiator` unless it says `responder`.
+    method ContentRefs {jingle} {
+        set out {}
+        foreach c [dict get $jingle children] {
+            if {[dict get $c tag] ne "content"} continue
+            set name [xsearch $c -get @name]
+            if {$name eq ""} continue
+            set creator [xsearch $c -get @creator]
+            if {$creator ne "responder"} { set creator initiator }
+            lappend out [list $creator $name]
+        }
+        return $out
+    }
+
+    # A content-level action of ours naming $refs, with an optional
+    # <reason/> and, for a content-modify, the senders it stands on.
+    method SendContentAction {sid action refs {reason ""} {senders ""}} {
+        set jingle [j jingle -ns $NS_JINGLE -action $action -sid $sid {
+            foreach ref $refs {
+                lassign $ref creator name
+                if {$senders ne ""} {
+                    j content -creator $creator -name $name -senders $senders
+                } else {
+                    j content -creator $creator -name $name
+                }
+            }
+            if {$reason ne ""} {
+                j reason { j $reason }
+            }
+        }]
+        $client iq request -type set -to [dict get $Sessions $sid peer] -payload $jingle
     }
 
     # Candidates, inside the wrapper (or bare, from a peer that trickles
@@ -1185,6 +1287,16 @@ snit::type taco_jinglefile {
             return
         }
         $self DropPc $sid
+        # The sender starts the bytes over on the new stream, from the
+        # session's start (the <range/> offset its accept asked for, 0 for a
+        # fresh transfer; OpenWire seeks there again), so the .part goes
+        # back there too, as it does for a replaced data channel. Left as it
+        # was, the bytes the dead channel had delivered would be counted
+        # twice and the file refused past its size.
+        if {[catch {$self RestartPart $sid} err]} {
+            $self Fail $sid "cannot rewrite: $err" failed-application 0
+            return
+        }
         dict set Sessions $sid transport ibb
         dict set Sessions $sid ibb_sid [xsearch $ibb -get @sid]
         dict set Sessions $sid ibb_block [ibb_answer_block [xsearch $ibb -get @block-size] $IBB_BLOCK]
@@ -1195,10 +1307,15 @@ snit::type taco_jinglefile {
         $self SendTransportVerdict $sid transport-accept $ibb
     }
 
+    # The answers to our transport-replace, and to nothing else: one that
+    # answers no replace of ours (§7.2.15, §7.2.16) is out of order.
     method HandleTransportAccept {stanza jingle sid from} {
-        $self AckIq $stanza
         set s [dict get $Sessions $sid]
-        if {![dict get $s initiator] || [dict get $s state] ne "replacing"} return
+        if {![dict get $s initiator] || [dict get $s state] ne "replacing"} {
+            $self IqError $stanza out-of-order
+            return
+        }
+        $self AckIq $stanza
         dict set Sessions $sid state connecting
         $self ArmConnectTimer $sid
         if {[dict get $s transport] eq "datachannel"} {
@@ -1217,9 +1334,12 @@ snit::type taco_jinglefile {
     }
 
     method HandleTransportReject {stanza jingle sid from} {
-        $self AckIq $stanza
         set s [dict get $Sessions $sid]
-        if {![dict get $s initiator] || [dict get $s state] ne "replacing"} return
+        if {![dict get $s initiator] || [dict get $s state] ne "replacing"} {
+            $self IqError $stanza out-of-order
+            return
+        }
+        $self AckIq $stanza
         $self Fail $sid "transport-replace rejected" failed-transport 1
     }
 
@@ -2110,6 +2230,7 @@ snit::type taco_jinglefile {
     typevariable JINGLE_ERRORS {
         out-of-order     {unexpected-request wait}
         unknown-session  {item-not-found cancel}
+        unsupported-info {feature-not-implemented modify}
     }
 
     method IqError {stanza condition} {

@@ -724,6 +724,11 @@ snit::type taco_file {
             lassign $parsed fetchUrl iv key
             dict set Transfers($id) mediakey $key
             dict set Transfers($id) mediaiv  $iv
+        } elseif {[is_aesgcm_url $url]} {
+            # The scheme with no key that could open what it names: nothing
+            # to fetch, as for a scheme we do not fetch at all.
+            $self Terminal $id failed "malformed aesgcm url"
+            return
         }
         file mkdir [file dirname $full]
         # Terminal drops tmpfile, covering every failure path including an
@@ -2243,14 +2248,18 @@ proc aesgcm_url {httpsUrl iv key} {
 }
 
 # Parse an aesgcm:// URL into {httpsUrl iv key} (raw bytes), or "" if it isn't
-# one or the fragment is malformed.
+# one or the fragment is malformed: the fragment is hex, the key its last 64
+# digits (32 bytes), the iv the 24 (12 bytes, XEP-0454) or 32 (16 bytes,
+# older senders) before them, and anything else -- another length, a digit
+# that is not hex -- is not an aesgcm url. The url is a peer's: the check is
+# here so no caller decodes it first.
 proc aesgcm_parse {url} {
     if {![is_aesgcm_url $url]} { return "" }
     set hash [string first "#" $url]
     if {$hash < 0} { return "" }
     set base [string range $url 0 [expr {$hash - 1}]]
     set frag [string range $url [expr {$hash + 1}] end]
-    if {[string length $frag] < 64 || [string length $frag] % 2 != 0} {
+    if {[string length $frag] ni {88 96} || ![regexp {^[0-9a-fA-F]+$} $frag]} {
         return ""
     }
     regsub -nocase {^aesgcm://} $base {https://} httpsUrl

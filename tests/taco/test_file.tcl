@@ -71,6 +71,25 @@ test file-aesgcm-parse-rejects-short-fragment {a fragment shorter than a key is 
     aesgcm_parse "aesgcm://h/x.png#deadbeef"
 } -result {}
 
+# The fragment is a peer's: one that is not hex used to raise out of
+# `binary decode hex` inside `file download` (a MethodError to the host, no
+# transfer) instead of failing the transfer.
+test file-aesgcm-parse-rejects-non-hex {an aesgcm url whose fragment is not hex is not an aesgcm url} -body {
+    list [aesgcm_parse "aesgcm://h/x.png#[string repeat zz 44]"] \
+        [aesgcm_parse "aesgcm://h/x.png#[string repeat 11 12][string repeat 22 31]g0"] \
+        [aesgcm_parse "aesgcm://h/x.png#[string repeat 11 12] [string repeat 22 32]"]
+} -result {{} {} {}}
+
+test file-aesgcm-parse-rejects-odd-iv {an aesgcm url with an IV of the wrong length is refused} -body {
+    set key [string repeat 22 32]
+    set out {}
+    foreach ivBytes {0 8 10 12 14 16 20} {
+        set parsed [aesgcm_parse "aesgcm://h/x.png#[string repeat 11 $ivBytes]$key"]
+        lappend out $ivBytes=[expr {$parsed eq "" ? "-" : [string length [lindex $parsed 1]]}]
+    }
+    set out
+} -result {0=- 8=- 10=- 12=12 14=- 16=16 20=-}
+
 # kind/basename ignore the scheme and fragment, so display logic works on the
 # aesgcm URL as-is.
 test file-aesgcm-kind {attachment kind/basename see through the aesgcm scheme} -body {
@@ -1946,6 +1965,15 @@ test file-download-url-is-never-a-path {a local file named by -url is refused, n
             -command [list apply {{p} {set ::_local $p}}]
         list [af_last] local=$::_local
     } -result {{failed {unsupported url scheme}} local=}
+
+test file-download-malformed-aesgcm-fails-the-transfer {a download of an aesgcm url whose fragment is not hex fails the transfer, no error to the host} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        set ::_mal NONE
+        set url "aesgcm://up.test.example.com/x/pic.png#[string repeat zz 44]"
+        set r [catch {$::_client file download -url $url \
+            -command [list apply {{p} {set ::_mal $p}}]} err]
+        list $r [af_last] local=$::_mal
+    } -result {0 {failed {malformed aesgcm url}} local=}
 
 # The GUI matches an update to the attachment that asked for it, so a path-only
 # transfer has to come back under the path.

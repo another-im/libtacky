@@ -565,6 +565,56 @@ test jinglefile-ice-failure-replaces-with-ibb {ICE failing as the initiator asks
         [dict get [::ftt::last_update d] -transport]/[dict get [::ftt::last_update d] -state]
 } -result {retry=1/1/1 initiates=1 4096 1 1 same=1 ibb/done ibb/done}
 
+test jinglefile-ibb-after-some-bytes-starts-the-file-over {a transfer replaced by IBB after some bytes crossed starts the file over and completes} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    # A window a fraction of the file, so the sender still holds bytes
+    # when the channel dies (the mock never drains, so no dataLow of its
+    # own refills it past the one the open hands out).
+    set window $::tacky::media::DATA_WINDOW
+    set ::tacky::media::DATA_WINDOW 32768
+    try {
+        set path [::ftt::write_file pic.png 100000]
+        set sid [::ftt::start_send $path]
+        mockrtc::fire [::ftt::pc d $sid] local-description [::ftt::sdp answer] answer
+        ::ftt::pump
+        set ddc [mockrtc::peerChannel [::ftt::pc d $sid]]
+        mockrtc::fireDc $ddc open
+        set cdc [::ftt::dc c $sid]
+        mockrtc::fireDc $cdc open
+        update
+        # The first chunks land on romeo, then the peer connection dies
+        # under the channel: juliet moves the session to IBB and sends the
+        # whole file again from its start.
+        foreach chunk [lrange [mockrtc::sent $cdc] 0 1] {
+            mockrtc::fireDc $ddc message $chunk
+            update
+        }
+        ::ftt::pump
+        set crossed [dict get [::ftt::session d $sid] received]
+        set held [expr {[dict get [::ftt::session c $sid] sent] < 100000}]
+        mockrtc::fire [::ftt::pc c $sid] state-change failed
+        ::ftt::until {[llength [::ftt::sids c]] == 0 && [llength [::ftt::sids d]] == 0} 400
+    } finally {
+        set ::tacky::media::DATA_WINDOW $window
+    }
+    set replace [lindex [::ftt::jingles c transport-replace] 0]
+    set datt [lindex [dict get [lindex [::ftt::rows d $::ftt::JBARE] 0] attachments] 0]
+    set same 0
+    if {[dict get $datt url] ne ""} {
+        set stored [d file describe -url [dict get $datt url]]
+        set same [expr {[dict get $stored localpath] ne ""
+            && [::ftt::read_file [dict get $stored localpath]] eq [::ftt::read_file $path]}]
+    }
+    list crossed=[expr {$crossed > 0 && $crossed < 100000}] held=$held \
+        ibb=[llength [xsearch $replace content transport -ns $::ftt::NS_IBB]] \
+        accepts=[llength [::ftt::jingles d transport-accept]] same=$same \
+        [dict get [::ftt::last_update c] -transport]/[dict get [::ftt::last_update c] -state] \
+        [dict get [::ftt::last_update d] -transport]/[dict get [::ftt::last_update d] -state] \
+        parts=[glob -nocomplain -directory [file join [lindex $::ftt::Dirs(d) 1] attachments p2p] *.part]
+} -result {crossed=1 held=1 ibb=1 accepts=1 same=1 ibb/done ibb/done parts=}
+
 test jinglefile-ibb-end-to-end {an IBB-only peer gets the file over the real IBB module} \
     {*}$::ftt::common -body {
     ::ftt::contacts
@@ -929,6 +979,21 @@ test jinglefile-more-bytes-than-announced-are-refused {a sender that streams pas
         [glob -nocomplain -directory [file join [lindex $::ftt::Dirs(d) 0] attachments] *] [::ftt::sids d]
 } -result {{session-accept session-terminate/failed-application} {failed/more bytes than announced} {} {}}
 
+test jinglefile-empty-offer-is-refused {a peer's offer of an empty file is refused} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    d conn clear
+    ::ftt::hand_offer ft-empty empty.bin 0 {}
+    set answer ""
+    foreach st [d conn get_written] {
+        if {[xsearch $st -get @id] eq "i-ft-empty"} {
+            set answer [xsearch $st -get @type]/[xsearch $st error -get @type]/[xsearch $st error * -ns urn:ietf:params:xml:ns:xmpp-stanzas -get tag]
+        }
+    }
+    list $answer [::ftt::romeo_said] [::ftt::sids d] rows=[llength [::ftt::rows d $::ftt::JBARE]] \
+        updates=[llength [::ftt::updates d]]
+} -result {error/cancel/not-acceptable {} {} rows=0 updates=0}
+
 test jinglefile-actions-from-a-spoofed-jid-are-refused {jingle actions for a live sid from anyone but its peer are item-not-found and change nothing} \
     {*}$::ftt::common -body {
     ::ftt::contacts
@@ -980,6 +1045,125 @@ test jinglefile-out-of-order-is-a-jingle-error {a session-accept to the session'
         [xsearch $iq error * -ns urn:ietf:params:xml:ns:xmpp-stanzas -get tag] \
         [xsearch $iq error * -ns urn:xmpp:jingle:errors:1 -get tag]
 } -result {error wait unexpected-request out-of-order}
+
+test jinglefile-second-session-accept-is-out-of-order {a second session-accept on a direct transfer is out-of-order} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_IBB
+    set path [::ftt::write_file notes.txt 3000]
+    c message send_file -chat $::ftt::RBARE -path $path
+    update
+    set sid [lindex [::ftt::sids c] 0]
+    set ibbSid [dict get [::ftt::session c $sid] ibb_sid]
+    set answers {}
+    set opens 0
+    foreach id {acc1 acc2} {
+        c conn clear
+        c conn feed [j iq -type set -from $::ftt::RFULL -to $::ftt::JFULL -id $id {
+            j jingle -ns $::ftt::NS_JINGLE -action session-accept -sid $sid -responder $::ftt::RFULL {
+                j content -creator initiator -senders initiator -name file {
+                    j description -ns $::ftt::NS_FT {
+                        j file { j name -body notes.txt; j size -body 3000; j range -offset 1000 }
+                    }
+                    j transport -ns $::ftt::NS_IBB -block-size 4096 -sid $ibbSid
+                }
+            }
+        }]
+        update
+        foreach st [c conn get_written] {
+            if {[xsearch $st -get @id] eq $id} {
+                lappend answers [xsearch $st -get @type]/[xsearch $st error * -ns urn:ietf:params:xml:ns:xmpp-stanzas -get tag]/[xsearch $st error * -ns urn:xmpp:jingle:errors:1 -get tag]
+            }
+            if {[xsearch $st open -ns $::ftt::NS_IBB_XEP -get node] ne ""} { incr opens }
+        }
+    }
+    set s [::ftt::session c $sid]
+    list $answers opens=$opens [dict get $s state] [dict get $s range_offset] [dict get $s sent]
+} -result {{result// error/unexpected-request/out-of-order} opens=1 connecting 1000 1000}
+
+test jinglefile-accept-crossing-the-replace-is-taken-for-its-range {a session-accept that crosses the initiator's own transport-replace is acked and its range kept, the transport left to the transport-accept} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    set path [::ftt::write_file pic.png 3000]
+    set sid [::ftt::start_send $path]
+    # The initiate's pc fails before romeo's answer: the one retry goes
+    # out, and the answer to the first pc arrives while it is in flight.
+    set firstPc [::ftt::pc c $sid]
+    mockrtc::fire $firstPc state-change failed
+    ::ftt::pump
+    set state [dict get [::ftt::session c $sid] state]
+    set secondPc [dict get [::ftt::session c $sid] pc]
+    set applied [llength [mockrtc::calls ::tacky::media::datachannel::rtc::pc::set-remote-description]]
+    c conn clear
+    c conn feed [j iq -type set -from $::ftt::RFULL -to $::ftt::JFULL -id acc-x {
+        j jingle -ns $::ftt::NS_JINGLE -action session-accept -sid $sid -responder $::ftt::RFULL {
+            j content -creator initiator -senders initiator -name file {
+                j description -ns $::ftt::NS_FT {
+                    j file { j name -body pic.png; j size -body 3000; j range -offset 2000 }
+                }
+                j transport -ns $::ftt::NS_IBB -block-size 4096 -sid ibb-x
+            }
+        }
+    }]
+    update
+    set answer ""
+    foreach st [c conn get_written] {
+        if {[xsearch $st -get @id] eq "acc-x"} { set answer [xsearch $st -get @type] }
+    }
+    set s [::ftt::session c $sid]
+    list $state $answer [dict get $s state] [dict get $s range_offset] \
+        [expr {[dict get $s pc] eq $secondPc}] \
+        applied=[expr {[llength [mockrtc::calls ::tacky::media::datachannel::rtc::pc::set-remote-description]] - $applied}]
+} -result {replacing result replacing 2000 1 applied=0}
+
+test jinglefile-mid-session-actions-are-answered-as-the-xep-says {the actions a transfer does not drive are answered as XEP-0166 has it: content-add rejected, content-modify answered with the senders as they are, infos and stray answers refused, an unknown action bad-request, and content-remove ends the session} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::hand_offer ft-mid x.bin 10 {}
+    set answers {}
+    foreach {action body} [list \
+            content-add {j content -creator initiator -name extra {
+                j description -ns $::ftt::NS_FT { j file { j name -body y.bin; j size -body 5 } }
+            }} \
+            content-modify {j content -creator initiator -name file -senders responder} \
+            description-info {j content -creator initiator -name file {
+                j description -ns $::ftt::NS_FT { j file { j name -body z.bin } }
+            }} \
+            security-info {j content -creator initiator -name file} \
+            content-accept {j content -creator initiator -name extra} \
+            transport-accept {j content -creator initiator -name file {
+                j transport -ns $::ftt::NS_IBB -block-size 4096 -sid ibb-ft-mid
+            }} \
+            frobnicate {j content -creator initiator -name file} \
+            content-remove {j content -creator initiator -name file}] {
+        d conn clear
+        d conn feed [j iq -type set -from $::ftt::JFULL -to $::ftt::RFULL -id a-$action {
+            j jingle -ns $::ftt::NS_JINGLE -action $action -sid ft-mid { eval $body }
+        }]
+        update
+        set said [::ftt::romeo_said]
+        foreach st [d conn get_written] {
+            set jg [xsearch $st jingle -ns $::ftt::NS_JINGLE -get node]
+            if {$jg ne "" && [xsearch $jg -get @action] in {content-reject content-modify}} {
+                set [string map {content- ""} [xsearch $jg -get @action]] $jg
+            }
+            if {[xsearch $st -get @id] ne "a-$action"} continue
+            set a [xsearch $st -get @type]
+            if {$a eq "error"} {
+                append a /[xsearch $st error -get @type]/[xsearch $st error * -ns urn:ietf:params:xml:ns:xmpp-stanzas -get tag]/[xsearch $st error * -ns urn:xmpp:jingle:errors:1 -get tag]
+            }
+            lappend answers $action=$a[expr {[llength $said] ? "+[join $said +]" : ""}]
+        }
+        if {$action eq "content-remove"} break
+        lappend answers [dict get [::ftt::session d ft-mid] state]
+    }
+    # What the content-reject and the content-modify named.
+    list $answers \
+        reject=[xsearch $reject content -get @name]/[xsearch $reject reason * -get tag] \
+        modify=[xsearch $modify content -get @name]/[xsearch $modify content -get @senders] \
+        sids=[::ftt::sids d] row=[dict get [lindex [dict get [lindex [::ftt::rows d $::ftt::JBARE] 0] attachments] 0] p2p_state]
+} -result {{content-add=result+content-reject connecting content-modify=result+content-modify connecting description-info=error/modify/feature-not-implemented/unsupported-info connecting security-info=error/modify/feature-not-implemented/unsupported-info connecting content-accept=error/wait/unexpected-request/out-of-order connecting transport-accept=error/wait/unexpected-request/out-of-order connecting frobnicate=error/cancel/bad-request/ connecting content-remove=result+session-terminate/cancel} reject=extra/failed-application modify=file/initiator sids= row=cancelled}
 
 # ---- JET (XEP-0391): the peer's feature, the offer's key, the tag ------------
 #
