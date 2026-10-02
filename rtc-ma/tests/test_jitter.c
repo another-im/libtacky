@@ -15,6 +15,7 @@
 
 #include <assert.h>
 #include <stdio.h>
+#include <string.h>
 
 #define FRAME 960                 /* 20 ms at 48 kHz */
 
@@ -355,6 +356,93 @@ static void test_fast_sender_sheds(void)
     printf("  fast_sender_sheds: depth=%d samples: ok\n", settled);
 }
 
+/* A stall long enough for the buffer to give up and resync, then the whole
+ * backlog at once: speexdsp stores every packet while it resyncs, up to
+ * its own 200, so more land in the pool than any pull has taken out. The
+ * pool used to be a ring of 64 that put wrote round regardless, so the
+ * first packets of such a burst pointed at later packets' bytes by the
+ * time they played, and the decoder got another packet's payload with the
+ * wrong length. Every payload that comes out must be the one that went in
+ * under that timestamp, byte for byte and at its own length. */
+static void test_backlog_release_keeps_every_payload(void)
+{
+    RtcmaJitter j;
+    assert(rtcma_jitter_init(&j, FRAME) == 0);
+
+    uint8_t buf[64]; int len = 0;
+    uint32_t ts = 500000;
+
+    /* A stream in steady state, then the link goes dead for longer than
+     * the buffer tolerates: it resyncs on the next put. */
+    for (int tick = 0; tick < 50; ++tick) {
+        assert(put_at(&j, ts));
+        ts += FRAME;
+        pull(&j, buf, sizeof(buf), &len);
+    }
+    for (int tick = 0; tick < 30; ++tick) pull(&j, buf, sizeof(buf), &len);
+
+    /* The backlog arrives in one go: the buffer's whole capacity, tagged
+     * with its timestamp and sized differently from its neighbours. */
+    const int      burst = 200;
+    const uint32_t first = ts;
+    for (int i = 0; i < burst; ++i) {
+        uint8_t payload[64];
+        int     plen = 8 + (i % 23);
+        memset(payload, (uint8_t)i, sizeof(payload));
+        tag(payload, ts);
+        assert(rtcma_jitter_put(&j, ts, (uint16_t)(ts / FRAME), payload,
+                                plen, FRAME));
+        ts += FRAME;
+    }
+    assert(j.stat_put_full == 0);
+
+    /* It plays back from the start, each packet as itself. */
+    for (int i = 0; i < burst; ++i) {
+        uint32_t want = first + (uint32_t)i * FRAME;
+        assert(pull(&j, buf, sizeof(buf), &len) == RTCMA_JITTER_FRAME);
+        assert(tag_matches(buf, len, want));
+        assert(len == 8 + (i % 23));
+        for (int k = 4; k < len; ++k) assert(buf[k] == (uint8_t)i);
+    }
+
+    /* Nothing is held once everything has played: every slot went back. */
+    for (int i = 0; i < RTCMA_JITTER_SLOTS; ++i) assert(!j.pool[i].live);
+
+    rtcma_jitter_destroy(&j);
+    printf("  backlog_release_keeps_every_payload: ok\n");
+}
+
+/* A packet too late to play is refused by speexdsp without a word to the
+ * destroy callback. Its slot must come back all the same, or a lossy link
+ * would bleed the pool dry one late packet at a time. */
+static void test_late_packet_gives_its_slot_back(void)
+{
+    RtcmaJitter j;
+    assert(rtcma_jitter_init(&j, FRAME) == 0);
+
+    uint8_t buf[64]; int len = 0;
+    uint32_t ts = 800000;
+    for (int tick = 0; tick < 20; ++tick) {
+        assert(put_at(&j, ts));
+        ts += FRAME;
+        pull(&j, buf, sizeof(buf), &len);
+    }
+
+    /* As many hopelessly late packets as the pool has slots, and one more. */
+    for (int i = 0; i <= RTCMA_JITTER_SLOTS; ++i) {
+        assert(put_at(&j, 800000 - (uint32_t)(10 + i) * FRAME));
+    }
+    assert(j.stat_put_full == 0);
+
+    /* Only the depth the buffer keeps is still out; none of the late ones. */
+    int live = 0;
+    for (int i = 0; i < RTCMA_JITTER_SLOTS; ++i) live += j.pool[i].live;
+    assert(live <= 8);
+
+    rtcma_jitter_destroy(&j);
+    printf("  late_packet_gives_its_slot_back: ok\n");
+}
+
 static void test_oversized_payload_rejected(void)
 {
     RtcmaJitter j;
@@ -382,6 +470,8 @@ int main(void)
     test_packet_after_play_point_is_held();
     test_stall_does_not_ratchet();
     test_fast_sender_sheds();
+    test_backlog_release_keeps_every_payload();
+    test_late_packet_gives_its_slot_back();
     test_oversized_payload_rejected();
     printf("test_jitter: all ok\n");
     return 0;

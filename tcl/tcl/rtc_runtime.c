@@ -519,6 +519,64 @@ void RtcEnqueueBytes(int rtcId, int slot, const char *data, int size) {
     Tcl_ThreadAlert(t);
 }
 
+/* -- interpreter deletion ------------------------------------------- */
+
+/* The interpreter that registered callbacks is going away. Every entry
+ * that names it is dropped under the registry lock, so no trampoline will
+ * queue another event for it (thread_for finds nothing) and no event
+ * already queued will evaluate in it (acquire_script finds nothing): the
+ * entries kept a raw Tcl_Interp* and thread id that a late libdatachannel
+ * callback would otherwise have dispatched to after the interp was freed
+ * and, once the thread id was reused, to whatever thread had it next. The
+ * scripts are released and the queued events dropped outside the lock,
+ * as in RtcUnregisterAllCallbacks, and the logger - whose entry is one of
+ * these - is handed back to stderr. The libdatachannel objects themselves
+ * stay as they are: they are process handles, and their trampolines are
+ * harmless with no entry to find. Runs on the interp's own thread. */
+static void RtcInterpDeleted(void *cd, Tcl_Interp *interp) {
+    (void)cd;
+    if (!g_inited) return;
+
+    int        n   = 0, cap = 0;
+    int       *ids = NULL;
+    Tcl_Obj  **scripts_of = NULL;
+
+    Tcl_MutexLock(&g_mutex);
+    Tcl_HashSearch search;
+    for (Tcl_HashEntry *he = Tcl_FirstHashEntry(&g_registry, &search);
+         he; he = Tcl_NextHashEntry(&search)) {
+        RtcSlotEntry *ent = (RtcSlotEntry *)Tcl_GetHashValue(he);
+        if (ent->interp != interp) continue;
+        if (n == cap) {
+            cap = cap ? cap * 2 : 8;
+            ids        = (int *)ckrealloc((char *)ids, sizeof(int) * (size_t)cap);
+            scripts_of = (Tcl_Obj **)ckrealloc((char *)scripts_of,
+                                               sizeof(Tcl_Obj *) * (size_t)cap * (size_t)RTC_SLOT_MAX);
+        }
+        ids[n] = (int)(intptr_t)Tcl_GetHashKey(&g_registry, he);
+        memcpy(scripts_of + (size_t)n * (size_t)RTC_SLOT_MAX, ent->scripts,
+               sizeof(Tcl_Obj *) * (size_t)RTC_SLOT_MAX);
+        ckfree((char *)ent->scripts);
+        ckfree((char *)ent);
+        Tcl_DeleteHashEntry(he);
+        n++;
+    }
+    Tcl_MutexUnlock(&g_mutex);
+
+    int logger = 0;
+    for (int k = 0; k < n; k++) {
+        Tcl_DeleteEvents(MatchEventForId, (void *)(intptr_t)ids[k]);
+        Tcl_Obj **scripts = scripts_of + (size_t)k * (size_t)RTC_SLOT_MAX;
+        for (int i = 0; i < RTC_SLOT_MAX; i++) {
+            if (scripts[i]) Tcl_DecrRefCount(scripts[i]);
+        }
+        if (ids[k] == RTC_LOG_ID) logger = 1;
+    }
+    if (ids)        ckfree((char *)ids);
+    if (scripts_of) ckfree((char *)scripts_of);
+    if (logger) RtcLoggerDetach();
+}
+
 /* -- module init --------------------------------------------------- */
 
 DLLEXPORT int Tackymediartc_Init(Tcl_Interp *interp);
@@ -546,6 +604,7 @@ static void register_commands(Tcl_Interp *interp) {
 int Tackymediartc_Init(Tcl_Interp *interp) {
     if (Tcl_InitStubs(interp, "9.0", 0) == NULL) return TCL_ERROR;
     EnsureRegistry();
+    Tcl_CallWhenDeleted(interp, RtcInterpDeleted, NULL);
     register_commands(interp);
     if (Tcl_PkgProvide(interp, RTC_PKG_NAME, RTC_PACKAGE_VERSION) != TCL_OK) {
         return TCL_ERROR;

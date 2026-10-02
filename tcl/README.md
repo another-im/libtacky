@@ -72,6 +72,22 @@ Conventions:
 - Negative libdatachannel return codes raise a Tcl error with
   `errorCode {RTC invalid|failure|not-avail|too-small}`.
 
+## Interpreter lifetime
+
+Callback scripts and the log sink belong to the interpreter that
+registered them. When that interpreter is deleted the binding drops
+every registration it made (and hands the logger back to stderr), so a
+callback libdatachannel fires later, or a log line, is never dispatched
+to a deleted interpreter. The peer connections, tracks and channels
+themselves are process handles and outlive the interpreter; delete them
+yourself.
+
+Integer arguments are checked against their C type before the call: a
+negative value for an `unsigned int` or `uint32_t` parameter
+(`track::request-bitrate`, `set-thread-pool-size`,
+`common::set-track-rtp-timestamp`, ...) is an error, not a wrap to
+four billion.
+
 ## Handle ownership
 
 rtc ids returned by commands like `::tacky::media::datachannel::rtc::pc::new`, `::tacky::media::datachannel::rtc::pc::add-track`,

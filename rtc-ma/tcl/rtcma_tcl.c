@@ -120,6 +120,18 @@ static int ReturnRc(Tcl_Interp *interp, int rc) {
     return TCL_OK;
 }
 
+/* -payload-type is 0 (probe the SDP at attach) or an RTP payload type, 0
+ * to 127. Anything else is refused here: rtcma_parse_rtp takes a negative
+ * expected PT as "no filter", so -1 would silently let every PT on the
+ * SSRC (CN, DTMF, RED) through to the decoder, and 128 or more can never
+ * match the 7-bit field. */
+static int PayloadTypeOutOfRange(Tcl_Interp *interp, int pt) {
+    if (pt >= 0 && pt <= 127) return 0;
+    Tcl_SetObjResult(interp,
+        Tcl_ObjPrintf("-payload-type must be between 0 and 127, got %d", pt));
+    return 1;
+}
+
 /* -- ::tacky::media::datachannel::audio::enumerate-devices ------------------------------------- */
 
 /* Returns a dict {playback {<list-of-dicts>} capture {<list-of-dicts>}}.
@@ -190,6 +202,7 @@ static int Cmd_player_new(void *cd, Tcl_Interp *interp, int objc,
             return TCL_ERROR;
         }
     }
+    if (PayloadTypeOutOfRange(interp, cfg.payload_type)) return TCL_ERROR;
     RtcmaPlayer *p = rtcma_player_new(&cfg);
     if (!p) return ReturnRc(interp, -1);
     Tcl_SetObjResult(interp, Tcl_NewIntObj(InsertHandle(H_PLAYER, p)));
@@ -320,6 +333,7 @@ static int Cmd_capturer_new(void *cd, Tcl_Interp *interp, int objc,
             Tcl_NewStringObj("-channels must be 0, 1, or 2", -1));
         return TCL_ERROR;
     }
+    if (PayloadTypeOutOfRange(interp, cfg.payload_type)) return TCL_ERROR;
     RtcmaCapturer *c = rtcma_capturer_new(&cfg);
     if (!c) return ReturnRc(interp, -1);
     Tcl_SetObjResult(interp, Tcl_NewIntObj(InsertHandle(H_CAPTURER, c)));
@@ -422,9 +436,10 @@ static const char *const kRtcmaLogLevelNames[] = {
     "none", "fatal", "error", "warning", "info", "debug", "verbose", NULL
 };
 
-static Tcl_ThreadId g_log_thread = NULL;
-static Tcl_Interp  *g_log_interp = NULL;
-static Tcl_Obj     *g_log_script = NULL;   /* command prefix; NULL if unset */
+static Tcl_ThreadId  g_log_thread = NULL;
+static Tcl_Interp   *g_log_interp = NULL;
+static Tcl_Obj      *g_log_script = NULL;   /* command prefix; NULL if unset */
+static rtcmaLogLevel g_log_level  = RTCMA_LOG_NONE;
 
 typedef struct { Tcl_Event ev; char *level; char *message; } RtcmaLogEvent;
 
@@ -523,6 +538,7 @@ static int Cmd_set_log_level(void *cd, Tcl_Interp *interp, int objc,
     Tcl_Obj *prev;
     Tcl_MutexLock(&g_mutex);
     prev = g_log_script;
+    g_log_level = (rtcmaLogLevel)idx;
     if (newScript) {
         Tcl_IncrRefCount(newScript);
         g_log_script = newScript;
@@ -534,13 +550,39 @@ static int Cmd_set_log_level(void *cd, Tcl_Interp *interp, int objc,
         g_log_thread = NULL;
     }
     /* No callback uses rtc-ma's default stderr sink. */
-    rtcmaInitLogger((rtcmaLogLevel)idx, newScript ? RtcmaLogCb : NULL);
+    rtcmaInitLogger(g_log_level, newScript ? RtcmaLogCb : NULL);
     Tcl_MutexUnlock(&g_mutex);
     if (prev) Tcl_DecrRefCount(prev);
     if (!newScript) Tcl_DeleteEvents(RtcmaLogEventMatch, NULL);
 
     Tcl_SetObjResult(interp, Tcl_NewIntObj(0));
     return TCL_OK;
+}
+
+/* The interpreter that set the sink is going away. The sink's interp and
+ * thread are process globals that a log line from any of rtc-ma's threads
+ * would otherwise still dispatch to, through Tcl_ThreadQueueEvent to a
+ * thread id that may by then belong to another thread and Tcl_EvalObjv on
+ * freed memory. Drop them, hand the logger back to its stderr sink at the
+ * level that was set, and throw away the lines already queued for this
+ * thread. Runs on the interp's own thread, before the interp is freed. */
+static void RtcmaInterpDeleted(void *cd, Tcl_Interp *interp) {
+    (void)cd;
+    Tcl_Obj *prev = NULL;
+    int mine = 0;
+    Tcl_MutexLock(&g_mutex);
+    if (g_log_interp == interp) {
+        mine = 1;
+        prev = g_log_script;
+        g_log_script = NULL;
+        g_log_interp = NULL;
+        g_log_thread = NULL;
+        rtcmaInitLogger(g_log_level, NULL);
+    }
+    Tcl_MutexUnlock(&g_mutex);
+    if (!mine) return;
+    if (prev) Tcl_DecrRefCount(prev);
+    Tcl_DeleteEvents(RtcmaLogEventMatch, NULL);
 }
 
 /* -- module init ---------------------------------------------------- */
@@ -575,6 +617,7 @@ int Tackymediaaudio_Init(Tcl_Interp *interp) {
     if (Tcl_InitStubs(interp, "9.0", 0) == NULL) return TCL_ERROR;
 #endif
     EnsureRegistry();
+    Tcl_CallWhenDeleted(interp, RtcmaInterpDeleted, NULL);
     static const char *namespaces[] = {
         "::tacky::media::datachannel::audio", "::tacky::media::datachannel::audio::player", "::tacky::media::datachannel::audio::capturer", NULL
     };

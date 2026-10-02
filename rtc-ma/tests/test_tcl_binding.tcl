@@ -54,8 +54,13 @@ refuses {player::new -bogus 1} {unknown option: -bogus}
 refuses {player::new -channels 3} {rtcma error} {RTCMA failure}
 refuses {player::new -device-id alsa:default} {rtcma error} {RTCMA failure}
 
+refuses {player::new -payload-type -1} {-payload-type must be between 0 and 127, got -1}
+refuses {player::new -payload-type 128} {-payload-type must be between 0 and 127, got 128}
+
 set p [player::new -channels 2 -payload-type 111 -device-id null:0]
 set p2 [player::new -device-id ""]
+set p3 [player::new -payload-type 127 -device-id null:0]
+player::destroy $p3
 if {$p == $p2} { fail "two players share handle $p" }
 
 refuses {player::start} {wrong # args*}
@@ -98,6 +103,8 @@ refuses {capturer::new -payload-type x} {expected integer*}
 refuses {capturer::new -loud 1} {unknown option: -loud}
 refuses {capturer::new -channels 5} {-channels must be 0, 1, or 2}
 refuses {capturer::new -device-id null:mic} {rtcma error}
+refuses {capturer::new -payload-type -1} {-payload-type must be between 0 and 127, got -1}
+refuses {capturer::new -payload-type 200} {-payload-type must be between 0 and 127, got 200}
 
 set c [capturer::new -channels 1 -payload-type 111 -device-id null:0]
 
@@ -186,6 +193,37 @@ set-log-level warning
 catch {capturer::reopen $h -device-id alsa:x}
 set-log-level none
 capturer::destroy $h
+
+# A sink set by an interpreter that is then deleted is dropped with it:
+# the lines rtc-ma logs afterwards go nowhere near the dead interpreter
+# (nor the sink it had, reached here through an alias), and a sink set
+# by a live interpreter afterwards hears them as usual.
+set reached {}
+proc reached {args} { lappend ::reached $args }
+interp create child
+child alias reached reached
+child eval [list load [lindex $argv 0] Tackymediaaudio]
+child eval {::tacky::media::datachannel::audio::set-log-level info reached}
+set h [player::new]
+update
+if {[llength $reached] == 0} { fail "the child's sink heard nothing while it lived" }
+set reached {}
+interp delete child
+player::destroy $h
+set h [player::new]
+player::destroy $h
+after 50
+update
+if {[llength $reached] != 0} { fail "lines reached the deleted interpreter's sink: $reached" }
+set heard {}
+set-log-level info {sink V}
+set h [player::new]
+player::destroy $h
+update
+if {[lsearch -glob $heard {V 0 info {rtcma: player backend=Null *}}] < 0} {
+    fail "no line heard after the child was deleted: $heard"
+}
+set-log-level none
 
 if {$failures > 0} {
     puts stderr "tcl binding test: $failures failure(s)"

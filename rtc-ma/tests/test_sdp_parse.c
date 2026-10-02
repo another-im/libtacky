@@ -167,6 +167,20 @@ int main(void)
     CHECK_PARAM(useinbandfec,
                 "a=fmtp:111 useinbandfec=1\r\n", 96, 0);
 
+    /* A value the peer pads out past what an int holds is unspecified,
+     * not overflowed: the scanner used to accumulate every digit it was
+     * given, and signed overflow is undefined. Nine digits still parse. */
+    const char *huge =
+        "a=rtpmap:111 opus/48000/2\r\n"
+        "a=fmtp:111 maxplaybackrate=99999999999999999999;"
+        "maxaveragebitrate=2147483648;minptime=999999999;"
+        "sprop-stereo=11111111111;useinbandfec=1\r\n";
+    CHECK_PARAM(maxplaybackrate,   huge, 111, 0);
+    CHECK_PARAM(maxaveragebitrate, huge, 111, 0);
+    CHECK_PARAM(minptime,          huge, 111, 999999999);
+    CHECK_PARAM(channels,          huge, 111, 1);
+    CHECK_PARAM(useinbandfec,      huge, 111, 1);
+
     printf("test_sdp_parse: all cases passed\n");
     return 0;
 }

@@ -1,14 +1,36 @@
 #include "rtcma_internal.h"
 
+#include <stddef.h>
 #include <string.h>
 
-/* speexdsp calls this whenever it lets go of a packet it was holding. The
- * payloads belong to the pool and are recycled by wrapping, so there is
- * nothing to release. The callback still has to exist: a non-NULL destroy
- * is what selects zero-copy mode. */
+/* speexdsp calls this whenever it lets go of a packet it was holding: one
+ * it dropped as too old on a put, one it evicted for room, or every one on
+ * a reset. The payload is a pool slot, so letting go of it means marking
+ * the slot free; the callback also has to exist, since a non-NULL destroy
+ * is what selects zero-copy mode. Only ever called from inside a
+ * jitter_buffer_* call, so under the adapter's lock. */
 static void slot_release(void *data)
 {
-    (void)data;
+    RtcmaJitterSlot *s = (RtcmaJitterSlot *)((char *)data
+                                             - offsetof(RtcmaJitterSlot, data));
+    s->live = false;
+}
+
+/* Signed timestamp comparisons, as speexdsp's LT32 / GE32 / LE32. */
+static bool ts_lt(uint32_t a, uint32_t b) { return (int32_t)(a - b) < 0; }
+
+/* A slot speexdsp is no longer holding, or -1. Starts the search where the
+ * last one ended, so a stream in steady state finds one at once. */
+static int free_slot(RtcmaJitter *j)
+{
+    for (int n = 0; n < RTCMA_JITTER_SLOTS; ++n) {
+        int i = (j->next_slot + n) % RTCMA_JITTER_SLOTS;
+        if (!j->pool[i].live) {
+            j->next_slot = (i + 1) % RTCMA_JITTER_SLOTS;
+            return i;
+        }
+    }
+    return -1;
 }
 
 /* Find the payload stamped `timestamp` among the packets we still hold, so
@@ -16,15 +38,15 @@ static void slot_release(void *data)
  * follows it. Reads the pool directly rather than asking speexdsp for the
  * packet: a second jitter_buffer_get would move the play head, and on a
  * miss it would move it over audio nobody ever emitted. Copies out because
- * the slot is recycled once the ring wraps. */
+ * the slot goes back to the pool once speexdsp lets go of the packet. */
 static int lookahead_payload(RtcmaJitter *j, uint32_t timestamp,
                              uint8_t *out_buf, int out_buf_cap)
 {
     for (int i = 0; i < RTCMA_JITTER_SLOTS; ++i) {
-        if (j->pool_len[i] <= 0 || j->pool_ts[i] != timestamp) continue;
-        int len = j->pool_len[i];
+        if (!j->pool[i].live || j->pool[i].ts != timestamp) continue;
+        int len = j->pool[i].len;
         if (len > out_buf_cap) return 0;
-        memcpy(out_buf, j->pool[i], (size_t)len);
+        memcpy(out_buf, j->pool[i].data, (size_t)len);
         return len;
     }
     return 0;
@@ -40,13 +62,13 @@ static bool nearest_payload_ts(RtcmaJitter *j, uint32_t wanted,
     int32_t best     = 0;
     int64_t best_mag = 0;
     for (int i = 0; i < RTCMA_JITTER_SLOTS; ++i) {
-        if (j->pool_len[i] <= 0) continue;
-        int32_t d   = (int32_t)(j->pool_ts[i] - wanted);
+        if (!j->pool[i].live) continue;
+        int32_t d   = (int32_t)(j->pool[i].ts - wanted);
         int64_t mag = d < 0 ? -(int64_t)d : (int64_t)d;
         if (!found || mag < best_mag) {
             best     = d;
             best_mag = mag;
-            *out_ts  = j->pool_ts[i];
+            *out_ts  = j->pool[i].ts;
             found    = true;
         }
     }
@@ -103,15 +125,33 @@ bool rtcma_jitter_put(RtcmaJitter *j, uint32_t timestamp, uint16_t seq,
         return false;
     }
 
-    int      idx  = j->next_slot;
-    uint8_t *slot = j->pool[idx];
-    j->next_slot = (idx + 1) % RTCMA_JITTER_SLOTS;
-    memcpy(slot, payload, (size_t)len);
-    j->pool_ts[idx]  = timestamp;
-    j->pool_len[idx] = len;
+    int idx = free_slot(j);
+    if (idx < 0) {
+        /* Every slot is still speexdsp's. It never holds more than the
+         * pool less one, so this is a bookkeeping fault, not load; the
+         * packet is dropped rather than written over one it may still
+         * return. */
+        j->stat_put_full++;
+        bool first = !j->logged_full;
+        j->logged_full = true;
+        pthread_mutex_unlock(&j->lock);
+        if (first) {
+            rtcma_log(RTCMA_LOG_ERROR,
+                      "jitter pool has no free slot: dropping seq=%u ts=%u "
+                      "(further drops are counted, not logged)",
+                      (unsigned)seq, timestamp);
+        }
+        return false;
+    }
+    RtcmaJitterSlot *slot = &j->pool[idx];
+    memcpy(slot->data, payload, (size_t)len);
+    slot->ts   = timestamp;
+    slot->len  = len;
+    slot->span = span;
+    slot->live = true;
 
     JitterBufferPacket p;
-    p.data      = (char *)slot;
+    p.data      = (char *)slot->data;
     p.len       = (spx_uint32_t)len;
     p.timestamp = timestamp;
     p.span      = (spx_uint32_t)span;
@@ -120,8 +160,31 @@ bool rtcma_jitter_put(RtcmaJitter *j, uint32_t timestamp, uint16_t seq,
     jitter_buffer_put(j->jb, &p);
     j->stat_put++;
 
-    int32_t ahead = (int32_t)(timestamp
-                              - (uint32_t)jitter_buffer_get_pointer_timestamp(j->jb));
+    uint32_t play_ts = (uint32_t)jitter_buffer_get_pointer_timestamp(j->jb);
+    int32_t  ahead   = (int32_t)(timestamp - play_ts);
+
+    /* speexdsp stores a packet only if it is not hopelessly late, that is
+     * if timestamp + span + delay_step reaches its play point, and when it
+     * refuses one it does not call destroy: the slot would stay live for
+     * ever. Reclaim those here. It is exact because the same put began by
+     * dropping, through destroy, every stored packet that had ended at or
+     * before the play point, and the play point has not moved since; so a
+     * live slot that fails the test now is one speexdsp never took. While
+     * the buffer is resynchronising after a reset its play point is zero
+     * and it stores everything, so there is nothing to reclaim then and
+     * the test is skipped: a leftover from an earlier put waits for the
+     * next one after the resync. */
+    if (play_ts != 0) {
+        spx_int32_t step = 0;
+        jitter_buffer_ctl(j->jb, JITTER_BUFFER_GET_DELAY_STEP, &step);
+        for (int i = 0; i < RTCMA_JITTER_SLOTS; ++i) {
+            RtcmaJitterSlot *s = &j->pool[i];
+            if (s->live && ts_lt(s->ts + (uint32_t)s->span + (uint32_t)step,
+                                 play_ts)) {
+                s->live = false;
+            }
+        }
+    }
 
     pthread_mutex_unlock(&j->lock);
 
@@ -147,9 +210,9 @@ RtcmaJitterResult rtcma_jitter_get(RtcmaJitter *j, uint8_t *out_buf,
     if (j->held) {
         int len = j->held_len;
         if (len > out_buf_cap) len = out_buf_cap;
-        memcpy(out_buf, j->held, (size_t)len);
+        memcpy(out_buf, j->held_buf, (size_t)len);
         *out_len = len;
-        j->held  = NULL;
+        j->held  = false;
         jitter_buffer_remaining_span(j->jb, 0);
         j->stat_frame++;
         pthread_mutex_unlock(&j->lock);
@@ -172,6 +235,9 @@ RtcmaJitterResult rtcma_jitter_get(RtcmaJitter *j, uint8_t *out_buf,
 
     RtcmaJitterResult result;
     if (rc == JITTER_BUFFER_OK) {
+        /* In zero-copy mode the packet comes back as the slot pointer and
+         * speexdsp forgets it without a destroy call, so the slot is ours
+         * now: take what is needed and free it. */
         int len = (int)p.len;
         if (len > out_buf_cap) len = out_buf_cap;
         memcpy(out_buf, p.data, (size_t)len);
@@ -182,7 +248,8 @@ RtcmaJitterResult rtcma_jitter_get(RtcmaJitter *j, uint8_t *out_buf,
              * there is a gap in front of it. Conceal the gap now and keep
              * the packet for the next pull. It is also what carries the
              * gap's FEC data, which is why it goes out now as well. */
-            j->held     = (const uint8_t *)p.data;
+            memcpy(j->held_buf, p.data, (size_t)len);
+            j->held     = true;
             j->held_len = len;
             *out_span   = offset;
             j->stat_conceal++;
@@ -196,6 +263,7 @@ RtcmaJitterResult rtcma_jitter_get(RtcmaJitter *j, uint8_t *out_buf,
             j->stat_frame++;
             result = RTCMA_JITTER_FRAME;
         }
+        slot_release(p.data);
     } else if (rc == JITTER_BUFFER_INSERTION) {
         *out_span = (int)p.span;
         j->stat_stretch++;

@@ -43,6 +43,16 @@ Every command that maps to a `0/-1` C return:
 
 Lookups raise `::errorCode {RTCMA invalid-handle}`.
 
+## Interpreter lifetime
+
+The log sink set with `set-log-level` belongs to the interpreter that
+set it. When that interpreter is deleted the binding drops the sink
+(the logger goes back to stderr at the same level) and the lines still
+queued for it, so a line logged later from one of rtc-ma's threads
+never reaches a deleted interpreter. Players and capturers are process
+handles and outlive the interpreter that made them; destroy them
+yourself.
+
 ## Commands
 
 ### `::tacky::media::datachannel::audio::enumerate-devices`
@@ -75,7 +85,7 @@ Inbound RTP on a track -> speakers. Owns its own playback audio device.
 
 - `::tacky::media::datachannel::audio::player::new ?opts?` - Open a playback device and allocate
   state. Options: `-channels` (1 or 2; default 2), `-device-id STRING`,
-  `-payload-type` (0 = auto from SDP). Returns a handle.
+  `-payload-type` (0 = auto from SDP, else 1..127). Returns a handle.
 - `::tacky::media::datachannel::audio::player::start $p` - Start the audio stream. Idempotent.
 - `::tacky::media::datachannel::audio::player::reopen $p ?-device-id STRING?` - Hot-swap the
   endpoint. Empty/omitted string = system default. Test-then-swap: on
@@ -97,8 +107,8 @@ device. Never installs any libdatachannel callback.
 
 - `::tacky::media::datachannel::audio::capturer::new ?opts?` - Open a capture device and allocate
   state. Options: `-channels` (0, 1, or 2; default 0 = mono),
-  `-device-id STRING`, `-payload-type` (0 = auto from SDP). Returns a
-  handle.
+  `-device-id STRING`, `-payload-type` (0 = auto from SDP, else 1..127).
+  Returns a handle.
 - `::tacky::media::datachannel::audio::capturer::start $c` - Start the audio stream. Idempotent.
 - `::tacky::media::datachannel::audio::capturer::reopen $c ?-device-id STRING?` - Hot-swap the
   endpoint. Empty/omitted string = system default.
