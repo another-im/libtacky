@@ -2927,6 +2927,28 @@ snit::type taco_omemo {
             return 1
         }
         set from [xsearch $stanza -get @from]
+        set peerJid [expr {$from eq "" ? $accountJid : [jid bare $from]}]
+        # A room's private message is its occupant's (PmSender), never the
+        # room's own JID's.
+        set room [$self PmRoom $stanza]
+        # The stranger rule (message.tcl StrangerBlocked, MEDIA.md §5.4)
+        # before anything is read: a 1:1 <encrypted/> from a bare JID we have
+        # no subscription with is not decrypted -- decrypting it would build
+        # a session, write a trust row, answer the key exchange with an
+        # empty message (ack_due -> Heartbeat -> SendEmpty, which goes to
+        # the wire without passing message.tcl) and heal an undecryptable
+        # one with a bundle fetch and a key transport, each a reply that
+        # confirms the account and this device to whoever sent it, and
+        # ratchet state spent per sender. It goes to message.tcl as it is,
+        # sealed, where the rule drops it and tells it once as <Blocked>,
+        # exactly as a plaintext stranger's. Our own copies (a sent carbon,
+        # our other device's message) are never a stranger's, and a room's
+        # private message is judged by the room, as message.tcl judges it.
+        if {$room eq "" && $peerJid ne $accountJid && [$self StrangerBlocked $peerJid $stanza]} {
+            jlog debug "OMEMO: <encrypted/> from $peerJid not read: no subscription and messages_from_strangers is off"
+            $client message OnMessage $stanza
+            return 1
+        }
         if {$H eq ""} {
             # No identity (a new account still reading its lists, a build
             # without the library): nothing can be keyed for a device that
@@ -2935,16 +2957,11 @@ snit::type taco_omemo {
             jlog warn "OMEMO: no identity yet; message not for this device" -stanza $stanza
             lassign [Failed not_for_us "" [::taco::omemo::profileOf $encNode] $sid] \
                 kind body fp p dev kept reason
-            $client emit omemo <DecryptFailed> \
-                -jid [expr {$from eq "" ? $accountJid : [jid bare $from]}] -device $dev \
+            $client emit omemo <DecryptFailed> -jid $peerJid -device $dev \
                 -reason $reason -text $body
             $client message OnMessage [$self SynthesisePlain $stanza $body "" $p]
             return 1
         }
-        set peerJid [expr {$from eq "" ? $accountJid : [jid bare $from]}]
-        # A room's private message is its occupant's (PmSender), never the
-        # room's own JID's.
-        set room [$self PmRoom $stanza]
         if {$room ne ""} {
             set peerJid [$self PmSender $room $stanza 0]
             if {$peerJid eq ""} {
@@ -2988,6 +3005,16 @@ snit::type taco_omemo {
         set room [::taco::omemo::roomOf [jid bare $from]]
         if {$room eq "" || $room eq $accountJid || ![$self IsRoom $room]} { return "" }
         return $room
+    }
+
+    # Whether message.tcl's stranger rule drops a 1:1 stanza from $peerJid
+    # (its StrangerBlocked: the installation setting messages_from_strangers,
+    # "0" unless set, and what mod_block_strangers admits -- a roster
+    # contact, a server or component, a joined room). The rule is the
+    # message module's; a client without one (the test stand-in) has none.
+    method StrangerBlocked {peerJid stanza} {
+        if {[catch {$client message StrangerBlocked $peerJid $stanza} blocked]} { return 0 }
+        return [expr {$blocked eq "1"}]
     }
 
     # Who wrote a room's private message: the occupant's real bare JID as

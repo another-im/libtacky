@@ -916,7 +916,11 @@ snit::type taco_message {
         # peers are roster items), a server or component (no node), a
         # joined room (its occupants' PMs are claimed by the MUC module
         # before this), and our own copies. A subscription request is
-        # presence and never comes here.
+        # presence and never comes here. The modules ahead of this one in
+        # the chain that would answer a stranger on their own -- omemo (a
+        # key exchange's reply, a heal) and captcha (a form to the host) --
+        # ask StrangerBlocked first and hand what it drops here, sealed or
+        # not, so the stranger is told exactly once and exactly so.
         if {!$isOwn && [$self StrangerBlocked $fromBare $stanza]} {
             jlog debug "message from $fromBare dropped: no subscription and messages_from_strangers is off"
             $client emit message <Blocked> -from $fromBare -reason stranger

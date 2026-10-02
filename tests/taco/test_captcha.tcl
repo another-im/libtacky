@@ -1,5 +1,7 @@
 # Tests for taco_captcha: XEP-0158 challenges that arrive in a message, the
-# <Challenge> the host hears, and the answer it sends back.
+# <Challenge> the host hears, and the answer it sends back; and who may ask
+# (the stranger rule, MEDIA.md §5.4, which the fixture leaves open and the
+# tests about it close).
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -9,8 +11,24 @@ set captcha_common [tacky_env -mock conn -account user@example.com \
     -extra-setup {
         $::_client.conn clear
         set ::ch {}
+        set ::blocked {}
         tacky listen captcha <Challenge> {apply {{ev} { set ::ch $ev }}}
+        tacky listen message <Blocked> {apply {{ev} { lappend ::blocked [dict get $ev -from] }}}
     }]
+
+proc captcha_closed {} { tacky setting set -key messages_from_strangers -value 0 }
+
+# What `answer -id $id` does: the addressee of the IQ it sent, or the
+# refusal it gave instead.
+proc captcha_answer {id} {
+    $::_client.conn clear
+    set ::err ""
+    tacky captcha answer -acc user@example.com -id $id -values {ocr x} \
+        -command {apply {{r} {}}} -onerror {apply {{m} { set ::err $m }}}
+    set sent [$::_client.conn get_written]
+    if {[llength $sent]} { return [xsearch [lindex $sent end] -get @to] }
+    return $::err
+}
 
 set ::png [binary encode base64 "\x89PNG-not-really"]
 
@@ -115,12 +133,24 @@ test captcha-challenge-field-must-repeat-the-id {a form whose challenge field is
         list $::ch $::err
     } -result {{} {No such challenge (it expired or was answered)}}
 
-test captcha-from-a-stranger-is-not-known {a challenge from someone who is neither our server nor a room of ours still reaches the host, marked known 0} \
+test captcha-from-a-stranger-is-blocked {with the stranger rule closed a challenge from someone who is neither our server, a room of ours nor a contact never reaches the host: no <Challenge>, nothing to answer, and it is told as <Blocked> like any other stanza of theirs} \
     {*}$captcha_common \
     -body {
+        captcha_closed
         $::_client.conn feed [captcha_msg mallory@evil.example/x ch6]
-        list [dict get $::ch -from] [dict get $::ch -known]
-    } -result {mallory@evil.example/x 0}
+        list $::ch $::blocked [captcha_answer ch6]
+    } -result {{} mallory@evil.example {No such challenge (it expired or was answered)}}
+
+test captcha-from-a-stranger-the-rule-admits-is-not-known {with the open door the same challenge reaches the host, marked known 0, and a contact's is taken too} \
+    {*}$captcha_common \
+    -body {
+        $::_client.conn feed [captcha_msg mallory@evil.example/x ch6b]
+        set stranger [list [dict get $::ch -from] [dict get $::ch -known]]
+        captcha_closed
+        $::_client roster StoreItem [j item -jid friend@example.org -subscription both]
+        $::_client.conn feed [captcha_msg friend@example.org/pc ch6c]
+        list $stranger [dict get $::ch -id] [dict get $::ch -known] $::blocked
+    } -result {{mallory@evil.example/x 0} ch6c 0 {}}
 
 test captcha-cancel-forgets-it {cancel forgets a challenge and sends nothing} \
     {*}$captcha_common \
@@ -206,3 +236,56 @@ test captcha-another-rooms-challenge-does-not-hold-the-join \
             captcha_wait 150
         }
     } -result {{The room did not answer} 0}
+
+# -- Who may ask (the stranger rule, MEDIA.md §5.4) -----------------------------
+
+test captcha-from-our-server-and-a-joining-room-is-taken \
+    {with the stranger rule closed a challenge from our server, and one from a room we are joining (from its bare JID or room/nick, before it has answered the join), are taken as known, and nothing is told as blocked} \
+    {*}$captcha_common \
+    -body {
+        captcha_closed
+        $::_client.conn feed [captcha_msg example.com ch12]
+        set server [list [dict get $::ch -id] [dict get $::ch -known]]
+        set ::ch {}
+        set join [captcha_join_with_timeout 30 {
+            $::_client.conn feed [captcha_msg room@conference.example.com ch13]
+            set ::room [list [dict get $::ch -id] [dict get $::ch -known]]
+            set ::ch {}
+            $::_client.conn feed [captcha_msg room@conference.example.com/room ch14]
+            set ::roomnick [list [dict get $::ch -id] [dict get $::ch -known]]
+            tacky captcha cancel -acc user@example.com -id ch13
+            tacky captcha cancel -acc user@example.com -id ch14
+            captcha_wait 150
+        }]
+        list $server $::room $::roomnick $::blocked $join
+    } -result {{ch12 1} {ch13 1} {ch14 1} {} {{The room did not answer} 0}}
+
+test captcha-a-strangers-flood-cannot-evict-a-rooms-challenge-nor-take-its-id \
+    {with the table filled by admitted strangers' challenges the room's stays pending (the oldest of theirs goes instead), a stranger reusing the room's id is ignored, and the answer still goes to the room} \
+    {*}$captcha_common \
+    -body {
+        set join [captcha_join_with_timeout 30 {
+            $::_client.conn feed [captcha_msg room@conference.example.com room1]
+            for {set i 1} {$i <= 20} {incr i} {
+                $::_client.conn feed [captcha_msg mallory$i@evil.example/x f$i]
+            }
+            set ::ch {}
+            $::_client.conn feed [captcha_msg mallory@evil.example/x room1]
+            set ::reuse $::ch
+            set ::first [captcha_answer f1]
+            set ::last [captcha_answer f20]
+            set ::room [captcha_answer room1]
+            captcha_wait 150
+        }]
+        list $::reuse $::first $::last $::room $join
+    } -result {{} {No such challenge (it expired or was answered)} mallory20@evil.example/x room@conference.example.com {{The room did not answer} 0}}
+
+test captcha-an-asker-holds-at-most-four-challenges \
+    {an admitted asker that keeps asking, from whatever resource, holds its newest four: its oldest are gone, its newest answerable} \
+    {*}$captcha_common \
+    -body {
+        for {set i 1} {$i <= 6} {incr i} {
+            $::_client.conn feed [captcha_msg mallory@evil.example/r$i m$i]
+        }
+        list [captcha_answer m1] [captcha_answer m2] [captcha_answer m3] [captcha_answer m6]
+    } -result {{No such challenge (it expired or was answered)} {No such challenge (it expired or was answered)} mallory@evil.example/r3 mallory@evil.example/r6}

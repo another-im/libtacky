@@ -14,8 +14,9 @@
 #       -from JID       who asks (the room, the server), the answer's addressee
 #       -about JID      the form's `from` field: the entity our held stanza
 #                       was addressed to (the room we joined), "" when absent
-#       -known 0|1      1 when the asker is our server or a room we are in or
-#                       joining; 0 for anyone else, which a host should say
+#       -known 0|1      1 when the asker is our server or a room we are in,
+#                       joining or have bookmarked; 0 for anyone else, which
+#                       a host should say
 #       -text T         the message body ("" when none)
 #       -form F         the form (form.tcl), hidden fields included; a
 #                       field's media has cid and/or uri (form.tcl)
@@ -29,18 +30,36 @@
 #       Forget the challenge (nothing is sent: an unanswered challenge
 #       expires at the challenger).
 #
-# Pending challenges are kept in memory only, at most MAX_PENDING, and each
-# for EXPIRE_MS: a challenger's own timeout is minutes.
+# Who may ask (ROBOTS.md §6). A challenge is taken from our own server, from
+# a room we know (one we are in, joining or have bookmarked: a joining
+# room's challenge comes from the room's bare JID or room/nick) and from a
+# sender the stranger rule admits (message.tcl StrangerBlocked: a roster
+# contact, a component, or anyone with messages_from_strangers open), the
+# last marked -known 0 so the host can say so. A stranger's is dropped
+# whole, and goes to message.tcl so the rule tells it as <Blocked>, like
+# every other stanza of theirs: it carried a body, a form and inline images
+# to the host, which is a chat message from a stranger by another name.
+#
+# Pending challenges are kept in memory only, at most MAX_PENDING in all and
+# MAX_PER_SENDER per asker, and each for EXPIRE_MS: a challenger's own
+# timeout is minutes. A full table makes room by evicting the oldest
+# challenge of an asker that is not known before any known one's, and never
+# a known asker's for an unknown asker's: a flood from outside cannot push
+# out a room's challenge that holds our join. An id already pending under
+# another asker is never taken over, however full the table.
 
 snit::type taco_captcha {
     variable client
-    # id -> {from J form F at MS}
+    # id -> {from J known 0|1 form F at MS seq N}: `at` for expiry, `seq`
+    # (the order of arrival) for which is the oldest.
     variable Pending -array {}
+    variable Seq 0
 
     typevariable NS urn:xmpp:captcha
     typevariable NS_DATA jabber:x:data
     typevariable NS_BOB urn:xmpp:bob
     typevariable MAX_PENDING 16
+    typevariable MAX_PER_SENDER 4
     typevariable EXPIRE_MS 900000
 
     option -client -readonly yes
@@ -72,6 +91,16 @@ snit::type taco_captcha {
         # A carbon is another session's challenge, not ours to answer.
         if {[$client IsCarbon] ne ""} { return 1 }
         if {$from eq "" || ![jid valid $from]} { return 1 }
+        # Who asks, before the form is so much as parsed (the header): our
+        # server or a room we know, or else a sender the stranger rule
+        # admits, which the host is told is not known. A stranger's goes to
+        # message.tcl as it is, whose rule drops it and tells it as <Blocked>.
+        set known [$self Known $from]
+        if {!$known && [$self StrangerBlocked $from $stanza]} {
+            jlog debug "captcha from $from dropped: no subscription and messages_from_strangers is off"
+            $client message OnMessage $stanza
+            return 1
+        }
         set x [xsearch $captcha x -ns $NS_DATA -get node]
         if {$x eq ""} {
             jlog warn "captcha from $from: no form; ignored"
@@ -92,14 +121,23 @@ snit::type taco_captcha {
             jlog warn "captcha from $from: the challenge field does not repeat the message id; ignored"
             return 1
         }
-        $self Prune 1
-        # The id is the host's handle: one another sender already holds is
-        # not taken over (a stranger reusing it would receive the answer).
-        if {[info exists Pending($id)] && [dict get $Pending($id) from] ne $from} {
-            jlog warn "captcha from $from: id $id is already another challenger's; ignored"
+        # Expired challenges go first, so an id its asker gave up on is free
+        # again. Then the id is the host's handle: one another sender
+        # already holds is not taken over (a stranger reusing it would
+        # receive the answer), and that is settled before any room is made,
+        # so a full table never frees the id for the newcomer.
+        $self Prune
+        if {[info exists Pending($id)]} {
+            if {[dict get $Pending($id) from] ne $from} {
+                jlog warn "captcha from $from: id $id is already another challenger's; ignored"
+                return 1
+            }
+        } elseif {![$self MakeRoom $from $known]} {
+            jlog warn "captcha from $from: no room for another challenge; ignored"
             return 1
         }
-        set Pending($id) [dict create from $from form $form at [clock milliseconds]]
+        set Pending($id) [dict create from $from known $known form $form \
+            at [clock milliseconds] seq [incr Seq]]
         # A room asking on our join holds the join while the user answers.
         catch {$client muc HoldJoin [jid norm [jid bare $from]] $EXPIRE_MS}
 
@@ -122,36 +160,91 @@ snit::type taco_captcha {
         set text [string trim [xsearch $stanza body -get body]]
         set about [dict getdef $values from ""]
         $client emit captcha <Challenge> -id $id -from $from \
-            -about $about -known [$self Known $from] \
+            -about $about -known $known \
             -text $text -form $form -media $media
         return 1
     }
 
-    # Our own server, or a room we are in or joining, asks as a matter of
+    # Our own server (or our own account, which only it speaks for), or a
+    # room we are in, joining or have bookmarked, asks as a matter of
     # course; anyone else may be fishing for an answer.
     method Known {from} {
         set bare [jid norm [jid bare $from]]
-        if {$bare eq [jid norm [jid domain [$client cget -jid]]]} { return 1 }
+        set mine [jid norm [$client cget -jid]]
+        if {$bare eq [jid norm [jid domain $mine]] || $bare eq [jid bare $mine]} { return 1 }
+        if {![catch {$client message IsKnownRoom $bare} known] && $known} { return 1 }
         if {![catch {$client muc IsKnown $bare} known] && $known} { return 1 }
         return 0
     }
 
-    # Expired challenges go; with room 1, the oldest too until one more fits.
-    method Prune {{room 0}} {
+    # Whether message.tcl's stranger rule drops a stanza from $from (its
+    # StrangerBlocked: the installation setting messages_from_strangers,
+    # "0" unless set, and what mod_block_strangers admits). A client without
+    # the message module has no rule.
+    method StrangerBlocked {from stanza} {
+        set bare [jid norm [jid bare $from]]
+        if {[catch {$client message StrangerBlocked $bare $stanza} blocked]} { return 0 }
+        return [expr {$blocked eq "1"}]
+    }
+
+    # Expired challenges go.
+    method Prune {} {
         set now [clock milliseconds]
         foreach id [array names Pending] {
             if {$now - [dict get $Pending($id) at] > $EXPIRE_MS} { unset Pending($id) }
         }
-        if {!$room} return
-        while {[array size Pending] >= $MAX_PENDING} {
-            set oldest ""
-            foreach id [array names Pending] {
-                if {$oldest eq "" || [dict get $Pending($id) at] < [dict get $Pending($oldest) at]} {
-                    set oldest $id
-                }
-            }
-            unset Pending($oldest)
+    }
+
+    # Room for one more challenge from $from, which is $known or not (the
+    # header's policy): 1 once what had to go has gone, 0 when the only way
+    # to make room would be to evict a known asker's for an unknown one's.
+    method MakeRoom {from known} {
+        set bare [jid norm [jid bare $from]]
+        # An asker holding MAX_PER_SENDER loses its own oldest: the newest
+        # is the live one (a room that asks again).
+        while {[llength [$self Held $bare]] >= $MAX_PER_SENDER} {
+            $self Evict [$self Oldest [$self Held $bare]]
         }
+        while {[array size Pending] >= $MAX_PENDING} {
+            set unknown [$self Oldest [lmap id [array names Pending] {
+                if {[dict get $Pending($id) known]} continue
+                set id
+            }]]
+            if {$unknown ne ""} {
+                $self Evict $unknown
+            } elseif {$known} {
+                $self Evict [$self Oldest [array names Pending]]
+            } else {
+                return 0
+            }
+        }
+        return 1
+    }
+
+    # The pending ids asked by $bare (any resource).
+    method Held {bare} {
+        lmap id [array names Pending] {
+            if {[jid norm [jid bare [dict get $Pending($id) from]]] ne $bare} continue
+            set id
+        }
+    }
+
+    # The oldest of $ids, "" for none.
+    method Oldest {ids} {
+        set oldest ""
+        foreach id $ids {
+            if {$oldest eq "" || [dict get $Pending($id) seq] < [dict get $Pending($oldest) seq]} {
+                set oldest $id
+            }
+        }
+        return $oldest
+    }
+
+    # A challenge pushed out of the table: the join it held, if any, is
+    # timed again, as for one cancelled.
+    method Evict {id} {
+        $self ResumeJoin [dict get $Pending($id) from]
+        unset Pending($id)
     }
 
     method answer {args} {
