@@ -19,23 +19,23 @@ changes may still be made before 1.0. Licence GPL-3.0 (`LICENSE`); the clients a
 <!-- stats:architecture -->
 | component | language | what it is | code | tests | coverage |
 |---|---|---|---:|---:|---|
-| `lib/taco` | Tcl 9 | the client: accounts, roster, messages, MUC, OMEMO, calls, files; one module per area | 31,195 | 55,599 | Tcl 99.3 % procs |
+| `lib/taco` | Tcl 9 | the client: accounts, roster, messages, MUC, OMEMO, calls, files; one module per area | 31,195 | 55,599 | Tcl 99.4 % procs |
 | `lib/tackywire` | Tcl | the wire: dispatch through the schema's allow-list, replies, events | 612 | 208 | Tcl 95.5 % procs |
-| `lib/tackystorage`, `ext/sqlite3` | Tcl, C | the store: SQLCipher through the `sqlite3` package | 1,087 | 830 | Tcl 98.2 % procs · C 85.4 % lines |
+| `lib/tackystorage`, `ext/sqlite3` | Tcl, C | the store: SQLCipher through the `sqlite3` package | 1,087 | 830 | Tcl 98.0 % procs · C 85.4 % lines |
 | `lib/tackyhttp`, `ext/tackytls` | Tcl, C | HTTP/1.1 over libtacky's TLS channel | 1,456 | 1,411 | Tcl 100.0 % procs · C 87.2 % lines |
-| `tacky-xmpp` | Rust | the sans-io XMPP session: SASL2, Bind 2, FAST, SCRAM, stream management, rustls, SRV, WebSocket | 8,137 | 8,943 | Rust 97.4 % lines |
-| `tacky-core` | Rust | the runner, the backend dispatcher, sans-io TLS and the C ABI | 2,820 | 1,816 | Rust 98.9 % lines |
+| `tacky-xmpp` | Rust | the sans-io XMPP session: SASL2, Bind 2, FAST, SCRAM, stream management, rustls, SRV, WebSocket | 8,137 | 8,943 | Rust 97.2 % lines |
+| `tacky-core` | Rust | the runner, the backend dispatcher, sans-io TLS and the C ABI | 2,820 | 1,816 | Rust 98.8 % lines |
 | `tacky-keyring` | Rust | the key vault: Argon2id, XChaCha20-Poly1305 | 581 | 422 | Rust 97.3 % lines |
-| `tacky-omemo` | C | OMEMO 0.3 and `urn:xmpp:omemo:2` over libomemo-c, and its Tcl binding | 5,579 | 4,421 | C 96.9 % lines |
-| `tclcrypto`, `tclemnotify` | C | the push envelope, the browser's event notifier | 612 | 379 | C 97.8 % lines |
-| `tacky-media` | C, C++, Tcl | call media: `datachannel` (libdatachannel, Opus, VP8) and `webrtc` (libwebrtc, loaded at run time), and the `tacky::media` backends | 11,252 | 7,869 | Tcl 98.6 % procs · C 91.2 % lines |
-| `embed/` | C, Rust | `tacky.h`: the three functions a host links against, and a Rust binding of them | 776 | 442 | C 97.6 % lines |
+| `tacky-omemo` | C | OMEMO 0.3 and `urn:xmpp:omemo:2` over libomemo-c, and its Tcl binding | 5,579 | 4,421 | C 96.8 % lines |
+| `tclcrypto`, `tclemnotify` | C | the push envelope, the browser's event notifier | 612 | 379 | C 94.7 % lines |
+| `tacky-media` | C, C++, Tcl | call media: `datachannel` (libdatachannel, Opus, VP8) and `webrtc` (libwebrtc, loaded at run time), and the `tacky::media` backends | 11,252 | 7,869 | Tcl 99.3 % procs · C 90.7 % lines |
+| `embed/` | C, Rust | `tacky.h`: the three functions a host links against, and a Rust binding of them | 776 | 442 | -- |
 | `ext/tackycore`, `ext/tackykeyring`, `ext/tackyxml` | C, Tcl | the Tcl bindings of tacky-core and tacky-keyring, the XML boundary, and the JSON helpers they share | 1,656 | 968 | Tcl 90.5 % procs · C 95.3 % lines |
 | `lib/jid`, `lib/xmppnode`, `lib/lenpipe`, `lib/libtacky` | Tcl | JIDs (RFC 7622), the stanza node, length-prefixed framing, the boot procedures a host calls | 929 | 275 | Tcl 100.0 % procs |
-| everything else | Tcl, Python, sh, make | examples/, bin/, tools/, the test runner and server scripts, the build files | 8,676 | 1,277 | -- |
-| **total** | | | **75,368** | **84,860** | Tcl 99.2 % procs · Rust 97.8 % lines · C 94.3 % lines |
+| everything else | Tcl, Python, sh, make | examples/, bin/, tools/, the test runner and server scripts, the build files | 8,680 | 1,277 | -- |
+| **total** | | | **75,372** | **84,860** | Tcl 99.3 % procs · Rust 97.6 % lines · C 93.2 % lines |
 
-*code*: lines of code, without blank lines, comments and generated files. *tests*: the lines of test code that exercise the component (tools/stats.py's `COMPONENTS` and `TEST_RULES` say which go where). *coverage*: Tcl the procedures of lib/ some suite called, Rust and C the lines run, from the `make coverage-all` run on 2026-10-01 at commit `v0.9.9-alpha1-199-g4177d933-dirty`.
+*code*: lines of code, without blank lines, comments and generated files. *tests*: the lines of test code that exercise the component (tools/stats.py's `COMPONENTS` and `TEST_RULES` say which go where). *coverage*: Tcl the procedures of lib/ some suite called, Rust and C the lines run, from the `make coverage-all` run on 2026-10-02 at commit `c6afb8c`.
 <!-- /stats:architecture -->
 
 The architecture in brief: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -186,7 +186,7 @@ Nothing has yet been verified by hand against public servers or other
 clients, which is why no row above is DONE.
 
 <!-- stats:summary -->
-75,368 lines of code and 84,860 lines of tests (the table under Architecture), 2,886 of them the integration suites run against a real server; 4,943 test cases defined (below). Coverage: Tcl 99.2 % procs · Rust 97.8 % lines · C 94.3 % lines (the `make coverage-all` run on 2026-10-01 at commit `v0.9.9-alpha1-199-g4177d933-dirty`).
+75,372 lines of code and 84,860 lines of tests (the table under Architecture), 2,886 of them the integration suites run against a real server; 4,943 test cases defined (below). Coverage: Tcl 99.3 % procs · Rust 97.6 % lines · C 93.2 % lines (the `make coverage-all` run on 2026-10-02 at commit `c6afb8c`).
 <!-- /stats:summary -->
 
 The figures here and under Architecture are generated by `tools/stats.py`
