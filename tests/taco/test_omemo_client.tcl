@@ -1014,7 +1014,10 @@ test omemo-client-offline-stamp-dates-the-senders-last-activity {a message our s
         ::test::omemoclient::up
         ::test::omemoclient::romeoOffers legacy
         ::test::omemoclient::romeoLearnsJuliet legacy
-        set t [expr {[clock seconds] - 100 * 86400}]
+        # Ten days: inside the offline floor of a device's first session
+        # (30 days back, message.tcl OfflineFloorBoundUs); older would be
+        # the peer's stamp, not the flush's.
+        set t [expr {[clock seconds] - 10 * 86400}]
         c conn feed [::test::omemoclient::romeoSends "while you were away" legacy \
             [list [::test::omemoclient::delayed capulet.lit $t]]]
         ::test::omemoclient::settleClient

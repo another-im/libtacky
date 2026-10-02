@@ -470,17 +470,30 @@ test message-live-fields {stored live message has correct fields} \
              [expr {[dict get $msg raw_xml] ne ""}]
     } -result {alice@example.com alice@example.com hi srv42 {} 1 1}
 
+# A stamp a minute old, as the server writes one on a queued stanza.
+proc msg_recent_stamp {{ago 60}} {
+    clock format [expr {[clock seconds] - $ago}] -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC
+}
+
+# The device's record of when it was last active on the account, as the
+# next fresh session reads it for the offline floor (message/activity).
+proc msg_stored_activity {} {
+    [$::_client store] module_get_text [$::_client account_id] message activity
+}
+
 test message-live-delayed-uses-stamp {an offline message the server stamped right after we came online keeps the server's stamp} \
     {*}$msg_common \
     -body {
+        # The device's first session: the floor is 30 days back, and an
+        # hour-old stamp of the flush is well inside it.
         msg_ready
+        set stamp [msg_recent_stamp 3600]
         $::_client conn feed [j message -type chat -from alice@example.com/phone {
             j body -body "offline msg"
-            j delay -ns urn:xmpp:delay -from test.example.com -stamp 2024-06-15T12:00:00Z
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp $stamp
         }]
         set msg [lindex [msg_store_latest alice@example.com] 0]
-        set expected [ParseTimestamp 2024-06-15T12:00:00Z]
-        expr {[dict get $msg timestamp] == $expected}
+        expr {[dict get $msg timestamp] == [ParseTimestamp $stamp]}
     } -result {1}
 
 test message-live-unparseable-stamp-uses-arrival \
@@ -604,15 +617,84 @@ test message-live-offline-window-closes-by-itself \
         set before [clock microseconds]
         $::_client conn feed [j message -type chat -from alice@example.com/phone {
             j body -body "late"
-            j delay -ns urn:xmpp:delay -from test.example.com -stamp 2024-06-15T12:00:00Z
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp [msg_recent_stamp]
         }]
         expr {[dict get [lindex [msg_store_latest alice@example.com] 0] timestamp] >= $before}
     } -result {1}
 
-# A stamp a minute old, as the server writes one on a queued stanza.
-proc msg_recent_stamp {{ago 60}} {
-    clock format [expr {[clock seconds] - $ago}] -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC
-}
+test message-live-forged-server-delay-inside-the-offline-window-is-floored \
+    {a forged server delay inside the offline window is floored at the previous session's last activity} \
+    {*}$msg_common \
+    -body {
+        # A session with traffic, a drop, a fresh session: the flush that
+        # follows holds nothing from before the drop. Two hours ago is
+        # inside the 15 s window and well before that, so the stamp is the
+        # peer's, and the row is new at its arrival.
+        msg_ready
+        $::_client conn feed [j message -type chat -id l0 -from bob@example.com/pc { j body -body live }]
+        $::_client conn fire_disconnect gone
+        msg_ready
+        set before [clock microseconds]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone {
+            j body -body "backdated"
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp [msg_recent_stamp 7200]
+        }]
+        expr {[dict get [lindex [msg_store_latest alice@example.com] 0] timestamp] >= $before}
+    } -result {1}
+
+test message-live-offline-flush-stamp-after-the-floor-is-kept \
+    {a genuine offline flush stamp after the floor is kept} \
+    {*}$msg_common \
+    -body {
+        # The same reconnect; a stamp a minute old is after the previous
+        # session's last activity (less the clock skew allowed), so it is
+        # the flush's and the row time.
+        msg_ready
+        $::_client conn feed [j message -type chat -id l0 -from bob@example.com/pc { j body -body live }]
+        $::_client conn fire_disconnect gone
+        msg_ready
+        set stamp [msg_recent_stamp]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone {
+            j body -body "stored while we were away"
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp $stamp
+        }]
+        expr {[dict get [lindex [msg_store_latest alice@example.com] 0] timestamp] == [ParseTimestamp $stamp]}
+    } -result {1}
+
+test message-live-offline-floor-is-stored-across-sessions \
+    {the floor is stored across sessions} \
+    {*}$msg_common \
+    -body {
+        # A previous run left its last activity in the store a day ago (the
+        # row a run writes, not anything this client remembers); the fresh
+        # session reads it back as its floor, refuses a stamp from two days
+        # ago and keeps one from an hour ago. The drop then writes the
+        # floor the next session will read.
+        set dayAgo [expr {[clock microseconds] - 86400 * 1000000}]
+        [$::_client store] commit [list [::tacky::storage::op_module_put_text \
+            [$::_client account_id] message activity $dayAgo]]
+        msg_ready
+        set before [clock microseconds]
+        $::_client conn feed [j message -type chat -id f1 -from alice@example.com/phone {
+            j body -body "backdated"
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp [msg_recent_stamp [expr {2 * 86400}]]
+        }]
+        # The refused stamp made that message live, which ended the window;
+        # the genuine one is tried on a session of its own.
+        set forged [expr {[dict get [lindex [msg_store_latest alice@example.com] 0] timestamp] >= $before}]
+        $::_client conn fire_disconnect gone
+        set stored [msg_stored_activity]
+        [$::_client store] commit [list [::tacky::storage::op_module_put_text \
+            [$::_client account_id] message activity $dayAgo]]
+        msg_ready
+        set stamp [msg_recent_stamp 3600]
+        $::_client conn feed [j message -type chat -id f2 -from alice@example.com/phone {
+            j body -body "stored while we were away"
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp $stamp
+        }]
+        set genuine [expr {[dict get [lindex [msg_store_latest alice@example.com] 0] timestamp] == [ParseTimestamp $stamp]}]
+        list $forged $genuine [expr {$stored >= $before}]
+    } -result {1 1 1}
 
 test message-live-resumed-queue-keeps-our-account-stamp \
     {a peer's message the server queued while the link was down and resent on resume keeps the stamp Prosody writes with our bare JID} \

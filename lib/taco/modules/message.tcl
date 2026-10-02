@@ -114,9 +114,25 @@ snit::type taco_message {
     variable SessionStartUs ""
     variable JoinHistory {}
     typevariable OfflineWindowMs 15000
-    # How far before the resumed session's start a resent stamp may fall:
-    # the server's clock and ours need not agree.
+    # How far before the resumed session's start a resent stamp may fall,
+    # and before the offline floor a flushed one: the server's clock and
+    # ours need not agree.
     typevariable ResumeSkewUs [expr {5 * 60 * 1000000}]
+    # The offline window's floor (TrustedStamp): when this device was last
+    # active on the account before this session, in microseconds. Nothing
+    # the server stored offline predates our previous session's last
+    # activity, so a server-looking stamp from before it (less the skew)
+    # is a peer's and not the row time. Read from the store at <Ready>
+    # (module_state message/activity, which NoteActivity writes at every
+    # <Ready>, <Resumed> and drop and, at most once a minute, on live
+    # traffic, so a run that dies without a drop still leaves a floor
+    # close to its end); on the first session, with none stored, it is
+    # the session's start less OfflineFloorBoundUs, as far back as the
+    # first walk reads the archive anyway.
+    variable OfflineFloorUs ""
+    variable ActivityStoredUs 0
+    typevariable OfflineFloorBoundUs [expr {30 * 86400 * 1000000}]
+    typevariable ActivityNoteUs [expr {60 * 1000000}]
 
     # Whether a bookmarks result has landed this session (bookmarks:<Changed>).
     variable BookmarksSeen 0
@@ -242,8 +258,12 @@ snit::type taco_message {
         }
         # The bookmarks are asked for again on every fresh session.
         set BookmarksSeen 0
-        # What the server stored while we were away comes now (LiveStamp).
+        # What the server stored while we were away comes now (LiveStamp),
+        # none of it from before the previous session's last activity.
         set SessionStartUs [clock microseconds]
+        set floor [$self StoredActivity]
+        set OfflineFloorUs [expr {$floor eq "" ? $SessionStartUs - $OfflineFloorBoundUs : $floor}]
+        $self NoteActivity 1
         $self OpenOfflineWindow
         # A bracket left open by a run whose link died -- the rooms rejoin
         # and the account walks again; nothing stale may block either.
@@ -273,6 +293,7 @@ snit::type taco_message {
     method OnResumed {args} {
         # What the server queued for us while the link was down comes now,
         # under its own <delay/> (LiveStamp).
+        $self NoteActivity 1
         $self OpenOfflineWindow resume
         $self RefreshSmHolds
         $self CatchupSettled "" 0
@@ -844,6 +865,7 @@ snit::type taco_message {
         # A send from here on waits in the session's queue for the next
         # stream, which holds it whatever that stream offers.
         set Live 0
+        $self NoteActivity 1
         $self CloseOfflineWindow
         set JoinHistory {}
         # The next session asks again (a room's or the server's software may
@@ -1201,6 +1223,8 @@ snit::type taco_message {
             set nick [expr {[IsRoomChatJid $chatJid] ? [jid resource [xsearch $stanza -get @from]] : ""}]
             $self NoteChatState $chatJid $stanza $nick
         }
+        # The session is alive this moment (the next offline floor).
+        $self NoteActivity
         set ts [$self LiveStamp $chatJid $stanza]
         set idArgs {}
         if {$isOwn} {
@@ -1220,7 +1244,12 @@ snit::type taco_message {
     # every later message. So:
     #   our server's domain  only inside the offline window (OfflineWindow):
     #                        the flush of XEP-0160 offline storage right
-    #                        after a fresh session's initial presence
+    #                        after a fresh session's initial presence; and
+    #                        never earlier than our previous session's last
+    #                        activity (OfflineFloorUs, less ResumeSkewUs),
+    #                        as nothing older was stored for us: the window
+    #                        alone would let a peer bury its message under
+    #                        the whole history for 15 s after every connect
     #   our server's domain  only inside the resume window (ResumeWindow):
     #   or our own account   the XEP-0198 queue a resumed stream resends,
     #                        which Prosody stamps with our bare JID and
@@ -1237,6 +1266,14 @@ snit::type taco_message {
     # else is the arrival time. A stamp we cannot parse is no stamp either:
     # the store does arithmetic on what it gets, so it gets now rather than
     # ParseTimestamp's "".
+    #
+    # A 1:1 message that carries no trusted stamp -- none at all, the
+    # peer's own, or a server-looking one refused by a floor -- is live,
+    # and ends the offline and resume windows (LiveStamp). That is already
+    # "any 1:1 message from a non-server party", stamped or not: the test
+    # is the absence of a stamp the server wrote, not of a <delay/>. A
+    # stamp the server did write keeps the window open, and must: the
+    # flush is made of those.
     method LiveStamp {chatJid stanza} {
         set now [clock microseconds]
         set myJid [$client cget -jid]
@@ -1294,6 +1331,11 @@ snit::type taco_message {
             if {$by ni $trusted} {
                 if {$by ni $resumed} continue
                 if {$SessionStartUs ne "" && $ts < $SessionStartUs - $ResumeSkewUs} continue
+            } elseif {$by eq $domain && $OfflineWindow
+                      && $OfflineFloorUs ne "" && $ts < $OfflineFloorUs - $ResumeSkewUs} {
+                # Before the previous session's last activity: not the
+                # flush's, so a peer's. The next <delay/> may still be.
+                continue
             }
             return [expr {min($ts, $now)}]
         }
@@ -1322,6 +1364,30 @@ snit::type taco_message {
             after cancel $OfflineTimer
             set OfflineTimer ""
         }
+    }
+
+    # The store's record of when this device was last active on the
+    # account (NoteActivity), in microseconds, or "" when none was ever
+    # written: the first session of this device, or an install from before
+    # the record was kept.
+    method StoredActivity {} {
+        if {[catch {[$client store] module_get_text [$client account_id] message activity} at]
+                || ![string is wide -strict $at] || $at <= 0} {
+            return ""
+        }
+        return $at
+    }
+
+    # Record that the session is alive now, for the next fresh session's
+    # offline floor (OfflineFloorUs). Forced at the session's own events;
+    # live traffic refreshes it at most once an ActivityNoteUs, so a long
+    # run costs one write a minute and not one a stanza.
+    method NoteActivity {{force 0}} {
+        set now [clock microseconds]
+        if {!$force && $now - $ActivityStoredUs < $ActivityNoteUs} return
+        set ActivityStoredUs $now
+        catch {[$client store] commit [list [::tacky::storage::op_module_put_text \
+            [$client account_id] message activity $now]]}
     }
 
     # A room's join history runs from our self-presence to its subject.
