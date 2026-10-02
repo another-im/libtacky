@@ -169,6 +169,47 @@ fn an_xmpp_account_through_the_frames() {
 }
 
 #[test]
+fn the_xml_console_and_the_link_through_the_frames() {
+    let peer = FakePeer::spawn(PeerConfig::default());
+    let mut h = H::new(Role::Client);
+    h.ok("account.add", json!({"acc": "me@example.test", "kind": "xmpp", "config": xmpp_config(peer.addr.port())}));
+    assert_eq!(h.err("account.console", json!({"acc": "me@example.test"})), "missing argument: on (a boolean)");
+    assert_eq!(h.ok("account.console", json!({"acc": "me@example.test", "on": true})), json!({"on": true}));
+    h.ok("account.connect", json!({"acc": "me@example.test"}));
+    h.event("Ready", "me@example.test");
+    let lines: Vec<Value> = h
+        .seen
+        .iter()
+        .filter(|v| v[0] == "event" && v[2] == "Event" && v[3]["name"] == "Console")
+        .map(|v| v[3]["args"].clone())
+        .collect();
+    let auth = lines.iter().find(|l| l["xml"].as_str().unwrap().starts_with("<auth")).expect("the auth is shown");
+    assert_eq!(auth["dir"], "out");
+    assert!(auth["xml"].as_str().unwrap().contains("[redacted]"), "{auth}");
+    assert!(auth["bytes"].as_u64().unwrap() > 0);
+    assert!(lines.iter().any(|l| l["dir"] == "in" && l["xml"].as_str().unwrap().contains("features")));
+    assert!(lines.iter().all(|l| !l["xml"].as_str().unwrap().contains("secret")), "the password stays out");
+
+    let link = h.ok("status", json!({"acc": "me@example.test"}))["detail"]["link"].clone();
+    assert_eq!(link["transport"], "tcp");
+    assert_eq!(link["host"], "127.0.0.1");
+    assert_eq!(link["port"], peer.addr.port());
+    assert_eq!(link["endpoint_source"], "manual");
+    assert_eq!(link["sasl_mechanism"], "SCRAM-SHA-256");
+    assert_eq!(link["tls_version"], "");
+
+    assert_eq!(h.ok("account.console", json!({"acc": "me@example.test", "on": false})), json!({"on": false}));
+    h.seen.clear();
+    peer.send("<message xmlns='jabber:client' from='you@example.test/p' id='in1'><body>hi</body></message>");
+    h.event("Stanza", "me@example.test");
+    assert!(
+        !h.seen.iter().any(|v| v[2] == "Event" && v[3]["name"] == "Console"),
+        "off is off: {:?}",
+        h.seen
+    );
+}
+
+#[test]
 fn no_wake_after_the_core_is_dropped() {
     let peer = FakePeer::spawn(PeerConfig::default());
     let calls = Arc::new(AtomicUsize::new(0));

@@ -33,6 +33,7 @@
 #     $client pubsub pep                  -> unknown|supported|unsupported
 #                                            (a pubsub/pep identity)
 #     $client pubsub ownFeature $var      -> unknown|supported|unsupported
+#     $client pubsub ownFeatures          -> every feature named, {} until then
 #     bus pubsub:<OwnInfo> -pep P -features {...}   when the answer lands
 #
 # Publishing (for the modules that write PEP; the answer stanza, or a
@@ -195,6 +196,10 @@ snit::type taco_pubsub {
     }
 
     method pep {} { return $Pep }
+
+    # Every feature the account's disco#info named, sorted; {} before it
+    # answered.
+    method ownFeatures {} { return $OwnFeatures }
 
     method ownFeature {var} {
         if {!$OwnKnown} { return unknown }

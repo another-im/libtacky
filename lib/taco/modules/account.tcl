@@ -746,6 +746,24 @@ snit::type taco_account {
         $client change_password {*}[dict remove $args -acc]
     }
 
+    # The account's server as a "server info" screen shows it, and the XML
+    # console; both are the client's serverinfo module (serverinfo.tcl).
+    # tacky account server_info -acc $jid -command $cb ?-onerror $ecb?
+    # Answers through -command (by hand: the answer may wait for the
+    # server); without one, at once with what is known.
+    method server_info {args} {
+        set client [$options(-taco) client [dict get $args -acc]]
+        set command ""
+        if {[dict exists $args -command]} { set command [dict get $args -command] }
+        return [$client serverinfo fetch $command]
+    }
+
+    # tacky account xml_console -acc $jid -enabled 0|1 -> {enabled 0|1}
+    tackymethod xml_console {args} {
+        set client [$options(-taco) client [dict get $args -acc]]
+        return [$client serverinfo console [dict get $args -enabled]]
+    }
+
     # XEP-0077 removal of the account at the server, delegated to the
     # client. The row stays until the caller says `remove`.
     # tacky account unregister -acc $jid ?-command $cb? ?-onerror $ecb?

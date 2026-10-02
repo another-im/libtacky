@@ -365,6 +365,19 @@ pub enum Event {
         /// One line, no trailing newline.
         text: String,
     },
+    /// The XML console (only while the host has it on, see
+    /// `Command::SetConsole`): one top-level element written to or read
+    /// from the stream -- the headers, SASL, stream management's `<r/>` and
+    /// `<a/>` and every stanza -- with credentials redacted and the text
+    /// bounded ([`crate::console`]).
+    Console {
+        /// `in` (from the server) or `out` (to it).
+        dir: &'static str,
+        /// The element as text.
+        xml: String,
+        /// Its whole size in bytes, before redaction and truncation.
+        bytes: usize,
+    },
 }
 
 impl core::fmt::Debug for Event {
@@ -405,6 +418,10 @@ impl core::fmt::Debug for Event {
                 f.debug_struct("AuthError").field("reason", reason).field("condition", condition).finish()
             }
             Event::Log { level, text } => f.debug_struct("Log").field("level", level).field("text", text).finish(),
+            // Redacted already, and possibly long: the size says enough.
+            Event::Console { dir, xml: _, bytes } => {
+                f.debug_struct("Console").field("dir", dir).field("bytes", bytes).finish()
+            }
         }
     }
 }
@@ -442,5 +459,49 @@ pub struct Status {
     pub retry_in_ms: Option<u64>,
     /// The last failure, cleared when a connection becomes ready.
     pub last_error: Option<String>,
+    /// What the current connection is made of; all empty between
+    /// connections.
+    pub link: LinkInfo,
+}
+
+/// What a connection is made of, for a "connection info" screen: the
+/// transport the shell dialled and the negotiation the stream did on it.
+/// A field nobody could know is empty (`""`, 0, false), never a guess.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LinkInfo {
+    /// `tcp` (RFC 6120, STARTTLS or direct TLS) or `websocket` (RFC 7395).
+    pub transport: &'static str,
+    /// The host dialled: the SRV target, the manual host, or the WebSocket
+    /// URL's host.
+    pub host: String,
+    /// The port dialled.
+    pub port: u16,
+    /// Whether TLS came from the first byte (XEP-0368 direct TLS, or
+    /// `wss://`) rather than by STARTTLS.
+    pub direct_tls: bool,
+    /// How the endpoint was found: `srv` (looked up: the domain's SRV
+    /// records, or the domain on 5222 for want of any), `host-meta`
+    /// (XEP-0156), `manual` (named in the config), "" when the shell did
+    /// not say.
+    pub endpoint_source: &'static str,
+    /// `TLSv1.3`, `TLSv1.2`, or "" on a plain connection and where the
+    /// shell does not see the TLS (a browser's WebSocket).
+    pub tls_version: String,
+    /// The negotiated cipher suite as rustls names it
+    /// (`TLS13_AES_256_GCM_SHA384`), or "".
+    pub cipher: String,
+    /// The channel binding authentication used (`tls-exporter`,
+    /// `tls-server-end-point`, `tls-unique`), "" for none.
+    pub channel_binding: &'static str,
+    /// The SASL mechanism used.
+    pub sasl_mechanism: String,
+    /// XEP-0388 SASL2.
+    pub sasl2: bool,
+    /// XEP-0484 FAST: offered by the server, or a token was used.
+    pub fast: bool,
+    /// XEP-0386 Bind 2.
+    pub bind2: bool,
+    /// The stream resumed an XEP-0198 session rather than binding afresh.
+    pub resumed: bool,
 }
 

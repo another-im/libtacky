@@ -407,6 +407,34 @@ pub struct Stream {
     /// The `count` the last presentation of the FAST token carried, until
     /// the session takes it (see [`Stream::take_fast_count`]).
     presented_count: Option<u32>,
+    /// What authentication used, for [`Stream::auth_info`].
+    auth: AuthInfo,
+    /// The XML console's inbound elements, oldest first, while it is on
+    /// ([`Stream::set_console`]); `None` when it is off, so a stream nobody
+    /// watches never renders an element.
+    console: Option<Vec<crate::console::Line>>,
+}
+
+/// How this stream authenticated: what a "connection info" screen shows.
+/// Filled when the mechanism is chosen, so it names what was tried as soon
+/// as it was, and what succeeded once the stream is ready.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AuthInfo {
+    /// The SASL mechanism (`SCRAM-SHA-256-PLUS`, `HT-SHA-256-EXPR`, ...),
+    /// "" before one was chosen and for a component.
+    pub mechanism: String,
+    /// The channel binding the mechanism bound to: `tls-exporter`,
+    /// `tls-server-end-point`, `tls-unique`, or "" for none.
+    pub channel_binding: &'static str,
+    /// XEP-0388 SASL2 was used rather than RFC 6120 SASL.
+    pub sasl2: bool,
+    /// XEP-0484 FAST: the server offered it in the SASL2 offer, or a token
+    /// was presented.
+    pub fast: bool,
+    /// A FAST token was presented on this stream.
+    pub fast_token_used: bool,
+    /// XEP-0386 Bind 2 was requested inside the SASL2 authentication.
+    pub bind2: bool,
 }
 
 impl core::fmt::Debug for Stream {
@@ -479,7 +507,41 @@ impl Stream {
             cb_types: None,
             ssdp_pending: false,
             presented_count: None,
+            auth: AuthInfo::default(),
+            console: None,
         }
+    }
+
+    /// Turn the XML console's inbound tap on or off. Off drops whatever
+    /// was not taken yet.
+    pub fn set_console(&mut self, on: bool) {
+        self.console = on.then(Vec::new);
+    }
+
+    /// The inbound elements read since the last call, oldest first, while
+    /// the console is on.
+    pub fn take_console(&mut self) -> Vec<crate::console::Line> {
+        self.console.as_mut().map(core::mem::take).unwrap_or_default()
+    }
+
+    /// How this stream authenticated (see [`AuthInfo`]).
+    pub fn auth_info(&self) -> &AuthInfo {
+        &self.auth
+    }
+
+    /// Record the mechanism chosen, and the binding its name says it uses.
+    fn note_mechanism(&mut self, name: &str) {
+        self.auth.mechanism = name.to_owned();
+        self.auth.channel_binding = if name.ends_with("-PLUS") {
+            auth::binding_type(&self.channel_binding).unwrap_or("")
+        } else {
+            match name {
+                "HT-SHA-256-EXPR" => "tls-exporter",
+                "HT-SHA-256-ENDP" => "tls-server-end-point",
+                "HT-SHA-256-UNIQ" => "tls-unique",
+                _ => "",
+            }
+        };
     }
 
     /// The `from` for this stream's header: the account's bare JID for a
@@ -924,6 +986,9 @@ impl Stream {
             };
             match item {
                 Incoming::Closed => {
+                    if let Some(c) = self.console.as_mut() {
+                        c.push(crate::console::inbound_close(self.reader.framing() == Framing::Framed));
+                    }
                     self.state = State::Closed;
                     return Ok(Some(Event::Closed));
                 }
@@ -932,6 +997,9 @@ impl Stream {
                     return Err(Error::SeeOtherUri(uri));
                 }
                 Incoming::Header(hdr) => {
+                    if let Some(c) = self.console.as_mut() {
+                        c.push(crate::console::inbound_header(&hdr));
+                    }
                     self.check_header(&hdr)?;
                     if self.mode == Mode::Component {
                         // XEP-0114 §3: no features; the id is the challenge.
@@ -949,6 +1017,9 @@ impl Stream {
                     }
                 }
                 Incoming::Stanza(el) => {
+                    if let Some(c) = self.console.as_mut() {
+                        c.push(crate::console::inbound(&el));
+                    }
                     if let Some(ev) = self.on_element(el)? {
                         return Ok(Some(ev));
                     }
@@ -1134,6 +1205,8 @@ impl Stream {
             self.sasl_offered = offered;
             let initial = mech.initial();
             let name = mech.name().to_owned();
+            self.auth = AuthInfo::default();
+            self.note_mechanism(&name);
             self.out.extend_from_slice(
                 format!(
                     "<auth xmlns='{NS_SASL}' mechanism='{name}'>{}</auth>",
@@ -1351,6 +1424,11 @@ impl Stream {
 
         let initial = mech.initial();
         let name = mech.name().to_owned();
+        self.note_mechanism(&name);
+        self.auth.sasl2 = true;
+        self.auth.fast_token_used = attempt.token.is_some();
+        self.auth.fast = !fast.is_empty() || attempt.token.is_some();
+        self.auth.bind2 = bind2.is_some();
         let mut el = Element::builder("authenticate", NS_SASL2).attr(nc("mechanism"), &name);
         if !initial.is_empty() {
             el = el.append(

@@ -267,6 +267,11 @@ fn password_login_binds_and_receives_an_exporter_bound_token(h: &Harness) {
     assert_eq!(inline, vec!["urn:xmpp:sm:3".to_owned(), "urn:xmpp:carbons:2".to_owned()]);
     let st = h.runner.status();
     assert!(st.sm_enabled && st.encrypted && st.resumable, "{st:?}");
+    // The connection-info view of the same: SASL2 with Bind 2, FAST on
+    // offer, SCRAM bound to the exporter.
+    let l = &st.link;
+    assert_eq!((l.sasl_mechanism.as_str(), l.channel_binding), ("SCRAM-SHA-256-PLUS", "tls-exporter"), "{l:?}");
+    assert!(l.sasl2 && l.bind2 && l.fast && !l.resumed, "{l:?}");
 
     let (token, expiry, mechanism) = h.expect_token();
     assert_eq!(mechanism, "HT-SHA-256-EXPR");
@@ -356,6 +361,9 @@ fn token_signs_in_bound_to_the_tls_exporter(h: &Harness) {
     let (jid, resumed, _) = h.expect_ready();
     assert_eq!(jid.as_deref(), Some("me@localhost/peer-res"));
     assert!(!resumed);
+    let l = h.runner.status().link;
+    assert_eq!((l.sasl_mechanism.as_str(), l.channel_binding), ("HT-SHA-256-EXPR", "tls-exporter"), "{l:?}");
+    assert!(l.sasl2 && l.fast, "{l:?}");
     both_ways(h);
 }
 
@@ -482,6 +490,7 @@ fn a_dropped_session_resumes_inside_the_next_authenticate() {
     }
     let (jid, resumed, inline) = h.expect_ready();
     assert!(resumed);
+    assert!(h.runner.status().link.resumed, "the link says the stream resumed");
     assert_eq!(jid.as_deref(), Some("me@localhost/peer-res"), "the first session's JID again");
     assert!(inline.is_empty(), "a resume enables nothing anew");
     assert_eq!(h.peer.expect_stanza(T).unwrap().attr("id"), Some("m2"));
@@ -772,4 +781,33 @@ fn a_token_login_asks_for_no_upgrade() {
     h.connect(Credentials { username: "me".into(), password: "secret".into(), fast_token: Some(FastToken::new("pre", "HT-SHA-256-EXPR")) });
     h.expect_ready();
     assert!(!h.peer.drain().iter().any(|e| matches!(e, PeerEvent::Upgraded { .. })));
+}
+
+/// The XML console over the modern path: the `<authenticate/>` and the
+/// `<success/>` are shown, with the SCRAM messages, the FAST token and the
+/// resume id inside them redacted, and the password nowhere.
+#[test]
+fn the_console_shows_a_sasl2_login_with_its_secrets_redacted() {
+    let h = Harness::tls(|_| {});
+    h.runner.set_console(true);
+    h.connect(Credentials::new("me", "secret"));
+    let mut lines: Vec<(&'static str, String, usize)> = Vec::new();
+    let token = loop {
+        match h.next() {
+            Some(Event::Console { dir, xml, bytes }) => lines.push((dir, xml, bytes)),
+            Some(Event::FastTokenIssued { token, .. }) => break token,
+            Some(e) if Harness::terminal(&e) => panic!("{e:?}"),
+            Some(_) => {}
+            None => panic!("no token; console so far: {lines:?}"),
+        }
+    };
+    let auth = lines.iter().find(|(d, x, _)| *d == "out" && x.starts_with("<authenticate")).expect("<authenticate/> shown");
+    assert!(auth.1.contains("SCRAM-SHA-256-PLUS") && auth.1.contains("[redacted]"), "{}", auth.1);
+    let success = lines.iter().find(|(d, x, _)| *d == "in" && x.starts_with("<success")).expect("<success/> shown");
+    assert!(success.1.contains("[redacted]") && success.1.contains("me@localhost/peer-res"), "{}", success.1);
+    for (_, x, _) in &lines {
+        assert!(!x.contains(&token), "the FAST token leaked: {x}");
+        assert!(!x.contains("secret"), "the password leaked: {x}");
+        assert!(!x.contains("sid-1"), "the resume id leaked: {x}");
+    }
 }

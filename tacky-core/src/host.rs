@@ -20,6 +20,7 @@
 //! | `account.configure` | `acc`, `config` | `true` |
 //! | `account.connect` / `account.close` | `acc` | `true` |
 //! | `account.suspend` | `acc` | `{did}` |
+//! | `account.console` | `acc`, `on` | `{on}`: the XML console; while on the account's events include `Event {module xmpp, name Console, args {dir, xml, bytes}}` for every element written or read (XMPP: tacky-xmpp's `console`) |
 //! | `account.list` | | `[{acc, kind, state}]` |
 //! | `network.online` | `online`, `acc?` | `{did}` (how many did something) |
 //! | `network.changed` | `acc?` | `{did}` |
@@ -379,6 +380,11 @@ impl Core {
             "account.suspend" => {
                 let did = self.backend(arg_str(args, "acc")?)?.suspend();
                 Ok(json!({"did": did}))
+            }
+            "account.console" => {
+                let on = arg_bool(args, "on")?;
+                let on = self.backend(arg_str(args, "acc")?)?.console(on);
+                Ok(json!({"on": on}))
             }
             "account.list" => Ok(Value::Array(
                 self.accounts

@@ -221,6 +221,10 @@ snit::type ::tacky::wire::jsonify_type {
         disco_item  {}
         gateway_target {ok bool}
         invite      {reusable bool expires int}
+        server_info {connection server_connection server_software {dict {}} identities {list {dict {}}} features list forms {list server_form} xeps {list xep_support} http_upload {dict {max_file_size int}} push {dict {supported bool targets int}} our_caps {dict {identities {list {dict {}}} features list}}}
+        server_connection {port int direct_tls bool sasl2 bool fast bool bind2 bool csi bool connected_since int}
+        server_form {fields {map list}}
+        xep_support {supported bool}
     } \
     -schemas {
         message/history         {list message}
@@ -276,6 +280,8 @@ snit::type ::tacky::wire::jsonify_type {
         account/trust_certificate {dict {}}
         account/ignore_certificate_errors int
         account/untrust_certificate string
+        account/server_info     server_info
+        account/xml_console     {dict {enabled bool}}
         setting/certificates    {list {dict {trusted_at int ignore_until int ignored_at int expired bool}}}
         setting/trust_certificate {dict {}}
         setting/ignore_certificate_errors int
@@ -370,6 +376,7 @@ snit::type ::tacky::wire::jsonify_type {
 
         conn/<State>            {dict {retry_in int attempt int}}
         account/<CertificateUntrusted> {dict {not_before int not_after int changed bool exception_ended bool registration bool}}
+        account/<XmlConsole>    {dict {bytes int ts int}}
         setting/<CertificateUntrusted> {dict {not_before int not_after int changed bool exception_ended bool}}
         presence/<Own>          {dict {priority int idle_since int}}
         message/<New>           {dict {message message}}

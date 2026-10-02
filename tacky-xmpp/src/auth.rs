@@ -199,7 +199,7 @@ pub fn select(
 }
 
 /// The name RFC 5056 gives the binding this data is for.
-fn binding_type(channel_binding: &ChannelBinding) -> Option<&'static str> {
+pub(crate) fn binding_type(channel_binding: &ChannelBinding) -> Option<&'static str> {
     match channel_binding {
         ChannelBinding::TlsExporter(_) => Some("tls-exporter"),
         ChannelBinding::TlsUnique(_) => Some("tls-unique"),

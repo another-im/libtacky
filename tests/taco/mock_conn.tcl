@@ -64,6 +64,8 @@ snit::type mock_conn {
     option -ondisconnect -default ""
     option -onstanza -default ""
     option -ondebugstanza -default ""
+    # The XML console's callback, as the real conn's: {*}$cmd in|out xml bytes
+    option -onconsole -default ""
 
     # Read-only state
     option -bound-jid -default ""
@@ -93,19 +95,55 @@ snit::type mock_conn {
     # The session's status, as the real conn's (connection.tcl): only what a
     # module reads of it. sm_enabled is the test's to set (set_sm).
     variable smEnabled 0
+    # The current connection's `link` (tacky-xmpp's LinkInfo), the test's
+    # to set (set_link); {} as the real one has before a connect.
+    variable mockLink {}
     method status {args} {
-        return [dict create state $mockState sm_enabled $smEnabled unacked 0 pending 0]
+        set st [dict create state $mockState sm_enabled $smEnabled unacked 0 pending 0]
+        if {[dict size $mockLink]} { dict set st link $mockLink }
+        return $st
     }
     method set_sm {on} { set smEnabled $on }
+    method set_link {link} { set mockLink $link }
+
+    # As the real conn: when the stream became ready, 0 when it is not.
+    variable readyAt 0
+    method connected_since {} {
+        if {$mockState ne "connected"} { return 0 }
+        return $readyAt
+    }
+
+    # The XML console, as the real conn's (connection.tcl `console`): the
+    # session's redaction and truncation are tacky-xmpp's and are not
+    # mimicked; the mock writes each stanza out with the stream's own writer
+    # and reports its UTF-8 size. `console_line` hands over a line as the
+    # session would.
+    variable consoleOn 0
+    method console {on} {
+        set consoleOn [expr {!!$on}]
+        return $consoleOn
+    }
+    method get_console {} { return $consoleOn }
+    method Console {dir stanza} {
+        if {!$consoleOn || $options(-onconsole) eq ""} return
+        set xml [::tacky::xml::write $stanza]
+        {*}$options(-onconsole) $dir $xml [string length [encoding convertto utf-8 $xml]]
+    }
+    method console_line {dir xml bytes} {
+        if {!$consoleOn || $options(-onconsole) eq ""} return
+        {*}$options(-onconsole) $dir $xml $bytes
+    }
 
     method durable {args} { incr durables }
     method get_durables {} { return $durables }
 
     method write {stanza} {
+        $self Console out $stanza
         lappend written $stanza
     }
 
     method writeImmediate {stanza} {
+        $self Console out $stanza
         lappend written $stanza
     }
 
@@ -185,6 +223,7 @@ snit::type mock_conn {
     # -- Test helpers --
 
     method feed {stanza} {
+        $self Console in $stanza
         if {$options(-onstanza) ne ""} {
             {*}$options(-onstanza) $stanza
         }
@@ -215,6 +254,7 @@ snit::type mock_conn {
     }
 
     method fire_ready {resumed} {
+        set readyAt [clock milliseconds]
         $self fire_state connected
         if {$options(-onready) ne ""} {
             {*}$options(-onready) $resumed

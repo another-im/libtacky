@@ -256,6 +256,12 @@ impl Runner {
         self.command(Command::SetOnline(online))
     }
 
+    /// The XML console: while on, every element written or read is also an
+    /// [`crate::api::Event::Console`] (credentials redacted, see [`crate::console`]).
+    pub fn set_console(&self, on: bool) {
+        self.command(Command::SetConsole(on));
+    }
+
     /// XEP-0352: whether the user is looking. Sent when the server offers
     /// `urn:xmpp:csi:0`, now and again on every later ready stream.
     pub fn set_active(&self, active: bool) {

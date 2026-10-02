@@ -343,6 +343,21 @@ pub fn status_json(st: &tacky_xmpp::api::Status) -> Value {
         "attempt": st.attempt,
         "retry_in_ms": st.retry_in_ms,
         "last_error": st.last_error,
+        "link": {
+            "transport": st.link.transport,
+            "host": st.link.host,
+            "port": st.link.port,
+            "direct_tls": st.link.direct_tls,
+            "endpoint_source": st.link.endpoint_source,
+            "tls_version": st.link.tls_version,
+            "cipher": st.link.cipher,
+            "channel_binding": st.link.channel_binding,
+            "sasl_mechanism": st.link.sasl_mechanism,
+            "sasl2": st.link.sasl2,
+            "fast": st.link.fast,
+            "bind2": st.link.bind2,
+            "resumed": st.link.resumed,
+        },
     })
 }
 
@@ -446,6 +461,11 @@ impl XmppBackend {
             Event::Disconnected { reason, condition } => Inbound::Disconnected { reason, condition },
             Event::AuthError { reason, condition } => Inbound::AuthError { reason, condition },
             Event::Log { level, text } => Inbound::Log { level, text },
+            Event::Console { dir, xml, bytes } => Inbound::Event {
+                module: "xmpp".into(),
+                name: "Console".into(),
+                args: json!({"dir": dir, "xml": xml, "bytes": bytes}),
+            },
         }
     }
 }
@@ -492,6 +512,11 @@ impl Backend for XmppBackend {
             // has held the offline state since tacky-xmpp c3ecef9.
             NetworkEvent::Online(on) => self.runner.set_online(on),
         }
+    }
+
+    fn console(&mut self, on: bool) -> bool {
+        self.runner.set_console(on);
+        on
     }
 
     fn submit(&mut self, op: Outbound) -> Result<OpId, BackendError> {

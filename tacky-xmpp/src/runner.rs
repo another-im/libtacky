@@ -344,6 +344,12 @@ impl Runner {
         self.command(Command::SetOnline(online))
     }
 
+    /// The XML console: while on, every element written or read is also an
+    /// [`crate::api::Event::Console`] (credentials redacted, see [`crate::console`]).
+    pub fn set_console(&self, on: bool) {
+        self.command(Command::SetConsole(on));
+    }
+
     /// Whether the user is looking (XEP-0352 Client State Indication). Sent to
     /// the server when the stream offers `urn:xmpp:csi:0`, on this connection
     /// and again on every later one, so the server can hold presence and
@@ -646,8 +652,10 @@ impl Ctx {
 /// order, until one answers. The session's connect watchdog covers the whole
 /// walk: a domain with several dead targets is reported by it, not waited
 /// out one target at a time.
-fn dial_endpoint(ctx: &Ctx) -> Result<Transport, Error> {
+/// Also says how the endpoint was found (`LinkInfo::endpoint_source`).
+fn dial_endpoint(ctx: &Ctx) -> Result<(Transport, &'static str), Error> {
     let cfg = &ctx.cfg;
+    let srv = matches!(ctx.endpoint, Endpoint::Srv);
     let candidates = match &ctx.endpoint {
         Endpoint::Srv => {
             let found = crate::srv::resolve(&cfg.domain);
@@ -666,7 +674,8 @@ fn dial_endpoint(ctx: &Ctx) -> Result<Transport, Error> {
         match Transport::connect(endpoint, &cfg.domain, &cfg.tls_trust, &trace) {
             Ok(t) => {
                 ctx.log("info", format!("connected to {endpoint}"));
-                return Ok(t);
+                let source = if srv { "srv" } else { "manual" };
+                return Ok((t, source));
             }
             Err(e) => {
                 ctx.log("debug", format!("{endpoint}: {e}"));
@@ -692,7 +701,7 @@ fn dial_endpoint(ctx: &Ctx) -> Result<Transport, Error> {
                 match Transport::connect(&endpoint, &cfg.domain, &cfg.tls_trust, &trace) {
                     Ok(t) => {
                         ctx.log("info", format!("connected to {endpoint}"));
-                        return Ok(t);
+                        return Ok((t, "host-meta"));
                     }
                     Err(e) => ctx.log("debug", format!("{endpoint}: {e}")),
                 }
@@ -704,7 +713,7 @@ fn dial_endpoint(ctx: &Ctx) -> Result<Transport, Error> {
 }
 
 fn run(ctx: &Ctx) {
-    let mut transport = match dial_endpoint(ctx) {
+    let (mut transport, endpoint_source) = match dial_endpoint(ctx) {
         Ok(t) => t,
         Err(e) => {
             ctx.report(Input::Closed { reason: e.to_string(), condition: None });
@@ -730,6 +739,16 @@ fn run(ctx: &Ctx) {
     // it, and the sleep detector starts from it.
     ctx.report(Input::Tick { wall: SystemTime::now() });
     ctx.report(Input::Opened { encrypted: transport.is_encrypted(), framing });
+    // Direct TLS from the first byte: a direct-TLS endpoint, or wss://. The
+    // version and cipher follow once the handshake is done (below).
+    let direct_tls = transport.is_encrypted();
+    let link = |t: &Transport| {
+        let mut l = t.link();
+        l.direct_tls = direct_tls;
+        l.endpoint_source = endpoint_source;
+        l
+    };
+    ctx.report(Input::Link(link(&transport)));
 
     // The transport is TLS and the stream has not been handed its channel
     // binding yet. rustls completes the handshake on the first read, so the
@@ -881,6 +900,7 @@ fn run(ctx: &Ctx) {
                 if let Some(exporter) = transport.tls12_exporter() {
                     feed(&ctx.core, &mut g, now, Some(ctx.generation), Input::Tls12Exporter(exporter));
                 }
+                feed(&ctx.core, &mut g, now, Some(ctx.generation), Input::Link(link(&transport)));
                 binding_pending = false;
             }
             if !buf.is_empty() && current(&g) {

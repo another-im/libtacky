@@ -19,12 +19,12 @@ changes may still be made before 1.0. Licence GPL-3.0 (`LICENSE`); the clients a
 <!-- stats:architecture -->
 | component | language | what it is | code | tests | coverage |
 |---|---|---|---:|---:|---|
-| `lib/taco` | Tcl 9 | the client: accounts, roster, messages, MUC, OMEMO, calls, files; one module per area | 30,484 | 53,389 | Tcl 99.3 % procs |
-| `lib/tackywire` | Tcl | the wire: dispatch through the schema's allow-list, replies, events | 602 | 208 | Tcl 95.5 % procs |
+| `lib/taco` | Tcl 9 | the client: accounts, roster, messages, MUC, OMEMO, calls, files; one module per area | 30,810 | 53,969 | Tcl 99.3 % procs |
+| `lib/tackywire` | Tcl | the wire: dispatch through the schema's allow-list, replies, events | 609 | 208 | Tcl 95.5 % procs |
 | `lib/tackystorage`, `ext/sqlite3` | Tcl, C | the store: SQLCipher through the `sqlite3` package | 1,087 | 830 | Tcl 98.2 % procs · C 85.4 % lines |
 | `lib/tackyhttp`, `ext/tackytls` | Tcl, C | HTTP/1.1 over libtacky's TLS channel | 1,456 | 1,411 | Tcl 100.0 % procs · C 87.2 % lines |
-| `tacky-xmpp` | Rust | the sans-io XMPP session: SASL2, Bind 2, FAST, SCRAM, stream management, rustls, SRV, WebSocket | 7,493 | 8,418 | Rust 97.4 % lines |
-| `tacky-core` | Rust | the runner, the backend dispatcher, sans-io TLS and the C ABI | 2,788 | 1,778 | Rust 98.9 % lines |
+| `tacky-xmpp` | Rust | the sans-io XMPP session: SASL2, Bind 2, FAST, SCRAM, stream management, rustls, SRV, WebSocket | 7,896 | 8,671 | Rust 97.4 % lines |
+| `tacky-core` | Rust | the runner, the backend dispatcher, sans-io TLS and the C ABI | 2,820 | 1,816 | Rust 98.9 % lines |
 | `tacky-keyring` | Rust | the key vault: Argon2id, XChaCha20-Poly1305 | 581 | 422 | Rust 97.3 % lines |
 | `tacky-omemo` | C | OMEMO 0.3 and `urn:xmpp:omemo:2` over libomemo-c, and its Tcl binding | 5,482 | 4,230 | C 96.9 % lines |
 | `tclcrypto`, `tclemnotify` | C | the push envelope, the browser's event notifier | 612 | 379 | C 97.8 % lines |
@@ -33,7 +33,7 @@ changes may still be made before 1.0. Licence GPL-3.0 (`LICENSE`); the clients a
 | `ext/tackycore`, `ext/tackykeyring`, `ext/tackyxml` | C, Tcl | the Tcl bindings of tacky-core and tacky-keyring, the XML boundary, and the JSON helpers they share | 1,656 | 968 | Tcl 90.5 % procs · C 95.3 % lines |
 | `lib/jid`, `lib/xmppnode`, `lib/lenpipe`, `lib/libtacky` | Tcl | JIDs (RFC 7622), the stanza node, length-prefixed framing, the boot procedures a host calls | 818 | 275 | Tcl 100.0 % procs |
 | everything else | Tcl, Python, sh, make | examples/, bin/, tools/, the test runner and server scripts, the build files | 8,666 | 1,277 | -- |
-| **total** | | | **73,487** | **81,379** | Tcl 99.2 % procs · Rust 97.8 % lines · C 94.3 % lines |
+| **total** | | | **74,255** | **82,250** | Tcl 99.2 % procs · Rust 97.8 % lines · C 94.3 % lines |
 
 *code*: lines of code, without blank lines, comments and generated files. *tests*: the lines of test code that exercise the component (tools/stats.py's `COMPONENTS` and `TEST_RULES` say which go where). *coverage*: Tcl the procedures of lib/ some suite called, Rust and C the lines run, from the `make coverage-all` run on 2026-10-01 at commit `v0.9.9-alpha1-199-g4177d933-dirty`.
 <!-- /stats:architecture -->
@@ -80,7 +80,7 @@ The statuses come from a code-and-test audit on 2026-10-01, revised on 2026-10-0
 | XEP-0082 | **Date and Time Profiles.** DateTime parsing and formatting with fractions and offsets. | 🔵 MOSTLY |
 | XEP-0084 | **User Avatar.** Publish and receive PEP avatars; the PNG picked among renditions, https url renditions fetched; SHA-1 verified, cached per hash, 1 MiB cap. | 🔵 MOSTLY |
 | XEP-0085 | **Chat State Notifications.** Typing states in 1:1 chats, room PMs and rooms, `<active/>` on sent bodies, §5.1 support negotiation. | 🔵 MOSTLY |
-| XEP-0092 | **Software Version.** Queries a peer's version. Private by default (`software_version_private`): queries are refused with service-unavailable; set to 0, name and version go only to roster contacts and our own resources. The OS is never sent. | 🔵 MOSTLY |
+| XEP-0092 | **Software Version.** Queries a peer's version, and the server's for `account server_info` (bounded at 5 s). Private by default (`software_version_private`): queries are refused with service-unavailable; set to 0, name and version go only to roster contacts and our own resources. The OS is never sent. | 🔵 MOSTLY |
 | XEP-0100 | **Gateway Interaction.** Gateway discovery, E.164 mapping, `jabber:iq:gateway` prompt and translate; a completed ad-hoc `register` adds the gateway to the roster. Missing: registering with and unregistering from a gateway through `jabber:iq:register`, and removing its contacts on unregistering. | 🟡 WIP |
 | XEP-0103 | **URL Address Information.** `<url-data/>` as a file-sharing source. | 🔵 MOSTLY |
 | XEP-0114 | **Jabber Component Protocol.** Component handshake; the directory role runs as a component. | 🔵 MOSTLY |
@@ -185,7 +185,7 @@ Nothing has yet been verified by hand against public servers or other
 clients, which is why no row above is DONE.
 
 <!-- stats:summary -->
-73,487 lines of code and 81,379 lines of tests (the table under Architecture), 2,883 of them the integration suites run against a real server; 4,809 test cases defined (below). Coverage: Tcl 99.2 % procs · Rust 97.8 % lines · C 94.3 % lines (the `make coverage-all` run on 2026-10-01 at commit `v0.9.9-alpha1-199-g4177d933-dirty`).
+74,255 lines of code and 82,250 lines of tests (the table under Architecture), 2,886 of them the integration suites run against a real server; 4,855 test cases defined (below). Coverage: Tcl 99.2 % procs · Rust 97.8 % lines · C 94.3 % lines (the `make coverage-all` run on 2026-10-01 at commit `v0.9.9-alpha1-199-g4177d933-dirty`).
 <!-- /stats:summary -->
 
 The figures here and under Architecture are generated by `tools/stats.py`
@@ -196,15 +196,15 @@ defines, per suite family:
 <!-- stats:tests -->
 | suite family | files | cases |
 |---|---:|---:|
-| Tacky unit suites (tests/taco, tests/tcl) | 130 | 3595 |
+| Tacky unit suites (tests/taco, tests/tcl) | 132 | 3622 |
 | Tacky integration suites (tests/taco_integration, need a server) | 15 | 78 |
-| Rust: tacky-xmpp | 32 | 340 |
-| Rust: tacky-core | 19 | 68 |
+| Rust: tacky-xmpp | 33 | 358 |
+| Rust: tacky-core | 19 | 69 |
 | Rust: tacky-keyring | 3 | 23 |
 | Tcl extensions (ext/*, tacky-omemo/tcl, tclcrypto, tacky-media/tcl) | 10 | 670 |
 | C: tacky-omemo (ctest programs) | 5 | 5 |
 | C: tacky-media: rtc-ma, rtc-mv, webrtc (ctest programs) | 30 | 30 |
-| **total** | **244** | **4809** |
+| **total** | **247** | **4855** |
 <!-- /stats:tests -->
 
 ## How to use it

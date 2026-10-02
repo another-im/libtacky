@@ -753,6 +753,18 @@
         "this": {"type": "bool", "required": true, "doc": "It was this device."}
       }
     },
+    "OwnCaps": {
+      "doc": "The XEP-0115 entity capabilities this client advertises in its presence.",
+      "kind": "object",
+      "open": false,
+      "fields": {
+        "features": {"type": "list<string>", "required": true, "doc": "Our disco#info features, sorted."},
+        "hash": {"type": "string", "required": true, "doc": "The hash function, `sha-1`."},
+        "identities": {"type": "list<ServerIdentity>", "required": true, "doc": "Our disco#info identities."},
+        "node": {"type": "string", "required": true, "doc": "The caps node."},
+        "ver": {"type": "string", "required": true, "doc": "The verification string."}
+      }
+    },
     "PendingUpload": {
       "doc": "A row of ours whose file has not reached the server (message pending_uploads): the local file it is, or will be, uploaded from.",
       "kind": "object",
@@ -863,6 +875,96 @@
       "fields": {
         "reported": {"type": "list<list<string>>"},
         "rows": {"type": "list<SearchRow>"}
+      }
+    },
+    "ServerConnection": {
+      "doc": "The account's current connection, as the session negotiated it (tacky-xmpp). A field nobody could know is \"\", 0 or false, never invented: a browser's WebSocket hides its TLS, so tls_version and cipher are \"\" there.",
+      "kind": "object",
+      "open": false,
+      "fields": {
+        "bind2": {"type": "bool", "required": true, "doc": "XEP-0386 Bind 2 was used."},
+        "channel_binding": {"type": "string", "required": true, "doc": "The channel binding authentication used: `tls-exporter`, `tls-server-end-point`, `tls-unique`, or \"\" for none."},
+        "cipher": {"type": "string", "required": true, "doc": "The negotiated cipher suite as rustls names it, e.g. `TLS13_AES_256_GCM_SHA384`; \"\" when unknown."},
+        "connected_since": {"type": "timestamp_ms", "required": true, "doc": "When this stream became ready; 0 while disconnected."},
+        "csi": {"type": "bool", "required": true, "doc": "The server offered XEP-0352 Client State Indication on this stream."},
+        "direct_tls": {"type": "bool", "required": true, "doc": "TLS from the first byte (XEP-0368 direct TLS, or wss://) rather than STARTTLS."},
+        "endpoint_source": {"type": "string", "required": true, "doc": "How the endpoint was found: `srv` (looked up: the domain's RFC 6120 / XEP-0368 SRV records, or the domain on 5222 when it has none), `host-meta` (XEP-0156, the WebSocket the domain names), `manual` (named in the account), \"\" when unknown."},
+        "fast": {"type": "bool", "required": true, "doc": "XEP-0484 FAST: the server offered it, or a token was used."},
+        "host": {"type": "string", "required": true, "doc": "The host dialled: the SRV target, the manual host, or the WebSocket URL's host."},
+        "port": {"type": "int", "required": true, "doc": "The port dialled; 0 when unknown."},
+        "sasl2": {"type": "bool", "required": true, "doc": "XEP-0388 SASL2 was used."},
+        "sasl_mechanism": {"type": "string", "required": true, "doc": "The SASL mechanism that authenticated the stream, e.g. `SCRAM-SHA-256-PLUS` or a FAST `HT-SHA-256-EXPR`."},
+        "sm": {"type": "string", "required": true, "doc": "XEP-0198 on this stream: `resumed` (a held session was resumed), `enabled`, or `off`."},
+        "tls_version": {"type": "string", "required": true, "doc": "`TLSv1.3`, `TLSv1.2`, or \"\"."},
+        "transport": {"type": "string", "required": true, "doc": "`tcp` (RFC 6120: STARTTLS or direct TLS) or `websocket` (RFC 7395); \"\" while disconnected."}
+      }
+    },
+    "ServerForm": {
+      "doc": "One XEP-0128 extended-information form of a disco#info.",
+      "kind": "object",
+      "open": false,
+      "fields": {
+        "fields": {
+          "type": "map<list<string>>",
+          "required": true,
+          "doc": "Every other field: its var, and its values in order."
+        },
+        "form_type": {"type": "string", "required": true, "doc": "Its FORM_TYPE."}
+      }
+    },
+    "ServerIdentity": {
+      "doc": "A disco#info identity.",
+      "kind": "object",
+      "open": false,
+      "fields": {
+        "category": {"type": "string", "required": true, "doc": "The identity's category (server, client, pubsub, ...)."},
+        "name": {"type": "string", "required": true, "doc": "Its name, \"\" when it has none."},
+        "type": {"type": "string", "required": true, "doc": "Its type (im, pc, pep, ...)."}
+      }
+    },
+    "ServerInfo": {
+      "doc": "What `account server_info` answers: the account's server as this session knows it.",
+      "kind": "object",
+      "open": false,
+      "fields": {
+        "connection": {"type": "ServerConnection", "required": true, "doc": "The connection as negotiated; all empty while disconnected."},
+        "domain": {"type": "string", "required": true, "doc": "The account's domain."},
+        "features": {"type": "list<string>", "required": true, "doc": "The server's disco#info features, sorted."},
+        "forms": {"type": "list<ServerForm>", "required": true, "doc": "The XEP-0128 extended information of the server's disco#info, e.g. the XEP-0157 contact addresses (FORM_TYPE http://jabber.org/network/serverinfo)."},
+        "http_upload": {"type": "ServerUpload", "required": true, "doc": "XEP-0363 HTTP File Upload."},
+        "identities": {"type": "list<ServerIdentity>", "required": true, "doc": "The server's disco#info identities, in its order."},
+        "our_caps": {"type": "OwnCaps", "required": true, "doc": "What this client advertises (XEP-0115)."},
+        "push": {"type": "ServerPush", "required": true, "doc": "XEP-0357 Push Notifications."},
+        "server_software": {"type": "ServerSoftware", "doc": "The server's XEP-0092 answer; absent when it did not answer within 5 s, refused, or there is no connection."},
+        "xeps": {"type": "list<XepSupport>", "required": true, "doc": "The checklist, in a fixed order."}
+      }
+    },
+    "ServerPush": {
+      "doc": "XEP-0357 on the account.",
+      "kind": "object",
+      "open": false,
+      "fields": {
+        "supported": {"type": "bool", "required": true, "doc": "The account advertises urn:xmpp:push:0."},
+        "targets": {"type": "int", "required": true, "doc": "How many push targets this device has declared (`push set_target`)."}
+      }
+    },
+    "ServerSoftware": {
+      "doc": "An XEP-0092 answer.",
+      "kind": "object",
+      "open": false,
+      "fields": {
+        "name": {"type": "string", "required": true, "doc": "The software's name."},
+        "os": {"type": "string", "required": true, "doc": "The operating system, \"\" when the server keeps it to itself."},
+        "version": {"type": "string", "required": true, "doc": "Its version."}
+      }
+    },
+    "ServerUpload": {
+      "doc": "The account's XEP-0363 upload service.",
+      "kind": "object",
+      "open": false,
+      "fields": {
+        "max_file_size": {"type": "int", "doc": "Its limit in bytes; null when it states none."},
+        "service": {"type": "string", "required": true, "doc": "Its JID, \"\" when the domain lists none (or the walk has not finished)."}
       }
     },
     "Service": {
@@ -988,6 +1090,25 @@
         "tel": {"type": "list<string>", "doc": "Every TEL's NUMBER, in order."},
         "title": {"type": "string", "doc": "TITLE."},
         "url": {"type": "string", "doc": "URL."}
+      }
+    },
+    "XepSupport": {
+      "doc": "One line of `server_info`'s checklist.",
+      "kind": "object",
+      "open": false,
+      "fields": {
+        "detail": {"type": "string", "doc": "A word more when there is one: the service's JID, the upload limit, the mechanism; \"\" otherwise."},
+        "name": {"type": "string", "required": true, "doc": "What the line is about."},
+        "supported": {"type": "bool", "required": true, "doc": "Whether the server (or the account, or this connection, as the line says) has it, from what the session learned; false when unknown."},
+        "xep": {"type": "string", "required": true, "doc": "The XEP's number, four digits (`0198`), or `RFC 6121` for roster versioning."}
+      }
+    },
+    "XmlConsoleState": {
+      "doc": "What `account xml_console` answers.",
+      "kind": "object",
+      "open": false,
+      "fields": {
+        "enabled": {"type": "bool", "required": true, "doc": "Whether the console is on now."}
       }
     }
   },
@@ -1204,6 +1325,16 @@
           },
           "reply": "string"
         },
+        "server_info": {
+          "kind": "request",
+          "doc": "What the account's server is and does, for a \"server info\" screen like Conversations': the connection as negotiated (transport, TLS, SASL, SM), the server's software (XEP-0092, asked with a 5 s bound and left out when it does not say), its disco#info with the XEP-0128 forms, a checklist of the XEPs a client cares about, each read from what the session already learned (stream features, the server's and the account's disco#info, the domain's services) and never guessed, HTTP upload, push, and the caps this client advertises. Answers within about 5 s whatever the server does; what is not known yet is false or empty.",
+          "since": "1.0.0-beta2",
+          "hosts": [],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "ServerInfo"
+        },
         "set": {
           "kind": "notify",
           "doc": "Change stored fields of an existing account without enabling or creating anything.",
@@ -1277,6 +1408,17 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
           },
           "reply": "string"
+        },
+        "xml_console": {
+          "kind": "request",
+          "doc": "Turn the account's XML console on or off. While on, every top-level element written to or read from the account's stream (headers, SASL, stream management, every stanza) is an `account <XmlConsole>`, credentials redacted. Per account, in memory only, off at start and after a restart, never persisted and never written to the log. A host counts the traffic by summing the events' bytes.",
+          "since": "1.0.0-beta2",
+          "hosts": [],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "enabled": {"type": "bool", "required": true, "doc": "1 to turn the console on, 0 to turn it off."}
+          },
+          "reply": "XmlConsoleState"
         }
       },
       "events": {
@@ -1328,6 +1470,17 @@
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid"}
+          }
+        },
+        "XmlConsole": {
+          "doc": "One element of the account's stream, while `xml_console` has the console on: SASL, SASL2 and FAST payloads, the XEP-0198 resume id, passwords (XEP-0077, a room's), private data-form fields and an upload slot's Authorization header are `[redacted]`; an element over 64 KiB is cut there with a `[truncated: N of M bytes shown]` marker. Nothing is emitted while the console is off.",
+          "since": "1.0.0-beta2",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "bytes": {"type": "int", "required": true, "doc": "The element's whole size in bytes, before redaction and truncation: what went to the transport for `out` (exact, before TLS or WebSocket framing), the element as parsed and written out again for `in` (the reader keeps no raw bytes, so quoting may differ by a few bytes). Summing these counts the traffic."},
+            "dir": {"type": "string", "required": true, "doc": "`in` from the server, `out` to it."},
+            "ts": {"type": "timestamp_ms", "required": true, "doc": "When the element was written or read."},
+            "xml": {"type": "string", "required": true, "doc": "The element as text, redacted and at most 64 KiB plus the marker."}
           }
         }
       }

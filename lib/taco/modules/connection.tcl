@@ -63,7 +63,17 @@
 #                          of them a module asks for
 #   isReady                True when stanzas may be sent
 #   status                 conn only: the session's status dict (sm_enabled,
-#                          encrypted, resumable, unacked, ...), {} before connect
+#                          encrypted, resumable, unacked, ..., and `link`: the
+#                          transport and negotiation of the current connection,
+#                          tacky-xmpp's LinkInfo), {} before connect
+#   connected_since        conn only: when the current stream became ready
+#                          (clock milliseconds), 0 when it is not
+#   console 0|1            conn only: the XML console. While on, every element
+#                          the session writes or reads goes to -onconsole as
+#                          {*}$cmd in|out $xml $bytes, credentials redacted and
+#                          the text bounded by the session (tacky-xmpp's
+#                          console.rs); remembered across connections, off
+#                          at start
 #   writeStanza stanza     Queue a stanza dict
 #   state                  Current connection state
 #
@@ -420,6 +430,11 @@ proc ::tacky::session::online {h on} {
     return [expr {[dict get [On $h network.online "\"online\":[expr {$on ? "true" : "false"}]"] did] ? 1 : 0}]
 }
 
+proc ::tacky::session::console {h on} {
+    On $h account.console "\"on\":[expr {$on ? "true" : "false"}]"
+    return
+}
+
 proc ::tacky::session::status {h} {
     return [dict get [On $h status] detail]
 }
@@ -460,6 +475,7 @@ proc ::tacky::session::OnFrame {core frame} {
                 xmpp/FastTokenRejected { set ev [dict create type fast_token_rejected {*}[dict get $a args]] }
                 xmpp/FastTokenUsed     { set ev [dict create type fast_token_used {*}[dict get $a args]] }
                 xmpp/CertificateUntrusted { set ev [dict create type certificate_untrusted {*}[dict get $a args]] }
+                xmpp/Console           { set ev [dict create type console {*}[dict get $a args]] }
                 default return
             }
         }
@@ -708,6 +724,8 @@ snit::type conn {
     option -onstanza -default ""
     # Debug hook: called as {*}$cmd $dir $stanza for in/out stanzas
     option -ondebugstanza -default ""
+    # The XML console's: {*}$cmd in|out $xml $bytes, while `console 1`
+    option -onconsole -default ""
 
     # Whether to auto-reconnect on transport errors (not auth errors)
     option -autoreconnect -default 0
@@ -752,6 +770,10 @@ snit::type conn {
     option -bound-jid -default ""
 
     variable Handle ""
+    # The XML console is on (`console`); handed to each session handle.
+    variable ConsoleOn 0
+    # When the current stream became ready (clock milliseconds), 0 when none.
+    variable ReadyAt 0
     # disconnected | connecting | authenticating | binding | connected | waiting
     # | suspended
     variable connState disconnected
@@ -790,8 +812,25 @@ snit::type conn {
     method Handle {} {
         if {$Handle eq ""} {
             set Handle [tacky::session::open -command [mymethod OnEvent] -core $options(-core)]
+            if {$ConsoleOn} { tacky::session::console $Handle 1 }
         }
         return $Handle
+    }
+
+    # The XML console (see the header). Before the first connect it is only
+    # remembered, and the session is told when its handle is made.
+    method console {on} {
+        if {![string is boolean -strict $on]} {
+            error "console: expected a boolean, got \"$on\""
+        }
+        set ConsoleOn [expr {!!$on}]
+        if {$Handle ne ""} { tacky::session::console $Handle $ConsoleOn }
+        return $ConsoleOn
+    }
+
+    method connected_since {} {
+        if {$connState ne "connected"} { return 0 }
+        return $ReadyAt
     }
 
     # The ack contract (the header, LOCALSTORE.md §4): everything the
@@ -1100,6 +1139,7 @@ snit::type conn {
             }
             ready {
                 set resumed [dict get $ev resumed]
+                set ReadyAt [clock milliseconds]
                 set options(-bound-jid) [dict get $ev jid]
                 # An older extension has no features key; {} then, as before.
                 set Features {}
@@ -1140,6 +1180,15 @@ snit::type conn {
             acked {
                 if {$options(-emit) ne ""} {
                     {*}$options(-emit) sm <Ack> -stanzas [dict get $ev stanzas]
+                }
+            }
+            console {
+                # Redacted and bounded already (tacky-xmpp's console.rs);
+                # never logged here: the console is the user's to look at.
+                # A line the session queued before `console 0` is dropped:
+                # off is off from the moment it is said.
+                if {$ConsoleOn && $options(-onconsole) ne ""} {
+                    {*}$options(-onconsole) [dict get $ev dir] [dict get $ev xml] [dict get $ev bytes]
                 }
             }
             fast_token {

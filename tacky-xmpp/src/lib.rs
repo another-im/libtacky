@@ -143,6 +143,7 @@
 
 pub mod api;
 pub mod auth;
+pub mod console;
 pub mod error;
 #[cfg(feature = "net")]
 #[cfg_attr(docsrs, doc(cfg(feature = "net")))]

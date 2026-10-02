@@ -257,6 +257,12 @@ pub trait Backend: Send {
     fn suspend(&mut self) -> bool;
     /// A fact about the network; whether anything was done beyond noting it.
     fn network(&mut self, ev: NetworkEvent) -> bool;
+    /// Turn the account's XML console on or off; whether it is on now (a
+    /// protocol without one says false). While on, every element written or
+    /// read is also an [`Inbound::Event`] `Console`.
+    fn console(&mut self, _on: bool) -> bool {
+        false
+    }
     /// Queue something to send; the op names it in [`Inbound::Acked`].
     fn submit(&mut self, op: Outbound) -> Result<OpId, BackendError>;
     /// The host has written everything the inbound item `h` caused (the

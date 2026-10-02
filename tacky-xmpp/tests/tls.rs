@@ -212,6 +212,15 @@ fn starttls_upgrades_in_place_and_the_stream_runs_inside_it() {
     );
     let st = h.runner.status();
     assert!(st.encrypted, "status should report the stream as encrypted");
+    // What a connection-info screen shows: the endpoint, the TLS the
+    // upgrade negotiated, and the mechanism with the binding it used.
+    let l = &st.link;
+    assert_eq!((l.transport, l.host.as_str(), l.port, l.direct_tls), ("tcp", "localhost", h.peer.addr.port(), false), "{l:?}");
+    assert_eq!(l.endpoint_source, "manual");
+    assert_eq!(l.tls_version, "TLSv1.3", "{l:?}");
+    assert!(l.cipher.starts_with("TLS13_"), "{l:?}");
+    assert!(!l.sasl_mechanism.is_empty(), "{l:?}");
+    assert_eq!(l.channel_binding, if l.sasl_mechanism.ends_with("-PLUS") { "tls-exporter" } else { "" }, "{l:?}");
     exchange(&h);
 }
 
@@ -340,6 +349,8 @@ fn direct_tls_speaks_tls_from_the_first_byte() {
     );
     assert_eq!(h.expect_ready().as_deref(), Some("me@localhost/desk"));
     assert!(h.runner.status().encrypted);
+    let l = h.runner.status().link;
+    assert_eq!((l.transport, l.direct_tls, l.tls_version.as_str()), ("tcp", true, "TLSv1.3"), "{l:?}");
     // No STARTTLS anywhere on this path: the stream was encrypted before a
     // single XMPP byte, so there is nothing to upgrade and the peer never
     // offers it.
@@ -366,6 +377,9 @@ fn wss_negotiates_over_rfc7395_framing() {
         h.runner.status().encrypted,
         "wss:// is TLS, whatever the framing"
     );
+    let l = h.runner.status().link;
+    assert_eq!((l.transport, l.direct_tls, l.tls_version.as_str()), ("websocket", true, "TLSv1.3"), "{l:?}");
+    assert_eq!(l.port, h.peer.addr.port(), "{l:?}");
     exchange(&h);
 }
 

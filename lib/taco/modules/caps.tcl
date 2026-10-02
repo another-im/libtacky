@@ -105,10 +105,14 @@ snit::type taco_caps {
     #   $client caps server_features    -> the feature vars, sorted; {} before
     #                                      the answer or between sessions
     #   $client caps server_identities  -> list of {category type name}
+    #   $client caps server_query       -> the answer's <query/> node itself
+    #                                      (its XEP-0128 forms with it), ""
+    #                                      before the answer
     #   emits caps <ServerFeatures> -features {...} -identities {...} when
     #   the answer arrives, and with both empty on disconnect
     variable ServerFeatures {}
     variable ServerIdentities {}
+    variable ServerQuery ""
 
     method OnReady {args} {
         $client iq request -type get \
@@ -118,6 +122,7 @@ snit::type taco_caps {
     }
 
     method OnDisconnect {args} {
+        set ServerQuery ""
         if {[llength $ServerFeatures] == 0 && [llength $ServerIdentities] == 0} return
         set ServerFeatures {}
         set ServerIdentities {}
@@ -138,11 +143,25 @@ snit::type taco_caps {
         }
         set ServerFeatures [lsort -unique $feats]
         set ServerIdentities $ids
+        set ServerQuery [xsearch $stanza query -ns http://jabber.org/protocol/disco#info -get node]
         $client emit caps <ServerFeatures> -features $ServerFeatures -identities $ServerIdentities
     }
 
     tackymethod server_features {args} { return $ServerFeatures }
     tackymethod server_identities {args} { return $ServerIdentities }
+    method server_query {} { return $ServerQuery }
+
+    # What we advertise (XEP-0115): {node ver hash identities features},
+    # identities as {category type name}.
+    method own {} {
+        $self BuildIfNeeded
+        return [dict create node $options(-node) ver $cachedVer hash sha-1 \
+            identities [lmap id $identities {
+                dict create category [dict get $id category] \
+                    type [dict get $id type] name [dict get $id name]
+            }] \
+            features $features]
+    }
 
     # Whether the account's server advertised a feature. {} before the answer.
     method serverHas {var} { return [expr {$var in $ServerFeatures}] }

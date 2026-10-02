@@ -53,7 +53,7 @@ use jid::Jid;
 use minidom::Element;
 use sasl::common::ChannelBinding;
 
-use crate::api::{Config, Endpoint, Event, Status};
+use crate::api::{Config, Endpoint, Event, LinkInfo, Status};
 use crate::auth::FastToken;
 use crate::error::Error;
 use crate::stream::{self, Event as StreamEvent, Mode, Resume, Stream};
@@ -124,6 +124,10 @@ pub enum Command {
     SetActive(bool),
     /// Forget every stanza waiting for an ack or for a ready stream.
     ClearUnacked,
+    /// The XML console: while on, every element written or read is also an
+    /// [`Event::Console`] ([`crate::console`]). Off at start; kept across
+    /// connections.
+    SetConsole(bool),
 }
 
 /// What a shell feeds the session.
@@ -146,6 +150,12 @@ pub enum Input<'a> {
     /// The exporter of a TLS 1.2 connection, handed over with the others:
     /// only an `HT-SHA-256-EXPR` token already held is presented with it.
     Tls12Exporter(Vec<u8>),
+    /// What the shell knows of the transport under the current connection:
+    /// `transport`, `host`, `port`, `direct_tls`, `tls_version` and
+    /// `cipher` of [`LinkInfo`] (the rest is the stream's and ignored here).
+    /// Said after [`Input::Opened`] and again once a TLS handshake is done.
+    /// Optional: without it [`Status::link`] names the endpoint dialled.
+    Link(LinkInfo),
     /// The shell wrapped the socket in TLS as [`Output::UpgradeTls`] asked.
     Upgraded,
     /// Bytes from the server.
@@ -283,6 +293,10 @@ struct Conn {
     /// `<r/>` before it.
     ack_due: Option<Instant>,
     last_state: Option<&'static str>,
+    /// What the shell said of the transport ([`Input::Link`]).
+    link: Option<LinkInfo>,
+    /// The stream resumed rather than bound afresh.
+    resumed: bool,
 }
 
 impl Conn {
@@ -308,6 +322,8 @@ impl Conn {
             last_mono: now,
             ack_due: None,
             last_state: None,
+            link: None,
+            resumed: false,
         }
     }
 
@@ -367,6 +383,8 @@ pub struct Session {
     dialled: Option<Endpoint>,
     /// Keepalive pings sent, for their ids.
     pings: u64,
+    /// The XML console is on ([`Command::SetConsole`]).
+    console: bool,
 }
 
 impl core::fmt::Debug for Session {
@@ -403,6 +421,7 @@ impl Session {
             redirects: 0,
             dialled: None,
             pings: 0,
+            console: false,
         }
     }
 
@@ -464,12 +483,73 @@ impl Session {
             unacked: self.sm.unacked.len(),
             pending: self.pending.len(),
             durable_h: self.sm.durable_h,
+            link: c.map(|c| self.link_info(c)).unwrap_or_default(),
             attempt: self.attempt,
             retry_in_ms: (self.state == "waiting")
                 .then_some(self.next_attempt)
                 .flatten()
                 .map(|due| due.saturating_duration_since(now).as_millis() as u64),
             last_error: self.last_error.clone(),
+        }
+    }
+
+    /// [`Status::link`] for a connection: the shell's word on the
+    /// transport, or the endpoint dialled when it said nothing, and the
+    /// stream's on the negotiation.
+    fn link_info(&self, c: &Conn) -> LinkInfo {
+        let mut l = c.link.clone().unwrap_or_else(|| {
+            let mut l = LinkInfo::default();
+            match &self.dialled {
+                Some(Endpoint::StartTls { host, port }) => {
+                    l.host = host.clone();
+                    l.port = *port;
+                    l.endpoint_source = "manual";
+                }
+                Some(Endpoint::DirectTls { host, port }) => {
+                    l.host = host.clone();
+                    l.port = *port;
+                    l.direct_tls = true;
+                    l.endpoint_source = "manual";
+                }
+                Some(Endpoint::WebSocket { url }) => {
+                    let (host, port, secure) = url_host_port(url);
+                    l.host = host;
+                    l.port = port;
+                    l.direct_tls = secure;
+                    l.endpoint_source = "manual";
+                }
+                _ => {}
+            }
+            l
+        });
+        if c.opened() && l.transport.is_empty() {
+            l.transport = if c.framed { "websocket" } else { "tcp" };
+        }
+        if let Some(s) = c.stream.as_ref() {
+            let a = s.auth_info();
+            l.channel_binding = a.channel_binding;
+            l.sasl_mechanism = a.mechanism.clone();
+            l.sasl2 = a.sasl2;
+            l.fast = a.fast;
+            l.bind2 = a.bind2;
+        }
+        l.resumed = c.ready && c.resumed;
+        l
+    }
+
+    /// One element for the wire, and for the console when it is on.
+    fn write(&mut self, frame: Vec<u8>) {
+        if self.console {
+            let line = crate::console::outbound(&frame);
+            self.event(Event::Console { dir: "out", xml: line.xml, bytes: line.bytes });
+        }
+        self.io.push_back(Output::Write(frame));
+    }
+
+    /// The console's inbound elements the stream has read, as events.
+    fn console_in(&mut self, s: &mut Stream) {
+        for line in s.take_console() {
+            self.event(Event::Console { dir: "in", xml: line.xml, bytes: line.bytes });
         }
     }
 
@@ -499,6 +579,21 @@ impl Session {
             Input::Tls12Exporter(exporter) => {
                 if let Some(s) = self.conn.as_mut().and_then(|c| c.stream.as_mut()) {
                     s.set_tls12_exporter(Some(exporter));
+                }
+                true
+            }
+            Input::Link(link) => {
+                if let Some(c) = self.conn.as_mut() {
+                    c.link = Some(LinkInfo {
+                        transport: link.transport,
+                        host: link.host,
+                        port: link.port,
+                        direct_tls: link.direct_tls,
+                        endpoint_source: link.endpoint_source,
+                        tls_version: link.tls_version,
+                        cipher: link.cipher,
+                        ..LinkInfo::default()
+                    });
                 }
                 true
             }
@@ -599,6 +694,13 @@ impl Session {
             Command::ClearUnacked => {
                 self.sm.unacked.clear();
                 self.pending.clear();
+                true
+            }
+            Command::SetConsole(on) => {
+                self.console = on;
+                if let Some(s) = self.conn.as_mut().and_then(|c| c.stream.as_mut()) {
+                    s.set_console(on);
+                }
                 true
             }
         }
@@ -790,6 +892,7 @@ impl Session {
             if let Some(m) = &cfg.fast_request_mechanism {
                 stream = stream.with_fast_request(m.clone());
             }
+            stream.set_console(me.console);
             c.received_h = resume.as_ref().map(|r| r.inbound_h).unwrap_or(0);
             if let Some(r) = resume {
                 stream = stream.with_resume(r);
@@ -830,7 +933,7 @@ impl Session {
             // buffer (a handled count too high); it gets one try at the
             // wire, and whether that try succeeds changes nothing.
             for frame in s.take_frames() {
-                self.io.push_back(Output::Write(frame));
+                self.write(frame);
             }
         }
         self.io.push_back(Output::Shutdown { polite: false });
@@ -939,7 +1042,7 @@ impl Session {
                     // down itself.
                     s.close();
                     for frame in s.take_frames() {
-                        self.io.push_back(Output::Write(frame));
+                        self.write(frame);
                     }
                     self.io.push_back(Output::Shutdown { polite: true });
                 }
@@ -1115,6 +1218,9 @@ impl Session {
                 return;
             };
             let polled = s.poll();
+            if self.console {
+                self.console_in(s);
+            }
             if let Some(count) = s.take_fast_count() {
                 // The token went out with this count: the next one counts
                 // on from it, on a redial of ours or the host's next process.
@@ -1267,6 +1373,7 @@ impl Session {
             }
         }
         c.ready = true;
+        c.resumed = resumed;
         self.sm.id = s.resume_id().map(str::to_owned);
         self.attempt = 0;
         self.last_error = None;
@@ -1475,7 +1582,7 @@ impl Session {
                     );
                 }
                 for frame in s.take_frames() {
-                    me.io.push_back(Output::Write(frame));
+                    me.write(frame);
                 }
                 let resume_due = c.resume_asked.filter(|_| !c.ready && !s.resume_refused() && !cfg.resume_timeout.is_zero());
                 if resume_due.is_some_and(|t0| now.duration_since(t0) >= cfg.resume_timeout) {
@@ -1967,6 +2074,109 @@ mod tests {
         format!("<message xmlns='jabber:client' to='you@example.test' id='{id}'><body>{id}</body></message>")
             .parse()
             .unwrap()
+    }
+
+    /// The console events since the last call, as (dir, xml, bytes); the
+    /// other events are dropped.
+    fn console(r: &mut Rig) -> Vec<(&'static str, String, usize)> {
+        r.events()
+            .into_iter()
+            .filter_map(|e| match e {
+                Event::Console { dir, xml, bytes } => Some((dir, xml, bytes)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_console_is_silent_until_turned_on() {
+        let mut r = Rig::new(config());
+        r.cmd(Command::Connect);
+        r.ready_fresh("sid-1");
+        r.cmd(Command::Send(message("m1")));
+        r.bytes("<message from='you@example.test/p' id='in1'><body>hi</body></message>");
+        assert!(console(&mut r).is_empty());
+    }
+
+    #[test]
+    fn the_console_shows_both_ways_with_sizes_and_hides_the_credentials() {
+        let mut r = Rig::new(config());
+        r.cmd(Command::SetConsole(true));
+        r.cmd(Command::Connect);
+        r.ready_fresh("secret-resume-id");
+        let lines = console(&mut r);
+        let auth = lines.iter().find(|(d, x, _)| *d == "out" && x.starts_with("<auth")).expect("the auth went out");
+        // PLAIN's payload is the password itself.
+        assert!(auth.1.contains("[redacted]") && auth.1.contains("mechanism='PLAIN'"), "{}", auth.1);
+        assert!(lines.iter().any(|(d, x, _)| *d == "in" && x.starts_with("<stream:stream") && x.ends_with('>')));
+        assert!(lines.iter().any(|(d, x, _)| *d == "in" && x.contains("stream:features") || x.contains("<features")));
+        let enabled = lines.iter().find(|(d, x, _)| *d == "in" && x.contains("enabled")).expect("<enabled/> came in");
+        assert!(!enabled.1.contains("secret-resume-id"), "{}", enabled.1);
+        for (_, x, _) in &lines {
+            assert!(!x.contains("AG1lAHg"), "the PLAIN payload leaked: {x}");
+        }
+
+        r.cmd(Command::Send(message("m1")));
+        let wire = r.wire();
+        let out = console(&mut r);
+        let m = out.iter().find(|(d, x, _)| *d == "out" && x.starts_with("<message")).expect("the message went out");
+        assert!(wire.starts_with(&m.1), "shown as written: {} / {wire}", m.1);
+        assert_eq!(m.2, m.1.len());
+        assert!(out.iter().any(|(d, x, _)| *d == "out" && x == "<r xmlns='urn:xmpp:sm:3'/>"), "{out:?}");
+
+        r.bytes("<message from='you@example.test/p' id='in1'><body>hi</body></message>");
+        let got = console(&mut r);
+        assert!(matches!(got.as_slice(), [("in", x, n)] if x.contains("id='in1'") && *n == x.len()), "{got:?}");
+
+        r.cmd(Command::SetConsole(false));
+        r.cmd(Command::Send(message("m2")));
+        r.bytes("<message from='you@example.test/p' id='in2'><body>hi</body></message>");
+        assert!(console(&mut r).is_empty(), "off is off");
+    }
+
+    #[test]
+    fn the_console_turned_on_mid_stream_sees_what_follows() {
+        let mut r = Rig::new(config());
+        r.cmd(Command::Connect);
+        r.ready_fresh("sid-1");
+        r.cmd(Command::SetConsole(true));
+        r.bytes("<iq from='example.test' type='get' id='p1'><ping xmlns='urn:xmpp:ping'/></iq>");
+        assert!(console(&mut r).iter().any(|(d, x, _)| *d == "in" && x.contains("urn:xmpp:ping")));
+    }
+
+    #[test]
+    fn the_status_says_what_the_connection_is_made_of() {
+        let mut r = Rig::new(config());
+        assert_eq!(r.s.status(r.now()).link, LinkInfo::default(), "nothing before a connection");
+        r.cmd(Command::Connect);
+        r.ready_fresh("sid-1");
+        let l = r.s.status(r.now()).link;
+        assert_eq!((l.transport, l.host.as_str(), l.port), ("tcp", "127.0.0.1", 1), "the endpoint dialled: {l:?}");
+        assert_eq!(l.sasl_mechanism, "PLAIN");
+        assert_eq!(l.channel_binding, "");
+        assert!(!l.sasl2 && !l.fast && !l.bind2 && !l.resumed, "{l:?}");
+        // What the shell says outranks the endpoint.
+        r.feed(Input::Link(LinkInfo {
+            transport: "tcp",
+            host: "xmpp.example.test".into(),
+            port: 5223,
+            direct_tls: true,
+            tls_version: "TLSv1.3".into(),
+            cipher: "TLS13_AES_128_GCM_SHA256".into(),
+            sasl_mechanism: "ignored".into(),
+            ..LinkInfo::default()
+        }));
+        let l = r.s.status(r.now()).link;
+        assert_eq!((l.host.as_str(), l.port, l.direct_tls), ("xmpp.example.test", 5223, true));
+        assert_eq!((l.tls_version.as_str(), l.cipher.as_str()), ("TLSv1.3", "TLS13_AES_128_GCM_SHA256"));
+        assert_eq!(l.sasl_mechanism, "PLAIN", "the stream's word on the mechanism");
+    }
+
+    #[test]
+    fn a_websocket_url_names_its_host_and_port() {
+        assert_eq!(url_host_port("wss://chat.example.test/xmpp-websocket"), ("chat.example.test".into(), 443, true));
+        assert_eq!(url_host_port("ws://127.0.0.1:5280/ws"), ("127.0.0.1".into(), 5280, false));
+        assert_eq!(url_host_port("wss://[::1]:5443/ws"), ("::1".into(), 5443, true));
     }
 
     #[test]
@@ -2648,5 +2858,26 @@ mod tests {
         assert_eq!(r.s.config().unwrap().creds.fast_token.as_ref().unwrap().count, Some(9));
         r.s.configure(with("b", 0));
         assert_eq!(r.s.config().unwrap().creds.fast_token.as_ref().unwrap().count, Some(0));
+    }
+}
+
+/// The host and port of a WebSocket URL, and whether it is `wss://`; ""
+/// and 0 for what it does not say.
+fn url_host_port(url: &str) -> (String, u16, bool) {
+    let (secure, rest) = match url.split_once("://") {
+        Some((scheme, rest)) => (scheme.eq_ignore_ascii_case("wss"), rest),
+        None => (false, url),
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let authority = authority.rsplit('@').next().unwrap_or_default();
+    let default = if secure { 443 } else { 80 };
+    if let Some(v6) = authority.strip_prefix('[') {
+        let (host, after) = v6.split_once(']').unwrap_or((v6, ""));
+        let port = after.strip_prefix(':').and_then(|p| p.parse().ok()).unwrap_or(default);
+        return (host.to_owned(), port, secure);
+    }
+    match authority.rsplit_once(':') {
+        Some((host, port)) => (host.to_owned(), port.parse().unwrap_or(default), secure),
+        None => (authority.to_owned(), default, secure),
     }
 }

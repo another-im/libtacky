@@ -14,6 +14,7 @@ use rustls::pki_types::ServerName;
 use rustls::{ClientConnection, StreamOwned};
 use sasl::common::ChannelBinding;
 
+use crate::api::LinkInfo;
 use crate::error::Error;
 
 // Where to connect is not a property of *how* one connects, so it lives in
@@ -35,6 +36,8 @@ enum Inner {
 pub struct Transport {
     inner: Inner,
     domain: String,
+    /// The host and port dialled, for [`Transport::link`].
+    peer: (String, u16),
 }
 
 impl core::fmt::Debug for Transport {
@@ -397,6 +400,7 @@ impl Transport {
     /// Dial an endpoint. `trace` is handed the addresses resolved and each
     /// one's outcome, for the driver's log; pass `&|_| ()` to hear nothing.
     pub fn connect(endpoint: &Endpoint, domain: &str, trust: &TlsTrust, trace: &dyn Fn(String)) -> Result<Self, Error> {
+        let peer: (String, u16);
         let inner = match endpoint {
             // The runner resolves this into the two kinds below before it
             // dials (`srv::resolve`); a transport has nothing to look up with.
@@ -405,8 +409,12 @@ impl Transport {
                     "{domain}: an SRV endpoint must be resolved before it is dialled"
                 )));
             }
-            Endpoint::StartTls { host, port } => Inner::Plain(dial(host, *port, trace)?),
+            Endpoint::StartTls { host, port } => {
+                peer = (host.clone(), *port);
+                Inner::Plain(dial(host, *port, trace)?)
+            }
             Endpoint::DirectTls { host, port } => {
+                peer = (host.clone(), *port);
                 let tcp = dial(host, *port, trace)?;
                 Inner::Tls(wrap_tls(tcp, domain, trust, true)?)
             }
@@ -452,6 +460,7 @@ impl Transport {
                     }
                 };
                 let port = uri.port_u16().unwrap_or(if secure { 443 } else { 80 });
+                peer = (host.to_owned(), port);
                 let tcp = dial(host, port, trace)?;
                 let _ = tcp.set_nodelay(true);
                 let connector = if secure {
@@ -473,6 +482,7 @@ impl Transport {
         };
         Ok(Self {
             inner,
+            peer,
             domain: domain.to_owned(),
         })
     }
@@ -583,6 +593,29 @@ impl Transport {
             },
             _ => None,
         }
+    }
+
+    /// What this transport is, for [`crate::session::Input::Link`]: its
+    /// kind, the host and port dialled, and, once the TLS handshake is
+    /// done, the protocol version and cipher suite. The stream's fields of
+    /// [`LinkInfo`] are left empty.
+    pub fn link(&self) -> LinkInfo {
+        let mut l = LinkInfo {
+            transport: if self.is_websocket() { "websocket" } else { "tcp" },
+            host: self.peer.0.clone(),
+            port: self.peer.1,
+            ..LinkInfo::default()
+        };
+        if let Some(conn) = self.tls_conn().filter(|c| !c.is_handshaking()) {
+            l.tls_version = match conn.protocol_version() {
+                Some(rustls::ProtocolVersion::TLSv1_3) => "TLSv1.3".into(),
+                Some(rustls::ProtocolVersion::TLSv1_2) => "TLSv1.2".into(),
+                Some(v) => format!("{v:?}"),
+                None => String::new(),
+            };
+            l.cipher = conn.negotiated_cipher_suite().map(|s| format!("{:?}", s.suite())).unwrap_or_default();
+        }
+        l
     }
 
     /// Channel-binding material for `SCRAM-*-PLUS` and `HT-SHA-256-EXPR`.
@@ -837,6 +870,7 @@ mod cov_tests {
         Transport {
             inner,
             domain: "localhost".into(),
+            peer: ("localhost".into(), 0),
         }
     }
 
