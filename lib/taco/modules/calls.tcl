@@ -1071,11 +1071,14 @@ snit::type taco_calls {
     }
 
     # Whether this call's descriptions are sealed: the peer announced a
-    # device, and OMEMO is still on for the chat on our side.
+    # device, and OMEMO is not switched off for the chat on our side. The
+    # announcement outranks the chat's default (omemo usableAnnounced): a
+    # peer whose device list the server withholds would otherwise make the
+    # chat's default plaintext, and the call with it.
     method WantsOmemo {sid} {
         set call [dict get $Calls $sid]
         return [expr {[dict get $call omemo_device] ne ""
-                      && [$client omemo usable [jid bare [dict get $call peer]]]}]
+                      && [$client omemo usableAnnounced [jid bare [dict get $call peer]]]}]
     }
 
     # The <device/> a peer's JMI child carries, or "".
@@ -1092,7 +1095,7 @@ snit::type taco_calls {
         if {$dev eq ""} return
         dict set Calls $sid omemo_device $dev
         set peer [jid bare [dict get $Calls $sid peer]]
-        if {[$client omemo usable $peer]} {
+        if {[$client omemo usableAnnounced $peer]} {
             $client omemo prepare_chat -jid $peer
         }
     }

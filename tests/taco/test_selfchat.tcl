@@ -202,7 +202,7 @@ test selfchat-single-device-is-sealed {a note to oneself from an account with no
             [dict get [lindex $rows 0] encryption] [dict get [lindex $rows 0] server_status]
     } -result {omemo 1 1 0 omemo pending}
 
-test selfchat-unsealable-send-fails-never-clear {a chat whose peer has no OMEMO device cannot be sealed: the row fails with fail_reason encrypt and nothing goes out in clear} \
+test selfchat-unsealable-send-fails-never-clear {a chat switched on whose peer has no OMEMO device cannot be sealed: the row fails with fail_reason encrypt and nothing goes out in clear} \
     {*}$self_env -constraints {[::taco::omemo::extension_present]} -body {
         self_ready
         # A fresh identity is made once our own lists have answered
@@ -215,6 +215,10 @@ test selfchat-unsealable-send-fails-never-clear {a chat whose peer has no OMEMO 
             $::_client omemo ApplyDevicelist user@example.com $p [list $mine]
             $::_client omemo ApplyDevicelist alice@example.com $p {}
         }
+        # Switched on by the user: a peer without OMEMO is otherwise in the
+        # clear by default (omemo IsEnabled), and the user's choice is what
+        # must never be downgraded.
+        $::_client omemo set_enabled -jid alice@example.com -value 1
         $::_client conn clear
         set statuses {}
         $::_client bus subscribe ::selftest message:<Status> [list apply {{args} {

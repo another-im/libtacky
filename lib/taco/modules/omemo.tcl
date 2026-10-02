@@ -49,6 +49,9 @@
 #   tacky omemo set_blind_trust -acc $jid -value 0|1
 #   tacky omemo set_enabled     -acc $jid -jid $j -value 0|1 -> per-chat toggle
 #   tacky omemo is_enabled      -acc $jid -jid $j            -> 0|1
+#   tacky omemo chat_state      -acc $jid -jid $j            -> OmemoChatState
+#                     {jid enabled explicit peer_supports reason}: is_enabled
+#                     with whether the user chose it and why
 #   tacky omemo room_status     -acc $jid -jid $room         -> OmemoRoomStatus
 #   tacky omemo own_devices     -acc $jid                    -> OmemoOwnDevice list,
 #                     our published identities under both profiles (async)
@@ -90,6 +93,8 @@
 #   $client omemo IsEnabled $peerJid
 #   $client omemo usable $peerJid                          -> 1 when a ratchet is
 #       up and the chat is on: what taco_calls asks before it announces a device
+#   $client omemo usableAnnounced $peerJid                 -> the same for a peer
+#       that announced a device in a call: only the user's switch turns it off
 #   $client omemo decryptElement $encNode $peerJid         -> dict {status ok
 #       plaintext T device D fingerprint F trust S}, or {status <why> reason R
 #       device D}: an <encrypted/> carried by something other than a <message/>
@@ -99,6 +104,9 @@
 #   omemo <TrustList>           -jid $peerJid -trustList L         [pullable]
 #   omemo <BlindTrust>          -value 0|1                         [pullable]
 #   omemo <Enabled>             -jid $peerJid -value 0|1           [pullable]
+#   omemo <ChatState>           -jid $peerJid -state S             [pullable]
+#       S an OmemoChatState; sent on set_enabled and when a peer's device
+#       list changes what the default is (the list arrived, or was empty)
 #   omemo <TrustChanged>        -jid $peerJid -device D -state S
 #   omemo <FingerprintChanged>  -jid $peerJid -device D -fingerprint H
 #   omemo <DecryptFailed>       -jid $peerJid -device D -reason R -text T ?-room R?
@@ -1392,6 +1400,9 @@ snit::type taco_omemo {
     # bundles for devices we have no session with yet.
     method ApplyDevicelist {jid p devices} {
         if {$H eq ""} return
+        # What the chat's default was before this list, to tell the host
+        # when the list changed it (<ChatState>, <Enabled>).
+        set before [expr {$jid eq $accountJid ? "" : [$self ChatState $jid]}]
         set key [list $jid $p]
         set changed [expr {![dict exists $Lists $key]
             || [lsort -integer [dict get $Lists $key]] ne [lsort -integer $devices]}]
@@ -1420,6 +1431,13 @@ snit::type taco_omemo {
             $client bus publish omemo:<Devicelist> -jid $jid -devices $devices \
                 -labels [$self DeviceLabels $jid $devices]
             $self EmitTrustList $jid
+        }
+        set after [$self ChatState $jid]
+        if {$after ne $before} {
+            if {[dict get $after enabled] != [dict get $before enabled]} {
+                $client emit omemo <Enabled> -jid $jid -value [dict get $after enabled]
+            }
+            $client emit omemo <ChatState> -jid $jid -state $after
         }
         # Unconditional: a never-seen peer resolving to an empty list is a
         # no-change, and exactly the case where a parked send must be told.
@@ -2543,6 +2561,19 @@ snit::type taco_omemo {
     # JMI message, since announcing one promises to open what comes back.
     method usable {peerJid} {
         return [expr {$HaveExtension && $H ne "" && [$self IsEnabled $peerJid]}]
+    }
+
+    # Whether a call with $peerJid, whose client announced an OMEMO device in
+    # its JMI message, is sealed: as `usable`, except that the default does
+    # not turn it off. The announcement is the peer saying it has OMEMO, so
+    # a device list the server withholds (the default's "no", IsEnabled) is
+    # not taken over it: the call fails closed rather than going out in the
+    # clear. Only the user's switch turns it off.
+    method usableAnnounced {peerJid} {
+        if {!$HaveExtension || $H eq ""} { return 0 }
+        set v [$self ExplicitChoice $peerJid]
+        if {$v ne ""} { return $v }
+        return 1
     }
 
     # The trust the library holds for one device of a peer, or "" for one it
@@ -4085,6 +4116,17 @@ snit::type taco_omemo {
 
     method OwnDeviceRows {inv} {
         set own [expr {$H eq "" ? 0 : [tacky::omemo::device_id $H]}]
+        # What this device knows of each of our other devices: its trust and
+        # when a message of its last decrypted here (trust_list's rows).
+        set known [dict create]
+        if {$H ne ""} {
+            foreach row [tacky::omemo::peer_devices $H $accountJid] {
+                # This device is no one's to judge (trust), nor heard from.
+                if {[dict get $row device] == $own} continue
+                dict set known [dict get $row device] [dict create \
+                    trust [dict get $row trust] last_active [dict get $row last_active]]
+            }
+        }
         set rows [list]
         foreach dev [::taco::omemo::inventoryDevices $inv $own] {
             set label ""
@@ -4102,7 +4144,9 @@ snit::type taco_omemo {
                     set p
                 }] \
                 label       $label \
-                fingerprint [$self OwnDeviceFingerprint $inv $dev $own]]
+                fingerprint [$self OwnDeviceFingerprint $inv $dev $own] \
+                trust       [dict getdef $known $dev trust ""] \
+                last_active [dict getdef $known $dev last_active 0]]
         }
         return $rows
     }
@@ -4712,13 +4756,20 @@ snit::type taco_omemo {
     }
 
     # Per-chat OMEMO toggle -- the user's choice, in this account's settings
-    # under omemo.enabled.<jid>; defaults to on (chats are encrypted by
-    # default). Peer capability is a separate concern: when a peer cannot do
-    # OMEMO the message stays pending and the GUI offers to resend in the
-    # clear. Read at send time by taco_message.
+    # under omemo.enabled.<jid>. Read at send time by taco_message.
     # Whether a 1:1 message to this peer should be encrypted.
     #
-    # On by default -- but not when there is no ratchet. A stub build cannot
+    # With no choice of the user's the chat follows the peer (PeerSupport):
+    # on when it announces an OMEMO device, or has ever had one on record
+    # here, and while its lists are still to come (the send waits for them,
+    # NOT_READY); off when every list we speak is known and empty -- a
+    # contact whose client has no OMEMO, a gateway's transport JID -- so a
+    # message to it goes out in the clear instead of failing TERMINAL "no
+    # usable recipients" for good. The user's choice always wins: switched
+    # on by hand, a chat with a peer that has no device keeps failing
+    # closed, and never goes out in the clear on its own.
+    #
+    # Not when there is no ratchet. A stub build cannot
     # encrypt, and the default said it should: `OutgoingEncMode` asked for
     # `omemo`, `BuildMessageStanza` threw TACO_OMEMO_NOT_READY, and the message
     # parked as pending waiting for a warming that can never run. Every 1:1
@@ -4739,10 +4790,105 @@ snit::type taco_omemo {
         if {[$self IsRoom $peerJid]} {
             return [$self IsRoomEnabled [::taco::omemo::roomOf $peerJid]]
         }
+        set v [$self ExplicitChoice $peerJid]
+        if {$v ne ""} { return $v }
+        return [expr {[$self PeerSupport $peerJid] ne "no"}]
+    }
+
+    # The user's own choice for a chat (or a room, by its bare JID): 1 or 0,
+    # or "" when none was made.
+    method ExplicitChoice {jid} {
         set v ""
-        catch {set v [$client setting get -key omemo.enabled.$peerJid]}
-        if {$v eq ""} { return 1 }
+        catch {set v [$client setting get -key omemo.enabled.$jid]}
+        if {$v eq ""} { return "" }
         return [expr {!![string is true -strict $v]}]
+    }
+
+    # What a 1:1 chat's peer has shown of OMEMO:
+    #   yes      it lists a device this connection, or has a device on record
+    #            here (a trust row: once a peer has been seen with OMEMO the
+    #            default stays on, so a server that later withholds its list
+    #            cannot turn the chat to plaintext; the send fails closed);
+    #   no       every list we speak is known (fetched, or a settled error
+    #            such as item-not-found) and empty, and nothing is on record;
+    #   unknown  a list is still to come (or the identity is not loaded).
+    # Our own account always speaks it (the chat with oneself).
+    method PeerSupport {peerJid} {
+        if {$H eq ""} { return unknown }
+        if {$peerJid eq $accountJid} { return yes }
+        if {[llength [tacky::omemo::peer_devices $H $peerJid]]} { return yes }
+        set unknown 0
+        foreach p $::taco::omemo::PROFILES {
+            if {![tacky::omemo::has_device_list $H $peerJid $p]} {
+                set unknown 1
+                continue
+            }
+            if {[llength [dict getdef $Lists [list $peerJid $p] {}]]} { return yes }
+        }
+        return [expr {$unknown ? "unknown" : "no"}]
+    }
+
+    # Whether a message stamped `omemo` by the default alone may go out in
+    # the clear: no choice of the user's for the chat, and its peer has
+    # shown it has no OMEMO at all (PeerSupport `no`). taco_message asks it
+    # for a send that was held while the peer's lists were still to come.
+    method DefaultPlaintext {chatJid} {
+        if {!$HaveExtension || [$self IsRoom $chatJid]} { return 0 }
+        if {[$self ExplicitChoice $chatJid] ne ""} { return 0 }
+        return [expr {[$self PeerSupport $chatJid] eq "no"}]
+    }
+
+    # chat_state -jid J -> OmemoChatState: what is_enabled answers, whether
+    # it is the user's choice, what the peer (or the room) allows, and why,
+    # as one word:
+    #   explicit           on, switched on by the user
+    #   default            on, by default (the peer has OMEMO, or its lists
+    #                      are still to come)
+    #   off_by_user        off, switched off by the user
+    #   peer_unsupported   off by default: the peer announces no OMEMO device
+    #   room_not_eligible  a room that is not members-only and non-anonymous
+    #   unavailable        this build has no OMEMO
+    method ChatState {jid} {
+        set v [$self ExplicitChoice [expr {[$self IsRoom $jid]
+            ? [::taco::omemo::roomOf $jid] : $jid}]]
+        set explicit [expr {$v ne ""}]
+        if {[$self IsRoom $jid]} {
+            set room [::taco::omemo::roomOf $jid]
+            set reasons [$self RoomReasons $room]
+            set supports [expr {$reasons eq "unknown" ? "unknown"
+                : [llength $reasons] ? "no" : "yes"}]
+            set enabled [$self IsEnabled $room]
+            set out [dict create jid $room]
+        } else {
+            set supports [$self PeerSupport $jid]
+            set enabled [$self IsEnabled $jid]
+            set out [dict create jid $jid]
+        }
+        if {!$HaveExtension} {
+            set reason unavailable
+        } elseif {$enabled} {
+            set reason [expr {$explicit ? "explicit" : "default"}]
+        } elseif {[$self IsRoom $jid] && $supports ne "yes"} {
+            set reason room_not_eligible
+        } elseif {$explicit} {
+            set reason off_by_user
+        } else {
+            set reason peer_unsupported
+        }
+        dict set out enabled $enabled
+        dict set out explicit $explicit
+        dict set out peer_supports $supports
+        dict set out reason $reason
+        return $out
+    }
+
+    tackymethod chat_state {args} {
+        return [$self ChatState [dict get $args -jid]]
+    }
+
+    method EmitChatState {jid} {
+        set st [$self ChatState $jid]
+        $client emit omemo <ChatState> -jid [dict get $st jid] -state $st
     }
 
     # A room's switch is kept under its bare JID; switching one on that is
@@ -4762,10 +4908,12 @@ snit::type taco_omemo {
             $client setting set -key omemo.enabled.$room -value $v
             $client emit omemo <Enabled> -jid $room -value [$self IsRoomEnabled $room]
             $self EmitRoomStatus $room
+            $self EmitChatState $room
             return $v
         }
         $client setting set -key omemo.enabled.$peerJid -value $v
-        $client emit omemo <Enabled> -jid $peerJid -value $v
+        $client emit omemo <Enabled> -jid $peerJid -value [$self IsEnabled $peerJid]
+        $self EmitChatState $peerJid
         return $v
     }
 
@@ -4782,6 +4930,7 @@ snit::type taco_omemo {
             <Enabled>    {
                 $client emit omemo <Enabled> -jid $opts(-jid) -value [$self IsEnabled $opts(-jid)]
             }
+            <ChatState>  { $self EmitChatState $opts(-jid) }
             <RoomStatus> {
                 set room [::taco::omemo::roomOf $opts(-jid)]
                 $client emit omemo <RoomStatus> -jid $room -status [$self RoomStatus $room]

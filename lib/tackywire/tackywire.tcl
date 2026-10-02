@@ -205,7 +205,8 @@ snit::type ::tacky::wire::jsonify_type {
         presence    {priority int idle_since int client {dict {features list}}}
         omemo_trust {device int active bool profiles list downgrade bool last_active int}
         omemo_room_status {eligible bool enabled bool reasons list members list unreachable {list {dict {}}}}
-        omemo_own_device {device int this bool lists list bundles list}
+        omemo_own_device {device int this bool lists list bundles list last_active int}
+        omemo_chat_state {enabled bool explicit bool}
         omemo_wipe  {ok bool renewed bool device int results {list {dict {device int this bool}}}}
         audio_device {default bool}
         camera      {facing int}
@@ -353,6 +354,7 @@ snit::type ::tacky::wire::jsonify_type {
         mam/fulltext_supported  bool
         omemo/trust_list        {list omemo_trust}
         omemo/room_status       omemo_room_status
+        omemo/chat_state        omemo_chat_state
         omemo/own_devices       {list omemo_own_device}
         omemo/wipe_own_device   omemo_wipe
         omemo/wipe_own_devices  omemo_wipe
@@ -417,6 +419,7 @@ snit::type ::tacky::wire::jsonify_type {
         omemo/<MembersUnreachable> {dict {members {list {dict {}}}}}
         omemo/<BlindTrust>         {dict {value bool}}
         omemo/<Enabled>            {dict {value bool}}
+        omemo/<ChatState>          {dict {state omemo_chat_state}}
         omemo/<TrustChanged>       {dict {device int}}
         omemo/<FingerprintChanged> {dict {device int}}
         omemo/<DecryptFailed>      {dict {device int}}

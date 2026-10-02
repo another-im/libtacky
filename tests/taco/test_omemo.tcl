@@ -1387,6 +1387,94 @@ test omemo-pull {pullable events re-emit current state; others are refused} \
         list [lmap e [c emitted] { lindex $e 1 }] [catch {c omemo pull -event <TrustChanged>}]
     } -result {{<BlindTrust> <Enabled> <TrustList>} 1}
 
+# ---- the default follows the peer -------------------------------------------------
+#
+# With no choice of the user's a 1:1 chat is encrypted when the peer announces
+# an OMEMO device (or has had one on record here), and in the clear when every
+# list we speak is known and empty: a contact without OMEMO, a gateway's
+# transport JID. The user's choice always wins. chat_state says which and why.
+
+# romeo's chat_state as {enabled explicit peer_supports reason}.
+proc ::test::omemo::state {} {
+    variable ROMEO
+    set st [c omemo chat_state -jid $ROMEO]
+    list [dict get $st enabled] [dict get $st explicit] \
+         [dict get $st peer_supports] [dict get $st reason]
+}
+
+test omemo-default-off-for-a-peer-without-omemo {a peer with no OMEMO device list is off by default once its lists are known, and <Enabled> and <ChatState> say so} \
+    {*}$common -body {
+        ::test::omemo::up
+        set before [::test::omemo::state]
+        c clear
+        c omemo prepare_chat -jid $::test::omemo::ROMEO
+        ::test::omemo::settle
+        list $before [::test::omemo::state] [c omemo is_enabled -jid $::test::omemo::ROMEO] \
+            [lmap e [c events <Enabled>] { list [dict get $e -jid] [dict get $e -value] }] \
+            [lmap e [c events <ChatState>] { dict get $e -state reason }]
+    } -result {{1 0 unknown default} {0 0 no peer_unsupported} 0 {{romeo@montague.lit 0}} peer_unsupported}
+
+test omemo-default-on-for-a-peer-with-a-device {a peer that announces an OMEMO device is on by default, and nothing is emitted for a default that did not change} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        c clear
+        c omemo prepare_chat -jid $::test::omemo::ROMEO
+        ::test::omemo::settle
+        list [::test::omemo::state] [llength [c events <Enabled>]] \
+            [lmap e [c events <ChatState>] { dict get $e -state peer_supports }]
+    } -result {{1 0 yes default} 0 yes}
+
+test omemo-explicit-enable-wins-over-a-peer-without-omemo {switched on by the user, a chat with a peer that has no device stays on and its send fails closed} \
+    {*}$common -body {
+        ::test::omemo::up
+        c omemo set_enabled -jid $::test::omemo::ROMEO -value 1
+        c omemo prepare_chat -jid $::test::omemo::ROMEO
+        ::test::omemo::settle
+        list [::test::omemo::state] [c omemo DefaultPlaintext $::test::omemo::ROMEO] \
+            [::test::omemo::errcode {c omemo encrypt $::test::omemo::ROMEO x}]
+    } -result {{1 1 no explicit} 0 TACO_OMEMO_TERMINAL}
+
+test omemo-explicit-disable-wins-over-a-peer-with-omemo {switched off by the user, a chat with a peer that has OMEMO stays off, and the switch says so in <ChatState>} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        c omemo prepare_chat -jid $::test::omemo::ROMEO
+        ::test::omemo::settle
+        c clear
+        c omemo set_enabled -jid $::test::omemo::ROMEO -value 0
+        set off [::test::omemo::state]
+        c omemo set_enabled -jid $::test::omemo::ROMEO -value 1
+        list $off [::test::omemo::state] \
+            [lmap e [c events <ChatState>] { dict get $e -state reason }]
+    } -result {{0 1 yes off_by_user} {1 1 yes explicit} {off_by_user explicit}}
+
+test omemo-default-stays-on-for-a-peer-once-seen-with-omemo {a peer whose device is on record keeps the default on when its list is later found empty, so a withheld list cannot turn the chat to plaintext} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        ::test::omemo::warm
+        foreach p $::taco::omemo::PROFILES {
+            c feed [j message -from $::test::omemo::ROMEO -to $::test::omemo::JULIET {
+                j event -ns http://jabber.org/protocol/pubsub#event {
+                    j items -node [tacky::omemo::devices_node $p] {
+                        j item -id current {
+                            j #as-is [::taco::omemo::deviceListToNode $p {}]
+                        }
+                    }
+                }
+            }]
+        }
+        ::test::omemo::settle
+        list [::test::omemo::state] [c omemo DefaultPlaintext $::test::omemo::ROMEO]
+    } -result {{1 0 yes default} 0}
+
+test omemo-chat-state-pullable {pull <ChatState> re-emits the chat's state} \
+    {*}$common -body {
+        c omemo pull -event <ChatState> -jid $::test::omemo::ROMEO
+        lmap e [c events <ChatState>] { list [dict get $e -jid] [dict get $e -state jid] }
+    } -result {{romeo@montague.lit romeo@montague.lit}}
+
 # ---- device list notifications -----------------------------------------------------
 
 test omemo-devicelist-notify-updates-and-warms {a PEP push updates the list, emits, and fetches the new device} \

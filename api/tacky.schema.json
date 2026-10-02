@@ -681,6 +681,17 @@
         "revoke_voice": {"type": "bool", "required": true}
       }
     },
+    "OmemoChatState": {
+      "doc": "Whether a chat is encrypted with OMEMO and why (omemo chat_state, <ChatState>): what is_enabled answers, whether it is the user's choice, and what the peer (or the room) allows.",
+      "kind": "object",
+      "fields": {
+        "enabled": {"type": "bool", "required": true, "doc": "What is_enabled answers: a message to the chat goes out encrypted."},
+        "explicit": {"type": "bool", "required": true, "doc": "The user switched it (set_enabled); their choice always wins over the default and persists."},
+        "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID, or the room's."},
+        "peer_supports": {"type": "string", "required": true, "doc": "`yes`: the peer announces an OMEMO device, or has had one on record here (once seen with OMEMO a peer keeps the default on, so a withheld list cannot turn the chat to plaintext); `no`: every device list we speak is known and empty (no node, a server without PEP, a gateway's transport JID); `unknown`: a list is still to come (prepare_chat fetches them). For a room: `yes` when it is eligible (members-only, non-anonymous), `unknown` while it has not said, `no` otherwise."},
+        "reason": {"type": "string", "required": true, "doc": "Why, as one word: `explicit` (on, switched on by the user), `default` (on by default: the peer has OMEMO, or its lists are still to come and a send waits for them), `off_by_user`, `peer_unsupported` (off by default: the peer announces no OMEMO device), `room_not_eligible`, `unavailable` (this build has no OMEMO)."}
+      }
+    },
     "OmemoOwnDevice": {
       "doc": "One identity our account has published (omemo own_devices): a device id on one of our device lists, or with a bundle on the server, under either OMEMO version -- OMEMO 2's too, which tacky neither reads nor writes while it is switched off (as it is for now) but which 0.9.9-alpha1 published and wipe_own_device can remove.",
       "kind": "object",
@@ -689,8 +700,10 @@
         "device": {"type": "int", "required": true, "doc": "The device id."},
         "fingerprint": {"type": "string", "required": true, "doc": "Its identity key's fingerprint, lowercase hex, as trust_list shows it: this device's own, else the key of its OMEMO 0.3 bundle, else the key on record for it; empty when none is known (a device with an OMEMO 2 bundle alone and never met)."},
         "label": {"type": "string", "required": true, "doc": "The name the OMEMO 2 list gives it, as published and unverified; empty when it has none."},
+        "last_active": {"type": "timestamp_s", "required": true, "doc": "When the device was last heard from on this device: the time of its latest message that decrypted here (trust_list's `last_active`), to within an hour; 0 when none has, and for this device."},
         "lists": {"type": "list<string>", "required": true, "doc": "Our device lists that name it, `legacy` and/or `v2`; empty for a bundle no list names any more."},
-        "this": {"type": "bool", "required": true, "doc": "It is this device. Listed whatever the server holds of it."}
+        "this": {"type": "bool", "required": true, "doc": "It is this device. Listed whatever the server holds of it."},
+        "trust": {"type": "string", "required": true, "doc": "This device's trust in it, as trust_list has it (`undecided`, `trusted`, `untrusted`, `compromised`); empty for this device and for one never met."}
       }
     },
     "OmemoRoomStatus": {
@@ -5397,6 +5410,17 @@
           },
           "reply": "bool"
         },
+        "chat_state": {
+          "kind": "request",
+          "doc": "Whether a chat (or a room, by its bare JID) is encrypted, whether that is the user's choice, and why: is_enabled with its reason. With no choice of the user's a 1:1 chat follows the peer: on when it announces an OMEMO device (or has had one on record here) and while its lists are still to come, off when it announces none.",
+          "since": "1.0.0-beta2",
+          "hosts": ["web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat's JID, or a room's bare JID."}
+          },
+          "reply": "OmemoChatState"
+        },
         "device_id": {
           "kind": "request",
           "doc": "Our own OMEMO device id, or 0 while the account has no OMEMO identity yet (0 is never a device id: XEP-0384's are 1 to 2^31-1).",
@@ -5433,7 +5457,7 @@
         },
         "is_enabled": {
           "kind": "request",
-          "doc": "Whether OMEMO is on for a chat. For a room's bare JID: whether the room is eligible (members-only and non-anonymous, see OmemoRoomStatus) and not switched off; on by default, as a 1:1 chat is.",
+          "doc": "Whether OMEMO is on for a chat: the user's choice when they made one (set_enabled), else on when the peer announces an OMEMO device (or has had one on record here) or its lists are still to come, and off when every list is known and empty (a contact without OMEMO, a gateway's transport JID), so a message to it goes out in the clear instead of failing. For a room's bare JID: whether the room is eligible (members-only and non-anonymous, see OmemoRoomStatus) and not switched off. chat_state says why.",
           "since": "0.18.0-alpha1",
           "hosts": ["desktop", "swift", "web"],
           "args": {
@@ -5475,7 +5499,7 @@
         },
         "pull": {
           "kind": "request",
-          "doc": "Re-emit an OMEMO event (<TrustList>, <Enabled>, <BlindTrust>, <RoomStatus>) for a late listener; `jid` is the chat's, or the room's for <RoomStatus>.",
+          "doc": "Re-emit an OMEMO event (<TrustList>, <Enabled>, <ChatState>, <BlindTrust>, <RoomStatus>) for a late listener; `jid` is the chat's, or the room's for <RoomStatus>.",
           "since": "0.18.0-alpha1",
           "hosts": ["swift"],
           "args": {
@@ -5531,7 +5555,7 @@
         },
         "set_enabled": {
           "kind": "request",
-          "doc": "Turn OMEMO on or off for a chat, or for a room by its bare JID. Turning it on for a room that is not eligible is an error naming the reasons (OmemoRoomStatus.reasons), and changes nothing; turning it off is always taken.",
+          "doc": "Turn OMEMO on or off for a chat, or for a room by its bare JID: the user's choice, kept, and always above the default. Switched on for a peer with no device, a send fails closed rather than going out in the clear. Turning it on for a room that is not eligible is an error naming the reasons (OmemoRoomStatus.reasons), and changes nothing; turning it off is always taken.",
           "since": "0.18.0-alpha1",
           "hosts": ["desktop", "swift", "web"],
           "args": {
@@ -5599,6 +5623,15 @@
             "value": {"type": "bool"}
           }
         },
+        "ChatState": {
+          "doc": "What chat_state answers for a chat changed: the user switched it, or a peer's device list changed the default (it arrived, or was found empty). Pullable.",
+          "since": "1.0.0-beta2",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "jid": {"type": "jid", "doc": "The chat's bare JID, or the room's."},
+            "state": {"type": "OmemoChatState", "doc": "The chat's state now."}
+          }
+        },
         "DecryptFailed": {
           "doc": "A message could not be decrypted, or was refused; the chat gets a row with `text` as its body in its place.",
           "since": "0.18.0-alpha1",
@@ -5612,7 +5645,7 @@
           }
         },
         "Enabled": {
-          "doc": "OMEMO was switched for a chat; for a room, also when it became eligible or stopped being so (`value` is then what is_enabled answers).",
+          "doc": "OMEMO was switched for a chat, or its default changed with the peer's device list (see chat_state); for a room, also when it became eligible or stopped being so (`value` is then what is_enabled answers).",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},

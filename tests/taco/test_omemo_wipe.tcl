@@ -178,6 +178,29 @@ test omemo-own-devices-fingerprints {a device's fingerprint is its legacy bundle
             [expr {[dict get $fp [c omemo device_id]] eq [c omemo own_fingerprint]}]
     } -result {1 1 1}
 
+test omemo-own-devices-trust-and-last-active {each of our devices carries this device's trust in it and when it was last heard from, as trust_list has them; this device has neither} \
+    {*}$common -body {
+        ::test::omwipe::upSeeded
+        set own [c omemo device_id]
+        set known {}
+        foreach r [c omemo trust_list -jid $::test::omwipe::JBARE] {
+            dict set known [dict get $r device] [list [dict get $r trust] [dict get $r last_active]]
+        }
+        set out {}
+        foreach r [lsort -integer -index 1 [lmap r [::test::omwipe::call own_devices] {
+                    list x [dict get $r device] [dict get $r trust] [dict get $r last_active]}]] {
+            lassign $r - dev trust last
+            if {$dev == $own} {
+                lappend out self [list $trust $last]
+            } elseif {[dict exists $known $dev]} {
+                lappend out $dev [expr {[dict get $known $dev] eq [list $trust $last]}]
+            } else {
+                lappend out $dev [list $trust $last]
+            }
+        }
+        list [dict exists $known 111] [dict get $out 111] [dict get $out self]
+    } -result {1 1 {{} 0}}
+
 test omemo-own-devices-changes-nothing {listing applies nothing: our :2 list read is not taken for our devices, and nothing is published} \
     {*}$common -body {
         ::test::omwipe::upSeeded

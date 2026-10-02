@@ -1075,3 +1075,64 @@ test omemo-client-legacy-only-v2-message-is-a-placeholder {with :2 off a peer's 
         list [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO] \
             [dict get [lrange $ev 2 end] -reason]
     } -result {{{[OMEMO] Message not encrypted for this device}} not_for_us}
+
+# ---- a peer without OMEMO ----------------------------------------------------
+#
+# A chat whose peer announces no OMEMO device (a contact whose client has
+# none, a gateway's transport JID) is in the clear by default: a message to
+# it goes out unencrypted, even one written before the peer's lists were
+# known and held for them, instead of failing for good with "no usable
+# recipients". Switched on by the user, the same chat fails closed.
+
+# The <message/>s written to romeo.
+proc ::test::omemoclient::toRomeo {} {
+    set out {}
+    foreach w [c conn get_written] {
+        if {[dict get $w tag] eq "message"
+                && [xsearch $w -get @to] eq $::test::omemoclient::ROMEO} { lappend out $w }
+    }
+    return $out
+}
+
+# The last row of romeo's chat as {server_status fail_reason encryption}.
+proc ::test::omemoclient::lastRow {} {
+    set row [lindex [c message messagestore rows $::test::omemoclient::ROMEO] end]
+    list [dict get $row server_status] [dict get $row fail_reason] [dict get $row encryption]
+}
+
+test omemo-client-peer-without-omemo-gets-plaintext {a message written before a peer's lists were known, to a peer that turns out to have no OMEMO, goes out in the clear once they are, its row restamped; the next goes in the clear at once} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        c conn clear
+        set ::_emitted {}
+        c message send -chat $::test::omemoclient::ROMEO -body "art thou there"
+        set held [list [llength [::test::omemoclient::toRomeo]] [lindex [::test::omemoclient::lastRow] 2]]
+        ::test::omemoclient::settleClient
+        set first [::test::omemoclient::toRomeo]
+        set row [::test::omemoclient::lastRow]
+        c message send -chat $::test::omemoclient::ROMEO -body "it is the east"
+        set all [::test::omemoclient::toRomeo]
+        set restamp [lmap e $::_emitted {
+            if {[lindex $e 1] ne "<Status>" || ![dict exists [lrange $e 2 end] -encryption]} continue
+            dict get [lrange $e 2 end] -encryption
+        }]
+        list $held $row [lindex [::test::omemoclient::lastRow] 2] \
+            [lmap s $all { xsearch $s body -get body }] \
+            [lmap s $all { llength [xsearch $s encrypted] }] $restamp \
+            [dict get [c omemo chat_state -jid $::test::omemoclient::ROMEO] reason]
+    } -result {{0 omemo} {pending {} {}} {} {{art thou there} {it is the east}} {0 0} {{}} peer_unsupported}
+
+test omemo-client-explicit-enable-fails-closed-for-a-peer-without-omemo {switched on by the user, a message to a peer with no OMEMO device fails with reason encrypt and nothing goes out in the clear} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        c omemo set_enabled -jid $::test::omemoclient::ROMEO -value 1
+        c conn clear
+        c message send -chat $::test::omemoclient::ROMEO -body "wherefore art thou"
+        ::test::omemoclient::settleClient
+        c message send -chat $::test::omemoclient::ROMEO -body "deny thy father"
+        ::test::omemoclient::settleClient
+        list [llength [::test::omemoclient::toRomeo]] \
+            [lmap row [c message messagestore rows $::test::omemoclient::ROMEO] {
+                list [dict get $row server_status] [dict get $row fail_reason] [dict get $row encryption]
+            }]
+    } -result {0 {{failed encrypt omemo} {failed encrypt omemo}}}

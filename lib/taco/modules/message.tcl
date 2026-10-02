@@ -2799,6 +2799,25 @@ snit::type taco_message {
             ? [dict get $msg encryption] : ""}]
         set encMode [expr {($dbEnc eq "omemo" || $dictEnc eq "omemo") \
             ? "omemo" : ""}]
+        # The one exception to "never downgrade": a row stamped `omemo` by
+        # the default alone, held while the peer's device lists were still
+        # to come, whose peer has since shown it has no OMEMO at all
+        # (omemo DefaultPlaintext: no choice of the user's for the chat, every
+        # list known and empty, no device ever on record). Such a chat is in
+        # the clear by default (omemo IsEnabled), and the message goes as
+        # the chat does instead of failing for good; the stamp moves with
+        # it, so the row is not drawn as encrypted. A chat the user switched
+        # on keeps failing closed.
+        if {$encMode eq "omemo" && $dbRow ne ""
+                && ![catch {$client omemo DefaultPlaintext $chatJid} plain] && $plain} {
+            jlog debug "RetrySend $chatJid oid=$oid: peer has no OMEMO and the\
+                chat was never switched on; sending in the clear"
+            set encMode ""
+            $messagestore setEncryption $chatJid [dict get $dbRow timestamp] ""
+            $client emit message <Status> -jid $chatJid \
+                -timestamp [dict get $dbRow timestamp] -server_status pending \
+                -fail_reason "" -encryption ""
+        }
         # Preserve the reply linkage across retries. The textual quote
         # fallback isn't reconstructed (the stored body is the clean,
         # unquoted text), so fbEnd stays 0 - 0461-aware peers still see
