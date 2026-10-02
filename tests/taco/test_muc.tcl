@@ -1301,6 +1301,113 @@ test muc-join-refuses-an-empty-nick {a join with no nick writes nothing and answ
         list $got [llength [c.conn get_written]] [c muc IsKnown room@muc.example.com]
     } -result {{Invalid nickname} 0 0}
 
+# A join is answered exactly once, whatever ends it: a host awaiting the
+# token hangs on one that is never answered (nothing times a request out).
+
+test muc-join-destroyed-before-the-echo {a join whose room is destroyed before the echo answers its onerror} \
+    {*}$muc_common \
+    -body {
+        set ::got {}
+        set ::ev {}
+        tacky listen muc <Destroyed> {apply {{ev} { set ::ev [dict get $ev -jid] }}}
+        c muc join -jid room@muc.example.com -nick me \
+            -command [list apply {{r} { lappend ::got ok }}] \
+            -onerror [list apply {{e} { lappend ::got error $e }}]
+        c.conn feed [j presence -from room@muc.example.com/me -type unavailable {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role none -affiliation none
+                j destroy
+                j status -code 110
+            }
+        }]
+        list $::got $::ev [c muc IsKnown room@muc.example.com]
+    } -result {{error {The room was destroyed}} room@muc.example.com 0}
+
+test muc-join-put-out-before-the-echo {a join put out by the server before the echo answers its onerror} \
+    {*}$muc_common \
+    -body {
+        set ::got {}
+        set ::ev {}
+        tacky listen muc <Left> {apply {{ev} { set ::ev [dict get $ev -involuntary] }}}
+        c muc join -jid room@muc.example.com -nick me \
+            -command [list apply {{r} { lappend ::got ok }}] \
+            -onerror [list apply {{e} { lappend ::got error $e }}]
+        c.conn feed [muc_presence from room@muc.example.com/me \
+            role none affiliation none type unavailable self 1 codes 332]
+        list $::got $::ev [c muc IsKnown room@muc.example.com]
+    } -result {{error {The room put us out}} 1 0}
+
+test muc-join-left-before-the-echo {a join we leave before the echo answers its onerror} \
+    {*}$muc_common \
+    -body {
+        set ::got {}
+        c muc join -jid room@muc.example.com -nick me \
+            -command [list apply {{r} { lappend ::got ok }}] \
+            -onerror [list apply {{e} { lappend ::got error $e }}]
+        c muc leave -jid room@muc.example.com
+        c.conn feed [muc_presence from room@muc.example.com/me \
+            role none affiliation none type unavailable self 1]
+        set ::got
+    } -result {error {Left the room}}
+
+test muc-join-asked-twice-answers-the-first {a join asked twice answers the first} \
+    {*}$muc_common \
+    -body {
+        set ::got {}
+        c muc join -jid room@muc.example.com -nick me \
+            -command [list apply {{r} { lappend ::got ok1 }}] \
+            -onerror [list apply {{e} { lappend ::got error1 $e }}]
+        c muc join -jid room@muc.example.com -nick other \
+            -command [list apply {{r} { lappend ::got ok2 [dict get $r nick] }}] \
+            -onerror [list apply {{e} { lappend ::got error2 $e }}]
+        set first $::got
+        c.conn feed [muc_presence from room@muc.example.com/other self 1]
+        list $first $::got [c muc my_nick -jid room@muc.example.com]
+    } -result {{error1 {Superseded by a join as other}} {error1 {Superseded by a join as other} ok2 other} other}
+
+test muc-join-asked-again-as-the-same-nick-answers-both \
+    {a join asked again as the same nick joins the pending one; both are answered once the room takes us in} \
+    {*}$muc_common \
+    -body {
+        set ::got {}
+        c muc join -jid room@muc.example.com -nick me \
+            -command [list apply {{r} { lappend ::got ok1 }}] \
+            -onerror [list apply {{e} { lappend ::got error1 $e }}]
+        c muc join -jid room@muc.example.com -nick me \
+            -command [list apply {{r} { lappend ::got ok2 }}] \
+            -onerror [list apply {{e} { lappend ::got error2 $e }}]
+        set before $::got
+        c.conn feed [muc_presence from room@muc.example.com/me self 1]
+        c.conn feed [muc_presence from room@muc.example.com/me \
+            role none affiliation none type unavailable self 1]
+        list $before $::got
+    } -result {{} {ok1 ok2}}
+
+test muc-join-answers-command-once {a join the room takes in answers -command once and only once, and nothing else later} \
+    {*}$muc_common \
+    -body {
+        set ::got {}
+        c muc join -jid room@muc.example.com -nick me \
+            -command [list apply {{r} { lappend ::got ok [dict get $r nick] }}] \
+            -onerror [list apply {{e} { lappend ::got error $e }}]
+        c.conn feed [muc_presence from room@muc.example.com/me self 1]
+        # A later self-presence (a status change), the room putting us
+        # out, and its end answer nothing more.
+        c.conn feed [muc_presence from room@muc.example.com/me self 1]
+        c.conn feed [muc_presence from room@muc.example.com/me \
+            role none affiliation none type unavailable self 1 codes 307]
+        c muc join -jid room@muc.example.com -nick me
+        c.conn feed [muc_presence from room@muc.example.com/me self 1]
+        c.conn feed [j presence -from room@muc.example.com/me -type unavailable {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role none -affiliation none
+                j destroy
+                j status -code 110
+            }
+        }]
+        set ::got
+    } -result {ok me}
+
 # -- Room destroyed -----------------------------------------------------------
 
 test muc-destroyed-event {<Destroyed> event fires} \
@@ -1531,6 +1638,17 @@ test muc-disconnect-clears-rooms {disconnect clears all room state} \
              [c muc is_joined -jid room2@muc.example.com] \
              [llength [c muc rooms]]
     } -result {0 0 0}
+
+test muc-join-pending-at-disconnect {a join still pending when the stream drops answers its onerror} \
+    {*}$muc_common \
+    -body {
+        set ::got {}
+        c muc join -jid room@muc.example.com -nick me \
+            -command [list apply {{r} { lappend ::got ok }}] \
+            -onerror [list apply {{e} { lappend ::got error $e }}]
+        c.conn fire_disconnect "gone"
+        list $::got [c muc IsKnown room@muc.example.com]
+    } -result {{error Disconnected} 0}
 
 # -- tacky listen filtering ---------------------------------------------------
 
@@ -2268,6 +2386,20 @@ test muc-error-no-phantom-chat {a room's error stanza never becomes a 1:1 chat} 
         list [c message messagestore count room@muc.example.com] \
              [c message messagestore count room@muc.example.com?join message]
     } -result {0 0}
+
+test muc-join-put-out-by-an-error-message-before-the-echo \
+    {a join put out by an error message (110, role none) before the echo answers its onerror} \
+    {*}$muc_common \
+    -body {
+        set ::got {}
+        set ::ev {}
+        tacky listen muc <Left> {apply {{ev} { set ::ev [dict get $ev -involuntary] }}}
+        c muc join -jid room@muc.example.com -nick me \
+            -command [list apply {{r} { lappend ::got ok }}] \
+            -onerror [list apply {{e} { lappend ::got error $e }}]
+        c.conn feed [muc_error]
+        list $::got $::ev [c muc IsKnown room@muc.example.com]
+    } -result {{error {The room put us out}} 1 0}
 
 test muc-error-bodyless-no-chat {a bodyless room error makes no chat row either} \
     {*}$muc_common \

@@ -69,7 +69,10 @@ snit::type taco_muc {
     # withholds it where the room does not vouch)
     variable Rooms -array {}
 
-    # roomJid -> {command onerror} of a pending join
+    # roomJid -> the {command onerror} pairs of a pending join, one per
+    # `join` asked of the room while it was pending; answered together,
+    # once, by AnswerJoin (never left unanswered: a host awaiting the
+    # token would hang on it, since nothing times a request out).
     variable JoinCallbacks -array {}
 
     # roomJid -> the `after` that gives a pending join up
@@ -125,6 +128,9 @@ snit::type taco_muc {
 
     method OnDisconnect {args} {
         $self CancelPingTimer
+        foreach room [array names JoinCallbacks] {
+            $self FailJoin $room "Disconnected"
+        }
         array unset Rooms *
         array unset JoinCallbacks *
         foreach t [array names JoinTimers] { after cancel $JoinTimers($t) }
@@ -495,7 +501,14 @@ snit::type taco_muc {
     # join answers -command with {jid nick} once the room takes us in, and
     # -onerror with the refusal's text -- or after JoinTimeoutMs without an
     # answer, when the join is given up (an unavailable presence, in case
-    # the room is only slow) and <Error> says remote-server-timeout.
+    # the room is only slow) and <Error> says remote-server-timeout. Every
+    # join is answered exactly once, whatever ends it: the room destroyed,
+    # the server putting us out, a leave we asked for, a disconnect, all
+    # before the room's presence for us, each answer -onerror with its
+    # reason. A join asked again while the first is pending joins it when
+    # it asks for the same nick (the presence goes out again and both are
+    # answered together); as another nick it supersedes the first, whose
+    # -onerror says so.
     method join {args} {
         array set opts {-password "" -history {} -command "" -onerror ""}
         array set opts $args
@@ -512,6 +525,16 @@ snit::type taco_muc {
             return
         }
 
+        # A join still pending under another nick is over: its -onerror is
+        # answered before its callbacks are dropped. Under the same nick
+        # the new callbacks are kept beside it, answered with it.
+        if {[info exists Rooms($opts(-jid))]
+                && ![dict get $Rooms($opts(-jid)) joined]
+                && [dict get $Rooms($opts(-jid)) nick] ne $opts(-nick)} {
+            $self FailJoin $opts(-jid) \
+                "Superseded by a join as $opts(-nick)"
+        }
+
         # Initialize room tracking state
         $self CancelJoinTimer $opts(-jid)
         set Rooms($opts(-jid)) [dict create \
@@ -521,9 +544,9 @@ snit::type taco_muc {
             info [dict create fetched 0 features {} name "" form {}] \
             infoPending 0]
 
-        unset -nocomplain JoinCallbacks($opts(-jid))
         if {$opts(-command) ne "" || $opts(-onerror) ne ""} {
-            set JoinCallbacks($opts(-jid)) [list $opts(-command) $opts(-onerror)]
+            lappend JoinCallbacks($opts(-jid)) \
+                [list $opts(-command) $opts(-onerror)]
         }
         set JoinTimers($opts(-jid)) \
             [after $JoinTimeoutMs [mymethod JoinTimedOut $opts(-jid)]]
@@ -631,10 +654,26 @@ snit::type taco_muc {
     # Answer a pending join's -onerror, once.
     method FailJoin {roomJid text} {
         $self CancelJoinTimer $roomJid
+        $self AnswerJoin $roomJid 1 $text
+    }
+
+    # Answer every callback of a pending join, once: -onerror with $value
+    # as the text, or (`failed` 0) -command with it as the result. The
+    # callbacks are taken off the room before any is called, so one that
+    # joins or leaves the room again from inside its answer cannot be
+    # answered twice.
+    method AnswerJoin {roomJid failed value} {
         if {![info exists JoinCallbacks($roomJid)]} return
-        lassign $JoinCallbacks($roomJid) _ onerror
+        set pairs $JoinCallbacks($roomJid)
         unset JoinCallbacks($roomJid)
-        if {$onerror ne ""} { {*}$onerror $text }
+        foreach pair $pairs {
+            lassign $pair cmd onerror
+            if {$failed} {
+                if {$onerror ne ""} { {*}$onerror $value }
+            } elseif {$cmd ne ""} {
+                {*}$cmd $value
+            }
+        }
     }
 
     method leave {args} {
@@ -1280,13 +1319,7 @@ snit::type taco_muc {
             $self EnsurePingTimer
 
             $self CancelJoinTimer $roomJid
-            if {[info exists JoinCallbacks($roomJid)]} {
-                set cmd [lindex $JoinCallbacks($roomJid) 0]
-                unset JoinCallbacks($roomJid)
-                if {$cmd ne ""} {
-                    {*}$cmd [dict create jid $roomJid nick $nick]
-                }
-            }
+            $self AnswerJoin $roomJid 0 [dict create jid $roomJid nick $nick]
 
             $client emit muc <Joined> -jid $roomJid -nick $nick
 
@@ -1347,6 +1380,8 @@ snit::type taco_muc {
             set altRoom [xsearch $destroyNode -get @jid]
             set destroyReason [xsearch $destroyNode reason -get body]
 
+            # A join the room's end cuts short is a failed join.
+            $self FailJoin $roomJid "The room was destroyed"
             $self CleanupRoom $roomJid
             $client emit muc <Destroyed> -jid $roomJid -altRoom $altRoom -reason $destroyReason
             return
@@ -2100,14 +2135,20 @@ snit::type taco_muc {
         if {[info exists Rooms($roomJid)]} {
             set myNick [dict get $Rooms($roomJid) nick]
         }
+        # Out before the room's presence for us: the join failed.
+        $self FailJoin $roomJid [expr {$involuntary
+            ? "The room put us out" : "Left the room"}]
         $self CleanupRoom $roomJid
         $client emit muc <Left> -jid $roomJid -nick $myNick \
             -involuntary $involuntary -codes $codes
     }
 
+    # Drops a room's state. A join still pending on it is answered first
+    # (its callers named their reason already; this is the last resort,
+    # so no path out of a room leaves a host's token unanswered).
     method CleanupRoom {roomJid} {
+        $self FailJoin $roomJid "The join was given up"
         unset -nocomplain Rooms($roomJid)
-        unset -nocomplain JoinCallbacks($roomJid)
         $self CancelJoinTimer $roomJid
     }
 }
