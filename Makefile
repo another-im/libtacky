@@ -240,6 +240,14 @@ AV_ALL_STATIC_LIBS := $(RTC_TCL_A) $(RTCMA_TCL_A) $(RTCMV_TCL_A) \
                   $(LIBDC_STATIC_PREFIX)/lib/libsrtp2.a \
                   $(LIBDC_STATIC_PREFIX)/lib/libusrsctp.a
 
+# Its side products have no recipe of their own: the ninja run above that
+# leaves them, and libdatachannel's install for its four. Named as made by
+# those, a parallel make waits for the run instead of stopping on "No rule
+# to make target".
+$(AV_STATIC_DIR)/rtcma/librtcma.a $(AV_STATIC_DIR)/rtcma/vendor/lib/libopus.a: $(RTCMA_TCL_A) ;
+$(AV_STATIC_DIR)/rtcmv/librtcmv.a $(AV_STATIC_DIR)/rtcmv/vendor/lib/libvpx.a: $(RTCMV_TCL_A) ;
+$(addprefix $(LIBDC_STATIC_PREFIX)/lib/,libdatachannel.a libjuice.a libsrtp2.a libusrsctp.a): $(LIBDC_STATIC_CONFIG) ;
+
 # Everything the two embeddings merge, named once. `lib` puts it in the archive
 # through EXTRA_LIBS, and the launchers tackyd-json and tacky-tk are linked
 # with it, because a daemon that cannot open a store is not a daemon.
@@ -649,6 +657,11 @@ A_AV_STATIC_LIBS := $(A_RTC_TCL_A) $(A_RTCMA_TCL_A) $(A_RTCMV_TCL_A) \
                     $(ANDROID_LIBDC_PREFIX)/lib/libjuice.a \
                     $(ANDROID_LIBDC_PREFIX)/lib/libsrtp2.a \
                     $(ANDROID_LIBDC_PREFIX)/lib/libusrsctp.a
+
+# The side products, as for AV_STATIC_LIBS.
+$(A_AV_DIR)/rtcma/librtcma.a $(A_AV_DIR)/rtcma/vendor/lib/libopus.a: $(A_RTCMA_TCL_A) ;
+$(A_AV_DIR)/rtcmv/librtcmv.a $(A_AV_DIR)/rtcmv/vendor/lib/libvpx.a: $(A_RTCMV_TCL_A) ;
+$(addprefix $(ANDROID_LIBDC_PREFIX)/lib/,libdatachannel.a libjuice.a libsrtp2.a libusrsctp.a): $(A_LIBDC_CONFIG) ;
 
 .PHONY: android-av-libs
 android-av-libs: $(A_RTC_TCL_A) $(A_RTCMA_TCL_A) $(A_RTCMV_TCL_A)
@@ -1083,6 +1096,11 @@ W_AV_STATIC_LIBS := $(W_RTC_TCL_A) $(W_RTCMA_TCL_A) $(W_RTCMV_TCL_A) \
                     $(WIN_LIBDC_PREFIX)/lib/libjuice.a \
                     $(WIN_LIBDC_PREFIX)/lib/libsrtp2.a \
                     $(WIN_LIBDC_PREFIX)/lib/libusrsctp.a
+
+# The side products, as for AV_STATIC_LIBS.
+$(W_AV_DIR)/rtcma/librtcma.a $(W_AV_DIR)/rtcma/vendor/lib/libopus.a: $(W_RTCMA_TCL_A) ;
+$(W_AV_DIR)/rtcmv/librtcmv.a $(W_AV_DIR)/rtcmv/vendor/lib/libvpx.a: $(W_RTCMV_TCL_A) ;
+$(addprefix $(WIN_LIBDC_PREFIX)/lib/,libdatachannel.a libjuice.a libsrtp2.a libusrsctp.a): $(W_LIBDC_CONFIG) ;
 
 .PHONY: win-av-libs
 win-av-libs: $(W_RTC_TCL_A) $(W_RTCMA_TCL_A) $(W_RTCMV_TCL_A)

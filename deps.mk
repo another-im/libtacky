@@ -733,6 +733,9 @@ another-tacky: rust omemo sqlite3 tackykeyring tackyxml tackytls tackycore tclcr
 # when missing; the superproject's tools/flatpak-sources.py stages it for the
 # offline builds.
 libressl: $(LIBRESSL_LIB) libressl-toolchain-check
+# The same install leaves libcrypto.a; named as made by it, so a parallel
+# make that wants it waits for the install instead of finding no rule.
+$(LIBRESSL_PREFIX)/lib/libcrypto.a: $(LIBRESSL_LIB) ;
 
 # The archive must come from the compiler that links it. One built on the host
 # by GCC 16 (2026-09-19, before every build moved into the containers) was
