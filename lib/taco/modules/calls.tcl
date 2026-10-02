@@ -110,11 +110,13 @@
 #   - Every trickled candidate carries our ufrag and pwd (XEP-0176 §5.3).
 #     New credentials from the peer are an ICE restart, followed where
 #     the backend declares iceRestart (HandleTransportInfo).
-#   - Inbound transport-info while pc == -1 (the JMI-ringing window,
-#     or any race before set-remote-description) is buffered into
-#     [dict get $Calls $sid pending_remote_candidates], not dropped.
-#     HandleSessionInitiate drains the buffer right after
-#     set-remote-description.
+#   - Inbound transport-info before a remote description is on the pc
+#     (pc == -1 in the JMI-ringing window or the extdisco fetch, and on
+#     the caller's side anything before the session-accept) is buffered
+#     into [dict get $Calls $sid pending_remote_candidates], not dropped.
+#     The buffer is drained right after set-remote-description on either
+#     side: the callee's offer (StartIncomingMedia), the caller's answer
+#     (HandleSessionAccept).
 #
 # Sender binding: every inbound stanza for a call must come from that
 # call's peer - bare match during the JMI window (any of the callee's
@@ -136,8 +138,10 @@
 #     fatal media error afterwards owes the peer a session-terminate
 #   track      : media handle of the audio track (-1 = not added/received)
 #   pending_remote_candidates : list of [list mid candidate], present
-#     only while inbound trickle has outpaced our pc creation; drained
-#     and unset by HandleSessionInitiate
+#     only while inbound trickle has outpaced the remote description;
+#     drained and unset by DrainRemoteCandidates once one is on the pc
+#     (StartIncomingMedia on the callee, HandleSessionAccept on the
+#     caller)
 #
 # The pc handle is this instance plus the sid, so two accounts in one
 # process that end up on either side of the same call do not collide.
@@ -1130,9 +1134,20 @@ snit::type taco_calls {
             $client emit calls <Encryption> -sid $sid -encryption omemo \
                 -device $dev -fingerprint $fp -trust $trust
         }
-        # The peer's half of the SAS, plaintext or just opened.
+        # The peer's half of the SAS, plaintext or just opened. One a
+        # transport-info gave first (XEP-0320) is already on the dict and
+        # may already stand in a <Security>: a description naming another
+        # fails the call closed, as a transport-info naming another after
+        # the description does (TakeTransportFingerprint), so no order of
+        # the two gets the backend verifying DTLS against a value the SAS
+        # the host shows was not computed from. The same one again is
+        # nothing new.
         set peerFp [calls_first_fingerprint $jingle]
         if {$peerFp ne "" && [dict exists $Calls $sid]} {
+            set known [dict get $Calls $sid dtls_remote]
+            if {$known ne "" && [string toupper $peerFp] ne [string toupper $known]} {
+                return [list failed "the peer's DTLS fingerprint in the description differs from the one its transport-info gave"]
+            }
             dict set Calls $sid dtls_remote $peerFp
             $self UpdateSecurity $sid
         }
@@ -1143,7 +1158,9 @@ snit::type taco_calls {
     # <Security> tells the hosts everything the badge and the emoji need in
     # one event. Emitted once: the second fingerprint arrives with the
     # OMEMO verdict already on the dict (OpenFingerprints sets it first),
-    # and a description is not renegotiated mid-call.
+    # a description is not renegotiated mid-call, and a later description
+    # or transport-info naming a fingerprint other than the one on the
+    # dict fails the call rather than moving the SAS.
     method UpdateSecurity {sid} {
         if {![dict exists $Calls $sid]} return
         set call [dict get $Calls $sid]
@@ -2234,17 +2251,26 @@ snit::type taco_calls {
             ::tacky::media setLocalDescription $pc -type answer
             if {![dict exists $Calls $sid]} return
         }
-        # Drain any candidates that arrived (and were buffered) while this
-        # side's pc was still -1. A rejected one isn't fatal to an offer
-        # that just applied cleanly; OnMediaError logs and skips it.
-        if {[dict exists $Calls $sid pending_remote_candidates]} {
-            foreach entry [dict get $Calls $sid pending_remote_candidates] {
-                lassign $entry name full
-                ::tacky::media addRemoteCandidate $pc \
-                    -candidate $full -mid $name
-            }
-            dict unset Calls $sid pending_remote_candidates
+        $self DrainRemoteCandidates $sid
+    }
+
+    # The candidates that arrived (and were buffered) before a remote
+    # description was on this side's pc go to it in the order they came:
+    # the callee's right after the offer is applied (StartIncomingMedia),
+    # the caller's after the answer (HandleSessionAccept), since a callee
+    # that trickles before our session-initiate reaches it, or before its
+    # own accept, has nothing to wait for. A rejected one isn't fatal to a
+    # description that just applied cleanly; OnMediaError logs and skips
+    # it.
+    method DrainRemoteCandidates {sid} {
+        if {![dict exists $Calls $sid pending_remote_candidates]} return
+        set pc [dict get $Calls $sid pc]
+        foreach entry [dict get $Calls $sid pending_remote_candidates] {
+            lassign $entry name full
+            ::tacky::media addRemoteCandidate $pc \
+                -candidate $full -mid $name
         }
+        dict unset Calls $sid pending_remote_candidates
     }
 
     method HandleSessionAccept {stanza jingle sid from} {
@@ -2302,6 +2328,7 @@ snit::type taco_calls {
         $self NoteContents $sid $jingle
         $self NoteRemoteIce $sid $jingle
         $self AckIq $stanza
+        $self DrainRemoteCandidates $sid
     }
 
     # Trickled candidates (XEP-0176), and what else a transport-info may
@@ -2325,6 +2352,14 @@ snit::type taco_calls {
             if {![dict exists $Calls $sid]} return
         }
         set pc [dict get $Calls $sid pc]
+        # A candidate has nowhere to go until a remote description is on
+        # the pc: none at all while it is -1 (the JMI window, the extdisco
+        # fetch), and on the caller's side none until the session-accept
+        # is applied -- a pc holding only our offer rejects it. Both are
+        # buffered in arrival order; DrainRemoteCandidates empties the
+        # buffer once the description is applied.
+        set hold [expr {$pc eq -1 || ([dict get $Calls $sid initiator]
+                                      && ![dict get $Calls $sid accepted])}]
         set restart {}
         set remoteIce [dict get $Calls $sid remote_ice]
         xsearch $jingle content -script content {
@@ -2349,16 +2384,13 @@ snit::type taco_calls {
                     continue
                 }
             }
-            # pc==-1 happens during the JMI window: peer may speculatively
-            # trickle before we've finished CreatePc + set-remote-description.
-            # Buffer in arrival order; StartIncomingMedia drains.
             xsearch $transport candidate -script cand {
                 if {[catch {::jinglesdp::CandidateToSdp $cand} value]} {
                     jlog debug "transport-info: skipping unusable candidate"
                     continue
                 }
                 set full "candidate:$value"
-                if {$pc eq -1} {
+                if {$hold} {
                     set buffered {}
                     if {[dict exists $Calls $sid pending_remote_candidates]} {
                         set buffered [dict get $Calls $sid pending_remote_candidates]

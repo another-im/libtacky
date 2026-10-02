@@ -1100,6 +1100,75 @@ test media-fingerprint-changed-in-transport-info-fails-closed \
         list [lindex [media_written] 0] [xsearch $term reason * -get tag] [dict exists [calls_state] $sid]
     } -result {{result {}} security-error 0}
 
+test media-description-fingerprint-other-than-the-transport-infos-fails-closed \
+    {a description whose fingerprint differs from the one a transport-info gave first is a security-error} \
+    {*}$media_env -body {
+        set sid [media_caller]
+        mockrtc::fire [media_pc $sid] local-description $::MEDIA_OFFER_SDP offer
+        c.conn feed [media_ti $sid $::MEDIA_PEER def defdefdefdef {
+            j fingerprint -ns urn:xmpp:jingle:apps:dtls:0 -hash sha-256 -setup active -body EE:FF
+        }]
+        set security [lsearch -all -inline -index 0 [calls_events] <Security>]
+        c.conn clear
+        c.conn feed [media_session_accept $sid $::MEDIA_PEER]
+        set term [xsearch [calls_last_iq] jingle -get node]
+        list [lmap e $security {dict get [lrange $e 1 end] -dtls_remote}] \
+            [lrange [media_written] 0 1] [xsearch $term reason * -get tag] \
+            [llength [mockrtc::calls ::tacky::media::datachannel::rtc::pc::set-remote-description]] \
+            [dict exists [calls_state] $sid]
+    } -result {EE:FF {{result {}} {set session-terminate}} security-error 0 0}
+
+test media-description-repeating-the-transport-infos-fingerprint-is-accepted \
+    {a description repeating the transport-info's fingerprint is accepted} \
+    {*}$media_env -body {
+        set sid [media_caller]
+        mockrtc::fire [media_pc $sid] local-description $::MEDIA_OFFER_SDP offer
+        c.conn feed [media_ti $sid $::MEDIA_PEER def defdefdefdef {
+            j fingerprint -ns urn:xmpp:jingle:apps:dtls:0 -hash sha-256 -setup active -body EE:FF
+        }]
+        c.conn clear
+        c.conn feed [string map {CC:DD ee:ff} [media_session_accept $sid $::MEDIA_PEER]]
+        set applied [lindex [mockrtc::calls ::tacky::media::datachannel::rtc::pc::set-remote-description] end]
+        list [media_written] [dict get [calls_state] $sid accepted] \
+            [dict get [calls_state] $sid dtls_remote] \
+            [llength [lsearch -all -index 0 [calls_events] <Security>]] \
+            [lsearch -inline -glob [split [string map {"\r" ""} [lindex $applied 1]] "\n"] a=fingerprint:*]
+    } -result {{{result {}}} 1 ee:ff 1 {a=fingerprint:sha-256 ee:ff}}
+
+test media-candidates-trickled-before-the-callers-pc-are-applied-after-the-accept \
+    {candidates trickled before the caller's pc exists are applied after the session-accept} \
+    {*}$media_env -body {
+        set sid [c.calls start -to peer@example.com]
+        c.conn feed [calls_jmi_in proceed $sid $::MEDIA_PEER]
+        # The callee trickles twice while our ICE servers are still being fetched.
+        c.conn feed [media_transport_info $sid $::MEDIA_PEER]
+        c.conn feed [string map {192.0.2.7 192.0.2.8} [media_transport_info $sid $::MEDIA_PEER]]
+        set buffered [llength [dict get [calls_state] $sid pending_remote_candidates]]
+        media_answer_extdisco
+        mockrtc::fire [media_pc $sid] local-description $::MEDIA_OFFER_SDP offer
+        set before [llength [mockrtc::calls ::tacky::media::datachannel::rtc::pc::add-remote-candidate]]
+        c.conn feed [media_session_accept $sid $::MEDIA_PEER]
+        list $buffered $before \
+            [lmap c [mockrtc::calls ::tacky::media::datachannel::rtc::pc::add-remote-candidate] {lrange $c 1 end}] \
+            [dict exists [calls_state] $sid pending_remote_candidates]
+    } -result {2 0 {{{candidate:7 1 udp 2122260223 192.0.2.7 7777 typ host} audio} {{candidate:7 1 udp 2122260223 192.0.2.8 7777 typ host} audio}} 0}
+
+test media-candidates-trickled-before-the-accept-are-applied-after-it \
+    {candidates trickled after the caller's pc exists but before the accept are applied after it} \
+    {*}$media_env -body {
+        set sid [media_caller]
+        mockrtc::fire [media_pc $sid] local-description $::MEDIA_OFFER_SDP offer
+        # The callee trickles twice after our offer went out, before its accept.
+        c.conn feed [media_transport_info $sid $::MEDIA_PEER]
+        c.conn feed [string map {192.0.2.7 192.0.2.8} [media_transport_info $sid $::MEDIA_PEER]]
+        set buffered [llength [dict get [calls_state] $sid pending_remote_candidates]]
+        set before [llength [mockrtc::calls ::tacky::media::datachannel::rtc::pc::add-remote-candidate]]
+        c.conn feed [media_session_accept $sid $::MEDIA_PEER]
+        list $buffered $before \
+            [lmap c [mockrtc::calls ::tacky::media::datachannel::rtc::pc::add-remote-candidate] {lrange $c 1 end}] \
+            [dict exists [calls_state] $sid pending_remote_candidates]
+    } -result {2 0 {{{candidate:7 1 udp 2122260223 192.0.2.7 7777 typ host} audio} {{candidate:7 1 udp 2122260223 192.0.2.8 7777 typ host} audio}} 0}
+
 # -- XEP-0353 <finish/> --
 
 proc media_finish_sent {} {
