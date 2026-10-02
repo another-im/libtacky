@@ -224,10 +224,10 @@ fn scram_plus<S: ScramProvider + Send + 'static>(
 ) -> Result<Box<dyn Mechanism + Send>, Error> {
     Ok(match binding {
         Binding::Crate(cb) => Box::new(
-            Scram::<S>::new(creds.username.clone(), creds.password.clone(), cb)
+            Scram::<S>::new(saslname(&creds.username), creds.password.clone(), cb)
                 .map_err(|e| Error::Auth(format!("{e:?}")))?,
         ),
-        Binding::EndPoint(hash) => Box::new(ScramEndPoint::<S>::new(&creds.username, &creds.password, hash)?),
+        Binding::EndPoint(hash) => Box::new(ScramEndPoint::<S>::new(&saslname(&creds.username), &creds.password, hash)?),
     })
 }
 
@@ -310,12 +310,12 @@ pub fn select_with(
     // taken as a stripped -PLUS and refused.
     let gs2 = || if bindable && !plus_offered { ChannelBinding::Unsupported } else { ChannelBinding::None };
     if has("SCRAM-SHA-256") {
-        let m = Scram::<Sha256>::new(creds.username.clone(), creds.password.clone(), gs2())
+        let m = Scram::<Sha256>::new(saslname(&creds.username), creds.password.clone(), gs2())
             .map_err(|e| Error::Auth(format!("{e:?}")))?;
         return Ok(Box::new(m));
     }
     if has("SCRAM-SHA-1") {
-        let m = Scram::<Sha1>::new(creds.username.clone(), creds.password.clone(), gs2())
+        let m = Scram::<Sha1>::new(saslname(&creds.username), creds.password.clone(), gs2())
             .map_err(|e| Error::Auth(format!("{e:?}")))?;
         return Ok(Box::new(m));
     }
@@ -342,6 +342,16 @@ pub fn select_with(
 // SCRAM-*-PLUS bound to tls-server-end-point
 
 /// The gs2 header of a SCRAM exchange bound to `tls-server-end-point`.
+/// A SCRAM username as RFC 5802 §5.1 writes it in `n=`: `=` as `=3D` and `,`
+/// as `=2C`, `=` first so the escapes stay intact. Both are legal in an XMPP
+/// localpart (RFC 7622), and the sasl crate puts the name in as given, so a
+/// localpart with either sent a malformed client-first message and every
+/// SCRAM login of that account failed. Only SCRAM's `n=` is escaped: PLAIN
+/// and XEP-0484's HT-* carry the authcid raw, and no key derivation uses it.
+fn saslname(username: &str) -> String {
+    username.replace('=', "=3D").replace(',', "=2C")
+}
+
 const GS2_END_POINT: &str = "p=tls-server-end-point,,";
 
 /// The client side of `SCRAM-*-PLUS` bound to `tls-server-end-point` (RFC
@@ -978,4 +988,18 @@ mod tests {
         // A token already issued for -EXPR is still presented over TLS 1.2.
         assert_eq!(tls12.data_for("HT-SHA-256-EXPR"), Some(vec![3; 32]));
     }
+    #[test]
+    fn a_scram_username_with_a_comma_or_an_equals_sign_is_escaped_in_n() {
+        assert_eq!(saslname("a,b=c"), "a=2Cb=3Dc");
+        assert_eq!(saslname("plain"), "plain");
+        let offered = vec!["SCRAM-SHA-1".to_string()];
+        let creds = Credentials::new("x,y=z", "pw");
+        let mut m = select_with(&offered, &creds, ChannelBinding::None, None, true, None).unwrap();
+        let first = String::from_utf8(m.initial()).unwrap();
+        assert!(first.contains("n=x=2Cy=3Dz,r="), "{first}");
+        let mut e = ScramEndPoint::<Sha1>::new(&saslname("x,y=z"), "pw", vec![1; 20]).unwrap();
+        let first = String::from_utf8(e.initial()).unwrap();
+        assert!(first.starts_with("p=tls-server-end-point,,n=x=2Cy=3Dz,r="), "{first}");
+    }
+
 }
