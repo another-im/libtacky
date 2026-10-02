@@ -184,7 +184,48 @@ int main(void)
     opus_encoder_destroy(fec_enc);
     rtcma_jitter_destroy(&ft.jitter);
 
+    /* A gap or stretch longer than one decode can conceal (120 ms) used
+     * to be cut to that, while the jitter buffer's clock had moved by the
+     * whole span: the rest of the gap was simply never played. The rest
+     * is now carried over and served on the following pulls, with the
+     * buffer left alone - its clock already counted it - until it is. */
+    RtcmaRecvTrack gt = {0};
+    gt.rtc_track_id = 0;
+    gt.payload_type = 111;
+    gt.channels     = 1;
+    gt.dec = opus_decoder_create(RTCMA_SAMPLE_RATE, 1, &err);
+    assert(gt.dec && err == OPUS_OK);
+    assert(rtcma_jitter_init(&gt.jitter, RTCMA_FRAME_SAMPLES) == 0);
+
+    assert(rtcma_jitter_put(&gt.jitter, 0, 0, buf_20, len_20, 960));
+    assert(rtcma_recv_track_pull_pcm(&gt, out, out_cap) == 960);
+
+    /* 200 ms + 1 ms to conceal: 120 ms now, 81 ms carried, and the odd
+     * millisecond (under opus's 2.5 ms grid) dropped when that is served. */
+    assert(rtcma_recv_track_conceal(&gt, 9600 + 48, NULL, 0, out) == 5760);
+    assert(gt.pending_conceal == 3888);
+
+    uint64_t frames = gt.jitter.stat_frame, conceals = gt.jitter.stat_conceal;
+    uint64_t gets   = gt.jitter.gets;
+    assert(rtcma_recv_track_pull_pcm(&gt, out, out_cap) == 3840);
+    assert(gt.pending_conceal == 0);
+    assert(gt.jitter.gets == gets);                /* the buffer was not asked */
+    assert(gt.jitter.stat_frame == frames && gt.jitter.stat_conceal == conceals);
+
+    /* Served, the pulls go back to the buffer: nothing queued, so it
+     * conceals one nominal frame itself. */
+    assert(rtcma_recv_track_pull_pcm(&gt, out, out_cap) == 960);
+    assert(gt.jitter.gets == gets + 1);
+    assert(gt.jitter.stat_conceal == conceals + 1);
+
+    /* A span that fits is concealed whole, nothing carried. */
+    assert(rtcma_recv_track_conceal(&gt, 5760, NULL, 0, out) == 5760);
+    assert(gt.pending_conceal == 0);
+
+    opus_decoder_destroy(gt.dec);
+    rtcma_jitter_destroy(&gt.jitter);
+
     printf("test_recv_decode: 20/40/60 ms frames all decoded, "
-           "gap recovered from FEC\n");
+           "gap recovered from FEC, long gap carried over\n");
     return 0;
 }

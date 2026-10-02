@@ -28,5 +28,11 @@ and hands it a no-op destroy callback, which puts it in zero-copy mode and
 keeps `jitter_buffer_put` and `jitter_buffer_get` free of any allocation.
 
 To update: copy the files from a new release (there are no local patches to
-carry forward) and check `jitter_buffer_get`'s return codes and the
-`JitterBufferPacket` layout against `rtcma_jitter.c`.
+carry forward) and check against `rtcma_jitter.c`: `jitter_buffer_get`'s
+return codes, the `JitterBufferPacket` layout, `SPEEX_JITTER_MAX_BUFFER_SIZE`
+(the pool is one slot larger), and `jitter_buffer_put`'s ownership rules in
+zero-copy mode - every stored packet it lets go of reaches the destroy
+callback, a packet it refuses as hopelessly late (`timestamp + span +
+delay_step` before the play point) does not, and it drops the packets that
+ended before the play point first. The adapter's slot reclamation after a
+put rests on those three.

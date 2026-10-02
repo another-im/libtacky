@@ -250,6 +250,23 @@ proc scalar_cast {t} {
     }
 }
 
+# The range a scalar type's value is checked against before the cast, as
+# {min max}, or empty for the types an int covers. Tcl_GetIntFromObj
+# refuses anything beyond an int, so the unsigned 32-bit types only need
+# their negative half fenced off: cast, -1 became UINT_MAX, a bitrate
+# request or thread count nobody meant. The narrow types are fenced on
+# both sides.
+proc scalar_range {t} {
+    switch -- $t {
+        {unsigned int} - uint32_t - size_t { return {0 2147483647} }
+        uint16_t { return {0 65535} }
+        uint8_t  { return {0 255} }
+        int16_t  { return {-32768 32767} }
+        int8_t   { return {-128 127} }
+        default  { return {} }
+    }
+}
+
 # -- open outputs + preamble -------------------------------------------
 
 set ::fh_c [open $::output_path w]
@@ -481,6 +498,20 @@ foreach f $::funcs {
                 } elseif {[is_scalar $t]} {
                     puts $::fh_c "    int raw_$n;"
                     puts $::fh_c "    if (Tcl_GetIntFromObj(interp, objv\[$i\], &raw_$n) != TCL_OK) return TCL_ERROR;"
+                    set range [scalar_range $t]
+                    if {$range ne ""} {
+                        lassign $range lo hi
+                        if {$hi == 2147483647} {
+                            # An int cannot exceed it: only the lower bound is checked.
+                            puts $::fh_c "    if (raw_$n < 0) \{"
+                            puts $::fh_c "        Tcl_SetObjResult(interp, Tcl_ObjPrintf(\"$n must not be negative, got %d\", raw_$n));"
+                        } else {
+                            puts $::fh_c "    if (raw_$n < $lo || raw_$n > $hi) \{"
+                            puts $::fh_c "        Tcl_SetObjResult(interp, Tcl_ObjPrintf(\"$n must be between $lo and $hi, got %d\", raw_$n));"
+                        }
+                        puts $::fh_c "        return TCL_ERROR;"
+                        puts $::fh_c "    \}"
+                    }
                     lappend call_args "[scalar_cast $t]raw_$n"
                 }
                 incr i

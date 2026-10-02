@@ -97,15 +97,36 @@ int     rtcma_internal_id_from_string(const char *s, int backend,
  * own and a put can reset the whole buffer, so every entry point here
  * takes the lock.
  *
- * Payloads live in `pool` and are handed over by pointer. The no-op
- * destroy callback is what selects that zero-copy mode; without one,
- * speexdsp calloc()s on every put and free()s on every get, and get runs
- * on the audio thread. Slots are reused round-robin, so a payload stays
- * valid for RTCMA_JITTER_SLOTS further packets - 1.28 s at 20 ms, long
- * past the point where the buffer would have dropped it as unplayable. */
+ * Payloads live in `pool` and are handed over by pointer. The destroy
+ * callback is what selects that zero-copy mode; without one, speexdsp
+ * calloc()s on every put and free()s on every get, and get runs on the
+ * audio thread.
+ *
+ * A slot is owned by speexdsp from the put that hands it over until one
+ * of three things gives it back: speexdsp drops the packet (the destroy
+ * callback, slot_release, which clears the slot's `live` flag), get
+ * returns it (the payload is copied out under the lock, the packet held
+ * for the next pull into `held_buf`, and the slot freed at once), or put
+ * finds speexdsp never stored it - a packet too late to play is refused
+ * without a destroy call, the one path that drops a packet silently, and
+ * the sweep after every put reclaims those. A put with no free slot is
+ * refused and counted rather than overwriting a live one, and cannot
+ * happen in practice: speexdsp holds at most SPEEX_JITTER_MAX_BUFFER_SIZE
+ * packets (200, jitter.c) and the pool has one slot more. The round-robin
+ * ring this replaced reused a slot after 64 further puts, so a backlog of
+ * more than 64 packets released after a stall left the first ones pointing
+ * at later packets' bytes. */
 
 #define RTCMA_JITTER_MAX_PAYLOAD 1500   /* one MTU is enough for Opus 20 ms */
-#define RTCMA_JITTER_SLOTS       64     /* payload ring depth */
+#define RTCMA_JITTER_SLOTS       201    /* SPEEX_JITTER_MAX_BUFFER_SIZE + 1 */
+
+typedef struct {
+    bool     live;      /* handed to speexdsp and not yet given back */
+    int      len;
+    int      span;
+    uint32_t ts;
+    uint8_t  data[RTCMA_JITTER_MAX_PAYLOAD];
+} RtcmaJitterSlot;
 
 typedef enum {
     RTCMA_JITTER_SILENT,    /* nothing playable yet; caller fills silence  */
@@ -119,20 +140,22 @@ typedef struct {
     pthread_mutex_t  lock;
     int              frame_samples;  /* chunk we ask for on each get */
 
-    uint8_t          pool[RTCMA_JITTER_SLOTS][RTCMA_JITTER_MAX_PAYLOAD];
-    uint32_t         pool_ts[RTCMA_JITTER_SLOTS];
-    int              pool_len[RTCMA_JITTER_SLOTS];
-    int              next_slot;
+    RtcmaJitterSlot  pool[RTCMA_JITTER_SLOTS];
+    int              next_slot;         /* where the free-slot search starts */
 
     /* Packet the buffer returned with a gap in front of it. The gap plays
-     * first as a conceal; this plays on the pull after that. */
-    const uint8_t   *held;
+     * first as a conceal; this plays on the pull after that. A copy, so
+     * the slot it came in goes back to the pool at once. */
+    bool             held;
     int              held_len;
+    uint8_t          held_buf[RTCMA_JITTER_MAX_PAYLOAD];
 
     uint64_t         gets;              /* pulls so far, for periodic tracing */
 
     uint64_t         stat_put;
     uint64_t         stat_put_reject;   /* no span from opus, or oversized */
+    uint64_t         stat_put_full;     /* no free slot: dropped, not overwritten */
+    bool             logged_full;       /* that drop is logged once */
     uint64_t         stat_frame;
     uint64_t         stat_conceal;
     uint64_t         stat_conceal_fec;  /* conceals with a recovery source */
@@ -228,6 +251,12 @@ typedef struct {
 
     OpusDecoder     *dec;
     RtcmaJitter      jitter;
+
+    /* Samples of a conceal or stretch span still to be played out. One
+     * decode produces at most RTCMA_DECODE_MAX_SAMPLES, and the jitter
+     * buffer's clock has already counted the whole span, so the rest is
+     * served on the following pulls without asking the buffer again. */
+    int              pending_conceal;
 } RtcmaRecvTrack;
 
 typedef struct {
@@ -286,6 +315,17 @@ void rtcma_recv_track_detach(RtcmaRecvTrack *t);
  * RTCMA_DECODE_MAX_SAMPLES * channels int16. */
 int  rtcma_recv_track_pull_pcm(RtcmaRecvTrack *t, int16_t *pcm,
                                size_t pcm_capacity_samples);
+
+/* Conceal `span` samples: as much of it as one decode can produce now,
+ * rounded down to opus's 2.5 ms grid, the rest left in pending_conceal
+ * for the pulls that follow. fec/fec_len, if any, is the packet after the
+ * gap, whose redundant copy of the lost frame is decoded instead of an
+ * extrapolation when it covers exactly what is concealed now. Returns the
+ * per-channel sample count produced, 0 when there was less than 2.5 ms
+ * to conceal, -1 on a decode error. pull_pcm's conceal path; exposed for
+ * its test. */
+int  rtcma_recv_track_conceal(RtcmaRecvTrack *t, int span,
+                              const uint8_t *fec, int fec_len, int16_t *pcm);
 
 /* Send: resolve PT + channels (config override or SDP probe), apply
  * encoder ctls from SDP fmtp (useinbandfec, usedtx, cbr,

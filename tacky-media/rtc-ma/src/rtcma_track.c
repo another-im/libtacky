@@ -179,6 +179,7 @@ int rtcma_recv_track_attach(RtcmaRecvTrack *t, int rtc_track_id,
     t->dec             = dec;
     t->payload_type    = pt;
     t->channels        = params.channels;
+    t->pending_conceal = 0;
 
     /* User pointer must be set BEFORE the callback so on_track_message
      * never sees a NULL ptr. */
@@ -217,17 +218,51 @@ void rtcma_recv_track_detach(RtcmaRecvTrack *t)
         opus_decoder_destroy(t->dec);
         t->dec = NULL;
     }
+    t->pending_conceal = 0;
     rtcma_log(RTCMA_LOG_INFO,
-              "recv jitter stats: put=%llu reject=%llu frame=%llu "
+              "recv jitter stats: put=%llu reject=%llu full=%llu frame=%llu "
               "conceal=%llu conceal_fec=%llu conceal_dry=%llu stretch=%llu",
               (unsigned long long)t->jitter.stat_put,
               (unsigned long long)t->jitter.stat_put_reject,
+              (unsigned long long)t->jitter.stat_put_full,
               (unsigned long long)t->jitter.stat_frame,
               (unsigned long long)t->jitter.stat_conceal,
               (unsigned long long)t->jitter.stat_conceal_fec,
               (unsigned long long)t->jitter.stat_conceal_dry,
               (unsigned long long)t->jitter.stat_stretch);
     rtcma_jitter_destroy(&t->jitter);
+}
+
+int rtcma_recv_track_conceal(RtcmaRecvTrack *t, int span,
+                             const uint8_t *fec, int fec_len, int16_t *pcm)
+{
+    /* opus needs a frame size that is a multiple of 2.5 ms, and a gap
+     * measured off a peer's timestamps is not guaranteed to be one. Cap
+     * the span at what a single decode can produce; the remainder, which
+     * the jitter buffer has already counted as played, is served on the
+     * next pulls, and a tail shorter than 2.5 ms is dropped. */
+    int now = span > RTCMA_DECODE_MAX_SAMPLES ? RTCMA_DECODE_MAX_SAMPLES : span;
+    now -= now % (RTCMA_SAMPLE_RATE / 400);   /* 2.5 ms */
+    int rest = span - now;
+    t->pending_conceal = rest >= RTCMA_SAMPLE_RATE / 400 ? rest : 0;
+    if (now <= 0) return 0;
+
+    /* Given the packet that follows the gap, decode the copy of the lost
+     * frame that opus embedded in it. The copy is of the frame preceding
+     * that packet at that packet's own duration, so it is only the frame
+     * we want if the durations match. */
+    int use_fec = fec_len > 0
+        && opus_packet_get_nb_samples(fec, fec_len, RTCMA_SAMPLE_RATE) == now;
+
+    int decoded = use_fec
+        ? opus_decode(t->dec, fec, fec_len, pcm, now, 1)
+        : opus_decode(t->dec, NULL, 0, pcm, now, 0);
+    if (decoded < 0) {
+        rtcma_log(RTCMA_LOG_ERROR, "opus_decode (%s) failed: %d",
+                  use_fec ? "FEC" : "PLC", decoded);
+        return -1;
+    }
+    return decoded;
 }
 
 int rtcma_recv_track_pull_pcm(RtcmaRecvTrack *t, int16_t *pcm,
@@ -241,6 +276,12 @@ int rtcma_recv_track_pull_pcm(RtcmaRecvTrack *t, int16_t *pcm,
      * the actual decoded frame opus_decode fails with OPUS_BUFFER_TOO_SMALL. */
     if (pcm_capacity_samples < (size_t)RTCMA_DECODE_MAX_SAMPLES * (size_t)t->channels)
         return -1;
+
+    /* The rest of a span too long for one decode. The buffer's clock has
+     * moved past it already, so it is not asked for anything until this
+     * has played; its next packet waits. */
+    if (t->pending_conceal > 0)
+        return rtcma_recv_track_conceal(t, t->pending_conceal, NULL, 0, pcm);
 
     uint8_t opus_buf[RTCMA_JITTER_MAX_PAYLOAD];
     int     opus_len = 0, span = 0, skip = 0;
@@ -268,33 +309,8 @@ int rtcma_recv_track_pull_pcm(RtcmaRecvTrack *t, int16_t *pcm,
     }
 
     case RTCMA_JITTER_CONCEAL:
-    case RTCMA_JITTER_STRETCH: {
-        /* opus needs a frame size that is a multiple of 2.5 ms, and a gap
-         * measured off a peer's timestamps is not guaranteed to be one.
-         * Cap the span at what a single decode can produce and let the
-         * next pull cover any remainder. */
-        if (span > RTCMA_DECODE_MAX_SAMPLES) span = RTCMA_DECODE_MAX_SAMPLES;
-        span -= span % (RTCMA_SAMPLE_RATE / 400);   /* 2.5 ms */
-        if (span <= 0) return 0;
-
-        /* Given the packet that follows the gap, decode the copy of the
-         * lost frame that opus embedded in it. The copy is of the frame
-         * preceding that packet at that packet's own duration, so it is
-         * only the frame we want if the durations match. */
-        int use_fec = opus_len > 0
-            && opus_packet_get_nb_samples(opus_buf, opus_len,
-                                          RTCMA_SAMPLE_RATE) == span;
-
-        int decoded = use_fec
-            ? opus_decode(t->dec, opus_buf, opus_len, pcm, span, 1)
-            : opus_decode(t->dec, NULL, 0, pcm, span, 0);
-        if (decoded < 0) {
-            rtcma_log(RTCMA_LOG_ERROR, "opus_decode (%s) failed: %d",
-                      use_fec ? "FEC" : "PLC", decoded);
-            return -1;
-        }
-        return decoded;
-    }
+    case RTCMA_JITTER_STRETCH:
+        return rtcma_recv_track_conceal(t, span, opus_buf, opus_len, pcm);
     }
     return 0;
 }

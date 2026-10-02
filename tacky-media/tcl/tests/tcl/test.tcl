@@ -121,6 +121,57 @@ test callback-reregister-under-delivery-1.0 {clearing and re-setting a callback 
     set delivered
 } -result 1
 
+test interp-delete-1.0 {deleting the interpreter that registered callbacks and the log sink leaves nothing to dispatch to it} -body {
+    # The registry kept the child's raw Tcl_Interp* and thread id, and a
+    # callback or log line arriving after `interp delete` was evaluated in
+    # the freed interpreter. The child's scripts reach this interpreter
+    # through aliases, which die with the child, so what is counted here
+    # after the delete is the dispatch itself: it must not happen, and
+    # the process must still be here to say so.
+    set ::reached {}
+    proc ::reached {args} { lappend ::reached $args }
+    interp create child
+    child alias reached ::reached
+    set pc [child eval {
+        package require tackymedia::datachannel::rtc
+        set ns ::tacky::media::datachannel::rtc
+        ${ns}::set-log-level verbose reached
+        set pc [${ns}::pc::new]
+        ${ns}::pc::on-state-change            $pc reached
+        ${ns}::pc::on-gathering-state-change  $pc reached
+        ${ns}::pc::on-signaling-state-change  $pc reached
+        ${ns}::pc::on-local-description       $pc reached
+        ${ns}::pc::on-local-candidate         $pc reached
+        ${ns}::pc::create-data-channel $pc x
+        set pc
+    }]
+    set lived [wait-until {[llength $::reached] > 0}]
+    set ::reached {}
+    interp delete child
+
+    # The pc is still there: close it, which fires its state callbacks,
+    # and make another, which logs at verbose. Then let it all drain.
+    ::tacky::media::datachannel::rtc::pc::close $pc
+    set pc2 [::tacky::media::datachannel::rtc::pc::new]
+    ::tacky::media::datachannel::rtc::pc::create-data-channel $pc2 y
+    after 100 { set ::_drained 1 }
+    vwait ::_drained
+    update
+    ::tacky::media::datachannel::rtc::pc::delete $pc
+    ::tacky::media::datachannel::rtc::pc::delete $pc2
+
+    # The logger is back on stderr: a sink set now hears lines again.
+    set ::logs {}
+    ::tacky::media::datachannel::rtc::set-log-level verbose [list apply {{id level msg} { lappend ::logs $level }}]
+    set pc3 [::tacky::media::datachannel::rtc::pc::new]
+    ::tacky::media::datachannel::rtc::pc::create-data-channel $pc3 z
+    set heard [wait-until {[llength $::logs] > 0}]
+    ::tacky::media::datachannel::rtc::pc::delete $pc3
+    ::tacky::media::datachannel::rtc::set-log-level error
+    update
+    list $lived $::reached $heard
+} -result {1 {} 1}
+
 # Capture failure count before cleanupTests - it resets the counter.
 set _failed $::tcltest::numTests(Failed)
 cleanupTests

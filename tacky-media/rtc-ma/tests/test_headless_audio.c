@@ -62,9 +62,9 @@ static void log_cb(rtcmaLogLevel level, const char *msg)
         g_capturer_stats++;
     } else if ((s = strstr(msg, "recv jitter stats: ")) &&
                sscanf(s, "recv jitter stats: put=%llu reject=%llu "
-                         "frame=%llu", &a, &b, &c) == 3) {
+                         "full=%llu frame=%llu", &a, &b, &c, &d) == 4) {
         g_put   = a;
-        g_frame = c;
+        g_frame = d;
         g_recv_stats++;
     } else if (strstr(msg, "already attached")) {
         g_already_attached++;

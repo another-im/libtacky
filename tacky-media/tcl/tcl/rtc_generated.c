@@ -640,6 +640,10 @@ static int Cmd_tr_request_bitrate(void *cd, Tcl_Interp *interp, int objc, Tcl_Ob
     if (Tcl_GetIntFromObj(interp, objv[1], &raw_tr) != TCL_OK) return TCL_ERROR;
     int raw_bitrate;
     if (Tcl_GetIntFromObj(interp, objv[2], &raw_bitrate) != TCL_OK) return TCL_ERROR;
+    if (raw_bitrate < 0) {
+        Tcl_SetObjResult(interp, Tcl_ObjPrintf("bitrate must not be negative, got %d", raw_bitrate));
+        return TCL_ERROR;
+    }
     int rc = rtcRequestBitrate(raw_tr, (unsigned int)raw_bitrate);
     return RtcReturnInt(interp, rc);
 }
@@ -669,6 +673,10 @@ static int Cmd_tr_chain_rtcp_nack_responder(void *cd, Tcl_Interp *interp, int ob
     if (Tcl_GetIntFromObj(interp, objv[1], &raw_tr) != TCL_OK) return TCL_ERROR;
     int raw_maxStoredPacketsCount;
     if (Tcl_GetIntFromObj(interp, objv[2], &raw_maxStoredPacketsCount) != TCL_OK) return TCL_ERROR;
+    if (raw_maxStoredPacketsCount < 0) {
+        Tcl_SetObjResult(interp, Tcl_ObjPrintf("maxStoredPacketsCount must not be negative, got %d", raw_maxStoredPacketsCount));
+        return TCL_ERROR;
+    }
     int rc = rtcChainRtcpNackResponder(raw_tr, (unsigned int)raw_maxStoredPacketsCount);
     return RtcReturnInt(interp, rc);
 }
@@ -708,6 +716,10 @@ static int Cmd_id_set_track_rtp_timestamp(void *cd, Tcl_Interp *interp, int objc
     if (Tcl_GetIntFromObj(interp, objv[1], &raw_id) != TCL_OK) return TCL_ERROR;
     int raw_timestamp;
     if (Tcl_GetIntFromObj(interp, objv[2], &raw_timestamp) != TCL_OK) return TCL_ERROR;
+    if (raw_timestamp < 0) {
+        Tcl_SetObjResult(interp, Tcl_ObjPrintf("timestamp must not be negative, got %d", raw_timestamp));
+        return TCL_ERROR;
+    }
     int rc = rtcSetTrackRtpTimestamp(raw_id, (uint32_t)raw_timestamp);
     return RtcReturnInt(interp, rc);
 }
@@ -770,6 +782,10 @@ static int Cmd__set_thread_pool_size(void *cd, Tcl_Interp *interp, int objc, Tcl
     if (objc != 2) { Tcl_WrongNumArgs(interp, 1, objv, "count"); return TCL_ERROR; }
     int raw_count;
     if (Tcl_GetIntFromObj(interp, objv[1], &raw_count) != TCL_OK) return TCL_ERROR;
+    if (raw_count < 0) {
+        Tcl_SetObjResult(interp, Tcl_ObjPrintf("count must not be negative, got %d", raw_count));
+        return TCL_ERROR;
+    }
     int rc = rtcSetThreadPoolSize((unsigned int)raw_count);
     return RtcReturnInt(interp, rc);
 }

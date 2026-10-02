@@ -79,6 +79,16 @@ int RtcRegisterCallback(Tcl_Interp *interp,
  * the Tcl event loop become no-ops in dispatch. */
 void RtcUnregisterAllCallbacks(int id);
 
+/* Registry id of the global logger (rtc_special.c); real rtc ids are
+ * non-negative. The logger is the one slot whose libdatachannel setter
+ * must be told when the registry drops its entry behind its back. */
+#define RTC_LOG_ID (-424242)
+
+/* rtc_special.c: hands libdatachannel's logger back to its stderr sink at
+ * the level last set. Called by the runtime, outside its locks, when the
+ * interpreter that set a log callback is deleted. */
+void RtcLoggerDetach(void);
+
 /* -- trampoline post helpers (generated trampolines call these) ---- */
 
 /* One variant per distinct callback-argument shape in libdatachannel.

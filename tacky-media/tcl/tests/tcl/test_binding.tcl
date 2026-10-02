@@ -109,6 +109,21 @@ test args-1.2 {the second integer of the two-integer commands is checked as well
     set out
 } -result {1 1 1 1}
 
+test args-1.2.1 {an unsigned parameter refuses a negative value instead of wrapping it} -body {
+    # Cast to unsigned int, -1 was a request for 4294967295 bits per
+    # second, and -1 threads. The check comes before the call, so no
+    # object is needed to see it.
+    set out {}
+    foreach call {{set-thread-pool-size -1} {track::request-bitrate 1 -1}
+                  {track::chain-rtcp-nack-responder 1 -5} {common::set-track-rtp-timestamp 1 -1}} {
+        set args [lassign $call c]
+        catch {r::$c {*}$args} msg
+        lappend out $msg
+    }
+    lappend out [r::set-thread-pool-size 0]
+    set out
+} -result {{count must not be negative, got -1} {bitrate must not be negative, got -1} {maxStoredPacketsCount must not be negative, got -5} {timestamp must not be negative, got -1} 0}
+
 test args-1.3 {preload, cleanup and create-web-socket have usages of their own} -body {
     set out {}
     foreach {c args} {preload x cleanup x create-web-socket {}} {

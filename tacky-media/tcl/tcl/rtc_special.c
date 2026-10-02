@@ -221,10 +221,13 @@ static const char *const kRtcLogLevelNames[] = {
     "none", "fatal", "error", "warning", "info", "debug", "verbose", NULL
 };
 
-/* Registry id for the global logger; real rtc ids are non-negative. */
-#define RTC_LOG_ID (-424242)
+/* The registry id for the global logger, RTC_LOG_ID, is rtc_runtime.h's. */
 
 static rtcLogLevel g_rtc_log_level = RTC_LOG_WARNING;
+
+void RtcLoggerDetach(void) {
+    rtcInitLogger(g_rtc_log_level, NULL);
+}
 
 /* Worker-thread callback; the runtime trampoline relays the line to the
  * registering Tcl thread as: prefix RTC_LOG_ID level message. */
