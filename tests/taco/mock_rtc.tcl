@@ -11,6 +11,9 @@ namespace eval mockrtc {
     variable Seq
     variable TrackMid
     variable Installed 0
+    # What get-buffered-amount answers for every channel: a full buffer
+    # unless a suite says otherwise (mockrtc::buffered).
+    variable Buffered 1048576
 
     variable COMMANDS {
         ::tacky::media::datachannel::rtc::pc::new
@@ -129,8 +132,10 @@ proc mockrtc::reset {} {
     variable Seq
     variable TrackMid
     variable TrackDesc
+    variable Buffered
     set Log {}
     set Fail {}
+    set Buffered 1048576
     array unset Cb
     array unset TrackMid
     array unset TrackDesc
@@ -185,6 +190,13 @@ proc mockrtc::remoteTrack {mid desc} {
     set TrackMid($id) $mid
     set TrackDesc($id) $desc
     return $id
+}
+
+# Set what get-buffered-amount answers from now on (reset puts back a full
+# buffer).
+proc mockrtc::buffered {bytes} {
+    variable Buffered
+    set Buffered $bytes
 }
 
 proc mockrtc::log {} {
@@ -254,7 +266,7 @@ proc mockrtc::Dispatch {cmd args} {
         ::tacky::media::datachannel::rtc::pc::new         { return [incr Seq(pc)] }
         ::tacky::media::datachannel::rtc::pc::create-data-channel { return [incr Seq(dc)] }
         ::tacky::media::datachannel::rtc::common::is-open { return 0 }
-        ::tacky::media::datachannel::rtc::common::get-buffered-amount { return 1048576 }
+        ::tacky::media::datachannel::rtc::common::get-buffered-amount { variable Buffered; return $Buffered }
         ::tacky::media::datachannel::rtc::dc::get-label   { return file }
         ::tacky::media::datachannel::rtc::pc::add-track   {
             set id [incr Seq(track)]

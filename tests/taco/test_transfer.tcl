@@ -435,6 +435,44 @@ test transfer-builtin-done-url-reaches-the-result {the builtin client's done fra
         set ::_res
     } -result {{status ok code 200 url http://127.0.0.1:1/after} {status error code 0 message refused error refused}}
 
+# A done frame whose TLS refused the certificate carries the verifier's
+# report (tackyhttp's Handshake, CERTPIN): the user of the transfer's
+# account is asked, or the installation's when the transfer has no account,
+# before the transfer completes as the error it is. A report for a token no
+# longer held asks nobody.
+proc tr_cert_report {host} {
+    return [dict create host $host reason unknown_issuer sha256 [string repeat ab 32] \
+        subject CN=$host issuer CN=nobody not_before 0 not_after 0 detail "not trusted"]
+}
+
+test transfer-builtin-refused-certificate-asks-the-accounts-user \
+    {a refused certificate on a builtin transfer is that account's <CertificateUntrusted>, or the installation's with no account, and then the transfer's error} \
+    {*}[tacky_env -mock conn -capture-emit 1 -account user@test.example.com -taco-args {-transfer builtin}] -body {
+        set ::_res {}
+        set cb {apply {{tok r} {lappend ::_res [dict get $r status] [dict get $r error]}}}
+        set t1 [transfer request -method GET -url https://127.0.0.1:1/a -command $cb]
+        set t2 [transfer request -method GET -url https://127.0.0.1:1/b -command $cb \
+            -acc user@test.example.com]
+        foreach {tok host} [list $t1 one.example $t2 two.example] {
+            [the_taco] transfer OnHttpEvents h [list [dict create type done id $tok status 0 \
+                error "certificate refused" body "" url "" certificate [tr_cert_report $host]]]
+        }
+        # Gone already: nobody is asked again.
+        [the_taco] transfer OnHttpEvents h [list [dict create type done id $t1 status 0 \
+            error "certificate refused" body "" url "" certificate [tr_cert_report late.example]]]
+        set s [lmap e $::_emitted {
+            if {[lrange $e 0 1] ne {setting <CertificateUntrusted>}} continue
+            set a [lrange $e 2 end]; list [dict get $a -source] [dict get $a -host] [dict get $a -reason]
+        }]
+        set a [lmap e $::_emitted {
+            if {[lrange $e 0 1] ne {account <CertificateUntrusted>}} continue
+            set a [lrange $e 2 end]; list [dict get $a -acc] [dict get $a -host] [dict get $a -sha256]
+        }]
+        list $s $a $::_res
+    } -result [list {{https one.example unknown_issuer}} \
+        [list [list user@test.example.com two.example [string repeat ab 32]]] \
+        {error {certificate refused} error {certificate refused}}]
+
 test transfer-request-refuses-a-bad-max-bytes {-max-bytes that is not a non-negative integer is refused before any backend, under builtin and host alike} \
     {*}$builtin -body {
         set cb {apply {{tok r} {}}}

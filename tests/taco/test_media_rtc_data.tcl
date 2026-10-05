@@ -55,6 +55,74 @@ test media-rtc-dc-low-releases-the-sender \
         rd_types
     } -result dataLow
 
+test media-rtc-dc-closed-reaches-the-pc \
+    {libdatachannel closing the channel is a dataChannel state closed on the pc, and nothing once it is torn down} \
+    {*}$rd_env -body {
+        set dc [rd_data_pc d1]
+        set closedCb [set ::mockrtc::Cb($dc,closed)]
+        mockrtc::fireDc $dc closed
+        set ev [lindex $::rd_events end]
+        set first [list [dict get $ev pc] [dict get $ev type] [dict get $ev state]]
+        ::tacky::media closePeer d1
+        set ::rd_events {}
+        {*}$closedCb $dc
+        list $first $::rd_events
+    } -result {{d1 dataChannel closed} {}}
+
+# libdatachannel's low-water callback fires only when the buffered amount
+# crosses the threshold downwards, so a send that never queued is followed
+# by one dataLow of the backend's own, at idle, coalesced over the sends
+# made in one go and checked again when it runs.
+test media-rtc-send-on-a-low-buffer-is-one-datalow-at-idle \
+    {sends that leave the buffer at or under DATA_LOW give one dataLow, after them, at idle} \
+    {*}$rd_env -body {
+        set dc [rd_data_pc d1]
+        mockrtc::buffered $::tacky::media::DATA_LOW
+        ::tacky::media sendData d1 abc
+        ::tacky::media sendData d1 def
+        set before [rd_types]
+        update idletasks
+        list $before [rd_types] [mockrtc::sent $dc] \
+            [info exists ::tacky::media::fartc::LowPending(d1)]
+    } -result {{} dataLow {abc def} 0}
+
+test media-rtc-send-low-then-filled-waits-for-libdatachannel \
+    {a buffer that filled between the send and idle gives no dataLow of ours; the real callback still does} \
+    {*}$rd_env -body {
+        set dc [rd_data_pc d1]
+        mockrtc::buffered 0
+        ::tacky::media sendData d1 abc
+        mockrtc::buffered [expr {$::tacky::media::DATA_LOW + 1}]
+        update idletasks
+        set quiet [rd_types]
+        mockrtc::fireDc $dc buffered-amount-low
+        list $quiet [rd_types]
+    } -result {{} dataLow}
+
+test media-rtc-send-on-a-full-buffer-schedules-nothing \
+    {a send that filled the buffer leaves the dataLow to libdatachannel's callback} \
+    {*}$rd_env -body {
+        rd_data_pc d1
+        ::tacky::media sendData d1 abc
+        set pending [info exists ::tacky::media::fartc::LowPending(d1)]
+        update idletasks
+        list $pending [rd_types]
+    } -result {0 {}}
+
+test media-rtc-datalow-of-ours-for-a-channel-gone-is-dropped \
+    {closing the pc before idle cancels the pending dataLow, and one that runs after the channel went is quiet} \
+    {*}$rd_env -body {
+        rd_data_pc d1
+        mockrtc::buffered 0
+        ::tacky::media sendData d1 abc
+        set pending [info exists ::tacky::media::fartc::LowPending(d1)]
+        ::tacky::media closePeer d1
+        update idletasks
+        set afterClose [rd_types]
+        ::tacky::media::fartc::MaybeLow d1
+        list $pending $afterClose [rd_types]
+    } -result {1 {} {}}
+
 test media-rtc-dc-callbacks-after-close-are-dropped \
     {an error or low mark queued for a channel already torn down reaches nobody} \
     {*}$rd_env -body {

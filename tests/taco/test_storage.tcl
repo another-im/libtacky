@@ -571,6 +571,84 @@ test storage-omemo-attach-keys \
         dict get [t storage OmemoAttachKeys] keyedhash
     } -result {ivbytes keybytes}
 
+# -- another account's key row, through its store on disk --------------------
+
+# A cached file is the installation's and its key rows are each account's
+# (file.tcl attachment_key). taco's attachKeyRows answers the other
+# accounts' rows for a hash and attachKeyDrop deletes the ones that matched
+# a file decrypted in place: a built client's through its file module, an
+# account with no client through its .aps opened for the call
+# (AccountStoreKeyRow), so a dormant account is never built for it.
+proc storagetest_put_key_row {data jid hash iv key} {
+    taco_store ::_kr -path [file join $data $jid.aps]
+    try {
+        ::_kr commit [list [::tacky::storage::op_module_put_text \
+            [::_kr account_id $jid] attachment_key $hash \
+            [list [binary encode base64 $iv] [binary encode base64 $key]]]]
+    } finally {
+        ::_kr destroy
+    }
+}
+proc storagetest_key_row {data jid hash} {
+    taco_store ::_kr -path [file join $data $jid.aps]
+    try {
+        return [::_kr module_get_text [::_kr account_id $jid] attachment_key $hash]
+    } finally {
+        ::_kr destroy
+    }
+}
+
+test storage-attach-key-rows-of-dormant-accounts-come-from-their-stores \
+    {a dormant account's key row is read and dropped through its .aps without its client being built; a built one's through its client} \
+    -setup {
+        storagetest_stub_tacky
+        lassign [storagetest_newdirs] cfg data cache
+        taco_type create ::t -media-backend remote -transient 0 \
+            -config-dir $cfg -data-dir $data -cache-dir $cache
+        foreach jid {foo@example.com bar@example.com baz@example.com} { t account add -acc $jid }
+        [t client foo@example.com] file StoreAttachKey h1 ivA keyA
+        storagetest_put_key_row $data bar@example.com h1 ivA keyA
+        storagetest_put_key_row $data baz@example.com h1 ivB keyB
+    } -cleanup {
+        catch {t destroy}
+        storagetest_unstub_tacky
+        file delete -force $cfg
+    } -body {
+        set all [lsort -index 0 -stride 2 [t attachKeyRows h1]]
+        set others [lsort -index 0 -stride 2 [t attachKeyRows h1 foo@example.com]]
+        set none [t attachKeyRows nosuchhash]
+        t attachKeyDrop h1 {ivA keyA} foo@example.com
+        list $all $others $none \
+            built=[expr {[info commands t.client(bar@example.com)] ne ""
+                || [info commands t.client(baz@example.com)] ne ""}] \
+            bar=[storagetest_key_row $data bar@example.com h1] \
+            baz=[expr {[storagetest_key_row $data baz@example.com h1] ne ""}] \
+            foo=[[t client foo@example.com] file AttachKeyRow h1]
+    } -result {{bar@example.com {ivA keyA} baz@example.com {ivB keyB} foo@example.com {ivA keyA}} {bar@example.com {ivA keyA} baz@example.com {ivB keyB}} {} built=0 bar= baz=1 {foo=ivA keyA}}
+
+test storage-attach-key-rows-of-a-dormant-account-without-a-store \
+    {an account with no .aps on disk yet, or any account of a transient taco without a client, has no row to give} \
+    -setup {
+        storagetest_stub_tacky
+        lassign [storagetest_newdirs] cfg data cache
+        taco_type create ::t -media-backend remote -transient 0 \
+            -config-dir $cfg -data-dir $data -cache-dir $cache
+        taco_type create ::tt -media-backend remote
+        foreach jid {foo@example.com bar@example.com} { t account add -acc $jid; tt account add -acc $jid }
+        [t client foo@example.com] file StoreAttachKey h1 ivA keyA
+        [tt client foo@example.com] file StoreAttachKey h1 ivA keyA
+        file delete -force {*}[glob -nocomplain [file join $data bar@example.com.aps*]]
+    } -cleanup {
+        catch {t destroy}
+        catch {tt destroy}
+        storagetest_unstub_tacky
+        file delete -force $cfg
+    } -body {
+        list [t attachKeyRows h1 foo@example.com] [tt attachKeyRows h1 foo@example.com] \
+            [file exists [file join $data bar@example.com.aps]] \
+            [lsort -index 0 -stride 2 [tt attachKeyRows h1]]
+    } -result {{} {} 0 {foo@example.com {ivA keyA}}}
+
 # -- SealAttachFile (the actual attachment crypto) --------------------------
 
 test storage-seal-attach-file-roundtrip \

@@ -1261,6 +1261,31 @@ test https-other-failures-carry-no-certificate {a failure that is not a certific
     list [status $d] [dict exists $d certificate]
 } -result {0 0}
 
+# Without the TLS server: the handshake against a peer that speaks no TLS,
+# and the trust options a tls_overrides list gives the dialled host.
+test https-peer-without-tls-fails-the-handshake {an https peer that closes on the ClientHello, or answers it in plain HTTP, ends the transfer in the handshake's error, with no certificate report} -constraints tackytls -setup reset -body {
+    set closes [srv_new {none}]
+    set plain [srv_new [list [list noread 300]]]
+    set d1 [run [list url https://127.0.0.1:$closes/x]]
+    set d2 [run [list url https://127.0.0.1:$plain/x timeout_ms 150]]
+    list [status $d1] [expr {[err $d1] ne ""}] [dict exists $d1 certificate] \
+        [srv_accepts $closes] [status $d2] [err $d2] [dict exists $d2 certificate]
+} -result {0 1 0 1 0 timeout 0}
+
+test http-trust-options-of-the-dialled-host {the tls_overrides entry for the host, matched without case, gives its -pin and -ignore-until; empty fields and other hosts give nothing} -body {
+    set o [list \
+        [dict create sha256 AA:BB] \
+        [dict create host other.test sha256 11:22 ignore_until 5] \
+        [dict create host Up.Example sha256 AA:BB ignore_until 1700000000] \
+        [dict create host up.example sha256 CC:DD] \
+        [dict create host pinonly.test sha256 EE:FF ignore_until ""] \
+        [dict create host exception.test sha256 "" ignore_until 42] \
+        [dict create host bare.test]]
+    lmap h {UP.EXAMPLE pinonly.test exception.test bare.test nowhere.test} {
+        ::tacky::http::TrustOptions $o $h
+    }
+} -result {{-pin AA:BB -ignore-until 1700000000} {-pin EE:FF} {-ignore-until 42} {} {}}
+
 if {[info exists tlsPipe]} { catch {close $tlsPipe} }
 file delete $tlsCert
 
