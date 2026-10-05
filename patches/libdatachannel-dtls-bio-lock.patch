@@ -1,0 +1,27 @@
+libdatachannel 0.24.3, src/impl/dtlstransport.cpp (the OpenSSL DtlsTransport):
+doRecv wrote each incoming record into the SSL's input memory BIO without
+the SSL mutex, while start() runs the first SSL_do_handshake, which reads
+that BIO, under it. A peer whose first DTLS flight arrives while our start()
+is in its handshake (on a loopback both sides start within a millisecond)
+raced it, and the handshake failed at once with "Handshake failed: fatal I/O
+error" -- one group-call leg in ten against the integration servers, the
+other side then waiting 30 s on a connection that was already dead. The
+write now takes the mutex. Applied by the Makefile to a copy of the submodule.
+
+--- a/src/impl/dtlstransport.cpp
++++ b/src/impl/dtlstransport.cpp
+@@ -946,7 +946,13 @@
+ 			if (demuxMessage(message))
+ 				continue;
+ 
+-			BIO_write(mInBio, message->data(), int(message->size()));
++			{
++				// The handshake start() runs reads this BIO under the same
++				// mutex; written unlocked, a record arriving during start()
++				// raced it and failed the handshake ("fatal I/O error").
++				std::lock_guard lock(mSslMutex);
++				BIO_write(mInBio, message->data(), int(message->size()));
++			}
+ 
+ 			if (state() == State::Connecting) {
+ 				// Continue the handshake
