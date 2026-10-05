@@ -23,7 +23,7 @@ namespace eval ::tacky::redact {
     # is the user's, and under OMEMO plaintext the server never sees. A
     # value is read as the word of a Tcl list it is (`word`), whatever
     # braces or backslashes it holds.
-    variable secretKeys {secret|password|passphrase|pin|token|fast_token|oauth_token|oauth_refresh_token|access_token|refresh_token|client_secret|oauth_client_secret|code_verifier|code(?!\s+(?:ok|error|return|break|continue)\M)|key|deviceKey|body|desc}
+    variable secretKeys {secret|password|passphrase|pin|token|preauth|fast_token|oauth_token|oauth_refresh_token|access_token|refresh_token|client_secret|oauth_client_secret|code_verifier|code(?!\s+(?:ok|error|return|break|continue)\M)|key|deviceKey|body|desc}
 }
 
 # The one redaction of an aesgcm:// URL (XEP-0454 §4, ROBOTS.md §6), for
