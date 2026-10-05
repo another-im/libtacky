@@ -146,7 +146,11 @@ snit::type taco_tags {
     tackymethod select {args} {
         set id [IdArg select $args]
         if {[$self Find $id] eq ""} { error "no such tag: $id" }
-        if {$id eq [$self ActiveId]} { return "" }
+        # Against the id kept, not ActiveId's fallback: choosing all while
+        # the kept id names a tag removed elsewhere must replace it, or that
+        # tag would come back in front when another device restores it.
+        set kept [$self Setting $ACTIVE_KEY]
+        if {$id eq $kept || ($kept eq "" && $id eq "all")} { return "" }
         $taco setting set -key $ACTIVE_KEY -value $id
         $self Emit
         return ""
@@ -159,8 +163,23 @@ snit::type taco_tags {
         array set opts $args
         set name [string trim $opts(-name)]
         if {$name eq ""} { error "tags set needs -name" }
-        set filter [$self Normalize $opts(-filter) 1]
         set id $opts(-id)
+        set given $opts(-filter)
+        if {[catch {dict size $given}]} { error "tags set: -filter is not a dict" }
+        # The criteria another device's newer client wrote into the tag
+        # being changed: this version can neither apply nor edit them, so
+        # they stay as they came whether the host sends them back (the
+        # filter as `list` gave it) or leaves them out.
+        set foreign {}
+        if {$id ne "" && [set at [$self CustomIndex $id]] >= 0} {
+            dict for {key value} [dict get [lindex $Custom $at] filter] {
+                if {$key ni $FILTER_KEYS} {
+                    dict set foreign $key $value
+                    dict unset given $key
+                }
+            }
+        }
+        set filter [dict merge [$self Normalize $given 1] $foreign]
         if {$id eq ""} {
             set id [$self NewId]
             lappend Custom [dict create id $id name $name filter $filter]
@@ -253,8 +272,13 @@ snit::type taco_tags {
                 accounts {
                     set accounts {}
                     foreach a $value {
-                        set a [NormJid $a]
-                        if {$a ne "" && $a ni $accounts} { lappend accounts $a }
+                        # What is no JID stays (lowercased) and names no
+                        # account, so the tag shows nothing of it; dropped,
+                        # it would leave a list that names no account and
+                        # so every account's chats.
+                        set n [NormJid $a]
+                        if {$n eq ""} { set n [string tolower [string trim $a]] }
+                        if {$n ne "" && $n ni $accounts} { lappend accounts $n }
                     }
                     if {[llength $accounts]} { dict set out accounts $accounts }
                 }
@@ -314,7 +338,7 @@ snit::type taco_tags {
         }
         if {[dict exists $filter jid] && [dict get $filter jid] ne ""} {
             regsub {\?join$} [dict get $entry jid] {} bare
-            if {![string match -nocase [dict get $filter jid] $bare]} { return 0 }
+            if {![string match -nocase [Glob [dict get $filter jid]] $bare]} { return 0 }
         }
         if {[dict exists $filter groups] && [llength [dict get $filter groups]]} {
             set mine [expr {[dict exists $entry groups] ? [dict get $entry groups] : {}}]
@@ -333,6 +357,13 @@ snit::type taco_tags {
 
     proc AsBool {value} {
         expr {[string is boolean -strict $value] && $value}
+    }
+
+    # The pattern for `string match` in which only * and ? are wildcards,
+    # as the hosts' mirror reads it: [ ] and \ stand for themselves, so an
+    # XEP-0106 escaped JID (a\40b@gateway) matches itself.
+    proc Glob {pattern} {
+        string map {\\ \\\\ [ \\[ ] \\]} $pattern
     }
 
     # -- persistence and sync -------------------------------------------

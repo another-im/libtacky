@@ -10919,7 +10919,7 @@ The display filters a tag is made of, each optional and all of them required to 
 |---|---|---|---|
 | `accounts` | `list<``jid``>` | no | Only chats of these accounts (bare JIDs); absent or empty for any account. |
 | `groups` | `list<``string``>` | no | Only chats whose roster item is in at least one of these roster groups. |
-| `jid` | `string` | no | A glob the chat's bare JID must match, case-insensitively: `*@example.com`, `*@conference.*`, `alice@*`. |
+| `jid` | `string` | no | A glob the chat's bare JID must match, case-insensitively: `*@example.com`, `*@conference.*`, `alice@*`. Only `*` (any run) and `?` (any one character) are wildcards; every other character, `[`, `]` and `\` among them, stands for itself. |
 | `kind` | `string` | no | `chat` for private chats (a contact or a room PM), `muc` for group chats; absent for both. |
 | `muted` | `bool` | no | Only muted chats (true) or only chats that are not muted (false); absent for both. |
 | `unread` | `bool` | no | Only chats with unread messages (true) or only chats with none (false); absent for both. |

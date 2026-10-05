@@ -94,7 +94,7 @@ snit::type taco_tagsync {
 
     # An identity made after the read: the list could not be sealed then.
     method OnIdentity {args} {
-        if {$Ready && [$Taco tags ts] > 0} { $self publish }
+        if {$Ready && $Taco ne "" && [$Taco tags ts] > 0} { $self publish }
     }
 
     # The node as read: the item applied when newer; ours published when the

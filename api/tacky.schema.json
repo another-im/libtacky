@@ -1298,7 +1298,7 @@
       "fields": {
         "accounts": {"type": "list<jid>", "doc": "Only chats of these accounts (bare JIDs); absent or empty for any account."},
         "groups": {"type": "list<string>", "doc": "Only chats whose roster item is in at least one of these roster groups."},
-        "jid": {"type": "string", "doc": "A glob the chat's bare JID must match, case-insensitively: `*@example.com`, `*@conference.*`, `alice@*`."},
+        "jid": {"type": "string", "doc": "A glob the chat's bare JID must match, case-insensitively: `*@example.com`, `*@conference.*`, `alice@*`. Only `*` (any run) and `?` (any one character) are wildcards; every other character, `[`, `]` and `\\` among them, stands for itself."},
         "kind": {"type": "string", "doc": "`chat` for private chats (a contact or a room PM), `muc` for group chats; absent for both."},
         "muted": {"type": "bool", "doc": "Only muted chats (true) or only chats that are not muted (false); absent for both."},
         "unread": {"type": "bool", "doc": "Only chats with unread messages (true) or only chats with none (false); absent for both."}
