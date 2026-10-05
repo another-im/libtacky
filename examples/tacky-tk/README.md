@@ -6,7 +6,7 @@ web page, a Swift app) drives the same library through the same methods
 and events, and this one does it in Tacky's own language with nothing in
 the way. It shows the accounts, the chat list and a conversation, and sends
 text. Calls, files, rooms, OMEMO and settings are each a method away in the
-same style; libtacky's `schema/tacky.schema.json` names them all (docs/API.md).
+same style; libtacky's `schema/tacky.schema.json` names them all (HANDBOOK.md, docs/API.md).
 
 `tacky-tk.tcl` is the whole client. `test.tcl` is its smoke test.
 

@@ -1,4 +1,4 @@
-"""Load, validate and write schema/tacky.schema.json (docs/ROBOTS.md, the wire contract).
+"""Load, validate and write schema/tacky.schema.json (ROBOTS.md, the wire contract).
 
     python3 tools/api/schema.py            validate; print the counts
     python3 tools/api/schema.py --format   rewrite the file in canonical form

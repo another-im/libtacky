@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Check schema/tacky.schema.json against the Tcl that implements it and the hosts
-that call it (docs/ROBOTS.md).
+that call it (ROBOTS.md).
 
     python3 tools/api/check.py [--workspace DIR] [--client NAME=DIR ...]
 

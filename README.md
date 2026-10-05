@@ -38,9 +38,11 @@ changes may still be made before 1.0. Licence GPL-3.0 (`LICENSE`); the clients a
 *code*: lines of code, without blank lines, comments and generated files; the total counts the components alone, by language in its second column, and leaves the *everything else* row out. *tests*: the lines of test code that exercise the component (tools/stats.py's `COMPONENTS` and `TEST_RULES` say which go where). The total and the summary count the library alone, its Tcl, C, C++ and Rust and their tests; the *everything else* row is shown but not counted. *coverage*: Tcl the procedures of lib/ some suite called, Rust and C the lines run, from the `make coverage-all` run on 2026-10-05, commit not recorded.
 <!-- /stats:architecture -->
 
-The architecture in brief: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-The wire reference is generated into [docs/API.md](docs/API.md). Rules for
-AI agents working here: [docs/ROBOTS.md](docs/ROBOTS.md).
+The handbook of the API a host speaks: [HANDBOOK.md](HANDBOOK.md) (how to
+run the backend, every module's signatures, the guides); the same contract as
+tables: [docs/API.md](docs/API.md). The architecture in brief and the rules for AI
+agents working here: [ROBOTS.md](ROBOTS.md). The handbook's prose is under
+`docs/`.
 
 ## Supported features
 
@@ -312,7 +314,7 @@ them). `HOST=1` runs a target on the host anyway.
 | `make host-swift` | on a Mac: `AnotherTacky.xcframework` and `TackyWire.swift` |
 | `make docker-windows` | from the host: `dist/libtacky-win.a` (MinGW-w64) and `dist/libtacky_webrtc-win.dll` in the Windows image (`docker/windows.Dockerfile`) |
 | `make gen-api`, `make check-api` | regenerate / check everything generated from the schema |
-| `make docs` | `docs/API.md` and `docs/DOC.md` (the handbook: how to run the backend, every module's signatures, the guides), the README's generated sections and the Rust API docs (rustdoc, not committed) |
+| `make docs` | `HANDBOOK.md` and `docs/API.md` (the handbook: how to run the backend, every module's signatures, the guides), the README's generated sections and the Rust API docs (rustdoc, not committed) |
 | `make help` | every target, and where each one runs |
 
 A host links `embed/tacky.h`:

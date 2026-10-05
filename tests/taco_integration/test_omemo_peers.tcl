@@ -32,7 +32,7 @@ namespace eval ::test::omemo_peer_int {
     variable OWNER "omemob@example.local"
     variable PEER  "omemoa@example.local"
 
-    variable DEVICELIST "eu.siacs.conversations.axolotl.device_list"
+    variable DEVICELIST "eu.siacs.conversations.axolotl.devicelist"
     variable BUNDLES    "eu.siacs.conversations.axolotl.bundles"
     variable NS_PUBSUB  "http://jabber.org/protocol/pubsub"
     variable NS_OWNER   "http://jabber.org/protocol/pubsub#owner"

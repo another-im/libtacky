@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests of the API tools themselves (docs/ROBOTS.md).
+"""Tests of the API tools themselves (ROBOTS.md).
 
     python3 tools/api/test_tools.py [-v]
 
@@ -293,8 +293,8 @@ if __name__ == '__main__':
 
 
 class GenDoc(unittest.TestCase):
-    """docs/DOC.md: the handbook names every module, every public method as a
-    signature line and every event, in the order docs/DOC/order gives."""
+    """HANDBOOK.md: the handbook names every module, every public method as a
+    signature line and every event, in the order docs/order gives."""
 
     @classmethod
     def setUpClass(cls):

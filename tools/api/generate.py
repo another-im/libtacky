@@ -42,7 +42,7 @@ GENERATORS += [gen_cpp.HEADER, gen_cpp.SOURCE, gen_java, gen_surface.QT, gen_sur
 import gen_tcl  # noqa: E402
 GENERATORS.append(gen_tcl)
 # The human-readable reference, docs/API.md in this repository, and the
-# handbook, docs/DOC.md (signatures from the schema, prose from docs/DOC/).
+# handbook, HANDBOOK.md (signatures from the schema, prose from docs/).
 import gen_docs  # noqa: E402
 import gen_doc  # noqa: E402
 GENERATORS += [gen_docs, gen_doc]

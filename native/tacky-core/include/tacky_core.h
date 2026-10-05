@@ -5,7 +5,7 @@
  * tacky_ffi.h, and this file follows its doc comments. Keep the two
  * in step when either changes.
  *
- * Two calls, one word about the disk, and a lifecycle. A host speaks the frames of ARCHITECTURE.md
+ * Two calls, one word about the disk, and a lifecycle. A host speaks the frames of ROBOTS.md (Architecture)
  * §2.1 to the module "core":
  *
  *   request  ["core","method",{args}]          notify, no reply

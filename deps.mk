@@ -1216,7 +1216,7 @@ doc: check-headers
 ##   coverage section only from a finished run named by STATS_COV (e.g.
 ##   `make stats STATS_COV=_build/cov` after coverage-all), so a tree whose
 ##   README is current is left unchanged whatever an old COV_DIR holds
-## docs: every generated document at once -- gen-api (docs/API.md, the
+## docs: every generated document at once -- gen-api (docs/API.md, HANDBOOK.md, the
 ##   dispatch table, the surfaces, the bindings of each client beside this
 ##   checkout), doc (rustdoc of the three crates into
 ##   $(CARGO_TARGET_DIR)/doc, never committed; it checks tacky_ffi.h first)

@@ -111,7 +111,7 @@ Verona', 1)}
     $db eval {INSERT INTO pep_items(account_id, publisher, node, item_id, payload, at) VALUES
         ($a, 'foo@example.com', $bf_NS_BOOKMARKS, 'play@rooms.example.com', @bm, 1),
         ($a, 'foo@example.com', $bf_NS_NICK, 'current', @nick, 1),
-        ($a, 'foo@example.com', 'eu.siacs.conversations.axolotl.device_list', 'current', @axolotl, 1),
+        ($a, 'foo@example.com', 'eu.siacs.conversations.axolotl.devicelist', 'current', @axolotl, 1),
         ($a, 'foo@example.com', 'urn:example:blob', 'x', @blob, 7),
         ($a, 'romeo@montague.net', $bf_NS_NICK, 'current', @romy, 1)}
     foreach {module key value} {
