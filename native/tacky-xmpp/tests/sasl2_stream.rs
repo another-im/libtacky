@@ -470,6 +470,43 @@ fn a_resume_goes_inline_and_a_resumed_stream_is_ready_at_once() {
     assert_eq!(s.resume_id(), Some("resume-2"));
 }
 
+/// A server with SASL2 but neither inline SM nor Bind 2 (no SASL2-SM or
+/// Bind 2 module) is never asked about the resume in the `<authenticate/>`,
+/// so a `<success/>` that binds nothing has not refused it: the resume goes
+/// out on its own once the post-authentication features offer `<sm/>`, and
+/// a connection lost before then keeps the id.
+#[test]
+fn a_resume_the_sasl2_offer_had_no_room_for_goes_out_after_the_success() {
+    let offer = format!(
+        "{}<stream:features>\
+         <authentication xmlns='{SASL2}'><mechanism>PLAIN</mechanism></authentication>\
+         </stream:features>",
+        header()
+    );
+    let resume = Resume { id: "sid-1".into(), inbound_h: 7, sent_h: 0 };
+    let mut s = stream(creds()).with_resume(resume);
+    let (_, written) = drive(&mut s, &[offer], 0);
+    assert!(written[0].is("authenticate", SASL2));
+    assert!(written[0].get_child("resume", SM).is_none(), "the offer had no inline <sm/>");
+
+    let success = format!(
+        "<success xmlns='{SASL2}'><authorization-identifier>me@example.com</authorization-identifier></success>"
+    );
+    let (events, _) = drive(&mut s, &[success], 0);
+    assert!(events.is_empty(), "{events:?}");
+    assert!(!s.resume_refused(), "nobody was asked about the resume");
+
+    let feats = format!("<stream:features><bind xmlns='{BIND}'/><sm xmlns='{SM}'/></stream:features>");
+    let (events, written) = drive(&mut s, &[feats], 0);
+    assert!(events.is_empty(), "{events:?}");
+    assert_eq!(written.len(), 1, "{written:?}");
+    assert!(written[0].is("resume", SM), "{written:?}");
+    assert_eq!(written[0].attr("previd"), Some("sid-1"));
+    assert_eq!(written[0].attr("h"), Some("7"));
+    assert!(!s.resume_refused());
+    assert_eq!(s.inbound_h(), 7, "the old stream's count stands until the server answers");
+}
+
 #[test]
 fn a_server_without_sasl2_gets_the_rfc_6120_login() {
     let mut s = stream(creds());

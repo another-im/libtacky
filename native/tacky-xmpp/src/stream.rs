@@ -351,6 +351,11 @@ pub struct Stream {
     /// default -- see [`Stream::with_allow_plain`].
     allow_plain: bool,
     mechanism: Option<Box<dyn Mechanism + Send>>,
+    /// The session to resume ([`Stream::with_resume`]), until the server has
+    /// answered for it: resumed it, refused it, or bound afresh. A SASL2
+    /// `<success/>` that was not asked about it (no inline `<sm/>`, so no
+    /// inline `<resume/>`) and bound nothing leaves it here for the
+    /// post-authentication features.
     resume: Option<Resume>,
     /// `<resume/>` has been written -- on its own after SASL, or inline in
     /// a SASL2 `<authenticate/>` -- and the answer (`<resumed/>`,
@@ -1953,7 +1958,13 @@ impl Stream {
         }
         // Not resumed, whether the server said `<failed/>` or said nothing:
         // the session we asked about is gone, and its count with it (§5).
-        if self.resume.take().is_some() {
+        // That holds only if we asked (an inline `<resume/>` went out) or the
+        // server bound afresh, which ends the old session either way. A
+        // server whose `<inline/>` had no `<sm/>` was never asked: the
+        // resume is kept for the post-authentication features, which send
+        // the RFC 6120 `<resume/>` when they offer `<sm/>` (XEP-0198 §5).
+        let asked = self.resume_sent || el.get_child("bound", NS_BIND2).is_some();
+        if asked && self.resume.take().is_some() {
             self.failed_h = el
                 .get_child("failed", NS_SM)
                 .and_then(|f| f.attr("h"))
