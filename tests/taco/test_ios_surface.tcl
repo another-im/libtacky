@@ -82,10 +82,14 @@ proc isArgs {module method} {
         account/invalidate_fast_token { return [list acc $A] }
         account/link_device         { return [list acc $A timeout 500] }
         account/list                { return [list enabled 1] }
+        account/oauth_begin         { return {acc carol@127.0.0.1 client_name Tacky} }
+        account/oauth_finish        { return [list acc $A code c0de state st4te] }
         account/unregister          { return [list acc $A] }
         adhoc/execute               { return [list acc $A jid sip.example.com node register] }
         adhoc/list                  { return [list acc $A jid sip.example.com] }
         author/get                  { return [list acc $A chat $P] }
+        autotrust/enabled           { return [list acc $A] }
+        autotrust/set_enabled       { return [list acc $A enabled 1] }
         avatar/data                 { return [list acc $A hash 0123456789abcdef] }
         avatar/disable              { return [list acc $A] }
         avatar/publish              { return [list acc $A type image/png \
@@ -93,14 +97,17 @@ proc isArgs {module method} {
                                                    data [binary encode base64 "not a png"]] }
         blocking/block              { return [list acc $A jid $P] }
         blocking/list               { return [list acc $A] }
+        blocking/report             { return [list acc $A jid spam@example.com reason spam text hi] }
         blocking/supported          { return [list acc $A] }
         blocking/unblock            { return [list acc $A jid $P] }
         blocking/unblock_all        { return [list acc $A] }
+        bookmarks/pin               { return [list acc $A jid $R pinned 1] }
         calls/hide                  { return [list acc $A chat $P timestamp 1] }
         calls/history               { return [list acc $A limit 50] }
         calls/list                  { return [list acc $A] }
         calls/set_hold              { return [list acc $A sid nosuchcall on 1] }
         calls/set_mute              { return [list acc $A sid nosuchcall on 1 media audio] }
+        calls/set_screen_share      { return [list acc $A sid nosuchcall enabled 1] }
         calls/start                 { return [list acc $A to $P video 0] }
         caps/server_features        { return [list acc $A] }
         caps/server_identities      { return [list acc $A] }
@@ -108,6 +115,13 @@ proc isArgs {module method} {
         captcha/answer              { return [list acc $A id nosuchchallenge values {ocr abc}] }
         chatlist/get                { return [list acc $A] }
         chats/drafts                { return [list acc $A] }
+        chats/pin_message           { return [list acc $A jid $P timestamp 1] }
+        chats/pinned_messages       { return [list acc $A jid $P] }
+        chats/unpin_message         { return [list acc $A jid $P timestamp 1] }
+        clients/list                { return [list acc $A] }
+        clients/revoke              { return [list acc $A id nosuchclient] }
+        ephemeral/get_timer         { return [list acc $A jid $P] }
+        ephemeral/set_timer         { return [list acc $A jid $P seconds 86400] }
         gateway/prompt              { return [list acc $A jid sms.example.com] }
         gateway/translate           { return [list acc $A jid sms.example.com address +15550100] }
         http/download               { return {id d1 url http://127.0.0.1:1/x} }
@@ -127,7 +141,20 @@ proc isArgs {module method} {
         message/rawxml              { return [list acc $A chat $P timestamp 1] }
         message/search              { return [list acc $A chat $P query hello limit 30 \
                                                    tag search source local] }
+        message/send_contact        { return [list acc $A jid $P contact_jid carol@example.com name Carol] }
+        message/send_location       { return [list acc $A jid $P lat 52.52 lon 13.40 accuracy 20 text Berlin] }
         message/upload_slot         { return [list acc $A chat $P name a.png size 10 mime image/png] }
+        muc/create_invite_link      { return [list acc $A jid $R expires 3600 reusable 1] }
+        muc/join_by_link            { return [list acc $A uri "xmpp:$R?join;token=t0k" nick me] }
+        muc/revoke_invite_link      { return [list acc $A jid $R token t0k] }
+        mucsub/subscribe            { return [list acc $A jid $R nick Alice] }
+        mucsub/subscribe_user       { return [list acc $A jid $R user_jid $P nick Bob] }
+        mucsub/subscribed           { return [list acc $A jid $R] }
+        mucsub/subscribers          { return [list acc $A jid $R] }
+        mucsub/subscriptions        { return [list acc $A] }
+        mucsub/supported            { return [list acc $A jid $R] }
+        mucsub/unsubscribe          { return [list acc $A jid $R] }
+        mucsub/unsubscribe_user     { return [list acc $A jid $R user_jid $P] }
         nick/get                    { return [list acc $A jid $P] }
         nick/publish                { return [list acc $A nick Alice] }
         nick/set                    { return [list acc $A nick Alice] }
@@ -135,9 +162,14 @@ proc isArgs {module method} {
         omemo/device_id             { return [list acc $A] }
         omemo/device_label          { return [list acc $A jid $A device 1] }
         omemo/is_enabled            { return [list acc $A jid $P] }
+        omemo/mode                  { return [list acc $A jid $P] }
         omemo/own_fingerprint       { return [list acc $A] }
         omemo/reset_sessions        { return [list acc $A jid $P] }
+        omemo/set_mode              { return [list acc $A jid $P mode auto] }
         omemo/trust_list            { return [list acc $A jid $P] }
+        polls/close                 { return [list acc $A jid $P id p1] }
+        polls/send                  { return [list acc $A jid $P question Lunch? options {pizza sushi} multiple 0] }
+        polls/vote                  { return [list acc $A jid $P id p1 choices 1] }
         presence/get                { return [list acc $A jid $P] }
         presence/is_online          { return [list acc $A jid $P] }
         presence/own                { return [list acc $A] }
@@ -145,11 +177,13 @@ proc isArgs {module method} {
         presence/set                { return [list acc $A show available status "at work"] }
         push/supported              { return [list acc $A] }
         register/form               { return {token 1} }
+        register/invite             { return [list acc $A] }
         register/media              { return {token 1 var url} }
         roster/accept_invite        { return [list acc $A uri "xmpp:someone@example.com?roster;preauth=abc"] }
         roster/preapprove           { return [list acc $A jid $P] }
         roster/get                  { return [list acc $A] }
         roster/invite               { return [list acc $A] }
+        roster/last_activity        { return [list acc $A jid $P] }
         search/form                 { return [list acc $A service vjud.example.com] }
         search/services             { return [list acc $A] }
         search/submit               { return [list acc $A service vjud.example.com \
@@ -159,6 +193,14 @@ proc isArgs {module method} {
         setting/ignore_certificate_errors { return {host sso.example.com} }
         setting/trust_certificate   { return [list host sso.example.com sha256 [string repeat AB 32]] }
         setting/untrust_certificate { return {host sso.example.com} }
+        spaces/create               { return [list acc $A name Friends] }
+        spaces/join                 { return [list acc $A jid space@example.com] }
+        spaces/leave                { return [list acc $A jid space@example.com] }
+        spaces/list                 { return [list acc $A] }
+        stickers/import_pack        { return [list acc $A uri "xmpp:pubsub.example.com?;node=stickers"] }
+        stickers/packs              { return [list acc $A] }
+        stickers/remove_pack        { return [list acc $A id pack1] }
+        stickers/send               { return [list acc $A jid $P pack_id pack1 sticker_id s1] }
         storage/cancel_pending      { return {} }
         storage/clear_device_key    { return {} }
         storage/clear_pin           { return {} }
@@ -177,10 +219,17 @@ proc isArgs {module method} {
         storage/set_pin             { return [list pin 123456 deviceKey [binary encode base64 [string repeat k 32]]] }
         storage/status              { return {} }
         storage/unlock              { return [list pin 123456 deviceKey [binary encode base64 [string repeat k 32]]] }
+        stories/delete              { return [list acc $A id s1] }
+        stories/list                { return [list acc $A jid $P] }
+        stories/mark_viewed         { return [list acc $A jid $P id s1] }
+        stories/publish             { return [list acc $A path $::isDir/story.jpg caption hi expires 60] }
         vcard/clear_name            { return [list acc $A] }
         vcard/fetch                 { return [list acc $A jid $P] }
         vcard/get                   { return [list acc $A] }
         vcard/set_name              { return [list acc $A fn "Alice A" given Alice family A nickname Alice] }
+        webxdc/send_app             { return [list acc $A jid $P path $::isDir/app.xdc] }
+        webxdc/send_update          { return [list acc $A jid $P app_id m1 payload {{"a":1}}] }
+        webxdc/updates              { return [list acc $A jid $P app_id m1 since 0] }
     }
     # Deliberately not a silent default: an unargued request is usually a new
     # entry in qt_surface.tcl that nobody taught this file about, and guessing
@@ -212,6 +261,15 @@ proc isScalarReplies {} {
         storage/request_encrypt storage/set_autolock storage/set_device_key
         storage/set_pin storage/status storage/unlock storage/destroy
         vcard/clear_name
+        autotrust/set_enabled blocking/report bookmarks/pin calls/set_screen_share
+        clients/revoke ephemeral/set_timer message/send_contact
+        message/send_location muc/create_invite_link muc/join_by_link
+        muc/revoke_invite_link mucsub/subscribe mucsub/subscribe_user
+        mucsub/unsubscribe mucsub/unsubscribe_user omemo/mode omemo/set_mode
+        polls/close polls/send polls/vote register/invite spaces/create
+        spaces/join spaces/leave stickers/import_pack stickers/remove_pack
+        stickers/send stories/delete stories/mark_viewed stories/publish
+        webxdc/send_app webxdc/send_update
     }
 }
 
@@ -316,7 +374,7 @@ test ios-surface-requests-all-answered \
             return "unanswered: [join $silent {, }]"
         }
         return "all $answered answered"
-    } -result {all 104 answered}
+    } -result {all 153 answered}
 
 test ios-surface-no-internal-errors \
     {an error reply names a condition, not a Tcl internal} \

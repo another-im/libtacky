@@ -24,6 +24,8 @@ namespace eval ::iossurface {
     request  account    invalidate_fast_token
     request  account    link_device
     request  account    list
+    request  account    oauth_begin
+    request  account    oauth_finish
     notify   account    remove
     notify   account    set
     request  account    trust_certificate
@@ -32,6 +34,8 @@ namespace eval ::iossurface {
     request  adhoc      execute
     request  adhoc      list
     request  author     get
+    request  autotrust  enabled
+    request  autotrust  set_enabled
     request  avatar     data
     request  avatar     disable
     request  avatar     publish
@@ -39,9 +43,11 @@ namespace eval ::iossurface {
     notify   avatar     visible
     request  blocking   block
     request  blocking   list
+    request  blocking   report
     request  blocking   supported
     request  blocking   unblock
     request  blocking   unblock_all
+    request  bookmarks  pin
     notify   calls      accept
     notify   calls      hangup
     request  calls      hide
@@ -50,6 +56,7 @@ namespace eval ::iossurface {
     notify   calls      reject
     request  calls      set_hold
     request  calls      set_mute
+    request  calls      set_screen_share
     notify   calls      set_video
     request  calls      start
     request  caps       server_features
@@ -63,12 +70,19 @@ namespace eval ::iossurface {
     notify   chats      draft
     request  chats      drafts
     notify   chats      mute
+    request  chats      pin_message
+    request  chats      pinned_messages
     notify   chats      unmute
+    request  chats      unpin_message
+    request  clients    list
+    request  clients    revoke
     notify   conn       network_changed
     notify   conn       pull
     notify   conn       resume
     notify   conn       set_active
     notify   conn       suspend
+    request  ephemeral  get_timer
+    request  ephemeral  set_timer
     request  gateway    prompt
     request  gateway    translate
     notify   http       cancel
@@ -101,8 +115,21 @@ namespace eval ::iossurface {
     notify   message    retry_upload
     request  message    search
     notify   message    send
+    request  message    send_contact
     notify   message    send_file
+    request  message    send_location
     request  message    upload_slot
+    request  muc        create_invite_link
+    request  muc        join_by_link
+    request  muc        revoke_invite_link
+    request  mucsub     subscribe
+    request  mucsub     subscribe_user
+    request  mucsub     subscribed
+    request  mucsub     subscribers
+    request  mucsub     subscriptions
+    request  mucsub     supported
+    request  mucsub     unsubscribe
+    request  mucsub     unsubscribe_user
     request  nick       get
     request  nick       publish
     request  nick       set
@@ -110,6 +137,7 @@ namespace eval ::iossurface {
     request  omemo      device_id
     request  omemo      device_label
     request  omemo      is_enabled
+    request  omemo      mode
     request  omemo      own_fingerprint
     notify   omemo      prepare_chat
     notify   omemo      pull
@@ -117,8 +145,12 @@ namespace eval ::iossurface {
     notify   omemo      set_blind_trust
     notify   omemo      set_device_label
     notify   omemo      set_enabled
+    request  omemo      set_mode
     notify   omemo      trust
     request  omemo      trust_list
+    request  polls      close
+    request  polls      send
+    request  polls      vote
     request  presence   get
     request  presence   is_online
     request  presence   own
@@ -130,6 +162,7 @@ namespace eval ::iossurface {
     notify   register   cancel
     notify   register   connect
     request  register   form
+    request  register   invite
     request  register   media
     notify   register   submit
     request  roster     accept_invite
@@ -139,6 +172,7 @@ namespace eval ::iossurface {
     request  roster     get
     request  roster     invite
     notify   roster     item
+    request  roster     last_activity
     request  roster     preapprove
     notify   roster     remove
     notify   roster     request
@@ -152,6 +186,14 @@ namespace eval ::iossurface {
     notify   setting    set
     request  setting    trust_certificate
     request  setting    untrust_certificate
+    request  spaces     create
+    request  spaces     join
+    request  spaces     leave
+    request  spaces     list
+    request  stickers   import_pack
+    request  stickers   packs
+    request  stickers   remove_pack
+    request  stickers   send
     request  storage    cancel_pending
     request  storage    clear_device_key
     request  storage    clear_pin
@@ -171,10 +213,17 @@ namespace eval ::iossurface {
     request  storage    status
     notify   storage    touch
     request  storage    unlock
+    request  stories    delete
+    request  stories    list
+    request  stories    mark_viewed
+    request  stories    publish
     request  vcard      clear_name
     request  vcard      fetch
     request  vcard      get
     request  vcard      set_name
+    request  webxdc     send_app
+    request  webxdc     send_update
+    request  webxdc     updates
     }
 
     # Recorded by hand: what a contract promises the app before it calls it.
