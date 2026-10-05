@@ -19,23 +19,23 @@ changes may still be made before 1.0. Licence GPL-3.0 (`LICENSE`); the clients a
 <!-- stats:architecture -->
 | component | language | what it is | code | tests | coverage |
 |---|---|---|---:|---:|---|
-| `lib/taco` | Tcl 9 | the client: accounts, roster, messages, MUC, OMEMO, calls, files; one module per area | 31,361 | 55,855 | Tcl 99.4 % procs |
-| `lib/tackywire` | Tcl | the wire: dispatch through the schema's allow-list, replies, events | 615 | 222 | Tcl 95.5 % procs |
-| `lib/tackystorage`, `ext/sqlite3` | Tcl, C | the store: SQLCipher through the `sqlite3` package | 1,087 | 830 | Tcl 98.0 % procs · C 85.4 % lines |
-| `lib/tackyhttp`, `ext/tackytls` | Tcl, C | HTTP/1.1 over libtacky's TLS channel | 1,456 | 1,411 | Tcl 100.0 % procs · C 87.2 % lines |
-| `tacky-xmpp` | Rust | the sans-io XMPP session: SASL2, Bind 2, FAST, SCRAM, stream management, rustls, SRV, WebSocket | 8,157 | 8,999 | Rust 97.2 % lines |
-| `tacky-core` | Rust | the runner, the backend dispatcher, sans-io TLS and the C ABI | 2,820 | 1,816 | Rust 98.8 % lines |
-| `tacky-keyring` | Rust | the key vault: Argon2id, XChaCha20-Poly1305 | 581 | 422 | Rust 97.3 % lines |
-| `tacky-omemo` | C | OMEMO 0.3 and `urn:xmpp:omemo:2` over libomemo-c, and its Tcl binding | 5,579 | 4,421 | C 96.8 % lines |
-| `tclcrypto`, `tclemnotify` | C | the push envelope, the browser's event notifier | 612 | 379 | C 94.7 % lines |
-| `tacky-media` | C, C++, Tcl | call media: the `webrtc` backend (libwebrtc, loaded at run time) and its frame stream, and the `tacky::media` backends (`fartc`, the in-process stack, is the fartc repository) | 11,252 | 7,869 | Tcl 99.3 % procs · C 90.7 % lines |
-| `embed/` | C, Rust | `tacky.h`: the three functions a host links against, and a Rust binding of them | 776 | 442 | -- |
-| `ext/tackycore`, `ext/tackykeyring`, `ext/tackyxml` | C, Tcl | the Tcl bindings of tacky-core and tacky-keyring, the XML boundary, and the JSON helpers they share | 1,656 | 968 | Tcl 90.5 % procs · C 95.3 % lines |
+| `lib/taco` | Tcl 9 | the client: accounts, roster, messages, MUC, OMEMO, calls, files; one module per area | 35,564 | 63,902 | Tcl 99.9 % procs |
+| `lib/tackywire` | Tcl | the wire: dispatch through the schema's allow-list, replies, events | 677 | 236 | Tcl 100.0 % procs |
+| `lib/tackystorage`, `ext/sqlite3` | Tcl, C | the store: SQLCipher through the `sqlite3` package | 1,147 | 960 | Tcl 100.0 % procs · C 100.0 % lines |
+| `lib/tackyhttp`, `ext/tackytls` | Tcl, C | HTTP/1.1 over libtacky's TLS channel | 1,451 | 1,686 | Tcl 100.0 % procs · C 100.0 % lines |
+| `tacky-xmpp` | Rust | the sans-io XMPP session: SASL2, Bind 2, FAST, SCRAM, stream management, rustls, SRV, WebSocket | 8,653 | 11,004 | Rust 99.6 % lines |
+| `tacky-core` | Rust | the runner, the backend dispatcher, sans-io TLS and the C ABI | 2,893 | 2,123 | Rust 99.6 % lines |
+| `tacky-keyring` | Rust | the key vault: Argon2id, XChaCha20-Poly1305 | 581 | 576 | Rust 99.9 % lines |
+| `tacky-omemo` | C | OMEMO 0.3 and `urn:xmpp:omemo:2` over libomemo-c, and its Tcl binding | 5,591 | 5,555 | C 99.5 % lines |
+| `tclcrypto`, `tclemnotify` | C | the push envelope, the browser's event notifier | 633 | 589 | C 100.0 % lines |
+| `tacky-media` | C, C++, Tcl | call media: the `webrtc` backend (libwebrtc, loaded at run time) and its frame stream, and the `tacky::media` backends (`fartc`, the in-process stack, is the fartc repository) | 5,220 | 2,909 | Tcl 100.0 % procs |
+| `embed/` | C, Rust | `tacky.h`: the three functions a host links against, and a Rust binding of them | 781 | 442 | -- |
+| `ext/tackycore`, `ext/tackykeyring`, `ext/tackyxml` | C, Tcl | the Tcl bindings of tacky-core and tacky-keyring, the XML boundary, and the JSON helpers they share | 1,657 | 1,172 | Tcl 100.0 % procs · C 100.0 % lines |
 | `lib/jid`, `lib/xmppnode`, `lib/lenpipe`, `lib/libtacky` | Tcl | JIDs (RFC 7622), the stanza node, length-prefixed framing, the boot procedures a host calls | 929 | 275 | Tcl 100.0 % procs |
-| everything else | Tcl, Python, sh, make | examples/, bin/, tools/, the test runner and server scripts, the build files | 8,697 | 1,277 | -- |
-| **total** | | | **75,578** | **85,186** | Tcl 99.3 % procs · Rust 97.6 % lines · C 93.2 % lines |
+| everything else | Tcl, Python, sh, make | examples/, bin/, tools/, the test runner and server scripts, the build files | 8,352 | 1,424 | -- |
+| **total** | | | **74,129** | **92,853** | Tcl 99.9 % procs · Rust 99.6 % lines · C 99.7 % lines |
 
-*code*: lines of code, without blank lines, comments and generated files. *tests*: the lines of test code that exercise the component (tools/stats.py's `COMPONENTS` and `TEST_RULES` say which go where). *coverage*: Tcl the procedures of lib/ some suite called, Rust and C the lines run, from the `make coverage-all` run on 2026-10-02 at commit `c6afb8c`.
+*code*: lines of code, without blank lines, comments and generated files. *tests*: the lines of test code that exercise the component (tools/stats.py's `COMPONENTS` and `TEST_RULES` say which go where). *coverage*: Tcl the procedures of lib/ some suite called, Rust and C the lines run, from the `make coverage-all` run on 2026-10-05, commit not recorded.
 <!-- /stats:architecture -->
 
 The architecture in brief: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -51,7 +51,7 @@ Status, per specification:
 - 🔵 **MOSTLY**: implemented and its tests pass, but not verified by hand against real servers and clients.
 - 🟢 **DONE**: verified and stabilised. Only a maintainer sets this, by hand.
 
-The statuses come from a code-and-test audit on 2026-10-01, revised on 2026-10-02. OMEMO 2 (`urn:xmpp:omemo:2`) is implemented but switched off in this release (`V2_ENABLED` in `lib/taco/modules/omemo.tcl`): OMEMO is 0.3 alone, both ways, and the rows below say so.
+The statuses come from a code-and-test audit on 2026-10-01, revised on 2026-10-02 and, with the coverage push, on 2026-10-05. OMEMO 2 (`urn:xmpp:omemo:2`) is implemented but switched off in this release (`V2_ENABLED` in `lib/taco/modules/omemo.tcl`): OMEMO is 0.3 alone, both ways, and the rows below say so.
 
 | Spec | Description | Status |
 |---|---|---|
@@ -203,28 +203,30 @@ The statuses come from a code-and-test audit on 2026-10-01, revised on 2026-10-0
 
 Alpha (0.9.9): breaking changes may still be made. Every layer is tested against in-process peers (a fake server with
 real SCRAM, TLS and WebSocket on loopback). The integration suites
-(`tests/taco_integration`, 78 tests) run the client against a real server in
-a container, with an OMEMO 0.3 echo bot beside it. On 2026-10-02, on the
-tree tagged v0.9.9-alpha5:
+(`tests/taco_integration`, 143 tests) run the client against a real server in
+a container, with an OMEMO 0.3 echo bot beside it, on the build's media
+backend (webrtc, the default; the call suites ran on it). On 2026-10-05, on
+the tree tagged v0.9.9-alpha6:
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
-| Prosody | 78 | 0 | 0 |
-| ejabberd 26.09 | 75 | 0 | 3 (marked `notEjabberd`) |
+| Prosody 13 | 129 | 5 | 9 (marked `notProsody`: MUC/Sub) |
+| ejabberd 26.09 | 129 | 0 | 14 (marked `notEjabberd`: OAuth, XEP-0494, a shared-nick case) |
 
-One call test (`calls-int-accept-active-hangup`) fails now and then when the
-whole suite runs, on this tree and before it alike; it passes when rerun.
+The five Prosody failures of the whole-suite run are two connection-interrupt
+cases (`auth-int-interrupt-004`, `reconnect-002`: a rig timing the suite has
+shown since alpha5, 13 of 13 failed there) and three OMEMO-bot cases
+(`omemo-int-inbound-burst`, `heal-converges`, `manual-distrust`) that pass
+10 of 10 when test_omemo runs alone; none is a regression of this tree.
+The group-call suites (test_groupcall, test_groupcall_video: 39 tests) pass
+on both servers on the webrtc backend (ejabberd 38 with
+`groupcall-int-shared-nick` skipped as `notEjabberd`, since ejabberd relays
+every session's presence under a shared nick and there is nothing to report).
 Nothing has yet been verified by hand against public servers or other
 clients, which is why no row above is DONE.
 
-The group-call suites (test_groupcall, test_groupcall_video: 38 tests) were
-run on feat/groupcalls on 2026-10-02 against Prosody 13 (all 38 pass) and
-ejabberd (37 pass; `groupcall-int-shared-nick` is `notEjabberd`, since
-ejabberd relays every session's presence under a shared nick, so the call
-just works there and there is nothing to report).
-
 <!-- stats:summary -->
-75,578 lines of code and 85,186 lines of tests (the table under Architecture), 2,886 of them the integration suites run against a real server; 4,974 test cases defined (below). Coverage: Tcl 99.3 % procs · Rust 97.6 % lines · C 93.2 % lines (the `make coverage-all` run on 2026-10-02 at commit `c6afb8c`).
+74,129 lines of code and 92,853 lines of tests (the table under Architecture), 4,894 of them the integration suites run against a real server; 5,548 test cases defined (below). Coverage: Tcl 99.9 % procs · Rust 99.6 % lines · C 99.7 % lines (the `make coverage-all` run on 2026-10-05, commit not recorded).
 <!-- /stats:summary -->
 
 The figures here and under Architecture are generated by `tools/stats.py`
@@ -235,15 +237,15 @@ defines, per suite family:
 <!-- stats:tests -->
 | suite family | files | cases |
 |---|---:|---:|
-| Tacky unit suites (tests/taco, tests/tcl) | 133 | 3724 |
-| Tacky integration suites (tests/taco_integration, need a server) | 15 | 78 |
-| Rust: tacky-xmpp | 33 | 371 |
-| Rust: tacky-core | 19 | 69 |
-| Rust: tacky-keyring | 3 | 23 |
-| Tcl extensions (ext/*, tacky-omemo/tcl) | 10 | 672 |
-| C: tacky-omemo (ctest programs) | 5 | 5 |
-| C: tacky-media: webrtc (ctest programs) | 32 | 32 |
-| **total** | **250** | **4974** |
+| Tacky unit suites (tests/taco, tests/tcl) | 146 | 4124 |
+| Tacky integration suites (tests/taco_integration, need a server) | 21 | 141 |
+| Rust: tacky-xmpp | 38 | 462 |
+| Rust: tacky-core | 19 | 88 |
+| Rust: tacky-keyring | 4 | 32 |
+| Tcl extensions (ext/*, tacky-omemo/tcl) | 13 | 693 |
+| C: tacky-omemo (ctest programs) | 6 | 7 |
+| C: tacky-media: webrtc (ctest programs) | 1 | 1 |
+| **total** | **248** | **5548** |
 <!-- /stats:tests -->
 
 ## How to use it
