@@ -52,3 +52,72 @@ fn debug_forms_of_the_events_and_the_resume_never_carry_a_token_or_a_resume_id()
     let ready = tacky_xmpp::api::Event::Ready { jid: None, resumed: true, features: vec![], inline: vec![] };
     assert_eq!(format!("{ready:?}"), "Ready { jid: None, resumed: true, features: [], inline: [] }");
 }
+
+/// Every event's `Debug` form names the variant and its fields, the way a
+/// host's `{:?}` log line reads it; the FAST token stays `<redacted>` and the
+/// console's text is left out for its size.
+#[test]
+fn every_event_prints_its_variant_and_fields_in_debug_form() {
+    use std::time::Duration;
+    use tacky_xmpp::api::Event;
+    use tacky_xmpp::Stanza;
+    let stanza = || -> Stanza { "<message xmlns='jabber:client' id='m1'/>".parse().unwrap() };
+    let cases: Vec<(Event, &[&str])> = vec![
+        (Event::State("connecting"), &["State(\"connecting\")"]),
+        (
+            Event::FastTokenRejected { condition: Some("credentials-expired".into()), token: Some("s3cret".into()) },
+            &["FastTokenRejected", "condition: Some(\"credentials-expired\")", "token: \"<redacted>\""],
+        ),
+        (Event::FastTokenUsed { count: 3 }, &["FastTokenUsed { count: 3 }"]),
+        (
+            Event::OAuthTokenRejected { condition: "not-authorized".into() },
+            &["OAuthTokenRejected { condition: \"not-authorized\" }"],
+        ),
+        (
+            Event::OAuthDiscovery { url: "https://auth.example.test/".into(), scope: "xmpp".into() },
+            &["OAuthDiscovery", "url: \"https://auth.example.test/\"", "scope: \"xmpp\""],
+        ),
+        (Event::Stanza { h: 7, stanza: stanza() }, &["Stanza", "h: 7", "stanza:", "m1"]),
+        (Event::Acked(vec![stanza()]), &["Acked([", "m1"]),
+        (
+            Event::ConnError {
+                reason: "refused".into(),
+                condition: Some("remote-server-not-found".into()),
+                retry_in: Duration::from_secs(2),
+            },
+            &["ConnError", "reason: \"refused\"", "condition: Some(\"remote-server-not-found\")", "retry_in: 2s"],
+        ),
+        (
+            Event::Disconnected { reason: "closed".into(), condition: None },
+            &["Disconnected { reason: \"closed\", condition: None }"],
+        ),
+        (
+            Event::AuthError { reason: "bad password".into(), condition: Some("not-authorized".into()) },
+            &["AuthError { reason: \"bad password\", condition: Some(\"not-authorized\") }"],
+        ),
+        (Event::Log { level: "info", text: "dialling".into() }, &["Log { level: \"info\", text: \"dialling\" }"]),
+        (Event::Console { dir: "in", xml: "<presence/>".into(), bytes: 11 }, &["Console { dir: \"in\", bytes: 11 }"]),
+    ];
+    for (event, wants) in cases {
+        let shown = format!("{event:?}");
+        for want in wants {
+            assert!(shown.contains(want), "{shown} lacks {want}");
+        }
+        assert!(!shown.contains("s3cret"), "{shown}");
+        assert!(!shown.contains("<presence/>"), "{shown}");
+    }
+}
+
+/// The two redirects print what a host shows: where the server sends it.
+#[test]
+fn the_redirect_errors_say_where_the_server_sends_the_client() {
+    use tacky_xmpp::error::Error;
+    assert_eq!(
+        Error::SeeOtherHost("[2001:db8::1]:5223".into()).to_string(),
+        "stream error: see-other-host: [2001:db8::1]:5223"
+    );
+    assert_eq!(
+        Error::SeeOtherUri("wss://other.example.test/ws".into()).to_string(),
+        "the server redirects to wss://other.example.test/ws"
+    );
+}

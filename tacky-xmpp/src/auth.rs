@@ -1127,10 +1127,8 @@ mod tests {
         let first = first_of(&mut m);
         assert!(first.starts_with("p=tls-server-end-point,,n=me,r="), "{first}");
         // No hash held: refused, never `n`.
-        match select_with(&offered, &creds, ex(), None, true, Some(&endp), "") {
-            Err(Error::Auth(e)) => assert!(e.contains("tls-server-end-point") && e.contains("tls-exporter"), "{e}"),
-            other => panic!("{:?}", other.map(|m| m.name().to_owned())),
-        }
+        let r = select_with(&offered, &creds, ex(), None, true, Some(&endp), "").map(|m| m.name().to_owned());
+        assert!(matches!(&r, Err(Error::Auth(e)) if e.contains("tls-server-end-point") && e.contains("tls-exporter")), "{r:?}");
         // Only a type this stream lacks: refused, hash or not.
         let unique = strs(&["tls-unique"]);
         assert!(matches!(select_with(&offered, &creds, ex(), Some(&hash), true, Some(&unique), ""), Err(Error::Auth(_))));
@@ -1399,6 +1397,75 @@ mod tests {
         assert_eq!(c.scope, "");
         for bad in [&b""[..], b"[]", b"{\"a\"", b"\xff", b"{\"a\":1"] {
             assert_eq!(OAuthChallenge::parse(bad), None, "{bad:?}");
+        }
+    }
+    #[test]
+    fn an_xep_0082_time_out_of_range_or_with_a_malformed_offset_is_none() {
+        for bad in [
+            "2036-01-01T24:00:00Z",
+            "2036-01-01T00:60:00Z",
+            "2036-01-01T00:00:61Z",
+            "2036-01-32T00:00:00Z",
+            "2036-01-01T00:00:00X01:00",
+            "2036-01-01T00:00:00+1:00",
+            "2036-01-01T00:00:00+01:0",
+            "2036-01-01T00:00:00+0100",
+            "2036-01-01 00:00:00Z",
+        ] {
+            assert_eq!(xep0082_seconds(bad), None, "{bad:?}");
+        }
+        assert_eq!(xep0082_seconds(" 1970-01-01t00:00:60z "), Some(60), "lower case and a leap second");
+    }
+
+    #[test]
+    fn each_channel_binding_is_named_as_rfc_5056_names_it() {
+        assert_eq!(binding_type(&ChannelBinding::TlsExporter(vec![1])), Some("tls-exporter"));
+        assert_eq!(binding_type(&ChannelBinding::TlsUnique(vec![1])), Some("tls-unique"));
+        assert_eq!(binding_type(&ChannelBinding::None), None);
+        assert_eq!(binding_type(&ChannelBinding::Unsupported), None);
+    }
+
+    /// The mechanisms built here hold a password or a token; their `Debug`
+    /// says whose and which mechanism, never the secret.
+    #[test]
+    fn the_end_point_and_oauth_mechanisms_debug_without_their_secrets() {
+        let scram = ScramEndPoint::<Sha256>::new("me", "s3cret-pw", vec![1; 32]).unwrap();
+        let bearer = OAuthBearer::new(Some("me@example.test".into()), "s3cret-tok");
+        let x = XOAuth2::new("me", "s3cret-tok");
+        let shown = [format!("{scram:?}"), format!("{bearer:?}"), format!("{x:?}")];
+        assert_eq!(shown[0], r#"ScramEndPoint { name: "SCRAM-SHA-256-PLUS", username: "me", .. }"#);
+        assert_eq!(shown[1], r#"OAuthBearer { authzid: Some("me@example.test"), .. }"#);
+        assert_eq!(shown[2], r#"XOAuth2 { username: "me", .. }"#);
+        for s in shown {
+            assert!(!s.contains("s3cret"), "{s}");
+        }
+    }
+
+    /// None of them can come from the `sasl` crate's credentials (no end
+    /// point, no token there), and X-OAUTH2 has no challenge to answer.
+    #[test]
+    fn the_end_point_and_oauth_mechanisms_refuse_the_crates_credentials_and_x_oauth2_any_challenge() {
+        let creds = || sasl::common::Credentials::default().with_username("me").with_password("pw");
+        assert!(matches!(ScramEndPoint::<Sha1>::from_credentials(creds()), Err(MechanismError::InvalidState)));
+        assert!(matches!(OAuthBearer::from_credentials(creds()), Err(MechanismError::InvalidState)));
+        assert!(matches!(XOAuth2::from_credentials(creds()), Err(MechanismError::InvalidState)));
+        let mut x = XOAuth2::new("me", "tok");
+        assert_eq!(x.name(), "X-OAUTH2");
+        assert!(matches!(x.response(b"anything"), Err(MechanismError::InvalidState)));
+        assert!(x.success(b"").is_ok());
+    }
+
+    #[test]
+    fn the_error_challenge_reads_json_escapes_and_skips_members_it_does_not_know() {
+        let c = OAuthChallenge::parse(
+            br#"{"status":"a\nb\tc\rd\be\ff\"gA\ud800","error":"unknown","scope":"x\\y"}"#,
+        )
+        .unwrap();
+        assert_eq!(c.status, "a\nb\tc\rd\u{8}e\u{c}f\"gA\u{fffd}");
+        assert_eq!(c.scope, "x\\y");
+        assert_eq!(c.openid_configuration, "");
+        for bad in [&br#"{"status":"\uZZZZ"}"#[..], br#"{"status":"\u00"#, br#"{ 5 }"#, br#"{"a" "b"}"#] {
+            assert_eq!(OAuthChallenge::parse(bad), None, "{:?}", String::from_utf8_lossy(bad));
         }
     }
 }

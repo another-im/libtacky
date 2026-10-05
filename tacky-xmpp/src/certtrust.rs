@@ -688,9 +688,13 @@ mod tests {
     }
 
     /// Shuttle records until both sides are done; the client's error if it
-    /// failed.
+    /// failed, or the server's. Sixteen rounds is far more than a handshake
+    /// takes: one that is still going is a broken test.
     fn handshake(c: &mut ClientConnection, s: &mut ServerConnection) -> Result<(), TlsError> {
-        for _ in 0..16 {
+        let mut rounds = 0;
+        loop {
+            rounds += 1;
+            assert!(rounds <= 16, "the handshake did not finish");
             let mut buf = Vec::new();
             while c.wants_write() {
                 c.write_tls(&mut buf).unwrap();
@@ -699,9 +703,7 @@ mod tests {
             while !rd.is_empty() {
                 s.read_tls(&mut rd).unwrap();
             }
-            if s.process_new_packets().is_err() {
-                return c.process_new_packets().map(|_| ()).and(Err(TlsError::General("server failed".into())));
-            }
+            s.process_new_packets().map_err(|e| TlsError::General(format!("server failed: {e}")))?;
             let mut buf = Vec::new();
             while s.wants_write() {
                 s.write_tls(&mut buf).unwrap();
@@ -715,7 +717,6 @@ mod tests {
                 return Ok(());
             }
         }
-        Err(TlsError::General("the handshake did not finish".into()))
     }
 
     #[test]
@@ -792,5 +793,109 @@ mod tests {
         assert_eq!(string_of(0x1e, &[0, b'h', 0, b'i']), "hi");
         assert_eq!(string_of(0x14, &[0xe9]), "é");
         assert_eq!(string_of(0x04, &[0xab]), "ab");
+    }
+    /// One DER element with a short-form length.
+    fn tlv(tag: u8, content: &[u8]) -> Vec<u8> {
+        assert!(content.len() < 0x80);
+        [&[tag, content.len() as u8][..], content].concat()
+    }
+
+    /// Just enough of a certificate for `end_point_hash`: an empty
+    /// tbsCertificate and the outer signatureAlgorithm `oid` with `params`.
+    fn signed_with(oid: &[u8], params: &[u8]) -> Vec<u8> {
+        let alg = tlv(0x30, &[tlv(0x06, oid), params.to_vec()].concat());
+        tlv(0x30, &[tlv(0x30, &[]), alg].concat())
+    }
+
+    #[test]
+    fn the_end_point_binding_reads_sha512_and_the_hash_rsassa_pss_names() {
+        use sha2::Sha512;
+        const RSA_SHA512: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0d];
+        const ECDSA_SHA512: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x04];
+        const RSA_PSS: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0a];
+        const SHA384: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02];
+        const SHA512: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03];
+        const SHA1: &[u8] = &[0x2b, 0x0e, 0x03, 0x02, 0x1a];
+        let pss = |hash: &[u8]| tlv(0x30, &tlv(0xa0, &tlv(0x30, &tlv(0x06, hash))));
+        for oid in [RSA_SHA512, ECDSA_SHA512] {
+            let der = signed_with(oid, &[]);
+            assert_eq!(end_point_hash(&der), EndPointHash::Sha512);
+            assert_eq!(tls_server_end_point(&der), Sha512::digest(&der).to_vec());
+        }
+        assert_eq!(end_point_hash(&signed_with(RSA_PSS, &pss(SHA384))), EndPointHash::Sha384);
+        assert_eq!(end_point_hash(&signed_with(RSA_PSS, &pss(SHA512))), EndPointHash::Sha512);
+        // SHA-1 named, or the hash left to its SHA-1 default: SHA-256, as for
+        // any weaker hash.
+        assert_eq!(end_point_hash(&signed_with(RSA_PSS, &pss(SHA1))), EndPointHash::Sha256);
+        assert_eq!(end_point_hash(&signed_with(RSA_PSS, &tlv(0x30, &[]))), EndPointHash::Sha256);
+        assert_eq!(end_point_hash(&signed_with(RSA_PSS, &[])), EndPointHash::Sha256);
+    }
+
+    #[test]
+    fn a_certificate_from_an_unknown_ca_is_refused_as_an_unknown_issuer_not_as_self_signed() {
+        // The default store's unrelated root shares the leaf's issuer name
+        // (then the signature is what fails); this one names someone else.
+        let (_, leaf) = ca_and_leaf(&["chat.example"], |_| ());
+        let other_root = self_signed(&["other-root.example"], |_| ());
+        let (v, slot) = verifier(Some(&other_root.der), vec![]);
+        assert!(check(&v, &leaf.der, "chat.example", now()).is_err());
+        let r = slot.take().unwrap();
+        assert_eq!(r.reason, "unknown_issuer", "{}", r.detail);
+        assert_eq!(r.issuer, "CN=Test Root");
+    }
+
+    #[test]
+    fn every_refusal_has_its_reason_and_one_that_is_not_about_the_certificate_is_other() {
+        assert_eq!(reason_of(&TlsError::InvalidCertificate(CertificateError::Revoked), false), "revoked");
+        assert_eq!(reason_of(&TlsError::InvalidCertificate(CertificateError::UnknownIssuer), true), "self_signed");
+        assert_eq!(reason_of(&TlsError::InvalidCertificate(CertificateError::UnknownIssuer), false), "unknown_issuer");
+        assert_eq!(reason_of(&TlsError::InvalidCertificate(CertificateError::BadSignature), false), "other");
+        assert_eq!(reason_of(&TlsError::General("socket closed".into()), false), "other");
+    }
+
+    #[test]
+    fn a_der_length_of_no_bytes_or_more_than_four_is_not_read() {
+        assert_eq!(der_next(&[0x04, 0x81, 0x01, 0xab]), Some((0x04, &[0xab][..], &[][..])));
+        assert_eq!(der_next(&[0x04, 0x80, 0x00, 0x00]), None, "indefinite length is BER, not DER");
+        assert_eq!(der_next(&[0x04, 0x85, 0, 0, 0, 0, 1, 0xab]), None);
+        assert_eq!(der_next(&[0x04, 0x02, 0xab]), None, "shorter than it says");
+    }
+
+    #[test]
+    fn every_known_attribute_has_its_label() {
+        for (oid, label) in [
+            (&[0x55, 0x04, 0x03][..], "CN"),
+            (&[0x55, 0x04, 0x05], "serialNumber"),
+            (&[0x55, 0x04, 0x06], "C"),
+            (&[0x55, 0x04, 0x07], "L"),
+            (&[0x55, 0x04, 0x08], "ST"),
+            (&[0x55, 0x04, 0x0a], "O"),
+            (&[0x55, 0x04, 0x0b], "OU"),
+            (&[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x01], "emailAddress"),
+            (&[0x55, 0x04, 0x2a], "2.5.4.42"),
+        ] {
+            assert_eq!(oid_label(oid), label);
+        }
+    }
+
+    #[test]
+    fn a_name_skips_attributes_it_cannot_read_and_keeps_the_rest() {
+        const CN: &[u8] = &[0x55, 0x04, 0x03];
+        let atv = |oid: &[u8], v: &[u8]| tlv(0x30, &[tlv(0x06, oid), tlv(0x0c, v)].concat());
+        let no_oid = tlv(0x30, &tlv(0x02, &[1]));
+        let no_value = tlv(0x30, &tlv(0x06, CN));
+        let name = [
+            tlv(0x31, &[no_oid.clone(), atv(CN, b"chat.example")].concat()),
+            tlv(0x31, &[no_value.clone(), no_oid].concat()),
+            tlv(0x31, &[atv(&[0x55, 0x04, 0x0a], b"Org"), no_value].concat()),
+        ]
+        .concat();
+        assert_eq!(name_text(&name), "CN=chat.example, O=Org");
+    }
+
+    #[test]
+    fn a_bmp_string_of_odd_length_ends_in_a_replacement_character() {
+        assert_eq!(string_of(0x1e, &[0, b'h', 0]), "h\u{fffd}");
+        assert_eq!(string_of(0x0c, "Zürich".as_bytes()), "Zürich");
     }
 }

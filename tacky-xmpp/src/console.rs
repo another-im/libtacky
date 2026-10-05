@@ -416,4 +416,23 @@ mod tests {
         let l = inbound(&el);
         assert!(l.bytes > MAX_XML && l.xml.contains("[truncated: "));
     }
+    #[test]
+    fn the_server_closing_the_stream_reads_as_its_framing_writes_it() {
+        let l = inbound_close(false);
+        assert_eq!(l.xml, "</stream:stream>");
+        assert_eq!(l.bytes, l.xml.len());
+        let l = inbound_close(true);
+        assert_eq!(l.xml, format!("<close xmlns='{NS_FRAMING}'/>"));
+        assert_eq!(l.bytes, l.xml.len());
+    }
+
+    #[test]
+    fn a_redacted_password_keeps_any_child_element_beside_the_marker() {
+        let x = out(
+            "<iq xmlns='jabber:client' type='set' id='p2'><query xmlns='jabber:iq:register'>\
+             <password>hunter2<hint xmlns='urn:example:hint'/></password></query></iq>",
+        );
+        assert!(!x.contains("hunter2"), "{x}");
+        assert!(x.contains(REDACTED) && x.contains("<hint xmlns='urn:example:hint'/>"), "{x}");
+    }
 }

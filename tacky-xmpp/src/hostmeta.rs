@@ -301,4 +301,28 @@ mod tests {
         assert!(r.starts_with("GET /.well-known/host-meta HTTP/1.1\r\nHost: example.test\r\n"), "{r}");
         assert!(r.ends_with("\r\n\r\n"));
     }
+    /// A body over the cap is refused however it is delimited: by the
+    /// server's close, or chunk by chunk before the chunks add up past it.
+    #[test]
+    fn a_document_over_the_cap_is_refused_whether_close_delimited_or_chunked() {
+        let big = "x".repeat(MAX_BYTES + 1);
+        let closed = format!("HTTP/1.0 200 OK\r\n\r\n{big}");
+        let e = response_body(closed.as_bytes()).unwrap_err();
+        assert_eq!(e, format!("a document of more than {MAX_BYTES} bytes"));
+        let half = MAX_BYTES / 2 + 1;
+        let chunk = "y".repeat(half);
+        let chunked =
+            format!("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n{half:x}\r\n{chunk}\r\n{half:x}\r\n{chunk}\r\n0\r\n\r\n");
+        let e = response_body(chunked.as_bytes()).unwrap_err();
+        assert_eq!(e, format!("a document of more than {MAX_BYTES} bytes"));
+        assert!(!response_complete(chunked.as_bytes()), "an oversized chunked body is never whole");
+    }
+
+    #[test]
+    fn the_choice_remembers_what_host_meta_named() {
+        let conv = "wss://example.test/xmpp-websocket".to_owned();
+        let named = WebSocketChoice::new(Some("wss://ws.example.test/x".into()), conv.clone());
+        assert_eq!(named.named(), Some("wss://ws.example.test/x"));
+        assert_eq!(WebSocketChoice::new(None, conv).named(), None);
+    }
 }

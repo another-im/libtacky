@@ -397,10 +397,8 @@ mod tests {
             &mut r,
             "<message type='chat'><body>hello</body></message>",
         );
-        match r.next() {
-            Ok(Some(Incoming::Stanza(el))) => assert!(el.is("message", "jabber:client")),
-            other => panic!("expected a stanza, got {other:?}"),
-        }
+        let next = r.next();
+        assert!(matches!(&next, Ok(Some(Incoming::Stanza(el))) if el.is("message", "jabber:client")), "{next:?}");
     }
 
     #[test]
@@ -412,18 +410,11 @@ mod tests {
         feed_str(&mut r, &format!("<message><body>{filler}</body>"));
         // Feeding it as one chunk may or may not close the tag before the
         // limit trips; either a mid-parse `NeedMoreData` check or the
-        // eventual event's own check must catch it, so poll until one does.
-        let err = loop {
-            match r.next() {
-                Err(e) => break e,
-                Ok(None) => panic!("filler exceeding the byte cap should have been refused"),
-                Ok(Some(other)) => panic!("expected a refusal, got {other:?}"),
-            }
-        };
-        assert!(
-            format!("{err}").contains("limit") || format!("{err}").contains("MAX_STANZA_BYTES"),
-            "the error should name the size limit, got {err}"
-        );
+        // eventual event's own check must catch it, on this first call:
+        // neither waiting for more nor a stanza will do.
+        let err = r.next().expect_err("filler exceeding the byte cap should have been refused");
+        let err = err.to_string();
+        assert!(err.contains("limit") || err.contains("MAX_STANZA_BYTES"), "the error should name the size limit, got {err}");
     }
 
     #[test]
@@ -431,13 +422,7 @@ mod tests {
         let mut r = opened();
         let open: String = (0..MAX_DEPTH + 10).map(|_| "<a>").collect();
         feed_str(&mut r, &open);
-        let err = loop {
-            match r.next() {
-                Err(e) => break e,
-                Ok(None) => panic!("nesting past MAX_DEPTH should have been refused"),
-                Ok(Some(other)) => panic!("expected a refusal, got {other:?}"),
-            }
-        };
+        let err = r.next().expect_err("nesting past MAX_DEPTH should have been refused");
         assert!(format!("{err}").contains("depth"), "got {err}");
     }
 
@@ -450,13 +435,7 @@ mod tests {
             .chain((0..MAX_ELEMENTS + 10).map(|_| "<a/>".to_string()))
             .collect();
         feed_str(&mut r, &bomb);
-        let err = loop {
-            match r.next() {
-                Err(e) => break e,
-                Ok(None) => panic!("more than MAX_ELEMENTS siblings should have been refused"),
-                Ok(Some(other)) => panic!("expected a refusal, got {other:?}"),
-            }
-        };
+        let err = r.next().expect_err("more than MAX_ELEMENTS siblings should have been refused");
         assert!(format!("{err}").contains("elements"), "got {err}");
     }
 
@@ -534,10 +513,9 @@ mod tests {
         assert!(matches!(r.next(), Ok(Some(Incoming::Stanza(_)))));
 
         feed_str(&mut r, "<message><body>hi</body></message>");
-        match r.next() {
-            Ok(Some(Incoming::Stanza(el))) => assert!(el.is("message", "jabber:client")),
-            other => panic!("a small stanza after a large one should still parse, got {other:?}"),
-        }
+        let next = r.next();
+        let parsed = matches!(&next, Ok(Some(Incoming::Stanza(el))) if el.is("message", "jabber:client"));
+        assert!(parsed, "a small stanza after a large one should still parse, got {next:?}");
     }
 
     #[test]
@@ -550,17 +528,24 @@ mod tests {
         assert!(matches!(r.next(), Ok(Some(Incoming::Stanza(_)))));
 
         feed_str(&mut r, &" ".repeat(MAX_STANZA_BYTES + 1024));
-        for _ in 0..8 {
-            match r.next() {
-                Err(Error::Xml(msg)) => {
-                    assert!(msg.contains("exceeds"), "{msg}");
-                    return;
-                }
-                Ok(None) => continue,
-                other => panic!("text is not a stanza, got {other:?}"),
-            }
-        }
-        panic!("text between stanzas was held without bound");
+        // A few polls may wait for more; the first that does not is the refusal.
+        let next = std::iter::repeat_with(|| r.next()).take(8).find(|n| !matches!(n, Ok(None)));
+        let refused = matches!(&next, Some(Err(Error::Xml(msg))) if msg.contains("exceeds"));
+        assert!(refused, "text between stanzas was held without bound, or read as a stanza: {next:?}");
+    }
+
+    /// A duplicate attribute is refused by name, its prefix included when
+    /// it has one, before the tree builder sees the tag.
+    #[test]
+    fn an_attribute_given_twice_is_refused_by_its_prefixed_name() {
+        let mut r = opened();
+        feed_str(&mut r, "<message xmlns:x='urn:example:x' x:a='1' x:a='2'/>");
+        let err = r.next().expect_err("a doubled attribute").to_string();
+        assert_eq!(err, "xml error: attribute x:a given twice in one tag");
+        let mut r = opened();
+        feed_str(&mut r, "<message id='1' id='2'/>");
+        let err = r.next().expect_err("a doubled attribute").to_string();
+        assert_eq!(err, "xml error: attribute id given twice in one tag");
     }
 
     #[test]
@@ -570,17 +555,12 @@ mod tests {
         // and the stanza after it is whole.
         let mut r = opened();
         feed_str(&mut r, "<message id='1'/>\n \n\t<message id='2'><body>hi</body></message>\n");
-        match r.next() {
-            Ok(Some(Incoming::Stanza(el))) => assert_eq!(el.attr("id"), Some("1")),
-            other => panic!("{other:?}"),
-        }
-        match r.next() {
-            Ok(Some(Incoming::Stanza(el))) => {
-                assert_eq!(el.attr("id"), Some("2"));
-                assert_eq!(el.get_child("body", "jabber:client").map(|b| b.text()), Some("hi".into()));
-            }
-            other => panic!("{other:?}"),
-        }
+        let next = r.next();
+        assert!(matches!(&next, Ok(Some(Incoming::Stanza(el))) if el.attr("id") == Some("1")), "{next:?}");
+        let next = r.next();
+        let Ok(Some(Incoming::Stanza(el))) = &next else { panic!("{next:?}") };
+        assert_eq!(el.attr("id"), Some("2"));
+        assert_eq!(el.get_child("body", "jabber:client").map(|b| b.text()), Some("hi".into()));
         assert!(matches!(r.next(), Ok(None)), "trailing whitespace is not a stanza");
     }
 }
