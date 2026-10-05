@@ -2251,6 +2251,45 @@ snit::type taco_jinglefile {
 
     # The live sessions, for the suites: sid -> dict.
     method sessions {} { return $Sessions }
+
+    # -- reserved: XEP-0065 / XEP-0260 SOCKS5 Bytestreams (0.9.9-alpha6) --
+    #
+    # Reserved in the wire API, not implemented (reserved.tcl): each answers
+    # "not implemented: jinglefile <method> (XEP-0065 or XEP-0260; ...)",
+    # sends nothing, stores nothing and advertises nothing (no
+    # http://jabber.org/protocol/bytestreams, no
+    # urn:xmpp:jingle:transports:s5b:1 in our caps). What they will do: the
+    # proxy-assisted path for a direct transfer whose data channel never
+    # connects (ICE fails both ways behind symmetric NATs), before IBB's
+    # slow floor. `proxies` answers the XEP-0065 streamhost proxies the
+    # account's server lists in its disco items, each {jid host port};
+    # `set_proxy` picks the one our s5b candidates name ('' for the first
+    # found) and `proxy` answers it; `set_transports` orders the
+    # transports an offer tries (a list over datachannel, ice-udp, socks5
+    # and ibb, the account's own, kept in its store) and `transports`
+    # answers the order. Which transport carried a file is already the
+    # `transport` of `file <Update>` (p2p or ibb; socks5 once it exists),
+    # and resuming is already `file request_direct` and the receiver's
+    # <range/> (XEP-0234 §6).
+    tackymethod proxies {args} {
+        taco_not_implemented "jinglefile proxies" XEP-0065
+    }
+
+    tackymethod set_proxy {args} {
+        taco_not_implemented "jinglefile set_proxy" XEP-0065
+    }
+
+    tackymethod proxy {args} {
+        taco_not_implemented "jinglefile proxy" XEP-0065
+    }
+
+    tackymethod set_transports {args} {
+        taco_not_implemented "jinglefile set_transports" XEP-0260
+    }
+
+    tackymethod transports {args} {
+        taco_not_implemented "jinglefile transports" XEP-0260
+    }
 }
 
 # The url a directly transferred file is filed under: the sha-256 of its

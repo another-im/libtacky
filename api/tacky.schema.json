@@ -564,6 +564,21 @@
         "token": {"type": "string", "required": true, "doc": "The token, what revoke_invite takes."}
       }
     },
+    "Invoice": {
+      "doc": "A XEP-0518 invoice held for the account (payment invoices, get_invoice). Reserved at 0.9.9-alpha6; nothing returns it yet.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "description": {"type": "string", "doc": "The invoice's longer description, '' when none."},
+        "expires": {"type": "timestamp_s", "required": true, "doc": "When it lapses, 0 when it names no expiry."},
+        "from": {"type": "jid", "required": true, "doc": "The entity that issued it."},
+        "kind": {"type": "string", "required": true, "doc": "The refused stanza's kind (message, presence or iq), '' for a get_invoice answer."},
+        "options": {"type": "list<PaymentOption>", "required": true, "doc": "The ways to pay, in the invoice's order."},
+        "purpose": {"type": "string", "required": true, "doc": "What it is for, as the service words it; '' when none."},
+        "session": {"type": "string", "required": true, "doc": "The service's session id, what pay and dismiss take."},
+        "target": {"type": "jid", "required": true, "doc": "The JID the refused stanza went to, or get_invoice's target."}
+      }
+    },
     "LastActivity": {
       "doc": "A XEP-0012 Last Activity answer (roster last_activity). Reserved at 0.9.9-alpha6; nothing returns it yet.",
       "kind": "object",
@@ -982,6 +997,17 @@
         "ver": {"type": "string", "required": true, "doc": "The verification string."}
       }
     },
+    "PaymentOption": {
+      "doc": "One way to pay a XEP-0518 invoice (its <option/>). Reserved at 0.9.9-alpha6; nothing returns it yet.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "label": {"type": "string", "required": true, "doc": "Its display name, '' when none."},
+        "proof": {"type": "string", "required": true, "doc": "The proof type the service expects back, what pay's proof_type takes; '' when none."},
+        "qr": {"type": "string", "required": true, "doc": "A QR payload to show in place of the URI, '' when the URI is it."},
+        "uri": {"type": "string", "required": true, "doc": "The payment URI (the option's text), opened by the host."}
+      }
+    },
     "PendingUpload": {
       "doc": "A row of ours whose file has not reached the server (message pending_uploads): the local file it is, or will be, uploaded from.",
       "kind": "object",
@@ -1067,6 +1093,15 @@
       "fields": {
         "mine": {"type": "bool"},
         "reactors": {"type": "list<string>"}
+      }
+    },
+    "Receipt": {
+      "doc": "A XEP-0518 payment receipt (payment <Receipt>). Reserved at 0.9.9-alpha6; nothing returns it yet.",
+      "kind": "object",
+      "fields": {
+        "reference": {"type": "string", "required": true, "doc": "The payment network's reference, '' when none."},
+        "session": {"type": "string", "required": true, "doc": "The invoice's session."},
+        "settled": {"type": "timestamp_s", "required": true, "doc": "When it settled, 0 when none is named."}
       }
     },
     "ReportReason": {
@@ -1220,6 +1255,15 @@
       "fields": {
         "features": {"type": "list<string>"},
         "identities": {"type": "list<dict>"}
+      }
+    },
+    "Socks5Proxy": {
+      "doc": "A XEP-0065 SOCKS5 bytestream proxy (streamhost) on the account's server (jinglefile proxies). Reserved at 0.9.9-alpha6; nothing returns it yet.",
+      "kind": "object",
+      "fields": {
+        "host": {"type": "string", "required": true, "doc": "The host its streamhost answer names."},
+        "jid": {"type": "jid", "required": true, "doc": "The proxy's JID, what set_proxy takes."},
+        "port": {"type": "int", "required": true, "doc": "The port its streamhost answer names."}
       }
     },
     "Space": {
@@ -4051,7 +4095,7 @@
             "peer": {"type": "string"},
             "state": {"type": "string"},
             "total": {"type": "int"},
-            "transport": {"type": "string"},
+            "transport": {"type": "string", "doc": "Which transport carries a direct transfer: p2p (the XEP-0343 data channel) or ibb (XEP-0261); socks5 (XEP-0260) is reserved for when that transport exists, and is never set yet. '' for a download or upload."},
             "url": {"type": "string"},
             "verified": {"type": "bool", "doc": "On a download or direct receive that ended `done`: whether its bytes were checked, as `Attachment.verified` defines it. A direct file with no hash Tacky computes in its offer waits after its last byte up to ten seconds, or until the sender ends the session, for the sender's <checksum/>; with none it is kept and this is false. False on every other update and on an upload."}
           }
@@ -4565,7 +4609,7 @@
       "events": {}
     },
     "jinglefile": {
-      "doc": "XEP-0234 file transfer sessions behind `file accept/decline/cancel`.",
+      "doc": "XEP-0234 file transfer sessions behind `file accept/decline/cancel`; with the reserved XEP-0065/XEP-0260 SOCKS5 proxy and transport-order methods (`proxies`, `set_proxy`, `proxy`, `set_transports`, `transports`), which answer \"not implemented: jinglefile <method> (XEP-0065 or XEP-0260; reserved in the API at 0.9.9-alpha6)\", send nothing and advertise no bytestreams or s5b feature.",
       "scope": "account",
       "tcl": ["lib/taco/modules/jinglefile.tcl"],
       "methods": {
@@ -4602,6 +4646,28 @@
             "sid": {"type": "string", "required": true, "doc": "The session id (a call, a transfer or a Jingle session)."}
           }
         },
+        "proxies": {
+          "kind": "request",
+          "doc": "The XEP-0065 SOCKS5 bytestream proxies (streamhosts) the account's server lists in its disco items, asked of each for its host and port: the relays a XEP-0260 transfer uses when no direct or data-channel transport connects.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "list<Socks5Proxy>",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: jinglefile proxies (XEP-0065; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+        },
+        "proxy": {
+          "kind": "request",
+          "doc": "The proxy the account's SOCKS5 candidates name: the one `set_proxy` picked, else the first `proxies` finds, '' when the server lists none.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: jinglefile proxy (XEP-0065; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+        },
         "send": {
           "kind": "request",
           "doc": "Offer a file to a full JID over Jingle.",
@@ -4619,6 +4685,41 @@
             "to": {"type": "jid", "required": false, "doc": "The JID the call is addressed to."}
           },
           "reply": "string"
+        },
+        "set_proxy": {
+          "kind": "request",
+          "doc": "Pick the proxy the account's SOCKS5 candidates name (kept in its store); '' goes back to the first one `proxies` finds.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The proxy's JID, as `proxies` lists it, or '' for the first found."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: jinglefile set_proxy (XEP-0065; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+        },
+        "set_transports": {
+          "kind": "request",
+          "doc": "Order the transports the account's direct transfers try (kept in its store): an offer names the first the peer supports, and one that fails is replaced (transport-replace) by the next. A name left out is not used; an empty list goes back to the default order.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "transports": {"type": "list<string>", "required": true, "doc": "The transports a direct transfer tries, best first, over datachannel (XEP-0343), ice-udp (XEP-0176 without the data channel), socks5 (XEP-0260 over XEP-0065) and ibb (XEP-0261)."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: jinglefile set_transports (XEP-0260; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+        },
+        "transports": {
+          "kind": "request",
+          "doc": "The account's transport order for direct transfers, as `set_transports` takes it.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "list<string>",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: jinglefile transports (XEP-0260; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
         }
       },
       "events": {}
@@ -7110,6 +7211,106 @@
             "jid": {"type": "jid", "required": true, "doc": "The secret chat's full JID."},
             "state": {"type": "OtrState", "required": true, "doc": "Where the session stands."},
             "trust": {"type": "OtrTrust", "required": true, "doc": "The trust of the peer's fingerprint: `untrusted` while none is known."}
+          },
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+        }
+      }
+    },
+    "payment": {
+      "doc": "XEP-0518 Payment Required (Experimental, urn:xmpp:payment:0): a service that charges for something -- a room's entry fee, a bot's per-message charge, a server's anti-spam deposit or registration cost -- refuses the stanza with an invoice; the user pays out of band through one of its options, and the stanza is retried carrying the proof. Reserved in the API at 0.9.9-alpha6, not implemented: every method answers \"not implemented: payment <method> (XEP-0518; reserved in the API at 0.9.9-alpha6)\", nothing is sent or held and no disco feature (urn:xmpp:payment:0, #invoice-request, #receipt) is advertised.",
+      "scope": "account",
+      "tcl": ["lib/taco/modules/payment.tcl"],
+      "methods": {
+        "dismiss": {
+          "kind": "request",
+          "doc": "Drop a held invoice unpaid; the stanza it refused is not retried.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "session": {"type": "string", "required": true, "doc": "The invoice's session, as the service named it."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: payment dismiss (XEP-0518; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+        },
+        "get_invoice": {
+          "kind": "request",
+          "doc": "Ask an entity for an invoice before anything is refused (<get-invoice service target/>, an IQ get to an entity advertising urn:xmpp:payment:0#invoice-request); the answer is held as the others are.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The entity to ask (a room, a bot, the server)."},
+            "service": {"type": "string", "required": true, "doc": "What is to be paid for, as the entity names its services."},
+            "target": {"type": "jid", "required": false, "doc": "The resource the payment is for, when not the entity itself."}
+          },
+          "reply": "Invoice",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: payment get_invoice (XEP-0518; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+        },
+        "invoices": {
+          "kind": "request",
+          "doc": "The invoices held for the account, still unpaid: each refused stanza waiting for `pay` or `dismiss`, and each `get_invoice` answer.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "list<Invoice>",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: payment invoices (XEP-0518; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+        },
+        "pay": {
+          "kind": "request",
+          "doc": "Retry the stanza the invoice refused, carrying <payment session><proof type>...</proof></payment> once the user has paid through one of its options; the invoice is held until the service grants it (a <Receipt> may follow) or answers payment-pending (<PaymentPending>).",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "proof": {"type": "string", "required": false, "doc": "The proof token the payment network handed back, '' when the option needs none."},
+            "proof_type": {"type": "string", "required": false, "doc": "The proof's type, as the option paid through declared it (its proof attribute)."},
+            "session": {"type": "string", "required": true, "doc": "The invoice's session, as the service named it."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: payment pay (XEP-0518; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+        }
+      },
+      "events": {
+        "InvoiceRequired": {
+          "doc": "A service refused one of the account's stanzas with <payment-required/> and an invoice; the stanza is held under the session for `pay`.",
+          "since": "1.0.0-beta2",
+          "dead": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "expires": {"type": "timestamp_s", "doc": "When the invoice lapses, 0 when it names no expiry."},
+            "kind": {"type": "string", "required": true, "doc": "The refused stanza's kind: message, presence or iq."},
+            "options": {"type": "list<PaymentOption>", "required": true, "doc": "The ways to pay, in the invoice's order."},
+            "purpose": {"type": "string", "doc": "What the payment is for, as the service words it; '' when none."},
+            "reason": {"type": "string", "doc": "The <payment-required/> reason: payment-required, invalid-session, payment-expired, verification-failed or payment-insufficient."},
+            "retry_after": {"type": "int", "doc": "Seconds the service asks us to wait before retrying, 0 when it names none."},
+            "session": {"type": "string", "required": true, "doc": "The invoice's session, as the service named it."},
+            "target": {"type": "jid", "required": true, "doc": "The JID the refused stanza went to."}
+          },
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+        },
+        "PaymentPending": {
+          "doc": "A paid stanza was answered payment-pending (an error of type wait): the payment is still settling, and the stanza is retried after retry_after.",
+          "since": "1.0.0-beta2",
+          "dead": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "retry_after": {"type": "int", "doc": "Seconds until the retry, 0 when the service names none."},
+            "session": {"type": "string", "required": true, "doc": "The invoice's session, as the service named it."}
+          },
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+        },
+        "Receipt": {
+          "doc": "A service confirmed a payment (<receipt/>); the invoice is no longer held.",
+          "since": "1.0.0-beta2",
+          "dead": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "reference": {"type": "string", "doc": "The payment network's reference for it, '' when none."},
+            "session": {"type": "string", "required": true, "doc": "The invoice's session, as the service named it."},
+            "settled": {"type": "timestamp_s", "doc": "When it settled, 0 when the receipt names no time."}
           },
           "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
         }

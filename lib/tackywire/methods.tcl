@@ -94,6 +94,9 @@ namespace eval ::tacky::wire {
         http {
             cancel download request upload
         }
+        jinglefile {
+            proxies proxy set_proxy set_transports transports
+        }
         log {
             getfile getlevel getnativelevel read setenabled setfile setlevel
             setnativelevel write
@@ -141,6 +144,9 @@ namespace eval ::tacky::wire {
         otr {
             end fingerprint forget pull resources smp_abort smp_answer
             smp_start start state verify
+        }
+        payment {
+            dismiss get_invoice invoices pay
         }
         polls {
             close send vote

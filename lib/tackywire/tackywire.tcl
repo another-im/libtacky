@@ -209,6 +209,10 @@ snit::type ::tacky::wire::jsonify_type {
         tag_filter  {accounts list groups list muted bool unread bool}
         tag_match   {}
         space       {rooms list}
+        socks5_proxy {port int}
+        invoice     {expires int options {list payment_option}}
+        payment_option {}
+        receipt     {settled int}
         chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool invited bool approved bool groups list idle_since int}
         avatar_meta {bytes int width int height int}
         presence    {priority int idle_since int client {dict {features list}}}
@@ -291,6 +295,10 @@ snit::type ::tacky::wire::jsonify_type {
         tags/set                tag
         tags/match              {list tag_match}
         spaces/list             {list space}
+        jinglefile/proxies      {list socks5_proxy}
+        jinglefile/transports   list
+        payment/invoices        {list invoice}
+        payment/get_invoice     invoice
         roster/last_activity    {dict {seconds int}}
         blocking/supported      bool
         blocking/list           list
@@ -482,6 +490,9 @@ snit::type ::tacky::wire::jsonify_type {
         calls/<PeerState>       {dict {held bool audio_muted bool video_muted bool}}
         calls/<ScreenShare>     {dict {enabled bool}}
         autotrust/<TrustSynced> {dict {device_ids {list int}}}
+        payment/<InvoiceRequired> {dict {expires int options {list payment_option} retry_after int}}
+        payment/<PaymentPending> {dict {retry_after int}}
+        payment/<Receipt>       {dict {settled int}}
         stories/<Published>     {dict {story story}}
         chats/<PinnedMessages>  {dict {pins {list pinned_message}}}
         groupcall/<Changed>     {dict {active bool count int joined bool}}
