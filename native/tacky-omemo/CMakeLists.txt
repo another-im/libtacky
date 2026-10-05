@@ -47,6 +47,17 @@ target_compile_options(tacky-omemo PRIVATE
     -Wstrict-prototypes -Wmissing-prototypes -Wnull-dereference
 )
 
+# The C test programs, for a native build only: a cross build (Android, iOS,
+# Windows) makes the library its host links and runs none of them, and
+# test_faults needs glibc's <execinfo.h> backtrace(), which bionic before
+# API 33 and MinGW do not have.
+if(CMAKE_CROSSCOMPILING)
+    set(TACKY_OMEMO_TESTS_DEFAULT OFF)
+else()
+    set(TACKY_OMEMO_TESTS_DEFAULT ON)
+endif()
+option(TACKY_OMEMO_TESTS "Build tacky-omemo's C test programs" ${TACKY_OMEMO_TESTS_DEFAULT})
+if(TACKY_OMEMO_TESTS)
 enable_testing()
 add_executable(test_wire tests/test_wire.c)
 # The tag-parser case unpacks a raw message through the vendored runtime and
@@ -101,3 +112,4 @@ target_link_options(test_faults PRIVATE
     -Wl,--wrap=reallocarray -Wl,--wrap=strdup -Wl,--wrap=strndup
     -Wl,--wrap=RAND_bytes)
 add_test(NAME faults COMMAND test_faults)
+endif()
