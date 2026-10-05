@@ -361,11 +361,34 @@ enum {
     RTCMA_FAULT_JITTER_INIT  = 1u << 5,  /* jitter_buffer_init            */
     RTCMA_FAULT_SET_CALLBACK = 1u << 6,  /* rtcSetMessageCallback         */
     RTCMA_FAULT_OPUS_ENCODE  = 1u << 7,  /* opus_encode                   */
+    RTCMA_FAULT_DEVICE_STALL = 1u << 8,  /* the data callbacks do nothing,
+                                            as under a killed pulse stream */
+    RTCMA_FAULT_NOTIFY       = 1u << 9,  /* miniaudio's notifications are
+                                            not heard, as on a backend that
+                                            posts none for a lost device  */
+    RTCMA_FAULT_WATCH_THREAD = 1u << 10, /* the watchdog will not start    */
 };
 #ifdef RTC_MA_TEST_NULL_BACKEND
 extern _Atomic unsigned rtcma_test_faults;        /* RTCMA_FAULT_* bits armed */
 extern _Atomic unsigned rtcma_test_period_frames; /* 0: miniaudio's default */
+extern _Atomic unsigned rtcma_test_stall_ms;      /* 0: RTCMA_DEVICE_STALL_MS */
 #define RTCMA_FAULT(f) ((atomic_load(&rtcma_test_faults) & (f)) != 0)
+
+/* What miniaudio does when a device goes away, which the null device
+ * never does: a notification of one of the types below posted as from
+ * the device's thread (RTCMA_TEST_NOTIFY_*, miniaudio's
+ * ma_device_notification_type values), and the device stopped behind the
+ * handle's back (ma_device_stop, which on the null backend posts its own
+ * `stopped` notification from the device's thread). */
+enum {
+    RTCMA_TEST_NOTIFY_STARTED = 0, RTCMA_TEST_NOTIFY_STOPPED, RTCMA_TEST_NOTIFY_REROUTED,
+    RTCMA_TEST_NOTIFY_INTERRUPTION_BEGAN, RTCMA_TEST_NOTIFY_INTERRUPTION_ENDED,
+    RTCMA_TEST_NOTIFY_UNLOCKED
+};
+void rtcma_test_player_notify(RtcmaPlayer *p, int type);
+void rtcma_test_capturer_notify(RtcmaCapturer *c, int type);
+void rtcma_test_player_stop_device(RtcmaPlayer *p);
+void rtcma_test_capturer_stop_device(RtcmaCapturer *c);
 #else
 #define RTCMA_FAULT(f) 0
 #endif

@@ -17,6 +17,11 @@
  *             A's preview stream, an unknown capture id and an unknown
  *             camera answering deviceFallback, the device, volume and
  *             enable calls, the stats, the advisory and fatal errors
+ *   lost      an audio side's device stopping by itself (rtc-ma's seams):
+ *             deviceLost with the side's kind and id, the stats saying it
+ *             no longer runs, setAudioDevice bringing it back, a loss that
+ *             is over before the host hears it, and a 1.0 caller told with
+ *             the advisory attachAudio error instead
  *   data      a data pc pair: the initiator's channel, open and dataLow on
  *             both sides, binary messages both ways, buffered amount, close
  *   flood     a sender flooding a data channel whose receiver does not poll:
@@ -37,6 +42,7 @@
 
 #define _GNU_SOURCE
 #include "another_rtc.h"
+#include "rtcma.h"
 #include "rtcmv.h"
 
 #include <errno.h>
@@ -69,6 +75,14 @@ extern _Atomic unsigned another_rtc_test_faults;
 extern void another_rtc_test_dc_error(another_rtc_pc *pc, const char *reason);
 extern size_t another_rtc_test_queued_bytes(another_rtc_backend *b);
 extern long another_rtc_test_dc_pending(another_rtc_pc *pc);
+extern void *another_rtc_test_audio_side(another_rtc_pc *pc, another_rtc_device_kind kind);
+/* rtc-ma's (rtcma_testnull, rtc-ma/src/rtcma_internal.h). */
+#define RTCMA_TEST_NOTIFY_STOPPED 1
+#define RTCMA_FAULT_WATCH_THREAD (1u << 10)
+extern _Atomic unsigned rtcma_test_faults;
+extern void rtcma_test_player_notify(RtcmaPlayer *p, int type);
+extern void rtcma_test_capturer_notify(RtcmaCapturer *c, int type);
+extern void rtcma_test_capturer_stop_device(RtcmaCapturer *c);
 
 #define CHECK(c) do { if (!(c)) { \
     fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
@@ -222,6 +236,11 @@ static void on_event(void *user, const another_rtc_event *ev)
         r->text[r->size] = 0;
         break;
     case ANOTHER_RTC_EV_DATA_LOW:
+        break;
+    case ANOTHER_RTC_EV_DEVICE_LOST:
+        r->i1 = ev->u.device_lost.kind;
+        snprintf(r->a, sizeof(r->a), "%s", ev->u.device_lost.id);
+        r->text = strdup(ev->u.device_lost.reason);
         break;
     }
     if (s->name[0] == 'T' && ev->type == ANOTHER_RTC_EV_LOCAL_DESCRIPTION) atomic_store(&g_t_offer, 1);
@@ -429,7 +448,9 @@ static void t_names(void)
     CHECK(strcmp(another_rtc_channel_kind_name(ANOTHER_RTC_CHANNEL_HOST), "host") == 0);
     CHECK(strcmp(another_rtc_data_state_name(ANOTHER_RTC_DATA_CLOSED), "closed") == 0);
     CHECK(strcmp(another_rtc_event_type_name(ANOTHER_RTC_EV_DATA_LOW), "dataLow") == 0);
-    CHECK(another_rtc_event_type_name(0) == NULL && another_rtc_event_type_name(12) == NULL);
+    CHECK(strcmp(another_rtc_event_type_name(ANOTHER_RTC_EV_DEVICE_LOST), "deviceLost") == 0);
+    EQ(ANOTHER_RTC_EV_DEVICE_LOST, 12);   /* appended: the values before it are 1.0's */
+    CHECK(another_rtc_event_type_name(0) == NULL && another_rtc_event_type_name(13) == NULL);
     static const char *const caps[ANOTHER_RTC_CAP_COUNT] = { "audioDevices", "audioVolume", "cameras",
         "videoDevice", "videoChannel", "autoAnswer", "sdpSanitize", "trickleIce",
         "sharedCapture", "dataChannel", "audioCalls", "videoCalls", "iceRestart", "preview" };
@@ -753,6 +774,115 @@ static void t_call(void)
     pthread_mutex_unlock(&g_log_lock);
     A.route = B.route = 0;
     B.auto_attach = 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* lost                                                                 */
+/* ------------------------------------------------------------------ */
+
+static int lost_seen(side *s, const char *pc, another_rtc_device_kind kind, int from)
+{
+    for (int i = from; i < g_nrec; i++)
+        if (g_rec[i].s == s && g_rec[i].type == ANOTHER_RTC_EV_DEVICE_LOST &&
+            strcmp(g_rec[i].pc, pc) == 0 && g_rec[i].i1 == (int)kind)
+            return 1;
+    return 0;
+}
+static int lost_cap(int from) { return lost_seen(&A, "lost", ANOTHER_RTC_DEVICE_CAPTURE, from); }
+static int lost_play(int from) { return lost_seen(&A, "lost", ANOTHER_RTC_DEVICE_PLAYBACK, from); }
+
+static void t_lost(void)
+{
+    another_rtc_pc *pc = NULL;
+    another_rtc_peer_config c = local_cfg(0, ANOTHER_RTC_ROLE_AUTO);
+    EQ(another_rtc_create_peer(A.b, "lost", &c, &pc), ANOTHER_RTC_OK);
+    EQ(another_rtc_add_track(pc, "a", ANOTHER_RTC_AUDIO, ANOTHER_RTC_SENDRECV), ANOTHER_RTC_OK);
+    another_rtc_audio_options o = ANOTHER_RTC_AUDIO_OPTIONS_INIT;
+    o.input = "null:0";   /* the null backend's own: a pinned capture device */
+    EQ(another_rtc_attach_audio(pc, "a", &o), ANOTHER_RTC_OK);
+    settle(0.1);
+    another_rtc_stats s;
+    EQ(another_rtc_pc_stats(pc, &s, sizeof(s)), ANOTHER_RTC_OK);
+    CHECK(s.audio_capture && s.audio_playback);
+    RtcmaCapturer *cap = another_rtc_test_audio_side(pc, ANOTHER_RTC_DEVICE_CAPTURE);
+    RtcmaPlayer *play = another_rtc_test_audio_side(pc, ANOTHER_RTC_DEVICE_PLAYBACK);
+    CHECK(cap && play);
+
+    /* The pinned microphone goes away: its device stops behind rtc-ma's
+     * back, the null backend notifies, and the host hears deviceLost. */
+    int from = g_nrec;
+    rtcma_test_capturer_stop_device(cap);
+    CHECK(pump(5.0, lost_cap, from));
+    rec *r = find(&A, "lost", ANOTHER_RTC_EV_DEVICE_LOST, from);
+    CHECK(strcmp(r->a, "null:0") == 0 && strstr(r->text, "capture device null:0 stopped"));
+    printf("  lost: %s\n", r->text);
+    EQ(another_rtc_pc_stats(pc, &s, sizeof(s)), ANOTHER_RTC_OK);
+    CHECK(!s.audio_capture && s.audio_playback);
+    /* Brought back on the default; heard once. */
+    EQ(another_rtc_set_audio_device(pc, ANOTHER_RTC_DEVICE_CAPTURE, ""), ANOTHER_RTC_OK);
+    EQ(another_rtc_pc_stats(pc, &s, sizeof(s)), ANOTHER_RTC_OK);
+    CHECK(s.audio_capture && s.audio_playback);
+    settle(0.2);
+    EQ(count(&A, "lost", ANOTHER_RTC_EV_DEVICE_LOST, from), 1);
+    EQ(count(&A, "lost", ANOTHER_RTC_EV_ERROR, from), 0);
+
+    /* The speaker (miniaudio's notification, as a backend posts it): the
+     * default's id is "". */
+    from = g_nrec;
+    rtcma_test_player_notify(play, RTCMA_TEST_NOTIFY_STOPPED);
+    CHECK(pump(5.0, lost_play, from));
+    r = find(&A, "lost", ANOTHER_RTC_EV_DEVICE_LOST, from);
+    CHECK(strcmp(r->a, "") == 0 && strstr(r->text, "playback device (default) stopped"));
+    EQ(another_rtc_pc_stats(pc, &s, sizeof(s)), ANOTHER_RTC_OK);
+    CHECK(s.audio_capture && !s.audio_playback);
+    EQ(another_rtc_set_audio_device(pc, ANOTHER_RTC_DEVICE_PLAYBACK, NULL), ANOTHER_RTC_OK);
+    EQ(another_rtc_pc_stats(pc, &s, sizeof(s)), ANOTHER_RTC_OK);
+    CHECK(s.audio_playback);
+
+    /* A loss that is over before the host polls (brought back meanwhile)
+     * is not said; nor is one of a pc closed meanwhile. */
+    from = g_nrec;
+    cap = another_rtc_test_audio_side(pc, ANOTHER_RTC_DEVICE_CAPTURE);
+    rtcma_test_capturer_notify(cap, RTCMA_TEST_NOTIFY_STOPPED);
+    EQ(another_rtc_set_audio_device(pc, ANOTHER_RTC_DEVICE_CAPTURE, NULL), ANOTHER_RTC_OK);
+    settle(0.2);
+    EQ(count(&A, "lost", ANOTHER_RTC_EV_DEVICE_LOST, from), 0);
+    rtcma_test_capturer_notify(cap, RTCMA_TEST_NOTIFY_STOPPED);
+    EQ(another_rtc_close_peer(pc), ANOTHER_RTC_OK);
+    settle(0.2);
+    EQ(count(&A, "lost", ANOTHER_RTC_EV_DEVICE_LOST, from), 0);
+
+    /* A caller built against 1.0 does not know deviceLost: it hears the
+     * advisory attachAudio error, with the side's kind. Its sides have no
+     * watchdog (rtc-ma could not start one: said in the log), and
+     * miniaudio's own notification still tells. */
+    side L = { .name = "L" };
+    another_rtc_config lc;
+    memset(&lc, 0, sizeof(lc));
+    lc.abi = (uint32_t)ANOTHER_RTC_ABI_MAJOR << 16;   /* 1.0 */
+    lc.frame_dir = g_frame_dir;
+    lc.on_event = on_event;
+    lc.user = &L;
+    another_rtc_backend *lb = NULL;
+    EQ(another_rtc_open(&lc, &lb), ANOTHER_RTC_OK);
+    EQ(another_rtc_create_peer(lb, "old", &c, &pc), ANOTHER_RTC_OK);
+    EQ(another_rtc_add_track(pc, "a", ANOTHER_RTC_AUDIO, ANOTHER_RTC_SENDRECV), ANOTHER_RTC_OK);
+    int lines = g_another_rtc_lines;
+    atomic_store(&rtcma_test_faults, RTCMA_FAULT_WATCH_THREAD);
+    EQ(another_rtc_attach_audio(pc, "a", NULL), ANOTHER_RTC_OK);
+    atomic_store(&rtcma_test_faults, 0);
+    CHECK(g_another_rtc_lines >= lines + 2);   /* the capturer's and the player's */
+    CHECK(another_rtc_poll(lb, 50) >= 0);
+    from = g_nrec;
+    rtcma_test_capturer_stop_device(another_rtc_test_audio_side(pc, ANOTHER_RTC_DEVICE_CAPTURE));
+    rec *e = NULL;
+    for (double end = now_s() + 5; now_s() < end && !(e = find_error(&L, "old", "attachAudio", from)); )
+        CHECK(another_rtc_poll(lb, 10) >= 0);
+    CHECK(e && e->i1 == 0 && e->i2 == ANOTHER_RTC_DEVICE_CAPTURE && strstr(e->text, "stopped"));
+    EQ(count(&L, "old", ANOTHER_RTC_EV_DEVICE_LOST, from), 0);
+    EQ(another_rtc_pc_stats(pc, &s, sizeof(s)), ANOTHER_RTC_OK);
+    CHECK(!s.audio_capture && s.audio_playback);
+    EQ(another_rtc_close(lb), ANOTHER_RTC_OK);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1583,6 +1713,7 @@ int main(void)
     open_backend(&B, 0, 0);
     printf("devices\n"); t_devices();
     printf("call\n");    t_call();
+    printf("lost\n");    t_lost();
     printf("data\n");    t_data();
     printf("flood\n");   t_flood();
     printf("sdp\n");     t_sdp();

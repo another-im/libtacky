@@ -17,6 +17,15 @@
  *      message callback, opus cannot encode a frame. Each attach fails
  *      leaving the track unbound and attachable; the failed push sends
  *      nothing and the next one does.
+ *   6. A device that stops under a started handle (rtcma.h): miniaudio's
+ *      `stopped` notification, the device stopped behind the handle's back
+ *      (which the null backend notifies by itself), the same with no
+ *      notification heard (the watchdog reads the state), and the data
+ *      callbacks no longer coming (the watchdog's stall). Each is reported
+ *      once to the stopped callback and makes *_running 0, and a start or
+ *      a reopen brings the side back; a suspend that resumes counts as
+ *      running again by itself; the other notifications and our own stops
+ *      are no loss; a watchdog that will not start leaves the callback set.
  *
  * Runs on the null backend only; elsewhere it skips (77).
  */
@@ -32,6 +41,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#include <unistd.h>
 
 #define SKIP 77
 
@@ -257,6 +268,141 @@ static void track(void)
     rtcDeletePeerConnection(pc);
 }
 
+/* -- 6 ----------------------------------------------------------------- */
+
+static _Atomic int g_lost;
+static void       *g_lost_user;
+static char        g_lost_why[128];
+
+static void on_lost(void *user, const char *reason)
+{
+    pthread_mutex_lock(&g_lock);
+    g_lost_user = user;
+    snprintf(g_lost_why, sizeof(g_lost_why), "%s", reason);
+    pthread_mutex_unlock(&g_lock);
+    atomic_fetch_add(&g_lost, 1);
+}
+
+/* Whether `want` losses were reported within `ms`. */
+static int lost_by(int want, int ms)
+{
+    for (int i = 0; i < ms / 5 && atomic_load(&g_lost) < want; ++i) usleep(5000);
+    return atomic_load(&g_lost) >= want;
+}
+
+static int lost_was(void *user, const char *why)
+{
+    pthread_mutex_lock(&g_lock);
+    int ok = g_lost_user == user && strstr(g_lost_why, why) != NULL;
+    pthread_mutex_unlock(&g_lock);
+    return ok;
+}
+
+static void device_loss(void)
+{
+    enum { STALL = 500 };
+    arm(0);
+    atomic_store(&rtcma_test_stall_ms, STALL);
+    RtcmaPlayerConfig   pcfg = {0};
+    RtcmaCapturerConfig ccfg = {0};
+    RtcmaPlayer   *p = rtcma_player_new(&pcfg);
+    RtcmaCapturer *c = rtcma_capturer_new(&ccfg);
+    assert(p && c);
+    assert(!rtcma_player_running(p) && !rtcma_capturer_running(c));
+    assert(!rtcma_player_running(NULL) && !rtcma_capturer_running(NULL));
+    assert(rtcma_player_set_stopped_callback(NULL, on_lost, NULL) == -1);
+    assert(rtcma_capturer_set_stopped_callback(NULL, on_lost, NULL) == -1);
+    assert(rtcma_player_set_stopped_callback(p, on_lost, &p) == 0);
+    assert(rtcma_capturer_set_stopped_callback(c, on_lost, &c) == 0);
+    assert(rtcma_capturer_set_stopped_callback(c, on_lost, &c) == 0);   /* one watchdog */
+
+    /* Before a start nothing is lost. */
+    rtcma_test_player_notify(p, RTCMA_TEST_NOTIFY_STOPPED);
+    assert(atomic_load(&g_lost) == 0);
+    assert(rtcma_player_start(p) == 0 && rtcma_capturer_start(c) == 0);
+    assert(rtcma_player_running(p) && rtcma_capturer_running(c));
+
+    /* a. miniaudio's notification: said once, and a start brings it back. */
+    rtcma_test_capturer_notify(c, RTCMA_TEST_NOTIFY_STOPPED);
+    rtcma_test_capturer_notify(c, RTCMA_TEST_NOTIFY_STOPPED);
+    assert(atomic_load(&g_lost) == 1 && lost_was(&c, "stopped"));
+    assert(heard("capturer device lost: the device stopped") == RTCMA_LOG_WARNING);
+    assert(!rtcma_capturer_running(c) && rtcma_player_running(p));
+    assert(rtcma_capturer_start(c) == 0 && rtcma_capturer_running(c));
+
+    /* b. The device stopped behind the handle's back: the null backend
+     * posts `stopped` from its own thread. A reopen brings a device up. */
+    rtcma_test_player_stop_device(p);
+    assert(lost_by(2, 2000) && lost_was(&p, "stopped"));
+    assert(!rtcma_player_running(p));
+    assert(rtcma_player_reopen(p, NULL) == 0 && rtcma_player_running(p));
+
+    /* c. A suspend that resumes (pulse): running again by itself. */
+    arm(0);
+    rtcma_test_player_notify(p, RTCMA_TEST_NOTIFY_STOPPED);
+    assert(atomic_load(&g_lost) == 3 && !rtcma_player_running(p));
+    rtcma_test_player_notify(p, RTCMA_TEST_NOTIFY_STARTED);
+    assert(rtcma_player_running(p) && heard("player device resumed") == RTCMA_LOG_INFO);
+    rtcma_test_player_notify(p, RTCMA_TEST_NOTIFY_STARTED);            /* running: nothing */
+
+    /* d. The other notifications change nothing. */
+    arm(0);
+    rtcma_test_player_notify(p, RTCMA_TEST_NOTIFY_REROUTED);
+    rtcma_test_capturer_notify(c, RTCMA_TEST_NOTIFY_INTERRUPTION_BEGAN);
+    rtcma_test_capturer_notify(c, RTCMA_TEST_NOTIFY_INTERRUPTION_ENDED);
+    rtcma_test_capturer_notify(c, RTCMA_TEST_NOTIFY_UNLOCKED);
+    assert(atomic_load(&g_lost) == 3 && rtcma_player_running(p) && rtcma_capturer_running(c));
+    assert(heard("player device rerouted") == RTCMA_LOG_INFO);
+    assert(heard("capturer device interruption began") == RTCMA_LOG_INFO);
+    assert(heard("capturer device interruption ended") == RTCMA_LOG_INFO);
+
+    /* e. A backend that posts nothing (ALSA when the stop of an unplugged
+     * device fails): the watchdog reads the state. */
+    arm(RTCMA_FAULT_NOTIFY);
+    rtcma_test_capturer_stop_device(c);
+    assert(lost_by(4, 4 * STALL) && lost_was(&c, "the device stopped"));
+    arm(0);
+    assert(!rtcma_capturer_running(c));
+    assert(rtcma_capturer_start(c) == 0 && rtcma_capturer_running(c));
+
+    /* f. The data callbacks stop (a killed pulse stream): the stall. */
+    arm(RTCMA_FAULT_DEVICE_STALL);
+    assert(lost_by(6, 8 * STALL));
+    assert(lost_was(&p, "delivers no audio") || lost_was(&c, "delivers no audio"));
+    assert(heard("player device lost: the device delivers no audio") == RTCMA_LOG_WARNING);
+    assert(heard("capturer device lost: the device delivers no audio") == RTCMA_LOG_WARNING);
+    arm(0);
+    assert(!rtcma_player_running(p) && !rtcma_capturer_running(c));
+    assert(rtcma_player_start(p) == 0 && rtcma_capturer_start(c) == 0);
+    assert(rtcma_player_running(p) && rtcma_capturer_running(c));
+
+    /* g. Our own stops are no loss, nor is a healthy device. */
+    assert(rtcma_player_reopen(p, NULL) == 0 && rtcma_capturer_reopen(c, NULL) == 0);
+    usleep(3 * STALL * 1000);
+    assert(atomic_load(&g_lost) == 6 && rtcma_player_running(p) && rtcma_capturer_running(c));
+
+    /* h. A cleared callback hears nothing; the loss still shows. */
+    assert(rtcma_player_set_stopped_callback(p, NULL, NULL) == 0);
+    rtcma_test_player_notify(p, RTCMA_TEST_NOTIFY_STOPPED);
+    assert(atomic_load(&g_lost) == 6 && !rtcma_player_running(p));
+    rtcma_player_destroy(p);
+    rtcma_capturer_destroy(c);
+
+    /* i. A watchdog that will not start: -1, the callback set all the same. */
+    RtcmaCapturer *q = rtcma_capturer_new(&ccfg);
+    assert(q);
+    arm(RTCMA_FAULT_WATCH_THREAD);
+    assert(rtcma_capturer_set_stopped_callback(q, on_lost, &q) == -1);
+    assert(heard("capturer watchdog did not start") == RTCMA_LOG_WARNING);
+    arm(0);
+    assert(rtcma_capturer_start(q) == 0);
+    rtcma_test_capturer_notify(q, RTCMA_TEST_NOTIFY_STOPPED);
+    assert(atomic_load(&g_lost) == 7 && lost_was(&q, "stopped"));
+    rtcma_capturer_destroy(q);   /* lost, still started: destroyed all the same */
+
+    atomic_store(&rtcma_test_stall_ms, 0);
+}
+
 int main(void)
 {
     rtcmaInitLogger(RTCMA_LOG_VERBOSE, log_cb);
@@ -277,6 +423,7 @@ int main(void)
     device_start();
     miniaudio_log();
     track();
+    device_loss();
 
     rtcmaInitLogger(RTCMA_LOG_NONE, NULL);
     rtcCleanup();

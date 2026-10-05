@@ -273,6 +273,45 @@ int rtcma_capturer_detach(RtcmaCapturer *c);
  * streams whose SSRC stalls mid-call. Returns 0 / -1. */
 int rtcma_capturer_set_volume(RtcmaCapturer *c, float volume);
 
+/* -- A device that stops under a started handle ----------------------- *
+ * A device can stop without being asked: the USB headset a pinned id
+ * named is unplugged (pulse connects a pinned stream with DONT_MOVE, so
+ * the stream dies rather than moving; an ALSA hw: device goes away), the
+ * server suspends or kills the stream. miniaudio says so through its
+ * notification callback on some backends, and on others only by its
+ * device state or by its data callback no longer running. A handle
+ * notices all three: miniaudio's `stopped` notification, the device's
+ * state no longer `started`, and -- once a stopped callback is set -- no
+ * data callback for RTCMA_DEVICE_STALL_MS, which a watchdog thread of the
+ * handle's own checks every half second (off the audio path: the device
+ * stays the only clock of the audio).
+ *
+ * After a loss the handle is still valid and still attached; *_running
+ * answers 0 until *_reopen (to the same id once it is back, or to another)
+ * or *_start brings a device up again. A stream the server only suspended
+ * and then resumes (miniaudio's `started` notification) counts as running
+ * again by itself. */
+#define RTCMA_DEVICE_STALL_MS 3000
+
+/* Called once per loss, from miniaudio's or the watchdog's thread, with
+ * a static English reason. It must not call rtc-ma on this handle (copy
+ * what it needs and return; the destroy of the handle waits for it). */
+typedef void (*RtcmaStoppedCallbackFunc)(void *user, const char *reason);
+
+/* Set (or with NULL clear) the handle's stopped callback, before *_start,
+ * and start its watchdog. Returns 0, or -1 for a NULL handle or when the
+ * watchdog thread cannot start: the callback is set all the same, and a
+ * loss miniaudio reports still reaches it. */
+int rtcma_player_set_stopped_callback(RtcmaPlayer *p, RtcmaStoppedCallbackFunc cb,
+                                      void *user);
+int rtcma_capturer_set_stopped_callback(RtcmaCapturer *c, RtcmaStoppedCallbackFunc cb,
+                                        void *user);
+
+/* 1 while the handle is started and its device runs, 0 otherwise
+ * (never started, failed to start, lost; NULL). */
+int rtcma_player_running(const RtcmaPlayer *p);
+int rtcma_capturer_running(const RtcmaCapturer *c);
+
 #ifdef __cplusplus
 }
 #endif

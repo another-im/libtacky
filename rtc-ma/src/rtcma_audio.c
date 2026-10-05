@@ -19,6 +19,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 /* Pull-mode audio. Each Player and Capturer owns its own ma_device
  * (playback-only and capture-only respectively). miniaudio's data
@@ -49,6 +50,7 @@
 #ifdef RTC_MA_TEST_NULL_BACKEND
 _Atomic unsigned rtcma_test_faults;
 _Atomic unsigned rtcma_test_period_frames;
+_Atomic unsigned rtcma_test_stall_ms;
 #endif
 
 /* -- Channel mixing ---------------------------------------------------
@@ -91,6 +93,224 @@ static void mix_channels(const int16_t *src, int src_ch,
     /* unreachable for the values rtc-ma allows */
 }
 
+/* -- Device loss (rtcma.h, "A device that stops under a started handle")
+ *
+ * Each handle has one RtcmaWatch. `armed` says the handle started its
+ * device and is not stopping it itself: only then is a stop a loss. It
+ * is cleared before every ma_device_stop of ours (miniaudio posts
+ * `stopped` for those too, from the device's thread, before the stop
+ * returns) and set again once a start of ours succeeded. `lost` latches
+ * the loss, so the callback runs once per loss, whoever saw it first:
+ * miniaudio's notification (on_*_notification, the device's thread) or
+ * the watchdog (watch_main, a thread of the handle's own, only while a
+ * callback is set), which sees what some backends never notify -- the
+ * state no longer `started` (an ALSA device whose stop fails after an
+ * unplug: miniaudio then posts nothing), or the data callbacks no longer
+ * coming (a pulse stream the server killed: pinned streams are DONT_MOVE,
+ * and miniaudio neither notices nor stops).
+ *
+ * Lock: `lock` guards the fields below but the atomics. Nothing holds it
+ * across a miniaudio call that waits for the device's thread (that thread
+ * takes it in the notification), and the callback runs with it released. */
+typedef struct {
+    const char       *what;          /* "player" or "capturer", for the log */
+    pthread_mutex_t   lock;
+    pthread_cond_t    cond;          /* wakes the watchdog to quit */
+    ma_device        *device;        /* the handle's current device */
+    _Atomic uint64_t *beats;         /* the handle's data callbacks so far */
+    RtcmaStoppedCallbackFunc cb;
+    void             *user;
+    int               armed;
+    _Atomic int       lost;
+    uint64_t          last_beats;    /* watchdog: the count last seen ... */
+    struct timespec   last_beat_at;  /* ... and when it last moved (monotonic) */
+    pthread_t         thread;
+    int               thread_on;
+    int               quit;
+} RtcmaWatch;
+
+static unsigned stall_ms(void)
+{
+#ifdef RTC_MA_TEST_NULL_BACKEND
+    unsigned t = atomic_load(&rtcma_test_stall_ms);
+    if (t) return t;
+#endif
+    return RTCMA_DEVICE_STALL_MS;
+}
+
+static long ms_since(const struct timespec *t)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (long)(now.tv_sec - t->tv_sec) * 1000L + (now.tv_nsec - t->tv_nsec) / 1000000L;
+}
+
+static void watch_init(RtcmaWatch *w, const char *what, _Atomic uint64_t *beats)
+{
+    w->what  = what;
+    w->beats = beats;
+    pthread_mutex_init(&w->lock, NULL);
+    pthread_cond_init(&w->cond, NULL);
+}
+
+/* Under the lock: the device runs, as of now. */
+static void watch_rearm_locked(RtcmaWatch *w)
+{
+    w->armed = 1;
+    atomic_store(&w->lost, 0);
+    w->last_beats = atomic_load(w->beats);
+    clock_gettime(CLOCK_MONOTONIC, &w->last_beat_at);
+}
+
+static void watch_arm(RtcmaWatch *w)
+{
+    pthread_mutex_lock(&w->lock);
+    watch_rearm_locked(w);
+    pthread_mutex_unlock(&w->lock);
+}
+
+/* Before a stop of ours. */
+static void watch_disarm(RtcmaWatch *w)
+{
+    pthread_mutex_lock(&w->lock);
+    w->armed = 0;
+    pthread_mutex_unlock(&w->lock);
+}
+
+static void watch_set_device(RtcmaWatch *w, ma_device *dev)
+{
+    pthread_mutex_lock(&w->lock);
+    w->device = dev;
+    pthread_mutex_unlock(&w->lock);
+}
+
+/* Under the lock: latch the loss. The callback to call once the lock is
+ * released, or NULL (not armed, said already, or none set). */
+static RtcmaStoppedCallbackFunc watch_lose_locked(RtcmaWatch *w, const char *reason, void **user)
+{
+    if (!w->armed || atomic_exchange(&w->lost, 1)) return NULL;
+    rtcma_log(RTCMA_LOG_WARNING, "%s device lost: %s", w->what, reason);
+    *user = w->user;
+    return w->cb;
+}
+
+static void watch_notify(RtcmaWatch *w, ma_device *dev, ma_device_notification_type type)
+{
+    if (RTCMA_FAULT(RTCMA_FAULT_NOTIFY)) return;
+    static const char stopped[] = "the device stopped";
+    RtcmaStoppedCallbackFunc cb = NULL;
+    void *user = NULL;
+    pthread_mutex_lock(&w->lock);
+    int current = dev == w->device;
+    switch (type) {
+    case ma_device_notification_type_stopped:
+        if (current) cb = watch_lose_locked(w, stopped, &user);
+        break;
+    case ma_device_notification_type_started:
+        /* A stream the server suspended comes back (pulse posts `stopped`
+         * on suspend, `started` on resume); our own starts come disarmed. */
+        if (current && w->armed && atomic_load(&w->lost)) {
+            rtcma_log(RTCMA_LOG_INFO, "%s device resumed", w->what);
+            watch_rearm_locked(w);
+        }
+        break;
+    case ma_device_notification_type_rerouted:
+        /* A default device that moved to another endpoint: still running. */
+        rtcma_log(RTCMA_LOG_INFO, "%s device rerouted", w->what);
+        break;
+    case ma_device_notification_type_interruption_began:
+    case ma_device_notification_type_interruption_ended:
+        rtcma_log(RTCMA_LOG_INFO, "%s device interruption %s", w->what,
+                  type == ma_device_notification_type_interruption_began ? "began" : "ended");
+        break;
+    default:   /* unlocked: Web Audio's, nothing to do */
+        break;
+    }
+    pthread_mutex_unlock(&w->lock);
+    if (cb) cb(user, stopped);
+}
+
+static void *watch_main(void *arg)
+{
+    RtcmaWatch *w = arg;
+    pthread_mutex_lock(&w->lock);
+    while (!w->quit) {
+        long period = (long)stall_ms() / 6;
+        if (period < 10) period = 10;
+        struct timespec dl;
+        clock_gettime(CLOCK_REALTIME, &dl);
+        dl.tv_sec  += period / 1000;
+        dl.tv_nsec += (period % 1000) * 1000000L;
+        if (dl.tv_nsec >= 1000000000L) { dl.tv_sec++; dl.tv_nsec -= 1000000000L; }
+        pthread_cond_timedwait(&w->cond, &w->lock, &dl);
+        if (w->quit || !w->armed || atomic_load(&w->lost) || !w->device) continue;
+        const char *reason = NULL;
+        uint64_t beats = atomic_load(w->beats);
+        if (ma_device_get_state(w->device) != ma_device_state_started) {
+            reason = "the device stopped";
+        } else if (beats != w->last_beats) {
+            w->last_beats = beats;
+            clock_gettime(CLOCK_MONOTONIC, &w->last_beat_at);
+        } else if (ms_since(&w->last_beat_at) >= (long)stall_ms()) {
+            reason = "the device delivers no audio";
+        }
+        void *user = NULL;
+        RtcmaStoppedCallbackFunc cb = reason ? watch_lose_locked(w, reason, &user) : NULL;
+        if (cb) {
+            pthread_mutex_unlock(&w->lock);
+            cb(user, reason);
+            pthread_mutex_lock(&w->lock);
+        }
+    }
+    pthread_mutex_unlock(&w->lock);
+    return NULL;
+}
+
+static int watch_set_callback(RtcmaWatch *w, RtcmaStoppedCallbackFunc cb, void *user)
+{
+    int rc = 0;
+    pthread_mutex_lock(&w->lock);
+    w->cb   = cb;
+    w->user = user;
+    if (cb && !w->thread_on) {
+        if (RTCMA_FAULT(RTCMA_FAULT_WATCH_THREAD) ||
+            pthread_create(&w->thread, NULL, watch_main, w) != 0) {
+            rtcma_log(RTCMA_LOG_WARNING, "%s watchdog did not start: only the losses "
+                      "miniaudio reports are heard", w->what);
+            rc = -1;
+        } else {
+            w->thread_on = 1;
+        }
+    }
+    pthread_mutex_unlock(&w->lock);
+    return rc;
+}
+
+/* The watchdog gone (it may be inside the callback: waited for). */
+static void watch_stop_thread(RtcmaWatch *w)
+{
+    pthread_mutex_lock(&w->lock);
+    w->quit = 1;
+    int on = w->thread_on;
+    w->thread_on = 0;
+    pthread_cond_signal(&w->cond);
+    pthread_mutex_unlock(&w->lock);
+    if (on) pthread_join(w->thread, NULL);
+}
+
+/* After the device is uninitialised: no notification can come. */
+static void watch_fini(RtcmaWatch *w)
+{
+    pthread_mutex_destroy(&w->lock);
+    pthread_cond_destroy(&w->cond);
+}
+
+static int watch_running(const RtcmaWatch *w, const ma_device *dev, int started)
+{
+    return started && dev && !atomic_load(&w->lost) &&
+           ma_device_get_state(dev) == ma_device_state_started;
+}
+
 struct RtcmaPlayer {
     int               channels;             /* audio device output channels */
     int               payload_type_override;
@@ -113,6 +333,8 @@ struct RtcmaPlayer {
      * the user's gain to a freshly-init'd ma_device (which defaults to
      * 1.0). Public API is single-threaded per handle, so plain float. */
     float             volume;
+
+    RtcmaWatch        watch;
 
     /* stats */
     _Atomic uint64_t  pb_callbacks;
@@ -139,6 +361,9 @@ struct RtcmaCapturer {
     /* See RtcmaPlayer.volume. */
     float             volume;
 
+    RtcmaWatch        watch;
+
+    _Atomic uint64_t  cap_callbacks;     /* the watchdog's heartbeat */
     _Atomic uint64_t  cap_frames_pushed;
     _Atomic uint64_t  cap_drops;
 };
@@ -151,6 +376,11 @@ static void on_playback(ma_device *dev, void *output, const void *input,
     (void)input;
     RtcmaPlayer *p = (RtcmaPlayer *)dev->pUserData;
     int16_t     *out = (int16_t *)output;
+
+    if (RTCMA_FAULT(RTCMA_FAULT_DEVICE_STALL)) {
+        memset(out, 0, (size_t)frame_count * (size_t)p->channels * sizeof(int16_t));
+        return;
+    }
 
     pthread_mutex_lock(&p->bind_lock);
 
@@ -231,6 +461,9 @@ static void on_capture(ma_device *dev, void *output, const void *input,
     (void)output;
     RtcmaCapturer  *c  = (RtcmaCapturer *)dev->pUserData;
     const int16_t  *in = (const int16_t *)input;
+
+    if (RTCMA_FAULT(RTCMA_FAULT_DEVICE_STALL)) return;
+    atomic_fetch_add(&c->cap_callbacks, 1);
 
     pthread_mutex_lock(&c->bind_lock);
 
@@ -321,6 +554,20 @@ const ma_context_config *rtcma_ma_context_config(void)
     return &g_ma_ctx_cfg;
 }
 
+/* -- miniaudio notifications -> the handle's watch ------------------- */
+
+static void on_playback_notification(const ma_device_notification *n)
+{
+    RtcmaPlayer *p = (RtcmaPlayer *)n->pDevice->pUserData;
+    watch_notify(&p->watch, n->pDevice, n->type);
+}
+
+static void on_capture_notification(const ma_device_notification *n)
+{
+    RtcmaCapturer *c = (RtcmaCapturer *)n->pDevice->pUserData;
+    watch_notify(&c->watch, n->pDevice, n->type);
+}
+
 /* -- ma_device init helpers ------------------------------------------
  *
  * `device_id` is "<backend>:<payload>" or NULL/empty for the system
@@ -354,6 +601,7 @@ static ma_device *playback_device_init(RtcmaPlayer *p, const char *device_id)
 #endif
     mcfg.sampleRate         = RTCMA_SAMPLE_RATE;
     mcfg.dataCallback       = on_playback;
+    mcfg.notificationCallback = on_playback_notification;
     mcfg.pUserData          = p;
 
     if (ma_device_init_ex(NULL, 0, rtcma_ma_context_config(), &mcfg, dev)
@@ -390,6 +638,7 @@ static ma_device *capture_device_init(RtcmaCapturer *c, const char *device_id)
 #endif
     mcfg.sampleRate        = RTCMA_SAMPLE_RATE;
     mcfg.dataCallback      = on_capture;
+    mcfg.notificationCallback = on_capture_notification;
     mcfg.pUserData         = c;
     /* Voice-comm capture path: platform AEC/AGC/NS and a call-normalized
      * level. Without it the mic is noticeably quiet to the peer. */
@@ -523,14 +772,17 @@ RtcmaPlayer *rtcma_player_new(const RtcmaPlayerConfig *cfg)
     p->recv.rtc_track_id     = -1;
     p->volume                = 1.0f;
     pthread_mutex_init(&p->bind_lock, NULL);
+    watch_init(&p->watch, "player", &p->pb_callbacks);
 
     p->device = playback_device_init(p, cfg->device_id);
     if (!p->device) {
         rtcma_log(RTCMA_LOG_ERROR, "player ma_device_init failed");
+        watch_fini(&p->watch);
         pthread_mutex_destroy(&p->bind_lock);
         free(p);
         return NULL;
     }
+    watch_set_device(&p->watch, p->device);
 
     rtcma_log(RTCMA_LOG_INFO,
               "player backend=%s rate=%u channels=%d%s",
@@ -548,12 +800,15 @@ void rtcma_player_destroy(RtcmaPlayer *p)
     /* Stop the device before detaching: ma_device_stop blocks until
      * on_playback is guaranteed done, so recv-track teardown below
      * never races a callback still holding bind_lock. */
+    watch_disarm(&p->watch);
     if (p->device && p->started) ma_device_stop(p->device);
+    watch_stop_thread(&p->watch);
     rtcma_player_detach(p);
     if (p->device) {
         ma_device_uninit(p->device);
         free(p->device);
     }
+    watch_fini(&p->watch);
     pthread_mutex_destroy(&p->bind_lock);
     rtcma_log(RTCMA_LOG_INFO,
               "player stats: pb_cb=%llu pb_underrun_samples=%llu "
@@ -568,13 +823,21 @@ void rtcma_player_destroy(RtcmaPlayer *p)
 int rtcma_player_start(RtcmaPlayer *p)
 {
     if (!p || !p->device) return -1;
-    if (p->started) return 0;
+    if (p->started && !atomic_load(&p->watch.lost)) return 0;
+    if (p->started) {
+        /* Lost: stopped (or as good as) by itself. Stopped for real, then
+         * started again; a device that is gone fails to start. */
+        watch_disarm(&p->watch);
+        ma_device_stop(p->device);
+        p->started = 0;
+    }
     if (RTCMA_FAULT(RTCMA_FAULT_DEVICE_START) ||
         ma_device_start(p->device) != MA_SUCCESS) {
         rtcma_log(RTCMA_LOG_ERROR, "player ma_device_start failed");
         return -1;
     }
     p->started = 1;
+    watch_arm(&p->watch);
     return 0;
 }
 
@@ -589,8 +852,11 @@ int rtcma_player_reopen(RtcmaPlayer *p, const char *device_id)
         return -1;
     }
 
+    /* A handle whose device was lost is still a started one: the new
+     * device starts in its place. */
     bool was_started = p->started;
 
+    watch_disarm(&p->watch);
     if (p->started) {
         ma_device_stop(p->device);
         p->started = 0;
@@ -603,6 +869,7 @@ int rtcma_player_reopen(RtcmaPlayer *p, const char *device_id)
     p->pb_leftover_samples = 0;
 
     p->device = new_dev;
+    watch_set_device(&p->watch, new_dev);
 
     /* Fresh ma_device defaults to volume=1.0; carry the user's setting
      * forward so a muted reopen doesn't silently unmute. */
@@ -620,6 +887,7 @@ int rtcma_player_reopen(RtcmaPlayer *p, const char *device_id)
             return -1;
         }
         p->started = 1;
+        watch_arm(&p->watch);
     }
     return 0;
 }
@@ -693,14 +961,17 @@ RtcmaCapturer *rtcma_capturer_new(const RtcmaCapturerConfig *cfg)
     c->send.rtc_track_id = -1;
     c->volume            = 1.0f;
     pthread_mutex_init(&c->bind_lock, NULL);
+    watch_init(&c->watch, "capturer", &c->cap_callbacks);
 
     c->device = capture_device_init(c, cfg->device_id);
     if (!c->device) {
         rtcma_log(RTCMA_LOG_ERROR, "capturer ma_device_init failed");
+        watch_fini(&c->watch);
         pthread_mutex_destroy(&c->bind_lock);
         free(c);
         return NULL;
     }
+    watch_set_device(&c->watch, c->device);
 
     rtcma_log(RTCMA_LOG_INFO,
               "capturer backend=%s rate=%u channels=%d%s",
@@ -718,12 +989,15 @@ void rtcma_capturer_destroy(RtcmaCapturer *c)
     /* Stop the device before detaching: ma_device_stop blocks until
      * on_capture is guaranteed done, so send-track teardown below
      * never races a callback still holding bind_lock. */
+    watch_disarm(&c->watch);
     if (c->device && c->started) ma_device_stop(c->device);
+    watch_stop_thread(&c->watch);
     rtcma_capturer_detach(c);
     if (c->device) {
         ma_device_uninit(c->device);
         free(c->device);
     }
+    watch_fini(&c->watch);
     pthread_mutex_destroy(&c->bind_lock);
     rtcma_log(RTCMA_LOG_INFO,
               "capturer stats: cap_frames=%llu cap_drops=%llu "
@@ -739,13 +1013,20 @@ void rtcma_capturer_destroy(RtcmaCapturer *c)
 int rtcma_capturer_start(RtcmaCapturer *c)
 {
     if (!c || !c->device) return -1;
-    if (c->started) return 0;
+    if (c->started && !atomic_load(&c->watch.lost)) return 0;
+    if (c->started) {
+        /* See rtcma_player_start. */
+        watch_disarm(&c->watch);
+        ma_device_stop(c->device);
+        c->started = 0;
+    }
     if (RTCMA_FAULT(RTCMA_FAULT_DEVICE_START) ||
         ma_device_start(c->device) != MA_SUCCESS) {
         rtcma_log(RTCMA_LOG_ERROR, "capturer ma_device_start failed");
         return -1;
     }
     c->started = 1;
+    watch_arm(&c->watch);
     return 0;
 }
 
@@ -761,8 +1042,10 @@ int rtcma_capturer_reopen(RtcmaCapturer *c, const char *device_id)
         return -1;
     }
 
+    /* See rtcma_player_reopen. */
     bool was_started = c->started;
 
+    watch_disarm(&c->watch);
     if (c->started) {
         ma_device_stop(c->device);
         c->started = 0;
@@ -773,6 +1056,7 @@ int rtcma_capturer_reopen(RtcmaCapturer *c, const char *device_id)
     c->cap_accum_samples = 0;
 
     c->device = new_dev;
+    watch_set_device(&c->watch, new_dev);
 
     /* See rtcma_player_reopen. */
     ma_device_set_master_volume(c->device, c->volume);
@@ -789,6 +1073,7 @@ int rtcma_capturer_reopen(RtcmaCapturer *c, const char *device_id)
             return -1;
         }
         c->started = 1;
+        watch_arm(&c->watch);
     }
     return 0;
 }
@@ -841,3 +1126,55 @@ int rtcma_capturer_set_volume(RtcmaCapturer *c, float volume)
     return ma_device_set_master_volume(c->device, volume) == MA_SUCCESS
         ? 0 : -1;
 }
+
+/* -- Device loss: the public side ------------------------------------- */
+
+int rtcma_player_set_stopped_callback(RtcmaPlayer *p, RtcmaStoppedCallbackFunc cb, void *user)
+{
+    return p ? watch_set_callback(&p->watch, cb, user) : -1;
+}
+
+int rtcma_capturer_set_stopped_callback(RtcmaCapturer *c, RtcmaStoppedCallbackFunc cb, void *user)
+{
+    return c ? watch_set_callback(&c->watch, cb, user) : -1;
+}
+
+int rtcma_player_running(const RtcmaPlayer *p)
+{
+    return p ? watch_running(&p->watch, p->device, p->started) : 0;
+}
+
+int rtcma_capturer_running(const RtcmaCapturer *c)
+{
+    return c ? watch_running(&c->watch, c->device, c->started) : 0;
+}
+
+#ifdef RTC_MA_TEST_NULL_BACKEND
+_Static_assert(RTCMA_TEST_NOTIFY_STOPPED == (int)ma_device_notification_type_stopped &&
+               RTCMA_TEST_NOTIFY_UNLOCKED == (int)ma_device_notification_type_unlocked,
+               "RTCMA_TEST_NOTIFY_* are miniaudio's notification types");
+
+static ma_device_notification test_notification(ma_device *dev, int type)
+{
+    ma_device_notification n;
+    memset(&n, 0, sizeof(n));
+    n.pDevice = dev;
+    n.type    = (ma_device_notification_type)type;
+    return n;
+}
+
+void rtcma_test_player_notify(RtcmaPlayer *p, int type)
+{
+    ma_device_notification n = test_notification(p->device, type);
+    on_playback_notification(&n);
+}
+
+void rtcma_test_capturer_notify(RtcmaCapturer *c, int type)
+{
+    ma_device_notification n = test_notification(c->device, type);
+    on_capture_notification(&n);
+}
+
+void rtcma_test_player_stop_device(RtcmaPlayer *p)   { ma_device_stop(p->device); }
+void rtcma_test_capturer_stop_device(RtcmaCapturer *c) { ma_device_stop(c->device); }
+#endif

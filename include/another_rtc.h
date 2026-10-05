@@ -92,6 +92,15 @@
  *     open too. Pacing is the caller's: at most ANOTHER_RTC_DATA_WINDOW bytes
  *     handed to another_rtc_send_data and not yet followed by a dataLow, in
  *     chunks of ANOTHER_RTC_DATA_CHUNK.
+ *   deviceLost        kind capture|playback, id, reason          (ABI 1.1)
+ *     The device an audio side had open stopped by itself mid-call: the
+ *     headset `id` names was unplugged ("" for the system default), the
+ *     audio server killed or suspended the stream, it stopped delivering
+ *     audio. The side stays attached but sends or plays nothing, and the
+ *     stats say it is not running; another_rtc_set_audio_device for that
+ *     kind (the same id once it is back, another, or "" for the default)
+ *     brings it back. A caller whose config.abi names 1.0 gets, instead,
+ *     `error op attachAudio kind <k> fatal 0` with the same reason.
  *
  * -- Devices --------------------------------------------------------------
  * Device ids are opaque strings from the another_rtc_enumerate_* functions, and a
@@ -109,7 +118,14 @@
  * something is added: a function, an enum value, a field at the end of a
  * struct the caller passes with its size. A caller built against x.y runs
  * on any x.z with z >= y. another_rtc_open refuses a config whose abi names
- * another major or a later minor.
+ * another major or a later minor. An event type added in a minor is
+ * delivered only to a backend whose config.abi names that minor or a later
+ * one; an older caller is told the same thing in the events it knows.
+ *
+ *   1.0  the first
+ *   1.1  deviceLost (ANOTHER_RTC_EV_DEVICE_LOST, another_rtc_event.u.device_lost);
+ *        another_rtc_stats.audio_capture and audio_playback say whether the
+ *        side runs, not only whether it is open
  */
 
 #ifndef ANOTHER_RTC_H
@@ -135,7 +151,7 @@ extern "C" {
 /* ------------------------------------------------------------------ */
 
 #define ANOTHER_RTC_ABI_MAJOR 1
-#define ANOTHER_RTC_ABI_MINOR 0
+#define ANOTHER_RTC_ABI_MINOR 1
 #define ANOTHER_RTC_ABI_VERSION ((uint32_t)((ANOTHER_RTC_ABI_MAJOR << 16) | ANOTHER_RTC_ABI_MINOR))
 
 /* The ABI the library implements: (major << 16) | minor. */
@@ -260,7 +276,8 @@ typedef enum {
     ANOTHER_RTC_EV_ERROR,
     ANOTHER_RTC_EV_DATA_CHANNEL,
     ANOTHER_RTC_EV_DATA_MESSAGE,
-    ANOTHER_RTC_EV_DATA_LOW
+    ANOTHER_RTC_EV_DATA_LOW,
+    ANOTHER_RTC_EV_DEVICE_LOST       /* ABI 1.1 */
 } another_rtc_event_type;
 
 /* The name of an event type ("localDescription", ...), or NULL. */
@@ -301,6 +318,8 @@ typedef struct another_rtc_event {
         } error;
         struct { another_rtc_data_state state; const char *label; } data_channel;
         struct { const uint8_t *bytes; size_t size; } data_message;
+        /* ABI 1.1; no larger than video_channel, so the union is the size it was */
+        struct { another_rtc_device_kind kind; const char *id; const char *reason; } device_lost;
     } u;
 } another_rtc_event;
 
@@ -620,7 +639,8 @@ typedef struct {
     char    local_address[64];      /* host:port of the pair, "" until connected */
     char    remote_address[64];
     size_t  tracks;                 /* ours and the peer's */
-    int     audio_capture;          /* 1 while that side is open */
+    int     audio_capture;          /* 1 while that side is open and its device runs
+                                       (0 after deviceLost until it is brought back) */
     int     audio_playback;
     int     video_sender;
     int     video_receiver;

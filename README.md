@@ -20,7 +20,7 @@ Opus or libvpx itself.
 
 Release 0.2.0 (tag `v0.2.0`, what libtacky pins its submodule to): C alone,
 no Tcl anywhere. The C ABI
-is versioned apart, 1.0 (`ANOTHER_RTC_ABI_MAJOR.MINOR`, the soname's
+is versioned apart, 1.1 (`ANOTHER_RTC_ABI_MAJOR.MINOR`, the soname's
 major): a program built against 1.y runs on any 1.z with z >= y, whatever
 the release. Licence GPL-3.0-or-later
 (`LICENSE`). Formerly fartc (fucking awesome rtc): the name is what it
@@ -32,13 +32,13 @@ sounded like, we fart on WebRTC ☺. Until 2026-10-05 the code was
 <!-- stats:architecture -->
 | component | language | what it is | code | tests | coverage |
 |---|---|---|---:|---:|---|
-| `include/`, `src/` | C | libanother_rtc: the C API over libdatachannel, rtc-ma and rtc-mv | 2,094 | 1,264 | C 100.0 % lines |
-| `rtc-ma/` | C, CMake | the audio engine: miniaudio devices, Opus, the jitter buffer, RTP | 1,960 | 2,525 | C 99.9 % lines |
+| `include/`, `src/` | C | libanother_rtc: the C API over libdatachannel, rtc-ma and rtc-mv | 2,249 | 1,520 | C 100.0 % lines |
+| `rtc-ma/` | C, CMake | the audio engine: miniaudio devices, Opus, the jitter buffer, RTP | 2,253 | 2,632 | C 99.9 % lines |
 | `rtc-mv/` | C, CMake | the video engine: V4L2 and test cameras, VP8 over libvpx, RTP, frame streams | 2,972 | 3,529 | C 98.8 % lines |
 | everything else | Python, make, CMake, sh, Docker | the Makefile, the CMake projects, docker/, tools/ | 1,191 | 0 | -- |
-| **total** (without *everything else*) | C 6,679 | | **7,026** | **7,318** | C 99.5 % lines |
+| **total** (without *everything else*) | C 7,127 | | **7,474** | **7,681** | C 99.5 % lines |
 
-*code*: lines of code, without blank lines, comments, the vendored sources (libdatachannel, speexdsp, miniaudio); the total counts the components alone, by language in its second column, and leaves the *everything else* row out. *tests*: the lines of test code that exercise the component. *coverage*: the lines of the component's C that `make coverage` ran, on 2026-10-05 at commit `d826743`.
+*code*: lines of code, without blank lines, comments, the vendored sources (libdatachannel, speexdsp, miniaudio); the total counts the components alone, by language in its second column, and leaves the *everything else* row out. *tests*: the lines of test code that exercise the component. *coverage*: the lines of the component's C that `make coverage` ran, on 2026-10-05 at commit `780be5a`.
 <!-- /stats:architecture -->
 
 | path | what |
@@ -77,9 +77,9 @@ Status, per feature:
 | Peers | **ICE restart.** libdatachannel has none; `ANOTHER_RTC_CAP_ICE_RESTART` is 0. | 🔴 TODO |
 | Peers | **SDP sanitising.** `ANOTHER_RTC_FLAG_SANITIZE_SDP` strips `extmap`, `extmap-allow-mixed` and `transport-cc` from local SDP for peers that choke on them. | 🔵 MOSTLY |
 | Peers | **Pre-added tracks.** A multi-line remote offer gets a track of ours per line, the peer's line cut to the one codec we decode, direction mirrored, reported as `track` events before the answer. | 🔵 MOSTLY |
-| Peers | **Stats.** Per-pc states, the selected candidate pair, the open sides and data counters; RTP packet counters are -1 (rtc-ma and rtc-mv do not expose them). | 🟡 WIP |
+| Peers | **Stats.** Per-pc states, the selected candidate pair, the open sides (an audio side whose device was lost counts as not running) and data counters; RTP packet counters are -1 (rtc-ma and rtc-mv do not expose them). | 🟡 WIP |
 | Audio | **Opus, stereo, 48 kHz** as payload type 111, both directions, over rtc-ma's RTP; a speexdsp jitter buffer on receive. | 🔵 MOSTLY |
-| Audio | **Devices.** Enumeration, selection and hot swap of capture and playback devices, per-kind volume, stable device ids across backends; an unknown id opens the default and says `deviceFallback`; a side no device serves is advisory. | 🔵 MOSTLY |
+| Audio | **Devices.** Enumeration, selection and hot swap of capture and playback devices, per-kind volume, stable device ids across backends; an unknown id opens the default and says `deviceFallback`; a side no device serves is advisory; a device that stops by itself mid-call (a pinned headset unplugged, the stream killed or stalled) says `deviceLost` and `another_rtc_set_audio_device` brings the side back. | 🔵 MOSTLY |
 | Audio | **Headless.** rtc-ma's test build runs on miniaudio's null backend, which is how every suite runs in a container; the shipped engine never carries it. | 🔵 MOSTLY |
 | Audio | **Echo cancellation, noise suppression.** None: miniaudio has none and nothing is added. | 🔴 TODO |
 | Video | **VP8 over libvpx**, payload type 96, 90 kHz, with NACK, PLI, CCM FIR and REMB; keyframes on request, throttled; the encoder retuned to the peer's REMB. | 🔵 MOSTLY |
@@ -96,7 +96,7 @@ Status, per feature:
 ## Status and tests
 
 <!-- stats:summary -->
-7,026 lines of code and 7,318 lines of tests (the table under Architecture); 40 test cases defined (below). Coverage: C 99.5 % lines (the `make coverage` run on 2026-10-05 at commit `d826743`).
+7,474 lines of code and 7,681 lines of tests (the table under Architecture); 40 test cases defined (below). Coverage: C 99.5 % lines (the `make coverage` run on 2026-10-05 at commit `780be5a`).
 <!-- /stats:summary -->
 
 `make test` runs the engines' ctest suites and libanother_rtc's, all
@@ -115,7 +115,7 @@ DONE. On 2026-10-05, in the Linux image:
 | libanother_rtc (ctest) | `test_another_rtc`, `test_another_rtc_shared` | 2 of 2 passed |
 | `win-lib`, `win-verify` | `libanother_rtc.dll` over `libdatachannel.dll`, PE32+ x86-64, system imports only | built, verified |
 
-`make coverage` the same day: libanother_rtc 100.0 % of its lines, rtc-ma 99.9 %, rtc-mv 98.8 %, 99.5 % over the 3,872 lines of our C (the per-component column above).
+`make coverage` the same day: libanother_rtc 100.0 % of its lines, rtc-ma 99.9 %, rtc-mv 98.8 %, 99.5 % over the 4,184 lines of our C (the per-component column above).
 
 The figures in the tables are generated by `tools/stats.py` (`make docs`);
 the coverage ones come from the last `make coverage` (`make docs
@@ -223,7 +223,10 @@ function, an enum value, a field at the end of a struct passed with its
 size). A program puts `ANOTHER_RTC_ABI_VERSION` in `another_rtc_config.abi`,
 and `another_rtc_open` refuses another major or a later minor with
 `ANOTHER_RTC_E_VERSION`; `another_rtc_abi_version()` says what the library
-has.
+has. An event added in a minor reaches only a program whose
+`another_rtc_config.abi` names that minor or later (1.1: `deviceLost`; a
+1.0 program hears a lost device as the advisory `error op attachAudio`);
+`another_rtc.h` keeps the list.
 
 ### From Tcl
 

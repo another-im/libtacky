@@ -18,7 +18,7 @@
 # libdatachannel they link into the prefix (`make install PREFIX=...`).
 cmake_minimum_required(VERSION 3.21)
 # The version is the ABI's: ANOTHER_RTC_ABI_MAJOR.ANOTHER_RTC_ABI_MINOR.<patch>.
-project(another_rtc VERSION 1.0.0 LANGUAGES C)
+project(another_rtc VERSION 1.1.0 LANGUAGES C)
 
 set(ANOTHER_RTC_RTCMA_LIBRARY "" CACHE FILEPATH "rtc-ma's librtcma.a")
 set(ANOTHER_RTC_RTCMA_TESTNULL_LIBRARY "" CACHE FILEPATH

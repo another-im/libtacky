@@ -192,7 +192,7 @@ const char *another_rtc_event_type_name(another_rtc_event_type t)
 {
     static const char *const n[] = { NULL, "localDescription", "iceCandidate", "gatheringState",
         "connectionState", "track", "videoChannel", "deviceFallback", "error",
-        "dataChannel", "dataMessage", "dataLow" };
+        "dataChannel", "dataMessage", "dataLow", "deviceLost" };
     return NAME(n, t);
 }
 const char *another_rtc_capability_name(another_rtc_cap flag)
@@ -303,6 +303,7 @@ struct another_rtc_pc {
     int            audio_tr;
     RtcmaCapturer *cap;
     RtcmaPlayer   *play;
+    char          *cap_id, *play_id;  /* the device each side has open, "" the default */
     float          vol_cap, vol_play;
     /* video */
     RtcmvSender   *vsend;
@@ -350,7 +351,8 @@ enum {
     IT_EVENT = 0,        /* built by an op: ev[0] is ready */
     IT_LOCAL_DESC, IT_CANDIDATE, IT_GATHERING, IT_STATE, IT_SIGNALING, IT_TRACK,
     IT_DATA_CHANNEL, IT_DC_OPEN, IT_DC_CLOSED, IT_DC_ERROR, IT_DC_AVAILABLE, IT_DC_LOW,
-    IT_MAYBE_LOW         /* `after idle`: is the buffer still low? */
+    IT_MAYBE_LOW,        /* `after idle`: is the buffer still low? */
+    IT_AUDIO_STOPPED     /* rtc-ma: a side's device stopped by itself (ival: the kind) */
 };
 
 #define ITEM_STRS 8
@@ -497,8 +499,8 @@ static void reg_del(uintptr_t tag)
     pthread_mutex_unlock(&g_reg_lock);
 }
 
-/* From libdatachannel's threads: one item for the pc tagged `ptr`, if it
- * is still registered. */
+/* From libdatachannel's and rtc-ma's threads: one item for the pc tagged
+ * `ptr`, if it is still registered. */
 static void raw_push(void *ptr, int kind, int id, int ival, const char *s1, const char *s2)
 {
     item *it = xcalloc(sizeof(*it));
@@ -632,6 +634,15 @@ ANOTHER_RTC_API long another_rtc_test_dc_pending(another_rtc_pc *pc)
     return n;
 }
 
+/* A pc's rtc-ma capturer (CAPTURE) or player (PLAYBACK), for rtc-ma's
+ * seams; NULL when that side is not open. */
+ANOTHER_RTC_API void *another_rtc_test_audio_side(another_rtc_pc *pc, another_rtc_device_kind kind)
+{
+    pthread_mutex_lock(&pc->b->lock);
+    void *h = kind == ANOTHER_RTC_DEVICE_CAPTURE ? (void *)pc->cap : (void *)pc->play;
+    pthread_mutex_unlock(&pc->b->lock);
+    return h;
+}
 #endif
 
 /* ------------------------------------------------------------------ */
@@ -1054,6 +1065,42 @@ static void tr_data_channel(another_rtc_pc *pc, item *it)
     if (rtcIsOpen(dc)) dc_open_events(pc, it);
 }
 
+/* A side's device stopped by itself (rtc-ma's stopped callback): the
+ * headset unplugged, the stream killed. Nothing to say if the side is gone
+ * or up again since (detached, reopened, resumed). A caller that knows
+ * deviceLost (ABI 1.1) gets it; one built against 1.0, which would not
+ * know the event, gets what it knows for a side no device serves: the
+ * advisory `error op attachAudio kind <k> fatal 0`. Either way
+ * another_rtc_set_audio_device brings the side back. */
+static void tr_audio_stopped(another_rtc_backend *b, another_rtc_pc *pc, item *it)
+{
+    another_rtc_device_kind kind = (another_rtc_device_kind)it->ival;
+    int capture = kind == ANOTHER_RTC_DEVICE_CAPTURE;
+    if (capture ? !pc->cap || rtcma_capturer_running(pc->cap)
+                : !pc->play || rtcma_player_running(pc->play))
+        return;
+    const char *id = capture ? pc->cap_id : pc->play_id;
+    if (!id) id = "";
+    char why[384];
+    snprintf(why, sizeof(why), "the %s device %s stopped: %s", another_rtc_device_kind_name(kind),
+             *id ? id : "(default)", it->s1 ? it->s1 : "");
+    flog(ANOTHER_RTC_LOG_WARNING, "pc %s: %s", pc->id, why);
+    another_rtc_event *ev = &it->ev[0];
+    if ((b->cfg.abi & 0xffffu) >= 1) {
+        ev->type = ANOTHER_RTC_EV_DEVICE_LOST;
+        ev->u.device_lost.kind = kind;
+        ev->u.device_lost.id = item_str(it, id);
+        ev->u.device_lost.reason = item_str(it, why);
+    } else {
+        ev->type = ANOTHER_RTC_EV_ERROR;
+        ev->u.error.op = "attachAudio";
+        ev->u.error.reason = item_str(it, why);
+        ev->u.error.fatal = 0;
+        ev->u.error.kind = kind;
+    }
+    it->nev = 1;
+}
+
 static void translate(another_rtc_backend *b, item *it)
 {
     another_rtc_pc *pc = it->pc;
@@ -1102,6 +1149,9 @@ static void translate(another_rtc_backend *b, item *it)
         break;
     case IT_DATA_CHANNEL:
         tr_data_channel(pc, it);
+        break;
+    case IT_AUDIO_STOPPED:
+        tr_audio_stopped(b, pc, it);
         break;
     default:
         /* The rest is about the data channel, and only the current one. */
@@ -1633,6 +1683,9 @@ static void drop_audio(another_rtc_pc *pc)
     if (pc->play) rtcma_player_destroy(pc->play);
     pc->cap = NULL;
     pc->play = NULL;
+    free(pc->cap_id);
+    free(pc->play_id);
+    pc->cap_id = pc->play_id = NULL;
     pc->audio = 0;
 }
 
@@ -1933,13 +1986,17 @@ static void *new_side(int capture, const char *dev)
 }
 
 /* A side of rtc-ma on device `id`, or its default when `id` will not open
- * (deviceFallback). NULL when not even the default opens. */
-static void *open_device(another_rtc_pc *pc, another_rtc_device_kind kind, const char *id)
+ * (deviceFallback); *opened the id that did, "" the default. NULL when not
+ * even the default opens. */
+static void *open_device(another_rtc_pc *pc, another_rtc_device_kind kind, const char *id,
+                         const char **opened)
 {
     int capture = kind == ANOTHER_RTC_DEVICE_CAPTURE;
     const char *dev = empty(id) ? NULL : id;
     void *h = new_side(capture, dev);
+    *opened = dev ? dev : "";
     if (h || !dev) return h;
+    *opened = "";
     h = new_side(capture, NULL);
     if (h) {
         char why[384];
@@ -1949,13 +2006,30 @@ static void *open_device(another_rtc_pc *pc, another_rtc_device_kind kind, const
     return h;
 }
 
+/* rtc-ma, from its device's or its watchdog's thread: a side's device
+ * stopped by itself. */
+static void cb_capture_stopped(void *user, const char *reason)
+{ raw_push(user, IT_AUDIO_STOPPED, -1, ANOTHER_RTC_DEVICE_CAPTURE, reason, NULL); }
+static void cb_playback_stopped(void *user, const char *reason)
+{ raw_push(user, IT_AUDIO_STOPPED, -1, ANOTHER_RTC_DEVICE_PLAYBACK, reason, NULL); }
+
+/* The id a side has open, after it opened or moved. */
+static void set_side_id(another_rtc_pc *pc, int capture, const char *id)
+{
+    char **at = capture ? &pc->cap_id : &pc->play_id;
+    free(*at);
+    *at = xstrdup(id ? id : "");   /* none: said as the default */
+}
+
 /* Open, attach, start and level one side at the volume last asked for that
- * kind. 0, or -1 (the device: *why), or -2 (the attach: the track is broken). */
+ * kind, its loss reported (cb_*_stopped). 0, or -1 (the device: *why), or
+ * -2 (the attach: the track is broken). */
 static int open_side(another_rtc_pc *pc, another_rtc_device_kind kind, const char *id, char *why, size_t whylen)
 {
     int capture = kind == ANOTHER_RTC_DEVICE_CAPTURE;
     const char *which = capture ? "capturer" : "player";
-    void *h = open_device(pc, kind, id);
+    const char *opened = "";
+    void *h = open_device(pc, kind, id, &opened);
     if (!h) {
         snprintf(why, whylen, "no %s device opens", another_rtc_device_kind_name(kind));
         return -1;
@@ -1966,12 +2040,19 @@ static int open_side(another_rtc_pc *pc, another_rtc_device_kind kind, const cha
         snprintf(why, whylen, "%s attach failed", which);
         return -2;
     }
+    /* Before the start, so no loss goes unheard; a watchdog that will not
+     * start leaves miniaudio's own notifications. */
+    void *tag = (void *)pc->tag;
+    if ((capture ? rtcma_capturer_set_stopped_callback(h, cb_capture_stopped, tag)
+                 : rtcma_player_set_stopped_callback(h, cb_playback_stopped, tag)) != 0)
+        flog(ANOTHER_RTC_LOG_WARNING, "pc %s: the %s's watchdog did not start", pc->id, which);
     rc = FAULT(F_START) ? -1 : capture ? rtcma_capturer_start(h) : rtcma_player_start(h);
     if (rc != 0) {
         if (capture) rtcma_capturer_destroy(h); else rtcma_player_destroy(h);
         snprintf(why, whylen, "%s start failed", which);
         return -1;
     }
+    set_side_id(pc, capture, opened);
     if (capture) {
         rtcma_capturer_set_volume(h, pc->vol_cap);
         pc->cap = h;
@@ -2040,6 +2121,7 @@ int another_rtc_set_audio_device(another_rtc_pc *pc, another_rtc_device_kind kin
                      : rtcma_player_reopen(dev, empty(id) ? NULL : id);
         snprintf(why, sizeof(why), "the %s device %s does not open",
                  another_rtc_device_kind_name(kind), empty(id) ? "(default)" : id);
+        if (rc == 0) set_side_id(pc, capture, empty(id) ? "" : id);
     }
     if (rc != 0) emit_error(pc, "setAudioDevice", why, 0, kind, NULL);
     PC_LEAVE(ANOTHER_RTC_OK);
@@ -2289,8 +2371,10 @@ int another_rtc_pc_stats(another_rtc_pc *pc, another_rtc_stats *out, size_t size
     if (rtcGetLocalAddress(pc->pc, s.local_address, sizeof(s.local_address)) < 0) s.local_address[0] = 0;
     if (rtcGetRemoteAddress(pc->pc, s.remote_address, sizeof(s.remote_address)) < 0) s.remote_address[0] = 0;
     s.tracks = pc->ntracks;
-    s.audio_capture = pc->cap != NULL;
-    s.audio_playback = pc->play != NULL;
+    /* Open and running: a side whose device was lost is 0 until it is
+     * brought back (deviceLost). */
+    s.audio_capture = pc->cap != NULL && rtcma_capturer_running(pc->cap);
+    s.audio_playback = pc->play != NULL && rtcma_player_running(pc->play);
     s.video_sender = pc->vsend != NULL;
     s.video_receiver = pc->vrecv != NULL;
     if (pc->dc >= 0) {
