@@ -89,6 +89,11 @@ namespace eval ::iossurface {
     request  http       download
     request  http       request
     request  http       upload
+    request  jinglefile proxies
+    request  jinglefile proxy
+    request  jinglefile set_proxy
+    request  jinglefile set_transports
+    request  jinglefile transports
     request  log        getfile
     notify   log        setenabled
     notify   log        setlevel
@@ -148,6 +153,20 @@ namespace eval ::iossurface {
     request  omemo      set_mode
     notify   omemo      trust
     request  omemo      trust_list
+    request  otr        end
+    request  otr        fingerprint
+    request  otr        forget
+    request  otr        resources
+    request  otr        smp_abort
+    request  otr        smp_answer
+    request  otr        smp_start
+    request  otr        start
+    request  otr        state
+    request  otr        verify
+    request  payment    dismiss
+    request  payment    get_invoice
+    request  payment    invoices
+    request  payment    pay
     request  polls      close
     request  polls      send
     request  polls      vote

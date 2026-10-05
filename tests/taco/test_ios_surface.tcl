@@ -127,6 +127,11 @@ proc isArgs {module method} {
         http/download               { return {id d1 url http://127.0.0.1:1/x} }
         http/request                { return {method GET url http://127.0.0.1:1/x} }
         http/upload                 { return [list id u1 url http://127.0.0.1:1/x data [binary encode base64 abc]] }
+        jinglefile/proxies          { return [list acc $A] }
+        jinglefile/proxy            { return [list acc $A] }
+        jinglefile/set_proxy        { return [list acc $A jid proxy.test.example.com] }
+        jinglefile/set_transports   { return [list acc $A transports {datachannel socks5 ibb}] }
+        jinglefile/transports       { return [list acc $A] }
         log/getfile                 { return {} }
         media/backend               { return {} }
         message/clear_history       { return [list acc $A chat $P] }
@@ -167,6 +172,20 @@ proc isArgs {module method} {
         omemo/reset_sessions        { return [list acc $A jid $P] }
         omemo/set_mode              { return [list acc $A jid $P mode auto] }
         omemo/trust_list            { return [list acc $A jid $P] }
+        otr/end                     { return [list acc $A jid $P/phone] }
+        otr/fingerprint             { return [list acc $A] }
+        otr/forget                  { return [list acc $A jid $P/phone] }
+        otr/resources               { return [list acc $A jid $P] }
+        otr/smp_abort               { return [list acc $A jid $P/phone] }
+        otr/smp_answer              { return [list acc $A jid $P/phone secret s3cret] }
+        otr/smp_start               { return [list acc $A jid $P/phone secret s3cret question {Our first city?}] }
+        otr/start                   { return [list acc $A jid $P/phone] }
+        otr/state                   { return [list acc $A jid $P/phone] }
+        otr/verify                  { return [list acc $A jid $P/phone value 1] }
+        payment/dismiss             { return [list acc $A session inv1] }
+        payment/get_invoice         { return [list acc $A jid $P service chat target $P] }
+        payment/invoices            { return [list acc $A] }
+        payment/pay                 { return [list acc $A session inv1 proof_type lightning-preimage proof abc] }
         polls/close                 { return [list acc $A jid $P id p1] }
         polls/send                  { return [list acc $A jid $P question Lunch? options {pizza sushi} multiple 0] }
         polls/vote                  { return [list acc $A jid $P id p1 choices 1] }
@@ -256,6 +275,9 @@ proc isScalarReplies {} {
         calls/set_hold calls/set_mute message/react omemo/device_label
         message/clear_history nick/publish nick/set presence/set push/supported
         setting/get
+        jinglefile/proxy jinglefile/set_proxy jinglefile/set_transports
+        otr/end otr/fingerprint otr/forget otr/smp_abort otr/smp_answer otr/smp_start
+        otr/start otr/verify payment/dismiss payment/pay
         storage/cancel_pending storage/clear_device_key storage/clear_pin
         storage/decrypt storage/encrypt storage/lock storage/request_decrypt
         storage/request_encrypt storage/set_autolock storage/set_device_key
@@ -374,7 +396,7 @@ test ios-surface-requests-all-answered \
             return "unanswered: [join $silent {, }]"
         }
         return "all $answered answered"
-    } -result {all 153 answered}
+    } -result {all 172 answered}
 
 test ios-surface-no-internal-errors \
     {an error reply names a condition, not a Tcl internal} \
