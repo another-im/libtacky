@@ -21,9 +21,11 @@ Two more extensions are built from outside this directory into the same
 `_build/ext/`: `tackyomemo` from `native/tacky-omemo/tcl` (`make tackyomemo`,
 with libomemo-c and LibreSSL's libcrypto linked in), and, on a
 `MEDIA_BACKEND=another-rtc` build, the another-rtc repository's three
-(`rtc`, `rtcma`, `rtcmv`: its libdatachannel binding, rtc-ma with bundled
+(`rtc`, `rtcma`, `rtcmv`: the packages `another_rtc::rtc`, `another_rtc::audio`
+and `another_rtc::video`; its libdatachannel binding, rtc-ma with bundled
 Opus, rtc-mv with bundled libvpx) through its `make tcl-ext` (`make
-another-rtc`, from the submodule `native/tacky-media/another-rtc`).
+another-rtc`, from the submodule `native/tacky-media/another-rtc`, pinned to
+its v0.1.3).
 
 `taco` requires `sqlite3`, `tackykeyring`, `tackycore`, `tackyxml`,
 `tackyomemo` and `tclcrypto` at load time (tackystorage.tcl, storage.tcl,

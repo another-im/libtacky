@@ -293,7 +293,7 @@ test qt-surface-no-internal-errors \
     -setup qsSetup -cleanup qsCleanup -body {
         # A reply satisfies the host either way, so these hide easily; but an
         # error reply is shown to the user and read by whoever is debugging,
-        # and "can't read opts(-query)" or "invalid command name ::tacky::media::datachannel::video::..."
+        # and "can't read opts(-query)" or "invalid command name ::another_rtc::video::..."
         # sends both to the wrong place. Two real ones were found this way: a
         # missing argument dereferenced straight out of the opts array, and the
         # a/v stubs refusing through their ensemble only, so every qualified

@@ -60,8 +60,8 @@ MEDIA_DIR     := $(TACKY_DIR)/native/tacky-media
 #            (platforms/*.mk), the desktop packages ship the library.
 #   another-rtc  the another-rtc repository's in-process stack, for a build without
 #            libwebrtc (optional): its `make tcl-ext` installs the three Tcl 9
-#            extensions in EXT_DIR/{rtc,rtcma,rtcmv} (the packages keep the
-#            names tackymedia::datachannel::{rtc,audio,video}) against this
+#            extensions in EXT_DIR/{rtc,rtcma,rtcmv} (the packages
+#            another_rtc::{rtc,audio,video}) against this
 #            tree's LibreSSL and Tcl 9 (ANOTHER_RTC_MAKE below), and its `make
 #            test` runs behind test-media. Not merged into libtacky.a: the
 #            archive is built with -DTACKY_WITHOUT_AV whichever backend is
@@ -789,12 +789,12 @@ test-media: another-rtc
 	@printf 'lappend auto_path [file normalize %s/rtc] [file normalize %s/rtcma] [file normalize %s/rtcmv]\n' \
 	    "$(EXT_DIR)" "$(EXT_DIR)" "$(EXT_DIR)" > .rtc-load.tcl
 	@printf 'set bad 0\n' >> .rtc-load.tcl
-	@printf 'foreach pkgName {tackymedia::datachannel::rtc tackymedia::datachannel::audio tackymedia::datachannel::video} {\n' >> .rtc-load.tcl
+	@printf 'foreach pkgName {another_rtc::rtc another_rtc::audio another_rtc::video} {\n' >> .rtc-load.tcl
 	@printf '  if {[catch {package require $$pkgName} e]} { puts "FAIL $$pkgName: $$e"; incr bad } \\\n' >> .rtc-load.tcl
 	@printf '  else { puts "ok   $$pkgName $$e" }\n}\n' >> .rtc-load.tcl
-	@printf 'if {!$$bad} { if {[catch {tacky::media::datachannel::audio::enumerate-devices} d]} { puts "FAIL enumerate-devices: $$d"; incr bad } \\\n' >> .rtc-load.tcl
+	@printf 'if {!$$bad} { if {[catch {another_rtc::audio::enumerate-devices} d]} { puts "FAIL enumerate-devices: $$d"; incr bad } \\\n' >> .rtc-load.tcl
 	@printf '  else { puts "ok   enumerate-devices: [llength $$d] entries" } }\n' >> .rtc-load.tcl
-	@printf 'if {!$$bad} { if {[catch {tacky::media::datachannel::video::enumerate-cameras} d]} { puts "FAIL enumerate-cameras: $$d"; incr bad } \\\n' >> .rtc-load.tcl
+	@printf 'if {!$$bad} { if {[catch {another_rtc::video::enumerate-cameras} d]} { puts "FAIL enumerate-cameras: $$d"; incr bad } \\\n' >> .rtc-load.tcl
 	@printf '  else { puts "ok   enumerate-cameras: [llength $$d] entries" } }\n' >> .rtc-load.tcl
 	@printf 'exit $$bad\n' >> .rtc-load.tcl
 	@$(TCLSH9) .rtc-load.tcl; rc=$$?; rm -f .rtc-load.tcl; exit $$rc

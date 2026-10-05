@@ -56,7 +56,7 @@ set frt_env [tacky_env -mock conn -capture-emit 1 -taco-client [list \
     # libdatachannel's own log, kept in memory and written out by frt_check
     # under FRT_RTC_DUMP: the why of a transport failure.
     set ::frt_rtclog {}
-    ::tacky::media::datachannel::rtc::set-log-level debug {apply {{rc level msg} {
+    ::another_rtc::rtc::set-log-level debug {apply {{rc level msg} {
         lappend ::frt_rtclog "[clock format [clock seconds] -format %T] $level $msg"
     }}}
     catch {tacky setting set -key file_transfer_p2p -value ""}
@@ -75,7 +75,7 @@ set frt_env [tacky_env -mock conn -capture-emit 1 -taco-client [list \
     set ::frt_log {}
     set ::frt_wire {}
 } -extra-cleanup {
-    ::tacky::media::datachannel::rtc::set-log-level warning
+    ::another_rtc::rtc::set-log-level warning
     c2 destroy
     ::frt_pep destroy
     file delete -force -- $::frt::root

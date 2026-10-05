@@ -217,16 +217,16 @@ test media-payload-types-another-rtc {the another-rtc backend announces the opus
 
 test media-payload-types-another-rtc-stub-sends-nothing {a stubbed rtc-mv leaves video empty, as the backend cannot send it} -setup {
     mockrtc::install
-    set ::pt_had [info exists ::tacky::media::datachannel::video::stub]
-    if {$::pt_had} { set ::pt_was $::tacky::media::datachannel::video::stub }
-    set ::tacky::media::datachannel::video::stub 1
+    set ::pt_had [info exists ::another_rtc::video::stub]
+    if {$::pt_had} { set ::pt_was $::another_rtc::video::stub }
+    set ::another_rtc::video::stub 1
     ::tacky::media open another-rtc
 } -cleanup {
     ::tacky::media close
     if {$::pt_had} {
-        set ::tacky::media::datachannel::video::stub $::pt_was
+        set ::another_rtc::video::stub $::pt_was
     } else {
-        unset ::tacky::media::datachannel::video::stub
+        unset ::another_rtc::video::stub
     }
     mockrtc::uninstall
 } -body {

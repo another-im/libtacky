@@ -1,11 +1,12 @@
 # The another-rtc media backend: tacky::media over the another-rtc repository's three
 # Tcl extensions, all in this process -- its libdatachannel binding (package
-# tackymedia::datachannel::rtc, commands under ::tacky::media::datachannel::rtc),
-# rtc-ma (tackymedia::datachannel::audio) and rtc-mv
-# (tackymedia::datachannel::video). The stack was native/tacky-media/{tcl,rtc-ma,rtc-mv}
-# in this repository, and this file media_datachannel.tcl, until 2026-10-05;
-# another-rtc keeps the natives' package and command names, so only the adapter
-# below was renamed (::tacky::media::another_rtc, package tackymedia::another_rtc).
+# another_rtc::rtc, commands under ::another_rtc::rtc), rtc-ma
+# (another_rtc::audio) and rtc-mv (another_rtc::video), the packages
+# another-rtc names them since its v0.1 (they were tackymedia::datachannel::{rtc,
+# audio,video}, commands under ::tacky::media::datachannel::*, before). The stack
+# was tacky-media/{tcl,rtc-ma,rtc-mv} in this repository, and this file
+# media_datachannel.tcl, until 2026-10-05; the adapter is
+# ::tacky::media::another_rtc, package tackymedia::another_rtc.
 # Everything below the API - the m-line the tracks are built from, which
 # codecs we can decode, the rtc-ma/rtc-mv handles and the order they have to
 # be freed in - belongs to this backend and to no caller.
@@ -16,9 +17,9 @@
 
 package provide tackymedia::another_rtc 0.1
 
-package require tackymedia::datachannel::rtc
-package require tackymedia::datachannel::audio
-package require tackymedia::datachannel::video
+package require another_rtc::rtc
+package require another_rtc::audio
+package require another_rtc::video
 package require tackymedia
 
 namespace eval ::tacky::media::another_rtc {
@@ -102,8 +103,8 @@ proc ::tacky::media::another_rtc::Compiled {} {
 }
 
 proc ::tacky::media::another_rtc::Have {ns} {
-    return [expr {![info exists ::tacky::media::datachannel::${ns}::stub]
-        || ![set ::tacky::media::datachannel::${ns}::stub]}]
+    return [expr {![info exists ::another_rtc::${ns}::stub]
+        || ![set ::another_rtc::${ns}::stub]}]
 }
 
 proc ::tacky::media::another_rtc::Close {} {
@@ -168,19 +169,19 @@ proc ::tacky::media::another_rtc::CreatePeer {h args} {
     if {[info exists BindAddress] && $BindAddress ne ""} {
         set bind [list -bind-address $BindAddress]
     }
-    set pc [::tacky::media::datachannel::rtc::pc::new -ice-servers [dict get $opts -ice-servers] {*}$bind]
+    set pc [::another_rtc::rtc::pc::new -ice-servers [dict get $opts -ice-servers] {*}$bind]
     set Pc($h) $pc
     set PcOf($pc) $h
-    ::tacky::media::datachannel::rtc::pc::on-local-description      $pc [namespace code [list OnLocalDescription]]
-    ::tacky::media::datachannel::rtc::pc::on-local-candidate        $pc [namespace code [list OnLocalCandidate]]
-    ::tacky::media::datachannel::rtc::pc::on-gathering-state-change $pc [namespace code [list OnGatheringState]]
-    ::tacky::media::datachannel::rtc::pc::on-state-change           $pc [namespace code [list OnPcState]]
-    ::tacky::media::datachannel::rtc::pc::on-track                  $pc [namespace code [list OnTrack]]
+    ::another_rtc::rtc::pc::on-local-description      $pc [namespace code [list OnLocalDescription]]
+    ::another_rtc::rtc::pc::on-local-candidate        $pc [namespace code [list OnLocalCandidate]]
+    ::another_rtc::rtc::pc::on-gathering-state-change $pc [namespace code [list OnGatheringState]]
+    ::another_rtc::rtc::pc::on-state-change           $pc [namespace code [list OnPcState]]
+    ::another_rtc::rtc::pc::on-track                  $pc [namespace code [list OnTrack]]
     # A data pc takes the peer's channel as it arrives (the responder's
     # side of JINGLE-FT.md §2); a call's pc has no use for one.
     if {[dict get $opts -data]} {
         set Data($h) 1
-        ::tacky::media::datachannel::rtc::pc::on-data-channel $pc [namespace code [list OnDataChannel]]
+        ::another_rtc::rtc::pc::on-data-channel $pc [namespace code [list OnDataChannel]]
     }
     return
 }
@@ -200,7 +201,7 @@ proc ::tacky::media::another_rtc::OpenDataChannel {h args} {
     set opts [dict merge {-label file} $args]
     if {![info exists Pc($h)]} { error "no such peer connection: $h" }
     if {[info exists Dc($h)]} return
-    if {[catch {::tacky::media::datachannel::rtc::pc::create-data-channel $Pc($h) [dict get $opts -label]} dc]} {
+    if {[catch {::another_rtc::rtc::pc::create-data-channel $Pc($h) [dict get $opts -label]} dc]} {
         ::tacky::media::emit $h error op openDataChannel reason $dc fatal 1
         return
     }
@@ -216,15 +217,15 @@ proc ::tacky::media::another_rtc::OnDataChannel {pc dc} {
     set h $PcOf($pc)
     if {[info exists Dc($h)]} {
         # A second channel is not part of the contract; it is closed.
-        catch {::tacky::media::datachannel::rtc::common::close $dc}
-        catch {::tacky::media::datachannel::rtc::dc::delete $dc}
+        catch {::another_rtc::rtc::common::close $dc}
+        catch {::another_rtc::rtc::dc::delete $dc}
         return
     }
     WireDc $h $dc
     # A channel handed over by the peer may already be open: libdatachannel
     # reports the peer's channels on open, so the event is not always
     # going to come.
-    if {![catch {::tacky::media::datachannel::rtc::common::is-open $dc} open] && $open} {
+    if {![catch {::another_rtc::rtc::common::is-open $dc} open] && $open} {
         OnDcOpen $dc
     }
     return
@@ -235,12 +236,12 @@ proc ::tacky::media::another_rtc::WireDc {h dc} {
     variable DcOf
     set Dc($h) $dc
     set DcOf($dc) $h
-    ::tacky::media::datachannel::rtc::common::on-open    $dc [namespace code [list OnDcOpen]]
-    ::tacky::media::datachannel::rtc::common::on-closed  $dc [namespace code [list OnDcClosed]]
-    ::tacky::media::datachannel::rtc::common::on-error   $dc [namespace code [list OnDcError]]
-    ::tacky::media::datachannel::rtc::common::on-message $dc [namespace code [list OnDcMessage]]
-    catch {::tacky::media::datachannel::rtc::common::set-buffered-amount-low-threshold $dc $::tacky::media::DATA_LOW}
-    ::tacky::media::datachannel::rtc::common::on-buffered-amount-low $dc [namespace code [list OnDcLow]]
+    ::another_rtc::rtc::common::on-open    $dc [namespace code [list OnDcOpen]]
+    ::another_rtc::rtc::common::on-closed  $dc [namespace code [list OnDcClosed]]
+    ::another_rtc::rtc::common::on-error   $dc [namespace code [list OnDcError]]
+    ::another_rtc::rtc::common::on-message $dc [namespace code [list OnDcMessage]]
+    catch {::another_rtc::rtc::common::set-buffered-amount-low-threshold $dc $::tacky::media::DATA_LOW}
+    ::another_rtc::rtc::common::on-buffered-amount-low $dc [namespace code [list OnDcLow]]
     return
 }
 
@@ -287,7 +288,7 @@ proc ::tacky::media::another_rtc::SendData {h bytes} {
     variable LowPending
     if {![info exists Dc($h)]} { error "no data channel on $h" }
     # Binary: the byte count keeps libdatachannel off its string path.
-    ::tacky::media::datachannel::rtc::common::send-message $Dc($h) $bytes [string length $bytes]
+    ::another_rtc::rtc::common::send-message $Dc($h) $bytes [string length $bytes]
     # libdatachannel's buffered amount counts what it could not hand to
     # SCTP at once, and its low-water callback fires only when that
     # crosses the threshold downwards: a channel that never queues never
@@ -295,7 +296,7 @@ proc ::tacky::media::another_rtc::SendData {h bytes} {
     # dataLow of our own, coalesced across the window a caller writes in
     # one go; a send that filled the buffer waits for the real callback.
     if {![info exists LowPending($h)]
-            && ![catch {::tacky::media::datachannel::rtc::common::get-buffered-amount $Dc($h)} amount]
+            && ![catch {::another_rtc::rtc::common::get-buffered-amount $Dc($h)} amount]
             && $amount <= $::tacky::media::DATA_LOW} {
         set LowPending($h) [after idle [namespace code [list MaybeLow $h]]]
     }
@@ -307,7 +308,7 @@ proc ::tacky::media::another_rtc::MaybeLow {h} {
     variable LowPending
     unset -nocomplain LowPending($h)
     if {![info exists Dc($h)]} return
-    if {[catch {::tacky::media::datachannel::rtc::common::get-buffered-amount $Dc($h)} amount]} return
+    if {[catch {::another_rtc::rtc::common::get-buffered-amount $Dc($h)} amount]} return
     if {$amount > $::tacky::media::DATA_LOW} return
     ::tacky::media::emit $h dataLow
     return
@@ -316,7 +317,7 @@ proc ::tacky::media::another_rtc::MaybeLow {h} {
 proc ::tacky::media::another_rtc::CloseData {h} {
     variable Dc
     if {![info exists Dc($h)]} return
-    catch {::tacky::media::datachannel::rtc::common::close $Dc($h)}
+    catch {::another_rtc::rtc::common::close $Dc($h)}
     return
 }
 
@@ -332,10 +333,10 @@ proc ::tacky::media::another_rtc::DropDc {h} {
     if {![info exists Dc($h)]} return
     set dc $Dc($h)
     foreach cb {on-open on-closed on-error on-message on-buffered-amount-low} {
-        catch {::tacky::media::datachannel::rtc::common::$cb $dc ""}
+        catch {::another_rtc::rtc::common::$cb $dc ""}
     }
-    catch {::tacky::media::datachannel::rtc::common::close $dc}
-    catch {::tacky::media::datachannel::rtc::dc::delete $dc}
+    catch {::another_rtc::rtc::common::close $dc}
+    catch {::another_rtc::rtc::dc::delete $dc}
     unset -nocomplain DcOf($dc)
     unset Dc($h)
     return
@@ -359,29 +360,29 @@ proc ::tacky::media::another_rtc::ClosePeer {h} {
     if {![info exists Pc($h)]} return
     set pc $Pc($h)
     if {[info exists Vsend($h)]} {
-        catch {::tacky::media::datachannel::video::sender::destroy $Vsend($h)}
+        catch {::another_rtc::video::sender::destroy $Vsend($h)}
         unset Vsend($h)
     }
     if {[info exists Vrecv($h)]} {
-        catch {::tacky::media::datachannel::video::receiver::destroy $Vrecv($h)}
+        catch {::another_rtc::video::receiver::destroy $Vrecv($h)}
         unset Vrecv($h)
     }
     DropAudio $h
     DropDc $h
-    catch {::tacky::media::datachannel::rtc::pc::on-local-description      $pc ""}
-    catch {::tacky::media::datachannel::rtc::pc::on-local-candidate        $pc ""}
-    catch {::tacky::media::datachannel::rtc::pc::on-gathering-state-change $pc ""}
-    catch {::tacky::media::datachannel::rtc::pc::on-state-change           $pc ""}
-    catch {::tacky::media::datachannel::rtc::pc::on-track                  $pc ""}
+    catch {::another_rtc::rtc::pc::on-local-description      $pc ""}
+    catch {::another_rtc::rtc::pc::on-local-candidate        $pc ""}
+    catch {::another_rtc::rtc::pc::on-gathering-state-change $pc ""}
+    catch {::another_rtc::rtc::pc::on-state-change           $pc ""}
+    catch {::another_rtc::rtc::pc::on-track                  $pc ""}
     if {[info exists Data($h)]} {
-        catch {::tacky::media::datachannel::rtc::pc::on-data-channel       $pc ""}
+        catch {::another_rtc::rtc::pc::on-data-channel       $pc ""}
     }
-    catch {::tacky::media::datachannel::rtc::pc::close  $pc}
-    catch {::tacky::media::datachannel::rtc::pc::delete $pc}
+    catch {::another_rtc::rtc::pc::close  $pc}
+    catch {::another_rtc::rtc::pc::delete $pc}
     set ids {}
     foreach key [array names TrackId $h,*] { lappend ids $TrackId($key) }
     foreach id [lsort -unique $ids] {
-        catch {::tacky::media::datachannel::rtc::track::delete $id}
+        catch {::another_rtc::rtc::track::delete $id}
     }
     array unset TrackId $h,*
     unset -nocomplain Data($h)
@@ -399,7 +400,7 @@ proc ::tacky::media::another_rtc::AddTrack {h track args} {
     set desc [expr {$kind eq "video"
         ? [VideoMediaDesc [dict get $opts -direction]]
         : [AudioMediaDesc [dict get $opts -direction]]}]
-    if {[catch {::tacky::media::datachannel::rtc::pc::add-track $Pc($h) $desc} id]} {
+    if {[catch {::another_rtc::rtc::pc::add-track $Pc($h) $desc} id]} {
         ::tacky::media::emit $h error op addTrack reason $id fatal 1
         return
     }
@@ -492,7 +493,7 @@ proc ::tacky::media::another_rtc::PreAddTracks {h sdp} {
         if {$kind eq "audio" && ![Have audio]} continue
         if {$kind eq "video" && ![Have video]} continue
         set desc [MediaDesc $kind $mid [Reciprocal $direction] $pt $codecLines]
-        if {[catch {::tacky::media::datachannel::rtc::pc::add-track $Pc($h) $desc} id]} {
+        if {[catch {::another_rtc::rtc::pc::add-track $Pc($h) $desc} id]} {
             ::tacky::media::emit $h error op setRemoteDescription \
                 reason "track for $mid: $id" fatal 0
             continue
@@ -564,7 +565,7 @@ proc ::tacky::media::another_rtc::Reciprocal {direction} {
 proc ::tacky::media::another_rtc::HaveMid {h mid} {
     variable TrackId
     foreach key [array names TrackId $h,*] {
-        if {![catch {::tacky::media::datachannel::rtc::track::get-mid $TrackId($key)} m] && $m eq $mid} {
+        if {![catch {::another_rtc::rtc::track::get-mid $TrackId($key)} m] && $m eq $mid} {
             return 1
         }
     }
@@ -583,7 +584,7 @@ proc ::tacky::media::another_rtc::SetLocalDescription {h args} {
     # its way (OpenDataChannel); a second call would make a second one.
     if {[info exists Data($h)] && [info exists Dc($h)]
             && [dict get $opts -type] ne "answer"} return
-    if {[catch {::tacky::media::datachannel::rtc::pc::set-local-description $Pc($h) \
+    if {[catch {::another_rtc::rtc::pc::set-local-description $Pc($h) \
             [dict get $opts -type]} err]} {
         ::tacky::media::emit $h error op setLocalDescription reason $err fatal 1
     }
@@ -598,7 +599,7 @@ proc ::tacky::media::another_rtc::SetRemoteDescription {h args} {
     if {[dict get $opts -type] eq "offer"} {
         set added [PreAddTracks $h [dict get $opts -sdp]]
     }
-    if {[catch {::tacky::media::datachannel::rtc::pc::set-remote-description $Pc($h) \
+    if {[catch {::another_rtc::rtc::pc::set-remote-description $Pc($h) \
             [dict get $opts -sdp] [dict get $opts -type]} err]} {
         # The type goes back with it: rejecting an offer and rejecting an
         # answer mean very different things to a caller.
@@ -623,7 +624,7 @@ proc ::tacky::media::another_rtc::AddRemoteCandidate {h args} {
     variable Pc
     set opts [dict merge {-candidate "" -mid ""} $args]
     if {![info exists Pc($h)]} return
-    if {[catch {::tacky::media::datachannel::rtc::pc::add-remote-candidate $Pc($h) \
+    if {[catch {::another_rtc::rtc::pc::add-remote-candidate $Pc($h) \
             [dict get $opts -candidate] [dict get $opts -mid]} err]} {
         ::tacky::media::emit $h error op addRemoteCandidate reason $err fatal 0
     }
@@ -676,9 +677,9 @@ proc ::tacky::media::another_rtc::OnTrack {pc tr} {
     if {![info exists PcOf($pc)]} return
     set h $PcOf($pc)
     set mid ""
-    catch {set mid [::tacky::media::datachannel::rtc::track::get-mid $tr]}
+    catch {set mid [::another_rtc::rtc::track::get-mid $tr]}
     set isVideo 0
-    if {![catch {::tacky::media::datachannel::rtc::track::get-description $tr} desc]} {
+    if {![catch {::another_rtc::rtc::track::get-description $tr} desc]} {
         set isVideo [string match "m=video *" $desc]
     }
     if {!$isVideo} { set isVideo [expr {$mid eq $VIDEO_MID}] }
@@ -741,17 +742,17 @@ proc ::tacky::media::another_rtc::AttachAudio {h track args} {
 proc ::tacky::media::another_rtc::OpenSide {h which kind id} {
     variable Audio
     set dev [OpenDevice $h $which $kind $id]
-    if {[catch {::tacky::media::datachannel::audio::${which}::attach $dev \
+    if {[catch {::another_rtc::audio::${which}::attach $dev \
             [dict get $Audio($h) track]} err]} {
-        catch {::tacky::media::datachannel::audio::${which}::destroy $dev}
+        catch {::another_rtc::audio::${which}::destroy $dev}
         return -code error -errorcode {TACKY MEDIA ATTACH} \
             "$which attach failed: $err"
     }
-    if {[catch {::tacky::media::datachannel::audio::${which}::start $dev} err]} {
-        catch {::tacky::media::datachannel::audio::${which}::destroy $dev}
+    if {[catch {::another_rtc::audio::${which}::start $dev} err]} {
+        catch {::another_rtc::audio::${which}::destroy $dev}
         return -code error "$which start failed: $err"
     }
-    catch {::tacky::media::datachannel::audio::${which}::set-volume $dev \
+    catch {::another_rtc::audio::${which}::set-volume $dev \
         [dict get $Audio($h) volume $kind]}
     dict set Audio($h) $which $dev
     return
@@ -759,12 +760,12 @@ proc ::tacky::media::another_rtc::OpenSide {h which kind id} {
 
 # Throws when not even the default device opens.
 proc ::tacky::media::another_rtc::OpenDevice {h which kind id} {
-    if {![catch {::tacky::media::datachannel::audio::${which}::new -device-id $id} handle]} {
+    if {![catch {::another_rtc::audio::${which}::new -device-id $id} handle]} {
         return $handle
     }
     if {$id eq ""} { return -code error $handle }
     set reason $handle
-    set handle [::tacky::media::datachannel::audio::${which}::new]
+    set handle [::another_rtc::audio::${which}::new]
     ::tacky::media::emit $h deviceFallback kind $kind id $id reason $reason
     return $handle
 }
@@ -775,7 +776,7 @@ proc ::tacky::media::another_rtc::DropAudio {h} {
     foreach which {capturer player} {
         set dev [dict get $Audio($h) $which]
         if {$dev ne ""} {
-            catch {::tacky::media::datachannel::audio::${which}::destroy $dev}
+            catch {::another_rtc::audio::${which}::destroy $dev}
         }
     }
     unset Audio($h)
@@ -793,7 +794,7 @@ proc ::tacky::media::another_rtc::SetAudioDevice {h args} {
     if {$dev eq ""} {
         set rc [catch {OpenSide $h $which $kind [dict get $opts -id]} err]
     } else {
-        set rc [catch {::tacky::media::datachannel::audio::${which}::reopen $dev \
+        set rc [catch {::another_rtc::audio::${which}::reopen $dev \
             -device-id [dict get $opts -id]} err]
     }
     if {$rc} {
@@ -815,7 +816,7 @@ proc ::tacky::media::another_rtc::SetAudioVolume {h args} {
     dict set Audio($h) volume $kind [dict get $opts -volume]
     set dev [dict get $Audio($h) $which]
     if {$dev eq ""} return
-    if {[catch {::tacky::media::datachannel::audio::${which}::set-volume $dev \
+    if {[catch {::another_rtc::audio::${which}::set-volume $dev \
             [dict get $opts -volume]} err]} {
         ::tacky::media::emit $h error op setAudioVolume \
             reason $err fatal 0 kind [dict get $opts -kind]
@@ -841,16 +842,16 @@ proc ::tacky::media::another_rtc::AttachVideoSender {h track args} {
             reason "no such track: $track" fatal 0
         return
     }
-    set snd [::tacky::media::datachannel::video::sender::new -device-id [dict get $opts -device-id] -preview 1 \
+    set snd [::another_rtc::video::sender::new -device-id [dict get $opts -device-id] -preview 1 \
         -stream-dir $FrameDir]
-    if {[catch {::tacky::media::datachannel::video::sender::attach $snd $TrackId($h,$track)} err]} {
-        catch {::tacky::media::datachannel::video::sender::destroy $snd}
+    if {[catch {::another_rtc::video::sender::attach $snd $TrackId($h,$track)} err]} {
+        catch {::another_rtc::video::sender::destroy $snd}
         ::tacky::media::emit $h error op attachVideoSender reason $err fatal 0
         return
     }
-    ::tacky::media::datachannel::video::sender::start $snd
+    ::another_rtc::video::sender::start $snd
     set Vsend($h) $snd
-    if {![catch {::tacky::media::datachannel::video::sender::preview-stream $snd} pv]} {
+    if {![catch {::another_rtc::video::sender::preview-stream $snd} pv]} {
         ::tacky::media::emit $h videoChannel track $track direction preview \
             mid $VIDEO_MID channel [StreamDescriptor $pv]
     }
@@ -869,16 +870,16 @@ proc ::tacky::media::another_rtc::AttachVideoReceiver {h track args} {
             reason "no such track: $track" fatal 0
         return
     }
-    set rcv [::tacky::media::datachannel::video::receiver::new -stream-dir $FrameDir]
-    if {[catch {::tacky::media::datachannel::video::receiver::attach $rcv $TrackId($h,$track)} err]} {
-        catch {::tacky::media::datachannel::video::receiver::destroy $rcv}
+    set rcv [::another_rtc::video::receiver::new -stream-dir $FrameDir]
+    if {[catch {::another_rtc::video::receiver::attach $rcv $TrackId($h,$track)} err]} {
+        catch {::another_rtc::video::receiver::destroy $rcv}
         ::tacky::media::emit $h error op attachVideoReceiver reason $err fatal 0
         return
     }
-    ::tacky::media::datachannel::video::receiver::start $rcv
+    ::another_rtc::video::receiver::start $rcv
     set Vrecv($h) $rcv
     ::tacky::media::emit $h videoChannel track $track direction incoming \
-        mid $VIDEO_MID channel [StreamDescriptor [::tacky::media::datachannel::video::receiver::stream $rcv]]
+        mid $VIDEO_MID channel [StreamDescriptor [::another_rtc::video::receiver::stream $rcv]]
     return
 }
 
@@ -890,7 +891,7 @@ proc ::tacky::media::another_rtc::SetVideoEnabled {h args} {
     variable Vsend
     set opts [dict merge {-on 1} $args]
     if {![info exists Vsend($h)]} return
-    catch {::tacky::media::datachannel::video::sender::set-enabled $Vsend($h) \
+    catch {::another_rtc::video::sender::set-enabled $Vsend($h) \
         [expr {[dict get $opts -on] ? 1 : 0}]}
     return
 }
@@ -899,7 +900,7 @@ proc ::tacky::media::another_rtc::SetVideoDevice {h args} {
     variable Vsend
     set opts [dict merge {-id ""} $args]
     if {![info exists Vsend($h)]} return
-    if {[catch {::tacky::media::datachannel::video::sender::reopen $Vsend($h) \
+    if {[catch {::another_rtc::video::sender::reopen $Vsend($h) \
             -device-id [dict get $opts -id]} err]} {
         ::tacky::media::emit $h deviceFallback \
             kind camera id [dict get $opts -id] reason $err
@@ -913,13 +914,13 @@ proc ::tacky::media::another_rtc::SetVideoDevice {h args} {
 
 proc ::tacky::media::another_rtc::EnumerateAudioDevices {args} {
     set opts [dict merge {-command ""} $args]
-    uplevel #0 [list {*}[dict get $opts -command] [::tacky::media::datachannel::audio::enumerate-devices]]
+    uplevel #0 [list {*}[dict get $opts -command] [::another_rtc::audio::enumerate-devices]]
     return
 }
 
 proc ::tacky::media::another_rtc::EnumerateCameras {args} {
     set opts [dict merge {-command ""} $args]
-    uplevel #0 [list {*}[dict get $opts -command] [::tacky::media::datachannel::video::enumerate-cameras]]
+    uplevel #0 [list {*}[dict get $opts -command] [::another_rtc::video::enumerate-cameras]]
     return
 }
 

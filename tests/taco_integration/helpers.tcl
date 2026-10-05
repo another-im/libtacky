@@ -27,8 +27,8 @@ namespace eval ::test::server {
 # The another-rtc backend's natives are the real extensions, not the lib/stubs
 # stand-ins (version 0.0).
 proc server_another_rtc {} {
-    foreach pkg {tackymedia::datachannel::rtc tackymedia::datachannel::audio
-                 tackymedia::datachannel::video} {
+    foreach pkg {another_rtc::rtc another_rtc::audio
+                 another_rtc::video} {
         if {[catch {package require $pkg} v] || $v eq "0.0"} { return 0 }
     }
     return 1

@@ -17,7 +17,7 @@
  * guarded on being inside a zipfs image, and both embeddings are. The binary
  * built, and died on the first `package require` with
  *
- *     no library with prefix "Tackymediaaudio" is loaded statically
+ *     no library with prefix "Anotherrtcaudio" is loaded statically
  *
  * which is the honest error for a daemon whose extensions were never linked in.
  *
@@ -40,9 +40,9 @@ extern int Tackycore_Init(Tcl_Interp *);
 extern int Tackyomemo_Init(Tcl_Interp *);
 extern int Tclcrypto_Init(Tcl_Interp *);
 #ifndef TACKY_WITHOUT_AV
-extern int Tackymediartc_Init(Tcl_Interp *);
-extern int Tackymediaaudio_Init(Tcl_Interp *);
-extern int Tackymediavideo_Init(Tcl_Interp *);
+extern int Anotherrtc_Init(Tcl_Interp *);
+extern int Anotherrtcaudio_Init(Tcl_Interp *);
+extern int Anotherrtcvideo_Init(Tcl_Interp *);
 #endif
 
 __attribute__((constructor)) static void TackydRegisterStaticPackages(void) {
@@ -58,11 +58,11 @@ __attribute__((constructor)) static void TackydRegisterStaticPackages(void) {
     /* The another-rtc extensions, for an embedder that links their static
      * archives; libtacky's own builds define TACKY_WITHOUT_AV since
      * 2026-10-05 (the Makefile says why), and then `package require
-     * tackymedia::datachannel::audio`, which taco's audio.tcl and video.tcl
+     * another_rtc::audio`, which taco's audio.tcl and video.tcl
      * make at boot, resolves to the loud stub in lib/stubs. */
 #ifndef TACKY_WITHOUT_AV
-    Tcl_StaticLibrary(NULL, "Tackymediartc", Tackymediartc_Init, NULL);
-    Tcl_StaticLibrary(NULL, "Tackymediaaudio", Tackymediaaudio_Init, NULL);
-    Tcl_StaticLibrary(NULL, "Tackymediavideo", Tackymediavideo_Init, NULL);
+    Tcl_StaticLibrary(NULL, "Anotherrtc", Anotherrtc_Init, NULL);
+    Tcl_StaticLibrary(NULL, "Anotherrtcaudio", Anotherrtcaudio_Init, NULL);
+    Tcl_StaticLibrary(NULL, "Anotherrtcvideo", Anotherrtcvideo_Init, NULL);
 #endif
 }

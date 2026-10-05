@@ -342,7 +342,7 @@ COMPONENTS = [
      'the wrapper and its frame stream are here) or `another-rtc` (the in-process stack, the '
      'another-rtc repository, as the submodule native/tacky-media/another-rtc/), under the `tacky::media` contract the `host` and '
      '`remote` backends share',
-     ('native/tacky-media/', 'lib/tackymedia/', 'lib/stubs/tackymedia_')),
+     ('native/tacky-media/', 'lib/tackymedia/', 'lib/stubs/another_rtc_')),
     ('`embed/`', 'C, Rust, Tcl',
      '`tacky.h`: the three functions a host links against, a Rust binding of them, and the entry script of the embedded backend',
      ('embed/',)),
@@ -640,6 +640,10 @@ def rust_rows(cov, root):
     return [(n, c, t) for n, (c, t) in per.items()], files
 
 
+# another-rtc's gcov summaries, by the tree's name (its Makefile's COV_MEDIA_TREES).
+ANOTHER_RTC_TREES = ('rtc', 'rtcma', 'rtcmv', 'another_rtc')
+
+
 def c_rows(cov):
     rows = []
     for path in sorted(glob.glob(os.path.join(cov, 'c', '*.gcov.txt'))):
@@ -654,17 +658,20 @@ def c_rows(cov):
             # (native/tacky-omemo/src/, coverage.mk's coverage-omemo), the embedding's
             # embed/ (coverage.mk's coverage-embed); not the headers of the
             # libraries under them. The another-rtc backend's rtc-ma, rtc-mv,
-            # tcl/ and its C library (src/another_rtc.c, the tree
-            # another_rtc) come from another-rtc's own `make coverage`
-            # (coverage.mk's coverage-another-rtc) as c/media-<tree>.gcov.txt,
+            # their Tcl bindings under its ext/ and its C library
+            # (src/another_rtc.c, the tree another_rtc) come from another-rtc's
+            # own `make coverage` (coverage.mk's coverage-another-rtc) as
+            # c/<tree>.gcov.txt (c/media-<tree>.gcov.txt before its v0.1),
             # their sources under an another-rtc checkout (rtc-ma's
-            # src/speexdsp/ is vendored).
-            m2 = re.search(r'(?:^|/)((?:ext/[^/]+|native/tacky-omemo/tcl|native/tacky-omemo/src|embed)/[^/]+\.c)$', src)
+            # src/speexdsp/ is vendored); its own ext/ is checked for first,
+            # since the pattern for ours would read it as ours.
             prefix = ''
-            if not m2 and ext.startswith('media-'):
-                lib = '|src' if ext == 'media-another_rtc' else ''
-                m2 = re.search(r'(?:^|/)((?:rtc-m[av]/(?:src|tcl)|tcl/tcl%s)/[^/]+\.c)$' % lib, src)
+            if ext in ANOTHER_RTC_TREES or ext.startswith('media-'):
+                lib = '|src' if ext.endswith('another_rtc') else ''
+                m2 = re.search(r'(?:^|/)((?:rtc-m[av]/(?:src|tcl)|ext/(?:rtcma|rtcmv|rtc/tcl)|tcl/tcl%s)/[^/]+\.c)$' % lib, src)
                 prefix = 'another-rtc/'
+            else:
+                m2 = re.search(r'(?:^|/)((?:ext/[^/]+|native/tacky-omemo/tcl|native/tacky-omemo/src|embed)/[^/]+\.c)$', src)
             if not m2:
                 continue
             covered = round(p * n / 100.0)
@@ -753,10 +760,10 @@ def report(cov, root):
 # library.
 C_GROUPS = [
     (r'^embed', 'embed/ (the libtacky shim, launcher)'),
-    (r'^media-rtc$', 'another-rtc: libdatachannel binding'),
-    (r'^media-rtcma$', 'another-rtc: rtc-ma (audio)'),
-    (r'^media-rtcmv$', 'another-rtc: rtc-mv (video)'),
-    (r'^media-another_rtc$', 'another-rtc: libanother_rtc (the C API)'),
+    (r'^(media-)?rtc$', 'another-rtc: libdatachannel binding'),
+    (r'^(media-)?rtcma$', 'another-rtc: rtc-ma (audio)'),
+    (r'^(media-)?rtcmv$', 'another-rtc: rtc-mv (video)'),
+    (r'^(media-)?another_rtc$', 'another-rtc: libanother_rtc (the C API)'),
     (r'^omemo-lib$', 'tacky-omemo (the library)'),
 ]
 

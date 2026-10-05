@@ -1094,7 +1094,7 @@ test jinglefile-accept-crossing-the-replace-is-taken-for-its-range {a session-ac
     ::ftt::pump
     set state [dict get [::ftt::session c $sid] state]
     set secondPc [dict get [::ftt::session c $sid] pc]
-    set applied [llength [mockrtc::calls ::tacky::media::datachannel::rtc::pc::set-remote-description]]
+    set applied [llength [mockrtc::calls ::another_rtc::rtc::pc::set-remote-description]]
     c conn clear
     c conn feed [j iq -type set -from $::ftt::RFULL -to $::ftt::JFULL -id acc-x {
         j jingle -ns $::ftt::NS_JINGLE -action session-accept -sid $sid -responder $::ftt::RFULL {
@@ -1114,7 +1114,7 @@ test jinglefile-accept-crossing-the-replace-is-taken-for-its-range {a session-ac
     set s [::ftt::session c $sid]
     list $state $answer [dict get $s state] [dict get $s range_offset] \
         [expr {[dict get $s pc] eq $secondPc}] \
-        applied=[expr {[llength [mockrtc::calls ::tacky::media::datachannel::rtc::pc::set-remote-description]] - $applied}]
+        applied=[expr {[llength [mockrtc::calls ::another_rtc::rtc::pc::set-remote-description]] - $applied}]
 } -result {replacing result replacing 2000 1 applied=0}
 
 test jinglefile-transport-reject-of-the-retry-ends-the-transfer {romeo refusing the initiator's transport-replace is acked and ends the transfer with failed-transport; a transport-reject with no replace pending is out of order} \

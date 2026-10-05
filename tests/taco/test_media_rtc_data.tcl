@@ -140,8 +140,8 @@ test media-rtc-close-data-closes-the-channel \
     {*}$rd_env -body {
         set dc [rd_data_pc d1]
         ::tacky::media closeData d1
-        list [mockrtc::calls ::tacky::media::datachannel::rtc::common::close] \
-            [llength [mockrtc::calls ::tacky::media::datachannel::rtc::pc::close]] \
+        list [mockrtc::calls ::another_rtc::rtc::common::close] \
+            [llength [mockrtc::calls ::another_rtc::rtc::pc::close]] \
             [expr {[::tacky::media::another_rtc::pc-id d1] >= 0}]
     } -result [list [list 501] 0 1]
 
@@ -150,7 +150,7 @@ test media-rtc-close-data-without-a-channel-is-quiet \
     {*}$rd_env -body {
         ::tacky::media createPeer d1 -command rd_sink -data 1
         ::tacky::media closeData d1
-        list [mockrtc::calls ::tacky::media::datachannel::rtc::common::close] $::rd_events
+        list [mockrtc::calls ::another_rtc::rtc::common::close] $::rd_events
     } -result {{} {}}
 
 # -- an offer with several m-lines ------------------------------------------------
@@ -172,7 +172,7 @@ proc rd_offer {audioDir videoDir {audioMid 0} {videoMid 1}} {
 # The m-lines add-track was given: {kind mid direction}.
 proc rd_added {} {
     set out {}
-    foreach call [mockrtc::calls ::tacky::media::datachannel::rtc::pc::add-track] {
+    foreach call [mockrtc::calls ::another_rtc::rtc::pc::add-track] {
         set desc [lindex $call 1]
         regexp {^(\w+) } $desc -> kind
         regexp {a=mid:(\S+)} $desc -> mid
@@ -203,7 +203,7 @@ test media-rtc-offer-keeps-only-our-codec \
     {*}$rd_env -body {
         ::tacky::media createPeer c1 -command rd_sink
         ::tacky::media setRemoteDescription c1 -sdp [rd_offer sendrecv sendrecv] -type offer
-        set video [lindex [mockrtc::calls ::tacky::media::datachannel::rtc::pc::add-track] 1 1]
+        set video [lindex [mockrtc::calls ::another_rtc::rtc::pc::add-track] 1 1]
         list [string match "video 9 UDP/TLS/RTP/SAVPF 96\r\n*" $video] \
             [string match "*a=rtcp-fb:96 nack*" $video] [string match "*H264*" $video]
     } -result {1 1 0}
@@ -237,7 +237,7 @@ test media-rtc-single-line-offer-is-libdatachannels \
             "m=audio 9 UDP/TLS/RTP/SAVPF 111" "a=mid:0" "a=sendonly" \
             "a=rtpmap:111 opus/48000/2" ""] "\r\n"]
         ::tacky::media setRemoteDescription c1 -sdp $sdp -type offer
-        list [rd_added] [llength [mockrtc::calls ::tacky::media::datachannel::rtc::pc::set-remote-description]]
+        list [rd_added] [llength [mockrtc::calls ::another_rtc::rtc::pc::set-remote-description]]
     } -result {{} 1}
 
 test media-rtc-close-peer-deletes-its-tracks \
@@ -249,7 +249,7 @@ test media-rtc-close-peer-deletes-its-tracks \
         set added [lsort -unique [dict values \
             [array get ::tacky::media::another_rtc::TrackId c1,*]]]
         ::tacky::media closePeer c1
-        set deleted [lmap c [mockrtc::calls ::tacky::media::datachannel::rtc::track::delete] {
+        set deleted [lmap c [mockrtc::calls ::another_rtc::rtc::track::delete] {
             lindex $c 0
         }]
         set log [lmap c [mockrtc::log] { lindex $c 0 }]

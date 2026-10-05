@@ -20,13 +20,13 @@
 #            backend wherever libwebrtc is bundled (Android, iOS, Windows,
 #            the desktop packages).
 #   another-rtc    the another-rtc repository's stack in process (libdatachannel with
-#            rtc-ma and rtc-mv: the packages tackymedia::datachannel::{rtc,
+#            rtc-ma and rtc-mv: the packages another_rtc::{rtc,
 #            audio,video}), for a build that bundles no libwebrtc.
 #   host     the embedding app's own stack (lib/tackymedia/media_host.tcl).
 #   remote   the browser page's (lib/tackymedia/media_remote.tcl).
 #   auto     webrtc when -webrtc-lib names a library or the one beside the
 #            executable loads, else another-rtc when its natives load (`package
-#            require tackymedia::datachannel::rtc` finds the real extension,
+#            require another_rtc::rtc` finds the real extension,
 #            not the lib/stubs stand-in), else an error naming both.
 #
 # The another-rtc backend's earlier names -- its first name until the
@@ -87,7 +87,7 @@ snit::type taco_media {
         if {$dir eq ""} return
         appdirs_mkprivate $dir
         if {[::tacky::media::another_rtc::Have video]} {
-            ::tacky::media::datachannel::video::stream::sweep $dir
+            ::another_rtc::video::stream::sweep $dir
         }
     }
 

@@ -4,8 +4,8 @@ package ifneeded tackymedia::another_rtc 0.1 [list source [file join $dir media_
 package ifneeded tackymedia::host 0.1 [list source [file join $dir media_host.tcl]]
 package ifneeded tackymedia::remote 0.1 [list source [file join $dir media_remote.tcl]]
 
-# The another-rtc backend's natives (the packages keep the tackymedia::datachannel::*
-# names another-rtc gives them), in a bundled build only, and only when the
+# The another-rtc backend's natives (the packages another_rtc::{rtc,audio,video},
+# as another-rtc names them since its v0.1), in a bundled build only, and only when the
 # archive registered them as static packages (embed/tacky.c and
 # embed/tackyd_static.c without TACKY_WITHOUT_AV), reached with
 # `load {} <prefix>`. libtacky.a has carried none since the stack moved to
@@ -20,9 +20,9 @@ package ifneeded tackymedia::remote 0.1 [list source [file join $dir media_remot
 # the stub's 0.0 and advertised no video.)
 if {[string match //zipfs:* $dir]} {
     foreach {pkg prefix} {
-        tackymedia::datachannel::rtc   Tackymediartc
-        tackymedia::datachannel::audio Tackymediaaudio
-        tackymedia::datachannel::video Tackymediavideo
+        another_rtc::rtc   Anotherrtc
+        another_rtc::audio Anotherrtcaudio
+        another_rtc::video Anotherrtcvideo
     } {
         if {[lsearch -exact -index 1 [info loaded] $prefix] >= 0} {
             package ifneeded $pkg 0.1.0 [list load {} $prefix]

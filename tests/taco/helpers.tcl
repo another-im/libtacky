@@ -21,15 +21,15 @@ package require tacky::testwait
 ::tcltest::testConstraint omemoLegacyOnly [expr {!$::taco::omemo::V2_ENABLED}]
 
 # The another-rtc media backend's natives (the another-rtc repository's rtc, rtcma
-# and rtcmv, packages tackymedia::datachannel::{rtc,audio,video}) are the
+# and rtcmv, packages another_rtc::{rtc,audio,video}) are the
 # real extensions rather than the lib/stubs stand-ins (version 0.0): a
 # MEDIA_BACKEND=another-rtc build. A suite that needs them for real -- a peer
 # connection, a device, a data channel over loopback -- runs under the
 # `anotherRtc` constraint and is skipped on a webrtc build, where none of them
 # is built (deps.mk, MEDIA_BACKEND).
 proc tacky_another_rtc_real {} {
-    foreach pkg {tackymedia::datachannel::rtc tackymedia::datachannel::audio
-                 tackymedia::datachannel::video} {
+    foreach pkg {another_rtc::rtc another_rtc::audio
+                 another_rtc::video} {
         if {[catch {package present $pkg} v] || $v eq "0.0"} { return 0 }
     }
     return 1

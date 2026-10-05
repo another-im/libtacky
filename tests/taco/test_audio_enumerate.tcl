@@ -26,7 +26,7 @@ test audio-enumerate-asks-the-extension-once \
     {*}$enum_env -body {
         mockrtc::reset
         tacky audio enumerate_devices
-        llength [mockrtc::calls ::tacky::media::datachannel::audio::enumerate-devices]
+        llength [mockrtc::calls ::another_rtc::audio::enumerate-devices]
     } -result 1
 
 test video-enumerate-returns-the-cameras \

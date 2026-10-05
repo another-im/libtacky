@@ -1,5 +1,5 @@
 # The lib/stubs stand-ins for the another-rtc natives (packages
-# tackymedia::datachannel::{rtc,audio,video} at version 0.0): what a build
+# another_rtc::{rtc,audio,video} at version 0.0): what a build
 # without another-rtc's extensions loads, so the another-rtc backend and its callers
 # still resolve every command they name. Each one refuses -- through the
 # ensemble and through the qualified proc form every call site uses -- with
@@ -15,7 +15,7 @@ package require tacky::mockrtc
 # Each stub: its namespace, the name its refusal gives the extension, and
 # every command it defines (the list each file's header documents).
 set ::st_stubs {
-    rtc tackymedia::datachannel::rtc {
+    rtc another_rtc::rtc {
         set-log-level
         pc::new pc::add-track pc::set-local-description pc::set-remote-description
         pc::add-remote-candidate pc::close pc::delete
@@ -46,12 +46,12 @@ proc st_refusal {name} {
 }
 
 foreach {ns name cmds} $::st_stubs {
-    testConstraint stubs$ns [expr {![catch {package require tackymedia::datachannel::$ns} v]
+    testConstraint stubs$ns [expr {![catch {package require another_rtc::$ns} v]
         && $v eq "0.0"}]
 }
 
 foreach {ns name cmds} $::st_stubs {
-    set q ::tacky::media::datachannel::$ns
+    set q ::another_rtc::$ns
 
     test tackymedia-stubs-$ns-every-command-refuses \
         "every command the $ns stub defines refuses with the extension's message, whatever it is given" \
@@ -80,7 +80,7 @@ foreach {ns name cmds} $::st_stubs {
         "the $ns stub marks its namespace stub 1 and is version 0.0, and the another-rtc backend counts it absent" \
         -constraints stubs$ns -body {
             package require tackymedia::another_rtc
-            list [set ${q}::stub] [package present tackymedia::datachannel::$ns] \
+            list [set ${q}::stub] [package present another_rtc::$ns] \
                 [::tacky::media::another_rtc::Have $ns]
         } -result {1 0.0 0}
 

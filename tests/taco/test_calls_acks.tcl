@@ -126,8 +126,8 @@ test calls-initiate-refused-frees-the-media \
         set pc [acks_pc $sid]
         mockrtc::fire $pc local-description $::ACKS_SDP offer
         acks_refuse [acks_sent session-initiate] item-not-found
-        list [expr {[list $pc] in [mockrtc::calls ::tacky::media::datachannel::rtc::pc::close]}] \
-             [expr {[list $pc] in [mockrtc::calls ::tacky::media::datachannel::rtc::pc::delete]}]
+        list [expr {[list $pc] in [mockrtc::calls ::another_rtc::rtc::pc::close]}] \
+             [expr {[list $pc] in [mockrtc::calls ::another_rtc::rtc::pc::delete]}]
     } -result {1 1}
 
 test calls-initiate-acked-keeps-the-call \
@@ -153,7 +153,7 @@ test calls-accept-refused-only-warns \
         set ::_emitted {}
         acks_refuse $iq bad-request
         list [calls_events] [dict exists [calls_state] tk-a1] \
-            [llength [mockrtc::calls ::tacky::media::datachannel::rtc::pc::close]]
+            [llength [mockrtc::calls ::another_rtc::rtc::pc::close]]
     } -result {{{<Warning> -sid tk-a1 -reason {session-accept rejected}}} 1 0}
 
 test calls-accept-acked-is-silent {a result for the session-accept emits nothing} \

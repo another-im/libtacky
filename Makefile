@@ -214,7 +214,7 @@ EXT_STATIC_LIBS := $(EXT_STATIC_DIR)/libsqlite3tcl.a $(EXT_STATIC_DIR)/libtackyk
 # named datachannel; that stack is the another-rtc repository now, built as its
 # shared extensions (deps.mk, MEDIA_BACKEND), so the shims are always
 # compiled with -DTACKY_WITHOUT_AV, as iOS's always
-# were: `package require tackymedia::datachannel::rtc` in the image then
+# were: `package require another_rtc::rtc` in the image then
 # finds another-rtc's shared extension when the host puts it on auto_path, or
 # the stub in lib/stubs. The webrtc backend is a library of its own either
 # way (platforms/webrtc.mk).

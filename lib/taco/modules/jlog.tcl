@@ -75,9 +75,9 @@ snit::type jlog_type {
     typevariable LEVELS {verbose debug info warning error fatal none}
 
     typevariable NATIVE {
-        libdatachannel ::tacky::media::datachannel::rtc::set-log-level
-        rtcma          ::tacky::media::datachannel::audio::set-log-level
-        rtcmv          ::tacky::media::datachannel::video::set-log-level
+        libdatachannel ::another_rtc::rtc::set-log-level
+        rtcma          ::another_rtc::audio::set-log-level
+        rtcmv          ::another_rtc::video::set-log-level
         webrtc         ::tacky::media::webrtc::set-log-level
     }
 

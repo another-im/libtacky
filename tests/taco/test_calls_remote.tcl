@@ -2,8 +2,8 @@
 # where the peer connection lives on the far end of the JSON pipe (a browser
 # page) and this module trades it SDP and candidate strings
 # (lib/media/media_remote.tcl). No mock rtc is installed on purpose: the
-# refusing stubs are live, so any path that still reached ::tacky::media::datachannel::rtc::* or
-# ::tacky::media::datachannel::audio::* would throw and fail the test.
+# refusing stubs are live, so any path that still reached ::another_rtc::rtc::* or
+# ::another_rtc::audio::* would throw and fail the test.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

@@ -871,7 +871,7 @@ test calls-stub-backend-advertises-no-call \
     -body {
         set saved {}
         foreach ns {rtc audio video} {
-            set v ::tacky::media::datachannel::${ns}::stub
+            set v ::another_rtc::${ns}::stub
             lappend saved $v [expr {[info exists $v] ? [set $v] : ""}]
             set $v 1
         }

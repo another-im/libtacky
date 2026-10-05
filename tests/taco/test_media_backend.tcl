@@ -19,7 +19,7 @@ proc mb_another_rtc {present} {
     set ::mb_saved {}
     if {$present} { mockrtc::install; return }
     foreach ns {rtc audio video} {
-        set v ::tacky::media::datachannel::${ns}::stub
+        set v ::another_rtc::${ns}::stub
         if {[info exists $v]} { dict set ::mb_saved $v [set $v] } else { dict set ::mb_saved $v "" }
         set $v 1
     }

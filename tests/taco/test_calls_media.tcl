@@ -1,4 +1,4 @@
-# Unit tests for the media half of taco_calls: the ::tacky::media::datachannel::rtc callbacks, the SDP
+# Unit tests for the media half of taco_calls: the ::another_rtc::rtc callbacks, the SDP
 # that goes out on them, and teardown. Runs against tacky::mockrtc, so no
 # peer connection or audio device is involved.
 package require tcltest
@@ -136,7 +136,7 @@ test media-ice-server-ipv6-host-bracketed {an IPv6 extdisco host is bracketed in
                     -username u -password p
             }
         }]
-        dict get [lindex [mockrtc::calls ::tacky::media::datachannel::rtc::pc::new] 0] -ice-servers
+        dict get [lindex [mockrtc::calls ::another_rtc::rtc::pc::new] 0] -ice-servers
     } -result {{stun:[2001:db8::1]:3478} {turn:u:p@[2001:db8::1]:3478?transport=udp}}
 
 test media-ice-server-credentials-are-utf-8 {a TURN username or password outside ASCII is percent-encoded as its UTF-8 bytes} \
@@ -151,7 +151,7 @@ test media-ice-server-credentials-are-utf-8 {a TURN username or password outside
                     -port 3478 -username "\u00e9t\u00e9" -password "\u20ac"
             }
         }]
-        dict get [lindex [mockrtc::calls ::tacky::media::datachannel::rtc::pc::new] 0] -ice-servers
+        dict get [lindex [mockrtc::calls ::another_rtc::rtc::pc::new] 0] -ice-servers
     } -result {turn:%C3%A9t%C3%A9:%E2%82%AC@turn.example.com:3478}
 
 test media-ice-server-with-a-bad-port-transport-or-host-is-left-out {a service whose port, transport or host would reshape the URL is dropped, the others kept} \
@@ -169,7 +169,7 @@ test media-ice-server-with-a-bad-port-transport-or-host-is-left-out {a service w
                 j service -type stun -host stun.example.com -port 3478
             }
         }]
-        dict get [lindex [mockrtc::calls ::tacky::media::datachannel::rtc::pc::new] 0] -ice-servers
+        dict get [lindex [mockrtc::calls ::another_rtc::rtc::pc::new] 0] -ice-servers
     } -result {stun:stun.example.com:3478}
 
 # -- Offer and answer --
@@ -297,10 +297,10 @@ test media-teardown-frees-rtcma-before-pc {audio handles are destroyed before th
     {*}$media_env -body {
         set sid [media_caller]
         c.calls hangup -sid $sid
-        set capturer [mockrtc::first ::tacky::media::datachannel::audio::capturer::destroy]
-        set player   [mockrtc::first ::tacky::media::datachannel::audio::player::destroy]
-        set close    [mockrtc::first ::tacky::media::datachannel::rtc::pc::close]
-        set delete   [mockrtc::first ::tacky::media::datachannel::rtc::pc::delete]
+        set capturer [mockrtc::first ::another_rtc::audio::capturer::destroy]
+        set player   [mockrtc::first ::another_rtc::audio::player::destroy]
+        set close    [mockrtc::first ::another_rtc::rtc::pc::close]
+        set delete   [mockrtc::first ::another_rtc::rtc::pc::delete]
         list \
             [expr {$capturer >= 0 && $capturer < $close}] \
             [expr {$player   >= 0 && $player   < $close}] \
@@ -314,14 +314,14 @@ test media-teardown-clears-callbacks-first {queued callbacks are unhooked before
         c.calls hangup -sid $sid
         set cleared {}
         foreach entry [mockrtc::log] {
-            if {[string match ::tacky::media::datachannel::rtc::pc::on-* [lindex $entry 0]]
+            if {[string match ::another_rtc::rtc::pc::on-* [lindex $entry 0]]
                     && [lindex $entry 2] eq ""} {
                 lappend cleared [lindex $entry 0]
             }
         }
         list [llength $cleared] \
-            [expr {[lsearch -exact $cleared ::tacky::media::datachannel::rtc::pc::on-state-change] >= 0}] \
-            [expr {[mockrtc::first ::tacky::media::datachannel::rtc::pc::close] > 0}]
+            [expr {[lsearch -exact $cleared ::another_rtc::rtc::pc::on-state-change] >= 0}] \
+            [expr {[mockrtc::first ::another_rtc::rtc::pc::close] > 0}]
     } -result {5 1 1}
 
 # -- Track attachment --
@@ -331,9 +331,9 @@ test media-track-attaches-once {a second on-track does not attach a second time}
         media_callee tk-m3
         set pc [media_pc tk-m3]
         mockrtc::fire $pc track 555
-        set afterFirst [llength [mockrtc::calls ::tacky::media::datachannel::audio::capturer::new]]
+        set afterFirst [llength [mockrtc::calls ::another_rtc::audio::capturer::new]]
         mockrtc::fire $pc track 556
-        list $afterFirst [llength [mockrtc::calls ::tacky::media::datachannel::audio::capturer::new]] \
+        list $afterFirst [llength [mockrtc::calls ::another_rtc::audio::capturer::new]] \
             [dict get [dict get [calls_state] tk-m3] track]
     } -result {1 1 555}
 
@@ -350,8 +350,8 @@ test media-ontrack-video-numeric-mid \
         list \
             [expr {[dict get [dict get [calls_state] tk-m3v] vtrack] eq $tr}] \
             [dict get [dict get [calls_state] tk-m3v] track] \
-            [llength [mockrtc::calls ::tacky::media::datachannel::video::receiver::attach]] \
-            [llength [mockrtc::calls ::tacky::media::datachannel::audio::capturer::attach]]
+            [llength [mockrtc::calls ::another_rtc::video::receiver::attach]] \
+            [llength [mockrtc::calls ::another_rtc::audio::capturer::attach]]
     } -result {1 -1 1 0}
 
 test media-ontrack-audio-numeric-mid \
@@ -364,17 +364,17 @@ test media-ontrack-audio-numeric-mid \
         list \
             [expr {[dict get [dict get [calls_state] tk-m3a] track] eq $tr}] \
             [dict get [dict get [calls_state] tk-m3a] vtrack] \
-            [llength [mockrtc::calls ::tacky::media::datachannel::audio::capturer::attach]] \
-            [llength [mockrtc::calls ::tacky::media::datachannel::video::receiver::attach]]
+            [llength [mockrtc::calls ::another_rtc::audio::capturer::attach]] \
+            [llength [mockrtc::calls ::another_rtc::video::receiver::attach]]
     } -result {1 -1 1 0}
 
 test media-input-device-falls-back {an unusable mic warns and falls back to the default} \
     {*}$media_env -body {
         ::tacky audio set_preferred_device -kind capture -id mic9
-        mockrtc::fail ::tacky::media::datachannel::audio::capturer::new "device gone" "-device-id mic9"
+        mockrtc::fail ::another_rtc::audio::capturer::new "device gone" "-device-id mic9"
         set sid [media_caller]
         string map [list $sid SID] [list \
-            [llength [mockrtc::calls ::tacky::media::datachannel::audio::capturer::new]] \
+            [llength [mockrtc::calls ::another_rtc::audio::capturer::new]] \
             [lindex [calls_events] end]]
     } -result {2 {<Warning> -sid SID -reason {input device unavailable, using default}}}
 
@@ -383,7 +383,7 @@ proc media_side_calls {which from} {
     set out {}
     foreach entry [lrange [mockrtc::log] $from end] {
         set cmd [lindex $entry 0]
-        if {[string match ::tacky::media::datachannel::audio::${which}::* $cmd]} {
+        if {[string match ::another_rtc::audio::${which}::* $cmd]} {
             lappend out [namespace tail $cmd]
         }
     }
@@ -392,43 +392,43 @@ proc media_side_calls {which from} {
 
 test media-output-unopenable-warns {with no speaker at all the call warns and runs on with the mic} \
     {*}$media_env -body {
-        mockrtc::fail ::tacky::media::datachannel::audio::player::new "no device" "*"
+        mockrtc::fail ::another_rtc::audio::player::new "no device" "*"
         set sid [media_caller]
         set events [calls_events]
         string map [list $sid SID] [list \
             [lindex $events end] \
             [llength [lsearch -all -index 0 $events <Failed>]] \
             [dict exists [calls_state] $sid] \
-            [llength [mockrtc::calls ::tacky::media::datachannel::audio::player::attach]] \
-            [llength [mockrtc::calls ::tacky::media::datachannel::audio::capturer::attach]]]
+            [llength [mockrtc::calls ::another_rtc::audio::player::attach]] \
+            [llength [mockrtc::calls ::another_rtc::audio::capturer::attach]]]
     } -result {{<Warning> -sid SID -reason {output device could not be opened: no device}} 0 1 0 1}
 
 test media-output-start-fails-destroys-device {a speaker that opens and attaches but will not start is destroyed, not leaked, and the call warns} \
     {*}$media_env -body {
-        mockrtc::fail ::tacky::media::datachannel::audio::player::start "device busy"
+        mockrtc::fail ::another_rtc::audio::player::start "device busy"
         set from [llength [mockrtc::log]]
         set sid [media_caller]
         string map [list $sid SID] [list [media_side_calls player $from] \
-            [expr {[lindex [mockrtc::calls ::tacky::media::datachannel::audio::player::destroy] 0 0]
-                   eq [lindex [mockrtc::calls ::tacky::media::datachannel::audio::player::attach] 0 0]}] \
+            [expr {[lindex [mockrtc::calls ::another_rtc::audio::player::destroy] 0 0]
+                   eq [lindex [mockrtc::calls ::another_rtc::audio::player::attach] 0 0]}] \
             [lindex [calls_events] end]]
     } -result {{new attach start destroy} 1 {<Warning> -sid SID -reason {output device could not be opened: player start failed: device busy}}}
 
 test media-output-late-open {picking a speaker mid-call opens the side that had none, on the call's track} \
     {*}$media_env -body {
-        mockrtc::fail ::tacky::media::datachannel::audio::player::new "no device" "-device-id {}"
+        mockrtc::fail ::another_rtc::audio::player::new "no device" "-device-id {}"
         set sid [media_caller]
         set from [llength [mockrtc::log]]
         c.calls set_devices -sid $sid -output spk2
         list [media_side_calls player $from] \
-            [lindex [mockrtc::calls ::tacky::media::datachannel::audio::player::new] end] \
-            [expr {[lindex [mockrtc::calls ::tacky::media::datachannel::audio::player::attach] 0 1]
-                   eq [lindex [mockrtc::calls ::tacky::media::datachannel::audio::capturer::attach] 0 1]}]
+            [lindex [mockrtc::calls ::another_rtc::audio::player::new] end] \
+            [expr {[lindex [mockrtc::calls ::another_rtc::audio::player::attach] 0 1]
+                   eq [lindex [mockrtc::calls ::another_rtc::audio::capturer::attach] 0 1]}]
     } -result {{new attach start set-volume} {-device-id spk2} 1}
 
 test media-input-late-open {picking a mic mid-call opens the side that had none} \
     {*}$media_env -body {
-        mockrtc::fail ::tacky::media::datachannel::audio::capturer::new "no device" "-device-id {}"
+        mockrtc::fail ::another_rtc::audio::capturer::new "no device" "-device-id {}"
         set sid [media_caller]
         set from [llength [mockrtc::log]]
         c.calls set_devices -sid $sid -input mic2
@@ -437,7 +437,7 @@ test media-input-late-open {picking a mic mid-call opens the side that had none}
 
 test media-late-open-fails-retries {a late open that fails warns and is tried again on the next pick} \
     {*}$media_env -body {
-        mockrtc::fail ::tacky::media::datachannel::audio::player::new "no device" "*"
+        mockrtc::fail ::another_rtc::audio::player::new "no device" "*"
         set sid [media_caller]
         c.calls set_devices -sid $sid -output spk2
         set warning [lindex [calls_events] end]
@@ -449,22 +449,22 @@ test media-late-open-fails-retries {a late open that fails warns and is tried ag
 
 test media-late-open-takes-volume {a side opened late gets the volume set while it was missing} \
     {*}$media_env -body {
-        mockrtc::fail ::tacky::media::datachannel::audio::player::new "no device" "-device-id {}"
+        mockrtc::fail ::another_rtc::audio::player::new "no device" "-device-id {}"
         set sid [media_caller]
         set from [llength [mockrtc::log]]
         c.calls apply_volume -kind playback -volume 0.25
         set before [media_side_calls player $from]
         c.calls set_devices -sid $sid -output spk2
-        list $before [lindex [mockrtc::calls ::tacky::media::datachannel::audio::player::set-volume] end 1]
+        list $before [lindex [mockrtc::calls ::another_rtc::audio::player::set-volume] end 1]
     } -result {{} 0.25}
 
 test media-teardown-one-sided {hanging up with a side never opened destroys only the other} \
     {*}$media_env -body {
-        mockrtc::fail ::tacky::media::datachannel::audio::player::new "no device" "*"
+        mockrtc::fail ::another_rtc::audio::player::new "no device" "*"
         set sid [media_caller]
         c.calls hangup -sid $sid
-        list [llength [mockrtc::calls ::tacky::media::datachannel::audio::capturer::destroy]] \
-            [llength [mockrtc::calls ::tacky::media::datachannel::audio::player::destroy]] \
+        list [llength [mockrtc::calls ::another_rtc::audio::capturer::destroy]] \
+            [llength [mockrtc::calls ::another_rtc::audio::player::destroy]] \
             [dict exists [calls_state] $sid]
     } -result {1 0 0}
 
@@ -480,7 +480,7 @@ test media-pending-candidates-drain {candidates buffered before the pc are appli
         c.conn feed [media_session_initiate tk-m4 $::MEDIA_PEER]
         media_answer_extdisco
         list $buffered \
-            [mockrtc::calls ::tacky::media::datachannel::rtc::pc::add-remote-candidate] \
+            [mockrtc::calls ::another_rtc::rtc::pc::add-remote-candidate] \
             [dict exists [calls_state] tk-m4 pending_remote_candidates]
     } -result {1 {{101 {candidate:7 1 udp 2122260223 192.0.2.7 7777 typ host} audio}} 0}
 
@@ -489,7 +489,7 @@ test media-pending-candidates-drain {candidates buffered before the pc are appli
 test media-setdevices-warns-on-failure {a mic that will not reopen warns and keeps the call} \
     {*}$media_env -body {
         set sid [media_caller]
-        mockrtc::fail ::tacky::media::datachannel::audio::capturer::reopen "busy"
+        mockrtc::fail ::another_rtc::audio::capturer::reopen "busy"
         c.calls set_devices -sid $sid -input other
         string map [list $sid SID] [list \
             [lindex [calls_events] end] \
@@ -501,7 +501,7 @@ test media-setdevices-warns-on-failure {a mic that will not reopen warns and kee
 test media-accept-rejected-warns {a rejected session-accept warns without touching the live call} \
     {*}$media_env -body {
         set sid [media_caller]
-        mockrtc::fail ::tacky::media::datachannel::rtc::pc::set-remote-description "invalid state" "* answer"
+        mockrtc::fail ::another_rtc::rtc::pc::set-remote-description "invalid state" "* answer"
         c.conn feed [media_session_accept $sid $::MEDIA_PEER]
         set resp [calls_last_written]
         string map [list $sid SID] [list \
@@ -582,7 +582,7 @@ proc media_accept_fault {fault} {
         [dict exists [calls_state] $sid] \
         [lindex $ev 0] \
         [string match "malformed session-accept: *" [dict get $evArgs -reason]] \
-        [llength [mockrtc::calls ::tacky::media::datachannel::rtc::pc::set-remote-description]]
+        [llength [mockrtc::calls ::another_rtc::rtc::pc::set-remote-description]]
 }
 
 test media-initiate-malformed-channels \
@@ -624,7 +624,7 @@ test media-accept-garbage-transport \
 test media-offer-rejected-fails-and-terminates \
     {a rejected offer emits <Failed> and terminates the session} \
     {*}$media_env -body {
-        mockrtc::fail ::tacky::media::datachannel::rtc::pc::set-remote-description "invalid state" "* offer"
+        mockrtc::fail ::another_rtc::rtc::pc::set-remote-description "invalid state" "* offer"
         c.conn feed [calls_jmi_in propose tk-m6 $::MEDIA_PEER]
         c.calls accept -sid tk-m6
         c.conn feed [media_session_initiate tk-m6 $::MEDIA_PEER]
@@ -657,11 +657,11 @@ test media-buffered-candidate-rejected-is-skipped \
         c.conn feed [calls_jmi_in propose tk-m7 $::MEDIA_PEER]
         c.calls accept -sid tk-m7
         c.conn feed [media_transport_info tk-m7 $::MEDIA_PEER]
-        mockrtc::fail ::tacky::media::datachannel::rtc::pc::add-remote-candidate "invalid candidate"
+        mockrtc::fail ::another_rtc::rtc::pc::add-remote-candidate "invalid candidate"
         c.conn feed [media_session_initiate tk-m7 $::MEDIA_PEER]
         media_answer_extdisco
         list \
-            [llength [mockrtc::calls ::tacky::media::datachannel::rtc::pc::add-remote-candidate]] \
+            [llength [mockrtc::calls ::another_rtc::rtc::pc::add-remote-candidate]] \
             [dict exists [calls_state] tk-m7 pending_remote_candidates] \
             [dict exists [calls_state] tk-m7]
     } -result {1 0 1}
@@ -670,7 +670,7 @@ test media-live-candidate-rejected-still-acks \
     {a rejected live candidate is skipped and the iq is still acked} \
     {*}$media_env -body {
         set sid [media_caller]
-        mockrtc::fail ::tacky::media::datachannel::rtc::pc::add-remote-candidate "invalid candidate"
+        mockrtc::fail ::another_rtc::rtc::pc::add-remote-candidate "invalid candidate"
         c.conn feed [media_transport_info $sid $::MEDIA_PEER]
         list \
             [xsearch [calls_last_written] -get @type] \
@@ -684,7 +684,7 @@ test media-live-candidate-rejected-still-acks \
 # senders=both, which reads the same from either side.
 
 proc media_remote_direction {} {
-    set sdp [lindex [lindex [mockrtc::calls ::tacky::media::datachannel::rtc::pc::set-remote-description] end] 1]
+    set sdp [lindex [lindex [mockrtc::calls ::another_rtc::rtc::pc::set-remote-description] end] 1]
     lsearch -inline -regexp [split [string map {"\r" ""} $sdp] "\n"] {^a=(sendrecv|sendonly|recvonly|inactive)$}
 }
 
@@ -753,7 +753,7 @@ test media-transport-info-from-another-resource-is-refused \
         set sid [media_caller]
         c.conn feed [media_transport_info $sid peer@example.com/laptop]
         list [media_jingle_error [calls_last_written]] \
-            [llength [mockrtc::calls ::tacky::media::datachannel::rtc::pc::add-remote-candidate]]
+            [llength [mockrtc::calls ::another_rtc::rtc::pc::add-remote-candidate]]
     } -result {{item-not-found unknown-session} 0}
 
 test media-session-info-ping-is-acked {an empty session-info is a ping and is answered} \
@@ -856,7 +856,7 @@ test media-content-modify-stops-our-sending {a content-modify that leaves only t
             j content -creator initiator -name audio -senders responder
         }]
         list [media_written] \
-            [lindex [mockrtc::calls ::tacky::media::datachannel::audio::capturer::set-volume] end end] \
+            [lindex [mockrtc::calls ::another_rtc::audio::capturer::set-volume] end end] \
             [dict get [calls_state] $sid contents audio senders]
     } -result {{{result {}}} 0.0 responder}
 
@@ -920,7 +920,7 @@ test media-session-accept-naming-another-responder-is-refused \
         dict set iq children [list $jingle]
         c.conn feed $iq
         list [lrange [media_written] 0 1] [dict exists [calls_state] $sid] \
-            [llength [mockrtc::calls ::tacky::media::datachannel::rtc::pc::set-remote-description]]
+            [llength [mockrtc::calls ::another_rtc::rtc::pc::set-remote-description]]
     } -result {{{error {}} {set session-terminate}} 0 0}
 
 test media-session-accept-twice-is-out-of-order {a second session-accept is out of order, not applied again} \
@@ -929,7 +929,7 @@ test media-session-accept-twice-is-out-of-order {a second session-accept is out 
         c.conn feed [media_session_accept $sid $::MEDIA_PEER]
         c.conn feed [media_session_accept $sid $::MEDIA_PEER]
         list [media_jingle_error [calls_last_written]] \
-            [llength [mockrtc::calls ::tacky::media::datachannel::rtc::pc::set-remote-description]]
+            [llength [mockrtc::calls ::another_rtc::rtc::pc::set-remote-description]]
     } -result {{unexpected-request out-of-order} 1}
 
 test media-crossing-initiate-with-the-higher-sid-loses \
@@ -969,8 +969,8 @@ proc media_session_infos {} {
 }
 
 proc media_volumes {} {
-    list [lindex [mockrtc::calls ::tacky::media::datachannel::audio::capturer::set-volume] end end] \
-        [lindex [mockrtc::calls ::tacky::media::datachannel::audio::player::set-volume] end end]
+    list [lindex [mockrtc::calls ::another_rtc::audio::capturer::set-volume] end end] \
+        [lindex [mockrtc::calls ::another_rtc::audio::player::set-volume] end end]
 }
 
 set MEDIA_INFO urn:xmpp:jingle:apps:rtp:info:1
@@ -1041,7 +1041,7 @@ a=sendrecv
         c.conn clear
         c.calls set_video -sid $sid -on 0
         list [media_session_infos] \
-            [lindex [mockrtc::calls ::tacky::media::datachannel::video::sender::set-enabled] end end] \
+            [lindex [mockrtc::calls ::another_rtc::video::sender::set-enabled] end end] \
             [dict get [lindex [c.calls list] 0] video_muted]
     } -result [list [list [list mute $MEDIA_INFO initiator video]] 0 1]
 
@@ -1129,7 +1129,7 @@ test media-ice-restart-the-backend-cannot-follow-warns \
         set sid [media_live_caller]
         c.conn feed [media_ti $sid $::MEDIA_PEER newu newpwnewpwnewpw $::MEDIA_RESTART_CAND]
         string map [list $sid SID] [list [media_written] \
-            [llength [mockrtc::calls ::tacky::media::datachannel::rtc::pc::add-remote-candidate]] \
+            [llength [mockrtc::calls ::another_rtc::rtc::pc::add-remote-candidate]] \
             [lindex [calls_events] end]]
     } -result {{{result {}}} 0 {<Warning> -sid SID -reason {the peer restarted ICE; this media backend cannot follow}}}
 
@@ -1140,7 +1140,7 @@ test media-ice-restart-is-followed {on a backend with iceRestart, new credential
         try {
             c.conn feed [media_ti $sid $::MEDIA_PEER newu newpwnewpwnewpw $::MEDIA_RESTART_CAND]
         } finally { dict set ::tacky::media::Caps iceRestart 0 }
-        set applied [lindex [mockrtc::calls ::tacky::media::datachannel::rtc::pc::set-remote-description] end]
+        set applied [lindex [mockrtc::calls ::another_rtc::rtc::pc::set-remote-description] end]
         set sdp [split [string map {"\r" ""} [lindex $applied 1]] "\n"]
         c.conn clear
         set answer [string map {ice-ufrag:abc ice-ufrag:ours2 ice-pwd:xyzxyzxyzxyz ice-pwd:ourpw2ourpw2} $::MEDIA_OFFER_SDP]
@@ -1172,7 +1172,7 @@ test media-candidate-with-the-ufrag-but-no-pwd-is-applied {a trickled candidate 
         set sid [media_live_caller]
         c.conn feed [media_ti_ufrag_only $sid def]
         list [media_written] \
-            [llength [mockrtc::calls ::tacky::media::datachannel::rtc::pc::add-remote-candidate]] \
+            [llength [mockrtc::calls ::another_rtc::rtc::pc::add-remote-candidate]] \
             [llength [lsearch -all -index 0 [calls_events] <Warning>]]
     } -result {{{result {}}} 1 0}
 
@@ -1183,9 +1183,9 @@ test media-ufrag-without-pwd-is-no-restart-on-an-iceRestart-backend {on a backen
         try {
             c.conn feed [media_ti_ufrag_only $sid def]
         } finally { dict set ::tacky::media::Caps iceRestart 0 }
-        set applied [lindex [mockrtc::calls ::tacky::media::datachannel::rtc::pc::set-remote-description] end]
+        set applied [lindex [mockrtc::calls ::another_rtc::rtc::pc::set-remote-description] end]
         list [lindex $applied 2] \
-            [llength [mockrtc::calls ::tacky::media::datachannel::rtc::pc::add-remote-candidate]] \
+            [llength [mockrtc::calls ::another_rtc::rtc::pc::add-remote-candidate]] \
             [dict get [calls_state] $sid restarting]
     } -result {answer 1 0}
 
@@ -1194,7 +1194,7 @@ test media-unknown-ufrag-without-pwd-is-skipped {candidates under a ufrag other 
         set sid [media_live_caller]
         c.conn feed [media_ti_ufrag_only $sid other]
         list [media_written] \
-            [llength [mockrtc::calls ::tacky::media::datachannel::rtc::pc::add-remote-candidate]] \
+            [llength [mockrtc::calls ::another_rtc::rtc::pc::add-remote-candidate]] \
             [llength [lsearch -all -index 0 [calls_events] <Warning>]] \
             [dict get [calls_state] $sid restarting]
     } -result {{{result {}}} 0 0 0}
@@ -1211,7 +1211,7 @@ test media-fingerprint-in-transport-info-completes-the-offer \
             j fingerprint -ns urn:xmpp:jingle:apps:dtls:0 -hash sha-256 -setup actpass -body EE:FF
         }]
         media_answer_extdisco
-        set sdp [lindex [lindex [mockrtc::calls ::tacky::media::datachannel::rtc::pc::set-remote-description] end] 1]
+        set sdp [lindex [lindex [mockrtc::calls ::another_rtc::rtc::pc::set-remote-description] end] 1]
         list [lsearch -inline -glob [split [string map {"\r" ""} $sdp] "\n"] a=fingerprint:*] \
             [dict get [calls_state] tk-fp1 dtls_remote]
     } -result {{a=fingerprint:sha-256 EE:FF} EE:FF}
@@ -1241,7 +1241,7 @@ test media-description-fingerprint-other-than-the-transport-infos-fails-closed \
         set term [xsearch [calls_last_iq] jingle -get node]
         list [lmap e $security {dict get [lrange $e 1 end] -dtls_remote}] \
             [lrange [media_written] 0 1] [xsearch $term reason * -get tag] \
-            [llength [mockrtc::calls ::tacky::media::datachannel::rtc::pc::set-remote-description]] \
+            [llength [mockrtc::calls ::another_rtc::rtc::pc::set-remote-description]] \
             [dict exists [calls_state] $sid]
     } -result {EE:FF {{result {}} {set session-terminate}} security-error 0 0}
 
@@ -1255,7 +1255,7 @@ test media-description-repeating-the-transport-infos-fingerprint-is-accepted \
         }]
         c.conn clear
         c.conn feed [string map {CC:DD ee:ff} [media_session_accept $sid $::MEDIA_PEER]]
-        set applied [lindex [mockrtc::calls ::tacky::media::datachannel::rtc::pc::set-remote-description] end]
+        set applied [lindex [mockrtc::calls ::another_rtc::rtc::pc::set-remote-description] end]
         list [media_written] [dict get [calls_state] $sid accepted] \
             [dict get [calls_state] $sid dtls_remote] \
             [llength [lsearch -all -index 0 [calls_events] <Security>]] \
@@ -1273,10 +1273,10 @@ test media-candidates-trickled-before-the-callers-pc-are-applied-after-the-accep
         set buffered [llength [dict get [calls_state] $sid pending_remote_candidates]]
         media_answer_extdisco
         mockrtc::fire [media_pc $sid] local-description $::MEDIA_OFFER_SDP offer
-        set before [llength [mockrtc::calls ::tacky::media::datachannel::rtc::pc::add-remote-candidate]]
+        set before [llength [mockrtc::calls ::another_rtc::rtc::pc::add-remote-candidate]]
         c.conn feed [media_session_accept $sid $::MEDIA_PEER]
         list $buffered $before \
-            [lmap c [mockrtc::calls ::tacky::media::datachannel::rtc::pc::add-remote-candidate] {lrange $c 1 end}] \
+            [lmap c [mockrtc::calls ::another_rtc::rtc::pc::add-remote-candidate] {lrange $c 1 end}] \
             [dict exists [calls_state] $sid pending_remote_candidates]
     } -result {2 0 {{{candidate:7 1 udp 2122260223 192.0.2.7 7777 typ host} audio} {{candidate:7 1 udp 2122260223 192.0.2.8 7777 typ host} audio}} 0}
 
@@ -1289,10 +1289,10 @@ test media-candidates-trickled-before-the-accept-are-applied-after-it \
         c.conn feed [media_transport_info $sid $::MEDIA_PEER]
         c.conn feed [string map {192.0.2.7 192.0.2.8} [media_transport_info $sid $::MEDIA_PEER]]
         set buffered [llength [dict get [calls_state] $sid pending_remote_candidates]]
-        set before [llength [mockrtc::calls ::tacky::media::datachannel::rtc::pc::add-remote-candidate]]
+        set before [llength [mockrtc::calls ::another_rtc::rtc::pc::add-remote-candidate]]
         c.conn feed [media_session_accept $sid $::MEDIA_PEER]
         list $buffered $before \
-            [lmap c [mockrtc::calls ::tacky::media::datachannel::rtc::pc::add-remote-candidate] {lrange $c 1 end}] \
+            [lmap c [mockrtc::calls ::another_rtc::rtc::pc::add-remote-candidate] {lrange $c 1 end}] \
             [dict exists [calls_state] $sid pending_remote_candidates]
     } -result {2 0 {{{candidate:7 1 udp 2122260223 192.0.2.7 7777 typ host} audio} {{candidate:7 1 udp 2122260223 192.0.2.8 7777 typ host} audio}} 0}
 

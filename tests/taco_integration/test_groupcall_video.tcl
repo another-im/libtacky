@@ -1,7 +1,7 @@
 # Ported from upstream tacky's tests/taco_integration/test_groupcall_video.tcl (e7b5109) on
 # 2026-10-02: libtacky's snake_case verbs (muc is_joined, config_get,
 # config_set, groupcall set_video/in_call), its audio stand-ins under
-# ::tacky::media::datachannel::audio, server_tacky for tacky_init, the
+# ::another_rtc::audio, server_tacky for tacky_init, the
 # hidden room read with IsHidden, a call invite's content type call_invite,
 # and a hosted call's members admitted as members, not owners. Without a
 # server every test skips on withServer.

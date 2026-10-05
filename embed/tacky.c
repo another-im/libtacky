@@ -37,14 +37,14 @@ extern int Tclcrypto_Init(Tcl_Interp *);
 /* The another-rtc backend's extensions, static. Every archive libtacky builds
  * defines TACKY_WITHOUT_AV since 2026-10-05, when that stack left for the
  * another-rtc repository (the Makefile says why): `package require
- * tackymedia::datachannel::rtc` then finds another-rtc's shared extension when
+ * another_rtc::rtc` then finds another-rtc's shared extension when
  * the host puts it on auto_path, or the stub in lib/stubs, and only the call
  * paths notice. The registrations stay for an embedder that links another-rtc's
  * static archives into its own build. */
 #ifndef TACKY_WITHOUT_AV
-extern int Tackymediartc_Init(Tcl_Interp *);
-extern int Tackymediaaudio_Init(Tcl_Interp *);
-extern int Tackymediavideo_Init(Tcl_Interp *);
+extern int Anotherrtc_Init(Tcl_Interp *);
+extern int Anotherrtcaudio_Init(Tcl_Interp *);
+extern int Anotherrtcvideo_Init(Tcl_Interp *);
 #endif
 
 /* The bundled script tree, parked in .rodata by the `lib` build target
@@ -272,9 +272,9 @@ static int BackendInit(tacky *c) {
 #ifndef TACKY_WITHOUT_AV
     /* The another-rtc extensions, static archives from the same sources the
      * shared _build/ext/ build uses (see the externs above). */
-    Tcl_StaticLibrary(NULL, "Tackymediartc",    Tackymediartc_Init,    NULL);
-    Tcl_StaticLibrary(NULL, "Tackymediaaudio",  Tackymediaaudio_Init,  NULL);
-    Tcl_StaticLibrary(NULL, "Tackymediavideo",  Tackymediavideo_Init,  NULL);
+    Tcl_StaticLibrary(NULL, "Anotherrtc",    Anotherrtc_Init,    NULL);
+    Tcl_StaticLibrary(NULL, "Anotherrtcaudio",  Anotherrtcaudio_Init,  NULL);
+    Tcl_StaticLibrary(NULL, "Anotherrtcvideo",  Anotherrtcvideo_Init,  NULL);
 #endif
 
     /* Mount the script tree before Tcl_Init so init.tcl loads from the zip.

@@ -228,7 +228,7 @@ proc ::test::callsomemo::pc {sid} {
 # The remote description the backend was handed for a pc.
 proc ::test::callsomemo::remoteSdp {} {
     set out ""
-    foreach args [mockrtc::calls ::tacky::media::datachannel::rtc::pc::set-remote-description] {
+    foreach args [mockrtc::calls ::another_rtc::rtc::pc::set-remote-description] {
         set out [lindex $args 1]
     }
     return $out
@@ -548,7 +548,7 @@ test calls-omemo-initiate-that-will-not-open-fails-closed {an offer that will no
         }
         list [expr {$ack ne ""}] [xsearch $term reason * -get tag] \
              [llength [::test::callsomemo::eventsNamed <Failed>]] \
-             [llength [mockrtc::calls ::tacky::media::datachannel::rtc::pc::new]] \
+             [llength [mockrtc::calls ::another_rtc::rtc::pc::new]] \
              [dict exists [calls_state] tk-c2]
     } -result {1 security-error 1 0 0}
 

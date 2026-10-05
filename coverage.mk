@@ -290,7 +290,7 @@ endif
 # apart): coverage-build makes the instrumented trees under COV_DIR/media and
 # installs them into COV_DIR/ext/{rtc,rtcma,rtcmv}, coverage-run runs its
 # ctest suites and load check there, coverage-report writes
-# COV_DIR/c/media-{rtc,rtcma,rtcmv,another_rtc}.gcov.txt (the fourth its C
+# COV_DIR/c/{rtc,rtcma,rtcmv,another_rtc}.gcov.txt (the fourth its C
 # library, libanother_rtc), the rows tools/stats.py reads as another-rtc's.
 # coverage-all runs the three around its own when another-rtc is the build's
 # backend: the build after coverage-all-build (which empties COV_DIR/ext and

@@ -1,7 +1,7 @@
 # Ported from upstream tacky's tests/taco_integration/test_groupcall.tcl (e7b5109) on
 # 2026-10-02: libtacky's snake_case verbs (muc is_joined, config_get,
 # config_set, groupcall set_video/in_call), its audio stand-ins under
-# ::tacky::media::datachannel::audio, server_tacky for tacky_init, the
+# ::another_rtc::audio, server_tacky for tacky_init, the
 # hidden room read with IsHidden, a call invite's content type call_invite,
 # and a hosted call's members admitted as members, not owners. Without a
 # server every test skips on withServer.
@@ -58,15 +58,15 @@ namespace eval ::test::groupcall_int {
     proc muteRtcma {} {
         variable _rtcmaMuted
         if {$_rtcmaMuted} return
-        foreach cmd {::tacky::media::datachannel::audio::player::new ::tacky::media::datachannel::audio::capturer::new} {
+        foreach cmd {::another_rtc::audio::player::new ::another_rtc::audio::capturer::new} {
             if {[info commands $cmd] ne ""} { rename $cmd ${cmd}__real }
             proc $cmd args { return [incr ::test::groupcall_int::_rtcmaHandleSeq] }
         }
         foreach cmd {
-            ::tacky::media::datachannel::audio::player::start    ::tacky::media::datachannel::audio::player::attach
-            ::tacky::media::datachannel::audio::player::detach   ::tacky::media::datachannel::audio::player::destroy
-            ::tacky::media::datachannel::audio::capturer::start  ::tacky::media::datachannel::audio::capturer::attach
-            ::tacky::media::datachannel::audio::capturer::detach ::tacky::media::datachannel::audio::capturer::destroy
+            ::another_rtc::audio::player::start    ::another_rtc::audio::player::attach
+            ::another_rtc::audio::player::detach   ::another_rtc::audio::player::destroy
+            ::another_rtc::audio::capturer::start  ::another_rtc::audio::capturer::attach
+            ::another_rtc::audio::capturer::detach ::another_rtc::audio::capturer::destroy
         } {
             if {[info commands $cmd] ne ""} { rename $cmd ${cmd}__real }
             proc $cmd args { return 0 }
@@ -78,12 +78,12 @@ namespace eval ::test::groupcall_int {
         variable _rtcmaMuted
         if {!$_rtcmaMuted} return
         foreach cmd {
-            ::tacky::media::datachannel::audio::player::new      ::tacky::media::datachannel::audio::player::start
-            ::tacky::media::datachannel::audio::player::attach   ::tacky::media::datachannel::audio::player::detach
-            ::tacky::media::datachannel::audio::player::destroy
-            ::tacky::media::datachannel::audio::capturer::new    ::tacky::media::datachannel::audio::capturer::start
-            ::tacky::media::datachannel::audio::capturer::attach ::tacky::media::datachannel::audio::capturer::detach
-            ::tacky::media::datachannel::audio::capturer::destroy
+            ::another_rtc::audio::player::new      ::another_rtc::audio::player::start
+            ::another_rtc::audio::player::attach   ::another_rtc::audio::player::detach
+            ::another_rtc::audio::player::destroy
+            ::another_rtc::audio::capturer::new    ::another_rtc::audio::capturer::start
+            ::another_rtc::audio::capturer::attach ::another_rtc::audio::capturer::detach
+            ::another_rtc::audio::capturer::destroy
         } {
             catch {rename $cmd ""}
             catch {rename ${cmd}__real $cmd}

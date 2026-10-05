@@ -15,9 +15,9 @@
 # host's (lib/taco/modules/transfer.tcl).
 set dir [file dirname [info script]]
 foreach {pkg file} {
-    tackymedia::datachannel::video  tackymedia_video.tcl
-    tackymedia::datachannel::audio  tackymedia_audio.tcl
-    tackymedia::datachannel::rtc    tackymedia_rtc.tcl
+    another_rtc::video  another_rtc_video.tcl
+    another_rtc::audio  another_rtc_audio.tcl
+    another_rtc::rtc    another_rtc_rtc.tcl
 } {
     package ifneeded $pkg 0.0 [list source [file join $dir $file]]
 }

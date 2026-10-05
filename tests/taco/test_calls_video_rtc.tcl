@@ -49,14 +49,14 @@ set vc_env [tacky_env -mock conn -capture-emit 1 -taco-client {
     omemo_fake_server ::vc_pep
     set ::vc_log {}
     set ::vc_mvlog {}
-    ::tacky::media::datachannel::video::set-log-level info {apply {{rc level msg} { lappend ::vc_mvlog "$level $msg" }}}
+    ::another_rtc::video::set-log-level info {apply {{rc level msg} { lappend ::vc_mvlog "$level $msg" }}}
     # Both accounts finish coming up -- each fetches, then publishes, its
     # OMEMO device list and bundles -- before a call announces a device the
     # other side will look for. A peer whose list is not published yet has,
     # correctly, no keys to seal a fingerprint for.
     vc_settle
     set ::vc_log {}
-} -extra-cleanup {::tacky::media::datachannel::video::set-log-level warning; c2 destroy; ::vc_pep destroy}]
+} -extra-cleanup {::another_rtc::video::set-log-level warning; c2 destroy; ::vc_pep destroy}]
 
 # -- The two servers -----------------------------------------------------
 

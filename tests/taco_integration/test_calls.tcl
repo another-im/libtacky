@@ -50,13 +50,13 @@ namespace eval ::test::calls_int {
     }
 
     # another-rtc: stub the audio-device commands out with unique integer handles
-    # so no real device is opened. tacky::media::datachannel::rtc::* stays
+    # so no real device is opened. another_rtc::rtc::* stays
     # real: DTLS/ICE must run. A no-op on webrtc, which has no such commands
     # and runs on its dummy audio device instead (server_tacky).
     proc muteRtcma {} {
         variable _rtcmaMuted
         if {$_rtcmaMuted} return
-        foreach cmd {::tacky::media::datachannel::audio::player::new ::tacky::media::datachannel::audio::capturer::new} {
+        foreach cmd {::another_rtc::audio::player::new ::another_rtc::audio::capturer::new} {
             if {[info commands $cmd] ne ""} {
                 rename $cmd ${cmd}__real
             }
@@ -65,10 +65,10 @@ namespace eval ::test::calls_int {
             }
         }
         foreach cmd {
-            ::tacky::media::datachannel::audio::player::start    ::tacky::media::datachannel::audio::player::attach
-            ::tacky::media::datachannel::audio::player::detach   ::tacky::media::datachannel::audio::player::destroy
-            ::tacky::media::datachannel::audio::capturer::start  ::tacky::media::datachannel::audio::capturer::attach
-            ::tacky::media::datachannel::audio::capturer::detach ::tacky::media::datachannel::audio::capturer::destroy
+            ::another_rtc::audio::player::start    ::another_rtc::audio::player::attach
+            ::another_rtc::audio::player::detach   ::another_rtc::audio::player::destroy
+            ::another_rtc::audio::capturer::start  ::another_rtc::audio::capturer::attach
+            ::another_rtc::audio::capturer::detach ::another_rtc::audio::capturer::destroy
         } {
             if {[info commands $cmd] ne ""} {
                 rename $cmd ${cmd}__real
@@ -82,12 +82,12 @@ namespace eval ::test::calls_int {
         variable _rtcmaMuted
         if {!$_rtcmaMuted} return
         foreach cmd {
-            ::tacky::media::datachannel::audio::player::new      ::tacky::media::datachannel::audio::player::start
-            ::tacky::media::datachannel::audio::player::attach   ::tacky::media::datachannel::audio::player::detach
-            ::tacky::media::datachannel::audio::player::destroy
-            ::tacky::media::datachannel::audio::capturer::new    ::tacky::media::datachannel::audio::capturer::start
-            ::tacky::media::datachannel::audio::capturer::attach ::tacky::media::datachannel::audio::capturer::detach
-            ::tacky::media::datachannel::audio::capturer::destroy
+            ::another_rtc::audio::player::new      ::another_rtc::audio::player::start
+            ::another_rtc::audio::player::attach   ::another_rtc::audio::player::detach
+            ::another_rtc::audio::player::destroy
+            ::another_rtc::audio::capturer::new    ::another_rtc::audio::capturer::start
+            ::another_rtc::audio::capturer::attach ::another_rtc::audio::capturer::detach
+            ::another_rtc::audio::capturer::destroy
         } {
             catch {rename $cmd ""}
             catch {rename ${cmd}__real $cmd}
