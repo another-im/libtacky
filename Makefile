@@ -90,6 +90,12 @@ TCLLIB_INCLUDE := snit base64 json control sha1 md5 uuid
 # trees, so nothing is written twice. Included first: the archive rules below
 # name its outputs.
 TACKY_DIR ?= .
+# deps.mk's grouped targets (&:) are GNU make 4.3's. 3.81, macOS's
+# /usr/bin/make, reads them as a target named & and fails much later on a
+# missing Tcl tree, so say it here.
+ifeq ($(filter grouped-target,$(.FEATURES)),)
+$(error GNU make 4.3 or later is needed (grouped targets); this is $(MAKE_VERSION). On macOS: brew install make, then gmake or $$(brew --prefix make)/libexec/gnubin first on PATH)
+endif
 include $(TACKY_DIR)/deps.mk
 
 # The another-rtc backend's Tcl half -- its adapter and the lib/stubs

@@ -101,7 +101,10 @@ add_test(NAME account COMMAND test_account)
 # and strndup, which LibreSSL calls and glibc would serve with its own
 # malloc) and RAND_bytes at link time,
 # for the library, libomemo-c and LibreSSL alike, so the library itself is
-# built exactly as it ships.
+# built exactly as it ships. Linux only: it reads its own ELF (<elf.h>) and
+# the wrapping is GNU ld's --wrap, which Apple's ld64 does not have; the
+# other five build and pass on macOS too.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 add_executable(test_faults tests/test_faults.c)
 target_link_libraries(test_faults PRIVATE tacky-omemo OpenSSL::Crypto
     ${LIBOMEMO_C_ARCHIVE} protobuf-c-runtime)
@@ -112,4 +115,5 @@ target_link_options(test_faults PRIVATE
     -Wl,--wrap=reallocarray -Wl,--wrap=strdup -Wl,--wrap=strndup
     -Wl,--wrap=RAND_bytes)
 add_test(NAME faults COMMAND test_faults)
+endif()
 endif()
