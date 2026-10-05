@@ -102,11 +102,28 @@ class OmemoEchoBot(ClientXMPP):
     def __init__(self, jid: str, password: str) -> None:
         super().__init__(jid, password)
         self.add_event_handler("session_start", self._on_session_start)
+        # Say what happened when the connection does not come up, and try
+        # again: a whole-suite run on 2026-10-05 twice saw the bot log nothing
+        # after its import line for 60 s (the readiness probe gave up), with
+        # no word on whether the dial, the TLS handshake or the login hung.
+        self.add_event_handler("connection_failed", self._on_connection_failed)
+        self.add_event_handler("disconnected", self._on_disconnected)
+        self.add_event_handler("failed_auth", lambda e: log.error("authentication failed: %s", e))
+        self.add_event_handler("connecting", lambda e: log.info("connecting"))
+        self.add_event_handler("connected", lambda e: log.info("connected, negotiating"))
         self.register_handler(CoroutineCallback(
             "Messages",
             MatchXPath(f"{{{self.default_ns}}}message"),
             self._on_message,
         ))
+
+    def _on_connection_failed(self, event: Any) -> None:
+        log.error("connection failed: %s; retrying in 2 s", event)
+        asyncio.get_event_loop().call_later(2, self.connect)
+
+    def _on_disconnected(self, event: Any) -> None:
+        log.warning("disconnected: %s; reconnecting in 2 s", event)
+        asyncio.get_event_loop().call_later(2, self.connect)
 
     async def _on_session_start(self, _event: Any) -> None:
         self.send_presence()
