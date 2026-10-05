@@ -21,6 +21,11 @@
 //! token, there is no stream restart, and the stream is ready in one round
 //! trip after TLS. The RFC 6120 path stays for every server without it, and
 //! the mechanism policy ([`crate::auth::select`]) is the same on both.
+//!
+//! XEP-0493 OAuth Client Login rides on both as well: an OAuth token is
+//! presented with `OAUTHBEARER` or `X-OAUTH2`, and a discovery dial
+//! ([`Stream::with_oauth_discover`]) presents an empty one to learn where
+//! the server's OAuth provider is, from the RFC 7628 error it answers with.
 
 use std::collections::VecDeque;
 
@@ -33,7 +38,7 @@ use sha1::{Digest, Sha1};
 use sasl::common::ChannelBinding;
 use sasl::common::scram::{ScramProvider, Sha256};
 
-use crate::auth::{self, Credentials, FastToken, HashedToken, HtBindings};
+use crate::auth::{self, Credentials, FastToken, HashedToken, HtBindings, OAuthBearer, OAuthChallenge};
 use crate::error::Error;
 use crate::xmlstream::{Framing, Incoming, NS_CLIENT, NS_COMPONENT, Reader, Writer};
 
@@ -166,6 +171,29 @@ pub enum Event {
         /// `invalidated` for the one the client decided.
         condition: String,
     },
+    /// The server refused the OAuth token (XEP-0493): it is dead, and the
+    /// stream has forgotten it. The host should too, and get a new one
+    /// (a refresh, or the provider's page again); when a password is held
+    /// the stream is already signing in with it (and asking for a FAST
+    /// token), otherwise an error follows.
+    OAuthTokenRejected {
+        /// The SASL failure condition (`not-authorized` from Prosody), or,
+        /// when the failure named none, the `status` of the RFC 7628 error
+        /// challenge (`invalid_token`).
+        condition: String,
+    },
+    /// What a discovery dial ([`Stream::with_oauth_discover`]) came for:
+    /// the server's RFC 7628 error challenge named its OAuth provider. An
+    /// `Error::Auth` starting "OAuth discovery complete" follows, once the
+    /// server has sent the `<failure/>` that ends the exchange.
+    OAuthDiscovery {
+        /// The `openid-configuration` URL: the provider's metadata
+        /// (RFC 8414 or OpenID Connect Discovery), where the authorization
+        /// and token endpoints are named.
+        url: String,
+        /// The `scope` the server asks a token for, empty when it named none.
+        scope: String,
+    },
     /// The stream ended.
     Closed,
 }
@@ -188,6 +216,12 @@ impl core::fmt::Debug for Event {
                 .finish(),
             Event::FastTokenRejected { condition } => {
                 f.debug_struct("FastTokenRejected").field("condition", condition).finish()
+            }
+            Event::OAuthTokenRejected { condition } => {
+                f.debug_struct("OAuthTokenRejected").field("condition", condition).finish()
+            }
+            Event::OAuthDiscovery { url, scope } => {
+                f.debug_struct("OAuthDiscovery").field("url", url).field("scope", scope).finish()
             }
             Event::Closed => f.write_str("Closed"),
         }
@@ -414,6 +448,13 @@ pub struct Stream {
     /// ([`Stream::set_console`]); `None` when it is off, so a stream nobody
     /// watches never renders an element.
     console: Option<Vec<crate::console::Line>>,
+    /// A discovery dial: see [`Stream::with_oauth_discover`].
+    oauth_discover: bool,
+    /// The `status` of the RFC 7628 error challenge, while the failure it
+    /// announces is on its way.
+    oauth_status: Option<String>,
+    /// The discovery dial's [`Event::OAuthDiscovery`] has gone out.
+    oauth_discovered: bool,
 }
 
 /// How this stream authenticated: what a "connection info" screen shows.
@@ -510,6 +551,9 @@ impl Stream {
             presented_count: None,
             auth: AuthInfo::default(),
             console: None,
+            oauth_discover: false,
+            oauth_status: None,
+            oauth_discovered: false,
         }
     }
 
@@ -633,6 +677,19 @@ impl Stream {
     /// would be useless where it is going.
     pub fn with_fast_request(mut self, mechanism: impl Into<String>) -> Self {
         self.fast_request = Some(mechanism.into());
+        self
+    }
+
+    /// Make this a discovery dial (XEP-0493): instead of signing in, present
+    /// `OAUTHBEARER` with an empty token, read the server's RFC 7628 error
+    /// challenge for its provider's `openid-configuration` URL, report it as
+    /// [`Event::OAuthDiscovery`], and end with `Error::Auth("OAuth discovery
+    /// complete: ...")`. Neither the password nor a FAST token is ever sent
+    /// on such a stream, and nothing else of SASL2 (no bind, no resume) is
+    /// asked for. A server that offers no `OAUTHBEARER` ends it before
+    /// anything is sent.
+    pub fn with_oauth_discover(mut self, on: bool) -> Self {
+        self.oauth_discover = on;
         self
     }
 
@@ -1201,29 +1258,7 @@ impl Stream {
                 .map(|c| c.text())
                 .collect();
             self.cb_types = channel_binding_types(&el);
-            let mut mech = auth::select_with(
-                &offered,
-                &self.creds,
-                self.channel_binding.clone(),
-                self.end_point.as_deref(),
-                self.encrypted,
-                self.cb_types.as_deref(),
-            )?;
-            self.ssdp_pending = mech.name().starts_with("SCRAM-");
-            self.sasl_offered = offered;
-            let initial = mech.initial();
-            let name = mech.name().to_owned();
-            self.auth = AuthInfo::default();
-            self.note_mechanism(&name);
-            self.out.extend_from_slice(
-                format!(
-                    "<auth xmlns='{NS_SASL}' mechanism='{name}'>{}</auth>",
-                    BASE64_STANDARD.encode(&initial)
-                )
-                .as_bytes(),
-            );
-            self.mechanism = Some(mech);
-            self.state = State::Authenticating;
+            self.start_sasl(offered)?;
             return Ok(None);
         }
 
@@ -1262,6 +1297,124 @@ impl Stream {
         Err(Error::Negotiation(format!("unexpected <{}/> during component handshake", el.name())))
     }
 
+    /// Answer an RFC 6120 `<mechanisms/>` offer with one `<auth/>`.
+    fn start_sasl(&mut self, offered: Vec<String>) -> Result<(), Error> {
+        let mut mech = if self.oauth_discover {
+            self.discovery_mechanism(&offered)?
+        } else {
+            auth::select_with(
+                &offered,
+                &self.creds,
+                self.channel_binding.clone(),
+                self.end_point.as_deref(),
+                self.encrypted,
+                self.cb_types.as_deref(),
+                &self.domain,
+            )?
+        };
+        self.ssdp_pending = mech.name().starts_with("SCRAM-");
+        self.sasl_offered = offered;
+        let initial = mech.initial();
+        let name = mech.name().to_owned();
+        self.auth = AuthInfo::default();
+        self.note_mechanism(&name);
+        self.out.extend_from_slice(
+            format!(
+                "<auth xmlns='{NS_SASL}' mechanism='{name}'>{}</auth>",
+                BASE64_STANDARD.encode(&initial)
+            )
+            .as_bytes(),
+        );
+        self.mechanism = Some(mech);
+        self.state = State::Authenticating;
+        Ok(())
+    }
+
+    /// The discovery dial's mechanism: `OAUTHBEARER` with an empty token.
+    fn discovery_mechanism(&self, offered: &[String]) -> Result<Box<dyn Mechanism + Send>, Error> {
+        // The URL the challenge names is where the user is sent to sign in
+        // and what everything after it trusts: on a stream anyone on the
+        // path can rewrite, it would be theirs to choose.
+        if !self.encrypted {
+            return Err(Error::Auth("OAuth discovery needs TLS, and this stream is not encrypted".into()));
+        }
+        if !offered.iter().any(|m| m == "OAUTHBEARER") {
+            return Err(Error::Auth("the server offers no OAUTHBEARER (XEP-0493)".into()));
+        }
+        Ok(Box::new(OAuthBearer::new(auth::authzid(&self.creds.username, &self.domain), "")))
+    }
+
+    /// An `OAUTHBEARER` challenge is RFC 7628's error report (§3.2.2): its
+    /// `status` is kept for the failure it announces, and on a discovery
+    /// dial its `openid-configuration` is what the dial was for.
+    fn on_oauth_challenge(&mut self, challenge: &[u8]) {
+        if self.mechanism.as_ref().is_none_or(|m| m.name() != "OAUTHBEARER") {
+            return;
+        }
+        let c = OAuthChallenge::parse(challenge).unwrap_or_default();
+        self.oauth_status = Some(c.status).filter(|s| !s.is_empty());
+        if self.oauth_discover && !c.openid_configuration.is_empty() {
+            self.oauth_discovered = true;
+            self.queued.push_back(Event::OAuthDiscovery { url: c.openid_configuration, scope: c.scope });
+        }
+    }
+
+    /// The `<failure/>` that ends an OAuth mechanism. On a discovery dial
+    /// it is the end, expected or not. A failure that says the token is
+    /// bad -- `not-authorized`, `credentials-expired`, or the RFC 7628
+    /// `invalid_token` status before it -- makes it dead and forgotten (so a
+    /// retry does not present it again), the host is told, and the answer
+    /// is whether a password is held to try next. Any other condition
+    /// (`temporary-auth-failure`, `aborted`, `account-disabled`, ...) says
+    /// nothing against the token: it is kept, and the failure is the end.
+    fn on_oauth_failure(&mut self, condition: String) -> Result<bool, Error> {
+        let status = self.oauth_status.take();
+        if self.oauth_discover {
+            return Err(Error::Auth(if self.oauth_discovered {
+                format!("OAuth discovery complete: the server answered {condition}")
+            } else {
+                format!("OAuth discovery failed: the server named no openid-configuration ({condition})")
+            }));
+        }
+        let dead = matches!(condition.as_str(), "not-authorized" | "credentials-expired")
+            || status.as_deref() == Some("invalid_token");
+        if !dead {
+            return Err(Error::SaslFailure(condition));
+        }
+        let condition = match status {
+            Some(s) if condition == "undefined-condition" => s,
+            _ => condition,
+        };
+        self.creds.oauth_token = None;
+        self.queued.push_back(Event::OAuthTokenRejected { condition });
+        Ok(!self.creds.password.is_empty())
+    }
+
+    /// End with `e`, after the events already queued: the host must hear
+    /// which credential died even when what was to follow it failed (a
+    /// retry with nothing left to try), or it presents that credential
+    /// again on its next connect.
+    fn fail_after_queued(&mut self, e: Error) -> Result<Option<Event>, Error> {
+        match self.queued.pop_front() {
+            Some(ev) => {
+                self.pending_error = Some(e);
+                Ok(Some(ev))
+            }
+            None => Err(e),
+        }
+    }
+
+    /// A discovery dial never signs in: a server that took the empty token
+    /// is answered with an error, before any bind or session.
+    fn refuse_discovery_success(&mut self) -> Result<(), Error> {
+        if self.oauth_discover {
+            self.mechanism = None;
+            self.sasl2 = None;
+            return Err(Error::Auth("OAuth discovery: the server accepted an empty token, and this dial does not sign in".into()));
+        }
+        Ok(())
+    }
+
     fn on_sasl(&mut self, el: Element) -> Result<Option<Event>, Error> {
         if self.mechanism.is_none() {
             return Err(Error::Auth("no mechanism in progress".into()));
@@ -1272,6 +1425,7 @@ impl Stream {
                 .decode(el.text().trim())
                 .map_err(|e| Error::Auth(format!("bad base64 challenge: {e}")))?;
             self.check_server_first(&challenge)?;
+            self.on_oauth_challenge(&challenge);
             let mech = self
                 .mechanism
                 .as_mut()
@@ -1286,10 +1440,11 @@ impl Stream {
                 )
                 .as_bytes(),
             );
-            return Ok(None);
+            return Ok(self.queued.pop_front());
         }
 
         if el.is("success", NS_SASL) {
+            self.refuse_discovery_success()?;
             let mech = self
                 .mechanism
                 .as_mut()
@@ -1305,7 +1460,19 @@ impl Stream {
         }
 
         if el.is("failure", NS_SASL) {
-            return Err(Error::SaslFailure(condition_of(&el)));
+            let condition = condition_of(&el);
+            if self.mechanism.take().is_some_and(|m| auth::is_oauth(m.name())) {
+                // RFC 6120 §6.4.5 lets the client try again after a
+                // failure, on the same stream, with the offer it had.
+                if self.on_oauth_failure(condition.clone())? {
+                    if let Err(e) = self.start_sasl(self.sasl_offered.clone()) {
+                        return self.fail_after_queued(e);
+                    }
+                    return Ok(self.queued.pop_front());
+                }
+                return self.fail_after_queued(Error::SaslFailure(condition));
+            }
+            return Err(Error::SaslFailure(condition));
         }
 
         Ok(None)
@@ -1321,6 +1488,25 @@ impl Stream {
             .filter(|c| c.is("mechanism", NS_SASL2))
             .map(|c| c.text().trim().to_owned())
             .collect();
+        if self.oauth_discover {
+            // Nothing but the empty token: no user agent to key a FAST token
+            // on, no bind and no resume id, since this stream never signs in.
+            let mut mech = self.discovery_mechanism(&offered)?;
+            let el = Element::builder("authenticate", NS_SASL2)
+                .attr(nc("mechanism"), "OAUTHBEARER")
+                .append(
+                    Element::builder("initial-response", NS_SASL2)
+                        .append(BASE64_STANDARD.encode(mech.initial()))
+                        .build(),
+                )
+                .build();
+            self.out.extend_from_slice(self.writer.stanza(&el).as_bytes());
+            self.mechanism = Some(mech);
+            self.sasl2 = Some(Sasl2Attempt::default());
+            self.sasl2_offer = Some(offer.clone());
+            self.state = State::Authenticating;
+            return Ok(());
+        }
         let inline = offer.get_child("inline", NS_SASL2);
         let bind2 = inline.and_then(|i| i.get_child("bind", NS_BIND2));
         // XEP-0386 §3.1: what the server will do inside the bind, as
@@ -1384,9 +1570,12 @@ impl Stream {
                 }
             }
         }
+        // An OAuth token stands in for the password here: `select_with`
+        // tries it first and says why when it cannot be used.
+        let no_password = self.creds.password.is_empty() && self.creds.oauth().is_none();
         let mut mech = match mech {
             Some(m) => m,
-            None if self.creds.password.is_empty() => {
+            None if no_password => {
                 // A device signed in from a QR code has a token and nothing
                 // else; when the token cannot be used here, say why rather
                 // than run SCRAM with an empty password to a `not-authorized`.
@@ -1409,13 +1598,16 @@ impl Stream {
                 self.end_point.as_deref(),
                 self.encrypted,
                 self.cb_types.as_deref(),
+                &self.domain,
             )?,
         };
         self.ssdp_pending = mech.name().starts_with("SCRAM-");
         self.sasl_offered = offered.clone();
 
-        // Ask for a token on every password login the server can issue one
-        // for, and on a token login only when the host wants this token
+        // Ask for a token on every password (or OAuth) login the server can
+        // issue one for -- for a device signed in through OAuth that is how
+        // it stops needing the provider -- and on a token login only when the
+        // host wants this token
         // invalidated -- rotation otherwise is the server's call (XEP-0484
         // §3.3), and arrives unasked in the `<success/>`.
         let want_token = !fast.is_empty()
@@ -1498,8 +1690,9 @@ impl Stream {
         // XEP-0480: with a password in hand, let the server keep the hashes
         // it offers to upgrade to -- the ones it lacks for this account, so
         // a later login can use the stronger mechanism. Never on a token
-        // login: the password is what the task derives from.
-        if attempt.token.is_none() && !self.creds.password.is_empty() {
+        // login: the password is what the task derives from, and an OAuth
+        // login does not prove the password it would derive from.
+        if attempt.token.is_none() && !self.creds.password.is_empty() && !auth::is_oauth(&name) {
             for u in offer.children().filter(|c| c.is("upgrade", NS_SASL_UPGRADE)) {
                 let name = u.text().trim().to_owned();
                 if UPGRADES.contains(&name.as_str()) && !attempt.upgrades.contains(&name) {
@@ -1523,6 +1716,7 @@ impl Stream {
                 .decode(el.text().trim())
                 .map_err(|e| Error::Auth(format!("bad base64 challenge: {e}")))?;
             self.check_server_first(&challenge)?;
+            self.on_oauth_challenge(&challenge);
             let mech = self
                 .mechanism
                 .as_mut()
@@ -1539,28 +1733,43 @@ impl Stream {
                     )
                     .as_bytes(),
             );
-            return Ok(None);
+            return Ok(self.queued.pop_front());
         }
 
         if el.is("success", NS_SASL2) {
+            self.refuse_discovery_success()?;
             return self.on_sasl2_success(&el);
         }
 
         if el.is("failure", NS_SASL2) {
             let condition = condition_of(&el);
             let attempt = self.sasl2.take().unwrap_or_default();
-            self.mechanism = None;
+            if self.mechanism.take().is_some_and(|m| auth::is_oauth(m.name())) {
+                // As for a refused FAST token below: the password, on the
+                // same stream and the offer it still holds, when there is one.
+                if self.on_oauth_failure(condition.clone())? {
+                    if let Some(offer) = self.sasl2_offer.clone() {
+                        if let Err(e) = self.start_sasl2(&offer, false) {
+                            return self.fail_after_queued(e);
+                        }
+                        return Ok(self.queued.pop_front());
+                    }
+                }
+                return self.fail_after_queued(Error::SaslFailure(condition));
+            }
             if attempt.token.is_some() {
                 // XEP-0484 §3.4: a refused token is a dead token. With a
-                // password in hand the stream is still open and the server
-                // still holds its offer, so sign in with that and ask for a
-                // replacement; without one, this is the end.
+                // password (or an OAuth token) in hand the stream is still
+                // open and the server still holds its offer, so sign in with
+                // that and ask for a replacement; without one, this is the end.
                 self.queued.push_back(Event::FastTokenRejected {
                     condition: condition.clone(),
                 });
-                if !self.creds.password.is_empty() {
+                if !self.creds.password.is_empty() || self.creds.oauth().is_some() {
                     if let Some(offer) = self.sasl2_offer.clone() {
-                        self.start_sasl2(&offer, false)?;
+                        if let Err(e) = self.start_sasl2(&offer, false) {
+                            return self.fail_after_queued(e);
+                        }
                         return Ok(self.queued.pop_front());
                     }
                 }

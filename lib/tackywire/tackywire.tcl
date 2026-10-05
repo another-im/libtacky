@@ -272,11 +272,14 @@ snit::type ::tacky::wire::jsonify_type {
         bookmarks/notification_get string
         blocking/supported      bool
         blocking/list           list
+        clients/list            {list {dict {connected bool auth list}}}
         account/list            list
         account/exists          bool
         account/get             {dict {enabled bool port int fast_token_count int}}
         account/link_device     {dict {}}
         account/add_from_uri    string
+        account/oauth_begin     {dict {}}
+        account/oauth_finish    string
         account/user_agent_id   string
         account/invalidate_fast_token bool
         account/certificates    {list {dict {trusted_at int ignore_until int ignored_at int expired bool}}}

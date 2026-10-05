@@ -7,8 +7,15 @@ package provide tacky::redact 0.1
 namespace eval ::tacky::redact {
     # errorInfo prints the failing commands with their arguments; a method
     # handed a password, a PIN or a secret carries it as
-    # -secret/-password, `account add` a FAST token as -token/-fast_token,
-    # and `storage unlock` the key and device key, so all of them are
+    # -secret/-password, `account add` a FAST token as -token/-fast_token
+    # and an OAuth one as -oauth_token/-oauth_refresh_token (XEP-0493; a
+    # token endpoint's JSON answer names them access_token and
+    # refresh_token, the PKCE secret is code_verifier, a registered
+    # client's secret is client_secret (oauth_client_secret on the
+    # account), and `account
+    # oauth_finish` gets the authorization code as -code, though not Tcl's
+    # own `return -code error`), and `storage
+    # unlock` the key and device key, so all of them are
     # blanked before a trace is logged or put on the front-end wire -- as
     # options, and as the JSON keys of a frame the embedded backend's
     # Tcl_EvalObjv puts into errorInfo whole. A message's text (`message
@@ -16,7 +23,7 @@ namespace eval ::tacky::redact {
     # is the user's, and under OMEMO plaintext the server never sees. A
     # value is read as the word of a Tcl list it is (`word`), whatever
     # braces or backslashes it holds.
-    variable secretKeys {secret|password|passphrase|pin|token|fast_token|key|deviceKey|body|desc}
+    variable secretKeys {secret|password|passphrase|pin|token|fast_token|oauth_token|oauth_refresh_token|access_token|refresh_token|client_secret|oauth_client_secret|code_verifier|code(?!\s+(?:ok|error|return|break|continue)\M)|key|deviceKey|body|desc}
 }
 
 # The one redaction of an aesgcm:// URL (XEP-0454 §4, ROBOTS.md §6), for
@@ -137,7 +144,7 @@ proc ::tacky::redact::options {text keys with} {
 # a frame's source text (`$var`, `[cmd]`) or already redacted. Longest
 # first, so a value inside another is not cut out of it first.
 namespace eval ::tacky::redact {
-    variable valueKeys {secret|password|passphrase|token|fast_token|deviceKey|body|desc}
+    variable valueKeys {secret|password|passphrase|token|fast_token|oauth_token|oauth_refresh_token|access_token|refresh_token|client_secret|oauth_client_secret|code_verifier|code(?!\s+(?:ok|error|return|break|continue)\M)|deviceKey|body|desc}
     variable MIN_VALUE 4
 }
 proc ::tacky::redact::values {text} {

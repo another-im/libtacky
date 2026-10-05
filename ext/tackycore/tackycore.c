@@ -47,8 +47,9 @@
  *             -allow-plain -tls-ca-pem -user-agent-id
  *             -device-name -software -fast-token -fast-token-mechanism
  *             -fast-token-count -fast-token-expiry -fast-token-invalidate
- *             -fast-request-mechanism -- checked as the session extension's
- *             configure checked them until 2026-09-29, raising ARG with the same words;
+ *             -fast-request-mechanism -oauth-token -oauth-discover --
+ *             checked as the session extension's configure checked them
+ *             until 2026-09-29, raising ARG with the same words;
  *   tree      a node dict {tag ns attrs children body tail} as the JSON tree
  *             `send`'s `node` takes;
  *   decode    a frame out of `call` or `poll` as a list: objects become
@@ -485,10 +486,10 @@ SettingsCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     Tcl_Obj *domain = NULL, *host = NULL, *url = NULL, *username = NULL,
             *password = NULL, *resource = NULL, *backoff = NULL, *caPem = NULL,
             *userAgentId = NULL, *deviceName = NULL, *software = NULL, *fastToken = NULL,
-            *fastMechanism = NULL, *fastRequest = NULL, *overrides = NULL,
+            *fastMechanism = NULL, *fastRequest = NULL, *overrides = NULL, *oauthToken = NULL,
             *fastExpiry = NULL;
     const char *tls = "starttls", *mode = "client";
-    int port = 5222, autoreconnect = 0, allowPlain = 0, fastInvalidate = 0;
+    int port = 5222, autoreconnect = 0, allowPlain = 0, fastInvalidate = 0, oauthDiscover = 0;
     /* The token's count (XEP-0484 §3.3), -1 for none given. */
     Tcl_WideInt fastCount = -1;
     Tcl_WideInt connectTimeout = -1;
@@ -516,7 +517,8 @@ SettingsCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
             "?-ack-timeout MS? ?-probe-grace MS? ?-resume-timeout MS? ?-ping-interval MS? "
             "?-allow-plain 0|1? ?-tls-ca-pem TEXT? ?-tls-overrides {{host H sha256 S ignore_until N} ...}? ?-user-agent-id UUID? ?-device-name NAME? ?-software NAME? "
             "?-fast-token T? ?-fast-token-mechanism M? ?-fast-token-count N? "
-            "?-fast-token-expiry TIME? ?-fast-token-invalidate 0|1? ?-fast-request-mechanism M?");
+            "?-fast-token-expiry TIME? ?-fast-token-invalidate 0|1? ?-fast-request-mechanism M? "
+            "?-oauth-token T? ?-oauth-discover 0|1?");
     }
     for (i = 1; i + 1 < objc; i += 2) {
         const char *opt = Tcl_GetString(objv[i]);
@@ -536,6 +538,10 @@ SettingsCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
         else if (strcmp(opt, "-fast-token") == 0) fastToken = val;
         else if (strcmp(opt, "-fast-token-mechanism") == 0) fastMechanism = val;
         else if (strcmp(opt, "-fast-request-mechanism") == 0) fastRequest = val;
+        else if (strcmp(opt, "-oauth-token") == 0) oauthToken = val;
+        else if (strcmp(opt, "-oauth-discover") == 0) {
+            if (Tcl_GetBooleanFromObj(interp, val, &oauthDiscover) != TCL_OK) return TCL_ERROR;
+        }
         else if (strcmp(opt, "-fast-token-expiry") == 0) fastExpiry = val;
         else if (strcmp(opt, "-fast-token-invalidate") == 0) {
             if (Tcl_GetBooleanFromObj(interp, val, &fastInvalidate) != TCL_OK) return TCL_ERROR;
@@ -697,6 +703,15 @@ SettingsCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     if (fastRequest != NULL && Tcl_GetCharLength(fastRequest) > 0) {
         Tcl_DStringAppend(&ds, ",\"fast_request_mechanism\":", -1);
         json_string(&ds, fastRequest);
+    }
+    /* XEP-0493: a bearer token to sign in with, or a dial that only asks
+     * where the authorization server is. */
+    if (oauthToken != NULL && Tcl_GetCharLength(oauthToken) > 0) {
+        Tcl_DStringAppend(&ds, ",\"oauth_token\":", -1);
+        json_string(&ds, oauthToken);
+    }
+    if (oauthDiscover) {
+        Tcl_DStringAppend(&ds, ",\"oauth_discover\":true", -1);
     }
     Tcl_DStringAppend(&ds, "}", 1);
 

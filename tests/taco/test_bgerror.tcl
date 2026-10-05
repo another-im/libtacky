@@ -239,6 +239,36 @@ test bgerror-redacts-tokens-and-keys {-token, -fast_token, -key and -deviceKey a
             [string match {*"key":"<redacted>","deviceKey":"<redacted>","token":"<redacted>"*} $info]
     } -result {0 0 1 1}
 
+# An OAuth sign-in (XEP-0493) carries the access and refresh tokens as
+# options (`account add`, the connection's -oauth-token), and a token
+# endpoint's answer and request name them and the PKCE verifier as JSON
+# keys and form fields: blanked alike, and wherever else they are quoted.
+test bgerror-redacts-oauth-tokens {-oauth_token, -oauth_refresh_token, -oauth-token, an authorization -code (not return -code), -oauth_client_secret and the access_token, refresh_token, code_verifier and client_secret JSON keys are blanked} \
+    {*}$bgenv -body {
+        set ::errorInfo "boom near OAUTHSECRET6
+    invoked from within
+\"::taco account add -acc a@b -oauth_token OAUTHSECRET1 -oauth_refresh_token OAUTHSECRET2 -command x\"
+    invoked from within
+\"conn ::c -host b -oauth-token OAUTHSECRET3 -autoreconnect 0\"
+    invoked from within
+\"::taco account oauth_finish -acc a@b -code OAUTHSECRET7 -state st\"
+    invoked from within
+\"return -code error boom\"
+    invoked from within
+\"TokenAnswer {status 200 body {{\"access_token\":\"OAUTHSECRET4\",\"refresh_token\":\"OAUTHSECRET5\",\"code_verifier\":\"OAUTHSECRET6\",\"client_secret\":\"OAUTHSECRET8\"}}}\"
+    invoked from within
+\"::taco account add -acc a@b -oauth_client_secret OAUTHSECRET9 -command x\""
+        ::taco_bg::report boom
+        set info [dict get [lrange [lindex $::_emitted 0] 2 end] -errorinfo]
+        list [regexp {OAUTHSECRET} $info] [regexp {OAUTHSECRET} [join $::_bgLog \n]] \
+            [string match "*-oauth_token <redacted> -oauth_refresh_token <redacted> -command x*" $info] \
+            [string match "*-oauth-token <redacted> -autoreconnect*" $info] \
+            [string match {*"access_token":"<redacted>","refresh_token":"<redacted>"*} $info] \
+            [string match "*-code <redacted> -state st*" $info] \
+            [string match "*return -code error boom*" $info] \
+            [string match "*-oauth_client_secret <redacted> -command x*" $info]
+    } -result {0 0 1 1 1 1 1 1}
+
 # A message's text is the user's, and under OMEMO it is end-to-end
 # plaintext the server never sees: a `message send` or `edit` that throws
 # beneath it puts -body in errorInfo (an `after` script, the embedded

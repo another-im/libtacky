@@ -639,6 +639,64 @@ test conn-device-name-defaults-to-the-host {an unnamed device is called after th
         list [expr {$name ne ""}] [dict get [mocksession::config [h]] -fast-token]
     } -result {1 {}}
 
+# -- XEP-0493: an OAuth token, and the dial that discovers where to get one ---
+
+test conn-oauth-options-reach-the-session {an OAuth token and a discovery dial go to the session, and neither is named when unset} \
+    {*}$common \
+    -body {
+        c connect
+        set before [dict keys [mocksession::config [h]]]
+        c configure -oauth-token bearer1 -oauth-discover 1
+        c connect
+        array set cfg [mocksession::config [h]]
+        list [expr {"-oauth-token" in $before}] [expr {"-oauth-discover" in $before}] \
+            $cfg(-oauth-token) $cfg(-oauth-discover)
+    } -result {0 0 bearer1 1}
+
+test conn-oauth-discovery-reports-and-ends-quietly {oauth_discovery calls -onoauthdiscovery with the URL and scope, and the discovery dial's closing auth error is no failure} \
+    {*}$common \
+    -body {
+        set ::_tdisc {}
+        c configure -oauth-discover 1 \
+            -onoauthdiscovery {apply {{url scope} {lappend ::_tdisc $url $scope}}}
+        c connect
+        mocksession::event [h] {type oauth_discovery url https://auth.example/.well-known/oauth-authorization-server scope {xmpp openid}}
+        mocksession::event [h] {type auth_error reason {authentication failed: OAuth discovery complete: the server answered not-authorized} condition not-authorized}
+        list $::_tdisc $_tauth_err [emitted <AuthError> -message]
+    } -result {{https://auth.example/.well-known/oauth-authorization-server {xmpp openid}} {} {}}
+
+test conn-oauth-discovery-message-fails-an-ordinary-dial {the same auth error on a dial that is not a discovery is a failure as any other} \
+    {*}$common \
+    -body {
+        c connect
+        mocksession::event [h] {type auth_error reason {authentication failed: OAuth discovery complete: the server answered not-authorized} condition not-authorized}
+        list $_tauth_err [emitted <AuthError> -message]
+    } -result {{{authentication failed: OAuth discovery complete: the server answered not-authorized}} {{authentication failed: OAuth discovery complete: the server answered not-authorized}}}
+
+test conn-oauth-token-rejected-forgets-the-token {oauth_token_rejected drops the token, so the next connect presents none, and calls -onoauthtokenrejected with the condition} \
+    {*}$common \
+    -body {
+        set ::_trej {}
+        c configure -oauth-token bearer1 \
+            -onoauthtokenrejected {apply {{condition} {lappend ::_trej $condition}}}
+        c connect
+        mocksession::event [h] {type oauth_token_rejected condition invalid-token}
+        c connect
+        list $::_trej [c cget -oauth-token] [dict exists [mocksession::config [h]] -oauth-token]
+    } -result {invalid-token {} 0}
+
+test conn-oauth-core-events-become-event-dicts {the core's xmpp OAuthDiscovery and OAuthTokenRejected events reach the session's callback as oauth_discovery and oauth_token_rejected} \
+    -setup {
+        set ::_tevs {}
+        set ::tacky::session::Cmd(oauthtest) {apply {{h ev} {lappend ::_tevs $h $ev}}}
+    } -cleanup {
+        unset -nocomplain ::tacky::session::Cmd(oauthtest)
+    } -body {
+        ::tacky::session::OnFrame core {["event","core","Event",{"acc":"oauthtest","module":"xmpp","name":"OAuthDiscovery","args":{"url":"https://a.example/meta","scope":"xmpp"}}]}
+        ::tacky::session::OnFrame core {["event","core","Event",{"acc":"oauthtest","module":"xmpp","name":"OAuthTokenRejected","args":{"condition":"not-authorized"}}]}
+        set ::_tevs
+    } -result {oauthtest {type oauth_discovery url https://a.example/meta scope xmpp} oauthtest {type oauth_token_rejected condition not-authorized}}
+
 test conn-fast-token-is-kept-and-reported {a fast_token event reaches -onfasttoken and the next connect presents it} \
     {*}$common \
     -body {

@@ -349,6 +349,7 @@ fn token_signs_in_bound_to_the_tls_exporter(h: &Harness) {
         username: "me".into(),
         password: String::new(),
         fast_token: Some(FastToken::new("pre-issued", "HT-SHA-256-EXPR")),
+        oauth_token: None,
     });
     match h.peer_sasl2() {
         PeerEvent::Sasl2 { mechanism, fast, request_token, bind, .. } => {
@@ -386,6 +387,7 @@ fn a_token_issued_over_direct_tls_signs_in_bound_over_starttls() {
         username: "me".into(),
         password: "secret".into(),
         fast_token: Some(FastToken::new(token, mechanism)),
+        oauth_token: None,
     });
     match h2.peer_sasl2() {
         PeerEvent::Sasl2 { mechanism, fast, request_token, .. } => {
@@ -409,6 +411,7 @@ fn a_refused_token_falls_back_to_the_password_and_gets_a_new_one() {
         username: "me".into(),
         password: "secret".into(),
         fast_token: Some(FastToken::new("never-issued", "HT-SHA-256-EXPR")),
+        oauth_token: None,
     });
     match h.peer_sasl2() {
         PeerEvent::Sasl2 { mechanism, .. } => assert_eq!(mechanism, "HT-SHA-256-EXPR"),
@@ -443,6 +446,7 @@ fn a_refused_token_without_a_password_is_an_auth_error() {
         username: "me".into(),
         password: String::new(),
         fast_token: Some(FastToken::new("never-issued", "HT-SHA-256-EXPR")),
+        oauth_token: None,
     });
     match h.next_matching(|e| matches!(e, Event::FastTokenRejected { .. }) || Harness::terminal(e)) {
         Some(Event::FastTokenRejected { .. }) => {}
@@ -515,6 +519,7 @@ fn an_unbound_token_is_not_presented_in_the_clear() {
         username: "me".into(),
         password: "secret".into(),
         fast_token: Some(FastToken::new("pre-issued", "HT-SHA-256-NONE")),
+        oauth_token: None,
     });
     match h.peer_sasl2() {
         PeerEvent::Sasl2 { mechanism, fast, request_token, .. } => {
@@ -574,7 +579,7 @@ fn over_tls_1_2_nothing_is_bound_to_the_exporter_and_the_token_to_the_certificat
         c.tls12_only = true;
         c.fast_tokens = vec![token.clone()];
     });
-    h2.connect(Credentials { username: "me".into(), password: String::new(), fast_token: Some(FastToken::new(token, mechanism)) });
+    h2.connect(Credentials { username: "me".into(), password: String::new(), fast_token: Some(FastToken::new(token, mechanism)), oauth_token: None });
     match h2.peer_sasl2() {
         PeerEvent::Sasl2 { mechanism, fast, .. } => assert!(mechanism == "HT-SHA-256-ENDP" && fast),
         other => panic!("{other:?}"),
@@ -653,6 +658,7 @@ fn an_exporter_bound_token_held_from_before_still_signs_in_over_tls_1_2() {
         username: "me".into(),
         password: String::new(),
         fast_token: Some(FastToken::new("pre", "HT-SHA-256-EXPR")),
+        oauth_token: None,
     });
     match h.peer_sasl2() {
         PeerEvent::Sasl2 { mechanism, fast, .. } => assert!(mechanism == "HT-SHA-256-EXPR" && fast, "{mechanism}"),
@@ -670,7 +676,7 @@ fn a_token_past_its_stored_expiry_is_presented_and_the_server_judges_it() {
     let h = Harness::tls(|c| c.fast_tokens = vec!["pre".into()]);
     let mut token = FastToken::new("pre", "HT-SHA-256-EXPR");
     token.expiry = Some("2020-01-01T00:00:00Z".into());
-    h.connect(Credentials { username: "me".into(), password: String::new(), fast_token: Some(token) });
+    h.connect(Credentials { username: "me".into(), password: String::new(), fast_token: Some(token), oauth_token: None });
     match h.peer_sasl2() {
         PeerEvent::Sasl2 { mechanism, fast, .. } => assert!(mechanism == "HT-SHA-256-EXPR" && fast, "{mechanism}"),
         other => panic!("{other:?}"),
@@ -701,6 +707,7 @@ fn a_wss_stream_binds_to_the_exporter_and_the_certificate() {
         username: "me".into(),
         password: String::new(),
         fast_token: Some(FastToken::new("pre", "HT-SHA-256-EXPR")),
+        oauth_token: None,
     });
     match h2.peer_sasl2() {
         PeerEvent::Sasl2 { mechanism, fast, .. } => assert!(mechanism == "HT-SHA-256-EXPR" && fast),
@@ -834,7 +841,7 @@ fn a_token_login_asks_for_no_upgrade() {
         c.offer_upgrades = vec!["UPGR-SCRAM-SHA-256".into()];
         c.fast_tokens = vec!["pre".into()];
     });
-    h.connect(Credentials { username: "me".into(), password: "secret".into(), fast_token: Some(FastToken::new("pre", "HT-SHA-256-EXPR")) });
+    h.connect(Credentials { username: "me".into(), password: "secret".into(), fast_token: Some(FastToken::new("pre", "HT-SHA-256-EXPR")), oauth_token: None });
     h.expect_ready();
     assert!(!h.peer.drain().iter().any(|e| matches!(e, PeerEvent::Upgraded { .. })));
 }
@@ -865,5 +872,149 @@ fn the_console_shows_a_sasl2_login_with_its_secrets_redacted() {
         assert!(!x.contains(&token), "the FAST token leaked: {x}");
         assert!(!x.contains("secret"), "the password leaked: {x}");
         assert!(!x.contains("sid-1"), "the resume id leaked: {x}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// XEP-0493: OAuth Client Login, against the peer's OAUTHBEARER (Prosody's
+// answers) and X-OAUTH2 (ejabberd's).
+
+fn oauth(password: &str, token: &str) -> Credentials {
+    let mut c = Credentials::new("me", password);
+    c.oauth_token = Some(token.into());
+    c
+}
+
+fn peer_oauth(h: &Harness) -> (String, String, Option<String>) {
+    match h.peer.wait_for(T, |e| matches!(e, PeerEvent::OAuth { .. })) {
+        Some(PeerEvent::OAuth { mechanism, token, authzid }) => (mechanism, token, authzid),
+        other => panic!("expected the peer to see an OAuth token, got {other:?}"),
+    }
+}
+
+/// The device signed in through the provider's page: no password, an
+/// OAuth token, and a FAST token in the same `<success/>` for next time.
+#[test]
+fn an_oauth_token_signs_in_under_sasl2_and_gets_a_fast_token_inline() {
+    let h = Harness::tls(|c| {
+        c.offer_oauth = vec!["OAUTHBEARER".into(), "X-OAUTH2".into()];
+        c.oauth_tokens = vec!["sso-token".into()];
+    });
+    h.connect(oauth("", "sso-token"));
+    match h.peer_sasl2() {
+        PeerEvent::Sasl2 { mechanism, request_token, bind, .. } => {
+            assert_eq!(mechanism, "OAUTHBEARER");
+            assert_eq!(request_token.as_deref(), Some("HT-SHA-256-EXPR"));
+            assert!(bind);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(peer_oauth(&h), ("OAUTHBEARER".into(), "sso-token".into(), Some("me@localhost".into())));
+    let (jid, _, _) = h.expect_ready();
+    assert_eq!(jid.as_deref(), Some("me@localhost/peer-res"));
+    let (token, _, mechanism) = h.expect_token();
+    assert_eq!(mechanism, "HT-SHA-256-EXPR");
+    assert!(!token.is_empty());
+    both_ways(&h);
+}
+
+#[test]
+fn x_oauth2_signs_in_when_the_server_has_no_oauthbearer() {
+    let h = Harness::tls(|c| {
+        c.offer_oauth = vec!["X-OAUTH2".into()];
+        c.oauth_tokens = vec!["sso-token".into()];
+    });
+    h.connect(oauth("", "sso-token"));
+    assert_eq!(peer_oauth(&h), ("X-OAUTH2".into(), "sso-token".into(), Some("me".into())));
+    h.expect_ready();
+}
+
+#[test]
+fn an_oauth_token_signs_in_over_rfc_6120_sasl() {
+    let h = Harness::tls(|c| {
+        c.offer_sasl2 = false;
+        c.offer_oauth = vec!["OAUTHBEARER".into()];
+        c.oauth_tokens = vec!["sso-token".into()];
+    });
+    h.connect(oauth("", "sso-token"));
+    assert_eq!(peer_oauth(&h).1, "sso-token");
+    let (jid, _, _) = h.expect_ready();
+    assert_eq!(jid.as_deref(), Some("me@localhost/desk"));
+    both_ways(&h);
+}
+
+#[test]
+fn a_refused_oauth_token_falls_back_to_the_password_and_is_forgotten() {
+    for sasl2 in [true, false] {
+        let h = Harness::tls(|c| {
+            c.offer_sasl2 = sasl2;
+            c.offer_oauth = vec!["OAUTHBEARER".into()];
+        });
+        h.connect(oauth("secret", "stale"));
+        assert_eq!(peer_oauth(&h).1, "stale");
+        match h.next_matching(|e| matches!(e, Event::OAuthTokenRejected { .. }) || Harness::terminal(e)) {
+            Some(Event::OAuthTokenRejected { condition }) => assert_eq!(condition, "not-authorized"),
+            other => panic!("sasl2={sasl2}: {other:?}"),
+        }
+        h.expect_ready();
+        assert!(
+            h.runner.config().unwrap().creds.oauth_token.is_none(),
+            "sasl2={sasl2}: a refused token is not presented by a redial"
+        );
+    }
+}
+
+#[test]
+fn a_refused_oauth_token_without_a_password_is_an_auth_error_after_the_event() {
+    let h = Harness::tls(|c| c.offer_oauth = vec!["OAUTHBEARER".into()]);
+    h.connect(oauth("", "stale"));
+    match h.next_matching(|e| matches!(e, Event::OAuthTokenRejected { .. }) || Harness::terminal(e)) {
+        Some(Event::OAuthTokenRejected { condition }) => assert_eq!(condition, "not-authorized"),
+        other => panic!("{other:?}"),
+    }
+    match h.next_matching(Harness::terminal) {
+        Some(Event::AuthError { condition, .. }) => assert_eq!(condition.as_deref(), Some("not-authorized")),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The discovery dial: an empty token, the URL from the JSON challenge,
+/// and an auth error that says discovery is done. The password and the
+/// FAST token held beside it never leave.
+#[test]
+fn a_discovery_dial_reports_the_providers_url_and_sends_no_credential() {
+    for sasl2 in [true, false] {
+        let h = Harness::tls(|c| {
+            c.offer_sasl2 = sasl2;
+            c.offer_oauth = vec!["OAUTHBEARER".into()];
+            c.fast_tokens = vec!["pre-issued".into()];
+        });
+        let mut creds = oauth("secret", "sso-token");
+        creds.fast_token = Some(FastToken::new("pre-issued", "HT-SHA-256-EXPR"));
+        let mut cfg = h.config(creds);
+        cfg.oauth_discover = true;
+        h.runner.configure(cfg);
+        h.runner.connect().unwrap();
+        match h.next_matching(|e| matches!(e, Event::OAuthDiscovery { .. }) || Harness::terminal(e)) {
+            Some(Event::OAuthDiscovery { url, scope }) => {
+                assert_eq!(url, tacky_xmpp::fakepeer::OAUTH_DISCOVERY_URL);
+                assert_eq!(scope, "");
+            }
+            other => panic!("sasl2={sasl2}: {other:?}"),
+        }
+        match h.next_matching(Harness::terminal) {
+            Some(Event::AuthError { reason, .. }) => {
+                assert!(reason.contains("OAuth discovery complete"), "sasl2={sasl2}: {reason}");
+            }
+            other => panic!("sasl2={sasl2}: {other:?}"),
+        }
+        let seen = h.peer.drain();
+        let oauth: Vec<_> = seen.iter().filter(|e| matches!(e, PeerEvent::OAuth { .. })).collect();
+        assert_eq!(oauth.len(), 1, "sasl2={sasl2}: {seen:?}");
+        assert!(matches!(oauth[0], PeerEvent::OAuth { token, .. } if token.is_empty()));
+        assert!(
+            !seen.iter().any(|e| matches!(e, PeerEvent::Authenticated | PeerEvent::Sasl2 { fast: true, .. })),
+            "sasl2={sasl2}: nothing signed in: {seen:?}"
+        );
     }
 }

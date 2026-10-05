@@ -122,6 +122,16 @@ struct ConfigArg {
     /// another mechanism would be useless where it is going.
     #[serde(default)]
     fast_request_mechanism: Option<String>,
+    /// An OAuth 2.0 access token (XEP-0493), presented with `OAUTHBEARER`
+    /// or `X-OAUTH2` after the FAST token and before the password, which
+    /// may then be empty. Empty is none. A credential: never logged.
+    #[serde(default)]
+    oauth_token: Option<String>,
+    /// Dial only to learn the server's OAuth provider: the `xmpp` event
+    /// `OAuthDiscovery` (`url`, `scope`), then an auth error whose reason
+    /// says "OAuth discovery complete". Nothing secret is sent.
+    #[serde(default)]
+    oauth_discover: bool,
     /// The XEP-0388 user-agent id, a UUID the host keeps per installation.
     #[serde(default)]
     user_agent_id: Option<String>,
@@ -211,12 +221,14 @@ fn config_from_arg(arg: ConfigArg, role: Role) -> Result<Config, String> {
                 }
                 _ => None,
             },
+            oauth_token: arg.oauth_token.filter(|t| !t.is_empty()),
         },
     );
     cfg.user_agent_id = arg.user_agent_id.filter(|s| !s.is_empty());
     cfg.device_name = arg.device_name.filter(|s| !s.is_empty());
     cfg.software = arg.software.filter(|s| !s.is_empty());
     cfg.fast_request_mechanism = arg.fast_request_mechanism.filter(|s| !s.is_empty());
+    cfg.oauth_discover = arg.oauth_discover;
     cfg.resource = arg.resource.filter(|r| !r.is_empty());
     cfg.mode = match arg.mode.unwrap_or(default_mode) {
         ModeArg::Client => Mode::Client,
@@ -447,6 +459,16 @@ impl XmppBackend {
                 module: "xmpp".into(),
                 name: "FastTokenUsed".into(),
                 args: json!({"count": count}),
+            },
+            Event::OAuthTokenRejected { condition } => Inbound::Event {
+                module: "xmpp".into(),
+                name: "OAuthTokenRejected".into(),
+                args: json!({"condition": condition}),
+            },
+            Event::OAuthDiscovery { url, scope } => Inbound::Event {
+                module: "xmpp".into(),
+                name: "OAuthDiscovery".into(),
+                args: json!({"url": url, "scope": scope}),
             },
             Event::Stanza { h, stanza } => Inbound::Stanza {
                 h,

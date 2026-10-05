@@ -63,7 +63,7 @@ check "settings round-trip" {[dict get $acc resource] eq "laptop" && [dict get $
 check "enabled decodes as a boolean" {[dict get $acc enabled] == 1}
 check "jid comes back" {[dict get $acc jid] eq "alice@example.com"}
 check "the account dict has exactly the keys it had, in order" \
-    {[dict keys $acc] eq {account jid resource enabled password websocket_url host port tls user_agent_id fast_token fast_token_mechanism fast_token_expiry fast_token_count}}
+    {[dict keys $acc] eq {account jid resource enabled password websocket_url host port tls user_agent_id fast_token fast_token_mechanism fast_token_expiry fast_token_count oauth_token oauth_refresh_token oauth_token_endpoint oauth_client_id oauth_client_secret}}
 check "unset columns read as empty" {[dict get $acc websocket_url] eq "" && [dict get $acc port] eq "" && [dict get $acc fast_token] eq ""}
 
 # The trap this guards: toggling enabled must not wipe the password.
@@ -273,6 +273,20 @@ check "a store without fast_token_count gains it, its rows intact" \
      && [[F db] onecolumn {PRAGMA user_version}] == 2}
 F commit [list [::tacky::storage::op_account_settings $fa -fast_token_count 2]]
 check "  and takes a count" {[dict get [F account_get $fa] fast_token_count] == 2}
+F destroy
+# And one made before the XEP-0493 columns gets them the same way.
+sqlite3 mk $path
+mk eval {ALTER TABLE accounts DROP COLUMN oauth_token; ALTER TABLE accounts DROP COLUMN oauth_client_id;
+         ALTER TABLE accounts DROP COLUMN oauth_client_secret}
+mk close
+taco_store create F -path $path
+F commit [list [::tacky::storage::op_account_settings $fa -oauth_token at -oauth_client_id cid -oauth_client_secret cs]]
+check "a store without the OAuth columns gains them, and they take a token and a client id" \
+    {[dict get [F account_get $fa] oauth_token] eq "at" && [dict get [F account_get $fa] oauth_client_id] eq "cid"
+     && [dict get [F account_get $fa] oauth_client_secret] eq "cs"
+     && [dict get [F account_get $fa] fast_token_count] == 2}
+F commit [list [::tacky::storage::op_account_settings $fa -oauth_token ""]]
+check "  and an empty token clears it" {[dict get [F account_get $fa] oauth_token] eq ""}
 F destroy
 check "a keyed transient store is refused" {[catch {taco_store create T -transient 1 -rawkey [string repeat k 32]}] == 1}
 check "-passphrase and -rawkey are exclusive" {[catch {taco_store create T -path [file join $dir x.db] -passphrase p -rawkey [string repeat k 32]}] == 1}

@@ -36,6 +36,10 @@ snit::type mock_conn {
     option -onfasttoken -default ""
     option -onfasttokenrejected -default ""
     option -onfasttokenused -default ""
+    option -oauth-token -default ""
+    option -oauth-discover -default 0
+    option -onoauthdiscovery -default ""
+    option -onoauthtokenrejected -default ""
     # CERTPIN: the certificates the user accepted, and who hears of a refusal.
     option -tls-overrides -default {}
     option -oncertificate -default ""
@@ -288,6 +292,15 @@ snit::type mock_conn {
         }
         if {$options(-onfasttokenrejected) ne ""} {
             {*}$options(-onfasttokenrejected) $condition $token
+        }
+    }
+
+    # The server refused the OAuth token: the real conn forgets it and
+    # hands the condition on.
+    method fire_oauth_token_rejected {{condition not-authorized}} {
+        set options(-oauth-token) ""
+        if {$options(-onoauthtokenrejected) ne ""} {
+            {*}$options(-onoauthtokenrejected) $condition
         }
     }
 

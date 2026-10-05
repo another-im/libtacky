@@ -371,6 +371,22 @@ tacky_test link-device-leaves-the-account-alone {the linked token is the other d
         list [dict get $d fast_token] [expr {[dict get $d user_agent_id] eq $own}] [dict get $d password]
     } -result {{} 1 secret}
 
+# taco's own -device-name and -client-name are read-only, set by the
+# host at start; the test sets them where snit keeps them.
+proc taco_option {name value} {
+    set taco [info object namespace ::tacky]::taco
+    set [lindex [$taco info vars options] 0]($name) $value
+}
+
+tacky_test link-device-names-the-new-device-on-a-named-installation {on an installation with its own device and client name, the link session is the new device's name and still opens} \
+    {*}$link_common \
+    -body {
+        taco_option -device-name "Ann's desktop"
+        taco_option -client-name "another.im (Qt)"
+        set h [start_link -device-name "Ann's phone"]
+        list [dict get [mocksession::config $h] -device-name] $::_link_error
+    } -result {{Ann's phone} {}}
+
 tacky_test link-device-without-fast-fails {a ready with no token behind it fails naming FAST, and closes the session} \
     {*}$link_common \
     -body {
@@ -413,7 +429,7 @@ tacky_test link-device-needs-a-password {an account signed in by token alone can
         tacky account add -acc new@example.com -token tok -token-mechanism HT-SHA-256-NONE \
             -user-agent-id $::UA
         wait_call_error tacky account link_device -acc new@example.com
-    } -result {Account holds no password: linking a device needs one}
+    } -result {Account holds no password or OAuth token: linking a device needs one}
 
 
 tacky_test link-uri-parse-is-strict {a device link is read by the one RFC 5122 reader: its fragment dropped, an unescaped + and = kept, a malformed % refused} \

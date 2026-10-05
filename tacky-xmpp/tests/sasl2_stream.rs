@@ -113,6 +113,8 @@ fn describe(ev: Event) -> String {
             format!("token {token} {} {mechanism}", expiry.unwrap_or_default())
         }
         Event::FastTokenRejected { condition } => format!("token-rejected {condition}"),
+        Event::OAuthTokenRejected { condition } => format!("oauth-rejected {condition}"),
+        Event::OAuthDiscovery { url, scope } => format!("oauth-discovery {url} scope={scope}"),
         Event::Stanza(el) => format!("stanza {}", el.name()),
         other => format!("{other:?}").to_lowercase(),
     }
@@ -156,6 +158,7 @@ fn token_creds(password: &str) -> Credentials {
         username: "me".into(),
         password: password.into(),
         fast_token: Some(FastToken::new("secret-token", "HT-SHA-256-NONE")),
+        oauth_token: None,
     }
 }
 
@@ -396,6 +399,7 @@ fn a_token_for_a_binding_the_stream_lacks_is_an_explicit_error() {
         username: "me".into(),
         password: String::new(),
         fast_token: Some(FastToken::new("t", "HT-SHA-256-EXPR")),
+        oauth_token: None,
     };
     let mut s = stream(creds);
     let (events, written) = drive(&mut s, &[sasl2_features(true)], 0);
@@ -594,4 +598,289 @@ fn an_upgrade_that_would_cost_too_many_iterations_is_refused() {
     );
     assert!(written.is_empty());
     assert!(events.len() == 1 && events[0].contains("more than the 1000000"), "{events:?}");
+}
+
+// ---------------------------------------------------------------------------
+// XEP-0493: OAuth Client Login
+
+fn oauth_creds(password: &str) -> Credentials {
+    let mut c = Credentials::new("me", password);
+    c.oauth_token = Some("oauth-tok".into());
+    c
+}
+
+/// ejabberd's offer with `mechs` beside PLAIN, in both lists, FAST inline.
+fn oauth_features(mechs: &[&str], sasl2: bool) -> String {
+    let m: String = mechs.iter().map(|m| format!("<mechanism>{m}</mechanism>")).collect();
+    let auth = if sasl2 {
+        format!(
+            "<authentication xmlns='{SASL2}'><mechanism>PLAIN</mechanism>{m}<inline>\
+             <bind xmlns='{BIND2}'/>\
+             <fast xmlns='{FAST}'><mechanism>HT-SHA-256-NONE</mechanism></fast>\
+             </inline></authentication>"
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        "{}<stream:features><mechanisms xmlns='{SASL}'><mechanism>PLAIN</mechanism>{m}</mechanisms>{auth}</stream:features>",
+        header()
+    )
+}
+
+/// RFC 7628 §3.2.2's error challenge, as Prosody sends it.
+fn oauth_challenge(ns: &str) -> String {
+    let json = r#"{"status":"invalid_token","scope":"xmpp","openid-configuration":"https:\/\/example.com\/.well-known\/oauth-authorization-server"}"#;
+    format!("<challenge xmlns='{ns}'>{}</challenge>", BASE64_STANDARD.encode(json))
+}
+
+fn initial_of(el: &Element, ns: &str) -> Vec<u8> {
+    let text = if ns == SASL2 { el.get_child("initial-response", SASL2).unwrap().text() } else { el.text() };
+    BASE64_STANDARD.decode(text.trim()).unwrap()
+}
+
+#[test]
+fn an_oauth_token_signs_in_with_oauthbearer_and_asks_for_a_fast_token() {
+    let mut s = stream(oauth_creds(""));
+    let (events, written) = drive(&mut s, &[oauth_features(&["OAUTHBEARER", "X-OAUTH2"], true), bound_success()], 0);
+    let auth = &written[0];
+    assert_eq!(auth.attr("mechanism"), Some("OAUTHBEARER"));
+    assert_eq!(initial_of(auth, SASL2), b"n,a=me@example.com,\x01auth=Bearer oauth-tok\x01\x01");
+    assert_eq!(
+        auth.get_child("request-token", FAST).and_then(|r| r.attr("mechanism")),
+        Some("HT-SHA-256-NONE"),
+        "an OAuth login asks for a FAST token, so the device stops needing OAuth"
+    );
+    assert!(auth.get_child("fast", FAST).is_none());
+    assert!(auth.get_child("bind", BIND2).is_some());
+    assert_eq!(
+        events,
+        vec!["ready jid=me@example.com/abc resumed=false", "token tok-1 2036-01-01T00:00:00Z HT-SHA-256-NONE"]
+    );
+}
+
+#[test]
+fn a_fast_token_still_comes_before_the_oauth_token() {
+    let mut creds = oauth_creds("");
+    creds.fast_token = Some(FastToken::new("secret-token", "HT-SHA-256-NONE"));
+    let mut s = stream(creds);
+    let (_, written) = drive(&mut s, &[oauth_features(&["OAUTHBEARER"], true)], 0);
+    assert_eq!(written[0].attr("mechanism"), Some("HT-SHA-256-NONE"));
+    // Refused: the OAuth token is next, not the (absent) password.
+    let failure = format!("<failure xmlns='{SASL2}'><not-authorized xmlns='{SASL}'/></failure>");
+    let (events, written) = drive(&mut s, &[failure], 0);
+    assert_eq!(events, vec!["token-rejected not-authorized"]);
+    assert_eq!(written[0].attr("mechanism"), Some("OAUTHBEARER"));
+}
+
+#[test]
+fn x_oauth2_is_used_when_the_server_has_no_oauthbearer() {
+    for sasl2 in [true, false] {
+        let mut s = stream(oauth_creds("secret"));
+        let (_, written) = drive(&mut s, &[oauth_features(&["X-OAUTH2"], sasl2)], 0);
+        let ns = if sasl2 { SASL2 } else { SASL };
+        assert_eq!(written[0].attr("mechanism"), Some("X-OAUTH2"), "sasl2={sasl2}");
+        assert_eq!(initial_of(&written[0], ns), b"\0me\0oauth-tok");
+        assert!(
+            written[0].get_child("upgrade", "urn:xmpp:sasl:upgrade:0").is_none(),
+            "no SCRAM upgrade on an OAuth login"
+        );
+    }
+}
+
+#[test]
+fn an_oauth_token_with_no_mechanism_for_it_and_no_password_is_an_explicit_error() {
+    let mut s = stream(oauth_creds(""));
+    let (events, written) = drive(&mut s, &[oauth_features(&[], true)], 0);
+    assert!(written.is_empty(), "{written:?}");
+    assert_eq!(events.len(), 1);
+    assert!(events[0].contains("neither OAUTHBEARER nor X-OAUTH2"), "{events:?}");
+}
+
+#[test]
+fn a_refused_oauth_token_answers_the_challenge_and_falls_back_to_the_password() {
+    let mut s = stream(oauth_creds("secret"));
+    let (events, written) = drive(&mut s, &[oauth_features(&["OAUTHBEARER"], true), oauth_challenge(SASL2)], 0);
+    assert!(events.is_empty(), "no discovery event on a login: {events:?}");
+    assert_eq!(written.len(), 2);
+    assert!(written[1].is("response", SASL2));
+    assert_eq!(BASE64_STANDARD.decode(written[1].text()).unwrap(), [1], "a lone ^A (RFC 7628 §3.2.3)");
+
+    let failure = format!("<failure xmlns='{SASL2}'><not-authorized xmlns='{SASL}'/></failure>");
+    let (events, written) = drive(&mut s, &[failure], 0);
+    assert_eq!(events, vec!["oauth-rejected not-authorized"]);
+    assert_eq!(written.len(), 1);
+    assert_eq!(written[0].attr("mechanism"), Some("PLAIN"), "the password, on the same stream");
+    assert_eq!(initial_of(&written[0], SASL2), b"\0me\0secret");
+    assert!(written[0].get_child("request-token", FAST).is_some());
+    let (events, _) = drive(&mut s, &[bound_success()], 0);
+    assert_eq!(events[0], "ready jid=me@example.com/abc resumed=false");
+}
+
+#[test]
+fn a_refused_oauth_token_with_no_password_is_final() {
+    for sasl2 in [true, false] {
+        let ns = if sasl2 { SASL2 } else { SASL };
+        let mut s = stream(oauth_creds(""));
+        let failure = if sasl2 {
+            format!("<failure xmlns='{SASL2}'><not-authorized xmlns='{SASL}'/></failure>")
+        } else {
+            format!("<failure xmlns='{SASL}'><not-authorized/></failure>")
+        };
+        let (events, written) =
+            drive(&mut s, &[oauth_features(&["OAUTHBEARER"], sasl2), oauth_challenge(ns), failure], 0);
+        assert_eq!(written.len(), 2, "sasl2={sasl2}: {written:?}");
+        assert_eq!(
+            events,
+            vec!["oauth-rejected not-authorized", "error authentication failed: not-authorized"],
+            "sasl2={sasl2}"
+        );
+    }
+}
+
+#[test]
+fn an_oauth_token_signs_in_over_rfc_6120_sasl_and_a_refused_one_retries_with_the_password() {
+    let mut s = stream(oauth_creds("secret"));
+    let (_, written) = drive(&mut s, &[oauth_features(&["OAUTHBEARER"], false)], 0);
+    assert!(written[0].is("auth", SASL));
+    assert_eq!(written[0].attr("mechanism"), Some("OAUTHBEARER"));
+    assert_eq!(initial_of(&written[0], SASL), b"n,a=me@example.com,\x01auth=Bearer oauth-tok\x01\x01");
+    let failure = format!("<failure xmlns='{SASL}'><not-authorized/></failure>");
+    let (events, written) = drive(&mut s, &[oauth_challenge(SASL), failure], 0);
+    assert_eq!(events, vec!["oauth-rejected not-authorized"]);
+    assert!(written[0].is("response", SASL));
+    assert!(written[1].is("auth", SASL), "RFC 6120 §6.4.5: another <auth/> after the failure");
+    assert_eq!(written[1].attr("mechanism"), Some("PLAIN"));
+
+    // Accepted: the stream restarts, as after any RFC 6120 success.
+    let mut s = stream(oauth_creds(""));
+    let _ = drive(&mut s, &[oauth_features(&["OAUTHBEARER"], false)], 0);
+    s.feed(format!("<success xmlns='{SASL}'/>").as_bytes());
+    assert!(s.poll().unwrap().is_none());
+    assert_eq!(s.state(), State::Opening);
+    assert!(String::from_utf8(s.take_output()).unwrap().contains("<stream:stream"), "the restart header");
+}
+
+#[test]
+fn a_discovery_dial_reports_the_providers_url_and_never_sends_a_credential() {
+    for sasl2 in [true, false] {
+        let ns = if sasl2 { SASL2 } else { SASL };
+        let mut creds = oauth_creds("secret");
+        creds.fast_token = Some(FastToken::new("secret-token", "HT-SHA-256-NONE"));
+        let mut s = stream(creds).with_oauth_discover(true);
+        let failure = if sasl2 {
+            format!("<failure xmlns='{SASL2}'><not-authorized xmlns='{SASL}'/></failure>")
+        } else {
+            format!("<failure xmlns='{SASL}'><not-authorized/></failure>")
+        };
+        let (events, written) = drive(
+            &mut s,
+            &[oauth_features(&["OAUTHBEARER", "X-OAUTH2"], sasl2), oauth_challenge(ns), failure],
+            0,
+        );
+        assert_eq!(
+            events,
+            vec![
+                "oauth-discovery https://example.com/.well-known/oauth-authorization-server scope=xmpp",
+                "error authentication failed: OAuth discovery complete: the server answered not-authorized",
+            ],
+            "sasl2={sasl2}"
+        );
+        assert_eq!(written.len(), 2, "sasl2={sasl2}: {written:?}");
+        assert_eq!(written[0].attr("mechanism"), Some("OAUTHBEARER"));
+        assert_eq!(initial_of(&written[0], ns), b"n,a=me@example.com,\x01auth=Bearer \x01\x01", "an empty token");
+        assert!(written[0].children().all(|c| c.name() == "initial-response"), "nothing else: {:?}", written[0]);
+        assert_eq!(BASE64_STANDARD.decode(written[1].text()).unwrap(), [1]);
+        let all = format!("{written:?}");
+        for secret in ["secret", "oauth-tok", BASE64_STANDARD.encode("secret").as_str()] {
+            assert!(!all.contains(secret), "sasl2={sasl2}: {secret} went out: {all}");
+        }
+    }
+}
+
+#[test]
+fn a_discovery_dial_to_a_server_without_oauthbearer_ends_before_sending_anything() {
+    for sasl2 in [true, false] {
+        let mut s = stream(oauth_creds("secret")).with_oauth_discover(true);
+        let (events, written) = drive(&mut s, &[oauth_features(&["X-OAUTH2"], sasl2)], 0);
+        assert!(written.is_empty(), "{written:?}");
+        assert_eq!(
+            events,
+            vec!["error authentication failed: the server offers no OAUTHBEARER (XEP-0493)"],
+            "sasl2={sasl2}"
+        );
+    }
+}
+
+#[test]
+fn a_failure_that_says_nothing_against_the_oauth_token_keeps_it_and_tries_nothing_else() {
+    for condition in ["temporary-auth-failure", "aborted", "account-disabled", "malformed-request"] {
+        let mut s = stream(oauth_creds("secret"));
+        let failure = format!("<failure xmlns='{SASL2}'><{condition} xmlns='{SASL}'/></failure>");
+        let (events, written) = drive(&mut s, &[oauth_features(&["OAUTHBEARER"], true), failure], 0);
+        assert_eq!(events, vec![format!("error authentication failed: {condition}")], "no rejection event");
+        assert_eq!(written.len(), 1, "{condition}: the password is not tried: {written:?}");
+    }
+    // The ones that do say it: dead, reported, and the password next.
+    let mut s = stream(oauth_creds("secret"));
+    let failure = format!("<failure xmlns='{SASL2}'><credentials-expired xmlns='{SASL}'/></failure>");
+    let (events, written) = drive(&mut s, &[oauth_features(&["OAUTHBEARER"], true), failure], 0);
+    assert_eq!(events, vec!["oauth-rejected credentials-expired"]);
+    assert_eq!(written[1].attr("mechanism"), Some("PLAIN"));
+    // An unnamed failure after an `invalid_token` challenge: the status names it.
+    let mut s = stream(oauth_creds(""));
+    let failure = format!("<failure xmlns='{SASL2}'/>");
+    let (events, _) = drive(&mut s, &[oauth_features(&["OAUTHBEARER"], true), oauth_challenge(SASL2), failure], 0);
+    assert_eq!(events, vec!["oauth-rejected invalid_token", "error authentication failed: undefined-condition"]);
+}
+
+#[test]
+fn a_discovery_dial_is_refused_on_an_unencrypted_stream() {
+    for sasl2 in [true, false] {
+        let mut s = Stream::new(Framing::Open, "example.com", oauth_creds(""))
+            .with_allow_plain(true)
+            .with_oauth_discover(true);
+        let (events, written) = drive(&mut s, &[oauth_features(&["OAUTHBEARER"], sasl2)], 0);
+        assert!(written.is_empty(), "sasl2={sasl2}: {written:?}");
+        assert_eq!(events.len(), 1, "sasl2={sasl2}: {events:?}");
+        assert!(events[0].contains("OAuth discovery needs TLS"), "sasl2={sasl2}: {events:?}");
+    }
+}
+
+/// A refused credential is reported even when the retry after it has
+/// nothing to sign in with: otherwise the host keeps the dead one.
+#[test]
+fn a_refusal_is_reported_before_the_error_of_a_retry_that_cannot_start() {
+    // A refused FAST token, an OAuth token the server has no mechanism for.
+    let mut creds = oauth_creds("");
+    creds.fast_token = Some(FastToken::new("secret-token", "HT-SHA-256-NONE"));
+    let mut s = stream(creds);
+    let failure = format!("<failure xmlns='{SASL2}'><not-authorized xmlns='{SASL}'/></failure>");
+    let (events, _) = drive(&mut s, &[oauth_features(&[], true), failure], 0);
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert_eq!(events[0], "token-rejected not-authorized");
+    assert!(events[1].contains("neither OAUTHBEARER nor X-OAUTH2"), "{events:?}");
+
+    // A refused OAuth token over RFC 6120, a password no offered mechanism takes.
+    let mut s = stream(oauth_creds("secret"));
+    let feats = format!(
+        "{}<stream:features><mechanisms xmlns='{SASL}'><mechanism>OAUTHBEARER</mechanism></mechanisms></stream:features>",
+        header()
+    );
+    let failure = format!("<failure xmlns='{SASL}'><not-authorized/></failure>");
+    let (events, _) = drive(&mut s, &[feats, failure], 0);
+    assert_eq!(events, vec!["oauth-rejected not-authorized", "error no supported SASL mechanism offered"]);
+}
+
+#[test]
+fn a_discovery_dial_never_signs_in_even_when_the_server_takes_the_empty_token() {
+    for sasl2 in [true, false] {
+        let mut s = stream(oauth_creds("")).with_oauth_discover(true);
+        let success = if sasl2 { bound_success() } else { format!("<success xmlns='{SASL}'/>") };
+        let (events, _) = drive(&mut s, &[oauth_features(&["OAUTHBEARER"], sasl2), success], 0);
+        assert_eq!(events.len(), 1, "sasl2={sasl2}: {events:?}");
+        assert!(events[0].contains("accepted an empty token"), "sasl2={sasl2}: {events:?}");
+        assert_ne!(s.state(), State::Active);
+        assert_ne!(s.state(), State::Opening, "no restart either");
+    }
 }

@@ -9,6 +9,11 @@
 //! family of `draft-schmaus-kitten-sasl-ht`, which XEP-0484 FAST builds on):
 //! a single HMAC each way, small enough to read in one sitting and with a
 //! known-answer test below, and not in the `sasl` crate at all.
+//!
+//! So are the two bearer-token mechanisms of XEP-0493 OAuth Client Login:
+//! `OAUTHBEARER` (RFC 7628) and ejabberd's `X-OAUTH2`. Neither computes
+//! anything: they put the token on the wire, which is why, like PLAIN, they
+//! are refused on a stream without TLS.
 
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
@@ -151,6 +156,11 @@ pub struct Credentials {
     /// A FAST token, tried first when the server offers the mechanism it was
     /// issued for; the password is the fallback when the token is refused.
     pub fast_token: Option<FastToken>,
+    /// An OAuth 2.0 access token (XEP-0493), the credential of a device
+    /// signed in through the provider's web page: presented with
+    /// `OAUTHBEARER` or `X-OAUTH2` after a FAST token and before the
+    /// password, which may then be empty. Empty is the same as `None`.
+    pub oauth_token: Option<String>,
 }
 
 impl Credentials {
@@ -160,7 +170,13 @@ impl Credentials {
             username: username.into(),
             password: password.into(),
             fast_token: None,
+            oauth_token: None,
         }
+    }
+
+    /// The OAuth token, when one is held and not empty.
+    pub fn oauth(&self) -> Option<&str> {
+        self.oauth_token.as_deref().filter(|t| !t.is_empty())
     }
 }
 
@@ -172,6 +188,7 @@ impl core::fmt::Debug for Credentials {
             .field("username", &self.username)
             .field("password", &"<redacted>")
             .field("fast_token", &self.fast_token)
+            .field("oauth_token", &self.oauth_token.as_ref().map(|_| "<redacted>"))
             .finish()
     }
 }
@@ -187,6 +204,13 @@ impl core::fmt::Debug for Credentials {
 ///    mandatory-to-implement mechanism) — prove the password without sending it.
 /// 3. `PLAIN` — sends the password, so it is offered only under TLS.
 ///
+/// An OAuth token ([`Credentials::oauth_token`]) comes before all of them:
+/// `OAUTHBEARER`, else `X-OAUTH2`, and only under TLS, since both send the
+/// token as it is. A server offering neither gets the password, and when
+/// there is none the error says why rather than SCRAM failing on an empty
+/// one. (A FAST token comes before the OAuth one, but it lives under the
+/// SASL2 `<fast/>` and the stream picks it before calling this.)
+///
 /// A server advertising `-PLUS` while we hold no channel-binding data means the
 /// exporter was unavailable; we fall back to plain SCRAM, which is a real
 /// downgrade and is why the `transport` module (with the `net` feature) goes
@@ -197,7 +221,7 @@ pub fn select(
     channel_binding: ChannelBinding,
     encrypted: bool,
 ) -> Result<Box<dyn Mechanism + Send>, Error> {
-    select_with(offered, creds, channel_binding, None, encrypted, None)
+    select_with(offered, creds, channel_binding, None, encrypted, None, "")
 }
 
 /// The name RFC 5056 gives the binding this data is for.
@@ -255,6 +279,9 @@ fn scram_plus<S: ScramProvider + Send + 'static>(
 /// names none means, and guessing the end point would fail the login
 /// outright. Not offered `-PLUS` at all, such a stream says `y`, as any
 /// stream that could bind does.
+///
+/// `domain` is the account's, for the authorization identity `OAUTHBEARER`
+/// names (the bare JID); empty leaves it out.
 pub fn select_with(
     offered: &[String],
     creds: &Credentials,
@@ -262,9 +289,27 @@ pub fn select_with(
     end_point: Option<&[u8]>,
     encrypted: bool,
     cb_types: Option<&[String]>,
+    domain: &str,
 ) -> Result<Box<dyn Mechanism + Send>, Error> {
     let has = |m: &str| offered.iter().any(|o| o == m);
     let named = |t: &str| cb_types.is_some_and(|types| types.iter().any(|x| x == t));
+
+    if let Some(token) = creds.oauth() {
+        let bearer = has("OAUTHBEARER");
+        if encrypted && bearer {
+            return Ok(Box::new(OAuthBearer::new(authzid(&creds.username, domain), token)));
+        }
+        if encrypted && has("X-OAUTH2") {
+            return Ok(Box::new(XOAuth2::new(&creds.username, token)));
+        }
+        if creds.password.is_empty() {
+            return Err(Error::Auth(if bearer || has("X-OAUTH2") {
+                "the OAuth token is not sent on an unencrypted stream, and no password is held".into()
+            } else {
+                "an OAuth token is held, the server offers neither OAUTHBEARER nor X-OAUTH2, and no password is held".into()
+            }));
+        }
+    }
     let ours = binding_type(&channel_binding);
     let bindable = ours.is_some() || end_point.is_some();
     let plus_offered = has("SCRAM-SHA-256-PLUS") || has("SCRAM-SHA-1-PLUS");
@@ -495,6 +540,229 @@ impl<S: ScramProvider> Mechanism for ScramEndPoint<S> {
         }
         self.state = EndPointState::Done;
         Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// XEP-0493: OAUTHBEARER and X-OAUTH2
+
+/// The bare JID an `OAUTHBEARER` GS2 header names, `None` without a
+/// username or domain to name.
+pub fn authzid(username: &str, domain: &str) -> Option<String> {
+    (!username.is_empty() && !domain.is_empty()).then(|| format!("{username}@{domain}"))
+}
+
+/// The client side of RFC 7628 `OAUTHBEARER`.
+///
+/// The initial response is the GS2 header (`n,a=<authzid>,`: no channel
+/// binding, the bare JID as the authorization identity) and the `auth`
+/// key-value pair, each ended by `^A` and the whole by another (§3.1). A
+/// server refusing the token answers with a challenge carrying a JSON
+/// object (§3.2.2), to which the only answer is a single `^A`, after which
+/// it sends the `<failure/>` (§3.2.3). An empty token is how XEP-0493's
+/// discovery asks for that JSON: Prosody reads `auth=Bearer ` as no token at
+/// all and answers with the object, its `openid-configuration` naming the
+/// provider's metadata.
+pub struct OAuthBearer {
+    authzid: Option<String>,
+    token: String,
+}
+
+impl core::fmt::Debug for OAuthBearer {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("OAuthBearer").field("authzid", &self.authzid).finish_non_exhaustive()
+    }
+}
+
+impl OAuthBearer {
+    /// `token` for the account `authzid` names, if it names one.
+    pub fn new(authzid: Option<String>, token: impl Into<String>) -> Self {
+        Self { authzid, token: token.into() }
+    }
+}
+
+impl Mechanism for OAuthBearer {
+    fn name(&self) -> &str {
+        "OAUTHBEARER"
+    }
+
+    fn from_credentials(_: sasl::common::Credentials) -> Result<Self, MechanismError> {
+        // The token is not a `sasl::common::Secret`; use `OAuthBearer::new`.
+        Err(MechanismError::InvalidState)
+    }
+
+    fn initial(&mut self) -> Vec<u8> {
+        // RFC 5801 §4: `,` and `=` in the authzid are written `=2C`, `=3D`.
+        let a = self
+            .authzid
+            .as_deref()
+            .map(|a| format!("a={}", a.replace('=', "=3D").replace(',', "=2C")))
+            .unwrap_or_default();
+        format!("n,{a},\x01auth=Bearer {}\x01\x01", self.token).into_bytes()
+    }
+
+    fn response(&mut self, _challenge: &[u8]) -> Result<Vec<u8>, MechanismError> {
+        // §3.2.3: the challenge is the server's error report, and the client
+        // ends the exchange with a lone ^A so that the failure follows.
+        Ok(vec![1])
+    }
+
+    fn success(&mut self, _data: &[u8]) -> Result<(), MechanismError> {
+        // A bearer token proves nothing about the server; TLS did that.
+        Ok(())
+    }
+}
+
+/// ejabberd's `X-OAUTH2`: PLAIN's shape, `NUL username NUL token`, with the
+/// token where the password goes. One message, no challenge.
+pub struct XOAuth2 {
+    username: String,
+    token: String,
+}
+
+impl core::fmt::Debug for XOAuth2 {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("XOAuth2").field("username", &self.username).finish_non_exhaustive()
+    }
+}
+
+impl XOAuth2 {
+    /// `token` for `username` (the localpart).
+    pub fn new(username: impl Into<String>, token: impl Into<String>) -> Self {
+        Self { username: username.into(), token: token.into() }
+    }
+}
+
+impl Mechanism for XOAuth2 {
+    fn name(&self) -> &str {
+        "X-OAUTH2"
+    }
+
+    fn from_credentials(_: sasl::common::Credentials) -> Result<Self, MechanismError> {
+        Err(MechanismError::InvalidState)
+    }
+
+    fn initial(&mut self) -> Vec<u8> {
+        format!("\0{}\0{}", self.username, self.token).into_bytes()
+    }
+
+    fn response(&mut self, _challenge: &[u8]) -> Result<Vec<u8>, MechanismError> {
+        Err(MechanismError::InvalidState)
+    }
+
+    fn success(&mut self, _data: &[u8]) -> Result<(), MechanismError> {
+        Ok(())
+    }
+}
+
+/// Whether `mechanism` is one of the two that carry an OAuth token.
+pub fn is_oauth(mechanism: &str) -> bool {
+    matches!(mechanism, "OAUTHBEARER" | "X-OAUTH2")
+}
+
+/// What an RFC 7628 §3.2.2 error challenge says: `status` (`invalid_token`,
+/// `insufficient_scope`, ...), `scope` and `openid-configuration`, the URL
+/// of the provider's metadata (Prosody's mod_http_oauth2 puts its
+/// `/.well-known/oauth-authorization-server` there). Read from a flat JSON
+/// object; members that are not strings are skipped, and anything that is
+/// not an object gives `None`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OAuthChallenge {
+    /// `status`, empty when absent.
+    pub status: String,
+    /// `scope`, empty when absent.
+    pub scope: String,
+    /// `openid-configuration`, empty when absent.
+    pub openid_configuration: String,
+}
+
+impl OAuthChallenge {
+    /// Read the challenge, `None` when it is not a JSON object.
+    pub fn parse(bytes: &[u8]) -> Option<Self> {
+        let text = core::str::from_utf8(bytes).ok()?;
+        let mut out = Self::default();
+        for (k, v) in json_string_members(text)? {
+            match k.as_str() {
+                "status" => out.status = v,
+                "scope" => out.scope = v,
+                "openid-configuration" => out.openid_configuration = v,
+                _ => {}
+            }
+        }
+        Some(out)
+    }
+}
+
+/// The string-valued members of a JSON object, in order. Other values are
+/// stepped over (nested ones by their brackets); `None` for anything that is
+/// not an object. Enough for RFC 7628's error object without a JSON crate.
+fn json_string_members(text: &str) -> Option<Vec<(String, String)>> {
+    let mut it = text.trim().chars().peekable();
+    let skip_ws = |it: &mut core::iter::Peekable<core::str::Chars<'_>>| {
+        while it.peek().is_some_and(|c| c.is_whitespace()) {
+            it.next();
+        }
+    };
+    fn string(it: &mut core::iter::Peekable<core::str::Chars<'_>>) -> Option<String> {
+        let mut s = String::new();
+        loop {
+            match it.next()? {
+                '"' => return Some(s),
+                '\\' => match it.next()? {
+                    'n' => s.push('\n'),
+                    't' => s.push('\t'),
+                    'r' => s.push('\r'),
+                    'b' => s.push('\u{8}'),
+                    'f' => s.push('\u{c}'),
+                    'u' => {
+                        let hex: String = (0..4).filter_map(|_| it.next()).collect();
+                        s.push(char::from_u32(u32::from_str_radix(&hex, 16).ok()?).unwrap_or('\u{fffd}'));
+                    }
+                    c => s.push(c),
+                },
+                c => s.push(c),
+            }
+        }
+    }
+    if it.next()? != '{' {
+        return None;
+    }
+    let mut out = Vec::new();
+    loop {
+        skip_ws(&mut it);
+        match it.next()? {
+            '}' => return Some(out),
+            ',' => continue,
+            '"' => {}
+            _ => return None,
+        }
+        let key = string(&mut it)?;
+        skip_ws(&mut it);
+        if it.next()? != ':' {
+            return None;
+        }
+        skip_ws(&mut it);
+        if it.peek() == Some(&'"') {
+            it.next();
+            out.push((key, string(&mut it)?));
+            continue;
+        }
+        // Not a string: step over it to the `,` or `}` that ends it.
+        let mut depth = 0u32;
+        loop {
+            match it.peek()? {
+                '"' => {
+                    it.next();
+                    string(&mut it)?;
+                    continue;
+                }
+                '{' | '[' => depth += 1,
+                '}' | ']' if depth > 0 => depth -= 1,
+                ',' | '}' if depth == 0 => break,
+                _ => {}
+            }
+            it.next();
+        }
     }
 }
 
@@ -836,40 +1104,40 @@ mod tests {
         let endp = strs(&["tls-server-end-point"]);
         let hash = vec![9; 32];
         let first_of = |m: &mut Box<dyn Mechanism + Send>| String::from_utf8(m.initial()).unwrap();
-        let mut m = select_with(&offered, &creds, ex(), Some(&hash), true, Some(&endp)).unwrap();
+        let mut m = select_with(&offered, &creds, ex(), Some(&hash), true, Some(&endp), "").unwrap();
         assert_eq!(m.name(), "SCRAM-SHA-1-PLUS");
         let first = first_of(&mut m);
         assert!(first.starts_with("p=tls-server-end-point,,n=me,r="), "{first}");
         // No hash held: refused, never `n`.
-        match select_with(&offered, &creds, ex(), None, true, Some(&endp)) {
+        match select_with(&offered, &creds, ex(), None, true, Some(&endp), "") {
             Err(Error::Auth(e)) => assert!(e.contains("tls-server-end-point") && e.contains("tls-exporter"), "{e}"),
             other => panic!("{:?}", other.map(|m| m.name().to_owned())),
         }
         // Only a type this stream lacks: refused, hash or not.
         let unique = strs(&["tls-unique"]);
-        assert!(matches!(select_with(&offered, &creds, ex(), Some(&hash), true, Some(&unique)), Err(Error::Auth(_))));
-        assert!(matches!(select_with(&offered, &creds, ex(), None, true, Some(&unique)), Err(Error::Auth(_))));
+        assert!(matches!(select_with(&offered, &creds, ex(), Some(&hash), true, Some(&unique), ""), Err(Error::Auth(_))));
+        assert!(matches!(select_with(&offered, &creds, ex(), None, true, Some(&unique), ""), Err(Error::Auth(_))));
         let none: Vec<String> = Vec::new();
-        assert!(matches!(select_with(&offered, &creds, ex(), Some(&hash), true, Some(&none)), Err(Error::Auth(_))));
+        assert!(matches!(select_with(&offered, &creds, ex(), Some(&hash), true, Some(&none), ""), Err(Error::Auth(_))));
         // Both named: the exporter, which needs no certificate file to agree.
         let both = strs(&["tls-server-end-point", "tls-exporter"]);
-        let mut m = select_with(&offered, &creds, ex(), Some(&hash), true, Some(&both)).unwrap();
+        let mut m = select_with(&offered, &creds, ex(), Some(&hash), true, Some(&both), "").unwrap();
         assert_eq!(m.name(), "SCRAM-SHA-1-PLUS");
         assert!(first_of(&mut m).starts_with("p=tls-exporter,,"));
         // TLS 1.2: no exporter, the end point alone, and the server names
         // it: bound to it.
-        let mut m = select_with(&offered, &creds, ChannelBinding::None, Some(&hash), true, Some(&endp)).unwrap();
+        let mut m = select_with(&offered, &creds, ChannelBinding::None, Some(&hash), true, Some(&endp), "").unwrap();
         assert_eq!(m.name(), "SCRAM-SHA-1-PLUS");
         assert!(first_of(&mut m).starts_with("p=tls-server-end-point,,"));
         // TLS 1.2 to a server that names no types: the end point is not
         // guessed at, and the list is taken at its word -- `n`, as before.
-        let mut m = select_with(&offered, &creds, ChannelBinding::None, Some(&hash), true, None).unwrap();
+        let mut m = select_with(&offered, &creds, ChannelBinding::None, Some(&hash), true, None, "").unwrap();
         assert_eq!(m.name(), "SCRAM-SHA-1");
         assert!(first_of(&mut m).starts_with("n,,"));
         // Not offered -PLUS at all: `y`, since the end point is a binding
         // this client has.
         let no_plus = strs(&["SCRAM-SHA-1", "PLAIN"]);
-        let mut m = select_with(&no_plus, &creds, ChannelBinding::None, Some(&hash), true, None).unwrap();
+        let mut m = select_with(&no_plus, &creds, ChannelBinding::None, Some(&hash), true, None, "").unwrap();
         assert_eq!(m.name(), "SCRAM-SHA-1");
         assert!(first_of(&mut m).starts_with("y,,"));
     }
@@ -994,7 +1262,7 @@ mod tests {
         assert_eq!(saslname("plain"), "plain");
         let offered = vec!["SCRAM-SHA-1".to_string()];
         let creds = Credentials::new("x,y=z", "pw");
-        let mut m = select_with(&offered, &creds, ChannelBinding::None, None, true, None).unwrap();
+        let mut m = select_with(&offered, &creds, ChannelBinding::None, None, true, None, "").unwrap();
         let first = String::from_utf8(m.initial()).unwrap();
         assert!(first.contains("n=x=2Cy=3Dz,r="), "{first}");
         let mut e = ScramEndPoint::<Sha1>::new(&saslname("x,y=z"), "pw", vec![1; 20]).unwrap();
@@ -1002,4 +1270,85 @@ mod tests {
         assert!(first.starts_with("p=tls-server-end-point,,n=x=2Cy=3Dz,r="), "{first}");
     }
 
+    fn oauth_creds(password: &str) -> Credentials {
+        let mut c = Credentials::new("me", password);
+        c.oauth_token = Some("tok".into());
+        c
+    }
+
+    fn pick(offered: &[&str], creds: &Credentials, encrypted: bool) -> Result<(String, Vec<u8>), String> {
+        let offered: Vec<String> = offered.iter().map(|s| s.to_string()).collect();
+        select_with(&offered, creds, ChannelBinding::None, None, encrypted, None, "example.com")
+            .map(|mut m| (m.name().to_owned(), m.initial()))
+            .map_err(|e| e.to_string())
+    }
+
+    /// RFC 7628 §3.1: the GS2 header with the bare JID, then `auth=Bearer`
+    /// and the token between ^A separators, and a final ^A. A lone ^A
+    /// answers the error challenge (§3.2.3).
+    #[test]
+    fn oauthbearer_sends_the_gs2_header_and_the_bearer_token() {
+        let (name, initial) = pick(&["SCRAM-SHA-256", "OAUTHBEARER", "X-OAUTH2"], &oauth_creds("pw"), true).unwrap();
+        assert_eq!(name, "OAUTHBEARER");
+        assert_eq!(initial, b"n,a=me@example.com,\x01auth=Bearer tok\x01\x01");
+        let mut m = OAuthBearer::new(None, "");
+        assert_eq!(m.initial(), b"n,,\x01auth=Bearer \x01\x01", "discovery's empty token, no authzid");
+        assert_eq!(m.response(br#"{"status":"invalid_token"}"#).unwrap(), [1]);
+        let mut m = OAuthBearer::new(Some("a,b=c@d".into()), "t");
+        assert!(m.initial().starts_with(b"n,a=a=2Cb=3Dc@d,\x01"), "RFC 5801 escapes");
+    }
+
+    #[test]
+    fn x_oauth2_is_plains_shape_with_the_token_and_comes_after_oauthbearer() {
+        let (name, initial) = pick(&["SCRAM-SHA-256", "X-OAUTH2"], &oauth_creds("pw"), true).unwrap();
+        assert_eq!(name, "X-OAUTH2");
+        assert_eq!(initial, b"\0me\0tok");
+    }
+
+    #[test]
+    fn the_oauth_token_comes_before_the_password_and_never_in_the_clear() {
+        // No token: the password mechanisms as ever, OAUTHBEARER offered or not.
+        let (name, _) = pick(&["OAUTHBEARER", "SCRAM-SHA-256"], &Credentials::new("me", "pw"), true).unwrap();
+        assert_eq!(name, "SCRAM-SHA-256");
+        // A token the server has no mechanism for: the password.
+        let (name, _) = pick(&["SCRAM-SHA-256"], &oauth_creds("pw"), true).unwrap();
+        assert_eq!(name, "SCRAM-SHA-256");
+        // ... and without one, an error that says so.
+        let e = pick(&["SCRAM-SHA-256", "PLAIN"], &oauth_creds(""), true).unwrap_err();
+        assert!(e.contains("neither OAUTHBEARER nor X-OAUTH2"), "{e}");
+        // Cleartext: never the token; the password when there is one.
+        let (name, _) = pick(&["OAUTHBEARER", "SCRAM-SHA-256"], &oauth_creds("pw"), false).unwrap();
+        assert_eq!(name, "SCRAM-SHA-256");
+        let e = pick(&["OAUTHBEARER", "X-OAUTH2"], &oauth_creds(""), false).unwrap_err();
+        assert!(e.contains("unencrypted"), "{e}");
+        // An empty token is no token.
+        let mut c = oauth_creds("pw");
+        c.oauth_token = Some(String::new());
+        assert_eq!(pick(&["OAUTHBEARER", "SCRAM-SHA-256"], &c, true).unwrap().0, "SCRAM-SHA-256");
+        // And Debug never shows it.
+        assert!(!format!("{:?}", oauth_creds("pw")).contains("tok\""));
+    }
+
+    /// RFC 7628 §3.2.2's example object, and Prosody's (status and
+    /// openid-configuration, no scope), with escaped slashes.
+    #[test]
+    fn the_error_challenge_is_read_for_status_scope_and_discovery_url() {
+        let c = OAuthChallenge::parse(
+            br#"{ "status":"invalid_token", "scope":"example_scope", "n": 3, "x": {"a":[1,"}"]},
+               "openid-configuration":"https://example.com/.well-known/openid-configuration" }"#,
+        )
+        .unwrap();
+        assert_eq!(c.status, "invalid_token");
+        assert_eq!(c.scope, "example_scope");
+        assert_eq!(c.openid_configuration, "https://example.com/.well-known/openid-configuration");
+        let c = OAuthChallenge::parse(
+            br#"{"status":"invalid_token","openid-configuration":"https:\/\/x.test\/.well-known\/oauth-authorization-server"}"#,
+        )
+        .unwrap();
+        assert_eq!(c.openid_configuration, "https://x.test/.well-known/oauth-authorization-server");
+        assert_eq!(c.scope, "");
+        for bad in [&b""[..], b"[]", b"{\"a\"", b"\xff", b"{\"a\":1"] {
+            assert_eq!(OAuthChallenge::parse(bad), None, "{bad:?}");
+        }
+    }
 }

@@ -920,6 +920,7 @@ impl Session {
                 stream = stream.with_fast_request(m.clone());
             }
             stream.set_console(me.console);
+            stream = stream.with_oauth_discover(cfg.oauth_discover);
             c.received_h = resume.as_ref().map(|r| r.inbound_h).unwrap_or(0);
             if let Some(r) = resume {
                 stream = stream.with_resume(r);
@@ -1336,6 +1337,17 @@ impl Session {
                 // Dead, so no redial presents it again.
                 let token = self.config.as_mut().and_then(|c| c.creds.fast_token.take()).map(|t| t.token);
                 self.event(Event::FastTokenRejected { condition: Some(condition), token });
+            }
+            StreamEvent::OAuthTokenRejected { condition } => {
+                self.log("debug", format!("OAuth token refused: {condition}"));
+                // Dead, as a refused FAST token is.
+                if let Some(cfg) = self.config.as_mut() {
+                    cfg.creds.oauth_token = None;
+                }
+                self.event(Event::OAuthTokenRejected { condition });
+            }
+            StreamEvent::OAuthDiscovery { url, scope } => {
+                self.event(Event::OAuthDiscovery { url, scope });
             }
             StreamEvent::Stanza(stanza) => {
                 if c.ping_id.is_some() && is_ping_answer(&stanza, c.ping_id.as_deref(), &self.cfg().domain) {
@@ -1925,7 +1937,7 @@ mod tests {
         let mut c = Config::new(
             "example.test",
             Endpoint::StartTls { host: "127.0.0.1".into(), port: 1 },
-            Credentials { username: "me".into(), password: "x".into(), fast_token: None },
+            Credentials { username: "me".into(), password: "x".into(), fast_token: None, oauth_token: None },
         );
         c.resource = Some("desk".into());
         c

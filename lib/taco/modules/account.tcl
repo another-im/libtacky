@@ -7,14 +7,29 @@
 # taco account add -acc $jid -token $t -token-mechanism $m -user-agent-id $ua
 #                            ?-websocket-url ...?
 #   the linked-device form: no password, a FAST token instead (see below)
+# taco account add -acc $jid -oauth_token $t ?-oauth_refresh_token $r?
+#                            ?-oauth_token_endpoint $u? ?-oauth_client_id $c?
+#                            ?-oauth_client_secret $s?
+#   the OAuth form (XEP-0493): no password, an access token the host
+#   obtained itself instead (see OAuth below)
 # taco account add_from_uri -uri xmpp:...?login;token=..;ua=..;mech=..;ws=..
 #   the same, from the URI a QR code carries; returns the JID
 # taco account link_device -acc $jid ?-device-name N? ?-timeout MS?
 #                            -command $cb ?-onerror $ecb?
 #   asks the server for a token a second device can sign in with; the
 #   result is {jid token ua mech ws uri}, `uri` being what to show as a QR
-#   code. Errors: no password held, sign-in refused, the server offers no
-#   FAST (XEP-0484) token for HT-SHA-256-NONE, timeout.
+#   code. Errors: no password or OAuth token held, sign-in refused, the
+#   server offers no FAST (XEP-0484) token for HT-SHA-256-NONE, timeout.
+# taco account oauth_begin -acc $jid ?-client_name N? ?-client_uri U?
+#                            ?-redirect_uri R? -command $cb ?-onerror $ecb?
+#   learns the account's authorization server and answers {url state}: the
+#   URL for the host to open in a browser. Errors: the server offers no
+#   OAUTHBEARER, its metadata cannot be read, client registration refused.
+# taco account oauth_finish -acc $jid -code C -state S -command $cb ?-onerror $ecb?
+#   exchanges the code the redirect brought back for the account's tokens,
+#   stores them (making the account when there is none) and signs in;
+#   answers the bare JID. Errors: no sign-in under way, the state does not
+#   match, the token endpoint refused.
 # taco account user_agent_id -acc $jid
 #   this device's XEP-0388 id for the account, made on first use and kept
 # taco account store_fast_token -acc $jid -token $t -mechanism $m ?-expiry $e?
@@ -73,6 +88,34 @@
 # new one (`store_fast_token`). `user_agent_id` is per device: a backup
 # restored elsewhere loses it and gets a new one on first use, because two
 # devices under one id keep invalidating each other's tokens.
+#
+# OAuth (XEP-0493). An account can sign in with an OAuth 2.0 access token
+# instead of a password: `oauth_token`, presented by OAUTHBEARER after the
+# FAST token and before any password, with `oauth_refresh_token`, the
+# `oauth_token_endpoint` that renews it and the `oauth_client_id` (with
+# its `oauth_client_secret`, when registration issued one) both were
+# issued to. A host that has a token of its own (ejabberd's implicit grant)
+# stores it with `add -oauth_token`. Otherwise `oauth_begin` dials the
+# domain once only to learn its authorization server (OAUTHBEARER with an
+# empty token, RFC 7628 §3.2.2), reads its RFC 8414 metadata, registers
+# this client there (RFC 7591: native, the code flow, its secret sent in
+# the form, client_secret_post -- Prosody's mod_http_oauth2 takes a client
+# without a secret only for the implicit grant) unless it has a client id
+# for it, and answers the authorization URL with a PKCE S256
+# challenge (RFC 7636) and a random state; the host opens it in a browser
+# and brings the code and the state the redirect carried to `oauth_finish`,
+# which checks the state, trades the code and the verifier for the tokens
+# and signs in. The defaults suit a native client of Prosody's
+# mod_http_oauth2, which wants an https client_uri and, for a native
+# client, a loopback http, private-scheme or out-of-band redirect: client
+# "another.im" (or taco's -client-name) at https://another.im/, redirect
+# urn:ietf:wg:oauth:2.0:oob, scope the server's suggestion or `xmpp`, and
+# `offline_access` beside it when the metadata's scopes_supported lists it
+# (Prosody issues a refresh token only under it).
+# Receiving the redirect is the host's job. On a SASL2 server the first
+# OAuth sign-in is also issued a FAST token, which later sign-ins use. A
+# refused token is renewed once with the refresh token, and forgotten
+# when there is none or the renewal fails.
 
 # Certificates that do not verify (CERTPIN, 2026-09-29). When a connection's
 # certificate is refused -- unknown issuer or self-signed, expired or not yet
@@ -113,6 +156,10 @@
 # the domain and redialled with, and the account `add` makes there starts
 # with it.
 
+package require json
+package require json::write
+package require sha256
+
 snit::type taco_account {
     option -store -default ""
     option -taco -default ""
@@ -126,7 +173,9 @@ snit::type taco_account {
     variable valid_columns {username domain password resource enabled websocket_url
                             host port tls
                             user_agent_id fast_token fast_token_mechanism fast_token_expiry
-                            fast_token_count}
+                            fast_token_count
+                            oauth_token oauth_refresh_token oauth_token_endpoint oauth_client_id
+                            oauth_client_secret}
     variable derived_columns {username domain}
     # Added by the transport when a request carries a token, not fields.
     variable transport_opts {-command -onerror -tag}
@@ -530,7 +579,7 @@ snit::type taco_account {
     # taco_call, and an asynchronous one goes the way tackymethod's would.
     #
     # The session is a second one beside the account's own, with the
-    # password, a resource of its own and a FRESH user-agent id -- the new
+    # password or the OAuth token, a resource of its own and a FRESH user-agent id -- the new
     # device's from now on, since the token is bound to it -- and it asks
     # for HT-SHA-256-NONE: a device that negotiates its own TLS connection
     # cannot present a binding this one computed. It is closed as soon as
@@ -542,8 +591,8 @@ snit::type taco_account {
         set row [$self Require $jid]
         array set opts {-command "" -onerror "" -timeout 30000 -device-name "new device"}
         array set opts $args
-        if {[dict get $row password] eq ""} {
-            error "Account holds no password: linking a device needs one"
+        if {[dict get $row password] eq "" && [dict get $row oauth_token] eq ""} {
+            error "Account holds no password or OAuth token: linking a device needs one"
         }
         set ua [GenUserAgentId]
         set ws [dict get $row websocket_url]
@@ -553,13 +602,15 @@ snit::type taco_account {
         conn $link \
             -host [jid domain $jid] -username [jid username $jid] \
             -password [dict get $row password] \
+            -oauth-token [dict get $row oauth_token] \
             -resource "link.[format %08x [expr {int(rand()*0x100000000)}]]" \
-            -user-agent-id $ua -device-name $opts(-device-name) \
+            -user-agent-id $ua \
             -fast-request-mechanism HT-SHA-256-NONE \
             -tls-overrides [$self TlsOverrides $jid] \
             -autoreconnect 0 \
-            {*}[$options(-taco) connOptions] \
+            {*}[$self ExtraConnOptions] \
             {*}[$self endpointOptions $row] \
+            -device-name $opts(-device-name) \
             -onfasttoken [mymethod LinkToken $link] \
             -onready [mymethod LinkReady $link $opts(-timeout)] \
             -onautherror [mymethod LinkFail $link "sign-in refused: "] \
@@ -572,6 +623,14 @@ snit::type taco_account {
     }
 
     variable Links -array {}
+
+    # taco's connection options for a session of our own beside the
+    # account's (link_device, oauth_begin): the client's name and form are
+    # taco_client's, which conn does not take. The device name in it is
+    # the installation's; a link session names the new device after it.
+    method ExtraConnOptions {} {
+        dict remove [$options(-taco) connOptions] -client-name -client-form
+    }
 
     method LinkToken {link token mechanism expiry} {
         if {![info exists Links($link)]} return
@@ -620,6 +679,433 @@ snit::type taco_account {
         unset Links($link)
         catch {$link close}
         after idle [list catch [list $link destroy]]
+    }
+
+    # ---- OAuth sign-in (the header's OAuth, XEP-0493) --------------------
+
+    # Where the sign-in under way for each account stands: {seq conn timer
+    # command onerror client_name client_uri redirect_uri scope
+    # authorization_endpoint token_endpoint} while oauth_begin works, then
+    # {seq verifier state token_endpoint client_id client_secret
+    # redirect_uri} until
+    # oauth_finish. One per account; a newer oauth_begin replaces it, and a
+    # step of the older one that answers late finds another seq and stops.
+    variable OAuth -array {}
+    # The client ids and secrets dynamic registration (RFC 7591) issued, per
+    # {registration_endpoint redirect_uri client_name client_uri}: the same
+    # client is not registered again for every sign-in.
+    variable ClientIds -array {}
+    # Per account, the access token a refresh last issued: refused in its
+    # turn before the account came up, it is not renewed again
+    # (OAuthTokenRejected, OAuthSignedIn).
+    variable Renewed -array {}
+    typevariable OAUTH_TIMEOUT 30000
+
+    # Learn the account's authorization server and answer -command with
+    # {url state}: the URL the host opens in a browser, and the state the
+    # redirect brings back with the code. A plain method with its own
+    # delivery, as link_device.
+    method oauth_begin {args} {
+        set jid [dict get $args -acc]
+        if {![jid valid-account $jid]} { error "Invalid JID: $jid" }
+        set name $options(-client-name)
+        if {$name eq ""} { set name another.im }
+        array set o [list -command "" -onerror "" -client_name $name \
+            -client_uri https://another.im/ -redirect_uri urn:ietf:wg:oauth:2.0:oob]
+        array set o $args
+        $self OAuthDrop $jid
+        set d ${selfns}::oauth[incr LinkSeq]
+        set row [$self Row $jid]
+        if {$row ne ""} {
+            set endpoint [$self endpointOptions $row]
+        } else {
+            set endpoint [list -connect-host [$options(-taco) cget -connect-host]]
+        }
+        set OAuth($jid) [dict create seq $d conn $d timer "" \
+            command $o(-command) onerror $o(-onerror) client_name $o(-client_name) \
+            client_uri $o(-client_uri) redirect_uri $o(-redirect_uri)]
+        conn $d \
+            -host [jid domain $jid] -username [jid username $jid] \
+            -oauth-discover 1 -autoreconnect 0 \
+            -tls-overrides [$self TlsOverrides $jid] \
+            {*}[$self ExtraConnOptions] {*}$endpoint \
+            -onoauthdiscovery [mymethod OAuthDiscovered $jid $d] \
+            -onautherror [mymethod OAuthFail $jid $d \
+                "the server offers no OAuth sign-in (XEP-0493 OAUTHBEARER): "] \
+            -ondisconnect [mymethod OAuthFail $jid $d ""] \
+            -onready [mymethod OAuthReadyWithoutToken $jid $d]
+        dict set OAuth($jid) timer [after $OAUTH_TIMEOUT \
+            [mymethod OAuthFail $jid $d "" "timed out waiting for the server"]]
+        $d connect
+        return ""
+    }
+
+    # Exchange the code the redirect brought back for the account's tokens
+    # (RFC 6749 §4.1.3, with the PKCE verifier), store them on its row --
+    # made now when there is none, with no password -- and sign in when the
+    # account is new or enabled. Answers -command with the bare JID.
+    method oauth_finish {args} {
+        set jid [dict get $args -acc]
+        array set o {-command "" -onerror "" -code "" -state ""}
+        array set o $args
+        foreach k {code state} {
+            if {$o(-$k) eq ""} { error "oauth_finish needs the $k the redirect carried" }
+        }
+        if {![info exists OAuth($jid)] || ![dict exists $OAuth($jid) verifier]} {
+            error "No OAuth sign-in is under way for $jid: oauth_begin first"
+        }
+        set p $OAuth($jid)
+        # RFC 6749 §10.12: a code that is not the answer to our request is
+        # an attacker's, and must not sign this device in.
+        if {$o(-state) ne [dict get $p state]} {
+            error "The state does not match the OAuth sign-in under way"
+        }
+        unset OAuth($jid)
+        $self TokenRequest $jid [dict get $p token_endpoint] [ClientAuth [list \
+            grant_type authorization_code code $o(-code) \
+            redirect_uri [dict get $p redirect_uri] client_id [dict get $p client_id] \
+            code_verifier [dict get $p verifier]] [dict get $p client_secret]] \
+            [mymethod OAuthGranted $jid $p $o(-command) $o(-onerror)] \
+            [mymethod OAuthAnswerError $o(-command) $o(-onerror) oauth_finish $jid]
+        return ""
+    }
+
+    method OAuthGranted {jid p command onerror tokens} {
+        if {[catch {
+            set row [$self Row $jid]
+            $self add -acc $jid -oauth_token [dict get $tokens access_token] \
+                -oauth_refresh_token [dict getdef $tokens refresh_token ""] \
+                -oauth_token_endpoint [dict get $p token_endpoint] \
+                -oauth_client_id [dict get $p client_id] \
+                -oauth_client_secret [dict get $p client_secret]
+            jlog inform "signed in by OAuth" -acc $jid
+            if {$row eq "" || [dict get $row enabled]} { $self enable -acc $jid }
+        } err]} {
+            $self OAuthAnswerError $command $onerror oauth_finish $jid $err
+            return
+        }
+        if {$command ne ""} { {*}$command $jid }
+    }
+
+    # Whether $d is still the step under way for the account.
+    method OAuthAt {jid d} {
+        expr {[info exists OAuth($jid)] && [dict get $OAuth($jid) seq] eq $d}
+    }
+
+    # The discovery dial is over: close it once its callback has unwound.
+    method OAuthEndDial {jid} {
+        set st $OAuth($jid)
+        catch {after cancel [dict get $st timer]}
+        set c [dict getdef $st conn ""]
+        dict set OAuth($jid) conn ""
+        if {$c ne ""} {
+            catch {$c close}
+            after idle [list catch [list $c destroy]]
+        }
+    }
+
+    # Forget whatever sign-in the account had under way.
+    method OAuthDrop {jid} {
+        if {![info exists OAuth($jid)]} return
+        if {[dict exists $OAuth($jid) conn]} { $self OAuthEndDial $jid }
+        unset OAuth($jid)
+    }
+
+    method OAuthFail {jid d prefix msg} {
+        if {![$self OAuthAt $jid $d]} return
+        set st $OAuth($jid)
+        $self OAuthDrop $jid
+        $self OAuthAnswerError [dict get $st command] [dict get $st onerror] \
+            oauth_begin $jid "$prefix$msg"
+    }
+
+    # A failure of an asynchronous step, delivered as link_device's are.
+    method OAuthAnswerError {command onerror method jid msg} {
+        if {$onerror ne ""} {
+            {*}$onerror $msg
+        } elseif {$command ne ""} {
+            tacky emit error <MethodError> -module account -method $method \
+                -message $msg -errorinfo $msg -acc $jid
+        } else {
+            jlog error "$method: $msg"
+        }
+    }
+
+    # The server named its authorization server's RFC 8414 metadata.
+    # A server that signs the discovery dial in -- an empty bearer token
+    # accepted as a credential -- is not one to hand an account to: the
+    # dial is closed and the sign-in fails rather than go on as a session.
+    method OAuthReadyWithoutToken {jid d resumed} {
+        $self OAuthFail $jid $d "" "the server signed the discovery dial in with an empty token; refusing to go on"
+    }
+
+    method OAuthDiscovered {jid d url scope} {
+        if {![$self OAuthAt $jid $d]} return
+        $self OAuthEndDial $jid
+        dict set OAuth($jid) scope $scope
+        if {[catch {
+            $options(-taco) http request -method GET -url $url {*}[$self HttpAcc $jid] \
+                -headers {Accept application/json} \
+                -command [mymethod OAuthMetadata $jid $d] \
+                -onerror [mymethod OAuthFail $jid $d "the authorization server's metadata could not be read: "]
+        } err]} {
+            $self OAuthFail $jid $d "the authorization server's metadata could not be read: " $err
+        }
+    }
+
+    method OAuthMetadata {jid d r} {
+        if {![$self OAuthAt $jid $d]} return
+        if {[catch {OAuthJson "the authorization server's metadata" $r} m]} {
+            $self OAuthFail $jid $d "" $m
+            return
+        }
+        # Checked under catch: a value of an odd shape (a string that is
+        # not a Tcl list) must fail the sign-in, not throw past it with the
+        # timer already cancelled and leave the host waiting.
+        if {[catch {$self OAuthCheckMetadata $jid $m} why]} {
+            $self OAuthFail $jid $d "" $why
+            return
+        }
+        set st $OAuth($jid)
+        set reg [dict getdef $m registration_endpoint ""]
+        set key [list $reg [dict get $st redirect_uri] [dict get $st client_name] [dict get $st client_uri]]
+        if {$reg eq ""} {
+            # No dynamic registration: only a client id this account was
+            # issued before, at the same token endpoint, will do.
+            set row [$self Row $jid]
+            if {$row eq "" || [dict get $row oauth_client_id] eq ""
+                    || [dict get $row oauth_token_endpoint] ne [dict get $st token_endpoint]} {
+                $self OAuthFail $jid $d "" "the authorization server registers no clients (RFC 7591) and none is known for it"
+                return
+            }
+            $self OAuthAuthorize $jid $d [dict get $row oauth_client_id] \
+                [dict get $row oauth_client_secret]
+        } elseif {[info exists ClientIds($key)]} {
+            $self OAuthAuthorize $jid $d {*}$ClientIds($key)
+        } else {
+            # RFC 7591 §2: a native client of the code flow, its secret (if
+            # the server issues one) sent in the token request's form.
+            set body [json::write object \
+                client_name [json::write string [dict get $st client_name]] \
+                client_uri [json::write string [dict get $st client_uri]] \
+                redirect_uris [json::write array [json::write string [dict get $st redirect_uri]]] \
+                grant_types [json::write array [json::write string authorization_code] \
+                    [json::write string refresh_token]] \
+                response_types [json::write array [json::write string code]] \
+                token_endpoint_auth_method [json::write string client_secret_post] \
+                application_type [json::write string native]]
+            if {[catch {
+                $options(-taco) http request -method POST -url $reg {*}[$self HttpAcc $jid] \
+                    -type application/json -body $body -headers {Accept application/json} \
+                    -command [mymethod OAuthRegistered $jid $d $key] \
+                    -onerror [mymethod OAuthFail $jid $d "client registration failed: "]
+            } err]} {
+                $self OAuthFail $jid $d "client registration failed: " $err
+            }
+        }
+    }
+
+    # What the metadata must say for the sign-in to go on; the endpoints are
+    # kept. The authorization endpoint goes to the host's browser, not
+    # through Tacky's HTTP, so the rule the HTTP holds (https, or http to
+    # this machine) is applied to it here.
+    method OAuthCheckMetadata {jid m} {
+        foreach k {authorization_endpoint token_endpoint} {
+            if {[dict getdef $m $k ""] eq ""} {
+                error "the authorization server's metadata names no $k"
+            }
+        }
+        set why [taco_http_url_refusal [dict get $m authorization_endpoint]]
+        if {$why ne ""} {
+            error "the authorization server's authorization_endpoint is refused: $why"
+        }
+        # RFC 8414 §2: the methods it lists are all it takes; absent, it
+        # does not say, and the challenge goes out anyway.
+        if {[dict exists $m code_challenge_methods_supported]
+                && "S256" ni [dict get $m code_challenge_methods_supported]} {
+            error "the authorization server does not take PKCE S256 (RFC 7636)"
+        }
+        foreach k {authorization_endpoint token_endpoint} {
+            dict set OAuth($jid) $k [dict get $m $k]
+        }
+        # A refresh token is issued only under offline_access on some
+        # servers (Prosody): asked for when the server lists it.
+        dict set OAuth($jid) offline [expr {"offline_access" in [dict getdef $m scopes_supported {}]}]
+    }
+
+    method OAuthRegistered {jid d key r} {
+        if {![$self OAuthAt $jid $d]} return
+        if {[catch {OAuthJson "client registration" $r} m]} {
+            $self OAuthFail $jid $d "" $m
+            return
+        }
+        if {[dict getdef $m client_id ""] eq ""} {
+            $self OAuthFail $jid $d "" "client registration answered no client_id"
+            return
+        }
+        set ClientIds($key) [list [dict get $m client_id] [dict getdef $m client_secret ""]]
+        $self OAuthAuthorize $jid $d {*}$ClientIds($key)
+    }
+
+    # The authorization request (RFC 6749 §4.1.1) with its PKCE challenge
+    # (RFC 7636 §4: S256 of a verifier of 32 random bytes) and a random
+    # state; what oauth_finish needs is kept, and the URL answered.
+    method OAuthAuthorize {jid d clientId clientSecret} {
+        set st $OAuth($jid)
+        if {[catch {
+            set verifier [Base64Url [OAuthRandom 32]]
+            set state [Base64Url [OAuthRandom 16]]
+        } err]} {
+            $self OAuthFail $jid $d "" $err
+            return
+        }
+        set challenge [Base64Url [::sha2::sha256 -bin $verifier]]
+        set scope [dict get $st scope]
+        if {$scope eq ""} { set scope xmpp }
+        if {[dict get $st offline] && "offline_access" ni [split $scope]} {
+            append scope " offline_access"
+        }
+        set query {}
+        foreach {k v} [list response_type code client_id $clientId \
+                redirect_uri [dict get $st redirect_uri] scope $scope state $state \
+                code_challenge $challenge code_challenge_method S256] {
+            lappend query [::tacky::UriEncode $k]=[::tacky::UriEncode $v]
+        }
+        set url [dict get $st authorization_endpoint]
+        append url [expr {[string first ? $url] >= 0 ? "&" : "?"}] [join $query &]
+        set OAuth($jid) [dict create seq $d verifier $verifier state $state \
+            token_endpoint [dict get $st token_endpoint] client_id $clientId \
+            client_secret $clientSecret redirect_uri [dict get $st redirect_uri]]
+        if {[dict get $st command] ne ""} {
+            {*}[dict get $st command] [dict create url $url state $state]
+        }
+    }
+
+    # An exchange of the account's is made as its own (its certificate
+    # answers apply); one for an account not made yet, as the installation's.
+    method HttpAcc {jid} {
+        if {[$self Id $jid] eq ""} { return {} }
+        list -acc $jid
+    }
+
+    # POST a form to a token endpoint (RFC 6749 §3.2) as the account's
+    # HTTPS, and hand -command the answer's fields, or -onerror the reason.
+    method TokenRequest {jid endpoint form command onerror} {
+        set body [join [lmap {k v} $form {
+            string cat [::tacky::UriEncode $k] = [::tacky::UriEncode $v]
+        }] &]
+        if {[catch {
+            $options(-taco) http request -method POST -url $endpoint {*}[$self HttpAcc $jid] \
+                -type application/x-www-form-urlencoded -body $body \
+                -headers {Accept application/json} \
+                -command [mymethod TokenAnswer $command $onerror] -onerror $onerror
+        } err]} {
+            {*}$onerror $err
+        }
+    }
+
+    method TokenAnswer {command onerror r} {
+        if {[catch {OAuthJson "the token request" $r} m]} {
+            {*}$onerror $m
+        } elseif {[dict getdef $m access_token ""] eq ""} {
+            {*}$onerror "the token endpoint answered no access_token"
+        } else {
+            {*}$command $m
+        }
+    }
+
+    # The connection's OAuth token was refused (client.tcl). With a refresh
+    # token it is renewed (RFC 6749 §6) and an enabled account dials again
+    # with the new one -- once per sign-in: a token a refresh just issued,
+    # refused before the account came up with it, is not renewed again
+    # (OAuthSignedIn forgets the guard at ready, so a token that expires
+    # later is renewed in its turn). Otherwise the dead token is forgotten
+    # and the row kept; the auth error the session ends with is the user's
+    # cue to sign in again.
+    method OAuthTokenRejected {jid condition} {
+        set row [$self Row $jid]
+        if {$row eq ""} return
+        set token [dict get $row oauth_token]
+        if {[dict get $row oauth_refresh_token] eq "" || [dict get $row oauth_token_endpoint] eq ""
+                || ([info exists Renewed($jid)] && $Renewed($jid) eq $token)} {
+            jlog warn "the OAuth token was refused ($condition) and is forgotten" -acc $jid
+            $self set -acc $jid -oauth_token ""
+            return
+        }
+        jlog inform "the OAuth token was refused ($condition); renewing it" -acc $jid
+        $self TokenRequest $jid [dict get $row oauth_token_endpoint] [ClientAuth [list \
+            grant_type refresh_token refresh_token [dict get $row oauth_refresh_token] \
+            client_id [dict get $row oauth_client_id]] [dict get $row oauth_client_secret]] \
+            [mymethod OAuthRenewed $jid] [mymethod OAuthRenewFailed $jid]
+    }
+
+    # The account came up (client.tcl's ready): the token it holds now is
+    # one a later refusal may renew.
+    method OAuthSignedIn {jid} {
+        unset -nocomplain Renewed($jid)
+    }
+
+    method OAuthRenewed {jid tokens} {
+        set row [$self Row $jid]
+        if {$row eq ""} return
+        set fields [list -oauth_token [dict get $tokens access_token]]
+        if {[dict exists $tokens refresh_token]} {
+            lappend fields -oauth_refresh_token [dict get $tokens refresh_token]
+        }
+        $self set -acc $jid {*}$fields
+        set Renewed($jid) [dict get $tokens access_token]
+        jlog inform "the OAuth token was renewed" -acc $jid
+        # A session the password already signed in is left up: the new
+        # token is for its next dial.
+        set client [$self live_client -acc $jid]
+        if {$client ne "" && [$client conn state] eq "connected"} {
+            $client configure -oauth-token [dict get $tokens access_token]
+        } elseif {[dict get $row enabled]} {
+            $self enable -acc $jid
+        }
+    }
+
+    method OAuthRenewFailed {jid msg} {
+        jlog warn "the OAuth token could not be renewed: $msg" -acc $jid
+        if {[$self Row $jid] ne ""} { $self set -acc $jid -oauth_token "" }
+    }
+
+    # An OAuth endpoint's JSON answer as a dict, or an error naming what
+    # the server said: its RFC 6749 §5.2 error and description when it
+    # gave them, else the status.
+    proc OAuthJson {what r} {
+        set status [dict get $r status]
+        if {[catch {::json::json2dict [dict get $r body]} m] || [catch {dict size $m}]} {
+            set m {}
+        }
+        if {$status < 200 || $status >= 300} {
+            set why "HTTP $status"
+            if {[dict exists $m error]} { set why [dict get $m error] }
+            if {[dict exists $m error_description]} { append why ": [dict get $m error_description]" }
+            error "$what was refused: $why"
+        }
+        if {![dict size $m]} { error "$what answered no JSON object" }
+        return $m
+    }
+
+    # A token request's form with the client's secret (client_secret_post,
+    # RFC 6749 §2.3.1) when it has one; a public client sends none.
+    proc ClientAuth {form secret} {
+        if {$secret ne ""} { lappend form client_secret $secret }
+        return $form
+    }
+
+    # Secret randomness: tackyomemo's CSPRNG, and nothing weaker.
+    proc OAuthRandom {n} {
+        if {![llength [info commands ::tacky::omemo::random]]} {
+            error "no secure random source (the tackyomemo extension is not loaded)"
+        }
+        tacky::omemo::random $n
+    }
+
+    # RFC 4648 §5, unpadded (RFC 7636 §4.1, §4.2).
+    proc Base64Url {bytes} {
+        string map {+ - / _ = ""} [binary encode base64 $bytes]
     }
 
     # The device-link URI, one shape both ways:
@@ -723,6 +1209,7 @@ snit::type taco_account {
             -fast-token-count [dict get $row fast_token_count] \
             -fast-token-expiry [dict get $row fast_token_expiry] \
             -fast-token-invalidate [$self InvalidatePending $jid] \
+            -oauth-token [dict get $row oauth_token] \
             -tls-ca [$options(-taco) tlsCaFiles] \
             -tls-overrides [$self TlsOverrides $jid]
 

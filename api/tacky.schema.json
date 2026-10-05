@@ -12,6 +12,11 @@
         "fast_token_count": {"type": "int", "doc": "How many times the account's XEP-0484 FAST token has been presented (its last `count`); null when no token is held or it was never presented."},
         "host": {"type": "string", "doc": "A TCP endpoint named by hand (schema v8), for a server whose XMPP host is not its domain: the host dialled in place of the domain (\"\" for none), its port (a number; null or absent for the default, 5222 or 5223 under direct TLS) and `tls`, `starttls` or `direct`, \"\" meaning STARTTLS. The URL above outranks them; with all of them unset the backend looks the domain up (SRV) and falls back to the domain."},
         "jid": {"type": "jid"},
+        "oauth_client_id": {"type": "string", "doc": "The OAuth client id the account's tokens were issued to (XEP-0493; RFC 7591 registration or the host's); \"\" for none."},
+        "oauth_client_secret": {"type": "string", "doc": "The secret registration issued with oauth_client_id, sent with every token request (client_secret_post); \"\" for a public client."},
+        "oauth_refresh_token": {"type": "string", "doc": "The OAuth refresh token that renews oauth_token when the server refuses it (RFC 6749 §6); \"\" for none."},
+        "oauth_token": {"type": "string", "doc": "The OAuth 2.0 access token the account signs in with by OAUTHBEARER (XEP-0493), after a FAST token and before the password; \"\" for none. Forgotten when refused and not renewed."},
+        "oauth_token_endpoint": {"type": "string", "doc": "The RFC 6749 token endpoint that renews the OAuth token; \"\" for none."},
         "password": {"type": "string"},
         "port": {"type": "int"},
         "resource": {"type": "string"},
@@ -253,6 +258,23 @@
         "subscription": {"type": "string", "doc": "The roster item's, carried whole: `none`, `to`, `from`, `both`."},
         "unread": {"type": "int", "required": true},
         "unread_mentions": {"type": "int", "required": true}
+      }
+    },
+    "Client": {
+      "doc": "One client of the account as the server lists it (XEP-0494 `clients list`).",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "auth": {"type": "list<string>", "required": true, "doc": "How it signs in, the local names of the <auth/> children: `password`, `grant` (an authorization grant, e.g. OAuth; Prosody's `bearer-token`) and `fast` (FAST tokens)."},
+        "connected": {"type": "bool", "required": true, "doc": "Whether it is connected now."},
+        "device": {"type": "string", "doc": "The user agent's device name; \"\" when absent."},
+        "first_seen": {"type": "string", "doc": "ISO 8601 as the server sent it; \"\" when absent."},
+        "id": {"type": "string", "required": true, "doc": "The id `clients revoke` takes."},
+        "last_seen": {"type": "string", "doc": "ISO 8601 as the server sent it; \"\" when absent."},
+        "permission": {"type": "string", "doc": "`unrestricted|normal|restricted`; \"\" when the server sent none (Prosody sends none)."},
+        "software": {"type": "string", "doc": "The user agent's software name; \"\" when absent."},
+        "type": {"type": "string", "required": true, "doc": "`session` (signed in) or `access` (holds a grant only)."},
+        "uri": {"type": "string", "doc": "The user agent's software URI; \"\" when absent."}
       }
     },
     "ColorForReply": {
@@ -669,6 +691,15 @@
       "fields": {
         "mentions": {"type": "bool"},
         "muted": {"type": "bool"}
+      }
+    },
+    "OAuthBegin": {
+      "doc": "What `account oauth_begin` answers: the authorization URL to open in a browser and the state its redirect must bring back.",
+      "kind": "object",
+      "open": false,
+      "fields": {
+        "state": {"type": "string", "required": true},
+        "url": {"type": "string", "required": true}
       }
     },
     "Occupant": {
@@ -1152,7 +1183,7 @@
       "methods": {
         "add": {
           "kind": "notify",
-          "doc": "Create the account, or update its fields when it exists; with -token, the linked-device form (no password).",
+          "doc": "Create the account, or update its fields when it exists; with -token, the linked-device form, and with -oauth_token the OAuth form (no password either way).",
           "since": "0.18.0-alpha1",
           "hosts": ["desktop", "swift", "web"],
           "args": {
@@ -1160,7 +1191,12 @@
             "domain": {"type": "string", "required": false, "doc": "Accepted for old hosts and ignored: the domain is the JID's."},
             "fast_token": {"type": "string", "required": false, "doc": "A FAST token to store with the account."},
             "host": {"type": "string", "required": false, "doc": "A host to dial in place of the domain (the certificate is still the domain's)."},
-            "password": {"type": "string", "required": false, "doc": "The password; left out for a linked device, which signs in with -token."},
+            "oauth_client_id": {"type": "string", "required": false, "doc": "The OAuth form: the client id the tokens were issued to, for renewing them."},
+            "oauth_client_secret": {"type": "string", "required": false, "doc": "The OAuth form: the client's secret, when it is not a public client."},
+            "oauth_refresh_token": {"type": "string", "required": false, "doc": "The OAuth form: a refresh token that renews oauth_token when it is refused."},
+            "oauth_token": {"type": "string", "required": false, "doc": "The OAuth form (XEP-0493): an access token the host obtained itself, in place of the password."},
+            "oauth_token_endpoint": {"type": "string", "required": false, "doc": "The OAuth form: the token endpoint the refresh token is presented to."},
+            "password": {"type": "string", "required": false, "doc": "The password; left out for a linked device, which signs in with -token, or an OAuth one (-oauth_token)."},
             "port": {"type": "int|string", "required": false, "doc": "The TCP port; 5222, or 5223 under direct TLS, when left out or empty."},
             "tls": {"type": "string", "required": false, "doc": "`starttls` (the default) or `direct` (XEP-0368)."},
             "token": {"type": "string", "required": false, "doc": "The linked-device form: a FAST token in place of the password."},
@@ -1293,7 +1329,7 @@
         },
         "link_device": {
           "kind": "request",
-          "doc": "Ask the server for a token a second device can sign in with (XEP-0484), answered as {jid token ua mech ws uri}.",
+          "doc": "Ask the server for a token a second device can sign in with (XEP-0484), answered as {jid token ua mech ws uri}. Signs in with the password or the OAuth token the account holds.",
           "since": "0.18.0-alpha1",
           "hosts": ["desktop", "swift", "web"],
           "args": {
@@ -1325,6 +1361,33 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
           },
           "notes": "A plain method that returns its value to Tcl callers; a frame gets no answer."
+        },
+        "oauth_begin": {
+          "kind": "request",
+          "doc": "Start an OAuth sign-in (XEP-0493): learn the account's authorization server from its XMPP server (OAUTHBEARER discovery, RFC 8414 metadata), register this client there when needed (RFC 7591), and answer the authorization URL for the host to open in a browser, with a PKCE S256 challenge (RFC 7636) and a random state. The host brings the code and state the redirect carries to oauth_finish; one sign-in per account at a time, a new one replacing it. The account need not exist yet.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "client_name": {"type": "string", "required": false, "doc": "The client's name shown on the consent page; the installation's client name, else another.im."},
+            "client_uri": {"type": "string", "required": false, "doc": "The client's home page (https); https://another.im/ when left out."},
+            "redirect_uri": {"type": "string", "required": false, "doc": "Where the authorization server sends the code: a loopback http URL, a private scheme, or urn:ietf:wg:oauth:2.0:oob (the default), which shows the code for the user to copy."}
+          },
+          "reply": "OAuthBegin",
+          "notes": "Errors: the server offers no OAUTHBEARER, the metadata cannot be read or lacks an endpoint, client registration refused, timeout."
+        },
+        "oauth_finish": {
+          "kind": "request",
+          "doc": "Finish the OAuth sign-in oauth_begin started: check the state, exchange the code (with the PKCE verifier) for the account's tokens, store them (creating the account, with no password, when there is none) and sign in when the account is new or enabled. Answers the bare JID.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "code": {"type": "string", "required": true, "doc": "The authorization code the redirect carried."},
+            "state": {"type": "string", "required": true, "doc": "The state the redirect carried; must be the one oauth_begin answered."}
+          },
+          "reply": "string",
+          "notes": "Errors: no sign-in under way, the state does not match, the token endpoint refused the code."
         },
         "remove": {
           "kind": "notify",
@@ -2787,6 +2850,37 @@
             "jid": {"type": "jid", "required": true, "doc": "The JID the call is about (a contact, a room or a service, as the method says)."}
           },
           "reply": "string"
+        }
+      },
+      "events": {}
+    },
+    "clients": {
+      "doc": "XEP-0494 Client Access Management: the clients that signed in to the account or hold a grant to it, and revoking one. Asked in urn:xmpp:cam:0, and again in Prosody's xmpp:prosody.im/protocol/manage-clients when the server has no such service; neither advertises a disco feature.",
+      "scope": "account",
+      "tcl": ["lib/taco/modules/clients.tcl"],
+      "methods": {
+        "list": {
+          "kind": "request",
+          "doc": "The account's clients, as the server lists them.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "list<Client>",
+          "notes": "An error answer, or a server that speaks neither namespace, is the error."
+        },
+        "revoke": {
+          "kind": "request",
+          "doc": "Revoke a client's access: end its sessions and drop its grant and FAST tokens.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "id": {"type": "string", "required": true, "doc": "The client's id, from `clients list`."}
+          },
+          "reply": "string",
+          "notes": "\"\" on success. A client that signed in with the password cannot be revoked (<password-reset-required/>): the error says so, and that only a password change (`account change_password`) removes it."
         }
       },
       "events": {}

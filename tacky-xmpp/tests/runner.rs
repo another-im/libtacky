@@ -61,6 +61,7 @@ impl Harness {
                 username: "me".into(),
                 password: password.into(),
                 fast_token: None,
+                oauth_token: None,
             },
         );
         cfg.resource = Some("desk".into());
@@ -1103,6 +1104,7 @@ fn no_notify_runs_after_the_runner_is_dropped() {
                 username: "me".into(),
                 password: "secret".into(),
                 fast_token: None,
+                oauth_token: None,
             },
         );
         cfg.resource = Some("desk".into());

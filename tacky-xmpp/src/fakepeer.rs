@@ -20,6 +20,11 @@
 //! [`crate::transport::TlsTrust::extra_roots`], so the handshake is real and
 //! verification is on.
 //!
+//! It plays XEP-0493's OAuth mechanisms too ([`PeerConfig::offer_oauth`]):
+//! `OAUTHBEARER` as Prosody answers it -- a token it does not know, an empty
+//! one included, gets the RFC 7628 JSON challenge naming
+//! [`OAUTH_DISCOVERY_URL`], then `<failure/>` -- and ejabberd's `X-OAUTH2`.
+//!
 //! It is deliberately small and literal. It does not do PLAIN (the client
 //! refuses PLAIN in the clear anyway), and it answers one connection at a
 //! time.
@@ -47,6 +52,10 @@ use crate::stream::{
 /// The salt the peer hands an XEP-0480 upgrade task.
 const UPGRADE_SALT: &[u8] = b"upgrade-salt-for-tests";
 use crate::xmlstream::{Framing, Incoming, NS_FRAMING, NS_STREAM, Reader};
+
+/// The `openid-configuration` the peer's RFC 7628 error challenge names:
+/// where Prosody's mod_http_oauth2 serves its metadata.
+pub const OAUTH_DISCOVERY_URL: &str = "https://example.test/.well-known/oauth-authorization-server";
 
 /// The STARTTLS namespace, which the peer offers and answers.
 pub const NS_TLS: &str = "urn:ietf:params:xml:ns:xmpp-tls";
@@ -205,6 +214,13 @@ pub struct PeerConfig {
     /// `<continue/>` naming it, the task's salt, and a `<success/>` once the
     /// salted password the client sends is the one the peer computes.
     pub offer_upgrades: Vec<String>,
+    /// The OAuth mechanisms to offer (XEP-0493), `OAUTHBEARER` and/or
+    /// `X-OAUTH2`, in the RFC 6120 list and in the SASL2 one alike. A
+    /// SASL2 login with either is answered as a password login is: with the
+    /// FAST token it asked for, when [`PeerConfig::offer_fast`] is on.
+    pub offer_oauth: Vec<String>,
+    /// The OAuth access tokens the peer accepts for its one account.
+    pub oauth_tokens: Vec<String>,
 }
 
 impl Default for PeerConfig {
@@ -235,6 +251,8 @@ impl Default for PeerConfig {
             channel_binding_types: None,
             rotate_tokens: false,
             offer_upgrades: Vec::new(),
+            offer_oauth: Vec::new(),
+            oauth_tokens: Vec::new(),
         }
     }
 }
@@ -296,6 +314,15 @@ pub enum PeerEvent {
         count: Option<u32>,
         /// A FAST token was requested, for this mechanism.
         request_token: Option<String>,
+    },
+    /// The client presented an OAuth token, over SASL2 or RFC 6120 SASL.
+    OAuth {
+        /// `OAUTHBEARER` or `X-OAUTH2`.
+        mechanism: String,
+        /// The token as sent: empty for a discovery dial.
+        token: String,
+        /// `OAUTHBEARER`'s GS2 `a=`, X-OAUTH2's username.
+        authzid: Option<String>,
     },
     /// The peer issued this FAST token in a `<success/>`.
     TokenIssued(String),
@@ -558,6 +585,9 @@ enum Phase {
     /// The same, inside SASL2: the proof comes as `<response
     /// xmlns='urn:xmpp:sasl:2'/>` and the answer is a SASL2 `<success/>`.
     Sasl2ScramFinal,
+    /// RFC 7628's error challenge sent, waiting for the client's ^A to
+    /// answer it with `<failure/>`.
+    OAuthError,
     /// SCRAM done inside SASL2, `<continue/>` sent for an upgrade task:
     /// waiting for `<next/>`, then for the task's answer.
     Sasl2Task,
@@ -820,8 +850,9 @@ fn serve_one(
                             // seeing it offered would have nothing to bind.
                             let plus = sock.tls().is_some();
                             feats.push_str(&format!(
-                                "<mechanisms xmlns='{NS_SASL}'>{}<mechanism>SCRAM-SHA-256</mechanism></mechanisms>",
-                                scram_plus_mechanism(plus)
+                                "<mechanisms xmlns='{NS_SASL}'>{}<mechanism>SCRAM-SHA-256</mechanism>{}</mechanisms>",
+                                scram_plus_mechanism(plus),
+                                oauth_mechanisms(&shared.cfg)
                             ));
                             if shared.cfg.offer_sasl2 {
                                 feats.push_str(&sasl2_feature(&shared.cfg, plus));
@@ -925,7 +956,28 @@ fn serve_one(
                                 ));
                                 continue;
                             }
-                            let Some(bindings) = scram_binding(el.attr("mechanism").unwrap_or(""), &sock, &shared.cfg)
+                            let mechanism = el.attr("mechanism").unwrap_or("");
+                            if shared.cfg.offer_oauth.iter().any(|m| m == mechanism) {
+                                let initial = BASE64_STANDARD.decode(el.text().trim()).unwrap_or_default();
+                                match check_oauth(&shared.cfg, mechanism, &initial, events) {
+                                    OAuthVerdict::Ok => {
+                                        out!(format!("<success xmlns='{NS_SASL}'/>"));
+                                        let _ = events.send(PeerEvent::Authenticated);
+                                        reader.reset();
+                                        phase = Phase::AuthDone;
+                                        break;
+                                    }
+                                    OAuthVerdict::Challenge(c) => {
+                                        out!(format!("<challenge xmlns='{NS_SASL}'>{c}</challenge>"));
+                                        phase = Phase::OAuthError;
+                                    }
+                                    OAuthVerdict::Refused => {
+                                        out!(format!("<failure xmlns='{NS_SASL}'><not-authorized/></failure>"));
+                                    }
+                                }
+                                continue;
+                            }
+                            let Some(bindings) = scram_binding(mechanism, &sock, &shared.cfg)
                             else {
                                 out!(format!("<failure xmlns='{NS_SASL}'><invalid-mechanism/></failure>"));
                                 continue;
@@ -1020,6 +1072,30 @@ fn serve_one(
                                 }
                                 continue;
                             }
+                            if shared.cfg.offer_oauth.contains(&mechanism) {
+                                match check_oauth(&shared.cfg, &mechanism, &initial, events) {
+                                    OAuthVerdict::Ok => {
+                                        let (xml, feats, next) = finish_sasl2(
+                                            shared, &req, &[], framing, &mut sid, &mut sm, &mut sm_on, events,
+                                        );
+                                        out!(xml);
+                                        if let Some(f) = feats {
+                                            out!(f);
+                                        }
+                                        phase = next;
+                                    }
+                                    OAuthVerdict::Challenge(c) => {
+                                        out!(format!("<challenge xmlns='{NS_SASL2}'>{c}</challenge>"));
+                                        phase = Phase::OAuthError;
+                                    }
+                                    OAuthVerdict::Refused => {
+                                        out!(format!(
+                                            "<failure xmlns='{NS_SASL2}'><not-authorized xmlns='{NS_SASL}'/></failure>"
+                                        ));
+                                    }
+                                }
+                                continue;
+                            }
                             if mechanism.starts_with("HT-SHA-256-") && shared.cfg.offer_fast {
                                 // `authcid NUL HMAC(token, "Initiator" || cb)`:
                                 // find the token that produces this proof
@@ -1065,6 +1141,18 @@ fn serve_one(
                             out!(format!(
                                 "<failure xmlns='{NS_SASL2}'><invalid-mechanism xmlns='{NS_SASL}'/></failure>"
                             ));
+                        }
+                        // RFC 7628 §3.2.3: the client's ^A, and the failure
+                        // the challenge announced.
+                        Phase::OAuthError if el.is("response", NS_SASL2) => {
+                            out!(format!(
+                                "<failure xmlns='{NS_SASL2}'><not-authorized xmlns='{NS_SASL}'/></failure>"
+                            ));
+                            phase = Phase::PreAuth;
+                        }
+                        Phase::OAuthError if el.is("response", NS_SASL) => {
+                            out!(format!("<failure xmlns='{NS_SASL}'><not-authorized/></failure>"));
+                            phase = Phase::PreAuth;
                         }
                         Phase::Sasl2ScramFinal if el.is("response", NS_SASL2) => {
                             let final_msg = BASE64_STANDARD.decode(el.text().trim()).unwrap_or_default();
@@ -1576,10 +1664,60 @@ fn sasl2_feature(cfg: &PeerConfig, plus: bool) -> String {
         ));
     }
     format!(
-        "<authentication xmlns='{NS_SASL2}'>{}<mechanism>SCRAM-SHA-256</mechanism>{upgrades}\
+        "<authentication xmlns='{NS_SASL2}'>{}<mechanism>SCRAM-SHA-256</mechanism>{}{upgrades}\
          <inline>{inline}</inline></authentication>",
-        scram_plus_mechanism(plus)
+        scram_plus_mechanism(plus),
+        oauth_mechanisms(cfg)
     )
+}
+
+/// The `<mechanism/>`s for [`PeerConfig::offer_oauth`].
+fn oauth_mechanisms(cfg: &PeerConfig) -> String {
+    cfg.offer_oauth.iter().map(|m| format!("<mechanism>{m}</mechanism>")).collect()
+}
+
+/// What the peer makes of an OAuth initial response.
+enum OAuthVerdict {
+    /// A token it accepts.
+    Ok,
+    /// RFC 7628's error challenge, base64, for an `OAUTHBEARER` token it
+    /// does not know.
+    Challenge(String),
+    /// An `X-OAUTH2` token it does not know, or a malformed message.
+    Refused,
+}
+
+/// Read an OAuth initial response the way Prosody (`OAUTHBEARER`:
+/// `n,a=<authzid>,^Aauth=Bearer <token>^A^A`) and ejabberd (`X-OAUTH2`:
+/// `NUL user NUL token`) do, and judge the token.
+fn check_oauth(cfg: &PeerConfig, mechanism: &str, initial: &[u8], events: &Sender<PeerEvent>) -> OAuthVerdict {
+    let text = String::from_utf8_lossy(initial);
+    let (token, authzid) = if mechanism == "OAUTHBEARER" {
+        let Some(rest) = text.strip_suffix("\x01\x01") else { return OAuthVerdict::Refused };
+        let Some((gs2, kv)) = rest.split_once('\x01') else { return OAuthVerdict::Refused };
+        let authzid = gs2.strip_prefix("n,a=").and_then(|a| a.strip_suffix(',')).map(str::to_owned);
+        let Some(auth) = kv.split('\x01').find_map(|p| p.strip_prefix("auth=")) else {
+            return OAuthVerdict::Refused;
+        };
+        (auth.strip_prefix("Bearer ").unwrap_or_default().to_owned(), authzid)
+    } else {
+        let mut parts = text.split('\0').skip(1);
+        let user = parts.next().unwrap_or_default().to_owned();
+        let token = parts.next().unwrap_or_default().to_owned();
+        if user != cfg.username {
+            return OAuthVerdict::Refused;
+        }
+        (token, Some(user))
+    };
+    let _ = events.send(PeerEvent::OAuth { mechanism: mechanism.to_owned(), token: token.clone(), authzid });
+    if !token.is_empty() && cfg.oauth_tokens.contains(&token) {
+        return OAuthVerdict::Ok;
+    }
+    if mechanism == "OAUTHBEARER" {
+        let json = format!(r#"{{"status":"invalid_token","openid-configuration":"{OAUTH_DISCOVERY_URL}"}}"#);
+        return OAuthVerdict::Challenge(BASE64_STANDARD.encode(json));
+    }
+    OAuthVerdict::Refused
 }
 
 /// The `<mechanism>SCRAM-SHA-256-PLUS</mechanism>` a TLS socket offers first,

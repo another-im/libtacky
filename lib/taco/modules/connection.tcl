@@ -188,6 +188,24 @@
 #                          past its expiry, or invalidated
 #   -onfasttokenused cmd   Called with the token and the count it was just
 #                          presented with, for the host to store beside it
+#   -oauth-token t         XEP-0493: an OAuth 2.0 access token (RFC 6750
+#                          bearer) to sign in with by OAUTHBEARER (RFC 7628;
+#                          X-OAUTH2 on ejabberd), tried after the FAST token
+#                          and before the password, which may then be "".
+#                          Cleared when `oauth_token_rejected` says it died.
+#   -oauth-discover 0|1    Dial only to learn where the server's
+#                          authorization server is: OAUTHBEARER with an empty
+#                          token, whose failure (RFC 7628 §3.2.2) names the
+#                          RFC 8414 metadata URL; `oauth_discovery` reports
+#                          it, and the auth error the session then ends with
+#                          ("...OAuth discovery complete...") is expected, so it
+#                          reaches neither -onautherror nor <AuthError>
+#                          (account.tcl oauth_begin).
+#   -onoauthdiscovery cmd  Called with the metadata URL and the scope the
+#                          server suggested ("" for none)
+#   -onoauthtokenrejected cmd  Called with the condition when the server
+#                          refused -oauth-token; the session falls back to
+#                          the password when it has one
 #   inline                 conn only: what XEP-0386 Bind 2 enabled inside the
 #                          authentication on the current session
 #                          (urn:xmpp:carbons:2, urn:xmpp:sm:3); {} on the
@@ -266,11 +284,12 @@ package require json::write
 #   {type log level L text T}
 #   {type fast_token token T mechanism M expiry E}
 #   {type fast_token_rejected condition C token T}  {type fast_token_used count N}
+#   {type oauth_discovery url U scope S}  {type oauth_token_rejected condition C}
 #   {type certificate_untrusted host H reason R sha256 S subject S issuer I
 #         not_before N not_after N detail D}
 # -- the core's State, Ready, Stanza, Acked, ConnError, Disconnected,
 # AuthError, Log and the xmpp Event FastToken / FastTokenRejected / FastTokenUsed /
-# CertificateUntrusted, field for
+# OAuthDiscovery / OAuthTokenRejected / CertificateUntrusted, field for
 # field. A core error reply raises with -errorcode {ATCL tackycore 1 ERROR};
 # an unknown session handle with {ATCL tackycore -1 BAD_HANDLE}.
 namespace eval ::tacky::session {
@@ -474,6 +493,8 @@ proc ::tacky::session::OnFrame {core frame} {
                 xmpp/FastToken         { set ev [dict create type fast_token {*}[dict get $a args]] }
                 xmpp/FastTokenRejected { set ev [dict create type fast_token_rejected {*}[dict get $a args]] }
                 xmpp/FastTokenUsed     { set ev [dict create type fast_token_used {*}[dict get $a args]] }
+                xmpp/OAuthDiscovery    { set ev [dict create type oauth_discovery {*}[dict get $a args]] }
+                xmpp/OAuthTokenRejected { set ev [dict create type oauth_token_rejected {*}[dict get $a args]] }
                 xmpp/CertificateUntrusted { set ev [dict create type certificate_untrusted {*}[dict get $a args]] }
                 xmpp/Console           { set ev [dict create type console {*}[dict get $a args]] }
                 default return
@@ -697,6 +718,11 @@ snit::type conn {
     option -onfasttokenrejected -default ""
     # Called with the token and the count it was presented with
     option -onfasttokenused -default ""
+    # XEP-0493; see the header.
+    option -oauth-token -default ""
+    option -oauth-discover -default 0
+    option -onoauthdiscovery -default ""
+    option -onoauthtokenrejected -default ""
 
     # Called after auth + bind + SM are complete; receives boolean (0=fresh, 1=resumed)
     option -onready -default ""
@@ -892,6 +918,11 @@ snit::type conn {
             }
             set endpoint [list -host $dial -port $port -tls $tls]
         }
+        # Only when set, so a session that uses neither takes the settings
+        # an older extension knows.
+        set oauth {}
+        if {$options(-oauth-token) ne ""} { lappend oauth -oauth-token $options(-oauth-token) }
+        if {$options(-oauth-discover)} { lappend oauth -oauth-discover 1 }
         tacky::session::configure [$self Handle] \
             -domain $options(-host) {*}$endpoint \
             -username $options(-username) -password $options(-password) \
@@ -915,7 +946,8 @@ snit::type conn {
             -fast-token-count $options(-fast-token-count) \
             -fast-token-expiry $options(-fast-token-expiry) \
             -fast-token-invalidate $options(-fast-token-invalidate) \
-            -fast-request-mechanism $options(-fast-request-mechanism)
+            -fast-request-mechanism $options(-fast-request-mechanism) \
+            {*}$oauth
         set Configured 1
     }
 
@@ -1240,6 +1272,28 @@ snit::type conn {
                     {*}$options(-onfasttokenused) $options(-fast-token) $count
                 }
             }
+            oauth_discovery {
+                # The server named its authorization server (XEP-0493);
+                # the session ends with an auth error behind this, which
+                # auth_error below keeps to itself.
+                set scope ""
+                if {[dict exists $ev scope]} { set scope [dict get $ev scope] }
+                jlog inform "OAuth authorization server: [dict get $ev url]"
+                if {$options(-onoauthdiscovery) ne ""} {
+                    {*}$options(-onoauthdiscovery) [dict get $ev url] $scope
+                }
+            }
+            oauth_token_rejected {
+                # The session has dropped the token (and fallen back to the
+                # password when it has one); so does the next `connect`.
+                set condition ""
+                if {[dict exists $ev condition]} { set condition [dict get $ev condition] }
+                set options(-oauth-token) ""
+                jlog warn "OAuth token refused ($condition)"
+                if {$options(-onoauthtokenrejected) ne ""} {
+                    {*}$options(-onoauthtokenrejected) $condition
+                }
+            }
             certificate_untrusted {
                 # The server's certificate was refused (CERTPIN); the failure
                 # it caused follows as a conn_error or a disconnected. The
@@ -1283,6 +1337,12 @@ snit::type conn {
                 if {[dict get $ev condition] eq "conflict" && $options(-onresourceconflict) ne ""} {
                     jlog inform "resource conflict; asking for another resource"
                     {*}$options(-onresourceconflict)
+                    return
+                }
+                # The end of a discovery dial is the way it ends, not a failure
+                # ("authentication failed: OAuth discovery complete: ...").
+                if {$options(-oauth-discover) && [string match "*OAuth discovery complete*" $msg]} {
+                    jlog debug $msg
                     return
                 }
                 # Louder than a transport error: nothing retries this one.

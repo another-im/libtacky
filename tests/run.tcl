@@ -84,10 +84,12 @@ if {$integration} {
 # name arrives in the environment because tcltest parses argv itself and rejects
 # a bare filename with "missing value for option".
 set child [file join [file dirname [file normalize [info nameofexecutable]]] ""]
-# Named per process: two runners in one checkout (a second terminal, a
+# Named per process and start: two runners in one checkout (a second terminal, a
 # concurrent build's test step) otherwise write the same file, and every suite
 # the later one starts after the earlier one deletes it reports "no result".
-set childScript [file join $here .run-one-[pid].tcl]
+# The pid alone is not enough: two runners in two containers of the same
+# checkout (a unit run beside an integration run) are both pid 2 under --init.
+set childScript [file join $here .run-one-[pid]-[clock microseconds].tcl]
 set f [open $childScript w]
 puts $f {
     set ::argv {}; set ::argc 0

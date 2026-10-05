@@ -152,6 +152,10 @@ check "an empty count, expiry or invalidate is none" {![dict exists [settings -d
     && ![dict exists [settings -domain d -fast-token tok -fast-token-mechanism M -fast-token-expiry ""] fast_token_expiry]
     && ![dict exists [settings -domain d -fast-token tok -fast-token-mechanism M] fast_token_invalidate]}
 check "a count that is not one is refused" {[errname {tacky::core settings -domain d -fast-token-count -1}] eq "ARG" && [errname {tacky::core settings -domain d -fast-token-count 4294967296}] eq "ARG" && [errname {tacky::core settings -domain d -fast-token-count x}] eq "TCL"}
+check "an OAuth token and a discovery dial land in the object, and empty is none" {[dict get [settings -domain d -oauth-token bearer1] oauth_token] eq "bearer1"
+    && [dict get [settings -domain d -oauth-discover 1] oauth_discover] eq "true"
+    && ![dict exists [settings -domain d -oauth-token "" -oauth-discover 0] oauth_token]
+    && ![dict exists [settings -domain d -oauth-discover 0] oauth_discover]}
 check "a FAST option nobody knows is still an ARG error" {[errname {tacky::core settings -domain example.test -fast-tokn x}] eq "ARG"}
 check "unknown option is ARG and named" {[errname {tacky::core settings -domain d -frob 1}] eq "ARG" && [string match {*unknown option -frob*} [errmsg {tacky::core settings -domain d -frob 1}]]}
 check "-port 0 is out of range" {[errname {tacky::core settings -domain d -port 0}] eq "ARG"}

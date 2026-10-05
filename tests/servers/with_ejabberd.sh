@@ -5,6 +5,16 @@
 # Run from the libtacky root. Needs podman or docker; nothing needs
 # root (see _lib.sh). Starts MySQL beside ejabberd, as the legacy
 # script did, so mod_mam runs on the SQL backend it is deployed with.
+#
+# Sign-in (2026-10-05). SASL2 (XEP-0388) and Bind 2 (XEP-0386) are built
+# into ejabberd's c2s and need no module; mod_auth_fast adds XEP-0484 FAST
+# (HT-SHA-256-NONE/-UNIQ/-ENDP/-EXPR inside the SASL2 offer). OAuth is
+# ejabberd's own: ejabberd_oauth serves /oauth/ on 5280 and the tokens it
+# issues sign in by the X-OAUTH2 SASL mechanism. ejabberd implements
+# neither OAUTHBEARER (RFC 7628, XEP-0493) nor RFC 8414 metadata, RFC 7591
+# registration nor XEP-0494 Client Access Management: the suites for those
+# are Prosody's (`notEjabberd`), and the one OAuth test here signs in with
+# a token minted at start-up (XMPP_OAUTH_TOKEN, below).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -15,7 +25,7 @@ source "${SCRIPT_DIR}/_lib.sh"
 DISPLAY_NAME="ejabberd"
 IMAGE="ghcr.io/processone/ejabberd:latest"
 MYSQL_IMAGE="docker.io/library/mysql:8.0"
-MAX_WAIT=50
+MAX_WAIT=90
 INTERVAL=2
 CONTAINER_NAME="ejabberd-test-$$"
 MYSQL_CONTAINER_NAME="ejabberd-mysql-$$"
@@ -31,9 +41,14 @@ export XMPP_SERVER="ejabberd"
 
 # ─── Callbacks ───────────────────────────────────────────────────────────────
 
+# "is running in that node", not "started": ejabberd 26.09 answers "The node
+# ejabberd@localhost is starting with status: started / ejabberd is not
+# running in that node" while its applications are still coming up, and the
+# old grep took that for ready (users were then registered against a node
+# that dropped them, now and then).
 _check_ready() {
-  "$CTR" exec "${CONTAINER_NAME}" \
-    ejabberdctl status 2>/dev/null | grep -q "started"
+  timeout 20 "$CTR" exec "${CONTAINER_NAME}" \
+    ejabberdctl status 2>/dev/null | grep -q "is running in that node"
 }
 
 _register_user() {
@@ -96,8 +111,14 @@ listen:
       /admin: ejabberd_web_admin
       /api: mod_http_api
       /bosh: mod_bosh
+      /oauth: ejabberd_oauth
 
 s2s_use_starttls: optional
+
+# ejabberd_oauth (see the header): anyone may be issued a token, and a
+# client id is not checked against a registered client.
+oauth_access: all
+oauth_client_id_check: allow
 
 acl:
   local:
@@ -137,6 +158,8 @@ shaper_rules:
 modules:
   mod_adhoc: {}
   mod_admin_extra: {}
+  # XEP-0484 FAST, offered inside SASL2 (see the header).
+  mod_auth_fast: {}
   # mod_blocking stores its list as a privacy list; ejabberd refuses to
   # start with the one and not the other.
   mod_blocking: {}
@@ -259,5 +282,21 @@ lib_pull_image "$IMAGE"
 
 lib_wait_for_ready "$DISPLAY_NAME" "$MAX_WAIT" "$INTERVAL" _check_ready "$CONTAINER_NAME"
 lib_create_users "$CONTAINER_NAME" _register_user
+
+# An OAuth token for test@, minted here because the suites cannot: they run
+# inside the build image (in_image.sh), which has no podman and so no
+# ejabberdctl, and ejabberd has no RFC 7591 registration or authorization
+# page a test could drive instead. sasl_auth is the scope X-OAUTH2 sign-in
+# needs. in_image.sh passes XMPP_OAUTH_TOKEN through; EJABBERD_CONTAINER is
+# for a command run on the host.
+export EJABBERD_CONTAINER="$CONTAINER_NAME"
+XMPP_OAUTH_TOKEN=$("$CTR" exec "$CONTAINER_NAME" \
+  ejabberdctl oauth_issue_token "test@${DOMAIN}" 3600 sasl_auth 2>/dev/null \
+  | awk '{print $1; exit}')
+export XMPP_OAUTH_TOKEN
+if [ -z "$XMPP_OAUTH_TOKEN" ]; then
+  echo "WARNING: ejabberdctl oauth_issue_token gave no token; the X-OAUTH2 test will fail" >&2
+fi
+
 lib_banner "$DISPLAY_NAME"
 lib_run_command "$@"

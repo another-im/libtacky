@@ -1,0 +1,402 @@
+# OAuth sign-in (XEP-0493; account.tcl's OAuth): the token columns and the
+# `add -oauth_token` form, the connection configured from them, a refused
+# token renewed with the refresh token, `link_device` from a token-only
+# account, and `oauth_begin` / `oauth_finish` end to end -- the discovery
+# dial over the recording stand-in for the session, the authorization
+# server's RFC 8414 metadata, RFC 7591 registration and token endpoint
+# served by an in-process HTTP server on 127.0.0.1. OAUTHBEARER itself is
+# Rust's and is tested in tacky-xmpp.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+package require tacky::mocksession
+package require json
+package require sha256
+
+# --- the authorization server -------------------------------------------------
+#
+# ::_routes maps a path to {status body}; every request is recorded in
+# ::_seen as {method path body}.
+
+proc srv_start {} {
+    set ::_seen {}
+    set ::_conns {}
+    set srv [socket -server srv_accept -myaddr 127.0.0.1 0]
+    set ::_port [lindex [fconfigure $srv -sockname] 2]
+    set base http://127.0.0.1:$::_port
+    set ::_routes [dict create \
+        /meta [list "200 OK" [subst {{"issuer":"$base","authorization_endpoint":"$base/authorize?x=1","token_endpoint":"$base/token","registration_endpoint":"$base/register","code_challenge_methods_supported":\["S256"\]}}]] \
+        /register {"201 Created" {{"client_id":"cid-1","client_secret":"cs-1","client_id_issued_at":1}}} \
+        /token {"200 OK" {{"access_token":"AT1","refresh_token":"RT1","token_type":"bearer","expires_in":3600}}}]
+    return $srv
+}
+proc srv_stop {srv} {
+    foreach c $::_conns { catch {close $c} }
+    catch {close $srv}
+}
+proc srv_accept {ch addr port} {
+    lappend ::_conns $ch
+    set ::_buf($ch) ""
+    fconfigure $ch -translation binary -blocking 0
+    fileevent $ch readable [list srv_read $ch]
+}
+proc srv_read {ch} {
+    append ::_buf($ch) [read $ch]
+    if {[eof $ch]} { catch {close $ch}; return }
+    set d $::_buf($ch)
+    set i [string first "\r\n\r\n" $d]
+    if {$i < 0} return
+    set head [string range $d 0 $i-1]
+    set body [string range $d $i+4 end]
+    regexp {^(\S+) (\S+)} $head -> method path
+    set clen 0
+    regexp -nocase {Content-Length: (\d+)} $head -> clen
+    if {[string length $body] < $clen} return
+    fileevent $ch readable {}
+    set body [string range $body 0 $clen-1]
+    set path [lindex [split $path ?] 0]
+    lappend ::_seen [list $method $path $body]
+    if {[dict exists $::_routes $path]} {
+        lassign [dict get $::_routes $path] status reply
+    } else {
+        lassign {"404 Not Found" {}} status reply
+    }
+    puts -nonewline $ch "HTTP/1.1 $status\r\nContent-Type: application/json\r\nContent-Length: [string length $reply]\r\nConnection: close\r\n\r\n$reply"
+    flush $ch
+    catch {close $ch}
+}
+
+# The requests made to a path, as {method body}.
+proc seen {path} {
+    set out {}
+    foreach s $::_seen {
+        if {[lindex $s 1] eq $path} { lappend out [list [lindex $s 0] [lindex $s 2]] }
+    }
+    return $out
+}
+
+# A query string or form body as a dict, its values decoded.
+proc qparse {q} {
+    set out {}
+    foreach pair [split $q &] {
+        lassign [split $pair =] k v
+        dict set out $k [encoding convertfrom utf-8 [binary format a* \
+            [subst -nocommands -novariables [regsub -all {%([0-9A-Fa-f]{2})} $v {\\x\1}]]]]
+    }
+    return $out
+}
+
+proc s256 {verifier} {
+    string map {+ - / _ = ""} [binary encode base64 [::sha2::sha256 -bin $verifier]]
+}
+
+proc until {script {ms 5000}} {
+    set deadline [expr {[clock milliseconds] + $ms}]
+    while {![uplevel 1 [list expr $script]]} {
+        if {[clock milliseconds] > $deadline} { return 0 }
+        after 20 {set ::_tick 1}
+        vwait ::_tick
+    }
+    return 1
+}
+
+# Start oauth_begin for $jid, recording its answer in ::_begin or its
+# failure in ::_begin_error; returns the discovery session's handle.
+proc begin {jid args} {
+    set ::_begin ""
+    set ::_begin_error ""
+    tacky account oauth_begin -acc $jid {*}$args \
+        -command {apply {{r} {set ::_begin $r}}} \
+        -onerror {apply {{m} {set ::_begin_error $m}}}
+    return [mocksession::last]
+}
+
+# The discovery dial learns the metadata URL, and oauth_begin answers.
+proc discover {h {scope ""}} {
+    mocksession::event $h [list type oauth_discovery url http://127.0.0.1:$::_port/meta scope $scope]
+    mocksession::event $h {type auth_error reason {authentication failed: OAuth discovery complete: the server answered not-authorized} condition not-authorized}
+    until {$::_begin ne "" || $::_begin_error ne ""}
+}
+
+set flow {
+    -modes direct
+    -setup {
+        mocksession::install
+        set ::srv [srv_start]
+    }
+    -cleanup {
+        srv_stop $::srv
+        mocksession::uninstall
+    }
+}
+
+# --- the columns and the add form ---------------------------------------------
+
+tacky_test oauth-add-token-form {add -oauth_token stores the token, refresh token, endpoint and client id, and no password} \
+    -modes direct \
+    -body {
+        tacky account add -acc o@example.com -oauth_token AT -oauth_refresh_token RT \
+            -oauth_token_endpoint https://auth.example/token -oauth_client_id cid
+        set d [wait_call tacky account get -acc o@example.com]
+        list [dict get $d oauth_token] [dict get $d oauth_refresh_token] \
+            [dict get $d oauth_token_endpoint] [dict get $d oauth_client_id] [dict get $d password]
+    } -result {AT RT https://auth.example/token cid {}}
+
+tacky_test oauth-columns-default-empty {a password account has no OAuth token, refresh token, endpoint or client id} \
+    -modes direct \
+    -body {
+        tacky account add -acc user@example.com -password secret
+        set d [wait_call tacky account get -acc user@example.com]
+        list [dict get $d oauth_token] [dict get $d oauth_refresh_token] \
+            [dict get $d oauth_token_endpoint] [dict get $d oauth_client_id]
+    } -result {{} {} {} {}}
+
+tacky_test oauth-enable-hands-the-token-to-the-connection {enable configures the client with the row's OAuth token} \
+    -modes direct -mock conn \
+    -body {
+        tacky account add -acc o@example.com -oauth_token AT
+        tacky account enable -acc o@example.com
+        set c [tacky client o@example.com]
+        list [$c cget -oauth-token] [$c cget -password]
+    } -result {AT {}}
+
+# --- a refused token ---------------------------------------------------------------
+
+tacky_test oauth-refused-token-is-renewed-once {a refused token is renewed at the token endpoint with the refresh token, stored and dialled with; refused again, it is forgotten} \
+    -modes direct -mock conn \
+    -setup { set ::srv [srv_start] } -cleanup { srv_stop $::srv } \
+    -body {
+        dict set ::_routes /token {"200 OK" {{"access_token":"AT2","refresh_token":"RT2"}}}
+        tacky account add -acc o@example.com -oauth_token AT -oauth_refresh_token RT \
+            -oauth_token_endpoint http://127.0.0.1:$::_port/token -oauth_client_id cid \
+            -oauth_client_secret cs
+        tacky account enable -acc o@example.com
+        set c [tacky client o@example.com]
+        $c.conn fire_oauth_token_rejected
+        until {[wait_call tacky account get -acc o@example.com -field oauth_token] eq "AT2"}
+        set d [wait_call tacky account get -acc o@example.com]
+        set renewed [list [dict get $d oauth_token] [dict get $d oauth_refresh_token] [$c cget -oauth-token]]
+        set form [qparse [lindex [seen /token] 0 1]]
+        $c.conn fire_oauth_token_rejected
+        list {*}$renewed [dict get $form grant_type] [dict get $form refresh_token] \
+            [dict get $form client_id] [dict get $form client_secret] [lindex [seen /token] 0 0] \
+            [wait_call tacky account get -acc o@example.com -field oauth_token] [llength [seen /token]]
+    } -result {AT2 RT2 AT2 refresh_token RT cid cs POST {} 1}
+
+tacky_test oauth-a-renewed-token-is-renewed-again-after-a-sign-in {once the account has come up, a later refusal of the renewed token is renewed in its turn; a sign-in left up by the password is not torn down for it} \
+    -modes direct -mock conn \
+    -setup { set ::srv [srv_start] } -cleanup { srv_stop $::srv } \
+    -body {
+        dict set ::_routes /token {"200 OK" {{"access_token":"AT2","refresh_token":"RT2"}}}
+        tacky account add -acc o@example.com -password secret -oauth_token AT -oauth_refresh_token RT \
+            -oauth_token_endpoint http://127.0.0.1:$::_port/token -oauth_client_id cid
+        tacky account enable -acc o@example.com
+        set c [tacky client o@example.com]
+        $c.conn fire_oauth_token_rejected
+        until {[wait_call tacky account get -acc o@example.com -field oauth_token] eq "AT2"}
+        $c.conn configure -bound-jid o@example.com/r
+        $c.conn fire_ready 0
+        set ::_connects 0
+        trace add execution $c.conn enter {apply {{cmd op} {
+            if {[lindex $cmd 1] eq "connect"} { incr ::_connects }
+        }}}
+        dict set ::_routes /token {"200 OK" {{"access_token":"AT3"}}}
+        $c.conn fire_oauth_token_rejected
+        until {[wait_call tacky account get -acc o@example.com -field oauth_token] eq "AT3"}
+        set form [qparse [lindex [seen /token] 1 1]]
+        list [wait_call tacky account get -acc o@example.com -field oauth_token] \
+            [dict get $form refresh_token] [dict exists $form client_secret] \
+            [llength [seen /token]] $::_connects [$c cget -oauth-token]
+    } -result {AT3 RT2 0 2 0 AT3}
+
+tacky_test oauth-refused-token-without-refresh-is-forgotten {a refused token with no refresh token is forgotten and the account kept} \
+    -modes direct -mock conn \
+    -body {
+        tacky account add -acc o@example.com -oauth_token AT
+        tacky account enable -acc o@example.com
+        [tacky client o@example.com].conn fire_oauth_token_rejected
+        list [wait_call tacky account get -acc o@example.com -field oauth_token] \
+            [wait_call tacky account exists -acc o@example.com]
+    } -result {{} 1}
+
+tacky_test oauth-a-failed-renewal-forgets-the-token {a token endpoint that refuses the refresh leaves the account without its access token} \
+    -modes direct -mock conn \
+    -setup { set ::srv [srv_start] } -cleanup { srv_stop $::srv } \
+    -body {
+        dict set ::_routes /token {"400 Bad Request" {{"error":"invalid_grant"}}}
+        tacky account add -acc o@example.com -oauth_token AT -oauth_refresh_token RT \
+            -oauth_token_endpoint http://127.0.0.1:$::_port/token -oauth_client_id cid
+        tacky account enable -acc o@example.com
+        [tacky client o@example.com].conn fire_oauth_token_rejected
+        until {[wait_call tacky account get -acc o@example.com -field oauth_token] eq ""}
+        list [wait_call tacky account get -acc o@example.com -field oauth_token] [llength [seen /token]]
+    } -result {{} 1}
+
+# --- link_device from a token-only account -----------------------------------------
+
+tacky_test oauth-link-device-dials-with-the-token {an account with an OAuth token and no password links a device, its link session signing in with the token} \
+    -modes direct \
+    -setup { mocksession::install } -cleanup { mocksession::uninstall } \
+    -body {
+        tacky account add -acc o@example.com -oauth_token AT
+        tacky account link_device -acc o@example.com \
+            -command {apply {{r} {}}} -onerror {apply {{m} {set ::_link_error $m}}}
+        array set cfg [mocksession::config [mocksession::last]]
+        list $cfg(-oauth-token) $cfg(-password) $cfg(-fast-request-mechanism)
+    } -result {AT {} HT-SHA-256-NONE}
+
+# --- oauth_begin --------------------------------------------------------------------
+
+tacky_test oauth-begin-discovers-registers-and-answers-the-url {oauth_begin dials only to discover, reads the metadata, registers a native client with a secret (client_secret_post) and answers the authorization URL with a PKCE S256 challenge and the state} \
+    {*}$flow \
+    -body {
+        set h [begin o@example.com]
+        array set cfg [mocksession::config $h]
+        discover $h
+        set q [qparse [lindex [split [dict get $::_begin url] ?] 1]]
+        set reg [::json::json2dict [lindex [seen /register] 0 1]]
+        list $cfg(-domain) $cfg(-username) $cfg(-password) $cfg(-oauth-discover) \
+            [expr {"close" in [mocksession::lastcalls]}] \
+            [string match "http://127.0.0.1:*/authorize?x=1&*" [dict get $::_begin url]] \
+            [dict get $q response_type] [dict get $q client_id] [dict get $q redirect_uri] \
+            [dict get $q scope] [expr {[dict get $q state] eq [dict get $::_begin state]}] \
+            [dict get $q code_challenge_method] [regexp {^[A-Za-z0-9_-]{43}$} [dict get $q code_challenge]] \
+            [regexp {^[A-Za-z0-9_-]{22}$} [dict get $::_begin state]] \
+            [dict get $reg client_name] [dict get $reg client_uri] [dict get $reg redirect_uris] \
+            [dict get $reg grant_types] [dict get $reg response_types] \
+            [dict get $reg token_endpoint_auth_method] [dict get $reg application_type] $::_begin_error
+    } -result {example.com o {} 1 1 1 code cid-1 urn:ietf:wg:oauth:2.0:oob xmpp 1 S256 1 1 another.im https://another.im/ urn:ietf:wg:oauth:2.0:oob {authorization_code refresh_token} code client_secret_post native {}}
+
+tacky_test oauth-begin-takes-the-servers-scope-and-registers-once {the scope the server suggested is asked for, the client is registered once for the same redirect, and each sign-in gets its own state and challenge} \
+    {*}$flow \
+    -body {
+        discover [begin o@example.com]
+        set first $::_begin
+        discover [begin o@example.com -redirect_uri http://127.0.0.1:9/cb] "xmpp:all"
+        set second $::_begin
+        discover [begin o@example.com -redirect_uri http://127.0.0.1:9/cb]
+        set q1 [qparse [lindex [split [dict get $first url] ?] 1]]
+        set q2 [qparse [lindex [split [dict get $second url] ?] 1]]
+        list [dict get $q2 scope] [dict get $q2 redirect_uri] [llength [seen /register]] \
+            [expr {[dict get $q1 state] ne [dict get $q2 state]}] \
+            [expr {[dict get $q1 code_challenge] ne [dict get $q2 code_challenge]}]
+    } -result {xmpp:all http://127.0.0.1:9/cb 2 1 1}
+
+tacky_test oauth-begin-asks-offline-access-when-the-server-lists-it {offline_access is asked for beside the scope when scopes_supported names it, and not when the list leaves it out or is absent} \
+    {*}$flow \
+    -body {
+        set base http://127.0.0.1:$::_port
+        set out {}
+        foreach scopes {{"scopes_supported":["xmpp","openid","offline_access"],} {"scopes_supported":["xmpp"],} {}} {
+            dict set ::_routes /meta [list "200 OK" "\{${scopes}\"authorization_endpoint\":\"$base/authorize\",\"token_endpoint\":\"$base/token\",\"registration_endpoint\":\"$base/register\"\}"]
+            discover [begin o@example.com]
+            lappend out [dict get [qparse [lindex [split [dict get $::_begin url] ?] 1]] scope]
+        }
+        discover [begin o@example.com] "xmpp offline_access"
+        lappend out [dict get [qparse [lindex [split [dict get $::_begin url] ?] 1]] scope]
+    } -result {{xmpp offline_access} xmpp xmpp {xmpp offline_access}}
+
+tacky_test oauth-begin-without-oauthbearer-fails {a server that refuses the discovery dial before naming an authorization server fails oauth_begin, saying so} \
+    {*}$flow \
+    -body {
+        set h [begin o@example.com]
+        mocksession::event $h {type auth_error reason {no mechanism offered} condition not-authorized}
+        list $::_begin_error $::_begin [expr {"close" in [mocksession::calls $h]}]
+    } -result {{the server offers no OAuth sign-in (XEP-0493 OAUTHBEARER): no mechanism offered} {} 1}
+
+tacky_test oauth-begin-refuses-a-server-that-signs-the-empty-token-in {a server that accepts the discovery dial's empty token as a credential fails oauth_begin and the dial is closed, not kept as a session} \
+    {*}$flow \
+    -body {
+        set h [begin o@example.com]
+        mocksession::event $h {type ready resumed 0 jid o@example.com/r features {}}
+        list $::_begin_error $::_begin [expr {"close" in [mocksession::calls $h]}]
+    } -result {{the server signed the discovery dial in with an empty token; refusing to go on} {} 1}
+
+tacky_test oauth-begin-reports-unreadable-metadata-and-refused-registration {metadata that is not there, that lacks the token endpoint, and a registration the server refuses each fail oauth_begin by name} \
+    {*}$flow \
+    -body {
+        set out {}
+        dict set ::_routes /meta {"404 Not Found" {}}
+        discover [begin o@example.com]
+        lappend out $::_begin_error
+        dict set ::_routes /meta {"200 OK" {{"authorization_endpoint":"https://a.example/authz"}}}
+        discover [begin o@example.com]
+        lappend out $::_begin_error
+        dict set ::_routes /meta [list "200 OK" "{\"authorization_endpoint\":\"https://a.example/authz\",\"token_endpoint\":\"https://a.example/token\",\"registration_endpoint\":\"http://127.0.0.1:$::_port/register\"}"]
+        dict set ::_routes /register {"400 Bad Request" {{"error":"invalid_redirect_uri","error_description":"native clients need a loopback redirect"}}}
+        discover [begin o@example.com]
+        lappend out $::_begin_error
+        dict set ::_routes /meta {"200 OK" {{"authorization_endpoint":"https://a.example/authz","token_endpoint":"https://a.example/token","code_challenge_methods_supported":["plain"]}}}
+        discover [begin o@example.com]
+        lappend out $::_begin_error
+        dict set ::_routes /meta {"200 OK" {{"authorization_endpoint":"http://a.example/authz","token_endpoint":"https://a.example/token"}}}
+        discover [begin o@example.com]
+        lappend out $::_begin_error
+        # A list of methods that is not a Tcl list: "S256 " and an open brace.
+        dict set ::_routes /meta [list "200 OK" "\{\"authorization_endpoint\":\"https://a.example/authz\",\"token_endpoint\":\"https://a.example/token\",\"code_challenge_methods_supported\":\"S256 [format %c 123]\"\}"]
+        discover [begin o@example.com]
+        lappend out $::_begin_error
+    } -result {{the authorization server's metadata was refused: HTTP 404} {the authorization server's metadata names no token_endpoint} {client registration was refused: invalid_redirect_uri: native clients need a loopback redirect} {the authorization server does not take PKCE S256 (RFC 7636)} {the authorization server's authorization_endpoint is refused: plain http only to this machine: http://a.example/authz} {unmatched open brace in list}}
+
+# --- oauth_finish -------------------------------------------------------------------
+
+tacky_test oauth-finish-trades-the-code-and-signs-in {oauth_finish posts the code with the verifier whose S256 is the challenge sent, stores the tokens on a new account with no password, enables it and answers the JID} \
+    {*}$flow \
+    -body {
+        discover [begin o@example.com]
+        set q [qparse [lindex [split [dict get $::_begin url] ?] 1]]
+        set jid [wait_call tacky account oauth_finish -acc o@example.com -code CODE1 \
+            -state [dict get $::_begin state]]
+        set form [qparse [lindex [seen /token] 0 1]]
+        set d [wait_call tacky account get -acc o@example.com]
+        array set cfg [mocksession::config [mocksession::last]]
+        list $jid [dict get $form grant_type] [dict get $form code] [dict get $form redirect_uri] \
+            [dict get $form client_id] [dict get $form client_secret] \
+            [wait_call tacky account get -acc o@example.com -field oauth_client_secret] \
+            [expr {[s256 [dict get $form code_verifier]] eq [dict get $q code_challenge]}] \
+            [string length [dict get $form code_verifier]] \
+            [dict get $d oauth_token] [dict get $d oauth_refresh_token] \
+            [string match "http://127.0.0.1:*/token" [dict get $d oauth_token_endpoint]] \
+            [dict get $d oauth_client_id] [dict get $d password] [dict get $d enabled] \
+            $cfg(-oauth-token) [dict exists [array get cfg] -oauth-discover]
+    } -result {o@example.com authorization_code CODE1 urn:ietf:wg:oauth:2.0:oob cid-1 cs-1 cs-1 1 43 AT1 RT1 1 cid-1 {} 1 AT1 0}
+
+tacky_test oauth-finish-keeps-a-disabled-account-disabled {the tokens of an account that exists and is disabled are stored without signing it in; its password stays} \
+    {*}$flow \
+    -body {
+        tacky account add -acc o@example.com -password secret
+        discover [begin o@example.com]
+        wait_call tacky account oauth_finish -acc o@example.com -code C -state [dict get $::_begin state]
+        set d [wait_call tacky account get -acc o@example.com]
+        list [dict get $d oauth_token] [dict get $d password] [dict get $d enabled]
+    } -result {AT1 secret 0}
+
+tacky_test oauth-finish-refuses-a-wrong-state {a state that is not the one oauth_begin answered is refused before any code goes out, as is a finish with no begin} \
+    {*}$flow \
+    -body {
+        set none [wait_call_error tacky account oauth_finish -acc o@example.com -code C -state S]
+        discover [begin o@example.com]
+        set wrong [wait_call_error tacky account oauth_finish -acc o@example.com -code C -state forged]
+        list $none $wrong [llength [seen /token]] [wait_call tacky account exists -acc o@example.com]
+    } -result {{No OAuth sign-in is under way for o@example.com: oauth_begin first} {The state does not match the OAuth sign-in under way} 0 0}
+
+tacky_test oauth-finish-needs-the-code-and-the-state {a finish without its code or its state is refused by name, and the sign-in under way is kept for the right one} \
+    {*}$flow \
+    -body {
+        discover [begin o@example.com]
+        set state [dict get $::_begin state]
+        set nocode [wait_call_error tacky account oauth_finish -acc o@example.com -code "" -state $state]
+        set nostate [wait_call_error tacky account oauth_finish -acc o@example.com -code C -state ""]
+        list $nocode $nostate \
+            [wait_call tacky account oauth_finish -acc o@example.com -code C -state $state]
+    } -result {{oauth_finish needs the code the redirect carried} {oauth_finish needs the state the redirect carried} o@example.com}
+
+tacky_test oauth-finish-reports-a-refused-code {a code the token endpoint refuses fails oauth_finish with the server's error, and no account is made} \
+    {*}$flow \
+    -body {
+        dict set ::_routes /token {"400 Bad Request" {{"error":"invalid_grant","error_description":"code expired"}}}
+        discover [begin o@example.com]
+        list [wait_call_error tacky account oauth_finish -acc o@example.com -code C \
+                -state [dict get $::_begin state]] \
+            [wait_call tacky account exists -acc o@example.com]
+    } -result {{the token request was refused: invalid_grant: code expired} 0}

@@ -90,6 +90,7 @@ impl Harness {
                 username: "me".into(),
                 password: "secret".into(),
                 fast_token: None,
+                oauth_token: None,
             },
         );
         cfg.resource = Some("desk".into());
@@ -256,6 +257,7 @@ fn starttls_absent_refuses_rather_than_falls_back_to_plain() {
             username: "me".into(),
             password: "secret".into(),
             fast_token: None,
+            oauth_token: None,
         },
     );
     cfg.resource = Some("desk".into());
@@ -315,6 +317,7 @@ fn allow_plain_permits_a_stream_that_never_offered_starttls() {
             username: "me".into(),
             password: "secret".into(),
             fast_token: None,
+            oauth_token: None,
         },
     );
     cfg.resource = Some("desk".into());

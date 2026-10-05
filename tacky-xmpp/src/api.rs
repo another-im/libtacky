@@ -170,6 +170,12 @@ pub struct Config {
     /// device that asks on its behalf asks for `HT-SHA-256-NONE`. When the
     /// server does not list the mechanism, no token is requested.
     pub fast_request_mechanism: Option<String>,
+    /// Dial to discover the server's OAuth provider rather than to sign in
+    /// (XEP-0493; see
+    /// [`Stream::with_oauth_discover`](crate::stream::Stream::with_oauth_discover)):
+    /// an [`Event::OAuthDiscovery`] and then an [`Event::AuthError`] whose
+    /// reason starts "authentication failed: OAuth discovery complete".
+    pub oauth_discover: bool,
     /// Which certificates to accept, over and above the machine's own trust
     /// store. See `TlsTrust` in the transport module; the default accepts
     /// the native store only.
@@ -212,6 +218,7 @@ impl Config {
             device_name: None,
             software: None,
             fast_request_mechanism: None,
+            oauth_discover: false,
             #[cfg(feature = "net")]
             tls_trust: TlsTrust::native(),
             #[cfg(feature = "net")]
@@ -314,6 +321,23 @@ pub enum Event {
         /// The count sent, one more than the one before.
         count: u32,
     },
+    /// The server refused the OAuth token (XEP-0493). The driver has
+    /// forgotten it, so no redial presents it again, and the host gets a
+    /// new one. With a password configured the driver has already signed
+    /// in with that; without one an [`Event::AuthError`] follows.
+    OAuthTokenRejected {
+        /// The SASL condition, `not-authorized` in the usual case (or the
+        /// RFC 7628 `status`, `invalid_token`, when the failure named none).
+        condition: String,
+    },
+    /// What a discovery dial ([`Config::oauth_discover`]) found: the URL
+    /// of the server's OAuth provider metadata, and the scope it wants.
+    OAuthDiscovery {
+        /// The RFC 7628 `openid-configuration` URL.
+        url: String,
+        /// The scope to ask a token for, empty when the server named none.
+        scope: String,
+    },
     /// An inbound stanza and the `h` to report back through the driver's
     /// `handled`, then released with its `durable`.
     Stanza {
@@ -411,6 +435,12 @@ impl core::fmt::Debug for Event {
                 .field("token", &"<redacted>")
                 .finish(),
             Event::FastTokenUsed { count } => f.debug_struct("FastTokenUsed").field("count", count).finish(),
+            Event::OAuthTokenRejected { condition } => {
+                f.debug_struct("OAuthTokenRejected").field("condition", condition).finish()
+            }
+            Event::OAuthDiscovery { url, scope } => {
+                f.debug_struct("OAuthDiscovery").field("url", url).field("scope", scope).finish()
+            }
             Event::Stanza { h, stanza } => f.debug_struct("Stanza").field("h", h).field("stanza", stanza).finish(),
             Event::Acked(v) => f.debug_tuple("Acked").field(v).finish(),
             Event::ConnError { reason, condition, retry_in } => f

@@ -20,6 +20,7 @@ fn creds() -> Credentials {
         username: "me".into(),
         password: "secret".into(),
         fast_token: None,
+        oauth_token: None,
     }
 }
 
@@ -558,6 +559,7 @@ fn component_stream() -> Stream {
             username: String::new(),
             password: "hunter2".into(),
             fast_token: None,
+            oauth_token: None,
         },
     )
     .with_mode(tacky_xmpp::stream::Mode::Component)

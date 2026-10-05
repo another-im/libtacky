@@ -5,7 +5,7 @@ snit::type taco_client {
     # XEP-0085), nick and the rest one or the other.
     set mods {
         pubsub caps message mam roster bookmarks presence avatar muc vcard
-        nick chats chatlist author extdisco calls omemo file ibb jinglefile notify chatsync blocking push
+        nick chats chatlist author extdisco calls omemo file ibb jinglefile notify chatsync blocking clients push
         search adhoc disco captcha serverinfo
     }
     variable _modules $mods
@@ -70,6 +70,9 @@ snit::type taco_client {
     delegate option -fast-token-count to conn
     delegate option -fast-token-expiry to conn
     delegate option -fast-token-invalidate to conn
+    # XEP-0493: the OAuth access token it signs in with when it has no FAST
+    # token (account.tcl's OAuth).
+    delegate option -oauth-token to conn
 
     # Tacky singleton for account persistence
     option -taco -default ::taco
@@ -135,6 +138,7 @@ snit::type taco_client {
             -onfasttoken [mymethod OnFastToken] \
             -onfasttokenrejected [mymethod OnFastTokenRejected] \
             -onfasttokenused [mymethod OnFastTokenUsed] \
+            -onoauthtokenrejected [mymethod OnOAuthTokenRejected] \
             -oncertificate [mymethod OnCertificateUntrusted] \
             -onstanza [mymethod OnStanza]
 
@@ -220,6 +224,10 @@ snit::type taco_client {
 
     method OnReady {resumed} {
         set options(-jid) [$conn cget -bound-jid]
+        # XEP-0493: signed in, so a later refusal of the OAuth token may be
+        # renewed again (account.tcl OAuthTokenRejected). A taco without
+        # the account module (a test's) has nothing to tell.
+        catch {$options(-taco) account OAuthSignedIn [jid bare $options(-jid)]}
         $iq live 1
         if {!$resumed} {
             # XEP-0280: ask the server to carbon-copy messages sent and
@@ -300,6 +308,13 @@ snit::type taco_client {
     method OnFastTokenUsed {token count} {
         $options(-taco) account fast_token_used -acc [jid bare $options(-jid)] \
             -token $token -count $count
+    }
+
+    # XEP-0493: the server refused the OAuth access token. The account
+    # object renews it with the refresh token when it holds one, and
+    # forgets it otherwise.
+    method OnOAuthTokenRejected {condition} {
+        $options(-taco) account OAuthTokenRejected [jid bare $options(-jid)] $condition
     }
 
     # The session refused the server's certificate (CERTPIN): the account

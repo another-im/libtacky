@@ -402,6 +402,7 @@ fn a_refused_token_with_no_password_reports_the_rejection_then_fails() {
             username: "me".into(),
             password: String::new(),
             fast_token: Some(FastToken::new("tok", "HT-SHA-256-NONE")),
+            oauth_token: None,
         },
     )
     .with_encrypted(true);

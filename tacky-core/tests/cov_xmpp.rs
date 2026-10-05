@@ -1,12 +1,13 @@
 //! The XMPP backend's events beyond the happy path of tests/xmpp.rs: a FAST
 //! token refused and a new one issued (over TLS, the only place the runner
 //! asks for one), the end of a stream the host did not ask to redial, and
-//! the backend's accessors.
+//! the backend's accessors; and XEP-0493's OAuth token and discovery dial,
+//! whose arguments and events cross the JSON boundary here.
 
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use tacky_xmpp::fakepeer::{FakePeer, PeerCmd, PeerConfig, PeerIdentity, PeerTransport};
+use tacky_xmpp::fakepeer::{FakePeer, OAUTH_DISCOVERY_URL, PeerCmd, PeerConfig, PeerEvent, PeerIdentity, PeerTransport};
 use serde_json::{Value, json};
 use tacky_core::{AccountConfig, Backend, Inbound, Role, XmppBackend};
 
@@ -178,4 +179,107 @@ fn the_backend_shows_its_runner_and_what_it_tracks() {
     assert!(b.runner().status().last_error.is_none());
     let dbg = format!("{b:?}");
     assert!(dbg.contains("XmppBackend") && dbg.contains("tracked: 0"), "{dbg}");
+}
+
+/// A TLS peer offering OAUTHBEARER beside SASL2 and FAST, accepting
+/// `sso-token`, and the settings that dial it with `extra` on top.
+fn oauth_harness(extra: Value) -> Harness {
+    let (id, pem) = identity();
+    let mut h = Harness::new(PeerConfig {
+        domain: "localhost".into(),
+        transport: PeerTransport::DirectTls,
+        tls: Some(id),
+        offer_sasl2: true,
+        offer_fast: true,
+        offer_oauth: vec!["OAUTHBEARER".into()],
+        oauth_tokens: vec!["sso-token".into()],
+        ..PeerConfig::default()
+    });
+    let port = h.peer.addr.port();
+    let mut settings = json!({
+        "domain": "localhost",
+        "endpoint": {"kind": "directtls", "host": "localhost", "port": port},
+        "username": "me", "password": "", "resource": "desk",
+        "tls_extra_roots_pem": pem,
+    });
+    for (k, v) in extra.as_object().unwrap() {
+        settings[k] = v.clone();
+    }
+    h.connect(settings);
+    h
+}
+
+fn is_event(e: &Inbound) -> bool {
+    matches!(e, Inbound::Event { .. } | Inbound::AuthError { .. } | Inbound::ConnError { .. } | Inbound::Ready { .. })
+}
+
+#[test]
+fn an_oauth_token_from_the_settings_signs_in_and_a_fast_token_follows() {
+    let mut h = oauth_harness(json!({"oauth_token": "sso-token"}));
+    let dbg = format!("{:?}", h.backend.runner().config().unwrap());
+    assert!(!dbg.contains("sso-token"), "the token is never in a Debug form: {dbg}");
+    match h.next_matching(is_event) {
+        Inbound::Ready { jid, .. } => assert!(jid.unwrap().starts_with("me@localhost/")),
+        other => panic!("{other:?}"),
+    }
+    match h.next_matching(is_event) {
+        Inbound::Event { module, name, args } => {
+            assert_eq!((module.as_str(), name.as_str()), ("xmpp", "FastToken"));
+            assert_eq!(args["mechanism"], "HT-SHA-256-EXPR");
+        }
+        other => panic!("{other:?}"),
+    }
+    match h.peer.wait_for(T, |e| matches!(e, PeerEvent::OAuth { .. })) {
+        Some(PeerEvent::OAuth { mechanism, token, authzid }) => {
+            assert_eq!(mechanism, "OAUTHBEARER");
+            assert_eq!(token, "sso-token");
+            assert_eq!(authzid.as_deref(), Some("me@localhost"));
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_refused_oauth_token_is_an_event_before_the_auth_error() {
+    let mut h = oauth_harness(json!({"oauth_token": "stale"}));
+    match h.next_matching(is_event) {
+        Inbound::Event { module, name, args } => {
+            assert_eq!((module.as_str(), name.as_str()), ("xmpp", "OAuthTokenRejected"));
+            assert_eq!(args, json!({"condition": "not-authorized"}));
+        }
+        other => panic!("{other:?}"),
+    }
+    match h.next_matching(is_event) {
+        Inbound::AuthError { condition, .. } => assert_eq!(condition.as_deref(), Some("not-authorized")),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_discovery_dial_reports_the_providers_url_and_then_an_auth_error() {
+    let mut h = oauth_harness(json!({"oauth_discover": true, "password": "secret"}));
+    match h.next_matching(is_event) {
+        Inbound::Event { module, name, args } => {
+            assert_eq!((module.as_str(), name.as_str()), ("xmpp", "OAuthDiscovery"));
+            assert_eq!(args, json!({"url": OAUTH_DISCOVERY_URL, "scope": ""}));
+        }
+        other => panic!("{other:?}"),
+    }
+    match h.next_matching(is_event) {
+        Inbound::AuthError { reason, .. } => {
+            assert!(reason.contains("OAuth discovery complete"), "{reason}");
+        }
+        other => panic!("{other:?}"),
+    }
+    match h.peer.wait_for(T, |e| matches!(e, PeerEvent::OAuth { .. } | PeerEvent::Sasl2 { .. })) {
+        Some(PeerEvent::Sasl2 { mechanism, request_token, bind, fast, .. }) => {
+            assert_eq!(mechanism, "OAUTHBEARER");
+            assert!(request_token.is_none() && !bind && !fast, "nothing but the empty token");
+        }
+        other => panic!("{other:?}"),
+    }
+    match h.peer.wait_for(T, |e| matches!(e, PeerEvent::OAuth { .. })) {
+        Some(PeerEvent::OAuth { token, .. }) => assert_eq!(token, "", "an empty token"),
+        other => panic!("{other:?}"),
+    }
 }

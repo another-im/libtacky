@@ -96,7 +96,7 @@ impl Harness {
         let mut cfg = Config::new(
             "example.test",
             Endpoint::StartTls { host: "127.0.0.1".into(), port: self.peer.addr.port() },
-            Credentials { username: "me".into(), password: password.into(), fast_token: None },
+            Credentials { username: "me".into(), password: password.into(), fast_token: None, oauth_token: None },
         );
         cfg.resource = Some("desk".into());
         cfg.backoff = vec![Duration::from_millis(100)];
@@ -312,7 +312,7 @@ fn bare_runner(port: u16) -> (Runner, Signal) {
     let mut cfg = Config::new(
         "example.test",
         Endpoint::StartTls { host: "127.0.0.1".into(), port },
-        Credentials { username: String::new(), password: String::new(), fast_token: None },
+        Credentials { username: String::new(), password: String::new(), fast_token: None, oauth_token: None },
     );
     cfg.mode = Mode::Bare;
     cfg.allow_plain = true;
@@ -406,7 +406,7 @@ fn a_tls_burst_larger_than_one_read_arrives_whole() {
     let mut cfg = Config::new(
         "localhost",
         Endpoint::DirectTls { host: "127.0.0.1".into(), port: peer.addr.port() },
-        Credentials { username: "me".into(), password: "secret".into(), fast_token: None },
+        Credentials { username: "me".into(), password: "secret".into(), fast_token: None, oauth_token: None },
     );
     cfg.resource = Some("desk".into());
     cfg.tls_trust = TlsTrust { extra_roots: vec![id.cert_der], ..Default::default() };
@@ -633,7 +633,7 @@ fn a_polite_close_over_a_websocket_waits_for_the_servers_close() {
     let mut cfg = Config::new(
         "example.test",
         Endpoint::WebSocket { url: peer.ws_url() },
-        Credentials { username: "me".into(), password: "secret".into(), fast_token: None },
+        Credentials { username: "me".into(), password: "secret".into(), fast_token: None, oauth_token: None },
     );
     cfg.resource = Some("desk".into());
     cfg.allow_plain = true;
@@ -887,7 +887,7 @@ fn a_refusal_left_in_the_slot_is_cleared_once_a_handshake_succeeds() {
     let mut cfg = Config::new(
         "localhost",
         Endpoint::DirectTls { host: "127.0.0.1".into(), port: peer.addr.port() },
-        Credentials { username: "me".into(), password: "secret".into(), fast_token: None },
+        Credentials { username: "me".into(), password: "secret".into(), fast_token: None, oauth_token: None },
     );
     cfg.resource = Some("desk".into());
     cfg.tls_trust = trust.clone();

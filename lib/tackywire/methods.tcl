@@ -11,8 +11,9 @@ namespace eval ::tacky::wire {
         account {
             add add_from_uri certificates change_password disable enable
             exists get ignore_certificate_errors invalidate_fast_token
-            link_device list remove server_info set trust_certificate
-            unregister untrust_certificate user_agent_id xml_console
+            link_device list oauth_begin oauth_finish remove server_info set
+            trust_certificate unregister untrust_certificate user_agent_id
+            xml_console
         }
         adhoc {
             execute list
@@ -51,6 +52,9 @@ namespace eval ::tacky::wire {
         }
         chats {
             draft drafts latest mute unmute
+        }
+        clients {
+            list revoke
         }
         color {
             batch for

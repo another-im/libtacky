@@ -11,6 +11,30 @@
 #            offers SM, ejabberd's rig has it on, and authorized-int-003
 #            asserts the session enabled it. The legacy rig had it opt-in
 #            (--sm), and its test accepted a passthrough session.
+#
+# Sign-in (2026-10-05). Prosody 13.0 has OAUTHBEARER (util.sasl.oauthbearer,
+# through mod_tokenauth) in core, but not SASL2 and its friends: XEP-0388
+# SASL2 (mod_sasl2), XEP-0386 Bind 2 (mod_sasl2_bind2), XEP-0484 FAST
+# (mod_sasl2_fast), SM inline (mod_sasl2_sm), the OAuth 2 authorization
+# server (mod_http_oauth2: RFC 8414 metadata, RFC 7591 registration, PKCE)
+# and XEP-0494 Client Access Management (mod_client_management, which
+# still speaks xmpp:prosody.im/protocol/manage-clients) all come from the
+# community repository. Its archive is fetched once into
+# PROSODY_MODULES_CACHE (default /tmp/prosody-modules-cache; delete
+# tip.tar.gz there, or set PROSODY_MODULES_REFRESH=1, to take a newer tip),
+# unpacked and mounted at /opt/prosody-modules, which plugin_paths names.
+#
+# HTTP is plain, on 5280, with http_external_url http://127.0.0.1:5280/:
+# the client takes plain http only from a loopback host, and the build image
+# the suites run in shares the host's network. So the OAuth endpoints are
+#   http://127.0.0.1:5280/.well-known/oauth-authorization-server  (RFC 8414)
+#   http://127.0.0.1:5280/oauth2/{register,authorize,token,revoke,...}
+# The authorization page is a form driven without a browser by
+# test_oauth.tcl: a POST of username and password to the same /authorize
+# URL answers the consent form, a POST of its user_token with
+# consent=granted and scope=xmpp answers, for the redirect_uri
+# urn:ietf:wg:oauth:2.0:oob, a page whose <input name="authorization_code">
+# carries the code in its value.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -25,6 +49,8 @@ INTERVAL=1
 CONTAINER_NAME="prosody-test-$$"
 TEST_DIR="/tmp/prosody-test-$$"
 ENABLE_SM=true
+MODULES_CACHE="${PROSODY_MODULES_CACHE:-/tmp/prosody-modules-cache}"
+MODULES_URL="https://hg.prosody.im/prosody-modules/archive/tip.tar.gz"
 
 export XMPP_SERVER="prosody"
 
@@ -66,11 +92,28 @@ trap 'lib_cleanup "$CONTAINER_NAME" "$TEST_DIR" "$DISPLAY_NAME"' EXIT INT TERM H
 
 lib_generate_certs "$TEST_DIR"
 
+# ─── Community modules ───────────────────────────────────────────────────────
+
+# Fetched once and kept (see the header); unpacked afresh each run into the
+# cache's modules/ (the directory mounted), so a new archive replaces it whole.
+mkdir -p "$MODULES_CACHE"
+if [ "${PROSODY_MODULES_REFRESH:-0}" = 1 ] || [ ! -s "$MODULES_CACHE/tip.tar.gz" ]; then
+  echo ">>> Fetching prosody-modules: ${MODULES_URL}"
+  curl -fsSL -m 300 -o "$MODULES_CACHE/tip.tar.gz.part" "$MODULES_URL"
+  mv "$MODULES_CACHE/tip.tar.gz.part" "$MODULES_CACHE/tip.tar.gz"
+fi
+rm -rf "$MODULES_CACHE/modules"
+mkdir -p "$MODULES_CACHE/modules"
+tar xzf "$MODULES_CACHE/tip.tar.gz" -C "$MODULES_CACHE/modules" --strip-components=1
+chmod -R a+rX "$MODULES_CACHE/modules"
+OAUTH2_REGISTRATION_KEY=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
+
 # ─── Prosody config ──────────────────────────────────────────────────────────
 
 SM_MODULE=""
 if [ "$ENABLE_SM" = true ]; then
-  SM_MODULE='"smacks";'
+  # sasl2_sm: SM enable/resume inline in SASL2 and Bind 2; it needs smacks.
+  SM_MODULE='"smacks"; "sasl2_sm";'
 fi
 
 cat > "${TEST_DIR}/conf/prosody.cfg.lua" <<EOF
@@ -81,7 +124,28 @@ modules_enabled = {
   "register"; "mam"; "blocklist";
   "cloud_notify"; "vcard_legacy";
   ${SM_MODULE}
+  -- Sign-in (see the header): SASL2, Bind 2, FAST, SM inline, tokens,
+  -- the OAuth 2 server and XEP-0494.
+  "sasl2"; "sasl2_bind2"; "sasl2_fast"; "tokenauth";
+  "http"; "http_oauth2"; "client_management";
 }
+plugin_paths = { "/opt/prosody-modules" }
+
+-- HTTP for the OAuth endpoints (see the header): plain, on the host's
+-- loopback, and every Host header served as the test domain.
+http_ports = { 5280 }
+http_interfaces = { "127.0.0.1" }
+https_ports = { }
+http_external_url = "http://127.0.0.1:5280/"
+http_default_host = "${DOMAIN}"
+
+-- mod_http_oauth2. PKCE (S256) is required by default
+-- (oauth2_require_code_challenge); the grant types are the defaults spelled
+-- out, the device flow left off.
+oauth2_registration_key = "${OAUTH2_REGISTRATION_KEY}"
+allowed_oauth2_grant_types = { "authorization_code"; "refresh_token" }
+oauth2_access_token_ttl = 3600
+oauth2_refresh_token_ttl = 604800
 allow_registration = true
 daemonize = false
 pidfile = "/var/run/prosody/prosody.pid"
@@ -118,6 +182,7 @@ lib_pull_image "$IMAGE"
   --network host \
   -v "${TEST_DIR}/conf/prosody.cfg.lua":/etc/prosody/prosody.cfg.lua:ro \
   -v "${TEST_DIR}/certs":/etc/prosody/certs:ro \
+  -v "${MODULES_CACHE}/modules":/opt/prosody-modules:ro \
   "${IMAGE}" >/dev/null
 
 lib_wait_for_ready "$DISPLAY_NAME" "$MAX_WAIT" "$INTERVAL" _check_ready "$CONTAINER_NAME"

@@ -84,7 +84,18 @@ set ::tacky::storage::SCHEMA_SQL {
         fast_token TEXT,
         fast_token_mechanism TEXT,
         fast_token_expiry TEXT,
-        fast_token_count INTEGER CHECK (fast_token_count IS NULL OR fast_token_count >= 0)
+        fast_token_count INTEGER CHECK (fast_token_count IS NULL OR fast_token_count >= 0),
+        -- An XEP-0493 OAuth access token the account signs in with when it
+        -- has no FAST token, the refresh token that renews it, the token
+        -- endpoint that does, and the client id (and secret) both were
+        -- issued to.
+        oauth_token TEXT,
+        oauth_refresh_token TEXT,
+        oauth_token_endpoint TEXT,
+        oauth_client_id TEXT,
+        -- The secret registration issued with the client id, for a server
+        -- that takes no public client (client_secret_post).
+        oauth_client_secret TEXT
     ) STRICT;
 
     CREATE TABLE IF NOT EXISTS roster (
@@ -480,6 +491,12 @@ proc ::tacky::storage::Migrate {db path} {
             $db eval {ALTER TABLE accounts ADD COLUMN fast_token_count INTEGER
                       CHECK (fast_token_count IS NULL OR fast_token_count >= 0)}
         }
+        foreach col {oauth_token oauth_refresh_token oauth_token_endpoint oauth_client_id oauth_client_secret} {
+            if {![$db onecolumn {SELECT count(*) FROM pragma_table_info('accounts')
+                                 WHERE name = $col}]} {
+                $db eval "ALTER TABLE accounts ADD COLUMN $col TEXT"
+            }
+        }
         return
     }
     fail SCHEMA "cannot open $path: the store predates the schema reset\
@@ -686,7 +703,9 @@ snit::type taco_store {
                 # `fast_token_count` are the numeric ones, "" for NULL.
                 set sets {}
                 foreach f {resource password websocket_url host tls
-                           user_agent_id fast_token fast_token_mechanism fast_token_expiry} {
+                           user_agent_id fast_token fast_token_mechanism fast_token_expiry
+                           oauth_token oauth_refresh_token oauth_token_endpoint oauth_client_id
+                           oauth_client_secret} {
                     if {![dict exists $fields $f]} continue
                     if {[dict get $fields $f] eq ""} {
                         lappend sets "$f = NULL"
@@ -803,7 +822,8 @@ snit::type taco_store {
     # {account N jid J resource R enabled 0|1 password P websocket_url U
     #  host H port P tls starttls|direct
     #  user_agent_id I fast_token T fast_token_mechanism M fast_token_expiry E
-    #  fast_token_count N}
+    #  fast_token_count N oauth_token T oauth_refresh_token R
+    #  oauth_token_endpoint U oauth_client_id C oauth_client_secret S}
     # An unset resource, password, URL, endpoint column or device credential
     # is "" here, NULL in the file; `port` is a number when set.
     method account_list {} {
@@ -813,7 +833,9 @@ snit::type taco_store {
             SELECT id, bare_jid, resource, enabled, password, websocket_url,
                    host, port, tls,
                    user_agent_id, fast_token, fast_token_mechanism, fast_token_expiry,
-                   fast_token_count
+                   fast_token_count,
+                   oauth_token, oauth_refresh_token, oauth_token_endpoint, oauth_client_id,
+                   oauth_client_secret
             FROM accounts ORDER BY id
         } row {
             lappend out [$self NormalizeAccount [array get row]]
@@ -827,7 +849,9 @@ snit::type taco_store {
             SELECT id, bare_jid, resource, enabled, password, websocket_url,
                    host, port, tls,
                    user_agent_id, fast_token, fast_token_mechanism, fast_token_expiry,
-                   fast_token_count
+                   fast_token_count,
+                   oauth_token, oauth_refresh_token, oauth_token_endpoint, oauth_client_id,
+                   oauth_client_secret
             FROM accounts WHERE id = $id
         } row {
             return [$self NormalizeAccount [array get row]]
@@ -839,7 +863,9 @@ snit::type taco_store {
         set out [dict create account [dict get $row id] jid [dict get $row bare_jid]]
         foreach k {resource enabled password websocket_url host port tls
                    user_agent_id fast_token fast_token_mechanism fast_token_expiry
-                   fast_token_count} {
+                   fast_token_count
+                   oauth_token oauth_refresh_token oauth_token_endpoint oauth_client_id
+                   oauth_client_secret} {
             dict set out $k [dict get $row $k]
         }
         dict set out enabled [expr {[dict get $row enabled] != 0}]
@@ -1012,7 +1038,11 @@ proc ::tacky::storage::op_account_settings {account args} {
                         -user_agent_id user_agent_id -fast_token fast_token
                         -fast_token_mechanism fast_token_mechanism
                         -fast_token_expiry fast_token_expiry
-                        -fast_token_count fast_token_count} {
+                        -fast_token_count fast_token_count
+                        -oauth_token oauth_token -oauth_refresh_token oauth_refresh_token
+                        -oauth_token_endpoint oauth_token_endpoint
+                        -oauth_client_id oauth_client_id
+                        -oauth_client_secret oauth_client_secret} {
         if {[dict exists $args $opt]} {
             dict set op $name [dict get $args $opt]
         }

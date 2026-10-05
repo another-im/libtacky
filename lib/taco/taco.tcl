@@ -706,6 +706,7 @@ snit::type taco_type {
                 -fast-token-count [dict get $row fast_token_count] \
                 -fast-token-expiry [dict get $row fast_token_expiry] \
                 -fast-token-invalidate [$account InvalidatePending $jid] \
+                -oauth-token [dict get $row oauth_token] \
                 -taco $self \
                 {*}$extra
             # A client built while the app is in the background inherits
