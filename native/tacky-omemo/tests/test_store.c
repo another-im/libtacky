@@ -329,8 +329,84 @@ static void retag_moves_every_session_and_meets_no_nameless_row(void) {
     ao_store_free(s);
 }
 
+/* Audit 2026-10-05, H1. A session record past AO_FIELD_MAX (a peer can grow
+ * one there: archived states full of skipped keys) was refused by the
+ * journal *after* it had replaced the old record in memory, so the store
+ * served a record nothing on disk had, and every later store failed again.
+ * Records now have their own bound, and a put that fails changes nothing. */
+static void a_large_session_is_kept_and_a_refused_one_changes_nothing(void) {
+    puts("a session past the wire bound is kept, and a refused put changes nothing");
+    ao_store *s = ao_store_new();
+    const uint8_t small[10] = "0123456789";
+    const char *name = "legacy/a@x";
+    size_t nl = strlen(name);
+    check("a small session goes in",
+          s && ao_store_put_session(s, name, nl, 1, small, sizeof small) == 0);
+
+    size_t big_len = (size_t)AO_FIELD_MAX + 1;
+    uint8_t *big = malloc(big_len);
+    for (size_t i = 0; big && i < big_len; i++) big[i] = (uint8_t)(i * 7u);
+    ao_store_pending_clear(s);
+    check("a record of AO_FIELD_MAX+1 bytes replaces it",
+          big && ao_store_put_session(s, name, nl, 1, big, big_len) == 0);
+    const uint8_t *got = NULL; size_t got_len = 0;
+    check("and is the one served",
+          ao_store_get_session(s, name, nl, 1, &got, &got_len) == 0 &&
+          got_len == big_len && !memcmp(got, big, big_len));
+    const ao_record *r = ao_store_pending_count(s) == 1 ? ao_store_pending_at(s, 0) : NULL;
+    ao_rec_view v;
+    check("its journal entry decodes back to the same bytes",
+          r && !r->deleted && !strcmp(r->key, "session/legacy/a@x/1") &&
+          ao_rec_decode(r->value, r->value_len, &v) == AO_OK && v.kind == AO_REC_SESSION &&
+          v.data_len == big_len && !memcmp(v.data, big, big_len));
+    free(big);
+
+    /* Back to the small one, journaled, then a put the bound refuses. */
+    ao_store_put_session(s, name, nl, 1, small, sizeof small);
+    ao_store_pending_clear(s);
+    ao_store_put_pre_key(s, 5, small, 3);
+    size_t before = ao_store_pending_count(s);
+    size_t huge_len = (size_t)AO_RECORD_MAX + 1;
+    uint8_t *huge = calloc(huge_len, 1);   /* never read: the bound refuses it first */
+    check("a record past AO_RECORD_MAX is refused",
+          huge && ao_store_put_session(s, name, nl, 1, huge, huge_len) == -1);
+    check("the old record stays in place",
+          ao_store_get_session(s, name, nl, 1, &got, &got_len) == 0 &&
+          got_len == sizeof small && !memcmp(got, small, sizeof small));
+    check("and the journal is as it was",
+          ao_store_pending_count(s) == before && before == 1 &&
+          store_pending_named(s, "prekey/5", 0) == 1);
+    check("a new address refused leaves no row behind",
+          huge && ao_store_put_session(s, "legacy/b@x", 10, 2, huge, huge_len) == -1 &&
+          !ao_store_has_session(s, "legacy/b@x", 10, 2) && ao_store_pending_count(s) == before);
+    check("a pre-key past the bound is refused and the old one stays",
+          huge && ao_store_put_pre_key(s, 5, huge, huge_len) == -1 &&
+          ao_store_has_pre_key(s, 5) && ao_store_pending_count(s) == before);
+    free(huge);
+
+    /* What restore reads: a record past the wire bound decodes, one past the
+     * record bound does not (its length field alone says so). */
+    uint8_t hdr[8 + 4 + 4 + 10 + 4];
+    uint8_t *b = NULL; size_t n = 0;
+    check("an addressed record encodes",
+          ao_rec_encode_addressed(AO_REC_SESSION, name, nl, 1, small, 0, &b, &n) == AO_OK &&
+          n == sizeof hdr);
+    if (b && n == sizeof hdr) {
+        memcpy(hdr, b, n);
+        uint32_t claim = (uint32_t)AO_RECORD_MAX + 1;
+        uint8_t *len = hdr + n - 4;
+        len[0] = (uint8_t)(claim >> 24); len[1] = (uint8_t)(claim >> 16);
+        len[2] = (uint8_t)(claim >> 8);  len[3] = (uint8_t)claim;
+        check("a data length past AO_RECORD_MAX is refused on decode",
+              ao_rec_decode(hdr, n, &v) == AO_E_PARSE);
+    }
+    free(b);
+    ao_store_free(s);
+}
+
 int main(void) {
     trust_record_owns_its_key();
+    a_large_session_is_kept_and_a_refused_one_changes_nothing();
     the_store_answers_libomemo_c_as_the_typed_calls_do();
     retag_moves_every_session_and_meets_no_nameless_row();
     puts("record format");

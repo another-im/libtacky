@@ -737,6 +737,85 @@ static ao_status op_delete_all(struct fx *f) {
     return st;
 }
 
+/* Audit 2026-10-05, H1: each store call is all or nothing. Under any one
+ * allocation failing, a put or remove either happened, journaled, or left
+ * both the record and the journal as they were: a record in memory the
+ * journal never saw, or a consumed pre-key without its tombstone, is what
+ * mutating before journaling used to leave. A run that breaks this aborts,
+ * which the sweep counts as a crash. */
+static const uint8_t TXN_OLD[] = "old ratchet", TXN_NEW[] = "new ratchet, longer";
+
+static void s_store_txn(struct fx *f) {
+    s_one(f);
+    ao_store *s = ao_session_store(f->sa);
+    ao_store_put_session(s, "legacy/a@x", 10, 1, TXN_OLD, sizeof TXN_OLD);
+    ao_store_pending_clear(s);
+}
+
+static int txn_session_is(ao_store *s, const char *name, int32_t dev,
+                          const uint8_t *want, size_t want_len) {
+    const uint8_t *got = NULL;
+    size_t n = 0;
+    if (ao_store_get_session(s, name, strlen(name), dev, &got, &n) != 0) return want == NULL;
+    return want && n == want_len && !memcmp(got, want, n);
+}
+
+static size_t txn_pending(ao_store *s, const char *key, int deleted) {
+    size_t k = 0;
+    for (size_t i = 0; i < ao_store_pending_count(s); i++) {
+        const ao_record *r = ao_store_pending_at(s, i);
+        if (!strcmp(r->key, key) && r->deleted == deleted) k++;
+    }
+    return k;
+}
+
+static ao_status op_store_txn(struct fx *f) {
+    ao_store *s = ao_session_store(f->sa);
+    ao_status st = AO_OK;
+    size_t before = ao_store_pending_count(s);
+
+    /* A session replaced. */
+    int rc = ao_store_put_session(s, "legacy/a@x", 10, 1, TXN_NEW, sizeof TXN_NEW);
+    if (rc == 0 ? !(txn_session_is(s, "legacy/a@x", 1, TXN_NEW, sizeof TXN_NEW) &&
+                    txn_pending(s, "session/legacy/a@x/1", 0) == 1)
+                : !(txn_session_is(s, "legacy/a@x", 1, TXN_OLD, sizeof TXN_OLD) &&
+                    ao_store_pending_count(s) == before)) abort();
+    if (rc != 0) st = AO_E_NOMEM;
+    before = ao_store_pending_count(s);
+
+    /* A session at a new address. */
+    rc = ao_store_put_session(s, "legacy/b@x", 10, 2, TXN_NEW, sizeof TXN_NEW);
+    if (rc == 0 ? !(txn_session_is(s, "legacy/b@x", 2, TXN_NEW, sizeof TXN_NEW) &&
+                    txn_pending(s, "session/legacy/b@x/2", 0) == 1)
+                : !(txn_session_is(s, "legacy/b@x", 2, NULL, 0) &&
+                    ao_store_pending_count(s) == before)) abort();
+    if (rc != 0) st = AO_E_NOMEM;
+    before = ao_store_pending_count(s);
+
+    /* A one-time pre-key consumed: gone with its tombstone, or still there. */
+    uint32_t id = 0;
+    const uint8_t *rec = NULL;
+    size_t len = 0;
+    if (!ao_store_pre_key_at(s, 0, &id, &rec, &len)) abort();
+    char key[32];
+    snprintf(key, sizeof key, "prekey/%u", id);
+    rc = ao_store_remove_pre_key(s, id);
+    if (rc == 1 ? !(!ao_store_has_pre_key(s, id) && txn_pending(s, key, 1) == 1)
+                : !(rc == -1 && ao_store_has_pre_key(s, id) &&
+                    ao_store_pending_count(s) == before)) abort();
+    if (rc != 1) st = AO_E_NOMEM;
+    before = ao_store_pending_count(s);
+
+    /* A session removed. */
+    rc = ao_store_remove_session(s, "legacy/a@x", 10, 1);
+    if (rc == 1 ? !(txn_session_is(s, "legacy/a@x", 1, NULL, 0) &&
+                    txn_pending(s, "session/legacy/a@x/1", 1) == 1)
+                : !(rc == -1 && ao_store_has_session(s, "legacy/a@x", 10, 1) &&
+                    ao_store_pending_count(s) == before)) abort();
+    if (rc != 1) st = AO_E_NOMEM;
+    return st;
+}
+
 /* ---- account fixtures and operations ------------------------------------- */
 
 static void learn(ao_account *to, ao_account *from, const char *from_jid, ao_profile p) {
@@ -1133,6 +1212,8 @@ int main(void) {
     sweep("the provider's SHA-512 on a context left on another digest", AO_PROFILE_V2, NULL,
           op_sha512_switched, AO_OK);
     sweep("a peer identity recorded", AO_PROFILE_V2, s_one, op_record_peer, AO_OK);
+    sweep("store puts and removes, each all or nothing", AO_PROFILE_V2, s_store_txn,
+          op_store_txn, AO_OK);
 
     puts("account under allocation failure");
     sweep("a new account", AO_PROFILE_V2, NULL, op_account_new, AO_OK);

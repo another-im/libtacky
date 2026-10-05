@@ -85,8 +85,18 @@ const char *ao_status_str(ao_status s);
  * reserved; accepting either lets a peer address a device that cannot exist. */
 #define AO_DEVICE_ID_MAX 0x7fffffffU
 /* Bounds every length taken from the wire, so a hostile <payload/> cannot make
- * us allocate on its say-so. */
+ * us allocate on its say-so; also the bound on a stored record's name (a JID)
+ * and on the key fields of the identity record. */
 #define AO_FIELD_MAX (1u << 20)
+/* Bounds the data of a stored record (a session, a pre-key, a peer identity,
+ * a trust row), as the store journals it and as restore reads it back. Kept
+ * apart from AO_FIELD_MAX because a session record is not wire input and
+ * legitimately grows past 1 MiB: libomemo-c keeps up to 40 archived states,
+ * each with up to 5 receiver chains of up to 2000 skipped message keys, and a
+ * peer decides how many keys it makes us skip. A record past this bound is
+ * refused by the store and the previous one stays (AO_E_NOMEM to the call
+ * that produced it). */
+#define AO_RECORD_MAX (64u << 20)
 
 /* ---- device list -------------------------------------------------------- */
 

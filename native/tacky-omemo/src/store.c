@@ -92,14 +92,10 @@ static void vec_remove(struct vec *v, size_t i) {
     v->items[i] = v->items[--v->count];
 }
 
-static int rec_set(struct rec *r, const uint8_t *data, size_t len) {
+static uint8_t *dup_bytes(const uint8_t *data, size_t len) {
     uint8_t *p = malloc(len ? len : 1);
-    if (!p) return -1;
-    memcpy(p, data, len);
-    free(r->data);
-    r->data = p;
-    r->len = len;
-    return 0;
+    if (p) memcpy(p, data, len);
+    return p;
 }
 
 static struct rec *vec_by_id(const struct vec *v, uint32_t id) {
@@ -125,15 +121,12 @@ static struct rec *vec_by_addr(const struct vec *v, const signal_protocol_addres
     return vec_by_name(v, a->name, a->name_len, a->device_id);
 }
 
-static int rec_set_name(struct rec *r, const char *name, size_t name_len, int32_t device) {
+static char *dup_name(const char *name, size_t name_len) {
     char *n = malloc(name_len + 1);
-    if (!n) return -1;
+    if (!n) return NULL;
     memcpy(n, name, name_len);
     n[name_len] = '\0';
-    free(r->name);
-    r->name = n;
-    r->device_id = device;
-    return 0;
+    return n;
 }
 
 /* ---- journal ------------------------------------------------------------- */
@@ -151,26 +144,58 @@ static struct pending *pending_by_key(struct pvec *v, const char *key) {
     return NULL;
 }
 
-static struct pending *pending_push(struct pvec *v) {
-    if (v->count == v->cap) {
-        size_t cap = v->cap ? v->cap * 2 : 8;
-        struct pending *p = realloc(v->items, cap * sizeof *p);
-        if (!p) return NULL;
-        v->items = p;
-        v->cap = cap;
-    }
+/* The next journal slot; only after pending_reserve made room for it. */
+static struct pending *pending_push_reserved(struct pvec *v) {
     struct pending *p = &v->items[v->count++];
     memset(p, 0, sizeof *p);
     return p;
 }
 
-/* Journal one record. Called *after* the in-memory mutation, so the identity
- * encoder sees the new state. A record already pending under the same key is
- * replaced: only the latest value for a key matters, and a put followed by a
- * delete must leave a tombstone, not both. */
-static int mark(ao_store *s, ao_record_kind kind, uint32_t id,
-                const char *name, size_t name_len, int32_t device,
-                const uint8_t *raw, size_t raw_len, int deleted) {
+/* Make room for `n` more journal entries, so that committing staged ones
+ * cannot fail. */
+static int pending_reserve(struct pvec *v, size_t n) {
+    if (v->cap - v->count >= n) return 0;
+    size_t cap = v->cap ? v->cap : 8;
+    while (cap - v->count < n) cap *= 2;
+    struct pending *p = realloc(v->items, cap * sizeof *p);
+    if (!p) return -1;
+    v->items = p;
+    v->cap = cap;
+    return 0;
+}
+
+/* A journal entry encoded but not yet in the journal.
+ *
+ * Every mutation stages its entry first, then changes the in-memory record,
+ * then commits the entry, and only the staging can fail. Mutating first and
+ * journaling after left the store holding a record its journal never saw
+ * whenever the encode failed (a session record past the size bound, or no
+ * memory): every later load served it, and every later store failed again,
+ * with nothing on disk to say so; a consumed one-time pre-key lost its
+ * tombstone the same way and came back at the next restore. Staged, a
+ * failed call changes neither. */
+struct staged {
+    char *key;           /* NULL: nothing to journal (quiet) */
+    uint8_t *value;      /* NULL for a tombstone */
+    size_t value_len;
+    ao_record_kind kind;
+    int deleted;
+};
+
+static void stage_drop(struct staged *st) {
+    free(st->key);
+    free(st->value);
+    memset(st, 0, sizeof *st);
+}
+
+/* Encode one entry. `ident` is the identity to encode for AO_REC_IDENTITY
+ * (the state as it will be once the change is made). One journal slot is
+ * reserved per entry staged. */
+static int stage(ao_store *s, ao_record_kind kind, uint32_t id,
+                 const char *name, size_t name_len, int32_t device,
+                 const uint8_t *raw, size_t raw_len, int deleted,
+                 const ao_rec_identity *ident, struct staged *st) {
+    memset(st, 0, sizeof *st);
     if (s->quiet) return 0;
 
     char *key = NULL;
@@ -179,50 +204,77 @@ static int mark(ao_store *s, ao_record_kind kind, uint32_t id,
     uint8_t *value = NULL;
     size_t value_len = 0;
     if (!deleted) {
-        ao_status st;
+        ao_status rc;
         switch (kind) {
-        case AO_REC_IDENTITY: {
-            ao_rec_identity ident = {
-                .device_id = s->device_id, .spk_id = s->active_spk_id,
-                .next_pre_key_id = s->next_pre_key_id, .flags = s->flags,
-                .spk_rotated_at = s->spk_rotated_at,
-                .pub = s->identity_pub, .pub_len = s->identity_pub_len,
-                .prv = s->identity_prv, .prv_len = s->identity_prv_len,
-            };
-            st = ao_rec_encode_identity(&ident, &value, &value_len);
+        case AO_REC_IDENTITY:
+            rc = ident ? ao_rec_encode_identity(ident, &value, &value_len) : AO_E_ARG;
             break;
-        }
         case AO_REC_PRE_KEY:
         case AO_REC_SIGNED_PRE_KEY:
-            st = ao_rec_encode_keyed(kind, id, raw, raw_len, &value, &value_len);
+            rc = ao_rec_encode_keyed(kind, id, raw, raw_len, &value, &value_len);
             break;
         case AO_REC_SESSION:
         case AO_REC_PEER_IDENTITY:
         case AO_REC_TRUST:
-            st = ao_rec_encode_addressed(kind, name, name_len, device, raw, raw_len,
+            rc = ao_rec_encode_addressed(kind, name, name_len, device, raw, raw_len,
                                          &value, &value_len);
             break;
         default:
-            st = AO_E_ARG;
+            rc = AO_E_ARG;
         }
-        if (st != AO_OK) { free(key); return -1; }
+        if (rc != AO_OK) { free(key); return -1; }
     }
+    if (pending_reserve(&s->pending, 1) != 0) { free(key); free(value); return -1; }
+    st->key = key;
+    st->value = value;
+    st->value_len = value_len;
+    st->kind = kind;
+    st->deleted = deleted;
+    return 0;
+}
 
-    struct pending *p = pending_by_key(&s->pending, key);
+/* Put a staged entry in the journal; cannot fail (stage reserved the slot).
+ * An entry already pending under the same key is replaced: only the latest
+ * value for a key matters, and a put followed by a delete must leave a
+ * tombstone, not both. */
+static void stage_commit(ao_store *s, struct staged *st) {
+    if (!st->key) return;
+    struct pending *p = pending_by_key(&s->pending, st->key);
     if (p) {
-        free(key);
+        free(st->key);
         free(p->value);
     } else {
-        p = pending_push(&s->pending);
-        if (!p) { free(key); free(value); return -1; }
-        p->key = key;
+        p = pending_push_reserved(&s->pending);
+        p->key = st->key;
     }
-    p->value = value;
-    p->view.kind = kind;
+    p->value = st->value;
+    p->view.kind = st->kind;
     p->view.key = p->key;
-    p->view.value = value;
-    p->view.value_len = value_len;
-    p->view.deleted = deleted;
+    p->view.value = st->value;
+    p->view.value_len = st->value_len;
+    p->view.deleted = st->deleted;
+    memset(st, 0, sizeof *st);
+}
+
+static ao_rec_identity identity_of(const ao_store *s) {
+    ao_rec_identity ident = {
+        .device_id = s->device_id, .spk_id = s->active_spk_id,
+        .next_pre_key_id = s->next_pre_key_id, .flags = s->flags,
+        .spk_rotated_at = s->spk_rotated_at,
+        .pub = s->identity_pub, .pub_len = s->identity_pub_len,
+        .prv = s->identity_prv, .prv_len = s->identity_prv_len,
+    };
+    return ident;
+}
+
+/* Journal the identity record as it stands. The scalar setters change the
+ * field and then call this: they report nothing, and the identity is
+ * journaled whole by the next change that succeeds. */
+static int mark_identity_now(ao_store *s) {
+    ao_rec_identity ident = identity_of(s);
+    struct staged st;
+    if (stage(s, AO_REC_IDENTITY, 0, NULL, 0, 0, NULL, 0, 0, &ident, &st) != 0) return -1;
+    stage_commit(s, &st);
     return 0;
 }
 
@@ -230,7 +282,7 @@ static int mark_identity(ao_store *s) {
     /* The identity record is only meaningful once there is an identity; the
      * device id set before the key pair arrives is captured when it does. */
     if (!s->identity_pub || !s->identity_prv) return 0;
-    return mark(s, AO_REC_IDENTITY, 0, NULL, 0, 0, NULL, 0, 0);
+    return mark_identity_now(s);
 }
 
 void ao_store_set_quiet(ao_store *s, int quiet) { if (s) s->quiet = quiet; }
@@ -311,15 +363,22 @@ void ao_store_set_spk_rotated_at(ao_store *s, int64_t when) {
 int ao_store_set_identity(ao_store *s, const uint8_t *pub, size_t pub_len,
                           const uint8_t *prv, size_t prv_len) {
     if (!s) return -1;
-    uint8_t *a = malloc(pub_len), *b = malloc(prv_len);
+    uint8_t *a = dup_bytes(pub, pub_len), *b = dup_bytes(prv, prv_len);
     if (!a || !b) { free(a); free(b); return -1; }
-    memcpy(a, pub, pub_len);
-    memcpy(b, prv, prv_len);
+    ao_rec_identity ident = identity_of(s);
+    ident.pub = a; ident.pub_len = pub_len;
+    ident.prv = b; ident.prv_len = prv_len;
+    struct staged st;
+    if (stage(s, AO_REC_IDENTITY, 0, NULL, 0, 0, NULL, 0, 0, &ident, &st) != 0) {
+        free(a); free(b);
+        return -1;
+    }
     free(s->identity_pub);
     free(s->identity_prv);
     s->identity_pub = a; s->identity_pub_len = pub_len;
     s->identity_prv = b; s->identity_prv_len = prv_len;
-    return mark_identity(s);
+    stage_commit(s, &st);
+    return 0;
 }
 
 int ao_store_get_identity_public(const ao_store *s, const uint8_t **out, size_t *out_len) {
@@ -339,19 +398,36 @@ int ao_store_get_identity(const ao_store *s, const uint8_t **pub, size_t *pub_le
 
 /* ---- keyed records -------------------------------------------------------- */
 
+/* Every put and remove below is all or nothing (see `struct staged`):
+ * whatever can fail -- the journal entry, the copy, a slot in the vector --
+ * is done before the record in memory is touched. */
 static int put_keyed(ao_store *s, struct vec *v, ao_record_kind kind, uint32_t id,
                      const uint8_t *rec, size_t len) {
+    struct staged st;
+    if (stage(s, kind, id, NULL, 0, 0, rec, len, 0, NULL, &st) != 0) return -1;
+    uint8_t *copy = dup_bytes(rec, len);
+    if (!copy) { stage_drop(&st); return -1; }
     struct rec *r = vec_by_id(v, id);
-    if (!r) { r = vec_push(v); if (!r) return -1; r->id = id; }
-    if (rec_set(r, rec, len) != 0) return -1;
-    return mark(s, kind, id, NULL, 0, 0, rec, len, 0);
+    if (!r) {
+        r = vec_push(v);
+        if (!r) { free(copy); stage_drop(&st); return -1; }
+        r->id = id;
+    }
+    free(r->data);
+    r->data = copy;
+    r->len = len;
+    stage_commit(s, &st);
+    return 0;
 }
 
 static int remove_keyed(ao_store *s, struct vec *v, ao_record_kind kind, uint32_t id) {
     struct rec *r = vec_by_id(v, id);
     if (!r) return 0;
+    struct staged st;
+    if (stage(s, kind, id, NULL, 0, 0, NULL, 0, 1, NULL, &st) != 0) return -1;
     vec_remove(v, (size_t)(r - v->items));
-    return mark(s, kind, id, NULL, 0, 0, NULL, 0, 1);
+    stage_commit(s, &st);
+    return 0;
 }
 
 int ao_store_put_pre_key(ao_store *s, uint32_t id, const uint8_t *rec, size_t len) {
@@ -416,28 +492,37 @@ int ao_store_pre_key_at(const ao_store *s, size_t i, uint32_t *id,
 static int put_addressed(ao_store *s, struct vec *v, ao_record_kind kind,
                          const char *name, size_t name_len, int32_t device,
                          const uint8_t *rec, size_t len) {
+    struct staged st;
+    if (stage(s, kind, 0, name, name_len, device, rec, len, 0, NULL, &st) != 0) return -1;
+    uint8_t *copy = dup_bytes(rec, len);
+    if (!copy) { stage_drop(&st); return -1; }
     struct rec *r = vec_by_name(v, name, name_len, device);
     if (!r) {
+        /* The name is copied before the row is counted, so a row is never
+         * nameless: every walk over the vector (retag's strlen among them)
+         * reads the name. */
+        char *n = dup_name(name, name_len);
+        if (!n) { free(copy); stage_drop(&st); return -1; }
         r = vec_push(v);
-        if (!r) return -1;
-        if (rec_set_name(r, name, name_len, device) != 0) {
-            /* The row was counted before it had a name; a nameless row
-             * would be read as one by every walk over the vector (retag's
-             * strlen among them), so it goes back off the end. */
-            vec_remove(v, (size_t)(r - v->items));
-            return -1;
-        }
+        if (!r) { free(n); free(copy); stage_drop(&st); return -1; }
+        r->name = n;
+        r->device_id = device;
     }
-    if (rec_set(r, rec, len) != 0) return -1;
-    return mark(s, kind, 0, name, name_len, device, rec, len, 0);
+    free(r->data);
+    r->data = copy;
+    r->len = len;
+    stage_commit(s, &st);
+    return 0;
 }
 
 static int remove_addressed(ao_store *s, struct vec *v, ao_record_kind kind,
                             const char *name, size_t name_len, int32_t device) {
     struct rec *r = vec_by_name(v, name, name_len, device);
     if (!r) return 0;
+    struct staged st;
+    if (stage(s, kind, 0, name, name_len, device, NULL, 0, 1, NULL, &st) != 0) return -1;
     vec_remove(v, (size_t)(r - v->items));
-    if (mark(s, kind, 0, name, name_len, device, NULL, 0, 1) != 0) return -1;
+    stage_commit(s, &st);
     return 1;
 }
 
@@ -540,17 +625,26 @@ int ao_store_retag_sessions(ao_store *s, const char *tag) {
         memcpy(name, tag, tag_len);
         name[tag_len] = '/';
         memcpy(name + tag_len + 1, r->name, old_len + 1);
-        /* The tombstone first, while the old name is still in hand. */
-        if (mark(s, AO_REC_SESSION, 0, r->name, old_len, r->device_id, NULL, 0, 1) != 0) {
+        /* Both entries staged before the row is renamed, so a row is moved
+         * whole (tombstone, new row, new name) or not at all. Two slots,
+         * since each stage reserves only its own. */
+        struct staged gone, moved_to;
+        if (pending_reserve(&s->pending, 2) != 0) { free(name); return -1; }
+        if (stage(s, AO_REC_SESSION, 0, r->name, old_len, r->device_id, NULL, 0, 1,
+                  NULL, &gone) != 0) {
+            free(name);
+            return -1;
+        }
+        if (stage(s, AO_REC_SESSION, 0, name, strlen(name), r->device_id,
+                  r->data, r->len, 0, NULL, &moved_to) != 0) {
+            stage_drop(&gone);
             free(name);
             return -1;
         }
         free(r->name);
         r->name = name;
-        if (mark(s, AO_REC_SESSION, 0, r->name, strlen(r->name), r->device_id,
-                 r->data, r->len, 0) != 0) {
-            return -1;
-        }
+        stage_commit(s, &gone);
+        stage_commit(s, &moved_to);
         moved++;
     }
     return moved;
@@ -714,10 +808,12 @@ static int ss_delete_all(const char *name, size_t name_len, void *ud) {
     for (size_t i = s->sessions.count; i-- > 0;) {
         struct rec *r = &s->sessions.items[i];
         if (r->name && strlen(r->name) == name_len && !memcmp(r->name, name, name_len)) {
-            int32_t device = r->device_id;
-            vec_remove(&s->sessions, i);
-            if (mark(s, AO_REC_SESSION, 0, name, name_len, device, NULL, 0, 1) != 0)
+            struct staged st;
+            if (stage(s, AO_REC_SESSION, 0, name, name_len, r->device_id, NULL, 0, 1,
+                      NULL, &st) != 0)
                 return SG_ERR_NOMEM;
+            vec_remove(&s->sessions, i);
+            stage_commit(s, &st);
             n++;
         }
     }

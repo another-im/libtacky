@@ -61,17 +61,29 @@ static const uint8_t *cur_bytes(struct cur *c, size_t n) {
     return v;
 }
 
-/* Length-prefixed field, bounded by AO_FIELD_MAX so a bad length cannot make us
+/* Length-prefixed field, bounded by `max` so a bad length cannot make us
  * trust an absurd size before the range check catches it. */
-static const uint8_t *cur_field(struct cur *c, size_t *len) {
+static const uint8_t *cur_field_max(struct cur *c, size_t *len, uint32_t max) {
     uint32_t n = cur_u32(c);
-    if (c->bad || n > AO_FIELD_MAX) { c->bad = 1; *len = 0; return NULL; }
+    if (c->bad || n > max) { c->bad = 1; *len = 0; return NULL; }
     *len = n;
     /* A zero-length field is legal and yields a non-NULL pointer at the cursor,
      * so "empty" and "absent" stay distinguishable. */
     const uint8_t *v = c->p;
     if (!cur_bytes(c, n)) return NULL;
     return v;
+}
+
+/* Names and keys: the wire bound. */
+static const uint8_t *cur_field(struct cur *c, size_t *len) {
+    return cur_field_max(c, len, AO_FIELD_MAX);
+}
+
+/* A record's data: the record bound (tacky_omemo.h, AO_RECORD_MAX), since a
+ * session record a peer has made us grow past AO_FIELD_MAX is still ours and
+ * must read back. */
+static const uint8_t *cur_data(struct cur *c, size_t *len) {
+    return cur_field_max(c, len, AO_RECORD_MAX);
 }
 
 /* Allocate a record buffer with the header already written. */
@@ -128,7 +140,7 @@ ao_status ao_rec_decode(const uint8_t *buf, size_t len, ao_rec_view *out) {
     case AO_REC_PRE_KEY:
     case AO_REC_SIGNED_PRE_KEY:
         out->id = cur_u32(&c);
-        out->data = cur_field(&c, &out->data_len);
+        out->data = cur_data(&c, &out->data_len);
         break;
 
     case AO_REC_SESSION:
@@ -138,7 +150,7 @@ ao_status ao_rec_decode(const uint8_t *buf, size_t len, ao_rec_view *out) {
         size_t n = 0;
         out->name = (const char *)cur_field(&c, &n);
         out->name_len = n;
-        out->data = cur_field(&c, &out->data_len);
+        out->data = cur_data(&c, &out->data_len);
         break;
     }
     }
@@ -179,7 +191,7 @@ ao_status ao_rec_encode_keyed(ao_record_kind kind, uint32_t id,
                               uint8_t **out, size_t *out_len) {
     if (!rec || !out || !out_len) return AO_E_ARG;
     if (kind != AO_REC_PRE_KEY && kind != AO_REC_SIGNED_PRE_KEY) return AO_E_ARG;
-    if (len > AO_FIELD_MAX) return AO_E_RANGE;
+    if (len > AO_RECORD_MAX) return AO_E_RANGE;
 
     uint8_t *b = alloc_rec(kind, 4 + 4 + len, out_len);
     if (!b) return AO_E_NOMEM;
@@ -199,7 +211,7 @@ ao_status ao_rec_encode_addressed(ao_record_kind kind,
                                   uint8_t **out, size_t *out_len) {
     if (!name || !rec || !out || !out_len) return AO_E_ARG;
     if (!kind_addressed(kind)) return AO_E_ARG;
-    if (len > AO_FIELD_MAX || name_len > AO_FIELD_MAX) return AO_E_RANGE;
+    if (len > AO_RECORD_MAX || name_len > AO_FIELD_MAX) return AO_E_RANGE;
 
     uint8_t *b = alloc_rec(kind, 4 + 4 + name_len + 4 + len, out_len);
     if (!b) return AO_E_NOMEM;
