@@ -101,6 +101,15 @@ void RtcEnqueueString   (int rtcId, int slot, const char *s1);
 void RtcEnqueueTwoStr   (int rtcId, int slot, const char *s1, const char *s2);
 void RtcEnqueueBytes    (int rtcId, int slot, const char *data, int size);
 
+/* Takes one message off libdatachannel's receive queue for `id`: a Tcl
+ * string for a text message, a byte array for binary (refcount 0, in
+ * *out), its payload length in *nbytes. Returns RTC_ERR_SUCCESS,
+ * RTC_ERR_NOT_AVAIL for an empty queue, or libdatachannel's error. Used by
+ * common::receive-message and by the pull mode a channel is switched to
+ * when its inbound messages pass the runtime's queue cap (rtc_runtime.c,
+ * "receive backpressure"). */
+int RtcReceiveMessageObj(int id, Tcl_Obj **out, int *nbytes);
+
 /* -- module init -------------------------------------------------- */
 
 #ifndef RTC_PACKAGE_VERSION

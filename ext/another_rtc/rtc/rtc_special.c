@@ -140,47 +140,17 @@ static int Cmd_common_receive_message(void *cd, Tcl_Interp *interp, int objc,
     int id;
     if (Tcl_GetIntFromObj(interp, objv[1], &id) != TCL_OK) return TCL_ERROR;
 
-    /* Probe: NULL buffer returns RTC_ERR_SUCCESS with *size set to the
-     * required buffer length. Positive = binary byte count; negative =
-     * string mode, |*size| includes the trailing NUL. Empty queue
-     * returns RTC_ERR_NOT_AVAIL.
-     *
-     * The read after the probe fails only when something else took the
-     * message in between: another thread of the process calling this on
-     * the same id (ids are process-wide). Its failure takes the probe's
-     * way out, so a queue emptied meanwhile answers empty there too
-     * instead of an error. */
-    char *buf = NULL;
-    int sz = 0;
-    int rc = rtcReceiveMessage(id, NULL, &sz);
-    if (rc >= 0) {
-        int is_text = (sz < 0);
-        int cap = is_text ? -sz : sz;
-        /* An empty binary message probes as size 0, and only a call with
-         * a buffer takes a message off the queue: it is received into a
-         * byte of room like any other, or it would stay at the head for
-         * good and every later receive-message would answer empty. */
-        if (cap <= 0) cap = 1;
-        buf = (char *)ckalloc((size_t)cap);
-        sz = cap;   /* libdatachannel abs()'s the input; sign is restored on output */
-        rc = rtcReceiveMessage(id, buf, &sz);
+    /* RtcReceiveMessageObj (rtc_runtime.c) probes and reads; a queue
+     * emptied between the two, by another thread on the same id, answers
+     * empty here as an empty queue does. */
+    Tcl_Obj *msg = NULL;
+    int rc = RtcReceiveMessageObj(id, &msg, NULL);
+    if (rc == RTC_ERR_NOT_AVAIL) {
+        Tcl_SetObjResult(interp, Tcl_NewByteArrayObj(NULL, 0));
+        return TCL_OK;
     }
-    if (rc < 0) {
-        if (buf) ckfree(buf);
-        if (rc == RTC_ERR_NOT_AVAIL) {
-            Tcl_SetObjResult(interp, Tcl_NewByteArrayObj(NULL, 0));
-            return TCL_OK;
-        }
-        return RtcReturnInt(interp, rc);
-    }
-    if (sz < 0) {
-        int slen = -sz - 1;
-        if (slen < 0) slen = 0;
-        Tcl_SetObjResult(interp, Tcl_NewStringObj(buf, slen));
-    } else {
-        Tcl_SetObjResult(interp, Tcl_NewByteArrayObj((unsigned char *)buf, sz));
-    }
-    ckfree(buf);
+    if (rc < 0) return RtcReturnInt(interp, rc);
+    Tcl_SetObjResult(interp, msg);
     return TCL_OK;
 }
 

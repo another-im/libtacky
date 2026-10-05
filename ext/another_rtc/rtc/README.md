@@ -74,6 +74,21 @@ to a deleted interpreter. The peer connections, tracks and channels
 themselves are process handles and outlive the interpreter; delete them
 yourself.
 
+## Receive backpressure
+
+Each message libdatachannel hands the `on-message` trampoline is copied
+into the registering thread's event queue. The bytes a channel has
+queued there are counted, and past 16 MiB (`RTC_RX_QUEUE_CAP` in
+`rtc_runtime.c`) the channel is switched to pull mode for the rest of
+its life: the message callback is cleared, further messages wait in
+libdatachannel's own receive queue (bounded, so SCTP's window closes and
+the peer slows down), and the binding takes them with
+`rtcReceiveMessage` once the messages already queued have been
+dispatched. The script sees no difference: every message reaches its
+`on-message` once, in order. `::another_rtc::rtc::common::receive-queue
+id` answers what the binding knows of it (`queued`, `peak`, `pull`,
+`cap`), for tests.
+
 Integer arguments are checked against their C type before the call: a
 negative value for an `unsigned int` or `uint32_t` parameter
 (`track::request-bitrate`, `set-thread-pool-size`,

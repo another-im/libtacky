@@ -73,7 +73,7 @@ set ::generated {}
 foreach ns {{} pc:: dc:: track:: common:: ws:: wsserver::} {
     foreach c [lsort [info commands ::another_rtc::rtc::${ns}*]] {
         if {[namespace tail $c] in {preload cleanup create-web-socket new set-log-level
-                                    receive-message send-message}} continue
+                                    receive-message send-message receive-queue}} continue
         lappend ::generated $c
     }
 }
@@ -325,6 +325,64 @@ test loopback-1.10 {a callback prefix that is not a list runs as one command wor
     r::common::delete $dc4
     list $ok [string match {invalid command name "?unbalanced"} [lindex $::bg 0]]
 } -result {1 1}
+
+test loopback-1.11 {a flood the interpreter does not service stops queueing at the cap and switches the channel to pull mode, losing nothing} -body {
+    lassign $::lb a b - -
+    set ::dcB -1
+    r::pc::on-data-channel $b [list apply {{pc dc} { set ::dcB $dc }}]
+    set dcA [r::pc::create-data-channel $a flood]
+    if {![wait-until {$::dcB >= 0 && [r::common::is-open $::dcB] && [r::common::is-open $dcA]}]} {
+        error "the flood channel did not open"
+    }
+    set dcB $::dcB
+    set ::got 0
+    set ::bytes 0
+    set ::order 1
+    r::common::on-message $dcB [list apply {{id m} {
+        binary scan $m Iu seq
+        if {$seq != $::got} { set ::order 0 }
+        incr ::got
+        incr ::bytes [string length $m]
+    }}]
+    # 64 MiB in 16 KiB messages, each numbered, sent while this thread
+    # services nothing: every message the receiving side gets meanwhile is
+    # queued for this thread, which does not dispatch it.
+    set size 16384
+    set n 4096
+    set pad [string repeat x [expr {$size - 4}]]
+    for {set i 0} {$i < $n} {incr i} {
+        set m [binary format Iu $i]$pad
+        r::common::send-message $dcA $m $size
+    }
+    # Still without servicing events: wait for the switch, then let the
+    # flood go on a second longer against it.
+    set deadline [expr {[clock milliseconds] + 20000}]
+    while {![dict get [r::common::receive-queue $dcB] pull]
+           && [clock milliseconds] < $deadline} {
+        after 20
+    }
+    after 1000
+    set q [r::common::receive-queue $dcB]
+    set cap [dict get $q cap]
+    # Past the cap the rest waits in libdatachannel's receive queue and at
+    # the sender, not here.
+    set waiting [r::common::get-available-amount $dcB]
+    set unsent [r::common::get-buffered-amount $dcA]
+    set ok [wait-until {$::got == $n} 30000]
+    set after [r::common::receive-queue $dcB]
+    r::common::on-message $dcB ""
+    r::dc::delete $dcB
+    r::dc::delete $dcA
+    list [dict get $q pull] [expr {[dict get $q queued] <= $cap + $size}] \
+         [expr {[dict get $q peak] <= $cap + $size}] [expr {[dict get $q peak] >= $cap}] \
+         [expr {$waiting > 0 || $unsent > 0}] \
+         $ok $::got [expr {$::bytes == $n * $size}] $::order [dict get $after queued]
+} -result {1 1 1 1 1 1 4096 1 1 0}
+
+test loopback-1.12 {receive-queue checks its arguments and answers zeros for an id with no callback} -body {
+    list [catch {r::common::receive-queue} m1] [string match {wrong # args: should be "*receive-queue id"} $m1] \
+         [catch {r::common::receive-queue x} m2] $m2 [r::common::receive-queue 999997]
+} -result {1 1 1 {expected integer but got "x"} {queued 0 peak 0 pull 0 cap 16777216}}
 
 # -- tracks -------------------------------------------------------------
 
