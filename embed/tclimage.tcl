@@ -98,8 +98,15 @@ set outFile  $opt(--out)
 set excludes $opt(--excludes)
 
 # ---- 1. a fresh staging tree ----
-set tmpDir [file join [file dirname $outFile] [file tail $outFile].stage]
-file delete -force $tmpDir
+# Staged under this process's own name, and written to a file of its own
+# that is moved into place at the end: two makes building the same image at
+# once (the test phase's recursive makes do) otherwise delete each other's
+# stage mid-copy ("error copying .../sha1: no such file or directory") or
+# leave a half-written zip behind (an image with no tcl_library, "Tcl_Init
+# failed" in the embed host); now the last one to finish wins whole.
+set tmpDir [file join [file dirname $outFile] [file tail $outFile].stage.[pid]]
+set partFile $outFile.part.[pid]
+file delete -force $tmpDir $partFile
 file mkdir $tmpDir
 
 # ---- 2. Tcl's (and Tk's) script library ----
@@ -178,12 +185,12 @@ if {[info exists ::env(SOURCE_DATE_EPOCH)]} {
 }
 
 # ---- 7. the zip, or the image on the launcher ----
-file delete -force $outFile
 if {$opt(--base) eq ""} {
-    zipfs mkzip $outFile $tmpDir $tmpDir ""
+    zipfs mkzip $partFile $tmpDir $tmpDir ""
 } else {
-    zipfs mkimg $outFile $tmpDir $tmpDir "" $opt(--base)
-    file attributes $outFile -permissions 0o755
+    zipfs mkimg $partFile $tmpDir $tmpDir "" $opt(--base)
+    file attributes $partFile -permissions 0o755
 }
+file rename -force $partFile $outFile
 file delete -force $tmpDir
 puts "tclimage.tcl: $outFile ([file size $outFile] bytes)"
