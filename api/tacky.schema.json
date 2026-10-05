@@ -1741,15 +1741,6 @@
           "reply": "string",
           "notes": "Errors: no sign-in under way, the state does not match, the token endpoint refused the code."
         },
-        "parse_uri": {
-          "kind": "request",
-          "doc": "What an xmpp: link does, read without acting on it: a device sign-in link (`?login`), a registration link (`?register`, an XEP-0445 invitation when it carries `preauth`) or a XEP-0379 contact invitation (`?roster`, with `ibr=y` when its token also registers an account). Fails on another query type, a link naming no server or account, percent-encoding that does not decode, or a token that is empty, longer than 1024 characters or holds a space or control character.",
-          "since": "1.0.0-beta2",
-          "hosts": [],
-          "args": {
-            "uri": {"type": "string", "required": true, "doc": "An xmpp: URI."}
-          },
-          "reply": "XmppLink",
         "outage_status": {
           "kind": "request",
           "doc": "XEP-0455 Service Outage Status: the status addresses the account's server lists in its disco#info (a urn:xmpp:sos:0 form's external-status-addresses, recorded on every fresh session, replaced when they change and dropped when the form goes) and the last status fetched from one of them. A fetch is made when a connect fails with a transport error (never an auth refusal) and addresses are known: once per failure burst and at most once every 5 minutes, over the library's HTTPS as the account, https addresses only, each in turn until one answers. Before any fetch the status fields are false, 0 or empty.",
@@ -1759,6 +1750,16 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
           },
           "reply": "OutageStatus"
+        },
+        "parse_uri": {
+          "kind": "request",
+          "doc": "What an xmpp: link does, read without acting on it: a device sign-in link (`?login`), a registration link (`?register`, an XEP-0445 invitation when it carries `preauth`) or a XEP-0379 contact invitation (`?roster`, with `ibr=y` when its token also registers an account). Fails on another query type, a link naming no server or account, percent-encoding that does not decode, or a token that is empty, longer than 1024 characters or holds a space or control character.",
+          "since": "1.0.0-beta2",
+          "hosts": [],
+          "args": {
+            "uri": {"type": "string", "required": true, "doc": "An xmpp: URI."}
+          },
+          "reply": "XmppLink"
         },
         "remove": {
           "kind": "notify",
