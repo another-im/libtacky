@@ -3,7 +3,7 @@
 The three packages the `another-rtc` media backend loads
 (`lib/tackymedia/media_another_rtc.tcl`), one directory each, over the
 another-rtc repository's C (the submodule `native/tacky-media/another-rtc`,
-pinned to its v0.2.0; C alone since that release, these bindings were its
+pinned to its v0.3.0; C alone since that release, these bindings were its
 `ext/` until then):
 
 | directory | package | over | into |

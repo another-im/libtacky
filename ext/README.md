@@ -17,7 +17,7 @@ is dropped there: if it does not build from source it is not reproducible.
 | `tclcrypto/` | `tclcrypto` | `make tclcrypto` | LibreSSL's libcrypto (standalone: its own Makefile, README and tests) |
 | `tclemnotify/` | `tclemnotify` | the wasm build (`platforms/wasm.mk`) | the browser's event notifier (standalone, like tclcrypto) |
 
-| `another_rtc/` | `another_rtc::rtc`, `another_rtc::audio`, `another_rtc::video` (and `another_rtc::view`) | `make another-rtc` (a `MEDIA_BACKEND=another-rtc` build) | the another-rtc repository's libdatachannel, rtc-ma (Opus bundled) and rtc-mv (libvpx bundled), from the submodule `native/tacky-media/another-rtc` (pinned to its v0.2.0), built by its own make first; the bindings are `another_rtc/{rtc,audio,video}/` here, one CMake project (`another_rtc/README.md`), into `_build/ext/another_rtc/{rtc,audio,video}/` |
+| `another_rtc/` | `another_rtc::rtc`, `another_rtc::audio`, `another_rtc::video` (and `another_rtc::view`) | `make another-rtc` (a `MEDIA_BACKEND=another-rtc` build) | the another-rtc repository's libdatachannel, rtc-ma (Opus bundled) and rtc-mv (libvpx bundled), from the submodule `native/tacky-media/another-rtc` (pinned to its v0.3.0), built by its own make first; the bindings are `another_rtc/{rtc,audio,video}/` here, one CMake project (`another_rtc/README.md`), into `_build/ext/another_rtc/{rtc,audio,video}/` |
 
 One more extension is built from outside this directory into the same
 `_build/ext/`: `tackyomemo` from `native/tacky-omemo/tcl` (`make tackyomemo`,
