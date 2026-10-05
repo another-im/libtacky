@@ -679,6 +679,208 @@ test reg-register-feature-in-another-namespace-is-not-it {a <register/> stream f
 
 # -- XEP-0077 3.3: a password change the server answers with a form -----------
 
+# -- XEP-0445 pre-authenticated registration -----------------------------------
+
+# The features of a server that takes invitations: the ibr-token feature,
+# with or without the iq-register one (a closed registration leaves it out).
+proc make_preauth_features {{open 1}} {
+    j features {
+        if {$open} { j register -ns http://jabber.org/features/iq-register }
+        j register -ns urn:xmpp:ibr-token:0
+    }
+}
+
+# The server's answer to the iq written last, by its id.
+proc answer_last {type {text ""}} {
+    set iq [lindex [$::_mock_conn get_written] end]
+    set id [xsearch $iq -get @id]
+    if {$type eq "result"} {
+        return [j iq -type result -from example.com -id $id]
+    }
+    j iq -type error -from example.com -id $id {
+        j error -type cancel {
+            j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            if {$text ne ""} { j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body $text }
+        }
+    }
+}
+
+proc the_form_result {} {
+    set iq [lindex [$::_mock_conn get_written] end]
+    j iq -type result -id [xsearch $iq -get @id] {
+        j #as-is $::sample_reg_query
+    }
+}
+
+test reg-preauth-sent-first-where-the-server-takes-it {with -preauth and urn:xmpp:ibr-token:0, the first IQ is a set to the domain carrying only <preauth xmlns='urn:xmpp:pars:0' token=.../>, and no form is asked for yet} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com -preauth T0k3n+/=
+        $::_mock_conn inject [make_preauth_features]
+        set written [$::_mock_conn get_written]
+        set iq [lindex $written 0]
+        list [llength $written] [xsearch $iq -get @type] [xsearch $iq -get @to] \
+            [llength [dict get $iq children]] \
+            [xsearch $iq preauth -ns urn:xmpp:pars:0 -get @token] \
+            [llength [xsearch $iq query]]
+    } -result {1 set example.com 1 T0k3n+/= 0}
+
+test reg-preauth-accepted-then-the-form {the token's result asks for the form, which arrives as <Form>} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com -preauth tok
+        $::_mock_conn inject [make_preauth_features]
+        $::_mock_conn inject [answer_last result]
+        set get [lindex [$::_mock_conn get_written] end]
+        $::_mock_conn inject [the_form_result]
+        list [xsearch $get -get @type] [xsearch $get query -get ns] \
+            [llength [xsearch $get preauth]] [lindex $::_events 0 0]
+    } -result {get jabber:iq:register 0 <Form>}
+
+test reg-preauth-closed-registration-opens-with-the-token {a server offering only the ibr-token feature (registration closed) is still asked, after the token} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com -preauth tok
+        $::_mock_conn inject [make_preauth_features 0]
+        set first [lindex [$::_mock_conn get_written] 0]
+        $::_mock_conn inject [answer_last result]
+        set get [lindex [$::_mock_conn get_written] end]
+        list [xsearch $first preauth -ns urn:xmpp:pars:0 -get @token] \
+            [xsearch $get query -get ns] $::_events
+    } -result {tok jabber:iq:register {}}
+
+test reg-preauth-refused-is-the-servers-error {a refused token is <Error> in the server's words, and no form is asked for} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com -preauth spent
+        $::_mock_conn inject [make_preauth_features]
+        $::_mock_conn inject [answer_last error "The provided token is invalid or expired"]
+        set ev [lindex $::_events 0]
+        list [lindex $ev 0] [dict get [lrange $ev 1 end] -message] \
+            [llength [$::_mock_conn get_written]]
+    } -result {<Error> {The provided token is invalid or expired} 1}
+
+test reg-preauth-without-the-feature-goes-without {a server without urn:xmpp:ibr-token:0 is asked for the form at once and never sees the token} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com -preauth tok
+        $::_mock_conn inject [make_reg_features]
+        set written [$::_mock_conn get_written]
+        set raw [::tacky::xml::write [lindex $written 0]]
+        list [llength $written] [xsearch [lindex $written 0] query -get ns] \
+            [string match *preauth* $raw] [string match *tok* $raw]
+    } -result {1 jabber:iq:register 0 0}
+
+test reg-preauth-without-the-feature-the-error-is-the-servers {there, the server's refusal of the registration is the <Error>, as it said it} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com -preauth tok
+        drive_to_form
+        tacky register submit -values {username alice password secret}
+        set ::_events {}
+        $::_mock_conn inject [make_reg_error "Registration is closed"]
+        set ev [lindex $::_events 0]
+        list [lindex $ev 0] [dict get [lrange $ev 1 end] -message]
+    } -result {<Error> {Registration is closed}}
+
+test reg-no-token-at-an-invite-only-server {a server offering only invitations, given none, is an <Error> saying so, and nothing is sent} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        $::_mock_conn inject [make_preauth_features 0]
+        set ev [lindex $::_events 0]
+        list [lindex $ev 0] [dict get [lrange $ev 1 end] -message] \
+            [llength [$::_mock_conn get_written]]
+    } -result {<Error> {This server registers new accounts only by invitation} 0}
+
+test reg-no-token-at-an-open-server-sends-no-preauth {without a token the ibr-token feature changes nothing: the form is asked for} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        $::_mock_conn inject [make_preauth_features]
+        set iq [lindex [$::_mock_conn get_written] 0]
+        list [llength [$::_mock_conn get_written]] [xsearch $iq query -get ns] [llength [xsearch $iq preauth]]
+    } -result {1 jabber:iq:register 0}
+
+test reg-preauth-answer-from-elsewhere-ignored {an answer to the token from anyone but the server is not taken} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com -preauth tok
+        $::_mock_conn inject [make_preauth_features]
+        set id [xsearch [lindex [$::_mock_conn get_written] end] -get @id]
+        $::_mock_conn inject [j iq -type result -from evil.example -id $id]
+        list [llength [$::_mock_conn get_written]] $::_events
+    } -result {1 {}}
+
+test reg-add-from-uri-holds-the-invitation {add_from_uri of a register link makes no account, answers the JID, and the next connect to that domain presents the token and fills the user name in} \
+    {*}$common \
+    -body {
+        set answer [tacky account add_from_uri -uri "xmpp:juliet@Example.COM?register;preauth=abc%2Bd"]
+        set accounts [tacky account list]
+        tacky register connect -host example.com
+        $::_mock_conn inject [make_preauth_features]
+        set token [xsearch [lindex [$::_mock_conn get_written] 0] preauth -ns urn:xmpp:pars:0 -get @token]
+        $::_mock_conn inject [answer_last result]
+        $::_mock_conn inject [the_form_result]
+        set user {}
+        foreach f [dict get [tacky register form] fields] {
+            if {[dict get $f var] eq "username"} { set user [dict get $f value] }
+        }
+        list $answer $accounts $token $user
+    } -result {juliet@example.com {} abc+d juliet}
+
+test reg-add-from-uri-server-only-link-answers-the-domain {a link naming only its server answers the domain; the token is held there, and a connect elsewhere carries none} \
+    {*}$common \
+    -body {
+        set answer [tacky account add_from_uri -uri "xmpp:example.com?register;preauth=tok"]
+        tacky register connect -host other.example -token b
+        $::_mock_conn inject [make_preauth_features]
+        set elsewhere [llength [xsearch [lindex [$::_mock_conn get_written] 0] preauth]]
+        tacky register connect -host example.com -token a
+        $::_mock_conn inject [make_preauth_features]
+        list $answer $elsewhere \
+            [xsearch [lindex [$::_mock_conn get_written] 0] preauth -ns urn:xmpp:pars:0 -get @token]
+    } -result {example.com 0 tok}
+
+test reg-held-invitation-spent-on-success {once a registration with the held token succeeds, the next connect to the domain carries none} \
+    {*}$common \
+    -body {
+        tacky account add_from_uri -uri "xmpp:example.com?register;preauth=tok"
+        tacky register connect -host example.com
+        $::_mock_conn inject [make_preauth_features]
+        $::_mock_conn inject [answer_last result]
+        $::_mock_conn inject [the_form_result]
+        tacky register submit -values {username alice password secret ocr x}
+        $::_mock_conn inject [answer_last result]
+        set ok [lindex $::_events end 0]
+        tacky register connect -host example.com
+        $::_mock_conn inject [make_preauth_features]
+        list $ok [llength [xsearch [lindex [$::_mock_conn get_written] 0] preauth]]
+    } -result {<Success> 0}
+
+test reg-explicit-preauth-wins-over-the-held-one {-preauth given to connect is the one sent} \
+    {*}$common \
+    -body {
+        tacky account add_from_uri -uri "xmpp:example.com?register;preauth=held"
+        tacky register connect -host example.com -preauth given
+        $::_mock_conn inject [make_preauth_features]
+        xsearch [lindex [$::_mock_conn get_written] 0] preauth -ns urn:xmpp:pars:0 -get @token
+    } -result given
+
+test reg-add-from-uri-register-link-needs-a-token {a register link without a token, or with a malformed one, is refused and nothing is held} \
+    {*}$common \
+    -body {
+        set out {}
+        foreach uri {xmpp:example.com?register xmpp:example.com?register;preauth=
+                     {xmpp:example.com?register;preauth=a%20b} xmpp:example.com?register;preauth=%zz} {
+            catch {tacky account add_from_uri -uri $uri} m
+            lappend out $m
+        }
+        tacky register connect -host example.com
+        $::_mock_conn inject [make_reg_features]
+        lappend out [llength [xsearch [lindex [$::_mock_conn get_written] 0] preauth]]
+    } -result {{the registration link carries no invitation token (preauth)} {the link's invitation token is malformed} {the link's invitation token is malformed} {malformed percent-encoding in "%zz"} 0}
+
 package require tacky::testhelpers
 set pwform_common [tacky_env -mock conn -account user@test.example.com]
 

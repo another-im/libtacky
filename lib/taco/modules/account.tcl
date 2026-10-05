@@ -14,6 +14,14 @@
 #   obtained itself instead (see OAuth below)
 # taco account add_from_uri -uri xmpp:...?login;token=..;ua=..;mech=..;ws=..
 #   the same, from the URI a QR code carries; returns the JID
+# taco account add_from_uri -uri xmpp:[user@]domain?register;preauth=TOKEN
+#   an XEP-0445 invitation: no account is made (the user registers it),
+#   the token is held for the domain, for the next `register connect` to
+#   it, with the user name the link names; returns that JID, or the domain
+# taco account parse_uri -uri $uri
+#   what an xmpp: link does, before the host acts on it:
+#   {action login|register|roster jid J domain D username U preauth T
+#    ibr 0|1 name N} (see LinkUri below)
 # taco account link_device -acc $jid ?-device-name N? ?-timeout MS?
 #                            -command $cb ?-onerror $ecb?
 #   asks the server for a token a second device can sign in with; the
@@ -291,8 +299,25 @@ snit::type taco_account {
     # rewrite an existing row would keep its stored password beside the
     # link's endpoint, and a server there that offers no FAST, only PLAIN,
     # is handed that password (and the account stays pointed at it).
+    #
+    # An XEP-0445 invitation (xmpp:[user@]domain?register;preauth=TOKEN)
+    # makes no account -- there is none until the user registers it, and
+    # its password is theirs to choose -- but keeps the token for the
+    # domain: the next `register connect` to it presents the token
+    # (register.tcl HoldPreauth) and fills the user name in. Answers the
+    # JID the link names, or its domain when it names none.
     tackymethod add_from_uri {args} {
-        set parsed [LoginUri parse [dict get $args -uri]]
+        set uri [dict get $args -uri]
+        if {![catch {::tacky::XmppUri $uri} u] && [dict get $u action] eq "register"} {
+            set link [LinkUri $uri]
+            if {[dict get $link preauth] eq ""} {
+                error "the registration link carries no invitation token (preauth)"
+            }
+            $options(-taco) register HoldPreauth [dict get $link domain] \
+                [dict get $link preauth] [dict get $link username]
+            return [expr {[dict get $link jid] ne "" ? [dict get $link jid] : [dict get $link domain]}]
+        }
+        set parsed [LoginUri parse $uri]
         if {[$self exists -acc [dict get $parsed jid]]} {
             error "[dict get $parsed jid] is already on this device: a sign-in link only adds an account"
         }
@@ -305,6 +330,12 @@ snit::type taco_account {
         }
         $self add {*}$fields
         return [dict get $parsed jid]
+    }
+
+    # What an xmpp: link does, so the host knows which flow to start:
+    # LinkUri's dict. Errors on a URI that is none of the three.
+    tackymethod parse_uri {args} {
+        return [LinkUri [dict get $args -uri]]
     }
 
     tackymethod get {args} {
@@ -1211,6 +1242,80 @@ snit::type taco_account {
             }
             default { error "LoginUri: build or parse, not $op" }
         }
+    }
+
+    # The links a host is handed (a QR code, a pasted URI), read one way:
+    #
+    #   xmpp:<jid>?login;token=..;ua=..;mech=..   a device link (LoginUri):
+    #       action login, jid the account; add_from_uri adds it
+    #   xmpp:[user@]domain?register[;preauth=T]   XEP-0445 (and XEP-0147's
+    #       register query): action register, domain the server to register
+    #       at, username and jid when the link names the account, preauth
+    #       the invitation token ("" for a plain registration link)
+    #   xmpp:user@domain?roster[;preauth=T][;ibr=y][;name=N]   XEP-0379:
+    #       action roster, jid the inviter (roster accept_invite), ibr 1
+    #       when the token also registers an account at their domain
+    #       (XEP-0445 3.2)
+    #
+    # -> {action jid domain username preauth ibr name}, every key present.
+    # A login link's token is not repeated: add_from_uri reads it. Errors
+    # on any other query type, on a link naming no server or account, and
+    # on a token that is empty, longer than 1024 characters or carries a
+    # space or control character (no server issues one; such a link was
+    # mangled on the way).
+    proc LinkUri {uri} {
+        set u [::tacky::XmppUri $uri]
+        set action [dict get $u action]
+        set params [dict get $u params]
+        set out [dict create action $action jid "" domain "" username "" \
+            preauth "" ibr 0 name ""]
+        switch -- $action {
+            login {
+                set p [LoginUri parse $uri]
+                dict set out jid [dict get $p jid]
+                dict set out domain [jid domain [dict get $p jid]]
+                dict set out username [jid username [dict get $p jid]]
+                return $out
+            }
+            register {
+                set raw [dict get $u jid]
+                if {[string first @ $raw] >= 0} {
+                    if {![jid valid-account $raw]} { error "the link names no account" }
+                    set address [jid norm [jid bare $raw]]
+                    dict set out jid $address
+                    dict set out username [jid username $address]
+                    dict set out domain [jid domain $address]
+                } else {
+                    if {$raw eq "" || ![jid valid $raw] || [jid resource $raw] ne ""
+                            || ![regexp {^[[:alnum:]-]+(\.[[:alnum:]-]+)*$} $raw]} {
+                        error "the link names no server"
+                    }
+                    dict set out domain [string tolower $raw]
+                }
+            }
+            roster {
+                set p [::taco_roster::ParseInviteUri $uri]
+                dict set out jid [dict get $p jid]
+                dict set out domain [jid domain [dict get $p jid]]
+                dict set out username [jid username [dict get $p jid]]
+                dict set out name [dict get $p name]
+                set ibr [string tolower [dict getdef $params ibr ""]]
+                dict set out ibr [expr {$ibr in {y yes 1 true}}]
+            }
+            default {
+                error "not a link libtacky acts on (query type is \"$action\": login, register or roster)"
+            }
+        }
+        if {[dict exists $params preauth]} {
+            set token [dict get $params preauth]
+            if {[string length $token] > 1024 || ![regexp {^[[:graph:]]+$} $token]} {
+                error "the link's invitation token is malformed"
+            }
+            dict set out preauth $token
+        } elseif {[dict get $out ibr]} {
+            error "the link offers registration without an invitation token"
+        }
+        return $out
     }
 
     method remove {args} {

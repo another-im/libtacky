@@ -439,3 +439,71 @@ tacky_test link-uri-parse-is-strict {a device link is read by the one RFC 5122 r
         list [dict get $a token] \
             [catch {::taco_account::LoginUri parse "xmpp:user@example.com?login;token=%G1;ua=$::UA;mech=HT-SHA-256-NONE"} m] $m
     } -result {ab+c== 1 {malformed percent-encoding in "%G1"}}
+
+# -- account parse_uri: what a link does (XEP-0445, XEP-0379, the device link) --
+
+tacky_test link-parse-uri-register-with-account {an XEP-0445 link naming its account: register, the JID normalised, its user name and domain, the token decoded} \
+    -body {
+        wait_call tacky account parse_uri -uri "xmpp:Juliet@Example.COM?register;preauth=YWJj%2B%2F%3D"
+    } -result {action register jid juliet@example.com domain example.com username juliet preauth YWJj+/= ibr 0 name {}}
+
+tacky_test link-parse-uri-register-server-only {an XEP-0445 link naming only its server: no JID or user name} \
+    -body {
+        wait_call tacky account parse_uri -uri "xmpp:Example.COM?register;preauth=tok#frag"
+    } -result {action register jid {} domain example.com username {} preauth tok ibr 0 name {}}
+
+tacky_test link-parse-uri-register-without-token {a registration link without a token is a plain one (XEP-0147): preauth empty} \
+    -body {
+        dict get [wait_call tacky account parse_uri -uri "xmpp:example.com?register"] preauth
+    } -result {}
+
+tacky_test link-parse-uri-bad-token {a token that is empty, has a space or control character, is over 1024 characters or does not decode is refused} \
+    -body {
+        set out {}
+        foreach t [list "" a%20b a%0Ab [string repeat x 1025] %zz] {
+            lappend out [wait_call_error tacky account parse_uri -uri "xmpp:example.com?register;preauth=$t"]
+        }
+        lappend out [dict get [wait_call tacky account parse_uri \
+            -uri "xmpp:example.com?register;preauth=[string repeat x 1024]"] action]
+    } -result {{the link's invitation token is malformed} {the link's invitation token is malformed} {the link's invitation token is malformed} {the link's invitation token is malformed} {malformed percent-encoding in "%zz"} register}
+
+tacky_test link-parse-uri-register-names-no-server {a register link whose path is no server or account is refused} \
+    -body {
+        list [wait_call_error tacky account parse_uri -uri "xmpp:?register;preauth=t"] \
+             [wait_call_error tacky account parse_uri -uri "xmpp:exa,mple.com?register;preauth=t"] \
+             [wait_call_error tacky account parse_uri -uri "xmpp:example.com/res?register;preauth=t"] \
+             [wait_call_error tacky account parse_uri -uri "xmpp:@example.com?register;preauth=t"]
+    } -result {{the link names no server} {the link names no server} {the link names no server} {the link names no account}}
+
+tacky_test link-parse-uri-roster-ibr {a XEP-0379 invitation with ibr=y says its token also registers at the inviter's server} \
+    -body {
+        list [wait_call tacky account parse_uri -uri "xmpp:romeo@example.com?roster;preauth=T;ibr=y;name=Romeo%20M"] \
+             [dict get [wait_call tacky account parse_uri -uri "xmpp:romeo@example.com?roster;preauth=T"] ibr] \
+             [wait_call_error tacky account parse_uri -uri "xmpp:romeo@example.com?roster;ibr=y"]
+    } -result {{action roster jid romeo@example.com domain example.com username romeo preauth T ibr 1 name {Romeo M}} 0 {the link offers registration without an invitation token}}
+
+tacky_test link-parse-uri-login-hides-the-token {a device link is login, and its FAST token is not repeated} \
+    -body {
+        wait_call tacky account parse_uri \
+            -uri "xmpp:user@example.com?login;token=secret;ua=$::UA;mech=HT-SHA-256-NONE"
+    } -result {action login jid user@example.com domain example.com username user preauth {} ibr 0 name {}}
+
+tacky_test link-parse-uri-other-query-types {a link of another query type, or no xmpp: URI, is refused} \
+    -body {
+        list [wait_call_error tacky account parse_uri -uri "xmpp:room@muc.example.com?join"] \
+             [wait_call_error tacky account parse_uri -uri "https://example.com/i/abc"]
+    } -result {{not a link libtacky acts on (query type is "join": login, register or roster)} {not an xmpp: URI}}
+
+tacky_test link-add-from-uri-register-link-makes-no-account {add_from_uri of an XEP-0445 link answers what it names, makes no account, and holds the token for the domain} \
+    -modes direct \
+    -body {
+        set a [wait_call tacky account add_from_uri -uri "xmpp:juliet@example.com?register;preauth=tok"]
+        list $a [wait_call tacky account list] [tacky register HeldPreauth EXAMPLE.com]
+    } -result {juliet@example.com {} {token tok username juliet}}
+
+test link-parse-uri-json {account/parse_uri crosses the wire as an object, ibr a boolean} -setup {
+    package require tackywire
+} -body {
+    ::tacky::wire::jsonify convert account/parse_uri \
+        {action roster jid romeo@example.com domain example.com username romeo preauth T ibr 1 name {}}
+} -result {{"action":"roster","jid":"romeo@example.com","domain":"example.com","username":"romeo","preauth":"T","ibr":true,"name":""}}

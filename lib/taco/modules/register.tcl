@@ -20,9 +20,12 @@ if 0 {
     == Methods ==
 
     tacky register connect -host $h ?-port $p? ?-url $wss? ?-token $tok?
+                           ?-preauth $invitation?
         → Start registration handshake. Fires <Form> on success. -url is an
           RFC 7395 WebSocket endpoint to dial instead of $h:$p (the browser
           client's only way in); $h stays the domain the form is asked of.
+          -preauth is an XEP-0445 invitation token (below); left out, the
+          one `account add_from_uri` held for the domain, if any.
 
     tacky register form ?-token $tok?
         → Returns the form as a dict (see lib/taco/modules/form.tcl).
@@ -42,6 +45,29 @@ if 0 {
     <MediaReady> -token $tok -var $v        Media data available for field
     <Success>    -token $tok                Registration succeeded
     <Error>      -token $tok -message $msg  Registration failed
+
+    == XEP-0445 Pre-Authenticated In-Band Registration ==
+
+    An invitation link, xmpp:[user@]domain?register;preauth=TOKEN (made by
+    the server's XEP-0401 command, or the ibr=y form of a XEP-0379 roster
+    invitation), lets someone register at a server whose registration is
+    otherwise closed. The token comes as -preauth, or from the link
+    `account add_from_uri` was given (HoldPreauth: per domain, with the
+    user name the link names, kept until a registration at the domain
+    succeeds). A server that takes invitations says so with the stream
+    feature <register xmlns='urn:xmpp:ibr-token:0'/>; there the session
+    first sends
+
+        <iq type='set' to='domain'><preauth xmlns='urn:xmpp:pars:0' token='TOKEN'/></iq>
+
+    and asks for the form only once that is answered with a result; an
+    error (an unknown or spent token) is the <Error>, with the server's
+    text. A server without the feature is asked for the form as before,
+    without the token (it would not know it), and whatever it refuses is
+    its own error. A server that advertises only ibr-token and has no
+    token presented is an <Error> saying registration needs an invitation.
+    A user name the link names is filled into the form's empty username
+    field (the server may insist on it: the invitation was for that one).
 
     == A certificate that does not verify (CERTPIN) ==
 
@@ -75,6 +101,12 @@ snit::type taco_register {
     variable Held -array {}
     # domain -> the report keys asked about, so a retry does not ask again.
     variable Asked -array {}
+    # domain -> {token T username U}: the XEP-0445 invitation an
+    # `account add_from_uri` link held for the next registration there.
+    variable Preauth -array {}
+    # session token -> the domain whose held invitation the session uses,
+    # dropped when it registers.
+    variable UsesHeld -array {}
 
     destructor {
         foreach {tok session} [array get Sessions] {
@@ -83,7 +115,7 @@ snit::type taco_register {
     }
 
     method connect {args} {
-        array set opts {-port 5222 -url "" -token ""}
+        array set opts {-port 5222 -url "" -token "" -preauth ""}
         array set opts $args
 
         if {[info exists Sessions($opts(-token))]} {
@@ -93,8 +125,16 @@ snit::type taco_register {
         set SessionHost($opts(-token)) $domain
         # A connect the user asked for asks again about a certificate.
         unset -nocomplain Asked($domain)
+        unset -nocomplain UsesHeld($opts(-token))
+        set username ""
+        if {$opts(-preauth) eq "" && [info exists Preauth($domain)]} {
+            set opts(-preauth) [dict get $Preauth($domain) token]
+            set username [dict get $Preauth($domain) username]
+            set UsesHeld($opts(-token)) $domain
+        }
         set Sessions($opts(-token)) [taco_register_session $self.session-[clock microseconds] \
             -host $opts(-host) -port $opts(-port) -url $opts(-url) \
+            -preauth $opts(-preauth) -username $username \
             -conn-options [$self ConnOptions] \
             -tls-overrides [::taco_cert::overrides [$self HeldFor $domain]] \
             -oncertificate [mymethod OnCertificate $opts(-token)] \
@@ -130,7 +170,22 @@ snit::type taco_register {
             $Sessions($opts(-token)) destroy
             unset Sessions($opts(-token))
         }
-        unset -nocomplain SessionHost($opts(-token))
+        unset -nocomplain SessionHost($opts(-token)) UsesHeld($opts(-token))
+    }
+
+    # ---- XEP-0445 invitations held for a domain (account add_from_uri) ----
+
+    method HoldPreauth {domain token {username ""}} {
+        set domain [string tolower $domain]
+        set Preauth($domain) [dict create token $token username $username]
+        jlog inform "register: an invitation is held for the registration at $domain"
+    }
+
+    # The invitation held for the domain, {token T username U}, or "".
+    method HeldPreauth {domain} {
+        set domain [string tolower $domain]
+        if {[info exists Preauth($domain)]} { return $Preauth($domain) }
+        return ""
     }
 
     # ---- certificate answers for a domain being registered at (CERTPIN) ----
@@ -236,6 +291,11 @@ snit::type taco_register {
     }
 
     method OnSessionEvent {token event args} {
+        # An invitation is spent once it registered an account.
+        if {$event eq "<Success>" && [info exists UsesHeld($token)]} {
+            unset -nocomplain Preauth($UsesHeld($token))
+            unset UsesHeld($token)
+        }
         $options(-taco) emit register $event -token $token {*}$args
     }
 
@@ -311,8 +371,14 @@ snit::type taco_register_session {
     option -tls-overrides -default {}
     option -oncertificate -default ""
     option -callback -default ""
+    # The XEP-0445 invitation token to present, "" for none, and the user
+    # name the invitation was for (filled into an empty username field).
+    option -preauth -default ""
+    option -username -default ""
 
     variable idCounter 0
+    # The id of the XEP-0445 <preauth/> in flight, "" when none.
+    variable PreauthId ""
     # The ids of the form query and of the submit in flight, "" when none:
     # an answer counts only for the request it names (a stray result while
     # submitting is not a <Success>).
@@ -390,6 +456,7 @@ snit::type taco_register_session {
         set submitting 0
         set GetId ""
         set SubmitId ""
+        set PreauthId ""
         if {[info commands $self.conn] ne ""} {
             $conn close
             $conn destroy
@@ -563,12 +630,36 @@ snit::type taco_register_session {
 
     # The stream feature is <register xmlns='http://jabber.org/features/iq-register'/>
     # (XEP-0077 4); a <register/> in any other namespace is not it.
+    #
+    # XEP-0445 (the header): with an invitation and a server that takes them
+    # (<register xmlns='urn:xmpp:ibr-token:0'/>), the token goes first and
+    # the form is asked for once it is accepted. Such a server may leave the
+    # iq-register feature out while registration is closed to the rest.
     method HandleFeatures {stanza} {
         set regFeature [xsearch $stanza register -ns http://jabber.org/features/iq-register -get node]
+        set tokenFeature [xsearch $stanza register -ns urn:xmpp:ibr-token:0 -get node]
+        if {$options(-preauth) ne ""} {
+            if {$tokenFeature ne ""} {
+                set PreauthId pars-[incr idCounter]
+                $conn writeStanza [j iq -type set -to $options(-host) -id $PreauthId {
+                    j preauth -ns urn:xmpp:pars:0 -token $options(-preauth)
+                }]
+                return
+            }
+            jlog inform "register: $options(-host) does not take invitations (no urn:xmpp:ibr-token:0); registering without the token"
+        }
         if {$regFeature eq ""} {
-            $self FireEvent <Error> -message "Server does not support in-band registration"
+            if {$tokenFeature ne ""} {
+                $self FireEvent <Error> -message "This server registers new accounts only by invitation"
+            } else {
+                $self FireEvent <Error> -message "Server does not support in-band registration"
+            }
             return
         }
+        $self QueryForm
+    }
+
+    method QueryForm {} {
         set id [incr idCounter]
         set GetId reg-$id
         $conn writeStanza [j iq -type get -id reg-$id {
@@ -585,8 +676,15 @@ snit::type taco_register_session {
             jlog debug "register: answer from $from, not the server; ignored"
             return
         }
-        # And only to what was asked: the submit's id, else the query's.
-        if {$id ne "" && $id eq $SubmitId} {
+        # And only to what was asked: the submit's id, else the query's,
+        # else the invitation's.
+        if {$id ne "" && $id eq $PreauthId} {
+            set PreauthId ""
+            if {$type eq "result"} {
+                $self QueryForm
+                return
+            }
+        } elseif {$id ne "" && $id eq $SubmitId} {
             set SubmitId ""
             set submitting 0
             if {$type eq "result"} {
@@ -647,6 +745,16 @@ snit::type taco_register_session {
 
         if {$currentForm ne ""} {
             set form [::tacky::forms::restore $currentForm $form]
+        } elseif {$options(-username) ne ""} {
+            # The account the invitation was for (XEP-0445's user@domain form).
+            set fields {}
+            foreach field [dict get $form fields] {
+                if {[dict get $field var] eq "username" && [dict get $field value] eq ""} {
+                    dict set field value [list $options(-username)]
+                }
+                lappend fields $field
+            }
+            dict set form fields $fields
         }
         # The hashcash field is ours to answer, not the user's: remembered,
         # and hidden from the form the front end draws. Its label is the

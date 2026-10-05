@@ -1492,6 +1492,20 @@
       "fields": {
         "enabled": {"type": "bool", "required": true, "doc": "Whether the console is on now."}
       }
+    },
+    "XmppLink": {
+      "doc": "What `account parse_uri` answers: what an xmpp: link does, so the host knows which flow to start (since 1.0.0-beta2).",
+      "kind": "object",
+      "open": false,
+      "fields": {
+        "action": {"type": "string", "required": true, "doc": "`login`: a device sign-in link, for `account add_from_uri`; `register`: an in-band registration link (XEP-0445 when `preauth` is set, an invitation that opens a closed registration), for `register connect` at `domain` (or `account add_from_uri`, which holds the token for it); `roster`: a XEP-0379 contact invitation, for `roster accept_invite`."},
+        "domain": {"type": "string", "required": true, "doc": "The server the link is about: the account's, the one to register at, the inviter's."},
+        "ibr": {"type": "bool", "required": true, "doc": "A `roster` invitation whose token also registers an account at the inviter's server (XEP-0445 3.2, `ibr=y`): someone without an account registers there with it first."},
+        "jid": {"type": "string", "required": true, "doc": "The account the link names (bare); \"\" for a registration link that names only its server."},
+        "name": {"type": "string", "required": true, "doc": "A `roster` invitation's display name for the inviter; \"\" otherwise."},
+        "preauth": {"type": "string", "required": true, "doc": "The invitation token (XEP-0379, XEP-0445); \"\" when the link carries none. A login link's token is not repeated here."},
+        "username": {"type": "string", "required": true, "doc": "The local part of `jid`: for a registration link, the account the invitation is for, filled into the form's username."}
+      }
     }
   },
   "modules": {
@@ -1529,11 +1543,11 @@
         },
         "add_from_uri": {
           "kind": "request",
-          "doc": "Add the account a device-link `xmpp:...?login` URI names, and answer its bare JID.",
+          "doc": "Add the account a device-link `xmpp:...?login` URI names, and answer its bare JID. Given an XEP-0445 invitation (`xmpp:[user@]domain?register;preauth=TOKEN`, since 1.0.0-beta2) it makes no account: the token is held for the domain, presented by the next `register connect` to it (with the user name the link names filled into the form) until a registration there succeeds, and the answer is the JID the link names, or the domain. `account parse_uri` says which a link is.",
           "since": "0.18.0-alpha1",
           "hosts": ["desktop", "swift", "web"],
           "args": {
-            "uri": {"type": "string", "required": true, "doc": "The xmpp:...?login URI the other device showed."}
+            "uri": {"type": "string", "required": true, "doc": "The xmpp:...?login URI the other device showed, or an xmpp:...?register;preauth=... invitation."}
           },
           "reply": "string"
         },
@@ -1707,6 +1721,16 @@
           },
           "reply": "string",
           "notes": "Errors: no sign-in under way, the state does not match, the token endpoint refused the code."
+        },
+        "parse_uri": {
+          "kind": "request",
+          "doc": "What an xmpp: link does, read without acting on it: a device sign-in link (`?login`), a registration link (`?register`, an XEP-0445 invitation when it carries `preauth`) or a XEP-0379 contact invitation (`?roster`, with `ibr=y` when its token also registers an account). Fails on another query type, a link naming no server or account, percent-encoding that does not decode, or a token that is empty, longer than 1024 characters or holds a space or control character.",
+          "since": "1.0.0-beta2",
+          "hosts": [],
+          "args": {
+            "uri": {"type": "string", "required": true, "doc": "An xmpp: URI."}
+          },
+          "reply": "XmppLink"
         },
         "remove": {
           "kind": "notify",
@@ -7625,6 +7649,7 @@
           "args": {
             "host": {"type": "string", "required": true, "doc": "The server's domain."},
             "port": {"type": "int", "required": false, "doc": "The port to dial."},
+            "preauth": {"type": "string", "required": false, "doc": "An XEP-0445 invitation token (since 1.0.0-beta2): presented as <preauth xmlns='urn:xmpp:pars:0'/> before the form is asked for, when the server advertises the urn:xmpp:ibr-token:0 stream feature (a refused token is the <Error>, in the server's words); a server without it is asked without the token. Left out, the one `account add_from_uri` holds for the domain, if any."},
             "token": {"type": "string", "required": false, "doc": "The session's token; the only session when left out."},
             "url": {"type": "string", "required": false, "doc": "A WebSocket endpoint to dial instead."}
           }

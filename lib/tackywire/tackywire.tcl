@@ -238,6 +238,7 @@ snit::type ::tacky::wire::jsonify_type {
         server_info {connection server_connection server_software {dict {}} identities {list {dict {}}} features list forms {list server_form} xeps {list xep_support} http_upload {dict {max_file_size int}} push {dict {supported bool targets int}} our_caps {dict {identities {list {dict {}}} features list}}}
         server_connection {port int direct_tls bool sasl2 bool fast bool bind2 bool csi bool connected_since int}
         server_form {fields {map list}}
+        xmpp_link   {ibr bool}
         xep_support {supported bool}
     } \
     -schemas {
@@ -315,6 +316,7 @@ snit::type ::tacky::wire::jsonify_type {
         account/get             {dict {enabled bool port int fast_token_count int}}
         account/link_device     {dict {}}
         account/add_from_uri    string
+        account/parse_uri       xmpp_link
         account/oauth_begin     {dict {}}
         account/oauth_finish    string
         account/user_agent_id   string

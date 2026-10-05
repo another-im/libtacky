@@ -221,6 +221,17 @@ test roster-accept-invite-sends-item-and-tokened-subscribe {accept_invite adds t
             [xsearch $pres nick -ns http://jabber.org/protocol/nick -get body]
     } -result {alice@example.com alice@example.com {Alice A} subscribe alice@example.com T0k3n_-x Me}
 
+test roster-accept-invite-ibr-form-carries-the-token {the XEP-0445 ibr=y form of an invitation is accepted as any other: the subscribe carries <preauth xmlns='urn:xmpp:pars:0'/> with the token, and ibr goes nowhere} \
+    {*}$roster_common \
+    -body {
+        set who [tacky roster accept_invite -acc user@example.com \
+            -uri "xmpp:romeo@example.com?roster;preauth=Inv%2Bite;ibr=y"]
+        set pres [lindex [$_client.conn get_written] 1]
+        set raw [::tacky::xml::write $pres]
+        list $who [xsearch $pres -get @type] [xsearch $pres -get @to] \
+            [xsearch $pres preauth -ns urn:xmpp:pars:0 -get @token] [string match *ibr* $raw]
+    } -result {romeo@example.com subscribe romeo@example.com Inv+ite 0}
+
 test roster-accept-invite-rejects-junk {a URI that names no account is an error} \
     {*}$roster_common \
     -body {
