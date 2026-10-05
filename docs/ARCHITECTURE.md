@@ -1,7 +1,7 @@
 # Architecture
 
 ```
- host (browser worker / Tauri shell / Swift app / tackyd-json / tacky-tk)
+ host (anotherim-js worker / Tauri shell / anotherim-swift / tackyd-json / tacky-tk)
    │  JSON frames   ["module","method",{args},token]  →
    │                ["result"|"error",token,…]  ["event","module","Name",{…}]  ←
    ▼

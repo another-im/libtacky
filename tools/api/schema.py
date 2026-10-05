@@ -17,20 +17,20 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # This repository's root: the API is the backend's (ARCHITECTURE.md §9.2 in
 # the superproject), so the schema and these tools live in libtacky, and a
 # client runs them from its nested checkout (`tacky/tools/api/generate.py
-# --client anotherim-web=.`).
+# --client anotherim-js=.`).
 ROOT = os.path.dirname(os.path.dirname(HERE))
 TACKY = ROOT
 SCHEMA_PATH = os.path.join(ROOT, 'api', 'tacky.schema.json')
 
 # Where the clients are. The generators' OUT paths and the host scanners name
-# a checkout by its repository name (anotherim-web/..., anotherim-swift/...,
+# a checkout by its repository name (anotherim-js/..., anotherim-swift/...,
 # another-tacky/... for this one); `configure` says where each is: a
 # --client NAME=DIR given outright, else NAME under the --workspace directory
 # (the old superproject layout, or any directory holding the clients side by
 # side), else nowhere -- a client that is not there is not scanned, not
 # compared and not generated for, silently, which is what a clean clone of
 # this repository alone has.
-CLIENT_NAMES = ('anotherim-web', 'anotherim-swift', 'anotherim-desktop')
+CLIENT_NAMES = ('anotherim-js', 'anotherim-swift', 'anotherim-desktop')
 WORKSPACE = None
 CLIENTS = {}
 
@@ -72,7 +72,7 @@ def display(path):
 
 
 def resolve(rel):
-    """A workspace-relative path (`anotherim-web/ui/...`) on disk."""
+    """A workspace-relative path (`anotherim-js/ui/...`) on disk."""
     head, _sep, rest = rel.partition('/')
     return os.path.join(where(head), rest) if rest else where(head)
 

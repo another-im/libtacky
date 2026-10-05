@@ -323,7 +323,7 @@ wasm:
 ##   dist/libtacky_webrtc.so (their media backend; HOST_WEB_WEBRTC=0 leaves
 ##   it out, since it fetches the libwebrtc prebuilt), dist/wasm (the browser
 ##   worker's backend, platforms/wasm.mk) and gen-api, which writes the
-##   client's ui/src/protocol/generated/api.ts when the anotherim-js checkout (anotherim-web/) is
+##   client's ui/src/protocol/generated/api.ts when anotherim-js is checked
 ##   out beside this repository. The client's own build does the rest (vite,
 ##   the worker's link, the Tauri bundle); its `make backend` makes the same
 ##   inputs from its nested tacky/.

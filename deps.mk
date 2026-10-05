@@ -737,7 +737,7 @@ test-stats:
 ##   reply table, every client checkout it can see and the files generated
 ##   from it (tools/api/check.py). A client is seen beside this checkout
 ##   (the workspace layout) or where API_FLAGS names it (--client
-##   anotherim-web=DIR); from a clone of this repository alone there are
+##   anotherim-js=DIR); from a clone of this repository alone there are
 ##   none, and the Tcl and reply-table checks are the whole of it.
 ## gen-api: rewrite every generated file the schema reaches the same way
 API_FLAGS ?=

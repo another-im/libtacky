@@ -105,7 +105,7 @@ def main():
     ap.add_argument('--workspace', default=S.default_workspace(),
                     help='a directory holding the client checkouts side by side')
     ap.add_argument('--client', action='append', default=[], metavar='NAME=DIR',
-                    help='where the client checkout NAME is (anotherim-web=DIR, ...)')
+                    help='where the client checkout NAME is (anotherim-js=DIR, ...)')
     ap.add_argument('--check', metavar='FILE',
                     help='only say whether FILE is what the schema generates')
     ap.add_argument('--all-hosts', action='store_true',

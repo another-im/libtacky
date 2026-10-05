@@ -1,6 +1,6 @@
 """TypeScript bindings for the web client, from api/tacky.schema.json.
 
-    anotherim-web/ui/src/protocol/generated/api.ts
+    anotherim-js/ui/src/protocol/generated/api.ts
 
 One class per module with one method per wire method (internal ones left out),
 an argument type per method, the object and enum types, the event argument
@@ -12,7 +12,7 @@ import re
 
 import schema as S
 
-OUT = 'anotherim-web/ui/src/protocol/generated/api.ts'
+OUT = 'anotherim-js/ui/src/protocol/generated/api.ts'
 # The host it serves (schema.HOSTS): generate.outputs skips a frozen one.
 host = 'web'
 

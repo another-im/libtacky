@@ -20,7 +20,7 @@
 #                        codec, the ratchet, libcrypto, the release Rust core
 #                        with its browser driver, panic=abort), include/, fs/
 #                        (the preloaded tree) and VERSION -- the same
-#                        directory anotherim-web's worker links
+#                        directory anotherim-js's worker links
 #   SHA256SUMS                          of the three
 #
 # `dist` stays what it has always been, the archive alone (dist/libtacky.a,
@@ -35,7 +35,7 @@ RELEASE_STAGE   := $(abspath _build/release-stage)
 
 RELEASE_HEADERS := embed/tacky.h $(TACKY_CORE_DIR)/include/tacky_core.h $(TACKY_CORE_DIR)/include/tacky_ffi.h
 # The browser's backend: one recipe for it, platforms/wasm.mk's, which
-# anotherim-web's worker runs too (until 2026-09-29 this file built its own
+# anotherim-js's worker runs too (until 2026-09-29 this file built its own
 # release core and the worker a debug one: two recipes for one artifact).
 RELEASE_WASM    := $(abspath _build/release-wasm)
 

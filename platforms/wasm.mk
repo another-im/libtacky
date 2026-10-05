@@ -4,7 +4,7 @@
 #   make -f platforms/wasm.mk wasm      -> dist/wasm/   (WASM_OUT moves it)
 #   make -f platforms/wasm.mk help
 #
-# The host is anotherim-web's worker (worker/Makefile there): it compiles
+# The host is anotherim-js's worker (worker/Makefile there): it compiles
 # its own three entry points (src/spike.c, src/tclboot.c, src/tacky.c), adds
 # its stand-in packages (tcl/stubs) to the staged tree and links. Everything
 # else it used to build itself from this checkout's sources until
@@ -62,7 +62,7 @@ override WASM_OUT   := $(abspath $(WASM_OUT))
 override WASM_BUILD := $(abspath $(WASM_BUILD))
 
 # The source trees, the backend's defaults unless a caller moves them (the
-# containers put all three under build-linux/, anotherim-web's standalone
+# containers put all three under build-linux/, anotherim-js's standalone
 # build under its build/backend/).
 DEPSDIR         ?= $(TACKY_DIR)/_build/deps
 LIBRESSL_BUILD  ?= $(TACKY_DIR)/_build/libressl
@@ -175,7 +175,7 @@ STAGED_SRCS := $(shell find $(TACKY_DIR)/lib -type f 2>/dev/null) $(EMBED_TCL)
 # set them (the build images set EM_CONFIG, docker/in-image-linux.sh
 # EM_CACHE), a cache that is not writable, or empty where a seed exists, is
 # replaced by a copy under WASM_BUILD seeded from the distribution's, and a
-# frozen config by the same config thawed. (anotherim-web's worker does the
+# frozen config by the same config thawed. (anotherim-js's worker does the
 # same for its own emcc runs.)
 EM_SEED     ?= /usr/share/emscripten/cache
 EM_DEB_CONF ?= /usr/share/emscripten/.emscripten

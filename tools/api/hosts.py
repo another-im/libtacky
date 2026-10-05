@@ -12,9 +12,9 @@ reply); the other way round it waits for a reply that never comes.
                                                           and frame("module","method",...)
   swift            anotherim-swift/**/*.swift            backend.request/notify literals
                                                           and the generated TackyWire
-  web              anotherim-web/ui/src/**/*.ts          backend.request/notify and
+  web              anotherim-js/ui/src/**/*.ts          backend.request/notify and
                                                           the feature files' helpers
-  web-android      anotherim-web/src-tauri/gen/android/**/*.kt   frame(...)
+  web-android      anotherim-js/src-tauri/gen/android/**/*.kt   frame(...)
 
 A call site whose module or method is not a literal and is not one of the
 helpers read below is reported as unresolved, so a new helper cannot hide a
@@ -644,7 +644,7 @@ def scan_web_mock(client_dir):
 def scan_all(workspace):
     import schema as S
     d = S.where
-    web, web_events, web_unresolved = scan_web(d('anotherim-web'))
+    web, web_events, web_unresolved = scan_web(d('anotherim-js'))
     desktop, desktop_unresolved = scan_desktop(d('anotherim-desktop'))
     return {
         'hosts': {
@@ -652,9 +652,9 @@ def scan_all(workspace):
             'desktop-android': scan_desktop_android(d('anotherim-desktop')),
             'swift': scan_swift(d('anotherim-swift')),
             'web': web,
-            'web-android': scan_web_android(d('anotherim-web')),
+            'web-android': scan_web_android(d('anotherim-js')),
         },
         'web_events': web_events,
         'unresolved': {'web': web_unresolved or [], 'desktop': desktop_unresolved},
-        'web_mock': scan_web_mock(d('anotherim-web')),
+        'web_mock': scan_web_mock(d('anotherim-js')),
     }

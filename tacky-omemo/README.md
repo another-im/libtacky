@@ -100,7 +100,7 @@ The XMPP glue over it is libtacky's `lib/taco/modules/omemo.tcl`. Build
 and test it from libtacky with `make tackyomemo` and `make
 test-tackyomemo` (in the build containers). The browser worker compiles the
 same eight `.c` files, libomemo-c and `tcl/tackyomemo.c` under `emcc`
-(a browser host's worker build).
+(anotherim-js's `worker/Makefile`).
 
 ### Not done
 

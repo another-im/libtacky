@@ -65,7 +65,7 @@ namespace eval ::test::selfchat_int {
 
     # Every note body with $tag the self-chat's history gives, paging back
     # from the newest by -limit $limit until a page comes back empty; the
-    # timeline alone (-thread ""), as a browser host asks.
+    # timeline alone (-thread ""), as anotherim-js asks.
     proc pageBack {tag limit} {
         variable ROMEO
         set bodies {}

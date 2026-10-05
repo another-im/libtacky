@@ -2,7 +2,7 @@
 # (dist/libtacky-win.a, MinGW-w64) and platforms/webrtc.mk's win-dll
 # (dist/libtacky_webrtc-win.dll, Chromium's clang-cl over the MSVC CRT) need,
 # and nothing of the clients. Driven by docker/run.sh windows (the tag is
-# libtacky-build:windows) and docker/in-image-windows.sh; anotherim-web's
+# libtacky-build:windows) and docker/in-image-windows.sh; anotherim-js's
 # docker/windows.Dockerfile builds FROM it, so the shell and the archive it
 # links come out of one Rust and one MinGW (two Rust stds in one link fail
 # on a duplicate rust_eh_personality).

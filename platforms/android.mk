@@ -43,7 +43,7 @@
 # cross-built a static libdatachannel with libjuice, libsrtp2 and libusrsctp
 # and unpacked Opus and libvpx for the rtc, rtcma and rtcmv bindings; that
 # stack is the fartc repository now and none of it is built for Android.
-# The browser build (anotherim-web/worker) has no native media either.
+# The browser build (anotherim-js/worker) has no native media either.
 
 ANDROID_API    ?= 30
 ANDROID_ABI    ?= arm64-v8a

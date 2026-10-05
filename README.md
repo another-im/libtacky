@@ -321,4 +321,4 @@ void   tacky_destroy(tacky *t);                              /* replies and even
 ```
 
 The clients nest libtacky as `tacky/`, or use a sibling checkout:
-`libtacky/`, `anotherim-web/` (the anotherim-js checkout) and `anotherim-swift/` side by side.
+`libtacky/`, `anotherim-js/` and `anotherim-swift/` side by side.
