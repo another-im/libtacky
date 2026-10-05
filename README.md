@@ -11,8 +11,8 @@ speaks XMPP itself.
 - **examples/**: `tacky-tk`, a reference Tk client, and `tackyd-json`, the
   library as a daemon speaking the wire on stdin/stdout.
 
-Version 0.9.9, alpha: the API is frozen for this series but not yet stable, and breaking
-changes may still be made before 1.0. Licence GPL-3.0 (`LICENSE`); the clients are MPL-2.0.
+Version 1.0.0, alpha: the API is frozen (`v0.9.9-alpha6` froze it) but not yet stable, and
+breaking changes may still be made before 1.0.0 proper. Licence GPL-3.0 (`LICENSE`); the clients are MPL-2.0.
 
 ## Architecture
 
@@ -23,19 +23,20 @@ changes may still be made before 1.0. Licence GPL-3.0 (`LICENSE`); the clients a
 | `lib/tackyhttp`, `ext/tackytls` | Tcl, C | HTTP/1.1 over libtacky's TLS channel | 1,451 | 1,686 | Tcl 100.0 % procs · C 100.0 % lines |
 | `lib/tackystorage`, `ext/sqlite3` | Tcl, C | the store: SQLCipher through the `sqlite3` package | 1,148 | 968 | Tcl 100.0 % procs · C 100.0 % lines |
 | `lib/tackywire` | Tcl | the wire: dispatch through the schema's allow-list, replies, events | 686 | 236 | Tcl 100.0 % procs |
-| `lib/taco` | Tcl 9 | the client: accounts, roster, messages, MUC, OMEMO, calls, files; one module per area | 36,690 | 65,847 | Tcl 99.9 % procs |
+| `lib/taco` | Tcl 9 | the client: accounts, roster, messages, MUC, OMEMO, calls, files; one module per area | 36,690 | 65,876 | Tcl 99.9 % procs |
 | `ext/tackycore`, `ext/tackykeyring`, `ext/tackyxml` | C, Tcl | the Tcl bindings of tacky-core and tacky-keyring, the XML boundary, and the JSON helpers they share | 2,287 | 1,761 | Tcl 100.0 % procs · C 100.0 % lines |
+| `ext/another_rtc` | C, Tcl | the another-rtc backend's Tcl 9 bindings: `another_rtc::rtc` over libdatachannel (`rtc/gen.tcl` writes most of it from its header), `another_rtc::audio` and `another_rtc::video` over rtc-ma and rtc-mv, the Tk viewer `another_rtc::view`; another-rtc's own ext/ until its v0.2 | 2,456 | 1,077 | -- |
 | `ext/tclcrypto`, `ext/tclemnotify` | C | the push envelope, the browser's event notifier | 3 | 0 | -- |
-| `embed/` | C, Rust, Tcl | `tacky.h`: the three functions a host links against, a Rust binding of them, and the entry script of the embedded backend | 790 | 442 | -- |
+| `embed/` | C, Rust, Tcl | `tacky.h`: the three functions a host links against, a Rust binding of them, and the entry script of the embedded backend | 791 | 442 | -- |
 | `native/tacky-core` | Rust | the runner, the backend dispatcher, sans-io TLS and the C ABI | 2,914 | 2,123 | Rust 99.6 % lines |
 | `native/tacky-keyring` | Rust | the key vault: Argon2id, XChaCha20-Poly1305 | 581 | 576 | Rust 99.9 % lines |
-| `native/tacky-media` | C, C++, Tcl | call media: one native backend per build, `webrtc` (libwebrtc, loaded at run time; the wrapper and its frame stream are here) or `another-rtc` (the in-process stack, the another-rtc repository, as the submodule native/tacky-media/another-rtc/), under the `tacky::media` contract the `host` and `remote` backends share | 5,266 | 2,921 | Tcl 100.0 % procs |
-| `native/tacky-omemo` | C | OMEMO 0.3 and `urn:xmpp:omemo:2` over libomemo-c, and its Tcl binding | 5,591 | 5,555 | C 99.5 % lines |
-| `native/tacky-xmpp` | Rust | the sans-io XMPP session: SASL2, Bind 2, FAST, SCRAM, stream management, rustls, SRV, WebSocket | 8,653 | 11,004 | Rust 99.6 % lines |
-| everything else | Tcl, Python, sh, make | examples/, tools/, the test runner and server scripts, the build files; not in the total | 8,685 | 1,437 | -- |
-| **total** (without *everything else*) | Tcl 41,780 · C/C++ 12,412 · Rust 12,193 | | **66,989** | **93,394** | Tcl 99.9 % procs · Rust 99.6 % lines · C 99.7 % lines |
+| `native/tacky-media` | C, C++, Tcl | call media: one native backend per build, `webrtc` (libwebrtc, loaded at run time; the wrapper and its frame stream are here) or `another-rtc` (the in-process stack, the another-rtc repository, as the submodule native/tacky-media/another-rtc/), under the `tacky::media` contract the `host` and `remote` backends share | 5,301 | 2,966 | Tcl 100.0 % procs |
+| `native/tacky-omemo` | C | OMEMO 0.3 and `urn:xmpp:omemo:2` over libomemo-c, and its Tcl binding | 5,680 | 5,811 | C 99.5 % lines |
+| `native/tacky-xmpp` | Rust | the sans-io XMPP session: SASL2, Bind 2, FAST, SCRAM, stream management, rustls, SRV, WebSocket | 8,722 | 11,249 | Rust 99.5 % lines |
+| everything else | Tcl, Python, sh, make | examples/, tools/, the test runner and server scripts, the build files; not in the total | 9,069 | 1,455 | -- |
+| **total** (without *everything else*) | Tcl 42,188 · C/C++ 14,440 · Rust 12,262 | | **69,639** | **95,046** | Tcl 99.9 % procs · Rust 99.6 % lines · C 99.7 % lines |
 
-*code*: lines of code, without blank lines, comments and generated files; the total counts the components alone, by language in its second column, and leaves the *everything else* row out. *tests*: the lines of test code that exercise the component (tools/stats.py's `COMPONENTS` and `TEST_RULES` say which go where). The total and the summary count the library alone, its Tcl, C, C++ and Rust and their tests; the *everything else* row is shown but not counted. *coverage*: Tcl the procedures of lib/ some suite called, Rust and C the lines run, from the `make coverage-all` run on 2026-10-05, commit not recorded.
+*code*: lines of code, without blank lines, comments and generated files; the total counts the components alone, by language in its second column, and leaves the *everything else* row out. *tests*: the lines of test code that exercise the component (tools/stats.py's `COMPONENTS` and `TEST_RULES` say which go where). The total and the summary count the library alone, its Tcl, C, C++ and Rust and their tests; the *everything else* row is shown but not counted. *coverage*: Tcl the procedures of lib/ some suite called, Rust and C the lines run, from the `make coverage-all` run on 2026-10-05 at commit `ac82c4ab`.
 <!-- /stats:architecture -->
 
 The handbook of the API a host speaks: [HANDBOOK.md](HANDBOOK.md) (how to
@@ -224,27 +225,29 @@ real SCRAM, TLS and WebSocket on loopback). The integration suites
 (`tests/taco_integration`, 143 tests) run the client against a real server in
 a container, with an OMEMO 0.3 echo bot beside it, on the build's media
 backend (webrtc, the default; the call suites ran on it). On 2026-10-05, on
-the tree tagged v0.9.9-alpha6:
+the tree tagged v1.0.0-alpha1:
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
-| Prosody 13 | 129 | 5 | 9 (marked `notProsody`: MUC/Sub) |
-| ejabberd 26.09 | 129 | 0 | 14 (marked `notEjabberd`: OAuth, XEP-0494, a shared-nick case) |
+| Prosody 13 | 133 | 0 | 10 (marked `notProsody`: MUC/Sub; `separateBind`: a loss during a separate bind, which neither rig server does) |
+| ejabberd 26.09 | 129 | 0 | 14 (marked `notEjabberd`: OAuth, XEP-0494, a shared-nick case; `separateBind`) |
 
-The five Prosody failures of the whole-suite run are two connection-interrupt
-cases (`auth-int-interrupt-004`, `reconnect-002`: a rig timing the suite has
-shown since alpha5, 13 of 13 failed there) and three OMEMO-bot cases
-(`omemo-int-inbound-burst`, `heal-converges`, `manual-distrust`) that pass
-10 of 10 when test_omemo runs alone; none is a regression of this tree.
-The group-call suites (test_groupcall, test_groupcall_video: 39 tests) pass
-on both servers on the webrtc backend (ejabberd 38 with
+The two Prosody failures of the alpha6 run (`auth-int-interrupt-004`,
+`reconnect-002`) were the suite's: it expected Prosody to bind the resource
+in a step of its own, and Prosody 13 in the rig binds inline in SASL2 (Bind 2)
+as ejabberd does; the suite now learns which kind of server it has from one
+connection at load. The OMEMO-bot burst case that failed one whole-suite run
+in three (nothing received within 10 s where the case alone passed 10 of 10)
+now builds its chain with one echo first and gives the flood 30 s. The
+group-call suites (test_groupcall, test_groupcall_video: 39 tests) pass on
+both servers on the webrtc backend (ejabberd 38 with
 `groupcall-int-shared-nick` skipped as `notEjabberd`, since ejabberd relays
 every session's presence under a shared nick and there is nothing to report).
 Nothing has yet been verified by hand against public servers or other
 clients, which is why no row above is DONE.
 
 <!-- stats:summary -->
-66,989 lines of code and 93,394 lines of tests (the table under Architecture), 4,897 of them the integration suites run against a real server; 5,662 test cases defined (below). Coverage: Tcl 99.9 % procs · Rust 99.6 % lines · C 99.7 % lines (the `make coverage-all` run on 2026-10-05, commit not recorded).
+69,639 lines of code and 95,046 lines of tests (the table under Architecture), 4,916 of them the integration suites run against a real server; 5,760 test cases defined (below). Coverage: Tcl 99.9 % procs · Rust 99.6 % lines · C 99.7 % lines (the `make coverage-all` run on 2026-10-05 at commit `ac82c4ab`).
 <!-- /stats:summary -->
 
 The figures here and under Architecture are generated by `tools/stats.py`
@@ -257,13 +260,13 @@ defines, per suite family:
 |---|---:|---:|
 | Tacky unit suites (tests/taco, tests/tcl) | 150 | 4238 |
 | Tacky integration suites (tests/taco_integration, need a server) | 21 | 141 |
-| Rust: tacky-xmpp | 38 | 462 |
+| Rust: tacky-xmpp | 38 | 472 |
 | Rust: tacky-core | 19 | 88 |
 | Rust: tacky-keyring | 4 | 32 |
-| Tcl extensions (ext/*, native/tacky-omemo/tcl) | 13 | 693 |
+| Tcl extensions (ext/*, ext/another_rtc/*, native/tacky-omemo/tcl) | 19 | 780 |
 | C: tacky-omemo (ctest programs) | 6 | 7 |
-| C: tacky-media: webrtc (ctest programs) | 1 | 1 |
-| **total** | **252** | **5662** |
+| C: tacky-media: webrtc (ctest programs) | 2 | 2 |
+| **total** | **259** | **5760** |
 <!-- /stats:tests -->
 
 ## How to use it
@@ -283,10 +286,11 @@ is `webrtc` (the default: `libtacky_webrtc` over libwebrtc, beside the
 archive; what Android, iOS and Windows always use), `another-rtc` (formerly
 fartc, a name `MEDIA_BACKEND` and `-media-backend` still read as another-rtc
 for one release; the another-rtc repository's in-process stack,
-libdatachannel with Opus and VP8, for a build without libwebrtc: the
-submodule `native/tacky-media/another-rtc/`, which no clone checks out until
-`git submodule update --init --checkout --recursive native/tacky-media/another-rtc`, then
-`make all test MEDIA_BACKEND=another-rtc`)
+libdatachannel with Opus and VP8, for a build without libwebrtc: its engines
+from the submodule `native/tacky-media/another-rtc/`, which no clone checks
+out until `git submodule update --init --checkout --recursive
+native/tacky-media/another-rtc`, and the Tcl bindings over them from
+`ext/another_rtc`, then `make all test MEDIA_BACKEND=another-rtc`)
 or `none` (the host's or the page's stack only). deps.mk has the details; a
 host names it at run time with `-media-backend webrtc|another-rtc|host|remote|auto`.
 
@@ -306,7 +310,7 @@ them). `HOST=1` runs a target on the host anyway.
 |---|---|
 | `make`, `make dist` | build everything; `dist/libtacky.a` |
 | `make floor` | every extension a machine's own Tcl can load (`_build/ext/`), the Rust crates, OMEMO, the one media backend |
-| `make media`, `make webrtc`, `make another-rtc` | the native media backend `MEDIA_BACKEND` names: `webrtc` (default; `dist/libtacky_webrtc.so`) or `another-rtc` (the submodule `native/tacky-media/another-rtc/`, checked out on demand); `none` for a build without one |
+| `make media`, `make webrtc`, `make another-rtc` | the native media backend `MEDIA_BACKEND` names: `webrtc` (default; `dist/libtacky_webrtc.so`) or `another-rtc` (`ext/another_rtc`'s three extensions over the submodule `native/tacky-media/another-rtc/`, checked out on demand, into `_build/ext/another_rtc/`); `none` for a build without one |
 | `make test` | every suite that needs no server (`floor-test`: Rust, the extensions, Tacky's own 4,000-odd Tcl tests, `test-build`, `test-stats`, `check-api`) |
 | `make test-tacky-prosody`, `make test-tacky-ejabberd` | the integration suites against a server the target starts in a container, with the OMEMO bot; `make test-integration` against one already running |
 | `make coverage-all` | the whole-tree coverage run (`_build/cov/REPORT.md`; `make stats` then writes the README's numbers) |
