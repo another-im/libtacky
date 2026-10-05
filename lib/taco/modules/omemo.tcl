@@ -735,7 +735,7 @@ namespace eval ::taco::omemo {
         {}                                    thread
         urn:xmpp:sfs:0                        file-sharing
         urn:xmpp:reference:0                  reference
-        urn:another-im:p2p:0                  p2p
+        urn:libtacky:p2p:0                  p2p
         urn:xmpp:fallback:0                   fallback
     }
 

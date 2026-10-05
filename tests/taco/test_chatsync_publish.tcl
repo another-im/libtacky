@@ -9,8 +9,8 @@ package require tacky::testhelpers
 package require tacky::draftsharness
 
 set acc user@example.com
-set NS_DRAFT urn:another-im:drafts:0
-set NS_MUTE urn:another-im:mute:0
+set NS_DRAFT urn:libtacky:drafts:0
+set NS_MUTE urn:libtacky:mute:0
 
 proc csp_log {record} {
     lappend ::csp_log [dict get $record -text]

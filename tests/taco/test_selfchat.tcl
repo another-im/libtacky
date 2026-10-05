@@ -77,7 +77,7 @@ proc self_seed_services {} {
     $::_client file OnDiscoInfo storage.example.com {} [j iq -type result {
         j query -ns http://jabber.org/protocol/disco#info {
             j feature -var urn:xmpp:http:upload:0
-            j feature -var urn:another-im:storage:0
+            j feature -var urn:libtacky:storage:0
         }
     }]
 }

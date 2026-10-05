@@ -3,24 +3,24 @@
 #
 # Neither has a XEP, so both namespaces are ours and said so (ROBOTS.md 7):
 #
-#   urn:another-im:mute:0    one item, id `current`, the whole list each time:
-#       <chats xmlns='urn:another-im:mute:0'>
+#   urn:libtacky:mute:0    one item, id `current`, the whole list each time:
+#       <chats xmlns='urn:libtacky:mute:0'>
 #         <chat jid='J' muted='0|1' mentions='0|1' until='never|RFC3339'/>...
 #       </chats>
 #     A chat that is not listed has the default policy (a room starts muted
 #     with mentions on, a 1:1 chat unmuted -- messagestore notifyPolicy).
 #     Last writer wins; the list is small.
-#   urn:another-im:drafts:0  the drafts node: one item per chat, id = the chat JID.
+#   urn:libtacky:drafts:0  the drafts node: one item per chat, id = the chat JID.
 #     What this device publishes there is sealed, so only the account's own
 #     devices read it (the server and anyone it shows the node to do not),
 #     and signed, so only one of them can have written it:
-#       <draft xmlns='urn:another-im:drafts:1' ts='RFC3339' usec='N'>
+#       <draft xmlns='urn:libtacky:drafts:1' ts='RFC3339' usec='N'>
 #         <payload iv='B64'>B64 of AES-256-GCM(body) || tag</payload>
 #         <key rid='DEVICE'>B64 of the content key sealed to DEVICE</key>...
 #         <sig by='DEVICE'>B64 XEdDSA signature by DEVICE's OMEMO identity</sig>
 #       </draft>
 #     The signature (::taco::drafts::sigMessage) is over
-#       "urn:another-im:drafts:1" 0x00 <account bare JID> 0x00
+#       "urn:libtacky:drafts:1" 0x00 <account bare JID> 0x00
 #         <signing device id, 4 bytes big-endian> <chat> 0x00
 #         <stamp in microseconds, decimal> 0x00
 #       and then, each with a 4-byte big-endian length in front: the IV,
@@ -41,7 +41,7 @@
 #     devices of v0.9.9-alpha3 published, is refused as well (they read
 #     what this device writes as before).
 #     The pre-sealing plaintext item
-#       <draft xmlns='urn:another-im:drafts:0' ts='RFC3339' usec='N'><body>text</body></draft>
+#       <draft xmlns='urn:libtacky:drafts:0' ts='RFC3339' usec='N'><body>text</body></draft>
 #     is never read any more (ignored, logged once a connection): the
 #     server could as well have written it. This device never writes one;
 #     one still on the server goes when the chat's draft is next saved here
@@ -51,15 +51,15 @@
 #     so two devices editing within one second still agree on which draft is
 #     newer. The newer stamp wins on every device; an equal one is ours.
 #     An item whose id is not a chat JID is ignored.
-#   urn:another-im:drafts-keys:0  one item per device, id = its OMEMO device id:
-#       <key xmlns='urn:another-im:drafts-keys:0' device='N'>
+#   urn:libtacky:drafts-keys:0  one item per device, id = its OMEMO device id:
+#       <key xmlns='urn:libtacky:drafts-keys:0' device='N'>
 #         <pub>B64 X25519 public key</pub><sig>B64 XEdDSA signature</sig>
 #       </key>
 #     Each device's drafts key: an X25519 pair of its own, made the way the
 #     fpush envelope key is (keypair.tcl) but never the same key, and kept
 #     in the module store (chatsync/drafts_private_key, drafts_public_key).
 #     sig is the device's OMEMO identity key over
-#       "urn:another-im:drafts-keys:0" 0x00 <account bare JID> 0x00
+#       "urn:libtacky:drafts-keys:0" 0x00 <account bare JID> 0x00
 #         <device id, 4 bytes big-endian> <pub>
 #     (::taco::drafts::keyMessage), so the server cannot slip a key of its
 #     own in: a key is sealed to only when that signature verifies under the
@@ -69,11 +69,11 @@
 #
 #   Sealing a draft (::taco::drafts::seal): a fresh 32-byte content key and
 #   12-byte IV; the body (UTF-8) under AES-256-GCM, the associated data
-#   "urn:another-im:drafts:1" 0x00 <chat> 0x00 <stamp in microseconds>, so
+#   "urn:libtacky:drafts:1" 0x00 <chat> 0x00 <stamp in microseconds>, so
 #   neither the chat nor the stamp can be changed; the content key sealed to
 #   each recipient's drafts key with tclcrypto box_seal (the fpush envelope:
 #   X25519, HKDF-SHA256, AES-256-GCM) under the label
-#   "urn:another-im:drafts:1 key"; and the whole signed by this device's
+#   "urn:libtacky:drafts:1 key"; and the whole signed by this device's
 #   OMEMO identity (tackyomemo sign) as above. This device is always a
 #   recipient. A device without an OMEMO identity yet (or a build without
 #   OMEMO) keeps its drafts on this device and publishes nothing; that is
@@ -112,10 +112,10 @@
 snit::type taco_chatsync {
     option -client -readonly yes
 
-    typevariable NS_MUTE  urn:another-im:mute:0
-    typevariable NS_DRAFT urn:another-im:drafts:0
-    typevariable NS_SEALED urn:another-im:drafts:1
-    typevariable NS_KEYS urn:another-im:drafts-keys:0
+    typevariable NS_MUTE  urn:libtacky:mute:0
+    typevariable NS_DRAFT urn:libtacky:drafts:0
+    typevariable NS_SEALED urn:libtacky:drafts:1
+    typevariable NS_KEYS urn:libtacky:drafts-keys:0
     typevariable NS_PUBSUB http://jabber.org/protocol/pubsub
     typevariable MUTE_ITEM current
     typevariable MUTES_KEY chatsync_mutes
@@ -137,7 +137,7 @@ snit::type taco_chatsync {
     # 1 once this connection logged that drafts stay here for want of an
     # OMEMO identity.
     variable NoSealLogged 0
-    # 1 once this connection logged a plaintext (urn:another-im:drafts:0)
+    # 1 once this connection logged a plaintext (urn:libtacky:drafts:0)
     # item ignored.
     variable LegacyLogged 0
     # device -> {pub P sig S}: the drafts keys our keys node holds, raw
@@ -707,9 +707,9 @@ snit::type taco_chatsync {
 # The drafts' cipher, apart from the module so a test can play another
 # device of the account with it.
 namespace eval ::taco::drafts {
-    variable NS_SEALED urn:another-im:drafts:1
-    variable NS_KEYS urn:another-im:drafts-keys:0
-    variable LABEL "urn:another-im:drafts:1 key"
+    variable NS_SEALED urn:libtacky:drafts:1
+    variable NS_KEYS urn:libtacky:drafts-keys:0
+    variable LABEL "urn:libtacky:drafts:1 key"
 }
 
 # What a device's OMEMO identity signs to vouch for its drafts key.
@@ -746,7 +746,7 @@ proc ::taco::drafts::isDeviceId {id} {
     expr {[regexp {^[1-9][0-9]{0,9}$} $id] && $id <= 0x7fffffff}
 }
 
-# The <draft xmlns='urn:another-im:drafts:1'/> for $text in $chat, stamped
+# The <draft xmlns='urn:libtacky:drafts:1'/> for $text in $chat, stamped
 # $ts (microseconds), sealed to each {device pub} of $recipients and signed
 # by the OMEMO identity behind the tackyomemo handle $h (the publishing
 # device's).

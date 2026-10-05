@@ -2342,7 +2342,7 @@ Pin a message of the chat for this account, on every device of ours, and answer 
 | `jid` | `jid` | yes | The chat's bare JID (a contact or a room). |
 | `timestamp` | `timestamp_us` | yes | The stored message's timestamp (its row key); it is pinned by its server stanza-id, else its origin-id, else our send id. |
 
-Notes: Reserved at 0.9.9-alpha6 under the names the implementation (chats.tcl over chatsync.tcl, a private PEP node urn:another-im:pins:0 synced like the mute list; pinned for this account alone, nothing is sent to the chat) takes: until it lands every call fails with the error "not implemented: chats pin_message (urn:another-im:pins:0; reserved in the API at 0.9.9-alpha6)", sends nothing and changes nothing.
+Notes: Reserved at 0.9.9-alpha6 under the names the implementation (chats.tcl over chatsync.tcl, a private PEP node urn:libtacky:pins:0 synced like the mute list; pinned for this account alone, nothing is sent to the chat) takes: until it lands every call fails with the error "not implemented: chats pin_message (urn:libtacky:pins:0; reserved in the API at 0.9.9-alpha6)", sends nothing and changes nothing.
 
 #### `chats.pinned_messages`
 
@@ -2358,7 +2358,7 @@ The chat's pinned messages, in the order they were pinned.
 | `acc` | `jid` | yes | The account's bare JID. |
 | `jid` | `jid` | yes | The chat's bare JID (a contact or a room). |
 
-Notes: Reserved at 0.9.9-alpha6 under the names the implementation (chats.tcl over chatsync.tcl, a private PEP node urn:another-im:pins:0 synced like the mute list; pinned for this account alone, nothing is sent to the chat) takes: until it lands every call fails with the error "not implemented: chats pinned_messages (urn:another-im:pins:0; reserved in the API at 0.9.9-alpha6)", sends nothing and changes nothing.
+Notes: Reserved at 0.9.9-alpha6 under the names the implementation (chats.tcl over chatsync.tcl, a private PEP node urn:libtacky:pins:0 synced like the mute list; pinned for this account alone, nothing is sent to the chat) takes: until it lands every call fails with the error "not implemented: chats pinned_messages (urn:libtacky:pins:0; reserved in the API at 0.9.9-alpha6)", sends nothing and changes nothing.
 
 #### `chats.unmute`
 
@@ -2389,7 +2389,7 @@ Unpin a message of the chat and answer the pins left.
 | `jid` | `jid` | yes | The chat's bare JID (a contact or a room). |
 | `timestamp` | `timestamp_us` | yes | The stored message's timestamp (its row key); it is pinned by its server stanza-id, else its origin-id, else our send id. |
 
-Notes: Reserved at 0.9.9-alpha6 under the names the implementation (chats.tcl over chatsync.tcl, a private PEP node urn:another-im:pins:0 synced like the mute list; pinned for this account alone, nothing is sent to the chat) takes: until it lands every call fails with the error "not implemented: chats unpin_message (urn:another-im:pins:0; reserved in the API at 0.9.9-alpha6)", sends nothing and changes nothing.
+Notes: Reserved at 0.9.9-alpha6 under the names the implementation (chats.tcl over chatsync.tcl, a private PEP node urn:libtacky:pins:0 synced like the mute list; pinned for this account alone, nothing is sent to the chat) takes: until it lands every call fails with the error "not implemented: chats unpin_message (urn:libtacky:pins:0; reserved in the API at 0.9.9-alpha6)", sends nothing and changes nothing.
 
 #### `chats` event `Draft`
 
@@ -2417,7 +2417,7 @@ The chat's pinned messages changed, here or on another of our devices.
 | `jid` | `jid` | no | The chat's bare JID. |
 | `pins` | `list<`[`PinnedMessage`](#type-pinnedmessage)`>` | no | Every pin of the chat, in the order pinned. |
 
-Notes: Reserved at 0.9.9-alpha6: nothing emits it yet; the implementation (urn:another-im:pins:0) will.
+Notes: Reserved at 0.9.9-alpha6: nothing emits it yet; the implementation (urn:libtacky:pins:0) will.
 
 #### `chats` event `Updated`
 
@@ -4690,7 +4690,7 @@ Send a message: stored first, then sent, confirmed on the echo or ack.
 | `acc` | `jid` | yes | The account's bare JID. |
 | `body` | `string` | yes | The message text. |
 | `chat` | `jid` | yes | The chat's JID. |
-| `forwarded` | `bool` | no | Reserved at 0.9.9-alpha6: label the message as forwarded (no XEP; urn:another-im:forwarded:0, Message.forwarded). Accepted and ignored today: the message is sent and stored unlabelled. |
+| `forwarded` | `bool` | no | Reserved at 0.9.9-alpha6: label the message as forwarded (no XEP; urn:libtacky:forwarded:0, Message.forwarded). Accepted and ignored today: the message is sent and stored unlabelled. |
 | `mentions` | `list<`[`Mention`](#type-mention)`>` | no | XEP-0372 mentions in body, offsets into body as given; one out of the body or naming no xmpp: JID is an error and nothing is sent. Each Mention's XEP-0513 fields (kind, jid, occupant_id, role) are reserved at 0.9.9-alpha6: accepted and ignored, so the message goes out as without them. |
 | `reply_to_ts` | `timestamp_us` | no | The stamp of the message this one answers (XEP-0461). |
 | `thread` | `string` | no | The XEP-0201 thread; empty for the timeline. |
@@ -4698,7 +4698,7 @@ Send a message: stored first, then sent, confirmed on the echo or ack.
 
 #### `message.send_contact`
 
-Share a contact card in a chat: the contact's JID and a name, stored with content type `contact`. No XEP covers it; Tacky will use urn:another-im:contact:0, with the contact's xmpp: URI as the body a client without it shows.
+Share a contact card in a chat: the contact's JID and a name, stored with content type `contact`. No XEP covers it; Tacky will use urn:libtacky:contact:0, with the contact's xmpp: URI as the body a client without it shows.
 
 - Kind: request
 - Reply: `string`
@@ -4712,7 +4712,7 @@ Share a contact card in a chat: the contact's JID and a name, stored with conten
 | `jid` | `jid` | yes | The chat's bare JID (a contact or a room). |
 | `name` | `string` | no | The name to show for it. |
 
-Notes: Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error "not implemented: message send_contact (urn:another-im:contact:0; reserved in the API at 0.9.9-alpha6)", sends nothing and changes nothing. It will answer the new row's id.
+Notes: Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error "not implemented: message send_contact (urn:libtacky:contact:0; reserved in the API at 0.9.9-alpha6)", sends nothing and changes nothing. It will answer the new row's id.
 
 #### `message.send_file`
 
@@ -6476,7 +6476,7 @@ A peer's device list; with a room's JID, the list of all its members' devices (t
 
 ### Module `polls`
 
-Polls in a chat, reserved at 0.9.9-alpha6 and not implemented: every method fails with "not implemented: ... (urn:another-im:poll:0; reserved in the API at 0.9.9-alpha6)", sends nothing and advertises no disco feature. No XEP covers polls; Tacky will carry them in its own namespace, urn:another-im:poll:0, a plain-text body being the fallback. A poll is a message with content type `poll` (MessageContent.poll); votes and the close are messages naming its id, folded into it like reactions, and each change is announced as \<Updated\>.
+Polls in a chat, reserved at 0.9.9-alpha6 and not implemented: every method fails with "not implemented: ... (urn:libtacky:poll:0; reserved in the API at 0.9.9-alpha6)", sends nothing and advertises no disco feature. No XEP covers polls; Tacky will carry them in its own namespace, urn:libtacky:poll:0, a plain-text body being the fallback. A poll is a message with content type `poll` (MessageContent.poll); votes and the close are messages naming its id, folded into it like reactions, and each change is announced as \<Updated\>.
 
 - Scope: `account`
 - Tcl: `lib/taco/modules/polls.tcl`
@@ -6498,7 +6498,7 @@ Close a poll of ours: it takes no more votes.
 | `id` | `string` | yes | The poll (Poll.id). |
 | `jid` | `jid` | yes | The chat's bare JID (a contact or a room). |
 
-Notes: Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error "not implemented: polls close (urn:another-im:poll:0; reserved in the API at 0.9.9-alpha6)", sends nothing and changes nothing.
+Notes: Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error "not implemented: polls close (urn:libtacky:poll:0; reserved in the API at 0.9.9-alpha6)", sends nothing and changes nothing.
 
 #### `polls.send`
 
@@ -6517,7 +6517,7 @@ Send a poll.
 | `options` | `list<``string``>` | yes | The answers offered, at least two, in order. |
 | `question` | `string` | yes | The question asked. |
 
-Notes: Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error "not implemented: polls send (urn:another-im:poll:0; reserved in the API at 0.9.9-alpha6)", sends nothing and changes nothing. It will answer the poll message's id (Poll.id).
+Notes: Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error "not implemented: polls send (urn:libtacky:poll:0; reserved in the API at 0.9.9-alpha6)", sends nothing and changes nothing. It will answer the poll message's id (Poll.id).
 
 #### `polls.vote`
 
@@ -6535,7 +6535,7 @@ Vote in a poll, replacing our earlier vote.
 | `id` | `string` | yes | The poll (Poll.id). |
 | `jid` | `jid` | yes | The chat's bare JID (a contact or a room). |
 
-Notes: Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error "not implemented: polls vote (urn:another-im:poll:0; reserved in the API at 0.9.9-alpha6)", sends nothing and changes nothing.
+Notes: Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error "not implemented: polls vote (urn:libtacky:poll:0; reserved in the API at 0.9.9-alpha6)", sends nothing and changes nothing.
 
 #### `polls` event `Updated`
 
@@ -9271,7 +9271,7 @@ One row of a chat's history (messagestore.tcl); fields the table leaves untyped 
 | `forward_author` | `string` | no | A XEP-0297 forward, as `messagestore` flattens its header: who wrote the original, and when -- in seconds, unlike every other stamp here. |
 | `forward_date` | `int` | no |  |
 | `forward_from` | `jid` | no | The original author's bare JID on its own. |
-| `forwarded` | `bool` | no | Reserved (no XEP; urn:another-im:forwarded:0): the sender labelled the message as forwarded, without the original's author or date that a XEP-0297 forward (`forward_author`) carries; unset today. |
+| `forwarded` | `bool` | no | Reserved (no XEP; urn:libtacky:forwarded:0): the sender labelled the message as forwarded, without the original's author or date that a XEP-0297 forward (`forward_author`) carries; unset today. |
 | `from_jid` | `jid` | no | The sender as stored: bare in a 1:1, `room/nick` in a group chat. |
 | `is_outgoing` | `bool` | yes |  |
 | `jid` | `jid` | no |  |
@@ -9325,7 +9325,7 @@ What a row carries besides the text: a call record, search matches, attachments.
 | `sid` | `string` | no | `call` only: the Jingle sid. |
 | `state` | `string` | no | `call` only: how it ended. |
 | `text` | `string` | no | `location` only (reserved, XEP-0080): a description of the place, '' for none. |
-| `type` | `string` | yes | `text`, `media`, or `call` for a call that ended (see {@link messageCall}). Reserved at 0.9.9-alpha6, sent and stored by nothing yet: `location` (XEP-0080; lat, lon, accuracy, text), `poll` (urn:another-im:poll:0; poll) and `contact` (urn:another-im:contact:0; jid, name). A host shows an unknown type as its fallback body. |
+| `type` | `string` | yes | `text`, `media`, or `call` for a call that ended (see {@link messageCall}). Reserved at 0.9.9-alpha6, sent and stored by nothing yet: `location` (XEP-0080; lat, lon, accuracy, text), `poll` (urn:libtacky:poll:0; poll) and `contact` (urn:libtacky:contact:0; jid, name). A host shows an unknown type as its fallback body. |
 | `video` | `bool` | no | `call` only. |
 
 ### Type `MessageOwnReadReply`
@@ -9641,7 +9641,7 @@ A row of ours whose file has not reached the server (message pending_uploads): t
 
 ### Type `PinnedMessage`
 
-One pinned message of a chat (chats pin_message / pinned_messages): pinned for this account on every device of ours, synced through the private PEP node urn:another-im:pins:0. Reserved at 0.9.9-alpha6; nothing returns it yet.
+One pinned message of a chat (chats pin_message / pinned_messages): pinned for this account on every device of ours, synced through the private PEP node urn:libtacky:pins:0. Reserved at 0.9.9-alpha6; nothing returns it yet.
 
 - Kind: object
 - Open: yes (fields not listed may arrive, as strings)
@@ -9655,7 +9655,7 @@ One pinned message of a chat (chats pin_message / pinned_messages): pinned for t
 
 ### Type `Poll`
 
-A poll in a chat (reserved at 0.9.9-alpha6; module `polls`). No XEP covers polls: Tacky will carry them in its own namespace, urn:another-im:poll:0, with a plain-text fallback body.
+A poll in a chat (reserved at 0.9.9-alpha6; module `polls`). No XEP covers polls: Tacky will carry them in its own namespace, urn:libtacky:poll:0, with a plain-text fallback body.
 
 - Kind: object
 - Open: yes (fields not listed may arrive, as strings)

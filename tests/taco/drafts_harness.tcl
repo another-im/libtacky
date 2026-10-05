@@ -16,9 +16,9 @@ snit::type drafts_probe {
 }
 
 namespace eval ::drafts_h {
-    variable NS_DRAFT urn:another-im:drafts:0
-    variable NS_SEALED urn:another-im:drafts:1
-    variable NS_KEYS urn:another-im:drafts-keys:0
+    variable NS_DRAFT urn:libtacky:drafts:0
+    variable NS_SEALED urn:libtacky:drafts:1
+    variable NS_KEYS urn:libtacky:drafts-keys:0
     # dev -> {h H dev D priv P pub Q}: the other devices of the account
     variable Others {}
 }

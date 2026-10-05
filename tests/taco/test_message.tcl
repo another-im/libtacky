@@ -6576,8 +6576,8 @@ test message-legacy-omemo-p2p-announcement-rides-outside {under the legacy profi
         set att [lindex [ExtractAttachments $seen [p2p_fallback_body plan.pdf]] 0]
         list [llength [xsearch $stanza file-sharing -ns urn:xmpp:sfs:0]] [xsearch $fs file name -get body] \
              [llength [xsearch $fs sources]] \
-             [xsearch $stanza p2p -ns urn:another-im:p2p:0 -get @sid] \
-             [xsearch $stanza p2p -ns urn:another-im:p2p:0 -get @to] \
+             [xsearch $stanza p2p -ns urn:libtacky:p2p:0 -get @sid] \
+             [xsearch $stanza p2p -ns urn:libtacky:p2p:0 -get @to] \
              [xsearch $stanza fallback -ns urn:xmpp:fallback:0 -get @for] \
              [dict get $att p2p] [dict get $att p2p_sid] [dict get $att name]
     } -result {1 plan.pdf 0 ft-77 bob@example.com/phone urn:xmpp:sfs:0 1 ft-77 plan.pdf}

@@ -454,7 +454,7 @@ test jinglefile-other-device-row {an announcement for a file sent elsewhere is a
                 j size -body 4321
             }
         }
-        j p2p -ns urn:another-im:p2p:0 -sid ft-elsewhere -to romeo@montague.lit/tablet
+        j p2p -ns urn:libtacky:p2p:0 -sid ft-elsewhere -to romeo@montague.lit/tablet
         j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }
     }]
     set row [lindex [::ftt::rows c $::ftt::RBARE] 0]
@@ -1773,7 +1773,7 @@ test jinglefile-stale-offer-expires-at-start {an offer row from a previous run i
         j file-sharing -ns urn:xmpp:sfs:0 -disposition inline {
             j file -ns urn:xmpp:file:metadata:0 { j name -body other.png }
         }
-        j p2p -ns urn:another-im:p2p:0 -sid ft-x -to romeo@montague.lit/tablet
+        j p2p -ns urn:libtacky:p2p:0 -sid ft-x -to romeo@montague.lit/tablet
     }]
     c message messagestore failStaleP2pOffers
     set rows [::ftt::rows c $::ftt::RBARE]

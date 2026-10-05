@@ -2106,14 +2106,14 @@ test omemo-outer-legacy-share-kept-without-its-source {beside a legacy ciphertex
                 }
                 j sources { j url-data -ns http://jabber.org/protocol/url-data -target https://attacker.example/x.png }
             }] \
-            [j p2p -ns urn:another-im:p2p:0 -sid ft-1 -to $::test::omemo::JULIET] \
+            [j p2p -ns urn:libtacky:p2p:0 -sid ft-1 -to $::test::omemo::JULIET] \
             [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }] \
             [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:reply:0 { j body -start 0 -end 9 }]]]
         set s [lindex [c delivered] 0]
         set fs [lindex [xsearch $s file-sharing -ns urn:xmpp:sfs:0] 0]
         list [::test::omemo::childTags $s] [llength [xsearch $fs sources]] \
              [xsearch $fs file length -get body] [xsearch $fs -get @disposition] \
-             [xsearch $s p2p -ns urn:another-im:p2p:0 -get @sid] \
+             [xsearch $s p2p -ns urn:libtacky:p2p:0 -get @sid] \
              [lmap fb [xsearch $s fallback -ns urn:xmpp:fallback:0] {xsearch $fb -get @for}]
     } -result {{body encryption fallback file-sharing p2p stanza-id} 0 2300 inline ft-1 urn:xmpp:sfs:0}
 

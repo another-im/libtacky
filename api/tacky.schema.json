@@ -608,7 +608,7 @@
         "forward_author": {"type": "string", "doc": "A XEP-0297 forward, as `messagestore` flattens its header: who wrote the original, and when -- in seconds, unlike every other stamp here."},
         "forward_date": {"type": "int"},
         "forward_from": {"type": "jid", "doc": "The original author's bare JID on its own."},
-        "forwarded": {"type": "bool", "doc": "Reserved (no XEP; urn:another-im:forwarded:0): the sender labelled the message as forwarded, without the original's author or date that a XEP-0297 forward (`forward_author`) carries; unset today."},
+        "forwarded": {"type": "bool", "doc": "Reserved (no XEP; urn:libtacky:forwarded:0): the sender labelled the message as forwarded, without the original's author or date that a XEP-0297 forward (`forward_author`) carries; unset today."},
         "from_jid": {"type": "jid", "doc": "The sender as stored: bare in a 1:1, `room/nick` in a group chat."},
         "is_outgoing": {"type": "bool", "required": true},
         "jid": {"type": "jid"},
@@ -658,7 +658,7 @@
         "sid": {"type": "string", "doc": "`call` only: the Jingle sid."},
         "state": {"type": "string", "doc": "`call` only: how it ended."},
         "text": {"type": "string", "doc": "`location` only (reserved, XEP-0080): a description of the place, '' for none."},
-        "type": {"type": "string", "required": true, "doc": "`text`, `media`, or `call` for a call that ended (see {@link messageCall}). Reserved at 0.9.9-alpha6, sent and stored by nothing yet: `location` (XEP-0080; lat, lon, accuracy, text), `poll` (urn:another-im:poll:0; poll) and `contact` (urn:another-im:contact:0; jid, name). A host shows an unknown type as its fallback body."},
+        "type": {"type": "string", "required": true, "doc": "`text`, `media`, or `call` for a call that ended (see {@link messageCall}). Reserved at 0.9.9-alpha6, sent and stored by nothing yet: `location` (XEP-0080; lat, lon, accuracy, text), `poll` (urn:libtacky:poll:0; poll) and `contact` (urn:libtacky:contact:0; jid, name). A host shows an unknown type as its fallback body."},
         "video": {"type": "bool", "doc": "`call` only."}
       }
     },
@@ -886,7 +886,7 @@
       }
     },
     "PinnedMessage": {
-      "doc": "One pinned message of a chat (chats pin_message / pinned_messages): pinned for this account on every device of ours, synced through the private PEP node urn:another-im:pins:0. Reserved at 0.9.9-alpha6; nothing returns it yet.",
+      "doc": "One pinned message of a chat (chats pin_message / pinned_messages): pinned for this account on every device of ours, synced through the private PEP node urn:libtacky:pins:0. Reserved at 0.9.9-alpha6; nothing returns it yet.",
       "kind": "object",
       "open": true,
       "fields": {
@@ -896,7 +896,7 @@
       }
     },
     "Poll": {
-      "doc": "A poll in a chat (reserved at 0.9.9-alpha6; module `polls`). No XEP covers polls: Tacky will carry them in its own namespace, urn:another-im:poll:0, with a plain-text fallback body.",
+      "doc": "A poll in a chat (reserved at 0.9.9-alpha6; module `polls`). No XEP covers polls: Tacky will carry them in its own namespace, urn:libtacky:poll:0, with a plain-text fallback body.",
       "kind": "object",
       "open": true,
       "fields": {
@@ -3006,7 +3006,7 @@
             "timestamp": {"type": "timestamp_us", "required": true, "doc": "The stored message's timestamp (its row key); it is pinned by its server stanza-id, else its origin-id, else our send id."}
           },
           "reply": "list<PinnedMessage>",
-          "notes": "Reserved at 0.9.9-alpha6 under the names the implementation (chats.tcl over chatsync.tcl, a private PEP node urn:another-im:pins:0 synced like the mute list; pinned for this account alone, nothing is sent to the chat) takes: until it lands every call fails with the error \"not implemented: chats pin_message (urn:another-im:pins:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
+          "notes": "Reserved at 0.9.9-alpha6 under the names the implementation (chats.tcl over chatsync.tcl, a private PEP node urn:libtacky:pins:0 synced like the mute list; pinned for this account alone, nothing is sent to the chat) takes: until it lands every call fails with the error \"not implemented: chats pin_message (urn:libtacky:pins:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
         },
         "pinned_messages": {
           "kind": "request",
@@ -3018,7 +3018,7 @@
             "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."}
           },
           "reply": "list<PinnedMessage>",
-          "notes": "Reserved at 0.9.9-alpha6 under the names the implementation (chats.tcl over chatsync.tcl, a private PEP node urn:another-im:pins:0 synced like the mute list; pinned for this account alone, nothing is sent to the chat) takes: until it lands every call fails with the error \"not implemented: chats pinned_messages (urn:another-im:pins:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
+          "notes": "Reserved at 0.9.9-alpha6 under the names the implementation (chats.tcl over chatsync.tcl, a private PEP node urn:libtacky:pins:0 synced like the mute list; pinned for this account alone, nothing is sent to the chat) takes: until it lands every call fails with the error \"not implemented: chats pinned_messages (urn:libtacky:pins:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
         },
         "unmute": {
           "kind": "request",
@@ -3042,7 +3042,7 @@
             "timestamp": {"type": "timestamp_us", "required": true, "doc": "The stored message's timestamp (its row key); it is pinned by its server stanza-id, else its origin-id, else our send id."}
           },
           "reply": "list<PinnedMessage>",
-          "notes": "Reserved at 0.9.9-alpha6 under the names the implementation (chats.tcl over chatsync.tcl, a private PEP node urn:another-im:pins:0 synced like the mute list; pinned for this account alone, nothing is sent to the chat) takes: until it lands every call fails with the error \"not implemented: chats unpin_message (urn:another-im:pins:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
+          "notes": "Reserved at 0.9.9-alpha6 under the names the implementation (chats.tcl over chatsync.tcl, a private PEP node urn:libtacky:pins:0 synced like the mute list; pinned for this account alone, nothing is sent to the chat) takes: until it lands every call fails with the error \"not implemented: chats unpin_message (urn:libtacky:pins:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
         }
       },
       "events": {
@@ -3065,7 +3065,7 @@
             "jid": {"type": "jid", "doc": "The chat's bare JID."},
             "pins": {"type": "list<PinnedMessage>", "doc": "Every pin of the chat, in the order pinned."}
           },
-          "notes": "Reserved at 0.9.9-alpha6: nothing emits it yet; the implementation (urn:another-im:pins:0) will."
+          "notes": "Reserved at 0.9.9-alpha6: nothing emits it yet; the implementation (urn:libtacky:pins:0) will."
         },
         "Updated": {
           "doc": "A chat's mute policy changed.",
@@ -4878,7 +4878,7 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "body": {"type": "string", "required": true, "doc": "The message text."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID."},
-            "forwarded": {"type": "bool", "required": false, "doc": "Reserved at 0.9.9-alpha6: label the message as forwarded (no XEP; urn:another-im:forwarded:0, Message.forwarded). Accepted and ignored today: the message is sent and stored unlabelled."},
+            "forwarded": {"type": "bool", "required": false, "doc": "Reserved at 0.9.9-alpha6: label the message as forwarded (no XEP; urn:libtacky:forwarded:0, Message.forwarded). Accepted and ignored today: the message is sent and stored unlabelled."},
             "mentions": {"type": "list<Mention>", "required": false, "doc": "XEP-0372 mentions in body, offsets into body as given; one out of the body or naming no xmpp: JID is an error and nothing is sent. Each Mention's XEP-0513 fields (kind, jid, occupant_id, role) are reserved at 0.9.9-alpha6: accepted and ignored, so the message goes out as without them."},
             "reply_to_ts": {"type": "timestamp_us", "required": false, "doc": "The stamp of the message this one answers (XEP-0461)."},
             "thread": {"type": "string", "required": false, "doc": "The XEP-0201 thread; empty for the timeline."},
@@ -4887,7 +4887,7 @@
         },
         "send_contact": {
           "kind": "request",
-          "doc": "Share a contact card in a chat: the contact's JID and a name, stored with content type `contact`. No XEP covers it; Tacky will use urn:another-im:contact:0, with the contact's xmpp: URI as the body a client without it shows.",
+          "doc": "Share a contact card in a chat: the contact's JID and a name, stored with content type `contact`. No XEP covers it; Tacky will use urn:libtacky:contact:0, with the contact's xmpp: URI as the body a client without it shows.",
           "since": "1.0.0-beta2",
           "hosts": ["desktop", "swift", "web"],
           "args": {
@@ -4897,7 +4897,7 @@
             "name": {"type": "string", "required": false, "doc": "The name to show for it."}
           },
           "reply": "string",
-          "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: message send_contact (urn:another-im:contact:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing. It will answer the new row's id."
+          "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: message send_contact (urn:libtacky:contact:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing. It will answer the new row's id."
         },
         "send_file": {
           "kind": "request",
@@ -6293,7 +6293,7 @@
       }
     },
     "polls": {
-      "doc": "Polls in a chat, reserved at 0.9.9-alpha6 and not implemented: every method fails with \"not implemented: ... (urn:another-im:poll:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and advertises no disco feature. No XEP covers polls; Tacky will carry them in its own namespace, urn:another-im:poll:0, a plain-text body being the fallback. A poll is a message with content type `poll` (MessageContent.poll); votes and the close are messages naming its id, folded into it like reactions, and each change is announced as <Updated>.",
+      "doc": "Polls in a chat, reserved at 0.9.9-alpha6 and not implemented: every method fails with \"not implemented: ... (urn:libtacky:poll:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and advertises no disco feature. No XEP covers polls; Tacky will carry them in its own namespace, urn:libtacky:poll:0, a plain-text body being the fallback. A poll is a message with content type `poll` (MessageContent.poll); votes and the close are messages naming its id, folded into it like reactions, and each change is announced as <Updated>.",
       "scope": "account",
       "tcl": ["lib/taco/modules/polls.tcl"],
       "methods": {
@@ -6308,7 +6308,7 @@
             "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."}
           },
           "reply": "string",
-          "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: polls close (urn:another-im:poll:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
+          "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: polls close (urn:libtacky:poll:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
         },
         "send": {
           "kind": "request",
@@ -6323,7 +6323,7 @@
             "question": {"type": "string", "required": true, "doc": "The question asked."}
           },
           "reply": "string",
-          "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: polls send (urn:another-im:poll:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing. It will answer the poll message's id (Poll.id)."
+          "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: polls send (urn:libtacky:poll:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing. It will answer the poll message's id (Poll.id)."
         },
         "vote": {
           "kind": "request",
@@ -6337,7 +6337,7 @@
             "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."}
           },
           "reply": "string",
-          "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: polls vote (urn:another-im:poll:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
+          "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: polls vote (urn:libtacky:poll:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
         }
       },
       "events": {

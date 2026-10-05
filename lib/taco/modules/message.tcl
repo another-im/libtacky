@@ -2121,7 +2121,7 @@ snit::type taco_message {
     # end and uri): the message goes out as it would without them.
     #
     # -forwarded 1 is reserved at 0.9.9-alpha6 for the forwarded label
-    # (urn:another-im:forwarded:0): accepted and ignored, so the message is
+    # (urn:libtacky:forwarded:0): accepted and ignored, so the message is
     # sent and stored unlabelled, and no disco feature is advertised.
     method send {args} {
         array set opts {-mentions {}}
@@ -2242,12 +2242,12 @@ snit::type taco_message {
         taco_not_implemented "message send_location" XEP-0080
     }
 
-    # A contact card (no XEP; urn:another-im:contact:0, with the contact's
+    # A contact card (no XEP; urn:libtacky:contact:0, with the contact's
     # xmpp: URI as the body a client without it shows), reserved at
     # 0.9.9-alpha6: it answers the reserved error and sends nothing. Its row
     # will carry content type `contact` {jid name}.
     tackymethod send_contact {args} {
-        taco_not_implemented "message send_contact" urn:another-im:contact:0
+        taco_not_implemented "message send_contact" urn:libtacky:contact:0
     }
 
     # Attachment send (XEP-0363 + XEP-0066), optimistic + progress:
@@ -5780,7 +5780,7 @@ proc ExtractSfsAttachments {msgNode {body ""}} {
     # A file sent directly to one device (JINGLE-FT.md §3.7): a share with
     # no source beside a <p2p sid/>. It is an attachment with no url --
     # the bytes are on the device the session went to, or nowhere here.
-    set p2pSid [xsearch $msgNode p2p -ns urn:another-im:p2p:0 -get @sid]
+    set p2pSid [xsearch $msgNode p2p -ns urn:libtacky:p2p:0 -get @sid]
     set body [string trim $body]
     xsearch $msgNode file-sharing -ns urn:xmpp:sfs:0 -script fs {
         set url ""
@@ -6303,7 +6303,7 @@ proc IsRoomChatJid {chatJid} {
 # The <p2p/> element of a directly sent file's announcement (JINGLE-FT.md
 # §3.7): the session id and the device it went to.
 proc p2p_node {share} {
-    return [j p2p -ns urn:another-im:p2p:0 -sid [dict getdef $share p2p_sid ""] \
+    return [j p2p -ns urn:libtacky:p2p:0 -sid [dict getdef $share p2p_sid ""] \
         -to [dict getdef $share p2p_to ""]]
 }
 

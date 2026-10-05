@@ -23,13 +23,13 @@ set ::sm_calls [list \
     {ephemeral get_timer} {-jid alice@example.com} [sm_reserved "ephemeral get_timer" XEP-0466] \
     {blocking report} {-jid spam@example.com -reason spam -text hi -ids {a b}} [sm_reserved "blocking report" XEP-0377] \
     {message send_location} {-jid alice@example.com -lat 52.52 -lon 13.40 -accuracy 20 -text Berlin} [sm_reserved "message send_location" XEP-0080] \
-    {message send_contact} {-jid alice@example.com -contact_jid bob@example.com -name Bob} [sm_reserved "message send_contact" urn:another-im:contact:0] \
-    {polls send} {-jid alice@example.com -question Lunch? -options {pizza sushi} -multiple 0} [sm_reserved "polls send" urn:another-im:poll:0] \
-    {polls vote} {-jid alice@example.com -id p1 -choices {1}} [sm_reserved "polls vote" urn:another-im:poll:0] \
-    {chats pin_message} {-jid alice@example.com -timestamp 1} [sm_reserved "chats pin_message" urn:another-im:pins:0] \
-    {chats unpin_message} {-jid alice@example.com -timestamp 1} [sm_reserved "chats unpin_message" urn:another-im:pins:0] \
-    {chats pinned_messages} {-jid alice@example.com} [sm_reserved "chats pinned_messages" urn:another-im:pins:0] \
-    {polls close} {-jid alice@example.com -id p1} [sm_reserved "polls close" urn:another-im:poll:0] \
+    {message send_contact} {-jid alice@example.com -contact_jid bob@example.com -name Bob} [sm_reserved "message send_contact" urn:libtacky:contact:0] \
+    {polls send} {-jid alice@example.com -question Lunch? -options {pizza sushi} -multiple 0} [sm_reserved "polls send" urn:libtacky:poll:0] \
+    {polls vote} {-jid alice@example.com -id p1 -choices {1}} [sm_reserved "polls vote" urn:libtacky:poll:0] \
+    {chats pin_message} {-jid alice@example.com -timestamp 1} [sm_reserved "chats pin_message" urn:libtacky:pins:0] \
+    {chats unpin_message} {-jid alice@example.com -timestamp 1} [sm_reserved "chats unpin_message" urn:libtacky:pins:0] \
+    {chats pinned_messages} {-jid alice@example.com} [sm_reserved "chats pinned_messages" urn:libtacky:pins:0] \
+    {polls close} {-jid alice@example.com -id p1} [sm_reserved "polls close" urn:libtacky:poll:0] \
     {webxdc send_app} {-jid alice@example.com -path /tmp/app.xdc} [sm_reserved "webxdc send_app" XEP-0491] \
     {webxdc send_update} {-jid alice@example.com -app_id m1 -payload {{"a":1}}} [sm_reserved "webxdc send_update" XEP-0491] \
     {webxdc updates} {-jid alice@example.com -app_id m1 -since 0} [sm_reserved "webxdc updates" XEP-0491]]
@@ -82,8 +82,8 @@ test stubs-no-reserved-feature-is-advertised \
         set hits {}
         foreach f [dict get [$::_client caps own] features] {
             foreach pat {*ephemeral* *mention* *mmn* *link-metadata* *geoloc*
-                         *reporting* *webxdc* urn:another-im:poll* urn:another-im:pins*
-                         urn:another-im:forwarded* urn:another-im:contact*} {
+                         *reporting* *webxdc* urn:libtacky:poll* urn:libtacky:pins*
+                         urn:libtacky:forwarded* urn:libtacky:contact*} {
                 if {[string match $pat $f]} { lappend hits $f }
             }
         }
@@ -146,6 +146,6 @@ test stubs-a-wire-frame-gets-the-reserved-error-on-its-token \
             lrange $d 0 2
         }
     } -result [list \
-        [list error t1 [sm_reserved "polls send" urn:another-im:poll:0]] \
+        [list error t1 [sm_reserved "polls send" urn:libtacky:poll:0]] \
         [list error t2 [sm_reserved "webxdc updates" XEP-0491]] \
         [list error t3 [sm_reserved "blocking report" XEP-0377]]]

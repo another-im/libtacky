@@ -117,7 +117,7 @@ catch {package require tclcrypto}
 #   $client file thumbnail_get -url U | -path P  ;# -> {data mime width height}
 #
 # Two slot services (STORAGE.md 6.1). The domain's disco items are all
-# probed: the one advertising urn:another-im:storage:0 beside XEP-0363 is the
+# probed: the one advertising urn:libtacky:storage:0 beside XEP-0363 is the
 # personal storage (storage.<domain>: quota-bound, never expiring), the first
 # other XEP-0363 item is the transient upload service (media.<domain>:
 # retention by size). `-personal 1` asks the storage service and is what the
@@ -131,7 +131,7 @@ snit::type taco_file {
     option -client -readonly yes
 
     typevariable NS         urn:xmpp:http:upload:0
-    typevariable NS_STORAGE urn:another-im:storage:0
+    typevariable NS_STORAGE urn:libtacky:storage:0
     typevariable NS_BOB     urn:xmpp:bob
     # XEP-0231 max-age: what we say of the cids we serve, and how long a
     # blob that names none is kept.

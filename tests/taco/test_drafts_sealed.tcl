@@ -12,9 +12,9 @@ package require tacky::testhelpers
 package require tacky::draftsharness
 
 set acc user@example.com
-set NS_DRAFT urn:another-im:drafts:0
-set NS_SEALED urn:another-im:drafts:1
-set NS_KEYS urn:another-im:drafts-keys:0
+set NS_DRAFT urn:libtacky:drafts:0
+set NS_SEALED urn:libtacky:drafts:1
+set NS_KEYS urn:libtacky:drafts-keys:0
 
 proc ds_log {record} { lappend ::ds_log [dict get $record -text] }
 
@@ -78,7 +78,7 @@ test draft-is-sealed-and-opens-on-another-own-device \
             [expr {[::drafts_h::rids $draft] eq [lsort -integer [list [dict get $me dev] 777]]}] \
             [::drafts_h::open bob@example.com $draft $other] \
             [::drafts_h::open bob@example.com $draft $me]
-    } -result {urn:another-im:drafts:1 0 1 {secret plans} {secret plans}}
+    } -result {urn:libtacky:drafts:1 0 1 {secret plans} {secret plans}}
 
 test draft-is-signed-by-the-publishing-devices-identity \
     {the published item carries a signature by this device's OMEMO identity over the item as it went out} \
@@ -123,7 +123,7 @@ test draft-on-the-server-is-read-back-by-this-device \
             }
         }]
         list [dict get $stored ns] [ds_texts]
-    } -result {urn:another-im:drafts:1 {bob@example.com mine}}
+    } -result {urn:libtacky:drafts:1 {bob@example.com mine}}
 
 test draft-is-not-sealed-to-a-key-with-a-bad-signature \
     {a key whose signature does not verify under its device's identity is left out} \
@@ -354,4 +354,4 @@ test draft-legacy-plaintext-item-is-ignored \
             [llength [lsearch -all -glob $::ds_log "*I resign*"]] \
             [dict get $draft ns] [llength [xsearch $draft body]] \
             [::drafts_h::open bob@example.com $draft [::drafts_h::self $::_client]]
-    } -result {{{} {}} 1 0 urn:another-im:drafts:1 0 {my own words}}
+    } -result {{{} {}} 1 0 urn:libtacky:drafts:1 0 {my own words}}
