@@ -227,6 +227,32 @@ if {[lsearch -glob $heard {V 0 info {rtcma: player backend=Null *}}] < 0} {
 }
 set-log-level none
 
+# A sink that clears itself while it handles a line: the line in hand is
+# not freed under it, and the lines still queued are dropped, not heard.
+set heard {}
+proc selfclear {tag id level msg} {
+    lappend ::heard $msg
+    ::tacky::media::datachannel::audio::set-log-level none ""
+}
+set-log-level info {selfclear S}
+set h [player::new]
+player::destroy $h
+update
+if {[llength $heard] != 1} {
+    fail "a sink that cleared itself heard [llength $heard] lines: $heard"
+}
+
+# An interpreter that already has another version of the package refuses
+# the load: the binding reports the conflict rather than replacing it.
+interp create pkgchild
+pkgchild eval {package provide tackymedia::datachannel::audio 0.0.1}
+if {![catch {pkgchild eval [list load [lindex $argv 0] Tackymediaaudio]} msg]} {
+    fail "a load over another version of the package succeeded"
+} elseif {![string match "conflicting versions provided*" $msg]} {
+    fail "a load over another version failed with: $msg"
+}
+interp delete pkgchild
+
 if {$failures > 0} {
     puts stderr "tcl binding test: $failures failure(s)"
     exit 1
