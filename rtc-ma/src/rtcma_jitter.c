@@ -82,7 +82,8 @@ int rtcma_jitter_init(RtcmaJitter *j, int frame_samples)
     pthread_mutex_init(&j->lock, NULL);
 
     j->frame_samples = frame_samples;
-    j->jb = jitter_buffer_init(frame_samples);
+    j->jb = RTCMA_FAULT(RTCMA_FAULT_JITTER_INIT)
+        ? NULL : jitter_buffer_init(frame_samples);
     if (!j->jb) {
         pthread_mutex_destroy(&j->lock);
         return -1;

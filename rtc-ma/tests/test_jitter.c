@@ -457,6 +457,46 @@ static void test_oversized_payload_rejected(void)
     printf("  oversized_payload_rejected: ok\n");
 }
 
+/* A put that finds every slot still speexdsp's is refused and counted, and
+ * the first such drop logged once, rather than writing over a slot that
+ * may yet be returned. speexdsp never holds more than the pool less one,
+ * so the state is built by hand: every slot marked live. */
+static int g_full_logs;
+
+static void count_full(rtcmaLogLevel level, const char *msg)
+{
+    if (level == RTCMA_LOG_ERROR && strstr(msg, "jitter pool has no free slot"))
+        g_full_logs++;
+}
+
+static void test_pool_exhausted_drops_without_overwriting(void)
+{
+    RtcmaJitter j;
+    assert(rtcma_jitter_init(&j, FRAME) == 0);
+    rtcmaInitLogger(RTCMA_LOG_ERROR, count_full);
+
+    for (int i = 0; i < RTCMA_JITTER_SLOTS; ++i) {
+        j.pool[i].live = true;
+        tag(j.pool[i].data, 0xdead0000u + (uint32_t)i);
+    }
+    assert(!put_at(&j, 1000));
+    assert(!put_at(&j, 1000 + FRAME));
+    assert(j.stat_put_full == 2);
+    assert(j.stat_put == 0);
+    assert(g_full_logs == 1);       /* the second drop is counted only */
+    for (int i = 0; i < RTCMA_JITTER_SLOTS; ++i)
+        assert(tag_matches(j.pool[i].data, 4, 0xdead0000u + (uint32_t)i));
+
+    /* A slot given back is used again at once. */
+    for (int i = 0; i < RTCMA_JITTER_SLOTS; ++i) j.pool[i].live = false;
+    assert(put_at(&j, 1000 + 2 * FRAME));
+    assert(j.stat_put == 1);
+
+    rtcmaInitLogger(RTCMA_LOG_NONE, NULL);
+    rtcma_jitter_destroy(&j);
+    printf("  pool_exhausted_drops_without_overwriting: ok\n");
+}
+
 int main(void)
 {
     printf("test_jitter:\n");
@@ -473,6 +513,7 @@ int main(void)
     test_backlog_release_keeps_every_payload();
     test_late_packet_gives_its_slot_back();
     test_oversized_payload_rejected();
+    test_pool_exhausted_drops_without_overwriting();
     printf("test_jitter: all ok\n");
     return 0;
 }

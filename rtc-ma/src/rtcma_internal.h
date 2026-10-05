@@ -341,4 +341,33 @@ void rtcma_send_track_detach(RtcmaSendTrack *t);
 int  rtcma_send_track_push_pcm(RtcmaSendTrack *t, const int16_t *pcm,
                                size_t samples_per_channel);
 
+/* -- Test-only seams ---------------------------------------------------
+ *
+ * rtcma_testnull, the variant only the headless tests link (CMakeLists.txt,
+ * RTC_MA_TEST_NULL_BACKEND), lets a test make the calls below fail that a
+ * working machine never fails -- a device that will not start, a context
+ * or a device list miniaudio cannot produce, an allocation in opus or
+ * speexdsp, libdatachannel refusing a callback -- so the cleanup each
+ * failure takes is run rather than trusted, and lets it pick the null
+ * device's period, which is otherwise a fixed 10 ms. Everywhere else
+ * RTCMA_FAULT() is the constant 0 and the period is miniaudio's choice:
+ * nothing shipped has either. */
+enum {
+    RTCMA_FAULT_CONTEXT_INIT = 1u << 0,  /* ma_context_init               */
+    RTCMA_FAULT_GET_DEVICES  = 1u << 1,  /* ma_context_get_devices        */
+    RTCMA_FAULT_DEVICE_ID    = 1u << 2,  /* serialising an enumerated id  */
+    RTCMA_FAULT_DEVICE_START = 1u << 3,  /* ma_device_start               */
+    RTCMA_FAULT_OPUS_CREATE  = 1u << 4,  /* opus_{en,de}coder_create      */
+    RTCMA_FAULT_JITTER_INIT  = 1u << 5,  /* jitter_buffer_init            */
+    RTCMA_FAULT_SET_CALLBACK = 1u << 6,  /* rtcSetMessageCallback         */
+    RTCMA_FAULT_OPUS_ENCODE  = 1u << 7,  /* opus_encode                   */
+};
+#ifdef RTC_MA_TEST_NULL_BACKEND
+extern _Atomic unsigned rtcma_test_faults;        /* RTCMA_FAULT_* bits armed */
+extern _Atomic unsigned rtcma_test_period_frames; /* 0: miniaudio's default */
+#define RTCMA_FAULT(f) ((atomic_load(&rtcma_test_faults) & (f)) != 0)
+#else
+#define RTCMA_FAULT(f) 0
+#endif
+
 #endif /* RTCMA_INTERNAL_H */

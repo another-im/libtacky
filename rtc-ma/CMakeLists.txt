@@ -138,15 +138,18 @@ target_compile_definitions(rtcma PRIVATE MA_NO_NULL)
 
 # The test variant: the same sources with miniaudio's null backend, so
 # test_headless_audio and test_tcl_binding run the Player and Capturer
-# where no sound card exists (a container, a CI box). Only those tests
-# link it; nothing installed or shipped does.
+# where no sound card exists (a container, a CI box), and the test seams
+# of src/rtcma_internal.h (failures injected where a working machine has
+# none, the null device's period) let test_faults run every failure path.
+# Only those tests link it; nothing installed or shipped does.
 option(RTCMA_TEST_NULL_BACKEND
   "Also build rtcma_testnull, rtc-ma with miniaudio's null backend, for \
 the headless tests. Never linked into anything shipped."
   OFF)
 if(RTCMA_TEST_NULL_BACKEND)
   _rtcma_library(rtcma_testnull)
-  target_compile_definitions(rtcma_testnull PRIVATE RTC_MA_TEST_NULL_BACKEND)
+  # PUBLIC: the tests that link it reach its seams (src/rtcma_internal.h).
+  target_compile_definitions(rtcma_testnull PUBLIC RTC_MA_TEST_NULL_BACKEND)
 endif()
 
 add_library(Rtcma::rtcma ALIAS rtcma)
