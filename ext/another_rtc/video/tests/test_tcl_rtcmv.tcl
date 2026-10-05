@@ -85,6 +85,36 @@ check [expr {[llength $::logged] == 2 && [lindex $::logged 0] eq "error"
              && [string match "*no VP8 payload type on track 99997*" [lindex $::logged 1]]}] \
     "a callback that is no list is one command word"
 
+# A sink set by an interpreter that is then deleted is dropped with it:
+# the lines rtc-mv logs afterwards go nowhere near the dead interpreter
+# (nor the sink it had, reached here through an alias), and a sink set by
+# a live interpreter afterwards hears them as usual.
+set ::reached {}
+proc reached {args} { lappend ::reached $args }
+interp create child
+child alias reached reached
+child eval [list load $so Anotherrtcvideo]
+child eval {::another_rtc::video::set-log-level error reached}
+catch {${V}::sender::attach $s 99996}
+update
+check [expr {[llength $::reached] > 0}] "the child's sink hears lines while it lives"
+set ::reached {}
+# A line queued for the child and not yet dispatched when it goes.
+catch {${V}::sender::attach $s 99995}
+interp delete child
+catch {${V}::sender::attach $s 99994}
+after 50
+update
+check [expr {[llength $::reached] == 0}] "no line reaches a deleted interpreter's sink"
+set ::heard {}
+proc heard {id level msg} { lappend ::heard $level $msg }
+${V}::set-log-level error heard
+catch {${V}::sender::attach $s 99993}
+update
+${V}::set-log-level warning
+check [expr {[string match "*no VP8 payload type on track 99993*" [lindex $::heard 1]]}] \
+    "a live interpreter's sink hears lines after the child was deleted"
+
 check [expr {[::another_rtc::video::sender::destroy $s] == 0}] "sender::destroy"
 check [expr {[::another_rtc::video::receiver::destroy $r] == 0}] "receiver::destroy"
 check [catch {::another_rtc::video::sender::destroy $s}] "double destroy errors"

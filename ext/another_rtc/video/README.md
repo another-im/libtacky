@@ -32,6 +32,18 @@ command list is `rtcmv_tcl.c`'s `Anotherrtcvideo_Init` and `rtcmv_tk.c`'s
 `Anotherrtcview_Init`; libtacky's adapter over them is
 `lib/tackymedia/media_another_rtc.tcl`, which is the one caller.
 
+## Interpreter lifetime
+
+The log sink set with `set-log-level` belongs to the interpreter that
+set it. When that interpreter is deleted the binding drops the sink
+(the logger goes back to stderr at the same level) and the lines still
+queued for it, so a line logged later from one of rtc-mv's threads
+(several of them on what the peer sends) never reaches a deleted
+interpreter. A view belongs to the interpreter that opened it, and is
+closed with it: its channel handler stops and its stream is
+disconnected. Senders, receivers and streams are process handles and
+outlive the interpreter that made them; destroy them yourself.
+
 ## Tests
 
 `tests/test_tcl_rtcmv.tcl` loads `rtcmv.so` by path and runs it on the

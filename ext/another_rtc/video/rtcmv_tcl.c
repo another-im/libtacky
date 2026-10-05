@@ -368,6 +368,7 @@ static const char *const kLogLevelNames[] = {
 static Tcl_ThreadId g_log_thread = NULL;
 static Tcl_Interp  *g_log_interp = NULL;
 static Tcl_Obj     *g_log_script = NULL;
+static rtcmvLogLevel g_log_level = RTCMV_LOG_NONE;   /* the level last set */
 typedef struct { Tcl_Event ev; char *level; char *message; } LogEvent;
 
 static char *xstrdup(const char *s) {
@@ -440,18 +441,46 @@ static int Cmd_set_log_level(void *cd, Tcl_Interp *interp, int objc, Tcl_Obj *co
     Tcl_Obj *prev;
     Tcl_MutexLock(&g_mutex);
     prev = g_log_script;
+    g_log_level = (rtcmvLogLevel)idx;
     if (newScript) {
         Tcl_IncrRefCount(newScript);
         g_log_script = newScript; g_log_interp = interp; g_log_thread = Tcl_GetCurrentThread();
     } else {
         g_log_script = NULL; g_log_interp = NULL; g_log_thread = NULL;
     }
-    rtcmvInitLogger((rtcmvLogLevel)idx, newScript ? LogCb : NULL);
+    rtcmvInitLogger(g_log_level, newScript ? LogCb : NULL);
     Tcl_MutexUnlock(&g_mutex);
     if (prev) Tcl_DecrRefCount(prev);
     if (!newScript) Tcl_DeleteEvents(LogEventMatch, NULL);
     Tcl_SetObjResult(interp, Tcl_NewIntObj(0));
     return TCL_OK;
+}
+
+/* The interpreter that set the sink is going away. The sink's interp and
+ * thread are process globals that a log line from any of rtc-mv's threads
+ * (capture, decode, libdatachannel's workers, several of them on what the
+ * peer sends) would otherwise still dispatch to, through
+ * Tcl_ThreadQueueEvent to a thread id that may by then belong to another
+ * thread and Tcl_EvalObjv on freed memory; the video handles are process
+ * handles and outlive the interp. Drop them, hand the logger back to its
+ * stderr sink at the level that was set, and throw away the lines already
+ * queued for this thread. Runs on the interp's own thread, before the
+ * interp is freed. As rtcma_tcl.c's RtcmaInterpDeleted. */
+static void RtcmvInterpDeleted(void *cd, Tcl_Interp *interp) {
+    (void)cd;
+    Tcl_Obj *prev = NULL;
+    int mine = 0;
+    Tcl_MutexLock(&g_mutex);
+    if (g_log_interp == interp) {
+        mine = 1;
+        prev = g_log_script;
+        g_log_script = NULL; g_log_interp = NULL; g_log_thread = NULL;
+        rtcmvInitLogger(g_log_level, NULL);
+    }
+    Tcl_MutexUnlock(&g_mutex);
+    if (!mine) return;
+    if (prev) Tcl_DecrRefCount(prev);
+    Tcl_DeleteEvents(LogEventMatch, NULL);
 }
 
 /* -- module init ---------------------------------------------------- */
@@ -489,6 +518,7 @@ int Anotherrtcvideo_Init(Tcl_Interp *interp) {
     if (Tcl_InitStubs(interp, "9.0", 0) == NULL) return TCL_ERROR;
 #endif
     EnsureRegistry();
+    Tcl_CallWhenDeleted(interp, RtcmvInterpDeleted, NULL);
     static const char *namespaces[] = {
         "::another_rtc::video", "::another_rtc::video::sender", "::another_rtc::video::receiver", "::another_rtc::video::stream", NULL
     };

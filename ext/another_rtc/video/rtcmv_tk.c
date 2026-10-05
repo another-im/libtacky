@@ -210,11 +210,9 @@ static int Cmd_view_open(void *cd, Tcl_Interp *interp, int objc, Tcl_Obj *const 
     return TCL_OK;
 }
 
-static int Cmd_view_close(void *cd, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[]) {
-    (void)cd;
-    if (objc != 2) { Tcl_WrongNumArgs(interp, 1, objv, "handle"); return TCL_ERROR; }
-    View *v = LookupView(interp, objv[1]);
-    if (!v) return TCL_ERROR;
+/* Stops the channel handler, closes the stream and frees the view; the
+ * caller takes it out of the registry. */
+static void FreeView(View *v) {
     StopWatching(v);
     Tcl_UnregisterChannel(NULL, v->chan);
     rtcmv_frame_reader_free(v->reader);
@@ -222,9 +220,39 @@ static int Cmd_view_close(void *cd, Tcl_Interp *interp, int objc, Tcl_Obj *const
     ckfree((char *)v->chunk);
     if (v->rgba) ckfree((char *)v->rgba);
     ckfree((char *)v);
+}
+
+static int Cmd_view_close(void *cd, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[]) {
+    (void)cd;
+    if (objc != 2) { Tcl_WrongNumArgs(interp, 1, objv, "handle"); return TCL_ERROR; }
+    View *v = LookupView(interp, objv[1]);
+    if (!v) return TCL_ERROR;
+    FreeView(v);
     RemoveView(interp, objv[1]);
     Tcl_SetObjResult(interp, Tcl_NewIntObj(0));
     return TCL_OK;
+}
+
+/* The interpreter that opened views is going away. A view's channel is
+ * registered with no interp (the view owns it, not the interp), so
+ * nothing else stops its readable handler, which would go on running
+ * OnReadable -> Tk_FindPhoto on the freed interp whenever the writer
+ * publishes another frame while this thread services events. Close every
+ * view that interp opened, as view::close would. Runs on the interp's own
+ * thread, which is the only one this registry is used from. */
+static void RtcmvViewInterpDeleted(void *cd, Tcl_Interp *interp) {
+    (void)cd;
+    if (!g_inited) return;
+    Tcl_HashSearch search;
+    /* Deleting the entry the search last returned is the one change Tcl
+     * allows during a search. */
+    for (Tcl_HashEntry *he = Tcl_FirstHashEntry(&g_views, &search);
+         he; he = Tcl_NextHashEntry(&search)) {
+        View *v = (View *)Tcl_GetHashValue(he);
+        if (v->interp != interp) continue;
+        Tcl_DeleteHashEntry(he);
+        FreeView(v);
+    }
 }
 
 /* -- module init ---------------------------------------------------- */
@@ -245,6 +273,7 @@ int Anotherrtcview_Init(Tcl_Interp *interp) {
     if (Tk_InitStubs(interp, "9.0", 0) == NULL) return TCL_ERROR;
 #endif
     EnsureRegistry();
+    Tcl_CallWhenDeleted(interp, RtcmvViewInterpDeleted, NULL);
     Tcl_CreateNamespace(interp, "::another_rtc::video::view", NULL, NULL);
     for (const Command *c = kCommands; c->name; c++)
         Tcl_CreateObjCommand(interp, c->name, c->proc, NULL, NULL);

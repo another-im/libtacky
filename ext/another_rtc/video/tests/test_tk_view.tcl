@@ -97,6 +97,29 @@ set view [::another_rtc::video::view::open $name tkview_test]
 check [wait_pixel 40 20 $exp2] "reopened view shows the last frame"
 
 ::another_rtc::video::view::close $view
+
+# A view opened by an interpreter that is then deleted is closed with it:
+# a frame published afterwards runs no channel handler against the dead
+# interpreter (and its photo), and this interpreter's own view still
+# works.
+interp create viewchild
+viewchild eval {package require Tk}
+viewchild eval [list load $rtcmvSo Anotherrtcvideo]
+viewchild eval [list load $rtcmvTkSo Anotherrtcview]
+viewchild eval {image create photo childphoto}
+viewchild eval [list ::another_rtc::video::view::open $name childphoto]
+interp delete viewchild
+lassign [solid_planes $W $H 255 128 128] y u v
+::another_rtc::video::stream::publish $stream $W $H -y $y -u $u -v $v -keyframe 1
+after 50
+update
+check 1 "a frame after the view's interpreter was deleted runs nothing against it"
+image delete tkview_test
+image create photo tkview_test
+set view [::another_rtc::video::view::open $name tkview_test]
+check [wait_pixel 5 5 $exp1] "a view of this interpreter still shows the stream"
+::another_rtc::video::view::close $view
+
 ::another_rtc::video::stream::close $stream
 image delete tkview_test
 file delete $dir
