@@ -270,6 +270,9 @@ snit::type taco_type {
     component log -public log
     # XEP-0392 colours (modules/color.tcl): pure, per process, no account.
     component color -public color
+    # The chat list's tags (modules/tags.tcl): one list for the installation,
+    # synced by every account's tagsync.
+    component tags -public tags
     component storage -public storage
     # `storage info` is the lock screen's request; snit keeps `info` for its
     # own introspection on every instance, so the module names the method
@@ -504,6 +507,9 @@ snit::type taco_type {
         install log using taco_log ${selfns}::log \
             -cache-dir $options(-cache-dir)
         install color using taco_color ${selfns}::color
+        # The chat list's tags (modules/tags.tcl): the installation's, read
+        # from its settings; before the clients, whose tagsync attaches here.
+        install tags using taco_tags ${selfns}::tags -taco $self
         foreach jid [$self account list] {
             $self emit account <Added> -acc $jid
         }

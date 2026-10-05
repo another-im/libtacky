@@ -1280,6 +1280,39 @@
         "text": {"type": "string", "required": true}
       }
     },
+    "Tag": {
+      "doc": "One tag of the chat list (`tags list`): a named set of display filters a host narrows its list of conversations by, Telegram's folders. The three built-in ones (`all`, `unread`, `groupchats`) are fixed and never editable; custom ones are the user's, kept for the installation and synced to the account's other devices through every account's private PEP node urn:libtacky:tags:0, sealed and signed as drafts are (tagsync.tcl).",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "builtin": {"type": "bool", "required": true, "doc": "A fixed tag: `tags set` and `tags remove` refuse it."},
+        "filter": {"type": "TagFilter", "required": true, "doc": "What a chat must satisfy to be shown under the tag; every key present must hold, an empty filter matches everything."},
+        "id": {"type": "string", "required": true, "doc": "Stable: a built-in's fixed word, or the token `tags set` made for a custom one."},
+        "name": {"type": "string", "required": true, "doc": "What the host draws on the tab; a built-in's is English and the host translates it by id."}
+      }
+    },
+    "TagFilter": {
+      "doc": "The display filters a tag is made of, each optional and all of them required to hold (AND). A host applies them to its chat rows (ChatEntry) as `tags match` does; a key this version does not know is kept as it came from another device and ignored here, so a newer client's filters survive a round trip.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "accounts": {"type": "list<jid>", "doc": "Only chats of these accounts (bare JIDs); absent or empty for any account."},
+        "groups": {"type": "list<string>", "doc": "Only chats whose roster item is in at least one of these roster groups."},
+        "jid": {"type": "string", "doc": "A glob the chat's bare JID must match, case-insensitively: `*@example.com`, `*@conference.*`, `alice@*`."},
+        "kind": {"type": "string", "doc": "`chat` for private chats (a contact or a room PM), `muc` for group chats; absent for both."},
+        "muted": {"type": "bool", "doc": "Only muted chats (true) or only chats that are not muted (false); absent for both."},
+        "unread": {"type": "bool", "doc": "Only chats with unread messages (true) or only chats with none (false); absent for both."}
+      }
+    },
+    "TagMatch": {
+      "doc": "One chat `tags match` found: which account's, and its chat JID as the chat list keys it (a room with `?join`).",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "acc": {"type": "jid", "required": true},
+        "jid": {"type": "jid", "required": true}
+      }
+    },
     "TextRange": {
       "doc": "A matched range in a body.",
       "kind": "object",
@@ -1827,49 +1860,6 @@
       },
       "events": {}
     },
-    "atm": {
-      "doc": "XEP-0450 Automatic Trust Management over XEP-0434 Trust Messages: when the user authenticates an OMEMO device by hand, the trust decision is sent (OMEMO-encrypted, urn:xmpp:tm:1 with urn:xmpp:atm:1) to the user's other devices and to the device's owner, and trust messages from authenticated senders are applied to omemo's trust store. Reserved in the API at 0.9.9-alpha6, not implemented: every method answers \"not implemented: atm <method> (XEP-0450; reserved in the API at 0.9.9-alpha6)\", nothing is sent, no disco feature is advertised and omemo's manual trust is unchanged.",
-      "scope": "account",
-      "tcl": ["lib/taco/modules/atm.tcl"],
-      "methods": {
-        "enabled": {
-          "kind": "request",
-          "doc": "Whether automatic trust management is on for the account.",
-          "since": "1.0.0-beta2",
-          "hosts": ["desktop", "swift", "web"],
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
-          },
-          "reply": "bool",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: atm enabled (XEP-0450; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
-        },
-        "set_enabled": {
-          "kind": "request",
-          "doc": "Turn automatic trust management on or off for the account (kept in its store).",
-          "since": "1.0.0-beta2",
-          "hosts": ["desktop", "swift", "web"],
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "enabled": {"type": "bool", "required": true, "doc": "On (1) or off (0)."}
-          },
-          "reply": "string",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: atm set_enabled (XEP-0450; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
-        }
-      },
-      "events": {
-        "TrustSynced": {
-          "doc": "Trust messages from an authenticated sender changed the trust of devices of one JID; omemo trust has the new state.",
-          "since": "1.0.0-beta2",
-          "dead": true,
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "device_ids": {"type": "list<int>", "required": true, "doc": "The OMEMO device ids whose trust changed."},
-            "jid": {"type": "jid", "required": true, "doc": "Whose devices they are."}
-          },
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
-        }
-      }
-    },
     "audio": {
       "doc": "Audio devices and volumes for calls, process-wide; every account's live calls follow a change.",
       "scope": "process",
@@ -1980,6 +1970,49 @@
             "from": {"type": "jid"},
             "name": {"type": "string"}
           }
+        }
+      }
+    },
+    "autotrust": {
+      "doc": "`autotrust`: XEP-0450 Automatic Trust Management over XEP-0434 Trust Messages: when the user authenticates an OMEMO device by hand, the trust decision is sent (OMEMO-encrypted, urn:xmpp:tm:1 with urn:xmpp:atm:1) to the user's other devices and to the device's owner, and trust messages from authenticated senders are applied to omemo's trust store. Reserved in the API at 0.9.9-alpha6, not implemented: every method answers \"not implemented: autotrust <method> (XEP-0450; reserved in the API at 0.9.9-alpha6)\", nothing is sent, no disco feature is advertised and omemo's manual trust is unchanged.",
+      "scope": "account",
+      "tcl": ["lib/taco/modules/autotrust.tcl"],
+      "methods": {
+        "enabled": {
+          "kind": "request",
+          "doc": "Whether automatic trust management is on for the account.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "bool",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: autotrust enabled (XEP-0450; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+        },
+        "set_enabled": {
+          "kind": "request",
+          "doc": "Turn automatic trust management on or off for the account (kept in its store).",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "enabled": {"type": "bool", "required": true, "doc": "On (1) or off (0)."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: autotrust set_enabled (XEP-0450; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+        }
+      },
+      "events": {
+        "TrustSynced": {
+          "doc": "Trust messages from an authenticated sender changed the trust of devices of one JID; omemo trust has the new state.",
+          "since": "1.0.0-beta2",
+          "dead": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "device_ids": {"type": "list<int>", "required": true, "doc": "The OMEMO device ids whose trust changed."},
+            "jid": {"type": "jid", "required": true, "doc": "Whose devices they are."}
+          },
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
         }
       }
     },
@@ -8110,6 +8143,90 @@
           "reply": "string"
         }
       },
+      "events": {}
+    },
+    "tags": {
+      "doc": "The chat list's tags (Telegram's folders): named sets of display filters a host shows its conversations under, one for every account at once. Three built-in tags are fixed (`all`: no filter; `unread`: unread chats; `groupchats`: rooms); custom tags are made, edited and removed here, and the active tag is the one in front on this device. The custom list belongs to the installation and is synced to the user's other devices through every account's private PEP node urn:libtacky:tags:0, sealed to the account's own devices and signed as drafts are (tagsync.tcl, chatsync.tcl), so the server can neither read nor plant one; a newer list from any account wins. Without an OMEMO identity the list stays on this device.",
+      "scope": "process",
+      "tcl": ["lib/taco/modules/tags.tcl"],
+      "methods": {
+        "active": {
+          "kind": "request",
+          "doc": "The active tag's id (`all` until one is chosen). This device's choice, kept in the installation's settings, not synced.",
+          "since": "1.0.0-beta2",
+          "hosts": ["web"],
+          "args": {},
+          "reply": "string"
+        },
+        "list": {
+          "kind": "request",
+          "doc": "Every tag in the order a host draws them: the three built-in ones first, then the custom ones as made.",
+          "since": "1.0.0-beta2",
+          "hosts": ["web"],
+          "args": {},
+          "reply": "list<Tag>"
+        },
+        "match": {
+          "kind": "request",
+          "doc": "The chats one tag shows, over every account's chat list (`chatlist get`) or one account's: the rows whose fields satisfy every filter the tag has. A host that holds the rows applies the same rule itself; this is the reference and what a host without the rows asks.",
+          "since": "1.0.0-beta2",
+          "hosts": ["web"],
+          "args": {
+            "acc": {"type": "jid", "required": false, "doc": "One account's chats only; absent for every account that is signed in."},
+            "id": {"type": "string", "required": true, "doc": "The tag's id."}
+          },
+          "reply": "list<TagMatch>",
+          "notes": "Fails on an id that is no tag."
+        },
+        "remove": {
+          "kind": "request",
+          "doc": "Remove a custom tag; the active tag falls back to `all` when it was this one. Refused for a built-in.",
+          "since": "1.0.0-beta2",
+          "hosts": ["web"],
+          "args": {
+            "id": {"type": "string", "required": true, "doc": "The tag's id."}
+          },
+          "reply": "string"
+        },
+        "select": {
+          "kind": "request",
+          "doc": "Make a tag the active one on this device; `<Changed>` says so. Fails on an id that is no tag.",
+          "since": "1.0.0-beta2",
+          "hosts": ["web"],
+          "args": {
+            "id": {"type": "string", "required": true, "doc": "The tag's id."}
+          },
+          "reply": "string"
+        },
+        "set": {
+          "kind": "request",
+          "doc": "Make a custom tag (no id) or change one (its id): its name and its filters, whole. A built-in id is refused, as is an empty name, a `kind` other than `chat` or `muc`, a non-boolean `unread` or `muted`, and a filter key this version does not know.",
+          "since": "1.0.0-beta2",
+          "hosts": ["web"],
+          "args": {
+            "filter": {"type": "dict", "required": true, "doc": "The TagFilter, whole; {} for no filter at all."},
+            "id": {"type": "string", "required": false, "doc": "The tag to change; absent to make one."},
+            "name": {"type": "string", "required": true, "doc": "The tag's name, trimmed, not empty."}
+          },
+          "reply": "Tag"
+        }
+      },
+      "events": {
+        "Changed": {
+          "doc": "The tags or the active one changed, here or on another device: the whole list and the active id, so a host redraws its tabs from the event alone.",
+          "since": "1.0.0-beta2",
+          "args": {
+            "active": {"type": "string", "required": true, "doc": "The active tag's id."},
+            "tags": {"type": "list<Tag>", "required": true, "doc": "Every tag, as `tags list` answers."}
+          }
+        }
+      }
+    },
+    "tagsync": {
+      "doc": "The PEP sync behind `tags` for one account (tagsync.tcl): reads the account's urn:libtacky:tags:0 node when the session is ready, applies a newer sealed list from it, and publishes the installation's list, sealed and signed through chatsync's envelope, whenever it changes here. No methods: `tags` is the face hosts call.",
+      "scope": "account",
+      "tcl": ["lib/taco/modules/tagsync.tcl"],
+      "methods": {},
       "events": {}
     },
     "transfer": {

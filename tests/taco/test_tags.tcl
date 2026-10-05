@@ -1,0 +1,394 @@
+# Tests for the chat list's tags (tags.tcl, tagsync.tcl): the three fixed
+# built-in tags and the custom ones made, changed and removed here; the
+# filters refused and the ones kept; the active tag on this device; `match`
+# over the account's chat rows; and the custom list synced through the
+# account's private PEP node sealed and signed as a draft is: published on
+# every change, never in clear, a newer list from another own device
+# applied, an older or unsigned one not, and nothing published without an
+# OMEMO identity.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+package require tacky::draftsharness
+
+set acc user@example.com
+set NS_TAGS urn:libtacky:tags:0
+set NS_SEALED urn:libtacky:drafts:1
+
+proc tags_log {record} { lappend ::tags_log [dict get $record -text] }
+
+set tags_env [tacky_env -mock conn -account $acc -extra-setup {
+    set ::tags_log {}
+    set ::tags_savedLogproc [jlog cget -logproc]
+    set ::tags_savedLevel [jlog cget -defaultlevel]
+    jlog configure -logproc tags_log -defaultlevel debug
+    set ::tag_events {}
+    tacky listen tags <Changed> {apply {{ev} {
+        lappend ::tag_events [list [lmap t [dict get $ev -tags] {dict get $t id}] [dict get $ev -active]]
+    }}}
+} -extra-cleanup {
+    jlog configure -logproc $::tags_savedLogproc -defaultlevel $::tags_savedLevel
+    ::drafts_h::cleanup
+    unset -nocomplain ::tag_events ::tags_log ::tags_savedLogproc ::tags_savedLevel
+}]
+
+# The ids of every tag, in order.
+proc tag_ids {} { lmap t [tacky tags list] {dict get $t id} }
+
+# The tag with $id, "" for none.
+proc tag_get {id} {
+    foreach t [tacky tags list] { if {[dict get $t id] eq $id} { return $t } }
+    return ""
+}
+
+# -- the rows `match` looks at (test_chatlist.tcl's helpers) -------------
+
+proc tags_roster {jid args} {
+    array set opts {name "" groups {}}
+    array set opts $args
+    $::_client roster StoreItem [j item -jid $jid -name $opts(name) -subscription both {
+        foreach g $opts(groups) { j group -body $g }
+    }]
+}
+
+proc tags_bookmark {jid} {
+    $::_client bookmarks Put [dict create jid $jid name $jid autojoin 1 nick "" password "" extensions_xml ""]
+}
+
+proc tags_message {chat_jid {ts ""}} {
+    if {$ts eq ""} { set ts [clock microseconds] }
+    $::_client message messagestore store [list [dict create chat_jid $chat_jid \
+        timestamp $ts from_jid $chat_jid/someone body hello server_id "" own_id "" \
+        raw_xml "" server_status ""]]
+}
+
+# The chat JIDs `match` answers for $id on this account, sorted.
+proc tags_match {id} {
+    lsort [lmap m [tacky tags match -id $id] {dict get $m jid}]
+}
+
+# The custom list the fake server holds for the account, "" for none: the
+# sealed envelope, or whatever was put there.
+proc tags_stored {} { ::drafts_srv item $::acc $::NS_TAGS current }
+
+# Whether $text appears anywhere in what went over the wire.
+proc tags_on_wire {text} {
+    foreach st [$::_client conn get_written] {
+        if {[string first $text [::tacky::xml::write $st]] >= 0} { return 1 }
+    }
+    return 0
+}
+
+# The <tags/> another device publishes for the custom tags $tags (each
+# {id name filter}), sealed to this client and to that device $o and
+# signed by it, stamped $ts.
+proc tags_from_other {o ts tags} {
+    set xml [::tacky::xml::write [j tags -ns $::NS_TAGS {
+        foreach t $tags {
+            lassign $t id name filter
+            j tag -id $id -name $name {
+                dict for {k v} $filter {
+                    if {$k in {groups accounts}} {
+                        foreach one $v { j [string range $k 0 end-1] -body $one }
+                    } else {
+                        j $k -body $v
+                    }
+                }
+            }
+        }
+    }]]
+    return [::drafts_h::fromOther $::_client $o $::NS_TAGS $ts $xml]
+}
+
+# -- the built-ins and the list ----------------------------------------------
+
+test tags-builtins-first {the list starts with the three fixed tags, their filters as documented, and nothing is active but all} \
+    {*}$tags_env -body {
+        set tags [tacky tags list]
+        list [tag_ids] [lmap t $tags {dict get $t builtin}] \
+            [lmap t $tags {dict get $t filter}] [lmap t $tags {dict get $t name}] \
+            [tacky tags active]
+    } -result {{all unread groupchats} {1 1 1} {{} {unread 1} {kind muc}} {{All chats} Unread {Group chats}} all}
+
+test tags-set-makes-a-custom-tag {set without an id makes a tag after the built-ins, with an id of its own, and says so} \
+    {*}$tags_env -body {
+        set made [tacky tags set -name " Work " -filter {kind chat jid *@example.com}]
+        set id [dict get $made id]
+        list [regexp {^t[0-9a-f]{8}$} $id] [dict get $made name] [dict get $made filter] \
+            [dict get $made builtin] [tag_ids] $::tag_events
+    } -match glob -result {1 Work {jid *@example.com kind chat} 0 {all unread groupchats t*} {{{all unread groupchats t*} all}}}
+
+test tags-set-changes-a-custom-tag {set with an id replaces the name and the filters whole, in place} \
+    {*}$tags_env -body {
+        set a [dict get [tacky tags set -name A -filter {}] id]
+        set b [dict get [tacky tags set -name B -filter {unread 1}] id]
+        tacky tags set -id $a -name Alpha -filter {muted 0}
+        list [tag_ids] [dict get [tag_get $a] name] [dict get [tag_get $a] filter] \
+            [dict get [tag_get $b] filter]
+    } -match glob -result {{all unread groupchats t* t*} Alpha {muted 0} {unread 1}}
+
+test tags-builtins-are-fixed {a built-in cannot be changed or removed, and an unknown id is no tag} \
+    {*}$tags_env -body {
+        list [catch {tacky tags set -id all -name Mine -filter {}} e1] $e1 \
+            [catch {tacky tags remove -id unread} e2] $e2 \
+            [catch {tacky tags set -id tdeadbeef -name X -filter {}} e3] $e3 \
+            [catch {tacky tags remove -id tdeadbeef} e4] $e4
+    } -result {1 {a built-in tag cannot be changed: all} 1 {a built-in tag cannot be removed: unread} 1 {no such tag: tdeadbeef} 1 {no such tag: tdeadbeef}}
+
+test tags-set-refuses-what-nothing-applies {an empty name, a kind that is neither, a non-boolean, and a key this version does not know are refused} \
+    {*}$tags_env -body {
+        list [catch {tacky tags set -name "  " -filter {}} e1] $e1 \
+            [catch {tacky tags set -name X -filter {kind room}} e2] $e2 \
+            [catch {tacky tags set -name X -filter {unread maybe}} e3] $e3 \
+            [catch {tacky tags set -name X -filter {colour red}} e4] $e4 \
+            [catch {tacky tags set -name X -filter notadict} e5] $e5 \
+            [tag_ids]
+    } -result {1 {tags set needs -name} 1 {tags set: kind must be chat or muc, got "room"} 1 {tags set: unread must be a boolean, got "maybe"} 1 {tags set: unknown filter key "colour"} 1 {tags set: -filter is not a dict} {all unread groupchats}}
+
+test tags-set-keeps-filters-canonical {the booleans are kept as 0 and 1, an empty value is no criterion, the lists are trimmed and unique, and the accounts bare} \
+    {*}$tags_env -body {
+        set t [tacky tags set -name X -filter {unread true muted false kind "" jid " " \
+            groups {" Friends " Friends "" Work} accounts {ME@Example.com/res me@example.com}}]
+        dict get $t filter
+    } -result {accounts me@example.com groups {Friends Work} muted 0 unread 1}
+
+test tags-remove-drops-the-tag {remove takes a custom tag out and announces the list without it} \
+    {*}$tags_env -body {
+        set a [dict get [tacky tags set -name A -filter {}] id]
+        set b [dict get [tacky tags set -name B -filter {}] id]
+        set ::tag_events {}
+        tacky tags remove -id $a
+        list [tag_ids] [llength $::tag_events] [expr {$b in [tag_ids]}]
+    } -match glob -result {{all unread groupchats t*} 1 1}
+
+# -- the active tag -----------------------------------------------------------
+
+test tags-select-switches-the-active-tag {select makes a tag active on this device, says so with the list, and refuses an id that is no tag} \
+    {*}$tags_env -body {
+        set a [dict get [tacky tags set -name A -filter {}] id]
+        set ::tag_events {}
+        tacky tags select -id $a
+        tacky tags select -id unread
+        list [tacky tags active] [lmap e $::tag_events {lindex $e 1}] \
+            [catch {tacky tags select -id nope} err] $err
+    } -match glob -result {unread {t* unread} 1 {no such tag: nope}}
+
+test tags-select-is-kept-across-a-restart {the chosen tag is the installation's setting, read back by a fresh tags module} \
+    {*}$tags_env -body {
+        tacky tags select -id groupchats
+        tacky tags set -name A -filter {}
+        taco_tags fresh -taco tacky
+        set active [fresh active]
+        fresh destroy
+        list [tacky setting get -key tags_active] $active \
+            [expr {[tacky setting get -key tags_custom] ne ""}]
+    } -result {groupchats groupchats 1}
+
+test tags-remove-active-falls-back-to-all {removing the active tag leaves all in front} \
+    {*}$tags_env -body {
+        set a [dict get [tacky tags set -name A -filter {}] id]
+        tacky tags select -id $a
+        set before [tacky tags active]
+        tacky tags remove -id $a
+        list [expr {$before eq $a}] [tacky tags active] [lindex $::tag_events end 1]
+    } -result {1 all all}
+
+test tags-custom-list-is-kept-across-a-restart {the custom tags are read back from the installation's settings as they were saved} \
+    {*}$tags_env -body {
+        set a [dict get [tacky tags set -name "Friends & co" -filter {groups {Friends Family} kind chat}] id]
+        set ts [tacky setting get -key tags_ts]
+        # A fresh module over the same settings, as the next start makes one.
+        taco_tags fresh -taco tacky
+        set got [lmap t [fresh list] {dict get $t id}]
+        set tag [lindex [fresh list] end]
+        set freshTs [fresh ts]
+        fresh destroy
+        list $got [dict get $tag name] [dict get $tag filter] [expr {$ts > 0}] [expr {$freshTs == $ts}]
+    } -match glob -result {{all unread groupchats t*} {Friends & co} {groups {Friends Family} kind chat} 1 1}
+
+# -- matching -----------------------------------------------------------------
+
+test tags-match-builtins {all is every row, unread the rows with unread messages, groupchats the rooms} \
+    {*}$tags_env -body {
+        tags_roster alice@example.com name Alice
+        tags_roster bob@example.org name Bob
+        tags_bookmark room@muc.example.com
+        tags_message bob@example.org
+        tags_message room@muc.example.com?join
+        list [tags_match all] [tags_match unread] [tags_match groupchats]
+    } -result {{alice@example.com bob@example.org room@muc.example.com?join} {bob@example.org room@muc.example.com?join} room@muc.example.com?join}
+
+test tags-match-custom-filters {a custom tag's criteria all hold at once: the JID glob over the bare JID, the roster groups any of, the kind, the mute} \
+    {*}$tags_env -body {
+        tags_roster alice@example.com name Alice groups {Friends}
+        tags_roster bob@example.org name Bob groups {Work}
+        tags_roster carol@example.com name Carol groups {Work Friends}
+        tags_bookmark room@muc.example.com
+        tacky chats mute -acc $acc -jid bob@example.org
+        set byDomain [dict get [tacky tags set -name D -filter {jid *@example.com}] id]
+        set work [dict get [tacky tags set -name W -filter {groups {Work}}] id]
+        set workChats [dict get [tacky tags set -name WC -filter {groups {Work} jid *@example.com}] id]
+        set muted [dict get [tacky tags set -name M -filter {muted 1}] id]
+        set loud [dict get [tacky tags set -name L -filter {muted 0 kind chat}] id]
+        list [tags_match $byDomain] [tags_match $work] [tags_match $workChats] \
+            [tags_match $muted] [tags_match $loud]
+    } -result {{alice@example.com carol@example.com} {bob@example.org carol@example.com} carol@example.com {bob@example.org room@muc.example.com?join} {alice@example.com carol@example.com}}
+
+test tags-match-by-account {a tag naming accounts shows nothing of an account it does not name, and -acc narrows to one account} \
+    {*}$tags_env -body {
+        tags_roster alice@example.com name Alice
+        set mine [dict get [tacky tags set -name Mine -filter [list accounts [list $acc]]] id]
+        set other [dict get [tacky tags set -name Other -filter {accounts {other@example.net}}] id]
+        list [tags_match $mine] [tags_match $other] \
+            [lmap m [tacky tags match -id all -acc $acc] {dict get $m acc}] \
+            [catch {tacky tags match -id nope} err] $err
+    } -result {alice@example.com {} user@example.com 1 {no such tag: nope}}
+
+# -- the sync -----------------------------------------------------------------
+
+test tags-change-is-published-sealed {a change goes to the tags node as one private item, sealed to this device and a trusted own device and signed, never in clear} \
+    {*}$tags_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc laptop
+        $::_client conn clear
+        tacky tags set -name "Secret club" -filter {jid *@club.example}
+        ::drafts_h::settle $acc
+        set item [tags_stored]
+        set me [::drafts_h::self $::_client]
+        set opened [::drafts_h::open $NS_TAGS $item $other]
+        list [dict get $item ns] [tags_on_wire "Secret club"] [tags_on_wire "club.example"] \
+            [expr {[::drafts_h::rids $item] eq [lsort -integer [list [dict get $me dev] 777]]}] \
+            [string match "*<tags xmlns=?urn:libtacky:tags:0?>*Secret club*<jid>*@club.example</jid>*" $opened] \
+            [expr {[::drafts_h::stamp $item] == [tacky setting get -key tags_ts]}]
+    } -result {urn:libtacky:drafts:1 0 0 1 1 1}
+
+test tags-publish-is-private {the item goes with XEP-0223's publish-options: whitelist, persistent, one item} \
+    {*}$tags_env -body {
+        ::drafts_h::up $::_client $acc laptop
+        $::_client conn clear
+        tacky tags set -name A -filter {}
+        set found ""
+        foreach st [$::_client conn get_written] {
+            if {[xsearch $st pubsub publish -get @node] eq $NS_TAGS} { set found $st }
+        }
+        set fields {}
+        xsearch $found pubsub publish-options x field -script f {
+            lappend fields [xsearch $f -get @var] [xsearch $f value -get body]
+        }
+        list [xsearch $found pubsub publish item -get @id] \
+            [dict get $fields pubsub#access_model] [dict get $fields pubsub#persist_items] \
+            [dict get $fields pubsub#max_items]
+    } -result {current whitelist true 1}
+
+test tags-newer-list-from-another-device-is-applied {a newer list another own device sealed to this one and signed replaces the custom tags here and is announced} \
+    {*}$tags_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        set mine [dict get [tacky tags set -name Mine -filter {}] id]
+        set ::tag_events {}
+        set ts [expr {[tacky setting get -key tags_ts] + 5000000}]
+        ::drafts_h::event $::_client $acc $NS_TAGS current \
+            [tags_from_other $other $ts {{tphone001 Phone {kind muc groups {A B}}} {tphone002 Work {jid *@work.example unread 1}}}]
+        set phone [tag_get tphone001]
+        list [tag_ids] [dict get $phone name] [dict get $phone filter] \
+            [dict get [tag_get tphone002] filter] [llength $::tag_events] \
+            [expr {[tacky setting get -key tags_ts] == $ts}]
+    } -result {{all unread groupchats tphone001 tphone002} Phone {groups {A B} kind muc} {jid *@work.example unread 1} 1 1}
+
+test tags-older-list-from-another-device-is-ignored {a list stamped no newer than ours changes nothing} \
+    {*}$tags_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        set mine [dict get [tacky tags set -name Mine -filter {}] id]
+        set ::tag_events {}
+        set ts [expr {[tacky setting get -key tags_ts] - 1}]
+        ::drafts_h::event $::_client $acc $NS_TAGS current \
+            [tags_from_other $other $ts {{tphone001 Phone {}}}]
+        ::drafts_h::event $::_client $acc $NS_TAGS current \
+            [tags_from_other $other [tacky setting get -key tags_ts] {{tphone001 Phone {}}}]
+        list [tag_ids] $::tag_events
+    } -match glob -result {{all unread groupchats t*} {}}
+
+test tags-unsigned-list-is-refused {a sealed list without a signature -- the server's own, say -- is refused and logged, never applied} \
+    {*}$tags_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        set ts [expr {[clock seconds] * 1000000 + 60000000}]
+        ::drafts_h::event $::_client $acc $NS_TAGS current \
+            [::drafts_h::unsigned [tags_from_other $other $ts {{tphone001 Planted {}}}]]
+        list [tag_ids] [llength [lsearch -all -glob $::tags_log "tagsync: a tags list on the server was refused: not signed"]]
+    } -result {{all unread groupchats} 1}
+
+test tags-unknown-filter-from-another-device-is-kept {a criterion a newer client wrote is kept through this device's edits and ignored by match} \
+    {*}$tags_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc laptop
+        tags_roster alice@example.com name Alice
+        set ts [expr {[clock seconds] * 1000000 + 60000000}]
+        ::drafts_h::event $::_client $acc $NS_TAGS current \
+            [tags_from_other $other $ts {{tphone001 Future {kind chat starred 1}}}]
+        set before [dict get [tag_get tphone001] filter]
+        tacky tags set -name Other -filter {}
+        ::drafts_h::settle $acc
+        set opened [::drafts_h::open $NS_TAGS [tags_stored] $other]
+        list $before [tags_match tphone001] [string match "*<starred>1</starred>*" $opened]
+    } -result {{kind chat starred 1} alice@example.com 1}
+
+test tags-server-list-is-read-on-ready {connecting reads the node, and a newer list there is the one in front} \
+    {*}$tags_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        # Put there by another device while this one was away: the next
+        # session's read finds it.
+        set ts [expr {[clock seconds] * 1000000 + 60000000}]
+        ::drafts_srv put $acc $NS_TAGS current [tags_from_other $other $ts {{tphone001 Phone {unread 1}}}]
+        $::_client conn fire_ready 0
+        ::drafts_h::settle $acc
+        list [tag_ids] [expr {[tacky setting get -key tags_ts] == $ts}] [dict get [tag_get tphone001] filter]
+    } -result {{all unread groupchats tphone001} 1 {unread 1}}
+
+test tags-local-list-goes-up-when-the-server-has-an-older-one {connecting with a newer list here than the node holds publishes ours} \
+    {*}$tags_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc laptop
+        tacky tags set -name New -filter {}
+        ::drafts_h::settle $acc
+        # The node fell behind (a server restored from a backup, say): the
+        # next session's read sees an older list there and sends ours.
+        ::drafts_srv put $acc $NS_TAGS current [tags_from_other $other 1000000 {{tphone001 Old {}}}]
+        $::_client conn fire_ready 0
+        ::drafts_h::settle $acc
+        set opened [::drafts_h::open $NS_TAGS [tags_stored] $other]
+        list [tag_ids] [string match "*New*" $opened] [string match "*Old*" $opened]
+    } -match glob -result {{all unread groupchats t*} 1 0}
+
+test tags-stay-local-without-an-identity {without an OMEMO identity nothing is published, said once, and the list is kept here} \
+    {*}$tags_env -body {
+        $::_client conn configure -bound-jid $acc/laptop
+        $::_client conn fire_ready 0
+        update
+        # The node read answered as a server with nothing there would.
+        foreach st [$::_client conn get_written] {
+            if {[xsearch $st pubsub items -get @node] eq $NS_TAGS} {
+                $::_client conn feed [j iq -type error -id [xsearch $st -get @id] {
+                    j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+                }]
+            }
+        }
+        update
+        $::_client conn clear
+        tacky tags set -name A -filter {}
+        tacky tags set -name B -filter {}
+        update
+        set published 0
+        foreach st [$::_client conn get_written] {
+            if {[xsearch $st pubsub publish -get @node] eq $NS_TAGS} { incr published }
+        }
+        list [llength [tag_ids]] $published \
+            [llength [lsearch -all -glob $::tags_log "chatsync: tags stay on this device: no OMEMO identity*"]]
+    } -result {5 0 1}
+
+cleanupTests

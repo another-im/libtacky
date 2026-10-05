@@ -548,6 +548,39 @@ snit::type taco_chatsync {
         $client emit chats <Draft> -jid $jid -text $text -ts $ts
     }
 
+    # -- the envelope, for other private nodes ---------------------------
+
+    # What another module publishes under the same seal as a draft
+    # (tagsync.tcl): $text sealed to this device and every own device a
+    # draft would be sealed to, and signed by this device's OMEMO identity,
+    # with $context (the publishing node's namespace, no chat JID) in the
+    # chat's place of the associated data and the signature, so a sealed
+    # draft can never be read as a tags list or the other way round; "" when
+    # there is no OMEMO identity to seal with (logged once a connection, by
+    # the caller's name).
+    method sealFor {what context ts text} {
+        set recipients [$self SealRecipients]
+        if {![llength $recipients]} {
+            if {!$NoSealLogged} {
+                set NoSealLogged 1
+                jlog inform "chatsync: $what stay on this device: no OMEMO identity to seal them with"
+            }
+            return ""
+        }
+        return [::taco::drafts::seal $context $ts $text $recipients [$self OmemoHandle]]
+    }
+
+    # The text of an envelope sealFor made (here or on another own device):
+    # verified first (VerifyDraft: signed by a device of ours OMEMO would
+    # encrypt to), then opened with this device's key. An error with one of
+    # their fixed reasons otherwise, never the text.
+    method openSealed {context ts node} {
+        set h [$self OmemoHandle]
+        if {$h eq ""} { error "no OMEMO identity" }
+        $self VerifyDraft $h $context $ts $node
+        return [$self OpenDraft $h $context $ts $node]
+    }
+
     # -- drafts: the keys they are sealed to ------------------------------
 
     # The tackyomemo handle, "" while there is no identity (or no OMEMO).

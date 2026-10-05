@@ -1,5 +1,5 @@
 if 0 {
-    taco_atm - XEP-0450 Automatic Trust Management over XEP-0434 Trust
+    taco_autotrust - XEP-0450 (`autotrust`, the user's name for it: "atm rename to autotrust") Automatic Trust Management over XEP-0434 Trust
     Messages. Reserved in the wire API at 0.9.9-alpha6 (reserved.tcl); nothing is
     implemented, and omemo.tcl's manual trust is unchanged.
 
@@ -13,18 +13,18 @@ if 0 {
     per-device and manual (blind trust before verification, as today).
 
     Tacky API (every method answers the error
-    "not implemented: atm <method> (XEP-0450; reserved in the API at 0.9.9-alpha6)"
+    "not implemented: autotrust <method> (XEP-0450; reserved in the API at 0.9.9-alpha6)"
     through -onerror, or <MethodError> without one):
-        tacky atm set_enabled -acc $acc -enabled 0|1
-        tacky atm enabled -acc $acc               -> bool
+        tacky autotrust set_enabled -acc $acc -enabled 0|1
+        tacky autotrust enabled -acc $acc               -> bool
 
     Events (reserved; never emitted yet):
-        tacky listen atm <TrustSynced>  ;# -acc $acc -jid $bare -device_ids $ids
+        tacky listen autotrust <TrustSynced>  ;# -acc $acc -jid $bare -device_ids $ids
 
     A stub sends nothing and advertises no disco feature.
 }
 
-snit::type taco_atm {
+snit::type taco_autotrust {
     option -client -readonly yes
 
     constructor args {
@@ -32,10 +32,10 @@ snit::type taco_atm {
     }
 
     tackymethod set_enabled {args} {
-        taco_not_implemented "atm set_enabled" XEP-0450
+        taco_not_implemented "autotrust set_enabled" XEP-0450
     }
 
     tackymethod enabled {args} {
-        taco_not_implemented "atm enabled" XEP-0450
+        taco_not_implemented "autotrust enabled" XEP-0450
     }
 }

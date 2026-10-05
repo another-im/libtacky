@@ -3,7 +3,7 @@
 # (XEP-0466), spam reporting (XEP-0377), location (XEP-0080), contact cards,
 # polls and WebXDC (XEP-0491). Each such method answers one
 # error and does nothing else; the reserved arguments of `message send`
-# (XEP-0513 mention fields, -forwarded) are accepted and ignored.
+# (XEP-0513 mention fields) are accepted and ignored.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -77,13 +77,13 @@ test stubs-reserved-calls-send-store-and-advertise-nothing \
     } -result {0 0 1}
 
 test stubs-no-reserved-feature-is-advertised \
-    {our disco features name none of the reserved protocols: ephemeral, explicit or room mentions, link metadata, location, reporting, WebXDC, Tacky's own poll, pins, forwarded and contact namespaces} \
+    {our disco features name none of the reserved protocols: ephemeral, explicit or room mentions, link metadata, location, reporting, WebXDC, Tacky's own poll, pins and contact namespaces} \
     {*}$common -body {
         set hits {}
         foreach f [dict get [$::_client caps own] features] {
             foreach pat {*ephemeral* *mention* *mmn* *link-metadata* *geoloc*
                          *reporting* *webxdc* urn:libtacky:poll* urn:libtacky:pins*
-                         urn:libtacky:forwarded* urn:libtacky:contact*} {
+                         urn:libtacky:contact*} {
                 if {[string match $pat $f]} { lappend hits $f }
             }
         }
@@ -103,23 +103,8 @@ test stubs-send-with-explicit-mention-fields-sends-the-plain-message \
         list [xsearch $st body -get body] \
             [xsearch $ref -get {@type @begin @end @uri}] \
             [llength [xsearch $st reference]] [dict get $row mentions] \
-            [dict exists $row forwarded]
+            [dict exists $row forward_from]
     } -result {{hi Bob} {mention 3 6 xmpp:bob@example.com} 1 {{begin 3 end 6 uri xmpp:bob@example.com}} 0}
-
-test stubs-send-with-forwarded-sends-the-plain-message \
-    {message send -forwarded 1 is accepted and ignored: the message goes out and is stored as without it, unlabelled} \
-    {*}$common -body {
-        $::_client omemo set_enabled -jid alice@example.com -value 0
-        tacky message send -acc $acc -chat alice@example.com -body "look at this" -forwarded 1
-        set st [lindex [$::_client conn get_written] end]
-        set row [lindex [sm_latest alice@example.com] 0]
-        set extra [lmap c [xsearch $st *] {
-            set ns [dict getdef $c ns ""]
-            if {[string match *another-im* $ns] || [string match *forward* $ns]} { set ns } else continue
-        }]
-        list [xsearch $st body -get body] $extra [dict get $row content body] \
-            [dict get $row server_status] [dict exists $row forwarded]
-    } -result {{look at this} {} {look at this} pending 0}
 
 test stubs-a-wire-frame-gets-the-reserved-error-on-its-token \
     {a request frame for a reserved method, through tackywire's dispatch, is answered with an error frame carrying the reserved error} \

@@ -18,15 +18,15 @@ namespace eval ::tacky::wire {
         adhoc {
             execute list
         }
-        atm {
-            enabled set_enabled
-        }
         audio {
             engine enumerate_devices get_preferred_device get_volume
             set_preferred_device set_volume
         }
         author {
             get
+        }
+        autotrust {
+            enabled set_enabled
         }
         avatar {
             cancel data disable inject invisible metadata publish refresh
@@ -179,6 +179,9 @@ namespace eval ::tacky::wire {
         }
         tackyd {
             shutdown
+        }
+        tags {
+            active list match remove select set
         }
         vcard {
             clear_name clear_photo fetch get nick set_fields set_name set_nick

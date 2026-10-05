@@ -1,0 +1,180 @@
+# taco_tagsync - the PEP sync behind the tags module (tags.tcl), one per
+# account: the installation's custom tags, synced to the user's other
+# devices through this account's private node
+#
+#   urn:libtacky:tags:0   one item, id `current`, the whole list each time,
+#       as a sealed envelope: the <draft xmlns='urn:libtacky:drafts:1'
+#       ts='RFC3339' usec='N'/> chatsync.tcl seals a draft in, with this
+#       node's namespace in the chat's place (the associated data and the
+#       signature bind it, so a sealed draft never reads as a tags list nor
+#       the other way round) and the list's XML (tags.tcl Serialize) as the
+#       text. Sealed to the account's own devices OMEMO trusts and signed by
+#       the publishing device's identity (chatsync sealFor), opened only
+#       when that signature verifies under a device of ours (openSealed):
+#       the server, which holds the node, can neither read the list nor
+#       plant one. The stamp is the list's own (tags.tcl Ts), so every
+#       account's item carries the same one for the same list.
+#
+# The node is read once on <Ready>; a newer item than the list here is
+# applied (tags applyRemote, which passes it on to the other accounts'
+# nodes), an older or equal one is ignored, and when the node holds nothing
+# or something older the list here is published to it. A PEP event does the
+# same while the session is up. The list is published again whenever it
+# changes here (tags Publish -> publish), once the session is ready; a
+# change made while it is not waits for the next <Ready>, whose read then
+# finds the node older and publishes. A device without an OMEMO identity
+# publishes nothing (chatsync says so once), and a server without PEP or
+# publish-options is told of once a connection, like the mute list.
+#
+# No verbs: `tags` is the face hosts call.
+
+snit::type taco_tagsync {
+    option -client -readonly yes
+
+    typevariable NS urn:libtacky:tags:0
+    typevariable NS_PUBSUB http://jabber.org/protocol/pubsub
+    typevariable ITEM current
+    # XEP-0223: whitelist, persistent, one item.
+    typevariable PRIVATE {
+        pubsub#persist_items true pubsub#max_items 1
+        pubsub#send_last_published_item never pubsub#access_model whitelist
+    }
+
+    variable client
+    # The taco whose tags module this syncs for, reached as `$Taco tags`;
+    # "" when the client has no taco (a bare test client): nothing is
+    # synced then.
+    variable Taco ""
+    # 1 while the session is up and the node has been asked for.
+    variable Ready 0
+    # 1 once this connection logged that the server keeps nothing private.
+    variable NoPepLogged 0
+
+    constructor args {
+        $self configurelist $args
+        set client $options(-client)
+        set taco [$client cget -taco]
+        if {[info commands $taco] ne "" && ![catch {$taco tags attach $self}]} {
+            set Taco $taco
+        }
+        $client pubsub handler $NS -own-only [mymethod OnEvent]
+        $client caps addFeature $NS+notify
+        $client bus subscribe $self <Ready> [mymethod OnReady]
+        $client bus subscribe $self <Resumed> [mymethod OnResumed]
+        $client bus subscribe $self <Disconnect> [mymethod OnDown]
+        $client bus subscribe $self <Interrupted> [mymethod OnDown]
+        $client bus subscribe $self omemo:<IdentityReady> [mymethod OnIdentity]
+    }
+
+    destructor {
+        catch {$Taco tags detach $self}
+        catch {$client pubsub unhandler $NS}
+        catch {$client bus unsubscribe $self}
+    }
+
+    # -- the session --------------------------------------------------------
+
+    method OnReady {args} {
+        set NoPepLogged 0
+        set Ready 0
+        if {$Taco eq ""} return
+        $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
+            j items -node $NS
+        }] -command [mymethod OnResult]
+    }
+
+    # A resumed stream kept the node's events; the list here is what it was.
+    method OnResumed {args} {
+        set Ready 1
+    }
+
+    method OnDown {args} {
+        set Ready 0
+    }
+
+    # An identity made after the read: the list could not be sealed then.
+    method OnIdentity {args} {
+        if {$Ready && [$Taco tags ts] > 0} { $self publish }
+    }
+
+    # The node as read: the item applied when newer; ours published when the
+    # node holds nothing, something older, or nothing readable.
+    method OnResult {stanza} {
+        set Ready 1
+        set newest 0
+        if {[xsearch $stanza -get @type] ne "error"} {
+            xsearch $stanza pubsub items item -script itemNode {
+                set ts [$self Apply $itemNode]
+                if {$ts > $newest} { set newest $ts }
+            }
+        }
+        if {[$Taco tags ts] > $newest && [$Taco tags ts] > 0} { $self publish }
+    }
+
+    method OnEvent {stanza} {
+        set eventNodes [xsearch $stanza event -ns http://jabber.org/protocol/pubsub#event]
+        if {[llength $eventNodes] == 0 || $Taco eq ""} return
+        # A purged or deleted node holds no list; ours stays and goes back
+        # up with the next change.
+        xsearch [lindex $eventNodes 0] items item -script itemNode {
+            $self Apply $itemNode
+        }
+    }
+
+    # The item applied when it is a newer list than ours that opens here;
+    # its stamp either way (0 for no envelope), so the reader knows what
+    # the node holds.
+    method Apply {itemNode} {
+        set envelopes [xsearch $itemNode draft -ns $::taco::drafts::NS_SEALED]
+        if {[llength $envelopes] == 0} { return 0 }
+        set node [lindex $envelopes 0]
+        set ts [StampOf $node]
+        if {$ts <= [$Taco tags ts]} { return $ts }
+        if {[catch {$client chatsync openSealed $NS $ts $node} xml]} {
+            # One of chatsync's fixed reasons, never the list.
+            jlog inform "tagsync: a tags list on the server was refused: $xml"
+            return 0
+        }
+        if {[catch {$Taco tags applyRemote $ts $xml $self} applied]} {
+            jlog inform "tagsync: a tags list on the server was not read: $applied"
+            return 0
+        }
+        return $ts
+    }
+
+    # The envelope's stamp in microseconds, 0 when it has none.
+    proc StampOf {node} {
+        set stamp [xsearch $node -get @ts]
+        if {$stamp eq "" || [catch {
+            clock scan $stamp -format "%Y-%m-%dT%H:%M:%SZ" -gmt 1
+        } secs]} { return 0 }
+        set ts [expr {$secs * 1000000}]
+        set usec [xsearch $node -get @usec]
+        if {[regexp {^[0-9]{1,6}$} $usec]} { incr ts [scan $usec %d] }
+        return $ts
+    }
+
+    # -- publishing ---------------------------------------------------------
+
+    # The list here to the node, sealed; nothing while the session is down
+    # (the next <Ready> catches up) or without an identity to seal with.
+    method publish {} {
+        if {!$Ready || $Taco eq ""} return
+        lassign [$Taco tags snapshot] ts xml
+        set sealed [$client chatsync sealFor "tags" $NS $ts $xml]
+        if {$sealed eq ""} return
+        $client pubsub publishPrivate $NS [j item -id $ITEM { j #as-is $sealed }] \
+            $PRIVATE [mymethod OnPublishResult]
+    }
+
+    method OnPublishResult {stanza} {
+        if {[xsearch $stanza -get @type] ne "error"} return
+        set condition [xsearch $stanza error * -get tag]
+        if {$condition eq ""} { set condition unknown }
+        if {$condition in {feature-not-implemented service-unavailable}} {
+            if {$NoPepLogged} return
+            set NoPepLogged 1
+        }
+        jlog inform "tagsync: could not publish the tags: $condition"
+    }
+}

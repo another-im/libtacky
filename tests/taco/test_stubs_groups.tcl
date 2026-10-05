@@ -23,8 +23,8 @@ set stubs {
     muc      join_by_link        {uri xmpp:room@muc.example.com?join;token=t0k nick me} XEP-0488
     register invite              {}                                          XEP-0401
     bookmarks pin                {jid room@muc.example.com pinned 1}         XEP-0469
-    atm      set_enabled         {enabled 1}                                 XEP-0450
-    atm      enabled             {}                                          XEP-0450
+    autotrust set_enabled        {enabled 1}                                 XEP-0450
+    autotrust enabled            {}                                          XEP-0450
     omemo    set_mode            {jid bob@example.com mode modern}            XEP-0384
     omemo    mode                {jid bob@example.com}                       XEP-0384
     stories  publish             {path /tmp/story.jpg caption hi expires 60} XEP-0501
@@ -129,9 +129,9 @@ test stubs-no-reserved-feature-is-advertised \
     } -result {1 {}}
 
 test stubs-the-reserved-modules-are-installed-on-every-account \
-    {stickers, atm, stories and spaces are modules of the account's client, as the schema's modules are} \
+    {stickers, autotrust, stories and spaces are modules of the account's client, as the schema's modules are} \
     {*}$stubs_env -body {
-        lmap mod {stickers atm stories spaces} {
+        lmap mod {stickers autotrust stories spaces} {
             expr {[info commands $::_client.$mod] ne ""}
         }
     } -result {1 1 1 1}

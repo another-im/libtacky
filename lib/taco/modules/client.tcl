@@ -5,10 +5,10 @@ snit::type taco_client {
     # XEP-0085), nick and the rest one or the other.
     set mods {
         pubsub caps message mam roster bookmarks presence avatar muc vcard
-        nick chats chatlist author extdisco calls groupcall omemo file ibb jinglefile notify chatsync blocking clients push
+        nick chats chatlist author extdisco calls groupcall omemo file ibb jinglefile notify chatsync tagsync blocking clients push
         search adhoc disco captcha serverinfo mucsub
         ephemeral polls webxdc
-        stickers atm stories spaces
+        stickers autotrust stories spaces
     }
     variable _modules $mods
     foreach mod $mods {

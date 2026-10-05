@@ -2470,10 +2470,6 @@ snit::type taco_message {
     # 0.9.9-alpha6 for XEP-0513 explicit mentions and XEP-0452 room mention
     # notifications -- are accepted and dropped (CheckMentions keeps begin,
     # end and uri): the message goes out as it would without them.
-    #
-    # -forwarded 1 is reserved at 0.9.9-alpha6 for the forwarded label
-    # (urn:libtacky:forwarded:0): accepted and ignored, so the message is
-    # sent and stored unlabelled, and no disco feature is advertised.
     method send {args} {
         array set opts {-mentions {}}
         array set opts $args

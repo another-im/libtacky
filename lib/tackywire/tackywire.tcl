@@ -205,6 +205,9 @@ snit::type ::tacky::wire::jsonify_type {
         sticker_pack {stickers {list {dict {}}}}
         story       {published int expires int viewed bool}
         pinned_message {at int timestamp int}
+        tag         {builtin bool filter tag_filter}
+        tag_filter  {accounts list groups list muted bool unread bool}
+        tag_match   {}
         space       {rooms list}
         chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool invited bool approved bool groups list}
         avatar_meta {bytes int width int height int}
@@ -277,11 +280,14 @@ snit::type ::tacky::wire::jsonify_type {
         bookmarks/default_nick  string
         bookmarks/notification_get string
         stickers/packs          {list sticker_pack}
-        atm/enabled             bool
+        autotrust/enabled       bool
         stories/list            {list story}
         chats/pin_message       {list pinned_message}
         chats/unpin_message     {list pinned_message}
         chats/pinned_messages   {list pinned_message}
+        tags/list               {list tag}
+        tags/set                tag
+        tags/match              {list tag_match}
         spaces/list             {list space}
         roster/last_activity    {dict {seconds int}}
         blocking/supported      bool
@@ -471,12 +477,13 @@ snit::type ::tacky::wire::jsonify_type {
         calls/<MediaData>       {dict {b64 string}}
         calls/<PeerState>       {dict {held bool audio_muted bool video_muted bool}}
         calls/<ScreenShare>     {dict {enabled bool}}
-        atm/<TrustSynced>       {dict {device_ids {list int}}}
+        autotrust/<TrustSynced> {dict {device_ids {list int}}}
         stories/<Published>     {dict {story story}}
         chats/<PinnedMessages>  {dict {pins {list pinned_message}}}
         groupcall/<Changed>     {dict {active bool count int joined bool}}
         groupcall/<PeerJoined>  {dict {video bool}}
         groupcall/<Invited>     {dict {timestamp int video bool}}
+        tags/<Changed>          {dict {tags {list tag}}}
         media/<HostCommand>     {dict {iceServers list on bool volume double inputVolume double outputVolume double}}
         debugtap/<Stanza>       {dict {tap int}}
     } \

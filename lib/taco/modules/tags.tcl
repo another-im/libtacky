@@ -1,0 +1,464 @@
+# taco_tags - the chat list's tags: Telegram's folders, as a named set of
+# display filters a host narrows its list of conversations by. The user
+# (2026-10-05): "Tags is basically set of filters (where All chats is no
+# filter at all; Unread is 'unread only'; etc), and we can also create and
+# edit custom filters, i.e. to filter by account, by JID part, by roster
+# groups, etc -- to be simple but extensible. Default set of filters should
+# be non-editable. Remember that tag is just a set of display filters."
+#
+# One list for the installation, over every account at once (the chat list
+# the hosts draw holds every account's rows): a tag is {id name filter
+# builtin}. The three built-in tags are fixed and never editable:
+#   all          All chats     {}              everything
+#   unread       Unread        {unread 1}      chats with unread messages
+#   groupchats   Group chats   {kind muc}      rooms
+# The custom ones are the user's, in the order they were made, each with
+# an id this module made (`t` and 8 hex digits) that stays through edits
+# and across devices.
+#
+# A filter is a dict of criteria, every one present required to hold (AND),
+# an empty dict matching everything. The keys this version knows:
+#   accounts  a list of account bare JIDs: only their chats
+#   groups    a list of roster groups: a contact in at least one of them
+#   jid       a glob the chat's bare JID matches, case-insensitively
+#   kind      chat (a contact or a room PM) | muc (a room)
+#   muted     1: only muted chats; 0: only chats that are not muted
+#   unread    1: only chats with unread messages; 0: only chats with none
+# `set` refuses any other key, so a host cannot store a criterion nothing
+# applies; a key another device's newer client wrote is kept as it came and
+# ignored by `match` here, so it survives this device's edits. The rule is
+# Matches below; a host that holds the chat rows applies the same one to
+# them itself (anotherim-js state/tags.ts), and `match` answers it over
+# every signed-in account's `chatlist get` as the reference.
+#
+# The active tag is this device's alone (the installation setting
+# tags_active, `all` until chosen): which tab is in front is not something
+# another device wants to follow.
+#
+# Persistence: the custom list is the installation setting tags_custom, as
+# the XML the PEP item carries once opened, and tags_ts its stamp
+# (microseconds, the last change's, here or on the device that made it):
+#   <tags xmlns='urn:libtacky:tags:0'>
+#     <tag id='tdeadbeef' name='Work'>
+#       <kind>chat</kind><jid>*@example.com</jid><unread>1</unread>
+#       <muted>0</muted><group>Colleagues</group>...<account>me@example.com</account>...
+#     </tag>...
+#   </tags>
+# one element per criterion, `groups` and `accounts` as one <group/> or
+# <account/> per value. The stamp decides between devices: the newer list
+# wins whole, an equal one is ours (last writer wins, as the mute list).
+#
+# Sync is tagsync.tcl's, one per account: each account's private PEP node
+# urn:libtacky:tags:0 holds the whole list in one item, sealed to the
+# account's own devices and signed by the publishing one exactly as a draft
+# is (chatsync sealFor / openSealed), so the server reads nothing and can
+# plant nothing; the agents register here (attach) and are told to publish
+# when the list changes. A newer list read from any account's node is
+# applied here (applyRemote) and passed on to the other accounts' nodes.
+#
+# Verbs (process-wide, no -acc):
+#   tacky tags list                          -> list of Tag
+#   tacky tags active                        -> id
+#   tacky tags select -id I                  -> ""
+#   tacky tags set ?-id I? -name N -filter F -> the Tag
+#   tacky tags remove -id I                  -> ""
+#   tacky tags match -id I ?-acc A?          -> list of {acc A jid J}
+# Event:
+#   tags <Changed> -tags {...} -active I     the list or the active tag moved
+
+snit::type taco_tags {
+    option -taco -readonly yes
+
+    typevariable NS urn:libtacky:tags:0
+    typevariable CUSTOM_KEY tags_custom
+    typevariable TS_KEY tags_ts
+    typevariable ACTIVE_KEY tags_active
+    # id name filter, in the order the hosts draw them.
+    typevariable BUILTIN {
+        all        {All chats}   {}
+        unread     {Unread}      {unread 1}
+        groupchats {Group chats} {kind muc}
+    }
+    typevariable FILTER_KEYS {accounts groups jid kind muted unread}
+    typevariable LIST_KEYS {accounts groups}
+
+    variable taco
+    # The custom tags, each {id I name N filter F}, as made.
+    variable Custom {}
+    # The list's stamp, microseconds; 0 for a list never written.
+    variable Ts 0
+    # The tagsync of every live account (attach/detach).
+    variable Agents {}
+
+    constructor args {
+        $self configurelist $args
+        set taco $options(-taco)
+        $self Load
+    }
+
+    # -- the list -------------------------------------------------------
+
+    tackymethod list {args} {
+        return [$self All]
+    }
+
+    # Every tag with its builtin flag, built-ins first.
+    method All {} {
+        set out {}
+        foreach {id name filter} $BUILTIN {
+            lappend out [dict create id $id name $name filter $filter builtin 1]
+        }
+        foreach t $Custom {
+            lappend out [dict merge $t {builtin 0}]
+        }
+        return $out
+    }
+
+    # The tag $id, or "" for none.
+    method Find {id} {
+        foreach t [$self All] {
+            if {[dict get $t id] eq $id} { return $t }
+        }
+        return ""
+    }
+
+    proc IsBuiltin {id} {
+        foreach {one name filter} $BUILTIN {
+            if {$one eq $id} { return 1 }
+        }
+        return 0
+    }
+
+    # -- the active tag -------------------------------------------------
+
+    tackymethod active {args} {
+        return [$self ActiveId]
+    }
+
+    # The chosen id while it names a tag, `all` otherwise (a custom tag
+    # removed on another device, say).
+    method ActiveId {} {
+        set id [$self Setting $ACTIVE_KEY]
+        if {$id eq "" || [$self Find $id] eq ""} { return all }
+        return $id
+    }
+
+    tackymethod select {args} {
+        set id [IdArg select $args]
+        if {[$self Find $id] eq ""} { error "no such tag: $id" }
+        if {$id eq [$self ActiveId]} { return "" }
+        $taco setting set -key $ACTIVE_KEY -value $id
+        $self Emit
+        return ""
+    }
+
+    # -- editing --------------------------------------------------------
+
+    tackymethod set {args} {
+        array set opts {-id "" -name "" -filter {}}
+        array set opts $args
+        set name [string trim $opts(-name)]
+        if {$name eq ""} { error "tags set needs -name" }
+        set filter [$self Normalize $opts(-filter) 1]
+        set id $opts(-id)
+        if {$id eq ""} {
+            set id [$self NewId]
+            lappend Custom [dict create id $id name $name filter $filter]
+        } else {
+            if {[IsBuiltin $id]} { error "a built-in tag cannot be changed: $id" }
+            set at [$self CustomIndex $id]
+            if {$at < 0} { error "no such tag: $id" }
+            set Custom [lreplace $Custom $at $at \
+                [dict create id $id name $name filter $filter]]
+        }
+        $self Changed
+        return [$self Find $id]
+    }
+
+    tackymethod remove {args} {
+        set id [IdArg remove $args]
+        if {[IsBuiltin $id]} { error "a built-in tag cannot be removed: $id" }
+        set at [$self CustomIndex $id]
+        if {$at < 0} { error "no such tag: $id" }
+        set Custom [lreplace $Custom $at $at]
+        set active [$self Setting $ACTIVE_KEY]
+        if {$active eq $id} { $taco setting set -key $ACTIVE_KEY -value all }
+        $self Changed
+        return ""
+    }
+
+    proc IdArg {verb opts} {
+        if {![dict exists $opts -id] || [dict get $opts -id] eq ""} {
+            error "tags $verb needs -id"
+        }
+        return [dict get $opts -id]
+    }
+
+    method CustomIndex {id} {
+        set at 0
+        foreach t $Custom {
+            if {[dict get $t id] eq $id} { return $at }
+            incr at
+        }
+        return -1
+    }
+
+    # An id no tag has: `t` and 8 hex digits of randomness.
+    method NewId {} {
+        while 1 {
+            set id t[binary encode hex [tclcrypto::random 4]]
+            if {[$self Find $id] eq ""} { return $id }
+        }
+    }
+
+    # The filter as kept: every value in its canonical form, a key whose
+    # value is empty dropped (no criterion), the booleans 0|1, the JID lists
+    # bare and lowercase, the group names trimmed. With $strict, a key this
+    # version does not know or a value that is none of a key's is refused;
+    # without it (a list from another device) the key is kept as it came
+    # and the value dropped.
+    method Normalize {filter strict} {
+        if {[catch {dict size $filter}]} { error "tags set: -filter is not a dict" }
+        set out {}
+        foreach key [lsort [dict keys $filter]] {
+            set value [dict get $filter $key]
+            switch -- $key {
+                unread - muted {
+                    if {![string is boolean -strict $value]} {
+                        if {!$strict} continue
+                        error "tags set: $key must be a boolean, got \"$value\""
+                    }
+                    dict set out $key [expr {$value ? 1 : 0}]
+                }
+                kind {
+                    if {$value eq ""} continue
+                    if {$value ni {chat muc}} {
+                        if {!$strict} continue
+                        error "tags set: kind must be chat or muc, got \"$value\""
+                    }
+                    dict set out kind $value
+                }
+                jid {
+                    set value [string trim $value]
+                    if {$value ne ""} { dict set out jid $value }
+                }
+                groups {
+                    set groups {}
+                    foreach g $value {
+                        set g [string trim $g]
+                        if {$g ne "" && $g ni $groups} { lappend groups $g }
+                    }
+                    if {[llength $groups]} { dict set out groups $groups }
+                }
+                accounts {
+                    set accounts {}
+                    foreach a $value {
+                        set a [NormJid $a]
+                        if {$a ne "" && $a ni $accounts} { lappend accounts $a }
+                    }
+                    if {[llength $accounts]} { dict set out accounts $accounts }
+                }
+                default {
+                    if {$strict} { error "tags set: unknown filter key \"$key\"" }
+                    if {$value ne ""} { dict set out $key $value }
+                }
+            }
+        }
+        return $out
+    }
+
+    # A bare JID as the filters compare it; "" for what is no JID.
+    proc NormJid {j} {
+        set j [string trim $j]
+        if {$j eq "" || [catch {jid norm [jid bare $j]} out]} { return "" }
+        return $out
+    }
+
+    # -- matching -------------------------------------------------------
+
+    tackymethod match {args} {
+        array set opts {-acc ""}
+        array set opts $args
+        set id [IdArg match $args]
+        set tag [$self Find $id]
+        if {$tag eq ""} { error "no such tag: $id" }
+        set filter [dict get $tag filter]
+        set accounts [expr {$opts(-acc) ne "" ? [list $opts(-acc)] : [$taco account list]}]
+        set out {}
+        foreach acc $accounts {
+            set client [$taco account live_client -acc $acc]
+            if {$client eq ""} continue
+            foreach entry [$client chatlist get] {
+                if {[Matches $filter $acc $entry]} {
+                    lappend out [dict create acc $acc jid [dict get $entry jid]]
+                }
+            }
+        }
+        return $out
+    }
+
+    # Whether one chat row (a chatlist entry of account $acc) satisfies every
+    # criterion of $filter. The one rule, mirrored by the hosts.
+    proc Matches {filter acc entry} {
+        if {[dict exists $filter accounts] && [llength [dict get $filter accounts]]
+                && [NormJid $acc] ni [dict get $filter accounts]} {
+            return 0
+        }
+        if {[dict exists $filter unread]} {
+            set has [expr {[dict get $entry unread] > 0}]
+            if {$has != [AsBool [dict get $filter unread]]} { return 0 }
+        }
+        if {[dict exists $filter kind] && [dict get $filter kind] ne ""
+                && [dict get $entry kind] ne [dict get $filter kind]} {
+            return 0
+        }
+        if {[dict exists $filter jid] && [dict get $filter jid] ne ""} {
+            regsub {\?join$} [dict get $entry jid] {} bare
+            if {![string match -nocase [dict get $filter jid] $bare]} { return 0 }
+        }
+        if {[dict exists $filter groups] && [llength [dict get $filter groups]]} {
+            set mine [expr {[dict exists $entry groups] ? [dict get $entry groups] : {}}]
+            set hit 0
+            foreach g [dict get $filter groups] {
+                if {$g in $mine} { set hit 1; break }
+            }
+            if {!$hit} { return 0 }
+        }
+        if {[dict exists $filter muted]} {
+            set muted [expr {[dict exists $entry muted] && [AsBool [dict get $entry muted]]}]
+            if {$muted != [AsBool [dict get $filter muted]]} { return 0 }
+        }
+        return 1
+    }
+
+    proc AsBool {value} {
+        expr {[string is boolean -strict $value] && $value}
+    }
+
+    # -- persistence and sync -------------------------------------------
+
+    # The installation setting $key, "" when unset or unreadable (a store
+    # not open yet answers an error, which reads as nothing kept).
+    method Setting {key} {
+        if {[catch {$taco setting get -key $key} v]} { return "" }
+        return $v
+    }
+
+    method Load {} {
+        set Custom {}
+        set Ts 0
+        set ts [$self Setting $TS_KEY]
+        if {[string is entier -strict $ts] && $ts > 0} { set Ts $ts }
+        set xml [$self Setting $CUSTOM_KEY]
+        if {$xml ne "" && ![catch {$self Parse $xml} list]} { set Custom $list }
+    }
+
+    method Save {} {
+        $taco setting set -key $CUSTOM_KEY -value [$self Serialize]
+        $taco setting set -key $TS_KEY -value $Ts
+    }
+
+    # A change made here: a fresh stamp, saved, announced, published by
+    # every account.
+    method Changed {} {
+        set now [clock microseconds]
+        set Ts [expr {$now > $Ts ? $now : $Ts + 1}]
+        $self Save
+        $self Emit
+        $self Publish ""
+    }
+
+    method Emit {} {
+        $taco emit tags <Changed> -tags [$self All] -active [$self ActiveId]
+    }
+
+    # The list's stamp, for an agent to tell an older item from a newer.
+    method ts {} { return $Ts }
+
+    # {ts xml}: what an agent publishes.
+    method snapshot {} {
+        return [list $Ts [$self Serialize]]
+    }
+
+    method attach {agent} {
+        if {$agent ni $Agents} { lappend Agents $agent }
+    }
+
+    method detach {agent} {
+        set at [lsearch -exact $Agents $agent]
+        if {$at >= 0} { set Agents [lreplace $Agents $at $at] }
+    }
+
+    # Every account's node but $except's takes the list.
+    method Publish {except} {
+        foreach agent $Agents {
+            if {$agent eq $except} continue
+            catch {$agent publish}
+        }
+    }
+
+    # A list read from account $from's node, stamped $ts: applied when it is
+    # newer than ours, whole, and passed on to the other accounts. 1 when
+    # applied, 0 for one not newer; an error for XML that is no tags list.
+    method applyRemote {ts xml from} {
+        if {![string is entier -strict $ts] || $ts <= $Ts} { return 0 }
+        set list [$self Parse $xml]
+        set Custom $list
+        set Ts $ts
+        $self Save
+        $self Emit
+        $self Publish $from
+        return 1
+    }
+
+    # The custom list as the item carries it (the module header).
+    method Serialize {} {
+        set custom $Custom
+        return [::tacky::xml::write [j tags -ns $NS {
+            foreach t $custom {
+                j tag -id [dict get $t id] -name [dict get $t name] {
+                    dict for {key value} [dict get $t filter] {
+                        if {$key in $LIST_KEYS} {
+                            set one [string range $key 0 end-1]
+                            foreach v $value { j $one -body $v }
+                        } else {
+                            j $key -body $value
+                        }
+                    }
+                }
+            }
+        }]]
+    }
+
+    # The custom list in $xml; an error when it is no <tags/> of ours. A
+    # <tag/> with no id, a built-in's id, an id seen before or no name is
+    # left out; a criterion is one child element each, <group/> and
+    # <account/> gathering into their lists, and a key this version does
+    # not know kept as its text (Normalize, lenient).
+    method Parse {xml} {
+        set node [::tacky::xml::parse $xml]
+        if {[dict get $node tag] ne "tags" || [dict get $node ns] ne $NS} {
+            error "not a tags list"
+        }
+        set out {}
+        set seen {}
+        xsearch $node tag -script tagNode {
+            set id [xsearch $tagNode -get @id]
+            set name [string trim [xsearch $tagNode -get @name]]
+            if {$id eq "" || $name eq "" || [IsBuiltin $id] || $id in $seen} continue
+            set filter {}
+            foreach child [dict get $tagNode children] {
+                set key [dict get $child tag]
+                set value [xsearch $child -get body]
+                switch -- $key {
+                    group   { dict lappend filter groups $value }
+                    account { dict lappend filter accounts $value }
+                    default { dict set filter $key $value }
+                }
+            }
+            lappend seen $id
+            lappend out [dict create id $id name $name filter [$self Normalize $filter 0]]
+        }
+        return $out
+    }
+}
