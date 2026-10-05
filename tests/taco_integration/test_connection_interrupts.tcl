@@ -15,7 +15,13 @@
 # fires on a lost transport, -emit still reports `conn <State> -state X` with
 # the same six states, and a resume goes through `binding` as a fresh bind
 # does, so reconnect-002's state sequence is the same -- except on a server
-# that binds inline (Bind 2, ejabberd), where `binding` never appears.
+# that binds inline in SASL2 (XEP-0386 Bind 2), where `binding` never
+# appears. Both rig servers do (ejabberd; Prosody 13 with mod_sasl2_bind2,
+# which with_prosody.sh loads), so the `separateBind` constraint below is
+# learnt from one connection at load, not assumed from the server's name:
+# until 2026-10-05 the two cases were written for Prosody binding in a
+# step of its own and failed on every run (the README called it a rig
+# timing).
 #
 # The drops are TcpProxy's (helpers.tcl): it sits between client and
 # server, and its kill severs both sides, as a real network drop would.
@@ -102,12 +108,14 @@ namespace eval ::test::AuthInterrupt {
     variable errorMsg ""
     variable done 0
     variable lastState ""
+    variable stateLog {}
 
     proc reset {} {
         variable ready 0
         variable errorMsg ""
         variable done 0
         variable lastState ""
+        variable stateLog {}
     }
 
     proc onReady {resumed} {
@@ -121,12 +129,35 @@ namespace eval ::test::AuthInterrupt {
     }
 
     proc onEmit {args} {
-        variable lastState
+        variable lastState; variable stateLog
         set event [lindex $args 1]
         if {$event eq "<State>"} {
             set idx [lsearch -exact $args -state]
             set lastState [lindex $args [expr {$idx + 1}]]
+            lappend stateLog $lastState
         }
+    }
+
+    # `separateBind`: the server binds the resource in a step of its own
+    # after SASL (RFC 6120 bind), so the client passes through `binding`;
+    # false when it binds inline in SASL2 (Bind 2), where there is no
+    # binding to interrupt and no `binding` in a state sequence. One plain
+    # connection at load tells, so the cases below are skipped rather than
+    # failed on a Bind 2 server.
+    if {[::tcltest::testConstraint withServer]} {
+        reset
+        conn c {*}[server_args] -host $HOST -port $PORT \
+            -username $USER -password $PASS \
+            -emit [namespace code onEmit] \
+            -onready [namespace code onReady] \
+            -ondisconnect [namespace code {onError transport}] \
+            -onautherror  [namespace code {onError auth}]
+        c connect
+        catch {wait_var [namespace current]::done 6000}
+        ::tcltest::testConstraint separateBind [expr {"binding" in $stateLog}]
+        catch {c close}
+        catch {c destroy}
+        reset
     }
 
     # Common setup: proxy + conn through the proxy
@@ -191,10 +222,11 @@ namespace eval ::test::AuthInterrupt {
 
     # ---- During resource binding ----
 
-    # ejabberd binds inline in SASL2 (Bind 2): the client is never in a
-    # separate `binding` state there, so there is no binding to interrupt.
+    # A Bind 2 server binds inline in SASL2: the client is never in a
+    # separate `binding` state there, so there is no binding to interrupt
+    # (the `separateBind` probe above).
     test auth-int-interrupt-004 {onerror fires on loss during binding} \
-        {*}$common -constraints {withServer notEjabberd} -body {
+        {*}$common -constraints {withServer separateBind} -body {
         c connect
         wait_value [namespace current]::lastState binding
         proxy kill
@@ -305,12 +337,13 @@ namespace eval ::test::AutoReconnect {
         set done 0
         proxy kill
         wait_var [namespace current]::done 6000
-        # ejabberd binds inline in SASL2 (Bind 2), so no `binding` state
-        # comes between authenticating and connected there.
-        if {[info exists ::env(XMPP_SERVER)] && $::env(XMPP_SERVER) eq "ejabberd"} {
-            return [expr {$stateLog eq {connecting authenticating connected waiting connecting authenticating connected}}]
+        # A Bind 2 server binds inline in SASL2, so no `binding` state
+        # comes between authenticating and connected there (the
+        # `separateBind` probe at the top of the file).
+        if {[::tcltest::testConstraint separateBind]} {
+            return [expr {$stateLog eq {connecting authenticating binding connected waiting connecting authenticating binding connected}}]
         }
-        expr {$stateLog eq {connecting authenticating binding connected waiting connecting authenticating binding connected}}
+        expr {$stateLog eq {connecting authenticating connected waiting connecting authenticating connected}}
     } -result 1
 
     test reconnect-003 {state reaches waiting before reconnect} \
