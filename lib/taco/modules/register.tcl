@@ -372,7 +372,6 @@ snit::type taco_register_session {
             -tls-overrides $options(-tls-overrides) \
             -oncertificate $options(-oncertificate) \
             -onready [mymethod OnReady] \
-            -header-command [mymethod OnHeader] \
             -onstanza [mymethod OnStanza] \
             -ondisconnect [mymethod OnError]
         $conn connect $options(-host) $options(-port)
@@ -548,10 +547,6 @@ snit::type taco_register_session {
     # through OnStanza; the header exchange itself is the connection layer's.
     method OnReady {} {
         set headerSent 1
-    }
-
-    method OnHeader {header} {
-        # Accepted for compatibility; nothing observes the header any more.
     }
 
     method OnStanza {stanza} {

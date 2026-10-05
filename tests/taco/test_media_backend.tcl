@@ -83,6 +83,17 @@ test media-backend-missing-webrtc-falls-back \
     set got
 } -result {datachannel webrtc 1 {no library at /nonexistent/libtacky_webrtc.so}}
 
+test media-backend-bare-webrtc-name-is-the-linkers \
+    {a -webrtc-lib with no directory is not probed for but loaded, the dynamic linker searching for it; one it cannot find is the reason the fallback opens} -body {
+    taco_type create ::taco_mb -transient 1 \
+        -media-backend webrtc -webrtc-lib libtacky_webrtc_nowhere.so
+    set st [::taco_mb media status]
+    set got [list [::taco_mb media backend] [dict get $st requested] \
+        [dict get $st fallback] [dict get $st reason]]
+    ::taco_mb destroy
+    set got
+} -match glob -result {datachannel webrtc 1 {couldn't load file "libtacky_webrtc_nowhere.so": *}}
+
 test media-backend-primary-is-no-fallback \
     {the backend named opens as itself, not as a fallback} -body {
     taco_type create ::taco_mb -transient 1 -media-backend datachannel

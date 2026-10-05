@@ -2252,12 +2252,6 @@ proc attachment_url_hash {url} {
 # not worth a round trip, and asking for one tells the sender we read the
 # message.
 
-# The long side of a thumbnail we send. XEP-0264's own examples are this
-# small, and it is the whole file that goes into every recipient's message
-# store: at 160px a WebP is a few kilobytes, at 320 it is four times that for
-# a picture nobody looks at closely until they open the original.
-proc thumb_wire_max {} { return 160 }
-
 # The most we will take from a sender. A `<data/>` is inline in a stanza that
 # is stored forever, so a generous cap is a way to be filled up.
 proc thumb_max_bytes {} { return 65536 }

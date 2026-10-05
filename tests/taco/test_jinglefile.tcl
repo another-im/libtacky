@@ -1117,6 +1117,46 @@ test jinglefile-accept-crossing-the-replace-is-taken-for-its-range {a session-ac
         applied=[expr {[llength [mockrtc::calls ::tacky::media::datachannel::rtc::pc::set-remote-description]] - $applied}]
 } -result {replacing result replacing 2000 1 applied=0}
 
+test jinglefile-transport-reject-of-the-retry-ends-the-transfer {romeo refusing the initiator's transport-replace is acked and ends the transfer with failed-transport; a transport-reject with no replace pending is out of order} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    set path [::ftt::write_file pic.png 3000]
+    set sid [::ftt::start_send $path]
+    set reject [list j jingle -ns $::ftt::NS_JINGLE -action transport-reject -sid $sid {
+        j content -creator initiator -name file
+    }]
+    # Before any replace: refused as out of order, the transfer untouched.
+    c conn clear
+    c conn feed [j iq -type set -from $::ftt::RFULL -to $::ftt::JFULL -id rej-early $reject]
+    update
+    set early ""
+    foreach st [c conn get_written] {
+        if {[xsearch $st -get @id] eq "rej-early"} {
+            set early [xsearch $st -get @type]/[xsearch $st error * -ns urn:xmpp:jingle:errors:1 -get tag]
+        }
+    }
+    set before [dict get [::ftt::session c $sid] state]
+    # The pc fails: the one retry goes out as a transport-replace, which
+    # romeo refuses.
+    mockrtc::fire [::ftt::pc c $sid] state-change failed
+    ::ftt::pump
+    set replacing [dict get [::ftt::session c $sid] state]
+    c conn clear
+    c conn feed [j iq -type set -from $::ftt::RFULL -to $::ftt::JFULL -id rej-x $reject]
+    update
+    set answer ""
+    set terminate ""
+    foreach st [c conn get_written] {
+        if {[xsearch $st -get @id] eq "rej-x"} { set answer [xsearch $st -get @type] }
+        set jg [xsearch $st jingle -ns $::ftt::NS_JINGLE -get node]
+        if {$jg ne "" && [xsearch $jg -get @action] eq "session-terminate"} {
+            set terminate [xsearch $jg reason * -get tag]
+        }
+    }
+    list $early $before $replacing $answer $terminate [::ftt::sids c]
+} -result {error/out-of-order offering replacing result failed-transport {}}
+
 test jinglefile-mid-session-actions-are-answered-as-the-xep-says {the actions a transfer does not drive are answered as XEP-0166 has it: content-add rejected, content-modify answered with the senders as they are, infos and stray answers refused, an unknown action bad-request, and content-remove ends the session} \
     {*}$::ftt::common -body {
     ::ftt::contacts

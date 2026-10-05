@@ -30,13 +30,15 @@ set rb_env [list -setup rb_setup -cleanup rb_cleanup]
 # -- what the page owns -----------------------------------------------------
 
 test media-remote-device-knobs-are-the-pages \
-    {device, volume and camera choices tell the page nothing and fail nothing} \
+    {device, volume, camera and camera on/off choices tell the page nothing and fail nothing} \
     {*}$rb_env -body {
         ::tacky::media setLocalDescription p1
         set ::rb_page {}
         ::tacky::media setAudioDevice p1 -kind capture -id mic1
         ::tacky::media setAudioVolume p1 -kind playback -volume 0.3
         ::tacky::media setVideoDevice p1 -id cam1
+        ::tacky::media setVideoEnabled p1 -on 0
+        ::tacky::media setVideoEnabled p1
         list $::rb_page $::rb_events
     } -result {{} {}}
 

@@ -911,6 +911,23 @@ test muc-create-room-configures-then-opens {a room made for us is configured bef
         list $before [dict get $form type] $values $::made [c muc IsHidden new@muc.example.com]
     } -result {{} submit {{FORM_TYPE http://jabber.org/protocol/muc#roomconfig} {muc#roomconfig_membersonly 1} {muc#roomconfig_whois anyone}} new@muc.example.com 1}
 
+test muc-create-room-without-a-form-is-left {a new room whose service will not give us its configuration form is left half made, and the caller told why} \
+    {*}$muc_common \
+    -body {
+        set ::made ""
+        c muc CreateRoom -jid new@muc.example.com -nick h1 \
+            -config {muc#roomconfig_membersonly 1} \
+            -command {apply {{r} { set ::made $r }}} \
+            -onerror {apply {{e} { set ::made "error: $e" }}}
+        c.conn feed [muc_presence from new@muc.example.com/h1 self 1 \
+            role moderator affiliation owner codes 201]
+        set get [muc_iq_to new@muc.example.com http://jabber.org/protocol/muc#owner]
+        c.conn feed [j iq -type error -from new@muc.example.com -id [xsearch $get -get @id] {
+            j error -type cancel { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        list $::made [xsearch [muc_last_presence] -get @to] [xsearch [muc_last_presence] -get @type]
+    } -result {{error: no configuration form: You do not have permission to do that} new@muc.example.com/h1 unavailable}
+
 test muc-create-room-existing-is-an-error {a room that was already there is left and the caller told} \
     {*}$muc_common \
     -body {

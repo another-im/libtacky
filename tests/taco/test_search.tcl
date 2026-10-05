@@ -60,6 +60,20 @@ test search-ready-asks-the-domain-for-its-items {<Ready> sends disco#items to th
         list [xsearch $iq -get @type] [xsearch $iq -get @to]
     } -result {get test.example.com}
 
+test search-items-refused-ends-the-walk {a domain that refuses its items leaves no services, and the walk is over: a refresh asks again} \
+    {*}$search_common \
+    -body {
+        set iq [search_iq_to test.example.com http://jabber.org/protocol/disco#items]
+        c.conn feed [j iq -type error -id [xsearch $iq -get @id] -from test.example.com {
+            j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        update idletasks
+        set after [c search services]
+        c.conn clear
+        c search services -refresh 1
+        list $after [xsearch [search_iq_to test.example.com http://jabber.org/protocol/disco#items] -get @type]
+    } -result {{} get}
+
 test search-services-empty-before-discovery {services is empty until the domain has answered} \
     {*}$search_common \
     -body { c search services } -result {}

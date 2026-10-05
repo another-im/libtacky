@@ -52,3 +52,29 @@ test dirlink-1.2 {a directory whose secret the server refuses never reports its 
     -setup {dl_setup wrong} -cleanup dl_cleanup -body {
         dl_until {[taco directory connected]} 500
     } -result {0}
+
+# The one failure the session reports as final under -autoreconnect 1 is a
+# reconnect it cannot schedule (tacky-xmpp's no_timer: "cannot schedule the
+# reconnect"); every other one it retries. No socket brings that about, so
+# the session is the stand-in (mock_session.tcl) and the event is handed to
+# the directory's link as the core would.
+test dirlink-1.3 {a link the session gives up on is logged as the directory's, with the session's reason} \
+    -setup {
+        package require tacky::mocksession
+        mocksession::install
+        set ::dlLog {}
+        jlog configure -logproc {apply {{msg} {lappend ::dlLog $msg}}}
+        set d [taco_directory create ::dlDirectory -domain $::dir -port 5347 -secret hunter2 \
+            -lookup dl_lookup -spool [file join [temporaryDirectory] dirlink-spool-[pid]]]
+        $d start
+    } -cleanup {
+        catch {$d destroy}
+        mocksession::uninstall
+        catch {file delete -force [file join [temporaryDirectory] dirlink-spool-[pid]]}
+        jlog configure -logproc ""
+    } -body {
+        mocksession::event [mocksession::last] \
+            {type disconnected reason {cannot schedule the reconnect: no threads}}
+        list [$d connected] [lsearch -all -inline -glob $::dlLog \
+            "*directory people.test: cannot schedule the reconnect: no threads*"]
+    } -result {0 {{-obj ::dlDirectory -level warning -text {directory people.test: cannot schedule the reconnect: no threads}}}}

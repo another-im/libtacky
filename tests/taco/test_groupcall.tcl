@@ -371,6 +371,41 @@ test groupcall-video-only-when-peer-offers {a leg offers video only to a peer an
         lsort -stride 2 $out
     } -result {bob 0 carol 1}
 
+test groupcall-set-video-reaches-every-leg {set_video turns the camera off and on in every leg of the call, and is nothing for a call we are not in} \
+    {*}$groupcall_env -body {
+        gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111] video [list $VP8_96]]] \
+            [gc_presence carol -jid $CAROL \
+                -contents [list audio [list $OPUS_111] video [list $VP8_96]]]
+        c.groupcall join -jid $ROOM -video 1
+        gc_echo_preparing
+        # Each leg asked for its own STUN/TURN services: answer them all.
+        foreach w [c.conn get_written] {
+            if {[dict get $w tag] eq "iq"
+                    && [xsearch $w services -ns urn:xmpp:extdisco:2 -get node] ne ""} {
+                c.conn feed [j iq -type result -from test.example.com \
+                    -to user@test.example.com -id [xsearch $w -get @id] {
+                    j services -ns urn:xmpp:extdisco:2
+                }]
+            }
+        }
+        set sids [list [gc_sid_of bob] [gc_sid_of carol]]
+        foreach sid $sids {
+            mockmedia::drive localDescription [gc_pc_of $sid] [gc_offer_sdp] offer
+        }
+        set muted {}
+        c.groupcall set_video -jid $ROOM -on 0
+        foreach row [c.calls list] { dict set muted [dict get $row sid] [dict get $row video_muted] }
+        set off [lmap sid $sids { dict get $muted $sid }]
+        c.groupcall set_video -jid $ROOM -on 1
+        set muted {}
+        foreach row [c.calls list] { dict set muted [dict get $row sid] [dict get $row video_muted] }
+        set on [lmap sid $sids { dict get $muted $sid }]
+        # Not a call we are in, and not a JID at all: nothing, no error.
+        c.groupcall set_video -jid other@muc.example.com -on 0
+        c.groupcall set_video -jid "not a jid@" -on 0
+        list $off $on
+    } -result {{1 1} {0 0}}
+
 test groupcall-hidden-jid-warns {a room hiding a participant's JID gets a warning, not a leg} \
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -contents [list audio [list $OPUS_111]]]
@@ -812,6 +847,48 @@ test groupcall-hosted-admits-late-arrival {someone entering the chat mid-call is
         }
         set affil
     } -result {carol@example.com}
+
+# The muc#admin requests of one kind we wrote to $jid: {id affiliation jid}
+# of each item, in order.
+proc gc_admin_written {jid type} {
+    set out {}
+    foreach w [gc_written_to $jid] {
+        if {[dict get $w tag] ne "iq" || [xsearch $w -get @type] ne $type} continue
+        set item [xsearch $w query -ns http://jabber.org/protocol/muc#admin item -get node]
+        if {$item eq ""} continue
+        lappend out [list [xsearch $w -get @id] [xsearch $item -get @affiliation] \
+            [xsearch $item -get @jid]]
+    }
+    return $out
+}
+
+test groupcall-hosted-admits-chat-members {the chat's member list, once it comes, is let into the call's room; a member the room refuses is forgotten, so their next entry asks again} \
+    {*}$groupcall_env -body {
+        gc_room [gc_presence bob -jid $BOB]
+        set call [gc_start_hosted]
+        # The chat's three affiliation lists were asked for; the member one
+        # names dave, who is not in the room right now.
+        foreach req [gc_admin_written $ROOM get] {
+            lassign $req id affil
+            c.conn feed [j iq -type result -id $id -from $ROOM {
+                j query -ns http://jabber.org/protocol/muc#admin {
+                    if {$affil eq "member"} {
+                        j item -affiliation member -jid dave@example.com
+                        j item -affiliation member -jid bob@example.com
+                    }
+                }
+            }]
+        }
+        set admitted [lmap r [gc_admin_written $call set] { lindex $r 2 }]
+        # The call's room will not have dave.
+        set daveSet [lsearch -inline -index 2 [gc_admin_written $call set] dave@example.com]
+        c.conn feed [j iq -type error -id [lindex $daveSet 0] -from $call {
+            j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        c.conn clear
+        c.conn feed [gc_presence dave -jid dave@example.com/laptop]
+        list $admitted [lmap r [gc_admin_written $call set] { lrange $r 1 2 }]
+    } -result {{bob@example.com dave@example.com} {{member dave@example.com}}}
 
 test groupcall-in-room-shared-nick-any-item {a nick shared with another device is caught whichever item comes first} \
     {*}$groupcall_env -body {

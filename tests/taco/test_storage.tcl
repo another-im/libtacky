@@ -45,6 +45,17 @@ test storage-status-plaintext-transient {a transient db is plaintext and every m
         list [tacky storage status] [tacky account list]
     } -result {plaintext {}}
 
+test storage-store-has-codec {a store says whether its package carries the SQLCipher codec, as SQLCipher itself answers} \
+    -setup {
+        taco_store ::_codec -path ""
+    } -cleanup {
+        ::_codec destroy
+    } -body {
+        # The build links SQLCipher (deps.mk), whose cipher_version answers;
+        # a plain SQLite answers nothing and the store would say 0.
+        list [::_codec has_codec] [expr {[[::_codec db] eval {PRAGMA cipher_version}] ne ""}]
+    } -result {1 1}
+
 # -- the per-account files' old name ----------------------------------------
 
 test storage-legacy-axst-files-are-renamed {an install from before the rename finds its .axst stores as .aps on the first start} \

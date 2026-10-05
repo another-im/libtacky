@@ -1278,18 +1278,6 @@ proc ::taco_backup::WalkParse {stack fragment} {
 
 # -- the modes of a XEP-0227 document -----------------------------------------
 
-# Whether `path` is the root, a host, a user … by the names on it. `Path`
-# renders it for a mode decision.
-proc ::taco_backup::PathIs {path spec} {
-    # `spec` is a list of {ns local} pairs, "*" standing for any element.
-    if {[llength $path] != [llength $spec]} { return 0 }
-    foreach p $path s $spec {
-        if {$s eq "*"} continue
-        if {$p ne $s} { return 0 }
-    }
-    return 1
-}
-
 # The mode of every element an import reads. Shared with inspect, which
 # captures less (its own mode filters further).
 proc ::taco_backup::ImportMode {path ns local} {

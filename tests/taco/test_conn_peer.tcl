@@ -102,6 +102,21 @@ test connpeer-inbound-is-acked-after-durable {the peer's <r/> is answered with t
         list $before $after
     } -result {0 1}
 
+test connpeer-durable-all-releases-the-ack {the host that owns the receipt (the browser worker) releases it with tacky::session::durable_all, which reaches every open session's core} \
+    {*}$common \
+    -body {
+        c connect
+        until {[llength $::_tready] > 0}
+        peer send message -from you@127.0.0.1/p {j body -body a}
+        until {[llength $::_tstanzas] > 0}
+        peer request-ack
+        set before [lindex [peer wait ack] 1]
+        tacky::session::durable_all
+        peer request-ack
+        set after [lindex [peer wait ack] 1]
+        list $before $after
+    } -result {0 1}
+
 test connpeer-write-before-ready-is-delivered {a stanza written before ready goes out once the session is up} \
     {*}$common \
     -body {

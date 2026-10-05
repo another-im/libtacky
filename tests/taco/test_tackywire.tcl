@@ -61,5 +61,21 @@ test tackyd-1.8 {::tacky::wire::split_argv still hands the file options to the t
     lindex [::tacky::wire::split_argv {--debug-level info --directory-secret-file /run/s -directory {domain x}}] 1
 } -result {-directory-secret-file /run/s -directory {domain x}}
 
+proc wireBgLog {record} { lappend ::wireBgLog $record }
+
+test tackyd-2.1 {loading tackywire installs the bgerror that logs: a real background error reaches jlog} -setup {
+    set ::wireBgLog {}
+    set saved [jlog cget -logproc]
+    jlog configure -logproc wireBgLog
+    set ::taco_bg::lastEmit {}
+} -body {
+    after 0 {error "wire background failure"}
+    update
+    list [llength $::wireBgLog] [string match "*wire background failure*" [lindex $::wireBgLog 0]]
+} -cleanup {
+    jlog configure -logproc $saved
+    set ::taco_bg::lastEmit {}
+} -result {1 1}
+
 removeFile tackyd-secret.txt
 removeFile tackyd-token.txt

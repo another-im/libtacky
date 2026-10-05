@@ -86,6 +86,16 @@ proc calls_transport_info {sid from} {
     }
 }
 
+test calls-status-is-the-media-layers {calls status reports what calls run on: the media layer's status and every backend in the build, the open one marked open} \
+    {*}$calls_env -body {
+        set st [c.calls status]
+        set open [::tacky::media backend]
+        list [lsort [dict keys $st]] \
+            [expr {[dict get $st media] eq [::tacky::media status]}] \
+            [expr {[dict get $st backends] eq [::tacky::media backends]}] \
+            $open [dict get $st backends $open]
+    } -result {{backends media} 1 1 datachannel open}
+
 # -- Outbound JMI --
 
 test calls-start-proposes {start rings the bare JID and emits <Outgoing>} \
