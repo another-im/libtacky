@@ -131,26 +131,34 @@ namespace eval ::test::muc_invite_int {
                 [dict get $ev -reason] [dict get $ev -password]
         } -result {invitetest@conference.example.local juliet@example.local {no room needed} secret}
 
-    test muc-invite-int-direct-is-not-a-chat-message \
-        {the direct invite does not also land in romeo's 1:1 chat with juliet} \
+    test muc-invite-int-direct-is-an-invite-row \
+        {the direct invite is also juliet's message in romeo's 1:1 chat with her, as one invite row naming the room} \
         {*}$common \
         -body {
             variable ROMEO
             variable JULIET
             variable ROOM
 
+            # A reason of this run's own: the chat holds whatever earlier
+            # tests and suites archived, the direct invite above among them.
+            set reason "direct [clock microseconds]"
             awaitEvent muc <Invite> -acc $ROMEO -jid $ROOM {
                 [tacky client $JULIET] conn writeImmediate [j message -to $ROMEO {
-                    j x -ns jabber:x:conference -jid $ROOM
+                    j x -ns jabber:x:conference -jid $ROOM -reason $reason
                 }]
             }
             update
-            # The chat holds whatever earlier suites archived, and catch-up
-            # may still be filling it; what must not be there is a row made
-            # of the invite itself, a bodyless message carrying the x element.
+            # Since the group-call merge a direct XEP-0249 invite is the
+            # inviter's message in their 1:1 chat (message.tcl, "Invites"),
+            # its content {type invite room inviter reason state body}.
             set rows [dict get [[tacky client $ROMEO] message messagestore get \
                 latest $JULIET] messages]
-            llength [lsearch -all -inline -glob \
-                [lmap m $rows {dict get $m raw_xml}] *jabber:x:conference*]
-        } -result 0
+            set invites [lmap m $rows {
+                set c [dict get $m content]
+                if {[dict getdef $c type ""] ne "invite"
+                        || [dict getdef $c reason ""] ne $reason} continue
+                dict get $c room
+            }]
+            list [llength $invites] [lindex $invites 0]
+        } -result {1 invitetest@conference.example.local}
 }

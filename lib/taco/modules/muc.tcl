@@ -74,6 +74,8 @@
 #     ;# mucHidden:presence), and its messages are dropped. $cb gets
 #     ;# {jid J nick N created 0|1} once in (created: the service made the
 #     ;# room for us, status 201), or {error condition} for a refusal
+#     ;# ({error conflict} at once for a room we are in or joining as
+#     ;# ourselves)
 #   $client muc CreateRoom -jid $room -nick $nick ?-config {var value ..}? -command $cb -onerror $ecb
 #     ;# a new hidden room of ours, configured (fields the service lacks
 #     ;# skipped) before anyone can enter; $cb gets the room JID, $ecb a
@@ -143,8 +145,8 @@ snit::type taco_muc {
     typevariable MaxOccupants 10000
 
     # Rooms joined hidden (JoinHidden): room -> 1. Kept past the room's
-    # state, so the events that report it gone are routed hidden too; a
-    # plain join of the room clears it.
+    # state until the events that report it gone are out, so they are
+    # routed hidden too (ForgetHidden); a plain join of the room clears it.
     variable Hidden -array {}
     # roomJid -> the JoinHidden caller's command, answered with a dict.
     variable JoinResults -array {}
@@ -610,6 +612,14 @@ snit::type taco_muc {
             return
         }
 
+        # A hidden join never takes over a room we are in or joining as
+        # ourselves: it would drop the room's messages, and its leave
+        # would take us out of the room.
+        if {$JoiningHidden && [info exists Rooms($opts(-jid))]
+                && ![info exists Hidden($opts(-jid))]} {
+            error "muc JoinHidden: $opts(-jid) is a room we are in or joining"
+        }
+
         # A join still pending under another nick is over: its -onerror is
         # answered before its callbacks are dropped. Under the same nick
         # the new callbacks are kept beside it, answered with it.
@@ -741,6 +751,7 @@ snit::type taco_muc {
         $self FailJoin $roomJid "The room did not answer"
         $self CleanupRoom $roomJid
         $self emit muc <Error> -jid $roomJid -error remote-server-timeout -stanza ""
+        $self ForgetHidden $roomJid
     }
 
     # Answer a pending join's -onerror, once.
@@ -875,6 +886,12 @@ snit::type taco_muc {
         set JoiningHidden 1
         try {
             $self join {*}[dict remove $args -command]
+        } on error {err} {
+            jlog warn $err
+            if {$opts(-command) ne ""} {
+                {*}$opts(-command) [dict create error conflict]
+            }
+            return
         } finally {
             set JoiningHidden 0
         }
@@ -899,10 +916,13 @@ snit::type taco_muc {
     }
 
     # Every event of a hidden room goes to the bus alone, as mucHidden:<Event>:
-    # bookmarks, the stores and the host never hear of it.
+    # bookmarks, the stores and the host never hear of it. Hidden only
+    # while we are in it, or reporting it gone (its state already dropped):
+    # a room we are subscribed to is never a hidden room's leftover.
     method emit {module event args} {
         set room [expr {[dict exists $args -jid] ? [dict get $args -jid] : ""}]
-        if {$room ne "" && [info exists Hidden($room)]} {
+        if {$room ne "" && [info exists Hidden($room)]
+                && ([info exists Rooms($room)] || ![$self Subscribed $room])} {
             $client bus publish mucHidden:$event {*}$args
             return
         }
@@ -1672,6 +1692,7 @@ snit::type taco_muc {
         }
 
         $self emit muc <Error> -jid $roomJid -error $errorType -stanza $stanza
+        $self ForgetHidden $roomJid
     }
 
     method OnSelfPresence {roomJid nick stanza mucX codes} {
@@ -1782,6 +1803,7 @@ snit::type taco_muc {
             $self FailJoin $roomJid "The room was destroyed"
             $self CleanupRoom $roomJid
             $self emit muc <Destroyed> -jid $roomJid -altRoom $altRoom -reason $destroyReason
+            $self ForgetHidden $roomJid
             $self RoomGone $roomJid destroyed
             return
         }
@@ -2557,7 +2579,16 @@ snit::type taco_muc {
             return
         }
 
-        if {110 in $codes || ($itemJid ne "" && [$self IsOwn $itemJid])} {
+        # Ours by 110, or by the item's JID: a ban or an affiliation is the
+        # bare JID's, but a kick is one occupant's, and another device of
+        # ours joined to the room as itself is put out alone, an occupant
+        # like any other -- the subscription is ours under the bare JID.
+        set own [expr {$itemJid ne "" && [$self IsOwn $itemJid]}]
+        if {$own && 307 in $codes && 301 ni $codes && $affil ne "outcast"
+                && [jid resource $itemJid] ne ""} {
+            set own 0
+        }
+        if {110 in $codes || $own} {
             if {301 in $codes || $affil eq "outcast"} {
                 $self emit muc <Banned> -jid $room -nick $nick -actor $actor -reason $reason
                 $self RoomGone $room banned
@@ -2775,6 +2806,13 @@ snit::type taco_muc {
         $self CleanupRoom $roomJid
         $self emit muc <Left> -jid $roomJid -nick $myNick \
             -involuntary $involuntary -codes $codes
+        $self ForgetHidden $roomJid
+    }
+
+    # A hidden room we are out of, its last events told, is hidden no
+    # more -- unless a listener joined it again meanwhile.
+    method ForgetHidden {roomJid} {
+        if {![info exists Rooms($roomJid)]} { unset -nocomplain Hidden($roomJid) }
     }
 
     # Drops a room's state. A join still pending on it is answered first

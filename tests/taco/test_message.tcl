@@ -5571,7 +5571,7 @@ test message-bounce-after-the-server-ack-still-fails-the-send \
         set ::st {}
         tacky listen message <Status> {apply {{ev} { lappend ::st [dict get $ev -server_status] [dict get $ev -fail_reason] }}}
         msg_store [list [msg_msg chat_jid alice@example.com body "hi" \
-            from_jid $acc own_id oid-b server_status "" timestamp 2000000]]
+            from_jid $acc own_id oid-b server_status "" timestamp [clock microseconds]]]
         $::_client conn feed [j message -type error \
                 -from alice@example.com -to $acc -id oid-b {
             j body -body "hi"
@@ -5584,6 +5584,25 @@ test message-bounce-after-the-server-ack-still-fails-the-send \
         list [dict get $r server_status] [dict get $r fail_reason] \
             [$::_client message messagestore count alice@example.com] $::st
     } -result {failed service-unavailable 1 {failed service-unavailable}}
+
+test message-late-bounce-of-an-old-acked-send-changes-nothing \
+    {a bounce naming a message of ours acked long ago leaves the row delivered and tells no status} \
+    {*}$msg_common \
+    -body {
+        set ::st {}
+        tacky listen message <Status> {apply {{ev} { lappend ::st [dict get $ev -server_status] }}}
+        msg_store [list [msg_msg chat_jid alice@example.com body "hi" \
+            from_jid $acc own_id oid-old server_status "" \
+            timestamp [expr {[clock microseconds] - 3600 * 1000000}]]]
+        $::_client conn feed [j message -type error \
+                -from alice@example.com -to $acc -id oid-old {
+            j error -type cancel {
+                j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+        update idletasks
+        list [dict get [msg_row {own_id oid-old}] server_status] $::st
+    } -result {{} {}}
 
 test message-bounce-of-a-message-not-ours-changes-nothing \
     {an error naming the id of a message we received tells no status and leaves the row} \

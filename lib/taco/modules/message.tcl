@@ -167,6 +167,9 @@ snit::type taco_message {
     # {chatJid id ...}, demoted if the answer says the ids were not its own.
     variable ProvisionalSids {}
     typevariable MaxProvisionalSids 1000
+    # How long after a send a bounce (type=error with our id) still fails
+    # the row once our server has acked it (OnMessage).
+    typevariable BounceWindowUs [expr {10 * 60 * 1000000}]
 
     constructor {args} {
         $self configurelist $args
@@ -948,7 +951,10 @@ snit::type taco_message {
         # condition as its reason, so a front end can tell a stranger rule
         # (policy-violation, mod_block_strangers) from a network failure.
         # Even after our server's ack (RFC 6120 §8.3): the ack only says our
-        # server took it, and the peer's server refuses it after that.
+        # server took it, and the peer's server refuses it after that -- but
+        # only within BounceWindowUs of the send: every recipient knows our
+        # id, and a bounce of theirs much later must not fail a message
+        # long delivered.
         if {[xsearch $stanza -get @type] eq "error" && !$isOwn} {
             set id [xsearch $stanza -get @id]
             if {$id ne ""} {
@@ -1345,20 +1351,19 @@ snit::type taco_message {
 
     # The own id of a subscribed room's message when it is ours, else "".
     # Ours is what carries the origin-id of a send of ours in the room's
-    # chat (the service's echo of it: muc.tcl learns our occupant id off the
-    # one that confirms the send), what carries our occupant id where the room vouches for
-    # them, or, in a room that stamps none, what comes from the nick we
-    # subscribed with, which the service holds for us as a joined room does
-    # an occupant's.
+    # chat still pending (the service's echo of it: muc.tcl learns our
+    # occupant id off the one that confirms the send; an origin-id is any
+    # occupant's to copy, so a confirmed send's is no proof), what carries
+    # our occupant id where the room vouches for them, or, in a room that
+    # stamps none, what comes from the nick we subscribed with, which the
+    # service holds for us as a joined room does an occupant's.
     method SubscribedOwnId {room stanza} {
         set chatJid ${room}?join
         set originId [xsearch $stanza origin-id -ns urn:xmpp:sid:0 -get @id]
         if {$originId ne ""} {
             set row [$messagestore rowByOwnId $chatJid $originId]
-            if {$row ne ""} {
-                if {[dict get $row server_status] eq "pending"} {
-                    catch {$client muc NoteSubscribedOccupantId $room [$self OccupantIdOf $stanza]}
-                }
+            if {$row ne "" && [dict get $row server_status] eq "pending"} {
+                catch {$client muc NoteSubscribedOccupantId $room [$self OccupantIdOf $stanza]}
                 return $originId
             }
         }
@@ -3450,6 +3455,14 @@ snit::type taco_message {
     # affordance (e.g. resend-as-plaintext). With `acked` a row our server
     # already acked fails too (a bounce, OnMessage).
     method MarkOutgoingFailed {chatJid oid reason {acked 0}} {
+        if {$acked} {
+            set row [$messagestore rowByOwnId $chatJid $oid]
+            if {$row ne "" && [dict get $row server_status] eq ""
+                    && [dict get $row timestamp] < [clock microseconds] - $BounceWindowUs} {
+                jlog debug "message: a late bounce of $oid in $chatJid ignored"
+                return
+            }
+        }
         set ts [$messagestore markFailed $chatJid $oid $reason $acked]
         if {$ts eq ""} return
         $self ClearWired $oid

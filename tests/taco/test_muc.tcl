@@ -859,6 +859,17 @@ test muc-hidden-join-answers {a hidden join answers with whether the room was ma
         list $made $::hidden_result [c muc IsHidden one@muc.example.com]
     } -result {{jid one@muc.example.com nick h1 created 1} {error registration-required} 1}
 
+test muc-hidden-join-over-own-room-refused {a hidden join of a room we are joining as ourselves is refused, and our join goes on} \
+    {*}$muc_common \
+    -body {
+        c muc join -jid room@muc.example.com -nick me
+        set ::hidden_result ""
+        c muc JoinHidden -jid room@muc.example.com -nick h1 \
+            -command {apply {{r} { set ::hidden_result $r }}}
+        c.conn feed [muc_presence from room@muc.example.com/me self 1]
+        list $::hidden_result [c muc IsHidden room@muc.example.com] [c muc rooms]
+    } -result {{error conflict} 0 room@muc.example.com}
+
 # The last IQ written to $to whose payload is in $ns.
 proc muc_iq_to {to ns} {
     foreach w [lreverse [c.conn get_written]] {
@@ -3750,6 +3761,27 @@ test muc-mucsub-someone-elses-kick-under-our-nick-is-not-ours \
             [mucsub_presence room@muc.example.com/me {-role none -affiliation none} {307} unavailable]
         mockmucsub::gone
     } -result {}
+
+test muc-mucsub-kick-of-another-device-of-ours-is-not-ours \
+    {a kick naming another device of ours, joined to the room as itself, leaves the subscription alone} \
+    {*}$mucsub_common -body {
+        c muc OnSubscribedPresence room@muc.example.com \
+            [mucsub_presence room@muc.example.com/phone \
+                {-jid user@test.example.com/phone -role none -affiliation member} {307} unavailable]
+        mockmucsub::gone
+    } -result {}
+
+test muc-mucsub-room-once-hidden-tells-the-host \
+    {a subscribed room once joined hidden and left is hidden no more: its events reach the host} \
+    {*}$mucsub_common -body {
+        mucsub_events <Subject>
+        muc_hidden_join room@muc.example.com h1
+        c muc leave -jid room@muc.example.com
+        c.conn feed [muc_presence from room@muc.example.com/h1 self 1 type unavailable]
+        c muc OnSubscribedSubject room@muc.example.com [j message -type groupchat \
+            -from room@muc.example.com/alice { j subject -body "back" }]
+        list [c muc IsHidden room@muc.example.com] [llength $::mucsub_got]
+    } -result {0 1}
 
 test muc-mucsub-room-destroyed-is-told-to-mucsub \
     {a <destroy/> through the presence node is told as <Destroyed> and OnRoomGone destroyed} \

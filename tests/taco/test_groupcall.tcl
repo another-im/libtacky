@@ -1047,6 +1047,17 @@ test groupcall-join-from-invite-ended {answering an invite to a call that is ove
         gc_call_state bob@example.com
     } -result ended
 
+test groupcall-join-own-room-refused {an invite naming one of our group chats is refused: no hidden join over it} \
+    {*}$groupcall_env -body {
+        # Our join of the room still waiting on it, and an invite naming it.
+        c muc join -jid $ROOM -nick me
+        c.conn feed [gc_call_invite $BOB chat -room $ROOM]
+        set ts [lindex [gc_call_rows bob@example.com] 0 0]
+        c.conn clear
+        list [catch {c.groupcall join -chat bob@example.com -timestamp $ts} err] $err \
+            [c muc IsHidden $ROOM] [gc_last_join] [c.groupcall list]
+    } -result [list 1 "join: $ROOM is one of your group chats, not a call's room" 0 "" {}]
+
 test groupcall-call-row-active {a call row reads active while we are in its call} \
     {*}$groupcall_env -body {
         c.conn feed [gc_call_invite $BOB chat -room call@muc.example.com]

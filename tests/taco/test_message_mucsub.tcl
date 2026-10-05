@@ -151,6 +151,18 @@ test message-mucsub-send-goes-out-at-once-and-the-echo-confirms-it \
             [dict get $row server_id] [llength [sub_rows $::room?join]] $::conf
     } -result {1 pending {} s9 1 room@muc.example.com?join}
 
+test message-mucsub-confirmed-origin-id-copied-is-not-ours \
+    {an occupant's message carrying the origin-id of a send of ours already confirmed is theirs, not ours} \
+    {*}$sub_common -body {
+        $::_client message send -chat $::room?join -body "mine"
+        set oid [xsearch [lindex [sub_sent] end] origin-id -ns urn:xmpp:sid:0 -get @id]
+        sub_deliver [sub_msg me "mine" s1 -origin $oid -id $oid -occ o-me]
+        sub_deliver [sub_msg mallory "forged" s2 -origin $oid -id $oid -occ o-evil]
+        lsort [lmap r [sub_rows $::room?join] {
+            list [dict get $r server_id] [dict get $r is_outgoing]
+        }]
+    } -result {{s1 1} {s2 0}}
+
 test message-mucsub-pending-send-is-retried-after-the-catch-up-without-a-join \
     {a send to a subscribed room still pending at the next connect goes out again after the catch-up, not at a join} \
     {*}$sub_common -body {
