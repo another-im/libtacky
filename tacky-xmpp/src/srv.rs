@@ -36,6 +36,8 @@ use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 use std::time::Duration;
 
+use hickory_resolver::error::ResolveResult;
+
 use crate::api::Endpoint;
 
 /// One SRV record, as either query answered it.
@@ -179,8 +181,18 @@ pub fn resolve_with(domain: &str, lookup: &SrvLookup) -> Vec<Endpoint> {
 /// see the module documentation for the fallbacks. Never blocks for longer
 /// than the two queries' [`LOOKUP_TIMEOUT`]s.
 pub fn resolve(domain: &str) -> Vec<Endpoint> {
+    resolve_from(domain, hickory_resolver::system_conf::read_system_conf())
+}
+
+/// The resolver's configuration and options, as the machine's is read.
+type ResolverConf = (hickory_resolver::config::ResolverConfig, hickory_resolver::config::ResolverOpts);
+
+/// [`resolve`] with the resolver configuration `conf` in place of the
+/// machine's: what a test points at a name server of its own, or hands the
+/// error a machine without a readable configuration gets.
+fn resolve_from(domain: &str, conf: ResolveResult<ResolverConf>) -> Vec<Endpoint> {
     let mut rng = random_below;
-    let resolver = match system_resolver() {
+    let resolver = match system_resolver(conf) {
         Ok(r) => r,
         // No readable resolver configuration (Android, a chroot, a sandbox):
         // the fallback, at once.
@@ -202,10 +214,11 @@ pub fn resolve(domain: &str) -> Vec<Endpoint> {
     candidates(domain, &mut lookup, &mut rng)
 }
 
-/// The machine's stub resolver, with this module's timeout and a single
-/// attempt in place of the configuration's own.
-fn system_resolver() -> std::io::Result<hickory_resolver::Resolver> {
-    let (config, mut opts) = hickory_resolver::system_conf::read_system_conf()?;
+/// The machine's stub resolver (`conf`, its configuration as read), with
+/// this module's timeout and a single attempt in place of the
+/// configuration's own.
+fn system_resolver(conf: ResolveResult<ResolverConf>) -> std::io::Result<hickory_resolver::Resolver> {
+    let (config, mut opts) = conf?;
     opts.timeout = LOOKUP_TIMEOUT;
     opts.attempts = 1;
     hickory_resolver::Resolver::new(config, opts)
@@ -226,6 +239,7 @@ fn random_below(bound: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Arc, Mutex};
 
     fn rec(priority: u16, weight: u16, port: u16, target: &str) -> SrvRecord {
         SrvRecord {
@@ -237,15 +251,9 @@ mod tests {
         }
     }
 
+    /// The endpoints as the driver's log names them.
     fn targets(eps: &[Endpoint]) -> Vec<String> {
-        eps.iter()
-            .map(|e| match e {
-                Endpoint::StartTls { host, port } => format!("starttls {host}:{port}"),
-                Endpoint::DirectTls { host, port } => format!("directtls {host}:{port}"),
-                Endpoint::WebSocket { url } => format!("ws {url}"),
-                Endpoint::Srv => "srv".to_owned(),
-            })
-            .collect()
+        eps.iter().map(ToString::to_string).collect()
     }
 
     /// Priority decides first, whatever the weights; within a priority the
@@ -287,13 +295,11 @@ mod tests {
     #[test]
     fn both_names_merge_into_one_ordered_set() {
         let mut lookup = |name: &str| -> Result<Vec<SrvRecord>, String> {
-            Ok(match name {
-                "_xmpps-client._tcp.example.com." => vec![rec(5, 0, 5223, "tls.example.com.")],
-                "_xmpp-client._tcp.example.com." => {
-                    vec![rec(10, 0, 5222, "xmpp.example.com."), rec(1, 0, 15222, "fast.example.com.")]
-                }
-                other => return Err(format!("unexpected name {other}")),
-            })
+            if name == "_xmpps-client._tcp.example.com." {
+                return Ok(vec![rec(5, 0, 5223, "tls.example.com.")]);
+            }
+            assert_eq!(name, "_xmpp-client._tcp.example.com.", "only the two names are asked");
+            Ok(vec![rec(10, 0, 5222, "xmpp.example.com."), rec(1, 0, 15222, "fast.example.com.")])
         };
         let mut zero = |_bound: u32| 0;
         let eps = candidates("example.com", &mut lookup, &mut zero);
@@ -301,7 +307,7 @@ mod tests {
             targets(&eps),
             [
                 "starttls fast.example.com:15222",
-                "directtls tls.example.com:5223",
+                "direct-tls tls.example.com:5223",
                 "starttls xmpp.example.com:5222",
             ]
         );
@@ -395,13 +401,101 @@ mod tests {
         let started = std::time::Instant::now();
         let eps = resolve("invalid");
         assert!(!eps.is_empty());
-        assert!(
-            started.elapsed() < Duration::from_secs(10),
-            "the lookup took {:?}",
-            started.elapsed()
-        );
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(10), "the lookup took {took:?}");
         // Whatever DNS said, `invalid` has no SRV records (RFC 6761), so
         // the fallback is what comes back.
         assert_eq!(targets(&eps), ["starttls invalid:5222"]);
+    }
+
+    /// A test's scripted lookup stands in for the resolver, and a debug
+    /// print names it rather than trying to print the closure.
+    #[test]
+    fn a_scripted_lookup_prints_as_its_name_and_answers_for_the_domain() {
+        let lookup = SrvLookup(std::sync::Arc::new(|name: &str| {
+            Ok(if name.starts_with("_xmpps-") { vec![rec(0, 0, 5223, "tls.example.test.")] } else { Vec::new() })
+        }));
+        assert_eq!(format!("{lookup:?}"), "SrvLookup");
+        assert_eq!(targets(&resolve_with("example.test", &lookup)), ["direct-tls tls.example.test:5223"]);
+    }
+
+    /// A machine whose resolver configuration cannot be read (Android has no
+    /// /etc/resolv.conf) gets the domain on 5222 at once, without a query.
+    #[test]
+    fn an_unreadable_resolver_configuration_falls_back_at_once() {
+        let started = std::time::Instant::now();
+        let none = Err("no /etc/resolv.conf".into());
+        assert_eq!(targets(&resolve_from("example.test", none)), ["starttls example.test:5222"]);
+        assert!(started.elapsed() < LOOKUP_TIMEOUT, "nothing was asked");
+    }
+
+    /// A name server on loopback that answers SRV queries from `records`
+    /// (owner name, then priority, weight, port and target), NXDOMAIN for
+    /// any other name; every name asked is kept.
+    fn name_server(records: Vec<(&'static str, u16, u16, u16, &'static str)>) -> (u16, Arc<Mutex<Vec<String>>>) {
+        use hickory_resolver::proto::op::{Message, MessageType, ResponseCode};
+        use hickory_resolver::proto::rr::rdata::SRV;
+        use hickory_resolver::proto::rr::{Name, RData, Record};
+
+        let sock = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let port = sock.local_addr().unwrap().port();
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 1500];
+            while let Ok((n, from)) = sock.recv_from(&mut buf) {
+                let query = Message::from_vec(&buf[..n]).unwrap();
+                let mut answer = Message::new();
+                answer.set_id(query.id()).set_message_type(MessageType::Response).set_op_code(query.op_code());
+                answer.set_recursion_desired(true).set_recursion_available(true);
+                for q in query.queries() {
+                    let name = q.name().to_ascii();
+                    seen.lock().unwrap().push(name.clone());
+                    for (owner, priority, weight, port, target) in records.iter().filter(|r| r.0 == name) {
+                        let srv = SRV::new(*priority, *weight, *port, Name::from_ascii(target).unwrap());
+                        answer.add_answer(Record::from_rdata(Name::from_ascii(owner).unwrap(), 60, RData::SRV(srv)));
+                    }
+                    answer.add_query(q.clone());
+                }
+                if answer.answers().is_empty() {
+                    answer.set_response_code(ResponseCode::NXDomain);
+                }
+                sock.send_to(&answer.to_vec().unwrap(), from).unwrap();
+            }
+        });
+        (port, asked)
+    }
+
+    /// A resolver that asks the name server on loopback `port` and nothing
+    /// else.
+    fn resolver_at(port: u16) -> ResolverConf {
+        use hickory_resolver::config::{NameServerConfigGroup, ResolverConfig, ResolverOpts};
+        let servers = NameServerConfigGroup::from_ips_clear(&[std::net::IpAddr::from([127, 0, 0, 1])], port, true);
+        (ResolverConfig::from_parts(None, Vec::new(), servers), ResolverOpts::default())
+    }
+
+    /// The real resolver path against a name server of the test's own: both
+    /// names are asked, every answer becomes a record with the priority,
+    /// weight, port and target DNS gave it, the name that answered decides
+    /// the kind, and a name with nothing (NXDOMAIN) contributes nothing --
+    /// a domain with nothing under either name falls back to itself.
+    #[test]
+    fn the_resolver_turns_what_both_names_answer_into_ordered_endpoints() {
+        let (port, asked) = name_server(vec![
+            ("_xmpps-client._tcp.example.test.", 5, 0, 5223, "tls.example.test."),
+            ("_xmpp-client._tcp.example.test.", 10, 0, 5222, "xmpp.example.test."),
+            ("_xmpp-client._tcp.example.test.", 1, 0, 15222, "fast.example.test."),
+            ("_xmpp-client._tcp.half.test.", 0, 0, 5222, "xmpp.half.test."),
+        ]);
+        assert_eq!(
+            targets(&resolve_from("example.test", Ok(resolver_at(port)))),
+            ["starttls fast.example.test:15222", "direct-tls tls.example.test:5223", "starttls xmpp.example.test:5222"]
+        );
+        let mut names = asked.lock().unwrap().clone();
+        names.sort();
+        names.dedup();
+        assert_eq!(names, ["_xmpp-client._tcp.example.test.", "_xmpps-client._tcp.example.test."]);
+        assert_eq!(targets(&resolve_from("half.test", Ok(resolver_at(port)))), ["starttls xmpp.half.test:5222"]);
+        assert_eq!(targets(&resolve_from("nothing.test", Ok(resolver_at(port)))), ["starttls nothing.test:5222"]);
     }
 }

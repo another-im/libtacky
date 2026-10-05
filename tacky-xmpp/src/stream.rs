@@ -2317,3 +2317,35 @@ fn text_of(el: &Element) -> Option<String> {
         .map(|c| c.text())
         .filter(|t| !t.trim().is_empty())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Out, discovery_url_ok};
+
+    /// An empty append is no element: over a WebSocket it would otherwise
+    /// go out as an empty frame between two real ones.
+    #[test]
+    fn an_empty_append_is_not_a_frame() {
+        let mut out = Out::default();
+        out.extend_from_slice(b"<a/>");
+        out.extend_from_slice(b"");
+        out.extend_from_slice(b"<b/>");
+        assert_eq!(out.take_frames(), [b"<a/>".to_vec(), b"<b/>".to_vec()]);
+    }
+
+    /// The discovery URL the host may fetch: https anywhere, http only to
+    /// this machine -- an IPv6 loopback in brackets included, with or
+    /// without a port -- and nothing with a control character in it.
+    #[test]
+    fn a_discovery_url_is_https_or_http_to_this_machine() {
+        assert!(discovery_url_ok("https://auth.example.com/.well-known/openid-configuration"));
+        assert!(discovery_url_ok("http://[::1]:5280/.well-known/openid-configuration"));
+        assert!(discovery_url_ok("http://[::1]/x"));
+        assert!(discovery_url_ok("http://127.0.0.1:8080/x"));
+        assert!(discovery_url_ok("http://localhost/x"));
+        assert!(!discovery_url_ok("http://[::2]:5280/x"));
+        assert!(!discovery_url_ok("http://auth.example.com/x"));
+        assert!(!discovery_url_ok("https://"));
+        assert!(!discovery_url_ok("https://auth.example.com/\n"));
+    }
+}

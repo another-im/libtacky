@@ -67,12 +67,10 @@ mod unix {
     }
 
     impl Wakeup {
+        /// An eventfd on Linux and Android, a pipe everywhere else: `eventfd`
+        /// is the pipe where there is no eventfd, chosen when compiling.
         pub(crate) fn new() -> Result<Self, Error> {
-            if cfg!(any(target_os = "linux", target_os = "android")) {
-                Self::eventfd()
-            } else {
-                Self::pipe()
-            }
+            Self::eventfd()
         }
 
         #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -86,13 +84,16 @@ mod unix {
             Ok(Self { read: unsafe { OwnedFd::from_raw_fd(fd) }, write: None })
         }
 
+        /// No eventfd here: the pipe.
         #[cfg(not(any(target_os = "linux", target_os = "android")))]
         fn eventfd() -> Result<Self, Error> {
             Self::pipe()
         }
 
         /// The portable form. Also what the tests below exercise on Linux, so
-        /// the path a Mac and a phone take is run here and not only there.
+        /// the path a Mac and a phone take is run here and not only there --
+        /// which is all a Linux or Android build has it for.
+        #[cfg(any(test, not(any(target_os = "linux", target_os = "android"))))]
         pub(crate) fn pipe() -> Result<Self, Error> {
             let mut fds: [libc::c_int; 2] = [-1, -1];
             // SAFETY: `fds` is a valid two-element array for pipe(2).

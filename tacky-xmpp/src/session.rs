@@ -2324,10 +2324,7 @@ mod tests {
         r.orders();
         r.advance(Duration::from_millis(300));
         let evs = r.notable();
-        assert!(
-            matches!(&evs[0], Event::Disconnected { reason, .. } if reason == "connect timed out after 300ms (the resume id is kept)"),
-            "{evs:?}"
-        );
+        assert!(matches!(&evs[0], Event::Disconnected { reason, .. } if reason == "connect timed out after 300ms (the resume id is kept)"), "{evs:?}");
         assert!(r.s.status(r.now()).resumable);
     }
 
@@ -2356,10 +2353,7 @@ mod tests {
         assert!(r.notable().is_empty());
         r.advance(Duration::from_millis(1));
         let evs = r.notable();
-        assert!(
-            matches!(&evs[0], Event::ConnError { reason, retry_in, .. } if reason.starts_with("resume timed out after 400ms") && retry_in.is_zero()),
-            "{evs:?}"
-        );
+        assert!(matches!(&evs[0], Event::ConnError { reason, retry_in, .. } if reason.starts_with("resume timed out after 400ms") && retry_in.is_zero()), "{evs:?}");
         // `connecting` before the dial, and the dial at once: no backoff.
         assert!(matches!(&evs[1], Event::State("connecting")));
         assert!(!r.s.status(r.now()).resumable, "the id is dropped");
@@ -2748,20 +2742,13 @@ mod tests {
         r.events();
         redirected(&mut r, "xmpp2.example.test:5999");
         let orders = r.orders();
-        match orders.as_slice() {
-            [Output::Shutdown { polite: false }, Output::Dial(Endpoint::StartTls { host, port })] => {
-                assert_eq!((host.as_str(), *port), ("xmpp2.example.test", 5999));
-            }
-            other => panic!("{other:?}"),
-        }
+        let [Output::Shutdown { polite: false }, Output::Dial(Endpoint::StartTls { host, port })] = orders.as_slice() else { panic!("{orders:?}") };
+        assert_eq!((host.as_str(), *port), ("xmpp2.example.test", 5999));
         assert!(!r.notable().iter().any(|e| matches!(e, Event::ConnError { .. } | Event::Disconnected { .. })));
         // No port: RFC 6120's 5222. The header still names example.test.
         redirected(&mut r, "[2001:db8::7]");
         let orders = r.orders();
-        assert!(
-            matches!(orders.as_slice(), [.., Output::Dial(Endpoint::StartTls { host, port: 5222 })] if host == "2001:db8::7"),
-            "{orders:?}"
-        );
+        assert!(matches!(orders.as_slice(), [.., Output::Dial(Endpoint::StartTls { host, port: 5222 })] if host == "2001:db8::7"), "{orders:?}");
         r.feed(Input::Opened { encrypted: false, framing: Framing::Open });
         assert!(r.wire().contains("to='example.test'"), "the same domain in the header");
     }
@@ -2778,10 +2765,7 @@ mod tests {
         r.orders();
         redirected(&mut r, "loop.example.test");
         let evs = r.notable();
-        assert!(
-            matches!(&evs[0], Event::Disconnected { reason, condition: Some(c) } if reason.contains("times in a row") && c == "see-other-host"),
-            "{evs:?}"
-        );
+        assert!(matches!(&evs[0], Event::Disconnected { reason, condition: Some(c) } if reason.contains("times in a row") && c == "see-other-host"), "{evs:?}");
         // The next connect of the host's own starts the count over.
         r.cmd(Command::Connect);
         let orders = r.orders();
@@ -2799,10 +2783,7 @@ mod tests {
             r.events();
             redirected(&mut r, bad);
             let evs = r.notable();
-            assert!(
-                matches!(&evs[0], Event::Disconnected { reason, .. } if reason.contains("not followed")),
-                "{bad:?}: {evs:?}"
-            );
+            assert!(matches!(&evs[0], Event::Disconnected { reason, .. } if reason.contains("not followed")), "{bad:?}: {evs:?}");
         }
     }
 
@@ -2821,10 +2802,7 @@ mod tests {
         r.bytes(open);
         r.bytes(&close("wss://ws2.example.test/x"));
         let orders = r.orders();
-        assert!(
-            matches!(orders.as_slice(), [.., Output::Dial(Endpoint::WebSocket { url })] if url == "wss://ws2.example.test/x"),
-            "{orders:?}"
-        );
+        assert!(matches!(orders.as_slice(), [.., Output::Dial(Endpoint::WebSocket { url })] if url == "wss://ws2.example.test/x"), "{orders:?}");
         let mut r = Rig::new(cfg);
         r.cmd(Command::Connect);
         r.orders();
@@ -2833,10 +2811,7 @@ mod tests {
         r.bytes(open);
         r.bytes(&close("ws://ws2.example.test/x"));
         let evs = r.notable();
-        assert!(
-            matches!(&evs[0], Event::Disconnected { reason, .. } if reason.contains("unencrypted")),
-            "{evs:?}"
-        );
+        assert!(matches!(&evs[0], Event::Disconnected { reason, .. } if reason.contains("unencrypted")), "{evs:?}");
     }
 
     /// Past the `max` of its `<enabled/>` the session is still asked for:
@@ -2948,6 +2923,112 @@ mod tests {
         assert_eq!(r.s.config().unwrap().creds.fast_token.as_ref().unwrap().count, Some(9));
         r.s.configure(with("b", 0));
         assert_eq!(r.s.config().unwrap().creds.fast_token.as_ref().unwrap().count, Some(0));
+    }
+
+    /// The pieces of a redirect on their own: direct TLS stays direct TLS
+    /// and keeps its port unless one is named, a WebSocket endpoint is never
+    /// moved by `<see-other-host/>`, a domain still being looked up goes to
+    /// STARTTLS on 5222, an IPv6 literal must end at its bracket, and
+    /// `<see-other-uri/>` must name a ws:// or wss:// URI with no spaces or
+    /// control characters in it.
+    #[test]
+    fn a_redirect_keeps_the_kind_of_the_endpoint_it_replaces_and_refuses_what_is_not_one() {
+        let direct = Endpoint::DirectTls { host: "a.example.test".into(), port: 5223 };
+        let to = redirect_host(&direct, "b.example.test");
+        assert!(matches!(&to, Ok(Endpoint::DirectTls { host, port: 5223 }) if host == "b.example.test"), "{to:?}");
+        let to = redirect_host(&direct, "b.example.test:443");
+        assert!(matches!(&to, Ok(Endpoint::DirectTls { port: 443, .. })), "{to:?}");
+        let ws = Endpoint::WebSocket { url: "wss://a.example.test/ws".into() };
+        assert_eq!(redirect_host(&ws, "b.example.test").unwrap_err(), "a WebSocket endpoint is redirected with see-other-uri");
+        let to = redirect_host(&Endpoint::Srv, "[::1]");
+        assert!(matches!(&to, Ok(Endpoint::StartTls { host, port: 5222 }) if host == "::1"), "{to:?}");
+        assert_eq!(split_host_port("[::1]5222").unwrap_err(), "text after the IPv6 literal");
+        assert_eq!(redirect_uri("https://b.example.test/ws", false).unwrap_err(), "not a ws:// or wss:// URI");
+        assert_eq!(
+            redirect_uri("wss://b.example.test/a b", true).unwrap_err(),
+            "the URI has spaces or control characters in it"
+        );
+        assert_eq!(redirect_uri("wss://b.example.test/\u{7}", true).unwrap_err(), "the URI has spaces or control characters in it");
+        let to = redirect_uri(" ws://b.example.test/ws ", false);
+        assert!(matches!(&to, Ok(Endpoint::WebSocket { url }) if url == "ws://b.example.test/ws"), "{to:?}");
+    }
+
+    /// A WebSocket stream is moved with `<close see-other-uri/>` (RFC 7395
+    /// §3.6.1); a `<see-other-host/>` on one has no URI to dial and is not
+    /// followed, the stream error's condition kept on the event.
+    #[test]
+    fn see_other_host_on_a_websocket_stream_is_not_followed() {
+        let mut cfg = config();
+        cfg.endpoint = Endpoint::WebSocket { url: "wss://example.test/xmpp-websocket".into() };
+        let mut r = Rig::new(cfg);
+        r.cmd(Command::Connect);
+        r.orders();
+        r.events();
+        r.feed(Input::Opened { encrypted: true, framing: Framing::Framed });
+        r.bytes("<open xmlns='urn:ietf:params:xml:ns:xmpp-framing' from='example.test' id='o' version='1.0'/>");
+        r.bytes(&format!(
+            "<stream:error xmlns:stream='http://etherx.jabber.org/streams'>\
+             <see-other-host xmlns='urn:ietf:params:xml:ns:xmpp-streams'>ws2.example.test</see-other-host></stream:error>"
+        ));
+        let evs = r.notable();
+        let Some(Event::Disconnected { reason, condition }) = evs.first() else { panic!("{evs:?}") };
+        assert!(reason.ends_with("is not followed: a WebSocket stream is redirected with see-other-uri, not see-other-host"), "{reason}");
+        assert_eq!(condition.as_deref(), Some("see-other-host"));
+        assert!(!r.orders().iter().any(|o| matches!(o, Output::Dial(_))), "nothing is dialled");
+    }
+
+    /// Until the shell says what the transport is, the status reads the
+    /// endpoint dialled: a direct TLS one says so, with its host and port,
+    /// and a domain still being looked up names no host at all.
+    #[test]
+    fn before_the_shell_speaks_the_link_is_the_endpoint_dialled() {
+        let mut cfg = config();
+        cfg.endpoint = Endpoint::DirectTls { host: "xmpp.example.test".into(), port: 5223 };
+        let mut r = Rig::new(cfg);
+        r.cmd(Command::Connect);
+        let l = r.s.status(r.now()).link;
+        assert_eq!((l.host.as_str(), l.port, l.direct_tls, l.endpoint_source), ("xmpp.example.test", 5223, true, "manual"));
+        assert_eq!(l.transport, "", "nothing is open yet");
+
+        let mut cfg = config();
+        cfg.endpoint = Endpoint::Srv;
+        let mut r = Rig::new(cfg);
+        r.cmd(Command::Connect);
+        let l = r.s.status(r.now()).link;
+        assert_eq!((l.host.as_str(), l.port, l.direct_tls, l.endpoint_source), ("", 0, false, ""));
+        r.feed(Input::Opened { encrypted: false, framing: Framing::Open });
+        assert_eq!(r.s.status(r.now()).link.transport, "tcp");
+    }
+
+    /// A URL without a scheme is read as `ws://`'s: no TLS, port 80 unless
+    /// one is named.
+    #[test]
+    fn a_url_without_a_scheme_names_its_host_and_port_as_plain() {
+        assert_eq!(url_host_port("chat.example.test:5280/ws"), ("chat.example.test".into(), 5280, false));
+        assert_eq!(url_host_port("chat.example.test"), ("chat.example.test".into(), 80, false));
+    }
+
+    /// The network word on a connected stream without stream management:
+    /// there is no `<r/>` to probe it with, so it is dialled again at once.
+    #[test]
+    fn network_changed_redials_a_connected_stream_that_cannot_be_probed() {
+        let mut r = Rig::new(config());
+        r.cmd(Command::Connect);
+        r.login_offering("<bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/>");
+        let _ = r.wire();
+        r.bytes(
+            "<iq type='result' id='bind'><bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'>\
+             <jid>me@example.test/desk</jid></bind></iq>",
+        );
+        let st = r.s.status(r.now());
+        assert!(st.state == "connected" && !st.sm_enabled, "{st:?}");
+        r.orders();
+        r.events();
+        assert!(r.cmd(Command::NetworkChanged));
+        assert_eq!(r.wire(), "", "no probe goes out");
+        let orders = r.orders();
+        assert!(matches!(orders.as_slice(), [Output::Shutdown { polite: false }, Output::Dial(_)]), "{orders:?}");
+        assert_eq!(r.states(), ["connecting"]);
     }
 }
 

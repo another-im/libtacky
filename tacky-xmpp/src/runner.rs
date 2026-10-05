@@ -705,7 +705,7 @@ fn dial_endpoint(ctx: &Ctx) -> Result<(Transport, &'static str), Error> {
     // lets only HTTPS out, or a server that is reached through its web
     // front alone.
     if matches!(ctx.endpoint, Endpoint::Srv) {
-        match crate::transport::discover_websocket(&cfg.domain, &cfg.tls_trust, &trace) {
+        match host_meta(&cfg.domain, &cfg.tls_trust, &trace) {
             Ok(url) => {
                 ctx.log("info", format!("{}: host-meta names {url}", cfg.domain));
                 let endpoint = Endpoint::WebSocket { url };
@@ -721,6 +721,18 @@ fn dial_endpoint(ctx: &Ctx) -> Result<(Transport, &'static str), Error> {
         }
     }
     Err(last)
+}
+
+/// XEP-0156: the WebSocket endpoint the domain's host-meta names, from
+/// `https://<domain>/` -- or, in this crate's tests, from the loopback
+/// server a test has put there for the domain (port 443 on a name it
+/// controls is not a test's to have).
+fn host_meta(domain: &str, trust: &crate::transport::TlsTrust, trace: &dyn Fn(String)) -> Result<String, Error> {
+    #[cfg(test)]
+    if let Some((host, port)) = tests::host_meta_at(domain) {
+        return crate::transport::discover_websocket_at(&host, port, domain, trust, trace);
+    }
+    crate::transport::discover_websocket(domain, trust, trace)
 }
 
 fn run(ctx: &Ctx) {
@@ -820,6 +832,11 @@ fn run(ctx: &Ctx) {
         if again {
             continue;
         }
+
+        // A test's pause between the writes and the wait: where a close from
+        // another thread lands in the inbox after this pass took it.
+        #[cfg(test)]
+        tests::between_writes_and_wait(&ctx.cfg.domain);
 
         // 2. Wait for the socket, the runner, or the deadline.
         let deadline = {
@@ -1010,5 +1027,328 @@ fn await_footer(transport: &mut Transport, framing: crate::xmlstream::Framing) {
             Err(Error::Timeout) => {}
             Err(_) => return,
         }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{Arc, Condvar, Mutex};
+    use std::time::{Duration, Instant};
+
+    use super::{Config, Endpoint, Event, Runner};
+    use crate::auth::Credentials;
+    use crate::fakepeer::{FakePeer, PeerConfig, PeerIdentity, PeerTransport};
+    use crate::srv::{SrvLookup, SrvRecord};
+    use crate::transport::TlsTrust;
+
+    const T: Duration = Duration::from_secs(10);
+
+    /// Where a test has put a domain's host-meta: (domain, host, port).
+    static HOST_META: Mutex<Vec<(String, String, u16)>> = Mutex::new(Vec::new());
+
+    /// A pause a test has armed for the next pass of the thread serving
+    /// `domain`: the thread says it has arrived, then waits for the word to
+    /// go on.
+    struct Pause {
+        domain: String,
+        arrived: std::sync::mpsc::Sender<()>,
+        go: std::sync::mpsc::Receiver<()>,
+    }
+
+    static PAUSE: Mutex<Option<Pause>> = Mutex::new(None);
+
+    /// Hold the thread serving `domain` here, once, if a test asked to.
+    pub(crate) fn between_writes_and_wait(domain: &str) {
+        let pause = PAUSE.lock().unwrap_or_else(|e| e.into_inner()).take_if(|p| p.domain == domain);
+        if let Some(p) = pause {
+            p.arrived.send(()).unwrap();
+            p.go.recv().unwrap();
+        }
+    }
+
+    /// The loopback server a test put up for `domain`'s host-meta, if any.
+    pub(crate) fn host_meta_at(domain: &str) -> Option<(String, u16)> {
+        let at = HOST_META.lock().unwrap_or_else(|e| e.into_inner());
+        at.iter().find(|(d, ..)| d == domain).map(|(_, host, port)| (host.clone(), *port))
+    }
+
+    /// A certificate for `domain` and `localhost` both: the host-meta
+    /// server is verified for the one, the WebSocket it names for the other.
+    fn identity(domain: &str) -> PeerIdentity {
+        let params = rcgen::CertificateParams::new(vec![domain.to_owned(), "localhost".to_owned()]).unwrap();
+        let key = rcgen::KeyPair::generate().unwrap();
+        let cert = params.self_signed(&key).unwrap();
+        PeerIdentity { cert_der: cert.der().to_vec(), key_der: key.serialize_der() }
+    }
+
+    /// `domain`'s host-meta, naming `url`, served once over HTTPS on
+    /// loopback.
+    fn serve_host_meta(domain: &str, id: &PeerIdentity, url: &str) -> std::thread::JoinHandle<()> {
+        let cfg = Arc::new(
+            rustls::ServerConfig::builder()
+                .with_no_client_auth()
+                .with_single_cert(
+                    vec![rustls::pki_types::CertificateDer::from(id.cert_der.clone())],
+                    rustls::pki_types::PrivateKeyDer::try_from(id.key_der.clone()).unwrap(),
+                )
+                .unwrap(),
+        );
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        HOST_META.lock().unwrap().push((domain.to_owned(), "127.0.0.1".to_owned(), port));
+        let xrd = format!(
+            "<?xml version='1.0'?><XRD xmlns='http://docs.oasis-open.org/ns/xri/xrd-1.0'>\
+             <Link rel='urn:xmpp:alt-connections:websocket' href='{url}'/></XRD>"
+        );
+        std::thread::spawn(move || {
+            let (tcp, _) = l.accept().unwrap();
+            let mut tls = rustls::StreamOwned::new(rustls::ServerConnection::new(cfg).unwrap(), tcp);
+            let mut req = Vec::new();
+            let mut buf = [0u8; 4096];
+            while !req.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = tls.read(&mut buf).unwrap();
+                assert!(n > 0, "the client went before its request was whole");
+                req.extend_from_slice(&buf[..n]);
+            }
+            let reply = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{xrd}", xrd.len());
+            tls.write_all(reply.as_bytes()).unwrap();
+            tls.conn.send_close_notify();
+            tls.flush().unwrap();
+        })
+    }
+
+    /// A port on loopback that refuses connections: bound, then let go.
+    fn closed_port() -> u16 {
+        TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+    }
+
+    /// An account on `domain` found by SRV, whose only target refuses the
+    /// connection, so the dial falls through to the host-meta.
+    fn config(domain: &str, id: &PeerIdentity) -> Config {
+        let mut cfg = Config::new(domain, Endpoint::Srv, Credentials::new("me", "secret"));
+        let port = closed_port();
+        cfg.srv_lookup = Some(SrvLookup(Arc::new(move |name: &str| {
+            let target = SrvRecord { priority: 0, weight: 0, port, target: "127.0.0.1.".into(), direct_tls: false };
+            Ok(if name.starts_with("_xmpp-client.") { vec![target] } else { Vec::new() })
+        })));
+        cfg.tls_trust = TlsTrust { extra_roots: vec![id.cert_der.clone()], ..Default::default() };
+        cfg.resource = Some("desk".into());
+        cfg
+    }
+
+    /// A runner whose events can be waited for.
+    fn runner() -> (Runner, Arc<(Mutex<bool>, Condvar)>) {
+        let signal = Arc::new((Mutex::new(false), Condvar::new()));
+        let s2 = signal.clone();
+        let runner = Runner::new(Arc::new(move || {
+            *s2.0.lock().unwrap() = true;
+            s2.1.notify_all();
+        }));
+        (runner, signal)
+    }
+
+    /// Events until one that `done` says ends the wait, the log lines kept.
+    fn until(runner: &Runner, signal: &(Mutex<bool>, Condvar), done: impl Fn(&Event) -> bool) -> (Event, Vec<String>) {
+        let deadline = Instant::now() + T;
+        let mut logged = Vec::new();
+        loop {
+            while let Some(ev) = runner.next_event() {
+                if let Event::Log { text, .. } = &ev {
+                    logged.push(text.clone());
+                }
+                if done(&ev) {
+                    return (ev, logged);
+                }
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            assert!(!left.is_zero(), "no end within {T:?}: {logged:?}");
+            let mut flag = signal.0.lock().unwrap();
+            if !*flag {
+                flag = signal.1.wait_timeout(flag, left).unwrap().0;
+            }
+            *flag = false;
+        }
+    }
+
+    fn ended(e: &Event) -> bool {
+        matches!(e, Event::Ready { .. } | Event::ConnError { .. } | Event::Disconnected { .. } | Event::AuthError { .. })
+    }
+
+    /// XEP-0156 as the last way in: every SRV target refuses, the domain's
+    /// host-meta names a `wss://` endpoint, and the session is signed in
+    /// over it -- the link saying where the endpoint came from.
+    #[test]
+    fn a_domain_whose_targets_all_refuse_is_reached_over_the_websocket_its_host_meta_names() {
+        let domain = "hostmeta-ok.test";
+        let id = identity(domain);
+        let peer = FakePeer::spawn(PeerConfig {
+            domain: domain.into(),
+            transport: PeerTransport::WebSocket { secure: true },
+            tls: Some(id.clone()),
+            ..PeerConfig::default()
+        });
+        let server = serve_host_meta(domain, &id, &peer.ws_url());
+        let (runner, signal) = runner();
+        runner.configure(config(domain, &id));
+        runner.connect().unwrap();
+        let (end, logged) = until(&runner, &signal, ended);
+        assert!(matches!(end, Event::Ready { .. }), "{end:?}: {logged:?}");
+        let url = peer.ws_url();
+        assert!(logged.iter().any(|l| *l == format!("{domain}: host-meta names {url}")), "{logged:?}");
+        assert!(logged.iter().any(|l| *l == format!("connected to websocket {url}")), "{logged:?}");
+        let link = runner.status().link;
+        assert_eq!((link.transport, link.endpoint_source, link.direct_tls), ("websocket", "host-meta", true));
+        server.join().unwrap();
+    }
+
+    /// The host-meta names a WebSocket that does not answer either: the
+    /// dial ends with the error of the last TCP target, the WebSocket's
+    /// own failure logged beside it.
+    #[test]
+    fn a_host_meta_websocket_that_does_not_answer_ends_the_dial_with_the_tcp_error() {
+        let domain = "hostmeta-dead.test";
+        let id = identity(domain);
+        let url = format!("wss://localhost:{}/xmpp-websocket", closed_port());
+        let server = serve_host_meta(domain, &id, &url);
+        let (runner, signal) = runner();
+        let mut cfg = config(domain, &id);
+        cfg.auto_reconnect = false;
+        runner.configure(cfg);
+        runner.connect().unwrap();
+        let (end, logged) = until(&runner, &signal, ended);
+        let (Event::ConnError { reason, .. } | Event::Disconnected { reason, .. }) = &end else { panic!("{end:?}") };
+        assert!(reason.contains("connecting to 127.0.0.1:"), "the TCP target's error: {reason}");
+        assert!(logged.iter().any(|l| l.starts_with(&format!("websocket {url}: "))), "{logged:?}");
+        server.join().unwrap();
+    }
+
+    /// A domain with no host-meta at all (nothing answers HTTPS for it):
+    /// the lookup's failure is logged and the dial ends with the error of
+    /// the last TCP target, not the lookup's.
+    #[test]
+    fn a_domain_without_a_host_meta_ends_the_dial_with_the_tcp_error() {
+        let domain = "localhost";
+        let id = identity(domain);
+        let (runner, signal) = runner();
+        let mut cfg = config(domain, &id);
+        cfg.auto_reconnect = false;
+        runner.configure(cfg);
+        runner.connect().unwrap();
+        let (end, logged) = until(&runner, &signal, ended);
+        let (Event::ConnError { reason, .. } | Event::Disconnected { reason, .. }) = &end else { panic!("{end:?}") };
+        assert!(reason.contains("connecting to 127.0.0.1:"), "the TCP target's error: {reason}");
+        assert!(logged.iter().any(|l| l.starts_with("XEP-0156: ")), "{logged:?}");
+    }
+
+    /// The server answers the header with its features and `<proceed/>` in
+    /// one go and resets the connection: whichever of the `<starttls/>`
+    /// write, the upgrade or the handshake meets the reset, the connection
+    /// ends there as the I/O error it is, unencrypted.
+    #[test]
+    fn a_reset_right_after_proceed_ends_the_connection_as_an_io_error() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut tcp, _) = l.accept().unwrap();
+            // The client's header has arrived; it stays unread, so the
+            // close below is a reset.
+            tcp.peek(&mut [0u8; 1]).unwrap();
+            tcp.write_all(
+                b"<?xml version='1.0'?><stream:stream xmlns='jabber:client' \
+                  xmlns:stream='http://etherx.jabber.org/streams' id='s1' from='example.test' version='1.0'>\
+                  <stream:features><starttls xmlns='urn:ietf:params:xml:ns:xmpp-tls'><required/></starttls>\
+                  </stream:features><proceed xmlns='urn:ietf:params:xml:ns:xmpp-tls'/>",
+            )
+            .unwrap();
+            drop(tcp);
+        });
+        let (runner, signal) = runner();
+        let mut cfg = Config::new("example.test", Endpoint::StartTls { host: "127.0.0.1".into(), port }, Credentials::new("me", "secret"));
+        cfg.auto_reconnect = false;
+        runner.configure(cfg);
+        runner.connect().unwrap();
+        server.join().unwrap();
+        let (end, logged) = until(&runner, &signal, ended);
+        let (Event::ConnError { reason, .. } | Event::Disconnected { reason, .. }) = &end else { panic!("{end:?}") };
+        assert!(reason.starts_with("io: ") && !reason.contains("tls"), "{reason}: {logged:?}");
+        assert!(!runner.status().encrypted);
+    }
+
+    /// The host closes while the thread is between its writes and its wait,
+    /// and the server has reset the WebSocket meanwhile: the connection is
+    /// already the runner's past, the footer the close left in the inbox
+    /// cannot be written, and the thread lets the socket go at once rather
+    /// than wait for an answer to a footer that never went out.
+    #[cfg(unix)]
+    #[test]
+    fn a_footer_left_for_a_websocket_the_server_reset_is_given_up() {
+        let domain = "finish.test";
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let (reset_tx, reset_rx) = std::sync::mpsc::channel::<()>();
+        let server = std::thread::spawn(move || {
+            let (tcp, _) = l.accept().unwrap();
+            let mut ws = tungstenite::accept_hdr(
+                tcp,
+                |_req: &tungstenite::handshake::server::Request, mut res: tungstenite::handshake::server::Response| {
+                    res.headers_mut()
+                        .insert("Sec-WebSocket-Protocol", tungstenite::http::HeaderValue::from_static("xmpp"));
+                    Ok(res)
+                },
+            )
+            .unwrap();
+            ws.read().unwrap();
+            for frame in [
+                format!("<open xmlns='urn:ietf:params:xml:ns:xmpp-framing' from='{domain}' id='s1' version='1.0'/>"),
+                "<stream:features xmlns:stream='http://etherx.jabber.org/streams'/>".to_owned(),
+            ] {
+                ws.send(tungstenite::Message::Text(frame.into())).unwrap();
+            }
+            // A linger of zero: the close is a reset, not a FIN.
+            reset_rx.recv().unwrap();
+            let linger = libc::linger { l_onoff: 1, l_linger: 0 };
+            // SAFETY: setsockopt on a socket we own, from a valid struct of
+            // the size given.
+            let set = unsafe {
+                libc::setsockopt(
+                    std::os::fd::AsRawFd::as_raw_fd(ws.get_ref()),
+                    libc::SOL_SOCKET,
+                    libc::SO_LINGER,
+                    (&linger as *const libc::linger).cast(),
+                    core::mem::size_of::<libc::linger>() as libc::socklen_t,
+                )
+            };
+            assert_eq!(set, 0);
+        });
+        let (runner, signal) = runner();
+        let url = format!("ws://127.0.0.1:{port}/xmpp-websocket");
+        let mut cfg = Config::new(domain, Endpoint::WebSocket { url }, Credentials::new("me", "secret"));
+        cfg.mode = crate::stream::Mode::Bare;
+        cfg.allow_plain = true;
+        cfg.auto_reconnect = false;
+        runner.configure(cfg);
+        runner.connect().unwrap();
+        let (ready, _) = until(&runner, &signal, ended);
+        assert!(matches!(ready, Event::Ready { .. }), "{ready:?}");
+
+        let (arrived_tx, arrived_rx) = std::sync::mpsc::channel();
+        let (go_tx, go_rx) = std::sync::mpsc::channel();
+        *PAUSE.lock().unwrap() = Some(Pause { domain: domain.to_owned(), arrived: arrived_tx, go: go_rx });
+        runner.send("<message xmlns='jabber:client' to='you@finish.test' id='m1'/>".parse().unwrap());
+        arrived_rx.recv_timeout(T).expect("the thread's next pass");
+        reset_tx.send(()).unwrap();
+        server.join().unwrap();
+        // The reset lands; then the host closes, and the thread goes on.
+        std::thread::sleep(Duration::from_millis(100));
+        runner.close();
+        go_tx.send(()).unwrap();
+        // Nothing comes of the connection after the close: no error for a
+        // write the runner had already left behind.
+        std::thread::sleep(Duration::from_millis(200));
+        let after: Vec<Event> = std::iter::from_fn(|| runner.next_event()).collect();
+        assert!(matches!(after.as_slice(), [Event::State("disconnected")]), "{after:?}");
+        assert_eq!(runner.status().state, "disconnected");
     }
 }

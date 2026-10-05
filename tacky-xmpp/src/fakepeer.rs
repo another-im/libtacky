@@ -2022,3 +2022,74 @@ fn split_gs2(s: &str) -> Option<(&str, &str)> {
     }
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn identity() -> PeerIdentity {
+        let params = rcgen::CertificateParams::new(vec!["localhost".to_string()]).unwrap();
+        let key = rcgen::KeyPair::generate().unwrap();
+        let cert = params.self_signed(&key).unwrap();
+        PeerIdentity { cert_der: cert.der().to_vec(), key_der: key.serialize_der() }
+    }
+
+    /// The instant of a STARTTLS swap: no socket under it to bound, shut,
+    /// read, write, bind a channel to or upgrade again -- each says so, or
+    /// is a no-op, and a refused upgrade leaves it as it was.
+    #[test]
+    fn mid_upgrade_the_peer_socket_has_nothing_under_it() {
+        let mut s = PeerSock::Swapping;
+        assert!(s.tcp().is_none() && s.tls().is_none());
+        s.set_read_timeout(Some(Duration::from_millis(1)));
+        s.shutdown();
+        assert!(s.ht_binding("HT-SHA-256-EXPR", &PeerConfig::default()).is_none());
+        assert_eq!(s.read(&mut Vec::new()).err().unwrap().to_string(), "socket mid-upgrade");
+        assert_eq!(s.write_all(b"<x/>").unwrap_err().to_string(), "socket mid-upgrade");
+        assert_eq!(s.upgrade_tls(&identity(), false).unwrap_err().to_string(), "not a plain socket");
+        assert!(matches!(s, PeerSock::Swapping));
+    }
+
+    /// Once the client's Close has been read, every later read is the end
+    /// of the stream: the closing handshake's own end, then a socket
+    /// tungstenite already calls closed.
+    #[test]
+    fn every_read_after_the_clients_close_is_the_end() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("ws://127.0.0.1:{}/", l.local_addr().unwrap().port());
+        let client = thread::spawn(move || {
+            let (mut ws, _) = tungstenite::connect(url).unwrap();
+            ws.close(None).unwrap();
+            while ws.read().is_ok() {}
+        });
+        let (tcp, _) = l.accept().unwrap();
+        let mut s = PeerSock::Ws(Box::new(tungstenite::accept(ByteSock::Plain(tcp)).unwrap()));
+        for _ in 0..3 {
+            let e = s.read(&mut Vec::new()).err().unwrap();
+            assert_eq!(e.kind(), std::io::ErrorKind::UnexpectedEof, "{e}");
+        }
+        drop(s);
+        client.join().unwrap();
+    }
+
+    /// What the peer makes of OAuth initial responses that are not what
+    /// Prosody or ejabberd would accept: an OAUTHBEARER message without
+    /// its terminator, without a key-value part or without `auth=`, an
+    /// X-OAUTH2 one for another user, and an X-OAUTH2 token it does not
+    /// know (refused, where OAUTHBEARER would answer with a challenge).
+    #[test]
+    fn oauth_messages_the_peer_does_not_accept_are_refused() {
+        let cfg = PeerConfig { oauth_tokens: vec!["good".into()], ..PeerConfig::default() };
+        let (tx, rx) = mpsc::channel();
+        let verdict = |mechanism: &str, initial: &[u8]| check_oauth(&cfg, mechanism, initial, &tx);
+        assert!(matches!(verdict("OAUTHBEARER", b"n,,\x01auth=Bearer good\x01"), OAuthVerdict::Refused));
+        assert!(matches!(verdict("OAUTHBEARER", b"n,,\x01\x01"), OAuthVerdict::Refused));
+        assert!(matches!(verdict("OAUTHBEARER", b"n,,\x01host=example.test\x01\x01"), OAuthVerdict::Refused));
+        assert!(matches!(verdict("X-OAUTH2", b"\0someone-else\0good"), OAuthVerdict::Refused));
+        assert!(rx.try_recv().is_err(), "nothing the peer could read was reported");
+        assert!(matches!(verdict("X-OAUTH2", b"\0me\0stale"), OAuthVerdict::Refused));
+        assert!(matches!(rx.try_recv(), Ok(PeerEvent::OAuth { token, .. }) if token == "stale"));
+        assert!(matches!(verdict("X-OAUTH2", b"\0me\0good"), OAuthVerdict::Ok));
+        assert!(matches!(verdict("OAUTHBEARER", b"n,a=me,\x01auth=Bearer stale\x01\x01"), OAuthVerdict::Challenge(_)));
+    }
+}

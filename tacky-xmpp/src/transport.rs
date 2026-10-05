@@ -1188,6 +1188,55 @@ mod cov_tests {
         h.join().unwrap();
     }
 
+    /// RFC 9110 §7.2: the `Host` of the handshake carries the port only
+    /// when it is not the scheme's own, so a proxy routing on the header
+    /// sees the name it was configured with.
+    #[test]
+    fn the_host_header_names_a_port_only_when_it_is_not_the_schemes_default() {
+        use super::ws_host_header;
+        assert_eq!(ws_host_header("wss://chat.example.test/ws").unwrap(), "chat.example.test");
+        assert_eq!(ws_host_header("wss://chat.example.test:443/ws").unwrap(), "chat.example.test");
+        assert_eq!(ws_host_header("ws://chat.example.test:80/ws").unwrap(), "chat.example.test");
+        assert_eq!(ws_host_header("ws://chat.example.test:443/ws").unwrap(), "chat.example.test:443");
+        assert_eq!(ws_host_header("wss://chat.example.test:5281/ws").unwrap(), "chat.example.test:5281");
+        assert!(io_msg(ws_host_header("/no/host")).contains("has no host"));
+    }
+
+    /// A `ws://` link says what it is and where it goes, and has no TLS to
+    /// report: no version, no cipher, no binding of any kind.
+    #[test]
+    fn a_plain_websocket_link_names_its_peer_and_no_tls() {
+        let (url, h) = ws_server(|ws| {
+            let _ = ws.read();
+        });
+        let mut t = ws_client(&url);
+        let l = t.link();
+        assert_eq!((l.transport, l.host.as_str()), ("websocket", "127.0.0.1"));
+        assert_eq!(l.port, url.split(':').nth(2).and_then(|p| p.split('/').next()).unwrap().parse::<u16>().unwrap());
+        assert!(l.tls_version.is_empty() && l.cipher.is_empty(), "{l:?}");
+        assert!(matches!(t.channel_binding(), sasl::common::ChannelBinding::Unsupported));
+        assert!(t.tls12_exporter().is_none() && t.tls_server_end_point().is_none());
+        t.shutdown();
+        h.join().unwrap();
+    }
+
+    /// The Pong owed for a Ping cannot be written (our side of the socket
+    /// is shut for writing): that is the transport failing, reported as
+    /// the I/O error it is, not a frame that moved the socket.
+    #[test]
+    fn a_pong_that_cannot_be_written_is_an_io_error() {
+        let (url, h) = ws_server(|ws| {
+            ws.send(tungstenite::Message::Ping(b"keepalive".to_vec().into())).unwrap();
+            let _ = ws.read();
+        });
+        let mut t = ws_client(&url);
+        t.tcp().unwrap().shutdown(std::net::Shutdown::Write).unwrap();
+        let r = t.read(&mut Vec::new());
+        assert!(matches!(&r, Err(Error::Io(m)) if m.contains("pipe")), "{r:?}");
+        t.shutdown();
+        h.join().unwrap();
+    }
+
     #[test]
     fn reading_again_after_the_server_closed_is_still_the_end() {
         let (url, h) = ws_server(|ws| {
