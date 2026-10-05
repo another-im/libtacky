@@ -19,7 +19,8 @@
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use tacky_xmpp::auth::Credentials;
+use tacky_xmpp::auth::{Credentials, FastToken};
+use tacky_xmpp::certtrust::{CertOverride, fingerprint};
 use tacky_xmpp::fakepeer::{
     FakePeer, PeerCmd, PeerConfig, PeerEvent, PeerIdentity, PeerTransport,
 };
@@ -80,6 +81,11 @@ impl Harness {
     }
 
     fn connect(&self, endpoint: Endpoint, trust: TlsTrust) {
+        self.connect_with(endpoint, trust, |_| ());
+    }
+
+    /// [`Harness::connect`], with `edit` applied to the config last.
+    fn connect_with(&self, endpoint: Endpoint, trust: TlsTrust, edit: impl FnOnce(&mut Config)) {
         // The domain is `localhost` throughout: it is what the header says, what
         // the certificate names, and what rustls checks, and keeping the three
         // the same is the point of the exercise.
@@ -97,6 +103,7 @@ impl Harness {
         cfg.mode = Mode::Client;
         cfg.tls_trust = trust;
         cfg.backoff = vec![Duration::from_millis(100)];
+        edit(&mut cfg);
         self.runner.configure(cfg);
         self.runner.connect().unwrap();
     }
@@ -540,4 +547,172 @@ fn a_certificate_for_another_name_is_refused() {
         "a certificate for another name must not connect"
     );
     assert!(!h.runner.status().ready);
+}
+
+// -- a certificate accepted by an exception: channel-bound mechanisms only --
+//
+// The user's 7-day exception accepts any certificate that fails
+// verification on its host -- an attacker's own self-signed one as readily
+// as the lapsed one the user looked at. Such a peer does not need to relay
+// anything: offered PLAIN alone it would be sent the password, offered
+// OAUTHBEARER the token, offered SCRAM without -PLUS a proof over a salt it
+// chose. On such a stream only a mechanism bound to the channel is used.
+
+/// The exception for `localhost`, an hour left, and as the only extra root a
+/// certificate the peer does not present, so its own fails verification and
+/// is let through by the exception alone.
+fn under_exception() -> TlsTrust {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    TlsTrust {
+        extra_roots: vec![identity().cert_der],
+        overrides: vec![CertOverride { host: "localhost".into(), sha256: None, ignore_until: Some(now + 3600) }],
+        ..Default::default()
+    }
+}
+
+/// A peer on `transport` listing these password mechanisms.
+fn offering(transport: PeerTransport, id: &PeerIdentity, mechanisms: Option<&[&str]>) -> PeerConfig {
+    PeerConfig {
+        password_mechanisms: mechanisms.map(|m| m.iter().map(|s| s.to_string()).collect()),
+        ..peer_config(transport, id)
+    }
+}
+
+fn endpoint(transport: PeerTransport, port: u16) -> Endpoint {
+    match transport {
+        PeerTransport::StartTls => Endpoint::StartTls { host: "localhost".into(), port },
+        _ => Endpoint::DirectTls { host: "localhost".into(), port },
+    }
+}
+
+/// The authentication failed, saying it was the exception.
+fn expect_refused_for_the_exception(h: &Harness) {
+    match h.next_matching(Harness::terminal) {
+        Some(Event::AuthError { reason, .. }) => {
+            assert!(reason.contains("accepted only by an exception"), "{reason}");
+        }
+        other => panic!("expected an AuthError for the exception, got {other:?}"),
+    }
+    assert!(!h.runner.status().ready);
+}
+
+/// No `<auth/>` reached the peer at all.
+fn nothing_sent(h: &Harness) {
+    let auth = h.peer.wait_for(Duration::from_millis(300), |e| matches!(e, PeerEvent::Auth { .. } | PeerEvent::Scram { .. }));
+    assert!(auth.is_none(), "the peer was sent {auth:?}");
+}
+
+#[test]
+fn a_peer_trusted_by_an_exception_that_offers_only_plain_is_not_sent_the_password() {
+    for transport in [PeerTransport::DirectTls, PeerTransport::StartTls] {
+        let id = identity();
+        let h = Harness::new(offering(transport, &id, Some(&["PLAIN"])));
+        h.connect(endpoint(transport, h.peer.addr.port()), under_exception());
+        expect_refused_for_the_exception(&h);
+        nothing_sent(&h);
+    }
+}
+
+#[test]
+fn a_peer_trusted_by_an_exception_that_offers_scram_without_plus_gets_no_proof() {
+    let id = identity();
+    let h = Harness::new(offering(PeerTransport::DirectTls, &id, Some(&["SCRAM-SHA-256"])));
+    h.connect(endpoint(PeerTransport::DirectTls, h.peer.addr.port()), under_exception());
+    expect_refused_for_the_exception(&h);
+    nothing_sent(&h);
+}
+
+#[test]
+fn a_peer_trusted_by_an_exception_that_offers_an_oauth_mechanism_is_not_sent_the_token() {
+    let id = identity();
+    let h = Harness::new(PeerConfig {
+        offer_oauth: vec!["OAUTHBEARER".into(), "X-OAUTH2".into()],
+        oauth_tokens: vec!["the-token".into()],
+        ..offering(PeerTransport::DirectTls, &id, Some(&[]))
+    });
+    h.connect_with(endpoint(PeerTransport::DirectTls, h.peer.addr.port()), under_exception(), |cfg| {
+        cfg.creds.password = String::new();
+        cfg.creds.oauth_token = Some("the-token".into());
+    });
+    expect_refused_for_the_exception(&h);
+    nothing_sent(&h);
+}
+
+/// The same exception, and a server offering -PLUS: the login is bound to
+/// this channel, so it goes ahead.
+#[test]
+fn a_peer_trusted_by_an_exception_that_offers_scram_plus_is_signed_in_to_bound() {
+    let id = identity();
+    let h = Harness::new(peer_config(PeerTransport::DirectTls, &id));
+    h.connect(endpoint(PeerTransport::DirectTls, h.peer.addr.port()), under_exception());
+    assert_eq!(h.expect_ready().as_deref(), Some("me@localhost/desk"));
+    match h.peer.wait_for(T, |e| matches!(e, PeerEvent::Scram { .. })) {
+        Some(PeerEvent::Scram { binding }) => assert_eq!(binding.as_deref(), Some("tls-exporter")),
+        other => panic!("expected a SCRAM exchange, got {other:?}"),
+    }
+    assert_eq!(h.runner.status().link.sasl_mechanism, "SCRAM-SHA-256-PLUS");
+}
+
+/// FAST under an exception: a token bound to the channel (`-EXPR`) is
+/// presented; a `-NONE` one, whose proof is the same bytes every time, is
+/// not, and the password is proved with -PLUS instead.
+#[test]
+fn a_peer_trusted_by_an_exception_gets_a_bound_fast_token_and_never_a_none_one() {
+    for (mechanism, presented) in [("HT-SHA-256-EXPR", true), ("HT-SHA-256-NONE", false)] {
+        let id = identity();
+        let h = Harness::new(PeerConfig {
+            offer_sasl2: true,
+            offer_fast: true,
+            fast_tokens: vec!["the-token".into()],
+            ..peer_config(PeerTransport::DirectTls, &id)
+        });
+        h.connect_with(endpoint(PeerTransport::DirectTls, h.peer.addr.port()), under_exception(), |cfg| {
+            cfg.creds.fast_token = Some(FastToken::new("the-token", mechanism));
+        });
+        let jid = h.expect_ready().unwrap_or_default();
+        assert!(jid.starts_with("me@localhost/"), "{mechanism}: {jid}");
+        match h.peer.wait_for(T, |e| matches!(e, PeerEvent::Sasl2 { .. })) {
+            Some(PeerEvent::Sasl2 { mechanism: used, fast, request_token, .. }) => {
+                assert_eq!(fast, presented, "{mechanism}: {used}");
+                assert_eq!(used, if presented { mechanism } else { "SCRAM-SHA-256-PLUS" });
+                assert_ne!(request_token.as_deref(), Some("HT-SHA-256-NONE"), "no -NONE token is asked for here");
+            }
+            other => panic!("expected a SASL2 login, got {other:?}"),
+        }
+    }
+}
+
+/// A pin names one exact certificate, whose key the handshake proves the
+/// peer holds: it is trusted as a CA-verified certificate is, and SCRAM
+/// without -PLUS is used as there.
+#[test]
+fn a_pinned_certificate_is_not_held_to_channel_bound_mechanisms() {
+    let id = identity();
+    let h = Harness::new(offering(PeerTransport::DirectTls, &id, Some(&["SCRAM-SHA-256"])));
+    let trust = TlsTrust {
+        extra_roots: vec![identity().cert_der],
+        overrides: vec![CertOverride { host: "localhost".into(), sha256: Some(fingerprint(&id.cert_der)), ignore_until: None }],
+        ..Default::default()
+    };
+    h.connect(endpoint(PeerTransport::DirectTls, h.peer.addr.port()), trust);
+    assert_eq!(h.expect_ready().as_deref(), Some("me@localhost/desk"));
+    assert_eq!(h.runner.status().link.sasl_mechanism, "SCRAM-SHA-256");
+}
+
+/// A certificate that verifies: a server offering only PLAIN still gets
+/// PLAIN on the encrypted stream, as before.
+#[test]
+fn a_verified_peer_that_offers_only_plain_still_gets_plain() {
+    let id = identity();
+    let h = Harness::new(offering(PeerTransport::DirectTls, &id, Some(&["PLAIN"])));
+    h.connect(
+        endpoint(PeerTransport::DirectTls, h.peer.addr.port()),
+        TlsTrust { extra_roots: vec![id.cert_der.clone()], ..Default::default() },
+    );
+    assert_eq!(h.expect_ready().as_deref(), Some("me@localhost/desk"));
+    assert!(matches!(
+        h.peer.wait_for(T, |e| matches!(e, PeerEvent::Auth { .. })),
+        Some(PeerEvent::Auth { mechanism }) if mechanism == "PLAIN"
+    ));
+    exchange(&h);
 }

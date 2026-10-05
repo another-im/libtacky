@@ -25,9 +25,9 @@
 //! one included, gets the RFC 7628 JSON challenge naming
 //! [`OAUTH_DISCOVERY_URL`], then `<failure/>` -- and ejabberd's `X-OAUTH2`.
 //!
-//! It is deliberately small and literal. It does not do PLAIN (the client
-//! refuses PLAIN in the clear anyway), and it answers one connection at a
-//! time.
+//! It is deliberately small and literal. It does PLAIN only when a test
+//! lists it ([`PeerConfig::password_mechanisms`]), and it answers one
+//! connection at a time.
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -221,6 +221,14 @@ pub struct PeerConfig {
     pub offer_oauth: Vec<String>,
     /// The OAuth access tokens the peer accepts for its one account.
     pub oauth_tokens: Vec<String>,
+    /// The password mechanisms to list, in the RFC 6120 list and the SASL2
+    /// one alike, in place of `SCRAM-SHA-256` and (on TLS) its `-PLUS`: a
+    /// server that offers `PLAIN` alone, say, or SCRAM without `-PLUS`. An
+    /// RFC 6120 `<auth/>` for a password mechanism not listed is refused
+    /// with `<invalid-mechanism/>`, and `PLAIN`, when listed, is played
+    /// there: the password checked, `<success/>` for the right one. `None`,
+    /// the default, offers SCRAM as always.
+    pub password_mechanisms: Option<Vec<String>>,
 }
 
 impl Default for PeerConfig {
@@ -253,6 +261,7 @@ impl Default for PeerConfig {
             offer_upgrades: Vec::new(),
             offer_oauth: Vec::new(),
             oauth_tokens: Vec::new(),
+            password_mechanisms: None,
         }
     }
 }
@@ -314,6 +323,12 @@ pub enum PeerEvent {
         count: Option<u32>,
         /// A FAST token was requested, for this mechanism.
         request_token: Option<String>,
+    },
+    /// The client sent an RFC 6120 `<auth/>`, for this mechanism, whatever
+    /// became of it.
+    Auth {
+        /// The mechanism attribute.
+        mechanism: String,
     },
     /// The client presented an OAuth token, over SASL2 or RFC 6120 SASL.
     OAuth {
@@ -850,8 +865,8 @@ fn serve_one(
                             // seeing it offered would have nothing to bind.
                             let plus = sock.tls().is_some();
                             feats.push_str(&format!(
-                                "<mechanisms xmlns='{NS_SASL}'>{}<mechanism>SCRAM-SHA-256</mechanism>{}</mechanisms>",
-                                scram_plus_mechanism(plus),
+                                "<mechanisms xmlns='{NS_SASL}'>{}{}</mechanisms>",
+                                password_mechanisms(&shared.cfg, plus),
                                 oauth_mechanisms(&shared.cfg)
                             ));
                             if shared.cfg.offer_sasl2 {
@@ -957,7 +972,31 @@ fn serve_one(
                                 continue;
                             }
                             let mechanism = el.attr("mechanism").unwrap_or("");
-                            if shared.cfg.offer_oauth.iter().any(|m| m == mechanism) {
+                            let _ = events.send(PeerEvent::Auth { mechanism: mechanism.to_owned() });
+                            let oauth = shared.cfg.offer_oauth.iter().any(|m| m == mechanism);
+                            if let Some(listed) = &shared.cfg.password_mechanisms {
+                                if !oauth && !listed.iter().any(|m| m == mechanism) {
+                                    out!(format!("<failure xmlns='{NS_SASL}'><invalid-mechanism/></failure>"));
+                                    continue;
+                                }
+                                if mechanism == "PLAIN" {
+                                    // [authzid] NUL authcid NUL password.
+                                    let initial = BASE64_STANDARD.decode(el.text().trim()).unwrap_or_default();
+                                    let mut parts = initial.split(|b| *b == 0).skip(1);
+                                    let right = parts.next() == Some(shared.cfg.username.as_bytes())
+                                        && parts.next() == Some(shared.cfg.password.as_bytes());
+                                    if right {
+                                        out!(format!("<success xmlns='{NS_SASL}'/>"));
+                                        let _ = events.send(PeerEvent::Authenticated);
+                                        reader.reset();
+                                        phase = Phase::AuthDone;
+                                        break;
+                                    }
+                                    out!(format!("<failure xmlns='{NS_SASL}'><not-authorized/></failure>"));
+                                    continue;
+                                }
+                            }
+                            if oauth {
                                 let initial = BASE64_STANDARD.decode(el.text().trim()).unwrap_or_default();
                                 match check_oauth(&shared.cfg, mechanism, &initial, events) {
                                     OAuthVerdict::Ok => {
@@ -1664,11 +1703,20 @@ fn sasl2_feature(cfg: &PeerConfig, plus: bool) -> String {
         ));
     }
     format!(
-        "<authentication xmlns='{NS_SASL2}'>{}<mechanism>SCRAM-SHA-256</mechanism>{}{upgrades}\
+        "<authentication xmlns='{NS_SASL2}'>{}{}{upgrades}\
          <inline>{inline}</inline></authentication>",
-        scram_plus_mechanism(plus),
+        password_mechanisms(cfg, plus),
         oauth_mechanisms(cfg)
     )
+}
+
+/// The password `<mechanism/>`s: [`PeerConfig::password_mechanisms`] as
+/// listed, or `-PLUS` (where there is a channel to bind) and SCRAM-SHA-256.
+fn password_mechanisms(cfg: &PeerConfig, plus: bool) -> String {
+    match &cfg.password_mechanisms {
+        Some(listed) => listed.iter().map(|m| format!("<mechanism>{m}</mechanism>")).collect(),
+        None => format!("{}<mechanism>SCRAM-SHA-256</mechanism>", scram_plus_mechanism(plus)),
+    }
 }
 
 /// The `<mechanism/>`s for [`PeerConfig::offer_oauth`].

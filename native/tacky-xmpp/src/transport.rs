@@ -38,6 +38,11 @@ pub struct Transport {
     domain: String,
     /// The host and port dialled, for [`Transport::link`].
     peer: (String, u16),
+    /// Raised by this connection's verifier when its certificate was
+    /// accepted only by an exception ([`crate::certtrust::ExceptionFlag`]).
+    excepted: crate::certtrust::ExceptionFlag,
+    /// TLS came through STARTTLS, not before the first XMPP byte.
+    upgraded: bool,
 }
 
 impl core::fmt::Debug for Transport {
@@ -201,6 +206,13 @@ const ANDROID_CA_DIRS: &[&str] = &[
 /// under the transfers' HTTP), which clones it to set ALPN: one set of roots
 /// for the XMPP connection and the transfers alike.
 pub fn tls_config(trust: &TlsTrust) -> Result<Arc<rustls::ClientConfig>, Error> {
+    tls_config_flagged(trust, crate::certtrust::ExceptionFlag::default())
+}
+
+/// [`tls_config`], its verifier raising `excepted` when a certificate is
+/// accepted by an exception: one flag per XMPP connection, which the
+/// stream reads to keep to mechanisms bound to the channel.
+fn tls_config_flagged(trust: &TlsTrust, excepted: crate::certtrust::ExceptionFlag) -> Result<Arc<rustls::ClientConfig>, Error> {
     let mut roots = platform_roots().clone();
     for der in &trust.extra_roots {
         roots
@@ -213,7 +225,8 @@ pub fn tls_config(trust: &TlsTrust) -> Result<Arc<rustls::ClientConfig>, Error> 
     let webpki = rustls::client::WebPkiServerVerifier::builder(Arc::new(roots))
         .build()
         .map_err(|e| Error::Io(format!("tls verifier: {e}")))?;
-    let verifier = crate::certtrust::TrustingVerifier::new(webpki, trust.overrides.clone(), trust.rejected.clone());
+    let verifier = crate::certtrust::TrustingVerifier::new(webpki, trust.overrides.clone(), trust.rejected.clone())
+        .with_exception_flag(excepted);
     let mut config = rustls::ClientConfig::builder()
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(verifier))
@@ -272,10 +285,16 @@ fn platform_roots() -> &'static rustls::RootCertStore {
 /// behind a 443 multiplexer (sslh, nginx `ssl_preread`, the servers' own
 /// ALPN routing) that would otherwise hand the stream to HTTPS. STARTTLS
 /// says nothing, as before.
-fn wrap_tls(tcp: TcpStream, domain: &str, trust: &TlsTrust, direct: bool) -> Result<Box<Tls>, Error> {
+fn wrap_tls(
+    tcp: TcpStream,
+    domain: &str,
+    trust: &TlsTrust,
+    direct: bool,
+    excepted: &crate::certtrust::ExceptionFlag,
+) -> Result<Box<Tls>, Error> {
     let name = ServerName::try_from(domain.to_owned())
         .map_err(|e| Error::Io(format!("bad server name {domain:?}: {e}")))?;
-    let mut config = tls_config(trust)?;
+    let mut config = tls_config_flagged(trust, excepted.clone())?;
     if direct {
         let mut c = (*config).clone();
         c.alpn_protocols = vec![ALPN_XMPP_CLIENT.to_vec()];
@@ -379,7 +398,7 @@ pub fn discover_websocket_at(
     let tcp = try_each(host, port, &addrs, HOST_META_TIMEOUT, trace)?;
     tcp.set_read_timeout(Some(HOST_META_TIMEOUT))?;
     tcp.set_write_timeout(Some(HOST_META_TIMEOUT))?;
-    let mut tls = wrap_tls(tcp, domain, &trust, false)?;
+    let mut tls = wrap_tls(tcp, domain, &trust, false, &Default::default())?;
     // An I/O failure that the verifier's refusal caused says so, with the
     // facts the slot holds; the runner logs it, and that is all it is for.
     let failed = |e: std::io::Error| match trust.rejected.take() {
@@ -470,6 +489,7 @@ impl Transport {
         dialled: &dyn Fn(&TcpStream),
     ) -> Result<Self, Error> {
         let peer: (String, u16);
+        let excepted = crate::certtrust::ExceptionFlag::default();
         let inner = match endpoint {
             // The runner resolves this into the two kinds below before it
             // dials (`srv::resolve`); a transport has nothing to look up with.
@@ -488,7 +508,7 @@ impl Transport {
                 peer = (host.clone(), *port);
                 let tcp = dial(host, *port, trace)?;
                 dialled(&tcp);
-                Inner::Tls(wrap_tls(tcp, domain, trust, true)?)
+                Inner::Tls(wrap_tls(tcp, domain, trust, true, &excepted)?)
             }
             #[cfg(feature = "net")]
             Endpoint::WebSocket { url } => {
@@ -546,7 +566,7 @@ impl Transport {
                 tcp.set_read_timeout(Some(CONNECT_TIMEOUT))?;
                 tcp.set_write_timeout(Some(CONNECT_TIMEOUT))?;
                 let connector = if secure {
-                    tungstenite::Connector::Rustls(tls_config(trust)?)
+                    tungstenite::Connector::Rustls(tls_config_flagged(trust, excepted.clone())?)
                 } else {
                     tungstenite::Connector::Plain
                 };
@@ -589,6 +609,8 @@ impl Transport {
             inner,
             peer,
             domain: domain.to_owned(),
+            excepted,
+            upgraded: false,
         })
     }
 
@@ -682,7 +704,64 @@ impl Transport {
             self.inner = taken;
             return Err(Error::Negotiation("transport is already encrypted".into()));
         };
-        self.inner = Inner::Tls(wrap_tls(tcp, &self.domain, trust, false)?);
+        self.inner = Inner::Tls(wrap_tls(tcp, &self.domain, trust, false, &self.excepted)?);
+        self.upgraded = true;
+        Ok(())
+    }
+
+    /// Whether this connection's certificate was accepted only by a
+    /// time-limited exception, which accepts any certificate for its host
+    /// (see [`crate::certtrust::ExceptionFlag`]). Known once the handshake
+    /// is done; false before it, on a plain connection, for a certificate
+    /// that verified and for a pinned one.
+    pub fn accepted_by_exception(&self) -> bool {
+        self.excepted.get()
+    }
+
+    /// Whether the transport was TLS before the first XMPP byte (direct
+    /// TLS, `wss://`), rather than plain or upgraded by STARTTLS.
+    pub fn direct_tls(&self) -> bool {
+        self.is_encrypted() && !self.upgraded
+    }
+
+    /// Complete a pending TLS handshake now rather than on the first read
+    /// or write, each read and write bounded by `timeout`: for the SRV
+    /// walk, which moves to the next target when this one cannot finish
+    /// TLS. Nothing to do on a plain transport or a finished handshake.
+    ///
+    /// The error says whether the verifier refused the certificate
+    /// ([`HandshakeError::refused`]): that is a verdict on the domain, not
+    /// on one target, and the walk stops on it.
+    pub fn finish_handshake(&mut self, timeout: Duration) -> Result<(), HandshakeError> {
+        let Inner::Tls(tls) = &mut self.inner else { return Ok(()) };
+        let (host, port) = (&self.peer.0, self.peer.1);
+        let io = |e: std::io::Error| HandshakeError { error: Error::Io(format!("TLS with {host}:{port}: {e}")), refused: false };
+        tls.sock.set_read_timeout(Some(timeout)).map_err(io)?;
+        tls.sock.set_write_timeout(Some(timeout)).map_err(io)?;
+        while tls.conn.is_handshaking() {
+            let e = match tls.conn.complete_io(&mut tls.sock) {
+                Ok((0, 0)) => std::io::Error::from(std::io::ErrorKind::UnexpectedEof),
+                Ok(_) => continue,
+                Err(e) => e,
+            };
+            let refused = e
+                .get_ref()
+                .and_then(|i| i.downcast_ref::<rustls::Error>())
+                .is_some_and(|r| matches!(r, rustls::Error::InvalidCertificate(_)));
+            let error = match e.kind() {
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => {
+                    Error::Io(format!("TLS with {host}:{port}: no answer within {}s", timeout.as_secs()))
+                }
+                std::io::ErrorKind::UnexpectedEof => {
+                    Error::Io(format!("TLS with {host}:{port}: the server closed during the handshake"))
+                }
+                _ => Error::Io(format!("TLS with {host}:{port}: {e}")),
+            };
+            return Err(HandshakeError { error, refused });
+        }
+        // The stream itself waits with `poll` and the runner's deadlines.
+        tls.sock.set_read_timeout(None).map_err(io)?;
+        tls.sock.set_write_timeout(None).map_err(io)?;
         Ok(())
     }
 
@@ -798,6 +877,15 @@ impl Transport {
     pub fn write_all(&mut self, bytes: &[u8]) -> Result<(), Error> {
         write_raw(&mut self.inner, bytes)
     }
+}
+
+/// Why [`Transport::finish_handshake`] failed.
+#[derive(Debug)]
+pub struct HandshakeError {
+    /// What went wrong, for the log and the report.
+    pub error: Error,
+    /// The verifier refused the certificate.
+    pub refused: bool,
 }
 
 /// The exporter of a finished handshake, TLS 1.3 only (see
@@ -984,6 +1072,8 @@ mod cov_tests {
             inner,
             domain: "localhost".into(),
             peer: ("localhost".into(), 0),
+            excepted: Default::default(),
+            upgraded: false,
         }
     }
 
@@ -1009,7 +1099,7 @@ mod cov_tests {
         assert_eq!(format!("{t:?}"), "Transport { kind: \"plain\" }");
         assert_eq!(format!("{:?}", transport(Inner::Swapping)), "Transport { kind: \"swapping\" }");
         let (c, _s) = tcp_pair();
-        let tls = wrap_tls(c, "localhost", &TlsTrust::native(), false).unwrap();
+        let tls = wrap_tls(c, "localhost", &TlsTrust::native(), false, &Default::default()).unwrap();
         assert!(format!("{:?}", transport(Inner::Tls(tls))).contains("\"tls\""));
     }
 
@@ -1021,7 +1111,7 @@ mod cov_tests {
     fn direct_tls_offers_the_xmpp_client_alpn_and_starttls_does_not() {
         let hello = |direct: bool| {
             let (c, mut s) = tcp_pair();
-            let mut tls = wrap_tls(c, "localhost", &TlsTrust::native(), direct).unwrap();
+            let mut tls = wrap_tls(c, "localhost", &TlsTrust::native(), direct, &Default::default()).unwrap();
             tls.conn.write_tls(&mut tls.sock).unwrap();
             s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
             let mut buf = vec![0u8; 4096];
@@ -1099,7 +1189,7 @@ mod cov_tests {
     #[test]
     fn the_platform_roots_are_loaded_once_for_every_config() {
         let (c, _s) = tcp_pair();
-        drop(wrap_tls(c, "localhost", &TlsTrust::native(), true).unwrap());
+        drop(wrap_tls(c, "localhost", &TlsTrust::native(), true, &Default::default()).unwrap());
         let base = tls_config(&TlsTrust::native()).unwrap();
         for _ in 0..3 {
             let _ = tls_config(&TlsTrust::native()).unwrap();
@@ -1177,7 +1267,7 @@ mod cov_tests {
     #[should_panic(expected = "before the TLS handshake completed")]
     fn channel_binding_before_the_handshake_is_a_caller_bug() {
         let (c, _s) = tcp_pair();
-        let mut t = transport(Inner::Tls(wrap_tls(c, "localhost", &TlsTrust::native(), false).unwrap()));
+        let mut t = transport(Inner::Tls(wrap_tls(c, "localhost", &TlsTrust::native(), false, &Default::default()).unwrap()));
         let _ = t.channel_binding();
     }
 

@@ -30,6 +30,7 @@
 //! certificate is verified against (the XMPP domain; an HTTPS URL's host),
 //! ASCII case ignored.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use rustls::client::WebPkiServerVerifier;
@@ -104,6 +105,30 @@ impl RejectionSlot {
         if let Ok(mut g) = self.0.lock() {
             *g = Some(r);
         }
+    }
+}
+
+/// Set by a connection's verifier when the certificate it accepted was
+/// accepted only by a time-limited exception: the stream on that connection
+/// may then authenticate with a mechanism bound to the channel alone
+/// (`Stream::set_certificate_exception`). An exception accepts *any*
+/// certificate for its host, an attacker's own included, so on such a
+/// connection a mechanism that hands over the password or a bearer token
+/// (PLAIN, OAUTHBEARER, X-OAUTH2), or an unbound SCRAM proof over a salt
+/// and iteration count the peer chose, would go to whoever is on the path.
+/// One flag per connection, never shared between connections: a stale
+/// handshake on an abandoned dial must not be able to clear it.
+#[derive(Debug, Clone, Default)]
+pub struct ExceptionFlag(Arc<AtomicBool>);
+
+impl ExceptionFlag {
+    /// Whether the certificate was accepted by an exception.
+    pub fn get(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+
+    fn set(&self) {
+        self.0.store(true, Ordering::SeqCst);
     }
 }
 
@@ -201,12 +226,20 @@ pub struct TrustingVerifier {
     inner: Arc<WebPkiServerVerifier>,
     overrides: Vec<CertOverride>,
     slot: RejectionSlot,
+    excepted: ExceptionFlag,
 }
 
 impl TrustingVerifier {
     /// Wrap `inner`; a refusal no override answers is reported to `slot`.
     pub fn new(inner: Arc<WebPkiServerVerifier>, overrides: Vec<CertOverride>, slot: RejectionSlot) -> Self {
-        Self { inner, overrides, slot }
+        Self { inner, overrides, slot, excepted: ExceptionFlag::default() }
+    }
+
+    /// Raise `flag` when a certificate is accepted by an exception (see
+    /// [`ExceptionFlag`]).
+    pub fn with_exception_flag(mut self, flag: ExceptionFlag) -> Self {
+        self.excepted = flag;
+        self
     }
 }
 
@@ -225,13 +258,23 @@ impl ServerCertVerifier for TrustingVerifier {
         };
         let host = server_name.to_str().into_owned();
         let digest = fingerprint(end_entity.as_ref());
-        for o in self.overrides.iter().filter(|o| o.host.eq_ignore_ascii_case(&host)) {
-            if o.sha256 == Some(digest) {
-                return Ok(ServerCertVerified::assertion());
-            }
-            if o.ignore_until.is_some_and(|until| now.as_secs() < until) {
-                return Ok(ServerCertVerified::assertion());
-            }
+        let mine = || self.overrides.iter().filter(|o| o.host.eq_ignore_ascii_case(&host));
+        // A pin first, across all of the host's overrides, so that a pinned
+        // leaf is never counted as excepted because an exception entry came
+        // first. A pin does not raise the flag: it names one leaf, and the
+        // handshake signature (checked by `inner` as always) proves the peer
+        // holds that leaf's key, so a pinned connection is authenticated as
+        // well as a CA-verified one -- and the self-hosted servers that pins
+        // are for are the ones most likely to offer no `-PLUS`.
+        if mine().any(|o| o.sha256 == Some(digest)) {
+            return Ok(ServerCertVerified::assertion());
+        }
+        // An exception accepts whatever is presented, an attacker's
+        // certificate as readily as the lapsed one the user saw: the stream
+        // is told, and keeps to mechanisms bound to the channel.
+        if mine().any(|o| o.ignore_until.is_some_and(|until| now.as_secs() < until)) {
+            self.excepted.set();
+            return Ok(ServerCertVerified::assertion());
         }
         let info = parse_certificate(end_entity.as_ref());
         let self_signed = info.as_ref().is_some_and(|i| i.subject_der == i.issuer_der);
@@ -636,6 +679,28 @@ mod tests {
         let (v, slot) = verifier(None, vec![exc]);
         assert!(check(&v, &c.der, "chat.example", t).is_err(), "the end itself is outside it");
         assert_eq!(slot.take().unwrap().reason, "self_signed");
+    }
+
+    /// What the stream reads to keep to channel-bound mechanisms: raised by
+    /// an exception, by nothing else -- not by a certificate that verifies,
+    /// and not by a pin, even one listed after an exception for its host.
+    #[test]
+    fn only_an_exception_raises_the_exception_flag_and_a_pin_wins_over_one() {
+        let c = self_signed(&["chat.example"], |_| ());
+        let t = now();
+        let exc = CertOverride { host: "chat.example".into(), sha256: None, ignore_until: Some(t + 3600) };
+        let flagged = |v: TrustingVerifier, der: &[u8]| {
+            let flag = ExceptionFlag::default();
+            let v = v.with_exception_flag(flag.clone());
+            check(&v, der, "chat.example", t).unwrap();
+            flag.get()
+        };
+        assert!(flagged(verifier(None, vec![exc.clone()]).0, &c.der), "an exception decided it");
+        assert!(!flagged(verifier(None, vec![exc.clone(), pin("chat.example", &c.der)]).0, &c.der), "the pin decided it");
+        let other = self_signed(&["chat.example"], |_| ());
+        assert!(flagged(verifier(None, vec![pin("chat.example", &c.der), exc]).0, &other.der), "not the pinned leaf");
+        let (ca, leaf) = ca_and_leaf(&["chat.example"], |_| ());
+        assert!(!flagged(verifier(Some(&ca), vec![]).0, &leaf.der), "verified normally");
     }
 
     #[test]

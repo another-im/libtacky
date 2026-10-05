@@ -388,6 +388,54 @@ pub fn select_with(
     Err(Error::NoMechanism)
 }
 
+/// Why a stream whose certificate an exception accepted gets no mechanism
+/// that is not bound to the channel.
+pub const EXCEPTION_ONLY: &str =
+    "the server's certificate is accepted only by an exception; only a channel-bound mechanism is used on it";
+
+/// [`select_with`] on a stream whose certificate was accepted only by the
+/// user's time-limited exception (`certtrust`), which accepts *any*
+/// certificate for the host for a week -- an attacker's own as readily as
+/// the lapsed one the user looked at. Such a peer needs no relay: it offers
+/// `PLAIN` and is sent the password, or `OAUTHBEARER`/`X-OAUTH2` and is sent
+/// the token, or `SCRAM-*` without `-PLUS` and gets a proof over a salt and
+/// iteration count it chose, to crack at leisure. So only `SCRAM-*-PLUS`,
+/// bound to this very channel, is used: an attacker terminating TLS can
+/// neither answer it without the password nor relay it to the real server,
+/// whose channel differs. (A FAST token is presented under a bound `HT-*`
+/// mechanism by the stream before this is reached.) Everything else is an
+/// [`Error::Auth`] saying why. A pinned certificate is not such a stream:
+/// see `certtrust::ExceptionFlag`.
+pub fn select_bound(
+    offered: &[String],
+    creds: &Credentials,
+    channel_binding: ChannelBinding,
+    end_point: Option<&[u8]>,
+    cb_types: Option<&[String]>,
+    domain: &str,
+) -> Result<Box<dyn Mechanism + Send>, Error> {
+    let refused = |why: String| Error::Auth(format!("{EXCEPTION_ONLY}, and {why}"));
+    let plus: Vec<String> = offered.iter().filter(|m| m.starts_with("SCRAM-") && m.ends_with("-PLUS")).cloned().collect();
+    if plus.is_empty() {
+        let listed = if offered.is_empty() { "nothing".to_owned() } else { offered.join(", ") };
+        return Err(refused(format!("the server offers {listed}")));
+    }
+    if creds.password.is_empty() {
+        return Err(refused("no password is held to prove with SCRAM-PLUS".into()));
+    }
+    // The bearer token never goes out here, whatever is held: the password
+    // is proved instead, bound.
+    let password = Credentials { oauth_token: None, ..creds.clone() };
+    match select_with(&plus, &password, channel_binding, end_point, true, cb_types, domain) {
+        Ok(m) if m.name().ends_with("-PLUS") => Ok(m),
+        Ok(_) | Err(Error::NoMechanism) => Err(refused(format!(
+            "this stream has nothing to bind {} to",
+            plus.join(", ")
+        ))),
+        Err(e) => Err(e),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // SCRAM-*-PLUS bound to tls-server-end-point
 
@@ -1176,6 +1224,49 @@ mod tests {
         let mut m = select_with(&no_plus, &creds, ChannelBinding::None, Some(&hash), true, None, "").unwrap();
         assert_eq!(m.name(), "SCRAM-SHA-1");
         assert!(first_of(&mut m).starts_with("y,,"));
+    }
+
+    /// On a stream an exception let through, nothing that hands the peer
+    /// the password, a bearer token or an unbound SCRAM proof: PLAIN alone,
+    /// SCRAM without -PLUS (gs2 `y` or `n`), and the OAuth mechanisms are
+    /// refused with the reason; -PLUS bound to the exporter or to the end
+    /// point is used, and an OAuth token held beside a password is left
+    /// unsent for it. The same offers on an ordinary stream are unchanged.
+    #[test]
+    fn a_stream_an_exception_let_through_uses_only_scram_plus() {
+        let strs = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<String>>();
+        let ex = || ChannelBinding::TlsExporter(vec![1; 32]);
+        let hash = vec![9; 32];
+        let creds = Credentials::new("me", "pw");
+        let refused = |r: Result<Box<dyn Mechanism + Send>, Error>| match r {
+            Err(Error::Auth(e)) => assert!(e.starts_with(EXCEPTION_ONLY), "{e}"),
+            Err(e) => panic!("{e:?}"),
+            Ok(m) => panic!("{} was chosen", m.name()),
+        };
+        refused(select_bound(&strs(&["PLAIN"]), &creds, ex(), Some(&hash), None, ""));
+        refused(select_bound(&strs(&["SCRAM-SHA-256", "SCRAM-SHA-1", "PLAIN"]), &creds, ex(), Some(&hash), None, ""));
+        refused(select_bound(&[], &creds, ex(), Some(&hash), None, ""));
+        // -PLUS offered with nothing to bind it to (no exporter, no hash).
+        refused(select_bound(&strs(&["SCRAM-SHA-256-PLUS", "SCRAM-SHA-256"]), &creds, ChannelBinding::None, None, None, ""));
+        // TLS 1.2, the end point only and no types named: select_with
+        // would say `n`; here that is refused.
+        refused(select_bound(&strs(&["SCRAM-SHA-1-PLUS", "SCRAM-SHA-1"]), &creds, ChannelBinding::None, Some(&hash), None, ""));
+        let oauth = Credentials { oauth_token: Some("tok".into()), ..Credentials::new("me", "") };
+        refused(select_bound(&strs(&["OAUTHBEARER", "X-OAUTH2", "SCRAM-SHA-256"]), &oauth, ex(), None, None, ""));
+        refused(select_bound(&strs(&["OAUTHBEARER", "SCRAM-SHA-256-PLUS"]), &oauth, ex(), None, None, ""));
+
+        let both = strs(&["OAUTHBEARER", "SCRAM-SHA-256-PLUS", "SCRAM-SHA-256", "PLAIN"]);
+        let with_token = Credentials { oauth_token: Some("tok".into()), ..Credentials::new("me", "pw") };
+        let mut m = select_bound(&both, &with_token, ex(), Some(&hash), None, "").unwrap();
+        assert_eq!(m.name(), "SCRAM-SHA-256-PLUS");
+        assert!(String::from_utf8(m.initial()).unwrap().starts_with("p=tls-exporter,,"));
+        let endp = strs(&["tls-server-end-point"]);
+        let mut m = select_bound(&both, &creds, ChannelBinding::None, Some(&hash), Some(&endp), "").unwrap();
+        assert!(String::from_utf8(m.initial()).unwrap().starts_with("p=tls-server-end-point,,"));
+
+        // An ordinary stream: as before.
+        assert_eq!(select_with(&strs(&["PLAIN"]), &creds, ex(), Some(&hash), true, None, "").unwrap().name(), "PLAIN");
+        assert_eq!(select_with(&both, &with_token, ex(), Some(&hash), true, None, "").unwrap().name(), "OAUTHBEARER");
     }
 
     /// The end-point client's arithmetic is checked against RFC 7677's

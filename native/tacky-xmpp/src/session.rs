@@ -163,6 +163,12 @@ pub enum Input<'a> {
     /// The exporter of a TLS 1.2 connection, handed over with the others:
     /// only an `HT-SHA-256-EXPR` token already held is presented with it.
     Tls12Exporter(Vec<u8>),
+    /// The server's certificate was accepted only by a time-limited
+    /// exception, which accepts any certificate for its host: handed over
+    /// with the others, and the stream then authenticates with a mechanism
+    /// bound to the channel or not at all
+    /// ([`Stream::set_certificate_exception`]).
+    CertificateException,
     /// What the shell knows of the transport under the current connection:
     /// `transport`, `host`, `port`, `direct_tls`, `tls_version` and
     /// `cipher` of [`LinkInfo`] (the rest is the stream's and ignored here).
@@ -592,6 +598,12 @@ impl Session {
             Input::Tls12Exporter(exporter) => {
                 if let Some(s) = self.conn.as_mut().and_then(|c| c.stream.as_mut()) {
                     s.set_tls12_exporter(Some(exporter));
+                }
+                true
+            }
+            Input::CertificateException => {
+                if let Some(s) = self.conn.as_mut().and_then(|c| c.stream.as_mut()) {
+                    s.set_certificate_exception(true);
                 }
                 true
             }

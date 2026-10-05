@@ -702,6 +702,23 @@ impl Ctx {
 /// order, until one answers. The session's connect watchdog covers the whole
 /// walk: a domain with several dead targets is reported by it, not waited
 /// out one target at a time.
+///
+/// "Answers" is TLS up, not a TCP connect: an SRV target is secured inside
+/// the walk ([`secure`]), so one that takes the connection and then fails
+/// TLS -- 443 behind a middlebox that resets ClientHellos, a multiplexer
+/// that hands the stream to HTTPS, a 5222 that closes or never says
+/// `<proceed/>` -- is stepped over like one that refuses TCP, its error kept
+/// for the report should every target fail. Before, the first target to
+/// accept TCP ended the walk, its TLS failed later in the session, and the
+/// next attempt walked the same order to the same target: the STARTTLS
+/// target behind it and the host-meta fallback were never tried (XEP-0368
+/// §3, RFC 6120 §3.2.1). A certificate the verifier refuses is not stepped
+/// over: it is a verdict on the domain's name, not a fault of one target,
+/// and moving on to a target that happens to pass would hide from the user
+/// that someone presented a certificate for their server that does not
+/// verify. The walk ends there, the report in the account's slot, and the
+/// host is asked about it (`CertificateUntrusted`) as before.
+///
 /// Also says how the endpoint was found (`LinkInfo::endpoint_source`).
 fn dial_endpoint(ctx: &Ctx) -> Result<(Transport, &'static str), Error> {
     let cfg = &ctx.cfg;
@@ -738,17 +755,30 @@ fn dial_endpoint(ctx: &Ctx) -> Result<(Transport, &'static str), Error> {
     let dialled = |tcp: &TcpStream| ctx.publish(tcp);
     let mut last = None;
     for endpoint in &candidates {
-        match Transport::connect_with(endpoint, &cfg.domain, &cfg.tls_trust, &trace, &dialled) {
-            Ok(t) => {
-                ctx.log("info", format!("connected to {endpoint}"));
-                let source = if srv { "srv" } else { "manual" };
-                return Ok((t, source));
-            }
+        let mut t = match Transport::connect_with(endpoint, &cfg.domain, &cfg.tls_trust, &trace, &dialled) {
+            Ok(t) => t,
             Err(e) => {
                 ctx.log("debug", format!("{endpoint}: {e}"));
                 last = Some(e);
+                continue;
+            }
+        };
+        // A named endpoint has nothing to fall back to, and its TLS still
+        // runs in the session as it always did.
+        if srv {
+            if let Err(e) = secure(ctx, &mut t) {
+                t.shutdown();
+                ctx.log("debug", format!("{endpoint}: {}", e.error));
+                if e.refused {
+                    return Err(e.error);
+                }
+                last = Some(e.error);
+                continue;
             }
         }
+        ctx.log("info", format!("connected to {endpoint}"));
+        let source = if srv { "srv" } else { "manual" };
+        return Ok((t, source));
     }
     let last = last.unwrap_or_else(|| Error::Io(format!("{}: nothing to dial", cfg.domain)));
     // No TCP endpoint answered: the domain may still say
@@ -772,6 +802,83 @@ fn dial_endpoint(ctx: &Ctx) -> Result<(Transport, &'static str), Error> {
         }
     }
     Err(last)
+}
+
+/// Bring an SRV target's TLS up inside the walk: the handshake of a direct
+/// TLS target, and for a STARTTLS target the plaintext preamble up to
+/// `<proceed/>`, the upgrade and the handshake. The session then gets a
+/// transport that is TLS already and opens its stream on it as it does on
+/// direct TLS -- the header it sends is the restart RFC 6120 §5.4.3.3 asks
+/// for after the upgrade, and the post-TLS features offer no `<starttls/>`.
+/// The preamble is spoken by a [`Stream`] of its own, so the header (and its
+/// `from`), the server's header check, a `<stream:error/>` and a missing
+/// `<starttls/>` are judged exactly as the session's stream judges them; it
+/// is not in the XML console, which starts with the session's stream.
+///
+/// Left to the session as before: a component (no STARTTLS in XEP-0114),
+/// and `allow_plain`, where a target without `<starttls/>` is not a failure
+/// and the stream must see the features itself.
+fn secure(ctx: &Ctx, transport: &mut Transport) -> Result<(), crate::transport::HandshakeError> {
+    use crate::transport::{CONNECT_TIMEOUT, HandshakeError};
+    let cfg = &ctx.cfg;
+    if !transport.is_encrypted() && !transport.is_websocket() {
+        if cfg.allow_plain || cfg.mode == crate::stream::Mode::Component {
+            return Ok(());
+        }
+        starttls(ctx, transport, CONNECT_TIMEOUT).map_err(|error| HandshakeError { error, refused: false })?;
+    }
+    transport.finish_handshake(CONNECT_TIMEOUT)
+}
+
+/// The STARTTLS preamble on a plain transport, up to `<proceed/>`, and the
+/// upgrade (whose handshake [`Transport::finish_handshake`] then runs).
+/// Every read and write is bounded by `timeout`, and the whole by the same.
+fn starttls(ctx: &Ctx, transport: &mut Transport, timeout: Duration) -> Result<(), Error> {
+    use crate::stream::{Event as StreamEvent, Stream};
+    let cfg = &ctx.cfg;
+    let mut stream = Stream::new(crate::xmlstream::Framing::Open, cfg.domain.clone(), cfg.creds.clone()).with_mode(cfg.mode);
+    let bound = |transport: &Transport, t: Option<Duration>| -> Result<(), Error> {
+        if let Some(tcp) = transport.tcp() {
+            tcp.set_read_timeout(t)?;
+            tcp.set_write_timeout(t)?;
+        }
+        Ok(())
+    };
+    bound(transport, Some(timeout))?;
+    let deadline = Instant::now() + timeout;
+    let silent = || Error::Io(format!("STARTTLS: no <proceed/> within {}s", timeout.as_secs()));
+    let mut buf = Vec::new();
+    loop {
+        let mut proceed = false;
+        while let Some(ev) = stream.poll()? {
+            match ev {
+                StreamEvent::UpgradeTls => proceed = true,
+                StreamEvent::Closed => return Err(Error::Io("STARTTLS: the server closed the stream".into())),
+                // Nothing else is said before TLS.
+                _ => {}
+            }
+        }
+        let out = stream.take_output();
+        if !out.is_empty() {
+            transport.write_all(&out).map_err(|e| if matches!(e, Error::Timeout) { silent() } else { e })?;
+        }
+        if proceed {
+            break;
+        }
+        if Instant::now() >= deadline {
+            return Err(silent());
+        }
+        buf.clear();
+        match transport.read(&mut buf) {
+            Ok(0) => return Err(Error::Io("STARTTLS: connection closed by the server".into())),
+            Ok(_) => stream.feed(&buf),
+            Err(Error::Timeout) => return Err(silent()),
+            Err(e) => return Err(e),
+        }
+    }
+    bound(transport, None)?;
+    ctx.log("verbose", format!("STARTTLS with {}:{}: proceeding", transport.link().host, transport.link().port));
+    transport.upgrade_tls(&cfg.tls_trust)
 }
 
 /// XEP-0156: the WebSocket endpoint the domain's host-meta names, from
@@ -813,9 +920,10 @@ fn run(ctx: &Ctx) {
     // it, and the sleep detector starts from it.
     ctx.report(Input::Tick { wall: SystemTime::now() });
     ctx.report(Input::Opened { encrypted: transport.is_encrypted(), framing });
-    // Direct TLS from the first byte: a direct-TLS endpoint, or wss://. The
-    // version and cipher follow once the handshake is done (below).
-    let direct_tls = transport.is_encrypted();
+    // Direct TLS from the first byte: a direct-TLS endpoint, or wss://, and
+    // not an SRV target the walk upgraded with STARTTLS. The version and
+    // cipher follow once the handshake is done (below).
+    let direct_tls = transport.direct_tls();
     let link = |t: &Transport| {
         let mut l = t.link();
         l.direct_tls = direct_tls;
@@ -979,10 +1087,15 @@ fn run(ctx: &Ctx) {
                 if let Some(exporter) = transport.tls12_exporter() {
                     feed(&ctx.core, &mut g, now, Some(ctx.generation), Input::Tls12Exporter(exporter));
                 }
+                // Before the features are read, as the binding is: on a
+                // certificate an exception let through, only a mechanism
+                // bound to this channel may authenticate.
+                if transport.accepted_by_exception() {
+                    feed(&ctx.core, &mut g, now, Some(ctx.generation), Input::CertificateException);
+                }
                 feed(&ctx.core, &mut g, now, Some(ctx.generation), Input::Link(link(&transport)));
                 // And the certificate was accepted: a refusal still in the
-                // slot is an earlier target's (an SRV candidate that failed
-                // before this one answered) and must not be reported as
+                // slot is an earlier dial's and must not be reported as
                 // this connection's when it later fails for another reason.
                 ctx.cfg.tls_trust.rejected.take();
                 binding_pending = false;

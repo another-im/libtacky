@@ -425,6 +425,9 @@ pub struct Stream {
     /// A TLS 1.2 connection's exporter, for an `-EXPR` token already held
     /// (see [`HtBindings::tls12_exporter`]).
     tls12_exporter: Option<Vec<u8>>,
+    /// The server's certificate was accepted only by the user's exception
+    /// (see [`Stream::set_certificate_exception`]).
+    cert_exception: bool,
     /// The mechanism to request a FAST token for, when the host wants one
     /// in particular rather than the strongest bindable; see
     /// [`Stream::with_fast_request`].
@@ -553,6 +556,7 @@ impl Stream {
             device: None,
             end_point: None,
             tls12_exporter: None,
+            cert_exception: false,
             fast_request: None,
             sasl2: None,
             sasl2_offer: None,
@@ -721,6 +725,21 @@ impl Stream {
     /// it (see [`HtBindings::tls12_exporter`]).
     pub fn set_tls12_exporter(&mut self, exporter: Option<Vec<u8>>) {
         self.tls12_exporter = exporter;
+    }
+
+    /// Say that the server's certificate was accepted only by the user's
+    /// time-limited exception, which accepts any certificate for its host
+    /// (`certtrust::ExceptionFlag`; a pin is not one). The peer may then be
+    /// anyone on the path, and authentication keeps to mechanisms bound to
+    /// this channel, which such a peer can neither answer nor relay:
+    /// `SCRAM-*-PLUS` ([`auth::select_bound`]) and the FAST token under a
+    /// bound `HT-*` mechanism -- never `-NONE`, PLAIN, the OAuth bearer
+    /// mechanisms or unbound SCRAM, and no OAuth discovery, whose answer
+    /// names where the user signs in. Anything else fails with
+    /// [`Error::Auth`]. The shell says it with the channel binding, before
+    /// the features are answered.
+    pub fn set_certificate_exception(&mut self, on: bool) {
+        self.cert_exception = on;
     }
 
     /// The namespaces Bind 2 enabled inline on this stream --
@@ -1314,6 +1333,15 @@ impl Stream {
     fn start_sasl(&mut self, offered: Vec<String>) -> Result<(), Error> {
         let mut mech = if self.oauth_discover {
             self.discovery_mechanism(&offered)?
+        } else if self.cert_exception {
+            auth::select_bound(
+                &offered,
+                &self.creds,
+                self.channel_binding.clone(),
+                self.end_point.as_deref(),
+                self.cb_types.as_deref(),
+                &self.domain,
+            )?
         } else {
             auth::select_with(
                 &offered,
@@ -1350,6 +1378,10 @@ impl Stream {
         // path can rewrite, it would be theirs to choose.
         if !self.encrypted {
             return Err(Error::Auth("OAuth discovery needs TLS, and this stream is not encrypted".into()));
+        }
+        // The same under a certificate anyone could have presented.
+        if self.cert_exception {
+            return Err(Error::Auth(format!("{}, and OAuth discovery is not", auth::EXCEPTION_ONLY)));
         }
         if !offered.iter().any(|m| m == "OAUTHBEARER") {
             return Err(Error::Auth("the server offers no OAUTHBEARER (XEP-0493)".into()));
@@ -1565,8 +1597,11 @@ impl Stream {
         // dropped as any refused token is.
         if allow_token {
             if let Some(t) = &self.creds.fast_token {
+                // `-NONE` proves with the same bytes every time: under a
+                // certificate an exception let through they could be
+                // collected and replayed to the real server.
                 let usable = fast.iter().any(|m| m == &t.mechanism)
-                    && (self.encrypted || t.mechanism != "HT-SHA-256-NONE");
+                    && ((self.encrypted && !self.cert_exception) || t.mechanism != "HT-SHA-256-NONE");
                 if let Some(cb) = bindings.data_for(&t.mechanism).filter(|_| usable) {
                     mech = Some(Box::new(HashedToken::new(
                         &t.mechanism,
@@ -1604,6 +1639,14 @@ impl Stream {
                     None => "no password and no FAST token".into(),
                 }));
             }
+            None if self.cert_exception => auth::select_bound(
+                &offered,
+                &self.creds,
+                self.channel_binding.clone(),
+                self.end_point.as_deref(),
+                self.cb_types.as_deref(),
+                &self.domain,
+            )?,
             None => auth::select_with(
                 &offered,
                 &self.creds,
@@ -1626,13 +1669,16 @@ impl Stream {
         let want_token = !fast.is_empty()
             && attempt.token.as_ref().is_none_or(|t| t.invalidate);
         if want_token {
+            // A `-NONE` token would not be presented on such a stream again
+            // (above), so none is asked for on one.
+            let none_ok = self.encrypted && !self.cert_exception;
             attempt.requested = match &self.fast_request {
                 Some(m) => Some(m.clone()).filter(|m| {
                     fast.iter().any(|o| o == m)
                         && bindings.data_for(m).is_some()
-                        && (self.encrypted || m != "HT-SHA-256-NONE")
+                        && (none_ok || m != "HT-SHA-256-NONE")
                 }),
-                None => bindings.request(&fast, self.encrypted),
+                None => bindings.request(&fast, none_ok),
             };
         }
 

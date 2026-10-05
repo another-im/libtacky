@@ -931,3 +931,147 @@ fn a_refusal_left_in_the_slot_is_cleared_once_a_handshake_succeeds() {
     assert!(runner.status().encrypted);
     assert_eq!(trust.rejected.peek(), None, "the handshake that passed clears the stale refusal");
 }
+
+// -- the SRV walk steps over a target whose TLS fails ------------------------
+
+/// An account on `localhost` found by SRV: `_xmpps-client` (direct TLS)
+/// names `direct`, `_xmpp-client` (STARTTLS) names `starttls`, each a
+/// loopback port and its priority. Trusting `root`, one attempt only.
+fn srv_config(direct: (u16, u16), starttls: (u16, u16), root: &[u8]) -> Config {
+    use tacky_xmpp::srv::{SrvLookup, SrvRecord};
+    let mut cfg = Config::new("localhost", Endpoint::Srv, Credentials::new("me", "secret"));
+    cfg.srv_lookup = Some(SrvLookup(Arc::new(move |name: &str| {
+        let (priority, port) = if name.starts_with("_xmpps-client.") { direct } else { starttls };
+        Ok(vec![SrvRecord { priority, weight: 0, port, target: "127.0.0.1.".into(), direct_tls: false }])
+    })));
+    cfg.tls_trust = TlsTrust { extra_roots: vec![root.to_vec()], ..Default::default() };
+    cfg.resource = Some("desk".into());
+    cfg.auto_reconnect = false;
+    cfg
+}
+
+/// Events until the dial ends, the log lines kept.
+fn until_ended(sig: &Signal, runner: &Runner) -> (Option<Event>, Vec<String>) {
+    let mut logged = Vec::new();
+    let end = sig.next_matching(runner, |e| {
+        if let Event::Log { text, .. } = e {
+            logged.push(text.clone());
+        }
+        matches!(e, Event::Ready { .. }) || terminal(e)
+    });
+    (end, logged)
+}
+
+/// The preferred target is a direct-TLS port that takes the connection and
+/// answers the ClientHello with something that is not TLS (an HTTP front a
+/// 443 multiplexer misrouted to, a middlebox's reset page): the walk moves
+/// on to the STARTTLS target behind it, in the same attempt, and the
+/// session is signed in there. Before, the walk ended at the TCP connect,
+/// the TLS failure came later, and every attempt went back to the same
+/// target.
+#[test]
+fn an_srv_target_whose_tls_fails_is_stepped_over_for_the_next_one() {
+    let id = identity();
+    let peer = FakePeer::spawn(PeerConfig {
+        domain: "localhost".into(),
+        transport: PeerTransport::StartTls,
+        tls: Some(id.clone()),
+        ..PeerConfig::default()
+    });
+    let bad = TcpListener::bind("127.0.0.1:0").unwrap();
+    let bad_port = bad.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        let (mut tcp, _) = bad.accept().unwrap();
+        let _ = tcp.read(&mut [0u8; 512]);
+        let _ = tcp.write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n");
+    });
+    let sig = Signal::default();
+    let runner = Runner::new(sig.notify());
+    runner.configure(srv_config((0, bad_port), (1, peer.addr.port()), &id.cert_der));
+    runner.connect().unwrap();
+    let (end, logged) = until_ended(&sig, &runner);
+    assert!(matches!(end, Some(Event::Ready { .. })), "{end:?}: {logged:?}");
+    server.join().unwrap();
+    assert!(
+        logged.iter().any(|l| l.starts_with(&format!("direct-tls 127.0.0.1:{bad_port}: io: TLS with 127.0.0.1:{bad_port}: "))),
+        "{logged:?}"
+    );
+    let link = runner.status().link;
+    assert_eq!((link.port, link.endpoint_source, link.direct_tls), (peer.addr.port(), "srv", false), "{link:?}");
+    assert_eq!(link.tls_version, "TLSv1.3", "{link:?}");
+    assert!(runner.status().encrypted);
+    // The upgrade the walk made is the stream's: the peer saw one STARTTLS.
+    assert!(peer.wait_for(T, |e| matches!(e, PeerEvent::TlsEstablished)).is_some());
+}
+
+/// The same the other way round: the preferred target is a STARTTLS port
+/// that hangs up on the stream header, and the direct-TLS target behind it
+/// is used.
+#[test]
+fn an_srv_target_that_closes_before_starttls_is_stepped_over_for_the_next_one() {
+    let id = identity();
+    let peer = FakePeer::spawn(PeerConfig {
+        domain: "localhost".into(),
+        transport: PeerTransport::DirectTls,
+        tls: Some(id.clone()),
+        ..PeerConfig::default()
+    });
+    let bad = TcpListener::bind("127.0.0.1:0").unwrap();
+    let bad_port = bad.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        let (mut tcp, _) = bad.accept().unwrap();
+        let _ = tcp.read(&mut [0u8; 512]);
+    });
+    let sig = Signal::default();
+    let runner = Runner::new(sig.notify());
+    runner.configure(srv_config((1, peer.addr.port()), (0, bad_port), &id.cert_der));
+    runner.connect().unwrap();
+    let (end, logged) = until_ended(&sig, &runner);
+    assert!(matches!(end, Some(Event::Ready { .. })), "{end:?}: {logged:?}");
+    server.join().unwrap();
+    assert!(logged.iter().any(|l| l.starts_with(&format!("starttls 127.0.0.1:{bad_port}: io: STARTTLS: "))), "{logged:?}");
+    let link = runner.status().link;
+    assert_eq!((link.port, link.direct_tls), (peer.addr.port(), true), "{link:?}");
+}
+
+/// A certificate the verifier refuses is a verdict on the domain, not a
+/// fault of one target: the walk stops there, the refusal is what the dial
+/// ends with and what the account's slot holds for `CertificateUntrusted`,
+/// and the target behind it -- which would verify -- is never dialled, so
+/// nothing hides from the user that their server's name was presented with
+/// a certificate that does not verify.
+#[test]
+fn an_srv_target_whose_certificate_is_refused_ends_the_walk_with_the_refusal() {
+    let id = identity();
+    let impostor = identity();
+    let refusing = FakePeer::spawn(PeerConfig {
+        domain: "localhost".into(),
+        transport: PeerTransport::DirectTls,
+        tls: Some(impostor.clone()),
+        ..PeerConfig::default()
+    });
+    let good = FakePeer::spawn(PeerConfig {
+        domain: "localhost".into(),
+        transport: PeerTransport::StartTls,
+        tls: Some(id.clone()),
+        ..PeerConfig::default()
+    });
+    let sig = Signal::default();
+    let runner = Runner::new(sig.notify());
+    let cfg = srv_config((0, refusing.addr.port()), (1, good.addr.port()), &id.cert_der);
+    let slot = cfg.tls_trust.rejected.clone();
+    runner.configure(cfg);
+    runner.connect().unwrap();
+    let (end, logged) = until_ended(&sig, &runner);
+    match &end {
+        Some(Event::ConnError { reason, .. } | Event::Disconnected { reason, .. }) => {
+            assert!(reason.contains("certificate"), "{reason}: {logged:?}");
+        }
+        other => panic!("expected the dial to end on the certificate, got {other:?}: {logged:?}"),
+    }
+    let report = slot.peek().expect("the refusal is left for the host");
+    assert_eq!(report.host, "localhost");
+    assert_eq!(report.sha256, tacky_xmpp::certtrust::fingerprint(&impostor.cert_der), "the refused target's");
+    assert!(good.wait_for(Duration::from_millis(300), |e| matches!(e, PeerEvent::Connected)).is_none(), "{logged:?}");
+    assert!(!logged.iter().any(|l| l.contains("XEP-0156") || l.contains("host-meta")), "{logged:?}");
+}
