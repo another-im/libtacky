@@ -1485,9 +1485,13 @@ test omemo-old-store-sessions-move-on-load {a store from before per-profile sess
 # identity, pre-keys, signed pre-keys and sessions gone, what we know of peers
 # kept. The next account must be a new device *and* honour the kept rows in
 # its first session, not TOFU the peer afresh and only find the rows on the
-# launch after. The old device stays on the server's list, as it would, so the
-# send has a recipient either way: what the trust decision decides is whether
-# romeo's device is among them.
+# launch after. The old device stays on the server's list, as it would, and is
+# a recipient of every send; what the trust decision decides is whether romeo
+# is reached at all: with his one device untrusted the library refuses the
+# send (no peer named gets a key, whatever our own other device gets: the
+# 2026-10-05 audit's account M1, which until then let such a message go out
+# readable by our own devices alone), and trusting him again lets the same
+# session encrypt to him.
 test omemo-trust-survives-an-import {peer and trust rows without an identity bind the fresh identity's first session} \
     {*}$common -body {
         ::test::omemo::up
@@ -1525,16 +1529,18 @@ test omemo-trust-survives-an-import {peer and trust rows without an identity bin
         c2 ready
         ::test::omemo::settle c2
         set row [lindex [c2 omemo trust_list -jid $::test::omemo::ROMEO] 0]
-        # Recipient device ids of a message to romeo, once the fetches the
-        # encrypt kicks off have been answered.
-        set rids {}
+        # A message to romeo while his device is untrusted: refused as
+        # terminal (nobody of his gets a key), once the fetches the encrypt
+        # kicks off have been answered.
+        set refused {}
         for {set i 0} {$i < 4} {incr i} {
-            if {![catch {c2 omemo encrypt $::test::omemo::ROMEO x} node]} {
-                set rids [lsort -integer [lmap k [xsearch $node header key] {
-                    set r [xsearch $k -get @rid]
-                    if {$r == [c2 omemo device_id]} continue   ;# the sender's own key
-                    set r
-                }]]
+            if {[catch {c2 omemo encrypt $::test::omemo::ROMEO x} node opts]} {
+                if {[lindex [dict get $opts -errorcode] 0] eq "TACO_OMEMO_TERMINAL"} {
+                    set refused [dict get $opts -errorcode]
+                    break
+                }
+            } else {
+                set refused sent
                 break
             }
             ::test::omemo::settle c2
@@ -1561,11 +1567,11 @@ test omemo-trust-survives-an-import {peer and trust rows without an identity bin
              trust [dict get $row trust] \
              fingerprint [expr {[dict get $row fingerprint] eq [tacky::omemo::fingerprint $::R]}] \
              new_fingerprint [dict get $row new_fingerprint] \
-             untrusted_rids [expr {$rids eq [list $oldDev]}] bundle_fetches $fetched \
+             untrusted_send $refused bundle_fetches $fetched \
              trusted_rids [expr {$rids2 eq [lsort -integer [list $oldDev 4242]]}]
     } -result {left {peer/romeo@montague.lit/4242 trust/romeo@montague.lit/4242} offline {0 {}}\
                new_device 1 trust untrusted fingerprint 1 new_fingerprint {}\
-               untrusted_rids 1 bundle_fetches 0 trusted_rids 1}
+               untrusted_send TACO_OMEMO_TERMINAL bundle_fetches 0 trusted_rids 1}
 
 test omemo-blind-trust {BTBV defaults on, can be turned off, persists, and gates undecided devices} \
     {*}$common -body {
