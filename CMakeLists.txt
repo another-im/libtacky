@@ -237,6 +237,13 @@ if(NOT WEBRTC_ANDROID_NDK)
     target_include_directories(mic_gain_test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src)
     target_compile_features(mic_gain_test PRIVATE cxx_std_17)
     add_test(NAME mic_gain COMMAND mic_gain_test)
+    # The data channel receive budget (src/recv_budget.h): bytes queued to
+    # the Tcl thread are counted, the cap trips once and closes the channel.
+    add_executable(recv_budget_test ${CMAKE_CURRENT_LIST_DIR}/tests/recv_budget_test.cc)
+    target_include_directories(recv_budget_test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src)
+    target_compile_features(recv_budget_test PRIVATE cxx_std_17)
+    target_link_libraries(recv_budget_test PRIVATE Threads::Threads)
+    add_test(NAME recv_budget COMMAND recv_budget_test)
 endif()
 
 # C++ (and, on macOS, Objective-C++); x11_stubs.c and rtc-mv are plain C.
