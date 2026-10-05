@@ -4,8 +4,8 @@
 # (LibreSSL, from a pinned tarball), the sqlite3 Tcl package (SQLCipher, from
 # a pinned tarball, over LibreSSL), libomemo-c and tacky-omemo, the Rust
 # FFI archive (the keyring and session crates), the one native media backend
-# MEDIA_BACKEND names (webrtc: platforms/webrtc.mk's library; fartc: the
-# fartc repository's three Tcl extensions), and the shared Tcl 9
+# MEDIA_BACKEND names (webrtc: platforms/webrtc.mk's library; another-rtc: the
+# another-rtc repository's three Tcl extensions), and the shared Tcl 9
 # extensions in ext-tcl9/ that the test suites load into the machine's own
 # tclsh. Plus those suites.
 #
@@ -27,8 +27,8 @@
 #
 # One crypto library for the whole tree: LibreSSL, built here for every build
 # alike, since no distribution we build on packages it. tacky-omemo uses it
-# directly, fartc's libdatachannel is built against it for DTLS-SRTP
-# (FARTC_MAKE hands it the prefix), the sqlite3
+# directly, another-rtc's libdatachannel is built against it for DTLS-SRTP
+# (ANOTHER_RTC_MAKE hands it the prefix), the sqlite3
 # package's SQLCipher runs on it (ext/sqlite3/sqlcipher_libressl.c), and the
 # XMPP stream's TLS is rustls inside
 # tacky-xmpp. OpenSSL left on 2026-09-19 (ROBOTS.md 10.41), and
@@ -38,14 +38,15 @@
 
 TACKY_DIR     ?= .
 # The media library: tacky-media/, a directory of this repository since
-# 2026-09-29 (it was another-rtc). What is left of it is the libwebrtc
+# 2026-09-29 (it was a repository then named another-rtc, not today's
+# another-rtc below). What is left of it is the libwebrtc
 # wrapper (webrtc/, which platforms/webrtc.mk builds) and the frame-stream
 # writer it compiles in (framestream/: rtc-mv's rtcmv.h, rtcmv_stream.c and
-# rtcmv_log.c, kept so a webrtc build needs no fartc). The
+# rtcmv_log.c, kept so a webrtc build needs no another-rtc). The
 # in-process stack -- the libdatachannel binding, rtc-ma, rtc-mv's codec and
 # camera halves, the pinned libdatachannel, Opus and libvpx -- is the
-# fartc repository since 2026-10-05 (the user's ruling: the stack
-# separated into a repository of its own, webrtc or fartc selectable per
+# another-rtc repository since 2026-10-05 (the user's ruling: the stack
+# separated into a repository of its own, webrtc or another-rtc selectable per
 # build, not both).
 MEDIA_DIR     := $(TACKY_DIR)/tacky-media
 
@@ -57,78 +58,88 @@ MEDIA_DIR     := $(TACKY_DIR)/tacky-media
 #            webrtc`). The default, and what every build that bundles
 #            libwebrtc uses: Android, iOS and Windows are webrtc-only
 #            (platforms/*.mk), the desktop packages ship the library.
-#   fartc    the fartc repository's in-process stack, for a build without
+#   another-rtc  the another-rtc repository's in-process stack, for a build without
 #            libwebrtc (optional): its `make tcl-ext` installs the three Tcl 9
 #            extensions in EXT_DIR/{rtc,rtcma,rtcmv} (the packages keep the
 #            names tackymedia::datachannel::{rtc,audio,video}) against this
-#            tree's LibreSSL and Tcl 9 (FARTC_MAKE below), and its `make
+#            tree's LibreSSL and Tcl 9 (ANOTHER_RTC_MAKE below), and its `make
 #            test` runs behind test-media. Not merged into libtacky.a: the
 #            archive is built with -DTACKY_WITHOUT_AV whichever backend is
-#            named, and a bundled host on fartc loads the shared extensions
-#            (fartc's libdatachannel-static and codecs targets are there
+#            named, and a bundled host on another-rtc loads the shared extensions
+#            (another-rtc's libdatachannel-static and codecs targets are there
 #            for a static merge, which this tree does not do since the move).
 #   none     neither: calls run on the host's or the page's stack (the host
 #            and remote backends), or nowhere.
 #
 # MEDIA_BACKENDS, the list this replaced on 2026-10-05, is read once more for
-# one release: a single `datachannel` is fartc (with a warning), a single
-# `webrtc` is webrtc; naming two, or anything else, is an error.
+# one release: a single `datachannel` is another-rtc (with a warning), a single
+# `webrtc` is webrtc; naming two, or anything else, is an error. The
+# another-rtc backend's earlier values of MEDIA_BACKEND itself
+# (MEDIA_BACKEND_OLD: its first name, before the repository was renamed, and
+# `datachannel`) are read as another-rtc the same way, for one release.
 comma         := ,
 MEDIA_BACKEND ?= webrtc
 ifneq ($(origin MEDIA_BACKENDS),undefined)
 MEDIA_BACKENDS_LIST := $(sort $(subst $(comma), ,$(MEDIA_BACKENDS)))
 ifneq ($(words $(MEDIA_BACKENDS_LIST)),1)
-$(error MEDIA_BACKENDS=$(MEDIA_BACKENDS) names $(words $(MEDIA_BACKENDS_LIST)) backends: a build carries one native media backend since 2026-10-05, never both -- say MEDIA_BACKEND=webrtc, fartc or none (MEDIA_BACKENDS is gone; the in-process stack is the fartc repository))
+$(error MEDIA_BACKENDS=$(MEDIA_BACKENDS) names $(words $(MEDIA_BACKENDS_LIST)) backends: a build carries one native media backend since 2026-10-05, never both -- say MEDIA_BACKEND=webrtc, another-rtc or none (MEDIA_BACKENDS is gone; the in-process stack is the another-rtc repository))
 endif
 ifeq ($(MEDIA_BACKENDS_LIST),datachannel)
-$(warning MEDIA_BACKENDS=datachannel is MEDIA_BACKEND=fartc since 2026-10-05 (the stack moved to the fartc repository); read so for this release)
-override MEDIA_BACKEND := fartc
+$(warning MEDIA_BACKENDS=datachannel is MEDIA_BACKEND=another-rtc since 2026-10-05 (the stack moved to the another-rtc repository); read so for this release)
+override MEDIA_BACKEND := another-rtc
 else ifeq ($(MEDIA_BACKENDS_LIST),webrtc)
 $(warning MEDIA_BACKENDS=webrtc is MEDIA_BACKEND=webrtc since 2026-10-05; read so for this release)
 override MEDIA_BACKEND := webrtc
 else
-$(error MEDIA_BACKENDS=$(MEDIA_BACKENDS) is not a backend: MEDIA_BACKENDS is gone since 2026-10-05, say MEDIA_BACKEND=webrtc, fartc or none)
+$(error MEDIA_BACKENDS=$(MEDIA_BACKENDS) is not a backend: MEDIA_BACKENDS is gone since 2026-10-05, say MEDIA_BACKEND=webrtc, another-rtc or none)
+endif
+endif
+MEDIA_BACKEND_OLD := fartc datachannel
+ifeq ($(words $(MEDIA_BACKEND)),1)
+ifneq ($(filter $(MEDIA_BACKEND_OLD),$(MEDIA_BACKEND)),)
+$(warning MEDIA_BACKEND=$(MEDIA_BACKEND) is MEDIA_BACKEND=another-rtc (the in-process stack is the another-rtc repository); read so for this release)
+override MEDIA_BACKEND := another-rtc
 endif
 endif
 ifneq ($(words $(MEDIA_BACKEND)),1)
-$(error MEDIA_BACKEND=$(MEDIA_BACKEND): one backend, never both -- webrtc, fartc or none)
+$(error MEDIA_BACKEND=$(MEDIA_BACKEND): one backend, never both -- webrtc, another-rtc or none)
 endif
-ifeq ($(filter webrtc fartc none,$(MEDIA_BACKEND)),)
-$(error MEDIA_BACKEND=$(MEDIA_BACKEND) is not a media backend: webrtc, fartc or none)
+ifeq ($(filter webrtc another-rtc none,$(MEDIA_BACKEND)),)
+$(error MEDIA_BACKEND=$(MEDIA_BACKEND) is not a media backend: webrtc, another-rtc or none)
 endif
-MEDIA_FARTC := $(filter fartc,$(MEDIA_BACKEND))
+MEDIA_ANOTHER_RTC := $(filter another-rtc,$(MEDIA_BACKEND))
 MEDIA_WEBRTC  := $(filter webrtc,$(MEDIA_BACKEND))
 
-# fartc, when MEDIA_BACKEND=fartc: the submodule fartc/ (the fartc
-# repository, https://dev.another.im/another-im/fartc.git), which no clone
+# another-rtc, when MEDIA_BACKEND=another-rtc: the submodule another-rtc/ (the another-rtc
+# repository, https://dev.another.im/another-im/another-rtc.git), which no clone
 # checks out by default -- .gitmodules marks it `update = none`, so a webrtc
 # build, the default, never fetches it or the libdatachannel submodule inside
-# it. A fartc build checks it out once:
+# it. An another-rtc build checks it out once:
 #
-#     git submodule update --init --checkout --recursive fartc
+#     git submodule update --init --checkout --recursive another-rtc
 #
-# FARTC_DIR names another checkout instead (the workspace's ../fartc, a
+# ANOTHER_RTC_DIR names another checkout instead (the workspace's ../another-rtc, a
 # branch of it). The build image mounts only this checkout (docker/run.sh),
 # so one outside it is made visible with a bind mount and named by its path
-# inside; ../fartc beside the checkout is /fartc there:
+# inside; ../another-rtc beside the checkout is /another-rtc there:
 #
-#     LIBTACKY_RUN_ARGS="-v $PWD/../fartc:/fartc" \
-#         docker/run.sh docker/in-image.sh all test MEDIA_BACKEND=fartc FARTC_DIR=/fartc
+#     LIBTACKY_RUN_ARGS="-v $PWD/../another-rtc:/another-rtc" \
+#         docker/run.sh docker/in-image.sh all test MEDIA_BACKEND=another-rtc ANOTHER_RTC_DIR=/another-rtc
 #
-# (a `make ... MEDIA_BACKEND=fartc FARTC_DIR=/fartc` from the host
+# (a `make ... MEDIA_BACKEND=another-rtc ANOTHER_RTC_DIR=/another-rtc` from the host
 # delegates the same way: LIBTACKY_RUN_ARGS reaches docker/run.sh, the
 # variables the make inside).
-FARTC_DIR   ?= $(TACKY_DIR)/fartc
-override FARTC_DIR := $(abspath $(FARTC_DIR))
+ANOTHER_RTC_DIR   ?= $(TACKY_DIR)/another-rtc
+override ANOTHER_RTC_DIR := $(abspath $(ANOTHER_RTC_DIR))
 # Its build tree and its downloads (Opus and libvpx, fetched by checksum):
-# fartc's own objects (libdatachannel, the codecs and the three extensions)
+# another-rtc's own objects (libdatachannel, the codecs and the three extensions)
 # under this tree's build root, as every other dependency's are, so a
 # container run never meets a host one (docker/in-image.sh moves the tree
 # under _build/linux; the tarballs stay shared).
-FARTC_BUILD ?= $(TACKY_DIR)/_build/fartc
-override FARTC_BUILD := $(abspath $(FARTC_BUILD))
-FARTC_DL    ?= $(TACKY_DIR)/_build/dl
-override FARTC_DL := $(abspath $(FARTC_DL))
+ANOTHER_RTC_BUILD ?= $(TACKY_DIR)/_build/another-rtc
+override ANOTHER_RTC_BUILD := $(abspath $(ANOTHER_RTC_BUILD))
+ANOTHER_RTC_DL    ?= $(TACKY_DIR)/_build/dl
+override ANOTHER_RTC_DL := $(abspath $(ANOTHER_RTC_DL))
 
 # The Cargo workspace is this repository's root (Cargo.toml here, the three
 # crates as submodules). Every cargo call names its manifest; the target tree
@@ -354,33 +365,33 @@ $(OMEMO_BUILD)/libtacky-omemo.a $(OMEMO_BUILD)/libprotobuf-c-runtime.a &: $(OMEM
 	touch $(OMEMO_BUILD)/libtacky-omemo.a $(OMEMO_BUILD)/libprotobuf-c-runtime.a
 
 ## media: the one media backend MEDIA_BACKEND names -- webrtc: its library,
-##   dist/libtacky_webrtc.so (`webrtc` below); fartc: its three extensions
-##   in ext-tcl9/{rtc,rtcma,rtcmv} through fartc's `make tcl-ext`; none:
+##   dist/libtacky_webrtc.so (`webrtc` below); another-rtc: its three extensions
+##   in ext-tcl9/{rtc,rtcma,rtcmv} through another-rtc's `make tcl-ext`; none:
 ##   nothing. Never both, and nothing of the other one is fetched or built.
-.PHONY: media fartc fartc-checkout
-media: $(if $(MEDIA_FARTC),fartc) $(if $(MEDIA_WEBRTC),webrtc)
+.PHONY: media another-rtc another-rtc-checkout
+media: $(if $(MEDIA_ANOTHER_RTC),another-rtc) $(if $(MEDIA_WEBRTC),webrtc)
 
-# fartc's make with what its interface takes (fartc's README): where the
+# another-rtc's make with what its interface takes (another-rtc's README): where the
 # extensions go, its build tree and downloads, the LibreSSL prefix it builds
 # libdatachannel's DTLS against, the Tcl 9 headers, stub library and tclsh,
 # and the parallelism. Recursive: EXT_DIR is the caller's.
-FARTC_MAKE = $(MAKE) -C $(FARTC_DIR) EXT_DIR=$(abspath $(EXT_DIR)) BUILD_DIR=$(FARTC_BUILD) \
-    DL_DIR=$(FARTC_DL) LIBRESSL_PREFIX=$(LIBRESSL_PREFIX) \
+ANOTHER_RTC_MAKE = $(MAKE) -C $(ANOTHER_RTC_DIR) EXT_DIR=$(abspath $(EXT_DIR)) BUILD_DIR=$(ANOTHER_RTC_BUILD) \
+    DL_DIR=$(ANOTHER_RTC_DL) LIBRESSL_PREFIX=$(LIBRESSL_PREFIX) \
     TCL9_INCLUDE=$(TCL9_INCLUDE) TCL9_STUB=$(TCL9_STUB) TCLSH9=$(TCLSH9) JOBS=$(JOBS)
 
 # The checkout is there, or the build stops with the command that makes it.
-fartc-checkout:
-	@test -f $(FARTC_DIR)/Makefile || { \
-	   echo "deps.mk: fartc is not checked out at $(FARTC_DIR) (MEDIA_BACKEND=fartc):"; \
-	   echo "    git submodule update --init --checkout --recursive fartc"; \
-	   echo "  or FARTC_DIR=<a checkout of it> (deps.mk, MEDIA_BACKEND)"; exit 1; }
+another-rtc-checkout:
+	@test -f $(ANOTHER_RTC_DIR)/Makefile || { \
+	   echo "deps.mk: another-rtc is not checked out at $(ANOTHER_RTC_DIR) (MEDIA_BACKEND=another-rtc):"; \
+	   echo "    git submodule update --init --checkout --recursive another-rtc"; \
+	   echo "  or ANOTHER_RTC_DIR=<a checkout of it> (deps.mk, MEDIA_BACKEND)"; exit 1; }
 
-## fartc: fartc's three Tcl 9 extensions into ext-tcl9/{rtc,rtcma,rtcmv}
-##   (MEDIA_BACKEND=fartc's `media`) through its `make tcl-ext`, from the
-##   submodule fartc/ or FARTC_DIR, against the tree's LibreSSL.
-##   fartc's own make decides what is up to date.
-fartc: fartc-checkout $(LIBRESSL_LIB)
-	$(FARTC_MAKE) tcl-ext
+## another-rtc: another-rtc's three Tcl 9 extensions into ext-tcl9/{rtc,rtcma,rtcmv}
+##   (MEDIA_BACKEND=another-rtc's `media`) through its `make tcl-ext`, from the
+##   submodule another-rtc/ or ANOTHER_RTC_DIR, against the tree's LibreSSL.
+##   another-rtc's own make decides what is up to date.
+another-rtc: another-rtc-checkout $(LIBRESSL_LIB)
+	$(ANOTHER_RTC_MAKE) tcl-ext
 
 ## webrtc: the webrtc backend's library, dist/libtacky_webrtc.so, when
 ##   MEDIA_BACKEND is webrtc (platforms/webrtc.mk linux-so: the pinned
@@ -617,7 +628,7 @@ $(EXT_DIR)/tackyomemo/tackyomemo.so: $(TACKYOMEMO_TCL)/tackyomemo.c $(OMEMO_DIR)
 # auto_path and nothing else, so a directory a removed extension left in
 # ext-tcl9/ (tackystorage, tclwuffs, the C tackyhttp: the 2026-09-29 review,
 # L2) cannot answer a `package require` here that libtacky.a would fail.
-EXT_NAMES := sqlite3 tackykeyring tackyxml tackytls tackycore tclcrypto tackyomemo $(if $(MEDIA_FARTC),rtc rtcma rtcmv)
+EXT_NAMES := sqlite3 tackykeyring tackyxml tackytls tackycore tclcrypto tackyomemo $(if $(MEDIA_ANOTHER_RTC),rtc rtcma rtcmv)
 
 another-tacky: rust omemo sqlite3 tackykeyring tackyxml tackytls tackycore tclcrypto tackyomemo
 	@printf 'lappend auto_path [file normalize %s/lib] [file normalize %s/lib/stubs]\n' \
@@ -690,7 +701,7 @@ $(LIBRESSL_LIB): $(LIBRESSL_TAR) $(LIBRESSL_PATCHES)
 
 # ---------------------------------------------------------------------------
 # The suites. Every one runs in-process and needs no network (ROBOTS.md §8);
-# test-media (MEDIA_BACKEND=fartc) enumerates audio devices and cameras; a
+# test-media (MEDIA_BACKEND=another-rtc) enumerates audio devices and cameras; a
 # container reports dummy ones, which is enough.
 
 ## floor-test: every suite of the floor and of Tacky itself (what `make test`
@@ -702,7 +713,7 @@ $(LIBRESSL_LIB): $(LIBRESSL_TAR) $(LIBRESSL_PATCHES)
 ##   test-lib without dist/libtacky.a.
 floor-test: test-rust test-omemo test-sqlite3 test-libressl test-tackykeyring test-tackyxml test-tackytls test-tackycore test-tclcrypto \
             test-tackyomemo test-tclemnotify test-tclemnotify-native \
-            $(if $(MEDIA_FARTC),test-media) \
+            $(if $(MEDIA_ANOTHER_RTC),test-media) \
             $(if $(MEDIA_WEBRTC),test-media-webrtc) \
             test-tacky test-tackyd-json test-lib test-tk-example check-api check-headers test-build test-stats
 
@@ -765,7 +776,7 @@ test-rust-full:
 test-omemo: omemo
 	$(CTEST) --test-dir $(OMEMO_BUILD) --output-on-failure
 
-## test-media: MEDIA_BACKEND=fartc's suites -- fartc's own `make test`
+## test-media: MEDIA_BACKEND=another-rtc's suites -- another-rtc's own `make test`
 ##   (its ctest programs and binding suites, against the same build tree),
 ##   then the three extensions load from ext-tcl9/ under the machine's tclsh,
 ##   rtcma sees audio devices and rtcmv answers for cameras (a machine may
@@ -773,8 +784,8 @@ test-omemo: omemo
 ##   (ROBOTS.md §9). The Tcl media suites under tests/taco (test-tacky) run
 ##   against the same extensions. The rtc-ma and rtc-mv ctest runs were
 ##   test-media-audio and test-media-video here until 2026-10-05.
-test-media: fartc
-	$(FARTC_MAKE) test
+test-media: another-rtc
+	$(ANOTHER_RTC_MAKE) test
 	@printf 'lappend auto_path [file normalize %s/rtc] [file normalize %s/rtcma] [file normalize %s/rtcmv]\n' \
 	    "$(EXT_DIR)" "$(EXT_DIR)" "$(EXT_DIR)" > .rtc-load.tcl
 	@printf 'set bad 0\n' >> .rtc-load.tcl
@@ -1230,7 +1241,7 @@ docs: gen-api doc stats doap
 
 
 ## floor-clean: remove what the floor builds, keep what it fetched
-##   Cargo's target tree, the OMEMO and fartc build trees, every extension in
+##   Cargo's target tree, the OMEMO and another-rtc build trees, every extension in
 ##   ext-tcl9/, libtacky.a and dist/ (the engine with it), the LibreSSL
 ##   build, the SQLCipher tree and objects, and the zipfs image. Kept: tcl.mk's
 ##   Tcl toolchain and its downloaded sources under _build/{local,deps} (a long
@@ -1239,7 +1250,7 @@ docs: gen-api doc stats doap
 floor-clean:
 	$(CARGO) clean $(CARGO_WS) 2>/dev/null || true
 	rm -rf $(OMEMO_BUILD) $(OMEMO_DIR)/build-asan
-	rm -rf $(FARTC_BUILD)
+	rm -rf $(ANOTHER_RTC_BUILD)
 	@# Every extension directory, not only today's names: one a removed
 	@# extension left behind stays on the suites' auto_path otherwise
 	@# (tests/run.tcl globs ext-tcl9/*). README.md is the one file there.

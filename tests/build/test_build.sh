@@ -19,7 +19,7 @@ MAKE=${MAKE:-make}
 # command line into the environment (the gate's REQUIRE=1, its target trees):
 # each case names what it depends on.
 unset MAKEFLAGS MFLAGS MAKELEVEL REQUIRE WASM_TARGET_DIR WASM_PROFILE WASM_OUT WASM_BUILD \
-    MEDIA_BACKEND MEDIA_BACKENDS FARTC_DIR FARTC_BUILD FARTC_DL
+    MEDIA_BACKEND MEDIA_BACKENDS ANOTHER_RTC_DIR ANOTHER_RTC_BUILD ANOTHER_RTC_DL
 
 # make's database, for a rule's prerequisites, without building anything.
 database() { $MAKE -f Makefile -pq __no_such_goal__ "$@" 2>/dev/null; }
@@ -57,52 +57,64 @@ test_an_offline_build_names_a_tarball_the_staging_missed() {
 }
 
 # MEDIA_BACKEND (deps.mk): one native media backend per build, never both.
-test_the_media_backend_is_webrtc_by_default_and_builds_nothing_of_fartc() {
+test_the_media_backend_is_webrtc_by_default_and_builds_nothing_of_another_rtc() {
     db=$(database)
     printf '%s\n' "$db" | grep -Eq '^media: webrtc *$' || {
         echo "media is not webrtc alone: $(printf '%s\n' "$db" | grep '^media:')"; return 1; }
     printf '%s\n' "$db" | grep -Eq '^floor-test:.*\btest-media-webrtc\b' || {
         echo "floor-test lacks test-media-webrtc"; return 1; }
     if printf '%s\n' "$db" | grep -Eq '^floor-test:.*\btest-media( |$)'; then
-        echo "a webrtc build runs fartc's test-media"; return 1; fi
+        echo "a webrtc build runs another-rtc's test-media"; return 1; fi
 }
 
-test_a_fartc_build_builds_fartc_alone() {
-    db=$(database MEDIA_BACKEND=fartc FARTC_DIR="$tmp/fartc")
-    printf '%s\n' "$db" | grep -Eq '^media: fartc *$' || {
-        echo "media is not fartc alone: $(printf '%s\n' "$db" | grep '^media:')"; return 1; }
+test_an_another_rtc_build_builds_another_rtc_alone() {
+    db=$(database MEDIA_BACKEND=another-rtc ANOTHER_RTC_DIR="$tmp/another-rtc")
+    printf '%s\n' "$db" | grep -Eq '^media: another-rtc *$' || {
+        echo "media is not another-rtc alone: $(printf '%s\n' "$db" | grep '^media:')"; return 1; }
     printf '%s\n' "$db" | grep -Eq '^floor-test:.*\btest-media( |$)' || {
         echo "floor-test lacks test-media"; return 1; }
     if printf '%s\n' "$db" | grep -Eq '^floor-test:.*\btest-media-webrtc\b'; then
-        echo "a fartc build runs the webrtc suite"; return 1; fi
+        echo "an another-rtc build runs the webrtc suite"; return 1; fi
 }
 
-test_the_fartc_build_calls_its_tcl_ext_with_the_tree_s_libressl_and_tcl() {
-    n=$tmp/fartc-fake; mkdir -p "$n"
+test_the_another_rtc_build_calls_its_tcl_ext_with_the_tree_s_libressl_and_tcl() {
+    n=$tmp/another-rtc-fake; mkdir -p "$n"
     printf 'tcl-ext:\n\t@echo TCL-EXT EXT_DIR=$(EXT_DIR) LIBRESSL_PREFIX=$(LIBRESSL_PREFIX) TCL9_STUB=$(TCL9_STUB) JOBS=$(JOBS)\n' > "$n/Makefile"
-    out=$($MAKE -s -f deps.mk MEDIA_BACKEND=fartc FARTC_DIR="$n" \
-        LIBRESSL_BUILD="$tmp/ssl" -o "$tmp/ssl/prefix/lib/libssl.a" TCL9_STUB=/x/libtclstub.a JOBS=3 fartc 2>&1) || {
-        echo "fartc failed: $out"; return 1; }
+    out=$($MAKE -s -f deps.mk MEDIA_BACKEND=another-rtc ANOTHER_RTC_DIR="$n" \
+        LIBRESSL_BUILD="$tmp/ssl" -o "$tmp/ssl/prefix/lib/libssl.a" TCL9_STUB=/x/libtclstub.a JOBS=3 another-rtc 2>&1) || {
+        echo "another-rtc failed: $out"; return 1; }
     case $out in
         *"TCL-EXT EXT_DIR=$root/ext-tcl9 LIBRESSL_PREFIX=$tmp/ssl/prefix TCL9_STUB=/x/libtclstub.a JOBS=3"*) ;;
         *) echo "tcl-ext was not called as the interface says: $out"; return 1 ;;
     esac
 }
 
-test_a_fartc_build_without_the_checkout_names_the_command() {
-    out=$($MAKE -s -f deps.mk MEDIA_BACKEND=fartc FARTC_DIR="$tmp/no-fartc" fartc-checkout 2>&1) && {
-        echo "a missing fartc checkout passed"; return 1; }
-    case $out in *"git submodule update --init --checkout --recursive fartc"*) ;;
+test_an_another_rtc_build_without_the_checkout_names_the_command() {
+    out=$($MAKE -s -f deps.mk MEDIA_BACKEND=another-rtc ANOTHER_RTC_DIR="$tmp/no-another-rtc" another-rtc-checkout 2>&1) && {
+        echo "a missing another-rtc checkout passed"; return 1; }
+    case $out in *"git submodule update --init --checkout --recursive another-rtc"*) ;;
         *) echo "no command named: $out"; return 1 ;; esac
 }
 
 test_naming_two_media_backends_is_an_error_that_names_the_three() {
-    out=$($MAKE -s -f deps.mk MEDIA_BACKEND="webrtc fartc" help 2>&1) && {
+    out=$($MAKE -s -f deps.mk MEDIA_BACKEND="webrtc another-rtc" help 2>&1) && {
         echo "two backends were taken"; return 1; }
-    case $out in *"webrtc, fartc or none"*) ;; *) echo "no list of the three: $out"; return 1 ;; esac
-    out=$($MAKE -s -f deps.mk MEDIA_BACKEND=datachannel help 2>&1) && {
-        echo "MEDIA_BACKEND=datachannel was taken"; return 1; }
-    case $out in *"webrtc, fartc or none"*) ;; *) echo "no list of the three: $out"; return 1 ;; esac
+    case $out in *"webrtc, another-rtc or none"*) ;; *) echo "no list of the three: $out"; return 1 ;; esac
+    out=$($MAKE -s -f deps.mk MEDIA_BACKEND=nanortc help 2>&1) && {
+        echo "MEDIA_BACKEND=nanortc was taken"; return 1; }
+    case $out in *"webrtc, another-rtc or none"*) ;; *) echo "no list of the three: $out"; return 1 ;; esac
+}
+
+# The another-rtc backend's earlier values (deps.mk's MEDIA_BACKEND_OLD) are
+# read as another-rtc, with a warning, for one release.
+test_the_old_media_backend_values_are_read_as_another_rtc() {
+    for old in fartc datachannel; do
+        out=$($MAKE -f Makefile -pq __no_such_goal__ MEDIA_BACKEND=$old ANOTHER_RTC_DIR="$tmp/another-rtc" 2>&1)
+        case $out in *"MEDIA_BACKEND=$old is MEDIA_BACKEND=another-rtc"*) ;;
+            *) echo "no warning for $old"; return 1 ;; esac
+        printf '%s\n' "$out" | grep -Eq '^media: another-rtc *$' || {
+            echo "MEDIA_BACKEND=$old is not another-rtc"; return 1; }
+    done
 }
 
 test_the_old_media_backends_list_is_refused_with_two_and_read_with_one() {
@@ -110,9 +122,9 @@ test_the_old_media_backends_list_is_refused_with_two_and_read_with_one() {
         echo "MEDIA_BACKENDS with both was taken"; return 1; }
     case $out in *"never both"*) ;; *) echo "the error does not explain: $out"; return 1 ;; esac
     out=$($MAKE -f Makefile -pq __no_such_goal__ MEDIA_BACKENDS=datachannel 2>&1)
-    case $out in *"MEDIA_BACKENDS=datachannel is MEDIA_BACKEND=fartc"*) ;; *) echo "no warning"; return 1 ;; esac
-    printf '%s\n' "$out" | grep -Eq '^media: fartc *$' || {
-        echo "MEDIA_BACKENDS=datachannel is not fartc"; return 1; }
+    case $out in *"MEDIA_BACKENDS=datachannel is MEDIA_BACKEND=another-rtc"*) ;; *) echo "no warning"; return 1 ;; esac
+    printf '%s\n' "$out" | grep -Eq '^media: another-rtc *$' || {
+        echo "MEDIA_BACKENDS=datachannel is not another-rtc"; return 1; }
 }
 
 test_the_amalgamation_is_generated_by_the_bundled_tclsh_when_the_machine_has_none() {

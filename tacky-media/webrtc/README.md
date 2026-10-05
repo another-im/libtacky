@@ -3,7 +3,7 @@
 `libtacky_webrtc.so`: tacky's `webrtc` media backend, libwebrtc as a Tcl 9 stubs
 extension. It exports only `Tackymediawebrtc_Init`; libwebrtc and its bundled libc++
 stay private, so it loads next to libstdc++ (Qt). This directory was the
-repository rtc-webrtc until 2026-09-23, when it was folded into another-rtc (tacky-media since 2026-09-29).
+repository rtc-webrtc until 2026-09-23, when it was folded into the media repository then named another-rtc (tacky-media since 2026-09-29; not today's another-rtc, the in-process stack).
 
 ## third_party/
 

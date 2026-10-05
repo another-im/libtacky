@@ -55,7 +55,7 @@ __attribute__((constructor)) static void TackydRegisterStaticPackages(void) {
     /* push.tcl requires tclcrypto at load, so a daemon without it does not
      * boot at all; the archive was already linked in (EXT_STATIC_LIBS). */
     Tcl_StaticLibrary(NULL, "Tclcrypto", Tclcrypto_Init, NULL);
-    /* The fartc extensions, for an embedder that links their static
+    /* The another-rtc extensions, for an embedder that links their static
      * archives; libtacky's own builds define TACKY_WITHOUT_AV since
      * 2026-10-05 (the Makefile says why), and then `package require
      * tackymedia::datachannel::audio`, which taco's audio.tcl and video.tcl

@@ -26,7 +26,7 @@ mockrtc::install
 # The libdatachannel pc behind a call, for driving mockrtc directly. The
 # module itself only ever sees the tacky::media handle.
 proc media_pc {sid} {
-    return [::tacky::media::fartc::pc-id \
+    return [::tacky::media::another_rtc::pc-id \
         [dict get [dict get [calls_state] $sid] pc]]
 }
 

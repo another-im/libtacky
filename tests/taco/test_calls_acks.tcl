@@ -21,7 +21,7 @@ set ACKS_SDP "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\nm=audio 9 UDP/TLS
 mockrtc::install
 
 proc acks_pc {sid} {
-    return [::tacky::media::fartc::pc-id \
+    return [::tacky::media::another_rtc::pc-id \
         [dict get [dict get [calls_state] $sid] pc]]
 }
 

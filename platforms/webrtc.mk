@@ -12,7 +12,7 @@
 # provides is tackymedia::webrtc (load prefix Tackymediawebrtc; Tackywebrtc
 # until 2026-09-29). It is the build's one native media backend when
 # deps.mk's MEDIA_BACKEND is webrtc (the default); a build carries webrtc or
-# fartc, never both, and neither falls back to the other at run time
+# another-rtc, never both, and neither falls back to the other at run time
 # (lib/taco/modules/media.tcl, since 2026-10-05).
 #
 TACKY_DIR ?= .
@@ -41,8 +41,8 @@ TACKY_DIR ?= .
 # with the AVFoundation camera the wrapper compiles only for that platform.
 #
 # WHAT THIS BUILDS, AND WHY IT IS A SEPARATE LIBRARY. Tacky has two media
-# stacks, one per build. `fartc` -- libdatachannel with rtc-ma and rtc-mv,
-# the fartc repository since 2026-10-05 (linked into libtacky.a until
+# stacks, one per build. `another-rtc` -- libdatachannel with rtc-ma and rtc-mv,
+# the another-rtc repository since 2026-10-05 (linked into libtacky.a until
 # then) -- carries Opus and VP8, for a build without libwebrtc. `webrtc` is libwebrtc
 # whole: its codecs, its echo cancellation, its ICE. It is an order of magnitude
 # larger than everything else in the archive put together, it brings its own
@@ -78,8 +78,9 @@ TACKY_DIR ?= .
 #      tacky-media/framestream (RTCMV_SRC below).
 #   4. tacky-media/webrtc, the wrapper: the C++ that implements the media API of
 #      lib/media/media.tcl over libwebrtc's PeerConnection API and exposes it
-#      as a Tcl extension. Ours, in the another-rtc submodule at webrtc/ (it
-#      was its own repository, rtc-webrtc, until 2026-09-23). Its
+#      as a Tcl extension. Ours, at tacky-media/webrtc/ (it was its own
+#      repository, rtc-webrtc, until 2026-09-23, then webrtc/ of the media
+#      repository then named another-rtc, tacky-media since 2026-09-29). Its
 #      CMakeLists.txt defines TCL_PREFIX, RTCMV_SRC and WEBRTC_ANDROID_NDK, and
 #      `linux-so` / `android-so` here call it with those and nothing else.
 #
@@ -210,12 +211,12 @@ WEBRTC_SRC ?= $(TACKY_DIR)/tacky-media/webrtc
 # CMakeLists refuses to configure without the four trees.
 
 # rtc-mv's video frame stream, which the wrapper compiles in so that a frame
-# from libwebrtc reaches the same channel the fartc backend writes and the
+# from libwebrtc reaches the same channel the another-rtc backend writes and the
 # clients already read: tacky-media/framestream, the writer's files from
 # rtc-mv under their own names (include/rtcmv.h, src/rtcmv_stream.c,
-# src/rtcmv_log.c), kept here since rtc-mv left for the fartc repository
-# on 2026-10-05 so the webrtc build needs no fartc checkout. Its format is
-# shared with fartc's copy and changes in both (its README).
+# src/rtcmv_log.c), kept here since rtc-mv left for the another-rtc repository
+# on 2026-10-05 so the webrtc build needs no another-rtc checkout. Its format is
+# shared with another-rtc's copy and changes in both (its README).
 RTCMV_SRC ?= $(TACKY_DIR)/tacky-media/framestream
 
 # The interpreter the library will be loaded into, which is the one libtacky.a

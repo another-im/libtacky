@@ -1,8 +1,8 @@
 # The backend-neutral media API: the one boundary taco_calls, taco_audio and
 # taco_video talk to. Two in-process backends, one per build: `webrtc`
 # (libtacky_webrtc.so over libwebrtc, wherever libwebrtc is bundled) or
-# `fartc` (the fartc repository's libdatachannel + rtc-ma + rtc-mv, for a
-# build without it; lib/tackymedia/media_fartc.tcl). `host` (media owned by
+# `another-rtc` (the another-rtc repository's libdatachannel + rtc-ma + rtc-mv, for a
+# build without it; lib/tackymedia/media_another_rtc.tcl). `host` (media owned by
 # the embedding app) and `remote` (the browser page's) plug in the same way.
 #
 # Shape is RTCPeerConnection's: peer connections, tracks, local/remote
@@ -57,7 +57,7 @@
 #                 connections at once (a mesh group call). webrtc opens one
 #                 camera for the process, held while any sender or preview
 #                 uses it, and declares 1, as do the page and the app, which
-#                 own their devices; fartc opens the camera once per
+#                 own their devices; another-rtc opens the camera once per
 #                 pc, so it leaves it 0 and a group call sends it no video
 #   preview       openPreview works: the camera shows as a self-view with
 #                 no pc (a group call's, which outlives every leg), on the
@@ -65,7 +65,7 @@
 #                 sharedCapture)
 #   audioCalls    the backend can carry an audio call: a sendrecv audio
 #                 track to and from the peer (the lib/stubs stand-ins, the
-#                 browser build's fartc natives, cannot)
+#                 browser build's another-rtc natives, cannot)
 #   videoCalls    and a video one
 #   iceRestart    a pc that is up takes a second setRemoteDescription(offer)
 #                 carrying new ICE credentials and answers it (the peer's
@@ -222,7 +222,7 @@ proc ::tacky::media::loader {name probe load} {
 }
 
 # Is $name in this build? A registered backend is unless it says otherwise
-# (the fartc adapter answers `Compiled` 0 over the lib/stubs stand-ins
+# (the another-rtc adapter answers `Compiled` 0 over the lib/stubs stand-ins
 # of its natives); a loader's backend is when its probe finds nothing wrong.
 # Returns "" or the reason it is not.
 proc ::tacky::media::Missing {name} {

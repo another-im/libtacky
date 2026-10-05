@@ -14,10 +14,10 @@ package require tacky::testwait
 
 # End-to-end XEP-0272 (Muji) group calls in a real Prosody room: the presence
 # choreography, who calls whom, the Jingle legs going live over the build's
-# in-process backend (webrtc or fartc, `realMedia` in helpers.tcl), and
+# in-process backend (webrtc or another-rtc, `realMedia` in helpers.tcl), and
 # leaving - plus the ways a join can fail that only a real server shows,
 # such as a nick shared with another session of the same account.
-# Audio devices are stubbed (fartc) or dummies (webrtc) as in test_calls.tcl;
+# Audio devices are stubbed (another-rtc) or dummies (webrtc) as in test_calls.tcl;
 # DTLS and ICE run for real.
 namespace eval ::test::groupcall_int {
 
@@ -307,11 +307,11 @@ namespace eval ::test::groupcall_int {
         array unset Dir
         muteRtcma
         server_tacky
-        # On fartc, loopback candidates only, as test_jinglefile_rtc.tcl
+        # On another-rtc, loopback candidates only, as test_jinglefile_rtc.tcl
         # does: this host's IPv6 host candidates make libjuice fail a leg
         # now and then ("media path failed (ICE/DTLS)"), which is not what
         # these test. webrtc gathers its own and needs no such hint.
-        set ::tacky::media::fartc::BindAddress 127.0.0.1
+        set ::tacky::media::another_rtc::BindAddress 127.0.0.1
         # No mod_external_services on the rig: ICE runs on host candidates.
         foreach {acc pass} $PASS {
             set via {}
@@ -354,7 +354,7 @@ namespace eval ::test::groupcall_int {
         variable Proxy
         dict for {acc p} $Proxy { catch {$p destroy} }
         set Proxy {}
-        set ::tacky::media::fartc::BindAddress ""
+        set ::tacky::media::another_rtc::BindAddress ""
         unmuteRtcma
     }
 

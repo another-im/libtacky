@@ -222,7 +222,7 @@ proc ::test::callsomemo::transportOf {jingle} {
 }
 
 proc ::test::callsomemo::pc {sid} {
-    return [::tacky::media::fartc::pc-id [dict get [dict get [calls_state] $sid] pc]]
+    return [::tacky::media::another_rtc::pc-id [dict get [dict get [calls_state] $sid] pc]]
 }
 
 # The remote description the backend was handed for a pc.

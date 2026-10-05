@@ -30,10 +30,10 @@ changes may still be made before 1.0. Licence GPL-3.0 (`LICENSE`); the clients a
 | `tacky-core` | Rust | the runner, the backend dispatcher, sans-io TLS and the C ABI | 2,914 | 2,123 | Rust 99.6 % lines |
 | `tacky-keyring` | Rust | the key vault: Argon2id, XChaCha20-Poly1305 | 581 | 576 | Rust 99.9 % lines |
 | `tacky-omemo` | C | OMEMO 0.3 and `urn:xmpp:omemo:2` over libomemo-c, and its Tcl binding | 5,591 | 5,555 | C 99.5 % lines |
-| `tacky-media` | C, C++, Tcl | call media: one native backend per build, `webrtc` (libwebrtc, loaded at run time; the wrapper and its frame stream are here) or `fartc` (the in-process stack, the fartc repository, as the submodule fartc/), under the `tacky::media` contract the `host` and `remote` backends share | 5,220 | 2,909 | Tcl 100.0 % procs |
+| `tacky-media` | C, C++, Tcl | call media: one native backend per build, `webrtc` (libwebrtc, loaded at run time; the wrapper and its frame stream are here) or `another-rtc` (the in-process stack, the another-rtc repository, as the submodule another-rtc/), under the `tacky::media` contract the `host` and `remote` backends share | 5,266 | 2,921 | Tcl 100.0 % procs |
 | `embed/` | C, Rust | `tacky.h`: the three functions a host links against, and a Rust binding of them | 781 | 442 | -- |
-| everything else | Tcl, Python, sh, make | examples/, bin/, tools/, the test runner and server scripts, the build files; not in the total | 8,642 | 1,428 | -- |
-| **total** | | | **66,934** | **93,382** | Tcl 99.9 % procs · Rust 99.6 % lines · C 99.7 % lines |
+| everything else | Tcl, Python, sh, make | examples/, bin/, tools/, the test runner and server scripts, the build files; not in the total | 8,665 | 1,437 | -- |
+| **total** | | | **66,980** | **93,394** | Tcl 99.9 % procs · Rust 99.6 % lines · C 99.7 % lines |
 
 *code*: lines of code, without blank lines, comments and generated files. *tests*: the lines of test code that exercise the component (tools/stats.py's `COMPONENTS` and `TEST_RULES` say which go where). The total and the summary count the library alone, its Tcl, C, C++ and Rust and their tests; the *everything else* row is shown but not counted. *coverage*: Tcl the procedures of lib/ some suite called, Rust and C the lines run, from the `make coverage-all` run on 2026-10-05, commit not recorded.
 <!-- /stats:architecture -->
@@ -97,7 +97,7 @@ The statuses come from a code-and-test audit on 2026-10-01, revised on 2026-10-0
 | XEP-0158 | **CAPTCHA Forms.** Registration CAPTCHA images and SHA-256 proof-of-work solving; challenges arriving in a message (room join, held stanza) handed to the host and answered, a room's challenge holding its join until answered or expired; feature advertised. | 🔵 MOSTLY |
 | XEP-0163 | **Personal Eventing Protocol.** `+notify` interest via caps, own-account-only nodes, full-JID events dropped; our server's PEP support checked before publishing. | 🔵 MOSTLY |
 | XEP-0166 | **Jingle.** 1:1 sessions bound to the peer, errors in `urn:xmpp:jingle:errors:1`, initiator/responder checked; calls tie-break crossing initiates and refuse content-add and transport-replace. Open issues: file transfers still ack content-\*, description-info, security-info and unknown actions blindly, and have no tie-breaking. On a live call an action from a sender that is not the session's peer, or with an unknown sid, is unknown-session before any ack. | 🟡 WIP |
-| XEP-0167 | **Jingle RTP Sessions.** Audio/video descriptions to and from SDP (ptime, maxptime, bandwidth included), codecs filtered to the backend; session-info hold, mute, active and ringing applied on receipt, hold and mute sent. Missing: sending `<ringing/>` and `<active/>` (a call is answered at the JMI proceed). A side with no microphone or speaker leaves the call up with a `<Warning>` naming it, and a device picked mid-call opens that side; on the fartc backend rtc-ma is built without miniaudio's null backend, so a device that cannot open fails instead of playing silence. | 🟡 WIP |
+| XEP-0167 | **Jingle RTP Sessions.** Audio/video descriptions to and from SDP (ptime, maxptime, bandwidth included), codecs filtered to the backend; session-info hold, mute, active and ringing applied on receipt, hold and mute sent. Missing: sending `<ringing/>` and `<active/>` (a call is answered at the JMI proceed). A side with no microphone or speaker leaves the call up with a `<Warning>` naming it, and a device picked mid-call opens that side; on the another-rtc backend rtc-ma is built without miniaudio's null backend, so a device that cannot open fails instead of playing silence. | 🟡 WIP |
 | XEP-0172 | **User Nickname.** Publishes, clears and receives nicks through PEP (newest item only), and reads the nick in subscription requests. | 🔵 MOSTLY |
 | XEP-0176 | **Jingle ICE-UDP.** Candidates with credentials on every trickled transport-info, early candidates buffered, the peer's ICE restart followed (only when both ufrag and pwd are new; candidates under its known ufrag without a pwd applied). Not signalled: TCP candidates, our own restarts. | 🔵 MOSTLY |
 | XEP-0184 | **Delivery Receipts.** Requested on 1:1 sends and answered (only to those who see our presence); receipts found in MAM applied too. A bounce from the peer's side (type=error) fails the send even after our server's ack, and only then is a status sent. | 🔵 MOSTLY |
@@ -119,7 +119,7 @@ The statuses come from a code-and-test audit on 2026-10-01, revised on 2026-10-0
 | XEP-0260 | **Jingle SOCKS5 Bytestreams Transport.** The s5b transport (direct and proxy candidates over XEP-0065, `socks5` in `jinglefile set_transports`' order and in `file <Update>`'s `transport`): reserved in the API at 0.9.9-alpha6 (the methods exist and answer "not implemented"). Wanted for direct transfers that fail ICE: a proxy relays where the data channel never connects, and a transport-replace to it comes before IBB. Nothing advertises `urn:xmpp:jingle:transports:s5b:1`. | 🔴 TODO |
 | XEP-0261 | **Jingle IBB Transport.** IBB for file transfer, including transport-replace after ICE failure; the responder's block-size is honoured. | 🔵 MOSTLY |
 | XEP-0264 | **Thumbnails.** Inline `cid:` thumbnails (≤ 160 px, 64 KiB) in SIMS and SFS shares; Jingle offers name theirs by cid, fetched over BoB. | 🔵 MOSTLY |
-| XEP-0272 | **Multiparty Jingle (Muji).** Group calls as a mesh of Jingle sessions to the participants' real JIDs, in a group chat (Movim-style) or in a hidden members-only room of the call's own (Dino-style): `<preparing/>`, the room's payload types intersected by codec, the joiner calling those in, our show and status kept on the Muji presence; an initiate that overtakes its sender's presence is held until it arrives, participants who announced at once are connected after a wait, crossing initiates settled by the lower sid, a leg that drops while both stay in dialled again; a call invite followed or asked about only when its room is on a service the chat could have used and has a hosted call's shape; semi-anonymous rooms warned about; a self-view for the whole call on backends with a shared camera. Missing: not verified against Dino, Movim or Conversations; no OMEMO-sealed DTLS on legs (no JMI to announce a device); on fartc the camera reaches one participant; admitted members cannot admit others once the starter has left. | 🟡 WIP |
+| XEP-0272 | **Multiparty Jingle (Muji).** Group calls as a mesh of Jingle sessions to the participants' real JIDs, in a group chat (Movim-style) or in a hidden members-only room of the call's own (Dino-style): `<preparing/>`, the room's payload types intersected by codec, the joiner calling those in, our show and status kept on the Muji presence; an initiate that overtakes its sender's presence is held until it arrives, participants who announced at once are connected after a wait, crossing initiates settled by the lower sid, a leg that drops while both stay in dialled again; a call invite followed or asked about only when its room is on a service the chat could have used and has a hosted call's shape; semi-anonymous rooms warned about; a self-view for the whole call on backends with a shared camera. Missing: not verified against Dino, Movim or Conversations; no OMEMO-sealed DTLS on legs (no JMI to announce a device); on another-rtc the camera reaches one participant; admitted members cannot admit others once the starter has left. | 🟡 WIP |
 | XEP-0280 | **Message Carbons.** Enabled per session (or through Bind 2); only own-bare-JID wrappers unwrapped, OMEMO carbons included. | 🔵 MOSTLY |
 | XEP-0293 | **RTP Feedback.** `rtcp-fb` and `trr-int` mapped between SDP and Jingle. | 🔵 MOSTLY |
 | XEP-0294 | **RTP Header Extensions.** `extmap` mapped to `rtp-hdrext` both ways: id, direction (as `senders`), parameters, session-level `extmap-allow-mixed`; out-of-range ids refused. | 🔵 MOSTLY |
@@ -242,7 +242,7 @@ Nothing has yet been verified by hand against public servers or other
 clients, which is why no row above is DONE.
 
 <!-- stats:summary -->
-66,934 lines of code and 93,382 lines of tests (the table under Architecture), 4,897 of them the integration suites run against a real server; 5,662 test cases defined (below). Coverage: Tcl 99.9 % procs · Rust 99.6 % lines · C 99.7 % lines (the `make coverage-all` run on 2026-10-05, commit not recorded).
+66,980 lines of code and 93,394 lines of tests (the table under Architecture), 4,897 of them the integration suites run against a real server; 5,662 test cases defined (below). Coverage: Tcl 99.9 % procs · Rust 99.6 % lines · C 99.7 % lines (the `make coverage-all` run on 2026-10-05, commit not recorded).
 <!-- /stats:summary -->
 
 The figures here and under Architecture are generated by `tools/stats.py`
@@ -278,13 +278,15 @@ make all test REQUIRE=1           # the gate
 
 Calls run on one native media backend per build, never both: `MEDIA_BACKEND`
 is `webrtc` (the default: `libtacky_webrtc` over libwebrtc, beside the
-archive; what Android, iOS and Windows always use), `fartc` (the fartc
-repository's in-process stack, libdatachannel with Opus and VP8, for a build
-without libwebrtc: the submodule `fartc/`, which no clone checks out until
-`git submodule update --init --checkout --recursive fartc`, then
-`make all test MEDIA_BACKEND=fartc`)
+archive; what Android, iOS and Windows always use), `another-rtc` (formerly
+fartc, a name `MEDIA_BACKEND` and `-media-backend` still read as another-rtc
+for one release; the another-rtc repository's in-process stack,
+libdatachannel with Opus and VP8, for a build without libwebrtc: the
+submodule `another-rtc/`, which no clone checks out until
+`git submodule update --init --checkout --recursive another-rtc`, then
+`make all test MEDIA_BACKEND=another-rtc`)
 or `none` (the host's or the page's stack only). deps.mk has the details; a
-host names it at run time with `-media-backend webrtc|fartc|host|remote|auto`.
+host names it at run time with `-media-backend webrtc|another-rtc|host|remote|auto`.
 
 Every `make` target runs in the image: on the host, `make <goals>` starts
 `docker/run.sh docker/in-image.sh <goals>` with the command line's variables
@@ -302,7 +304,7 @@ them). `HOST=1` runs a target on the host anyway.
 |---|---|
 | `make`, `make dist` | build everything; `dist/libtacky.a` |
 | `make floor` | every extension a machine's own Tcl can load (`ext-tcl9/`), the Rust crates, OMEMO, the one media backend |
-| `make media`, `make webrtc`, `make fartc` | the native media backend `MEDIA_BACKEND` names: `webrtc` (default; `dist/libtacky_webrtc.so`) or `fartc` (the submodule `fartc/`, checked out on demand); `none` for a build without one |
+| `make media`, `make webrtc`, `make another-rtc` | the native media backend `MEDIA_BACKEND` names: `webrtc` (default; `dist/libtacky_webrtc.so`) or `another-rtc` (the submodule `another-rtc/`, checked out on demand); `none` for a build without one |
 | `make test` | every suite that needs no server (`floor-test`: Rust, the extensions, Tacky's own 4,000-odd Tcl tests, `test-build`, `test-stats`, `check-api`) |
 | `make test-tacky-prosody`, `make test-tacky-ejabberd` | the integration suites against a server the target starts in a container, with the OMEMO bot; `make test-integration` against one already running |
 | `make coverage-all` | the whole-tree coverage run (`_build/cov/REPORT.md`; `make stats` then writes the README's numbers) |

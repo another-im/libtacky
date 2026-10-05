@@ -1,6 +1,6 @@
-# The lib/stubs stand-ins for the fartc natives (packages
+# The lib/stubs stand-ins for the another-rtc natives (packages
 # tackymedia::datachannel::{rtc,audio,video} at version 0.0): what a build
-# without fartc's extensions loads, so the fartc backend and its callers
+# without another-rtc's extensions loads, so the another-rtc backend and its callers
 # still resolve every command they name. Each one refuses -- through the
 # ensemble and through the qualified proc form every call site uses -- with
 # its extension's "not available in this build" message rather than return
@@ -77,11 +77,11 @@ foreach {ns name cmds} $::st_stubs {
         } -result [list {} 1 [st_refusal $name] 1 [st_refusal $name] 1 [st_refusal $name]]
 
     test tackymedia-stubs-$ns-says-it-is-a-stub \
-        "the $ns stub marks its namespace stub 1 and is version 0.0, and the fartc backend counts it absent" \
+        "the $ns stub marks its namespace stub 1 and is version 0.0, and the another-rtc backend counts it absent" \
         -constraints stubs$ns -body {
-            package require tackymedia::fartc
+            package require tackymedia::another_rtc
             list [set ${q}::stub] [package present tackymedia::datachannel::$ns] \
-                [::tacky::media::fartc::Have $ns]
+                [::tacky::media::another_rtc::Have $ns]
         } -result {1 0.0 0}
 
     test tackymedia-stubs-$ns-mock-put-over-and-taken-off-leaves-the-stub \
@@ -97,11 +97,11 @@ foreach {ns name cmds} $::st_stubs {
 }
 
 test tackymedia-stubs-capabilities-claim-nothing \
-    {over all three stubs the fartc backend offers no device, track or call, and says it is not compiled in} \
+    {over all three stubs the another-rtc backend offers no device, track or call, and says it is not compiled in} \
     -constraints {stubsrtc stubsaudio stubsvideo} -body {
-        package require tackymedia::fartc
-        set c [::tacky::media::fartc::Capabilities]
-        list [::tacky::media::fartc::Compiled] \
+        package require tackymedia::another_rtc
+        set c [::tacky::media::another_rtc::Capabilities]
+        list [::tacky::media::another_rtc::Compiled] \
             [lmap k {audioDevices audioVolume cameras videoDevice videoChannel dataChannel audioCalls videoCalls} {
                 dict get $c $k
             }]

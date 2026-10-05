@@ -7,39 +7,40 @@ package `tackymedia`), never two:
 | backend | what | where |
 |---|---|---|
 | `webrtc` | libwebrtc whole, from a pinned prebuilt: its codecs, echo cancellation and ICE | here: `webrtc/`, a library of its own, `libtacky_webrtc.so` (and its Android, Windows and macOS twins), loaded rather than linked: package `tackymedia::webrtc`, load prefix `Tackymediawebrtc`, commands `::tacky::media::webrtc::*`; `platforms/webrtc.mk` builds it |
-| `fartc` | libdatachannel (ICE, DTLS-SRTP, SCTP) with the audio engine rtc-ma (miniaudio, Opus) and the video engine rtc-mv (V4L2, VP8 over libvpx) | the fartc repository, the submodule `fartc/` (not checked out by default): three Tcl 9 extensions in `ext-tcl9/{rtc,rtcma,rtcmv}`, packages `tackymedia::datachannel::{rtc,audio,video}`, built by its `make tcl-ext` |
+| `another-rtc` | libdatachannel (ICE, DTLS-SRTP, SCTP) with the audio engine rtc-ma (miniaudio, Opus) and the video engine rtc-mv (V4L2, VP8 over libvpx) | the another-rtc repository, the submodule `another-rtc/` (not checked out by default): three Tcl 9 extensions in `ext-tcl9/{rtc,rtcma,rtcmv}`, packages `tackymedia::datachannel::{rtc,audio,video}`, built by its `make tcl-ext` |
 
-The Tcl adapter over fartc is `lib/tackymedia/media_fartc.tcl` (package
-`tackymedia::fartc`); webrtc's is the wrapper itself; `host` (the
+The Tcl adapter over another-rtc is `lib/tackymedia/media_another_rtc.tcl` (package
+`tackymedia::another_rtc`); webrtc's is the wrapper itself; `host` (the
 embedding app owns the media) and `remote` (the browser page does) are the
 other two backends, in `lib/tackymedia` too.
 
-Until 2026-09-29 this was the repository another-rtc; until 2026-10-05 it
+Until 2026-09-29 this was a repository of its own, then named another-rtc
+(a name the in-process stack's repository took later); until 2026-10-05 it
 held the in-process stack as well (`tcl/`, `rtc-ma/`, `rtc-mv/`,
 `third_party/libdatachannel`, the backend `datachannel`), which is the
-fartc repository now (the user's ruling: the stack separated into a
-repository of its own, webrtc or fartc selectable per build, not both).
+another-rtc repository now (the user's ruling: the stack separated into a
+repository of its own, webrtc or another-rtc selectable per build, not both).
 
 ## Choosing a backend
 
 At build time, `MEDIA_BACKEND` (deps.mk): `webrtc` (the default, and the
-only one on Android, iOS and Windows), `fartc` (a build without libwebrtc)
+only one on Android, iOS and Windows), `another-rtc` (a build without libwebrtc)
 or `none`. `make media` builds that one and nothing of the other.
 
-At run time, `-media-backend` (taco_type) names it: `webrtc`, `fartc`,
+At run time, `-media-backend` (taco_type) names it: `webrtc`, `another-rtc`,
 `host`, `remote`, or `auto` (webrtc when `-webrtc-lib` names a library or
-the one beside the executable loads, else fartc when its extensions load).
+the one beside the executable loads, else another-rtc when its extensions load).
 A backend that will not open is an error, never a switch to the other one;
 `media status` says what was asked for and why it would not open.
-`datachannel` and `rtc`, fartc's old names, are read as fartc for one
-release.
+another-rtc's old names (its first name, `datachannel` and `rtc`) are read
+as another-rtc for one release.
 
 ## What is here
 
 | path | what |
 |---|---|
 | `webrtc/` | the libwebrtc wrapper (its README says what it is built against) |
-| `framestream/` | rtc-mv's frame-stream writer, which the wrapper compiles in so its video reaches the channel the clients read (its README: the format is shared with fartc's rtc-mv) |
+| `framestream/` | rtc-mv's frame-stream writer, which the wrapper compiles in so its video reaches the channel the clients read (its README: the format is shared with another-rtc's rtc-mv) |
 
 The libwebrtc prebuilt and its Chromium clang are fetched by
 `platforms/webrtc.mk`, pinned by release and checksum.
@@ -49,5 +50,5 @@ The libwebrtc prebuilt and its Chromium clang are fetched by
 ```sh
 make webrtc                # libtacky_webrtc.so (fetches the pinned prebuilt); `make media` on a webrtc build
 make test-media-webrtc     # its fan-out ctest, loopback, peer handles, data-channel glare and ICE-server tests
-make all test MEDIA_BACKEND=fartc   # fartc's extensions and `make test` (test-media) instead
+make all test MEDIA_BACKEND=another-rtc   # another-rtc's extensions and `make test` (test-media) instead
 ```

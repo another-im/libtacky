@@ -34,12 +34,12 @@ extern int Tackytls_Init(Tcl_Interp *);
 extern int Tackycore_Init(Tcl_Interp *);
 extern int Tackyomemo_Init(Tcl_Interp *);
 extern int Tclcrypto_Init(Tcl_Interp *);
-/* The fartc backend's extensions, static. Every archive libtacky builds
+/* The another-rtc backend's extensions, static. Every archive libtacky builds
  * defines TACKY_WITHOUT_AV since 2026-10-05, when that stack left for the
- * fartc repository (the Makefile says why): `package require
- * tackymedia::datachannel::rtc` then finds fartc's shared extension when
+ * another-rtc repository (the Makefile says why): `package require
+ * tackymedia::datachannel::rtc` then finds another-rtc's shared extension when
  * the host puts it on auto_path, or the stub in lib/stubs, and only the call
- * paths notice. The registrations stay for an embedder that links fartc's
+ * paths notice. The registrations stay for an embedder that links another-rtc's
  * static archives into its own build. */
 #ifndef TACKY_WITHOUT_AV
 extern int Tackymediartc_Init(Tcl_Interp *);
@@ -270,7 +270,7 @@ static int BackendInit(tacky *c) {
     Tcl_StaticLibrary(NULL, "Tackyomemo",   Tackyomemo_Init,   NULL);
     Tcl_StaticLibrary(NULL, "Tclcrypto", Tclcrypto_Init, NULL);
 #ifndef TACKY_WITHOUT_AV
-    /* The fartc extensions, static archives from the same sources the
+    /* The another-rtc extensions, static archives from the same sources the
      * shared ext-tcl9/ build uses (see the externs above). */
     Tcl_StaticLibrary(NULL, "Tackymediartc",    Tackymediartc_Init,    NULL);
     Tcl_StaticLibrary(NULL, "Tackymediaaudio",  Tackymediaaudio_Init,  NULL);

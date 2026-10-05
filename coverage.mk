@@ -281,35 +281,36 @@ $(COV_EMBED_DIR)/launcher/tackyd-json: $(LAUNCHER_TCLSH) $(TCL_STAMPS) $(TCLIMAG
 	$(call tclimage,$@,$(LAUNCHER_TCLSH),0,lib examples/tackyd-json,examples/tackyd-json/tackyd-json.tcl,$(APP_EXCLUDE) test.tcl README.md)
 endif
 
-# ---- the fartc backend's C (MEDIA_BACKEND=fartc) -------------------
+# ---- the another-rtc backend's C (MEDIA_BACKEND=another-rtc) ------------
 #
 # The in-process media stack's own C -- rtc-ma (audio), rtc-mv (video) and
 # the libdatachannel binding -- was counted here (coverage-media) until it
-# moved to the fartc repository on 2026-10-05. fartc's own make counts
-# it now (`make coverage COV_DIR=<dir>`, its three steps callable apart):
-# coverage-build makes the instrumented trees under COV_DIR/media and
+# moved to the another-rtc repository on 2026-10-05. another-rtc's own make
+# counts it now (`make coverage COV_DIR=<dir>`, its three steps callable
+# apart): coverage-build makes the instrumented trees under COV_DIR/media and
 # installs them into COV_DIR/ext/{rtc,rtcma,rtcmv}, coverage-run runs its
 # ctest suites and load check there, coverage-report writes
-# COV_DIR/c/media-{rtc,rtcma,rtcmv}.gcov.txt, the rows tools/stats.py reads
-# as fartc's. coverage-all runs the three around its own when fartc is
-# the build's backend: the build after coverage-all-build (which empties
-# COV_DIR/ext and COV_DIR/c), so the Tcl suites load the instrumented
-# extensions and count into them too, and the report before stats.py's, so
-# REPORT.md still carries the C media rows. A webrtc build has none to count
-# (the libwebrtc wrapper is C++ outside this coverage, as before).
-FARTC_COV_MAKE = $(FARTC_MAKE) EXT_DIR=$(COV_DIR)/ext COV_DIR=$(COV_DIR)
+# COV_DIR/c/media-{rtc,rtcma,rtcmv,another_rtc}.gcov.txt (the fourth its C
+# library, libanother_rtc), the rows tools/stats.py reads as another-rtc's.
+# coverage-all runs the three around its own when another-rtc is the build's
+# backend: the build after coverage-all-build (which empties COV_DIR/ext and
+# COV_DIR/c), so the Tcl suites load the instrumented extensions and count
+# into them too, and the report before stats.py's, so REPORT.md still
+# carries the C media rows. A webrtc build has none to count (the libwebrtc
+# wrapper is C++ outside this coverage, as before).
+ANOTHER_RTC_COV_MAKE = $(ANOTHER_RTC_MAKE) EXT_DIR=$(COV_DIR)/ext COV_DIR=$(COV_DIR)
 
-.PHONY: coverage-fartc coverage-fartc-build coverage-fartc-run coverage-fartc-report
-coverage-fartc: coverage-fartc-build coverage-fartc-run coverage-fartc-report
-coverage-fartc-build: $(if $(MEDIA_FARTC),fartc-checkout) $(LIBRESSL_LIB)
-	$(if $(MEDIA_FARTC),$(FARTC_COV_MAKE) coverage-build,@echo "coverage-fartc: MEDIA_BACKEND is $(MEDIA_BACKEND), not fartc: no C media rows")
-coverage-fartc-run: coverage-fartc-build
-	$(if $(MEDIA_FARTC),$(FARTC_COV_MAKE) coverage-run,@:)
-coverage-fartc-report: coverage-fartc-run
-	$(if $(MEDIA_FARTC),$(FARTC_COV_MAKE) coverage-report,@:)
+.PHONY: coverage-another-rtc coverage-another-rtc-build coverage-another-rtc-run coverage-another-rtc-report
+coverage-another-rtc: coverage-another-rtc-build coverage-another-rtc-run coverage-another-rtc-report
+coverage-another-rtc-build: $(if $(MEDIA_ANOTHER_RTC),another-rtc-checkout) $(LIBRESSL_LIB)
+	$(if $(MEDIA_ANOTHER_RTC),$(ANOTHER_RTC_COV_MAKE) coverage-build,@echo "coverage-another-rtc: MEDIA_BACKEND is $(MEDIA_BACKEND), not another-rtc: no C media rows")
+coverage-another-rtc-run: coverage-another-rtc-build
+	$(if $(MEDIA_ANOTHER_RTC),$(ANOTHER_RTC_COV_MAKE) coverage-run,@:)
+coverage-another-rtc-report: coverage-another-rtc-run
+	$(if $(MEDIA_ANOTHER_RTC),$(ANOTHER_RTC_COV_MAKE) coverage-report,@:)
 
 ifneq (,$(filter coverage-all,$(MAKECMDGOALS)))
-coverage-fartc-build: coverage-all-build
-coverage-all-run: coverage-fartc-build coverage-fartc-run
-coverage-all-report: coverage-fartc-report
+coverage-another-rtc-build: coverage-all-build
+coverage-all-run: coverage-another-rtc-build coverage-another-rtc-run
+coverage-all-report: coverage-another-rtc-report
 endif

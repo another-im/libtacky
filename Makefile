@@ -69,7 +69,7 @@ APP_EXCLUDE  := tests ext-tcl9 dist
 # package (SQLCipher over LibreSSL, ext/sqlite3, since 2026-09-29), tackyomemo
 # over tacky-omemo, tclcrypto over LibreSSL, and the Rust core. No media
 # natives: the webrtc backend is a library of its own beside the archive
-# (platforms/webrtc.mk), and the fartc one is the fartc repository's
+# (platforms/webrtc.mk), and the another-rtc one is the another-rtc repository's
 # shared extensions (deps.mk, MEDIA_BACKEND), so every archive is built with
 # -DTACKY_WITHOUT_AV (below). No XML parser:
 # tacky-xmpp parses and writes the stream, and the carried elements go
@@ -209,11 +209,11 @@ EXT_STATIC_LIBS := $(EXT_STATIC_DIR)/libsqlite3tcl.a $(EXT_STATIC_DIR)/libtackyk
 # No media natives in the archive (2026-10-05). Until then the a/v
 # extensions (rtc, rtcma, rtcmv over a static libdatachannel, Opus and
 # libvpx) were built here as static packages and merged when MEDIA_BACKENDS
-# named datachannel; that stack is the fartc repository now, built as its
+# named datachannel; that stack is the another-rtc repository now, built as its
 # shared extensions (deps.mk, MEDIA_BACKEND), so the shims are always
 # compiled with -DTACKY_WITHOUT_AV, as iOS's always
 # were: `package require tackymedia::datachannel::rtc` in the image then
-# finds fartc's shared extension when the host puts it on auto_path, or
+# finds another-rtc's shared extension when the host puts it on auto_path, or
 # the stub in lib/stubs. The webrtc backend is a library of its own either
 # way (platforms/webrtc.mk).
 EMBED_CFLAGS += -DTACKY_WITHOUT_AV
@@ -291,7 +291,7 @@ test-embed-host:
 # clone"): the archive, plus the shared extensions the suites load into the
 # machine's own Tcl 9 (deps.mk `floor`). `make test` is every suite of the
 # floor and of Tacky itself, the media backend's own suites included
-# (test-media-webrtc, or test-media for fartc, which a machine with no
+# (test-media-webrtc, or test-media for another-rtc, which a machine with no
 # sound card passes on the dummy devices).
 .PHONY: all test help coverage-all
 all: floor dist
@@ -591,7 +591,7 @@ android-lib:
 # arm64 simulator); each has its own tree and its own archive, and the
 # platforms/ios.mk folds the two into an xcframework.
 #
-# No a/v: the in-process stack is fartc's, and on the phone media belongs to
+# No a/v: the in-process stack is another-rtc's, and on the phone media belongs to
 # WebRTC.xcframework under the `host` media backend (lib/tackymedia/media_host.tcl),
 # so the shim is compiled with -DTACKY_WITHOUT_AV and the archive carries no
 # C++. The dependencies (LibreSSL, tacky-omemo, the Rust FFI

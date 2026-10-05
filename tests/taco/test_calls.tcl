@@ -90,13 +90,13 @@ test calls-status-is-the-media-layers {calls status reports what calls run on: t
     {*}$calls_env -body {
         set st [c.calls status]
         set open [::tacky::media backend]
-        # The open backend is whichever the fixture opened (fartc when its
+        # The open backend is whichever the fixture opened (another-rtc when its
         # natives or the mock are there, else remote): what matters is that
         # status names it open.
         list [lsort [dict keys $st]] \
             [expr {[dict get $st media] eq [::tacky::media status]}] \
             [expr {[dict get $st backends] eq [::tacky::media backends]}] \
-            [expr {$open in {fartc remote}}] [dict get $st backends $open]
+            [expr {$open in {another-rtc remote}}] [dict get $st backends $open]
     } -result {{backends media} 1 1 1 open}
 
 # -- Outbound JMI --
@@ -633,9 +633,9 @@ test calls-list-two-calls {nothing caps this at one, and each call keeps its own
 
 test calls-filter-codecs-audio {non-opus payload-types are stripped from audio, other children kept} \
     {*}$calls_env -body {
-        # The fartc backend's codecs (opus, VP8) are the filter under test;
+        # The another-rtc backend's codecs (opus, VP8) are the filter under test;
         # the fixture may be on remote, which has no opinion.
-        ::tacky::media close; ::tacky::media open fartc
+        ::tacky::media close; ::tacky::media open another-rtc
         set jingle [j jingle -ns urn:xmpp:jingle:1 {
             j content -creator initiator -name audio {
                 j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio {
@@ -656,9 +656,9 @@ test calls-filter-codecs-audio {non-opus payload-types are stripped from audio, 
 
 test calls-filter-codecs-video {video keeps VP8, drops H264/VP9/rtx} \
     {*}$calls_env -body {
-        # The fartc backend's codecs (opus, VP8) are the filter under test;
+        # The another-rtc backend's codecs (opus, VP8) are the filter under test;
         # the fixture may be on remote, which has no opinion.
-        ::tacky::media close; ::tacky::media open fartc
+        ::tacky::media close; ::tacky::media open another-rtc
         set jingle [j jingle -ns urn:xmpp:jingle:1 {
             j content -creator initiator -name video {
                 j description -ns urn:xmpp:jingle:apps:rtp:1 -media video {
@@ -867,7 +867,7 @@ test calls-features-follow-the-backend {calls claim RTP, audio, JMI, DTLS and IC
     } -result {urn:xmpp:jingle:1 {urn:xmpp:jingle:1 urn:xmpp:jingle:apps:dtls:0 urn:xmpp:jingle:transports:ice-udp:1} {urn:xmpp:jingle:1 urn:xmpp:jingle:apps:rtp:1 urn:xmpp:jingle:apps:rtp:audio urn:xmpp:jingle-message:0 urn:xmpp:jingle:apps:dtls:0 urn:xmpp:jingle:transports:ice-udp:1} {urn:xmpp:jingle-message:0 urn:xmpp:jingle:1 urn:xmpp:jingle:apps:dtls:0 urn:xmpp:jingle:apps:rtp:1 urn:xmpp:jingle:apps:rtp:audio urn:xmpp:jingle:apps:rtp:video urn:xmpp:jingle:transports:ice-udp:1}}
 
 test calls-stub-backend-advertises-no-call \
-    {over the lib/stubs stand-ins (the natives refusing) the fartc backend claims no call, so neither does calls} \
+    {over the lib/stubs stand-ins (the natives refusing) the another-rtc backend claims no call, so neither does calls} \
     -body {
         set saved {}
         foreach ns {rtc audio video} {
@@ -876,7 +876,7 @@ test calls-stub-backend-advertises-no-call \
             set $v 1
         }
         try {
-            set caps [::tacky::media::fartc::Capabilities]
+            set caps [::tacky::media::another_rtc::Capabilities]
             list [dict get $caps audioCalls] [dict get $caps videoCalls] [calls_features $caps]
         } finally {
             foreach {v old} $saved { if {$old eq ""} { unset -nocomplain $v } else { set $v $old } }

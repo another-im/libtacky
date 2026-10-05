@@ -1,11 +1,11 @@
-# The fartc media backend: tacky::media over the fartc repository's three
+# The another-rtc media backend: tacky::media over the another-rtc repository's three
 # Tcl extensions, all in this process -- its libdatachannel binding (package
 # tackymedia::datachannel::rtc, commands under ::tacky::media::datachannel::rtc),
 # rtc-ma (tackymedia::datachannel::audio) and rtc-mv
 # (tackymedia::datachannel::video). The stack was tacky-media/{tcl,rtc-ma,rtc-mv}
 # in this repository, and this file media_datachannel.tcl, until 2026-10-05;
-# fartc keeps the natives' package and command names, so only the adapter
-# below was renamed (::tacky::media::fartc, package tackymedia::fartc).
+# another-rtc keeps the natives' package and command names, so only the adapter
+# below was renamed (::tacky::media::another_rtc, package tackymedia::another_rtc).
 # Everything below the API - the m-line the tracks are built from, which
 # codecs we can decode, the rtc-ma/rtc-mv handles and the order they have to
 # be freed in - belongs to this backend and to no caller.
@@ -14,14 +14,14 @@
 # adds is reported under its libdatachannel track id. TrackId maps either to
 # the id rtc-ma / rtc-mv want.
 
-package provide tackymedia::fartc 0.1
+package provide tackymedia::another_rtc 0.1
 
 package require tackymedia::datachannel::rtc
 package require tackymedia::datachannel::audio
 package require tackymedia::datachannel::video
 package require tackymedia
 
-namespace eval ::tacky::media::fartc {
+namespace eval ::tacky::media::another_rtc {
     variable Pc          ;# handle -> libdatachannel pc id
     variable PcOf        ;# libdatachannel pc id -> handle
     variable TrackId     ;# handle,track -> libdatachannel track id
@@ -61,13 +61,13 @@ namespace eval ::tacky::media::fartc {
     variable VIDEO_CLOCK 90000
 }
 
-::tacky::media register fartc ::tacky::media::fartc::Op
+::tacky::media register another-rtc ::tacky::media::another_rtc::Op
 
-proc ::tacky::media::fartc::Op {op args} {
-    return [::tacky::media::fartc::$op {*}$args]
+proc ::tacky::media::another_rtc::Op {op args} {
+    return [::tacky::media::another_rtc::$op {*}$args]
 }
 
-namespace eval ::tacky::media::fartc {
+namespace eval ::tacky::media::another_rtc {
     namespace export Open Close Capabilities Codecs PayloadTypes CreatePeer ClosePeer \
         AddTrack SetLocalDescription SetRemoteDescription AddRemoteCandidate \
         AttachAudio SetAudioDevice SetAudioVolume AttachVideoSender \
@@ -80,14 +80,14 @@ namespace eval ::tacky::media::fartc {
 # Lifecycle
 # ==========================================================================
 
-# The three extensions are loaded by `package require` above (fartc's
+# The three extensions are loaded by `package require` above (another-rtc's
 # ext-tcl9/{rtc,rtcma,rtcmv}), so there is nothing to load here; what may
 # vary is which of them is real. lib/stubs stands in for one a build does not
 # carry with procs that refuse, and marks the namespace with `stub 1` so the
 # capabilities can say so up front rather than let a caller find out by
 # throwing. The browser build has stubs for all three and runs on `remote`
 # instead. Open takes -frame-dir, the directory video frame streams listen in.
-proc ::tacky::media::fartc::Open {args} {
+proc ::tacky::media::another_rtc::Open {args} {
     variable FrameDir
     if {[dict exists $args -frame-dir]} {
         set FrameDir [dict get $args -frame-dir]
@@ -95,24 +95,24 @@ proc ::tacky::media::fartc::Open {args} {
     return
 }
 
-# In this build at all: fartc's libdatachannel binding is the real
+# In this build at all: another-rtc's libdatachannel binding is the real
 # extension rather than the lib/stubs stand-in (`tacky::media backends` asks).
-proc ::tacky::media::fartc::Compiled {} {
+proc ::tacky::media::another_rtc::Compiled {} {
     return [Have rtc]
 }
 
-proc ::tacky::media::fartc::Have {ns} {
+proc ::tacky::media::another_rtc::Have {ns} {
     return [expr {![info exists ::tacky::media::datachannel::${ns}::stub]
         || ![set ::tacky::media::datachannel::${ns}::stub]}]
 }
 
-proc ::tacky::media::fartc::Close {} {
+proc ::tacky::media::another_rtc::Close {} {
     variable Pc
     foreach h [array names Pc] { ClosePeer $h }
     return
 }
 
-proc ::tacky::media::fartc::Capabilities {} {
+proc ::tacky::media::another_rtc::Capabilities {} {
     set audio [Have audio]
     set video [Have video]
     return [dict create \
@@ -125,14 +125,14 @@ proc ::tacky::media::fartc::Capabilities {} {
 
 # rtc-ma decodes opus and rtc-mv VP8; anything else the peer offers would be
 # accepted by libdatachannel's auto-generated answer and then arrive as noise.
-proc ::tacky::media::fartc::Codecs {} {
+proc ::tacky::media::another_rtc::Codecs {} {
     return {audio opus video vp8}
 }
 
 # The ids and codecs MediaDesc writes into our own m-lines: opus stereo at
 # 48 kHz for rtc-ma and VP8 at 90 kHz for rtc-mv, each only when its
 # extension is real (a stub sends nothing).
-proc ::tacky::media::fartc::PayloadTypes {} {
+proc ::tacky::media::another_rtc::PayloadTypes {} {
     variable PAYLOAD_TYPE
     variable AUDIO_CHANNELS
     variable VIDEO_PT
@@ -153,7 +153,7 @@ proc ::tacky::media::fartc::PayloadTypes {} {
 # Peer connections
 # ==========================================================================
 
-proc ::tacky::media::fartc::CreatePeer {h args} {
+proc ::tacky::media::another_rtc::CreatePeer {h args} {
     variable Pc
     variable PcOf
     variable Data
@@ -194,7 +194,7 @@ proc ::tacky::media::fartc::CreatePeer {h args} {
 # localDescription event without a setLocalDescription call, which is why
 # SetLocalDescription below is a no-op for a data pc whose channel this
 # side opened (calling it would generate a second offer).
-proc ::tacky::media::fartc::OpenDataChannel {h args} {
+proc ::tacky::media::another_rtc::OpenDataChannel {h args} {
     variable Pc
     variable Dc
     set opts [dict merge {-label file} $args]
@@ -209,7 +209,7 @@ proc ::tacky::media::fartc::OpenDataChannel {h args} {
 }
 
 # The peer's channel, on a data pc; whichever arrives is the channel.
-proc ::tacky::media::fartc::OnDataChannel {pc dc} {
+proc ::tacky::media::another_rtc::OnDataChannel {pc dc} {
     variable PcOf
     variable Dc
     if {![info exists PcOf($pc)]} return
@@ -230,7 +230,7 @@ proc ::tacky::media::fartc::OnDataChannel {pc dc} {
     return
 }
 
-proc ::tacky::media::fartc::WireDc {h dc} {
+proc ::tacky::media::another_rtc::WireDc {h dc} {
     variable Dc
     variable DcOf
     set Dc($h) $dc
@@ -244,7 +244,7 @@ proc ::tacky::media::fartc::WireDc {h dc} {
     return
 }
 
-proc ::tacky::media::fartc::OnDcOpen {dc} {
+proc ::tacky::media::another_rtc::OnDcOpen {dc} {
     variable DcOf
     if {![info exists DcOf($dc)]} return
     set h $DcOf($dc)
@@ -254,35 +254,35 @@ proc ::tacky::media::fartc::OnDcOpen {dc} {
     return
 }
 
-proc ::tacky::media::fartc::OnDcClosed {dc} {
+proc ::tacky::media::another_rtc::OnDcClosed {dc} {
     variable DcOf
     if {![info exists DcOf($dc)]} return
     ::tacky::media::emit $DcOf($dc) dataChannel state closed
     return
 }
 
-proc ::tacky::media::fartc::OnDcError {dc err} {
+proc ::tacky::media::another_rtc::OnDcError {dc err} {
     variable DcOf
     if {![info exists DcOf($dc)]} return
     ::tacky::media::emit $DcOf($dc) error op dataChannel reason $err fatal 1
     return
 }
 
-proc ::tacky::media::fartc::OnDcMessage {dc bytes} {
+proc ::tacky::media::another_rtc::OnDcMessage {dc bytes} {
     variable DcOf
     if {![info exists DcOf($dc)]} return
     ::tacky::media::emit $DcOf($dc) dataMessage bytes $bytes
     return
 }
 
-proc ::tacky::media::fartc::OnDcLow {dc} {
+proc ::tacky::media::another_rtc::OnDcLow {dc} {
     variable DcOf
     if {![info exists DcOf($dc)]} return
     ::tacky::media::emit $DcOf($dc) dataLow
     return
 }
 
-proc ::tacky::media::fartc::SendData {h bytes} {
+proc ::tacky::media::another_rtc::SendData {h bytes} {
     variable Dc
     variable LowPending
     if {![info exists Dc($h)]} { error "no data channel on $h" }
@@ -302,7 +302,7 @@ proc ::tacky::media::fartc::SendData {h bytes} {
     return
 }
 
-proc ::tacky::media::fartc::MaybeLow {h} {
+proc ::tacky::media::another_rtc::MaybeLow {h} {
     variable Dc
     variable LowPending
     unset -nocomplain LowPending($h)
@@ -313,7 +313,7 @@ proc ::tacky::media::fartc::MaybeLow {h} {
     return
 }
 
-proc ::tacky::media::fartc::CloseData {h} {
+proc ::tacky::media::another_rtc::CloseData {h} {
     variable Dc
     if {![info exists Dc($h)]} return
     catch {::tacky::media::datachannel::rtc::common::close $Dc($h)}
@@ -321,7 +321,7 @@ proc ::tacky::media::fartc::CloseData {h} {
 }
 
 # The callbacks go first, then the channel, as ClosePeer does for tracks.
-proc ::tacky::media::fartc::DropDc {h} {
+proc ::tacky::media::another_rtc::DropDc {h} {
     variable Dc
     variable DcOf
     variable LowPending
@@ -349,7 +349,7 @@ proc ::tacky::media::fartc::DropDc {h} {
 # up to 512 packets among them -- for the life of the process. The callback scripts are dropped before close+delete so any event
 # libdatachannel has already queued becomes a no-op at dispatch time instead
 # of reaching a caller that has moved on.
-proc ::tacky::media::fartc::ClosePeer {h} {
+proc ::tacky::media::another_rtc::ClosePeer {h} {
     variable Pc
     variable PcOf
     variable TrackId
@@ -390,7 +390,7 @@ proc ::tacky::media::fartc::ClosePeer {h} {
     return
 }
 
-proc ::tacky::media::fartc::AddTrack {h track args} {
+proc ::tacky::media::another_rtc::AddTrack {h track args} {
     variable Pc
     variable TrackId
     set opts [dict merge {-kind audio -direction sendrecv} $args]
@@ -411,7 +411,7 @@ proc ::tacky::media::fartc::AddTrack {h track args} {
 # <proto> <pt>\r\na=...\r\n..." - the bytes after the m= prefix. Every line
 # this backend adds announces the SSRC its sender will use; see
 # PreAddTracks for why that is not optional.
-proc ::tacky::media::fartc::MediaDesc {kind mid direction pt codecLines} {
+proc ::tacky::media::another_rtc::MediaDesc {kind mid direction pt codecLines} {
     return [join [list \
         "$kind 9 UDP/TLS/RTP/SAVPF $pt" \
         "a=mid:$mid" \
@@ -422,20 +422,20 @@ proc ::tacky::media::fartc::MediaDesc {kind mid direction pt codecLines} {
 }
 
 # RFC 3550 wants it random; nothing but the peer's demuxer reads it.
-proc ::tacky::media::fartc::NewSsrc {} {
+proc ::tacky::media::another_rtc::NewSsrc {} {
     return [expr {int(rand() * 2147483646) + 1}]
 }
 
 # Opus, stereo @ 48 kHz. The payload type and channel count are fixed so a
 # responder mirroring this via on-track gets matching codec config from
 # the offer.
-proc ::tacky::media::fartc::AudioMediaDesc {direction} {
+proc ::tacky::media::another_rtc::AudioMediaDesc {direction} {
     variable MID
     variable PAYLOAD_TYPE
     return [MediaDesc audio $MID $direction $PAYLOAD_TYPE [AudioCodecLines $PAYLOAD_TYPE]]
 }
 
-proc ::tacky::media::fartc::AudioCodecLines {pt} {
+proc ::tacky::media::another_rtc::AudioCodecLines {pt} {
     variable AUDIO_CHANNELS
     return [list \
         "a=rtpmap:$pt opus/48000/$AUDIO_CHANNELS" \
@@ -444,13 +444,13 @@ proc ::tacky::media::fartc::AudioCodecLines {pt} {
 
 # nack/pli/ccm feedback is advertised so libwebrtc peers send us PLIs, which
 # rtc-mv turns into keyframes; rtc-mv needs no negotiated header extensions.
-proc ::tacky::media::fartc::VideoMediaDesc {direction} {
+proc ::tacky::media::another_rtc::VideoMediaDesc {direction} {
     variable VIDEO_MID
     variable VIDEO_PT
     return [MediaDesc video $VIDEO_MID $direction $VIDEO_PT [VideoCodecLines $VIDEO_PT]]
 }
 
-proc ::tacky::media::fartc::VideoCodecLines {pt} {
+proc ::tacky::media::another_rtc::VideoCodecLines {pt} {
     variable VIDEO_CLOCK
     return [list \
         "a=rtpmap:$pt VP8/$VIDEO_CLOCK" \
@@ -480,7 +480,7 @@ proc ::tacky::media::fartc::VideoCodecLines {pt} {
 # A single-line offer is left to libdatachannel: both sides then have one
 # line and the shortcut applies, which is also what every peer verified
 # against so far has seen.
-proc ::tacky::media::fartc::PreAddTracks {h sdp} {
+proc ::tacky::media::another_rtc::PreAddTracks {h sdp} {
     variable Pc
     variable TrackId
     set sections [OfferSections $sdp]
@@ -507,7 +507,7 @@ proc ::tacky::media::fartc::PreAddTracks {h sdp} {
 # codecLines}: pt is the peer's payload type for the one codec this backend
 # decodes in that kind ("" if it offers none) and codecLines the a= lines
 # about that payload type, verbatim.
-proc ::tacky::media::fartc::OfferSections {sdp} {
+proc ::tacky::media::another_rtc::OfferSections {sdp} {
     set out {}
     set cur {}
     foreach line [split [string map [list "\r\n" "\n" "\r" "\n"] $sdp] "\n"] {
@@ -525,7 +525,7 @@ proc ::tacky::media::fartc::OfferSections {sdp} {
     return $out
 }
 
-proc ::tacky::media::fartc::FinishSection {lines} {
+proc ::tacky::media::another_rtc::FinishSection {lines} {
     set kind [lindex $lines 0]
     set mid ""
     set direction sendrecv
@@ -551,7 +551,7 @@ proc ::tacky::media::fartc::FinishSection {lines} {
     return [list $kind $mid $direction $pt $codecLines]
 }
 
-proc ::tacky::media::fartc::Reciprocal {direction} {
+proc ::tacky::media::another_rtc::Reciprocal {direction} {
     switch -- $direction {
         sendonly { return recvonly }
         recvonly { return sendonly }
@@ -561,7 +561,7 @@ proc ::tacky::media::fartc::Reciprocal {direction} {
 
 # Is there already a track on this pc for the peer's mid? Ours are named
 # by the caller and a peer's by libdatachannel, so ask the tracks.
-proc ::tacky::media::fartc::HaveMid {h mid} {
+proc ::tacky::media::another_rtc::HaveMid {h mid} {
     variable TrackId
     foreach key [array names TrackId $h,*] {
         if {![catch {::tacky::media::datachannel::rtc::track::get-mid $TrackId($key)} m] && $m eq $mid} {
@@ -573,7 +573,7 @@ proc ::tacky::media::fartc::HaveMid {h mid} {
 
 # An empty type lets libdatachannel infer offer or answer from its signaling
 # state; the generated SDP comes back on the localDescription event.
-proc ::tacky::media::fartc::SetLocalDescription {h args} {
+proc ::tacky::media::another_rtc::SetLocalDescription {h args} {
     variable Pc
     variable Data
     variable Dc
@@ -590,7 +590,7 @@ proc ::tacky::media::fartc::SetLocalDescription {h args} {
     return
 }
 
-proc ::tacky::media::fartc::SetRemoteDescription {h args} {
+proc ::tacky::media::another_rtc::SetRemoteDescription {h args} {
     variable Pc
     set opts [dict merge {-sdp "" -type ""} $args]
     if {![info exists Pc($h)]} return
@@ -619,7 +619,7 @@ proc ::tacky::media::fartc::SetRemoteDescription {h args} {
 
 # A candidate libdatachannel rejects - stale, duplicate, wrong ufrag - is not
 # fatal: the others may still connect, so this reports fatal 0.
-proc ::tacky::media::fartc::AddRemoteCandidate {h args} {
+proc ::tacky::media::another_rtc::AddRemoteCandidate {h args} {
     variable Pc
     set opts [dict merge {-candidate "" -mid ""} $args]
     if {![info exists Pc($h)]} return
@@ -634,7 +634,7 @@ proc ::tacky::media::fartc::AddRemoteCandidate {h args} {
 # libdatachannel callbacks
 # ==========================================================================
 
-proc ::tacky::media::fartc::OnLocalDescription {pc sdp sdpType} {
+proc ::tacky::media::another_rtc::OnLocalDescription {pc sdp sdpType} {
     variable PcOf
     if {![info exists PcOf($pc)]} return
     ::tacky::media::emit $PcOf($pc) localDescription sdp $sdp sdpType $sdpType
@@ -643,7 +643,7 @@ proc ::tacky::media::fartc::OnLocalDescription {pc sdp sdpType} {
 
 # libdatachannel gives the SDP attribute form ("candidate:..."), which is what
 # the API carries. An empty mid means the bundle group's audio m-line.
-proc ::tacky::media::fartc::OnLocalCandidate {pc cand mid} {
+proc ::tacky::media::another_rtc::OnLocalCandidate {pc cand mid} {
     variable PcOf
     variable MID
     if {![info exists PcOf($pc)]} return
@@ -652,14 +652,14 @@ proc ::tacky::media::fartc::OnLocalCandidate {pc cand mid} {
     return
 }
 
-proc ::tacky::media::fartc::OnGatheringState {pc state} {
+proc ::tacky::media::another_rtc::OnGatheringState {pc state} {
     variable PcOf
     if {![info exists PcOf($pc)]} return
     ::tacky::media::emit $PcOf($pc) gatheringState state $state
     return
 }
 
-proc ::tacky::media::fartc::OnPcState {pc state} {
+proc ::tacky::media::another_rtc::OnPcState {pc state} {
     variable PcOf
     if {![info exists PcOf($pc)]} return
     ::tacky::media::emit $PcOf($pc) connectionState state $state
@@ -669,7 +669,7 @@ proc ::tacky::media::fartc::OnPcState {pc state} {
 # Dispatch by media type, not mid: a real peer's own offer uses its own BUNDLE
 # mids, not the labels AddTrack writes. The description match needs the "m="
 # prefix - get-description returns the whole line.
-proc ::tacky::media::fartc::OnTrack {pc tr} {
+proc ::tacky::media::another_rtc::OnTrack {pc tr} {
     variable PcOf
     variable TrackId
     variable VIDEO_MID
@@ -700,7 +700,7 @@ proc ::tacky::media::fartc::OnTrack {pc tr} {
 # empty and reported as advisory, and the call goes on with the other;
 # setAudioDevice opens it later, so the user can pick a device that works.
 # Only a broken track, an attach that fails, is fatal.
-proc ::tacky::media::fartc::AttachAudio {h track args} {
+proc ::tacky::media::another_rtc::AttachAudio {h track args} {
     variable TrackId
     variable Audio
     set opts [dict merge \
@@ -738,7 +738,7 @@ proc ::tacky::media::fartc::AttachAudio {h track args} {
 # Open, attach, start and level one side of Audio($h), at the volume last
 # asked for that kind. A failed attach throws with errorcode
 # {TACKY MEDIA ATTACH}: the track is broken, not the device.
-proc ::tacky::media::fartc::OpenSide {h which kind id} {
+proc ::tacky::media::another_rtc::OpenSide {h which kind id} {
     variable Audio
     set dev [OpenDevice $h $which $kind $id]
     if {[catch {::tacky::media::datachannel::audio::${which}::attach $dev \
@@ -758,7 +758,7 @@ proc ::tacky::media::fartc::OpenSide {h which kind id} {
 }
 
 # Throws when not even the default device opens.
-proc ::tacky::media::fartc::OpenDevice {h which kind id} {
+proc ::tacky::media::another_rtc::OpenDevice {h which kind id} {
     if {![catch {::tacky::media::datachannel::audio::${which}::new -device-id $id} handle]} {
         return $handle
     }
@@ -769,7 +769,7 @@ proc ::tacky::media::fartc::OpenDevice {h which kind id} {
     return $handle
 }
 
-proc ::tacky::media::fartc::DropAudio {h} {
+proc ::tacky::media::another_rtc::DropAudio {h} {
     variable Audio
     if {![info exists Audio($h)]} return
     foreach which {capturer player} {
@@ -783,7 +783,7 @@ proc ::tacky::media::fartc::DropAudio {h} {
 
 # A side left empty at attach is opened here; one already open is
 # reopened on the new device, and keeps its old one when that fails.
-proc ::tacky::media::fartc::SetAudioDevice {h args} {
+proc ::tacky::media::another_rtc::SetAudioDevice {h args} {
     variable Audio
     set opts [dict merge {-kind "" -id ""} $args]
     if {![info exists Audio($h)]} return
@@ -805,7 +805,7 @@ proc ::tacky::media::fartc::SetAudioDevice {h args} {
 
 # rtc-ma applies the change atomically on the mixer factor, with no clicks.
 # An out-of-range or NaN value is rejected there and reported as advisory.
-proc ::tacky::media::fartc::SetAudioVolume {h args} {
+proc ::tacky::media::another_rtc::SetAudioVolume {h args} {
     variable Audio
     set opts [dict merge {-kind "" -volume 1.0} $args]
     if {![info exists Audio($h)]} return
@@ -829,7 +829,7 @@ proc ::tacky::media::fartc::SetAudioVolume {h args} {
 
 # Camera -> VP8 -> RTP, with the local camera also going to a preview stream
 # so a GUI can show a self-view.
-proc ::tacky::media::fartc::AttachVideoSender {h track args} {
+proc ::tacky::media::another_rtc::AttachVideoSender {h track args} {
     variable TrackId
     variable Vsend
     variable VIDEO_MID
@@ -858,7 +858,7 @@ proc ::tacky::media::fartc::AttachVideoSender {h track args} {
 }
 
 # RTP -> VP8 -> I420 into a named frame stream the frontend connects to.
-proc ::tacky::media::fartc::AttachVideoReceiver {h track args} {
+proc ::tacky::media::another_rtc::AttachVideoReceiver {h track args} {
     variable TrackId
     variable Vrecv
     variable VIDEO_MID
@@ -882,11 +882,11 @@ proc ::tacky::media::fartc::AttachVideoReceiver {h track args} {
     return
 }
 
-proc ::tacky::media::fartc::StreamDescriptor {st} {
+proc ::tacky::media::another_rtc::StreamDescriptor {st} {
     return [dict create kind stream name [dict get $st name]]
 }
 
-proc ::tacky::media::fartc::SetVideoEnabled {h args} {
+proc ::tacky::media::another_rtc::SetVideoEnabled {h args} {
     variable Vsend
     set opts [dict merge {-on 1} $args]
     if {![info exists Vsend($h)]} return
@@ -895,7 +895,7 @@ proc ::tacky::media::fartc::SetVideoEnabled {h args} {
     return
 }
 
-proc ::tacky::media::fartc::SetVideoDevice {h args} {
+proc ::tacky::media::another_rtc::SetVideoDevice {h args} {
     variable Vsend
     set opts [dict merge {-id ""} $args]
     if {![info exists Vsend($h)]} return
@@ -911,13 +911,13 @@ proc ::tacky::media::fartc::SetVideoDevice {h args} {
 # Enumeration
 # ==========================================================================
 
-proc ::tacky::media::fartc::EnumerateAudioDevices {args} {
+proc ::tacky::media::another_rtc::EnumerateAudioDevices {args} {
     set opts [dict merge {-command ""} $args]
     uplevel #0 [list {*}[dict get $opts -command] [::tacky::media::datachannel::audio::enumerate-devices]]
     return
 }
 
-proc ::tacky::media::fartc::EnumerateCameras {args} {
+proc ::tacky::media::another_rtc::EnumerateCameras {args} {
     set opts [dict merge {-command ""} $args]
     uplevel #0 [list {*}[dict get $opts -command] [::tacky::media::datachannel::video::enumerate-cameras]]
     return
@@ -925,7 +925,7 @@ proc ::tacky::media::fartc::EnumerateCameras {args} {
 
 # Which libdatachannel pc backs a handle. For tests and for logging - no
 # caller outside this file may use the id for anything else.
-proc ::tacky::media::fartc::pc-id {h} {
+proc ::tacky::media::another_rtc::pc-id {h} {
     variable Pc
     if {![info exists Pc($h)]} { return -1 }
     return $Pc($h)

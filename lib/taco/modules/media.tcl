@@ -19,24 +19,25 @@
 #            where -webrtc-lib says (platforms/webrtc.mk builds it). The
 #            backend wherever libwebrtc is bundled (Android, iOS, Windows,
 #            the desktop packages).
-#   fartc    the fartc repository's stack in process (libdatachannel with
+#   another-rtc    the another-rtc repository's stack in process (libdatachannel with
 #            rtc-ma and rtc-mv: the packages tackymedia::datachannel::{rtc,
 #            audio,video}), for a build that bundles no libwebrtc.
 #   host     the embedding app's own stack (lib/tackymedia/media_host.tcl).
 #   remote   the browser page's (lib/tackymedia/media_remote.tcl).
 #   auto     webrtc when -webrtc-lib names a library or the one beside the
-#            executable loads, else fartc when its natives load (`package
+#            executable loads, else another-rtc when its natives load (`package
 #            require tackymedia::datachannel::rtc` finds the real extension,
 #            not the lib/stubs stand-in), else an error naming both.
 #
-# `datachannel` and `rtc`, the fartc backend's names before 2026-10-05 and
-# 2026-09-29, are still read as fartc, with a warning once per process, for
-# one release. There is no stored preference (an old `media_backend` setting
+# The another-rtc backend's earlier names -- its first name until the
+# repository was renamed (OLD_NAMES), `datachannel` before 2026-10-05 and
+# `rtc` before 2026-09-29 -- are still read as another-rtc, with a warning
+# once per process, for one release. There is no stored preference (an old `media_backend` setting
 # is ignored).
 #
 # One native backend per build (the user, 2026-10-05: "make selectable
-# webrtc/nanortc mode, not both", the stack since named fartc): a build
-# carries webrtc or fartc, never both, and the one named is the one that
+# webrtc/nanortc mode, not both", the stack since named another-rtc): a build
+# carries webrtc or another-rtc, never both, and the one named is the one that
 # runs. A backend that will not open -- the library missing, its init
 # failing, the natives absent -- is an error and taco_type does not
 # construct; nothing switches to the other
@@ -55,15 +56,15 @@
 # `-media remote` is its older spelling.
 
 package require tackymedia
-package require tackymedia::fartc
+package require tackymedia::another_rtc
 package require tackymedia::host
 package require tackymedia::remote
 
 snit::type taco_media {
     # The backend names -media-backend takes, and the old names read as one
     # of them (warned about once per process: OldNameWarned).
-    typevariable NAMES {webrtc fartc host remote auto}
-    typevariable OLD_NAMES {datachannel fartc rtc fartc}
+    typevariable NAMES {webrtc another-rtc host remote auto}
+    typevariable OLD_NAMES {fartc another-rtc datachannel another-rtc rtc another-rtc}
     typevariable OldNameWarned 0
 
     option -taco       -default ""
@@ -85,7 +86,7 @@ snit::type taco_media {
         set dir $options(-frame-dir)
         if {$dir eq ""} return
         appdirs_mkprivate $dir
-        if {[::tacky::media::fartc::Have video]} {
+        if {[::tacky::media::another_rtc::Have video]} {
             ::tacky::media::datachannel::video::stream::sweep $dir
         }
     }
@@ -127,7 +128,7 @@ snit::type taco_media {
     # The backend that was asked for, opened, or an error. Opening runs
     # inside taco_type's constructor, so the error is taco_type's: the
     # embedder sees its backend fail to start, and the log says which backend
-    # and why. `auto` is resolved to webrtc or fartc first (Pick).
+    # and why. `auto` is resolved to webrtc or another-rtc first (Pick).
     method Open {} {
         set name [$self Canonical $options(-backend)]
         ::tacky::media loader webrtc [mymethod ProbeWebrtc] [mymethod LoadWebrtc]
@@ -137,7 +138,7 @@ snit::type taco_media {
         if {$options(-frame-dir) ne ""} {
             lappend common -frame-dir $options(-frame-dir)
         }
-        set perBackend [dict create fartc $common webrtc $common \
+        set perBackend [dict create another-rtc $common webrtc $common \
             remote $common]
         if {$options(-webrtc-lib) ne ""} {
             dict lappend perBackend webrtc -lib $options(-webrtc-lib)
@@ -171,7 +172,7 @@ snit::type taco_media {
             if {!$OldNameWarned} {
                 set OldNameWarned 1
                 jlog warn "-media-backend $name is the old name of $new\
-                    (the in-process stack moved to the fartc repository);\
+                    (the in-process stack is the another-rtc repository);\
                     read as $new for this release"
             }
             return $new
@@ -184,7 +185,7 @@ snit::type taco_media {
 
     # auto: webrtc when -webrtc-lib names a library (that one, loaded by
     # init; failing to load it is the error) or the library beside the
-    # executable loads; else fartc when its natives are the real extension;
+    # executable loads; else another-rtc when its natives are the real extension;
     # else an error naming both and why each is not there.
     method Pick {} {
         if {$options(-webrtc-lib) ne ""} { return webrtc }
@@ -196,9 +197,9 @@ snit::type taco_media {
                 return webrtc
             }
         }
-        set nanoWhy [::tacky::media::Missing fartc]
-        if {$nanoWhy eq ""} { return fartc }
-        $self Fail auto "neither webrtc ($webrtcWhy) nor fartc ($nanoWhy)\
+        set nanoWhy [::tacky::media::Missing another-rtc]
+        if {$nanoWhy eq ""} { return another-rtc }
+        $self Fail auto "neither webrtc ($webrtcWhy) nor another-rtc ($nanoWhy)\
             is in this build"
     }
 

@@ -340,7 +340,7 @@ test jlog-setnativelevel-none-turns-off {none reads back as off} \
     } -result none
 
 test jlog-setnativelevel-stops-jlog-refiltering {the library's own filter is the only one} \
-    -constraints fartc {*}$native -body {
+    -constraints anotherRtc {*}$native -body {
         jprobe setnativelevel -source rtcma -level debug
         jprobe getLevel ::rtcma
     } -result verbose

@@ -6,7 +6,7 @@ package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 package require tackymedia
-package require tackymedia::fartc
+package require tackymedia::another_rtc
 package require tacky::mockrtc
 
 mockrtc::install
@@ -17,7 +17,7 @@ proc rd_setup {} {
     set ::rd_was [::tacky::media backend]
     set ::rd_events {}
     mockrtc::reset
-    ::tacky::media open fartc
+    ::tacky::media open another-rtc
 }
 
 proc rd_cleanup {} {
@@ -31,7 +31,7 @@ set rd_env [list -setup rd_setup -cleanup rd_cleanup]
 proc rd_data_pc {h} {
     ::tacky::media createPeer $h -command rd_sink -data 1
     ::tacky::media openDataChannel $h
-    return $::tacky::media::fartc::Dc($h)
+    return $::tacky::media::another_rtc::Dc($h)
 }
 
 proc rd_types {} { lmap ev $::rd_events { dict get $ev type } }
@@ -83,7 +83,7 @@ test media-rtc-send-on-a-low-buffer-is-one-datalow-at-idle \
         set before [rd_types]
         update idletasks
         list $before [rd_types] [mockrtc::sent $dc] \
-            [info exists ::tacky::media::fartc::LowPending(d1)]
+            [info exists ::tacky::media::another_rtc::LowPending(d1)]
     } -result {{} dataLow {abc def} 0}
 
 test media-rtc-send-low-then-filled-waits-for-libdatachannel \
@@ -104,7 +104,7 @@ test media-rtc-send-on-a-full-buffer-schedules-nothing \
     {*}$rd_env -body {
         rd_data_pc d1
         ::tacky::media sendData d1 abc
-        set pending [info exists ::tacky::media::fartc::LowPending(d1)]
+        set pending [info exists ::tacky::media::another_rtc::LowPending(d1)]
         update idletasks
         list $pending [rd_types]
     } -result {0 {}}
@@ -115,11 +115,11 @@ test media-rtc-datalow-of-ours-for-a-channel-gone-is-dropped \
         rd_data_pc d1
         mockrtc::buffered 0
         ::tacky::media sendData d1 abc
-        set pending [info exists ::tacky::media::fartc::LowPending(d1)]
+        set pending [info exists ::tacky::media::another_rtc::LowPending(d1)]
         ::tacky::media closePeer d1
         update idletasks
         set afterClose [rd_types]
-        ::tacky::media::fartc::MaybeLow d1
+        ::tacky::media::another_rtc::MaybeLow d1
         list $pending $afterClose [rd_types]
     } -result {1 {} {}}
 
@@ -142,7 +142,7 @@ test media-rtc-close-data-closes-the-channel \
         ::tacky::media closeData d1
         list [mockrtc::calls ::tacky::media::datachannel::rtc::common::close] \
             [llength [mockrtc::calls ::tacky::media::datachannel::rtc::pc::close]] \
-            [expr {[::tacky::media::fartc::pc-id d1] >= 0}]
+            [expr {[::tacky::media::another_rtc::pc-id d1] >= 0}]
     } -result [list [list 501] 0 1]
 
 test media-rtc-close-data-without-a-channel-is-quiet \
@@ -247,7 +247,7 @@ test media-rtc-close-peer-deletes-its-tracks \
         ::tacky::media setRemoteDescription c1 -sdp [rd_offer sendrecv sendrecv] -type offer
         ::tacky::media addTrack c1 mine -kind audio
         set added [lsort -unique [dict values \
-            [array get ::tacky::media::fartc::TrackId c1,*]]]
+            [array get ::tacky::media::another_rtc::TrackId c1,*]]]
         ::tacky::media closePeer c1
         set deleted [lmap c [mockrtc::calls ::tacky::media::datachannel::rtc::track::delete] {
             lindex $c 0

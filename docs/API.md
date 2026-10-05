@@ -4452,7 +4452,7 @@ The log level of a native source (the Rust floor).
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
-| `source` | `string` | yes | The native source: libdatachannel or rtcma on a fartc build, webrtc on a webrtc one. |
+| `source` | `string` | yes | The native source: libdatachannel or rtcma on an another-rtc build, webrtc on a webrtc one. |
 
 #### `log.read`
 
@@ -4638,7 +4638,7 @@ An archive query finished.
 
 ### Module `media`
 
-The media backend calls run on (webrtc, fartc, host or remote, one per process; taco_type's -media-backend also takes auto) and the host backend's event channel.
+The media backend calls run on (webrtc, another-rtc, host or remote, one per process; taco_type's -media-backend also takes auto) and the host backend's event channel.
 
 - Scope: `process`
 - Tcl: `lib/taco/modules/media.tcl`
@@ -10718,7 +10718,7 @@ Which media backend runs (media status).
 | `backend` | `string` | yes | The backend open, "" when none opened. |
 | `fallback` | `bool` | yes | Always 0: one native backend per build, and a backend that will not open is an error, never a switch to another (webrtc and datachannel were each other's fallback until 2026-10-05). Kept so a host that reads it still finds it. |
 | `reason` | `string` | yes | Why the backend would not initialise, "" when it did. |
-| `requested` | `string` | yes | The backend -media-backend named: webrtc, fartc, host, remote or auto (whichever of webrtc and fartc this build carries; `backend` says which opened). The old names datachannel and rtc are reported as fartc, which they are read as. |
+| `requested` | `string` | yes | The backend -media-backend named: webrtc, another-rtc, host, remote or auto (whichever of webrtc and another-rtc this build carries; `backend` says which opened). The old names (another-rtc's first name, datachannel and rtc) are reported as another-rtc, which they are read as. |
 
 ### Type `Mention`
 

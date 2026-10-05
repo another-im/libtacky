@@ -309,8 +309,8 @@ COMPONENTS = [
      "the push envelope, the browser's event notifier",
      ('ext/tclcrypto/', 'ext/tclemnotify/', 'lib/tclcrypto/')),
     # The webrtc backend only since 2026-10-05: the in-process stack
-    # (libdatachannel, rtc-ma, rtc-mv: the `fartc` backend) is the
-    # fartc repository's, and only its Tcl adapter is counted here.
+    # (libdatachannel, rtc-ma, rtc-mv: the `another-rtc` backend) is the
+    # another-rtc repository's, and only its Tcl adapter is counted here.
     ('`tacky-xmpp`', 'Rust',
      'the sans-io XMPP session: SASL2, Bind 2, FAST, SCRAM, stream management, rustls, SRV, WebSocket',
      ('tacky-xmpp/',)),
@@ -325,8 +325,8 @@ COMPONENTS = [
      ('tacky-omemo/', 'lib/tackyomemo/')),
     ('`tacky-media`', 'C, C++, Tcl',
      'call media: one native backend per build, `webrtc` (libwebrtc, loaded at run time; '
-     'the wrapper and its frame stream are here) or `fartc` (the in-process stack, the fartc '
-     'repository, as the submodule fartc/), under the `tacky::media` contract the `host` and '
+     'the wrapper and its frame stream are here) or `another-rtc` (the in-process stack, the '
+     'another-rtc repository, as the submodule another-rtc/), under the `tacky::media` contract the `host` and '
      '`remote` backends share',
      ('tacky-media/', 'lib/tackymedia/', 'lib/stubs/tackymedia_')),
     ('`embed/`', 'C, Rust',
@@ -404,9 +404,9 @@ def component_coverage(cov, root):
                 add('Rust', fn, covered, total)
     for label, covered, total in c:
         path = label.split(': ', 1)[1]
-        # fartc's rows are another repository's lines: REPORT.md lists
+        # another-rtc's rows are another repository's lines: REPORT.md lists
         # them, this table (libtacky's lines, per component) does not.
-        if path.startswith('fartc/'):
+        if path.startswith('another-rtc/'):
             continue
         add('C', path, covered, total)
     for f, covered, total in t or ():
@@ -610,15 +610,18 @@ def c_rows(cov):
             # tclcrypto and tclemnotify among them), tacky-omemo/tcl/, the OMEMO C library
             # (tacky-omemo/src/, coverage.mk's coverage-omemo), the embedding's
             # embed/ (coverage.mk's coverage-embed); not the headers of the
-            # libraries under them. The fartc backend's rtc-ma, rtc-mv and
-            # tcl/ come from fartc's own `make coverage` (coverage.mk's
-            # coverage-fartc) as c/media-<tree>.gcov.txt, their sources
-            # under a fartc checkout (rtc-ma's src/speexdsp/ is vendored).
+            # libraries under them. The another-rtc backend's rtc-ma, rtc-mv,
+            # tcl/ and its C library (src/another_rtc.c, the tree
+            # another_rtc) come from another-rtc's own `make coverage`
+            # (coverage.mk's coverage-another-rtc) as c/media-<tree>.gcov.txt,
+            # their sources under an another-rtc checkout (rtc-ma's
+            # src/speexdsp/ is vendored).
             m2 = re.search(r'(?:^|/)((?:ext/[^/]+|tacky-omemo/tcl|tacky-omemo/src|embed)/[^/]+\.c)$', src)
             prefix = ''
             if not m2 and ext.startswith('media-'):
-                m2 = re.search(r'(?:^|/)((?:rtc-m[av]/(?:src|tcl)|tcl/tcl)/[^/]+\.c)$', src)
-                prefix = 'fartc/'
+                lib = '|src' if ext == 'media-another_rtc' else ''
+                m2 = re.search(r'(?:^|/)((?:rtc-m[av]/(?:src|tcl)|tcl/tcl%s)/[^/]+\.c)$' % lib, src)
+                prefix = 'another-rtc/'
             if not m2:
                 continue
             covered = round(p * n / 100.0)
@@ -707,9 +710,10 @@ def report(cov, root):
 # library.
 C_GROUPS = [
     (r'^embed', 'embed/ (the libtacky shim, launcher)'),
-    (r'^media-rtc$', 'fartc: libdatachannel binding'),
-    (r'^media-rtcma$', 'fartc: rtc-ma (audio)'),
-    (r'^media-rtcmv$', 'fartc: rtc-mv (video)'),
+    (r'^media-rtc$', 'another-rtc: libdatachannel binding'),
+    (r'^media-rtcma$', 'another-rtc: rtc-ma (audio)'),
+    (r'^media-rtcmv$', 'another-rtc: rtc-mv (video)'),
+    (r'^media-another_rtc$', 'another-rtc: libanother_rtc (the C API)'),
     (r'^omemo-lib$', 'tacky-omemo (the library)'),
 ]
 

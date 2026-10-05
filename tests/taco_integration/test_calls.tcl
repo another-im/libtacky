@@ -7,8 +7,8 @@
 # (`-tls-ca $::env(SPOOF_SSL_CERT)`), without which no connection completes
 # against the launcher's self-signed server. The calls run on the build's
 # in-process backend (`realMedia`, helpers.tcl): webrtc on its fake camera
-# and dummy audio device on a default build, fartc with its audio devices
-# stubbed out below on a MEDIA_BACKEND=fartc one; nothing here depends on
+# and dummy audio device on a default build, another-rtc with its audio devices
+# stubbed out below on a MEDIA_BACKEND=another-rtc one; nothing here depends on
 # which.
 package require tcltest
 namespace import ::tcltest::*
@@ -49,7 +49,7 @@ namespace eval ::test::calls_int {
         variable JulietWarnings   {}
     }
 
-    # fartc: stub the audio-device commands out with unique integer handles
+    # another-rtc: stub the audio-device commands out with unique integer handles
     # so no real device is opened. tacky::media::datachannel::rtc::* stays
     # real: DTLS/ICE must run. A no-op on webrtc, which has no such commands
     # and runs on its dummy audio device instead (server_tacky).
