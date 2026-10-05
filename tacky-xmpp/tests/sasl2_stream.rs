@@ -798,6 +798,29 @@ fn a_discovery_dial_reports_the_providers_url_and_never_sends_a_credential() {
     }
 }
 
+/// The URL goes to the host's browser and HTTP: https, or http to this
+/// machine (the host's own rule), and no control characters.
+#[test]
+fn a_discovery_dial_reports_only_an_https_or_loopback_url() {
+    for (url, ok) in [
+        ("https://example.com/m", true),
+        ("http://127.0.0.1:5280/.well-known/oauth-authorization-server", true),
+        ("http://localhost/m", true),
+        ("http://example.com/m", false),
+        ("javascript:alert(1)", false),
+        ("file:///etc/passwd", false),
+        ("https://example.com/\nforged log line", false),
+        ("http://127.0.0.1.evil.com/m", false),
+    ] {
+        let mut s = stream(oauth_creds("")).with_oauth_discover(true);
+        let json = format!(r#"{{"status":"invalid_token","openid-configuration":"{url}"}}"#);
+        let challenge = format!("<challenge xmlns='{SASL2}'>{}</challenge>", BASE64_STANDARD.encode(json));
+        let failure = format!("<failure xmlns='{SASL2}'><not-authorized xmlns='{SASL}'/></failure>");
+        let (events, _) = drive(&mut s, &[oauth_features(&["OAUTHBEARER"], true), challenge, failure], 0);
+        assert_eq!(events[0].starts_with("oauth-discovery "), ok, "{url}: {events:?}");
+    }
+}
+
 #[test]
 fn a_discovery_dial_to_a_server_without_oauthbearer_ends_before_sending_anything() {
     for sasl2 in [true, false] {

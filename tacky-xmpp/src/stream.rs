@@ -1353,7 +1353,7 @@ impl Stream {
         }
         let c = OAuthChallenge::parse(challenge).unwrap_or_default();
         self.oauth_status = Some(c.status).filter(|s| !s.is_empty());
-        if self.oauth_discover && !c.openid_configuration.is_empty() {
+        if self.oauth_discover && discovery_url_ok(&c.openid_configuration) {
             self.oauth_discovered = true;
             self.queued.push_back(Event::OAuthDiscovery { url: c.openid_configuration, scope: c.scope });
         }
@@ -2263,6 +2263,33 @@ fn channel_binding_types(features: &Element) -> Option<Vec<String>> {
 
 /// The local name of the first child, which is how both stream errors and SASL
 /// failures name their condition.
+/// Whether a discovery challenge's `openid-configuration` may go to the
+/// host: no control characters, and https, or http to this machine
+/// (localhost, `[::1]`, 127.0.0.0/8) -- taco_http_url_refusal's rule, by
+/// which the host fetches it.
+fn discovery_url_ok(url: &str) -> bool {
+    if url.chars().any(char::is_control) {
+        return false;
+    }
+    let lower = url.to_ascii_lowercase();
+    if lower.starts_with("https://") {
+        return lower.len() > "https://".len();
+    }
+    let Some(rest) = lower.strip_prefix("http://") else { return false };
+    let auth = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = auth.rsplit('@').next().unwrap_or("");
+    let host = match host.find(']') {
+        Some(end) if host.starts_with('[') => &host[..=end],
+        _ => host.split(':').next().unwrap_or(""),
+    };
+    let octets: Vec<&str> = host.split('.').collect();
+    host == "localhost"
+        || host == "[::1]"
+        || (octets.len() == 4
+            && octets[0] == "127"
+            && octets[1..].iter().all(|o| (1..=3).contains(&o.len()) && o.bytes().all(|b| b.is_ascii_digit())))
+}
+
 fn condition_of(el: &Element) -> String {
     el.children()
         .find(|c| c.name() != "text")

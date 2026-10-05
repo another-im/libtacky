@@ -295,6 +295,11 @@ pub fn select_with(
     let named = |t: &str| cb_types.is_some_and(|types| types.iter().any(|x| x == t));
 
     if let Some(token) = creds.oauth() {
+        // RFC 6750 §2.1: a ^A in the token would end the `auth` pair early
+        // and a NUL in it or the username would move X-OAUTH2's fields.
+        if !is_b64token(token) || creds.username.bytes().any(|b| b < 0x20) {
+            return Err(Error::Auth("the OAuth token or username has characters RFC 6750/7628 do not allow".into()));
+        }
         let bearer = has("OAUTHBEARER");
         if encrypted && bearer {
             return Ok(Box::new(OAuthBearer::new(authzid(&creds.username, domain), token)));
@@ -552,6 +557,12 @@ pub fn authzid(username: &str, domain: &str) -> Option<String> {
     (!username.is_empty() && !domain.is_empty()).then(|| format!("{username}@{domain}"))
 }
 
+/// RFC 6750 §2.1 b64token: what a bearer token may be.
+fn is_b64token(t: &str) -> bool {
+    let body = t.trim_end_matches('=');
+    !body.is_empty() && body.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._~+/".contains(&b))
+}
+
 /// The client side of RFC 7628 `OAUTHBEARER`.
 ///
 /// The initial response is the GS2 header (`n,a=<authzid>,`: no channel
@@ -566,6 +577,8 @@ pub fn authzid(username: &str, domain: &str) -> Option<String> {
 pub struct OAuthBearer {
     authzid: Option<String>,
     token: String,
+    /// The server sent the error challenge: only `<failure/>` may follow.
+    errored: bool,
 }
 
 impl core::fmt::Debug for OAuthBearer {
@@ -577,7 +590,7 @@ impl core::fmt::Debug for OAuthBearer {
 impl OAuthBearer {
     /// `token` for the account `authzid` names, if it names one.
     pub fn new(authzid: Option<String>, token: impl Into<String>) -> Self {
-        Self { authzid, token: token.into() }
+        Self { authzid, token: token.into(), errored: false }
     }
 }
 
@@ -604,12 +617,14 @@ impl Mechanism for OAuthBearer {
     fn response(&mut self, _challenge: &[u8]) -> Result<Vec<u8>, MechanismError> {
         // §3.2.3: the challenge is the server's error report, and the client
         // ends the exchange with a lone ^A so that the failure follows.
+        self.errored = true;
         Ok(vec![1])
     }
 
     fn success(&mut self, _data: &[u8]) -> Result<(), MechanismError> {
-        // A bearer token proves nothing about the server; TLS did that.
-        Ok(())
+        // A bearer token proves nothing about the server; TLS did that. But
+        // after the error challenge §3.2.3 has the server fail, not succeed.
+        if self.errored { Err(MechanismError::InvalidState) } else { Ok(()) }
     }
 }
 
@@ -1296,6 +1311,34 @@ mod tests {
         assert_eq!(m.response(br#"{"status":"invalid_token"}"#).unwrap(), [1]);
         let mut m = OAuthBearer::new(Some("a,b=c@d".into()), "t");
         assert!(m.initial().starts_with(b"n,a=a=2Cb=3Dc@d,\x01"), "RFC 5801 escapes");
+    }
+
+    /// RFC 6750 §2.1: a token that is not a b64token, or a username with a
+    /// control character, would move the message's field boundaries.
+    #[test]
+    fn an_oauth_token_or_username_that_would_split_the_message_is_refused() {
+        for bad in ["tok\x01host=evil", "tok\0x", "to k", "=", "tök"] {
+            let mut c = oauth_creds("pw");
+            c.oauth_token = Some(bad.into());
+            let e = pick(&["OAUTHBEARER", "X-OAUTH2"], &c, true).unwrap_err();
+            assert!(e.contains("RFC 6750"), "{bad:?}: {e}");
+        }
+        let mut c = oauth_creds("pw");
+        c.username = "me\0x".into();
+        assert!(pick(&["X-OAUTH2"], &c, true).is_err());
+        let mut c = oauth_creds("pw");
+        c.oauth_token = Some("aZ09-._~+/==".into());
+        assert_eq!(pick(&["OAUTHBEARER"], &c, true).unwrap().0, "OAUTHBEARER");
+    }
+
+    /// RFC 7628 §3.2.3: after the error challenge the server must fail.
+    #[test]
+    fn oauthbearer_refuses_a_success_after_the_error_challenge() {
+        let mut m = OAuthBearer::new(None, "tok");
+        assert!(m.success(b"").is_ok(), "no challenge: the token was taken");
+        let mut m = OAuthBearer::new(None, "tok");
+        m.response(br#"{"status":"invalid_token"}"#).unwrap();
+        assert!(m.success(b"").is_err());
     }
 
     #[test]
