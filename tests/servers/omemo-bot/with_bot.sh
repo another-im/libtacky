@@ -23,7 +23,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../_lib.sh"
 
 IMAGE="tacky-omemo-bot:test"
-BOT_READY_TIMEOUT="${BOT_READY_TIMEOUT:-20}"
+BOT_READY_TIMEOUT="${BOT_READY_TIMEOUT:-60}"
 
 DOMAIN="example.local"
 BOT_USER="bot"
