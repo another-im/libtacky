@@ -312,7 +312,7 @@ them). `HOST=1` runs a target on the host anyway.
 | `make host-swift` | on a Mac: `AnotherTacky.xcframework` and `TackyWire.swift` |
 | `make docker-windows` | from the host: `dist/libtacky-win.a` (MinGW-w64) and `dist/libtacky_webrtc-win.dll` in the Windows image (`docker/windows.Dockerfile`) |
 | `make gen-api`, `make check-api` | regenerate / check everything generated from the schema |
-| `make docs` | `docs/API.md`, the README's generated sections and the Rust API docs (rustdoc, not committed) |
+| `make docs` | `docs/API.md` and `docs/DOC.md` (the handbook: how to run the backend, every module's signatures, the guides), the README's generated sections and the Rust API docs (rustdoc, not committed) |
 | `make help` | every target, and where each one runs |
 
 A host links `embed/tacky.h`:

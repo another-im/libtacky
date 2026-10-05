@@ -12,7 +12,8 @@ optional.
 - `ext/*`: the C Tcl bindings for the Rust crates, SQLCipher and TLS.
   `embed/`: the host-facing C API.
 - `schema/tacky.schema.json`: the wire contract. `tools/api/`: its checker and
-  generators.
+  generators; `docs/API.md` (tables) and `docs/DOC.md` (the handbook: the
+  signatures from the schema, the prose from `docs/DOC/`) come from it.
 - `tests/taco/`: the Tcl suites (`mock_conn.tcl`, `fakepeer.tcl` and
   `xmlpeer.tcl` are the peers). The Rust tests are in each crate's
   `tests/`.

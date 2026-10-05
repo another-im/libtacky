@@ -18,6 +18,7 @@ sys.path.insert(0, HERE)
 import schema as S  # noqa: E402
 import generate  # noqa: E402
 import gen_docs  # noqa: E402
+import gen_doc  # noqa: E402
 import tcl_api  # noqa: E402
 import gen_ts  # noqa: E402
 
@@ -289,3 +290,41 @@ class Answers(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class GenDoc(unittest.TestCase):
+    """docs/DOC.md: the handbook names every module, every public method as a
+    signature line and every event, in the order docs/DOC/order gives."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.schema = S.load()
+        cls.text = gen_doc.generate(cls.schema)
+
+    def test_every_module_method_and_event_has_its_line(self):
+        for mname, mod in self.schema['modules'].items():
+            self.assertIn('\n## %s\n' % mname, self.text)
+            for meth, m in mod.get('methods', {}).items():
+                if m.get('internal'):
+                    continue
+                self.assertIn('\n    %s %s {' % (mname, meth), self.text, (mname, meth))
+            for ev in mod.get('events', {}):
+                self.assertIn('\n    %s <%s> {' % (mname, ev), self.text, (mname, ev))
+
+    def test_a_request_shows_its_reply_and_a_notify_none(self):
+        self.assertRegex(self.text, r'\n    account list \{enabled\?: bool\} +-> \[string\]\n')
+        self.assertRegex(self.text, r'\n    account enable \{acc: jid\}\n')
+
+    def test_a_named_type_is_spelled_out_once_where_first_used(self):
+        self.assertEqual(self.text.count('\n    RosterItem = {'), 1)
+
+    def test_the_order_file_comes_first_then_the_rest_by_name(self):
+        heads = re.findall(r'^## ([a-z_]+)$', self.text, re.M)
+        self.assertEqual(heads[:3], ['storage', 'account', 'register'])
+        listed = [l.strip() for l in open(os.path.join(gen_doc.FRAGMENTS, 'order')).read().splitlines()
+                  if l.strip() and not l.startswith('#')]
+        rest = heads[len(listed):]
+        self.assertEqual(rest, sorted(rest))
+
+    def test_the_handbook_is_a_gen_api_output(self):
+        self.assertIn(S.resolve(gen_doc.OUT), generate.outputs(self.schema, S.WORKSPACE, all_hosts=True))
