@@ -10,10 +10,10 @@
 # methods, draw what comes back. It shows accounts, the chat list and a
 # conversation, and sends text. Nothing else -- no calls, files, rooms,
 # OMEMO or settings -- and each of those is a method away in the same
-# style (api/tacky.schema.json in the superproject names them all).
+# style (schema/tacky.schema.json in the superproject names them all).
 #
 # Run it from a checkout of libtacky whose `make` has been done, so
-# ext-tcl9/ holds the extensions a machine's own Tcl 9 loads:
+# _build/ext/ holds the extensions a machine's own Tcl 9 loads:
 #
 #     wish9.0 examples/tacky-tk/tacky-tk.tcl              a profile of its own
 #     wish9.0 examples/tacky-tk/tacky-tk.tcl -transient   nothing written to disk
@@ -34,7 +34,7 @@
 
 set root [file normalize [file join [file dirname [info script]] .. ..]]
 lappend auto_path [file join $root lib]
-lappend auto_path {*}[glob -nocomplain -type d [file join $root ext-tcl9 *]]
+lappend auto_path {*}[glob -nocomplain -type d [file join $root _build ext *]]
 
 package require Tk
 package require libtacky

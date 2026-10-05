@@ -1,4 +1,4 @@
-"""Load, validate and write api/tacky.schema.json (docs/ROBOTS.md, the wire contract).
+"""Load, validate and write schema/tacky.schema.json (docs/ROBOTS.md, the wire contract).
 
     python3 tools/api/schema.py            validate; print the counts
     python3 tools/api/schema.py --format   rewrite the file in canonical form
@@ -20,7 +20,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # --client anotherim-js=.`).
 ROOT = os.path.dirname(os.path.dirname(HERE))
 TACKY = ROOT
-SCHEMA_PATH = os.path.join(ROOT, 'api', 'tacky.schema.json')
+SCHEMA_PATH = os.path.join(ROOT, 'schema', 'tacky.schema.json')
 
 # Where the clients are. The generators' OUT paths and the host scanners name
 # a checkout by its repository name (anotherim-js/..., anotherim-swift/...,

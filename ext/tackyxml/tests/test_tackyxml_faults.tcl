@@ -5,7 +5,7 @@
 # Run under ext/common/tests/fault_shim.c, which answers a call named in
 # ::env(TACKY_FAULT) without calling the library (deps.mk test-tackyxml):
 #
-#   LD_PRELOAD=libtackyfault.so tclsh9.0 test_tackyxml_faults.tcl /path/to/ext-tcl9/tackyxml
+#   LD_PRELOAD=libtackyfault.so tclsh9.0 test_tackyxml_faults.tcl /path/to/_build/ext/tackyxml
 set extdir [file normalize [lindex $argv 0]]
 lappend auto_path $extdir
 package require tackyxml

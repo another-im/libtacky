@@ -5,10 +5,10 @@
 # Run from anywhere:
 #   tclsh9.0 another-tacky/tests/tcl/test_libtacky.tcl
 set root [file normalize [file join [file dirname [info script]] .. ..]]
-# ext-tcl9/* holds every Tcl 9 extension of ours (sqlite3, tackykeyring, tackyomemo, rtc, rtcma);
+# _build/ext/* holds every Tcl 9 extension of ours (sqlite3, tackykeyring, tackyomemo, rtc, rtcma);
 # taco needs the first three to load.
 lappend auto_path [file join $root lib] [file join $root lib stubs] \
-                  {*}[glob -nocomplain -type d [file join $root ext-tcl9 *]]
+                  {*}[glob -nocomplain -type d [file join $root _build/ext *]]
 set fails 0
 proc check {name cond} {
     if {[uplevel 1 [list expr $cond]]} { puts "ok   $name" } else { puts "FAIL $name"; incr ::fails }

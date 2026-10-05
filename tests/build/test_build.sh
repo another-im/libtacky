@@ -84,7 +84,7 @@ test_the_another_rtc_build_calls_its_tcl_ext_with_the_tree_s_libressl_and_tcl() 
         LIBRESSL_BUILD="$tmp/ssl" -o "$tmp/ssl/prefix/lib/libssl.a" TCL9_STUB=/x/libtclstub.a JOBS=3 another-rtc 2>&1) || {
         echo "another-rtc failed: $out"; return 1; }
     case $out in
-        *"TCL-EXT EXT_DIR=$root/ext-tcl9 LIBRESSL_PREFIX=$tmp/ssl/prefix TCL9_STUB=/x/libtclstub.a JOBS=3"*) ;;
+        *"TCL-EXT EXT_DIR=$root/_build/ext LIBRESSL_PREFIX=$tmp/ssl/prefix TCL9_STUB=/x/libtclstub.a JOBS=3"*) ;;
         *) echo "tcl-ext was not called as the interface says: $out"; return 1 ;;
     esac
 }
@@ -92,7 +92,7 @@ test_the_another_rtc_build_calls_its_tcl_ext_with_the_tree_s_libressl_and_tcl() 
 test_an_another_rtc_build_without_the_checkout_names_the_command() {
     out=$($MAKE -s -f deps.mk MEDIA_BACKEND=another-rtc ANOTHER_RTC_DIR="$tmp/no-another-rtc" another-rtc-checkout 2>&1) && {
         echo "a missing another-rtc checkout passed"; return 1; }
-    case $out in *"git submodule update --init --checkout --recursive another-rtc"*) ;;
+    case $out in *"git submodule update --init --checkout --recursive native/tacky-media/another-rtc"*) ;;
         *) echo "no command named: $out"; return 1 ;; esac
 }
 
@@ -166,15 +166,15 @@ test_the_core_header_check_passes_on_the_checked_in_header() {
 
 test_the_core_header_check_fails_on_a_parameter_the_rust_lacks() {
     sed 's/int tacky_core_durable(TackyCore \*c);/int tacky_core_durable(TackyCore *c, int extra);/' \
-        tacky-core/include/tacky_core.h > "$tmp/tacky_core.h"
-    cmp -s "$tmp/tacky_core.h" tacky-core/include/tacky_core.h && { echo "the edit did not apply"; return 1; }
-    if python3 tools/check-core-header.py "$tmp/tacky_core.h" tacky-core/src >/dev/null 2>&1; then
+        native/tacky-core/include/tacky_core.h > "$tmp/tacky_core.h"
+    cmp -s "$tmp/tacky_core.h" native/tacky-core/include/tacky_core.h && { echo "the edit did not apply"; return 1; }
+    if python3 tools/check-core-header.py "$tmp/tacky_core.h" native/tacky-core/src >/dev/null 2>&1; then
         echo "a parameter the Rust lacks passed"; return 1; fi
 }
 
 test_the_core_header_check_fails_on_a_function_the_header_lacks() {
-    grep -v 'tacky_core_last_error(void);' tacky-core/include/tacky_core.h > "$tmp/tacky_core.h"
-    if python3 tools/check-core-header.py "$tmp/tacky_core.h" tacky-core/src >/dev/null 2>&1; then
+    grep -v 'tacky_core_last_error(void);' native/tacky-core/include/tacky_core.h > "$tmp/tacky_core.h"
+    if python3 tools/check-core-header.py "$tmp/tacky_core.h" native/tacky-core/src >/dev/null 2>&1; then
         echo "a missing prototype passed"; return 1; fi
 }
 
@@ -182,12 +182,12 @@ test_floor_clean_removes_an_extension_directory_it_no_longer_builds() {
     mkdir -p "$tmp/ext/tclwuffs" "$tmp/ext/sqlite3"
     out=$($MAKE -n floor-clean EXT_DIR="$tmp/ext" 2>&1)
     printf '%s\n' "$out" | grep -q "rm -rf .*$tmp/ext/tclwuffs/" || {
-        echo "floor-clean leaves ext-tcl9/tclwuffs"; return 1; }
+        echo "floor-clean leaves _build/ext/tclwuffs"; return 1; }
 }
 
 test_the_load_check_puts_only_built_extensions_on_auto_path() {
     out=$(database | sed -n '/^another-tacky:/,/^$/p')
-    printf '%s\n' "$out" | grep -q 'glob -type d' && { echo "the load check globs ext-tcl9/*"; return 1; }
+    printf '%s\n' "$out" | grep -q 'glob -type d' && { echo "the load check globs _build/ext/*"; return 1; }
     printf '%s\n' "$out" | grep -qF 'foreach e {$(EXT_NAMES)}' || { echo "the load check names no extensions"; return 1; }
     database | grep -Eq '^EXT_NAMES := sqlite3 ' || { echo "EXT_NAMES is not the list of built extensions"; return 1; }
 }

@@ -57,10 +57,12 @@ else
 LIB_NAME     := tacky
 LIB_SHIM_SRC := embed/tacky.c
 
-# Only the script tree goes into the image. `embed/` is compiled, not bundled;
-# `tests/` and `ext-tcl9/` are development artefacts.
-SOURCES      := lib bin
-APP_EXCLUDE  := tests ext-tcl9 dist
+# Only the script tree goes into the image, and the embedded backend's entry
+# script beside the C that runs it (embed/tacky.c evaluates it from the image;
+# the rest of `embed/` is compiled, not bundled). `tests/` is a development
+# artefact; the shared extensions are built under _build/ext/, outside SOURCES.
+SOURCES      := lib embed/tacky-embed.tcl
+APP_EXCLUDE  := tests dist
 
 # What the interpreter carries besides Tcl itself (tcl.mk): Thread and the
 # tcllib modules below (tclwuffs left on 2026-09-29, the user's ruling: Tacky
@@ -148,7 +150,7 @@ $(EXT_STATIC_DIR)/libtackykeyring.a: $(EXT_SRC)/tackykeyring/tackykeyring.c $(EX
 
 # sqlite3: the SQLCipher amalgamation, its tclsqlite.c and our LibreSSL
 # provider (deps.mk: SQLCIPHER_AMALG, SQLITE3_PROVIDER, SQLCIPHER_CFLAGS), the
-# same three objects the shared ext-tcl9/sqlite3/sqlite3.so is made of, as an
+# same three objects the shared _build/ext/sqlite3/sqlite3.so is made of, as an
 # archive; libcrypto is the LibreSSL merged below. -Wall -Wextra are left off
 # the two SQLite files (not ours to make warning-free), on for the provider.
 SQLITE3_STATIC_CFLAGS := $(filter-out -Wall -Wextra,$(EXT_CFLAGS)) -I$(SQLCIPHER_SRC) \
@@ -359,7 +361,7 @@ docker-windows:
 #
 # Its source is examples/tackyd-json (the user, 2026-09-29: the two example
 # hosts live under examples/); lib/tackywire, the JSON wire package it
-# shares with the archive's entry bin/tacky-embed.tcl, stays in lib/.
+# shares with the archive's entry embed/tacky-embed.tcl, stays in lib/.
 #
 # tcl.mk links the launchers (embed/launcher.c as tclsh, and as wish for
 # tacky-tk below) with the same archives the `lib` merge takes, plus what is
@@ -399,7 +401,7 @@ dist/tackyd-json: $(LAUNCHER_TCLSH) $(TCL_STAMPS) $(TCLIMAGE) $(SCRIPT_FILES) $(
 # the script tree and the example bundled as the zipfs image, and the same
 # static packages the daemon registers (embed/tackyd_static.c: a
 # `package require tackykeyring` in the bundle resolves to the linked-in
-# archive, not to ext-tcl9/, which the example's auto_path glob finds empty
+# archive, not to _build/ext/, which the example's auto_path glob finds empty
 # inside the image). Nothing on the machine that runs it but X11.
 #
 # The example's `[info script]` is //zipfs:/app/examples/tacky-tk/tacky-tk.tcl, so

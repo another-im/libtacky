@@ -15,11 +15,11 @@ lappend auto_path [file join $_proj lib]
 if {[info exists env(TACO_COVER_SCRIPT)] && $env(TACO_COVER_SCRIPT) ne ""} {
     source $env(TACO_COVER_SCRIPT)
 }
-# Our Tcl 9 extensions (sqlite3, tackykeyring, tackyomemo, rtc, rtcma) live in ext-tcl9/ when running
+# Our Tcl 9 extensions (sqlite3, tackykeyring, tackyomemo, rtc, rtcma) live in _build/ext/ when running
 # from a checkout. In the zippy-built binary they are static packages the shim
-# registers instead, and ext-tcl9/ is excluded from the bundled tree, so this
+# registers instead, and _build/ext/ is excluded from the bundled tree, so this
 # glob finds nothing there and costs nothing.
-lappend auto_path {*}[glob -nocomplain -type d [file join $_proj ext-tcl9 *]]
+lappend auto_path {*}[glob -nocomplain -type d [file join $_proj _build ext *]]
 
 package require taco
 package require lenpipe

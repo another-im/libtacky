@@ -6,14 +6,14 @@ web page, a Swift app) drives the same library through the same methods
 and events, and this one does it in Tacky's own language with nothing in
 the way. It shows the accounts, the chat list and a conversation, and sends
 text. Calls, files, rooms, OMEMO and settings are each a method away in the
-same style; libtacky's `api/tacky.schema.json` names them all (docs/API.md).
+same style; libtacky's `schema/tacky.schema.json` names them all (docs/API.md).
 
 `tacky-tk.tcl` is the whole client. `test.tcl` is its smoke test.
 
 ## Running it
 
 From a checkout of libtacky whose `make` has been done (README.md,
-"From this clone"), so `ext-tcl9/` holds the extensions a machine's own
+"From this clone"), so `_build/ext/` holds the extensions a machine's own
 Tcl 9 loads:
 
 ```sh
@@ -36,7 +36,7 @@ The same recipe the daemon uses (`tackyd-json` in the root Makefile), with
 another-zippy's wish launcher instead of its tclsh: Tk built from source
 into the binary, `lib/` and this example as the zipfs image, the static
 packages `embed/tackyd_static.c` registers. Inside the image the example's
-`ext-tcl9/` glob finds nothing and `package require sqlite3` (and
+`_build/ext/` glob finds nothing and `package require sqlite3` (and
 `tackykeyring`) resolves to the linked-in archive, which is why the file needs no change to be run
 either way. From the superproject: `make -f build.mk tacky-tk` in the
 linux container (`docker/run.sh linux`), which is where the shipped one is

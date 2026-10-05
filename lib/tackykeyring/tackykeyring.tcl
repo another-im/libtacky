@@ -36,7 +36,7 @@
 # The argument checks done here raise ARG the same way.
 #
 # Package `tacky::keyring`: this file. It requires `tackykeyring`, the
-# extension, whose index is ext-tcl9/tackykeyring/ in a checkout and
+# extension, whose index is _build/ext/tackykeyring/ in a checkout and
 # lib/tackykeyring/pkgIndex.tcl's static registration inside the archive.
 
 package require tackykeyring

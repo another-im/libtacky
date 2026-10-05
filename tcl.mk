@@ -101,7 +101,7 @@ PREFIX  := $(BUILDDIR)/local
 # checkout; a caller (the containers, the Flatpaks) names another.
 DEPSDIR ?= $(BASEDIR)/_build/deps
 
-SOURCES      ?= lib bin
+SOURCES      ?= lib
 APP_EXCLUDE  ?=
 LIB_NAME     ?= tacky
 LIB_SHIM_SRC ?= $(TCLMK_DIR)/embed/tacky.c

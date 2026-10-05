@@ -1,7 +1,7 @@
 [submodule "tacky-omemo/third_party/libomemo-c"]
-	path = tacky-omemo/third_party/libomemo-c
+	path = native/tacky-omemo/third_party/libomemo-c
 	url = https://github.com/dino/libomemo-c.git
 [submodule "another-rtc"]
-	path = another-rtc
+	path = native/tacky-media/another-rtc
 	url = https://dev.another.im/another-im/another-rtc.git
 	update = none

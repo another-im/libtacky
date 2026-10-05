@@ -1,0 +1,12 @@
+# schema/
+
+The machine-readable descriptions of libtacky, both generated into or
+checked against the rest of the tree:
+
+| file | what | tools |
+|---|---|---|
+| `tacky.schema.json` | the wire contract every host speaks to libtacky: each module, method, argument, reply, event and type. A method not in the schema does not exist. | `make gen-api` writes everything generated from it (lib/tackywire/methods.tcl, docs/API.md, the hosts' bindings and recorded surfaces); `make check-api` fails when the schema, the Tcl and the hosts disagree (`tools/api/`) |
+| `tacky.doap` | the project's DOAP (XEP-0453): what libtacky is and the XEPs it supports, with their status, which xmpp.org's software list reads | generated from README.md's feature table by `make doap` (`tools/doap.py`; `--check` says whether it is current); part of `make docs` |
+
+[docs/API.md](../docs/API.md) is the reference, generated from the schema;
+[docs/ROBOTS.md](../docs/ROBOTS.md) says how to add a method.

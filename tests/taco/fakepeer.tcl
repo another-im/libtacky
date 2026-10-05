@@ -1,7 +1,7 @@
 # fakepeer.tcl - an in-process XMPP peer for driving the `tackycore` connection
 # extension and the `conn` type above it, with no network and nothing external.
 #
-# The Tcl twin of tacky-xmpp/src/fakepeer.rs: it listens on a
+# The Tcl twin of native/tacky-xmpp/src/fakepeer.rs: it listens on a
 # loopback port and plays the server side of exactly what the client
 # negotiates -- stream headers, SCRAM-SHA-256 verified for real (tcllib
 # sha256, one PBKDF2 iteration, which the client accepts), resource binding,

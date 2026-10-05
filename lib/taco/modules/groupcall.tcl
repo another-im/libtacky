@@ -33,7 +33,7 @@
 # tacky groupcall list         -acc A              ;# list<GroupcallCall>
 # tacky groupcall in_call      -acc A -jid $room   ;# bool
 #
-# Events (api/tacky.schema.json, module groupcall): <Changed> <Started>
+# Events (schema/tacky.schema.json, module groupcall): <Changed> <Started>
 # <StartFailed> <Joined> <PeerJoined> <PeerLeft> <Left> <Warning> <Invited>
 # <VideoPreview>. <Changed> is room-level and fires for every room we are
 # in, in the call or not: what a "call in progress - join" banner watches.

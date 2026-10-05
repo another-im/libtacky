@@ -70,7 +70,7 @@ test jlog-no-logproc-avoids-stdout {a logger with no sink writes to stderr, not 
         set root [file normalize [file join [file dirname [info script]] .. ..]]
         set child [makeFile [subst -nocommands {
             lappend auto_path [file join $root lib] [file join $root lib stubs] \
-                {*}[glob -nocomplain -type d [file join $root ext-tcl9 *]]
+                {*}[glob -nocomplain -type d [file join $root _build/ext *]]
             package require taco
             jlog_type create t -defaultlevel debug
             t log error "sink probe" -obj ::c

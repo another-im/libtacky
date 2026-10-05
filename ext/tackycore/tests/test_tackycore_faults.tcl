@@ -5,7 +5,7 @@
 # named in ::env(TACKY_FAULT) without calling the core (deps.mk
 # test-tackycore):
 #
-#   LD_PRELOAD=libtackyfault.so tclsh9.0 test_tackycore_faults.tcl /path/to/ext-tcl9/tackycore
+#   LD_PRELOAD=libtackyfault.so tclsh9.0 test_tackycore_faults.tcl /path/to/_build/ext/tackycore
 set extdir [file normalize [lindex $argv 0]]
 lappend auto_path $extdir
 package require tackycore

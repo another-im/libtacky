@@ -9,7 +9,7 @@
 #                        tacky-omemo, libdatachannel, rtc-ma, rtc-mv, the Tcl
 #                        extensions) and the bundled interpreter
 #   rustc, cargo         Debian's own 1.85, the floor the crates claim
-#   tcl9.0, tcl9.0-dev   the interpreter the suites and ext-tcl9/ run on
+#   tcl9.0, tcl9.0-dev   the interpreter the suites and _build/ext/ run on
 #   tdom, tcllib         tests/taco/xmlpeer.tcl plays the server with tdom
 #   tk9.0, xvfb, xauth   the Tk half of rtc-mv's viewer and the Tk client's
 #                        smoke test, headless

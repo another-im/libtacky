@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write every file generated from api/tacky.schema.json (`make gen-api`).
+"""Write every file generated from schema/tacky.schema.json (`make gen-api`).
 
     python3 tools/api/generate.py [--workspace DIR]
 

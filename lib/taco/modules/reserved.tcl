@@ -3,7 +3,7 @@ if 0 {
 
     The wire API was frozen at 0.9.9-alpha6 with room for features that are
     not written yet: their methods, events, types and fields are in
-    api/tacky.schema.json and their modules are installed, but every such
+    schema/tacky.schema.json and their modules are installed, but every such
     method answers this one error and does nothing else -- it sends no
     stanza, stores nothing, emits no event, and its module advertises no
     disco feature (a peer must never be told we do what we do not).

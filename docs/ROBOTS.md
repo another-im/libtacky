@@ -7,11 +7,11 @@ optional.
 
 - `lib/taco/modules/*.tcl`: one module per protocol area. Most features
   are Tcl.
-- `tacky-xmpp/src`: the XMPP session (stream, auth, SM, transport).
-  `tacky-core/src`: runner, TLS, C ABI. `tacky-keyring`: the vault.
+- `native/tacky-xmpp/src`: the XMPP session (stream, auth, SM, transport).
+  `native/tacky-core/src`: runner, TLS, C ABI. `tacky-keyring`: the vault.
 - `ext/*`: the C Tcl bindings for the Rust crates, SQLCipher and TLS.
   `embed/`: the host-facing C API.
-- `api/tacky.schema.json`: the wire contract. `tools/api/`: its checker and
+- `schema/tacky.schema.json`: the wire contract. `tools/api/`: its checker and
   generators.
 - `tests/taco/`: the Tcl suites (`mock_conn.tcl`, `fakepeer.tcl` and
   `xmlpeer.tcl` are the peers). The Rust tests are in each crate's
@@ -26,7 +26,7 @@ optional.
 2. **Never start real XMPP servers or other containers** unless asked. Use
    the in-process peers.
 3. **The wire contract.** A method not in the schema does not exist. Add it
-   to `api/tacky.schema.json` with a doc string, run `make gen-api`, and
+   to `schema/tacky.schema.json` with a doc string, run `make gen-api`, and
    commit the regenerated files (in libtacky and in the clients beside it).
    `make check-api` must pass. Every method is `snake_case` (the older camelCase
    ones were renamed before the API froze, and check-api refuses a new one),

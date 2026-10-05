@@ -7,7 +7,7 @@
 # the controls XML allows, non-ASCII) through both JSON halves, namespaced
 # and xml: attributes, and the writer's refusals (depth, attrs, children).
 #
-# Usage: tclsh9.0 test_tackyxml.tcl /path/to/ext-tcl9/tackyxml
+# Usage: tclsh9.0 test_tackyxml.tcl /path/to/_build/ext/tackyxml
 set extdir [file normalize [lindex $argv 0]]
 lappend auto_path $extdir
 package require tackyxml

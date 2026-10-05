@@ -6,7 +6,7 @@
 # FFI archive (the keyring and session crates), the one native media backend
 # MEDIA_BACKEND names (webrtc: platforms/webrtc.mk's library; another-rtc: the
 # another-rtc repository's three Tcl extensions), and the shared Tcl 9
-# extensions in ext-tcl9/ that the test suites load into the machine's own
+# extensions in _build/ext/ that the test suites load into the machine's own
 # tclsh. Plus those suites.
 #
 # Two makefiles include this one and nothing here knows which:
@@ -37,7 +37,7 @@
 # Nothing here needs mbedtls.
 
 TACKY_DIR     ?= .
-# The media library: tacky-media/, a directory of this repository since
+# The media library: native/tacky-media/, a directory of this repository since
 # 2026-09-29 (it was a repository then named another-rtc, not today's
 # another-rtc below). What is left of it is the libwebrtc
 # wrapper (webrtc/, which platforms/webrtc.mk builds) and the frame-stream
@@ -48,7 +48,7 @@ TACKY_DIR     ?= .
 # another-rtc repository since 2026-10-05 (the user's ruling: the stack
 # separated into a repository of its own, webrtc or another-rtc selectable per
 # build, not both).
-MEDIA_DIR     := $(TACKY_DIR)/tacky-media
+MEDIA_DIR     := $(TACKY_DIR)/native/tacky-media
 
 # MEDIA_BACKEND: the one native media backend this build carries, never two
 # (lib/taco/modules/media.tcl: one per build, no fallback between them):
@@ -116,7 +116,7 @@ MEDIA_WEBRTC  := $(filter webrtc,$(MEDIA_BACKEND))
 # build, the default, never fetches it or the libdatachannel submodule inside
 # it. An another-rtc build checks it out once:
 #
-#     git submodule update --init --checkout --recursive another-rtc
+#     git submodule update --init --checkout --recursive native/tacky-media/another-rtc
 #
 # ANOTHER_RTC_DIR names another checkout instead (the workspace's ../another-rtc, a
 # branch of it). The build image mounts only this checkout (docker/run.sh),
@@ -129,7 +129,7 @@ MEDIA_WEBRTC  := $(filter webrtc,$(MEDIA_BACKEND))
 # (a `make ... MEDIA_BACKEND=another-rtc ANOTHER_RTC_DIR=/another-rtc` from the host
 # delegates the same way: LIBTACKY_RUN_ARGS reaches docker/run.sh, the
 # variables the make inside).
-ANOTHER_RTC_DIR   ?= $(TACKY_DIR)/another-rtc
+ANOTHER_RTC_DIR   ?= $(TACKY_DIR)/native/tacky-media/another-rtc
 override ANOTHER_RTC_DIR := $(abspath $(ANOTHER_RTC_DIR))
 # Its build tree and its downloads (Opus and libvpx, fetched by checksum):
 # another-rtc's own objects (libdatachannel, the codecs and the three extensions)
@@ -158,11 +158,11 @@ CARGO_WS      := --manifest-path $(CARGO_MANIFEST) $(CARGO_LOCKED)
 # session (tacky-xmpp, another-xmpp-session until then) and the core, whose
 # `ffi` module (src/ffi/, the crate another-xmpp-ffi until then) is the C ABI
 # every host links, one Rust library: libtacky_core.a and libtacky_core.so.
-TACKY_KEYRING_DIR := $(TACKY_DIR)/tacky-keyring
-TACKY_XMPP_DIR    := $(TACKY_DIR)/tacky-xmpp
-TACKY_CORE_DIR    := $(TACKY_DIR)/tacky-core
+TACKY_KEYRING_DIR := $(TACKY_DIR)/native/tacky-keyring
+TACKY_XMPP_DIR    := $(TACKY_DIR)/native/tacky-xmpp
+TACKY_CORE_DIR    := $(TACKY_DIR)/native/tacky-core
 FFI_DIR           := $(TACKY_CORE_DIR)
-OMEMO_DIR     := $(TACKY_DIR)/tacky-omemo
+OMEMO_DIR     := $(TACKY_DIR)/native/tacky-omemo
 LIBOMEMO_DIR  := $(OMEMO_DIR)/third_party/libomemo-c
 # Tcl extensions of our own (ROBOTS.md §7.1; ARCHITECTURE.md §9 for where
 # each lives since 2026-09-29), all stubs-linked:
@@ -172,7 +172,7 @@ LIBOMEMO_DIR  := $(OMEMO_DIR)/third_party/libomemo-c
 #   ext/sqlite3       the `sqlite3` Tcl package itself: SQLCipher's
 #                     amalgamation and tclsqlite.c from the pinned tarball,
 #                     with our LibreSSL provider (LOCALSTORE.md §2);
-#   tacky-omemo/tcl   tackyomemo, the binding beside the C library it binds;
+#   native/tacky-omemo/tcl   tackyomemo, the binding beside the C library it binds;
 #   ext/tclcrypto/ ext/tclemnotify/
 #                     general-purpose extensions, each a directory with its own
 #                     Makefile and suite that needs nothing of Tacky's (future
@@ -180,10 +180,10 @@ LIBOMEMO_DIR  := $(OMEMO_DIR)/third_party/libomemo-c
 #                     Makefiles.
 EXT_SRC         := $(TACKY_DIR)/ext
 EXT_COMMON      := $(EXT_SRC)/common
-TACKYOMEMO_TCL  := $(TACKY_DIR)/tacky-omemo/tcl
+TACKYOMEMO_TCL  := $(TACKY_DIR)/native/tacky-omemo/tcl
 TCLCRYPTO_DIR   := $(TACKY_DIR)/ext/tclcrypto
 TCLEMNOTIFY_DIR := $(TACKY_DIR)/ext/tclemnotify
-EXT_DIR         := $(TACKY_DIR)/ext-tcl9
+EXT_DIR         := $(TACKY_DIR)/_build/ext
 # The C ABI header, generated from the Rust by `headers` and checked in.
 FFI_HEADER    := $(FFI_DIR)/include/tacky_ffi.h
 
@@ -197,7 +197,7 @@ TCL9_INCLUDE  ?= $(if $(ANOTHER_IM_TCL9_INCLUDE),$(ANOTHER_IM_TCL9_INCLUDE),/usr
 TCL9_STUB     ?= $(if $(ANOTHER_IM_TCL9_STUB),$(ANOTHER_IM_TCL9_STUB),/usr/lib/x86_64-linux-gnu/libtclstub9.0.a)
 
 # CARGO_PROFILE picks the Rust build the extensions and the archive link:
-# debug for iteration, release for a shippable ext-tcl9/ and libtacky.a.
+# debug for iteration, release for a shippable _build/ext/ and libtacky.a.
 CARGO_PROFILE ?= debug
 CARGO_TARGET_DIR ?= $(TACKY_DIR)/target
 override CARGO_TARGET_DIR := $(abspath $(CARGO_TARGET_DIR))
@@ -216,7 +216,7 @@ TCLEXT_OPT    ?= -O2
 # created in, and objects of two glibcs must not mix. docker/in-image-linux.sh
 # points all of them into build-linux/. What stays shared, because neither
 # tcl.mk nor the Makefile can place it elsewhere, is
-# {libtacky.a,dist/,ext-tcl9/}; a container run therefore replaces those, and
+# {libtacky.a,dist/,_build/ext/}; a container run therefore replaces those, and
 # the next host build remakes them.
 OMEMO_BUILD    ?= $(OMEMO_DIR)/build
 LIBOMEMO_BUILD ?= $(LIBOMEMO_DIR)/build
@@ -319,7 +319,7 @@ SQLCIPHER_CFLAGS := -DSQLITE_HAS_CODEC -DSQLITE_TEMP_STORE=2 -DSQLITE_THREADSAFE
 
 ## floor: everything under the archive that a machine's own Tcl can load --
 ##   the crates, tacky-omemo, the media backend MEDIA_BACKEND names, the
-##   shared extensions in ext-tcl9/, and the load check. What build.mk's `all` and this
+##   shared extensions in _build/ext/, and the load check. What build.mk's `all` and this
 ##   repository's `make` build before the archive itself.
 floor: rust omemo media sqlite3 tackykeyring tackyxml tackytls tackycore tclcrypto tackyomemo another-tacky
 
@@ -366,7 +366,7 @@ $(OMEMO_BUILD)/libtacky-omemo.a $(OMEMO_BUILD)/libprotobuf-c-runtime.a &: $(OMEM
 
 ## media: the one media backend MEDIA_BACKEND names -- webrtc: its library,
 ##   dist/libtacky_webrtc.so (`webrtc` below); another-rtc: its three extensions
-##   in ext-tcl9/{rtc,rtcma,rtcmv} through another-rtc's `make tcl-ext`; none:
+##   in _build/ext/{rtc,rtcma,rtcmv} through another-rtc's `make tcl-ext`; none:
 ##   nothing. Never both, and nothing of the other one is fetched or built.
 .PHONY: media another-rtc another-rtc-checkout
 media: $(if $(MEDIA_ANOTHER_RTC),another-rtc) $(if $(MEDIA_WEBRTC),webrtc)
@@ -383,10 +383,10 @@ ANOTHER_RTC_MAKE = $(MAKE) -C $(ANOTHER_RTC_DIR) EXT_DIR=$(abspath $(EXT_DIR)) B
 another-rtc-checkout:
 	@test -f $(ANOTHER_RTC_DIR)/Makefile || { \
 	   echo "deps.mk: another-rtc is not checked out at $(ANOTHER_RTC_DIR) (MEDIA_BACKEND=another-rtc):"; \
-	   echo "    git submodule update --init --checkout --recursive another-rtc"; \
+	   echo "    git submodule update --init --checkout --recursive native/tacky-media/another-rtc"; \
 	   echo "  or ANOTHER_RTC_DIR=<a checkout of it> (deps.mk, MEDIA_BACKEND)"; exit 1; }
 
-## another-rtc: another-rtc's three Tcl 9 extensions into ext-tcl9/{rtc,rtcma,rtcmv}
+## another-rtc: another-rtc's three Tcl 9 extensions into _build/ext/{rtc,rtcma,rtcmv}
 ##   (MEDIA_BACKEND=another-rtc's `media`) through its `make tcl-ext`, from the
 ##   submodule another-rtc/ or ANOTHER_RTC_DIR, against the tree's LibreSSL.
 ##   another-rtc's own make decides what is up to date.
@@ -423,7 +423,7 @@ define fetch
 	mv $@.part $@
 endef
 
-## sqlite3: the `sqlite3` Tcl package, SQLCipher over LibreSSL -> ext-tcl9/sqlite3/
+## sqlite3: the `sqlite3` Tcl package, SQLCipher over LibreSSL -> _build/ext/sqlite3/
 ##   Tcl owns SQLite (the user's ruling, 2026-09-29; LOCALSTORE.md §2): the
 ##   SQLCipher amalgamation and its tclsqlite.c from the pinned tarball,
 ##   compiled with SQLCIPHER_CFLAGS and our provider
@@ -487,10 +487,10 @@ $(EXT_DIR)/sqlite3/sqlite3.so: $(SQLCIPHER_AMALG) $(SQLITE3_PROVIDER) $(LIBRESSL
 	    "$$(sed -n 's/^#define SQLITE_VERSION *"\([^"]*\)".*/\1/p' $(SQLCIPHER_AMALG))" \
 	    > $(EXT_DIR)/sqlite3/pkgIndex.tcl
 
-## tackykeyring: the `tackykeyring` Tcl 9 extension over tacky-keyring -> ext-tcl9/tackykeyring/
+## tackykeyring: the `tackykeyring` Tcl 9 extension over tacky-keyring -> _build/ext/tackykeyring/
 ##   The keyring's C ABI (tacky_keyring_call: one stateless JSON call per
 ##   method, LOCALSTORE.md §3) as a Tcl command. See ext/tackykeyring/
-##   tackykeyring.c and tacky-core/src/ffi/keyring.rs. Replaces
+##   tackykeyring.c and native/tacky-core/src/ffi/keyring.rs. Replaces
 ##   tackystorage (2026-09-29): the store itself is the sqlite3 package.
 ##
 ##   The Rust-backed extensions (tackykeyring, tackyxml, tackytls, tackycore) link ONE shared copy of the FFI
@@ -528,7 +528,7 @@ $(EXT_DIR)/tackykeyring/tackykeyring.so: $(EXT_SRC)/tackykeyring/tackykeyring.c 
 	printf 'package ifneeded tackykeyring 0.1 [list load [file join $$dir tackykeyring[info sharedlibextension]] Tackykeyring]\n' \
 	    > $(EXT_DIR)/tackykeyring/pkgIndex.tcl
 
-## tackyxml: the `tackyxml` Tcl 9 extension -> ext-tcl9/tackyxml/
+## tackyxml: the `tackyxml` Tcl 9 extension -> _build/ext/tackyxml/
 ##   The XML boundary, tacky::xml::parse / tacky::xml::write: the XML a
 ##   stanza carries, through the minidom the wire uses. Same shared Rust
 ##   library as tackykeyring (RUNPATH $ORIGIN/../tackykeyring). See
@@ -542,7 +542,7 @@ $(EXT_DIR)/tackyxml/tackyxml.so: $(EXT_SRC)/tackyxml/tackyxml.c $(EXT_SRC)/tacky
 	printf 'package ifneeded tackyxml 0.1 [list load [file join $$dir tackyxml[info sharedlibextension]] Tackyxml]\n' \
 	    > $(EXT_DIR)/tackyxml/pkgIndex.tcl
 
-## tackytls: the `tackytls` Tcl 9 extension -> ext-tcl9/tackytls/
+## tackytls: the `tackytls` Tcl 9 extension -> _build/ext/tackytls/
 ##   TLS as a Tcl stacked channel (tacky::tls::import/socket/handshake/
 ##   status, HTTP-TCL.md §2) over tacky-core's sans-io rustls object
 ##   (tacky_tls_*, src/ffi/tls.rs): the transport of lib/tackyhttp's https,
@@ -559,20 +559,20 @@ $(EXT_DIR)/tackytls/tackytls.so: $(EXT_SRC)/tackytls/tackytls.c $(EXT_SRC)/tacky
 
 ## tls-test-server: the HTTPS peer of the tackytls and tackyhttp suites (the
 ##   latter is tests/taco/test_tackyhttp.tcl, lib/tackyhttp's)
-##   (tacky-core/examples/tls_test_server.rs) -> $(TLS_TEST_SERVER). Run as
+##   (native/tacky-core/examples/tls_test_server.rs) -> $(TLS_TEST_SERVER). Run as
 ##   `tls-test-server --cert PEM`: it writes its certificate to PEM, prints
 ##   `port N`, and exits when its stdin ends.
 TLS_TEST_SERVER := $(RUST_TARGET)/examples/tls-test-server
 tls-test-server:
 	$(CARGO) build $(CARGO_WS) $(CARGO_FLAGS) -p tacky-core --example tls-test-server
 
-## tackycore: the `tackycore` Tcl 9 extension over the core -> ext-tcl9/tackycore/
+## tackycore: the `tackycore` Tcl 9 extension over the core -> _build/ext/tackycore/
 ##   tacky-core's frames through two commands (`tacky::core call` and
 ##   `tacky::core poll`, plus open/destroy/store and the settings, tree and
 ##   decode conversions), the notify delivered on the Tcl event loop. What
 ##   lib/taco's conn drives since 2026-09-29. The core's C ABI (tacky_core_*) is in the same
 ##   shared Rust library as tackykeyring (RUNPATH $ORIGIN/../tackykeyring), header
-##   tacky-core/include/tacky_core.h. See ext/tackycore/.
+##   native/tacky-core/include/tacky_core.h. See ext/tackycore/.
 tackycore: $(EXT_DIR)/tackycore/tackycore.so
 
 $(EXT_DIR)/tackycore/tackycore.so: $(EXT_SRC)/tackycore/tackycore.c $(EXT_SRC)/tackycore/tackycore.h \
@@ -584,7 +584,7 @@ $(EXT_DIR)/tackycore/tackycore.so: $(EXT_SRC)/tackycore/tackycore.c $(EXT_SRC)/t
 	printf 'package ifneeded tackycore 0.1 [list load [file join $$dir tackycore[info sharedlibextension]] Tackycore]\n' \
 	    > $(EXT_DIR)/tackycore/pkgIndex.tcl
 
-## tclcrypto: the `tclcrypto` Tcl 9 extension -> ext-tcl9/tclcrypto/
+## tclcrypto: the `tclcrypto` Tcl 9 extension -> _build/ext/tclcrypto/
 ##   ext/tclcrypto/ (standalone, its own Makefile): the push envelope's
 ##   X25519/HKDF-SHA256/AES-256-GCM and XEP-0158's hashcash, C over
 ##   LibreSSL's libcrypto, bytes in and bytes out, linked statically so the
@@ -603,8 +603,8 @@ TCLEXT_MAKE_FLAGS = TCL_INCLUDE=-I$(TCL9_INCLUDE) TCL_STUB_LIB=$(TCL9_STUB) TCLS
 $(EXT_DIR)/tclcrypto/tclcrypto.so: $(TCLCRYPTO_DIR)/tclcrypto.c $(TCLCRYPTO_DIR)/Makefile $(LIBRESSL_LIB)
 	$(MAKE) -C $(TCLCRYPTO_DIR) OUTDIR=$(abspath $(EXT_DIR)/tclcrypto) $(TCLEXT_MAKE_FLAGS)
 
-## tackyomemo: the `tackyomemo` Tcl 9 extension over tacky-omemo -> ext-tcl9/tackyomemo/
-##   tacky-omemo/tcl since 2026-09-29: the binding lives with the library.
+## tackyomemo: the `tackyomemo` Tcl 9 extension over tacky-omemo -> _build/ext/tackyomemo/
+##   native/tacky-omemo/tcl since 2026-09-29: the binding lives with the library.
 ##   One command per library call, no policy (ROBOTS.md §7.2). Links the C
 ##   library, libomemo-c, the vendored protobuf-c runtime and LibreSSL's
 ##   libcrypto statically, so the .so depends only on the Tcl stubs.
@@ -626,7 +626,7 @@ $(EXT_DIR)/tackyomemo/tackyomemo.so: $(TACKYOMEMO_TCL)/tackyomemo.c $(OMEMO_DIR)
 ##   Needs the sqlite3, tackykeyring and tackyomemo extensions: taco requires them at load time.
 # The extensions deps.mk builds, by name: the load check puts these on
 # auto_path and nothing else, so a directory a removed extension left in
-# ext-tcl9/ (tackystorage, tclwuffs, the C tackyhttp: the 2026-09-29 review,
+# _build/ext/ (tackystorage, tclwuffs, the C tackyhttp: the 2026-09-29 review,
 # L2) cannot answer a `package require` here that libtacky.a would fail.
 EXT_NAMES := sqlite3 tackykeyring tackyxml tackytls tackycore tclcrypto tackyomemo $(if $(MEDIA_ANOTHER_RTC),rtc rtcma rtcmv)
 
@@ -744,7 +744,7 @@ test-stats:
 	@python3 $(TACKY_DIR)/tools/test_stats.py
 	@python3 $(TACKY_DIR)/tools/test_doap.py
 
-## check-api: api/tacky.schema.json against the Tcl modules, tackywire's
+## check-api: schema/tacky.schema.json against the Tcl modules, tackywire's
 ##   reply table, every client checkout it can see and the files generated
 ##   from it (tools/api/check.py). A client is seen beside this checkout
 ##   (the workspace layout) or where API_FLAGS names it (--client
@@ -778,7 +778,7 @@ test-omemo: omemo
 
 ## test-media: MEDIA_BACKEND=another-rtc's suites -- another-rtc's own `make test`
 ##   (its ctest programs and binding suites, against the same build tree),
-##   then the three extensions load from ext-tcl9/ under the machine's tclsh,
+##   then the three extensions load from _build/ext/ under the machine's tclsh,
 ##   rtcma sees audio devices and rtcmv answers for cameras (a machine may
 ##   have none). A script file, not stdin: tclsh exits 0 on stdin errors
 ##   (ROBOTS.md §9). The Tcl media suites under tests/taco (test-tacky) run
@@ -975,7 +975,7 @@ test-tacky: another-tacky
 # language and `coverage` for all three, which ends in one table,
 # $(COV_DIR)/REPORT.md (tools/stats.py coverage): lines per Rust crate and per C
 # file of the Tcl extensions, procedures per Tcl module. Each target builds
-# into COV_DIR only, so the ordinary trees and ext-tcl9/ are untouched.
+# into COV_DIR only, so the ordinary trees and _build/ext/ are untouched.
 #
 ## coverage: coverage-rust, coverage-c and coverage-tcl, then the table
 ## coverage-rust: the workspace's tests with -C instrument-coverage (cargo's
@@ -1157,7 +1157,7 @@ test-tackyd-json: tackyd-json
 test-lib:
 	$(MAKE) -C $(TACKY_DIR) test-embed-host $(TACKY_MAKE_FLAGS) $(TACKY_FLAGS)
 
-## headers: regenerate tacky-core/include/tacky_ffi.h with cbindgen
+## headers: regenerate native/tacky-core/include/tacky_ffi.h with cbindgen
 ##   The C ABI header is derived from the Rust doc comments and signatures,
 ##   never edited. ext/*/*.h only forward to it. cbindgen is handed the
 ##   workspace directory and the crate's name.
@@ -1204,7 +1204,7 @@ check-headers: check-cbindgen
 ##     doc/tacky_keyring/index.html
 ##     doc/tacky_xmpp/index.html
 ##     doc/tacky_core/index.html
-##   The C side of the FFI is tacky-core/include/tacky_ffi.h,
+##   The C side of the FFI is native/tacky-core/include/tacky_ffi.h,
 ##   generated from the same doc comments; `doc` checks it is current.
 doc: check-headers
 	RUSTDOCFLAGS="-D warnings" $(CARGO) doc $(CARGO_WS) --workspace --no-deps --all-features
@@ -1225,7 +1225,7 @@ doc: check-headers
 ##   with every change to the code, so they are refreshed by `make docs` for
 ##   a release or a docs commit (tools/stats.py --readme --check says whether
 ##   they are current) and are not a gate
-## doap: doap/libtacky.doap (XEP-0453), generated from README.md's feature
+## doap: schema/tacky.doap (XEP-0453), generated from README.md's feature
 ##   table by tools/doap.py; `python3 tools/doap.py --check` says whether it
 ##   is current. Part of `docs`; like stats, not a gate
 STATS_COV ?=
@@ -1234,15 +1234,15 @@ stats:
 	python3 $(TACKY_DIR)/tools/stats.py --readme $(if $(STATS_COV),--cov $(abspath $(STATS_COV))) $(TACKY_DIR)
 
 doap:
-	python3 $(TACKY_DIR)/tools/doap.py $(TACKY_DIR) > $(TACKY_DIR)/doap/libtacky.doap.tmp
-	mv $(TACKY_DIR)/doap/libtacky.doap.tmp $(TACKY_DIR)/doap/libtacky.doap
+	python3 $(TACKY_DIR)/tools/doap.py $(TACKY_DIR) > $(TACKY_DIR)/schema/tacky.doap.tmp
+	mv $(TACKY_DIR)/schema/tacky.doap.tmp $(TACKY_DIR)/schema/tacky.doap
 
 docs: gen-api doc stats doap
 
 
 ## floor-clean: remove what the floor builds, keep what it fetched
 ##   Cargo's target tree, the OMEMO and another-rtc build trees, every extension in
-##   ext-tcl9/, libtacky.a and dist/ (the engine with it), the LibreSSL
+##   _build/ext/, libtacky.a and dist/ (the engine with it), the LibreSSL
 ##   build, the SQLCipher tree and objects, and the zipfs image. Kept: tcl.mk's
 ##   Tcl toolchain and its downloaded sources under _build/{local,deps} (a long
 ##   rebuild), the LibreSSL and SQLCipher tarballs, the Go build cache, and the
@@ -1253,7 +1253,7 @@ floor-clean:
 	rm -rf $(ANOTHER_RTC_BUILD)
 	@# Every extension directory, not only today's names: one a removed
 	@# extension left behind stays on the suites' auto_path otherwise
-	@# (tests/run.tcl globs ext-tcl9/*). README.md is the one file there.
+	@# (tests/run.tcl globs _build/ext/*). Nothing there is source.
 	rm -rf $(wildcard $(EXT_DIR)/*/)
 	rm -rf $(TACKY_DIR)/dist $(TACKY_DIR)/libtacky.a $(TACKY_DIR)/libtacky.a.debug \
 	       $(TACKY_DIR)/tacky $(TACKY_DIR)/tacky.debug $(TACKY_DIR)/tackyd-json $(TACKY_DIR)/tackyd-json.debug

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """libtacky's DOAP file (XEP-0453), generated from README.md's feature table.
 
-    python3 tools/doap.py [ROOT] > doap/libtacky.doap
+    python3 tools/doap.py [ROOT] > schema/tacky.doap
         the DOAP on stdout
     python3 tools/doap.py --check [ROOT]
-        writes nothing; fails when doap/libtacky.doap is not what the
+        writes nothing; fails when schema/tacky.doap is not what the
         README's table makes now
 
 The project block is the XSF template's (xmpp.org's data/doap_template.xml):
@@ -24,7 +24,7 @@ import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DOAP_PATH = os.path.join('doap', 'libtacky.doap')
+DOAP_PATH = os.path.join('schema', 'tacky.doap')
 
 PROJECT = {
     'name': 'libtacky',

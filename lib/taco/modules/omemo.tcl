@@ -275,7 +275,7 @@ namespace eval ::taco::omemo {
     # A build without one substitutes a stub that `package provide`s 0.0 --
     # lib/stubs, for a desktop build made without tacky-omemo. (The browser
     # has the real one: platforms/wasm.mk compiles tacky-omemo, libomemo-c
-    # and tacky-omemo/tcl/tackyomemo.c under emcc and the worker registers
+    # and native/tacky-omemo/tcl/tackyomemo.c under emcc and the worker registers
     # Tackyomemo_Init; its tcl/stubs carries no tackyomemo.) Two things turn
     # on the answer and they have to agree: whether the client advertises the
     # OMEMO feature, and whether it tries to encrypt. Claiming one without the

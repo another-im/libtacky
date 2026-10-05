@@ -10,7 +10,7 @@
 # determinism and a known answer, seal/open and a tampered box, random), the
 # Tcl layer's own argument checks, and the profile lock.
 #
-# Usage: tclsh9.0 test_tackykeyring.tcl /path/to/ext-tcl9/tackykeyring
+# Usage: tclsh9.0 test_tackykeyring.tcl /path/to/_build/ext/tackykeyring
 set extdir [file normalize [lindex $argv 0]]
 lappend auto_path $extdir
 set here [file dirname [file normalize [info script]]]

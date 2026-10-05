@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tacky-core/include/tacky_core.h against the Rust it declares.
+"""native/tacky-core/include/tacky_core.h against the Rust it declares.
 
     python3 tools/check-core-header.py [HEADER [RUST_DIR]]
 
@@ -9,7 +9,7 @@ by hand, because src/ffi/tackycore.rs is kept out of cbindgen's header (the
 `cbindgen:ignore` on its module). Nothing compared the two until
 2026-09-29, and ext/tackycore and every host of the core compile against the
 header, not the Rust. This reads every `extern "C" fn tacky_core_*` under
-tacky-core/src and every `tacky_core_*` prototype in the header, maps the
+native/tacky-core/src and every `tacky_core_*` prototype in the header, maps the
 Rust types to the C ones cbindgen would write for them (with
 usize_is_size_t, as tacky_ffi.h is configured), and fails on a function one
 side has and the other lacks, or on a parameter or return type that differs.
@@ -127,8 +127,8 @@ def header_functions(header):
 
 
 def main():
-    header = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, 'tacky-core/include/tacky_core.h')
-    rust_dir = sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, 'tacky-core/src')
+    header = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, 'native/tacky-core/include/tacky_core.h')
+    rust_dir = sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, 'native/tacky-core/src')
     rust, _ = rust_functions(rust_dir)
     c, typedef_fns = header_functions(header)
     bad = []
@@ -153,7 +153,7 @@ def main():
     if bad:
         for b in bad:
             print('check-core-header: ' + b, file=sys.stderr)
-        print('check-core-header: %s does not match tacky-core/src' % rel, file=sys.stderr)
+        print('check-core-header: %s does not match native/tacky-core/src' % rel, file=sys.stderr)
         return 1
     print('%s matches the Rust (%d functions)' % (rel, len(c)))
     return 0

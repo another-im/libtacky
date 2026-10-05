@@ -10,7 +10,7 @@
 # long as both run, so the collision has to be refused rather than recovered.
 set root [file normalize [file join [file dirname [info script]] .. ..]]
 lappend auto_path [file join $root lib] [file join $root lib stubs] \
-                  {*}[glob -nocomplain -type d [file join $root ext-tcl9 *]]
+                  {*}[glob -nocomplain -type d [file join $root _build/ext *]]
 package require taco
 package require tackykeyring
 
@@ -38,7 +38,7 @@ proc childTry {dir} {
     set fh [open $f w]
     puts $fh [string map [list @ROOT@ $root @DIR@ $dir] {
         lappend auto_path [file join {@ROOT@} lib] [file join {@ROOT@} lib stubs] \
-            {*}[glob -nocomplain -type d [file join {@ROOT@} ext-tcl9 *]]
+            {*}[glob -nocomplain -type d [file join {@ROOT@} _build/ext *]]
         package require tackykeyring
         if {[catch {::tackykeyring::lock_profile {@DIR@} rival} e opts]} {
             puts [lindex [dict get $opts -errorcode] 3]
@@ -58,7 +58,7 @@ proc childHold {dir} {
     set fh [open $f w]
     puts $fh [string map [list @ROOT@ $root @DIR@ $dir] {
         lappend auto_path [file join {@ROOT@} lib] [file join {@ROOT@} lib stubs] \
-            {*}[glob -nocomplain -type d [file join {@ROOT@} ext-tcl9 *]]
+            {*}[glob -nocomplain -type d [file join {@ROOT@} _build/ext *]]
         package require tackykeyring
         ::tackykeyring::lock_profile {@DIR@} holder
         set fh [open [file join {@DIR@} held] w]; close $fh

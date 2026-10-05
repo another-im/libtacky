@@ -3,7 +3,7 @@
 #
 #   tacky account server_info -acc $acc -command $cb ?-onerror $ecb?
 #       (account.tcl hands it here: `$client serverinfo fetch $cb`.) A
-#       ServerInfo dict (api/tacky.schema.json):
+#       ServerInfo dict (schema/tacky.schema.json):
 #         domain
 #         connection {transport host port direct_tls endpoint_source
 #                     tls_version cipher channel_binding sasl_mechanism sasl2

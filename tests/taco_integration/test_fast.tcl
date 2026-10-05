@@ -6,7 +6,7 @@
 # Both rigs offer FAST: with_ejabberd.sh enables mod_auth_fast (SASL2 and
 # Bind 2 are ejabberd's own), with_prosody.sh loads the community
 # mod_sasl2, mod_sasl2_bind2 and mod_sasl2_fast. The token exchange itself
-# is tacky-xmpp's and is tested against fixtures in tacky-xmpp/tests; what
+# is tacky-xmpp's and is tested against fixtures in native/tacky-xmpp/tests; what
 # only a real server shows is that its offer, its proofs and its rotations
 # agree with ours. The second device is a second `tacky` made after the
 # first is destroyed, with a store of its own (server_tacky is transient),

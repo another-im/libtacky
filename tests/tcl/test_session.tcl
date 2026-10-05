@@ -7,7 +7,7 @@
 #   tclsh9.0 another-tacky/tests/tcl/test_session.tcl
 set root [file normalize [file join [file dirname [info script]] .. ..]]
 lappend auto_path [file join $root lib] [file join $root tests taco] \
-                  {*}[glob -nocomplain -type d [file join $root ext-tcl9 *]]
+                  {*}[glob -nocomplain -type d [file join $root _build/ext *]]
 package require taco
 package require xmppnode
 package require tacky::fakepeer

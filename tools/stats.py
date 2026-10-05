@@ -73,13 +73,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PARTS = [
     ('lib/taco (the modules)', ('lib/taco/',)),
     ('lib/ (the other packages)', ('lib/',)),
-    ('examples/, bin/', ('examples/', 'bin/')),
+    ('examples/', ('examples/',)),
     ('tests/ (the suites and peers)', ('tests/',)),
-    ('tacky-xmpp (Rust)', ('tacky-xmpp/',)),
-    ('tacky-core (Rust)', ('tacky-core/',)),
-    ('tacky-keyring (Rust)', ('tacky-keyring/',)),
-    ('tacky-omemo (C)', ('tacky-omemo/',)),
-    ('tacky-media (C, C++)', ('tacky-media/',)),
+    ('tacky-xmpp (Rust)', ('native/tacky-xmpp/',)),
+    ('tacky-core (Rust)', ('native/tacky-core/',)),
+    ('tacky-keyring (Rust)', ('native/tacky-keyring/',)),
+    ('tacky-omemo (C)', ('native/tacky-omemo/',)),
+    ('tacky-media (C, C++)', ('native/tacky-media/',)),
     # Before ext/: first match wins.
     ('tclcrypto', ('ext/tclcrypto/',)),
     ('tclemnotify', ('ext/tclemnotify/',)),
@@ -95,7 +95,7 @@ SKIP = re.compile(
     r'|(^|/)package-lock\.json$|(^|/)LICENSE[^/]*$|(^|/)COPYING[^/]*$')
 
 GENERATED = {
-    'tacky-core/include/tacky_ffi.h',
+    'native/tacky-core/include/tacky_ffi.h',
     'tests/taco/qt_surface.tcl',
     'tests/taco/ios_surface.tcl',
     'lib/tackywire/methods.tcl',
@@ -201,6 +201,20 @@ def tracked_files(root):
         return sorted(files)
 
 
+# The language a code line is counted under in the architecture table's
+# total: Tcl, C/C++ (and the other C-like compiled sources) or Rust; the
+# build and tool files (make, CMake, Python, sh) are none of them.
+def language_of(path):
+    ext = os.path.splitext(path)[1]
+    if ext in ('.tcl', '.tm'):
+        return 'Tcl'
+    if ext == '.rs':
+        return 'Rust'
+    if ext in ('.c', '.h', '.cc', '.cpp', '.hpp', '.m', '.mm'):
+        return 'C/C++'
+    return None
+
+
 def part_of(path):
     for name, prefixes in PARTS:
         for p in prefixes:
@@ -280,8 +294,8 @@ def loc_markdown(root):
 
 # (component, language, what it is, the path prefixes of its code). A file
 # belongs to the first component one of whose prefixes it starts with, and
-# its test lines with it: tacky-xmpp/tests/, ext/sqlite3/tests/,
-# tacky-omemo/tests/, a Rust #[cfg(test)] module. A lib/<pkg>/ that only
+# its test lines with it: native/tacky-xmpp/tests/, ext/sqlite3/tests/,
+# native/tacky-omemo/tests/, a Rust #[cfg(test)] module. A lib/<pkg>/ that only
 # loads a component's extension (lib/tackytls, lib/tclcrypto, ...) is that
 # component's. The component cell is also the key the last coverage figures
 # are read back by (readme()).
@@ -311,33 +325,33 @@ COMPONENTS = [
     # The webrtc backend only since 2026-10-05: the in-process stack
     # (libdatachannel, rtc-ma, rtc-mv: the `another-rtc` backend) is the
     # another-rtc repository's, and only its Tcl adapter is counted here.
-    ('`tacky-xmpp`', 'Rust',
+    ('`native/tacky-xmpp`', 'Rust',
      'the sans-io XMPP session: SASL2, Bind 2, FAST, SCRAM, stream management, rustls, SRV, WebSocket',
-     ('tacky-xmpp/',)),
-    ('`tacky-core`', 'Rust',
+     ('native/tacky-xmpp/',)),
+    ('`native/tacky-core`', 'Rust',
      'the runner, the backend dispatcher, sans-io TLS and the C ABI',
-     ('tacky-core/',)),
-    ('`tacky-keyring`', 'Rust',
+     ('native/tacky-core/',)),
+    ('`native/tacky-keyring`', 'Rust',
      'the key vault: Argon2id, XChaCha20-Poly1305',
-     ('tacky-keyring/',)),
-    ('`tacky-omemo`', 'C',
+     ('native/tacky-keyring/',)),
+    ('`native/tacky-omemo`', 'C',
      'OMEMO 0.3 and `urn:xmpp:omemo:2` over libomemo-c, and its Tcl binding',
-     ('tacky-omemo/', 'lib/tackyomemo/')),
-    ('`tacky-media`', 'C, C++, Tcl',
+     ('native/tacky-omemo/', 'lib/tackyomemo/')),
+    ('`native/tacky-media`', 'C, C++, Tcl',
      'call media: one native backend per build, `webrtc` (libwebrtc, loaded at run time; '
      'the wrapper and its frame stream are here) or `another-rtc` (the in-process stack, the '
-     'another-rtc repository, as the submodule another-rtc/), under the `tacky::media` contract the `host` and '
+     'another-rtc repository, as the submodule native/tacky-media/another-rtc/), under the `tacky::media` contract the `host` and '
      '`remote` backends share',
-     ('tacky-media/', 'lib/tackymedia/', 'lib/stubs/tackymedia_')),
-    ('`embed/`', 'C, Rust',
-     '`tacky.h`: the three functions a host links against, and a Rust binding of them',
+     ('native/tacky-media/', 'lib/tackymedia/', 'lib/stubs/tackymedia_')),
+    ('`embed/`', 'C, Rust, Tcl',
+     '`tacky.h`: the three functions a host links against, a Rust binding of them, and the entry script of the embedded backend',
      ('embed/',)),
 ]
-# Whatever no component claims: examples/, bin/, tools/, the build files,
+# Whatever no component claims: examples/, tools/, the build files,
 # lib/stubs' index, and tests/'s runner (run.tcl, cov.tcl), build check and
 # server scripts.
 REST = ('everything else', 'Tcl, Python, sh, make',
-        'examples/, bin/, tools/, the test runner and server scripts, the build files; not in the total')
+        'examples/, tools/, the test runner and server scripts, the build files; not in the total')
 
 # The shared tests/ tree, before the prefixes: first match wins. tests/taco/
 # and tests/tcl/ are the client's suites, peers and helpers unless a suite's
@@ -347,7 +361,7 @@ TEST_RULES = [
     (r'^tests/taco/test_tackywire', '`lib/tackywire`'),
     (r'^tests/(taco|tcl)/test_tackystorage', '`lib/tackystorage`, `ext/sqlite3`'),
     (r'^tests/taco/test_tackyhttp', '`lib/tackyhttp`, `ext/tackytls`'),
-    (r'^tests/taco/(test_media_|media_conformance|mock_media|mock_rtc)', '`tacky-media`'),
+    (r'^tests/taco/(test_media_|media_conformance|mock_media|mock_rtc)', '`native/tacky-media`'),
     (r'^tests/taco/test_(jid|lenpipe|xmppnode|libtacky_init)\.tcl$|^tests/tcl/test_libtacky\.tcl$',
      '`lib/jid`, `lib/xmppnode`, `lib/lenpipe`, `lib/libtacky`'),
     (r'^tests/tcl/test_profile_lock\.tcl$', '`ext/tackycore`, `ext/tackykeyring`, `ext/tackyxml`'),
@@ -369,15 +383,33 @@ def component_of(path):
 
 
 def count_components(root):
-    """{component: {code, comment, tests, generated, files}}, REST included."""
-    rows = {c[0]: dict(code=0, comment=0, tests=0, generated=0, files=0)
+    """{component: {code, comment, tests, generated, files, langs}}, REST
+    included; langs is {language: code lines} for the total row's split."""
+    rows = {c[0]: dict(code=0, comment=0, tests=0, generated=0, files=0, langs={})
             for c in COMPONENTS + [REST]}
     for path, counts in file_counts(root):
         row = rows[component_of(path)]
         row['files'] += 1
         for k, v in counts.items():
             row[k] += v
+        lang = language_of(path)
+        if lang and counts['code']:
+            row['langs'][lang] = row['langs'].get(lang, 0) + counts['code']
     return rows
+
+
+# The order the architecture table lists the components in: lib/ first,
+# then ext/, then the rest, each group by its first path. COMPONENTS itself
+# stays in matching order (the ext/ catch-all after the specific ext/ rows).
+def display_order(components):
+    def key(c):
+        first = c[3][0] if c[3] else '~'
+        group = 0 if first.startswith('lib/') else 1 if first.startswith('ext/') else 2
+        return (group, first)
+    return sorted(components, key=key)
+
+
+TOTAL_LANGS = ('Tcl', 'C/C++', 'Rust')
 
 
 # The coverage cell: each language the run measured in the component, in
@@ -456,7 +488,13 @@ def old_coverage(section):
     for line in section.split('\n'):
         cols = [x.strip() for x in line.strip().strip('|').split('|')]
         if len(cols) == len(ARCH_HEAD[0].strip('|').split('|')) and not cols[0].startswith(('component', '---')):
-            cells[cols[0]] = cols[-1]
+            # The total row's label carries a note; its cell is keyed '**total**'.
+            cells['**total**' if cols[0].startswith('**total**') else cols[0]] = cols[-1]
+    # The native libraries were `tacky-<name>` at the root until 2026-10-05
+    # and are `native/tacky-<name>` since: a README from before reads as today's.
+    for k, v in list(cells.items()):
+        if k.startswith('`tacky-'):
+            cells.setdefault('`native/' + k[1:], v)
     m = RUN_RX.search(section)
     run = m.group(1) if m else None
     return cells, run
@@ -468,20 +506,25 @@ def architecture(root, cells, run):
     rows = count_components(root)
     out = list(ARCH_HEAD)
     code = tests = 0
-    for name, lang, what, _ in COMPONENTS + [REST + ((),)]:
+    langs = {}
+    for name, lang, what, _ in display_order(COMPONENTS) + [REST + ((),)]:
         r = rows[name]
         if name != REST[0]:
-            # The total is the library: its Tcl, C, C++ and Rust and their
-            # tests. What the REST row holds (examples, tools, the runner,
-            # the build files) is shown but not counted.
+            # The total is the components': the build files, tools and
+            # examples of the last row are not counted in it.
             code += r['code']
             tests += r['tests']
+            for l, n in r['langs'].items():
+                langs[l] = langs.get(l, 0) + n
         out.append('| %s | %s | %s | %s | %s | %s |' % (
             name, lang, what, format(r['code'], ','), format(r['tests'], ','), cells.get(name, '--')))
-    out.append('| **total** | | | **%s** | **%s** | %s |' % (
-        format(code, ','), format(tests, ','), cells.get('**total**', '--')))
+    split = ' · '.join('%s %s' % (l, format(langs[l], ',')) for l in TOTAL_LANGS if langs.get(l))
+    out.append('| **total** (without *everything else*) | %s | | **%s** | **%s** | %s |' % (
+        split, format(code, ','), format(tests, ','), cells.get('**total**', '--')))
     out += ['',
-            '*code*: lines of code, without blank lines, comments and generated files. '
+            '*code*: lines of code, without blank lines, comments and generated files; '
+            'the total counts the components alone, by language in its second column, '
+            'and leaves the *everything else* row out. '
             '*tests*: the lines of test code that exercise the component '
             '(tools/stats.py\'s `COMPONENTS` and `TEST_RULES` say which go where). '
             'The total and the summary count the library alone, its Tcl, C, C++ and Rust '
@@ -504,14 +547,14 @@ FAMILIES = [
     ('Tacky unit suites (tests/taco, tests/tcl)', re.compile(r'^tests/(taco|tcl)/test_[^/]+\.tcl$'), TCL_CASE),
     ('Tacky integration suites (tests/taco_integration, need a server)',
      re.compile(r'^tests/taco_integration/test_[^/]+\.tcl$'), TCL_CASE),
-    ('Rust: tacky-xmpp', re.compile(r'^tacky-xmpp/.*\.rs$'), RUST_CASE),
-    ('Rust: tacky-core', re.compile(r'^tacky-core/.*\.rs$'), RUST_CASE),
-    ('Rust: tacky-keyring', re.compile(r'^tacky-keyring/.*\.rs$'), RUST_CASE),
-    ('Tcl extensions (ext/*, tacky-omemo/tcl)',
-     re.compile(r'^(ext/[^/]+|tacky-omemo/tcl)/tests/.*\.tcl$'),
+    ('Rust: tacky-xmpp', re.compile(r'^native/tacky-xmpp/.*\.rs$'), RUST_CASE),
+    ('Rust: tacky-core', re.compile(r'^native/tacky-core/.*\.rs$'), RUST_CASE),
+    ('Rust: tacky-keyring', re.compile(r'^native/tacky-keyring/.*\.rs$'), RUST_CASE),
+    ('Tcl extensions (ext/*, native/tacky-omemo/tcl)',
+     re.compile(r'^(ext/[^/]+|native/tacky-omemo/tcl)/tests/.*\.tcl$'),
      TCL_CASE),
-    ('C: tacky-omemo (ctest programs)', re.compile(r'^tacky-omemo/tests/.*\.c$'), C_CASE),
-    ('C: tacky-media: webrtc (ctest programs)', re.compile(r'^tacky-media/webrtc/tests/.*\.(c|cc|cpp)$'), C_CASE),
+    ('C: tacky-omemo (ctest programs)', re.compile(r'^native/tacky-omemo/tests/.*\.c$'), C_CASE),
+    ('C: tacky-media: webrtc (ctest programs)', re.compile(r'^native/tacky-media/webrtc/tests/.*\.(c|cc|cpp)$'), C_CASE),
 ]
 
 
@@ -550,10 +593,10 @@ def tests_markdown(root):
 # Coverage
 
 CRATES = [  # (name, path prefix relative to ROOT)
-    ('tacky-keyring', 'tacky-keyring/src/'),
-    ('tacky-xmpp', 'tacky-xmpp/src/'),
-    ('tacky-core (ffi)', 'tacky-core/src/ffi/'),
-    ('tacky-core', 'tacky-core/src/'),
+    ('tacky-keyring', 'native/tacky-keyring/src/'),
+    ('tacky-xmpp', 'native/tacky-xmpp/src/'),
+    ('tacky-core (ffi)', 'native/tacky-core/src/ffi/'),
+    ('tacky-core', 'native/tacky-core/src/'),
 ]
 
 
@@ -607,8 +650,8 @@ def c_rows(cov):
         for m in re.finditer(r"File '([^']+)'\nLines executed:([0-9.]+)% of (\d+)", text):
             src, p, n = m.group(1), float(m.group(2)), int(m.group(3))
             # The extensions' own sources: ext/<name>/ (the standalone
-            # tclcrypto and tclemnotify among them), tacky-omemo/tcl/, the OMEMO C library
-            # (tacky-omemo/src/, coverage.mk's coverage-omemo), the embedding's
+            # tclcrypto and tclemnotify among them), native/tacky-omemo/tcl/, the OMEMO C library
+            # (native/tacky-omemo/src/, coverage.mk's coverage-omemo), the embedding's
             # embed/ (coverage.mk's coverage-embed); not the headers of the
             # libraries under them. The another-rtc backend's rtc-ma, rtc-mv,
             # tcl/ and its C library (src/another_rtc.c, the tree
@@ -616,7 +659,7 @@ def c_rows(cov):
             # (coverage.mk's coverage-another-rtc) as c/media-<tree>.gcov.txt,
             # their sources under an another-rtc checkout (rtc-ma's
             # src/speexdsp/ is vendored).
-            m2 = re.search(r'(?:^|/)((?:ext/[^/]+|tacky-omemo/tcl|tacky-omemo/src|embed)/[^/]+\.c)$', src)
+            m2 = re.search(r'(?:^|/)((?:ext/[^/]+|native/tacky-omemo/tcl|native/tacky-omemo/src|embed)/[^/]+\.c)$', src)
             prefix = ''
             if not m2 and ext.startswith('media-'):
                 lib = '|src' if ext == 'media-another_rtc' else ''

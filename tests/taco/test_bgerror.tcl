@@ -178,7 +178,7 @@ test bgerror-reentered-trace-is-redacted-on-stderr {a report raised while report
         set root [file normalize [file join [file dirname [info script]] .. ..]]
         set child [makeFile [subst -nocommands -nobackslashes {
             lappend auto_path [file join $root lib] [file join $root lib stubs] \
-                {*}[glob -nocomplain -type d [file join $root ext-tcl9 *]]
+                {*}[glob -nocomplain -type d [file join $root _build/ext *]]
             package require taco
             set ::taco_bg::reporting 1
             set ::errorInfo "boom\n    invoked from within\n\"::taco message send -chat r@m -body SECRET1 -password SECRET2 -url aesgcm://h/x#[string repeat ab 44]\""

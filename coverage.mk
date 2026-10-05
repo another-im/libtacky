@@ -23,7 +23,7 @@
 #
 # The same three inputs tools/stats.py coverage reads, so REPORT.md is the one
 # table either way. tests/run.tcl takes the tree from TACO_EXT_DIR, falling
-# back to ext-tcl9/ for what is not in it.
+# back to _build/ext/ for what is not in it.
 
 COV_ALL_TARGET := $(COV_DIR)/target-ext
 COV_ALL_PROF   := $(COV_DIR)/rust/prof
@@ -117,7 +117,7 @@ coverage-all-report:
 # ---- coverage-omemo: tacky-omemo's C library (src/*.c) -------------------
 #
 # The extension rebuilds above instrument tackyomemo.c only: the library it
-# links, tacky-omemo/src, comes from OMEMO_BUILD's uninstrumented archive,
+# links, native/tacky-omemo/src, comes from OMEMO_BUILD's uninstrumented archive,
 # so none of its lines were counted. This block builds the library -O0
 # --coverage in a cmake tree of its own (COV_DIR/omemo), runs its ctest
 # suite there, relinks COV_DIR/ext/tackyomemo/tackyomemo.so over that

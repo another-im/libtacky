@@ -87,7 +87,7 @@ IOS_LIB_OUT ?= $(abspath $(TACKY_DIR)/dist)
 # The floor is under libtacky since 2026-09-24 (ROBOTS.md §10.103): the
 # C library, the Tcl extensions and the Cargo workspace (with the FFI crate
 # this build takes) are its submodules.
-OMEMO_DIR    := $(TACKY_DIR)/tacky-omemo
+OMEMO_DIR    := $(TACKY_DIR)/native/tacky-omemo
 LIBOMEMO_DIR := $(OMEMO_DIR)/third_party/libomemo-c
 CARGO_MANIFEST := $(TACKY_DIR)/Cargo.toml
 
@@ -160,7 +160,7 @@ help:
 # cargo report as something else entirely, so say it here. The crates
 # (tacky-core, tacky-keyring, tacky-xmpp) and tacky-omemo are plain
 # directories of libtacky and need no check.
-IOS_SUBMODULES := tacky-omemo/third_party/libomemo-c
+IOS_SUBMODULES := native/tacky-omemo/third_party/libomemo-c
 
 check-xcode:
 	@[ "$$(uname -s)" = Darwin ] || { echo "ios.mk: this runs on macOS only; from elsewhere: make mac-libtacky-ios (mac/run.sh)" >&2; exit 1; }
@@ -253,8 +253,8 @@ $(IOS_LIB_OUT)/libtacky-$(1).a: $(call prefix_of,$(1))/lib/libssl.a $(call omemo
 	    TCLSH9=$(HOST_TCLSH)
 endef
 
-RUST_SRCS := $(shell find $(TACKY_DIR)/tacky-core $(TACKY_DIR)/tacky-keyring \
-                 $(TACKY_DIR)/tacky-xmpp -name '*.rs' -o -name 'Cargo.toml' 2>/dev/null) \
+RUST_SRCS := $(shell find $(TACKY_DIR)/native/tacky-core $(TACKY_DIR)/native/tacky-keyring \
+                 $(TACKY_DIR)/native/tacky-xmpp -name '*.rs' -o -name 'Cargo.toml' 2>/dev/null) \
              $(CARGO_MANIFEST) $(TACKY_DIR)/Cargo.lock
 
 $(foreach s,$(IOS_SDKS),$(eval $(call slice,$(s))))

@@ -21,7 +21,7 @@
  * pinned tarball is a re-read of this file against the new crypto.h, not a
  * silent layout mismatch.
  *
- * Compiled with the amalgamation and tclsqlite.c into ext-tcl9/sqlite3/
+ * Compiled with the amalgamation and tclsqlite.c into _build/ext/sqlite3/
  * sqlite3.so and the static libsqlite3tcl.a (deps.mk, Makefile); it was the
  * storage crate's src/sqlite/sqlcipher_libressl.c until Tcl took SQLite on
  * 2026-09-29 (docs/LOCALSTORE.md §2).

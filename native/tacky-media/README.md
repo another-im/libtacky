@@ -7,7 +7,7 @@ package `tackymedia`), never two:
 | backend | what | where |
 |---|---|---|
 | `webrtc` | libwebrtc whole, from a pinned prebuilt: its codecs, echo cancellation and ICE | here: `webrtc/`, a library of its own, `libtacky_webrtc.so` (and its Android, Windows and macOS twins), loaded rather than linked: package `tackymedia::webrtc`, load prefix `Tackymediawebrtc`, commands `::tacky::media::webrtc::*`; `platforms/webrtc.mk` builds it |
-| `another-rtc` | libdatachannel (ICE, DTLS-SRTP, SCTP) with the audio engine rtc-ma (miniaudio, Opus) and the video engine rtc-mv (V4L2, VP8 over libvpx) | the another-rtc repository, the submodule `another-rtc/` (not checked out by default): three Tcl 9 extensions in `ext-tcl9/{rtc,rtcma,rtcmv}`, packages `tackymedia::datachannel::{rtc,audio,video}`, built by its `make tcl-ext` |
+| `another-rtc` | libdatachannel (ICE, DTLS-SRTP, SCTP) with the audio engine rtc-ma (miniaudio, Opus) and the video engine rtc-mv (V4L2, VP8 over libvpx) | the another-rtc repository, the submodule `another-rtc/` here, `native/tacky-media/another-rtc/` (not checked out by default): three Tcl 9 extensions in `_build/ext/{rtc,rtcma,rtcmv}`, packages `tackymedia::datachannel::{rtc,audio,video}`, built by its `make tcl-ext` |
 
 The Tcl adapter over another-rtc is `lib/tackymedia/media_another_rtc.tcl` (package
 `tackymedia::another_rtc`); webrtc's is the wrapper itself; `host` (the

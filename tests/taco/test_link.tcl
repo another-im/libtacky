@@ -2,7 +2,7 @@
 # columns a token lives in, the URI a QR code carries, `link_device` over a
 # recording stand-in for the connection extension, and the linked-device add
 # forms. The token exchange itself -- <authenticate/>, <request-token/>, the
-# HT proof -- is Rust's and is tested in tacky-xmpp/tests/sasl2.rs;
+# HT proof -- is Rust's and is tested in native/tacky-xmpp/tests/sasl2.rs;
 # what is tested here is what Tacky does with the extension's events and
 # with the account row.
 package require tcltest

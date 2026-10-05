@@ -1,6 +1,6 @@
 # Build outputs. tcl.mk writes the interpreter build under _build/ and the
-# archives at the root; the root Makefile drops the shared extensions into
-# ext-tcl9/<name>/ (its README is the one file there that is source).
+# archives at the root; deps.mk drops the shared extensions into
+# _build/ext/<name>/ (ext/README.md says what lands there).
 #
 # The glob covers the per-target trees tcl.mk isolates by BUILDDIR: _build-win,
 # _build-android, and _build-container for the containerised Tauri AppImage,
@@ -12,7 +12,6 @@ libtacky.a
 tacky
 /tackyd-json
 /tacky-tk
-ext-tcl9/*/
 # tests/run.tcl's per-process child script, named by pid so two runners in
 # one checkout do not share it.
 tests/.run-one.tcl

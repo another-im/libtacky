@@ -6,7 +6,7 @@
 # ext/common/tests/fault_shim.c, which answers a call named in
 # ::env(TACKY_FAULT) without calling the library (deps.mk test-tackytls):
 #
-#   LD_PRELOAD=libtackyfault.so tclsh9.0 test_tackytls_faults.tcl /path/to/ext-tcl9/tackytls /path/to/tls-test-server
+#   LD_PRELOAD=libtackyfault.so tclsh9.0 test_tackytls_faults.tcl /path/to/_build/ext/tackytls /path/to/tls-test-server
 set extdir [file normalize [lindex $argv 0]]
 set server [file normalize [lindex $argv 1]]
 lappend auto_path $extdir [file join [file dirname $extdir] tackykeyring]

@@ -2,7 +2,7 @@
 # Tcl extensions, all in this process -- its libdatachannel binding (package
 # tackymedia::datachannel::rtc, commands under ::tacky::media::datachannel::rtc),
 # rtc-ma (tackymedia::datachannel::audio) and rtc-mv
-# (tackymedia::datachannel::video). The stack was tacky-media/{tcl,rtc-ma,rtc-mv}
+# (tackymedia::datachannel::video). The stack was native/tacky-media/{tcl,rtc-ma,rtc-mv}
 # in this repository, and this file media_datachannel.tcl, until 2026-10-05;
 # another-rtc keeps the natives' package and command names, so only the adapter
 # below was renamed (::tacky::media::another_rtc, package tackymedia::another_rtc).
@@ -81,7 +81,7 @@ namespace eval ::tacky::media::another_rtc {
 # ==========================================================================
 
 # The three extensions are loaded by `package require` above (another-rtc's
-# ext-tcl9/{rtc,rtcma,rtcmv}), so there is nothing to load here; what may
+# _build/ext/{rtc,rtcma,rtcmv}), so there is nothing to load here; what may
 # vary is which of them is real. lib/stubs stands in for one a build does not
 # carry with procs that refuse, and marks the namespace with `stub 1` so the
 # capabilities can say so up front rather than let a caller find out by

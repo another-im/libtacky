@@ -14,7 +14,7 @@
 # handle from inside its own callback, and deleting an interpreter with live
 # ones.
 #
-# Usage: tclsh9.0 test_tackycore.tcl /path/to/ext-tcl9/tackycore
+# Usage: tclsh9.0 test_tackycore.tcl /path/to/_build/ext/tackycore
 set extdir [file normalize [lindex $argv 0]]
 lappend auto_path $extdir
 package require tackycore

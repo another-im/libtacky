@@ -115,7 +115,7 @@ W_CMAKE := -DCMAKE_TOOLCHAIN_FILE=$(W_TOOLCHAIN) \
 # what the tree tests.
 # The floor is under libtacky since 2026-09-24 (ROBOTS.md §10.103): the
 # C library, the Tcl extensions and the Cargo workspace are its submodules.
-OMEMO_DIR    := $(TACKY_DIR)/tacky-omemo
+OMEMO_DIR    := $(TACKY_DIR)/native/tacky-omemo
 LIBOMEMO_DIR := $(OMEMO_DIR)/third_party/libomemo-c
 CARGO_MANIFEST := $(TACKY_DIR)/Cargo.toml
 
@@ -291,7 +291,7 @@ $(W_OMEMO) $(W_PROTOBUF) &: $(W_LIBOMEMO) $(W_CRYPTO) $(OMEMO_DIR)/CMakeLists.tx
 # The `net` feature -- the blocking transport thread the desktop clients run
 # the session on -- was written to Unix (eventfd + poll) and did not compile
 # for this target until the runner's wakeup and wait moved into
-# tacky-xmpp/src/wakeup.rs with a Windows form: a loopback socket
+# native/tacky-xmpp/src/wakeup.rs with a Windows form: a loopback socket
 # pair and WSAPoll from windows-sys, the crate the lockfile already carried
 # for rustls-native-certs. The recipe checks the result defines
 # `tacky_core_open` -- the core's module exists only under `net` or
@@ -318,8 +318,8 @@ CARGO_LOCKED ?= --locked
 # this archive rolls up (tacky-core, tacky-keyring, tacky-xmpp) re-runs cargo
 # (android.mk explains the failure mode without them: an archive that
 # quietly keeps what it held).
-W_RUST_SRCS := $(shell find $(TACKY_DIR)/tacky-core $(TACKY_DIR)/tacky-keyring \
-                   $(TACKY_DIR)/tacky-xmpp -name '*.rs' -o -name 'Cargo.toml' 2>/dev/null) \
+W_RUST_SRCS := $(shell find $(TACKY_DIR)/native/tacky-core $(TACKY_DIR)/native/tacky-keyring \
+                   $(TACKY_DIR)/native/tacky-xmpp -name '*.rs' -o -name 'Cargo.toml' 2>/dev/null) \
                $(CARGO_MANIFEST) $(TACKY_DIR)/Cargo.lock
 
 define check-rust-target

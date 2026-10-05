@@ -8,7 +8,7 @@
   <Project>
     <name>libtacky</name>
     <shortdesc>An XMPP client library</shortdesc>
-    <description>An XMPP client library. The protocol, the local store, end-to-end encryption, calls and file transfer live here, behind one JSON wire API (api/tacky.schema.json). Clients are hosts of that API; none of them speaks XMPP itself.</description>
+    <description>An XMPP client library. The protocol, the local store, end-to-end encryption, calls and file transfer live here, behind one JSON wire API (schema/tacky.schema.json). Clients are hosts of that API; none of them speaks XMPP itself.</description>
     <homepage rdf:resource="https://dev.another.im/another-im/libtacky"/>
     <bug-database rdf:resource="https://dev.another.im/another-im/libtacky/issues"/>
     <license rdf:resource="https://spdx.org/licenses/GPL-3.0-or-later.html"/>

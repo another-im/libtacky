@@ -10,7 +10,7 @@
  *     the emit callback, which therefore fires on THIS backend thread.
  *
  * The Tcl side is the same tackywire JSON contract the tackyd-json daemon
- * speaks; bin/tacky-embed.tcl just swaps the transport ends: it calls the C
+ * speaks; embed/tacky-embed.tcl just swaps the transport ends: it calls the C
  * command `tacky_native_emit {json}` to emit, and is fed requests by our
  * calling `::tacky::wire::dispatch {json}`.
  */
@@ -271,7 +271,7 @@ static int BackendInit(tacky *c) {
     Tcl_StaticLibrary(NULL, "Tclcrypto", Tclcrypto_Init, NULL);
 #ifndef TACKY_WITHOUT_AV
     /* The another-rtc extensions, static archives from the same sources the
-     * shared ext-tcl9/ build uses (see the externs above). */
+     * shared _build/ext/ build uses (see the externs above). */
     Tcl_StaticLibrary(NULL, "Tackymediartc",    Tackymediartc_Init,    NULL);
     Tcl_StaticLibrary(NULL, "Tackymediaaudio",  Tackymediaaudio_Init,  NULL);
     Tcl_StaticLibrary(NULL, "Tackymediavideo",  Tackymediavideo_Init,  NULL);
@@ -303,7 +303,7 @@ static int BackendInit(tacky *c) {
     c->utf8 = Tcl_GetEncoding(NULL, "utf-8");
     Tcl_CreateObjCommand(interp, "tacky_native_emit", EmitCmd, c, NULL);
 
-    if (Tcl_EvalFile(interp, "//zipfs:/app/bin/tacky-embed.tcl") != TCL_OK) {
+    if (Tcl_EvalFile(interp, "//zipfs:/app/embed/tacky-embed.tcl") != TCL_OK) {
         return fail(c, "source tacky-embed.tcl");
     }
 

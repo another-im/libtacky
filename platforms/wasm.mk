@@ -101,14 +101,14 @@ RUST_A          := $(WASM_TARGET_DIR)/$(RUST_TGT)/$(WASM_PROFILE)/libtacky_core.
 
 EXT       := $(TACKY_DIR)/ext
 EXT_COMMON := $(EXT)/common
-FFI       := $(TACKY_DIR)/tacky-core
-XMPP      := $(TACKY_DIR)/tacky-xmpp
-KEYRING   := $(TACKY_DIR)/tacky-keyring
-OMEMO     := $(TACKY_DIR)/tacky-omemo
+FFI       := $(TACKY_DIR)/native/tacky-core
+XMPP      := $(TACKY_DIR)/native/tacky-xmpp
+KEYRING   := $(TACKY_DIR)/native/tacky-keyring
+OMEMO     := $(TACKY_DIR)/native/tacky-omemo
 OMEMO_TCL := $(OMEMO)/tcl
 TCLCRYPTO := $(TACKY_DIR)/ext/tclcrypto
 NOTIFY    := $(TACKY_DIR)/ext/tclemnotify
-EMBED_TCL := $(TACKY_DIR)/bin/tacky-embed.tcl
+EMBED_TCL := $(TACKY_DIR)/embed/tacky-embed.tcl
 RUST_SRCS := $(shell find $(FFI)/src $(XMPP)/src $(KEYRING)/src -name '*.rs' 2>/dev/null) \
              $(FFI)/Cargo.toml $(XMPP)/Cargo.toml $(KEYRING)/Cargo.toml \
              $(TACKY_DIR)/Cargo.toml $(TACKY_DIR)/Cargo.lock

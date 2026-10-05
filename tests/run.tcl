@@ -156,15 +156,15 @@ set env(TACO_SERVER) $server
 set env(TACO_COVER_SCRIPT) [expr {[info exists env(TACO_COVER)] && $env(TACO_COVER) ne ""
     ? [file join $here cov.tcl] : ""}]
 if {$env(TACO_COVER_SCRIPT) ne ""} { set env(TACO_COVER) [file normalize $env(TACO_COVER)] }
-# ext-tcl9/* holds the Tcl 9 extensions built by deps.mk (tackystorage,
+# _build/ext/* holds the Tcl 9 extensions built by deps.mk (tackystorage,
 # tackyomemo, rtc, rtcma); taco cannot load without the first two.
 # tests/taco stays on the path in integration mode: the helpers and wait
 # primitives the integration suites share live there.
 #
 # TACO_EXT_DIR names another tree of the same shape to take them from first
 # (coverage.mk's coverage-all: the instrumented build), and an extension it has
-# not got still comes from ext-tcl9/ -- one directory per package, so the
-# list simply leaves out the ext-tcl9/ copy of anything the other tree has.
+# not got still comes from _build/ext/ -- one directory per package, so the
+# list simply leaves out the _build/ext/ copy of anything the other tree has.
 set extDirs {}
 set extNames {}
 if {[info exists env(TACO_EXT_DIR)] && $env(TACO_EXT_DIR) ne ""} {
@@ -173,7 +173,7 @@ if {[info exists env(TACO_EXT_DIR)] && $env(TACO_EXT_DIR) ne ""} {
         lappend extNames [file tail $d]
     }
 }
-foreach d [lsort [glob -nocomplain -type d [file join $root ext-tcl9 *]]] {
+foreach d [lsort [glob -nocomplain -type d [file join $root _build ext *]]] {
     if {[file tail $d] ni $extNames} { lappend extDirs $d }
 }
 set env(TACO_AUTOPATH) [join [list [file join $root lib] \

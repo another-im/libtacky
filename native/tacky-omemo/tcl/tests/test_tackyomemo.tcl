@@ -2,7 +2,7 @@
 # through the binding with no network, the test playing the server. Plain
 # asserts, like test_tackystorage.tcl (tcltest is broken on this machine's 9.1).
 #
-# Usage: tclsh9.0 test_tackyomemo.tcl /path/to/ext-tcl9/tackyomemo
+# Usage: tclsh9.0 test_tackyomemo.tcl /path/to/_build/ext/tackyomemo
 lappend auto_path [lindex $argv 0]
 package require tackyomemo
 

@@ -22,7 +22,7 @@
 #   --libs          library directories copied under lib/ (the tcllib
 #                   modules); any .so/.a inside is dropped and a pkgIndex.tcl
 #                   that loads one is rewritten to `load {}`
-#   --sources       directories copied at their own relative paths (lib,
+#   --sources       directories (or single files) copied at their own relative paths (lib,
 #                   examples/tacky-tk, ...), so a script's `..` works as in a checkout
 #   --entry         the script run at startup, relative to the image root;
 #                   when it is not main.tcl a main.tcl that sources it is
@@ -40,10 +40,13 @@ proc writeFile {path content} {
     try { puts -nonewline $fd $content } finally { close $fd }
 }
 
-# Copy a tree, leaving out the excluded names at any depth.
+# Copy a tree, leaving out the excluded names at any depth. A source that is
+# one file (SOURCES names embed/tacky-embed.tcl so) lands at its own relative
+# path too, its directory made on the way.
 proc copyTree {src dst excludes} {
     if {[file tail $src] in $excludes} return
     if {![file isdirectory $src]} {
+        file mkdir [file dirname $dst]
         file copy -force $src $dst
         return
     }

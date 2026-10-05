@@ -20,7 +20,7 @@
    └── tacky::media: webrtc | another-rtc | host | remote backend for calls
 ```
 
-**One contract.** `api/tacky.schema.json` lists every module, method,
+**One contract.** `schema/tacky.schema.json` lists every module, method,
 argument, reply, event and type. The hosts' bindings (`api.ts`,
 `TackyWire.swift`) and the dispatch allow-list are generated from it; a
 method not in the schema does not exist. Methods are `snake_case`, events

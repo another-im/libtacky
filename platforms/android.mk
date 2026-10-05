@@ -88,7 +88,7 @@ A_PREFIX    := $(A_OUT)/prefix
 # pinned tarballs, so a cross build cannot drift from what the tree tests.
 # The floor is under libtacky since 2026-09-24 (ROBOTS.md §10.103): the
 # C library, the Tcl extensions and the Cargo workspace are its submodules.
-OMEMO_DIR    := $(TACKY_DIR)/tacky-omemo
+OMEMO_DIR    := $(TACKY_DIR)/native/tacky-omemo
 LIBOMEMO_DIR := $(OMEMO_DIR)/third_party/libomemo-c
 CARGO_MANIFEST := $(TACKY_DIR)/Cargo.toml
 
@@ -231,8 +231,8 @@ CARGO_LOCKED ?= --locked
 # cargo entirely after a source change -- the archive then links with
 # whatever it held, and the first symptom is an undefined symbol from a
 # module that was added upstream.
-A_RUST_SRCS := $(shell find $(TACKY_DIR)/tacky-core $(TACKY_DIR)/tacky-keyring \
-                   $(TACKY_DIR)/tacky-xmpp -name '*.rs' -o -name 'Cargo.toml' 2>/dev/null) \
+A_RUST_SRCS := $(shell find $(TACKY_DIR)/native/tacky-core $(TACKY_DIR)/native/tacky-keyring \
+                   $(TACKY_DIR)/native/tacky-xmpp -name '*.rs' -o -name 'Cargo.toml' 2>/dev/null) \
                $(CARGO_MANIFEST) $(TACKY_DIR)/Cargo.lock
 
 $(A_RUST_FFI): $(A_RUST_SRCS)

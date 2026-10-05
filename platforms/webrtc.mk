@@ -1,12 +1,12 @@
 # platforms/webrtc.mk -- the webrtc media backend, libtacky_webrtc, as a
-# library beside libtacky.a (tacky-media/webrtc over a pinned libwebrtc).
+# library beside libtacky.a (native/tacky-media/webrtc over a pinned libwebrtc).
 #
 #   make webrtc                               (deps.mk: linux-so here)
 #   make -f platforms/webrtc.mk help          every target, and what it needs
 #
 # Moved here from the workspace's webrtc.mk on 2026-09-29 (the backend is
 # self-contained, ARCHITECTURE.md §9.2 there; the media library is
-# tacky-media/): every path is inside this repository -- the downloads and
+# native/tacky-media/): every path is inside this repository -- the downloads and
 # build trees under _build/webrtc/, the interpreter prefix under _build/ --
 # and the workspace's webrtc.mk now calls this file. The package the library
 # provides is tackymedia::webrtc (load prefix Tackymediawebrtc; Tackywebrtc
@@ -75,10 +75,10 @@ TACKY_DIR ?= .
 #      wrapper, and what it is built against" for why the image's compiler
 #      will not do.
 #   3. rtc-mv's frame stream the video path writes into. Ours, in
-#      tacky-media/framestream (RTCMV_SRC below).
-#   4. tacky-media/webrtc, the wrapper: the C++ that implements the media API of
+#      native/tacky-media/framestream (RTCMV_SRC below).
+#   4. native/tacky-media/webrtc, the wrapper: the C++ that implements the media API of
 #      lib/media/media.tcl over libwebrtc's PeerConnection API and exposes it
-#      as a Tcl extension. Ours, at tacky-media/webrtc/ (it was its own
+#      as a Tcl extension. Ours, at native/tacky-media/webrtc/ (it was its own
 #      repository, rtc-webrtc, until 2026-09-23, then webrtc/ of the media
 #      repository then named another-rtc, tacky-media since 2026-09-29). Its
 #      CMakeLists.txt defines TCL_PREFIX, RTCMV_SRC and WEBRTC_ANDROID_NDK, and
@@ -193,7 +193,7 @@ WEBRTC_WINDOWS_LIB := $(WEBRTC_WINDOWS_DIR)/lib/webrtc.lib
 # workspace, beside the other another-im checkouts rather than under
 # third_party/, because we write it. `stage-*` below fills its third_party/
 # from what we fetched.
-WEBRTC_SRC ?= $(TACKY_DIR)/tacky-media/webrtc
+WEBRTC_SRC ?= $(TACKY_DIR)/native/tacky-media/webrtc
 
 # WHY CHROMIUM'S CLANG AND NOT THE IMAGE'S. libwebrtc.a is not a plain C++
 # archive: it carries its own libc++, compiled with Chromium's __config_site,
@@ -212,12 +212,12 @@ WEBRTC_SRC ?= $(TACKY_DIR)/tacky-media/webrtc
 
 # rtc-mv's video frame stream, which the wrapper compiles in so that a frame
 # from libwebrtc reaches the same channel the another-rtc backend writes and the
-# clients already read: tacky-media/framestream, the writer's files from
+# clients already read: native/tacky-media/framestream, the writer's files from
 # rtc-mv under their own names (include/rtcmv.h, src/rtcmv_stream.c,
 # src/rtcmv_log.c), kept here since rtc-mv left for the another-rtc repository
 # on 2026-10-05 so the webrtc build needs no another-rtc checkout. Its format is
 # shared with another-rtc's copy and changes in both (its README).
-RTCMV_SRC ?= $(TACKY_DIR)/tacky-media/framestream
+RTCMV_SRC ?= $(TACKY_DIR)/native/tacky-media/framestream
 
 # The interpreter the library will be loaded into, which is the one libtacky.a
 # carries: tcl.mk installs it at <BUILDDIR>/local, and the AppImage build
@@ -357,7 +357,7 @@ help:
 	@echo "On a Mac, directly -- there is no image with Xcode:"
 	@echo "  make -f webrtc.mk macos-dylib"
 	@echo
-	@echo "The wrapper is tacky-media/webrtc, built from $(WEBRTC_SRC); see docs/DEPLOY.md."
+	@echo "The wrapper is native/tacky-media/webrtc, built from $(WEBRTC_SRC); see docs/DEPLOY.md."
 
 status:
 	@printf '%-21s%s\n' release "$(WEBRTC_RELEASE)"
@@ -378,12 +378,12 @@ status:
 	@printf '%-21s%s\n' "libc++ sources" "$$([ -f $(WEBRTC_BTLIBCXX_DIR)/__config_site ] \
 	    && echo '$(WEBRTC_PREBUILT)/{libcxx,libcxxabi,buildtools-libcxx}' \
 	    || echo 'missing  (make -f webrtc.mk libcxx)')"
-	@printf '%-21s%s\n' "wrapper (tacky-media/webrtc)" "$$([ -f $(WEBRTC_SRC)/CMakeLists.txt ] \
+	@printf '%-21s%s\n' "wrapper (native/tacky-media/webrtc)" "$$([ -f $(WEBRTC_SRC)/CMakeLists.txt ] \
 	    && echo "$(WEBRTC_SRC) @ $$(git -C $(WEBRTC_SRC) rev-parse --short HEAD 2>/dev/null)" \
 	    || echo 'missing  (git submodule update --init $(WEBRTC_SRC))')"
 	@printf '%-21s%s\n' "frame stream" "$$([ -f $(RTCMV_SRC)/src/rtcmv_stream.c ] \
 	    && echo "$(RTCMV_SRC)" \
-	    || echo 'missing or pre-frame-stream  (tacky-media/framestream, RTCMV_SRC)')"
+	    || echo 'missing or pre-frame-stream  (native/tacky-media/framestream, RTCMV_SRC)')"
 	@printf '%-21s%s\n' "tcl (desktop)" "$$([ -f $(WEBRTC_TCL_PREFIX)/include/tcl.h ] \
 	    && echo "$(WEBRTC_TCL_PREFIX)" || echo 'missing  (docker/appimage-qt.sh builds it)')"
 	@printf '%-21s%s\n' "tcl (android)" "$$([ -f $(WEBRTC_ANDROID_TCL_PREFIX)/include/tcl.h ] \
@@ -684,20 +684,20 @@ check-wrapper:
 	@test -f $(WEBRTC_SRC)/CMakeLists.txt || { \
 	  echo "webrtc.mk: no wrapper sources at $(WEBRTC_SRC)"; \
 	  echo; \
-	  echo "  tacky-media/webrtc -- the C++ that puts libwebrtc behind the media API of"; \
+	  echo "  native/tacky-media/webrtc -- the C++ that puts libwebrtc behind the media API of"; \
 	  echo "  another-tacky/lib/media/media.tcl -- is a submodule of this"; \
 	  echo "  workspace, and an uninitialised one is an empty directory:"; \
 	  echo "      git submodule update --init $(WEBRTC_SRC)"; \
 	  echo "  A checkout elsewhere: WEBRTC_SRC=<path>. docs/DEPLOY.md has the rest."; \
 	  exit 1; }
 	@test -f $(RTCMV_SRC)/include/rtcmv.h || { \
-	  echo "webrtc.mk: no frame-stream sources at $(RTCMV_SRC) (tacky-media/framestream,"; \
+	  echo "webrtc.mk: no frame-stream sources at $(RTCMV_SRC) (native/tacky-media/framestream,"; \
 	  echo "  or RTCMV_SRC=<an rtc-mv with include/rtcmv.h and src/rtcmv_stream.c>)"; \
 	  exit 1; }
 	@test -f $(RTCMV_SRC)/src/rtcmv_stream.c || { \
 	  echo "webrtc.mk: $(RTCMV_SRC) has no src/rtcmv_stream.c"; \
 	  echo "  The wrapper publishes frames into rtc-mv frame streams and needs the"; \
-	  echo "  writer that has them (tacky-media/framestream; rtc-mv 5dfa7c7 or later)."; \
+	  echo "  writer that has them (native/tacky-media/framestream; rtc-mv 5dfa7c7 or later)."; \
 	  exit 1; }
 
 # Desktop Linux, in the common image so the result matches the AppImage's

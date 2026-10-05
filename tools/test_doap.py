@@ -99,8 +99,8 @@ class Check(unittest.TestCase):
         self.assertEqual(self.run_doap('--check').returncode, 1)  # no file yet
         out = self.run_doap()
         self.assertEqual(out.returncode, 0)
-        os.makedirs(os.path.join(self.root, 'doap'))
-        path = os.path.join(self.root, 'doap', 'libtacky.doap')
+        os.makedirs(os.path.join(self.root, 'schema'))
+        path = os.path.join(self.root, 'schema', 'tacky.doap')
         with open(path, 'w', encoding='utf-8') as f:
             f.write(out.stdout)
         self.assertEqual(self.run_doap('--check').returncode, 0)

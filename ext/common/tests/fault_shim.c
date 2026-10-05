@@ -31,8 +31,8 @@
 #include <string.h>
 #include <sys/file.h>
 
-#include "../../../tacky-core/include/tacky_ffi.h"
-#include "../../../tacky-core/include/tacky_core.h"
+#include "../../../native/tacky-core/include/tacky_ffi.h"
+#include "../../../native/tacky-core/include/tacky_core.h"
 
 /* 1 with *code set when TACKY_FAULT names `name`. */
 static int

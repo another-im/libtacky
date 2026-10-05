@@ -7,7 +7,7 @@ package require taco
 # The JSON wire protocol, the one package both of Tacky's JSON hosts load:
 # the stdio daemon examples/tackyd-json/tackyd-json.tcl (length-prefixed
 # frames on stdin/stdout, its own reader and sender) and the archive's entry
-# bin/tacky-embed.tcl (the host's native emit callback, inside libtacky.a).
+# embed/tacky-embed.tcl (the host's native emit callback, inside libtacky.a).
 # Here: the schema conversion (jsonify), the emit sink behind `tacky`, the
 # request dispatcher, the argv and secret handling both entries share, and a
 # bgerror that reaches jlog. Only the transport differs between the two.
@@ -16,7 +16,7 @@ package require taco
 # 2026-09-29.
 
 namespace eval ::tacky::wire {
-    # Set by bin/tacky-embed.tcl: the backend runs in the host's own process,
+    # Set by embed/tacky-embed.tcl: the backend runs in the host's own process,
     # so `tackyd shutdown` must not exit (dispatch).
     variable embedded 0
 }
@@ -687,7 +687,7 @@ proc refusal {module method d} {
 }
 
 # Entry-point glue shared by examples/tackyd-json/tackyd-json.tcl (lenpipe)
-# and bin/tacky-embed.tcl (native callback); only the sink differs.
+# and embed/tacky-embed.tcl (native callback); only the sink differs.
 
 # Maps callback token -> schema key (e.g. "roster/get") so the emit path can
 # serialise the result with the right schema.
@@ -789,7 +789,7 @@ proc dispatch {msg} {
     # for a host whose stdin cannot reach EOF: a server image holds it open
     # on a fifo and sends this from its SIGTERM trap (TRANSFER.md §7). Answered before the exit when tokened.
     #
-    # Only the daemon's: inside libtacky.a (bin/tacky-embed.tcl sets
+    # Only the daemon's: inside libtacky.a (embed/tacky-embed.tcl sets
     # ::tacky::wire::embedded) the backend runs in the host's own process, and
     # `exit` would end the host -- the Qt client, the Tauri shell -- not the
     # backend. There it is an error; the host stops the backend with
@@ -847,7 +847,7 @@ proc dispatch {msg} {
 }
 }
 
-# At load, not from a host's main: bin/tacky-embed.tcl brings taco up its own
+# At load, not from a host's main: embed/tacky-embed.tcl brings taco up its own
 # way and still wants background errors in jlog, since a host embedding us
 # has no console to lose them to.
 taco_install_bgerror

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check api/tacky.schema.json against the Tcl that implements it and the hosts
+"""Check schema/tacky.schema.json against the Tcl that implements it and the hosts
 that call it (docs/ROBOTS.md).
 
     python3 tools/api/check.py [--workspace DIR] [--client NAME=DIR ...]
@@ -138,7 +138,7 @@ def check(workspace, all_hosts=False):
         return findings, schema
     with open(S.SCHEMA_PATH, encoding='utf-8') as f:
         if f.read() != S.dumps(schema):
-            findings['schema'].append('api/tacky.schema.json is not in canonical form; '
+            findings['schema'].append('schema/tacky.schema.json is not in canonical form; '
                                       'run `python3 tools/api/schema.py --format`')
     types = schema['types']
     mods = schema['modules']

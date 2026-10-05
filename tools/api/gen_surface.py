@@ -1,4 +1,4 @@
-"""The recorded host surfaces in libtacky, from api/tacky.schema.json and
+"""The recorded host surfaces in libtacky, from schema/tacky.schema.json and
 the hosts' own call sites.
 
     another-tacky/tests/taco/qt_surface.tcl    the methods whose hosts name desktop

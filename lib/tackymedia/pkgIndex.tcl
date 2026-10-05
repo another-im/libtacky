@@ -12,7 +12,7 @@ package ifneeded tackymedia::remote 0.1 [list source [file join $dir media_remot
 # the another-rtc repository (2026-10-05: every archive is built with
 # TACKY_WITHOUT_AV), so the check below finds nothing there today. From a
 # checkout they are the shared objects another-rtc's `make tcl-ext` installs in
-# ext-tcl9/{rtc,rtcma,rtcmv}, and when those are not built the loud stubs in
+# _build/ext/{rtc,rtcma,rtcmv}, and when those are not built the loud stubs in
 # lib/stubs/ (version 0.0) answer instead, so nothing is registered there: a
 # 0.1.0 here would outbid the stub and fail to load. They were the packages rtc, rtcma
 # and rtcmv, each with an index of its own under lib/, until 2026-09-29.
