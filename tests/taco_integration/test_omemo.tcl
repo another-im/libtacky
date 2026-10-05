@@ -355,17 +355,25 @@ namespace eval ::test::omemo_int {
 
     # 2a. Bot-driven inbound burst: on a `BURST:N` body the bot sends N
     # unprompted encrypted messages. Asserts a one-sided inbound flood off
-    # a single receiving chain all decrypts, with no placeholder rows.
+    # a single receiving chain all decrypts, with no placeholder rows. The
+    # chain is built first by one ordinary echo: this case is about the
+    # flood, not about the bot's first contact with a device it has never
+    # seen (its device-list and bundle fetches for the account's every
+    # device, which a whole-suite run has made many of), which the roundtrip
+    # and cold cases above cover -- in the whole-suite runs of 2026-10-05 the
+    # burst sometimes brought nothing within 10 s where the same case alone
+    # passed 10 of 10, and the flood itself is then given 30 s.
     test omemo-int-inbound-burst \
         {bot sends BURST_N unprompted messages, all decrypt} {*}$common -body {
             set client [tacky client $TESTER]
             set N $::test::omemo_int::BURST_N
+            sendOmemo "burst warm-up"
             set since [clock microseconds]
             set bodies [collectReceived $N {
                 tacky message send -acc $::test::omemo_int::TESTER \
                     -chat $::test::omemo_int::BOT \
                     -body "BURST:$::test::omemo_int::BURST_N"
-            }]
+            } 30000]
             set want [lmap i [lseq 0 [expr {$N - 1}]] {string cat "burst " $i}]
             list received [llength $bodies] \
                 all_present [expr {[lsort $bodies] eq [lsort $want]}] \
