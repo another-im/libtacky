@@ -120,7 +120,7 @@ test color-of-tone {`-saturation` and `-lightness` shape the colour} {*}$color_e
 } -result #e093c6
 
 test color-of-needs-one-text {none or two of -text/-jid/-nick is an error} {*}$color_env -body {
-    list [catch {tacky color for} e1] $e1 \
+    list [catch {tacky color of} e1] $e1 \
          [catch {tacky color of -text a -jid b@c} e2] $e2
 } -result {1 {color: exactly one of -text, -jid or -nick is required} 1 {color: exactly one of -text, -jid or -nick is required}}
 
@@ -147,10 +147,10 @@ test color-batch-empty {an empty batch is an empty dict} {*}$color_env -body {
 # The JSON wire (tackywire): the angle is a number, the bytes a list of ints
 # =============================================================================
 
-test color-json-for {color/for serialises angle as a number and rgb as ints} -setup {
+test color-json-of {color/of serialises angle as a number and rgb as ints} -setup {
     package require tackywire
 } -body {
-    ::tacky::wire::jsonify convert color/for {text Romeo angle 327.255249 hex #dd00af rgb {221 0 175}}
+    ::tacky::wire::jsonify convert color/of {text Romeo angle 327.255249 hex #dd00af rgb {221 0 175}}
 } -result {{"text":"Romeo","angle":327.255249,"hex":"#dd00af","rgb":[221,0,175]}}
 
 test color-json-batch {color/batch is an object of strings} -setup {

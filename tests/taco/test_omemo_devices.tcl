@@ -220,7 +220,7 @@ proc ::test::omdev::romeoOffers {p {devices ""}} {
 
 # ---- which item is the list -------------------------------------------------------
 
-test omemo-device_list-prefers-the-current-item {of two items on a device list node, the one with id current is the list, wherever it stands} \
+test omemo-devicelist-prefers-the-current-item {of two items on a device list node, the one with id current is the list, wherever it stands} \
     {*}$common -body {
         ::test::omdev::up
         set node [tacky::omemo::devices_node legacy]
@@ -234,7 +234,7 @@ test omemo-device_list-prefers-the-current-item {of two items on a device list n
             [::test::omdev::errcode {c omemo encrypt $::test::omdev::ROMEO x}]
     } -result {4242 0 OK}
 
-test omemo-device_list-opaque-item-id-is-read {a list published under an item id other than current is read when the node has no current} \
+test omemo-devicelist-opaque-item-id-is-read {a list published under an item id other than current is read when the node has no current} \
     {*}$common -body {
         set p [lindex $::taco::omemo::PROFILES 0]
         ::test::omdev::up
@@ -245,7 +245,7 @@ test omemo-device_list-opaque-item-id-is-read {a list published under an item id
         lsort -integer [c omemo device_list -jid $::test::omdev::ROMEO]
     } -result {4242 4243}
 
-test omemo-device_list-event-prefers-the-current-item {a +notify carrying two items applies the one with id current} \
+test omemo-devicelist-event-prefers-the-current-item {a +notify carrying two items applies the one with id current} \
     {*}$common -body {
         ::test::omdev::up
         c feed [::test::omdev::event $::test::omdev::ROMEO [j items -node [::test::omdev::dnode legacy] {
@@ -255,7 +255,7 @@ test omemo-device_list-event-prefers-the-current-item {a +notify carrying two it
         c omemo device_list -jid $::test::omdev::ROMEO
     } -result 4242
 
-test omemo-device_list-retraction-is-not-an-empty-list {a retraction of our own list is read back from the node, not republished with this device alone} \
+test omemo-devicelist-retraction-is-not-an-empty-list {a retraction of our own list is read back from the node, not republished with this device alone} \
     {*}$common -body {
         ::test::omdev::up
         set dev [c omemo device_id]
@@ -273,7 +273,7 @@ test omemo-device_list-retraction-is-not-an-empty-list {a retraction of our own 
             [expr {[lsort -integer [c omemo device_list -jid $::test::omdev::JBARE]] eq $want}]
     } -result {1 1 1}
 
-test omemo-device_list-payloadless-event-refetches {a +notify without its payload fetches the list rather than emptying the peer's} \
+test omemo-devicelist-payloadless-event-refetches {a +notify without its payload fetches the list rather than emptying the peer's} \
     {*}$common -body {
         ::test::omdev::up
         ::test::omdev::romeoOffers legacy {4242 4243}
@@ -291,7 +291,7 @@ test omemo-device_list-payloadless-event-refetches {a +notify without its payloa
 
 # ---- whose events count -------------------------------------------------------------
 
-test omemo-device_list-event-from-a-service-is-ignored {a device list event from a JID without a localpart (the domain's pubsub service) is no contact's: nothing recorded, no bundle fetched} \
+test omemo-devicelist-event-from-a-service-is-ignored {a device list event from a JID without a localpart (the domain's pubsub service) is no contact's: nothing recorded, no bundle fetched} \
     {*}$common -body {
         ::test::omdev::up
         ::test::omdev::watch omemo:<Devicelist>
@@ -307,7 +307,7 @@ test omemo-device_list-event-from-a-service-is-ignored {a device list event from
             [llength [::test::omdev::busEvents omemo:<Devicelist>]]
     } -result {{} {} 0 0 0}
 
-test omemo-device_list-event-from-our-account-still-counts {our own account's event, from the bare JID or with no from at all, is still applied} \
+test omemo-devicelist-event-from-our-account-still-counts {our own account's event, from the bare JID or with no from at all, is still applied} \
     {*}$common -body {
         ::test::omdev::up
         set dev [c omemo device_id]
@@ -798,7 +798,7 @@ test omemo-bundle-fetch-answered-after-a-fresh-ready-without-a-disconnect-is-ign
         list $during $::got [::test::omdev::sendToRomeo]
     } -result {{1 {} TACO_OMEMO_NOT_READY} 1 {to 4242}}
 
-test omemo-device_list-fetch-answered-after-a-reconnect-is-ignored {a peer's device list fetch in flight at <Disconnect> and answered after the next <Ready> is not the peer's list on the new connection, whose own fetch is} \
+test omemo-devicelist-fetch-answered-after-a-reconnect-is-ignored {a peer's device list fetch in flight at <Disconnect> and answered after the next <Ready> is not the peer's list on the new connection, whose own fetch is} \
     {*}$common -body {
         set p [lindex $::taco::omemo::PROFILES 0]
         ::test::omdev::up

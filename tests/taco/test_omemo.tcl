@@ -450,8 +450,8 @@ test omemo-notify-features-registered {caps advertises +notify for both device l
     {*}$common -body {
         lsort [c features]
     } -result [expr {$::taco::omemo::V2_ENABLED
-        ? {eu.siacs.conversations.axolotl.device_list+notify urn:xmpp:omemo:2:devices+notify}
-        : {eu.siacs.conversations.axolotl.device_list+notify}}]
+        ? {eu.siacs.conversations.axolotl.devicelist+notify urn:xmpp:omemo:2:devices+notify}
+        : {eu.siacs.conversations.axolotl.devicelist+notify}}]
 
 test omemo-identity-persists-across-clients {a second client on the same store has the same identity without <Ready>} \
     {*}$common -body {
@@ -1747,7 +1747,7 @@ test omemo-chat-state-pullable {pull <ChatState> re-emits the chat's state} \
 
 # ---- device list notifications -----------------------------------------------------
 
-test omemo-device_list-notify-updates-and-warms {a PEP push updates the list, emits, and fetches the new device} \
+test omemo-devicelist-notify-updates-and-warms {a PEP push updates the list, emits, and fetches the new device} \
     {*}$common -body {
         ::test::omemo::up
         ::test::omemo::romeoOffers legacy
@@ -1768,7 +1768,7 @@ test omemo-device_list-notify-updates-and-warms {a PEP push updates the list, em
              [c omemo device_list -jid $::test::omemo::ROMEO]
     } -result {{{4242 4243}} 1 1 {4242 4243}}
 
-test omemo-device_list-dropped-device-goes-inactive {a device missing from the new list is inactive but keeps its row} \
+test omemo-devicelist-dropped-device-goes-inactive {a device missing from the new list is inactive but keeps its row} \
     {*}$common -body {
         ::test::omemo::up
         ::test::omemo::romeoOffers legacy
@@ -1799,7 +1799,7 @@ test omemo-disconnect-clears-server-state {after <Disconnect> lists are unknown 
 
 # ---- device labels (XEP-0384 0.9: label + labelsig on the :2 list) -----------------------
 
-test omemo-v2-device_list-carries-our-label {our :2 list names this device by the client's name, signed with the identity key; the own row shows it} \
+test omemo-v2-devicelist-carries-our-label {our :2 list names this device by the client's name, signed with the identity key; the own row shows it} \
     -constraints omemoV2 {*}$common -body {
         c configure -client-name "Example (Test)"
         ::test::omemo::up
@@ -2920,7 +2920,7 @@ test omemo-legacy-only-no-v2-on-the-wire {with :2 off a connect and a send to a 
              [expr {$published eq [lsort [list [tacky::omemo::devices_node legacy] \
                 [tacky::omemo::bundles_node legacy $dev]]]}] \
              [lsort [c features]] [lmap n $nodes { dict get $n ns }]
-    } -result {{} 1 eu.siacs.conversations.axolotl.device_list+notify eu.siacs.conversations.axolotl}
+    } -result {{} 1 eu.siacs.conversations.axolotl.devicelist+notify eu.siacs.conversations.axolotl}
 
 test omemo-legacy-only-one-element-for-a-peer-on-both-stacks {with :2 off a peer on both stacks gets one 0.3 element, which it reads} \
     -constraints omemoLegacyOnly {*}$common -body {

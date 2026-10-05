@@ -372,7 +372,7 @@ snit::type ::tacky::wire::jsonify_type {
         avatar/data             base64
         avatar/inject           string
         nick/get                string
-        color/for               {dict {angle double rgb {list int}}}
+        color/of                {dict {angle double rgb {list int}}}
         color/batch             {map string}
         vcard/nick              string
         vcard/get               {dict {fetched bool email list tel list}}
