@@ -22,6 +22,9 @@
  *   stereo opus: capturer 1ch -> 2ch encoder, player 2ch decoder -> 1ch
  *   matched:     capturer 1ch -> 1ch encoder, player 1ch decoder -> 1ch
  *
+ * and a fourth, matched, on a device period of 1000 frames (the seam
+ * rtcma_test_period_frames) instead of the null device's 10 ms.
+ *
  * What went through is read back from the adapter's own logger: the
  * capturer's destroy summary (frames pushed, sends that succeeded) and
  * the recv track's detach summary (packets queued, frames decoded).
@@ -29,11 +32,14 @@
 
 #define _GNU_SOURCE
 #include "rtcma.h"
+#include "rtcma_internal.h"   /* rtcma_test_period_frames */
 
+#include <opus/opus.h>
 #include <rtc/rtc.h>
 
 #include <assert.h>
 #include <math.h>
+#include <stdbool.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -155,8 +161,10 @@ static void pair_close(Pair *x)
  * player are started before they are bound, so both callbacks also run
  * their unbound paths (captured audio dropped, silence played). */
 static int run_round(const char *what, const char *profile,
-                     int capture_channels, int playback_channels)
+                     int capture_channels, int playback_channels,
+                     unsigned period_frames)
 {
+    atomic_store(&rtcma_test_period_frames, period_frames);
     Pair x;
     if (pair_open(&x, profile) != 0) {
         fprintf(stderr, "FAIL (%s): the loopback pair never connected\n", what);
@@ -210,8 +218,94 @@ static int run_round(const char *what, const char *profile,
     pthread_mutex_unlock(&g_log_lock);
 
     pair_close(&x);
+    atomic_store(&rtcma_test_period_frames, 0);
     if (!ok) {
         fprintf(stderr, "FAIL (%s): audio did not make it across\n", what);
+        return 1;
+    }
+    return 0;
+}
+
+/* RTP built here rather than by a Capturer, so its packets can be
+ * anything: of every four, one carries another payload type (13, comfort
+ * noise, which shares an m-line with opus) and one the negotiated type
+ * but no opus (a code-3 packet of zero frames). Both are dropped as they
+ * arrive, before the jitter buffer, and the opus around them plays. */
+static void rtp(unsigned char *pkt, int pt, uint16_t seq, uint32_t ts)
+{
+    pkt[0] = 0x80; pkt[1] = (unsigned char)pt;
+    pkt[2] = (unsigned char)(seq >> 8); pkt[3] = (unsigned char)seq;
+    pkt[4] = (unsigned char)(ts >> 24); pkt[5] = (unsigned char)(ts >> 16);
+    pkt[6] = (unsigned char)(ts >> 8);  pkt[7] = (unsigned char)ts;
+    pkt[8] = 0x0b; pkt[9] = 0xad; pkt[10] = 0xf0; pkt[11] = 0x0d;
+}
+
+static int run_not_opus(void)
+{
+    Pair x;
+    if (pair_open(&x, "useinbandfec=1") != 0) {
+        fprintf(stderr, "FAIL (not opus): the loopback pair never connected\n");
+        pair_close(&x);
+        return 1;
+    }
+    RtcmaPlayerConfig pcfg = { .channels = 1 };
+    RtcmaPlayer *p = rtcma_player_new(&pcfg);
+    assert(p);
+    assert(rtcma_player_start(p) == 0);
+    assert(rtcma_player_attach(p, atomic_load(&x.track_b)) == 0);
+
+    int err;
+    OpusEncoder *enc = opus_encoder_create(48000, 1, OPUS_APPLICATION_VOIP, &err);
+    assert(enc && err == OPUS_OK);
+    int16_t pcm[960];
+    for (int i = 0; i < 960; ++i) pcm[i] = (int16_t)((i % 96) * 200 - 9600);
+
+    unsigned long long opus_sent = 0, junk_sent = 0;
+    uint16_t seq = 1000;
+    uint32_t ts = 50000;
+    for (int i = 0; i < 80; ++i, ++seq) {
+        unsigned char pkt[12 + 1500];
+        int len;
+        bool junk = i % 4 == 1 || i % 4 == 3;
+        if (i % 4 == 1) {           /* comfort noise: a level byte */
+            rtp(pkt, 13, seq, ts);
+            pkt[12] = 0x40;
+            len = 13;
+        } else if (i % 4 == 3) {    /* PT 111, not opus */
+            rtp(pkt, 111, seq, ts);
+            pkt[12] = 0x03; pkt[13] = 0x00;
+            len = 14;
+        } else {
+            rtp(pkt, 111, seq, ts);
+            ts += 960;
+            int n = opus_encode(enc, pcm, 960, pkt + 12, 1500);
+            assert(n > 0);
+            len = 12 + n;
+        }
+        if (rtcSendMessage(x.track_a, (const char *)pkt, len) >= 0) {
+            if (junk) junk_sent++; else opus_sent++;
+        }
+        if (!junk) sleep_ms(20);
+    }
+    sleep_ms(100);
+    opus_encoder_destroy(enc);
+
+    pthread_mutex_lock(&g_log_lock);
+    g_recv_stats = 0;
+    pthread_mutex_unlock(&g_log_lock);
+    assert(rtcma_player_detach(p) == 0);
+    rtcma_player_destroy(p);
+
+    pthread_mutex_lock(&g_log_lock);
+    fprintf(stderr, "not opus: sent opus=%llu junk=%llu, put=%llu frame=%llu\n",
+            opus_sent, junk_sent, g_put, g_frame);
+    int ok = g_recv_stats == 1 && junk_sent >= 10
+          && g_put >= 10 && g_put <= opus_sent && g_frame >= 10;
+    pthread_mutex_unlock(&g_log_lock);
+    pair_close(&x);
+    if (!ok) {
+        fprintf(stderr, "FAIL (not opus): the packets that are no opus reached "
+                        "the jitter buffer, or the opus did not\n");
         return 1;
     }
     return 0;
@@ -335,13 +429,21 @@ int main(void)
     if (run_handles() != 0) return 1;
     assert(g_already_attached == 0);
 
-    if (run_round("mono opus", "minptime=10;useinbandfec=1", 2, 2) != 0)
+    if (run_round("mono opus", "minptime=10;useinbandfec=1", 2, 2, 0) != 0)
         return 1;
-    if (run_round("stereo opus", "stereo=1;sprop-stereo=1", 1, 1) != 0)
+    if (run_round("stereo opus", "stereo=1;sprop-stereo=1", 1, 1, 0) != 0)
         return 1;
-    if (run_round("matched", "useinbandfec=1", 1, 1) != 0)
+    if (run_round("matched", "useinbandfec=1", 1, 1, 0) != 0)
         return 1;
-    assert(g_already_attached == 6);
+    /* A device period that is no divisor of the 20 ms frame (miniaudio's
+     * null device otherwise runs at 10 ms): the player takes whole frames
+     * and spills part of one, the capturer carries part of a frame over
+     * between callbacks. */
+    if (run_round("odd period", "useinbandfec=1", 1, 1, 1000) != 0)
+        return 1;
+    assert(g_already_attached == 8);
+    if (run_not_opus() != 0)
+        return 1;
 
     rtcCleanup();
     printf("test_headless_audio: all three channel layouts played through the null "

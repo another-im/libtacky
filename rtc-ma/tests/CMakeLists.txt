@@ -60,6 +60,10 @@ _rtcma_add_test(test_no_backend TIMEOUT 10)
 if(RTCMA_TEST_NULL_BACKEND)
   _rtcma_add_test(test_headless_audio NULL_BACKEND TIMEOUT 30)
   set_tests_properties(test_headless_audio PROPERTIES SKIP_RETURN_CODE 77)
+  # The failures a working machine never produces, through rtcma_testnull's
+  # seams (src/rtcma_internal.h): what each returns and what it leaves.
+  _rtcma_add_test(test_faults NULL_BACKEND TIMEOUT 30)
+  set_tests_properties(test_faults PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 
 _rtcma_add_test(test_audible_loopback     AUDIBLE TIMEOUT 30)

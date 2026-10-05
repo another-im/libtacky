@@ -149,6 +149,7 @@ int rtcma_recv_track_attach(RtcmaRecvTrack *t, int rtc_track_id,
     int err = 0;
     OpusDecoder *dec = opus_decoder_create(RTCMA_SAMPLE_RATE,
                                            params.channels, &err);
+    if (RTCMA_FAULT(RTCMA_FAULT_OPUS_CREATE)) err = OPUS_ALLOC_FAIL;
     if (!dec || err != OPUS_OK) {
         rtcma_log(RTCMA_LOG_ERROR, "opus_decoder_create failed: %d", err);
         if (dec) opus_decoder_destroy(dec);
@@ -184,7 +185,8 @@ int rtcma_recv_track_attach(RtcmaRecvTrack *t, int rtc_track_id,
     /* User pointer must be set BEFORE the callback so on_track_message
      * never sees a NULL ptr. */
     rtcSetUserPointer(rtc_track_id, t);
-    int rc = rtcSetMessageCallback(rtc_track_id, on_track_message);
+    int rc = RTCMA_FAULT(RTCMA_FAULT_SET_CALLBACK)
+        ? RTC_ERR_FAILURE : rtcSetMessageCallback(rtc_track_id, on_track_message);
     if (rc < 0) {
         rtcma_log(RTCMA_LOG_ERROR, "rtcSetMessageCallback failed: %d", rc);
         rtcSetUserPointer(rtc_track_id, NULL);
@@ -344,6 +346,7 @@ int rtcma_send_track_attach(RtcmaSendTrack *t, int rtc_track_id,
     OpusEncoder *enc = opus_encoder_create(RTCMA_SAMPLE_RATE,
                                            params.channels,
                                            OPUS_APPLICATION_VOIP, &err);
+    if (RTCMA_FAULT(RTCMA_FAULT_OPUS_CREATE)) err = OPUS_ALLOC_FAIL;
     if (!enc || err != OPUS_OK) {
         rtcma_log(RTCMA_LOG_ERROR, "opus_encoder_create failed: %d", err);
         if (enc) opus_encoder_destroy(enc);
@@ -488,8 +491,10 @@ int rtcma_send_track_push_pcm(RtcmaSendTrack *t, const int16_t *pcm,
     unsigned char pkt[12 + 2000];
 
     pthread_mutex_lock(&t->enc_lock);
-    int enc_size = opus_encode(t->enc, pcm, (int)samples_per_channel,
-                               pkt + 12, sizeof(pkt) - 12);
+    int enc_size = RTCMA_FAULT(RTCMA_FAULT_OPUS_ENCODE)
+        ? OPUS_INTERNAL_ERROR
+        : opus_encode(t->enc, pcm, (int)samples_per_channel,
+                      pkt + 12, sizeof(pkt) - 12);
     pthread_mutex_unlock(&t->enc_lock);
 
     if (enc_size < 0) {

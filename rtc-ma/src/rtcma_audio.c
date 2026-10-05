@@ -46,6 +46,11 @@
  * RTCMA_DECODE_MAX_SAMPLES x 2 channels = ~23 kB in the Player struct. */
 #define CAPTURE_ACCUM_FRAMES   2  /* up to 2 frames of capture accumulation */
 
+#ifdef RTC_MA_TEST_NULL_BACKEND
+_Atomic unsigned rtcma_test_faults;
+_Atomic unsigned rtcma_test_period_frames;
+#endif
+
 /* -- Channel mixing ---------------------------------------------------
  *
  * The audio device's channel count (configured at _new from cfg.channels
@@ -241,11 +246,8 @@ static void on_capture(ma_device *dev, void *output, const void *input,
     while (in_samples > 0) {
         size_t cap_max = (size_t)RTCMA_FRAME_SAMPLES * (size_t)c->channels
                          * CAPTURE_ACCUM_FRAMES;
+        /* Never 0: every pass below leaves less than one frame behind. */
         size_t space   = cap_max - (size_t)c->cap_accum_samples;
-        if (space == 0) {
-            c->cap_accum_samples = 0;
-            space = cap_max;
-        }
         size_t take = (in_samples < space) ? in_samples : space;
         memcpy(c->cap_accum + c->cap_accum_samples, in,
                take * sizeof(int16_t));
@@ -347,6 +349,9 @@ static ma_device *playback_device_init(RtcmaPlayer *p, const char *device_id)
     mcfg.playback.format    = ma_format_s16;
     mcfg.playback.channels  = (ma_uint32)p->channels;
     mcfg.playback.pDeviceID = id_ptr;
+#ifdef RTC_MA_TEST_NULL_BACKEND
+    mcfg.periodSizeInFrames = (ma_uint32)atomic_load(&rtcma_test_period_frames);
+#endif
     mcfg.sampleRate         = RTCMA_SAMPLE_RATE;
     mcfg.dataCallback       = on_playback;
     mcfg.pUserData          = p;
@@ -380,6 +385,9 @@ static ma_device *capture_device_init(RtcmaCapturer *c, const char *device_id)
     mcfg.capture.format    = ma_format_s16;
     mcfg.capture.channels  = (ma_uint32)c->channels;
     mcfg.capture.pDeviceID = id_ptr;
+#ifdef RTC_MA_TEST_NULL_BACKEND
+    mcfg.periodSizeInFrames = (ma_uint32)atomic_load(&rtcma_test_period_frames);
+#endif
     mcfg.sampleRate        = RTCMA_SAMPLE_RATE;
     mcfg.dataCallback      = on_capture;
     mcfg.pUserData         = c;
@@ -414,7 +422,8 @@ static int copy_devices(ma_backend backend,
     if (!arr) return -1;
 
     for (ma_uint32 i = 0; i < n; ++i) {
-        char *id_str = rtcma_devid_to_string(backend, &src[i].id);
+        char *id_str = RTCMA_FAULT(RTCMA_FAULT_DEVICE_ID)
+            ? NULL : rtcma_devid_to_string(backend, &src[i].id);
         if (!id_str) {
             for (ma_uint32 j = 0; j < i; ++j) free((void *)arr[j].id);
             free(arr);
@@ -441,7 +450,8 @@ int rtcma_enumerate_devices(RtcmaDeviceList *out)
      * as the null backend's did before rtcma was built MA_NO_NULL, and
      * opening a device there is what fails. */
     ma_context ctx;
-    ma_result r = ma_context_init(NULL, 0, rtcma_ma_context_config(), &ctx);
+    ma_result r = RTCMA_FAULT(RTCMA_FAULT_CONTEXT_INIT)
+        ? MA_ERROR : ma_context_init(NULL, 0, rtcma_ma_context_config(), &ctx);
     if (r == MA_NO_BACKEND) {
         rtcma_log(RTCMA_LOG_WARNING, "enumerate: no audio backend, no devices");
         return 0;
@@ -460,7 +470,8 @@ int rtcma_enumerate_devices(RtcmaDeviceList *out)
     ma_device_info *cap_infos = NULL;
     ma_uint32       pb_count  = 0;
     ma_uint32       cap_count = 0;
-    if (ma_context_get_devices(&ctx, &pb_infos, &pb_count,
+    if (RTCMA_FAULT(RTCMA_FAULT_GET_DEVICES) ||
+        ma_context_get_devices(&ctx, &pb_infos, &pb_count,
                                &cap_infos, &cap_count) != MA_SUCCESS) {
         rtcma_log(RTCMA_LOG_ERROR, "ma_context_get_devices failed");
         ma_context_uninit(&ctx);
@@ -558,7 +569,8 @@ int rtcma_player_start(RtcmaPlayer *p)
 {
     if (!p || !p->device) return -1;
     if (p->started) return 0;
-    if (ma_device_start(p->device) != MA_SUCCESS) {
+    if (RTCMA_FAULT(RTCMA_FAULT_DEVICE_START) ||
+        ma_device_start(p->device) != MA_SUCCESS) {
         rtcma_log(RTCMA_LOG_ERROR, "player ma_device_start failed");
         return -1;
     }
@@ -600,7 +612,8 @@ int rtcma_player_reopen(RtcmaPlayer *p, const char *device_id)
               (device_id && *device_id) ? " pinned" : " default");
 
     if (was_started) {
-        if (ma_device_start(p->device) != MA_SUCCESS) {
+        if (RTCMA_FAULT(RTCMA_FAULT_DEVICE_START) ||
+            ma_device_start(p->device) != MA_SUCCESS) {
             rtcma_log(RTCMA_LOG_WARNING,
                       "player reopen ma_device_start failed "
                       "(installed but stopped)");
@@ -727,7 +740,8 @@ int rtcma_capturer_start(RtcmaCapturer *c)
 {
     if (!c || !c->device) return -1;
     if (c->started) return 0;
-    if (ma_device_start(c->device) != MA_SUCCESS) {
+    if (RTCMA_FAULT(RTCMA_FAULT_DEVICE_START) ||
+        ma_device_start(c->device) != MA_SUCCESS) {
         rtcma_log(RTCMA_LOG_ERROR, "capturer ma_device_start failed");
         return -1;
     }
@@ -767,7 +781,8 @@ int rtcma_capturer_reopen(RtcmaCapturer *c, const char *device_id)
               (device_id && *device_id) ? " pinned" : " default");
 
     if (was_started) {
-        if (ma_device_start(c->device) != MA_SUCCESS) {
+        if (RTCMA_FAULT(RTCMA_FAULT_DEVICE_START) ||
+            ma_device_start(c->device) != MA_SUCCESS) {
             rtcma_log(RTCMA_LOG_WARNING,
                       "capturer reopen ma_device_start failed "
                       "(installed but stopped)");
