@@ -579,7 +579,7 @@ static void RtcInterpDeleted(void *cd, Tcl_Interp *interp) {
 
 /* -- module init --------------------------------------------------- */
 
-DLLEXPORT int Anotherrtcrtc_Init(Tcl_Interp *interp);
+DLLEXPORT int Anotherrtc_Init(Tcl_Interp *interp);
 
 static void register_commands(Tcl_Interp *interp) {
     /* Pre-create the namespaces so empty ones (e.g. ::another_rtc::rtc::wsserver
@@ -601,7 +601,7 @@ static void register_commands(Tcl_Interp *interp) {
     }
 }
 
-int Anotherrtcrtc_Init(Tcl_Interp *interp) {
+int Anotherrtc_Init(Tcl_Interp *interp) {
     if (Tcl_InitStubs(interp, "9.0", 0) == NULL) return TCL_ERROR;
     EnsureRegistry();
     Tcl_CallWhenDeleted(interp, RtcInterpDeleted, NULL);

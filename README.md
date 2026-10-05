@@ -18,7 +18,7 @@ Opus or libvpx itself.
   native media backend, `MEDIA_BACKEND=another-rtc`, beside its bundled
   libwebrtc one ("From libtacky").
 
-Release 0.1 (tag `v0.1`, what libtacky pins its submodule to). The C ABI
+Release 0.1.1 (tag `v0.1.1`, what libtacky pins its submodule to). The C ABI
 is versioned apart, 1.0 (`ANOTHER_RTC_ABI_MAJOR.MINOR`, the soname's
 major): a program built against 1.y runs on any 1.z with z >= y, whatever
 the release. Licence GPL-3.0-or-later
@@ -253,7 +253,7 @@ directories on `auto_path` (or `TCLLIBPATH`) and `package require` them;
 `ext/rtc/README.md`, `ext/rtcma/README.md` and `rtc-mv/README.md` say what the
 commands are. Each binding also builds as a static archive
 (`*_tcl_static`) for a host that links the packages into its own
-interpreter; the init functions are `Anotherrtcrtc_Init`,
+interpreter; the init functions are `Anotherrtc_Init`,
 `Anotherrtcaudio_Init`, `Anotherrtcvideo_Init` and `Anotherrtcview_Init`.
 Until 2026-10-05 the packages were `tackymedia::datachannel::*` and the
 namespaces `::tacky::media::datachannel::*`.

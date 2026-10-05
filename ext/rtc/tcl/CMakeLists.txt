@@ -8,7 +8,7 @@
 #
 #   - rtc_tcl_static (STATIC archive) -> for embedders that want to
 #       link the extension into a custom tclsh and register it via
-#       Tcl_StaticPackage + Anotherrtcrtc_Init. Compiled without USE_TCL_STUBS;
+#       Tcl_StaticPackage + Anotherrtc_Init. Compiled without USE_TCL_STUBS;
 #       the host tclsh provides the Tcl symbols.
 #
 # LINKER_LANGUAGE CXX: the transitive link drags in libdatachannel (a C++
