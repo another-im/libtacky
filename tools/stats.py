@@ -298,6 +298,19 @@ COMPONENTS = [
     ('`lib/tackyhttp`, `ext/tackytls`', 'Tcl, C',
      "HTTP/1.1 over libtacky's TLS channel",
      ('lib/tackyhttp/', 'lib/tackytls/', 'ext/tackytls/')),
+    ('`lib/jid`, `lib/xmppnode`, `lib/lenpipe`, `lib/libtacky`', 'Tcl',
+     'JIDs (RFC 7622), the stanza node, length-prefixed framing, the boot procedures a host calls',
+     ('lib/jid/', 'lib/xmppnode/', 'lib/lenpipe/', 'lib/libtacky/')),
+    ('`ext/tackycore`, `ext/tackykeyring`, `ext/tackyxml`', 'C, Tcl',
+     'the Tcl bindings of tacky-core and tacky-keyring, the XML boundary, and the JSON helpers they share',
+     # after ext/sqlite3 and ext/tackytls above: ext/common and the three
+     ('ext/', 'lib/tackycore/', 'lib/tackykeyring/', 'lib/tackyxml/')),
+    ('`ext/tclcrypto`, `ext/tclemnotify`', 'C',
+     "the push envelope, the browser's event notifier",
+     ('ext/tclcrypto/', 'ext/tclemnotify/', 'lib/tclcrypto/')),
+    # The webrtc backend only since 2026-10-05: the in-process stack
+    # (libdatachannel, rtc-ma, rtc-mv: the `fartc` backend) is the
+    # fartc repository's, and only its Tcl adapter is counted here.
     ('`tacky-xmpp`', 'Rust',
      'the sans-io XMPP session: SASL2, Bind 2, FAST, SCRAM, stream management, rustls, SRV, WebSocket',
      ('tacky-xmpp/',)),
@@ -310,26 +323,15 @@ COMPONENTS = [
     ('`tacky-omemo`', 'C',
      'OMEMO 0.3 and `urn:xmpp:omemo:2` over libomemo-c, and its Tcl binding',
      ('tacky-omemo/', 'lib/tackyomemo/')),
-    ('`tclcrypto`, `tclemnotify`', 'C',
-     "the push envelope, the browser's event notifier",
-     ('ext/tclcrypto/', 'ext/tclemnotify/', 'lib/tclcrypto/')),
-    # The webrtc backend only since 2026-10-05: the in-process stack
-    # (libdatachannel, rtc-ma, rtc-mv: the `fartc` backend) is the
-    # fartc repository's, and only its Tcl adapter is counted here.
     ('`tacky-media`', 'C, C++, Tcl',
-     'call media: the `webrtc` backend (libwebrtc, loaded at run time) and its frame stream, '
-     'and the `tacky::media` backends (`fartc`, the in-process stack, is the fartc repository)',
+     'call media: one native backend per build, `webrtc` (libwebrtc, loaded at run time; '
+     'the wrapper and its frame stream are here) or `fartc` (the in-process stack, the fartc '
+     'repository, as the submodule fartc/), under the `tacky::media` contract the `host` and '
+     '`remote` backends share',
      ('tacky-media/', 'lib/tackymedia/', 'lib/stubs/tackymedia_')),
     ('`embed/`', 'C, Rust',
      '`tacky.h`: the three functions a host links against, and a Rust binding of them',
      ('embed/',)),
-    ('`ext/tackycore`, `ext/tackykeyring`, `ext/tackyxml`', 'C, Tcl',
-     'the Tcl bindings of tacky-core and tacky-keyring, the XML boundary, and the JSON helpers they share',
-     # after ext/sqlite3 and ext/tackytls above: ext/common and the three
-     ('ext/', 'lib/tackycore/', 'lib/tackykeyring/', 'lib/tackyxml/')),
-    ('`lib/jid`, `lib/xmppnode`, `lib/lenpipe`, `lib/libtacky`', 'Tcl',
-     'JIDs (RFC 7622), the stanza node, length-prefixed framing, the boot procedures a host calls',
-     ('lib/jid/', 'lib/xmppnode/', 'lib/lenpipe/', 'lib/libtacky/')),
 ]
 # Whatever no component claims: examples/, bin/, tools/, the build files,
 # lib/stubs' index, and tests/'s runner (run.tcl, cov.tcl), build check and
