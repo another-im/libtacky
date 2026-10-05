@@ -147,6 +147,21 @@ proc ::test::omemo::romeoSends {text {p legacy} {acct ""} {outer {}} {inner {}} 
         set pt $text
     }
     set r [tacky::omemo::encrypt $acct $p [list $JBARE] [encoding convertto utf-8 $pt]]
+    # His first send builds his session with his own device, which spends
+    # one of his one-time pre-keys (tacky_omemo.h, bundle_changed). A real
+    # client republishes then, and so does he, under every profile he has
+    # offered: a bundle left as it was still named the spent key, and a heal
+    # that picked it (one time in ten, among the ten published) sent a key
+    # transport he could not read (crypto).
+    if {$acct eq $::R && [dict getdef $r bundle_changed 0]} {
+        variable RDEV
+        foreach q {legacy v2} {
+            if {[srv item $ROMEO [tacky::omemo::bundles_node $q $RDEV] \
+                    [expr {$q eq "v2" ? $RDEV : "current"}]] ne ""} {
+                romeoOffers $q
+            }
+        }
+    }
     if {[dict get $r status] ne "ok"} { error "romeo cannot encrypt: $r" }
     tacky::omemo::pending_clear $acct
     set enc [::taco::omemo::encToNode [dict get $r enc]]
