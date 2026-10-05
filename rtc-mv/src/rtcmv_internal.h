@@ -280,6 +280,34 @@ RtcmvCam *rtcmv_cam_v4l2_open(const char *id, int w, int h, int fps,
 RtcmvCam *rtcmv_cam_test_open(const char *id, int w, int h, int fps,
                               RtcmvCamFrameFn cb, void *ud);
 
+#ifdef RTCMV_TESTING
+/* The V4L2 backend's system calls, replaceable by a test (a fake device
+ * that plays back canned frames and answers with the driver's errors).
+ * Only in a build configured with RTCMV_TESTING=ON (the coverage build);
+ * NULL, the default, is the real calls. */
+typedef struct {
+    int   (*open_fn)(const char *path, int flags);
+    int   (*ioctl_fn)(int fd, unsigned long req, void *arg);
+    void *(*mmap_fn)(size_t len, int fd, long offset);
+    int   (*munmap_fn)(void *p, size_t len);
+    int   (*close_fn)(int fd);
+} RtcmvV4l2Sys;
+extern const RtcmvV4l2Sys *rtcmv_v4l2_sys;
+
+/* A test makes one libvpx call fail, as libvpx can (out of memory, a
+ * configuration it refuses): called with the call's name (the encoder's
+ * "config_default", "config_set", "img_wrap", "encode", the decoder's
+ * "dec_init"), nonzero fails it. NULL, the default, fails nothing. */
+extern int (*rtcmv_test_vpx_fail)(const char *call);
+#define RTCMV_VPX_FAILS(call) (rtcmv_test_vpx_fail && rtcmv_test_vpx_fail(call))
+
+/* Called on the receiver's decode thread before each frame it decodes:
+ * a test holds the thread there to let the queue in front of it fill. */
+extern void (*rtcmv_test_before_decode)(void);
+#else
+#define RTCMV_VPX_FAILS(call) 0
+#endif
+
 int64_t rtcmv_now_ns(void);   /* CLOCK_MONOTONIC nanoseconds */
 
 /* ==================================================================== */

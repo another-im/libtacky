@@ -8,6 +8,10 @@
 #include <vpx/vpx_encoder.h>
 #include <vpx/vp8cx.h>
 
+#ifdef RTCMV_TESTING
+int (*rtcmv_test_vpx_fail)(const char *call);
+#endif
+
 struct RtcmvEnc {
     vpx_codec_ctx_t  ctx;
     /* The configuration libvpx runs with, kept so a retune can hand it
@@ -37,7 +41,8 @@ RtcmvEnc *rtcmv_enc_new(int w, int h, int fps, int bitrate_bps)
     if (e->bitrate_kbps < 50) e->bitrate_kbps = 50;
 
     vpx_codec_enc_cfg_t *cfg = &e->cfg;
-    if (vpx_codec_enc_config_default(vpx_codec_vp8_cx(), cfg, 0)) {
+    if (RTCMV_VPX_FAILS("config_default") ||
+        vpx_codec_enc_config_default(vpx_codec_vp8_cx(), cfg, 0)) {
         RTCMV_ERR("vpx enc_config_default failed");
         free(e);
         return NULL;
@@ -99,7 +104,7 @@ int rtcmv_enc_set_bitrate(RtcmvEnc *e, int bps)
      * config; kf_max_dist, also reset to 128, it reads at init only). */
     vpx_codec_enc_cfg_t c = e->cfg;
     c.rc_target_bitrate = (unsigned)(bps / 1000);
-    if (vpx_codec_enc_config_set(&e->ctx, &c)) {
+    if (RTCMV_VPX_FAILS("config_set") || vpx_codec_enc_config_set(&e->ctx, &c)) {
         RTCMV_WARN("enc_config_set(bitrate): %s", vpx_codec_error(&e->ctx));
         return -1;
     }
@@ -142,7 +147,8 @@ int rtcmv_enc_frame(RtcmvEnc *e, const uint8_t *y, const uint8_t *u,
 
     vpx_image_t img;
     memset(&img, 0, sizeof(img));
-    if (!vpx_img_wrap(&img, VPX_IMG_FMT_I420, (unsigned)w, (unsigned)h, 1,
+    if (RTCMV_VPX_FAILS("img_wrap") ||
+        !vpx_img_wrap(&img, VPX_IMG_FMT_I420, (unsigned)w, (unsigned)h, 1,
                       (unsigned char *)y)) {
         return -1;
     }
@@ -154,7 +160,8 @@ int rtcmv_enc_frame(RtcmvEnc *e, const uint8_t *y, const uint8_t *u,
     img.stride[VPX_PLANE_V] = w / 2;
 
     const vpx_enc_frame_flags_t flags = force_kf ? VPX_EFLAG_FORCE_KF : 0;
-    if (vpx_codec_encode(&e->ctx, &img, e->pts, 1, flags, VPX_DL_REALTIME)) {
+    if (RTCMV_VPX_FAILS("encode") ||
+        vpx_codec_encode(&e->ctx, &img, e->pts, 1, flags, VPX_DL_REALTIME)) {
         RTCMV_ERR("vpx_codec_encode: %s", vpx_codec_error(&e->ctx));
         return -1;
     }

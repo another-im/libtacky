@@ -14,6 +14,10 @@
 
 #define DECODE_Q 8
 
+#ifdef RTCMV_TESTING
+void (*rtcmv_test_before_decode)(void);
+#endif
+
 typedef struct {
     uint8_t *buf;
     size_t   len, cap;
@@ -111,6 +115,9 @@ static void *decode_loop(void *arg)
         pthread_mutex_unlock(&r->q_lock);
 
         if (f.buf && f.len) {
+#ifdef RTCMV_TESTING
+            if (rtcmv_test_before_decode) rtcmv_test_before_decode();
+#endif
             const int ok = rtcmv_dec_frame(r->dec, f.buf, f.len, on_decoded, r) == 0;
             rtcmv_kfgate_on_decode(&r->need_keyframe, ok);
             RTCMV_DBG("decode %s ts=%u len=%zu keyframe=%d first_byte=0x%02x",

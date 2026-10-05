@@ -15,6 +15,25 @@
 
 #include <linux/videodev2.h>
 
+#ifdef RTCMV_TESTING
+/* See RtcmvV4l2Sys in rtcmv_internal.h: a test swaps in a fake device. */
+const RtcmvV4l2Sys *rtcmv_v4l2_sys;
+#define V_SYS(fn, real, ...) \
+    (rtcmv_v4l2_sys ? rtcmv_v4l2_sys->fn(__VA_ARGS__) : real)
+#define V_OPEN(p, f)        V_SYS(open_fn, open(p, f), p, f)
+#define V_IOCTL(fd, r, a)   V_SYS(ioctl_fn, ioctl(fd, r, a), fd, r, a)
+#define V_MMAP(len, fd, o)  V_SYS(mmap_fn, \
+    mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, o), len, fd, (long)(o))
+#define V_MUNMAP(p, len)    V_SYS(munmap_fn, munmap(p, len), p, len)
+#define V_CLOSE(fd)         V_SYS(close_fn, close(fd), fd)
+#else
+#define V_OPEN(p, f)        open(p, f)
+#define V_IOCTL(fd, r, a)   ioctl(fd, r, a)
+#define V_MMAP(len, fd, o)  mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, o)
+#define V_MUNMAP(p, len)    munmap(p, len)
+#define V_CLOSE(fd)         close(fd)
+#endif
+
 #define NBUF 4   /* buffers asked for; the driver may grant fewer (2 at least) */
 
 typedef struct {
@@ -34,7 +53,7 @@ typedef struct {
 static int xioctl(int fd, unsigned long req, void *arg)
 {
     int r;
-    do { r = ioctl(fd, req, arg); } while (r == -1 && errno == EINTR);
+    do { r = V_IOCTL(fd, req, arg); } while (r == -1 && errno == EINTR);
     return r;
 }
 
@@ -134,8 +153,8 @@ static void v4_close(RtcmvCam *base)
         enum v4l2_buf_type t = V4L2_BUF_TYPE_VIDEO_CAPTURE;
         xioctl(c->fd, VIDIOC_STREAMOFF, &t);
         for (int i = 0; i < c->nbuf; i++)
-            if (c->bufs[i] && c->bufs[i] != MAP_FAILED) munmap(c->bufs[i], c->lens[i]);
-        close(c->fd);
+            if (c->bufs[i] && c->bufs[i] != MAP_FAILED) V_MUNMAP(c->bufs[i], c->lens[i]);
+        V_CLOSE(c->fd);
     }
     free(c->y); free(c->u); free(c->v);
     free(c);
@@ -183,7 +202,7 @@ RtcmvCam *rtcmv_cam_v4l2_open(const char *id, int w, int h, int fps,
     if (w & 1) w++;
     if (h & 1) h++;
 
-    int fd = open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC);
+    int fd = V_OPEN(path, O_RDWR | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) { RTCMV_ERR("open(%s): %s", path, strerror(errno)); return NULL; }
 
     struct v4l2_capability cap;
@@ -192,7 +211,7 @@ RtcmvCam *rtcmv_cam_v4l2_open(const char *id, int w, int h, int fps,
         !(cap.capabilities & V4L2_CAP_VIDEO_CAPTURE) ||
         !(cap.capabilities & V4L2_CAP_STREAMING)) {
         RTCMV_ERR("%s: not a streaming capture device", path);
-        close(fd);
+        V_CLOSE(fd);
         return NULL;
     }
 
@@ -215,7 +234,7 @@ RtcmvCam *rtcmv_cam_v4l2_open(const char *id, int w, int h, int fps,
     }
     if (!chosen) {
         RTCMV_ERR("%s: no supported pixel format (need YUYV/NV12/I420/YV12)", path);
-        close(fd);
+        V_CLOSE(fd);
         return NULL;
     }
     /* The driver's nearest size may be odd, and everything after this
@@ -227,7 +246,7 @@ RtcmvCam *rtcmv_cam_v4l2_open(const char *id, int w, int h, int fps,
     h = (int)fmt.fmt.pix.height;
     if (w <= 0 || h <= 0 || (w & 1) || (h & 1)) {
         RTCMV_ERR("%s: driver size %dx%d is not an even one", path, w, h);
-        close(fd);
+        V_CLOSE(fd);
         return NULL;
     }
 
@@ -248,13 +267,13 @@ RtcmvCam *rtcmv_cam_v4l2_open(const char *id, int w, int h, int fps,
     rb.memory = V4L2_MEMORY_MMAP;
     if (xioctl(fd, VIDIOC_REQBUFS, &rb) == -1 || rb.count < 2) {
         RTCMV_ERR("REQBUFS: %s", strerror(errno));
-        close(fd);
+        V_CLOSE(fd);
         return NULL;
     }
     const int nbuf = rb.count < NBUF ? (int)rb.count : NBUF;
 
     V4l2Cam *c = calloc(1, sizeof(*c));
-    if (!c) { close(fd); return NULL; }
+    if (!c) { V_CLOSE(fd); return NULL; }
     c->base.close_fn = v4_close;
     c->base.start_fn = v4_start;
     c->base.stop_fn  = v4_stop;
@@ -283,7 +302,7 @@ RtcmvCam *rtcmv_cam_v4l2_open(const char *id, int w, int h, int fps,
         b.index = i;
         if (xioctl(fd, VIDIOC_QUERYBUF, &b) == -1) { v4_close(&c->base); return NULL; }
         c->lens[i] = b.length;
-        c->bufs[i] = mmap(NULL, b.length, PROT_READ | PROT_WRITE, MAP_SHARED, fd, b.m.offset);
+        c->bufs[i] = V_MMAP(b.length, fd, b.m.offset);
         if (c->bufs[i] == MAP_FAILED) { v4_close(&c->base); return NULL; }
     }
 
@@ -298,7 +317,7 @@ int rtcmv_cam_v4l2_enumerate(RtcmvCameraList *out, int *cap)
     for (int i = 0; i < 16; i++) {
         char path[32];
         snprintf(path, sizeof(path), "/dev/video%d", i);
-        int fd = open(path, O_RDWR | O_CLOEXEC);
+        int fd = V_OPEN(path, O_RDWR | O_CLOEXEC);
         if (fd < 0) continue;
         struct v4l2_capability vc;
         memset(&vc, 0, sizeof(vc));
@@ -308,7 +327,7 @@ int rtcmv_cam_v4l2_enumerate(RtcmvCameraList *out, int *cap)
             rtcmv_cam_list_add(out, cap, (const char *)vc.card, path, 0);
             added++;
         }
-        close(fd);
+        V_CLOSE(fd);
     }
     return added;
 }

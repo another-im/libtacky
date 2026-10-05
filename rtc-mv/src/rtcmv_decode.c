@@ -48,7 +48,8 @@ static int dec_init_ctx(RtcmvDec *d)
         RTCMV_ERR("vpx_codec_dec_init: failed for the test");
         return -1;
     }
-    if (vpx_codec_dec_init(&d->ctx, vpx_codec_vp8_dx(), &cfg, 0)) {
+    if (RTCMV_VPX_FAILS("dec_init") ||
+        vpx_codec_dec_init(&d->ctx, vpx_codec_vp8_dx(), &cfg, 0)) {
         RTCMV_ERR("vpx_codec_dec_init: %s", vpx_codec_error(&d->ctx));
         return -1;
     }

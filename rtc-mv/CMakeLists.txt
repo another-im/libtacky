@@ -31,6 +31,10 @@ option(RTCMV_BUILD_TK
 only a Tk GUI consumer (tacky's own wish binary) should turn this on." OFF)
 option(RTCMV_ASAN
   "Build with AddressSanitizer + UBSan (for the fuzz / stress tests)." OFF)
+option(RTCMV_TESTING
+  "Compile the test seams in (the V4L2 backend's system calls, libvpx failures,
+a hook on the decode thread) and build the tests that use them. The coverage
+build only; a library shipped is built without." OFF)
 option(RTCMV_FUZZ
   "Build the libFuzzer target for the RTP parse path (clang only)." OFF)
 
@@ -135,6 +139,9 @@ target_include_directories(rtcmv
   PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}/include
   PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(rtcmv PUBLIC ${_rtcmv_link})
+if(RTCMV_TESTING)
+  target_compile_definitions(rtcmv PUBLIC RTCMV_TESTING)
+endif()
 add_library(Rtcmv::rtcmv ALIAS rtcmv)
 
 if(RTCMV_BUILD_TK AND NOT RTCMV_BUILD_TCL)

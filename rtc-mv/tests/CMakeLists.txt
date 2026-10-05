@@ -78,6 +78,16 @@ if(NOT RTCMV_CORE_ONLY)
   _rtcmv_add_test(test_sender_lifecycle TIMEOUT 60)
   _rtcmv_add_test(test_reg             TIMEOUT 10)
 
+  # The ones that need the RTCMV_TESTING seams.
+  if(RTCMV_TESTING)
+    _rtcmv_add_test(test_enc_errors     TIMEOUT 20)
+    _rtcmv_add_test(test_receiver_queue TIMEOUT 60)
+    if(NOT APPLE AND NOT WIN32 AND NOT ANDROID)
+      _rtcmv_add_test(test_camera_v4l2  TIMEOUT 30)
+      target_link_libraries(test_camera_v4l2 PRIVATE pthread)
+    endif()
+  endif()
+
   if(RTCMV_BUILD_TCL)
     find_program(RTCMV_TCLSH NAMES tclsh9.0 tclsh)
     if(RTCMV_TCLSH)
