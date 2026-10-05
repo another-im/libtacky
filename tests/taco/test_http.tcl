@@ -483,10 +483,19 @@ set tlsServerBin ""
 if {[info exists ::env(TLS_TEST_SERVER)] && [file executable $::env(TLS_TEST_SERVER)]} {
     set tlsServerBin $::env(TLS_TEST_SERVER)
 } else {
+    # The cargo target dir: the build's (CARGO_TARGET_DIR, which deps.mk
+    # exports and the container build sets to _build/linux/target), else
+    # the checkout's target/, else the container build's.
     set tackyRoot [file dirname [file dirname [file dirname [file normalize [info script]]]]]
-    foreach profile {debug release} {
-        set b [file join $tackyRoot target $profile examples tls-test-server]
-        if {[file executable $b]} { set tlsServerBin $b; break }
+    set targets {}
+    if {[info exists ::env(CARGO_TARGET_DIR)]} { lappend targets $::env(CARGO_TARGET_DIR) }
+    lappend targets [file join $tackyRoot target] [file join $tackyRoot _build linux target]
+    foreach target $targets {
+        foreach profile {debug release} {
+            set b [file join $target $profile examples tls-test-server]
+            if {[file executable $b]} { set tlsServerBin $b; break }
+        }
+        if {$tlsServerBin ne ""} break
     }
 }
 set tlsPort ""
