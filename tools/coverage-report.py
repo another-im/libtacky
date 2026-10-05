@@ -11,13 +11,13 @@ prints, for every source it read, a block
     File '/path/to/source.c'
     Lines executed:93.51% of 1191
 
-and this prints one row per library source of ours -- rtc-ma/src/*.c,
-rtc-ma/tcl/*.c, the same two of rtc-mv/ and tcl/tcl/*.c, under the
-repository root (--root, default the directory above this script) -- with
+and this prints one row per library source of ours -- src/*.c (libfartc),
+rtc-ma/src/*.c, rtc-ma/tcl/*.c, the same two of rtc-mv/ and tcl/tcl/*.c,
+under the repository root (--root, default the directory above this script) -- with
 its lines, the lines run and the percentage, a total per tree and one over
 all of them. Third-party sources (the libdatachannel submodule, the
 unpacked Opus and libvpx, rtc-ma's vendored speexdsp, system headers) and
-the test programs are left out; --all lists every file of the three trees
+the test programs are left out; --all lists every file of the four trees
 gcov read, those and headers included. A source listed twice (gcov run
 more than once over a tree) keeps its best-covered listing. Exits 1 when
 no source of ours is found, so an empty or broken gcov run is not a
@@ -28,8 +28,8 @@ import os
 import re
 import sys
 
-TREES = ('rtc-ma', 'rtc-mv', 'tcl')
-OURS = re.compile(r'^(rtc-m[av]/(src|tcl)|tcl/tcl)/[^/]+\.c$')
+TREES = ('src', 'rtc-ma', 'rtc-mv', 'tcl')
+OURS = re.compile(r'^(src|rtc-m[av]/(src|tcl)|tcl/tcl)/[^/]+\.c$')
 BLOCK = re.compile(r"File '([^']+)'\nLines executed:([0-9.]+)% of (\d+)")
 
 

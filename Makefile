@@ -10,6 +10,9 @@
 # rtc.so's RUNPATH is $ORIGIN and rtcma.so's and rtcmv.so's $ORIGIN/../rtc,
 # so the three directories load from wherever EXT_DIR ends up. libtacky
 # builds them through this file when MEDIA_BACKEND=fartc (README.md).
+# `lib` builds libfartc, the C library of include/fartc.h (the same media
+# backend API, for C and whatever binds C), shared and static, from the same
+# engine trees; `install PREFIX=...` installs it with fartc.h and fartc.pc.
 # win-tcl-ext cross-builds the same three as Windows x64 DLLs (MinGW-w64)
 # into WIN_EXT_DIR/{rtc,rtcma,rtcmv}.
 #
@@ -130,6 +133,7 @@ RTCMV_SRC     := $(FARTC_DIR)/rtc-mv
 RTC_TCL_SRCS  := $(wildcard $(RTC_TCL_SRC)/*.c $(RTC_TCL_SRC)/*/*.c $(RTC_TCL_SRC)/*/*.h)
 RTCMA_SRCS    := $(wildcard $(RTCMA_SRC)/*/*.c $(RTCMA_SRC)/*/*.h)
 RTCMV_SRCS    := $(wildcard $(RTCMV_SRC)/*/*.c $(RTCMV_SRC)/*/*.h)
+FARTC_SRCS    := $(FARTC_DIR)/CMakeLists.txt $(wildcard $(FARTC_DIR)/src/*.c $(FARTC_DIR)/include/*.h $(FARTC_DIR)/cmake/*)
 LIBDC_PATCHES := $(sort $(wildcard $(FARTC_DIR)/patches/libdatachannel-*.patch))
 
 # ---- the build tree ------------------------------------------------------
@@ -170,7 +174,7 @@ TEST_LDPATH    = LD_LIBRARY_PATH=$(RTC_PREFIX)/lib$(if $(LD_LIBRARY_PATH),:$(LD_
 
 .DEFAULT_GOAL := help
 .PHONY: help sources tcl-ext rtc rtcma rtcmv libdatachannel libdatachannel-static codecs libressl \
-        test test-load test-rtc test-audio test-video \
+        lib install test test-load test-rtc test-audio test-video test-fartc \
         coverage coverage-build coverage-run coverage-report \
         generate check-generated clean distclean
 
@@ -396,10 +400,46 @@ $(EXT_DIR)/rtcmv/rtcmv.so: $(RTCMV_SRC)/CMakeLists.txt $(RTCMV_SRCS) $(VPX_SRC)/
 	cp $(BUILD_DIR)/rtcmv/tcl/rtcmv.so $(BUILD_DIR)/rtcmv/tcl/pkgIndex.tcl $(EXT_DIR)/rtcmv/
 	touch $@
 
+# ---- libfartc --------------------------------------------------------------
+# The CMake project at the top of this repository (CMakeLists.txt) builds
+# include/fartc.h's library from src/fartc.c and the engines' archives, which
+# are rtc-ma's and rtc-mv's own trees' (the ones rtcma.so and rtcmv.so come
+# from, configured the same way), with the Opus and libvpx those bundled.
+#   $(call fartc_configure,TREE,RTCMA_TREE,RTCMV_TREE,EXTRA_CMAKE_ARGS)
+define fartc_configure
+	$(CMAKE_ENV) $(CMAKE) -S $(FARTC_DIR) -B $(1) -G Ninja \
+	    -DCMAKE_PREFIX_PATH=$(RTC_PREFIX) \
+	    -DFARTC_RTCMA_LIBRARY=$(2)/librtcma.a \
+	    -DFARTC_RTCMA_TESTNULL_LIBRARY=$(2)/librtcma_testnull.a \
+	    -DFARTC_OPUS_LIBRARY=$(2)/vendor/lib/libopus.a \
+	    -DFARTC_RTCMV_LIBRARY=$(3)/librtcmv.a \
+	    -DFARTC_VPX_LIBRARY=$(3)/vendor/lib/libvpx.a $(4)
+endef
+
+##
+## lib: libfartc, the C library of include/fartc.h, shared (libfartc.so.1,
+##   rtc-ma, rtc-mv, Opus and libvpx inside, linking libdatachannel.so) and
+##   static (libfartc.a, the same objects merged), into BUILD_DIR/fartc
+lib: $(BUILD_DIR)/fartc/libfartc.a
+
+$(BUILD_DIR)/fartc/libfartc.a: $(FARTC_SRCS) $(EXT_DIR)/rtcma/rtcma.so $(EXT_DIR)/rtcmv/rtcmv.so
+	$(CMAKE_ENV) $(NINJA) -C $(BUILD_DIR)/rtcma -j $(JOBS) rtcma
+	$(CMAKE_ENV) $(NINJA) -C $(BUILD_DIR)/rtcmv -j $(JOBS) rtcmv
+	$(call fartc_configure,$(BUILD_DIR)/fartc,$(BUILD_DIR)/rtcma,$(BUILD_DIR)/rtcmv,-DCMAKE_BUILD_TYPE=$(BUILD_TYPE))
+	$(CMAKE_ENV) $(NINJA) -C $(BUILD_DIR)/fartc -j $(JOBS) fartc fartc_static
+	touch $@
+
+## install: libfartc.so*, libfartc.a, the libdatachannel.so* they link,
+##   include/fartc.h and lib/pkgconfig/fartc.pc into PREFIX (in the container
+##   only this checkout is mounted: a PREFIX under it, or HOST=1)
+PREFIX ?= /usr/local
+install: lib
+	$(CMAKE) --install $(BUILD_DIR)/fartc --prefix $(abspath $(PREFIX))
+
 # ---- tests ---------------------------------------------------------------
 ##
 ## test: everything below, against the trees tcl-ext configured
-test: test-load test-rtc test-audio test-video
+test: test-load test-rtc test-audio test-video test-fartc
 
 ## test-load: the three extensions load from EXT_DIR under TCLSH9, rtcma
 ##   enumerates audio devices and rtcmv cameras (a machine may have none)
@@ -443,6 +483,16 @@ test-video: rtcmv
 	$(CMAKE_ENV) $(NINJA) -C $(BUILD_DIR)/rtcmv -j $(JOBS)
 	$(TEST_LDPATH) RTCMV_CAMERA=test $(CTEST) --test-dir $(BUILD_DIR)/rtcmv --output-on-failure -j $(JOBS)
 
+## test-fartc: libfartc's C tests: test_fartc (a loopback call between two
+##   backends in one process on rtc-ma's null backend and rtc-mv's test
+##   camera, the data channel, every error path) and test_fartc_shared
+##   (the shared library through fartc.h alone)
+test-fartc: lib
+	$(CMAKE_ENV) $(CMAKE) -S $(RTCMA_SRC) -B $(BUILD_DIR)/rtcma -DRTCMA_TEST_NULL_BACKEND=ON $(TCLSH_CMAKE)
+	$(CMAKE_ENV) $(NINJA) -C $(BUILD_DIR)/rtcma -j $(JOBS) rtcma_testnull
+	$(CMAKE_ENV) $(NINJA) -C $(BUILD_DIR)/fartc -j $(JOBS)
+	$(TEST_LDPATH) $(CTEST) --test-dir $(BUILD_DIR)/fartc --output-on-failure -j $(JOBS)
+
 # ---- coverage ------------------------------------------------------------
 # Our C (rtc-ma, rtc-mv and the rtc binding), each configured as tcl-ext
 # does it, in a tree of its own under COV_DIR/media with --coverage on our
@@ -460,7 +510,7 @@ test-video: rtcmv
 # lines no object ran to COV_DIR/c/media-<tree>.missed), and
 # tools/coverage-report.py prints the per-file table.
 COV_MEDIA       := $(COV_DIR)/media
-COV_MEDIA_TREES := rtc rtcma rtcmv
+COV_MEDIA_TREES := rtc rtcma rtcmv fartc
 COV_CMAKE := -G Ninja -DCMAKE_BUILD_TYPE=Release \
     '-DCMAKE_C_FLAGS_RELEASE=-O0 -g -DNDEBUG' -DCMAKE_C_FLAGS=--coverage \
     -DCMAKE_EXE_LINKER_FLAGS=--coverage -DCMAKE_MODULE_LINKER_FLAGS=--coverage \
@@ -490,6 +540,7 @@ coverage-build: $(LIBDC_CONFIG) $(OPUS_SRC)/CMakeLists.txt $(VPX_SRC)/configure
 	    -DRTCMV_LIBVPX_TARGET=$(VPX_TARGET) \
 	    -DRTCMV_TCL_INCLUDE_DIR=$(TCL9_INCLUDE) -DRTCMV_TCL_STUB_LIBRARY=$(TCL9_STUB) \
 	    '-DCMAKE_INSTALL_RPATH=$$ORIGIN/../rtc'
+	$(call fartc_configure,$(COV_MEDIA)/fartc,$(COV_MEDIA)/rtcma,$(COV_MEDIA)/rtcmv,$(COV_CMAKE))
 	for t in $(COV_MEDIA_TREES); do $(CMAKE_ENV) $(NINJA) -C $(COV_MEDIA)/$$t -j $(JOBS) || exit 1; done
 	rm -rf $(COV_DIR)/ext/rtc $(COV_DIR)/ext/rtcma $(COV_DIR)/ext/rtcmv
 	mkdir -p $(COV_DIR)/ext/rtc $(COV_DIR)/ext/rtcma $(COV_DIR)/ext/rtcmv
@@ -509,6 +560,8 @@ coverage-run:
 	    || echo "coverage: rtcma ctest failed (above)"
 	cd $(COV_MEDIA) && $(TEST_LDPATH) RTCMV_CAMERA=test $(CTEST) --test-dir $(COV_MEDIA)/rtcmv --output-on-failure -j $(JOBS) \
 	    || echo "coverage: rtcmv ctest failed (above)"
+	cd $(COV_MEDIA) && $(TEST_LDPATH) $(CTEST) --test-dir $(COV_MEDIA)/fartc --output-on-failure -j $(JOBS) \
+	    || echo "coverage: fartc ctest failed (above)"
 	-$(call load_check,$(COV_DIR)/ext)
 
 ## coverage-report: gcov into COV_DIR/c/media-{rtc,rtcma,rtcmv}.gcov.txt and
@@ -776,7 +829,7 @@ win-clean:
 ##   (the own LibreSSL's too) and the installed extensions (not DL_DIR's
 ##   tarballs, nor WIN_BUILD_DIR: win-clean)
 clean:
-	rm -rf $(BUILD_DIR)/rtc $(BUILD_DIR)/rtcma $(BUILD_DIR)/rtcmv \
+	rm -rf $(BUILD_DIR)/rtc $(BUILD_DIR)/rtcma $(BUILD_DIR)/rtcmv $(BUILD_DIR)/fartc \
 	       $(BUILD_DIR)/libdatachannel $(BUILD_DIR)/static $(LIBDC_BUILD_SRC) $(RTC_PREFIX) \
 	       $(OPUS_SRC) $(VPX_SRC) $(COV_MEDIA) $(BUILD_DIR)/libressl \
 	       $(EXT_DIR)/rtc $(EXT_DIR)/rtcma $(EXT_DIR)/rtcmv
