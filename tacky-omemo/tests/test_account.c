@@ -3074,6 +3074,108 @@ int main(void) {
         ao_account_free(c);
     }
 
+    puts("an account opened with nothing restored has no key to check its own label with");
+    {
+        ao_account *a = NULL;
+        ao_account_open(&a, ALICE);
+        static const uint8_t label[] = "a label";
+        uint8_t sig[AO_SIGNATURE_LEN];
+        memset(sig, 0, sizeof sig);
+        check("its own device (id 0 until restored) is unknown",
+              ao_account_verify_device_label(a, ALICE, 0, label, sizeof label - 1,
+                                             sig, sizeof sig) == AO_E_NO_SESSION);
+        ao_account_free(a);
+    }
+
+    puts("a message under no profile is refused before anything is read");
+    {
+        ao_account *a = NULL;
+        ao_account_new(&a, ALICE, 1111, 2, 0);
+        ao_key_entry k = { .recipient_device_id = 1111, .data = (uint8_t *)"x", .data_len = 1 };
+        ao_encrypted e = { .profile = (ao_profile)99, .sender_device_id = 2222,
+                           .keys = &k, .key_count = 1 };
+        ao_decrypt_result d;
+        check("ARG, and the result names the profile it was given",
+              ao_account_decrypt_at(a, BOB, &e, 0, 0, &d) == AO_E_ARG &&
+              d.plaintext == NULL && d.sender_device == 2222);
+        ao_decrypt_result_free(&d);
+        ao_account_free(a);
+    }
+
+    /* forget_device drops the heal window with the session: a device listed
+     * again is healed afresh, not refused as inside a window kept for a
+     * session that is gone. */
+    puts("a forgotten device takes its heal window with it");
+    {
+        ao_account *a = NULL, *b = NULL;
+        ao_account_new(&a, ALICE, 1111, 8, 0);
+        ao_account_new(&b, BOB, 2222, 8, 0);
+        introduce(a, ALICE, b, BOB, AO_PROFILE_V2);
+        const char *to[] = { BOB };
+        ao_encrypt_result r;
+        ao_account_encrypt(a, AO_PROFILE_V2, to, 1, (const uint8_t *)"hi", 2, &r);
+        ao_encrypt_result_free(&r);
+        ao_encrypted heal;
+        memset(&heal, 0, sizeof heal);
+        learn_bundle(a, b, BOB, AO_PROFILE_V2);
+        check("a heal opens a window",
+              ao_account_heal(a, AO_PROFILE_V2, BOB, 2222, 1000, &heal) == AO_OK);
+        ao_encrypted_free(&heal);
+        learn_bundle(a, b, BOB, AO_PROFILE_V2);
+        check("inside which another heal is throttled",
+              ao_account_heal(a, AO_PROFILE_V2, BOB, 2222, 1001, &heal) == AO_E_THROTTLED);
+        check("the device is forgotten", ao_account_forget_device(a, BOB, 2222, NULL) == AO_OK);
+        learn_devices(a, BOB, AO_PROFILE_V2, 2222);
+        learn_bundle(a, b, BOB, AO_PROFILE_V2);
+        ao_account_encrypt(a, AO_PROFILE_V2, to, 1, (const uint8_t *)"again", 5, &r);
+        ao_encrypt_result_free(&r);
+        learn_bundle(a, b, BOB, AO_PROFILE_V2);
+        check("and listed again it heals at once, the old window gone",
+              ao_account_heal(a, AO_PROFILE_V2, BOB, 2222, 1002, &heal) == AO_OK);
+        ao_encrypted_free(&heal);
+        ao_account_free(a);
+        ao_account_free(b);
+    }
+
+    /* A store that lost pre-key rows (a host restoring a partial backup)
+     * comes back short of the target; the first key exchange read -- here
+     * this device's own message, read back from the archive -- refills it
+     * and asks for the bundle to be published again. */
+    puts("an own key exchange read back refills a store short of pre-keys");
+    {
+        ao_account *a = NULL;
+        struct kv kv = {0};
+        ao_account_new(&a, ALICE, 1111, 8, 0);
+        learn_devices(a, ALICE, AO_PROFILE_V2, 1111);
+        ao_encrypt_result r;
+        check("a note to self goes out",
+              ao_account_encrypt(a, AO_PROFILE_V2, NULL, 0, (const uint8_t *)"note", 4, &r) == AO_OK);
+        commit(a, &kv);
+        ao_account_free(a);
+        a = NULL;
+        size_t dropped = 0;
+        for (size_t i = kv.count; i-- > 0 && dropped < 5;) {
+            ao_rec_view v;
+            if (ao_rec_decode(kv.rows[i].value, kv.rows[i].len, &v) != AO_OK ||
+                v.kind != AO_REC_PRE_KEY) continue;
+            char *key = strdup(kv.rows[i].key);
+            kv_del(&kv, key);
+            free(key);
+            dropped++;
+        }
+        ao_decrypt_result d;
+        memset(&d, 0, sizeof d);
+        check("five pre-key rows gone, the store still restores",
+              dropped == 5 && restore(&kv, ALICE, &a) == AO_OK);
+        check("the message reads back, and the bundle is to be republished",
+              a && ao_account_decrypt(a, ALICE, &r.enc, &d) == AO_OK &&
+              d.plaintext_len == 4 && d.bundle_changed == 1);
+        ao_decrypt_result_free(&d);
+        ao_encrypt_result_free(&r);
+        ao_account_free(a);
+        kv_free(&kv);
+    }
+
     printf("%s (%d checks, %d failed)\n",
            failures ? "FAILED" : "all passed", checks, failures);
     return failures ? 1 : 0;

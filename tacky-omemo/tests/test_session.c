@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "tacky_omemo.h"
+#include "internal.h"   /* ao_session_pending_pre_key */
 
 static int failed = 0;
 
@@ -394,6 +395,56 @@ int main(void) {
         }
         check("every id is in 1..2^31-1", in_range);
         check("and not confined to the registration id's 1..16380", past_14_bits);
+    }
+
+    /* Trust on first use: the ratchet pins the first identity key it builds a
+     * session on, and a bundle under the same address with another key --
+     * a reinstall, or an impostor publishing in its name -- is refused, not
+     * silently re-pinned. */
+    puts("a changed identity key is refused by the ratchet");
+    {
+        ao_session_ctx *a5 = NULL, *b5 = NULL, *b5x = NULL;
+        ao_session_ctx_new(&a5, 5151, 2, 0);
+        ao_session_ctx_new(&b5, 5252, 2, 0);
+        ao_session_ctx_new(&b5x, 5252, 2, 0);   /* the same id, another identity */
+        ao_bundle first = {0}, second = {0};
+        ao_session_bundle(b5, AO_PROFILE_LEGACY, &first);
+        ao_session_bundle(b5x, AO_PROFILE_LEGACY, &second);
+        check("the first bundle builds a session",
+              ao_session_start(a5, "b@x", 5252, &first, 0) == AO_OK);
+        check("one with another identity key at that address is UNTRUSTED",
+              ao_session_start(a5, "b@x", 5252, &second, 0) == AO_E_UNTRUSTED);
+        uint32_t id = 0;
+        check("the session just started has its key exchange pending, naming a pre-key",
+              ao_session_pending_pre_key(a5, AO_PROFILE_LEGACY, "b@x", 5252, &id) == 1 && id > 0);
+        check("an address with no session at all reads as a fresh record",
+              ao_session_pending_pre_key(a5, AO_PROFILE_LEGACY, "nobody@x", 1, &id) == -1);
+        ao_bundle_free(&first);
+        ao_bundle_free(&second);
+        ao_session_ctx_free(a5); ao_session_ctx_free(b5); ao_session_ctx_free(b5x);
+    }
+
+    puts("a ratchet message too short to be one");
+    {
+        ao_session_ctx *a6 = NULL;
+        ao_session_ctx_new(&a6, 6161, 1, 0);
+        static const uint8_t stub[5] = { 0x33, 1, 2, 3, 4 };
+        uint8_t *out = NULL;
+        size_t n = 0;
+        check("legacy: shorter than its MAC is refused as an argument the ratchet cannot take",
+              ao_session_decrypt_key(a6, AO_PROFILE_LEGACY, "b@x", 1, 0, stub, sizeof stub,
+                                     &out, &n) == AO_E_ARG && out == NULL);
+        ao_session_ctx_free(a6);
+    }
+
+    puts("a :2 identity key already in the Montgomery form");
+    {
+        uint8_t in[AO_IDENTITY_KEY_LEN], out[AO_IDENTITY_KEY_LEN];
+        for (size_t i = 0; i < sizeof in; i++) in[i] = (uint8_t)(i + 1);
+        in[0] = 0x05;
+        check("33 bytes with the type byte are taken as given",
+              ao_session_normalize_identity(NULL, AO_PROFILE_V2, in, sizeof in, out) == AO_OK &&
+              !memcmp(in, out, sizeof in));
     }
 
     printf("%s\n", failed ? "FAILED" : "all passed");

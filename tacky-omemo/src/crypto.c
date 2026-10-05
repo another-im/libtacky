@@ -35,6 +35,10 @@ static int ao_random(uint8_t *data, size_t len, void *user_data) {
 
 static int ao_hmac_init(void **ctx, const uint8_t *key, size_t key_len, void *ud) {
     (void)ud;
+    /* NULL until it is a context: libomemo-c's hkdf_extract and hkdf_expand
+     * call the cleanup on their own uninitialised pointer when this fails,
+     * and the cleanup skips a NULL one. */
+    *ctx = NULL;
     /* HMAC_CTX, not OpenSSL 3's EVP_MAC: LibreSSL has no provider layer, and
      * this is the HMAC API it and every OpenSSL since 1.1 share. */
     HMAC_CTX *c = HMAC_CTX_new();
@@ -72,6 +76,7 @@ static void ao_hmac_cleanup(void *ctx, void *ud) {
 
 static int ao_sha512_init(void **ctx, void *ud) {
     (void)ud;
+    *ctx = NULL;   /* as for HMAC: what a failed init leaves for the cleanup */
     EVP_MD_CTX *c = EVP_MD_CTX_new();
     if (!c) return SG_ERR_NOMEM;
     if (EVP_DigestInit_ex(c, EVP_sha512(), NULL) != 1) {
@@ -94,13 +99,15 @@ static int ao_sha512_final(void *ctx, signal_buffer **output, void *ud) {
     if (EVP_DigestFinal_ex(ctx, md, &len) != 1) return SG_ERR_UNKNOWN;
     signal_buffer *b = signal_buffer_create(md, len);
     if (!b) return SG_ERR_NOMEM;
-    *output = b;
     /* libomemo-c reuses the context after final, so it must be reinitialised
-     * rather than left in a finalised state. */
+     * rather than left in a finalised state. The digest is handed over only
+     * once that has worked: a caller frees what it was given on failure, and
+     * a buffer already freed here would be freed twice. */
     if (EVP_DigestInit_ex(ctx, EVP_sha512(), NULL) != 1) {
         signal_buffer_free(b);
         return SG_ERR_UNKNOWN;
     }
+    *output = b;
     return SG_SUCCESS;
 }
 

@@ -714,5 +714,45 @@ check "this account's own device is ARG" {
 check "a bad profile word is ARG" {[errname {tacky::omemo::forget_device $F gus@example.com 9 omemo3}] eq "ARG"}
 tacky::omemo::close $F; tacky::omemo::close $G
 
+# ---- what the commands refuse ---------------------------------------------------
+puts "refusals"
+proc usage {script} {
+    if {[catch [list uplevel 1 $script] msg]} { return [string match "wrong # args*" $msg] }
+    return 0
+}
+set H [tacky::omemo::new hal@example.com 31 4 1000]
+check "forget_device without a device is a usage error" {[usage {tacky::omemo::forget_device $H hal@example.com}]}
+check "key_transport_encrypt without a key length is a usage error" {
+    [usage {tacky::omemo::key_transport_encrypt $H legacy ivy@example.com}]
+}
+check "encrypt without a plaintext is a usage error" {[usage {tacky::omemo::encrypt $H legacy ivy@example.com}]}
+check "decrypt without an element is a usage error" {[usage {tacky::omemo::decrypt $H ivy@example.com}]}
+check "recipients that are not a list are refused" {
+    [catch {tacky::omemo::encrypt $H legacy "\{ivy@example.com" [utf8 x]} msg]
+    && [string match "unmatched open brace*" $msg]
+}
+check "a heartbeat to this very device is ARG" {
+    [errname {tacky::omemo::heartbeat $H v2 hal@example.com 31}] eq "ARG"
+}
+set dual [tacky::omemo::encrypt_dual $H ivy@example.com [utf8 a] [utf8 b]]
+check "a double envelope to a JID with no lists names both lists it lacks" {
+    [dict get $dual status] eq "not_ready"
+    && "ivy@example.com v2" in [dict get $dual missing_device_lists]
+    && "ivy@example.com legacy" in [dict get $dual missing_device_lists]
+}
+tacky::omemo::close $H
+
+# An account opened and never restored lists itself but has no identity to
+# build the session with itself from: every send that needs one says so.
+set O [tacky::omemo::open olga@example.com]
+tacky::omemo::set_device_list $O olga@example.com v2 {41}
+check "a key transport from an account with no identity is NO_SESSION" {
+    [errname {tacky::omemo::key_transport_encrypt $O v2 {} 16}] eq "NO_SESSION"
+}
+check "so is a double envelope" {
+    [errname {tacky::omemo::encrypt_dual $O {} [utf8 a] [utf8 b]}] eq "NO_SESSION"
+}
+tacky::omemo::close $O
+
 puts "\n[expr {$fails ? "FAILED $fails" : "all ok"}]"
 exit [expr {$fails > 0}]

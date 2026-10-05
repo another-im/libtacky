@@ -68,7 +68,7 @@ add_executable(test_session tests/test_session.c)
 target_link_libraries(test_session PRIVATE tacky-omemo OpenSSL::Crypto
     ${LIBOMEMO_C_ARCHIVE} protobuf-c-runtime)
 target_include_directories(test_session PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/include ${LIBOMEMO_DIR}/src)
+    ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src ${LIBOMEMO_DIR}/src)
 add_test(NAME session COMMAND test_session)
 
 add_executable(test_store tests/test_store.c)
@@ -84,3 +84,20 @@ target_link_libraries(test_account PRIVATE tacky-omemo OpenSSL::Crypto
 target_include_directories(test_account PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src ${LIBOMEMO_DIR}/src)
 add_test(NAME account COMMAND test_account)
+
+# Every allocation failing in turn (and the RNG failing): the wrappers in the
+# test stand in for malloc, calloc, realloc, free (and reallocarray, strdup
+# and strndup, which LibreSSL calls and glibc would serve with its own
+# malloc) and RAND_bytes at link time,
+# for the library, libomemo-c and LibreSSL alike, so the library itself is
+# built exactly as it ships.
+add_executable(test_faults tests/test_faults.c)
+target_link_libraries(test_faults PRIVATE tacky-omemo OpenSSL::Crypto
+    ${LIBOMEMO_C_ARCHIVE} protobuf-c-runtime)
+target_include_directories(test_faults PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src ${LIBOMEMO_DIR}/src)
+target_link_options(test_faults PRIVATE
+    -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc -Wl,--wrap=free
+    -Wl,--wrap=reallocarray -Wl,--wrap=strdup -Wl,--wrap=strndup
+    -Wl,--wrap=RAND_bytes)
+add_test(NAME faults COMMAND test_faults)
