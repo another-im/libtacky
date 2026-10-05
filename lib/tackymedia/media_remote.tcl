@@ -34,6 +34,22 @@
 #   calls data_message     -sid $sid -b64 $chunk
 #   calls data_low         -sid $sid               ;# bufferedAmountLow, and once after open
 #
+# The self-view with no pc (tacky::media openPreview / closePreview, the
+# `preview` capability: a group call's own tile, which outlives every leg).
+# openPreview here needs `-emit`, as createPeer does, and takes `-room` and
+# `-participant`; the preview's name stands where a pc's sid would:
+#
+#   calls <MediaPreviewOpen>  -preview $name ?-room ROOM -participant FULLJID?
+#     -> show the camera under $name until <MediaPreviewClose>, on the one
+#        camera every pc's sender uses (a clone of its track each), so a pc
+#        closing does not stop it; the page's own choice of camera
+#   calls <MediaPreviewClose> -preview $name ?-room ROOM -participant FULLJID?
+#     -> stop showing it and let go of the camera once nothing holds it
+#
+# Nothing comes back: the page renders the self-view itself (videoChannel 0,
+# so tacky gets no videoChannel for it) and shows a camera that will not
+# open itself, as it does for a call's. `close` closes every preview.
+#
 # The `host` backend (media_host.tcl) is the general form of the same idea,
 # with a richer verb set; this one exists because the browser client already
 # works on these eight messages. The difference in shape is that a page
@@ -58,6 +74,8 @@ package require tackymedia
 namespace eval ::tacky::media::remote {
     variable Peer   ;# pc -> dict: sid emit iceServers video opened
     array set Peer {}
+    variable Preview ;# preview name -> dict: emit room participant
+    array set Preview {}
 }
 
 ::tacky::media register remote ::tacky::media::remote::Op
@@ -67,12 +85,12 @@ proc ::tacky::media::remote::Op {op args} {
 }
 
 namespace eval ::tacky::media::remote {
-    namespace export Open Close Capabilities Codecs CreatePeer ClosePeer \
+    namespace export Open Close Capabilities Codecs PayloadTypes CreatePeer ClosePeer \
         AddTrack SetLocalDescription SetRemoteDescription AddRemoteCandidate \
         AttachAudio SetAudioDevice SetAudioVolume AttachVideoSender \
         AttachVideoReceiver SetVideoEnabled SetVideoDevice \
         EnumerateAudioDevices EnumerateCameras \
-        OpenDataChannel SendData CloseData
+        OpenDataChannel SendData CloseData OpenPreview ClosePreview
 }
 
 # ==========================================================================
@@ -85,25 +103,36 @@ proc ::tacky::media::remote::Open {args} {
 
 proc ::tacky::media::remote::Close {} {
     variable Peer
+    variable Preview
     foreach h [array names Peer] { ClosePeer $h }
+    foreach name [array names Preview] { ClosePreview $name }
     return
 }
 
 # The page owns its devices, its mute and its camera, renders its own video
 # and answers an offer by itself. trickleIce because RTCPeerConnection does;
 # sharedCapture because a browser hands the same getUserMedia tracks (or a
-# second capture of the same device) to as many RTCPeerConnections as asked.
+# second capture of the same device) to as many RTCPeerConnections as asked;
+# preview because the page shows that camera with no pc (<MediaPreviewOpen>).
 proc ::tacky::media::remote::Capabilities {} {
     return {
         audioDevices 0 audioVolume 0 cameras 0 videoDevice 0 videoChannel 0
         autoAnswer 1 sdpSanitize 0 trickleIce 1 sharedCapture 1 dataChannel 1
-        audioCalls 1 videoCalls 1
+        audioCalls 1 videoCalls 1 preview 1
     }
 }
 
 # No opinion: a browser honours what it negotiates, and gets every codec.
 proc ::tacky::media::remote::Codecs {} {
     return {audio {} video {}}
+}
+
+# What every browser sends and decodes, under Chrome's (libwebrtc's) default
+# ids; the page negotiates its own per session (Firefox numbers them
+# differently). The map a Muji conference is announced with.
+proc ::tacky::media::remote::PayloadTypes {} {
+    return {audio {{id 111 name opus clockrate 48000 channels 2}}
+            video {{id 96 name VP8 clockrate 90000}}}
 }
 
 # ==========================================================================
@@ -208,6 +237,44 @@ proc ::tacky::media::remote::AddRemoteCandidate {h args} {
     if {![info exists Peer($h)] || ![dict get $Peer($h) opened]} return
     Event $h <MediaCandidate> -mid [dict get $opts -mid] \
         -candidate [dict get $opts -candidate]
+    return
+}
+
+# ==========================================================================
+# The self-view with no pc
+# ==========================================================================
+
+# Opening a name already open says nothing new to the page. -device-id is a
+# preference from a backend that owns devices; the page picks its own.
+proc ::tacky::media::remote::OpenPreview {name args} {
+    variable Preview
+    set opts [dict merge {-device-id "" -emit "" -room "" -participant ""} $args]
+    if {[dict get $opts -emit] eq ""} {
+        error "remote media backend: openPreview needs -emit"
+    }
+    if {[info exists Preview($name)]} return
+    set Preview($name) [dict create emit [dict get $opts -emit] \
+        room [dict get $opts -room] participant [dict get $opts -participant]]
+    PreviewEvent $name <MediaPreviewOpen>
+    return
+}
+
+proc ::tacky::media::remote::ClosePreview {name} {
+    variable Preview
+    if {![info exists Preview($name)]} return
+    PreviewEvent $name <MediaPreviewClose>
+    unset Preview($name)
+    return
+}
+
+proc ::tacky::media::remote::PreviewEvent {name event} {
+    variable Preview
+    set p $Preview($name)
+    set who {}
+    if {[dict get $p room] ne ""} {
+        lappend who -room [dict get $p room] -participant [dict get $p participant]
+    }
+    uplevel #0 [list {*}[dict get $p emit] $event -preview $name {*}$who]
     return
 }
 

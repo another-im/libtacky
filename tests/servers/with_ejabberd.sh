@@ -45,10 +45,13 @@ export XMPP_SERVER="ejabberd"
 # ejabberd@localhost is starting with status: started / ejabberd is not
 # running in that node" while its applications are still coming up, and the
 # old grep took that for ready (users were then registered against a node
-# that dropped them, now and then).
+# that dropped them, now and then). The status is read whole before it is
+# matched: under pipefail, grep -q leaving at the first line makes the second
+# one's write a SIGPIPE (podman exec answers 141), and the check never passed.
 _check_ready() {
-  timeout 20 "$CTR" exec "${CONTAINER_NAME}" \
-    ejabberdctl status 2>/dev/null | grep -q "is running in that node"
+  local status
+  status=$(timeout 20 "$CTR" exec "${CONTAINER_NAME}" ejabberdctl status 2>/dev/null) || return 1
+  [[ $status == *"is running in that node"* ]]
 }
 
 _register_user() {

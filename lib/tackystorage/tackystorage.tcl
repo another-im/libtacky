@@ -231,6 +231,15 @@ set ::tacky::storage::HISTORY_SQL {
         -- XEP-0372 mentions: a Tcl list of {begin end uri} dicts, the
         -- offsets indexing `body` (v2).
         mentions      TEXT    NOT NULL DEFAULT '',
+        -- An invitation the row is (message.tcl, "Invites"): a Tcl dict of
+        -- a group chat's (kind room) or a group call's (kind call), or ''; its
+        -- room, its XEP-0482 id and what became of it ('' pending, declined,
+        -- joined, missed, elsewhere, ended), as columns so a room's or an
+        -- invite's rows are found when it moves (INVITE_COLUMNS).
+        invite        TEXT    NOT NULL DEFAULT '',
+        invite_room   TEXT    NOT NULL DEFAULT '',
+        invite_id     TEXT    NOT NULL DEFAULT '',
+        invite_state  TEXT    NOT NULL DEFAULT '',
         PRIMARY KEY (account_id, chat_jid, timestamp)
     ) STRICT;
 
@@ -249,6 +258,7 @@ set ::tacky::storage::HISTORY_SQL {
     -- The media browser's paging order.
     CREATE INDEX IF NOT EXISTS chat_message_media
         ON chat_message (account_id, chat_jid, timestamp) WHERE media != '';
+    @INVITE_INDEX@
 
     -- Full-text index behind `search`; external content, so the triggers
     -- below are load-bearing.
@@ -376,8 +386,23 @@ set ::tacky::storage::MESSAGE_PATCH_SQL {
         PRIMARY KEY (account_id, chat_jid, alias_id)
     ) STRICT;
 }
-set ::tacky::storage::HISTORY_SQL [string map \
-    [list @MESSAGE_PATCH_SQL@ $::tacky::storage::MESSAGE_PATCH_SQL] $::tacky::storage::HISTORY_SQL]
+# chat_message's invite columns (HISTORY_SQL), added after the first v2
+# files: a fresh file gets them in HISTORY_SQL, an older v2 one in place at
+# open (Migrate), each NOT NULL with a default, so nothing needs filling in
+# and the version does not move.
+set ::tacky::storage::INVITE_COLUMNS {
+    invite       {TEXT NOT NULL DEFAULT ''}
+    invite_room  {TEXT NOT NULL DEFAULT ''}
+    invite_id    {TEXT NOT NULL DEFAULT ''}
+    invite_state {TEXT NOT NULL DEFAULT ''}
+}
+set ::tacky::storage::INVITE_INDEX {
+    CREATE INDEX IF NOT EXISTS chat_message_invite_room
+        ON chat_message (account_id, invite_room) WHERE invite_room != '';
+}
+set ::tacky::storage::HISTORY_SQL [string map [list \
+    @MESSAGE_PATCH_SQL@ $::tacky::storage::MESSAGE_PATCH_SQL \
+    @INVITE_INDEX@ $::tacky::storage::INVITE_INDEX] $::tacky::storage::HISTORY_SQL]
 
 # The steps from each version since the reset to the next, each run in the
 # transaction that writes the version it reaches.
@@ -496,6 +521,17 @@ proc ::tacky::storage::Migrate {db path} {
                                  WHERE name = $col}]} {
                 $db eval "ALTER TABLE accounts ADD COLUMN $col TEXT"
             }
+        }
+        # The invite columns (INVITE_COLUMNS), NOT NULL with a default.
+        set have [$db eval {SELECT name FROM pragma_table_info('chat_message')}]
+        variable INVITE_COLUMNS; variable INVITE_INDEX
+        $db transaction {
+            foreach {col def} $INVITE_COLUMNS {
+                if {$col ni $have} {
+                    $db eval "ALTER TABLE chat_message ADD COLUMN $col $def"
+                }
+            }
+            $db eval $INVITE_INDEX
         }
         return
     }

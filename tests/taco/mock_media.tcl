@@ -18,10 +18,16 @@ namespace eval mockmedia {
     variable Tracks   ;# pc,track -> kind
     array set Tracks {}
 
+    variable DEFAULT_PAYLOAD_TYPES {
+        audio {{id 111 name opus clockrate 48000 channels 2}}
+        video {{id 96 name VP8 clockrate 90000}}
+    }
+    variable PayloadTypes {}
+
     variable DEFAULT_CAPS {
         audioDevices 1 audioVolume 1 cameras 1 videoDevice 1 videoChannel 1
         autoAnswer 1 sdpSanitize 1 trickleIce 1 sharedCapture 1
-        audioCalls 1 videoCalls 1
+        audioCalls 1 videoCalls 1 preview 1
     }
 }
 
@@ -34,6 +40,9 @@ proc mockmedia::reset {} {
     variable Seq
     variable Tracks
     variable DEFAULT_CAPS
+    variable PayloadTypes
+    variable DEFAULT_PAYLOAD_TYPES
+    set PayloadTypes $DEFAULT_PAYLOAD_TYPES
     set Log {}
     set Fail {}
     set Caps $DEFAULT_CAPS
@@ -48,6 +57,12 @@ mockmedia::reset
 proc mockmedia::capabilities {caps} {
     variable Caps
     set Caps $caps
+}
+
+# A different payload-type map, for a caller's intersection.
+proc mockmedia::payloadTypes {pts} {
+    variable PayloadTypes
+    set PayloadTypes $pts
 }
 
 proc mockmedia::log {} {
@@ -110,6 +125,7 @@ proc mockmedia::Op {op args} {
     variable Caps
     variable Seq
     variable Tracks
+    variable PayloadTypes
 
     lappend Log [linsert $args 0 $op]
     foreach rule $Fail {
@@ -122,6 +138,7 @@ proc mockmedia::Op {op args} {
     switch -- $op {
         Capabilities { return $Caps }
         Codecs       { return {audio {} video {}} }
+        PayloadTypes { return $PayloadTypes }
         AddTrack {
             lassign $args pc track
             set opts [lrange $args 2 end]
@@ -143,6 +160,14 @@ proc mockmedia::Op {op args} {
                 lassign $args pc track
                 ::tacky::media::emit $pc videoChannel track $track \
                     direction incoming mid video channel [Channel $pc $track]
+            }
+        }
+        OpenPreview {
+            # The one camera's preview, as a sender's would be.
+            set name [lindex $args 0]
+            if {[dict get $Caps videoChannel]} {
+                ::tacky::media::emit $name videoChannel track "" \
+                    direction preview mid "" channel [Channel $name ""]
             }
         }
         EnumerateAudioDevices {

@@ -1,0 +1,194 @@
+# Unit tests for taco_calls' group-call legs (calls.tcl, "Group-call legs"):
+# a session to a participant's full JID without JMI, its <muji room/>, and
+# the admission groupcall gives an inbound one. groupcall's answer is
+# played here by a stand-in for its AcceptSession, so these test the calls
+# side alone; test_groupcall*.tcl test the two together.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+package require tacky::callshelpers
+package require tacky::mockmedia
+
+set ROOM room@muc.example.com
+set BOB bob@example.com/desk
+
+# AcceptSession's answer for the next initiate: "" refuses, hold holds, 0/1
+# admits with that video intent. Every question asked is kept.
+set ::accept_answer 0
+set ::accept_asked {}
+
+set leg_env [tacky_env -mock conn -capture-emit 1 -taco-client {
+    -host test.example.com -port 5222
+    -username user -password pass -resource res
+    -taco ::tacky
+} -bound-jid user@test.example.com/res -extra-setup {
+    mockmedia::reset
+    ::tacky::media open mock
+    set ::accept_answer 0
+    set ::accept_asked {}
+    rename ::c.groupcall ::c.groupcall.real
+    proc ::c.groupcall {method args} {
+        if {$method eq "AcceptSession"} {
+            lappend ::accept_asked $args
+            return $::accept_answer
+        }
+        ::c.groupcall.real $method {*}$args
+    }
+} -extra-cleanup {
+    catch {rename ::c.groupcall {}}
+    catch {rename ::c.groupcall.real ::c.groupcall}
+}]
+
+proc leg_offer_sdp {} {
+    return "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:111 opus/48000/2\r\na=ice-ufrag:abc\r\na=ice-pwd:xyzxyzxyzxyz\r\na=fingerprint:sha-256 AA:BB\r\na=setup:actpass\r\na=mid:audio\r\na=sendrecv\r\n"
+}
+
+# Answer the XEP-0215 request a new leg makes, so its pc comes up.
+proc leg_answer_extdisco {} {
+    set id ""
+    foreach w [c.conn get_written] {
+        if {[dict get $w tag] ne "iq"} continue
+        set child [lindex [dict get $w children] 0]
+        if {$child ne "" && [dict get $child tag] eq "services"} {
+            set id [xsearch $w -get @id]
+        }
+    }
+    if {$id eq ""} { error "no extdisco request was written" }
+    c.conn feed [j iq -type result -from test.example.com \
+        -to user@test.example.com -id $id {
+        j services -ns urn:xmpp:extdisco:2
+    }]
+}
+
+proc leg_initiate {sid from {room ""} {id si1}} {
+    j iq -type set -from $from -to user@test.example.com/res -id $id {
+        j jingle -ns urn:xmpp:jingle:1 -action session-initiate -sid $sid \
+            -initiator $from {
+            if {$room ne ""} { j muji -ns urn:xmpp:jingle:muji:0 -room $room }
+            j content -creator initiator -name audio {
+                j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio {
+                    j payload-type -id 111 -name opus -clockrate 48000 -channels 2
+                }
+                j transport -ns urn:xmpp:jingle:transports:ice-udp:1 \
+                    -ufrag abc -pwd xyzxyzxyzxyz {
+                    j fingerprint -ns urn:xmpp:jingle:apps:dtls:0 \
+                        -hash sha-256 -setup actpass -body AA:BB
+                }
+            }
+        }
+    }
+}
+
+proc leg_transport_info {sid from {id ti1}} {
+    j iq -type set -from $from -to user@test.example.com/res -id $id {
+        j jingle -ns urn:xmpp:jingle:1 -action transport-info -sid $sid {
+            j content -creator initiator -name audio {
+                j transport -ns urn:xmpp:jingle:transports:ice-udp:1 \
+                    -ufrag abc -pwd xyzxyzxyzxyz {
+                    j candidate -foundation 1 -component 1 -protocol udp \
+                        -priority 2122260223 -ip 192.0.2.9 -port 9 -type host
+                }
+            }
+        }
+    }
+}
+
+# The answer we wrote to the IQ with $id: {type condition}, "" if none.
+proc leg_answer {id} {
+    foreach w [c.conn get_written] {
+        if {[dict get $w tag] eq "iq" && [xsearch $w -get @id] eq $id
+                && [xsearch $w -get @type] in {result error}} {
+            return [list [xsearch $w -get @type] \
+                [xsearch $w error * -ns urn:ietf:params:xml:ns:xmpp-stanzas -get tag]]
+        }
+    }
+    return ""
+}
+
+proc leg_event_names {} { lmap e [calls_events] { lindex $e 0 } }
+
+test calls-group-leg-initiate-carries-muji {a group leg goes to the participant's full JID with no JMI, its initiate naming the room} \
+    {*}$leg_env -body {
+        set sid [c.calls StartGroupSession -room $ROOM -peer $BOB]
+        set jmi [llength [lmap w [c.conn get_written] {
+            if {[dict get $w tag] ne "message"} continue; set w}]]
+        leg_answer_extdisco
+        set pc [lindex [lindex [mockmedia::calls CreatePeer] 0] 0]
+        set opts [lrange [lindex [mockmedia::calls CreatePeer] 0] 1 end]
+        mockmedia::drive localDescription $pc [leg_offer_sdp] offer
+        set w [calls_last_iq]
+        set jingle [xsearch $w jingle -ns urn:xmpp:jingle:1 -get node]
+        list $jmi [xsearch $w -get @to] [xsearch $jingle -get @action] \
+            [dict get [lindex [dict get $jingle children] 0] tag] \
+            [xsearch $jingle muji -ns urn:xmpp:jingle:muji:0 -get @room] \
+            [dict get $opts -room] [dict get $opts -participant] \
+            [dict get [lindex [c.calls list] 0] group] [leg_event_names]
+    } -result [list 0 $BOB session-initiate muji $ROOM $ROOM $BOB $ROOM {}]
+
+test calls-group-leg-needs-a-full-jid {a group leg to a bare JID is refused} \
+    {*}$leg_env -body {
+        list [catch {c.calls StartGroupSession -room $ROOM -peer bob@example.com}] \
+            [llength [c.calls list]]
+    } -result {1 0}
+
+test calls-group-leg-inbound-admitted {an initiate naming a call groupcall admits becomes a callee leg, without ringing} \
+    {*}$leg_env -body {
+        set ::accept_answer 1
+        c.conn feed [leg_initiate bob-sid $BOB $ROOM]
+        set row [lindex [c.calls list] 0]
+        list [leg_answer si1] [lindex $::accept_asked 0] \
+            [dict get $row group] [dict get $row direction] [dict get $row video_local] \
+            [leg_event_names]
+    } -result [list {result {}} [list -room $ROOM -peer $BOB -sid bob-sid -video 0] \
+        $ROOM incoming 1 {}]
+
+test calls-group-leg-inbound-refused {an initiate groupcall refuses, or one naming no room, is an unknown session} \
+    {*}$leg_env -body {
+        set ::accept_answer ""
+        c.conn feed [leg_initiate bob-sid $BOB $ROOM si1]
+        c.conn feed [leg_initiate bob-sid2 $BOB "" si2]
+        list [leg_answer si1] [leg_answer si2] [llength $::accept_asked] [llength [c.calls list]]
+    } -result {{error item-not-found} {error item-not-found} 1 0}
+
+test calls-group-leg-held-then-taken-up {a held initiate waits unanswered with its sender's candidates, and is taken up whole} \
+    {*}$leg_env -body {
+        set ::accept_answer hold
+        c.conn feed [leg_initiate bob-sid $BOB $ROOM si1]
+        c.conn feed [leg_transport_info bob-sid $BOB ti1]
+        set before [list [leg_answer si1] [leg_answer ti1] [llength [c.calls list]]]
+        set ::accept_answer 0
+        c.calls ResumeHeld bob-sid
+        leg_answer_extdisco
+        list $before [leg_answer si1] [leg_answer ti1] \
+            [llength [mockmedia::calls AddRemoteCandidate]]
+    } -result {{{} {} 0} {result {}} {result {}} 1}
+
+test calls-group-leg-held-then-refused {a held initiate refused is answered as an unknown session, its candidates too} \
+    {*}$leg_env -body {
+        set ::accept_answer hold
+        c.conn feed [leg_initiate bob-sid $BOB $ROOM si1]
+        c.conn feed [leg_transport_info bob-sid $BOB ti1]
+        c.calls RefuseHeld bob-sid
+        list [leg_answer si1] [leg_answer ti1] [llength [c.calls list]]
+    } -result {{error item-not-found} {error item-not-found} 0}
+
+test calls-group-leg-held-ignores-others {another sender's stanza for a held sid is not kept with it} \
+    {*}$leg_env -body {
+        set ::accept_answer hold
+        c.conn feed [leg_initiate bob-sid $BOB $ROOM si1]
+        c.conn feed [leg_transport_info bob-sid mallory@example.com/x ti1]
+        leg_answer ti1
+    } -result {error item-not-found}
+
+test calls-group-leg-ends-quietly {a leg that ends leaves no call row and sends no JMI finish} \
+    {*}$leg_env -body {
+        set ::accept_answer 0
+        c.conn feed [leg_initiate bob-sid $BOB $ROOM]
+        leg_answer_extdisco
+        c.conn clear
+        c.calls hangup -sid bob-sid
+        set kinds [lmap w [c.conn get_written] {dict get $w tag}]
+        set db [[c store] db]
+        list $kinds [leg_event_names] \
+            [$db onecolumn {SELECT count(*) FROM chat_message WHERE kind='message'}]
+    } -result {iq <Ended> 0}

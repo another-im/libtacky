@@ -124,9 +124,28 @@
 # secret: the propose goes to the bare JID, so all of the peer's
 # resources and every server on the path see it.
 #
+# Group-call legs: taco_groupcall (XEP-0272 Muji) runs one session per
+# pair of participants through this module. A leg skips JMI -- the room's
+# presence is the ring -- and goes to the participant's real full JID; it
+# carries `group`, the room's bare JID: its session-initiate gets a <muji
+# room/>, and its pc is created with -room and -participant (media_remote's
+# and media_host's events name them). An inbound session-initiate with a
+# <muji room/> for a sid we do not hold is not refused out of hand:
+# groupcall's AcceptSession admits it (a callee leg in `proceeded`, as a
+# JMI-accepted call would be), refuses it (item-not-found, as for any
+# unknown sid), or holds it (HeldInitiates) until the participant's presence
+# settles it, ResumeHeld or RefuseHeld; what the same sender sends for that
+# sid meanwhile waits with it. Legs emit no <Outgoing>/<Incoming>, send no
+# JMI <finish/> and leave no call row in any chat: the media events are the
+# same, and groupcall reports the call.
+#
+#   $client calls StartGroupSession -room $room -peer $fullJid ?-video 0|1?  ;# -> sid
+#   $client calls LegState $sid   ;# {initiator accepted state jingle}, "" if gone
+#
 # Per-call state ([dict get $Calls $sid] dict):
 #   peer       : remote JID (bare until proceeded, then full)
 #   initiator  : 1 for caller, 0 for callee
+#   group      : the room of a group-call leg, "" for a one-to-one call
 #   state      : proposed|ringing|proceeded|new|connecting|active|ended|failed
 #   peer_ringing : 1 once a peer device answered <ringing> (caller side);
 #     a field, not a state, because the state machine does not move for it
@@ -209,6 +228,11 @@ snit::type taco_calls {
     # a handful, so anything past this is not worth keeping.
     typevariable MAX_PENDING_CANDIDATES 64
 
+    # How long ICE may stay disconnected before we warn. A peer hanging up
+    # closes its side first, and its session-terminate lands inside this;
+    # ICE that recovers by itself does too.
+    typevariable DISCONNECT_GRACE_MS 2000
+
     # Every action XEP-0166 §7.2 defines; anything else is bad-request.
     typevariable JINGLE_ACTIONS {
         content-accept content-add content-modify content-reject
@@ -231,6 +255,12 @@ snit::type taco_calls {
     variable client
     variable Calls           ;# sid -> dict (see file header)
     variable SdpErrors       ;# sid -> reason, see TakeSdpError
+    # sid -> {from initiate {stanza jingle} rest {stanza ...}}: a group-call
+    # initiate groupcall holds (file header, "Group-call legs"), and what its
+    # sender sent for the same sid since.
+    variable HeldInitiates [dict create]
+    # How much of one held sid is kept beside its initiate.
+    typevariable MAX_HELD_STANZAS 64
 
     constructor args {
         $self configurelist $args
@@ -295,9 +325,10 @@ snit::type taco_calls {
     # answered_ts  : when media connected, "" until then; what the logged
     #                duration is measured from
     # ring_timer   : the `after` token of the unanswered-call timeout
-    method NewCallDict {peer initiator state wantVideo} {
+    method NewCallDict {peer initiator state wantVideo {group ""}} {
         return [dict create \
             peer $peer initiator $initiator state $state peer_ringing 0 \
+            group $group \
             pc -1 track -1 jingle 0 accepted 0 contents {} \
             local_ice {} remote_ice {} remote_jingle "" restarting 0 \
             pending_fingerprints "" \
@@ -308,6 +339,33 @@ snit::type taco_calls {
             omemo_device "" encryption none omemo_fingerprint "" omemo_trust "" \
             dtls_local "" dtls_remote "" sas {} \
             started_ts [clock microseconds] answered_ts "" ring_timer ""]
+    }
+
+    # One leg of a group call, from us to a participant's real full JID. No
+    # JMI: the peer announced itself in the room, so this goes straight to
+    # the ICE servers, the media and the session-initiate. Returns the sid.
+    method StartGroupSession {args} {
+        array set opts {-room "" -peer "" -video 0}
+        array set opts $args
+        if {![jid valid $opts(-room)] || ![jid valid $opts(-peer)]
+                || [jid resource $opts(-peer)] eq ""} {
+            error "StartGroupSession: -room must be a room and -peer a full JID"
+        }
+        set sid [$self NewSid]
+        dict set Calls $sid [$self NewCallDict $opts(-peer) 1 proceeded \
+            [expr {$opts(-video) ? 1 : 0}] [jid norm [jid bare $opts(-room)]]]
+        $self ArmSetupTimer $sid
+        $client extdisco fetch -command [mymethod StartOutgoingMedia $sid]
+        return $sid
+    }
+
+    # What groupcall needs of a leg to settle crossing initiates.
+    method LegState {sid} {
+        if {![dict exists $Calls $sid]} { return "" }
+        set call [dict get $Calls $sid]
+        return [dict create initiator [dict get $call initiator] \
+            accepted [dict get $call accepted] state [dict get $call state] \
+            jingle [dict get $call jingle]]
     }
 
     # =====================================================================
@@ -354,11 +412,15 @@ snit::type taco_calls {
         # archive -- knows the call ended, whoever tore it down. A call
         # another device of ours took is that device's to finish.
         if {[dict get $call jingle] && $outcome ne "other_device"
+                && [dict get $call group] eq ""
                 && [jid resource [dict get $call peer]] ne ""} {
             set why [expr {$outcome eq "failed" ? "connectivity-error" : "success"}]
             $client write [$self BuildJmiMessage [dict get $call peer] finish $sid 0 0 $why]
         }
         $self Cleanup $sid
+        # A group call's leg is one of many, and the call is groupcall's to
+        # report: no row in the participant's chat.
+        if {[dict get $call group] ne ""} return
         if {[catch {$client message log_call -chat [jid bare [dict get $call peer]] \
                 -call $record} err]} {
             jlog warn "call $sid not logged: $err"
@@ -507,6 +569,7 @@ snit::type taco_calls {
                 direction    $direction \
                 state        [dict get $call state] \
                 peer_ringing [dict get $call peer_ringing] \
+                group        [dict get $call group] \
                 video_local  [dict get $call video_local] \
                 video_remote [dict get $call video_remote] \
                 held         [dict get $call held] \
@@ -854,10 +917,17 @@ snit::type taco_calls {
         # -sid, -emit and -video are for the remote backend, whose events
         # go out on this client's `calls` module under the call's sid; the
         # others ignore them (media.tcl, createPeer).
+        # A group-call leg also names its room and participant, which the
+        # page and the app use to share one capture between a room's legs.
+        set group {}
+        if {[dict get $Calls $sid group] ne ""} {
+            set group [list -room [dict get $Calls $sid group] \
+                -participant [dict get $Calls $sid peer]]
+        }
         ::tacky::media createPeer $pc \
             -command [mymethod OnMediaEvent $sid] -ice-servers $iceServers \
             -sid $sid -emit [list $client emit calls] \
-            -video [dict get $Calls $sid video_local]
+            -video [dict get $Calls $sid video_local] {*}$group
         return $pc
     }
 
@@ -1020,6 +1090,11 @@ snit::type taco_calls {
             dict set jingle attrs action session-initiate
             dict set jingle attrs sid $sid
             dict set jingle attrs initiator $me
+            if {[dict get $call group] ne ""} {
+                # XEP-0272: a session of a Muji conference says which.
+                dict set jingle children [linsert [dict get $jingle children] 0 \
+                    [j muji -ns urn:xmpp:jingle:muji:0 -room [dict get $call group]]]
+            }
         } elseif {$sdpType eq "answer"} {
             dict set jingle attrs action session-accept
             dict set jingle attrs sid $sid
@@ -1264,12 +1339,17 @@ snit::type taco_calls {
     # emitted from the JMI handlers, not from here.
     method OnPcState {sid state} {
         # ICE lost consent. The backend recovers or moves on to failed by
-        # itself, so warn and leave the call running.
+        # itself, so warn if it lasts (DISCONNECT_GRACE_MS) and leave the
+        # call running. Any other state, or the call ending, takes the
+        # warning back before it is said.
         if {$state eq "disconnected"} {
-            $client emit calls <Warning> -sid $sid \
-                -reason "media path interrupted"
+            if {![dict exists $Calls $sid disconnect_timer]} {
+                dict set Calls $sid disconnect_timer \
+                    [after $DISCONNECT_GRACE_MS [mymethod WarnInterrupted $sid]]
+            }
             return
         }
+        $self CancelInterrupted $sid
         set mapped [$self MapPcState $state]
         if {$mapped eq ""} return
         dict set Calls $sid state $mapped
@@ -1293,6 +1373,18 @@ snit::type taco_calls {
                 $self Finish $sid failed "media path failed (ICE/DTLS)" Failed
             }
         }
+    }
+
+    method WarnInterrupted {sid} {
+        if {![dict exists $Calls $sid disconnect_timer]} return
+        dict unset Calls $sid disconnect_timer
+        $client emit calls <Warning> -sid $sid -reason "media path interrupted"
+    }
+
+    method CancelInterrupted {sid} {
+        if {![dict exists $Calls $sid disconnect_timer]} return
+        after cancel [dict get $Calls $sid disconnect_timer]
+        dict unset Calls $sid disconnect_timer
     }
 
     method MapPcState {state} {
@@ -1358,6 +1450,13 @@ snit::type taco_calls {
         set reason [dict get $ev reason]
         switch -- $op {
             setRemoteDescription {
+                # Advisory: the description was applied, but something
+                # beside it was not (webrtc: an offered line it has no
+                # track to send on). The call goes on, receiving there.
+                if {[dict exists $ev fatal] && ![dict get $ev fatal]} {
+                    $client emit calls <Warning> -sid $sid -reason $reason
+                    return
+                }
                 # Recorded for the handler that issued it: with a backend
                 # that reports synchronously it is still on the stack and
                 # can answer the IQ accordingly.
@@ -1789,6 +1888,18 @@ snit::type taco_calls {
             return
         }
 
+        # A held group-call initiate's sender says more about that sid: it
+        # waits with the initiate (ResumeHeld), so no candidate is lost.
+        if {[dict exists $HeldInitiates $sid]
+                && [jid valid $from] && [jid norm $from] eq [dict get $HeldInitiates $sid from]
+                && $action ne "session-initiate"} {
+            if {[llength [dict get $HeldInitiates $sid rest]] >= $MAX_HELD_STANZAS} {
+                $self IqError $stanza resource-constraint
+                return
+            }
+            dict with HeldInitiates $sid { lappend rest $stanza }
+            return
+        }
         if {$action eq "session-initiate"} {
             $self HandleSessionInitiate $stanza $jingle $sid $from
             return
@@ -2137,13 +2248,20 @@ snit::type taco_calls {
             # with the higher sid, i;octet, loses to ours. The lower one
             # would win by the XEP, but a session nobody here agreed to
             # ring is still not one (JMI above), so it is unknown-session
-            # like any other.
+            # like any other -- unless it is a group call's leg, which
+            # groupcall admits, refuses or holds (OpenGroupLeg).
             if {[$self CrossesOurInitiate $sid $from]} {
                 $self IqError $stanza tie-break
                 return
             }
-            $self IqError $stanza unknown-session
-            return
+            switch -- [$self OpenGroupLeg $stanza $jingle $sid $from] {
+                held   { return }
+                opened {}
+                default {
+                    $self IqError $stanza unknown-session
+                    return
+                }
+            }
         }
         set call [dict get $Calls $sid]
         # Our own call's sid coming back as an initiate: in a session the
@@ -2544,6 +2662,60 @@ snit::type taco_calls {
     # Helpers
     # =========================================================================
 
+    # A session-initiate carrying <muji room/>, for a sid we do not hold:
+    # groupcall says whether its sender is a participant of that room's
+    # call with no leg to us yet. `opened`: a callee leg in `proceeded` now
+    # exists, and the normal path takes it from there; `held`: the IQ waits
+    # (ResumeHeld / RefuseHeld); anything else refuses it.
+    method OpenGroupLeg {stanza jingle sid from} {
+        set room [xsearch $jingle muji -ns urn:xmpp:jingle:muji:0 -get @room]
+        if {$room eq "" || ![jid valid $room] || $sid eq ""
+                || [dict exists $Calls $sid] || [dict exists $HeldInitiates $sid]
+                || ![jid valid $from] || [jid resource $from] eq ""} { return "" }
+        set hasVideo 0
+        xsearch $jingle content -script content {
+            set d [xsearch $content description \
+                -ns urn:xmpp:jingle:apps:rtp:1 -get node]
+            if {$d ne "" && [xsearch $d -get @media] eq "video"} { set hasVideo 1 }
+        }
+        if {[catch {$client groupcall AcceptSession \
+                -room $room -peer $from -sid $sid -video $hasVideo} answer]} {
+            jlog warn "group-call initiate from $from (sid=$sid): $answer"
+            return ""
+        }
+        if {$answer eq "hold"} {
+            dict set HeldInitiates $sid [dict create from [jid norm $from] \
+                initiate [list $stanza $jingle] rest {}]
+            return held
+        }
+        if {$answer eq ""} { return "" }
+        dict set Calls $sid [$self NewCallDict $from 0 proceeded \
+            [expr {$answer ? 1 : 0}] [jid norm [jid bare $room]]]
+        dict set Calls $sid video_remote $hasVideo
+        $self ArmSetupTimer $sid
+        return opened
+    }
+
+    # groupcall settled a held initiate: taken up again, as if it had just
+    # arrived, then whatever its sender sent meanwhile.
+    method ResumeHeld {sid} {
+        if {![dict exists $HeldInitiates $sid]} return
+        set held [dict get $HeldInitiates $sid]
+        dict unset HeldInitiates $sid
+        lassign [dict get $held initiate] stanza jingle
+        $self HandleSessionInitiate $stanza $jingle $sid [xsearch $stanza -get @from]
+        foreach later [dict get $held rest] { $self OnJingleIq $later }
+    }
+
+    # ... or refused: the initiate as an unknown sid, and the rest with it.
+    method RefuseHeld {sid} {
+        if {![dict exists $HeldInitiates $sid]} return
+        set held [dict get $HeldInitiates $sid]
+        dict unset HeldInitiates $sid
+        $self IqError [lindex [dict get $held initiate] 0] unknown-session
+        foreach later [dict get $held rest] { $self IqError $later unknown-session }
+    }
+
     # The shared codec filter (jingle_filter_codecs), kept as a method
     # because the suites call it by this name.
     method FilterCodecs {jingle} {
@@ -2636,6 +2808,7 @@ snit::type taco_calls {
         if {![dict exists $Calls $sid]} return
         set timer [dict get $Calls $sid ring_timer]
         if {$timer ne ""} { after cancel $timer }
+        $self CancelInterrupted $sid
         dict unset Calls $sid
     }
 

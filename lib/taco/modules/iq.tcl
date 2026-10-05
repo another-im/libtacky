@@ -195,6 +195,13 @@ snit::type iq {
         }
     }
 
+    # Whether a stream is up now: a request made now is answered, rather
+    # than held for a stream that may be a while coming (groupcall gives up
+    # a call it would otherwise start into nothing).
+    method IsLive {} {
+        return [expr {$Live eq "1"}]
+    }
+
     method ArmTimer {key} {
         $self CancelTimer $key
         if {$Live eq "held"} return

@@ -627,6 +627,19 @@ test media-offer-rejected-fails-and-terminates \
             [xsearch $jingle reason * -get tag]
     } -result {{<Failed> -sid tk-m6 -outcome failed -direction in -duration_ms 0 -video 0 -reason {remote offer rejected: invalid state}} 0 session-terminate tk-m6 general-error}
 
+test media-offer-advisory-error-warns-and-the-call-goes-on \
+    {a non-fatal setRemoteDescription error (an offered line the backend cannot send on) warns and keeps the call} \
+    {*}$media_env -body {
+        media_callee tk-m6a
+        set pc [dict get [dict get [calls_state] tk-m6a] pc]
+        ::tacky::media::emit $pc error op setRemoteDescription \
+            reason "no video sent on 1: video track could not be created" fatal 0
+        list \
+            [lindex [calls_events] end] \
+            [dict exists [calls_state] tk-m6a] \
+            [llength [c.conn get_written]]
+    } -result {{<Warning> -sid tk-m6a -reason {no video sent on 1: video track could not be created}} 1 0}
+
 test media-buffered-candidate-rejected-is-skipped \
     {a rejected buffered candidate is skipped, not fatal to the call} \
     {*}$media_env -body {

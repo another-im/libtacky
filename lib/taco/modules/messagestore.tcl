@@ -84,6 +84,11 @@ snit::type taco_messagestore {
     # Optional: the client whose bus hears messagestore:<Inserted> after every
     # `store` that added rows. The chats module keeps its recency order from it.
     option -client -default "" -readonly yes
+    # Optional: the command prefix that turns an invite row into its content
+    # ({*}$cmd $row -> the content dict), message.tcl's InviteContent: what
+    # an invite's state reads (the room's bookmark, the call's liveness) is
+    # the client's, not the store's. Unset, an invite reads as text.
+    option -invitecmd -default ""
 
     variable store ""
     variable account ""
@@ -108,7 +113,8 @@ snit::type taco_messagestore {
         return {timestamp chat_jid from_jid from_resource body server_id own_id
                 origin_id occupant_id edited_ts retracted reply_id reply_to raw_xml
                 kind server_status remote_status encryption sender_fp fail_reason
-                mentions_me attachments call forward thread thread_parent media mentions}
+                mentions_me attachments call forward thread thread_parent media mentions
+                invite invite_room invite_id invite_state}
     }
     proc Sql {text} {
         string map [list COLS [join [Cols] ", "]] $text
@@ -278,12 +284,14 @@ snit::type taco_messagestore {
                             from_jid, from_resource, body, server_id, own_id, origin_id,
                             occupant_id, reply_id, reply_to, raw_xml, server_status,
                             encryption, sender_fp, fail_reason, mentions_me, attachments,
-                            call, forward, thread, thread_parent, media, mentions)
+                            call, forward, thread, thread_parent, media, mentions,
+                            invite, invite_room, invite_id, invite_state)
                         VALUES ($account, $ts, $jid, $from_jid, $from_resource, $body,
                             $server_id, $own_id, $origin_id, $occupant_id, $reply_id,
                             $reply_to, $raw_xml, $server_status, $encryption, $sender_fp,
                             $fail_reason, $mentions_me, $attachments, $call, $forward,
-                            $thread, $thread_parent, $media, $mentions)}
+                            $thread, $thread_parent, $media, $mentions,
+                            $invite, $invite_room, $invite_id, $invite_state)}
                 }
                 set prevTs $ts
                 lappend inserted $ts
@@ -307,9 +315,14 @@ snit::type taco_messagestore {
                      chat_jid [dict get $m chat_jid]]
         foreach k {from_jid from_resource body server_id own_id origin_id occupant_id
                    reply_id reply_to raw_xml server_status encryption sender_fp
-                   fail_reason attachments call forward thread thread_parent media mentions} {
+                   fail_reason attachments call forward thread thread_parent media mentions
+                   invite invite_state} {
             dict set row $k [dict getdef $m $k ""]
         }
+        # An invite's room and id are the dict's, kept beside it as columns.
+        set inv [dict get $row invite]
+        dict set row invite_room [expr {$inv eq "" ? "" : [dict getdef $inv room ""]}]
+        dict set row invite_id [expr {$inv eq "" ? "" : [dict getdef $inv id ""]}]
         # The media-kinds set (MEDIA.md §3) is derived here, once, from what
         # the row carries, so no caller that builds a message dict has to
         # know the column exists; a caller that computed it itself is
@@ -1206,6 +1219,89 @@ snit::type taco_messagestore {
         return $n
     }
 
+    # --- Invites ----------------------------------------------------------
+    # A row that is an invitation (message.tcl, "Invites") keeps the invite
+    # dict, its room and id, and what became of it (invite_state: '' while
+    # pending). A room's own membership is not stored: a group chat invite
+    # reads `joined` from its bookmark (message.tcl InviteContent).
+
+    # The invite stored at $ts in $chatJid as {invite state}, or "" when that
+    # row is none.
+    method inviteAt {chatJid ts} {
+        set ts [Int $ts]
+        set found ""
+        $db eval {SELECT invite, invite_state FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
+              AND kind='message' AND invite != ''} r {
+            set found [dict create invite $r(invite) state $r(invite_state)]
+        }
+        return $found
+    }
+
+    method setInviteState {chatJid ts state} {
+        set ts [Int $ts]
+        $db eval {UPDATE chat_message SET invite_state=$state
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
+              AND invite != ''}
+    }
+
+    # Every invite of $kind (room or call) to $room, wherever it sits, as
+    # {chat_jid ts}, oldest first.
+    method invitesToRoom {room {kind ""}} {
+        set out {}
+        $db eval {SELECT chat_jid, timestamp, invite FROM chat_message
+            WHERE account_id=$account AND invite_room=$room AND kind='message'
+            ORDER BY timestamp} r {
+            if {$kind ne "" && [dict getdef $r(invite) kind ""] ne $kind} continue
+            lappend out [list $r(chat_jid) $r(timestamp)]
+        }
+        return $out
+    }
+
+    # The rows of $chatJid carrying the call invite $id, as {ts state room}.
+    method invitesById {chatJid id} {
+        set out {}
+        $db eval {SELECT timestamp, invite_state, invite_room FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND invite_id=$id
+              AND invite_id != '' AND kind='message'} r {
+            lappend out [list $r(timestamp) $r(invite_state) $r(invite_room)]
+        }
+        return $out
+    }
+
+    # The newest invite of $kind in $chatJid, as {ts room}, or "".
+    method newestInvite {chatJid kind} {
+        set found ""
+        $db eval {SELECT timestamp, invite_room, invite FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND invite_room != ''
+              AND kind='message' ORDER BY timestamp DESC} r {
+            if {[dict getdef $r(invite) kind ""] ne $kind} continue
+            set found [list $r(timestamp) $r(invite_room)]
+            break
+        }
+        return $found
+    }
+
+    # Whether $chatJid holds a group chat invite not yet turned down.
+    method pendingInvite {chatJid} {
+        foreach inv [$db eval {SELECT invite FROM chat_message
+                WHERE account_id=$account AND chat_jid=$chatJid
+                  AND kind='message' AND invite != '' AND invite_state = ''}] {
+            if {[dict getdef $inv kind ""] eq "room"} { return 1 }
+        }
+        return 0
+    }
+
+    # Whether everything $chatJid holds is invitations turned down: a room
+    # we were only ever invited to, and said no.
+    method onlyDeclinedInvites {chatJid} {
+        expr {[Exists $db {SELECT 1 FROM chat_message
+                  WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'}]
+              && ![Exists $db {SELECT 1 FROM chat_message
+                  WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+                    AND (invite = '' OR invite_state != 'declined')}]}
+    }
+
     # Logged calls across every chat, newest first; $before "" for the newest
     # page, else the stamp to page back from.
     method callRows {limit {before ""}} {
@@ -1471,6 +1567,8 @@ snit::type taco_messagestore {
                 set content [dict create type media \
                     attachments $atts \
                     caption [attachment_caption [dict get $d body] $atts]]
+            } elseif {[dict get $d invite] ne "" && $options(-invitecmd) ne ""} {
+                set content [{*}$options(-invitecmd) $d]
             } else {
                 set content [dict create type text body [dict get $d body]]
             }
@@ -1492,7 +1590,8 @@ snit::type taco_messagestore {
         } else {
             dict unset d mentions
         }
-        foreach k {body caption attachments mentions_me kind call forward unstyled} { dict unset d $k }
+        foreach k {body caption attachments mentions_me kind call forward unstyled
+                   invite invite_room invite_id invite_state} { dict unset d $k }
         set reactions [$self reactionsForMessage \
             [dict get $d chat_jid] [dict get $d timestamp]]
         if {[dict size $reactions] > 0} {

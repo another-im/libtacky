@@ -1395,6 +1395,77 @@ test message-catchup-floor-sweeps-undeduped-chat \
                 bob@example.com]]
     } -result {alice 0 bob 1}
 
+# A room-relayed invite as the account archive holds it: from the room's bare
+# JID, with the person who asked inside <invite>.
+proc mam_invite_result {id {kind invite}} {
+    j result -ns urn:xmpp:mam:2 -id $id -queryid "" {
+        j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp 2024-01-01T00:00:00Z
+            j message -from room@muc.example.com -to $::acc {
+                j x -ns http://jabber.org/protocol/muc#user {
+                    j $kind -from alice@example.com/phone
+                }
+                j x -ns jabber:x:conference -jid room@muc.example.com
+                j body -body "alice invites you to the room room@muc.example.com"
+            }
+        }
+    }
+}
+
+# Filed by its sender, a relayed invite in the archive became a 1:1 chat
+# with the room, beside the room's real `?join` chat.
+test message-catchup-invite-to-room \
+    {catch-up files a relayed invite in the room's ?join chat, read as the room's} \
+    {*}$msg_common \
+    -body {
+        msg_catchup [dict create messages [list [mam_invite_result arch-inv]] \
+            complete 1]
+        set m [lindex [msg_store_latest room@muc.example.com?join] end]
+        list [dict get $m content type] [dict get $m content inviter] \
+             [llength [msg_store_latest room@muc.example.com]] \
+             [llength [msg_store_latest alice@example.com]]
+    } -result {invite alice@example.com 0 0}
+
+test message-invite-live-then-catchup {an invite seen live and in catch-up is one row} \
+    {*}$msg_common \
+    -body {
+        $::_client conn feed [j message -from room@muc.example.com -to $acc {
+            j stanza-id -ns urn:xmpp:sid:0 -by $::acc -id arch-inv
+            j x -ns http://jabber.org/protocol/muc#user {
+                j invite -from alice@example.com/phone
+            }
+            j body -body "alice invites you to the room room@muc.example.com"
+        }]
+        msg_catchup [dict create messages [list [mam_invite_result arch-inv]] \
+            complete 1]
+        llength [msg_store_latest room@muc.example.com?join]
+    } -result 1
+
+# Live, muc takes a relayed invite only from a room we know or the stranger
+# rule admits; the archive's copy meets the same rule (review MEDIUM-6).
+test message-catchup-invite-meets-the-stranger-rule \
+    {catch-up drops a relayed invite from a room live would have refused, and keeps one from a room we know} \
+    {*}$msg_common \
+    -body {
+        tacky setting set -key messages_from_strangers -value 0
+        try {
+            msg_catchup [dict create messages [list [mam_invite_result arch-a]] complete 1]
+            set stranger [llength [msg_store_latest room@muc.example.com?join]]
+            $::_client bookmarks Put [dict create jid room@muc.example.com name "" \
+                autojoin 0 nick me password "" extensions ""]
+            msg_catchup [dict create messages [list [mam_invite_result arch-b]] complete 1]
+            list $stranger [llength [msg_store_latest room@muc.example.com?join]]
+        } finally { tacky setting set -key messages_from_strangers -value 1 }
+    } -result {0 1}
+
+test message-catchup-decline-dropped {catch-up drops a relayed decline} \
+    {*}$msg_common \
+    -body {
+        msg_catchup [dict create messages \
+            [list [mam_invite_result arch-dec decline]] complete 1]
+        llength [$::_client message messagestore rows]
+    } -result 0
+
 # notify alerts off <CatchupDone>, so a run that emitted per page would alert
 # on page one and alert again on page two for the same chat.
 test message-catchup-pages-settle-once \

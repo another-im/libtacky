@@ -51,6 +51,12 @@ snit::type taco_chats {
         }
     }
 
+    # A chat whose history was dropped whole (muc decline_invite): a message
+    # arriving later is new again, whatever its timestamp.
+    method Forget {chatJid} {
+        dict unset MaxTimestamps $chatJid
+    }
+
     method OnMessage {chat_jid timestamp} {
         # Skip backfill: only emit for genuinely new messages
         if {[dict exists $MaxTimestamps $chat_jid] &&

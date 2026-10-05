@@ -172,7 +172,8 @@ snit::type taco_message {
         $self configurelist $args
         set client $options(-client)
         install messagestore using taco_messagestore $self.messagestore \
-            -store [$client store] -account [$client account_id] -client $client
+            -store [$client store] -account [$client account_id] -client $client \
+            -invitecmd [mymethod InviteContent]
         array set PendingRetry {}
         array set ActiveTags {}
         set CatchupInFlight [dict create]
@@ -450,6 +451,7 @@ snit::type taco_message {
 
     method OnBookmarksChanged {args} {
         set BookmarksSeen 1
+        $self OnRoomMembership {*}$args
         if {$FirstWalkTimer eq ""} return
         after cancel $FirstWalkTimer
         $self StartFirstWalk
@@ -789,6 +791,20 @@ snit::type taco_message {
                     set ownRow 1
                 } else {
                     set chatJid [$self PeerChat [xsearch $msgNode -get @from] $msgNode]
+                    # A room-relayed invite goes to the room's chat, as live,
+                    # and only where live would have taken it: from a room
+                    # we know or the stranger rule admits (muc's
+                    # RoomKnownOrAdmitted). One live would have asked the
+                    # room about (VetInvite) is not asked now, and dropped.
+                    set inviteChat [$self InviteChat $msgNode]
+                    if {$inviteChat ne ""} {
+                        if {![$client muc RoomKnownOrAdmitted \
+                                [xsearch $msgNode -get @from] $msgNode]} {
+                            jlog debug "MAM: relayed invite from [xsearch $msgNode -get @from] dropped by the stranger rule"
+                            continue
+                        }
+                        set chatJid $inviteChat
+                    }
                 }
             }
 
@@ -1234,13 +1250,21 @@ snit::type taco_message {
         }
         # The session is alive this moment (the next offline floor).
         $self NoteActivity
+        # Asked before LiveStamp, which may close the window it reads.
+        set trusted [$self TrustedStamp $chatJid $stanza]
         set ts [$self LiveStamp $chatJid $stanza]
         set idArgs {}
         if {$isOwn} {
             set idArgs [list -own_id [xsearch $stanza -get @id]]
         }
         set ids [$self ExtractEnvelopeIds $stanza $chatJid {*}$idArgs]
-        $self DispatchLive $chatJid [$self Classify $chatJid $stanza $ts $ids]
+        set verdict [$self Classify $chatJid $stanza $ts $ids]
+        # History a room replays on join, or what the server kept while we
+        # were away, is not news: no call invite rings for it. Only a stamp
+        # TrustedStamp believes says so; a <delay/> is the sender's to
+        # write, and any sender's would otherwise silence its own ring.
+        dict set verdict delayed [expr {$trusted ne ""}]
+        $self DispatchLive $chatJid $verdict
     }
 
     # The row time of a live stanza: its XEP-0203 <delay/> only when the
@@ -1421,6 +1445,7 @@ snit::type taco_message {
             edit     { $self ApplyEditVerdict $chatJid $r }
             retract  { $self ApplyRetractVerdict $chatJid $r }
             sources  { $self ApplySourcesVerdict $chatJid $r }
+            call     { $self ApplyCallVerdict $chatJid $r }
             default  { return 0 }
         }
         return 1
@@ -1434,14 +1459,24 @@ snit::type taco_message {
                     [list [dict get $verdict reconciled]]
             }
             new {
-                if {[$self MergeP2pAnnouncement $chatJid [dict get $verdict msg]]} return
-                set result [$messagestore store [list [dict get $verdict msg]]]
+                set msg [dict get $verdict msg]
+                if {[$self MergeP2pAnnouncement $chatJid $msg]} return
+                set result [$messagestore store [list $msg]]
                 set confirmed [dict get $result confirmed]
                 if {[llength $confirmed] > 0} {
                     $self HandleConfirmation $chatJid $confirmed
                 } else {
                     $self HandleInsertion $chatJid [dict get $result inserted]
                     $self NoteElsewhere $chatJid [dict get $result inserted]
+                    # Someone else's group call invite, arriving now: a ring.
+                    set inv [dict getdef $msg invite ""]
+                    if {$inv ne "" && [dict getdef $inv kind ""] eq "call"
+                            && [dict getdef $msg invite_state ""] eq ""
+                            && ![dict getdef $verdict delayed 0]
+                            && [llength [dict get $result inserted]]} {
+                        catch {$client groupcall OnInvited $chatJid \
+                            [lindex [dict get $result inserted] 0]}
+                    }
                 }
             }
         }
@@ -1458,6 +1493,213 @@ snit::type taco_message {
                 -newtimestamp [dict get $c newtimestamp] -server_status ""
         }
         $self EmitTail $chatJid
+    }
+
+    # =====================================================================
+    # Invites
+    # =====================================================================
+    # An invitation is kept as a message, where it waits on the user's
+    # answer, rather than only told as an event gone once seen. Two kinds,
+    # in the row's `invite` dict:
+    #   room  a group chat's (XEP-0045 mediated, XEP-0249 direct; ParseInvite):
+    #         {kind room room R inviter I reason T password P}. A direct one
+    #         is the inviter's message, in their 1:1 chat; a relayed one is
+    #         the room's, in R?join with the room as from_jid, its inviter
+    #         only the room's word -- and it counts as naming us (mentions_me),
+    #         since rooms alert only on a mention. The password stays in the
+    #         store: `muc accept_invite` uses it, the host never sees it.
+    #   call  a group call's (XEP-0482; groupcall.tcl).
+    # The content the host draws is {type invite room inviter reason state
+    # body}; state is `joined` while the room is bookmarked with autojoin
+    # (however that came about), else `declined` once turned down
+    # (invite_state), else `pending`. Membership moving re-sends every invite
+    # to the room as <Edited> (OnRoomMembership).
+
+    # A row's content, for messagestore's RowToDict (-invitecmd).
+    method InviteContent {row} {
+        set inv [dict get $row invite]
+        set state [dict get $row invite_state]
+        switch -- [dict getdef $inv kind ""] {
+            room {
+                set room [dict getdef $inv room ""]
+                set shown [expr {[$self RoomJoined $room] ? "joined"
+                                 : $state eq "declined" ? "declined" : "pending"}]
+                return [dict create type invite room $room \
+                    inviter [dict getdef $inv inviter ""] \
+                    reason [dict getdef $inv reason ""] state $shown \
+                    body [dict get $row body]]
+            }
+            call {
+                set room [dict getdef $inv room ""]
+                set content [dict create type call_invite room $room \
+                    id [dict getdef $inv id ""] inviter [dict getdef $inv inviter ""] \
+                    video [dict getdef $inv video 0] \
+                    state [expr {$state eq "" ? "pending" : $state}] \
+                    active [$self InCall $room] body [dict get $row body]]
+                # Whether anyone is in the call: known only once its room
+                # has answered, so absent until then.
+                set live [$self CallLive [dict get $row chat_jid] [dict get $row timestamp] $room]
+                if {$live ne ""} { dict set content live $live }
+                return $content
+            }
+        }
+        return [dict create type text body [dict get $row body]]
+    }
+
+    # A group call invite (XEP-0482, kind call) is {kind call room R id I
+    # inviter J video 0|1}, R the call's room and J the inviter's bare JID
+    # ("" when the room hides it). Its state is what became of it for us:
+    # '' (pending), joined (we went in: SettleCall, or our own invite),
+    # declined (groupcall decline, or another device of ours rejected it),
+    # missed (its inviter took it back), elsewhere (another device of ours
+    # accepted it), ended (we found the call over). The answers to it
+    # (accept, reject, retract, left) are no messages: they patch its row
+    # (ApplyCallVerdict). Someone else's, arriving live and not from
+    # history, rings (groupcall OnInvited, <Invited>).
+
+    # Whether we are in the call in $room, as a call invite's `active` reads it.
+    method InCall {room} {
+        if {$room eq "" || [catch {$client groupcall in_call -jid $room} in]} { return 0 }
+        return $in
+    }
+
+    # A call invite's `live`: whether anyone is in its call, as its room
+    # says. Only a chat's newest call is asked about; an older one is over.
+    method CallLive {chat ts room} {
+        set newest [$messagestore newestInvite $chat call]
+        if {$newest eq "" || [lindex $newest 0] != $ts} { return 0 }
+        if {[catch {$client groupcall Liveness $room $chat} live]} { return "" }
+        return $live
+    }
+
+    # A call's rows as they now read, re-sent: its `active` or `live` moved.
+    method PatchCallRows {room} {
+        foreach row [$messagestore invitesToRoom [jid norm $room] call] {
+            $self EmitMessagePatch {*}$row
+        }
+    }
+
+    # Every still-pending invite to the call in $room becomes $state:
+    # joined when we go in, ended when it turns out to be over.
+    method SettleCall {room state} {
+        foreach row [$messagestore invitesToRoom [jid norm $room] call] {
+            lassign $row chat ts
+            set at [$messagestore inviteAt $chat $ts]
+            if {$at eq "" || [dict get $at state] ne ""} continue
+            $messagestore setInviteState $chat $ts $state
+            $self EmitMessagePatch $chat $ts
+        }
+    }
+
+    # An XEP-0482 accept/reject/retract/left naming a call invite stored in
+    # this chat. Accept, left and retract mean someone went in or out, so
+    # the call's room is asked again (CallLive). Only a pending row moves:
+    # its inviter retracting it is a call we missed -- the inviter alone,
+    # whoever else in the chat knows its id -- and another device of ours
+    # accepting or rejecting it answered it for us.
+    method ApplyCallVerdict {chatJid r} {
+        set tag [dict get $r tag]
+        set own [dict get $r is_own]
+        foreach row [$messagestore invitesById $chatJid [dict get $r id]] {
+            lassign $row ts state room
+            set to ""
+            switch -- $tag {
+                retract {
+                    if {!$own && [$self FromInviter $chatJid $ts $r]} { set to missed }
+                }
+                accept  { if {$own} { set to elsewhere } }
+                reject  { if {$own} { set to declined } }
+            }
+            set moved [expr {$tag in {accept left retract}}]
+            if {$moved} { catch {$client groupcall ForgetLiveness $room} }
+            if {$to ne "" && $state eq ""} {
+                $messagestore setInviteState $chatJid $ts $to
+                set moved 1
+            }
+            if {$moved} { $self EmitMessagePatch $chatJid $ts }
+        }
+    }
+
+    # Whether an answer ($r: its sender as resolveSender reads it, and its
+    # raw from) comes from whoever posted the invite at $ts: the same bare
+    # JID in a 1:1 chat; in a room the same occupant-id where the room
+    # vouches for them, else the same real JID where it shows them.
+    method FromInviter {chatJid ts r} {
+        set row [$messagestore rowAt $chatJid $ts]
+        if {$row eq ""} { return 0 }
+        set rawFrom [dict get $r from]
+        if {![IsMucChatJid $chatJid]} {
+            return [expr {[jid valid $rawFrom]
+                && [jid norm [jid bare $rawFrom]] eq [jid norm [jid bare [dict get $row from_jid]]]}]
+        }
+        set sid [dict get $r sender_id]
+        if {$sid ne "" && [dict get $row occupant_id] ne ""} {
+            return [expr {$sid eq [dict get $row occupant_id]}]
+        }
+        set inviter [dict getdef [dict get $row invite] inviter ""]
+        set real [$self CallInviter $chatJid $rawFrom]
+        return [expr {$inviter ne "" && $real eq $inviter}]
+    }
+
+    # Who sent a call invite, as a bare JID: the contact in a 1:1 chat, the
+    # occupant's real JID in a room where it shows, else "".
+    method CallInviter {chatJid rawFrom} {
+        if {![jid valid $rawFrom]} { return "" }
+        if {![IsMucChatJid $chatJid]} { return [jid norm [jid bare $rawFrom]] }
+        if {![string match {*\?join} $chatJid]} { return "" }
+        set room [jid bare [regsub {\?join$} $chatJid {}]]
+        set real [$client muc RealJid $room [jid resource $rawFrom]]
+        return [expr {$real eq "" ? "" : [jid norm [jid bare $real]]}]
+    }
+
+    # Our own call invite to a contact, as groupcall sent it: a 1:1 chat
+    # does not echo it back, so it is stored here, ours and joined, where
+    # the next `groupcall start` in that chat looks for it.
+    method StoreOwnInvite {chatJid stanza} {
+        dict set stanza attrs from [$client cget -jid]
+        set id [xsearch $stanza -get @id]
+        set msg [$self ParseMessage $stanza -chat_jid $chatJid \
+            -timestamp [clock microseconds] -server_id "" -own_id $id -origin_id $id]
+        if {$msg eq ""} return
+        set result [$messagestore store [list $msg]]
+        $self HandleInsertion $chatJid [dict get $result inserted]
+    }
+
+    # Membership, as an invite's state reads it: bookmarked with autojoin.
+    method RoomJoined {room} {
+        if {$room eq "" || [catch {$client bookmarks autojoin -jid $room} on]} { return 0 }
+        return [expr {$on in {1 true}}]
+    }
+
+    # A room's membership moved (bookmarks:<Changed>): every invite to it
+    # reads another state, wherever it sits. A cleared list touches them all.
+    method OnRoomMembership {args} {
+        set room [dict getdef $args -jid ""]
+        if {$room ne ""} {
+            set rows [$messagestore invitesToRoom [jid norm [jid bare $room]] room]
+        } else {
+            set rows {}
+            set db [[$client store] db]
+            set acct [$client account_id]
+            $db eval {SELECT chat_jid, timestamp, invite FROM chat_message
+                WHERE account_id=$acct AND invite_room != '' AND kind='message'} r {
+                if {[dict getdef $r(invite) kind ""] eq "room"} {
+                    lappend rows [list $r(chat_jid) $r(timestamp)]
+                }
+            }
+        }
+        foreach row $rows { $self EmitMessagePatch {*}$row }
+    }
+
+    # The chat a room-relayed (mediated) invite belongs in -- room?join --
+    # or "" for any other stanza. It comes from the room's bare JID, so
+    # filed by sender it would make a 1:1 chat with the room itself. The
+    # live path (muc OnInvite) and the account catch-up both file it here,
+    # so the archive's copy dedups against the live one.
+    method InviteChat {msgNode} {
+        set invite [ParseInvite $msgNode]
+        if {$invite eq "" || ![dict get $invite relayed]} { return "" }
+        return "[dict get $invite room]?join"
     }
 
     # A call that ended goes into the chat's history as a row of its own
@@ -4755,6 +4997,13 @@ snit::type taco_message {
         if {[xsearch $msgNode -get @type] eq "error"} {
             return [dict create verdict drop timestamp $ts]
         }
+        # A room relaying that someone declined our invite: live, muc claims
+        # it first (<Decline>); the archive's copy would otherwise be filed
+        # under the room's bare JID as a 1:1 chat with the room.
+        if {[xsearch $msgNode x -ns http://jabber.org/protocol/muc#user decline -get node] ne ""
+                && [jid resource [xsearch $msgNode -get @from]] eq ""} {
+            return [dict create verdict drop timestamp $ts]
+        }
         # A reaction, correction or retraction patches a stored row rather
         # than adding one, so it short-circuits reconcile/ParseMessage (a
         # <replace> carries a body and a <retract> may carry a fallback body,
@@ -4773,6 +5022,18 @@ snit::type taco_message {
         # remote_status, or our read point for a marker of our own.
         set marker [$self ParseMarker $chatJid $msgNode $ts]
         if {$marker ne ""} { return $marker }
+        # XEP-0482 answers to a call invite patch that invite's row, and are
+        # never stored themselves; one naming no invite is dropped.
+        foreach tag {accept reject retract left} {
+            set node [xsearch $msgNode $tag -ns urn:xmpp:call-invites:0 -get node]
+            if {$node eq ""} continue
+            set id [xsearch $node -get @id]
+            if {$id eq ""} { return [dict create verdict drop timestamp $ts] }
+            set sender [$self resolveSender $chatJid $msgNode]
+            return [dict create verdict call timestamp $ts tag $tag id $id \
+                is_own [dict get $sender is_own] sender_id [dict get $sender sender_id] \
+                from [xsearch $msgNode -get @from]]
+        }
         set sealed [expr {[$client omemo FindEncrypted $msgNode] ne ""}]
         if {!$sealed} {
             set patch [$self ParsePatch $chatJid $msgNode $ts $ids]
@@ -5237,7 +5498,10 @@ snit::type taco_message {
     # answers, an id is taken on trust and remembered (ProvisionalSids), to
     # be taken back if the answer is no.
     method ArchiveStanzaId {msgNode chatJid} {
-        if {[regexp {(.*)\?join$} $chatJid -> roomJid]} {
+        # The invite a room relays to us sits in its chat but was never the
+        # room's traffic: it is in our account's archive.
+        if {[regexp {(.*)\?join$} $chatJid -> roomJid]
+                && [xsearch $msgNode -get @type] eq "groupchat"} {
             set owner $roomJid
             set key [jid norm [jid bare $roomJid]]
         } else {
@@ -5293,6 +5557,33 @@ snit::type taco_message {
             [NormalizeAuthorJid $chatJid [xsearch $msgNode -get @from]] \
             [ExtractAttachments $msgNode $body]]
         set attachments [$self FetchThumbnails $chatJid $msgNode $args $attachments]
+        # An invitation may come bodyless; it is still something to show.
+        set ownId [expr {[dict exists $args -own_id] \
+            ? [dict get $args -own_id] : ""}]
+        set invite [ParseInvite $msgNode]
+        if {$invite ne ""} {
+            set relayed [dict get $invite relayed]
+            dict unset invite relayed
+            # A direct one from a room occupant (a private message) comes
+            # from room/nick, whose bare JID is the room's, not the person's.
+            if {!$relayed && [string match */* $chatJid]} { dict set invite inviter "" }
+            if {$body eq ""} { set body [InviteBody $invite $ownId] }
+        }
+        # A group call invite is shown as the call, body or none; our own
+        # (echoed by the room, or a carbon) is a call we are in.
+        set inviteState ""
+        set callOwn 0
+        if {$invite eq ""} {
+            set invite [ParseCallInvite $msgNode]
+            if {$invite ne ""} {
+                set relayed 0
+                set callOwn [expr {$ownId ne ""
+                    || [dict get [$self resolveSender $chatJid $msgNode] is_own]}]
+                dict set invite inviter [$self CallInviter $chatJid [xsearch $msgNode -get @from]]
+                if {$body eq ""} { set body [CallBody $invite $callOwn] }
+                if {$callOwn} { set inviteState joined }
+            }
+        }
         if {[ClassifyMessage $msgNode $body] ne "message"
                 && [llength $attachments] == 0} {
             return ""
@@ -5333,10 +5624,13 @@ snit::type taco_message {
         set enc [expr {[dict exists $msgNode decrypted] ? "omemo" : [dict getdef $msgNode unreadable ""]}]
         set senderFp [expr {[dict exists $msgNode sender_fp] \
             ? [dict get $msgNode sender_fp] : ""}]
-        set ownId [expr {[dict exists $args -own_id] \
-            ? [dict get $args -own_id] : ""}]
         set originId [expr {[dict exists $args -origin_id] \
             ? [dict get $args -origin_id] : ""}]
+        # A relayed invite in a room's chat names us, as far as alerting goes.
+        # And so does someone else's call invite there.
+        set mentionsMe [expr {$invite ne "" && $ownId eq "" && [IsRoomChatJid $chatJid]
+            && ($relayed || ([dict get $invite kind] eq "call" && !$callOwn)) ? 1
+            : [$self MentionsMe $chatJid $body $ownId [jid resource $rawFrom] $mentions]}]
         dict create \
             timestamp  [dict get $args -timestamp] \
             chat_jid   $chatJid \
@@ -5357,9 +5651,10 @@ snit::type taco_message {
             server_status "" \
             encryption $enc \
             sender_fp  $senderFp \
-            mentions_me [$self MentionsMe $chatJid $body $ownId \
-                [jid resource $rawFrom] $mentions] \
+            mentions_me $mentionsMe \
             mentions   $mentions \
+            invite     $invite \
+            invite_state $inviteState \
             unstyled   [expr {[llength [xsearch $msgNode unstyled -ns urn:xmpp:styling:0]] > 0}]
     }
 
@@ -5725,6 +6020,72 @@ proc ClassifyMessage {msgNode body} {
         if {[llength [xsearch $msgNode * -ns $ns]] > 0} { return $kind }
     }
     return ""
+}
+
+# A group chat invitation carried by a <message> (message.tcl, "Invites"),
+# as {kind room room R inviter I reason T password P relayed 0|1}, or "".
+#   mediated  XEP-0045 7.8.2: the room relays it, so the stanza is from the
+#             room's bare JID and <x muc#user><invite from=.../> names who
+#             asked -- the room's word (relayed 1);
+#   direct    XEP-0249: <x jabber:x:conference jid=.../> from the inviter.
+# A relayed one often carries both; the mediated reading wins, since the
+# direct element's sender there is the room. `inviter` is a bare JID, ""
+# when the room does not say.
+proc ParseInvite {msgNode} {
+    set from [xsearch $msgNode -get @from]
+    # Neither kind is a room's traffic: an occupant posting one to the room
+    # invites nobody in particular, and its sender is the room's bare JID.
+    if {![jid valid $from] || [xsearch $msgNode -get @type] eq "groupchat"} { return "" }
+    set mucX [lindex [xsearch $msgNode x -ns http://jabber.org/protocol/muc#user] 0]
+    set inviteNode [expr {$mucX eq "" ? "" : [lindex [xsearch $mucX invite] 0]}]
+    if {$inviteNode ne "" && [jid resource $from] eq ""} {
+        set room $from
+        set inviter [xsearch $inviteNode -get @from]
+        set reason [xsearch $inviteNode reason -get body]
+        set password [xsearch $mucX password -get body]
+        set relayed 1
+    } else {
+        set confX [lindex [xsearch $msgNode x -ns jabber:x:conference] 0]
+        if {$confX eq ""} { return "" }
+        set room [xsearch $confX -get @jid]
+        set inviter $from
+        set reason [xsearch $confX -get @reason]
+        set password [xsearch $confX -get @password]
+        set relayed 0
+    }
+    if {![jid valid $room] || [jid username $room] eq ""
+            || [jid resource $room] ne "" || [jid query $room] ne ""} { return "" }
+    set inviter [expr {[jid valid $inviter] ? [jid norm [jid bare $inviter]] : ""}]
+    dict create kind room room [jid norm $room] inviter $inviter \
+        reason $reason password $password relayed $relayed
+}
+
+# An XEP-0482 invite to a Muji call (urn:xmpp:call-invites:0 <invite> with
+# a <muji room/>), as {kind call room R id I video 0|1}, or "". An invite
+# to a direct Jingle session is a one-to-one call's, not ours.
+proc ParseCallInvite {msgNode} {
+    set inv [lindex [xsearch $msgNode invite -ns urn:xmpp:call-invites:0] 0]
+    if {$inv eq ""} { return "" }
+    set room [xsearch $inv muji -ns urn:xmpp:jingle:muji:0 -get @room]
+    if {$room eq "" || ![jid valid $room] || [jid username $room] eq ""} { return "" }
+    dict create kind call room [jid norm [jid bare $room]] id [xsearch $inv -get @id] \
+        video [expr {[xsearch $inv -get @video] in {true 1}}]
+}
+
+proc CallBody {call own} {
+    set what [expr {[dict get $call video] ? "video call" : "call"}]
+    return [expr {$own ? "You started a group $what" : "Group $what"}]
+}
+
+# Stand-in text for an invite that came without a body, worded like the
+# bodies servers put on the ones they relay. Ours (ownId set) names no inviter.
+proc InviteBody {invite ownId} {
+    set room [dict get $invite room]
+    set inviter [dict get $invite inviter]
+    if {$ownId ne "" || $inviter eq ""} {
+        return "Invitation to the room $room"
+    }
+    return "$inviter invites you to the room $room"
 }
 
 # Derive the attachment list for an incoming <message>. An attachment is

@@ -188,7 +188,8 @@ namespace eval ::taco_backup {
         chat_jid timestamp from_jid from_resource body server_id own_id origin_id
         occupant_id edited_ts retracted reply_id reply_to raw_xml kind server_status
         remote_status encryption sender_fp fail_reason mentions_me attachments call
-        forward thread thread_parent
+        forward thread thread_parent media mentions invite invite_room invite_id
+        invite_state
     }
     # The entry name of the installation-wide store.
     variable AccountsEntry "accounts.db"
@@ -466,7 +467,8 @@ proc ::taco_backup::RowExtension {row} {
         resource from_resource server-id server_id own-id own_id origin-id origin_id
         occupant-id occupant_id reply-id reply_id reply-to reply_to thread thread
         thread-parent thread_parent server-status server_status encryption encryption
-        sender-fp sender_fp fail-reason fail_reason
+        sender-fp sender_fp fail-reason fail_reason media media
+        invite-room invite_room invite-id invite_id invite-state invite_state
     } {
         if {[dict get $row $col] ne ""} { dict set attrs $attr [dict get $row $col] }
     }
@@ -481,6 +483,14 @@ proc ::taco_backup::RowExtension {row} {
     }
     if {[dict get $row forward] ne ""} {
         lappend children [Node forward $NS_AIM {} [dict get $row forward]]
+    }
+    # XEP-0372 mentions and an invitation (message.tcl "Invites"), Tcl
+    # values as the store keeps them.
+    if {[dict get $row mentions] ne ""} {
+        lappend children [Node mentions $NS_AIM {} [dict get $row mentions]]
+    }
+    if {[dict get $row invite] ne ""} {
+        lappend children [Node invite $NS_AIM {} [dict get $row invite]]
     }
     return [Node row $NS_AIM $attrs "" $children]
 }
@@ -1853,11 +1863,13 @@ proc ::taco_backup::InsertRow {row} {
         $db eval {INSERT INTO chat_message(account_id, chat_jid, timestamp, from_jid, from_resource, body,
             server_id, own_id, origin_id, occupant_id, edited_ts, retracted, reply_id, reply_to, raw_xml, kind,
             server_status, remote_status, encryption, sender_fp, fail_reason, mentions_me, attachments, call,
-            forward, thread, thread_parent)
+            forward, thread, thread_parent, media, mentions, invite, invite_room,
+            invite_id, invite_state)
             VALUES ($acc, $chat_jid, $timestamp, $from_jid, $from_resource, $body, $server_id, $own_id,
             $origin_id, $occupant_id, $edited_ts, $retracted, $reply_id, $reply_to, $raw_xml, $kind,
             $server_status, $remote_status, $encryption, $sender_fp, $fail_reason, $mentions_me, $attachments,
-            $call, $forward, $thread, $thread_parent)}
+            $call, $forward, $thread, $thread_parent, $media, $mentions, $invite,
+            $invite_room, $invite_id, $invite_state)}
     }
 }
 
@@ -1906,6 +1918,7 @@ proc ::taco_backup::RowFromResult {result me} {
             chat_jid chat from_jid from from_resource resource server_id server-id own_id own-id
             origin_id origin-id occupant_id occupant-id reply_id reply-id reply_to reply-to
             server_status server-status encryption encryption sender_fp sender-fp fail_reason fail-reason
+            media media invite_room invite-room invite_id invite-id invite_state invite-state
         } {
             dict set row $col [Attr $ext $attr]
         }
@@ -1919,6 +1932,10 @@ proc ::taco_backup::RowFromResult {result me} {
         dict set row attachments [expr {$atts eq "" ? "" : [Text $atts]}]
         set fwd [Child $ext $NS_AIM forward]
         dict set row forward [expr {$fwd eq "" ? "" : [Text $fwd]}]
+        foreach col {mentions invite} {
+            set el [Child $ext $NS_AIM $col]
+            dict set row $col [expr {$el eq "" ? "" : [Text $el]}]
+        }
         dict set row thread [expr {[HasAttr $ext thread] ? [Attr $ext thread] : $stanzaThread}]
         dict set row thread_parent [expr {[HasAttr $ext thread-parent] ? [Attr $ext thread-parent] : $stanzaParent}]
         return $row

@@ -103,3 +103,46 @@ test media-remote-close-data-carries-the-room \
         ::tacky::media closeData d2
         set ::rb_page
     } -result {{<MediaDataClose> -sid ft-2 -room hall@muc.example -participant hall@muc.example/bob}}
+
+# -- the self-view with no pc ------------------------------------------------
+
+test media-remote-declares-preview {the page shows the shared camera with no pc} \
+    {*}$rb_env -body {
+        list [::tacky::media capability preview] [::tacky::media capability sharedCapture] \
+            [::tacky::media capability videoChannel]
+    } -result {1 1 0}
+
+test media-remote-preview-tells-the-page \
+    {openPreview and closePreview become <MediaPreviewOpen> and <MediaPreviewClose> for that name, and the pc hears nothing} \
+    {*}$rb_env -body {
+        set ::rb_pv {}
+        ::tacky::media openPreview gc:room -command {apply {ev {lappend ::rb_pv $ev}}} \
+            -emit rb_page -device-id cam1
+        ::tacky::media openPreview gc:room -command {apply {ev {lappend ::rb_pv $ev}}} \
+            -emit rb_page
+        ::tacky::media closePreview gc:room
+        ::tacky::media closePreview gc:room
+        list $::rb_page $::rb_pv $::rb_events
+    } -result {{{<MediaPreviewOpen> -preview gc:room} {<MediaPreviewClose> -preview gc:room}} {} {}}
+
+test media-remote-preview-carries-the-room \
+    {a preview opened for a room names the room and participant, as that room's pcs do} \
+    {*}$rb_env -body {
+        ::tacky::media openPreview gc:room -command rb_pc_sink -emit rb_page \
+            -room room@muc.example.com -participant user@example.com/res
+        ::tacky::media closePreview gc:room
+        set ::rb_page
+    } -result {{<MediaPreviewOpen> -preview gc:room -room room@muc.example.com -participant user@example.com/res} {<MediaPreviewClose> -preview gc:room -room room@muc.example.com -participant user@example.com/res}}
+
+test media-remote-preview-needs-emit {openPreview without -emit throws and registers nothing} \
+    {*}$rb_env -body {
+        list [catch {::tacky::media openPreview gc:room -command rb_pc_sink} err] $err \
+            $::rb_page
+    } -result {1 {remote media backend: openPreview needs -emit} {}}
+
+test media-remote-close-ends-previews {closing the backend closes a preview still open} \
+    {*}$rb_env -body {
+        ::tacky::media openPreview gc:room -command rb_pc_sink -emit rb_page
+        ::tacky::media close
+        set ::rb_page
+    } -result {{<MediaPreviewOpen> -preview gc:room} {<MediaPreviewClose> -preview gc:room}}

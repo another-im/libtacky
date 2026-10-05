@@ -316,6 +316,32 @@ check "  and its rows as they were" {[$fdb eval {SELECT body, mentions FROM chat
 check "  and the fast_token_count column" {"fast_token_count" in [$fdb eval {SELECT name FROM pragma_table_info('accounts')}]}
 F destroy
 
+# ---- a v2 store from before the invite columns gains them in place ----------------
+
+set v2 [file join $dir v2-invites.db]
+file delete -force $v2
+taco_store create F -path $v2
+set fa [F account_id alice@example.com]
+[F db] eval {INSERT INTO chat_message (account_id, chat_jid, timestamp, body) VALUES ($fa, 'b@x', 8, 'kept')}
+F destroy
+sqlite3 mk $v2
+mk eval {DROP INDEX chat_message_invite_room;
+         ALTER TABLE chat_message DROP COLUMN invite;
+         ALTER TABLE chat_message DROP COLUMN invite_room;
+         ALTER TABLE chat_message DROP COLUMN invite_id;
+         ALTER TABLE chat_message DROP COLUMN invite_state}
+mk close
+taco_store create F -path $v2
+set fdb [F db]
+check "a v2 store without the invite columns gains them, still at v2" \
+    {[$fdb onecolumn {PRAGMA user_version}] == 2
+     && [llength [$fdb eval {SELECT name FROM pragma_table_info('chat_message')
+                             WHERE name IN ('invite', 'invite_room', 'invite_id', 'invite_state')}]] == 4}
+check "  and the room index" {[$fdb onecolumn {SELECT count(*) FROM sqlite_master
+    WHERE type = 'index' AND name = 'chat_message_invite_room'}] == 1}
+check "  and its rows as they were" {[$fdb eval {SELECT body, invite, invite_state FROM chat_message WHERE chat_jid = 'b@x'}] eq {kept {} {}}}
+F destroy
+
 # ---- the schema reset: a store from before it is refused, named ---------------------
 
 foreach {label version setup} {

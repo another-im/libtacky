@@ -742,6 +742,458 @@ test muc-decline-event {<Decline> event fires on incoming decline} \
         list [dict get $got -jid] [dict get $got -from] [dict get $got -reason]
     } -result {room@muc.example.com bob@example.com busy}
 
+# -- Our presence's extensions, the raw presence, hidden rooms ---------------
+
+proc muc_last_presence {} {
+    foreach w [lreverse [c.conn get_written]] {
+        if {[dict get $w tag] eq "presence"} { return $w }
+    }
+    return ""
+}
+
+# The parts of a presence of ours a module cares about: show, status,
+# whether it carries caps, and the tags in the test namespace.
+proc muc_presence_parts {p} {
+    list [xsearch $p show -get body] [xsearch $p status -get body] \
+        [expr {[xsearch $p c -ns http://jabber.org/protocol/caps -get node] ne ""}] \
+        [lmap n [xsearch $p * -ns urn:example:ext] {dict get $n tag}]
+}
+
+test muc-presence-extension-keeps-show-and-status {a module's extension rides our room presence beside the show and status set before} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c muc status -jid room@muc.example.com -show away -status lunch
+        c muc SetPresenceExtension room@muc.example.com urn:example:ext \
+            [list [j thing -ns urn:example:ext]]
+        set with [muc_presence_parts [muc_last_presence]]
+        c muc status -jid room@muc.example.com -show dnd -status busy
+        set later [muc_presence_parts [muc_last_presence]]
+        c muc SetPresenceExtension room@muc.example.com urn:example:ext {}
+        list $with $later [muc_presence_parts [muc_last_presence]] \
+            [xsearch [muc_last_presence] -get @to]
+    } -result {{away lunch 1 thing} {dnd busy 1 thing} {dnd busy 0 {}} room@muc.example.com/me}
+
+test muc-nick-change-keeps-extension {a nick change carries the extension and the status} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c muc status -jid room@muc.example.com -status here
+        c muc SetPresenceExtension room@muc.example.com urn:example:ext \
+            [list [j thing -ns urn:example:ext]]
+        c muc nick -jid room@muc.example.com -nick other
+        set p [muc_presence_parts [muc_last_presence]]
+        list [xsearch [muc_last_presence] -get @to] $p
+    } -result {room@muc.example.com/other {{} here 1 thing}}
+
+test muc-presence-extension-needs-the-room {an extension for a room we are not in sends nothing} \
+    {*}$muc_common \
+    -body {
+        c muc SetPresenceExtension nowhere@muc.example.com urn:example:ext \
+            [list [j thing -ns urn:example:ext]]
+        llength [c.conn get_written]
+    } -result 0
+
+test muc-raw-presence-on-the-bus {every available occupant presence reaches the bus raw, its real JID recorded first} \
+    {*}$muc_common \
+    -body {
+        set ::raw {}
+        c bus subscribe rawtest muc:presence {apply {{args} {
+            lappend ::raw [list [dict get $args -nick] [dict get $args -self] \
+                [xsearch [dict get $args -stanza] thing -ns urn:example:ext -get tag] \
+                [c muc RealJid [dict get $args -jid] [dict get $args -nick]]]
+        }}}
+        muc_join room@muc.example.com me
+        set p [muc_presence from room@muc.example.com/bob self 0 jid bob@example.com/desk]
+        dict lappend p children [j thing -ns urn:example:ext]
+        c.conn feed $p
+        c bus unsubscribe rawtest
+        set ::raw
+    } -result {{me 1 {} {}} {bob 0 thing bob@example.com/desk}}
+
+# A room tacky holds for itself: what happens in it never reaches the host.
+proc muc_hidden_join {room nick args} {
+    set ::hidden_result ""
+    c muc JoinHidden -jid $room -nick $nick -history {maxstanzas 0} \
+        -command {apply {{r} { set ::hidden_result $r }}}
+    c.conn feed [muc_presence from $room/$nick self 1 {*}$args]
+}
+
+test muc-hidden-room-stays-off-the-wire-api {a hidden room's events go on the bus alone, it is not listed, and its messages are not stored} \
+    {*}$muc_common \
+    -body {
+        set ::host {}
+        set ::bus {}
+        tacky listen muc <Joined> {apply {{ev} { lappend ::host Joined }}}
+        tacky listen muc <Presence> {apply {{ev} { lappend ::host Presence }}}
+        tacky listen muc <Left> {apply {{ev} { lappend ::host Left }}}
+        c bus subscribe hiddentest mucHidden:<Joined> {apply {{args} { lappend ::bus Joined }}}
+        c bus subscribe hiddentest mucHidden:<Left> {apply {{args} { lappend ::bus Left }}}
+        c bus subscribe hiddentest mucHidden:presence {apply {{args} { lappend ::bus presence }}}
+        muc_hidden_join call@muc.example.com h1
+        set rooms [c muc rooms]
+        c.conn feed [j message -from call@muc.example.com/bob -type groupchat {
+            j body -body "hello"
+        }]
+        c muc leave -jid call@muc.example.com
+        c.conn feed [muc_presence from call@muc.example.com/h1 self 1 type unavailable]
+        c bus unsubscribe hiddentest
+        set db [[c store] db]
+        list $::host $::bus $rooms \
+            [$db onecolumn {SELECT count(*) FROM chat_message WHERE kind='message'}]
+    } -result {{} {Joined presence Left} {} 0}
+
+test muc-hidden-join-answers {a hidden join answers with whether the room was made for us, or the refusal's condition} \
+    {*}$muc_common \
+    -body {
+        muc_hidden_join one@muc.example.com h1 codes 201
+        set made $::hidden_result
+        set ::hidden_result ""
+        c muc JoinHidden -jid two@muc.example.com -nick h2 \
+            -command {apply {{r} { set ::hidden_result $r }}}
+        c.conn feed [j presence -from two@muc.example.com/h2 -type error {
+            j error -type auth {
+                j registration-required -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+        list $made $::hidden_result [c muc IsHidden one@muc.example.com]
+    } -result {{jid one@muc.example.com nick h1 created 1} {error registration-required} 1}
+
+# The last IQ written to $to whose payload is in $ns.
+proc muc_iq_to {to ns} {
+    foreach w [lreverse [c.conn get_written]] {
+        if {[dict get $w tag] eq "iq" && [xsearch $w -get @to] eq $to
+                && [xsearch $w query -ns $ns -get node] ne ""} { return $w }
+    }
+    return ""
+}
+
+proc muc_owner_form {} {
+    j query -ns http://jabber.org/protocol/muc#owner {
+        j x -ns jabber:x:data -type form {
+            j field -var FORM_TYPE -type hidden { j value -body http://jabber.org/protocol/muc#roomconfig }
+            j field -var muc#roomconfig_membersonly -type boolean { j value -body 0 }
+            j field -var muc#roomconfig_whois -type list-single { j value -body moderators }
+        }
+    }
+}
+
+test muc-create-room-configures-then-opens {a room made for us is configured before its caller hears of it} \
+    {*}$muc_common \
+    -body {
+        set ::made ""
+        c muc CreateRoom -jid new@muc.example.com -nick h1 \
+            -config {muc#roomconfig_membersonly 1 muc#roomconfig_whois anyone muc#roomconfig_publicroom 0} \
+            -command {apply {{r} { set ::made $r }}} \
+            -onerror {apply {{e} { set ::made "error: $e" }}}
+        c.conn feed [muc_presence from new@muc.example.com/h1 self 1 \
+            role moderator affiliation owner codes 201]
+        set get [muc_iq_to new@muc.example.com http://jabber.org/protocol/muc#owner]
+        c.conn feed [j iq -type result -from new@muc.example.com -id [xsearch $get -get @id] {
+            j #as-is [muc_owner_form]
+        }]
+        set before $::made
+        set set [muc_iq_to new@muc.example.com http://jabber.org/protocol/muc#owner]
+        set form [::tacky::forms::parse [xsearch $set query x -ns jabber:x:data -get node]]
+        set values [lmap f [dict get $form fields] {list [dict get $f var] [dict get $f value]}]
+        c.conn feed [j iq -type result -from new@muc.example.com -id [xsearch $set -get @id]]
+        list $before [dict get $form type] $values $::made [c muc IsHidden new@muc.example.com]
+    } -result {{} submit {{FORM_TYPE http://jabber.org/protocol/muc#roomconfig} {muc#roomconfig_membersonly 1} {muc#roomconfig_whois anyone}} new@muc.example.com 1}
+
+test muc-create-room-existing-is-an-error {a room that was already there is left and the caller told} \
+    {*}$muc_common \
+    -body {
+        set ::made ""
+        c muc CreateRoom -jid old@muc.example.com -nick h1 \
+            -command {apply {{r} { set ::made $r }}} \
+            -onerror {apply {{e} { set ::made "error: $e" }}}
+        c.conn feed [muc_presence from old@muc.example.com/h1 self 1]
+        list $::made [xsearch [muc_last_presence] -get @type]
+    } -result {{error: room already exists} unavailable}
+
+test muc-find-service {our server's MUC service is the item that says it is a text conference, asked once} \
+    {*}$muc_common \
+    -body {
+        set ::svc {}
+        c muc FindService -command {apply {{s} { lappend ::svc $s }}}
+        c muc FindService -command {apply {{s} { lappend ::svc $s }}}
+        set items [muc_iq_to test.example.com http://jabber.org/protocol/disco#items]
+        c.conn feed [j iq -type result -from test.example.com -id [xsearch $items -get @id] {
+            j query -ns http://jabber.org/protocol/disco#items {
+                j item -jid upload.test.example.com
+                j item -jid conference.test.example.com
+            }
+        }]
+        set i1 [muc_iq_to upload.test.example.com http://jabber.org/protocol/disco#info]
+        c.conn feed [j iq -type result -from upload.test.example.com -id [xsearch $i1 -get @id] {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category store -type file
+            }
+        }]
+        set i2 [muc_iq_to conference.test.example.com http://jabber.org/protocol/disco#info]
+        c.conn feed [j iq -type result -from conference.test.example.com -id [xsearch $i2 -get @id] {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category conference -type text
+            }
+        }]
+        c muc FindService -command {apply {{s} { lappend ::svc $s }}}
+        set ::svc
+    } -result {conference.test.example.com conference.test.example.com conference.test.example.com}
+
+test muc-find-service-none {a server with no MUC service answers ""} \
+    {*}$muc_common \
+    -body {
+        set ::svc unset
+        c muc FindService -command {apply {{s} { set ::svc $s }}}
+        set items [muc_iq_to test.example.com http://jabber.org/protocol/disco#items]
+        c.conn feed [j iq -type result -from test.example.com -id [xsearch $items -get @id] {
+            j query -ns http://jabber.org/protocol/disco#items
+        }]
+        set ::svc
+    } -result {}
+
+# -- Invites kept as messages -------------------------------------------------
+
+# A relayed invite, as a room sends it: from the room's bare JID, naming who
+# asked. body "" leaves the <body> out, inviter "" the @from.
+proc muc_invite {args} {
+    set o [dict merge {from room@muc.example.com inviter alice@example.com/phone
+                       reason "come join" password roompass
+                       body "alice invites you" sid ""} $args]
+    j message -from [dict get $o from] -to user@test.example.com {
+        if {[dict get $o sid] ne ""} {
+            j stanza-id -ns urn:xmpp:sid:0 -by user@test.example.com \
+                -id [dict get $o sid]
+        }
+        j x -ns http://jabber.org/protocol/muc#user {
+            set invAttrs {}
+            if {[dict get $o inviter] ne ""} {
+                lappend invAttrs -from [dict get $o inviter]
+            }
+            j invite {*}$invAttrs {
+                if {[dict get $o reason] ne ""} {
+                    j reason -body [dict get $o reason]
+                }
+            }
+            if {[dict get $o password] ne ""} {
+                j password -body [dict get $o password]
+            }
+        }
+        if {[dict get $o body] ne ""} {
+            j body -body [dict get $o body]
+        }
+    }
+}
+
+proc muc_direct_invite {from args} {
+    j message -from $from -to user@test.example.com {
+        j x -ns jabber:x:conference -jid room@muc.example.com {*}$args
+    }
+}
+
+# The newest stored message of $chat as the host gets it, or "".
+proc muc_latest {chat} {
+    lindex [dict get [c message messagestore get latest $chat] messages] end
+}
+
+proc muc_invite_ts {chat} {
+    dict get [muc_latest $chat] timestamp
+}
+
+# Rows stored under $chat (holes left out).
+proc muc_rows {chat} {
+    set db [[c store] db]
+    $db onecolumn {SELECT count(*) FROM chat_message
+        WHERE chat_jid=$chat AND kind='message'}
+}
+
+# Every <Edited> from here on, as {jid state}.
+proc muc_watch_edits {} {
+    set ::edits {}
+    tacky listen message <Edited> {apply {{ev} {
+        lappend ::edits [list [dict get $ev -jid] \
+            [dict get $ev -message content state]]
+    }}}
+}
+
+test muc-invite-stored-in-room-chat {a relayed invite is kept in the room's own chat, naming us} \
+    {*}$muc_common \
+    -body {
+        c.conn feed [muc_invite sid inv-1]
+        set m [muc_latest room@muc.example.com?join]
+        set db [[c store] db]
+        list [dict get $m from_jid] [dict get $m content] \
+             [muc_rows room@muc.example.com] [muc_rows alice@example.com] \
+             [$db onecolumn {SELECT mentions_me FROM chat_message
+                             WHERE chat_jid='room@muc.example.com?join'}]
+    } -result {room@muc.example.com {type invite room room@muc.example.com inviter alice@example.com reason {come join} state pending body {alice invites you}} 0 0 1}
+
+test muc-invite-event-stays {a relayed invite still fires <Invite> beside the stored row} \
+    {*}$muc_common \
+    -body {
+        set got {}
+        tacky listen muc <Invite> {apply {{ev} { set ::got [dict get $ev -jid] }}}
+        c.conn feed [muc_invite]
+        list $got [muc_rows room@muc.example.com?join]
+    } -result {room@muc.example.com 1}
+
+test muc-invite-without-inviter {a relayed invite naming nobody still goes to the room} \
+    {*}$muc_common \
+    -body {
+        c.conn feed [muc_invite inviter "" password ""]
+        set content [dict get [muc_latest room@muc.example.com?join] content]
+        list [dict get $content type] [dict get $content inviter] [dict get $content body]
+    } -result {invite {} {alice invites you}}
+
+test muc-invite-bodyless {a relayed invite without a body still gets one} \
+    {*}$muc_common \
+    -body {
+        c.conn feed [muc_invite body ""]
+        dict get [muc_latest room@muc.example.com?join] content body
+    } -result {alice@example.com invites you to the room room@muc.example.com}
+
+# The invite's stanza-id is our archive's, not the room's: honoured, it is
+# what keeps a repeat from being stored twice.
+test muc-invite-redelivered-once {the same invite relayed twice is stored once} \
+    {*}$muc_common \
+    -body {
+        c.conn feed [muc_invite sid inv-2]
+        c.conn feed [muc_invite sid inv-2]
+        muc_rows room@muc.example.com?join
+    } -result 1
+
+test muc-direct-invite-stored-in-inviter-chat {a bodyless direct invite is kept in the inviter's chat, without its password} \
+    {*}$muc_common \
+    -body {
+        c.conn feed [muc_direct_invite bob@example.com/laptop \
+            -reason "we're talking about you" -password 1234]
+        set m [muc_latest bob@example.com]
+        set db [[c store] db]
+        list [dict get $m from_jid] [dict get $m content] \
+             [$db onecolumn {SELECT mentions_me FROM chat_message
+                             WHERE chat_jid='bob@example.com'}]
+    } -result {bob@example.com {type invite room room@muc.example.com inviter bob@example.com reason {we're talking about you} state pending body {bob@example.com invites you to the room room@muc.example.com}} 0}
+
+test muc-invite-in-groupchat-is-no-invite {a jabber:x:conference posted to a room as groupchat is no invite} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn feed [j message -from room@muc.example.com/bob -type groupchat {
+            j body -body "join the other room"
+            j x -ns jabber:x:conference -jid other@muc.example.com
+        }]
+        dict get [muc_latest room@muc.example.com?join] content type
+    } -result text
+
+test muc-accept-invite-joins {accepting bookmarks the room with the invite's password, and the row reads joined} \
+    {*}$muc_common \
+    -body {
+        c.conn feed [muc_invite sid inv-5]
+        muc_watch_edits
+        c muc accept_invite -chat room@muc.example.com?join \
+            -timestamp [muc_invite_ts room@muc.example.com?join]
+        set bm [c bookmarks Row room@muc.example.com]
+        list [dict get $bm autojoin] [dict get $bm password] $::edits \
+             [dict get [muc_latest room@muc.example.com?join] content state]
+    } -result {1 roompass {{room@muc.example.com?join joined}} joined}
+
+# Membership is the bookmark, however it moves: every invite to the room
+# follows it, the one in someone's 1:1 as much as the room's own.
+test muc-invite-state-follows-membership {an invite's state tracks the room's bookmark} \
+    {*}$muc_common \
+    -body {
+        c.conn feed [muc_invite sid inv-6]
+        c.conn feed [muc_direct_invite bob@example.com/laptop]
+        muc_watch_edits
+        c bookmarks item -jid room@muc.example.com -autojoin 1
+        set joined [lsort $::edits]
+        set ::edits {}
+        c bookmarks item -jid room@muc.example.com -autojoin 0
+        list $joined [lsort $::edits]
+    } -result {{{bob@example.com joined} {room@muc.example.com?join joined}} {{bob@example.com pending} {room@muc.example.com?join pending}}}
+
+test muc-decline-invite-forgets-room {declining tells the inviter through the room and drops the unjoined room} \
+    {*}$muc_common \
+    -body {
+        set ::gone {}
+        tacky listen chatlist <Remove> {apply {{ev} { lappend ::gone [dict get $ev -jid] }}}
+        c.conn feed [muc_invite sid inv-3]
+        c muc decline_invite -chat room@muc.example.com?join \
+            -timestamp [muc_invite_ts room@muc.example.com?join] -reason "not now"
+        set m [lindex [c.conn get_written] end]
+        list [xsearch $m -get @to] \
+             [xsearch $m x -ns http://jabber.org/protocol/muc#user decline -get @to] \
+             [xsearch $m x -ns http://jabber.org/protocol/muc#user decline reason -get body] \
+             [muc_rows room@muc.example.com?join] $::gone
+    } -result {room@muc.example.com alice@example.com {not now} 0 room@muc.example.com?join}
+
+test muc-decline-invite-keeps-history {declining in a room with history keeps the invite as a record} \
+    {*}$muc_common \
+    -body {
+        c message messagestore store [list [dict create timestamp 1000000 \
+            chat_jid room@muc.example.com?join from_jid room@muc.example.com/bob \
+            body earlier server_id r-1 own_id "" raw_xml ""]]
+        c.conn feed [muc_invite sid inv-4]
+        muc_watch_edits
+        c muc decline_invite -chat room@muc.example.com?join \
+            -timestamp [muc_invite_ts room@muc.example.com?join]
+        set entry [lsearch -inline -index 1 [c chatlist get] room@muc.example.com?join]
+        list $::edits [muc_rows room@muc.example.com?join] [dict get $entry invited]
+    } -result {{{room@muc.example.com?join declined}} 2 0}
+
+test muc-accept-takes-back-a-decline {accepting a declined invite joins and clears the no} \
+    {*}$muc_common \
+    -body {
+        c message messagestore store [list [dict create timestamp 1000000 \
+            chat_jid room@muc.example.com?join from_jid room@muc.example.com/bob \
+            body earlier server_id r-1 own_id "" raw_xml ""]]
+        c.conn feed [muc_invite sid inv-7]
+        set ts [muc_invite_ts room@muc.example.com?join]
+        c muc decline_invite -chat room@muc.example.com?join -timestamp $ts
+        c muc accept_invite -chat room@muc.example.com?join -timestamp $ts
+        set accepted [dict get [muc_latest room@muc.example.com?join] content state]
+        c bookmarks item -jid room@muc.example.com -autojoin 0
+        list $accepted [dict get [muc_latest room@muc.example.com?join] content state]
+    } -result {joined pending}
+
+# XEP-0249 has no decline: nothing goes out, and the message stays the
+# inviter's, now marked.
+test muc-decline-direct-invite {declining a direct invite sends nothing and keeps the message} \
+    {*}$muc_common \
+    -body {
+        c.conn feed [muc_direct_invite bob@example.com/laptop]
+        set before [llength [c.conn get_written]]
+        c muc decline_invite -chat bob@example.com \
+            -timestamp [muc_invite_ts bob@example.com]
+        list [expr {[llength [c.conn get_written]] - $before}] \
+             [dict get [muc_latest bob@example.com] content state]
+    } -result {0 declined}
+
+test muc-invited-room-listed {an unjoined room with a waiting invite is listed, marked invited} \
+    {*}$muc_common \
+    -body {
+        c.conn feed [muc_invite sid inv-8]
+        set entry [lsearch -inline -index 1 [c chatlist get] room@muc.example.com?join]
+        set before [list [dict get $entry source] [dict get $entry invited]]
+        c muc accept_invite -chat room@muc.example.com?join \
+            -timestamp [muc_invite_ts room@muc.example.com?join]
+        set entry [lsearch -inline -index 1 [c chatlist get] room@muc.example.com?join]
+        list $before [list [dict get $entry source] [dict get $entry invited]]
+    } -result {{free 1} {bookmarks 0}}
+
+test muc-answer-ignores-other-rows {accept and decline leave a row that is no invite alone} \
+    {*}$muc_common \
+    -body {
+        c message messagestore store [list [dict create timestamp 1000000 \
+            chat_jid room@muc.example.com?join from_jid room@muc.example.com/bob \
+            body earlier server_id r-1 own_id "" raw_xml ""]]
+        set before [llength [c.conn get_written]]
+        c muc accept_invite -chat room@muc.example.com?join -timestamp 1000000
+        c muc decline_invite -chat room@muc.example.com?join -timestamp 1000000
+        list [expr {[llength [c.conn get_written]] - $before}] \
+             [c bookmarks Row room@muc.example.com]
+    } -result {0 {}}
+
 # -- Direct invitations (XEP-0249) --------------------------------------------
 
 test muc-direct-invite-event {<Invite> fires on a XEP-0249 direct invitation, same shape as mediated} \
@@ -1190,6 +1642,26 @@ test muc-error-event {<Error> event fires on presence error} \
         }]
         list [dict get $got -jid] [dict get $got -error]
     } -result {room@muc.example.com not-authorized}
+
+# ejabberd writes the <text/> before the condition.
+test muc-error-condition-after-its-text {a refusal whose <text/> comes first is still named by its condition} \
+    {*}$muc_common \
+    -body {
+        set got {}
+        tacky listen muc <Error> {apply {{ev} { set ::got $ev }}}
+        c muc join -jid room@muc.example.com -nick me
+        c.conn feed [j presence -from room@muc.example.com/me -type error {
+            j error -type auth {
+                j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body "Membership is required to enter this room"
+                j registration-required -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+        list [dict get $got -error] \
+            [dict get [stanza_error [j iq -type error { j error -type cancel {
+                j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body why
+                j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }}]] condition]
+    } -result {registration-required item-not-found}
 
 test muc-error-cleans-up-room {error before join cleans up room state} \
     {*}$muc_common \

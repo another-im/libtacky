@@ -52,10 +52,15 @@
 #                 goes on the wire
 #   trickleIce    candidates arrive one at a time as iceCandidate events
 #   sharedCapture one microphone and one camera can feed several peer
-#                 connections at once (a mesh group call). datachannel and webrtc
-#                 open the camera once per pc, so they leave it 0 and a
-#                 group call sends them no video; the page and the app own
-#                 their devices and declare 1
+#                 connections at once (a mesh group call). webrtc opens one
+#                 camera for the process, held while any sender or preview
+#                 uses it, and declares 1, as do the page and the app, which
+#                 own their devices; datachannel opens the camera once per
+#                 pc, so it leaves it 0 and a group call sends it no video
+#   preview       openPreview works: the camera shows as a self-view with
+#                 no pc (a group call's, which outlives every leg), on the
+#                 one camera every pc's sender shares (so it comes with
+#                 sharedCapture)
 #   audioCalls    the backend can carry an audio call: a sendrecv audio
 #                 track to and from the peer (the lib/stubs stand-ins, the
 #                 browser build's datachannel natives, cannot)
@@ -81,6 +86,12 @@
 #   tacky::media capabilities                  -> dict of flag -> 0|1
 #   tacky::media capability <flag>             -> 0|1
 #   tacky::media codecs                        -> {audio {...} video {...}}
+#   tacky::media payloadTypes                  -> {audio {PT ...} video {PT ...}}
+#     ;# what the backend sends, each PT a dict {id <n> name <codec>
+#     ;# clockrate <hz> ?channels <n>?} (channels for audio only), in order
+#     ;# of preference; what a Muji conference is announced with (XEP-0272:
+#     ;# the room agrees on one map, the intersection of everyone's). A kind
+#     ;# the backend cannot send has an empty list. Every backend answers.
 #   tacky::media close                         ;# drop everything
 #
 #   tacky::media createPeer <pc> -command <cb> ?-ice-servers <list>? ?-opt v ...?
@@ -104,6 +115,24 @@
 #
 #   tacky::media enumerateAudioDevices -command <cb>  ;# {capture {...} playback {...}}
 #   tacky::media enumerateCameras      -command <cb>  ;# list of {name id facing}
+#
+# The self-view with no pc, for a group call's own tile. Only a backend
+# declaring `preview` takes openPreview; the others throw.
+#
+#   tacky::media openPreview  <name> -command <cb> ?-device-id <id>? ?-opt v ...?
+#     ;# further options reach the backend as they are, as createPeer's do
+#     ;# (media_remote.tcl needs -emit, and takes -room / -participant)
+#   tacky::media closePreview <name>                 ;# twice is harmless
+#
+# <name> shares the pc namespace (it must not be a live pc's) and its events
+# go to <cb> in the pc events' shape, with `pc` the preview's name:
+#   videoChannel  track "" direction preview mid "" channel <desc>
+#                 ;# once, from a backend declaring videoChannel; the
+#                 ;# descriptor a sender's preview carries too, since the
+#                 ;# camera is one
+#   deviceFallback kind camera id <requested> reason <t>
+#   error          op openPreview reason <text> fatal 1   ;# no camera opened
+# The camera stays open while the preview or any pc's sender holds it.
 #
 # The data channel (JINGLE-FT.md §2). A pc created with `-data 1` carries one
 # data channel and no media: the initiator opens it before its offer, the
@@ -144,7 +173,7 @@ namespace eval ::tacky::media {
     variable CAPABILITIES {
         audioDevices audioVolume cameras videoDevice videoChannel
         autoAnswer sdpSanitize trickleIce sharedCapture dataChannel
-        audioCalls videoCalls iceRestart
+        audioCalls videoCalls iceRestart preview
     }
 
     # The data channel's pacing constants, shared by every sender over it.
@@ -153,10 +182,10 @@ namespace eval ::tacky::media {
     variable DATA_LOW    65536
 
     namespace export register loader backends init status available open backend capabilities capability \
-        codecs close createPeer closePeer addTrack setLocalDescription \
+        codecs payloadTypes close createPeer closePeer addTrack setLocalDescription \
         setRemoteDescription addRemoteCandidate attachAudio setAudioDevice \
         setAudioVolume attachVideoSender attachVideoReceiver setVideoEnabled \
-        setVideoDevice enumerateAudioDevices enumerateCameras \
+        setVideoDevice openPreview closePreview enumerateAudioDevices enumerateCameras \
         openDataChannel sendData closeData
     namespace ensemble create -command ::tacky::media
 }
@@ -342,6 +371,13 @@ proc ::tacky::media::codecs {} {
     return [Dispatch Codecs]
 }
 
+# The payload types the backend sends with, per media kind (the header has
+# the shape). Each session still negotiates its own ids; this is the map a
+# Muji conference is announced with.
+proc ::tacky::media::payloadTypes {} {
+    return [Dispatch PayloadTypes]
+}
+
 proc ::tacky::media::capability {flag} {
     variable Caps
     variable CAPABILITIES
@@ -476,6 +512,34 @@ proc ::tacky::media::setVideoEnabled {pc args} {
 
 proc ::tacky::media::setVideoDevice {pc args} {
     Dispatch SetVideoDevice $pc {*}[dict merge {-id ""} $args]
+    return
+}
+
+# ==========================================================================
+# The self-view with no pc
+# ==========================================================================
+
+proc ::tacky::media::openPreview {name args} {
+    variable PcCb
+    set opts [dict merge {-command "" -device-id ""} $args]
+    if {[dict get $opts -command] eq ""} {
+        error "openPreview: -command required"
+    }
+    if {![capability preview]} {
+        error "openPreview: the [backend] media backend has no preview"
+    }
+    set PcCb($name) [dict get $opts -command]
+    if {[catch {Dispatch OpenPreview $name {*}[dict remove $opts -command]} err]} {
+        unset -nocomplain PcCb($name)
+        error $err
+    }
+    return
+}
+
+proc ::tacky::media::closePreview {name} {
+    variable PcCb
+    if {[capability preview]} { catch {Dispatch ClosePreview $name} }
+    unset -nocomplain PcCb($name)
     return
 }
 

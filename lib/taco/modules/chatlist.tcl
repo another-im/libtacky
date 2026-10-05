@@ -339,6 +339,9 @@ snit::type taco_chatlist {
         dict set entry draft_ts [expr {$draft eq "" ? 0 : [dict get $draft ts]}]
         if {![dict exists $entry name]} { dict set entry name "" }
         if {![dict exists $entry autojoin]} { dict set entry autojoin 0 }
+        # A room we are not in, listed because an invite to it is waiting.
+        dict set entry invited [expr {$isRoomEntry && ![dict get $entry autojoin]
+            && [$client message messagestore pendingInvite $chatJid]}]
         return $entry
     }
 

@@ -8,6 +8,7 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -35,21 +36,41 @@ constexpr int kCaptureFps = 30;
 
 // VideoBroadcaster has no public header in the prebuilt; fanout.h stands in
 // and holds its contract (RemoveSink returns only once no delivery to that
-// sink is in progress, so the encoder may die the moment it returns). The
-// VideoSinkWants are ignored: the camera has one capability.
+// sink is in progress, so the encoder may die the moment it returns). Like
+// VideoBroadcaster, a sink that wants black frames (a disabled track) gets
+// black ones of the same size; the other VideoSinkWants are ignored, the
+// camera has one capability.
 class Fanout : public VideoSourceInterface<VideoFrame> {
  public:
     void AddOrUpdateSink(VideoSinkInterface<VideoFrame>* sink,
-                         const VideoSinkWants&) override {
-        fanout_.Add(sink);
+                         const VideoSinkWants& wants) override {
+        fanout_.Add(sink, wants.black_frames);
     }
 
     void RemoveSink(VideoSinkInterface<VideoFrame>* sink) override { fanout_.Remove(sink); }
 
-    void Broadcast(const VideoFrame& frame) { fanout_.Broadcast(frame); }
+    void Broadcast(const VideoFrame& frame) {
+        fanout_.Broadcast(frame, [this, &frame]() { return Black(frame); });
+    }
 
  private:
+    // Camera thread only.
+    VideoFrame Black(const VideoFrame& frame) {
+        if (black_ == nullptr || black_->width() != frame.width() ||
+            black_->height() != frame.height()) {
+            black_ = I420Buffer::Create(frame.width(), frame.height());
+            I420Buffer::SetBlack(black_.get());
+        }
+        return VideoFrame::Builder()
+            .set_video_frame_buffer(black_)
+            .set_rotation(frame.rotation())
+            .set_timestamp_us(frame.timestamp_us())
+            .set_id(frame.id())
+            .build();
+    }
+
     FanoutOf<VideoSinkInterface<VideoFrame>, VideoFrame> fanout_;
+    scoped_refptr<I420Buffer> black_;
 };
 
 class Stream {
@@ -280,7 +301,7 @@ class StreamSink : public VideoSinkInterface<VideoFrame> {
 
 // videoChannel carries a dict, which Emit cannot; Tcl thread only.
 void EmitChannel(const std::string& handle, const std::string& track,
-                 const char* direction, Tcl_Obj* descriptor) {
+                 const char* direction, Tcl_Obj* descriptor, const char* mid = "video") {
     Tcl_Interp* ip = B()->interp;
     if (ip == nullptr) return;
     Tcl_Obj* cmd = Tcl_NewListObj(0, nullptr);
@@ -293,12 +314,73 @@ void EmitChannel(const std::string& handle, const std::string& track,
     add(Tcl_NewStringObj("direction", -1));
     add(Tcl_NewStringObj(direction, -1));
     add(Tcl_NewStringObj("mid", -1));
-    add(Tcl_NewStringObj("video", -1));
+    add(Tcl_NewStringObj(mid, -1));
     add(Tcl_NewStringObj("channel", -1));
     add(descriptor);
     Tcl_IncrRefCount(cmd);
     if (Tcl_GlobalEvalObj(ip, cmd) != TCL_OK) Tcl_BackgroundException(ip, TCL_ERROR);
     Tcl_DecrRefCount(cmd);
+}
+
+// The camera: one for the process, as a device opens once. Every pc's video
+// track is made on it; it captures while any sender or preview holds it, and
+// its one preview stream is everyone's self-view. Tcl thread only.
+struct SharedCamera {
+    scoped_refptr<CameraSource> source;  // made on first use; tracks hold it
+    std::set<std::string> users;         // pc handles and preview names
+    std::unique_ptr<Stream> preview;
+    bool open = false;
+    int opens = 0;                       // for tests
+};
+
+SharedCamera& Cam() {
+    static SharedCamera cam;
+    return cam;
+}
+
+scoped_refptr<CameraSource> CameraSourceShared() {
+    if (Cam().source == nullptr) Cam().source = make_ref_counted<CameraSource>();
+    return Cam().source;
+}
+
+// Holds the camera for $user, opening it if nobody does yet. An id that will
+// not open falls back to the default and tells $user so.
+bool AcquireCamera(const std::string& user, const std::string& device, std::string* why) {
+    SharedCamera& c = Cam();
+    scoped_refptr<CameraSource> src = CameraSourceShared();
+    if (!c.open) {
+        if (!src->Open(device)) {
+            if (!device.empty()) {
+                Emit(user, "deviceFallback",
+                     {{"kind", "camera"}, {"id", device}, {"reason", "camera did not open"}});
+            }
+            if (device.empty() || !src->Open("")) {
+                *why = "no camera could be opened";
+                return false;
+            }
+        }
+        c.open = true;
+        c.opens++;
+        // The camera is open again (Open restarts capture), and OnFrame
+        // reaches the preview under the camera's lock: detach any old stream
+        // before it is replaced, or a frame between the two lines publishes
+        // into freed memory.
+        src->EnablePreview(nullptr);
+        c.preview = std::make_unique<Stream>();
+        if (!c.preview->Create("preview")) c.preview.reset();
+        src->EnablePreview(c.preview.get());
+    }
+    c.users.insert(user);
+    return true;
+}
+
+void ReleaseCamera(const std::string& user) {
+    SharedCamera& c = Cam();
+    if (c.users.erase(user) == 0 || !c.users.empty() || !c.open) return;
+    c.source->EnablePreview(nullptr);
+    c.source->Close();
+    c.preview.reset();
+    c.open = false;
 }
 
 }  // namespace
@@ -308,7 +390,7 @@ struct PeerVideo {
     scoped_refptr<VideoTrackInterface> local_track;
     scoped_refptr<RtpSenderInterface> sender;
     std::string local_handle;
-    std::unique_ptr<Stream> preview;
+    bool holds_camera = false;
     std::unique_ptr<Stream> incoming;
     std::unique_ptr<StreamSink> sink;
     scoped_refptr<VideoTrackInterface> remote_track;
@@ -323,18 +405,32 @@ PeerVideo* VideoOf(Peer* peer) {
 
 }  // namespace
 
-// The camera opens at attachVideoSender.
-bool VideoAddTrack(Peer* peer, const std::string& track) {
+// The track is made on the shared camera, which opens at attachVideoSender.
+// A transceiver from the peer's offer is sent on instead of adding one.
+bool VideoAddTrack(Peer* peer, const std::string& track,
+                   scoped_refptr<RtpTransceiverInterface> transceiver) {
     Backend* b = B();
     PeerVideo* v = VideoOf(peer);
-    if (v->camera == nullptr) v->camera = make_ref_counted<CameraSource>();
+    if (v->sender != nullptr) return false;
+    if (v->camera == nullptr) v->camera = CameraSourceShared();
     if (v->camera->source() == nullptr) return false;
-    auto video_track = b->factory->CreateVideoTrack(v->camera, track);
+    // The peer's track already has that id.
+    auto video_track = b->factory->CreateVideoTrack(
+        v->camera, transceiver != nullptr ? "tacky-video" : track);
     if (video_track == nullptr) return false;
-    auto sender = peer->pc()->AddTrack(video_track, {"tacky"});
-    if (!sender.ok()) return false;
+    if (transceiver != nullptr) {
+        if (!transceiver->sender()->SetTrack(video_track.get())) return false;
+        transceiver->sender()->SetStreams({"tacky"});
+        if (!transceiver->SetDirectionWithError(RtpTransceiverDirection::kSendRecv).ok()) {
+            return false;
+        }
+        v->sender = transceiver->sender();
+    } else {
+        auto sender = peer->pc()->AddTrack(video_track, {"tacky"});
+        if (!sender.ok()) return false;
+        v->sender = sender.value();
+    }
     v->local_track = video_track;
-    v->sender = sender.value();
     v->local_handle = track;
     peer->local_tracks[track] = video_track;
     return true;
@@ -351,29 +447,39 @@ void VideoAttachSender(int objc, Tcl_Obj* const objv[]) {
         EmitError(handle, "attachVideoSender", "no such track: " + track, false);
         return;
     }
-    if (!v->camera->Open(device)) {
-        if (!device.empty()) {
-            Emit(handle, "deviceFallback",
-                 {{"kind", "camera"}, {"id", device}, {"reason", "camera did not open"}});
-            if (v->camera->Open("")) goto opened;
-        }
-        EmitError(handle, "attachVideoSender", "no camera could be opened", false);
+    if (v->holds_camera) return;
+    std::string why;
+    if (!AcquireCamera(handle, device, &why)) {
+        EmitError(handle, "attachVideoSender", why, false);
         return;
     }
-opened:
-    // The camera is open again (Open restarts capture), and OnFrame reaches
-    // preview_ under the camera's lock: detach the old stream before it is
-    // destroyed, or a frame between the two lines publishes into freed memory.
-    v->camera->EnablePreview(nullptr);
-    v->preview = std::make_unique<Stream>();
-    if (!v->preview->Create("preview")) {
-        v->preview.reset();
+    v->holds_camera = true;
+    if (Cam().preview == nullptr) {
         EmitError(handle, "attachVideoSender", "frame stream could not be created", false);
         return;
     }
-    v->camera->EnablePreview(v->preview.get());
-    EmitChannel(handle, track, "preview", v->preview->Descriptor());
+    EmitChannel(handle, track, "preview", Cam().preview->Descriptor());
 }
+
+// The camera on its own: a self-view nothing is sending, held under $name
+// the way a pc holds it.
+void VideoOpenPreview(int objc, Tcl_Obj* const objv[]) {
+    std::string name = Tcl_GetString(objv[2]);
+    std::string device = Opt(objc, objv, 3, "-device-id");
+    std::string why;
+    if (!AcquireCamera(name, device, &why)) {
+        EmitError(name, "openPreview", why, true);
+        return;
+    }
+    if (Cam().preview == nullptr) {
+        ReleaseCamera(name);
+        EmitError(name, "openPreview", "frame stream could not be created", true);
+        return;
+    }
+    EmitChannel(name, "", "preview", Cam().preview->Descriptor(), "");
+}
+
+void VideoClosePreview(const std::string& name) { ReleaseCamera(name); }
 
 void VideoAttachReceiver(int objc, Tcl_Obj* const objv[]) {
     std::string handle = Tcl_GetString(objv[2]);
@@ -434,6 +540,8 @@ void VideoSetDevice(int objc, Tcl_Obj* const objv[]) {
     std::string id = Opt(objc, objv, 3, "-id");
     Peer* peer = Find(handle);
     if (peer == nullptr || peer->video == nullptr || peer->video->camera == nullptr) return;
+    // The shared camera: every sender and preview moves with it.
+    if (!peer->video->holds_camera || !Cam().open) return;
     std::string previous = peer->video->camera->device_id();
     if (peer->video->camera->Open(id)) return;
     Emit(handle, "deviceFallback",
@@ -486,7 +594,9 @@ void VideoStreamCounts(Peer* peer, uint64_t* preview, uint64_t* incoming) {
     *preview = 0;
     *incoming = 0;
     if (peer->video == nullptr) return;
-    if (peer->video->preview != nullptr) *preview = peer->video->preview->published();
+    if (peer->video->holds_camera && Cam().preview != nullptr) {
+        *preview = Cam().preview->published();
+    }
     if (peer->video->incoming != nullptr) *incoming = peer->video->incoming->published();
 }
 
@@ -496,12 +606,30 @@ void VideoClosePeer(Peer* peer) {
     if (v->remote_track != nullptr && v->sink != nullptr) {
         v->remote_track->RemoveSink(v->sink.get());
     }
-    if (v->camera != nullptr) {
-        v->camera->EnablePreview(nullptr);
-        v->camera->Close();
-    }
+    if (v->holds_camera) ReleaseCamera(peer->handle());
     delete v;
     peer->video = nullptr;
+}
+
+void VideoCloseAll() {
+    SharedCamera& c = Cam();
+    c.users.clear();
+    if (c.open) {
+        c.source->EnablePreview(nullptr);
+        c.source->Close();
+    }
+    c.preview.reset();
+    c.open = false;
+    // An Android source is bound to the signaling thread about to go.
+    c.source = nullptr;
+}
+
+void VideoCameraState(int* open, int* opens, int* users, uint64_t* preview) {
+    SharedCamera& c = Cam();
+    *open = c.open ? 1 : 0;
+    *opens = c.opens;
+    *users = static_cast<int>(c.users.size());
+    *preview = c.preview != nullptr ? c.preview->published() : 0;
 }
 
 }  // namespace tackywebrtc

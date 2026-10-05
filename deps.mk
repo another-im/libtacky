@@ -289,7 +289,7 @@ SQLCIPHER_CFLAGS := -DSQLITE_HAS_CODEC -DSQLITE_TEMP_STORE=2 -DSQLITE_THREADSAFE
         sqlite3 tackykeyring tackyxml tackytls tls-test-server tackycore tclcrypto tackyomemo libressl sqlcipher-sources libtacky \
         floor floor-test floor-clean floor-distclean \
         test-rust test-rust-full test-omemo test-media test-rtc test-media-audio test-media-video test-media-webrtc test-sqlite3 test-tackykeyring test-tackyxml test-tackytls test-tackycore \
-        test-tclcrypto test-tackyomemo test-tclemnotify \
+        test-tclcrypto test-libressl test-tackyomemo test-tclemnotify \
         test-tacky test-tacky-prosody test-tacky-ejabberd test-integration test-tackyd-json test-lib \
         headers check-headers doc check-api gen-api
 
@@ -359,6 +359,20 @@ endef
 $(LIBDC_SRC)/CMakeLists.txt:
 	$(call MEDIA_MISSING,$@)
 
+# The tree the native builds compile: the submodule hard-linked into
+# MEDIA_BUILD and patches/libdatachannel-*.patch applied there (each says
+# what it fixes; patch replaces a file rather than writing through the link,
+# so the submodule stays clean). A new patch rebuilds it, and the libraries
+# configured from it start their cmake build trees afresh.
+LIBDC_PATCHES   := $(sort $(wildcard $(TACKY_DIR)/patches/libdatachannel-*.patch))
+LIBDC_BUILD_SRC := $(abspath $(MEDIA_BUILD))/libdatachannel-src
+$(LIBDC_BUILD_SRC)/CMakeLists.txt: $(LIBDC_SRC)/CMakeLists.txt $(LIBDC_PATCHES)
+	rm -rf $(LIBDC_BUILD_SRC) $(MEDIA_BUILD)/libdatachannel $(MEDIA_BUILD)/static/libdatachannel
+	mkdir -p $(MEDIA_BUILD)
+	cp -al $(abspath $(LIBDC_SRC)) $(LIBDC_BUILD_SRC)
+	for p in $(LIBDC_PATCHES); do patch -p1 -s -d $(LIBDC_BUILD_SRC) < $$p || exit 1; done
+	touch $@
+
 ## webrtc: the webrtc backend's library, dist/libtacky_webrtc.so, when
 ##   MEDIA_BACKENDS names webrtc (platforms/webrtc.mk linux-so: the pinned
 ##   libwebrtc prebuilt and Chromium's clang are fetched by checksum, the
@@ -403,17 +417,20 @@ $(OPUS_TAR):
 ##   find_package(LibDataChannel); the .so is then copied beside rtc.so.
 libdatachannel: $(RTC_PREFIX)/lib/cmake/LibDataChannel/LibDataChannelConfig.cmake
 
-$(RTC_PREFIX)/lib/cmake/LibDataChannel/LibDataChannelConfig.cmake: $(LIBDC_SRC)/CMakeLists.txt $(LIBRESSL_LIB)
+$(RTC_PREFIX)/lib/cmake/LibDataChannel/LibDataChannelConfig.cmake: $(LIBDC_BUILD_SRC)/CMakeLists.txt $(LIBRESSL_LIB)
 	@test -f $(LIBDC_SRC)/deps/libjuice/CMakeLists.txt || { \
 	   echo "error: libdatachannel submodules are not checked out:"; \
 	   echo "  git -C $(LIBDC_SRC) submodule update --init --depth 1"; exit 1; }
-	$(RTC_CMAKE_ENV) $(CMAKE) -S $(LIBDC_SRC) -B $(MEDIA_BUILD)/libdatachannel -G Ninja \
+	$(RTC_CMAKE_ENV) $(CMAKE) -S $(LIBDC_BUILD_SRC) -B $(MEDIA_BUILD)/libdatachannel -G Ninja \
 	    -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) \
 	    -DCMAKE_INSTALL_PREFIX=$(RTC_PREFIX) -DCMAKE_INSTALL_LIBDIR=lib \
 	    $(LIBRESSL_CMAKE_FLAGS) \
 	    -DBUILD_SHARED_LIBS=ON -DUSE_MBEDTLS=OFF -DUSE_GNUTLS=OFF -DUSE_NICE=OFF \
 	    -DNO_EXAMPLES=ON -DNO_TESTS=ON
 	$(RTC_CMAKE_ENV) $(NINJA) -C $(MEDIA_BUILD)/libdatachannel -j $(JOBS) install
+	# cmake leaves an unchanged config file's stamp alone, which would keep
+	# what links the library (the rtc binding's copy) from seeing a rebuild.
+	touch $@
 
 ## libdatachannel-static: the same library as static archives, for libtacky.a
 ##   The bundled interpreter cannot dlopen anything, so the a/v extensions go
@@ -425,11 +442,11 @@ LIBDC_STATIC_PREFIX := $(abspath $(MEDIA_BUILD)/static/prefix)
 LIBDC_STATIC_CONFIG := $(LIBDC_STATIC_PREFIX)/lib/cmake/LibDataChannel/LibDataChannelConfig.cmake
 libdatachannel-static: $(LIBDC_STATIC_CONFIG)
 
-$(LIBDC_STATIC_CONFIG): $(LIBDC_SRC)/CMakeLists.txt $(LIBRESSL_LIB)
+$(LIBDC_STATIC_CONFIG): $(LIBDC_BUILD_SRC)/CMakeLists.txt $(LIBRESSL_LIB)
 	@test -f $(LIBDC_SRC)/deps/libjuice/CMakeLists.txt || { \
 	   echo "error: libdatachannel submodules are not checked out:"; \
 	   echo "  git -C $(LIBDC_SRC) submodule update --init --depth 1"; exit 1; }
-	$(RTC_CMAKE_ENV) $(CMAKE) -S $(LIBDC_SRC) -B $(MEDIA_BUILD)/static/libdatachannel -G Ninja \
+	$(RTC_CMAKE_ENV) $(CMAKE) -S $(LIBDC_BUILD_SRC) -B $(MEDIA_BUILD)/static/libdatachannel -G Ninja \
 	    -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) \
 	    -DCMAKE_INSTALL_PREFIX=$(LIBDC_STATIC_PREFIX) -DCMAKE_INSTALL_LIBDIR=lib \
 	    $(LIBRESSL_CMAKE_FLAGS) \
@@ -437,6 +454,9 @@ $(LIBDC_STATIC_CONFIG): $(LIBDC_SRC)/CMakeLists.txt $(LIBRESSL_LIB)
 	    -DUSE_MBEDTLS=OFF -DUSE_GNUTLS=OFF -DUSE_NICE=OFF \
 	    -DNO_EXAMPLES=ON -DNO_TESTS=ON
 	$(RTC_CMAKE_ENV) $(NINJA) -C $(MEDIA_BUILD)/static/libdatachannel -j $(JOBS) install
+	# cmake leaves an unchanged config file's stamp alone, which would keep
+	# what links the library (the rtc binding's copy) from seeing a rebuild.
+	touch $@
 
 ## rtc: the `rtc` Tcl 9 extension (tacky-media/tcl, the libdatachannel binding) -> ext-tcl9/rtc/
 ##   RUNPATH is $ORIGIN, so libdatachannel.so is found beside rtc.so wherever
@@ -770,9 +790,13 @@ libressl-toolchain-check: $(LIBRESSL_LIB)
 $(LIBRESSL_TAR):
 	$(call fetch,https://ftp.openbsd.org/pub/OpenBSD/LibreSSL/libressl-$(LIBRESSL_VER).tar.gz,$(LIBRESSL_SHA256))
 
-$(LIBRESSL_LIB): $(LIBRESSL_TAR)
+# The patches under patches/libressl-*.patch fix what LibreSSL gets wrong for
+# us (each says what); a new one rebuilds the library.
+LIBRESSL_PATCHES := $(sort $(wildcard $(TACKY_DIR)/patches/libressl-*.patch))
+$(LIBRESSL_LIB): $(LIBRESSL_TAR) $(LIBRESSL_PATCHES)
 	rm -rf $(LIBRESSL_SRC)
 	tar xzf $(LIBRESSL_TAR) -C $(LIBRESSL_BUILD)
+	for p in $(LIBRESSL_PATCHES); do patch -p1 -s -d $(LIBRESSL_SRC) < $$p || exit 1; done
 	$(CMAKE) -S $(LIBRESSL_SRC) -B $(LIBRESSL_BUILD)/build -G Ninja \
 	    -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$(LIBRESSL_PREFIX) \
 	    -DCMAKE_INSTALL_LIBDIR=lib -DBUILD_SHARED_LIBS=OFF \
@@ -793,7 +817,7 @@ $(LIBRESSL_LIB): $(LIBRESSL_TAR)
 ##   without dist/libtacky_webrtc.so, test-tk-example without wish9.0 or
 ##   xvfb-run, test-tclemnotify without emcc, node or the Tcl tarball,
 ##   test-lib without dist/libtacky.a.
-floor-test: test-rust test-omemo test-sqlite3 test-tackykeyring test-tackyxml test-tackytls test-tackycore test-tclcrypto \
+floor-test: test-rust test-omemo test-sqlite3 test-libressl test-tackykeyring test-tackyxml test-tackytls test-tackycore test-tclcrypto \
             test-tackyomemo test-tclemnotify \
             $(if $(MEDIA_DATACHANNEL),test-media test-media-audio test-media-video) \
             $(if $(MEDIA_WEBRTC),test-media-webrtc) \
@@ -989,6 +1013,16 @@ test-tackycore: tackycore tackykeyring tackyxml
 ##   both profiles, trust, identity change, restore from records.
 test-tackyomemo: tackyomemo
 	$(TCLSH9) $(TACKYOMEMO_TCL)/tests/test_tackyomemo.tcl $(abspath $(EXT_DIR)/tackyomemo)
+
+## test-libressl: what patches/libressl-*.patch fix, against the LibreSSL the
+##   tree links (tests/c/test_libressl_dtls_mtu.c: a DTLS handshake nobody
+##   answers, with libdatachannel's BIO, outlives its third retransmission;
+##   unpatched, LibreSSL _exit(1)s the process there). About 7 s of timers.
+test-libressl: $(LIBRESSL_LIB)
+	mkdir -p $(LIBRESSL_BUILD)/tests
+	$(CC) -o $(LIBRESSL_BUILD)/tests/test_libressl_dtls_mtu $(TACKY_DIR)/tests/c/test_libressl_dtls_mtu.c \
+	    -I$(LIBRESSL_PREFIX)/include $(LIBRESSL_PREFIX)/lib/libssl.a $(LIBRESSL_PREFIX)/lib/libcrypto.a -lpthread
+	$(LIBRESSL_BUILD)/tests/test_libressl_dtls_mtu
 
 ## test-tclcrypto: keypair shape, a fixed real-envelope vector decrypts, and
 ##   the failure paths (short/wrong-version envelope, wrong key, tampered

@@ -38,7 +38,7 @@ namespace eval mediaconform {
     variable CAPABILITIES {
         audioDevices audioVolume cameras videoDevice videoChannel
         autoAnswer sdpSanitize trickleIce sharedCapture dataChannel
-        audioCalls videoCalls iceRestart
+        audioCalls videoCalls iceRestart preview
     }
     variable PC_STATES {new connecting connected disconnected failed closed}
     variable OFFER_SDP "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:111 opus/48000/2\r\na=ice-ufrag:abc\r\na=ice-pwd:xyzxyzxyzxyz\r\na=fingerprint:sha-256 AA:BB\r\na=setup:actpass\r\na=mid:audio\r\na=sendrecv\r\n"
@@ -69,6 +69,7 @@ proc mediaconform::run {backend args} {
     Caller
     Callee
     Devices
+    Preview
     Isolation
 
     ::tacky::media close
@@ -163,6 +164,26 @@ proc mediaconform::Lifecycle {backend} {
     set codecs [::tacky::media codecs]
     foreach kind {audio video} {
         expect "codecs" [dict exists $codecs $kind] "no $kind key in $codecs"
+    }
+
+    if {![ok payloadTypes {set pts [::tacky::media payloadTypes]}]} return
+    foreach kind {audio video} {
+        if {![expect "payloadTypes" [dict exists $pts $kind] "no $kind key in $pts"]} {
+            continue
+        }
+        foreach pt [dict get $pts $kind] {
+            foreach key {id name clockrate} {
+                expect "payloadTypes $kind" [dict exists $pt $key] "no $key in $pt"
+            }
+            if {![dict exists $pt id] || ![dict exists $pt clockrate]} continue
+            expect "payloadTypes $kind" \
+                [expr {[string is integer -strict [dict get $pt id]]
+                    && [dict get $pt id] >= 0 && [dict get $pt id] <= 127}] \
+                "id is not a payload type: $pt"
+            expect "payloadTypes $kind" \
+                [string is integer -strict [dict get $pt clockrate]] \
+                "clockrate is not a number: $pt"
+        }
     }
 }
 
@@ -408,6 +429,61 @@ proc mediaconform::Devices {} {
 proc mediaconform::Capture {value} {
     variable Answer
     set Answer $value
+}
+
+# ==========================================================================
+# A self-view with no pc: one videoChannel routed to its name, and a sender
+# joining and leaving the camera leaves it be
+# ==========================================================================
+
+proc mediaconform::Preview {} {
+    if {![::tacky::media capability preview]} {
+        expect "openPreview without the capability" \
+            [catch {::tacky::media openPreview conform-pv \
+                -command [list ::mediaconform::Sink]}] \
+            "a backend without preview must refuse it"
+        ok "closePreview without the capability" \
+            {::tacky::media closePreview conform-pv}
+        return
+    }
+    expect "openPreview without -command" \
+        [catch {::tacky::media openPreview conform-pv}] \
+        "a preview with nowhere to send its events must be refused"
+    Collect
+    if {![ok openPreview {
+        ::tacky::media openPreview conform-pv -command [list ::mediaconform::Sink]
+    }]} return
+    set events [Collect]
+    set err [Take $events error]
+    expect openPreview [expr {$err eq ""}] "reported an error: $err"
+    if {[::tacky::media capability videoChannel]} {
+        VideoChannel $events preview ""
+        set ev [Take $events videoChannel]
+        if {$ev ne "" && [dict exists $ev pc]} {
+            expect openPreview [string equal [dict get $ev pc] conform-pv] \
+                "routed to [dict get $ev pc], expected conform-pv"
+        }
+        if {$ev ne "" && [dict exists $ev mid]} {
+            expect openPreview [string equal [dict get $ev mid] ""] \
+                "a preview has no mid, got [dict get $ev mid]"
+        }
+
+        set pc conform-pv-pc
+        ok createPeer {::tacky::media createPeer $pc -command [list ::mediaconform::Sink]}
+        ok "addTrack video" {::tacky::media addTrack $pc video -kind video}
+        Collect
+        ok attachVideoSender {::tacky::media attachVideoSender $pc video}
+        VideoChannel [Collect] preview video
+        ok closePeer {::tacky::media closePeer $pc}
+        Collect
+    }
+
+    ok closePreview {::tacky::media closePreview conform-pv}
+    Collect
+    catch {Drive connectionState conform-pv closed}
+    expect closePreview [expr {[llength [Collect]] == 0}] \
+        "an event was delivered after closePreview"
+    ok "closePreview twice" {::tacky::media closePreview conform-pv}
 }
 
 # ==========================================================================

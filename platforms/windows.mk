@@ -239,10 +239,11 @@ $(LIBRESSL_TAR):
 
 libressl-win: $(W_SSL)
 
-$(W_SSL) $(W_CRYPTO) $(W_TLS) &: $(LIBRESSL_TAR) | check-mingw
+$(W_SSL) $(W_CRYPTO) $(W_TLS) &: $(LIBRESSL_TAR) $(wildcard $(TACKY_DIR)/patches/libressl-*.patch) | check-mingw
 	rm -rf $(LIBRESSL_SRC)
 	mkdir -p $(W_OUT)
 	tar xzf $(LIBRESSL_TAR) -C $(W_OUT)
+	for p in $(sort $(wildcard $(TACKY_DIR)/patches/libressl-*.patch)); do patch -p1 -s -d $(LIBRESSL_SRC) < $$p || exit 1; done
 	$(CMAKE) -S $(LIBRESSL_SRC) -B $(W_OUT)/libressl-build -G Ninja $(W_CMAKE) \
 	    -DCMAKE_INSTALL_PREFIX=$(W_PREFIX) -DCMAKE_INSTALL_LIBDIR=lib \
 	    -DBUILD_SHARED_LIBS=OFF \
@@ -388,11 +389,21 @@ libdatachannel-win: $(W_LIBDC_CONFIG)
 
 $(W_LIBDC) $(W_JUICE) $(W_SRTP) $(W_USRSCTP): $(W_LIBDC_CONFIG)
 
-$(W_LIBDC_CONFIG): $(LIBDC_SRC)/CMakeLists.txt $(W_SSL)
+# libdatachannel from a hard-linked copy of the submodule with
+# patches/libdatachannel-*.patch applied, as deps.mk builds it.
+W_LIBDC_SRC := $(W_OUT)/libdatachannel-src
+$(W_LIBDC_SRC)/CMakeLists.txt: $(LIBDC_SRC)/CMakeLists.txt $(wildcard $(TACKY_DIR)/patches/libdatachannel-*.patch)
+	rm -rf $(W_LIBDC_SRC) $(W_LIBDC_BUILD)
+	mkdir -p $(W_OUT)
+	cp -al $(abspath $(LIBDC_SRC)) $(W_LIBDC_SRC)
+	for p in $(sort $(wildcard $(TACKY_DIR)/patches/libdatachannel-*.patch)); do patch -p1 -s -d $(W_LIBDC_SRC) < $$p || exit 1; done
+	touch $@
+
+$(W_LIBDC_CONFIG): $(W_LIBDC_SRC)/CMakeLists.txt $(W_SSL)
 	@test -f $(LIBDC_SRC)/deps/libjuice/CMakeLists.txt || { \
 	   echo "error: libdatachannel submodules are not checked out:"; \
 	   echo "  git -C $(LIBDC_SRC) submodule update --init --depth 1"; exit 1; }
-	CMAKE_POLICY_VERSION_MINIMUM=3.5 $(CMAKE) -S $(LIBDC_SRC) -B $(W_LIBDC_BUILD) -G Ninja $(W_CMAKE) \
+	CMAKE_POLICY_VERSION_MINIMUM=3.5 $(CMAKE) -S $(W_LIBDC_SRC) -B $(W_LIBDC_BUILD) -G Ninja $(W_CMAKE) \
 	    -DCMAKE_INSTALL_PREFIX=$(W_LIBDC_PREFIX) -DCMAKE_INSTALL_LIBDIR=lib \
 	    $(W_SSL_CMAKE) \
 	    -DBUILD_SHARED_LIBS=OFF \

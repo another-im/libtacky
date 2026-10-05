@@ -11,6 +11,7 @@
 package provide tacky::testhelpers::integration 0.1
 
 package require tacky::testwait
+package require snit
 
 namespace eval ::test::helpers {}
 
@@ -85,4 +86,65 @@ proc ::test::helpers::msgText {msg} {
         text  { return [dict get $content body] }
     }
     return ""
+}
+
+# TcpProxy - transparent byte-level TCP proxy with kill switch
+#
+# Sits between client and server, forwarding raw bytes. TLS handshakes
+# pass through end-to-end (the proxy never terminates TLS). Calling
+# "kill" abruptly severs both sides, causing the client's reader to
+# see EOF -- same as a real network drop from the server.
+snit::type TcpProxy {
+    variable listenSock ""
+    variable clientSock ""
+    variable serverSock ""
+    variable serverHost
+    variable serverPort
+    variable localPort 0
+
+    constructor {shost sport} {
+        set serverHost $shost
+        set serverPort $sport
+        set listenSock [socket -server [mymethod OnAccept] 0]
+        set localPort [lindex [fconfigure $listenSock -sockname] 2]
+    }
+
+    method port {} { return $localPort }
+
+    method OnAccept {chan addr port} {
+        set clientSock $chan
+        set serverSock [socket $serverHost $serverPort]
+        foreach s [list $clientSock $serverSock] {
+            fconfigure $s -blocking 0 -buffering none -translation binary
+        }
+        fileevent $clientSock readable [mymethod Fwd clientSock serverSock]
+        fileevent $serverSock readable [mymethod Fwd serverSock clientSock]
+    }
+
+    method Fwd {fromVar toVar} {
+        set from [set $fromVar]
+        set to [set $toVar]
+        if {[catch {set data [read $from]}] || [eof $from]} {
+            $self kill
+            return
+        }
+        catch {puts -nonewline $to $data; flush $to}
+    }
+
+    method kill {} {
+        foreach sock {clientSock serverSock} {
+            if {[set $sock] ne ""} {
+                catch {fileevent [set $sock] readable {}}
+                catch {close [set $sock]}
+                set $sock ""
+            }
+        }
+    }
+
+    destructor {
+        $self kill
+        if {$listenSock ne ""} {
+            catch {close $listenSock}
+        }
+    }
 }

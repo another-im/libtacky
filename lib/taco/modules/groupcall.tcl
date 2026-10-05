@@ -1,0 +1,1551 @@
+# Group calls: XEP-0272 Multiparty Jingle (Muji) with XEP-0482 call
+# invites. Everyone taking part announces the call in their MUC presence,
+# and every participant holds one Jingle session with every other: a mesh.
+# Those sessions are ordinary taco_calls legs (calls.tcl, "Group-call
+# legs"); this module decides where the call is held, who calls whom and
+# when, and which payload types are announced. Ported from upstream tacky's
+# groupcall.tcl (e7b5109), with the gaps its review found closed (see
+# "Tie-breaks" and "Held initiates" below).
+#
+# A call is a room, and its bare JID is the call's id (-jid below). Two
+# kinds:
+#
+#   hosted   the room is the call's own, as Dino holds them: made for it
+#            (members-only, real JIDs shown, not persistent, not public),
+#            joined hidden (muc JoinHidden: none of its events reach the
+#            host, the chat list or the store) under a random nick per
+#            device, and pointed at by an invite posted to the chat it was
+#            started from. The random nick is what makes it work for an
+#            account with several devices: under a shared nick the room
+#            shows one session's presence for all of them.
+#   in-room  the call is held in a group chat we are in, under our nick
+#            there, as Movim holds them. We join these; we never start one.
+#
+# tacky groupcall start        -acc A -chat $chat ?-video 0|1?
+# tacky groupcall join         -acc A -jid $room ?-video 0|1? ?-chat $chat? ?-id $inviteId?
+# tacky groupcall join         -acc A -chat $chat -timestamp $ts ?-video 0|1?
+# tacky groupcall decline      -acc A -chat $chat -timestamp $ts
+# tacky groupcall leave        -acc A -jid $room
+# tacky groupcall set_video    -acc A -jid $room -on 0|1
+# tacky groupcall invite       -acc A -jid $room -to $bareJid
+# tacky groupcall status       -acc A -jid $room   ;# GroupcallStatus
+# tacky groupcall participants -acc A -jid $room   ;# list<GroupcallParticipant>
+# tacky groupcall list         -acc A              ;# list<GroupcallCall>
+# tacky groupcall in_call      -acc A -jid $room   ;# bool
+#
+# Events (api/tacky.schema.json, module groupcall): <Changed> <Started>
+# <StartFailed> <Joined> <PeerJoined> <PeerLeft> <Left> <Warning> <Invited>
+# <VideoPreview>. <Changed> is room-level and fires for every room we are
+# in, in the call or not: what a "call in progress - join" banner watches.
+# The per-leg media state is the calls module's (<Active>, <Ended>,
+# <Failed>, <Warning>, <VideoTrack>, <VideoPreview>, <VideoEnded>), keyed by
+# the sid <PeerJoined> handed out.
+#
+# Joining: <muji><preparing/></muji> goes out and we wait for our own echo
+# (ECHO_TIMEOUT_MS); occupants still preparing then get PREPARE_TIMEOUT_MS.
+# We announce the payload types the room agrees on (XEP-0272 §3: the
+# intersection of what everyone announced, by codec, with the room's ids,
+# cut down to what `tacky::media payloadTypes` says our backend does) and
+# call everyone already announced: the joiner initiates, so no pair calls
+# twice. Whoever announces after us calls us, through AcceptSession. leave
+# clears the presence before terminating (§4). The <muji/> rides the room
+# presence muc keeps for us (muc SetPresenceExtension), so our show and
+# status stay on it.
+#
+# Sessions go to real JIDs (XEP-0272 v0.2), so in a semi-anonymous room a
+# participant whose JID is hidden gets a <Warning> and no leg; a hosted
+# call's room always shows them.
+#
+# Tie-breaks. Two participants who announce within one presence round trip
+# of each other each see the other only once announced, and by the joiner
+# rule each waits for the other to call. So a participant who announced
+# after us and has not called within EXPECT_MS is called by whichever of
+# the two has the lower real JID (the other waits twice as long before it
+# does the same). Should both initiate at once anyway, the crossing
+# initiates are settled as XEP-0166 §7.2.16 says, the lower sid winning
+# (calls CrossesOurInitiate on one side, AcceptSession superseding our own
+# unanswered leg on the other): one leg per pair either way.
+#
+# Redials. A leg that ends while both of us still announce the call (ICE
+# failed, the setup timed out, our initiate was refused) is dialled again,
+# by the same rule (MaybeRedial), up to MAX_REDIALS times in a row.
+#
+# Held initiates. A joiner's session-initiate can reach us before the MUC
+# broadcast of the presence that announces them: the two travel different
+# paths. An initiate naming a call we are in, from a full JID that is not
+# (yet) an announced participant's, is therefore not refused at once: the
+# IQ is held for HOLD_MS, at most MAX_HELD per call, and answered once that
+# presence arrives (the leg opens) or the wait runs out (item-not-found, as
+# for any unknown sid).
+#
+# Admission to a hosted call's room. Everyone in the chat is made a
+# *member*, the least a members-only room needs to let them in -- not an
+# owner (upstream's and Dino's choice), which would let any participant
+# reconfigure the room (make its JIDs hidden, open it), destroy it or throw
+# the others out. The starter, its owner, admits late arrivals to the chat
+# while it is in the call (OnChatPresence) and `invite`s; once it has left,
+# someone who arrives in the chat after that cannot enter. A call from Dino
+# gives us its own affiliation, and we admit with it whatever it allows.
+#
+# Video needs one camera feeding every leg: the backend's sharedCapture
+# capability. Without it (datachannel) the camera reaches one leg, the
+# others only receive, and a <Warning> says so.
+# The whole call's self-view is a media preview (`preview` capability:
+# tacky::media openPreview), held from joining to leaving; without it each
+# leg's calls <VideoPreview> is the self-view.
+#
+# Per-room state ([dict] Rooms($room), only while we are in or joining):
+#   state    : preparing|announced
+#   video    : 1 if we offer video
+#   mode     : mesh
+#   payloads : media -> list of {id name clockrate ?channels?} we announced
+#   peers    : nick -> {jid sid video}, the participants we have a leg with
+#              or expect one from (sid "" until it exists, or once it ended)
+#   timer    : the pending after id, "" when none: the wait for our own
+#              <preparing/> echo, then the wait on peers still preparing
+#   echoed   : 1 once the room echoed our <preparing/>
+#   preview  : the media preview held for the self-view, "" when none
+#   view     : its channel, {name $n} or {id $i}, {} until it is up
+#   expect   : nick -> the after id of the fallback dial (Tie-breaks)
+#
+# Muji($room): every tracked room's view of the call, nick -> {preparing
+# 0|1 contents {media -> payload list}}, whether we are in it or not.
+#
+# Calls($room): a hosted call we are entering or in: {chat id ours met
+# admitted}, `id` the XEP-0482 invite id our accept/left/retract refer to,
+# `ours` 1 if we started it, `met` 1 once anyone else was in it (leaving
+# then says <left>, not <retract>), `admitted` the bare JIDs made members.
+#
+# Held($room): sid -> {from timer}, the held initiates. Superseded: sids of
+# our own legs given up for a crossing initiate, whose ending is no news.
+# Live/Asking/Gen: whether a hosted call is still going (see there).
+
+snit::type taco_groupcall {
+    option -client -readonly yes
+
+    typevariable NS         urn:xmpp:jingle:muji:0
+    typevariable NS_JINGLE  urn:xmpp:jingle:1
+    typevariable NS_RTP     urn:xmpp:jingle:apps:rtp:1
+    typevariable NS_INVITES urn:xmpp:call-invites:0
+    typevariable NS_MUC_USER http://jabber.org/protocol/muc#user
+
+    typevariable PREPARE_TIMEOUT_MS 5000
+    typevariable ECHO_TIMEOUT_MS 10000
+    typevariable HOLD_MS 5000
+    typevariable MAX_HELD 16
+    typevariable EXPECT_MS 4000
+    # How often in a row a leg that ended is dialled again (MaybeRedial).
+    typevariable MAX_REDIALS 3
+
+    typevariable ROOM_CONFIG {
+        muc#roomconfig_membersonly    1
+        muc#roomconfig_whois          anyone
+        muc#roomconfig_persistentroom 0
+        muc#roomconfig_publicroom     0
+        muc#roomconfig_allowinvites   1
+    }
+
+    variable client
+    variable Rooms -array {}
+    variable Muji -array {}
+    variable Calls -array {}
+    variable Held -array {}
+    variable Superseded -array {}
+    variable Live -array {}
+    variable Asking -array {}
+    variable Gen -array {}
+    variable NotHosted -array {}
+    variable NoVideoWarned -array {}
+
+    constructor args {
+        $self configurelist $args
+        set client $options(-client)
+        $client bus subscribe $self calls:<Ended>  [mymethod OnLegEnded ended]
+        $client bus subscribe $self calls:<Failed> [mymethod OnLegEnded failed]
+        $client bus subscribe $self calls:<Active> [mymethod OnLegActive]
+        foreach bus {muc mucHidden} {
+            $client bus subscribe $self $bus:<Unavailable> [mymethod OnOccupantGone]
+            $client bus subscribe $self $bus:<Left>        [mymethod OnRoomLeft]
+            $client bus subscribe $self $bus:<NickChanged> [mymethod OnNickChanged]
+            $client bus subscribe $self $bus:presence      [mymethod OnPresence]
+        }
+        $client bus subscribe $self muc:<Presence>    [mymethod OnChatPresence]
+        $client bus subscribe $self <Disconnect>      [mymethod OnDisconnect]
+        $client bus subscribe $self <Ready>           [mymethod OnDisconnect]
+        $client caps addFeature $NS
+        $client caps addFeature $NS_INVITES
+    }
+
+    destructor {
+        catch {$client bus unsubscribe $self}
+        foreach room [array names Rooms] {
+            catch {after cancel [dict get $Rooms($room) timer]}
+            catch {dict for {n t} [dict get $Rooms($room) expect] { after cancel $t }}
+        }
+        foreach room [array names Held] {
+            dict for {sid h} $Held($room) { catch {after cancel [dict get $h timer]} }
+        }
+        # Every timer of ours, the idle answers an offline question gets
+        # (AskRoom, start, join) among them, would fire into an instance
+        # that is gone: a background error at every client teardown.
+        cancel_instance_timers $selfns
+    }
+
+    # =========================================================================
+    # Public API
+    # =========================================================================
+
+    tackymethod start {args} {
+        array set opts {-chat "" -video 0}
+        array set opts $args
+        if {$opts(-chat) eq ""} { error "start: -chat required" }
+        set chat [ChatBare $opts(-chat)]
+        set video [expr {$opts(-video) ? 1 : 0}]
+        set spec [dict create chat $chat video $video \
+            id [RandomHex 16] nick [RandomHex 4]]
+        # Offline, the room would wait on a stream that may be a while coming.
+        if {![$client iq IsLive]} {
+            after idle [mymethod StartFailed $spec "not connected"]
+            return
+        }
+        # One call per chat at a time: if the room of the chat's newest call
+        # is still there, someone is in it, and starting means joining it.
+        # Only a hosted call's room counts, on a service the chat could have
+        # put it on (MayAsk, HostedShape): anyone in the chat may post an
+        # invite naming any room, and following it would send our
+        # microphone where they chose.
+        foreach stored [list $chat?join $chat] {
+            set newest [$client message messagestore newestInvite $stored call]
+            if {$newest eq ""} continue
+            lassign $newest ts room
+            if {![$self MayAsk $stored $room] || [info exists NotHosted($room)]} break
+            $self AskRoom $room [mymethod StartAsked $spec $stored $ts]
+            return
+        }
+        $self Create $spec
+        return
+    }
+
+    tackymethod join {args} {
+        array set opts {-jid "" -video 0 -chat "" -id "" -timestamp ""}
+        array set opts $args
+        # A call invite stored as a message: its call, and the chat to tell.
+        if {$opts(-timestamp) ne ""} {
+            set at [$client message messagestore inviteAt $opts(-chat) $opts(-timestamp)]
+            if {$at eq "" || [dict getdef [dict get $at invite] kind ""] ne "call"} {
+                error "join: no call invite at $opts(-timestamp) in $opts(-chat)"
+            }
+            set opts(-jid) [dict get $at invite room]
+            set opts(-id) [dict getdef [dict get $at invite] id ""]
+        }
+        if {$opts(-jid) eq ""} { error "join: -jid required" }
+        if {![jid valid $opts(-jid)]} { error "join: \"$opts(-jid)\" is not a JID" }
+        set room [jid norm [jid bare $opts(-jid)]]
+        set video [expr {$opts(-video) ? 1 : 0}]
+        if {[info exists Rooms($room)] || [info exists Calls($room)]} return
+        if {[$client muc is_joined -jid $room] && ![$client muc IsHidden $room]} {
+            $client message SettleCall $room joined
+            $self BeginJoin $room $video
+            return
+        }
+        # A hosted call: its room, under a nick no other device of ours has.
+        set chat [expr {$opts(-chat) eq "" ? "" : [ChatBare $opts(-chat)]}]
+        if {![$client iq IsLive]} {
+            after idle [mymethod EmitLeftOffline $room $chat]
+            return
+        }
+        set Calls($room) [dict create chat $chat id $opts(-id) ours 0 \
+            met 0 admitted {}]
+        $client muc JoinHidden -jid $room -nick [RandomHex 4] \
+            -history {maxstanzas 0} -command [mymethod OnHostedJoined $room $video]
+        return
+    }
+
+    method EmitLeftOffline {room chat} {
+        $client emit groupcall <Left> -jid $room -reason "not connected" \
+            {*}[expr {$chat eq "" ? {} : [list -chat $chat]}]
+    }
+
+    # Turn down a stored call invite: the chat hears <reject>, the row says
+    # declined. Nothing for a row that is no pending call invite.
+    tackymethod decline {args} {
+        array set opts {-chat "" -timestamp ""}
+        array set opts $args
+        set at [$client message messagestore inviteAt $opts(-chat) $opts(-timestamp)]
+        if {$at eq "" || [dict getdef [dict get $at invite] kind ""] ne "call"
+                || [dict get $at state] ne ""} return
+        $client message messagestore setInviteState $opts(-chat) $opts(-timestamp) declined
+        $client message EmitMessagePatch $opts(-chat) $opts(-timestamp)
+        set id [dict getdef [dict get $at invite] id ""]
+        if {$id ne ""} {
+            $self SendToChat [ChatBare $opts(-chat)] [j reject -ns $NS_INVITES -id $id]
+        }
+        return
+    }
+
+    tackymethod in_call {args} {
+        array set opts {-jid ""}
+        array set opts $args
+        if {![jid valid $opts(-jid)]} { return 0 }
+        info exists Rooms([jid norm [jid bare $opts(-jid)]])
+    }
+
+    tackymethod leave {args} {
+        array set opts {-jid ""}
+        array set opts $args
+        if {![jid valid $opts(-jid)]} return
+        set room [jid norm [jid bare $opts(-jid)]]
+        if {![info exists Rooms($room)]} {
+            # Still entering a hosted call's room: stop there.
+            if {[info exists Calls($room)]} {
+                $client emit groupcall <Left> -jid $room -reason "left" \
+                    {*}[$self ChatArgs $room]
+                unset Calls($room)
+                if {[$client muc IsKnown $room]} { $client muc leave -jid $room }
+            }
+            return
+        }
+        # XEP-0272 §4: the muji-less presence goes first, so nobody joining
+        # right now initiates to a session that is being torn down.
+        $client muc SetPresenceExtension $room $NS {}
+        $self Farewell $room
+        $self Leave $room "left"
+        return
+    }
+
+    tackymethod set_video {args} {
+        array set opts {-jid "" -on 1}
+        array set opts $args
+        if {![jid valid $opts(-jid)]} return
+        set room [jid norm [jid bare $opts(-jid)]]
+        if {![info exists Rooms($room)]} return
+        dict for {nick peer} [dict get $Rooms($room) peers] {
+            if {[dict get $peer sid] eq ""} continue
+            $client calls set_video -sid [dict get $peer sid] -on $opts(-on)
+        }
+        return
+    }
+
+    # The video module's hook after the preferred camera changes. The legs
+    # switch through calls apply_preferred_camera; this reaches the
+    # self-view, which may be all there is while we are alone in the call.
+    tackymethod apply_preferred_camera {args} {
+        array set opts {-id ""}
+        array set opts $args
+        if {[catch {::tacky::media capability videoDevice} has] || !$has} return
+        foreach room [array names Rooms] {
+            set name [dict get $Rooms($room) preview]
+            if {$name eq ""} continue
+            if {[catch {::tacky::media setVideoDevice $name -id $opts(-id)} err]} {
+                $client emit groupcall <Warning> -jid $room -reason "camera: $err"
+            }
+        }
+        return
+    }
+
+    tackymethod invite {args} {
+        array set opts {-jid "" -to ""}
+        array set opts $args
+        if {$opts(-jid) eq "" || $opts(-to) eq ""} {
+            error "invite: -jid and -to required"
+        }
+        if {![jid valid $opts(-jid)] || ![jid valid $opts(-to)]} {
+            error "invite: -jid and -to must be JIDs"
+        }
+        set room [jid norm [jid bare $opts(-jid)]]
+        set to [jid norm [jid bare $opts(-to)]]
+        # A hosted call's room lets in only its members.
+        if {[info exists Calls($room)]} { $self Admit $room [list $to] }
+        set id [expr {[info exists Calls($room)] && [dict get $Calls($room) id] ne ""
+                      ? [dict get $Calls($room) id] : [RandomHex 16]}]
+        $self SendToChat $to [$self InviteNode $room $id] chat
+        return
+    }
+
+    tackymethod status {args} {
+        array set opts {-jid ""}
+        array set opts $args
+        set room [expr {[jid valid $opts(-jid)] ? [jid norm [jid bare $opts(-jid)]] : ""}]
+        set count [$self CallSize $room]
+        set joined [expr {[info exists Rooms($room)]
+                          && [dict get $Rooms($room) state] eq "announced"}]
+        return [dict create active [expr {$count > 0}] joined $joined \
+            count $count mode mesh]
+    }
+
+    tackymethod participants {args} {
+        array set opts {-jid ""}
+        array set opts $args
+        if {![jid valid $opts(-jid)]} { return {} }
+        set room [jid norm [jid bare $opts(-jid)]]
+        if {![info exists Muji($room)]} { return {} }
+        set legs {}
+        foreach row [$client calls list] {
+            dict set legs [dict get $row sid] [dict get $row state]
+        }
+        set out {}
+        dict for {nick info} $Muji($room) {
+            set sid ""
+            set state none
+            if {[info exists Rooms($room)]
+                    && [dict exists $Rooms($room) peers $nick]} {
+                set sid [dict get $Rooms($room) peers $nick sid]
+                if {$sid ne "" && [dict exists $legs $sid]} {
+                    set state [dict get $legs $sid]
+                } elseif {$sid ne ""} {
+                    set state ended
+                } else {
+                    set state expected
+                }
+            }
+            set contents [dict get $info contents]
+            lappend out [dict create \
+                nick $nick \
+                jid [$client muc RealJid $room $nick] \
+                sid $sid state $state \
+                audio [dict exists $contents audio] \
+                video [dict exists $contents video] \
+                preparing [dict get $info preparing]]
+        }
+        return $out
+    }
+
+    tackymethod list {args} {
+        set out {}
+        foreach room [lsort [array names Rooms]] {
+            if {[dict get $Rooms($room) state] ne "announced"} continue
+            lappend out [dict create jid $room \
+                chat [$self ChatOf $room] hosted [info exists Calls($room)] \
+                count [$self CallSize $room] \
+                video [dict get $Rooms($room) video] \
+                mode [dict get $Rooms($room) mode] \
+                preview [dict get $Rooms($room) view]]
+        }
+        return $out
+    }
+
+    # =========================================================================
+    # taco_calls hook: an inbound session-initiate with <muji room/>
+    # =========================================================================
+
+    # Whether $peer may open a leg of $room's call with this session: our
+    # video intent (0/1) to open it with, "" to refuse, or "hold" to keep the
+    # IQ until the participant's presence settles it (Held initiates; calls
+    # then calls ResumeHeld or RefuseHeld). Refused: a call we are not in, a
+    # sender who is no participant (their full JID must be exactly an
+    # occupant's real JID), one we already hold a leg with -- unless that is
+    # ours and still unanswered, which a crossing initiate supersedes
+    # (Tie-breaks; calls has refused the one that loses already).
+    method AcceptSession {args} {
+        array set opts {-room "" -peer "" -sid "" -video 0}
+        array set opts $args
+        if {![jid valid $opts(-room)] || ![jid valid $opts(-peer)]} { return "" }
+        set room [jid norm [jid bare $opts(-room)]]
+        if {![info exists Rooms($room)]} { return "" }
+        set nick [$self NickOf $room $opts(-peer)]
+        set ready [expr {$nick ne "" && [info exists Muji($room)]
+                         && [dict exists $Muji($room) $nick]
+                         && ![dict get $Muji($room) $nick preparing]}]
+        if {!$ready || [dict get $Rooms($room) state] ne "announced"} {
+            return [$self Hold $room $opts(-sid) $opts(-peer)]
+        }
+        if {[dict exists $Rooms($room) peers $nick]} {
+            set old [dict get $Rooms($room) peers $nick sid]
+            if {$old ne "" && ![$self Supersede $room $nick $old]} { return "" }
+        }
+        $self CancelExpect $room $nick
+        set tries [expr {[dict exists $Rooms($room) peers $nick]
+            ? [dict getdef [dict get $Rooms($room) peers $nick] tries 0] : 0}]
+        dict set Rooms($room) peers $nick \
+            [dict create jid $opts(-peer) sid $opts(-sid) video $opts(-video) tries $tries]
+        $client emit groupcall <PeerJoined> -jid $room -nick $nick \
+            -peer $opts(-peer) -sid $opts(-sid) -video $opts(-video)
+        $self Met $room
+        return [dict get $Rooms($room) video]
+    }
+
+    # Our leg $old with $nick gives way to a new initiate of theirs unless
+    # its media is up: 1, and it is hung up as no news. Either it is ours,
+    # unanswered, and their initiate crossed it (Tie-breaks), or it is one
+    # they opened and have given up on -- their side failed (a DTLS
+    # handshake that died at once, say) while ours still waits on ICE, and
+    # they are dialling again (MaybeRedial). A leg whose media is up stays:
+    # 0, one session per pair.
+    method Supersede {room nick old} {
+        set leg [$client calls LegState $old]
+        if {$leg eq ""} { return 1 }
+        if {[dict get $leg state] eq "active"} { return 0 }
+        set Superseded($old) 1
+        $client calls hangup -sid $old
+        return 1
+    }
+
+    # Keep an initiate from someone not (yet) an announced participant
+    # until their presence arrives or HOLD_MS passes.
+    method Hold {room sid from} {
+        if {![info exists Held($room)]} { set Held($room) {} }
+        if {[dict size $Held($room)] >= $MAX_HELD} { return "" }
+        dict set Held($room) $sid [dict create from $from \
+            timer [after $HOLD_MS [mymethod OnHoldTimeout $room $sid]]]
+        jlog debug "groupcall: $room: holding $from's initiate ($sid) for their presence"
+        return hold
+    }
+
+    method OnHoldTimeout {room sid} {
+        if {![info exists Held($room)] || ![dict exists $Held($room) $sid]} return
+        dict unset Held($room) $sid
+        $client calls RefuseHeld $sid
+    }
+
+    # The participant whose real JID is $real announced: their held
+    # initiates are taken up again.
+    method ReleaseHeld {room real} {
+        if {![info exists Held($room)]} return
+        dict for {sid h} $Held($room) {
+            if {[dict get $h from] ne $real} continue
+            after cancel [dict get $h timer]
+            dict unset Held($room) $sid
+            $client calls ResumeHeld $sid
+        }
+    }
+
+    # Out of the call: what is held is refused.
+    method DropHeld {room} {
+        if {![info exists Held($room)]} return
+        set held $Held($room)
+        unset Held($room)
+        dict for {sid h} $held {
+            after cancel [dict get $h timer]
+            $client calls RefuseHeld $sid
+        }
+    }
+
+    # =========================================================================
+    # Presence: the room's view of the call
+    # =========================================================================
+
+    # Every available MUC presence muc took in (muc:presence and
+    # mucHidden:presence), after it recorded the occupant -- a leg needs
+    # their real JID.
+    method OnPresence {args} {
+        set room [dict get $args -jid]
+        set nick [dict get $args -nick]
+        set stanza [dict get $args -stanza]
+        set isSelf [dict get $args -self]
+        set mucX [xsearch $stanza x -ns $NS_MUC_USER -get node]
+        set muji [xsearch $stanza muji -ns $NS -get node]
+
+        # A nick shared with another session of ours: the room shows theirs,
+        # so nobody -- us included -- ever sees our <muji>, and the peers
+        # would refuse a session from a JID that is not the occupant's.
+        if {$isSelf && [info exists Rooms($room)]
+                && [dict get $Rooms($room) state] eq "preparing"} {
+            set mine [jid norm [$client cget -jid]]
+            set others {}
+            xsearch $mucX item -script it {
+                set ij [xsearch $it -get @jid]
+                if {$ij ne "" && [jid valid $ij] && [jid norm $ij] ne $mine} {
+                    lappend others $ij
+                }
+            }
+            if {[llength $others]} {
+                $self GiveUp $room "another device of yours\
+                    ([lindex $others 0]) is in this room as $nick, and the\
+                    room shows its presence instead of this one"
+                return
+            }
+        }
+
+        if {$muji eq ""} {
+            $self OnMujiGone $room $nick $isSelf
+            return
+        }
+        # <preparing/> inherits muji's namespace on the wire; matched by tag.
+        set preparing [expr {[xsearch $muji preparing -get node] ne ""}]
+        set contents [$self ParseContents $muji]
+        if {!$preparing && ![dict size $contents]} {
+            # A <muji/> naming nothing announces nothing.
+            $self OnMujiGone $room $nick $isSelf
+            return
+        }
+        dict set Muji($room) $nick [dict create preparing $preparing contents $contents]
+
+        if {$isSelf} {
+            $self OnOwnEcho $room $preparing
+            return
+        }
+        $self EmitChanged $room
+        if {![info exists Rooms($room)]} return
+        switch -- [dict get $Rooms($room) state] {
+            preparing {
+                # Someone we were waiting on is done, or someone new started
+                # preparing: whether we can announce now.
+                $self MaybeAnnounce $room
+            }
+            announced {
+                if {$preparing} return
+                # Done preparing after us: they call us (the joiner rule);
+                # remember them, recompute the codec set the room agrees on,
+                # take up an initiate of theirs we held, and arm the
+                # fallback should neither of us call (Tie-breaks).
+                $self ReannounceIfChanged $room
+                set real [$client muc RealJid $room $nick]
+                if {$real ne ""} { $self ReleaseHeld $room $real }
+                if {![dict exists $Rooms($room) peers $nick]} {
+                    if {[$self NotePeer $room $nick] ne ""} {
+                        $self ArmExpect $room $nick
+                    }
+                }
+            }
+        }
+    }
+
+    # A presence of ours came back from the room.
+    method OnOwnEcho {room preparing} {
+        $self EmitChanged $room
+        if {![info exists Rooms($room)]} return
+        if {[dict get $Rooms($room) state] eq "preparing" && $preparing} {
+            if {![dict get $Rooms($room) echoed]} {
+                dict set Rooms($room) echoed 1
+                after cancel [dict get $Rooms($room) timer]
+                dict set Rooms($room) timer ""
+            }
+            $self MaybeAnnounce $room
+        }
+    }
+
+    method OnEchoTimeout {room} {
+        if {![info exists Rooms($room)]} return
+        dict set Rooms($room) timer ""
+        if {[dict get $Rooms($room) echoed]} return
+        $self GiveUp $room "the room never showed our call presence"
+    }
+
+    # A join that cannot go on: take the <preparing/> back and report it.
+    method GiveUp {room reason} {
+        jlog error "groupcall: $room: $reason"
+        $client muc SetPresenceExtension $room $NS {}
+        $self Farewell $room
+        $self Leave $room $reason
+        $self EmitChanged $room
+    }
+
+    # Announce as soon as no other occupant is still preparing, else wait
+    # for the echo that clears them, bounded by PREPARE_TIMEOUT_MS.
+    method MaybeAnnounce {room} {
+        if {[dict get $Rooms($room) state] ne "preparing"} return
+        if {![dict get $Rooms($room) echoed]} return
+        set myNick [$client muc my_nick -jid $room]
+        set waiting 0
+        dict for {nick info} $Muji($room) {
+            if {$nick ne $myNick && [dict get $info preparing]} { incr waiting }
+        }
+        if {$waiting} {
+            if {[dict get $Rooms($room) timer] eq ""} {
+                dict set Rooms($room) timer \
+                    [after $PREPARE_TIMEOUT_MS [mymethod OnPrepareTimeout $room]]
+            }
+            return
+        }
+        $self Announce $room
+    }
+
+    method OnPrepareTimeout {room} {
+        if {![info exists Rooms($room)]} return
+        dict set Rooms($room) timer ""
+        if {[dict get $Rooms($room) state] ne "preparing"} return
+        jlog debug "groupcall: $room: announcing without the peers still preparing"
+        $self Announce $room
+    }
+
+    # Publish our contents and connect to everyone already in.
+    method Announce {room} {
+        after cancel [dict get $Rooms($room) timer]
+        dict set Rooms($room) timer ""
+        # Nothing to announce without the backend's payload types. Take the
+        # <preparing/> back and give up, or the join would wait forever.
+        if {[catch {$self AgreedPayloads $room} payloads]} {
+            $self GiveUp $room "media backend failed: $payloads"
+            return
+        }
+        dict set Rooms($room) payloads $payloads
+        dict set Rooms($room) state announced
+        $client muc SetPresenceExtension $room $NS [list [$self ContentsNode $payloads]]
+        $client emit groupcall <Joined> -jid $room {*}[$self ChatArgs $room]
+        $client message PatchCallRows $room
+
+        set myNick [$client muc my_nick -jid $room]
+        # An initiate held while we prepared, from a participant who is in.
+        foreach nick [dict keys $Muji($room)] {
+            if {$nick eq $myNick || [dict get $Muji($room) $nick preparing]} continue
+            set real [$client muc RealJid $room $nick]
+            if {$real ne ""} { $self ReleaseHeld $room $real }
+            if {![info exists Rooms($room)]} return
+        }
+        dict for {nick info} $Muji($room) {
+            if {$nick eq $myNick || [dict get $info preparing]} continue
+            if {[dict exists $Rooms($room) peers $nick]
+                    && [dict get $Rooms($room) peers $nick sid] ne ""} continue
+            set real [$self NotePeer $room $nick]
+            if {$real eq ""} continue
+            $self Dial $room $nick $real
+        }
+        $self EmitChanged $room
+    }
+
+    # A leg from us to $nick, at $real.
+    method Dial {room nick real} {
+        set info [dict get $Muji($room) $nick]
+        set tries [expr {[dict exists $Rooms($room) peers $nick]
+            ? [dict getdef [dict get $Rooms($room) peers $nick] tries 0] : 0}]
+        set video [expr {[dict get $Rooms($room) video]
+                         && [dict exists $info contents video]}]
+        set sid [$client calls StartGroupSession \
+            -room $room -peer $real -video $video]
+        dict set Rooms($room) peers $nick \
+            [dict create jid $real sid $sid video $video tries $tries]
+        $client emit groupcall <PeerJoined> -jid $room -nick $nick \
+            -peer $real -sid $sid -video $video
+        $self Met $room
+    }
+
+    # A participant with no leg yet. "" real JID: the room hides it, which
+    # is as far as we get with them.
+    method NotePeer {room nick} {
+        set real [$client muc RealJid $room $nick]
+        dict set Rooms($room) peers $nick [dict create jid $real sid "" video 0]
+        if {$real eq ""} {
+            $client emit groupcall <Warning> -jid $room \
+                -reason "$nick: JID hidden by the room, cannot connect"
+        }
+        return $real
+    }
+
+    # The fallback dial (Tie-breaks): EXPECT_MS for the lower real JID of
+    # the pair, twice that for the higher.
+    method ArmExpect {room nick {factor 1}} {
+        set real [dict get $Rooms($room) peers $nick jid]
+        set mine [jid norm [$client cget -jid]]
+        set ms [expr {$factor * ([string compare $mine [jid norm $real]] < 0
+                      ? $EXPECT_MS : 2 * $EXPECT_MS)}]
+        $self CancelExpect $room $nick
+        dict set Rooms($room) expect $nick [after $ms [mymethod OnExpectTimeout $room $nick]]
+    }
+
+    method CancelExpect {room nick} {
+        if {![info exists Rooms($room)]
+                || ![dict exists $Rooms($room) expect $nick]} return
+        after cancel [dict get $Rooms($room) expect $nick]
+        dict unset Rooms($room) expect $nick
+    }
+
+    method OnExpectTimeout {room nick} {
+        if {![info exists Rooms($room)]} return
+        dict unset Rooms($room) expect $nick
+        if {[dict get $Rooms($room) state] ne "announced"} return
+        if {![dict exists $Rooms($room) peers $nick]
+                || [dict get $Rooms($room) peers $nick sid] ne ""} return
+        if {![info exists Muji($room)] || ![dict exists $Muji($room) $nick]
+                || [dict get $Muji($room) $nick preparing]} return
+        set real [$client muc RealJid $room $nick]
+        if {$real eq ""} return
+        jlog debug "groupcall: $room: $nick announced after us and never called; calling them"
+        $self Dial $room $nick $real
+    }
+
+    # The room's codec set moved under us: say what we can still do. Live
+    # legs keep what they negotiated.
+    method ReannounceIfChanged {room} {
+        if {[catch {$self AgreedPayloads $room} payloads]} return
+        if {$payloads eq [dict get $Rooms($room) payloads]} return
+        dict set Rooms($room) payloads $payloads
+        $client muc SetPresenceExtension $room $NS [list [$self ContentsNode $payloads]]
+    }
+
+    # An occupant's presence lost its <muji>, or they left.
+    method OnMujiGone {room nick isSelf} {
+        if {![info exists Muji($room)] || ![dict exists $Muji($room) $nick]} return
+        dict unset Muji($room) $nick
+        if {$isSelf} {
+            # Our own leave echo, or another client of ours cleared it -- but
+            # while a new join of ours has not seen its own <preparing/> back,
+            # it is the echo of the leave before it, and no news.
+            if {[info exists Rooms($room)]
+                    && ([dict get $Rooms($room) state] ne "preparing"
+                        || [dict get $Rooms($room) echoed])} {
+                $self Leave $room "left"
+            }
+            $self EmitChanged $room
+            return
+        }
+        if {[info exists Rooms($room)]
+                && [dict exists $Rooms($room) peers $nick]} {
+            $self CancelExpect $room $nick
+            set peer [dict get $Rooms($room) peers $nick]
+            dict unset Rooms($room) peers $nick
+            set sid [dict get $peer sid]
+            if {$sid ne ""} {
+                set Superseded($sid) 1
+                $client calls hangup -sid $sid
+            }
+            $client emit groupcall <PeerLeft> -jid $room -nick $nick \
+                -peer [dict get $peer jid] -sid $sid -reason "left the call"
+        }
+        $self EmitChanged $room
+    }
+
+    method OnOccupantGone {args} {
+        set room [jid norm [dict get $args -jid]]
+        set nick [dict get $args -nick]
+        set isSelf [expr {$nick eq [$client muc my_nick -jid $room]}]
+        $self OnMujiGone $room $nick $isSelf
+    }
+
+    # An occupant renamed, us included: their entry in the call (and a
+    # peer's leg) goes with them, so nobody is counted twice.
+    method OnNickChanged {args} {
+        set room [jid norm [dict get $args -jid]]
+        set old [dict get $args -oldNick]
+        set new [dict get $args -newNick]
+        if {[info exists Muji($room)] && [dict exists $Muji($room) $old]} {
+            dict set Muji($room) $new [dict get $Muji($room) $old]
+            dict unset Muji($room) $old
+        }
+        if {[dict get $args -self]} return
+        if {[info exists Rooms($room)] && [dict exists $Rooms($room) peers $old]} {
+            dict set Rooms($room) peers $new [dict get $Rooms($room) peers $old]
+            dict unset Rooms($room) peers $old
+            if {[dict exists $Rooms($room) expect $old]} {
+                dict set Rooms($room) expect $new [dict get $Rooms($room) expect $old]
+                dict unset Rooms($room) expect $old
+                after cancel [dict get $Rooms($room) expect $new]
+                $self ArmExpect $room $new
+            }
+        }
+    }
+
+    # We are out of the room: the call is gone with it.
+    method OnRoomLeft {args} {
+        set room [jid norm [dict get $args -jid]]
+        if {![info exists Rooms($room)] && [info exists Calls($room)]} {
+            $client emit groupcall <Left> -jid $room -reason "left the room" \
+                {*}[$self ChatArgs $room]
+            unset Calls($room)
+        }
+        if {[info exists Rooms($room)]} { $self Leave $room "left the room" }
+        if {[info exists Muji($room)]} {
+            unset Muji($room)
+            $self EmitChanged $room
+        }
+    }
+
+    # The legs are taco_calls' to end when the next stream comes up (or to
+    # keep, if it resumes); only the room state is ours to drop, and nothing
+    # goes on the wire. A reconnecting client never sees <Disconnect>, so a
+    # fresh stream (<Ready>, never fired on resumption) ends it too: by then
+    # the server has taken our presence out of every room, and the call
+    # with it.
+    method OnDisconnect {args} {
+        array unset Live *
+        foreach room [array names Rooms] {
+            $self Leave $room "disconnected" 0
+        }
+        foreach room [array names Calls] {
+            $client emit groupcall <Left> -jid $room -reason "disconnected" \
+                {*}[$self ChatArgs $room]
+            unset Calls($room)
+        }
+        array unset Muji *
+    }
+
+    # =========================================================================
+    # Legs ending on their own
+    # =========================================================================
+
+    # A leg ended without the peer leaving the call: report it gone. The
+    # participant stays known, with no leg; they may call again, and a
+    # crossing leg we gave up (Superseded) is no news at all.
+    method OnLegEnded {how args} {
+        set sid [dict get $args -sid]
+        if {[info exists Superseded($sid)]} {
+            unset Superseded($sid)
+            return
+        }
+        foreach room [array names Rooms] {
+            dict for {nick peer} [dict get $Rooms($room) peers] {
+                if {[dict get $peer sid] ne $sid} continue
+                dict set Rooms($room) peers $nick sid ""
+                set reason [expr {$how eq "failed" && [dict exists $args -reason]
+                                  ? [dict get $args -reason] : "session ended"}]
+                $client emit groupcall <PeerLeft> -jid $room -nick $nick \
+                    -peer [dict get $peer jid] -sid $sid -reason $reason
+                # A peer that refuses our session does not see us in the
+                # call. The usual cause: another session of ours shares the
+                # nick and the room shows its presence, not ours -- which our
+                # own echo does not always reveal.
+                if {$reason eq "session-initiate rejected"} {
+                    set me [$client muc my_nick -jid $room]
+                    $client emit groupcall <Warning> -jid $room \
+                        -reason "$nick does not see you in the call; is another\
+                            device of yours in this room as $me?"
+                }
+                $self MaybeRedial $room $nick
+                return
+            }
+        }
+    }
+
+    # Both of us still in the call, and no leg: it is dialled again, by the
+    # same rule as a late announcement (ArmExpect: the lower real JID first,
+    # the other twice as late), each try waiting twice as long as the last,
+    # at most MAX_REDIALS times in a row. A leg that comes up starts the
+    # count again (OnLegActive).
+    method MaybeRedial {room nick} {
+        if {[dict get $Rooms($room) state] ne "announced"} return
+        if {![info exists Muji($room)] || ![dict exists $Muji($room) $nick]
+                || [dict get $Muji($room) $nick preparing]} return
+        set tries [dict getdef [dict get $Rooms($room) peers $nick] tries 0]
+        if {$tries >= $MAX_REDIALS} {
+            jlog inform "groupcall: $room: $nick unreachable after $tries tries; waiting for them"
+            return
+        }
+        if {[dict get $Rooms($room) peers $nick jid] eq ""} return
+        dict set Rooms($room) peers $nick tries [expr {$tries + 1}]
+        $self ArmExpect $room $nick [expr {1 << $tries}]
+    }
+
+    method OnLegActive {args} {
+        set sid [dict get $args -sid]
+        foreach room [array names Rooms] {
+            dict for {nick peer} [dict get $Rooms($room) peers] {
+                if {[dict get $peer sid] eq $sid} {
+                    dict set Rooms($room) peers $nick tries 0
+                    return
+                }
+            }
+        }
+    }
+
+    # =========================================================================
+    # XEP-0482 invites
+    # =========================================================================
+
+    # Someone else's call invite, just stored in $chat, live: say so, so a
+    # host can ring. The row is the lasting record; this is the moment.
+    # Invites arrive as messages (message.tcl ParseCallInvite), and the
+    # answers to them patch those rows (message.tcl ApplyCallVerdict).
+    method OnInvited {chat ts} {
+        set at [$client message messagestore inviteAt $chat $ts]
+        if {$at eq ""} return
+        set call [dict get $at invite]
+        $client emit groupcall <Invited> -jid [dict get $call room] \
+            -from [dict getdef $call inviter ""] -chat $chat -timestamp $ts \
+            -video [dict getdef $call video 0]
+    }
+
+    # =========================================================================
+    # Helpers
+    # =========================================================================
+
+    # Drop our room state and hang up every leg. The presence is the
+    # caller's business: leave sends it, the other exits already lost it.
+    method Leave {room reason {hangup 1}} {
+        set state $Rooms($room)
+        # Our presence there stops carrying <muji/> (sent already by leave
+        # and GiveUp; here only forgotten, so a later `muc status` or a
+        # rejoin after a fresh stream does not say it again).
+        $client muc SetPresenceExtension $room $NS {} 0
+        after cancel [dict get $state timer]
+        dict for {n t} [dict get $state expect] { after cancel $t }
+        unset Rooms($room)
+        $self DropHeld $room
+        if {[dict get $state preview] ne ""} {
+            catch {::tacky::media closePreview [dict get $state preview]}
+        }
+        if {$hangup} {
+            dict for {nick peer} [dict get $state peers] {
+                set sid [dict get $peer sid]
+                if {$sid ne ""} {
+                    set Superseded($sid) 1
+                    $client calls hangup -sid $sid
+                }
+            }
+        }
+        # Others may still be in it.
+        $self ForgetLiveness $room
+        # Still preparing counts: a host showing "joining" waits for it.
+        $client emit groupcall <Left> -jid $room -reason $reason {*}[$self ChatArgs $room]
+        $client message PatchCallRows $room
+        # A hosted call's room is the call's alone: out of the call, out of it.
+        if {[info exists Calls($room)]} {
+            unset Calls($room)
+            if {[$client muc IsKnown $room]} { $client muc leave -jid $room }
+        }
+    }
+
+    method EmitChanged {room} {
+        set st [$self status -jid $room]
+        $client emit groupcall <Changed> -jid $room \
+            -active [dict get $st active] -count [dict get $st count] \
+            -joined [dict get $st joined] {*}[$self ChatArgs $room]
+    }
+
+    # -chat and the chat a call belongs to, for an event; nothing when none.
+    method ChatArgs {room} {
+        set chat [$self ChatOf $room]
+        return [expr {$chat eq "" ? {} : [list -chat $chat]}]
+    }
+
+    # The chat a call belongs to: a hosted call's own, else the room itself
+    # when that is a group chat (an in-room call).
+    method ChatOf {room} {
+        if {[info exists Calls($room)]} { return [dict get $Calls($room) chat] }
+        if {[$client muc is_joined -jid $room] && ![$client muc IsHidden $room]} {
+            return $room
+        }
+        return ""
+    }
+
+    # Occupants announcing contents (not merely preparing), us included.
+    method CallSize {room} {
+        if {![info exists Muji($room)]} { return 0 }
+        set n 0
+        dict for {nick info} $Muji($room) {
+            if {![dict get $info preparing]} { incr n }
+        }
+        return $n
+    }
+
+    # The nick whose real JID is $fullJid, "" if nobody's. Occupants of a
+    # non-anonymous room carry their full JID, so the match is exact.
+    method NickOf {room fullJid} {
+        set want [jid norm $fullJid]
+        foreach occ [$client muc occupants -jid $room] {
+            set j [dict get $occ jid]
+            if {$j ne "" && [jid valid $j] && [jid norm $j] eq $want} {
+                return [dict get $occ nick]
+            }
+        }
+        return ""
+    }
+
+    # media -> payload list, from a <muji> node's contents. Content
+    # elements come in the jingle namespace (Dino, Movim) or inherit muji's
+    # (the XEP's examples); either is fine. A payload-type without a name,
+    # or with an id or clock rate that is not a number, is skipped.
+    method ParseContents {muji} {
+        set out {}
+        xsearch $muji content -script content {
+            set d [xsearch $content description -ns $NS_RTP -get node]
+            if {$d eq ""} continue
+            set media [xsearch $d -get @media]
+            if {$media ni {audio video}} continue
+            set pts {}
+            xsearch $d payload-type -script pt {
+                lassign [xsearch $pt -get {@id @name @clockrate @channels}] id name rate ch
+                if {![string is entier -strict $id] || $name eq ""
+                        || ![string is entier -strict $rate]} continue
+                set entry [dict create id $id name $name clockrate $rate]
+                if {[string is entier -strict $ch]} { dict set entry channels $ch }
+                lappend pts $entry
+            }
+            dict set out $media $pts
+        }
+        return $out
+    }
+
+    # XEP-0272 §3: the intersection of what everyone in announced, keeping
+    # their ids, cut down to what our backend does. With nobody in yet it
+    # is ours. Video is announced only if we offer it.
+    method AgreedPayloads {room} {
+        set mine [::tacky::media payloadTypes]
+        set myNick [$client muc my_nick -jid $room]
+        set media {audio}
+        if {[dict get $Rooms($room) video]} { lappend media video }
+        set out {}
+        foreach kind $media {
+            set ours [expr {[dict exists $mine $kind] ? [dict get $mine $kind] : {}}]
+            set agreed {}
+            set anyone 0
+            dict for {nick info} $Muji($room) {
+                if {$nick eq $myNick || [dict get $info preparing]} continue
+                if {![dict exists $info contents $kind]} continue
+                set theirs [dict get $info contents $kind]
+                set agreed [expr {$anyone ? [Intersect $agreed $theirs] : $theirs}]
+                set anyone 1
+            }
+            dict set out $kind [expr {$anyone ? [Intersect $agreed $ours] : $ours}]
+        }
+        return $out
+    }
+
+    # =========================================================================
+    # Joining
+    # =========================================================================
+
+    # Our <preparing/>, in a room we are in.
+    method BeginJoin {room video} {
+        if {$video && ![catch {::tacky::media capability sharedCapture} shared] && !$shared} {
+            # The camera opens for the first leg; the others receive video
+            # and send none (their calls <Warning> says so).
+            $client emit groupcall <Warning> -jid $room -reason \
+                "this media backend sends the camera to one participant at most"
+        }
+        set Rooms($room) [dict create state preparing video $video mode mesh \
+            payloads {} peers {} echoed 0 preview "" view {} expect {} \
+            timer [after $ECHO_TIMEOUT_MS [mymethod OnEchoTimeout $room]]]
+        if {![info exists Muji($room)]} { set Muji($room) {} }
+        $client muc SetPresenceExtension $room $NS [list [$self PreparingNode]]
+        if {$video} { $self OpenPreview $room }
+    }
+
+    # The self-view, held from joining to leaving. A camera that will not
+    # open is a warning; the call goes on without it.
+    method OpenPreview {room} {
+        if {[catch {::tacky::media capability preview} has] || !$has} return
+        set name "groupcall:$client:$room"
+        set cam ""
+        catch {set cam [[$client cget -taco] video get_preferred_camera]}
+        dict set Rooms($room) preview $name
+        # -emit and -room are for the remote backend, which tells the page
+        # (calls <MediaPreviewOpen>) under the call's room.
+        if {[catch {::tacky::media openPreview $name \
+                -command [mymethod OnPreviewEvent $room $name] -device-id $cam \
+                -emit [list $client emit calls] -room $room} err]} {
+            if {[info exists Rooms($room)]} { dict set Rooms($room) preview "" }
+            $client emit groupcall <Warning> -jid $room -reason "camera: $err"
+        }
+    }
+
+    method OnPreviewEvent {room name ev} {
+        if {![info exists Rooms($room)] || [dict get $Rooms($room) preview] ne $name} return
+        switch -- [dict get $ev type] {
+            videoChannel {
+                set view [dict filter [dict get $ev channel] key name id]
+                dict set Rooms($room) view $view
+                set flags {}
+                dict for {key value} $view { lappend flags -$key $value }
+                $client emit groupcall <VideoPreview> -jid $room \
+                    {*}[$self ChatArgs $room] {*}$flags
+            }
+            deviceFallback {
+                $client emit groupcall <Warning> -jid $room \
+                    -reason "camera device unavailable, using default"
+            }
+            error {
+                if {![dict exists $ev fatal] || ![dict get $ev fatal]} return
+                dict set Rooms($room) preview ""
+                catch {::tacky::media closePreview $name}
+                $client emit groupcall <Warning> -jid $room \
+                    -reason "camera: [dict get $ev reason]"
+            }
+        }
+    }
+
+    # =========================================================================
+    # Hosted calls
+    # =========================================================================
+
+    # A hosted call's room, made and configured for $spec: on the chat's
+    # own service first, since everyone in the chat can reach it; ours when
+    # that refuses us, or for a 1:1 chat.
+    method Create {spec} {
+        set chat [dict get $spec chat]
+        if {[$client muc is_joined -jid $chat] && ![$client muc IsHidden $chat]} {
+            $self CreateOn $spec [jid domain $chat] chat
+        } else {
+            $client muc FindService -command [mymethod OnOwnService $spec ""]
+        }
+    }
+
+    method CreateOn {spec service where} {
+        set room "[RandomHex 6]@$service"
+        $client muc CreateRoom -jid $room -nick [dict get $spec nick] \
+            -config $ROOM_CONFIG \
+            -command [mymethod OnCreated $spec] \
+            -onerror [mymethod OnCreateFailed $spec $service $where]
+    }
+
+    # The chat's service would not have us: ours, if that is another one.
+    method OnCreateFailed {spec service where reason} {
+        if {$where eq "chat"} {
+            $client muc FindService -command [mymethod OnOwnService $spec $service]
+            return
+        }
+        $self StartFailed $spec "no room for the call: $reason"
+    }
+
+    method OnOwnService {spec tried service} {
+        if {$service eq "" || $service eq $tried} {
+            $self StartFailed $spec "no group chat service to hold the call"
+            return
+        }
+        $self CreateOn $spec $service own
+    }
+
+    method StartFailed {spec reason} {
+        jlog warn "groupcall: [dict get $spec chat]: $reason"
+        $client emit groupcall <StartFailed> -chat [dict get $spec chat] -reason $reason
+    }
+
+    # The room is up and ours: let the chat in, take our place, tell the chat.
+    method OnCreated {spec room} {
+        set chat [dict get $spec chat]
+        set id [dict get $spec id]
+        set Calls($room) [dict create chat $chat id $id ours 1 met 0 admitted {}]
+        $client emit groupcall <Started> -jid $room -chat $chat
+        $self AdmitChat $room
+        $self BeginJoin $room [dict get $spec video]
+        $self SendToChat $chat [$self InviteNode $room $id [dict get $spec video]]
+    }
+
+    # =========================================================================
+    # Whether a hosted call is still going
+    # =========================================================================
+
+    # A hosted call's room is gone once empty, so a disco#info on it says
+    # whether anyone is in the call. Live($room) is the last answer; Gen
+    # counts how often it was forgotten, so an answer to a question asked
+    # before someone went in or out is stale and asked again.
+
+    # 1 or 0 as the room last said, "" while unknown -- and then it is
+    # asked, and the call's rows re-sent once it answers. A call we are in
+    # is live.
+    #
+    # Only a hosted call's room says anything by being there: a group chat
+    # (an in-room call, Movim's) answers disco#info whether or not anyone is
+    # in its call. So a room is believed live only when it is on a service
+    # the chat could have put it on (MayAsk) and its disco#info shows a
+    # hosted call's shape (HostedShape); any other answer marks it
+    # NotHosted, and its rows' `live` stays absent. An in-room call we are
+    # in the room of reads from the room's presence (CallSize).
+    method Liveness {room {chat ""}} {
+        set room [jid norm $room]
+        if {[info exists Rooms($room)]} { return 1 }
+        if {[$client muc is_joined -jid $room] && ![$client muc IsHidden $room]} {
+            return [expr {[$self CallSize $room] > 0}]
+        }
+        if {[info exists Live($room)]} { return $Live($room) }
+        if {[info exists NotHosted($room)]} { return "" }
+        if {$chat ne "" && ![$self MayAsk $chat $room]} { return "" }
+        $self AskRoom $room
+        return ""
+    }
+
+    # Whether $room is on a service a hosted call for $chat would be made
+    # on: a group chat's own service, a service of the contact's domain for
+    # a 1:1 chat, or one of our own domain's. A call invite naming any other
+    # room is someone's word we do not act on (start never follows it) and
+    # do not reveal ourselves to (no disco#info goes there).
+    method MayAsk {chat room} {
+        if {[catch {ChatBare $chat} bare] || ![jid valid $room]} { return 0 }
+        set rd [string tolower [jid domain $room]]
+        set mine [string tolower [jid domain [$client cget -jid]]]
+        set domains [list $mine]
+        if {[string match {*\?join} $chat]} {
+            lappend allowed [string tolower [jid domain $bare]]
+        } else {
+            lappend domains [string tolower [jid domain $bare]]
+        }
+        lappend allowed {*}$domains
+        if {$rd in $allowed} { return 1 }
+        foreach d $domains {
+            if {[string match *.$d $rd]} { return 1 }
+        }
+        return 0
+    }
+
+    # A hosted call's room, by its disco#info features: temporary (gone once
+    # empty), members-only and showing real JIDs, the room `start` makes
+    # and Dino makes.
+    proc HostedShape {features} {
+        expr {"muc_temporary" in $features && "muc_membersonly" in $features
+              && "muc_nonanonymous" in $features && "muc_persistent" ni $features}
+    }
+
+    # Someone went in or out of the call in $room.
+    method ForgetLiveness {room} {
+        set room [jid norm $room]
+        unset -nocomplain Live($room)
+        incr Gen($room)
+    }
+
+    # Ask $room, then call $cmd with the answer: 1, 0, or "" for an answer
+    # that says neither (anything but a result, item-not-found or gone).
+    # Questions in flight are shared.
+    method AskRoom {room {cmd ""}} {
+        set inFlight [info exists Asking($room)]
+        lappend Asking($room)
+        if {$cmd ne ""} { lappend Asking($room) $cmd }
+        if {$inFlight} return
+        if {![$client iq IsLive]} {
+            after idle [mymethod OnRoomInfo $room "" ""]
+            return
+        }
+        set gen [expr {[info exists Gen($room)] ? $Gen($room) : 0}]
+        $client iq request -type get -to $room \
+            -payload [j query -ns http://jabber.org/protocol/disco#info] \
+            -command [mymethod OnRoomInfo $room $gen]
+    }
+
+    method OnRoomInfo {room gen stanza} {
+        if {![info exists Asking($room)]} return
+        set live ""
+        if {$stanza ne "" && [xsearch $stanza -get @type] eq "result"} {
+            set features [xsearch $stanza query -ns http://jabber.org/protocol/disco#info feature -gather @var]
+            set live [expr {[HostedShape $features] ? 1 : "room"}]
+        } elseif {$stanza ne ""} {
+            set cond [dict get [stanza_error $stanza] condition]
+            if {$cond in {item-not-found gone}} { set live 0 }
+        }
+        set waiters $Asking($room)
+        unset Asking($room)
+        set now [expr {[info exists Gen($room)] ? $Gen($room) : 0}]
+        if {$live ne "" && $gen ne "" && $gen != $now} {
+            $self AskRoom $room
+            foreach cmd $waiters { $self AskRoom $room $cmd }
+            return
+        }
+        if {$live eq "room"} {
+            # A group chat, or a room someone keeps: no call's liveness.
+            set NotHosted($room) 1
+            set live ""
+        }
+        if {$live ne ""} {
+            set was [expr {[info exists Live($room)] ? $Live($room) : ""}]
+            set Live($room) $live
+            if {$was ne $live} { $client message PatchCallRows $room }
+        }
+        foreach cmd $waiters { {*}$cmd $live }
+    }
+
+    # start, once the chat's newest call's room has answered.
+    method StartAsked {spec stored ts live} {
+        if {$live eq "1"} {
+            if {[catch {$self join -chat $stored -timestamp $ts -video [dict get $spec video]} err]} {
+                $self StartFailed $spec $err
+            }
+        } else {
+            $self Create $spec
+        }
+    }
+
+    method OnHostedJoined {room video result} {
+        if {![info exists Calls($room)]} {
+            # Left while we were getting in.
+            if {![dict exists $result error]} { $client muc leave -jid $room }
+            return
+        }
+        set reason ""
+        if {[dict exists $result error]} {
+            set reason [switch -- [dict get $result error] {
+                registration-required { format "you are not on this call's guest list" }
+                item-not-found        { format "the call has ended" }
+                forbidden             { format "you are not allowed into this call" }
+                default               { format "cannot enter the call: [dict get $result error]" }
+            }]
+        } elseif {[dict get $result created]} {
+            # A fresh room: the call's had gone.
+            $client muc leave -jid $room
+            set reason "the call has ended"
+        }
+        if {$reason ne ""} {
+            $client emit groupcall <Left> -jid $room -reason $reason \
+                {*}[$self ChatArgs $room]
+            unset Calls($room)
+            if {$reason eq "the call has ended"} {
+                set Live($room) 0
+                $client message SettleCall $room ended
+                $client message PatchCallRows $room
+            }
+            return
+        }
+        # Settled before our <accept> echoes back, which would otherwise
+        # read as another device of ours answering.
+        $client message SettleCall $room joined
+        set id [dict get $Calls($room) id]
+        if {$id ne ""} {
+            $self SendToChat [dict get $Calls($room) chat] \
+                [j accept -ns $NS_INVITES -id $id]
+        }
+        $self BeginJoin $room $video
+    }
+
+    # Tell the chat we are out: <retract> for a call of ours nobody came to,
+    # which takes the invite back, else <left>.
+    method Farewell {room} {
+        if {![info exists Calls($room)]} return
+        set call $Calls($room)
+        if {[dict get $call id] eq ""} return
+        set tag [expr {[dict get $call ours] && ![dict get $call met] ? "retract" : "left"}]
+        $self SendToChat [dict get $call chat] \
+            [j $tag -ns $NS_INVITES -id [dict get $call id]]
+    }
+
+    method Met {room} {
+        if {[info exists Calls($room)]} { dict set Calls($room) met 1 }
+    }
+
+    # A message carrying $node to a chat: to the room for a group chat we
+    # are in, else to the contact (type chat). A group chat echoes it back
+    # to us; a 1:1 one does not, so an invite of ours there is stored here
+    # (message StoreOwnInvite), where the next start looks for it.
+    method SendToChat {chat node {msgType ""}} {
+        if {$chat eq ""} return
+        if {$msgType eq ""} {
+            set msgType [expr {[$client muc is_joined -jid $chat]
+                            && ![$client muc IsHidden $chat] ? "groupchat" : "chat"}]
+        }
+        set id [RandomHex 8]
+        set stanza [j message -to $chat -type $msgType -id $id {
+            j #as-is $node
+            j store -ns urn:xmpp:hints
+        }]
+        $client write $stanza
+        if {$msgType eq "chat" && [dict get $node tag] eq "invite"} {
+            $client message StoreOwnInvite $chat $stanza
+        }
+    }
+
+    # id is what accept/reject/left/retract refer to, and Dino drops an
+    # invite without one; video says what we joined with; multi, that this
+    # is a group call.
+    method InviteNode {room id {video ""}} {
+        if {$video eq ""} {
+            set video [expr {[info exists Rooms($room)] && [dict get $Rooms($room) video]}]
+        }
+        set room [jid norm $room]
+        return [j invite -ns $NS_INVITES -id $id \
+            -video [expr {$video ? "true" : "false"}] -multi true {
+            j muji -ns $NS -room $room
+        }]
+    }
+
+    # Everyone in the call's chat, made a member of its room (see the
+    # header, "Admission"): a group chat's occupants whose real JIDs show,
+    # and its member lists when we may read them; a 1:1 chat's contact.
+    method AdmitChat {room} {
+        set chat [dict get $Calls($room) chat]
+        if {$chat eq ""} return
+        if {![$client muc is_joined -jid $chat]} {
+            $self Admit $room [list $chat]
+            return
+        }
+        set jids {}
+        foreach occ [$client muc occupants -jid $chat] {
+            set j [dict get $occ jid]
+            if {$j ne "" && [jid valid $j]} { lappend jids [jid bare $j] }
+        }
+        $self Admit $room $jids
+        $client muc members -jid $chat \
+            -command [mymethod OnChatMembers $room] -onerror {apply {{args} {}}}
+    }
+
+    method OnChatMembers {room items} {
+        set jids {}
+        foreach item $items {
+            if {[dict exists $item jid] && [dict get $item jid] ne ""} {
+                lappend jids [dict get $item jid]
+            }
+        }
+        $self Admit $room $jids
+    }
+
+    method Admit {room jids} {
+        if {![info exists Calls($room)]} return
+        set me [jid norm [jid bare [$client cget -jid]]]
+        foreach bare $jids {
+            if {![jid valid $bare]} continue
+            set bare [jid norm [jid bare $bare]]
+            if {$bare eq $me || $bare in [dict get $Calls($room) admitted]} continue
+            dict lappend Calls($room) admitted $bare
+            $client muc affiliation -jid $room -target $bare -affiliation member \
+                -onerror [mymethod OnAdmitRefused $room $bare]
+        }
+    }
+
+    method OnAdmitRefused {room bare text} {
+        jlog debug "groupcall: $room: $bare not admitted: $text"
+        if {[info exists Calls($room)]} {
+            set adm [dict get $Calls($room) admitted]
+            set at [lsearch -exact $adm $bare]
+            if {$at >= 0} { dict set Calls($room) admitted [lreplace $adm $at $at] }
+        }
+    }
+
+    # Someone entering a chat whose hosted call we are in is let into its
+    # room, so a late arrival can still come to the call -- while our
+    # affiliation there lets us.
+    method OnChatPresence {args} {
+        set chat [jid norm [dict get $args -jid]]
+        set occ [dict get $args -occupant]
+        if {![dict exists $occ jid] || [dict get $occ jid] eq ""
+                || ![jid valid [dict get $occ jid]]} return
+        foreach room [array names Calls] {
+            if {[dict get $Calls($room) chat] ne $chat} continue
+            if {![info exists Rooms($room)]} continue
+            if {[$client muc my_affiliation -jid $room] ni {owner admin}} continue
+            $self Admit $room [list [jid bare [dict get $occ jid]]]
+        }
+    }
+
+    method PreparingNode {} {
+        return [j muji -ns $NS {
+            j preparing
+        }]
+    }
+
+    # <muji> with one <content> per media, in the jingle namespace so Dino
+    # reads it (Movim does the same). The content name is the media name,
+    # which is also the leg's m-line label (taco_calls MID / VIDEO_MID):
+    # XEP-0272 §3 matches session contents to conference ones by name.
+    method ContentsNode {payloads} {
+        return [j muji -ns $NS {
+            dict for {media pts} $payloads {
+                j content -ns $NS_JINGLE -creator initiator -name $media {
+                    j description -ns $NS_RTP -media $media {
+                        foreach pt $pts {
+                            set attrs [list -id [dict get $pt id] \
+                                -name [dict get $pt name] \
+                                -clockrate [dict get $pt clockrate]]
+                            if {[dict exists $pt channels]} {
+                                lappend attrs -channels [dict get $pt channels]
+                            }
+                            j payload-type {*}$attrs
+                        }
+                    }
+                }
+            }
+        }]
+    }
+
+    # Entries of $keep whose codec (name, clock rate, channels) $other also
+    # lists; $keep's ids survive.
+    proc Intersect {keep other} {
+        set keys {}
+        foreach pt $other { lappend keys [CodecKey $pt] }
+        set out {}
+        foreach pt $keep {
+            if {[CodecKey $pt] in $keys} { lappend out $pt }
+        }
+        return $out
+    }
+
+    proc CodecKey {pt} {
+        set ch [expr {[dict exists $pt channels] ? [dict get $pt channels] : 1}]
+        return [list [string tolower [dict get $pt name]] \
+            [dict get $pt clockrate] $ch]
+    }
+
+    proc RandomHex {bytes} {
+        binary scan [tacky::omemo::random $bytes] H* hex
+        return $hex
+    }
+
+    # A chat as the calls name it: bare, without ?join.
+    proc ChatBare {chat} {
+        set chat [regsub {\?join$} $chat {}]
+        if {![jid valid $chat]} { error "\"$chat\" is not a chat" }
+        return [jid norm [jid bare $chat]]
+    }
+}

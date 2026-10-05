@@ -1,6 +1,7 @@
 // tacky::media backend over libwebrtc, as a Tcl stubs extension.
 #include "backend.h"
 
+#include <map>
 #include <string>
 
 #include "api/audio_options.h"
@@ -96,9 +97,15 @@ class RemoteObs : public SetRemoteDescriptionObserverInterface {
     RemoteObs(std::string pc, std::string type)
         : pc_(std::move(pc)), type_(std::move(type)) {}
     void OnSetRemoteDescriptionComplete(RTCError error) override {
-        if (error.ok()) return;
-        EmitError(pc_, "setRemoteDescription", error.message(), true, {{"sdpType", type_}});
+        ok = error.ok();
+        if (!ok) {
+            EmitError(pc_, "setRemoteDescription", error.message(), true,
+                      {{"sdpType", type_}});
+        }
+        done.Set();
     }
+    bool ok = false;
+    Event done;
  private:
     std::string pc_;
     std::string type_;
@@ -477,6 +484,109 @@ PeerConnectionInterface::IceServer ParseIceServer(const std::string& url) {
     return server;
 }
 
+// Audio has no periodic stats in libwebrtc's log, yet its delay is what lip
+// sync holds video back to. Every 10 s, one line per peer for incoming audio,
+// averaged over the interval, and one for the device's playout delay.
+constexpr int kAudioStatsMs = 10000;
+
+struct AudioTotals {
+    double jb_delay = 0, jb_target = 0;
+    uint64_t emitted = 0, samples = 0, concealed = 0, inserted = 0, removed = 0;
+    int32_t lost = 0;
+};
+
+class AudioStatsCb : public RTCStatsCollectorCallback {
+ public:
+    explicit AudioStatsCb(std::string handle) : handle_(std::move(handle)) {}
+
+    // Signaling thread, as is every GetStats callback, so Prev needs no lock.
+    void OnStatsDelivered(const scoped_refptr<const RTCStatsReport>& report) override {
+        for (auto* s : report->GetStatsOfType<RTCInboundRtpStreamStats>()) {
+            if (s->kind.value_or("") != "audio") continue;
+            AudioTotals now;
+            now.jb_delay = s->jitter_buffer_delay.value_or(0);
+            now.jb_target = s->jitter_buffer_target_delay.value_or(0);
+            now.emitted = s->jitter_buffer_emitted_count.value_or(0);
+            now.samples = s->total_samples_received.value_or(0);
+            now.concealed = s->concealed_samples.value_or(0);
+            now.inserted = s->inserted_samples_for_deceleration.value_or(0);
+            now.removed = s->removed_samples_for_acceleration.value_or(0);
+            now.lost = s->packets_lost.value_or(0);
+            AudioTotals& was = Prev()[handle_ + "/" + std::to_string(s->ssrc.value_or(0))];
+            double emitted = double(now.emitted - was.emitted);
+            double samples = double(now.samples - was.samples);
+            RTC_LOG(LS_INFO) << "tacky: audio in " << handle_ << " ssrc " << s->ssrc.value_or(0)
+                             << ": jitter buffer " << Ms(now.jb_delay - was.jb_delay, emitted)
+                             << " ms (target " << Ms(now.jb_target - was.jb_target, emitted)
+                             << " ms), jitter " << int(s->jitter.value_or(0) * 1000)
+                             << " ms, lost " << now.lost - was.lost << ", concealed "
+                             << Pct(now.concealed - was.concealed, samples) << "%, stretched "
+                             << Pct(now.inserted - was.inserted, samples) << "%, squeezed "
+                             << Pct(now.removed - was.removed, samples) << "%";
+            was = now;
+        }
+    }
+
+    static void Forget(const std::string& handle) {
+        auto& prev = Prev();
+        for (auto it = prev.begin(); it != prev.end();) {
+            it = it->first.rfind(handle + "/", 0) == 0 ? prev.erase(it) : std::next(it);
+        }
+    }
+
+ private:
+    static std::map<std::string, AudioTotals>& Prev() {
+        static std::map<std::string, AudioTotals> prev;
+        return prev;
+    }
+    static int Ms(double seconds, double n) { return n > 0 ? int(seconds / n * 1000) : 0; }
+    static double Pct(uint64_t part, double whole) {
+        return whole > 0 ? int(part / whole * 1000) / 10.0 : 0;
+    }
+
+    std::string handle_;
+};
+
+Tcl_TimerToken g_audio_stats = nullptr;
+
+void AudioStatsTick(void*) {
+    Backend* b = B();
+    g_audio_stats = nullptr;
+    if (!b->open) return;
+    for (auto& [handle, peer] : b->peers) {
+        if (peer->pc() != nullptr) peer->pc()->GetStats(make_ref_counted<AudioStatsCb>(handle).get());
+    }
+    // Posted, not blocking: a device that stalls the worker must not stall Tcl.
+    if (!b->peers.empty() && b->adm != nullptr) {
+        b->worker->PostTask([adm = b->adm] {
+            uint16_t ms = 0;
+            if (adm->Playing() && adm->PlayoutDelay(&ms) == 0) {
+                RTC_LOG(LS_INFO) << "tacky: audio playout: device delay " << ms << " ms";
+            }
+        });
+    }
+    g_audio_stats = Tcl_CreateTimerHandler(kAudioStatsMs, AudioStatsTick, nullptr);
+}
+
+// libwebrtc terminates the device module when its last peer connection goes,
+// and the PulseAudio one cannot be initialised again: its threads quit at once
+// and every start waits out a 10 s timeout. A factory keeps one module for
+// life, so OpCreatePeer builds a new pair when the old module is spent.
+bool MakeFactory() {
+    Backend* b = B();
+    PeerConnectionFactoryDependencies deps;
+    deps.network_thread = b->network.get();
+    deps.worker_thread = b->worker.get();
+    deps.signaling_thread = b->signaling.get();
+    deps.env = CreateEnvironment();
+    Environment env = *deps.env;
+    b->adm = b->worker->BlockingCall([&] { return CreateAdm(env); });
+    deps.adm = b->adm;
+    EnableMediaWithDefaults(deps);
+    b->factory = CreateModularPeerConnectionFactory(std::move(deps));
+    return b->factory != nullptr;
+}
+
 int OpOpen(Tcl_Interp* ip, int objc, Tcl_Obj* const objv[]) {
     Backend* b = B();
     b->frame_dir = Opt(objc, objv, 2, "-frame-dir");
@@ -488,31 +598,25 @@ int OpOpen(Tcl_Interp* ip, int objc, Tcl_Obj* const objv[]) {
         Tcl_SetResult(ip, const_cast<char*>("webrtc threads failed to start"), TCL_STATIC);
         return TCL_ERROR;
     }
-    PeerConnectionFactoryDependencies deps;
-    deps.network_thread = b->network.get();
-    deps.worker_thread = b->worker.get();
-    deps.signaling_thread = b->signaling.get();
-    deps.env = CreateEnvironment();
-    Environment env = *deps.env;
-    b->adm = b->worker->BlockingCall([&] { return CreateAdm(env); });
-    deps.adm = b->adm;
-    EnableMediaWithDefaults(deps);
-    b->factory = CreateModularPeerConnectionFactory(std::move(deps));
-    if (b->factory == nullptr) {
+    if (!MakeFactory()) {
         Tcl_SetResult(ip, const_cast<char*>("peer connection factory failed"), TCL_STATIC);
         return TCL_ERROR;
     }
     b->open = true;
+    g_audio_stats = Tcl_CreateTimerHandler(kAudioStatsMs, AudioStatsTick, nullptr);
     return TCL_OK;
 }
 
 void OpClose() {
     Backend* b = B();
     if (!b->open) return;
+    if (g_audio_stats != nullptr) Tcl_DeleteTimerHandler(g_audio_stats);
+    g_audio_stats = nullptr;
     for (auto& [handle, peer] : b->peers) {
         if (peer->pc() != nullptr) peer->pc()->Close();
     }
     b->peers.clear();
+    VideoCloseAll();
     b->factory = nullptr;
     b->adm = nullptr;
     b->signaling.reset();
@@ -526,6 +630,15 @@ int OpCreatePeer(Tcl_Interp* ip, int objc, Tcl_Obj* const objv[]) {
     if (!b->open) {
         Tcl_SetResult(ip, const_cast<char*>("webrtc backend is not open"), TCL_STATIC);
         return TCL_ERROR;
+    }
+    if (b->peers.empty() && b->adm != nullptr &&
+        !b->worker->BlockingCall([&] { return b->adm->Initialized(); })) {
+        b->factory = nullptr;
+        b->adm = nullptr;
+        if (!MakeFactory()) {
+            Tcl_SetResult(ip, const_cast<char*>("peer connection factory failed"), TCL_STATIC);
+            return TCL_ERROR;
+        }
     }
     std::string handle = Tcl_GetString(objv[2]);
     // A second peer under a live handle used to replace the first in the
@@ -573,10 +686,40 @@ void OpClosePeer(const std::string& handle) {
     if (it == b->peers.end()) return;
     if (it->second->pc() != nullptr) it->second->pc()->Close();
     b->peers.erase(it);
+    b->signaling->PostTask([handle] { AudioStatsCb::Forget(handle); });
+}
+
+// A transceiver from the peer's offer is sent on instead of adding one.
+bool AudioAddTrack(Peer* peer, const std::string& track,
+                   scoped_refptr<RtpTransceiverInterface> transceiver, std::string* err) {
+    Backend* b = B();
+    auto source = b->factory->CreateAudioSource(AudioOptions());
+    // The peer's track already has that id.
+    auto audio = b->factory->CreateAudioTrack(
+        transceiver != nullptr ? "tacky-audio" : track, source.get());
+    if (transceiver != nullptr) {
+        if (!transceiver->sender()->SetTrack(audio.get())) {
+            *err = "audio track could not be set";
+            return false;
+        }
+        transceiver->sender()->SetStreams({"tacky"});
+        RTCError e = transceiver->SetDirectionWithError(RtpTransceiverDirection::kSendRecv);
+        if (!e.ok()) {
+            *err = e.message();
+            return false;
+        }
+    } else {
+        auto sender = peer->pc()->AddTrack(audio, {"tacky"});
+        if (!sender.ok()) {
+            *err = sender.error().message();
+            return false;
+        }
+    }
+    peer->local_tracks[track] = audio;
+    return true;
 }
 
 void OpAddTrack(int objc, Tcl_Obj* const objv[]) {
-    Backend* b = B();
     std::string handle = Tcl_GetString(objv[2]);
     std::string track = Tcl_GetString(objv[3]);
     std::string kind = Opt(objc, objv, 4, "-kind", "audio");
@@ -588,14 +731,37 @@ void OpAddTrack(int objc, Tcl_Obj* const objv[]) {
         }
         return;
     }
-    auto source = b->factory->CreateAudioSource(AudioOptions());
-    auto audio = b->factory->CreateAudioTrack(track, source.get());
-    auto sender = peer->pc()->AddTrack(audio, {"tacky"});
-    if (!sender.ok()) {
-        EmitError(handle, "addTrack", sender.error().message(), true);
-        return;
+    std::string err;
+    if (!AudioAddTrack(peer, track, nullptr, &err)) {
+        EmitError(handle, "addTrack", err, true);
     }
-    peer->local_tracks[track] = audio;
+}
+
+// Transceivers from a peer's offer only receive, and taco's callee adds no
+// tracks. Send on each, as libdatachannel does, keyed by the peer's track id
+// that the track event carries and attach is called with.
+void SendOnOfferedLines(Peer* peer) {
+    for (auto& transceiver : peer->pc()->GetTransceivers()) {
+        if (transceiver->stopped() || transceiver->sender()->track() != nullptr) continue;
+        auto remote = transceiver->receiver()->track();
+        if (remote == nullptr) continue;
+        bool ok = false;
+        std::string err;
+        if (remote->kind() == MediaStreamTrackInterface::kVideoKind) {
+            ok = VideoAddTrack(peer, remote->id(), transceiver);
+            if (!ok) err = "video track could not be created";
+        } else if (remote->kind() == MediaStreamTrackInterface::kAudioKind) {
+            ok = AudioAddTrack(peer, remote->id(), transceiver, &err);
+        } else {
+            continue;
+        }
+        if (!ok) {
+            EmitError(peer->handle(), "setRemoteDescription",
+                      "no " + remote->kind() + " sent on " +
+                          transceiver->mid().value_or("?") + ": " + err,
+                      false);
+        }
+    }
 }
 
 // Without -type libwebrtc picks offer or answer.
@@ -625,8 +791,12 @@ void OpSetRemoteDescription(int objc, Tcl_Obj* const objv[]) {
         EmitError(handle, "setRemoteDescription", err.description, true, {{"sdpType", type}});
         return;
     }
-    peer->pc()->SetRemoteDescription(std::move(desc),
-                                     make_ref_counted<RemoteObs>(handle, type));
+    auto obs = make_ref_counted<RemoteObs>(handle, type);
+    peer->pc()->SetRemoteDescription(std::move(desc), obs);
+    // Before the caller asks for the answer.
+    if (*parsed != SdpType::kOffer) return;
+    if (!obs->done.Wait(TimeDelta::Seconds(5)) || !obs->ok) return;
+    SendOnOfferedLines(peer);
 }
 
 // A rejected candidate is not fatal.
@@ -810,8 +980,8 @@ int OpCmd(void*, Tcl_Interp* ip, int objc, Tcl_Obj* const objv[]) {
     if (op == "Capabilities") {
         Tcl_SetObjResult(ip, Tcl_NewStringObj(
             "audioDevices 1 audioVolume 1 cameras 1 videoDevice 1 videoChannel 1 "
-            "autoAnswer 0 sdpSanitize 0 trickleIce 1 dataChannel 1 iceRestart 1 "
-            "audioCalls 1 videoCalls 1", -1));
+            "sharedCapture 1 preview 1 autoAnswer 0 sdpSanitize 0 trickleIce 1 dataChannel 1 "
+            "iceRestart 1 audioCalls 1 videoCalls 1", -1));
         return TCL_OK;
     }
     if (op == "Codecs") {
@@ -819,9 +989,26 @@ int OpCmd(void*, Tcl_Interp* ip, int objc, Tcl_Obj* const objv[]) {
         Tcl_SetObjResult(ip, Tcl_NewStringObj("audio opus video {vp8 vp9 av1}", -1));
         return TCL_OK;
     }
+    if (op == "PayloadTypes") {
+        // libwebrtc's own defaults; what a Muji conference is announced with.
+        // Each session still negotiates its ids on its own.
+        Tcl_SetObjResult(ip, Tcl_NewStringObj(
+            "audio {{id 111 name opus clockrate 48000 channels 2}} "
+            "video {{id 96 name VP8 clockrate 90000} {id 98 name VP9 clockrate 90000} "
+            "{id 35 name AV1 clockrate 90000}}", -1));
+        return TCL_OK;
+    }
     if (op == "test-drive") return OpTestDrive(ip, objc, objv);
     if (op == "EnumerateAudioDevices") { AudioEnumerate(objc, objv); return TCL_OK; }
     if (op == "EnumerateCameras") { VideoEnumerate(objc, objv); return TCL_OK; }
+    if (op == "test-camera") {
+        int open = 0, opens = 0, users = 0;
+        uint64_t preview = 0;
+        VideoCameraState(&open, &opens, &users, &preview);
+        Tcl_SetObjResult(ip, Tcl_ObjPrintf("open %d opens %d users %d preview %llu", open,
+                                           opens, users, (unsigned long long)preview));
+        return TCL_OK;
+    }
 
     if (objc < 3) {
         Tcl_WrongNumArgs(ip, 1, objv, "op handle ?arg ...?");
@@ -847,6 +1034,8 @@ int OpCmd(void*, Tcl_Interp* ip, int objc, Tcl_Obj* const objv[]) {
     if (op == "AttachVideoReceiver") { VideoAttachReceiver(objc, objv); return TCL_OK; }
     if (op == "SetVideoEnabled") { VideoSetEnabled(objc, objv); return TCL_OK; }
     if (op == "SetVideoDevice") { VideoSetDevice(objc, objv); return TCL_OK; }
+    if (op == "OpenPreview") { VideoOpenPreview(objc, objv); return TCL_OK; }
+    if (op == "ClosePreview") { VideoClosePreview(handle); return TCL_OK; }
 
     Tcl_SetObjResult(ip, Tcl_ObjPrintf("unknown media op: %s", op.c_str()));
     return TCL_ERROR;

@@ -503,15 +503,48 @@ test calls-transport-info-buffer-capped {a peer cannot buffer candidates without
 
 # -- Peer connection state --
 
-test calls-pc-disconnected-warns {a faltering media path warns without ending the call} \
-    {*}$calls_env -body {
+# Past the grace period, so its timer has fired.
+proc calls_wait_grace {} {
+    after [expr {$::taco_calls::DISCONNECT_GRACE_MS + 30}] {set ::calls_grace 1}
+    vwait ::calls_grace
+}
+
+set calls_grace_env $calls_env
+dict append calls_grace_env -setup "\nset ::taco_calls::DISCONNECT_GRACE_MS 20"
+dict append calls_grace_env -cleanup "\nset ::taco_calls::DISCONNECT_GRACE_MS 2000"
+
+test calls-pc-disconnected-warns {a media path that stays down past the grace period warns without ending the call} \
+    {*}$calls_grace_env -body {
         c.conn feed [calls_jmi_in propose tk-in11 $::PEER]
         c.calls accept -sid tk-in11
         c.calls OnPcState tk-in11 disconnected
-        list \
+        set before [lindex [calls_events] end 0]
+        calls_wait_grace
+        list $before \
             [lindex [calls_events] end] \
             [dict get [dict get [calls_state] tk-in11] state]
-    } -result {{<Warning> -sid tk-in11 -reason {media path interrupted}} proceeded}
+    } -result {<Incoming> {<Warning> -sid tk-in11 -reason {media path interrupted}} proceeded}
+
+test calls-pc-disconnect-recovered-is-quiet {a media path that comes back inside the grace period warns of nothing} \
+    {*}$calls_grace_env -body {
+        c.conn feed [calls_jmi_in propose tk-in12 $::PEER]
+        c.calls accept -sid tk-in12
+        c.calls OnPcState tk-in12 disconnected
+        c.calls OnPcState tk-in12 connected
+        calls_wait_grace
+        lmap e [calls_events] { lindex $e 0 }
+    } -result {<Incoming> <Active>}
+
+# A peer hanging up closes its side before its session-terminate arrives.
+test calls-pc-disconnect-then-hangup-is-quiet {a call that ends inside the grace period warns of nothing} \
+    {*}$calls_grace_env -body {
+        c.conn feed [calls_jmi_in propose tk-in13 $::PEER]
+        c.calls accept -sid tk-in13
+        c.calls OnPcState tk-in13 disconnected
+        c.calls hangup -sid tk-in13
+        calls_wait_grace
+        lmap e [calls_events] { lindex $e 0 }
+    } -result {<Incoming> <Ended>}
 
 # -- Stream reset --
 
@@ -541,13 +574,13 @@ test calls-list-outgoing {a call we placed reports outgoing, proposed and a bare
         set sid [c.calls start -to peer@example.com/phone]
         set rows [c.calls list]
         string map [list $sid SID] [list [llength $rows] [lindex $rows 0]]
-    } -result {1 {sid SID peer peer@example.com direction outgoing state proposed peer_ringing 0 video_local 0 video_remote 0 held 0 audio_muted 0 video_muted 0 peer_held 0 peer_audio_muted 0 peer_video_muted 0 encryption none omemo_trust {} sas {} sas_emoji {} sas_names {}}}
+    } -result {1 {sid SID peer peer@example.com direction outgoing state proposed peer_ringing 0 group {} video_local 0 video_remote 0 held 0 audio_muted 0 video_muted 0 peer_held 0 peer_audio_muted 0 peer_video_muted 0 encryption none omemo_trust {} sas {} sas_emoji {} sas_names {}}}
 
 test calls-list-incoming {a call rung at us reports incoming, in tacky's own word for it} \
     {*}$calls_env -body {
         c.conn feed [calls_jmi_in propose tk-in20 $::PEER]
         lindex [c.calls list] 0
-    } -result {sid tk-in20 peer peer@example.com direction incoming state ringing peer_ringing 0 video_local 0 video_remote 0 held 0 audio_muted 0 video_muted 0 peer_held 0 peer_audio_muted 0 peer_video_muted 0 encryption none omemo_trust {} sas {} sas_emoji {} sas_names {}}
+    } -result {sid tk-in20 peer peer@example.com direction incoming state ringing peer_ringing 0 group {} video_local 0 video_remote 0 held 0 audio_muted 0 video_muted 0 peer_held 0 peer_audio_muted 0 peer_video_muted 0 encryption none omemo_trust {} sas {} sas_emoji {} sas_names {}}
 
 test calls-list-peer-ringing {a peer device alerting is recorded, and moves no state} \
     {*}$calls_env -body {

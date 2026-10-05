@@ -68,7 +68,7 @@ The statuses come from a code-and-test audit on 2026-10-01, revised on 2026-10-0
 | XEP-0004 | **Data Forms.** Parse, fill, validate and serialize forms, including reported/items tables, options, media, var-less fields and cancel forms. | 🔵 MOSTLY |
 | XEP-0012 | **Last Activity.** `roster last_activity` and the contact's `last_seen` (the server's value, not the presence's XEP-0319 idle time): reserved in the API at 0.9.9-alpha6 (the methods exist and answer "not implemented"). | 🔴 TODO |
 | XEP-0030 | **Service Discovery.** disco#info/#items queries (identities with xml:lang, extension forms kept); answers disco#info and disco#items for itself. `account server_info` gathers the server's identities, features and forms, the upload limit, push and our own caps into a 26-line checklist like Conversations' server info. | 🔵 MOSTLY |
-| XEP-0045 | **Multi-User Chat.** Join, occupants, nick changes, subject, PMs, invites (a room we know vouches for its own; a contact's mediated invitation to an unknown room becomes a request for the user once the room's disco#info answers as a conference, else it is blocked), owner/admin forms with refusals reported, voice requests and approval, kick/ban, destroy, room disco info, affiliation notices. A decline or a voice request is believed only from the bare JID of a room we are in or keep; anything else is reported as Blocked. | 🔵 MOSTLY |
+| XEP-0045 | **Multi-User Chat.** Join, occupants, nick changes, subject, PMs, invites (a room we know vouches for its own; a contact's mediated invitation to an unknown room becomes a request for the user once the room's disco#info answers as a conference, else it is blocked; kept as messages with a pending/joined/declined state and answered with `muc accept_invite` / `decline_invite`), owner/admin forms with refusals reported, voice requests and approval, kick/ban, destroy, room disco info, affiliation notices. A decline or a voice request is believed only from the bare JID of a room we are in or keep; anything else is reported as Blocked. | 🔵 MOSTLY |
 | XEP-0047 | **In-Band Bytestreams.** IQ open/data/close, seq check with wrap, block-size cap, sender bound, either side may close. The optional message-stanza form is refused. | 🔵 MOSTLY |
 | XEP-0050 | **Ad-Hoc Commands.** Client side: list and run multi-stage commands with forms (validated before submit), notes and errors. | 🔵 MOSTLY |
 | XEP-0054 | **vcard-temp.** Fetches and edits own vCard (name, nick, photo), keeping other fields; reads others' names. A failed fetch of our own vCard (anything but item-not-found) publishes nothing. | 🔵 MOSTLY |
@@ -112,6 +112,7 @@ The statuses come from a code-and-test audit on 2026-10-01, revised on 2026-10-0
 | XEP-0249 | **Direct MUC Invitations.** Sent and received, feature advertised, malformed invitations dropped. | 🔵 MOSTLY |
 | XEP-0261 | **Jingle IBB Transport.** IBB for file transfer, including transport-replace after ICE failure; the responder's block-size is honoured. | 🔵 MOSTLY |
 | XEP-0264 | **Thumbnails.** Inline `cid:` thumbnails (≤ 160 px, 64 KiB) in SIMS and SFS shares; Jingle offers name theirs by cid, fetched over BoB. | 🔵 MOSTLY |
+| XEP-0272 | **Multiparty Jingle (Muji).** Group calls as a mesh of Jingle sessions to the participants' real JIDs, in a group chat (Movim-style) or in a hidden members-only room of the call's own (Dino-style): `<preparing/>`, the room's payload types intersected by codec, the joiner calling those in, our show and status kept on the Muji presence; an initiate that overtakes its sender's presence is held until it arrives, participants who announced at once are connected after a wait, crossing initiates settled by the lower sid, a leg that drops while both stay in dialled again; a call invite followed or asked about only when its room is on a service the chat could have used and has a hosted call's shape; semi-anonymous rooms warned about; a self-view for the whole call on backends with a shared camera. Missing: not verified against Dino, Movim or Conversations; no OMEMO-sealed DTLS on legs (no JMI to announce a device); on datachannel the camera reaches one participant; admitted members cannot admit others once the starter has left. | 🟡 WIP |
 | XEP-0280 | **Message Carbons.** Enabled per session (or through Bind 2); only own-bare-JID wrappers unwrapped, OMEMO carbons included. | 🔵 MOSTLY |
 | XEP-0293 | **RTP Feedback.** `rtcp-fb` and `trr-int` mapped between SDP and Jingle. | 🔵 MOSTLY |
 | XEP-0294 | **RTP Header Extensions.** `extmap` mapped to `rtp-hdrext` both ways: id, direction (as `senders`), parameters, session-level `extmap-allow-mixed`; out-of-range ids refused. | 🔵 MOSTLY |
@@ -171,6 +172,7 @@ The statuses come from a code-and-test audit on 2026-10-01, revised on 2026-10-0
 | XEP-0474 | **SASL SCRAM Downgrade Protection.** The server-first's hash of the offered mechanisms and channel-binding types is checked; a mismatch ends the authentication. | 🔵 MOSTLY |
 | XEP-0478 | **Stream Limits Advertisement.** Not started; wanted so a large OMEMO bundle or file message is sized to the server's limit before it bounces. | 🔴 TODO |
 | XEP-0480 | **SASL Upgrade Tasks.** UPGR-SCRAM-SHA-256 and UPGR-SCRAM-SHA-1 requested on password logins and answered (iterations capped); tasks not asked for are refused. | 🔵 MOSTLY |
+| XEP-0482 | **Call Invites.** Group call invites (with a Muji room) sent to the chat a call was started from or to a contact, stored as messages (content `call_invite`) with a state (pending, joined, declined, missed, elsewhere, ended) and the call's liveness; accept, reject, retract and left patch the row (a retract only from the inviter); someone else's live invite rings (`groupcall <Invited>`), history and the archive never do. Missing: invites to a direct Jingle session (one-to-one calls use XEP-0353); not verified against other clients. | 🟡 WIP |
 | XEP-0483 | **HTTP Online Meetings.** Not started; a cheap fallback for group calls on servers without Muji peers. | 🔴 TODO |
 | XEP-0484 | **FAST.** HT-SHA-256-EXPR/ENDP/NONE token request (-EXPR first, -ENDP on TLS 1.2) and login, server proof checked, password fallback; rotated tokens kept for reconnects and presented past their stored expiry for the server to judge; count and invalidate sent (an invalidate on a disabled account held until it is enabled). Not done: TLS 0-RTT (optional). | 🔵 MOSTLY |
 | XEP-0486 | **MUC Avatars.** Room vCard avatar fetched on join and refetched when the room announces a new hash (presence or status 104); owners set or remove it. | 🔵 MOSTLY |
@@ -208,6 +210,12 @@ One call test (`calls-int-accept-active-hangup`) fails now and then when the
 whole suite runs, on this tree and before it alike; it passes when rerun.
 Nothing has yet been verified by hand against public servers or other
 clients, which is why no row above is DONE.
+
+The group-call suites (test_groupcall, test_groupcall_video: 38 tests) were
+run on feat/groupcalls on 2026-10-02 against Prosody 13 (all 38 pass) and
+ejabberd (37 pass; `groupcall-int-shared-nick` is `notEjabberd`, since
+ejabberd relays every session's presence under a shared nick, so the call
+just works there and there is nothing to report).
 
 <!-- stats:summary -->
 75,578 lines of code and 85,186 lines of tests (the table under Architecture), 2,886 of them the integration suites run against a real server; 4,974 test cases defined (below). Coverage: Tcl 99.3 % procs · Rust 97.6 % lines · C 93.2 % lines (the `make coverage-all` run on 2026-10-02 at commit `c6afb8c`).

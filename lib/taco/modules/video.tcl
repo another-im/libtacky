@@ -9,8 +9,8 @@
 #   ;# "" means "let the backend pick" (rtc-mv takes the first V4L2 device,
 #   ;# or the test source).
 # tacky video set_preferred_camera -id $id
-#   ;# persists, hot-swaps the camera on every live video call, emits
-#   ;# <PreferredCamera>.
+#   ;# persists, hot-swaps the camera on every live video call and on a
+#   ;# group call's self-view, emits <PreferredCamera>.
 #
 # tacky listen video <PreferredCamera> $cmd  ;# -id $id
 #
@@ -66,7 +66,7 @@ snit::type taco_video {
             set client [$options(-taco) account live_client -acc $jid]
             if {$client eq ""} continue
             $client calls apply_preferred_camera -id $opts(-id)
-
+            $client groupcall apply_preferred_camera -id $opts(-id)
         }
         $options(-taco) emit video <PreferredCamera> -id $opts(-id)
         return

@@ -30,6 +30,7 @@ struct Frame {
 
 struct Sink {
     std::atomic<int> frames{0};
+    std::atomic<int> last{0};
     std::atomic<bool> in_delivery{false};
     std::atomic<bool> removed{false};
     std::atomic<bool> called_after_removal{false};
@@ -40,10 +41,11 @@ struct Sink {
     bool entered = false;
     bool release = false;
 
-    void OnFrame(const Frame&) {
+    void OnFrame(const Frame& frame) {
         if (removed) called_after_removal = true;
         in_delivery = true;
         frames++;
+        last = frame.n;
         if (hold) {
             std::unique_lock<std::mutex> lock(mu);
             entered = true;
@@ -153,12 +155,37 @@ void TheSinkListIsASet() {
           "removing one sink, or one never added, leaves the others delivered to");
 }
 
+// A sink that asks for black frames gets the maker's frame, the others the
+// frame itself; the maker runs once per frame and only when some sink wants it,
+// and asking again with false switches a sink back.
+void BlackFramesGoOnlyToTheSinksThatAskForThem() {
+    Fanout fanout;
+    Sink plain, dark;
+    int made = 0;
+    auto black = [&made]() {
+        made++;
+        return Frame{-1};
+    };
+    fanout.Add(&plain);
+    fanout.Broadcast(Frame{1}, black);
+    Check(made == 0 && plain.last == 1, "with no sink wanting black, no black frame is made");
+    fanout.Add(&dark, true);
+    fanout.Broadcast(Frame{2}, black);
+    Check(plain.last == 2 && dark.last == -1 && made == 1,
+          "the black frame goes to the sink that asked for it, made once");
+    fanout.Add(&dark, false);
+    fanout.Broadcast(Frame{3}, black);
+    Check(dark.last == 3 && dark.frames == 2 && made == 1,
+          "adding the sink again with false switches it back, without adding it twice");
+}
+
 }  // namespace
 
 int main() {
     RemoveWaitsForTheDeliveryInProgress();
     RemoveUnderLoadNeverLetsACallThrough();
     TheSinkListIsASet();
+    BlackFramesGoOnlyToTheSinksThatAskForThem();
     if (failures != 0) {
         std::printf("FAILURES: %d\n", failures);
         return 1;

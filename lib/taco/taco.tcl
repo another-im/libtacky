@@ -38,8 +38,17 @@ package require tackyxml
 # absent, text is "" when the server sent no <text>. Keeps stanza parsing in
 # the backend so callers can hand the GUI a ready message.
 proc stanza_error {stanza} {
-    set condition [xsearch $stanza error * -get tag]
+    # The defined condition is the <error/> child in the stanzas namespace
+    # that is not <text/>, wherever it sits: ejabberd writes <text/> first.
+    set condition ""
+    foreach child [xsearch $stanza error * -ns urn:ietf:params:xml:ns:xmpp-stanzas] {
+        if {[dict get $child tag] ne "text"} { set condition [dict get $child tag]; break }
+    }
     if {$condition eq ""} {
+        # A sender that left the namespace off: the first child, as before.
+        set condition [xsearch $stanza error * -get tag]
+    }
+    if {$condition eq "" || $condition eq "text"} {
         set condition unknown
     }
     return [dict create \

@@ -143,17 +143,23 @@ test media-conformance-host {the host backend conforms to tacky::media} -body {
 
 # The pc the script creates carries none of the remote backend's per-call
 # options, so it is opened the way taco_calls does it: with a sid and an
-# emitter. The conformance script's createPeer has no room for them, so the
-# backend is wrapped for the run.
+# emitter. The conformance script's createPeer and openPreview have no room
+# for them, so the backend is wrapped for the run.
 test media-conformance-remote {the remote backend conforms to tacky::media} -setup {
     rename ::tacky::media::remote::CreatePeer ::tacky::media::remote::CreatePeer__bare
     proc ::tacky::media::remote::CreatePeer {h args} {
         ::tacky::media::remote::CreatePeer__bare $h {*}$args \
             -sid $h -emit conform_remote_sink
     }
+    rename ::tacky::media::remote::OpenPreview ::tacky::media::remote::OpenPreview__bare
+    proc ::tacky::media::remote::OpenPreview {name args} {
+        ::tacky::media::remote::OpenPreview__bare $name {*}$args -emit conform_remote_sink
+    }
 } -cleanup {
     rename ::tacky::media::remote::CreatePeer ""
     rename ::tacky::media::remote::CreatePeer__bare ::tacky::media::remote::CreatePeer
+    rename ::tacky::media::remote::OpenPreview ""
+    rename ::tacky::media::remote::OpenPreview__bare ::tacky::media::remote::OpenPreview
 } -body {
     mediaconform::run remote -drive conform_drive_remote
 } -result {}
@@ -196,3 +202,124 @@ test media-conformance-catches-missed-event {a dropped event is caught} -setup {
     expr {[llength $failures] > 0}
 } -result 1
 
+
+# -- payloadTypes: what each backend sends, for a Muji room's intersection --
+
+test media-payload-types-datachannel {the datachannel backend announces the opus and VP8 ids its m-lines carry} -setup {
+    mockrtc::install
+    ::tacky::media open datachannel
+} -cleanup {
+    ::tacky::media close
+    mockrtc::uninstall
+} -body {
+    ::tacky::media payloadTypes
+} -result {audio {{id 111 name opus clockrate 48000 channels 2}} video {{id 96 name VP8 clockrate 90000}}}
+
+test media-payload-types-datachannel-stub-sends-nothing {a stubbed rtc-mv leaves video empty, as the backend cannot send it} -setup {
+    mockrtc::install
+    set ::pt_had [info exists ::tacky::media::datachannel::video::stub]
+    if {$::pt_had} { set ::pt_was $::tacky::media::datachannel::video::stub }
+    set ::tacky::media::datachannel::video::stub 1
+    ::tacky::media open datachannel
+} -cleanup {
+    ::tacky::media close
+    if {$::pt_had} {
+        set ::tacky::media::datachannel::video::stub $::pt_was
+    } else {
+        unset ::tacky::media::datachannel::video::stub
+    }
+    mockrtc::uninstall
+} -body {
+    ::tacky::media payloadTypes
+} -result {audio {{id 111 name opus clockrate 48000 channels 2}} video {}}
+
+test media-payload-types-host-and-remote {the host and remote backends announce the map every WebRTC stack sends} -cleanup {
+    ::tacky::media close
+} -body {
+    set out {}
+    ::tacky::media open host -emit conform_host_sink
+    lappend out [list {*}[::tacky::media payloadTypes]]
+    ::tacky::media open remote
+    lappend out [list {*}[::tacky::media payloadTypes]]
+} -result {{audio {{id 111 name opus clockrate 48000 channels 2}} video {{id 96 name VP8 clockrate 90000}}} {audio {{id 111 name opus clockrate 48000 channels 2}} video {{id 96 name VP8 clockrate 90000}}}}
+
+test media-payload-types-without-a-backend {payloadTypes with no backend open throws like every other verb} -body {
+    ::tacky::media close
+    list [catch {::tacky::media payloadTypes} err] $err
+} -result {1 {no media backend is open}}
+
+test media-conformance-catches-bad-payload-type {a payload type without a clock rate is caught} -setup {
+    mockmedia::reset
+    mockmedia::payloadTypes {audio {{id 111 name opus}} video {}}
+} -cleanup {
+    mockmedia::reset
+} -body {
+    mediaconform::run mock -drive conform_drive_mock
+} -result {{payloadTypes audio: no clockrate in id 111 name opus}}
+
+# -- openPreview / closePreview: the self-view with no pc --
+
+test media-preview-refused-without-the-capability {openPreview throws on a backend without preview (datachannel opens the camera per pc)} -setup {
+    mockrtc::install
+    ::tacky::media open datachannel
+} -cleanup {
+    ::tacky::media close
+    mockrtc::uninstall
+} -body {
+    list [::tacky::media capability preview] \
+        [catch {::tacky::media openPreview pv -command {apply {ev {}}}} err] $err \
+        [catch {::tacky::media closePreview pv}]
+} -result {0 1 {openPreview: the datachannel media backend has no preview} 0}
+
+test media-preview-events-reach-its-command {a preview's events go to its -command under its name, until closePreview} -setup {
+    mockmedia::reset
+    ::tacky::media open mock
+    set ::pvEvents {}
+} -cleanup {
+    ::tacky::media close
+    unset -nocomplain ::pvEvents
+} -body {
+    ::tacky::media openPreview gc:room -command {apply {ev {lappend ::pvEvents $ev}}} \
+        -device-id cam1
+    set ev [lindex $::pvEvents 0]
+    ::tacky::media closePreview gc:room
+    ::tacky::media::emit gc:room error op openPreview reason late fatal 1
+    list [llength $::pvEvents] [dict get $ev pc] [dict get $ev type] \
+        [dict get $ev track] [dict get $ev direction] [dict get $ev mid] \
+        [dict get $ev channel kind] \
+        [mockmedia::calls OpenPreview] [mockmedia::calls ClosePreview]
+} -result {1 gc:room videoChannel {} preview {} stream {{gc:room -device-id cam1}} gc:room}
+
+test media-preview-options-reach-the-backend {openPreview hands its further options to the backend, without the -command} -setup {
+    mockmedia::reset
+    ::tacky::media open mock
+} -cleanup {
+    ::tacky::media close
+} -body {
+    ::tacky::media openPreview pv -command {apply {ev {}}} -room r@muc.example.com -emit x
+    mockmedia::calls OpenPreview
+} -result {{pv -device-id {} -room r@muc.example.com -emit x}}
+
+test media-preview-backend-refusal-unregisters {a backend refusing OpenPreview throws and leaves no callback behind} -setup {
+    mockmedia::reset
+    ::tacky::media open mock
+    set ::pvEvents {}
+} -cleanup {
+    ::tacky::media close
+    unset -nocomplain ::pvEvents
+} -body {
+    mockmedia::fail OpenPreview "camera busy"
+    set r [list [catch {::tacky::media openPreview pv \
+        -command {apply {ev {lappend ::pvEvents $ev}}}} err] $err]
+    ::tacky::media::emit pv error op openPreview reason late fatal 1
+    lappend r [llength $::pvEvents]
+} -result {1 {camera busy} 0}
+
+test media-preview-needs-a-command {openPreview without -command throws} -setup {
+    mockmedia::reset
+    ::tacky::media open mock
+} -cleanup {
+    ::tacky::media close
+} -body {
+    list [catch {::tacky::media openPreview pv} err] $err [mockmedia::calls OpenPreview]
+} -result {1 {openPreview: -command required} {}}

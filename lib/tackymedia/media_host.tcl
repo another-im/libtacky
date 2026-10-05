@@ -16,6 +16,28 @@
 # The app owns its devices - a browser has its own picker and its own volume -
 # so this backend declares none and never asks. It does declare `videoChannel`,
 # in the host form: the descriptor is the app's own track id.
+#
+# The self-view with no pc (tacky::media openPreview / closePreview, the
+# `preview` capability) is two more commands, whose `pc` is the preview's
+# name rather than a peer connection's:
+#
+#   {op openPreview  pc NAME deviceId ID ?room ROOM participant JID?}
+#     -> show the camera under NAME, held for as long as the preview is
+#        open: the one camera every pc's sender also uses (a clone of its
+#        track per sender), so a pc closing does not stop it and it does
+#        not freeze. deviceId is "" for the app's own choice. The channel
+#        is NAME, {kind host id NAME}, and tacky reports it at once.
+#        room and participant come only when the caller named them (a
+#        group call names its room), as createPeer's do.
+#     <- nothing on success; if no camera opens, host_event
+#        {pc NAME type error op openPreview reason TEXT fatal 1}; if the
+#        device asked for will not open and the default does,
+#        {pc NAME type deviceFallback kind camera id ID reason TEXT}
+#   {op closePreview pc NAME}
+#     -> stop showing it and let go of the camera (it goes off once no
+#        preview or sender holds it). A name not open is ignored.
+#
+# `close` ends every preview along with every pc.
 
 package provide tackymedia::host 0.1
 
@@ -56,12 +78,12 @@ proc ::tacky::media::host::Op {op args} {
 }
 
 namespace eval ::tacky::media::host {
-    namespace export Open Close Capabilities Codecs CreatePeer ClosePeer \
+    namespace export Open Close Capabilities Codecs PayloadTypes CreatePeer ClosePeer \
         AddTrack SetLocalDescription SetRemoteDescription AddRemoteCandidate \
         AttachAudio SetAudioDevice SetAudioVolume AttachVideoSender \
         AttachVideoReceiver SetVideoEnabled SetVideoDevice \
         EnumerateAudioDevices EnumerateCameras \
-        OpenDataChannel SendData CloseData
+        OpenDataChannel SendData CloseData OpenPreview ClosePreview
 }
 
 # Lifecycle
@@ -91,17 +113,29 @@ proc ::tacky::media::host::Close {} {
 # camera and microphone to several pcs at once, which libwebrtc in an app
 # does by adding one track to each pc. An app that cannot answers
 # attachVideoSender with an `error` (fatal 0) and that pc goes without video.
+# preview is a claim of the same kind: it shows that camera with no pc
+# (openPreview above); an app that cannot answers with the fatal error, and
+# the caller goes on without a self-view.
 proc ::tacky::media::host::Capabilities {} {
     variable DataChannel
     return [dict create \
         audioDevices 0 audioVolume 0 cameras 0 videoDevice 0 videoChannel 1 \
         autoAnswer 0 sdpSanitize 0 trickleIce 1 sharedCapture 1 \
-        audioCalls 1 videoCalls 1 dataChannel $DataChannel]
+        audioCalls 1 videoCalls 1 preview 1 dataChannel $DataChannel]
 }
 
 # No opinion: what the app's stack decodes is the app's to know.
 proc ::tacky::media::host::Codecs {} {
     return {audio {} video {}}
+}
+
+# The map every WebRTC stack an app embeds (libwebrtc in WebRTC.xcframework
+# and org.webrtc, a browser's) sends and decodes, under libwebrtc's default
+# ids. The app negotiates its own ids per session; these are what a Muji
+# conference gets announced with when we start one.
+proc ::tacky::media::host::PayloadTypes {} {
+    return {audio {{id 111 name opus clockrate 48000 channels 2}}
+            video {{id 96 name VP8 clockrate 90000}}}
 }
 
 # Peer connections
@@ -218,6 +252,25 @@ proc ::tacky::media::host::AttachVideoReceiver {h track args} {
 proc ::tacky::media::host::SetVideoEnabled {h args} {
     set opts [dict merge {-on 1} $args]
     Command setVideoEnabled -pc $h -on [dict get $opts -on]
+    return
+}
+
+# A self-view no pc is sending, under $name in place of a pc. The channel is
+# $name, so it goes out with the command as a sender's does.
+proc ::tacky::media::host::OpenPreview {name args} {
+    set opts [dict merge {-device-id "" -room "" -participant ""} $args]
+    set who {}
+    if {[dict get $opts -room] ne ""} {
+        lappend who -room [dict get $opts -room] -participant [dict get $opts -participant]
+    }
+    Command openPreview -pc $name -deviceId [dict get $opts -device-id] {*}$who
+    ::tacky::media::emit $name videoChannel track "" direction preview \
+        mid "" channel [dict create kind host id $name]
+    return
+}
+
+proc ::tacky::media::host::ClosePreview {name} {
+    Command closePreview -pc $name
     return
 }
 

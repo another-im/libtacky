@@ -325,12 +325,17 @@ test remote-failed-closes-and-forgets {a failed pc fails the call and closes the
         list [remote_events $sid] [dict exists [calls_state] $sid]
     } -result {{{<MediaClose> -sid SID} {<Failed> -sid SID -outcome failed -direction out -duration_ms 0 -video 0 -reason {media path failed (ICE/DTLS)}}} 0}
 
-test remote-disconnected-only-warns {a consent loss is a warning, as it is natively} \
+test remote-disconnected-only-warns {a consent loss that lasts is a warning, as it is natively} \
     {*}$remote_env -body {
-        set sid [remote_caller]
-        c.calls media_state -sid $sid -state disconnected
-        remote_events $sid
-    } -result {{<Warning> -sid SID -reason {media path interrupted}}}
+        set ::taco_calls::DISCONNECT_GRACE_MS 20
+        try {
+            set sid [remote_caller]
+            c.calls media_state -sid $sid -state disconnected
+            set before [remote_events $sid]
+            after 60 {set ::remote_grace 1}; vwait ::remote_grace
+            list $before [remote_events $sid]
+        } finally { set ::taco_calls::DISCONNECT_GRACE_MS 2000 }
+    } -result {{} {{<Warning> -sid SID -reason {media path interrupted}}}}
 
 test remote-media-failed-terminates {no microphone ends a live session properly} \
     {*}$remote_env -body {

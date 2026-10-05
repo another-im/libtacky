@@ -87,6 +87,10 @@ namespace eval ::tacky::wire {
         gateway {
             prompt resolve translate
         }
+        groupcall {
+            decline in_call invite join leave list participants set_video
+            start status
+        }
         http {
             cancel download request upload
         }
@@ -108,14 +112,14 @@ namespace eval ::tacky::wire {
             send_file send_location thread_id threads upload_slot uploaded
         }
         muc {
-            affiliation answer_voice_request config_cancel config_get
-            config_set create_instant create_invite_link decline destroy_room
-            direct_invite discover_rooms get_list get_subject have_voice
-            invite is_joined join join_by_link kick leave members
-            my_affiliation my_nick my_occupant_id my_role nick occupant
-            occupants pm register_get register_set request_voice reserved_nick
-            revoke_invite_link role room_info rooms say set_avatar status
-            subject
+            accept_invite affiliation answer_voice_request config_cancel
+            config_get config_set create_instant create_invite_link decline
+            decline_invite destroy_room direct_invite discover_rooms get_list
+            get_subject have_voice invite is_joined join join_by_link kick
+            leave members my_affiliation my_nick my_occupant_id my_role nick
+            occupant occupants pm register_get register_set request_voice
+            reserved_nick revoke_invite_link role room_info rooms say
+            set_avatar status subject
         }
         nick {
             fetch get publish set

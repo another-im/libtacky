@@ -194,10 +194,11 @@ $(SQLCIPHER_TAR):
 define slice
 # LibreSSL. CHECK ON THE MAC: LibreSSL's cmake probes for getentropy and
 # arc4random; the iOS SDK has both, so nothing should need forcing.
-$(call prefix_of,$(1))/lib/libssl.a $(call prefix_of,$(1))/lib/libcrypto.a &: $(LIBRESSL_TAR) | check-xcode
+$(call prefix_of,$(1))/lib/libssl.a $(call prefix_of,$(1))/lib/libcrypto.a &: $(LIBRESSL_TAR) $(wildcard $(TACKY_DIR)/patches/libressl-*.patch) | check-xcode
 	rm -rf $(I_OUT)/$(1)/libressl-$(LIBRESSL_VER)
 	mkdir -p $(I_OUT)/$(1)
 	tar xzf $(LIBRESSL_TAR) -C $(I_OUT)/$(1)
+	for p in $$(sort $$(wildcard $(TACKY_DIR)/patches/libressl-*.patch)); do patch -p1 -s -d $(I_OUT)/$(1)/libressl-$(LIBRESSL_VER) < $$$$p || exit 1; done
 	$(CMAKE) -S $(I_OUT)/$(1)/libressl-$(LIBRESSL_VER) -B $(I_OUT)/$(1)/libressl-build -G Ninja \
 	    $(call cmake_flags,$(1)) \
 	    -DCMAKE_INSTALL_PREFIX=$(call prefix_of,$(1)) -DCMAKE_INSTALL_LIBDIR=lib \

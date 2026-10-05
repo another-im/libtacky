@@ -143,3 +143,41 @@ test media-host-data-message-not-base64-is-reported \
         list [dict get $ev type] [dict get $ev fatal] [dict get $ev reason]
     } -result {error 0 {dataMessage b64 is not base64}}
 
+
+# -- the self-view with no pc: openPreview / closePreview -------------------
+
+test media-host-declares-preview {the host backend declares preview, a claim on the app as sharedCapture is} \
+    {*}$hc_env -body {
+        list [::tacky::media capability preview] [::tacky::media capability sharedCapture]
+    } -result {1 1}
+
+test media-host-preview-goes-to-the-app \
+    {openPreview and closePreview are commands for the app, and the channel is the preview's name} \
+    {*}$hc_env -body {
+        ::tacky::media openPreview gc:room -command hc_pc_sink -device-id cam1
+        set ev [lindex $::hc_events end]
+        ::tacky::media closePreview gc:room
+        list $::hc_cmds [dict get $ev pc] [dict get $ev type] [dict get $ev track] \
+            [dict get $ev direction] [dict get $ev mid] [dict get $ev channel]
+    } -result {{{-op openPreview -pc gc:room -deviceId cam1} {-op closePreview -pc gc:room}} gc:room videoChannel {} preview {} {kind host id gc:room}}
+
+test media-host-preview-names-its-room \
+    {a preview opened for a room names it to the app, as a group call's createPeer does} \
+    {*}$hc_env -body {
+        ::tacky::media openPreview gc:room -command hc_pc_sink \
+            -room room@muc.example.com -participant user@example.com/res
+        lindex $::hc_cmds 0
+    } -result {-op openPreview -pc gc:room -deviceId {} -room room@muc.example.com -participant user@example.com/res}
+
+test media-host-preview-error-comes-back-on-the-preview \
+    {the app's refusal to open the camera reaches the preview's callback, not a pc's} \
+    {*}$hc_env -body {
+        set ::hc_pv {}
+        ::tacky::media openPreview gc:room -command {apply {ev {lappend ::hc_pv $ev}}}
+        set ::hc_events {}
+        ::tacky::media::host::event {pc gc:room type error op openPreview reason NotAllowedError fatal 1}
+        ::tacky::media::host::event {pc gc:room type deviceFallback kind camera id cam9 reason gone}
+        list [lmap ev $::hc_pv {dict get $ev type}] \
+            [dict get [lindex $::hc_pv 1] reason] [dict get [lindex $::hc_pv 1] fatal] \
+            [llength $::hc_events]
+    } -result {{videoChannel error deviceFallback} NotAllowedError 1 0}

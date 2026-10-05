@@ -11,7 +11,7 @@
    │             generated); arguments typed; replies and events jsonified
    ▼
  lib/taco        the client object and one module per area (account, connection,
-   │             roster, message, muc, omemo, calls, file, …)
+   │             roster, message, muc, omemo, calls, groupcall, file, …)
    ├── tackycore  ─ tacky-core (Rust)  ─ tacky-xmpp: the XMPP session, sans-io
    ├── tackykeyring ─ tacky-keyring (Rust): the key vault
    ├── sqlite3 (SQLCipher) ─ lib/tackystorage: one encrypted store per account
@@ -52,7 +52,10 @@ none`) and the page keeps its own fetch, under the browser's TLS and trust.
 
 **Media.** Calls are Jingle in Tcl; the media engine is a runtime-chosen
 backend: libdatachannel with rtc-ma/rtc-mv, libwebrtc as a loaded
-`libtacky_webrtc.so`, or the host's own.
+`libtacky_webrtc.so`, or the host's own. A group call (groupcall.tcl, XEP-0272 Muji with
+XEP-0482 invites) is a MUC room and a mesh of those calls' legs, one per
+pair of participants; calls.tcl carries the legs, groupcall decides who
+calls whom.
 
 **Builds.** The native archive is `dist/libtacky.a` (Tcl, the extensions
 and the Rust core, statically linked); the browser build is

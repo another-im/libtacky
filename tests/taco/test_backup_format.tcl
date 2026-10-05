@@ -1086,7 +1086,7 @@ test backup-format-document-from-another-program-imports-as-far-as-the-specifica
 # -- every facet of a row ----------------------------------------------------------
 
 test backup-format-every-facet-of-a-stored-row-survives \
-    {rows as the client stores them -- a stanza under jabber:server, a row with no stanza at all, an edit, a tombstone, a mention, a reactor's label, a password with quotes -- are in the document and back after a restore, the jabber:server stanza jabber:client throughout} \
+    {rows as the client stores them -- a stanza under jabber:server, a row with no stanza at all, an edit, a tombstone, a mention, a reactor's label, media kinds, XEP-0372 mentions, a call invite and its state, a password with quotes -- are in the document and back after a restore, the jabber:server stanza jabber:client throughout} \
     -setup {
         lassign [bf_dirs] root cfg data
         set password {it's "quoted"}
@@ -1099,6 +1099,12 @@ test backup-format-every-facet-of-a-stored-row-survives \
                 VALUES (1, 'romeo@montague.lit', 2000, 'romeo@montague.lit', 'threaded', 's-2', 't1', 'p0')}
             $db eval {INSERT INTO message_reaction(account_id, chat_jid, target_id, sender_id, sender_label, is_own, emojis, ts)
                 VALUES (1, 'romeo@montague.lit', 's-1', 'romeo@montague.lit', 'Romeo', 0, 'x', 3)}
+            $db eval {INSERT INTO chat_message(account_id, chat_jid, timestamp, from_jid, body, server_id,
+                    media, mentions, invite, invite_room, invite_id, invite_state)
+                VALUES (1, 'romeo@montague.lit', 3000, 'romeo@montague.lit', 'Group call', 's-3',
+                        'link', '{begin 0 end 5 uri xmpp:juliet@capulet.lit}',
+                        'kind call room call@muc.lit id inv1 inviter romeo@montague.lit video 1',
+                        'call@muc.lit', 'inv1', 'missed')}
         }
     } -cleanup {
         file delete -force $root
@@ -1123,9 +1129,12 @@ test backup-format-every-facet-of-a-stored-row-survives \
             set raw2 [$db onecolumn {SELECT raw_xml FROM chat_message WHERE server_id = 's-2'}]
             lappend results built=[string match "*<thread*" $raw2] [string match *t1* $raw2] [string match *threaded* $raw2]
             lappend results label=[$db onecolumn {SELECT sender_label FROM message_reaction}]
+            lappend results invite=[$db eval {SELECT media, mentions, invite, invite_room, invite_id, invite_state
+                FROM chat_message WHERE server_id = 's-3'}]
         }
         set results
-    } -result [list quoted=1 client-throughout=0 password=1 {facets=5 1 1 hi} raw=1 1 {thread=t1 p0} built=1 1 1 label=Romeo]
+    } -result [list quoted=1 client-throughout=0 password=1 {facets=5 1 1 hi} raw=1 1 {thread=t1 p0} built=1 1 1 label=Romeo \
+        {invite=link {{begin 0 end 5 uri xmpp:juliet@capulet.lit}} {kind call room call@muc.lit id inv1 inviter romeo@montague.lit video 1} call@muc.lit inv1 missed}]
 
 test backup-format-bookmarks-travel-as-conferences-and-an-unreadable-one-verbatim \
     {bookmarks are Tcl dicts in the store and XEP-0402 conferences in the document, every field and the extensions subtree included; a value that is not a dict this build reads travels verbatim instead of being dropped} \

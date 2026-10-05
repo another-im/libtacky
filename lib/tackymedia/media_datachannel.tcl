@@ -62,7 +62,7 @@ proc ::tacky::media::datachannel::Op {op args} {
 }
 
 namespace eval ::tacky::media::datachannel {
-    namespace export Open Close Capabilities Codecs CreatePeer ClosePeer \
+    namespace export Open Close Capabilities Codecs PayloadTypes CreatePeer ClosePeer \
         AddTrack SetLocalDescription SetRemoteDescription AddRemoteCandidate \
         AttachAudio SetAudioDevice SetAudioVolume AttachVideoSender \
         AttachVideoReceiver SetVideoEnabled SetVideoDevice \
@@ -120,6 +120,26 @@ proc ::tacky::media::datachannel::Capabilities {} {
 # accepted by libdatachannel's auto-generated answer and then arrive as noise.
 proc ::tacky::media::datachannel::Codecs {} {
     return {audio opus video vp8}
+}
+
+# The ids and codecs MediaDesc writes into our own m-lines: opus stereo at
+# 48 kHz for rtc-ma and VP8 at 90 kHz for rtc-mv, each only when its
+# extension is real (a stub sends nothing).
+proc ::tacky::media::datachannel::PayloadTypes {} {
+    variable PAYLOAD_TYPE
+    variable AUDIO_CHANNELS
+    variable VIDEO_PT
+    variable VIDEO_CLOCK
+    set audio {}
+    set video {}
+    if {[Have rtc] && [Have audio]} {
+        lappend audio [dict create id $PAYLOAD_TYPE name opus clockrate 48000 \
+            channels $AUDIO_CHANNELS]
+    }
+    if {[Have rtc] && [Have video]} {
+        lappend video [dict create id $VIDEO_PT name VP8 clockrate $VIDEO_CLOCK]
+    }
+    return [dict create audio $audio video $video]
 }
 
 # ==========================================================================
