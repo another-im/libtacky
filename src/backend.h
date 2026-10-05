@@ -198,11 +198,14 @@ class MacCamera {
     const std::string& device_id() const { return device_id_; }
 
  private:
-    // An AVCaptureSession and the sample-buffer delegate, each retained. void*
-    // rather than id: this header is read by C++ translation units.
+    // An AVCaptureSession, its output, the sample-buffer delegate and the
+    // serial queue the delegate runs on, each retained. void* rather than id:
+    // this header is read by C++ translation units. The queue is kept so that
+    // Close() can wait for a callback already running on it.
     void* session_ = nullptr;
     void* output_ = nullptr;
     void* delegate_ = nullptr;
+    void* queue_ = nullptr;
     std::string device_id_;
 };
 #endif
