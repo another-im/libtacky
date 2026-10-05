@@ -220,10 +220,21 @@ fn the_rfc6120_path_answers_an_r_between_bind_and_enable_and_passes_over_a_stray
     assert!(c.until("/>").ends_with("<a xmlns='urn:xmpp:sm:3' h='0'/>"));
     c.send("<enable xmlns='urn:xmpp:sm:3' resume='true'/>");
     assert!(c.until("/>").contains("<enabled xmlns='urn:xmpp:sm:3' id='sid-1' resume='true'/>"));
-    let evs = peer.drain();
+    // The socket and the event channel are two streams: <enabled/> can be
+    // read here before the peer's thread has recorded Ready, so wait for
+    // Ready (the last event of the exchange) and judge everything up to it,
+    // rather than drain whatever happens to be queued.
+    let mut evs = Vec::new();
+    loop {
+        let ev = peer.recv(T).unwrap_or_else(|| panic!("no Ready after <enabled/>: {evs:?}"));
+        let ready = matches!(ev, PeerEvent::Ready { resumed: false });
+        evs.push(ev);
+        if ready {
+            break;
+        }
+    }
     assert!(evs.iter().any(|e| matches!(e, PeerEvent::AckRequested(0))), "{evs:?}");
     assert!(!evs.iter().any(|e| matches!(e, PeerEvent::Stanza(_))), "{evs:?}");
-    assert!(evs.iter().any(|e| matches!(e, PeerEvent::Ready { resumed: false })), "{evs:?}");
 }
 
 #[test]
