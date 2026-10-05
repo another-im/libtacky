@@ -843,6 +843,11 @@
         "reason": {"type": "string", "required": true, "doc": "Why, as one word: `explicit` (on, switched on by the user), `default` (on by default: the peer has OMEMO, or its lists are still to come and a send waits for them), `off_by_user`, `peer_unsupported` (off by default: the peer announces no OMEMO device), `room_not_eligible`, `unavailable` (this build has no OMEMO)."}
       }
     },
+    "OmemoMode": {
+      "doc": "Which OMEMO profiles a chat speaks (omemo set_mode; reserved at 0.9.9-alpha6): legacy is OMEMO 0.3 alone, modern OMEMO 2 with XEP-0420 alone, auto both as the peer's devices demand.",
+      "kind": "enum",
+      "values": ["legacy", "modern", "auto"]
+    },
     "OmemoOwnDevice": {
       "doc": "One identity our account has published (omemo own_devices): a device id on one of our device lists, or with a bundle on the server, under either OMEMO version -- OMEMO 2's too, which tacky neither reads nor writes while it is switched off (as it is for now) but which 0.9.9-alpha1 published and wipe_own_device can remove.",
       "kind": "object",
@@ -6392,6 +6397,18 @@
           },
           "reply": "bool"
         },
+        "mode": {
+          "kind": "request",
+          "doc": "The chat's OMEMO mode: legacy, modern or auto (see set_mode).",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."}
+          },
+          "reply": "OmemoMode",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: omemo mode (XEP-0384; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing. What it will do: pick, per chat, which OMEMO profiles are spoken -- legacy (OMEMO 0.3, eu.siacs.conversations.axolotl, for devices that have nothing else), modern (OMEMO 2, urn:xmpp:omemo:2 with XEP-0420 stanza content encryption, so reactions, markers and replies are encrypted too; a 0.3-only device is refused) or auto (the double envelope: sealed for both profiles as the peer's devices demand, the default). OmemoTrust.profiles and downgrade already say per device what is spoken."
+        },
         "own_devices": {
           "kind": "request",
           "doc": "Every identity our account has published, read from the server now: each device id on our OMEMO 0.3 or OMEMO 2 device list or with a bundle under either, and this device. Both versions whether or not OMEMO 2 is switched off (it is for now), so that what 0.9.9-alpha1 published can be seen and wiped. Fails when a device list or bundle node cannot be read (anything but its absence).",
@@ -6490,6 +6507,19 @@
             "value": {"type": "bool", "required": true, "doc": "On (1) or off (0)."}
           },
           "reply": "bool"
+        },
+        "set_mode": {
+          "kind": "request",
+          "doc": "Choose the chat's OMEMO mode: legacy (OMEMO 0.3 only), modern (OMEMO 2 with XEP-0420, 0.3-only devices refused) or auto (both, as the peer's devices demand).",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."},
+            "mode": {"type": "OmemoMode", "required": true, "doc": "legacy, modern or auto."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: omemo set_mode (XEP-0384; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing. What it will do: pick, per chat, which OMEMO profiles are spoken -- legacy (OMEMO 0.3, eu.siacs.conversations.axolotl, for devices that have nothing else), modern (OMEMO 2, urn:xmpp:omemo:2 with XEP-0420 stanza content encryption, so reactions, markers and replies are encrypted too; a 0.3-only device is refused) or auto (the double envelope: sealed for both profiles as the peer's devices demand, the default). OmemoTrust.profiles and downgrade already say per device what is spoken."
         },
         "trust": {
           "kind": "request",

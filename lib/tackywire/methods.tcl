@@ -129,10 +129,10 @@ namespace eval ::tacky::wire {
         }
         omemo {
             accept_identity account_jid blind_trust chat_state device_id
-            device_label devicelist is_enabled own_devices own_fingerprint
-            prepare_chat pull reset_sessions room_status set_blind_trust
-            set_device_label set_enabled trust trust_list wipe_own_device
-            wipe_own_devices
+            device_label devicelist is_enabled mode own_devices
+            own_fingerprint prepare_chat pull reset_sessions room_status
+            set_blind_trust set_device_label set_enabled set_mode trust
+            trust_list wipe_own_device wipe_own_devices
         }
         polls {
             close send vote

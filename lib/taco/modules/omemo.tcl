@@ -5159,4 +5159,20 @@ snit::type taco_omemo {
         $client emit omemo <TrustChanged> -jid $peerJid -device $peerDev -state undecided
         $self EmitTrustList $peerJid
     }
+
+    # The per-chat OMEMO mode (RESERVED at 0.9.9-alpha6, reserved.tcl): which
+    # profiles a chat speaks -- legacy (0.3 alone), modern (OMEMO 2 with
+    # XEP-0420 alone, a 0.3-only device refused) or auto (the double
+    # envelope, both as the peer's devices demand; the default). What exists
+    # today is V2_ENABLED, one switch for the whole module; the mode is the
+    # per-chat floor over it, and OmemoTrust's profiles and downgrade already
+    # tell per device what is spoken.
+    #   omemo set_mode -acc A -jid J -mode legacy|modern|auto -> ""
+    #   omemo mode     -acc A -jid J                          -> the mode
+    tackymethod set_mode {args} {
+        taco_not_implemented "omemo set_mode" XEP-0384
+    }
+    tackymethod mode {args} {
+        taco_not_implemented "omemo mode" XEP-0384
+    }
 }
