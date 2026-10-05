@@ -295,10 +295,10 @@ pub fn select_with(
     let named = |t: &str| cb_types.is_some_and(|types| types.iter().any(|x| x == t));
 
     if let Some(token) = creds.oauth() {
-        // RFC 6750 §2.1: a ^A in the token would end the `auth` pair early
+        // RFC 7628 §3.1: a ^A in the token would end the `auth` pair early
         // and a NUL in it or the username would move X-OAUTH2's fields.
-        if !is_b64token(token) || creds.username.bytes().any(|b| b < 0x20) {
-            return Err(Error::Auth("the OAuth token or username has characters RFC 6750/7628 do not allow".into()));
+        if !is_token_shaped(token) || creds.username.bytes().any(|b| b < 0x20 || b == 0x7f) {
+            return Err(Error::Auth("the OAuth token or username holds a control character, which RFC 7628 does not allow".into()));
         }
         let bearer = has("OAUTHBEARER");
         if encrypted && bearer {
@@ -557,10 +557,13 @@ pub fn authzid(username: &str, domain: &str) -> Option<String> {
     (!username.is_empty() && !domain.is_empty()).then(|| format!("{username}@{domain}"))
 }
 
-/// RFC 6750 §2.1 b64token: what a bearer token may be.
-fn is_b64token(t: &str) -> bool {
-    let body = t.trim_end_matches('=');
-    !body.is_empty() && body.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._~+/".contains(&b))
+/// What may stand in a SASL message's token field: no control character,
+/// since `\x01` ends an OAUTHBEARER kvsep field and `\x00` an X-OAUTH2 one
+/// and the rest of the message would be read as more fields. RFC 6750's
+/// b64token is not demanded: real servers hand out tokens outside it
+/// (Prosody's `secret-token:` URIs, RFC 8959).
+fn is_token_shaped(t: &str) -> bool {
+    !t.is_empty() && !t.bytes().any(|b| b < 0x20 || b == 0x7f)
 }
 
 /// The client side of RFC 7628 `OAUTHBEARER`.
@@ -1313,22 +1316,26 @@ mod tests {
         assert!(m.initial().starts_with(b"n,a=a=2Cb=3Dc@d,\x01"), "RFC 5801 escapes");
     }
 
-    /// RFC 6750 §2.1: a token that is not a b64token, or a username with a
-    /// control character, would move the message's field boundaries.
+    /// A control character in the token or the username would move the
+    /// message's field boundaries; anything else a server hands out is taken.
     #[test]
     fn an_oauth_token_or_username_that_would_split_the_message_is_refused() {
-        for bad in ["tok\x01host=evil", "tok\0x", "to k", "=", "tök"] {
+        for bad in ["tok\x01host=evil", "tok\0x", "tok\x7f", "tok\n"] {
             let mut c = oauth_creds("pw");
             c.oauth_token = Some(bad.into());
             let e = pick(&["OAUTHBEARER", "X-OAUTH2"], &c, true).unwrap_err();
-            assert!(e.contains("RFC 6750"), "{bad:?}: {e}");
+            assert!(e.contains("RFC 7628"), "{bad:?}: {e}");
+        }
+        // What servers hand out is taken as it is: Prosody's secret-token:
+        // URIs (RFC 8959), JWTs, base64 with its padding, spaces and all.
+        for good in ["secret-token:abc.def-ghi_jkl", "aZ09-._~+/==", "a b", "tök"] {
+            let mut c = oauth_creds("pw");
+            c.oauth_token = Some(good.into());
+            assert_eq!(pick(&["OAUTHBEARER"], &c, true).unwrap().0, "OAUTHBEARER", "{good:?}");
         }
         let mut c = oauth_creds("pw");
         c.username = "me\0x".into();
         assert!(pick(&["X-OAUTH2"], &c, true).is_err());
-        let mut c = oauth_creds("pw");
-        c.oauth_token = Some("aZ09-._~+/==".into());
-        assert_eq!(pick(&["OAUTHBEARER"], &c, true).unwrap().0, "OAUTHBEARER");
     }
 
     /// RFC 7628 §3.2.3: after the error challenge the server must fail.
