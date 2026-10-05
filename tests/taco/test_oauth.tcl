@@ -455,6 +455,19 @@ tacky_test oauth-finish-refuses-a-token-that-is-not-bearer {a token the endpoint
             -state [dict get $::_begin state]]
     } -result {{the token endpoint issued a DPoP token, not a bearer one} 0 o@example.com}
 
+tacky_test oauth-destroy-cancels-the-sign-in-timer {a sign-in still under way when the library is torn down leaves no timer to fire into the dead module} \
+    {*}$flow \
+    -body {
+        tacky account add -acc o@example.com -password secret
+        begin o@example.com
+        set before [llength [lsearch -all -glob [lmap t [after info] {after info $t}] *OAuthFail*]]
+        tacky destroy
+        # The fixture's undo still says `tacky destroy`: a stand-in that
+        # takes that one call and goes.
+        proc ::tacky {args} { rename ::tacky {} }
+        list $before [llength [lsearch -all -glob [lmap t [after info] {after info $t}] *OAuthFail*]]
+    } -result {1 0}
+
 tacky_test oauth-remove-drops-the-sign-in-under-way {an account removed while a sign-in is under way is not made again by a later oauth_finish} \
     {*}$flow \
     -body {

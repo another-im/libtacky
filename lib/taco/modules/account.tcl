@@ -201,6 +201,16 @@ snit::type taco_account {
         $self configurelist $args
     }
 
+    # The timers of a sign-in or a device link still under way would fire
+    # into a module that is gone (the OAuth one after OAUTH_TIMEOUT, as a
+    # bgerror naming the dead instance): cancel them with the module.
+    destructor {
+        foreach jid [array names OAuth] { catch {$self OAuthDrop $jid} }
+        foreach link [array names Links] {
+            foreach t [dict getdef $Links($link) timers {}] { catch {after cancel $t} }
+        }
+    }
+
     # Storage id for a JID, or "" when the account does not exist. Never
     # creates: `exists` must not bring an account into being by asking.
     method Id {jid} {
