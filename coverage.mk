@@ -292,30 +292,59 @@ endif
 # ---- the another-rtc backend's C (MEDIA_BACKEND=another-rtc) ------------
 #
 # The in-process media stack's own C -- rtc-ma (audio), rtc-mv (video) and
-# the libdatachannel binding -- was counted here (coverage-media) until it
-# moved to the another-rtc repository on 2026-10-05. another-rtc's own make
-# counts it now (`make coverage COV_DIR=<dir>`, its three steps callable
-# apart): coverage-build makes the instrumented trees under COV_DIR/media and
-# installs them into COV_DIR/ext/{rtc,rtcma,rtcmv}, coverage-run runs its
-# ctest suites and load check there, coverage-report writes
-# COV_DIR/c/{rtc,rtcma,rtcmv,another_rtc}.gcov.txt (the fourth its C
-# library, libanother_rtc), the rows tools/stats.py reads as another-rtc's.
-# coverage-all runs the three around its own when another-rtc is the build's
-# backend: the build after coverage-all-build (which empties COV_DIR/ext and
-# COV_DIR/c), so the Tcl suites load the instrumented extensions and count
-# into them too, and the report before stats.py's, so REPORT.md still
-# carries the C media rows. A webrtc build has none to count (the libwebrtc
-# wrapper is C++ outside this coverage, as before).
-ANOTHER_RTC_COV_MAKE = $(ANOTHER_RTC_MAKE) EXT_DIR=$(COV_DIR)/ext COV_DIR=$(COV_DIR)
+# libanother_rtc -- was counted here (coverage-media) until it moved to the
+# another-rtc repository on 2026-10-05. another-rtc's own make counts it now
+# (`make coverage COV_DIR=<dir>`, its three steps callable apart):
+# coverage-build makes the instrumented engine trees under COV_DIR/media,
+# coverage-run runs its ctest suites there, coverage-report writes
+# COV_DIR/c/{rtcma,rtcmv,another_rtc}.gcov.txt, the rows tools/stats.py reads
+# as another-rtc's. The Tcl bindings over the engines are ours again since
+# another-rtc's v0.2 (ext/another_rtc), so between its build and run this
+# file configures that CMake project a second time, instrumented, against the
+# instrumented engine trees, into COV_DIR/ext/another_rtc (where the Tcl
+# suites load them from, through TACO_EXT_DIR), runs the bindings' own ctest
+# suites in coverage-another-rtc-run, and gcov's their objects into
+# c/another_rtc-tcl.gcov.txt, a row of ours. coverage-all runs the three
+# around its own: the build after coverage-all-build (which empties
+# COV_DIR/ext and COV_DIR/c), the report before stats.py's, so REPORT.md
+# carries the C media rows and the bindings'. A webrtc build has none to
+# count (the libwebrtc wrapper is C++ outside this coverage, as before).
+ANOTHER_RTC_COV_MAKE = $(ANOTHER_RTC_MAKE) COV_DIR=$(COV_DIR)
+COV_ANOTHER_RTC_TCL  := $(COV_DIR)/another_rtc-tcl
 
 .PHONY: coverage-another-rtc coverage-another-rtc-build coverage-another-rtc-run coverage-another-rtc-report
 coverage-another-rtc: coverage-another-rtc-build coverage-another-rtc-run coverage-another-rtc-report
 coverage-another-rtc-build: $(if $(MEDIA_ANOTHER_RTC),another-rtc-checkout) $(LIBRESSL_LIB)
-	$(if $(MEDIA_ANOTHER_RTC),$(ANOTHER_RTC_COV_MAKE) coverage-build,@echo "coverage-another-rtc: MEDIA_BACKEND is $(MEDIA_BACKEND), not another-rtc: no C media rows")
+ifneq (,$(MEDIA_ANOTHER_RTC))
+	$(ANOTHER_RTC_COV_MAKE) coverage-build
+	rm -rf $(COV_ANOTHER_RTC_TCL) $(COV_DIR)/ext/another_rtc
+	$(call another_rtc_tcl_configure,$(COV_ANOTHER_RTC_TCL),$(COV_DIR)/ext,$(COV_DIR)/media/rtcma,$(COV_DIR)/media/rtcmv,\
+	    '-DCMAKE_C_FLAGS=-O0 -g --coverage' -DCMAKE_MODULE_LINKER_FLAGS=--coverage)
+	$(NINJA) -C $(COV_ANOTHER_RTC_TCL) -j $(JOBS)
+	$(CMAKE) --install $(COV_ANOTHER_RTC_TCL)
+	find $(COV_ANOTHER_RTC_TCL) -name '*.gcda' -delete
+else
+	@echo "coverage-another-rtc: MEDIA_BACKEND is $(MEDIA_BACKEND), not another-rtc: no C media rows"
+endif
 coverage-another-rtc-run: coverage-another-rtc-build
-	$(if $(MEDIA_ANOTHER_RTC),$(ANOTHER_RTC_COV_MAKE) coverage-run,@:)
+ifneq (,$(MEDIA_ANOTHER_RTC))
+	$(ANOTHER_RTC_COV_MAKE) coverage-run
+	$(if $(XVFB_RUN),$(XVFB_RUN) -a) $(CTEST) --test-dir $(COV_ANOTHER_RTC_TCL) -LE audible --output-on-failure -j $(JOBS) \
+	    || echo "coverage-another-rtc: some binding suites failed (above); the report counts what they ran"
+else
+	@:
+endif
 coverage-another-rtc-report: coverage-another-rtc-run
-	$(if $(MEDIA_ANOTHER_RTC),$(ANOTHER_RTC_COV_MAKE) coverage-report,@:)
+ifneq (,$(MEDIA_ANOTHER_RTC))
+	$(ANOTHER_RTC_COV_MAKE) coverage-report
+	@# gcov from the source directory, so the files are named ext/another_rtc/...
+	mkdir -p $(COV_DIR)/c
+	( cd $(TACKY_DIR) && find $(COV_ANOTHER_RTC_TCL) -name '*.gcda' -not -path '*testnull*' | sort | xargs $(GCOV) -p ) \
+	    > $(COV_DIR)/c/another_rtc-tcl.gcov.txt 2>&1 || true
+	rm -f $(TACKY_DIR)/*.gcov
+else
+	@:
+endif
 
 ifneq (,$(filter coverage-all,$(MAKECMDGOALS)))
 coverage-another-rtc-build: coverage-all-build

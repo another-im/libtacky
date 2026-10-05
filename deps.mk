@@ -365,19 +365,40 @@ $(OMEMO_BUILD)/libtacky-omemo.a $(OMEMO_BUILD)/libprotobuf-c-runtime.a &: $(OMEM
 	touch $(OMEMO_BUILD)/libtacky-omemo.a $(OMEMO_BUILD)/libprotobuf-c-runtime.a
 
 ## media: the one media backend MEDIA_BACKEND names -- webrtc: its library,
-##   dist/libtacky_webrtc.so (`webrtc` below); another-rtc: its three extensions
-##   in _build/ext/{rtc,rtcma,rtcmv} through another-rtc's `make tcl-ext`; none:
-##   nothing. Never both, and nothing of the other one is fetched or built.
+##   dist/libtacky_webrtc.so (`webrtc` below); another-rtc: the three Tcl
+##   extensions of ext/another_rtc over another-rtc's engines, into
+##   _build/ext/another_rtc/{rtc,audio,video}; none: nothing. Never both, and
+##   nothing of the other one is fetched or built.
 .PHONY: media another-rtc another-rtc-checkout
 media: $(if $(MEDIA_ANOTHER_RTC),another-rtc) $(if $(MEDIA_WEBRTC),webrtc)
 
-# another-rtc's make with what its interface takes (another-rtc's README): where the
-# extensions go, its build tree and downloads, the LibreSSL prefix it builds
-# libdatachannel's DTLS against, the Tcl 9 headers, stub library and tclsh,
-# and the parallelism. Recursive: EXT_DIR is the caller's.
-ANOTHER_RTC_MAKE = $(MAKE) -C $(ANOTHER_RTC_DIR) EXT_DIR=$(abspath $(EXT_DIR)) BUILD_DIR=$(ANOTHER_RTC_BUILD) \
-    DL_DIR=$(ANOTHER_RTC_DL) LIBRESSL_PREFIX=$(LIBRESSL_PREFIX) \
-    TCL9_INCLUDE=$(TCL9_INCLUDE) TCL9_STUB=$(TCL9_STUB) TCLSH9=$(TCLSH9) JOBS=$(JOBS)
+# another-rtc's make with what its interface takes (another-rtc's README): its
+# build tree and downloads, the LibreSSL prefix it builds libdatachannel's
+# DTLS against, and the parallelism. No Tcl: since its v0.2 another-rtc is C
+# alone, and the Tcl bindings are ext/another_rtc here (below).
+ANOTHER_RTC_MAKE = $(MAKE) -C $(ANOTHER_RTC_DIR) BUILD_DIR=$(ANOTHER_RTC_BUILD) \
+    DL_DIR=$(ANOTHER_RTC_DL) LIBRESSL_PREFIX=$(LIBRESSL_PREFIX) JOBS=$(JOBS)
+# What its `engines` and `libdatachannel` leave in that tree, which the
+# bindings' CMake project (ext/another_rtc/CMakeLists.txt) is handed.
+ANOTHER_RTC_PREFIX     := $(ANOTHER_RTC_BUILD)/prefix
+ANOTHER_RTC_RTCMA_TREE := $(ANOTHER_RTC_BUILD)/rtcma
+ANOTHER_RTC_RTCMV_TREE := $(ANOTHER_RTC_BUILD)/rtcmv
+ANOTHER_RTC_TCL_SRC    := $(TACKY_DIR)/ext/another_rtc
+ANOTHER_RTC_TCL_BUILD  ?= $(ANOTHER_RTC_BUILD)/tcl
+ANOTHER_RTC_TCL_SRCS   := $(ANOTHER_RTC_TCL_SRC)/CMakeLists.txt $(wildcard $(ANOTHER_RTC_TCL_SRC)/*/*.c $(ANOTHER_RTC_TCL_SRC)/*/*.h $(ANOTHER_RTC_TCL_SRC)/*/pkgIndex.tcl)
+# Tk 9's headers and stub library, for another_rtc::view (the Tk photo
+# sink): built when the headers are there, left out with a note otherwise
+# (the Linux image has Tk's library for the Tk example but not its headers).
+TK9_INCLUDE   ?= $(if $(ANOTHER_IM_TK9_INCLUDE),$(ANOTHER_IM_TK9_INCLUDE),/usr/include/tk9.0)
+TK9_STUB      ?= $(if $(ANOTHER_IM_TK9_STUB),$(ANOTHER_IM_TK9_STUB),/usr/lib/x86_64-linux-gnu/libtkstub9.0.a)
+# $(call another_rtc_tcl_configure,BUILD,INSTALL_PREFIX,RTCMA_TREE,RTCMV_TREE,EXTRA)
+define another_rtc_tcl_configure
+	$(CMAKE) -S $(ANOTHER_RTC_TCL_SRC) -B $(1) -G Ninja -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) \
+	    -DCMAKE_PREFIX_PATH=$(ANOTHER_RTC_PREFIX) -DCMAKE_INSTALL_PREFIX=$(abspath $(2)) \
+	    -DANOTHER_RTC_DIR=$(ANOTHER_RTC_DIR) -DANOTHER_RTC_RTCMA_TREE=$(3) -DANOTHER_RTC_RTCMV_TREE=$(4) \
+	    -DTCL_INCLUDE_DIR=$(TCL9_INCLUDE) -DTCL_STUB_LIBRARY=$(TCL9_STUB) -DTCLSH=$$(command -v $(TCLSH9)) \
+	    -DTK_INCLUDE_DIR=$(TK9_INCLUDE) -DTK_STUB_LIBRARY=$(TK9_STUB) $(5)
+endef
 
 # The checkout is there, or the build stops with the command that makes it.
 another-rtc-checkout:
@@ -386,12 +407,31 @@ another-rtc-checkout:
 	   echo "    git submodule update --init --checkout --recursive native/tacky-media/another-rtc"; \
 	   echo "  or ANOTHER_RTC_DIR=<a checkout of it> (deps.mk, MEDIA_BACKEND)"; exit 1; }
 
-## another-rtc: another-rtc's three Tcl 9 extensions into _build/ext/{rtc,rtcma,rtcmv}
-##   (MEDIA_BACKEND=another-rtc's `media`) through its `make tcl-ext`, from the
-##   submodule another-rtc/ or ANOTHER_RTC_DIR, against the tree's LibreSSL.
-##   another-rtc's own make decides what is up to date.
+## another-rtc: the three Tcl 9 extensions of ext/another_rtc (another_rtc::rtc,
+##   ::audio, ::video, and ::view where Tk's headers are) into
+##   _build/ext/another_rtc/{rtc,audio,video} (MEDIA_BACKEND=another-rtc's
+##   `media`): another-rtc's `engines` and `libdatachannel` first, through its
+##   own make, from the submodule another-rtc/ or ANOTHER_RTC_DIR, against the
+##   tree's LibreSSL (its make decides what of that is up to date), then the
+##   bindings' CMake project over what those left. `another-rtc-generate`
+##   rewrites ext/another_rtc/rtc/rtc_generated.{c,h} from the submodule's
+##   libdatachannel header, `another-rtc-check-generated` checks them.
 another-rtc: another-rtc-checkout $(LIBRESSL_LIB)
-	$(ANOTHER_RTC_MAKE) tcl-ext
+	$(ANOTHER_RTC_MAKE) engines libdatachannel
+	$(call another_rtc_tcl_configure,$(ANOTHER_RTC_TCL_BUILD),$(EXT_DIR),$(ANOTHER_RTC_RTCMA_TREE),$(ANOTHER_RTC_RTCMV_TREE),)
+	$(NINJA) -C $(ANOTHER_RTC_TCL_BUILD) -j $(JOBS)
+	$(CMAKE) --install $(ANOTHER_RTC_TCL_BUILD)
+
+.PHONY: another-rtc-generate another-rtc-check-generated
+ANOTHER_RTC_RTC_H := $(ANOTHER_RTC_DIR)/third_party/libdatachannel/include/rtc/rtc.h
+another-rtc-generate: another-rtc-checkout
+	$(TCLSH9) $(ANOTHER_RTC_TCL_SRC)/rtc/gen.tcl -h $(ANOTHER_RTC_RTC_H) -o $(ANOTHER_RTC_TCL_SRC)/rtc/rtc_generated.c
+another-rtc-check-generated: another-rtc-checkout
+	@d=$$(mktemp -d); trap 'rm -rf $$d' EXIT; \
+	 $(TCLSH9) $(ANOTHER_RTC_TCL_SRC)/rtc/gen.tcl -h $(ANOTHER_RTC_RTC_H) -o $$d/rtc_generated.c 2>/dev/null && \
+	 diff -u $(ANOTHER_RTC_TCL_SRC)/rtc/rtc_generated.c $$d/rtc_generated.c && \
+	 diff -u $(ANOTHER_RTC_TCL_SRC)/rtc/rtc_generated.h $$d/rtc_generated.h && \
+	 echo "another-rtc-check-generated: ext/another_rtc/rtc/rtc_generated.{c,h} are current"
 
 ## webrtc: the webrtc backend's library, dist/libtacky_webrtc.so, when
 ##   MEDIA_BACKEND is webrtc (platforms/webrtc.mk linux-so: the pinned
@@ -628,7 +668,7 @@ $(EXT_DIR)/tackyomemo/tackyomemo.so: $(TACKYOMEMO_TCL)/tackyomemo.c $(OMEMO_DIR)
 # auto_path and nothing else, so a directory a removed extension left in
 # _build/ext/ (tackystorage, tclwuffs, the C tackyhttp: the 2026-09-29 review,
 # L2) cannot answer a `package require` here that libtacky.a would fail.
-EXT_NAMES := sqlite3 tackykeyring tackyxml tackytls tackycore tclcrypto tackyomemo $(if $(MEDIA_ANOTHER_RTC),rtc rtcma rtcmv)
+EXT_NAMES := sqlite3 tackykeyring tackyxml tackytls tackycore tclcrypto tackyomemo $(if $(MEDIA_ANOTHER_RTC),another_rtc/rtc another_rtc/audio another_rtc/video)
 
 another-tacky: rust omemo sqlite3 tackykeyring tackyxml tackytls tackycore tclcrypto tackyomemo
 	@printf 'lappend auto_path [file normalize %s/lib] [file normalize %s/lib/stubs]\n' \
@@ -777,16 +817,22 @@ test-omemo: omemo
 	$(CTEST) --test-dir $(OMEMO_BUILD) --output-on-failure
 
 ## test-media: MEDIA_BACKEND=another-rtc's suites -- another-rtc's own `make test`
-##   (its ctest programs and binding suites, against the same build tree),
-##   then the three extensions load from _build/ext/ under the machine's tclsh,
-##   rtcma sees audio devices and rtcmv answers for cameras (a machine may
-##   have none). A script file, not stdin: tclsh exits 0 on stdin errors
-##   (ROBOTS.md §9). The Tcl media suites under tests/taco (test-tacky) run
-##   against the same extensions. The rtc-ma and rtc-mv ctest runs were
-##   test-media-audio and test-media-video here until 2026-10-05.
+##   (its C ctest programs, against the same build tree), the bindings' suites
+##   (ctest over ext/another_rtc's tree: the rtc binding's tcltest files, the
+##   audio binding on the null backend, the video binding, the viewer under
+##   xvfb-run where there is one; the `audible` label, a real device, left
+##   out as another-rtc leaves it), then the three extensions load from
+##   _build/ext/another_rtc under the machine's tclsh, rtcma sees audio devices
+##   and rtcmv answers for cameras (a machine may have none). A script file,
+##   not stdin: tclsh exits 0 on stdin errors (ROBOTS.md §9). The Tcl media
+##   suites under tests/taco (test-tacky) run against the same extensions.
+##   The rtc-ma and rtc-mv ctest runs were test-media-audio and
+##   test-media-video here until 2026-10-05.
+XVFB_RUN := $(shell command -v xvfb-run 2>/dev/null)
 test-media: another-rtc
 	$(ANOTHER_RTC_MAKE) test
-	@printf 'lappend auto_path [file normalize %s/rtc] [file normalize %s/rtcma] [file normalize %s/rtcmv]\n' \
+	$(if $(XVFB_RUN),$(XVFB_RUN) -a) $(CTEST) --test-dir $(ANOTHER_RTC_TCL_BUILD) -LE audible --output-on-failure -j $(JOBS)
+	@printf 'lappend auto_path [file normalize %s/another_rtc/rtc] [file normalize %s/another_rtc/audio] [file normalize %s/another_rtc/video]\n' \
 	    "$(EXT_DIR)" "$(EXT_DIR)" "$(EXT_DIR)" > .rtc-load.tcl
 	@printf 'set bad 0\n' >> .rtc-load.tcl
 	@printf 'foreach pkgName {another_rtc::rtc another_rtc::audio another_rtc::video} {\n' >> .rtc-load.tcl

@@ -83,6 +83,7 @@ PARTS = [
     # Before ext/: first match wins.
     ('tclcrypto', ('ext/tclcrypto/',)),
     ('tclemnotify', ('ext/tclemnotify/',)),
+    ("ext/another_rtc (the another-rtc backend's Tcl bindings)", ('ext/another_rtc/',)),
     ('ext/ (the Tcl bindings)', ('ext/',)),
     ('embed/', ('embed/',)),
     ('tools/', ('tools/',)),
@@ -99,6 +100,8 @@ GENERATED = {
     'tests/taco/qt_surface.tcl',
     'tests/taco/ios_surface.tcl',
     'lib/tackywire/methods.tcl',
+    'ext/another_rtc/rtc/rtc_generated.c',
+    'ext/another_rtc/rtc/rtc_generated.h',
 }
 
 TESTS = re.compile(r'(^|/)tests?/')
@@ -315,6 +318,12 @@ COMPONENTS = [
     ('`lib/jid`, `lib/xmppnode`, `lib/lenpipe`, `lib/libtacky`', 'Tcl',
      'JIDs (RFC 7622), the stanza node, length-prefixed framing, the boot procedures a host calls',
      ('lib/jid/', 'lib/xmppnode/', 'lib/lenpipe/', 'lib/libtacky/')),
+    # Before the `ext/` catch-all below: the first matching prefix wins.
+    ('`ext/another_rtc`', 'C, Tcl',
+     "the another-rtc backend's Tcl 9 bindings: `another_rtc::rtc` over libdatachannel "
+     "(`rtc/gen.tcl` writes most of it from its header), `another_rtc::audio` and `another_rtc::video` "
+     "over rtc-ma and rtc-mv, the Tk viewer `another_rtc::view`; another-rtc's own ext/ until its v0.2",
+     ('ext/another_rtc/',)),
     ('`ext/tackycore`, `ext/tackykeyring`, `ext/tackyxml`', 'C, Tcl',
      'the Tcl bindings of tacky-core and tacky-keyring, the XML boundary, and the JSON helpers they share',
      # after ext/sqlite3 and ext/tackytls above: ext/common and the three
@@ -550,8 +559,8 @@ FAMILIES = [
     ('Rust: tacky-xmpp', re.compile(r'^native/tacky-xmpp/.*\.rs$'), RUST_CASE),
     ('Rust: tacky-core', re.compile(r'^native/tacky-core/.*\.rs$'), RUST_CASE),
     ('Rust: tacky-keyring', re.compile(r'^native/tacky-keyring/.*\.rs$'), RUST_CASE),
-    ('Tcl extensions (ext/*, native/tacky-omemo/tcl)',
-     re.compile(r'^(ext/[^/]+|native/tacky-omemo/tcl)/tests/.*\.tcl$'),
+    ('Tcl extensions (ext/*, ext/another_rtc/*, native/tacky-omemo/tcl)',
+     re.compile(r'^(ext/another_rtc/[^/]+|ext/[^/]+|native/tacky-omemo/tcl)/tests/.*\.tcl$'),
      TCL_CASE),
     ('C: tacky-omemo (ctest programs)', re.compile(r'^native/tacky-omemo/tests/.*\.c$'), C_CASE),
     ('C: tacky-media: webrtc (ctest programs)', re.compile(r'^native/tacky-media/webrtc/tests/.*\.(c|cc|cpp)$'), C_CASE),
@@ -671,7 +680,7 @@ def c_rows(cov):
                 m2 = re.search(r'(?:^|/)((?:rtc-m[av]/(?:src|tcl)|ext/(?:rtcma|rtcmv|rtc/tcl)|tcl/tcl%s)/[^/]+\.c)$' % lib, src)
                 prefix = 'another-rtc/'
             else:
-                m2 = re.search(r'(?:^|/)((?:ext/[^/]+|native/tacky-omemo/tcl|native/tacky-omemo/src|embed)/[^/]+\.c)$', src)
+                m2 = re.search(r'(?:^|/)((?:ext/another_rtc/[^/]+|ext/[^/]+|native/tacky-omemo/tcl|native/tacky-omemo/src|embed)/[^/]+\.c)$', src)
             if not m2:
                 continue
             covered = round(p * n / 100.0)

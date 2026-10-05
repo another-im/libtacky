@@ -191,7 +191,9 @@ if(ANOTHER_RTC_TCL_TESTS)
 
   add_test(NAME video_test_tcl_rtcmv
     COMMAND ${TCLSH} ${CMAKE_CURRENT_SOURCE_DIR}/video/tests/test_tcl_rtcmv.tcl $<TARGET_FILE:rtcmv_tcl>)
-  set_tests_properties(video_test_tcl_rtcmv PROPERTIES ENVIRONMENT "LD_LIBRARY_PATH=${_ldc_dir}" TIMEOUT 15)
+  # On the synthetic camera, as rtc-mv's own suite runs (it asserts that one
+  # camera enumerates; a container has no real one).
+  set_tests_properties(video_test_tcl_rtcmv PROPERTIES ENVIRONMENT "LD_LIBRARY_PATH=${_ldc_dir};RTCMV_CAMERA=test" TIMEOUT 15)
   # The viewer's test wants a display: deps.mk runs ctest under xvfb-run
   # where there is one, and the test is registered only with the viewer.
   if(_view)
@@ -200,7 +202,7 @@ if(ANOTHER_RTC_TCL_TESTS)
       add_test(NAME video_test_tk_view
         COMMAND ${WISH} ${CMAKE_CURRENT_SOURCE_DIR}/video/tests/test_tk_view.tcl
                 $<TARGET_FILE:rtcmv_tcl> $<TARGET_FILE:rtcmv_tk_tcl>)
-      set_tests_properties(video_test_tk_view PROPERTIES ENVIRONMENT "LD_LIBRARY_PATH=${_ldc_dir}" TIMEOUT 20)
+      set_tests_properties(video_test_tk_view PROPERTIES ENVIRONMENT "LD_LIBRARY_PATH=${_ldc_dir};RTCMV_CAMERA=test" TIMEOUT 20)
     endif()
   endif()
 endif()

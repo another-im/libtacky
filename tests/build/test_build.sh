@@ -77,16 +77,29 @@ test_an_another_rtc_build_builds_another_rtc_alone() {
         echo "an another-rtc build runs the webrtc suite"; return 1; fi
 }
 
-test_the_another_rtc_build_calls_its_tcl_ext_with_the_tree_s_libressl_and_tcl() {
-    n=$tmp/another-rtc-fake; mkdir -p "$n"
-    printf 'tcl-ext:\n\t@echo TCL-EXT EXT_DIR=$(EXT_DIR) LIBRESSL_PREFIX=$(LIBRESSL_PREFIX) TCL9_STUB=$(TCL9_STUB) JOBS=$(JOBS)\n' > "$n/Makefile"
-    out=$($MAKE -s -f deps.mk MEDIA_BACKEND=another-rtc ANOTHER_RTC_DIR="$n" \
+test_the_another_rtc_build_makes_its_engines_with_the_tree_s_libressl_then_the_bindings_with_the_tree_s_tcl() {
+    # The sub-make for the engines takes the tree's LibreSSL prefix and no
+    # Tcl (another-rtc is C alone since its v0.2), and the bindings' cmake
+    # configure (ext/another_rtc) is handed the machine's Tcl stub library,
+    # the engines' tree and the install prefix _build/ext. A dry run (make -n)
+    # prints the recipe; the checkout check needs a Makefile to find.
+    n=$tmp/another-rtc-fake; mkdir -p "$n"; printf 'engines libdatachannel:\n' > "$n/Makefile"
+    out=$($MAKE -n -s -f deps.mk MEDIA_BACKEND=another-rtc ANOTHER_RTC_DIR="$n" \
         LIBRESSL_BUILD="$tmp/ssl" -o "$tmp/ssl/prefix/lib/libssl.a" TCL9_STUB=/x/libtclstub.a JOBS=3 another-rtc 2>&1) || {
         echo "another-rtc failed: $out"; return 1; }
-    case $out in
-        *"TCL-EXT EXT_DIR=$root/_build/ext LIBRESSL_PREFIX=$tmp/ssl/prefix TCL9_STUB=/x/libtclstub.a JOBS=3"*) ;;
-        *) echo "tcl-ext was not called as the interface says: $out"; return 1 ;;
+    sub=$(printf '%s\n' "$out" | grep -E "^make -C $n ")
+    case $sub in
+        *"LIBRESSL_PREFIX=$tmp/ssl/prefix"*"JOBS=3"*"engines libdatachannel"*) ;;
+        *) echo "the engines were not asked for as the interface says: $out"; return 1 ;;
     esac
+    case $sub in
+        *TCL*) echo "the sub-make still names Tcl: $sub"; return 1 ;;
+    esac
+    cfg=$(printf '%s\n' "$out" | grep -E "^cmake -S ./ext/another_rtc ")
+    for want in "-DTCL_STUB_LIBRARY=/x/libtclstub.a" "-DCMAKE_INSTALL_PREFIX=$root/_build/ext" \
+                "-DANOTHER_RTC_RTCMA_TREE=$root/_build/another-rtc/rtcma" "-DANOTHER_RTC_DIR=$n"; do
+        case $cfg in *"$want"*) ;; *) echo "the bindings' configure lacks $want: $cfg"; return 1 ;; esac
+    done
 }
 
 test_an_another_rtc_build_without_the_checkout_names_the_command() {
