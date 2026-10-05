@@ -574,3 +574,205 @@ test caps-answer-from-another-jid-is-not-taken {an answer carrying the query's i
     }]
     c.caps discoFor $ver
 } -result {}
+
+# -- XEP-0202: entity time, both ways -------------------------------------------
+
+# 2006-12-19T17:58:35Z, XEP-0202's example instant.
+set caps_t0 1166551115
+
+# Ask our time from $from with the clock at caps_t0 in $zone;
+# {type service-unavailable? tzo utc}.
+proc caps_time_asked {from {zone +0000}} {
+    set ::taco_caps::Now $::caps_t0
+    set ::taco_caps::Zone $zone
+    $::_client.conn clear
+    set a {}
+    if {$from ne ""} { set a [list -from $from] }
+    $::_client.conn feed [j iq -type get {*}$a -id t1 { j time -ns urn:xmpp:time }]
+    set ::taco_caps::Now ""
+    set ::taco_caps::Zone ""
+    set r [lindex [$::_client.conn get_written] end]
+    list [xsearch $r -get @type] [llength [xsearch $r error service-unavailable]] \
+        [xsearch $r time tzo -get body] [xsearch $r time utc -get body]
+}
+
+test caps-time-tzo-formats-both-signs-zero-and-half-hours {the offset is always signed hours and minutes: west, east, a half-hour zone either side, a 45-minute one, and UTC as +00:00} -body {
+    set out [lmap zone {-0600 +0100 +0530 -0330 +0545 +0000 :UTC} {
+        set ::taco_caps::Zone $zone
+        ::taco_caps::Tzo $::caps_t0
+    }]
+    set ::taco_caps::Zone ""
+    set out
+} -result {-06:00 +01:00 +05:30 -03:30 +05:45 +00:00 +00:00}
+
+test caps-time-tzo-follows-the-device-zone {with no zone patched in, the offset is the device's own at that instant} -body {
+    set z [clock format $::caps_t0 -format %z]
+    expr {[::taco_caps::Tzo $::caps_t0] eq "[string range $z 0 2]:[string range $z 3 4]"}
+} -result 1
+
+test caps-time-utc-has-no-fraction-and-ignores-the-zone {the utc is RFC 3339 in UTC with whole seconds, whatever the device's zone} -body {
+    set ::taco_caps::Now $::caps_t0
+    set out {}
+    foreach zone {-0600 +0530} {
+        set ::taco_caps::Zone $zone
+        lappend out [::taco_caps::TimeNow]
+    }
+    set ::taco_caps::Now ""
+    set ::taco_caps::Zone ""
+    lappend out [regexp {^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$} [lindex [::taco_caps::TimeNow] 1]]
+} -result {{-06:00 2006-12-19T17:58:35Z} {+05:30 2006-12-19T17:58:35Z} 1}
+
+test caps-time-is-advertised {urn:xmpp:time is in our disco#info features} {*}$caps_common -body {
+    expr {"urn:xmpp:time" in [xsearch [c caps BuildQueryNode] feature -gather @var]}
+} -result 1
+
+test caps-time-answers-contacts-and-own-resources {a roster contact (to, from or both) and another resource of ours get <time/> with tzo and utc, addressed back to the asker} {*}$caps_account -body {
+    foreach {jid sub} {friend@example.com both fan@example.com from idol@example.com to} {
+        $::_client roster StoreItem [j item -jid $jid -subscription $sub]
+    }
+    set out [lmap {from zone} {friend@example.com/x -0600 fan@example.com/x +0530
+            idol@example.com/x +0000 user@example.com/phone -0330} {
+        caps_time_asked $from $zone
+    }]
+    $::_client.conn clear
+    $::_client.conn feed [j iq -type get -from friend@example.com/x -id t2 { j time -ns urn:xmpp:time }]
+    set r [lindex [$::_client.conn get_written] end]
+    lappend out [xsearch $r -get {@to @id}] [xsearch $r time -get ns]
+} -result {{result 0 -06:00 2006-12-19T17:58:35Z} {result 0 +05:30 2006-12-19T17:58:35Z} {result 0 +00:00 2006-12-19T17:58:35Z} {result 0 -03:30 2006-12-19T17:58:35Z} {friend@example.com/x t2} urn:xmpp:time}
+
+test caps-time-refuses-strangers-rooms-and-servers {a stranger, a contact with no subscription, a room occupant and a server are refused service-unavailable and told nothing, as a stranger's version query is} {*}$caps_account -body {
+    $::_client roster StoreItem [j item -jid pending@example.com -subscription none]
+    lmap from {stranger@example.net/x pending@example.com/x room@conference.example.com/nick example.com ""} {
+        caps_time_asked $from
+    }
+} -result {{error 1 {} {}} {error 1 {} {}} {error 1 {} {}} {error 1 {} {}} {error 1 {} {}}}
+
+test caps-time-ignores-software-version-private {the version setting does not hold the time back from a contact} {*}$caps_account -body {
+    tacky setting set -key software_version_private -value 1
+    $::_client roster StoreItem [j item -jid friend@example.com -subscription both]
+    set out [caps_time_asked friend@example.com/x +0100]
+    tacky setting set -key software_version_private -value ""
+    set out
+} -result {result 0 +01:00 2006-12-19T17:58:35Z}
+
+# Ask $to (the server when "") its time and feed an answer of $type whose
+# child $answer builds ("" for none), from $to (no from for the server);
+# {to-written payload-ns got err}.
+proc caps_time_request {to type answer} {
+    set ::ct NONE
+    set ::cterr NONE
+    c.conn clear
+    set a {}
+    if {$to ne ""} { set a [list -to $to] }
+    c caps time {*}$a -command {apply {{r} { set ::ct $r }}} \
+        -onerror {apply {{m} { set ::cterr $m }}}
+    set req [lindex [c.conn get_written] end]
+    set f {}
+    if {$to ne ""} { set f [list -from $to] }
+    c.conn feed [j iq -type $type {*}$f -id [xsearch $req -get @id] {
+        if {$answer ne ""} { eval $answer }
+    }]
+    list [xsearch $req -get @to] [xsearch $req 0 -get ns] $::ct $::cterr
+}
+
+test caps-time-request-measures-the-offset {caps time sends <time/> to the JID and answers tzo and utc as said, trimmed, with offset_ms against our clock} {*}$caps_common -body {
+    set later [clock format [expr {[clock seconds] + 3600}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+    lassign [caps_time_request peer@example.com/x result [list j time -ns urn:xmpp:time \
+        "[list j tzo -body " -06:00 "]\n[list j utc -body $later]"]] to ns got err
+    set off [dict get $got offset_ms]
+    list $to $ns [dict get $got tzo] [expr {[dict get $got utc] eq $later}] \
+        [expr {$off > 3598000 && $off <= 3600000}] $err
+} -result {peer@example.com/x urn:xmpp:time -06:00 1 1 NONE}
+
+test caps-time-request-reads-fractions-and-a-clock-behind {a utc with fractional seconds and a Z tzo is read, and a clock behind ours is a negative offset} {*}$caps_common -body {
+    set earlier [clock format [expr {[clock seconds] - 120}] -format %Y-%m-%dT%H:%M:%S -gmt 1].250Z
+    set got [lindex [caps_time_request peer@example.com/x result [list j time -ns urn:xmpp:time \
+        "j tzo -body Z\n[list j utc -body $earlier]"]] 2]
+    set off [dict get $got offset_ms]
+    list [dict get $got tzo] [expr {$off < -118000 && $off > -121000}]
+} -result {Z 1}
+
+test caps-time-request-without-to-asks-the-server {with no -to the request carries no to, and our server's answer is taken} {*}$caps_common -body {
+    lassign [caps_time_request "" result {j time -ns urn:xmpp:time {
+        j tzo -body +00:00; j utc -body 2006-12-19T17:58:35Z
+    }}] to ns got err
+    list $to $ns [dict get $got tzo] [dict get $got utc] [string is entier -strict [dict get $got offset_ms]] $err
+} -result {{} urn:xmpp:time +00:00 2006-12-19T17:58:35Z 1 NONE}
+
+test caps-time-request-error-goes-to-onerror {a refusal reaches -onerror as the entity's text, or the condition when it gave none, and -command never hears it} {*}$caps_common -body {
+    set out {}
+    lappend out [lrange [caps_time_request peer@example.com/x error {j error -type cancel {
+        j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+    }}] 2 3]
+    lappend out [lrange [caps_time_request peer@example.com/x error {j error -type auth {
+        j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas
+        j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body "Not for you"
+    }}] 2 3]
+} -result {{NONE {The entity did not say its time (service-unavailable)}} {NONE {Not for you}}}
+
+test caps-time-request-malformed-answers-go-to-onerror {an answer without <time/>, with a utc that is no date or none, or with a tzo that is no offset, is an error and -command never hears it} {*}$caps_common -body {
+    lmap answer {
+        ""
+        {j query -ns jabber:iq:version}
+        {j time -ns urn:xmpp:time { j tzo -body +01:00; j utc -body yesterday }}
+        {j time -ns urn:xmpp:time { j tzo -body +01:00 }}
+        {j time -ns urn:xmpp:time { j tzo -body CET; j utc -body 2006-12-19T17:58:35Z }}
+        {j time -ns urn:xmpp:time { j tzo -body +25:00; j utc -body 2006-12-19T17:58:35Z }}
+    } {
+        lassign [caps_time_request peer@example.com/x result $answer] _ _ got err
+        list $got [expr {[string match "The entity answered without a time" $err] ? "none"
+            : [string match "The entity answered with a malformed time (*)" $err] ? "malformed" : $err}]
+    }
+} -result {{NONE none} {NONE none} {NONE malformed} {NONE malformed} {NONE malformed} {NONE malformed}}
+
+test caps-time-spoofed-answer-is-ignored {an answer from another JID than the one asked is not taken for it} {*}$caps_common -body {
+    set ::ct NONE
+    c.conn clear
+    c caps time -to peer@example.com/x -command {apply {{r} { set ::ct $r }}}
+    set req [lindex [c.conn get_written] end]
+    c.conn feed [j iq -type result -from mallory@example.com/x -id [xsearch $req -get @id] {
+        j time -ns urn:xmpp:time { j tzo -body +00:00; j utc -body 2006-12-19T17:58:35Z }
+    }]
+    set ::ct
+} -result NONE
+
+# The method as a host calls it: a request frame through tackywire's
+# dispatch, answered on its token with a typed reply or an error frame.
+test caps-time-through-the-wire {a caps/time frame reaches the account's caps, the answer comes back on its token with offset_ms a JSON number, and a refusal as an error frame} \
+    -setup {
+        package require json
+        package require tackywire
+        set ::ctFrames {}
+        set ::ctSent {}
+        ::tacky::wire::install_emit {apply {{json} {lappend ::ctFrames $json}}}
+        set ::ctdir [file join [temporaryDirectory] ct-[pid]]
+        file mkdir $::ctdir
+        taco_type create ::taco -media-backend remote -transient 1 \
+            -config-dir $::ctdir -data-dir $::ctdir -cache-dir $::ctdir
+        ::taco account add -acc u@example.com
+        [::taco client u@example.com] iq configure \
+            -send-command {apply {{st} { lappend ::ctSent $st }}}
+    } -cleanup {
+        catch {::taco destroy}
+        catch {rename ::tacky {}}
+        catch {namespace delete ::tacky::wire::out}
+        file delete -force $::ctdir
+    } -body {
+        set cl [::taco client u@example.com]
+        ::tacky::wire::dispatch {["caps","time",{"acc":"u@example.com","to":"peer@example.com/x"},"t1"]}
+        ::tacky::wire::dispatch {["caps","time",{"acc":"u@example.com","to":"peer@example.com/y"},"t2"]}
+        lassign $::ctSent q1 q2
+        $cl iq feed [j iq -type result -from peer@example.com/x -id [xsearch $q1 -get @id] {
+            j time -ns urn:xmpp:time { j tzo -body +05:30; j utc -body 2006-12-19T17:58:35Z }
+        }]
+        $cl iq feed [j iq -type error -from peer@example.com/y -id [xsearch $q2 -get @id] {
+            j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        update
+        set ok [lsearch -inline -glob $::ctFrames {*"result","t1",*}]
+        set bad [lsearch -inline -glob $::ctFrames {*"error","t2",*}]
+        set reply [lindex [::json::json2dict $ok] 2]
+        list [xsearch $q1 -get @to] [xsearch $q1 time -get ns] [dict get $reply tzo] \
+            [dict get $reply utc] [regexp {"offset_ms":-?\d+[,\}]} $ok] \
+            [lindex [::json::json2dict $bad] 2]
+    } -result {peer@example.com/x urn:xmpp:time +05:30 2006-12-19T17:58:35Z 1 {The entity did not say its time (service-unavailable)}}

@@ -340,6 +340,7 @@ snit::type ::tacky::wire::jsonify_type {
         presence/resources      {map presence}
         presence/own            {dict {priority int idle_since int}}
         caps/software_version   {dict {}}
+        caps/time               {dict {offset_ms int}}
         audio/get_volume        double
         audio/get_preferred_device string
         audio/enumerate_devices {dict {capture {list audio_device} playback {list audio_device}}}

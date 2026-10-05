@@ -22,10 +22,14 @@ if 0 {
     Tacky API:
         tacky caps software_version -acc $acc -to $fullJid -command $cb ?-onerror $ecb?
             -> {name version os}; a refusal reaches -onerror as text
+        tacky caps time -acc $acc ?-to $jid? -command $cb ?-onerror $ecb?
+            -> {tzo utc offset_ms} (XEP-0202); without -to our server is asked
 
-    Answered here: disco#info, urn:xmpp:ping (XEP-0199) and jabber:iq:version
+    Answered here: disco#info, urn:xmpp:ping (XEP-0199), jabber:iq:version
     (XEP-0092: refused unless the setting software_version_private is 0,
-    and then answered to roster contacts and our own resources only).
+    and then answered to roster contacts and our own resources only) and
+    urn:xmpp:time (XEP-0202: answered to roster contacts and our own
+    resources, the audience a told version has, and refused to anyone else).
 }
 
 snit::type taco_caps {
@@ -71,6 +75,7 @@ snit::type taco_caps {
             urn:xmpp:chat-markers:0
             urn:xmpp:reactions:0
             urn:xmpp:ping
+            urn:xmpp:time
             jabber:iq:version
         }]
 
@@ -84,6 +89,7 @@ snit::type taco_caps {
             [mymethod OnDiscoItemsGet]
         $client iq handler get urn:xmpp:ping [mymethod OnPing]
         $client iq handler get jabber:iq:version [mymethod OnVersionGet]
+        $client iq handler get urn:xmpp:time [mymethod OnTimeGet]
 
         # The server's own disco#info, asked once per fresh session, so a
         # settings screen can list what the account's server does and a
@@ -97,6 +103,7 @@ snit::type taco_caps {
         catch {$client iq unhandler get http://jabber.org/protocol/disco#items}
         catch {$client iq unhandler get urn:xmpp:ping}
         catch {$client iq unhandler get jabber:iq:version}
+        catch {$client iq unhandler get urn:xmpp:time}
         catch {$client bus unsubscribe $self}
     }
 
@@ -284,6 +291,100 @@ snit::type taco_caps {
             return $::tacky::version
         }
         return [package present taco]
+    }
+
+    # -- XEP-0202: entity time, both ways ------------------------------------
+
+    # The clock and the zone an answer reads, as seams: Now "" is the system
+    # clock (seconds), Zone "" the device's own zone; a test sets either
+    # (Zone takes what `clock format -timezone` does: +0530, :Europe/Paris).
+    typevariable Now ""
+    typevariable Zone ""
+
+    # The device's offset from UTC at $secs as XEP-0082's TZD, always signed
+    # hours and minutes (+00:00 for UTC itself, the form §3 shows).
+    proc Tzo {secs} {
+        upvar ::taco_caps::Zone Zone
+        # Not expr's ?: -- it would read +0530 as the number 530.
+        set tz :localtime
+        if {$Zone ne ""} { set tz $Zone }
+        set z [clock format $secs -format %z -timezone $tz]
+        return "[string range $z 0 2]:[string range $z 3 4]"
+    }
+
+    # {tzo utc} now: the offset, and UTC as RFC 3339 with no fractions.
+    proc TimeNow {} {
+        upvar ::taco_caps::Now Now
+        set secs [expr {$Now eq "" ? [clock seconds] : $Now}]
+        return [list [Tzo $secs] \
+            [clock format $secs -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC]]
+    }
+
+    # The answering side. The zone says where a person is, so it goes where
+    # a told version goes (MayKnowVersion): our own resources and roster
+    # contacts with a subscription either way; a stranger, a room occupant
+    # or a server is refused service-unavailable, as XEP-0092's stranger
+    # is. No setting holds it back from those: unlike the software, the
+    # zone is what a contact's client shows beside their name.
+    method OnTimeGet {stanza} {
+        if {![$self MayKnowVersion [xsearch $stanza -get @from]]} {
+            $client iq respond -type error -for $stanza -payload [j error -type cancel {
+                j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }]
+            return
+        }
+        lassign [TimeNow] tzo utc
+        $client iq respond -for $stanza -payload [j time -ns urn:xmpp:time {
+            j tzo -body $tzo
+            j utc -body $utc
+        }]
+    }
+
+    # time ?-to jid? -command cmd ?-onerror ecmd?
+    # Asks an entity (our server without -to) its XEP-0202 time. -command
+    # hears {tzo T utc U offset_ms N}: tzo and utc as the entity said them,
+    # trimmed, and offset_ms its clock less ours, ours read at the round
+    # trip's midpoint (positive: the entity is ahead). A refusal, an answer
+    # without <time/>, or one whose utc or tzo is no XEP-0082 time reaches
+    # -onerror as text.
+    method time {args} {
+        set opts [dict merge [dict create -to "" -command "" -onerror ""] $args]
+        set iqArgs [list -type get -payload [j time -ns urn:xmpp:time] \
+            -command [mymethod OnTime [dict get $opts -command] \
+                [dict get $opts -onerror] [clock milliseconds]]]
+        if {[dict get $opts -to] ne ""} {
+            lappend iqArgs -to [dict get $opts -to]
+        }
+        $client iq request {*}$iqArgs
+    }
+
+    method OnTime {callback onerror sent stanza} {
+        set received [clock milliseconds]
+        if {[xsearch $stanza -get @type] eq "error"} {
+            set err [stanza_error $stanza]
+            set text [dict get $err text]
+            if {$text eq ""} { set text "The entity did not say its time ([dict get $err condition])" }
+            if {$onerror ne ""} { {*}$onerror $text }
+            return
+        }
+        set node [xsearch $stanza time -ns urn:xmpp:time -get node]
+        if {$node eq ""} {
+            if {$onerror ne ""} { {*}$onerror "The entity answered without a time" }
+            return
+        }
+        set tzo [string trim [xsearch $node tzo -get body]]
+        set utc [string trim [xsearch $node utc -get body]]
+        set us [expr {$utc eq "" ? "" : [ParseTimestamp $utc]}]
+        if {$us eq "" || ![regexp {^(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$} $tzo]} {
+            if {$onerror ne ""} {
+                {*}$onerror "The entity answered with a malformed time (tzo \"$tzo\", utc \"$utc\")"
+            }
+            return
+        }
+        set offset [expr {$us / 1000 - ($sent + $received) / 2}]
+        if {$callback ne ""} {
+            {*}$callback [dict create tzo $tzo utc $utc offset_ms $offset]
+        }
     }
 
     # Register an additional disco feature (e.g. namespace+notify for PEP)

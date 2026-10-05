@@ -208,6 +208,16 @@
         "version": {"type": "string", "required": true, "doc": "The software's version."}
       }
     },
+    "CapsTimeReply": {
+      "doc": "An entity's XEP-0202 time, and how far its clock is from ours.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "offset_ms": {"type": "int", "required": true, "doc": "The entity's clock less ours, in milliseconds, ours read at the round trip's midpoint: positive when the entity is ahead."},
+        "tzo": {"type": "string", "required": true, "doc": "The entity's offset from UTC as it said it (XEP-0082's TZD: Z or ±hh:mm)."},
+        "utc": {"type": "string", "required": true, "doc": "The entity's time in UTC as it said it (XEP-0082 DateTime)."}
+      }
+    },
     "CertificatePin": {
       "doc": "What `account trust_certificate` and `setting trust_certificate` answer: the host and the fingerprint as stored.",
       "kind": "object",
@@ -3040,7 +3050,7 @@
       }
     },
     "caps": {
-      "doc": "XEP-0115 capabilities and the server's disco#info, plus XEP-0092 software versions. This client answers disco#info, disco#items, urn:xmpp:ping (XEP-0199) and jabber:iq:version (XEP-0092: its name and version, never the OS; the installation setting `software_version_private`, 1 (private) unless set to 0, refuses the query with service-unavailable, and at 0 only roster contacts and the account's own resources are answered).",
+      "doc": "XEP-0115 capabilities and the server's disco#info, plus XEP-0092 software versions and XEP-0202 entity time. This client answers disco#info, disco#items, urn:xmpp:ping (XEP-0199), jabber:iq:version (XEP-0092: its name and version, never the OS; the installation setting `software_version_private`, 1 (private) unless set to 0, refuses the query with service-unavailable, and at 0 only roster contacts and the account's own resources are answered) and urn:xmpp:time (XEP-0202: the device's zone offset and UTC time, told to roster contacts and the account's own resources and refused service-unavailable to anyone else, strangers, room occupants and servers alike).",
       "scope": "account",
       "tcl": ["lib/taco/modules/caps.tcl"],
       "methods": {
@@ -3074,6 +3084,17 @@
             "to": {"type": "jid", "required": false, "doc": "The JID the call is addressed to."}
           },
           "reply": "CapsSoftwareVersionReply"
+        },
+        "time": {
+          "kind": "request",
+          "doc": "Ask an entity, or our server when `to` is left out, its XEP-0202 time: its zone offset and UTC time as it said them, and its clock's offset from ours. A refusal, or an answer without a well-formed time, is an error reply with the entity's text.",
+          "since": "1.0.0-beta2",
+          "hosts": ["swift"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "to": {"type": "jid", "required": false, "doc": "The JID the call is addressed to; our server when left out."}
+          },
+          "reply": "CapsTimeReply"
         }
       },
       "events": {

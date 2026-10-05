@@ -46,7 +46,7 @@ namespace eval ::tacky::wire {
             status
         }
         caps {
-            server_features server_identities software_version
+            server_features server_identities software_version time
         }
         captcha {
             answer cancel
