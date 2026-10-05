@@ -725,10 +725,13 @@ test-build:
 ##   count on a scratch checkout (code, comments, tests and the Rust
 ##   #[cfg(test)] modules, generated and vendored files apart), the test
 ##   cases per family, the coverage report from a scratch run, and the
-##   README sections rewritten between their markers and nowhere else
+##   README sections rewritten between their markers and nowhere else; and
+##   tools/doap.py's (tools/test_doap.py): the status mapping, a row's
+##   version, the rows that are not XEPs left out, --check
 .PHONY: test-stats
 test-stats:
 	@python3 $(TACKY_DIR)/tools/test_stats.py
+	@python3 $(TACKY_DIR)/tools/test_doap.py
 
 ## check-api: api/tacky.schema.json against the Tcl modules, tackywire's
 ##   reply table, every client checkout it can see and the files generated
@@ -1208,12 +1211,19 @@ doc: check-headers
 ##   with every change to the code, so they are refreshed by `make docs` for
 ##   a release or a docs commit (tools/stats.py --readme --check says whether
 ##   they are current) and are not a gate
+## doap: doap/libtacky.doap (XEP-0453), generated from README.md's feature
+##   table by tools/doap.py; `python3 tools/doap.py --check` says whether it
+##   is current. Part of `docs`; like stats, not a gate
 STATS_COV ?=
-.PHONY: stats docs
+.PHONY: stats doap docs
 stats:
 	python3 $(TACKY_DIR)/tools/stats.py --readme $(if $(STATS_COV),--cov $(abspath $(STATS_COV))) $(TACKY_DIR)
 
-docs: gen-api doc stats
+doap:
+	python3 $(TACKY_DIR)/tools/doap.py $(TACKY_DIR) > $(TACKY_DIR)/doap/libtacky.doap.tmp
+	mv $(TACKY_DIR)/doap/libtacky.doap.tmp $(TACKY_DIR)/doap/libtacky.doap
+
+docs: gen-api doc stats doap
 
 
 ## floor-clean: remove what the floor builds, keep what it fetched
