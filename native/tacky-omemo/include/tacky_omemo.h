@@ -860,7 +860,12 @@ void ao_encrypt_result_free(ao_encrypt_result *r);
  *                     partial is produced: a device left out of the header
  *                     gets a message it can never read.
  *   AO_E_NO_RECIPIENTS  a peer was named and none of its devices can be
- *                     encrypted to, and no fetch would change that.
+ *                     encrypted to, and no fetch would change that. This
+ *                     account's other devices do not count: a message only
+ *                     they could read is not sent to the peer. With several
+ *                     peers named it is the case where none of them is
+ *                     reached; a caller that needs each one reached (a room)
+ *                     checks `recipients` on AO_OK.
  */
 ao_status ao_account_encrypt(ao_account *a, ao_profile p,
                              const char *const *jids, size_t jid_count,

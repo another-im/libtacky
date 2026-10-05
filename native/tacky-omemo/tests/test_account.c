@@ -3176,6 +3176,154 @@ int main(void) {
         kv_free(&kv);
     }
 
+    /* Audit 2026-10-05 (account), H1: the repair read an old self exchange
+     * whenever its one-time pre-key was still here, without asking whether
+     * the signed pre-key it names was. Two rotations drop it, the read
+     * failed with AO_E_CRYPTO, and every send failed with it for good. */
+    puts("a self session left kex-pending is rebuilt when its signed pre-key was rotated away");
+    for (int restart = 0; restart < 2; restart++) {
+        struct kv kv = {0};
+        ao_account *a = NULL, *a2 = NULL;
+        ao_account_new(&a, ALICE, 1111, 8, 0);
+        ao_session_ctx *sc = ao_account_session(a);
+        ao_bundle own;
+        uint32_t named = 0;
+        check(restart ? "the old-style sending side, restarted after two rotations"
+                      : "the old-style sending side, then two rotations",
+              ao_session_bundle(sc, AO_PROFILE_V2, &own) == AO_OK
+              && ao_session_start(sc, ALICE, 1111, &own, 0) == AO_OK
+              && ao_session_pending_pre_key(sc, AO_PROFILE_V2, ALICE, 1111, &named) == 1
+              && ao_session_rotate_signed_pre_key(sc, 1) == AO_OK
+              && ao_session_rotate_signed_pre_key(sc, 2) == AO_OK);
+        const uint8_t *spk = NULL; size_t spk_len = 0;
+        check("the exchange's pre-key is still here, its signed pre-key is not",
+              ao_store_has_pre_key(ao_session_store(sc), named)
+              && ao_store_get_signed_pre_key(ao_session_store(sc), own.signed_pre_key_id,
+                                             &spk, &spk_len) != 0);
+        ao_bundle_free(&own);
+        ao_account *use = a;
+        if (restart) {
+            commit(a, &kv);
+            check("the store restores", restore(&kv, ALICE, &a2) == AO_OK);
+            use = a2;
+        }
+        learn_devices(use, ALICE, AO_PROFILE_V2, 1111);
+        const char *to[] = { ALICE };
+        ao_encrypt_result r;
+        ao_decrypt_result d;
+        memset(&d, 0, sizeof d);
+        ao_status st = ao_account_encrypt(use, AO_PROFILE_V2, to, 1, (const uint8_t *)"x", 1, &r);
+        check("an own message encrypts", st == AO_OK);
+        check("and reads back on the sending device",
+              st == AO_OK && ao_account_decrypt(use, ALICE, &r.enc, &d) == AO_OK
+              && d.plaintext_len == 1 && d.plaintext[0] == 'x');
+        ao_decrypt_result_free(&d);
+        ao_encrypt_result_free(&r);
+        st = ao_account_encrypt(use, AO_PROFILE_V2, to, 1, (const uint8_t *)"y", 1, &r);
+        check("and so does the next", st == AO_OK);
+        ao_encrypt_result_free(&r);
+        kv_free(&kv);
+        ao_account_free(a); ao_account_free(a2);
+    }
+
+    /* Audit 2026-10-05 (account), M1: a named peer that got no key was
+     * reported sent as long as another device of our own got one. */
+    puts("a peer none of whose devices gets a key is no recipient, whatever our other devices get");
+    {
+        ao_account *a = NULL, *a3 = NULL, *b = NULL, *c = NULL;
+        ao_account_new(&a, ALICE, 1111, 8, 0);
+        ao_account_new(&a3, ALICE, 3333, 8, 0);
+        ao_account_new(&b, BOB, 2222, 8, 0);
+        ao_account_new(&c, "carol@example.com", 4444, 8, 0);
+        uint32_t mine[] = { 1111, 3333 };
+        ao_account_set_device_list(a, ALICE, AO_PROFILE_V2, mine, 2);
+        learn_bundle(a, a3, ALICE, AO_PROFILE_V2);
+        learn_devices(a, BOB, AO_PROFILE_V2, 2222);
+        learn_bundle(a, b, BOB, AO_PROFILE_V2);
+        check("bob's only device is untrusted",
+              ao_account_set_trust(a, BOB, 2222, AO_TRUST_UNTRUSTED) == AO_OK);
+        const char *to[] = { BOB };
+        ao_encrypt_result r;
+        ao_status st = ao_account_encrypt(a, AO_PROFILE_V2, to, 1, (const uint8_t *)"hi", 2, &r);
+        check("a message to bob is NO_RECIPIENTS, though our other device could read it",
+              st == AO_E_NO_RECIPIENTS);
+        ao_encrypt_result_free(&r);
+        uint8_t key[32];
+        memset(key, 9, sizeof key);
+        st = ao_account_key_transport(a, AO_PROFILE_V2, to, 1, key, sizeof key, &r);
+        check("and so is a key transport to him", st == AO_E_NO_RECIPIENTS);
+        ao_encrypt_result_free(&r);
+        st = ao_account_encrypt(a, AO_PROFILE_V2, NULL, 0, (const uint8_t *)"me", 2, &r);
+        check("a note to ourselves still reaches both own devices",
+              st == AO_OK && r.recipient_count == 2 && addressed(&r, 3333));
+        ao_encrypt_result_free(&r);
+        /* Several peers (a room): one reached is enough here; the room host
+         * names the rest from `recipients`. */
+        learn_devices(a, "carol@example.com", AO_PROFILE_V2, 4444);
+        learn_bundle(a, c, "carol@example.com", AO_PROFILE_V2);
+        const char *room[] = { BOB, "carol@example.com" };
+        st = ao_account_encrypt(a, AO_PROFILE_V2, room, 2, (const uint8_t *)"all", 3, &r);
+        check("with carol reachable beside bob the message goes, to carol and not bob",
+              st == AO_OK && addressed(&r, 4444) && !addressed(&r, 2222));
+        ao_encrypt_result_free(&r);
+        ao_account_free(a); ao_account_free(a3); ao_account_free(b); ao_account_free(c);
+    }
+
+    /* Audit 2026-10-05 (store), H1, end to end: each fresh key exchange a
+     * peer sends 2000 messages ahead archives our state and stores one with
+     * 2000 skipped keys, so a handful take the session record past
+     * AO_FIELD_MAX. The store refused it then, every message from the device
+     * and every send to it failed (AO_E_NOMEM) for good. */
+    puts("a session record a peer grows past 1 MiB still decrypts, encrypts and restores");
+    {
+        struct kv kv = {0};
+        ao_account *a = NULL, *b = NULL, *a2 = NULL;
+        ao_account_new(&a, ALICE, 1111, 8, 0);
+        ao_account_new(&b, BOB, 2222, 8, 0);
+        introduce(a, ALICE, b, BOB, AO_PROFILE_V2);
+        check("alice and bob talk", say(b, BOB, a, ALICE, AO_PROFILE_V2, "hello", NULL));
+        const ao_profile v2 = AO_PROFILE_V2;
+        const char *to[] = { ALICE };
+        int all_read = 1;
+        for (int round = 0; round < 8 && all_read; round++) {
+            /* Bob starts over with alice's current bundle: a fresh base key
+             * under the same identity. */
+            ao_account_forget_device(b, ALICE, 1111, &v2);
+            learn_bundle(b, a, ALICE, AO_PROFILE_V2);
+            ao_encrypt_result r;
+            memset(&r, 0, sizeof r);
+            for (int i = 0; i < 2001; i++) {
+                ao_encrypt_result_free(&r);
+                if (ao_account_encrypt(b, AO_PROFILE_V2, to, 1, (const uint8_t *)"gap", 3, &r)
+                    != AO_OK) { all_read = 0; break; }
+            }
+            ao_account_pending_clear(b);
+            ao_decrypt_result d;
+            memset(&d, 0, sizeof d);
+            if (!all_read || ao_account_decrypt(a, BOB, &r.enc, &d) != AO_OK) all_read = 0;
+            ao_decrypt_result_free(&d);
+            ao_encrypt_result_free(&r);
+            commit(a, &kv);
+        }
+        check("alice reads each of bob's eight key exchanges, 2000 messages apart", all_read);
+        char *addr = ao_session_address_name(AO_PROFILE_V2, BOB);
+        const uint8_t *rec = NULL; size_t rec_len = 0;
+        check("the session record is past AO_FIELD_MAX",
+              addr && ao_store_get_session(ao_session_store(ao_account_session(a)), addr,
+                                           strlen(addr), 2222, &rec, &rec_len) == 0
+              && rec_len > AO_FIELD_MAX);
+        free(addr);
+        check("alice still encrypts to bob, and bob reads it",
+              say(a, ALICE, b, BOB, AO_PROFILE_V2, "still here", NULL));
+        commit(a, &kv);
+        check("alice's store, with that record in it, restores",
+              restore(&kv, ALICE, &a2) == AO_OK);
+        check("and the restored alice reads bob's reply",
+              a2 && say(b, BOB, a2, ALICE, AO_PROFILE_V2, "and you", NULL));
+        kv_free(&kv);
+        ao_account_free(a); ao_account_free(b); ao_account_free(a2);
+    }
+
     printf("%s (%d checks, %d failed)\n",
            failures ? "FAILED" : "all passed", checks, failures);
     return failures ? 1 : 0;

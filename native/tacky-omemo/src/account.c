@@ -1053,10 +1053,17 @@ static ao_status self_session(ao_account *a, ao_profile p, int *bundle_changed) 
         uint32_t id = 0;
         if (ao_session_pending_pre_key(a->session, p, a->jid, self, &id) == 1 &&
             ao_store_has_pre_key(ao_session_store(a->session), id)) {
-            return self_consume(a, p, bundle_changed);
+            ao_status st = self_consume(a, p, bundle_changed);
+            if (st == AO_OK || st == AO_E_NOMEM) return st;
+            /* The one-time pre-key is here but the exchange still does not
+             * read: most often the signed pre-key it names was rotated away
+             * (rotation keeps the current and the previous one, and
+             * libomemo-c loads the signed pre-key first). That never gets
+             * better, and returning it would fail every send from now on,
+             * so it is treated as an exchange nobody can read: below. */
         }
-        /* The exchange names a pre-key a peer has spent: nothing can read it
-         * any more, so the sending side goes and both are built afresh. */
+        /* The exchange cannot be read any more (its pre-key spent by a peer,
+         * or the above), so the sending side goes and both are built afresh. */
         ao_session_drop(a->session, p, a->jid, self);
     }
     if (ao_session_pre_key_count(a->session) == 0) {
@@ -1081,7 +1088,6 @@ static ao_status self_session(ao_account *a, ao_profile p, int *bundle_changed) 
 struct pick {
     struct target *targets;
     size_t count, cap;
-    size_t other;              /* targets other than the sending device itself */
     int peer_named;            /* a JID other than this account's was asked for */
     size_t missing_bundle_cap, missing_list_cap, downgraded_cap;
 };
@@ -1163,7 +1169,6 @@ static ao_status pick_targets(ao_account *a, ao_profile p,
             if (ao_session_exists(a->session, p, jid, device)) {
                 if (target_push(&pk->targets, &pk->count, &pk->cap, jid, device) != 0)
                     return AO_E_NOMEM;
-                pk->other++;
                 continue;
             }
 
@@ -1183,7 +1188,6 @@ static ao_status pick_targets(ao_account *a, ao_profile p,
             if (st == AO_OK) {
                 if (target_push(&pk->targets, &pk->count, &pk->cap, jid, device) != 0)
                     return AO_E_NOMEM;
-                pk->other++;
             } else if (st == AO_E_NOMEM) {
                 return AO_E_NOMEM;
             } else {
@@ -1324,6 +1328,25 @@ static void settle_result(ao_status status, ao_encrypt_result *out) {
     }
 }
 
+/* Whether some target of `pk` is a device of `jid`. */
+static int reaches(const struct pick *pk, const char *jid) {
+    for (size_t i = 0; i < pk->count; i++) {
+        if (same_jid(pk->targets[i].jid, jid)) return 1;
+    }
+    return 0;
+}
+
+/* Whether some target of `pk` is a device of a peer named in `jids` (this
+ * account's own JID is not a peer). */
+static int reaches_named(const ao_account *a, const struct pick *pk,
+                         const char *const *jids, size_t jid_count) {
+    for (size_t i = 0; i < jid_count; i++) {
+        if (same_jid(jids[i], a->jid)) continue;
+        if (reaches(pk, jids[i])) return 1;
+    }
+    return 0;
+}
+
 /* The one encryption under one profile: pick the targets, make the material,
  * wrap it for each. Everything about who gets a key is the same for a
  * message and a key transport. */
@@ -1343,11 +1366,15 @@ static ao_status encrypt_core(ao_account *a, ao_profile p,
     if (status == AO_OK && (out->missing_bundle_count || out->missing_device_list_count)) {
         status = AO_E_NOT_READY;
     }
-    /* The sending device is always a target, so "no target" means: a peer was
-     * asked for and nothing but this very device can read the message -- as
-     * before the device encrypted to itself, when the same case was an empty
-     * target list. Other own devices count, as they always did. */
-    if (status == AO_OK && pk.peer_named && pk.other == 0) status = AO_E_NO_RECIPIENTS;
+    /* Peers were asked for and none of them got a key. Our own devices do not
+     * count: a message only they can read was reported sent while the peer
+     * could never open it (a 1:1 chat or a JET offer whose peer's only device
+     * is untrusted, downgraded or without a bundle). With several peers named
+     * (a room) the call goes on while one is reached, and the caller checks
+     * `recipients` for the rest, as the room host does to name who is left
+     * out. */
+    if (status == AO_OK && pk.peer_named && !reaches_named(a, &pk, jids, jid_count))
+        status = AO_E_NO_RECIPIENTS;
     if (status == AO_OK) status = seal(a, p, &pk, plaintext, len, kt_key, kt_key_len, out);
     if (status == AO_OK) beats_sent(a, p, &pk);
     pick_free(&pk);
@@ -1447,14 +1474,6 @@ static int restore_sessions(ao_account *a, const struct saved_session *saved, si
                                  saved[i].rec, saved[i].len) != 0) rc = -1;
     }
     return rc;
-}
-
-/* Whether some target of `pk` is a device of `jid`. */
-static int reaches(const struct pick *pk, const char *jid) {
-    for (size_t i = 0; i < pk->count; i++) {
-        if (same_jid(pk->targets[i].jid, jid)) return 1;
-    }
-    return 0;
 }
 
 ao_status ao_account_encrypt_dual(ao_account *a, const char *const *jids, size_t jid_count,
