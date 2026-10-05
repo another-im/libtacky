@@ -1,6 +1,6 @@
-/* fartc.c -- fartc.h over libdatachannel's C API, rtc-ma and rtc-mv.
+/* another_rtc.c -- another_rtc.h over libdatachannel's C API, rtc-ma and rtc-mv.
  *
- * This is lib/tackymedia/media_fartc.tcl (libtacky) in C: the same m-lines,
+ * This is lib/tackymedia/media_another_rtc.tcl (libtacky) in C: the same m-lines,
  * payload types and SSRC announcements, the same pre-added tracks for a
  * multi-line offer, the same device fallback, the same data-channel pacing
  * and the same teardown order. What the Tcl adapter got from Tcl's event
@@ -14,10 +14,10 @@
  * libdatachannel pc and data channel of ours is a tag (a number, never a
  * pointer), looked up under the registry lock, and a pc's tag leaves the
  * registry before the pc is torn down, so a late callback finds nothing.
- * fartc_poll (or the event thread) takes the queue, turns each item into
- * its events under the backend's lock (the step media_fartc.tcl's On*
+ * another_rtc_poll (or the event thread) takes the queue, turns each item into
+ * its events under the backend's lock (the step media_another_rtc.tcl's On*
  * procs were: it reads and changes the pc), and delivers them with no lock
- * held but the delivery lock, which fartc_close_peer from another thread
+ * held but the delivery lock, which another_rtc_close_peer from another thread
  * waits on, so no event of a pc is delivered after it returns.
  *
  * Lock order: deliver -> lock -> registry -> queue -> log. libdatachannel is
@@ -25,7 +25,7 @@
  * queue lock, which its own threads take on the way in. */
 
 #define _GNU_SOURCE
-#include "fartc.h"
+#include "another_rtc.h"
 
 #include <rtc/rtc.h>
 #include "rtcma.h"
@@ -57,14 +57,14 @@
 #define VIDEO_CLOCK    90000
 
 /* ------------------------------------------------------------------ */
-/* Test seams (FARTC_TESTING, the test build only)                      */
+/* Test seams (ANOTHER_RTC_TESTING, the test build only)                      */
 /* ------------------------------------------------------------------ */
 
-#ifdef FARTC_TESTING
-/* fartc_test_alloc_fail = n > 0: the n-th allocation from now fails.
- * fartc_test_faults: FARTC_TEST_F_* bits, each call it names fails. */
-FARTC_API _Atomic int fartc_test_alloc_fail;
-FARTC_API _Atomic unsigned fartc_test_faults;
+#ifdef ANOTHER_RTC_TESTING
+/* another_rtc_test_alloc_fail = n > 0: the n-th allocation from now fails.
+ * another_rtc_test_faults: ANOTHER_RTC_TEST_F_* bits, each call it names fails. */
+ANOTHER_RTC_API _Atomic int another_rtc_test_alloc_fail;
+ANOTHER_RTC_API _Atomic unsigned another_rtc_test_faults;
 #define F_PIPE        (1u << 0)
 #define F_THREAD      (1u << 1)
 #define F_CREATE_DC   (1u << 2)
@@ -77,11 +77,11 @@ FARTC_API _Atomic unsigned fartc_test_faults;
 #define F_ADD_TRACK   (1u << 9)
 #define F_NO_DEVICE   (1u << 10)
 #define F_EVENT_OOM   (1u << 11)
-#define FAULT(f) ((atomic_load(&fartc_test_faults) & (f)) != 0)
+#define FAULT(f) ((atomic_load(&another_rtc_test_faults) & (f)) != 0)
 static void *xmalloc(size_t n)
 {
-    int k = atomic_load(&fartc_test_alloc_fail);
-    if (k > 0 && atomic_fetch_sub(&fartc_test_alloc_fail, 1) == 1) return NULL;
+    int k = atomic_load(&another_rtc_test_alloc_fail);
+    if (k > 0 && atomic_fetch_sub(&another_rtc_test_alloc_fail, 1) == 1) return NULL;
     return malloc(n);
 }
 #else
@@ -112,9 +112,9 @@ static int empty(const char *s) { return !s || !*s; }
 
 #define NAME(arr, v) (((unsigned)(v) < sizeof(arr) / sizeof(arr[0])) ? arr[(unsigned)(v)] : NULL)
 
-uint32_t fartc_abi_version(void) { return FARTC_ABI_VERSION; }
+uint32_t another_rtc_abi_version(void) { return ANOTHER_RTC_ABI_VERSION; }
 
-const char *fartc_strerror(int status)
+const char *another_rtc_strerror(int status)
 {
     static const char *const s[] = {
         "ok", "invalid argument", "closed", "not supported by this backend",
@@ -124,67 +124,67 @@ const char *fartc_strerror(int status)
     return (status <= 0 && -status < (int)(sizeof(s) / sizeof(s[0]))) ? s[-status] : "unknown status";
 }
 
-const char *fartc_media_kind_name(fartc_media_kind k)
+const char *another_rtc_media_kind_name(another_rtc_media_kind k)
 {
     static const char *const n[] = { NULL, "audio", "video" };
     return NAME(n, k);
 }
-const char *fartc_direction_name(fartc_direction d)
+const char *another_rtc_direction_name(another_rtc_direction d)
 {
     static const char *const n[] = { "sendrecv", "sendonly", "recvonly", "inactive" };
     return NAME(n, d);
 }
-const char *fartc_device_kind_name(fartc_device_kind k)
+const char *another_rtc_device_kind_name(another_rtc_device_kind k)
 {
     static const char *const n[] = { NULL, "capture", "playback", "camera" };
     return NAME(n, k);
 }
-const char *fartc_connection_state_name(fartc_connection_state s)
+const char *another_rtc_connection_state_name(another_rtc_connection_state s)
 {
     static const char *const n[] = { "new", "connecting", "connected", "disconnected", "failed", "closed" };
     return NAME(n, s);
 }
-const char *fartc_gathering_state_name(fartc_gathering_state s)
+const char *another_rtc_gathering_state_name(another_rtc_gathering_state s)
 {
     static const char *const n[] = { "new", "inprogress", "complete" };
     return NAME(n, s);
 }
-const char *fartc_signaling_state_name(fartc_signaling_state s)
+const char *another_rtc_signaling_state_name(another_rtc_signaling_state s)
 {
     static const char *const n[] = { "stable", "have-local-offer", "have-remote-offer",
                                      "have-local-pranswer", "have-remote-pranswer" };
     return NAME(n, s);
 }
-const char *fartc_video_direction_name(fartc_video_direction d)
+const char *another_rtc_video_direction_name(another_rtc_video_direction d)
 {
     static const char *const n[] = { NULL, "incoming", "preview" };
     return NAME(n, d);
 }
-const char *fartc_channel_kind_name(fartc_channel_kind k)
+const char *another_rtc_channel_kind_name(another_rtc_channel_kind k)
 {
     static const char *const n[] = { NULL, "stream", "host" };
     return NAME(n, k);
 }
-const char *fartc_data_state_name(fartc_data_state s)
+const char *another_rtc_data_state_name(another_rtc_data_state s)
 {
     static const char *const n[] = { NULL, "open", "closed" };
     return NAME(n, s);
 }
-const char *fartc_event_type_name(fartc_event_type t)
+const char *another_rtc_event_type_name(another_rtc_event_type t)
 {
     static const char *const n[] = { NULL, "localDescription", "iceCandidate", "gatheringState",
         "connectionState", "track", "videoChannel", "deviceFallback", "error",
         "dataChannel", "dataMessage", "dataLow" };
     return NAME(n, t);
 }
-const char *fartc_capability_name(fartc_cap flag)
+const char *another_rtc_capability_name(another_rtc_cap flag)
 {
-    static const char *const n[FARTC_CAP_COUNT] = { "audioDevices", "audioVolume", "cameras",
+    static const char *const n[ANOTHER_RTC_CAP_COUNT] = { "audioDevices", "audioVolume", "cameras",
         "videoDevice", "videoChannel", "autoAnswer", "sdpSanitize", "trickleIce",
         "sharedCapture", "dataChannel", "audioCalls", "videoCalls", "iceRestart", "preview" };
     unsigned f = (unsigned)flag;
     if (f == 0 || (f & (f - 1)) != 0) return NULL;
-    for (int i = 0; i < FARTC_CAP_COUNT; i++)
+    for (int i = 0; i < ANOTHER_RTC_CAP_COUNT; i++)
         if (f == 1u << i) return n[i];
     return NULL;
 }
@@ -194,9 +194,9 @@ const char *fartc_capability_name(fartc_cap flag)
 /* ------------------------------------------------------------------ */
 
 static pthread_mutex_t g_log_lock = PTHREAD_MUTEX_INITIALIZER;
-static fartc_log_fn    g_log_fn;
+static another_rtc_log_fn    g_log_fn;
 static void           *g_log_user;
-static fartc_backend  *g_log_owner;
+static another_rtc_backend  *g_log_owner;
 static int             g_log_level;
 static int             g_ldc_logger;   /* libdatachannel's logger is ours */
 /* The last error libdatachannel logged on this thread: its C API returns a
@@ -209,7 +209,7 @@ static void log_line(int level, const char *prefix, const char *msg)
     if (g_log_fn && level > 0 && level <= g_log_level) {
         char buf[1024];
         snprintf(buf, sizeof(buf), "%s%s", prefix, msg);
-        g_log_fn(g_log_user, (fartc_log_level)level, buf);
+        g_log_fn(g_log_user, (another_rtc_log_level)level, buf);
     }
     pthread_mutex_unlock(&g_log_lock);
 }
@@ -221,7 +221,7 @@ static void flog(int level, const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
-    log_line(level, "fartc: ", buf);
+    log_line(level, "another-rtc: ", buf);
 }
 
 static void RTC_API ldc_log(rtcLogLevel level, const char *message)
@@ -250,7 +250,7 @@ static const char *ldc_reason(int rc)
  * to a sink. Called without g_log_lock: an engine may log as it is set. */
 static void apply_log_level(int level, int sink)
 {
-    int ldc = level < FARTC_LOG_ERROR ? FARTC_LOG_ERROR : level;
+    int ldc = level < ANOTHER_RTC_LOG_ERROR ? ANOTHER_RTC_LOG_ERROR : level;
     rtcInitLogger((rtcLogLevel)ldc, ldc_log);
     rtcmaInitLogger((rtcmaLogLevel)(sink ? level : 0), sink ? ma_log : NULL);
     rtcmvInitLogger((rtcmvLogLevel)(sink ? level : 0), sink ? mv_log : NULL);
@@ -267,16 +267,16 @@ typedef struct {
     int   tr;
 } track_ent;
 
-struct fartc_pc {
-    fartc_pc      *next;      /* every pc of the backend, live or closed */
-    fartc_backend *b;
+struct another_rtc_pc {
+    another_rtc_pc      *next;      /* every pc of the backend, live or closed */
+    another_rtc_backend *b;
     char          *id;
     void          *user;
     uintptr_t      tag;
     int            pc;        /* libdatachannel's id */
     _Atomic int    closed;
     int            data;
-    fartc_role     role;
+    another_rtc_role     role;
     int            no_video;
     track_ent     *tracks;
     size_t         ntracks, captracks;
@@ -297,13 +297,13 @@ struct fartc_pc {
     int            low_pending;
     int64_t        dmsg_tx, dbytes_tx, dmsg_rx, dbytes_rx;
     /* what the events said */
-    fartc_connection_state cs;
-    fartc_gathering_state  gs;
-    fartc_signaling_state  ss;
+    another_rtc_connection_state cs;
+    another_rtc_gathering_state  gs;
+    another_rtc_signaling_state  ss;
 };
 
-struct fartc_backend {
-    fartc_config    cfg;
+struct another_rtc_backend {
+    another_rtc_config    cfg;
     char           *frame_dir;     /* "" for the default */
     pthread_mutex_t lock;          /* ops and items -> events */
     pthread_mutex_t deliver;       /* held while the callback runs */
@@ -319,7 +319,7 @@ struct fartc_backend {
     _Atomic int     polling;
     _Atomic int     dispatching;
     pthread_t       dispatcher;
-    fartc_pc       *pcs;
+    another_rtc_pc       *pcs;
     size_t          live;
     uint64_t        rng;
 };
@@ -341,13 +341,13 @@ struct item {
     item       *next;
     uint64_t    seq;
     int         kind;
-    fartc_pc   *pc;
+    another_rtc_pc   *pc;
     int         id;      /* the track or data channel it is about */
     int         ival;    /* a state */
     char       *s1, *s2;
     uint8_t    *bytes;
     size_t      size;
-    fartc_event ev[2];
+    another_rtc_event ev[2];
     int         nev;
     char       *str[ITEM_STRS];
     int         nstr;
@@ -374,7 +374,7 @@ static const char *item_str(item *it, const char *s)
     return d;
 }
 
-static void wake_fd(fartc_backend *b)
+static void wake_fd(another_rtc_backend *b)
 {
 #ifndef _WIN32
     if (b->pipe_w >= 0) {
@@ -387,7 +387,7 @@ static void wake_fd(fartc_backend *b)
 #endif
 }
 
-static void drain_fd(fartc_backend *b)
+static void drain_fd(another_rtc_backend *b)
 {
 #ifndef _WIN32
     char buf[64];
@@ -398,7 +398,7 @@ static void drain_fd(fartc_backend *b)
 #endif
 }
 
-static void q_push(fartc_backend *b, item *it)
+static void q_push(another_rtc_backend *b, item *it)
 {
     pthread_mutex_lock(&b->qlock);
     it->seq = ++b->qseq;
@@ -410,7 +410,7 @@ static void q_push(fartc_backend *b, item *it)
     pthread_mutex_unlock(&b->qlock);
 }
 
-static uint64_t q_mark(fartc_backend *b)
+static uint64_t q_mark(another_rtc_backend *b)
 {
     pthread_mutex_lock(&b->qlock);
     uint64_t s = b->qseq;
@@ -420,8 +420,8 @@ static uint64_t q_mark(fartc_backend *b)
 
 /* Put `list` before the first queued item newer than `mark`: the events an
  * op makes after a libdatachannel call go before what that call queued, as
- * media_fartc.tcl's synchronous emit went before Tcl's queued events. */
-static void q_insert(fartc_backend *b, uint64_t mark, item *list)
+ * media_another_rtc.tcl's synchronous emit went before Tcl's queued events. */
+static void q_insert(another_rtc_backend *b, uint64_t mark, item *list)
 {
     if (!list) return;
     item *last = list;
@@ -443,13 +443,13 @@ static void q_insert(fartc_backend *b, uint64_t mark, item *list)
 /* The registry: libdatachannel's user pointers -> pcs                  */
 /* ------------------------------------------------------------------ */
 
-typedef struct { uintptr_t tag; fartc_pc *pc; } reg_ent;
+typedef struct { uintptr_t tag; another_rtc_pc *pc; } reg_ent;
 static pthread_mutex_t g_reg_lock = PTHREAD_MUTEX_INITIALIZER;
 static reg_ent  *g_reg;
 static size_t    g_reg_n, g_reg_cap;
 static uintptr_t g_reg_next = 1;
 
-static int reg_add(fartc_pc *pc)
+static int reg_add(another_rtc_pc *pc)
 {
     int rc = 0;
     pthread_mutex_lock(&g_reg_lock);
@@ -543,7 +543,7 @@ static void dc_wire(int dc, uintptr_t tag)
     rtcSetClosedCallback(dc, cb_dc_closed);
     rtcSetErrorCallback(dc, cb_dc_error);
     rtcSetMessageCallback(dc, cb_dc_message);
-    rtcSetBufferedAmountLowThreshold(dc, FARTC_DATA_LOW);
+    rtcSetBufferedAmountLowThreshold(dc, ANOTHER_RTC_DATA_LOW);
     rtcSetBufferedAmountLowCallback(dc, cb_dc_low);
 }
 
@@ -563,10 +563,10 @@ static void RTC_API cb_data_channel(int pc, int dc, void *ptr)
     raw_push(ptr, IT_DATA_CHANNEL, dc, 0, NULL, NULL, NULL, 0);
 }
 
-#ifdef FARTC_TESTING
+#ifdef ANOTHER_RTC_TESTING
 /* What libdatachannel does when the pc's channel fails, which a test cannot
  * make it do. */
-FARTC_API void fartc_test_dc_error(fartc_pc *pc, const char *reason)
+ANOTHER_RTC_API void another_rtc_test_dc_error(another_rtc_pc *pc, const char *reason)
 {
     cb_dc_error(pc->dc, reason, (void *)pc->tag);
 }
@@ -576,7 +576,7 @@ FARTC_API void fartc_test_dc_error(fartc_pc *pc, const char *reason)
 /* Events made by the ops                                               */
 /* ------------------------------------------------------------------ */
 
-static item *ev_new(fartc_pc *pc, fartc_event_type type)
+static item *ev_new(another_rtc_pc *pc, another_rtc_event_type type)
 {
     item *it = xcalloc(sizeof(*it));
     if (!it) return NULL;
@@ -591,10 +591,10 @@ static item *ev_new(fartc_pc *pc, fartc_event_type type)
  * made whole is dropped and said in the log. */
 static void ev_queue(item *it, item **list)
 {
-    if (!it) { flog(FARTC_LOG_ERROR, "out of memory: an event is lost"); return; }
+    if (!it) { flog(ANOTHER_RTC_LOG_ERROR, "out of memory: an event is lost"); return; }
     if (it->oom) {
-        flog(FARTC_LOG_ERROR, "out of memory: a %s event of %s is lost",
-             fartc_event_type_name(it->ev[0].type), it->pc->id);
+        flog(ANOTHER_RTC_LOG_ERROR, "out of memory: a %s event of %s is lost",
+             another_rtc_event_type_name(it->ev[0].type), it->pc->id);
         item_free(it);
         return;
     }
@@ -607,10 +607,10 @@ static void ev_queue(item *it, item **list)
     }
 }
 
-static void emit_error(fartc_pc *pc, const char *op, const char *reason, int fatal,
-                       fartc_device_kind kind, const char *sdp_type)
+static void emit_error(another_rtc_pc *pc, const char *op, const char *reason, int fatal,
+                       another_rtc_device_kind kind, const char *sdp_type)
 {
-    item *it = ev_new(pc, FARTC_EV_ERROR);
+    item *it = ev_new(pc, ANOTHER_RTC_EV_ERROR);
     if (it) {
         it->ev[0].u.error.op = item_str(it, op);
         it->ev[0].u.error.reason = item_str(it, reason);
@@ -621,9 +621,9 @@ static void emit_error(fartc_pc *pc, const char *op, const char *reason, int fat
     ev_queue(it, NULL);
 }
 
-static void emit_fallback(fartc_pc *pc, fartc_device_kind kind, const char *id, const char *reason)
+static void emit_fallback(another_rtc_pc *pc, another_rtc_device_kind kind, const char *id, const char *reason)
 {
-    item *it = ev_new(pc, FARTC_EV_DEVICE_FALLBACK);
+    item *it = ev_new(pc, ANOTHER_RTC_EV_DEVICE_FALLBACK);
     if (it) {
         it->ev[0].u.device_fallback.kind = kind;
         it->ev[0].u.device_fallback.id = item_str(it, id ? id : "");
@@ -632,17 +632,17 @@ static void emit_fallback(fartc_pc *pc, fartc_device_kind kind, const char *id, 
     ev_queue(it, NULL);
 }
 
-static void emit_video_channel(fartc_pc *pc, const char *track, fartc_video_direction dir,
+static void emit_video_channel(another_rtc_pc *pc, const char *track, another_rtc_video_direction dir,
                                int tr, const char *stream)
 {
     char mid[64] = "";
     if (rtcGetTrackMid(tr, mid, sizeof(mid)) < 0) snprintf(mid, sizeof(mid), "%s", MID_VIDEO);
-    item *it = ev_new(pc, FARTC_EV_VIDEO_CHANNEL);
+    item *it = ev_new(pc, ANOTHER_RTC_EV_VIDEO_CHANNEL);
     if (it) {
         it->ev[0].u.video_channel.track = item_str(it, track);
         it->ev[0].u.video_channel.direction = dir;
         it->ev[0].u.video_channel.mid = item_str(it, mid);
-        it->ev[0].u.video_channel.channel.kind = FARTC_CHANNEL_STREAM;
+        it->ev[0].u.video_channel.channel.kind = ANOTHER_RTC_CHANNEL_STREAM;
         it->ev[0].u.video_channel.channel.name = item_str(it, stream);
     }
     ev_queue(it, NULL);
@@ -710,7 +710,7 @@ static int is_transport_cc(const char *l, size_t n)
 }
 
 /* The local SDP without what rtc-ma and rtc-mv cannot honour (rtcma.h,
- * "SDP sanitization"): FARTC_FLAG_SANITIZE_SDP. NULL when out of memory. */
+ * "SDP sanitization"): ANOTHER_RTC_FLAG_SANITIZE_SDP. NULL when out of memory. */
 static char *sanitize_sdp(const char *sdp)
 {
     sbuf out = {0};
@@ -734,7 +734,7 @@ static const char *dir_reciprocal(const char *d)
     return d;
 }
 
-static uint32_t new_ssrc(fartc_backend *b)
+static uint32_t new_ssrc(another_rtc_backend *b)
 {
     /* RFC 3550 wants it random; nothing but the peer's demuxer reads it. */
     uint64_t x = b->rng;
@@ -747,7 +747,7 @@ static uint32_t new_ssrc(fartc_backend *b)
  * "m=". Every line of ours announces the SSRC its sender uses: once a pc
  * has two lines libdatachannel hands a packet to the track whose SSRC a
  * description announced, and to nothing else. */
-static char *media_desc(fartc_backend *b, const char *kind, const char *mid, const char *dir,
+static char *media_desc(another_rtc_backend *b, const char *kind, const char *mid, const char *dir,
                         int pt, const char *codec_lines)
 {
     sbuf s = {0};
@@ -882,14 +882,14 @@ static void free_sections(section *v, size_t n)
 /* Tracks of a pc                                                       */
 /* ------------------------------------------------------------------ */
 
-static int track_find(fartc_pc *pc, const char *name)
+static int track_find(another_rtc_pc *pc, const char *name)
 {
     for (size_t i = 0; i < pc->ntracks; i++)
         if (strcmp(pc->tracks[i].name, name) == 0) return pc->tracks[i].tr;
     return -1;
 }
 
-static int track_add(fartc_pc *pc, const char *name, int tr)
+static int track_add(another_rtc_pc *pc, const char *name, int tr)
 {
     if (pc->ntracks == pc->captracks) {
         size_t cap = pc->captracks ? pc->captracks * 2 : 4;
@@ -910,7 +910,7 @@ static int track_add(fartc_pc *pc, const char *name, int tr)
 
 /* A track on the pc for the peer's mid already? Ours are named by the
  * caller and a peer's by libdatachannel, so ask the tracks. */
-static int have_mid(fartc_pc *pc, const char *mid)
+static int have_mid(another_rtc_pc *pc, const char *mid)
 {
     char m[128];
     for (size_t i = 0; i < pc->ntracks; i++)
@@ -918,14 +918,14 @@ static int have_mid(fartc_pc *pc, const char *mid)
     return 0;
 }
 
-static item *track_event(fartc_pc *pc, int tr, int video, const char *mid)
+static item *track_event(another_rtc_pc *pc, int tr, int video, const char *mid)
 {
     char name[16];
     snprintf(name, sizeof(name), "%d", tr);
-    item *it = ev_new(pc, FARTC_EV_TRACK);
+    item *it = ev_new(pc, ANOTHER_RTC_EV_TRACK);
     if (it) {
         it->ev[0].u.track.track = item_str(it, name);
-        it->ev[0].u.track.kind = video ? FARTC_VIDEO : FARTC_AUDIO;
+        it->ev[0].u.track.kind = video ? ANOTHER_RTC_VIDEO : ANOTHER_RTC_AUDIO;
         it->ev[0].u.track.mid = item_str(it, mid);
     }
     return it;
@@ -935,9 +935,9 @@ static item *track_event(fartc_pc *pc, int tr, int video, const char *mid)
 /* Items -> events (under the backend's lock)                           */
 /* ------------------------------------------------------------------ */
 
-static void drop_dc(fartc_pc *pc);
+static void drop_dc(another_rtc_pc *pc);
 
-static void tr_track(fartc_pc *pc, item *it)
+static void tr_track(another_rtc_pc *pc, item *it)
 {
     /* By media type, not mid: a real peer's offer has its own BUNDLE mids. */
     char mid[128] = "";
@@ -950,29 +950,29 @@ static void tr_track(fartc_pc *pc, item *it)
     char name[16];
     snprintf(name, sizeof(name), "%d", it->id);
     if (track_add(pc, name, it->id) != 0) { it->oom = 1; return; }
-    it->ev[0].type = FARTC_EV_TRACK;
+    it->ev[0].type = ANOTHER_RTC_EV_TRACK;
     it->ev[0].u.track.track = item_str(it, name);
-    it->ev[0].u.track.kind = video ? FARTC_VIDEO : FARTC_AUDIO;
+    it->ev[0].u.track.kind = video ? ANOTHER_RTC_VIDEO : ANOTHER_RTC_AUDIO;
     it->ev[0].u.track.mid = item_str(it, mid);
     it->nev = 1;
 }
 
-static void dc_open_events(fartc_pc *pc, item *it)
+static void dc_open_events(another_rtc_pc *pc, item *it)
 {
     if (pc->dc_open_said) return;
     pc->dc_open_said = 1;
-    it->ev[0].type = FARTC_EV_DATA_CHANNEL;
-    it->ev[0].u.data_channel.state = FARTC_DATA_OPEN;
+    it->ev[0].type = ANOTHER_RTC_EV_DATA_CHANNEL;
+    it->ev[0].u.data_channel.state = ANOTHER_RTC_DATA_OPEN;
     it->ev[0].u.data_channel.label = item_str(it, pc->dc_label);
     /* A sender that started waiting before the channel opened is released. */
-    it->ev[1].type = FARTC_EV_DATA_LOW;
+    it->ev[1].type = ANOTHER_RTC_EV_DATA_LOW;
     it->nev = 2;
 }
 
 /* The peer's channel. Whichever arrives is the channel; a second one while
  * ours is not closed is closed (one channel is the contract), one after
  * ours closed replaces it (the next transfer's). */
-static void tr_data_channel(fartc_pc *pc, item *it)
+static void tr_data_channel(another_rtc_pc *pc, item *it)
 {
     int dc = it->id;
     if (pc->dc >= 0 && !rtcIsClosed(pc->dc)) {
@@ -994,22 +994,22 @@ static void tr_data_channel(fartc_pc *pc, item *it)
     if (rtcIsOpen(dc)) dc_open_events(pc, it);
 }
 
-static void translate(fartc_backend *b, item *it)
+static void translate(another_rtc_backend *b, item *it)
 {
-    fartc_pc *pc = it->pc;
-    fartc_event *ev = &it->ev[0];
+    another_rtc_pc *pc = it->pc;
+    another_rtc_event *ev = &it->ev[0];
     if (atomic_load(&pc->closed)) { it->nev = 0; return; }
     switch (it->kind) {
     case IT_EVENT:
         break;
     case IT_LOCAL_DESC:
-        if (b->cfg.flags & FARTC_FLAG_SANITIZE_SDP) {
+        if (b->cfg.flags & ANOTHER_RTC_FLAG_SANITIZE_SDP) {
             char *clean = sanitize_sdp(it->s1);
             if (!clean) { it->oom = 1; break; }
             free(it->s1);
             it->s1 = clean;
         }
-        ev->type = FARTC_EV_LOCAL_DESCRIPTION;
+        ev->type = ANOTHER_RTC_EV_LOCAL_DESCRIPTION;
         ev->u.local_description.sdp = it->s1;
         ev->u.local_description.sdp_type = it->s2;
         it->nev = 1;
@@ -1017,25 +1017,25 @@ static void translate(fartc_backend *b, item *it)
     case IT_CANDIDATE:
         /* SDP attribute form, as the API carries it; no mid is the bundle's
          * audio line. */
-        ev->type = FARTC_EV_ICE_CANDIDATE;
+        ev->type = ANOTHER_RTC_EV_ICE_CANDIDATE;
         ev->u.ice_candidate.candidate = it->s1;
         ev->u.ice_candidate.mid = empty(it->s2) ? MID_AUDIO : it->s2;
         it->nev = 1;
         break;
     case IT_GATHERING:
-        pc->gs = (fartc_gathering_state)it->ival;
-        ev->type = FARTC_EV_GATHERING_STATE;
+        pc->gs = (another_rtc_gathering_state)it->ival;
+        ev->type = ANOTHER_RTC_EV_GATHERING_STATE;
         ev->u.gathering_state.state = pc->gs;
         it->nev = 1;
         break;
     case IT_STATE:
-        pc->cs = (fartc_connection_state)it->ival;
-        ev->type = FARTC_EV_CONNECTION_STATE;
+        pc->cs = (another_rtc_connection_state)it->ival;
+        ev->type = ANOTHER_RTC_EV_CONNECTION_STATE;
         ev->u.connection_state.state = pc->cs;
         it->nev = 1;
         break;
     case IT_SIGNALING:
-        pc->ss = (fartc_signaling_state)it->ival;
+        pc->ss = (another_rtc_signaling_state)it->ival;
         break;
     case IT_TRACK:
         tr_track(pc, it);
@@ -1051,13 +1051,13 @@ static void translate(fartc_backend *b, item *it)
             dc_open_events(pc, it);
             break;
         case IT_DC_CLOSED:
-            ev->type = FARTC_EV_DATA_CHANNEL;
-            ev->u.data_channel.state = FARTC_DATA_CLOSED;
+            ev->type = ANOTHER_RTC_EV_DATA_CHANNEL;
+            ev->u.data_channel.state = ANOTHER_RTC_DATA_CLOSED;
             ev->u.data_channel.label = item_str(it, pc->dc_label);
             it->nev = 1;
             break;
         case IT_DC_ERROR:
-            ev->type = FARTC_EV_ERROR;
+            ev->type = ANOTHER_RTC_EV_ERROR;
             ev->u.error.op = "dataChannel";
             ev->u.error.reason = it->s1 ? it->s1 : "";
             ev->u.error.fatal = 1;
@@ -1066,26 +1066,26 @@ static void translate(fartc_backend *b, item *it)
         case IT_DC_MESSAGE:
             pc->dmsg_rx++;
             pc->dbytes_rx += (int64_t)it->size;
-            ev->type = FARTC_EV_DATA_MESSAGE;
+            ev->type = ANOTHER_RTC_EV_DATA_MESSAGE;
             ev->u.data_message.bytes = it->bytes;
             ev->u.data_message.size = it->size;
             it->nev = 1;
             break;
         case IT_DC_LOW:
-            ev->type = FARTC_EV_DATA_LOW;
+            ev->type = ANOTHER_RTC_EV_DATA_LOW;
             it->nev = 1;
             break;
         default: /* IT_MAYBE_LOW */
             pc->low_pending = 0;
-            if (rtcGetBufferedAmount(pc->dc) <= FARTC_DATA_LOW) {
-                ev->type = FARTC_EV_DATA_LOW;
+            if (rtcGetBufferedAmount(pc->dc) <= ANOTHER_RTC_DATA_LOW) {
+                ev->type = ANOTHER_RTC_EV_DATA_LOW;
                 it->nev = 1;
             }
             break;
         }
     }
     if (it->oom || FAULT(F_EVENT_OOM)) {
-        flog(FARTC_LOG_ERROR, "out of memory: an event of %s is lost", pc->id);
+        flog(ANOTHER_RTC_LOG_ERROR, "out of memory: an event of %s is lost", pc->id);
         it->nev = 0;
     }
     for (int i = 0; i < it->nev; i++) {
@@ -1096,7 +1096,7 @@ static void translate(fartc_backend *b, item *it)
 }
 
 /* Turn each item into its events and deliver them. */
-static int dispatch(fartc_backend *b, item *list)
+static int dispatch(another_rtc_backend *b, item *list)
 {
     int n = 0;
     while (list) {
@@ -1119,13 +1119,13 @@ static int dispatch(fartc_backend *b, item *list)
     return n;
 }
 
-static int on_dispatcher(fartc_backend *b)
+static int on_dispatcher(another_rtc_backend *b)
 {
     return atomic_load(&b->dispatching) && pthread_equal(b->dispatcher, pthread_self());
 }
 
 /* Take what is queued, waiting up to timeout_ms (< 0: for ever) for it. */
-static item *q_take(fartc_backend *b, int timeout_ms)
+static item *q_take(another_rtc_backend *b, int timeout_ms)
 {
     pthread_mutex_lock(&b->qlock);
     if (timeout_ms < 0) {
@@ -1149,7 +1149,7 @@ static item *q_take(fartc_backend *b, int timeout_ms)
 
 static void *event_thread(void *arg)
 {
-    fartc_backend *b = arg;
+    another_rtc_backend *b = arg;
     for (;;) {
         item *list = q_take(b, -1);
         dispatch(b, list);
@@ -1164,28 +1164,28 @@ static void *event_thread(void *arg)
 /* The backend                                                          */
 /* ------------------------------------------------------------------ */
 
-static uint32_t caps_of(const fartc_backend *b)
+static uint32_t caps_of(const another_rtc_backend *b)
 {
-    uint32_t c = FARTC_CAP_AUDIO_DEVICES | FARTC_CAP_AUDIO_VOLUME | FARTC_CAP_CAMERAS |
-                 FARTC_CAP_VIDEO_DEVICE | FARTC_CAP_VIDEO_CHANNEL | FARTC_CAP_AUTO_ANSWER |
-                 FARTC_CAP_TRICKLE_ICE | FARTC_CAP_DATA_CHANNEL | FARTC_CAP_AUDIO_CALLS |
-                 FARTC_CAP_VIDEO_CALLS;
-    if (!(b->cfg.flags & FARTC_FLAG_SANITIZE_SDP)) c |= FARTC_CAP_SDP_SANITIZE;
+    uint32_t c = ANOTHER_RTC_CAP_AUDIO_DEVICES | ANOTHER_RTC_CAP_AUDIO_VOLUME | ANOTHER_RTC_CAP_CAMERAS |
+                 ANOTHER_RTC_CAP_VIDEO_DEVICE | ANOTHER_RTC_CAP_VIDEO_CHANNEL | ANOTHER_RTC_CAP_AUTO_ANSWER |
+                 ANOTHER_RTC_CAP_TRICKLE_ICE | ANOTHER_RTC_CAP_DATA_CHANNEL | ANOTHER_RTC_CAP_AUDIO_CALLS |
+                 ANOTHER_RTC_CAP_VIDEO_CALLS;
+    if (!(b->cfg.flags & ANOTHER_RTC_FLAG_SANITIZE_SDP)) c |= ANOTHER_RTC_CAP_SDP_SANITIZE;
     return c;
 }
 
-int fartc_open(const fartc_config *config, fartc_backend **out)
+int another_rtc_open(const another_rtc_config *config, another_rtc_backend **out)
 {
     if (out) *out = NULL;
-    if (!config || !out || !config->on_event) return FARTC_E_INVALID;
-    if ((config->abi >> 16) != FARTC_ABI_MAJOR || (config->abi & 0xffffu) > FARTC_ABI_MINOR)
-        return FARTC_E_VERSION;
-    if (config->flags & ~(FARTC_FLAG_EVENT_THREAD | FARTC_FLAG_SANITIZE_SDP)) return FARTC_E_INVALID;
-    fartc_backend *b = xcalloc(sizeof(*b));
-    if (!b) return FARTC_E_NOMEM;
+    if (!config || !out || !config->on_event) return ANOTHER_RTC_E_INVALID;
+    if ((config->abi >> 16) != ANOTHER_RTC_ABI_MAJOR || (config->abi & 0xffffu) > ANOTHER_RTC_ABI_MINOR)
+        return ANOTHER_RTC_E_VERSION;
+    if (config->flags & ~(ANOTHER_RTC_FLAG_EVENT_THREAD | ANOTHER_RTC_FLAG_SANITIZE_SDP)) return ANOTHER_RTC_E_INVALID;
+    another_rtc_backend *b = xcalloc(sizeof(*b));
+    if (!b) return ANOTHER_RTC_E_NOMEM;
     b->cfg = *config;
     b->pipe_r = b->pipe_w = -1;
-    if (!(b->frame_dir = xstrdup(config->frame_dir))) { free(b); return FARTC_E_NOMEM; }
+    if (!(b->frame_dir = xstrdup(config->frame_dir))) { free(b); return ANOTHER_RTC_E_NOMEM; }
     b->cfg.frame_dir = b->frame_dir;
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
@@ -1199,11 +1199,11 @@ int fartc_open(const fartc_config *config, fartc_backend **out)
     pthread_condattr_setclock(&ca, CLOCK_MONOTONIC);
     pthread_cond_init(&b->qcond, &ca);
     pthread_condattr_destroy(&ca);
-    int rc = FARTC_OK;
+    int rc = ANOTHER_RTC_OK;
 #ifndef _WIN32
-    if (!(config->flags & FARTC_FLAG_EVENT_THREAD)) {
+    if (!(config->flags & ANOTHER_RTC_FLAG_EVENT_THREAD)) {
         int fds[2];
-        if (FAULT(F_PIPE) || pipe(fds) != 0) { rc = FARTC_E_FAILURE; goto fail; }
+        if (FAULT(F_PIPE) || pipe(fds) != 0) { rc = ANOTHER_RTC_E_FAILURE; goto fail; }
         for (int i = 0; i < 2; i++) {
             fcntl(fds[i], F_SETFL, fcntl(fds[i], F_GETFL) | O_NONBLOCK);
             fcntl(fds[i], F_SETFD, FD_CLOEXEC);
@@ -1212,9 +1212,9 @@ int fartc_open(const fartc_config *config, fartc_backend **out)
         b->pipe_w = fds[1];
     }
 #endif
-    if (config->flags & FARTC_FLAG_EVENT_THREAD) {
+    if (config->flags & ANOTHER_RTC_FLAG_EVENT_THREAD) {
         if (FAULT(F_THREAD) || pthread_create(&b->thread, NULL, event_thread, b) != 0) {
-            rc = FARTC_E_FAILURE;
+            rc = ANOTHER_RTC_E_FAILURE;
             goto fail;
         }
         b->thread_on = 1;
@@ -1232,7 +1232,7 @@ int fartc_open(const fartc_config *config, fartc_backend **out)
     pthread_mutex_unlock(&g_log_lock);
     if (apply) apply_log_level(level, sink);
     *out = b;
-    return FARTC_OK;
+    return ANOTHER_RTC_OK;
 fail:
     pthread_mutex_destroy(&b->lock);
     pthread_mutex_destroy(&b->deliver);
@@ -1243,12 +1243,12 @@ fail:
     return rc;
 }
 
-static void pc_teardown(fartc_pc *pc);
+static void pc_teardown(another_rtc_pc *pc);
 
-int fartc_close(fartc_backend *b)
+int another_rtc_close(another_rtc_backend *b)
 {
-    if (!b) return FARTC_OK;
-    if (on_dispatcher(b) || atomic_load(&b->polling)) return FARTC_E_STATE;
+    if (!b) return ANOTHER_RTC_OK;
+    if (on_dispatcher(b) || atomic_load(&b->polling)) return ANOTHER_RTC_E_STATE;
     if (b->thread_on) {
         pthread_mutex_lock(&b->qlock);
         b->stop = 1;
@@ -1258,7 +1258,7 @@ int fartc_close(fartc_backend *b)
     }
     pthread_mutex_lock(&b->deliver);
     pthread_mutex_lock(&b->lock);
-    for (fartc_pc *pc = b->pcs; pc; pc = pc->next)
+    for (another_rtc_pc *pc = b->pcs; pc; pc = pc->next)
         if (!atomic_load(&pc->closed)) pc_teardown(pc);
     pthread_mutex_unlock(&b->lock);
     pthread_mutex_unlock(&b->deliver);
@@ -1266,7 +1266,7 @@ int fartc_close(fartc_backend *b)
     item *it = b->qhead;
     while (it) { item *n = it->next; item_free(it); it = n; }
     while (b->pcs) {
-        fartc_pc *pc = b->pcs;
+        another_rtc_pc *pc = b->pcs;
         b->pcs = pc->next;
         free(pc->id);
         free(pc);
@@ -1281,88 +1281,88 @@ int fartc_close(fartc_backend *b)
         g_log_fn = NULL;
         g_log_user = NULL;
         g_log_owner = NULL;
-        g_log_level = FARTC_LOG_NONE;
+        g_log_level = ANOTHER_RTC_LOG_NONE;
     }
     pthread_mutex_unlock(&g_log_lock);
-    if (owner) apply_log_level(FARTC_LOG_NONE, 0);
+    if (owner) apply_log_level(ANOTHER_RTC_LOG_NONE, 0);
     pthread_mutex_destroy(&b->lock);
     pthread_mutex_destroy(&b->deliver);
     pthread_mutex_destroy(&b->qlock);
     pthread_cond_destroy(&b->qcond);
     free(b->frame_dir);
     free(b);
-    return FARTC_OK;
+    return ANOTHER_RTC_OK;
 }
 
-int fartc_poll(fartc_backend *b, int timeout_ms)
+int another_rtc_poll(another_rtc_backend *b, int timeout_ms)
 {
-    if (!b) return FARTC_E_INVALID;
-    if (b->thread_on || on_dispatcher(b)) return FARTC_E_STATE;
-    if (atomic_exchange(&b->polling, 1)) return FARTC_E_STATE;
+    if (!b) return ANOTHER_RTC_E_INVALID;
+    if (b->thread_on || on_dispatcher(b)) return ANOTHER_RTC_E_STATE;
+    if (atomic_exchange(&b->polling, 1)) return ANOTHER_RTC_E_STATE;
     int n = dispatch(b, q_take(b, timeout_ms));
     atomic_store(&b->polling, 0);
     return n;
 }
 
-int fartc_poll_fd(fartc_backend *b)
+int another_rtc_poll_fd(another_rtc_backend *b)
 {
     return b ? b->pipe_r : -1;
 }
 
-int fartc_wakeup(fartc_backend *b)
+int another_rtc_wakeup(another_rtc_backend *b)
 {
-    if (!b) return FARTC_E_INVALID;
+    if (!b) return ANOTHER_RTC_E_INVALID;
     pthread_mutex_lock(&b->qlock);
     b->wake = 1;
     wake_fd(b);
     pthread_cond_signal(&b->qcond);
     pthread_mutex_unlock(&b->qlock);
-    return FARTC_OK;
+    return ANOTHER_RTC_OK;
 }
 
-int fartc_set_log_level(fartc_backend *b, fartc_log_level level)
+int another_rtc_set_log_level(another_rtc_backend *b, another_rtc_log_level level)
 {
-    if (!b || (int)level < FARTC_LOG_NONE || level > FARTC_LOG_VERBOSE) return FARTC_E_INVALID;
+    if (!b || (int)level < ANOTHER_RTC_LOG_NONE || level > ANOTHER_RTC_LOG_VERBOSE) return ANOTHER_RTC_E_INVALID;
     pthread_mutex_lock(&g_log_lock);
     int owner = g_log_owner == b;
     if (owner) g_log_level = (int)level;
     pthread_mutex_unlock(&g_log_lock);
     if (owner) apply_log_level((int)level, 1);
-    return FARTC_OK;
+    return ANOTHER_RTC_OK;
 }
 
-int fartc_capabilities(fartc_backend *b, uint32_t *flags)
+int another_rtc_capabilities(another_rtc_backend *b, uint32_t *flags)
 {
-    if (!b || !flags) return FARTC_E_INVALID;
+    if (!b || !flags) return ANOTHER_RTC_E_INVALID;
     *flags = caps_of(b);
-    return FARTC_OK;
+    return ANOTHER_RTC_OK;
 }
 
-int fartc_capability(fartc_backend *b, fartc_cap flag)
+int another_rtc_capability(another_rtc_backend *b, another_rtc_cap flag)
 {
-    if (!b || !fartc_capability_name(flag)) return FARTC_E_INVALID;
+    if (!b || !another_rtc_capability_name(flag)) return ANOTHER_RTC_E_INVALID;
     return (caps_of(b) & (uint32_t)flag) ? 1 : 0;
 }
 
-int fartc_codecs(fartc_backend *b, fartc_media_kind kind, const char *const **names, size_t *count)
+int another_rtc_codecs(another_rtc_backend *b, another_rtc_media_kind kind, const char *const **names, size_t *count)
 {
     static const char *const audio[] = { "opus" };
     static const char *const video[] = { "vp8" };
-    if (!b || !names || !count || (kind != FARTC_AUDIO && kind != FARTC_VIDEO)) return FARTC_E_INVALID;
-    *names = kind == FARTC_AUDIO ? audio : video;
+    if (!b || !names || !count || (kind != ANOTHER_RTC_AUDIO && kind != ANOTHER_RTC_VIDEO)) return ANOTHER_RTC_E_INVALID;
+    *names = kind == ANOTHER_RTC_AUDIO ? audio : video;
     *count = 1;
-    return FARTC_OK;
+    return ANOTHER_RTC_OK;
 }
 
-int fartc_payload_types(fartc_backend *b, fartc_media_kind kind, fartc_payload_type **out,
+int another_rtc_payload_types(another_rtc_backend *b, another_rtc_media_kind kind, another_rtc_payload_type **out,
                         size_t *count)
 {
-    if (!b || !out || !count || (kind != FARTC_AUDIO && kind != FARTC_VIDEO)) return FARTC_E_INVALID;
-    fartc_payload_type *p = xmalloc(sizeof(*p) + 8);
-    if (!p) return FARTC_E_NOMEM;
+    if (!b || !out || !count || (kind != ANOTHER_RTC_AUDIO && kind != ANOTHER_RTC_VIDEO)) return ANOTHER_RTC_E_INVALID;
+    another_rtc_payload_type *p = xmalloc(sizeof(*p) + 8);
+    if (!p) return ANOTHER_RTC_E_NOMEM;
     char *name = (char *)(p + 1);
     p->kind = kind;
-    if (kind == FARTC_AUDIO) {
+    if (kind == ANOTHER_RTC_AUDIO) {
         p->id = AUDIO_PT; p->clockrate = 48000; p->channels = AUDIO_CHANNELS;
         strcpy(name, "opus");
     } else {
@@ -1372,61 +1372,61 @@ int fartc_payload_types(fartc_backend *b, fartc_media_kind kind, fartc_payload_t
     p->name = name;
     *out = p;
     *count = 1;
-    return FARTC_OK;
+    return ANOTHER_RTC_OK;
 }
 
-int fartc_status_get(fartc_backend *b, fartc_status *out, size_t size)
+int another_rtc_status_get(another_rtc_backend *b, another_rtc_status *out, size_t size)
 {
-    if (!b || !out || size == 0) return FARTC_E_INVALID;
-    fartc_status s;
+    if (!b || !out || size == 0) return ANOTHER_RTC_E_INVALID;
+    another_rtc_status s;
     memset(&s, 0, sizeof(s));
     pthread_mutex_lock(&b->lock);
-    s.abi = FARTC_ABI_VERSION;
-    s.name = "fartc";
+    s.abi = ANOTHER_RTC_ABI_VERSION;
+    s.name = "another-rtc";
     s.capabilities = caps_of(b);
     s.peers = b->live;
     s.event_thread = b->thread_on;
     s.frame_dir = b->frame_dir;
     pthread_mutex_unlock(&b->lock);
     memcpy(out, &s, size < sizeof(s) ? size : sizeof(s));
-    return FARTC_OK;
+    return ANOTHER_RTC_OK;
 }
 
-void fartc_free(void *p) { free(p); }
+void another_rtc_free(void *p) { free(p); }
 
 /* ------------------------------------------------------------------ */
 /* Peer connections                                                     */
 /* ------------------------------------------------------------------ */
 
-static fartc_pc *find_live(fartc_backend *b, const char *id)
+static another_rtc_pc *find_live(another_rtc_backend *b, const char *id)
 {
-    for (fartc_pc *pc = b->pcs; pc; pc = pc->next)
+    for (another_rtc_pc *pc = b->pcs; pc; pc = pc->next)
         if (!atomic_load(&pc->closed) && strcmp(pc->id, id) == 0) return pc;
     return NULL;
 }
 
-int fartc_create_peer(fartc_backend *b, const char *id, const fartc_peer_config *config,
-                      fartc_pc **out)
+int another_rtc_create_peer(another_rtc_backend *b, const char *id, const another_rtc_peer_config *config,
+                      another_rtc_pc **out)
 {
-    static const fartc_peer_config defaults;
-    const fartc_peer_config *c = config ? config : &defaults;
+    static const another_rtc_peer_config defaults;
+    const another_rtc_peer_config *c = config ? config : &defaults;
     if (out) *out = NULL;
     if (!b || empty(id) || (c->ice_server_count && !c->ice_servers) ||
-        (unsigned)c->role > FARTC_ROLE_ANSWERER || c->ice_server_count > 64)
-        return FARTC_E_INVALID;
+        (unsigned)c->role > ANOTHER_RTC_ROLE_ANSWERER || c->ice_server_count > 64)
+        return ANOTHER_RTC_E_INVALID;
     for (size_t i = 0; i < c->ice_server_count; i++)
-        if (!c->ice_servers[i]) return FARTC_E_INVALID;
+        if (!c->ice_servers[i]) return ANOTHER_RTC_E_INVALID;
     pthread_mutex_lock(&b->lock);
-    int rc = FARTC_OK;
-    fartc_pc *pc = NULL;
-    if (find_live(b, id)) { rc = FARTC_E_EXISTS; goto out; }
+    int rc = ANOTHER_RTC_OK;
+    another_rtc_pc *pc = NULL;
+    if (find_live(b, id)) { rc = ANOTHER_RTC_E_EXISTS; goto out; }
     pc = xcalloc(sizeof(*pc));
     if (pc) pc->b = b;
     if (!pc || !(pc->id = xstrdup(id)) || reg_add(pc) != 0) {
         if (pc) free(pc->id);
         free(pc);
         pc = NULL;
-        rc = FARTC_E_NOMEM;
+        rc = ANOTHER_RTC_E_NOMEM;
         goto out;
     }
     pc->user = c->user;
@@ -1444,12 +1444,12 @@ int fartc_create_peer(fartc_backend *b, const char *id, const fartc_peer_config 
     ldc_clear();
     pc->pc = rtcCreatePeerConnection(&cfg);
     if (pc->pc < 0) {
-        flog(FARTC_LOG_ERROR, "pc %s: %s", id, ldc_reason(pc->pc));
+        flog(ANOTHER_RTC_LOG_ERROR, "pc %s: %s", id, ldc_reason(pc->pc));
         reg_del(pc->tag);
         free(pc->id);
         free(pc);
         pc = NULL;
-        rc = FARTC_E_FAILURE;
+        rc = ANOTHER_RTC_E_FAILURE;
         goto out;
     }
     rtcSetUserPointer(pc->pc, (void *)pc->tag);
@@ -1471,18 +1471,18 @@ out:
     return rc;
 }
 
-fartc_pc *fartc_peer(fartc_backend *b, const char *id)
+another_rtc_pc *another_rtc_peer(another_rtc_backend *b, const char *id)
 {
     if (!b || !id) return NULL;
     pthread_mutex_lock(&b->lock);
-    fartc_pc *pc = find_live(b, id);
+    another_rtc_pc *pc = find_live(b, id);
     pthread_mutex_unlock(&b->lock);
     return pc;
 }
 
-const char *fartc_peer_id(const fartc_pc *pc) { return pc ? pc->id : NULL; }
+const char *another_rtc_peer_id(const another_rtc_pc *pc) { return pc ? pc->id : NULL; }
 
-static void drop_audio(fartc_pc *pc)
+static void drop_audio(another_rtc_pc *pc)
 {
     if (pc->cap) rtcma_capturer_destroy(pc->cap);
     if (pc->play) rtcma_player_destroy(pc->play);
@@ -1492,7 +1492,7 @@ static void drop_audio(fartc_pc *pc)
 }
 
 /* The callbacks go first, then the channel. */
-static void drop_dc(fartc_pc *pc)
+static void drop_dc(another_rtc_pc *pc)
 {
     pc->low_pending = 0;
     if (pc->dc < 0) return;
@@ -1511,7 +1511,7 @@ static void drop_dc(fartc_pc *pc)
  * (a video send track's NACK store of up to 512 packets among them) for the
  * life of the process. The tag leaves the registry first, so what
  * libdatachannel still calls back with is dropped. Under the lock. */
-static void pc_teardown(fartc_pc *pc)
+static void pc_teardown(another_rtc_pc *pc)
 {
     reg_del(pc->tag);
     atomic_store(&pc->closed, 1);
@@ -1544,52 +1544,52 @@ static void pc_teardown(fartc_pc *pc)
     pc->b->live--;
 }
 
-int fartc_close_peer(fartc_pc *pc)
+int another_rtc_close_peer(another_rtc_pc *pc)
 {
-    if (!pc) return FARTC_E_INVALID;
-    fartc_backend *b = pc->b;
+    if (!pc) return ANOTHER_RTC_E_INVALID;
+    another_rtc_backend *b = pc->b;
     int mine = on_dispatcher(b);
     if (!mine) pthread_mutex_lock(&b->deliver);
     pthread_mutex_lock(&b->lock);
     if (!atomic_load(&pc->closed)) pc_teardown(pc);
     pthread_mutex_unlock(&b->lock);
     if (!mine) pthread_mutex_unlock(&b->deliver);
-    return FARTC_OK;
+    return ANOTHER_RTC_OK;
 }
 
 /* Every op on a pc: lock, and refuse a closed one. */
 #define PC_ENTER(pc)                                                    \
-    if (!(pc)) return FARTC_E_INVALID;                                  \
-    fartc_backend *b = (pc)->b;                                         \
+    if (!(pc)) return ANOTHER_RTC_E_INVALID;                                  \
+    another_rtc_backend *b = (pc)->b;                                         \
     pthread_mutex_lock(&b->lock);                                       \
-    if (atomic_load(&(pc)->closed)) { pthread_mutex_unlock(&b->lock); return FARTC_E_CLOSED; }
+    if (atomic_load(&(pc)->closed)) { pthread_mutex_unlock(&b->lock); return ANOTHER_RTC_E_CLOSED; }
 #define PC_LEAVE(rc) do { pthread_mutex_unlock(&b->lock); return (rc); } while (0)
 
-int fartc_add_track(fartc_pc *pc, const char *track, fartc_media_kind kind, fartc_direction direction)
+int another_rtc_add_track(another_rtc_pc *pc, const char *track, another_rtc_media_kind kind, another_rtc_direction direction)
 {
-    if (empty(track) || (kind != FARTC_AUDIO && kind != FARTC_VIDEO) ||
-        !fartc_direction_name(direction))
-        return FARTC_E_INVALID;
+    if (empty(track) || (kind != ANOTHER_RTC_AUDIO && kind != ANOTHER_RTC_VIDEO) ||
+        !another_rtc_direction_name(direction))
+        return ANOTHER_RTC_E_INVALID;
     PC_ENTER(pc);
-    if (track_find(pc, track) >= 0) PC_LEAVE(FARTC_E_EXISTS);
-    if (kind == FARTC_VIDEO && pc->no_video) PC_LEAVE(FARTC_E_STATE);
-    int video = kind == FARTC_VIDEO;
+    if (track_find(pc, track) >= 0) PC_LEAVE(ANOTHER_RTC_E_EXISTS);
+    if (kind == ANOTHER_RTC_VIDEO && pc->no_video) PC_LEAVE(ANOTHER_RTC_E_STATE);
+    int video = kind == ANOTHER_RTC_VIDEO;
     char *desc = media_desc(b, video ? "video" : "audio", video ? MID_VIDEO : MID_AUDIO,
-                            fartc_direction_name(direction), video ? VIDEO_PT : AUDIO_PT,
+                            another_rtc_direction_name(direction), video ? VIDEO_PT : AUDIO_PT,
                             video ? VIDEO_LINES : AUDIO_LINES);
-    if (!desc) PC_LEAVE(FARTC_E_NOMEM);
+    if (!desc) PC_LEAVE(ANOTHER_RTC_E_NOMEM);
     ldc_clear();
     int tr = FAULT(F_ADD_TRACK) ? RTC_ERR_FAILURE : rtcAddTrack(pc->pc, desc);
     free(desc);
     if (tr < 0) {
-        emit_error(pc, "addTrack", ldc_reason(tr), 1, FARTC_DEVICE_NONE, NULL);
-        PC_LEAVE(FARTC_OK);
+        emit_error(pc, "addTrack", ldc_reason(tr), 1, ANOTHER_RTC_DEVICE_NONE, NULL);
+        PC_LEAVE(ANOTHER_RTC_OK);
     }
     if (track_add(pc, track, tr) != 0) {
         rtcDeleteTrack(tr);
-        PC_LEAVE(FARTC_E_NOMEM);
+        PC_LEAVE(ANOTHER_RTC_E_NOMEM);
     }
-    PC_LEAVE(FARTC_OK);
+    PC_LEAVE(ANOTHER_RTC_OK);
 }
 
 static int valid_type(const char *type, int remote)
@@ -1599,31 +1599,31 @@ static int valid_type(const char *type, int remote)
            (remote && strcmp(type, "pranswer") == 0);
 }
 
-int fartc_set_local_description(fartc_pc *pc, const char *sdp, const char *type)
+int another_rtc_set_local_description(another_rtc_pc *pc, const char *sdp, const char *type)
 {
     (void)sdp;
-    if (!valid_type(type, 0)) return FARTC_E_INVALID;
+    if (!valid_type(type, 0)) return ANOTHER_RTC_E_INVALID;
     PC_ENTER(pc);
     if (empty(type))
-        type = pc->role == FARTC_ROLE_OFFERER ? "offer"
-             : pc->role == FARTC_ROLE_ANSWERER ? "answer" : NULL;
+        type = pc->role == ANOTHER_RTC_ROLE_OFFERER ? "offer"
+             : pc->role == ANOTHER_RTC_ROLE_ANSWERER ? "answer" : NULL;
     /* The offer of a data pc whose channel this side opened is on its way
-     * already (fartc_open_data_channel); a second would be a second offer. */
-    if (pc->data && pc->dc >= 0 && !(type && strcmp(type, "answer") == 0)) PC_LEAVE(FARTC_OK);
+     * already (another_rtc_open_data_channel); a second would be a second offer. */
+    if (pc->data && pc->dc >= 0 && !(type && strcmp(type, "answer") == 0)) PC_LEAVE(ANOTHER_RTC_OK);
     ldc_clear();
     int rc = rtcSetLocalDescription(pc->pc, type);
-    if (rc < 0) emit_error(pc, "setLocalDescription", ldc_reason(rc), 1, FARTC_DEVICE_NONE, NULL);
-    PC_LEAVE(FARTC_OK);
+    if (rc < 0) emit_error(pc, "setLocalDescription", ldc_reason(rc), 1, ANOTHER_RTC_DEVICE_NONE, NULL);
+    PC_LEAVE(ANOTHER_RTC_OK);
 }
 
 /* Each line of a multi-line offer this backend decodes gets a track of
- * ours before the offer is applied (see fartc_set_remote_description in
- * fartc.h): the peer's line cut to the one codec, direction mirrored, an
+ * ours before the offer is applied (see another_rtc_set_remote_description in
+ * another_rtc.h): the peer's line cut to the one codec, direction mirrored, an
  * SSRC of ours. libdatachannel keeps a track already there for a mid, and
  * announces nothing it did not create, so the tracks are returned as
  * events for after. A single-line offer is libdatachannel's alone: both
  * sides then have one line, and the shortcut applies. */
-static item *pre_add_tracks(fartc_pc *pc, const char *sdp)
+static item *pre_add_tracks(another_rtc_pc *pc, const char *sdp)
 {
     size_t n = 0;
     int oom = 0;
@@ -1631,7 +1631,7 @@ static item *pre_add_tracks(fartc_pc *pc, const char *sdp)
     section *s = offer_sections(sdp, &n, &oom);
     if (oom) {
         emit_error(pc, "setRemoteDescription", "out of memory: no tracks of ours on the offer",
-                   0, FARTC_DEVICE_NONE, NULL);
+                   0, ANOTHER_RTC_DEVICE_NONE, NULL);
         free_sections(s, n);
         return NULL;
     }
@@ -1647,7 +1647,7 @@ static item *pre_add_tracks(fartc_pc *pc, const char *sdp)
         if (tr < 0) {
             snprintf(why, sizeof(why), "track for %s: %s", s[i].mid,
                      desc ? ldc_reason(tr) : "out of memory");
-            emit_error(pc, "setRemoteDescription", why, 0, FARTC_DEVICE_NONE, NULL);
+            emit_error(pc, "setRemoteDescription", why, 0, ANOTHER_RTC_DEVICE_NONE, NULL);
             continue;
         }
         char name[16];
@@ -1664,9 +1664,9 @@ static item *pre_add_tracks(fartc_pc *pc, const char *sdp)
     return added;
 }
 
-int fartc_set_remote_description(fartc_pc *pc, const char *sdp, const char *type)
+int another_rtc_set_remote_description(another_rtc_pc *pc, const char *sdp, const char *type)
 {
-    if (!sdp || !valid_type(type, 1)) return FARTC_E_INVALID;
+    if (!sdp || !valid_type(type, 1)) return ANOTHER_RTC_E_INVALID;
     PC_ENTER(pc);
     item *added = strcmp(type, "offer") == 0 ? pre_add_tracks(pc, sdp) : NULL;
     uint64_t mark = q_mark(b);
@@ -1675,65 +1675,65 @@ int fartc_set_remote_description(fartc_pc *pc, const char *sdp, const char *type
     if (rc < 0) {
         /* The type goes with it: rejecting an offer and rejecting an answer
          * mean very different things to a caller. */
-        emit_error(pc, "setRemoteDescription", ldc_reason(rc), 1, FARTC_DEVICE_NONE, type);
+        emit_error(pc, "setRemoteDescription", ldc_reason(rc), 1, ANOTHER_RTC_DEVICE_NONE, type);
         while (added) { item *n = added->next; item_free(added); added = n; }
-        PC_LEAVE(FARTC_OK);
+        PC_LEAVE(ANOTHER_RTC_OK);
     }
     q_insert(b, mark, added);
-    PC_LEAVE(FARTC_OK);
+    PC_LEAVE(ANOTHER_RTC_OK);
 }
 
-int fartc_add_remote_candidate(fartc_pc *pc, const char *candidate, const char *mid)
+int another_rtc_add_remote_candidate(another_rtc_pc *pc, const char *candidate, const char *mid)
 {
-    if (empty(candidate)) return FARTC_E_INVALID;
+    if (empty(candidate)) return ANOTHER_RTC_E_INVALID;
     PC_ENTER(pc);
     ldc_clear();
     int rc = rtcAddRemoteCandidate(pc->pc, candidate, empty(mid) ? NULL : mid);
     /* Stale, duplicate, another ufrag: the others may still connect. */
-    if (rc < 0) emit_error(pc, "addRemoteCandidate", ldc_reason(rc), 0, FARTC_DEVICE_NONE, NULL);
-    PC_LEAVE(FARTC_OK);
+    if (rc < 0) emit_error(pc, "addRemoteCandidate", ldc_reason(rc), 0, ANOTHER_RTC_DEVICE_NONE, NULL);
+    PC_LEAVE(ANOTHER_RTC_OK);
 }
 
 /* ------------------------------------------------------------------ */
 /* The data channel                                                     */
 /* ------------------------------------------------------------------ */
 
-int fartc_open_data_channel(fartc_pc *pc, const char *label)
+int another_rtc_open_data_channel(another_rtc_pc *pc, const char *label)
 {
     PC_ENTER(pc);
-    if (pc->role == FARTC_ROLE_ANSWERER) PC_LEAVE(FARTC_E_STATE);
+    if (pc->role == ANOTHER_RTC_ROLE_ANSWERER) PC_LEAVE(ANOTHER_RTC_E_STATE);
     /* One channel; one that closed is replaced (the next transfer's). */
-    if (pc->dc >= 0 && !rtcIsClosed(pc->dc)) PC_LEAVE(FARTC_OK);
+    if (pc->dc >= 0 && !rtcIsClosed(pc->dc)) PC_LEAVE(ANOTHER_RTC_OK);
     if (empty(label)) label = "file";
     char *l = xstrdup(label);
-    if (!l) PC_LEAVE(FARTC_E_NOMEM);
+    if (!l) PC_LEAVE(ANOTHER_RTC_E_NOMEM);
     ldc_clear();
     int dc = FAULT(F_CREATE_DC) ? RTC_ERR_FAILURE : rtcCreateDataChannel(pc->pc, label);
     if (dc < 0) {
         free(l);
-        emit_error(pc, "openDataChannel", ldc_reason(dc), 1, FARTC_DEVICE_NONE, NULL);
-        PC_LEAVE(FARTC_OK);
+        emit_error(pc, "openDataChannel", ldc_reason(dc), 1, ANOTHER_RTC_DEVICE_NONE, NULL);
+        PC_LEAVE(ANOTHER_RTC_OK);
     }
     drop_dc(pc);
     dc_wire(dc, pc->tag);
     pc->dc = dc;
     pc->dc_label = l;
     pc->dc_open_said = 0;
-    PC_LEAVE(FARTC_OK);
+    PC_LEAVE(ANOTHER_RTC_OK);
 }
 
-int fartc_send_data(fartc_pc *pc, const void *bytes, size_t size)
+int another_rtc_send_data(another_rtc_pc *pc, const void *bytes, size_t size)
 {
     static const char none[1];
-    if ((!bytes && size) || size > (size_t)INT32_MAX) return FARTC_E_INVALID;
+    if ((!bytes && size) || size > (size_t)INT32_MAX) return ANOTHER_RTC_E_INVALID;
     PC_ENTER(pc);
-    if (pc->dc < 0) PC_LEAVE(FARTC_E_STATE);
+    if (pc->dc < 0) PC_LEAVE(ANOTHER_RTC_E_STATE);
     ldc_clear();
     /* Binary: a byte count keeps libdatachannel off its string path. */
     int rc = rtcSendMessage(pc->dc, bytes ? (const char *)bytes : none, (int)size);
     if (rc < 0) {
-        emit_error(pc, "sendData", ldc_reason(rc), 0, FARTC_DEVICE_NONE, NULL);
-        PC_LEAVE(FARTC_OK);
+        emit_error(pc, "sendData", ldc_reason(rc), 0, ANOTHER_RTC_DEVICE_NONE, NULL);
+        PC_LEAVE(ANOTHER_RTC_OK);
     }
     pc->dmsg_tx++;
     pc->dbytes_tx += (int64_t)size;
@@ -1743,7 +1743,7 @@ int fartc_send_data(fartc_pc *pc, const void *bytes, size_t size)
      * send that left the buffer low is followed by one dataLow of ours,
      * coalesced over what is sent before the queue is next taken; a send
      * that filled the buffer waits for the real callback. */
-    if (!pc->low_pending && rtcGetBufferedAmount(pc->dc) <= FARTC_DATA_LOW) {
+    if (!pc->low_pending && rtcGetBufferedAmount(pc->dc) <= ANOTHER_RTC_DATA_LOW) {
         item *it = xcalloc(sizeof(*it));
         if (it) {
             it->kind = IT_MAYBE_LOW;
@@ -1752,25 +1752,25 @@ int fartc_send_data(fartc_pc *pc, const void *bytes, size_t size)
             q_push(b, it);
         }
     }
-    PC_LEAVE(FARTC_OK);
+    PC_LEAVE(ANOTHER_RTC_OK);
 }
 
-int fartc_buffered_amount(fartc_pc *pc, size_t *out)
+int another_rtc_buffered_amount(another_rtc_pc *pc, size_t *out)
 {
-    if (!out) return FARTC_E_INVALID;
+    if (!out) return ANOTHER_RTC_E_INVALID;
     PC_ENTER(pc);
-    if (pc->dc < 0) PC_LEAVE(FARTC_E_STATE);
+    if (pc->dc < 0) PC_LEAVE(ANOTHER_RTC_E_STATE);
     int n = rtcGetBufferedAmount(pc->dc);
     *out = n > 0 ? (size_t)n : 0;
-    PC_LEAVE(FARTC_OK);
+    PC_LEAVE(ANOTHER_RTC_OK);
 }
 
-int fartc_close_data(fartc_pc *pc)
+int another_rtc_close_data(another_rtc_pc *pc)
 {
     PC_ENTER(pc);
     /* The callbacks stay: the close reaches the caller as dataChannel. */
     if (pc->dc >= 0) rtcClose(pc->dc);
-    PC_LEAVE(FARTC_OK);
+    PC_LEAVE(ANOTHER_RTC_OK);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1791,16 +1791,16 @@ static void *new_side(int capture, const char *dev)
 
 /* A side of rtc-ma on device `id`, or its default when `id` will not open
  * (deviceFallback). NULL when not even the default opens. */
-static void *open_device(fartc_pc *pc, fartc_device_kind kind, const char *id)
+static void *open_device(another_rtc_pc *pc, another_rtc_device_kind kind, const char *id)
 {
-    int capture = kind == FARTC_DEVICE_CAPTURE;
+    int capture = kind == ANOTHER_RTC_DEVICE_CAPTURE;
     const char *dev = empty(id) ? NULL : id;
     void *h = new_side(capture, dev);
     if (h || !dev) return h;
     h = new_side(capture, NULL);
     if (h) {
         char why[384];
-        snprintf(why, sizeof(why), "the %s device %s does not open", fartc_device_kind_name(kind), id);
+        snprintf(why, sizeof(why), "the %s device %s does not open", another_rtc_device_kind_name(kind), id);
         emit_fallback(pc, kind, id, why);
     }
     return h;
@@ -1808,13 +1808,13 @@ static void *open_device(fartc_pc *pc, fartc_device_kind kind, const char *id)
 
 /* Open, attach, start and level one side at the volume last asked for that
  * kind. 0, or -1 (the device: *why), or -2 (the attach: the track is broken). */
-static int open_side(fartc_pc *pc, fartc_device_kind kind, const char *id, char *why, size_t whylen)
+static int open_side(another_rtc_pc *pc, another_rtc_device_kind kind, const char *id, char *why, size_t whylen)
 {
-    int capture = kind == FARTC_DEVICE_CAPTURE;
+    int capture = kind == ANOTHER_RTC_DEVICE_CAPTURE;
     const char *which = capture ? "capturer" : "player";
     void *h = open_device(pc, kind, id);
     if (!h) {
-        snprintf(why, whylen, "no %s device opens", fartc_device_kind_name(kind));
+        snprintf(why, whylen, "no %s device opens", another_rtc_device_kind_name(kind));
         return -1;
     }
     int rc = capture ? rtcma_capturer_attach(h, pc->audio_tr) : rtcma_player_attach(h, pc->audio_tr);
@@ -1839,19 +1839,19 @@ static int open_side(fartc_pc *pc, fartc_device_kind kind, const char *id, char 
     return 0;
 }
 
-int fartc_attach_audio(fartc_pc *pc, const char *track, const fartc_audio_options *options)
+int another_rtc_attach_audio(another_rtc_pc *pc, const char *track, const another_rtc_audio_options *options)
 {
-    static const fartc_audio_options defaults = FARTC_AUDIO_OPTIONS_INIT;
-    const fartc_audio_options *o = options ? options : &defaults;
-    if (empty(track)) return FARTC_E_INVALID;
+    static const another_rtc_audio_options defaults = ANOTHER_RTC_AUDIO_OPTIONS_INIT;
+    const another_rtc_audio_options *o = options ? options : &defaults;
+    if (empty(track)) return ANOTHER_RTC_E_INVALID;
     PC_ENTER(pc);
-    if (pc->audio) PC_LEAVE(FARTC_OK);
+    if (pc->audio) PC_LEAVE(ANOTHER_RTC_OK);
     int tr = track_find(pc, track);
     if (tr < 0) {
         char why[300];
         snprintf(why, sizeof(why), "no such track: %s", track);
-        emit_error(pc, "attachAudio", why, 1, FARTC_DEVICE_NONE, NULL);
-        PC_LEAVE(FARTC_OK);
+        emit_error(pc, "attachAudio", why, 1, ANOTHER_RTC_DEVICE_NONE, NULL);
+        PC_LEAVE(ANOTHER_RTC_OK);
     }
     pc->audio = 1;
     pc->audio_tr = tr;
@@ -1863,28 +1863,28 @@ int fartc_attach_audio(fartc_pc *pc, const char *track, const fartc_audio_option
     char why[2][128];
     int bad[2] = { 0, 0 };
     for (int i = 0; i < 2; i++) {
-        fartc_device_kind kind = i == 0 ? FARTC_DEVICE_CAPTURE : FARTC_DEVICE_PLAYBACK;
+        another_rtc_device_kind kind = i == 0 ? ANOTHER_RTC_DEVICE_CAPTURE : ANOTHER_RTC_DEVICE_PLAYBACK;
         int rc = open_side(pc, kind, i == 0 ? o->input : o->output, why[i], sizeof(why[i]));
         if (rc == -2) {
             drop_audio(pc);
-            emit_error(pc, "attachAudio", why[i], 1, FARTC_DEVICE_NONE, NULL);
-            PC_LEAVE(FARTC_OK);
+            emit_error(pc, "attachAudio", why[i], 1, ANOTHER_RTC_DEVICE_NONE, NULL);
+            PC_LEAVE(ANOTHER_RTC_OK);
         }
         bad[i] = rc != 0;
     }
     for (int i = 0; i < 2; i++)
         if (bad[i])
             emit_error(pc, "attachAudio", why[i], 0,
-                       i == 0 ? FARTC_DEVICE_CAPTURE : FARTC_DEVICE_PLAYBACK, NULL);
-    PC_LEAVE(FARTC_OK);
+                       i == 0 ? ANOTHER_RTC_DEVICE_CAPTURE : ANOTHER_RTC_DEVICE_PLAYBACK, NULL);
+    PC_LEAVE(ANOTHER_RTC_OK);
 }
 
-int fartc_set_audio_device(fartc_pc *pc, fartc_device_kind kind, const char *id)
+int another_rtc_set_audio_device(another_rtc_pc *pc, another_rtc_device_kind kind, const char *id)
 {
-    if (kind != FARTC_DEVICE_CAPTURE && kind != FARTC_DEVICE_PLAYBACK) return FARTC_E_INVALID;
+    if (kind != ANOTHER_RTC_DEVICE_CAPTURE && kind != ANOTHER_RTC_DEVICE_PLAYBACK) return ANOTHER_RTC_E_INVALID;
     PC_ENTER(pc);
-    if (!pc->audio) PC_LEAVE(FARTC_OK);
-    int capture = kind == FARTC_DEVICE_CAPTURE;
+    if (!pc->audio) PC_LEAVE(ANOTHER_RTC_OK);
+    int capture = kind == ANOTHER_RTC_DEVICE_CAPTURE;
     void *dev = capture ? (void *)pc->cap : (void *)pc->play;
     char why[128];
     int rc;
@@ -1896,22 +1896,22 @@ int fartc_set_audio_device(fartc_pc *pc, fartc_device_kind kind, const char *id)
         rc = capture ? rtcma_capturer_reopen(dev, empty(id) ? NULL : id)
                      : rtcma_player_reopen(dev, empty(id) ? NULL : id);
         snprintf(why, sizeof(why), "the %s device %s does not open",
-                 fartc_device_kind_name(kind), empty(id) ? "(default)" : id);
+                 another_rtc_device_kind_name(kind), empty(id) ? "(default)" : id);
     }
     if (rc != 0) emit_error(pc, "setAudioDevice", why, 0, kind, NULL);
-    PC_LEAVE(FARTC_OK);
+    PC_LEAVE(ANOTHER_RTC_OK);
 }
 
-int fartc_set_audio_volume(fartc_pc *pc, fartc_device_kind kind, float volume)
+int another_rtc_set_audio_volume(another_rtc_pc *pc, another_rtc_device_kind kind, float volume)
 {
-    if (kind != FARTC_DEVICE_CAPTURE && kind != FARTC_DEVICE_PLAYBACK) return FARTC_E_INVALID;
+    if (kind != ANOTHER_RTC_DEVICE_CAPTURE && kind != ANOTHER_RTC_DEVICE_PLAYBACK) return ANOTHER_RTC_E_INVALID;
     PC_ENTER(pc);
-    if (!pc->audio) PC_LEAVE(FARTC_OK);
-    int capture = kind == FARTC_DEVICE_CAPTURE;
+    if (!pc->audio) PC_LEAVE(ANOTHER_RTC_OK);
+    int capture = kind == ANOTHER_RTC_DEVICE_CAPTURE;
     /* Kept for a side not open yet, which open_side levels when it opens. */
     if (capture) pc->vol_cap = volume; else pc->vol_play = volume;
     void *dev = capture ? (void *)pc->cap : (void *)pc->play;
-    if (!dev) PC_LEAVE(FARTC_OK);
+    if (!dev) PC_LEAVE(ANOTHER_RTC_OK);
     /* rtc-ma changes the mixer factor atomically, with no clicks, and
      * refuses an out-of-range or NaN value. */
     int rc = capture ? rtcma_capturer_set_volume(dev, volume) : rtcma_player_set_volume(dev, volume);
@@ -1920,7 +1920,7 @@ int fartc_set_audio_volume(fartc_pc *pc, fartc_device_kind kind, float volume)
         snprintf(why, sizeof(why), "volume %g is not in 0..1", (double)volume);
         emit_error(pc, "setAudioVolume", why, 0, kind, NULL);
     }
-    PC_LEAVE(FARTC_OK);
+    PC_LEAVE(ANOTHER_RTC_OK);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1930,7 +1930,7 @@ int fartc_set_audio_volume(fartc_pc *pc, fartc_device_kind kind, float volume)
 /* Open camera `id` on the sender, else the default, else `keep` (the one
  * it had); deviceFallback when it is not `id` that opened. 0, or -1 with
  * no camera open. */
-static int open_camera(fartc_pc *pc, const char *id, const char *keep)
+static int open_camera(another_rtc_pc *pc, const char *id, const char *keep)
 {
     char why[384];
     const char *got = NULL;
@@ -1943,30 +1943,30 @@ static int open_camera(fartc_pc *pc, const char *id, const char *keep)
     if (!got) return -1;
     if (got != id && !(empty(id) && empty(got))) {
         snprintf(why, sizeof(why), "camera %s does not open", empty(id) ? "(default)" : id);
-        emit_fallback(pc, FARTC_DEVICE_CAMERA, id, why);
+        emit_fallback(pc, ANOTHER_RTC_DEVICE_CAMERA, id, why);
     }
     return 0;
 }
 
 /* Camera -> VP8 -> RTP, the camera also to a preview stream. */
-int fartc_attach_video_sender(fartc_pc *pc, const char *track, const char *device_id)
+int another_rtc_attach_video_sender(another_rtc_pc *pc, const char *track, const char *device_id)
 {
-    if (empty(track)) return FARTC_E_INVALID;
+    if (empty(track)) return ANOTHER_RTC_E_INVALID;
     PC_ENTER(pc);
-    if (pc->no_video) PC_LEAVE(FARTC_E_STATE);
-    if (pc->vsend) PC_LEAVE(FARTC_OK);
+    if (pc->no_video) PC_LEAVE(ANOTHER_RTC_E_STATE);
+    if (pc->vsend) PC_LEAVE(ANOTHER_RTC_OK);
     int tr = track_find(pc, track);
     char why[300];
     if (tr < 0) {
         snprintf(why, sizeof(why), "no such track: %s", track);
-        emit_error(pc, "attachVideoSender", why, 0, FARTC_DEVICE_NONE, NULL);
-        PC_LEAVE(FARTC_OK);
+        emit_error(pc, "attachVideoSender", why, 0, ANOTHER_RTC_DEVICE_NONE, NULL);
+        PC_LEAVE(ANOTHER_RTC_OK);
     }
     int pt;
     if (rtcGetTrackPayloadTypesForCodec(tr, "VP8", &pt, 1) <= 0) {
         snprintf(why, sizeof(why), "no VP8 on track %s", track);
-        emit_error(pc, "attachVideoSender", why, 0, FARTC_DEVICE_NONE, NULL);
-        PC_LEAVE(FARTC_OK);
+        emit_error(pc, "attachVideoSender", why, 0, ANOTHER_RTC_DEVICE_NONE, NULL);
+        PC_LEAVE(ANOTHER_RTC_OK);
     }
     RtcmvSenderConfig c;
     memset(&c, 0, sizeof(c));
@@ -1974,8 +1974,8 @@ int fartc_attach_video_sender(fartc_pc *pc, const char *track, const char *devic
     c.stream_dir = b->frame_dir;
     RtcmvSender *s = FAULT(F_SENDER_NEW) ? NULL : rtcmv_sender_new(&c);
     if (!s) {
-        emit_error(pc, "attachVideoSender", "rtcmv_sender_new failed", 0, FARTC_DEVICE_NONE, NULL);
-        PC_LEAVE(FARTC_OK);
+        emit_error(pc, "attachVideoSender", "rtcmv_sender_new failed", 0, ANOTHER_RTC_DEVICE_NONE, NULL);
+        PC_LEAVE(ANOTHER_RTC_OK);
     }
     pc->vsend = s;
     /* The camera opens before the attach, which opens none of its own then:
@@ -1984,72 +1984,72 @@ int fartc_attach_video_sender(fartc_pc *pc, const char *track, const char *devic
     int cam = open_camera(pc, device_id, NULL);
     rtcmv_sender_attach(s, tr);
     if (cam != 0)
-        emit_error(pc, "attachVideoSender", "no camera opens", 0, FARTC_DEVICE_NONE, NULL);
+        emit_error(pc, "attachVideoSender", "no camera opens", 0, ANOTHER_RTC_DEVICE_NONE, NULL);
     rtcmv_sender_start(s);
     const char *pv = rtcmv_sender_preview_stream(s);
-    if (pv) emit_video_channel(pc, track, FARTC_VIDEO_PREVIEW, tr, pv);
-    PC_LEAVE(FARTC_OK);
+    if (pv) emit_video_channel(pc, track, ANOTHER_RTC_VIDEO_PREVIEW, tr, pv);
+    PC_LEAVE(ANOTHER_RTC_OK);
 }
 
 /* RTP -> VP8 -> I420 into a frame stream the front end connects to. */
-int fartc_attach_video_receiver(fartc_pc *pc, const char *track)
+int another_rtc_attach_video_receiver(another_rtc_pc *pc, const char *track)
 {
-    if (empty(track)) return FARTC_E_INVALID;
+    if (empty(track)) return ANOTHER_RTC_E_INVALID;
     PC_ENTER(pc);
-    if (pc->no_video) PC_LEAVE(FARTC_E_STATE);
-    if (pc->vrecv) PC_LEAVE(FARTC_OK);
+    if (pc->no_video) PC_LEAVE(ANOTHER_RTC_E_STATE);
+    if (pc->vrecv) PC_LEAVE(ANOTHER_RTC_OK);
     int tr = track_find(pc, track);
     char why[300];
     if (tr < 0) {
         snprintf(why, sizeof(why), "no such track: %s", track);
-        emit_error(pc, "attachVideoReceiver", why, 0, FARTC_DEVICE_NONE, NULL);
-        PC_LEAVE(FARTC_OK);
+        emit_error(pc, "attachVideoReceiver", why, 0, ANOTHER_RTC_DEVICE_NONE, NULL);
+        PC_LEAVE(ANOTHER_RTC_OK);
     }
     RtcmvReceiverConfig c = { b->frame_dir };
     RtcmvReceiver *r = FAULT(F_RECV_NEW) ? NULL : rtcmv_receiver_new(&c);
     if (!r || FAULT(F_RECV_ATTACH) || rtcmv_receiver_attach(r, tr) != 0) {
         rtcmv_receiver_destroy(r);
         snprintf(why, sizeof(why), "no receiver on track %s", track);
-        emit_error(pc, "attachVideoReceiver", why, 0, FARTC_DEVICE_NONE, NULL);
-        PC_LEAVE(FARTC_OK);
+        emit_error(pc, "attachVideoReceiver", why, 0, ANOTHER_RTC_DEVICE_NONE, NULL);
+        PC_LEAVE(ANOTHER_RTC_OK);
     }
     rtcmv_receiver_start(r);
     pc->vrecv = r;
-    emit_video_channel(pc, track, FARTC_VIDEO_INCOMING, tr, rtcmv_receiver_stream(r));
-    PC_LEAVE(FARTC_OK);
+    emit_video_channel(pc, track, ANOTHER_RTC_VIDEO_INCOMING, tr, rtcmv_receiver_stream(r));
+    PC_LEAVE(ANOTHER_RTC_OK);
 }
 
-int fartc_set_video_enabled(fartc_pc *pc, int on)
+int another_rtc_set_video_enabled(another_rtc_pc *pc, int on)
 {
     PC_ENTER(pc);
     if (pc->vsend) rtcmv_sender_set_enabled(pc->vsend, on ? 1 : 0);
-    PC_LEAVE(FARTC_OK);
+    PC_LEAVE(ANOTHER_RTC_OK);
 }
 
-int fartc_set_video_device(fartc_pc *pc, const char *id)
+int another_rtc_set_video_device(another_rtc_pc *pc, const char *id)
 {
     PC_ENTER(pc);
-    if (!pc->vsend) PC_LEAVE(FARTC_OK);
+    if (!pc->vsend) PC_LEAVE(ANOTHER_RTC_OK);
     char *keep = pc->vdev ? xstrdup(pc->vdev) : NULL;
-    if (pc->vdev && !keep) PC_LEAVE(FARTC_E_NOMEM);
+    if (pc->vdev && !keep) PC_LEAVE(ANOTHER_RTC_E_NOMEM);
     if (open_camera(pc, id, keep) != 0)
-        emit_error(pc, "setVideoDevice", "no camera opens", 0, FARTC_DEVICE_NONE, NULL);
+        emit_error(pc, "setVideoDevice", "no camera opens", 0, ANOTHER_RTC_DEVICE_NONE, NULL);
     free(keep);
-    PC_LEAVE(FARTC_OK);
+    PC_LEAVE(ANOTHER_RTC_OK);
 }
 
-int fartc_open_preview(fartc_backend *b, const char *name, const char *device_id, void *user)
+int another_rtc_open_preview(another_rtc_backend *b, const char *name, const char *device_id, void *user)
 {
     (void)device_id;
     (void)user;
-    if (!b || empty(name)) return FARTC_E_INVALID;
-    return FARTC_E_UNSUPPORTED;
+    if (!b || empty(name)) return ANOTHER_RTC_E_INVALID;
+    return ANOTHER_RTC_E_UNSUPPORTED;
 }
 
-int fartc_close_preview(fartc_backend *b, const char *name)
+int another_rtc_close_preview(another_rtc_backend *b, const char *name)
 {
-    if (!b || empty(name)) return FARTC_E_INVALID;
-    return FARTC_E_UNSUPPORTED;
+    if (!b || empty(name)) return ANOTHER_RTC_E_INVALID;
+    return ANOTHER_RTC_E_UNSUPPORTED;
 }
 
 /* ------------------------------------------------------------------ */
@@ -2057,14 +2057,14 @@ int fartc_close_preview(fartc_backend *b, const char *name)
 /* ------------------------------------------------------------------ */
 
 /* One allocation: the array, then its strings. */
-typedef struct { fartc_device_kind kind; const char *id; const char *name; int is_default; int facing; } dev_in;
+typedef struct { another_rtc_device_kind kind; const char *id; const char *name; int is_default; int facing; } dev_in;
 
-static int devices_out(const dev_in *in, size_t n, fartc_device **out, size_t *count)
+static int devices_out(const dev_in *in, size_t n, another_rtc_device **out, size_t *count)
 {
-    size_t bytes = n * sizeof(fartc_device) + 1;
+    size_t bytes = n * sizeof(another_rtc_device) + 1;
     for (size_t i = 0; i < n; i++) bytes += strlen(in[i].id) + strlen(in[i].name) + 2;
-    fartc_device *d = xmalloc(bytes);
-    if (!d) return FARTC_E_NOMEM;
+    another_rtc_device *d = xmalloc(bytes);
+    if (!d) return ANOTHER_RTC_E_NOMEM;
     char *p = (char *)(d + n);
     for (size_t i = 0; i < n; i++) {
         d[i].kind = in[i].kind;
@@ -2077,27 +2077,27 @@ static int devices_out(const dev_in *in, size_t n, fartc_device **out, size_t *c
     }
     *out = d;
     *count = n;
-    return FARTC_OK;
+    return ANOTHER_RTC_OK;
 }
 
-int fartc_enumerate_audio_devices(fartc_backend *b, fartc_device **out, size_t *count)
+int another_rtc_enumerate_audio_devices(another_rtc_backend *b, another_rtc_device **out, size_t *count)
 {
-    if (!b || !out || !count) return FARTC_E_INVALID;
+    if (!b || !out || !count) return ANOTHER_RTC_E_INVALID;
     *out = NULL;
     *count = 0;
     RtcmaDeviceList l;
-    if (FAULT(F_ENUM_AUDIO) || rtcma_enumerate_devices(&l) != 0) return FARTC_E_FAILURE;
+    if (FAULT(F_ENUM_AUDIO) || rtcma_enumerate_devices(&l) != 0) return ANOTHER_RTC_E_FAILURE;
     size_t n = (size_t)l.capture_count + (size_t)l.playback_count;
     dev_in *in = xcalloc(n * sizeof(*in) + 1);
-    int rc = FARTC_E_NOMEM;
+    int rc = ANOTHER_RTC_E_NOMEM;
     if (in) {
         size_t k = 0;
         for (int i = 0; i < l.capture_count; i++, k++) {
-            in[k] = (dev_in){ FARTC_DEVICE_CAPTURE, l.capture[i].id ? l.capture[i].id : "",
+            in[k] = (dev_in){ ANOTHER_RTC_DEVICE_CAPTURE, l.capture[i].id ? l.capture[i].id : "",
                               l.capture[i].name, l.capture[i].is_default, 0 };
         }
         for (int i = 0; i < l.playback_count; i++, k++) {
-            in[k] = (dev_in){ FARTC_DEVICE_PLAYBACK, l.playback[i].id ? l.playback[i].id : "",
+            in[k] = (dev_in){ ANOTHER_RTC_DEVICE_PLAYBACK, l.playback[i].id ? l.playback[i].id : "",
                               l.playback[i].name, l.playback[i].is_default, 0 };
         }
         rc = devices_out(in, n, out, count);
@@ -2107,18 +2107,18 @@ int fartc_enumerate_audio_devices(fartc_backend *b, fartc_device **out, size_t *
     return rc;
 }
 
-int fartc_enumerate_cameras(fartc_backend *b, fartc_device **out, size_t *count)
+int another_rtc_enumerate_cameras(another_rtc_backend *b, another_rtc_device **out, size_t *count)
 {
-    if (!b || !out || !count) return FARTC_E_INVALID;
+    if (!b || !out || !count) return ANOTHER_RTC_E_INVALID;
     *out = NULL;
     *count = 0;
     RtcmvCameraList l;
-    if (FAULT(F_ENUM_CAMS) || rtcmv_enumerate_cameras(&l) < 0) return FARTC_E_FAILURE;
+    if (FAULT(F_ENUM_CAMS) || rtcmv_enumerate_cameras(&l) < 0) return ANOTHER_RTC_E_FAILURE;
     dev_in *in = xcalloc((size_t)l.count * sizeof(*in) + 1);
-    int rc = FARTC_E_NOMEM;
+    int rc = ANOTHER_RTC_E_NOMEM;
     if (in) {
         for (int i = 0; i < l.count; i++)
-            in[i] = (dev_in){ FARTC_DEVICE_CAMERA, l.items[i].id ? l.items[i].id : "",
+            in[i] = (dev_in){ ANOTHER_RTC_DEVICE_CAMERA, l.items[i].id ? l.items[i].id : "",
                               l.items[i].name, 0, l.items[i].facing };
         rc = devices_out(in, (size_t)l.count, out, count);
         free(in);
@@ -2131,11 +2131,11 @@ int fartc_enumerate_cameras(fartc_backend *b, fartc_device **out, size_t *count)
 /* Stats                                                                */
 /* ------------------------------------------------------------------ */
 
-int fartc_pc_stats(fartc_pc *pc, fartc_stats *out, size_t size)
+int another_rtc_pc_stats(another_rtc_pc *pc, another_rtc_stats *out, size_t size)
 {
-    if (!out || size == 0) return FARTC_E_INVALID;
+    if (!out || size == 0) return ANOTHER_RTC_E_INVALID;
     PC_ENTER(pc);
-    fartc_stats s;
+    another_rtc_stats s;
     memset(&s, 0, sizeof(s));
     s.connection_state = pc->cs;
     s.gathering_state = pc->gs;
@@ -2162,5 +2162,5 @@ int fartc_pc_stats(fartc_pc *pc, fartc_stats *out, size_t size)
     s.rtp_packets_sent = s.rtp_bytes_sent = -1;
     s.rtp_packets_received = s.rtp_bytes_received = -1;
     memcpy(out, &s, size < sizeof(s) ? size : sizeof(s));
-    PC_LEAVE(FARTC_OK);
+    PC_LEAVE(ANOTHER_RTC_OK);
 }

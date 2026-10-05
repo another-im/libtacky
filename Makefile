@@ -1,4 +1,4 @@
-# fartc -- the in-process media stack: libdatachannel (patched, shared),
+# another-rtc -- the in-process media stack: libdatachannel (patched, shared),
 # Opus and libvpx (fetched by checksum, bundled statically), the audio engine
 # rtc-ma, the video engine rtc-mv and the libdatachannel Tcl binding tcl/,
 # built into three Tcl 9 extensions:
@@ -9,19 +9,19 @@
 #
 # rtc.so's RUNPATH is $ORIGIN and rtcma.so's and rtcmv.so's $ORIGIN/../rtc,
 # so the three directories load from wherever EXT_DIR ends up. libtacky
-# builds them through this file when MEDIA_BACKEND=fartc (README.md).
-# `lib` builds libfartc, the C library of include/fartc.h (the same media
+# builds them through this file when MEDIA_BACKEND=another-rtc (README.md).
+# `lib` builds libanother_rtc, the C library of include/another_rtc.h (the same media
 # backend API, for C and whatever binds C), shared and static, from the same
-# engine trees; `install PREFIX=...` installs it with fartc.h and fartc.pc.
+# engine trees; `install PREFIX=...` installs it with another_rtc.h and another_rtc.pc.
 # win-tcl-ext cross-builds the same three as Windows x64 DLLs (MinGW-w64)
 # into WIN_EXT_DIR/{rtc,rtcma,rtcmv}.
 #
 #   make help        the goals, the variables and where each goal runs
 
-FARTC_DIR   := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
+ANOTHER_RTC_DIR   := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 
 # ---------------------------------------------------------------------------
-# Where make runs (the user, 2026-10-05: "the fartc should be built also in
+# Where make runs (the user, 2026-10-05: "the another-rtc should be built also in
 # containers for anything but mac"), as libtacky's own Makefile does it. On a
 # Linux host, `make <goals>` starts libtacky's build image through
 # docker/run.sh and runs the same goals with the same command-line variables
@@ -33,11 +33,11 @@ FARTC_DIR   := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 # Never from inside a container or a make: libtacky's build calling this
 # make from its own image (LIBTACKY_IN_CONTAINER) or as a sub-make
 # (MAKELEVEL > 0) is already where it should be, and so is every make
-# docker/run.sh starts (FARTC_IN_CONTAINER). Really on the host: help, and
+# docker/run.sh starts (ANOTHER_RTC_IN_CONTAINER). Really on the host: help, and
 # everything on macOS (uname Darwin: a container engine there runs Linux,
 # and the Mac's extensions are the Mac's). HOST=1 runs everything here, for a
 # Linux machine set up to build without containers.
-IN_CONTAINER  := $(or $(FARTC_IN_CONTAINER),$(LIBTACKY_IN_CONTAINER),$(ANOTHERIM_IN_CONTAINER),$(wildcard /.dockerenv),$(wildcard /run/.containerenv))
+IN_CONTAINER  := $(or $(ANOTHER_RTC_IN_CONTAINER),$(LIBTACKY_IN_CONTAINER),$(ANOTHERIM_IN_CONTAINER),$(wildcard /.dockerenv),$(wildcard /run/.containerenv))
 HOST_OS       := $(shell uname -s 2>/dev/null)
 HOST_GOALS    := help
 WINDOWS_GOALS := win-tcl-ext win-libressl win-tclstub win-libdatachannel win-codecs win-verify win-clean
@@ -56,9 +56,9 @@ DELEGATE_VARS := $(strip $(foreach v,$(.VARIABLES),$(if $(filter command line,$(
 $(GOALS): in-container ; @:
 in-container:
 ifneq ($(filter $(WINDOWS_GOALS),$(GOALS)),)
-	@$(FARTC_DIR)/docker/run.sh windows docker/in-image.sh $(GOALS) $(DELEGATE_VARS)
+	@$(ANOTHER_RTC_DIR)/docker/run.sh windows docker/in-image.sh $(GOALS) $(DELEGATE_VARS)
 else
-	@$(FARTC_DIR)/docker/run.sh docker/in-image.sh $(GOALS) $(DELEGATE_VARS)
+	@$(ANOTHER_RTC_DIR)/docker/run.sh docker/in-image.sh $(GOALS) $(DELEGATE_VARS)
 endif
 
 else
@@ -67,7 +67,7 @@ else
 # Every tree is a `?=` a caller may move, made absolute here: cmake and the
 # copy steps run in other directories, and make matches a prerequisite to a
 # rule by its text.
-BUILD_DIR     ?= $(FARTC_DIR)/_build
+BUILD_DIR     ?= $(ANOTHER_RTC_DIR)/_build
 override BUILD_DIR := $(abspath $(BUILD_DIR))
 EXT_DIR       ?= $(BUILD_DIR)/ext
 override EXT_DIR := $(abspath $(EXT_DIR))
@@ -82,7 +82,7 @@ override COV_DIR := $(abspath $(COV_DIR))
 # whose image carries no OpenSSL. Empty (the default on the host): cmake's
 # own find_package(OpenSSL), the system's.
 LIBRESSL_OWN_PREFIX := $(BUILD_DIR)/libressl/prefix
-LIBRESSL_PREFIX ?= $(if $(FARTC_IN_CONTAINER),own)
+LIBRESSL_PREFIX ?= $(if $(ANOTHER_RTC_IN_CONTAINER),own)
 override LIBRESSL_PREFIX := $(if $(filter own,$(LIBRESSL_PREFIX)),$(LIBRESSL_OWN_PREFIX),$(if $(LIBRESSL_PREFIX),$(abspath $(LIBRESSL_PREFIX))))
 # Tcl 9: headers, the stub library and an interpreter for the tests and the
 # generator. The another-im build images name theirs in the environment.
@@ -103,7 +103,7 @@ OFFLINE       ?= $(TCL_OFFLINE)
 # ---- the pinned sources --------------------------------------------------
 # libdatachannel is the submodule third_party/libdatachannel (v0.24.3);
 # Opus and libvpx are release tarballs, fetched by version and checksum.
-LIBDC_SRC     := $(FARTC_DIR)/third_party/libdatachannel
+LIBDC_SRC     := $(ANOTHER_RTC_DIR)/third_party/libdatachannel
 OPUS_VER      := 1.6.1
 OPUS_URL      := https://downloads.xiph.org/releases/opus/opus-$(OPUS_VER).tar.gz
 OPUS_TAR      := $(DL_DIR)/opus-$(OPUS_VER).tar.gz
@@ -122,19 +122,19 @@ LIBRESSL_VER    := 4.3.2
 LIBRESSL_URL    := https://ftp.openbsd.org/pub/OpenBSD/LibreSSL/libressl-$(LIBRESSL_VER).tar.gz
 LIBRESSL_TAR    := $(DL_DIR)/libressl-$(LIBRESSL_VER).tar.gz
 LIBRESSL_SHA256 := edf01aee24c65d69e6a9efcb9d44bcda682ff9d4f3bbbd95e794e1dfa90847b5
-LIBRESSL_PATCHES := $(sort $(wildcard $(FARTC_DIR)/patches/libressl-*.patch))
+LIBRESSL_PATCHES := $(sort $(wildcard $(ANOTHER_RTC_DIR)/patches/libressl-*.patch))
 
 # ---- our sources ---------------------------------------------------------
-RTC_TCL_SRC   := $(FARTC_DIR)/tcl
-RTCMA_SRC     := $(FARTC_DIR)/rtc-ma
-RTCMV_SRC     := $(FARTC_DIR)/rtc-mv
+RTC_TCL_SRC   := $(ANOTHER_RTC_DIR)/tcl
+RTCMA_SRC     := $(ANOTHER_RTC_DIR)/rtc-ma
+RTCMV_SRC     := $(ANOTHER_RTC_DIR)/rtc-mv
 # So an edit rebuilds the extension: cmake's own graph only helps once make
 # has decided to run it at all.
 RTC_TCL_SRCS  := $(wildcard $(RTC_TCL_SRC)/*.c $(RTC_TCL_SRC)/*/*.c $(RTC_TCL_SRC)/*/*.h)
 RTCMA_SRCS    := $(wildcard $(RTCMA_SRC)/*/*.c $(RTCMA_SRC)/*/*.h)
 RTCMV_SRCS    := $(wildcard $(RTCMV_SRC)/*/*.c $(RTCMV_SRC)/*/*.h)
-FARTC_SRCS    := $(FARTC_DIR)/CMakeLists.txt $(wildcard $(FARTC_DIR)/src/*.c $(FARTC_DIR)/include/*.h $(FARTC_DIR)/cmake/*)
-LIBDC_PATCHES := $(sort $(wildcard $(FARTC_DIR)/patches/libdatachannel-*.patch))
+ANOTHER_RTC_SRCS    := $(ANOTHER_RTC_DIR)/CMakeLists.txt $(wildcard $(ANOTHER_RTC_DIR)/src/*.c $(ANOTHER_RTC_DIR)/include/*.h $(ANOTHER_RTC_DIR)/cmake/*)
+LIBDC_PATCHES := $(sort $(wildcard $(ANOTHER_RTC_DIR)/patches/libdatachannel-*.patch))
 
 # ---- the build tree ------------------------------------------------------
 RTC_PREFIX    := $(BUILD_DIR)/prefix
@@ -142,7 +142,7 @@ LIBDC_CONFIG  := $(RTC_PREFIX)/lib/cmake/LibDataChannel/LibDataChannelConfig.cma
 LIBDC_STATIC_PREFIX := $(BUILD_DIR)/static/prefix
 LIBDC_STATIC_CONFIG := $(LIBDC_STATIC_PREFIX)/lib/cmake/LibDataChannel/LibDataChannelConfig.cmake
 LIBDC_BUILD_SRC   := $(BUILD_DIR)/libdatachannel-src
-LIBDC_BUILD_STAMP := $(LIBDC_BUILD_SRC)/.fartc-patched
+LIBDC_BUILD_STAMP := $(LIBDC_BUILD_SRC)/.another-rtc-patched
 OPUS_SRC      := $(BUILD_DIR)/opus-$(OPUS_VER)
 VPX_SRC       := $(BUILD_DIR)/libvpx-$(VPX_VER)
 
@@ -174,13 +174,13 @@ TEST_LDPATH    = LD_LIBRARY_PATH=$(RTC_PREFIX)/lib$(if $(LD_LIBRARY_PATH),:$(LD_
 
 .DEFAULT_GOAL := help
 .PHONY: help sources tcl-ext rtc rtcma rtcmv libdatachannel libdatachannel-static codecs libressl \
-        lib install test test-load test-rtc test-audio test-video test-fartc \
+        lib install test test-load test-rtc test-audio test-video test-another-rtc \
         coverage coverage-build coverage-run coverage-report \
         generate check-generated clean distclean
 
 ## help: this list (always on the host)
 help:
-	@echo "fartc -- libtacky's optional native media backend (MEDIA_BACKEND=fartc)"
+	@echo "another-rtc -- libtacky's optional native media backend (MEDIA_BACKEND=another-rtc)"
 	@echo
 	@echo "where the goals run:"
 	@echo "  Linux host   every goal but help in libtacky's build image libtacky-build:linux"
@@ -214,7 +214,7 @@ help:
 #   $(call fetch,URL,SHA256)
 define fetch
 	@if [ "$(OFFLINE)" = 1 ]; then \
-	    echo "fartc: OFFLINE=1, but $@ is not there: the offline build's sources lack it" >&2; exit 1; fi
+	    echo "another-rtc: OFFLINE=1, but $@ is not there: the offline build's sources lack it" >&2; exit 1; fi
 	mkdir -p $(@D)
 	rm -f $@.part
 	curl -fsSL -o $@.part $(1)
@@ -252,7 +252,7 @@ $(VPX_SRC)/configure: $(VPX_TAR)
 # command rather than a cmake error three directories deep.
 $(LIBDC_SRC)/CMakeLists.txt:
 	@echo "error: $@ is missing: libdatachannel is the submodule third_party/libdatachannel."; \
-	 echo "    git -C $(FARTC_DIR) submodule update --init --recursive third_party/libdatachannel"; \
+	 echo "    git -C $(ANOTHER_RTC_DIR) submodule update --init --recursive third_party/libdatachannel"; \
 	 exit 1
 
 ##
@@ -400,46 +400,46 @@ $(EXT_DIR)/rtcmv/rtcmv.so: $(RTCMV_SRC)/CMakeLists.txt $(RTCMV_SRCS) $(VPX_SRC)/
 	cp $(BUILD_DIR)/rtcmv/tcl/rtcmv.so $(BUILD_DIR)/rtcmv/tcl/pkgIndex.tcl $(EXT_DIR)/rtcmv/
 	touch $@
 
-# ---- libfartc --------------------------------------------------------------
+# ---- libanother_rtc --------------------------------------------------------
 # The CMake project at the top of this repository (CMakeLists.txt) builds
-# include/fartc.h's library from src/fartc.c and the engines' archives, which
+# include/another_rtc.h's library from src/another_rtc.c and the engines' archives, which
 # are rtc-ma's and rtc-mv's own trees' (the ones rtcma.so and rtcmv.so come
 # from, configured the same way), with the Opus and libvpx those bundled.
-#   $(call fartc_configure,TREE,RTCMA_TREE,RTCMV_TREE,EXTRA_CMAKE_ARGS)
-define fartc_configure
-	$(CMAKE_ENV) $(CMAKE) -S $(FARTC_DIR) -B $(1) -G Ninja \
+#   $(call another_rtc_configure,TREE,RTCMA_TREE,RTCMV_TREE,EXTRA_CMAKE_ARGS)
+define another_rtc_configure
+	$(CMAKE_ENV) $(CMAKE) -S $(ANOTHER_RTC_DIR) -B $(1) -G Ninja \
 	    -DCMAKE_PREFIX_PATH=$(RTC_PREFIX) \
-	    -DFARTC_RTCMA_LIBRARY=$(2)/librtcma.a \
-	    -DFARTC_RTCMA_TESTNULL_LIBRARY=$(2)/librtcma_testnull.a \
-	    -DFARTC_OPUS_LIBRARY=$(2)/vendor/lib/libopus.a \
-	    -DFARTC_RTCMV_LIBRARY=$(3)/librtcmv.a \
-	    -DFARTC_VPX_LIBRARY=$(3)/vendor/lib/libvpx.a $(4)
+	    -DANOTHER_RTC_RTCMA_LIBRARY=$(2)/librtcma.a \
+	    -DANOTHER_RTC_RTCMA_TESTNULL_LIBRARY=$(2)/librtcma_testnull.a \
+	    -DANOTHER_RTC_OPUS_LIBRARY=$(2)/vendor/lib/libopus.a \
+	    -DANOTHER_RTC_RTCMV_LIBRARY=$(3)/librtcmv.a \
+	    -DANOTHER_RTC_VPX_LIBRARY=$(3)/vendor/lib/libvpx.a $(4)
 endef
 
 ##
-## lib: libfartc, the C library of include/fartc.h, shared (libfartc.so.1,
+## lib: libanother_rtc, the C library of include/another_rtc.h, shared (libanother_rtc.so.1,
 ##   rtc-ma, rtc-mv, Opus and libvpx inside, linking libdatachannel.so) and
-##   static (libfartc.a, the same objects merged), into BUILD_DIR/fartc
-lib: $(BUILD_DIR)/fartc/libfartc.a
+##   static (libanother_rtc.a, the same objects merged), into BUILD_DIR/another_rtc
+lib: $(BUILD_DIR)/another_rtc/libanother_rtc.a
 
-$(BUILD_DIR)/fartc/libfartc.a: $(FARTC_SRCS) $(EXT_DIR)/rtcma/rtcma.so $(EXT_DIR)/rtcmv/rtcmv.so
+$(BUILD_DIR)/another_rtc/libanother_rtc.a: $(ANOTHER_RTC_SRCS) $(EXT_DIR)/rtcma/rtcma.so $(EXT_DIR)/rtcmv/rtcmv.so
 	$(CMAKE_ENV) $(NINJA) -C $(BUILD_DIR)/rtcma -j $(JOBS) rtcma
 	$(CMAKE_ENV) $(NINJA) -C $(BUILD_DIR)/rtcmv -j $(JOBS) rtcmv
-	$(call fartc_configure,$(BUILD_DIR)/fartc,$(BUILD_DIR)/rtcma,$(BUILD_DIR)/rtcmv,-DCMAKE_BUILD_TYPE=$(BUILD_TYPE))
-	$(CMAKE_ENV) $(NINJA) -C $(BUILD_DIR)/fartc -j $(JOBS) fartc fartc_static
+	$(call another_rtc_configure,$(BUILD_DIR)/another_rtc,$(BUILD_DIR)/rtcma,$(BUILD_DIR)/rtcmv,-DCMAKE_BUILD_TYPE=$(BUILD_TYPE))
+	$(CMAKE_ENV) $(NINJA) -C $(BUILD_DIR)/another_rtc -j $(JOBS) another_rtc another_rtc_static
 	touch $@
 
-## install: libfartc.so*, libfartc.a, the libdatachannel.so* they link,
-##   include/fartc.h and lib/pkgconfig/fartc.pc into PREFIX (in the container
+## install: libanother_rtc.so*, libanother_rtc.a, the libdatachannel.so* they link,
+##   include/another_rtc.h and lib/pkgconfig/another_rtc.pc into PREFIX (in the container
 ##   only this checkout is mounted: a PREFIX under it, or HOST=1)
 PREFIX ?= /usr/local
 install: lib
-	$(CMAKE) --install $(BUILD_DIR)/fartc --prefix $(abspath $(PREFIX))
+	$(CMAKE) --install $(BUILD_DIR)/another_rtc --prefix $(abspath $(PREFIX))
 
 # ---- tests ---------------------------------------------------------------
 ##
 ## test: everything below, against the trees tcl-ext configured
-test: test-load test-rtc test-audio test-video test-fartc
+test: test-load test-rtc test-audio test-video test-another-rtc
 
 ## test-load: the three extensions load from EXT_DIR under TCLSH9, rtcma
 ##   enumerates audio devices and rtcmv cameras (a machine may have none)
@@ -483,15 +483,15 @@ test-video: rtcmv
 	$(CMAKE_ENV) $(NINJA) -C $(BUILD_DIR)/rtcmv -j $(JOBS)
 	$(TEST_LDPATH) RTCMV_CAMERA=test $(CTEST) --test-dir $(BUILD_DIR)/rtcmv --output-on-failure -j $(JOBS)
 
-## test-fartc: libfartc's C tests: test_fartc (a loopback call between two
+## test-another-rtc: libanother_rtc's C tests: test_another_rtc (a loopback call between two
 ##   backends in one process on rtc-ma's null backend and rtc-mv's test
-##   camera, the data channel, every error path) and test_fartc_shared
-##   (the shared library through fartc.h alone)
-test-fartc: lib
+##   camera, the data channel, every error path) and test_another_rtc_shared
+##   (the shared library through another_rtc.h alone)
+test-another-rtc: lib
 	$(CMAKE_ENV) $(CMAKE) -S $(RTCMA_SRC) -B $(BUILD_DIR)/rtcma -DRTCMA_TEST_NULL_BACKEND=ON $(TCLSH_CMAKE)
 	$(CMAKE_ENV) $(NINJA) -C $(BUILD_DIR)/rtcma -j $(JOBS) rtcma_testnull
-	$(CMAKE_ENV) $(NINJA) -C $(BUILD_DIR)/fartc -j $(JOBS)
-	$(TEST_LDPATH) $(CTEST) --test-dir $(BUILD_DIR)/fartc --output-on-failure -j $(JOBS)
+	$(CMAKE_ENV) $(NINJA) -C $(BUILD_DIR)/another_rtc -j $(JOBS)
+	$(TEST_LDPATH) $(CTEST) --test-dir $(BUILD_DIR)/another_rtc --output-on-failure -j $(JOBS)
 
 # ---- coverage ------------------------------------------------------------
 # Our C (rtc-ma, rtc-mv and the rtc binding), each configured as tcl-ext
@@ -510,7 +510,7 @@ test-fartc: lib
 # lines no object ran to COV_DIR/c/media-<tree>.missed), and
 # tools/coverage-report.py prints the per-file table.
 COV_MEDIA       := $(COV_DIR)/media
-COV_MEDIA_TREES := rtc rtcma rtcmv fartc
+COV_MEDIA_TREES := rtc rtcma rtcmv another_rtc
 COV_CMAKE := -G Ninja -DCMAKE_BUILD_TYPE=Release \
     '-DCMAKE_C_FLAGS_RELEASE=-O0 -g -DNDEBUG' -DCMAKE_C_FLAGS=--coverage \
     -DCMAKE_EXE_LINKER_FLAGS=--coverage -DCMAKE_MODULE_LINKER_FLAGS=--coverage \
@@ -540,7 +540,7 @@ coverage-build: $(LIBDC_CONFIG) $(OPUS_SRC)/CMakeLists.txt $(VPX_SRC)/configure
 	    -DRTCMV_LIBVPX_TARGET=$(VPX_TARGET) \
 	    -DRTCMV_TCL_INCLUDE_DIR=$(TCL9_INCLUDE) -DRTCMV_TCL_STUB_LIBRARY=$(TCL9_STUB) \
 	    '-DCMAKE_INSTALL_RPATH=$$ORIGIN/../rtc'
-	$(call fartc_configure,$(COV_MEDIA)/fartc,$(COV_MEDIA)/rtcma,$(COV_MEDIA)/rtcmv,$(COV_CMAKE))
+	$(call another_rtc_configure,$(COV_MEDIA)/another_rtc,$(COV_MEDIA)/rtcma,$(COV_MEDIA)/rtcmv,$(COV_CMAKE))
 	for t in $(COV_MEDIA_TREES); do $(CMAKE_ENV) $(NINJA) -C $(COV_MEDIA)/$$t -j $(JOBS) || exit 1; done
 	rm -rf $(COV_DIR)/ext/rtc $(COV_DIR)/ext/rtcma $(COV_DIR)/ext/rtcmv
 	mkdir -p $(COV_DIR)/ext/rtc $(COV_DIR)/ext/rtcma $(COV_DIR)/ext/rtcmv
@@ -560,8 +560,8 @@ coverage-run:
 	    || echo "coverage: rtcma ctest failed (above)"
 	cd $(COV_MEDIA) && $(TEST_LDPATH) RTCMV_CAMERA=test $(CTEST) --test-dir $(COV_MEDIA)/rtcmv --output-on-failure -j $(JOBS) \
 	    || echo "coverage: rtcmv ctest failed (above)"
-	cd $(COV_MEDIA) && $(TEST_LDPATH) $(CTEST) --test-dir $(COV_MEDIA)/fartc --output-on-failure -j $(JOBS) \
-	    || echo "coverage: fartc ctest failed (above)"
+	cd $(COV_MEDIA) && $(TEST_LDPATH) $(CTEST) --test-dir $(COV_MEDIA)/another_rtc --output-on-failure -j $(JOBS) \
+	    || echo "coverage: another-rtc ctest failed (above)"
 	-$(call load_check,$(COV_DIR)/ext)
 
 ## coverage-report: gcov into COV_DIR/c/media-{rtc,rtcma,rtcmv}.gcov.txt and
@@ -573,9 +573,9 @@ coverage-report:
 	    ( cd $(COV_MEDIA)/gcov-$$t && find $(COV_MEDIA)/$$t -name '*.gcno' -not -path '*_static.dir/*' \
 	        -not -path '*/_opus/*' -not -path '*/_vpx/*' | sort | xargs $(GCOV) -p ) \
 	      > $(COV_DIR)/c/media-$$t.gcov.txt 2>&1 || exit 1; \
-	    $(PYTHON3) $(FARTC_DIR)/tools/gcov-union.py $(COV_DIR)/c/media-$$t.gcov.txt $(COV_MEDIA)/gcov-$$t || exit 1; \
+	    $(PYTHON3) $(ANOTHER_RTC_DIR)/tools/gcov-union.py $(COV_DIR)/c/media-$$t.gcov.txt $(COV_MEDIA)/gcov-$$t || exit 1; \
 	done
-	$(PYTHON3) $(FARTC_DIR)/tools/coverage-report.py --root $(FARTC_DIR) $(addprefix $(COV_DIR)/c/media-,$(addsuffix .gcov.txt,$(COV_MEDIA_TREES)))
+	$(PYTHON3) $(ANOTHER_RTC_DIR)/tools/coverage-report.py --root $(ANOTHER_RTC_DIR) $(addprefix $(COV_DIR)/c/media-,$(addsuffix .gcov.txt,$(COV_MEDIA_TREES)))
 
 # ---- the binding's generator ---------------------------------------------
 # tcl/tools/gen.tcl writes tcl/tcl/rtc_generated.{c,h} from libdatachannel's
@@ -674,10 +674,10 @@ W_SSL_CMAKE    := -DOPENSSL_ROOT_DIR=$(W_PREFIX) -DOPENSSL_USE_STATIC_LIBS=TRUE 
 # triple and sysroot fixed inside, so ExternalProject sub-builds that forward
 # only CMAKE_TOOLCHAIN_FILE find the same headers. Rewritten when this
 # Makefile changes.
-$(W_TOOLCHAIN): $(FARTC_DIR)/Makefile
+$(W_TOOLCHAIN): $(ANOTHER_RTC_DIR)/Makefile
 	mkdir -p $(@D)
 	printf '%s\n' \
-	  '# Generated by fartc/Makefile: the MinGW-w64 cross toolchain.' \
+	  '# Generated by another-rtc/Makefile: the MinGW-w64 cross toolchain.' \
 	  'set(CMAKE_SYSTEM_NAME Windows)' \
 	  'set(CMAKE_SYSTEM_PROCESSOR x86_64)' \
 	  'set(CMAKE_C_COMPILER $(WIN_TRIPLE)-gcc)' \
@@ -691,7 +691,7 @@ $(W_TOOLCHAIN): $(FARTC_DIR)/Makefile
 
 define W_CHECK_MINGW
 	@command -v $(WIN_TRIPLE)-gcc >/dev/null 2>&1 || { \
-	  echo "fartc: no MinGW compiler ($(WIN_TRIPLE)-gcc) on PATH: the win-* goals"; \
+	  echo "another-rtc: no MinGW compiler ($(WIN_TRIPLE)-gcc) on PATH: the win-* goals"; \
 	  echo "  run in libtacky's windows image (make win-tcl-ext from a Linux host)"; exit 1; }
 endef
 
@@ -829,7 +829,7 @@ win-clean:
 ##   (the own LibreSSL's too) and the installed extensions (not DL_DIR's
 ##   tarballs, nor WIN_BUILD_DIR: win-clean)
 clean:
-	rm -rf $(BUILD_DIR)/rtc $(BUILD_DIR)/rtcma $(BUILD_DIR)/rtcmv $(BUILD_DIR)/fartc \
+	rm -rf $(BUILD_DIR)/rtc $(BUILD_DIR)/rtcma $(BUILD_DIR)/rtcmv $(BUILD_DIR)/another_rtc \
 	       $(BUILD_DIR)/libdatachannel $(BUILD_DIR)/static $(LIBDC_BUILD_SRC) $(RTC_PREFIX) \
 	       $(OPUS_SRC) $(VPX_SRC) $(COV_MEDIA) $(BUILD_DIR)/libressl \
 	       $(EXT_DIR)/rtc $(EXT_DIR)/rtcma $(EXT_DIR)/rtcmv

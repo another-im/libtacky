@@ -1,4 +1,4 @@
-# cmake -DOUT=libfartc.a -DLIST=<file> -DAR=<ar> [-DAPPLE=1] -P merge-archive.cmake
+# cmake -DOUT=libanother_rtc.a -DLIST=<file> -DAR=<ar> [-DAPPLE=1] -P merge-archive.cmake
 #
 # One static archive out of the objects and archives LIST names, one per
 # line: GNU ar's MRI script (ADDMOD an object, ADDLIB an archive's every

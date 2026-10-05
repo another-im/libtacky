@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# fartc's build and tests inside libtacky's build image (docker/run.sh
+# another-rtc's build and tests inside libtacky's build image (docker/run.sh
 # docker/in-image.sh, or docker/run.sh windows docker/in-image.sh). The build
 # tree is _build/<profile>/ (linux or windows, as docker/run.sh says), so a
 # container run never meets a host build's objects in the same checkout; the
@@ -13,7 +13,7 @@
 #   docker/run.sh windows docker/in-image.sh win-tcl-ext   the Windows DLLs
 set -euo pipefail
 
-profile=${FARTC_PROFILE:-linux}
+profile=${ANOTHER_RTC_PROFILE:-linux}
 build=/src/_build/$profile
 mkdir -p "$build"
 export CCACHE_DIR=/src/_build/.ccache

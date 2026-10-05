@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The per-file line coverage table of fartc's own C, from gcov's output.
+"""The per-file line coverage table of another-rtc's own C, from gcov's output.
 
     python3 tools/coverage-report.py [--root DIR] [--all] GCOV_TXT...
 
@@ -11,7 +11,7 @@ prints, for every source it read, a block
     File '/path/to/source.c'
     Lines executed:93.51% of 1191
 
-and this prints one row per library source of ours -- src/*.c (libfartc),
+and this prints one row per library source of ours -- src/*.c (libanother_rtc),
 rtc-ma/src/*.c, rtc-ma/tcl/*.c, the same two of rtc-mv/ and tcl/tcl/*.c,
 under the repository root (--root, default the directory above this script) -- with
 its lines, the lines run and the percentage, a total per tree and one over

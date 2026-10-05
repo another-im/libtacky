@@ -1,6 +1,6 @@
-# fartc (fucking awesome rtc)
+# another-rtc
 
-The name is what it sounds like: we fart on WebRTC ☺
+Formerly fartc (fucking awesome rtc): the name is what it sounded like, we fart on WebRTC ☺
 
 The in-process media stack of libtacky: calls and direct files over
 [libdatachannel](https://libdatachannel.org/) (ICE, DTLS-SRTP, SCTP), with
@@ -8,10 +8,10 @@ an audio engine of our own (miniaudio, Opus, a jitter buffer) and a video
 engine of our own (V4L2 camera, VP8 over libvpx, a frame stream the front
 end reads), each bound to Tcl 9.
 
-fartc is libtacky's **optional native media backend**, chosen at build time
-with `MEDIA_BACKEND=fartc`. The alternative is the **bundled webrtc
+another-rtc is libtacky's **optional native media backend**, chosen at build time
+with `MEDIA_BACKEND=another-rtc`. The alternative is the **bundled webrtc
 backend** (libwebrtc whole, from a pinned prebuilt, in libtacky's
-`tacky-media/webrtc`), which stays in libtacky; libtacky builds fartc
+`tacky-media/webrtc`), which stays in libtacky; libtacky builds another-rtc
 through this repository's Makefile and loads the three extensions below
 through `lib/tackymedia/media_datachannel.tcl`, unchanged.
 
@@ -19,8 +19,8 @@ Until 2026-10-05 this was `tacky-media/` in libtacky (and before 2026-09-29
 the repository another-rtc); its history came along with `git subtree
 split`.
 
-The same stack is also a C library, **libfartc**, behind
-[`include/fartc.h`](include/fartc.h): libtacky's media backend API in C, for
+The same stack is also a C library, **libanother_rtc**, behind
+[`include/another_rtc.h`](include/another_rtc.h): libtacky's media backend API in C, for
 programs outside tacky and anything that binds C (below, "C API").
 
 ## What it builds
@@ -50,107 +50,107 @@ first. rtc-mv has no Windows camera backend yet (receive-only, as in
 libtacky's Windows archive). They are built and checked (`win-verify`: PE32+
 x86-64, the imports) but not run here: there is no Windows in the image.
 
-## C API (fartc.h)
+## C API (another_rtc.h)
 
-`include/fartc.h` is libtacky's media backend API -- the contract of
+`include/another_rtc.h` is libtacky's media backend API -- the contract of
 `lib/tackymedia/media.tcl`, RTCPeerConnection-shaped -- as one C11 header,
-and `libfartc` (`make lib`) implements it over this repository's engines:
+and `libanother_rtc` (`make lib`) implements it over this repository's engines:
 libdatachannel's C API for peers, tracks and data channels, rtc-ma for audio
 devices, Opus and jitter, rtc-mv for the camera, VP8 and frame streams. It is
-`lib/tackymedia/media_fartc.tcl` (libtacky's Tcl adapter over the three
+`lib/tackymedia/media_another_rtc.tcl` (libtacky's Tcl adapter over the three
 extensions) in C: the same m-lines and payload types, the same pre-added
 tracks for a multi-line offer, the same device fallback, the same data
 channel pacing and teardown order. There is no Tcl in it. libtacky's webrtc
 backend (libwebrtc, `tacky-media/webrtc` in libtacky) implements the same
 header, so a host links either and calls the same functions; what one backend
-cannot do answers `FARTC_E_UNSUPPORTED` and its capability bit is 0. The Tcl
+cannot do answers `ANOTHER_RTC_E_UNSUPPORTED` and its capability bit is 0. The Tcl
 packages here stay as they are; rebinding them (and libtacky's adapters) onto
-fartc.h is what makes the header usable from Tcl too, and is the next step.
+another_rtc.h is what makes the header usable from Tcl too, and is the next step.
 
 media.tcl's commands are its functions, one each:
 
-| media.tcl | fartc.h | fartc |
+| media.tcl | another_rtc.h | another-rtc |
 |---|---|---|
-| `open -frame-dir`, `close` | `fartc_open` (`fartc_config`), `fartc_close` | yes |
-| `capabilities`, `capability` | `fartc_capabilities`, `fartc_capability` | `sharedCapture`, `iceRestart`, `preview` are 0 |
-| `codecs`, `payloadTypes` | `fartc_codecs`, `fartc_payload_types` | opus / vp8; 111 opus/48000/2, 96 VP8/90000 |
-| `createPeer -ice-servers -data`, `closePeer` | `fartc_create_peer` (`fartc_peer_config`), `fartc_close_peer` | yes |
-| `addTrack -kind -direction` | `fartc_add_track` | yes |
-| `setLocalDescription`, `setRemoteDescription`, `addRemoteCandidate` | `fartc_set_local_description`, `fartc_set_remote_description`, `fartc_add_remote_candidate` | yes (autoAnswer, trickle) |
-| `openDataChannel`, `sendData`, `closeData` | `fartc_open_data_channel`, `fartc_send_data`, `fartc_close_data`, and `fartc_buffered_amount` | yes |
-| `attachAudio`, `setAudioDevice`, `setAudioVolume` | `fartc_attach_audio`, `fartc_set_audio_device`, `fartc_set_audio_volume` | yes |
-| `attachVideoSender`, `attachVideoReceiver`, `setVideoEnabled`, `setVideoDevice` | `fartc_attach_video_sender`, `fartc_attach_video_receiver`, `fartc_set_video_enabled`, `fartc_set_video_device` | yes (a camera per pc) |
-| `openPreview`, `closePreview` | `fartc_open_preview`, `fartc_close_preview` | `FARTC_E_UNSUPPORTED`: no camera shared by every pc |
-| `enumerateAudioDevices`, `enumerateCameras` | `fartc_enumerate_audio_devices`, `fartc_enumerate_cameras` | yes, synchronous (`fartc_free`) |
-| `status`, the test hooks' stats | `fartc_status_get`, `fartc_pc_stats` | RTP counters -1 |
+| `open -frame-dir`, `close` | `another_rtc_open` (`another_rtc_config`), `another_rtc_close` | yes |
+| `capabilities`, `capability` | `another_rtc_capabilities`, `another_rtc_capability` | `sharedCapture`, `iceRestart`, `preview` are 0 |
+| `codecs`, `payloadTypes` | `another_rtc_codecs`, `another_rtc_payload_types` | opus / vp8; 111 opus/48000/2, 96 VP8/90000 |
+| `createPeer -ice-servers -data`, `closePeer` | `another_rtc_create_peer` (`another_rtc_peer_config`), `another_rtc_close_peer` | yes |
+| `addTrack -kind -direction` | `another_rtc_add_track` | yes |
+| `setLocalDescription`, `setRemoteDescription`, `addRemoteCandidate` | `another_rtc_set_local_description`, `another_rtc_set_remote_description`, `another_rtc_add_remote_candidate` | yes (autoAnswer, trickle) |
+| `openDataChannel`, `sendData`, `closeData` | `another_rtc_open_data_channel`, `another_rtc_send_data`, `another_rtc_close_data`, and `another_rtc_buffered_amount` | yes |
+| `attachAudio`, `setAudioDevice`, `setAudioVolume` | `another_rtc_attach_audio`, `another_rtc_set_audio_device`, `another_rtc_set_audio_volume` | yes |
+| `attachVideoSender`, `attachVideoReceiver`, `setVideoEnabled`, `setVideoDevice` | `another_rtc_attach_video_sender`, `another_rtc_attach_video_receiver`, `another_rtc_set_video_enabled`, `another_rtc_set_video_device` | yes (a camera per pc) |
+| `openPreview`, `closePreview` | `another_rtc_open_preview`, `another_rtc_close_preview` | `ANOTHER_RTC_E_UNSUPPORTED`: no camera shared by every pc |
+| `enumerateAudioDevices`, `enumerateCameras` | `another_rtc_enumerate_audio_devices`, `another_rtc_enumerate_cameras` | yes, synchronous (`another_rtc_free`) |
+| `status`, the test hooks' stats | `another_rtc_status_get`, `another_rtc_pc_stats` | RTP counters -1 |
 
-**Events and threads.** Every call returns at once with `FARTC_OK` or a
-negative `FARTC_E_*` and never blocks on the network; a negative return is a
+**Events and threads.** Every call returns at once with `ANOTHER_RTC_OK` or a
+negative `ANOTHER_RTC_E_*` and never blocks on the network; a negative return is a
 refusal (a NULL or closed pc, a bad argument, out of turn) with nothing
 queued. The outcome comes as events: one callback per backend, given to
-`fartc_open`, receives a `fartc_event` per media.tcl event dict
+`another_rtc_open`, receives a `another_rtc_event` per media.tcl event dict
 (`localDescription`, `iceCandidate`, `gatheringState`, `connectionState`,
 `track`, `videoChannel`, `deviceFallback`, `error`, `dataChannel`,
 `dataMessage`, `dataLow`), its strings valid during the call. By default
-events are delivered only on the thread that calls `fartc_poll(b,
+events are delivered only on the thread that calls `another_rtc_poll(b,
 timeout_ms)` -- libdatachannel's, rtc-ma's and rtc-mv's threads only queue --
 so a single-threaded host (every host of libtacky is one at this boundary)
-polls, or waits on `fartc_poll_fd` in its own loop and polls when it is
-readable. With `FARTC_FLAG_EVENT_THREAD` fartc delivers from a thread of its
+polls, or waits on `another_rtc_poll_fd` in its own loop and polls when it is
+readable. With `ANOTHER_RTC_FLAG_EVENT_THREAD` another-rtc delivers from a thread of its
 own instead. Calls may come from any thread and from inside the callback;
-after `fartc_close_peer` returns no event of that pc is delivered. The log
-(libdatachannel's, rtc-ma's, rtc-mv's and fartc's lines) goes to a callback
+after `another_rtc_close_peer` returns no event of that pc is delivered. The log
+(libdatachannel's, rtc-ma's, rtc-mv's and another-rtc's lines) goes to a callback
 of its own, from any thread.
 
 **An offer:**
 
 ```c
-#include <fartc.h>
+#include <another_rtc.h>
 #include <stdio.h>
 
-static void on_event(void *user, const fartc_event *ev)
+static void on_event(void *user, const another_rtc_event *ev)
 {
     (void)user;
     switch (ev->type) {
-    case FARTC_EV_LOCAL_DESCRIPTION:   /* send it to the peer */
+    case ANOTHER_RTC_EV_LOCAL_DESCRIPTION:   /* send it to the peer */
         printf("%s: %s\n%s", ev->pc, ev->u.local_description.sdp_type, ev->u.local_description.sdp);
         break;
-    case FARTC_EV_ICE_CANDIDATE:       /* and each candidate */
+    case ANOTHER_RTC_EV_ICE_CANDIDATE:       /* and each candidate */
         printf("%s: a=%s (mid %s)\n", ev->pc, ev->u.ice_candidate.candidate, ev->u.ice_candidate.mid);
         break;
     default:
-        printf("%s: %s\n", ev->pc, fartc_event_type_name(ev->type));
+        printf("%s: %s\n", ev->pc, another_rtc_event_type_name(ev->type));
     }
 }
 
 int main(void)
 {
-    fartc_config cfg = { .abi = FARTC_ABI_VERSION, .on_event = on_event };
-    fartc_backend *b;
-    if (fartc_open(&cfg, &b) != FARTC_OK) return 1;
+    another_rtc_config cfg = { .abi = ANOTHER_RTC_ABI_VERSION, .on_event = on_event };
+    another_rtc_backend *b;
+    if (another_rtc_open(&cfg, &b) != ANOTHER_RTC_OK) return 1;
     const char *stun[] = { "stun:stun.l.google.com:19302" };
-    fartc_peer_config pcfg = { .ice_servers = stun, .ice_server_count = 1 };
-    fartc_pc *pc;
-    fartc_create_peer(b, "call-1", &pcfg, &pc);
-    fartc_add_track(pc, "mic", FARTC_AUDIO, FARTC_SENDRECV);
-    fartc_attach_audio(pc, "mic", NULL);          /* the default mic and speaker */
-    fartc_set_local_description(pc, NULL, "offer");
-    for (int i = 0; i < 30; i++) fartc_poll(b, 100);   /* 3 s of events, here */
-    fartc_close(b);
+    another_rtc_peer_config pcfg = { .ice_servers = stun, .ice_server_count = 1 };
+    another_rtc_pc *pc;
+    another_rtc_create_peer(b, "call-1", &pcfg, &pc);
+    another_rtc_add_track(pc, "mic", ANOTHER_RTC_AUDIO, ANOTHER_RTC_SENDRECV);
+    another_rtc_attach_audio(pc, "mic", NULL);          /* the default mic and speaker */
+    another_rtc_set_local_description(pc, NULL, "offer");
+    for (int i = 0; i < 30; i++) another_rtc_poll(b, 100);   /* 3 s of events, here */
+    another_rtc_close(b);
     return 0;
 }
 ```
 
-**Linking.** `make install PREFIX=<dir>` installs `lib/libfartc.so.1` (rtc-ma,
-rtc-mv, Opus and libvpx inside, only `fartc_*` exported, RUNPATH `$ORIGIN`),
-`lib/libfartc.a` (the same objects in one archive), the patched
-`libdatachannel.so*` both link, `include/fartc.h` and
-`lib/pkgconfig/fartc.pc` (relocatable: its prefix is the file's own place):
+**Linking.** `make install PREFIX=<dir>` installs `lib/libanother_rtc.so.1` (rtc-ma,
+rtc-mv, Opus and libvpx inside, only `another_rtc_*` exported, RUNPATH `$ORIGIN`),
+`lib/libanother_rtc.a` (the same objects in one archive), the patched
+`libdatachannel.so*` both link, `include/another_rtc.h` and
+`lib/pkgconfig/another_rtc.pc` (relocatable: its prefix is the file's own place):
 
 ```sh
 export PKG_CONFIG_PATH=<dir>/lib/pkgconfig
-cc offer.c $(pkg-config --cflags --libs fartc) -Wl,-rpath,$(pkg-config --variable=libdir fartc)
-cc offer.c $(pkg-config --cflags fartc) <dir>/lib/libfartc.a $(pkg-config --static --libs-only-L fartc) \
+cc offer.c $(pkg-config --cflags --libs another_rtc) -Wl,-rpath,$(pkg-config --variable=libdir another_rtc)
+cc offer.c $(pkg-config --cflags another_rtc) <dir>/lib/libanother_rtc.a $(pkg-config --static --libs-only-L another_rtc) \
    -ldatachannel -lpthread -ldl -lm      # static: libdatachannel stays shared
 ```
 
@@ -158,31 +158,31 @@ On a Linux host `make install` runs in the container, where only this
 checkout is mounted: give a `PREFIX` inside it (e.g. `_build/linux/stage`)
 and copy from there, or install with `HOST=1` on a machine set up to build.
 
-**Versioning.** `FARTC_ABI_MAJOR` changes with any incompatible change (a
+**Versioning.** `ANOTHER_RTC_ABI_MAJOR` changes with any incompatible change (a
 function, a struct layout, an enum value, a meaning) and is the soname
-(`libfartc.so.1`); `FARTC_ABI_MINOR` grows with additions only (a function, an
+(`libanother_rtc.so.1`); `ANOTHER_RTC_ABI_MINOR` grows with additions only (a function, an
 enum value, a field at the end of a struct passed with its size). A program
-built against x.y runs on any x.z with z >= y: it puts `FARTC_ABI_VERSION`
-in `fartc_config.abi`, and `fartc_open` refuses another major or a later
-minor with `FARTC_E_VERSION`. `fartc_abi_version()` says what the library
+built against x.y runs on any x.z with z >= y: it puts `ANOTHER_RTC_ABI_VERSION`
+in `another_rtc_config.abi`, and `another_rtc_open` refuses another major or a later
+minor with `ANOTHER_RTC_E_VERSION`. `another_rtc_abi_version()` says what the library
 has. The library's version is the ABI's (`1.0.0`).
 
-**Tests.** `make test-fartc` (part of `make test`) runs `tests/test_fartc.c`
+**Tests.** `make test-another-rtc` (part of `make test`) runs `tests/test_another_rtc.c`
 -- two backends in one process on rtc-ma's null backend and rtc-mv's test
 camera: a loopback call (offer/answer and trickle ICE through the events,
 audio both ways, video one way read back off the frame stream), a data
 channel round trip, devices and `deviceFallback`, every refusal and error
-event, close in every order -- and `tests/test_fartc_shared.c`, the shared
-library through fartc.h alone. `make coverage` counts `src/fartc.c` with the
+event, close in every order -- and `tests/test_another_rtc_shared.c`, the shared
+library through another_rtc.h alone. `make coverage` counts `src/another_rtc.c` with the
 engines.
 
 ## Layout
 
 | path | what |
 |---|---|
-| `include/fartc.h`, `src/fartc.c` | the C API and libfartc (above) |
-| `CMakeLists.txt`, `cmake/` | libfartc's CMake project (`make lib` configures it), its archive merge and `fartc.pc` |
-| `tests/` | libfartc's tests |
+| `include/another_rtc.h`, `src/another_rtc.c` | the C API and libanother_rtc (above) |
+| `CMakeLists.txt`, `cmake/` | libanother_rtc's CMake project (`make lib` configures it), its archive merge and `another_rtc.pc` |
+| `tests/` | libanother_rtc's tests |
 | `rtc-ma/` | the audio engine (C library `rtcma`) and its Tcl binding `rtc-ma/tcl` |
 | `rtc-mv/` | the video engine (C library `rtcmv`), its Tcl binding `rtc-mv/tcl` and Tk viewer |
 | `tcl/` | the libdatachannel binding `rtc`: a CMake project, its generator `tcl/tools/gen.tcl`, its tcltest suites `tcl/tests` |
@@ -203,8 +203,8 @@ engines.
 plog, json). A fresh clone:
 
 ```sh
-git clone <fartc>
-git -C fartc submodule update --init --recursive --depth 1
+git clone <another-rtc>
+git -C another-rtc submodule update --init --recursive --depth 1
 ```
 
 The build never writes into it: `make` hard-links it into
@@ -225,7 +225,7 @@ media section (`rtcGetTrackPayloadTypesForCodec`, `rtcGetSsrcsForTrack`,
 only what is marked, so `rtcma.dll` could not link against
 `libdatachannel.dll` without it.
 
-`patches/libressl-dtls-no-query-mtu.patch` (libtacky's, applied when fartc
+`patches/libressl-dtls-no-query-mtu.patch` (libtacky's, applied when another-rtc
 builds LibreSSL itself: `make libressl` and `win-libressl`): LibreSSL 4.3.2
 cut the DTLS MTU to the BIO's fallback (0 under libdatachannel) after two
 unanswered retransmissions even with `SSL_OP_NO_QUERY_MTU`, and the third
@@ -233,7 +233,7 @@ one aborted the process.
 
 Every `patches/libdatachannel-*.patch` is applied, in name order, to the
 hard-linked copy (`patch` replaces a file rather than writing through the
-link). The stamp `BUILD_DIR/libdatachannel-src/.fartc-patched` is made
+link). The stamp `BUILD_DIR/libdatachannel-src/.another-rtc-patched` is made
 only once every patch applied, so a failed or partial patch leaves nothing
 make would take as up to date; a new or changed patch rebuilds the copy and
 starts libdatachannel's cmake trees afresh.
@@ -269,8 +269,8 @@ Where `make` runs depends on the machine, as in libtacky:
 ```sh
 make                   # help: the goals, the variables, and where each goal runs
 make tcl-ext           # Linux: in libtacky-build:linux, into _build/linux/ext
-make test              # rtc 2/2, rtc-ma 11/11, rtc-mv 21/21, fartc 2/2 ctest suites and the load check
-make lib               # libfartc.so.1 and libfartc.a into _build/linux/fartc
+make test              # rtc 2/2, rtc-ma 11/11, rtc-mv 21/21, another-rtc 2/2 ctest suites and the load check
+make lib               # libanother_rtc.so.1 and libanother_rtc.a into _build/linux/another_rtc
 make install PREFIX=_build/linux/stage
 make coverage
 make win-tcl-ext       # Windows x64 DLLs, in libtacky-build:windows, into _build/windows/ext
@@ -278,7 +278,7 @@ make win-tcl-ext       # Windows x64 DLLs, in libtacky-build:windows, into _buil
 
 `make -n <goal>` on a Linux host shows the delegation
 (`docker/run.sh docker/in-image.sh <goal> <vars>`). Nothing delegates when
-make already runs in a container (`FARTC_IN_CONTAINER`, which
+make already runs in a container (`ANOTHER_RTC_IN_CONTAINER`, which
 `docker/run.sh` sets, libtacky's `LIBTACKY_IN_CONTAINER`, or `/.dockerenv`
 and `/run/.containerenv`), when it is a sub-make (libtacky's build calling
 this Makefile), or with `HOST=1`, for a Linux machine set up to build
@@ -295,25 +295,25 @@ choice, so both repositories use one image store. The command runs at `/src`
 (this checkout, and only it, is mounted) as the invoking user: rootless
 podman with `--userns=keep-id`, rootful docker or podman with
 `--user uid:gid`, rootless docker as its mapped root, so nothing lands
-owned by anyone else; `HOME` is `/tmp`. `FARTC_RUN_ARGS` adds `run` flags
+owned by anyone else; `HOME` is `/tmp`. `ANOTHER_RTC_RUN_ARGS` adds `run` flags
 (split on spaces), e.g. a LibreSSL prefix built elsewhere:
 
 ```sh
-FARTC_RUN_ARGS="-v /path/to/libressl/prefix:/opt/libressl:ro" \
+ANOTHER_RTC_RUN_ARGS="-v /path/to/libressl/prefix:/opt/libressl:ro" \
     make tcl-ext LIBRESSL_PREFIX=/opt/libressl
 ```
 
 ### The images
 
-fartc has no image of its own: it builds in **libtacky's**, so its
+another-rtc has no image of its own: it builds in **libtacky's**, so its
 extensions come out of the toolchain libtacky's archive does.
 
-| profile | image | from libtacky's | what fartc uses of it |
+| profile | image | from libtacky's | what another-rtc uses of it |
 |---|---|---|---|
 | `linux` | `libtacky-build:linux` | `docker/linux.Dockerfile` (Debian) | gcc, cmake, ninja, nasm, ccache, Tcl 9 (`ANOTHER_IM_TCL*` in the environment); no OpenSSL |
 | `windows` | `libtacky-build:windows` | `docker/windows.Dockerfile` (Rocky 9) | MinGW-w64 (gcc 14, posix threads, winpthreads-static), cmake, ninja, nasm, a native `tclsh9.0` |
 
-They are not published to a registry; libtacky builds them, and fartc only
+They are not published to a registry; libtacky builds them, and another-rtc only
 uses what is in the engine's store. To get them, from a libtacky checkout:
 
 ```sh
@@ -330,8 +330,8 @@ LIBTACKY_DIR=/path/to/libtacky docker/run.sh true
 LIBTACKY_DIR=/path/to/libtacky docker/run.sh windows true
 ```
 
-A missing image is an error saying the same. `FARTC_IMAGE=<tag>` runs in
-another image with the same toolchain. fartc's build itself needs no libtacky
+A missing image is an error saying the same. `ANOTHER_RTC_IMAGE=<tag>` runs in
+another image with the same toolchain. another-rtc's build itself needs no libtacky
 checkout: only the images.
 
 ### LibreSSL
@@ -358,18 +358,18 @@ Windows build always builds its own (`win-libressl`).
 | `libdatachannel` | the shared library alone, installed to `BUILD_DIR/prefix` |
 | `libdatachannel-static` | the same library as PIC static archives (with juice, srtp2, usrsctp) in `BUILD_DIR/static/prefix`, for a host that links the bindings into one archive |
 | `rtc`, `rtcma`, `rtcmv` | one extension each |
-| `lib` | libfartc (fartc.h's library), shared and static, into `BUILD_DIR/fartc`, from rtc-ma's and rtc-mv's trees |
-| `install` | libfartc, the libdatachannel it links, `fartc.h` and `fartc.pc` into `PREFIX` |
-| `test` | `test-load`, `test-rtc`, `test-audio`, `test-video` and `test-fartc` |
+| `lib` | libanother_rtc (another_rtc.h's library), shared and static, into `BUILD_DIR/another_rtc`, from rtc-ma's and rtc-mv's trees |
+| `install` | libanother_rtc, the libdatachannel it links, `another_rtc.h` and `another_rtc.pc` into `PREFIX` |
+| `test` | `test-load`, `test-rtc`, `test-audio`, `test-video` and `test-another-rtc` |
 | `test-load` | the three packages load from `EXT_DIR` under `TCLSH9`; rtcma enumerates audio devices and rtcmv cameras (none is fine) |
 | `test-rtc` | the binding's tcltest suites (ctest) |
 | `test-audio` | rtc-ma's ctest suite without the `audible` label (those open a real device); the headless tests run on miniaudio's null backend, in the test-only `rtcma_testnull` that `RTCMA_TEST_NULL_BACKEND=ON` builds beside the extension (the extension itself never carries it) |
 | `test-video` | rtc-mv's ctest suite on the synthetic camera (`RTCMV_CAMERA=test`) |
-| `test-fartc` | libfartc's ctest suite: `test_fartc` (rtc-ma's null backend, rtc-mv's test camera) and `test_fartc_shared` |
+| `test-another-rtc` | libanother_rtc's ctest suite: `test_another_rtc` (rtc-ma's null backend, rtc-mv's test camera) and `test_another_rtc_shared` |
 | `coverage` | `coverage-build`, `coverage-run`, `coverage-report` |
-| `coverage-build` | instrumented (`--coverage`, `-O0`) trees of the three and of libfartc under `COV_DIR/media`, rtc-ma with its null backend and rtc-mv with `RTCMV_TESTING=ON` (the seams its fake V4L2 device, libvpx failures and held decode thread need), installed into `COV_DIR/ext/{rtc,rtcma,rtcmv}` |
+| `coverage-build` | instrumented (`--coverage`, `-O0`) trees of the three and of libanother_rtc under `COV_DIR/media`, rtc-ma with its null backend and rtc-mv with `RTCMV_TESTING=ON` (the seams its fake V4L2 device, libvpx failures and held decode thread need), installed into `COV_DIR/ext/{rtc,rtcma,rtcmv}` |
 | `coverage-run` | the four ctest suites and the load check over that build; a failure is reported, not fatal (it still measured what it ran) |
-| `coverage-report` | gcov into `COV_DIR/c/media-{rtc,rtcma,rtcmv,fartc}.gcov.txt`, the never-run lines into `COV_DIR/c/media-<tree>.missed`, and the per-file table |
+| `coverage-report` | gcov into `COV_DIR/c/media-{rtc,rtcma,rtcmv,another_rtc}.gcov.txt`, the never-run lines into `COV_DIR/c/media-<tree>.missed`, and the per-file table |
 | `generate` | regenerate `tcl/tcl/rtc_generated.{c,h}` from the submodule's `include/rtc/rtc.h` |
 | `check-generated` | the checked-in generated files are what `generate` would write now |
 | `win-tcl-ext` | the three extensions as Windows x64 DLLs into `WIN_EXT_DIR`, then `win-verify` (windows image) |
@@ -387,7 +387,7 @@ A host that wants its own suites to run against the instrumented build calls
 
 | variable | default | what |
 |---|---|---|
-| `BUILD_DIR` | `./_build` | every build tree: `libdatachannel-src/`, `libdatachannel/`, `prefix/`, `static/`, `opus-1.6.1/`, `libvpx-1.15.2/`, `rtc/`, `rtcma/`, `rtcmv/`, `fartc/` |
+| `BUILD_DIR` | `./_build` | every build tree: `libdatachannel-src/`, `libdatachannel/`, `prefix/`, `static/`, `opus-1.6.1/`, `libvpx-1.15.2/`, `rtc/`, `rtcma/`, `rtcmv/`, `another_rtc/` |
 | `EXT_DIR` | `BUILD_DIR/ext` | where `tcl-ext` installs `rtc/`, `rtcma/`, `rtcmv/` |
 | `DL_DIR` | `BUILD_DIR/dl` | the tarballs |
 | `COV_DIR` | `BUILD_DIR/cov` | `media/` (the instrumented trees), `ext/`, `c/` (the gcov output) |
@@ -404,7 +404,7 @@ A host that wants its own suites to run against the instrumented build calls
 | `WIN_EXT_DIR` | `WIN_BUILD_DIR/ext` | where `win-tcl-ext` installs |
 | `WIN_TRIPLE`, `WIN_SYSROOT` | `x86_64-w64-mingw32`, `/usr/<triple>/sys-root/mingw` | the MinGW toolchain (Fedora's layout) |
 | `WIN_VPX_TARGET` | `x86_64-win64-gcc` | libvpx's configure target for Windows |
-| `PREFIX` | `/usr/local` | where `install` puts libfartc |
+| `PREFIX` | `/usr/local` | where `install` puts libanother_rtc |
 | `HOST` | empty | `1`: run every goal here, never in a container |
 
 `CMAKE_POLICY_VERSION_MINIMUM=3.5` is set in the environment of every cmake
@@ -414,10 +414,10 @@ that reaches `ExternalProject` sub-builds.
 
 ### From libtacky
 
-libtacky's build calls, with `MEDIA_BACKEND=fartc`,
+libtacky's build calls, with `MEDIA_BACKEND=another-rtc`,
 
 ```sh
-make -C <fartc> tcl-ext EXT_DIR=<libtacky>/ext-tcl9 BUILD_DIR=<its media build tree> \
+make -C <another-rtc> tcl-ext EXT_DIR=<libtacky>/ext-tcl9 BUILD_DIR=<its media build tree> \
      DL_DIR=<its download dir> LIBRESSL_PREFIX=<its LibreSSL prefix> \
      TCL9_INCLUDE=… TCL9_STUB=… JOBS=…
 ```
