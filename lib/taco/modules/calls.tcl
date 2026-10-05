@@ -2643,6 +2643,19 @@ snit::type taco_calls {
         binary scan [tacky::omemo::random 16] H* hex
         return "tk-$hex"
     }
+
+    # -- reserved: XEP-0507 Jingle Content Category (0.9.9-alpha6) --------
+    #
+    # Reserved in the wire API, not implemented (reserved.tcl): answers
+    # "not implemented: calls set_screen_share (XEP-0507; ...)", sends
+    # nothing and advertises nothing. What it will do: switch the call's
+    # video between the camera and a shared screen, marking the Jingle
+    # content with its XEP-0507 category (camera|screen) so the peer lays
+    # it out as a screen, and emit <ScreenShare> for either side; the
+    # peer's category will be CallRow.category.
+    tackymethod set_screen_share {args} {
+        taco_not_implemented "calls set_screen_share" XEP-0507
+    }
 }
 
 # =========================================================================

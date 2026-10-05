@@ -659,4 +659,16 @@ snit::type taco_roster {
             -approved [expr {$approved in {true 1}}]
     }
 
+
+    # -- reserved: XEP-0012 Last Activity (0.9.9-alpha6) ------------------
+    #
+    # Reserved in the wire API, not implemented (reserved.tcl): answers
+    # "not implemented: roster last_activity (XEP-0012; ...)", sends
+    # nothing and advertises nothing (jabber:iq:last is neither asked nor
+    # answered). What it will do: ask the contact's bare JID (jabber:iq:last)
+    # how long ago it was last online, answering a LastActivity
+    # {seconds status}; the contact row's last_seen will be filled from it.
+    tackymethod last_activity {args} {
+        taco_not_implemented "roster last_activity" XEP-0012
+    }
 }

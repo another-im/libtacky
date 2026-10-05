@@ -7,6 +7,8 @@ snit::type taco_client {
         pubsub caps message mam roster bookmarks presence avatar muc vcard
         nick chats chatlist author extdisco calls omemo file ibb jinglefile notify chatsync blocking clients push
         search adhoc disco captcha serverinfo
+        ephemeral polls webxdc
+        stickers atm stories spaces
     }
     variable _modules $mods
     foreach mod $mods {

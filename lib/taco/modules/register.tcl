@@ -271,6 +271,20 @@ snit::type taco_register {
         }
         return $filled
     }
+
+    # -- reserved: XEP-0401 Ad-hoc Account Invitation (0.9.9-alpha6) ----
+    #
+    # Reserved in the wire API, not implemented (reserved.tcl): answers
+    # "not implemented: register invite (XEP-0401; ...)", sends nothing and
+    # advertises nothing. What it will do: run the server's
+    # urn:xmpp:invite#invite ad-hoc command for -acc and answer the
+    # xmpp:<server>?register;preauth=<token> URI it hands back, with which
+    # someone without an account registers one on that server
+    # (connect/submit above carry the token) and is added to the inviter's
+    # roster.
+    tackymethod invite {args} {
+        taco_not_implemented "register invite" XEP-0401
+    }
 }
 
 # taco_register_session — one registration session (internal)

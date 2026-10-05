@@ -150,7 +150,8 @@
         "autojoin": {"type": "bool", "required": true},
         "jid": {"type": "jid", "required": true},
         "name": {"type": "string"},
-        "nick": {"type": "string"}
+        "nick": {"type": "string"},
+        "pinned": {"type": "bool", "doc": "Whether the room is pinned in its XEP-0402 bookmark (XEP-0469 Bookmark Pinning, set with bookmarks pin), so on every device of the account. Reserved at 0.9.9-alpha6: never set yet; the chat list's own pin (ChatEntry.pinned, chatlist pin) is this device's alone."}
       }
     },
     "CallRow": {
@@ -159,6 +160,7 @@
       "open": true,
       "fields": {
         "audio_muted": {"type": "bool", "required": true, "doc": "We muted our audio (set_mute)."},
+        "category": {"type": "ContentCategory", "doc": "What the peer's video shows (XEP-0507): `camera`, or `screen` while it shares its screen; absent on a call without video. Reserved at 0.9.9-alpha6: never set yet."},
         "encryption": {"type": "string", "doc": "`none`, or `omemo` once the peer's DTLS fingerprint was opened with OMEMO."},
         "held": {"type": "bool", "required": true, "doc": "We put the call on hold (set_hold)."},
         "omemo_trust": {"type": "string", "doc": "The sealing device's trust (`undecided|trusted|...`) when `encryption` is `omemo`."},
@@ -255,6 +257,7 @@
         "room_reason": {"type": "string"},
         "room_state": {"type": "string", "doc": "Rooms only: `joined`, `joining`, `idle`, `disconnected` or `error`, and when it is `error`, the server's words for why."},
         "source": {"type": "string", "doc": "Which list the chat is in: `roster` (a contact), `bookmarks` (a room), or `free` -- history with someone in neither, who has no roster item to rename or remove and is offered \"Add to contacts\" instead (`ChatRowMenu.qml`)."},
+        "space": {"type": "jid", "doc": "The JID of the XEP-0503 space the room belongs to (spaces list), absent for a room in none and for a 1:1 chat. Reserved at 0.9.9-alpha6: never set yet."},
         "subscription": {"type": "string", "doc": "The roster item's, carried whole: `none`, `to`, `from`, `both`."},
         "unread": {"type": "int", "required": true},
         "unread_mentions": {"type": "int", "required": true}
@@ -290,6 +293,11 @@
       "doc": "A session's state, as `conn <State>` reports it (connection.tcl).",
       "kind": "enum",
       "values": ["disconnected", "connecting", "authenticating", "binding", "connected", "waiting", "suspended", "offline"]
+    },
+    "ContentCategory": {
+      "doc": "What a call's video shows (XEP-0507 Jingle Content Category): `camera` or `screen`. Reserved at 0.9.9-alpha6; nothing sets it yet.",
+      "kind": "enum",
+      "values": ["camera", "screen"]
     },
     "DataForm": {
       "doc": "A XEP-0004 data form as form.tcl encodes it.",
@@ -503,6 +511,26 @@
         "token": {"type": "string", "required": true, "doc": "The token, what revoke_invite takes."}
       }
     },
+    "LastActivity": {
+      "doc": "A XEP-0012 Last Activity answer (roster last_activity). Reserved at 0.9.9-alpha6; nothing returns it yet.",
+      "kind": "object",
+      "fields": {
+        "seconds": {"type": "int", "required": true, "doc": "How many seconds ago the contact was last online (0 when one of its resources is online now)."},
+        "status": {"type": "string", "required": true, "doc": "The status text of its last unavailable presence, empty when none."}
+      }
+    },
+    "LinkMetadata": {
+      "doc": "A preview of one link in a message body, as XEP-0511 Link Metadata carries it (reserved at 0.9.9-alpha6; no row carries one yet). Whether previews are sent or shown is the setting `link_previews`.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "description": {"type": "string", "doc": "The page's summary (og:description), '' when it has none."},
+        "image": {"type": "string", "doc": "The preview image: a `data:` URI of the thumbnail the sender attached, or '' for none. Tacky never fetches a URL the sender named."},
+        "site": {"type": "string", "doc": "The site's name (og:site_name), '' when it has none."},
+        "title": {"type": "string", "doc": "The page's title (og:title), '' when it has none."},
+        "url": {"type": "string", "required": true, "doc": "The link as it appears in the body."}
+      }
+    },
     "LogTail": {
       "doc": "The end of the log file (log read).",
       "kind": "object",
@@ -547,14 +575,23 @@
       }
     },
     "Mention": {
-      "doc": "A XEP-0372 mention in a message's body: who is named, and where.",
+      "doc": "A mention in a message's body: who is named, and where. Today a XEP-0372 reference (begin, end, uri); kind, jid, occupant_id and role are reserved at 0.9.9-alpha6 for XEP-0513 explicit mentions and XEP-0452 MUC mention notifications, left unset on a row and accepted and ignored by `message send`.",
       "kind": "object",
       "open": true,
       "fields": {
         "begin": {"type": "int", "required": true, "doc": "Where the mention starts in the body, in code points from 0."},
         "end": {"type": "int", "required": true, "doc": "Where it ends, in code points, exclusive."},
+        "jid": {"type": "jid", "doc": "Reserved (XEP-0513): the bare JID of the person named, where it is known (a contact, or a room member in a non-anonymous room)."},
+        "kind": {"type": "MentionKind", "doc": "Reserved (XEP-0513): `user` names one person (jid, occupant_id), `everyone` the whole room, `role` everyone holding `role`; unset today, which means `user`."},
+        "occupant_id": {"type": "string", "doc": "Reserved (XEP-0513, XEP-0421): the room occupant named, by the stable id a nick change does not move."},
+        "role": {"type": "string", "doc": "Reserved (XEP-0513): for kind `role`, the room role named (`moderator`, `participant`, `visitor`)."},
         "uri": {"type": "string", "required": true, "doc": "Who is mentioned, as an xmpp: URI: a contact's bare JID, or a room occupant's room@service/nick."}
       }
+    },
+    "MentionKind": {
+      "doc": "Who a XEP-0513 explicit mention names (reserved at 0.9.9-alpha6): one person, everyone in the room, or everyone holding a room role.",
+      "kind": "enum",
+      "values": ["user", "everyone", "role"]
     },
     "Message": {
       "doc": "One row of a chat's history (messagestore.tcl); fields the table leaves untyped arrive as strings.",
@@ -566,16 +603,19 @@
         "edited_ts": {"type": "timestamp_us", "required": true},
         "encryption": {"type": "string", "doc": "How the row is protected: `omemo` (OMEMO, either version), empty for cleartext, or `unreadable:<namespace>` for a message encrypted with a method tacky cannot read (XEP-0380; e.g. `unreadable:urn:xmpp:openpgp:0`), whose body is then tacky's notice naming the method, not the sender's fallback text."},
         "error": {"type": "string", "doc": "What tacky said about a failed send, in words for the user; absent when it said nothing."},
+        "expires_at": {"type": "timestamp_us", "doc": "Reserved (XEP-0466 ephemeral messages, module `ephemeral`): when the row disappears, here and on the peer's side; unset today. At that time it is deleted and announced as `message <Expired>`."},
         "fail_reason": {"type": "string"},
         "forward_author": {"type": "string", "doc": "A XEP-0297 forward, as `messagestore` flattens its header: who wrote the original, and when -- in seconds, unlike every other stamp here."},
         "forward_date": {"type": "int"},
         "forward_from": {"type": "jid", "doc": "The original author's bare JID on its own."},
+        "forwarded": {"type": "bool", "doc": "Reserved (no XEP; urn:another-im:forwarded:0): the sender labelled the message as forwarded, without the original's author or date that a XEP-0297 forward (`forward_author`) carries; unset today."},
         "from_jid": {"type": "jid", "doc": "The sender as stored: bare in a 1:1, `room/nick` in a group chat."},
         "is_outgoing": {"type": "bool", "required": true},
         "jid": {"type": "jid"},
+        "link_metadata": {"type": "list<LinkMetadata>", "doc": "Reserved (XEP-0511 link metadata): previews of the links in the body, as the sender attached them, shown or not by the setting `link_previews`; unset today. Not to be confused with `links`."},
         "links": {"type": "list<string>"},
         "media": {"type": "string"},
-        "mentions": {"type": "list<Mention>", "doc": "XEP-0372 mentions, their offsets indexing the body as stored (a reply's quote already gone); absent when there are none."},
+        "mentions": {"type": "list<Mention>", "doc": "XEP-0372 mentions, their offsets indexing the body as stored (a reply's quote already gone); absent when there are none. XEP-0513 explicit mentions will be listed here as well, with the reserved Mention fields set."},
         "newtimestamp": {"type": "timestamp_us", "doc": "Set when the server echoed a pending send under a new stamp."},
         "nick": {"type": "string"},
         "occupant_id": {"type": "string", "doc": "XEP-0421 occupant id, the stable key a nick change does not move."},
@@ -602,16 +642,23 @@
       "kind": "object",
       "open": true,
       "fields": {
+        "accuracy": {"type": "double", "doc": "`location` only (reserved, XEP-0080): horizontal accuracy in metres, absent when not known."},
         "attachments": {"type": "list<Attachment>", "doc": "`media` only."},
         "body": {"type": "string", "doc": "`text` only."},
         "caption": {"type": "string", "doc": "`media` only."},
         "direction": {"type": "string", "doc": "`call` only."},
         "duration_ms": {"type": "int", "doc": "`call` only: milliseconds connected, 0 unless `state` is `ended`."},
+        "jid": {"type": "jid", "doc": "`contact` only (reserved): the shared contact's bare JID."},
+        "lat": {"type": "double", "doc": "`location` only (reserved, XEP-0080): latitude in decimal degrees, WGS84."},
+        "lon": {"type": "double", "doc": "`location` only (reserved, XEP-0080): longitude in decimal degrees, WGS84."},
         "matches": {"type": "list<TextRange>", "doc": "Only on a search hit."},
+        "name": {"type": "string", "doc": "`contact` only (reserved): the name the sender gave the contact, '' for none."},
+        "poll": {"type": "Poll", "doc": "`poll` only (reserved): the poll as it stands, votes folded in."},
         "reason": {"type": "string", "doc": "`call` only: the backend's reason text, often empty."},
         "sid": {"type": "string", "doc": "`call` only: the Jingle sid."},
         "state": {"type": "string", "doc": "`call` only: how it ended."},
-        "type": {"type": "string", "required": true, "doc": "`text`, `media`, or `call` for a call that ended (see {@link messageCall})."},
+        "text": {"type": "string", "doc": "`location` only (reserved, XEP-0080): a description of the place, '' for none."},
+        "type": {"type": "string", "required": true, "doc": "`text`, `media`, or `call` for a call that ended (see {@link messageCall}). Reserved at 0.9.9-alpha6, sent and stored by nothing yet: `location` (XEP-0080; lat, lon, accuracy, text), `poll` (urn:another-im:poll:0; poll) and `contact` (urn:another-im:contact:0; jid, name). A host shows an unknown type as its fallback body."},
         "video": {"type": "bool", "doc": "`call` only."}
       }
     },
@@ -838,6 +885,29 @@
         "timestamp": {"type": "timestamp_us", "required": true, "doc": "The row's stamp, its key within the chat."}
       }
     },
+    "PinnedMessage": {
+      "doc": "One pinned message of a chat (chats pin_message / pinned_messages): pinned for this account on every device of ours, synced through the private PEP node urn:another-im:pins:0. Reserved at 0.9.9-alpha6; nothing returns it yet.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "at": {"type": "timestamp_s", "required": true, "doc": "When it was pinned."},
+        "id": {"type": "string", "required": true, "doc": "The message's id as pinned: its server stanza-id, else its origin-id, else our send id."},
+        "timestamp": {"type": "timestamp_us", "required": true, "doc": "The stored message's timestamp on this device, 0 while the message is not stored here."}
+      }
+    },
+    "Poll": {
+      "doc": "A poll in a chat (reserved at 0.9.9-alpha6; module `polls`). No XEP covers polls: Tacky will carry them in its own namespace, urn:another-im:poll:0, with a plain-text fallback body.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "closed": {"type": "bool", "required": true, "doc": "Whether its author closed it; a closed poll takes no votes."},
+        "id": {"type": "string", "required": true, "doc": "The poll message's id, which votes and the close name."},
+        "multiple": {"type": "bool", "required": true, "doc": "Whether a vote may choose more than one option."},
+        "options": {"type": "list<string>", "required": true, "doc": "The answers offered, in order; a vote names them by index from 0."},
+        "question": {"type": "string", "required": true},
+        "votes": {"type": "map<list<int>>", "required": true, "doc": "Each voter's current choices (option indexes), keyed by the voter's bare JID in a 1:1 chat and occupant id in a room; a voter who withdrew is absent."}
+      }
+    },
     "Presence": {
       "doc": "A resource's presence.",
       "kind": "object",
@@ -892,6 +962,11 @@
         "reactors": {"type": "list<string>"}
       }
     },
+    "ReportReason": {
+      "doc": "Why a JID is reported (XEP-0377 Spam Reporting; reserved at 0.9.9-alpha6).",
+      "kind": "enum",
+      "values": ["spam", "abuse"]
+    },
     "RosterItem": {
       "doc": "One roster row.",
       "kind": "object",
@@ -901,6 +976,7 @@
         "ask": {"type": "string"},
         "groups": {"type": "list<string>", "required": true},
         "jid": {"type": "jid", "required": true},
+        "last_seen": {"type": "timestamp_s", "doc": "When the contact was last online as its server says (a XEP-0012 Last Activity answer to roster last_activity, a value that exists while the contact is offline); not the live presence's idle time (XEP-0319, presence idle_since). Absent when unknown. Reserved at 0.9.9-alpha6: never set yet."},
         "name": {"type": "string"},
         "subscription": {"type": "string"}
       }
@@ -1039,6 +1115,39 @@
         "identities": {"type": "list<dict>"}
       }
     },
+    "Space": {
+      "doc": "A XEP-0503 server-side space: a named group of rooms on the account's server. Reserved at 0.9.9-alpha6; nothing returns it yet.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "avatar": {"type": "string", "doc": "The URL of the space's avatar image, empty when it has none."},
+        "jid": {"type": "jid", "required": true, "doc": "The space's JID (its pubsub service and node), what join and leave take."},
+        "name": {"type": "string", "required": true, "doc": "The space's name."},
+        "rooms": {"type": "list<jid>", "required": true, "doc": "The bare JIDs of the rooms in it, in the space's order."}
+      }
+    },
+    "Sticker": {
+      "doc": "One sticker of a XEP-0449 pack: a XEP-0447 file source named by its hash. Reserved at 0.9.9-alpha6; nothing returns it yet.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "hash": {"type": "string", "required": true, "doc": "The file's XEP-0300 hash as `algo:base64` (`sha-256:...`), the key the file is fetched and cached by."},
+        "id": {"type": "string", "required": true, "doc": "The sticker's id within its pack, what stickers send takes."},
+        "mime": {"type": "string", "required": true, "doc": "The file's media type (`image/webp`, `image/png`, ...)."},
+        "name": {"type": "string", "doc": "Its name or shortcode, the text a client without the pack shows (and the XEP-0514 custom emoji shortcode)."}
+      }
+    },
+    "StickerPack": {
+      "doc": "A XEP-0449 sticker pack the account holds (stickers packs). Reserved at 0.9.9-alpha6; nothing returns it yet.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "id": {"type": "string", "required": true, "doc": "The pack's id: the pubsub item id it is published under, what remove_pack and send take."},
+        "name": {"type": "string", "required": true, "doc": "The pack's name."},
+        "stickers": {"type": "list<Sticker>", "required": true, "doc": "Its stickers, in the pack's order."},
+        "summary": {"type": "string", "doc": "A line describing it, empty when the pack has none."}
+      }
+    },
     "StorageInfoReply": {
       "doc": "A reply or event object; fields not listed arrive as strings.",
       "kind": "object",
@@ -1054,6 +1163,21 @@
       "kind": "enum",
       "open": true,
       "values": ["locked", "plaintext", "unlocked", "pending-encrypt", "pending-decrypt"]
+    },
+    "Story": {
+      "doc": "A XEP-0501 story: an Atom entry (XEP-0472) on a stories PEP node, with one media enclosure. Reserved at 0.9.9-alpha6; nothing returns it yet.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "caption": {"type": "string", "doc": "The caption, empty when none."},
+        "expires": {"type": "timestamp_s", "required": true, "doc": "When it is retracted; a story is shown only before then."},
+        "id": {"type": "string", "required": true, "doc": "The pubsub item id, what delete and mark_viewed take."},
+        "jid": {"type": "jid", "required": true, "doc": "Whose story it is (the bare JID of the node's owner)."},
+        "mime": {"type": "string", "required": true, "doc": "The media's type."},
+        "published": {"type": "timestamp_s", "required": true, "doc": "When it was published."},
+        "url": {"type": "string", "required": true, "doc": "The media's URL (the enclosure's href)."},
+        "viewed": {"type": "bool", "required": true, "doc": "Whether this account has viewed it (mark_viewed), on any of its devices."}
+      }
     },
     "StyledBlock": {
       "doc": "A block of styled text (XEP-0393).",
@@ -1153,6 +1277,17 @@
         "tel": {"type": "list<string>", "doc": "Every TEL's NUMBER, in order."},
         "title": {"type": "string", "doc": "TITLE."},
         "url": {"type": "string", "doc": "URL."}
+      }
+    },
+    "WebxdcUpdate": {
+      "doc": "One state update of a XEP-0491 WebXDC app instance (reserved at 0.9.9-alpha6; module `webxdc`), as the webxdc_update table already keeps it.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "app_id": {"type": "string", "required": true, "doc": "The app instance: the id of the message that sent the .xdc."},
+        "payload": {"type": "string", "required": true, "doc": "The update's payload as the app wrote it: JSON text, handed to the app unparsed."},
+        "sender": {"type": "string", "required": true, "doc": "Who sent it: a bare JID in a 1:1 chat, room/nick in a room."},
+        "serial": {"type": "int", "required": true, "doc": "Its number within the instance, from 1 in arrival order (local, not the sender's)."}
       }
     },
     "XepSupport": {
@@ -1615,6 +1750,49 @@
       },
       "events": {}
     },
+    "atm": {
+      "doc": "XEP-0450 Automatic Trust Management over XEP-0434 Trust Messages: when the user authenticates an OMEMO device by hand, the trust decision is sent (OMEMO-encrypted, urn:xmpp:tm:1 with urn:xmpp:atm:1) to the user's other devices and to the device's owner, and trust messages from authenticated senders are applied to omemo's trust store. Reserved in the API at 0.9.9-alpha6, not implemented: every method answers \"not implemented: atm <method> (XEP-0450; reserved in the API at 0.9.9-alpha6)\", nothing is sent, no disco feature is advertised and omemo's manual trust is unchanged.",
+      "scope": "account",
+      "tcl": ["lib/taco/modules/atm.tcl"],
+      "methods": {
+        "enabled": {
+          "kind": "request",
+          "doc": "Whether automatic trust management is on for the account.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "bool",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: atm enabled (XEP-0450; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+        },
+        "set_enabled": {
+          "kind": "request",
+          "doc": "Turn automatic trust management on or off for the account (kept in its store).",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "enabled": {"type": "bool", "required": true, "doc": "On (1) or off (0)."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: atm set_enabled (XEP-0450; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+        }
+      },
+      "events": {
+        "TrustSynced": {
+          "doc": "Trust messages from an authenticated sender changed the trust of devices of one JID; omemo trust has the new state.",
+          "since": "1.0.0-beta2",
+          "dead": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "device_ids": {"type": "list<int>", "required": true, "doc": "The OMEMO device ids whose trust changed."},
+            "jid": {"type": "jid", "required": true, "doc": "Whose devices they are."}
+          },
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+        }
+      }
+    },
     "audio": {
       "doc": "Audio devices and volumes for calls, process-wide; every account's live calls follow a change.",
       "scope": "process",
@@ -1886,6 +2064,21 @@
           },
           "reply": "list<string>"
         },
+        "report": {
+          "kind": "request",
+          "doc": "Report a JID to the server as spam or abuse, and block it (XEP-0377 Spam Reporting: a <report/> in the XEP-0191 block item, urn:xmpp:reporting:1).",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "ids": {"type": "list<string>", "required": false, "doc": "The reported messages' stanza ids (XEP-0359), for the admins to find."},
+            "jid": {"type": "jid", "required": true, "doc": "The JID reported, a contact's or a stranger's."},
+            "reason": {"type": "ReportReason", "required": true, "doc": "`spam` or `abuse`."},
+            "text": {"type": "string", "required": false, "doc": "The user's words to the server's admins."}
+          },
+          "reply": "string",
+          "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: blocking report (XEP-0377; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing. Without XEP-0377 at the server it will block without the report."
+        },
         "supported": {
           "kind": "request",
           "doc": "Whether the server supports XEP-0191.",
@@ -2053,6 +2246,19 @@
           },
           "reply": "string",
           "notes": "Before 1.0.0-beta2 a set with no category wrote a conference/text-scoped setting, which no conforming client applies; it now writes the unscoped one, and a conference/text setting already stored is read as the unscoped one (below a real one) and replaced by the next unscoped set, so a room muted before stays muted. Other clients' settings and <advanced/> are kept."
+        },
+        "pin": {
+          "kind": "request",
+          "doc": "Pin or unpin a room in its XEP-0402 bookmark (XEP-0469 Bookmark Pinning), so it is pinned on every device of the account; Bookmark.pinned carries it.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."},
+            "pinned": {"type": "bool", "required": true, "doc": "Pinned (1) or not (0)."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: bookmarks pin (XEP-0469; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
         },
         "remove": {
           "kind": "request",
@@ -2345,6 +2551,19 @@
           },
           "reply": "string"
         },
+        "set_screen_share": {
+          "kind": "request",
+          "doc": "Share the screen on a live video call instead of the camera, or go back to the camera: the video content is marked with its XEP-0507 category (screen or camera) so the peer lays it out as a screen; <ScreenShare> reports either side's change.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "enabled": {"type": "bool", "required": true, "doc": "Share the screen (1) or the camera (0)."},
+            "sid": {"type": "string", "required": true, "doc": "The call."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: calls set_screen_share (XEP-0507; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+        },
         "set_video": {
           "kind": "request",
           "doc": "Turn the local camera on or off on a live video call; off is set_mute's video half, so the peer is told <mute/> for the video content once the session exists.",
@@ -2477,6 +2696,18 @@
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "sid": {"type": "string"}
           }
+        },
+        "ScreenShare": {
+          "doc": "A side of a call started or stopped sharing its screen (XEP-0507 content category screen or camera).",
+          "since": "1.0.0-beta2",
+          "dead": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "enabled": {"type": "bool", "required": true, "doc": "Sharing the screen (1) or back to the camera (0)."},
+            "jid": {"type": "jid", "required": true, "doc": "Who shares: the peer, or the account itself after set_screen_share."},
+            "sid": {"type": "string", "required": true, "doc": "The call."}
+          },
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
         },
         "Security": {
           "doc": "A call's security: fingerprints and the SAS words.",
@@ -2764,6 +2995,31 @@
           },
           "reply": "string"
         },
+        "pin_message": {
+          "kind": "request",
+          "doc": "Pin a message of the chat for this account, on every device of ours, and answer the chat's pins in the order they were pinned.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."},
+            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The stored message's timestamp (its row key); it is pinned by its server stanza-id, else its origin-id, else our send id."}
+          },
+          "reply": "list<PinnedMessage>",
+          "notes": "Reserved at 0.9.9-alpha6 under the names the implementation (chats.tcl over chatsync.tcl, a private PEP node urn:another-im:pins:0 synced like the mute list; pinned for this account alone, nothing is sent to the chat) takes: until it lands every call fails with the error \"not implemented: chats pin_message (urn:another-im:pins:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
+        },
+        "pinned_messages": {
+          "kind": "request",
+          "doc": "The chat's pinned messages, in the order they were pinned.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."}
+          },
+          "reply": "list<PinnedMessage>",
+          "notes": "Reserved at 0.9.9-alpha6 under the names the implementation (chats.tcl over chatsync.tcl, a private PEP node urn:another-im:pins:0 synced like the mute list; pinned for this account alone, nothing is sent to the chat) takes: until it lands every call fails with the error \"not implemented: chats pinned_messages (urn:another-im:pins:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
+        },
         "unmute": {
           "kind": "request",
           "doc": "Unmute a chat.",
@@ -2774,6 +3030,19 @@
             "jid": {"type": "jid", "required": true, "doc": "The chat's JID."}
           },
           "reply": "string"
+        },
+        "unpin_message": {
+          "kind": "request",
+          "doc": "Unpin a message of the chat and answer the pins left.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."},
+            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The stored message's timestamp (its row key); it is pinned by its server stanza-id, else its origin-id, else our send id."}
+          },
+          "reply": "list<PinnedMessage>",
+          "notes": "Reserved at 0.9.9-alpha6 under the names the implementation (chats.tcl over chatsync.tcl, a private PEP node urn:another-im:pins:0 synced like the mute list; pinned for this account alone, nothing is sent to the chat) takes: until it lands every call fails with the error \"not implemented: chats unpin_message (urn:another-im:pins:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
         }
       },
       "events": {
@@ -2786,6 +3055,17 @@
             "text": {"type": "string"},
             "ts": {"type": "string"}
           }
+        },
+        "PinnedMessages": {
+          "doc": "The chat's pinned messages changed, here or on another of our devices.",
+          "since": "1.0.0-beta2",
+          "dead": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "jid": {"type": "jid", "doc": "The chat's bare JID."},
+            "pins": {"type": "list<PinnedMessage>", "doc": "Every pin of the chat, in the order pinned."}
+          },
+          "notes": "Reserved at 0.9.9-alpha6: nothing emits it yet; the implementation (urn:another-im:pins:0) will."
         },
         "Updated": {
           "doc": "A chat's mute policy changed.",
@@ -3213,6 +3493,52 @@
             "reason": {"type": "string", "required": true, "doc": "The stanza condition of the page that was refused, or too-many-pages past the 50 pages followed."},
             "received": {"type": "int", "required": true, "doc": "How many items came before it broke off."}
           }
+        }
+      }
+    },
+    "ephemeral": {
+      "doc": "XEP-0466 Ephemeral Messages, reserved at 0.9.9-alpha6 and not implemented: every method fails with \"not implemented: ... (XEP-0466; reserved in the API at 0.9.9-alpha6)\", sends nothing and advertises no disco feature. It will keep a disappearing-messages timer per chat, agreed with the peer or set by the room; a message sent while it runs carries its expiry (Message.expires_at), and an expired row is deleted and announced as `message <Expired>`.",
+      "scope": "account",
+      "tcl": ["lib/taco/modules/ephemeral.tcl"],
+      "methods": {
+        "get_timer": {
+          "kind": "request",
+          "doc": "The chat's disappearing-messages timer, in seconds; 0 when off.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."}
+          },
+          "reply": "int",
+          "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: ephemeral get_timer (XEP-0466; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
+        },
+        "set_timer": {
+          "kind": "request",
+          "doc": "Set the chat's disappearing-messages timer, for both sides.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."},
+            "seconds": {"type": "int", "required": true, "doc": "How long a message lives, in seconds; 0 turns the timer off."}
+          },
+          "reply": "string",
+          "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: ephemeral set_timer (XEP-0466; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
+        }
+      },
+      "events": {
+        "TimerChanged": {
+          "doc": "A chat's disappearing-messages timer changed, set by us, the peer or the room.",
+          "since": "1.0.0-beta2",
+          "dead": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "by": {"type": "string", "doc": "Who changed it: a bare JID (ours when we did), or room/nick in a room."},
+            "jid": {"type": "jid", "doc": "The chat's bare JID."},
+            "seconds": {"type": "int", "doc": "The new timer in seconds; 0 when turned off."}
+          },
+          "notes": "Reserved at 0.9.9-alpha6: nothing emits it yet."
         }
       }
     },
@@ -4552,11 +4878,26 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "body": {"type": "string", "required": true, "doc": "The message text."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID."},
-            "mentions": {"type": "list<Mention>", "required": false, "doc": "XEP-0372 mentions in body, offsets into body as given; one out of the body or naming no xmpp: JID is an error and nothing is sent."},
+            "forwarded": {"type": "bool", "required": false, "doc": "Reserved at 0.9.9-alpha6: label the message as forwarded (no XEP; urn:another-im:forwarded:0, Message.forwarded). Accepted and ignored today: the message is sent and stored unlabelled."},
+            "mentions": {"type": "list<Mention>", "required": false, "doc": "XEP-0372 mentions in body, offsets into body as given; one out of the body or naming no xmpp: JID is an error and nothing is sent. Each Mention's XEP-0513 fields (kind, jid, occupant_id, role) are reserved at 0.9.9-alpha6: accepted and ignored, so the message goes out as without them."},
             "reply_to_ts": {"type": "timestamp_us", "required": false, "doc": "The stamp of the message this one answers (XEP-0461)."},
             "thread": {"type": "string", "required": false, "doc": "The XEP-0201 thread; empty for the timeline."},
             "thread_parent": {"type": "string", "required": false, "doc": "The thread this one branched from."}
           }
+        },
+        "send_contact": {
+          "kind": "request",
+          "doc": "Share a contact card in a chat: the contact's JID and a name, stored with content type `contact`. No XEP covers it; Tacky will use urn:another-im:contact:0, with the contact's xmpp: URI as the body a client without it shows.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "contact_jid": {"type": "jid", "required": true, "doc": "The bare JID of the contact shared."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."},
+            "name": {"type": "string", "required": false, "doc": "The name to show for it."}
+          },
+          "reply": "string",
+          "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: message send_contact (urn:another-im:contact:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing. It will answer the new row's id."
         },
         "send_file": {
           "kind": "request",
@@ -4583,6 +4924,22 @@
             "width": {"type": "int", "required": false, "doc": "The original's width in pixels, for a picture or a video (XEP-0446 <width/>); the host's to measure."}
           },
           "reply": "string"
+        },
+        "send_location": {
+          "kind": "request",
+          "doc": "Share a location in a chat (XEP-0080 User Location): a <geoloc/> in the message with a geo: URI as the body, stored with content type `location`.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "accuracy": {"type": "double", "required": false, "doc": "Horizontal accuracy in metres."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."},
+            "lat": {"type": "double", "required": true, "doc": "Latitude in decimal degrees, WGS84."},
+            "lon": {"type": "double", "required": true, "doc": "Longitude in decimal degrees, WGS84."},
+            "text": {"type": "string", "required": false, "doc": "A description of the place."}
+          },
+          "reply": "string",
+          "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: message send_location (XEP-0080; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing. It will answer the new row's id, as the message then goes the way `message send` does."
         },
         "thread_id": {
           "kind": "request",
@@ -4700,6 +5057,28 @@
             "jid": {"type": "jid"},
             "message": {"type": "Message"}
           }
+        },
+        "Expired": {
+          "doc": "A message's XEP-0466 expiry passed (Message.expires_at): the row is deleted, here and in the archive Tacky keeps.",
+          "since": "1.0.0-beta2",
+          "dead": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "id": {"type": "string", "doc": "The expired message's id, as Message.server_id or own_id names it."},
+            "jid": {"type": "jid", "doc": "The chat's bare JID."}
+          },
+          "notes": "Reserved at 0.9.9-alpha6: nothing emits it yet."
+        },
+        "Mentioned": {
+          "doc": "Someone mentioned us in a room (XEP-0513 explicit mention, or a XEP-0452 notification the room sent while we were not joined): the message to jump to.",
+          "since": "1.0.0-beta2",
+          "dead": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "id": {"type": "string", "doc": "The mentioning message's id."},
+            "jid": {"type": "jid", "doc": "The chat's bare JID."}
+          },
+          "notes": "Reserved at 0.9.9-alpha6: nothing emits it yet."
         },
         "New": {
           "doc": "A new message was stored.",
@@ -4855,6 +5234,20 @@
           },
           "reply": "string"
         },
+        "create_invite_link": {
+          "kind": "request",
+          "doc": "Make a XEP-0488 token invite to a room: the room hands out a token that admits whoever presents it, and the answer is the xmpp: URI carrying it (xmpp:room@service?join;token=...).",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "expires": {"type": "int", "required": false, "doc": "Seconds the token is accepted for; the room's default when left out."},
+            "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."},
+            "reusable": {"type": "bool", "required": false, "doc": "Whether the token admits more than one person (0 or 1); single-use when left out."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: muc create_invite_link (XEP-0488; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+        },
         "decline": {
           "kind": "notify",
           "doc": "Decline a room invitation.",
@@ -4977,6 +5370,19 @@
             "password": {"type": "string", "required": false, "doc": "The room's password, for a password-protected room."}
           },
           "reply": "MucJoined"
+        },
+        "join_by_link": {
+          "kind": "request",
+          "doc": "Join the room a XEP-0488 token invite URI names, presenting its token. Answers the room's bare JID once the room has taken us in, as join does.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "nick": {"type": "string", "required": false, "doc": "The nick to join with; the account's default nick when left out."},
+            "uri": {"type": "string", "required": true, "doc": "The xmpp: invite URI."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: muc join_by_link (XEP-0488; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
         },
         "kick": {
           "kind": "request",
@@ -5145,6 +5551,19 @@
             "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."}
           },
           "reply": "string"
+        },
+        "revoke_invite_link": {
+          "kind": "request",
+          "doc": "Withdraw a XEP-0488 token invite, so it admits no one more.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."},
+            "token": {"type": "string", "required": true, "doc": "The token, as in the URI create_invite_link answered."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: muc revoke_invite_link (XEP-0488; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
         },
         "role": {
           "kind": "request",
@@ -5873,6 +6292,68 @@
         }
       }
     },
+    "polls": {
+      "doc": "Polls in a chat, reserved at 0.9.9-alpha6 and not implemented: every method fails with \"not implemented: ... (urn:another-im:poll:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and advertises no disco feature. No XEP covers polls; Tacky will carry them in its own namespace, urn:another-im:poll:0, a plain-text body being the fallback. A poll is a message with content type `poll` (MessageContent.poll); votes and the close are messages naming its id, folded into it like reactions, and each change is announced as <Updated>.",
+      "scope": "account",
+      "tcl": ["lib/taco/modules/polls.tcl"],
+      "methods": {
+        "close": {
+          "kind": "request",
+          "doc": "Close a poll of ours: it takes no more votes.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "id": {"type": "string", "required": true, "doc": "The poll (Poll.id)."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."}
+          },
+          "reply": "string",
+          "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: polls close (urn:another-im:poll:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
+        },
+        "send": {
+          "kind": "request",
+          "doc": "Send a poll.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."},
+            "multiple": {"type": "bool", "required": true, "doc": "Whether a vote may choose more than one option."},
+            "options": {"type": "list<string>", "required": true, "doc": "The answers offered, at least two, in order."},
+            "question": {"type": "string", "required": true, "doc": "The question asked."}
+          },
+          "reply": "string",
+          "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: polls send (urn:another-im:poll:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing. It will answer the poll message's id (Poll.id)."
+        },
+        "vote": {
+          "kind": "request",
+          "doc": "Vote in a poll, replacing our earlier vote.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "choices": {"type": "list<int>", "required": true, "doc": "The option indexes chosen, from 0; one unless the poll is multiple; empty withdraws our vote."},
+            "id": {"type": "string", "required": true, "doc": "The poll (Poll.id)."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."}
+          },
+          "reply": "string",
+          "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: polls vote (urn:another-im:poll:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
+        }
+      },
+      "events": {
+        "Updated": {
+          "doc": "A poll changed: a vote, a withdrawal or its close.",
+          "since": "1.0.0-beta2",
+          "dead": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "jid": {"type": "jid", "doc": "The chat's bare JID."},
+            "poll": {"type": "Poll", "doc": "The whole poll as it now stands."}
+          },
+          "notes": "Reserved at 0.9.9-alpha6: nothing emits it yet."
+        }
+      }
+    },
     "presence": {
       "doc": "Presence: ours, and what we know of our contacts'.",
       "scope": "account",
@@ -6122,6 +6603,17 @@
           },
           "reply": "DataForm"
         },
+        "invite": {
+          "kind": "request",
+          "doc": "Ask the account's server for an account invitation (XEP-0401, its urn:xmpp:invite#invite ad-hoc command) and answer the xmpp: URI it hands back (xmpp:server?register;preauth=...), with which someone registers an account on that server and is added to the inviter's roster.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: register invite (XEP-0401; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+        },
         "media": {
           "kind": "request",
           "doc": "A media element of the registration form (a CAPTCHA image), by field.",
@@ -6252,6 +6744,18 @@
             "jid": {"type": "jid", "required": true, "doc": "The contact's bare JID."},
             "name": {"type": "string", "required": false, "doc": "The contact's name; an empty one clears it. Left out, the stored name is kept, as the stored groups are when groups is left out."}
           }
+        },
+        "last_activity": {
+          "kind": "request",
+          "doc": "Ask a contact how long ago it was last online (XEP-0012 Last Activity, jabber:iq:last to its bare JID); RosterItem.last_seen is filled from the answer.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The contact's bare JID."}
+          },
+          "reply": "LastActivity",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: roster last_activity (XEP-0012; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
         },
         "preapprove": {
           "kind": "request",
@@ -6444,7 +6948,7 @@
       }
     },
     "setting": {
-      "doc": "Installation-wide settings, a key/value store the host reads and writes, and the installation's answers about certificates that do not verify for the requests of no account (CERTPIN).",
+      "doc": "Installation-wide settings, a key/value store the host reads and writes, and the installation's answers about certificates that do not verify for the requests of no account (CERTPIN). Keys are free-form; reserved at 0.9.9-alpha6 and read by nothing yet: `link_previews` (`never`, `sender` or `always`; unset is `never`) -- whether XEP-0511 link previews are attached to links we send (`sender`, `always`) and shown on rows received (`always`), Message.link_metadata.",
       "scope": "process",
       "tcl": ["lib/taco/modules/setting.tcl", "lib/taco/modules/certtrust.tcl"],
       "methods": {
@@ -6574,6 +7078,139 @@
           "args": {
             "stanzas": {"type": "string"}
           }
+        }
+      }
+    },
+    "spaces": {
+      "doc": "XEP-0503 Server-side Spaces: named groups of rooms kept on the account's server, as communities; a room in one names it in its chat-list row (ChatEntry.space). Reserved in the API at 0.9.9-alpha6, not implemented: every method answers \"not implemented: spaces <method> (XEP-0503; reserved in the API at 0.9.9-alpha6)\", nothing is sent and no disco feature is advertised.",
+      "scope": "account",
+      "tcl": ["lib/taco/modules/spaces.tcl"],
+      "methods": {
+        "create": {
+          "kind": "request",
+          "doc": "Create a space on the account's server, the account its owner. Answers the space's JID.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "name": {"type": "string", "required": true, "doc": "The space's name."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: spaces create (XEP-0503; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+        },
+        "join": {
+          "kind": "request",
+          "doc": "Join a space.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The space's JID."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: spaces join (XEP-0503; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+        },
+        "leave": {
+          "kind": "request",
+          "doc": "Leave a space; its rooms are left as they are.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The space's JID."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: spaces leave (XEP-0503; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+        },
+        "list": {
+          "kind": "request",
+          "doc": "The spaces the account belongs to.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "list<Space>",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: spaces list (XEP-0503; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+        }
+      },
+      "events": {
+        "Changed": {
+          "doc": "The account's spaces, or the rooms in one, changed; spaces list has the new state.",
+          "since": "1.0.0-beta2",
+          "dead": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."}
+          },
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+        }
+      }
+    },
+    "stickers": {
+      "doc": "XEP-0449 Stickers over XEP-0447 Stateless File Sharing (XEP-0448 for encrypted files): sticker packs imported into the account, kept in its store and published to its own PEP node so its other devices have them, and sent as a file-sharing message naming the pack and the sticker. Reserved in the API at 0.9.9-alpha6, not implemented: every method answers \"not implemented: stickers <method> (XEP-0449; reserved in the API at 0.9.9-alpha6)\", nothing is sent and no disco feature is advertised.",
+      "scope": "account",
+      "tcl": ["lib/taco/modules/stickers.tcl"],
+      "notes": "custom_emoji (reserved): XEP-0514 Emoji Markup will use these packs for custom emoji -- a shortcode in a body (Sticker.name) marked up with the sticker's hash, shown inline by a client that has the pack and as the shortcode by one that does not; the message content will carry the markup when it is written. No method or field exists for it yet.",
+      "methods": {
+        "import_pack": {
+          "kind": "request",
+          "doc": "Import a sticker pack from its XEP-0449 URI (an xmpp: pubsub item, or an https: URL of the pack): fetch it, keep its stickers and publish it to the account's own pack node. Answers the pack's id.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "uri": {"type": "string", "required": true, "doc": "The pack's URI."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: stickers import_pack (XEP-0449; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+        },
+        "packs": {
+          "kind": "request",
+          "doc": "The sticker packs the account holds, in the order they were imported.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "list<StickerPack>",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: stickers packs (XEP-0449; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+        },
+        "remove_pack": {
+          "kind": "request",
+          "doc": "Remove a sticker pack from the account, on every device.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "id": {"type": "string", "required": true, "doc": "The pack's id (StickerPack.id)."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: stickers remove_pack (XEP-0449; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+        },
+        "send": {
+          "kind": "request",
+          "doc": "Send a sticker to a chat or room: a message with the sticker's XEP-0447 file sharing element and its name as the fallback body. Answers the message's id.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat or room."},
+            "pack_id": {"type": "string", "required": true, "doc": "The pack's id."},
+            "sticker_id": {"type": "string", "required": true, "doc": "The sticker's id within the pack."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: stickers send (XEP-0449; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+        }
+      },
+      "events": {
+        "PacksChanged": {
+          "doc": "The account's sticker packs changed (imported or removed here or on another device); stickers packs has the new list.",
+          "since": "1.0.0-beta2",
+          "dead": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."}
+          },
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
         }
       }
     },
@@ -6831,6 +7468,77 @@
         }
       }
     },
+    "stories": {
+      "doc": "XEP-0501 Pubsub Stories over XEP-0472 Pubsub Social Feed: short-lived media posts on the account's own PEP stories node, uploaded with XEP-0363, received from contacts with +notify, and retracted when they expire. Reserved in the API at 0.9.9-alpha6, not implemented: every method answers \"not implemented: stories <method> (XEP-0501; reserved in the API at 0.9.9-alpha6)\", nothing is sent and no disco feature (no +notify) is advertised.",
+      "scope": "account",
+      "tcl": ["lib/taco/modules/stories.tcl"],
+      "methods": {
+        "delete": {
+          "kind": "request",
+          "doc": "Retract one of the account's own stories before it expires.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "id": {"type": "string", "required": true, "doc": "The story's id (Story.id)."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: stories delete (XEP-0501; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+        },
+        "list": {
+          "kind": "request",
+          "doc": "The stories not yet expired: one contact's, or every contact's and the account's own when -jid is left out, newest first.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": false, "doc": "Whose stories; everyone's when left out."}
+          },
+          "reply": "list<Story>",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: stories list (XEP-0501; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+        },
+        "mark_viewed": {
+          "kind": "request",
+          "doc": "Mark a story viewed, on every device of the account.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "id": {"type": "string", "required": true, "doc": "The story's id."},
+            "jid": {"type": "jid", "required": true, "doc": "Whose story it is."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: stories mark_viewed (XEP-0501; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+        },
+        "publish": {
+          "kind": "request",
+          "doc": "Upload a file and publish it as a story. Answers the story's id.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "caption": {"type": "string", "required": false, "doc": "A caption."},
+            "expires": {"type": "int", "required": false, "doc": "Seconds until it is retracted; 86400 (a day) when left out."},
+            "path": {"type": "string", "required": true, "doc": "The local file to upload."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: stories publish (XEP-0501; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+        }
+      },
+      "events": {
+        "Published": {
+          "doc": "A story was published, by a contact or by the account (here or on another device).",
+          "since": "1.0.0-beta2",
+          "dead": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "jid": {"type": "jid", "required": true, "doc": "Whose story it is."},
+            "story": {"type": "Story", "required": true, "doc": "The story."}
+          },
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+        }
+      }
+    },
     "tackyd": {
       "doc": "The daemon itself (tackyd-json only).",
       "scope": "process",
@@ -7065,6 +7773,68 @@
           "args": {
             "id": {"type": "string"}
           }
+        }
+      }
+    },
+    "webxdc": {
+      "doc": "XEP-0491 WebXDC apps in a chat, reserved at 0.9.9-alpha6 and not implemented: every method fails with \"not implemented: ... (XEP-0491; reserved in the API at 0.9.9-alpha6)\", sends nothing and advertises no disco feature. Its storage is already there: the tables webxdc_update (an instance's state updates, numbered per instance in arrival order, with sender, payload, info, document and summary) and webxdc_instance (document, summary and max_serial, what a launcher shows), which `message clear_history` already clears with the chat. An app is a .xdc file share whose message id is the instance's app_id; its state updates are XEP-0491 messages naming it, handed to the host's sandbox in serial order.",
+      "scope": "account",
+      "tcl": ["lib/taco/modules/webxdc.tcl"],
+      "methods": {
+        "send_app": {
+          "kind": "request",
+          "doc": "Send a WebXDC app (.xdc) to a chat, starting an instance.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."},
+            "path": {"type": "string", "required": true, "doc": "The .xdc file on disk."}
+          },
+          "reply": "string",
+          "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: webxdc send_app (XEP-0491; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing. It will answer the app message's id, the instance's app_id."
+        },
+        "send_update": {
+          "kind": "request",
+          "doc": "Send a state update of an app instance to the chat.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "app_id": {"type": "string", "required": true, "doc": "The instance (WebxdcUpdate.app_id)."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."},
+            "payload": {"type": "string", "required": true, "doc": "The update as the app wrote it: JSON text, passed on unparsed."}
+          },
+          "reply": "string",
+          "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: webxdc send_update (XEP-0491; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
+        },
+        "updates": {
+          "kind": "request",
+          "doc": "An app instance's state updates, in serial order.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "app_id": {"type": "string", "required": true, "doc": "The instance."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."},
+            "since": {"type": "int", "required": false, "doc": "Only the updates after this serial; all of them when absent or 0."}
+          },
+          "reply": "list<WebxdcUpdate>",
+          "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: webxdc updates (XEP-0491; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
+        }
+      },
+      "events": {
+        "Update": {
+          "doc": "A state update of an app instance arrived (or ours was stored); fetch it with `webxdc updates`.",
+          "since": "1.0.0-beta2",
+          "dead": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "app_id": {"type": "string", "doc": "The instance."},
+            "jid": {"type": "jid", "doc": "The chat's bare JID."},
+            "serial": {"type": "int", "doc": "The new update's serial."}
+          },
+          "notes": "Reserved at 0.9.9-alpha6: nothing emits it yet."
         }
       }
     }

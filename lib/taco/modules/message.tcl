@@ -2115,6 +2115,14 @@ snit::type taco_message {
     # error names the first that is out of the body or not an xmpp: JID),
     # stored with the row, and sent as <reference type='mention'/> with the
     # offsets moved past a reply's quote, which the wire body starts with.
+    # A mention's other keys -- kind, jid, occupant_id, role, reserved at
+    # 0.9.9-alpha6 for XEP-0513 explicit mentions and XEP-0452 room mention
+    # notifications -- are accepted and dropped (CheckMentions keeps begin,
+    # end and uri): the message goes out as it would without them.
+    #
+    # -forwarded 1 is reserved at 0.9.9-alpha6 for the forwarded label
+    # (urn:another-im:forwarded:0): accepted and ignored, so the message is
+    # sent and stored unlabelled, and no disco feature is advertised.
     method send {args} {
         array set opts {-mentions {}}
         array set opts $args
@@ -2224,6 +2232,22 @@ snit::type taco_message {
     # hands BuildMessageStanza so the message stays in its thread.
     proc RowThread {row} {
         list [dict getdef $row thread ""] [dict getdef $row thread_parent ""]
+    }
+
+    # A location share (XEP-0080 User Location, a <geoloc/> in the message
+    # with a geo: URI as its body), reserved at 0.9.9-alpha6 (reserved.tcl):
+    # it answers the reserved error and sends nothing. Its row will carry
+    # content type `location` {lat lon accuracy text}.
+    tackymethod send_location {args} {
+        taco_not_implemented "message send_location" XEP-0080
+    }
+
+    # A contact card (no XEP; urn:another-im:contact:0, with the contact's
+    # xmpp: URI as the body a client without it shows), reserved at
+    # 0.9.9-alpha6: it answers the reserved error and sends nothing. Its row
+    # will carry content type `contact` {jid name}.
+    tackymethod send_contact {args} {
+        taco_not_implemented "message send_contact" urn:another-im:contact:0
     }
 
     # Attachment send (XEP-0363 + XEP-0066), optimistic + progress:

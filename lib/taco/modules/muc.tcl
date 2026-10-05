@@ -2156,4 +2156,26 @@ snit::type taco_muc {
         unset -nocomplain Rooms($roomJid)
         $self CancelJoinTimer $roomJid
     }
+
+    # -- reserved: XEP-0488 MUC Token Invite (0.9.9-alpha6) -------------
+    #
+    # Reserved in the wire API, not implemented (reserved.tcl): each answers
+    # "not implemented: muc <method> (XEP-0488; ...)", sends nothing and
+    # advertises nothing. What they will do: create_invite_link asks the
+    # room (XEP-0488, urn:xmpp:muc:token-invite:0) for a token that admits
+    # whoever presents it, ?-expires seconds? and ?-reusable 0|1?, and
+    # answers the xmpp: URI carrying it; revoke_invite_link withdraws a
+    # token; join_by_link joins the room such a URI names, presenting the
+    # token, and answers the room's JID.
+    tackymethod create_invite_link {args} {
+        taco_not_implemented "muc create_invite_link" XEP-0488
+    }
+
+    tackymethod revoke_invite_link {args} {
+        taco_not_implemented "muc revoke_invite_link" XEP-0488
+    }
+
+    tackymethod join_by_link {args} {
+        taco_not_implemented "muc join_by_link" XEP-0488
+    }
 }

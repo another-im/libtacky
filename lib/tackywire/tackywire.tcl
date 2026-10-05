@@ -193,13 +193,19 @@ snit::type ::tacky::wire::jsonify_type {
 
 ::tacky::wire::jsonify_type ::tacky::wire::jsonify \
     -types {
-        message     {timestamp int newtimestamp int is_outgoing bool edited bool edited_ts int retracted bool reply_to_ts int forward_date int reactions {map {dict {reactors list mine bool}}} styled {list styled_block} content {dict {type string body string caption string state string direction string duration_ms int video bool sid string reason string matches {tuples {offset int length int}} attachments {list {dict {url string path string type string name string size int mime string thumb string thumb_width int thumb_height int kind string duration int hash string downloaded bool localpath string encrypted bool p2p bool p2p_sid string p2p_state string date int desc string width int height int sfs_id string verified bool}}}}} links {list string} media string mentions {list {dict {begin int end int}}}}
+        message     {timestamp int newtimestamp int is_outgoing bool edited bool edited_ts int retracted bool reply_to_ts int forward_date int reactions {map {dict {reactors list mine bool}}} styled {list styled_block} content {dict {type string body string caption string state string direction string duration_ms int video bool sid string reason string matches {tuples {offset int length int}} attachments {list {dict {url string path string type string name string size int mime string thumb string thumb_width int thumb_height int kind string duration int hash string downloaded bool localpath string encrypted bool p2p bool p2p_sid string p2p_state string date int desc string width int height int sfs_id string verified bool}}} lat double lon double accuracy double poll poll}} links {list string} media string mentions {list {dict {begin int end int}}} expires_at int forwarded bool link_metadata {list {dict {}}}}
         styled_run  {styles list marker bool}
+        poll        {options list multiple bool closed bool votes {map {list int}}}
+        webxdc_update {serial int}
         styled_block {runs {list styled_run} blocks {list styled_block} depth int fence bool}
         occupant    {caps {dict {kick bool ban bool make_moderator bool grant_voice bool revoke_voice bool grant_membership bool revoke_membership bool}}}
         room_info   {fetched bool features list members_only bool non_anonymous bool moderated bool password_protected bool persistent bool public bool occupant_id bool moderation bool archived bool occupants int contacts list form form}
-        roster_item {approved bool groups list}
-        bookmark    {autojoin bool}
+        roster_item {approved bool groups list last_seen int}
+        bookmark    {autojoin bool pinned bool}
+        sticker_pack {stickers {list {dict {}}}}
+        story       {published int expires int viewed bool}
+        pinned_message {at int timestamp int}
+        space       {rooms list}
         chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool approved bool groups list}
         avatar_meta {bytes int width int height int}
         presence    {priority int idle_since int client {dict {features list}}}
@@ -270,9 +276,19 @@ snit::type ::tacky::wire::jsonify_type {
         bookmarks/autojoin      bool
         bookmarks/default_nick  string
         bookmarks/notification_get string
+        stickers/packs          {list sticker_pack}
+        atm/enabled             bool
+        stories/list            {list story}
+        chats/pin_message       {list pinned_message}
+        chats/unpin_message     {list pinned_message}
+        chats/pinned_messages   {list pinned_message}
+        spaces/list             {list space}
+        roster/last_activity    {dict {seconds int}}
         blocking/supported      bool
         blocking/list           list
         clients/list            {list {dict {connected bool auth list}}}
+        ephemeral/get_timer     int
+        webxdc/updates          {list webxdc_update}
         account/list            list
         account/exists          bool
         account/get             {dict {enabled bool port int fast_token_count int}}
@@ -413,6 +429,9 @@ snit::type ::tacky::wire::jsonify_type {
         notify/<Notify>         {dict {timestamp int nick string unread int mention bool}}
         notify/<Settings>       {dict {muted bool mentions bool}}
         blocking/<Changed>      {dict {list list}}
+        ephemeral/<TimerChanged> {dict {seconds int}}
+        polls/<Updated>         {dict {poll poll}}
+        webxdc/<Update>         {dict {serial int}}
         disco/<Truncated>       {dict {received int}}
         captcha/<Challenge>     {dict {known bool form form media {map {dict {type string data string}}}}}
         roster/<Subscribe>      {dict {preauth bool}}
@@ -440,6 +459,10 @@ snit::type ::tacky::wire::jsonify_type {
         calls/<MediaOpen>       {dict {video bool data bool ice_servers {list ice_server}}}
         calls/<MediaData>       {dict {b64 string}}
         calls/<PeerState>       {dict {held bool audio_muted bool video_muted bool}}
+        calls/<ScreenShare>     {dict {enabled bool}}
+        atm/<TrustSynced>       {dict {device_ids {list int}}}
+        stories/<Published>     {dict {story story}}
+        chats/<PinnedMessages>  {dict {pins {list pinned_message}}}
         media/<HostCommand>     {dict {iceServers list on bool volume double inputVolume double outputVolume double}}
         debugtap/<Stanza>       {dict {tap int}}
     } \

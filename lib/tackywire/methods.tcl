@@ -18,6 +18,9 @@ namespace eval ::tacky::wire {
         adhoc {
             execute list
         }
+        atm {
+            enabled set_enabled
+        }
         audio {
             engine enumerate_devices get_preferred_device get_volume
             set_preferred_device set_volume
@@ -30,16 +33,17 @@ namespace eval ::tacky::wire {
             visible
         }
         blocking {
-            block list supported unblock unblock_all
+            block list report supported unblock unblock_all
         }
         bookmarks {
             autojoin compat default_nick force_join get item leave nick
-            notification_get notification_set remove request set_nick_all
+            notification_get notification_set pin remove request set_nick_all
         }
         calls {
             accept data_low data_message data_state hangup hide history list
             local_candidate local_description media_failed media_state reject
-            set_devices set_hold set_mute set_video start status
+            set_devices set_hold set_mute set_screen_share set_video start
+            status
         }
         caps {
             server_features server_identities software_version
@@ -51,7 +55,8 @@ namespace eval ::tacky::wire {
             close get pin reopen unpin
         }
         chats {
-            draft drafts latest mute unmute
+            draft drafts latest mute pin_message pinned_messages unmute
+            unpin_message
         }
         clients {
             list revoke
@@ -67,6 +72,9 @@ namespace eval ::tacky::wire {
         }
         disco {
             info items
+        }
+        ephemeral {
+            get_timer set_timer
         }
         extdisco {
             fetch
@@ -96,17 +104,18 @@ namespace eval ::tacky::wire {
             cancel chat_state clear_history edit forward goto goto_reply
             history mark_displayed mark_own_read media media_counts moderate
             own_read p2p_target pending_uploads pull rawxml react react_clear
-            resend retract retry retry_upload search send send_file thread_id
-            threads upload_slot uploaded
+            resend retract retry retry_upload search send send_contact
+            send_file send_location thread_id threads upload_slot uploaded
         }
         muc {
             affiliation answer_voice_request config_cancel config_get
-            config_set create_instant decline destroy_room direct_invite
-            discover_rooms get_list get_subject have_voice invite is_joined
-            join kick leave members my_affiliation my_nick my_occupant_id
-            my_role nick occupant occupants pm register_get register_set
-            request_voice reserved_nick role room_info rooms say set_avatar
-            status subject
+            config_set create_instant create_invite_link decline destroy_room
+            direct_invite discover_rooms get_list get_subject have_voice
+            invite is_joined join join_by_link kick leave members
+            my_affiliation my_nick my_occupant_id my_role nick occupant
+            occupants pm register_get register_set request_voice reserved_nick
+            revoke_invite_link role room_info rooms say set_avatar status
+            subject
         }
         nick {
             fetch get publish set
@@ -121,6 +130,9 @@ namespace eval ::tacky::wire {
             set_device_label set_enabled trust trust_list wipe_own_device
             wipe_own_devices
         }
+        polls {
+            close send vote
+        }
         presence {
             get is_online own resources set set_idle
         }
@@ -128,11 +140,12 @@ namespace eval ::tacky::wire {
             decrypt_envelope disable enable remove_target set_target supported
         }
         register {
-            cancel connect form media submit
+            cancel connect form invite media submit
         }
         roster {
-            accept_invite add approve deny get invite invites item preapprove
-            remove request revoke_invite subscribe subscription unsubscribe
+            accept_invite add approve deny get invite invites item
+            last_activity preapprove remove request revoke_invite subscribe
+            subscription unsubscribe
         }
         search {
             form services submit
@@ -141,11 +154,20 @@ namespace eval ::tacky::wire {
             certificates get ignore_certificate_errors list pull set
             trust_certificate untrust_certificate
         }
+        spaces {
+            create join leave list
+        }
+        stickers {
+            import_pack packs remove_pack send
+        }
         storage {
             cancel_pending clear_device_key clear_pin decrypt destroy encrypt
             export import info inspect_backup lock request_decrypt
             request_encrypt set_autolock set_device_key set_pin status touch
             unlock
+        }
+        stories {
+            delete list mark_viewed publish
         }
         tackyd {
             shutdown
@@ -155,6 +177,9 @@ namespace eval ::tacky::wire {
         }
         video {
             enumerate_cameras get_preferred_camera set_preferred_camera
+        }
+        webxdc {
+            send_app send_update updates
         }
     }
 }

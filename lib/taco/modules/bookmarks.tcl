@@ -823,4 +823,16 @@ snit::type taco_bookmarks {
         $self Join $jid [dict get $row nick] [dict get $row password]
     }
 
+
+    # -- reserved: XEP-0469 Bookmark Pinning (0.9.9-alpha6) ---------------
+    #
+    # Reserved in the wire API, not implemented (reserved.tcl): answers
+    # "not implemented: bookmarks pin (XEP-0469; ...)", sends nothing and
+    # advertises nothing. What it will do: set or clear the
+    # <pinned xmlns='urn:xmpp:bookmarks-pinning:0'/> extension of the
+    # room's XEP-0402 bookmark, so the room is pinned on every device of
+    # the account; Bookmark.pinned will carry it.
+    tackymethod pin {args} {
+        taco_not_implemented "bookmarks pin" XEP-0469
+    }
 }

@@ -18,6 +18,13 @@ if 0 {
         tacky blocking unblock -acc $acc -jid {j1 j2 ...} ?-command $cb? ?-onerror $ecb?
         tacky blocking unblock_all -acc $acc ?-command $cb? ?-onerror $ecb?
             Callback: {*}$cb | {*}$ecb $message
+        tacky blocking report -acc $acc -jid $jid -reason spam|abuse ?-text $t? ?-ids {id ...}?
+            RESERVED (0.9.9-alpha6), not implemented: answers "not
+            implemented: blocking report (XEP-0377; reserved in the API at
+            0.9.9-alpha6)" and sends nothing. It will block the JID with a
+            XEP-0377 <report/> inside the <item/> (urn:xmpp:reporting:1),
+            naming the reason, the user's text and the reported messages'
+            stanza ids.
 
     Events:
         tacky listen blocking <Changed> -acc $acc $cmd
@@ -129,6 +136,12 @@ snit::type taco_blocking {
         array set opts {-command "" -onerror ""}
         array set opts $args
         $self unblock -command $opts(-command) -onerror $opts(-onerror)
+    }
+
+    # XEP-0377 Spam Reporting, reserved at 0.9.9-alpha6 (reserved.tcl):
+    # nothing is sent and urn:xmpp:reporting:1 is not advertised.
+    tackymethod report {args} {
+        taco_not_implemented "blocking report" XEP-0377
     }
 
     method OnOperationResult {command onerror stanza} {

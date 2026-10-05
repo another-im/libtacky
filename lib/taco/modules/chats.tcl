@@ -85,6 +85,24 @@ snit::type taco_chats {
     tackymethod draft  {args} { $client chatsync draft {*}$args }
     tackymethod drafts {args} { $client chatsync drafts {*}$args }
 
+    # Pinned messages (RESERVED at 0.9.9-alpha6, reserved.tcl): the names
+    # and shapes are the implementation's -- chats.tcl over chatsync.tcl, a
+    # private PEP node urn:another-im:pins:0 synced like the mute list,
+    # pinned for this account alone -- so that it replaces these three
+    # methods and the <PinnedMessages> event without renaming anything.
+    #   chats pin_message      -acc A -jid J -timestamp T  -> list<PinnedMessage>
+    #   chats unpin_message    -acc A -jid J -timestamp T  -> list<PinnedMessage>
+    #   chats pinned_messages  -acc A -jid J               -> list<PinnedMessage>
+    tackymethod pin_message {args} {
+        taco_not_implemented "chats pin_message" urn:another-im:pins:0
+    }
+    tackymethod unpin_message {args} {
+        taco_not_implemented "chats unpin_message" urn:another-im:pins:0
+    }
+    tackymethod pinned_messages {args} {
+        taco_not_implemented "chats pinned_messages" urn:another-im:pins:0
+    }
+
     # latest — returns ordered list of chat JIDs (verbatim, so group
     # chats carry their ?join suffix), most recent message first.
     tackymethod latest {args} {
