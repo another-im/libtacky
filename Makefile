@@ -24,7 +24,11 @@
 # slices (Xcode only runs on a Mac; a container engine there runs Linux) and
 # the android ones (a client's android image builds them, with its NDK).
 # HOST=1 runs everything here, for a machine set up to build without
-# containers.
+# containers; on macOS it is the default, since a Mac has no build image (a
+# container engine there runs Linux) and builds everything here.
+ifeq ($(shell uname -s),Darwin)
+HOST          ?= 1
+endif
 IN_CONTAINER  := $(or $(LIBTACKY_IN_CONTAINER),$(ANOTHERIM_IN_CONTAINER),$(wildcard /.dockerenv),$(wildcard /run/.containerenv))
 HOST_GOALS    := help docker-windows test-tacky-prosody test-tacky-ejabberd \
                  test-integration host-swift ios-ext-libs ios-lib \
