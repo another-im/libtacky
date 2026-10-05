@@ -108,7 +108,8 @@
 # and signs in. The defaults suit a native client of Prosody's
 # mod_http_oauth2, which wants an https client_uri and, for a native
 # client, a loopback http, private-scheme or out-of-band redirect: client
-# "another.im" (or taco's -client-name) at https://another.im/, redirect
+# "libtacky" (or taco's -client-name) at libtacky's home page (or taco's
+# -client-uri), redirect
 # urn:ietf:wg:oauth:2.0:oob, scope the server's suggestion or `xmpp`, and
 # `offline_access` beside it when the metadata's scopes_supported lists it
 # (Prosody issues a refresh token only under it).
@@ -165,8 +166,13 @@ snit::type taco_account {
     option -taco -default ""
     option -data-dir -default ""
     # taco's -client-name: the resource every account of this installation
-    # binds with ("another.im (Qt)"); "" keeps the tacky.<hex> kind.
+    # binds with ("Example (Qt)"); "" keeps the tacky.<hex> kind.
     option -client-name -default ""
+    # taco's -client-uri: the home page an OAuth consent page shows.
+    option -client-uri -default ""
+    # libtacky's own home page: the OAuth client_uri of a host that named
+    # none (mod_http_oauth2 wants an https one).
+    typevariable LibtackyHome https://dev.another.im/another-im/libtacky
 
     # -username and -domain are accepted and ignored (derived from the JID);
     # the rest are stored.
@@ -379,7 +385,7 @@ snit::type taco_account {
     }
 
     # Stable per-account resource. With a -client-name it is that name
-    # verbatim ("another.im (Qt)"); a stored resource from before the name,
+    # verbatim ("Example (Qt)"); a stored resource from before the name,
     # or from another host's build, is replaced once. Without one it is
     # tacky.<hex>, generated and persisted on first use. Either kind is
     # reused across reconnects; see reroll_resource for conflicts.
@@ -397,7 +403,7 @@ snit::type taco_account {
     }
 
     # A resource the server refused as taken (<conflict/>): with a client
-    # name, the name plus a counter ("another.im (Qt) 2", then 3, ...), so
+    # name, the name plus a counter ("Example (Qt) 2", then 3, ...), so
     # two desktops of one user stay apart and readable; without one, a fresh
     # tacky.<hex>. Persisted, as the first one was.
     tackymethod reroll_resource {args} {
@@ -709,9 +715,11 @@ snit::type taco_account {
         set jid [dict get $args -acc]
         if {![jid valid-account $jid]} { error "Invalid JID: $jid" }
         set name $options(-client-name)
-        if {$name eq ""} { set name another.im }
+        if {$name eq ""} { set name libtacky }
+        set uri $options(-client-uri)
+        if {$uri eq ""} { set uri $LibtackyHome }
         array set o [list -command "" -onerror "" -client_name $name \
-            -client_uri https://another.im/ -redirect_uri urn:ietf:wg:oauth:2.0:oob]
+            -client_uri $uri -redirect_uri urn:ietf:wg:oauth:2.0:oob]
         array set o $args
         $self OAuthDrop $jid
         set d ${selfns}::oauth[incr LinkSeq]

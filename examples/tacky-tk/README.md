@@ -1,8 +1,8 @@
 # tacky-tk: the reference client
 
 Tacky in a Tk window, in one file, as small as a working chat client can
-be. It exists to be read: every client of another.im (the Qt desktop, the
-web page, the Swift app) drives the same library through the same methods
+be. It exists to be read: every client built on libtacky (a Qt desktop, a
+web page, a Swift app) drives the same library through the same methods
 and events, and this one does it in Tacky's own language with nothing in
 the way. It shows the accounts, the chat list and a conversation, and sends
 text. Calls, files, rooms, OMEMO and settings are each a method away in the

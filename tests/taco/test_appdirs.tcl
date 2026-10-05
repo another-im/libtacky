@@ -51,33 +51,33 @@ test appdirs-linux-xdg {Linux honours the XDG variables} -body {
 } -result {/c/libtacky /d/libtacky /k/libtacky}
 
 test appdirs-linux-app {Linux with an app name: the leaf under each of tacky's roots} -body {
-    roots Linux unix {HOME /home/u} another.im
-} -result {/home/u/.config/libtacky/another.im /home/u/.local/share/libtacky/another.im /home/u/.cache/libtacky/another.im}
+    roots Linux unix {HOME /home/u} example.app
+} -result {/home/u/.config/libtacky/example.app /home/u/.local/share/libtacky/example.app /home/u/.cache/libtacky/example.app}
 
 test appdirs-linux-xdg-app {the leaf follows the XDG variables too} -body {
-    roots Linux unix {HOME /home/u XDG_CONFIG_HOME /c XDG_DATA_HOME /d XDG_CACHE_HOME /k} another.im
-} -result {/c/libtacky/another.im /d/libtacky/another.im /k/libtacky/another.im}
+    roots Linux unix {HOME /home/u XDG_CONFIG_HOME /c XDG_DATA_HOME /d XDG_CACHE_HOME /k} example.app
+} -result {/c/libtacky/example.app /d/libtacky/example.app /k/libtacky/example.app}
 
 test appdirs-darwin-plain {macOS: config and data share Application Support, cache under Caches} -body {
     roots Darwin unix {HOME /Users/u}
 } -result {{/Users/u/Library/Application Support/libtacky} {/Users/u/Library/Application Support/libtacky} /Users/u/Library/Caches/libtacky}
 
 test appdirs-darwin-app {macOS with an app name} -body {
-    roots Darwin unix {HOME /Users/u} another.im
-} -result {{/Users/u/Library/Application Support/libtacky/another.im} {/Users/u/Library/Application Support/libtacky/another.im} /Users/u/Library/Caches/libtacky/another.im}
+    roots Darwin unix {HOME /Users/u} example.app
+} -result {{/Users/u/Library/Application Support/libtacky/example.app} {/Users/u/Library/Application Support/libtacky/example.app} /Users/u/Library/Caches/libtacky/example.app}
 
 test appdirs-windows-plain {Windows: config roams, data and cache do not} -body {
     roots {Windows NT} windows {APPDATA C:/Users/u/AppData/Roaming LOCALAPPDATA C:/Users/u/AppData/Local}
 } -result {C:/Users/u/AppData/Roaming/libtacky C:/Users/u/AppData/Local/libtacky/data C:/Users/u/AppData/Local/libtacky/cache}
 
 test appdirs-windows-app {Windows with an app name: the leaf before data and cache} -body {
-    roots {Windows NT} windows {APPDATA C:/Users/u/AppData/Roaming LOCALAPPDATA C:/Users/u/AppData/Local} another.im
-} -result {C:/Users/u/AppData/Roaming/libtacky/another.im C:/Users/u/AppData/Local/libtacky/another.im/data C:/Users/u/AppData/Local/libtacky/another.im/cache}
+    roots {Windows NT} windows {APPDATA C:/Users/u/AppData/Roaming LOCALAPPDATA C:/Users/u/AppData/Local} example.app
+} -result {C:/Users/u/AppData/Roaming/libtacky/example.app C:/Users/u/AppData/Local/libtacky/example.app/data C:/Users/u/AppData/Local/libtacky/example.app/cache}
 
 # --- what a name may be -------------------------------------------------------
 
 test appdirs-valid-names {a name is one plain path component} -body {
-    lmap n [list {} another.im {another.im eesti} my_app Ab-1 .hidden a/b "a\\b" {x y z} "\t"] {appdirs_valid_app $n}
+    lmap n [list {} example.app {example.app eesti} my_app Ab-1 .hidden a/b "a\\b" {x y z} "\t"] {appdirs_valid_app $n}
 } -result {1 1 1 1 1 0 0 0 1 0}
 
 test appdirs-valid-length {sixty-four characters is the most} -body {
@@ -94,7 +94,7 @@ test appdirs-taco-app-name {taco -app-name puts the profile under the leaf, crea
         file delete -force $home
     } -body {
         with_platform Linux unix [list HOME $home] {
-            tacky_type create ::tacky -media-backend datachannel -transient 0 -app-name another.im
+            tacky_type create ::tacky -media-backend datachannel -transient 0 -app-name example.app
         }
         set cfg [tacky cget -config-dir]
         set perms [expr {$::tcl_platform(platform) eq "unix"
@@ -104,7 +104,7 @@ test appdirs-taco-app-name {taco -app-name puts the profile under the leaf, crea
             [string map [list $home HOME] [tacky cget -cache-dir]] \
             [file isdirectory $cfg] $perms \
             [file exists [file join $cfg accounts.db]]
-    } -result {HOME/.config/libtacky/another.im HOME/.local/share/libtacky/another.im HOME/.cache/libtacky/another.im 1 700 1}
+    } -result {HOME/.config/libtacky/example.app HOME/.local/share/libtacky/example.app HOME/.cache/libtacky/example.app 1 700 1}
 
 test appdirs-taco-explicit-dirs-win {an explicit directory wins over the leaf} \
     -setup {
@@ -115,12 +115,12 @@ test appdirs-taco-explicit-dirs-win {an explicit directory wins over the leaf} \
         file delete -force $home
     } -body {
         with_platform Linux unix [list HOME $home] {
-            tacky_type create ::tacky -media-backend datachannel -transient 0 -app-name another.im \
+            tacky_type create ::tacky -media-backend datachannel -transient 0 -app-name example.app \
                 -config-dir $own
         }
         list [string map [list $home HOME] [tacky cget -config-dir]] \
             [string map [list $home HOME] [tacky cget -data-dir]]
-    } -result {HOME/own-config HOME/.local/share/libtacky/another.im}
+    } -result {HOME/own-config HOME/.local/share/libtacky/example.app}
 
 test appdirs-taco-transient-ignores-name {-transient 1 touches no root, name or not} \
     -setup {
@@ -130,7 +130,7 @@ test appdirs-taco-transient-ignores-name {-transient 1 touches no root, name or 
         file delete -force $home
     } -body {
         with_platform Linux unix [list HOME $home] {
-            tacky_type create ::tacky -media-backend datachannel -transient 1 -app-name another.im
+            tacky_type create ::tacky -media-backend datachannel -transient 1 -app-name example.app
         }
         list [tacky cget -config-dir] [file exists [file join $home .config]]
     } -result {{} 0}

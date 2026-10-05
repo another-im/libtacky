@@ -289,7 +289,7 @@ int main(void) {
 
     puts("HKDF-SHA-256 (internal.h)");
     {
-        static const char info[] = "another-im test info";
+        static const char info[] = "libtacky test info";
         uint8_t ikm[32], a[32], b[32], c[32];
         for (size_t i = 0; i < sizeof ikm; i++) ikm[i] = (uint8_t)(i * 7 + 1);
         check("HKDF derives", ao_hkdf_sha256(ikm, sizeof ikm, (const uint8_t *)info, sizeof info - 1, a, sizeof a) == AO_OK);

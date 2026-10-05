@@ -198,9 +198,9 @@ fn a_password_login_authenticates_binds_and_asks_for_a_token_in_one_element() {
     let id = ua.attr("id").expect("a user-agent id");
     assert_eq!(id.len(), 36, "a UUID: {id}");
     assert_eq!(id.matches('-').count(), 4, "a UUID: {id}");
-    assert_eq!(ua.get_child("software", SASL2).unwrap().text(), "another-im");
+    assert_eq!(ua.get_child("software", SASL2).unwrap().text(), "libtacky");
     let bind = auth.get_child("bind", BIND2).expect("bind 2 inline");
-    assert_eq!(bind.get_child("tag", BIND2).unwrap().text(), "another-im");
+    assert_eq!(bind.get_child("tag", BIND2).unwrap().text(), "libtacky");
     assert_eq!(bind.get_child("enable", SM).and_then(|e| e.attr("resume")), Some("true"));
     assert!(bind.get_child("enable", CARBONS).is_some(), "carbons inside the bind");
     assert_eq!(

@@ -77,7 +77,7 @@ pub const NS_SASL_CB: &str = "urn:xmpp:sasl-cb:0";
 /// `<tag/>`, unless [`Stream::with_software`] says otherwise. The tag is
 /// what a server prefixes generated resources with, so a user looking at
 /// their session list can tell this client's sessions apart.
-pub const DEFAULT_SOFTWARE: &str = "another-im";
+pub const DEFAULT_SOFTWARE: &str = "libtacky";
 
 /// Where negotiation has got to (§5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

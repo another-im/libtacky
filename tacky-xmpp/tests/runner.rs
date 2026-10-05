@@ -783,7 +783,7 @@ fn a_component_with_the_wrong_secret_is_refused() {
 // ---------------------------------------------------------------------------
 // The phone's lifecycle: suspend without a footer, resume, react to a network
 // change, and XEP-0352 -- what a host that gets frozen by its OS needs from
-// the session (anotherim-swift/TACKY-MIGRATION.md, gap G1).
+// the session (the Swift client's TACKY-MIGRATION.md, gap G1).
 
 #[test]
 fn suspend_drops_the_socket_without_a_footer_and_connect_resumes() {

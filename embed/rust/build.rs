@@ -32,6 +32,7 @@ fn main() {
     let lib_name = lib_name();
     let lib_file = format!("lib{lib_name}.a");
     println!("cargo:rerun-if-changed={}", archive.join(&lib_file).display());
+    println!("cargo:rerun-if-env-changed=TACKY_KEEP_RUST");
     println!("cargo:rerun-if-env-changed=ANOTHERIM_KEEP_TACKY_RUST");
     // The archive as built, or a copy whose Rust half keeps to itself; see
     // `hide_rust`.
@@ -43,7 +44,7 @@ fn main() {
     // scripts as DEP_TACKY_ROOT).
     println!("cargo:root={}", root.display());
 
-    // What the archive itself reaches for, the same set anotherim-desktop's
+    // What the archive itself reaches for, the same set the Qt client's
     // CMakeLists links: dl and z for Tcl's loader and zlib, m for the maths
     // Tcl and LibreSSL use, rt and pthread for the notifier and the backend
     // thread. libdatachannel is C++, so the archive also needs a C++ runtime
@@ -53,7 +54,7 @@ fn main() {
         // The MinGW archive, so the host has to be Rust's x86_64-pc-windows-gnu.
         // No libdl, no librt, and no -lz: tcl.mk's merge folds zlib
         // into the archive. What is left is the import libraries
-        // anotherim-desktop's CMakeLists names for the same archive: winsock and
+        // the Qt client's CMakeLists names for the same archive: winsock and
         // the crypto and network APIs LibreSSL and the Rust std reach for,
         // winpthread for the backend thread, ntdll for the Rust std's direct
         // Nt* calls, and MinGW's libstdc++ for libdatachannel.
@@ -65,7 +66,7 @@ fn main() {
         }
     } else if target_os == "macos" {
         // No libdl or librt there (both are in libSystem), and the C++ runtime
-        // is libc++. The frameworks are what anotherim-desktop names for the same
+        // is libc++. The frameworks are what the Qt client names for the same
         // archive: CoreFoundation for Tcl's CFRunLoop notifier, Security for
         // the system trust store, SystemConfiguration for the proxy settings.
         // miniaudio loads CoreAudio at run time (rtc-ma), so the audio
@@ -116,8 +117,8 @@ fn main() {
 /// `ld -r` first, so the Rust objects' references to one another are resolved
 /// before they are made local; then `objcopy --keep-global-symbols` with the
 /// set the C members leave undefined. ELF only; anywhere else, or with any
-/// tool missing, the archive is linked as it is. `ANOTHERIM_KEEP_TACKY_RUST=1`
-/// skips it.
+/// tool missing, the archive is linked as it is. `TACKY_KEEP_RUST=1` skips it
+/// (`ANOTHERIM_KEEP_TACKY_RUST=1`, its older name, still does).
 fn hide_rust(archive: &Path) -> Option<PathBuf> {
     use std::collections::BTreeSet;
     use std::process::Command;
@@ -126,7 +127,10 @@ fn hide_rust(archive: &Path) -> Option<PathBuf> {
     // relink aarch64 objects. On Android both halves are built by one
     // toolchain, the case the archive links as it is.
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
-    if os != "linux" || std::env::var_os("ANOTHERIM_KEEP_TACKY_RUST").is_some() {
+    if os != "linux"
+        || std::env::var_os("TACKY_KEEP_RUST").is_some()
+        || std::env::var_os("ANOTHERIM_KEEP_TACKY_RUST").is_some()
+    {
         return None;
     }
     let out = PathBuf::from(std::env::var("OUT_DIR").ok()?).join("tacky");

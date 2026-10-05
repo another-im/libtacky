@@ -2,8 +2,8 @@
 #
 #   tclsh9.0 examples/tackyd-json/test.tcl ?path-to-tackyd-json?
 #
-# The other embedding's smoke test. anotherim-desktop links libtacky.a and is
-# covered by its own ctest; anotherim-gtk spawns this binary instead, so
+# The other embedding's smoke test. a Qt client links libtacky.a and is
+# covered by its own ctest; a GTK client spawns this binary instead, so
 # nothing in the Tcl suite ever touches it -- it is a another-zippy bootstrap, not a
 # checkout, and tests/run.tcl deliberately runs against the tree.
 #

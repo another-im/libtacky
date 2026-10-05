@@ -1,12 +1,12 @@
 //! A safe Rust binding over `embed/tacky.h` -- the same three C functions
-//! `anotherim-desktop` links.
+//! the Qt client links.
 //!
 //! A host of Tacky's JSON protocol written in Rust links this crate and gets
 //! the interpreter in its own process, as the Qt client has it: no daemon to
 //! find, spawn and pipe to. The GTK client is the first; the Tauri shell
 //! carries the same code in its own crate. None of them reimplements Tacky's
-//! methods of business logic; they exchange the frames of another-im's
-//! README.md §4.5 and nothing else.
+//! methods of business logic; they exchange the frames of the JSON protocol
+//! (README.md §4.5) and nothing else.
 //!
 //! # The threading contract, and what this type does about it
 //!

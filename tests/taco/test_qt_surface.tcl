@@ -1,4 +1,4 @@
-# Every request anotherim-desktop sends gets a reply.
+# Every request the Qt client sends gets a reply.
 #
 # This is the one failure the host cannot recover from and cannot report: a
 # request carries a token, `TackyBackend` waits for that token forever, and a
@@ -255,7 +255,7 @@ proc qsRequest {module method token {ms 3000}} {
 # ---------------------------------------------------------------------------
 
 test qt-surface-requests-all-answered \
-    {every request anotherim-desktop sends is answered, with a result or an error} \
+    {every request the Qt client sends is answered, with a result or an error} \
     -setup qsSetup -cleanup qsCleanup -body {
         set silent {}
         set answered 0
@@ -323,7 +323,7 @@ test qt-surface-no-internal-errors \
     } -result {}
 
 test qt-surface-notifies-all-exist \
-    {every notify anotherim-desktop sends reaches a method that exists} \
+    {every notify the Qt client sends reaches a method that exists} \
     -setup qsSetup -cleanup qsCleanup -body {
         # snit reports an unknown method or a rejected option this way; any
         # other error is the method running and failing for want of a

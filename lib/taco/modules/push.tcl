@@ -1,5 +1,5 @@
 if 0 {
-    taco_push - XEP-0357 Push Notifications, plus AnotherIM's multi-target
+    taco_push - XEP-0357 Push Notifications, plus a multi-target
     session correlation on top (see ROADMAP-another-tacky.md #13).
 
     Checks disco#info on our own bare JID on every connect (mirrors
@@ -14,7 +14,7 @@ if 0 {
     as any other XEP-0004 field. A plain vanilla XEP-0357 server that has
     never heard of them ignores what it doesn't recognise; that's the
     reverse-compat failover the ProtoXEP itself promises, and it falls out of
-    not hardcoding AnotherIM-specific fields here, not from anything this
+    not hardcoding any one push service's fields here, not from anything this
     module has to actively do. The one exception is the fpush mute lists
     (below): pushModule and fpushEncryptionPublicKey are read only to tell
     an fpush registration from any other, which alone gets them.
@@ -36,7 +36,7 @@ if 0 {
             -> unknown|unsupported|supported (urn:xmpp:push:0)
         tacky push call_push_supported -acc $acc
             -> unknown|unsupported|supported (urn:xmpp:call-push:0, the
-               AnotherIM/ProtoXEP feature -- soft signal only, see #13)
+               ProtoXEP feature of the fpush App Server -- soft signal only, see #13)
         tacky push enable -acc $acc -serviceJid $jid -node $n
             ?-options {var1 val1 var2 val2 ...}? ?-command $cb? ?-onerror $ecb?
             -node is required: XEP-0357 §5 puts a node on every enable (the
@@ -245,7 +245,7 @@ snit::type taco_push {
 
     # Soft signal only: the account's server advertising
     # urn:xmpp:call-push:0 on our bare JID says it can wake this device for
-    # a call (the AnotherIM push service's extension; its protocol text is
+    # a call (the fpush App Server's extension; its protocol text is
     # the push service's, not in this tree). Its absence is not an
     # error and never blocks set_target/enable -- a target registered with a
     # `call-push` option against a server that doesn't advertise this simply

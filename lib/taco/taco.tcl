@@ -336,7 +336,7 @@ snit::type taco_type {
     # session list ("Ann's phone"). The hostname when empty (connection.tcl).
     option -device-name -readonly yes -default ""
     # What this client is: -client-name is the product and host, exactly
-    # "another.im (Qt)", "another.im (Js)", "another.im (Gtk+)" -- the
+    # as the host names itself ("Example (Qt)", "Example (Js)") -- the
     # account's XMPP resource (account.tcl), the XEP-0388 <software/> and
     # the Bind 2 tag, and the disco#info identity's name; -client-form is
     # the XEP-0030 client identity type the caps advertise (pc, phone,
@@ -344,6 +344,9 @@ snit::type taco_type {
     # the resource stays tacky.<hex> and the identity Tacky/pc.
     option -client-name -readonly yes -default ""
     option -client-form -readonly yes -default ""
+    # The client's home page (https), shown on an OAuth consent page beside
+    # -client-name (account oauth_begin); libtacky's own page when empty.
+    option -client-uri -readonly yes -default ""
     # Who moves the bytes of an HTTP transfer (TRANSFER.md §1, §8, §9):
     # `builtin`, the default since 2026-09-27, Tacky itself (tacky::http::*,
     # lib/tackyhttp in Tcl, over tacky::tls: the rustls and the trust of the
@@ -428,7 +431,7 @@ snit::type taco_type {
         # recovered from.
         if {$options(-config-dir) ne ""} {
             set label [file tail [info nameofexecutable]]
-            if {$label eq ""} { set label "another.im" }
+            if {$label eq ""} { set label "libtacky" }
             if {[catch {::tackykeyring::lock_profile $options(-config-dir) $label} \
                      lock lockOpts]} {
                 if {[lindex [dict get $lockOpts -errorcode] 3] eq "LOCK_HELD"} {
@@ -479,7 +482,7 @@ snit::type taco_type {
         set db [$storage store]
         install account using taco_account ${selfns}::account \
             -store $db -taco $self -data-dir $options(-data-dir) \
-            -client-name $options(-client-name)
+            -client-name $options(-client-name) -client-uri $options(-client-uri)
         install setting using taco_setting ${selfns}::setting -store $db -taco $self \
             -onchange [mymethod SettingChanged]
         # Before the clients: their file modules transfer through it.

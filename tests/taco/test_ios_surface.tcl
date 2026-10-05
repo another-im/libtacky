@@ -1,4 +1,4 @@
-# Every request anotherim-swift sends gets a reply.
+# Every request the Swift client sends gets a reply.
 #
 # The twin of test_qt_surface.tcl for the Swift client (TACKY-MIGRATION.md
 # 8.5): a request carries a token and `TackyBackend` waits for that token
@@ -285,7 +285,7 @@ proc isRequest {module method token {ms 3000}} {
 # ---------------------------------------------------------------------------
 
 test ios-surface-requests-all-answered \
-    {every request anotherim-swift sends is answered, with a result or an error} \
+    {every request the Swift client sends is answered, with a result or an error} \
     -setup isSetup -cleanup isCleanup -body {
         set silent {}
         set answered 0
@@ -353,7 +353,7 @@ test ios-surface-no-internal-errors \
     } -result {}
 
 test ios-surface-notifies-all-exist \
-    {every notify anotherim-swift sends reaches a method that exists} \
+    {every notify the Swift client sends reaches a method that exists} \
     -setup isSetup -cleanup isCleanup -body {
         # snit reports an unknown method or a rejected option this way; any
         # other error is the method running and failing for want of a
@@ -385,7 +385,7 @@ test ios-surface-notifies-all-exist \
     } -result {}
 
 test ios-surface-structured-replies-have-schemas \
-    {every request anotherim-swift sends has a reply schema, or is known to answer a scalar} \
+    {every request the Swift client sends has a reply schema, or is known to answer a scalar} \
     -body {
         set bare {}
         foreach e [::iossurface::entries request] {

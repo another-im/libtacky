@@ -524,7 +524,7 @@ proc dial_host {connectHost host} {
 proc device_name {name} {
     if {$name ne ""} { return $name }
     set host [info hostname]
-    return [expr {$host eq "" ? "another-im" : $host}]
+    return [expr {$host eq "" ? "libtacky" : $host}]
 }
 
 proc tls_ca_pem {paths} {

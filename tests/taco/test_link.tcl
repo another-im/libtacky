@@ -382,7 +382,7 @@ tacky_test link-device-names-the-new-device-on-a-named-installation {on an insta
     {*}$link_common \
     -body {
         taco_option -device-name "Ann's desktop"
-        taco_option -client-name "another.im (Qt)"
+        taco_option -client-name "Example (Qt)"
         set h [start_link -device-name "Ann's phone"]
         list [dict get [mocksession::config $h] -device-name] $::_link_error
     } -result {{Ann's phone} {}}

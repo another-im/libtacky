@@ -1575,7 +1575,7 @@ test omemo-disconnect-clears-server-state {after <Disconnect> lists are unknown 
 
 test omemo-v2-devicelist-carries-our-label {our :2 list names this device by the client's name, signed with the identity key; the own row shows it} \
     -constraints omemoV2 {*}$common -body {
-        c configure -client-name "another.im (Test)"
+        c configure -client-name "Example (Test)"
         ::test::omemo::up
         set dev [c omemo device_id]
         set labels {}
@@ -1594,7 +1594,7 @@ test omemo-v2-devicelist-carries-our-label {our :2 list names this device by the
              [dict get $ownRow label] \
              [dict size $legacyLabels] \
              [c omemo device_label -jid $::test::omemo::JBARE -device $dev]
-    } -result {{another.im (Test)} 1 {another.im (Test)} 0 {another.im (Test)}}
+    } -result {{Example (Test)} 1 {Example (Test)} 0 {Example (Test)}}
 
 test omemo-v2-peer-label-verified-against-its-key {a peer's label counts once its signature checks against the device's pinned key; unsigned or mis-signed labels read empty} \
     -constraints omemoV2 {*}$common -body {

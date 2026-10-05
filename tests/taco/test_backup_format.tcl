@@ -287,7 +287,7 @@ test backup-format-plain-export-is-xep-0227 \
     } -body {
         global bf_NS_AIM bf_NS_BOOKMARKS bf_NS_NICK
         set results {}
-        set summary [taco_backup export $out "" $files -format plain -generator another-im/test]
+        set summary [taco_backup export $out "" $files -format plain -generator libtacky/test]
         lappend results accounts=[dict get $summary accounts]
         lappend results entries=[lmap e [dict get $summary entries] {dict get $e name}]
         lappend results bytes>500=[expr {[dict get $summary bytes] > 500}]
@@ -381,7 +381,7 @@ test backup-format-plain-export-is-xep-0227 \
         room=groupchat play@rooms.example.com play@rooms.example.com?join room-2 room-1 0 \
         holes=1 call=1 forward=1 \
         {kept={omemo peer/romeo@montague.net/1} {omemo trust/romeo@montague.net/1} {roster preauth} {setting chatlist_pinned}} \
-        generator=another-im/test 1 notify_floor nopw=0 inspect=0 2 0 pie 1]
+        generator=libtacky/test 1 notify_floor nopw=0 inspect=0 2 0 pie 1]
 
 test backup-format-old-otr-rows-stay-behind \
     {a store from before OTR's removal keeps its OTR key and fingerprints out of a plain document with credentials and out of a sealed one} \
@@ -417,7 +417,7 @@ test backup-format-restores-as-a-new-device \
         lassign [bf_dirs] root cfg data
         set files [bf_installation $cfg $data]
         set out [file join $root me.xml]
-        taco_backup export $out "" $files -format plain -generator another-im/test
+        taco_backup export $out "" $files -format plain -generator libtacky/test
     } -cleanup {
         file delete -force $root
     } -body {
@@ -470,7 +470,7 @@ test backup-format-restores-as-a-new-device \
         }
         set again [file join $root again.xml]
         taco_backup export $again "" [dict create accounts.db $accounts foo@example.com.aps $acct] \
-            -format plain -generator another-im/test -rawkey $dek
+            -format plain -generator libtacky/test -rawkey $dek
         set strip [list {text} {
             join [lmap l [split $text \n] {
                 if {[string match "*<installation*" $l]} continue

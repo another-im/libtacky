@@ -149,7 +149,7 @@ CallCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
  * crate.
  *
  * A tacky profile -- the -config-dir, ~/.config/tacky by default -- is shared
- * by every host on the machine: anotherim-desktop, the Tauri shell and
+ * by every host on the machine: a Qt client, a Tauri shell and
  * tackyd-json all fall through to it, deliberately, so an account added in
  * one is there in the others. What that also shares is the account's XMPP
  * resource, a stable `tacky.<hex>` persisted in accounts.db. Two hosts open at
@@ -295,7 +295,7 @@ LockProfileCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
     if (objc != 2 && objc != 3) {
         return atcl_wrong_args(interp, 1, objv, "dir ?label?");
     }
-    label = (objc == 3) ? Tcl_GetString(objv[2]) : "another.im";
+    label = (objc == 3) ? Tcl_GetString(objv[2]) : "libtacky";
 
     pathObj = Tcl_ObjPrintf("%s/.lock", Tcl_GetString(objv[1]));
     Tcl_IncrRefCount(pathObj);

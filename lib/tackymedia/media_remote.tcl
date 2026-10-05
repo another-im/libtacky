@@ -1,5 +1,5 @@
 # tacky::media with the peer connection on the other end of the JSON pipe: a
-# browser page and its RTCPeerConnection. This is the seam anotherim-web speaks
+# browser page and its RTCPeerConnection. This is the seam a browser host speaks
 # (its worker starts tacky with `-media remote`), kept as it was when the
 # media layer arrived: four events out on the `calls` module, four reports
 # back in through `calls` tackymethods, and the two strings libdatachannel

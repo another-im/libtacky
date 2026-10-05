@@ -265,7 +265,18 @@ tacky_test oauth-begin-discovers-registers-and-answers-the-url {oauth_begin dial
             [dict get $reg client_name] [dict get $reg client_uri] [dict get $reg redirect_uris] \
             [dict get $reg grant_types] [dict get $reg response_types] \
             [dict get $reg token_endpoint_auth_method] [dict get $reg application_type] $::_begin_error
-    } -result {example.com o {} 1 1 1 code cid-1 urn:ietf:wg:oauth:2.0:oob xmpp 1 S256 1 1 another.im https://another.im/ urn:ietf:wg:oauth:2.0:oob {authorization_code refresh_token} code client_secret_post native {}}
+    } -result {example.com o {} 1 1 1 code cid-1 urn:ietf:wg:oauth:2.0:oob xmpp 1 S256 1 1 libtacky https://dev.another.im/another-im/libtacky urn:ietf:wg:oauth:2.0:oob {authorization_code refresh_token} code client_secret_post native {}}
+
+# A host's own name and home page (taco's -client-name and -client-uri) are
+# what the consent page shows; libtacky's own when it names neither (above).
+tacky_test oauth-begin-registers-the-hosts-name-and-page {the client is registered under taco's -client-name and -client-uri} \
+    {*}$flow -taco-args {-client-name {Example (Qt)} -client-uri https://example.org/app} \
+    -body {
+        set h [begin o@example.com]
+        discover $h
+        set reg [::json::json2dict [lindex [seen /register] 0 1]]
+        list [dict get $reg client_name] [dict get $reg client_uri]
+    } -result {{Example (Qt)} https://example.org/app}
 
 tacky_test oauth-begin-takes-the-servers-scope-and-registers-once {the scope the server suggested is asked for, the client is registered once for the same redirect, and each sign-in gets its own state and challenge} \
     {*}$flow \

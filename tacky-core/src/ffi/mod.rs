@@ -5,7 +5,7 @@
 //! One crate, one static library, one set of conventions — deliberately not one
 //! FFI crate per subsystem. Two Rust staticlibs each carry their own copy of
 //! the standard library, and linking both into a single binary (which the
-//! `anotherim-desktop` build does, folding everything into `libtacky.a`) collides.
+//! Qt client's build does, folding everything into `libtacky.a`) collides.
 //! Sharing one crate also means one error slot, one handle convention and one
 //! header.
 //!

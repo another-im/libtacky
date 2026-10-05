@@ -73,7 +73,7 @@ proc mute_join {room nick} {
 
 proc fpush_target {node} {
     $::_client push set_target -serviceJid push.example.org -node $node \
-        -options {pushModule anotherimIOSprod fpushEncryptionPublicKey KEY=}
+        -options {pushModule exampleIOSprod fpushEncryptionPublicKey KEY=}
 }
 
 test push-mute-enable-carries-both-lists-from-the-mute-state \

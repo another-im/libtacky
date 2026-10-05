@@ -141,11 +141,11 @@ tacky_test account-reroll-changes {reroll_resource yields a new persisted resour
         expr {$a ne $b && $b eq $c}
     } -result 1
 
-# With a -client-name (taco's, what the hosts pass: "another.im (Qt)") the
+# With a -client-name (taco's, what the hosts pass: "Example (Qt)") the
 # resource is that name, a stored resource of another kind is replaced once,
 # and a conflict rerolls to "<name> 2", "<name> 3", ... (account.tcl).
 set named {
-    -taco-args {-client-name {another.im (Qt)}}
+    -taco-args {-client-name {Example (Qt)}}
     -setup {
         tacky account add -acc user@example.com
         wait_call tacky account exists -acc user@example.com
@@ -156,14 +156,14 @@ tacky_test account-resource-client-name {resource is the client name verbatim} \
     {*}$named \
     -body {
         wait_call tacky account resource -acc user@example.com
-    } -result {another.im (Qt)}
+    } -result {Example (Qt)}
 
 tacky_test account-resource-client-name-persisted {the client name is what the row stores} \
     {*}$named \
     -body {
         wait_call tacky account resource -acc user@example.com
         wait_call tacky account get -acc user@example.com -field resource
-    } -result {another.im (Qt)}
+    } -result {Example (Qt)}
 
 tacky_test account-reroll-numbers {a conflict rerolls to the name with a counter, kept afterwards} \
     {*}$named \
@@ -173,7 +173,7 @@ tacky_test account-reroll-numbers {a conflict rerolls to the name with a counter
         set b [wait_call tacky account reroll_resource -acc user@example.com]
         set c [wait_call tacky account resource -acc user@example.com]
         list $a $b $c
-    } -result {{another.im (Qt) 2} {another.im (Qt) 3} {another.im (Qt) 3}}
+    } -result {{Example (Qt) 2} {Example (Qt) 3} {Example (Qt) 3}}
 
 # Direct only: the row is written behind the API's back, which needs the
 # component in this interpreter.
@@ -186,7 +186,7 @@ tacky_test account-resource-replaces-old-kind {a stored tacky.<hex> resource is 
         [$acct cget -store] commit [list \
             [::tacky::storage::op_account_settings [$acct Id user@example.com] -resource tacky.0badf00d]]
         wait_call tacky account resource -acc user@example.com
-    } -result {another.im (Qt)}
+    } -result {Example (Qt)}
 
 # -- websocket_url ---------------------------------------------------------
 # The endpoint an account dials instead of its domain's TCP port (RFC 7395);

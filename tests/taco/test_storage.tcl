@@ -987,7 +987,7 @@ test storage-failed-decrypt-leaves-no-plaintext-copy {a decrypt whose staging fa
 
 # ============================================================================
 # The lock: a DEK wrapped in accounts.db.keys, PIN and device slots, `lock`
-# and the inactivity timer. anotherim-desktop/docs/storage-lock.md is the contract.
+# and the inactivity timer. the Qt client's docs/storage-lock.md is the contract.
 # ============================================================================
 
 # A `tacky` stand-in that records emits, for the <Locked>/<Unlocked> events.

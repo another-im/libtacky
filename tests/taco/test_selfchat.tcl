@@ -330,7 +330,7 @@ proc self_archive_serve {archive} {
 }
 
 # One `message history` page of the chat with oneself, the archive answering
-# whatever it asks; the timeline alone, as anotherim-web asks for it.
+# whatever it asks; the timeline alone, as a browser host asks for it.
 proc self_history {archive args} {
     set ::self_page __none
     $::_client message history -chat user@example.com -thread "" {*}$args \

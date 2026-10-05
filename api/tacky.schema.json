@@ -1615,8 +1615,8 @@
           "hosts": ["desktop", "swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "client_name": {"type": "string", "required": false, "doc": "The client's name shown on the consent page; the installation's client name, else another.im."},
-            "client_uri": {"type": "string", "required": false, "doc": "The client's home page (https); https://another.im/ when left out."},
+            "client_name": {"type": "string", "required": false, "doc": "The client's name shown on the consent page; the installation's client name, else libtacky."},
+            "client_uri": {"type": "string", "required": false, "doc": "The client's home page (https); the installation's client URI (taco -client-uri), else libtacky's home page."},
             "redirect_uri": {"type": "string", "required": false, "doc": "Where the authorization server sends the code: a loopback http URL, a private scheme, or urn:ietf:wg:oauth:2.0:oob (the default), which shows the code for the user to copy."}
           },
           "reply": "OAuthBegin",

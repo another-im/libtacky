@@ -160,7 +160,7 @@ pub struct Config {
     pub device_name: Option<String>,
     /// The client's name for `<user-agent><software/>` and the Bind 2
     /// `<tag/>` (what a server prefixes a generated resource with), e.g.
-    /// "another.im (Qt)". `None` keeps the library's default.
+    /// "Example (Qt)". `None` keeps the library's default.
     pub software: Option<String>,
     /// The `HT-SHA-256-*` mechanism to request a FAST token for, in place of
     /// the strongest one the stream can bind (see

@@ -61,7 +61,7 @@ snit::type taco_client {
     delegate option -user-agent-id to conn
     delegate option -device-name to conn
     delegate option -software to conn
-    # What this client calls itself (taco's -client-name, e.g. "another.im
+    # What this client calls itself (taco's -client-name, e.g. "Example
     # (Qt)") and what kind of device it runs on (-client-form: pc, phone,
     # tablet or web). The caps module advertises them as the disco#info
     # identity; "" keeps the defaults (Tacky, pc).

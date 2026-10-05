@@ -460,8 +460,8 @@ Start an OAuth sign-in (XEP-0493): learn the account's authorization server from
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `acc` | `jid` | yes | The account's bare JID. |
-| `client_name` | `string` | no | The client's name shown on the consent page; the installation's client name, else another.im. |
-| `client_uri` | `string` | no | The client's home page (https); https://another.im/ when left out. |
+| `client_name` | `string` | no | The client's name shown on the consent page; the installation's client name, else libtacky. |
+| `client_uri` | `string` | no | The client's home page (https); the installation's client URI (taco -client-uri), else libtacky's home page. |
 | `redirect_uri` | `string` | no | Where the authorization server sends the code: a loopback http URL, a private scheme, or urn:ietf:wg:oauth:2.0:oob (the default), which shows the code for the user to copy. |
 
 Notes: Errors: the server offers no OAUTHBEARER, the metadata cannot be read or lacks an endpoint, client registration refused, timeout.

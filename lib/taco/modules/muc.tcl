@@ -1376,7 +1376,7 @@ snit::type taco_muc {
         # OnActionResult, like every muc#owner and muc#admin change: a
         # destroy the server refuses comes back as an <iq type='error'>, and
         # handing that to -command reports the room as destroyed.
-        # anotherim-desktop believes it -- MucRoomModel treats any result for
+        # a client believes it -- the Qt client's MucRoomModel treats any result for
         # an action token as the action having gone through, and only an
         # error reply raises actionFailed.
         $client iq request -type set -to $opts(-jid) \

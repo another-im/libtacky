@@ -28,7 +28,7 @@
 # applies; a key another device's newer client wrote is kept as it came and
 # ignored by `match` here, so it survives this device's edits. The rule is
 # Matches below; a host that holds the chat rows applies the same one to
-# them itself (anotherim-js state/tags.ts), and `match` answers it over
+# them itself (the client's own matcher), and `match` answers it over
 # every signed-in account's `chatlist get` as the reference.
 #
 # The active tag is this device's alone (the installation setting

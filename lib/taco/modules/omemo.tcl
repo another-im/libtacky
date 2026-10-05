@@ -1439,7 +1439,7 @@ snit::type taco_omemo {
         # localpart is a service's -- the domain's pubsub component, a server
         # -- and taken for a contact's it had us fetch a bundle per listed
         # device from something that has none (263 item-not-found replies for
-        # pubsub.another.im in one log). Our own account always has one.
+        # pubsub.example.org in one log). Our own account always has one.
         if {$jid ne $accountJid && ([catch {jid username $jid} local] || $local eq "")} {
             jlog debug "OMEMO $p device list +notify from $jid ignored: not an account"
             return
@@ -1609,7 +1609,7 @@ snit::type taco_omemo {
 
     # This device's label: the account setting omemo.device_label when the
     # user named the device, else what the client calls itself
-    # (-client-name, "another.im (Qt)"); at most 53 code points (XEP-0384's
+    # (-client-name, "Example (Qt)"); at most 53 code points (XEP-0384's
     # recommendation), "" when there is nothing to say.
     method OwnLabel {} {
         set label ""

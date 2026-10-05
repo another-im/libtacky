@@ -716,7 +716,7 @@ snit::type taco_storage {
     # Destroy the store: the installation-wide database, every per-account
     # one, the keyring that opened them and any staged migration. This is
     # what a client calls when the PIN has been guessed at too many times
-    # (anotherim-desktop/docs/storage-lock.md).
+    # (the Qt client's docs/storage-lock.md, kept by the hosts since).
     #
     # The whole store goes, not merely the `pin` slot. Dropping that alone
     # would leave the data reachable through the passphrase or the device
@@ -911,7 +911,7 @@ snit::type taco_storage {
             if {[file exists $f]} { dict set files $jid.aps $f }
         }
         set r [taco_backup export $path $passphrase $files -format $format -passwords $passwords \
-            -generator "another-im/[package present taco]" -rawkey [$self rawkey]]
+            -generator "libtacky/[package present taco]" -rawkey [$self rawkey]]
         $options(-taco) emit storage <Exported> -path $path -format $format \
             -bytes [dict get $r bytes] -entries [llength [dict get $r entries]] \
             -accounts [dict get $r accounts]

@@ -305,11 +305,11 @@ mod tests {
         let x = out(
             "<authenticate xmlns='urn:xmpp:sasl:2' mechanism='SCRAM-SHA-256-PLUS'>\
              <initial-response>cD10bHMtZXhwb3J0ZXIsLG49bWU=</initial-response>\
-             <user-agent id='u1'><software>another-im</software></user-agent>\
+             <user-agent id='u1'><software>libtacky</software></user-agent>\
              <fast xmlns='urn:xmpp:fast:0' count='3'/></authenticate>",
         );
         assert!(!x.contains("cD10bHMt"), "{x}");
-        assert!(x.contains("another-im") && x.contains("count"), "{x}");
+        assert!(x.contains("libtacky") && x.contains("count"), "{x}");
     }
 
     #[test]

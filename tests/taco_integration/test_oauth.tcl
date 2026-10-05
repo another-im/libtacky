@@ -244,7 +244,7 @@ namespace eval ::test::oauth_int {
                 [expr {"password" in [dict get $c auth]}] \
                 [expr {[llength [grants $TEST]] >= 1}] \
                 [dict get $g type] [dict get $g auth] [dict get $g uri]
-        } -result {1 1 0 1 access grant https://another.im/}
+        } -result {1 1 0 1 access grant https://dev.another.im/another-im/libtacky}
 
     test oauth-int-next-sign-in-is-by-fast \
         {signed in again, the device presents its FAST token: clients list shows fast and no password on its session, and the grant still listed} \

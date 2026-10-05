@@ -5468,7 +5468,7 @@ test message-carbon-reply-resolves \
             j sent -ns urn:xmpp:carbons:2 {
                 j forwarded -ns urn:xmpp:forward:0 {
                     j message -type chat -id 1788479977524793 \
-                        -from "$::acc/another.im Desktop.10d63b5f" \
+                        -from "$::acc/Example Desktop.10d63b5f" \
                         -to alice@example.com {
                         j body -body "original text"
                     }
@@ -5479,10 +5479,10 @@ test message-carbon-reply-resolves \
             j sent -ns urn:xmpp:carbons:2 {
                 j forwarded -ns urn:xmpp:forward:0 {
                     j message -type chat -id 79a0c2cb-7f2d-4d8f-b34f-f6c02baa37b3 \
-                        -from "$::acc/another.im Desktop.10d63b5f" \
+                        -from "$::acc/Example Desktop.10d63b5f" \
                         -to alice@example.com {
                         j reply -ns urn:xmpp:reply:0 \
-                            -to "$::acc/another.im Desktop.10d63b5f" \
+                            -to "$::acc/Example Desktop.10d63b5f" \
                             -id 1788479977524793
                         j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:reply:0 {
                             j body -start 0 -end 16

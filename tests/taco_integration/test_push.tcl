@@ -131,7 +131,7 @@ namespace eval ::test::push_int {
 
     test push-int-settarget-is-accepted-and-reflected-in-targets \
         {set_target succeeds against a vanilla server even carrying an
-         AnotherIM-only option (pushModule) it has never heard of -- the
+         fpush-only option (pushModule) it has never heard of -- the
          reverse-compat fallback this suite exists to check, since neither
          mod_fpush nor fpush is anywhere near this rig} \
         {*}$common \
@@ -139,7 +139,7 @@ namespace eval ::test::push_int {
             variable ROMEO
             variable SERVICE_JID
             [tacky client $ROMEO] push set_target -serviceJid $SERVICE_JID -node int-test \
-                -options {pushModule anotherimTest}
+                -options {pushModule exampleTest}
             set targets [[tacky client $ROMEO] push targets]
             list [llength $targets] [dict get [lindex $targets 0] node]
         } -result {1 int-test}

@@ -3,8 +3,8 @@
 # tacky-tk -- the reference client: Tacky in a Tk window, as small as a
 # working chat client can be.
 #
-# It is here to be read. Every client of another.im (the Qt desktop, the
-# web page, the Swift app) talks to the same library through the same
+# It is here to be read. Every client built on libtacky (a Qt desktop, a
+# web page, a Swift app) talks to the same library through the same
 # frames; this one does it in Tacky's own language, in one file, so the
 # shape of a host is plain: boot the library, listen for events, call
 # methods, draw what comes back. It shows accounts, the chat list and a

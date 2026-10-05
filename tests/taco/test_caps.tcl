@@ -126,7 +126,7 @@ test caps-hash-2 {Cheogram real-world verification hash} {*}$caps_common -body {
 set caps_named [tacky_env -stub-emit 1 -mock conn -taco-client {
     -host test.example.com -port 5222
     -username user -password pass -resource res
-    -client-name {another.im (Qt)} -client-form phone
+    -client-name {Example (Qt)} -client-form phone
 }]
 
 test caps-own-identity-default {without a client name we are Tacky on a pc} {*}$caps_common -body {
@@ -147,14 +147,14 @@ test caps-own-identity-named {the client name and form are the identity a peer s
     list [xsearch $reply query identity -get @category] \
         [xsearch $reply query identity -get @type] \
         [xsearch $reply query identity -get @name]
-} -result {client phone {another.im (Qt)}}
+} -result {client phone {Example (Qt)}}
 
 test caps-own-identity-in-hash {the form changes the caps hash our presence carries} -body {
     set a [j query -ns http://jabber.org/protocol/disco#info {
         j identity -category client -type pc -name Tacky
     }]
     set b [j query -ns http://jabber.org/protocol/disco#info {
-        j identity -category client -type phone -name {another.im (Qt)}
+        j identity -category client -type phone -name {Example (Qt)}
     }]
     expr {[taco_caps::HashDiscoQuery $a] ne [taco_caps::HashDiscoQuery $b]}
 } -result 1
