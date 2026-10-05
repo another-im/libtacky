@@ -5,6 +5,14 @@
 #define MA_NO_ENCODING
 #include "miniaudio.h"
 
+/* A device no real backend can open must fail, not open miniaudio's null
+ * device and run the call in silence: CMakeLists.txt builds rtcma with
+ * MA_NO_NULL. Only rtcma_testnull, which the headless tests link, keeps
+ * the null backend, and says so. */
+#if defined(MA_HAS_NULL) && !defined(RTC_MA_TEST_NULL_BACKEND)
+#error "rtc-ma is built with MA_NO_NULL; the null backend is test-only"
+#endif
+
 #include "rtcma_device_id.h"
 
 #include <stdatomic.h>
@@ -269,6 +277,48 @@ static void on_capture(ma_device *dev, void *output, const void *input,
     pthread_mutex_unlock(&c->bind_lock);
 }
 
+/* -- miniaudio log -> rtcma_log --------------------------------------
+ *
+ * Every context and device is created with this config, so why a backend
+ * or a device failed to open reaches the adapter's logger: with no null
+ * backend to land on, that is the whole story of a failed open. */
+
+static ma_log            g_ma_log;
+static ma_context_config g_ma_ctx_cfg;
+static pthread_once_t    g_ma_log_once = PTHREAD_ONCE_INIT;
+
+static void on_ma_log(void *user, ma_uint32 level, const char *msg)
+{
+    (void)user;
+    rtcmaLogLevel lv;
+    switch (level) {
+    case MA_LOG_LEVEL_ERROR:   lv = RTCMA_LOG_ERROR;   break;
+    case MA_LOG_LEVEL_WARNING: lv = RTCMA_LOG_WARNING; break;
+    case MA_LOG_LEVEL_INFO:    lv = RTCMA_LOG_INFO;    break;
+    /* miniaudio's debug level is mostly per-symbol dlopen noise. */
+    default:                   lv = RTCMA_LOG_VERBOSE; break;
+    }
+    int len = (int)strlen(msg);
+    while (len > 0 && (msg[len - 1] == '\n' || msg[len - 1] == '\r')) len--;
+    rtcma_log(lv, "miniaudio: %.*s", len, msg);
+}
+
+static void ma_log_setup(void)
+{
+    g_ma_ctx_cfg = ma_context_config_init();
+    if (ma_log_init(NULL, &g_ma_log) == MA_SUCCESS &&
+        ma_log_register_callback(&g_ma_log,
+            ma_log_callback_init(on_ma_log, NULL)) == MA_SUCCESS) {
+        g_ma_ctx_cfg.pLog = &g_ma_log;
+    }
+}
+
+const ma_context_config *rtcma_ma_context_config(void)
+{
+    pthread_once(&g_ma_log_once, ma_log_setup);
+    return &g_ma_ctx_cfg;
+}
+
 /* -- ma_device init helpers ------------------------------------------
  *
  * `device_id` is "<backend>:<payload>" or NULL/empty for the system
@@ -301,7 +351,8 @@ static ma_device *playback_device_init(RtcmaPlayer *p, const char *device_id)
     mcfg.dataCallback       = on_playback;
     mcfg.pUserData          = p;
 
-    if (ma_device_init(NULL, &mcfg, dev) != MA_SUCCESS) {
+    if (ma_device_init_ex(NULL, 0, rtcma_ma_context_config(), &mcfg, dev)
+            != MA_SUCCESS) {
         free(dev);
         return NULL;
     }
@@ -336,7 +387,8 @@ static ma_device *capture_device_init(RtcmaCapturer *c, const char *device_id)
      * level. Without it the mic is noticeably quiet to the peer. */
     mcfg.aaudio.inputPreset = ma_aaudio_input_preset_voice_communication;
 
-    if (ma_device_init(NULL, &mcfg, dev) != MA_SUCCESS) {
+    if (ma_device_init_ex(NULL, 0, rtcma_ma_context_config(), &mcfg, dev)
+            != MA_SUCCESS) {
         free(dev);
         return NULL;
     }
@@ -384,8 +436,17 @@ int rtcma_enumerate_devices(RtcmaDeviceList *out)
     if (!out) return -1;
     memset(out, 0, sizeof(*out));
 
+    /* No backend at all (no sound card, a container, a CI box) is a
+     * machine with no devices, not an error: the list answers empty,
+     * as the null backend's did before rtcma was built MA_NO_NULL, and
+     * opening a device there is what fails. */
     ma_context ctx;
-    if (ma_context_init(NULL, 0, NULL, &ctx) != MA_SUCCESS) {
+    ma_result r = ma_context_init(NULL, 0, rtcma_ma_context_config(), &ctx);
+    if (r == MA_NO_BACKEND) {
+        rtcma_log(RTCMA_LOG_WARNING, "enumerate: no audio backend, no devices");
+        return 0;
+    }
+    if (r != MA_SUCCESS) {
         rtcma_log(RTCMA_LOG_ERROR, "enumerate ma_context_init failed");
         return -1;
     }

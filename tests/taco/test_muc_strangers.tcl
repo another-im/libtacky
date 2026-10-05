@@ -312,3 +312,51 @@ test muc-strangers-headline-with-a-body-from-a-stranger-is-blocked \
             [ms_blocked]
     } -result {0 0 mallory@evil.example}
 
+
+# -- Declines and voice requests come from a room of ours --------------------
+# The room relays both (XEP-0045 7.8.2, 8.6): from a bare JID that is no room
+# we are in or keep, a contact's or (with the rule open) anyone's, neither is
+# believed. Ported from tacky ca97e58.
+
+test muc-strangers-decline-and-voice-request-only-from-a-room-of-ours \
+    {a decline or voice request from a contact's bare JID, or anyone's with the rule open, is ignored} \
+    {*}$ms_common -body {
+        ms_friend friend@example.org
+        set got {}
+        foreach open {0 1} {
+            tacky setting set -key messages_from_strangers -value $open
+            foreach from {friend@example.org stranger@example.net other@muc.example.org} {
+                $::_client conn feed [j message -from $from {
+                    j x -ns http://jabber.org/protocol/muc#user {
+                        j decline -from bob@example.com
+                    }
+                }]
+                $::_client conn feed [j message -from $from {
+                    j x -ns jabber:x:data -type submit {
+                        j field -var FORM_TYPE { j value -body http://jabber.org/protocol/muc#request }
+                        j field -var muc#roomnick { j value -body newbie }
+                    }
+                }]
+            }
+        }
+        list [ms_events <Decline>] [ms_events <VoiceRequest>]
+    } -result {0 0}
+
+test muc-strangers-decline-and-voice-request-from-a-room-we-are-in-pass \
+    {a decline and a voice request from a room we are in are reported} \
+    {*}$ms_common -body {
+        ms_closed
+        ms_join room@muc.example.org
+        $::_client conn feed [j message -from room@muc.example.org {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j decline -from bob@example.com
+            }
+        }]
+        $::_client conn feed [j message -from room@muc.example.org {
+            j x -ns jabber:x:data -type submit {
+                j field -var FORM_TYPE { j value -body http://jabber.org/protocol/muc#request }
+                j field -var muc#roomnick { j value -body newbie }
+            }
+        }]
+        list [ms_events <Decline>] [ms_events <VoiceRequest>] [ms_blocked]
+    } -result {1 1 {}}

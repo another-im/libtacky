@@ -460,14 +460,24 @@ snit::type jlog_type {
     # registration form's password, a passphrase). Blanked here, on the text
     # the log keeps; the stream and the debug tap see the stanza whole. (An
     # aesgcm:// URL's key is blanked before this, in Log, and in the tap.)
+    # A field is private when it says so (text-private) or when its var
+    # names a password, passphrase or secret anywhere in it, whatever its
+    # type: a room's muc#roomconfig_roomsecret (XEP-0045 10.2) declared
+    # text-single, a form's old_password with no type. A boolean so named
+    # (muc#roomconfig_passwordprotectedroom) holds no secret and is kept.
     method RedactXml {xml} {
         set xml [regsub -all {<(password|secret)(\s[^>]*)?>[^<]*</\1>} $xml {<\1\2>[redacted]</\1>}]
         set out ""
-        set re {<field\s[^>]*?(?:var=['"](?:password|passphrase|secret|pin)['"]|type=['"]text-private['"])[^>]*>.*?</field>}
-        while {[regexp -indices $re $xml m]} {
+        set re {<field\s[^>]*?(?:var=['"](?:[^'"]*(?:password|passphrase|secret)[^'"]*|pin)['"]|type=['"]text-private['"])[^>]*>.*?</field>}
+        while {[regexp -nocase -indices $re $xml m]} {
             lassign $m a b
             append out [string range $xml 0 $a-1]
-            append out [regsub -all {<value>[^<]*</value>} [string range $xml $a $b] {<value>[redacted]</value>}]
+            set field [string range $xml $a $b]
+            if {[regexp {^<field\s[^>]*type=['"]boolean['"]} $field]} {
+                append out $field
+            } else {
+                append out [regsub -all {<value>[^<]*</value>} $field {<value>[redacted]</value>}]
+            }
             set xml [string range $xml $b+1 end]
         }
         append out $xml

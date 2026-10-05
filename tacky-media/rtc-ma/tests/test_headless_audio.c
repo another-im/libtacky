@@ -2,8 +2,10 @@
  * The public Player / Capturer API end to end on miniaudio's null
  * backend: no sound card, no sound, the same data callbacks.
  *
- * miniaudio falls back to its null device when no real backend opens
- * (a container, a CI box). The null device runs its data callback on
+ * Linked against rtcma_testnull, the test-only build that keeps
+ * miniaudio's null backend (the shipped rtcma is MA_NO_NULL and fails
+ * instead, test_no_backend), so here miniaudio falls back to its null
+ * device when no real backend opens (a container, a CI box). The null device runs its data callback on
  * a timer at the configured rate, so everything the audio thread does
  * - capture accumulation, opus encode, rtcSendMessage, jitter pull,
  * opus decode, channel mixing, leftover spill - runs exactly as it

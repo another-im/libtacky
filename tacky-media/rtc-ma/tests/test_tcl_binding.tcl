@@ -2,7 +2,9 @@
 # backend: every command's argument checking, the handle registry, and the
 # logger's hop from rtc-ma's threads to this one.
 #
-# Loads rtcma.so by absolute path (argv 0), as test_tcl_device_id.tcl does.
+# Loads the module by absolute path (argv 0), as test_tcl_device_id.tcl does:
+# rtcma_testnull.so, the binding over the test-only rtcma_testnull, since the
+# shipped rtcma has no null backend.
 # Runs only where the null device is the active backend (a container, a CI
 # box: no sound card, nothing opened, nothing heard) and exits 77 -- ctest's
 # skip -- elsewhere, where test_tcl_device_id (audible) covers the real one.

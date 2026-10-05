@@ -1384,6 +1384,16 @@ snit::type taco_calls {
                 jlog debug "transport-info: candidate rejected: $reason"
                 return
             }
+            attachAudio {
+                # Advisory: one side found no device at all. The call
+                # runs on with the other, and picking a device
+                # (set_devices) opens it. A fatal one falls through.
+                if {![dict get $ev fatal]} {
+                    $client emit calls <Warning> -sid $sid -reason \
+                        "[$self AudioSide $ev] device could not be opened: $reason"
+                    return
+                }
+            }
             setAudioDevice {
                 $client emit calls <Warning> -sid $sid \
                     -reason "[$self AudioSide $ev] device unavailable: $reason"
@@ -1679,21 +1689,17 @@ snit::type taco_calls {
     # How long ago our server (or our own account) says the stanza was
     # sent, in microseconds, from its XEP-0203 <delay/>; "" when no party
     # we trust stamped it, or the stamp is unreadable or in the future.
+    # How long a propose waited before it reached us, read from the one
+    # <delay/> the message module trusts (TrustedStamp: our server's stamp
+    # inside the offline or resume window, or our own account's), so a
+    # caller cannot write our domain on its own propose to log a missed call
+    # without ringing; "" when no trusted stamp names an age.
     method TrustedAge {stanza} {
-        set myJid [$client cget -jid]
-        if {$myJid eq ""} { return "" }
-        set trusted [list [jid norm [jid bare $myJid]] [string tolower [jid domain $myJid]]]
-        foreach d [xsearch $stanza delay -ns urn:xmpp:delay -gather node] {
-            set by [xsearch $d -get @from]
-            if {$by eq "" || ![jid valid $by]} continue
-            if {[jid norm [jid bare $by]] ni $trusted} continue
-            set ts [ParseTimestamp [xsearch $d -get @stamp]]
-            if {$ts eq ""} continue
-            set age [expr {[clock microseconds] - $ts}]
-            if {$age < 0} { return "" }
-            return $age
-        }
-        return ""
+        set from [xsearch $stanza -get @from]
+        if {![jid valid $from]} { return "" }
+        set ts [$client message TrustedStamp [jid norm [jid bare $from]] $stanza]
+        if {$ts eq ""} { return "" }
+        return [expr {max(0, [clock microseconds] - $ts)}]
     }
 
     method HandleJmiRetract {stanza sid from} {

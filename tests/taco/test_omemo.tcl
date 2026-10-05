@@ -329,6 +329,39 @@ test omemo-retire-device-leaves-both-lists {retireDevice republishes both device
         list $listed [llength [srv publishes]]
     } -result {{777 777} 2}
 
+# Each profile's bundle is on the server before the list that names this
+# device (XEP-0384 has a new device do so): a peer told of the device by the
+# list's +notify fetches the bundle at once, and one that finds nothing
+# leaves the device out of its sends for its whole connection. The order of
+# what the fake server took, per profile: bundle (this device's) or list.
+proc ::test::omemo::publishOrder {} {
+    set dev [c omemo device_id]
+    lmap p $::taco::omemo::PROFILES {
+        set order {}
+        foreach pub [srv publishes] {
+            set node [lindex $pub 1]
+            if {$node eq [tacky::omemo::devices_node $p]} { lappend order list }
+            if {$node eq [tacky::omemo::bundles_node $p $dev]} { lappend order bundle }
+        }
+        set order
+    }
+}
+
+test omemo-bundle-is-published-before-the-list {a new device, and one whose list and bundle the server lost, publish each profile's bundle before the list that names it} \
+    {*}$common -body {
+        ::test::omemo::up
+        set first [::test::omemo::publishOrder]
+        foreach p $::taco::omemo::PROFILES {
+            srv drop $::test::omemo::JBARE [tacky::omemo::devices_node $p]
+            srv drop $::test::omemo::JBARE [tacky::omemo::bundles_node $p [c omemo device_id]]
+        }
+        srv clear_publishes
+        c disconnect
+        ::test::omemo::up
+        set want [lrepeat [llength $::taco::omemo::PROFILES] {bundle list}]
+        list [expr {$first eq $want}] [expr {[::test::omemo::publishOrder] eq $want}]
+    } -result {1 1}
+
 test omemo-reconnect-publishes-nothing-when-server-is-current {a reconnect against an up-to-date server writes no publish} \
     {*}$common -body {
         ::test::omemo::up

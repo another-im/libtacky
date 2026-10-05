@@ -234,7 +234,7 @@ verify-windows:
 $(LIBRESSL_TAR):
 	mkdir -p $(@D)
 	curl -fsSL -o $@.part https://ftp.openbsd.org/pub/OpenBSD/LibreSSL/libressl-$(LIBRESSL_VER).tar.gz
-	echo '$(LIBRESSL_SHA256)  $@.part' | sha256sum -c --quiet
+	echo "$(LIBRESSL_SHA256)  $@.part" | sha256sum -c --quiet -
 	mv $@.part $@
 
 libressl-win: $(W_SSL)
@@ -414,14 +414,14 @@ $(W_LIBDC_CONFIG): $(LIBDC_SRC)/CMakeLists.txt $(W_SSL)
 codecs-win: $(W_OPUS_SRC)/CMakeLists.txt $(W_VPX_SRC)/configure
 
 $(W_OPUS_SRC)/CMakeLists.txt: $(OPUS_TAR)
-	@echo '$(OPUS_SHA256)  $(OPUS_TAR)' | sha256sum -c --quiet
+	@echo "$(OPUS_SHA256)  $(OPUS_TAR)" | sha256sum -c --quiet -
 	rm -rf $(W_OPUS_SRC)
 	mkdir -p $(W_OUT)
 	tar xzf $(OPUS_TAR) -C $(W_OUT)
 	@test -f $@ && touch $@
 
 $(W_VPX_SRC)/configure: $(VPX_TAR)
-	@echo '$(VPX_SHA256)  $(VPX_TAR)' | sha256sum -c --quiet
+	@echo "$(VPX_SHA256)  $(VPX_TAR)" | sha256sum -c --quiet -
 	rm -rf $(W_VPX_SRC)
 	mkdir -p $(W_OUT)
 	tar xzf $(VPX_TAR) -C $(W_OUT)

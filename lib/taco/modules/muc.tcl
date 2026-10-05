@@ -1502,7 +1502,13 @@ snit::type taco_muc {
             set declineNodes [xsearch $mucX decline]
             if {$fromRoom && [llength $declineNodes] > 0} {
                 if {[$self IsOwn $from]} { return 1 }
-                if {![$self RoomVouches $from $stanza]} { return 1 }
+                # The room relays a decline to its inviter (XEP-0045 7.8.2),
+                # so it comes from a room we are in or keep: from any other
+                # bare JID, a contact's included, it is nobody's decline.
+                if {![$client message IsKnownRoom [jid norm $from]]} {
+                    $self Stranger $from $stanza
+                    return 1
+                }
                 $self OnDecline $stanza $mucX
                 return 1
             }
@@ -1527,7 +1533,13 @@ snit::type taco_muc {
             set xdata [lindex $xdataNodes 0]
             set formType [xsearch $xdata field @var FORM_TYPE value -get body]
             if {$formType eq "http://jabber.org/protocol/muc#request"} {
-                if {[$self Stranger $from $stanza]} { return 1 }
+                # XEP-0045 8.6: the room hands a voice request to its
+                # moderators, so only a room we are in sends one; anyone
+                # else's is no request, a contact's included.
+                if {![info exists Rooms([jid norm $from])]} {
+                    $self Stranger $from $stanza
+                    return 1
+                }
                 $self OnVoiceRequest $stanza $xdata
                 return 1
             }
@@ -1668,16 +1680,9 @@ snit::type taco_muc {
         return 1
     }
 
-    # Whether a room-relayed stanza (an invitation, a decline) from $from,
-    # the room's bare JID, may pass: a room we know (joined, joining or
-    # bookmarked) or one the stranger rule admits. Told as <Blocked> when
-    # not.
-    method RoomVouches {from stanza} {
-        if {[$client message IsKnownRoom [jid norm $from]]} { return 1 }
-        return [expr {![$self Stranger $from $stanza]}]
-    }
-
-    # The same verdict, untold.
+    # Whether a mediated invitation from $from, the room's bare JID, may
+    # pass: a room we know (joined, joining or bookmarked) or one the
+    # stranger rule admits.
     method RoomKnownOrAdmitted {from stanza} {
         if {[$client message IsKnownRoom [jid norm $from]]} { return 1 }
         return [expr {![$self StrangerFrom $from $stanza]}]

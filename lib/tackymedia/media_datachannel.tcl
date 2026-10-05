@@ -19,7 +19,8 @@ namespace eval ::tacky::media::datachannel {
     variable Pc          ;# handle -> libdatachannel pc id
     variable PcOf        ;# libdatachannel pc id -> handle
     variable TrackId     ;# handle,track -> libdatachannel track id
-    variable Audio       ;# handle -> {capturer <h> player <h>}
+    variable Audio       ;# handle -> {track <id> capturer <h|""> player <h|"">
+                         ;#   volume {capture <v> playback <v>}}
     variable Vsend       ;# handle -> rtc-mv sender handle
     variable Vrecv       ;# handle -> rtc-mv receiver handle
     variable FrameDir "" ;# where video frame streams listen
@@ -325,7 +326,6 @@ proc ::tacky::media::datachannel::ClosePeer {h} {
     variable Pc
     variable PcOf
     variable TrackId
-    variable Audio
     variable Vsend
     variable Vrecv
     variable Data
@@ -339,11 +339,7 @@ proc ::tacky::media::datachannel::ClosePeer {h} {
         catch {::tacky::media::datachannel::video::receiver::destroy $Vrecv($h)}
         unset Vrecv($h)
     }
-    if {[info exists Audio($h)]} {
-        catch {::tacky::media::datachannel::audio::capturer::destroy [dict get $Audio($h) capturer]}
-        catch {::tacky::media::datachannel::audio::player::destroy   [dict get $Audio($h) player]}
-        unset Audio($h)
-    }
+    DropAudio $h
     DropDc $h
     catch {::tacky::media::datachannel::rtc::pc::on-local-description      $pc ""}
     catch {::tacky::media::datachannel::rtc::pc::on-local-candidate        $pc ""}
@@ -673,6 +669,10 @@ proc ::tacky::media::datachannel::OnTrack {pc tr} {
 # / RTP recv side, the capturer only ever calls rtcSendMessage. A device id
 # this backend cannot open - a preference stored against another backend, a
 # mic that went away - falls back to the default rather than failing the call.
+# A side not even the default opens (no speaker plugged in, no mic) is left
+# empty and reported as advisory, and the call goes on with the other;
+# setAudioDevice opens it later, so the user can pick a device that works.
+# Only a broken track, an attach that fails, is fatal.
 proc ::tacky::media::datachannel::AttachAudio {h track args} {
     variable TrackId
     variable Audio
@@ -684,50 +684,91 @@ proc ::tacky::media::datachannel::AttachAudio {h track args} {
         return
     }
     if {[info exists Audio($h)]} return
-    set id $TrackId($h,$track)
+    set Audio($h) [dict create track $TrackId($h,$track) \
+        capturer "" player "" volume [dict create \
+            capture [dict get $opts -input-volume] \
+            playback [dict get $opts -output-volume]]]
 
-    set capturer [OpenDevice $h capturer capture [dict get $opts -input]]
-    if {[catch {::tacky::media::datachannel::audio::capturer::attach $capturer $id} err]} {
-        catch {::tacky::media::datachannel::audio::capturer::destroy $capturer}
-        ::tacky::media::emit $h error op attachAudio \
-            reason "capturer attach failed: $err" fatal 1
-        return
+    set unopened {}
+    foreach {which kind opt} {capturer capture -input player playback -output} {
+        try {
+            OpenSide $h $which $kind [dict get $opts $opt]
+        } trap {TACKY MEDIA ATTACH} err {
+            DropAudio $h
+            ::tacky::media::emit $h error op attachAudio reason $err fatal 1
+            return
+        } on error err {
+            lappend unopened $kind $err
+        }
     }
-    ::tacky::media::datachannel::audio::capturer::start $capturer
-    catch {::tacky::media::datachannel::audio::capturer::set-volume $capturer [dict get $opts -input-volume]}
-
-    set player [OpenDevice $h player playback [dict get $opts -output]]
-    if {[catch {::tacky::media::datachannel::audio::player::attach $player $id} err]} {
-        catch {::tacky::media::datachannel::audio::player::destroy $player}
-        catch {::tacky::media::datachannel::audio::capturer::destroy $capturer}
+    foreach {kind err} $unopened {
         ::tacky::media::emit $h error op attachAudio \
-            reason "player attach failed: $err" fatal 1
-        return
+            kind $kind reason $err fatal 0
     }
-    ::tacky::media::datachannel::audio::player::start $player
-    catch {::tacky::media::datachannel::audio::player::set-volume $player [dict get $opts -output-volume]}
-
-    set Audio($h) [dict create capturer $capturer player $player]
     return
 }
 
+# Open, attach, start and level one side of Audio($h), at the volume last
+# asked for that kind. A failed attach throws with errorcode
+# {TACKY MEDIA ATTACH}: the track is broken, not the device.
+proc ::tacky::media::datachannel::OpenSide {h which kind id} {
+    variable Audio
+    set dev [OpenDevice $h $which $kind $id]
+    if {[catch {::tacky::media::datachannel::audio::${which}::attach $dev \
+            [dict get $Audio($h) track]} err]} {
+        catch {::tacky::media::datachannel::audio::${which}::destroy $dev}
+        return -code error -errorcode {TACKY MEDIA ATTACH} \
+            "$which attach failed: $err"
+    }
+    ::tacky::media::datachannel::audio::${which}::start $dev
+    catch {::tacky::media::datachannel::audio::${which}::set-volume $dev \
+        [dict get $Audio($h) volume $kind]}
+    dict set Audio($h) $which $dev
+    return
+}
+
+# Throws when not even the default device opens.
 proc ::tacky::media::datachannel::OpenDevice {h which kind id} {
     if {![catch {::tacky::media::datachannel::audio::${which}::new -device-id $id} handle]} {
         return $handle
     }
-    ::tacky::media::emit $h deviceFallback kind $kind id $id reason $handle
-    return [::tacky::media::datachannel::audio::${which}::new]
+    if {$id eq ""} { return -code error $handle }
+    set reason $handle
+    set handle [::tacky::media::datachannel::audio::${which}::new]
+    ::tacky::media::emit $h deviceFallback kind $kind id $id reason $reason
+    return $handle
 }
 
+proc ::tacky::media::datachannel::DropAudio {h} {
+    variable Audio
+    if {![info exists Audio($h)]} return
+    foreach which {capturer player} {
+        set dev [dict get $Audio($h) $which]
+        if {$dev ne ""} {
+            catch {::tacky::media::datachannel::audio::${which}::destroy $dev}
+        }
+    }
+    unset Audio($h)
+}
+
+# A side left empty at attach is opened here; one already open is
+# reopened on the new device, and keeps its old one when that fails.
 proc ::tacky::media::datachannel::SetAudioDevice {h args} {
     variable Audio
     set opts [dict merge {-kind "" -id ""} $args]
     if {![info exists Audio($h)]} return
-    set which [expr {[dict get $opts -kind] eq "capture" ? "capturer" : "player"}]
-    if {[catch {::tacky::media::datachannel::audio::${which}::reopen [dict get $Audio($h) $which] \
-            -device-id [dict get $opts -id]} err]} {
+    set kind [dict get $opts -kind]
+    set which [expr {$kind eq "capture" ? "capturer" : "player"}]
+    set dev [dict get $Audio($h) $which]
+    if {$dev eq ""} {
+        set rc [catch {OpenSide $h $which $kind [dict get $opts -id]} err]
+    } else {
+        set rc [catch {::tacky::media::datachannel::audio::${which}::reopen $dev \
+            -device-id [dict get $opts -id]} err]
+    }
+    if {$rc} {
         ::tacky::media::emit $h error op setAudioDevice \
-            reason $err fatal 0 kind [dict get $opts -kind]
+            reason $err fatal 0 kind $kind
     }
     return
 }
@@ -738,8 +779,13 @@ proc ::tacky::media::datachannel::SetAudioVolume {h args} {
     variable Audio
     set opts [dict merge {-kind "" -volume 1.0} $args]
     if {![info exists Audio($h)]} return
-    set which [expr {[dict get $opts -kind] eq "capture" ? "capturer" : "player"}]
-    if {[catch {::tacky::media::datachannel::audio::${which}::set-volume [dict get $Audio($h) $which] \
+    set kind [dict get $opts -kind]
+    set which [expr {$kind eq "capture" ? "capturer" : "player"}]
+    # Kept for a side not open yet, which OpenSide levels when it opens.
+    dict set Audio($h) volume $kind [dict get $opts -volume]
+    set dev [dict get $Audio($h) $which]
+    if {$dev eq ""} return
+    if {[catch {::tacky::media::datachannel::audio::${which}::set-volume $dev \
             [dict get $opts -volume]} err]} {
         ::tacky::media::emit $h error op setAudioVolume \
             reason $err fatal 0 kind [dict get $opts -kind]

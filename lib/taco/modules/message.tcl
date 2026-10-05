@@ -899,6 +899,8 @@ snit::type taco_message {
         # echoes it with our id and an error. The row goes to failed with the
         # condition as its reason, so a front end can tell a stranger rule
         # (policy-violation, mod_block_strangers) from a network failure.
+        # Even after our server's ack (RFC 6120 §8.3): the ack only says our
+        # server took it, and the peer's server refuses it after that.
         if {[xsearch $stanza -get @type] eq "error" && !$isOwn} {
             set id [xsearch $stanza -get @id]
             if {$id ne ""} {
@@ -906,7 +908,7 @@ snit::type taco_message {
                 if {$condition eq "unknown"} { set condition delivery }
                 # XEP-0191 3.5: refused because we block the addressee.
                 if {[::taco_blocking::BlockedError $stanza]} { set condition blocked }
-                $self MarkOutgoingFailed $chatJid $id $condition
+                $self MarkOutgoingFailed $chatJid $id $condition 1
             }
             return
         }
@@ -2116,6 +2118,7 @@ snit::type taco_message {
     method send {args} {
         array set opts {-mentions {}}
         array set opts $args
+        set opts(-body) [XmlText $opts(-body)]
         set mentions [CheckMentions $opts(-body) $opts(-mentions)]
 
         set ts [clock microseconds]
@@ -3070,9 +3073,10 @@ snit::type taco_message {
     # the GUI. `reason` is a category ('encrypt' = OMEMO couldn't produce
     # ciphertext, 'delivery' = the archive says it never landed); persisted
     # on the row and carried in the <Status> so the GUI picks the right
-    # affordance (e.g. resend-as-plaintext).
-    method MarkOutgoingFailed {chatJid oid reason} {
-        set ts [$messagestore markFailed $chatJid $oid $reason]
+    # affordance (e.g. resend-as-plaintext). With `acked` a row our server
+    # already acked fails too (a bounce, OnMessage).
+    method MarkOutgoingFailed {chatJid oid reason {acked 0}} {
+        set ts [$messagestore markFailed $chatJid $oid $reason $acked]
         if {$ts eq ""} return
         $self ClearWired $oid
         $client emit message <Status> -jid $chatJid \
@@ -3463,7 +3467,7 @@ snit::type taco_message {
         set chatJid $opts(-chat)
         set targetId [$self CorrectionAnchorId $chatJid $opts(-timestamp)]
         if {$targetId eq ""} return
-        set newBody $opts(-body)
+        set newBody [XmlText $opts(-body)]
         set oid [clock microseconds]
         lassign [$self DeriveAddressing $chatJid] msgType toJid
         set encMode [$self OutgoingEncMode $chatJid $msgType]
@@ -4178,6 +4182,13 @@ snit::type taco_message {
         if {$complete} {
             $self ClearBoundingHole $chatJid $direction $before $after \
                 $wasBounded
+            # Rows the archive no longer holds (wiped or expired, XEP-0313
+            # keeps no promise) may sit behind the hole just cleared, which
+            # bounded the read above: read again, or the caller is answered
+            # an empty page and stops paging with them still unseen.
+            if {$wasBounded} {
+                set local [$self GetLocal $chatJid $before $after $limit $scope]
+            }
         } else {
             $self PlaceFarEdgeHole $chatJid $parsed $direction
         }
@@ -5579,6 +5590,16 @@ proc MentionUriOk {uri} {
 
 # The caller's -mentions for a body we send, as the dicts the row keeps;
 # an error for the first that does not fit the body or names no JID.
+# $text without the characters XML 1.0 has no place for (production [2]:
+# C0 controls other than tab, LF and CR, lone surrogates, U+FFFE and U+FFFF),
+# for a body the user typed or pasted. tacky-core refuses a tree holding one
+# (tree.rs check_text), so a send with an ESC in it was refused whole (or,
+# parked for OMEMO, at every retry); dropped here, the rest of what was
+# typed goes out, and the row keeps what was sent.
+proc XmlText {text} {
+    regsub -all {[\x00-\x08\x0B\x0C\x0E-\x1F\uD800-\uDFFF\uFFFE\uFFFF]} $text {}
+}
+
 proc CheckMentions {body mentions} {
     set len [string length $body]
     set out {}

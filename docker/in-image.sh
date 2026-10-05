@@ -19,12 +19,23 @@ if [ ! -e "$EM_CACHE/sysroot_install.stamp" ]; then
     cp -a /usr/share/emscripten/cache/. "$EM_CACHE"/
 fi
 
-goals=("$@")
+# One make per goal, in the order given, the NAME=VALUE variables passed to
+# each; the default is `all` and then `test`. Never one `make all test`: the
+# Makefile runs its recipes in parallel, and one make building the tree while
+# the suites run beside it had test-build's scratch makes and Tcl's configure
+# meet the tree half-built (a conftest gone mid-run), the webrtc ctest meet
+# linux-so mid-relink ("no test tree"), the embed host a scripts.zip still
+# being written ("Tcl_Init failed") and test-lib's recursive make the
+# archives the top-level was writing ("ar: libtackycore.a: No such file").
+goals=() vars=()
+for a in "$@"; do
+    case $a in
+        *=*) vars+=("$a") ;;
+        *)   goals+=("$a") ;;
+    esac
+done
+[ "${#goals[@]}" -gt 0 ] || goals=(all test)
 
-# The default is two makes, `all` and then `test`, not one `make all test`:
-# the Makefile runs its recipes in parallel, and one make building the tree
-# while the suites run beside it had test-build's scratch makes and Tcl's
-# configure meet the tree half-built (a conftest gone mid-run).
 run() {
     make -C /src \
         JOBS="$(nproc)" \
@@ -34,12 +45,9 @@ run() {
         BUILDDIR="$build/tacky" DEPSDIR="$build/deps" \
         WASM_CARGO="$ANOTHER_IM_WASM_CARGO" WASM_RUSTC="$ANOTHER_IM_WASM_RUSTC" \
         WASM_TARGET_DIR="$build/target-wasm" \
-        "$@"
+        "${vars[@]}" "$@"
 }
 
-if [ "${#goals[@]}" -gt 0 ]; then
-    run "${goals[@]}"
-else
-    run all
-    run test
-fi
+for goal in "${goals[@]}"; do
+    run "$goal"
+done

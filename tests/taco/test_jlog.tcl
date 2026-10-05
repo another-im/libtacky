@@ -155,6 +155,19 @@ test jlog-format-blanks-stanza-secrets \
             [regexp {<username>al</username>} $all]
     } -result {0 1 1}
 
+# A form field is private by its var as well as by its type: a room's secret
+# that the room declared text-single, an old password with no type. Ported
+# from tacky 997728d.
+test jlog-format-blanks-fields-named-for-a-secret \
+    {a field whose var names a password or secret is blanked whatever its type, and a boolean so named is kept} \
+    {*}$probe -body {
+        set xml {<iq xmlns='jabber:client' type='set' id='d' to='room@muc'><query xmlns='http://jabber.org/protocol/muc#owner'><x xmlns='jabber:x:data' type='submit'><field var='muc#roomconfig_roomsecret' type='text-single'><value>SECRET6</value></field><field var='Old_Password'><value>SECRET7</value></field><field var='muc#roomconfig_passwordprotectedroom' type='boolean'><value>1</value></field><field var='muc#roomconfig_roomname'><value>Balcony</value></field></x></query></iq>}
+        set line [jprobe FormatLine [list -level debug -text "stanza out" -obj ::c \
+            -stanza [::tacky::xml::parse $xml]]]
+        list [regexp {SECRET} $line] [regexp {<value>1</value>} $line] \
+            [regexp {<value>Balcony</value>} $line]
+    } -result {0 1 1}
+
 # An aesgcm:// URL's fragment is the file's key (XEP-0454): no record
 # carries it, whatever logged it -- a module's text, a host's `log write`,
 # a stanza dump of a message that came in the clear -- and whichever sink

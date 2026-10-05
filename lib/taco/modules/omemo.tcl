@@ -868,7 +868,8 @@ snit::type taco_omemo {
     # Whether there is a ratchet behind us at all; see the constructor.
     variable HaveExtension 1
     # The connection the replies we wait for belong to: counted up at
-    # <Disconnect>, and stamped on every fetch and publish sent (the
+    # <Disconnect> and at a fresh <Ready> no <Disconnect> came before
+    # (Connected), and stamped on every fetch and publish sent (the
     # -command's first argument), so that a reply to one of them that
     # arrives after the next connection is up -- the IQ layer keeps a
     # request pending across a drop, and answers it itself with a
@@ -878,6 +879,13 @@ snit::type taco_omemo {
     # same key with the old connection's outcome, or releasing a list held
     # for a bundle still going out.
     variable Generation 0
+    # Whether a <Ready> has had no <Disconnect> since. Under -autoreconnect 1
+    # (client.tcl) a lost link is only <Interrupted>, and a resume that the
+    # server refuses ends in a fresh <Ready> with no <Disconnect> before it:
+    # that <Ready> drops the old connection's state first, as <Disconnect>
+    # would have. <Interrupted> itself drops nothing, since a resume replays
+    # what was asked and its answers are the connection's own.
+    variable Connected 0
     # A fresh identity waiting for our published lists (OnReady): whether it
     # is, profile -> the devices listed for each list that has answered, and
     # the timer of a list asked for again.
@@ -1139,6 +1147,8 @@ snit::type taco_omemo {
     # =====================================================================
 
     method OnReady {args} {
+        if {$Connected} { $self OnDisconnect }
+        set Connected 1
         set accountJid [jid bare [$client cget -jid]]
         $self NoteWatching
         if {![$self LoadAccount]} {
@@ -1259,6 +1269,7 @@ snit::type taco_omemo {
         # is driven again at the next <Ready> (message.tcl RetryPending,
         # omemo:<SelfReady>), whose encrypt asks afresh.
         incr Generation
+        set Connected 0
         $self StoreWatched
         $self CancelBundleTimers
         catch {after cancel $RepublishToken}

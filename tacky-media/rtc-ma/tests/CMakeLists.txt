@@ -4,12 +4,16 @@
 # libstdc++ into the binary in bundled builds.
 
 function(_rtcma_add_test name)
-  set(_options AUDIBLE)
+  set(_options AUDIBLE NULL_BACKEND)
   set(_one TIMEOUT)
   cmake_parse_arguments(T "${_options}" "${_one}" "" ${ARGN})
 
   add_executable(${name} ${name}.c)
-  target_link_libraries(${name} PRIVATE rtcma m)
+  if(T_NULL_BACKEND)
+    target_link_libraries(${name} PRIVATE rtcma_testnull m)
+  else()
+    target_link_libraries(${name} PRIVATE rtcma m)
+  endif()
   # Tests reach into src/ for the internal API (jitter, sdp parser,
   # internal track adapter). The library installs include/ publicly.
   target_include_directories(${name} PRIVATE
@@ -45,11 +49,18 @@ _rtcma_add_test(test_attach_detach TIMEOUT 30)
 # encoder settings, attach refusals, odd packets in pull_pcm, the logger.
 _rtcma_add_test(test_track_params TIMEOUT 10)
 
+# With no backend able to open a device, Player and Capturer creation
+# fail: the shipped rtcma has no null backend to fall back on.
+_rtcma_add_test(test_no_backend TIMEOUT 10)
+
 # The public Player/Capturer on miniaudio's null backend, through a
-# loopback pair. Headless by construction: it skips (77) wherever a real
-# backend is active, which is the audible tests' ground.
-_rtcma_add_test(test_headless_audio TIMEOUT 30)
-set_tests_properties(test_headless_audio PROPERTIES SKIP_RETURN_CODE 77)
+# loopback pair, so linked against the test-only rtcma_testnull.
+# Headless by construction: it skips (77) wherever a real backend is
+# active, which is the audible tests' ground.
+if(RTCMA_TEST_NULL_BACKEND)
+  _rtcma_add_test(test_headless_audio NULL_BACKEND TIMEOUT 30)
+  set_tests_properties(test_headless_audio PROPERTIES SKIP_RETURN_CODE 77)
+endif()
 
 _rtcma_add_test(test_audible_loopback     AUDIBLE TIMEOUT 30)
 _rtcma_add_test(test_audible_mic_loopback AUDIBLE TIMEOUT 30)
@@ -70,15 +81,29 @@ if(RTCMA_BUILD_TCL)
     set_tests_properties(test_tcl_device_id PROPERTIES
       LABELS  "audible"
       TIMEOUT 15)
-    # Every command of the binding on the null backend; skips (77)
-    # where a real backend is active, like test_headless_audio.
-    add_test(NAME test_tcl_binding
-      COMMAND ${RTCMA_TCLSH}
-              ${CMAKE_CURRENT_SOURCE_DIR}/test_tcl_binding.tcl
-              $<TARGET_FILE:rtcma_tcl>)
-    set_tests_properties(test_tcl_binding PROPERTIES
-      SKIP_RETURN_CODE 77
-      TIMEOUT 15)
+    # Every command of the binding on the null backend, so on a module
+    # of its own linking rtcma_testnull; skips (77) where a real backend
+    # is active, like test_headless_audio.
+    if(RTCMA_TEST_NULL_BACKEND)
+      add_library(rtcma_tcl_testnull MODULE ${CMAKE_SOURCE_DIR}/tcl/rtcma_tcl.c)
+      set_target_properties(rtcma_tcl_testnull PROPERTIES
+        PREFIX "" OUTPUT_NAME "rtcma_testnull" LINKER_LANGUAGE CXX)
+      target_compile_definitions(rtcma_tcl_testnull PRIVATE
+        USE_TCL_STUBS
+        RTCMA_TCL_PACKAGE_NAME="tackymedia::datachannel::audio"
+        RTCMA_TCL_PACKAGE_VERSION="${PROJECT_VERSION}")
+      target_include_directories(rtcma_tcl_testnull PRIVATE
+        ${CMAKE_SOURCE_DIR}/tcl ${RTCMA_TCL_INCLUDE_DIR})
+      target_link_libraries(rtcma_tcl_testnull PRIVATE
+        rtcma_testnull ${RTCMA_TCL_STUB_LIBRARY})
+      add_test(NAME test_tcl_binding
+        COMMAND ${RTCMA_TCLSH}
+                ${CMAKE_CURRENT_SOURCE_DIR}/test_tcl_binding.tcl
+                $<TARGET_FILE:rtcma_tcl_testnull>)
+      set_tests_properties(test_tcl_binding PROPERTIES
+        SKIP_RETURN_CODE 77
+        TIMEOUT 15)
+    endif()
   else()
     message(WARNING "rtcma/tests: tclsh not found - skipping test_tcl_device_id")
   endif()

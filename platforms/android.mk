@@ -185,7 +185,7 @@ android-deps: check-ndk $(ANDROID_ARCHIVES) $(ANDROID_AV_SRCS)
 $(LIBRESSL_TAR):
 	mkdir -p $(@D)
 	curl -fsSL -o $@.part https://ftp.openbsd.org/pub/OpenBSD/LibreSSL/libressl-$(LIBRESSL_VER).tar.gz
-	echo '$(LIBRESSL_SHA256)  $@.part' | sha256sum -c --quiet
+	echo "$(LIBRESSL_SHA256)  $@.part" | sha256sum -c --quiet -
 	mv $@.part $@
 
 $(A_SSL) $(A_CRYPTO) &: $(LIBRESSL_TAR) | check-ndk
@@ -255,14 +255,14 @@ $(A_LIBDC_LIBS) &: $(LIBDC_SRC)/CMakeLists.txt $(A_SSL) $(A_CRYPTO)
 
 # opus and libvpx sources, checksummed and unpacked. The bindings compile them.
 $(A_OPUS_SRC)/CMakeLists.txt: $(OPUS_TAR)
-	@echo '$(OPUS_SHA256)  $(OPUS_TAR)' | sha256sum -c --quiet
+	@echo "$(OPUS_SHA256)  $(OPUS_TAR)" | sha256sum -c --quiet -
 	rm -rf $(A_OPUS_SRC)
 	mkdir -p $(A_OUT)
 	tar xzf $(OPUS_TAR) -C $(A_OUT)
 	touch $@
 
 $(A_VPX_SRC)/configure: $(VPX_TAR)
-	@echo '$(VPX_SHA256)  $(VPX_TAR)' | sha256sum -c --quiet
+	@echo "$(VPX_SHA256)  $(VPX_TAR)" | sha256sum -c --quiet -
 	rm -rf $(A_VPX_SRC)
 	mkdir -p $(A_OUT)
 	tar xzf $(VPX_TAR) -C $(A_OUT)

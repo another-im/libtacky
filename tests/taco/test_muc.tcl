@@ -729,6 +729,7 @@ test muc-invite-event {<Invite> event fires on incoming invitation} \
 test muc-decline-event {<Decline> event fires on incoming decline} \
     {*}$muc_common \
     -body {
+        muc_join room@muc.example.com me
         set got {}
         tacky listen muc <Decline> {apply {{ev} { set ::got $ev }}}
         c.conn feed [j message -from room@muc.example.com {

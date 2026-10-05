@@ -21,8 +21,9 @@
 //! - An XEP-0114 component's `<handshake/>`.
 //! - Anywhere: `<password/>` and `<secret/>` (XEP-0077 registration and
 //!   password change, a room password), a data form's `text-private` field
-//!   and one named password, passphrase, secret, pin or token, and an
-//!   XEP-0363 slot's `Authorization` and `Cookie` headers.
+//!   and one whose var names a password, passphrase or secret (not a
+//!   boolean) or is pin or token, and an XEP-0363 slot's `Authorization`
+//!   and `Cookie` headers.
 //!
 //! Each is replaced by [`REDACTED`]. The size reported is the element's
 //! before any of that: what went over the wire.
@@ -195,10 +196,17 @@ fn rule(el: &Element) -> Rule {
             return Rule::Attrs(&["previd"]);
         }
         NS_DATA if name == "field" => {
+            // Named for a secret anywhere in the var (a room's
+            // muc#roomconfig_roomsecret declared text-single, an
+            // old_password with no type), but not a boolean so named
+            // (muc#roomconfig_passwordprotectedroom), which holds none.
             let private = el.attr("type") == Some("text-private")
-                || el.attr("var").is_some_and(|v| {
-                    matches!(v.to_ascii_lowercase().as_str(), "password" | "passphrase" | "secret" | "pin" | "token")
-                });
+                || (el.attr("type") != Some("boolean")
+                    && el.attr("var").is_some_and(|v| {
+                        let v = v.to_ascii_lowercase();
+                        ["password", "passphrase", "secret"].iter().any(|w| v.contains(w))
+                            || matches!(v.as_str(), "pin" | "token")
+                    }));
             if private && el.children().any(|c| c.name() == "value" && !c.text().is_empty()) {
                 return Rule::Values;
             }
@@ -346,6 +354,20 @@ mod tests {
              <field var='password'><value>new-pw</value></field></x></query></iq>",
         );
         assert!(!x.contains("old-pw") && !x.contains("new-pw") && x.contains(">me<"), "{x}");
+    }
+
+    #[test]
+    fn a_form_field_named_for_a_secret_hides_its_values_whatever_its_type() {
+        let x = out(
+            "<iq xmlns='jabber:client' type='set' id='c1' to='room@muc.example.test'>\
+             <query xmlns='http://jabber.org/protocol/muc#owner'><x xmlns='jabber:x:data' type='submit'>\
+             <field var='muc#roomconfig_roomsecret' type='text-single'><value>room-pw</value></field>\
+             <field var='Old_Password'><value>old-pw</value></field>\
+             <field var='muc#roomconfig_passwordprotectedroom' type='boolean'><value>1</value></field>\
+             <field var='muc#roomconfig_roomname'><value>Balcony</value></field></x></query></iq>",
+        );
+        assert!(!x.contains("room-pw") && !x.contains("old-pw"), "{x}");
+        assert!(x.contains("<value>1</value>") && x.contains("Balcony"), "{x}");
     }
 
     #[test]

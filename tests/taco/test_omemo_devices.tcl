@@ -684,6 +684,36 @@ test omemo-new-device-own-list-is-asked-for-again-until-it-is-read {the list the
             [::test::omdev::served $::test::omdev::JBARE $p]
     } -result {1 {888 999}}
 
+# Our own list on an account that has its identity: a fetch at a reconnect
+# that fails for a passing reason is not "no list" -- republished with this
+# device alone that would delist our other devices -- and it is not left
+# unknown until the next reconnect either, holding every send meanwhile: it
+# is asked for again on its own, and what it says is applied.
+test omemo-own-list-that-failed-at-a-reconnect-is-asked-for-again {a reconnect whose own list fetch fails for a passing reason publishes nothing, asks again on its own, and applies the list once it is read, our other device kept on it and parked sends woken} \
+    {*}$common -body {
+        set ::taco::omemo::LIST_RETRY_MS 30
+        set p [lindex $::taco::omemo::PROFILES 0]
+        set node [::test::omdev::dnode $p]
+        ::test::omdev::up
+        set dev [c omemo device_id]
+        srv put $::test::omdev::JBARE $node current [::test::omdev::listNode $p [list $dev 777]]
+        c disconnect
+        srv mute $node
+        srv clear_publishes
+        ::test::omdev::up
+        set failed [::test::omdev::failOwnListFetches $p]
+        ::test::omdev::settle
+        ::test::omdev::watch omemo:<SelfReady>
+        srv unmute $node
+        set before [::test::omdev::fetchesOf $::test::omdev::JBARE $node]
+        ::test::omdev::pause 80
+        ::test::omdev::settle
+        list [expr {$failed > 0}] [lmap pub [srv publishes] { if {[lindex $pub 1] ne $node} continue; set pub }] \
+            [expr {[::test::omdev::fetchesOf $::test::omdev::JBARE $node] > $before}] \
+            [expr {[llength [::test::omdev::busEvents omemo:<SelfReady>]] > 0}] \
+            [expr {[::test::omdev::served $::test::omdev::JBARE $p] eq [lsort -integer [list $dev 777]]}]
+    } -result {1 {} 1 1 1}
+
 # ---- replies from before a reconnect ------------------------------------------------
 
 # The module's connection generation, what a reply is stamped with.
@@ -716,8 +746,10 @@ proc ::test::omdev::timeoutReply {jid id} {
 
 # Romeo's bundle fetch out on one connection and swallowed, a reconnect, and
 # the new connection's own fetch of it out too, with a parked send waiting on
-# it (::got gets its answer). Returns the old fetch and the new one.
-proc ::test::omdev::bundleFetchAcrossReconnect {} {
+# it (::got gets its answer). Returns the old fetch and the new one. With
+# $disconnect 0 the reconnect is the one -autoreconnect makes when the server
+# refuses the resume: a fresh <Ready> with no <Disconnect> before it.
+proc ::test::omdev::bundleFetchAcrossReconnect {{disconnect 1}} {
     variable ROMEO; variable RDEV
     set p [lindex $::taco::omemo::PROFILES 0]
     set bnode [tacky::omemo::bundles_node $p $RDEV]
@@ -727,7 +759,7 @@ proc ::test::omdev::bundleFetchAcrossReconnect {} {
     sendToRomeo
     settle
     set old [lastFetch $ROMEO $bnode]
-    c disconnect
+    if {$disconnect} { c disconnect }
     up
     sendToRomeo
     settle
@@ -755,6 +787,16 @@ test omemo-bundle-fetch-answered-with-a-result-after-a-reconnect-is-ignored {a b
         c feed [srv Reply $new $::test::omdev::ROMEO]
         list $during $::got [::test::omdev::sendToRomeo]
     } -result {{{} TACO_OMEMO_NOT_READY} 1 {to 4242}}
+
+test omemo-bundle-fetch-answered-after-a-fresh-ready-without-a-disconnect-is-ignored {a bundle fetch from before a fresh <Ready> that no <Disconnect> preceded (a resume the server refused) and answered with a timeout after it is no answer to the new connection's own fetch: the send parked on it stays parked and goes out once the new fetch is answered} \
+    {*}$common -body {
+        lassign [::test::omdev::bundleFetchAcrossReconnect 0] old new
+        c feed [::test::omdev::timeoutReply $::test::omdev::ROMEO [xsearch $old -get @id]]
+        set during [list [expr {[xsearch $old -get @id] ne [xsearch $new -get @id]}] \
+            $::got [::test::omdev::sendToRomeo]]
+        c feed [srv Reply $new $::test::omdev::ROMEO]
+        list $during $::got [::test::omdev::sendToRomeo]
+    } -result {{1 {} TACO_OMEMO_NOT_READY} 1 {to 4242}}
 
 test omemo-devicelist-fetch-answered-after-a-reconnect-is-ignored {a peer's device list fetch in flight at <Disconnect> and answered after the next <Ready> is not the peer's list on the new connection, whose own fetch is} \
     {*}$common -body {

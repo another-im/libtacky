@@ -185,7 +185,7 @@ RTC_TCL_A     := $(AV_STATIC_DIR)/rtc/tcl/librtc_tcl.a
 RTCMA_TCL_A   := $(AV_STATIC_DIR)/rtcma/tcl/librtcma_tcl.a
 RTCMV_TCL_A   := $(AV_STATIC_DIR)/rtcmv/tcl/librtcmv_tcl.a
 
-$(RTC_TCL_A): $(RTC_TCL_SRC)/CMakeLists.txt $(TCLSH) $(LIBDC_STATIC_CONFIG)
+$(RTC_TCL_A): $(RTC_TCL_SRC)/CMakeLists.txt $(RTC_TCL_SRCS) $(TCLSH) $(LIBDC_STATIC_CONFIG)
 	$(RTC_CMAKE_ENV) $(CMAKE) -S $(RTC_TCL_SRC) -B $(AV_STATIC_DIR)/rtc -G Ninja \
 	    -DCMAKE_BUILD_TYPE=Release \
 	    -DCMAKE_PREFIX_PATH=$(abspath $(LIBDC_STATIC_PREFIX)) \
@@ -196,9 +196,10 @@ $(RTC_TCL_A): $(RTC_TCL_SRC)/CMakeLists.txt $(TCLSH) $(LIBDC_STATIC_CONFIG)
 	    -DRTC_TCL_STUB_LIBRARY=$(abspath $(PREFIX)/lib/libtclstub.a) \
 	    -DRTC_TCLSH=$(abspath $(TCLSH))
 	$(RTC_CMAKE_ENV) $(NINJA) -C $(AV_STATIC_DIR)/rtc rtc_tcl_static
+	touch $@
 
 # One ninja run also produces librtcma.a and vendor/lib/libopus.a.
-$(RTCMA_TCL_A): $(RTCMA_SRC)/CMakeLists.txt $(TCLSH) $(LIBDC_STATIC_CONFIG) $(OPUS_SRC)/CMakeLists.txt
+$(RTCMA_TCL_A): $(RTCMA_SRC)/CMakeLists.txt $(RTCMA_SRCS) $(TCLSH) $(LIBDC_STATIC_CONFIG) $(OPUS_SRC)/CMakeLists.txt
 	$(RTC_CMAKE_ENV) $(CMAKE) -S $(RTCMA_SRC) -B $(AV_STATIC_DIR)/rtcma -G Ninja \
 	    -DCMAKE_BUILD_TYPE=Release \
 	    -DCMAKE_PREFIX_PATH=$(abspath $(LIBDC_STATIC_PREFIX)) \
@@ -210,9 +211,10 @@ $(RTCMA_TCL_A): $(RTCMA_SRC)/CMakeLists.txt $(TCLSH) $(LIBDC_STATIC_CONFIG) $(OP
 	    -DRTCMA_TCL_STUB_LIBRARY=$(abspath $(PREFIX)/lib/libtclstub.a) \
 	    -DRTCMA_TCLSH=$(abspath $(TCLSH))
 	$(RTC_CMAKE_ENV) $(NINJA) -C $(AV_STATIC_DIR)/rtcma rtcma rtcma_tcl_static
+	touch $@
 
 # One ninja run also produces librtcmv.a and vendor/lib/libvpx.a.
-$(RTCMV_TCL_A): $(RTCMV_SRC)/CMakeLists.txt $(TCLSH) $(LIBDC_STATIC_CONFIG) $(VPX_SRC)/configure
+$(RTCMV_TCL_A): $(RTCMV_SRC)/CMakeLists.txt $(RTCMV_SRCS) $(TCLSH) $(LIBDC_STATIC_CONFIG) $(VPX_SRC)/configure
 	$(RTC_CMAKE_ENV) $(CMAKE) -S $(RTCMV_SRC) -B $(AV_STATIC_DIR)/rtcmv -G Ninja \
 	    -DCMAKE_BUILD_TYPE=Release \
 	    -DCMAKE_PREFIX_PATH=$(abspath $(LIBDC_STATIC_PREFIX)) \
@@ -224,6 +226,7 @@ $(RTCMV_TCL_A): $(RTCMV_SRC)/CMakeLists.txt $(TCLSH) $(LIBDC_STATIC_CONFIG) $(VP
 	    -DRTCMV_TCL_INCLUDE_DIR=$(abspath $(PREFIX)/include) \
 	    -DRTCMV_TCL_STUB_LIBRARY=$(abspath $(PREFIX)/lib/libtclstub.a)
 	$(RTC_CMAKE_ENV) $(NINJA) -C $(AV_STATIC_DIR)/rtcmv rtcmv rtcmv_tcl_static
+	touch $@
 
 AV_TCL_AS      := $(if $(MEDIA_DATACHANNEL),$(RTC_TCL_A) $(RTCMA_TCL_A) $(RTCMV_TCL_A))
 AV_STATIC_LIBS  = $(if $(MEDIA_DATACHANNEL),$(AV_ALL_STATIC_LIBS))

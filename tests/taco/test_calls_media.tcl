@@ -370,12 +370,92 @@ test media-ontrack-audio-numeric-mid \
 
 test media-input-device-falls-back {an unusable mic warns and falls back to the default} \
     {*}$media_env -body {
-        mockrtc::fail ::tacky::media::datachannel::audio::capturer::new "device gone" "-device-id *"
+        ::tacky audio set_preferred_device -kind capture -id mic9
+        mockrtc::fail ::tacky::media::datachannel::audio::capturer::new "device gone" "-device-id mic9"
         set sid [media_caller]
         string map [list $sid SID] [list \
             [llength [mockrtc::calls ::tacky::media::datachannel::audio::capturer::new]] \
             [lindex [calls_events] end]]
     } -result {2 {<Warning> -sid SID -reason {input device unavailable, using default}}}
+
+# The rtc-ma calls for one side made after log index $from, by short name.
+proc media_side_calls {which from} {
+    set out {}
+    foreach entry [lrange [mockrtc::log] $from end] {
+        set cmd [lindex $entry 0]
+        if {[string match ::tacky::media::datachannel::audio::${which}::* $cmd]} {
+            lappend out [namespace tail $cmd]
+        }
+    }
+    return $out
+}
+
+test media-output-unopenable-warns {with no speaker at all the call warns and runs on with the mic} \
+    {*}$media_env -body {
+        mockrtc::fail ::tacky::media::datachannel::audio::player::new "no device" "*"
+        set sid [media_caller]
+        set events [calls_events]
+        string map [list $sid SID] [list \
+            [lindex $events end] \
+            [llength [lsearch -all -index 0 $events <Failed>]] \
+            [dict exists [calls_state] $sid] \
+            [llength [mockrtc::calls ::tacky::media::datachannel::audio::player::attach]] \
+            [llength [mockrtc::calls ::tacky::media::datachannel::audio::capturer::attach]]]
+    } -result {{<Warning> -sid SID -reason {output device could not be opened: no device}} 0 1 0 1}
+
+test media-output-late-open {picking a speaker mid-call opens the side that had none, on the call's track} \
+    {*}$media_env -body {
+        mockrtc::fail ::tacky::media::datachannel::audio::player::new "no device" "-device-id {}"
+        set sid [media_caller]
+        set from [llength [mockrtc::log]]
+        c.calls set_devices -sid $sid -output spk2
+        list [media_side_calls player $from] \
+            [lindex [mockrtc::calls ::tacky::media::datachannel::audio::player::new] end] \
+            [expr {[lindex [mockrtc::calls ::tacky::media::datachannel::audio::player::attach] 0 1]
+                   eq [lindex [mockrtc::calls ::tacky::media::datachannel::audio::capturer::attach] 0 1]}]
+    } -result {{new attach start set-volume} {-device-id spk2} 1}
+
+test media-input-late-open {picking a mic mid-call opens the side that had none} \
+    {*}$media_env -body {
+        mockrtc::fail ::tacky::media::datachannel::audio::capturer::new "no device" "-device-id {}"
+        set sid [media_caller]
+        set from [llength [mockrtc::log]]
+        c.calls set_devices -sid $sid -input mic2
+        media_side_calls capturer $from
+    } -result {new attach start set-volume}
+
+test media-late-open-fails-retries {a late open that fails warns and is tried again on the next pick} \
+    {*}$media_env -body {
+        mockrtc::fail ::tacky::media::datachannel::audio::player::new "no device" "*"
+        set sid [media_caller]
+        c.calls set_devices -sid $sid -output spk2
+        set warning [lindex [calls_events] end]
+        set from [llength [mockrtc::log]]
+        c.calls set_devices -sid $sid -output spk3
+        string map [list $sid SID] [list $warning \
+            [media_side_calls player $from]]
+    } -result {{<Warning> -sid SID -reason {output device unavailable: no device}} {new new}}
+
+test media-late-open-takes-volume {a side opened late gets the volume set while it was missing} \
+    {*}$media_env -body {
+        mockrtc::fail ::tacky::media::datachannel::audio::player::new "no device" "-device-id {}"
+        set sid [media_caller]
+        set from [llength [mockrtc::log]]
+        c.calls apply_volume -kind playback -volume 0.25
+        set before [media_side_calls player $from]
+        c.calls set_devices -sid $sid -output spk2
+        list $before [lindex [mockrtc::calls ::tacky::media::datachannel::audio::player::set-volume] end 1]
+    } -result {{} 0.25}
+
+test media-teardown-one-sided {hanging up with a side never opened destroys only the other} \
+    {*}$media_env -body {
+        mockrtc::fail ::tacky::media::datachannel::audio::player::new "no device" "*"
+        set sid [media_caller]
+        c.calls hangup -sid $sid
+        list [llength [mockrtc::calls ::tacky::media::datachannel::audio::capturer::destroy]] \
+            [llength [mockrtc::calls ::tacky::media::datachannel::audio::player::destroy]] \
+            [dict exists [calls_state] $sid]
+    } -result {1 0 0}
 
 # -- Buffered candidates --
 
@@ -693,6 +773,29 @@ test media-content-add-is-acked-and-rejected {a content-add is acknowledged, the
         list [media_written] [xsearch $reject content -get @name] \
             [xsearch $reject content -get @creator] [xsearch $reject reason * -get tag]
     } -result {{{result {}} {set content-reject}} screen initiator failed-application}
+
+# The sender and sid are checked before any of them is acked: a stranger's
+# content-add on a live call must draw neither a result nor a content-reject.
+test media-mid-session-actions-from-a-stranger-are-refused-unanswered \
+    {a content-add, transport-replace or session-info on a live call from a stranger, or for a guessed sid, is unknown-session and nothing more} \
+    {*}$media_env -body {
+        media_callee tk-ca2
+        set out {}
+        foreach {action sid from} [list \
+                content-add tk-nosuch $::MEDIA_PEER \
+                content-add tk-ca2 stranger@example.com/x \
+                transport-replace tk-ca2 peer@example.com/laptop \
+                session-info tk-ca2 stranger@example.com/x] {
+            c.conn clear
+            c.conn feed [media_action $action $sid $from {
+                j content -creator initiator -name audio {
+                    j transport -ns urn:xmpp:jingle:transports:s5b:1 -sid x
+                }
+            }]
+            lappend out [media_written] [media_jingle_error [calls_last_written]]
+        }
+        set out
+    } -result {{{error {}}} {item-not-found unknown-session} {{error {}}} {item-not-found unknown-session} {{error {}}} {item-not-found unknown-session} {{error {}}} {item-not-found unknown-session}}
 
 test media-answers-to-actions-we-never-sent-are-out-of-order \
     {content-accept, content-reject, transport-accept and transport-reject answer nothing a call sent} \

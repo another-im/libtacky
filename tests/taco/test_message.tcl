@@ -2578,6 +2578,23 @@ test message-history-mam-complete-removes-bounding-hole {MAM complete=true on a 
             alice@example.com]
     } -result {0}
 
+test message-history-complete-page-returns-the-rows-behind-the-hole-it-clears \
+    {an empty complete page answers the local rows the cleared hole hid, as the archive no longer has them} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg timestamp 100 server_id s1 body old]]
+        $::_client message messagestore hole add alice@example.com newer 100
+        msg_store [list [msg_msg timestamp 500 server_id s5 body new]]
+        # A reset archive knows s5 but nothing before it.
+        set ::_got ""
+        tacky message history -acc $acc -chat alice@example.com \
+            -before 500 -limit 50 \
+            -command [list apply {{r} {set ::_got $r}}]
+        msg_mam_respond {} -complete true
+        list [lmap m $::_got {dict get $m content body}] \
+            [llength [$::_client message messagestore hole list alice@example.com]]
+    } -result {old 0}
+
 # =============================================================================
 # History: cancel
 # =============================================================================
@@ -4919,6 +4936,24 @@ test message-edit-sends-replace {edit puts <replace> referencing the original id
              [xsearch $stanza body -get body]
     } -result {1 hello}
 
+test message-send-and-edit-drop-what-xml-cannot-carry \
+    {a body with characters XML 1.0 forbids goes out and is kept without them, tab and newlines kept} \
+    {*}$msg_common -body {
+        $::_client conn configure -bound-jid user@example.com/res
+        $::_client conn fire_ready 0
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        $::_client conn clear
+        tacky message send -acc $acc -chat alice@example.com -body "a\x1bb\x00c\x0bd\ufffe\tx\ny"
+        update
+        set sent [lindex [$::_client conn get_written] end]
+        set m [lindex [msg_store_latest alice@example.com] 0]
+        tacky message edit -acc $acc -chat alice@example.com \
+            -timestamp [dict get $m timestamp] -body "e\x01f"
+        set edit [lindex [$::_client conn get_written] end]
+        list [xsearch $sent body -get body] [xsearch $edit body -get body] \
+            [dict get [lindex [msg_store_latest alice@example.com] 0] content body]
+    } -result [list "abcd\tx\ny" ef ef]
+
 test message-edit-preserves-reaction-target \
     {a reaction still resolves onto a message after it is edited} \
     {*}$msg_common -body {
@@ -5457,6 +5492,45 @@ test message-bounce-marks-failed-with-condition \
         set row [lindex [dict get [$::_client message messagestore get latest alice@example.com] messages] end]
         list [expr {$id ne ""}] [dict get $row server_status] [dict get $row fail_reason] [lrange $::st end-1 end]
     } -result {1 failed policy-violation {failed policy-violation}}
+
+test message-bounce-after-the-server-ack-still-fails-the-send \
+    {a bounce from the peer's side fails a message our server already acked, and stores nothing of its own} \
+    {*}$msg_common \
+    -body {
+        set ::st {}
+        tacky listen message <Status> {apply {{ev} { lappend ::st [dict get $ev -server_status] [dict get $ev -fail_reason] }}}
+        msg_store [list [msg_msg chat_jid alice@example.com body "hi" \
+            from_jid $acc own_id oid-b server_status "" timestamp 2000000]]
+        $::_client conn feed [j message -type error \
+                -from alice@example.com -to $acc -id oid-b {
+            j body -body "hi"
+            j error -type cancel {
+                j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+        update idletasks
+        set r [msg_row {own_id oid-b}]
+        list [dict get $r server_status] [dict get $r fail_reason] \
+            [$::_client message messagestore count alice@example.com] $::st
+    } -result {failed service-unavailable 1 {failed service-unavailable}}
+
+test message-bounce-of-a-message-not-ours-changes-nothing \
+    {an error naming the id of a message we received tells no status and leaves the row} \
+    {*}$msg_common \
+    -body {
+        set ::st {}
+        tacky listen message <Status> {apply {{ev} { lappend ::st [dict get $ev -server_status] }}}
+        msg_store [list [msg_msg chat_jid alice@example.com body "theirs" \
+            origin_id their-id timestamp 2100000]]
+        $::_client conn feed [j message -type error \
+                -from alice@example.com -to $acc -id their-id {
+            j error -type cancel {
+                j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+        update idletasks
+        list [dict get [msg_row {origin_id their-id}] server_status] $::st
+    } -result {{} {}}
 
 
 # =============================================================================

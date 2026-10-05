@@ -1373,10 +1373,16 @@ snit::type taco_messagestore {
         return
     }
 
-    # Pending -> failed with a reason; returns the row's timestamp, or "".
-    method markFailed {chatJid ownId reason} {
+    # Pending -> failed with a reason; returns the row's timestamp, or "" when
+    # no row changed (none pending, so nothing to tell). With $acked a row our
+    # server already took (server_status '') fails too: a bounce from the
+    # peer's side comes after our server's ack.
+    method markFailed {chatJid ownId reason {acked 0}} {
         $db eval {UPDATE chat_message SET server_status='failed', fail_reason=$reason
-            WHERE account_id=$account AND chat_jid=$chatJid AND own_id=$ownId AND server_status='pending'}
+            WHERE account_id=$account AND chat_jid=$chatJid AND own_id=$ownId
+              AND kind='message'
+              AND (server_status='pending' OR ($acked AND server_status=''))}
+        if {[$db changes] == 0} { return "" }
         One $db {SELECT timestamp FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND own_id=$ownId}
     }

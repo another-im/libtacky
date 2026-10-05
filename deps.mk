@@ -320,6 +320,10 @@ $(LIBOMEMO_BUILD)/src/libomemo-c.a:
 	    -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
 	    -DCMAKE_C_FLAGS="-I$(abspath $(OMEMO_DIR)/third_party/protobuf-c-runtime)"
 	$(NINJA) -C $(LIBOMEMO_BUILD) -j $(JOBS)
+	# ninja leaves an unchanged archive's mtime alone, so make saw it older
+	# than a prerequisite for ever and every recursive make rebuilt it again,
+	# racing a parallel one; the touch records that the rule ran.
+	touch $@
 
 ## omemo: dual-stack OMEMO (needs libomemo)
 omemo: $(OMEMO_BUILD)/libtacky-omemo.a
@@ -334,6 +338,7 @@ $(OMEMO_BUILD)/libtacky-omemo.a $(OMEMO_BUILD)/libprotobuf-c-runtime.a &: $(OMEM
 	    $(LIBRESSL_CMAKE_FLAGS) \
 	    -DLIBOMEMO_C_ARCHIVE=$(abspath $(LIBOMEMO_BUILD))/src/libomemo-c.a
 	$(NINJA) -C $(OMEMO_BUILD) -j $(JOBS)
+	touch $(OMEMO_BUILD)/libtacky-omemo.a $(OMEMO_BUILD)/libprotobuf-c-runtime.a
 
 ## media: the media backends MEDIA_BACKENDS names that build here -- for
 ##   datachannel, libdatachannel and then the three native extensions in
@@ -379,7 +384,7 @@ define fetch
 	mkdir -p $(@D)
 	rm -f $@.part
 	curl -fsSL -o $@.part $(1)
-	echo '$(2)  $@.part' | sha256sum -c --quiet || { rm -f $@.part; exit 1; }
+	echo "$(2)  $@.part" | sha256sum -c --quiet - || { rm -f $@.part; exit 1; }
 	mv $@.part $@
 endef
 
@@ -448,6 +453,7 @@ $(EXT_DIR)/rtc/rtc.so: $(RTC_TCL_SRC)/CMakeLists.txt $(RTC_TCL_SRCS) $(RTC_PREFI
 	    -DRTC_TCL_INCLUDE_DIR=$(TCL9_INCLUDE) -DRTC_TCL_STUB_LIBRARY=$(TCL9_STUB) \
 	    -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON '-DCMAKE_INSTALL_RPATH=$$ORIGIN'
 	$(RTC_CMAKE_ENV) $(NINJA) -C $(MEDIA_BUILD)/rtc -j $(JOBS) rtc_tcl
+	touch $@
 	mkdir -p $(EXT_DIR)/rtc
 	rm -f $(EXT_DIR)/rtc/libdatachannel.so*
 	cp -a $(RTC_PREFIX)/lib/libdatachannel.so* $(EXT_DIR)/rtc/
@@ -458,7 +464,7 @@ $(EXT_DIR)/rtc/rtc.so: $(RTC_TCL_SRC)/CMakeLists.txt $(RTC_TCL_SRCS) $(RTC_PREFI
 rtcma: $(EXT_DIR)/rtcma/rtcma.so
 
 $(OPUS_SRC)/CMakeLists.txt: $(OPUS_TAR)
-	@echo '$(OPUS_SHA256)  $(OPUS_TAR)' | sha256sum -c --quiet
+	@echo "$(OPUS_SHA256)  $(OPUS_TAR)" | sha256sum -c --quiet -
 	mkdir -p $(MEDIA_BUILD)
 	tar xzf $(OPUS_TAR) -C $(MEDIA_BUILD)
 	touch $@
@@ -472,6 +478,7 @@ $(EXT_DIR)/rtcma/rtcma.so: $(RTCMA_SRC)/CMakeLists.txt $(RTCMA_SRCS) $(OPUS_SRC)
 	    -DRTCMA_TCL_INCLUDE_DIR=$(TCL9_INCLUDE) -DRTCMA_TCL_STUB_LIBRARY=$(TCL9_STUB) \
 	    -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON '-DCMAKE_INSTALL_RPATH=$$ORIGIN/../rtc'
 	$(RTC_CMAKE_ENV) $(NINJA) -C $(MEDIA_BUILD)/rtcma -j $(JOBS) rtcma_tcl
+	touch $@
 	mkdir -p $(EXT_DIR)/rtcma
 	cp $(MEDIA_BUILD)/rtcma/tcl/rtcma.so $(MEDIA_BUILD)/rtcma/tcl/pkgIndex.tcl $(EXT_DIR)/rtcma/
 
@@ -483,7 +490,7 @@ $(EXT_DIR)/rtcma/rtcma.so: $(RTCMA_SRC)/CMakeLists.txt $(RTCMA_SRCS) $(OPUS_SRC)
 rtcmv: $(EXT_DIR)/rtcmv/rtcmv.so
 
 $(VPX_SRC)/configure: $(VPX_TAR)
-	@echo '$(VPX_SHA256)  $(VPX_TAR)' | sha256sum -c --quiet
+	@echo "$(VPX_SHA256)  $(VPX_TAR)" | sha256sum -c --quiet -
 	mkdir -p $(MEDIA_BUILD)
 	tar xzf $(VPX_TAR) -C $(MEDIA_BUILD)
 	touch $@
@@ -498,6 +505,7 @@ $(EXT_DIR)/rtcmv/rtcmv.so: $(RTCMV_SRC)/CMakeLists.txt $(RTCMV_SRCS) $(VPX_SRC)/
 	    -DRTCMV_TCL_INCLUDE_DIR=$(TCL9_INCLUDE) -DRTCMV_TCL_STUB_LIBRARY=$(TCL9_STUB) \
 	    -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON '-DCMAKE_INSTALL_RPATH=$$ORIGIN/../rtc'
 	$(RTC_CMAKE_ENV) $(NINJA) -C $(MEDIA_BUILD)/rtcmv -j $(JOBS) rtcmv_tcl
+	touch $@
 	mkdir -p $(EXT_DIR)/rtcmv
 	cp $(MEDIA_BUILD)/rtcmv/tcl/rtcmv.so $(MEDIA_BUILD)/rtcmv/tcl/pkgIndex.tcl $(EXT_DIR)/rtcmv/
 
@@ -873,12 +881,16 @@ test-rtc: test-media
 ##   libdatachannel is shared from the prefix and the test binaries carry no
 ##   RUNPATH, so the loader is told where it is. rtc-ma's tests labelled
 ##   `audible` open a real device and are left out; everything else, jitter
-##   to the attach/detach race, runs on no hardware. rtc-mv's suite runs
+##   to the attach/detach race, runs on no hardware: the headless ones on
+##   rtcma_testnull, which RTCMA_TEST_NULL_BACKEND=ON builds beside the
+##   extension with miniaudio's null backend that rtcma.so and librtcma.a
+##   never carry (MA_NO_NULL). rtc-mv's suite runs
 ##   whole with RTCMV_CAMERA=test, the synthetic camera its Tcl test asks for
 ##   (test_camera_enumerate is happy with none). The superproject's
 ##   test-rtcma and test-rtcmv until 2026-09-29.
 RTC_TEST_LDPATH = LD_LIBRARY_PATH=$(RTC_PREFIX)/lib$(if $(LD_LIBRARY_PATH),:$(LD_LIBRARY_PATH))
 test-media-audio: rtcma
+	$(RTC_CMAKE_ENV) $(CMAKE) -S $(RTCMA_SRC) -B $(MEDIA_BUILD)/rtcma -DRTCMA_TEST_NULL_BACKEND=ON
 	$(RTC_CMAKE_ENV) $(NINJA) -C $(MEDIA_BUILD)/rtcma -j $(JOBS)
 	$(RTC_TEST_LDPATH) $(CTEST) --test-dir $(MEDIA_BUILD)/rtcma -LE audible --output-on-failure -j $(JOBS)
 

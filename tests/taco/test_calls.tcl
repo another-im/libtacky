@@ -308,6 +308,15 @@ test calls-sender-delay-is-not-trusted {a propose whose delay the sender stamped
         list [dict get [calls_state] tk-old2 state] [dict get [calls_state] tk-old3 state]
     } -result {ringing ringing}
 
+test calls-server-stamp-outside-the-offline-window-is-not-trusted {a propose stamped with our own domain after a live message closed the offline window rings: the stamp is the caller's claim, not the server's} \
+    {*}$calls_env -body {
+        c.conn feed [j message -from $::PEER -to test@test.example.com -type chat {
+            j body -body "closing the offline window"
+        }]
+        c.conn feed [calls_delayed_propose tk-old4 $::PEER test.example.com 600]
+        dict get [calls_state] tk-old4 state
+    } -result ringing
+
 test calls-late-second-proceed-is-retracted {a second resource of the peer proceeding after the first is sent a retract of its own} \
     {*}$calls_env -body {
         set sid [c.calls start -to peer@example.com]
