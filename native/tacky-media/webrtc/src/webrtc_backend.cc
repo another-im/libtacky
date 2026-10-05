@@ -1,5 +1,6 @@
 // tacky::media backend over libwebrtc, as a Tcl stubs extension.
 #include "backend.h"
+#include "recv_budget.h"
 
 #include <map>
 #include <string>
@@ -30,6 +31,10 @@ struct EmitEvent {
     Kv* kv;
     std::string* bin_key;  // null for a plain event
     std::string* bin;
+    // A data channel message's budget and what this event was charged to it,
+    // released once the host has handled it; null for every other event.
+    std::shared_ptr<RecvBudget>* budget;
+    uint64_t charge;
 };
 
 // A piece of work handed to the Tcl thread from another one (OnTclThread).
@@ -59,8 +64,21 @@ int EmitEventProc(Tcl_Event* ev, int flags) {
     delete e->kv;
     delete e->bin_key;
     delete e->bin;
+    if (e->budget != nullptr) {
+        (*e->budget)->Release(e->charge);
+        delete e->budget;
+    }
     return 1;
 }
+
+// The receive cap every new channel's budget takes (RecvBudget::kDefaultCap);
+// the test-recv-cap hook lowers it so a test can reach it on loopback.
+std::atomic<uint64_t> g_recv_cap{RecvBudget::kDefaultCap};
+
+// A data channel message to the Tcl thread, charged to the channel's budget
+// (defined with Queue below).
+void QueueData(const std::string& pc, std::string bytes,
+               std::shared_ptr<RecvBudget> budget, uint64_t charge);
 
 const char* StateName(PeerConnectionInterface::PeerConnectionState s) {
     using S = PeerConnectionInterface::PeerConnectionState;
@@ -150,7 +168,8 @@ Peer* Find(const std::string& handle) {
 class ChannelObs : public DataChannelObserver {
  public:
     ChannelObs(Peer* peer, scoped_refptr<DataChannelInterface> channel)
-        : peer_(peer), channel_(std::move(channel)) {}
+        : peer_(peer), channel_(std::move(channel)),
+          budget_(std::make_shared<RecvBudget>(g_recv_cap.load())) {}
 
     void OnStateChange() override {
         if (!peer_->IsCurrentObserver(this)) return;
@@ -167,11 +186,32 @@ class ChannelObs : public DataChannelObserver {
         }
     }
 
+    // Every message is copied to the Tcl thread's queue and counted against
+    // the channel's budget until the host has handled it (recv_budget.h says
+    // why the cap closes the channel rather than pausing or dropping). The
+    // message that goes over is not queued: the fatal error follows the ones
+    // already queued, so the host sees an unbroken prefix of the stream and
+    // then the failure, never a hole. The close is posted rather than called
+    // from inside libwebrtc's delivery; what still arrives before it is refused.
     void OnMessage(const DataBuffer& buffer) override {
         if (!peer_->IsCurrentObserver(this)) return;
-        EmitBytes(peer_->handle(), "dataMessage", {}, "bytes",
-                  std::string(reinterpret_cast<const char*>(buffer.data.data()),
-                              buffer.data.size()));
+        const size_t size = buffer.data.size();
+        switch (budget_->Add(size)) {
+            case RecvBudget::Verdict::kQueue:
+                QueueData(peer_->handle(),
+                          std::string(reinterpret_cast<const char*>(buffer.data.data()), size),
+                          budget_, RecvBudget::Charge(size));
+                return;
+            case RecvBudget::Verdict::kTrip:
+                EmitError(peer_->handle(), "dataChannel",
+                          "receive queue over " + std::to_string(budget_->cap()) +
+                              " bytes: the host is not reading the data channel",
+                          true);
+                B()->signaling->PostTask([c = channel_] { c->Close(); });
+                return;
+            case RecvBudget::Verdict::kRefuse:
+                return;
+        }
     }
 
     // Called as sends complete. A drop below the mark after a send that left
@@ -187,6 +227,7 @@ class ChannelObs : public DataChannelObserver {
  private:
     Peer* peer_;
     scoped_refptr<DataChannelInterface> channel_;
+    std::shared_ptr<RecvBudget> budget_;
 };
 
 namespace {
@@ -361,9 +402,18 @@ void EmitNowWith(const std::string& pc, const std::string& type, const Kv& kv,
 }
 
 void Queue(const std::string& pc, const std::string& type, Kv kv,
-           std::string* bin_key, std::string* bin) {
+           std::string* bin_key, std::string* bin,
+           std::shared_ptr<RecvBudget>* budget = nullptr, uint64_t charge = 0) {
     Backend* b = B();
-    if (b->tcl_thread == nullptr) { delete bin_key; delete bin; return; }
+    if (b->tcl_thread == nullptr) {
+        delete bin_key;
+        delete bin;
+        if (budget != nullptr) {
+            (*budget)->Release(charge);
+            delete budget;
+        }
+        return;
+    }
     auto* ev = reinterpret_cast<EmitEvent*>(Tcl_Alloc(sizeof(EmitEvent)));
     ev->header.proc = EmitEventProc;
     ev->header.nextPtr = nullptr;
@@ -372,8 +422,16 @@ void Queue(const std::string& pc, const std::string& type, Kv kv,
     ev->kv = new Kv(std::move(kv));
     ev->bin_key = bin_key;
     ev->bin = bin;
+    ev->budget = budget;
+    ev->charge = charge;
     Tcl_ThreadQueueEvent(b->tcl_thread, &ev->header, TCL_QUEUE_TAIL);
     Tcl_ThreadAlert(b->tcl_thread);
+}
+
+void QueueData(const std::string& pc, std::string bytes,
+               std::shared_ptr<RecvBudget> budget, uint64_t charge) {
+    Queue(pc, "dataMessage", {}, new std::string("bytes"), new std::string(std::move(bytes)),
+          new std::shared_ptr<RecvBudget>(std::move(budget)), charge);
 }
 
 }  // namespace
@@ -1035,6 +1093,17 @@ int OpCmd(void*, Tcl_Interp* ip, int objc, Tcl_Obj* const objv[]) {
     if (op == "test-drive") return OpTestDrive(ip, objc, objv);
     if (op == "EnumerateAudioDevices") { AudioEnumerate(objc, objv); return TCL_OK; }
     if (op == "EnumerateCameras") { VideoEnumerate(objc, objv); return TCL_OK; }
+    if (op == "test-recv-cap") {
+        // Test hook: the receive cap of channels made from now on (default
+        // RecvBudget::kDefaultCap); answers the cap in force.
+        if (objc > 2) {
+            Tcl_WideInt cap = 0;
+            if (Tcl_GetWideIntFromObj(ip, objv[2], &cap) != TCL_OK) return TCL_ERROR;
+            g_recv_cap = cap > 0 ? static_cast<uint64_t>(cap) : RecvBudget::kDefaultCap;
+        }
+        Tcl_SetObjResult(ip, Tcl_NewWideIntObj(static_cast<Tcl_WideInt>(g_recv_cap.load())));
+        return TCL_OK;
+    }
     if (op == "test-camera") {
         int open = 0, opens = 0, users = 0;
         uint64_t preview = 0;

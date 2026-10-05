@@ -14,6 +14,12 @@
 # message across it each way. A hung round never returns, so the make target
 # runs this under an external timeout.
 #
+# Then the flood (review 2026-10-05 media-webrtc L5): with the receive cap
+# lowered to 1 MiB, a sends 4 MiB while the interpreter is blocked, so b's
+# messages pile up on the Tcl thread's queue. b must see an unbroken prefix of
+# them, then a fatal `error op dataChannel`, then its channel closed; before
+# the cap every message was queued, however long the host stalled.
+#
 #   TACKY_WEBRTC_DUMMY_AUDIO=1 tclsh tests/datachannel_glare.tcl ?lib? ?rounds?
 
 set here [file dirname [file normalize [info script]]]
@@ -126,6 +132,88 @@ for {set round 1} {$round <= $rounds} {incr round} {
 }
 puts "[expr {$round - 1}] rounds in [expr {[clock milliseconds] - $t0}] ms"
 catch { foreach pc {a b} { ::tacky::media closePeer $pc } }
+
+# The flood.
+proc floodEvent {pc ev} {
+    global flood
+    set type [dict get $ev type]
+    switch -- $type {
+        localDescription - iceCandidate { onEvent $pc $ev }
+        connectionState {
+            if {[dict get $ev state] eq "failed"} { lappend flood(failures) "$pc: connection failed" }
+        }
+        dataChannel {
+            set flood($pc,channel) [dict get $ev state]
+            if {$pc eq "b"} { lappend flood(order) "channel [dict get $ev state]" }
+        }
+        dataMessage {
+            if {$pc eq "b"} {
+                binary scan [dict get $ev bytes] I seq
+                lappend flood(seqs) $seq
+                lappend flood(order) message
+            }
+        }
+        error {
+            if {$pc eq "b"} {
+                lappend flood(order) "error [dict get $ev op] [dict get $ev fatal]"
+                set flood(reason) [dict get $ev reason]
+            } elseif {[dict get $ev fatal]} {
+                # a's sends still buffered when b closes may fail, non-fatally.
+                lappend flood(failures) "$pc: error [dict get $ev op]: [dict get $ev reason]"
+            }
+        }
+    }
+}
+
+if {![llength $failures]} {
+    ::tacky::media::webrtc::Op test-recv-cap 1048576
+    array unset flood
+    array set flood {a,channel "" b,channel "" seqs {} order {} reason "" failures {}}
+    foreach pc {a b} { ::tacky::media createPeer $pc -command [list floodEvent $pc] -data 1 }
+    ::tacky::media openDataChannel a
+    ::tacky::media setLocalDescription a
+    set deadline [expr {[clock milliseconds] + 15000}]
+    while {[clock milliseconds] < $deadline && ![llength $flood(failures)]} {
+        if {$flood(a,channel) eq "open" && $flood(b,channel) eq "open"} break
+        update; after 10
+    }
+    if {$flood(a,channel) ne "open" || $flood(b,channel) ne "open"} {
+        lappend failures "flood: channels a=$flood(a,channel) b=$flood(b,channel)"
+    } else {
+        # 64 messages of 64 KiB, numbered, then a stall: nothing reads b's queue.
+        set pad [string repeat \x00 [expr {65536 - 4}]]
+        for {set i 0} {$i < 64} {incr i} {
+            ::tacky::media sendData a [binary format I $i]$pad
+        }
+        after 2000
+        set deadline [expr {[clock milliseconds] + 10000}]
+        while {[clock milliseconds] < $deadline && $flood(b,channel) ne "closed"} {
+            update; after 10
+        }
+        settle 200
+        set n [llength $flood(seqs)]
+        set want {}
+        for {set i 0} {$i < $n} {incr i} { lappend want $i }
+        set tail [lrange $flood(order) end-1 end]
+        if {$flood(b,channel) ne "closed"} {
+            lappend failures "flood: b's channel is $flood(b,channel) after $n messages, order tail {$tail}"
+        } elseif {$n == 0 || $n >= 64} {
+            lappend failures "flood: b got $n of 64 messages; the cap should stop it part way"
+        } elseif {$flood(seqs) ne $want} {
+            lappend failures "flood: b's messages have a hole: {$flood(seqs)}"
+        } elseif {$tail ne [list "error dataChannel 1" "channel closed"]} {
+            lappend failures "flood: b's last events are {$tail}, not the error and the close"
+        } elseif {![string match "receive queue over 1048576 bytes*" $flood(reason)]} {
+            lappend failures "flood: error reason {$flood(reason)}"
+        } else {
+            puts "flood: ok, b took $n of 64 messages, then {$tail}: $flood(reason)"
+        }
+    }
+    foreach f $flood(failures) { lappend failures "flood: $f" }
+    catch { foreach pc {a b} { ::tacky::media closePeer $pc } }
+    ::tacky::media::webrtc::Op test-recv-cap 0
+    settle 20
+}
 ::tacky::media close
 
 if {[llength $failures]} {
