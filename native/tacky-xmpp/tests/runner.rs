@@ -453,6 +453,38 @@ fn the_connect_watchdog_gives_up_on_a_silent_peer() {
     assert!(!h.runner.status().connected);
 }
 
+/// The same silent peer behind a direct-TLS endpoint: the handshake runs
+/// inside the thread's first write and blocks in a read the peer never
+/// answers, so the thread cannot tick the session itself. The watchdog
+/// still fires, from the timer thread, and cutting the socket ends the
+/// handshake.
+#[test]
+fn the_connect_watchdog_gives_up_on_a_silent_peer_behind_direct_tls() {
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = silent.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let _held: Vec<std::net::TcpStream> = silent.incoming().take(4).filter_map(Result::ok).collect();
+        std::thread::sleep(Duration::from_secs(10));
+    });
+    let h = Harness::new(PeerConfig::default());
+    let mut cfg = h.config(Mode::Client, "secret");
+    cfg.endpoint = Endpoint::DirectTls {
+        host: "127.0.0.1".into(),
+        port,
+    };
+    cfg.connect_timeout = Duration::from_millis(300);
+    h.runner.configure(cfg);
+    let t0 = Instant::now();
+    h.runner.connect().unwrap();
+    match h.next_matching(Harness::terminal) {
+        Some(Event::Disconnected { reason, .. }) => assert!(reason.contains("timed out"), "{reason}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(t0.elapsed() < Duration::from_secs(3), "{:?}", t0.elapsed());
+    h.expect_state("disconnected");
+    assert!(!h.runner.status().connected);
+}
+
 #[test]
 fn a_wrong_password_is_an_auth_failure_and_is_not_retried() {
     let h = Harness::new(PeerConfig::default());

@@ -453,6 +453,22 @@ impl Transport {
     /// Dial an endpoint. `trace` is handed the addresses resolved and each
     /// one's outcome, for the driver's log; pass `&|_| ()` to hear nothing.
     pub fn connect(endpoint: &Endpoint, domain: &str, trust: &TlsTrust, trace: &dyn Fn(String)) -> Result<Self, Error> {
+        Self::connect_with(endpoint, domain, trust, trace, &|_| ())
+    }
+
+    /// [`Transport::connect`], with `dialled` handed the socket as soon as
+    /// the TCP connect succeeds and before anything is exchanged on it. A
+    /// WebSocket's TLS and HTTP Upgrade run inside this call; a driver that
+    /// keeps a `try_clone` of the socket can shut it down from another
+    /// thread and so end a handshake it has given up on, rather than wait
+    /// for [`CONNECT_TIMEOUT`] to end it.
+    pub fn connect_with(
+        endpoint: &Endpoint,
+        domain: &str,
+        trust: &TlsTrust,
+        trace: &dyn Fn(String),
+        dialled: &dyn Fn(&TcpStream),
+    ) -> Result<Self, Error> {
         let peer: (String, u16);
         let inner = match endpoint {
             // The runner resolves this into the two kinds below before it
@@ -464,11 +480,14 @@ impl Transport {
             }
             Endpoint::StartTls { host, port } => {
                 peer = (host.clone(), *port);
-                Inner::Plain(dial(host, *port, trace)?)
+                let tcp = dial(host, *port, trace)?;
+                dialled(&tcp);
+                Inner::Plain(tcp)
             }
             Endpoint::DirectTls { host, port } => {
                 peer = (host.clone(), *port);
                 let tcp = dial(host, *port, trace)?;
+                dialled(&tcp);
                 Inner::Tls(wrap_tls(tcp, domain, trust, true)?)
             }
             #[cfg(feature = "net")]
@@ -516,6 +535,16 @@ impl Transport {
                 peer = (host.to_owned(), port);
                 let tcp = dial(host, port, trace)?;
                 let _ = tcp.set_nodelay(true);
+                dialled(&tcp);
+                // The TLS and HTTP Upgrade exchange below are blocking
+                // reads and writes. Unbounded, a host that accepts the TCP
+                // connection and then says nothing (a captive portal, a
+                // proxy holding TLS to hosts it does not know) kept this
+                // thread, its socket and its wakeup for as long as it held
+                // the connection: each redial leaked one more. Each read and
+                // write now gets what a TCP connect gets.
+                tcp.set_read_timeout(Some(CONNECT_TIMEOUT))?;
+                tcp.set_write_timeout(Some(CONNECT_TIMEOUT))?;
                 let connector = if secure {
                     tungstenite::Connector::Rustls(tls_config(trust)?)
                 } else {
@@ -523,7 +552,30 @@ impl Transport {
                 };
                 let (ws, _) =
                     tungstenite::client_tls_with_config(request, tcp, None, Some(connector))
-                        .map_err(|e| Error::Io(format!("websocket: {e}")))?;
+                        .map_err(|e| match e {
+                            // A timed-out read or write is WouldBlock to
+                            // tungstenite, which reports it as a handshake
+                            // to be resumed; nothing resumes it here.
+                            tungstenite::HandshakeError::Interrupted(_) => Error::Io(format!(
+                                "websocket: no answer from {host}:{port} within {}s",
+                                CONNECT_TIMEOUT.as_secs()
+                            )),
+                            tungstenite::HandshakeError::Failure(e) => Error::Io(format!("websocket: {e}")),
+                        })?;
+                // The stream itself blocks without a bound: the runner waits
+                // on the socket with `poll` and its own deadlines, and a
+                // write that timed out halfway through a frame could not be
+                // taken back.
+                let sock = match ws.get_ref() {
+                    tungstenite::stream::MaybeTlsStream::Plain(s) => Some(s),
+                    tungstenite::stream::MaybeTlsStream::Rustls(s) => Some(s.get_ref()),
+                    #[allow(unreachable_patterns)]
+                    _ => None,
+                };
+                if let Some(sock) = sock {
+                    sock.set_read_timeout(None)?;
+                    sock.set_write_timeout(None)?;
+                }
                 Inner::Ws(Box::new(ws))
             }
             #[cfg(not(feature = "net"))]

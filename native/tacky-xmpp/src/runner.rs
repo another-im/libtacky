@@ -5,7 +5,9 @@
 //! what gives it sockets and a clock: a thread per dial that owns the
 //! [`Transport`] and the `Wakeup`, feeds the session under a mutex and
 //! sleeps for the soonest deadline or until it is woken, and a timer thread
-//! for the waits with no connection under them. Everything Tacky's `conn`
+//! for the waits with no connection under them -- and for those a
+//! connection's thread misses while it is stuck in a blocking read or
+//! write. Everything Tacky's `conn`
 //! type used to do in Tcl -- the state machine, the connect watchdog, the
 //! reconnect schedule, the pre-ready buffer, the bound-JID check, XEP-0198
 //! -- lives in the session, so the Tcl side is left with mapping events onto
@@ -136,6 +138,11 @@ pub use crate::session::{FAST_FAILURE, FAST_FAILURE_WAIT, MAX_UNACKED, OFFLINE_R
 /// How long a polite close waits for the server's footer.
 pub const CLOSE_GRACE: Duration = Duration::from_secs(2);
 
+/// How far past the session's deadline the timer thread ticks it while a
+/// thread serves the connection: that thread is the one expected to, and
+/// the timer only steps in for one that is stuck in a read or write.
+const SERVING_SLACK: Duration = Duration::from_millis(250);
+
 /// What the runner leaves for its transport thread, in order.
 enum Op {
     /// One element for the wire.
@@ -158,7 +165,7 @@ struct Link {
     /// another thread.
     tcp: Option<TcpStream>,
     /// The thread is past its dial and waiting on the socket: it is the one
-    /// that honours the deadline, and no timer thread is needed.
+    /// that honours the deadline, the timer thread only backing it up.
     serving: bool,
 }
 
@@ -170,6 +177,8 @@ struct Shared {
     deadline: Option<Instant>,
     /// A timer thread is alive and will look at `deadline`.
     timer: bool,
+    /// When that thread, asleep, wakes next on its own.
+    timer_at: Option<Instant>,
     /// The runner is gone: nothing dials, nothing is delivered.
     dropped: bool,
 }
@@ -221,6 +230,7 @@ impl Runner {
                     next_gen: 1,
                     deadline: None,
                     timer: false,
+                    timer_at: None,
                     dropped: false,
                 }),
                 cv: Condvar::new(),
@@ -496,20 +506,30 @@ fn pump(core: &Arc<Core>, g: &mut Shared, now: Instant, me: Option<u64>) {
 }
 
 /// See that someone waits for `deadline`: the serving thread when there is
-/// one (woken to re-read it, unless it is the caller and about to), else
-/// the timer thread, started if need be.
+/// one (woken to re-read it, unless it is the caller and about to), and
+/// the timer thread in any case, started if need be -- behind a serving
+/// thread it is the backstop for one stuck in a read or write.
 fn arm(core: &Arc<Core>, g: &mut Shared, now: Instant, me: Option<u64>) {
     if g.dropped {
         return;
     }
-    if let Some(link) = g.link.as_ref().filter(|l| l.serving) {
+    let serving = g.link.as_ref().filter(|l| l.serving);
+    if let Some(link) = serving {
         if me != Some(link.generation) {
             link.wake.signal();
         }
-        return;
     }
     if g.timer {
-        core.cv.notify_all();
+        // Behind a serving thread the deadline moves on every pass it
+        // makes; the timer is woken only when it would otherwise wake too
+        // late, not once per read.
+        let late = match (serving, g.timer_at, g.deadline) {
+            (Some(_), Some(at), Some(d)) => d + SERVING_SLACK < at,
+            _ => true,
+        };
+        if late {
+            core.cv.notify_all();
+        }
         return;
     }
     let core2 = core.clone();
@@ -524,21 +544,36 @@ fn arm(core: &Arc<Core>, g: &mut Shared, now: Instant, me: Option<u64>) {
 }
 
 /// The timer thread: sleeps until the deadline, ticks the session, and
-/// leaves as soon as a serving thread can do the waiting or there is
-/// nothing to wait for.
+/// leaves once there is nothing to wait for.
+///
+/// It stays while a thread serves the connection. That thread ticks the
+/// session itself when it wakes from `poll`, but a TLS or WebSocket read
+/// blocks until a whole record or message is in, a TLS handshake runs
+/// inside the first write, and a write blocks while the peer reads
+/// nothing: a peer that accepts the connection and then goes silent, or a
+/// path that dies halfway through a record, held the thread there with no
+/// deadline evaluated -- no connect watchdog, no ack timeout, no keepalive
+/// (LIVENESS.md §2-§3). So the deadline is watched here too, [`SERVING_SLACK`]
+/// late so that a serving thread that is merely about to tick does it
+/// alone; a tick from here that ends the connection cuts the socket, which
+/// is what returns the blocked read or write. A tick moves the deadline on,
+/// so this never spins; and it waits on the condition variable, never
+/// holding `shared` across anything that blocks.
 fn timer(core: Arc<Core>) {
     let mut g = lock(&core.shared);
     loop {
         if g.dropped {
             break;
         }
-        let Some(deadline) = g.deadline else { break };
+        let Some(mut deadline) = g.deadline else { break };
         if g.link.as_ref().is_some_and(|l| l.serving) {
-            break;
+            deadline += SERVING_SLACK;
         }
         let now = Instant::now();
         if now < deadline {
-            let (g2, _) = core.cv.wait_timeout(g, deadline - now).unwrap_or_else(|e| e.into_inner());
+            g.timer_at = Some(deadline);
+            let (mut g2, _) = core.cv.wait_timeout(g, deadline - now).unwrap_or_else(|e| e.into_inner());
+            g2.timer_at = None;
             g = g2;
             continue;
         }
@@ -641,6 +676,21 @@ impl Ctx {
         }
     }
 
+    /// Hand the runner the socket of a dial still in its handshake (a
+    /// WebSocket's TLS and HTTP Upgrade run inside `Transport::connect`),
+    /// so a watchdog that gives up on it cuts the socket and this thread
+    /// returns, rather than sit in a read the peer never answers. A dial
+    /// the runner has already moved on from is cut here.
+    fn publish(&self, tcp: &TcpStream) {
+        let mut g = lock(&self.core.shared);
+        match g.link.as_mut().filter(|l| l.generation == self.generation) {
+            Some(link) => link.tcp = tcp.try_clone().ok(),
+            None => {
+                let _ = tcp.shutdown(std::net::Shutdown::Both);
+            }
+        }
+    }
+
     /// What the runner left for this thread, in order.
     fn take_ops(&self) -> Vec<Op> {
         std::mem::take(&mut *self.ops.lock().unwrap_or_else(|e| e.into_inner()))
@@ -685,9 +735,10 @@ fn dial_endpoint(ctx: &Ctx) -> Result<(Transport, &'static str), Error> {
         named => vec![named.clone()],
     };
     let trace = |line: String| ctx.log("verbose", line);
+    let dialled = |tcp: &TcpStream| ctx.publish(tcp);
     let mut last = None;
     for endpoint in &candidates {
-        match Transport::connect(endpoint, &cfg.domain, &cfg.tls_trust, &trace) {
+        match Transport::connect_with(endpoint, &cfg.domain, &cfg.tls_trust, &trace, &dialled) {
             Ok(t) => {
                 ctx.log("info", format!("connected to {endpoint}"));
                 let source = if srv { "srv" } else { "manual" };
@@ -709,7 +760,7 @@ fn dial_endpoint(ctx: &Ctx) -> Result<(Transport, &'static str), Error> {
             Ok(url) => {
                 ctx.log("info", format!("{}: host-meta names {url}", cfg.domain));
                 let endpoint = Endpoint::WebSocket { url };
-                match Transport::connect(&endpoint, &cfg.domain, &cfg.tls_trust, &trace) {
+                match Transport::connect_with(&endpoint, &cfg.domain, &cfg.tls_trust, &trace, &dialled) {
                     Ok(t) => {
                         ctx.log("info", format!("connected to {endpoint}"));
                         return Ok((t, "host-meta"));

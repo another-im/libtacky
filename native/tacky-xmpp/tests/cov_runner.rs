@@ -571,26 +571,58 @@ fn a_malformed_websocket_frame_behind_a_good_one_ends_the_connection() {
 /// threads -- is not left `waiting` for a timer that does not exist: the
 /// host hears why and the session is `disconnected`, the next connect its
 /// own to make. Run in a child process whose thread limit is dropped to
-/// nothing once the dial's own threads are up; ignored when run directly.
+/// nothing once the timer thread has left; ignored when run directly.
+///
+/// The timer thread stays while a connection has a deadline (it is the
+/// backstop for a transport thread stuck in a read), so the connection
+/// here is a bare stream, which once ready has none: the timer leaves, and
+/// the server's hang-up then needs a new one for the backoff.
 #[test]
 #[ignore = "run by a_reconnect_that_cannot_be_scheduled_disconnects_and_says_why"]
 fn child_out_of_threads() {
-    // Accepts and says nothing, so the dial is ended by its watchdog.
-    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    let (hang_up, told) = std::sync::mpsc::channel::<()>();
+    let server = std::thread::spawn(move || {
+        let (mut s, _) = l.accept().unwrap();
+        read_until(&mut s, "<stream:stream");
+        s.write_all(
+            b"<?xml version='1.0'?><stream:stream id='s1' from='example.test' version='1.0' \
+              xmlns='jabber:client' xmlns:stream='http://etherx.jabber.org/streams'>\
+              <stream:features/>",
+        )
+        .unwrap();
+        let _ = told.recv();
+    });
     let sig = Signal::default();
     let runner = Runner::new(sig.notify());
     let mut cfg = Config::new(
         "example.test",
-        Endpoint::StartTls { host: "127.0.0.1".into(), port: silent.local_addr().unwrap().port() },
-        Credentials::new("me", "secret"),
+        Endpoint::StartTls { host: "127.0.0.1".into(), port },
+        Credentials { username: String::new(), password: String::new(), fast_token: None, oauth_token: None },
     );
+    cfg.mode = Mode::Bare;
     cfg.auto_reconnect = true;
     cfg.allow_plain = true;
     cfg.connect_timeout = Duration::from_millis(300);
     cfg.backoff = vec![Duration::from_millis(50)];
     runner.configure(cfg);
     runner.connect().unwrap();
-    // The transport thread and the watchdog exist now; nothing else may.
+    expect_ready(&sig, &runner);
+    // The timer thread goes once it wakes to find no deadline: at the
+    // connect timeout it was sleeping for, at the latest.
+    let timer_alive = || {
+        std::fs::read_dir("/proc/self/task")
+            .unwrap()
+            .filter_map(Result::ok)
+            .any(|t| std::fs::read_to_string(t.path().join("comm")).is_ok_and(|c| c.trim() == "axs-timer"))
+    };
+    let t0 = Instant::now();
+    while timer_alive() {
+        assert!(t0.elapsed() < T, "the timer thread outlived the deadlines");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // The transport thread exists now; nothing else may.
     let mut lim = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
     // SAFETY: plain syscalls on a struct we own.
     unsafe {
@@ -598,9 +630,11 @@ fn child_out_of_threads() {
         lim.rlim_cur = 0;
         assert_eq!(libc::setrlimit(libc::RLIMIT_NPROC, &lim), 0);
     }
+    hang_up.send(()).unwrap();
+    server.join().unwrap();
     match sig.next_matching(&runner, terminal) {
-        Some(Event::ConnError { reason, .. }) => assert!(reason.contains("connect timed out"), "{reason}"),
-        other => panic!("expected the watchdog first, got {other:?}"),
+        Some(Event::ConnError { reason, .. }) => assert!(reason.contains("closed"), "{reason}"),
+        other => panic!("expected the hang-up first, got {other:?}"),
     }
     match sig.next_matching(&runner, terminal) {
         Some(Event::Disconnected { reason, .. }) => {

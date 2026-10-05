@@ -378,3 +378,78 @@ fn a_starttls_upgrade_that_cannot_be_set_up_ends_the_connection() {
     let reason = c.expect_end();
     assert!(reason.starts_with("io: bad trust anchor: "), "{reason}");
 }
+
+/// A WebSocket frame that stops halfway: tungstenite's read waits for the
+/// rest of it, and the thread with it. The connect watchdog still ends the
+/// connection on time, from the timer thread, and the socket it cuts is
+/// what returns the read.
+#[test]
+fn a_websocket_frame_cut_off_halfway_still_ends_at_the_connect_timeout() {
+    let (l, port) = listener();
+    let server = std::thread::spawn(move || {
+        let mut w = Wire::accept(&l, true);
+        w.wait_for("<open ");
+        // A text frame that says 100 bytes follow, and 10 of them.
+        if let Sock::Ws(ws) = &mut w.sock {
+            ws.get_mut().write_all(b"\x81\x64<open xmln").unwrap();
+        }
+        w.tcp().set_read_timeout(Some(T)).unwrap();
+        w.until_gone();
+    });
+    let c = Client::new(ws(port), |cfg| cfg.connect_timeout = Duration::from_millis(300));
+    let t0 = Instant::now();
+    let reason = c.expect_end();
+    assert!(reason.contains("timed out"), "{reason}");
+    assert!(t0.elapsed() < Duration::from_secs(3), "{:?}", t0.elapsed());
+    server.join().unwrap();
+}
+
+/// Accepts one connection, reads what the client sends and never answers;
+/// returns when the client let the socket go, or `None` if it still held it
+/// after `T`.
+fn stall_one(l: TcpListener) -> std::thread::JoinHandle<Option<Instant>> {
+    std::thread::spawn(move || {
+        let (mut sock, _) = l.accept().unwrap();
+        sock.set_read_timeout(Some(T)).unwrap();
+        let mut buf = [0u8; 4096];
+        loop {
+            match sock.read(&mut buf) {
+                Ok(0) => return Some(Instant::now()),
+                Ok(_) => {}
+                Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+                    return None;
+                }
+                Err(_) => return Some(Instant::now()),
+            }
+        }
+    })
+}
+
+/// An endpoint that accepts the TCP connection and then says nothing,
+/// where a WebSocket's TLS and HTTP Upgrade run inside the dial: the watchdog
+/// gives up on it, and the dial's thread lets the socket go then rather
+/// than sit in the handshake for as long as the peer holds the connection
+/// (a thread, a socket and a wakeup leaked on every redial).
+fn a_stalled_websocket_handshake_is_cut_at_the_connect_timeout(secure: bool) {
+    let (l, port) = listener();
+    let server = stall_one(l);
+    let scheme = if secure { "wss" } else { "ws" };
+    let t0 = Instant::now();
+    let c = Client::new(Endpoint::WebSocket { url: format!("{scheme}://127.0.0.1:{port}/xmpp-websocket") }, |cfg| {
+        cfg.connect_timeout = Duration::from_millis(300);
+    });
+    let reason = c.expect_end();
+    assert!(reason.contains("timed out"), "{reason}");
+    let gone = server.join().unwrap().map(|at| at - t0);
+    assert!(gone.is_some_and(|d| d < Duration::from_secs(3)), "the socket was let go after {gone:?}");
+}
+
+#[test]
+fn a_stalled_websocket_handshake_is_cut_at_the_connect_timeout_over_tls() {
+    a_stalled_websocket_handshake_is_cut_at_the_connect_timeout(true);
+}
+
+#[test]
+fn a_stalled_websocket_handshake_is_cut_at_the_connect_timeout_in_the_clear() {
+    a_stalled_websocket_handshake_is_cut_at_the_connect_timeout(false);
+}

@@ -76,3 +76,26 @@ fn a_websocket_handshake_names_the_urls_host_and_port_not_the_account_domain() {
     let host: Vec<_> = head.iter().filter(|l| l.to_ascii_lowercase().starts_with("host:")).collect();
     assert_eq!(host, [&format!("Host: 127.0.0.1:{port}")], "{head:?}");
 }
+
+/// A WebSocket endpoint that accepts the TCP connection and never answers
+/// the TLS ClientHello: the dial gives up after `CONNECT_TIMEOUT`, saying
+/// so, rather than wait as long as the peer holds the connection.
+#[test]
+fn a_websocket_handshake_nobody_answers_ends_after_the_connect_timeout() {
+    use tacky_xmpp::transport::CONNECT_TIMEOUT;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let held = listener.accept();
+        std::thread::sleep(CONNECT_TIMEOUT * 3);
+        drop(held);
+    });
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let url = format!("wss://127.0.0.1:{port}/xmpp-websocket");
+        let _ = tx.send(Transport::connect(&Endpoint::WebSocket { url }, "example.test", &TlsTrust::native(), &|_| ()).err());
+    });
+    let err = rx.recv_timeout(CONNECT_TIMEOUT + std::time::Duration::from_secs(3)).expect("the dial still waits");
+    let m = err.expect("a dial nobody answers fails").to_string();
+    assert!(m.contains("no answer from 127.0.0.1:") && m.contains(&format!("within {}s", CONNECT_TIMEOUT.as_secs())), "{m}");
+}
