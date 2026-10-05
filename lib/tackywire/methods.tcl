@@ -38,6 +38,7 @@ namespace eval ::tacky::wire {
         bookmarks {
             autojoin compat default_nick force_join get item leave nick
             notification_get notification_set pin remove request set_nick_all
+            storage
         }
         calls {
             accept data_low data_message data_state hangup hide history list

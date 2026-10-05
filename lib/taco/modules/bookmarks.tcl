@@ -1,8 +1,40 @@
-# taco_bookmarks - manages XEP-0402 PEP Native Bookmarks.
+# taco_bookmarks - manages XEP-0402 PEP Native Bookmarks, and XEP-0048
+# bookmarks in XEP-0049 private XML storage where the server has no
+# PEP bookmarks to keep them in.
 
 # Stores bookmarks in SQLite, listens for PubSub notifications on
 # urn:xmpp:bookmarks:1, and fires events via $client emit for change
 # notification.
+#
+# Where the list is kept is read off the account's disco#info, which
+# pubsub.tcl asks for on every fresh session. An account last seen on PEP
+# fetches from PEP at once, as before; one last seen on private XML, or
+# never seen, waits for the answer, so a server that has XEP-0402 now is
+# never asked for private XML. An answer that moves the list elsewhere
+# fetches it again from there, and a fetch from the store left behind is
+# ignored when it lands.
+#   pep     XEP-0402: the account announces urn:xmpp:bookmarks:1#compat or
+#           #compat-pep, or XEP-0411's urn:xmpp:bookmarks-conversion:0 (a
+#           server that converts is a XEP-0402 one), or has PEP with
+#           publish-options. Private XML is never asked or written.
+#   legacy  none of those (no PEP, or PEP that cannot keep a node private,
+#           where XEP-0223 forbids storing): the XEP-0048 <storage
+#           xmlns='storage:bookmarks'/> in XEP-0049 jabber:iq:private,
+#           fetched on connect and written back whole on every change. A
+#           conference's children other than <nick/> and <password/> are
+#           kept as the row's extensions (where XEP-0402's compat mapping
+#           puts them), and every other child of <storage/> -- <url/>
+#           elements, another client's data -- verbatim, so a rewrite drops
+#           nothing it was given. A change made before this session's fetch
+#           has landed is laid over the fetched list, then written.
+#           XEP-0049 pushes nothing: another device's change is seen at the
+#           next connect (or `request`), and a rewrite from here replaces
+#           what it wrote since our fetch -- the protocol has no way to merge.
+# An answer that says neither (a timeout) keeps the store last chosen; a
+# new account's is pep until its server has answered. The rows, events
+# and every method are the same in both; `storage` says which is in use,
+# and is chosen anew at every connect, so a server that gains or loses
+# PEP bookmarks is followed (the list is fetched from the new store).
 
 # tacky bookmarks get -acc $jid
 # tacky bookmarks request -acc $jid
@@ -40,6 +72,9 @@
 #     bookmarks with XEP-0048's (urn:xmpp:bookmarks:1#compat on the
 #     account), i.e. whether a client that reads only private XML storage
 #     sees them.
+# tacky bookmarks storage -acc $jid
+#     -> pep | legacy | unknown: where the list is kept (above); unknown
+#     until the account's server has answered once.
 #
 # Events from our own node (any other device's changes) act as XEP-0402
 # asks: an item whose autojoin turns on joins the room, one whose
@@ -85,6 +120,7 @@ snit::type taco_bookmarks {
         $client bus subscribe $self muc:<Error> [mymethod OnMucError]
         $client bus subscribe $self muc:<Left> [mymethod OnMucLeft]
         $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
+        $client bus subscribe $self pubsub:<OwnInfo> [mymethod OnOwnInfo]
     }
 
     destructor {
@@ -92,8 +128,89 @@ snit::type taco_bookmarks {
         catch {$client pubsub unhandler urn:xmpp:bookmarks:1}
     }
 
+    # PEP last time: fetched now. Otherwise once the account's disco#info
+    # has said where the list is kept (OnOwnInfo).
     method OnReady {args} {
-        $self request
+        set AwaitInfo 1
+        set FetchedFrom ""
+        if {[$self Storage] eq "pep"} {
+            set FetchedFrom pep
+            $self request
+        }
+    }
+
+    # -- where the list is kept: XEP-0402 PEP or XEP-0048 private XML -----
+
+    typevariable NS_PRIVATE jabber:iq:private
+    typevariable NS_LEGACY storage:bookmarks
+    # Any of these on the account makes it a XEP-0402 server.
+    typevariable PEP_BOOKMARK_FEATURES {
+        urn:xmpp:bookmarks:1#compat urn:xmpp:bookmarks:1#compat-pep
+        urn:xmpp:bookmarks-conversion:0
+    }
+
+    # pep|legacy as last chosen (kept in the store across restarts), ""
+    # before any server answered.
+    variable Storage ""
+    variable StorageLoaded 0
+    # This session's disco#info answer is awaited, and the store the
+    # session's fetch went to before it ("" for none yet).
+    variable AwaitInfo 0
+    variable FetchedFrom ""
+    # Legacy: the private XML list was fetched this session; the children
+    # of its <storage/> that are no conference of ours, written back as
+    # they came; the rooms changed before the fetch landed, and the
+    # answers waiting on the write that follows it.
+    variable LegacyFetched 0
+    variable LegacyKept {}
+    variable LegacyTouched {}
+    variable LegacyWaiting {}
+
+    method Storage {} {
+        if {!$StorageLoaded} {
+            set StorageLoaded 1
+            set stored [[$self S] module_get_text [$self A] bookmarks storage]
+            if {$stored in {pep legacy}} { set Storage $stored }
+        }
+        return $Storage
+    }
+
+    method Legacy {} { expr {[$self Storage] eq "legacy"} }
+
+    tackymethod storage {args} {
+        set s [$self Storage]
+        if {$s eq ""} { return unknown }
+        return $s
+    }
+
+    # pep, legacy, or "" for an answer that says neither.
+    proc ChooseStorage {pep features} {
+        if {$pep eq "unknown"} { return "" }
+        foreach f $PEP_BOOKMARK_FEATURES {
+            if {$f in $features} { return pep }
+        }
+        if {$pep eq "supported"
+                && "http://jabber.org/protocol/pubsub#publish-options" in $features} {
+            return pep
+        }
+        return legacy
+    }
+
+    method OnOwnInfo {args} {
+        set chosen [ChooseStorage [dict get $args -pep] [dict get $args -features]]
+        if {$chosen ne "" && $chosen ne [$self Storage]} {
+            if {$chosen eq "legacy"} {
+                jlog inform "bookmarks: the server has no PEP bookmarks;\
+                    keeping them in private XML storage (XEP-0048)"
+            }
+            set Storage $chosen
+            [$self S] commit [list [::tacky::storage::op_module_put_text [$self A] \
+                bookmarks storage $chosen]]
+        }
+        if {!$AwaitInfo} return
+        set AwaitInfo 0
+        set now [expr {[$self Legacy] ? "legacy" : "pep"}]
+        if {$FetchedFrom ne $now} { $self request }
     }
 
     # XEP-0402: a server that keeps XEP-0048 clients' bookmarks in step
@@ -158,6 +275,13 @@ snit::type taco_bookmarks {
 
     # Request all bookmarks from server
     method request {args} {
+        if {[$self Legacy]} {
+            $client iq request -type get \
+                -payload [j query -ns $NS_PRIVATE { j storage -ns $NS_LEGACY }] \
+                -command [mymethod OnLegacyResult [dict getdef $args -command ""] \
+                    [dict getdef $args -onerror ""]]
+            return
+        }
         $client iq request -type get \
             -payload [j pubsub -ns http://jabber.org/protocol/pubsub {
                 j items -node urn:xmpp:bookmarks:1
@@ -216,6 +340,10 @@ snit::type taco_bookmarks {
     # configuring the node, never by publishing bare.
     method Publish {bmVar {command ""} {onerror ""}} {
         upvar 1 $bmVar bm
+        if {[$self Legacy]} {
+            $self WriteLegacy $bm(jid) [mymethod OnPublishResult $bm(jid) $command $onerror]
+            return
+        }
         $client pubsub publishPrivate urn:xmpp:bookmarks:1 [$self BookmarkItemNode bm] \
             {pubsub#persist_items true pubsub#max_items max
              pubsub#send_last_published_item never pubsub#access_model whitelist} \
@@ -385,6 +513,10 @@ snit::type taco_bookmarks {
         set mucStatus {}
         set mucReason {}
         set mucRejoined {}
+        set AwaitInfo 0
+        # The next session fetches private XML again before writing it;
+        # changes made meanwhile wait for that fetch (WriteLegacy).
+        set LegacyFetched 0
     }
 
     method ResolveMucStatus {jid} {
@@ -453,6 +585,11 @@ snit::type taco_bookmarks {
         $self Delete $jid
         $client emit bookmarks <Changed> -action remove -jid $jid
 
+        if {[$self Legacy]} {
+            $self WriteLegacy $jid [mymethod OnRetractResult $jid \
+                [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
+            return
+        }
         $client iq request -type set \
             -command [mymethod OnRetractResult $jid [dict getdef $args -command ""] \
                 [dict getdef $args -onerror ""]] -payload \
@@ -466,6 +603,12 @@ snit::type taco_bookmarks {
     # A tokened `request` hears $command with "" once the list is stored,
     # or $onerror with the refusal.
     method OnResult {command onerror stanza} {
+        # Asked before the account said its list is in private XML: that
+        # fetch has the list.
+        if {[$self Legacy]} {
+            if {$command ne ""} { {*}$command "" }
+            return
+        }
         set type_ [xsearch $stanza -get @type]
         if {$type_ eq "error"} {
             if {$onerror ne ""} {
@@ -801,10 +944,168 @@ snit::type taco_bookmarks {
             if {[$client muc is_joined -jid $jid]} {
                 $client muc nick -jid $jid -nick $newNick
             }
+            if {[$self Legacy]} continue
             array unset bm
             array set bm $row
             $self Publish bm
         }
+        # Private XML is one document: one write carries every row.
+        if {[llength $rows] && [$self Legacy]} {
+            $self WriteLegacy [lmap row $rows { dict get $row jid }] \
+                [mymethod OnPublishResult "every room" "" ""]
+        }
+    }
+
+    # -- XEP-0048 bookmarks in XEP-0049 private XML storage ---------------
+
+    # The fetched <storage/>: its conferences become the rows (one group,
+    # as a PEP fetch's), and the rest is kept for the next write. A room
+    # changed here before the answer came keeps its local row (or stays
+    # gone), and the whole list is written back with it.
+    method OnLegacyResult {command onerror stanza} {
+        if {![$self Legacy]} {
+            if {$command ne ""} { {*}$command "" }
+            return
+        }
+        if {[xsearch $stanza -get @type] eq "error"} {
+            set condition [$self ErrorCondition $stanza]
+            # item-not-found: nothing stored yet, an empty list.
+            if {$condition ne "item-not-found"} {
+                $self FailLegacyWaiting $stanza
+                if {$onerror ne ""} {
+                    {*}$onerror "Could not fetch bookmarks: $condition"
+                }
+                return
+            }
+            set stanza [j iq -type result]
+        }
+        set storage ""
+        foreach q [xsearch $stanza query -ns $NS_PRIVATE] {
+            foreach st [xsearch $q storage -ns $NS_LEGACY] { set storage $st }
+        }
+        set rows {}
+        set kept {}
+        if {$storage ne ""} {
+            foreach child [dict get $storage children] {
+                set row [LegacyRow $child]
+                if {$row eq ""} {
+                    lappend kept $child
+                } else {
+                    dict set rows [dict get $row jid] $row
+                }
+            }
+        }
+        foreach jid [dict keys $LegacyTouched] {
+            set local [$self Row $jid]
+            if {$local eq ""} {
+                dict unset rows $jid
+            } else {
+                dict set rows $jid $local
+            }
+        }
+        set ops [list [::tacky::storage::op_pep_clear [$self A] [$self Own] $NODE]]
+        foreach row [dict values $rows] { lappend ops [$self PutOp $row] }
+        [$self S] commit $ops
+        set LegacyKept $kept
+        set LegacyFetched 1
+
+        $client emit bookmarks <Changed> -action clear
+        $self AutojoinAll
+        if {[dict size $LegacyTouched]} {
+            set LegacyTouched {}
+            set waiting $LegacyWaiting
+            set LegacyWaiting {}
+            $self SendLegacy $waiting
+        }
+        if {$command ne ""} { {*}$command "" }
+    }
+
+    # One child of <storage/> as a row, or "" when it is none of ours to
+    # read (a <url/>, another namespace, a conference with no usable jid):
+    # that child is written back untouched. The conference's children
+    # other than <nick/> and <password/> become the row's extensions.
+    proc LegacyRow {el} {
+        if {[dict get $el tag] ne "conference"
+                || [dict get $el ns] ni [list "" $NS_LEGACY]} { return "" }
+        set attrs [dict get $el attrs]
+        set jid [dict getdef $attrs jid ""]
+        if {![jid valid $jid] || [jid resource $jid] ne ""} { return "" }
+        set row [dict create jid [jid norm $jid] name [dict getdef $attrs name ""] \
+            autojoin [expr {[dict getdef $attrs autojoin ""] in {true 1} ? 1 : 0}] \
+            nick "" password "" extensions ""]
+        set others {}
+        foreach c [dict get $el children] {
+            if {[dict get $c tag] in {nick password}
+                    && [dict get $c ns] in [list "" $NS_LEGACY]} {
+                dict set row [dict get $c tag] [dict get $c body]
+            } else {
+                lappend others $c
+            }
+        }
+        if {[llength $others]} {
+            dict set row extensions [dict create tag extensions \
+                ns urn:xmpp:bookmarks:1 attrs {} body "" tail "" children $others]
+        }
+        return $row
+    }
+
+    # The rooms $jids changed here: write the whole list, $command hearing
+    # the answer. Before this session's fetch has landed the write waits
+    # for it, so what the server kept is not written over.
+    method WriteLegacy {jids command} {
+        if {!$LegacyFetched} {
+            foreach jid $jids { dict set LegacyTouched $jid 1 }
+            lappend LegacyWaiting $command
+            return
+        }
+        $self SendLegacy [list $command]
+    }
+
+    method SendLegacy {commands} {
+        set rows [$self Rows]
+        set kept $LegacyKept
+        $client iq request -type set -payload [j query -ns $NS_PRIVATE {
+            j storage -ns $NS_LEGACY {
+                foreach row $rows {
+                    set attrs [list -jid [dict get $row jid] \
+                        -autojoin [expr {[dict get $row autojoin] ? "true" : "false"}]]
+                    if {[dict get $row name] ne ""} {
+                        lappend attrs -name [dict get $row name]
+                    }
+                    j conference {*}$attrs {
+                        if {[dict get $row nick] ne ""} {
+                            j nick -body [dict get $row nick]
+                        }
+                        if {[dict get $row password] ne ""} {
+                            j password -body [dict get $row password]
+                        }
+                        set ext [dict get $row extensions]
+                        if {$ext ne ""} {
+                            foreach c [dict get $ext children] { j #as-is $c }
+                        }
+                    }
+                }
+                foreach c $kept { j #as-is $c }
+            }
+        }] -command [mymethod OnLegacyWritten $commands]
+    }
+
+    # Every change the write carried hears its answer; one that raises (a
+    # refusal with no -onerror) does not keep the others from theirs.
+    method OnLegacyWritten {commands stanza} {
+        foreach command $commands {
+            if {[catch {{*}$command $stanza} err]} {
+                after idle [list error $err]
+            }
+        }
+    }
+
+    # The fetch failed: the writes waiting on it hear its refusal.
+    method FailLegacyWaiting {stanza} {
+        set waiting $LegacyWaiting
+        set LegacyWaiting {}
+        set LegacyTouched {}
+        $self OnLegacyWritten $waiting $stanza
     }
 
     method AutojoinAll {} {

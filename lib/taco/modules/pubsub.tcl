@@ -35,6 +35,8 @@
 #     $client pubsub ownFeature $var      -> unknown|supported|unsupported
 #     $client pubsub ownFeatures          -> every feature named, {} until then
 #     bus pubsub:<OwnInfo> -pep P -features {...}   when the answer lands
+#                                            (-pep unknown -features {} for
+#                                            an answer that says neither)
 #
 # Publishing (for the modules that write PEP; the answer stanza, or a
 # synthesised error one, goes to $command as an `iq request -command` does):
@@ -172,9 +174,14 @@ snit::type taco_pubsub {
     method OnOwnInfo {stanza} {
         if {[xsearch $stanza -get @type] ne "result"} {
             # Only an answer that says "nothing here" is a no; a timeout
-            # leaves it unknown, and publishing is still tried.
+            # leaves it unknown, and publishing is still tried. The modules
+            # waiting on the answer still hear that it came (-pep unknown):
+            # bookmarks fetches its list then, from the store it last used.
             set condition [dict get [stanza_error $stanza] condition]
-            if {$condition ni {feature-not-implemented service-unavailable item-not-found}} return
+            if {$condition ni {feature-not-implemented service-unavailable item-not-found}} {
+                $client bus publish pubsub:<OwnInfo> -pep unknown -features {}
+                return
+            }
             set Pep unsupported
             set OwnKnown 1
         } else {

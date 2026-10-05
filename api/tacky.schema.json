@@ -2384,7 +2384,7 @@
       }
     },
     "bookmarks": {
-      "doc": "XEP-0402 bookmarks: the rooms we keep, autojoin, nicknames and notification settings.",
+      "doc": "XEP-0402 bookmarks (XEP-0048 in private XML storage where the server has no PEP bookmarks): the rooms we keep, autojoin, nicknames and notification settings.",
       "scope": "account",
       "tcl": ["lib/taco/modules/bookmarks.tcl"],
       "methods": {
@@ -2552,6 +2552,17 @@
             "nick": {"type": "string", "required": true, "doc": "A nickname."}
           },
           "reply": "string"
+        },
+        "storage": {
+          "kind": "request",
+          "doc": "Where the account's bookmarks are kept: `pep` (XEP-0402) or `legacy` (XEP-0048 in XEP-0049 private XML storage, for a server without PEP bookmarks).",
+          "since": "1.0.0-beta2",
+          "hosts": [],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "string",
+          "notes": "`unknown` until the account's server has answered its disco#info once; then chosen again at every connect (XEP-0402's #compat or #compat-pep, XEP-0411's conversion, or PEP with publish-options is `pep`, anything less `legacy`) and kept across restarts. The rows, events and methods are the same in both."
         }
       },
       "events": {
