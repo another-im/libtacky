@@ -1188,7 +1188,7 @@ coverage-tcl: another-tacky
 ## test-tacky-prosody / test-tacky-ejabberd: Tacky's integration suites against
 ##   a real server (tests/taco_integration, backported from legacy-tacky
 ##   2026-09-18). Opt-in and never part of `test`: each starts the server in a
-##   container (podman or docker; CONTAINER_RUNTIME picks), needs no root, and
+##   container (podman or docker; CONTAINER_ENGINE picks), needs no root, and
 ##   tears everything down after. The in-process peers remain the method; this
 ##   is the check against a server's own idiosyncrasies that no fixture can
 ##   stand in for (ROBOTS.md 8). Both runs also start the OMEMO echo bot

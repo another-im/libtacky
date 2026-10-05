@@ -15,10 +15,12 @@
 #
 # Never from inside a container or a make: a client's build image calling
 # this make (anotherim-js's `make libtacky`, its android image's slices) is
-# already where it should be, and so is every sub-make. Left to the host:
-# help, docker-windows (it starts the container itself), the integration
-# runs that start their server in a container of their own (the suites then
-# run in the image through tests/servers/in_image.sh), the iOS and macOS
+# already where it should be, and so is every sub-make. Not wrapped a
+# second time: docker-windows, whose recipe already is the windows image's
+# launch with all its work in there (the build image has no engine to start
+# it from), and the integration runs, which launch their server's container
+# and run the suites in the build image (tests/servers/in_image.sh). Really
+# on the host: help, the iOS and macOS
 # slices (Xcode only runs on a Mac; a container engine there runs Linux) and
 # the android ones (a client's android image builds them, with its NDK).
 # HOST=1 runs everything here, for a machine set up to build without

@@ -15,7 +15,7 @@
 # Plus everything the server launcher exports: SPOOF_SSL_CERT, XMPP_SERVER.
 #
 # The container runtime is whichever of podman and docker is installed
-# (CONTAINER_RUNTIME overrides); the detection is _lib.sh's, which sets CTR.
+# (CONTAINER_ENGINE overrides); the detection is _lib.sh's, which sets CTR.
 
 set -euo pipefail
 

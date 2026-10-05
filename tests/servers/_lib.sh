@@ -4,7 +4,7 @@
 #
 # Backported from legacy-tacky/tests/servers (2026-09-18). Two things changed:
 # the container runtime is whichever of podman and docker is installed
-# (CONTAINER_RUNTIME overrides), and the command these scripts run is
+# (CONTAINER_ENGINE overrides), and the command these scripts run is
 # tests/run.tcl -integration rather than test_all.tcl. Nothing here needs
 # root: the legacy scripts wrote the test domain into /etc/hosts so that it
 # would resolve, while these export XMPP_CONNECT_HOST=127.0.0.1 and the test
@@ -17,14 +17,17 @@
 
 # ─── Container runtime ───────────────────────────────────────────────────────
 
-CTR="${CONTAINER_RUNTIME:-}"
+# CONTAINER_ENGINE, as docker/run.sh reads it (CONTAINER_RUNTIME, this
+# file's older name, too), else podman, else docker: one choice for every
+# script, so the server and the build image share one engine.
+CTR="${CONTAINER_ENGINE:-${CONTAINER_RUNTIME:-}}"
 if [ -z "$CTR" ]; then
   if command -v podman >/dev/null 2>&1; then
     CTR=podman
   elif command -v docker >/dev/null 2>&1; then
     CTR=docker
   else
-    echo "ERROR: neither podman nor docker is installed (set CONTAINER_RUNTIME)." >&2
+    echo "ERROR: neither podman nor docker is installed (set CONTAINER_ENGINE)." >&2
     exit 1
   fi
 fi

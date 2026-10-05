@@ -2,7 +2,7 @@
 
 A containerised OMEMO echo bot peer plus a standalone Python smoke test.
 The scripts run under whichever of podman and docker is installed
-(`CONTAINER_RUNTIME` overrides), using the detection in `tests/servers/_lib.sh`.
+(`CONTAINER_ENGINE` overrides), using the detection in `tests/servers/_lib.sh`.
 
 ## How to run
 

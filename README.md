@@ -259,11 +259,12 @@ Every `make` target runs in the image: on the host, `make <goals>` starts
 `docker/run.sh docker/in-image.sh <goals>` with the command line's variables
 (the Windows slice's `win-*` goals: the windows image). A make already in a
 container, a client's build image included, or under another make runs its
-recipes where it is. On the host stay `help`, `docker-windows`, the
-integration runs that start their server (`test-tacky-prosody`,
-`test-tacky-ejabberd`, `test-integration`; the suites themselves run in the
-image through `tests/servers/in_image.sh`), the iOS and macOS slices (Xcode
-only runs on a Mac) and the android ones (a client's android image builds
+recipes where it is. Not wrapped again, since each already is container
+launches with all its work inside: `docker-windows` and the integration runs
+that start their server (`test-tacky-prosody`, `test-tacky-ejabberd`,
+`test-integration`; the suites run in the image through
+`tests/servers/in_image.sh`). Really on the host: `help`, the iOS and macOS
+slices (Xcode only runs on a Mac) and the android ones (a client's android image builds
 them). `HOST=1` runs a target on the host anyway.
 
 | target | what it does |

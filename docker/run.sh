@@ -21,7 +21,7 @@
 # own clone (ARCHITECTURE.md §9.2 in the workspace), so a path that reaches
 # `../` fails here rather than quietly working on one machine. The command
 # runs at /src as the invoking user, so nothing lands root-owned; HOME is /tmp.
-# Either docker or podman will do; $CONTAINER_ENGINE picks one outright.
+# Either podman or docker will do; $CONTAINER_ENGINE picks one outright.
 # LIBTACKY_RUN_ARGS adds `run` flags (split on spaces).
 set -euo pipefail
 
@@ -39,28 +39,46 @@ root=$(cd "$here/.." && pwd)
 tag=libtacky-build:$profile
 dockerfile=$here/$profile.Dockerfile
 
-engine=${CONTAINER_ENGINE-}
+# The engine: $CONTAINER_ENGINE (a name or a path; CONTAINER_RUNTIME, the
+# server launchers' older name, too), else podman, else docker -- the same
+# choice as tests/servers/_lib.sh and the clients' docker/run.sh, so every
+# script on a machine with both uses one image store. What it is is asked of
+# the engine itself rather than read off its name, so docker as a shim over
+# podman (podman-docker) counts as podman.
+engine=${CONTAINER_ENGINE:-${CONTAINER_RUNTIME-}}
 if [ -z "$engine" ]; then
-    for e in docker podman; do
+    for e in podman docker; do
         if command -v "$e" >/dev/null 2>&1; then engine=$e; break; fi
     done
 fi
-[ -n "$engine" ] || { echo "docker/run.sh: neither docker nor podman is on PATH" >&2; exit 1; }
+[ -n "$engine" ] && command -v "$engine" >/dev/null 2>&1 \
+    || { echo "docker/run.sh: no container engine (podman or docker) on PATH; CONTAINER_ENGINE names one" >&2; exit 1; }
+case $("$engine" --version 2>/dev/null) in
+    *[Pp]odman*) engine_kind=podman ;;
+    *)           engine_kind=docker ;;
+esac
 
 want=$(sha256sum "$dockerfile" | cut -d' ' -f1)
-have=$($engine image inspect -f '{{index .Config.Labels "libtacky.dockerfile"}}' "$tag" 2>/dev/null || true)
+have=$("$engine" image inspect -f '{{index .Config.Labels "libtacky.dockerfile"}}' "$tag" 2>/dev/null || true)
 if [ "$want" != "$have" ]; then
-    DOCKER_BUILDKIT=1 $engine build -t "$tag" --label "libtacky.dockerfile=$want" \
+    DOCKER_BUILDKIT=1 "$engine" build -t "$tag" --label "libtacky.dockerfile=$want" \
         -f "$dockerfile" "$here" >&2
 fi
 
 tty_flags=()
 if [ -t 0 ] && [ -t 1 ]; then tty_flags=(-t -i); fi
 
+# As the invoking user, so nothing lands owned by anyone else: rootless
+# podman maps that user in (keep-id); rootful docker or podman runs as the
+# uid outright; rootless docker already maps its container root to the
+# invoking user, where a --user would land files on a subordinate uid.
 user_args=(--user "$(id -u):$(id -g)")
-if [ "$engine" = podman ] && \
-   [ "$($engine info --format '{{.Host.Security.Rootless}}' 2>/dev/null)" = true ]; then
-    user_args=(--userns=keep-id "${user_args[@]}")
+if [ "$engine_kind" = podman ]; then
+    if [ "$("$engine" info --format '{{.Host.Security.Rootless}}' 2>/dev/null)" = true ]; then
+        user_args=(--userns=keep-id "${user_args[@]}")
+    fi
+elif "$engine" info --format '{{println .SecurityOptions}}' 2>/dev/null | grep -q rootless; then
+    user_args=()
 fi
 
 run_args=()
@@ -73,7 +91,7 @@ for a in ${LIBTACKY_RUN_ARGS-}; do run_args+=("$a"); done
 # run, so the SQLCipher amalgamation (one 250,000-line translation unit, one
 # cc1 for minutes) was compiled from scratch each time. _build/ is the
 # clone's own, gitignored.
-exec $engine run --rm --init "${tty_flags[@]}" \
+exec "$engine" run --rm --init "${tty_flags[@]}" \
     "${user_args[@]}" \
     -e HOME=/tmp \
     -e LIBTACKY_IN_CONTAINER=1 \
