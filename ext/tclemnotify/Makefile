@@ -14,6 +14,15 @@
 # build does not stub), and runs tests/test_tclemnotify.mjs under node: the timers
 # fire, and a JavaScript interval keeps ticking while Tcl waits -- the thread
 # really was handed back. Needs emcc, emconfigure, emmake and node.
+#
+#   make test-native [TCL_INCLUDE=-I/usr/include/tcl9.0] [NATIVE_TCL_LIBS=-ltcl9.0]
+#
+# compiles the same tclemnotify.c natively, against the machine's own Tcl 9,
+# with tests/native/emscripten.h standing in for Emscripten (its sleep
+# records the slice asked for and sleeps natively), into $(OUTDIR)/native/,
+# and runs tests/test_native.c: every path of the notifier through Tcl's
+# public notifier calls. No emcc needed; OPT=-O0 -g --coverage is how deps.mk's
+# coverage-tclemnotify measures it.
 
 EMCC     ?= emcc
 EMCONF   ?= emconfigure
@@ -54,9 +63,21 @@ EMLDFLAGS := -sASYNCIFY -sASYNCIFY_STACK_SIZE=65536 -sEXIT_RUNTIME=0 -sALLOW_MEM
              -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORTED_RUNTIME_METHODS=ccall,cwrap,UTF8ToString,stringToNewUTF8 \
              --js-library tests/pthread_stub.js
 
-.PHONY: test clean
+.PHONY: test test-native clean
 test: $(OUT)/spike.mjs
 	$(NODE) tests/test_tclemnotify.mjs $(OUT)/spike.mjs
+
+CC              ?= cc
+OPT             ?= -O2
+TCL_INCLUDE     ?= -I/usr/include/tcl9.0
+NATIVE_TCL_LIBS ?= -ltcl9.0
+NATIVE          := $(OUT)/native
+
+test-native:
+	rm -rf $(NATIVE) && mkdir -p $(NATIVE)
+	$(CC) -std=c11 -D_POSIX_C_SOURCE=200809L $(OPT) -Wall -Wextra -Werror $(TCL_INCLUDE) \
+	    -Itests/native -I. -o $(NATIVE)/test_native tests/test_native.c tclemnotify.c $(NATIVE_TCL_LIBS)
+	$(NATIVE)/test_native
 
 $(OUT)/.emcache/.seeded:
 	mkdir -p $(@D)

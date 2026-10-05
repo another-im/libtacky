@@ -254,16 +254,20 @@ close $c
 puts "-- a channel below that stalls or fails"
 # The layer over a reflected channel the test steers: it relays to a socket
 # on the test server, and its writes can be made to answer EAGAIN until a
-# time (stall) or to fail. It records the interest the layer asks of it.
-namespace eval relay { variable mode pass until 0 sent 0 watch {} sock {} }
+# time (stall), to take only `budget` bytes more and then answer EAGAIN
+# (partial), to fail, or to answer EAGAIN until it is asked to take 256 KiB
+# and fail the time after (failhigh); its reads can be made to fail
+# (readfail). It records the interest the layer asks of it.
+namespace eval relay { variable mode pass until 0 sent 0 watch {} sock {} budget 0 armed 0 }
 proc relay::cmd {op chan args} {
-    variable mode; variable until; variable sent; variable watch; variable sock
+    variable mode; variable until; variable sent; variable watch; variable sock; variable budget; variable armed
     switch -- $op {
         initialize { return {initialize finalize watch read write blocking} }
         finalize { catch {close $sock} }
         blocking {}
         watch { set watch [lindex $args 0] }
         read {
+            if {$mode eq "readfail"} { error "the relay's read failed" }
             set d [read $sock [lindex $args 0]]
             if {$d eq "" && ![eof $sock]} { return -code error EAGAIN }
             return $d
@@ -272,6 +276,18 @@ proc relay::cmd {op chan args} {
             set data [lindex $args 0]
             if {$mode eq "fail"} { error "the relay failed" }
             if {$mode eq "stall" && [clock milliseconds] < $until} { return -code error EAGAIN }
+            if {$mode eq "failhigh"} {
+                if {[string length $data] >= 262144} {
+                    if {$armed} { error "the relay failed" }
+                    set armed 1
+                }
+                return -code error EAGAIN
+            }
+            if {$mode eq "partial"} {
+                if {$budget <= 0} { return -code error EAGAIN }
+                set data [string range $data 0 $budget-1]
+                incr budget -[string length $data]
+            }
             puts -nonewline $sock $data
             flush $sock
             incr sent [string length $data]
@@ -320,7 +336,186 @@ chan postevent $r write
 update
 check "a write below failing in the handler ends the writable watch" {"write" ni $relay::watch}
 check "and a later write raises it" {[catch {puts -nonewline $r x; flush $r}]}
+check "and so does a read" {[catch {read $r}]}
 catch {close $r}
+
+# The same failures met where a read or a write meets them first.
+set r [relay_open]
+tacky::tls::handshake $r
+fconfigure $r -blocking 0 -translation binary
+set relay::mode stall
+set relay::until [expr {[clock milliseconds] + 100000}]
+puts -nonewline $r "GET /hello HTTP/1.1\r\nHost: localhost\r\n\r\n"
+flush $r
+set relay::mode fail
+check "a read that has to send what waits first, and cannot, raises" {[catch {read $r}]}
+catch {close $r}
+set r [relay_open]
+tacky::tls::handshake $r
+set relay::mode readfail
+check "a read whose channel below fails raises, and is not a TLS error" {[catch {read $r} m o] && [lindex [dict get $o -errorcode] 0] ne "ATCL"}
+catch {close $r}
+set r [relay_open]
+set relay::mode fail
+check "a handshake whose ClientHello cannot be written is IO, not TLS" {[errname {tacky::tls::handshake $r}] eq "IO"}
+catch {close $r}
+set r [relay_open]
+set relay::mode fail
+fconfigure $r -translation binary
+check "and a first write that drives that handshake raises" {[catch {puts -nonewline $r x; flush $r}]}
+catch {close $r}
+
+# A blocking write waits for a channel below that answers EAGAIN, and
+# raises when it fails.
+set r [relay_open]
+tacky::tls::handshake $r
+fconfigure $r -translation binary
+set relay::mode stall
+set relay::until [expr {[clock milliseconds] + 60}]
+set before $relay::sent
+puts -nonewline $r "GET /hello HTTP/1.1\r\nHost: localhost\r\n\r\n"
+flush $r
+check "a blocking write goes out once the channel below takes it again" {$relay::sent > $before && [clock milliseconds] >= $relay::until}
+set relay::mode fail
+check "a blocking write whose channel below fails raises" {[catch {puts -nonewline $r x; flush $r}]}
+catch {close $r}
+
+# Non-blocking backpressure: past OUT_HIGH of ciphertext held, a write is
+# EAGAIN and the rest waits above; a write then that cannot flush raises.
+set r [relay_open]
+tacky::tls::handshake $r
+fconfigure $r -blocking 0 -translation binary
+set relay::mode stall
+set relay::until [expr {[clock milliseconds] + 100000}]
+set before $relay::sent
+puts -nonewline $r [string repeat x 400000]
+flush $r
+check "past 256 KiB held below, the layer takes no more: the rest waits above" {[chan pending output $r] > 0 && $relay::sent == $before}
+catch {close $r}
+set r [relay_open]
+tacky::tls::handshake $r
+fconfigure $r -blocking 0 -translation binary
+set relay::mode failhigh
+set relay::armed 0
+check "a write past 256 KiB whose flush below then fails raises" {[catch {puts -nonewline $r [string repeat x 400000]; flush $r}] && $relay::armed}
+catch {close $r}
+
+# Ciphertext the channel below takes only part of, then more behind it: the
+# buffer is compacted before it grows, and the request arrives whole.
+set r [relay_open]
+tacky::tls::handshake $r
+fconfigure $r -blocking 0 -translation binary
+set relay::mode partial
+set relay::budget 100
+set before $relay::sent
+set body [string repeat 0123456789 2400]
+set req "POST /echo HTTP/1.1\r\nHost: localhost\r\nContent-Length: [string length $body]\r\n\r\n$body"
+set half [expr {[string length $req] / 2}]
+puts -nonewline $r [string range $req 0 $half-1]
+flush $r
+check "a write below that takes 100 bytes and then no more" {$relay::sent - $before == 100}
+puts -nonewline $r [string range $req $half end]
+flush $r
+set relay::mode pass
+fconfigure $r -blocking 1
+set answer [read $r]
+check "the rest goes out behind it, in order: the echo is the body" {[string match "*\r\n\r\n$body" $answer]}
+catch {close $r}
+
+# The stack refuses to go on a channel whose own pending output cannot be
+# flushed: import fails and leaves the channel as it was.
+set relay::sock [socket localhost $::port]
+fconfigure $relay::sock -blocking 0 -translation binary
+set relay::mode fail
+set r [chan create {read write} relay::cmd]
+fconfigure $r -buffering full -translation binary
+puts -nonewline $r "pending"
+check "import over a channel that cannot flush what it holds fails" {[catch {tacky::tls::import $r -servername localhost -cafile $::pem}] && [errname {tacky::tls::status $r}] eq "BAD_CHANNEL"}
+catch {close $r}
+set relay::mode pass
+
+puts "-- plaintext held in the library"
+# A fileevent that reads 4096 bytes at a time out of 16 KiB records: what the
+# library still holds raises no event below, and the layer's zero-length
+# timer announces it.
+array unset ::got
+set ::got(data) ""
+set ::got(events) 0
+set c [tacky::tls::socket -cafile $pem localhost $port]
+tacky::tls::handshake $c
+fconfigure $c -translation binary -buffersize 4096
+puts -nonewline $c "GET /bytes/100000 HTTP/1.1\r\nHost: localhost\r\n\r\n"
+flush $c
+fconfigure $c -blocking 0
+proc drip_reader {c} {
+    incr ::got(events)
+    if {[catch {read $c 4096} d]} { set ::got(error) $d; fileevent $c readable {}; return }
+    append ::got(data) $d
+    if {[eof $c]} { set ::got(eof) 1; fileevent $c readable {} }
+}
+fileevent $c readable [list drip_reader $c]
+wait_for {[info exists ::got(eof)] || [info exists ::got(error)]} 10000
+regexp {\r\n\r\n(.*)$} $::got(data) -> body
+check "4096 bytes per event, every byte arrives" {[info exists ::got(eof)] && [string length $body] == 100000 && $::got(events) > 25}
+close $c
+
+puts "-- over a command pipeline"
+# A layer below with no driver options at all and an OS handle of its own: a
+# pipe to a child that relays to the test server, and stops reading what it
+# is sent after `limit` bytes when asked to.
+set pipe_relay [file join $tmp pipe_relay.tcl]
+set f [open $pipe_relay w]
+puts $f {
+    lassign $argv host port limit
+    set s [socket $host $port]
+    fconfigure $s -translation binary -blocking 0
+    fconfigure stdin -translation binary -blocking 0
+    fconfigure stdout -translation binary -blocking 0 -buffering none
+    set n 0
+    proc up {} {
+        global s n limit
+        set d [read stdin]
+        if {[eof stdin]} { exit }
+        puts -nonewline $s $d
+        flush $s
+        incr n [string length $d]
+        if {$limit >= 0 && $n >= $limit} { fileevent stdin readable {} }
+    }
+    proc down {} {
+        global s
+        set d [read $s]
+        puts -nonewline stdout $d
+        if {[eof $s]} { exit }
+    }
+    fileevent stdin readable up
+    fileevent $s readable down
+    after 8000 exit
+    vwait forever
+}
+close $f
+set p [open |[list [info nameofexecutable] $pipe_relay localhost $port -1] r+]
+fconfigure $p -translation binary
+tacky::tls::import $p -servername localhost -cafile $pem
+check "a handshake through the pipe" {[tacky::tls::handshake $p] == 1}
+check "a pipe has no driver options: all of them is the generic ones" {[dict exists [fconfigure $p] -blocking] && ![dict exists [fconfigure $p] -peername]}
+check "asking for one is the generic error" {[string match {bad option "-peername"*} [errmsg {fconfigure $p -peername}]]}
+check "and so is setting one" {[string match {bad option "-peername"*} [errmsg {fconfigure $p -peername x}]]}
+check "a request and its answer through the pipe" {[string match "*hello over tls" [get_blocking $p /hello]]}
+catch {close $p}
+# The close of a layer holding ciphertext the pipe will not take: it waits
+# on the pipe's descriptor, and for no longer than its bound.
+set p [open |[list [info nameofexecutable] $pipe_relay localhost $port 8192] r+]
+fconfigure $p -translation binary
+tacky::tls::import $p -servername localhost -cafile $pem
+tacky::tls::handshake $p
+fconfigure $p -blocking 0
+puts -nonewline $p [string repeat x 200000]
+flush $p
+check "the pipe took what it could and the layer holds the rest, nothing above" {[chan pending output $p] == 0}
+set t0 [clock milliseconds]
+close $p
+set waited [expr {[clock milliseconds] - $t0}]
+check "a close waits on the pipe for what it holds, at most its bound (3 s)" {$waited >= 2500 && $waited < 6000}
 
 puts "-- peers that are not TLS"
 # Reads the ClientHello, then hangs up without a word.

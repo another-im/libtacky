@@ -202,6 +202,9 @@ check "after unlock the profile can be taken again" {[errname {set L2 [tackykeyr
 check "unlock of an unknown handle is BAD_HANDLE" {[errname {tackykeyring::unlock_profile tackykeyringlock999}] eq "BAD_HANDLE"}
 check "unlock twice is BAD_HANDLE" {[errname {tackykeyring::unlock_profile $L}] eq "BAD_HANDLE"}
 check "a directory that does not exist is LOCK_IO" {[errname {tackykeyring::lock_profile [file join $dir nowhere]}] eq "LOCK_IO"}
+# A directory Tcl knows but the OS does not -- inside Tcl 9's built-in zipfs,
+# with no native path -- is refused before anything is opened.
+check "a directory with no native path is LOCK_IO, said so" {[errname {tackykeyring::lock_profile [file join [zipfs root] profile]}] eq "LOCK_IO" && [string match {cannot open *: not a path} [errmsg {tackykeyring::lock_profile [file join [zipfs root] profile]}]]}
 # Deleting an interpreter releases what it held.
 set kid [interp create]
 $kid eval [list lappend auto_path $extdir]

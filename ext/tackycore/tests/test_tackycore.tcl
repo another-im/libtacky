@@ -164,6 +164,7 @@ check "-port abc is a Tcl integer error" {[errname {tacky::core settings -domain
 check "-tls takes starttls or direct only" {[errname {tacky::core settings -domain d -tls tlsv1}] eq "ARG" && [errname {tacky::core settings -domain d -tls direct}] eq "OK" && [errname {tacky::core settings -domain d -tls starttls}] eq "OK"}
 check "-mode takes client, bare or component" {[errname {tacky::core settings -domain d -mode server}] eq "ARG" && [errname {tacky::core settings -domain d -mode bare}] eq "OK" && [dict get [settings -domain d -mode component] mode] eq "component"}
 check "-autoreconnect wants a boolean" {[errname {tacky::core settings -domain d -autoreconnect maybe}] eq "TCL" && [dict get [settings -domain d -autoreconnect yes] auto_reconnect] eq "true"}
+check "-allow-plain wants a boolean, and is false unless given" {[errname {tacky::core settings -domain d -allow-plain maybe}] eq "TCL" && [dict get [settings -domain d -allow-plain 1] allow_plain] eq "true" && [dict get [settings -domain d] allow_plain] eq "false"}
 check "-connect-timeout refuses a negative" {[errname {tacky::core settings -domain d -connect-timeout -1}] eq "ARG" && [dict get [settings -domain d -connect-timeout 0] connect_timeout_ms] == 0}
 check "the liveness knobs are milliseconds" {[dict get [settings -domain d -ack-timeout 60000 -probe-grace 1000 -resume-timeout 5000 -ping-interval 0] probe_grace_ms] == 1000 && [errname {tacky::core settings -domain d -ping-interval -5}] eq "ARG"}
 check "-backoff refuses a negative" {[errname {tacky::core settings -domain d -backoff {100 -5}}] eq "ARG"}
@@ -379,6 +380,17 @@ set badlist "\[\"event\",\"core\",\"Acked\",{\"acc\":\"me\",\"ops\":\[\],\"stanz
 check "decode: an Acked whose stanzas are not a list is refused" {[errname {tacky::core decode $badlist}] eq "TCL"}
 check "decode: a Stanza without a node passes through" \
     {[tacky::core decode {["event","core","Stanza",{"acc":"me","h":1}]}] eq {event core Stanza {acc me h 1}}}
+
+puts "-- an interpreter that cannot take the ensemble"
+# The init makes ::tacky::core an ensemble with `namespace`: an interpreter
+# that has no such command (one a host stripped down) refuses the load with
+# that error rather than half-providing the package.
+set bare [interp create]
+$bare eval {rename namespace {}}
+set rc [catch {$bare eval [list load [file join $extdir tackycore[info sharedlibextension]] Tackycore]} msg]
+check "the load fails with the error of the missing namespace command, and no package is provided" \
+    {$rc == 1 && [string match {*"::namespace"*} $msg] && [$bare eval {package provide tackycore}] eq ""}
+interp delete $bare
 
 puts ""
 if {$fails} { puts "$fails FAILED"; exit 1 }

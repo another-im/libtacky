@@ -289,7 +289,7 @@ SQLCIPHER_CFLAGS := -DSQLITE_HAS_CODEC -DSQLITE_TEMP_STORE=2 -DSQLITE_THREADSAFE
         sqlite3 tackykeyring tackyxml tackytls tls-test-server tackycore tclcrypto tackyomemo libressl sqlcipher-sources libtacky \
         floor floor-test floor-clean floor-distclean \
         test-rust test-rust-full test-omemo test-media test-rtc test-media-audio test-media-video test-media-webrtc test-sqlite3 test-tackykeyring test-tackyxml test-tackytls test-tackycore \
-        test-tclcrypto test-libressl test-tackyomemo test-tclemnotify \
+        test-tclcrypto test-libressl test-tackyomemo test-tclemnotify test-tclemnotify-native \
         test-tacky test-tacky-prosody test-tacky-ejabberd test-integration test-tackyd-json test-lib \
         headers check-headers doc check-api gen-api
 
@@ -822,7 +822,7 @@ $(LIBRESSL_LIB): $(LIBRESSL_TAR) $(LIBRESSL_PATCHES)
 ##   xvfb-run, test-tclemnotify without emcc, node or the Tcl tarball,
 ##   test-lib without dist/libtacky.a.
 floor-test: test-rust test-omemo test-sqlite3 test-libressl test-tackykeyring test-tackyxml test-tackytls test-tackycore test-tclcrypto \
-            test-tackyomemo test-tclemnotify \
+            test-tackyomemo test-tclemnotify test-tclemnotify-native \
             $(if $(MEDIA_DATACHANNEL),test-media test-media-audio test-media-video) \
             $(if $(MEDIA_WEBRTC),test-media-webrtc) \
             test-tacky test-tackyd-json test-lib test-tk-example check-api check-headers test-build test-stats
@@ -968,49 +968,75 @@ test-sqlite3: sqlite3
 
 # $(1) the provider's object, $(2) the test binary, $(3) extra flags (coverage.mk:
 # --coverage). The amalgamation's object brings sqlcipher_mutex and
-# sqlcipher_log.
+# sqlcipher_log. The libcrypto calls the provider checks are wrapped, so the
+# test can make one fail (test_provider.c's fail_next); a wrapper passes
+# every other call to the real function.
+SQLITE3_PROVIDER_WRAP := $(foreach f,RAND_bytes HMAC_CTX_new HMAC_Update HMAC_Final \
+                           EVP_CIPHER_CTX_new EVP_CipherInit_ex EVP_CIPHER_CTX_set_padding,-Wl,--wrap=$(f))
 define sqlite3-provider-test
 $(CC) -std=c11 -O0 -g -Wall -Wextra -Werror $(3) -I$(SQLCIPHER_SRC) -I$(LIBRESSL_PREFIX)/include \
     -o $(2) $(EXT_SRC)/sqlite3/tests/test_provider.c $(1) $(SQLITE3_TCL9_OBJ)/sqlite3.o \
-    $(LIBRESSL_PREFIX)/lib/libcrypto.a -lpthread -lm -ldl
+    $(LIBRESSL_PREFIX)/lib/libcrypto.a -lpthread -lm -ldl $(SQLITE3_PROVIDER_WRAP)
 endef
 
 ## test-tackykeyring: the keyring extension and the Tcl store over it
-##   test_tackykeyring.tcl covers the C binding; then the store's suites,
+##   test_tackykeyring.tcl covers the C binding, test_tackykeyring_faults.tcl
+##   (under the fault shim) its answers to a panic, an unknown code, an OK
+##   with no document and a refused flock; then the store's suites,
 ##   which ran under test-tackystorage until 2026-09-29: test_tackystorage.tcl
 ##   the typed Tcl API over sqlite3, test_boot.tcl boots taco itself
 ##   (accounts, settings, surviving a restart), test_profile_lock.tcl holds
 ##   one profile against a second process, and test_libtacky.tcl drives the
 ##   whole stack through the real GUI-side router.
-test-tackykeyring: tackykeyring sqlite3 tackyomemo
+test-tackykeyring: tackykeyring sqlite3 tackyomemo $(FAULT_SHIM)
 	$(TCLSH9) $(EXT_SRC)/tackykeyring/tests/test_tackykeyring.tcl $(abspath $(EXT_DIR)/tackykeyring)
+	$(FAULT_RUN) $(EXT_SRC)/tackykeyring/tests/test_tackykeyring_faults.tcl $(abspath $(EXT_DIR)/tackykeyring)
 	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_tackystorage.tcl
 	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_boot.tcl
 	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_profile_lock.tcl
 	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_libtacky.tcl
 
-## test-tackyxml: the XML boundary both ways (ext/tackyxml/tests)
-test-tackyxml: tackyxml
+## fault-shim: ext/common/tests/fault_shim.c -> $(FAULT_SHIM), the library
+##   the extensions' fault suites (ext/<name>/tests/test_<name>_faults.tcl)
+##   run under (LD_PRELOAD): it answers an FFI call, or flock, that
+##   ::env(TACKY_FAULT) names with the code given there, so a suite reaches
+##   the binding's answer to a panic below it, a code it does not know, a
+##   failed allocation or lock. Built for the tests only; nothing ships it.
+FAULT_SHIM ?= $(TACKY_DIR)/_build/fault/libtackyfault.so
+FAULT_RUN   = LD_PRELOAD=$(abspath $(FAULT_SHIM)) $(TCLSH9)
+fault-shim: $(FAULT_SHIM)
+$(FAULT_SHIM): $(EXT_COMMON)/tests/fault_shim.c $(FFI_DIR)/include/tacky_ffi.h $(FFI_DIR)/include/tacky_core.h
+	mkdir -p $(dir $@)
+	$(CC) -std=c11 -O2 -fPIC -shared -Wall -Wextra -Werror -o $@ $< -ldl
+
+## test-tackyxml: the XML boundary both ways (ext/tackyxml/tests), then the
+##   codes no input makes the FFI answer, under the fault shim
+test-tackyxml: tackyxml $(FAULT_SHIM)
 	$(TCLSH9) $(EXT_SRC)/tackyxml/tests/test_tackyxml.tcl $(abspath $(EXT_DIR)/tackyxml)
+	$(FAULT_RUN) $(EXT_SRC)/tackyxml/tests/test_tackyxml_faults.tcl $(abspath $(EXT_DIR)/tackyxml)
 
 ## test-tackytls: the TLS channel against tls-test-server (ext/tackytls/tests):
 ##   the commands, handshakes blocking and not, verification failures as
 ##   channel errors, truncation against close_notify, the http package over
-##   tacky::tls::socket.
-test-tackytls: tackytls tackykeyring tls-test-server
+##   tacky::tls::socket, a channel below that stalls, takes part, fails or is
+##   a pipe; then, under the fault shim, what no peer makes the library say.
+test-tackytls: tackytls tackykeyring tls-test-server $(FAULT_SHIM)
 	$(TCLSH9) $(EXT_SRC)/tackytls/tests/test_tackytls.tcl $(abspath $(EXT_DIR)/tackytls) $(TLS_TEST_SERVER)
+	$(FAULT_RUN) $(EXT_SRC)/tackytls/tests/test_tackytls_faults.tcl $(abspath $(EXT_DIR)/tackytls) $(TLS_TEST_SERVER)
 
 ## test-tackycore: the core's extension and the sessions on it, no network.
 ##   First the binding (ext/tackycore/tests/test_tackycore.tcl):
 ##   the commands and the lifecycle, frames both ways, the settings object
 ##   and the node tree (the checks the old session commands had),
 ##   delivery on the Tcl event loop, and XMPP accounts against the Tcl peer
-##   beside it (tests/peer.tcl). Then Tacky's (tests/tcl/test_session.tcl
+##   beside it (tests/peer.tcl); under the fault shim, a core that cannot
+##   open and the call's codes no frame produces. Then Tacky's (tests/tcl/test_session.tcl
 ##   over tests/taco/fakepeer.tcl): a session as connection.tcl drives it --
 ##   SCRAM, bind, SM, acks, drop and resume, backoff, bare mode, suspend,
 ##   CSI, interpreter teardown.
-test-tackycore: tackycore tackykeyring tackyxml
+test-tackycore: tackycore tackykeyring tackyxml $(FAULT_SHIM)
 	$(TCLSH9) $(EXT_SRC)/tackycore/tests/test_tackycore.tcl $(abspath $(EXT_DIR)/tackycore)
+	$(FAULT_RUN) $(EXT_SRC)/tackycore/tests/test_tackycore_faults.tcl $(abspath $(EXT_DIR)/tackycore)
 	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_session.tcl
 
 ## test-tackyomemo: the OMEMO extension -- two accounts talk through the binding,
@@ -1031,9 +1057,12 @@ test-libressl: $(LIBRESSL_LIB)
 ## test-tclcrypto: keypair shape, a fixed real-envelope vector decrypts, and
 ##   the failure paths (short/wrong-version envelope, wrong key, tampered
 ##   ciphertext/tag) all fail closed with the right -errorcode; the hashcash
-##   against tcllib's SHA-256.
+##   against tcllib's SHA-256. Then libcrypto failing (no entropy, an
+##   allocation refused, a digest), through the Makefile's test-faults.
 test-tclcrypto: tclcrypto
 	$(TCLSH9) $(TCLCRYPTO_DIR)/tests/test_tclcrypto.tcl $(abspath $(EXT_DIR)/tclcrypto)
+	$(MAKE) -C $(TCLCRYPTO_DIR) test-faults OUTDIR=$(abspath $(EXT_DIR)/tclcrypto) \
+	    FAULTS=$(abspath $(TACKY_DIR)/_build/fault/tclcrypto) $(TCLEXT_MAKE_FLAGS)
 
 ## test-tclemnotify: the Emscripten notifier under node (ext/tclemnotify/tests,
 ##   through its own Makefile: a wasm Tcl from the pinned tarball, a test
@@ -1049,6 +1078,16 @@ test-tclemnotify:
 	 if [ -z "$(TCLEMNOTIFY_TAR)" ]; then \
 	    $(call skip,test-tclemnotify found no tcl9.0 source tarball in $(TCL_DEPS_DIR)); fi; \
 	 $(MAKE) -C $(TCLEMNOTIFY_DIR) test TCL_TAR=$(abspath $(TCLEMNOTIFY_TAR)) OUTDIR=$(abspath $(TCLEMNOTIFY_BUILD))
+
+## test-tclemnotify-native: the same notifier compiled natively against the
+##   machine's Tcl 9, Emscripten's sleep stood in for (ext/tclemnotify/tests/
+##   native/emscripten.h), and tests/test_native.c run over it: every slice
+##   it picks, the pump, the hooks with nothing to do. Needs no emcc, so it
+##   never skips; coverage-tclemnotify measures the notifier through it.
+TCL9_LIBS ?= -L$(dir $(TCL9_STUB)) -ltcl9.0
+TCLEMNOTIFY_NATIVE_FLAGS = TCL_INCLUDE=-I$(TCL9_INCLUDE) 'NATIVE_TCL_LIBS=$(TCL9_LIBS)'
+test-tclemnotify-native:
+	$(MAKE) -C $(TCLEMNOTIFY_DIR) test-native OUTDIR=$(abspath $(TCLEMNOTIFY_BUILD)) $(TCLEMNOTIFY_NATIVE_FLAGS)
 
 ## test-tacky: Tacky's own suite, one process per suite, under Tcl 9.
 ##   Green since Phase 3 (2026-09-17). `tclsh9.0 tests/run.tcl -v` in this
@@ -1084,9 +1123,9 @@ LLVM_COV      ?= $(if $(shell command -v llvm-cov-19 2>/dev/null),llvm-cov-19,ll
 GCOV          ?= gcov
 COV_EXTS      := tackykeyring tackyxml tackytls tackycore tclcrypto tackyomemo
 
-.PHONY: coverage coverage-rust coverage-c coverage-tcl
+.PHONY: coverage coverage-rust coverage-c coverage-tcl coverage-tclemnotify
 
-coverage: coverage-rust coverage-c coverage-tcl
+coverage: coverage-rust coverage-c coverage-tclemnotify coverage-tcl
 	python3 $(TACKY_DIR)/tools/stats.py coverage $(COV_DIR) $(TACKY_DIR)
 
 coverage-rust:
@@ -1106,20 +1145,41 @@ coverage-rust:
 	    $$(sed -n '2,$$s/^/-object=/p' $(COV_DIR)/rust/objects.txt) \
 	    > $(COV_DIR)/rust/summary.json
 
-coverage-c: tls-test-server
+coverage-c: tls-test-server $(FAULT_SHIM)
 	rm -rf $(COV_DIR)/ext $(COV_DIR)/c && mkdir -p $(COV_DIR)/c
 	$(MAKE) -f $(firstword $(MAKEFILE_LIST)) EXT_DIR=$(COV_DIR)/ext \
 	    TCLEXT_CFLAGS='$(subst -O2,-O0 -g --coverage,$(TCLEXT_CFLAGS))' \
 	    TCLEXT_OPT='-O0 -g --coverage' $(COV_EXTS)
 	$(TCLSH9) $(EXT_SRC)/tackykeyring/tests/test_tackykeyring.tcl $(COV_DIR)/ext/tackykeyring
+	$(FAULT_RUN) $(EXT_SRC)/tackykeyring/tests/test_tackykeyring_faults.tcl $(COV_DIR)/ext/tackykeyring
 	$(TCLSH9) $(EXT_SRC)/tackyxml/tests/test_tackyxml.tcl $(COV_DIR)/ext/tackyxml
+	$(FAULT_RUN) $(EXT_SRC)/tackyxml/tests/test_tackyxml_faults.tcl $(COV_DIR)/ext/tackyxml
 	$(TCLSH9) $(EXT_SRC)/tackytls/tests/test_tackytls.tcl $(COV_DIR)/ext/tackytls $(TLS_TEST_SERVER)
+	$(FAULT_RUN) $(EXT_SRC)/tackytls/tests/test_tackytls_faults.tcl $(COV_DIR)/ext/tackytls $(TLS_TEST_SERVER)
 	$(TCLSH9) $(EXT_SRC)/tackycore/tests/test_tackycore.tcl $(COV_DIR)/ext/tackycore
+	$(FAULT_RUN) $(EXT_SRC)/tackycore/tests/test_tackycore_faults.tcl $(COV_DIR)/ext/tackycore
 	$(TCLSH9) $(TCLCRYPTO_DIR)/tests/test_tclcrypto.tcl $(COV_DIR)/ext/tclcrypto
+	$(MAKE) -C $(TCLCRYPTO_DIR) test-faults OUTDIR=$(COV_DIR)/ext/tclcrypto FAULTS=$(COV_DIR)/fault/tclcrypto \
+	    $(TCLEXT_MAKE_FLAGS) 'OPT=-O0 -g --coverage'
 	$(TCLSH9) $(TACKYOMEMO_TCL)/tests/test_tackyomemo.tcl $(COV_DIR)/ext/tackyomemo
 	for e in $(COV_EXTS); do \
 	    ( cd $(COV_DIR)/ext/$$e && $(GCOV) -n *.gcda ) > $(COV_DIR)/c/$$e.gcov.txt 2>&1 || exit 1; \
 	done
+
+# The Emscripten notifier, measured natively (test-tclemnotify-native) into
+# COV_DIR/ext/tclemnotify: c/tclemnotify.gcov.txt the summary, its .lines.gcov
+# the annotated lines. After coverage-c, which empties COV_DIR/ext and c/.
+ifneq (,$(filter coverage,$(MAKECMDGOALS)))
+coverage-tclemnotify: coverage-c
+endif
+coverage-tclemnotify:
+	rm -rf $(COV_DIR)/ext/tclemnotify && mkdir -p $(COV_DIR)/c
+	$(MAKE) -C $(TCLEMNOTIFY_DIR) test-native OUTDIR=$(COV_DIR)/ext/tclemnotify 'OPT=-O0 -g --coverage' \
+	    $(TCLEMNOTIFY_NATIVE_FLAGS)
+	( cd $(TCLEMNOTIFY_DIR) && $(GCOV) -n -o $(COV_DIR)/ext/tclemnotify/native/test_native-tclemnotify.gcda tclemnotify.c ) \
+	  | sed -E "s|^File 'tclemnotify\.c'|File 'ext/tclemnotify/tclemnotify.c'|" > $(COV_DIR)/c/tclemnotify.gcov.txt
+	( cd $(TCLEMNOTIFY_DIR) && $(GCOV) -t -o $(COV_DIR)/ext/tclemnotify/native/test_native-tclemnotify.gcda tclemnotify.c ) \
+	  > $(COV_DIR)/c/tclemnotify.lines.gcov
 
 coverage-tcl: another-tacky
 	rm -rf $(COV_DIR)/tcl && mkdir -p $(COV_DIR)/tcl

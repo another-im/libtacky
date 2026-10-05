@@ -1394,6 +1394,32 @@ test storage-interrupted-adoption-rekeys-the-account-stores-on-the-next-unlock \
                 [[t client foo@example.com] account_id] scratch x]
     } -result {unlocked 0 hello}
 
+# The other half of a decrypt cut short: accounts.db already rewritten in
+# clear, the keyring not yet deleted. A keyring beside a store that opens
+# with no key is stale; it goes at the next start and the store is plaintext
+# (OpenStore), rather than a lock screen asking for a secret nothing needs.
+test storage-a-stale-keyring-beside-a-plaintext-store-goes \
+    {a keyring beside an accounts.db that opens without a key is deleted at start, and storage comes up plaintext with its rows} \
+    -setup {
+        storagetest_stub_tacky
+        lassign [storagetest_newdirs] cfg data cache
+        set keys [file join $cfg accounts.db.keys]
+        taco_store ::_plain -path [file join $cfg accounts.db]
+        ::_plain account_id foo@example.com
+        ::_plain destroy
+        ::tackykeyring::new $keys [dict create kind passphrase secret stalepw]
+    } -cleanup {
+        catch {t destroy}
+        storagetest_unstub_tacky
+        file delete -force $cfg
+    } -body {
+        set before [file exists $keys]
+        taco_type create ::t -media-backend datachannel -transient 0 \
+            -config-dir $cfg -data-dir $data -cache-dir $cache
+        list $before [t storage status] [file exists $keys] [::tackykeyring::exists $keys] \
+            [expr {[t client foo@example.com] ne ""}]
+    } -result {1 plaintext 0 0 1}
+
 test storage-passphrase-unlock-rekeys-an-account-store-left-without-a-mark \
     {an account store an earlier version left under the passphrase, its mark already cleared, is rekeyed at the next passphrase unlock} \
     -setup {

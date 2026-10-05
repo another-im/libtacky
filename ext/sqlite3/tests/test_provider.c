@@ -5,18 +5,88 @@
  * as SQLITE_ERROR and not as bytes. test_sqlite3.tcl reaches the provider
  * only through SQL, where SQLCipher has already validated everything.
  *
+ * And with libcrypto failing where it never fails on its own -- RAND_bytes
+ * out of entropy, an allocation refused, an init, update or final step
+ * that says no -- each of which must come back as SQLITE_ERROR with the
+ * error logged: the link wraps those calls (-Wl,--wrap, below), and
+ * fail_next() makes the Nth call of one fail once, every other call going
+ * to the real function.
+ *
  * Linked with the provider's object, the amalgamation's (sqlcipher_mutex
  * and sqlcipher_log live there) and libcrypto.a, by deps.mk's test-sqlite3
  * and coverage.mk's coverage-embed:
  *
  *     cc -I<sqlcipher-src> -I<libressl>/include -o test_provider test_provider.c \
- *        sqlcipher_libressl.o sqlite3.o libcrypto.a -lpthread -lm -ldl
+ *        sqlcipher_libressl.o sqlite3.o libcrypto.a -lpthread -lm -ldl \
+ *        -Wl,--wrap=RAND_bytes,--wrap=HMAC_CTX_new,--wrap=HMAC_Update,--wrap=HMAC_Final \
+ *        -Wl,--wrap=EVP_CIPHER_CTX_new,--wrap=EVP_CipherInit_ex,--wrap=EVP_CIPHER_CTX_set_padding
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include <sqlite3.h>
+
+#include <openssl/evp.h>
+#include <openssl/hmac.h>
+#include <openssl/rand.h>
+
+/* ---- libcrypto, failing on demand ------------------------------------------ */
+
+static const char *fail_fn = NULL;
+static int fail_nth = 0;
+
+/* The nth call of fn from now (1 the next) fails, once. */
+static void fail_next(const char *fn, int nth) {
+    fail_fn = fn;
+    fail_nth = nth;
+}
+
+static int failing(const char *fn) {
+    if (fail_fn == NULL || strcmp(fn, fail_fn) != 0) return 0;
+    if (--fail_nth > 0) return 0;
+    fail_fn = NULL;
+    return 1;
+}
+
+int __real_RAND_bytes(unsigned char *buf, int num);
+int __wrap_RAND_bytes(unsigned char *buf, int num);
+int __wrap_RAND_bytes(unsigned char *buf, int num) {
+    return failing("RAND_bytes") ? 0 : __real_RAND_bytes(buf, num);
+}
+HMAC_CTX *__real_HMAC_CTX_new(void);
+HMAC_CTX *__wrap_HMAC_CTX_new(void);
+HMAC_CTX *__wrap_HMAC_CTX_new(void) {
+    return failing("HMAC_CTX_new") ? NULL : __real_HMAC_CTX_new();
+}
+int __real_HMAC_Update(HMAC_CTX *ctx, const unsigned char *data, size_t len);
+int __wrap_HMAC_Update(HMAC_CTX *ctx, const unsigned char *data, size_t len);
+int __wrap_HMAC_Update(HMAC_CTX *ctx, const unsigned char *data, size_t len) {
+    return failing("HMAC_Update") ? 0 : __real_HMAC_Update(ctx, data, len);
+}
+int __real_HMAC_Final(HMAC_CTX *ctx, unsigned char *md, unsigned int *len);
+int __wrap_HMAC_Final(HMAC_CTX *ctx, unsigned char *md, unsigned int *len);
+int __wrap_HMAC_Final(HMAC_CTX *ctx, unsigned char *md, unsigned int *len) {
+    return failing("HMAC_Final") ? 0 : __real_HMAC_Final(ctx, md, len);
+}
+EVP_CIPHER_CTX *__real_EVP_CIPHER_CTX_new(void);
+EVP_CIPHER_CTX *__wrap_EVP_CIPHER_CTX_new(void);
+EVP_CIPHER_CTX *__wrap_EVP_CIPHER_CTX_new(void) {
+    return failing("EVP_CIPHER_CTX_new") ? NULL : __real_EVP_CIPHER_CTX_new();
+}
+int __real_EVP_CipherInit_ex(EVP_CIPHER_CTX *ctx, const EVP_CIPHER *cipher, ENGINE *impl,
+                             const unsigned char *key, const unsigned char *iv, int enc);
+int __wrap_EVP_CipherInit_ex(EVP_CIPHER_CTX *ctx, const EVP_CIPHER *cipher, ENGINE *impl,
+                             const unsigned char *key, const unsigned char *iv, int enc);
+int __wrap_EVP_CipherInit_ex(EVP_CIPHER_CTX *ctx, const EVP_CIPHER *cipher, ENGINE *impl,
+                             const unsigned char *key, const unsigned char *iv, int enc) {
+    return failing("EVP_CipherInit_ex") ? 0 : __real_EVP_CipherInit_ex(ctx, cipher, impl, key, iv, enc);
+}
+int __real_EVP_CIPHER_CTX_set_padding(EVP_CIPHER_CTX *c, int pad);
+int __wrap_EVP_CIPHER_CTX_set_padding(EVP_CIPHER_CTX *c, int pad);
+int __wrap_EVP_CIPHER_CTX_set_padding(EVP_CIPHER_CTX *c, int pad) {
+    return failing("EVP_CIPHER_CTX_set_padding") ? 0 : __real_EVP_CIPHER_CTX_set_padding(c, pad);
+}
 
 /* SQLCipher 4.14.0's provider table (crypto.h), as the provider copies it;
  * deps.mk pins the release, and a layout that drifted would show here as
@@ -186,6 +256,50 @@ int main(void) {
         check("random fills the buffer", p.random(ctx, out, 64) == SQLITE_OK && p.random(ctx, out2, 64) == SQLITE_OK);
         check("... with different bytes each time", memcmp(out, out2, 64) != 0);
         check("add_random takes entropy", p.add_random(ctx, out, 64) == SQLITE_OK);
+    }
+
+    /* ---- libcrypto failing: every step's refusal is SQLITE_ERROR, and the
+     * call after it works again (nothing half-made is left behind). */
+    {
+        const unsigned char *key = (const unsigned char *)"Jefe";
+        const unsigned char *msg = (const unsigned char *)"what do ya want for nothing?";
+        unsigned char k[32], iv[16], pt[32];
+        memset(k, 7, sizeof k);
+        memset(iv, 9, sizeof iv);
+        memset(pt, 1, sizeof pt);
+        fail_next("RAND_bytes", 1);
+        check("random fails when RAND_bytes does", p.random(ctx, out, 16) == SQLITE_ERROR);
+        check("... and works again after", p.random(ctx, out, 16) == SQLITE_OK);
+        fail_next("HMAC_CTX_new", 1);
+        check("HMAC fails when its context cannot be allocated",
+              p.hmac(ctx, SHA256, key, 4, msg, 28, NULL, 0, out) == SQLITE_ERROR);
+        fail_next("HMAC_Update", 1);
+        check("HMAC fails when the update over the first buffer does",
+              p.hmac(ctx, SHA256, key, 4, msg, 28, msg, 4, out) == SQLITE_ERROR);
+        fail_next("HMAC_Update", 2);
+        check("HMAC fails when the update over the second buffer does",
+              p.hmac(ctx, SHA256, key, 4, msg, 28, msg, 4, out) == SQLITE_ERROR);
+        fail_next("HMAC_Final", 1);
+        check("HMAC fails when the final step does",
+              p.hmac(ctx, SHA256, key, 4, msg, 28, NULL, 0, out) == SQLITE_ERROR);
+        check("... and the next HMAC is the known answer again",
+              p.hmac(ctx, SHA256, key, 4, msg, 28, NULL, 0, out) == SQLITE_OK &&
+              equals_hex(out, "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"));
+        fail_next("EVP_CIPHER_CTX_new", 1);
+        check("the cipher fails when its context cannot be allocated",
+              p.cipher(ctx, ENCRYPT, k, 32, iv, pt, 32, out) == SQLITE_ERROR);
+        fail_next("EVP_CipherInit_ex", 1);
+        check("the cipher fails when choosing AES-256-CBC does",
+              p.cipher(ctx, ENCRYPT, k, 32, iv, pt, 32, out) == SQLITE_ERROR);
+        fail_next("EVP_CIPHER_CTX_set_padding", 1);
+        check("the cipher fails when turning padding off does",
+              p.cipher(ctx, ENCRYPT, k, 32, iv, pt, 32, out) == SQLITE_ERROR);
+        fail_next("EVP_CipherInit_ex", 2);
+        check("the cipher fails when setting the key and iv does",
+              p.cipher(ctx, DECRYPT, k, 32, iv, pt, 32, out) == SQLITE_ERROR);
+        check("... and the next cipher call works",
+              p.cipher(ctx, ENCRYPT, k, 32, iv, pt, 32, out) == SQLITE_OK &&
+              p.cipher(ctx, DECRYPT, k, 32, iv, out, 32, out2) == SQLITE_OK && memcmp(out2, pt, 32) == 0);
     }
 
     check("ctx_free counts the deactivation", p.ctx_free(&ctx) == SQLITE_OK);

@@ -3,6 +3,7 @@
 #
 #   make                 -> $(OUTDIR)/tclcrypto.so and $(OUTDIR)/pkgIndex.tcl
 #   make test            the suite in tests/ against that build
+#   make test-faults     tests/test_tclcrypto_faults.tcl: libcrypto failing
 #   make clean
 #
 # Tcl is found through a Tcl 9 tclConfig.sh (TCLCONFIG=/path overrides the
@@ -35,7 +36,7 @@ CFLAGS_ALL := -std=c11 $(OPT) -fPIC -fvisibility=hidden -Wall -Wextra -DUSE_TCL_
 SO  := $(OUTDIR)/tclcrypto.so
 OBJ := $(OUTDIR)/tclcrypto.o
 
-.PHONY: all test clean
+.PHONY: all test faults test-faults clean
 all: $(SO) $(OUTDIR)/pkgIndex.tcl
 
 $(OBJ): tclcrypto.c Makefile
@@ -52,5 +53,26 @@ $(OUTDIR)/pkgIndex.tcl: Makefile
 test: all
 	$(TCLSH) tests/test_tclcrypto.tcl $(abspath $(OUTDIR))
 
+# The same object linked again, beside tests/crypto_faults.c, with the
+# libcrypto calls no input makes fail wrapped (-Wl,--wrap): a tclcrypto.so
+# in $(FAULTS) whose RAND_bytes, EVP_CIPHER_CTX_new and EVP_Digest fail
+# while ::env(TCLCRYPTO_FAULT) names them. For the tests only; a coverage
+# build's counts land in the one object both links share. Its pkgIndex.tcl
+# provides tclcrypto too, so an embedding build puts FAULTS outside any
+# directory on auto_path (deps.mk: _build/fault/tclcrypto).
+FAULTS     ?= $(OUTDIR)/faults
+FAULT_WRAP := -Wl,--wrap=RAND_bytes -Wl,--wrap=EVP_CIPHER_CTX_new -Wl,--wrap=EVP_Digest
+
+faults: $(OBJ)
+	mkdir -p $(FAULTS)
+	$(CC) -std=c11 -O2 -fPIC -Wall -Wextra $(CRYPTO_CFLAGS) $(CFLAGS) -c -o $(FAULTS)/crypto_faults.o tests/crypto_faults.c
+	$(CC) $(OPT) -shared -o $(FAULTS)/tclcrypto.so $(OBJ) $(FAULTS)/crypto_faults.o $(FAULT_WRAP) \
+	    $(CRYPTO_LIBS) $(TCL_STUB_LIB) $(LDFLAGS)
+	printf 'package ifneeded tclcrypto $(VERSION) [list load [file join $$dir tclcrypto[info sharedlibextension]] Tclcrypto]\n' > $(FAULTS)/pkgIndex.tcl
+
+test-faults: faults
+	$(TCLSH) tests/test_tclcrypto_faults.tcl $(abspath $(FAULTS))
+
 clean:
 	rm -f $(SO) $(OBJ) $(OUTDIR)/pkgIndex.tcl $(OUTDIR)/*.gcda $(OUTDIR)/*.gcno
+	rm -rf $(FAULTS)

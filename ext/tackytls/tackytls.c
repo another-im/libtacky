@@ -178,9 +178,9 @@ take_all(tls_chan *c)
     uint8_t *p = NULL;
     size_t n = 0;
     if (tacky_tls_take(c->tls, &p, &n) != TACKY_TLS_OK || p == NULL) return;
-    if (c->out_off > 0 && c->out_off == c->out_len) {
-        c->out_off = c->out_len = 0;
-    }
+    /* out_off == out_len only when both are 0: flush_below resets them
+     * the moment everything is written, and returns early only with some
+     * left. */
     if (c->out_len + n > c->out_cap) {
         size_t cap = c->out_cap ? c->out_cap : 16384;
         if (c->out_off > 0) {
@@ -602,13 +602,6 @@ TlsGetOption(void *cd, Tcl_Interp *interp, const char *name, Tcl_DString *ds)
     return Tcl_BadChannelOption(interp, name, "");
 }
 
-static int
-TlsGetHandle(void *cd, int direction, void **handlePtr)
-{
-    tls_chan *c = (tls_chan *) cd;
-    return Tcl_GetChannelHandle(c->parent, direction, handlePtr);
-}
-
 static const Tcl_ChannelType TlsChannelType = {
     "tackytls",
     TCL_CHANNEL_VERSION_5,
@@ -619,7 +612,8 @@ static const Tcl_ChannelType TlsChannelType = {
     TlsSetOption,
     TlsGetOption,
     TlsWatch,
-    TlsGetHandle,
+    NULL,                 /* getHandleProc: Tcl_GetChannelHandle asks the
+                           * bottom of a stack, never this layer */
     TlsClose2,
     TlsBlockMode,
     NULL,                 /* flushProc */

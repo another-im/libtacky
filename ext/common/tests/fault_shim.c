@@ -1,0 +1,150 @@
+/*
+ * fault_shim.c - failures on demand below the Tcl extensions, for their
+ * suites' fault halves (ext/<name>/tests/test_<name>_faults.tcl).
+ *
+ * The four Rust-backed extensions call the FFI through the one shared
+ * libtacky_core.so (deps.mk: tackykeyring's RUNPATH), and the profile lock
+ * calls libc's flock: dynamic calls, so a library preloaded ahead of both
+ * (LD_PRELOAD) answers them first. This one passes every call through to the
+ * real function (dlsym RTLD_NEXT) unless the environment variable
+ * TACKY_FAULT names it:
+ *
+ *     TACKY_FAULT="tacky_tls_eof=2 flock=5"
+ *
+ * a space-separated list of NAME=CODE; a named function returns CODE without
+ * calling the real one -- or, for one that returns a pointer, NULL; for
+ * flock, -1 with errno CODE; for tacky_keyring_call with CODE 0, success and
+ * no document. A suite sets and unsets ::env(TACKY_FAULT) around the one
+ * command it drives (Tcl's env array is the process environment, so the
+ * change is seen at once). What it reaches is what no real input reaches: a
+ * panic caught at the boundary, a code the binding does not know, an
+ * allocation the library refused, a lock the kernel could not take. Not
+ * part of any build that ships: deps.mk builds it as $(FAULT_SHIM) for the
+ * fault suites only.
+ */
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/file.h>
+
+#include "../../../tacky-core/include/tacky_ffi.h"
+#include "../../../tacky-core/include/tacky_core.h"
+
+/* 1 with *code set when TACKY_FAULT names `name`. */
+static int
+fault(const char *name, int *code)
+{
+    const char *spec = getenv("TACKY_FAULT");
+    size_t n = strlen(name);
+    const char *p;
+    if (spec == NULL) return 0;
+    for (p = spec; (p = strstr(p, name)) != NULL; p += n) {
+        if ((p == spec || p[-1] == ' ') && p[n] == '=') {
+            *code = atoi(p + n + 1);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* The real function: libc's are next in the global scope, the FFI's are in
+ * libtacky_core.so, which Tcl's `load` brought in with RTLD_LOCAL (out of
+ * RTLD_NEXT's sight) and which is found by its soname. */
+static void *
+real_fn(const char *name)
+{
+    void *f = dlsym(RTLD_NEXT, name);
+    if (f == NULL) {
+        void *core = dlopen("libtacky_core.so", RTLD_LAZY | RTLD_NOLOAD);
+        if (core != NULL) f = dlsym(core, name);
+    }
+    if (f == NULL) abort();
+    return f;
+}
+
+#define REAL(fn) static __typeof__(fn) *real; if (!real) real = (__typeof__(fn) *) real_fn(#fn)
+
+int
+axs_parse_element(const uint8_t *text, size_t len, uint8_t **out, size_t *out_len)
+{
+    int code;
+    REAL(axs_parse_element);
+    if (fault(__func__, &code)) return code;
+    return real(text, len, out, out_len);
+}
+
+int
+tacky_keyring_call(const char *method, const char *json_in, char **json_out)
+{
+    int code;
+    REAL(tacky_keyring_call);
+    if (fault(__func__, &code)) return code;
+    return real(method, json_in, json_out);
+}
+
+int
+flock(int fd, int op)
+{
+    int code;
+    REAL(flock);
+    if (fault(__func__, &code)) { errno = code; return -1; }
+    return real(fd, op);
+}
+
+TackyCore *
+tacky_core_open(TackyCoreNotifyFn notify, void *ud)
+{
+    int code;
+    REAL(tacky_core_open);
+    if (fault(__func__, &code)) return NULL;
+    return real(notify, ud);
+}
+
+int
+tacky_core_call(TackyCore *c, const uint8_t *json, size_t len, uint8_t **out, size_t *out_len)
+{
+    int code;
+    REAL(tacky_core_call);
+    if (fault(__func__, &code)) return code;
+    return real(c, json, len, out, out_len);
+}
+
+int
+tacky_tls_new_trusting(const char *server_name, const char *ca_file, const char *overrides, TackyTls **out)
+{
+    int code;
+    REAL(tacky_tls_new_trusting);
+    if (fault(__func__, &code)) return code;
+    return real(server_name, ca_file, overrides, out);
+}
+
+int
+tacky_tls_write(TackyTls *t, const uint8_t *plain, size_t len)
+{
+    int code;
+    REAL(tacky_tls_write);
+    if (fault(__func__, &code)) return code;
+    return real(t, plain, len);
+}
+
+int
+tacky_tls_read(TackyTls *t, uint8_t *buf, size_t cap, size_t *got)
+{
+    int code;
+    REAL(tacky_tls_read);
+    if (fault(__func__, &code)) return code;
+    return real(t, buf, cap, got);
+}
+
+int
+tacky_tls_eof(TackyTls *t)
+{
+    int code;
+    REAL(tacky_tls_eof);
+    if (fault(__func__, &code)) return code;
+    return real(t);
+}

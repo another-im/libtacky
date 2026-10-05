@@ -65,13 +65,19 @@ coverage-all-build: $(LIBRESSL_LIB)
 	find $(COV_DIR)/ext -name '*.gcda' -delete
 
 # The extension suites and Tacky's, all against the instrumented tree.
-coverage-all-run: tls-test-server
+coverage-all-run: tls-test-server $(FAULT_SHIM)
 	cd $(COV_DIR) && export LLVM_PROFILE_FILE=$(COV_ALL_PROF)/ext-%p-%m.profraw; \
 	$(TCLSH9) $(abspath $(EXT_SRC))/tackykeyring/tests/test_tackykeyring.tcl $(COV_DIR)/ext/tackykeyring && \
+	$(FAULT_RUN) $(abspath $(EXT_SRC))/tackykeyring/tests/test_tackykeyring_faults.tcl $(COV_DIR)/ext/tackykeyring && \
 	$(TCLSH9) $(abspath $(EXT_SRC))/tackyxml/tests/test_tackyxml.tcl $(COV_DIR)/ext/tackyxml && \
+	$(FAULT_RUN) $(abspath $(EXT_SRC))/tackyxml/tests/test_tackyxml_faults.tcl $(COV_DIR)/ext/tackyxml && \
 	$(TCLSH9) $(abspath $(EXT_SRC))/tackytls/tests/test_tackytls.tcl $(COV_DIR)/ext/tackytls $(abspath $(TLS_TEST_SERVER)) && \
+	$(FAULT_RUN) $(abspath $(EXT_SRC))/tackytls/tests/test_tackytls_faults.tcl $(COV_DIR)/ext/tackytls $(abspath $(TLS_TEST_SERVER)) && \
 	$(TCLSH9) $(abspath $(EXT_SRC))/tackycore/tests/test_tackycore.tcl $(COV_DIR)/ext/tackycore && \
+	$(FAULT_RUN) $(abspath $(EXT_SRC))/tackycore/tests/test_tackycore_faults.tcl $(COV_DIR)/ext/tackycore && \
 	$(TCLSH9) $(abspath $(TCLCRYPTO_DIR))/tests/test_tclcrypto.tcl $(COV_DIR)/ext/tclcrypto && \
+	$(MAKE) -C $(abspath $(TCLCRYPTO_DIR)) test-faults OUTDIR=$(COV_DIR)/ext/tclcrypto FAULTS=$(COV_DIR)/fault/tclcrypto \
+	    $(TCLEXT_MAKE_FLAGS) 'OPT=-O0 -g --coverage' && \
 	$(TCLSH9) $(abspath $(TACKYOMEMO_TCL))/tests/test_tackyomemo.tcl $(COV_DIR)/ext/tackyomemo
 	@# A suite that fails still measures what it ran, and the instrumented
 	@# tree is slower, so a timing test can lose under -j: the run is reported,
@@ -105,7 +111,7 @@ coverage-all-report:
 	@# the objects.
 	for e in $(COV_EXTS); do \
 	    ( cd $(COV_DIR)/ext/$$e && $(GCOV) *.gcda ) 2>&1 \
-	      | sed -E "s|^File '([^/']+\.c)'|File '$$e/\1'|" > $(COV_DIR)/c/$$e.gcov.txt || exit 1; \
+	      | sed -E "s|^File '([^/']+\.c)'|File 'ext/$$e/\1'|" > $(COV_DIR)/c/$$e.gcov.txt || exit 1; \
 	done
 	python3 $(TACKY_DIR)/tools/stats.py coverage $(COV_DIR) $(TACKY_DIR)
 
@@ -152,6 +158,13 @@ coverage-omemo-report:
 
 coverage-all-run: coverage-omemo-build
 coverage-all-report: coverage-omemo-report
+
+# The Emscripten notifier, natively (deps.mk's coverage-tclemnotify): after
+# the build, which empties COV_DIR/ext, and before the summary.
+ifneq (,$(filter coverage-all,$(MAKECMDGOALS)))
+coverage-tclemnotify: coverage-all-build
+coverage-all-report: coverage-tclemnotify
+endif
 
 # ---- lane cext: line files gcov can read ----
 #

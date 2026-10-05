@@ -242,17 +242,15 @@ DeliverFrames(Tcl_Event *evPtr, int flags)
         h->wake_pending = 0;
         interp = h->interp;
         c = h->c;
+        /* Never NULL: queue_wakeup_locked queues nothing for a handle
+         * without a command, and a handle's command is fixed at open. */
         command = h->command;
         name = h->name;
-        if (command) Tcl_IncrRefCount(command);
+        Tcl_IncrRefCount(command);
         Tcl_IncrRefCount(name);
     }
     Tcl_MutexUnlock(&g_mutex);
     if (!h) return 1;
-    if (!command) {
-        Tcl_DecrRefCount(name);
-        return 1;
-    }
 
     Tcl_Preserve(interp);
     for (int delivered = 0;; delivered++) {
@@ -796,13 +794,8 @@ DecodeCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
         const char *name = Tcl_GetString(elems[2]);
         int stanza = strcmp(name, "Stanza") == 0, acked = strcmp(name, "Acked") == 0;
         if (stanza || acked) {
-            if (Tcl_IsShared(f)) {
-                Tcl_Obj *copy = Tcl_DuplicateObj(f);
-                Tcl_IncrRefCount(copy);
-                Tcl_DecrRefCount(f);
-                f = copy;
-                Tcl_ListObjGetElements(NULL, f, &n, &elems);
-            }
+            /* f is json_parse's own, held once: unshared, so replaced in
+             * place. */
             args = Tcl_DuplicateObj(elems[3]);
             Tcl_IncrRefCount(args);
             if (decode_trees(interp, args, stanza ? "node" : "stanzas", acked) != TCL_OK) {
