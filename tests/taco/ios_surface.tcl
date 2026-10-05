@@ -27,12 +27,20 @@ namespace eval ::iossurface {
     request  account    oauth_begin
     request  account    oauth_finish
     notify   account    remove
+    request  account    server_info
     notify   account    set
     request  account    trust_certificate
     request  account    unregister
     request  account    untrust_certificate
+    request  account    xml_console
     request  adhoc      execute
     request  adhoc      list
+    request  audio      engine
+    request  audio      enumerate_devices
+    request  audio      get_preferred_device
+    request  audio      get_volume
+    notify   audio      set_preferred_device
+    notify   audio      set_volume
     request  author     get
     request  autotrust  enabled
     request  autotrust  set_enabled
@@ -47,12 +55,25 @@ namespace eval ::iossurface {
     request  blocking   supported
     request  blocking   unblock
     request  blocking   unblock_all
+    request  bookmarks  get
+    notify   bookmarks  item
+    notify   bookmarks  leave
+    notify   bookmarks  nick
     request  bookmarks  pin
+    notify   bookmarks  remove
+    notify   bookmarks  request
     notify   calls      accept
+    notify   calls      data_low
+    notify   calls      data_message
+    notify   calls      data_state
     notify   calls      hangup
     request  calls      hide
     request  calls      history
     request  calls      list
+    notify   calls      local_candidate
+    notify   calls      local_description
+    notify   calls      media_failed
+    notify   calls      media_state
     notify   calls      reject
     request  calls      set_hold
     request  calls      set_mute
@@ -62,6 +83,7 @@ namespace eval ::iossurface {
     request  caps       server_features
     request  caps       server_identities
     request  caps       software_version
+    request  caps       time
     request  captcha    answer
     notify   captcha    cancel
     request  chatlist   get
@@ -76,13 +98,24 @@ namespace eval ::iossurface {
     request  chats      unpin_message
     request  clients    list
     request  clients    revoke
+    request  color      batch
+    request  color      of
     notify   conn       network_changed
     notify   conn       pull
     notify   conn       resume
     notify   conn       set_active
+    notify   conn       set_online
     notify   conn       suspend
     request  ephemeral  get_timer
     request  ephemeral  set_timer
+    notify   file       accept
+    notify   file       cancel
+    notify   file       decline
+    request  file       describe
+    request  file       get_thumbnail
+    request  file       read
+    notify   file       set_thumbnail
+    notify   file       uncache
     request  gateway    prompt
     request  gateway    translate
     notify   http       cancel
@@ -95,14 +128,20 @@ namespace eval ::iossurface {
     request  jinglefile set_transports
     request  jinglefile transports
     request  log        get_file
+    request  log        get_level
+    request  log        get_native_level
+    request  log        read
     notify   log        set_enabled
     notify   log        set_level
+    notify   log        set_native_level
     notify   log        write
+    request  mam        fulltext_supported
     request  media      backend
     notify   media      host_event
     notify   message    cancel
     notify   message    chat_state
     request  message    clear_history
+    notify   message    clear_reactions
     notify   message    edit
     notify   message    forward
     request  message    goto
@@ -112,20 +151,30 @@ namespace eval ::iossurface {
     notify   message    mark_own_read
     request  message    media
     request  message    media_counts
+    request  message    p2p_target
+    request  message    pending_uploads
     request  message    raw_xml
     request  message    react
-    notify   message    clear_reactions
     notify   message    resend
     notify   message    retract
     notify   message    retry_upload
     request  message    search
     notify   message    send
+    notify   message    send_album
     request  message    send_contact
     notify   message    send_file
     request  message    send_location
+    request  message    thread_id
+    request  message    threads
     request  message    upload_slot
+    notify   message    uploaded
     request  muc        create_invite_link
+    request  muc        get_config
+    request  muc        get_subject
+    request  muc        is_joined
     request  muc        join_by_link
+    request  muc        my_nick
+    request  muc        occupants
     request  muc        revoke_invite_link
     request  mucsub     subscribe
     request  mucsub     subscribe_user
@@ -139,20 +188,25 @@ namespace eval ::iossurface {
     request  nick       publish
     request  nick       set
     request  omemo      blind_trust
+    request  omemo      chat_state
     request  omemo      device_id
     request  omemo      device_label
+    request  omemo      forget_inactive
     request  omemo      is_enabled
     request  omemo      mode
+    request  omemo      own_devices
     request  omemo      own_fingerprint
     notify   omemo      prepare_chat
     notify   omemo      pull
     request  omemo      reset_sessions
+    request  omemo      room_status
     notify   omemo      set_blind_trust
     notify   omemo      set_device_label
     notify   omemo      set_enabled
     request  omemo      set_mode
     notify   omemo      trust
     request  omemo      trust_list
+    request  omemo      wipe_own_device
     request  otr        end
     request  otr        fingerprint
     request  otr        forget
@@ -236,10 +290,19 @@ namespace eval ::iossurface {
     request  stories    list
     request  stories    mark_viewed
     request  stories    publish
+    request  tags       active
+    request  tags       list
+    request  tags       match
+    request  tags       remove
+    request  tags       select
+    request  tags       set
     request  vcard      clear_name
     request  vcard      fetch
     request  vcard      get
     request  vcard      set_name
+    request  video      enumerate_cameras
+    request  video      get_preferred_camera
+    notify   video      set_preferred_camera
     request  webxdc     send_app
     request  webxdc     send_update
     request  webxdc     updates

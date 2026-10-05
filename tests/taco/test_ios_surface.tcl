@@ -249,6 +249,47 @@ proc isArgs {module method} {
         webxdc/send_app             { return [list acc $A jid $P path $::isDir/app.xdc] }
         webxdc/send_update          { return [list acc $A jid $P app_id m1 payload {{"a":1}}] }
         webxdc/updates              { return [list acc $A jid $P app_id m1 since 0] }
+        # What the Swift client calls since 2026-10-05 (every call the web
+        # client makes; the schema's hosts lists followed the sources).
+        account/server_info         { return [list acc $A] }
+        account/xml_console         { return [list acc $A enabled 1] }
+        audio/engine                { return {} }
+        audio/enumerate_devices     { return {} }
+        audio/get_preferred_device  { return {kind capture} }
+        audio/get_volume            { return {kind capture} }
+        bookmarks/get               { return [list acc $A] }
+        caps/time                   { return [list acc $A to $P] }
+        color/batch                 { return [list jids [list $P] nicks {Bob} texts {Bob} lightness 0.5 saturation 0.5] }
+        color/of                    { return {text Bob lightness 0.5 saturation 0.5} }
+        file/describe               { return [list acc $A path $::isDir/f.bin url https://example.com/f.bin] }
+        file/get_thumbnail          { return [list acc $A path $::isDir/f.bin url https://example.com/f.bin] }
+        file/read                   { return [list acc $A path $::isDir/f.bin url https://example.com/f.bin offset 0 length 16] }
+        log/get_level               { return {obj taco} }
+        log/get_native_level        { return {source xmpp} }
+        log/read                    { return {lines 10 bytes 4096} }
+        mam/fulltext_supported      { return [list acc $A chat $P] }
+        message/p2p_target          { return [list acc $A chat $P size 1024] }
+        message/pending_uploads     { return [list acc $A] }
+        message/thread_id           { return [list acc $A chat $P timestamp 1700000000000000] }
+        message/threads             { return [list acc $A chat $P] }
+        muc/get_config              { return [list acc $A jid $R] }
+        muc/get_subject             { return [list acc $A jid $R] }
+        muc/is_joined               { return [list acc $A jid $R] }
+        muc/my_nick                 { return [list acc $A jid $R] }
+        muc/occupants               { return [list acc $A jid $R] }
+        omemo/chat_state            { return [list acc $A jid $P] }
+        omemo/forget_inactive       { return [list acc $A jid $P] }
+        omemo/own_devices           { return [list acc $A] }
+        omemo/room_status           { return [list acc $A jid $R] }
+        omemo/wipe_own_device       { return [list acc $A device 4242 profile legacy] }
+        tags/active                 { return {} }
+        tags/list                   { return {} }
+        tags/match                  { return [list acc $A id all] }
+        tags/remove                 { return {id custom-1} }
+        tags/select                 { return {id all} }
+        tags/set                    { return {id custom-1 name Work filter {kinds {chat}}} }
+        video/enumerate_cameras     { return {} }
+        video/get_preferred_camera  { return {} }
     }
     # Deliberately not a silent default: an unargued request is usually a new
     # entry in qt_surface.tcl that nobody taught this file about, and guessing
@@ -292,6 +333,7 @@ proc isScalarReplies {} {
         spaces/join spaces/leave stickers/import_pack stickers/remove_pack
         stickers/send stories/delete stories/mark_viewed stories/publish
         webxdc/send_app webxdc/send_update
+        log/get_native_level message/p2p_target tags/active tags/remove tags/select
     }
 }
 
@@ -396,7 +438,7 @@ test ios-surface-requests-all-answered \
             return "unanswered: [join $silent {, }]"
         }
         return "all $answered answered"
-    } -result {all 172 answered}
+    } -result {all 211 answered}
 
 test ios-surface-no-internal-errors \
     {an error reply names a condition, not a Tcl internal} \

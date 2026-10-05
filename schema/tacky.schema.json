@@ -1828,7 +1828,7 @@
           "kind": "request",
           "doc": "What the account's server is and does, for a \"server info\" screen like Conversations': the connection as negotiated (transport, TLS, SASL, SM), the server's software (XEP-0092, asked with a 5 s bound and left out when it does not say), its disco#info with the XEP-0128 forms, a checklist of the XEPs a client cares about, each read from what the session already learned (stream features, the server's and the account's disco#info, the domain's services) and never guessed, HTTP upload, push, and the caps this client advertises. Answers within about 5 s whatever the server does; what is not known yet is false or empty.",
           "since": "1.0.0-beta2",
-          "hosts": [],
+          "hosts": ["swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
           },
@@ -1912,7 +1912,7 @@
           "kind": "request",
           "doc": "Turn the account's XML console on or off. While on, every top-level element written to or read from the account's stream (headers, SASL, stream management, every stanza) is an `account <XmlConsole>`, credentials redacted. Per account, in memory only, off at start and after a restart, never persisted and never written to the log. A host counts the traffic by summing the events' bytes.",
           "since": "1.0.0-beta2",
-          "hosts": [],
+          "hosts": ["swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "enabled": {"type": "bool", "required": true, "doc": "1 to turn the console on, 0 to turn it off."}
@@ -2041,7 +2041,7 @@
           "kind": "request",
           "doc": "Which side holds the peer connection: `remote` for the browser, `native` otherwise.",
           "since": "0.18.0-alpha1",
-          "hosts": ["web"],
+          "hosts": ["swift", "web"],
           "args": {},
           "reply": "MediaEngine"
         },
@@ -2049,7 +2049,7 @@
           "kind": "request",
           "doc": "The capture and playback devices the media backend sees.",
           "since": "0.18.0-alpha1",
-          "hosts": ["desktop", "web"],
+          "hosts": ["desktop", "swift", "web"],
           "args": {},
           "reply": "AudioEnumerateDevicesReply"
         },
@@ -2057,7 +2057,7 @@
           "kind": "request",
           "doc": "The preferred capture or playback device id, empty for the default.",
           "since": "0.18.0-alpha1",
-          "hosts": ["desktop", "web"],
+          "hosts": ["desktop", "swift", "web"],
           "args": {
             "kind": {"type": "string", "required": true, "doc": "capture or playback."}
           },
@@ -2067,7 +2067,7 @@
           "kind": "request",
           "doc": "The volume of capture or playback, 1.0 when never set.",
           "since": "0.18.0-alpha1",
-          "hosts": ["desktop", "web"],
+          "hosts": ["desktop", "swift", "web"],
           "args": {
             "kind": {"type": "string", "required": true, "doc": "capture or playback."}
           },
@@ -2077,7 +2077,7 @@
           "kind": "request",
           "doc": "Persist the preferred device and move every live call to it; emits <PreferredDevice>.",
           "since": "0.18.0-alpha1",
-          "hosts": ["desktop", "web"],
+          "hosts": ["desktop", "swift", "web"],
           "args": {
             "id": {"type": "string", "required": true, "doc": "The device id; empty for the default."},
             "kind": {"type": "string", "required": true, "doc": "capture or playback."}
@@ -2088,7 +2088,7 @@
           "kind": "request",
           "doc": "Persist a volume and apply it to every live call; emits <Volume>.",
           "since": "0.18.0-alpha1",
-          "hosts": ["desktop", "web"],
+          "hosts": ["desktop", "swift", "web"],
           "args": {
             "kind": {"type": "string", "required": true, "doc": "capture or playback."},
             "volume": {"type": "double", "required": true, "doc": "The volume, 1.0 unity."}
@@ -2458,7 +2458,7 @@
           "kind": "request",
           "doc": "Every bookmark from the store, with its room state.",
           "since": "0.18.0-alpha1",
-          "hosts": ["web"],
+          "hosts": ["swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
           },
@@ -2482,7 +2482,7 @@
           "kind": "request",
           "doc": "Add or update a bookmark; options left out keep their stored value.",
           "since": "0.18.0-alpha1",
-          "hosts": ["desktop", "web"],
+          "hosts": ["desktop", "swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "autojoin": {"type": "bool", "required": false, "doc": "Join at every start."},
@@ -2497,7 +2497,7 @@
           "kind": "notify",
           "doc": "Leave a room and turn its autojoin off.",
           "since": "0.18.0-alpha1",
-          "hosts": ["desktop", "web"],
+          "hosts": ["desktop", "swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The room's JID."}
@@ -2507,7 +2507,7 @@
           "kind": "notify",
           "doc": "Change our nickname in a room and in its bookmark.",
           "since": "0.18.0-alpha1",
-          "hosts": ["desktop", "web"],
+          "hosts": ["desktop", "swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The JID the call is about (a contact, a room or a service, as the method says)."},
@@ -2531,7 +2531,7 @@
           "kind": "request",
           "doc": "Remove a bookmark, leaving the room first unless -leave 0.",
           "since": "0.18.0-alpha1",
-          "hosts": ["desktop", "web"],
+          "hosts": ["desktop", "swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The room's JID."},
@@ -2543,7 +2543,7 @@
           "kind": "request",
           "doc": "Fetch the bookmarks from the server again.",
           "since": "0.18.0-alpha1",
-          "hosts": ["desktop", "web"],
+          "hosts": ["desktop", "swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
           },
@@ -2667,7 +2667,7 @@
           "kind": "request",
           "doc": "The page's data channel drained below its low-water mark (the remote media backend).",
           "since": "0.18.0-alpha1",
-          "hosts": ["web"],
+          "hosts": ["swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "sid": {"type": "string", "required": true, "doc": "The call or transfer session."}
@@ -2678,7 +2678,7 @@
           "kind": "request",
           "doc": "A data channel message the page received, base64.",
           "since": "0.18.0-alpha1",
-          "hosts": ["web"],
+          "hosts": ["swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "b64": {"type": "base64", "required": true, "doc": "The message bytes."},
@@ -2690,7 +2690,7 @@
           "kind": "request",
           "doc": "The page's data channel opened, closed or failed.",
           "since": "0.18.0-alpha1",
-          "hosts": ["web"],
+          "hosts": ["swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "sid": {"type": "string", "required": true, "doc": "The call or transfer session."},
@@ -2748,7 +2748,7 @@
           "kind": "request",
           "doc": "A local ICE candidate from the page's peer connection (the remote media backend).",
           "since": "0.18.0-alpha1",
-          "hosts": ["web"],
+          "hosts": ["swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "candidate": {"type": "string", "required": true, "doc": "An ICE candidate line."},
@@ -2761,7 +2761,7 @@
           "kind": "request",
           "doc": "The page's local SDP description (the remote media backend).",
           "since": "0.18.0-alpha1",
-          "hosts": ["web"],
+          "hosts": ["swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "sdp": {"type": "string", "required": true, "doc": "An SDP blob."},
@@ -2774,7 +2774,7 @@
           "kind": "request",
           "doc": "The page could not set up the media for a call.",
           "since": "0.18.0-alpha1",
-          "hosts": ["web"],
+          "hosts": ["swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "reason": {"type": "string", "required": true, "doc": "A human-readable reason, sent along or shown."},
@@ -2786,7 +2786,7 @@
           "kind": "request",
           "doc": "The page's peer connection state (RTCPeerConnectionState).",
           "since": "0.18.0-alpha1",
-          "hosts": ["web"],
+          "hosts": ["swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "sid": {"type": "string", "required": true, "doc": "The session id (a call, a transfer or a Jingle session)."},
@@ -3535,7 +3535,7 @@
           "kind": "request",
           "doc": "Colours for many texts, JIDs and nicks at once, keyed by the text as given.",
           "since": "0.18.0-alpha1",
-          "hosts": ["desktop", "web"],
+          "hosts": ["desktop", "swift", "web"],
           "args": {
             "jids": {"type": "list<jid>", "required": false, "doc": "JIDs, normalised first."},
             "lightness": {"type": "double", "required": false, "doc": "HSLuv lightness, 0-100."},
@@ -3549,7 +3549,7 @@
           "kind": "request",
           "doc": "The XEP-0392 colour of one text: its hue angle and RGB.",
           "since": "0.18.0-alpha1",
-          "hosts": ["web"],
+          "hosts": ["swift", "web"],
           "args": {
             "lightness": {"type": "double", "required": false, "doc": "HSLuv lightness, 0-100."},
             "saturation": {"type": "double", "required": false, "doc": "HSLuv saturation, 0-100."},
@@ -3654,7 +3654,7 @@
           "kind": "notify",
           "doc": "Whether the host has a network (LIVENESS.md §9); remembered for accounts built later.",
           "since": "0.18.0-alpha1",
-          "hosts": ["desktop-android", "web"],
+          "hosts": ["desktop-android", "swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": false, "doc": "One account; every enabled account when left out."},
             "online": {"type": "bool", "required": true, "doc": "Whether the host has a network (0 or 1)."}
@@ -3957,7 +3957,7 @@
           "kind": "request",
           "doc": "Accept a direct file offer (JINGLE-FT.md §3.3).",
           "since": "0.18.0-alpha1",
-          "hosts": ["desktop", "web"],
+          "hosts": ["desktop", "swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "id": {"type": "int", "required": true, "doc": "The offer's id, as `file <Update>` names it."}
@@ -3968,7 +3968,7 @@
           "kind": "notify",
           "doc": "Stop a download or a direct transfer.",
           "since": "0.18.0-alpha1",
-          "hosts": ["desktop", "web"],
+          "hosts": ["desktop", "swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "id": {"type": "int", "required": false, "doc": "A direct transfer's id."},
@@ -3980,7 +3980,7 @@
           "kind": "request",
           "doc": "Decline a direct file offer.",
           "since": "0.18.0-alpha1",
-          "hosts": ["desktop", "web"],
+          "hosts": ["desktop", "swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "id": {"type": "int", "required": true, "doc": "The offer's id, as `file <Update>` names it."}
@@ -3991,7 +3991,7 @@
           "kind": "request",
           "doc": "What is on disk for a source, without transferring anything.",
           "since": "0.18.0-alpha1",
-          "hosts": ["web"],
+          "hosts": ["swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "path": {"type": "string", "required": true, "doc": "A file path on the host running Tacky."},
@@ -4030,7 +4030,7 @@
           "kind": "request",
           "doc": "The thumbnail a host kept for a source with `set_thumbnail`, from the account's store; `data` is empty when none is kept. Reading one marks it used, so the cap drops it last.",
           "since": "1.0.0-beta2",
-          "hosts": ["desktop", "web"],
+          "hosts": ["desktop", "swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "path": {"type": "string", "required": false, "doc": "The source's path."},
@@ -4098,7 +4098,7 @@
           "kind": "request",
           "doc": "Plaintext bytes of a source on disk, from -offset for -length.",
           "since": "0.18.0-alpha1",
-          "hosts": ["desktop", "web"],
+          "hosts": ["desktop", "swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "length": {"type": "int", "required": false, "doc": "How many bytes."},
@@ -4136,7 +4136,7 @@
           "kind": "notify",
           "doc": "Keep a thumbnail the host drew from a source, so that rendering the chat again (this run or the next) needs neither the original's decode nor its download. Kept in the account's store, encrypted at rest with it, at most 256 KiB each and 64 MiB per account, the least recently used dropped first; `uncache` drops it with the file. Replaces one kept before.",
           "since": "1.0.0-beta2",
-          "hosts": ["desktop", "web"],
+          "hosts": ["desktop", "swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "data": {"type": "base64", "required": true, "doc": "The thumbnail's bytes."},
@@ -4192,7 +4192,7 @@
           "kind": "notify",
           "doc": "Drop a downloaded source and everything cached for it, its kept thumbnail included.",
           "since": "0.18.0-alpha1",
-          "hosts": ["desktop", "web"],
+          "hosts": ["desktop", "swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "path": {"type": "string", "required": false, "doc": "The source's path."},
@@ -4894,7 +4894,7 @@
           "kind": "request",
           "doc": "The Tcl log level.",
           "since": "0.18.0-alpha1",
-          "hosts": ["web"],
+          "hosts": ["swift", "web"],
           "args": {
             "obj": {"type": "string", "required": false, "doc": "One object's subtree instead of the whole log."}
           },
@@ -4904,7 +4904,7 @@
           "kind": "request",
           "doc": "The log level of a native source (the Rust floor).",
           "since": "0.18.0-alpha1",
-          "hosts": ["web"],
+          "hosts": ["swift", "web"],
           "args": {
             "source": {"type": "string", "required": true, "doc": "The native source: libdatachannel or rtcma on an another-rtc build, webrtc on a webrtc one."}
           },
@@ -4914,7 +4914,7 @@
           "kind": "request",
           "doc": "The end of the log file, for a host to show: its last `lines` lines (2000 by default, at most 100000) taken from at most its last `bytes` bytes (2 MiB by default and at most), oldest first, the previous file that rotation keeps beside it (`<path>.1`) read in front when the current one holds less. When no log file is being written, the one `set_enabled` writes is read if it is there, so a log switched off can still be seen. The text is the file's as written (records redacted when they were logged), as UTF-8 with a line cut by the byte bound left out.",
           "since": "1.0.0-beta2",
-          "hosts": ["web"],
+          "hosts": ["swift", "web"],
           "args": {
             "bytes": {"type": "int", "required": false, "doc": "Read at most this many bytes from the end; 2097152 (2 MiB) by default and at most."},
             "lines": {"type": "int", "required": false, "doc": "Answer at most this many lines, the newest; 2000 by default, at most 100000."}
@@ -4956,7 +4956,7 @@
           "kind": "request",
           "doc": "Set the log level of the native layers.",
           "since": "0.18.0-alpha1",
-          "hosts": ["desktop", "web"],
+          "hosts": ["desktop", "swift", "web"],
           "args": {
             "level": {"type": "string", "required": true, "doc": "debug or none."},
             "source": {"type": "string", "required": false, "doc": "One native source; every one when left out."}
@@ -5010,7 +5010,7 @@
           "kind": "request",
           "doc": "Whether a chat's archive offers full-text search.",
           "since": "0.18.0-alpha1",
-          "hosts": ["desktop", "web"],
+          "hosts": ["desktop", "swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": false, "doc": "The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message."}
@@ -5162,7 +5162,7 @@
           "kind": "request",
           "doc": "Send a XEP-0085 chat state: in a 1:1 or a PM once the peer has shown it takes them (XEP-0085 §5.1), or in a room we are in.",
           "since": "0.18.0-alpha1",
-          "hosts": ["swift"],
+          "hosts": ["swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room occupant's for a private message, or a room's (room@service?join)."},
@@ -5408,7 +5408,7 @@
           "kind": "request",
           "doc": "Whether a file of this size would go direct to the chat's device, and to which JID.",
           "since": "0.18.0-alpha1",
-          "hosts": ["web"],
+          "hosts": ["swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID."},
@@ -5420,7 +5420,7 @@
           "kind": "request",
           "doc": "Every row of ours whose file is still only on this device -- `uploading`, or `failed` and waiting for retry_upload -- with the local path it is sent from, oldest first. For a host that keeps a copy of each file it sends and bounds those copies by a size: these are the ones it must keep, since without the file there is nothing to retry from. A row whose attachment names no path (a url the host uploaded itself, a direct transfer's) is left out.",
           "since": "1.0.0-beta2",
-          "hosts": ["web"],
+          "hosts": ["swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
           },
@@ -5549,7 +5549,7 @@
           "kind": "request",
           "doc": "Send several files as one message (an album, as anotherim-desktop sends them): one row holding every attachment and one stanza with a XEP-0447 file-sharing per file, the caption as its body. Files with a path are uploaded here one after another under the row's id; files with a url are already up. Into an encrypted chat each file goes as a send_file of its own and the caption as a message after them. A failed upload fails the row, and `retry_upload` goes on from the first file still without a url.",
           "since": "0.9.9-alpha7",
-          "hosts": ["web"],
+          "hosts": ["swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "caption": {"type": "string", "required": false, "doc": "The words sent with the files; may be empty."},
@@ -5620,7 +5620,7 @@
           "kind": "request",
           "doc": "The thread a client opens from a message: the id that names it and the thread the message is itself in.",
           "since": "0.18.0-alpha1",
-          "hosts": ["desktop", "web"],
+          "hosts": ["desktop", "swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message."},
@@ -5632,7 +5632,7 @@
           "kind": "request",
           "doc": "A chat's XEP-0201 threads, newest activity first.",
           "since": "0.18.0-alpha1",
-          "hosts": ["desktop", "web"],
+          "hosts": ["desktop", "swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message."}
@@ -5657,7 +5657,7 @@
           "kind": "request",
           "doc": "A host that PUT the bytes itself after <UploadNeeded> finishes the row with the URL.",
           "since": "0.18.0-alpha1",
-          "hosts": ["web"],
+          "hosts": ["swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID."},
@@ -5981,7 +5981,7 @@
           "kind": "request",
           "doc": "The room's owner configuration form.",
           "since": "0.18.0-alpha1",
-          "hosts": ["desktop", "web"],
+          "hosts": ["desktop", "swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."}
@@ -6015,7 +6015,7 @@
           "kind": "request",
           "doc": "The room's subject.",
           "since": "0.18.0-alpha1",
-          "hosts": ["desktop", "web"],
+          "hosts": ["desktop", "swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."}
@@ -6049,7 +6049,7 @@
           "kind": "request",
           "doc": "Whether we are joined to the room.",
           "since": "0.18.0-alpha1",
-          "hosts": ["desktop", "web"],
+          "hosts": ["desktop", "swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."}
@@ -6133,7 +6133,7 @@
           "kind": "request",
           "doc": "Our nickname in the room.",
           "since": "0.18.0-alpha1",
-          "hosts": ["desktop", "web"],
+          "hosts": ["desktop", "swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."}
@@ -6189,7 +6189,7 @@
           "kind": "request",
           "doc": "The occupants of a room.",
           "since": "0.18.0-alpha1",
-          "hosts": ["desktop", "web"],
+          "hosts": ["desktop", "swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."}
@@ -6859,7 +6859,7 @@
           "kind": "request",
           "doc": "Whether a chat (or a room, by its bare JID) is encrypted, whether that is the user's choice, and why: is_enabled with its reason. With no choice of the user's a 1:1 chat follows the peer: on when it announces an OMEMO device (or has had one on record here) and while its lists are still to come, off when it announces none.",
           "since": "1.0.0-beta2",
-          "hosts": ["web"],
+          "hosts": ["swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The chat's JID, or a room's bare JID."}
@@ -6904,7 +6904,7 @@
           "kind": "request",
           "doc": "Delete the keys, sessions and trust rows of every device of a JID that no device list names any more (\"Clear inactive devices\"); answers how many. Nothing is sent to the server, and this device is never one.",
           "since": "0.9.9-alpha7",
-          "hosts": ["web"],
+          "hosts": ["swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The account's own bare JID, or a contact's."}
@@ -6938,7 +6938,7 @@
           "kind": "request",
           "doc": "Every identity our account has published, read from the server now: each device id on our OMEMO 0.3 or OMEMO 2 device list or with a bundle under either, and this device. Both versions whether or not OMEMO 2 is switched off (it is for now), so that what 0.9.9-alpha1 published can be seen and wiped. Fails when a device list or bundle node cannot be read (anything but its absence).",
           "since": "1.0.0-beta2",
-          "hosts": [],
+          "hosts": ["swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
           },
@@ -6992,7 +6992,7 @@
           "kind": "request",
           "doc": "What OMEMO can do in a room: whether it can be used and why not, whether it is on, who a message is encrypted to, the version the last one went under and who stopped the last one that failed. An error for a JID that is no room JID.",
           "since": "1.0.0-beta2",
-          "hosts": ["web"],
+          "hosts": ["swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."}
@@ -7074,7 +7074,7 @@
           "kind": "request",
           "doc": "Wipe one of our published identities: take the device off our device list and delete its bundle, under one OMEMO version or both, OMEMO 2 included while it is switched off. Nothing is wiped on its own; this is the user's call (own_devices shows what there is). Read from the server first, so the reply comes once it has answered; refused, with nothing changed, while another wipe runs, before the identity exists, or for a device none of our lists names and with no bundle under the versions given. Wiping this device under OMEMO 0.3, the version it speaks, is a reinstall: its identity is replaced by a fresh one under a new device id, published at once (`renewed`, <IdentityReady>). Another client still running under a wiped id puts itself back when it next connects.",
           "since": "1.0.0-beta2",
-          "hosts": [],
+          "hosts": ["swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "device": {"type": "int", "required": true, "doc": "The device id to wipe."},
@@ -8780,7 +8780,7 @@
           "kind": "request",
           "doc": "The active tag's id (`all` until one is chosen). This device's choice, kept in the installation's settings, not synced.",
           "since": "1.0.0-beta2",
-          "hosts": ["web"],
+          "hosts": ["swift", "web"],
           "args": {},
           "reply": "string"
         },
@@ -8788,7 +8788,7 @@
           "kind": "request",
           "doc": "Every tag in the order a host draws them: the three built-in ones first, then the custom ones as made.",
           "since": "1.0.0-beta2",
-          "hosts": ["web"],
+          "hosts": ["swift", "web"],
           "args": {},
           "reply": "list<Tag>"
         },
@@ -8796,7 +8796,7 @@
           "kind": "request",
           "doc": "The chats one tag shows, over every account's chat list (`chatlist get`) or one account's: the rows whose fields satisfy every filter the tag has. A host that holds the rows applies the same rule itself; this is the reference and what a host without the rows asks.",
           "since": "1.0.0-beta2",
-          "hosts": ["web"],
+          "hosts": ["swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": false, "doc": "One account's chats only; absent for every account that is signed in."},
             "id": {"type": "string", "required": true, "doc": "The tag's id."}
@@ -8808,7 +8808,7 @@
           "kind": "request",
           "doc": "Remove a custom tag; the active tag falls back to `all` when it was this one. Refused for a built-in.",
           "since": "1.0.0-beta2",
-          "hosts": ["web"],
+          "hosts": ["swift", "web"],
           "args": {
             "id": {"type": "string", "required": true, "doc": "The tag's id."}
           },
@@ -8818,7 +8818,7 @@
           "kind": "request",
           "doc": "Make a tag the active one on this device; `<Changed>` says so. Fails on an id that is no tag.",
           "since": "1.0.0-beta2",
-          "hosts": ["web"],
+          "hosts": ["swift", "web"],
           "args": {
             "id": {"type": "string", "required": true, "doc": "The tag's id."}
           },
@@ -8828,7 +8828,7 @@
           "kind": "request",
           "doc": "Make a custom tag (no id) or change one (its id): its name and its filters, whole. A built-in id is refused, as is an empty name, a `kind` other than `chat` or `muc`, a non-boolean `unread` or `muted`, and a filter key this version does not know.",
           "since": "1.0.0-beta2",
-          "hosts": ["web"],
+          "hosts": ["swift", "web"],
           "args": {
             "filter": {"type": "dict", "required": true, "doc": "The TagFilter, whole; {} for no filter at all."},
             "id": {"type": "string", "required": false, "doc": "The tag to change; absent to make one."},
@@ -9043,7 +9043,7 @@
           "kind": "request",
           "doc": "The cameras the media backend sees.",
           "since": "0.18.0-alpha1",
-          "hosts": ["desktop", "web"],
+          "hosts": ["desktop", "swift", "web"],
           "args": {},
           "reply": "list<CameraDevice>"
         },
@@ -9051,7 +9051,7 @@
           "kind": "request",
           "doc": "The preferred camera id, empty for the backend's pick.",
           "since": "0.18.0-alpha1",
-          "hosts": ["desktop", "web"],
+          "hosts": ["desktop", "swift", "web"],
           "args": {},
           "reply": "string"
         },
@@ -9059,7 +9059,7 @@
           "kind": "request",
           "doc": "Persist the preferred camera and move every live video call to it.",
           "since": "0.18.0-alpha1",
-          "hosts": ["desktop", "web"],
+          "hosts": ["desktop", "swift", "web"],
           "args": {
             "id": {"type": "string", "required": true, "doc": "The camera id; empty for the backend's pick."}
           },

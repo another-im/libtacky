@@ -570,7 +570,7 @@ What the account's server is and does, for a "server info" screen like Conversat
 - Kind: request
 - Reply: [`ServerInfo`](#type-serverinfo)
 - Since: 1.0.0-beta2
-- Hosts: none
+- Hosts: `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -676,7 +676,7 @@ Turn the account's XML console on or off. While on, every top-level element writ
 - Kind: request
 - Reply: [`XmlConsoleState`](#type-xmlconsolestate)
 - Since: 1.0.0-beta2
-- Hosts: none
+- Hosts: `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -837,7 +837,7 @@ Which side holds the peer connection: `remote` for the browser, `native` otherwi
 - Kind: request
 - Reply: [`MediaEngine`](#type-mediaengine)
 - Since: 0.18.0-alpha1
-- Hosts: `web`
+- Hosts: `swift`, `web`
 
 No arguments.
 
@@ -848,7 +848,7 @@ The capture and playback devices the media backend sees.
 - Kind: request
 - Reply: [`AudioEnumerateDevicesReply`](#type-audioenumeratedevicesreply)
 - Since: 0.18.0-alpha1
-- Hosts: `desktop`, `web`
+- Hosts: `desktop`, `swift`, `web`
 
 No arguments.
 
@@ -859,7 +859,7 @@ The preferred capture or playback device id, empty for the default.
 - Kind: request
 - Reply: `string`
 - Since: 0.18.0-alpha1
-- Hosts: `desktop`, `web`
+- Hosts: `desktop`, `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -872,7 +872,7 @@ The volume of capture or playback, 1.0 when never set.
 - Kind: request
 - Reply: `double`
 - Since: 0.18.0-alpha1
-- Hosts: `desktop`, `web`
+- Hosts: `desktop`, `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -885,7 +885,7 @@ Persist the preferred device and move every live call to it; emits \<PreferredDe
 - Kind: request
 - Reply: `string`
 - Since: 0.18.0-alpha1
-- Hosts: `desktop`, `web`
+- Hosts: `desktop`, `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -899,7 +899,7 @@ Persist a volume and apply it to every live call; emits \<Volume\>.
 - Kind: request
 - Reply: `string`
 - Since: 0.18.0-alpha1
-- Hosts: `desktop`, `web`
+- Hosts: `desktop`, `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -1366,7 +1366,7 @@ Every bookmark from the store, with its room state.
 - Kind: request
 - Reply: `list<`[`Bookmark`](#type-bookmark)`>`
 - Since: 0.18.0-alpha1
-- Hosts: `web`
+- Hosts: `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -1397,7 +1397,7 @@ Add or update a bookmark; options left out keep their stored value.
 - Kind: request
 - Reply: `string`
 - Since: 0.18.0-alpha1
-- Hosts: `desktop`, `web`
+- Hosts: `desktop`, `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -1414,7 +1414,7 @@ Leave a room and turn its autojoin off.
 
 - Kind: notify
 - Since: 0.18.0-alpha1
-- Hosts: `desktop`, `web`
+- Hosts: `desktop`, `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -1427,7 +1427,7 @@ Change our nickname in a room and in its bookmark.
 
 - Kind: notify
 - Since: 0.18.0-alpha1
-- Hosts: `desktop`, `web`
+- Hosts: `desktop`, `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -1459,7 +1459,7 @@ Remove a bookmark, leaving the room first unless -leave 0.
 - Kind: request
 - Reply: `string`
 - Since: 0.18.0-alpha1
-- Hosts: `desktop`, `web`
+- Hosts: `desktop`, `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -1474,7 +1474,7 @@ Fetch the bookmarks from the server again.
 - Kind: request
 - Reply: `string`
 - Since: 0.18.0-alpha1
-- Hosts: `desktop`, `web`
+- Hosts: `desktop`, `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -1630,7 +1630,7 @@ The page's data channel drained below its low-water mark (the remote media backe
 - Kind: request
 - Reply: `string`
 - Since: 0.18.0-alpha1
-- Hosts: `web`
+- Hosts: `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -1644,7 +1644,7 @@ A data channel message the page received, base64.
 - Kind: request
 - Reply: `string`
 - Since: 0.18.0-alpha1
-- Hosts: `web`
+- Hosts: `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -1659,7 +1659,7 @@ The page's data channel opened, closed or failed.
 - Kind: request
 - Reply: `string`
 - Since: 0.18.0-alpha1
-- Hosts: `web`
+- Hosts: `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -1732,7 +1732,7 @@ A local ICE candidate from the page's peer connection (the remote media backend)
 - Kind: request
 - Reply: `string`
 - Since: 0.18.0-alpha1
-- Hosts: `web`
+- Hosts: `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -1748,7 +1748,7 @@ The page's local SDP description (the remote media backend).
 - Kind: request
 - Reply: `string`
 - Since: 0.18.0-alpha1
-- Hosts: `web`
+- Hosts: `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -1764,7 +1764,7 @@ The page could not set up the media for a call.
 - Kind: request
 - Reply: `string`
 - Since: 0.18.0-alpha1
-- Hosts: `web`
+- Hosts: `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -1779,7 +1779,7 @@ The page's peer connection state (RTCPeerConnectionState).
 - Kind: request
 - Reply: `string`
 - Since: 0.18.0-alpha1
-- Hosts: `web`
+- Hosts: `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -2723,7 +2723,7 @@ Colours for many texts, JIDs and nicks at once, keyed by the text as given.
 - Kind: request
 - Reply: `map<``string``>`
 - Since: 0.18.0-alpha1
-- Hosts: `desktop`, `web`
+- Hosts: `desktop`, `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -2740,7 +2740,7 @@ The XEP-0392 colour of one text: its hue angle and RGB.
 - Kind: request
 - Reply: [`ColorOfReply`](#type-colorofreply)
 - Since: 0.18.0-alpha1
-- Hosts: `web`
+- Hosts: `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -2879,7 +2879,7 @@ Whether the host has a network (LIVENESS.md §9); remembered for accounts built 
 
 - Kind: notify
 - Since: 0.18.0-alpha1
-- Hosts: `desktop-android`, `web`
+- Hosts: `desktop-android`, `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -3265,7 +3265,7 @@ Accept a direct file offer (JINGLE-FT.md §3.3).
 - Kind: request
 - Reply: `string`
 - Since: 0.18.0-alpha1
-- Hosts: `desktop`, `web`
+- Hosts: `desktop`, `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -3278,7 +3278,7 @@ Stop a download or a direct transfer.
 
 - Kind: notify
 - Since: 0.18.0-alpha1
-- Hosts: `desktop`, `web`
+- Hosts: `desktop`, `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -3294,7 +3294,7 @@ Decline a direct file offer.
 - Kind: request
 - Reply: `string`
 - Since: 0.18.0-alpha1
-- Hosts: `desktop`, `web`
+- Hosts: `desktop`, `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -3308,7 +3308,7 @@ What is on disk for a source, without transferring anything.
 - Kind: request
 - Reply: [`FileDescribeReply`](#type-filedescribereply)
 - Since: 0.18.0-alpha1
-- Hosts: `web`
+- Hosts: `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -3356,7 +3356,7 @@ The thumbnail a host kept for a source with `set_thumbnail`, from the account's 
 - Kind: request
 - Reply: [`FileThumbnail`](#type-filethumbnail)
 - Since: 1.0.0-beta2
-- Hosts: `desktop`, `web`
+- Hosts: `desktop`, `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -3439,7 +3439,7 @@ Plaintext bytes of a source on disk, from -offset for -length.
 - Kind: request
 - Reply: `base64`
 - Since: 0.18.0-alpha1
-- Hosts: `desktop`, `web`
+- Hosts: `desktop`, `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -3487,7 +3487,7 @@ Keep a thumbnail the host drew from a source, so that rendering the chat again (
 
 - Kind: notify
 - Since: 1.0.0-beta2
-- Hosts: `desktop`, `web`
+- Hosts: `desktop`, `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -3558,7 +3558,7 @@ Drop a downloaded source and everything cached for it, its kept thumbnail includ
 
 - Kind: notify
 - Since: 0.18.0-alpha1
-- Hosts: `desktop`, `web`
+- Hosts: `desktop`, `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -4435,7 +4435,7 @@ The Tcl log level.
 - Kind: request
 - Reply: `string`
 - Since: 0.18.0-alpha1
-- Hosts: `web`
+- Hosts: `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -4448,7 +4448,7 @@ The log level of a native source (the Rust floor).
 - Kind: request
 - Reply: `string`
 - Since: 0.18.0-alpha1
-- Hosts: `web`
+- Hosts: `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -4461,7 +4461,7 @@ The end of the log file, for a host to show: its last `lines` lines (2000 by def
 - Kind: request
 - Reply: [`LogTail`](#type-logtail)
 - Since: 1.0.0-beta2
-- Hosts: `web`
+- Hosts: `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -4515,7 +4515,7 @@ Set the log level of the native layers.
 - Kind: request
 - Reply: `string`
 - Since: 0.18.0-alpha1
-- Hosts: `desktop`, `web`
+- Hosts: `desktop`, `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -4582,7 +4582,7 @@ Whether a chat's archive offers full-text search.
 - Kind: request
 - Reply: `bool`
 - Since: 0.18.0-alpha1
-- Hosts: `desktop`, `web`
+- Hosts: `desktop`, `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -4774,7 +4774,7 @@ Send a XEP-0085 chat state: in a 1:1 or a PM once the peer has shown it takes th
 - Kind: request
 - Reply: `string`
 - Since: 0.18.0-alpha1
-- Hosts: `swift`
+- Hosts: `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -5078,7 +5078,7 @@ Whether a file of this size would go direct to the chat's device, and to which J
 - Kind: request
 - Reply: `string`
 - Since: 0.18.0-alpha1
-- Hosts: `web`
+- Hosts: `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -5093,7 +5093,7 @@ Every row of ours whose file is still only on this device -- `uploading`, or `fa
 - Kind: request
 - Reply: `list<`[`PendingUpload`](#type-pendingupload)`>`
 - Since: 1.0.0-beta2
-- Hosts: `web`
+- Hosts: `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -5252,7 +5252,7 @@ Send several files as one message (an album, as anotherim-desktop sends them): o
 - Kind: request
 - Reply: `string`
 - Since: 0.9.9-alpha7
-- Hosts: `web`
+- Hosts: `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -5337,7 +5337,7 @@ The thread a client opens from a message: the id that names it and the thread th
 - Kind: request
 - Reply: [`MessageThreadAnchor`](#type-messagethreadanchor)
 - Since: 0.18.0-alpha1
-- Hosts: `desktop`, `web`
+- Hosts: `desktop`, `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -5352,7 +5352,7 @@ A chat's XEP-0201 threads, newest activity first.
 - Kind: request
 - Reply: `list<`[`ThreadRow`](#type-threadrow)`>`
 - Since: 0.18.0-alpha1
-- Hosts: `desktop`, `web`
+- Hosts: `desktop`, `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -5383,7 +5383,7 @@ A host that PUT the bytes itself after \<UploadNeeded\> finishes the row with th
 - Kind: request
 - Reply: `string`
 - Since: 0.18.0-alpha1
-- Hosts: `web`
+- Hosts: `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -5794,7 +5794,7 @@ The room's owner configuration form.
 - Kind: request
 - Reply: [`DataForm`](#type-dataform)
 - Since: 0.18.0-alpha1
-- Hosts: `desktop`, `web`
+- Hosts: `desktop`, `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -5837,7 +5837,7 @@ The room's subject.
 - Kind: request
 - Reply: `string`
 - Since: 0.18.0-alpha1
-- Hosts: `desktop`, `web`
+- Hosts: `desktop`, `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -5880,7 +5880,7 @@ Whether we are joined to the room.
 - Kind: request
 - Reply: `bool`
 - Since: 0.18.0-alpha1
-- Hosts: `desktop`, `web`
+- Hosts: `desktop`, `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -5986,7 +5986,7 @@ Our nickname in the room.
 - Kind: request
 - Reply: `string`
 - Since: 0.18.0-alpha1
-- Hosts: `desktop`, `web`
+- Hosts: `desktop`, `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -6057,7 +6057,7 @@ The occupants of a room.
 - Kind: request
 - Reply: `list<`[`Occupant`](#type-occupant)`>`
 - Since: 0.18.0-alpha1
-- Hosts: `desktop`, `web`
+- Hosts: `desktop`, `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -6904,7 +6904,7 @@ Whether a chat (or a room, by its bare JID) is encrypted, whether that is the us
 - Kind: request
 - Reply: [`OmemoChatState`](#type-omemochatstate)
 - Since: 1.0.0-beta2
-- Hosts: `web`
+- Hosts: `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -6962,7 +6962,7 @@ Delete the keys, sessions and trust rows of every device of a JID that no device
 - Kind: request
 - Reply: `int`
 - Since: 0.9.9-alpha7
-- Hosts: `web`
+- Hosts: `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -7006,7 +7006,7 @@ Every identity our account has published, read from the server now: each device 
 - Kind: request
 - Reply: `list<`[`OmemoOwnDevice`](#type-omemoowndevice)`>`
 - Since: 1.0.0-beta2
-- Hosts: none
+- Hosts: `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -7075,7 +7075,7 @@ What OMEMO can do in a room: whether it can be used and why not, whether it is o
 - Kind: request
 - Reply: [`OmemoRoomStatus`](#type-omemoroomstatus)
 - Since: 1.0.0-beta2
-- Hosts: `web`
+- Hosts: `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -7179,7 +7179,7 @@ Wipe one of our published identities: take the device off our device list and de
 - Kind: request
 - Reply: [`OmemoWipe`](#type-omemowipe)
 - Since: 1.0.0-beta2
-- Hosts: none
+- Hosts: `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -9378,7 +9378,7 @@ The active tag's id (`all` until one is chosen). This device's choice, kept in t
 - Kind: request
 - Reply: `string`
 - Since: 1.0.0-beta2
-- Hosts: `web`
+- Hosts: `swift`, `web`
 
 No arguments.
 
@@ -9389,7 +9389,7 @@ Every tag in the order a host draws them: the three built-in ones first, then th
 - Kind: request
 - Reply: `list<`[`Tag`](#type-tag)`>`
 - Since: 1.0.0-beta2
-- Hosts: `web`
+- Hosts: `swift`, `web`
 
 No arguments.
 
@@ -9400,7 +9400,7 @@ The chats one tag shows, over every account's chat list (`chatlist get`) or one 
 - Kind: request
 - Reply: `list<`[`TagMatch`](#type-tagmatch)`>`
 - Since: 1.0.0-beta2
-- Hosts: `web`
+- Hosts: `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -9416,7 +9416,7 @@ Remove a custom tag; the active tag falls back to `all` when it was this one. Re
 - Kind: request
 - Reply: `string`
 - Since: 1.0.0-beta2
-- Hosts: `web`
+- Hosts: `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -9429,7 +9429,7 @@ Make a tag the active one on this device; `<Changed>` says so. Fails on an id th
 - Kind: request
 - Reply: `string`
 - Since: 1.0.0-beta2
-- Hosts: `web`
+- Hosts: `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -9442,7 +9442,7 @@ Make a custom tag (no id) or change one (its id): its name and its filters, whol
 - Kind: request
 - Reply: [`Tag`](#type-tag)
 - Since: 1.0.0-beta2
-- Hosts: `web`
+- Hosts: `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -9707,7 +9707,7 @@ The cameras the media backend sees.
 - Kind: request
 - Reply: `list<`[`CameraDevice`](#type-cameradevice)`>`
 - Since: 0.18.0-alpha1
-- Hosts: `desktop`, `web`
+- Hosts: `desktop`, `swift`, `web`
 
 No arguments.
 
@@ -9718,7 +9718,7 @@ The preferred camera id, empty for the backend's pick.
 - Kind: request
 - Reply: `string`
 - Since: 0.18.0-alpha1
-- Hosts: `desktop`, `web`
+- Hosts: `desktop`, `swift`, `web`
 
 No arguments.
 
@@ -9729,7 +9729,7 @@ Persist the preferred camera and move every live video call to it.
 - Kind: request
 - Reply: `string`
 - Since: 0.18.0-alpha1
-- Hosts: `desktop`, `web`
+- Hosts: `desktop`, `swift`, `web`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
