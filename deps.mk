@@ -477,11 +477,11 @@ $(EXT_DIR)/rtc/rtc.so: $(RTC_TCL_SRC)/CMakeLists.txt $(RTC_TCL_SRCS) $(RTC_PREFI
 	    -DRTC_TCL_INCLUDE_DIR=$(TCL9_INCLUDE) -DRTC_TCL_STUB_LIBRARY=$(TCL9_STUB) \
 	    -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON '-DCMAKE_INSTALL_RPATH=$$ORIGIN'
 	$(RTC_CMAKE_ENV) $(NINJA) -C $(MEDIA_BUILD)/rtc -j $(JOBS) rtc_tcl
-	touch $@
 	mkdir -p $(EXT_DIR)/rtc
 	rm -f $(EXT_DIR)/rtc/libdatachannel.so*
 	cp -a $(RTC_PREFIX)/lib/libdatachannel.so* $(EXT_DIR)/rtc/
 	cp $(MEDIA_BUILD)/rtc/tcl/rtc.so $(MEDIA_BUILD)/rtc/tcl/pkgIndex.tcl $(EXT_DIR)/rtc/
+	touch $@
 
 ## rtcma: the `rtcma` Tcl 9 extension (rtc-ma, Opus bundled) -> ext-tcl9/rtcma/
 ##   Also links libdatachannel, so its RUNPATH is $ORIGIN/../rtc.
@@ -502,9 +502,9 @@ $(EXT_DIR)/rtcma/rtcma.so: $(RTCMA_SRC)/CMakeLists.txt $(RTCMA_SRCS) $(OPUS_SRC)
 	    -DRTCMA_TCL_INCLUDE_DIR=$(TCL9_INCLUDE) -DRTCMA_TCL_STUB_LIBRARY=$(TCL9_STUB) \
 	    -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON '-DCMAKE_INSTALL_RPATH=$$ORIGIN/../rtc'
 	$(RTC_CMAKE_ENV) $(NINJA) -C $(MEDIA_BUILD)/rtcma -j $(JOBS) rtcma_tcl
-	touch $@
 	mkdir -p $(EXT_DIR)/rtcma
 	cp $(MEDIA_BUILD)/rtcma/tcl/rtcma.so $(MEDIA_BUILD)/rtcma/tcl/pkgIndex.tcl $(EXT_DIR)/rtcma/
+	touch $@
 
 ## rtcmv: the `rtcmv` Tcl 9 extension (rtc-mv, libvpx bundled) -> ext-tcl9/rtcmv/
 ##   VP8 video to go with rtcma's audio: camera (V4L2) -> encode -> RTP, and
@@ -529,9 +529,9 @@ $(EXT_DIR)/rtcmv/rtcmv.so: $(RTCMV_SRC)/CMakeLists.txt $(RTCMV_SRCS) $(VPX_SRC)/
 	    -DRTCMV_TCL_INCLUDE_DIR=$(TCL9_INCLUDE) -DRTCMV_TCL_STUB_LIBRARY=$(TCL9_STUB) \
 	    -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON '-DCMAKE_INSTALL_RPATH=$$ORIGIN/../rtc'
 	$(RTC_CMAKE_ENV) $(NINJA) -C $(MEDIA_BUILD)/rtcmv -j $(JOBS) rtcmv_tcl
-	touch $@
 	mkdir -p $(EXT_DIR)/rtcmv
 	cp $(MEDIA_BUILD)/rtcmv/tcl/rtcmv.so $(MEDIA_BUILD)/rtcmv/tcl/pkgIndex.tcl $(EXT_DIR)/rtcmv/
+	touch $@
 
 ## sqlite3: the `sqlite3` Tcl package, SQLCipher over LibreSSL -> ext-tcl9/sqlite3/
 ##   Tcl owns SQLite (the user's ruling, 2026-09-29; LOCALSTORE.md §2): the

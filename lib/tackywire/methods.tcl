@@ -138,6 +138,10 @@ namespace eval ::tacky::wire {
             set_blind_trust set_device_label set_enabled set_mode trust
             trust_list wipe_own_device wipe_own_devices
         }
+        otr {
+            end fingerprint forget pull resources smp_abort smp_answer
+            smp_start start state verify
+        }
         polls {
             close send vote
         }

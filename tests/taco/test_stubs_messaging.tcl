@@ -1,7 +1,8 @@
 # The messaging features reserved in the wire API at 0.9.9-alpha6 and not
 # implemented yet (lib/taco/modules/reserved.tcl): ephemeral messages
 # (XEP-0466), spam reporting (XEP-0377), location (XEP-0080), contact cards,
-# polls and WebXDC (XEP-0491). Each such method answers one
+# polls, WebXDC (XEP-0491) and OTR v3 secret chats (module otr; the
+# implementation is on branch otr-v3-secret-chats). Each such method answers one
 # error and does nothing else; the reserved arguments of `message send`
 # (XEP-0513 mention fields) are accepted and ignored.
 package require tcltest
@@ -32,7 +33,18 @@ set ::sm_calls [list \
     {polls close} {-jid alice@example.com -id p1} [sm_reserved "polls close" urn:libtacky:poll:0] \
     {webxdc send_app} {-jid alice@example.com -path /tmp/app.xdc} [sm_reserved "webxdc send_app" XEP-0491] \
     {webxdc send_update} {-jid alice@example.com -app_id m1 -payload {{"a":1}}} [sm_reserved "webxdc send_update" XEP-0491] \
-    {webxdc updates} {-jid alice@example.com -app_id m1 -since 0} [sm_reserved "webxdc updates" XEP-0491]]
+    {webxdc updates} {-jid alice@example.com -app_id m1 -since 0} [sm_reserved "webxdc updates" XEP-0491] \
+    {otr start} {-jid alice@example.com/phone} [sm_reserved "otr start" "OTR v3 secret chats"] \
+    {otr end} {-jid alice@example.com/phone} [sm_reserved "otr end" "OTR v3 secret chats"] \
+    {otr forget} {-jid alice@example.com/phone} [sm_reserved "otr forget" "OTR v3 secret chats"] \
+    {otr state} {-jid alice@example.com/phone} [sm_reserved "otr state" "OTR v3 secret chats"] \
+    {otr fingerprint} {} [sm_reserved "otr fingerprint" "OTR v3 secret chats"] \
+    {otr verify} {-jid alice@example.com/phone -value 1} [sm_reserved "otr verify" "OTR v3 secret chats"] \
+    {otr smp_start} {-jid alice@example.com/phone -secret s3cret -question {Our first city?}} [sm_reserved "otr smp_start" "OTR v3 secret chats"] \
+    {otr smp_answer} {-jid alice@example.com/phone -secret s3cret} [sm_reserved "otr smp_answer" "OTR v3 secret chats"] \
+    {otr smp_abort} {-jid alice@example.com/phone} [sm_reserved "otr smp_abort" "OTR v3 secret chats"] \
+    {otr resources} {-jid alice@example.com} [sm_reserved "otr resources" "OTR v3 secret chats"] \
+    {otr pull} {-event State -jid alice@example.com/phone} [sm_reserved "otr pull" "OTR v3 secret chats"]]
 
 proc sm_latest {jid} {
     dict get [$::_client message messagestore get latest $jid] messages
@@ -47,7 +59,7 @@ test stubs-every-reserved-method-raises-the-reserved-error \
             if {$code != 1 || $err ne $want} { lappend bad [list $call $code $err] }
         }
         list [expr {[llength $::sm_calls] / 3}] $bad
-    } -result {14 {}}
+    } -result {25 {}}
 
 test stubs-a-tokened-call-answers-the-error-on-onerror-and-never-the-command \
     {with -command and -onerror, as tackywire calls a request, the error reaches -onerror and -command never runs} \
@@ -59,10 +71,10 @@ test stubs-a-tokened-call-answers-the-error-on-onerror-and-never-the-command \
                 -onerror [list apply {{w m} { lappend ::sm_got [expr {$m eq $w}] }} $want]
         }
         list [llength $::sm_got] [lsort -unique $::sm_got]
-    } -result {14 1}
+    } -result {25 1}
 
 test stubs-reserved-calls-send-store-and-advertise-nothing \
-    {the reserved calls write no stanza, store no row, and leave what caps advertises unchanged} \
+    {the reserved calls write no stanza, store no row (a secret chat's full JID included), and leave what caps advertises unchanged} \
     {*}$common -body {
         $::_client conn configure -bound-jid user@test.example.com/res
         $::_client conn fire_ready 0
@@ -73,17 +85,18 @@ test stubs-reserved-calls-send-store-and-advertise-nothing \
         }
         list [expr {[llength [$::_client conn get_written]] - $n}] \
             [llength [sm_latest alice@example.com]] \
+            [llength [sm_latest alice@example.com/phone]] \
             [expr {[dict get [$::_client caps own] features] eq $before}]
-    } -result {0 0 1}
+    } -result {0 0 0 1}
 
 test stubs-no-reserved-feature-is-advertised \
-    {our disco features name none of the reserved protocols: ephemeral, explicit or room mentions, link metadata, location, reporting, WebXDC, Tacky's own poll, pins and contact namespaces} \
+    {our disco features name none of the reserved protocols: ephemeral, explicit or room mentions, link metadata, location, reporting, WebXDC, Tacky's own poll, pins and contact namespaces, OTR} \
     {*}$common -body {
         set hits {}
         foreach f [dict get [$::_client caps own] features] {
             foreach pat {*ephemeral* *mention* *mmn* *link-metadata* *geoloc*
                          *reporting* *webxdc* urn:libtacky:poll* urn:libtacky:pins*
-                         urn:libtacky:contact*} {
+                         urn:libtacky:contact* *otr*} {
                 if {[string match $pat $f]} { lappend hits $f }
             }
         }
@@ -124,6 +137,8 @@ test stubs-a-wire-frame-gets-the-reserved-error-on-its-token \
         ::tacky::wire::dispatch {["polls","send",{"acc":"u@example.com","jid":"a@example.com","question":"q","options":["x","y"],"multiple":false},"t1"]}
         ::tacky::wire::dispatch {["webxdc","updates",{"acc":"u@example.com","jid":"a@example.com","app_id":"m1"},"t2"]}
         ::tacky::wire::dispatch {["blocking","report",{"acc":"u@example.com","jid":"s@example.com","reason":"abuse"},"t3"]}
+        ::tacky::wire::dispatch {["otr","smp_start",{"acc":"u@example.com","jid":"a@example.com/phone","secret":"s","question":"q"},"t4"]}
+        ::tacky::wire::dispatch {["otr","state",{"acc":"u@example.com","jid":"a@example.com/phone"},"t5"]}
         update
         lmap f $::smFrames {
             set d [::json::json2dict $f]
@@ -133,4 +148,6 @@ test stubs-a-wire-frame-gets-the-reserved-error-on-its-token \
     } -result [list \
         [list error t1 [sm_reserved "polls send" urn:libtacky:poll:0]] \
         [list error t2 [sm_reserved "webxdc updates" XEP-0491]] \
-        [list error t3 [sm_reserved "blocking report" XEP-0377]]]
+        [list error t3 [sm_reserved "blocking report" XEP-0377]] \
+        [list error t4 [sm_reserved "otr smp_start" "OTR v3 secret chats"]] \
+        [list error t5 [sm_reserved "otr state" "OTR v3 secret chats"]]]

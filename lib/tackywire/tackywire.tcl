@@ -282,6 +282,8 @@ snit::type ::tacky::wire::jsonify_type {
         stickers/packs          {list sticker_pack}
         autotrust/enabled       bool
         stories/list            {list story}
+        otr/state               {dict {}}
+        otr/resources           list
         chats/pin_message       {list pinned_message}
         chats/unpin_message     {list pinned_message}
         chats/pinned_messages   {list pinned_message}
