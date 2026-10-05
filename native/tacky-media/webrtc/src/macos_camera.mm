@@ -145,7 +145,8 @@ AVCaptureDeviceFormat* PickFormat(AVCaptureDevice* device, int width, int height
 
 // The sample-buffer delegate. It holds the sink as an atomic: Close() clears
 // it before the session stops, so a frame already on the queue is dropped
-// rather than delivered to something that is going away.
+// rather than delivered to something that is going away, and then drains the
+// queue so that a frame already past the check has been delivered.
 @interface TackyCameraDelegate : NSObject <AVCaptureVideoDataOutputSampleBufferDelegate>
 - (instancetype)initWithSink:(webrtc::VideoSinkInterface<webrtc::VideoFrame>*)sink;
 - (void)detach;
@@ -362,6 +363,7 @@ bool MacCamera::Open(const std::string& device_id, int width, int height, int fp
         session_ = (__bridge_retained void*)session;
         output_ = (__bridge_retained void*)output;
         delegate_ = (__bridge_retained void*)delegate;
+        queue_ = (__bridge_retained void*)queue;
         device_id_ = device.uniqueID.UTF8String;
     }
     return true;
@@ -371,17 +373,28 @@ void MacCamera::Close() {
     if (session_ == nullptr) return;
     @autoreleasepool {
         // Order matters: the sink is dropped first, then the delegate, then
-        // the session stops. Whatever is already on the capture queue finds a
-        // null sink and returns.
+        // the session stops. A callback that starts after detach finds a null
+        // sink and returns.
         AVCaptureSession* session = (__bridge_transfer AVCaptureSession*)session_;
         AVCaptureVideoDataOutput* output = (__bridge_transfer AVCaptureVideoDataOutput*)output_;
         TackyCameraDelegate* delegate = (__bridge_transfer TackyCameraDelegate*)delegate_;
+        dispatch_queue_t queue = (__bridge_transfer dispatch_queue_t)queue_;
         session_ = nullptr;
         output_ = nullptr;
         delegate_ = nullptr;
+        queue_ = nullptr;
         [delegate detach];
         [output setSampleBufferDelegate:nil queue:nil];
         [session stopRunning];
+        // But one that loaded the sink just before detach is still copying
+        // its frame and will call sink->OnFrame after it. The sink is the
+        // CameraSource, which VideoCloseAll destroys the moment Close
+        // returns, so that call would be into freed memory (review
+        // 2026-10-05 H1). The queue is serial: an empty block on it runs
+        // only once every callback queued before it has returned, so after
+        // this nothing can touch the sink again. Close runs on the Tcl
+        // thread, never on this queue, so the wait cannot deadlock.
+        if (queue != nil) dispatch_sync(queue, ^{});
     }
     device_id_.clear();
 }
