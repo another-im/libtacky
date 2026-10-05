@@ -213,6 +213,7 @@ static void reasm_emit(RtcmvReasm *r)
 {
     const uint16_t next = r->next_seq;
     const int complete = !r->overflow && r->len > 0;
+    const int overflow = r->overflow;
     if (!r->overflow && r->len > 0 && r->sink.emit_frame) {
         /* RFC 7741 6.1: bit 0 of the first payload octet is the inverse
          * key-frame flag (0 => key frame). */
@@ -224,6 +225,17 @@ static void reasm_emit(RtcmvReasm *r)
     if (complete) {
         r->have_prev = 1;
         r->prev_next = next;
+    } else if (overflow) {
+        /* A frame over the cap is a lost frame like any other: the
+         * interframes after it reference it, and the reset above cleared
+         * have_prev, so the gap check at the next start can't catch it.
+         * Asking here shuts the receiver's gate until a keyframe is
+         * admitted and sends the PLI; without it they decode against a
+         * stale reference, silently, until the sender's next keyframe. */
+        RTCMV_WARN("frame ts=%u over the %d-byte reassembly cap: dropped",
+                   r->ts, RTCMV_REASM_MAX_FRAME);
+        r->stats.frames_abandoned++;
+        reasm_req_key(r);
     }
 }
 

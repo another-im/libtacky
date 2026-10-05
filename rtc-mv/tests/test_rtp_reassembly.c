@@ -72,6 +72,74 @@ static void feed(RtcmvReasm *r, const Pkt *p)
     rtcmv_reasm_push(r, &v);
 }
 
+/* The receiver's keyframe gate in front of the capture sink, wired the
+ * way rtcmv_receiver.c wires it: a keyframe request shuts it, an
+ * admitted keyframe opens it, and interframes meanwhile are dropped. */
+static atomic_int g_need_key;
+static int        g_gate_drops;
+
+static void on_frame_gated(const uint8_t *f, size_t n, int kf, uint32_t ts,
+                           void *ud)
+{
+    if (!rtcmv_kfgate_admit(&g_need_key, kf)) { g_gate_drops++; return; }
+    if (kf) rtcmv_kfgate_on_admit_keyframe(&g_need_key);
+    on_frame(f, n, kf, ts, ud);
+}
+static void on_keyreq_gated(void *ud)
+{
+    rtcmv_kfgate_on_loss(&g_need_key);
+    on_keyreq(ud);
+}
+
+static RtcmvReasm *gated_reasm(void)
+{
+    atomic_store(&g_need_key, 1);
+    g_gate_drops = 0;
+    RtcmvReasmSink s = { on_frame_gated, on_keyreq_gated, NULL };
+    return rtcmv_reasm_new(&s);
+}
+
+/* Push one frame of RTCMV_REASM_MAX_FRAME + ~2400 bytes, timestamp ts,
+ * sequence numbers from *seq on; returns with *seq past it. */
+static void feed_oversized(RtcmvReasm *r, uint16_t *seq, uint32_t ts,
+                           int keyframe)
+{
+    static uint8_t pay[1200 + 1];
+    uint8_t pkt[12 + sizeof(pay)];
+    const int n = RTCMV_REASM_MAX_FRAME / 1200 + 2;
+    for (int i = 0; i < n; i++) {
+        const uint16_t q = (*seq)++;
+        memset(pkt, 0, 12);
+        pkt[0] = 0x80;
+        pkt[1] = (uint8_t)((i == n - 1 ? 0x80 : 0) | 96);
+        pkt[2] = (uint8_t)(q >> 8); pkt[3] = (uint8_t)q;
+        pkt[4] = (uint8_t)(ts >> 24); pkt[5] = (uint8_t)(ts >> 16);
+        pkt[6] = (uint8_t)(ts >> 8);  pkt[7] = (uint8_t)ts;
+        pkt[11] = 9;                                 /* ssrc 9 */
+        pay[0] = i == 0 ? 0x10 : 0x00;               /* S on the first */
+        memset(pay + 1, 0x42, sizeof(pay) - 1);
+        /* first VP8 payload octet: bit 0 is the inverse keyframe flag */
+        pay[1] = keyframe ? 0x40 : 0x41;
+        memcpy(pkt + 12, pay, sizeof(pay));
+        RtcmvRtpView v;
+        assert(rtcmv_rtp_parse(pkt, sizeof(pkt), &v) == 0);
+        rtcmv_reasm_push(r, &v);
+    }
+}
+
+/* Packetize a frame of n bytes and push every packet. */
+static void feed_frame(RtcmvReasm *r, uint16_t *seq, uint32_t ts,
+                       size_t n, int keyframe)
+{
+    static uint8_t f[4000];
+    assert(n <= sizeof(f));
+    make_frame(f, n, keyframe);
+    g_npkts = 0;
+    rtcmv_rtp_packetize(f, n, keyframe, 9, 96, seq, ts, 1000, on_pkt, NULL);
+    for (int i = 0; i < g_npkts; i++) feed(r, &g_pkts[i]);
+}
+
+
 int main(void)
 {
     rtcmvInitLogger(RTCMV_LOG_NONE, NULL);
@@ -263,35 +331,40 @@ int main(void)
     {
         sink_reset();
         RtcmvReasm *r = fresh_reasm();
-        static uint8_t pay[1200 + 1];
-        uint8_t pkt[12 + sizeof(pay)];
-        const int n = RTCMV_REASM_MAX_FRAME / 1200 + 2;
-        for (int i = 0; i < n; i++) {
-            const uint16_t q = (uint16_t)(7000 + i);
-            memset(pkt, 0, 12);
-            pkt[0] = 0x80;
-            pkt[1] = (uint8_t)((i == n - 1 ? 0x80 : 0) | 96);
-            pkt[2] = (uint8_t)(q >> 8); pkt[3] = (uint8_t)q;
-            pkt[7] = 1;                              /* ts 1 */
-            pkt[11] = 9;                             /* ssrc 9 */
-            pay[0] = i == 0 ? 0x10 : 0x00;           /* S on the first */
-            memset(pay + 1, 0x42, sizeof(pay) - 1);
-            memcpy(pkt + 12, pay, sizeof(pay));
-            RtcmvRtpView v;
-            assert(rtcmv_rtp_parse(pkt, sizeof(pkt), &v) == 0);
-            rtcmv_reasm_push(r, &v);
-        }
+        uint16_t s = 7000;
+        feed_oversized(r, &s, 1, 1);
         assert(g_frames == 0);
+        assert(g_keyreq == 1);           /* the drop asks for a keyframe */
+        RtcmvReasmStats st;
+        rtcmv_reasm_stats(r, &st);
+        assert(st.frames_abandoned == 1 && st.keyframe_requests == 1);
         /* The next frame starts clean. */
-        static uint8_t f[2000];
-        make_frame(f, sizeof(f), 1);
-        uint16_t s = (uint16_t)(7000 + n);
-        g_npkts = 0;
-        rtcmv_rtp_packetize(f, sizeof(f), 1, 9, 96, &s, 2, 1000, on_pkt, NULL);
-        for (int i = 0; i < g_npkts; i++) feed(r, &g_pkts[i]);
-        assert(g_frames == 1 && g_len == sizeof(f) && g_keyframe == 1);
+        feed_frame(r, &s, 2, 2000, 1);
+        assert(g_frames == 1 && g_len == 2000 && g_keyframe == 1);
         rtcmv_reasm_free(r);
         printf("oversized frame: dropped, the next one comes through\n");
+    }
+
+    /* -- an oversized frame shuts the gate: the interframes after it
+     *    reference it and must not be decoded until a keyframe -------- */
+    {
+        sink_reset();
+        RtcmvReasm *r = gated_reasm();
+        uint16_t s = 20000;
+        feed_frame(r, &s, 100, 3000, 1);         /* opens the gate      */
+        feed_frame(r, &s, 200, 1500, 0);         /* decodes against it  */
+        assert(g_frames == 2 && g_keyreq == 0 && g_gate_drops == 0);
+        feed_oversized(r, &s, 300, 1);           /* the big keyframe    */
+        assert(g_frames == 2);
+        assert(g_keyreq == 1);
+        feed_frame(r, &s, 400, 1500, 0);         /* refers to the lost one */
+        assert(g_frames == 2 && g_gate_drops == 1);
+        feed_frame(r, &s, 500, 3000, 1);         /* a keyframe reopens  */
+        feed_frame(r, &s, 600, 1500, 0);
+        assert(g_frames == 4 && g_keyframe == 0 && g_gate_drops == 1);
+        assert(g_keyreq == 1);
+        rtcmv_reasm_free(r);
+        printf("oversized frame: keyframe requested, interframes gated\n");
     }
 
     /* An MTU larger than a packet can hold is clamped to it: the packet
