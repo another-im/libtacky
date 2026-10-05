@@ -93,6 +93,12 @@ proc ::tacky::media::another_rtc::Open {args} {
     if {[dict exists $args -frame-dir]} {
         set FrameDir [dict get $args -frame-dir]
     }
+    # Streams a crashed run left in the directory refuse connections: rtc-mv
+    # clears those before this run opens its own (the backend's job, not
+    # taco's, since 2026-10-05; the webrtc backend sweeps its own likewise).
+    if {$FrameDir ne "" && [Have video]} {
+        ::another_rtc::video::stream::sweep $FrameDir
+    }
     return
 }
 

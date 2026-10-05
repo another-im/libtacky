@@ -18,6 +18,10 @@
 #include "rtc_base/event.h"
 #include "rtc_base/logging.h"
 
+extern "C" {
+#include "framestream.h"
+}
+
 #include <functional>
 
 namespace tackywebrtc {
@@ -676,6 +680,10 @@ int OpOpen(Tcl_Interp* ip, int objc, Tcl_Obj* const objv[]) {
     Backend* b = B();
     b->frame_dir = Opt(objc, objv, 2, "-frame-dir");
     if (b->open) return TCL_OK;
+    // Streams a crashed run left in the frame directory refuse connections:
+    // gone before this run opens its own (the backend's, as the directory's
+    // streams are; taco only makes the directory).
+    if (!b->frame_dir.empty()) tfs_stream_sweep(b->frame_dir.c_str());
     b->network = Thread::CreateWithSocketServer();
     b->worker = Thread::Create();
     b->signaling = Thread::Create();

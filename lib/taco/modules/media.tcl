@@ -78,17 +78,14 @@ snit::type taco_media {
         $self Open
     }
 
-    # Streams a crashed run left behind refuse connections; rtcmv clears
-    # those. A build without it (the browser, or one on the lib/stubs
-    # stand-in, which provides the package but refuses every command) has no
-    # streams to clear.
+    # The directory the backend opens its video frame streams in. Clearing
+    # the streams a crashed run left there is the backend's own, when it
+    # opens (webrtc's OpOpen, the another-rtc adapter's Open): taco knows
+    # neither backend's streams.
     method PrepareFrameDir {} {
         set dir $options(-frame-dir)
         if {$dir eq ""} return
         appdirs_mkprivate $dir
-        if {[::tacky::media::another_rtc::Have video]} {
-            ::another_rtc::video::stream::sweep $dir
-        }
     }
 
     tackymethod backend {args} {
