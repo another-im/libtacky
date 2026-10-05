@@ -18,7 +18,7 @@ Opus or libvpx itself.
   `MEDIA_BACKEND=another-rtc`, beside its bundled libwebrtc one ("From
   libtacky"). Until v0.2 those bindings were this repository's `ext/`.
 
-Release 0.2.0 (tag `v0.2.0`, what libtacky pins its submodule to): C alone,
+Release 0.3.0 (tag `v0.3.0`, what libtacky pins its submodule to; ABI 1.1): C alone,
 no Tcl anywhere. The C ABI
 is versioned apart, 1.1 (`ANOTHER_RTC_ABI_MAJOR.MINOR`, the soname's
 major): a program built against 1.y runs on any 1.z with z >= y, whatever
