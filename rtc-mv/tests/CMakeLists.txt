@@ -29,6 +29,11 @@ _rtcmv_add_test(test_convert        TIMEOUT 10)
 _rtcmv_add_test(test_kf_throttle    TIMEOUT 10)
 _rtcmv_add_test(test_kf_gate        TIMEOUT 10)
 _rtcmv_add_test(test_pt_filter      TIMEOUT 10)
+if(NOT WIN32)
+  # socket, bind, chmod, link, listen, pipe, send and poll refusing, interposed.
+  _rtcmv_add_test(test_stream_errors TIMEOUT 20)
+  target_link_libraries(test_stream_errors PRIVATE ${CMAKE_DL_LIBS})
+endif()
 _rtcmv_add_test(test_fuzz           TIMEOUT 60)
 target_link_libraries(test_fuzz PRIVATE pthread)
 
@@ -71,6 +76,7 @@ if(NOT RTCMV_CORE_ONLY)
   _rtcmv_add_test(test_rtcp_feedback   TIMEOUT 60)
   # Camera size switch, detach/attach and a PLI across destroy.
   _rtcmv_add_test(test_sender_lifecycle TIMEOUT 60)
+  _rtcmv_add_test(test_reg             TIMEOUT 10)
 
   if(RTCMV_BUILD_TCL)
     find_program(RTCMV_TCLSH NAMES tclsh9.0 tclsh)
