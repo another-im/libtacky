@@ -66,6 +66,20 @@
     </implements>
     <implements>
       <xmpp:SupportedXep>
+        <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0048.html"/>
+        <xmpp:status>complete</xmpp:status>
+        <xmpp:note>Bookmarks</xmpp:note>
+      </xmpp:SupportedXep>
+    </implements>
+    <implements>
+      <xmpp:SupportedXep>
+        <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0049.html"/>
+        <xmpp:status>complete</xmpp:status>
+        <xmpp:note>Private XML Storage</xmpp:note>
+      </xmpp:SupportedXep>
+    </implements>
+    <implements>
+      <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0050.html"/>
         <xmpp:status>complete</xmpp:status>
         <xmpp:note>Ad-Hoc Commands</xmpp:note>
@@ -297,6 +311,13 @@
     </implements>
     <implements>
       <xmpp:SupportedXep>
+        <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0202.html"/>
+        <xmpp:status>complete</xmpp:status>
+        <xmpp:note>Entity Time</xmpp:note>
+      </xmpp:SupportedXep>
+    </implements>
+    <implements>
+      <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0203.html"/>
         <xmpp:status>partial</xmpp:status>
         <xmpp:note>Delayed Delivery</xmpp:note>
@@ -342,6 +363,20 @@
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0234.html"/>
         <xmpp:status>complete</xmpp:status>
         <xmpp:note>Jingle File Transfer</xmpp:note>
+      </xmpp:SupportedXep>
+    </implements>
+    <implements>
+      <xmpp:SupportedXep>
+        <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0237.html"/>
+        <xmpp:status>complete</xmpp:status>
+        <xmpp:note>Roster Versioning</xmpp:note>
+      </xmpp:SupportedXep>
+    </implements>
+    <implements>
+      <xmpp:SupportedXep>
+        <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0245.html"/>
+        <xmpp:status>complete</xmpp:status>
+        <xmpp:note>The /me Command</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
     <implements>
@@ -746,6 +781,13 @@
     </implements>
     <implements>
       <xmpp:SupportedXep>
+        <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0445.html"/>
+        <xmpp:status>complete</xmpp:status>
+        <xmpp:note>Pre-Authenticated In-Band Registration</xmpp:note>
+      </xmpp:SupportedXep>
+    </implements>
+    <implements>
+      <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0446.html"/>
         <xmpp:status>complete</xmpp:status>
         <xmpp:note>File Metadata</xmpp:note>
@@ -798,6 +840,13 @@
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0454.html"/>
         <xmpp:status>partial</xmpp:status>
         <xmpp:note>OMEMO Media Sharing</xmpp:note>
+      </xmpp:SupportedXep>
+    </implements>
+    <implements>
+      <xmpp:SupportedXep>
+        <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0455.html"/>
+        <xmpp:status>complete</xmpp:status>
+        <xmpp:note>Service Outage Status</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
     <implements>
