@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The per-file line coverage table of nanortc's own C, from gcov's output.
+"""The per-file line coverage table of fartc's own C, from gcov's output.
 
     python3 tools/coverage-report.py [--root DIR] [--all] GCOV_TXT...
 

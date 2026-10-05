@@ -1,4 +1,4 @@
-# nanortc
+# fartc (fucking awesome rtc)
 
 The in-process media stack of libtacky: calls and direct files over
 [libdatachannel](https://libdatachannel.org/) (ICE, DTLS-SRTP, SCTP), with
@@ -6,10 +6,10 @@ an audio engine of our own (miniaudio, Opus, a jitter buffer) and a video
 engine of our own (V4L2 camera, VP8 over libvpx, a frame stream the front
 end reads), each bound to Tcl 9.
 
-nanortc is libtacky's **optional native media backend**, chosen at build time
-with `MEDIA_BACKEND=nanortc`. The alternative is the **bundled webrtc
+fartc is libtacky's **optional native media backend**, chosen at build time
+with `MEDIA_BACKEND=fartc`. The alternative is the **bundled webrtc
 backend** (libwebrtc whole, from a pinned prebuilt, in libtacky's
-`tacky-media/webrtc`), which stays in libtacky; libtacky builds nanortc
+`tacky-media/webrtc`), which stays in libtacky; libtacky builds fartc
 through this repository's Makefile and loads the three extensions below
 through `lib/tackymedia/media_datachannel.tcl`, unchanged.
 
@@ -53,8 +53,8 @@ is linked statically into `rtcma.so` and libvpx into `rtcmv.so`.
 plog, json). A fresh clone:
 
 ```sh
-git clone <nanortc>
-git -C nanortc submodule update --init --recursive --depth 1
+git clone <fartc>
+git -C fartc submodule update --init --recursive --depth 1
 ```
 
 The build never writes into it: `make` hard-links it into
@@ -70,7 +70,7 @@ a peer's first flight arriving during that handshake failed it at once
 
 Every `patches/libdatachannel-*.patch` is applied, in name order, to the
 hard-linked copy (`patch` replaces a file rather than writing through the
-link). The stamp `BUILD_DIR/libdatachannel-src/.nanortc-patched` is made
+link). The stamp `BUILD_DIR/libdatachannel-src/.fartc-patched` is made
 only once every patch applied, so a failed or partial patch leaves nothing
 make would take as up to date; a new or changed patch rebuilds the copy and
 starts libdatachannel's cmake trees afresh.
@@ -148,10 +148,10 @@ that reaches `ExternalProject` sub-builds.
 
 ### From libtacky
 
-libtacky's build calls, with `MEDIA_BACKEND=nanortc`,
+libtacky's build calls, with `MEDIA_BACKEND=fartc`,
 
 ```sh
-make -C <nanortc> tcl-ext EXT_DIR=<libtacky>/ext-tcl9 BUILD_DIR=<its media build tree> \
+make -C <fartc> tcl-ext EXT_DIR=<libtacky>/ext-tcl9 BUILD_DIR=<its media build tree> \
      DL_DIR=<its download dir> LIBRESSL_PREFIX=<its LibreSSL prefix> \
      TCL9_INCLUDE=… TCL9_STUB=… JOBS=…
 ```

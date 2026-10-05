@@ -1,4 +1,4 @@
-# nanortc -- the in-process media stack: libdatachannel (patched, shared),
+# fartc -- the in-process media stack: libdatachannel (patched, shared),
 # Opus and libvpx (fetched by checksum, bundled statically), the audio engine
 # rtc-ma, the video engine rtc-mv and the libdatachannel Tcl binding tcl/,
 # built into three Tcl 9 extensions:
@@ -9,17 +9,17 @@
 #
 # rtc.so's RUNPATH is $ORIGIN and rtcma.so's and rtcmv.so's $ORIGIN/../rtc,
 # so the three directories load from wherever EXT_DIR ends up. libtacky
-# builds them through this file when MEDIA_BACKEND=nanortc (README.md).
+# builds them through this file when MEDIA_BACKEND=fartc (README.md).
 #
 #   make help        the goals and the variables
 
-NANORTC_DIR   := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
+FARTC_DIR   := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 
 # ---- what a caller sets --------------------------------------------------
 # Every tree is a `?=` a caller may move, made absolute here: cmake and the
 # copy steps run in other directories, and make matches a prerequisite to a
 # rule by its text.
-BUILD_DIR     ?= $(NANORTC_DIR)/_build
+BUILD_DIR     ?= $(FARTC_DIR)/_build
 override BUILD_DIR := $(abspath $(BUILD_DIR))
 EXT_DIR       ?= $(BUILD_DIR)/ext
 override EXT_DIR := $(abspath $(EXT_DIR))
@@ -51,7 +51,7 @@ OFFLINE       ?= $(TCL_OFFLINE)
 # ---- the pinned sources --------------------------------------------------
 # libdatachannel is the submodule third_party/libdatachannel (v0.24.3);
 # Opus and libvpx are release tarballs, fetched by version and checksum.
-LIBDC_SRC     := $(NANORTC_DIR)/third_party/libdatachannel
+LIBDC_SRC     := $(FARTC_DIR)/third_party/libdatachannel
 OPUS_VER      := 1.6.1
 OPUS_URL      := https://downloads.xiph.org/releases/opus/opus-$(OPUS_VER).tar.gz
 OPUS_TAR      := $(DL_DIR)/opus-$(OPUS_VER).tar.gz
@@ -65,15 +65,15 @@ VPX_SHA256    := 26fcd3db88045dee380e581862a6ef106f49b74b6396ee95c2993a260b4636a
 VPX_TARGET    ?= $(if $(shell command -v nasm yasm 2>/dev/null),,generic-gnu)
 
 # ---- our sources ---------------------------------------------------------
-RTC_TCL_SRC   := $(NANORTC_DIR)/tcl
-RTCMA_SRC     := $(NANORTC_DIR)/rtc-ma
-RTCMV_SRC     := $(NANORTC_DIR)/rtc-mv
+RTC_TCL_SRC   := $(FARTC_DIR)/tcl
+RTCMA_SRC     := $(FARTC_DIR)/rtc-ma
+RTCMV_SRC     := $(FARTC_DIR)/rtc-mv
 # So an edit rebuilds the extension: cmake's own graph only helps once make
 # has decided to run it at all.
 RTC_TCL_SRCS  := $(wildcard $(RTC_TCL_SRC)/*.c $(RTC_TCL_SRC)/*/*.c $(RTC_TCL_SRC)/*/*.h)
 RTCMA_SRCS    := $(wildcard $(RTCMA_SRC)/*/*.c $(RTCMA_SRC)/*/*.h)
 RTCMV_SRCS    := $(wildcard $(RTCMV_SRC)/*/*.c $(RTCMV_SRC)/*/*.h)
-LIBDC_PATCHES := $(sort $(wildcard $(NANORTC_DIR)/patches/libdatachannel-*.patch))
+LIBDC_PATCHES := $(sort $(wildcard $(FARTC_DIR)/patches/libdatachannel-*.patch))
 
 # ---- the build tree ------------------------------------------------------
 RTC_PREFIX    := $(BUILD_DIR)/prefix
@@ -81,7 +81,7 @@ LIBDC_CONFIG  := $(RTC_PREFIX)/lib/cmake/LibDataChannel/LibDataChannelConfig.cma
 LIBDC_STATIC_PREFIX := $(BUILD_DIR)/static/prefix
 LIBDC_STATIC_CONFIG := $(LIBDC_STATIC_PREFIX)/lib/cmake/LibDataChannel/LibDataChannelConfig.cmake
 LIBDC_BUILD_SRC   := $(BUILD_DIR)/libdatachannel-src
-LIBDC_BUILD_STAMP := $(LIBDC_BUILD_SRC)/.nanortc-patched
+LIBDC_BUILD_STAMP := $(LIBDC_BUILD_SRC)/.fartc-patched
 OPUS_SRC      := $(BUILD_DIR)/opus-$(OPUS_VER)
 VPX_SRC       := $(BUILD_DIR)/libvpx-$(VPX_VER)
 
@@ -119,7 +119,7 @@ TEST_LDPATH    = LD_LIBRARY_PATH=$(RTC_PREFIX)/lib$(if $(LD_LIBRARY_PATH),:$(LD_
 
 ## help: this list
 help:
-	@echo "nanortc -- libtacky's optional native media backend (MEDIA_BACKEND=nanortc)"
+	@echo "fartc -- libtacky's optional native media backend (MEDIA_BACKEND=fartc)"
 	@echo
 	@echo "goals:"
 	@sed -n 's/^## \{0,1\}/  /p' $(firstword $(MAKEFILE_LIST))
@@ -143,7 +143,7 @@ help:
 #   $(call fetch,URL,SHA256)
 define fetch
 	@if [ "$(OFFLINE)" = 1 ]; then \
-	    echo "nanortc: OFFLINE=1, but $@ is not there: the offline build's sources lack it" >&2; exit 1; fi
+	    echo "fartc: OFFLINE=1, but $@ is not there: the offline build's sources lack it" >&2; exit 1; fi
 	mkdir -p $(@D)
 	rm -f $@.part
 	curl -fsSL -o $@.part $(1)
@@ -181,7 +181,7 @@ $(VPX_SRC)/configure: $(VPX_TAR)
 # command rather than a cmake error three directories deep.
 $(LIBDC_SRC)/CMakeLists.txt:
 	@echo "error: $@ is missing: libdatachannel is the submodule third_party/libdatachannel."; \
-	 echo "    git -C $(NANORTC_DIR) submodule update --init --recursive third_party/libdatachannel"; \
+	 echo "    git -C $(FARTC_DIR) submodule update --init --recursive third_party/libdatachannel"; \
 	 exit 1
 
 ifneq (,$(LIBRESSL_PREFIX))
@@ -430,9 +430,9 @@ coverage-report:
 	    ( cd $(COV_MEDIA)/gcov-$$t && find $(COV_MEDIA)/$$t -name '*.gcno' -not -path '*_static.dir/*' \
 	        -not -path '*/_opus/*' -not -path '*/_vpx/*' | sort | xargs $(GCOV) -p ) \
 	      > $(COV_DIR)/c/media-$$t.gcov.txt 2>&1 || exit 1; \
-	    $(PYTHON3) $(NANORTC_DIR)/tools/gcov-union.py $(COV_DIR)/c/media-$$t.gcov.txt $(COV_MEDIA)/gcov-$$t || exit 1; \
+	    $(PYTHON3) $(FARTC_DIR)/tools/gcov-union.py $(COV_DIR)/c/media-$$t.gcov.txt $(COV_MEDIA)/gcov-$$t || exit 1; \
 	done
-	$(PYTHON3) $(NANORTC_DIR)/tools/coverage-report.py --root $(NANORTC_DIR) $(addprefix $(COV_DIR)/c/media-,$(addsuffix .gcov.txt,$(COV_MEDIA_TREES)))
+	$(PYTHON3) $(FARTC_DIR)/tools/coverage-report.py --root $(FARTC_DIR) $(addprefix $(COV_DIR)/c/media-,$(addsuffix .gcov.txt,$(COV_MEDIA_TREES)))
 
 # ---- the binding's generator ---------------------------------------------
 # tcl/tools/gen.tcl writes tcl/tcl/rtc_generated.{c,h} from libdatachannel's
