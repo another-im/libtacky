@@ -70,6 +70,14 @@ pub const NS_SCRAM_UPGRADE: &str = "urn:xmpp:scram-upgrade:0";
 /// spend: ten times what servers use today, and a bound on how long a
 /// server can keep the connection thread busy.
 pub const MAX_UPGRADE_ITERATIONS: u32 = 1_000_000;
+/// The most PBKDF2 iterations a SCRAM server-first may ask for, the same
+/// bound as an upgrade's: the derivation runs inside `poll`, under the
+/// runner's lock and so under every account's, and `i=` is the server's to
+/// choose up to 4,294,967,295 -- tens of minutes on a desktop, hours on a
+/// phone, repeated on every reconnect. A count of 0 is refused too: RFC
+/// 5802 §5.1 has none, and a proof derived with no work at all is a gift
+/// to whoever collects it.
+pub const MAX_SCRAM_ITERATIONS: u32 = MAX_UPGRADE_ITERATIONS;
 /// `urn:xmpp:sasl-cb:0` (XEP-0440 SASL Channel-Binding Type Capability)
 pub const NS_SASL_CB: &str = "urn:xmpp:sasl-cb:0";
 
@@ -2016,10 +2024,21 @@ impl Stream {
     }
 
     /// The first challenge of a SCRAM exchange is the server-first message:
-    /// its XEP-0474 hash, if it carries one, must be of what we saw offered.
+    /// its iteration count must be one this client will spend (see
+    /// [`MAX_SCRAM_ITERATIONS`]; checked here, before the mechanism derives,
+    /// because the crate's own `Scram` takes any `u32`), and its XEP-0474
+    /// hash, if it carries one, must be of what we saw offered. A count that
+    /// is missing or not a number is left to the mechanism, which refuses it.
     fn check_server_first(&mut self, challenge: &[u8]) -> Result<(), Error> {
         if !std::mem::take(&mut self.ssdp_pending) {
             return Ok(());
+        }
+        if let Some(i) = auth::scram_iterations(challenge) {
+            if !auth::scram_iterations_ok(i) {
+                return Err(Error::Auth(format!(
+                    "the server asks for {i} SCRAM iterations; this client spends between 1 and {MAX_SCRAM_ITERATIONS}"
+                )));
+            }
         }
         let name = self.mechanism.as_ref().map(|m| m.name().to_owned()).unwrap_or_default();
         auth::check_ssdp(&name, challenge, &self.sasl_offered, self.cb_types.as_deref())

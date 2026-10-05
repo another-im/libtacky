@@ -486,3 +486,75 @@ fn the_features_seen_before_starttls_are_forgotten_at_the_restart() {
     assert!(auth.contains("mechanism='SCRAM-SHA-256-PLUS'"), "{auth}");
     assert_eq!(s.features(), strs(&[SASL]).as_slice());
 }
+
+// ---------------------------------------------------------------------------
+// The SCRAM iteration count (RFC 5802 §5.1)
+
+/// A server-first asking for `i` iterations, as an RFC 6120 `<challenge/>`
+/// or an XEP-0388 one.
+fn challenge_with_iterations(ns: &str, nonce: &str, i: &str) -> String {
+    let sf = format!("r={nonce}srv,s={},i={i}", BASE64_STANDARD.encode(b"salt"));
+    format!("<challenge xmlns='{ns}'>{}</challenge>", BASE64_STANDARD.encode(sf))
+}
+
+/// What the stream answers a server-first asking for `i` iterations: its
+/// error, and whether anything went out. The derivation runs under the
+/// runner's lock, so a refusal has to come before it, at once.
+fn answer_to_iterations(sasl2: bool, i: &str) -> (Option<Error>, String) {
+    const SASL2: &str = "urn:xmpp:sasl:2";
+    let (mut s, nonce, ns) = if sasl2 {
+        let mut s = Stream::new(Framing::Open, "example.com", Credentials::new("me", "secret")).with_encrypted(true);
+        let _ = s.take_output();
+        let offer = format!("<authentication xmlns='{SASL2}'><mechanism>SCRAM-SHA-256</mechanism></authentication>");
+        let (_, err) = pump(&mut s, &features(&offer));
+        assert!(err.is_none(), "{err:?}");
+        let auth = out(&mut s);
+        assert!(auth.contains("<authenticate") && auth.contains("mechanism='SCRAM-SHA-256'"), "{auth}");
+        let b64 = auth.split("<initial-response>").nth(1).unwrap().split('<').next().unwrap();
+        let first = String::from_utf8(BASE64_STANDARD.decode(b64).unwrap()).unwrap();
+        let nonce = first.split("r=").nth(1).unwrap().to_owned();
+        (s, nonce, SASL2)
+    } else {
+        let (s, auth, nonce) = scram_started(MECHS, ChannelBinding::None);
+        assert!(auth.contains("mechanism='SCRAM-SHA-256'"), "{auth}");
+        (s, nonce, SASL)
+    };
+    let started = std::time::Instant::now();
+    let (_, err) = pump(&mut s, &challenge_with_iterations(ns, &nonce, i));
+    assert!(started.elapsed() < std::time::Duration::from_secs(5), "i={i}: the stream derived");
+    (err, out(&mut s))
+}
+
+#[test]
+fn a_server_first_asking_for_too_many_or_no_iterations_ends_the_authentication_at_once() {
+    for sasl2 in [false, true] {
+        for i in ["4294967295", "1000001", "0"] {
+            let (err, written) = answer_to_iterations(sasl2, i);
+            match err {
+                Some(Error::Auth(m)) => assert!(m.contains(&format!("{i} SCRAM iterations")), "sasl2={sasl2}: {m}"),
+                other => panic!("sasl2={sasl2} i={i}: {other:?}"),
+            }
+            assert_eq!(written, "", "sasl2={sasl2} i={i}: no proof goes out");
+        }
+    }
+}
+
+#[test]
+fn a_server_first_whose_iteration_count_is_missing_or_not_a_number_is_still_refused() {
+    for sasl2 in [false, true] {
+        for i in ["", "many", "99999999999"] {
+            let (err, written) = answer_to_iterations(sasl2, i);
+            assert!(matches!(err, Some(Error::Auth(_))), "sasl2={sasl2} i={i}: {err:?}");
+            assert_eq!(written, "", "sasl2={sasl2} i={i}");
+        }
+    }
+}
+
+#[test]
+fn a_server_first_asking_for_an_ordinary_count_is_answered_on_both_paths() {
+    for sasl2 in [false, true] {
+        let (err, written) = answer_to_iterations(sasl2, "4096");
+        assert!(err.is_none(), "sasl2={sasl2}: {err:?}");
+        assert!(written.starts_with("<response"), "sasl2={sasl2}: {written}");
+    }
+}

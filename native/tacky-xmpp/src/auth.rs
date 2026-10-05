@@ -469,6 +469,20 @@ fn scram_attr<'a>(msg: &'a str, key: &str) -> Option<&'a str> {
     msg.split(',').find_map(|part| part.strip_prefix(key).and_then(|v| v.strip_prefix('=')))
 }
 
+/// The iteration count (`i=`) a SCRAM server-first asks for, if it names
+/// one that parses.
+pub fn scram_iterations(server_first: &[u8]) -> Option<u32> {
+    let text = core::str::from_utf8(server_first).ok()?;
+    scram_attr(text, "i")?.parse().ok()
+}
+
+/// Whether this client will run PBKDF2 `i` times: at least once, and no
+/// more than [`MAX_SCRAM_ITERATIONS`](crate::stream::MAX_SCRAM_ITERATIONS),
+/// which keeps a server from holding the connection thread for hours.
+pub fn scram_iterations_ok(i: u32) -> bool {
+    (1..=crate::stream::MAX_SCRAM_ITERATIONS).contains(&i)
+}
+
 impl<S: ScramProvider> Mechanism for ScramEndPoint<S> {
     fn name(&self) -> &str {
         &self.name
@@ -502,8 +516,14 @@ impl<S: ScramProvider> Mechanism for ScramEndPoint<S> {
         let salt = scram_attr(text, "s")
             .and_then(|v| BASE64_STANDARD.decode(v).ok())
             .ok_or(MechanismError::NoServerSalt)?;
+        // The stream refuses an out-of-range count before it gets here, with
+        // a message naming it; this keeps the type safe on its own. The
+        // crate's error enum has no variant for a count that is there but
+        // too large (or 0), and "no iterations" is the nearest: none this
+        // client will spend.
         let iterations: u32 = scram_attr(text, "i")
             .and_then(|v| v.parse().ok())
+            .filter(|&i| scram_iterations_ok(i))
             .ok_or(MechanismError::NoServerIterations)?;
 
         // c= is base64(gs2-header || cb-data): the binding, signed in.
@@ -1198,6 +1218,31 @@ mod tests {
         let _ = m.initial();
         assert!(matches!(m.response(b"r=somebodyelse,s=c2FsdA==,i=4096"), Err(MechanismError::NoServerNonce)));
         assert!(matches!(m.response(server_first), Err(MechanismError::InvalidState)), "one chance");
+    }
+
+    /// The end-point client refuses an iteration count of 0 or past the
+    /// bound before it derives anything: without the check, 4,294,967,295
+    /// rounds of PBKDF2 would hold this test (and, in the runner, every
+    /// account) for tens of minutes, and 0 would derive with no work.
+    #[test]
+    fn the_end_point_client_refuses_an_iteration_count_it_will_not_spend_without_deriving() {
+        let nonce = "rOprNGfwEbeRWgbNEkqO";
+        for i in ["4294967295", "0", "1000001"] {
+            let mut m = ScramEndPoint::<Sha256>::with_nonce("user", "pencil", GS2_END_POINT, vec![1; 32], nonce.to_owned());
+            let _ = m.initial();
+            let server_first = format!("r={nonce}srv,s=c2FsdA==,i={i}");
+            let started = std::time::Instant::now();
+            assert!(
+                matches!(m.response(server_first.as_bytes()), Err(MechanismError::NoServerIterations)),
+                "i={i}"
+            );
+            assert!(started.elapsed() < std::time::Duration::from_secs(1), "i={i}: derived anyway");
+        }
+        assert_eq!(scram_iterations(b"r=x,s=c2FsdA==,i=4096"), Some(4096));
+        assert_eq!(scram_iterations(b"r=x,s=c2FsdA==,i=many"), None);
+        assert_eq!(scram_iterations(b"r=x,s=c2FsdA=="), None);
+        assert!(scram_iterations_ok(1) && scram_iterations_ok(1_000_000));
+        assert!(!scram_iterations_ok(0) && !scram_iterations_ok(1_000_001));
     }
 
     /// XEP-0474's own example: SCRAM-SHA-1 and -PLUS, bound to
