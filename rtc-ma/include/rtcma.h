@@ -47,7 +47,7 @@
  *  libdatachannel-tcl's runtime). rtcma_player_detach sets the slot
  *  back to NULL - it does NOT restore a previously-installed callback.
  *  A consumer that wants Tcl-level message handling after detach must
- *  re-call ::tacky::media::datachannel::rtc::*::set-message-callback itself.
+ *  re-call ::another_rtc::rtc::*::set-message-callback itself.
  *
  *  The libdatachannel user pointer (rtcSet/GetUserPointer) IS used by
  *  the Player on the track id while attached. The libdatachannel-tcl

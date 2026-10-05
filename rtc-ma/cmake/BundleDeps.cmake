@@ -73,10 +73,10 @@ if(RTCMA_BUNDLE_LIBDATACHANNEL)
       ${_lib}/libmbedx509.a
       ${_lib}/libmbedcrypto.a)
 
-  # --- libdatachannel 0.24.3 (commit-pinned) ---------------------------------
+  # --- libdatachannel 0.24.6 (commit-pinned) ---------------------------------
   ExternalProject_Add(libdatachannel_external
     GIT_REPOSITORY    https://github.com/paullouisageneau/libdatachannel.git
-    GIT_TAG           c47f5d77c124c35c31ac8378ad613295a124d354
+    GIT_TAG           6b1e2e620f1e37f0eafeee702eaea0043cb305fd
     GIT_SUBMODULES_RECURSE TRUE
     PREFIX            ${CMAKE_BINARY_DIR}/_libdatachannel
     DEPENDS           mbedtls_external

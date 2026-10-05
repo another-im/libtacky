@@ -143,7 +143,7 @@ raw `hw:` id.
 ## Tcl bindings
 
 Optional Tcl 9 bindings expose the same surface. Build with
-`-DRTCMA_BUILD_TCL=ON`. See [`tcl/README.md`](tcl/README.md) for the
+`-DRTCMA_BUILD_TCL=ON`. See [`../ext/rtcma/README.md`](../ext/rtcma/README.md) for the
 command reference and device-selection examples.
 
 ## libdatachannel-tcl coexistence

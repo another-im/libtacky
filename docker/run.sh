@@ -1,23 +1,21 @@
 #!/usr/bin/env bash
-# Run a command inside libtacky's build image, with this checkout -- and only
-# this checkout -- mounted at /src. another-rtc has no image of its own: it builds
-# in the ones libtacky builds (libtacky-build:linux and libtacky-build:windows,
-# from libtacky's docker/linux.Dockerfile and docker/windows.Dockerfile), so
-# the extensions come out of the toolchain libtacky's archive does.
+# Run a command inside another-rtc's build image, with this checkout -- and
+# only this checkout -- mounted at /src.
 #
-#   docker/run.sh <command...>            e.g. docker/run.sh docker/in-image.sh tcl-ext test
-#   docker/run.sh make tcl-ext test       make in the image (ANOTHER_RTC_IN_CONTAINER=1: no re-delegation)
+#   docker/run.sh <command...>            e.g. docker/run.sh docker/in-image.sh lib test
+#   docker/run.sh make lib test           make in the image (ANOTHER_RTC_IN_CONTAINER=1: no re-delegation)
 #   docker/run.sh bash                    an interactive toolchain shell
 #   docker/run.sh windows docker/in-image.sh win-tcl-ext   the Windows cross-build
 #
-# The first argument names the profile when it is one of the two: `linux`
-# (the default) or `windows`. The image is libtacky-build:<profile> (or
-# $ANOTHER_RTC_IMAGE outright). another-rtc never builds or retags it from a Dockerfile of
-# its own; when it is missing, and $LIBTACKY_DIR names a libtacky checkout,
-# it is built from that checkout's Dockerfile exactly as libtacky's own
-# docker/run.sh builds it (same tag, same dockerfile-hash label, so libtacky
-# then takes it as current); otherwise the error says how to get it
-# (README.md, "Building").
+# Two images, one Dockerfile each, the first argument naming the profile
+# when it is one of the two: `linux` (the default, docker/linux.Dockerfile:
+# Debian, the native build and the suites) and `windows`
+# (docker/windows.Dockerfile: Rocky with Fedora's MinGW-w64, for the DLLs).
+# Each is built as another-rtc-build:<profile> when the one already in the
+# engine's store is not the one its Dockerfile describes (the file's hash
+# rides along as a label, so an unchanged file never rebuilds).
+# ANOTHER_RTC_IMAGE=<tag> runs in another image with the same toolchain
+# instead, and builds nothing.
 #
 # The command runs at /src as the invoking user, so nothing lands root-owned;
 # HOME is /tmp. Nothing outside the checkout is visible inside: a path that
@@ -38,14 +36,14 @@ fi
 
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/.." && pwd)
-tag=${ANOTHER_RTC_IMAGE:-libtacky-build:$profile}
+tag=${ANOTHER_RTC_IMAGE:-another-rtc-build:$profile}
+dockerfile=$here/$profile.Dockerfile
 
 # The engine: $CONTAINER_ENGINE (a name or a path; CONTAINER_RUNTIME, the
 # older name, too), else podman, else docker -- libtacky's choice (its
-# docker/run.sh and tests/servers/_lib.sh), so both repositories use one
-# image store on a machine with both engines. What it is is asked of the
-# engine itself rather than read off its name, so docker as a shim over
-# podman (podman-docker) counts as podman.
+# docker/run.sh), so both repositories use one image store on a machine with
+# both engines. What it is is asked of the engine itself rather than read off
+# its name, so docker as a shim over podman (podman-docker) counts as podman.
 engine=${CONTAINER_ENGINE:-${CONTAINER_RUNTIME-}}
 if [ -z "$engine" ]; then
     for e in podman docker; do
@@ -59,24 +57,19 @@ case $("$engine" --version 2>/dev/null) in
     *)           engine_kind=docker ;;
 esac
 
-if ! "$engine" image inspect "$tag" >/dev/null 2>&1; then
-    dockerfile=${LIBTACKY_DIR:+$LIBTACKY_DIR/docker/$profile.Dockerfile}
-    if [ -z "${ANOTHER_RTC_IMAGE-}" ] && [ -n "$dockerfile" ] && [ -f "$dockerfile" ]; then
-        want=$(sha256sum "$dockerfile" | cut -d' ' -f1)
+# The image: built from its Dockerfile when missing or stale, unless the
+# caller named one.
+if [ -z "${ANOTHER_RTC_IMAGE-}" ]; then
+    want=$(sha256sum "$dockerfile" | cut -d' ' -f1)
+    have=$("$engine" image inspect -f '{{index .Config.Labels "another-rtc.dockerfile"}}' "$tag" 2>/dev/null || true)
+    if [ "$want" != "$have" ]; then
         echo "docker/run.sh: building $tag from $dockerfile" >&2
-        DOCKER_BUILDKIT=1 "$engine" build -t "$tag" --label "libtacky.dockerfile=$want" \
-            -f "$dockerfile" "$(dirname "$dockerfile")" >&2
-    else
-        cat >&2 <<MSG
-docker/run.sh: no image $tag in $engine's store.
-  another-rtc builds in libtacky's build images. From a libtacky checkout:
-    docker/run.sh $profile true          (libtacky's own: builds $tag)
-  or here, pointing at one:
-    LIBTACKY_DIR=/path/to/libtacky docker/run.sh $profile true
-  ANOTHER_RTC_IMAGE=<tag> uses another image with the same toolchain.
-MSG
-        exit 1
+        DOCKER_BUILDKIT=1 "$engine" build -t "$tag" --label "another-rtc.dockerfile=$want" \
+            -f "$dockerfile" "$here" >&2
     fi
+elif ! "$engine" image inspect "$tag" >/dev/null 2>&1; then
+    echo "docker/run.sh: no image $tag (ANOTHER_RTC_IMAGE) in $engine's store" >&2
+    exit 1
 fi
 
 tty_flags=()

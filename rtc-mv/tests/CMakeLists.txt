@@ -93,7 +93,7 @@ if(NOT RTCMV_CORE_ONLY)
     if(RTCMV_TCLSH)
       add_test(NAME test_tcl_rtcmv
         COMMAND ${RTCMV_TCLSH}
-                ${CMAKE_CURRENT_SOURCE_DIR}/test_tcl_rtcmv.tcl
+                ${CMAKE_SOURCE_DIR}/../ext/rtcmv/tests/test_tcl_rtcmv.tcl
                 $<TARGET_FILE:rtcmv_tcl>)
       set_tests_properties(test_tcl_rtcmv PROPERTIES TIMEOUT 15)
     endif()
@@ -107,7 +107,7 @@ if(NOT RTCMV_CORE_ONLY)
     if(RTCMV_WISH)
       add_test(NAME test_tk_view
         COMMAND ${RTCMV_WISH}
-                ${CMAKE_CURRENT_SOURCE_DIR}/test_tk_view.tcl
+                ${CMAKE_SOURCE_DIR}/../ext/rtcmv/tests/test_tk_view.tcl
                 $<TARGET_FILE:rtcmv_tcl>
                 $<TARGET_FILE:rtcmv_tk_tcl>)
       set_tests_properties(test_tk_view PROPERTIES TIMEOUT 20)

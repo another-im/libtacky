@@ -12,7 +12,8 @@ prints, for every source it read, a block
     Lines executed:93.51% of 1191
 
 and this prints one row per library source of ours -- src/*.c (libanother_rtc),
-rtc-ma/src/*.c, rtc-ma/tcl/*.c, the same two of rtc-mv/ and tcl/tcl/*.c,
+rtc-ma/src/*.c, rtc-mv/src/*.c and the Tcl bindings' ext/rtcma/*.c,
+ext/rtcmv/*.c and ext/rtc/tcl/*.c,
 under the repository root (--root, default the directory above this script) -- with
 its lines, the lines run and the percentage, a total per tree and one over
 all of them. Third-party sources (the libdatachannel submodule, the
@@ -28,8 +29,8 @@ import os
 import re
 import sys
 
-TREES = ('src', 'rtc-ma', 'rtc-mv', 'tcl')
-OURS = re.compile(r'^(src|rtc-m[av]/(src|tcl)|tcl/tcl)/[^/]+\.c$')
+TREES = ('src', 'rtc-ma', 'rtc-mv', 'ext')
+OURS = re.compile(r'^(src|rtc-m[av]/src|ext/(rtc/tcl|rtcma|rtcmv))/[^/]+\.c$')
 BLOCK = re.compile(r"File '([^']+)'\nLines executed:([0-9.]+)% of (\d+)")
 
 

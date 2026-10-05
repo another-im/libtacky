@@ -1,9 +1,13 @@
-/* another_rtc.h -- the C ABI of another-rtc: libtacky's media
- * backend API, lib/tackymedia/media.tcl's contract, as one C header that
- * either native backend implements -- another-rtc (libdatachannel + rtc-ma +
- * rtc-mv, this repository's libanother_rtc) or libtacky's webrtc backend
- * (libwebrtc). Nothing in it is another-rtc's own but the names; what one backend
- * cannot do answers ANOTHER_RTC_E_UNSUPPORTED and its capability 0.
+/* another_rtc.h -- the C ABI of another-rtc: a WebRTC media backend for a
+ * calling application, as one C11 header. libanother_rtc (this repository:
+ * libdatachannel for ICE, DTLS-SRTP and SCTP, rtc-ma for audio devices, Opus
+ * and the jitter buffer, rtc-mv for the camera, VP8 and frame streams)
+ * implements it; so does libtacky's libwebrtc backend, so a host links either
+ * and calls the same functions. What one backend cannot do answers
+ * ANOTHER_RTC_E_UNSUPPORTED and its capability bit is 0. The header was
+ * written as the C form of libtacky's media backend contract
+ * (lib/tackymedia/media.tcl), which is where its event and operation names
+ * come from; nothing in it needs Tcl or libtacky.
  *
  * Shape is RTCPeerConnection's: peer connections, tracks, local/remote
  * descriptions, candidates, state. The caller names the peer connections it
@@ -16,17 +20,17 @@
  * Every function that can fail returns an int: ANOTHER_RTC_OK (0) or a negative
  * ANOTHER_RTC_E_*. A negative return is a refusal: nothing was done and no event
  * is queued for it -- a NULL or closed handle, a bad argument, an operation
- * this backend does not have, a call out of turn. Everything media.tcl's
- * backends report as an `error` event (an SDP libdatachannel rejects, a
- * candidate it refuses, a device that will not open, a track that will not
- * attach) is an `error` event here too, and the call returns ANOTHER_RTC_OK.
+ * this backend does not have, a call out of turn. What goes wrong after a
+ * call was accepted (an SDP libdatachannel rejects, a candidate it refuses, a
+ * device that will not open, a track that will not attach) is an `error`
+ * event, and the call returned ANOTHER_RTC_OK.
  * Nothing throws, longjmps or aborts.
  *
  * -- Events and threading -----------------------------------------------
  * Events of every pc of a backend go to the one callback given at
  * another_rtc_open, one another_rtc_event each, in the order the backend produced them.
  * By default they are delivered on the thread that calls another_rtc_poll, and
- * only there (every host of libtacky is single-threaded at this boundary):
+ * only there (a host with one event loop polls from it):
  * libdatachannel's, rtc-ma's and rtc-mv's threads only queue. With
  * ANOTHER_RTC_FLAG_EVENT_THREAD another-rtc starts a thread of its own that delivers
  * them instead, one at a time, and another_rtc_poll is refused.
@@ -41,8 +45,8 @@
  * returns, no event of that pc is delivered, including ones already queued.
  * After another_rtc_close returns, no event at all.
  *
- * Each event carries `pc` (the caller's id) and `type`; the fields per type
- * are media.tcl's dict keys:
+ * Each event carries `pc` (the caller's id) and `type`; the fields per
+ * type (the names are also what another_rtc_event_type_name returns):
  *
  *   localDescription  sdp, sdp_type "offer"|"answer"
  *     The local SDP, to send to the peer. For an offer after
@@ -68,9 +72,9 @@
  *     A device id the backend could not open: it opened its default (or,
  *     for a camera swap, kept the camera it had) instead.
  *   error             op, reason, fatal 0|1 (+ kind, sdp_type: see below)
- *     `op` is media.tcl's command name (setRemoteDescription, attachAudio,
- *     ...). fatal 1: the pc is unusable; fatal 0: advisory, the call goes
- *     on. `kind` (capture|playback) is set for the audio ops' errors and
+ *     `op` names the operation in camel case (setRemoteDescription,
+ *     attachAudio, ...: the function's name without its another_rtc_ prefix).
+ *     fatal 1: the pc is unusable; fatal 0: advisory, the call goes on. `kind` (capture|playback) is set for the audio ops' errors and
  *     `sdp_type` for setRemoteDescription's (rejecting an offer and
  *     rejecting an answer mean different things); both NULL otherwise.
  *   dataChannel       state open|closed, label
@@ -147,7 +151,7 @@ ANOTHER_RTC_API uint32_t another_rtc_abi_version(void);
 /* A static English text for a status code ("unknown status" for others). */
 ANOTHER_RTC_API const char *another_rtc_strerror(int status);
 
-/* The data channel's pacing constants (media.tcl's DATA_*). */
+/* The data channel's pacing constants (see dataLow above). */
 #define ANOTHER_RTC_DATA_CHUNK  16384
 #define ANOTHER_RTC_DATA_WINDOW 262144
 #define ANOTHER_RTC_DATA_LOW    65536
@@ -186,13 +190,13 @@ typedef enum { ANOTHER_RTC_VIDEO_INCOMING = 1, ANOTHER_RTC_VIDEO_PREVIEW } anoth
 typedef enum { ANOTHER_RTC_CHANNEL_STREAM = 1, ANOTHER_RTC_CHANNEL_HOST } another_rtc_channel_kind;
 typedef enum { ANOTHER_RTC_DATA_OPEN = 1, ANOTHER_RTC_DATA_CLOSED } another_rtc_data_state;
 
-/* Who makes the offer on a pc. AUTO is media.tcl's: the backend infers offer
- * or answer from its signaling state. OFFERER and ANSWERER make that the
+/* Who makes the offer on a pc. AUTO: the backend infers offer or answer
+ * from its signaling state. OFFERER and ANSWERER make that the
  * default type of another_rtc_set_local_description, and an ANSWERER may not open
  * the data channel (that is the initiator's). */
 typedef enum { ANOTHER_RTC_ROLE_AUTO = 0, ANOTHER_RTC_ROLE_OFFERER, ANOTHER_RTC_ROLE_ANSWERER } another_rtc_role;
 
-/* media.tcl's strings for the enums above, as its event dicts carry them
+/* The enums above as strings, for a host that passes them on as text
  * ("inprogress", "capture", "incoming", ...); NULL for a value out of range. */
 ANOTHER_RTC_API const char *another_rtc_media_kind_name(another_rtc_media_kind);
 ANOTHER_RTC_API const char *another_rtc_direction_name(another_rtc_direction);
@@ -205,7 +209,7 @@ ANOTHER_RTC_API const char *another_rtc_channel_kind_name(another_rtc_channel_ki
 ANOTHER_RTC_API const char *another_rtc_data_state_name(another_rtc_data_state);
 
 /* ------------------------------------------------------------------ */
-/* Capabilities (media.tcl's flags, one bit each)                       */
+/* Capabilities (one bit each)                                          */
 /* ------------------------------------------------------------------ */
 
 typedef enum {
@@ -230,7 +234,7 @@ typedef enum {
 } another_rtc_cap;
 #define ANOTHER_RTC_CAP_COUNT 14
 
-/* media.tcl's name of one flag ("audioDevices", ...), NULL if it is not one. */
+/* The name of one flag ("audioDevices", ...), NULL if it is not one. */
 ANOTHER_RTC_API const char *another_rtc_capability_name(another_rtc_cap flag);
 
 /* ------------------------------------------------------------------ */
@@ -254,7 +258,7 @@ typedef enum {
     ANOTHER_RTC_EV_DATA_LOW
 } another_rtc_event_type;
 
-/* media.tcl's name of an event type ("localDescription", ...), or NULL. */
+/* The name of an event type ("localDescription", ...), or NULL. */
 ANOTHER_RTC_API const char *another_rtc_event_type_name(another_rtc_event_type);
 
 /* A video channel descriptor. kind STREAM: `name` is the frame stream's;
@@ -317,8 +321,8 @@ typedef void (*another_rtc_log_fn)(void *user, another_rtc_log_level level, cons
 
 typedef struct another_rtc_config {
     uint32_t       abi;        /* ANOTHER_RTC_ABI_VERSION, as the caller was built      */
-    const char    *frame_dir;  /* where frame streams listen (media.tcl's
-                                  -frame-dir); NULL or "": $TMPDIR or /tmp        */
+    const char    *frame_dir;  /* where frame streams listen; NULL or "":
+                                  $TMPDIR or /tmp                                */
     another_rtc_event_fn on_event;   /* required                                        */
     void          *user;       /* its first argument                              */
     another_rtc_log_fn   on_log;     /* NULL: no log                                    */
@@ -327,7 +331,7 @@ typedef struct another_rtc_config {
     uint32_t       flags;      /* ANOTHER_RTC_FLAG_*                                    */
 } another_rtc_config;
 
-/* Open a backend (media.tcl's `open`). The strings are copied. The log sink
+/* Open a backend. The strings are copied. The log sink
  * is process-wide (libdatachannel, rtc-ma and rtc-mv log through one): the
  * last another_rtc_open with an on_log wins, and another_rtc_close of that backend
  * silences it. ANOTHER_RTC_E_VERSION for a config of another ABI, ANOTHER_RTC_E_INVALID
@@ -357,8 +361,7 @@ ANOTHER_RTC_API int another_rtc_wakeup(another_rtc_backend *b);
 /* The log level, process-wide as another_rtc_open's. */
 ANOTHER_RTC_API int another_rtc_set_log_level(another_rtc_backend *b, another_rtc_log_level level);
 
-/* The ANOTHER_RTC_CAP_* bits this backend declares (media.tcl's `capabilities`),
- * and one of them: 1 or 0, ANOTHER_RTC_E_INVALID for a value that is not one flag.
+/* The ANOTHER_RTC_CAP_* bits this backend declares, and one of them: 1 or 0, ANOTHER_RTC_E_INVALID for a value that is not one flag.
  * another-rtc: AUDIO_DEVICES AUDIO_VOLUME CAMERAS VIDEO_DEVICE VIDEO_CHANNEL
  * AUTO_ANSWER SDP_SANITIZE (unless ANOTHER_RTC_FLAG_SANITIZE_SDP) TRICKLE_ICE
  * DATA_CHANNEL AUDIO_CALLS VIDEO_CALLS; not SHARED_CAPTURE (a camera per
@@ -367,14 +370,14 @@ ANOTHER_RTC_API int another_rtc_set_log_level(another_rtc_backend *b, another_rt
 ANOTHER_RTC_API int another_rtc_capabilities(another_rtc_backend *b, uint32_t *flags);
 ANOTHER_RTC_API int another_rtc_capability(another_rtc_backend *b, another_rtc_cap flag);
 
-/* The codecs the backend decodes, per kind (media.tcl's `codecs`), as
+/* The codecs the backend decodes, per kind, as
  * lower-case names in a static array: another-rtc {opus} and {vp8}. An offered
  * codec not in it would arrive as noise. */
 ANOTHER_RTC_API int another_rtc_codecs(another_rtc_backend *b, another_rtc_media_kind kind,
                            const char *const **names, size_t *count);
 
 /* The payload types the backend sends, per kind, in order of preference
- * (media.tcl's `payloadTypes`, what a Muji conference is announced with):
+ * (what a multi-party conference is announced with, XEP-0272 Muji):
  * another-rtc {111 opus 48000 2} and {96 VP8 90000 0}. One allocation: another_rtc_free. */
 typedef struct {
     another_rtc_media_kind kind;
@@ -410,8 +413,8 @@ typedef struct another_rtc_peer_config {
     const char *const *ice_servers;  /* URLs: stun:host:port, turn:user:pass@host:port
                                         (credentials percent-encoded), turns:... */
     size_t      ice_server_count;    /* at most 64 */
-    int         data;          /* 1: a data pc (media.tcl's -data 1): one data channel,
-                                  no media; needs ANOTHER_RTC_CAP_DATA_CHANNEL */
+    int         data;          /* 1: a data pc: one data channel, no media;
+                                  needs ANOTHER_RTC_CAP_DATA_CHANNEL             */
     another_rtc_role  role;
     int         disable_video; /* 1: no video of ours on this pc: the video track and
                                   attach calls answer ANOTHER_RTC_E_STATE, and an offer's video
@@ -421,7 +424,7 @@ typedef struct another_rtc_peer_config {
     void       *user;          /* handed back as another_rtc_event.pc_user */
 } another_rtc_peer_config;
 
-/* Create pc `id` (media.tcl's createPeer); NULL config: the defaults. The
+/* Create pc `id`; NULL config: the defaults. The
  * strings are copied. ANOTHER_RTC_E_EXISTS while a live pc has the id,
  * ANOTHER_RTC_E_FAILURE when libdatachannel will not create it (an ICE server URL
  * it cannot parse). */

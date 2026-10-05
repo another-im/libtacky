@@ -28,8 +28,8 @@ if(RTCMA_BUNDLE_DEPS AND NOT RTCMA_BUNDLE_LIBDATACHANNEL AND NOT RTCMA_BUNDLE_OP
 endif()
 
 option(RTCMA_BUILD_TCL
-  "Build the ::tacky::media::datachannel::audio:: Tcl 9 bindings - produces a loadable rtcma.so \
-(`package require tackymedia::datachannel::audio`) plus a librtcma_tcl.a static archive for \
+  "Build the ::another_rtc::audio:: Tcl 9 binding (../ext/rtcma) - a loadable rtcma.so \
+(`package require another_rtc::audio`) plus a librtcma_tcl.a static archive for \
 embedders linking the package into a custom tclsh."
   OFF)
 
@@ -154,8 +154,11 @@ endif()
 
 add_library(Rtcma::rtcma ALIAS rtcma)
 
+# The Tcl binding lives with the other extensions, ext/rtcma, and builds
+# as part of this tree (its binary directory stays tcl/, where the Makefile
+# and libtacky look for rtcma.so and pkgIndex.tcl).
 if(RTCMA_BUILD_TCL)
-  add_subdirectory(tcl)
+  add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../ext/rtcma ${CMAKE_BINARY_DIR}/tcl)
 endif()
 
 enable_testing()

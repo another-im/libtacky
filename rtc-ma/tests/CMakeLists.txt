@@ -15,9 +15,10 @@ function(_rtcma_add_test name)
     target_link_libraries(${name} PRIVATE rtcma m)
   endif()
   # Tests reach into src/ for the internal API (jitter, sdp parser,
-  # internal track adapter). The library installs include/ publicly.
+  # internal track adapter), whose header includes the vendored speexdsp
+  # jitter buffer's. The library installs include/ publicly.
   target_include_directories(${name} PRIVATE
-    ${CMAKE_SOURCE_DIR}/src)
+    ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/src/speexdsp)
   # Keep assert() live in Release: tests are built with the project,
   # which defaults to -DNDEBUG in Release. -UNDEBUG re-enables assert()
   # after Release adds it, regardless of build type. Without this the
@@ -80,7 +81,7 @@ if(RTCMA_BUILD_TCL)
   if(RTCMA_TCLSH)
     add_test(NAME test_tcl_device_id
       COMMAND ${RTCMA_TCLSH}
-              ${CMAKE_CURRENT_SOURCE_DIR}/test_tcl_device_id.tcl
+              ${CMAKE_SOURCE_DIR}/../ext/rtcma/tests/test_tcl_device_id.tcl
               $<TARGET_FILE:rtcma_tcl>)
     set_tests_properties(test_tcl_device_id PROPERTIES
       LABELS  "audible"
@@ -89,20 +90,20 @@ if(RTCMA_BUILD_TCL)
     # of its own linking rtcma_testnull; skips (77) where a real backend
     # is active, like test_headless_audio.
     if(RTCMA_TEST_NULL_BACKEND)
-      add_library(rtcma_tcl_testnull MODULE ${CMAKE_SOURCE_DIR}/tcl/rtcma_tcl.c)
+      add_library(rtcma_tcl_testnull MODULE ${CMAKE_SOURCE_DIR}/../ext/rtcma/rtcma_tcl.c)
       set_target_properties(rtcma_tcl_testnull PROPERTIES
         PREFIX "" OUTPUT_NAME "rtcma_testnull" LINKER_LANGUAGE CXX)
       target_compile_definitions(rtcma_tcl_testnull PRIVATE
         USE_TCL_STUBS
-        RTCMA_TCL_PACKAGE_NAME="tackymedia::datachannel::audio"
+        RTCMA_TCL_PACKAGE_NAME="another_rtc::audio"
         RTCMA_TCL_PACKAGE_VERSION="${PROJECT_VERSION}")
       target_include_directories(rtcma_tcl_testnull PRIVATE
-        ${CMAKE_SOURCE_DIR}/tcl ${RTCMA_TCL_INCLUDE_DIR})
+        ${CMAKE_SOURCE_DIR}/../ext/rtcma ${RTCMA_TCL_INCLUDE_DIR})
       target_link_libraries(rtcma_tcl_testnull PRIVATE
         rtcma_testnull ${RTCMA_TCL_STUB_LIBRARY})
       add_test(NAME test_tcl_binding
         COMMAND ${RTCMA_TCLSH}
-                ${CMAKE_CURRENT_SOURCE_DIR}/test_tcl_binding.tcl
+                ${CMAKE_SOURCE_DIR}/../ext/rtcma/tests/test_tcl_binding.tcl
                 $<TARGET_FILE:rtcma_tcl_testnull>)
       set_tests_properties(test_tcl_binding PROPERTIES
         SKIP_RETURN_CODE 77

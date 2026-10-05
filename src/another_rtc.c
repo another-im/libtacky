@@ -1,11 +1,12 @@
 /* another_rtc.c -- another_rtc.h over libdatachannel's C API, rtc-ma and rtc-mv.
  *
- * This is lib/tackymedia/media_another_rtc.tcl (libtacky) in C: the same m-lines,
- * payload types and SSRC announcements, the same pre-added tracks for a
- * multi-line offer, the same device fallback, the same data-channel pacing
- * and the same teardown order. What the Tcl adapter got from Tcl's event
- * loop -- libdatachannel's callbacks arriving on the Tcl thread, `after idle`
- * -- is the queue below.
+ * The m-lines, payload types and SSRC announcements, the pre-added tracks for
+ * a multi-line offer, the device fallback, the data-channel pacing and the
+ * teardown order are those of the Tcl adapter this was ported from
+ * (libtacky's media_another_rtc.tcl, which binds the same engines through
+ * their Tcl extensions); what that adapter got from Tcl's event loop --
+ * libdatachannel's callbacks arriving on one thread, `after idle` -- is the
+ * queue below.
  *
  * Threads. libdatachannel calls back on its own threads. Those callbacks
  * only copy what they were given into an item and append it to the
@@ -15,8 +16,8 @@
  * pointer), looked up under the registry lock, and a pc's tag leaves the
  * registry before the pc is torn down, so a late callback finds nothing.
  * another_rtc_poll (or the event thread) takes the queue, turns each item into
- * its events under the backend's lock (the step media_another_rtc.tcl's On*
- * procs were: it reads and changes the pc), and delivers them with no lock
+ * its events under the backend's lock (the one step that reads and changes
+ * the pc), and delivers them with no lock
  * held but the delivery lock, which another_rtc_close_peer from another thread
  * waits on, so no event of a pc is delivered after it returns.
  *
@@ -419,8 +420,8 @@ static uint64_t q_mark(another_rtc_backend *b)
 }
 
 /* Put `list` before the first queued item newer than `mark`: the events an
- * op makes after a libdatachannel call go before what that call queued, as
- * media_another_rtc.tcl's synchronous emit went before Tcl's queued events. */
+ * op makes after a libdatachannel call go before what that call queued (a
+ * synchronous report comes before the asynchronous ones it caused). */
 static void q_insert(another_rtc_backend *b, uint64_t mark, item *list)
 {
     if (!list) return;
@@ -753,7 +754,7 @@ static char *media_desc(another_rtc_backend *b, const char *kind, const char *mi
     sbuf s = {0};
     sb_fmt(&s, "%s 9 UDP/TLS/RTP/SAVPF %d\r\na=mid:%s\r\na=%s\r\n", kind, pt, mid, dir);
     sb_str(&s, codec_lines);
-    sb_fmt(&s, "a=ssrc:%u cname:tacky", new_ssrc(b));
+    sb_fmt(&s, "a=ssrc:%u cname:another-rtc", new_ssrc(b));
     if (s.oom) { free(s.s); return NULL; }
     return s.s;
 }

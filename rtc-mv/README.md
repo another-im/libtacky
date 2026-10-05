@@ -5,7 +5,7 @@ libdatachannel track to a camera and VP8 rather than a mic and Opus. Camera
 -> encode -> RTP out; RTP -> decode -> a frame stream a frontend connects to
 and renders. No libdatachannel media handler on the track - raw RTP, same
 model rtc-ma uses. The `<VideoTrack>` control event (the stream's name)
-travels over tacky's JSON channel; only pixels use the stream. The frame
+travels over the host's own channel; only pixels use the stream. The frame
 layout is documented in `include/rtcmv.h`.
 
 ## Build

@@ -1,5 +1,0 @@
-# Generated from tcl/pkgIndex.tcl.in by CMake. Drop the build/tcl/
-# directory on Tcl's auto_path (or set TCLLIBPATH=...) and
-# `package require tackymedia::datachannel::rtc` resolves to the .so next to this file.
-package ifneeded tackymedia::datachannel::rtc @PROJECT_VERSION@ \
-    [list load [file join $dir "rtc[info sharedlibextension]"] Tackymediartc]

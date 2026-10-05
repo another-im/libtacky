@@ -6,7 +6,7 @@
  * the null device plays and captures, through the same data callbacks.
  * Video comes from rtc-mv's synthetic camera (device id "test").
  *
- *   names     the ABI, the status texts, every enum's media.tcl name
+ *   names     the ABI, the status texts, every enum's name
  *   open      another_rtc_open's refusals and the backend calls' argument checks
  *   devices   audio devices (the null backend's), cameras with and without
  *             the test camera listed, the engines failing
@@ -609,10 +609,10 @@ static void t_call(void)
     CHECK(strstr(offer->text, "a=rtpmap:111 opus/48000/2"));
     CHECK(strstr(offer->text, "a=rtpmap:96 VP8/90000"));
     CHECK(strstr(offer->text, "a=rtcp-fb:96 nack pli"));
-    CHECK(strstr(offer->text, "cname:tacky"));
+    CHECK(strstr(offer->text, "cname:another-rtc"));
     rec *answer = find(&B, "call", ANOTHER_RTC_EV_LOCAL_DESCRIPTION, from);
     CHECK(answer && strcmp(answer->a, "answer") == 0);
-    CHECK(strstr(answer->text, "cname:tacky"));   /* B's pre-added tracks announce their SSRCs */
+    CHECK(strstr(answer->text, "cname:another-rtc"));   /* B's pre-added tracks announce their SSRCs */
     CHECK(find(&A, "call", ANOTHER_RTC_EV_ICE_CANDIDATE, from) && find(&B, "call", ANOTHER_RTC_EV_ICE_CANDIDATE, from));
     CHECK(find(&A, "call", ANOTHER_RTC_EV_GATHERING_STATE, from));
     EQ(count(&B, "call", ANOTHER_RTC_EV_TRACK, from), 2);
