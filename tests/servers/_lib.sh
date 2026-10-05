@@ -35,7 +35,11 @@ fi
 # ─── Constants ───────────────────────────────────────────────────────────────
 
 DOMAIN="example.local"
-PORT_HOST=5222
+# The client port the server listens on, on the host's network: XMPP_PORT,
+# else 5222; exported, so the suites dial it (helpers.tcl: server_args) and
+# the bot connects to it.
+PORT_HOST="${XMPP_PORT:-5222}"
+export XMPP_PORT="$PORT_HOST"
 # The address the suites dial for DOMAIN (helpers.tcl: server_args).
 export XMPP_CONNECT_HOST=127.0.0.1
 

@@ -218,6 +218,10 @@ def main() -> None:
     # got away with it because the host's own hosts file, served back by the
     # system resolver stub, carried the domain.
     xmpp.use_aiodns = False
+    # slixmpp 1.8 dials its default_port whatever the address names (its
+    # resolver keeps 5222), so a server on another port (XMPP_PORT) is only
+    # reached with the default moved there too.
+    xmpp.default_port = port
     xmpp.connect((host, port), force_starttls=True)
     asyncio.get_event_loop().run_forever()
 

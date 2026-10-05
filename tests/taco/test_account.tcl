@@ -338,7 +338,10 @@ tacky_test account-endpoint-conn-set-and-cleared {a host set later reaches the c
 # pointing a domain at 127.0.0.1) is what an account without a host of its
 # own dials; one with a host outranks it. taco's option is read-only, so the
 # module is given a stand-in taco here rather than the suite's.
-snit::type fake_taco_for_endpoints { option -connect-host -default 127.0.0.1 }
+snit::type fake_taco_for_endpoints {
+    option -connect-host -default 127.0.0.1
+    option -connect-port -default ""
+}
 test direct/account-endpoint-options-fold-in-the-process-override {endpointOptions: the row's host, else taco's -connect-host; URL passed through; tls defaults} \
     -setup {
         set _ft [fake_taco_for_endpoints %AUTO%]
@@ -352,6 +355,20 @@ test direct/account-endpoint-options-fold-in-the-process-override {endpointOptio
         set url [$_acct endpointOptions {websocket_url wss://example.com/ws host "" port "" tls ""}]
         list $none $own $url
     } -result {{-url {} -connect-host 127.0.0.1 -port {} -tls starttls} {-url {} -connect-host xmpp.example.com -port 5223 -tls direct} {-url wss://example.com/ws -connect-host 127.0.0.1 -port {} -tls starttls}}
+
+# taco -connect-port (a test server on another port, XMPP_PORT) is the port
+# of a row that names none, as -connect-host is its host.
+test direct/account-endpoint-options-fold-in-the-process-port {endpointOptions: the row's port, else taco's -connect-port} \
+    -setup {
+        set _ft [fake_taco_for_endpoints %AUTO% -connect-port 5333]
+        set _acct [taco_account %AUTO% -taco $_ft]
+    } -cleanup {
+        $_acct destroy
+        $_ft destroy
+    } -body {
+        list [$_acct endpointOptions {websocket_url "" host "" port "" tls ""}] \
+             [$_acct endpointOptions {websocket_url "" host xmpp.example.com port 5223 tls direct}]
+    } -result {{-url {} -connect-host 127.0.0.1 -port 5333 -tls starttls} {-url {} -connect-host xmpp.example.com -port 5223 -tls direct}}
 
 tacky_test account-endpoint-enable-reconfigures {enable hands the row's endpoint to a client built before it was set} \
     -modes direct -mock conn \

@@ -1051,7 +1051,10 @@ coverage-tcl: another-tacky
 ##   a real server (tests/taco_integration, backported from legacy-tacky
 ##   2026-09-18). Opt-in and never part of `test`: each starts the server in a
 ##   container (podman or docker; CONTAINER_ENGINE picks), needs no root, and
-##   tears everything down after. The in-process peers remain the method; this
+##   tears everything down after. XMPP_PORT puts the server's client port
+##   elsewhere than 5222 (the suites and the bot follow), so a second run, or a
+##   server already on 5222, need not collide; BOT_READY_TIMEOUT (20 s) is how
+##   long the bot is given to come online. The in-process peers remain the method; this
 ##   is the check against a server's own idiosyncrasies that no fixture can
 ##   stand in for (ROBOTS.md 8). Both runs also start the OMEMO echo bot
 ##   sidecar (tests/servers/omemo-bot), which test_omemo*.tcl talk to; its

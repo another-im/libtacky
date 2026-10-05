@@ -23,12 +23,12 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../_lib.sh"
 
 IMAGE="tacky-omemo-bot:test"
-BOT_READY_TIMEOUT=20
+BOT_READY_TIMEOUT="${BOT_READY_TIMEOUT:-20}"
 
 DOMAIN="example.local"
 BOT_USER="bot"
 BOT_PASSWORD="botpass"
-XMPP_PORT="${PORT_HOST:-5222}"
+XMPP_PORT="${XMPP_PORT:-${PORT_HOST:-5222}}"
 
 export OMEMO_BOT_JID="${BOT_USER}@${DOMAIN}"
 export OMEMO_BOT_PASSWORD="$BOT_PASSWORD"

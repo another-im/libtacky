@@ -28,7 +28,7 @@ package require taco
 namespace eval ::test::BareInterrupt {
 
     variable HOST "example.local"
-    variable PORT 5222
+    variable PORT $::test::server::PORT
 
     variable ready 0
     variable transportError ""
@@ -58,7 +58,7 @@ namespace eval ::test::BareInterrupt {
             set proxy [TcpProxy proxy [server_address] $PORT]
             set proxyPort [proxy port]
             set conn [bareconn c \
-                {*}[server_args] \
+                {*}[server_args bare] \
                 -onready [namespace code onReady] \
                 -ondisconnect [namespace code onTransportError]]
         }
@@ -94,7 +94,7 @@ namespace eval ::test::BareInterrupt {
 namespace eval ::test::AuthInterrupt {
 
     variable HOST "example.local"
-    variable PORT 5222
+    variable PORT $::test::server::PORT
     variable USER "test"
     variable PASS "testpass"
 
@@ -218,7 +218,7 @@ namespace eval ::test::AuthInterrupt {
 namespace eval ::test::AutoReconnect {
 
     variable HOST "example.local"
-    variable PORT 5222
+    variable PORT $::test::server::PORT
     variable USER "test"
     variable PASS "testpass"
 

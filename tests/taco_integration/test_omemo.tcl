@@ -5,7 +5,7 @@
 # current backend changed underneath them:
 #
 #   - The front end has to trust the launcher's certificate: tacky_env takes
-#     `-taco-args [server_args]`, and the one test that builds its own
+#     `-taco-args [server_args taco]`, and the one test that builds its own
 #     `tacky` goes through server_tacky.
 #   - There is no sqlite. Sessions, identities and trust live inside the
 #     tackyomemo extension, reached through the account's handle (omemoHandle);
@@ -299,11 +299,11 @@ namespace eval ::test::omemo_int {
     variable BURST_N 50
 
     set common [concat {-constraints withServer} \
-        [tacky_env -taco-args [server_args] \
+        [tacky_env -taco-args [server_args taco] \
             -extra-setup { ::test::omemo_int::extraSetup }]]
 
     set coldCommon [concat {-constraints withServer} \
-        [tacky_env -taco-args [server_args] \
+        [tacky_env -taco-args [server_args taco] \
             -extra-setup { ::test::omemo_int::coldSetup }]]
 
     # 1. Basic roundtrip.

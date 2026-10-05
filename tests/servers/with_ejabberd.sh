@@ -93,7 +93,7 @@ sql_password: "${MYSQL_PASS}"
 
 listen:
   -
-    port: 5222
+    port: ${PORT_HOST}
     ip: "::"
     module: ejabberd_c2s
     max_stanza_size: 262144

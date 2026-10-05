@@ -130,6 +130,7 @@ modules_enabled = {
   "http"; "http_oauth2"; "client_management";
 }
 plugin_paths = { "/opt/prosody-modules" }
+c2s_ports = { ${PORT_HOST} }
 
 -- HTTP for the OAuth endpoints (see the header): plain, on the host's
 -- loopback, and every Host header served as the test domain.

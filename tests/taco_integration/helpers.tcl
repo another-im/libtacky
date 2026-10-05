@@ -18,7 +18,9 @@ namespace eval ::test::helpers {}
 # The server every suite talks to, as with_*.sh sets it up.
 namespace eval ::test::server {
     variable HOST   example.local
-    variable PORT   5222
+    # The launcher's port (tests/servers/_lib.sh exports XMPP_PORT), 5222
+    # when none is set.
+    variable PORT   [expr {[info exists ::env(XMPP_PORT)] && $::env(XMPP_PORT) ne "" ? $::env(XMPP_PORT) : 5222}]
     variable DOMAIN example.local
 }
 
@@ -81,7 +83,7 @@ proc server_tacky {args} {
             default { lappend args -media-backend remote }
         }
     }
-    tacky_init -transient 1 {*}[server_args] {*}$args
+    tacky_init -transient 1 {*}[server_args taco] {*}$args
     # The stranger rule (message.tcl and calls.tcl StrangerBlocked) is
     # closed unless set, and the rig's accounts are no roster contacts of
     # each other: a message, a call propose or a room's invite between them
@@ -114,14 +116,20 @@ proc server_address {} {
 }
 
 # What the launcher's environment says about reaching the server: `-tls-ca
-# PATH` and `-connect-host ADDR`, each only when set. For a bare
-# `conn`/`bareconn`, or `tacky_env -taco-args [server_args]`.
-proc server_args {} {
+# PATH` and `-connect-host ADDR`, each only when set, and the port when it
+# is not 5222 -- for a `conn` or a client as `-port`, for a taco
+# (`server_args taco`: `tacky_env -taco-args`, tacky_init) as
+# `-connect-port`, and not at all for a `bareconn` (`server_args bare`),
+# whose port is the one its `connect HOST PORT` names.
+proc server_args {{for conn}} {
     set args {}
     set ca [server_tls_ca]
     if {$ca ne ""} { lappend args -tls-ca $ca }
     set host [server_connect_host]
     if {$host ne ""} { lappend args -connect-host $host }
+    if {$for ne "bare" && $::test::server::PORT != 5222} {
+        lappend args [expr {$for eq "taco" ? "-connect-port" : "-port"}] $::test::server::PORT
+    }
     return $args
 }
 

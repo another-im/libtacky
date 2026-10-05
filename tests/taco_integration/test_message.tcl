@@ -15,7 +15,7 @@ package require taco
 namespace eval ::test::message_int {
 
     variable HOST "example.local"
-    variable PORT 5222
+    variable PORT $::test::server::PORT
     variable TIMEOUT 10000
 
     variable ROMEO "romeo@example.local"

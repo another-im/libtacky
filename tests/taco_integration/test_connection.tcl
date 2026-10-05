@@ -42,7 +42,7 @@ namespace eval ::test::bareconn {
 
     # Test configuration - matches with_prosody.sh
     variable HOST "example.local"
-    variable PORT 5222
+    variable PORT $::test::server::PORT
 
     # Test state
     variable ready 0
@@ -86,7 +86,7 @@ namespace eval ::test::bareconn {
             variable PORT
             reset
             set conn [bareconn c \
-                {*}[server_args] \
+                {*}[server_args bare] \
                 -onready [namespace code onReady] \
                 -ondisconnect [namespace code onError] \
                 -onstanza [namespace code onStanza]]
@@ -144,7 +144,7 @@ namespace eval ::test::conn {
 
     # Test configuration - matches with_prosody.sh
     variable HOST "example.local"
-    variable PORT 5222
+    variable PORT $::test::server::PORT
     variable USER "test"
     variable PASS "testpass"
 

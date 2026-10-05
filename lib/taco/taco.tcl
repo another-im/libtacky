@@ -327,6 +327,9 @@ snit::type taco_type {
     # (tests/servers/, which is why nothing there touches /etc/hosts). The
     # domain, and the certificate it is checked against, stay the JID's.
     option -connect-host -readonly yes -default ""
+    # The port that dial goes to, for every account whose row names none: a
+    # test server on another port than 5222 (tests/servers/, XMPP_PORT).
+    option -connect-port -readonly yes -default ""
     # Permit SASL on a starttls connection whose server never offers
     # <starttls/> -- normally a fatal downgrade an active MITM could force by
     # stripping the feature. Off by default; the one legitimate use is a
@@ -765,6 +768,9 @@ snit::type taco_type {
         }
         if {$options(-connect-host) ne ""} {
             lappend extra -connect-host $options(-connect-host)
+        }
+        if {$options(-connect-port) ne ""} {
+            lappend extra -port $options(-connect-port)
         }
         if {$options(-allow-plain)} {
             lappend extra -allow-plain 1

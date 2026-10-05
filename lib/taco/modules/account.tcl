@@ -413,8 +413,9 @@ snit::type taco_account {
     # The connection options that say where an account's row dials, for
     # taco's client, `enable` and `link_device` alike, so the three cannot
     # disagree: `-url` for the WebSocket endpoint, which conn prefers when
-    # set; else `-connect-host`/`-port`/`-tls` from the row, the host falling
-    # back to taco's process-wide `-connect-host` (the test rigs' dial
+    # set; else `-connect-host`/`-port`/`-tls` from the row, the host and the
+    # port falling back to taco's process-wide `-connect-host` and
+    # `-connect-port` (the test rigs' dial
     # override) so a row that names none keeps that behaviour -- and so
     # clearing a host the row once had puts it back. With every one of them
     # empty, conn hands the session nothing to dial and the session looks
@@ -422,10 +423,12 @@ snit::type taco_account {
     method endpointOptions {row} {
         set host [dict get $row host]
         if {$host eq ""} { set host [$options(-taco) cget -connect-host] }
+        set port [dict get $row port]
+        if {$port eq ""} { set port [$options(-taco) cget -connect-port] }
         set tls [dict get $row tls]
         if {$tls eq ""} { set tls starttls }
         list -url [dict get $row websocket_url] \
-            -connect-host $host -port [dict get $row port] -tls $tls
+            -connect-host $host -port $port -tls $tls
     }
 
     # Stable per-account resource. With a -client-name it is that name
@@ -771,7 +774,8 @@ snit::type taco_account {
         if {$row ne ""} {
             set endpoint [$self endpointOptions $row]
         } else {
-            set endpoint [list -connect-host [$options(-taco) cget -connect-host]]
+            set endpoint [list -connect-host [$options(-taco) cget -connect-host] \
+                -port [$options(-taco) cget -connect-port]]
         }
         set OAuth($jid) [dict create seq $d conn $d timer "" \
             command $o(-command) onerror $o(-onerror) client_name $o(-client_name) \

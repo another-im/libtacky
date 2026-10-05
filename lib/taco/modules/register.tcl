@@ -265,14 +265,15 @@ snit::type taco_register {
     }
 
     # The taco's connection options a pre-authentication stream takes: the
-    # user's trust anchors, the dial override and allow-plain, which every
+    # user's trust anchors, the dial override (host and port) and
+    # allow-plain, which every
     # account's connection has too (taco connOptions); the rest name a
     # signed-in client and are not bareconn's.
     method ConnOptions {} {
         if {$options(-taco) eq ""} { return {} }
         set out {}
         foreach {k v} [$options(-taco) connOptions] {
-            if {$k in {-tls-ca -connect-host -allow-plain}} { lappend out $k $v }
+            if {$k in {-tls-ca -connect-host -port -allow-plain}} { lappend out $k $v }
         }
         return $out
     }
