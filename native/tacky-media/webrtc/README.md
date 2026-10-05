@@ -47,17 +47,18 @@ MSVC CRT and Windows SDK into place. The libc++ sources are
 
 ## Build
 
-    cmake -S . -B build -DTCL_PREFIX=<tcl 9 prefix> -DRTCMV_SRC=<rtc-mv>
+    cmake -S . -B build -DTCL_PREFIX=<tcl 9 prefix>
     cmake --build build
 
 libtacky's `make webrtc` (platforms/webrtc.mk) does the same with tcl.mk's
-Tcl and the rtc-mv beside it at `../rtc-mv`, into `dist/libtacky_webrtc.so`.
+Tcl, into `dist/libtacky_webrtc.so`. The video frame stream writer is this
+directory's own (`framestream/`): nothing of another-rtc is needed.
 Build releases in the workspace's `common` image
 (`docker/run.sh common make -f webrtc.mk linux-so`): a host
 build takes the host's glibc floor.
 
-`-DWEBRTC_ANDROID_NDK=<ndk>` builds for Android arm64-v8a, with `TCL_PREFIX` and
-`RTCMV_SRC` from tacky's Android build (`docker/run.sh android make -f
+`-DWEBRTC_ANDROID_NDK=<ndk>` builds for Android arm64-v8a, with `TCL_PREFIX`
+from tacky's Android build (`docker/run.sh android make -f
 webrtc.mk android`, which also stages `webrtc-android.jar`). The app must
 ship `webrtc-android/jar/webrtc.jar`, load the library with
 `System.loadLibrary`, and call `org.webrtc.ContextUtils.initialize` before tacky

@@ -39,8 +39,7 @@ as another-rtc for one release.
 
 | path | what |
 |---|---|
-| `webrtc/` | the libwebrtc wrapper (its README says what it is built against) |
-| `framestream/` | rtc-mv's frame-stream writer, which the wrapper compiles in so its video reaches the channel the clients read (its README: the format is shared with another-rtc's rtc-mv) |
+| `webrtc/` | the libwebrtc wrapper (its README says what it is built against), with its own video frame stream writer in `webrtc/framestream/` (that README: the format every client reads, which another-rtc writes too) |
 
 The libwebrtc prebuilt and its Chromium clang are fetched by
 `platforms/webrtc.mk`, pinned by release and checksum.

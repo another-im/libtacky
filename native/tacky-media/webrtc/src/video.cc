@@ -1,4 +1,5 @@
-// Camera capture, and video frames published into rtc-mv frame streams.
+// Camera capture, and video frames published into frame streams
+// (framestream/).
 #include "backend.h"
 #include "fanout.h"
 
@@ -23,7 +24,7 @@
 #include "rtc_base/logging.h"
 
 extern "C" {
-#include "rtcmv.h"
+#include "framestream.h"
 }
 
 namespace tackywebrtc {
@@ -77,16 +78,16 @@ class Stream {
  public:
     bool Create(const char* what) {
         what_ = what;
-        stream_ = rtcmv_stream_create(B()->frame_dir.c_str());
+        stream_ = tfs_stream_create(B()->frame_dir.c_str());
         if (stream_ == nullptr) {
             RTC_LOG(LS_ERROR) << "tacky: " << what_ << " frame stream could not be created";
             return false;
         }
-        RTC_LOG(LS_INFO) << "tacky: " << what_ << " frames on " << rtcmv_stream_name(stream_);
+        RTC_LOG(LS_INFO) << "tacky: " << what_ << " frames on " << tfs_stream_name(stream_);
         return true;
     }
 
-    ~Stream() { rtcmv_stream_destroy(stream_); }
+    ~Stream() { tfs_stream_destroy(stream_); }
 
     void Publish(const VideoFrame& frame) {
         if (stream_ == nullptr) return;
@@ -94,7 +95,7 @@ class Stream {
         if (i420 == nullptr) return;
         if (frame.rotation() != kVideoRotation_0) i420 = I420Buffer::Rotate(*i420, frame.rotation());
         const int w = i420->width(), h = i420->height();
-        if (rtcmv_stream_publish(stream_, i420->DataY(), i420->StrideY(), i420->DataU(),
+        if (tfs_stream_publish(stream_, i420->DataY(), i420->StrideY(), i420->DataU(),
                                  i420->StrideU(), i420->DataV(), i420->StrideV(),
                                  w, h, frame.timestamp_us() * 1000, 0) != 0)
             return;
@@ -113,12 +114,12 @@ class Stream {
         Tcl_Obj* d = Tcl_NewDictObj();
         Tcl_DictObjPut(nullptr, d, Tcl_NewStringObj("kind", -1), Tcl_NewStringObj("stream", -1));
         Tcl_DictObjPut(nullptr, d, Tcl_NewStringObj("name", -1),
-                       Tcl_NewStringObj(rtcmv_stream_name(stream_), -1));
+                       Tcl_NewStringObj(tfs_stream_name(stream_), -1));
         return d;
     }
 
  private:
-    RtcmvStream* stream_ = nullptr;
+    TfsStream* stream_ = nullptr;
     std::atomic<uint64_t> published_{0};
     const char* what_ = "";
     int last_w_ = 0, last_h_ = 0;

@@ -1,6 +1,6 @@
 # libtacky_webrtc.so, the webrtc media backend.
 #
-#   cmake -S . -B build -DTCL_PREFIX=<tcl 9 prefix> -DRTCMV_SRC=<rtc-mv>
+#   cmake -S . -B build -DTCL_PREFIX=<tcl 9 prefix>
 #   cmake --build build
 #
 # -DWEBRTC_ANDROID_NDK=<ndk> builds it for Android arm64-v8a instead,
@@ -122,15 +122,10 @@ elseif(NOT EXISTS ${TCL_PREFIX}/include/tcl.h OR NOT EXISTS ${TCL_PREFIX}/lib/li
         "Pass -DTCL_PREFIX=<tacky>/build/linux/_build/local.")
 endif()
 
-# rtc-mv's frame stream writer, compiled with this toolchain.
-set(RTCMV_SRC "${CMAKE_CURRENT_LIST_DIR}/../rtc-mv"
-    CACHE PATH "rtc-mv checkout providing include/rtcmv.h and src/")
-
-if(NOT EXISTS ${RTCMV_SRC}/include/rtcmv.h OR NOT EXISTS ${RTCMV_SRC}/src/rtcmv_stream.c)
-    message(FATAL_ERROR
-        "RTCMV_SRC=${RTCMV_SRC} is not an rtc-mv checkout. "
-        "Pass -DRTCMV_SRC=<rtc-mv>, e.g. tacky's pinned clone in build/deps.")
-endif()
+# The frame stream writer (framestream/), the backend's own: a decoded
+# frame and the camera preview go to the frontend over it, in the format
+# every client's reader takes (framestream/README.md).
+set(TFS_DIR ${CMAKE_CURRENT_LIST_DIR}/framestream)
 
 # libwebrtc.a's libc++ was built with this __config_site.
 if(NOT WIN32)
@@ -161,16 +156,16 @@ else()
     set(WEBRTC_EXPORTS ${CMAKE_CURRENT_LIST_DIR}/src/exports.map)
 endif()
 
-set(RTCMV_STREAM_SOURCES ${RTCMV_SRC}/src/rtcmv_stream.c ${RTCMV_SRC}/src/rtcmv_log.c)
+set(TFS_SOURCES ${TFS_DIR}/framestream.c ${TFS_DIR}/framestream_log.c)
 
 add_library(tacky_webrtc SHARED
     ${WEBRTC_BACKEND_SOURCES}
     ${WEBRTC_PLATFORM_SOURCES}
-    ${RTCMV_STREAM_SOURCES}
+    ${TFS_SOURCES}
     ${TCL_STUB_SOURCES})
 
 if(NOT WIN32)
-    set_source_files_properties(${RTCMV_STREAM_SOURCES} PROPERTIES COMPILE_OPTIONS -std=c11)
+    set_source_files_properties(${TFS_SOURCES} PROPERTIES COMPILE_OPTIONS -std=c11)
 endif()
 
 # Loaded by path, so no soname. The flags below are complete; no build type.
@@ -204,8 +199,7 @@ if(WIN32)
         $<$<COMPILE_LANGUAGE:CXX>:${WEBRTC_PREBUILT_DIR}/include/third_party/abseil-cpp>)
     target_include_directories(tacky_webrtc PRIVATE
         ${TCL_SRC}/generic
-        ${RTCMV_SRC}/include
-        ${RTCMV_SRC}/src)
+        ${TFS_DIR})
     set_target_properties(tacky_webrtc PROPERTIES PREFIX lib)
     target_link_options(tacky_webrtc PRIVATE /OPT:REF /OPT:ICF)
     set_source_files_properties(${TCL_STUB_SOURCES} PROPERTIES
@@ -278,8 +272,7 @@ target_include_directories(tacky_webrtc SYSTEM PRIVATE
     $<$<COMPILE_LANGUAGE:${WEBRTC_CXX_LANGS}>:${TCL_PREFIX}/include>)
 
 target_include_directories(tacky_webrtc PRIVATE
-    ${RTCMV_SRC}/include
-    ${RTCMV_SRC}/src)
+    ${TFS_DIR})
 
 # libwebrtc.a carries its own libc++, and on Android its unwinder too.
 if(WEBRTC_MACOS)

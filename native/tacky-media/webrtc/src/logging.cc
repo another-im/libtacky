@@ -1,5 +1,6 @@
-// libwebrtc's log for jlog: set-log-level level ?callback?, like the rtc,
-// rtcma and rtcmv loggers. Lines are queued to the Tcl thread.
+// libwebrtc's log for jlog: set-log-level level ?callback?. The frame
+// stream writer (framestream/) logs into it too. Lines are queued to the
+// Tcl thread.
 #include "backend.h"
 
 #include <mutex>
@@ -8,7 +9,7 @@
 #include "rtc_base/logging.h"
 
 extern "C" {
-#include "rtcmv.h"
+#include "framestream.h"
 }
 
 namespace tackywebrtc {
@@ -109,12 +110,12 @@ TclLogSink* Sink() {
 
 bool g_attached = false;
 
-// rtc-mv's ring code logs through its own hook.
-void RtcmvToWebrtcLog(rtcmvLogLevel level, const char* message) {
-    LoggingSeverity sev = level <= RTCMV_LOG_ERROR ? LS_ERROR
-                        : level == RTCMV_LOG_WARNING ? LS_WARNING
-                        : level == RTCMV_LOG_INFO ? LS_INFO : LS_VERBOSE;
-    RTC_LOG_V(sev) << "rtc-mv: " << (message ? message : "");
+// The frame stream writer logs through its own hook.
+void TfsToWebrtcLog(tfsLogLevel level, const char* message) {
+    LoggingSeverity sev = level <= TFS_LOG_ERROR ? LS_ERROR
+                        : level == TFS_LOG_WARNING ? LS_WARNING
+                        : level == TFS_LOG_INFO ? LS_INFO : LS_VERBOSE;
+    RTC_LOG_V(sev) << "framestream: " << (message ? message : "");
 }
 
 // jlog level names; debug maps to LS_INFO, fatal to LS_ERROR.
@@ -144,11 +145,11 @@ int LogSetLevelCmd(void*, Tcl_Interp* ip, int objc, Tcl_Obj* const objv[]) {
     }
     std::string callback = objc == 3 ? Tcl_GetString(objv[2]) : "";
     Sink()->SetCallback(callback);
-    rtcmvInitLogger(name == "none" ? RTCMV_LOG_NONE
-                    : severity == LS_VERBOSE ? RTCMV_LOG_DEBUG
-                    : severity == LS_INFO ? RTCMV_LOG_INFO
-                    : severity == LS_WARNING ? RTCMV_LOG_WARNING : RTCMV_LOG_ERROR,
-                    RtcmvToWebrtcLog);
+    tfsInitLogger(name == "none" ? TFS_LOG_NONE
+                    : severity == LS_VERBOSE ? TFS_LOG_DEBUG
+                    : severity == LS_INFO ? TFS_LOG_INFO
+                    : severity == LS_WARNING ? TFS_LOG_WARNING : TFS_LOG_ERROR,
+                    TfsToWebrtcLog);
 
     if (name == "none") {
         if (g_attached) {

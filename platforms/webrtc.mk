@@ -74,14 +74,13 @@ TACKY_DIR ?= .
 #      sources at the commits the archive names. Fetched here too; see "The
 #      wrapper, and what it is built against" for why the image's compiler
 #      will not do.
-#   3. rtc-mv's frame stream the video path writes into. Ours, in
-#      native/tacky-media/framestream (RTCMV_SRC below).
-#   4. native/tacky-media/webrtc, the wrapper: the C++ that implements the media API of
+#   3. native/tacky-media/webrtc, the wrapper: the C++ that implements the media API of
 #      lib/media/media.tcl over libwebrtc's PeerConnection API and exposes it
 #      as a Tcl extension. Ours, at native/tacky-media/webrtc/ (it was its own
 #      repository, rtc-webrtc, until 2026-09-23, then webrtc/ of the media
 #      repository then named another-rtc, tacky-media since 2026-09-29). Its
-#      CMakeLists.txt defines TCL_PREFIX, RTCMV_SRC and WEBRTC_ANDROID_NDK, and
+#      CMakeLists.txt defines TCL_PREFIX and WEBRTC_ANDROID_NDK, and compiles
+#      the video frame stream writer it publishes into (its framestream/), and
 #      `linux-so` / `android-so` here call it with those and nothing else.
 #
 # `stage-*` symlinks 1 and 2 into the wrapper's third_party/, which is where its
@@ -187,8 +186,8 @@ WEBRTC_WINDOWS_LIB := $(WEBRTC_WINDOWS_DIR)/lib/webrtc.lib
 # ---------------------------------------------------------------------------
 # The wrapper, and what it is built against.
 #
-# WEBRTC_SRC is the wrapper's directory: a CMake project taking TCL_PREFIX and
-# RTCMV_SRC, finding libwebrtc, a clang and the libc++ sources under its own
+# WEBRTC_SRC is the wrapper's directory: a CMake project taking TCL_PREFIX,
+# finding libwebrtc, a clang and the libc++ sources under its own
 # third_party/. It is a first-party repository and a submodule of this
 # workspace, beside the other another-im checkouts rather than under
 # third_party/, because we write it. `stage-*` below fills its third_party/
@@ -210,14 +209,9 @@ WEBRTC_SRC ?= $(TACKY_DIR)/native/tacky-media/webrtc
 # libgcc_s), which is also what lets it load next to Qt's. The wrapper's
 # CMakeLists refuses to configure without the four trees.
 
-# rtc-mv's video frame stream, which the wrapper compiles in so that a frame
-# from libwebrtc reaches the same channel the another-rtc backend writes and the
-# clients already read: native/tacky-media/framestream, the writer's files from
-# rtc-mv under their own names (include/rtcmv.h, src/rtcmv_stream.c,
-# src/rtcmv_log.c), kept here since rtc-mv left for the another-rtc repository
-# on 2026-10-05 so the webrtc build needs no another-rtc checkout. Its format is
-# shared with another-rtc's copy and changes in both (its README).
-RTCMV_SRC ?= $(TACKY_DIR)/native/tacky-media/framestream
+# The video frame stream writer is the wrapper's own (native/tacky-media/webrtc/
+# framestream, compiled by its CMakeLists): the webrtc build needs nothing of
+# another-rtc, which writes the same format with its own code.
 
 # The interpreter the library will be loaded into, which is the one libtacky.a
 # carries: tcl.mk installs it at <BUILDDIR>/local, and the AppImage build
@@ -381,9 +375,6 @@ status:
 	@printf '%-21s%s\n' "wrapper (native/tacky-media/webrtc)" "$$([ -f $(WEBRTC_SRC)/CMakeLists.txt ] \
 	    && echo "$(WEBRTC_SRC) @ $$(git -C $(WEBRTC_SRC) rev-parse --short HEAD 2>/dev/null)" \
 	    || echo 'missing  (git submodule update --init $(WEBRTC_SRC))')"
-	@printf '%-21s%s\n' "frame stream" "$$([ -f $(RTCMV_SRC)/src/rtcmv_stream.c ] \
-	    && echo "$(RTCMV_SRC)" \
-	    || echo 'missing or pre-frame-stream  (native/tacky-media/framestream, RTCMV_SRC)')"
 	@printf '%-21s%s\n' "tcl (desktop)" "$$([ -f $(WEBRTC_TCL_PREFIX)/include/tcl.h ] \
 	    && echo "$(WEBRTC_TCL_PREFIX)" || echo 'missing  (docker/appimage-qt.sh builds it)')"
 	@printf '%-21s%s\n' "tcl (android)" "$$([ -f $(WEBRTC_ANDROID_TCL_PREFIX)/include/tcl.h ] \
@@ -690,15 +681,6 @@ check-wrapper:
 	  echo "      git submodule update --init $(WEBRTC_SRC)"; \
 	  echo "  A checkout elsewhere: WEBRTC_SRC=<path>. docs/DEPLOY.md has the rest."; \
 	  exit 1; }
-	@test -f $(RTCMV_SRC)/include/rtcmv.h || { \
-	  echo "webrtc.mk: no frame-stream sources at $(RTCMV_SRC) (native/tacky-media/framestream,"; \
-	  echo "  or RTCMV_SRC=<an rtc-mv with include/rtcmv.h and src/rtcmv_stream.c>)"; \
-	  exit 1; }
-	@test -f $(RTCMV_SRC)/src/rtcmv_stream.c || { \
-	  echo "webrtc.mk: $(RTCMV_SRC) has no src/rtcmv_stream.c"; \
-	  echo "  The wrapper publishes frames into rtc-mv frame streams and needs the"; \
-	  echo "  writer that has them (native/tacky-media/framestream; rtc-mv 5dfa7c7 or later)."; \
-	  exit 1; }
 
 # Desktop Linux, in the common image so the result matches the AppImage's
 # glibc 2.34 floor and the Qt client's own objects.
@@ -712,8 +694,7 @@ linux-so: check-wrapper stage-linux
 	  exit 1; }
 	$(CMAKE) -S $(WEBRTC_SRC) -B $(WEBRTC_BUILD) -G Ninja \
 	    -DCMAKE_BUILD_TYPE=Release \
-	    -DTCL_PREFIX=$(abspath $(WEBRTC_TCL_PREFIX)) \
-	    -DRTCMV_SRC=$(abspath $(RTCMV_SRC))
+	    -DTCL_PREFIX=$(abspath $(WEBRTC_TCL_PREFIX))
 	$(CMAKE) --build $(WEBRTC_BUILD) -j $(JOBS)
 	mkdir -p $(DIST)
 	cp -f $(WEBRTC_BUILD)/libtacky_webrtc.so $(LINUX_SO)
@@ -752,8 +733,7 @@ macos-dylib: check-wrapper stage-macos
 	$(CMAKE) -S $(WEBRTC_SRC) -B $(WEBRTC_MACOS_BUILD) -G Ninja \
 	    -DCMAKE_BUILD_TYPE=Release \
 	    -DWEBRTC_MACOS=ON \
-	    -DTCL_PREFIX=$(abspath $(WEBRTC_MACOS_TCL_PREFIX)) \
-	    -DRTCMV_SRC=$(abspath $(RTCMV_SRC))
+	    -DTCL_PREFIX=$(abspath $(WEBRTC_MACOS_TCL_PREFIX))
 	$(CMAKE) --build $(WEBRTC_MACOS_BUILD) -j $(JOBS)
 	mkdir -p $(DIST)
 	cp -f $(WEBRTC_MACOS_BUILD)/libtacky_webrtc.dylib $(MACOS_DYLIB)
@@ -808,8 +788,7 @@ android-so: check-wrapper check-ndk stage-android
 	$(CMAKE) -S $(WEBRTC_SRC) -B $(WEBRTC_ANDROID_BUILD) -G Ninja \
 	    -DCMAKE_BUILD_TYPE=Release \
 	    -DWEBRTC_ANDROID_NDK=$(ANDROID_NDK) \
-	    -DTCL_PREFIX=$(abspath $(WEBRTC_ANDROID_TCL_PREFIX)) \
-	    -DRTCMV_SRC=$(abspath $(RTCMV_SRC))
+	    -DTCL_PREFIX=$(abspath $(WEBRTC_ANDROID_TCL_PREFIX))
 	$(CMAKE) --build $(WEBRTC_ANDROID_BUILD) -j $(JOBS)
 	mkdir -p $(DIST)
 	$(NDK_BIN)/llvm-strip --strip-debug -o $(ANDROID_SO) $(WEBRTC_ANDROID_BUILD)/libtacky_webrtc.so
@@ -844,8 +823,7 @@ win-dll: check-wrapper stage-windows
 	  exit 1; }
 	$(CMAKE) -S $(WEBRTC_SRC) -B $(WEBRTC_WINDOWS_BUILD) -G Ninja \
 	    -DWEBRTC_WINDOWS_SDK=$(abspath $(WEBRTC_XWIN_DIR)) \
-	    -DTCL_SRC=$(abspath $(WEBRTC_TCL_SRC)) \
-	    -DRTCMV_SRC=$(abspath $(RTCMV_SRC))
+	    -DTCL_SRC=$(abspath $(WEBRTC_TCL_SRC))
 	$(CMAKE) --build $(WEBRTC_WINDOWS_BUILD) -j $(JOBS)
 	mkdir -p $(DIST)
 	cp -f $(WEBRTC_WINDOWS_BUILD)/libtacky_webrtc.dll $(WIN_DLL)

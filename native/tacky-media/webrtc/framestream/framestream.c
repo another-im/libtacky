@@ -5,7 +5,7 @@
 
 #define _GNU_SOURCE
 #define _CRT_RAND_S
-#include "rtcmv_internal.h"
+#include "framestream_internal.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -96,9 +96,9 @@ static int frame_fill(Frame *f,
                       const uint8_t *v, int sv, int w, int h,
                       int64_t pts_ns, int keyframe)
 {
-    const size_t payload = rtcmv_i420_bytes(w, h);
-    if (payload > RTCMV_FRAME_MAX_PAYLOAD) return -1;
-    const size_t need = RTCMV_FRAME_HEADER_BYTES + payload;
+    const size_t payload = tfs_i420_bytes(w, h);
+    if (payload > TFS_FRAME_MAX_PAYLOAD) return -1;
+    const size_t need = TFS_FRAME_HEADER_BYTES + payload;
     if (need > f->cap) {
         uint8_t *nb = realloc(f->buf, need);
         if (!nb) return -1;
@@ -106,10 +106,10 @@ static int frame_fill(Frame *f,
         f->cap = need;
     }
     uint8_t *p = f->buf;
-    put_u32(p + 0,  RTCMV_FRAME_MAGIC);
-    put_u16(p + 4,  RTCMV_FRAME_VERSION);
-    put_u16(p + 6,  RTCMV_FRAME_HEADER_BYTES);
-    put_u32(p + 8,  RTCMV_FMT_I420);
+    put_u32(p + 0,  TFS_FRAME_MAGIC);
+    put_u16(p + 4,  TFS_FRAME_VERSION);
+    put_u16(p + 6,  TFS_FRAME_HEADER_BYTES);
+    put_u32(p + 8,  TFS_FMT_I420);
     put_u32(p + 12, keyframe ? 1u : 0u);
     put_u32(p + 16, (uint32_t)w);
     put_u32(p + 20, (uint32_t)h);
@@ -118,7 +118,7 @@ static int frame_fill(Frame *f,
     put_u64(p + 32, (uint64_t)pts_ns);
 
     const int cw = (w + 1) / 2, ch = (h + 1) / 2;
-    uint8_t *dst = p + RTCMV_FRAME_HEADER_BYTES;
+    uint8_t *dst = p + TFS_FRAME_HEADER_BYTES;
     copy_plane(dst, y, sy, w, h);
     dst += (size_t)w * h;
     copy_plane(dst, u, su, cw, ch);
@@ -130,7 +130,7 @@ static int frame_fill(Frame *f,
 
 /* The stream. */
 
-struct RtcmvStream {
+struct TfsStream {
     char            name[128];
 #ifdef _WIN32
     HANDLE          th;
@@ -155,13 +155,13 @@ struct RtcmvStream {
 #endif
 };
 
-const char *rtcmv_stream_name(const RtcmvStream *s)
+const char *tfs_stream_name(const TfsStream *s)
 {
     return s ? s->name : NULL;
 }
 
 /* Swap the mailbox into the send buffer. Returns 1 when there was one. */
-static int take_mailbox(RtcmvStream *s)
+static int take_mailbox(TfsStream *s)
 {
     int got = 0;
     lock_take(&s->mu);
@@ -176,9 +176,9 @@ static int take_mailbox(RtcmvStream *s)
     return got;
 }
 
-static void wake_writer(RtcmvStream *s);
+static void wake_writer(TfsStream *s);
 
-int rtcmv_stream_publish(RtcmvStream *s,
+int tfs_stream_publish(TfsStream *s,
                          const uint8_t *y, int sy,
                          const uint8_t *u, int su,
                          const uint8_t *v, int sv,
@@ -203,7 +203,7 @@ static void set_flags(int fd, int nonblock)
     if (nonblock) fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
 }
 
-static void wake_writer(RtcmvStream *s)
+static void wake_writer(TfsStream *s)
 {
     const char b = 1;
     ssize_t r = write(s->wake[1], &b, 1);     /* full pipe = already woken */
@@ -221,7 +221,7 @@ static int make_addr(const char *path, struct sockaddr_un *a)
 
 static THREAD_FN writer_main(void *arg)
 {
-    RtcmvStream *s = arg;
+    TfsStream *s = arg;
     int    client = -1;
     int    sending = 0;
     int    replay = 0;       /* a new reader gets the last frame again */
@@ -247,7 +247,7 @@ static THREAD_FN writer_main(void *arg)
         };
         if (poll(p, client >= 0 ? 3 : 2, -1) < 0) {
             if (errno == EINTR) continue;
-            RTCMV_ERR("stream %s: poll: %s", s->name, strerror(errno));
+            TFS_ERR("stream %s: poll: %s", s->name, strerror(errno));
             break;
         }
         if (p[0].revents) {
@@ -265,7 +265,7 @@ static THREAD_FN writer_main(void *arg)
                 const int sndbuf = 1 << 20;
                 setsockopt(c, SOL_SOCKET, SO_SNDBUF, &sndbuf, sizeof(sndbuf));
                 if (client >= 0) {
-                    RTCMV_INFO("stream %s: a new reader replaces the current one", s->name);
+                    TFS_INFO("stream %s: a new reader replaces the current one", s->name);
                     close(client);
                 }
                 client = c;
@@ -302,13 +302,13 @@ static THREAD_FN writer_main(void *arg)
     THREAD_RETURN;
 }
 
-RtcmvStream *rtcmv_stream_create(const char *dir)
+TfsStream *tfs_stream_create(const char *dir)
 {
     if (!dir || !*dir) {
         dir = getenv("TMPDIR");
         if (!dir || !*dir) dir = "/tmp";
     }
-    RtcmvStream *s = calloc(1, sizeof(*s));
+    TfsStream *s = calloc(1, sizeof(*s));
     if (!s) return NULL;
     s->lfd = -1;
     s->wake[0] = s->wake[1] = -1;
@@ -326,24 +326,24 @@ RtcmvStream *rtcmv_stream_create(const char *dir)
     char priv[sizeof(s->name)], bound[sizeof(s->name) + 2];
     if (snprintf(priv, sizeof(priv), "%s/.tv-XXXXXX", dir) >= (int)sizeof(priv)
             || !mkdtemp(priv)) {
-        RTCMV_ERR("stream_create: private directory under %s: %s", dir, strerror(errno));
+        TFS_ERR("stream_create: private directory under %s: %s", dir, strerror(errno));
         goto fail;
     }
     snprintf(bound, sizeof(bound), "%s/s", priv);
     if (make_addr(bound, &a) != 0) {
-        RTCMV_ERR("stream_create: socket path too long: %s", bound);
+        TFS_ERR("stream_create: socket path too long: %s", bound);
         rmdir(priv);
         goto fail;
     }
     s->lfd = socket(AF_UNIX, SOCK_STREAM, 0);
     if (s->lfd < 0) {
-        RTCMV_ERR("stream_create: socket: %s", strerror(errno));
+        TFS_ERR("stream_create: socket: %s", strerror(errno));
         rmdir(priv);
         goto fail;
     }
     set_flags(s->lfd, 1);
     if (bind(s->lfd, (struct sockaddr *)&a, sizeof(a)) != 0 || chmod(bound, 0600) != 0) {
-        RTCMV_ERR("stream_create: bind %s: %s", bound, strerror(errno));
+        TFS_ERR("stream_create: bind %s: %s", bound, strerror(errno));
         unlink(bound);
         rmdir(priv);
         goto fail;
@@ -355,13 +355,13 @@ RtcmvStream *rtcmv_stream_create(const char *dir)
         snprintf(s->name, sizeof(s->name), "%s/tv-%s.sock", dir, h);
         struct sockaddr_un na;
         if (make_addr(s->name, &na) != 0) {
-            RTCMV_ERR("stream_create: socket path too long: %s", s->name);
+            TFS_ERR("stream_create: socket path too long: %s", s->name);
             break;
         }
         if (link(bound, s->name) == 0) {
             named = 1;
         } else if (errno != EEXIST) {
-            RTCMV_ERR("stream_create: link %s: %s", s->name, strerror(errno));
+            TFS_ERR("stream_create: link %s: %s", s->name, strerror(errno));
             break;
         }
     }
@@ -369,7 +369,7 @@ RtcmvStream *rtcmv_stream_create(const char *dir)
     rmdir(priv);
     if (!named) goto fail;
     if (listen(s->lfd, 4) != 0) {
-        RTCMV_ERR("stream_create: %s: %s", s->name, strerror(errno));
+        TFS_ERR("stream_create: %s: %s", s->name, strerror(errno));
         goto fail_unlink;
     }
     if (pipe(s->wake) != 0) goto fail_unlink;
@@ -378,18 +378,18 @@ RtcmvStream *rtcmv_stream_create(const char *dir)
 
     if (pthread_create(&s->th, NULL, writer_main, s) != 0) goto fail_unlink;
     s->have_thread = 1;
-    RTCMV_INFO("stream %s serving", s->name);
+    TFS_INFO("stream %s serving", s->name);
     return s;
 
 fail_unlink:
     unlink(s->name);
 fail:
     s->name[0] = 0;
-    rtcmv_stream_destroy(s);
+    tfs_stream_destroy(s);
     return NULL;
 }
 
-void rtcmv_stream_destroy(RtcmvStream *s)
+void tfs_stream_destroy(TfsStream *s)
 {
     if (!s) return;
     if (s->have_thread) {
@@ -407,7 +407,7 @@ void rtcmv_stream_destroy(RtcmvStream *s)
     free(s);
 }
 
-intptr_t rtcmv_stream_connect(const char *name)
+intptr_t tfs_stream_connect(const char *name)
 {
     struct sockaddr_un a;
     if (!name || make_addr(name, &a) != 0) return -1;
@@ -425,7 +425,7 @@ intptr_t rtcmv_stream_connect(const char *name)
     return fd;
 }
 
-int rtcmv_stream_sweep(const char *dir)
+int tfs_stream_sweep(const char *dir)
 {
     if (!dir || !*dir) return 0;
     DIR *d = opendir(dir);
@@ -458,7 +458,7 @@ int rtcmv_stream_sweep(const char *dir)
 
 /* Windows: a named pipe. */
 
-static void wake_writer(RtcmvStream *s)
+static void wake_writer(TfsStream *s)
 {
     SetEvent(s->wake);
 }
@@ -486,7 +486,7 @@ static PSECURITY_DESCRIPTOR owner_only_sd(void)
     return sd;
 }
 
-static HANDLE new_instance(RtcmvStream *s, int first)
+static HANDLE new_instance(TfsStream *s, int first)
 {
     SECURITY_ATTRIBUTES sa = { sizeof(sa), s->sd, FALSE };
     return CreateNamedPipeA(s->name,
@@ -498,7 +498,7 @@ static HANDLE new_instance(RtcmvStream *s, int first)
 
 /* Begin waiting for a reader on s->listen. Returns 1 when one had already
  * connected (no I/O is pending then, so there is no result to fetch). */
-static int start_connect(RtcmvStream *s, OVERLAPPED *ov)
+static int start_connect(TfsStream *s, OVERLAPPED *ov)
 {
     ResetEvent(ov->hEvent);
     if (ConnectNamedPipe(s->listen, ov)) return 0;
@@ -524,7 +524,7 @@ static void drop_client(HANDLE *client, int *writing, OVERLAPPED *wov)
 
 static THREAD_FN writer_main(void *arg)
 {
-    RtcmvStream *s = arg;
+    TfsStream *s = arg;
     OVERLAPPED cov, wov;
     memset(&cov, 0, sizeof(cov));
     memset(&wov, 0, sizeof(wov));
@@ -557,14 +557,14 @@ static THREAD_FN writer_main(void *arg)
             const BOOL ok = early || GetOverlappedResult(s->listen, &cov, &n, FALSE);
             if (ok) {
                 if (client != INVALID_HANDLE_VALUE) {
-                    RTCMV_INFO("stream %s: a new reader replaces the current one", s->name);
+                    TFS_INFO("stream %s: a new reader replaces the current one", s->name);
                     drop_client(&client, &writing, &wov);
                 }
                 client = s->listen;
                 replay = 1;
                 s->listen = new_instance(s, 0);
                 if (s->listen == INVALID_HANDLE_VALUE) {
-                    RTCMV_ERR("stream %s: CreateNamedPipe: error %lu", s->name, GetLastError());
+                    TFS_ERR("stream %s: CreateNamedPipe: error %lu", s->name, GetLastError());
                     ResetEvent(cov.hEvent);
                     continue;
                 }
@@ -582,7 +582,7 @@ static THREAD_FN writer_main(void *arg)
                 drop_client(&client, &writing, &wov);
             }
         } else if (r != WAIT_OBJECT_0) {
-            RTCMV_ERR("stream %s: wait: error %lu", s->name, GetLastError());
+            TFS_ERR("stream %s: wait: error %lu", s->name, GetLastError());
             break;
         }
     }
@@ -597,17 +597,17 @@ static THREAD_FN writer_main(void *arg)
     THREAD_RETURN;
 }
 
-RtcmvStream *rtcmv_stream_create(const char *dir)
+TfsStream *tfs_stream_create(const char *dir)
 {
     (void)dir;
-    RtcmvStream *s = calloc(1, sizeof(*s));
+    TfsStream *s = calloc(1, sizeof(*s));
     if (!s) return NULL;
     s->listen = INVALID_HANDLE_VALUE;
     lock_init(&s->mu);
     s->wake = CreateEventA(NULL, FALSE, FALSE, NULL);
     s->sd = owner_only_sd();
     if (!s->wake || !s->sd) {
-        RTCMV_ERR("stream_create: setup failed: error %lu", GetLastError());
+        TFS_ERR("stream_create: setup failed: error %lu", GetLastError());
         goto fail;
     }
     for (int attempt = 0; attempt < 8 && s->listen == INVALID_HANDLE_VALUE; attempt++) {
@@ -616,7 +616,7 @@ RtcmvStream *rtcmv_stream_create(const char *dir)
         snprintf(s->name, sizeof(s->name), "\\\\.\\pipe\\tv-%s", h);
         s->listen = new_instance(s, 1);
         if (s->listen == INVALID_HANDLE_VALUE && GetLastError() != ERROR_ACCESS_DENIED) {
-            RTCMV_ERR("stream_create: CreateNamedPipe(%s): error %lu", s->name, GetLastError());
+            TFS_ERR("stream_create: CreateNamedPipe(%s): error %lu", s->name, GetLastError());
             goto fail;
         }
     }
@@ -624,15 +624,15 @@ RtcmvStream *rtcmv_stream_create(const char *dir)
     s->th = CreateThread(NULL, 0, writer_main, s, 0, NULL);
     if (!s->th) goto fail;
     s->have_thread = 1;
-    RTCMV_INFO("stream %s serving", s->name);
+    TFS_INFO("stream %s serving", s->name);
     return s;
 
 fail:
-    rtcmv_stream_destroy(s);
+    tfs_stream_destroy(s);
     return NULL;
 }
 
-void rtcmv_stream_destroy(RtcmvStream *s)
+void tfs_stream_destroy(TfsStream *s)
 {
     if (!s) return;
     if (s->have_thread) {
@@ -650,7 +650,7 @@ void rtcmv_stream_destroy(RtcmvStream *s)
     free(s);
 }
 
-intptr_t rtcmv_stream_connect(const char *name)
+intptr_t tfs_stream_connect(const char *name)
 {
     if (!name || !*name) return -1;
     for (int attempt = 0; attempt < 2; attempt++) {
@@ -661,7 +661,7 @@ intptr_t rtcmv_stream_connect(const char *name)
     return -1;
 }
 
-int rtcmv_stream_sweep(const char *dir)
+int tfs_stream_sweep(const char *dir)
 {
     (void)dir;                   /* a pipe goes with its last handle */
     return 0;

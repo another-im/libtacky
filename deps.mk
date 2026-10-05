@@ -40,9 +40,9 @@ TACKY_DIR     ?= .
 # The media library: native/tacky-media/, a directory of this repository since
 # 2026-09-29 (it was a repository then named another-rtc, not today's
 # another-rtc below). What is left of it is the libwebrtc
-# wrapper (webrtc/, which platforms/webrtc.mk builds) and the frame-stream
-# writer it compiles in (framestream/: rtc-mv's rtcmv.h, rtcmv_stream.c and
-# rtcmv_log.c, kept so a webrtc build needs no another-rtc). The
+# wrapper (webrtc/, which platforms/webrtc.mk builds, with its own frame
+# stream writer in webrtc/framestream/: a webrtc build needs nothing of
+# another-rtc). The
 # in-process stack -- the libdatachannel binding, rtc-ma, rtc-mv's codec and
 # camera halves, the pinned libdatachannel, Opus and libvpx -- is the
 # another-rtc repository since 2026-10-05 (the user's ruling: the stack
