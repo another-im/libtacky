@@ -112,8 +112,8 @@ proc begin {jid args} {
 }
 
 # The discovery dial learns the metadata URL, and oauth_begin answers.
-proc discover {h {scope ""}} {
-    mocksession::event $h [list type oauth_discovery url http://127.0.0.1:$::_port/meta scope $scope]
+proc discover {h {scope ""} {path /meta}} {
+    mocksession::event $h [list type oauth_discovery url http://127.0.0.1:$::_port$path scope $scope]
     mocksession::event $h {type auth_error reason {authentication failed: OAuth discovery complete: the server answered not-authorized} condition not-authorized}
     until {$::_begin ne "" || $::_begin_error ne ""}
 }
@@ -338,6 +338,35 @@ tacky_test oauth-begin-reports-unreadable-metadata-and-refused-registration {met
         lappend out $::_begin_error
     } -result {{the authorization server's metadata was refused: HTTP 404} {the authorization server's metadata names no token_endpoint} {client registration was refused: invalid_redirect_uri: native clients need a loopback redirect} {the authorization server does not take PKCE S256 (RFC 7636)} {the authorization server's authorization_endpoint is refused: plain http only to this machine: http://a.example/authz} {unmatched open brace in list}}
 
+tacky_test oauth-begin-refuses-a-plain-token-or-registration-endpoint {a token or registration endpoint the HTTP would refuse fails oauth_begin when the metadata arrives, before the user signs in for nothing} \
+    {*}$flow \
+    -body {
+        set out {}
+        dict set ::_routes /meta {"200 OK" {{"authorization_endpoint":"https://a.example/authz","token_endpoint":"http://a.example/token"}}}
+        discover [begin o@example.com]
+        lappend out $::_begin_error $::_begin
+        dict set ::_routes /meta {"200 OK" {{"authorization_endpoint":"https://a.example/authz","token_endpoint":"https://a.example/token","registration_endpoint":"http://a.example/register"}}}
+        discover [begin o@example.com]
+        lappend out $::_begin_error $::_begin
+    } -result {{the authorization server's token_endpoint is refused: plain http only to this machine: http://a.example/token} {} {the authorization server's registration_endpoint is refused: plain http only to this machine: http://a.example/register} {}}
+
+tacky_test oauth-begin-holds-well-known-metadata-to-its-issuer {metadata read from a well-known URL must name the issuer the URL is of (RFC 8414 §3.3), a trailing slash aside; one naming another or none fails oauth_begin, and a URL of no well-known shape is not held to one} \
+    {*}$flow \
+    -body {
+        set base http://127.0.0.1:$::_port
+        set wk /.well-known/oauth-authorization-server/tenant
+        set out {}
+        foreach issuer [list "\"issuer\":\"$base/tenant/\"," "\"issuer\":\"$base/other\"," ""] {
+            set meta "\{${issuer}\"authorization_endpoint\":\"$base/authorize\",\"token_endpoint\":\"$base/token\",\"registration_endpoint\":\"$base/register\"\}"
+            dict set ::_routes $wk [list "200 OK" $meta]
+            dict set ::_routes /meta [list "200 OK" $meta]
+            discover [begin o@example.com] "" $wk
+            lappend out [expr {$::_begin ne ""}] [string map [list $::_port PORT] $::_begin_error]
+        }
+        discover [begin o@example.com]
+        lappend out [expr {$::_begin ne ""}] $::_begin_error
+    } -result [list 1 {} 0 "the authorization server's metadata names another issuer: http://127.0.0.1:PORT/other, not http://127.0.0.1:PORT/tenant" 0 {the authorization server's metadata names no issuer} 1 {}]
+
 # --- oauth_finish -------------------------------------------------------------------
 
 tacky_test oauth-finish-trades-the-code-and-signs-in {oauth_finish posts the code with the verifier whose S256 is the challenge sent, stores the tokens on a new account with no password, enables it and answers the JID} \
@@ -400,3 +429,28 @@ tacky_test oauth-finish-reports-a-refused-code {a code the token endpoint refuse
                 -state [dict get $::_begin state]] \
             [wait_call tacky account exists -acc o@example.com]
     } -result {{the token request was refused: invalid_grant: code expired} 0}
+
+tacky_test oauth-finish-refuses-a-token-that-is-not-bearer {a token the endpoint issues of another type than Bearer (RFC 6749 §7.1) fails oauth_finish and no account is made; BEARER in any case is Bearer} \
+    {*}$flow \
+    -body {
+        dict set ::_routes /token {"200 OK" {{"access_token":"AT1","token_type":"DPoP"}}}
+        discover [begin o@example.com]
+        set refused [wait_call_error tacky account oauth_finish -acc o@example.com -code C \
+            -state [dict get $::_begin state]]
+        set made [wait_call tacky account exists -acc o@example.com]
+        dict set ::_routes /token {"200 OK" {{"access_token":"AT1","token_type":"BEARER"}}}
+        discover [begin o@example.com]
+        list $refused $made [wait_call tacky account oauth_finish -acc o@example.com -code C \
+            -state [dict get $::_begin state]]
+    } -result {{the token endpoint issued a DPoP token, not a bearer one} 0 o@example.com}
+
+tacky_test oauth-remove-drops-the-sign-in-under-way {an account removed while a sign-in is under way is not made again by a later oauth_finish} \
+    {*}$flow \
+    -body {
+        tacky account add -acc o@example.com -password secret
+        discover [begin o@example.com]
+        set state [dict get $::_begin state]
+        tacky account remove -acc o@example.com
+        list [wait_call_error tacky account oauth_finish -acc o@example.com -code C -state $state] \
+            [llength [seen /token]] [wait_call tacky account exists -acc o@example.com]
+    } -result {{No OAuth sign-in is under way for o@example.com: oauth_begin first} 0 0}

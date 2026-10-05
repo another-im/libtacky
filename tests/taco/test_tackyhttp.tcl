@@ -568,6 +568,23 @@ test http-307-repeats-post {a 307 repeats a POST with its text} -setup reset -bo
     list [status $d] [srv_bodies $port] [lmap h [srv_heads $port] {lindex [split $h " "] 0}]
 } -result {200 {payload payload} {POST POST}}
 
+test http-307-keeps-oauth-secrets-with-their-origin {a 307 or 308 of a POST whose form carries an OAuth secret is followed within the origin only, the refused hop never dialed; a form without one goes anywhere} -setup reset -body {
+    set out {}
+    foreach code {307 308} k {code refresh_token} {
+        set p2 [srv_new [list [list send $::OK2]]]
+        set p1 [srv_new [list [list send [redirect_to [url $p2 /token] $code]]]]
+        set d [run [list method POST url [url $p1 /token] body "grant_type=x&$k=secret"]]
+        lappend out [expr {[err $d] eq "redirect refused: [url $p2 /token]"}] [srv_accepts $p2]
+    }
+    set p [srv_new [list [list send [redirect_to /token2 307]] [list send $::OK2]]]
+    set d [run [list method POST url [url $p /token] body "client_secret=s&code_verifier=v"]]
+    lappend out [status $d] [srv_bodies $p]
+    set p2 [srv_new [list [list send $::OK2]]]
+    set p1 [srv_new [list [list send [redirect_to [url $p2 /x] 307]]]]
+    set d [run [list method POST url [url $p1] body "codex=1&encode=2"]]
+    lappend out [status $d] [srv_bodies $p2]
+} -result {1 0 1 0 200 {client_secret=s&code_verifier=v client_secret=s&code_verifier=v} 200 codex=1&encode=2}
+
 # http.rs a_redirect_loop_stops_after_the_limit
 test http-redirect-limit {a redirect loop stops after ten; a 3xx without Location is an answer} -setup reset -body {
     set p1 [srv_new [list [list send [redirect_to /again]]] -many]

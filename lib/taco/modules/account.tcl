@@ -846,14 +846,14 @@ snit::type taco_account {
         if {[catch {
             $options(-taco) http request -method GET -url $url {*}[$self HttpAcc $jid] \
                 -headers {Accept application/json} \
-                -command [mymethod OAuthMetadata $jid $d] \
+                -command [mymethod OAuthMetadata $jid $d $url] \
                 -onerror [mymethod OAuthFail $jid $d "the authorization server's metadata could not be read: "]
         } err]} {
             $self OAuthFail $jid $d "the authorization server's metadata could not be read: " $err
         }
     }
 
-    method OAuthMetadata {jid d r} {
+    method OAuthMetadata {jid d url r} {
         if {![$self OAuthAt $jid $d]} return
         if {[catch {OAuthJson "the authorization server's metadata" $r} m]} {
             $self OAuthFail $jid $d "" $m
@@ -862,7 +862,7 @@ snit::type taco_account {
         # Checked under catch: a value of an odd shape (a string that is
         # not a Tcl list) must fail the sign-in, not throw past it with the
         # timer already cancelled and leave the host waiting.
-        if {[catch {$self OAuthCheckMetadata $jid $m} why]} {
+        if {[catch {$self OAuthCheckMetadata $jid $m $url} why]} {
             $self OAuthFail $jid $d "" $why
             return
         }
@@ -908,16 +908,31 @@ snit::type taco_account {
     # What the metadata must say for the sign-in to go on; the endpoints are
     # kept. The authorization endpoint goes to the host's browser, not
     # through Tacky's HTTP, so the rule the HTTP holds (https, or http to
-    # this machine) is applied to it here.
-    method OAuthCheckMetadata {jid m} {
+    # this machine) is applied to it here -- and to the others now, not
+    # at oauth_finish after the user has signed in for nothing. Metadata
+    # read from a well-known URL must name the issuer that URL is of (RFC
+    # 8414 §3.3): one served for another issuer is not this one's.
+    method OAuthCheckMetadata {jid m url} {
         foreach k {authorization_endpoint token_endpoint} {
             if {[dict getdef $m $k ""] eq ""} {
                 error "the authorization server's metadata names no $k"
             }
         }
-        set why [taco_http_url_refusal [dict get $m authorization_endpoint]]
-        if {$why ne ""} {
-            error "the authorization server's authorization_endpoint is refused: $why"
+        foreach k {authorization_endpoint token_endpoint registration_endpoint} {
+            if {[dict getdef $m $k ""] eq ""} continue
+            set why [taco_http_url_refusal [dict get $m $k]]
+            if {$why ne ""} {
+                error "the authorization server's $k is refused: $why"
+            }
+        }
+        set issuer [OAuthIssuer $url]
+        if {$issuer ne ""} {
+            if {[dict getdef $m issuer ""] eq ""} {
+                error "the authorization server's metadata names no issuer"
+            }
+            if {[string trimright [dict get $m issuer] /] ne [string trimright $issuer /]} {
+                error "the authorization server's metadata names another issuer: [dict get $m issuer], not $issuer"
+            }
         }
         # RFC 8414 §2: the methods it lists are all it takes; absent, it
         # does not say, and the challenge goes out anyway.
@@ -1009,6 +1024,10 @@ snit::type taco_account {
             {*}$onerror $m
         } elseif {[dict getdef $m access_token ""] eq ""} {
             {*}$onerror "the token endpoint answered no access_token"
+        } elseif {[string tolower [dict getdef $m token_type bearer]] ne "bearer"} {
+            # RFC 6749 §7.1: a token of another type (DPoP, MAC) is not one
+            # to present as a bearer token.
+            {*}$onerror "the token endpoint issued a [dict get $m token_type] token, not a bearer one"
         } else {
             {*}$command $m
         }
@@ -1108,6 +1127,19 @@ snit::type taco_account {
         string map {+ - / _ = ""} [binary encode base64 $bytes]
     }
 
+    # The issuer a metadata URL is of: RFC 8414 §3.1's well-known path put
+    # between the origin and the issuer's path, or OpenID's appended to the
+    # issuer. "" for a URL of neither shape: nothing to hold it to.
+    proc OAuthIssuer {url} {
+        if {[regexp {^([^:/?#]+://[^/?#]*)/\.well-known/oauth-authorization-server(/[^?#]*)?$} $url -> origin path]} {
+            return $origin$path
+        }
+        if {[regexp {^([^:/?#]+://[^?#]*?)/\.well-known/openid-configuration$} $url -> issuer]} {
+            return $issuer
+        }
+        return ""
+    }
+
     # The device-link URI, one shape both ways:
     #
     #   xmpp:<jid>?login;token=<t>;ua=<ua>;mech=<mech>[;ws=<url>]
@@ -1167,6 +1199,9 @@ snit::type taco_account {
         set jid [dict get $args -acc]
         $self Require $jid
         set id [$self Id $jid]
+        # A sign-in under way would make the account again at oauth_finish.
+        $self OAuthDrop $jid
+        unset -nocomplain Renewed($jid)
 
         $options(-taco) emit account <Removed> -acc $jid
 

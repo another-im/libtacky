@@ -759,6 +759,14 @@ proc ::tacky::http::Redirect {t loc} {
         set T(method) GET
         set T(bodyKind) none
     }
+    # A body that still goes with it and carries an OAuth secret (a code
+    # and its verifier, a refresh token, a client's secret: RFC 6749 §4.1.3,
+    # §6) stays with its origin, as the caller's headers do: a token
+    # endpoint's redirect does not hand them to another host.
+    if {$T(bodyKind) eq "bytes" && ![SameOrigin $T(origin) $next]
+            && [regexp {(?:^|&)(?:code|code_verifier|refresh_token|client_secret)=} $T(text)]} {
+        Abort "redirect refused: [Render $next]"
+    }
     if {[incr T(redirects)] > $MAX_REDIRECTS} {
         Abort "stopped after $MAX_REDIRECTS redirects"
     }
