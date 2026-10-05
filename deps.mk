@@ -1137,13 +1137,24 @@ coverage-tcl: another-tacky
 ##   slurped-XEP suites: Prosody 73/73, ejabberd 71/73 (two skipped by
 ##   constraint; the container pins the Erlang distribution port, see
 ##   with_ejabberd.sh).
-test-tacky-prosody: another-tacky
-	cd $(TACKY_DIR) && tests/servers/with_prosody.sh \
-		tests/servers/omemo-bot/with_bot.sh $(TCLSH9) tests/run.tcl -v -integration
+# The integration suites' tclsh: in the image through tests/servers/in_image.sh
+# (host network, the server's CA and the bot's variables passed in) when make
+# runs on the host, where the server launchers start their containers;
+# tclsh itself when make already runs in an image.
+INTEGRATION_RUN = $(if $(IN_CONTAINER)$(HOST),$(TCLSH9),tests/servers/in_image.sh tclsh9.0)
+# What they need built first, in the image the same way.
+INTEGRATION_TREE := $(if $(IN_CONTAINER)$(HOST),another-tacky,another-tacky-in-image)
+.PHONY: another-tacky-in-image
+another-tacky-in-image:
+	docker/run.sh docker/in-image.sh another-tacky
 
-test-tacky-ejabberd: another-tacky
+test-tacky-prosody: $(INTEGRATION_TREE)
+	cd $(TACKY_DIR) && tests/servers/with_prosody.sh \
+		tests/servers/omemo-bot/with_bot.sh $(INTEGRATION_RUN) tests/run.tcl -v -integration
+
+test-tacky-ejabberd: $(INTEGRATION_TREE)
 	cd $(TACKY_DIR) && tests/servers/with_ejabberd.sh \
-		tests/servers/omemo-bot/with_bot.sh $(TCLSH9) tests/run.tcl -v -integration
+		tests/servers/omemo-bot/with_bot.sh $(INTEGRATION_RUN) tests/run.tcl -v -integration
 
 ## test-integration: the integration suites against a server already running
 ##   (ARCHITECTURE.md §9.1 in the workspace: every suite stays under tests/,
@@ -1168,14 +1179,14 @@ INTEGRATION_SUITES ?=
 # 77); INTEGRATION_JOBS=N asks for N at once all the same.
 INTEGRATION_JOBS   ?=
 .PHONY: test-integration
-test-integration: another-tacky
+test-integration: $(INTEGRATION_TREE)
 	@case "$(INTEGRATION_SERVER)" in prosody|ejabberd) ;; \
 	  *) echo "test-integration: INTEGRATION_SERVER=prosody|ejabberd names the running server" >&2; exit 2;; esac
 	@test -n "$(INTEGRATION_CA)" && test -f "$(INTEGRATION_CA)" || { \
 	  echo "test-integration: INTEGRATION_CA=<pem> is the server certificate's PEM" >&2; exit 2; }
 	cd $(TACKY_DIR) && XMPP_SERVER=$(INTEGRATION_SERVER) SPOOF_SSL_CERT=$(abspath $(INTEGRATION_CA)) \
 	    $(if $(INTEGRATION_HOST),XMPP_CONNECT_HOST=$(INTEGRATION_HOST)) \
-	    $(TCLSH9) tests/run.tcl -v $(if $(INTEGRATION_JOBS),-j $(INTEGRATION_JOBS)) -integration $(INTEGRATION_SUITES)
+	    $(INTEGRATION_RUN) tests/run.tcl -v $(if $(INTEGRATION_JOBS),-j $(INTEGRATION_JOBS)) -integration $(INTEGRATION_SUITES)
 
 ## test-tk-example: the reference Tk client (examples/tacky-tk, 2026-09-29) comes up
 ##   under Xvfb, takes an account and draws a chat with no server; skipped

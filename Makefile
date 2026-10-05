@@ -4,6 +4,54 @@
 # extension, and this script tree as an embedded zipfs image. `embed/tacky.c` is
 # the shim that mounts the image and exposes the three-function C ABI.
 
+# ---------------------------------------------------------------------------
+# Where make runs. Every target runs in this repository's build image, through
+# docker/run.sh (the user, 2026-10-05: "In Makefile, please run *all* through
+# the docker ... also do the same for libtacky"): `make <goals>` on the host
+# starts the container and runs the same goals with the same command-line
+# variables there -- the Linux ones through docker/in-image.sh, so their
+# build trees are the gate's under _build/linux, the Windows slice's in the
+# windows image.
+#
+# Never from inside a container or a make: a client's build image calling
+# this make (anotherim-js's `make libtacky`, its android image's slices) is
+# already where it should be, and so is every sub-make. Left to the host:
+# help, docker-windows (it starts the container itself), the integration
+# runs that start their server in a container of their own (the suites then
+# run in the image through tests/servers/in_image.sh), the iOS and macOS
+# slices (Xcode only runs on a Mac; a container engine there runs Linux) and
+# the android ones (a client's android image builds them, with its NDK).
+# HOST=1 runs everything here, for a machine set up to build without
+# containers.
+IN_CONTAINER  := $(or $(LIBTACKY_IN_CONTAINER),$(ANOTHERIM_IN_CONTAINER),$(wildcard /.dockerenv),$(wildcard /run/.containerenv))
+HOST_GOALS    := help docker-windows test-tacky-prosody test-tacky-ejabberd \
+                 test-integration host-swift ios-ext-libs ios-lib \
+                 android-ext-libs android-av-libs android-lib
+WINDOWS_GOALS := win-ext-libs win-av-libs win-lib
+GOALS         := $(or $(MAKECMDGOALS),all)
+DELEGATE      := $(if $(IN_CONTAINER)$(HOST)$(filter-out 0,$(MAKELEVEL)),,$(filter-out $(HOST_GOALS),$(GOALS)))
+
+ifneq ($(DELEGATE),)
+ifneq ($(filter $(HOST_GOALS),$(GOALS)),)
+$(error $(filter $(HOST_GOALS),$(GOALS)) run on the host and $(DELEGATE) in the container: ask for them in two makes)
+endif
+ifneq ($(and $(filter $(WINDOWS_GOALS),$(GOALS)),$(filter-out $(WINDOWS_GOALS),$(GOALS))),)
+$(error the windows goals ($(WINDOWS_GOALS)) run in their own image: ask for them alone)
+endif
+# The command line's variables, each as one quoted word.
+DELEGATE_VARS := $(strip $(foreach v,$(.VARIABLES),$(if $(filter command line,$(origin $v)),'$v=$(subst ','\'',$(value $v))')))
+
+.PHONY: $(GOALS) in-container
+$(GOALS): in-container ; @:
+in-container:
+ifneq ($(filter $(WINDOWS_GOALS),$(GOALS)),)
+	@docker/run.sh windows make $(GOALS) $(DELEGATE_VARS)
+else
+	@docker/run.sh docker/in-image.sh $(GOALS) $(DELEGATE_VARS)
+endif
+
+else
+
 LIB_NAME     := tacky
 LIB_SHIM_SRC := embed/tacky.c
 
@@ -1159,3 +1207,5 @@ win-lib:
 
 # The release archives (release.mk: make release).
 include $(TACKY_DIR)/release.mk
+
+endif # DELEGATE: the rules above run in the container (or with HOST=1)

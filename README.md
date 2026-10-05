@@ -251,9 +251,20 @@ only git and docker or podman.
 ```sh
 git clone --recurse-submodules ssh://git@dev.another.im:3022/another-im/libtacky.git
 cd libtacky
-docker/run.sh docker/in-image.sh                     # make all test
-docker/run.sh docker/in-image.sh all test REQUIRE=1  # the gate
+make all test                     # in the image: docker/run.sh docker/in-image.sh all test
+make all test REQUIRE=1           # the gate
 ```
+
+Every `make` target runs in the image: on the host, `make <goals>` starts
+`docker/run.sh docker/in-image.sh <goals>` with the command line's variables
+(the Windows slice's `win-*` goals: the windows image). A make already in a
+container, a client's build image included, or under another make runs its
+recipes where it is. On the host stay `help`, `docker-windows`, the
+integration runs that start their server (`test-tacky-prosody`,
+`test-tacky-ejabberd`, `test-integration`; the suites themselves run in the
+image through `tests/servers/in_image.sh`), the iOS and macOS slices (Xcode
+only runs on a Mac) and the android ones (a client's android image builds
+them). `HOST=1` runs a target on the host anyway.
 
 | target | what it does |
 |---|---|

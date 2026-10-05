@@ -76,6 +76,7 @@ for a in ${LIBTACKY_RUN_ARGS-}; do run_args+=("$a"); done
 exec $engine run --rm --init "${tty_flags[@]}" \
     "${user_args[@]}" \
     -e HOME=/tmp \
+    -e LIBTACKY_IN_CONTAINER=1 \
     -e CCACHE_DIR=/src/_build/.ccache \
     ${run_args[@]+"${run_args[@]}"} \
     -v "$root:/src" -w /src \
