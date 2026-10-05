@@ -234,8 +234,13 @@ namespace eval ::test::tacky_avatar {
             wait_var $pubVar 5000
         }
 
-        # Disable and wait for the empty-hash removal notification
-        awaitEvent avatar <Update> -acc $JULIET -hash "" {
+        # Disable and wait for the empty-hash removal notification -- Romeo's:
+        # an empty-hash <Update> for any other contact (a late PEP metadata
+        # item of an account another suite left on the rig) satisfied the
+        # wait before Romeo's removal had arrived, once in a whole-suite
+        # ejabberd run on 2026-10-05, and the metadata read below still saw
+        # his old hash.
+        awaitEvent avatar <Update> -acc $JULIET -jid $ROMEO -hash "" {
             set disVar [namespace current]::_disDone
             set $disVar 0
             tacky avatar disable -acc $ROMEO -command [list apply {{var result} {
