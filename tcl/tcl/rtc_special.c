@@ -143,29 +143,34 @@ static int Cmd_common_receive_message(void *cd, Tcl_Interp *interp, int objc,
     /* Probe: NULL buffer returns RTC_ERR_SUCCESS with *size set to the
      * required buffer length. Positive = binary byte count; negative =
      * string mode, |*size| includes the trailing NUL. Empty queue
-     * returns RTC_ERR_NOT_AVAIL. */
+     * returns RTC_ERR_NOT_AVAIL.
+     *
+     * The read after the probe fails only when something else took the
+     * message in between: another thread of the process calling this on
+     * the same id (ids are process-wide). Its failure takes the probe's
+     * way out, so a queue emptied meanwhile answers empty there too
+     * instead of an error. */
+    char *buf = NULL;
     int sz = 0;
     int rc = rtcReceiveMessage(id, NULL, &sz);
-    if (rc == RTC_ERR_NOT_AVAIL) {
-        Tcl_SetObjResult(interp, Tcl_NewByteArrayObj(NULL, 0));
-        return TCL_OK;
+    if (rc >= 0) {
+        int is_text = (sz < 0);
+        int cap = is_text ? -sz : sz;
+        /* An empty binary message probes as size 0, and only a call with
+         * a buffer takes a message off the queue: it is received into a
+         * byte of room like any other, or it would stay at the head for
+         * good and every later receive-message would answer empty. */
+        if (cap <= 0) cap = 1;
+        buf = (char *)ckalloc((size_t)cap);
+        sz = cap;   /* libdatachannel abs()'s the input; sign is restored on output */
+        rc = rtcReceiveMessage(id, buf, &sz);
     }
     if (rc < 0) {
-        return RtcReturnInt(interp, rc);
-    }
-    int is_text = (sz < 0);
-    int cap = is_text ? -sz : sz;
-    /* An empty binary message probes as size 0, and only a call with a
-     * buffer takes a message off the queue: it is received into a byte
-     * of room like any other, or it would stay at the head for good and
-     * every later receive-message would answer empty. */
-    if (cap <= 0) cap = 1;
-
-    char *buf = (char *)ckalloc((size_t)cap);
-    sz = cap;   /* libdatachannel abs()'s the input; sign is restored on output */
-    rc = rtcReceiveMessage(id, buf, &sz);
-    if (rc < 0) {
-        ckfree(buf);
+        if (buf) ckfree(buf);
+        if (rc == RTC_ERR_NOT_AVAIL) {
+            Tcl_SetObjResult(interp, Tcl_NewByteArrayObj(NULL, 0));
+            return TCL_OK;
+        }
         return RtcReturnInt(interp, rc);
     }
     if (sz < 0) {

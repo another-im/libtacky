@@ -7,126 +7,6 @@
 #include <tcl.h>
 #include <string.h>
 
-const char *RtcEnumStr_rtc_nal_unit_separator(int v) {
-    switch (v) {
-        case 0: return "nal-separator-length";
-        case 1: return "nal-separator-long-start-sequence";
-        case 2: return "nal-separator-short-start-sequence";
-        case 3: return "nal-separator-start-sequence";
-        default: return "unknown";
-    }
-}
-
-const char *RtcEnumStr_rtc_obu_packetization(int v) {
-    switch (v) {
-        case 0: return "obu-packetized-obu";
-        case 1: return "obu-packetized-temporal-unit";
-        default: return "unknown";
-    }
-}
-
-const char *RtcEnumStr_rtc_transport_policy(int v) {
-    switch (v) {
-        case 0: return "transport-policy-all";
-        case 1: return "transport-policy-relay";
-        default: return "unknown";
-    }
-}
-
-const char *RtcEnumStr_rtc_direction(int v) {
-    switch (v) {
-        case 0: return "direction-unknown";
-        case 1: return "direction-sendonly";
-        case 2: return "direction-recvonly";
-        case 3: return "direction-sendrecv";
-        case 4: return "direction-inactive";
-        default: return "unknown";
-    }
-}
-
-const char *RtcEnumStr_rtc_certificate_type(int v) {
-    switch (v) {
-        case 0: return "certificate-default";
-        case 1: return "certificate-ecdsa";
-        case 2: return "certificate-rsa";
-        default: return "unknown";
-    }
-}
-
-const char *RtcEnumStr_rtc_signaling_state(int v) {
-    switch (v) {
-        case 0: return "signaling-stable";
-        case 1: return "signaling-have-local-offer";
-        case 2: return "signaling-have-remote-offer";
-        case 3: return "signaling-have-local-pranswer";
-        case 4: return "signaling-have-remote-pranswer";
-        default: return "unknown";
-    }
-}
-
-const char *RtcEnumStr_rtc_state(int v) {
-    switch (v) {
-        case 0: return "new";
-        case 1: return "connecting";
-        case 2: return "connected";
-        case 3: return "disconnected";
-        case 4: return "failed";
-        case 5: return "closed";
-        default: return "unknown";
-    }
-}
-
-const char *RtcEnumStr_rtc_codec(int v) {
-    switch (v) {
-        case 0: return "codec-h264";
-        case 1: return "codec-vp8";
-        case 2: return "codec-vp9";
-        case 3: return "codec-h265";
-        case 4: return "codec-av1";
-        case 128: return "codec-opus";
-        case 129: return "codec-pcmu";
-        case 130: return "codec-pcma";
-        case 131: return "codec-aac";
-        case 132: return "codec-g722";
-        default: return "unknown";
-    }
-}
-
-const char *RtcEnumStr_rtc_log_level(int v) {
-    switch (v) {
-        case 0: return "log-none";
-        case 1: return "log-fatal";
-        case 2: return "log-error";
-        case 3: return "log-warning";
-        case 4: return "log-info";
-        case 5: return "log-debug";
-        case 6: return "log-verbose";
-        default: return "unknown";
-    }
-}
-
-const char *RtcEnumStr_rtc_gathering_state(int v) {
-    switch (v) {
-        case 0: return "gathering-new";
-        case 1: return "gathering-inprogress";
-        case 2: return "gathering-complete";
-        default: return "unknown";
-    }
-}
-
-const char *RtcEnumStr_rtc_ice_state(int v) {
-    switch (v) {
-        case 0: return "ice-new";
-        case 1: return "ice-checking";
-        case 2: return "ice-connected";
-        case 3: return "ice-completed";
-        case 4: return "ice-failed";
-        case 5: return "ice-disconnected";
-        case 6: return "ice-closed";
-        default: return "unknown";
-    }
-}
-
 static int Cmd_pc_close(void *cd, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[]) {
     (void)cd;
     if (objc != 2) { Tcl_WrongNumArgs(interp, 1, objv, "pc"); return TCL_ERROR; }
@@ -174,6 +54,18 @@ static int Cmd_pc_on_local_candidate(void *cd, Tcl_Interp *interp, int objc, Tcl
         (RtcSetterFn)rtcSetLocalCandidateCallback, (void(*)(void))Tramp_pc_local_candidate);
 }
 
+static const char *RtcEnumStr_rtc_state(int v) {
+    switch (v) {
+        case 0: return "new";
+        case 1: return "connecting";
+        case 2: return "connected";
+        case 3: return "disconnected";
+        case 4: return "failed";
+        case 5: return "closed";
+        default: return "unknown";
+    }
+}
+
 static void Tramp_pc_state_change(int pc, rtcState state, void* ptr) {
     (void)ptr;
     RtcEnqueueString(pc, RTC_SLOT_PC_STATE_CHANGE, RtcEnumStr_rtc_state(state));
@@ -186,6 +78,19 @@ static int Cmd_pc_on_state_change(void *cd, Tcl_Interp *interp, int objc, Tcl_Ob
     if (Tcl_GetIntFromObj(interp, objv[1], &id) != TCL_OK) return TCL_ERROR;
     return RtcRegisterCallback(interp, id, RTC_SLOT_PC_STATE_CHANGE, objv[2],
         (RtcSetterFn)rtcSetStateChangeCallback, (void(*)(void))Tramp_pc_state_change);
+}
+
+static const char *RtcEnumStr_rtc_ice_state(int v) {
+    switch (v) {
+        case 0: return "ice-new";
+        case 1: return "ice-checking";
+        case 2: return "ice-connected";
+        case 3: return "ice-completed";
+        case 4: return "ice-failed";
+        case 5: return "ice-disconnected";
+        case 6: return "ice-closed";
+        default: return "unknown";
+    }
 }
 
 static void Tramp_pc_ice_state_change(int pc, rtcIceState state, void* ptr) {
@@ -202,6 +107,15 @@ static int Cmd_pc_on_ice_state_change(void *cd, Tcl_Interp *interp, int objc, Tc
         (RtcSetterFn)rtcSetIceStateChangeCallback, (void(*)(void))Tramp_pc_ice_state_change);
 }
 
+static const char *RtcEnumStr_rtc_gathering_state(int v) {
+    switch (v) {
+        case 0: return "gathering-new";
+        case 1: return "gathering-inprogress";
+        case 2: return "gathering-complete";
+        default: return "unknown";
+    }
+}
+
 static void Tramp_pc_gathering_state_change(int pc, rtcGatheringState state, void* ptr) {
     (void)ptr;
     RtcEnqueueString(pc, RTC_SLOT_PC_GATHERING_STATE_CHANGE, RtcEnumStr_rtc_gathering_state(state));
@@ -214,6 +128,17 @@ static int Cmd_pc_on_gathering_state_change(void *cd, Tcl_Interp *interp, int ob
     if (Tcl_GetIntFromObj(interp, objv[1], &id) != TCL_OK) return TCL_ERROR;
     return RtcRegisterCallback(interp, id, RTC_SLOT_PC_GATHERING_STATE_CHANGE, objv[2],
         (RtcSetterFn)rtcSetGatheringStateChangeCallback, (void(*)(void))Tramp_pc_gathering_state_change);
+}
+
+static const char *RtcEnumStr_rtc_signaling_state(int v) {
+    switch (v) {
+        case 0: return "signaling-stable";
+        case 1: return "signaling-have-local-offer";
+        case 2: return "signaling-have-remote-offer";
+        case 3: return "signaling-have-local-pranswer";
+        case 4: return "signaling-have-remote-pranswer";
+        default: return "unknown";
+    }
 }
 
 static void Tramp_pc_signaling_state_change(int pc, rtcSignalingState state, void* ptr) {

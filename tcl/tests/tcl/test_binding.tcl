@@ -422,6 +422,21 @@ test queue-1.1 {a pc's queued string and two-string events are dropped by its de
     set ::late
 } -result {}
 
+test queue-1.2 {a callback may delete its own pc: the event it runs from completes and the ones queued after it are dropped} -body {
+    set a [r::pc::new]
+    set ::late {}
+    # Whichever of the pc's events comes first deletes the pc. The event
+    # being dispatched is still in Tcl's queue (with no procedure while it
+    # runs), and the delete has to pass over it.
+    foreach on {on-gathering-state-change on-signaling-state-change on-local-description on-local-candidate} {
+        r::pc::$on $a [list apply {{pc args} { lappend ::late $pc; r::pc::delete $pc }}]
+    }
+    r::pc::create-data-channel $a x
+    stall 500
+    update
+    list [llength $::late] [expr {[lindex $::late 0] == $a}] [catch {r::pc::close $a}]
+} -result {1 1 1}
+
 test register-1.0 {a callback libdatachannel refuses leaves the previous script in place} -body {
     set pc [r::pc::new]
     r::pc::on-state-change $pc [list rec state]
@@ -471,6 +486,16 @@ test ws-1.0 {a web socket to a closed loopback port has no path before it opens 
 test globals-1.0 {set-thread-pool-size and preload run} -body {
     list [r::set-thread-pool-size 0] [r::preload]
 } -result {0 {}}
+
+test globals-1.2 {loading the binding into an interpreter that already provides another version of it is an error} -body {
+    set i [interp create]
+    set rc [catch {
+        $i eval [list package provide tackymedia::datachannel::rtc 0.0.1]
+        $i eval [package ifneeded tackymedia::datachannel::rtc [package provide tackymedia::datachannel::rtc]]
+    } msg]
+    interp delete $i
+    list $rc [string match {conflicting versions provided for package "tackymedia::datachannel::rtc": 0.0.1, then *} $msg]
+} -result {1 1}
 
 test globals-1.1 {cleanup tears down every object, in a process of its own} -body {
     set f [makeFile {
