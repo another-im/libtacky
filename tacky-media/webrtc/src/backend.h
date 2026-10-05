@@ -4,6 +4,7 @@
 
 #include <tcl.h>
 
+#include <functional>
 #include <atomic>
 #include <map>
 #include <memory>
@@ -131,6 +132,10 @@ void EmitError(const std::string& pc, const std::string& op, const std::string& 
                bool fatal, Kv extra = {});
 // Invoke a Tcl command prefix with one argument, at global level.
 void CallWithResult(const std::string& cmd_prefix, Tcl_Obj* arg);
+// Run fn on the Tcl thread, from any thread: what a slow piece of work done
+// elsewhere (the device enumerations) answers through. Dropped once the
+// backend has no Tcl thread.
+void OnTclThread(std::function<void()> fn);
 
 std::string Opt(int objc, Tcl_Obj* const objv[], int from, const char* name,
                 const std::string& dflt = "");

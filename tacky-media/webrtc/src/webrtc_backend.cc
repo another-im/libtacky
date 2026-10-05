@@ -17,6 +17,8 @@
 #include "rtc_base/event.h"
 #include "rtc_base/logging.h"
 
+#include <functional>
+
 namespace tackywebrtc {
 namespace {
 using namespace webrtc;
@@ -29,6 +31,20 @@ struct EmitEvent {
     std::string* bin_key;  // null for a plain event
     std::string* bin;
 };
+
+// A piece of work handed to the Tcl thread from another one (OnTclThread).
+struct CallEvent {
+    Tcl_Event header;
+    std::function<void()>* fn;
+};
+
+int CallEventProc(Tcl_Event* ev, int flags) {
+    (void)flags;
+    auto* e = reinterpret_cast<CallEvent*>(ev);
+    (*e->fn)();
+    delete e->fn;
+    return 1;
+}
 
 int EmitEventProc(Tcl_Event* ev, int flags) {
     (void)flags;
@@ -373,6 +389,17 @@ void EmitNowBytes(const std::string& pc, const std::string& type, const Kv& kv,
 
 void Emit(const std::string& pc, const std::string& type, Kv kv) {
     Queue(pc, type, std::move(kv), nullptr, nullptr);
+}
+
+void OnTclThread(std::function<void()> fn) {
+    Backend* b = B();
+    if (b->tcl_thread == nullptr) return;
+    auto* ev = reinterpret_cast<CallEvent*>(Tcl_Alloc(sizeof(CallEvent)));
+    ev->header.proc = CallEventProc;
+    ev->header.nextPtr = nullptr;
+    ev->fn = new std::function<void()>(std::move(fn));
+    Tcl_ThreadQueueEvent(b->tcl_thread, &ev->header, TCL_QUEUE_TAIL);
+    Tcl_ThreadAlert(b->tcl_thread);
 }
 
 void EmitBytes(const std::string& pc, const std::string& type, Kv kv,

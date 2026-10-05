@@ -386,6 +386,16 @@ proc mediaconform::Callee {} {
 # Enumeration
 # ==========================================================================
 
+# A backend may answer an enumeration later, from the event loop (the
+# webrtc one lists devices off the Tcl thread): wait for it, a while.
+proc mediaconform::AwaitAnswer {} {
+    variable Answer
+    if {$Answer ne "_none_"} return
+    set t [after 10000 [list set ::mediaconform::Answer _none_]]
+    vwait ::mediaconform::Answer
+    after cancel $t
+}
+
 proc mediaconform::Devices {} {
     variable Answer
     if {[::tacky::media capability audioDevices]} {
@@ -394,6 +404,7 @@ proc mediaconform::Devices {} {
             ::tacky::media enumerateAudioDevices \
                 -command [list ::mediaconform::Capture]
         }
+        AwaitAnswer
         if {$Answer eq "_none_"} {
             fail "enumerateAudioDevices: -command was never invoked"
         } else {
@@ -412,6 +423,7 @@ proc mediaconform::Devices {} {
             ::tacky::media enumerateCameras \
                 -command [list ::mediaconform::Capture]
         }
+        AwaitAnswer
         if {$Answer eq "_none_"} {
             fail "enumerateCameras: -command was never invoked"
         } else {

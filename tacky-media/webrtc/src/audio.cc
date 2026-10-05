@@ -217,8 +217,29 @@ void AudioSetVolume(int objc, Tcl_Obj* const objv[]) {
     }
 }
 
+// The devices are listed on the worker thread, which owns the device module,
+// and answered on the Tcl thread when they are in: PulseAudio's round trips
+// took seconds on some systems, and the Tcl thread -- every request of every
+// account -- waited for them (the user, 2026-10-05: the first chat after a
+// cold start "hangs on a/v devices enumerate"). Elsewhere, as before.
 void AudioEnumerate(int objc, Tcl_Obj* const objv[]) {
     std::string command = Opt(objc, objv, 2, "-command");
+#if defined(WEBRTC_LINUX)
+    Backend* b = B();
+    if (b->adm != nullptr && b->worker != nullptr) {
+        b->worker->PostTask([command] {
+            std::vector<Device> capture = List(true);
+            std::vector<Device> playback = List(false);
+            OnTclThread([command, capture, playback] {
+                Tcl_Obj* answer = Tcl_NewDictObj();
+                Tcl_DictObjPut(nullptr, answer, Tcl_NewStringObj("capture", -1), DeviceList(capture));
+                Tcl_DictObjPut(nullptr, answer, Tcl_NewStringObj("playback", -1), DeviceList(playback));
+                CallWithResult(command, answer);
+            });
+        });
+        return;
+    }
+#endif
     Tcl_Obj* answer = Tcl_NewDictObj();
     Tcl_DictObjPut(nullptr, answer, Tcl_NewStringObj("capture", -1), DeviceList(List(true)));
     Tcl_DictObjPut(nullptr, answer, Tcl_NewStringObj("playback", -1), DeviceList(List(false)));

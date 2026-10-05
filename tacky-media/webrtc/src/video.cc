@@ -555,15 +555,11 @@ void VideoSetDevice(int objc, Tcl_Obj* const objv[]) {
     peer->video->camera->Open(previous);
 }
 
-void VideoEnumerate(int objc, Tcl_Obj* const objv[]) {
-    std::string command = Opt(objc, objv, 2, "-command");
+namespace {
+
+Tcl_Obj* CameraList(const std::vector<CameraInfo>& cams) {
     Tcl_Obj* list = Tcl_NewListObj(0, nullptr);
-#if defined(WEBRTC_ANDROID) || defined(WEBRTC_MAC)
-#if defined(WEBRTC_ANDROID)
-    for (const CameraInfo& c : AndroidCamera::Enumerate()) {
-#else
-    for (const CameraInfo& c : MacCamera::Enumerate()) {
-#endif
+    for (const CameraInfo& c : cams) {
         Tcl_Obj* item = Tcl_NewDictObj();
         Tcl_DictObjPut(nullptr, item, Tcl_NewStringObj("name", -1),
                        Tcl_NewStringObj(c.name.c_str(), -1));
@@ -572,28 +568,51 @@ void VideoEnumerate(int objc, Tcl_Obj* const objv[]) {
         Tcl_DictObjPut(nullptr, item, Tcl_NewStringObj("facing", -1), Tcl_NewIntObj(c.facing));
         Tcl_ListObjAppendElement(nullptr, list, item);
     }
-#else
+    return list;
+}
+
+#if !defined(WEBRTC_ANDROID) && !defined(WEBRTC_MAC)
+// libwebrtc's own capture module: on Linux every /dev/video* is opened and
+// asked what it is (V4L2), on Windows DirectShow.
+std::vector<CameraInfo> CaptureModuleCameras() {
+    std::vector<CameraInfo> out;
     std::unique_ptr<VideoCaptureModule::DeviceInfo> info(
         VideoCaptureFactory::CreateDeviceInfo());
-    if (info != nullptr) {
-        uint32_t count = info->NumberOfDevices();
-        for (uint32_t i = 0; i < count; i++) {
-            char name[256] = {0};
-            char unique[256] = {0};
-            if (info->GetDeviceName(i, name, sizeof(name), unique, sizeof(unique)) != 0) {
-                continue;
-            }
-            Tcl_Obj* item = Tcl_NewDictObj();
-            Tcl_DictObjPut(nullptr, item, Tcl_NewStringObj("name", -1),
-                           Tcl_NewStringObj(name, -1));
-            Tcl_DictObjPut(nullptr, item, Tcl_NewStringObj("id", -1),
-                           Tcl_NewStringObj(unique, -1));
-            Tcl_DictObjPut(nullptr, item, Tcl_NewStringObj("facing", -1), Tcl_NewIntObj(0));
-            Tcl_ListObjAppendElement(nullptr, list, item);
-        }
+    if (info == nullptr) return out;
+    uint32_t count = info->NumberOfDevices();
+    for (uint32_t i = 0; i < count; i++) {
+        char name[256] = {0};
+        char unique[256] = {0};
+        if (info->GetDeviceName(i, name, sizeof(name), unique, sizeof(unique)) != 0) continue;
+        out.push_back({name, unique, 0});
     }
+    return out;
+}
 #endif
-    CallWithResult(command, list);
+
+}  // namespace
+
+// On Linux the V4L2 scan runs on a thread of its own and is answered on the
+// Tcl thread when it is done: opening every camera node took seconds on
+// some systems, and the Tcl thread -- every request of every account --
+// waited for it (the user, 2026-10-05: the first chat after a cold start
+// "hangs on a/v devices enumerate"). Windows' DirectShow wants COM set up
+// on the thread that asks, Android's and macOS's cameras are their own: as
+// before there.
+void VideoEnumerate(int objc, Tcl_Obj* const objv[]) {
+    std::string command = Opt(objc, objv, 2, "-command");
+#if defined(WEBRTC_ANDROID)
+    CallWithResult(command, CameraList(AndroidCamera::Enumerate()));
+#elif defined(WEBRTC_MAC)
+    CallWithResult(command, CameraList(MacCamera::Enumerate()));
+#elif defined(WEBRTC_LINUX)
+    std::thread([command] {
+        std::vector<CameraInfo> cams = CaptureModuleCameras();
+        OnTclThread([command, cams] { CallWithResult(command, CameraList(cams)); });
+    }).detach();
+#else
+    CallWithResult(command, CameraList(CaptureModuleCameras()));
+#endif
 }
 
 void VideoStreamCounts(Peer* peer, uint64_t* preview, uint64_t* incoming) {
