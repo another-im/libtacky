@@ -469,7 +469,10 @@ test log-1.0 {set-log-level with a callback relays libdatachannel's lines with t
 
 # -- web sockets and the globals ---------------------------------------
 
-test ws-1.0 {a web socket to a closed loopback port has no path before it opens and ends in an error or a close} -body {
+# The path and the address are read right after create: whether the failed
+# connect has already closed the socket by then is the machine's business
+# (seen both ways on 2026-10-05), so each is either the URL's or not-avail.
+test ws-1.0 {a web socket to a closed loopback port answers path and address or not-avail, and ends in an error or a close} -body {
     set ::wsev {}
     set ws [r::create-web-socket ws://127.0.0.1:9/tacky/path]
     r::common::on-error  $ws [list apply {{id e} { lappend ::wsev error }}]
@@ -478,8 +481,8 @@ test ws-1.0 {a web socket to a closed loopback port has no path before it opens 
     catch {r::ws::get-remote-address $ws} addr opts
     set ok [wait-until {[llength $::wsev] > 0}]
     r::ws::delete $ws
-    list $path $ok [expr {$addr in {127.0.0.1:9 {rtc error: not-avail}}}]
-} -result {{rtc error: not-avail} 1 1}
+    list [expr {$path in {/tacky/path {rtc error: not-avail}}}] $ok [expr {$addr in {127.0.0.1:9 {rtc error: not-avail}}}]
+} -result {1 1 1}
 
 # rtcCleanup is not called: it tears down every object the process has,
 # including ones a later suite in the same interpreter would use.

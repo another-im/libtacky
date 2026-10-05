@@ -18,7 +18,7 @@ Opus or libvpx itself.
   native media backend, `MEDIA_BACKEND=another-rtc`, beside its bundled
   libwebrtc one ("From libtacky").
 
-Release 0.1.2 (tag `v0.1.2`, what libtacky pins its submodule to). The C ABI
+Release 0.1.3 (tag `v0.1.3`, what libtacky pins its submodule to). The C ABI
 is versioned apart, 1.0 (`ANOTHER_RTC_ABI_MAJOR.MINOR`, the soname's
 major): a program built against 1.y runs on any 1.z with z >= y, whatever
 the release. Licence GPL-3.0-or-later
