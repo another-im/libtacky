@@ -63,6 +63,9 @@
 # taco account ignore_certificate_errors -acc $jid -host $h
 # taco account untrust_certificate -acc $jid -host $h
 #   the certificates the user accepted although they do not verify (below)
+# taco account outage_status -acc $jid
+#   XEP-0455: the server's status addresses and the last status fetched
+#   from one of them (serverinfo.tcl)
 #
 # The account list is storage-owned: `tacky-storage` maps bare JID to id
 # and holds resource/enabled/password as real columns. `username` and `domain`
@@ -1407,6 +1410,15 @@ snit::type taco_account {
     tackymethod xml_console {args} {
         set client [$options(-taco) client [dict get $args -acc]]
         return [$client serverinfo console [dict get $args -enabled]]
+    }
+
+    # XEP-0455: the status addresses the server listed and the last status
+    # fetched from one of them (serverinfo.tcl's header).
+    # tacky account outage_status -acc $jid -> OutageStatus
+    tackymethod outage_status {args} {
+        set jid [dict get $args -acc]
+        $self Require $jid
+        return [[$options(-taco) client $jid] serverinfo outage]
     }
 
     # XEP-0077 removal of the account at the server, delegated to the

@@ -39,6 +39,36 @@
 #       size (tacky-xmpp's console.rs); this module only stamps and emits.
 #       Per client, in memory: off when the client is made, never stored,
 #       and never logged.
+#
+#   tacky account outage_status -acc $acc -> OutageStatus
+#       (`$client serverinfo outage`.) XEP-0455 Service Outage Status. The
+#       server's disco#info may carry a urn:xmpp:sos:0 form whose
+#       external-status-addresses field lists where a status document lives
+#       outside the server. Every answer to caps' disco#info of the domain
+#       (each fresh session) records those addresses in the account's store
+#       (module state `outage`, key `addresses`): replaced when they change,
+#       dropped when an answer comes without the form. They are kept while
+#       disconnected -- that is when they are needed. When the session fails
+#       to connect with a transport error (conn <ConnError> or
+#       <Disconnected>; an auth refusal is not an outage) and addresses are
+#       known, the status is fetched once per failure burst (until the
+#       session is ready again), and never twice within OUTAGE_EVERY_MS:
+#       over the library's own HTTPS (`http request` as the account, so its
+#       certificate answers apply and the body is capped as any request's),
+#       https addresses only, each in turn until one answers 2xx with a JSON
+#       object. The document {planned, beginning, expected_end, message:
+#       {default|<BCP 47 tag>: text}} is read tolerantly -- a field missing
+#       or of the wrong kind is false, 0 or empty, unknown fields are
+#       ignored, and an empty object is the outage over -- stored (key
+#       `status`) and announced:
+#         tacky listen account <ServiceOutage> -acc $acc -active 0|1
+#             -planned 0|1 -beginning S -expected_end S -message T -url U
+#       on every fetch that read a document, a cleared one (`active` 0)
+#       included. The message is the one in the user's language (the
+#       installation's `language` setting, else the environment's locale),
+#       its primary subtag, `default`, `en`, else any. A fetch that read
+#       nothing (refused, not https, an HTTP error, not JSON) keeps the
+#       last status and says why in `error`.
 
 snit::type taco_serverinfo {
     option -client -readonly yes
@@ -56,11 +86,31 @@ snit::type taco_serverinfo {
     typevariable NS_INFO http://jabber.org/protocol/disco#info
     typevariable NS_VERSION jabber:iq:version
     typevariable NS_DATA jabber:x:data
+    typevariable NS_SOS urn:xmpp:sos:0
+
+    # XEP-0455: at most one status fetch in this long, however often the
+    # connect fails (the header).
+    typevariable OUTAGE_EVERY_MS [expr {5 * 60 * 1000}]
+    # How long one status request may take.
+    typevariable OUTAGE_TIMEOUT_MS 15000
+    # A status fetch made in the failure burst under way (reset on ready),
+    # when the last one started (clock milliseconds), the request in
+    # flight's id ("" when none) and why the last fetch read nothing.
+    variable OutageBurst 0
+    variable OutageLast ""
+    variable OutageReq ""
+    variable OutageError ""
+    variable OutageSeq 0
 
     constructor args {
         $self configurelist $args
         set client $options(-client)
         $client bus subscribe $self search:<Services> [mymethod OnServices]
+        $client bus subscribe $self caps:<ServerFeatures> [mymethod OnServerFeatures]
+        $client bus subscribe $self conn:<ConnError> [mymethod OnConnFailed]
+        $client bus subscribe $self conn:<Disconnected> [mymethod OnConnFailed]
+        $client bus subscribe $self <Ready> [mymethod OnUp]
+        $client bus subscribe $self <Resumed> [mymethod OnUp]
     }
 
     destructor {
@@ -70,6 +120,9 @@ snit::type taco_serverinfo {
         }
         if {$Console} {
             catch {$client conn console 0}
+        }
+        if {$OutageReq ne ""} {
+            catch {[$client cget -taco] http cancel -id $OutageReq}
         }
     }
 
@@ -96,6 +149,229 @@ snit::type taco_serverinfo {
         if {!$Console} return
         $client emit account <XmlConsole> -dir $dir -xml $xml -bytes $bytes \
             -ts [clock milliseconds]
+    }
+
+    # -- XEP-0455 service outage status (the header) -------------------------
+
+    # `account outage_status`'s: the addresses known and the last status.
+    method outage {} {
+        set out [dict create addresses [$self OutageStored addresses] url "" \
+            fetched_at 0 active 0 planned 0 beginning 0 expected_end 0 \
+            message "" messages {} error $OutageError]
+        set st [$self OutageStored status]
+        if {$st ne ""} {
+            foreach k {url fetched_at active planned beginning expected_end messages} {
+                if {[dict exists $st $k]} { dict set out $k [dict get $st $k] }
+            }
+            dict set out message [PickMessage [dict get $out messages] [$self Language]]
+        }
+        return $out
+    }
+
+    method OutageStored {key} {
+        set v ""
+        catch {set v [[$client store] module_get_text [$client account_id] outage $key]}
+        return $v
+    }
+
+    method OutagePut {key value} {
+        set id [$client account_id]
+        if {$value eq ""} {
+            set op [::tacky::storage::op_module_delete $id outage $key]
+        } else {
+            set op [::tacky::storage::op_module_put_text $id outage $key $value]
+        }
+        [$client store] commit [list $op]
+    }
+
+    # caps asked the domain's disco#info afresh: its urn:xmpp:sos:0 form's
+    # addresses replace the stored ones, and no form drops them. The empty
+    # announcement a disconnect makes is no answer and changes nothing.
+    method OnServerFeatures {args} {
+        set query [$client caps server_query]
+        if {$query eq ""} return
+        set addresses [SosAddresses $query]
+        if {$addresses eq [$self OutageStored addresses]} return
+        $self OutagePut addresses $addresses
+        if {[llength $addresses]} {
+            jlog inform "XEP-0455 status addresses: [join $addresses {, }]" -acc [$self Acc]
+        } else {
+            jlog inform "XEP-0455 status addresses dropped: the server lists none" -acc [$self Acc]
+        }
+    }
+
+    # The urn:xmpp:sos:0 form's external-status-addresses, in the server's
+    # order, each once; {} when there is no such form.
+    proc SosAddresses {query} {
+        set out {}
+        foreach x [xsearch $query x -ns $NS_DATA] {
+            set form [FormOf $x]
+            if {[dict get $form form_type] ne $NS_SOS} continue
+            set fields [dict get $form fields]
+            if {![dict exists $fields external-status-addresses]} continue
+            foreach v [dict get $fields external-status-addresses] {
+                set v [string trim $v]
+                if {$v ne "" && $v ni $out} { lappend out $v }
+            }
+        }
+        return $out
+    }
+
+    method Acc {} { return [jid bare [$client cget -jid]] }
+
+    # Ready again: the burst is over.
+    method OnUp {args} {
+        set OutageBurst 0
+    }
+
+    # A transport failure (an auth refusal is conn <AuthError>, never
+    # here): fetch the status once per burst, never twice within
+    # OUTAGE_EVERY_MS.
+    method OnConnFailed {args} {
+        if {$OutageBurst || $OutageReq ne ""} return
+        set addresses [$self OutageStored addresses]
+        if {![llength $addresses]} return
+        set now [clock milliseconds]
+        if {$OutageLast ne "" && $now - $OutageLast < $OUTAGE_EVERY_MS} return
+        set OutageBurst 1
+        set OutageLast $now
+        $self OutageFetch $addresses {}
+    }
+
+    # Ask the first of $addresses; the rest are tried in turn when it reads
+    # nothing. `why` gathers the reasons for `error`.
+    method OutageFetch {addresses why} {
+        if {![llength $addresses]} {
+            set OutageReq ""
+            set OutageError [join $why "; "]
+            jlog warn "XEP-0455 status not read: $OutageError" -acc [$self Acc]
+            return
+        }
+        set rest [lassign $addresses url]
+        if {![regexp -nocase {^https://[^/?#]+} $url]} {
+            $self OutageFetch $rest [linsert $why end "only https URLs: $url"]
+            return
+        }
+        set taco [$client cget -taco]
+        set acc [$self Acc]
+        set as {}
+        if {![catch {$taco account exists -acc $acc} yes] && $yes} { set as [list -acc $acc] }
+        set OutageReq "xep0455:$acc:[incr OutageSeq]"
+        set relay [list taco_serverinfo_relay $self]
+        if {[catch {
+            $taco http request -id $OutageReq -method GET -url $url {*}$as \
+                -headers {Accept application/json} -timeout_ms $OUTAGE_TIMEOUT_MS \
+                -command [list {*}$relay OutageAnswer $url $rest $why] \
+                -onerror [list {*}$relay OutageFailed $url $rest $why]
+        } err]} {
+            $self OutageFailed $url $rest $why $err
+        }
+    }
+
+    method OutageFailed {url rest why err} {
+        $self OutageFetch $rest [linsert $why end "$url: $err"]
+    }
+
+    method OutageAnswer {url rest why r} {
+        set code [dict get $r status]
+        if {$code < 200 || $code >= 300} {
+            $self OutageFetch $rest [linsert $why end "$url: HTTP $code"]
+            return
+        }
+        if {[catch {ParseStatus [dict get $r body]} st]} {
+            $self OutageFetch $rest [linsert $why end "$url: $st"]
+            return
+        }
+        set OutageReq ""
+        set OutageError ""
+        dict set st url $url
+        dict set st fetched_at [clock seconds]
+        $self OutagePut status $st
+        set message [PickMessage [dict get $st messages] [$self Language]]
+        jlog inform "XEP-0455 status from $url: [expr {[dict get $st active] ? "an outage" : "no outage"}]" \
+            -acc [$self Acc]
+        $client emit account <ServiceOutage> -active [dict get $st active] \
+            -planned [dict get $st planned] -beginning [dict get $st beginning] \
+            -expected_end [dict get $st expected_end] -message $message -url $url
+    }
+
+    # The status document as {active planned beginning expected_end
+    # messages}, an error when it is no JSON object. Read tolerantly (the
+    # header): the stamps are XEP-0082 date-times, kept as seconds.
+    proc ParseStatus {body} {
+        set body [string trim $body]
+        if {[string index $body 0] ne "\{"
+                || [catch {::json::json2dict $body} doc]
+                || [catch {dict size $doc}]} {
+            error "not a JSON object"
+        }
+        set planned [expr {[dict exists $doc planned]
+            && [string is true -strict [dict get $doc planned]]}]
+        set stamps {}
+        foreach k {beginning expected_end} {
+            set s 0
+            if {[dict exists $doc $k]} {
+                set us [ParseTimestamp [string trim [dict get $doc $k]]]
+                if {$us ne ""} { set s [expr {$us / 1000000}] }
+            }
+            dict set stamps $k $s
+        }
+        # An object of texts by language; a bare string is the default.
+        set messages {}
+        if {[dict exists $doc message]} {
+            set m [dict get $doc message]
+            if {![catch {dict size $m} n] && $n > 0} {
+                dict for {lang text} $m {
+                    if {$lang ne "" && $text ne ""} { dict set messages $lang $text }
+                }
+            } elseif {[string trim $m] ne "" && $m ne "null"} {
+                dict set messages default $m
+            }
+        }
+        set active [expr {[dict exists $doc planned] || [dict exists $doc beginning]
+            || [dict exists $doc expected_end] || [dict size $messages] > 0}]
+        return [dict create active $active planned $planned \
+            beginning [dict get $stamps beginning] \
+            expected_end [dict get $stamps expected_end] messages $messages]
+    }
+
+    # The user's language as a BCP 47 tag: the installation's `language`
+    # setting, else the locale the environment names; "" when neither says.
+    method Language {} {
+        set lang ""
+        catch {set lang [[$client cget -taco] setting get -key language]}
+        if {$lang eq ""} {
+            foreach var {LC_ALL LC_MESSAGES LANG} {
+                if {[info exists ::env($var)] && $::env($var) ne ""} {
+                    set lang $::env($var)
+                    break
+                }
+            }
+            set lang [lindex [split $lang .@] 0]
+            if {$lang in {C POSIX}} { set lang "" }
+        }
+        return [string map {_ -} $lang]
+    }
+
+    # The text for $lang among {tag text ...}: the tag itself (any case),
+    # then one of its primary subtag, then `default`, then `en`, then the
+    # first.
+    proc PickMessage {messages lang} {
+        if {![dict size $messages]} { return "" }
+        set lang [string tolower $lang]
+        set primary [lindex [split $lang -] 0]
+        if {$lang ne ""} {
+            dict for {k v} $messages {
+                if {[string tolower $k] eq $lang} { return $v }
+            }
+            dict for {k v} $messages {
+                if {[lindex [split [string tolower $k] -] 0] eq $primary} { return $v }
+            }
+        }
+        foreach k {default en} {
+            if {[dict exists $messages $k]} { return [dict get $messages $k] }
+        }
+        return [lindex [dict values $messages] 0]
     }
 
     # -- server info --------------------------------------------------------
@@ -361,4 +637,11 @@ snit::type taco_serverinfo {
         }
         return ""
     }
+}
+
+# The callback of a status request that may outlive its module (an account
+# removed while the fetch is under way): delivered only while it exists.
+proc taco_serverinfo_relay {obj method args} {
+    if {[info commands $obj] eq ""} return
+    $obj $method {*}$args
 }

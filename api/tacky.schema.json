@@ -987,6 +987,23 @@
       "kind": "enum",
       "values": ["untrusted", "smp", "manual"]
     },
+    "OutageStatus": {
+      "doc": "What `account outage_status` answers (XEP-0455).",
+      "kind": "object",
+      "open": false,
+      "fields": {
+        "active": {"type": "bool", "required": true, "doc": "The last status describes an outage."},
+        "addresses": {"type": "list<string>", "required": true, "doc": "The status addresses the server listed, in its order; empty when it lists none."},
+        "beginning": {"type": "timestamp_s", "required": true, "doc": "When it began or begins, 0 when unknown."},
+        "error": {"type": "string", "required": true, "doc": "Why the last fetch of this session read nothing (refused, not https, an HTTP status, not a JSON object); empty when it succeeded or none was made."},
+        "expected_end": {"type": "timestamp_s", "required": true, "doc": "When it is expected to end, 0 when unknown."},
+        "fetched_at": {"type": "timestamp_s", "required": true, "doc": "When it was read, 0 before any."},
+        "message": {"type": "string", "required": true, "doc": "The text in the user's language, chosen as `<ServiceOutage>` chooses it."},
+        "messages": {"type": "map<string>", "required": true, "doc": "Every text of the document by its key (`default` or a BCP 47 tag)."},
+        "planned": {"type": "bool", "required": true, "doc": "It was planned."},
+        "url": {"type": "string", "required": true, "doc": "Where the last status was read from, empty before any."}
+      }
+    },
     "OwnCaps": {
       "doc": "The XEP-0115 entity capabilities this client advertises in its presence.",
       "kind": "object",
@@ -1732,7 +1749,16 @@
           "args": {
             "uri": {"type": "string", "required": true, "doc": "An xmpp: URI."}
           },
-          "reply": "XmppLink"
+          "reply": "XmppLink",
+        "outage_status": {
+          "kind": "request",
+          "doc": "XEP-0455 Service Outage Status: the status addresses the account's server lists in its disco#info (a urn:xmpp:sos:0 form's external-status-addresses, recorded on every fresh session, replaced when they change and dropped when the form goes) and the last status fetched from one of them. A fetch is made when a connect fails with a transport error (never an auth refusal) and addresses are known: once per failure burst and at most once every 5 minutes, over the library's HTTPS as the account, https addresses only, each in turn until one answers. Before any fetch the status fields are false, 0 or empty.",
+          "since": "1.0.0-beta2",
+          "hosts": [],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "OutageStatus"
         },
         "remove": {
           "kind": "notify",
@@ -1910,6 +1936,19 @@
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid"}
+          }
+        },
+        "ServiceOutage": {
+          "doc": "XEP-0455: a status document was read from one of the server's status addresses after a connect failed with a transport error (`account outage_status` says when). Emitted on every fetch that read a document, an outage that is over (`active` false: the document is an empty object) included; a fetch that read nothing emits nothing and leaves its reason in `outage_status`'s `error`.",
+          "since": "1.0.0-beta2",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "active": {"type": "bool", "required": true, "doc": "The document describes an outage; false when it says the outage is over. An outage whose `beginning` is still ahead is a planned one that has not started."},
+            "beginning": {"type": "timestamp_s", "required": true, "doc": "When the outage began or will begin, 0 when the document does not say or the stamp does not parse."},
+            "expected_end": {"type": "timestamp_s", "required": true, "doc": "When it is expected to end, 0 when unknown."},
+            "message": {"type": "string", "required": true, "doc": "The operator's text in the user's language (the `language` setting, a BCP 47 tag, else the environment's locale), else its primary language, else the document's `default`, else `en`, else any; empty when there is none."},
+            "planned": {"type": "bool", "required": true, "doc": "The operator planned it (maintenance); false when the document does not say."},
+            "url": {"type": "string", "required": true, "doc": "The address the document was read from."}
           }
         },
         "XmlConsole": {

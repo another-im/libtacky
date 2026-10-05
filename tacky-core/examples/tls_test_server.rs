@@ -25,6 +25,7 @@
 //! | `/drip/N` | the same N bytes in 1 KiB pieces 20 ms apart |
 //! | `/echo` | 200, the request's body; `X-Method` its method, `X-Content-Type` its Content-Type |
 //! | `/headers` | 200, the request's head (request line and headers) as the body |
+//! | `/body?TEXT` | 200, TEXT percent-decoded as the body, `Content-Type: application/json` (a document a test writes in its URL) |
 //! | `/status/N` | status N, `status N` |
 //! | `/redirect/N?to=URL` | status N, `Location: URL` (the rest of the target after `to=`, as it is) |
 //! | `/chunked` | 200, `hello world` in two chunks |
@@ -152,6 +153,25 @@ fn read_request(tls: &mut Tls) -> Option<Request> {
     Some(Request { method, target, head, content_type, body })
 }
 
+/// `%XX` decoded (and `+` left as it is): the query of a `/body` request.
+fn percent_decode(s: &str) -> Vec<u8> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Some(v) = std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    out
+}
+
 fn pattern(n: usize) -> Vec<u8> {
     (0..n).map(|i| b'a' + (i % 26) as u8).collect()
 }
@@ -216,6 +236,10 @@ fn serve(tcp: TcpStream, config: Arc<ServerConfig>) {
             answer(&mut tls, 200, &extra, &req.body);
         }
         ["headers"] => answer(&mut tls, 200, &[], req.head.as_bytes()),
+        ["body"] => {
+            let query = req.target.split_once('?').map(|(_, q)| q).unwrap_or_default();
+            answer(&mut tls, 200, &[("Content-Type", "application/json".to_owned())], &percent_decode(query));
+        }
         ["status", n] => {
             let code = n.parse().unwrap_or(500);
             answer(&mut tls, code, &[], format!("status {code}").as_bytes());
