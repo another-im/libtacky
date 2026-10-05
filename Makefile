@@ -10,10 +10,55 @@
 # rtc.so's RUNPATH is $ORIGIN and rtcma.so's and rtcmv.so's $ORIGIN/../rtc,
 # so the three directories load from wherever EXT_DIR ends up. libtacky
 # builds them through this file when MEDIA_BACKEND=fartc (README.md).
+# win-tcl-ext cross-builds the same three as Windows x64 DLLs (MinGW-w64)
+# into WIN_EXT_DIR/{rtc,rtcma,rtcmv}.
 #
-#   make help        the goals and the variables
+#   make help        the goals, the variables and where each goal runs
 
 FARTC_DIR   := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
+
+# ---------------------------------------------------------------------------
+# Where make runs (the user, 2026-10-05: "the fartc should be built also in
+# containers for anything but mac"), as libtacky's own Makefile does it. On a
+# Linux host, `make <goals>` starts libtacky's build image through
+# docker/run.sh and runs the same goals with the same command-line variables
+# there, through docker/in-image.sh (one make per goal, the tree under
+# _build/linux); the win-* goals go to libtacky's windows image instead (the
+# tree under _build/windows). README.md, "Building", says where the images
+# come from.
+#
+# Never from inside a container or a make: libtacky's build calling this
+# make from its own image (LIBTACKY_IN_CONTAINER) or as a sub-make
+# (MAKELEVEL > 0) is already where it should be, and so is every make
+# docker/run.sh starts (FARTC_IN_CONTAINER). Really on the host: help, and
+# everything on macOS (uname Darwin: a container engine there runs Linux,
+# and the Mac's extensions are the Mac's). HOST=1 runs everything here, for a
+# Linux machine set up to build without containers.
+IN_CONTAINER  := $(or $(FARTC_IN_CONTAINER),$(LIBTACKY_IN_CONTAINER),$(ANOTHERIM_IN_CONTAINER),$(wildcard /.dockerenv),$(wildcard /run/.containerenv))
+HOST_OS       := $(shell uname -s 2>/dev/null)
+HOST_GOALS    := help
+WINDOWS_GOALS := win-tcl-ext win-libressl win-tclstub win-libdatachannel win-codecs win-verify win-clean
+GOALS         := $(or $(MAKECMDGOALS),help)
+ON_HOST       := $(or $(IN_CONTAINER),$(HOST),$(filter Darwin,$(HOST_OS)),$(filter-out 0,$(MAKELEVEL)))
+DELEGATE      := $(if $(ON_HOST),,$(filter-out $(HOST_GOALS),$(GOALS)))
+
+ifneq ($(DELEGATE),)
+ifneq ($(and $(filter $(WINDOWS_GOALS),$(GOALS)),$(filter-out $(WINDOWS_GOALS),$(GOALS))),)
+$(error the windows goals ($(filter $(WINDOWS_GOALS),$(GOALS))) run in their own image: ask for them alone)
+endif
+# The command line's variables, each as one quoted word.
+DELEGATE_VARS := $(strip $(foreach v,$(.VARIABLES),$(if $(filter command line,$(origin $v)),'$v=$(subst ','\'',$(value $v))')))
+
+.PHONY: $(GOALS) in-container
+$(GOALS): in-container ; @:
+in-container:
+ifneq ($(filter $(WINDOWS_GOALS),$(GOALS)),)
+	@$(FARTC_DIR)/docker/run.sh windows docker/in-image.sh $(GOALS) $(DELEGATE_VARS)
+else
+	@$(FARTC_DIR)/docker/run.sh docker/in-image.sh $(GOALS) $(DELEGATE_VARS)
+endif
+
+else
 
 # ---- what a caller sets --------------------------------------------------
 # Every tree is a `?=` a caller may move, made absolute here: cmake and the
@@ -29,9 +74,13 @@ COV_DIR       ?= $(BUILD_DIR)/cov
 override COV_DIR := $(abspath $(COV_DIR))
 # The crypto library libdatachannel's DTLS-SRTP is built against: a prefix
 # with lib/libssl.a, lib/libcrypto.a and include/ (libtacky passes its
-# LibreSSL). Empty: cmake's own find_package(OpenSSL), the system's.
-LIBRESSL_PREFIX ?=
-override LIBRESSL_PREFIX := $(if $(LIBRESSL_PREFIX),$(abspath $(LIBRESSL_PREFIX)))
+# LibreSSL). `own`: LibreSSL built here from its pinned tarball (`make
+# libressl`, into BUILD_DIR/libressl/prefix) -- the default in the container,
+# whose image carries no OpenSSL. Empty (the default on the host): cmake's
+# own find_package(OpenSSL), the system's.
+LIBRESSL_OWN_PREFIX := $(BUILD_DIR)/libressl/prefix
+LIBRESSL_PREFIX ?= $(if $(FARTC_IN_CONTAINER),own)
+override LIBRESSL_PREFIX := $(if $(filter own,$(LIBRESSL_PREFIX)),$(LIBRESSL_OWN_PREFIX),$(if $(LIBRESSL_PREFIX),$(abspath $(LIBRESSL_PREFIX))))
 # Tcl 9: headers, the stub library and an interpreter for the tests and the
 # generator. The another-im build images name theirs in the environment.
 TCLSH9        ?= $(if $(ANOTHER_IM_TCLSH9),$(ANOTHER_IM_TCLSH9),tclsh9.0)
@@ -63,6 +112,14 @@ VPX_URL       := https://github.com/webmproject/libvpx/archive/refs/tags/v$(VPX_
 VPX_TAR       := $(DL_DIR)/libvpx-$(VPX_VER).tar.gz
 VPX_SHA256    := 26fcd3db88045dee380e581862a6ef106f49b74b6396ee95c2993a260b4636aa
 VPX_TARGET    ?= $(if $(shell command -v nasm yasm 2>/dev/null),,generic-gnu)
+
+# LibreSSL, for LIBRESSL_PREFIX=own and for the Windows build: libtacky's
+# pin, and its patch (patches/libressl-*.patch).
+LIBRESSL_VER    := 4.3.2
+LIBRESSL_URL    := https://ftp.openbsd.org/pub/OpenBSD/LibreSSL/libressl-$(LIBRESSL_VER).tar.gz
+LIBRESSL_TAR    := $(DL_DIR)/libressl-$(LIBRESSL_VER).tar.gz
+LIBRESSL_SHA256 := edf01aee24c65d69e6a9efcb9d44bcda682ff9d4f3bbbd95e794e1dfa90847b5
+LIBRESSL_PATCHES := $(sort $(wildcard $(FARTC_DIR)/patches/libressl-*.patch))
 
 # ---- our sources ---------------------------------------------------------
 RTC_TCL_SRC   := $(FARTC_DIR)/tcl
@@ -112,14 +169,23 @@ TCLSH_CMAKE    = $(if $(TCLSH9_PATH),-DRTC_TCLSH=$(TCLSH9_PATH) -DRTCMA_TCLSH=$(
 TEST_LDPATH    = LD_LIBRARY_PATH=$(RTC_PREFIX)/lib$(if $(LD_LIBRARY_PATH),:$(LD_LIBRARY_PATH))
 
 .DEFAULT_GOAL := help
-.PHONY: help sources tcl-ext rtc rtcma rtcmv libdatachannel libdatachannel-static codecs \
+.PHONY: help sources tcl-ext rtc rtcma rtcmv libdatachannel libdatachannel-static codecs libressl \
         test test-load test-rtc test-audio test-video \
         coverage coverage-build coverage-run coverage-report \
         generate check-generated clean distclean
 
-## help: this list
+## help: this list (always on the host)
 help:
 	@echo "fartc -- libtacky's optional native media backend (MEDIA_BACKEND=fartc)"
+	@echo
+	@echo "where the goals run:"
+	@echo "  Linux host   every goal but help in libtacky's build image libtacky-build:linux"
+	@echo "               (docker/run.sh docker/in-image.sh <goal>, the tree under _build/linux);"
+	@echo "               the win-* goals in libtacky-build:windows (docker/run.sh windows,"
+	@echo "               the tree under _build/windows). HOST=1 runs them here instead."
+	@echo "  macOS host   every goal here, on the host (Xcode's toolchain)"
+	@echo "  a container, or a make called by another make (libtacky's): every goal here"
+	@echo "  now: $(if $(ON_HOST),$(if $(IN_CONTAINER),in a container,$(if $(filter Darwin,$(HOST_OS)),on the macOS host,$(if $(HOST),on the host (HOST=1),on the host (a sub-make)))),on a $(HOST_OS) host: goals go to the container)"
 	@echo
 	@echo "goals:"
 	@sed -n 's/^## \{0,1\}/  /p' $(firstword $(MAKEFILE_LIST))
@@ -129,7 +195,8 @@ help:
 	@echo "  EXT_DIR=$(EXT_DIR)"
 	@echo "  DL_DIR=$(DL_DIR)"
 	@echo "  COV_DIR=$(COV_DIR)"
-	@echo "  LIBRESSL_PREFIX=$(if $(LIBRESSL_PREFIX),$(LIBRESSL_PREFIX),(empty: the system's OpenSSL))"
+	@echo "  LIBRESSL_PREFIX=$(if $(LIBRESSL_PREFIX),$(LIBRESSL_PREFIX)$(if $(filter $(LIBRESSL_OWN_PREFIX),$(LIBRESSL_PREFIX)), (own: make libressl)),(empty: the system's OpenSSL))"
+	@echo "  WIN_BUILD_DIR=$(WIN_BUILD_DIR) WIN_EXT_DIR=$(WIN_EXT_DIR)"
 	@echo "  TCL9_INCLUDE=$(TCL9_INCLUDE)"
 	@echo "  TCL9_STUB=$(TCL9_STUB)"
 	@echo "  TCLSH9=$(TCLSH9)"
@@ -184,9 +251,32 @@ $(LIBDC_SRC)/CMakeLists.txt:
 	 echo "    git -C $(FARTC_DIR) submodule update --init --recursive third_party/libdatachannel"; \
 	 exit 1
 
+##
+## libressl: LibreSSL (static, PIC, patches/libressl-*.patch applied) into
+##   BUILD_DIR/libressl/prefix, what LIBRESSL_PREFIX=own builds against
+libressl: $(LIBRESSL_OWN_PREFIX)/lib/libssl.a
+
+$(LIBRESSL_TAR):
+	$(call fetch,$(LIBRESSL_URL),$(LIBRESSL_SHA256))
+
+$(LIBRESSL_OWN_PREFIX)/lib/libssl.a: $(LIBRESSL_TAR) $(LIBRESSL_PATCHES)
+	@echo "$(LIBRESSL_SHA256)  $(LIBRESSL_TAR)" | sha256sum -c --quiet -
+	rm -rf $(BUILD_DIR)/libressl
+	mkdir -p $(BUILD_DIR)/libressl
+	tar xzf $(LIBRESSL_TAR) -C $(BUILD_DIR)/libressl
+	for p in $(LIBRESSL_PATCHES); do patch -p1 -s -d $(BUILD_DIR)/libressl/libressl-$(LIBRESSL_VER) < $$p || exit 1; done
+	$(CMAKE) -S $(BUILD_DIR)/libressl/libressl-$(LIBRESSL_VER) -B $(BUILD_DIR)/libressl/build -G Ninja \
+	    -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$(LIBRESSL_OWN_PREFIX) \
+	    -DCMAKE_INSTALL_LIBDIR=lib -DBUILD_SHARED_LIBS=OFF \
+	    -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+	    -DLIBRESSL_APPS=OFF -DLIBRESSL_TESTS=OFF
+	$(NINJA) -C $(BUILD_DIR)/libressl/build -j $(JOBS) install
+
 ifneq (,$(LIBRESSL_PREFIX))
+ifneq ($(LIBRESSL_PREFIX),$(LIBRESSL_OWN_PREFIX))
 $(LIBRESSL_LIB):
 	@echo "error: LIBRESSL_PREFIX=$(LIBRESSL_PREFIX) has no lib/libssl.a"; exit 1
+endif
 endif
 
 # The tree libdatachannel is compiled from: the submodule hard-linked into
@@ -454,16 +544,245 @@ check-generated: $(LIBDC_SRC)/CMakeLists.txt
 	 diff -u $(RTC_TCL_SRC)/tcl/rtc_generated.h tcl/rtc_generated.h && \
 	 echo "check-generated: tcl/tcl/rtc_generated.{c,h} are current"
 
+# ---- Windows x64 (MinGW-w64) ---------------------------------------------
+# The three extensions as Windows DLLs, cross-built in libtacky's windows
+# image (libtacky-build:windows: Fedora's mingw64 toolchain, nasm, a native
+# tclsh9.0): `make win-tcl-ext` from a Linux host, which docker/run.sh
+# windows runs as docker/in-image.sh win-tcl-ext with every tree under
+# _build/windows. libtacky's platforms/windows.mk and its win-lib cross-build
+# the same sources for its static archive (libtacky-win.a); this is the
+# loadable form of the same thing, ported from there:
+#
+#   win-libressl        LibreSSL, static, into WIN_BUILD_DIR/prefix
+#   win-tclstub         libtclstub.a from Tcl's own win/configure, for MinGW
+#                       (the image's tclsh is a native one), and Tcl's
+#                       headers from the same tarball (TCL_VER, checksummed)
+#   win-libdatachannel  the patched libdatachannel, a DLL over that LibreSSL,
+#                       into WIN_BUILD_DIR/prefix (bin/libdatachannel.dll)
+#   win-tcl-ext         the three bindings against those, installed as
+#                       WIN_EXT_DIR/{rtc,rtcma,rtcmv}/<name>.dll + pkgIndex.tcl,
+#                       then win-verify
+#
+# Every DLL links its GCC runtime statically (-static: libgcc, libstdc++,
+# winpthread), so the only non-system DLL any of them imports is
+# libdatachannel.dll; a copy sits in each of the three directories (Tcl's
+# `load` searches the loaded DLL's own directory, and Windows takes a module
+# already loaded under the same name, so the three share one instance in
+# whatever order they load). The libdatachannel source is the native rules'
+# patched copy (BUILD_DIR/libdatachannel-src), and Opus and libvpx their
+# unpacked trees, compiled here by the bindings with the cross compilers.
+# rtc-mv has no Windows camera backend yet: receive-only, as in libtacky.
+WIN_TRIPLE     ?= x86_64-w64-mingw32
+WIN_SYSROOT    ?= /usr/$(WIN_TRIPLE)/sys-root/mingw
+WIN_BUILD_DIR  ?= $(BUILD_DIR)/windows
+override WIN_BUILD_DIR := $(abspath $(WIN_BUILD_DIR))
+WIN_EXT_DIR    ?= $(WIN_BUILD_DIR)/ext
+override WIN_EXT_DIR := $(abspath $(WIN_EXT_DIR))
+WIN_VPX_TARGET ?= x86_64-win64-gcc
+# A native tclsh for the bindings' test directories' configure (nothing runs
+# a Windows test here: no Windows to run it on).
+WIN_TCLSH      ?= $(TCLSH9)
+
+# Tcl, for the MinGW stub library and the headers: the windows image's own
+# native Tcl's pin.
+TCL_VER        := 9.0.3
+TCL_URL        := https://prdownloads.sourceforge.net/tcl/tcl$(TCL_VER)-src.tar.gz
+TCL_TAR        := $(DL_DIR)/tcl$(TCL_VER)-src.tar.gz
+TCL_SHA256     := 2537ba0c86112c8c953f7c09d33f134dd45c0fb3a71f2d7f7691fd301d2c33a6
+
+W_PREFIX       := $(WIN_BUILD_DIR)/prefix
+W_TOOLCHAIN    := $(WIN_BUILD_DIR)/mingw-toolchain.cmake
+W_SSL          := $(W_PREFIX)/lib/libssl.a
+W_TCL_SRC      := $(WIN_BUILD_DIR)/tcl$(TCL_VER)
+W_TCL_INCLUDE  := $(W_TCL_SRC)/generic
+W_TCLSTUB      := $(WIN_BUILD_DIR)/tclstub/libtclstub.a
+W_LIBDC_CONFIG := $(W_PREFIX)/lib/cmake/LibDataChannel/LibDataChannelConfig.cmake
+W_OBJDUMP      := $(WIN_TRIPLE)-objdump
+W_STRIP        := $(WIN_TRIPLE)-strip
+W_DLLS         := $(WIN_EXT_DIR)/rtc/rtc.dll $(WIN_EXT_DIR)/rtcma/rtcma.dll $(WIN_EXT_DIR)/rtcmv/rtcmv.dll
+
+# What every cross cmake run is told. LibreSSL's static libcrypto wants
+# bcrypt (its arc4random) and ws2_32 at the final link, after the archives:
+# CMAKE_*_STANDARD_LIBRARIES (MinGW's defaults, with those two) is the one
+# list that lands there.
+W_STDLIBS      := -lbcrypt -lws2_32 -liphlpapi -lkernel32 -luser32 -lgdi32 -lwinspool -lshell32 -lole32 -loleaut32 -luuid -lcomdlg32 -ladvapi32
+W_CMAKE        := -G Ninja -DCMAKE_TOOLCHAIN_FILE=$(W_TOOLCHAIN) \
+    -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) -DCMAKE_PREFIX_PATH=$(W_PREFIX) \
+    -DCMAKE_SHARED_LINKER_FLAGS=-static -DCMAKE_MODULE_LINKER_FLAGS=-static \
+    '-DCMAKE_C_STANDARD_LIBRARIES=$(W_STDLIBS)' '-DCMAKE_CXX_STANDARD_LIBRARIES=$(W_STDLIBS)'
+W_SSL_CMAKE    := -DOPENSSL_ROOT_DIR=$(W_PREFIX) -DOPENSSL_USE_STATIC_LIBS=TRUE \
+    -DOPENSSL_INCLUDE_DIR=$(W_PREFIX)/include \
+    -DOPENSSL_CRYPTO_LIBRARY=$(W_PREFIX)/lib/libcrypto.a \
+    -DOPENSSL_SSL_LIBRARY=$(W_SSL)
+
+.PHONY: win-tcl-ext win-libressl win-tclstub win-libdatachannel win-codecs win-verify win-clean
+
+# The toolchain: libtacky's platforms/mingw-w64-toolchain.cmake, with the
+# triple and sysroot fixed inside, so ExternalProject sub-builds that forward
+# only CMAKE_TOOLCHAIN_FILE find the same headers. Rewritten when this
+# Makefile changes.
+$(W_TOOLCHAIN): $(FARTC_DIR)/Makefile
+	mkdir -p $(@D)
+	printf '%s\n' \
+	  '# Generated by fartc/Makefile: the MinGW-w64 cross toolchain.' \
+	  'set(CMAKE_SYSTEM_NAME Windows)' \
+	  'set(CMAKE_SYSTEM_PROCESSOR x86_64)' \
+	  'set(CMAKE_C_COMPILER $(WIN_TRIPLE)-gcc)' \
+	  'set(CMAKE_CXX_COMPILER $(WIN_TRIPLE)-g++)' \
+	  'set(CMAKE_RC_COMPILER $(WIN_TRIPLE)-windres)' \
+	  'set(CMAKE_FIND_ROOT_PATH $(WIN_SYSROOT) $${CMAKE_PREFIX_PATH})' \
+	  'set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)' \
+	  'set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)' \
+	  'set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)' \
+	  'set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)' > $@
+
+define W_CHECK_MINGW
+	@command -v $(WIN_TRIPLE)-gcc >/dev/null 2>&1 || { \
+	  echo "fartc: no MinGW compiler ($(WIN_TRIPLE)-gcc) on PATH: the win-* goals"; \
+	  echo "  run in libtacky's windows image (make win-tcl-ext from a Linux host)"; exit 1; }
+endef
+
+##
+## win-tcl-ext: the three extensions as Windows x64 DLLs (MinGW-w64), into
+##   WIN_EXT_DIR/{rtc,rtcma,rtcmv}, each beside a libdatachannel.dll; then
+##   win-verify. In libtacky's windows image (the tree under _build/windows)
+win-tcl-ext: $(W_DLLS)
+	$(win_verify)
+
+## win-libressl, win-tclstub, win-libdatachannel, win-codecs: its parts
+win-libressl: $(W_SSL)
+win-tclstub: $(W_TCLSTUB)
+win-libdatachannel: $(W_LIBDC_CONFIG)
+win-codecs: $(OPUS_SRC)/CMakeLists.txt $(VPX_SRC)/configure
+
+$(W_SSL): $(LIBRESSL_TAR) $(LIBRESSL_PATCHES) $(W_TOOLCHAIN)
+	$(W_CHECK_MINGW)
+	@echo "$(LIBRESSL_SHA256)  $(LIBRESSL_TAR)" | sha256sum -c --quiet -
+	rm -rf $(WIN_BUILD_DIR)/libressl
+	mkdir -p $(WIN_BUILD_DIR)/libressl
+	tar xzf $(LIBRESSL_TAR) -C $(WIN_BUILD_DIR)/libressl
+	for p in $(LIBRESSL_PATCHES); do patch -p1 -s -d $(WIN_BUILD_DIR)/libressl/libressl-$(LIBRESSL_VER) < $$p || exit 1; done
+	$(CMAKE) -S $(WIN_BUILD_DIR)/libressl/libressl-$(LIBRESSL_VER) -B $(WIN_BUILD_DIR)/libressl/build $(W_CMAKE) \
+	    -DCMAKE_INSTALL_PREFIX=$(W_PREFIX) -DCMAKE_INSTALL_LIBDIR=lib \
+	    -DBUILD_SHARED_LIBS=OFF -DLIBRESSL_APPS=OFF -DLIBRESSL_TESTS=OFF
+	$(NINJA) -C $(WIN_BUILD_DIR)/libressl/build -j $(JOBS) install
+
+$(TCL_TAR):
+	$(call fetch,$(TCL_URL),$(TCL_SHA256))
+
+$(W_TCL_INCLUDE)/tcl.h: $(TCL_TAR)
+	@echo "$(TCL_SHA256)  $(TCL_TAR)" | sha256sum -c --quiet -
+	rm -rf $(W_TCL_SRC)
+	mkdir -p $(WIN_BUILD_DIR)
+	tar xzf $(TCL_TAR) -C $(WIN_BUILD_DIR)
+	touch $@
+
+# Tcl's win/configure for the MinGW host and its own stub-library rule, so
+# the objects get exactly the defines Tcl's build gives them. Its make runs
+# with this make's command-line variables cleared: Tcl's win/Makefile has a
+# BUILD_DIR of its own, which ours would override.
+$(W_TCLSTUB): $(W_TCL_INCLUDE)/tcl.h
+	$(W_CHECK_MINGW)
+	rm -rf $(@D)
+	mkdir -p $(@D)
+	cd $(@D) && $(W_TCL_SRC)/win/configure --host=$(WIN_TRIPLE) --enable-64bit \
+	    --prefix=$(@D)/prefix >configure.log
+	cd $(@D) && env -u MAKEFLAGS -u MFLAGS -u MAKEOVERRIDES -u MAKELEVEL \
+	    make -j $(JOBS) $$(sed -n 's/^TCL_STUB_LIB_FILE[ \t]*=[ \t]*//p' Makefile)
+	cp $(@D)/$$(sed -n 's/^TCL_STUB_LIB_FILE[ \t]*=[ \t]*//p' $(@D)/Makefile) $@.tmp
+	mv $@.tmp $@
+
+$(W_LIBDC_CONFIG): $(LIBDC_BUILD_STAMP) $(W_SSL) $(W_TOOLCHAIN)
+	$(LIBDC_DEPS_CHECK)
+	$(CMAKE_ENV) $(CMAKE) -S $(LIBDC_BUILD_SRC) -B $(WIN_BUILD_DIR)/libdatachannel $(W_CMAKE) \
+	    -DCMAKE_INSTALL_PREFIX=$(W_PREFIX) -DCMAKE_INSTALL_LIBDIR=lib \
+	    $(W_SSL_CMAKE) \
+	    -DBUILD_SHARED_LIBS=ON -DUSE_MBEDTLS=OFF -DUSE_GNUTLS=OFF -DUSE_NICE=OFF \
+	    -DNO_EXAMPLES=ON -DNO_TESTS=ON \
+	    -DENABLE_WARNINGS_AS_ERRORS=OFF -DBUILD_WITH_WARNINGS=OFF
+	$(CMAKE_ENV) $(NINJA) -C $(WIN_BUILD_DIR)/libdatachannel -j $(JOBS) install
+	touch $@
+
+W_BIND_DEPS := $(W_TOOLCHAIN) $(W_LIBDC_CONFIG) $(W_TCLSTUB)
+# $(call w_install,TREE,NAME): the DLL and its pkgIndex.tcl into
+# WIN_EXT_DIR/TREE, beside a copy of libdatachannel.dll, both stripped (the
+# build trees keep the symbols: libdatachannel.dll is 20 MB with them, most
+# of it the static libstdc++'s).
+define w_install
+	mkdir -p $(WIN_EXT_DIR)/$(1)
+	cp $(W_PREFIX)/bin/libdatachannel.dll $(WIN_EXT_DIR)/$(1)/
+	cp $(WIN_BUILD_DIR)/$(1)/tcl/$(2).dll $(WIN_BUILD_DIR)/$(1)/tcl/pkgIndex.tcl $(WIN_EXT_DIR)/$(1)/
+	$(W_STRIP) --strip-unneeded $(WIN_EXT_DIR)/$(1)/libdatachannel.dll $(WIN_EXT_DIR)/$(1)/$(2).dll
+endef
+
+$(WIN_EXT_DIR)/rtc/rtc.dll: $(RTC_TCL_SRC)/CMakeLists.txt $(RTC_TCL_SRCS) $(W_BIND_DEPS)
+	$(CMAKE_ENV) $(CMAKE) -S $(RTC_TCL_SRC) -B $(WIN_BUILD_DIR)/rtc $(W_CMAKE) \
+	    -DRTC_BUNDLE_LIBDATACHANNEL=OFF \
+	    -DRTC_TCL_INCLUDE_DIR=$(W_TCL_INCLUDE) -DRTC_TCL_STUB_LIBRARY=$(W_TCLSTUB) \
+	    -DRTC_TCLSH=$(WIN_TCLSH)
+	$(CMAKE_ENV) $(NINJA) -C $(WIN_BUILD_DIR)/rtc -j $(JOBS) rtc_tcl
+	$(call w_install,rtc,rtc)
+
+$(WIN_EXT_DIR)/rtcma/rtcma.dll: $(RTCMA_SRC)/CMakeLists.txt $(RTCMA_SRCS) $(OPUS_SRC)/CMakeLists.txt $(W_BIND_DEPS)
+	$(CMAKE_ENV) $(CMAKE) -S $(RTCMA_SRC) -B $(WIN_BUILD_DIR)/rtcma $(W_CMAKE) \
+	    -DRTCMA_BUILD_TCL=ON -DRTCMA_BUNDLE_LIBDATACHANNEL=OFF \
+	    -DRTCMA_BUNDLE_OPUS=ON -DRTCMA_OPUS_SOURCE_DIR=$(OPUS_SRC) \
+	    -DRTCMA_TCL_INCLUDE_DIR=$(W_TCL_INCLUDE) -DRTCMA_TCL_STUB_LIBRARY=$(W_TCLSTUB) \
+	    -DRTCMA_TCLSH=$(WIN_TCLSH)
+	$(CMAKE_ENV) $(NINJA) -C $(WIN_BUILD_DIR)/rtcma -j $(JOBS) rtcma_tcl
+	$(call w_install,rtcma,rtcma)
+
+# libvpx's configure derives CC/CXX/AR/LD/NM/STRIP from the CROSS prefix; the
+# assembler is named so the x86 SIMD is nasm's and not left to its search.
+$(WIN_EXT_DIR)/rtcmv/rtcmv.dll: $(RTCMV_SRC)/CMakeLists.txt $(RTCMV_SRCS) $(VPX_SRC)/configure $(W_BIND_DEPS)
+	$(CMAKE_ENV) $(CMAKE) -S $(RTCMV_SRC) -B $(WIN_BUILD_DIR)/rtcmv $(W_CMAKE) \
+	    -DRTCMV_CORE_ONLY=OFF -DRTCMV_BUILD_TCL=ON -DRTCMV_BUILD_TK=OFF \
+	    -DRTCMV_BUNDLE_LIBDATACHANNEL=OFF \
+	    -DRTCMV_BUNDLE_LIBVPX=ON -DRTCMV_LIBVPX_SOURCE_DIR=$(VPX_SRC) \
+	    -DRTCMV_LIBVPX_TARGET=$(WIN_VPX_TARGET) \
+	    '-DRTCMV_LIBVPX_ENV=CROSS=$(WIN_TRIPLE)-;AS=nasm' \
+	    -DRTCMV_TCL_INCLUDE_DIR=$(W_TCL_INCLUDE) -DRTCMV_TCL_STUB_LIBRARY=$(W_TCLSTUB) \
+	    -DRTCMV_TCLSH=$(WIN_TCLSH)
+	$(CMAKE_ENV) $(NINJA) -C $(WIN_BUILD_DIR)/rtcmv -j $(JOBS) rtcmv_tcl
+	$(call w_install,rtcmv,rtcmv)
+
+## win-verify: every DLL under WIN_EXT_DIR is PE32+ x86-64 and imports
+##   nothing but Windows' own DLLs and libdatachannel.dll (no Tcl DLL: the
+##   extensions are stubs-linked; no MinGW runtime DLL: linked statically)
+win-verify:
+	$(win_verify)
+
+W_ALLOWED_DLLS := libdatachannel.dll kernel32.dll user32.dll gdi32.dll advapi32.dll \
+    ws2_32.dll bcrypt.dll iphlpapi.dll ole32.dll oleaut32.dll shell32.dll \
+    winmm.dll crypt32.dll msvcrt.dll ucrtbase.dll
+define win_verify
+	@bad=0; for d in $(WIN_EXT_DIR)/*/*.dll; do \
+	  fmt=$$($(W_OBJDUMP) -f $$d | sed -n 's/.*file format //p'); \
+	  imp=$$($(W_OBJDUMP) -p $$d | sed -n 's/^[ \t]*DLL Name: //p' | tr 'A-Z' 'a-z' | sort -u | tr '\n' ' '); \
+	  printf '%-40s %-12s %8s bytes  imports: %s\n' "$${d#$(WIN_EXT_DIR)/}" "$$fmt" "$$(stat -c %s $$d)" "$$imp"; \
+	  [ "$$fmt" = pei-x86-64 ] || { echo "  not a PE32+ x86-64 DLL"; bad=1; }; \
+	  for i in $$imp; do case " $(W_ALLOWED_DLLS) " in *" $$i "*) ;; \
+	    api-ms-win-*) ;; *) echo "  unexpected import $$i"; bad=1 ;; esac; done; \
+	 done; exit $$bad
+endef
+
+## win-clean: drop WIN_BUILD_DIR
+win-clean:
+	rm -rf $(WIN_BUILD_DIR)
+
 # ---- cleaning ------------------------------------------------------------
 ##
-## clean: the cmake trees, the patched libdatachannel copy, the prefixes and
-##   the installed extensions (not DL_DIR's tarballs)
+## clean: the cmake trees, the patched libdatachannel copy, the prefixes
+##   (the own LibreSSL's too) and the installed extensions (not DL_DIR's
+##   tarballs, nor WIN_BUILD_DIR: win-clean)
 clean:
 	rm -rf $(BUILD_DIR)/rtc $(BUILD_DIR)/rtcma $(BUILD_DIR)/rtcmv \
 	       $(BUILD_DIR)/libdatachannel $(BUILD_DIR)/static $(LIBDC_BUILD_SRC) $(RTC_PREFIX) \
-	       $(OPUS_SRC) $(VPX_SRC) $(COV_MEDIA) \
+	       $(OPUS_SRC) $(VPX_SRC) $(COV_MEDIA) $(BUILD_DIR)/libressl \
 	       $(EXT_DIR)/rtc $(EXT_DIR)/rtcma $(EXT_DIR)/rtcmv
 
 ## distclean: clean, and the downloaded tarballs
 distclean: clean
-	rm -f $(OPUS_TAR) $(VPX_TAR)
+	rm -f $(OPUS_TAR) $(VPX_TAR) $(LIBRESSL_TAR) $(TCL_TAR)
+
+endif # DELEGATE
