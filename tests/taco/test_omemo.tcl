@@ -1077,6 +1077,49 @@ test omemo-mam-heal-postponed-to-query-end {a failure during MAM heals at mam:<Q
         list $during [::test::omemo::fetchesOf $::test::omemo::ROMEO [tacky::omemo::bundles_node legacy 4242]]
     } -result {0 1}
 
+# A new account's first walk (taco_message FirstWalkLive): its archive was
+# written before this device had keys, so what this device cannot read is
+# no row at all -- "" from decryptForwarded -- and wants no repair.
+proc ::test::omemo::notForUs {body} {
+    j message -from $::test::omemo::ROMEO/garden -to $::test::omemo::JULIET -type chat {
+        j encrypted -ns $::test::omemo::NS_L {
+            j header -sid 4242 { j key -rid 31337 -body AAAA; j iv -body AAAAAAAAAAAAAAAA }
+            j payload -body AAAA
+        }
+        j body -body $body
+    }
+}
+
+test omemo-first-walk-drops-what-is-not-for-us \
+    {an archived message for other devices: no placeholder in a first walk, the placeholder otherwise} \
+    {*}$common -body {
+        ::test::omemo::up
+        set skipped [c omemo decryptForwarded [::test::omemo::notForUs x] 1000000 1]
+        set shown [c omemo decryptForwarded [::test::omemo::notForUs x] 1000000 0]
+        list [expr {$skipped eq ""}] \
+             [expr {[xsearch $shown body -get body] eq [dict get $::taco::omemo::DECRYPT_FAILED not_for_us]}]
+    } -result {1 1}
+
+test omemo-first-walk-reads-what-it-can {a first walk still reads a message that is ours} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoLearnsJuliet
+        set plain [c omemo decryptForwarded [::test::omemo::romeoSends "from the archive"] 1000000 1]
+        list [xsearch $plain body -get body] [dict get $plain decrypted]
+    } -result {{from the archive} 1}
+
+test omemo-first-walk-no-heal {a broken archived message in a first walk is dropped and never healed} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::acknowledged
+        c clear
+        set r [c omemo decryptForwarded [::test::omemo::breakKey [::test::omemo::romeoSends a]] 1000000 1]
+        ::test::omemo::settle
+        c emit mam <QueryEnd> -id q1
+        ::test::omemo::settle
+        list [expr {$r eq ""}] [::test::omemo::fetchesOf $::test::omemo::ROMEO [tacky::omemo::bundles_node legacy 4242]]
+    } -result {1 0}
+
 # ---- heartbeats ------------------------------------------------------------------
 #
 # XEP-0384: a device that has read AO_HEARTBEAT_AFTER (53) messages from
@@ -1160,6 +1203,174 @@ test omemo-trust-transitions {free among undecided/trusted/untrusted, events on 
              [::test::omemo::errcode {c omemo trust -jid $::test::omemo::ROMEO -device 4242 -state compromised}] \
              [::test::omemo::errcode {c omemo trust -jid $::test::omemo::ROMEO -device 4242 -state maybe}]
     } -result {{trusted untrusted} 2 untrusted {OMEMO TRUST_NO_DEVICE} {OMEMO TRUST_TRANSITION} {OMEMO TRUST_TRANSITION}}
+
+# A device listed before its bundle is there -- a device that has only just
+# logged in -- has no key yet, and trusting it was refused until a message
+# had gone both ways (the user: "after new device logged in, manual trust of
+# new OMEMO identity was not working"). Now the bundle is fetched there and
+# then, and the choice applied when it lands.
+test omemo-trust-before-the-key-arrives {trusting a listed device whose key is not in yet fetches it and applies the trust} \
+    {*}$common -body {
+        ::test::omemo::up
+        srv put $::test::omemo::ROMEO [tacky::omemo::devices_node legacy] current \
+            [::taco::omemo::deviceListToNode legacy [list $::test::omemo::RDEV]]
+        catch {c omemo encrypt $::test::omemo::ROMEO x}
+        ::test::omemo::settle
+        set before [lindex [c omemo trust_list -jid $::test::omemo::ROMEO] 0]
+        ::test::omemo::romeoOffers legacy
+        c clear
+        c omemo trust -jid $::test::omemo::ROMEO -device $::test::omemo::RDEV -state trusted
+        ::test::omemo::settle
+        set row [lindex [c omemo trust_list -jid $::test::omemo::ROMEO] 0]
+        list [dict get $before fingerprint] [dict get $row trust] [dict get $row verified] \
+            [expr {[dict get $row fingerprint] ne ""}] \
+            [lmap e [c events <TrustChanged>] { dict get $e -state }]
+    } -result {{} trusted 1 1 trusted}
+
+# Blind trust is not the user's word: only a key they trusted themselves is
+# `verified`, and only while it is that key.
+test omemo-trust-verified-only-by-the-user {a key the user did not trust themselves is not verified; the user's trust makes it so, and any other choice undoes it} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        ::test::omemo::warm
+        set blind [lindex [c omemo trust_list -jid $::test::omemo::ROMEO] 0]
+        c omemo trust -jid $::test::omemo::ROMEO -device $::test::omemo::RDEV -state untrusted
+        c omemo trust -jid $::test::omemo::ROMEO -device $::test::omemo::RDEV -state trusted
+        set mine [dict get [lindex [c omemo trust_list -jid $::test::omemo::ROMEO] 0] verified]
+        c omemo trust -jid $::test::omemo::ROMEO -device $::test::omemo::RDEV -state undecided
+        list [dict get $blind verified] $mine \
+            [dict get [lindex [c omemo trust_list -jid $::test::omemo::ROMEO] 0] verified]
+    } -result {0 1 0}
+
+# "Clear inactive devices": the keys of devices no list names any more go;
+# a listed one stays.
+test omemo-forget-inactive {forget_inactive drops the rows of devices no list names, and keeps the listed ones} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        ::test::omemo::warm
+        set listed [c omemo forget_inactive -jid $::test::omemo::ROMEO]
+        tacky::omemo::set_device_list [c omemo handle] $::test::omemo::ROMEO legacy [list 99]
+        set active [lmap r [c omemo trust_list -jid $::test::omemo::ROMEO] { list [dict get $r device] [dict get $r active] }]
+        c clear
+        set n [c omemo forget_inactive -jid $::test::omemo::ROMEO]
+        list $listed $active $n \
+            [lmap r [c omemo trust_list -jid $::test::omemo::ROMEO] { dict get $r device }] \
+            [llength [c events <TrustList>]]
+    } -result {0 {{4242 0} {99 1}} 1 99 1}
+
+# A device listed before its bundle is there -- a device that has only just
+# logged in -- has no key yet, and trusting it was refused until a message
+# had gone both ways (the user: "after new device logged in, manual trust of
+# new OMEMO identity was not working"). Now the bundle is fetched there and
+# then, and the choice applied when it lands.
+test omemo-trust-before-the-key-arrives {trusting a listed device whose key is not in yet fetches it and applies the trust} \
+    {*}$common -body {
+        ::test::omemo::up
+        srv put $::test::omemo::ROMEO [tacky::omemo::devices_node legacy] current \
+            [::taco::omemo::deviceListToNode legacy [list $::test::omemo::RDEV]]
+        catch {c omemo encrypt $::test::omemo::ROMEO x}
+        ::test::omemo::settle
+        set before [lindex [c omemo trust_list -jid $::test::omemo::ROMEO] 0]
+        ::test::omemo::romeoOffers legacy
+        c clear
+        c omemo trust -jid $::test::omemo::ROMEO -device $::test::omemo::RDEV -state trusted
+        ::test::omemo::settle
+        set row [lindex [c omemo trust_list -jid $::test::omemo::ROMEO] 0]
+        list [dict get $before fingerprint] [dict get $row trust] [dict get $row verified] \
+            [expr {[dict get $row fingerprint] ne ""}] \
+            [lmap e [c events <TrustChanged>] { dict get $e -state }]
+    } -result {{} trusted 1 1 trusted}
+
+# Blind trust is not the user's word: only a key they trusted themselves is
+# `verified`, and only while it is that key.
+test omemo-trust-verified-only-by-the-user {a key the user did not trust themselves is not verified; the user's trust makes it so, and any other choice undoes it} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        ::test::omemo::warm
+        set blind [lindex [c omemo trust_list -jid $::test::omemo::ROMEO] 0]
+        c omemo trust -jid $::test::omemo::ROMEO -device $::test::omemo::RDEV -state untrusted
+        c omemo trust -jid $::test::omemo::ROMEO -device $::test::omemo::RDEV -state trusted
+        set mine [dict get [lindex [c omemo trust_list -jid $::test::omemo::ROMEO] 0] verified]
+        c omemo trust -jid $::test::omemo::ROMEO -device $::test::omemo::RDEV -state undecided
+        list [dict get $blind verified] $mine \
+            [dict get [lindex [c omemo trust_list -jid $::test::omemo::ROMEO] 0] verified]
+    } -result {0 1 0}
+
+# "Clear inactive devices": the keys of devices no list names any more go;
+# a listed one stays.
+test omemo-forget-inactive {forget_inactive drops the rows of devices no list names, and keeps the listed ones} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        ::test::omemo::warm
+        set listed [c omemo forget_inactive -jid $::test::omemo::ROMEO]
+        tacky::omemo::set_device_list [c omemo handle] $::test::omemo::ROMEO legacy [list 99]
+        set active [lmap r [c omemo trust_list -jid $::test::omemo::ROMEO] { list [dict get $r device] [dict get $r active] }]
+        c clear
+        set n [c omemo forget_inactive -jid $::test::omemo::ROMEO]
+        list $listed $active $n \
+            [lmap r [c omemo trust_list -jid $::test::omemo::ROMEO] { dict get $r device }] \
+            [llength [c events <TrustList>]]
+    } -result {0 {{4242 0} {99 1}} 1 99 1}
+
+# A device listed before its bundle is there -- a device that has only just
+# logged in -- has no key yet, and trusting it was refused until a message
+# had gone both ways (the user: "after new device logged in, manual trust of
+# new OMEMO identity was not working"). Now the bundle is fetched there and
+# then, and the choice applied when it lands.
+test omemo-trust-before-the-key-arrives {trusting a listed device whose key is not in yet fetches it and applies the trust} \
+    {*}$common -body {
+        ::test::omemo::up
+        srv put $::test::omemo::ROMEO [tacky::omemo::devices_node legacy] current \
+            [::taco::omemo::deviceListToNode legacy [list $::test::omemo::RDEV]]
+        catch {c omemo encrypt $::test::omemo::ROMEO x}
+        ::test::omemo::settle
+        set before [lindex [c omemo trust_list -jid $::test::omemo::ROMEO] 0]
+        ::test::omemo::romeoOffers legacy
+        c clear
+        c omemo trust -jid $::test::omemo::ROMEO -device $::test::omemo::RDEV -state trusted
+        ::test::omemo::settle
+        set row [lindex [c omemo trust_list -jid $::test::omemo::ROMEO] 0]
+        list [dict get $before fingerprint] [dict get $row trust] [dict get $row verified] \
+            [expr {[dict get $row fingerprint] ne ""}] \
+            [lmap e [c events <TrustChanged>] { dict get $e -state }]
+    } -result {{} trusted 1 1 trusted}
+
+# Blind trust is not the user's word: only a key they trusted themselves is
+# `verified`, and only while it is that key.
+test omemo-trust-verified-only-by-the-user {a key the user did not trust themselves is not verified; the user's trust makes it so, and any other choice undoes it} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        ::test::omemo::warm
+        set blind [lindex [c omemo trust_list -jid $::test::omemo::ROMEO] 0]
+        c omemo trust -jid $::test::omemo::ROMEO -device $::test::omemo::RDEV -state untrusted
+        c omemo trust -jid $::test::omemo::ROMEO -device $::test::omemo::RDEV -state trusted
+        set mine [dict get [lindex [c omemo trust_list -jid $::test::omemo::ROMEO] 0] verified]
+        c omemo trust -jid $::test::omemo::ROMEO -device $::test::omemo::RDEV -state undecided
+        list [dict get $blind verified] $mine \
+            [dict get [lindex [c omemo trust_list -jid $::test::omemo::ROMEO] 0] verified]
+    } -result {0 1 0}
+
+# "Clear inactive devices": the keys of devices no list names any more go;
+# a listed one stays.
+test omemo-forget-inactive {forget_inactive drops the rows of devices no list names, and keeps the listed ones} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        ::test::omemo::warm
+        set listed [c omemo forget_inactive -jid $::test::omemo::ROMEO]
+        tacky::omemo::set_device_list [c omemo handle] $::test::omemo::ROMEO legacy [list 99]
+        set active [lmap r [c omemo trust_list -jid $::test::omemo::ROMEO] { list [dict get $r device] [dict get $r active] }]
+        c clear
+        set n [c omemo forget_inactive -jid $::test::omemo::ROMEO]
+        list $listed $active $n \
+            [lmap r [c omemo trust_list -jid $::test::omemo::ROMEO] { dict get $r device }] \
+            [llength [c events <TrustList>]]
+    } -result {0 {{4242 0} {99 1}} 1 99 1}
 
 test omemo-trust-untrusted-device-not-encrypted-to {an untrusted only device makes the send TERMINAL} \
     {*}$common -body {

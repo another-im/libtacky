@@ -44,6 +44,25 @@
         "type": {"type": "string"}
       }
     },
+    "AlbumFile": {
+      "doc": "One file of an album (`message send_album`): what `message send_file` takes, without the dashes.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "duration": {"type": "int", "doc": "A note's length in milliseconds."},
+        "height": {"type": "int", "doc": "The original's height in pixels (XEP-0446)."},
+        "kind": {"type": "string", "doc": "`voice` or `video_note` for a recorded note."},
+        "mime": {"type": "string", "doc": "The MIME type."},
+        "name": {"type": "string", "doc": "The file name shown."},
+        "path": {"type": "string", "doc": "The file on the host running Tacky; uploaded by Tacky."},
+        "size": {"type": "int|string", "doc": "The size in bytes; empty when unknown."},
+        "thumb": {"type": "string", "doc": "A `data:` URI of the XEP-0264 thumbnail the host made from the file."},
+        "thumb-height": {"type": "int", "doc": "The thumbnail's height in pixels."},
+        "thumb-width": {"type": "int", "doc": "The thumbnail's width in pixels."},
+        "url": {"type": "string", "doc": "An already uploaded file's URL, in place of path."},
+        "width": {"type": "int", "doc": "The original's width in pixels (XEP-0446)."}
+      }
+    },
     "Attachment": {
       "doc": "One file a message carries.",
       "kind": "object",
@@ -684,8 +703,10 @@
         "expires_at": {"type": "timestamp_us", "doc": "Reserved (XEP-0466 ephemeral messages, module `ephemeral`): when the row disappears, here and on the peer's side; unset today. At that time it is deleted and announced as `message <Expired>`."},
         "fail_reason": {"type": "string"},
         "forward_author": {"type": "string", "doc": "A XEP-0297 forward, as `messagestore` flattens its header: who wrote the original, and when -- in seconds, unlike every other stamp here."},
+        "forward_chat": {"type": "jid", "doc": "On a forward of ours, the chat the original is kept in on this device, for a view to go back to it; absent on a forward received."},
         "forward_date": {"type": "int"},
         "forward_from": {"type": "jid", "doc": "The original author's bare JID on its own."},
+        "forward_timestamp": {"type": "timestamp_us", "doc": "On a forward of ours, the original's stamp in `forward_chat`."},
         "from_jid": {"type": "jid", "doc": "The sender as stored: bare in a 1:1, `room/nick` in a group chat."},
         "is_outgoing": {"type": "bool", "required": true},
         "jid": {"type": "jid"},
@@ -938,7 +959,8 @@
         "last_active": {"type": "timestamp_s", "doc": "When the device was last heard from: the time of its latest message that decrypted on this device (the server's or the archive's stamp when there is one we can vouch for, else when it arrived), to within an hour; 0 when none has. What a host shows as \"last used\". Our own other devices that go 90 days with none, and were seen no later than that, are taken off our device lists."},
         "new_fingerprint": {"type": "string", "doc": "For a `compromised` device, the fingerprint of the key it now claims (what accept_identity would accept); empty otherwise."},
         "profiles": {"type": "list<string>", "doc": "The OMEMO versions the device speaks, newest first: `v2` (urn:xmpp:omemo:2) and `legacy` (eu.siacs.conversations.axolotl, OMEMO 0.3). From its device lists this connection and, kept for good, from a bundle that verified or a message that decrypted under that version. A message goes out under `v2` when any device of the chat speaks it, so a device that speaks only `legacy` does not read such a chat. While OMEMO 2 is switched off (as it is for now: tacky speaks OMEMO 0.3 alone, both ways) this is `legacy` alone or empty, whatever the device was once proven to speak."},
-        "trust": {"type": "string", "doc": "`undecided`, `trusted`, `untrusted`, or `compromised` (its identity key changed; only accept_identity clears it)."}
+        "trust": {"type": "string", "doc": "`undecided`, `trusted`, `untrusted`, or `compromised` (its identity key changed; only accept_identity clears it)."},
+        "verified": {"type": "bool", "doc": "`trusted` because the user trusted this very key themselves (the trust picker, setting all, a scanned code), not by blind trust; false when the key changed since."}
       }
     },
     "OmemoUnreachableMember": {
@@ -3304,27 +3326,25 @@
         "pin_message": {
           "kind": "request",
           "doc": "Pin a message of the chat for this account, on every device of ours, and answer the chat's pins in the order they were pinned.",
-          "since": "1.0.0-beta2",
+          "since": "0.9.9-alpha7",
           "hosts": ["desktop", "swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."},
             "timestamp": {"type": "timestamp_us", "required": true, "doc": "The stored message's timestamp (its row key); it is pinned by its server stanza-id, else its origin-id, else our send id."}
           },
-          "reply": "list<PinnedMessage>",
-          "notes": "Reserved at 0.9.9-alpha6 under the names the implementation (chats.tcl over chatsync.tcl, a private PEP node urn:libtacky:pins:0 synced like the mute list; pinned for this account alone, nothing is sent to the chat) takes: until it lands every call fails with the error \"not implemented: chats pin_message (urn:libtacky:pins:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
+          "reply": "list<PinnedMessage>"
         },
         "pinned_messages": {
           "kind": "request",
           "doc": "The chat's pinned messages, in the order they were pinned.",
-          "since": "1.0.0-beta2",
+          "since": "0.9.9-alpha7",
           "hosts": ["desktop", "swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."}
           },
-          "reply": "list<PinnedMessage>",
-          "notes": "Reserved at 0.9.9-alpha6 under the names the implementation (chats.tcl over chatsync.tcl, a private PEP node urn:libtacky:pins:0 synced like the mute list; pinned for this account alone, nothing is sent to the chat) takes: until it lands every call fails with the error \"not implemented: chats pinned_messages (urn:libtacky:pins:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
+          "reply": "list<PinnedMessage>"
         },
         "unmute": {
           "kind": "request",
@@ -3340,15 +3360,14 @@
         "unpin_message": {
           "kind": "request",
           "doc": "Unpin a message of the chat and answer the pins left.",
-          "since": "1.0.0-beta2",
+          "since": "0.9.9-alpha7",
           "hosts": ["desktop", "swift", "web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."},
             "timestamp": {"type": "timestamp_us", "required": true, "doc": "The stored message's timestamp (its row key); it is pinned by its server stanza-id, else its origin-id, else our send id."}
           },
-          "reply": "list<PinnedMessage>",
-          "notes": "Reserved at 0.9.9-alpha6 under the names the implementation (chats.tcl over chatsync.tcl, a private PEP node urn:libtacky:pins:0 synced like the mute list; pinned for this account alone, nothing is sent to the chat) takes: until it lands every call fails with the error \"not implemented: chats unpin_message (urn:libtacky:pins:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
+          "reply": "list<PinnedMessage>"
         }
       },
       "events": {
@@ -3364,14 +3383,12 @@
         },
         "PinnedMessages": {
           "doc": "The chat's pinned messages changed, here or on another of our devices.",
-          "since": "1.0.0-beta2",
-          "dead": true,
+          "since": "0.9.9-alpha7",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "jid": {"type": "jid", "doc": "The chat's bare JID."},
             "pins": {"type": "list<PinnedMessage>", "doc": "Every pin of the chat, in the order pinned."}
-          },
-          "notes": "Reserved at 0.9.9-alpha6: nothing emits it yet; the implementation (urn:libtacky:pins:0) will."
+          }
         },
         "Updated": {
           "doc": "A chat's mute policy changed.",
@@ -3425,6 +3442,31 @@
           },
           "reply": "string"
         },
+        "pin_message": {
+          "kind": "request",
+          "doc": "The store behind `chats pin_message`.",
+          "since": "0.9.9-alpha7",
+          "hosts": [],
+          "internal": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat's JID."},
+            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The message's stamp."}
+          },
+          "reply": "list<PinnedMessage>"
+        },
+        "pinned_messages": {
+          "kind": "request",
+          "doc": "The store behind `chats pinned_messages`.",
+          "since": "0.9.9-alpha7",
+          "hosts": [],
+          "internal": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat's JID."}
+          },
+          "reply": "list<PinnedMessage>"
+        },
         "unmute": {
           "kind": "request",
           "doc": "The store behind `chats unmute`.",
@@ -3436,6 +3478,19 @@
             "jid": {"type": "jid", "required": true, "doc": "The JID the call is about (a contact, a room or a service, as the method says)."}
           },
           "reply": "string"
+        },
+        "unpin_message": {
+          "kind": "request",
+          "doc": "The store behind `chats unpin_message`.",
+          "since": "0.9.9-alpha7",
+          "hosts": [],
+          "internal": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat's JID."},
+            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The message's stamp."}
+          },
+          "reply": "list<PinnedMessage>"
         }
       },
       "events": {}
@@ -5490,6 +5545,21 @@
             "thread_parent": {"type": "string", "required": false, "doc": "The thread this one branched from."}
           }
         },
+        "send_album": {
+          "kind": "request",
+          "doc": "Send several files as one message (an album, as anotherim-desktop sends them): one row holding every attachment and one stanza with a XEP-0447 file-sharing per file, the caption as its body. Files with a path are uploaded here one after another under the row's id; files with a url are already up. Into an encrypted chat each file goes as a send_file of its own and the caption as a message after them. A failed upload fails the row, and `retry_upload` goes on from the first file still without a url.",
+          "since": "0.9.9-alpha7",
+          "hosts": ["web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "caption": {"type": "string", "required": false, "doc": "The words sent with the files; may be empty."},
+            "chat": {"type": "jid", "required": true, "doc": "The chat's JID."},
+            "files": {"type": "list<AlbumFile>", "required": true, "doc": "Two files or more, in the order shown."},
+            "thread": {"type": "string", "required": false, "doc": "The XEP-0201 thread."},
+            "thread_parent": {"type": "string", "required": false, "doc": "The thread this one branched from."}
+          },
+          "reply": "string"
+        },
         "send_contact": {
           "kind": "request",
           "doc": "Share a contact card in a chat: the contact's JID and a name, stored with content type `contact`. No XEP covers it; Tacky will use urn:libtacky:contact:0, with the contact's xmpp: URI as the body a client without it shows.",
@@ -6830,6 +6900,17 @@
           },
           "reply": "list<int>"
         },
+        "forget_inactive": {
+          "kind": "request",
+          "doc": "Delete the keys, sessions and trust rows of every device of a JID that no device list names any more (\"Clear inactive devices\"); answers how many. Nothing is sent to the server, and this device is never one.",
+          "since": "0.9.9-alpha7",
+          "hosts": ["web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The account's own bare JID, or a contact's."}
+          },
+          "reply": "int"
+        },
         "is_enabled": {
           "kind": "request",
           "doc": "Whether OMEMO is on for a chat: the user's choice when they made one (set_enabled), else on when the peer announces an OMEMO device (or has had one on record here) or its lists are still to come, and off when every list is known and empty (a contact without OMEMO, a gateway's transport JID), so a message to it goes out in the clear instead of failing. For a room's bare JID: whether the room is eligible (members-only and non-anonymous, see OmemoRoomStatus) and not switched off. chat_state says why.",
@@ -7495,7 +7576,7 @@
         "idle": {
           "kind": "request",
           "doc": "A contact's XEP-0319 idle time across their resources (XEP-0256's from an older client): the newest any resource reports, 0 while an available resource reports none or nothing is online.",
-          "since": "1.0.0-beta2",
+          "since": "0.9.9-alpha6",
           "hosts": [],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

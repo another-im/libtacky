@@ -1547,6 +1547,11 @@ snit::type taco_messagestore {
             dict set d forward_author $author
             dict set d forward_from [expr {[dict exists $fw from] ? [dict get $fw from] : ""}]
             dict set d forward_date [expr {[dict exists $fw date] ? [dict get $fw date] : 0}]
+            # Our own forward knows where its original is kept here.
+            if {[dict getdef $fw src_chat ""] ne ""} {
+                dict set d forward_chat [dict get $fw src_chat]
+                dict set d forward_timestamp [dict getdef $fw src_ts 0]
+            }
         }
         # Fold the payload into a typed content union; a retracted row is a
         # tombstone with no content. A logged call is its own content type:

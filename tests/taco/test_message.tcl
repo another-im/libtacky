@@ -3583,6 +3583,47 @@ test message-first-walk-window {an empty store walks the last 30 days newest-fir
             [llength [$::_client message messagestore hole list alice@example.com]]
     } -result [list 1 1 0 $::taco_message::MaxCatchupPages $::taco_message::MaxCatchupPages 1]
 
+# A new account's first walk: an archived OMEMO message this device cannot
+# read (omemo decryptForwarded answers "" for it then) is no row; outside a
+# first walk the same message keeps its placeholder.
+test message-first-walk-skips-unreadable-omemo \
+    {Classify asks for skipUnreadable during the first walk only, and drops on ""} \
+    {*}$msg_common -body {
+        set ::_asked {}
+        rename ::taco_omemo::Snit_methoddecryptForwarded ::taco_omemo::Snit_methoddecryptForwarded.real
+        proc ::taco_omemo::Snit_methoddecryptForwarded {type selfns win self msgNode {ts ""} {skip 0}} {
+            lappend ::_asked $skip
+            if {$skip} { return "" }
+            return [j message -from alice@example.com/phone -type chat { j body -body "placeholder" }]
+        }
+        try {
+            set enc [j message -from alice@example.com/phone -to $::acc -type chat {
+                j encrypted -ns eu.siacs.conversations.axolotl { j payload -body AAAA }
+            }]
+            set live [$::_client message info vars FirstWalkLive]
+            set $live 1
+            set during [dict get [$::_client message Classify alice@example.com $enc 7000000 {s7 "" ""}] verdict]
+            set askedDuring [expr {1 in $::_asked}]
+            set ::_asked {}
+            set $live 0
+            set after [dict get [$::_client message Classify alice@example.com $enc 8000000 {s8 "" ""}] verdict]
+        } finally {
+            rename ::taco_omemo::Snit_methoddecryptForwarded {}
+            rename ::taco_omemo::Snit_methoddecryptForwarded.real ::taco_omemo::Snit_methoddecryptForwarded
+        }
+        list $askedDuring $during [expr {1 in $::_asked}] $after
+    } -result {1 drop 0 new}
+
+test message-first-walk-live-only-while-it-runs \
+    {the first walk raises FirstWalkLive; the account run settling lowers it} \
+    {*}$msg_common -body {
+        msg_ready
+        set during [set [$::_client message info vars FirstWalkLive]]
+        set iq [msg_last_mam_iq]
+        msg_mam_finish $iq {} true
+        list $during [set [$::_client message info vars FirstWalkLive]]
+    } -result {1 0}
+
 test message-first-walk-waits-for-bookmarks {the first walk waits for the bookmarks result} \
     {*}$msg_common \
     -body {
@@ -4735,6 +4776,41 @@ test message-mam-displayed-marks-our-message-read \
         list [llength $rows] [dict get [lindex $rows 0] remote_status]
     } -result {1 read}
 
+test message-mam-markers-told-once-when-the-sync-settles {the archive's markers move the store at once, and each row is told once, at its last state, when the sync settles} \
+    {*}$msg_common -body {
+        foreach body {one two} {
+            tacky message send -acc $acc -chat alice@example.com -body $body
+        }
+        set rows [msg_store_latest alice@example.com]
+        set oid1 [dict get [lindex $rows 0] own_id]
+        set oid2 [dict get [lindex $rows end] own_id]
+        set ::_ev {}
+        tacky listen -tag held message <Status> {apply {{ev} {
+            if {[dict exists $ev -remote_status]} { lappend ::_ev [dict get $ev -remote_status] }
+        }}}
+        tacky listen -tag held message <CatchupDone> {apply {{ev} {
+            if {[dict get $ev -jid] eq ""} { lappend ::_ev done }
+        }}}
+        msg_ready
+        set qid [xsearch [mam_catchup_iq] query -ns urn:xmpp:mam:2 -get @queryid]
+        set page [list \
+            [mam_result_with s8 2024-01-01T10:00:00Z [j message -from alice@example.com/phone -to $::acc -type chat -id r1 {
+                j received -ns urn:xmpp:receipts -id $oid1
+            }]] \
+            [mam_result_with s9 2024-01-01T10:01:00Z [j message -from alice@example.com/phone -to $::acc -type chat -id d1 {
+                j displayed -ns urn:xmpp:chat-markers:0 -id $oid2
+            }]]]
+        msg_catchup_finish [lmap r $page {
+            dict set r attrs queryid $qid
+            set r
+        }] false
+        set stored [lmap r [msg_store_latest alice@example.com] { dict get $r remote_status }]
+        set before $::_ev
+        msg_mam_finish [msg_last_mam_iq] {} true
+        tacky unlisten held
+        list $stored $before $::_ev
+    } -result {{read read} {} {read read done}}
+
 test message-mam-receipt-marks-our-message-delivered \
     {a receipt the archive holds from the peer moves our message to delivered} \
     {*}$msg_common -body {
@@ -5714,7 +5790,9 @@ test message-chatstate-in-from-a-room-occupant \
     {*}$msg_emit_common \
     -body {
         msg_ready
+        msg_catchup_finish {}
         msg_muc_join room@muc.example.com me
+        msg_mam_finish [mam_iq_to room@muc.example.com] {}
         $::_client conn feed [j message -type groupchat -from room@muc.example.com/alice {
             j composing -ns http://jabber.org/protocol/chatstates
         }]
@@ -5750,6 +5828,35 @@ test message-chatstate-in-is-told-not-stored {a peer's composing is an event, an
         }]
         list [msg_emitted message <ChatState>] [$::_client message messagestore count alice@example.com]
     } -result {{{-jid alice@example.com -state composing}} 0}
+
+# Typing is now or never: a state the server held offline or a room
+# replays on join (both with <delay/>), or one that lands while a sync runs,
+# is not told (the user: "We need to ignore typing events and chat markers
+# during sync too").
+test message-chatstate-in-delayed-not-told {a chat state that comes with <delay/> is not told} \
+    {*}$msg_emit_common \
+    -body {
+        $::_client conn feed [j message -from alice@example.com/phone -type chat {
+            j composing -ns http://jabber.org/protocol/chatstates
+            j delay -ns urn:xmpp:delay -stamp 2024-01-01T00:00:00Z
+        }]
+        msg_emitted message <ChatState>
+    } -result {}
+
+test message-chatstate-in-not-told-during-sync {a chat state is not told while the account's catch-up runs, and is again once it settles} \
+    {*}$msg_emit_common \
+    -body {
+        msg_ready
+        $::_client conn feed [j message -from alice@example.com/phone -type chat {
+            j composing -ns http://jabber.org/protocol/chatstates
+        }]
+        set during [msg_emitted message <ChatState>]
+        msg_catchup_finish {}
+        $::_client conn feed [j message -from alice@example.com/phone -type chat {
+            j paused -ns http://jabber.org/protocol/chatstates
+        }]
+        list $during [msg_emitted message <ChatState>]
+    } -result {{} {{-jid alice@example.com -state paused}}}
 
 test message-chatstate-in-beside-a-body {an active state beside a body is told, and the body stored} \
     {*}$msg_emit_common \
@@ -6033,13 +6140,96 @@ test message-forward-text-plaintext-wire \
         set stanza [lindex [$::_client conn get_written] end]
         set fwd [lindex [xsearch $stanza forwarded -ns urn:xmpp:forward:0] 0]
         list [xsearch $stanza -get @to] [xsearch $stanza -get @type] \
-             [string equal [xsearch $stanza body -get body] "Forwarded from Alice R:\nhello there"] \
+             [string equal [xsearch $stanza body -get body] "\u21aa Forwarded from Alice R\n\nhello there"] \
              [xsearch $fwd delay -ns urn:xmpp:delay -get @stamp] \
              [xsearch $fwd message -get @from] [xsearch $fwd message body -get body] \
              [xsearch $stanza fallback -ns urn:xmpp:fallback:0 -get @for] \
+             [xsearch $stanza fallback -ns urn:xmpp:fallback:0 body -get @start] \
+             [xsearch $stanza fallback -ns urn:xmpp:fallback:0 body -get @end] \
              [llength [xsearch $stanza request -ns urn:xmpp:receipts]] \
              [llength [xsearch $stanza markable -ns urn:xmpp:chat-markers:0]]
-    } -result {bob@example.com chat 1 1970-01-01T00:00:01Z alice@example.com {hello there} urn:xmpp:forward:0 1 1}
+    } -result {bob@example.com chat 1 1970-01-01T00:00:01Z alice@example.com {hello there} urn:xmpp:forward:0 0 26 1 1}
+
+# Only the stand-in line is fallback (anotherim-desktop d571538's form): a
+# reader that strips XEP-0428 ranges, as Dino does, keeps the words.
+test message-forward-text-fallback-covers-only-the-line \
+    {stripping the marked range leaves the original's words} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        msg_store [list [msg_msg timestamp 1000000 body "hello there"]]
+        $::_client conn clear
+        tacky message forward -acc $acc -chat alice@example.com -timestamp 1000000 -to bob@example.com
+        set stanza [lindex [$::_client conn get_written] end]
+        reply::strip_fallback $stanza [xsearch $stanza body -get body] urn:xmpp:forward:0
+    } -result {hello there}
+
+test message-forward-row-keeps-the-source \
+    {our forward's row says where the original is; a received one does not} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        msg_store [list [msg_msg timestamp 1000000 body "hello there"]]
+        $::_client conn clear
+        tacky message forward -acc $acc -chat alice@example.com -timestamp 1000000 -to bob@example.com
+        set row [fwd_row bob@example.com]
+        set m [$::_client message ParseMessage [fwd_as_received] \
+            -chat_jid $acc -timestamp 5000000 -server_id ""]
+        list [dict get $row forward_chat] [dict get $row forward_timestamp] \
+             [dict exists [dict get $m forward] src_chat]
+    } -result {alice@example.com 1000000 0}
+
+# Dino's forward of a file: the share on both messages, no words inside,
+# and outside its stand-in line marked by range ahead of the url.
+test message-forward-received-dino-file \
+    {the stand-in line and the url go; the share stays, with the header} \
+    {*}$msg_common -body {
+        set url https://dl.example/GET/cat.jpg
+        set prefix "\u21aa Forwarded from carol@example.com\n\n"
+        set sfs {
+            j file-sharing -ns urn:xmpp:sfs:0 -id f1 {
+                j file -ns urn:xmpp:file:metadata:0 {
+                    j name -body cat.jpg
+                    j media-type -body image/jpeg
+                    j size -body 2048
+                }
+                j sources { j url-data -ns http://jabber.org/protocol/url-data -target $url }
+            }
+        }
+        set stanza [j message -from carol@example.com/dino -to $acc -type chat -id m1 {
+            j body -body $prefix$url
+            eval $sfs
+            j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:forward:0 {
+                j body -start 0 -end [string length $prefix]
+            }
+            j forwarded -ns urn:xmpp:forward:0 {
+                j delay -ns urn:xmpp:delay -stamp 2026-08-27T10:00:00Z -from carol@example.com
+                j message -ns jabber:client -from carol@example.com -id orig { eval $sfs }
+            }
+        }]
+        set m [$::_client message ParseMessage $stanza \
+            -chat_jid carol@example.com -timestamp 5000000 -server_id ""]
+        list [dict get $m body] [llength [dict get $m attachments]] \
+             [dict get [lindex [dict get $m attachments] 0] url] \
+             [dict get [dict get $m forward] from]
+    } -result {{} 1 https://dl.example/GET/cat.jpg carol@example.com}
+
+test message-forward-received-dino-text \
+    {Dino's text forward reads as the words with the header} \
+    {*}$msg_common -body {
+        set prefix "\u21aa Forwarded from carol@example.com\n\n"
+        set stanza [j message -from dave@example.com/dino -to $acc -type chat -id m2 {
+            j body -body "${prefix}see you"
+            j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:forward:0 {
+                j body -start 0 -end [string length $prefix]
+            }
+            j forwarded -ns urn:xmpp:forward:0 {
+                j delay -ns urn:xmpp:delay -stamp 2026-08-27T10:00:00Z -from carol@example.com
+                j message -ns jabber:client -from carol@example.com -id orig { j body -body "see you" }
+            }
+        }]
+        set m [$::_client message ParseMessage $stanza \
+            -chat_jid dave@example.com -timestamp 5000000 -server_id ""]
+        list [dict get $m body] [dict get [dict get $m forward] from]
+    } -result {{see you} carol@example.com}
 
 test message-forward-text-plaintext-row \
     {the target row carries the header with the roster name, the author and the date} \
@@ -6225,7 +6415,7 @@ test message-forward-omemo-wire-keeps-the-original-inside \
             list [string first "secret original" $xml] [string first alice@example.com $xml] \
                  [llength [xsearch $stanza forwarded -ns urn:xmpp:forward:0]] \
                  [llength [xsearch $stanza encrypted]] \
-                 [string equal $plain "Forwarded from alice@example.com:\nsecret original"] \
+                 [string equal $plain "\u21aa Forwarded from alice@example.com\n\nsecret original"] \
                  [lmap n $extra {dict get $n tag}] \
                  [xsearch [lindex $extra 0] message body -get body] \
                  [dict get [fwd_row bob@example.com] encryption]
@@ -6358,7 +6548,7 @@ test message-forward-retry-rebuilds-the-wrapper \
             body [dict get $row content body] own_id [dict get $row own_id] encryption ""]
         set stanza [lindex [$::_client conn get_written] end]
         set fwd [lindex [xsearch $stanza forwarded -ns urn:xmpp:forward:0] 0]
-        list [string equal [xsearch $stanza body -get body] "Forwarded from alice@example.com:\nhello there"] \
+        list [string equal [xsearch $stanza body -get body] "\u21aa Forwarded from alice@example.com\n\nhello there"] \
              [xsearch $fwd message -get @from] [xsearch $fwd delay -ns urn:xmpp:delay -get @stamp]
     } -result {1 alice@example.com 1970-01-01T00:00:01Z}
 
@@ -6791,6 +6981,7 @@ test message-pm-chat-state-goes-to-the-pm-chat \
     {*}$msg_emit_common \
     -body {
         msg_ready
+        msg_catchup_finish {}
         msg_muc_join room@muc.example.com me
         $::_client conn feed [j message -type chat -from room@muc.example.com/alice {
             j composing -ns http://jabber.org/protocol/chatstates

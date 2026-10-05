@@ -57,6 +57,8 @@
 #                     our published identities under both profiles (async)
 #   tacky omemo wipe_own_device -acc $jid -device D ?-profile legacy|v2|both?
 #   tacky omemo wipe_own_devices -acc $jid ?-profile P? ?-include_self 0|1?
+#   tacky omemo forget_inactive -acc $jid -jid $jid   -> count
+#       the keys and trust rows of $jid's devices no list names any more
 #                     -> OmemoWipe (async; see "Our own identities")
 #   (is_enabled, set_enabled and trust_list take a room's bare JID too: see
 #   "Group chats" below)
@@ -201,6 +203,15 @@ namespace eval ::taco::omemo {
     variable MUC_MODULE omemo_muc
     # The module name of what we remember of our own devices (IdlePrunedAt).
     variable OWN_MODULE omemo_own
+    # The module name of the keys the user trusted themselves (Verified):
+    # "jid device" -> the fingerprint they trusted. Blind trust writes none,
+    # so a key trusted that way is told apart from one a person vouched for.
+    variable VERIFIED_MODULE omemo_verified
+    # How often, and how soon, a device of ours that has only just been
+    # listed is asked for its bundle again when it is not there yet: a new
+    # device publishes its list before its bundle (OwnBundleGone).
+    variable NEW_OWN_RECHECK_MS 2000
+    variable NEW_OWN_RECHECKS 3
     # The affiliations that read a members-only room.
     variable MEMBER_AFFILIATIONS {owner admin member}
 
@@ -914,6 +925,12 @@ snit::type taco_omemo {
     # "" once the recheck has been sent; and profile -> the devices taken off
     # that list, with the `after idle` token of the republish.
     variable OwnGone {}
+    # The quick rechecks of a just-listed device of ours: {device profile}
+    # -> {token T tries N}, as PeerGone.
+    variable OwnNew {}
+    # A trust the user chose for a device whose key was not in yet (trust):
+    # {jid device} -> the state, applied once its bundle lands.
+    variable PendingTrust {}
     variable OwnPruned {}
     variable OwnPruneToken ""
     # Profile -> held while our bundle under it is being checked and
@@ -1034,6 +1051,8 @@ snit::type taco_omemo {
         set BundleTimers [dict create]
         dict for {key recheck} $PeerGone { catch {after cancel [dict get $recheck token]} }
         set PeerGone [dict create]
+        dict for {key recheck} $OwnNew { catch {after cancel [dict get $recheck token]} }
+        set OwnNew [dict create]
     }
 
     # =====================================================================
@@ -2037,6 +2056,13 @@ snit::type taco_omemo {
         } else {
             if {$gone} {
                 $self OwnBundleGone $dev $p
+            } elseif {$ok && [dict exists $OwnNew [list $dev $p]]} {
+                catch {after cancel [dict get $OwnNew [list $dev $p] token]}
+                dict unset OwnNew [list $dev $p]
+                if {[dict exists $OwnGone [list $dev $p]]} {
+                    catch {after cancel [dict get $OwnGone [list $dev $p]]}
+                    dict unset OwnGone [list $dev $p]
+                }
             } elseif {[dict exists $OwnGone [list $dev $p]]} {
                 # Anything but the server's word that it is not there -- a
                 # bundle, a bad bundle, another error -- starts over.
@@ -2136,6 +2162,16 @@ snit::type taco_omemo {
     method OwnBundleGone {dev p} {
         if {$dev == [tacky::omemo::device_id $H]} return
         set key [list $dev $p]
+        # A device that has just logged in lists itself before it publishes
+        # its bundle: asked again in a few seconds, a few times, before the
+        # slow recheck that may take it off the list. Until it is had, it has
+        # no key, so the trust list could show it but nobody could trust it.
+        set tries [dict getdef $OwnNew $key tries 0]
+        if {[dict getdef $OwnNew $key token ""] eq "" && $tries < $::taco::omemo::NEW_OWN_RECHECKS} {
+            dict set OwnNew $key [dict create tries [expr {$tries + 1}] \
+                token [after [expr {$::taco::omemo::NEW_OWN_RECHECK_MS << $tries}] \
+                    [mymethod RecheckNewOwn $dev $p]]]
+        }
         if {![dict exists $OwnGone $key]} {
             dict set OwnGone $key [after $::taco::omemo::STALE_OWN_RECHECK_MS \
                 [mymethod RecheckOwnBundle $dev $p]]
@@ -2145,6 +2181,14 @@ snit::type taco_omemo {
         if {[dict get $OwnGone $key] ne ""} return
         dict unset OwnGone $key
         $self PruneOwnDevice $dev $p
+    }
+
+    method RecheckNewOwn {dev p} {
+        set key [list $dev $p]
+        if {![dict exists $OwnNew $key]} return
+        dict set OwnNew $key token ""
+        if {$dev ni [dict getdef $Lists [list $accountJid $p] {}]} return
+        $self FetchBundle $accountJid $dev $p [list apply {args {}}]
     }
 
     method RecheckOwnBundle {dev p} {
@@ -3330,7 +3374,11 @@ snit::type taco_omemo {
                 # key transport, which our other devices cannot read either, so
                 # the heal ping-pongs across the device list. Drop it.
                 if {!$hasPayload} { return [list keytransport "" $fp $p $dev {} ""] }
-                if {$isMam} {
+                # isMam 2, a first walk's archive: the session broke before
+                # this device could have had it; nothing to repair.
+                if {$isMam == 2} {
+                    jlog debug "OMEMO $p from $peerJid/$dev: first walk, no heal"
+                } elseif {$isMam} {
                     dict set PostponedHeals [list $peerJid $dev $p] 1
                 } else {
                     $self Heal $peerJid $dev $p
@@ -3411,8 +3459,18 @@ snit::type taco_omemo {
     # returns a synthesised stanza with an *empty* body, never the original:
     # the original carries the cleartext EME fallback text, which would land
     # in the body column as a phantom message on every chat reopen.
-    method decryptForwarded {msgNode {ts ""}} {
+    #
+    # skipUnreadable: a new account's first walk (taco_message
+    # FirstWalkLive). Its archive predates this device's keys, so a message
+    # there with no key for this device (not_for_us) or none its session
+    # opens (crypto) never will be read: "" in place of the placeholder, so
+    # no row is stored, and no session repair is queued for it (DoDecrypt's
+    # isMam 2). Every other failure -- a sender the room did not name, an
+    # untrusted key, a tampered payload -- keeps its placeholder, and what
+    # it can read is read as ever.
+    method decryptForwarded {msgNode {ts ""} {skipUnreadable 0}} {
         set when [expr {[string is wide -strict $ts] && $ts > 0 ? $ts / 1000000 : 0}]
+        set mam [expr {$skipUnreadable ? 2 : 1}]
         # An archived bounce is still a bounce (OnMessage): never opened.
         if {[xsearch $msgNode -get @type] eq "error"} { return $msgNode }
         set encNode [$self FindEncrypted $msgNode]
@@ -3427,12 +3485,13 @@ snit::type taco_omemo {
         if {[xsearch $msgNode -get @type] eq "groupchat"} {
             set room [::taco::omemo::roomOf [xsearch $msgNode -get @from]]
             if {$room eq ""} { return [$self SynthesisePlain $msgNode "" "" $p] }
-            set r [$self RoomDecrypt $room $msgNode $encNode 1 $when]
+            set r [$self RoomDecrypt $room $msgNode $encNode $mam $when]
             if {$r eq ""} { return [$self SynthesisePlain $msgNode "" "" $p] }
             lassign $r kind body fp p dev kept reason sender
             if {$kind in {keytransport duplicate dropped own}} {
                 return [$self SynthesisePlain $msgNode "" "" $p]
             }
+            if {$kind eq "decrypt_error" && $skipUnreadable && $reason in {not_for_us crypto}} { return "" }
             return [$self SynthesisePlain $msgNode $body $fp $p $kept]
         }
         set sid [xsearch $encNode header -get @sid]
@@ -3441,6 +3500,7 @@ snit::type taco_omemo {
         }
         # No identity: the placeholder, as live (OnMessage).
         if {$H eq ""} {
+            if {$skipUnreadable} { return "" }
             return [$self SynthesisePlain $msgNode \
                 [dict get $::taco::omemo::DECRYPT_FAILED not_for_us] "" $p]
         }
@@ -3461,12 +3521,13 @@ snit::type taco_omemo {
         if {$peerJid eq $accountJid && $sid == [tacky::omemo::device_id $H]} {
             return [$self SynthesisePlain $msgNode "" "" $p]
         }
-        set result [$self DoDecrypt $encNode $peerJid 1 [$self ExpectedTo $msgNode $peerJid] "" $when]
+        set result [$self DoDecrypt $encNode $peerJid $mam [$self ExpectedTo $msgNode $peerJid] "" $when]
         if {$result eq ""} { return [$self SynthesisePlain $msgNode "" "" $p] }
         lassign $result kind body fp p dev kept reason
         if {$kind in {keytransport duplicate dropped}} {
             return [$self SynthesisePlain $msgNode "" "" $p]
         }
+        if {$kind eq "decrypt_error" && $skipUnreadable && $reason in {not_for_us crypto}} { return "" }
         return [$self SynthesisePlain $msgNode $body $fp $p $kept]
     }
 
@@ -4873,7 +4934,9 @@ snit::type taco_omemo {
                 label           [$self DeviceLabel $jid [dict get $row device]] \
                 profiles        [dict get $row profiles] \
                 downgrade       [dict get $row downgrade] \
-                last_active     [dict get $row last_active]]
+                last_active     [dict get $row last_active] \
+                verified        [expr {[dict get $row trust] eq "trusted"
+                    && [$self Verified $jid [dict get $row device] [dict get $row fingerprint]]}]]
         }
         return $out
     }
@@ -5117,16 +5180,106 @@ snit::type taco_omemo {
         if {[catch {tacky::omemo::set_trust $H $peerJid $peerDev $newState} err opts]} {
             switch -- [lindex [dict get $opts -errorcode] 3] {
                 NO_SESSION {
-                    return -code error -errorcode {OMEMO TRUST_NO_DEVICE} \
-                        "no trust row for $peerJid/$peerDev"
+                    # Listed, but its key is not in yet -- a device that has
+                    # only just logged in: its bundle is fetched now and the
+                    # choice applied when it lands (ApplyPendingTrust),
+                    # rather than refused until a message has gone both ways.
+                    set ps [$self ListedProfiles $peerJid $peerDev]
+                    if {![llength $ps]} {
+                        return -code error -errorcode {OMEMO TRUST_NO_DEVICE} \
+                            "no trust row for $peerJid/$peerDev"
+                    }
+                    dict set PendingTrust [list $peerJid $peerDev] $newState
+                    foreach p $ps {
+                        $self FetchBundle $peerJid $peerDev $p [mymethod ApplyPendingTrust] 1
+                    }
+                    return
                 }
                 default { return -options $opts $err }
             }
         }
         $self Commit
+        $self NoteVerified $peerJid $peerDev $newState
         if {$current eq $newState} return
         $client emit omemo <TrustChanged> -jid $peerJid -device $peerDev -state $newState
         $self EmitTrustList $peerJid
+    }
+
+    # forget_inactive -jid $jid -> how many devices it forgot
+    # The user's "Clear inactive devices": every device of $jid that no list
+    # names any more -- an old install, a reinstalled phone -- has its key,
+    # sessions and trust row deleted here (tacky::omemo::forget_device), so
+    # it leaves trust_list. Nothing goes to the server: the lists already
+    # leave it out. This device is never one; a device listed again later
+    # is fetched afresh, as any new one.
+    tackymethod forget_inactive {args} {
+        set jid [dict get $args -jid]
+        if {$H eq ""} { return 0 }
+        set own [tacky::omemo::device_id $H]
+        set n 0
+        foreach row [tacky::omemo::peer_devices $H $jid] {
+            set dev [dict get $row device]
+            if {[dict get $row active]} continue
+            if {$jid eq $accountJid && $dev == $own} continue
+            if {[catch {tacky::omemo::forget_device $H $jid $dev} err]} {
+                jlog warn "OMEMO $jid/$dev: not forgotten: $err"
+                continue
+            }
+            dict unset PendingTrust [list $jid $dev]
+            catch {$store commit [list [::tacky::storage::op_module_put_text $accountId \
+                $::taco::omemo::VERIFIED_MODULE "$jid $dev" ""]]}
+            incr n
+        }
+        if {$n} {
+            $self Commit
+            $self EmitTrustList $jid
+        }
+        return $n
+    }
+
+    # The profiles whose list of $jid names $dev.
+    method ListedProfiles {jid dev} {
+        set out {}
+        foreach p $::taco::omemo::PROFILES {
+            if {$dev in [dict getdef $Lists [list $jid $p] {}]} { lappend out $p }
+        }
+        return $out
+    }
+
+    # A bundle fetched for a trust the user chose before the key was in
+    # (trust): the choice is applied now, once, as `trust` would have.
+    method ApplyPendingTrust {jid dev p ok} {
+        set key [list $jid $dev]
+        if {!$ok || ![dict exists $PendingTrust $key] || $H eq ""} return
+        set state [dict get $PendingTrust $key]
+        if {[catch {tacky::omemo::set_trust $H $jid $dev $state} err]} {
+            jlog debug "OMEMO $jid/$dev: the trust chosen before its key arrived not applied: $err"
+            return
+        }
+        dict unset PendingTrust $key
+        $self Commit
+        $self NoteVerified $jid $dev $state
+        $client emit omemo <TrustChanged> -jid $jid -device $dev -state $state
+        $self EmitTrustList $jid
+    }
+
+    # Whether the user trusted this key themselves (the trust picker, Set
+    # all, a scanned code), as against blind trust: the fingerprint they
+    # trusted is kept, so a key that changed since is not "verified".
+    method Verified {jid dev fp} {
+        if {$fp eq ""} { return 0 }
+        if {[catch {$store module_get_text $accountId $::taco::omemo::VERIFIED_MODULE "$jid $dev"} v]} {
+            return 0
+        }
+        return [expr {$v eq $fp}]
+    }
+
+    # The user's own choice for a device: trusted keeps its key as verified,
+    # anything else forgets it.
+    method NoteVerified {jid dev state} {
+        set fp [expr {$state eq "trusted" ? [$self Fingerprint $jid $dev] : ""}]
+        catch {$store commit [list [::tacky::storage::op_module_put_text $accountId \
+            $::taco::omemo::VERIFIED_MODULE "$jid $dev" $fp]]}
     }
 
     # reset_sessions -jid $peerJid -> how many devices it re-keys

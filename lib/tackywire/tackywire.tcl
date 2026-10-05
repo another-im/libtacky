@@ -193,7 +193,7 @@ snit::type ::tacky::wire::jsonify_type {
 
 ::tacky::wire::jsonify_type ::tacky::wire::jsonify \
     -types {
-        message     {timestamp int newtimestamp int is_outgoing bool me bool edited bool edited_ts int retracted bool reply_to_ts int forward_date int reactions {map {dict {reactors list mine bool}}} styled {list styled_block} content {dict {type string body string caption string state string direction string duration_ms int video bool sid string reason string room string inviter string id string active bool live bool matches {tuples {offset int length int}} attachments {list {dict {url string path string type string name string size int mime string thumb string thumb_width int thumb_height int kind string duration int hash string downloaded bool localpath string encrypted bool p2p bool p2p_sid string p2p_state string date int desc string width int height int sfs_id string verified bool}}} lat double lon double accuracy double poll poll}} links {list string} media string mentions {list {dict {begin int end int}}} expires_at int link_metadata {list {dict {}}}}
+        message     {timestamp int newtimestamp int is_outgoing bool me bool edited bool edited_ts int retracted bool reply_to_ts int forward_date int reactions {map {dict {reactors list mine bool}}} styled {list styled_block} content {dict {type string body string caption string state string direction string duration_ms int video bool sid string reason string room string inviter string id string active bool live bool matches {tuples {offset int length int}} attachments {list {dict {url string path string type string name string size int mime string thumb string thumb_width int thumb_height int kind string duration int hash string downloaded bool localpath string encrypted bool p2p bool p2p_sid string p2p_state string date int desc string width int height int sfs_id string verified bool}}} lat double lon double accuracy double poll poll}} links {list string} media string mentions {list {dict {begin int end int}}} expires_at int link_metadata {list {dict {}}} forward_timestamp int}
         styled_run  {styles list marker bool}
         poll        {options list multiple bool closed bool votes {map {list int}}}
         webxdc_update {serial int}
@@ -216,7 +216,7 @@ snit::type ::tacky::wire::jsonify_type {
         chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool invited bool approved bool groups list idle_since int}
         avatar_meta {bytes int width int height int}
         presence    {priority int idle_since int client {dict {features list}}}
-        omemo_trust {device int active bool profiles list downgrade bool last_active int}
+        omemo_trust {device int active bool profiles list downgrade bool last_active int verified bool}
         omemo_room_status {eligible bool enabled bool reasons list members list unreachable {list {dict {}}}}
         omemo_own_device {device int this bool lists list bundles list last_active int}
         omemo_chat_state {enabled bool explicit bool}
@@ -334,6 +334,9 @@ snit::type ::tacky::wire::jsonify_type {
         setting/untrust_certificate string
         chats/latest            list
         chats/drafts            {map {dict {ts int}}}
+        chatsync/pin_message    {list pinned_message}
+        chatsync/unpin_message  {list pinned_message}
+        chatsync/pinned_messages {list pinned_message}
         presence/get            presence
         presence/is_online      bool
         presence/idle           int
@@ -408,6 +411,7 @@ snit::type ::tacky::wire::jsonify_type {
         omemo/chat_state        omemo_chat_state
         omemo/own_devices       {list omemo_own_device}
         omemo/wipe_own_device   omemo_wipe
+        omemo/forget_inactive   int
         omemo/wipe_own_devices  omemo_wipe
         omemo/devicelist        {list int}
         omemo/own_fingerprint   string

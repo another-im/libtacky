@@ -112,8 +112,9 @@ namespace eval ::tacky::wire {
             cancel chat_state clear_history edit forward goto goto_reply
             history mark_displayed mark_own_read media media_counts moderate
             own_read p2p_target pending_uploads pull rawxml react react_clear
-            resend retract retry retry_upload search send send_contact
-            send_file send_location thread_id threads upload_slot uploaded
+            resend retract retry retry_upload search send send_album
+            send_contact send_file send_location thread_id threads upload_slot
+            uploaded
         }
         muc {
             accept_invite affiliation answer_voice_request config_cancel
@@ -137,10 +138,10 @@ namespace eval ::tacky::wire {
         }
         omemo {
             accept_identity account_jid blind_trust chat_state device_id
-            device_label devicelist is_enabled mode own_devices
-            own_fingerprint prepare_chat pull reset_sessions room_status
-            set_blind_trust set_device_label set_enabled set_mode trust
-            trust_list wipe_own_device wipe_own_devices
+            device_label devicelist forget_inactive is_enabled mode
+            own_devices own_fingerprint prepare_chat pull reset_sessions
+            room_status set_blind_trust set_device_label set_enabled set_mode
+            trust trust_list wipe_own_device wipe_own_devices
         }
         otr {
             end fingerprint forget pull resources smp_abort smp_answer

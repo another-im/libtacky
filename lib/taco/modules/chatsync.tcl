@@ -51,6 +51,18 @@
 #     so two devices editing within one second still agree on which draft is
 #     newer. The newer stamp wins on every device; an equal one is ours.
 #     An item whose id is not a chat JID is ignored.
+#   urn:libtacky:pins:0    one item, id `current`, every chat's pinned
+#       messages, the whole list each time, as the mute list:
+#       <pins xmlns='urn:libtacky:pins:0'>
+#         <chat jid='J'><message id='ID' at='RFC3339'/>...</chat>...
+#       </pins>
+#     ID is the message's server stanza-id, else its origin-id, else the
+#     id we sent it under: what every device of the account can find it
+#     by (messagestore resolveTargetTs). `at` is when it was pinned; the
+#     list is in pinning order. Pins are this account's own (the user,
+#     2026-10-05: "Implement 'pinned messages' at least for myself using
+#     existing chatstate sync"): nothing is told to the chat's peer.
+#     Last writer wins; a chat not listed has none.
 #   urn:libtacky:drafts-keys:0  one item per device, id = its OMEMO device id:
 #       <key xmlns='urn:libtacky:drafts-keys:0' device='N'>
 #         <pub>B64 X25519 public key</pub><sig>B64 XEdDSA signature</sig>
@@ -104,9 +116,15 @@
 #   tacky chatsync unmute  -acc A -jid J
 #   tacky chatsync draft   -acc A -jid J -text T     ("" retracts)
 #   tacky chatsync drafts  -acc A                    -> {jid {text T ts TS}}
+#   tacky chatsync pin_message   -acc A -jid J -timestamp TS
+#   tacky chatsync unpin_message -acc A -jid J -timestamp TS
+#   tacky chatsync pinned_messages -acc A -jid J
+#       -> [{id ID at SECS timestamp TS}...] in pinning order, TS 0 for a
+#          message not stored here (yet)
 #
 # Events:
 #   chats <Draft> -jid J -text T -ts TS   (T "" and TS 0 when the draft went)
+#   chats <PinnedMessages> -jid J -pins L  (L as pinned_messages answers)
 #   (mute changes arrive as notify <Settings>, NOTIFY.md 2)
 
 snit::type taco_chatsync {
@@ -116,6 +134,8 @@ snit::type taco_chatsync {
     typevariable NS_DRAFT urn:libtacky:drafts:0
     typevariable NS_SEALED urn:libtacky:drafts:1
     typevariable NS_KEYS urn:libtacky:drafts-keys:0
+    typevariable NS_PINS urn:libtacky:pins:0
+    typevariable PINS_KEY chatsync_pins
     typevariable NS_PUBSUB http://jabber.org/protocol/pubsub
     typevariable MUTE_ITEM current
     typevariable MUTES_KEY chatsync_mutes
@@ -125,6 +145,8 @@ snit::type taco_chatsync {
     variable Mutes {}
     # chat_jid -> {text T ts TS} (TS: microseconds)
     variable Drafts {}
+    # chat_jid -> [{id ID at SECS}...], in pinning order (NS_PINS)
+    variable Pins {}
     # chat_jid -> when this device cleared the chat's draft (microseconds):
     # our own publish of it may still come back as a PEP event after the
     # clear, and must not bring it back (ApplyDraftItem).
@@ -152,6 +174,8 @@ snit::type taco_chatsync {
         $client pubsub handler $NS_MUTE -own-only [mymethod OnMuteEvent]
         $client pubsub handler $NS_DRAFT -own-only [mymethod OnDraftEvent]
         $client pubsub handler $NS_KEYS -own-only [mymethod OnKeysEvent]
+        $client pubsub handler $NS_PINS -own-only [mymethod OnPinsEvent]
+        $client caps addFeature $NS_PINS+notify
         $client caps addFeature $NS_MUTE+notify
         $client caps addFeature $NS_DRAFT+notify
         $client caps addFeature $NS_KEYS+notify
@@ -165,6 +189,7 @@ snit::type taco_chatsync {
         catch {$client pubsub unhandler $NS_MUTE}
         catch {$client pubsub unhandler $NS_DRAFT}
         catch {$client pubsub unhandler $NS_KEYS}
+        catch {$client pubsub unhandler $NS_PINS}
         catch {$client bus unsubscribe $self}
     }
 
@@ -175,6 +200,9 @@ snit::type taco_chatsync {
         set Drafts {}
         set raw [$client setting get -key $MUTES_KEY]
         if {$raw ne "" && ![catch {dict size $raw}]} { set Mutes $raw }
+        set Pins {}
+        set raw [$client setting get -key $PINS_KEY]
+        if {$raw ne "" && ![catch {dict size $raw}]} { set Pins $raw }
         foreach key [$client setting list] {
             if {![string match "draft:*" $key]} continue
             set jid [string range $key 6 end]
@@ -224,6 +252,141 @@ snit::type taco_chatsync {
         $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
             j items -node $NS_DRAFT
         }] -command [mymethod OnDraftResult]
+        $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
+            j items -node $NS_PINS
+        }] -command [mymethod OnPinsResult]
+    }
+
+    # -- pinned messages -------------------------------------------------
+
+    # The id a message of the chat is pinned by: what every device of the
+    # account can find it by (the server's stanza-id first).
+    method PinId {jid ts} {
+        set row [$client message messagestore rowAt $jid $ts]
+        if {$row eq ""} {
+            return -code error -errorcode {CHATSYNC NO_MESSAGE} "no message at $ts in $jid"
+        }
+        foreach k {server_id origin_id own_id} {
+            if {[dict get $row $k] ne ""} { return [dict get $row $k] }
+        }
+        return -code error -errorcode {CHATSYNC NO_ID} "the message at $ts in $jid has no id to pin it by"
+    }
+
+    tackymethod pin_message {args} {
+        set jid [dict get $args -jid]
+        set id [$self PinId $jid [dict get $args -timestamp]]
+        set list [dict getdef $Pins $jid {}]
+        foreach p $list { if {[dict get $p id] eq $id} { return [$self pinned_messages -jid $jid] } }
+        lappend list [dict create id $id at [clock seconds]]
+        dict set Pins $jid $list
+        $self PinsChanged [list $jid] 1
+        return [$self pinned_messages -jid $jid]
+    }
+
+    tackymethod unpin_message {args} {
+        set jid [dict get $args -jid]
+        set ts [dict get $args -timestamp]
+        # Every id the message goes by: a pin from another device may name
+        # it by one this device would not have chosen.
+        set row [$client message messagestore rowAt $jid $ts]
+        set ids {}
+        if {$row ne ""} {
+            foreach k {server_id origin_id own_id} {
+                if {[dict get $row $k] ne ""} { lappend ids [dict get $row $k] }
+            }
+        }
+        set before [dict getdef $Pins $jid {}]
+        set after [lmap p $before {
+            if {[dict get $p id] in $ids
+                    || [$client message messagestore resolveTargetTs $jid [dict get $p id]] eq $ts} continue
+            set p
+        }]
+        if {[llength $after] != [llength $before]} {
+            if {[llength $after]} { dict set Pins $jid $after } else { dict unset Pins $jid }
+            $self PinsChanged [list $jid] 1
+        }
+        return [$self pinned_messages -jid $jid]
+    }
+
+    tackymethod pinned_messages {args} {
+        set jid [dict get $args -jid]
+        set out {}
+        foreach p [dict getdef $Pins $jid {}] {
+            set ts [$client message messagestore resolveTargetTs $jid [dict get $p id]]
+            lappend out [dict create id [dict get $p id] at [dict get $p at] \
+                timestamp [expr {$ts eq "" ? 0 : $ts}]]
+        }
+        return $out
+    }
+
+    # Kept, published when the change is ours, and told for each chat.
+    method PinsChanged {jids publish} {
+        $client setting set -key $PINS_KEY -value $Pins
+        if {$publish} { $self PublishPins }
+        foreach jid $jids {
+            $client emit chats <PinnedMessages> -jid $jid -pins [$self pinned_messages -jid $jid]
+        }
+    }
+
+    method PublishPins {} {
+        set node [j pins -ns $NS_PINS {
+            dict for {jid list} $Pins {
+                j chat -jid $jid {
+                    foreach p $list {
+                        j message -id [dict get $p id] -at [EpochToRfc3339 [dict get $p at]]
+                    }
+                }
+            }
+        }]
+        $client pubsub publishPrivate $NS_PINS [j item -id $MUTE_ITEM { j #as-is $node }] \
+            [PrivateOptions 1] [mymethod OnPublishResult pins]
+    }
+
+    method OnPinsResult {stanza} {
+        if {[xsearch $stanza -get @type] eq "error"} return
+        xsearch $stanza pubsub items item -script itemNode {
+            $self ApplyPinsItem $itemNode
+        }
+    }
+
+    method OnPinsEvent {stanza} {
+        set eventNodes [xsearch $stanza event -ns http://jabber.org/protocol/pubsub#event]
+        if {[llength $eventNodes] == 0} return
+        set eventNode [lindex $eventNodes 0]
+        if {[llength [xsearch $eventNode purge]] || [llength [xsearch $eventNode delete]]} {
+            $self ApplyPinsItem {}
+            return
+        }
+        xsearch $eventNode items item -script itemNode {
+            $self ApplyPinsItem $itemNode
+        }
+    }
+
+    # The remote list is the truth, as the mute list's is; every chat
+    # whose pins moved is told.
+    method ApplyPinsItem {itemNode} {
+        set remote {}
+        if {$itemNode ne ""} {
+            xsearch $itemNode pins chat -script chatNode {
+                set jid [xsearch $chatNode -get @jid]
+                if {![IsChatJid $jid]} continue
+                set list {}
+                xsearch $chatNode message -script m {
+                    set id [xsearch $m -get @id]
+                    if {$id eq ""} continue
+                    set at 0
+                    catch {set at [Rfc3339ToEpoch [xsearch $m -get @at]]}
+                    lappend list [dict create id $id at $at]
+                }
+                if {[llength $list]} { dict set remote $jid $list }
+            }
+        }
+        set moved {}
+        foreach jid [lsort -unique [concat [dict keys $Pins] [dict keys $remote]]] {
+            if {[dict getdef $Pins $jid {}] ne [dict getdef $remote $jid {}]} { lappend moved $jid }
+        }
+        set Pins $remote
+        if {[llength $moved]} { $self PinsChanged $moved 0 }
     }
 
     # -- mute ------------------------------------------------------------

@@ -80,6 +80,16 @@ snit::type taco_message {
     variable CatchupInFlight
     variable CatchupSeq 0
 
+    # What the archive's chat markers moved while a sync was running, told
+    # once when it settles rather than as each page lands (the user: "We
+    # need to ignore typing events and chat markers during sync too"): a
+    # `displayed` covers every message up to the one it names, so a walk
+    # past a few of them told the same rows over and over, each one a
+    # redraw. The store is written at once; only the events wait.
+    # chat -> timestamp -> remote_status, and chat -> our read point.
+    variable SyncStatus {}
+    variable SyncOwnRead {}
+
     # The account catch-up (LIVENESS.md §4-§5). With a message in the store
     # it walks the archive *forward* from the newest 1:1 server id, page
     # after page until the server says complete, with no cap: nothing
@@ -140,6 +150,11 @@ snit::type taco_message {
     variable BookmarksSeen 0
     # The first walk's wait, while it runs.
     variable FirstWalkTimer ""
+    # Whether a new account's first walk is under way. Its archive was
+    # written before this device had OMEMO keys, so what of it this device
+    # cannot read never could be: no row, no placeholder, no session repair
+    # (Classify, omemo decryptForwarded's skipUnreadable).
+    variable FirstWalkLive 0
     # Whether the account run under way has already retried an errored
     # page: one retry, then the run settles and the next connect walks
     # again from the same anchor.
@@ -359,6 +374,31 @@ snit::type taco_message {
             && [dict get $CatchupInFlight $jid] == $run}
     }
 
+    # Whether a sync that covers this chat is running: the account's, or
+    # the room's own.
+    method Syncing {chatJid} {
+        expr {[dict exists $CatchupInFlight ""]
+            || ($chatJid ne "" && [dict exists $CatchupInFlight $chatJid])}
+    }
+
+    # Tell what the held markers moved: one <Status> per row at the state it
+    # ended in, one <OwnRead> per chat at our furthest read point.
+    method FlushSyncMarkers {} {
+        set status $SyncStatus
+        set own $SyncOwnRead
+        set SyncStatus {}
+        set SyncOwnRead {}
+        dict for {chatJid rows} $status {
+            dict for {ts remote} $rows {
+                $client emit message <Status> -jid $chatJid \
+                    -timestamp $ts -remote_status $remote
+            }
+        }
+        dict for {chatJid ts} $own {
+            $client emit message <OwnRead> -jid $chatJid -timestamp $ts
+        }
+    }
+
     # Settled twice when a drop closes the bracket and the query it was
     # waiting on answers later; whichever gets here first wins.
     # $reason, when given, says why a walk ended short of the server's
@@ -366,6 +406,8 @@ snit::type taco_message {
     method CatchupSettled {jid count {reason ""}} {
         if {![dict exists $CatchupInFlight $jid]} return
         dict unset CatchupInFlight $jid
+        if {$jid eq ""} { set FirstWalkLive 0 }
+        $self FlushSyncMarkers
         if {$reason ne ""} {
             $client emit message <CatchupDone> -jid $jid -count $count -reason $reason
         } else {
@@ -464,6 +506,7 @@ snit::type taco_message {
         set FirstWalkTimer ""
         # Settled while it waited (an interruption): the next connect asks.
         if {![dict exists $CatchupInFlight ""]} return
+        set FirstWalkLive 1
         set from [expr {[clock microseconds] - $FirstWalkWindowUs}]
         set acc [dict create counts {} mins {} floor "" mode backward \
             start [FormatTimestampISO $from] run [dict get $CatchupInFlight ""]]
@@ -623,6 +666,9 @@ snit::type taco_message {
             # nothing new arrived for that chat (no page swept it then).
             $messagestore hole remove [dict get $acc anchorJid] newer [dict get $acc anchorTs]
         }
+        # Before the chats' <CatchupDone>: a front end reconciling on that
+        # finds the rows' ticks already told.
+        $self FlushSyncMarkers
         set totalCount 0
         dict for {jid n} [dict get $acc counts] {
             $client emit message <CatchupDone> -jid $jid -count $n
@@ -846,7 +892,7 @@ snit::type taco_message {
             }
             # A reaction/edit/retract updates a stored message's display; it
             # isn't a citizen and doesn't bound a hole (like drop).
-            if {[$self ApplyPatchVerdict $chatJid $r]} continue
+            if {[$self ApplyPatchVerdict $chatJid $r 1]} continue
             # drop = displayless new stanza; doesn't bound a hole (as before).
             if {$verdict eq "drop"} continue
 
@@ -930,6 +976,7 @@ snit::type taco_message {
             after cancel $FirstWalkTimer
             set FirstWalkTimer ""
         }
+        set FirstWalkLive 0
         # The query settles these itself, but not until the session is back -
         # too long to leave a sync showing as running.
         $self SettleStale
@@ -1055,11 +1102,19 @@ snit::type taco_message {
     # It also settles §5.1's negotiation for a 1:1 chat or a PM: a state
     # from the peer says its client takes them, and a message with a body
     # and no state at all says it does not, so we stop sending ours.
+    #
+    # Nobody is typing in a state that comes late -- held offline by the
+    # server, a room's history replayed on join (both carry <delay/>) -- or
+    # while a sync runs (the user: "We need to ignore typing events and
+    # chat markers during sync too"): those still settle the negotiation,
+    # but are not told.
     method NoteChatState {chatJid stanza {nick ""}} {
         foreach n [xsearch $stanza * -ns http://jabber.org/protocol/chatstates] {
             set state [dict get $n tag]
             if {$state in {active composing paused inactive gone}} {
                 if {![IsRoomChatJid $chatJid]} { dict set ChatStatesSeen $chatJid 1 }
+                if {[llength [xsearch $stanza delay -ns urn:xmpp:delay]]
+                        || [$self Syncing $chatJid]} return
                 if {$nick ne ""} {
                     $client emit message <ChatState> -jid $chatJid -state $state -nick $nick
                 } else {
@@ -1248,15 +1303,28 @@ snit::type taco_message {
     # moves our rows' remote_status (HandleMarker), ours -- another device's
     # displayed -- our read point (HandleOwnMarker). Our own receipt says
     # only that a device of ours had the peer's message, which moves nothing.
-    method ApplyMarkerVerdict {chatJid r} {
+    #
+    # From an archive page while a sync runs ($archive), the store moves at
+    # once and the events wait for the sync to settle (FlushSyncMarkers).
+    method ApplyMarkerVerdict {chatJid r {archive 0}} {
+        set hold [expr {$archive && [$self Syncing $chatJid]}]
         set targetId [dict get $r target_id]
         if {[dict get $r own]} {
             if {[dict get $r tier] ne "read"} return
             set ts [$messagestore resolveTargetTs $chatJid $targetId]
-            if {$ts ne ""} { $self AdvanceOwnRead $chatJid $ts }
+            if {$ts eq ""} return
+            if {!$hold} {
+                $self AdvanceOwnRead $chatJid $ts
+            } elseif {[$messagestore markOwnRead $chatJid $ts]} {
+                dict set SyncOwnRead $chatJid $ts
+            }
             return
         }
         foreach row [$messagestore markRemoteStatus $chatJid $targetId [dict get $r tier]] {
+            if {$hold} {
+                dict set SyncStatus $chatJid [dict get $row timestamp] [dict get $row remote_status]
+                continue
+            }
             $client emit message <Status> -jid $chatJid \
                 -timestamp [dict get $row timestamp] \
                 -remote_status [dict get $row remote_status]
@@ -1552,9 +1620,9 @@ snit::type taco_message {
     #   drop      → displayless (control type / keytransport); nothing.
     # reaction/edit/retract patch a message already stored rather than adding
     # one. 1 when the verdict was one of those and has been applied.
-    method ApplyPatchVerdict {chatJid r} {
+    method ApplyPatchVerdict {chatJid r {archive 0}} {
         switch [dict get $r verdict] {
-            marker   { $self ApplyMarkerVerdict $chatJid $r }
+            marker   { $self ApplyMarkerVerdict $chatJid $r $archive }
             reaction { $self ApplyReactionVerdict $chatJid $r }
             edit     { $self ApplyEditVerdict $chatJid $r }
             retract  { $self ApplyRetractVerdict $chatJid $r }
@@ -2673,6 +2741,179 @@ snit::type taco_message {
         $self StartUpload $chatJid $oid $ts $opts(-path) $att $encMode
     }
 
+    # --- Albums ---------------------------------------------------------------
+    #
+    # send_album -chat CHAT -files LIST ?-caption TEXT? ?-thread T? ?-thread_parent P?
+    # Several files as one message, as anotherim-desktop's albums (7db7a0b)
+    # send them: one row holding every attachment, and on the wire one
+    # <message/> with a XEP-0447 <file-sharing/> per file, each with its
+    # source, and the caption as the body. Each element of LIST is what
+    # send_file takes, as a dict without the dashes: path or url, name,
+    # size, mime, thumb, thumb-width, thumb-height, kind, duration, width,
+    # height. A file with a url is already up (the browser uploads its
+    # own); one with a path goes up here, one after another, all under the
+    # row's id, which is what `file <Update>` reports progress by.
+    #
+    # Only in the clear, as there: a legacy OMEMO message carries one url in
+    # its body and nothing else, so into an encrypted chat each file goes as
+    # a send_file of its own and the caption as a message after them.
+    #
+    # The body for a reader of none of this is the caption, a blank line and
+    # every url on a line of its own; XEP-0428 marks the urls as standing in
+    # for the shares, so a reader of XEP-0447 keeps the caption alone.
+    tackymethod send_album {args} {
+        array set opts {-chat "" -files {} -caption "" -thread "" -thread_parent ""}
+        array set opts $args
+        set chatJid $opts(-chat)
+        set files $opts(-files)
+        if {[llength $files] < 2} {
+            error "send_album: an album is two files or more"
+        }
+        foreach f $files {
+            if {[dict getdef $f url ""] eq "" && [dict getdef $f path ""] eq ""} {
+                error "send_album: a file names neither a path nor a url"
+            }
+            set path [dict getdef $f path ""]
+            if {[dict getdef $f url ""] eq "" && [file isfile $path] && [file size $path] == 0} {
+                error "send_album: the file is empty: [file tail $path]"
+            }
+        }
+        lassign [$self DeriveAddressing $chatJid] msgType toJid fromJid fromRes
+        set encMode [$self OutgoingEncMode $chatJid $msgType]
+        set caption [string trim $opts(-caption)]
+        if {$encMode ne ""} {
+            foreach f $files {
+                set fargs [list -chat $chatJid -thread $opts(-thread) \
+                    -thread_parent $opts(-thread_parent)]
+                dict for {k v} $f { lappend fargs -$k $v }
+                $self send_file {*}$fargs
+            }
+            if {$caption ne ""} {
+                $self send -chat $chatJid -body $caption
+            }
+            return
+        }
+        set atts {}
+        foreach f $files {
+            set sargs {}
+            foreach k {path url name size mime thumb thumb-width thumb-height \
+                    kind duration width height} {
+                if {[dict exists $f $k]} { lappend sargs -$k [dict get $f $k] }
+            }
+            set att [ShareAttachment {*}$sargs]
+            dict set att url [dict getdef $f url ""]
+            lappend atts $att
+        }
+        set oid [clock microseconds]
+        set msg [dict create \
+            timestamp $oid chat_jid $chatJid \
+            from_jid $fromJid from_resource $fromRes \
+            body $caption server_id "" own_id $oid origin_id $oid raw_xml "" \
+            encryption "" attachments $atts \
+            thread $opts(-thread) thread_parent $opts(-thread_parent) \
+            server_status uploading]
+        set inserted [dict get [$messagestore store [list $msg]] inserted]
+        set ts [lindex $inserted 0]
+        set dbMsg [lindex [$messagestore get ids $chatJid $inserted] 0]
+        $client emit message <New> -jid $chatJid -message $dbMsg
+        $self EmitTail $chatJid
+        $self AdvanceOwnRead $chatJid $ts
+        $self AlbumNext $chatJid $oid $ts
+        return
+    }
+
+    # The album's next file without a url goes up; with none left, the
+    # album goes out.
+    method AlbumNext {chatJid oid ts} {
+        set row [$messagestore rowByOwnId $chatJid $oid]
+        if {$row eq "" || [dict get $row server_status] ne "uploading"} return
+        set atts [dict getdef $row attachments {}]
+        set i 0
+        foreach att $atts {
+            if {[dict getdef $att url ""] eq ""} {
+                $client file upload -id $ts -path [dict getdef $att path ""] -encrypt 0 \
+                    -personal [$self IsSelfChat $chatJid] \
+                    -command [mymethod OnAlbumUploaded $chatJid $oid $ts $i]
+                return
+            }
+            incr i
+        }
+        $self AlbumSend $chatJid $oid $ts
+    }
+
+    # One file of an album is up: its url goes on its attachment, and the
+    # next one follows. A file that failed fails the row; retry_upload
+    # takes it up again from the first file still without a url.
+    method OnAlbumUploaded {chatJid oid ts i url} {
+        if {$url eq ""} {
+            $messagestore markUploadFailed $chatJid $oid
+            $client emit message <Status> -jid $chatJid \
+                -timestamp $ts -server_status failed
+            return
+        }
+        set row [$messagestore rowByOwnId $chatJid $oid]
+        if {$row eq ""} return
+        set atts [dict getdef $row attachments {}]
+        lset atts $i [dict replace [lindex $atts $i] url $url]
+        $messagestore setP2pRow $chatJid $ts -attachments $atts
+        $self EmitMessagePatch $chatJid $ts
+        $self AlbumNext $chatJid $oid $ts
+    }
+
+    # Every file is up: the album's one message goes out, and the row
+    # turns pending as any upload's does.
+    method AlbumSend {chatJid oid ts} {
+        set row [$messagestore rowByOwnId $chatJid $oid]
+        if {$row eq ""} return
+        set atts [dict getdef $row attachments {}]
+        set caption [dict get $row body]
+        lassign [$self DeriveAddressing $chatJid] msgType toJid
+        lassign [RowThread $row] thread threadParent
+        lassign [$self AlbumWire $atts $caption] wireBody extra
+        set stanza [$self BuildMessageStanza wire $chatJid $wireBody $oid \
+            $msgType $toJid "" "" "" 0 "" "" {} $extra $thread $threadParent]
+        $messagestore markUploaded $chatJid $oid $caption [::tacky::xml::write $stanza] \
+            $atts ""
+        $self EmitMessagePatch $chatJid $ts
+        $client emit message <Status> -jid $chatJid \
+            -timestamp $ts -server_status pending
+        $self MarkWired $oid
+        $client write $stanza
+    }
+
+    # What an album puts on the wire beside what BuildMessageStanza adds for
+    # any send, as {body nodes}: the stand-in body (see send_album), a
+    # <file-sharing/> per file with its thumbnail's bytes (XEP-0231) when it
+    # has one, and the XEP-0428 range over the urls. RetrySend rebuilds the
+    # same from the row.
+    method AlbumWire {atts caption} {
+        set urls [join [lmap a $atts { dict get $a url }] \n]
+        if {$caption ne ""} {
+            set body "$caption\n\n$urls"
+            set start [expr {[string length $caption] + 2}]
+        } else {
+            set body $urls
+            set start 0
+        }
+        set end [string length $body]
+        set nodes {}
+        set cids {}
+        foreach att $atts {
+            lappend nodes [$self SfsNode $att]
+            lassign [$self ThumbParts $att] cid tMime tData
+            if {$cid ne "" && $cid ni $cids} {
+                lappend cids $cid
+                lappend nodes [j data -ns urn:xmpp:bob -cid $cid -type $tMime -body $tData]
+            }
+        }
+        lappend nodes [expr {$start == 0
+            ? [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }]
+            : [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 {
+                  j body -start $start -end $end
+              }]}]
+        return [list $body $nodes]
+    }
+
     # --- Direct transfers (JINGLE-FT.md) ------------------------------------
 
     # The full JID a direct transfer of the file at $path to $chatJid goes
@@ -3042,14 +3283,14 @@ snit::type taco_message {
     tackymethod pending_uploads {args} {
         set out {}
         foreach row [$messagestore pendingUploads] {
-            set path ""
+            # One entry per file kept: an album names several.
             foreach att [dict getdef $row attachments {}] {
-                if {[dict getdef $att path ""] ne ""} { set path [dict get $att path]; break }
+                set path [dict getdef $att path ""]
+                if {$path eq ""} continue
+                lappend out [dict create chat [dict get $row chat_jid] \
+                    timestamp [dict get $row timestamp] path $path \
+                    server_status [dict get $row server_status]]
             }
-            if {$path eq ""} continue
-            lappend out [dict create chat [dict get $row chat_jid] \
-                timestamp [dict get $row timestamp] path $path \
-                server_status [dict get $row server_status]]
         }
         return $out
     }
@@ -3065,6 +3306,15 @@ snit::type taco_message {
         if {$row eq "" || ![dict exists $row content] \
             || [dict get $row content type] ne "media"} return
         set atts [dict get $row content attachments]
+        # An album goes on from its first file still without a url.
+        if {[llength $atts] > 1} {
+            set oid [dict get $row own_id]
+            $messagestore markUploading $chatJid $oid
+            $client emit message <Status> -jid $chatJid \
+                -timestamp $ts -server_status uploading
+            $self AlbumNext $chatJid $oid [dict get $row timestamp]
+            return
+        }
         set att [lindex $atts 0]
         set path [dict get $att path]
         # Nothing to retry from: the bytes were uploaded by whoever sent this
@@ -3300,7 +3550,9 @@ snit::type taco_message {
         # envelope. A resend used to carry the bare url only.
         set share {}
         set oobUrl ""
-        if {$dbRow ne "" && [dict exists $dbRow attachments]} {
+        set album [expr {$dbRow ne "" && $encMode eq ""
+            && [llength [dict getdef $dbRow attachments {}]] > 1}]
+        if {$dbRow ne "" && [dict exists $dbRow attachments] && !$album} {
             set share [lindex [dict get $dbRow attachments] 0]
             if {[dict size $share] > 0 && [dict get $share url] eq ""} { set share {} }
         }
@@ -3313,6 +3565,11 @@ snit::type taco_message {
         # OMEMO forward parks NOT_READY like any first send to a peer, so this
         # is the path most of them actually leave by.
         set extra {}
+        # An album (send_album) goes out as it first did: every share and
+        # the stand-in body over the caption.
+        if {$album} {
+            lassign [$self AlbumWire [dict get $dbRow attachments] $body] body extra
+        }
         if {$dbRow ne "" && [dict exists $dbRow forward] \
                 && [dict get $dbRow forward] ne ""} {
             lassign [$self ForwardWire [dict get $dbRow forward] $body $share $encMode] \
@@ -3889,6 +4146,8 @@ snit::type taco_message {
     # `moderate`). Sends a <retract> with a 0428 fallback body + 0334 store
     # hint, then tombstones locally.
     # forward -chat $chatJid -timestamp $ts -to $targetChat
+    # (The row's header also keeps where the original is here, `src_chat`
+    # and `src_ts`, for a view to go back to it; neither goes on the wire.)
     # Send the message at $ts in $chatJid to $targetChat as an XEP-0297
     # forward: the original inside <forwarded/> with a <delay/> saying when it
     # was written, a "Forwarded from" stand-in body (XEP-0428) for a reader
@@ -3921,7 +4180,8 @@ snit::type taco_message {
         set header [dict create \
             name [$self ForwardName $opts(-chat) $origFrom] \
             from [NormalizeAuthorJid $opts(-chat) $origFrom] \
-            date [expr {[dict get $row timestamp] / 1000000}] peer "" id ""]
+            date [expr {[dict get $row timestamp] / 1000000}] peer "" id "" \
+            src_chat $opts(-chat) src_ts [dict get $row timestamp]]
         set share [ForwardShare $row]
         set oid [clock microseconds]
         lassign [$self DeriveAddressing $target] msgType toJid fromJid fromRes
@@ -4051,7 +4311,8 @@ snit::type taco_message {
     # any send: the body and the content nodes, as {body nodes}. The body is
     # the share's url when there is one -- as send_file sends it, so a reader
     # of none of SIMS, XEP-0447 or XEP-0297 still gets a link -- and otherwise
-    # the "Forwarded from" text such a reader shows in place of the wrapper.
+    # the "Forwarded from" line followed by the original's words, the line
+    # alone marked as stand-in (XEP-0428 with a range).
     # RetrySend rebuilds both from the stored row, which is why they are read
     # off the header rather than the original row.
     #
@@ -4063,14 +4324,23 @@ snit::type taco_message {
     # its source, and the reader gets the name, the size and the thumbnail
     # the way it would from a share sent in the clear.
     method ForwardWire {header origBody share encMode} {
+        set fbEnd 0
         if {[dict size $share] > 0} {
             set body [dict get $share url]
         } else {
+            # Dino's form (anotherim-desktop d571538): a stand-in line, a
+            # blank line, then the original's words, with XEP-0428 naming
+            # only the stand-in line. A reader of XEP-0297 drops the line and
+            # draws its own header over the words; one without it reads the
+            # whole. A whole-body fallback here left such a Dino reader with
+            # nothing to show, since it takes the words from the outer body.
             set who [dict get $header name]
             if {$who eq ""} { set who [dict get $header from] }
-            set body "Forwarded from $who:\n$origBody"
+            set prefix "\u21aa Forwarded from $who\n\n"
+            set body $prefix$origBody
+            set fbEnd [string length $prefix]
         }
-        set nodes [$self ForwardNodes $header $origBody $share]
+        set nodes [$self ForwardNodes $header $origBody $share $fbEnd]
         if {$encMode eq "omemo" && [dict size $share] > 0 \
                 && ![is_aesgcm_url [dict get $share url]]} {
             set described [list [$self SfsNode $share]]
@@ -4085,12 +4355,13 @@ snit::type taco_message {
 
     # The XEP-0297 wrapper: the original as a <message/> under <forwarded/>,
     # a <delay/> with the time it was written, and the XEP-0428 marker saying
-    # the body beside it stands in for the wrapper. The inner message carries
+    # what of the body beside it stands in for the wrapper: its first
+    # $fbEnd characters, or all of it when $fbEnd is 0 (a share's url). The inner message carries
     # the original text -- or, for a share with no caption, its url -- and
     # its author as `from`; a room participant's `room/nick`, so the reader
     # sees who spoke rather than which room. The share itself sits on the
     # outer message, where ExtractAttachments reads it on the way back in.
-    method ForwardNodes {header origBody share} {
+    method ForwardNodes {header origBody share {fbEnd 0}} {
         set from [dict get $header from]
         set stamp [clock format [dict get $header date] \
             -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
@@ -4106,7 +4377,11 @@ snit::type taco_message {
                     if {$innerBody ne ""} { j body -body $innerBody }
                 }
             }] \
-            [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:forward:0]]
+            [expr {$fbEnd > 0
+                ? [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:forward:0 {
+                      j body -start 0 -end $fbEnd
+                  }]
+                : [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:forward:0]}]]
     }
 
     # The header of a forward received (ParseMessage), the same dict forward
@@ -5217,7 +5492,11 @@ snit::type taco_message {
         # original on failure / when already plaintext (the live path is
         # decrypted upstream, so this is a no-op there); ParseMessage returns
         # "" for a displayless one.
-        set msgNode [$client omemo decryptForwarded $msgNode $ts]
+        set msgNode [$client omemo decryptForwarded $msgNode $ts $FirstWalkLive]
+        # The first walk's OMEMO message this device cannot read: nothing.
+        if {$msgNode eq ""} {
+            return [dict create verdict drop timestamp $ts]
+        }
         if {$sealed} {
             set patch [$self ParsePatch $chatJid $msgNode $ts $ids]
             if {$patch ne ""} { return $patch }
@@ -5753,6 +6032,13 @@ snit::type taco_message {
         # attachment the aesgcm:// form, and the two never compare equal.
         if {[llength $attachments] > 0 && [sfs_fallback_is_whole_body $msgNode]} {
             set body ""
+        } elseif {[llength $attachments] > 0 && [llength $fbRanges] == 0} {
+            # An album's body (send_album): the caption, then the urls
+            # marked by range as the shares' stand-in.
+            set sfsRanges [reply::fallback_ranges $msgNode $body urn:xmpp:sfs:0]
+            if {[llength $sfsRanges] > 0} {
+                set body [string trim [reply::strip_ranges $body $sfsRanges]]
+            }
         }
         # XEP-0297 as a user-visible forward: the outer body is the
         # XEP-0428 fallback, the inner message is what was forwarded.
@@ -5767,6 +6053,20 @@ snit::type taco_message {
                     set body $innerBody
                     # The outer references index the stand-in text.
                     set mentions {}
+                } elseif {$body ne ""} {
+                    # No words inside: Dino's forward of a file puts the
+                    # share on the inner message only and its own stand-in
+                    # line ahead of the url outside. The marked part goes;
+                    # what is left is a caption, unless it is only the
+                    # share's url.
+                    set ranges [reply::fallback_ranges $msgNode $body urn:xmpp:forward:0]
+                    if {[llength $ranges] > 0} {
+                        set body [string trim [reply::strip_ranges $body $ranges]]
+                        set mentions {}
+                        foreach a $attachments {
+                            if {$body eq [dict getdef $a url ""]} { set body ""; break }
+                        }
+                    }
                 }
                 set forward [$self ForwardHeader $fwd $inner]
             }

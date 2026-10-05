@@ -29,9 +29,6 @@ set ::sm_calls [list \
     {message send_contact} {-jid alice@example.com -contact_jid bob@example.com -name Bob} [sm_reserved "message send_contact" urn:libtacky:contact:0] \
     {polls send} {-jid alice@example.com -question Lunch? -options {pizza sushi} -multiple 0} [sm_reserved "polls send" urn:libtacky:poll:0] \
     {polls vote} {-jid alice@example.com -id p1 -choices {1}} [sm_reserved "polls vote" urn:libtacky:poll:0] \
-    {chats pin_message} {-jid alice@example.com -timestamp 1} [sm_reserved "chats pin_message" urn:libtacky:pins:0] \
-    {chats unpin_message} {-jid alice@example.com -timestamp 1} [sm_reserved "chats unpin_message" urn:libtacky:pins:0] \
-    {chats pinned_messages} {-jid alice@example.com} [sm_reserved "chats pinned_messages" urn:libtacky:pins:0] \
     {polls close} {-jid alice@example.com -id p1} [sm_reserved "polls close" urn:libtacky:poll:0] \
     {webxdc send_app} {-jid alice@example.com -path /tmp/app.xdc} [sm_reserved "webxdc send_app" XEP-0491] \
     {webxdc send_update} {-jid alice@example.com -app_id m1 -payload {{"a":1}}} [sm_reserved "webxdc send_update" XEP-0491] \
@@ -70,7 +67,7 @@ test stubs-every-reserved-method-raises-the-reserved-error \
             if {$code != 1 || $err ne $want} { lappend bad [list $call $code $err] }
         }
         list [expr {[llength $::sm_calls] / 3}] $bad
-    } -result {34 {}}
+    } -result {31 {}}
 
 test stubs-a-tokened-call-answers-the-error-on-onerror-and-never-the-command \
     {with -command and -onerror, as tackywire calls a request, the error reaches -onerror and -command never runs} \
@@ -82,7 +79,7 @@ test stubs-a-tokened-call-answers-the-error-on-onerror-and-never-the-command \
                 -onerror [list apply {{w m} { lappend ::sm_got [expr {$m eq $w}] }} $want]
         }
         list [llength $::sm_got] [lsort -unique $::sm_got]
-    } -result {34 1}
+    } -result {31 1}
 
 test stubs-reserved-calls-send-store-and-advertise-nothing \
     {the reserved calls write no stanza, store no row (a secret chat's full JID included), and leave what caps advertises unchanged} \
@@ -101,12 +98,12 @@ test stubs-reserved-calls-send-store-and-advertise-nothing \
     } -result {0 0 0 1}
 
 test stubs-no-reserved-feature-is-advertised \
-    {our disco features name none of the reserved protocols: ephemeral, explicit or room mentions, link metadata, location, reporting, WebXDC, Tacky's own poll, pins and contact namespaces, OTR, SOCKS5 bytestreams and their Jingle transport, payment} \
+    {our disco features name none of the reserved protocols: ephemeral, explicit or room mentions, link metadata, location, reporting, WebXDC, Tacky's own poll and contact namespaces (pins are implemented, chatsync's urn:libtacky:pins:0+notify), OTR, SOCKS5 bytestreams and their Jingle transport, payment} \
     {*}$common -body {
         set hits {}
         foreach f [dict get [$::_client caps own] features] {
             foreach pat {*ephemeral* *mention* *mmn* *link-metadata* *geoloc*
-                         *reporting* *webxdc* urn:libtacky:poll* urn:libtacky:pins*
+                         *reporting* *webxdc* urn:libtacky:poll*
                          urn:libtacky:contact* *otr* *bytestreams* *s5b*
                          *payment*} {
                 if {[string match $pat $f]} { lappend hits $f }
