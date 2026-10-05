@@ -264,7 +264,7 @@ class Components(unittest.TestCase):
         self.assertIn('| 3 | 2 | Tcl 50.0 % procs · C 25.0 % lines |', after)
         self.assertIn('run on 2026-10-01 at commit `abc1234`.', after)
         self.assertEqual(after, measured.replace('| 2 | 2 | Tcl 50.0', '| 3 | 2 | Tcl 50.0')
-                         .replace('**8**', '**9**').replace('8 lines of code', '9 lines of code'))
+                         .replace('**7**', '**8**').replace('7 lines of code', '8 lines of code'))
 
     def test_a_readme_never_measured_says_so(self):
         self.readme('<!-- stats:architecture -->\n<!-- /stats:architecture -->\n'
