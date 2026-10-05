@@ -38,6 +38,14 @@ COV_COMMIT ?= $(shell git -C $(TACKY_DIR) describe --always --dirty 2>/dev/null)
 
 coverage-all: coverage-all-build coverage-all-run coverage-all-report
 
+# Serial, whatever -j the make was given: a target's prerequisites are not
+# ordered among themselves, and every lane here is build, then run, then the
+# report over what ran (the Makefile's coverage-all wrapper hands its
+# MAKEFLAGS -j down, and under it the reports ran beside the suites and
+# gcov found no .gcda: 2026-10-05). The work that is parallel takes JOBS
+# itself: cargo, ninja -j, tests/run.tcl -j and the extension sub-make.
+.NOTPARALLEL:
+
 # The crates' own tests, then the extensions built against an instrumented
 # FFI library: a target tree of its own, so the ordinary one keeps its
 # uninstrumented objects.
