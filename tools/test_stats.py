@@ -212,12 +212,14 @@ class Components(unittest.TestCase):
         self.assertEqual(rows['`ext/tackycore`, `ext/tackykeyring`, `ext/tackyxml`']['code'], 1)
         self.assertEqual((rows['everything else']['code'], rows['everything else']['tests']), (1, 1))
 
-    def test_the_architecture_totals_are_the_loc_totals(self):
+    def test_the_architecture_totals_are_the_loc_totals_without_everything_else(self):
         parts = stats.count_loc(self.root)
+        rows = stats.count_components(self.root)
         _, code, tests = stats.architecture(self.root, {}, None)
-        self.assertEqual(code, sum(r['code'] for r in parts.values()))
-        self.assertEqual(tests, sum(r['tests'] for r in parts.values()))
-        self.assertEqual((code, tests), (8, 12))
+        rest = rows['everything else']
+        self.assertEqual(code, sum(r['code'] for r in parts.values()) - rest['code'])
+        self.assertEqual(tests, sum(r['tests'] for r in parts.values()) - rest['tests'])
+        self.assertEqual((code, tests), (7, 11))
 
     def test_coverage_is_aggregated_per_component_and_language(self):
         per = stats.component_coverage(self.cov, self.root)
@@ -247,10 +249,10 @@ class Components(unittest.TestCase):
         measured = self.readme()
         self.assertIn('| %s | Tcl, C | the store: SQLCipher through the `sqlite3` package | 2 | 2 | '
                       'Tcl 50.0 %% procs · C 25.0 %% lines |' % STORE, measured)
-        self.assertIn('| **total** | | | **8** | **12** | Tcl 66.7 % procs · Rust 75.0 % lines · C 40.0 % lines |',
+        self.assertIn('| **total** | | | **7** | **11** | Tcl 66.7 % procs · Rust 75.0 % lines · C 40.0 % lines |',
                       measured)
         self.assertIn(', from the `make coverage-all` run on 2026-10-01 at commit `abc1234`.', measured)
-        self.assertIn('8 lines of code and 12 lines of tests', measured)
+        self.assertIn('7 lines of code and 11 lines of tests', measured)
         # make docs: no --cov, nothing changed, so nothing to write.
         self.assertEqual(stats.readme(self.root, None, check=True), 0)
         # The code grows: its count moves, the coverage stays the last run's.

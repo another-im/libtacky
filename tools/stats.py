@@ -337,7 +337,7 @@ COMPONENTS = [
 # lib/stubs' index, and tests/'s runner (run.tcl, cov.tcl), build check and
 # server scripts.
 REST = ('everything else', 'Tcl, Python, sh, make',
-        'examples/, bin/, tools/, the test runner and server scripts, the build files')
+        'examples/, bin/, tools/, the test runner and server scripts, the build files; not in the total')
 
 # The shared tests/ tree, before the prefixes: first match wins. tests/taco/
 # and tests/tcl/ are the client's suites, peers and helpers unless a suite's
@@ -470,8 +470,12 @@ def architecture(root, cells, run):
     code = tests = 0
     for name, lang, what, _ in COMPONENTS + [REST + ((),)]:
         r = rows[name]
-        code += r['code']
-        tests += r['tests']
+        if name != REST[0]:
+            # The total is the library: its Tcl, C, C++ and Rust and their
+            # tests. What the REST row holds (examples, tools, the runner,
+            # the build files) is shown but not counted.
+            code += r['code']
+            tests += r['tests']
         out.append('| %s | %s | %s | %s | %s | %s |' % (
             name, lang, what, format(r['code'], ','), format(r['tests'], ','), cells.get(name, '--')))
     out.append('| **total** | | | **%s** | **%s** | %s |' % (
@@ -480,6 +484,8 @@ def architecture(root, cells, run):
             '*code*: lines of code, without blank lines, comments and generated files. '
             '*tests*: the lines of test code that exercise the component '
             '(tools/stats.py\'s `COMPONENTS` and `TEST_RULES` say which go where). '
+            'The total and the summary count the library alone, its Tcl, C, C++ and Rust '
+            'and their tests; the *everything else* row is shown but not counted. '
             '*coverage*: Tcl the procedures of lib/ some suite called, Rust and C the lines run'
             + (', from the `make coverage-all` run %s.' % run if run else ' (%s).' % NO_RUN)]
     return '\n'.join(out) + '\n', code, tests
