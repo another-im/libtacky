@@ -14,6 +14,13 @@ in different harnesses:
     BOT_JID, BOT_PASSWORD     - account to log in as
     XMPP_HOST, XMPP_PORT      - server address (resolvable from the container)
     CA_PATH                   - path to the CA cert that signs the server's cert
+    BOT_LOG                   - a file the log is written to as well as stdout
+                                (default /tmp/omemo-bot.log)
+
+The harness reads that file, not the container engine's log: under podman the
+engine's log is journald, which drops lines once a user's containers have
+logged 10000 in 30 s (RateLimitBurst), and after a whole-suite run's debug
+Prosody the bot's "OMEMO bot online" was such a line.
 """
 
 import asyncio
@@ -22,7 +29,7 @@ import os
 import re
 import sys
 import traceback
-from typing import Any, Dict, FrozenSet, Literal, Optional, Union
+from typing import Any, Dict, FrozenSet, Literal, Optional, Tuple, Union
 
 from omemo.storage import Just, Maybe, Nothing, Storage
 from omemo.types import DeviceInformation, JSONType
@@ -99,31 +106,38 @@ register_plugin(XEP_0384Impl)
 
 
 class OmemoEchoBot(ClientXMPP):
-    def __init__(self, jid: str, password: str) -> None:
+    def __init__(self, jid: str, password: str, address: Tuple[str, int]) -> None:
         super().__init__(jid, password)
+        self._address = address
         self.add_event_handler("session_start", self._on_session_start)
-        # Say what happened when the connection does not come up, and try
-        # again: a whole-suite run on 2026-10-05 twice saw the bot log nothing
-        # after its import line for 60 s (the readiness probe gave up), with
-        # no word on whether the dial, the TLS handshake or the login hung.
+        # Say each step on the way online, so a bot that does not get there
+        # says where it stopped (with_bot.sh names that step), and dial again
+        # when the connection fails or drops.
         self.add_event_handler("connection_failed", self._on_connection_failed)
         self.add_event_handler("disconnected", self._on_disconnected)
         self.add_event_handler("failed_auth", lambda e: log.error("authentication failed: %s", e))
         self.add_event_handler("connecting", lambda e: log.info("connecting"))
         self.add_event_handler("connected", lambda e: log.info("connected, negotiating"))
+        self.add_event_handler("tls_success", lambda e: log.info("TLS up, authenticating"))
+        self.add_event_handler("auth_success", lambda e: log.info("authenticated, binding"))
         self.register_handler(CoroutineCallback(
             "Messages",
             MatchXPath(f"{{{self.default_ns}}}message"),
             self._on_message,
         ))
 
+    def dial(self) -> None:
+        # The address every time: ClientXMPP.connect() with none dials the
+        # JID's domain on 5222 by SRV, whatever XMPP_HOST and XMPP_PORT say.
+        self.connect(self._address, force_starttls=True)
+
     def _on_connection_failed(self, event: Any) -> None:
         log.error("connection failed: %s; retrying in 2 s", event)
-        asyncio.get_event_loop().call_later(2, self.connect)
+        asyncio.get_event_loop().call_later(2, self.dial)
 
     def _on_disconnected(self, event: Any) -> None:
         log.warning("disconnected: %s; reconnecting in 2 s", event)
-        asyncio.get_event_loop().call_later(2, self.connect)
+        asyncio.get_event_loop().call_later(2, self.dial)
 
     async def _on_session_start(self, _event: Any) -> None:
         self.send_presence()
@@ -215,9 +229,13 @@ def _required_env(name: str) -> str:
 def main() -> None:
     logging.basicConfig(
         level=logging.INFO,
-        stream=sys.stdout,
+        handlers=[
+            logging.StreamHandler(sys.stdout),
+            logging.FileHandler(os.environ.get("BOT_LOG", "/tmp/omemo-bot.log")),
+        ],
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    log.info("starting")
 
     jid = _required_env("BOT_JID")
     password = _required_env("BOT_PASSWORD")
@@ -225,7 +243,7 @@ def main() -> None:
     port = int(os.environ.get("XMPP_PORT", "5222"))
     ca_path = _required_env("CA_PATH")
 
-    xmpp = OmemoEchoBot(jid, password)
+    xmpp = OmemoEchoBot(jid, password, (host, port))
     xmpp.register_plugin("xep_0380")
     xmpp.register_plugin("xep_0384", module=sys.modules[__name__])
     xmpp.ca_certs = ca_path
@@ -239,7 +257,7 @@ def main() -> None:
     # resolver keeps 5222), so a server on another port (XMPP_PORT) is only
     # reached with the default moved there too.
     xmpp.default_port = port
-    xmpp.connect((host, port), force_starttls=True)
+    xmpp.dial()
     asyncio.get_event_loop().run_forever()
 
 

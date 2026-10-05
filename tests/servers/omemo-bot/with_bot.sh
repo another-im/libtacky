@@ -39,10 +39,41 @@ if [ -z "${SPOOF_SSL_CERT:-}" ]; then
   exit 2
 fi
 
+# The bot's log is read from the file bot.py writes inside the container, not
+# from "$CTR" logs: podman's log driver is journald, which drops a user's
+# lines past 10000 in 30 s, and right after a whole-suite run (its Prosody
+# logs at debug) the bot's "OMEMO bot online" was dropped. So the bot came
+# online and this script waited 60 s for a line it would never see (two
+# whole-suite runs of six on 2026-10-05; the server's own log, in the same
+# journal, showed the bot bound and present the whole time). The engine's log
+# is the fallback when the container is gone (its Python died before logging).
+BOT_LOG=/tmp/omemo-bot.log
+bot_log() {
+  "$CTR" exec "$OMEMO_BOT_CONTAINER" cat "$BOT_LOG" 2>/dev/null \
+    || "$CTR" logs "$OMEMO_BOT_CONTAINER" 2>&1 || true
+}
+
+# The last step bot.py logged on its way online, for the error message.
+bot_stage() {
+  local log
+  log=$(bot_log)
+  case "$log" in
+    *"JID set to"*)               echo "it bound a resource, but its OMEMO session manager (device list and bundle publish to PEP) did not finish" ;;
+    *"authenticated, binding"*)   echo "it authenticated, but resource binding did not finish" ;;
+    *"authentication failed"*)    echo "the server refused every SASL mechanism it tried (was ${OMEMO_BOT_JID} registered?)" ;;
+    *"TLS up, authenticating"*)   echo "TLS came up, but SASL authentication did not finish" ;;
+    *"connected, negotiating"*)   echo "the TCP connection opened, but the stream or STARTTLS negotiation did not finish" ;;
+    *"connection failed"*)        echo "its dial to ${DOMAIN}:${XMPP_PORT} kept failing" ;;
+    *"connecting"*)               echo "its dial to ${DOMAIN}:${XMPP_PORT} never completed (name lookup or TCP connect hung)" ;;
+    *"starting"*)                 echo "it set up but never started dialing" ;;
+    *)                            echo "its Python never got as far as logging (imports or start-up hung or died)" ;;
+  esac
+}
+
 cleanup() {
   if [ -n "${DUMP_BOT_LOGS:-}" ]; then
     echo "===== BOT LOGS =====" >&2
-    "$CTR" logs "$OMEMO_BOT_CONTAINER" >&2 2>&1 || true
+    bot_log >&2
     echo "===== /BOT LOGS =====" >&2
   fi
   "$CTR" rm -f "$OMEMO_BOT_CONTAINER" >/dev/null 2>&1 || true
@@ -65,7 +96,9 @@ fi
 echo "    found: $SERVER_CONTAINER"
 
 echo ">>> Building $IMAGE (cached layers reused on re-run)"
+build_start=$SECONDS
 "$CTR" build --network host -t "$IMAGE" "$SCRIPT_DIR"
+echo "    built in $((SECONDS - build_start))s"
 
 echo ">>> Registering ${OMEMO_BOT_JID}"
 "$CTR" exec "$SERVER_CONTAINER" \
@@ -86,18 +119,23 @@ echo ">>> Starting bot sidecar ($OMEMO_BOT_CONTAINER)"
   "$IMAGE" >/dev/null
 
 echo ">>> Waiting for 'OMEMO bot online' (max ${BOT_READY_TIMEOUT}s)"
-elapsed=0
-until "$CTR" logs "$OMEMO_BOT_CONTAINER" 2>&1 | grep -q 'OMEMO bot online'; do
-  sleep 1
-  elapsed=$((elapsed + 1))
-  if [ "$elapsed" -ge "$BOT_READY_TIMEOUT" ]; then
-    echo "ERROR: bot did not come online within ${BOT_READY_TIMEOUT}s" >&2
+wait_start=$SECONDS
+until "$CTR" exec "$OMEMO_BOT_CONTAINER" grep -q 'OMEMO bot online' "$BOT_LOG" 2>/dev/null; do
+  if [ "$("$CTR" inspect -f '{{.State.Running}}' "$OMEMO_BOT_CONTAINER" 2>/dev/null)" != true ]; then
+    echo "ERROR: the bot exited after $((SECONDS - wait_start))s before coming online; $(bot_stage)" >&2
     echo "--- bot logs ---" >&2
-    "$CTR" logs "$OMEMO_BOT_CONTAINER" >&2 || true
+    "$CTR" logs "$OMEMO_BOT_CONTAINER" >&2 2>&1 || true
     exit 1
   fi
+  if [ $((SECONDS - wait_start)) -ge "$BOT_READY_TIMEOUT" ]; then
+    echo "ERROR: bot did not come online within ${BOT_READY_TIMEOUT}s: $(bot_stage)" >&2
+    echo "--- bot logs ---" >&2
+    bot_log >&2
+    exit 1
+  fi
+  sleep 1
 done
-echo "    bot online"
+echo "    bot online after $((SECONDS - wait_start))s"
 
 if [ "$#" -eq 0 ]; then
   echo ">>> No command provided. Bot container will be torn down now."
@@ -111,7 +149,7 @@ set -e
 
 if [ $rc -ne 0 ]; then
   echo "--- bot logs (on failure) ---" >&2
-  "$CTR" logs "$OMEMO_BOT_CONTAINER" >&2 || true
+  bot_log >&2
 fi
 
 exit $rc

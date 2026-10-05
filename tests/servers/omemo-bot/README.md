@@ -32,9 +32,14 @@ place of `with_prosody.sh` runs them against ejabberd. The workspace's `make
 integration set this way, bot included; they are opt-in and never part of
 `make test`.
 
-`with_bot_logs.sh` in place of `with_bot.sh` dumps the bot's log tail after
+`with_bot_logs.sh` in place of `with_bot.sh` dumps the bot's log after
 the command finishes; `DUMP_BOT_LOGS=1` does the same from `with_bot.sh`'s
-teardown.
+teardown. Both read the log bot.py writes inside the container
+(`/tmp/omemo-bot.log`), and so does the wait for `OMEMO bot online`: the
+engine's own log (`podman logs`) is journald under podman, which drops lines
+when a user's containers log more than 10000 in 30 s, as a debug Prosody does
+during a whole suite. When the bot does not come online, the error names the
+last step it logged (dial, TLS, authentication, binding or the OMEMO set-up).
 
 ## Accounts
 
