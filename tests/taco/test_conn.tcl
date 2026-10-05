@@ -918,7 +918,7 @@ test conn-stanza-dumps-carry-no-aesgcm-key {a stanza in or out with an aesgcm://
                 [regexp {stanza out\n<message[^\n]*aesgcm://up.example/out.png#<redacted>} $text]
         } finally {
             jlog configure -defaultlevel $saved
-            jlog setfile -path ""
+            jlog set_file -path ""
             file delete -force $path
         }
     } -result {0 0 1 1}

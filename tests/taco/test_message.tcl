@@ -320,7 +320,7 @@ proc msg_mam_respond {specs args} {
     }]
 }
 
-# Helper: prime MAM fulltext field cache (avoids formfields discovery IQ in search tests)
+# Helper: prime MAM fulltext field cache (avoids form_fields discovery IQ in search tests)
 proc msg_prime_search {{chatJid alice@example.com}} {
     if {[regexp {(.*)\?join$} $chatJid -> mucjid]} {
         $::_client mam discover_fields -to $mucjid
@@ -5251,8 +5251,8 @@ test message-retract-incoming-1to1 {a peer self-retraction tombstones the messag
         list [dict get $m retracted] [llength [msg_store_latest alice@example.com]]
     } -result {1 1}
 
-test message-retract-wipes-what-rawxml-returns \
-    {once a peer retracts its message, neither the row nor message rawxml hands back its text} \
+test message-retract-wipes-what-raw_xml-returns \
+    {once a peer retracts its message, neither the row nor message raw_xml hands back its text} \
     {*}$msg_common -body {
         $::_client conn feed [j message -type chat -from alice@example.com/phone -id m1 {
             j origin-id -ns urn:xmpp:sid:0 -id m1
@@ -5262,7 +5262,7 @@ test message-retract-wipes-what-rawxml-returns \
         $::_client conn feed [j message -type chat -from alice@example.com/phone {
             j retract -ns urn:xmpp:message-retract:1 -id m1
         }]
-        list [tacky message rawxml -acc $acc -chat alice@example.com -timestamp $ts] \
+        list [tacky message raw_xml -acc $acc -chat alice@example.com -timestamp $ts] \
             [dict get [$::_client message messagestore rowAt alice@example.com $ts] body]
     } -result {{} {}}
 

@@ -83,7 +83,7 @@ test caps-hash-2 {Cheogram real-world verification hash} {*}$caps_common -body {
     set queryNode [j query -ns http://jabber.org/protocol/disco#info \
         -node {https://cheogram.com#hAx0qhppW5/ZjrpXmbXW0F2SJVM=} {
         j identity -type phone -name Cheogram -category client
-        j feature -var eu.siacs.conversations.axolotl.devicelist+notify
+        j feature -var eu.siacs.conversations.axolotl.device_list+notify
         j feature -var http://jabber.org/protocol/caps
         j feature -var http://jabber.org/protocol/chatstates
         j feature -var http://jabber.org/protocol/disco#info

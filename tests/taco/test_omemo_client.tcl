@@ -16,7 +16,7 @@
 #   * that the client's own inbound dispatch routes an `<encrypted/>` message
 #     to the module -- the stand-in has its own two-case `feed`, written from
 #     the same understanding as the code it was testing;
-#   * that a PEP event for the devicelist node reaches the module through the
+#   * that a PEP event for the device_list node reaches the module through the
 #     real `pubsub` module rather than a stubbed handler table;
 #   * that a decrypted body travels the rest of the way, through the real
 #     `message` module and into the message store.
@@ -214,7 +214,7 @@ test omemo-client-encrypts-outbound {we can encrypt to a peer whose bundle the s
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::up
         ::test::omemoclient::romeoOffers legacy
-        # The first encrypt starts the devicelist and bundle fetches; settle
+        # The first encrypt starts the device_list and bundle fetches; settle
         # answers them through the real iq module and the real pubsub reads.
         catch {c omemo encrypt $::test::omemoclient::ROMEO warm-up}
         ::test::omemoclient::settleClient
@@ -492,8 +492,8 @@ foreach ::p {legacy v2} {
 }
 unset ::p ::pc
 
-test omemo-client-devicelist-event-reaches-the-module \
-    {a PEP devicelist notification is routed by the real pubsub module} \
+test omemo-client-device_list-event-reaches-the-module \
+    {a PEP device_list notification is routed by the real pubsub module} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::up
         set node [tacky::omemo::devices_node legacy]
@@ -510,7 +510,7 @@ test omemo-client-devicelist-event-reaches-the-module \
         }]
         ::test::omemoclient::settleClient
         # The module learned the peer's devices without anyone asking for them.
-        c omemo devicelist -jid $::test::omemoclient::ROMEO
+        c omemo device_list -jid $::test::omemoclient::ROMEO
     } -result $::test::omemoclient::RDEV
 
 # ---- what stands beside the ciphertext, end to end -----------------------------
@@ -1180,7 +1180,7 @@ set ::test::omemoclient::wire [tacky_env -capture-emit 1 -taco-args {-transfer h
         jlog configureDebug -debug-level verbose -debug-file $::_wireLog
     } -extra-cleanup {
         jlog configure -defaultlevel $::_wireLevel
-        jlog setfile -path ""
+        jlog set_file -path ""
         file delete -force $::_wireLog $::_wireLog.1
         catch {tacky::omemo::close $::R}
         catch {probe destroy}

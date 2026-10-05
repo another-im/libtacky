@@ -112,9 +112,9 @@ catch {package require tclcrypto}
 #   $client file services                                     ;# the two slot services
 #   $client file cancel   -id ID | -url U | -path P
 #   $client file uncache  -url U | -path P
-#   $client file thumbnail_set -url U | -path P -data BYTES [-mime M] \
+#   $client file set_thumbnail -url U | -path P -data BYTES [-mime M] \
 #       [-width W -height H]          ;# keep a thumbnail the host drew (see below)
-#   $client file thumbnail_get -url U | -path P  ;# -> {data mime width height}
+#   $client file get_thumbnail -url U | -path P  ;# -> {data mime width height}
 #
 # Two slot services (STORAGE.md 6.1). The domain's disco items are all
 # probed: the one advertising urn:libtacky:storage:0 beside XEP-0363 is the
@@ -2098,9 +2098,9 @@ snit::type taco_file {
     # --- Thumbnails a host drew, kept -------------------------------------
     #
     # A host draws its own thumbnail from the plaintext (`read`, or a fetch
-    # of its own) and hands it back with `thumbnail_set`, so that the next
+    # of its own) and hands it back with `set_thumbnail`, so that the next
     # time the chat is opened, this run or the next, the row draws from
-    # `thumbnail_get` without decoding the original again, or fetching it
+    # `get_thumbnail` without decoding the original again, or fetching it
     # at all (the user, 2026-10-02: "previews generated each time we load
     # chat"). They are kept as module state `thumbnail` under the source's
     # hash, in the account's store: a store encrypted at rest keeps them
@@ -2151,23 +2151,23 @@ snit::type taco_file {
         [$client store] commit [$self ThumbForget $hash]
     }
 
-    method thumbnail_set {args} {
+    method set_thumbnail {args} {
         set opts [dict merge {-url "" -path "" -data "" -mime image/webp -width 0 -height 0} $args]
-        set hash [$self ThumbKey thumbnail_set $opts]
+        set hash [$self ThumbKey set_thumbnail $opts]
         set data [dict get $opts -data]
         set mime [dict get $opts -mime]
         set n [string length $data]
-        if {$n == 0} { error "file thumbnail_set: -data is empty" }
+        if {$n == 0} { error "file set_thumbnail: -data is empty" }
         if {$n > $FILE_THUMB_MAX_BYTES} {
-            error "file thumbnail_set: $n bytes, at most $FILE_THUMB_MAX_BYTES"
+            error "file set_thumbnail: $n bytes, at most $FILE_THUMB_MAX_BYTES"
         }
         if {![regexp {^image/[A-Za-z0-9.+-]+$} $mime]} {
-            error "file thumbnail_set: -mime must be an image type, got \"$mime\""
+            error "file set_thumbnail: -mime must be an image type, got \"$mime\""
         }
         foreach o {-width -height} {
             set v [dict get $opts $o]
             if {![string is integer -strict $v] || $v < 0} {
-                error "file thumbnail_set: $o must be a non-negative integer"
+                error "file set_thumbnail: $o must be a non-negative integer"
             }
         }
         $self ThumbIndex
@@ -2192,9 +2192,9 @@ snit::type taco_file {
     }
 
     # {data mime width height}: data '' (and mime '') when none is kept.
-    tackymethod thumbnail_get {args} {
+    tackymethod get_thumbnail {args} {
         set opts [dict merge {-url "" -path ""} $args]
-        set hash [$self ThumbKey thumbnail_get $opts]
+        set hash [$self ThumbKey get_thumbnail $opts]
         set value [[$client store] module_get [$client account_id] thumbnail $hash]
         set nl [string first \n $value]
         if {$nl < 0} { return [dict create data "" mime "" width 0 height 0] }

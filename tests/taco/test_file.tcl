@@ -885,24 +885,24 @@ test file-uncache {uncache deletes the downloaded original} {*}$file_env -body {
     file exists $full
 } -result 0
 
-# Thumbnails a host drew, kept in the account's store (file thumbnail_set,
-# thumbnail_get): the bytes come back whole, newline and NUL included,
+# Thumbnails a host drew, kept in the account's store (file set_thumbnail,
+# get_thumbnail): the bytes come back whole, newline and NUL included,
 # with the mime and the original's size; a source with none answers empty.
 test file-thumbnail-roundtrip {a kept thumbnail comes back as it was given} {*}$file_env -body {
     set url aesgcm://h/t/round.jpg#[string repeat ab 44]
     set img "RIFF\x00\x01\nWEBP\xff"
-    $::_client file thumbnail_set -url $url -data $img -mime image/webp -width 4000 -height 3000
-    set got [$::_client file thumbnail_get -url $url]
+    $::_client file set_thumbnail -url $url -data $img -mime image/webp -width 4000 -height 3000
+    set got [$::_client file get_thumbnail -url $url]
     list same=[expr {[dict get $got data] eq $img}] [dict get $got mime] \
          [dict get $got width] [dict get $got height] \
-         [$::_client file thumbnail_get -url https://h/t/none.png]
+         [$::_client file get_thumbnail -url https://h/t/none.png]
 } -result {same=1 image/webp 4000 3000 {data {} mime {} width 0 height 0}}
 
 test file-thumbnail-replaced {a second set for the same source replaces the first} {*}$file_env -body {
     set url https://h/t/again.png
-    $::_client file thumbnail_set -url $url -data one -mime image/png -width 1 -height 1
-    $::_client file thumbnail_set -url $url -data second -mime image/jpeg -width 2 -height 2
-    set got [$::_client file thumbnail_get -url $url]
+    $::_client file set_thumbnail -url $url -data one -mime image/png -width 1 -height 1
+    $::_client file set_thumbnail -url $url -data second -mime image/jpeg -width 2 -height 2
+    set got [$::_client file get_thumbnail -url $url]
     list [dict get $got data] [dict get $got mime] [dict get $got width]
 } -result {second image/jpeg 2}
 
@@ -914,16 +914,16 @@ test file-thumbnail-refusals {empty, oversized, non-image and source-less thumbn
         [list -url $url -data x -mime text/html] \
         [list -url $url -data x -width -1] \
         [list -data x]] {
-        catch {$::_client file thumbnail_set {*}$call} err
-        regsub {^file thumbnail_set: } $err {}
+        catch {$::_client file set_thumbnail {*}$call} err
+        regsub {^file set_thumbnail: } $err {}
     }
 } -result {{-data is empty} {262145 bytes, at most 262144} {-mime must be an image type, got "text/html"} {-width must be a non-negative integer} {-url or -path is required}}
 
 test file-thumbnail-uncache {uncache drops the thumbnail with the file} {*}$file_env -body {
     set url https://h/t/gone.png
-    $::_client file thumbnail_set -url $url -data img
+    $::_client file set_thumbnail -url $url -data img
     $::_client file uncache -url $url
-    dict get [$::_client file thumbnail_get -url $url] data
+    dict get [$::_client file get_thumbnail -url $url] data
 } -result {}
 
 # The cap: the least recently used go first, and a get counts as a use
@@ -936,7 +936,7 @@ test file-thumbnail-cap-drops-oldest {over the cap, the least recently used thum
         set accId [$::_client account_id]
         set store [$::_client store]
         foreach {name age} {a 30 b 20 c 10} {
-            $::_client file thumbnail_set -url https://h/cap/$name -data [string repeat $name 10]
+            $::_client file set_thumbnail -url https://h/cap/$name -data [string repeat $name 10]
             # Back-date it: the stamps are seconds, the test is not.
             set hash [attachment_url_hash https://h/cap/$name]
             set stamp [expr {[clock seconds] - $age}]
@@ -944,10 +944,10 @@ test file-thumbnail-cap-drops-oldest {over the cap, the least recently used thum
         }
         # Re-read the index with those stamps; then a is used, so b is oldest.
         set [$::_client file info vars ThumbLoaded] 0
-        $::_client file thumbnail_get -url https://h/cap/a
-        $::_client file thumbnail_set -url https://h/cap/d -data dddddddddd
+        $::_client file get_thumbnail -url https://h/cap/a
+        $::_client file set_thumbnail -url https://h/cap/d -data dddddddddd
         lmap name {a b c d} {
-            expr {[dict get [$::_client file thumbnail_get -url https://h/cap/$name] data] ne ""}
+            expr {[dict get [$::_client file get_thumbnail -url https://h/cap/$name] data] ne ""}
         }
     } finally {
         lassign $saved ::taco_file::FILE_THUMB_CACHE_BYTES ::taco_file::FILE_THUMB_REFRESH

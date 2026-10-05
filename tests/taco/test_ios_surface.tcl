@@ -132,7 +132,7 @@ proc isArgs {module method} {
         jinglefile/set_proxy        { return [list acc $A jid proxy.test.example.com] }
         jinglefile/set_transports   { return [list acc $A transports {datachannel socks5 ibb}] }
         jinglefile/transports       { return [list acc $A] }
-        log/getfile                 { return {} }
+        log/get_file                 { return {} }
         media/backend               { return {} }
         message/clear_history       { return [list acc $A chat $P] }
         message/goto                { return [list acc $A chat $P limit 50 \
@@ -143,7 +143,7 @@ proc isArgs {module method} {
         message/media               { return [list acc $A chat $P kind media limit 60] }
         message/media_counts        { return [list acc $A chat $P] }
         message/react               { return [list acc $A chat $P timestamp 1 emoji \U0001F44D] }
-        message/rawxml              { return [list acc $A chat $P timestamp 1] }
+        message/raw_xml              { return [list acc $A chat $P timestamp 1] }
         message/search              { return [list acc $A chat $P query hello limit 30 \
                                                    tag search source local] }
         message/send_contact        { return [list acc $A jid $P contact_jid carol@example.com name Carol] }

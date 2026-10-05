@@ -314,7 +314,7 @@
         "uri": {"type": "string", "doc": "The user agent's software URI; \"\" when absent."}
       }
     },
-    "ColorForReply": {
+    "ColorOfReply": {
       "doc": "A reply or event object; fields not listed arrive as strings.",
       "kind": "object",
       "open": true,
@@ -435,7 +435,7 @@
       }
     },
     "FileThumbnail": {
-      "doc": "A thumbnail kept with `file thumbnail_set`.",
+      "doc": "A thumbnail kept with `file set_thumbnail`.",
       "kind": "object",
       "fields": {
         "data": {"type": "base64", "doc": "The image's bytes; empty when none is kept."},
@@ -2464,6 +2464,20 @@
           },
           "reply": "list<Bookmark>"
         },
+        "get_notification": {
+          "kind": "request",
+          "doc": "A room's XEP-0492 notification setting as a client of one disco identity applies it: always, on-mention, never or unspecified.",
+          "since": "0.18.0-alpha1",
+          "hosts": [],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "category": {"type": "string", "required": false, "doc": "The reading client's disco identity category; this client's own (`client`) when left out."},
+            "jid": {"type": "jid", "required": true, "doc": "The room's JID."},
+            "type": {"type": "string", "required": false, "doc": "The reading client's disco identity type (with category); this client's own (`pc`, `phone`, ... from -client-form) when category is left out too."}
+          },
+          "reply": "string",
+          "notes": "Before 1.0.0-beta2 category and type defaulted to the room's identity, conference/text, which is not what XEP-0492's selectors name."
+        },
         "item": {
           "kind": "request",
           "doc": "Add or update a bookmark; options left out keep their stored value.",
@@ -2499,35 +2513,6 @@
             "jid": {"type": "jid", "required": true, "doc": "The JID the call is about (a contact, a room or a service, as the method says)."},
             "nick": {"type": "string", "required": true, "doc": "A nickname."}
           }
-        },
-        "notification_get": {
-          "kind": "request",
-          "doc": "A room's XEP-0492 notification setting as a client of one disco identity applies it: always, on-mention, never or unspecified.",
-          "since": "0.18.0-alpha1",
-          "hosts": [],
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "category": {"type": "string", "required": false, "doc": "The reading client's disco identity category; this client's own (`client`) when left out."},
-            "jid": {"type": "jid", "required": true, "doc": "The room's JID."},
-            "type": {"type": "string", "required": false, "doc": "The reading client's disco identity type (with category); this client's own (`pc`, `phone`, ... from -client-form) when category is left out too."}
-          },
-          "reply": "string",
-          "notes": "Before 1.0.0-beta2 category and type defaulted to the room's identity, conference/text, which is not what XEP-0492's selectors name."
-        },
-        "notification_set": {
-          "kind": "request",
-          "doc": "Set a room's XEP-0492 notification setting, for every client or for one disco identity, and republish the bookmark.",
-          "since": "0.18.0-alpha1",
-          "hosts": [],
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "category": {"type": "string", "required": false, "doc": "Scope the setting to clients of this disco identity category (`client`, `gateway`, ...); left out, every client applies it."},
-            "jid": {"type": "jid", "required": true, "doc": "The room's JID."},
-            "type": {"type": "string", "required": false, "doc": "With category: scope it to this identity type (`pc`, `phone`, ...)."},
-            "value": {"type": "string", "required": true, "doc": "`always`, `on-mention`, `never`, or `unspecified` to remove the setting for that scope."}
-          },
-          "reply": "string",
-          "notes": "Before 1.0.0-beta2 a set with no category wrote a conference/text-scoped setting, which no conforming client applies; it now writes the unscoped one, and a conference/text setting already stored is read as the unscoped one (below a real one) and replaced by the next unscoped set, so a room muted before stays muted. Other clients' settings and <advanced/> are kept."
         },
         "pin": {
           "kind": "request",
@@ -2574,6 +2559,21 @@
             "nick": {"type": "string", "required": true, "doc": "A nickname."}
           },
           "reply": "string"
+        },
+        "set_notification": {
+          "kind": "request",
+          "doc": "Set a room's XEP-0492 notification setting, for every client or for one disco identity, and republish the bookmark.",
+          "since": "0.18.0-alpha1",
+          "hosts": [],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "category": {"type": "string", "required": false, "doc": "Scope the setting to clients of this disco identity category (`client`, `gateway`, ...); left out, every client applies it."},
+            "jid": {"type": "jid", "required": true, "doc": "The room's JID."},
+            "type": {"type": "string", "required": false, "doc": "With category: scope it to this identity type (`pc`, `phone`, ...)."},
+            "value": {"type": "string", "required": true, "doc": "`always`, `on-mention`, `never`, or `unspecified` to remove the setting for that scope."}
+          },
+          "reply": "string",
+          "notes": "Before 1.0.0-beta2 a set with no category wrote a conference/text-scoped setting, which no conforming client applies; it now writes the unscoped one, and a conference/text setting already stored is read as the unscoped one (below a real one) and replaced by the next unscoped set, so a room muted before stays muted. Other clients' settings and <advanced/> are kept."
         },
         "storage": {
           "kind": "request",
@@ -3545,7 +3545,7 @@
           },
           "reply": "map<string>"
         },
-        "for": {
+        "of": {
           "kind": "request",
           "doc": "The XEP-0392 colour of one text: its hue angle and RGB.",
           "since": "0.18.0-alpha1",
@@ -3555,7 +3555,7 @@
             "saturation": {"type": "double", "required": false, "doc": "HSLuv saturation, 0-100."},
             "text": {"type": "string", "required": true, "doc": "The text (a JID or a nick)."}
           },
-          "reply": "ColorForReply"
+          "reply": "ColorOfReply"
         }
       },
       "events": {}
@@ -4026,6 +4026,18 @@
           },
           "reply": "string"
         },
+        "get_thumbnail": {
+          "kind": "request",
+          "doc": "The thumbnail a host kept for a source with `set_thumbnail`, from the account's store; `data` is empty when none is kept. Reading one marks it used, so the cap drops it last.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "path": {"type": "string", "required": false, "doc": "The source's path."},
+            "url": {"type": "string", "required": false, "doc": "The source's URL, exactly as the message carries it."}
+          },
+          "reply": "FileThumbnail"
+        },
         "keep": {
           "kind": "request",
           "doc": "Copy one of our transient URLs into the personal storage and answer the new URL.",
@@ -4120,6 +4132,21 @@
           },
           "notes": "A plain method that returns its value to Tcl callers; a frame gets no answer."
         },
+        "set_thumbnail": {
+          "kind": "notify",
+          "doc": "Keep a thumbnail the host drew from a source, so that rendering the chat again (this run or the next) needs neither the original's decode nor its download. Kept in the account's store, encrypted at rest with it, at most 256 KiB each and 64 MiB per account, the least recently used dropped first; `uncache` drops it with the file. Replaces one kept before.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "data": {"type": "base64", "required": true, "doc": "The thumbnail's bytes."},
+            "height": {"type": "int", "required": false, "doc": "The original's height in pixels."},
+            "mime": {"type": "string", "required": false, "doc": "The thumbnail's image type; image/webp when absent."},
+            "path": {"type": "string", "required": false, "doc": "The source's path."},
+            "url": {"type": "string", "required": false, "doc": "The source's URL, exactly as the message carries it."},
+            "width": {"type": "int", "required": false, "doc": "The original's width in pixels."}
+          }
+        },
         "slot": {
           "kind": "request",
           "doc": "An upload slot for a caller that does the PUT itself.",
@@ -4134,33 +4161,6 @@
           },
           "reply": "string",
           "notes": "A refused slot is an error whose text says why: `slot refused: CONDITION` with the service's stanza error condition (`unknown` when it names none), and for XEP-0363's <file-too-large/> `slot refused: file-too-large max-file-size=N` when the service states its limit; `slot refused: not an https URL` for a slot that is not https. `message upload_slot` answers the same texts."
-        },
-        "thumbnail_get": {
-          "kind": "request",
-          "doc": "The thumbnail a host kept for a source with `thumbnail_set`, from the account's store; `data` is empty when none is kept. Reading one marks it used, so the cap drops it last.",
-          "since": "1.0.0-beta2",
-          "hosts": ["desktop", "web"],
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "path": {"type": "string", "required": false, "doc": "The source's path."},
-            "url": {"type": "string", "required": false, "doc": "The source's URL, exactly as the message carries it."}
-          },
-          "reply": "FileThumbnail"
-        },
-        "thumbnail_set": {
-          "kind": "notify",
-          "doc": "Keep a thumbnail the host drew from a source, so that rendering the chat again (this run or the next) needs neither the original's decode nor its download. Kept in the account's store, encrypted at rest with it, at most 256 KiB each and 64 MiB per account, the least recently used dropped first; `uncache` drops it with the file. Replaces one kept before.",
-          "since": "1.0.0-beta2",
-          "hosts": ["desktop", "web"],
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "data": {"type": "base64", "required": true, "doc": "The thumbnail's bytes."},
-            "height": {"type": "int", "required": false, "doc": "The original's height in pixels."},
-            "mime": {"type": "string", "required": false, "doc": "The thumbnail's image type; image/webp when absent."},
-            "path": {"type": "string", "required": false, "doc": "The source's path."},
-            "url": {"type": "string", "required": false, "doc": "The source's URL, exactly as the message carries it."},
-            "width": {"type": "int", "required": false, "doc": "The original's width in pixels."}
-          }
         },
         "transfer_done": {
           "kind": "notify",
@@ -4882,7 +4882,7 @@
       "scope": "process",
       "tcl": ["lib/taco/modules/jlog.tcl"],
       "methods": {
-        "getfile": {
+        "get_file": {
           "kind": "request",
           "doc": "The log file's path.",
           "since": "0.18.0-alpha1",
@@ -4890,7 +4890,7 @@
           "args": {},
           "reply": "string"
         },
-        "getlevel": {
+        "get_level": {
           "kind": "request",
           "doc": "The Tcl log level.",
           "since": "0.18.0-alpha1",
@@ -4900,7 +4900,7 @@
           },
           "reply": "string"
         },
-        "getnativelevel": {
+        "get_native_level": {
           "kind": "request",
           "doc": "The log level of a native source (the Rust floor).",
           "since": "0.18.0-alpha1",
@@ -4912,7 +4912,7 @@
         },
         "read": {
           "kind": "request",
-          "doc": "The end of the log file, for a host to show: its last `lines` lines (2000 by default, at most 100000) taken from at most its last `bytes` bytes (2 MiB by default and at most), oldest first, the previous file that rotation keeps beside it (`<path>.1`) read in front when the current one holds less. When no log file is being written, the one `setenabled` writes is read if it is there, so a log switched off can still be seen. The text is the file's as written (records redacted when they were logged), as UTF-8 with a line cut by the byte bound left out.",
+          "doc": "The end of the log file, for a host to show: its last `lines` lines (2000 by default, at most 100000) taken from at most its last `bytes` bytes (2 MiB by default and at most), oldest first, the previous file that rotation keeps beside it (`<path>.1`) read in front when the current one holds less. When no log file is being written, the one `set_enabled` writes is read if it is there, so a log switched off can still be seen. The text is the file's as written (records redacted when they were logged), as UTF-8 with a line cut by the byte bound left out.",
           "since": "1.0.0-beta2",
           "hosts": ["web"],
           "args": {
@@ -4921,7 +4921,7 @@
           },
           "reply": "LogTail"
         },
-        "setenabled": {
+        "set_enabled": {
           "kind": "request",
           "doc": "Turn the log file on or off.",
           "since": "0.18.0-alpha1",
@@ -4931,7 +4931,7 @@
           },
           "reply": "string"
         },
-        "setfile": {
+        "set_file": {
           "kind": "request",
           "doc": "Point the log at another file.",
           "since": "0.18.0-alpha1",
@@ -4941,7 +4941,7 @@
           },
           "reply": "string"
         },
-        "setlevel": {
+        "set_level": {
           "kind": "request",
           "doc": "Set the Tcl log level.",
           "since": "0.18.0-alpha1",
@@ -4952,7 +4952,7 @@
           },
           "reply": "string"
         },
-        "setnativelevel": {
+        "set_native_level": {
           "kind": "request",
           "doc": "Set the log level of the native layers.",
           "since": "0.18.0-alpha1",
@@ -4995,7 +4995,7 @@
           },
           "reply": "string"
         },
-        "formfields": {
+        "form_fields": {
           "kind": "request",
           "doc": "The archive's search form fields.",
           "since": "0.18.0-alpha1",
@@ -5178,6 +5178,18 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": false, "doc": "One chat; every chat when left out."}
+          },
+          "reply": "string"
+        },
+        "clear_reactions": {
+          "kind": "request",
+          "doc": "Drop all our reactions to a message.",
+          "since": "0.18.0-alpha1",
+          "hosts": ["swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message."},
+            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The message's stamp in microseconds, its key within the chat."}
           },
           "reply": "string"
         },
@@ -5426,7 +5438,7 @@
           },
           "reply": "string"
         },
-        "rawxml": {
+        "raw_xml": {
           "kind": "request",
           "doc": "The stored XML of a message, for the XML view; empty for a retracted message, whose stanza is not kept.",
           "since": "0.18.0-alpha1",
@@ -5447,18 +5459,6 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message."},
             "emoji": {"type": "string", "required": true, "doc": "One emoji (XEP-0444): anything else -- text, two emoji -- is an error and nothing is sent."},
-            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The message's stamp in microseconds, its key within the chat."}
-          },
-          "reply": "string"
-        },
-        "react_clear": {
-          "kind": "request",
-          "doc": "Drop all our reactions to a message.",
-          "since": "0.18.0-alpha1",
-          "hosts": ["swift", "web"],
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message."},
             "timestamp": {"type": "timestamp_us", "required": true, "doc": "The message's stamp in microseconds, its key within the chat."}
           },
           "reply": "string"
@@ -5876,36 +5876,13 @@
             "requester": {"type": "jid", "required": false, "doc": "The requester's JID, from <VoiceRequest>, when the room named it."}
           }
         },
-        "config_cancel": {
+        "cancel_config": {
           "kind": "request",
           "doc": "Cancel a room configuration in progress.",
           "since": "0.18.0-alpha1",
           "hosts": [],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."}
-          },
-          "reply": "string"
-        },
-        "config_get": {
-          "kind": "request",
-          "doc": "The room's owner configuration form.",
-          "since": "0.18.0-alpha1",
-          "hosts": ["desktop", "web"],
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."}
-          },
-          "reply": "DataForm"
-        },
-        "config_set": {
-          "kind": "request",
-          "doc": "Submit the room's configuration form.",
-          "since": "0.18.0-alpha1",
-          "hosts": ["desktop"],
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "form": {"type": "dict", "required": true, "doc": "A data form, as the form helpers encode it."},
             "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."}
           },
           "reply": "string"
@@ -6000,6 +5977,17 @@
           },
           "reply": "list<dict>"
         },
+        "get_config": {
+          "kind": "request",
+          "doc": "The room's owner configuration form.",
+          "since": "0.18.0-alpha1",
+          "hosts": ["desktop", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."}
+          },
+          "reply": "DataForm"
+        },
         "get_list": {
           "kind": "request",
           "doc": "One of a room's affiliation or role lists, each item {jid nick role affiliation reason?}.",
@@ -6012,6 +6000,17 @@
           },
           "reply": "list<dict>"
         },
+        "get_registration": {
+          "kind": "request",
+          "doc": "The room's registration form.",
+          "since": "0.18.0-alpha1",
+          "hosts": [],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."}
+          },
+          "reply": "DataForm"
+        },
         "get_subject": {
           "kind": "request",
           "doc": "The room's subject.",
@@ -6023,7 +6022,7 @@
           },
           "reply": "string"
         },
-        "have_voice": {
+        "has_voice": {
           "kind": "request",
           "doc": "Whether we have voice in the room.",
           "since": "0.18.0-alpha1",
@@ -6208,29 +6207,6 @@
             "jid": {"type": "jid", "required": true, "doc": "The occupant's full JID (room@service/nick)."}
           }
         },
-        "register_get": {
-          "kind": "request",
-          "doc": "The room's registration form.",
-          "since": "0.18.0-alpha1",
-          "hosts": [],
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."}
-          },
-          "reply": "DataForm"
-        },
-        "register_set": {
-          "kind": "request",
-          "doc": "Submit the room's registration form.",
-          "since": "0.18.0-alpha1",
-          "hosts": [],
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "form": {"type": "dict", "required": true, "doc": "A data form, as the form helpers encode it."},
-            "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."}
-          },
-          "reply": "string"
-        },
         "request_voice": {
           "kind": "notify",
           "doc": "Ask the moderators for voice.",
@@ -6321,6 +6297,30 @@
             "data": {"type": "base64", "required": false, "doc": "The image bytes, at most 1 MiB, as they are to be shown (the front end crops and scales); absent or empty removes the avatar."},
             "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."},
             "type": {"type": "string", "required": false, "doc": "The image's MIME type (image/png by default)."}
+          },
+          "reply": "string"
+        },
+        "set_config": {
+          "kind": "request",
+          "doc": "Submit the room's configuration form.",
+          "since": "0.18.0-alpha1",
+          "hosts": ["desktop"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "form": {"type": "dict", "required": true, "doc": "A data form, as the form helpers encode it."},
+            "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."}
+          },
+          "reply": "string"
+        },
+        "set_registration": {
+          "kind": "request",
+          "doc": "Submit the room's registration form.",
+          "since": "0.18.0-alpha1",
+          "hosts": [],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "form": {"type": "dict", "required": true, "doc": "A data form, as the form helpers encode it."},
+            "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."}
           },
           "reply": "string"
         },
@@ -6889,7 +6889,7 @@
           },
           "reply": "string"
         },
-        "devicelist": {
+        "device_list": {
           "kind": "request",
           "doc": "A peer's devices as known this connection.",
           "since": "0.18.0-alpha1",

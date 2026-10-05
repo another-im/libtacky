@@ -914,6 +914,7 @@ Messages: history and paging, sending, edits, reactions, retractions, receipts, 
     message cancel {acc: jid, tag: string}
     message chat_state {acc: jid, chat: jid, state: string}     -> string
     message clear_history {acc: jid, chat?: jid}                -> string
+    message clear_reactions {acc: jid, chat: jid, timestamp: timestamp_us} -> string
     message edit {acc: jid, body: string, chat: jid, timestamp: timestamp_us} -> string
     message forward {acc: jid, chat: jid, timestamp: timestamp_us, to: jid} -> string
     message goto {acc: jid, chat: jid, date: timestamp_us, limit?: int, source?: string,
@@ -931,9 +932,8 @@ Messages: history and paging, sending, edits, reactions, retractions, receipts, 
     message p2p_target {acc: jid, chat: jid, size?: int}        -> string
     message pending_uploads {acc: jid}                          -> [PendingUpload]
     message pull {acc: jid, event: string, jid: jid}            -> string
-    message rawxml {acc: jid, chat: jid, timestamp: timestamp_us} -> string
+    message raw_xml {acc: jid, chat: jid, timestamp: timestamp_us} -> string
     message react {acc: jid, chat: jid, emoji: string, timestamp: timestamp_us} -> string
-    message react_clear {acc: jid, chat: jid, timestamp: timestamp_us} -> string
     message resend {acc: jid, chat: jid, timestamp: timestamp_us, plaintext?: bool}
     message retract {acc: jid, chat: jid, timestamp: timestamp_us} -> string
     message retry {acc: jid, chat: jid, timestamp: timestamp_us, id?: string}
@@ -975,6 +975,7 @@ Messages: history and paging, sending, edits, reactions, retractions, receipts, 
 - `cancel`: Cancel a query (history, search) started under -tag.
 - `chat_state`: Send a XEP-0085 chat state: in a 1:1 or a PM once the peer has shown it takes them (XEP-0085 §5.1), or in a room we are in.
 - `clear_history`: Delete a chat's local history, or every chat's.
+- `clear_reactions`: Drop all our reactions to a message.
 - `edit`: Correct our own message (XEP-0308).
 - `forward`: Forward a message to another chat.
 - `goto`: A window of history around a date, local or from the archive.
@@ -989,9 +990,8 @@ Messages: history and paging, sending, edits, reactions, retractions, receipts, 
 - `p2p_target`: Whether a file of this size would go direct to the chat's device, and to which JID.
 - `pending_uploads`: Every row of ours whose file is still only on this device -- `uploading`, or `failed` and waiting for retry_upload -- with the local path it is sent from, oldest first. For a host that keeps a copy of each file it sends and bounds those copies by a size: these are the ones it must keep, since without the file there is nothing to retry from. A row whose attachment names no path (a url the host uploaded itself, a direct transfer's) is left out.
 - `pull`: Re-emit a chat's \<Tail\> for a listener that attaches late.
-- `rawxml`: The stored XML of a message, for the XML view; empty for a retracted message, whose stanza is not kept.
+- `raw_xml`: The stored XML of a message, for the XML view; empty for a retracted message, whose stanza is not kept.
 - `react`: Toggle one emoji in our reactions to a message (XEP-0444).
-- `react_clear`: Drop all our reactions to a message.
 - `resend`: Send a failed message again.
 - `retract`: Retract our own message (XEP-0424), in a 1:1, a private message or a room; in a room it names the room's stanza-id, and another occupant's message is moderation's (moderate).
 - `retry`: The retry button: resend with the row's stamp and encryption.
@@ -1072,9 +1072,7 @@ XEP-0045 group chats: join, leave, moderation, configuration and occupants.
     muc affiliation {acc: jid, affiliation: string, jid: jid, target: jid, nick?: string,
                      reason?: string}   -> string
     muc answer_voice_request {acc: jid, allow: bool, jid: jid, nick: string, requester?: jid}
-    muc config_cancel {acc: jid, jid: jid}                      -> string
-    muc config_get {acc: jid, jid: jid}                         -> DataForm
-    muc config_set {acc: jid, form: dict, jid: jid}             -> string
+    muc cancel_config {acc: jid, jid: jid}                      -> string
     muc create_instant {acc: jid, jid: jid}                     -> string
     muc create_invite_link {acc: jid, jid: jid, expires?: int, reusable?: bool} -> string
     muc decline {acc: jid, jid: jid, to: jid, reason?: string}
@@ -1083,9 +1081,11 @@ XEP-0045 group chats: join, leave, moderation, configuration and occupants.
     muc direct_invite {acc: jid, jid: jid, to: jid, continue?: bool, password?: string,
                        reason?: string, thread?: string}
     muc discover_rooms {acc: jid, jid: jid}                     -> [dict]
+    muc get_config {acc: jid, jid: jid}                         -> DataForm
     muc get_list {acc: jid, jid: jid, what: string}             -> [dict]
+    muc get_registration {acc: jid, jid: jid}                   -> DataForm
     muc get_subject {acc: jid, jid: jid}                        -> string
-    muc have_voice {acc: jid, jid: jid}                         -> bool
+    muc has_voice {acc: jid, jid: jid}                          -> bool
     muc invite {acc: jid, jid: jid, to: jid, reason?: string}
     muc is_joined {acc: jid, jid: jid}                          -> bool
     muc join {acc: jid, jid: jid, nick: string, history?: MucHistory, password?: string} -> MucJoined
@@ -1101,8 +1101,6 @@ XEP-0045 group chats: join, leave, moderation, configuration and occupants.
     muc occupant {acc: jid, jid: jid, nick: string}             -> Occupant
     muc occupants {acc: jid, jid: jid}                          -> [Occupant]
     muc pm {acc: jid, body: string, jid: jid}
-    muc register_get {acc: jid, jid: jid}                       -> DataForm
-    muc register_set {acc: jid, form: dict, jid: jid}           -> string
     muc request_voice {acc: jid, jid: jid}
     muc reserved_nick {acc: jid, jid: jid}                      -> string
     muc revoke_invite_link {acc: jid, jid: jid, token: string}  -> string
@@ -1111,6 +1109,8 @@ XEP-0045 group chats: join, leave, moderation, configuration and occupants.
     muc rooms {acc: jid}                                        -> [string]
     muc say {acc: jid, body: string, jid: jid}
     muc set_avatar {acc: jid, jid: jid, data?: base64, type?: string} -> string
+    muc set_config {acc: jid, form: dict, jid: jid}             -> string
+    muc set_registration {acc: jid, form: dict, jid: jid}       -> string
     muc status {acc: jid, jid: jid, show?: string, status?: string}
     muc subject {acc: jid, body: string, jid: jid}
 
@@ -1130,9 +1130,7 @@ XEP-0045 group chats: join, leave, moderation, configuration and occupants.
 - `accept_invite`: Accept the group chat invite stored as a message (content type `invite`), named by its chat and timestamp: the room is bookmarked with autojoin and the password the invite carried (which never reaches the host), so it is joined. Accepting one declined earlier takes the decline back. Every invite to the room then reads `joined` and comes again as `message <Edited>`. Does nothing for a row that is not an invite.
 - `affiliation`: Set an occupant's affiliation in a room.
 - `answer_voice_request`: Answer a \<VoiceRequest\> as a moderator (XEP-0045 §8.6): the request form goes back to the room with muc#request_allow, and on an approval the room gives the requester voice (their \<Presence\> then shows role participant).
-- `config_cancel`: Cancel a room configuration in progress.
-- `config_get`: The room's owner configuration form.
-- `config_set`: Submit the room's configuration form.
+- `cancel_config`: Cancel a room configuration in progress.
 - `create_instant`: Create an instant room with the default configuration.
 - `create_invite_link`: Make a XEP-0488 token invite to a room: the room hands out a token that admits whoever presents it, and the answer is the xmpp: URI carrying it (xmpp:room@service?join;token=...). Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error "not implemented: muc create_invite_link (XEP-0488; reserved in the API at 0.9.9-alpha6)" and sends nothing.
 - `decline`: Decline a room invitation.
@@ -1140,9 +1138,11 @@ XEP-0045 group chats: join, leave, moderation, configuration and occupants.
 - `destroy_room`: Destroy a room we own.
 - `direct_invite`: Invite someone to a room directly (XEP-0249), not through the room: the invitee's client gets the room's JID and joins itself. The room grants nothing, so a members-only room also needs the invitee made a member (`affiliation`) or a mediated `invite`.
 - `discover_rooms`: The rooms a MUC service lists.
+- `get_config`: The room's owner configuration form.
 - `get_list`: One of a room's affiliation or role lists, each item {jid nick role affiliation reason?}.
+- `get_registration`: The room's registration form.
 - `get_subject`: The room's subject.
-- `have_voice`: Whether we have voice in the room.
+- `has_voice`: Whether we have voice in the room.
 - `invite`: Invite a contact to a room.
 - `is_joined`: Whether we are joined to the room.
 - `join`: Join a room. Answers once the room has taken us in (its presence for us, status 110), or fails with the room's refusal as text, or when the room does not answer within 60 seconds (then an unavailable presence goes out and \<Error\> reports remote-server-timeout).
@@ -1158,8 +1158,6 @@ XEP-0045 group chats: join, leave, moderation, configuration and occupants.
 - `occupant`: One occupant of a room, by nick.
 - `occupants`: The occupants of a room.
 - `pm`: Send a private message to an occupant.
-- `register_get`: The room's registration form.
-- `register_set`: Submit the room's registration form.
 - `request_voice`: Ask the moderators for voice.
 - `reserved_nick`: Our reserved nickname in a room, if any.
 - `revoke_invite_link`: Withdraw a XEP-0488 token invite, so it admits no one more. Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error "not implemented: muc revoke_invite_link (XEP-0488; reserved in the API at 0.9.9-alpha6)" and sends nothing.
@@ -1168,6 +1166,8 @@ XEP-0045 group chats: join, leave, moderation, configuration and occupants.
 - `rooms`: The rooms we are joined to.
 - `say`: Send a message to a room.
 - `set_avatar`: Set the room's avatar as its owner (XEP-0486: the PHOTO of the room's vCard), or remove it with no data. The rest of the room's vCard is kept. Answers "" once the room has stored it; the room then tells its occupants (a status 104 and a presence with the new hash), and our own copy is read back, so avatar \<Update\> follows.
+- `set_config`: Submit the room's configuration form.
+- `set_registration`: Submit the room's registration form.
 - `status`: Send our presence to one room.
 - `subject`: Set the room's subject.
 
@@ -1273,7 +1273,7 @@ Events:
 XEP-0313 message archive queries and the archive's capabilities.
 
     mam discover_fields {acc: jid, to?: jid}                    -> string
-    mam formfields {acc: jid, to?: jid}                         -> [string]
+    mam form_fields {acc: jid, to?: jid}                        -> [string]
     mam fulltext_supported {acc: jid, chat?: jid}               -> bool
     mam metadata {acc: jid, to?: jid}                           -> MamMetadataReply
     mam query {acc: jid, after?: string, before?: string, end?: string, field-var?: string,
@@ -1283,7 +1283,7 @@ XEP-0313 message archive queries and the archive's capabilities.
     MamQueryReply = {complete?: bool, messages?: [string], ...}
 
 - `discover_fields`: Discover the archive's search form fields.
-- `formfields`: The archive's search form fields.
+- `form_fields`: The archive's search form fields.
 - `fulltext_supported`: Whether a chat's archive offers full-text search.
 - `metadata`: The archive's first and last stamps (XEP-0313 metadata).
 - `query`: Query the archive directly.
@@ -1333,7 +1333,7 @@ OMEMO encryption: per-chat switch, devices, trust and fingerprints.
     omemo chat_state {acc: jid, jid: jid}                       -> OmemoChatState
     omemo device_id {acc: jid}                                  -> int
     omemo device_label {acc: jid, device: int, jid: jid}        -> string
-    omemo devicelist {acc: jid, jid: jid}                       -> [int]
+    omemo device_list {acc: jid, jid: jid}                      -> [int]
     omemo forget_inactive {acc: jid, jid: jid}                  -> int
     omemo is_enabled {acc: jid, jid: jid}                       -> bool
     omemo mode {acc: jid, jid: jid}                             -> OmemoMode
@@ -1371,7 +1371,7 @@ OMEMO encryption: per-chat switch, devices, trust and fingerprints.
 - `chat_state`: Whether a chat (or a room, by its bare JID) is encrypted, whether that is the user's choice, and why: is_enabled with its reason. With no choice of the user's a 1:1 chat follows the peer: on when it announces an OMEMO device (or has had one on record here) and while its lists are still to come, off when it announces none.
 - `device_id`: Our own OMEMO device id, or 0 while the account has no OMEMO identity yet (0 is never a device id: XEP-0384's are 1 to 2^31-1). An identity kept in the account's store answers from the start. A new account (or a backup import, which makes a new device) makes its identity only once both of our own device lists have answered, so that its device id is on neither; that can be after message \<CatchupDone\>, and omemo \<IdentityReady\> says when it is there.
 - `device_label`: The label of one device: a peer device's verified against the identity key pinned for it ("" when it has none, the signature fails or no key is known yet); this device's own, the one set_device_label keeps (the client's name when none was set), whether or not OMEMO 2 is on.
-- `devicelist`: A peer's devices as known this connection.
+- `device_list`: A peer's devices as known this connection.
 - `forget_inactive`: Delete the keys, sessions and trust rows of every device of a JID that no device list names any more ("Clear inactive devices"); answers how many. Nothing is sent to the server, and this device is never one.
 - `is_enabled`: Whether OMEMO is on for a chat: the user's choice when they made one (set_enabled), else on when the peer announces an OMEMO device (or has had one on record here) or its lists are still to come, and off when every list is known and empty (a contact without OMEMO, a gateway's transport JID), so a message to it goes out in the clear instead of failing. For a room's bare JID: whether the room is eligible (members-only and non-anonymous, see OmemoRoomStatus) and not switched off. chat_state says why.
 - `mode`: The chat's OMEMO mode: legacy, modern or auto (see set_mode). Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error "not implemented: omemo mode (XEP-0384; reserved in the API at 0.9.9-alpha6)", sends nothing and changes nothing. What it will do: pick, per chat, which OMEMO profiles are spoken -- legacy (OMEMO 0.3, eu.siacs.conversations.axolotl, for devices that have nothing else), modern (OMEMO 2, urn:xmpp:omemo:2 with XEP-0420 stanza content encryption, so reactions, markers and replies are encrypted too; a 0.3-only device is refused) or auto (the double envelope: sealed for both profiles as the peer's devices demand, the default). OmemoTrust.profiles and downgrade already say per device what is spoken.
@@ -1541,14 +1541,14 @@ Attachments on disk: downloads, reads, exports, and the direct (Jingle) file off
     file describe {acc: jid, path: string, url: string}         -> FileDescribeReply
     file download {acc: jid, url: string, auto?: bool, from?: jid, path?: string} -> string
     file export {acc: jid, to: string, path?: string, url?: string} -> string
+    file get_thumbnail {acc: jid, path?: string, url?: string}  -> FileThumbnail
     file keep {acc: jid, url: string}                           -> string
     file plain_copy {acc: jid, path?: string, url?: string}     -> string
     file read {acc: jid, length?: int, offset?: int, path?: string, url?: string} -> base64
     file request_direct {acc: jid, chat: jid, timestamp: timestamp_us} -> int
-    file slot {acc: jid, mime: string, name: string, personal: bool, size: int} -> string
-    file thumbnail_get {acc: jid, path?: string, url?: string}  -> FileThumbnail
-    file thumbnail_set {acc: jid, data: base64, height?: int, mime?: string, path?: string,
+    file set_thumbnail {acc: jid, data: base64, height?: int, mime?: string, path?: string,
                         url?: string, width?: int}
+    file slot {acc: jid, mime: string, name: string, personal: bool, size: int} -> string
     file transfer_done {body?: string, error?: string, id?: string, status?: string, url?: string}
     file transfer_progress {id?: string, received?: string, total?: int}
     file uncache {acc: jid, path?: string, url?: string}
@@ -1564,13 +1564,13 @@ Attachments on disk: downloads, reads, exports, and the direct (Jingle) file off
 - `describe`: What is on disk for a source, without transferring anything.
 - `download`: Fetch a source to disk and answer the local path; empty on failure.
 - `export`: Write a source's plaintext to a path the user chose.
+- `get_thumbnail`: The thumbnail a host kept for a source with `set_thumbnail`, from the account's store; `data` is empty when none is kept. Reading one marks it used, so the cap drops it last.
 - `keep`: Copy one of our transient URLs into the personal storage and answer the new URL.
 - `plain_copy`: A plaintext scratch copy of a source, for an external application.
 - `read`: Plaintext bytes of a source on disk, from -offset for -length.
 - `request_direct`: Ask the device that offered a message's file directly for it again (XEP-0234 §5, senders=responder), once the transfer of that offer ended without the file (declined, cancelled, failed or expired). The rest of the file is asked for when its start was kept from the failed transfer (XEP-0234 §6 ranges), and the whole file is verified against the hashes it was offered with. Its progress and end are `file <Update>` events like an offer's, with -message the row's timestamp. Refused with an error when the row is not a direct offer still without its file, when its offer named no hash this build computes or was under JET (neither is remembered), when a transfer of it is in progress, and when the offering device is not online or offers no transport we can use. The device serves only a file it sent to this same account, still at its path and with the same bytes, and ends the session with \<file-not-available/\> otherwise (the transfer then fails `cancelled`).
+- `set_thumbnail`: Keep a thumbnail the host drew from a source, so that rendering the chat again (this run or the next) needs neither the original's decode nor its download. Kept in the account's store, encrypted at rest with it, at most 256 KiB each and 64 MiB per account, the least recently used dropped first; `uncache` drops it with the file. Replaces one kept before.
 - `slot`: An upload slot for a caller that does the PUT itself. A refused slot is an error whose text says why: `slot refused: CONDITION` with the service's stanza error condition (`unknown` when it names none), and for XEP-0363's \<file-too-large/\> `slot refused: file-too-large max-file-size=N` when the service states its limit; `slot refused: not an https URL` for a slot that is not https. `message upload_slot` answers the same texts.
-- `thumbnail_get`: The thumbnail a host kept for a source with `thumbnail_set`, from the account's store; `data` is empty when none is kept. Reading one marks it used, so the cap drops it last.
-- `thumbnail_set`: Keep a thumbnail the host drew from a source, so that rendering the chat again (this run or the next) needs neither the original's decode nor its download. Kept in the account's store, encrypted at rest with it, at most 256 KiB each and 64 MiB per account, the least recently used dropped first; `uncache` drops it with the file. Replaces one kept before.
 - `transfer_done`: The host finished a `file <Transfer>` (the host transfer backend). Tcl: the transfer object's `done` method (the taco drops the `transfer_`). No -acc: the taco routes it to its transfer object (`_routeToClient`).
 - `transfer_progress`: Progress of a `file <Transfer>` the host is moving (the host transfer backend). Tcl: the transfer object's `progress` method (the taco drops the `transfer_`). No -acc: the taco routes it to its transfer object (`_routeToClient`).
 - `uncache`: Drop a downloaded source and everything cached for it, its kept thumbnail included.
@@ -1580,7 +1580,7 @@ Internal, the modules' own plumbing rather than an API: `p2p_land`, `p2p_open`, 
 
 `FileDescribeReply`: A reply or event object; fields not listed arrive as strings. `encrypted`: Whether the file is on disk as ciphertext: by default every OMEMO (XEP-0454 aesgcm://) download and direct JET file is kept so, under its own key, and decrypted in memory only when `file read` (or export, plain_copy) asks for it; `localpath` is then ''. With the installation setting `keep_attachments_decrypted` at 1 they are decrypted once when they land and are plaintext with their path, and turning it on or off decrypts or seals the files already on disk. A plain download is plaintext with its path either way. `verified`: Whether the bytes on disk were checked when they were kept, as `Attachment.verified` defines it; false when nothing is on disk.
 
-`FileThumbnail`: A thumbnail kept with `file thumbnail_set`. `data`: The image's bytes; empty when none is kept. `height`: The original's height in pixels, as the host gave it; 0 when not given. `mime`: The image's type; empty when none is kept. `width`: The original's width in pixels, as the host gave it; 0 when not given.
+`FileThumbnail`: A thumbnail kept with `file set_thumbnail`. `data`: The image's bytes; empty when none is kept. `height`: The original's height in pixels, as the host gave it; 0 when not given. `mime`: The image's type; empty when none is kept. `width`: The original's width in pixels, as the host gave it; 0 when not given.
 
 Events:
 
@@ -1926,26 +1926,26 @@ Internal, the modules' own plumbing rather than an API: `call_push_supported`, `
 
 The log file and levels, so a host writes into the same log as the backend.
 
-    log getfile {}                                              -> string
-    log getlevel {obj?: string}                                 -> string
-    log getnativelevel {source: string}                         -> string
+    log get_file {}                                             -> string
+    log get_level {obj?: string}                                -> string
+    log get_native_level {source: string}                       -> string
     log read {bytes?: int, lines?: int}                         -> LogTail
-    log setenabled {enabled: bool}                              -> string
-    log setfile {path: string}                                  -> string
-    log setlevel {level: string, obj?: string}                  -> string
-    log setnativelevel {level: string, source?: string}         -> string
+    log set_enabled {enabled: bool}                             -> string
+    log set_file {path: string}                                 -> string
+    log set_level {level: string, obj?: string}                 -> string
+    log set_native_level {level: string, source?: string}       -> string
     log write {text: string, acc?: jid, level?: string, obj?: string} -> string
 
     LogTail = {path: string, text: string, truncated: bool}
 
-- `getfile`: The log file's path.
-- `getlevel`: The Tcl log level.
-- `getnativelevel`: The log level of a native source (the Rust floor).
-- `read`: The end of the log file, for a host to show: its last `lines` lines (2000 by default, at most 100000) taken from at most its last `bytes` bytes (2 MiB by default and at most), oldest first, the previous file that rotation keeps beside it (`<path>.1`) read in front when the current one holds less. When no log file is being written, the one `setenabled` writes is read if it is there, so a log switched off can still be seen. The text is the file's as written (records redacted when they were logged), as UTF-8 with a line cut by the byte bound left out.
-- `setenabled`: Turn the log file on or off.
-- `setfile`: Point the log at another file.
-- `setlevel`: Set the Tcl log level.
-- `setnativelevel`: Set the log level of the native layers.
+- `get_file`: The log file's path.
+- `get_level`: The Tcl log level.
+- `get_native_level`: The log level of a native source (the Rust floor).
+- `read`: The end of the log file, for a host to show: its last `lines` lines (2000 by default, at most 100000) taken from at most its last `bytes` bytes (2 MiB by default and at most), oldest first, the previous file that rotation keeps beside it (`<path>.1`) read in front when the current one holds less. When no log file is being written, the one `set_enabled` writes is read if it is there, so a log switched off can still be seen. The text is the file's as written (records redacted when they were logged), as UTF-8 with a line cut by the byte bound left out.
+- `set_enabled`: Turn the log file on or off.
+- `set_file`: Point the log at another file.
+- `set_level`: Set the Tcl log level.
+- `set_native_level`: Set the log level of the native layers.
 - `write`: Write a line into the log from the host.
 
 `LogTail`: The end of the log file (log read). `path`: The file read; empty when there is no log file, and then `text` is empty too. `text`: The last lines, oldest first, joined by newlines, with no trailing one. `truncated`: Older lines were left out, by the line or byte bound.
@@ -2021,16 +2021,16 @@ XEP-0402 bookmarks (XEP-0048 in private XML storage where the server has no PEP 
     bookmarks default_nick {acc: jid, nick?: string}            -> string
     bookmarks force_join {acc: jid, jid: jid}                   -> string
     bookmarks get {acc: jid}                                    -> [Bookmark]
+    bookmarks get_notification {acc: jid, jid: jid, category?: string, type?: string} -> string
     bookmarks item {acc: jid, jid: jid, autojoin?: bool, name?: string, nick?: string,
                     password?: string}   -> string
     bookmarks leave {acc: jid, jid: jid}
     bookmarks nick {acc: jid, jid: jid, nick: string}
-    bookmarks notification_get {acc: jid, jid: jid, category?: string, type?: string} -> string
-    bookmarks notification_set {acc: jid, jid: jid, value: string, category?: string, type?: string} -> string
     bookmarks pin {acc: jid, jid: jid, pinned: bool}            -> string
     bookmarks remove {acc: jid, jid: jid, leave?: bool}         -> string
     bookmarks request {acc: jid}                                -> string
     bookmarks set_nick_all {acc: jid, nick: string}             -> string
+    bookmarks set_notification {acc: jid, jid: jid, value: string, category?: string, type?: string} -> string
     bookmarks storage {acc: jid}                                -> string
 
     Bookmark = {autojoin: bool, jid: jid, name?: string, nick?: string, pinned?: bool, ...}
@@ -2040,15 +2040,15 @@ XEP-0402 bookmarks (XEP-0048 in private XML storage where the server has no PEP 
 - `default_nick`: The default nickname for new bookmarks; with -nick, set it.
 - `force_join`: Join a bookmarked room again with its stored nick and password, leaving autojoin as it is.
 - `get`: Every bookmark from the store, with its room state.
+- `get_notification`: A room's XEP-0492 notification setting as a client of one disco identity applies it: always, on-mention, never or unspecified. Before 1.0.0-beta2 category and type defaulted to the room's identity, conference/text, which is not what XEP-0492's selectors name.
 - `item`: Add or update a bookmark; options left out keep their stored value.
 - `leave`: Leave a room and turn its autojoin off.
 - `nick`: Change our nickname in a room and in its bookmark.
-- `notification_get`: A room's XEP-0492 notification setting as a client of one disco identity applies it: always, on-mention, never or unspecified. Before 1.0.0-beta2 category and type defaulted to the room's identity, conference/text, which is not what XEP-0492's selectors name.
-- `notification_set`: Set a room's XEP-0492 notification setting, for every client or for one disco identity, and republish the bookmark. Before 1.0.0-beta2 a set with no category wrote a conference/text-scoped setting, which no conforming client applies; it now writes the unscoped one, and a conference/text setting already stored is read as the unscoped one (below a real one) and replaced by the next unscoped set, so a room muted before stays muted. Other clients' settings and \<advanced/\> are kept.
 - `pin`: Pin or unpin a room in its XEP-0402 bookmark (XEP-0469 Bookmark Pinning), so it is pinned on every device of the account; Bookmark.pinned carries it. Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error "not implemented: bookmarks pin (XEP-0469; reserved in the API at 0.9.9-alpha6)" and sends nothing.
 - `remove`: Remove a bookmark, leaving the room first unless -leave 0.
 - `request`: Fetch the bookmarks from the server again.
 - `set_nick_all`: Change the nickname on every bookmark, and in the joined rooms.
+- `set_notification`: Set a room's XEP-0492 notification setting, for every client or for one disco identity, and republish the bookmark. Before 1.0.0-beta2 a set with no category wrote a conference/text-scoped setting, which no conforming client applies; it now writes the unscoped one, and a conference/text setting already stored is read as the unscoped one (below a real one) and replaced by the next unscoped set, so a room muted before stays muted. Other clients' settings and \<advanced/\> are kept.
 - `storage`: Where the account's bookmarks are kept: `pep` (XEP-0402) or `legacy` (XEP-0048 in XEP-0049 private XML storage, for a server without PEP bookmarks). `unknown` until the account's server has answered its disco#info once; then chosen again at every connect (XEP-0402's #compat or #compat-pep, XEP-0411's conversion, or PEP with publish-options is `pep`, anything less `legacy`) and kept across restarts. The rows, events and methods are the same in both.
 
 `Bookmark`: One bookmark. `pinned`: Whether the room is pinned in its XEP-0402 bookmark (XEP-0469 Bookmark Pinning, set with bookmarks pin), so on every device of the account. Reserved at 0.9.9-alpha6: never set yet; the chat list's own pin (ChatEntry.pinned, chatlist pin) is this device's alone.
@@ -2106,14 +2106,14 @@ XEP-0392 consistent colours for names and JIDs; pure, needs no account.
 
     color batch {jids?: [jid], lightness?: double, nicks?: [string], saturation?: double,
                  texts?: [string]}   -> {string: string}
-    color for {text: string, lightness?: double, saturation?: double} -> ColorForReply
+    color of {text: string, lightness?: double, saturation?: double} -> ColorOfReply
 
-    ColorForReply = {angle?: double, rgb?: [int], ...}
+    ColorOfReply = {angle?: double, rgb?: [int], ...}
 
 - `batch`: Colours for many texts, JIDs and nicks at once, keyed by the text as given.
-- `for`: The XEP-0392 colour of one text: its hue angle and RGB.
+- `of`: The XEP-0392 colour of one text: its hue angle and RGB.
 
-`ColorForReply`: A reply or event object; fields not listed arrive as strings.
+`ColorOfReply`: A reply or event object; fields not listed arrive as strings.
 
 ## debugtap
 

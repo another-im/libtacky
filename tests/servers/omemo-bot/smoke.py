@@ -113,7 +113,7 @@ class SmokeClient(ClientXMPP):
         self.get_roster()
         xep_0384: XEP_0384 = self["xep_0384"]
         session_manager = await xep_0384.get_session_manager()
-        # Fetch the bot's devicelist explicitly: PEP+ pushes may not have
+        # Fetch the bot's device_list explicitly: PEP+ pushes may not have
         # arrived yet when we initiate the first send.
         await session_manager.refresh_device_lists(self.bot_jid.bare)
         await self._send_encrypted_ping()

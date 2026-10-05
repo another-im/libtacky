@@ -1,6 +1,6 @@
 # Ported from upstream tacky's tests/taco_integration/test_groupcall.tcl (e7b5109) on
-# 2026-10-02: libtacky's snake_case verbs (muc is_joined, config_get,
-# config_set, groupcall set_video/in_call), its audio stand-ins under
+# 2026-10-02: libtacky's snake_case verbs (muc is_joined, get_config,
+# set_config, groupcall set_video/in_call), its audio stand-ins under
 # ::another_rtc::audio, server_tacky for tacky_init, the
 # hidden room read with IsHidden, a call invite's content type call_invite,
 # and a hosted call's members admitted as members, not owners. Without a
@@ -258,7 +258,7 @@ namespace eval ::test::groupcall_int {
         set ROOM "gc[incr RoomSeq]-[clock milliseconds]@conference.example.local"
         enterRoom $ROMEO
         set form ""
-        [tacky client $ROMEO] muc config_get -jid $ROOM \
+        [tacky client $ROMEO] muc get_config -jid $ROOM \
             -command [list apply {{f} { set ::test::groupcall_int::_form $f }}] \
             -onerror [list apply {{m} { set ::test::groupcall_int::_form [list error $m] }}]
         waitUntil {[info exists ::test::groupcall_int::_form]}
@@ -266,7 +266,7 @@ namespace eval ::test::groupcall_int {
         unset ::test::groupcall_int::_form
         if {[lindex $form 0] eq "error"} { error "room config: [lindex $form 1]" }
         set form [::tacky::forms::apply $form [list muc#roomconfig_whois $whois]]
-        [tacky client $ROMEO] muc config_set -jid $ROOM -form $form \
+        [tacky client $ROMEO] muc set_config -jid $ROOM -form $form \
             -command [list apply {{s} { set ::test::groupcall_int::_set 1 }}]
         waitUntil {[info exists ::test::groupcall_int::_set]}
         unset ::test::groupcall_int::_set

@@ -52,14 +52,14 @@
 #
 # A bookmark's <extensions/> from any client are kept whole on republish.
 #
-# tacky bookmarks notification_get -acc $jid -jid $roomJid ?-category C? ?-type T?
+# tacky bookmarks get_notification -acc $jid -jid $roomJid ?-category C? ?-type T?
 #     -> always | on-mention | never | unspecified
 #     XEP-0492, carried inside the XEP-0402 extensions payload
 #     (urn:xmpp:notification-settings:1). -category/-type name the
 #     *reading client's* disco identity (XEP-0492): they default to
 #     this client's own (client/<-client-form>, caps.tcl), so the answer
 #     is the setting this client applies.
-# tacky bookmarks notification_set -acc $jid -jid $roomJid -value $level ?-category C? ?-type T?
+# tacky bookmarks set_notification -acc $jid -jid $roomJid -value $level ?-category C? ?-type T?
 #     -value one of always | on-mention | never | unspecified
 #     ("unspecified" removes the setting for that selector rather than
 #     storing an explicit value). With no -category the setting is the
@@ -864,7 +864,7 @@ snit::type taco_bookmarks {
         return [list client $form]
     }
 
-    tackymethod notification_get {args} {
+    tackymethod get_notification {args} {
         lassign [$self OwnIdentity] category type
         if {[dict exists $args -category]} {
             set category [dict get $args -category]
@@ -876,16 +876,16 @@ snit::type taco_bookmarks {
         return [NotifyResolve $extNode $category $type]
     }
 
-    tackymethod notification_set {args} {
+    tackymethod set_notification {args} {
         set category [dict getdef $args -category ""]
         set type [dict getdef $args -type ""]
         if {$type ne "" && $category eq ""} {
-            error "bookmarks notification_set: -type needs -category"
+            error "bookmarks set_notification: -type needs -category"
         }
         set jid [jid norm [jid bare [dict get $args -jid]]]
         set value [dict get $args -value]
         if {$value ni {always on-mention never unspecified}} {
-            error "bookmarks notification_set: -value must be\
+            error "bookmarks set_notification: -value must be\
                 always, on-mention, never or unspecified"
         }
         set row [$self Row $jid]

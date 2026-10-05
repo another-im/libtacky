@@ -257,7 +257,7 @@ snit::type ::tacky::wire::jsonify_type {
         file/request_direct     int
         file/export             string
         file/plain_copy         string
-        file/thumbnail_get      {dict {data base64 mime string width int height int}}
+        file/get_thumbnail      {dict {data base64 mime string width int height int}}
         message/search          {dict {messages {list message} complete bool last int last_chat_jid string last_id string error bool unsupported bool}}
         muc/join                {dict {}}
         muc/get_list            {list {dict {}}}
@@ -267,13 +267,13 @@ snit::type ::tacky::wire::jsonify_type {
         muc/my_nick             string
         muc/my_role             string
         muc/my_affiliation      string
-        muc/have_voice          bool
+        muc/has_voice          bool
         muc/is_joined           bool
         muc/occupant            occupant
         muc/occupants           {list occupant}
         muc/rooms               list
-        muc/config_get          form
-        muc/register_get        form
+        muc/get_config          form
+        muc/get_registration        form
         muc/room_info           room_info
         muc/members             {list {dict {}}}
         roster/get              {list roster_item}
@@ -283,7 +283,7 @@ snit::type ::tacky::wire::jsonify_type {
         bookmarks/get           {list bookmark}
         bookmarks/autojoin      bool
         bookmarks/default_nick  string
-        bookmarks/notification_get string
+        bookmarks/get_notification string
         stickers/packs          {list sticker_pack}
         autotrust/enabled       bool
         stories/list            {list story}
@@ -394,17 +394,17 @@ snit::type ::tacky::wire::jsonify_type {
         roster/invites          {list invite}
         roster/accept_invite    string
         setting/list            list
-        log/getlevel            string
-        log/getfile             string
+        log/get_level            string
+        log/get_file             string
         log/read                {dict {text string truncated bool path string}}
         debugtap/on             int
-        message/rawxml          string
+        message/raw_xml          string
         message/own_read        {dict {timestamp int unread int}}
         message/pending_uploads {list {dict {chat string timestamp int path string server_status string}}}
         message/upload_slot     {dict {put_url string get_url string headers list max_file_size int encrypt bool}}
         mam/query               {dict {messages list complete bool}}
         mam/metadata            {dict {start_timestamp int end_timestamp int error bool}}
-        mam/formfields          list
+        mam/form_fields          list
         mam/fulltext_supported  bool
         omemo/trust_list        {list omemo_trust}
         omemo/room_status       omemo_room_status
@@ -413,7 +413,7 @@ snit::type ::tacky::wire::jsonify_type {
         omemo/wipe_own_device   omemo_wipe
         omemo/forget_inactive   int
         omemo/wipe_own_devices  omemo_wipe
-        omemo/devicelist        {list int}
+        omemo/device_list        {list int}
         omemo/own_fingerprint   string
         omemo/device_id         int
         omemo/reset_sessions    int

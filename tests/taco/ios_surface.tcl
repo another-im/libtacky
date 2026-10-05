@@ -94,9 +94,9 @@ namespace eval ::iossurface {
     request  jinglefile set_proxy
     request  jinglefile set_transports
     request  jinglefile transports
-    request  log        getfile
-    notify   log        setenabled
-    notify   log        setlevel
+    request  log        get_file
+    notify   log        set_enabled
+    notify   log        set_level
     notify   log        write
     request  media      backend
     notify   media      host_event
@@ -112,9 +112,9 @@ namespace eval ::iossurface {
     notify   message    mark_own_read
     request  message    media
     request  message    media_counts
-    request  message    rawxml
+    request  message    raw_xml
     request  message    react
-    notify   message    react_clear
+    notify   message    clear_reactions
     notify   message    resend
     notify   message    retract
     notify   message    retry_upload

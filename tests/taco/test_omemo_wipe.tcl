@@ -204,10 +204,10 @@ test omemo-own-devices-trust-and-last-active {each of our devices carries this d
 test omemo-own-devices-changes-nothing {listing applies nothing: our :2 list read is not taken for our devices, and nothing is published} \
     {*}$common -body {
         ::test::omwipe::upSeeded
-        set before [c omemo devicelist -jid $::test::omwipe::JBARE]
+        set before [c omemo device_list -jid $::test::omwipe::JBARE]
         srv clear_publishes
         ::test::omwipe::call own_devices
-        list [expr {[c omemo devicelist -jid $::test::omwipe::JBARE] eq $before}] \
+        list [expr {[c omemo device_list -jid $::test::omwipe::JBARE] eq $before}] \
             [srv publishes] [srv removals]
     } -result {1 {} {}}
 
@@ -457,7 +457,7 @@ test omemo-wipe-is-not-undone-by-a-republish-in-flight {a republish of our list 
         }]
         ::test::omwipe::settle
         list $wrote [dict get $::got ok] [expr {[::test::omwipe::served legacy] eq $own}] \
-            [expr {[c omemo devicelist -jid $::test::omwipe::JBARE] eq $own}]
+            [expr {[c omemo device_list -jid $::test::omwipe::JBARE] eq $own}]
     } -result {1 1 1 1}
 
 test omemo-wipe-is-not-undone-by-our-list-coming-back {after a wipe our own list's +notify, without the wiped device, republishes nothing} \
@@ -498,6 +498,6 @@ test omemo-wipe-list-refused {a list the server will not take is the row's error
         srv refuse [::test::omwipe::dnode legacy] forbidden
         set reply [::test::omwipe::call wipe_own_device -device 111 -profile legacy]
         list [::test::omwipe::rows $reply] [dict get $reply ok] \
-            [expr {[lsort -integer [c omemo devicelist -jid $::test::omwipe::JBARE]]
+            [expr {[lsort -integer [c omemo device_list -jid $::test::omwipe::JBARE]]
                 eq [lsort -integer [list $own 111]]}]
     } -result {{{111 legacy forbidden removed}} 0 1}

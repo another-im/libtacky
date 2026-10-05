@@ -5,7 +5,7 @@ Adapted from https://github.com/Syndace/slixmpp-omemo/blob/main/examples/echo_cl
 via ~/.local/src/picomemo/test/bot-omemo.py.
 
 slixmpp_omemo 1.0.0 only wires the oldmemo backend into its SessionManager
-(see xep_0384.py:482-486), so this bot publishes a devicelist under the
+(see xep_0384.py:482-486), so this bot publishes a device_list under the
 eu.siacs.conversations.axolotl namespace and never under urn:xmpp:omemo:2.
 
 Configuration is read from environment variables so the same image can run
@@ -112,7 +112,7 @@ class OmemoEchoBot(ClientXMPP):
         self.send_presence()
         self.get_roster()
         # get_session_manager() resolves once slixmpp_omemo has set up the
-        # SessionManager and published our devicelist/bundle to PEP. That is
+        # SessionManager and published our device_list/bundle to PEP. That is
         # exactly the readiness signal the harness probes for.
         try:
             await self["xep_0384"].get_session_manager()

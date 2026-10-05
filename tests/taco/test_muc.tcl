@@ -274,21 +274,21 @@ test muc-havevoice-participant {participant has voice} \
     {*}$muc_common \
     -body {
         muc_join room@muc.example.com me -role participant
-        c muc have_voice -jid room@muc.example.com
+        c muc has_voice -jid room@muc.example.com
     } -result {1}
 
 test muc-havevoice-moderator {moderator has voice} \
     {*}$muc_common \
     -body {
         muc_join room@muc.example.com me -role moderator
-        c muc have_voice -jid room@muc.example.com
+        c muc has_voice -jid room@muc.example.com
     } -result {1}
 
 test muc-havevoice-visitor {visitor does not have voice} \
     {*}$muc_common \
     -body {
         muc_join room@muc.example.com me -role visitor
-        c muc have_voice -jid room@muc.example.com
+        c muc has_voice -jid room@muc.example.com
     } -result {0}
 
 test muc-rooms {rooms returns list of joined rooms} \
@@ -2044,11 +2044,11 @@ test muc-answer-voice-request-refuses-a-non-answer {an -allow that is no boolean
 
 # -- Room configuration -------------------------------------------------------
 
-test muc-config-get-returns-form {config_get delivers a parsed form dict} \
+test muc-config-get-returns-form {get_config delivers a parsed form dict} \
     {*}$muc_common \
     -body {
         set got {}
-        c muc config_get -jid room@muc.example.com \
+        c muc get_config -jid room@muc.example.com \
             -command [list apply {{form} { set ::got $form }}]
         set req [lindex [c.conn get_written] end]
         c.conn feed [j iq -type result -id [xsearch $req -get @id] \
@@ -2113,17 +2113,17 @@ test muc-discover-rooms-error {a rejected discovery reports through -onerror} \
 
 # -- Role/affiliation change via presence ------------------------------------
 
-test muc-role-change-updates-state {role change via presence updates have_voice} \
+test muc-role-change-updates-state {role change via presence updates has_voice} \
     {*}$muc_common \
     -body {
         muc_join room@muc.example.com me -role visitor
-        set before [c muc have_voice -jid room@muc.example.com]
+        set before [c muc has_voice -jid room@muc.example.com]
         # Moderator grants voice (role changes to participant)
         c.conn feed [muc_presence \
             from room@muc.example.com/me \
             role participant affiliation member \
             self 1]
-        set after [c muc have_voice -jid room@muc.example.com]
+        set after [c muc has_voice -jid room@muc.example.com]
         list $before $after
     } -result {0 1}
 
@@ -3126,11 +3126,11 @@ test muc-room-info-asked-again-on-a-configuration-change \
     } -result {{1 1 0} 1}
 
 test muc-room-info-asked-again-after-configuration \
-    {an accepted config_set asks the room what it is now} \
+    {an accepted set_config asks the room what it is now} \
     {*}$muc_common \
     -body {
         muc_join room@muc.example.com me -role moderator -affiliation owner
-        c muc config_set -jid room@muc.example.com -form {type submit fields {}}
+        c muc set_config -jid room@muc.example.com -form {type submit fields {}}
         set req [lindex [c.conn get_written] end]
         c.conn clear
         c.conn feed [j iq -type result -from room@muc.example.com -id [xsearch $req -get @id]]

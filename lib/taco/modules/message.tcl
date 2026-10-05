@@ -204,12 +204,12 @@ snit::type taco_message {
         $client bus subscribe $self messagestore:<Inserted> [mymethod OnInserted]
         $client bus subscribe $self omemo:<SessionReady> \
             [mymethod OnOmemoSessionReady]
-        # A peer's devicelist resolving (to devices or empty) also wakes
+        # A peer's device_list resolving (to devices or empty) also wakes
         # a blocked send: re-running encrypt either warms further, or
         # TERMINAL-fails on an empty list so the message stops hanging.
         $client bus subscribe $self omemo:<DevicelistResolved> \
             [mymethod OnOmemoSessionReady]
-        # omemo's account-level prerequisites (store, own devicelist) may
+        # omemo's account-level prerequisites (store, own device_list) may
         # land either side of the catchup that drives RetryPending, so
         # retry pending OMEMO sends once they do.
         $client bus subscribe $self omemo:<SelfReady> \
@@ -3432,7 +3432,7 @@ snit::type taco_message {
     # Bus callback for omemo:<SessionReady>/<DevicelistResolved> on
     # $peerJid. Retries pending OMEMO sends to $peerJid still parked off
     # the wire: re-running encrypt either succeeds, stays pending (still
-    # warming), or TERMINAL-fails (empty devicelist).
+    # warming), or TERMINAL-fails (empty device_list).
     method OnOmemoSessionReady {args} {
         array set opts $args
         set peerJid $opts(-jid)
@@ -3444,7 +3444,7 @@ snit::type taco_message {
     }
 
     # Called via bus when omemo's account-level state (store + own
-    # devicelist) is ready. Unlike OnOmemoSessionReady this isn't tied
+    # device_list) is ready. Unlike OnOmemoSessionReady this isn't tied
     # to one peer: retry every pending OMEMO send that never reached the
     # wire, since they were all blocked on the same account prerequisite.
     method OnOmemoSelfReady {args} {
@@ -3488,8 +3488,8 @@ snit::type taco_message {
     }
 
     # Retry a still-pending message. Uses BuildMessageStanza so OMEMO
-    # chats get re-encrypted against the current devicelist (the
-    # devicelist may have changed since the original send; replaying a
+    # chats get re-encrypted against the current device_list (the
+    # device_list may have changed since the original send; replaying a
     # stored stanza would either leak cleartext or send to a
     # stale recipient set). Honors the row's stamped `encryption` —
     # automatic retries never downgrade an OMEMO message to plaintext
@@ -3727,8 +3727,8 @@ snit::type taco_message {
             -timestamp $ts -server_status failed -fail_reason $reason
     }
 
-    # rawxml -chat $chatJid -timestamp $ts -command $cb
-    tackymethod rawxml {args} {
+    # raw_xml -chat $chatJid -timestamp $ts -command $cb
+    tackymethod raw_xml {args} {
         array set opts $args
         set row [$messagestore rowAt $opts(-chat) $opts(-timestamp)]
         expr {$row eq "" ? "" : [dict get $row raw_xml]}
@@ -4095,8 +4095,8 @@ snit::type taco_message {
         $self SetReactions $opts(-chat) $targetTs $current
     }
 
-    # react_clear -chat $chatJid -timestamp $targetTs — drop all our reactions.
-    tackymethod react_clear {args} {
+    # clear_reactions -chat $chatJid -timestamp $targetTs — drop all our reactions.
+    tackymethod clear_reactions {args} {
         array set opts $args
         $self SetReactions $opts(-chat) $opts(-timestamp) {}
     }

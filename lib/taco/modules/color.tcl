@@ -16,11 +16,11 @@
 # are for Tacky's own modules.
 #
 # Tacky API:
-#     tacky color for -text $text ?-saturation S? ?-lightness L?
-#     tacky color for -jid $jid ...          the JID prepared (§6.2): bare,
+#     tacky color of -text $text ?-saturation S? ?-lightness L?
+#     tacky color of -jid $jid ...          the JID prepared (§6.2): bare,
 #                                            localpart and domain lowercased,
 #                                            a bookmark's ?join dropped
-#     tacky color for -nick $nick ...        the nick as it is
+#     tacky color of -nick $nick ...        the nick as it is
 #         Returns a dict: text (what was hashed), angle (degrees, double),
 #         hex (#rrggbb), rgb (three ints 0-255).
 #     tacky color batch -texts {t ...} ?-jids {j ...}? ?-nicks {n ...}? ?-saturation S? ?-lightness L?
@@ -218,7 +218,7 @@ snit::type taco_color {
         return [list $s $l]
     }
 
-    tackymethod for {args} {
+    tackymethod of {args} {
         set text [TextOf {*}$args]
         lassign [Tone {*}$args] s l
         set rgb [color::rgb $text $s $l]

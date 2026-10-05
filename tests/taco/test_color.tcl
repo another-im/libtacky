@@ -99,39 +99,39 @@ test color-prepare-jid-not-a-jid {text that is no JID is hashed as it is} -body 
 
 set color_env [tacky_env -mock none]
 
-test color-for-text {`color for -text` returns the text, the angle, hex and bytes} {*}$color_env -body {
-    set d [tacky color for -text Romeo]
+test color-of-text {`color of -text` returns the text, the angle, hex and bytes} {*}$color_env -body {
+    set d [tacky color of -text Romeo]
     list [dict get $d text] [format %.6f [dict get $d angle]] [dict get $d hex] [dict get $d rgb]
 } -result {Romeo 327.255249 #dd00af {221 0 175}}
 
-test color-for-jid {`-jid` hashes the prepared JID and reports it} {*}$color_env -body {
-    set d [tacky color for -jid Juliet@Capulet.LIT/balcony]
+test color-of-jid {`-jid` hashes the prepared JID and reports it} {*}$color_env -body {
+    set d [tacky color of -jid Juliet@Capulet.LIT/balcony]
     list [dict get $d text] [dict get $d hex] \
         [expr {[dict get $d hex] eq [color::hex juliet@capulet.lit]}]
 } -result {juliet@capulet.lit #008392 1}
 
-test color-for-nick {`-nick` hashes the nick as it is, case kept} {*}$color_env -body {
-    list [dict get [tacky color for -nick Romeo] hex] \
-         [dict get [tacky color for -nick romeo] hex]
+test color-of-nick {`-nick` hashes the nick as it is, case kept} {*}$color_env -body {
+    list [dict get [tacky color of -nick Romeo] hex] \
+         [dict get [tacky color of -nick romeo] hex]
 } -result {{#dd00af} #ab34ff}
 
-test color-for-tone {`-saturation` and `-lightness` shape the colour} {*}$color_env -body {
-    dict get [tacky color for -text Romeo -saturation 60 -lightness 70] hex
+test color-of-tone {`-saturation` and `-lightness` shape the colour} {*}$color_env -body {
+    dict get [tacky color of -text Romeo -saturation 60 -lightness 70] hex
 } -result #e093c6
 
-test color-for-needs-one-text {none or two of -text/-jid/-nick is an error} {*}$color_env -body {
+test color-of-needs-one-text {none or two of -text/-jid/-nick is an error} {*}$color_env -body {
     list [catch {tacky color for} e1] $e1 \
-         [catch {tacky color for -text a -jid b@c} e2] $e2
+         [catch {tacky color of -text a -jid b@c} e2] $e2
 } -result {1 {color: exactly one of -text, -jid or -nick is required} 1 {color: exactly one of -text, -jid or -nick is required}}
 
-test color-for-bad-tone {a tone outside 0-100 is refused} {*}$color_env -body {
-    catch {tacky color for -text a -lightness 120} e
+test color-of-bad-tone {a tone outside 0-100 is refused} {*}$color_env -body {
+    catch {tacky color of -text a -lightness 120} e
     set e
 } -result {color: -lightness must be a number from 0 to 100, not "120"}
 
-test color-for-command {the result reaches -command} {*}$color_env -body {
+test color-of-command {the result reaches -command} {*}$color_env -body {
     set ::color_got ""
-    tacky color for -text Romeo -command {apply {{d} {set ::color_got [dict get $d hex]}}}
+    tacky color of -text Romeo -command {apply {{d} {set ::color_got [dict get $d hex]}}}
     set ::color_got
 } -result #dd00af
 

@@ -275,26 +275,26 @@ test bookmarks-notification-default-unspecified {no extensions at all resolves t
     {*}$bookmarks_common \
     -body {
         bm_insert room@muc.example.com name "Room"
-        c bookmarks notification_get -jid room@muc.example.com
+        c bookmarks get_notification -jid room@muc.example.com
     } -result unspecified
 
-test bookmarks-notification-set-then-get {notification_set is visible to notification_get} \
+test bookmarks-notification-set-then-get {set_notification is visible to get_notification} \
     {*}$bookmarks_common \
     -body {
         bm_insert room@muc.example.com name "Room"
-        c bookmarks notification_set -jid room@muc.example.com -value always
-        c bookmarks notification_get -jid room@muc.example.com
+        c bookmarks set_notification -jid room@muc.example.com -value always
+        c bookmarks get_notification -jid room@muc.example.com
     } -result always
 
 test bookmarks-notification-specificity {a setting for this client's own identity (client/pc) wins over the account-wide one, and another client kind reads the account-wide one} \
     {*}$bookmarks_common \
     -body {
         bm_insert room@muc.example.com name "Room"
-        c bookmarks notification_set -jid room@muc.example.com -value never
-        c bookmarks notification_set -jid room@muc.example.com \
+        c bookmarks set_notification -jid room@muc.example.com -value never
+        c bookmarks set_notification -jid room@muc.example.com \
             -category client -type pc -value always
-        list [c bookmarks notification_get -jid room@muc.example.com] \
-            [c bookmarks notification_get -jid room@muc.example.com \
+        list [c bookmarks get_notification -jid room@muc.example.com] \
+            [c bookmarks get_notification -jid room@muc.example.com \
                 -category client -type phone]
     } -result {always never}
 
@@ -321,9 +321,9 @@ test bookmarks-notification-get-reads-the-reading-clients-identity \
                 }
             }
         }]
-        list [c bookmarks notification_get -jid room@muc.example.com] \
-            [c bookmarks notification_get -jid room@muc.example.com -category client -type phone] \
-            [c bookmarks notification_get -jid room@muc.example.com -category gateway]
+        list [c bookmarks get_notification -jid room@muc.example.com] \
+            [c bookmarks get_notification -jid room@muc.example.com -category client -type phone] \
+            [c bookmarks get_notification -jid room@muc.example.com -category gateway]
     } -result {on-mention never always}
 
 proc bm_feed_notify {args} {
@@ -350,8 +350,8 @@ test bookmarks-notification-alpha1-conference-text-reads-as-unscoped \
     {*}$bookmarks_common \
     -body {
         bm_feed_notify never {-identity-category conference -identity-type text}
-        list [c bookmarks notification_get -jid room@muc.example.com] \
-            [c bookmarks notification_get -jid room@muc.example.com \
+        list [c bookmarks get_notification -jid room@muc.example.com] \
+            [c bookmarks get_notification -jid room@muc.example.com \
                 -category client -type phone]
     } -result {never never}
 
@@ -361,21 +361,21 @@ test bookmarks-notification-alpha1-setting-yields-to-unscoped-and-is-replaced \
     -body {
         bm_feed_notify never {-identity-category conference -identity-type text} \
             always {}
-        set before [c bookmarks notification_get -jid room@muc.example.com]
-        c bookmarks notification_set -jid room@muc.example.com -value on-mention
+        set before [c bookmarks get_notification -jid room@muc.example.com]
+        c bookmarks set_notification -jid room@muc.example.com -value on-mention
         set iq [lindex [c.conn get_written] end]
         set notify [lindex [xsearch $iq pubsub publish item conference extensions notify \
             -ns urn:xmpp:notification-settings:1] 0]
         list $before [lmap ch [dict get $notify children] { dict get $ch tag }] \
-            [c bookmarks notification_get -jid room@muc.example.com]
+            [c bookmarks get_notification -jid room@muc.example.com]
     } -result {always on-mention on-mention}
 
 test bookmarks-notification-type-needs-category \
-    {notification_set refuses -type without -category (XEP-0492)} \
+    {set_notification refuses -type without -category (XEP-0492)} \
     {*}$bookmarks_common \
     -body {
         bm_insert room@muc.example.com name "Room"
-        catch {c bookmarks notification_set -jid room@muc.example.com -type pc -value never} err
+        catch {c bookmarks set_notification -jid room@muc.example.com -type pc -value never} err
         set err
     } -match glob -result {*-type needs -category*}
 
@@ -404,7 +404,7 @@ test bookmarks-notification-set-keeps-advanced \
             }
         }]
         c.conn clear
-        c bookmarks notification_set -jid room@muc.example.com -value on-mention
+        c bookmarks set_notification -jid room@muc.example.com -value on-mention
         set iq [lindex [c.conn get_written] end]
         set notify [lindex [xsearch $iq pubsub publish item conference extensions notify \
             -ns urn:xmpp:notification-settings:1] 0]
@@ -416,17 +416,17 @@ test bookmarks-notification-unspecified-clears {setting back to unspecified remo
     {*}$bookmarks_common \
     -body {
         bm_insert room@muc.example.com name "Room"
-        c bookmarks notification_set -jid room@muc.example.com -value always
-        c bookmarks notification_set -jid room@muc.example.com -value unspecified
-        c bookmarks notification_get -jid room@muc.example.com
+        c bookmarks set_notification -jid room@muc.example.com -value always
+        c bookmarks set_notification -jid room@muc.example.com -value unspecified
+        c bookmarks get_notification -jid room@muc.example.com
     } -result unspecified
 
-test bookmarks-notification-wire-shape {notification_set republishes urn:xmpp:notification-settings:1 inside extensions} \
+test bookmarks-notification-wire-shape {set_notification republishes urn:xmpp:notification-settings:1 inside extensions} \
     {*}$bookmarks_common \
     -body {
         bm_insert room@muc.example.com name "Room"
         c.conn clear
-        c bookmarks notification_set -jid room@muc.example.com -value on-mention
+        c bookmarks set_notification -jid room@muc.example.com -value on-mention
         set iq [lindex [c.conn get_written] end]
         set conf [lindex [xsearch $iq pubsub publish item conference] 0]
         set setting [lindex [xsearch $conf extensions notify \
@@ -434,12 +434,12 @@ test bookmarks-notification-wire-shape {notification_set republishes urn:xmpp:no
         list [expr {$setting ne ""}] [dict get $setting attrs]
     } -result {1 {}}
 
-test bookmarks-notification-scoped-wire-shape {a scoped notification_set writes the client identity it names} \
+test bookmarks-notification-scoped-wire-shape {a scoped set_notification writes the client identity it names} \
     {*}$bookmarks_common \
     -body {
         bm_insert room@muc.example.com name "Room"
         c.conn clear
-        c bookmarks notification_set -jid room@muc.example.com \
+        c bookmarks set_notification -jid room@muc.example.com \
             -category client -type phone -value never
         set iq [lindex [c.conn get_written] end]
         set setting [lindex [xsearch $iq pubsub publish item conference extensions notify \
@@ -449,7 +449,7 @@ test bookmarks-notification-scoped-wire-shape {a scoped notification_set writes 
     } -result {client phone}
 
 test bookmarks-notification-preserves-foreign-extensions \
-    {notification_set keeps another client's unrelated extensions element} \
+    {set_notification keeps another client's unrelated extensions element} \
     {*}$bookmarks_common \
     -body {
         c configure -jid user@test.example.com/res
@@ -469,7 +469,7 @@ test bookmarks-notification-preserves-foreign-extensions \
             }
         }]
         c.conn clear
-        c bookmarks notification_set -jid room@muc.example.com -value never
+        c bookmarks set_notification -jid room@muc.example.com -value never
         set iq [lindex [c.conn get_written] end]
         set conf [lindex [xsearch $iq pubsub publish item conference] 0]
         list [llength [xsearch $conf extensions pinned -ns urn:example:pinning]] \

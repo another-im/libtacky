@@ -105,12 +105,12 @@ test push-mute-a-room-xep0492-always-stays-off-the-lists \
     {a bookmarked room nobody set a policy for here, whose XEP-0492 setting says always, is not sent as mentions-only (this device alerts on all of it), while one set to never or left unspecified still is; a local policy wins over the bookmark} \
     {*}$mute_common -body {
         $::_client bookmarks item -jid always@conf.example.com -nick bob
-        $::_client bookmarks notification_set -jid always@conf.example.com -value always
+        $::_client bookmarks set_notification -jid always@conf.example.com -value always
         $::_client bookmarks item -jid never@conf.example.com -nick bob
-        $::_client bookmarks notification_set -jid never@conf.example.com -value never
+        $::_client bookmarks set_notification -jid never@conf.example.com -value never
         $::_client bookmarks item -jid plain@conf.example.com -nick bob
         $::_client bookmarks item -jid mine@conf.example.com -nick bob
-        $::_client bookmarks notification_set -jid mine@conf.example.com -value always
+        $::_client bookmarks set_notification -jid mine@conf.example.com -value always
         $::_client notify set -chat mine@conf.example.com?join -muted 1 -mentions 1
         $::_client conn clear
         fpush_target tok
@@ -172,7 +172,7 @@ test push-mute-xep0492-never-leaves-a-room-on-our-default \
     {a bookmark's XEP-0492 never, with no policy of our own, does not mute the room for push: it stays on the mentions-only list our room default puts it on} \
     {*}$mute_common -body {
         $::_client bookmarks item -jid a@conf.example.com -nick me
-        $::_client bookmarks notification_set -jid a@conf.example.com -value never
+        $::_client bookmarks set_notification -jid a@conf.example.com -value never
         fpush_target fp
         lassign [lindex [mute_enables] end] node fields
         list [mute_field $fields fpushMuted] [mute_field $fields fpushMentionsOnly]
@@ -182,7 +182,7 @@ test push-mute-own-mute-outranks-xep0492-always \
     {a room we muted entirely is on fpushMuted although its bookmark's XEP-0492 setting says always} \
     {*}$mute_common -body {
         $::_client bookmarks item -jid b@conf.example.com -nick me
-        $::_client bookmarks notification_set -jid b@conf.example.com -value always
+        $::_client bookmarks set_notification -jid b@conf.example.com -value always
         $::_client notify set -chat b@conf.example.com?join -muted 1 -mentions 0
         fpush_target fp
         lassign [lindex [mute_enables] end] node fields

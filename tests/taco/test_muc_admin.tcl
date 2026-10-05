@@ -110,13 +110,13 @@ test muc-getlist-no-command-is-quiet {a list answer with no -command set is drop
         }
     } -result {}
 
-# -- config_cancel -------------------------------------------------------------
+# -- cancel_config -------------------------------------------------------------
 
-test muc-config-cancel-sends-cancel-form {config_cancel sends a muc#owner cancel form and passes the reply on} \
+test muc-config-cancel-sends-cancel-form {cancel_config sends a muc#owner cancel form and passes the reply on} \
     {*}$muc_common \
     -body {
         set ::got ""
-        c muc config_cancel -jid room@muc.example.com \
+        c muc cancel_config -jid room@muc.example.com \
             -command [list apply {{st} { set ::got [xsearch $st -get @type] }}]
         set q [muca_req]
         set shape [list [xsearch $q -get @type] \
@@ -127,11 +127,11 @@ test muc-config-cancel-sends-cancel-form {config_cancel sends a muc#owner cancel
 
 # -- registration -------------------------------------------------------------
 
-test muc-register-get-parses-form {register_get asks jabber:iq:register and delivers the parsed form} \
+test muc-register-get-parses-form {get_registration asks jabber:iq:register and delivers the parsed form} \
     {*}$muc_common \
     -body {
         set ::got {}
-        c muc register_get -jid room@muc.example.com \
+        c muc get_registration -jid room@muc.example.com \
             -command [list apply {{f} { set ::got $f }}]
         set ns [xsearch [muca_req] query -get ns]
         muca_answer result {
@@ -155,13 +155,13 @@ test muc-register-get-no-form {a registration answer without a form delivers an 
     {*}$muc_common \
     -body {
         set ::got unset
-        c muc register_get -jid room@muc.example.com \
+        c muc get_registration -jid room@muc.example.com \
             -command [list apply {{f} { set ::got $f }}]
         muca_answer result { j query -ns jabber:iq:register }
         set ::got
     } -result {}
 
-test muc-register-set-submits-form {register_set submits the filled form inside jabber:iq:register} \
+test muc-register-set-submits-form {set_registration submits the filled form inside jabber:iq:register} \
     {*}$muc_common \
     -body {
         set form [dict create type form fields [list \
@@ -169,7 +169,7 @@ test muc-register-set-submits-form {register_set submits the filled form inside 
             [dict create var note type fixed value [list {Pick a nick}]] \
             [dict create var muc#register_roomnick type text-single value [list me]]]]
         set ::got ""
-        c muc register_set -jid room@muc.example.com -form $form \
+        c muc set_registration -jid room@muc.example.com -form $form \
             -command [list apply {{st} { set ::got [xsearch $st -get @type] }}]
         set x [xsearch [muca_req] query -ns jabber:iq:register x -ns jabber:x:data -get node]
         set shape [list [xsearch $x -get @type] \
@@ -269,10 +269,10 @@ test muc-status-not-joined-writes-nothing {status for a room we are not in write
 # Each owner call against a room that refuses it: the refusal reaches
 # -onerror as text, and -command never hears it as a success.
 foreach {call extra} {
-    config_set     {-form {type submit fields {}}}
-    config_cancel  {}
+    set_config     {-form {type submit fields {}}}
+    cancel_config  {}
     create_instant {}
-    register_set   {-form {type submit fields {}}}
+    set_registration   {-form {type submit fields {}}}
     destroy_room   {}
 } {
     test muc-$call-refusal-goes-to-onerror "a refused $call answers -onerror, not -command" \
@@ -358,14 +358,14 @@ test muc-destroy-bare-payload {destroy_room with nothing else sends an empty <de
             [llength [xsearch $q query destroy *]]
     } -result {{} 0}
 
-test muc-config-set-payload {config_set submits the form inside a muc#owner query} \
+test muc-config-set-payload {set_config submits the form inside a muc#owner query} \
     {*}$muc_common \
     -body {
         set form [dict create type submit fields [list \
             [dict create var FORM_TYPE type hidden value [list http://jabber.org/protocol/muc#roomconfig]] \
             [dict create var muc#roomconfig_roomname type text-single value [list Lobby]] \
             [dict create var muc#roomconfig_membersonly type boolean value [list 1]]]]
-        c muc config_set -jid room@muc.example.com -form $form
+        c muc set_config -jid room@muc.example.com -form $form
         set q [muca_req]
         list [xsearch $q -get @type] \
             [xsearch $q query -ns http://jabber.org/protocol/muc#owner x -ns jabber:x:data -get @type] \

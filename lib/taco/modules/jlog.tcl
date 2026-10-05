@@ -182,7 +182,7 @@ snit::type jlog_type {
         array set opts {-obj "" -level "" -text "" -acc ""}
         array set opts $args
         $self CheckLevel $opts(-level)
-        # getlevel and --debug-level both hand out "none", so a caller piping a
+        # get_level and --debug-level both hand out "none", so a caller piping a
         # configured level through lands here asking for no output.
         if {$opts(-level) eq "none"} {
             return
@@ -195,7 +195,7 @@ snit::type jlog_type {
             -obj $opts(-obj) -acc $opts(-acc)
     }
 
-    method setlevel {args} {
+    method set_level {args} {
         array set opts {-obj "" -level ""}
         array set opts $args
         if {$opts(-obj) eq ""} {
@@ -206,7 +206,7 @@ snit::type jlog_type {
         return
     }
 
-    method getlevel {args} {
+    method get_level {args} {
         array set opts {-obj ""}
         array set opts $args
         if {$opts(-obj) eq ""} {
@@ -218,7 +218,7 @@ snit::type jlog_type {
     # An empty path sends records back to stderr. The writer holds the file
     # open only for the length of a record, so rotation needs no coordination
     # and a host may truncate underneath us; the next record recreates it.
-    method setfile {args} {
+    method set_file {args} {
         array set opts {-path ""}
         array set opts $args
         set logfile $opts(-path)
@@ -235,8 +235,8 @@ snit::type jlog_type {
         return
     }
 
-    # setfile by boolean. The directory is ours here, so it can be restricted.
-    method setenabled {args} {
+    # set_file by boolean. The directory is ours here, so it can be restricted.
+    method set_enabled {args} {
         array set opts {-enabled 0 -dir ""}
         array set opts $args
         if {![string is boolean -strict $opts(-enabled)]} {
@@ -247,12 +247,12 @@ snit::type jlog_type {
                 error "cannot write a log file: no directory configured"
             }
             appdirs_mkprivate $opts(-dir)
-            return [$self setfile -path [file join $opts(-dir) tacky.log]]
+            return [$self set_file -path [file join $opts(-dir) tacky.log]]
         }
-        return [$self setfile -path ""]
+        return [$self set_file -path ""]
     }
 
-    method getfile {args} {
+    method get_file {args} {
         return $logfile
     }
 
@@ -260,7 +260,7 @@ snit::type jlog_type {
     # the file and the generation rotation left in <path>.1 hold together,
     # read from at most the last -bytes bytes of the two, so a file just
     # rotated still shows what came before. -fallback is the file to read
-    # when no log is being written (the one setenabled would write), so a
+    # when no log is being written (the one set_enabled would write), so a
     # log switched off can still be looked at. The text is the file's as
     # written: secrets never reach it (FormatLine redacts a stanza's, and
     # nothing logs one in clear), so reading it hands out nothing more.
@@ -340,7 +340,7 @@ snit::type jlog_type {
     }
 
     # Omitting -source drives every native logger.
-    method setnativelevel {args} {
+    method set_native_level {args} {
         array set opts {-source "" -level none}
         array set opts $args
         $self CheckLevel $opts(-level)
@@ -385,13 +385,13 @@ snit::type jlog_type {
         array set opts $args
         foreach src [$self NativeSources $opts(-source)] {
             if {$nativelevel($src) ne "none"} {
-                $self setnativelevel -source $src -level $nativelevel($src)
+                $self set_native_level -source $src -level $nativelevel($src)
             }
         }
         return
     }
 
-    method getnativelevel {args} {
+    method get_native_level {args} {
         array set opts {-source ""}
         array set opts $args
         if {$opts(-source) eq ""} {
@@ -412,7 +412,7 @@ snit::type jlog_type {
         return [list $source]
     }
 
-    # Only the file: setfile's directory may be anywhere the caller named, and
+    # Only the file: set_file's directory may be anywhere the caller named, and
     # 0700 on a shared /tmp would be vandalism.
     method MakePrivate {file} {
         catch {
@@ -554,7 +554,7 @@ snit::type jlog_type {
         }
         # Absent flag, not "go to stderr": leave the installed sink alone.
         if {$o(-debug-file) ne ""} {
-            $self setfile -path $o(-debug-file)
+            $self set_file -path $o(-debug-file)
         }
         foreach {opt src} {
             -libdatachannel-debug-level libdatachannel
@@ -563,7 +563,7 @@ snit::type jlog_type {
             -webrtc-debug-level         webrtc
         } {
             if {$o($opt) ne ""} {
-                $self setnativelevel -source $src -level $o($opt)
+                $self set_native_level -source $src -level $o($opt)
             }
         }
     }
@@ -581,16 +581,16 @@ snit::type taco_log {
     option -cache-dir -default "" -readonly yes
 
     tackymethod write {args} { jlog write {*}$args }
-    tackymethod setlevel {args} { jlog setlevel {*}$args }
-    tackymethod getlevel {args} { jlog getlevel {*}$args }
-    tackymethod setnativelevel {args} { jlog setnativelevel {*}$args }
-    tackymethod getnativelevel {args} { jlog getnativelevel {*}$args }
-    tackymethod setfile {args} { jlog setfile {*}$args }
+    tackymethod set_level {args} { jlog set_level {*}$args }
+    tackymethod get_level {args} { jlog get_level {*}$args }
+    tackymethod set_native_level {args} { jlog set_native_level {*}$args }
+    tackymethod get_native_level {args} { jlog get_native_level {*}$args }
+    tackymethod set_file {args} { jlog set_file {*}$args }
     # Ours last: the directory is not the caller's to name.
-    tackymethod setenabled {args} {
-        jlog setenabled {*}$args -dir $options(-cache-dir)
+    tackymethod set_enabled {args} {
+        jlog set_enabled {*}$args -dir $options(-cache-dir)
     }
-    tackymethod getfile {args} { jlog getfile {*}$args }
+    tackymethod get_file {args} { jlog get_file {*}$args }
     # Ours last too: a host reads the log, never a file it names.
     tackymethod read {args} {
         jlog read {*}$args -fallback [expr {$options(-cache-dir) eq "" ? ""

@@ -110,7 +110,7 @@ snit::type taco_mam {
             if {$cacheKey ne ""} {
                 lappend ffArgs -to $cacheKey
             }
-            $self formfields {*}$ffArgs
+            $self form_fields {*}$ffArgs
         } else {
             $self SendQuery $queryId $opts
         }
@@ -137,7 +137,7 @@ snit::type taco_mam {
         if {$toJid ne ""} {
             lappend ffArgs -to $toJid
         }
-        $self formfields {*}$ffArgs
+        $self form_fields {*}$ffArgs
     }
 
     # fulltextVar ?target?
@@ -170,7 +170,7 @@ snit::type taco_mam {
         if {$target ne ""} {
             lappend ffArgs -to $target
         }
-        $self formfields {*}$ffArgs
+        $self form_fields {*}$ffArgs
     }
 
     method OnSupportedFields {target callback fields} {
@@ -406,12 +406,12 @@ snit::type taco_mam {
             end_id $endId end_timestamp $endTs]
     }
 
-    # formfields ?-to jid? -command cmd
+    # form_fields ?-to jid? -command cmd
     # Queries the MAM archive for supported query filter fields.
     # Callback receives a list of field var names
     # (e.g. {with start end {{urn:xmpp:fulltext:0}fulltext}}).
     # On error, callback receives empty list.
-    method formfields {args} {
+    method form_fields {args} {
         set defaults [dict create -to "" -command ""]
         set opts [dict merge $defaults $args]
 

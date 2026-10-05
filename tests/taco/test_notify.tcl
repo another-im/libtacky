@@ -279,13 +279,13 @@ test notify-set-keeps-untouched-field {setting one field leaves the other alone}
         list [dict get $p muted] [dict get $p mentions]
     } -result {0 0}
 
-# -- a room's XEP-0492 setting (bookmarks notification_get) -------------------
+# -- a room's XEP-0492 setting (bookmarks get_notification) -------------------
 
 test notify-room-xep0492-always-alerts-on-ordinary-traffic \
     {a room with no local policy follows its bookmark's XEP-0492 always: ordinary traffic alerts} \
     {*}$notify_common -body {
         notify_join room@conf.example.com me
-        $::_client bookmarks notification_set -jid room@conf.example.com -value always
+        $::_client bookmarks set_notification -jid room@conf.example.com -value always
         notify_room_message room@conf.example.com bob "good morning all"
         notify_jids
     } -result {room@conf.example.com?join}
@@ -294,7 +294,7 @@ test notify-room-xep0492-never-silences-a-mention \
     {XEP-0492 never on the bookmark silences even a nick match} \
     {*}$notify_common -body {
         notify_join room@conf.example.com me
-        $::_client bookmarks notification_set -jid room@conf.example.com -value never
+        $::_client bookmarks set_notification -jid room@conf.example.com -value never
         notify_room_message room@conf.example.com bob "me: hello"
         notify_jids
     } -result {}
@@ -303,7 +303,7 @@ test notify-room-xep0492-for-another-client-kind-does-not-apply \
     {a XEP-0492 setting scoped to client/phone is not this pc client's: the room keeps its default} \
     {*}$notify_common -body {
         notify_join room@conf.example.com me
-        $::_client bookmarks notification_set -jid room@conf.example.com \
+        $::_client bookmarks set_notification -jid room@conf.example.com \
             -category client -type phone -value always
         notify_room_message room@conf.example.com bob "good morning all"
         notify_room_message room@conf.example.com bob "me: there?" r2
@@ -314,7 +314,7 @@ test notify-room-local-policy-wins-over-xep0492 \
     {a policy set here for the room outranks its bookmark's XEP-0492 setting} \
     {*}$notify_common -body {
         notify_join room@conf.example.com me
-        $::_client bookmarks notification_set -jid room@conf.example.com -value never
+        $::_client bookmarks set_notification -jid room@conf.example.com -value never
         tacky notify set -acc $acc -chat room@conf.example.com?join -muted 0
         notify_room_message room@conf.example.com bob "good morning all"
         notify_jids
@@ -342,7 +342,7 @@ test notify-room-own-mute-outranks-xep0492-always \
     {a room we muted outranks its bookmark's XEP-0492 always: notify get says muted and ordinary traffic does not alert} \
     {*}$notify_common -body {
         notify_join room@conf.example.com me
-        $::_client bookmarks notification_set -jid room@conf.example.com -value always
+        $::_client bookmarks set_notification -jid room@conf.example.com -value always
         tacky notify set -acc $acc -chat room@conf.example.com?join -muted 1 -mentions 0
         notify_room_message room@conf.example.com bob "good morning all"
         list [notify_policy room@conf.example.com] [notify_jids]
@@ -351,7 +351,7 @@ test notify-room-own-mute-outranks-xep0492-always \
 test notify-room-xep0492-never-silences-a-fetched-message \
     {with no policy of our own a bookmark's XEP-0492 never governs: notify get says muted without mentions, and a fetched message does not alert} \
     {*}$notify_common -body {
-        $::_client bookmarks notification_set -jid room@conf.example.com -value never
+        $::_client bookmarks set_notification -jid room@conf.example.com -value never
         notify_room_backlog room@conf.example.com bob "me: while you were out"
         list [notify_policy room@conf.example.com] [notify_jids]
     } -result {{1 0} {}}
@@ -360,7 +360,7 @@ test notify-room-xep0492-always-is-shown-unmuted \
     {with no policy of our own a bookmark's XEP-0492 always governs: notify get says unmuted, and every message alerts, live or fetched} \
     {*}$notify_common -body {
         notify_join room@conf.example.com me
-        $::_client bookmarks notification_set -jid room@conf.example.com -value always
+        $::_client bookmarks set_notification -jid room@conf.example.com -value always
         notify_room_message room@conf.example.com bob "good morning all"
         notify_room_backlog room@conf.example.com carol "anyone?"
         list [notify_policy room@conf.example.com] [notify_jids]
@@ -379,7 +379,7 @@ test notify-chatlist-row-follows-xep0492 \
     {a bookmarked room with no policy of our own shows its XEP-0492 setting in its chat-list row} \
     {*}$notify_common -body {
         $::_client bookmarks item -jid room@conf.example.com -nick me
-        $::_client bookmarks notification_set -jid room@conf.example.com -value always
+        $::_client bookmarks set_notification -jid room@conf.example.com -value always
         foreach row [$::_client chatlist get] {
             if {[dict get $row jid] ne "room@conf.example.com?join"} continue
             return [list [dict get $row muted] [dict get $row notify]]

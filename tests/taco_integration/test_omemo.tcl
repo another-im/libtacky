@@ -35,7 +35,7 @@
 #
 # Wires a `test@example.local` account against the containerised omemo-bot
 # (`bot@example.local`, decrypt+echo) running alongside Prosody. The
-# bot is started by with_bot.sh - it publishes its devicelist and bundle
+# bot is started by with_bot.sh - it publishes its device_list and bundle
 # to PEP via slixmpp-omemo before signalling ready, so prepare_chat()
 # from our side resolves on the first round-trip.
 
@@ -82,7 +82,7 @@ namespace eval ::test::omemo_int {
     }
 
     # Register the account and wait for the stream to come up + initial MAM
-    # catchup. Stops short of warming OMEMO, so the bot's devicelist is
+    # catchup. Stops short of warming OMEMO, so the bot's device_list is
     # NOT cached (the bot isn't in our roster, so no PEP +notify warms
     # it either). The cold-send test relies on this.
     proc coldSetup {} {
@@ -98,7 +98,7 @@ namespace eval ::test::omemo_int {
     }
 
     # Post-tacky setup shared by most tests: coldSetup, then warm OMEMO
-    # state against the bot (devicelist + bundles cached) so the first
+    # state against the bot (device_list + bundles cached) so the first
     # encrypt is a hot path. Re-invoked from the persistence test, which
     # tears down and re-creates tacky mid-body.
     proc extraSetup {} {
@@ -180,7 +180,7 @@ namespace eval ::test::omemo_int {
     # own devices too, so a send with every bot device blocked would still
     # find recipients among those ghosts. Block them, so "no usable
     # recipients" means what the test says: the bot's trust. The list is the
-    # union of trust rows and the published devicelist, so it also carries
+    # union of trust rows and the published device_list, so it also carries
     # ids with no key at all (an id whose bundle never arrived): those are
     # no recipient and have no trust row to flip, and `omemo trust` refuses
     # them (TRUST_NO_DEVICE). Our own current device is listed with the
@@ -315,7 +315,7 @@ namespace eval ::test::omemo_int {
         } -result {hello bot}
 
     # 1b. Cold-cache optimistic send: no prepare_chat warming. The first
-    # send finds no cached devicelist, so encrypt throws NOT_READY and
+    # send finds no cached device_list, so encrypt throws NOT_READY and
     # the row is persisted pending (not on the wire). Warming runs in the
     # background; <SessionReady> drives the retry; the bot decrypts and
     # echoes back. Proves the outbox queue->auto-deliver path end to end.

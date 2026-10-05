@@ -14,13 +14,13 @@
 # tacky muc role -acc $jid -jid $room -nick $nick -role $role ?-reason $text? ?-command $cb?
 # tacky muc affiliation -acc $jid -jid $room -target $bareJid -affiliation $a ?-reason $t? ?-nick $n? ?-command $cb?
 # tacky muc get_list -acc $jid -jid $room -what $what ?-command $cb? ?-onerror $ecb?
-# tacky muc config_get -acc $jid -jid $room ?-command $cb? ?-onerror $ecb?   ;# cb gets a form dict
-# tacky muc config_set -acc $jid -jid $room -form $formDict ?-command $cb? ?-onerror $ecb?
-# tacky muc config_cancel -acc $jid -jid $room ?-command $cb? ?-onerror $ecb?
+# tacky muc get_config -acc $jid -jid $room ?-command $cb? ?-onerror $ecb?   ;# cb gets a form dict
+# tacky muc set_config -acc $jid -jid $room -form $formDict ?-command $cb? ?-onerror $ecb?
+# tacky muc cancel_config -acc $jid -jid $room ?-command $cb? ?-onerror $ecb?
 # tacky muc create_instant -acc $jid -jid $room ?-command $cb? ?-onerror $ecb?
 # tacky muc destroy_room -acc $jid -jid $room ?-altRoom $jid? ?-reason $t? ?-password $pw? ?-command $cb?
-# tacky muc register_get -acc $jid -jid $room ?-command $cb? ?-onerror $ecb? ;# cb gets a form dict
-# tacky muc register_set -acc $jid -jid $room -form $formDict ?-command $cb? ?-onerror $ecb?
+# tacky muc get_registration -acc $jid -jid $room ?-command $cb? ?-onerror $ecb? ;# cb gets a form dict
+# tacky muc set_registration -acc $jid -jid $room -form $formDict ?-command $cb? ?-onerror $ecb?
 # tacky muc discover_rooms -acc $jid -jid $serviceJid ?-command $cb? ?-onerror $ecb?
 # tacky muc reserved_nick -acc $jid -jid $room ?-command $cb?
 # tacky muc set_avatar -acc $jid -jid $room ?-data $bytes? ?-type $mime? ?-command $cb? ?-onerror $ecb?
@@ -31,7 +31,7 @@
 # tacky muc my_nick -acc $jid -jid $room
 # tacky muc my_role -acc $jid -jid $room
 # tacky muc my_affiliation -acc $jid -jid $room
-# tacky muc have_voice -acc $jid -jid $room
+# tacky muc has_voice -acc $jid -jid $room
 # tacky muc is_joined -acc $jid -jid $room
 # tacky muc rooms -acc $jid
 # tacky muc room_info -acc $jid -jid $room      ;# MucRoomInfo: the room's disco#info
@@ -947,7 +947,7 @@ snit::type taco_muc {
             $self CreateFailed $room $done "room already exists" 1
             return
         }
-        $self config_get -jid $room \
+        $self get_config -jid $room \
             -command [mymethod OnCreateForm $room $config $done] \
             -onerror [mymethod OnCreateNoForm $room $done]
     }
@@ -1318,7 +1318,7 @@ snit::type taco_muc {
     # Room configuration (muc#owner)
     # =====================================================================
 
-    method config_get {args} {
+    method get_config {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
 
@@ -1327,7 +1327,7 @@ snit::type taco_muc {
             -payload [j query -ns http://jabber.org/protocol/muc#owner]
     }
 
-    method config_set {args} {
+    method set_config {args} {
         array set opts {-form "" -command "" -onerror ""}
         array set opts $args
 
@@ -1338,7 +1338,7 @@ snit::type taco_muc {
             }]
     }
 
-    method config_cancel {args} {
+    method cancel_config {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
 
@@ -1460,7 +1460,7 @@ snit::type taco_muc {
     # Registration (jabber:iq:register)
     # =====================================================================
 
-    method register_get {args} {
+    method get_registration {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
 
@@ -1469,7 +1469,7 @@ snit::type taco_muc {
             -payload [j query -ns jabber:iq:register]
     }
 
-    method register_set {args} {
+    method set_registration {args} {
         array set opts {-form "" -command "" -onerror ""}
         array set opts $args
 
@@ -1589,7 +1589,7 @@ snit::type taco_muc {
         $self MyOccupantField [jid norm [dict get $args -jid]] affiliation
     }
 
-    tackymethod have_voice {args} {
+    tackymethod has_voice {args} {
         set role [$self MyOccupantField [jid norm [dict get $args -jid]] role]
         expr {$role ne "" && $role ni {visitor none}}
     }

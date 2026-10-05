@@ -90,7 +90,7 @@ Modules, methods, events, types, fields and arguments are sorted by name (the sc
   - [`CertificateTrust`](#type-certificatetrust) (object)
   - [`ChatEntry`](#type-chatentry) (object)
   - [`Client`](#type-client) (object)
-  - [`ColorForReply`](#type-colorforreply) (object)
+  - [`ColorOfReply`](#type-colorofreply) (object)
   - [`ConnState`](#type-connstate) (enum)
   - [`ContentCategory`](#type-contentcategory) (enum)
   - [`DataForm`](#type-dataform) (object)
@@ -1299,7 +1299,7 @@ XEP-0402 bookmarks (XEP-0048 in private XML storage where the server has no PEP 
 
 - Scope: `account`
 - Tcl: `lib/taco/modules/bookmarks.tcl`
-- Methods: [`autojoin`](#bookmarksautojoin), [`compat`](#bookmarkscompat), [`default_nick`](#bookmarksdefault_nick), [`force_join`](#bookmarksforce_join), [`get`](#bookmarksget), [`item`](#bookmarksitem), [`leave`](#bookmarksleave), [`nick`](#bookmarksnick), [`notification_get`](#bookmarksnotification_get), [`notification_set`](#bookmarksnotification_set), [`pin`](#bookmarkspin), [`remove`](#bookmarksremove), [`request`](#bookmarksrequest), [`set_nick_all`](#bookmarksset_nick_all), [`storage`](#bookmarksstorage)
+- Methods: [`autojoin`](#bookmarksautojoin), [`compat`](#bookmarkscompat), [`default_nick`](#bookmarksdefault_nick), [`force_join`](#bookmarksforce_join), [`get`](#bookmarksget), [`get_notification`](#bookmarksget_notification), [`item`](#bookmarksitem), [`leave`](#bookmarksleave), [`nick`](#bookmarksnick), [`pin`](#bookmarkspin), [`remove`](#bookmarksremove), [`request`](#bookmarksrequest), [`set_nick_all`](#bookmarksset_nick_all), [`set_notification`](#bookmarksset_notification), [`storage`](#bookmarksstorage)
 - Events: [`Changed`](#bookmarks-event-changed), [`RoomState`](#bookmarks-event-roomstate)
 
 #### `bookmarks.autojoin`
@@ -1372,6 +1372,24 @@ Every bookmark from the store, with its room state.
 |---|---|---|---|
 | `acc` | `jid` | yes | The account's bare JID. |
 
+#### `bookmarks.get_notification`
+
+A room's XEP-0492 notification setting as a client of one disco identity applies it: always, on-mention, never or unspecified.
+
+- Kind: request
+- Reply: `string`
+- Since: 0.18.0-alpha1
+- Hosts: none
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `acc` | `jid` | yes | The account's bare JID. |
+| `category` | `string` | no | The reading client's disco identity category; this client's own (`client`) when left out. |
+| `jid` | `jid` | yes | The room's JID. |
+| `type` | `string` | no | The reading client's disco identity type (with category); this client's own (`pc`, `phone`, ... from -client-form) when category is left out too. |
+
+Notes: Before 1.0.0-beta2 category and type defaulted to the room's identity, conference/text, which is not what XEP-0492's selectors name.
+
 #### `bookmarks.item`
 
 Add or update a bookmark; options left out keep their stored value.
@@ -1416,43 +1434,6 @@ Change our nickname in a room and in its bookmark.
 | `acc` | `jid` | yes | The account's bare JID. |
 | `jid` | `jid` | yes | The JID the call is about (a contact, a room or a service, as the method says). |
 | `nick` | `string` | yes | A nickname. |
-
-#### `bookmarks.notification_get`
-
-A room's XEP-0492 notification setting as a client of one disco identity applies it: always, on-mention, never or unspecified.
-
-- Kind: request
-- Reply: `string`
-- Since: 0.18.0-alpha1
-- Hosts: none
-
-| Argument | Type | Required | Description |
-|---|---|---|---|
-| `acc` | `jid` | yes | The account's bare JID. |
-| `category` | `string` | no | The reading client's disco identity category; this client's own (`client`) when left out. |
-| `jid` | `jid` | yes | The room's JID. |
-| `type` | `string` | no | The reading client's disco identity type (with category); this client's own (`pc`, `phone`, ... from -client-form) when category is left out too. |
-
-Notes: Before 1.0.0-beta2 category and type defaulted to the room's identity, conference/text, which is not what XEP-0492's selectors name.
-
-#### `bookmarks.notification_set`
-
-Set a room's XEP-0492 notification setting, for every client or for one disco identity, and republish the bookmark.
-
-- Kind: request
-- Reply: `string`
-- Since: 0.18.0-alpha1
-- Hosts: none
-
-| Argument | Type | Required | Description |
-|---|---|---|---|
-| `acc` | `jid` | yes | The account's bare JID. |
-| `category` | `string` | no | Scope the setting to clients of this disco identity category (`client`, `gateway`, ...); left out, every client applies it. |
-| `jid` | `jid` | yes | The room's JID. |
-| `type` | `string` | no | With category: scope it to this identity type (`pc`, `phone`, ...). |
-| `value` | `string` | yes | `always`, `on-mention`, `never`, or `unspecified` to remove the setting for that scope. |
-
-Notes: Before 1.0.0-beta2 a set with no category wrote a conference/text-scoped setting, which no conforming client applies; it now writes the unscoped one, and a conference/text setting already stored is read as the unscoped one (below a real one) and replaced by the next unscoped set, so a room muted before stays muted. Other clients' settings and \<advanced/\> are kept.
 
 #### `bookmarks.pin`
 
@@ -1512,6 +1493,25 @@ Change the nickname on every bookmark, and in the joined rooms.
 |---|---|---|---|
 | `acc` | `jid` | yes | The account's bare JID. |
 | `nick` | `string` | yes | A nickname. |
+
+#### `bookmarks.set_notification`
+
+Set a room's XEP-0492 notification setting, for every client or for one disco identity, and republish the bookmark.
+
+- Kind: request
+- Reply: `string`
+- Since: 0.18.0-alpha1
+- Hosts: none
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `acc` | `jid` | yes | The account's bare JID. |
+| `category` | `string` | no | Scope the setting to clients of this disco identity category (`client`, `gateway`, ...); left out, every client applies it. |
+| `jid` | `jid` | yes | The room's JID. |
+| `type` | `string` | no | With category: scope it to this identity type (`pc`, `phone`, ...). |
+| `value` | `string` | yes | `always`, `on-mention`, `never`, or `unspecified` to remove the setting for that scope. |
+
+Notes: Before 1.0.0-beta2 a set with no category wrote a conference/text-scoped setting, which no conforming client applies; it now writes the unscoped one, and a conference/text setting already stored is read as the unscoped one (below a real one) and replaced by the next unscoped set, so a room muted before stays muted. Other clients' settings and \<advanced/\> are kept.
 
 #### `bookmarks.storage`
 
@@ -2713,7 +2713,7 @@ XEP-0392 consistent colours for names and JIDs; pure, needs no account.
 
 - Scope: `process`
 - Tcl: `lib/taco/modules/color.tcl`
-- Methods: [`batch`](#colorbatch), [`for`](#colorfor)
+- Methods: [`batch`](#colorbatch), [`of`](#colorof)
 - Events: none
 
 #### `color.batch`
@@ -2733,12 +2733,12 @@ Colours for many texts, JIDs and nicks at once, keyed by the text as given.
 | `saturation` | `double` | no | HSLuv saturation, 0-100. |
 | `texts` | `list<``string``>` | no | Plain texts. |
 
-#### `color.for`
+#### `color.of`
 
 The XEP-0392 colour of one text: its hue angle and RGB.
 
 - Kind: request
-- Reply: [`ColorForReply`](#type-colorforreply)
+- Reply: [`ColorOfReply`](#type-colorofreply)
 - Since: 0.18.0-alpha1
 - Hosts: `web`
 
@@ -3255,7 +3255,7 @@ Attachments on disk: downloads, reads, exports, and the direct (Jingle) file off
 
 - Scope: `mixed`
 - Tcl: `lib/taco/modules/file.tcl`, `lib/taco/modules/transfer.tcl`
-- Methods: [`accept`](#fileaccept), [`cancel`](#filecancel), [`decline`](#filedecline), [`describe`](#filedescribe), [`download`](#filedownload), [`export`](#fileexport), [`keep`](#filekeep), [`p2p_land`](#filep2p_land), [`p2p_open`](#filep2p_open), [`plain_copy`](#fileplain_copy), [`read`](#fileread), [`request_direct`](#filerequest_direct), [`services`](#fileservices), [`slot`](#fileslot), [`thumbnail_get`](#filethumbnail_get), [`thumbnail_set`](#filethumbnail_set), [`transfer_done`](#filetransfer_done), [`transfer_progress`](#filetransfer_progress), [`uncache`](#fileuncache), [`upload`](#fileupload)
+- Methods: [`accept`](#fileaccept), [`cancel`](#filecancel), [`decline`](#filedecline), [`describe`](#filedescribe), [`download`](#filedownload), [`export`](#fileexport), [`get_thumbnail`](#fileget_thumbnail), [`keep`](#filekeep), [`p2p_land`](#filep2p_land), [`p2p_open`](#filep2p_open), [`plain_copy`](#fileplain_copy), [`read`](#fileread), [`request_direct`](#filerequest_direct), [`services`](#fileservices), [`set_thumbnail`](#fileset_thumbnail), [`slot`](#fileslot), [`transfer_done`](#filetransfer_done), [`transfer_progress`](#filetransfer_progress), [`uncache`](#fileuncache), [`upload`](#fileupload)
 - Events: [`Transfer`](#file-event-transfer), [`TransferCancel`](#file-event-transfercancel), [`Update`](#file-event-update)
 
 #### `file.accept`
@@ -3348,6 +3348,21 @@ Write a source's plaintext to a path the user chose.
 | `path` | `string` | no | The source's path. |
 | `to` | `string` | yes | The path to write to. |
 | `url` | `string` | no | The source's URL. |
+
+#### `file.get_thumbnail`
+
+The thumbnail a host kept for a source with `set_thumbnail`, from the account's store; `data` is empty when none is kept. Reading one marks it used, so the cap drops it last.
+
+- Kind: request
+- Reply: [`FileThumbnail`](#type-filethumbnail)
+- Since: 1.0.0-beta2
+- Hosts: `desktop`, `web`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `acc` | `jid` | yes | The account's bare JID. |
+| `path` | `string` | no | The source's path. |
+| `url` | `string` | no | The source's URL, exactly as the message carries it. |
 
 #### `file.keep`
 
@@ -3466,6 +3481,24 @@ The upload and storage services this session discovered, with their limits.
 
 Notes: A plain method that returns its value to Tcl callers; a frame gets no answer.
 
+#### `file.set_thumbnail`
+
+Keep a thumbnail the host drew from a source, so that rendering the chat again (this run or the next) needs neither the original's decode nor its download. Kept in the account's store, encrypted at rest with it, at most 256 KiB each and 64 MiB per account, the least recently used dropped first; `uncache` drops it with the file. Replaces one kept before.
+
+- Kind: notify
+- Since: 1.0.0-beta2
+- Hosts: `desktop`, `web`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `acc` | `jid` | yes | The account's bare JID. |
+| `data` | `base64` | yes | The thumbnail's bytes. |
+| `height` | `int` | no | The original's height in pixels. |
+| `mime` | `string` | no | The thumbnail's image type; image/webp when absent. |
+| `path` | `string` | no | The source's path. |
+| `url` | `string` | no | The source's URL, exactly as the message carries it. |
+| `width` | `int` | no | The original's width in pixels. |
+
 #### `file.slot`
 
 An upload slot for a caller that does the PUT itself.
@@ -3484,39 +3517,6 @@ An upload slot for a caller that does the PUT itself.
 | `size` | `int` | yes | A size in bytes. |
 
 Notes: A refused slot is an error whose text says why: `slot refused: CONDITION` with the service's stanza error condition (`unknown` when it names none), and for XEP-0363's \<file-too-large/\> `slot refused: file-too-large max-file-size=N` when the service states its limit; `slot refused: not an https URL` for a slot that is not https. `message upload_slot` answers the same texts.
-
-#### `file.thumbnail_get`
-
-The thumbnail a host kept for a source with `thumbnail_set`, from the account's store; `data` is empty when none is kept. Reading one marks it used, so the cap drops it last.
-
-- Kind: request
-- Reply: [`FileThumbnail`](#type-filethumbnail)
-- Since: 1.0.0-beta2
-- Hosts: `desktop`, `web`
-
-| Argument | Type | Required | Description |
-|---|---|---|---|
-| `acc` | `jid` | yes | The account's bare JID. |
-| `path` | `string` | no | The source's path. |
-| `url` | `string` | no | The source's URL, exactly as the message carries it. |
-
-#### `file.thumbnail_set`
-
-Keep a thumbnail the host drew from a source, so that rendering the chat again (this run or the next) needs neither the original's decode nor its download. Kept in the account's store, encrypted at rest with it, at most 256 KiB each and 64 MiB per account, the least recently used dropped first; `uncache` drops it with the file. Replaces one kept before.
-
-- Kind: notify
-- Since: 1.0.0-beta2
-- Hosts: `desktop`, `web`
-
-| Argument | Type | Required | Description |
-|---|---|---|---|
-| `acc` | `jid` | yes | The account's bare JID. |
-| `data` | `base64` | yes | The thumbnail's bytes. |
-| `height` | `int` | no | The original's height in pixels. |
-| `mime` | `string` | no | The thumbnail's image type; image/webp when absent. |
-| `path` | `string` | no | The source's path. |
-| `url` | `string` | no | The source's URL, exactly as the message carries it. |
-| `width` | `int` | no | The original's width in pixels. |
 
 #### `file.transfer_done`
 
@@ -4414,10 +4414,10 @@ The log file and levels, so a host writes into the same log as the backend.
 
 - Scope: `process`
 - Tcl: `lib/taco/modules/jlog.tcl`
-- Methods: [`getfile`](#loggetfile), [`getlevel`](#loggetlevel), [`getnativelevel`](#loggetnativelevel), [`read`](#logread), [`setenabled`](#logsetenabled), [`setfile`](#logsetfile), [`setlevel`](#logsetlevel), [`setnativelevel`](#logsetnativelevel), [`write`](#logwrite)
+- Methods: [`get_file`](#logget_file), [`get_level`](#logget_level), [`get_native_level`](#logget_native_level), [`read`](#logread), [`set_enabled`](#logset_enabled), [`set_file`](#logset_file), [`set_level`](#logset_level), [`set_native_level`](#logset_native_level), [`write`](#logwrite)
 - Events: none
 
-#### `log.getfile`
+#### `log.get_file`
 
 The log file's path.
 
@@ -4428,7 +4428,7 @@ The log file's path.
 
 No arguments.
 
-#### `log.getlevel`
+#### `log.get_level`
 
 The Tcl log level.
 
@@ -4441,7 +4441,7 @@ The Tcl log level.
 |---|---|---|---|
 | `obj` | `string` | no | One object's subtree instead of the whole log. |
 
-#### `log.getnativelevel`
+#### `log.get_native_level`
 
 The log level of a native source (the Rust floor).
 
@@ -4456,7 +4456,7 @@ The log level of a native source (the Rust floor).
 
 #### `log.read`
 
-The end of the log file, for a host to show: its last `lines` lines (2000 by default, at most 100000) taken from at most its last `bytes` bytes (2 MiB by default and at most), oldest first, the previous file that rotation keeps beside it (`<path>.1`) read in front when the current one holds less. When no log file is being written, the one `setenabled` writes is read if it is there, so a log switched off can still be seen. The text is the file's as written (records redacted when they were logged), as UTF-8 with a line cut by the byte bound left out.
+The end of the log file, for a host to show: its last `lines` lines (2000 by default, at most 100000) taken from at most its last `bytes` bytes (2 MiB by default and at most), oldest first, the previous file that rotation keeps beside it (`<path>.1`) read in front when the current one holds less. When no log file is being written, the one `set_enabled` writes is read if it is there, so a log switched off can still be seen. The text is the file's as written (records redacted when they were logged), as UTF-8 with a line cut by the byte bound left out.
 
 - Kind: request
 - Reply: [`LogTail`](#type-logtail)
@@ -4468,7 +4468,7 @@ The end of the log file, for a host to show: its last `lines` lines (2000 by def
 | `bytes` | `int` | no | Read at most this many bytes from the end; 2097152 (2 MiB) by default and at most. |
 | `lines` | `int` | no | Answer at most this many lines, the newest; 2000 by default, at most 100000. |
 
-#### `log.setenabled`
+#### `log.set_enabled`
 
 Turn the log file on or off.
 
@@ -4481,7 +4481,7 @@ Turn the log file on or off.
 |---|---|---|---|
 | `enabled` | `bool` | yes | On (1) or off (0). |
 
-#### `log.setfile`
+#### `log.set_file`
 
 Point the log at another file.
 
@@ -4494,7 +4494,7 @@ Point the log at another file.
 |---|---|---|---|
 | `path` | `string` | yes | The log file. |
 
-#### `log.setlevel`
+#### `log.set_level`
 
 Set the Tcl log level.
 
@@ -4508,7 +4508,7 @@ Set the Tcl log level.
 | `level` | `string` | yes | verbose, debug, info, warning, error, fatal or none. |
 | `obj` | `string` | no | One object's subtree instead of the whole log. |
 
-#### `log.setnativelevel`
+#### `log.set_native_level`
 
 Set the log level of the native layers.
 
@@ -4544,7 +4544,7 @@ XEP-0313 message archive queries and the archive's capabilities.
 
 - Scope: `account`
 - Tcl: `lib/taco/modules/mam.tcl`
-- Methods: [`discover_fields`](#mamdiscover_fields), [`formfields`](#mamformfields), [`fulltext_supported`](#mamfulltext_supported), [`metadata`](#mammetadata), [`query`](#mamquery)
+- Methods: [`discover_fields`](#mamdiscover_fields), [`form_fields`](#mamform_fields), [`fulltext_supported`](#mamfulltext_supported), [`metadata`](#mammetadata), [`query`](#mamquery)
 - Events: [`QueryEnd`](#mam-event-queryend)
 
 #### `mam.discover_fields`
@@ -4561,7 +4561,7 @@ Discover the archive's search form fields.
 | `acc` | `jid` | yes | The account's bare JID. |
 | `to` | `jid` | no | The JID the call is addressed to. |
 
-#### `mam.formfields`
+#### `mam.form_fields`
 
 The archive's search form fields.
 
@@ -4734,7 +4734,7 @@ Messages: history and paging, sending, edits, reactions, retractions, receipts, 
 
 - Scope: `account`
 - Tcl: `lib/taco/modules/message.tcl`
-- Methods: [`call_history`](#messagecall_history), [`cancel`](#messagecancel), [`chat_state`](#messagechat_state), [`clear_history`](#messageclear_history), [`edit`](#messageedit), [`forward`](#messageforward), [`goto`](#messagegoto), [`goto_reply`](#messagegoto_reply), [`history`](#messagehistory), [`insert_p2p_offer`](#messageinsert_p2p_offer), [`log_call`](#messagelog_call), [`mark_displayed`](#messagemark_displayed), [`mark_own_read`](#messagemark_own_read), [`mark_p2p_received`](#messagemark_p2p_received), [`mark_p2p_state`](#messagemark_p2p_state), [`max_timestamp`](#messagemax_timestamp), [`media`](#messagemedia), [`media_counts`](#messagemedia_counts), [`moderate`](#messagemoderate), [`own_read`](#messageown_read), [`p2p_target`](#messagep2p_target), [`pending_uploads`](#messagepending_uploads), [`pull`](#messagepull), [`rawxml`](#messagerawxml), [`react`](#messagereact), [`react_clear`](#messagereact_clear), [`resend`](#messageresend), [`retract`](#messageretract), [`retry`](#messageretry), [`retry_upload`](#messageretry_upload), [`search`](#messagesearch), [`send`](#messagesend), [`send_album`](#messagesend_album), [`send_contact`](#messagesend_contact), [`send_file`](#messagesend_file), [`send_location`](#messagesend_location), [`thread_id`](#messagethread_id), [`threads`](#messagethreads), [`upload_slot`](#messageupload_slot), [`uploaded`](#messageuploaded)
+- Methods: [`call_history`](#messagecall_history), [`cancel`](#messagecancel), [`chat_state`](#messagechat_state), [`clear_history`](#messageclear_history), [`clear_reactions`](#messageclear_reactions), [`edit`](#messageedit), [`forward`](#messageforward), [`goto`](#messagegoto), [`goto_reply`](#messagegoto_reply), [`history`](#messagehistory), [`insert_p2p_offer`](#messageinsert_p2p_offer), [`log_call`](#messagelog_call), [`mark_displayed`](#messagemark_displayed), [`mark_own_read`](#messagemark_own_read), [`mark_p2p_received`](#messagemark_p2p_received), [`mark_p2p_state`](#messagemark_p2p_state), [`max_timestamp`](#messagemax_timestamp), [`media`](#messagemedia), [`media_counts`](#messagemedia_counts), [`moderate`](#messagemoderate), [`own_read`](#messageown_read), [`p2p_target`](#messagep2p_target), [`pending_uploads`](#messagepending_uploads), [`pull`](#messagepull), [`raw_xml`](#messageraw_xml), [`react`](#messagereact), [`resend`](#messageresend), [`retract`](#messageretract), [`retry`](#messageretry), [`retry_upload`](#messageretry_upload), [`search`](#messagesearch), [`send`](#messagesend), [`send_album`](#messagesend_album), [`send_contact`](#messagesend_contact), [`send_file`](#messagesend_file), [`send_location`](#messagesend_location), [`thread_id`](#messagethread_id), [`threads`](#messagethreads), [`upload_slot`](#messageupload_slot), [`uploaded`](#messageuploaded)
 - Events: [`Blocked`](#message-event-blocked), [`CatchupDone`](#message-event-catchupdone), [`CatchupStarted`](#message-event-catchupstarted), [`ChatState`](#message-event-chatstate), [`Cleared`](#message-event-cleared), [`Confirmed`](#message-event-confirmed), [`Edited`](#message-event-edited), [`Expired`](#message-event-expired), [`Mentioned`](#message-event-mentioned), [`New`](#message-event-new), [`OwnRead`](#message-event-ownread), [`Reactions`](#message-event-reactions), [`Retracted`](#message-event-retracted), [`Status`](#message-event-status), [`Tail`](#message-event-tail), [`UploadNeeded`](#message-event-uploadneeded)
 
 #### `message.call_history`
@@ -4795,6 +4795,21 @@ Delete a chat's local history, or every chat's.
 |---|---|---|---|
 | `acc` | `jid` | yes | The account's bare JID. |
 | `chat` | `jid` | no | One chat; every chat when left out. |
+
+#### `message.clear_reactions`
+
+Drop all our reactions to a message.
+
+- Kind: request
+- Reply: `string`
+- Since: 0.18.0-alpha1
+- Hosts: `swift`, `web`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `acc` | `jid` | yes | The account's bare JID. |
+| `chat` | `jid` | yes | The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message. |
+| `timestamp` | `timestamp_us` | yes | The message's stamp in microseconds, its key within the chat. |
 
 #### `message.edit`
 
@@ -5099,7 +5114,7 @@ Re-emit a chat's \<Tail\> for a listener that attaches late.
 | `event` | `string` | yes | An event name, without the angle brackets. |
 | `jid` | `jid` | yes | The JID the call is about (a contact, a room or a service, as the method says). |
 
-#### `message.rawxml`
+#### `message.raw_xml`
 
 The stored XML of a message, for the XML view; empty for a retracted message, whose stanza is not kept.
 
@@ -5128,21 +5143,6 @@ Toggle one emoji in our reactions to a message (XEP-0444).
 | `acc` | `jid` | yes | The account's bare JID. |
 | `chat` | `jid` | yes | The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message. |
 | `emoji` | `string` | yes | One emoji (XEP-0444): anything else -- text, two emoji -- is an error and nothing is sent. |
-| `timestamp` | `timestamp_us` | yes | The message's stamp in microseconds, its key within the chat. |
-
-#### `message.react_clear`
-
-Drop all our reactions to a message.
-
-- Kind: request
-- Reply: `string`
-- Since: 0.18.0-alpha1
-- Hosts: `swift`, `web`
-
-| Argument | Type | Required | Description |
-|---|---|---|---|
-| `acc` | `jid` | yes | The account's bare JID. |
-| `chat` | `jid` | yes | The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message. |
 | `timestamp` | `timestamp_us` | yes | The message's stamp in microseconds, its key within the chat. |
 
 #### `message.resend`
@@ -5609,7 +5609,7 @@ XEP-0045 group chats: join, leave, moderation, configuration and occupants.
 
 - Scope: `account`
 - Tcl: `lib/taco/modules/muc.tcl`
-- Methods: [`accept_invite`](#mucaccept_invite), [`affiliation`](#mucaffiliation), [`answer_voice_request`](#mucanswer_voice_request), [`config_cancel`](#mucconfig_cancel), [`config_get`](#mucconfig_get), [`config_set`](#mucconfig_set), [`create_instant`](#muccreate_instant), [`create_invite_link`](#muccreate_invite_link), [`decline`](#mucdecline), [`decline_invite`](#mucdecline_invite), [`destroy_room`](#mucdestroy_room), [`direct_invite`](#mucdirect_invite), [`discover_rooms`](#mucdiscover_rooms), [`get_list`](#mucget_list), [`get_subject`](#mucget_subject), [`have_voice`](#muchave_voice), [`invite`](#mucinvite), [`is_joined`](#mucis_joined), [`join`](#mucjoin), [`join_by_link`](#mucjoin_by_link), [`kick`](#muckick), [`leave`](#mucleave), [`members`](#mucmembers), [`my_affiliation`](#mucmy_affiliation), [`my_nick`](#mucmy_nick), [`my_occupant_id`](#mucmy_occupant_id), [`my_role`](#mucmy_role), [`nick`](#mucnick), [`occupant`](#mucoccupant), [`occupants`](#mucoccupants), [`pm`](#mucpm), [`register_get`](#mucregister_get), [`register_set`](#mucregister_set), [`request_voice`](#mucrequest_voice), [`reserved_nick`](#mucreserved_nick), [`revoke_invite_link`](#mucrevoke_invite_link), [`role`](#mucrole), [`room_info`](#mucroom_info), [`rooms`](#mucrooms), [`say`](#mucsay), [`set_avatar`](#mucset_avatar), [`status`](#mucstatus), [`subject`](#mucsubject)
+- Methods: [`accept_invite`](#mucaccept_invite), [`affiliation`](#mucaffiliation), [`answer_voice_request`](#mucanswer_voice_request), [`cancel_config`](#muccancel_config), [`create_instant`](#muccreate_instant), [`create_invite_link`](#muccreate_invite_link), [`decline`](#mucdecline), [`decline_invite`](#mucdecline_invite), [`destroy_room`](#mucdestroy_room), [`direct_invite`](#mucdirect_invite), [`discover_rooms`](#mucdiscover_rooms), [`get_config`](#mucget_config), [`get_list`](#mucget_list), [`get_registration`](#mucget_registration), [`get_subject`](#mucget_subject), [`has_voice`](#muchas_voice), [`invite`](#mucinvite), [`is_joined`](#mucis_joined), [`join`](#mucjoin), [`join_by_link`](#mucjoin_by_link), [`kick`](#muckick), [`leave`](#mucleave), [`members`](#mucmembers), [`my_affiliation`](#mucmy_affiliation), [`my_nick`](#mucmy_nick), [`my_occupant_id`](#mucmy_occupant_id), [`my_role`](#mucmy_role), [`nick`](#mucnick), [`occupant`](#mucoccupant), [`occupants`](#mucoccupants), [`pm`](#mucpm), [`request_voice`](#mucrequest_voice), [`reserved_nick`](#mucreserved_nick), [`revoke_invite_link`](#mucrevoke_invite_link), [`role`](#mucrole), [`room_info`](#mucroom_info), [`rooms`](#mucrooms), [`say`](#mucsay), [`set_avatar`](#mucset_avatar), [`set_config`](#mucset_config), [`set_registration`](#mucset_registration), [`status`](#mucstatus), [`subject`](#mucsubject)
 - Events: [`AffiliationChanged`](#muc-event-affiliationchanged), [`Banned`](#muc-event-banned), [`ConfigChanged`](#muc-event-configchanged), [`Decline`](#muc-event-decline), [`Destroyed`](#muc-event-destroyed), [`Error`](#muc-event-error), [`Invite`](#muc-event-invite), [`Joined`](#muc-event-joined), [`Joining`](#muc-event-joining), [`Kicked`](#muc-event-kicked), [`Left`](#muc-event-left), [`NickChanged`](#muc-event-nickchanged), [`Presence`](#muc-event-presence), [`RoomCreated`](#muc-event-roomcreated), [`RoomInfo`](#muc-event-roominfo), [`Subject`](#muc-event-subject), [`Unavailable`](#muc-event-unavailable), [`VoiceRequest`](#muc-event-voicerequest)
 
 #### `muc.accept_invite`
@@ -5661,7 +5661,7 @@ Answer a \<VoiceRequest\> as a moderator (XEP-0045 §8.6): the request form goes
 | `nick` | `string` | yes | The requester's nick, from \<VoiceRequest\>. |
 | `requester` | `jid` | no | The requester's JID, from \<VoiceRequest\>, when the room named it. |
 
-#### `muc.config_cancel`
+#### `muc.cancel_config`
 
 Cancel a room configuration in progress.
 
@@ -5673,35 +5673,6 @@ Cancel a room configuration in progress.
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `acc` | `jid` | yes | The account's bare JID. |
-| `jid` | `jid` | yes | The room's bare JID. |
-
-#### `muc.config_get`
-
-The room's owner configuration form.
-
-- Kind: request
-- Reply: [`DataForm`](#type-dataform)
-- Since: 0.18.0-alpha1
-- Hosts: `desktop`, `web`
-
-| Argument | Type | Required | Description |
-|---|---|---|---|
-| `acc` | `jid` | yes | The account's bare JID. |
-| `jid` | `jid` | yes | The room's bare JID. |
-
-#### `muc.config_set`
-
-Submit the room's configuration form.
-
-- Kind: request
-- Reply: `string`
-- Since: 0.18.0-alpha1
-- Hosts: `desktop`
-
-| Argument | Type | Required | Description |
-|---|---|---|---|
-| `acc` | `jid` | yes | The account's bare JID. |
-| `form` | `dict` | yes | A data form, as the form helpers encode it. |
 | `jid` | `jid` | yes | The room's bare JID. |
 
 #### `muc.create_instant`
@@ -5816,6 +5787,20 @@ The rooms a MUC service lists.
 | `acc` | `jid` | yes | The account's bare JID. |
 | `jid` | `jid` | yes | The service's JID. |
 
+#### `muc.get_config`
+
+The room's owner configuration form.
+
+- Kind: request
+- Reply: [`DataForm`](#type-dataform)
+- Since: 0.18.0-alpha1
+- Hosts: `desktop`, `web`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `acc` | `jid` | yes | The account's bare JID. |
+| `jid` | `jid` | yes | The room's bare JID. |
+
 #### `muc.get_list`
 
 One of a room's affiliation or role lists, each item {jid nick role affiliation reason?}.
@@ -5831,6 +5816,20 @@ One of a room's affiliation or role lists, each item {jid nick role affiliation 
 | `jid` | `jid` | yes | The room's bare JID. |
 | `what` | `string` | yes | members, admins, owners or outcasts (by affiliation), or moderators, participants or visitors (by role); the singular is taken too. |
 
+#### `muc.get_registration`
+
+The room's registration form.
+
+- Kind: request
+- Reply: [`DataForm`](#type-dataform)
+- Since: 0.18.0-alpha1
+- Hosts: none
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `acc` | `jid` | yes | The account's bare JID. |
+| `jid` | `jid` | yes | The room's bare JID. |
+
 #### `muc.get_subject`
 
 The room's subject.
@@ -5845,7 +5844,7 @@ The room's subject.
 | `acc` | `jid` | yes | The account's bare JID. |
 | `jid` | `jid` | yes | The room's bare JID. |
 
-#### `muc.have_voice`
+#### `muc.has_voice`
 
 Whether we have voice in the room.
 
@@ -6079,35 +6078,6 @@ Send a private message to an occupant.
 | `body` | `string` | yes | The message text. |
 | `jid` | `jid` | yes | The occupant's full JID (room@service/nick). |
 
-#### `muc.register_get`
-
-The room's registration form.
-
-- Kind: request
-- Reply: [`DataForm`](#type-dataform)
-- Since: 0.18.0-alpha1
-- Hosts: none
-
-| Argument | Type | Required | Description |
-|---|---|---|---|
-| `acc` | `jid` | yes | The account's bare JID. |
-| `jid` | `jid` | yes | The room's bare JID. |
-
-#### `muc.register_set`
-
-Submit the room's registration form.
-
-- Kind: request
-- Reply: `string`
-- Since: 0.18.0-alpha1
-- Hosts: none
-
-| Argument | Type | Required | Description |
-|---|---|---|---|
-| `acc` | `jid` | yes | The account's bare JID. |
-| `form` | `dict` | yes | A data form, as the form helpers encode it. |
-| `jid` | `jid` | yes | The room's bare JID. |
-
 #### `muc.request_voice`
 
 Ask the moderators for voice.
@@ -6225,6 +6195,36 @@ Set the room's avatar as its owner (XEP-0486: the PHOTO of the room's vCard), or
 | `data` | `base64` | no | The image bytes, at most 1 MiB, as they are to be shown (the front end crops and scales); absent or empty removes the avatar. |
 | `jid` | `jid` | yes | The room's bare JID. |
 | `type` | `string` | no | The image's MIME type (image/png by default). |
+
+#### `muc.set_config`
+
+Submit the room's configuration form.
+
+- Kind: request
+- Reply: `string`
+- Since: 0.18.0-alpha1
+- Hosts: `desktop`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `acc` | `jid` | yes | The account's bare JID. |
+| `form` | `dict` | yes | A data form, as the form helpers encode it. |
+| `jid` | `jid` | yes | The room's bare JID. |
+
+#### `muc.set_registration`
+
+Submit the room's registration form.
+
+- Kind: request
+- Reply: `string`
+- Since: 0.18.0-alpha1
+- Hosts: none
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `acc` | `jid` | yes | The account's bare JID. |
+| `form` | `dict` | yes | A data form, as the form helpers encode it. |
+| `jid` | `jid` | yes | The room's bare JID. |
 
 #### `muc.status`
 
@@ -6853,7 +6853,7 @@ OMEMO encryption: per-chat switch, devices, trust and fingerprints.
 
 - Scope: `account`
 - Tcl: `lib/taco/modules/omemo.tcl`
-- Methods: [`accept_identity`](#omemoaccept_identity), [`account_jid`](#omemoaccount_jid), [`blind_trust`](#omemoblind_trust), [`chat_state`](#omemochat_state), [`device_id`](#omemodevice_id), [`device_label`](#omemodevice_label), [`devicelist`](#omemodevicelist), [`forget_inactive`](#omemoforget_inactive), [`is_enabled`](#omemois_enabled), [`mode`](#omemomode), [`own_devices`](#omemoown_devices), [`own_fingerprint`](#omemoown_fingerprint), [`prepare_chat`](#omemoprepare_chat), [`pull`](#omemopull), [`reset_sessions`](#omemoreset_sessions), [`room_status`](#omemoroom_status), [`set_blind_trust`](#omemoset_blind_trust), [`set_device_label`](#omemoset_device_label), [`set_enabled`](#omemoset_enabled), [`set_mode`](#omemoset_mode), [`trust`](#omemotrust), [`trust_list`](#omemotrust_list), [`wipe_own_device`](#omemowipe_own_device), [`wipe_own_devices`](#omemowipe_own_devices)
+- Methods: [`accept_identity`](#omemoaccept_identity), [`account_jid`](#omemoaccount_jid), [`blind_trust`](#omemoblind_trust), [`chat_state`](#omemochat_state), [`device_id`](#omemodevice_id), [`device_label`](#omemodevice_label), [`device_list`](#omemodevice_list), [`forget_inactive`](#omemoforget_inactive), [`is_enabled`](#omemois_enabled), [`mode`](#omemomode), [`own_devices`](#omemoown_devices), [`own_fingerprint`](#omemoown_fingerprint), [`prepare_chat`](#omemoprepare_chat), [`pull`](#omemopull), [`reset_sessions`](#omemoreset_sessions), [`room_status`](#omemoroom_status), [`set_blind_trust`](#omemoset_blind_trust), [`set_device_label`](#omemoset_device_label), [`set_enabled`](#omemoset_enabled), [`set_mode`](#omemoset_mode), [`trust`](#omemotrust), [`trust_list`](#omemotrust_list), [`wipe_own_device`](#omemowipe_own_device), [`wipe_own_devices`](#omemowipe_own_devices)
 - Events: [`BlindTrust`](#omemo-event-blindtrust), [`ChatState`](#omemo-event-chatstate), [`DecryptFailed`](#omemo-event-decryptfailed), [`Enabled`](#omemo-event-enabled), [`FingerprintChanged`](#omemo-event-fingerprintchanged), [`IdentityReady`](#omemo-event-identityready), [`MembersUnreachable`](#omemo-event-membersunreachable), [`RoomStatus`](#omemo-event-roomstatus), [`TrustChanged`](#omemo-event-trustchanged), [`TrustList`](#omemo-event-trustlist)
 
 #### `omemo.accept_identity`
@@ -6941,7 +6941,7 @@ The label of one device: a peer device's verified against the identity key pinne
 | `device` | `int` | yes | A device id. |
 | `jid` | `jid` | yes | The JID the call is about (a contact, a room or a service, as the method says). |
 
-#### `omemo.devicelist`
+#### `omemo.device_list`
 
 A peer's devices as known this connection.
 
@@ -10226,13 +10226,13 @@ One client of the account as the server lists it (XEP-0494 `clients list`).
 | `type` | `string` | yes | `session` (signed in) or `access` (holds a grant only). |
 | `uri` | `string` | no | The user agent's software URI; "" when absent. |
 
-### Type `ColorForReply`
+### Type `ColorOfReply`
 
 A reply or event object; fields not listed arrive as strings.
 
 - Kind: object
 - Open: yes (fields not listed may arrive, as strings)
-- Used by: [`color.for`](#colorfor)
+- Used by: [`color.of`](#colorof)
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -10263,7 +10263,7 @@ A XEP-0004 data form as form.tcl encodes it.
 
 - Kind: object
 - Open: yes (fields not listed may arrive, as strings)
-- Used by: [`captcha` `Challenge`](#captcha-event-challenge), [`muc.config_get`](#mucconfig_get), [`muc.register_get`](#mucregister_get), [`muc` `VoiceRequest`](#muc-event-voicerequest), [`register.form`](#registerform), [`search.form`](#searchform), [`AdhocStage`](#type-adhocstage), [`DiscoInfo`](#type-discoinfo), [`MucRoomInfo`](#type-mucroominfo)
+- Used by: [`captcha` `Challenge`](#captcha-event-challenge), [`muc.get_config`](#mucget_config), [`muc.get_registration`](#mucget_registration), [`muc` `VoiceRequest`](#muc-event-voicerequest), [`register.form`](#registerform), [`search.form`](#searchform), [`AdhocStage`](#type-adhocstage), [`DiscoInfo`](#type-discoinfo), [`MucRoomInfo`](#type-mucroominfo)
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -10393,11 +10393,11 @@ A reply or event object; fields not listed arrive as strings.
 
 ### Type `FileThumbnail`
 
-A thumbnail kept with `file thumbnail_set`.
+A thumbnail kept with `file set_thumbnail`.
 
 - Kind: object
 - Open: no
-- Used by: [`file.thumbnail_get`](#filethumbnail_get)
+- Used by: [`file.get_thumbnail`](#fileget_thumbnail)
 
 | Field | Type | Required | Description |
 |---|---|---|---|

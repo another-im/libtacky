@@ -77,10 +77,10 @@ namespace eval ::qtsurface {
         notify   file       uncache
         request  gateway    resolve
         request  http       request
-        request  log        getfile
-        notify   log        setenabled
-        notify   log        setlevel
-        notify   log        setnativelevel
+        request  log        get_file
+        notify   log        set_enabled
+        notify   log        set_level
+        notify   log        set_native_level
         request  mam        fulltext_supported
         notify   message    cancel
         notify   message    edit
@@ -92,7 +92,7 @@ namespace eval ::qtsurface {
         notify   message    mark_own_read
         request  message    media
         request  message    media_counts
-        request  message    rawxml
+        request  message    raw_xml
         notify   message    react
         notify   message    resend
         notify   message    retract
@@ -103,8 +103,8 @@ namespace eval ::qtsurface {
         request  message    thread_id
         request  message    threads
         request  muc        affiliation
-        request  muc        config_get
-        request  muc        config_set
+        request  muc        get_config
+        request  muc        set_config
         request  muc        create_instant
         request  muc        destroy_room
         request  muc        discover_rooms

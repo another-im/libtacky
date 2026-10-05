@@ -38,7 +38,7 @@
 #                     the identity exists (a new account: see <IdentityReady>)
 #   tacky omemo account_jid     -acc $jid                    -> bare jid
 #   tacky omemo own_fingerprint -acc $jid                    -> hex or {}
-#   tacky omemo devicelist      -acc $jid -jid $j            -> list of dev ids
+#   tacky omemo device_list      -acc $jid -jid $j            -> list of dev ids
 #   tacky omemo trust           -acc $jid -jid $j -device $d -state $s
 #   tacky omemo accept_identity -acc $jid -jid $j -device $d -> accept a changed key
 #   tacky omemo reset_sessions  -acc $jid -jid $j            -> devices re-keyed
@@ -4852,9 +4852,9 @@ snit::type taco_omemo {
 
     tackymethod account_jid {args} { return $accountJid }
 
-    # devicelist -jid $peerJid -> the peer's devices under either profile,
+    # device_list -jid $peerJid -> the peer's devices under either profile,
     # as known this connection (empty when nothing has been fetched).
-    tackymethod devicelist {args} {
+    tackymethod device_list {args} {
         set peerJid [dict get $args -jid]
         set out [list]
         foreach p $::taco::omemo::PROFILES {
@@ -4890,7 +4890,7 @@ snit::type taco_omemo {
             return
         }
         dict unset PrepareState $peerJid
-        {*}[dict get $state cb] $peerJid [$self devicelist -jid $peerJid]
+        {*}[dict get $state cb] $peerJid [$self device_list -jid $peerJid]
     }
 
     # trust_list -jid $peerJid -> every device the account knows for that peer:

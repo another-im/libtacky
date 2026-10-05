@@ -220,7 +220,7 @@ proc ::test::omdev::romeoOffers {p {devices ""}} {
 
 # ---- which item is the list -------------------------------------------------------
 
-test omemo-devicelist-prefers-the-current-item {of two items on a device list node, the one with id current is the list, wherever it stands} \
+test omemo-device_list-prefers-the-current-item {of two items on a device list node, the one with id current is the list, wherever it stands} \
     {*}$common -body {
         ::test::omdev::up
         set node [tacky::omemo::devices_node legacy]
@@ -229,12 +229,12 @@ test omemo-devicelist-prefers-the-current-item {of two items on a device list no
         ::test::omdev::romeoOffers legacy
         catch {c omemo encrypt $::test::omdev::ROMEO x}
         ::test::omdev::settle
-        list [c omemo devicelist -jid $::test::omdev::ROMEO] \
+        list [c omemo device_list -jid $::test::omdev::ROMEO] \
             [::test::omdev::fetchesOf $::test::omdev::ROMEO [tacky::omemo::bundles_node legacy 111]] \
             [::test::omdev::errcode {c omemo encrypt $::test::omdev::ROMEO x}]
     } -result {4242 0 OK}
 
-test omemo-devicelist-opaque-item-id-is-read {a list published under an item id other than current is read when the node has no current} \
+test omemo-device_list-opaque-item-id-is-read {a list published under an item id other than current is read when the node has no current} \
     {*}$common -body {
         set p [lindex $::taco::omemo::PROFILES 0]
         ::test::omdev::up
@@ -242,20 +242,20 @@ test omemo-devicelist-opaque-item-id-is-read {a list published under an item id 
             [::test::omdev::listNode $p {4242 4243}]
         c omemo prepare_chat -jid $::test::omdev::ROMEO
         ::test::omdev::settle
-        lsort -integer [c omemo devicelist -jid $::test::omdev::ROMEO]
+        lsort -integer [c omemo device_list -jid $::test::omdev::ROMEO]
     } -result {4242 4243}
 
-test omemo-devicelist-event-prefers-the-current-item {a +notify carrying two items applies the one with id current} \
+test omemo-device_list-event-prefers-the-current-item {a +notify carrying two items applies the one with id current} \
     {*}$common -body {
         ::test::omdev::up
         c feed [::test::omdev::event $::test::omdev::ROMEO [j items -node [::test::omdev::dnode legacy] {
             j item -id old { j #as-is [::test::omdev::listNode legacy {111}] }
             j item -id current { j #as-is [::test::omdev::listNode legacy {4242}] }
         }]]
-        c omemo devicelist -jid $::test::omdev::ROMEO
+        c omemo device_list -jid $::test::omdev::ROMEO
     } -result 4242
 
-test omemo-devicelist-retraction-is-not-an-empty-list {a retraction of our own list is read back from the node, not republished with this device alone} \
+test omemo-device_list-retraction-is-not-an-empty-list {a retraction of our own list is read back from the node, not republished with this device alone} \
     {*}$common -body {
         ::test::omdev::up
         set dev [c omemo device_id]
@@ -270,10 +270,10 @@ test omemo-devicelist-retraction-is-not-an-empty-list {a retraction of our own l
         set want [lsort -integer [list $dev 777]]
         list [expr {[::test::omdev::served $::test::omdev::JBARE legacy] eq $want}] \
             [expr {[::test::omdev::served $::test::omdev::JBARE v2] eq $want}] \
-            [expr {[lsort -integer [c omemo devicelist -jid $::test::omdev::JBARE]] eq $want}]
+            [expr {[lsort -integer [c omemo device_list -jid $::test::omdev::JBARE]] eq $want}]
     } -result {1 1 1}
 
-test omemo-devicelist-payloadless-event-refetches {a +notify without its payload fetches the list rather than emptying the peer's} \
+test omemo-device_list-payloadless-event-refetches {a +notify without its payload fetches the list rather than emptying the peer's} \
     {*}$common -body {
         ::test::omdev::up
         ::test::omdev::romeoOffers legacy {4242 4243}
@@ -283,7 +283,7 @@ test omemo-devicelist-payloadless-event-refetches {a +notify without its payload
         c feed [::test::omdev::event $::test::omdev::ROMEO [j items -node [::test::omdev::dnode legacy] {
             j item -id current
         }]]
-        set during [lsort -integer [c omemo devicelist -jid $::test::omdev::ROMEO]]
+        set during [lsort -integer [c omemo device_list -jid $::test::omdev::ROMEO]]
         ::test::omdev::settle
         list $during [::test::omdev::fetchesOf $::test::omdev::ROMEO [tacky::omemo::devices_node legacy]]
     } -result {{4242 4243} 1}
@@ -291,7 +291,7 @@ test omemo-devicelist-payloadless-event-refetches {a +notify without its payload
 
 # ---- whose events count -------------------------------------------------------------
 
-test omemo-devicelist-event-from-a-service-is-ignored {a device list event from a JID without a localpart (the domain's pubsub service) is no contact's: nothing recorded, no bundle fetched} \
+test omemo-device_list-event-from-a-service-is-ignored {a device list event from a JID without a localpart (the domain's pubsub service) is no contact's: nothing recorded, no bundle fetched} \
     {*}$common -body {
         ::test::omdev::up
         ::test::omdev::watch omemo:<Devicelist>
@@ -302,12 +302,12 @@ test omemo-devicelist-event-from-a-service-is-ignored {a device list event from 
             }]]
         }
         ::test::omdev::settle
-        list [c omemo devicelist -jid pubsub.capulet.lit] [c omemo devicelist -jid capulet.lit] \
+        list [c omemo device_list -jid pubsub.capulet.lit] [c omemo device_list -jid capulet.lit] \
             [::test::omdev::iqsTo pubsub.capulet.lit] [::test::omdev::iqsTo capulet.lit] \
             [llength [::test::omdev::busEvents omemo:<Devicelist>]]
     } -result {{} {} 0 0 0}
 
-test omemo-devicelist-event-from-our-account-still-counts {our own account's event, from the bare JID or with no from at all, is still applied} \
+test omemo-device_list-event-from-our-account-still-counts {our own account's event, from the bare JID or with no from at all, is still applied} \
     {*}$common -body {
         ::test::omdev::up
         set dev [c omemo device_id]
@@ -318,7 +318,7 @@ test omemo-devicelist-event-from-our-account-still-counts {our own account's eve
             }]]
             if {$from eq ""} { dict unset ev attrs from }
             c feed $ev
-            lappend out [expr {[lsort -integer [c omemo devicelist -jid $::test::omdev::JBARE]]
+            lappend out [expr {[lsort -integer [c omemo device_list -jid $::test::omdev::JBARE]]
                 eq [lsort -integer [list $dev $other]]}]
         }
         set out
@@ -798,7 +798,7 @@ test omemo-bundle-fetch-answered-after-a-fresh-ready-without-a-disconnect-is-ign
         list $during $::got [::test::omdev::sendToRomeo]
     } -result {{1 {} TACO_OMEMO_NOT_READY} 1 {to 4242}}
 
-test omemo-devicelist-fetch-answered-after-a-reconnect-is-ignored {a peer's device list fetch in flight at <Disconnect> and answered after the next <Ready> is not the peer's list on the new connection, whose own fetch is} \
+test omemo-device_list-fetch-answered-after-a-reconnect-is-ignored {a peer's device list fetch in flight at <Disconnect> and answered after the next <Ready> is not the peer's list on the new connection, whose own fetch is} \
     {*}$common -body {
         set p [lindex $::taco::omemo::PROFILES 0]
         ::test::omdev::up
@@ -818,9 +818,9 @@ test omemo-devicelist-fetch-answered-after-a-reconnect-is-ignored {a peer's devi
                 }
             }
         }]
-        set during [c omemo devicelist -jid $::test::omdev::ROMEO]
+        set during [c omemo device_list -jid $::test::omdev::ROMEO]
         c feed [srv Reply $new $::test::omdev::ROMEO]
-        list $during [c omemo devicelist -jid $::test::omdev::ROMEO]
+        list $during [c omemo device_list -jid $::test::omdev::ROMEO]
     } -result {{} 4242}
 
 test omemo-own-list-fetch-answered-after-a-reconnect-is-ignored {our own device list fetch in flight at <Disconnect> and answered after the next <Ready> with a list lacking this device republishes nothing: the new connection's own fetch says what the server holds} \

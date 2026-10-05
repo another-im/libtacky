@@ -315,10 +315,10 @@ test bookmarks-legacy-notification-setting-rides-the-conference \
     {*}$bl_common \
     -body {
         bl_legacy_session
-        c bookmarks notification_set -jid quiet@muc.example.com -value never
+        c bookmarks set_notification -jid quiet@muc.example.com -value never
         set conf [lindex [dict get [bl_written_storage] children] 1]
         list [lmap k [dict get $conf children] { dict get $k tag }] \
-            [c bookmarks notification_get -jid quiet@muc.example.com]
+            [c bookmarks get_notification -jid quiet@muc.example.com]
     } -result {{nick pinned notify} never}
 
 test bookmarks-legacy-change-before-the-fetch-waits \

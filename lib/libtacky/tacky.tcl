@@ -251,7 +251,7 @@ oo::class create tacky_base {
         # Must match jlog_type's LEVELS.
         if {$first ni {verbose debug info warning error fatal none}} {
             # Not _send: only unknown allocates the callback token, and
-            # getlevel is useless without one.
+            # get_level is useless without one.
             tailcall my unknown log {*}$args
         }
         array set opts [lrange $args 2 end]

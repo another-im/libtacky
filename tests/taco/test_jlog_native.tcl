@@ -1,5 +1,5 @@
 # jlog's native-logger levels applied late (applynative), and the `log`
-# module's getnativelevel and setfile as a front end reaches them through
+# module's get_native_level and set_file as a front end reaches them through
 # ::tacky. test_jlog.tcl covers the instance methods themselves.
 package require tcltest
 namespace import ::tcltest::*
@@ -16,7 +16,7 @@ set late {
     }
     -cleanup {
         catch {rename ::tacky::media::webrtc::set-log-level {}}
-        catch {jprobe setnativelevel -level none}
+        catch {jprobe set_native_level -level none}
         jprobe destroy
         unset -nocomplain ::webrtc_calls
     }
@@ -30,7 +30,7 @@ proc webrtc_arrives {} {
 
 test jlog-applynative-hands-a-late-library-its-level {a level asked for before the library loaded reaches it once applynative runs} \
     -constraints noWebrtcLogger {*}$late -body {
-        jprobe setnativelevel -source webrtc -level debug
+        jprobe set_native_level -source webrtc -level debug
         set before $::webrtc_calls
         webrtc_arrives
         jprobe applynative -source webrtc
@@ -42,10 +42,10 @@ test jlog-applynative-skips-sources-left-at-none {applynative with no -source to
         webrtc_arrives
         jprobe applynative
         set untouched $::webrtc_calls
-        jprobe setnativelevel -source webrtc -level warning
+        jprobe set_native_level -source webrtc -level warning
         set ::webrtc_calls {}
         jprobe applynative
-        list $untouched $::webrtc_calls [jprobe getnativelevel -source rtcma]
+        list $untouched $::webrtc_calls [jprobe get_native_level -source rtcma]
     } -result {{} {{warning {::jprobe nativeLog webrtc}}} none}
 
 test jlog-applynative-rejects-an-unknown-source {applynative names the sources it knows when given another} \
@@ -58,40 +58,40 @@ test jlog-applynative-rejects-an-unknown-source {applynative names the sources i
 set module_common [tacky_env -extra-setup {
     set ::sink [jlog cget -logproc]
 } -extra-cleanup {
-    jlog setnativelevel -level none
-    jlog setfile -path ""
+    jlog set_native_level -level none
+    jlog set_file -path ""
     jlog configure -logproc $::sink
     unset -nocomplain ::sink
     catch {removeDirectory log-module}
 }]
 
-test log-getnativelevel-through-tacky {the log module reads back the native level it set, per source} \
+test log-get_native_level-through-tacky {the log module reads back the native level it set, per source} \
     {*}$module_common -body {
-        tacky log setnativelevel -source rtcma -level info
-        list [tacky log getnativelevel -source rtcma] [tacky log getnativelevel -source libdatachannel]
+        tacky log set_native_level -source rtcma -level info
+        list [tacky log get_native_level -source rtcma] [tacky log get_native_level -source libdatachannel]
     } -result {info none}
 
-test log-getnativelevel-needs-a-source {the log module has no single native level to report either} \
+test log-get_native_level-needs-a-source {the log module has no single native level to report either} \
     {*}$module_common -body {
-        tacky log getnativelevel
+        tacky log get_native_level
     } -returnCodes error -match glob -result {-source is required*}
 
-test log-setfile-through-tacky-writes-there {setfile from a front end sends later records to that file, created private} \
+test log-set_file-through-tacky-writes-there {set_file from a front end sends later records to that file, created private} \
     {*}$module_common -body {
         set dir [makeDirectory log-module]
         set path [file join $dir sub front.log]
-        tacky log setfile -path $path
+        tacky log set_file -path $path
         tacky log write -level error -text "from the front end" -obj gui.test
         set fh [open $path r]; set text [read $fh]; close $fh
-        list [tacky log getfile] [string match "*gui.test: from the front end*" $text] \
+        list [tacky log get_file] [string match "*gui.test: from the front end*" $text] \
             [expr {$::tcl_platform(platform) ne "unix"
                    || [format %o [expr {[file attributes $path -permissions] & 0o777}]] eq "600"}]
     } -result [list [file join [temporaryDirectory] log-module sub front.log] 1 1]
 
-test log-setfile-empty-through-tacky {an empty path from a front end puts the log back on stderr} \
+test log-set_file-empty-through-tacky {an empty path from a front end puts the log back on stderr} \
     {*}$module_common -body {
         set dir [makeDirectory log-module]
-        tacky log setfile -path [file join $dir front.log]
-        tacky log setfile -path ""
-        list [tacky log getfile] [lindex [jlog cget -logproc] end]
+        tacky log set_file -path [file join $dir front.log]
+        tacky log set_file -path ""
+        list [tacky log get_file] [lindex [jlog cget -logproc] end]
     } -result {{} stderrWriter}

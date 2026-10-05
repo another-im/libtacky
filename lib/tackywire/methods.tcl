@@ -36,8 +36,8 @@ namespace eval ::tacky::wire {
             block list report supported unblock unblock_all
         }
         bookmarks {
-            autojoin compat default_nick force_join get item leave nick
-            notification_get notification_set pin remove request set_nick_all
+            autojoin compat default_nick force_join get get_notification item
+            leave nick pin remove request set_nick_all set_notification
             storage
         }
         calls {
@@ -63,7 +63,7 @@ namespace eval ::tacky::wire {
             list revoke
         }
         color {
-            batch for
+            batch of
         }
         conn {
             network_changed pull resume set_active set_online suspend
@@ -81,8 +81,8 @@ namespace eval ::tacky::wire {
             fetch
         }
         file {
-            accept cancel decline describe download export keep plain_copy
-            read request_direct slot thumbnail_get thumbnail_set transfer_done
+            accept cancel decline describe download export get_thumbnail keep
+            plain_copy read request_direct set_thumbnail slot transfer_done
             transfer_progress uncache upload
         }
         gateway {
@@ -99,32 +99,32 @@ namespace eval ::tacky::wire {
             proxies proxy set_proxy set_transports transports
         }
         log {
-            getfile getlevel getnativelevel read setenabled setfile setlevel
-            setnativelevel write
+            get_file get_level get_native_level read set_enabled set_file
+            set_level set_native_level write
         }
         mam {
-            discover_fields formfields fulltext_supported metadata query
+            discover_fields form_fields fulltext_supported metadata query
         }
         media {
             backend backends capabilities host_event list status
         }
         message {
-            cancel chat_state clear_history edit forward goto goto_reply
-            history mark_displayed mark_own_read media media_counts moderate
-            own_read p2p_target pending_uploads pull rawxml react react_clear
+            cancel chat_state clear_history clear_reactions edit forward goto
+            goto_reply history mark_displayed mark_own_read media media_counts
+            moderate own_read p2p_target pending_uploads pull raw_xml react
             resend retract retry retry_upload search send send_album
             send_contact send_file send_location thread_id threads upload_slot
             uploaded
         }
         muc {
-            accept_invite affiliation answer_voice_request config_cancel
-            config_get config_set create_instant create_invite_link decline
-            decline_invite destroy_room direct_invite discover_rooms get_list
-            get_subject have_voice invite is_joined join join_by_link kick
-            leave members my_affiliation my_nick my_occupant_id my_role nick
-            occupant occupants pm register_get register_set request_voice
+            accept_invite affiliation answer_voice_request cancel_config
+            create_instant create_invite_link decline decline_invite
+            destroy_room direct_invite discover_rooms get_config get_list
+            get_registration get_subject has_voice invite is_joined join
+            join_by_link kick leave members my_affiliation my_nick
+            my_occupant_id my_role nick occupant occupants pm request_voice
             reserved_nick revoke_invite_link role room_info rooms say
-            set_avatar status subject
+            set_avatar set_config set_registration status subject
         }
         mucsub {
             subscribe subscribe_user subscribed subscribers subscriptions
@@ -138,7 +138,7 @@ namespace eval ::tacky::wire {
         }
         omemo {
             accept_identity account_jid blind_trust chat_state device_id
-            device_label devicelist forget_inactive is_enabled mode
+            device_label device_list forget_inactive is_enabled mode
             own_devices own_fingerprint prepare_chat pull reset_sessions
             room_status set_blind_trust set_device_label set_enabled set_mode
             trust trust_list wipe_own_device wipe_own_devices

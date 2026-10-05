@@ -47,5 +47,5 @@ teardown.
 
 `slixmpp-omemo==1.0.0` only wires the oldmemo backend into its internal
 SessionManager (see `xep_0384.py:482-486` in the upstream wheel — twomemo
-is commented out pending SCE). So the bot publishes a devicelist under
+is commented out pending SCE). So the bot publishes a device_list under
 `eu.siacs.conversations.axolotl` and never under `urn:xmpp:omemo:2`.

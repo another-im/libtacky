@@ -95,7 +95,7 @@ namespace eval ::test::bookmarks_int {
     }
 
     test bookmarks-int-notification-reaches-the-server \
-        {notification_set republishes the bookmark with the setting inside <extensions/>} \
+        {set_notification republishes the bookmark with the setting inside <extensions/>} \
         {*}$common \
         -body {
             variable ROMEO
@@ -105,13 +105,13 @@ namespace eval ::test::bookmarks_int {
             if {![serverNotifyBecomes $ROMEO ""]} {
                 error "the bookmark itself never reached the server"
             }
-            tacky bookmarks notification_set -acc $ROMEO -jid $ROOM -value on-mention
+            tacky bookmarks set_notification -acc $ROMEO -jid $ROOM -value on-mention
             set stored [serverNotifyBecomes $ROMEO on-mention]
 
-            tacky bookmarks notification_set -acc $ROMEO -jid $ROOM -value unspecified
+            tacky bookmarks set_notification -acc $ROMEO -jid $ROOM -value unspecified
             set removed [serverNotifyBecomes $ROMEO ""]
 
-            list [tacky bookmarks notification_get -acc $ROMEO -jid $ROOM] $stored $removed
+            list [tacky bookmarks get_notification -acc $ROMEO -jid $ROOM] $stored $removed
         } -result {unspecified 1 1}
 
     test bookmarks-int-notification-survives-a-fresh-front-end \
@@ -122,7 +122,7 @@ namespace eval ::test::bookmarks_int {
             variable ROOM
 
             tacky bookmarks item -acc $ROMEO -jid $ROOM -name "Bookmark test"
-            tacky bookmarks notification_set -acc $ROMEO -jid $ROOM -value never
+            tacky bookmarks set_notification -acc $ROMEO -jid $ROOM -value never
             if {![serverNotifyBecomes $ROMEO never]} {
                 error "the setting never reached the server"
             }
@@ -138,6 +138,6 @@ namespace eval ::test::bookmarks_int {
             }
             wait_expected $seen
 
-            tacky bookmarks notification_get -acc $ROMEO -jid $ROOM
+            tacky bookmarks get_notification -acc $ROMEO -jid $ROOM
         } -result never
 }

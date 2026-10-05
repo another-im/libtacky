@@ -159,7 +159,7 @@ snit::type taco_notify {
     #      chatsync mirrors to the account's devices): muted, a mention
     #      getting through when mentions is on;
     #   2. for a room, the bookmark's XEP-0492 setting as it applies to this
-    #      client's identity (bookmarks notification_get): always alerts on
+    #      client's identity (bookmarks get_notification): always alerts on
     #      every message, on-mention on mentions only, never not even then;
     #   3. the default of the chat's kind (messagestore notifyPolicy): a room
     #      muted with mentions on, a 1:1 chat unmuted.
@@ -195,7 +195,7 @@ snit::type taco_notify {
     # unspecified for anything else.
     method RoomSetting {chatJid} {
         if {![string match {*\?join} $chatJid]} { return unspecified }
-        if {[catch {$client bookmarks notification_get -jid [jid noquery $chatJid]} level]} {
+        if {[catch {$client bookmarks get_notification -jid [jid noquery $chatJid]} level]} {
             return unspecified
         }
         return $level

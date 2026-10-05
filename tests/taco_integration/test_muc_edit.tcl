@@ -208,15 +208,15 @@ namespace eval ::test::muc_edit_int {
             set rMsgs [msgs $ROMEO]
             set nFirst 0
             set nSecond 0
-            set rawxml ""
+            set raw_xml ""
             foreach m $rMsgs {
                 switch -- [::test::helpers::msgText $m] {
                     "первое" { incr nFirst }
-                    "второе" { incr nSecond; set rawxml [dict get $m raw_xml] }
+                    "второе" { incr nSecond; set raw_xml [dict get $m raw_xml] }
                 }
             }
             set replaceId ""
-            regexp {<replace [^>]*id='([^']*)'} $rawxml -> replaceId
+            regexp {<replace [^>]*id='([^']*)'} $raw_xml -> replaceId
 
             list [expr {$nSecond == 1}] [expr {$nFirst == 0}] \
                  [expr {$replaceId eq $originId}] \

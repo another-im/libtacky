@@ -13,7 +13,7 @@
 #
 # Uses two accounts of its own - every other integration file logs romeo and
 # juliet in and out, and each login leaves another dead device id behind on
-# their devicelist.
+# their device_list.
 
 package require tcltest
 package require tacky::testhelpers
@@ -32,7 +32,7 @@ namespace eval ::test::omemo_peer_int {
     variable OWNER "omemob@example.local"
     variable PEER  "omemoa@example.local"
 
-    variable DEVICELIST "eu.siacs.conversations.axolotl.devicelist"
+    variable DEVICELIST "eu.siacs.conversations.axolotl.device_list"
     variable BUNDLES    "eu.siacs.conversations.axolotl.bundles"
     variable NS_PUBSUB  "http://jabber.org/protocol/pubsub"
     variable NS_OWNER   "http://jabber.org/protocol/pubsub#owner"
@@ -60,10 +60,10 @@ namespace eval ::test::omemo_peer_int {
         # earlier tests in this file left on it.
         set client [tacky client $OWNER]
         if {[waitOwnDevice $client $OWNER] eq ""} {
-            error "owner's device never reached the devicelist"
+            error "owner's device never reached the device_list"
         }
         # Bundles publish on a separate chain, and a peer that reads the
-        # devicelist before the bundle lands gives up on that device for
+        # device_list before the bundle lands gives up on that device for
         # the rest of its connection.
         if {[waitOwnBundle $client $OWNER] eq ""} {
             error "owner's bundle never reached PEP"
@@ -119,7 +119,7 @@ namespace eval ::test::omemo_peer_int {
         return ""
     }
 
-    # {<iq type> <device ids>} for $owner's devicelist as $client sees it.
+    # {<iq type> <device ids>} for $owner's device_list as $client sees it.
     proc fetchDevices {client owner} {
         variable DEVICELIST
         variable NS_PUBSUB
@@ -202,7 +202,7 @@ namespace eval ::test::omemo_peer_int {
     # Nothing but PEP connects these two, so a failed announce shows up as
     # encrypt() holding the message pending until the await times out.
     test omemo-int-peer-cold-discovery \
-        {an unsubscribed peer discovers our devicelist and encrypts to us} \
+        {an unsubscribed peer discovers our device_list and encrypts to us} \
         {*}$common -body {
             set pclient [tacky client $::test::omemo_peer_int::PEER]
             lassign [::test::omemo_peer_int::fetchDevices \
@@ -223,7 +223,7 @@ namespace eval ::test::omemo_peer_int {
         } -result {peer_read result announced 1 body {sight unseen} encryption omemo}
 
     test omemo-int-peer-publish-recovers-locked-node \
-        {a devicelist node locked to whitelist is republished and reopened} \
+        {a device_list node locked to whitelist is republished and reopened} \
         {*}$common -body {
             set oclient [tacky client $::test::omemo_peer_int::OWNER]
             set pclient [tacky client $::test::omemo_peer_int::PEER]

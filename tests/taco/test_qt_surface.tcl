@@ -137,14 +137,14 @@ proc qsArgs {module method} {
                                                    offset 0 length -1] }
         message/media               { return [list acc $A chat $P kind media limit 60 before 0] }
         message/media_counts        { return [list acc $A chat $P] }
-        log/getfile                 { return {} }
+        log/get_file                 { return {} }
         mam/fulltext_supported      { return [list acc $A chat $P] }
         message/goto                { return [list acc $A chat $P limit 50 \
                                                    tag $P/goto date 1 source local] }
         message/goto_reply          { return [list acc $A chat $P limit 50 \
                                                    tag $P/goto reply_id abc reply_to 1] }
         message/history             { return [list acc $A chat $P limit 50 tag $P/old] }
-        message/rawxml              { return [list acc $A chat $P timestamp 1] }
+        message/raw_xml              { return [list acc $A chat $P timestamp 1] }
         message/search              { return [list acc $A query hello limit 50 \
                                                    tag search source local] }
         media/backend               { return {} }
@@ -152,8 +152,8 @@ proc qsArgs {module method} {
         message/threads             { return [list acc $A chat $P] }
         muc/affiliation             { return [list acc $A jid $R target $P \
                                                    affiliation member] }
-        muc/config_get              { return [list acc $A jid $R] }
-        muc/config_set              { return [list acc $A jid $R form {type submit fields {}}] }
+        muc/get_config              { return [list acc $A jid $R] }
+        muc/set_config              { return [list acc $A jid $R form {type submit fields {}}] }
         muc/create_instant          { return [list acc $A jid $R] }
         muc/destroy_room            { return [list acc $A jid $R] }
         muc/discover_rooms          { return [list acc $A jid conference.example.com] }
