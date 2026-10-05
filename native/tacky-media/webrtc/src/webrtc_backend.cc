@@ -1049,6 +1049,13 @@ int OpCmd(void*, Tcl_Interp* ip, int objc, Tcl_Obj* const objv[]) {
         return TCL_ERROR;
     }
     std::string handle = Tcl_GetString(objv[2]);
+    // These three read the track from objv[3] unchecked; without it they read
+    // past the arguments (review 2026-10-05 L3).
+    if ((op == "AddTrack" || op == "AttachVideoSender" || op == "AttachVideoReceiver") &&
+        objc < 4) {
+        Tcl_WrongNumArgs(ip, 1, objv, "op handle track ?-option value ...?");
+        return TCL_ERROR;
+    }
 
     if (op == "test-stats") return OpTestStats(ip, handle);
     if (op == "test-streams") return OpTestStreams(ip, handle);
