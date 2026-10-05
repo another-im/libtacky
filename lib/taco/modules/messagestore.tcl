@@ -1577,6 +1577,13 @@ snit::type taco_messagestore {
             # bubble shows -- a share whose body is only its url has none.
             set shownText [expr {[dict get $content type] eq "media"
                 ? [dict get $content caption] : [dict get $content body]}]
+            # XEP-0245: a /me action says so, and what is styled is the
+            # text after the command, which the client draws after
+            # "* <name> " (the body itself keeps it, as sent).
+            if {[styling::is_me $shownText]} {
+                dict set d me 1
+                set shownText [string range $shownText 4 end]
+            }
             set styled [styling::row_blocks $shownText [dict get $d raw_xml] \
                 [expr {[dict exists $d unstyled] && [dict get $d unstyled]}]]
             if {$styled ne ""} { dict set d styled $styled }

@@ -6709,7 +6709,7 @@ Something the user should be notified of.
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `acc` | `jid` | yes | The account the event is about. |
-| `body` | `string` | no |  |
+| `body` | `string` | no | The preview text: the body, or a share's caption; since 1.0.0-beta2 a XEP-0245 /me action reads `* <nick> <rest>`. |
 | `jid` | `jid` | no |  |
 | `mention` | `bool` | no |  |
 | `nick` | `string` | no |  |
@@ -10604,6 +10604,8 @@ One row of a chat's history (messagestore.tcl); fields the table leaves untyped 
 | `jid` | `jid` | no |  |
 | `link_metadata` | `list<`[`LinkMetadata`](#type-linkmetadata)`>` | no | Reserved (XEP-0511 link metadata): previews of the links in the body, as the sender attached them, shown or not by the setting `link_previews`; unset today. Not to be confused with `links`. |
 | `links` | `list<``string``>` | no |  |
+| `me` | `bool` | no | Since 1.0.0-beta2. XEP-0245: true when the shown text (a text row's body, a media row's caption) begins with `/me ` -- the space included, so `/me` alone or `/me` and a newline is plain text -- in a 1:1 chat, a room PM or a groupchat; a correction is judged by its new body. The row is a third-person action: the host draws the sender's name (the nick in a room) in the place of `/me`, then the text after `/me `, which is what `styled` is parsed from on such a row; the body keeps the command as sent. Absent otherwise. `message send` sends a body beginning `/me ` as it is. |
+| `me_text` | `string` | no | Since 1.0.0-beta2. On a chat list entry's `last_message` that is a `me` row only: the line a preview shows, `* <name> <rest>`, the name the author module gives the sender (as notify \<Notify\>'s body reads). |
 | `media` | `string` | no |  |
 | `mentions` | `list<`[`Mention`](#type-mention)`>` | no | XEP-0372 mentions, their offsets indexing the body as stored (a reply's quote already gone); absent when there are none. XEP-0513 explicit mentions will be listed here as well, with the reserved Mention fields set. |
 | `newtimestamp` | `timestamp_us` | no | Set when the server echoed a pending send under a new stamp. |

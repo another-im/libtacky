@@ -249,9 +249,13 @@ snit::type taco_notify {
             && $ts <= [dict get $LastAlerted $chatJid]} return
         dict set LastAlerted $chatJid $ts
         if {[$self InGrace]} return
+        set nick [$self SenderName $chatJid [dict get $alert from]]
+        # XEP-0245: a /me action reads "* <nick> <rest>", live or caught up.
+        set body [dict get $alert body]
+        if {[styling::is_me $body]} { set body [styling::me_text $body $nick] }
         $client emit notify <Notify> -jid $chatJid -timestamp $ts \
-            -nick [$self SenderName $chatJid [dict get $alert from]] \
-            -body [dict get $alert body] \
+            -nick $nick \
+            -body $body \
             -unread [$self Store unreadCount $chatJid] \
             -mention [dict get $alert mention]
     }

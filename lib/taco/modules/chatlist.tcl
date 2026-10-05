@@ -267,6 +267,17 @@ snit::type taco_chatlist {
     }
 
     # The closed chat JIDs, read from the store each time as the pins are.
+    # The sender's name as the author module words it (the nick in a room,
+    # the contact's name in a 1:1), the stored from_jid when it has none.
+    method AuthorName {chatJid fromJid} {
+        if {$fromJid eq ""} { return "" }
+        if {![catch {$client author get -chat $chatJid} names]
+                && [dict exists $names $fromJid]} {
+            return [dict get $names $fromJid]
+        }
+        return $fromJid
+    }
+
     method Closed {} {
         if {[catch {$client setting get -key chatlist_closed} closed]} {
             return {}
@@ -321,6 +332,14 @@ snit::type taco_chatlist {
         dict set entry self [expr {!$isRoomEntry &&
             $chatJid eq [jid norm [jid bare [$client cget -jid]]]}]
         if {$tail ne ""} {
+            # XEP-0245: a /me action's last line is "* <name> <rest>", the
+            # name the author module gives the sender, as on a notification.
+            if {[dict getdef $tail me 0]} {
+                set content [dict get $tail content]
+                set text [dict getdef $content body [dict getdef $content caption ""]]
+                dict set tail me_text [styling::me_text $text \
+                    [$self AuthorName $chatJid [dict getdef $tail from_jid ""]]]
+            }
             dict set entry last_message $tail
             dict set entry last_activity [dict get $tail timestamp]
         } else {

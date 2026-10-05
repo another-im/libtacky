@@ -324,6 +324,169 @@ test styling-live-stored-row-honours-the-hint {the hinted row comes back without
     } -result {0 {{kind quote depth 1 blocks {{kind plain runs {{text {_ <} styles {} marker 0}}}}}}}
 
 # =============================================================================
+# XEP-0245 The /me Command: the row's `me`, the previews, the wire
+# =============================================================================
+
+# The live client with notifications undelayed, and Alice in the roster, so
+# the author module names her before anything asks it.
+set st_me [tacky_env -mock conn -account $acc -extra-setup {
+    [$::_client cget -taco] setting set -key notify_delay_ms -value 0
+    $::_client roster StoreItem [j item -jid alice@example.com -name Alice -subscription both]
+    set ::st_alerts {}
+    tacky listen notify <Notify> {apply {{ev} {
+        lappend ::st_alerts [list [dict get $ev -jid] [dict get $ev -nick] [dict get $ev -body]]
+    }}}
+}]
+
+proc st_feed_chat {id body {replaceId ""}} {
+    $::_client conn feed [j message -type chat -from alice@example.com/phone -id $id {
+        j origin-id -ns urn:xmpp:sid:0 -id $id
+        j body -body $body
+        if {$replaceId ne ""} {
+            j replace -ns urn:xmpp:message-correct:0 -id $replaceId
+        }
+    }]
+}
+
+proc st_live_latest {chat} {
+    lindex [dict get [$::_client message messagestore get latest $chat] messages] end
+}
+
+proc st_chat_entry {chat} {
+    foreach e [$::_client chatlist get] {
+        if {[dict get $e jid] eq $chat} { return $e }
+    }
+    return ""
+}
+
+test styling-me-rule {only "/me " at the very start of the body is the command: the space is part of it, case and position matter} -body {
+    lmap body [list "/me waves" "/me " "/me  waves" "/me waves\nand more" \
+                    "/me" "/me\nwaves" "/me\twaves" "/meh" "/ME waves" \
+                    " /me waves" "hi\n/me waves" "> /me waves" ""] {
+        styling::is_me $body
+    }
+} -result {1 1 1 1 0 0 0 0 0 0 0 0 0}
+
+test styling-me-text {the name stands where the command was; the rest is kept as written} -body {
+    list [styling::me_text "/me waves" Alice] [styling::me_text "/me  shrugs\nok" bob] \
+        [styling::me_text "/me " Alice]
+} -result [list {* Alice waves} "* bob  shrugs\nok" {* Alice }]
+
+test styling-me-row-flag {a stored /me row says me and keeps its body as sent; "/me" alone and "/me" then a newline do not} \
+    {*}$st_common \
+    -body {
+        store store [list [st_msg timestamp 1 body "/me waves"] \
+            [st_msg timestamp 2 body "/me"] [st_msg timestamp 3 body "/me\nwaves"] \
+            [st_msg timestamp 4 body "say /me waves"]]
+        lmap m [dict get [store get latest alice@example.com] messages] {
+            list [dict getdef $m me 0] [dict get $m content body]
+        }
+    } -result [list {1 {/me waves}} {0 /me} [list 0 "/me\nwaves"] {0 {say /me waves}}]
+
+test styling-me-row-styled-from-the-rest {a /me row's styled is the text after the command; a plain action has none} \
+    {*}$st_common \
+    -body {
+        store store [list [st_msg timestamp 1 body "/me waves *hard*"] \
+            [st_msg timestamp 2 body "/me waves"]]
+        lassign [dict get [store get latest alice@example.com] messages] a b
+        list [dict get $a me] [dict get $a styled] [dict get $b me] [dict exists $b styled]
+    } -result {1 {{kind plain runs {{text {waves } styles {} marker 0} {text * styles bold marker 1} {text hard styles bold marker 0} {text * styles bold marker 1}}}} 1 0}
+
+test styling-me-row-caption {a share whose caption begins with /me is an action too} \
+    {*}$st_common \
+    -body {
+        store store [list [st_msg body "/me found this" \
+            attachments [list [dict create url https://share.example.com/x.png type image name x.png]]]]
+        set m [st_latest]
+        list [dict get $m content type] [dict get $m me]
+    } -result {media 1}
+
+test styling-me-live-1to1-notification-and-chat-list {an incoming /me reads "* <name> <rest>" on the notification and the chat list's last line} \
+    {*}$st_me \
+    -body {
+        st_feed_chat m1 "/me waves"
+        set m [st_live_latest alice@example.com]
+        set tail [dict get [st_chat_entry alice@example.com] last_message]
+        list [dict get $m me] [dict get $m content body] $::st_alerts \
+            [dict get $tail me] [dict get $tail me_text]
+    } -result {1 {/me waves} {{alice@example.com Alice {* Alice waves}}} 1 {* Alice waves}}
+
+test styling-me-plain-message-has-no-stand-in {a plain message's notification and last line are its body, with no me_text} \
+    {*}$st_me \
+    -body {
+        st_feed_chat m1 "/meh, whatever"
+        set tail [dict get [st_chat_entry alice@example.com] last_message]
+        list [dict exists $tail me] [dict exists $tail me_text] [lindex $::st_alerts 0 2]
+    } -result {0 0 {/meh, whatever}}
+
+test styling-me-edit-keeps-the-rule {a correction is judged by its new body: into an action, kept one, out of it} \
+    {*}$st_me \
+    -body {
+        st_feed_chat m1 "waves"
+        set out [list [dict exists [st_live_latest alice@example.com] me]]
+        st_feed_chat m2 "/me waves" m1
+        set m [st_live_latest alice@example.com]
+        lappend out [dict get $m me] [dict get $m edited] \
+            [dict get [st_chat_entry alice@example.com] last_message me_text]
+        st_feed_chat m3 "/me waves back" m1
+        lappend out [dict get [st_live_latest alice@example.com] me]
+        st_feed_chat m4 "waves" m1
+        set m [st_live_latest alice@example.com]
+        lappend out [dict exists $m me] [dict get $m content body] \
+            [llength [dict get [$::_client message messagestore get latest alice@example.com] messages]]
+    } -result {0 1 1 {* Alice waves} 1 0 waves 1}
+
+test styling-me-groupchat {a room's /me action is flagged and named by the occupant's nick} \
+    {*}$st_me \
+    -body {
+        $::_client muc join -jid room@muc.example.com -nick me
+        $::_client conn feed [j presence -from room@muc.example.com/me {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation member
+                j status -code 110
+            }
+        }]
+        tacky notify set -acc $acc -chat room@muc.example.com?join -muted 0
+        $::_client conn feed [j message -type groupchat -id r1 \
+            -from room@muc.example.com/bob {
+                j body -body "/me pours the coffee"
+            }]
+        set m [st_live_latest room@muc.example.com?join]
+        set tail [dict get [st_chat_entry room@muc.example.com?join] last_message]
+        list [dict get $m me] [dict get $m from_jid] $::st_alerts [dict get $tail me_text]
+    } -result {1 room@muc.example.com/bob {{room@muc.example.com?join bob {* bob pours the coffee}}} {* bob pours the coffee}}
+
+test styling-me-send-goes-as-typed {message send sends "/me waves" as the body, and our own row is an action too} \
+    {*}$st_me \
+    -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        tacky message send -acc $acc -chat alice@example.com -body "/me waves"
+        set bodies {}
+        foreach stanza [$::_client conn get_written] {
+            if {[dict get $stanza tag] eq "message"} {
+                lappend bodies [xsearch $stanza body -get body]
+            }
+        }
+        set m [st_live_latest alice@example.com]
+        list $bodies [dict get $m is_outgoing] [dict get $m me] $::st_alerts
+    } -result {{{/me waves}} 1 1 {}}
+
+test styling-me-crosses-the-wire {me is a JSON boolean on a history row and on a chat entry's last_message, me_text a string} \
+    {*}$st_me \
+    -body {
+        package require tackywire
+        st_feed_chat m1 "/me waves"
+        set row [st_live_latest alice@example.com]
+        set entry [st_chat_entry alice@example.com]
+        set history [::tacky::wire::jsonify convert message/history [list $row]]
+        set item [::tacky::wire::jsonify convert chatlist/<Item> \
+            [dict create jid alice@example.com item $entry]]
+        list [string match {*"me":true*} $history] \
+            [string match {*"body":"/me waves"*} $history] \
+            [string match {*"last_message":\{*"me":true*"me_text":"\* Alice waves"*} $item]
+    } -result {1 1 1}
+
+# =============================================================================
 # Size: the parser runs on every row read, so a remote body must not stall
 # the backend (review 2026-09-24, finding 2)
 # =============================================================================

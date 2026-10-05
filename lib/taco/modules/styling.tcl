@@ -9,6 +9,9 @@
 #                                    hint that turns styling off (XEP §7)
 #   styling::row_blocks text rawXml ?unstyled? -> the `styled` value for a
 #                                    row, or "" when the row gets no key
+#   styling::is_me body           -> 1 iff the body is a XEP-0245 /me action
+#   styling::me_text body name    -> the action as one line for a preview:
+#                                    "* <name> <rest>"
 #
 # The row contract (messagestore.tcl RowToDict adds it; both clients render
 # from it, neither parses the body itself): a message row gains `styled` when
@@ -64,7 +67,7 @@
 # send of ours) is never one a peer marked unstyled.
 
 namespace eval styling {
-    namespace export parse wants unstyled_hint row_blocks
+    namespace export parse wants unstyled_hint row_blocks is_me me_text
     variable NS urn:xmpp:styling:0
     variable Directives {* bold _ italic ~ strike ` mono}
     # A body longer than this gets no `styled` key at all: the parser is
@@ -233,4 +236,21 @@ proc styling::row_blocks {text rawXml {unstyled 0}} {
     if {$text eq "" || [string length $text] > $MaxBody || ![wants $text]} { return "" }
     if {$unstyled || [unstyled_hint $rawXml]} { return "" }
     parse $text
+}
+
+# XEP-0245 The /me Command: a body whose first characters are "/me " -- the
+# space included, so "/me" alone, "/me" then a newline, and "/meh" are plain
+# text -- is a third-person action, shown with the sender's name in the place
+# of "/me". Only the start of the body counts (the command is the first
+# line's), in a 1:1 chat, a room PM and a groupchat alike; a correction is
+# judged by its new body like any other. The row says so as `me`
+# (messagestore RowToDict), and its `styled` is then the text after "/me ".
+proc styling::is_me {body} {
+    string equal -length 4 "/me " $body
+}
+
+# The action as a notification or a chat list's last line reads it, the name
+# standing where the command was: "/me waves" from Alice is "* Alice waves".
+proc styling::me_text {body name} {
+    return "* $name [string range $body 4 end]"
 }
