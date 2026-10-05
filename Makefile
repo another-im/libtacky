@@ -326,16 +326,18 @@ endif
 endif
 
 # The tree libdatachannel is compiled from: the submodule hard-linked into
-# BUILD_DIR and patches/libdatachannel-*.patch applied there (each says what
-# it fixes; patch replaces a file rather than writing through the link, so
-# the submodule stays clean). A new patch rebuilds it, and the libraries
+# BUILD_DIR -- copied when BUILD_DIR is on another filesystem, as it is when
+# libtacky's container mounts this checkout and its own build tree apart --
+# and patches/libdatachannel-*.patch applied there (each says what it fixes;
+# patch replaces a file rather than writing through the link, so the
+# submodule stays clean). A new patch rebuilds it, and the libraries
 # configured from it start their cmake trees afresh. The stamp is made only
 # once every patch applied, so a failed or partial patch leaves no target
 # make would take as up to date.
 $(LIBDC_BUILD_STAMP): $(LIBDC_SRC)/CMakeLists.txt $(LIBDC_PATCHES)
 	rm -rf $(LIBDC_BUILD_SRC) $(BUILD_DIR)/libdatachannel $(BUILD_DIR)/static/libdatachannel
 	mkdir -p $(BUILD_DIR)
-	cp -al $(LIBDC_SRC) $(LIBDC_BUILD_SRC)
+	cp -al $(LIBDC_SRC) $(LIBDC_BUILD_SRC) 2>/dev/null || { rm -rf $(LIBDC_BUILD_SRC); cp -a $(LIBDC_SRC) $(LIBDC_BUILD_SRC); }
 	for p in $(LIBDC_PATCHES); do patch -p1 -s -d $(LIBDC_BUILD_SRC) < $$p || exit 1; done
 	touch $@
 
