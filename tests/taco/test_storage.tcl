@@ -1425,7 +1425,7 @@ test storage-a-stale-keyring-beside-a-plaintext-store-goes \
         file delete -force $cfg
     } -body {
         set before [file exists $keys]
-        taco_type create ::t -media-backend datachannel -transient 0 \
+        taco_type create ::t -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         list $before [t storage status] [file exists $keys] [::tackykeyring::exists $keys] \
             [expr {[t client foo@example.com] ne ""}]

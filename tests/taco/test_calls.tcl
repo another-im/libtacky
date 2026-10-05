@@ -90,11 +90,14 @@ test calls-status-is-the-media-layers {calls status reports what calls run on: t
     {*}$calls_env -body {
         set st [c.calls status]
         set open [::tacky::media backend]
+        # The open backend is whichever the fixture opened (fartc when its
+        # natives or the mock are there, else remote): what matters is that
+        # status names it open.
         list [lsort [dict keys $st]] \
             [expr {[dict get $st media] eq [::tacky::media status]}] \
             [expr {[dict get $st backends] eq [::tacky::media backends]}] \
-            $open [dict get $st backends $open]
-    } -result {{backends media} 1 1 datachannel open}
+            [expr {$open in {fartc remote}}] [dict get $st backends $open]
+    } -result {{backends media} 1 1 1 open}
 
 # -- Outbound JMI --
 
