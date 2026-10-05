@@ -23,7 +23,24 @@
  *
  * Lock order: deliver -> lock -> registry -> queue -> log. libdatachannel is
  * called with at most `deliver` and `lock` held, never the registry or the
- * queue lock, which its own threads take on the way in. */
+ * queue lock, which its own threads take on the way in.
+ *
+ * Data-channel messages are the exception to "callbacks copy": they stay
+ * in libdatachannel until the polling thread pulls them (dc_deliver_pulled),
+ * one at a time as they are delivered. Copying them into the queue as they
+ * came, as this did until audit M1, let a peer grow our memory by its wire
+ * rate for as long as the host did not poll (a gigabyte per ten seconds on
+ * a LAN): libdatachannel's queue stayed empty, so SCTP never closed its
+ * window. Pulled, the channel is libdatachannel's pull mode -- no message
+ * callback, rtcReceiveMessage -- and its receive queue (RECV_QUEUE_LIMIT,
+ * 1024 messages) fills while the host is busy; then its SCTP thread waits,
+ * usrsctp's receive buffer (1 MiB) fills and the window closes: the peer's
+ * buffered amount grows and its own pacing holds it back. What waits for a
+ * host that does not poll is bounded by those two, 16 MiB plus 1 MiB for
+ * the 16 KiB chunks of ANOTHER_RTC_DATA_CHUNK, and nothing is dropped.
+ * Switching to pull mode only past a cap, the other way to do it, would
+ * have to clear the message callback from inside that callback, which
+ * destroys libdatachannel's std::function while it runs. */
 
 #define _GNU_SOURCE
 #include "another_rtc.h"
@@ -332,7 +349,7 @@ struct another_rtc_backend {
 enum {
     IT_EVENT = 0,        /* built by an op: ev[0] is ready */
     IT_LOCAL_DESC, IT_CANDIDATE, IT_GATHERING, IT_STATE, IT_SIGNALING, IT_TRACK,
-    IT_DATA_CHANNEL, IT_DC_OPEN, IT_DC_CLOSED, IT_DC_ERROR, IT_DC_MESSAGE, IT_DC_LOW,
+    IT_DATA_CHANNEL, IT_DC_OPEN, IT_DC_CLOSED, IT_DC_ERROR, IT_DC_AVAILABLE, IT_DC_LOW,
     IT_MAYBE_LOW         /* `after idle`: is the buffer still low? */
 };
 
@@ -480,10 +497,9 @@ static void reg_del(uintptr_t tag)
     pthread_mutex_unlock(&g_reg_lock);
 }
 
-/* From libdatachannel's threads: one item for the pc tagged `ptr`, if it is
- * still registered. size < 0: bytes is a C string. */
-static void raw_push(void *ptr, int kind, int id, int ival, const char *s1, const char *s2,
-                     const char *bytes, int size)
+/* From libdatachannel's threads: one item for the pc tagged `ptr`, if it
+ * is still registered. */
+static void raw_push(void *ptr, int kind, int id, int ival, const char *s1, const char *s2)
 {
     item *it = xcalloc(sizeof(*it));
     if (!it) return;
@@ -491,12 +507,6 @@ static void raw_push(void *ptr, int kind, int id, int ival, const char *s1, cons
     it->id = id;
     it->ival = ival;
     if ((s1 && !(it->s1 = xstrdup(s1))) || (s2 && !(it->s2 = xstrdup(s2)))) goto drop;
-    if (bytes) {
-        size_t n = size < 0 ? strlen(bytes) : (size_t)size;
-        if (!(it->bytes = xmalloc(n ? n : 1))) goto drop;
-        memcpy(it->bytes, bytes, n);
-        it->size = n;
-    }
     pthread_mutex_lock(&g_reg_lock);
     for (size_t i = 0; i < g_reg_n; i++) {
         if (g_reg[i].tag == (uintptr_t)ptr) {
@@ -512,27 +522,28 @@ drop:
 }
 
 static void RTC_API cb_local_description(int pc, const char *sdp, const char *type, void *ptr)
-{ (void)pc; raw_push(ptr, IT_LOCAL_DESC, -1, 0, sdp, type, NULL, 0); }
+{ (void)pc; raw_push(ptr, IT_LOCAL_DESC, -1, 0, sdp, type); }
 static void RTC_API cb_local_candidate(int pc, const char *cand, const char *mid, void *ptr)
-{ (void)pc; raw_push(ptr, IT_CANDIDATE, -1, 0, cand, mid, NULL, 0); }
+{ (void)pc; raw_push(ptr, IT_CANDIDATE, -1, 0, cand, mid); }
 static void RTC_API cb_state(int pc, rtcState state, void *ptr)
-{ (void)pc; raw_push(ptr, IT_STATE, -1, (int)state, NULL, NULL, NULL, 0); }
+{ (void)pc; raw_push(ptr, IT_STATE, -1, (int)state, NULL, NULL); }
 static void RTC_API cb_gathering(int pc, rtcGatheringState state, void *ptr)
-{ (void)pc; raw_push(ptr, IT_GATHERING, -1, (int)state, NULL, NULL, NULL, 0); }
+{ (void)pc; raw_push(ptr, IT_GATHERING, -1, (int)state, NULL, NULL); }
 static void RTC_API cb_signaling(int pc, rtcSignalingState state, void *ptr)
-{ (void)pc; raw_push(ptr, IT_SIGNALING, -1, (int)state, NULL, NULL, NULL, 0); }
+{ (void)pc; raw_push(ptr, IT_SIGNALING, -1, (int)state, NULL, NULL); }
 static void RTC_API cb_track(int pc, int tr, void *ptr)
-{ (void)pc; raw_push(ptr, IT_TRACK, tr, 0, NULL, NULL, NULL, 0); }
+{ (void)pc; raw_push(ptr, IT_TRACK, tr, 0, NULL, NULL); }
 static void RTC_API cb_dc_open(int dc, void *ptr)
-{ raw_push(ptr, IT_DC_OPEN, dc, 0, NULL, NULL, NULL, 0); }
+{ raw_push(ptr, IT_DC_OPEN, dc, 0, NULL, NULL); }
 static void RTC_API cb_dc_closed(int dc, void *ptr)
-{ raw_push(ptr, IT_DC_CLOSED, dc, 0, NULL, NULL, NULL, 0); }
+{ raw_push(ptr, IT_DC_CLOSED, dc, 0, NULL, NULL); }
 static void RTC_API cb_dc_error(int dc, const char *err, void *ptr)
-{ raw_push(ptr, IT_DC_ERROR, dc, 0, err, NULL, NULL, 0); }
-static void RTC_API cb_dc_message(int dc, const char *msg, int size, void *ptr)
-{ raw_push(ptr, IT_DC_MESSAGE, dc, 0, NULL, NULL, msg ? msg : "", size); }   /* empty: no pointer */
+{ raw_push(ptr, IT_DC_ERROR, dc, 0, err, NULL); }
+/* The channel's receive queue went from empty to one message (pull mode). */
+static void RTC_API cb_dc_available(int dc, void *ptr)
+{ raw_push(ptr, IT_DC_AVAILABLE, dc, 0, NULL, NULL); }
 static void RTC_API cb_dc_low(int dc, void *ptr)
-{ raw_push(ptr, IT_DC_LOW, dc, 0, NULL, NULL, NULL, 0); }
+{ raw_push(ptr, IT_DC_LOW, dc, 0, NULL, NULL); }
 
 /* A channel's callbacks, its user pointer the pc's tag. Set here on our
  * own channel and in cb_data_channel on the peer's, at once: what arrives
@@ -543,7 +554,7 @@ static void dc_wire(int dc, uintptr_t tag)
     rtcSetOpenCallback(dc, cb_dc_open);
     rtcSetClosedCallback(dc, cb_dc_closed);
     rtcSetErrorCallback(dc, cb_dc_error);
-    rtcSetMessageCallback(dc, cb_dc_message);
+    rtcSetAvailableCallback(dc, cb_dc_available);   /* no message callback: pull mode */
     rtcSetBufferedAmountLowThreshold(dc, ANOTHER_RTC_DATA_LOW);
     rtcSetBufferedAmountLowCallback(dc, cb_dc_low);
 }
@@ -553,15 +564,44 @@ static void dc_unwire(int dc)
     rtcSetOpenCallback(dc, NULL);
     rtcSetClosedCallback(dc, NULL);
     rtcSetErrorCallback(dc, NULL);
-    rtcSetMessageCallback(dc, NULL);
+    rtcSetAvailableCallback(dc, NULL);
     rtcSetBufferedAmountLowCallback(dc, NULL);
+}
+
+/* Throw away what the channel's receive queue holds. Its SCTP thread may
+ * be waiting for room in a full queue; once the channel is closed, the
+ * message it brings is the last (libdatachannel ignores what comes to a
+ * closed channel), so after this nothing waits on it and the pc can be
+ * deleted. */
+static void dc_discard(int dc)
+{
+    int size = 0;
+    while (rtcReceiveMessage(dc, NULL, &size) == RTC_ERR_SUCCESS) {
+        int n = size < 0 ? -size : size;
+        char *buf = malloc(n ? (size_t)n : 1);
+        if (!buf) break;
+        int got = n ? n : 1;
+        int rc = rtcReceiveMessage(dc, buf, &got);
+        free(buf);
+        if (rc != RTC_ERR_SUCCESS) break;
+        size = 0;
+    }
+}
+
+/* A channel of ours gone for good: callbacks first, then the channel. */
+static void dc_destroy(int dc)
+{
+    dc_unwire(dc);
+    rtcClose(dc);
+    dc_discard(dc);
+    rtcDelete(dc);
 }
 
 static void RTC_API cb_data_channel(int pc, int dc, void *ptr)
 {
     (void)pc;
     dc_wire(dc, (uintptr_t)ptr);
-    raw_push(ptr, IT_DATA_CHANNEL, dc, 0, NULL, NULL, NULL, 0);
+    raw_push(ptr, IT_DATA_CHANNEL, dc, 0, NULL, NULL);
 }
 
 #ifdef ANOTHER_RTC_TESTING
@@ -571,6 +611,27 @@ ANOTHER_RTC_API void another_rtc_test_dc_error(another_rtc_pc *pc, const char *r
 {
     cb_dc_error(pc->dc, reason, (void *)pc->tag);
 }
+
+/* The bytes of data messages in the backend's queue (none since M1: they
+ * wait in libdatachannel), and what libdatachannel holds for the pc's
+ * channel (-1: no channel). */
+ANOTHER_RTC_API size_t another_rtc_test_queued_bytes(another_rtc_backend *b)
+{
+    size_t n = 0;
+    pthread_mutex_lock(&b->qlock);
+    for (item *it = b->qhead; it; it = it->next) n += it->size;
+    pthread_mutex_unlock(&b->qlock);
+    return n;
+}
+
+ANOTHER_RTC_API long another_rtc_test_dc_pending(another_rtc_pc *pc)
+{
+    pthread_mutex_lock(&pc->b->lock);
+    long n = pc->dc >= 0 ? (long)rtcGetAvailableAmount(pc->dc) : -1;
+    pthread_mutex_unlock(&pc->b->lock);
+    return n;
+}
+
 #endif
 
 /* ------------------------------------------------------------------ */
@@ -977,16 +1038,14 @@ static void tr_data_channel(another_rtc_pc *pc, item *it)
 {
     int dc = it->id;
     if (pc->dc >= 0 && !rtcIsClosed(pc->dc)) {
-        dc_unwire(dc);
-        rtcClose(dc);
-        rtcDelete(dc);
+        dc_destroy(dc);
         return;
     }
     drop_dc(pc);
     char label[256] = "";
     rtcGetDataChannelLabel(dc, label, sizeof(label));
     char *l = xstrdup(label);
-    if (!l) { it->oom = 1; dc_unwire(dc); rtcClose(dc); rtcDelete(dc); return; }
+    if (!l) { it->oom = 1; dc_destroy(dc); return; }
     pc->dc = dc;
     pc->dc_label = l;
     pc->dc_open_said = 0;
@@ -1064,14 +1123,8 @@ static void translate(another_rtc_backend *b, item *it)
             ev->u.error.fatal = 1;
             it->nev = 1;
             break;
-        case IT_DC_MESSAGE:
-            pc->dmsg_rx++;
-            pc->dbytes_rx += (int64_t)it->size;
-            ev->type = ANOTHER_RTC_EV_DATA_MESSAGE;
-            ev->u.data_message.bytes = it->bytes;
-            ev->u.data_message.size = it->size;
-            it->nev = 1;
-            break;
+        case IT_DC_AVAILABLE:
+            break;   /* dispatch pulls the messages */
         case IT_DC_LOW:
             ev->type = ANOTHER_RTC_EV_DATA_LOW;
             it->nev = 1;
@@ -1096,25 +1149,116 @@ static void translate(another_rtc_backend *b, item *it)
     }
 }
 
-/* Turn each item into its events and deliver them. */
+/* Deliver an item's events, none once its pc is closed. */
+static int deliver(another_rtc_backend *b, item *it)
+{
+    int n = 0;
+    pthread_mutex_lock(&b->deliver);
+    b->dispatcher = pthread_self();
+    atomic_store(&b->dispatching, 1);
+    for (int i = 0; i < it->nev && !atomic_load(&it->pc->closed); i++) {
+        b->cfg.on_event(b->cfg.user, &it->ev[i]);
+        n++;
+    }
+    atomic_store(&b->dispatching, 0);
+    pthread_mutex_unlock(&b->deliver);
+    return n;
+}
+
+/* Data messages pulled per channel per round, at most: 1 MiB of 16 KiB
+ * chunks. A host slower than the wire still gets back to its loop, and
+ * the rest waits in libdatachannel, holding the peer back. */
+#define PULL_BUDGET 64
+
+/* Pull the channel's messages again in a later round: libdatachannel's
+ * available callback comes only when its queue was empty. */
+static void dc_pull_later(another_rtc_pc *pc, int dc)
+{
+    item *it = xcalloc(sizeof(*it));
+    if (!it) { flog(ANOTHER_RTC_LOG_ERROR, "out of memory: the data messages of %s wait", pc->id); return; }
+    it->kind = IT_DC_AVAILABLE;
+    it->pc = pc;
+    it->id = dc;
+    q_push(pc->b, it);
+}
+
+/* The next message of channel `dc`, the pc's, out of libdatachannel as a
+ * dataMessage item; NULL when none waits, the channel is not the pc's any
+ * more, or (*oom) there is no memory for it, which leaves it waiting.
+ * Under the lock. */
+static item *dc_pull_one(another_rtc_pc *pc, int dc, int *oom)
+{
+    int size = 0;
+    if (atomic_load(&pc->closed) || pc->dc != dc || dc < 0 ||
+        rtcReceiveMessage(dc, NULL, &size) != RTC_ERR_SUCCESS)
+        return NULL;
+    size_t cap = (size_t)(size < 0 ? -size : size);   /* a text message's counts its NUL */
+    item *it = xcalloc(sizeof(*it));
+    uint8_t *buf = it ? xmalloc(cap ? cap : 1) : NULL;
+    if (!buf) { free(it); *oom = 1; return NULL; }
+    int got = (int)(cap ? cap : 1);
+    if (rtcReceiveMessage(dc, (char *)buf, &got) != RTC_ERR_SUCCESS) { free(buf); free(it); return NULL; }
+    it->kind = IT_EVENT;
+    it->pc = pc;
+    it->id = dc;
+    it->bytes = buf;
+    it->size = got < 0 ? (size_t)(-got - 1) : (size_t)got;
+    it->nev = 1;
+    it->ev[0].type = ANOTHER_RTC_EV_DATA_MESSAGE;
+    it->ev[0].u.data_message.bytes = buf;
+    it->ev[0].u.data_message.size = it->size;
+    it->ev[0].pc = pc->id;
+    it->ev[0].peer = pc;
+    it->ev[0].pc_user = pc->user;
+    pc->dmsg_rx++;
+    pc->dbytes_rx += (int64_t)it->size;
+    return it;
+}
+
+/* Deliver what libdatachannel holds for channel `dc` of the pc, one
+ * message at a time: all of it (budget 0: a closed channel, which takes no
+ * more) or up to `budget`, the rest pulled in a later round. */
+static int dc_deliver_pulled(another_rtc_backend *b, another_rtc_pc *pc, int dc, int budget)
+{
+    int n = 0;
+    for (int k = 0; budget <= 0 || k < budget; k++) {
+        int oom = 0;
+        pthread_mutex_lock(&b->lock);
+        item *m = dc_pull_one(pc, dc, &oom);
+        if (!m && oom) {
+            flog(ANOTHER_RTC_LOG_ERROR, "out of memory: a data message of %s waits", pc->id);
+            dc_pull_later(pc, dc);
+        }
+        pthread_mutex_unlock(&b->lock);
+        if (!m) return n;
+        n += deliver(b, m);
+        item_free(m);
+    }
+    int size = 0;
+    pthread_mutex_lock(&b->lock);
+    if (!atomic_load(&pc->closed) && pc->dc == dc && rtcReceiveMessage(dc, NULL, &size) == RTC_ERR_SUCCESS)
+        dc_pull_later(pc, dc);
+    pthread_mutex_unlock(&b->lock);
+    return n;
+}
+
+/* Turn each item into its events and deliver them. A channel's messages
+ * are pulled where libdatachannel said they wait, after it opened, and all
+ * of them before its close: what the peer sent before closing arrives
+ * before the close. */
 static int dispatch(another_rtc_backend *b, item *list)
 {
     int n = 0;
     while (list) {
         item *it = list;
         list = it->next;
+        if (it->kind == IT_DC_CLOSED) n += dc_deliver_pulled(b, it->pc, it->id, 0);
         pthread_mutex_lock(&b->lock);
         translate(b, it);
         pthread_mutex_unlock(&b->lock);
-        pthread_mutex_lock(&b->deliver);
-        b->dispatcher = pthread_self();
-        atomic_store(&b->dispatching, 1);
-        for (int i = 0; i < it->nev && !atomic_load(&it->pc->closed); i++) {
-            b->cfg.on_event(b->cfg.user, &it->ev[i]);
-            n++;
-        }
-        atomic_store(&b->dispatching, 0);
-        pthread_mutex_unlock(&b->deliver);
+        n += deliver(b, it);
+        if (it->kind == IT_DC_AVAILABLE || it->kind == IT_DC_OPEN || it->kind == IT_DATA_CHANNEL)
+            n += dc_deliver_pulled(b, it->pc, it->id, PULL_BUDGET);
         item_free(it);
     }
     return n;
@@ -1497,9 +1641,7 @@ static void drop_dc(another_rtc_pc *pc)
 {
     pc->low_pending = 0;
     if (pc->dc < 0) return;
-    dc_unwire(pc->dc);
-    rtcClose(pc->dc);
-    rtcDelete(pc->dc);
+    dc_destroy(pc->dc);
     pc->dc = -1;
     free(pc->dc_label);
     pc->dc_label = NULL;

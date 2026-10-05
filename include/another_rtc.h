@@ -81,7 +81,12 @@
  *     The data channel of a data pc opened (another_rtc_send_data may be called)
  *     or closed.
  *   dataMessage       bytes, size
- *     One message, as sent.
+ *     One message, as sent. Messages wait in libdatachannel until they are
+ *     delivered (at most 64 per channel per another_rtc_poll round): a
+ *     host that does not poll fills that queue, and SCTP's flow control
+ *     then holds the peer back (its buffered amount grows) instead of the
+ *     backend's memory growing. What the peer sent before it closed the
+ *     channel is delivered before dataChannel closed.
  *   dataLow
  *     The send buffer fell below ANOTHER_RTC_DATA_LOW (64 KiB); once right after
  *     open too. Pacing is the caller's: at most ANOTHER_RTC_DATA_WINDOW bytes

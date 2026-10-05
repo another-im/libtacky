@@ -19,6 +19,10 @@
  *             enable calls, the stats, the advisory and fatal errors
  *   data      a data pc pair: the initiator's channel, open and dataLow on
  *             both sides, binary messages both ways, buffered amount, close
+ *   flood     a sender flooding a data channel whose receiver does not poll:
+ *             nothing of it in the receiver's queue, libdatachannel's queue
+ *             bounded, the sender held back by flow control; then every
+ *             message delivered, in order and intact
  *   sdp       an offer with extmaps answered with and without
  *             ANOTHER_RTC_FLAG_SANITIZE_SDP, a line with no codec of ours
  *   errors    every refusal and every error event: bad SDP, a closed pc,
@@ -63,6 +67,8 @@ extern _Atomic unsigned another_rtc_test_faults;
 #define F_NO_DEVICE   (1u << 10)
 #define F_EVENT_OOM   (1u << 11)
 extern void another_rtc_test_dc_error(another_rtc_pc *pc, const char *reason);
+extern size_t another_rtc_test_queued_bytes(another_rtc_backend *b);
+extern long another_rtc_test_dc_pending(another_rtc_pc *pc);
 
 #define CHECK(c) do { if (!(c)) { \
     fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
@@ -132,6 +138,22 @@ static void route(side *s, const another_rtc_event *ev)
 
 static _Atomic int g_t_offer;   /* the event thread's side T saw its offer */
 
+/* The flood's messages: ANOTHER_RTC_DATA_CHUNK bytes, the first four the
+ * message's number, the rest a pattern of it. */
+static int g_flood_next, g_flood_bad;
+static void flood_fill(uint8_t *m, uint32_t k)
+{
+    memcpy(m, &k, 4);
+    for (size_t i = 4; i < ANOTHER_RTC_DATA_CHUNK; i++) m[i] = (uint8_t)(k * 31 + i);
+}
+static void flood_check(const uint8_t *m, size_t size)
+{
+    static uint8_t want[ANOTHER_RTC_DATA_CHUNK];
+    flood_fill(want, (uint32_t)g_flood_next);
+    if (size != sizeof(want) || memcmp(m, want, size) != 0) g_flood_bad++;
+    g_flood_next++;
+}
+
 static void on_event(void *user, const another_rtc_event *ev)
 {
     side *s = user;
@@ -191,6 +213,10 @@ static void on_event(void *user, const another_rtc_event *ev)
         break;
     case ANOTHER_RTC_EV_DATA_MESSAGE:
         r->size = ev->u.data_message.size;
+        if (strcmp(ev->pc, "flood") == 0) {   /* checked here, not kept */
+            flood_check(ev->u.data_message.bytes, r->size);
+            break;
+        }
         r->text = malloc(r->size + 1);
         memcpy(r->text, ev->u.data_message.bytes, r->size);
         r->text[r->size] = 0;
@@ -817,6 +843,22 @@ static void t_data(void)
         snprintf(want, sizeof(want), "pong %d", k++);
         CHECK(strcmp(g_rec[i].text, want) == 0);   /* in order */
     }
+    /* No memory for a message as it is pulled: it waits in libdatachannel,
+     * said in the log, and comes in the next round. */
+    for (int k = 1; k <= 2; k++) {   /* the item, its bytes */
+        mark = g_nrec;
+        int lines = g_another_rtc_lines;
+        EQ(another_rtc_send_data(a, "late", 4), ANOTHER_RTC_OK);
+        for (double t = now_s() + 0.3; now_s() < t; ) CHECK(another_rtc_poll(A.b, 5) >= 0);
+        atomic_store(&another_rtc_test_alloc_fail, k);
+        CHECK(another_rtc_poll(B.b, 0) >= 0);
+        atomic_store(&another_rtc_test_alloc_fail, 0);
+        EQ(count(&B, "file", ANOTHER_RTC_EV_DATA_MESSAGE, mark), 0);
+        CHECK(g_another_rtc_lines > lines);
+        g_want_msgs = 1;
+        CHECK(pump(5.0, b_got, mark));
+        CHECK(strcmp(find(&B, "file", ANOTHER_RTC_EV_DATA_MESSAGE, mark)->text, "late") == 0);
+    }
     /* A window's worth at once: the buffer fills, and the drain is the
      * engine's own dataLow. */
     mark = g_nrec;
@@ -830,10 +872,10 @@ static void t_data(void)
     CHECK(count(&A, "file", ANOTHER_RTC_EV_DATA_LOW, mark) >= 1);
     another_rtc_stats s;
     EQ(another_rtc_pc_stats(a, &s, sizeof(s)), ANOTHER_RTC_OK);
-    CHECK(s.data_open && s.data_messages_sent == 3 + BURST &&
+    CHECK(s.data_open && s.data_messages_sent == 3 + 2 + BURST &&
           s.data_messages_received == 5 && s.data_bytes_received == 5 * 6);
     EQ(another_rtc_pc_stats(b, &s, sizeof(s)), ANOTHER_RTC_OK);
-    CHECK(s.data_messages_received == 3 + BURST && s.tracks == 0);
+    CHECK(s.data_messages_received == 3 + 2 + BURST && s.tracks == 0);
 
     /* A channel error (libdatachannel's, through the seam): fatal. */
     mark = g_nrec;
@@ -874,6 +916,146 @@ static void t_data(void)
     /* The offerer goes first this time, then the answerer's backend. */
     EQ(another_rtc_close_peer(a), ANOTHER_RTC_OK);
     EQ(another_rtc_close_peer(b), ANOTHER_RTC_OK);
+    A.route = B.route = 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* flood                                                                */
+/* ------------------------------------------------------------------ */
+
+static int flood_open(int from)
+{
+    int a = 0, b = 0;
+    for (int i = from; i < g_nrec; i++) {
+        rec *r = &g_rec[i];
+        if (r->type == ANOTHER_RTC_EV_DATA_CHANNEL && r->i1 == ANOTHER_RTC_DATA_OPEN && strcmp(r->pc, "flood") == 0) {
+            if (r->s == &A) a = 1; else b = 1;
+        }
+    }
+    return a && b;
+}
+
+#define FLOOD 4096   /* 64 MiB in ANOTHER_RTC_DATA_CHUNK messages */
+/* What may wait for a receiver that does not poll: libdatachannel's
+ * receive queue, 1024 messages (RECV_QUEUE_LIMIT), and nothing of ours. */
+#define FLOOD_HELD (1024L * ANOTHER_RTC_DATA_CHUNK)
+
+static void t_flood(void)
+{
+    int from = g_nrec;
+    another_rtc_pc *a = NULL;
+    another_rtc_peer_config c = local_cfg(1, ANOTHER_RTC_ROLE_AUTO);
+    EQ(another_rtc_create_peer(A.b, "flood", &c, &a), ANOTHER_RTC_OK);
+    B.callee = local_cfg(1, ANOTHER_RTC_ROLE_AUTO);
+    A.route = B.route = 1;
+    EQ(another_rtc_open_data_channel(a, NULL), ANOTHER_RTC_OK);
+    CHECK(pump(15.0, flood_open, from));
+    another_rtc_pc *b = another_rtc_peer(B.b, "flood");
+    CHECK(b);
+    g_flood_next = g_flood_bad = 0;
+
+    /* A sends as fast as its window lets it; B does not poll. A is held
+     * back once B's side is full: its buffer stays over the window for a
+     * second, with most of the flood unsent. */
+    static uint8_t m[ANOTHER_RTC_DATA_CHUNK];
+    int sent = 0;
+    double held_since = 0, end = now_s() + 30;
+    while (now_s() < end && sent < FLOOD) {
+        size_t amount;
+        EQ(another_rtc_buffered_amount(a, &amount), ANOTHER_RTC_OK);
+        if (amount < ANOTHER_RTC_DATA_WINDOW) {
+            flood_fill(m, (uint32_t)sent);
+            EQ(another_rtc_send_data(a, m, sizeof(m)), ANOTHER_RTC_OK);
+            sent++;
+            held_since = 0;
+            continue;
+        }
+        if (held_since == 0) held_since = now_s();
+        else if (now_s() - held_since > 1.0) break;
+        CHECK(another_rtc_poll(A.b, 5) >= 0);
+    }
+    size_t ours = another_rtc_test_queued_bytes(B.b);
+    long theirs = another_rtc_test_dc_pending(b);
+    printf("  flood: B not polling: A sent %d of %d chunks (%.1f MiB), B holds %zu bytes in its queue, "
+           "%.1f MiB in libdatachannel's\n", sent, FLOOD, sent * (double)ANOTHER_RTC_DATA_CHUNK / 1048576.0,
+           ours, theirs / 1048576.0);
+    CHECK(held_since != 0 && sent < FLOOD);   /* flow control held A back */
+    EQ(ours, 0);                              /* no message is copied into B's queue */
+    CHECK(theirs > 0 && theirs <= FLOOD_HELD);
+    EQ(count(&B, "flood", ANOTHER_RTC_EV_DATA_MESSAGE, from), 0);
+
+    /* B drains, A sends the rest: every message, in order and intact. */
+    end = now_s() + 120;
+    while (now_s() < end && g_flood_next < FLOOD) {
+        size_t amount;
+        EQ(another_rtc_buffered_amount(a, &amount), ANOTHER_RTC_OK);
+        while (sent < FLOOD && amount < ANOTHER_RTC_DATA_WINDOW) {
+            flood_fill(m, (uint32_t)sent);
+            EQ(another_rtc_send_data(a, m, sizeof(m)), ANOTHER_RTC_OK);
+            sent++;
+            amount += sizeof(m);
+        }
+        CHECK(another_rtc_poll(A.b, 0) >= 0);
+        CHECK(another_rtc_poll(B.b, 5) >= 0);
+        CHECK(another_rtc_test_queued_bytes(B.b) == 0);
+    }
+    printf("  flood: B received %d of %d, %d bad\n", g_flood_next, FLOOD, g_flood_bad);
+    EQ(g_flood_next, FLOOD);
+    EQ(g_flood_bad, 0);
+    another_rtc_stats s;
+    EQ(another_rtc_pc_stats(b, &s, sizeof(s)), ANOTHER_RTC_OK);
+    CHECK(s.data_messages_received == FLOOD && s.data_bytes_received == (int64_t)FLOOD * ANOTHER_RTC_DATA_CHUNK);
+
+    /* What A sends right before it closes the channel reaches B before
+     * the close, though B polls only after both arrived. */
+    from = g_nrec;
+    for (int i = 0; i < 8; i++) {
+        flood_fill(m, (uint32_t)(FLOOD + i));
+        EQ(another_rtc_send_data(a, m, sizeof(m)), ANOTHER_RTC_OK);
+    }
+    EQ(another_rtc_close_data(a), ANOTHER_RTC_OK);
+    for (double t = now_s() + 2; now_s() < t; ) CHECK(another_rtc_poll(A.b, 5) >= 0);
+    CHECK(another_rtc_test_dc_pending(b) > 0);   /* they wait in libdatachannel */
+    for (double t = now_s() + 5; now_s() < t && !find(&B, "flood", ANOTHER_RTC_EV_DATA_CHANNEL, from); )
+        settle(0.01);
+    rec *closed = find(&B, "flood", ANOTHER_RTC_EV_DATA_CHANNEL, from);
+    CHECK(closed && closed->i1 == ANOTHER_RTC_DATA_CLOSED);
+    EQ(count(&B, "flood", ANOTHER_RTC_EV_DATA_MESSAGE, from), 8);
+    for (int i = from; i < g_nrec; i++)
+        if (g_rec[i].s == &B && g_rec[i].type == ANOTHER_RTC_EV_DATA_MESSAGE && strcmp(g_rec[i].pc, "flood") == 0)
+            CHECK(&g_rec[i] < closed);
+    EQ(g_flood_next, FLOOD + 8);
+    EQ(g_flood_bad, 0);
+
+    /* The next channel flooded until A is held back, then both pcs closed
+     * with B's side full (libdatachannel's SCTP thread waiting for room):
+     * the close does not wait on it. */
+    from = g_nrec;
+    EQ(another_rtc_open_data_channel(a, "again"), ANOTHER_RTC_OK);
+    CHECK(pump(10.0, flood_open, from));
+    g_flood_next = 0;
+    sent = 0;
+    held_since = 0;
+    end = now_s() + 30;
+    while (now_s() < end && sent < FLOOD) {
+        size_t amount;
+        EQ(another_rtc_buffered_amount(a, &amount), ANOTHER_RTC_OK);
+        if (amount < ANOTHER_RTC_DATA_WINDOW) {
+            flood_fill(m, (uint32_t)sent);
+            EQ(another_rtc_send_data(a, m, sizeof(m)), ANOTHER_RTC_OK);
+            sent++;
+            held_since = 0;
+            continue;
+        }
+        if (held_since == 0) held_since = now_s();
+        else if (now_s() - held_since > 1.0) break;
+        CHECK(another_rtc_poll(A.b, 5) >= 0);
+    }
+    CHECK(held_since != 0 && another_rtc_test_dc_pending(b) > 0);
+    double t0 = now_s();
+    EQ(another_rtc_close_peer(b), ANOTHER_RTC_OK);
+    EQ(another_rtc_close_peer(a), ANOTHER_RTC_OK);
+    printf("  flood: closed full in %.0f ms\n", (now_s() - t0) * 1000);
     A.route = B.route = 0;
 }
 
@@ -1402,6 +1584,7 @@ int main(void)
     printf("devices\n"); t_devices();
     printf("call\n");    t_call();
     printf("data\n");    t_data();
+    printf("flood\n");   t_flood();
     printf("sdp\n");     t_sdp();
     printf("errors\n");  t_errors();
     printf("threads\n"); t_threads();
