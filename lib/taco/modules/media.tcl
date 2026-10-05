@@ -56,7 +56,6 @@
 # `-media remote` is its older spelling.
 
 package require tackymedia
-package require tackymedia::another_rtc
 package require tackymedia::host
 package require tackymedia::remote
 
@@ -129,6 +128,7 @@ snit::type taco_media {
     method Open {} {
         set name [$self Canonical $options(-backend)]
         ::tacky::media loader webrtc [mymethod ProbeWebrtc] [mymethod LoadWebrtc]
+        ::tacky::media loader another-rtc [mymethod ProbeAnotherRtc] [mymethod LoadAnotherRtc]
         set requested $name
         if {$name eq "auto"} { set name [$self Pick] }
         set common {}
@@ -227,6 +227,35 @@ snit::type taco_media {
         load $path Tackymediawebrtc
         # -webrtc-debug-level was applied before the library existed.
         catch {jlog applynative -source webrtc}
+        return
+    }
+
+    # The another-rtc backend is its adapter (tackymedia::another_rtc) over
+    # another-rtc's natives, required only when that backend is asked for
+    # (or `auto` gets that far): a build of the other backend never loads
+    # it, and a package built for webrtc does not carry it. In the build
+    # when the adapter is there and its natives are the real extensions
+    # rather than lib/stubs' stand-ins.
+    method ProbeAnotherRtc {} {
+        if {[package versions tackymedia::another_rtc] eq ""
+                && [catch {package present tackymedia::another_rtc}]} {
+            return "not in this build"
+        }
+        if {[catch {package require tackymedia::another_rtc} err]} {
+            return "would not load: $err"
+        }
+        if {![::tacky::media::another_rtc::Compiled]} {
+            return "its native extensions are not in this build"
+        }
+        return ""
+    }
+
+    method LoadAnotherRtc {} {
+        package require tackymedia::another_rtc
+        # The native log levels set before the extensions were there.
+        catch {jlog applynative -source libdatachannel}
+        catch {jlog applynative -source rtcma}
+        catch {jlog applynative -source rtcmv}
         return
     }
 

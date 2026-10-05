@@ -92,6 +92,15 @@ TCLLIB_INCLUDE := snit base64 json control sha1 md5 uuid
 TACKY_DIR ?= .
 include $(TACKY_DIR)/deps.mk
 
+# The another-rtc backend's Tcl half -- its adapter and the lib/stubs
+# stand-ins for its natives -- goes into an image only when the build
+# carries that backend (MEDIA_BACKEND): a webrtc build, or one with none,
+# has nothing of another-rtc in it. taco requires the adapter only when
+# another-rtc is asked for (lib/taco/modules/media.tcl, its loader), and
+# both indexes register a file only when it is there.
+ANOTHER_RTC_TCL := media_another_rtc.tcl another_rtc_rtc.tcl another_rtc_audio.tcl another_rtc_video.tcl
+APP_EXCLUDE += $(if $(MEDIA_ANOTHER_RTC),,$(ANOTHER_RTC_TCL))
+
 # The top-level make runs its own recipes in parallel too, JOBS at a time
 # (deps.mk: every thread but one), unless the caller named -j itself. Before
 # 2026-10-02 only the sub-builds were parallel (ninja, Tcl's make -j, ctest)

@@ -3,6 +3,11 @@
 # connection or an audio device. Handles come from separate ranges (pc 101..,
 # track 201.., rtcma 301..) so a mixed-up id shows up in a failing result.
 package provide tacky::mockrtc 0.1
+# The adapter the mock sits under, and through it the native packages (real,
+# or lib/stubs' stand-ins) whose commands install replaces: loaded first, so
+# none of them is sourced later over the mock. taco requires the adapter only
+# when another-rtc is asked for, so nothing else loads it in time.
+package require tackymedia::another_rtc
 
 namespace eval mockrtc {
     variable Log {}

@@ -28,6 +28,9 @@ package require tacky::testwait
 # `anotherRtc` constraint and is skipped on a webrtc build, where none of them
 # is built (deps.mk, MEDIA_BACKEND).
 proc tacky_another_rtc_real {} {
+    # taco loads the adapter, and with it the natives, only when another-rtc
+    # is asked for; asked here before any taco is made, so loaded to answer.
+    catch {package require tackymedia::another_rtc}
     foreach pkg {another_rtc::rtc another_rtc::audio
                  another_rtc::video} {
         if {[catch {package present $pkg} v] || $v eq "0.0"} { return 0 }
@@ -46,6 +49,11 @@ proc tacky_another_rtc_real {} {
 # real natives only: a taco in another thread (the threaded front end) sees
 # none of this interpreter's mock.
 proc tacky_test_backend {{real 0}} {
+    # taco requires the another-rtc adapter only when that backend is asked
+    # for (its loader, lib/taco/modules/media.tcl); the question here is
+    # whether to ask, so the adapter is loaded to answer it -- over the
+    # real natives, mock_rtc.tcl's, or lib/stubs' stand-ins.
+    catch {package require tackymedia::another_rtc}
     if {$real} {
         return [expr {[tacky_another_rtc_real] ? "another-rtc" : "remote"}]
     }

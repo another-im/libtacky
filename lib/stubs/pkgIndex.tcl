@@ -19,5 +19,9 @@ foreach {pkg file} {
     another_rtc::audio  another_rtc_audio.tcl
     another_rtc::rtc    another_rtc_rtc.tcl
 } {
-    package ifneeded $pkg 0.0 [list source [file join $dir $file]]
+    # Left out of an image whose build does not carry another-rtc (the
+    # Makefile's APP_EXCLUDE): nothing is registered for a file not here.
+    if {[file exists [file join $dir $file]]} {
+        package ifneeded $pkg 0.0 [list source [file join $dir $file]]
+    }
 }
