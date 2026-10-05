@@ -1,5 +1,6 @@
 // Audio devices and gain. The device module is process-global.
 #include "backend.h"
+#include "mic_gain.h"
 
 #include <string>
 #include <vector>
@@ -115,11 +116,19 @@ void SelectDevice(const std::string& handle, bool capture, const std::string& id
     }
 }
 
-void SetMicrophoneGain(double gain) {
+// Called from the Tcl thread only (AudioAttach, AudioSetVolume), so the
+// policy needs no lock. Process-wide like the device and its level: a new call
+// at the level already written does not write it again.
+MicGainPolicy mic_gain_policy;
+
+// Mute and hold reach here as volume 0 and stop at the policy; see mic_gain.h
+// for why the OS level is written only for a new positive level.
+void SetMicrophoneGain(double volume) {
     Backend* b = B();
     if (b->adm == nullptr) return;
-    if (gain < 0.0) gain = 0.0;
-    if (gain > 1.0) gain = 1.0;
+    std::optional<double> decided = mic_gain_policy.Decide(volume);
+    if (!decided) return;
+    const double gain = *decided;
     b->worker->BlockingCall([&] {
         bool available = false;
         if (b->adm->MicrophoneVolumeIsAvailable(&available) != 0 || !available) return;

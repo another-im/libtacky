@@ -231,6 +231,12 @@ if(NOT WEBRTC_ANDROID_NDK)
     find_package(Threads REQUIRED)
     target_link_libraries(fanout_test PRIVATE Threads::Threads)
     add_test(NAME fanout COMMAND fanout_test)
+    # The microphone-gain decision (src/mic_gain.h): mute and hold never
+    # write the OS microphone level. Header-only too, so it runs the same way.
+    add_executable(mic_gain_test ${CMAKE_CURRENT_LIST_DIR}/tests/mic_gain_test.cc)
+    target_include_directories(mic_gain_test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src)
+    target_compile_features(mic_gain_test PRIVATE cxx_std_17)
+    add_test(NAME mic_gain COMMAND mic_gain_test)
 endif()
 
 # C++ (and, on macOS, Objective-C++); x11_stubs.c and rtc-mv are plain C.
