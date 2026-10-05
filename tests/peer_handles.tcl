@@ -6,7 +6,8 @@
 # one preview stream, announces no second one and keeps publishing into it
 # (a replaced stream used to be freed while the camera still wrote to it);
 # and closing one sender leaves the stream open and alive for the other.
-# OpenPreview with the backend closed is refused.
+# OpenPreview with the backend closed is refused. AddTrack and the video
+# attach ops without a track are refused.
 #
 #   TACKY_WEBRTC_FAKE_CAMERA=1 TACKY_WEBRTC_DUMMY_AUDIO=1 tclsh tests/peer_handles.tcl ?lib?
 
@@ -115,6 +116,14 @@ update
 set cam [::tacky::media::webrtc::Op test-camera]
 check [expr {[dict get $cam open] == 0 && [dict get $cam users] == 0}] \
     "OpenPreview with the backend closed opens no camera ($cam)"
+
+# The ops that take a track refuse a call without one instead of reading past
+# their arguments (review 2026-10-05 L3).
+foreach op {AddTrack AttachVideoSender AttachVideoReceiver} {
+    set err ""
+    check [catch {::tacky::media::webrtc::Op $op p} err] \
+        "$op without a track is an error ($err)"
+}
 file delete -force $frameDir
 
 if {[llength $failures]} {
