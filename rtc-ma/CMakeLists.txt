@@ -92,7 +92,7 @@ endif()
 # its noisy warnings privately so the rest of the project still compiles
 # under -Wall -Wextra.
 
-add_library(rtcma STATIC
+set(_rtcma_sources
   src/rtcma_jitter.c
   src/rtcma_sdp.c
   src/rtcma_track.c
@@ -101,21 +101,12 @@ add_library(rtcma STATIC
   src/rtcma_log.c
   src/speexdsp/jitter.c)
 
-target_include_directories(rtcma
-  PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}/include
-  PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
-          ${CMAKE_CURRENT_SOURCE_DIR}/src/speexdsp)
-
 # See src/speexdsp/README.md. HAVE_CONFIG_H stays undefined so no
 # configure-generated header is needed, and DISABLE_WARNINGS keeps
 # speexdsp's fprintf(stderr) calls off the audio device thread.
 set_source_files_properties(src/speexdsp/jitter.c PROPERTIES
   COMPILE_DEFINITIONS "FLOATING_POINT;EXPORT=;DISABLE_WARNINGS"
   COMPILE_OPTIONS "-Wno-sign-compare;-Wno-unused-parameter")
-
-target_link_libraries(rtcma
-  PUBLIC  Rtcma::libdatachannel Rtcma::opus Threads::Threads
-  PRIVATE ${CMAKE_DL_LIBS} m)
 
 # miniaudio is dlopen-based - PipeWire/PulseAudio/ALSA/JACK are picked at
 # runtime. No link-time audio backend deps; just libdl + libm + pthread.
@@ -125,6 +116,38 @@ set_source_files_properties(src/rtcma_audio.c PROPERTIES
 -Wno-unused-but-set-variable;-Wno-unused-variable;\
 -Wno-unused-result;-Wno-pedantic;\
 -Wno-cast-function-type;-Wno-implicit-fallthrough")
+
+function(_rtcma_library name)
+  add_library(${name} STATIC ${_rtcma_sources})
+  target_include_directories(${name}
+    PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}/include
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
+            ${CMAKE_CURRENT_SOURCE_DIR}/src/speexdsp)
+  target_link_libraries(${name}
+    PUBLIC  Rtcma::libdatachannel Rtcma::opus Threads::Threads
+    PRIVATE ${CMAKE_DL_LIBS} m)
+endfunction()
+
+# No null backend: when every real backend fails to open a device,
+# ma_device_init would otherwise "succeed" on null and a call would run
+# in silence with no error. Target-wide so every miniaudio.h include
+# agrees; src/rtcma_audio.c refuses to compile with the null backend
+# unless RTC_MA_TEST_NULL_BACKEND says it is the test variant below.
+_rtcma_library(rtcma)
+target_compile_definitions(rtcma PRIVATE MA_NO_NULL)
+
+# The test variant: the same sources with miniaudio's null backend, so
+# test_headless_audio and test_tcl_binding run the Player and Capturer
+# where no sound card exists (a container, a CI box). Only those tests
+# link it; nothing installed or shipped does.
+option(RTCMA_TEST_NULL_BACKEND
+  "Also build rtcma_testnull, rtc-ma with miniaudio's null backend, for \
+the headless tests. Never linked into anything shipped."
+  OFF)
+if(RTCMA_TEST_NULL_BACKEND)
+  _rtcma_library(rtcma_testnull)
+  target_compile_definitions(rtcma_testnull PRIVATE RTC_MA_TEST_NULL_BACKEND)
+endif()
 
 add_library(Rtcma::rtcma ALIAS rtcma)
 

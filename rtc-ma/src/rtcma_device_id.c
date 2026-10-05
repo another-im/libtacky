@@ -44,7 +44,8 @@ int rtcma_devid_resolve_active_backend(ma_backend *out)
     pthread_mutex_lock(&g_backend_lock);
     if (!g_backend_known) {
         ma_context ctx;
-        if (ma_context_init(NULL, 0, NULL, &ctx) != MA_SUCCESS) {
+        if (ma_context_init(NULL, 0, rtcma_ma_context_config(), &ctx)
+                != MA_SUCCESS) {
             pthread_mutex_unlock(&g_backend_lock);
             return -1;
         }

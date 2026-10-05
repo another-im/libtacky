@@ -11,6 +11,11 @@
 
 #include "miniaudio.h"
 
+/* Context config every ma_context / ma_device in rtc-ma is created with:
+ * routes miniaudio's own log (why a backend or device failed) to
+ * rtcma_log. */
+const ma_context_config *rtcma_ma_context_config(void);
+
 /* Resolve the active miniaudio backend, memoizing on the first call.
  * Returns 0 on success, -1 if ma_context_init failed. */
 int rtcma_devid_resolve_active_backend(ma_backend *out);
