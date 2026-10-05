@@ -24,8 +24,8 @@ What is counted: the files git tracks, so a count is the same on every clone
 of one commit. Skipped: third_party/ (the libdatachannel submodule), the
 vendored sources (rtc-ma's speexdsp/ and miniaudio.h), and prose and data
 (Markdown, licences, patches, .gitignore). A line is blank, comment or code.
-A file under a tests/ directory is test code. ext/rtc/tcl/rtc_generated.{c,h},
-which ext/rtc/tools/gen.tcl writes, are counted apart as generated and not as
+A file under a tests/ directory is test code. Generated files (none since
+v0.2: the rtc binding's generated C went to libtacky) are counted apart and not as
 code. The counting is this file's own, not cloc's: the build images carry no
 cloc, and a count must not depend on which machine made it.
 
@@ -47,7 +47,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # What is a file
 
 VENDORED = ('third_party/', 'rtc-ma/src/speexdsp/', 'rtc-ma/src/miniaudio.h')
-GENERATED = ('ext/rtc/tcl/rtc_generated.c', 'ext/rtc/tcl/rtc_generated.h')
+GENERATED = ()
 SKIP_EXT = ('.md', '.patch', '.gitignore', '.gitmodules', '.lock')
 SKIP_NAME = ('LICENSE', 'COPYING')
 
@@ -163,16 +163,10 @@ COMPONENTS = [
      ('rtc-ma/',), r'^rtc-ma/tests/'),
     ('`rtc-mv/`', 'the video engine: V4L2 and test cameras, VP8 over libvpx, RTP, frame streams',
      ('rtc-mv/',), r'^rtc-mv/tests/'),
-    ('`ext/rtc/`', 'the Tcl 9 binding of libdatachannel, `another_rtc::rtc`, and its generator',
-     ('ext/rtc/',), r'^ext/rtc/tests/'),
-    ('`ext/rtcma/`', "rtc-ma's Tcl 9 binding, `another_rtc::audio`",
-     ('ext/rtcma/',), r'^ext/rtcma/tests/'),
-    ('`ext/rtcmv/`', "rtc-mv's Tcl 9 binding, `another_rtc::video`, and the Tk viewer `another_rtc::view`",
-     ('ext/rtcmv/',), r'^ext/rtcmv/tests/'),
 ]
 OTHER = ('everything else', 'the Makefile, the CMake projects, docker/, tools/')
 
-OURS = re.compile(r'^(src|rtc-m[av]/src|ext/(rtc/tcl|rtcma|rtcmv))/[^/]+\.c$')
+OURS = re.compile(r'^(src|rtc-m[av]/src)/[^/]+\.c$')
 BLOCK = re.compile(r"File '([^']+)'\nLines executed:([0-9.]+)% of (\d+)")
 
 
@@ -294,7 +288,7 @@ def architecture(root, cells, total_cell, run):
                  % (split, fmt(code), fmt(tests), total_cell))
     lines.append('')
     lines.append('*code*: lines of code, without blank lines, comments, the vendored sources '
-                 '(libdatachannel, speexdsp, miniaudio) and the generated binding; the total '
+                 '(libdatachannel, speexdsp, miniaudio); the total '
                  'counts the components alone, by language in its second column, and leaves '
                  'the *everything else* row out. *tests*: the lines of test code that exercise '
                  "the component. *coverage*: the lines of the component's C that `make coverage` "
@@ -314,7 +308,7 @@ def count_tests(root):
     fams = [('C: libanother_rtc (tests/, ctest programs)', r'^tests/.*\.c$', 'c'),
             ('C: rtc-ma (ctest programs)', r'^rtc-ma/tests/.*\.c$', 'c'),
             ('C: rtc-mv (ctest programs)', r'^rtc-mv/tests/.*\.c$', 'c'),
-            ('Tcl: the bindings (ext/*/tests, tcltest and scripts)', r'^ext/[^/]+/tests/.*\.tcl$', 'tcl')]
+            ]
     rows = []
     for fam, rule, kind in fams:
         files = cases = 0

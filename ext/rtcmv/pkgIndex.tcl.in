@@ -1,5 +1,0 @@
-# Generated from tcl/pkgIndex.tcl.in by CMake. Put build/tcl/ on Tcl's
-# auto_path (or set TCLLIBPATH=...) and `package require another_rtc::video` resolves
-# to the .so beside this file.
-package ifneeded another_rtc::video @PROJECT_VERSION@ \
-    [list load [file join $dir "rtcmv[info sharedlibextension]"] Anotherrtcvideo]

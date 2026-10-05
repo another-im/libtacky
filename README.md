@@ -11,14 +11,15 @@ Opus or libvpx itself.
 
 - **a C program**, or anything that binds C: links `libanother_rtc` (shared or
   static) and includes `another_rtc.h` ("From C" below).
-- **Tcl 9**: with Tcl on the build machine the same engines are also three
-  loadable extensions, `another_rtc::rtc`, `another_rtc::audio` and
-  `another_rtc::video` ("From Tcl").
-- **libtacky**: the XMPP client library loads those three as its optional
-  native media backend, `MEDIA_BACKEND=another-rtc`, beside its bundled
-  libwebrtc one ("From libtacky").
+- **libtacky**: the XMPP client library builds its Tcl 9 bindings over the
+  engines and libdatachannel (`another_rtc::rtc`, `another_rtc::audio`,
+  `another_rtc::video`, its `ext/another_rtc`) against this repository's
+  `engines` and `libdatachannel`, as its optional native media backend,
+  `MEDIA_BACKEND=another-rtc`, beside its bundled libwebrtc one ("From
+  libtacky"). Until v0.2 those bindings were this repository's `ext/`.
 
-Release 0.1.3 (tag `v0.1.3`, what libtacky pins its submodule to). The C ABI
+Release 0.2.0 (tag `v0.2.0`, what libtacky pins its submodule to): C alone,
+no Tcl anywhere. The C ABI
 is versioned apart, 1.0 (`ANOTHER_RTC_ABI_MAJOR.MINOR`, the soname's
 major): a program built against 1.y runs on any 1.z with z >= y, whatever
 the release. Licence GPL-3.0-or-later
@@ -32,15 +33,12 @@ sounded like, we fart on WebRTC ☺. Until 2026-10-05 the code was
 | component | language | what it is | code | tests | coverage |
 |---|---|---|---:|---:|---|
 | `include/`, `src/` | C | libanother_rtc: the C API over libdatachannel, rtc-ma and rtc-mv | 2,094 | 1,264 | C 100.0 % lines |
-| `rtc-ma/` | C, CMake | the audio engine: miniaudio devices, Opus, the jitter buffer, RTP | 1,968 | 2,559 | C 99.9 % lines |
-| `rtc-mv/` | C, CMake | the video engine: V4L2 and test cameras, VP8 over libvpx, RTP, frame streams | 2,977 | 3,493 | C 99.1 % lines |
-| `ext/rtc/` | C, Tcl, CMake | the Tcl 9 binding of libdatachannel, `another_rtc::rtc`, and its generator | 1,252 (+ 730 generated) | 669 | C 98.4 % lines |
-| `ext/rtcma/` | C, CMake, Tcl | rtc-ma's Tcl 9 binding, `another_rtc::audio` | 580 | 276 | C 100.0 % lines |
-| `ext/rtcmv/` | C, CMake, Tcl | rtc-mv's Tcl 9 binding, `another_rtc::video`, and the Tk viewer `another_rtc::view` | 722 | 150 | C 97.0 % lines |
-| everything else | make, Python, CMake, sh | the Makefile, the CMake projects, docker/, tools/ | 932 | 0 | -- |
-| **total** (without *everything else*) | C 8,590 · Tcl 400 | | **9,593** | **8,411** | C 99.3 % lines |
+| `rtc-ma/` | C, CMake | the audio engine: miniaudio devices, Opus, the jitter buffer, RTP | 1,960 | 2,525 | C 99.9 % lines |
+| `rtc-mv/` | C, CMake | the video engine: V4L2 and test cameras, VP8 over libvpx, RTP, frame streams | 2,972 | 3,529 | C 98.8 % lines |
+| everything else | Python, make, CMake, sh, Docker | the Makefile, the CMake projects, docker/, tools/ | 1,191 | 0 | -- |
+| **total** (without *everything else*) | C 6,679 | | **7,026** | **7,318** | C 99.5 % lines |
 
-*code*: lines of code, without blank lines, comments, the vendored sources (libdatachannel, speexdsp, miniaudio) and the generated binding; the total counts the components alone, by language in its second column, and leaves the *everything else* row out. *tests*: the lines of test code that exercise the component. *coverage*: the lines of the component's C that `make coverage` ran, on 2026-10-05 at commit `ced38eb`.
+*code*: lines of code, without blank lines, comments, the vendored sources (libdatachannel, speexdsp, miniaudio); the total counts the components alone, by language in its second column, and leaves the *everything else* row out. *tests*: the lines of test code that exercise the component. *coverage*: the lines of the component's C that `make coverage` ran, on 2026-10-05 at commit `d826743`.
 <!-- /stats:architecture -->
 
 | path | what |
@@ -48,9 +46,8 @@ sounded like, we fart on WebRTC ☺. Until 2026-10-05 the code was
 | `include/another_rtc.h`, `src/another_rtc.c` | the C API and libanother_rtc: the peers, tracks and data channels over libdatachannel's C API, the engines attached to them, one event queue |
 | `rtc-ma/` | the audio engine, a C library (`rtcma.h`): capture and playback devices through miniaudio, Opus, RTP in and out, the speexdsp jitter buffer |
 | `rtc-mv/` | the video engine, a C library (`rtcmv.h`): the V4L2 and synthetic cameras, VP8 encode and decode, RTP packetisation with NACK, PLI and REMB, the frame stream and its reader |
-| `ext/` | the Tcl 9 extensions, as libtacky lays its own out: `ext/rtc` the libdatachannel binding `another_rtc::rtc` (`ext/rtc/tools/gen.tcl` writes most of it from libdatachannel's `rtc.h`, `ext/rtc/tcl/rtc_special.c` is the rest), `ext/rtcma` and `ext/rtcmv` the engines' bindings and the Tk viewer, each with its tests |
 | `CMakeLists.txt`, `cmake/` | libanother_rtc's CMake project, its archive merge and `another_rtc.pc` |
-| `tests/` | libanother_rtc's tests; the engines' and the bindings' are in their own `tests/` |
+| `tests/` | libanother_rtc's tests; the engines' are in their own `tests/` |
 | `third_party/libdatachannel` | the submodule (v0.24.6, unpatched); `patches/` the one LibreSSL patch |
 | `Makefile`, `docker/` | the build, on the host or in this repository's own images |
 | `tools/` | coverage and statistics scripts |
@@ -93,18 +90,17 @@ Status, per feature:
 | Host | **Events and threads.** One callback per backend; delivery on the polling thread by default (`another_rtc_poll`, `another_rtc_poll_fd` for a host's own loop) or from the library's thread (`ANOTHER_RTC_FLAG_EVENT_THREAD`); calls from any thread and from inside the callback; no event of a pc after `another_rtc_close_peer` returns. | 🔵 MOSTLY |
 | Host | **Logging.** One process-wide sink for libdatachannel's, rtc-ma's, rtc-mv's and the library's lines, with a level. | 🔵 MOSTLY |
 | Host | **Linking.** `libanother_rtc.so.1` (engines, Opus and libvpx inside, only `another_rtc_*` exported, RUNPATH `$ORIGIN`) and `libanother_rtc.a`, both against a shared libdatachannel; `another_rtc.pc`. No CMake package config yet. | 🟡 WIP |
-| Platforms | **Linux** (x86-64; glibc) built and tested in the container. **macOS** builds on the host with Xcode's toolchain (miniaudio's CoreAudio; no camera backend). **Windows x64** cross-built as the three Tcl DLLs (`win-tcl-ext`), receive-only video, not run here. No Android or iOS build of this stack: libtacky's mobile builds use its libwebrtc backend. | 🟡 WIP |
-| Tcl | **The extensions.** `another_rtc::rtc` (every `rtc*` function of libdatachannel's `rtc.h` that fits the generator's patterns, plus hand-written queue and callback plumbing), `another_rtc::audio`, `another_rtc::video` and the Tk viewer `another_rtc::view`, stubs-linked, one `pkgIndex.tcl` each; libtacky's `media_datachannel.tcl` drives them. They bind the engines directly rather than `another_rtc.h`; rebinding them onto the C API, as one extension, is the planned next step. | 🔵 MOSTLY |
+| Platforms | **Linux** (x86-64; glibc) built and tested in the container. **macOS** builds on the host with Xcode's toolchain (miniaudio's CoreAudio; no camera backend). **Windows x64** cross-built as `libanother_rtc.dll` (`win-lib`), receive-only video, not run here. No Android or iOS build of this stack: libtacky's mobile builds use its libwebrtc backend. | 🟡 WIP |
+| Tcl | **The bindings** are libtacky's since v0.2 (`ext/another_rtc`: `another_rtc::rtc`, every `rtc*` function of libdatachannel's `rtc.h` that fits its generator's patterns plus hand-written queue and callback plumbing; `another_rtc::audio` and `another_rtc::video` over the engines; the Tk viewer `another_rtc::view`), built against this repository's `engines` and `libdatachannel`. They bind the engines directly rather than `another_rtc.h`; rebinding them onto the C API, as one extension, is the planned next step. | 🔵 MOSTLY |
 
 ## Status and tests
 
 <!-- stats:summary -->
-9,593 lines of code and 8,411 lines of tests (the table under Architecture); 87 test cases defined (below). Coverage: C 99.3 % lines (the `make coverage` run on 2026-10-05 at commit `ced38eb`).
+7,026 lines of code and 7,318 lines of tests (the table under Architecture); 40 test cases defined (below). Coverage: C 99.5 % lines (the `make coverage` run on 2026-10-05 at commit `d826743`).
 <!-- /stats:summary -->
 
-`make test` runs the engines' ctest suites and libanother_rtc's, and with
-Tcl the extensions' load check and the `rtc` binding's tcltest suites, all
-headless: audio on miniaudio's null backend, video on the synthetic camera,
+`make test` runs the engines' ctest suites and libanother_rtc's, all
+headless (the Tcl bindings' suites run in libtacky, `make test-media` there): audio on miniaudio's null backend, video on the synthetic camera,
 a loopback call between two backends in one process (offer/answer and
 trickle ICE through the events, audio both ways, video one way read back
 off the frame stream, a data channel round trip, every refusal and error
@@ -114,22 +110,19 @@ DONE. On 2026-10-05, in the Linux image:
 
 | suite | what ran | result |
 |---|---|---:|
-| rtc-ma (ctest, `-LE audible`) | the engine's headless tests on the null backend, its Tcl binding's | 11 of 11 passed |
-| rtc-mv (ctest, `RTCMV_CAMERA=test`) | the engine's tests on the synthetic camera, its Tcl binding's | 21 of 21 passed |
+| rtc-ma (ctest, `-LE audible`) | the engine's headless tests on the null backend | 10 of 10 passed |
+| rtc-mv (ctest, `RTCMV_CAMERA=test`) | the engine's tests on the synthetic camera | 20 of 20 passed |
 | libanother_rtc (ctest) | `test_another_rtc`, `test_another_rtc_shared` | 2 of 2 passed |
-| `ext/rtc` (ctest) | the binding's two tcltest suites | 2 of 2 passed |
-| load check | the three packages load, devices and cameras enumerate | ok |
-| `check-generated` | `ext/rtc/tcl/rtc_generated.{c,h}` are what the generator writes | current |
-| `win-tcl-ext`, `win-verify` | the three DLLs over `libdatachannel.dll`, PE32+ x86-64, system imports only | built, verified |
+| `win-lib`, `win-verify` | `libanother_rtc.dll` over `libdatachannel.dll`, PE32+ x86-64, system imports only | built, verified |
 
-`make coverage` the same day: libanother_rtc 100.0 % of its 1,283 lines, rtc-ma 99.9 %, rtc-mv 99.1 %, the Tcl bindings 98.5 %, 99.3 % over the 5,414 lines of our C (the per-component column above).
+`make coverage` the same day: libanother_rtc 100.0 % of its lines, rtc-ma 99.9 %, rtc-mv 98.8 %, 99.5 % over the 3,872 lines of our C (the per-component column above).
 
 The figures in the tables are generated by `tools/stats.py` (`make docs`);
 the coverage ones come from the last `make coverage` (`make docs
 COV=_build/linux/cov` after one), whose per-file table `coverage-report`
 prints and whose never-run lines are `COV_DIR/c/<tree>.missed`. The test
 cases the tree defines, per suite family (a C test program is one ctest
-case; the Tcl files' tcltest cases are counted):
+case):
 
 <!-- stats:tests -->
 | suite family | files | cases |
@@ -137,8 +130,7 @@ case; the Tcl files' tcltest cases are counted):
 | C: libanother_rtc (tests/, ctest programs) | 2 | 2 |
 | C: rtc-ma (ctest programs) | 15 | 15 |
 | C: rtc-mv (ctest programs) | 23 | 23 |
-| Tcl: the bindings (ext/*/tests, tcltest and scripts) | 6 | 47 |
-| **total** | **46** | **87** |
+| **total** | **40** | **40** |
 <!-- /stats:tests -->
 
 ## How to use it
@@ -235,64 +227,37 @@ has.
 
 ### From Tcl
 
-With Tcl 9 on the build machine (`TCL=1`, the default when `tcl.h` is under
-`TCL9_INCLUDE`; always in the Linux image), `make tcl-ext` installs three
-stubs-linked extensions under `EXT_DIR`:
-
-| directory | files | package | commands |
-|---|---|---|---|
-| `EXT_DIR/rtc/` | `rtc.so`, `pkgIndex.tcl`, `libdatachannel.so*` | `another_rtc::rtc` 0.1.0 | `::another_rtc::rtc::*` |
-| `EXT_DIR/rtcma/` | `rtcma.so`, `pkgIndex.tcl` | `another_rtc::audio` 0.1.0 | `::another_rtc::audio::*` |
-| `EXT_DIR/rtcmv/` | `rtcmv.so`, `pkgIndex.tcl` | `another_rtc::video` 0.1.0 | `::another_rtc::video::*` |
-
-`rtc.so`'s RUNPATH is `$ORIGIN` (libdatachannel is copied beside it) and
-`rtcma.so`'s and `rtcmv.so`'s is `$ORIGIN/../rtc`, so the three directories
-load from wherever `EXT_DIR` is moved, as long as they stay siblings. Opus is
-linked statically into `rtcma.so` and libvpx into `rtcmv.so`. Put the three
-directories on `auto_path` (or `TCLLIBPATH`) and `package require` them;
-`ext/rtc/README.md`, `ext/rtcma/README.md` and `rtc-mv/README.md` say what the
-commands are. Each binding also builds as a static archive
-(`*_tcl_static`) for a host that links the packages into its own
-interpreter; the init functions are `Anotherrtc_Init`,
-`Anotherrtcaudio_Init`, `Anotherrtcvideo_Init` and `Anotherrtcview_Init`.
-Until 2026-10-05 the packages were `tackymedia::datachannel::*` and the
-namespaces `::tacky::media::datachannel::*`.
-
-For Windows x64, `make win-tcl-ext` cross-builds the same three as DLLs
-(MinGW-w64) into `WIN_EXT_DIR/{rtc,rtcma,rtcmv}/`: `rtc.dll`, `rtcma.dll`,
-`rtcmv.dll`, each with its `pkgIndex.tcl` (the same file: it loads
-`<name>[info sharedlibextension]`) and a copy of `libdatachannel.dll`
-(LibreSSL linked in statically). Every DLL links its GCC runtime statically,
-so they import only Windows' own DLLs and `libdatachannel.dll`; Tcl's `load`
-searches the DLL's own directory, and Windows takes a module already loaded
-under the same name, so the three share one libdatachannel whichever loads
-first. They are built and checked (`win-verify`: PE32+ x86-64, the imports)
-but not run here: there is no Windows in the image.
+The Tcl 9 bindings are libtacky's `ext/another_rtc` since v0.2: `rtc/`
+(`another_rtc::rtc`, over libdatachannel's `rtc.h`, most of it written by
+its `gen.tcl`), `audio/` (`another_rtc::audio`, over rtc-ma) and `video/`
+(`another_rtc::video` over rtc-mv, and the Tk viewer `another_rtc::view`).
+libtacky builds them against this repository's `engines` and
+`libdatachannel` into its `_build/ext/another_rtc/{rtc,audio,video}`; its
+`ext/another_rtc/README.md` says what the commands are. Until v0.2 they were
+this repository's `ext/{rtc,rtcma,rtcmv}` and `make tcl-ext`; until
+2026-10-05 the packages were `tackymedia::datachannel::*`.
 
 ### From libtacky
 
 libtacky's build calls, with `MEDIA_BACKEND=another-rtc`,
 
 ```sh
-make -C <another-rtc> tcl-ext EXT_DIR=<libtacky>/ext-tcl9 BUILD_DIR=<its media build tree> \
-     DL_DIR=<its download dir> LIBRESSL_PREFIX=<its LibreSSL prefix> \
-     TCL9_INCLUDE=… TCL9_STUB=… JOBS=…
+make -C <another-rtc> engines libdatachannel BUILD_DIR=<its media build tree> \
+     DL_DIR=<its download dir> LIBRESSL_PREFIX=<its LibreSSL prefix> JOBS=…
 ```
 
-and `test`, `coverage-build`/`coverage-run`/`coverage-report` the same way.
-That make is a sub-make (and normally already in libtacky's image), so it
-runs where libtacky's make runs and never starts a container of its own.
-Its archive build (`libtacky.a`, for the bundled interpreter, which cannot
-`load` a shared object) compiles the bindings' `*_tcl_static` targets (the
-engines' trees build `ext/rtcma`'s and `ext/rtcmv`'s; `ext/rtc` is its own
-project) against `make libdatachannel-static`'s
-prefix and the unpacked codecs (`make codecs`), passing
-`-DCMAKE_PROJECT_INCLUDE=find-openssl.cmake`: libdatachannel's installed
-export names `OpenSSL::SSL` without finding it, which a shared consumer never
-notices and a static one fails on. libtacky's webrtc backend compiles rtc-mv's
-frame-stream sources too (its `RTCMV_SRC`). libtacky's adapter over the
-three packages is `lib/tackymedia/media_datachannel.tcl`; it has to follow
-the package rename above when libtacky moves to this repository.
+and then compiles its `ext/another_rtc` against what those left: the
+engines' archives (`BUILD_DIR/rtcma/librtcma.a` with `vendor/lib/libopus.a`,
+`BUILD_DIR/rtcmv/librtcmv.a` with `vendor/lib/libvpx.a`, and
+`librtcma_testnull.a` for its audio suite) and the libdatachannel prefix
+(`BUILD_DIR/prefix`). Its `test-media` runs `test` here and its own binding
+suites; its `coverage-all` runs `coverage-build`, `coverage-run` and
+`coverage-report` the same way, building its bindings against the
+instrumented trees under `COV_DIR/media` in between. That make is a sub-make
+(and normally already in libtacky's image), so it runs where libtacky's make
+runs and never starts a container of its own. libtacky's webrtc backend
+compiles rtc-mv's frame-stream sources too (its `RTCMV_SRC`); its adapter over
+the three packages is `lib/tackymedia/media_another_rtc.tcl`.
 
 ## Building
 
@@ -304,8 +269,8 @@ Where `make` runs depends on the machine, as in libtacky:
   line's variables passed along, every tree under `_build/linux`). The
   `win-*` goals run in the **windows** image instead, under `_build/windows`.
   Both share the tarballs in `_build/dl` and ccache's cache in `_build/.ccache`.
-- **Windows**: cross-built in that windows image (`make win-tcl-ext`); there
-  is no native Windows build.
+- **Windows**: cross-built in that windows image (`make win-lib`); there is
+  no native Windows build.
 - **macOS**: on the host, unchanged (`uname` is `Darwin`): Xcode's
   toolchain, the system's or a given LibreSSL, nothing in a container.
 
@@ -313,11 +278,10 @@ Where `make` runs depends on the machine, as in libtacky:
 make                   # help: the goals, the variables, and where each goal runs
 make lib               # libanother_rtc.so.1 and libanother_rtc.a into _build/linux/another_rtc
 make install PREFIX=_build/linux/stage
-make test              # the engines' and libanother_rtc's ctest suites (+ the Tcl ones with TCL=1)
-make tcl-ext           # the three Tcl extensions into _build/linux/ext (TCL=1)
+make test              # the engines' and libanother_rtc's ctest suites
 make coverage          # the instrumented build, the suites, the per-file table
 make docs COV=_build/linux/cov   # README.md's tables from that run (on the host)
-make win-tcl-ext       # Windows x64 DLLs, in the windows image, into _build/windows/ext
+make win-lib           # libanother_rtc.dll, in the windows image, into _build/windows/lib
 ```
 
 `make -n <goal>` on a Linux host shows the delegation
@@ -330,16 +294,6 @@ without containers. `docker/run.sh` also runs anything else in the image:
 `docker/run.sh bash` for a shell, `docker/run.sh make lib test` for one make
 with the default `BUILD_DIR=_build`, `docker/run.sh windows …` for the
 windows image.
-
-### Tcl is optional
-
-`TCL=1` builds the engines' trees with their Tcl bindings and makes
-`tcl-ext`, `test-load`, `test-rtc`, `generate` and `check-generated`
-available; `TCL=0` builds the C library alone, and those goals stop with a
-message. The default is what the machine has: `tcl.h` under `TCL9_INCLUDE`.
-`make lib`, `make install` and `make test` work either way (with `TCL=0`,
-`test` runs the C suites alone). Flipping `TCL` reconfigures the engines'
-trees; nothing else changes.
 
 ### The container engine
 
@@ -355,7 +309,7 @@ directory shared with other builds:
 
 ```sh
 ANOTHER_RTC_RUN_ARGS="-v /path/to/libressl/prefix:/opt/libressl:ro" \
-    make tcl-ext LIBRESSL_PREFIX=/opt/libressl
+    make lib LIBRESSL_PREFIX=/opt/libressl
 ANOTHER_RTC_RUN_ARGS="-v /var/cache/ccache:/ccache -e CCACHE_DIR=/ccache" make lib
 ```
 
@@ -368,13 +322,13 @@ as a label):
 
 | profile | image | from | what is in it |
 |---|---|---|---|
-| `linux` | `another-rtc-build:linux` | `docker/linux.Dockerfile` (Debian trixie, pinned by digest) | gcc, cmake, ninja, ccache, nasm, python3, Tcl 9.0 and Tk 9.0 with their headers (`ANOTHER_IM_TCL*` in the environment), xvfb; no OpenSSL |
-| `windows` | `another-rtc-build:windows` | `docker/windows.Dockerfile` (Rocky 9, the vault snapshot) | MinGW-w64 (Fedora's packages: gcc, posix threads, winpthreads-static), cmake, ninja, nasm, a native `tclsh9.0` built from the pinned tarball |
+| `linux` | `another-rtc-build:linux` | `docker/linux.Dockerfile` (Debian trixie, pinned by digest) | gcc, cmake, ninja, ccache, nasm, python3 (Tcl 9.0 and Tk 9.0 with their headers are still in it from the time the bindings were here; nothing uses them); no OpenSSL |
+| `windows` | `another-rtc-build:windows` | `docker/windows.Dockerfile` (Rocky 9, the vault snapshot) | MinGW-w64 (Fedora's packages: gcc, posix threads, winpthreads-static), cmake, ninja, nasm (and a native `tclsh9.0`, unused since v0.2) |
 
 The toolchains are the ones libtacky's own images carry for the same
 sources (the same Debian digest, the same Rocky snapshot and MinGW
-packages), so an extension built here and libtacky's archive come out of
-one compiler. `ANOTHER_RTC_IMAGE=<tag>` runs in another image with the same
+packages), so the engines built here and libtacky's bindings over them come
+out of one compiler. `ANOTHER_RTC_IMAGE=<tag>` runs in another image with the same
 toolchain and builds nothing. Nothing of libtacky is needed to build: only
 this checkout, with its submodule.
 
@@ -401,56 +355,46 @@ Windows build always builds its own (`win-libressl`).
 | `libressl` | LibreSSL 4.3.2, static and PIC, `patches/libressl-*.patch` applied, into `BUILD_DIR/libressl/prefix` (what `LIBRESSL_PREFIX=own` uses) |
 | `libdatachannel` | the shared library, installed to `BUILD_DIR/prefix` |
 | `libdatachannel-static` | the same library as PIC static archives (with juice, srtp2, usrsctp) in `BUILD_DIR/static/prefix`, for a host that links the bindings into one archive |
-| `engines` | rtc-ma and rtc-mv configured and built as archives in their own trees (`BUILD_DIR/rtcma`, `BUILD_DIR/rtcmv`), Opus and libvpx bundled; with `TCL=1` the trees carry the bindings' targets too |
+| `engines` | rtc-ma and rtc-mv configured and built as archives in their own trees (`BUILD_DIR/rtcma`, `BUILD_DIR/rtcmv`), Opus and libvpx bundled (what libtacky's bindings link) |
 | `lib` | libanother_rtc (another_rtc.h's library), shared and static, into `BUILD_DIR/another_rtc`, from the engines' archives |
 | `install` | libanother_rtc, the libdatachannel it links, `another_rtc.h` and `another_rtc.pc` into `PREFIX` |
-| `tcl-ext` | the three extensions into `EXT_DIR` (`TCL=1`) |
-| `rtc`, `rtcma`, `rtcmv` | one extension each |
-| `test` | `test-audio`, `test-video`, `test-another-rtc`, and with `TCL=1` `test-load` and `test-rtc` |
-| `test-audio` | rtc-ma's ctest suite without the `audible` label (those open a real device); the headless tests run on miniaudio's null backend, in the test-only `rtcma_testnull` built beside the engine (the engine itself never carries it); with Tcl its binding's tests too |
-| `test-video` | rtc-mv's ctest suite on the synthetic camera (`RTCMV_CAMERA=test`); with Tcl its binding's test too |
+| `test` | `test-audio`, `test-video`, `test-another-rtc` |
+| `test-audio` | rtc-ma's ctest suite without the `audible` label (those open a real device); the headless tests run on miniaudio's null backend, in the test-only `rtcma_testnull` built beside the engine (the engine itself never carries it) |
+| `test-video` | rtc-mv's ctest suite on the synthetic camera (`RTCMV_CAMERA=test`) |
 | `test-another-rtc` | libanother_rtc's ctest suite: `test_another_rtc` (rtc-ma's null backend, rtc-mv's test camera) and `test_another_rtc_shared` |
-| `test-load` | the three packages load from `EXT_DIR` under `TCLSH9`; rtcma enumerates audio devices and rtcmv cameras (none is fine) |
-| `test-rtc` | the `rtc` binding's tcltest suites (ctest) |
 | `coverage` | `coverage-build`, `coverage-run`, `coverage-report` |
-| `coverage-build` | instrumented (`--coverage`, `-O0`) trees of the engines, libanother_rtc and (with Tcl) the `rtc` binding under `COV_DIR/media`, rtc-ma with its null backend and rtc-mv with `RTCMV_TESTING=ON` (the seams its fake V4L2 device, libvpx failures and held decode thread need); with Tcl the extensions installed into `COV_DIR/ext/{rtc,rtcma,rtcmv}` |
-| `coverage-run` | the ctest suites (and with Tcl the load check) over that build; a failure is reported, not fatal (it still measured what it ran) |
-| `coverage-report` | gcov into `COV_DIR/c/{rtcma,rtcmv,another_rtc,rtc}.gcov.txt`, the never-run lines into `COV_DIR/c/<tree>.missed`, and the per-file table |
-| `generate` | regenerate `ext/rtc/tcl/rtc_generated.{c,h}` from the submodule's `include/rtc/rtc.h` (`TCL=1`) |
-| `check-generated` | the checked-in generated files are what `generate` would write now (`TCL=1`) |
-| `win-tcl-ext` | the three extensions as Windows x64 DLLs into `WIN_EXT_DIR`, then `win-verify` (windows image) |
-| `win-libressl`, `win-tclstub`, `win-libdatachannel`, `win-codecs` | its parts: LibreSSL for MinGW, Tcl's MinGW `libtclstub.a` (from Tcl's own `win/configure`) and headers, `libdatachannel.dll`, the unpacked codecs |
-| `win-verify` | every DLL under `WIN_EXT_DIR` is PE32+ x86-64 and imports only Windows' DLLs and `libdatachannel.dll` |
+| `coverage-build` | instrumented (`--coverage`, `-O0`) trees of the engines and libanother_rtc under `COV_DIR/media`, rtc-ma with its null backend and rtc-mv with `RTCMV_TESTING=ON` (the seams its fake V4L2 device, libvpx failures and held decode thread need); with Tcl the extensions installed into `COV_DIR/ext/{rtc,rtcma,rtcmv}` |
+| `coverage-run` | the ctest suites over that build; a failure is reported, not fatal (it still measured what it ran) |
+| `coverage-report` | gcov into `COV_DIR/c/{rtcma,rtcmv,another_rtc}.gcov.txt`, the never-run lines into `COV_DIR/c/<tree>.missed`, and the per-file table |
+| `win-lib` | `libanother_rtc.dll` and `libanother_rtc.a` (MinGW-w64), with `libdatachannel.dll` and `another_rtc.h`, into `W_LIB_DIR`, then `win-verify` (windows image) |
+| `win-engines`, `win-libressl`, `win-libdatachannel`, `win-codecs` | its parts: the engines' archives for MinGW, LibreSSL for MinGW, `libdatachannel.dll`, the unpacked codecs |
+| `win-verify` | every DLL under `W_LIB_DIR` is PE32+ x86-64 and imports only Windows' DLLs and `libdatachannel.dll` |
 | `win-clean` | drop `WIN_BUILD_DIR` |
-| `clean` | the cmake trees, the hard-linked libdatachannel copy, the prefixes (our LibreSSL's too), the unpacked codecs and the installed extensions |
+| `clean` | the cmake trees, the hard-linked libdatachannel copy, the prefixes (our LibreSSL's too) and the unpacked codecs |
 | `distclean` | `clean` and the tarballs |
 
 A host that wants its own suites to run against the instrumented build calls
-`coverage-build`, points them at `COV_DIR/ext`, and then `coverage-run` and
-`coverage-report`, as libtacky's `coverage-all` does.
+`coverage-build`, builds and runs its own against the trees under
+`COV_DIR/media`, and then `coverage-run` and `coverage-report`, as libtacky's
+`coverage-all` does with its bindings.
 
 ### Variables
 
 | variable | default | what |
 |---|---|---|
-| `BUILD_DIR` | `./_build` | every build tree: `libdatachannel-src/`, `libdatachannel/`, `prefix/`, `static/`, `opus-1.6.1/`, `libvpx-1.15.2/`, `rtcma/`, `rtcmv/`, `another_rtc/`, `rtc/` |
-| `EXT_DIR` | `BUILD_DIR/ext` | where `tcl-ext` installs `rtc/`, `rtcma/`, `rtcmv/` |
+| `BUILD_DIR` | `./_build` | every build tree: `libdatachannel-src/`, `libdatachannel/`, `prefix/`, `static/`, `opus-1.6.1/`, `libvpx-1.15.2/`, `rtcma/`, `rtcmv/`, `another_rtc/` |
 | `DL_DIR` | `BUILD_DIR/dl` | the tarballs |
-| `COV_DIR` | `BUILD_DIR/cov` | `media/` (the instrumented trees), `ext/`, `c/` (the gcov output) |
+| `COV_DIR` | `BUILD_DIR/cov` | `media/` (the instrumented trees), `c/` (the gcov output) |
 | `PREFIX` | `/usr/local` | where `install` puts libanother_rtc |
-| `TCL` | `1` when `TCL9_INCLUDE/tcl.h` exists, else `0` | whether the Tcl bindings and the Tcl goals are built (above) |
-| `TCL9_INCLUDE` | `$ANOTHER_IM_TCL9_INCLUDE` or `/usr/include/tcl9.0` | Tcl 9 headers |
-| `TCL9_STUB` | `$ANOTHER_IM_TCL9_STUB` or `/usr/lib/x86_64-linux-gnu/libtclstub9.0.a` | the stub library, by path: the bindings' `find_library(tclstub)` cannot match a versioned `libtclstub9.0.a` |
-| `TCLSH9` | `$ANOTHER_IM_TCLSH9` or `tclsh9.0` | the interpreter the Tcl tests, the load check and the generator run under (given to the ctest suites by path) |
 | `LIBRESSL_PREFIX` | `own` in the container, else empty | the crypto library libdatachannel's DTLS-SRTP is built against: a prefix with `lib/libssl.a`, `lib/libcrypto.a` and `include/` (libtacky passes its LibreSSL). `own`: `make libressl`'s. Empty: CMake's `find_package(OpenSSL)` finds the system's |
 | `JOBS` | every thread but one | parallel build and test jobs |
-| `BUILD_TYPE` | `Release` | libdatachannel's, the engines' and the extensions' CMake build type |
+| `BUILD_TYPE` | `Release` | libdatachannel's, the engines' and libanother_rtc's CMake build type |
 | `VPX_TARGET` | native, or `generic-gnu` without nasm/yasm | libvpx's configure target |
 | `CMAKE`, `NINJA`, `CTEST`, `GCOV`, `PYTHON3` | the names | the tools |
 | `OFFLINE` | `$TCL_OFFLINE` | `1`: never download |
 | `COV`, `DOCS_CHECK` | empty | `docs`: the coverage run to read, and check-only |
-| `WIN_BUILD_DIR` | `BUILD_DIR/windows` (`_build/windows` in the image) | the Windows trees: `prefix/` (LibreSSL, libdatachannel), `tcl9.0.3/`, `tclstub/`, `rtc/`, `rtcma/`, `rtcmv/` |
-| `WIN_EXT_DIR` | `WIN_BUILD_DIR/ext` | where `win-tcl-ext` installs |
+| `WIN_BUILD_DIR` | `BUILD_DIR/windows` (`_build/windows` in the image) | the Windows trees: `prefix/` (LibreSSL, libdatachannel), `rtcma/`, `rtcmv/`, `another_rtc/` |
+| `W_LIB_DIR` | `WIN_BUILD_DIR/lib` | where `win-lib` puts the DLLs, the archive and the header |
 | `WIN_TRIPLE`, `WIN_SYSROOT` | `x86_64-w64-mingw32`, `/usr/<triple>/sys-root/mingw` | the MinGW toolchain (Fedora's layout) |
 | `WIN_VPX_TARGET` | `x86_64-win64-gcc` | libvpx's configure target for Windows |
 | `HOST` | empty | `1`: run every goal here, never in a container |
@@ -518,19 +462,6 @@ library) are fetched the same way when a goal needs them.
 `OFFLINE=1` (or libtacky's `TCL_OFFLINE=1`) turns a missing tarball into an
 error instead of a download, for sandboxed builds that stage the tarballs
 beforehand.
-
-## The binding's generator
-
-`ext/rtc/tools/gen.tcl` reads libdatachannel's `rtc.h` and writes
-`ext/rtc/tcl/rtc_generated.c` and `ext/rtc/tcl/rtc_generated.h`: one Tcl command per
-`rtc*` function that fits its four patterns (the receiver class from the
-first int argument, out-strings, callback setters, plain int methods); the
-rest is hand-written in `ext/rtc/tcl/rtc_special.c`. After moving the submodule:
-
-```sh
-make generate            # rewrites the two files from third_party/libdatachannel/include/rtc/rtc.h
-make check-generated     # or only check that they are current
-```
 
 ## License
 

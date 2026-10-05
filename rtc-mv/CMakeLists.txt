@@ -9,7 +9,8 @@ project(rtcmv
 # The library splits into a dependency-free CORE (RTP framing, the SPSC
 # shared-memory frame ring, colour conversion, logging) and the CODEC /
 # TRANSPORT layer (libvpx VP8 encode/decode, camera backends, the
-# libdatachannel send/receive wiring, the ::another_rtc::video:: Tcl binding).
+# libdatachannel send/receive wiring). The Tcl binding over it is libtacky's
+# ext/another_rtc/video since v0.2.
 #
 # RTCMV_CORE_ONLY=ON builds and tests just the core - no libvpx, no
 # libdatachannel - which is what CI and `ctest` exercise while the codec
@@ -24,11 +25,6 @@ option(RTCMV_BUNDLE_LIBVPX
   "Build libvpx from source into a private vendor prefix." OFF)
 option(RTCMV_BUNDLE_LIBDATACHANNEL
   "Build libdatachannel from source into a private vendor prefix." OFF)
-option(RTCMV_BUILD_TCL
-  "Build the ::another_rtc::video:: Tcl 9 binding, ../ext/rtcmv (rtcmv.so + librtcmv_tcl.a)." OFF)
-option(RTCMV_BUILD_TK
-  "Build ::another_rtc::video::view::* (Tk photo-image rendering). Implies RTCMV_BUILD_TCL;
-only a Tk GUI consumer (a wish that renders the frames itself) should turn this on." OFF)
 option(RTCMV_ASAN
   "Build with AddressSanitizer + UBSan (for the fuzz / stress tests)." OFF)
 option(RTCMV_TESTING
@@ -143,16 +139,6 @@ if(RTCMV_TESTING)
   target_compile_definitions(rtcmv PUBLIC RTCMV_TESTING)
 endif()
 add_library(Rtcmv::rtcmv ALIAS rtcmv)
-
-if(RTCMV_BUILD_TK AND NOT RTCMV_BUILD_TCL)
-  set(RTCMV_BUILD_TCL ON)
-endif()
-# The Tcl binding lives with the other extensions, ext/rtcmv, and builds
-# as part of this tree (its binary directory stays tcl/, where the Makefile
-# and libtacky look for rtcmv.so and pkgIndex.tcl).
-if(RTCMV_BUILD_TCL AND NOT RTCMV_CORE_ONLY)
-  add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../ext/rtcmv ${CMAKE_BINARY_DIR}/tcl)
-endif()
 
 enable_testing()
 add_subdirectory(tests)

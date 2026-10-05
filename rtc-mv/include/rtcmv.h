@@ -8,7 +8,8 @@
  * frame stream that a frontend connects to and renders.
  *
  * VP8 only. I420 frames only. Everything in this header is the stable
- * C API; the ::another_rtc::video::* Tcl binding is a thin lifecycle wrapper over it.
+ * C API; libtacky's ::another_rtc::video::* Tcl binding (its ext/another_rtc/video)
+ * is a thin lifecycle wrapper over it.
  */
 
 #ifndef RTCMV_H

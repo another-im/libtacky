@@ -27,12 +27,6 @@ if(RTCMA_BUNDLE_DEPS AND NOT RTCMA_BUNDLE_LIBDATACHANNEL AND NOT RTCMA_BUNDLE_OP
   set(RTCMA_BUNDLE_OPUS          ON CACHE BOOL "" FORCE)
 endif()
 
-option(RTCMA_BUILD_TCL
-  "Build the ::another_rtc::audio:: Tcl 9 binding (../ext/rtcma) - a loadable rtcma.so \
-(`package require another_rtc::audio`) plus a librtcma_tcl.a static archive for \
-embedders linking the package into a custom tclsh."
-  OFF)
-
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_STANDARD 17)
@@ -154,12 +148,9 @@ endif()
 
 add_library(Rtcma::rtcma ALIAS rtcma)
 
-# The Tcl binding lives with the other extensions, ext/rtcma, and builds
-# as part of this tree (its binary directory stays tcl/, where the Makefile
-# and libtacky look for rtcma.so and pkgIndex.tcl).
-if(RTCMA_BUILD_TCL)
-  add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../ext/rtcma ${CMAKE_BINARY_DIR}/tcl)
-endif()
+# No Tcl here: the binding over this library, `another_rtc::audio`, is
+# libtacky's ext/another_rtc/audio since v0.2 and is built there against
+# librtcma.a (and librtcma_testnull.a for its suite).
 
 enable_testing()
 add_subdirectory(tests)

@@ -72,44 +72,5 @@ _rtcma_add_test(test_audible_mic_loopback AUDIBLE TIMEOUT 30)
 _rtcma_add_test(test_device_reopen        AUDIBLE TIMEOUT 15)
 _rtcma_add_test(test_destroy_device_race  AUDIBLE TIMEOUT 30)
 
-# Tcl-side device-id round-trip - only when the bindings are built.
-# tclsh runs the .tcl script directly and loads the freshly-built
-# rtcma.so by absolute path (bypasses package require / auto_path so a
-# stale system install can't shadow the build artifact).
-if(RTCMA_BUILD_TCL)
-  find_program(RTCMA_TCLSH NAMES tclsh9.0 tclsh)
-  if(RTCMA_TCLSH)
-    add_test(NAME test_tcl_device_id
-      COMMAND ${RTCMA_TCLSH}
-              ${CMAKE_SOURCE_DIR}/../ext/rtcma/tests/test_tcl_device_id.tcl
-              $<TARGET_FILE:rtcma_tcl>)
-    set_tests_properties(test_tcl_device_id PROPERTIES
-      LABELS  "audible"
-      TIMEOUT 15)
-    # Every command of the binding on the null backend, so on a module
-    # of its own linking rtcma_testnull; skips (77) where a real backend
-    # is active, like test_headless_audio.
-    if(RTCMA_TEST_NULL_BACKEND)
-      add_library(rtcma_tcl_testnull MODULE ${CMAKE_SOURCE_DIR}/../ext/rtcma/rtcma_tcl.c)
-      set_target_properties(rtcma_tcl_testnull PROPERTIES
-        PREFIX "" OUTPUT_NAME "rtcma_testnull" LINKER_LANGUAGE CXX)
-      target_compile_definitions(rtcma_tcl_testnull PRIVATE
-        USE_TCL_STUBS
-        RTCMA_TCL_PACKAGE_NAME="another_rtc::audio"
-        RTCMA_TCL_PACKAGE_VERSION="${PROJECT_VERSION}")
-      target_include_directories(rtcma_tcl_testnull PRIVATE
-        ${CMAKE_SOURCE_DIR}/../ext/rtcma ${RTCMA_TCL_INCLUDE_DIR})
-      target_link_libraries(rtcma_tcl_testnull PRIVATE
-        rtcma_testnull ${RTCMA_TCL_STUB_LIBRARY})
-      add_test(NAME test_tcl_binding
-        COMMAND ${RTCMA_TCLSH}
-                ${CMAKE_SOURCE_DIR}/../ext/rtcma/tests/test_tcl_binding.tcl
-                $<TARGET_FILE:rtcma_tcl_testnull>)
-      set_tests_properties(test_tcl_binding PROPERTIES
-        SKIP_RETURN_CODE 77
-        TIMEOUT 15)
-    endif()
-  else()
-    message(WARNING "rtcma/tests: tclsh not found - skipping test_tcl_device_id")
-  endif()
-endif()
+# The Tcl binding's suites (test_tcl_device_id, test_tcl_binding over
+# rtcma_testnull) run in libtacky, ext/another_rtc/audio, since v0.2.

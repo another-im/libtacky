@@ -142,9 +142,9 @@ raw `hw:` id.
 
 ## Tcl bindings
 
-Optional Tcl 9 bindings expose the same surface. Build with
-`-DRTCMA_BUILD_TCL=ON`. See [`../ext/rtcma/README.md`](../ext/rtcma/README.md) for the
-command reference and device-selection examples.
+The Tcl 9 binding over this surface, `another_rtc::audio`, is libtacky's
+`ext/another_rtc/audio` (its README has the command reference and the
+device-selection examples); until v0.2 it was `ext/rtcma` here.
 
 ## libdatachannel-tcl coexistence
 

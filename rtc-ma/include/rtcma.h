@@ -44,14 +44,14 @@
  *  rtcSet*Callback slots are last-writer-wins. rtcma_player_attach
  *  installs the adapter's rtcSetMessageCallback handler, replacing any
  *  previously registered one (e.g. a Tcl trampoline from
- *  libdatachannel-tcl's runtime). rtcma_player_detach sets the slot
+ *  libtacky's another_rtc::rtc binding). rtcma_player_detach sets the slot
  *  back to NULL - it does NOT restore a previously-installed callback.
  *  A consumer that wants Tcl-level message handling after detach must
  *  re-call ::another_rtc::rtc::*::set-message-callback itself.
  *
  *  The libdatachannel user pointer (rtcSet/GetUserPointer) IS used by
- *  the Player on the track id while attached. The libdatachannel-tcl
- *  runtime intentionally leaves it free for exactly this case. Do not
+ *  the Player on the track id while attached. The another_rtc::rtc
+ *  binding intentionally leaves it free for exactly this case. Do not
  *  write the user pointer yourself between attach and detach. The
  *  Capturer does not use the user pointer.
  *

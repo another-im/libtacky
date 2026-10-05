@@ -5,7 +5,7 @@
 #   docker/run.sh <command...>            e.g. docker/run.sh docker/in-image.sh lib test
 #   docker/run.sh make lib test           make in the image (ANOTHER_RTC_IN_CONTAINER=1: no re-delegation)
 #   docker/run.sh bash                    an interactive toolchain shell
-#   docker/run.sh windows docker/in-image.sh win-tcl-ext   the Windows cross-build
+#   docker/run.sh windows docker/in-image.sh win-lib       the Windows cross-build
 #
 # Two images, one Dockerfile each, the first argument naming the profile
 # when it is one of the two: `linux` (the default, docker/linux.Dockerfile:

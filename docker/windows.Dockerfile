@@ -1,5 +1,5 @@
-# another-rtc's Windows x64 cross-build image: what `make win-tcl-ext` (the
-# three Tcl extensions as DLLs over a MinGW-w64 libdatachannel and LibreSSL)
+# another-rtc's Windows x64 cross-build image: what `make win-lib`
+# (libanother_rtc.dll over a MinGW-w64 libdatachannel and LibreSSL)
 # needs, and nothing else. It is the toolchain half of libtacky's
 # docker/windows.Dockerfile, without its Rust and xwin: the same Fedora
 # mingw64 packages (posix threads, which libdatachannel wants; the

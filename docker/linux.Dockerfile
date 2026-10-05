@@ -1,19 +1,19 @@
-# another-rtc's own build image: the library and its extensions compiled and
-# tested against Debian stable with nothing of the machine they run on. The
+# another-rtc's own build image: the library compiled and tested against
+# Debian stable with nothing of the machine it runs on. The
 # toolchain is the one libtacky's docker/linux.Dockerfile carries for the
 # same sources, and nothing else of it (no Rust, no emscripten, no Tk client):
 #
 #   build-essential, cmake, ninja, ccache   libdatachannel, LibreSSL, Opus,
-#                        libvpx, rtc-ma, rtc-mv, libanother_rtc, the extensions
+#                        libvpx, rtc-ma, rtc-mv, libanother_rtc
 #   nasm                 libvpx's x86 assembly (without it the C-only target)
-#   patch, diffutils     the libdatachannel and LibreSSL patches, check-generated
+#   patch, diffutils     the libdatachannel and LibreSSL patches
 #   curl, ca-certificates   the pinned tarballs (make sources), checked by sha256
 #   python3              tools/gcov-union.py, tools/coverage-report.py, tools/stats.py
-#   tcl9.0, tcl9.0-dev   the Tcl extensions (TCL=1 in the image), their suites
-#                        and the binding's generator; the Makefile reads the
-#                        ANOTHER_IM_TCL* names below
-#   tk9.0-dev, xvfb, xauth   rtc-mv's Tk viewer (RTCMV_BUILD_TK) and its
-#                        headless test, when a caller turns it on
+#   tcl9.0, tcl9.0-dev, tk9.0, tk9.0-dev, xvfb, xauth   from the time the Tcl
+#                        bindings and the Tk viewer were built here (until
+#                        v0.2; they are libtacky's ext/another_rtc now):
+#                        nothing in this repository uses them, and they stay
+#                        so the image need not be rebuilt for their removal
 #   no libssl-dev: the crypto library is LibreSSL, built from its pinned
 #   tarball (make libressl, the default LIBRESSL_PREFIX=own in a container);
 #   leaving OpenSSL out proves nothing reaches for it.

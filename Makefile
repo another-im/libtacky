@@ -7,18 +7,12 @@
 #   make install     PREFIX=... : the library, libdatachannel, another_rtc.h, another_rtc.pc
 #   make test        the engines' ctest suites and libanother_rtc's
 #
-# Nothing above needs Tcl. With Tcl 9 (TCL=1, the default when tcl.h is
-# under TCL9_INCLUDE) the same engines are also built into three Tcl
-# extensions, which is how libtacky loads them (MEDIA_BACKEND=another-rtc):
-#
-#   EXT_DIR/rtc/{rtc.so,pkgIndex.tcl,libdatachannel.so*}  another_rtc::rtc
-#   EXT_DIR/rtcma/{rtcma.so,pkgIndex.tcl}                 another_rtc::audio
-#   EXT_DIR/rtcmv/{rtcmv.so,pkgIndex.tcl}                 another_rtc::video
-#
-# rtc.so's RUNPATH is $ORIGIN and rtcma.so's and rtcmv.so's $ORIGIN/../rtc,
-# so the three directories load from wherever EXT_DIR ends up. win-tcl-ext
-# cross-builds the same three as Windows x64 DLLs (MinGW-w64) into
-# WIN_EXT_DIR/{rtc,rtcma,rtcmv}.
+# Nothing here is Tcl (since v0.2; the user: "make another-rtc pure C, while
+# move tcl part to libtacky repo"): the Tcl 9 bindings over the engines and
+# libdatachannel, another_rtc::{rtc,audio,video}, are libtacky's
+# ext/another_rtc, which its deps.mk builds against this Makefile's `engines`
+# and `libdatachannel` (MEDIA_BACKEND=another-rtc). win-lib cross-builds
+# libanother_rtc as a Windows x64 DLL (MinGW-w64).
 #
 #   make help        the goals, the variables and where each goal runs
 
@@ -45,7 +39,7 @@ ANOTHER_RTC_DIR   := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 IN_CONTAINER  := $(or $(ANOTHER_RTC_IN_CONTAINER),$(LIBTACKY_IN_CONTAINER),$(ANOTHERIM_IN_CONTAINER),$(wildcard /.dockerenv),$(wildcard /run/.containerenv))
 HOST_OS       := $(shell uname -s 2>/dev/null)
 HOST_GOALS    := help docs
-WINDOWS_GOALS := win-tcl-ext win-libressl win-tclstub win-libdatachannel win-codecs win-verify win-clean
+WINDOWS_GOALS := win-lib win-engines win-libressl win-libdatachannel win-codecs win-verify win-clean
 GOALS         := $(or $(MAKECMDGOALS),help)
 ON_HOST       := $(or $(IN_CONTAINER),$(HOST),$(filter Darwin,$(HOST_OS)),$(filter-out 0,$(MAKELEVEL)))
 DELEGATE      := $(if $(ON_HOST),,$(filter-out $(HOST_GOALS),$(GOALS)))
@@ -74,8 +68,6 @@ else
 # rule by its text.
 BUILD_DIR     ?= $(ANOTHER_RTC_DIR)/_build
 override BUILD_DIR := $(abspath $(BUILD_DIR))
-EXT_DIR       ?= $(BUILD_DIR)/ext
-override EXT_DIR := $(abspath $(EXT_DIR))
 DL_DIR        ?= $(BUILD_DIR)/dl
 override DL_DIR := $(abspath $(DL_DIR))
 COV_DIR       ?= $(BUILD_DIR)/cov
@@ -89,17 +81,6 @@ override COV_DIR := $(abspath $(COV_DIR))
 LIBRESSL_OWN_PREFIX := $(BUILD_DIR)/libressl/prefix
 LIBRESSL_PREFIX ?= $(if $(ANOTHER_RTC_IN_CONTAINER),own)
 override LIBRESSL_PREFIX := $(if $(filter own,$(LIBRESSL_PREFIX)),$(LIBRESSL_OWN_PREFIX),$(if $(LIBRESSL_PREFIX),$(abspath $(LIBRESSL_PREFIX))))
-# Tcl 9: headers, the stub library and an interpreter for the tests and the
-# generator. The another-im build images name theirs in the environment.
-TCLSH9        ?= $(if $(ANOTHER_IM_TCLSH9),$(ANOTHER_IM_TCLSH9),tclsh9.0)
-TCL9_INCLUDE  ?= $(if $(ANOTHER_IM_TCL9_INCLUDE),$(ANOTHER_IM_TCL9_INCLUDE),/usr/include/tcl9.0)
-TCL9_STUB     ?= $(if $(ANOTHER_IM_TCL9_STUB),$(ANOTHER_IM_TCL9_STUB),/usr/lib/x86_64-linux-gnu/libtclstub9.0.a)
-# Tcl is optional. TCL=1: the engines' trees also build their Tcl bindings,
-# and tcl-ext, the Tcl suites and the generator are available; TCL=0: the C
-# library alone, and those goals are refused with a message. The default is
-# what the machine has: tcl.h under TCL9_INCLUDE.
-TCL           ?= $(if $(wildcard $(TCL9_INCLUDE)/tcl.h),1,0)
-TCL_ON        := $(if $(filter 1,$(TCL)),ON,OFF)
 JOBS          ?= $(shell n=$$(nproc 2>/dev/null || echo 4); echo $$(( n > 1 ? n - 1 : 1 )))
 CMAKE         ?= cmake
 NINJA         ?= ninja
@@ -136,31 +117,24 @@ LIBRESSL_SHA256 := edf01aee24c65d69e6a9efcb9d44bcda682ff9d4f3bbbd95e794e1dfa9084
 LIBRESSL_PATCHES := $(sort $(wildcard $(ANOTHER_RTC_DIR)/patches/libressl-*.patch))
 
 # ---- our sources ---------------------------------------------------------
-# The engines, and the Tcl bindings under ext/ (ext/rtc the libdatachannel
-# binding, its own CMake project; ext/rtcma and ext/rtcmv built by the
-# engines' trees when TCL=1).
-RTC_TCL_SRC   := $(ANOTHER_RTC_DIR)/ext/rtc
+# The engines. So an edit rebuilds them: cmake's own graph only helps once
+# make has decided to run it at all.
 RTCMA_SRC     := $(ANOTHER_RTC_DIR)/rtc-ma
 RTCMV_SRC     := $(ANOTHER_RTC_DIR)/rtc-mv
-EXT_DIR_SRC   := $(ANOTHER_RTC_DIR)/ext
-# So an edit rebuilds the extension: cmake's own graph only helps once make
-# has decided to run it at all.
-RTC_TCL_SRCS  := $(wildcard $(RTC_TCL_SRC)/*.c $(RTC_TCL_SRC)/*/*.c $(RTC_TCL_SRC)/*/*.h)
-RTCMA_SRCS    := $(wildcard $(RTCMA_SRC)/*/*.c $(RTCMA_SRC)/*/*.h $(EXT_DIR_SRC)/rtcma/*.c $(EXT_DIR_SRC)/rtcma/*.h $(EXT_DIR_SRC)/rtcma/CMakeLists.txt)
-RTCMV_SRCS    := $(wildcard $(RTCMV_SRC)/*/*.c $(RTCMV_SRC)/*/*.h $(EXT_DIR_SRC)/rtcmv/*.c $(EXT_DIR_SRC)/rtcmv/*.h $(EXT_DIR_SRC)/rtcmv/CMakeLists.txt)
+RTCMA_SRCS    := $(wildcard $(RTCMA_SRC)/*/*.c $(RTCMA_SRC)/*/*.h)
+RTCMV_SRCS    := $(wildcard $(RTCMV_SRC)/*/*.c $(RTCMV_SRC)/*/*.h)
 ANOTHER_RTC_SRCS    := $(ANOTHER_RTC_DIR)/CMakeLists.txt $(wildcard $(ANOTHER_RTC_DIR)/src/*.c $(ANOTHER_RTC_DIR)/include/*.h $(ANOTHER_RTC_DIR)/cmake/*)
 LIBDC_PATCHES := $(sort $(wildcard $(ANOTHER_RTC_DIR)/patches/libdatachannel-*.patch))
 
 # ---- the build tree ------------------------------------------------------
-# The engines' cmake trees, configured once each (the stamp carries the TCL
-# switch in its name, so flipping it reconfigures), and what comes out of
-# them: the archives libanother_rtc links, and with TCL=1 the extensions.
+# The engines' cmake trees, configured once each, and what comes out of
+# them: the archives libanother_rtc (and libtacky's bindings) link.
 RTCMA_TREE    := $(BUILD_DIR)/rtcma
 RTCMV_TREE    := $(BUILD_DIR)/rtcmv
 RTCMA_LIB     := $(RTCMA_TREE)/librtcma.a
 RTCMV_LIB     := $(RTCMV_TREE)/librtcmv.a
-RTCMA_STAMP   := $(RTCMA_TREE)/.configured-tcl$(TCL)
-RTCMV_STAMP   := $(RTCMV_TREE)/.configured-tcl$(TCL)
+RTCMA_STAMP   := $(RTCMA_TREE)/.configured
+RTCMV_STAMP   := $(RTCMV_TREE)/.configured
 RTC_PREFIX    := $(BUILD_DIR)/prefix
 LIBDC_CONFIG  := $(RTC_PREFIX)/lib/cmake/LibDataChannel/LibDataChannelConfig.cmake
 LIBDC_STATIC_PREFIX := $(BUILD_DIR)/static/prefix
@@ -189,27 +163,14 @@ export OPENSSL_INCLUDE_DIR := $(LIBRESSL_PREFIX)/include
 export PKG_CONFIG_PATH     := $(LIBRESSL_PREFIX)/lib/pkgconfig$(if $(PKG_CONFIG_PATH),:$(PKG_CONFIG_PATH))
 endif
 
-# The interpreter the Tcl tests run under, by path (ctest runs what cmake
-# was given; find_program would take the first tclsh on PATH instead).
-TCLSH9_PATH    = $(shell command -v $(TCLSH9) 2>/dev/null)
-TCLSH_CMAKE    = $(if $(TCLSH9_PATH),-DRTC_TCLSH=$(TCLSH9_PATH) -DRTCMA_TCLSH=$(TCLSH9_PATH) -DRTCMV_TCLSH=$(TCLSH9_PATH))
-# What the engines' trees are told about Tcl: the switch, and the headers
-# and stub library only when it is on (an unused -D is a cmake warning).
-RTCMA_TCL_CMAKE = -DRTCMA_BUILD_TCL=$(TCL_ON) $(if $(filter 1,$(TCL)),-DRTCMA_TCL_INCLUDE_DIR=$(TCL9_INCLUDE) -DRTCMA_TCL_STUB_LIBRARY=$(TCL9_STUB))
-RTCMV_TCL_CMAKE = -DRTCMV_BUILD_TCL=$(TCL_ON) $(if $(filter 1,$(TCL)),-DRTCMV_TCL_INCLUDE_DIR=$(TCL9_INCLUDE) -DRTCMV_TCL_STUB_LIBRARY=$(TCL9_STUB))
-# The first line of every recipe that needs Tcl.
-define NEED_TCL
-	@[ "$(TCL)" = 1 ] || { echo "another-rtc: $@ needs Tcl 9, and TCL=$(TCL): no tcl.h under TCL9_INCLUDE=$(TCL9_INCLUDE)." >&2; \
-	   echo "  Set TCL9_INCLUDE and TCL9_STUB (or TCL=1 to insist); make lib, install and test need none of it." >&2; exit 1; }
-endef
 # The test binaries carry no RUNPATH; libdatachannel is shared from the prefix.
 TEST_LDPATH    = LD_LIBRARY_PATH=$(RTC_PREFIX)/lib$(if $(LD_LIBRARY_PATH),:$(LD_LIBRARY_PATH))
 
 .DEFAULT_GOAL := help
-.PHONY: help sources engines tcl-ext rtc rtcma rtcmv libdatachannel libdatachannel-static codecs libressl \
-        lib install test test-load test-rtc test-audio test-video test-another-rtc \
+.PHONY: help sources engines libdatachannel libdatachannel-static codecs libressl \
+        lib install test test-audio test-video test-another-rtc \
         coverage coverage-build coverage-run coverage-report \
-        generate check-generated docs clean distclean
+        docs clean distclean
 
 ## help: this list (always on the host)
 ## docs: README.md's generated tables -- the components' code, test and
@@ -220,8 +181,8 @@ TEST_LDPATH    = LD_LIBRARY_PATH=$(RTC_PREFIX)/lib$(if $(LD_LIBRARY_PATH),:$(LD_
 docs:
 	$(PYTHON3) $(ANOTHER_RTC_DIR)/tools/stats.py --readme $(if $(COV),--cov $(COV)) $(if $(DOCS_CHECK),--check) $(ANOTHER_RTC_DIR)
 help:
-	@echo "another-rtc -- a WebRTC media stack as a C library (libanother_rtc, another_rtc.h)"
-	@echo "               and, with Tcl 9, its Tcl extensions (TCL=$(TCL) now)"
+	@echo "another-rtc -- a WebRTC media stack as a C library (libanother_rtc, another_rtc.h);"
+	@echo "               its Tcl 9 bindings are libtacky's ext/another_rtc"
 	@echo
 	@echo "where the goals run:"
 	@echo "  Linux host   every goal but help in this repository's build image another-rtc-build:linux"
@@ -237,15 +198,10 @@ help:
 	@echo
 	@echo "variables (now):"
 	@echo "  BUILD_DIR=$(BUILD_DIR)"
-	@echo "  EXT_DIR=$(EXT_DIR)"
 	@echo "  DL_DIR=$(DL_DIR)"
 	@echo "  COV_DIR=$(COV_DIR)"
 	@echo "  LIBRESSL_PREFIX=$(if $(LIBRESSL_PREFIX),$(LIBRESSL_PREFIX)$(if $(filter $(LIBRESSL_OWN_PREFIX),$(LIBRESSL_PREFIX)), (own: make libressl)),(empty: the system's OpenSSL))"
-	@echo "  WIN_BUILD_DIR=$(WIN_BUILD_DIR) WIN_EXT_DIR=$(WIN_EXT_DIR)"
-	@echo "  TCL=$(TCL)$(if $(filter 1,$(TCL)), (the Tcl extensions are built), (no Tcl: the C library alone))"
-	@echo "  TCL9_INCLUDE=$(TCL9_INCLUDE)"
-	@echo "  TCL9_STUB=$(TCL9_STUB)"
-	@echo "  TCLSH9=$(TCLSH9)"
+	@echo "  WIN_BUILD_DIR=$(WIN_BUILD_DIR) W_LIB_DIR=$(W_LIB_DIR)"
 	@echo "  JOBS=$(JOBS) BUILD_TYPE=$(BUILD_TYPE) VPX_TARGET=$(if $(VPX_TARGET),$(VPX_TARGET),(native))"
 	@echo "  CMAKE=$(CMAKE) NINJA=$(NINJA) CTEST=$(CTEST) GCOV=$(GCOV)"
 
@@ -351,22 +307,20 @@ endef
 ##
 ## engines: rtc-ma and rtc-mv, each configured in its own cmake tree with
 ##   Opus or libvpx bundled (BUILD_DIR/rtcma, BUILD_DIR/rtcmv), built as the
-##   archives libanother_rtc links (and, with TCL=1, their Tcl bindings' targets)
+##   archives libanother_rtc links (and libtacky's bindings, ext/another_rtc)
 engines: $(RTCMA_LIB) $(RTCMV_LIB)
 
 # One configure per tree. RTCMA_TEST_NULL_BACKEND builds rtcma_testnull,
-# rtc-ma on miniaudio's null backend, beside the engine: the headless tests
-# and libanother_rtc's suite link it, nothing shipped does. The install RPATHs
-# are the extensions' ($ORIGIN/../rtc: libdatachannel.so sits in EXT_DIR/rtc).
+# rtc-ma on miniaudio's null backend, beside the engine: the headless tests,
+# libanother_rtc's suite and libtacky's audio binding suite link it, nothing
+# shipped does.
 $(RTCMA_STAMP): $(RTCMA_SRC)/CMakeLists.txt $(RTCMA_SRCS) $(OPUS_SRC)/CMakeLists.txt $(LIBDC_CONFIG)
 	$(CMAKE_ENV) $(CMAKE) -S $(RTCMA_SRC) -B $(RTCMA_TREE) -G Ninja \
 	    -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) \
 	    -DCMAKE_PREFIX_PATH=$(RTC_PREFIX) \
 	    -DRTCMA_BUNDLE_LIBDATACHANNEL=OFF \
 	    -DRTCMA_BUNDLE_OPUS=ON -DRTCMA_OPUS_SOURCE_DIR=$(OPUS_SRC) \
-	    -DRTCMA_TEST_NULL_BACKEND=ON \
-	    $(RTCMA_TCL_CMAKE) $(TCLSH_CMAKE) \
-	    -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON '-DCMAKE_INSTALL_RPATH=$$ORIGIN/../rtc'
+	    -DRTCMA_TEST_NULL_BACKEND=ON
 	touch $@
 
 $(RTCMV_STAMP): $(RTCMV_SRC)/CMakeLists.txt $(RTCMV_SRCS) $(VPX_SRC)/configure $(LIBDC_CONFIG)
@@ -375,9 +329,7 @@ $(RTCMV_STAMP): $(RTCMV_SRC)/CMakeLists.txt $(RTCMV_SRCS) $(VPX_SRC)/configure $
 	    -DCMAKE_PREFIX_PATH=$(RTC_PREFIX) \
 	    -DRTCMV_CORE_ONLY=OFF -DRTCMV_BUNDLE_LIBDATACHANNEL=OFF \
 	    -DRTCMV_BUNDLE_LIBVPX=ON -DRTCMV_LIBVPX_SOURCE_DIR=$(VPX_SRC) \
-	    -DRTCMV_LIBVPX_TARGET=$(VPX_TARGET) \
-	    $(RTCMV_TCL_CMAKE) $(TCLSH_CMAKE) \
-	    -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON '-DCMAKE_INSTALL_RPATH=$$ORIGIN/../rtc'
+	    -DRTCMV_LIBVPX_TARGET=$(VPX_TARGET)
 	touch $@
 
 $(RTCMA_LIB): $(RTCMA_STAMP)
@@ -388,14 +340,10 @@ $(RTCMV_LIB): $(RTCMV_STAMP)
 	$(CMAKE_ENV) $(NINJA) -C $(RTCMV_TREE) -j $(JOBS) rtcmv
 	touch $@
 
-# ---- the Tcl extensions (TCL=1) ------------------------------------------
+# ---- libdatachannel ------------------------------------------------------
 ##
-## tcl-ext: the three Tcl 9 extensions over the engines and libdatachannel,
-##   installed as EXT_DIR/rtc, EXT_DIR/rtcma and EXT_DIR/rtcmv (needs Tcl)
-tcl-ext: rtc rtcma rtcmv
-
 ## libdatachannel: the shared library, installed to BUILD_DIR/prefix (its
-##   .so is copied beside rtc.so; rtcma and rtcmv link the same copy)
+##   .so goes beside libanother_rtc.so, and beside libtacky's rtc binding)
 libdatachannel: $(LIBDC_CONFIG)
 
 $(LIBDC_CONFIG): $(LIBDC_BUILD_STAMP) $(LIBRESSL_LIB)
@@ -413,7 +361,7 @@ $(LIBDC_CONFIG): $(LIBDC_BUILD_STAMP) $(LIBRESSL_LIB)
 
 ## libdatachannel-static: the same library as position-independent static
 ##   archives (with juice, srtp2 and usrsctp) in BUILD_DIR/static/prefix, for
-##   a host that links the bindings into one archive (libtacky.a)
+##   a host that links everything into one archive
 libdatachannel-static: $(LIBDC_STATIC_CONFIG)
 
 $(LIBDC_STATIC_CONFIG): $(LIBDC_BUILD_STAMP) $(LIBRESSL_LIB)
@@ -426,49 +374,6 @@ $(LIBDC_STATIC_CONFIG): $(LIBDC_BUILD_STAMP) $(LIBRESSL_LIB)
 	    -DUSE_MBEDTLS=OFF -DUSE_GNUTLS=OFF -DUSE_NICE=OFF \
 	    -DNO_EXAMPLES=ON -DNO_TESTS=ON
 	$(CMAKE_ENV) $(NINJA) -C $(BUILD_DIR)/static/libdatachannel -j $(JOBS) install
-	touch $@
-
-## rtc: the libdatachannel binding (ext/rtc) -> EXT_DIR/rtc/, RUNPATH $ORIGIN
-rtc: $(EXT_DIR)/rtc/rtc.so
-
-# On the installed config file, not the PHONY `libdatachannel`: a PHONY
-# prerequisite would re-run the copy step on every make.
-$(EXT_DIR)/rtc/rtc.so: $(RTC_TCL_SRC)/CMakeLists.txt $(RTC_TCL_SRCS) $(LIBDC_CONFIG)
-	$(NEED_TCL)
-	$(CMAKE_ENV) $(CMAKE) -S $(RTC_TCL_SRC) -B $(BUILD_DIR)/rtc -G Ninja \
-	    -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) \
-	    -DCMAKE_PREFIX_PATH=$(RTC_PREFIX) \
-	    -DRTC_BUNDLE_LIBDATACHANNEL=OFF \
-	    -DRTC_TCL_INCLUDE_DIR=$(TCL9_INCLUDE) -DRTC_TCL_STUB_LIBRARY=$(TCL9_STUB) \
-	    $(TCLSH_CMAKE) \
-	    -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON '-DCMAKE_INSTALL_RPATH=$$ORIGIN'
-	$(CMAKE_ENV) $(NINJA) -C $(BUILD_DIR)/rtc -j $(JOBS) rtc_tcl
-	mkdir -p $(EXT_DIR)/rtc
-	rm -f $(EXT_DIR)/rtc/libdatachannel.so*
-	cp -a $(RTC_PREFIX)/lib/libdatachannel.so* $(EXT_DIR)/rtc/
-	cp $(BUILD_DIR)/rtc/tcl/rtc.so $(BUILD_DIR)/rtc/tcl/pkgIndex.tcl $(EXT_DIR)/rtc/
-	touch $@
-
-## rtcma: the audio engine's binding (rtc-ma, Opus bundled) -> EXT_DIR/rtcma/,
-##   RUNPATH $ORIGIN/../rtc
-rtcma: $(EXT_DIR)/rtcma/rtcma.so
-
-$(EXT_DIR)/rtcma/rtcma.so: $(RTCMA_STAMP)
-	$(NEED_TCL)
-	$(CMAKE_ENV) $(NINJA) -C $(RTCMA_TREE) -j $(JOBS) rtcma_tcl
-	mkdir -p $(EXT_DIR)/rtcma
-	cp $(RTCMA_TREE)/tcl/rtcma.so $(RTCMA_TREE)/tcl/pkgIndex.tcl $(EXT_DIR)/rtcma/
-	touch $@
-
-## rtcmv: the video engine's binding (rtc-mv, libvpx bundled) -> EXT_DIR/rtcmv/,
-##   RUNPATH $ORIGIN/../rtc
-rtcmv: $(EXT_DIR)/rtcmv/rtcmv.so
-
-$(EXT_DIR)/rtcmv/rtcmv.so: $(RTCMV_STAMP)
-	$(NEED_TCL)
-	$(CMAKE_ENV) $(NINJA) -C $(RTCMV_TREE) -j $(JOBS) rtcmv_tcl
-	mkdir -p $(EXT_DIR)/rtcmv
-	cp $(RTCMV_TREE)/tcl/rtcmv.so $(RTCMV_TREE)/tcl/pkgIndex.tcl $(EXT_DIR)/rtcmv/
 	touch $@
 
 # ---- libanother_rtc --------------------------------------------------------
@@ -507,49 +412,19 @@ install: lib
 
 # ---- tests ---------------------------------------------------------------
 ##
-## test: the engines' ctest suites and libanother_rtc's; with TCL=1 also the
-##   extensions' load check and the rtc binding's tcltest suites
-test: test-audio test-video test-another-rtc $(if $(filter 1,$(TCL)),test-load test-rtc)
-
-## test-load: the three extensions load from EXT_DIR under TCLSH9, rtcma
-##   enumerates audio devices and rtcmv cameras (a machine may have none)
-test-load: tcl-ext
-	$(NEED_TCL)
-	$(call load_check,$(EXT_DIR))
-
-# $(call load_check,EXT): the load check over the extensions in EXT. A
-# script file, not stdin: tclsh exits 0 on stdin errors.
-define load_check
-	@f=$(BUILD_DIR)/.load-test.tcl; mkdir -p $(BUILD_DIR); \
-	 printf '%s\n' \
-	   'lappend auto_path [file join $$::env(EXT) rtc] [file join $$::env(EXT) rtcma] [file join $$::env(EXT) rtcmv]' \
-	   'set bad 0' \
-	   'foreach pkgName {another_rtc::rtc another_rtc::audio another_rtc::video} {' \
-	   '  if {[catch {package require $$pkgName} e]} { puts "FAIL $$pkgName: $$e"; incr bad } else { puts "ok   $$pkgName $$e" }' \
-	   '}' \
-	   'if {!$$bad} { if {[catch {another_rtc::audio::enumerate-devices} d]} { puts "FAIL enumerate-devices: $$d"; incr bad } else { puts "ok   enumerate-devices: [llength $$d] entries" } }' \
-	   'if {!$$bad} { if {[catch {another_rtc::video::enumerate-cameras} d]} { puts "FAIL enumerate-cameras: $$d"; incr bad } else { puts "ok   enumerate-cameras: [llength $$d] entries" } }' \
-	   'exit $$bad' > $$f; \
-	 EXT=$(1) $(TCLSH9) $$f; rc=$$?; rm -f $$f; exit $$rc
-endef
-
-## test-rtc: the binding's tcltest suites (ctest over BUILD_DIR/rtc)
-test-rtc: rtc
-	$(NEED_TCL)
-	$(CMAKE_ENV) $(CMAKE) -S $(RTC_TCL_SRC) -B $(BUILD_DIR)/rtc $(TCLSH_CMAKE)
-	$(CMAKE_ENV) $(NINJA) -C $(BUILD_DIR)/rtc -j $(JOBS)
-	$(TEST_LDPATH) $(CTEST) --test-dir $(BUILD_DIR)/rtc --output-on-failure -j $(JOBS)
+## test: the engines' ctest suites and libanother_rtc's (the Tcl bindings'
+##   suites are libtacky's test-media, over the same trees)
+test: test-audio test-video test-another-rtc
 
 ## test-audio: rtc-ma's ctest suite, the `audible` label (a real device)
 ##   left out; the headless tests run on rtcma_testnull, miniaudio's null
-##   backend, built beside the engine (the engine itself never carries it);
-##   with TCL=1 the suite includes its Tcl binding's tests
+##   backend, built beside the engine (the engine itself never carries it)
 test-audio: $(RTCMA_STAMP)
 	$(CMAKE_ENV) $(NINJA) -C $(RTCMA_TREE) -j $(JOBS)
 	$(TEST_LDPATH) $(CTEST) --test-dir $(RTCMA_TREE) -LE audible --output-on-failure -j $(JOBS)
 
 ## test-video: rtc-mv's ctest suite whole, on the synthetic camera
-##   (RTCMV_CAMERA=test); with TCL=1 including its Tcl binding's test
+##   (RTCMV_CAMERA=test)
 test-video: $(RTCMV_STAMP)
 	$(CMAKE_ENV) $(NINJA) -C $(RTCMV_TREE) -j $(JOBS)
 	$(TEST_LDPATH) RTCMV_CAMERA=test $(CTEST) --test-dir $(RTCMV_TREE) --output-on-failure -j $(JOBS)
@@ -563,69 +438,48 @@ test-another-rtc: lib
 	$(TEST_LDPATH) $(CTEST) --test-dir $(BUILD_DIR)/another_rtc --output-on-failure -j $(JOBS)
 
 # ---- coverage ------------------------------------------------------------
-# Our C (rtc-ma, rtc-mv, libanother_rtc and, with TCL=1, the rtc binding),
-# each configured as the build does it, in a tree of its own under
-# COV_DIR/media with --coverage on our targets only (CMAKE_C_FLAGS does not
-# reach the bundled Opus and libvpx, which stay Release; libdatachannel is
-# the ordinary prefix). Built with the tests; with TCL=1 the extensions are
-# installed into COV_DIR/ext/{rtc,rtcma,rtcmv} so a host's own suites can
-# load the instrumented copies between coverage-build and coverage-report.
-# Run through the ctest suites (rtc-ma's `audible` left out and its
-# null-backend tests built, rtc-mv on RTCMV_CAMERA=test with
+# Our C (rtc-ma, rtc-mv, libanother_rtc), each configured as the build does
+# it, in a tree of its own under COV_DIR/media with --coverage on our
+# targets only (CMAKE_C_FLAGS does not reach the bundled Opus and libvpx,
+# which stay Release; libdatachannel is the ordinary prefix). Built with the
+# tests; a host (libtacky) builds its bindings against these instrumented
+# archives between coverage-build and coverage-report, so its own suites
+# count into them. Run through the ctest suites (rtc-ma's `audible` left out
+# and its null-backend tests built, rtc-mv on RTCMV_CAMERA=test with
 # RTCMV_TESTING=ON, the seams its fake V4L2 device, libvpx failures and held
-# decode thread need) and, with Tcl, the load check. gcov over every object
-# the libraries, extensions and tests link (not the *_static archives, which
-# nothing runs) writes COV_DIR/c/<tree>.gcov.txt; a source built into two
+# decode thread need). gcov over every object the libraries and tests link
+# (not the *_static archives, which nothing runs) writes
+# COV_DIR/c/<tree>.gcov.txt; a source built into two
 # objects is one row (tools/gcov-union.py, which also writes the lines no
 # object ran to COV_DIR/c/<tree>.missed), and tools/coverage-report.py
 # prints the per-file table.
 COV_MEDIA       := $(COV_DIR)/media
-COV_MEDIA_TREES := rtcma rtcmv another_rtc $(if $(filter 1,$(TCL)),rtc)
+COV_MEDIA_TREES := rtcma rtcmv another_rtc
 COV_CMAKE := -G Ninja -DCMAKE_BUILD_TYPE=Release \
     '-DCMAKE_C_FLAGS_RELEASE=-O0 -g -DNDEBUG' -DCMAKE_C_FLAGS=--coverage \
     -DCMAKE_EXE_LINKER_FLAGS=--coverage -DCMAKE_MODULE_LINKER_FLAGS=--coverage \
     -DCMAKE_SHARED_LINKER_FLAGS=--coverage \
-    -DCMAKE_PREFIX_PATH=$(RTC_PREFIX) -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON $(TCLSH_CMAKE)
+    -DCMAKE_PREFIX_PATH=$(RTC_PREFIX)
 
 ##
 ## coverage: coverage-build, coverage-run and coverage-report in turn
 coverage: coverage-build coverage-run coverage-report
 
-## coverage-build: the instrumented trees in COV_DIR/media; with TCL=1 the
-##   extensions installed into COV_DIR/ext/{rtc,rtcma,rtcmv}
+## coverage-build: the instrumented trees in COV_DIR/media
 coverage-build: $(LIBDC_CONFIG) $(OPUS_SRC)/CMakeLists.txt $(VPX_SRC)/configure
 	$(CMAKE_ENV) $(CMAKE) -S $(RTCMA_SRC) -B $(COV_MEDIA)/rtcma $(COV_CMAKE) \
 	    -DRTCMA_BUNDLE_LIBDATACHANNEL=OFF \
 	    -DRTCMA_BUNDLE_OPUS=ON -DRTCMA_OPUS_SOURCE_DIR=$(OPUS_SRC) \
-	    -DRTCMA_TEST_NULL_BACKEND=ON \
-	    $(RTCMA_TCL_CMAKE) \
-	    '-DCMAKE_INSTALL_RPATH=$$ORIGIN/../rtc'
+	    -DRTCMA_TEST_NULL_BACKEND=ON
 	$(CMAKE_ENV) $(CMAKE) -S $(RTCMV_SRC) -B $(COV_MEDIA)/rtcmv $(COV_CMAKE) \
 	    -DRTCMV_CORE_ONLY=OFF -DRTCMV_TESTING=ON -DRTCMV_BUNDLE_LIBDATACHANNEL=OFF \
 	    -DRTCMV_BUNDLE_LIBVPX=ON -DRTCMV_LIBVPX_SOURCE_DIR=$(VPX_SRC) \
-	    -DRTCMV_LIBVPX_TARGET=$(VPX_TARGET) \
-	    $(RTCMV_TCL_CMAKE) \
-	    '-DCMAKE_INSTALL_RPATH=$$ORIGIN/../rtc'
+	    -DRTCMV_LIBVPX_TARGET=$(VPX_TARGET)
 	$(call another_rtc_configure,$(COV_MEDIA)/another_rtc,$(COV_MEDIA)/rtcma,$(COV_MEDIA)/rtcmv,$(COV_CMAKE))
-ifeq ($(TCL),1)
-	$(CMAKE_ENV) $(CMAKE) -S $(RTC_TCL_SRC) -B $(COV_MEDIA)/rtc $(COV_CMAKE) \
-	    -DRTC_BUNDLE_LIBDATACHANNEL=OFF \
-	    -DRTC_TCL_INCLUDE_DIR=$(TCL9_INCLUDE) -DRTC_TCL_STUB_LIBRARY=$(TCL9_STUB) \
-	    '-DCMAKE_INSTALL_RPATH=$$ORIGIN'
-endif
 	for t in $(COV_MEDIA_TREES); do $(CMAKE_ENV) $(NINJA) -C $(COV_MEDIA)/$$t -j $(JOBS) || exit 1; done
-ifeq ($(TCL),1)
-	rm -rf $(COV_DIR)/ext/rtc $(COV_DIR)/ext/rtcma $(COV_DIR)/ext/rtcmv
-	mkdir -p $(COV_DIR)/ext/rtc $(COV_DIR)/ext/rtcma $(COV_DIR)/ext/rtcmv
-	cp -a $(RTC_PREFIX)/lib/libdatachannel.so* $(COV_DIR)/ext/rtc/
-	cp $(COV_MEDIA)/rtc/tcl/rtc.so $(COV_MEDIA)/rtc/tcl/pkgIndex.tcl $(COV_DIR)/ext/rtc/
-	cp $(COV_MEDIA)/rtcma/tcl/rtcma.so $(COV_MEDIA)/rtcma/tcl/pkgIndex.tcl $(COV_DIR)/ext/rtcma/
-	cp $(COV_MEDIA)/rtcmv/tcl/rtcmv.so $(COV_MEDIA)/rtcmv/tcl/pkgIndex.tcl $(COV_DIR)/ext/rtcmv/
-endif
 	find $(COV_MEDIA) -name '*.gcda' -delete
 
-## coverage-run: the ctest suites (and, with TCL=1, the load check) over the
-##   instrumented build. A failing test still measures what it ran: reported,
+## coverage-run: the ctest suites over the instrumented build. A failing test still measures what it ran: reported,
 ##   not a gate (`make test` is).
 coverage-run:
 	cd $(COV_MEDIA) && $(TEST_LDPATH) $(CTEST) --test-dir $(COV_MEDIA)/rtcma -LE audible --output-on-failure -j $(JOBS) \
@@ -634,13 +488,8 @@ coverage-run:
 	    || echo "coverage: rtcmv ctest failed (above)"
 	cd $(COV_MEDIA) && $(TEST_LDPATH) $(CTEST) --test-dir $(COV_MEDIA)/another_rtc --output-on-failure -j $(JOBS) \
 	    || echo "coverage: another-rtc ctest failed (above)"
-ifeq ($(TCL),1)
-	cd $(COV_MEDIA) && $(TEST_LDPATH) $(CTEST) --test-dir $(COV_MEDIA)/rtc --output-on-failure -j $(JOBS) \
-	    || echo "coverage: rtc ctest failed (above)"
-	-$(call load_check,$(COV_DIR)/ext)
-endif
 
-## coverage-report: gcov into COV_DIR/c/{rtcma,rtcmv,another_rtc,rtc}.gcov.txt
+## coverage-report: gcov into COV_DIR/c/{rtcma,rtcmv,another_rtc}.gcov.txt
 ##   and .missed, then the per-file table (tools/coverage-report.py)
 coverage-report:
 	mkdir -p $(COV_DIR)/c
@@ -653,85 +502,47 @@ coverage-report:
 	done
 	$(PYTHON3) $(ANOTHER_RTC_DIR)/tools/coverage-report.py --root $(ANOTHER_RTC_DIR) $(addprefix $(COV_DIR)/c/,$(addsuffix .gcov.txt,$(COV_MEDIA_TREES)))
 
-# ---- the binding's generator ---------------------------------------------
-# ext/rtc/tools/gen.tcl writes ext/rtc/tcl/rtc_generated.{c,h} from
-# libdatachannel's rtc.h (the submodule's); the hand-written rest is
-# ext/rtc/tcl/rtc_special.c.
-GEN_HEADER    := $(LIBDC_SRC)/include/rtc/rtc.h
-
-##
-## generate: regenerate ext/rtc/tcl/rtc_generated.{c,h} from the submodule's rtc.h
-##   (after moving the submodule; review and commit the diff)
-generate: $(LIBDC_SRC)/CMakeLists.txt
-	$(NEED_TCL)
-	cd $(RTC_TCL_SRC) && $(TCLSH9) tools/gen.tcl -h $(GEN_HEADER) -o tcl/rtc_generated.c
-
-## check-generated: the checked-in rtc_generated.{c,h} are what generate
-##   would write now
-check-generated: $(LIBDC_SRC)/CMakeLists.txt
-	$(NEED_TCL)
-	@d=$$(mktemp -d); trap 'rm -rf $$d' EXIT; mkdir -p $$d/tcl; \
-	 cd $$d && $(TCLSH9) $(RTC_TCL_SRC)/tools/gen.tcl -h $(GEN_HEADER) -o tcl/rtc_generated.c 2>/dev/null && \
-	 diff -u $(RTC_TCL_SRC)/tcl/rtc_generated.c tcl/rtc_generated.c && \
-	 diff -u $(RTC_TCL_SRC)/tcl/rtc_generated.h tcl/rtc_generated.h && \
-	 echo "check-generated: ext/rtc/tcl/rtc_generated.{c,h} are current"
-
 # ---- Windows x64 (MinGW-w64) ---------------------------------------------
-# The three extensions as Windows DLLs, cross-built in the windows image
+# libanother_rtc as a Windows DLL, cross-built in the windows image
 # (docker/windows.Dockerfile, another-rtc-build:windows: Fedora's mingw64
-# toolchain on Rocky, nasm, a native tclsh9.0): `make win-tcl-ext` from a
-# Linux host, which docker/run.sh windows runs as docker/in-image.sh
-# win-tcl-ext with every tree under _build/windows. libtacky's platforms/windows.mk and its win-lib cross-build
-# the same sources for its static archive (libtacky-win.a); this is the
-# loadable form of the same thing, ported from there:
+# toolchain on Rocky, nasm): `make win-lib` from a Linux host, which
+# docker/run.sh windows runs as docker/in-image.sh win-lib with every tree
+# under _build/windows. Until v0.2 this slice built the three Tcl bindings
+# as DLLs (win-tcl-ext); they are libtacky's now, and its Windows archive is
+# webrtc-only, so what is left is the C library:
 #
 #   win-libressl        LibreSSL, static, into WIN_BUILD_DIR/prefix
-#   win-tclstub         libtclstub.a from Tcl's own win/configure, for MinGW
-#                       (the image's tclsh is a native one), and Tcl's
-#                       headers from the same tarball (TCL_VER, checksummed)
 #   win-libdatachannel  the patched libdatachannel, a DLL over that LibreSSL,
 #                       into WIN_BUILD_DIR/prefix (bin/libdatachannel.dll)
-#   win-tcl-ext         the three bindings against those, installed as
-#                       WIN_EXT_DIR/{rtc,rtcma,rtcmv}/<name>.dll + pkgIndex.tcl,
-#                       then win-verify
+#   win-codecs          the unpacked Opus and libvpx (the native rules' trees)
+#   win-engines         rtc-ma and rtc-mv as archives, Opus and libvpx bundled,
+#                       in WIN_BUILD_DIR/{rtcma,rtcmv}
+#   win-lib             libanother_rtc.dll (and libanother_rtc.a, the merged
+#                       archive) over them, with libdatachannel.dll and
+#                       another_rtc.h copied into W_LIB_DIR, then win-verify
 #
-# Every DLL links its GCC runtime statically (-static: libgcc, libstdc++,
-# winpthread), so the only non-system DLL any of them imports is
-# libdatachannel.dll; a copy sits in each of the three directories (Tcl's
-# `load` searches the loaded DLL's own directory, and Windows takes a module
-# already loaded under the same name, so the three share one instance in
-# whatever order they load). The libdatachannel source is the native rules'
-# patched copy (BUILD_DIR/libdatachannel-src), and Opus and libvpx their
-# unpacked trees, compiled here by the bindings with the cross compilers.
-# rtc-mv has no Windows camera backend yet: receive-only, as in libtacky.
+# The DLL links its GCC runtime statically (-static: libgcc, libstdc++,
+# winpthread), so the only non-system DLL it imports is libdatachannel.dll,
+# which sits beside it. rtc-mv has no Windows camera backend yet:
+# receive-only video. Nothing runs here: there is no Windows in the image.
 WIN_TRIPLE     ?= x86_64-w64-mingw32
 WIN_SYSROOT    ?= /usr/$(WIN_TRIPLE)/sys-root/mingw
 WIN_BUILD_DIR  ?= $(BUILD_DIR)/windows
 override WIN_BUILD_DIR := $(abspath $(WIN_BUILD_DIR))
-WIN_EXT_DIR    ?= $(WIN_BUILD_DIR)/ext
-override WIN_EXT_DIR := $(abspath $(WIN_EXT_DIR))
+W_LIB_DIR      ?= $(WIN_BUILD_DIR)/lib
+override W_LIB_DIR := $(abspath $(W_LIB_DIR))
 WIN_VPX_TARGET ?= x86_64-win64-gcc
-# A native tclsh for the bindings' test directories' configure (nothing runs
-# a Windows test here: no Windows to run it on).
-WIN_TCLSH      ?= $(TCLSH9)
-
-# Tcl, for the MinGW stub library and the headers: the windows image's own
-# native Tcl's pin.
-TCL_VER        := 9.0.3
-TCL_URL        := https://prdownloads.sourceforge.net/tcl/tcl$(TCL_VER)-src.tar.gz
-TCL_TAR        := $(DL_DIR)/tcl$(TCL_VER)-src.tar.gz
-TCL_SHA256     := 2537ba0c86112c8c953f7c09d33f134dd45c0fb3a71f2d7f7691fd301d2c33a6
 
 W_PREFIX       := $(WIN_BUILD_DIR)/prefix
 W_TOOLCHAIN    := $(WIN_BUILD_DIR)/mingw-toolchain.cmake
 W_SSL          := $(W_PREFIX)/lib/libssl.a
-W_TCL_SRC      := $(WIN_BUILD_DIR)/tcl$(TCL_VER)
-W_TCL_INCLUDE  := $(W_TCL_SRC)/generic
-W_TCLSTUB      := $(WIN_BUILD_DIR)/tclstub/libtclstub.a
 W_LIBDC_CONFIG := $(W_PREFIX)/lib/cmake/LibDataChannel/LibDataChannelConfig.cmake
 W_OBJDUMP      := $(WIN_TRIPLE)-objdump
 W_STRIP        := $(WIN_TRIPLE)-strip
-W_DLLS         := $(WIN_EXT_DIR)/rtc/rtc.dll $(WIN_EXT_DIR)/rtcma/rtcma.dll $(WIN_EXT_DIR)/rtcmv/rtcmv.dll
+W_RTCMA_TREE   := $(WIN_BUILD_DIR)/rtcma
+W_RTCMV_TREE   := $(WIN_BUILD_DIR)/rtcmv
+W_RTCMA_LIB    := $(W_RTCMA_TREE)/librtcma.a
+W_RTCMV_LIB    := $(W_RTCMV_TREE)/librtcmv.a
 
 # What every cross cmake run is told. LibreSSL's static libcrypto wants
 # bcrypt (its arc4random) and ws2_32 at the final link, after the archives:
@@ -747,7 +558,7 @@ W_SSL_CMAKE    := -DOPENSSL_ROOT_DIR=$(W_PREFIX) -DOPENSSL_USE_STATIC_LIBS=TRUE 
     -DOPENSSL_CRYPTO_LIBRARY=$(W_PREFIX)/lib/libcrypto.a \
     -DOPENSSL_SSL_LIBRARY=$(W_SSL)
 
-.PHONY: win-tcl-ext win-libressl win-tclstub win-libdatachannel win-codecs win-verify win-clean
+.PHONY: win-lib win-engines win-libressl win-libdatachannel win-codecs win-verify win-clean
 
 # The toolchain: libtacky's platforms/mingw-w64-toolchain.cmake, with the
 # triple and sysroot fixed inside, so ExternalProject sub-builds that forward
@@ -771,19 +582,21 @@ $(W_TOOLCHAIN): $(ANOTHER_RTC_DIR)/Makefile
 define W_CHECK_MINGW
 	@command -v $(WIN_TRIPLE)-gcc >/dev/null 2>&1 || { \
 	  echo "another-rtc: no MinGW compiler ($(WIN_TRIPLE)-gcc) on PATH: the win-* goals"; \
-	  echo "  run in the windows image (make win-tcl-ext from a Linux host)"; exit 1; }
+	  echo "  run in the windows image (make win-lib from a Linux host)"; exit 1; }
 endef
 
 ##
-## win-tcl-ext: the three extensions as Windows x64 DLLs (MinGW-w64), into
-##   WIN_EXT_DIR/{rtc,rtcma,rtcmv}, each beside a libdatachannel.dll; then
-##   win-verify. In the windows image (the tree under _build/windows)
-win-tcl-ext: $(W_DLLS)
+## win-lib: libanother_rtc.dll and libanother_rtc.a (MinGW-w64), with
+##   libdatachannel.dll and another_rtc.h, into W_LIB_DIR; then win-verify.
+##   In the windows image (the tree under _build/windows)
+win-lib: $(W_LIB_DIR)/libanother_rtc.dll
 	$(win_verify)
 
-## win-libressl, win-tclstub, win-libdatachannel, win-codecs: its parts
+## win-engines, win-libressl, win-libdatachannel, win-codecs: its parts: the
+##   engines' archives for MinGW, LibreSSL for MinGW, libdatachannel.dll, the
+##   unpacked codecs
+win-engines: $(W_RTCMA_LIB) $(W_RTCMV_LIB)
 win-libressl: $(W_SSL)
-win-tclstub: $(W_TCLSTUB)
 win-libdatachannel: $(W_LIBDC_CONFIG)
 win-codecs: $(OPUS_SRC)/CMakeLists.txt $(VPX_SRC)/configure
 
@@ -799,31 +612,6 @@ $(W_SSL): $(LIBRESSL_TAR) $(LIBRESSL_PATCHES) $(W_TOOLCHAIN)
 	    -DBUILD_SHARED_LIBS=OFF -DLIBRESSL_APPS=OFF -DLIBRESSL_TESTS=OFF
 	$(NINJA) -C $(WIN_BUILD_DIR)/libressl/build -j $(JOBS) install
 
-$(TCL_TAR):
-	$(call fetch,$(TCL_URL),$(TCL_SHA256))
-
-$(W_TCL_INCLUDE)/tcl.h: $(TCL_TAR)
-	@echo "$(TCL_SHA256)  $(TCL_TAR)" | sha256sum -c --quiet -
-	rm -rf $(W_TCL_SRC)
-	mkdir -p $(WIN_BUILD_DIR)
-	tar xzf $(TCL_TAR) -C $(WIN_BUILD_DIR)
-	touch $@
-
-# Tcl's win/configure for the MinGW host and its own stub-library rule, so
-# the objects get exactly the defines Tcl's build gives them. Its make runs
-# with this make's command-line variables cleared: Tcl's win/Makefile has a
-# BUILD_DIR of its own, which ours would override.
-$(W_TCLSTUB): $(W_TCL_INCLUDE)/tcl.h
-	$(W_CHECK_MINGW)
-	rm -rf $(@D)
-	mkdir -p $(@D)
-	cd $(@D) && $(W_TCL_SRC)/win/configure --host=$(WIN_TRIPLE) --enable-64bit \
-	    --prefix=$(@D)/prefix >configure.log
-	cd $(@D) && env -u MAKEFLAGS -u MFLAGS -u MAKEOVERRIDES -u MAKELEVEL \
-	    make -j $(JOBS) $$(sed -n 's/^TCL_STUB_LIB_FILE[ \t]*=[ \t]*//p' Makefile)
-	cp $(@D)/$$(sed -n 's/^TCL_STUB_LIB_FILE[ \t]*=[ \t]*//p' $(@D)/Makefile) $@.tmp
-	mv $@.tmp $@
-
 $(W_LIBDC_CONFIG): $(LIBDC_BUILD_STAMP) $(W_SSL) $(W_TOOLCHAIN)
 	$(LIBDC_DEPS_CHECK)
 	$(CMAKE_ENV) $(CMAKE) -S $(LIBDC_BUILD_SRC) -B $(WIN_BUILD_DIR)/libdatachannel $(W_CMAKE) \
@@ -835,52 +623,45 @@ $(W_LIBDC_CONFIG): $(LIBDC_BUILD_STAMP) $(W_SSL) $(W_TOOLCHAIN)
 	$(CMAKE_ENV) $(NINJA) -C $(WIN_BUILD_DIR)/libdatachannel -j $(JOBS) install
 	touch $@
 
-W_BIND_DEPS := $(W_TOOLCHAIN) $(W_LIBDC_CONFIG) $(W_TCLSTUB)
-# $(call w_install,TREE,NAME): the DLL and its pkgIndex.tcl into
-# WIN_EXT_DIR/TREE, beside a copy of libdatachannel.dll, both stripped (the
-# build trees keep the symbols: libdatachannel.dll is 20 MB with them, most
-# of it the static libstdc++'s).
-define w_install
-	mkdir -p $(WIN_EXT_DIR)/$(1)
-	cp $(W_PREFIX)/bin/libdatachannel.dll $(WIN_EXT_DIR)/$(1)/
-	cp $(WIN_BUILD_DIR)/$(1)/tcl/$(2).dll $(WIN_BUILD_DIR)/$(1)/tcl/pkgIndex.tcl $(WIN_EXT_DIR)/$(1)/
-	$(W_STRIP) --strip-unneeded $(WIN_EXT_DIR)/$(1)/libdatachannel.dll $(WIN_EXT_DIR)/$(1)/$(2).dll
-endef
+# The engines, cross-built as the native rules build them (RTCMA_STAMP,
+# RTCMV_STAMP), under W_CMAKE's toolchain. libvpx's configure derives
+# CC/CXX/AR/LD/NM/STRIP from the CROSS prefix; the assembler is named so the
+# x86 SIMD is nasm's and not left to its search.
+$(W_RTCMA_LIB): $(RTCMA_SRC)/CMakeLists.txt $(RTCMA_SRCS) $(OPUS_SRC)/CMakeLists.txt $(W_TOOLCHAIN) $(W_LIBDC_CONFIG)
+	$(CMAKE_ENV) $(CMAKE) -S $(RTCMA_SRC) -B $(W_RTCMA_TREE) $(W_CMAKE) \
+	    -DRTCMA_BUNDLE_LIBDATACHANNEL=OFF \
+	    -DRTCMA_BUNDLE_OPUS=ON -DRTCMA_OPUS_SOURCE_DIR=$(OPUS_SRC)
+	$(CMAKE_ENV) $(NINJA) -C $(W_RTCMA_TREE) -j $(JOBS) rtcma
+	touch $@
 
-$(WIN_EXT_DIR)/rtc/rtc.dll: $(RTC_TCL_SRC)/CMakeLists.txt $(RTC_TCL_SRCS) $(W_BIND_DEPS)
-	$(CMAKE_ENV) $(CMAKE) -S $(RTC_TCL_SRC) -B $(WIN_BUILD_DIR)/rtc $(W_CMAKE) \
-	    -DRTC_BUNDLE_LIBDATACHANNEL=OFF \
-	    -DRTC_TCL_INCLUDE_DIR=$(W_TCL_INCLUDE) -DRTC_TCL_STUB_LIBRARY=$(W_TCLSTUB) \
-	    -DRTC_TCLSH=$(WIN_TCLSH)
-	$(CMAKE_ENV) $(NINJA) -C $(WIN_BUILD_DIR)/rtc -j $(JOBS) rtc_tcl
-	$(call w_install,rtc,rtc)
-
-$(WIN_EXT_DIR)/rtcma/rtcma.dll: $(RTCMA_SRC)/CMakeLists.txt $(RTCMA_SRCS) $(OPUS_SRC)/CMakeLists.txt $(W_BIND_DEPS)
-	$(CMAKE_ENV) $(CMAKE) -S $(RTCMA_SRC) -B $(WIN_BUILD_DIR)/rtcma $(W_CMAKE) \
-	    -DRTCMA_BUILD_TCL=ON -DRTCMA_BUNDLE_LIBDATACHANNEL=OFF \
-	    -DRTCMA_BUNDLE_OPUS=ON -DRTCMA_OPUS_SOURCE_DIR=$(OPUS_SRC) \
-	    -DRTCMA_TCL_INCLUDE_DIR=$(W_TCL_INCLUDE) -DRTCMA_TCL_STUB_LIBRARY=$(W_TCLSTUB) \
-	    -DRTCMA_TCLSH=$(WIN_TCLSH)
-	$(CMAKE_ENV) $(NINJA) -C $(WIN_BUILD_DIR)/rtcma -j $(JOBS) rtcma_tcl
-	$(call w_install,rtcma,rtcma)
-
-# libvpx's configure derives CC/CXX/AR/LD/NM/STRIP from the CROSS prefix; the
-# assembler is named so the x86 SIMD is nasm's and not left to its search.
-$(WIN_EXT_DIR)/rtcmv/rtcmv.dll: $(RTCMV_SRC)/CMakeLists.txt $(RTCMV_SRCS) $(VPX_SRC)/configure $(W_BIND_DEPS)
-	$(CMAKE_ENV) $(CMAKE) -S $(RTCMV_SRC) -B $(WIN_BUILD_DIR)/rtcmv $(W_CMAKE) \
-	    -DRTCMV_CORE_ONLY=OFF -DRTCMV_BUILD_TCL=ON -DRTCMV_BUILD_TK=OFF \
-	    -DRTCMV_BUNDLE_LIBDATACHANNEL=OFF \
+$(W_RTCMV_LIB): $(RTCMV_SRC)/CMakeLists.txt $(RTCMV_SRCS) $(VPX_SRC)/configure $(W_TOOLCHAIN) $(W_LIBDC_CONFIG)
+	$(CMAKE_ENV) $(CMAKE) -S $(RTCMV_SRC) -B $(W_RTCMV_TREE) $(W_CMAKE) \
+	    -DRTCMV_CORE_ONLY=OFF -DRTCMV_BUNDLE_LIBDATACHANNEL=OFF \
 	    -DRTCMV_BUNDLE_LIBVPX=ON -DRTCMV_LIBVPX_SOURCE_DIR=$(VPX_SRC) \
 	    -DRTCMV_LIBVPX_TARGET=$(WIN_VPX_TARGET) \
-	    '-DRTCMV_LIBVPX_ENV=CROSS=$(WIN_TRIPLE)-;AS=nasm' \
-	    -DRTCMV_TCL_INCLUDE_DIR=$(W_TCL_INCLUDE) -DRTCMV_TCL_STUB_LIBRARY=$(W_TCLSTUB) \
-	    -DRTCMV_TCLSH=$(WIN_TCLSH)
-	$(CMAKE_ENV) $(NINJA) -C $(WIN_BUILD_DIR)/rtcmv -j $(JOBS) rtcmv_tcl
-	$(call w_install,rtcmv,rtcmv)
+	    '-DRTCMV_LIBVPX_ENV=CROSS=$(WIN_TRIPLE)-;AS=nasm'
+	$(CMAKE_ENV) $(NINJA) -C $(W_RTCMV_TREE) -j $(JOBS) rtcmv
+	touch $@
 
-## win-verify: every DLL under WIN_EXT_DIR is PE32+ x86-64 and imports
-##   nothing but Windows' own DLLs and libdatachannel.dll (no Tcl DLL: the
-##   extensions are stubs-linked; no MinGW runtime DLL: linked statically)
+# libanother_rtc over them, the same CMake project as `lib` under the cross
+# toolchain (W_CMAKE's -DCMAKE_PREFIX_PATH comes after the configure
+# macro's and wins), without its test programs: nothing could run them.
+# The DLL, the merged archive, the libdatachannel.dll it imports and the
+# header go to W_LIB_DIR, the two DLLs stripped (the build trees keep the
+# symbols: libdatachannel.dll is 20 MB with them, most of it the static
+# libstdc++'s).
+$(W_LIB_DIR)/libanother_rtc.dll: $(ANOTHER_RTC_SRCS) $(W_RTCMA_LIB) $(W_RTCMV_LIB)
+	$(call another_rtc_configure,$(WIN_BUILD_DIR)/another_rtc,$(W_RTCMA_TREE),$(W_RTCMV_TREE),$(W_CMAKE) -DANOTHER_RTC_BUILD_TESTS=OFF)
+	$(CMAKE_ENV) $(NINJA) -C $(WIN_BUILD_DIR)/another_rtc -j $(JOBS) another_rtc another_rtc_static
+	mkdir -p $(W_LIB_DIR)
+	cp $(WIN_BUILD_DIR)/another_rtc/libanother_rtc.dll $(WIN_BUILD_DIR)/another_rtc/libanother_rtc.a \
+	   $(W_PREFIX)/bin/libdatachannel.dll $(ANOTHER_RTC_DIR)/include/another_rtc.h $(W_LIB_DIR)/
+	$(W_STRIP) --strip-unneeded $(W_LIB_DIR)/libanother_rtc.dll $(W_LIB_DIR)/libdatachannel.dll
+	touch $@
+
+## win-verify: every DLL under W_LIB_DIR is PE32+ x86-64 and imports
+##   nothing but Windows' own DLLs and libdatachannel.dll (no MinGW runtime
+##   DLL: linked statically)
 win-verify:
 	$(win_verify)
 
@@ -888,10 +669,10 @@ W_ALLOWED_DLLS := libdatachannel.dll kernel32.dll user32.dll gdi32.dll advapi32.
     ws2_32.dll bcrypt.dll iphlpapi.dll ole32.dll oleaut32.dll shell32.dll \
     winmm.dll crypt32.dll msvcrt.dll ucrtbase.dll
 define win_verify
-	@bad=0; for d in $(WIN_EXT_DIR)/*/*.dll; do \
+	@bad=0; for d in $(W_LIB_DIR)/*.dll; do \
 	  fmt=$$($(W_OBJDUMP) -f $$d | sed -n 's/.*file format //p'); \
 	  imp=$$($(W_OBJDUMP) -p $$d | sed -n 's/^[ \t]*DLL Name: //p' | tr 'A-Z' 'a-z' | sort -u | tr '\n' ' '); \
-	  printf '%-40s %-12s %8s bytes  imports: %s\n' "$${d#$(WIN_EXT_DIR)/}" "$$fmt" "$$(stat -c %s $$d)" "$$imp"; \
+	  printf '%-40s %-12s %8s bytes  imports: %s\n' "$${d#$(W_LIB_DIR)/}" "$$fmt" "$$(stat -c %s $$d)" "$$imp"; \
 	  [ "$$fmt" = pei-x86-64 ] || { echo "  not a PE32+ x86-64 DLL"; bad=1; }; \
 	  for i in $$imp; do case " $(W_ALLOWED_DLLS) " in *" $$i "*) ;; \
 	    api-ms-win-*) ;; *) echo "  unexpected import $$i"; bad=1 ;; esac; done; \
@@ -904,17 +685,16 @@ win-clean:
 
 # ---- cleaning ------------------------------------------------------------
 ##
-## clean: the cmake trees, the patched libdatachannel copy, the prefixes
-##   (the own LibreSSL's too) and the installed extensions (not DL_DIR's
-##   tarballs, nor WIN_BUILD_DIR: win-clean)
+## clean: the cmake trees, the patched libdatachannel copy and the prefixes
+##   (the own LibreSSL's too) (not DL_DIR's tarballs, nor WIN_BUILD_DIR:
+##   win-clean)
 clean:
-	rm -rf $(BUILD_DIR)/rtc $(BUILD_DIR)/rtcma $(BUILD_DIR)/rtcmv $(BUILD_DIR)/another_rtc \
+	rm -rf $(BUILD_DIR)/rtcma $(BUILD_DIR)/rtcmv $(BUILD_DIR)/another_rtc \
 	       $(BUILD_DIR)/libdatachannel $(BUILD_DIR)/static $(LIBDC_BUILD_SRC) $(RTC_PREFIX) \
-	       $(OPUS_SRC) $(VPX_SRC) $(COV_MEDIA) $(BUILD_DIR)/libressl \
-	       $(EXT_DIR)/rtc $(EXT_DIR)/rtcma $(EXT_DIR)/rtcmv
+	       $(OPUS_SRC) $(VPX_SRC) $(COV_MEDIA) $(BUILD_DIR)/libressl
 
 ## distclean: clean, and the downloaded tarballs
 distclean: clean
-	rm -f $(OPUS_TAR) $(VPX_TAR) $(LIBRESSL_TAR) $(TCL_TAR)
+	rm -f $(OPUS_TAR) $(VPX_TAR) $(LIBRESSL_TAR)
 
 endif # DELEGATE
