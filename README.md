@@ -19,8 +19,8 @@ changes may still be made before 1.0. Licence GPL-3.0 (`LICENSE`); the clients a
 <!-- stats:architecture -->
 | component | language | what it is | code | tests | coverage |
 |---|---|---|---:|---:|---|
-| `lib/taco` | Tcl 9 | the client: accounts, roster, messages, MUC, OMEMO, calls, files; one module per area | 36,246 | 65,214 | Tcl 99.9 % procs |
-| `lib/tackywire` | Tcl | the wire: dispatch through the schema's allow-list, replies, events | 682 | 236 | Tcl 100.0 % procs |
+| `lib/taco` | Tcl 9 | the client: accounts, roster, messages, MUC, OMEMO, calls, files; one module per area | 36,690 | 65,847 | Tcl 99.9 % procs |
+| `lib/tackywire` | Tcl | the wire: dispatch through the schema's allow-list, replies, events | 686 | 236 | Tcl 100.0 % procs |
 | `lib/tackystorage`, `ext/sqlite3` | Tcl, C | the store: SQLCipher through the `sqlite3` package | 1,148 | 968 | Tcl 100.0 % procs · C 100.0 % lines |
 | `lib/tackyhttp`, `ext/tackytls` | Tcl, C | HTTP/1.1 over libtacky's TLS channel | 1,451 | 1,686 | Tcl 100.0 % procs · C 100.0 % lines |
 | `lib/jid`, `lib/xmppnode`, `lib/lenpipe`, `lib/libtacky` | Tcl | JIDs (RFC 7622), the stanza node, length-prefixed framing, the boot procedures a host calls | 929 | 275 | Tcl 100.0 % procs |
@@ -32,8 +32,8 @@ changes may still be made before 1.0. Licence GPL-3.0 (`LICENSE`); the clients a
 | `tacky-omemo` | C | OMEMO 0.3 and `urn:xmpp:omemo:2` over libomemo-c, and its Tcl binding | 5,591 | 5,555 | C 99.5 % lines |
 | `tacky-media` | C, C++, Tcl | call media: one native backend per build, `webrtc` (libwebrtc, loaded at run time; the wrapper and its frame stream are here) or `fartc` (the in-process stack, the fartc repository, as the submodule fartc/), under the `tacky::media` contract the `host` and `remote` backends share | 5,220 | 2,909 | Tcl 100.0 % procs |
 | `embed/` | C, Rust | `tacky.h`: the three functions a host links against, and a Rust binding of them | 781 | 442 | -- |
-| everything else | Tcl, Python, sh, make | examples/, bin/, tools/, the test runner and server scripts, the build files; not in the total | 8,642 | 1,424 | -- |
-| **total** | | | **66,486** | **92,749** | Tcl 99.9 % procs · Rust 99.6 % lines · C 99.7 % lines |
+| everything else | Tcl, Python, sh, make | examples/, bin/, tools/, the test runner and server scripts, the build files; not in the total | 8,642 | 1,428 | -- |
+| **total** | | | **66,934** | **93,382** | Tcl 99.9 % procs · Rust 99.6 % lines · C 99.7 % lines |
 
 *code*: lines of code, without blank lines, comments and generated files. *tests*: the lines of test code that exercise the component (tools/stats.py's `COMPONENTS` and `TEST_RULES` say which go where). The total and the summary count the library alone, its Tcl, C, C++ and Rust and their tests; the *everything else* row is shown but not counted. *coverage*: Tcl the procedures of lib/ some suite called, Rust and C the lines run, from the `make coverage-all` run on 2026-10-05, commit not recorded.
 <!-- /stats:architecture -->
@@ -211,7 +211,8 @@ The statuses come from a code-and-test audit on 2026-10-01, revised on 2026-10-0
 | XEP-0518 | **Payment Required.** Experimental. A service that charges -- a room's entry fee, a bot's per-message charge, an anti-spam deposit, a registration cost -- refuses a stanza with an invoice of payment options; the user pays out of band and the stanza is retried with the proof. `payment invoices`, `get_invoice`, `pay`, `dismiss`, the events `<InvoiceRequired>`, `<PaymentPending>` and `<Receipt>`, the types Invoice, PaymentOption and Receipt: reserved in the API at 0.9.9-alpha6 (the methods exist and answer "not implemented"); no `urn:xmpp:payment:0` feature is advertised. | 🔴 TODO |
 | urn:libtacky:drafts:1 | **Synced drafts, no XEP.** A chat's unsent text follows the account across its devices: one item per chat in the private PEP node `urn:libtacky:drafts:0` (chatsync.tcl; `chats set_draft`/`draft`), sealed to the account's own OMEMO-trusted devices under `urn:libtacky:drafts:1` and signed, the keys in `urn:libtacky:drafts-keys:0`, so the server reads nothing and can plant nothing; newest stamp wins, a clear-text draft of 0.9.9-alpha4 is still read. Missing: not verified against a second device by hand. | 🔵 MOSTLY |
 | urn:libtacky:tags:0 | **Chat list tags, no XEP.** Telegram's folders as sets of display filters over every account's chat list at once (`tags list`, `set`, `remove`, `select`, `active`, `match`, `<Changed>`): three fixed built-ins (all, unread, groupchats) and custom tags filtering by account, JID glob, roster groups, kind and mute, each a `TagFilter` the hosts apply to their rows as `tags match` does; the custom list is the installation's and goes to every account's private node `urn:libtacky:tags:0` sealed to the account's own devices and signed as a draft is (tagsync.tcl), newest stamp winning; the active tag is this device's. | 🔵 MOSTLY |
-| urn:libtacky:poll:0 | **Reserved, no XEP.** Polls (`polls send`, `vote`, `close`, `<Updated>`, the `poll` content type, urn:libtacky:poll:0), pinned messages (`chats pin_message`, `unpin_message`, `pinned_messages`, `<PinnedMessages>`, urn:libtacky:pins:0) and contact cards (`message send_contact`, the `contact` content type): reserved in the API at 0.9.9-alpha6 (the methods exist and answer "not implemented"). | 🔴 TODO |
+| urn:libtacky:pins:0 | **Pinned messages, no XEP.** `chats pin_message`, `unpin_message`, `pinned_messages` and `<PinnedMessages>`: a chat's pins kept in the account's private PEP node urn:libtacky:pins:0 (with +notify, so every device sees a pin at once), one item per chat naming the pinned rows by their stamps; implemented by the web client's backend line (bac2add). Missing: not verified against a second device by hand. | 🔵 MOSTLY |
+| urn:libtacky:poll:0 | **Reserved, no XEP.** Polls (`polls send`, `vote`, `close`, `<Updated>`, the `poll` content type, urn:libtacky:poll:0) and contact cards (`message send_contact`, the `contact` content type): reserved in the API at 0.9.9-alpha6 (the methods exist and answer "not implemented"). | 🔴 TODO |
 | urn:xmpp:mucsub:0 | **ejabberd MUC/Sub** (no XEP). A room's traffic without being in it: subscribe, unsubscribe, subscriptions, subscribers, subscribe_user/unsubscribe_user, supported and subscribed; the room's messages, subject, presence, config and affiliation events unwrapped and handed to the message and MUC modules, so a subscribed room's messages, reactions, corrections and retractions land in the room chat as a joined room's do, a send to it goes out unjoined, the user-archive catch-up files the room's copy once under the room's stanza-id, the chat list shows the room from the subscription on, a kick or ban or the room's destruction ends the subscription at the room too, and the stored list is reconciled with the server's on connect. Missing: not verified against other MUC/Sub clients; Prosody has no MUC/Sub. | 🔵 MOSTLY |
 
 ## Status and tests
@@ -241,7 +242,7 @@ Nothing has yet been verified by hand against public servers or other
 clients, which is why no row above is DONE.
 
 <!-- stats:summary -->
-66,486 lines of code and 92,749 lines of tests (the table under Architecture), 4,894 of them the integration suites run against a real server; 5,626 test cases defined (below). Coverage: Tcl 99.9 % procs · Rust 99.6 % lines · C 99.7 % lines (the `make coverage-all` run on 2026-10-05, commit not recorded).
+66,934 lines of code and 93,382 lines of tests (the table under Architecture), 4,897 of them the integration suites run against a real server; 5,662 test cases defined (below). Coverage: Tcl 99.9 % procs · Rust 99.6 % lines · C 99.7 % lines (the `make coverage-all` run on 2026-10-05, commit not recorded).
 <!-- /stats:summary -->
 
 The figures here and under Architecture are generated by `tools/stats.py`
@@ -252,7 +253,7 @@ defines, per suite family:
 <!-- stats:tests -->
 | suite family | files | cases |
 |---|---:|---:|
-| Tacky unit suites (tests/taco, tests/tcl) | 148 | 4202 |
+| Tacky unit suites (tests/taco, tests/tcl) | 150 | 4238 |
 | Tacky integration suites (tests/taco_integration, need a server) | 21 | 141 |
 | Rust: tacky-xmpp | 38 | 462 |
 | Rust: tacky-core | 19 | 88 |
@@ -260,7 +261,7 @@ defines, per suite family:
 | Tcl extensions (ext/*, tacky-omemo/tcl) | 13 | 693 |
 | C: tacky-omemo (ctest programs) | 6 | 7 |
 | C: tacky-media: webrtc (ctest programs) | 1 | 1 |
-| **total** | **250** | **5626** |
+| **total** | **252** | **5662** |
 <!-- /stats:tests -->
 
 ## How to use it
