@@ -238,16 +238,18 @@ $(A_OMEMO) $(A_PROTOBUF) &: $(A_LIBOMEMO) $(A_CRYPTO) $(OMEMO_DIR)/CMakeLists.tx
 # every project() call, as the host's binding builds have it, so the export
 # that names OpenSSL::SSL resolves in every sub-project too.
 # libdatachannel from a hard-linked copy of the submodule with
-# patches/libdatachannel-*.patch applied, as deps.mk builds it.
+# patches/libdatachannel-*.patch applied, as deps.mk builds it (the stamp
+# made only once every patch applied).
 A_LIBDC_SRC := $(A_OUT)/libdatachannel-src
-$(A_LIBDC_SRC)/CMakeLists.txt: $(LIBDC_SRC)/CMakeLists.txt $(wildcard $(TACKY_DIR)/patches/libdatachannel-*.patch)
+A_LIBDC_STAMP := $(A_LIBDC_SRC)/.tacky-patched
+$(A_LIBDC_STAMP): $(LIBDC_SRC)/CMakeLists.txt $(wildcard $(TACKY_DIR)/patches/libdatachannel-*.patch)
 	rm -rf $(A_LIBDC_SRC) $(A_OUT)/libdatachannel/build
 	mkdir -p $(A_OUT)
 	cp -al $(abspath $(LIBDC_SRC)) $(A_LIBDC_SRC)
 	for p in $(sort $(wildcard $(TACKY_DIR)/patches/libdatachannel-*.patch)); do patch -p1 -s -d $(A_LIBDC_SRC) < $$p || exit 1; done
 	touch $@
 
-$(A_LIBDC_LIBS) &: $(A_LIBDC_SRC)/CMakeLists.txt $(A_SSL) $(A_CRYPTO)
+$(A_LIBDC_LIBS) &: $(A_LIBDC_STAMP) $(A_SSL) $(A_CRYPTO)
 	@test -f $(LIBDC_SRC)/deps/libjuice/CMakeLists.txt || { \
 	   echo "error: libdatachannel submodules are not checked out:"; \
 	   echo "  git -C $(LIBDC_SRC) submodule update --init --depth 1"; exit 1; }

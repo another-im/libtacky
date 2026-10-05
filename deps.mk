@@ -363,10 +363,14 @@ $(LIBDC_SRC)/CMakeLists.txt:
 # MEDIA_BUILD and patches/libdatachannel-*.patch applied there (each says
 # what it fixes; patch replaces a file rather than writing through the link,
 # so the submodule stays clean). A new patch rebuilds it, and the libraries
-# configured from it start their cmake build trees afresh.
+# configured from it start their cmake build trees afresh. The stamp
+# .tacky-patched is made only once every patch applied, so a failed or
+# partial patch leaves no target make would take as up to date (the copied
+# CMakeLists.txt is the submodule's own inode and keeps its mtime).
 LIBDC_PATCHES   := $(sort $(wildcard $(TACKY_DIR)/patches/libdatachannel-*.patch))
 LIBDC_BUILD_SRC := $(abspath $(MEDIA_BUILD))/libdatachannel-src
-$(LIBDC_BUILD_SRC)/CMakeLists.txt: $(LIBDC_SRC)/CMakeLists.txt $(LIBDC_PATCHES)
+LIBDC_BUILD_STAMP := $(LIBDC_BUILD_SRC)/.tacky-patched
+$(LIBDC_BUILD_STAMP): $(LIBDC_SRC)/CMakeLists.txt $(LIBDC_PATCHES)
 	rm -rf $(LIBDC_BUILD_SRC) $(MEDIA_BUILD)/libdatachannel $(MEDIA_BUILD)/static/libdatachannel
 	mkdir -p $(MEDIA_BUILD)
 	cp -al $(abspath $(LIBDC_SRC)) $(LIBDC_BUILD_SRC)
@@ -417,7 +421,7 @@ $(OPUS_TAR):
 ##   find_package(LibDataChannel); the .so is then copied beside rtc.so.
 libdatachannel: $(RTC_PREFIX)/lib/cmake/LibDataChannel/LibDataChannelConfig.cmake
 
-$(RTC_PREFIX)/lib/cmake/LibDataChannel/LibDataChannelConfig.cmake: $(LIBDC_BUILD_SRC)/CMakeLists.txt $(LIBRESSL_LIB)
+$(RTC_PREFIX)/lib/cmake/LibDataChannel/LibDataChannelConfig.cmake: $(LIBDC_BUILD_STAMP) $(LIBRESSL_LIB)
 	@test -f $(LIBDC_SRC)/deps/libjuice/CMakeLists.txt || { \
 	   echo "error: libdatachannel submodules are not checked out:"; \
 	   echo "  git -C $(LIBDC_SRC) submodule update --init --depth 1"; exit 1; }
@@ -442,7 +446,7 @@ LIBDC_STATIC_PREFIX := $(abspath $(MEDIA_BUILD)/static/prefix)
 LIBDC_STATIC_CONFIG := $(LIBDC_STATIC_PREFIX)/lib/cmake/LibDataChannel/LibDataChannelConfig.cmake
 libdatachannel-static: $(LIBDC_STATIC_CONFIG)
 
-$(LIBDC_STATIC_CONFIG): $(LIBDC_BUILD_SRC)/CMakeLists.txt $(LIBRESSL_LIB)
+$(LIBDC_STATIC_CONFIG): $(LIBDC_BUILD_STAMP) $(LIBRESSL_LIB)
 	@test -f $(LIBDC_SRC)/deps/libjuice/CMakeLists.txt || { \
 	   echo "error: libdatachannel submodules are not checked out:"; \
 	   echo "  git -C $(LIBDC_SRC) submodule update --init --depth 1"; exit 1; }

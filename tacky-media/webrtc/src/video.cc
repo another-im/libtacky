@@ -465,6 +465,12 @@ void VideoAttachSender(int objc, Tcl_Obj* const objv[]) {
 // the way a pc holds it.
 void VideoOpenPreview(int objc, Tcl_Obj* const objv[]) {
     std::string name = Tcl_GetString(objv[2]);
+    // A closed backend has no signaling thread to make the camera on, and
+    // nothing would close the camera again.
+    if (!B()->open) {
+        EmitError(name, "openPreview", "webrtc backend is not open", true);
+        return;
+    }
     std::string device = Opt(objc, objv, 3, "-device-id");
     std::string why;
     if (!AcquireCamera(name, device, &why)) {

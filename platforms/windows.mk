@@ -390,16 +390,18 @@ libdatachannel-win: $(W_LIBDC_CONFIG)
 $(W_LIBDC) $(W_JUICE) $(W_SRTP) $(W_USRSCTP): $(W_LIBDC_CONFIG)
 
 # libdatachannel from a hard-linked copy of the submodule with
-# patches/libdatachannel-*.patch applied, as deps.mk builds it.
+# patches/libdatachannel-*.patch applied, as deps.mk builds it (the stamp
+# made only once every patch applied).
 W_LIBDC_SRC := $(W_OUT)/libdatachannel-src
-$(W_LIBDC_SRC)/CMakeLists.txt: $(LIBDC_SRC)/CMakeLists.txt $(wildcard $(TACKY_DIR)/patches/libdatachannel-*.patch)
+W_LIBDC_STAMP := $(W_LIBDC_SRC)/.tacky-patched
+$(W_LIBDC_STAMP): $(LIBDC_SRC)/CMakeLists.txt $(wildcard $(TACKY_DIR)/patches/libdatachannel-*.patch)
 	rm -rf $(W_LIBDC_SRC) $(W_LIBDC_BUILD)
 	mkdir -p $(W_OUT)
 	cp -al $(abspath $(LIBDC_SRC)) $(W_LIBDC_SRC)
 	for p in $(sort $(wildcard $(TACKY_DIR)/patches/libdatachannel-*.patch)); do patch -p1 -s -d $(W_LIBDC_SRC) < $$p || exit 1; done
 	touch $@
 
-$(W_LIBDC_CONFIG): $(W_LIBDC_SRC)/CMakeLists.txt $(W_SSL)
+$(W_LIBDC_CONFIG): $(W_LIBDC_STAMP) $(W_SSL)
 	@test -f $(LIBDC_SRC)/deps/libjuice/CMakeLists.txt || { \
 	   echo "error: libdatachannel submodules are not checked out:"; \
 	   echo "  git -C $(LIBDC_SRC) submodule update --init --depth 1"; exit 1; }
