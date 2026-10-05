@@ -740,7 +740,10 @@ proc ::tacky::media::datachannel::OpenSide {h which kind id} {
         return -code error -errorcode {TACKY MEDIA ATTACH} \
             "$which attach failed: $err"
     }
-    ::tacky::media::datachannel::audio::${which}::start $dev
+    if {[catch {::tacky::media::datachannel::audio::${which}::start $dev} err]} {
+        catch {::tacky::media::datachannel::audio::${which}::destroy $dev}
+        return -code error "$which start failed: $err"
+    }
     catch {::tacky::media::datachannel::audio::${which}::set-volume $dev \
         [dict get $Audio($h) volume $kind]}
     dict set Audio($h) $which $dev

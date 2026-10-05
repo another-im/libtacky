@@ -167,6 +167,8 @@ namespace eval ::tacky::media {
     variable Caps {}
     variable PcCb          ;# pc -> event callback
     array set PcCb {}
+    variable Previews      ;# preview name -> 1: the PcCb entries that are no pc
+    array set Previews {}
 
     # Every flag any backend may declare. An omitted one is 0; an unknown one
     # is a typo and throws at open time.
@@ -350,9 +352,11 @@ proc ::tacky::media::close {} {
     variable ActiveCmd
     variable Caps
     variable PcCb
+    variable Previews
     if {$Active eq ""} return
     catch {{*}$ActiveCmd Close}
     array unset PcCb
+    array unset Previews
     set Active ""
     set ActiveCmd ""
     set Caps {}
@@ -521,6 +525,7 @@ proc ::tacky::media::setVideoDevice {pc args} {
 
 proc ::tacky::media::openPreview {name args} {
     variable PcCb
+    variable Previews
     set opts [dict merge {-command "" -device-id ""} $args]
     if {[dict get $opts -command] eq ""} {
         error "openPreview: -command required"
@@ -528,9 +533,14 @@ proc ::tacky::media::openPreview {name args} {
     if {![capability preview]} {
         error "openPreview: the [backend] media backend has no preview"
     }
+    # A live pc's name: the preview would take over its callback.
+    if {[info exists PcCb($name)] && ![info exists Previews($name)]} {
+        error "openPreview: $name is in use"
+    }
     set PcCb($name) [dict get $opts -command]
+    set Previews($name) 1
     if {[catch {Dispatch OpenPreview $name {*}[dict remove $opts -command]} err]} {
-        unset -nocomplain PcCb($name)
+        unset -nocomplain PcCb($name) Previews($name)
         error $err
     }
     return
@@ -538,8 +548,11 @@ proc ::tacky::media::openPreview {name args} {
 
 proc ::tacky::media::closePreview {name} {
     variable PcCb
+    variable Previews
+    # Not a preview (a pc's name, or one closed already): nothing to close.
+    if {![info exists Previews($name)]} return
     if {[capability preview]} { catch {Dispatch ClosePreview $name} }
-    unset -nocomplain PcCb($name)
+    unset -nocomplain PcCb($name) Previews($name)
     return
 }
 

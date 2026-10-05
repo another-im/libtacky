@@ -495,7 +495,14 @@ snit::type taco_chatsync {
     # read in clear: the plaintext item older clients wrote is ignored.
     method ApplyDraftItem {itemNode} {
         set jid [xsearch $itemNode -get @id]
-        if {![IsChatJid $jid]} return
+        if {![IsChatJid $jid]} {
+            # Another node's seal (tagsync.tcl's tags list) planted under
+            # its context: said without the id, which the server chose.
+            if {[string match -nocase urn:* $jid]} {
+                jlog inform "chatsync: a draft item under a urn: id was refused: not a chat"
+            }
+            return
+        }
         set drafts [xsearch $itemNode draft -ns $NS_SEALED]
         if {[llength $drafts] == 0} {
             if {[llength [xsearch $itemNode draft -ns $NS_DRAFT]] && !$LegacyLogged} {
@@ -726,10 +733,11 @@ snit::type taco_chatsync {
     }
 
     # A chat's JID as the chat list keys it: a contact or a room PM (a JID),
-    # or a room (its JID with ?join).
+    # or a room (its JID with ?join). Never a urn: (a domain may hold ':'),
+    # the context other nodes seal under in a chat's place (sealFor).
     proc IsChatJid {id} {
         regsub {\?join$} $id {} bare
-        expr {$bare ne "" && [jid valid $bare]}
+        expr {$bare ne "" && ![string match -nocase urn:* $bare] && [jid valid $bare]}
     }
 
     proc AsBool {value} {

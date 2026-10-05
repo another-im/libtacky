@@ -403,6 +403,17 @@ test media-output-unopenable-warns {with no speaker at all the call warns and ru
             [llength [mockrtc::calls ::tacky::media::datachannel::audio::capturer::attach]]]
     } -result {{<Warning> -sid SID -reason {output device could not be opened: no device}} 0 1 0 1}
 
+test media-output-start-fails-destroys-device {a speaker that opens and attaches but will not start is destroyed, not leaked, and the call warns} \
+    {*}$media_env -body {
+        mockrtc::fail ::tacky::media::datachannel::audio::player::start "device busy"
+        set from [llength [mockrtc::log]]
+        set sid [media_caller]
+        string map [list $sid SID] [list [media_side_calls player $from] \
+            [expr {[lindex [mockrtc::calls ::tacky::media::datachannel::audio::player::destroy] 0 0]
+                   eq [lindex [mockrtc::calls ::tacky::media::datachannel::audio::player::attach] 0 0]}] \
+            [lindex [calls_events] end]]
+    } -result {{new attach start destroy} 1 {<Warning> -sid SID -reason {output device could not be opened: player start failed: device busy}}}
+
 test media-output-late-open {picking a speaker mid-call opens the side that had none, on the call's track} \
     {*}$media_env -body {
         mockrtc::fail ::tacky::media::datachannel::audio::player::new "no device" "-device-id {}"

@@ -236,6 +236,19 @@ test draft-sealed-but-not-signed-is-refused \
             [llength [lsearch -all -glob $::ds_log "*I resign*"]]
     } -result {{} {} 0 {{chatsync: draft for boss@corp.example refused: not signed}} 0}
 
+test tags-list-planted-as-a-draft-is-refused \
+    {a signed tags list (sealed with urn:libtacky:tags:0 in the chat's place) that the server copies into the drafts node under that item id is refused and logged, not stored as a draft} \
+    {*}$ds_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        set ts [expr {([clock seconds] + 5) * 1000000}]
+        set tags [::drafts_h::fromOther $::_client $other urn:libtacky:tags:0 $ts \
+            "<tags xmlns='urn:libtacky:tags:0'/>"]
+        ::drafts_h::event $::_client $acc $NS_DRAFT urn:libtacky:tags:0 $tags
+        list [ds_texts] $::draft_events \
+            [lsearch -all -inline -glob $::ds_log "chatsync: *urn:*"]
+    } -result {{} {} {{chatsync: a draft item under a urn: id was refused: not a chat}}}
+
 test draft-signed-by-an-identity-we-do-not-hold-is-refused \
     {a sealed draft signed by an identity that is not the one OMEMO holds for that device of ours, or for no device of ours, is refused} \
     {*}$ds_env -body {

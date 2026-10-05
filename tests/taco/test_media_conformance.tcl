@@ -315,6 +315,22 @@ test media-preview-backend-refusal-unregisters {a backend refusing OpenPreview t
     lappend r [llength $::pvEvents]
 } -result {1 {camera busy} 0}
 
+test media-preview-refuses-a-live-pc-name {openPreview under the name of a live pc throws and leaves the pc's callback alone} -setup {
+    mockmedia::reset
+    ::tacky::media open mock
+    set ::pvEvents {}
+    set ::pcEvents {}
+} -cleanup {
+    ::tacky::media close
+    unset -nocomplain ::pvEvents ::pcEvents
+} -body {
+    ::tacky::media createPeer pc1 -command {apply {ev {lappend ::pcEvents $ev}}}
+    set r [list [catch {::tacky::media openPreview pc1 \
+        -command {apply {ev {lappend ::pvEvents $ev}}}} err] $err [mockmedia::calls OpenPreview]]
+    ::tacky::media::emit pc1 error op x reason y fatal 0
+    lappend r [llength $::pvEvents] [llength $::pcEvents]
+} -result {1 {openPreview: pc1 is in use} {} 0 1}
+
 test media-preview-needs-a-command {openPreview without -command throws} -setup {
     mockmedia::reset
     ::tacky::media open mock

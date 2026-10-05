@@ -390,5 +390,3 @@ test tags-stay-local-without-an-identity {without an OMEMO identity nothing is p
         list [llength [tag_ids]] $published \
             [llength [lsearch -all -glob $::tags_log "chatsync: tags stay on this device: no OMEMO identity*"]]
     } -result {5 0 1}
-
-cleanupTests
