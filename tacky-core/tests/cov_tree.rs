@@ -51,3 +51,46 @@ fn a_namespace_declaration_smuggled_in_as_an_attribute_is_refused() {
     let back = element_to_json(&el).unwrap();
     assert!(back["attrs"].as_array().unwrap().contains(&json!(["urn:q", "xmlns", "1"])), "{back}");
 }
+
+#[test]
+fn text_after_a_child_is_its_tail_both_ways() {
+    let tree = json!({"tag": "p", "ns": "urn:a", "body": "one ", "children": [
+        {"tag": "b", "body": "two", "tail": " three", "children": []},
+        {"tag": "i", "body": "four", "tail": "", "children": []},
+    ]});
+    let el = json_to_element(&tree, "").unwrap();
+    assert_eq!(el.text(), "one  three");
+    let back = element_to_json(&el).unwrap();
+    assert_eq!(back["body"], "one ");
+    assert_eq!(back["children"][0]["tail"], " three");
+    assert_eq!(back["children"][1]["tail"], "");
+    // A tail XML cannot carry is refused like any other text.
+    let tree = json!({"tag": "p", "ns": "urn:a", "children": [{"tag": "b", "tail": "\u{1}"}]});
+    assert_eq!(json_to_element(&tree, "").unwrap_err(), "text contains U+0001, which XML cannot carry");
+}
+
+#[test]
+fn a_tree_past_the_readers_caps_is_refused_before_it_is_built() {
+    // Nested one level past the cap.
+    let mut tree = json!({"tag": "leaf"});
+    for _ in 0..tacky_core::tree::MAX_DEPTH {
+        tree = json!({"tag": "n", "children": [tree]});
+    }
+    let e = json_to_element(&tree, "urn:a").unwrap_err();
+    assert_eq!(e, format!("tree nested deeper than {} levels", tacky_core::tree::MAX_DEPTH));
+    // Exactly at the cap is fine.
+    let at_cap = tree["children"][0].clone();
+    assert!(json_to_element(&at_cap, "urn:a").is_ok());
+    // One element more than the reader reads, side by side.
+    let max = tacky_xmpp::xmlstream::MAX_ELEMENTS;
+    let wide = json!({"tag": "w", "children": vec![json!({"tag": "c"}); max]});
+    assert_eq!(json_to_element(&wide, "urn:a").unwrap_err(), format!("tree holds more than {max} elements"));
+    let fits = json!({"tag": "w", "children": vec![json!({"tag": "c"}); max - 1]});
+    assert!(json_to_element(&fits, "urn:a").is_ok());
+}
+
+#[test]
+fn a_namespaced_attribute_with_a_bad_name_is_refused_by_name() {
+    let tree = json!({"tag": "x", "ns": "urn:a", "attrs": [["urn:b", "no good", "v"]]});
+    assert_eq!(json_to_element(&tree, "").unwrap_err(), "bad attribute name \"no good\"");
+}

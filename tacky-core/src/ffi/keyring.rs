@@ -449,6 +449,12 @@ mod tests {
         let (rc, msg) = fails("clear_slot", &format!(r#"{{"path":"{path}","slot":"device"}}"#));
         assert_eq!(rc, TACKY_KEYRING_E_ARG, "{msg}");
         assert!(msg.contains("only way to unlock"), "{msg}");
+        // With a second way in, the device slot goes.
+        let pass = r#"{"kind":"passphrase","secret":"correct horse"}"#;
+        ok("set_slot", &format!(r#"{{"path":"{path}","secret":{pass},"dek":"{dek}"}}"#));
+        assert_eq!(ok("clear_slot", &format!(r#"{{"path":"{path}","slot":"device"}}"#)), json!({}));
+        assert_eq!(ok("info", &format!(r#"{{"path":"{path}"}}"#))["slots"], json!(["passphrase"]));
+        assert_eq!(ok("unwrap", &format!(r#"{{"path":"{path}","secret":{pass}}}"#))["dek"], dek);
 
         // Metadata, readable while locked.
         ok("set_autolock", &format!(r#"{{"path":"{path}","seconds":60}}"#));
@@ -636,5 +642,22 @@ mod tests {
         assert_eq!(unsafe { CStr::from_ptr(tacky_keyring_last_error()) }.to_str().unwrap(), "method is not UTF-8");
         assert!(out.is_null());
         unsafe { tacky_keyring_free(ptr::null_mut()) };
+    }
+
+    #[test]
+    fn a_count_that_is_missing_and_a_document_that_is_not_utf8_are_refused() {
+        let (p, path) = temp("no-seconds");
+        let device = format!(r#"{{"kind":"device","device":"{DEVICE}"}}"#);
+        ok("new", &format!(r#"{{"path":"{path}","secret":{device}}}"#));
+        let (rc, msg) = fails("set_autolock", &format!(r#"{{"path":"{path}"}}"#));
+        assert_eq!((rc, msg.as_str()), (TACKY_KEYRING_E_ARG, "missing argument: seconds (a count)"));
+        let _ = std::fs::remove_file(p);
+        let m = CString::new("random").unwrap();
+        let bad = CString::new(vec![b'{', 0xff, b'}']).unwrap();
+        let mut out: *mut c_char = ptr::null_mut();
+        assert_eq!(unsafe { tacky_keyring_call(m.as_ptr(), bad.as_ptr(), &mut out) }, TACKY_KEYRING_E_ARG);
+        assert!(out.is_null());
+        let msg = unsafe { CStr::from_ptr(tacky_keyring_last_error()) }.to_str().unwrap().to_owned();
+        assert!(msg.starts_with("json: invalid utf-8"), "{msg}");
     }
 }

@@ -263,6 +263,64 @@ fn a_component_role_makes_a_component_by_default() {
     assert_eq!(cfg.mode, tacky_xmpp::stream::Mode::Client);
     let cfg = tacky_core::xmpp::config_from_value(&json!({"domain": "a.test", "mode": "client"}), Role::Component).unwrap();
     assert_eq!(cfg.mode, tacky_xmpp::stream::Mode::Client, "a named mode wins");
+    let cfg = tacky_core::xmpp::config_from_value(&json!({"domain": "a.test", "mode": "bare", "connect_timeout_ms": 2500}), Role::Client)
+        .unwrap();
+    assert_eq!(cfg.mode, tacky_xmpp::stream::Mode::Bare);
+    assert_eq!(cfg.connect_timeout, std::time::Duration::from_millis(2500));
     let e = tacky_core::xmpp::config_from_slice(b"{", Role::Client).unwrap_err();
     assert!(e.starts_with("json: "), "{e}");
+}
+
+#[test]
+fn every_knob_of_the_settings_reaches_the_runners_config() {
+    let cfg = tacky_core::xmpp::config_from_value(
+        &json!({
+            "domain": "a.test",
+            "endpoint": {"kind": "websocket", "url": "wss://a.test/xmpp-websocket"},
+            "ack_timeout_ms": 61_000, "probe_grace_ms": 1_500, "resume_timeout_ms": 4_000, "ping_interval_ms": 0,
+            "fast_token": "tok", "fast_token_mechanism": "HT-SHA-256-NONE", "fast_token_count": 3,
+            "fast_token_expiry": "2026-12-01T00:00:00Z",
+            "fast_request_mechanism": "HT-SHA-256-NONE",
+        }),
+        Role::Client,
+    )
+    .unwrap();
+    assert!(matches!(&cfg.endpoint, tacky_xmpp::api::Endpoint::WebSocket { url } if url == "wss://a.test/xmpp-websocket"));
+    assert_eq!(cfg.ack_timeout, Duration::from_millis(61_000));
+    assert_eq!(cfg.probe_grace, Duration::from_millis(1_500));
+    assert_eq!(cfg.resume_timeout, Duration::from_millis(4_000));
+    assert_eq!(cfg.ping_interval, Duration::ZERO, "zero disables the keepalive");
+    let token = cfg.creds.fast_token.as_ref().expect("a token and its mechanism make a FAST token");
+    assert_eq!((token.count, token.expiry.as_deref()), (Some(3), Some("2026-12-01T00:00:00Z")));
+    assert_eq!(cfg.fast_request_mechanism.as_deref(), Some("HT-SHA-256-NONE"));
+    // Empty strings are absent, not values.
+    let cfg = tacky_core::xmpp::config_from_value(
+        &json!({"domain": "a.test", "fast_token": "tok", "fast_token_mechanism": "HT-SHA-256-NONE",
+                "fast_token_expiry": "", "fast_request_mechanism": ""}),
+        Role::Client,
+    )
+    .unwrap();
+    assert_eq!(cfg.creds.fast_token.as_ref().unwrap().expiry, None);
+    assert_eq!(cfg.fast_request_mechanism, None);
+    // Extra roots that are not PEM certificates are refused by name.
+    let e = tacky_core::xmpp::config_from_value(&json!({"domain": "a.test", "tls_extra_roots_pem": "not a certificate"}), Role::Client)
+        .unwrap_err();
+    assert!(e.starts_with("tls_extra_roots_pem: "), "{e}");
+}
+
+#[test]
+fn a_dropped_connection_with_retries_left_is_a_conn_error_with_its_wait() {
+    let mut h = Harness::new(PeerConfig::default());
+    h.connect();
+    h.expect_ready();
+    h.peer.cmd(PeerCmd::Drop(0));
+    match h.next_matching(|e| matches!(e, Inbound::ConnError { .. } | Inbound::Disconnected { .. })) {
+        Some(Inbound::ConnError { reason, retry_in_ms, .. }) => {
+            assert!(reason.contains("closed"), "{reason}");
+            assert!(retry_in_ms <= 200, "the wait the settings allow: {retry_in_ms}");
+        }
+        other => panic!("{other:?}"),
+    }
+    h.expect_state("waiting");
+    h.backend.close();
 }

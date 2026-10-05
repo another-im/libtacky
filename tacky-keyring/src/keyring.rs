@@ -105,8 +105,8 @@ pub const DEFAULT_AUTOLOCK_WITH_PIN: u32 = 900;
 /// run against a release build. Memory rather than passes is what makes an
 /// offline guess expensive on a GPU, so `m` is the knob that was pushed.
 /// Recorded in every slot, so a later build can raise them without breaking
-/// a file written under these; `argon2_parameter_grid` (ignored test) prints
-/// the timings for retuning.
+/// a file written under these; `argon2_parameter_grid` (an ignored test in
+/// `tests/argon2_grid.rs`) prints the timings for retuning.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Argon2Params {
     /// Memory, in KiB.
@@ -914,10 +914,8 @@ mod tests {
             k.unwrap(&Secret::pin("482914")),
             Err(KeyringError::WrongSecret)
         ));
-        assert!(matches!(
-            k.unwrap(&Secret::passphrase("482913")),
-            Err(KeyringError::WrongSecret)
-        ), "a PIN does not open the passphrase slot even when it matches the PIN");
+        // A PIN does not open the passphrase slot even when it matches the PIN.
+        assert_eq!(k.unwrap(&Secret::passphrase("482913")).unwrap_err(), KeyringError::WrongSecret);
         assert!(matches!(
             k.unwrap(&Secret::key([8u8; 32])),
             Err(KeyringError::WrongSecret)
@@ -1024,10 +1022,8 @@ mod tests {
             let loaded = Keyring::load(&path).unwrap().unwrap();
             for pw in ["correct horse", "whatever", ""] {
                 let err = loaded.unwrap(&Secret::passphrase(pw)).unwrap_err();
-                assert!(
-                    matches!(&err, KeyringError::Arg(m) if m.contains("below what argon2 derives")),
-                    "{tag} {pw:?}: {err:?}"
-                );
+                let KeyringError::Arg(m) = &err else { panic!("{tag} {pw:?}: {err:?}") };
+                assert!(m.contains("below what argon2 derives"), "{tag} {pw:?}: {m}");
             }
         }
         let _ = fs::remove_file(&path);
@@ -1130,24 +1126,6 @@ mod tests {
         let v: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert!(v.pointer("/check").is_none());
         let _ = fs::remove_file(&path);
-    }
-
-    /// `cargo test --release -p tacky-keyring argon2_parameter_grid -- --ignored --nocapture`
-    /// prints how long one derivation takes at a few settings, for retuning
-    /// `ARGON2` on new hardware.
-    #[test]
-    #[ignore]
-    fn argon2_parameter_grid() {
-        for (m_mib, t) in [(32, 2), (32, 3), (64, 2), (64, 3), (128, 2), (128, 3)] {
-            let p = Argon2Params {
-                m_kib: m_mib * 1024,
-                t,
-                p: 1,
-            };
-            let start = std::time::Instant::now();
-            let _ = argon2id(b"482913", &[0u8; 16], p);
-            println!("m={m_mib} MiB t={t}: {:?}", start.elapsed());
-        }
     }
 
     #[test]
@@ -1268,6 +1246,187 @@ mod tests {
                 KeyringError::Arg(format!("{slot} slot was written with a different kind of key derivation"))
             );
         }
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_device_bound_pin_is_refused_for_a_slot_written_from_the_pin_alone() {
+        let path = temp("pin-not-hw");
+        let dek = Dek::generate();
+        let mut k = Keyring::new(&path);
+        k.set_slot(&Secret::pin("482913"), &dek).unwrap();
+        assert!(!k.is_hardware("pin"));
+        assert_eq!(
+            k.unwrap(&Secret::pin_with_device("482913", [0x5a; 32])).unwrap_err(),
+            KeyringError::Arg("the pin slot is not bound to a device key; unlock it with the pin alone".into())
+        );
+        assert_eq!(k.unwrap(&Secret::pin("482913")).unwrap().as_bytes(), dek.as_bytes());
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_keyring_from_before_the_check_takes_a_new_slot_for_any_key() {
+        let path = temp("pre-check-slot");
+        let dek = Dek::generate();
+        let mut k = Keyring::new(&path);
+        k.set_slot(&Secret::key([6u8; 32]), &dek).unwrap();
+        let mut k = edited(&path, |v| {
+            v.as_object_mut().unwrap().remove("check");
+        });
+        // Nothing records which key the slots wrap, so nothing can refuse
+        // one -- and nothing is recorded by the write either.
+        let other = Dek::generate();
+        k.set_slot(&Secret::pin("1234"), &other).unwrap();
+        assert_eq!(k.unwrap(&Secret::pin("1234")).unwrap().as_bytes(), other.as_bytes());
+        let v: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert!(v.pointer("/check").is_none());
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_keyring_that_cannot_be_rewritten_still_unlocks_and_records_nothing() {
+        let mut dir = std::env::temp_dir();
+        dir.push(format!("axs-keyring-{}-gone-dir", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_file(&dir);
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("store.keys");
+        let dek = Dek::generate();
+        let mut k = Keyring::new(&path);
+        k.set_slot(&Secret::key([6u8; 32]), &dek).unwrap();
+        let mut k = edited(&path, |v| {
+            v.as_object_mut().unwrap().remove("check");
+        });
+        // The directory goes and a plain file takes its name: no write
+        // under it can succeed, whoever runs this.
+        fs::remove_dir_all(&dir).unwrap();
+        fs::write(&dir, b"not a directory").unwrap();
+        assert_eq!(k.unwrap_recording(&Secret::key([6u8; 32])).unwrap().as_bytes(), dek.as_bytes());
+        assert!(k.file.check.is_none(), "a record that was not saved is not kept");
+        let err = k.set_autolock(60).unwrap_err();
+        assert!(matches!(&err, KeyringError::Io(m) if m.starts_with("cannot write ")), "{err:?}");
+        fs::remove_file(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_keyring_named_without_a_directory_is_written_in_the_current_one() {
+        let name = format!("axs-keyring-{}-bare-name.keys", std::process::id());
+        let path = PathBuf::from(&name);
+        let _ = fs::remove_file(&path);
+        let dek = Dek::generate();
+        let mut k = Keyring::new(&path);
+        k.set_slot(&Secret::key([8u8; 32]), &dek).unwrap();
+        let k = Keyring::load(std::env::current_dir().unwrap().join(&name)).unwrap().unwrap();
+        assert_eq!(k.unwrap(&Secret::key([8u8; 32])).unwrap().as_bytes(), dek.as_bytes());
+        Keyring::delete(&path).unwrap();
+        assert!(!Keyring::exists(&path));
+    }
+
+    /// serde reads a struct from a JSON array as well as from an object, so
+    /// a slot or check written positionally opens like the documented form.
+    #[test]
+    fn a_slot_and_a_check_written_as_arrays_read_as_their_fields() {
+        let path = temp("positional");
+        let dek = Dek::generate();
+        let mut k = Keyring::new(&path);
+        k.set_slot(&Secret::key([9u8; 32]), &dek).unwrap();
+        let mut k = edited(&path, |v| {
+            for at in ["/slots/device", "/check"] {
+                let o = v.pointer(at).unwrap().as_object().unwrap().clone();
+                let fields: &[&str] = if at == "/check" { &["nonce", "sealed"] } else { &["kdf", "nonce", "wrapped"] };
+                *v.pointer_mut(at).unwrap() = fields.iter().map(|f| o[*f].clone()).collect();
+            }
+        });
+        assert_eq!(k.unwrap(&Secret::key([9u8; 32])).unwrap().as_bytes(), dek.as_bytes());
+        assert!(matches!(k.set_slot(&Secret::pin("1234"), &Dek::generate()), Err(KeyringError::Arg(_))));
+        k.set_slot(&Secret::pin("1234"), &dek).unwrap();
+        // An array short of a field is not a slot.
+        let mut v: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        *v.pointer_mut("/slots/device").unwrap() = serde_json::json!([{"kind": "none"}]);
+        fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+        let err = Keyring::load(&path).unwrap_err();
+        assert!(matches!(&err, KeyringError::Format(m) if m.contains("is not a keyring")), "{err:?}");
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_pin_bound_to_the_device_needs_both_and_says_so() {
+        let path = temp("hw-pin");
+        let dek = Dek::generate();
+        let mut k = Keyring::new(&path);
+        k.set_slot(&Secret::passphrase("correct horse"), &dek).unwrap();
+        assert!(k.hardware_slots().is_empty());
+        k.set_slot(&Secret::pin_with_device("482913", [5u8; 32]), &dek).unwrap();
+        let k = Keyring::load(&path).unwrap().unwrap();
+        assert!(k.is_hardware("pin") && !k.is_hardware("passphrase") && !k.is_hardware("device"));
+        assert_eq!(k.hardware_slots(), vec!["pin"]);
+        assert_eq!(k.unwrap(&Secret::pin_with_device("482913", [5u8; 32])).unwrap().as_bytes(), dek.as_bytes());
+        assert_eq!(k.unwrap(&Secret::pin_with_device("482913", [6u8; 32])).unwrap_err(), KeyringError::WrongSecret);
+        assert_eq!(k.unwrap(&Secret::pin_with_device("482914", [5u8; 32])).unwrap_err(), KeyringError::WrongSecret);
+        assert_eq!(
+            k.unwrap(&Secret::pin("482913")).unwrap_err(),
+            KeyringError::Arg("the pin slot is bound to this device; unlocking it needs the device key too".into())
+        );
+        let _ = fs::remove_file(&path);
+    }
+
+    /// Every way a load ends, through one path type.
+    #[test]
+    fn a_load_is_none_a_keyring_or_says_why_not() {
+        let path = temp("load-ends");
+        assert!(Keyring::load(&path).unwrap().is_none(), "nothing there is no keyring, not an error");
+        let mut k = Keyring::new(&path);
+        k.set_slot(&Secret::key([1u8; 32]), &Dek::generate()).unwrap();
+        assert_eq!(Keyring::load(&path).unwrap().unwrap().slots(), vec!["device"]);
+        let mut v: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        v["version"] = 2.into();
+        fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+        let err = Keyring::load(&path).unwrap_err();
+        assert_eq!(err, KeyringError::Format(format!("{} is keyring format v2, this build reads v1", path.display())));
+        fs::write(&path, b"{\"version\": 1").unwrap();
+        let err = Keyring::load(&path).unwrap_err();
+        assert!(matches!(&err, KeyringError::Format(m) if m.contains("is not a keyring")), "{err:?}");
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        let err = Keyring::load(&path).unwrap_err();
+        assert!(matches!(&err, KeyringError::Io(m) if m.starts_with("cannot read ")), "{err:?}");
+        fs::remove_dir(&path).unwrap();
+    }
+
+    #[test]
+    fn metadata_on_a_keyring_with_slots_is_saved_at_once() {
+        let path = temp("pending-saved");
+        let dek = Dek::generate();
+        let mut k = Keyring::new(&path);
+        k.set_slot(&Secret::key([2u8; 32]), &dek).unwrap();
+        k.set_pending_rekey(true).unwrap();
+        assert!(Keyring::load(&path).unwrap().unwrap().pending_rekey());
+        k.set_pending_rekey(false).unwrap();
+        assert!(!Keyring::load(&path).unwrap().unwrap().pending_rekey());
+        // Clearing a slot that is not there is refused by name, and changes nothing.
+        assert_eq!(k.clear_slot("pin").unwrap_err(), KeyringError::Arg("no pin slot".into()));
+        assert_eq!(Keyring::load(&path).unwrap().unwrap().slots(), vec!["device"]);
+        // A keyring that records its key already is not rewritten by an unwrap.
+        let before = fs::read(&path).unwrap();
+        assert_eq!(k.unwrap_recording(&Secret::key([2u8; 32])).unwrap().as_bytes(), dek.as_bytes());
+        assert_eq!(fs::read(&path).unwrap(), before);
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_slot_that_opens_to_a_key_of_the_wrong_size_is_a_format_error() {
+        let path = temp("wrong-size");
+        let mut k = Keyring::new(&path);
+        k.set_slot(&Secret::key([3u8; 32]), &Dek::generate()).unwrap();
+        // Sealed correctly under the slot's KEK, but 31 bytes.
+        let (nonce, wrapped) = seal(&[3u8; 32], SLOT_DEVICE.as_bytes(), &[0u8; 31]).unwrap();
+        let slot = k.file.slots.get_mut(SLOT_DEVICE).unwrap();
+        slot.nonce = nonce;
+        slot.wrapped = wrapped;
+        assert_eq!(
+            k.unwrap(&Secret::key([3u8; 32])).unwrap_err(),
+            KeyringError::Format("device slot wraps a key of the wrong size".into())
+        );
         let _ = fs::remove_file(&path);
     }
 }

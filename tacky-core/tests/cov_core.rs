@@ -29,8 +29,11 @@ impl Backend for Scripted {
     fn kind(&self) -> &'static str {
         "scripted"
     }
-    fn configure(&mut self, _: &AccountConfig) -> Result<(), BackendError> {
-        Ok(())
+    fn configure(&mut self, account: &AccountConfig) -> Result<(), BackendError> {
+        match &account.settings {
+            Value::String(s) if s == "refuse" => Err(BackendError::Arg(format!("{}: refused as {:?}", account.acc, account.role))),
+            _ => Ok(()),
+        }
     }
     fn connect(&mut self) -> Result<(), BackendError> {
         Ok(())
@@ -167,4 +170,83 @@ fn a_wake_kept_past_the_core_does_not_reach_the_host() {
     drop(core);
     kept();
     assert_eq!(woken.load(Ordering::SeqCst), 1, "a host frees its user data after destroying the core");
+}
+
+#[test]
+fn every_way_an_account_ends_is_a_frame_of_its_own() {
+    let (b, _) = Scripted::new(vec![
+        Inbound::AuthError { reason: "not-authorized".into(), condition: Some("not-authorized".into()) },
+        Inbound::Disconnected { reason: "closed".into(), condition: None },
+        Inbound::ConnError { reason: "reset".into(), condition: None, retry_in_ms: 1500 },
+    ]);
+    let mut core = Core::new(Role::Client, None);
+    core.add_backend("s", b).unwrap();
+    let r: Value = serde_json::from_str(&core.poll().unwrap()).unwrap();
+    assert_eq!(
+        r,
+        json!(["event", "core", "AuthError", {"acc": "s", "reason": "not-authorized", "condition": "not-authorized"}])
+    );
+    let r: Value = serde_json::from_str(&core.poll().unwrap()).unwrap();
+    assert_eq!(r, json!(["event", "core", "Disconnected", {"acc": "s", "reason": "closed", "condition": null}]));
+    let r: Value = serde_json::from_str(&core.poll().unwrap()).unwrap();
+    assert_eq!(
+        r,
+        json!(["event", "core", "ConnError", {"acc": "s", "reason": "reset", "condition": null, "retry_in_ms": 1500}])
+    );
+    // And the host's own close is answered.
+    assert_eq!(ok(&mut core, "account.close", json!({"acc": "s"})), json!(true));
+    assert!(core.poll().is_none());
+}
+
+#[test]
+fn configure_hands_the_backend_its_settings_and_answers_its_refusal() {
+    let mut core = Core::new(Role::Component, None);
+    core.add_backend("s", Scripted::new(vec![]).0).unwrap();
+    assert_eq!(ok(&mut core, "account.configure", json!({"acc": "s", "config": {"any": "thing"}})), json!(true));
+    assert_eq!(
+        err(&mut core, "account.configure", json!({"acc": "s", "config": "refuse"})),
+        "s: refused as Component"
+    );
+    assert_eq!(err(&mut core, "account.configure", json!({"acc": "s"})), "missing argument: config");
+    assert_eq!(err(&mut core, "account.configure", json!({"acc": "nobody", "config": {}})), "no such account: nobody");
+    assert_eq!(err(&mut core, "account.configure", json!({"config": {}})), "missing argument: acc");
+}
+
+#[test]
+fn a_backend_without_a_console_says_it_is_off() {
+    let mut core = Core::new(Role::Client, None);
+    core.add_backend("s", Scripted::new(vec![]).0).unwrap();
+    assert_eq!(ok(&mut core, "account.console", json!({"acc": "s", "on": true})), json!({"on": false}));
+    assert_eq!(ok(&mut core, "account.console", json!({"acc": "s", "on": false})), json!({"on": false}));
+}
+
+#[test]
+fn an_xmpp_account_with_settings_that_do_not_parse_is_not_added() {
+    let mut core = Core::new(Role::Client, None);
+    let e = err(&mut core, "account.add", json!({"acc": "x", "kind": "xmpp", "config": {"endpoint": {"kind": "srv"}}}));
+    assert!(e.contains("domain"), "{e}");
+    assert_eq!(ok(&mut core, "account.list", json!({})), json!([]));
+}
+
+/// A host's wake that panics poisons the lock it runs under. The core goes
+/// on: later wakes still reach the host, and dropping the core still shuts
+/// the gate.
+#[test]
+fn a_wake_that_panics_does_not_wedge_the_core() {
+    let woken = Arc::new(AtomicUsize::new(0));
+    let w = Arc::clone(&woken);
+    let mut core = Core::new(Role::Client, Some(Arc::new(move || {
+        if w.fetch_add(1, Ordering::SeqCst) == 0 {
+            panic!("the host's wake panicked");
+        }
+    })));
+    let notify = json!(["core", "account.close", {"acc": "nobody"}]).to_string();
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| core.call(&notify)));
+    assert!(caught.is_err(), "the first wake panicked through the call");
+    assert!(core.call(&notify).is_none());
+    assert_eq!(woken.load(Ordering::SeqCst), 2, "the second wake reached the host through the poisoned lock");
+    let kept = core.wake();
+    drop(core);
+    kept();
+    assert_eq!(woken.load(Ordering::SeqCst), 2, "and the gate shut under it");
 }

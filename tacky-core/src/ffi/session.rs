@@ -619,4 +619,29 @@ mod tests {
         let el = json_to_element(&ok, "jabber:client").unwrap();
         assert!(String::from(&el).contains("&lt;&gt;&amp;"), "{}", String::from(&el));
     }
+
+    #[test]
+    fn both_helpers_refuse_nulls_bad_text_and_a_tree_that_is_not_an_element() {
+        let text = b"<a xmlns='x'/>";
+        let mut out: *mut u8 = ptr::null_mut();
+        let mut len = 0usize;
+        for f in [axs_parse_element as unsafe extern "C" fn(*const u8, usize, *mut *mut u8, *mut usize) -> c_int, axs_write_element] {
+            assert_eq!(unsafe { f(ptr::null(), 0, &mut out, &mut len) }, AXS_E_ARG);
+            assert_eq!(last_error(), "null pointer");
+            assert_eq!(unsafe { f(text.as_ptr(), text.len(), ptr::null_mut(), &mut len) }, AXS_E_ARG);
+            assert_eq!(unsafe { f(text.as_ptr(), text.len(), &mut out, ptr::null_mut()) }, AXS_E_ARG);
+        }
+        let bad = b"<a xmlns='x'>\xff</a>";
+        assert_eq!(unsafe { axs_parse_element(bad.as_ptr(), bad.len(), &mut out, &mut len) }, AXS_E_ARG);
+        assert!(last_error().starts_with("not utf-8: "), "{}", last_error());
+        let not_json = b"<a/>";
+        assert_eq!(unsafe { axs_write_element(not_json.as_ptr(), not_json.len(), &mut out, &mut len) }, AXS_E_ARG);
+        assert!(last_error().starts_with("json: "), "{}", last_error());
+        let tagless = br#"{"ns":"x"}"#;
+        assert_eq!(unsafe { axs_write_element(tagless.as_ptr(), tagless.len(), &mut out, &mut len) }, AXS_E_ARG);
+        assert_eq!(last_error(), "node has no tag");
+        assert!(out.is_null());
+        // A null buffer is nothing to free.
+        unsafe { axs_free(ptr::null_mut(), 0) };
+    }
 }

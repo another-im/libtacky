@@ -196,4 +196,19 @@ mod cov_tests {
         assert_eq!(guarded(9, || std::panic::panic_any(42u8)), 9);
         assert_eq!(last_error(), "panic: non-string panic payload");
     }
+
+    /// One entry point's body, run once to its code and once to a panic:
+    /// the same boundary answers both.
+    #[test]
+    fn a_body_that_returns_is_its_code_and_one_that_panics_is_the_panic_code() {
+        fn entry(fail: bool) -> c_int {
+            guarded(7, || {
+                assert!(!fail, "deliberate panic in an entry point");
+                0
+            })
+        }
+        assert_eq!(entry(false), 0);
+        assert_eq!(entry(true), 7);
+        assert_eq!(last_error(), "panic: deliberate panic in an entry point");
+    }
 }

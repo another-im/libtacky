@@ -188,6 +188,10 @@ mod tests {
         assert_eq!(json, r#"{"v":"+/+/AQ=="}"#);
         assert_eq!(serde_json::from_str::<S>(&json).unwrap(), s);
         assert!(serde_json::from_str::<S>(r#"{"v":"-_-_AQ"}"#).is_err(), "the URL alphabet is not accepted");
+        // The positional form decodes through the same function.
+        assert_eq!(serde_json::from_str::<S>(r#"["+/+/AQ=="]"#).unwrap(), s);
+        assert!(serde_json::from_str::<S>(r#"["-_-_AQ"]"#).is_err());
+        assert!(serde_json::from_str::<S>("[]").is_err(), "a missing field");
     }
 
     #[test]

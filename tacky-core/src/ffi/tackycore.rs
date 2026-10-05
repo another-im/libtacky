@@ -307,6 +307,9 @@ mod tests {
         // Durable with nothing held is a no-op that answers OK.
         assert_eq!(unsafe { tacky_core_durable(c) }, TACKY_CORE_OK);
         assert_eq!(unsafe { tacky_core_durable(ptr::null_mut()) }, TACKY_CORE_E_ARG);
+        assert_eq!(unsafe { tacky_core_poll(ptr::null_mut(), &mut out, &mut len) }, TACKY_CORE_E_ARG);
+        assert_eq!(unsafe { tacky_core_poll(c, ptr::null_mut(), &mut len) }, TACKY_CORE_E_ARG);
+        assert_eq!(unsafe { tacky_core_poll(c, &mut out, ptr::null_mut()) }, TACKY_CORE_E_ARG);
         unsafe { tacky_core_destroy(c) };
         let after = n.load(Ordering::SeqCst);
         drop(n);
@@ -354,11 +357,10 @@ mod tests {
         let deadline = Instant::now() + timeout;
         loop {
             if let Some(f) = poll(c) {
+                // Replies come back from the call itself: a poll is events only.
                 let v = frame(&f);
-                if v[0] == "event" {
-                    return Some((v[2].as_str().unwrap_or("").to_owned(), v[3].clone()));
-                }
-                continue;
+                assert_eq!(v[0], "event", "{f}");
+                return Some((v[2].as_str().unwrap_or("").to_owned(), v[3].clone()));
             }
             let mut g = flag.0.lock().unwrap();
             let left = deadline.saturating_duration_since(Instant::now());
@@ -446,15 +448,11 @@ mod tests {
         // ack for 1 follows on its own (LOCALSTORE.md §4).
         result(c, "handled", r#"{"acc":"me","h":1}"#);
         peer.cmd(PeerCmd::RequestAck);
-        match peer.wait_for(Duration::from_secs(5), |e| matches!(e, PeerEvent::Ack(_))) {
-            Some(PeerEvent::Ack(h)) => assert_eq!(h, 0, "handled is not durable"),
-            other => panic!("{other:?}"),
-        }
+        let ack = peer.wait_for(Duration::from_secs(5), |e| matches!(e, PeerEvent::Ack(_)));
+        assert!(matches!(ack, Some(PeerEvent::Ack(0))), "handled is not durable: {ack:?}");
         assert_eq!(unsafe { tacky_core_durable(c) }, TACKY_CORE_OK);
-        match peer.wait_for(Duration::from_secs(5), |e| matches!(e, PeerEvent::Ack(_))) {
-            Some(PeerEvent::Ack(h)) => assert_eq!(h, 1),
-            other => panic!("{other:?}"),
-        }
+        let ack = peer.wait_for(Duration::from_secs(5), |e| matches!(e, PeerEvent::Ack(_)));
+        assert!(matches!(ack, Some(PeerEvent::Ack(1))), "{ack:?}");
 
         let status = result(c, "status", r#"{"acc":"me"}"#);
         let d = &status["detail"];
@@ -483,11 +481,8 @@ mod tests {
         peer.cmd(PeerCmd::Drop(0));
         let e = expect_event(c, flag, "ConnError");
         assert!(e["reason"].as_str().unwrap().contains("closed"), "{e}");
-        loop {
-            if expect_event(c, flag, "State")["state"] == "waiting" {
-                break;
-            }
-        }
+        // The error carries the wait; the state that follows says it.
+        assert_eq!(expect_event(c, flag, "State")["state"], "waiting");
         // And back on its own, resumed.
         assert_eq!(expect_event(c, flag, "Ready")["resumed"], true);
         unsafe { tacky_core_destroy(c) };
@@ -511,9 +506,8 @@ mod tests {
             // SAFETY: `ud` is the leaked `Ud` below.
             let u = unsafe { &*(ud as *const Ud) };
             u.total.fetch_add(1, Ordering::SeqCst);
-            if !u.alive.load(Ordering::SeqCst) {
-                u.late.fetch_add(1, Ordering::SeqCst);
-            }
+            let late = !u.alive.load(Ordering::SeqCst);
+            u.late.fetch_add(usize::from(late), Ordering::SeqCst);
         }
         let peer = FakePeer::spawn(PeerConfig::default());
         let mut exercised = 0;

@@ -900,7 +900,10 @@ mod tests {
     /// server until neither has anything to say; `chunk` bounds each feed
     /// to the client (1 for the one-byte case).
     fn shuttle(t: *mut TackyTls, s: &mut rustls::ServerConnection, chunk: usize) -> c_int {
-        for _ in 0..1000 {
+        let mut rounds = 0;
+        loop {
+            assert!(rounds < 1000, "the two sides never went quiet");
+            rounds += 1;
             let mut moved = false;
             let c2s = take(t);
             if !c2s.is_empty() {
@@ -931,7 +934,6 @@ mod tests {
                 return TACKY_TLS_OK;
             }
         }
-        panic!("the two sides never went quiet");
     }
 
     fn server(p: &Peer) -> rustls::ServerConnection {
@@ -1136,6 +1138,8 @@ mod tests {
         s.writer().write_all(b"whole").unwrap();
         s.send_close_notify();
         assert_eq!(shuttle(t, &mut s, usize::MAX), TACKY_TLS_OK);
+        // What follows close_notify on the socket is not the connection's.
+        assert_eq!(feed(t, b"stray bytes after the close"), TACKY_TLS_OK);
         assert_eq!(unsafe { tacky_tls_eof(t) }, TACKY_TLS_OK);
         assert_eq!(feed(t, b"x"), TACKY_TLS_E_ARG);
         let (body, rc) = read_all(t);
@@ -1214,6 +1218,8 @@ mod tests {
         let bad = [0xffu8, 0];
         assert_eq!(unsafe { tacky_tls_new(bad.as_ptr().cast(), ptr::null(), &mut out) }, TACKY_TLS_E_ARG);
         assert_eq!(unsafe { tacky_tls_new(n.as_ptr(), bad.as_ptr().cast(), &mut out) }, TACKY_TLS_E_ARG);
+        assert_eq!(unsafe { tacky_tls_new_trusting(n.as_ptr(), ptr::null(), bad.as_ptr().cast(), &mut out) }, TACKY_TLS_E_ARG);
+        assert_eq!(last_error(), "overrides: not UTF-8");
         let mut p = ptr::null_mut();
         let mut len = 0;
         let mut got = 0;
@@ -1234,6 +1240,73 @@ mod tests {
         assert_eq!(unsafe { tacky_tls_write(t, ptr::null(), 0) }, TACKY_TLS_OK);
         assert_eq!(unsafe { tacky_tls_read(t, ptr::null_mut(), 0, &mut got) }, TACKY_TLS_WOULDBLOCK);
         assert_eq!(unsafe { tacky_tls_feed(t, ptr::null(), 1) }, TACKY_TLS_E_ARG);
+        unsafe { tacky_tls_destroy(t) };
+    }
+
+
+    /// A ServerHello claiming 65,520 bytes, in records of 16 KiB: within
+    /// what TLS allows a handshake message, past the 64 KiB rustls buffers
+    /// for one (record headers included). Refused as a TLS error, whether a
+    /// feed or the end of the socket is what finds the buffer full.
+    #[test]
+    fn a_handshake_message_past_the_buffer_is_refused_by_the_feed_or_the_end() {
+        let mut wire = Vec::new();
+        let mut payload = vec![2u8, 0x00, 0xff, 0xf0];
+        payload.resize(0xfff4, 0);
+        for chunk in payload.chunks(16384) {
+            wire.extend_from_slice(&[22, 3, 3]);
+            wire.extend_from_slice(&u16::try_from(chunk.len()).unwrap().to_be_bytes());
+            wire.extend_from_slice(chunk);
+        }
+        // A byte at a time, to find where the buffer fills.
+        let t = new("localhost", None).unwrap();
+        let _ = take(t);
+        let taken = wire.iter().position(|b| feed(t, std::slice::from_ref(b)) != TACKY_TLS_OK).expect("refused before the end");
+        assert_eq!(last_error(), "tls: message buffer full");
+        assert_ne!(state(t) & TACKY_TLS_FAILED, 0);
+        assert!(info(t)["error"].as_str().unwrap().contains("buffer full"));
+        unsafe { tacky_tls_destroy(t) };
+        // All of it in one feed: refused there.
+        let t = new("localhost", None).unwrap();
+        let _ = take(t);
+        assert_eq!(feed(t, &wire), TACKY_TLS_E_TLS);
+        assert_eq!(last_error(), "tls: message buffer full");
+        unsafe { tacky_tls_destroy(t) };
+        // Exactly what fits, then the end of the socket: the end is what
+        // cannot be told, and that is the error.
+        let t = new("localhost", None).unwrap();
+        let _ = take(t);
+        assert_eq!(feed(t, &wire[..taken]), TACKY_TLS_OK);
+        assert_eq!(state(t) & TACKY_TLS_FAILED, 0);
+        assert_eq!(unsafe { tacky_tls_eof(t) }, TACKY_TLS_E_TLS);
+        assert_eq!(last_error(), "tls: message buffer full");
+        assert_eq!(read_all(t).1, TACKY_TLS_E_TLS);
+        unsafe { tacky_tls_destroy(t) };
+    }
+
+    /// A server that will not speak the client's protocol says so with an
+    /// alert, which reaches the client as the failure.
+    #[test]
+    fn a_server_refusing_the_alpn_is_a_tls_error_with_its_alert() {
+        let p = peer(&["localhost"]);
+        let ca = pem_file(&p, "alpn");
+        let mut config = (*p.config).clone();
+        config.alpn_protocols = vec![b"h2".to_vec()];
+        let t = new("localhost", Some(&ca)).unwrap();
+        let mut s = rustls::ServerConnection::new(Arc::new(config)).unwrap();
+        assert_eq!(shuttle(t, &mut s, usize::MAX), TACKY_TLS_E_TLS);
+        let msg = last_error();
+        assert!(msg.contains("NoApplicationProtocol"), "{msg}");
+        assert_ne!(state(t) & TACKY_TLS_FAILED, 0);
+        unsafe { tacky_tls_destroy(t) };
+        let _ = std::fs::remove_file(ca);
+    }
+
+    #[test]
+    fn a_handle_debugs_as_opaque() {
+        let t = new("localhost", None).unwrap();
+        // SAFETY: live handle.
+        assert_eq!(format!("{:?}", unsafe { &*t }), "TackyTls { .. }");
         unsafe { tacky_tls_destroy(t) };
     }
 }
