@@ -27,21 +27,29 @@ namespace tackywebrtc {
 // Holding the lock across delivery costs nothing: the encoder's OnFrame only
 // posts the frame to its own queue. It does mean no sink may add or remove a
 // sink from inside OnFrame -- the mutex is not recursive -- which none does.
+//
+// A sink may ask for black frames instead (VideoSinkWants::black_frames, a
+// disabled track): it gets what Broadcast's maker returns for the frame, built
+// once per frame and only when some sink wants it.
 template <typename Sink, typename Frame>
 class FanoutOf {
  public:
-    void Add(Sink* sink) {
+    // Adds the sink, or updates whether it wants black frames.
+    void Add(Sink* sink, bool black = false) {
         std::lock_guard<std::mutex> guard(mu_);
-        for (Sink* s : sinks_) {
-            if (s == sink) return;
+        for (Entry& e : sinks_) {
+            if (e.sink == sink) {
+                e.black = black;
+                return;
+            }
         }
-        sinks_.push_back(sink);
+        sinks_.push_back({sink, black});
     }
 
     void Remove(Sink* sink) {
         std::lock_guard<std::mutex> guard(mu_);
         for (size_t i = 0; i < sinks_.size(); i++) {
-            if (sinks_[i] == sink) {
+            if (sinks_[i].sink == sink) {
                 sinks_.erase(sinks_.begin() + i);
                 return;
             }
@@ -49,13 +57,35 @@ class FanoutOf {
     }
 
     void Broadcast(const Frame& frame) {
+        Broadcast(frame, [&frame]() { return frame; });
+    }
+
+    template <typename MakeBlack>
+    void Broadcast(const Frame& frame, MakeBlack make_black) {
         std::lock_guard<std::mutex> guard(mu_);
-        for (Sink* s : sinks_) s->OnFrame(frame);
+        bool made = false;
+        Frame black = frame;
+        for (Entry& e : sinks_) {
+            if (!e.black) {
+                e.sink->OnFrame(frame);
+                continue;
+            }
+            if (!made) {
+                black = make_black();
+                made = true;
+            }
+            e.sink->OnFrame(black);
+        }
     }
 
  private:
+    struct Entry {
+        Sink* sink;
+        bool black;
+    };
+
     std::mutex mu_;
-    std::vector<Sink*> sinks_;
+    std::vector<Entry> sinks_;
 };
 
 }  // namespace tackywebrtc

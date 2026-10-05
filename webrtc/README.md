@@ -87,6 +87,12 @@ loads it.
     TACKY_WEBRTC_FAKE_CAMERA=1 TACKY_WEBRTC_DUMMY_AUDIO=1 tclsh tests/peer_handles.tcl build/libtacky_webrtc.so
     TACKY_WEBRTC_DUMMY_AUDIO=1 tclsh tests/datachannel_glare.tcl build/libtacky_webrtc.so
     TACKY_WEBRTC_DUMMY_AUDIO=1 tclsh tests/ice_servers.tcl build/libtacky_webrtc.so
+    tclsh tests/repeat_calls.tcl build/libtacky_webrtc.so
+
+`repeat_calls.tcl` runs three calls on one open backend with the real audio
+device (it skips without a PulseAudio server, so it is not in
+`make test-media-webrtc`, whose image has none): each must connect without
+the device stalling.
 
 The ctest is `tests/fanout_test.cc`, a plain C++ program (no libwebrtc) that
 holds `src/fanout.h` -- the camera's fan-out to its sinks, what libwebrtc's

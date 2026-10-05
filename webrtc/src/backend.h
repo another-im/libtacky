@@ -207,15 +207,22 @@ int LogSetLevelCmd(void* cd, Tcl_Interp* ip, int objc, Tcl_Obj* const objv[]);
 void LogDetach();
 
 // video.cc
-bool VideoAddTrack(Peer* peer, const std::string& track);
+bool VideoAddTrack(Peer* peer, const std::string& track,
+                   webrtc::scoped_refptr<webrtc::RtpTransceiverInterface> transceiver = nullptr);
 void VideoAttachSender(int objc, Tcl_Obj* const objv[]);
 void VideoAttachReceiver(int objc, Tcl_Obj* const objv[]);
 void VideoSetEnabled(int objc, Tcl_Obj* const objv[]);
 void VideoSetDevice(int objc, Tcl_Obj* const objv[]);
 void VideoEnumerate(int objc, Tcl_Obj* const objv[]);
+void VideoOpenPreview(int objc, Tcl_Obj* const objv[]);
+void VideoClosePreview(const std::string& name);
 void VideoClosePeer(Peer* peer);
+// Drops the shared camera; before the backend's threads go.
+void VideoCloseAll();
 // Frames published into this peer's preview and incoming streams, for tests.
 void VideoStreamCounts(Peer* peer, uint64_t* preview, uint64_t* incoming);
+// The shared camera, for tests: open now, times opened, holders, preview frames.
+void VideoCameraState(int* open, int* opens, int* users, uint64_t* preview);
 
 }  // namespace tackywebrtc
 
