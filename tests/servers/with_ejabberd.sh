@@ -172,9 +172,23 @@ modules:
   mod_carboncopy: {}
   mod_disco: {}
   mod_http_api: {}
+  # MUC/Sub (urn:xmpp:mucsub:0, test_mucsub.tcl) puts a subscribed room's
+  # messages in the subscriber's own archive. default: always archives
+  # every message a user receives, the mucsub-wrapped room message among
+  # them, so a subscriber that was offline reads what it missed from its
+  # own archive. user_mucsub_from_muc_archive: false (ejabberd's default,
+  # named so the choice is visible) stores a copy per subscriber at the
+  # time the room sends it, rather than synthesising the subscriber's
+  # mucsub results from the room archive at query time.
+  # archive_muc_as_mucsub: false (the default, 25.10+) keeps a joined
+  # subscriber's live groupchat out of its own archive: while joined the
+  # room's archive is the record, and the user archive holds only what
+  # came as mucsub events.
   mod_mam:
     db_type: sql
     default: always
+    user_mucsub_from_muc_archive: false
+    archive_muc_as_mucsub: false
   mod_muc:
     host: "conference.@HOST@"
     access:
@@ -184,10 +198,16 @@ modules:
     access_admin: admin
     access_mam:
       - allow
+    # allow_subscription turns MUC/Sub on in every room created with the
+    # default options: the room lists urn:xmpp:mucsub:0 in its disco#info
+    # and accepts <subscribe/>. It is a room option, not a mod_muc one
+    # (26.09's mod_muc refuses an unknown top-level key), so it lives here;
+    # the service itself always advertises the feature.
     default_room_options:
       mam: true
       public: true
       persistent: false
+      allow_subscription: true
   mod_ping: {}
   mod_private: {}
   # XEP-0357 (ROADMAP-another-tacky.md #13): a real server to confirm

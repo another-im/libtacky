@@ -1,0 +1,240 @@
+# ejabberd's MUC/Sub (urn:xmpp:mucsub:0) at the message module: a room we
+# are subscribed to and not joined. Its messages come unwrapped from the
+# mucsub module (OnSubscribedRoomMessage) and are the room's messages as a
+# joined room's live ones are; a send goes out at once and the service's
+# echo confirms it; the copies the service archives under our own JID land
+# in the room's chat. The mucsub module itself is faked (mock_conn.tcl's
+# mockmucsub): only what it answers matters here.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+
+set acc user@test.example.com
+set room room@muc.example.com
+
+set sub_common [tacky_env -mock conn -account $acc \
+    -extra-setup {mockmucsub::install; mockmucsub::subscribe room@muc.example.com me} \
+    -extra-cleanup {mockmucsub::uninstall}]
+
+# The room's message as the mucsub module hands it over: from room/$nick,
+# with the room's stanza-id $sid, and -origin / -occ / -replace when given.
+proc sub_msg {nick body sid args} {
+    array set o {-origin "" -occ "" -replace "" -id ""}
+    array set o $args
+    set attrs [list -type groupchat -from $::room/$nick -to $::acc/res]
+    if {$o(-id) ne ""} { lappend attrs -id $o(-id) }
+    j message {*}$attrs {
+        j body -body $body
+        if {$sid ne ""} { j stanza-id -ns urn:xmpp:sid:0 -id $sid -by $::room }
+        if {$o(-origin) ne ""} { j origin-id -ns urn:xmpp:sid:0 -id $o(-origin) }
+        if {$o(-occ) ne ""} { j occupant-id -ns urn:xmpp:occupant-id:0 -id $o(-occ) }
+        if {$o(-replace) ne ""} { j replace -ns urn:xmpp:message-correct:0 -id $o(-replace) }
+    }
+}
+
+proc sub_deliver {stanza} {
+    $::_client message OnSubscribedRoomMessage $::room $stanza
+}
+
+proc sub_rows {chat} {
+    dict get [$::_client message messagestore get latest $chat] messages
+}
+
+proc sub_ready {} {
+    $::_client conn configure -bound-jid user@test.example.com/res
+    $::_client conn fire_ready 0
+}
+
+# The MAM query written to $to ("" for our own archive), the last one.
+proc sub_mam_iq {{to ""}} {
+    set found ""
+    foreach st [$::_client conn get_written] {
+        if {[xsearch $st query -ns urn:xmpp:mam:2] ne "" && [xsearch $st -get @to] eq $to} {
+            set found $st
+        }
+    }
+    return $found
+}
+
+# Answer MAM query $iq with $msgNodes (each wrapped in a result with its
+# archive id), complete.
+proc sub_mam_answer {iq results} {
+    set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+    set to [xsearch $iq -get @to]
+    set archive [expr {$to ne "" ? $to : $::acc}]
+    foreach {id msgNode} $results {
+        $::_client mam onResultMessage [j message -from $archive {
+            j result -ns urn:xmpp:mam:2 -id $id -queryid $qid {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j delay -ns urn:xmpp:delay -stamp 2026-10-01T10:00:00Z
+                    j #as-is $msgNode
+                }
+            }
+        }]
+    }
+    set fin [list -type result -id [dict get $iq attrs id]]
+    if {$to ne ""} { lappend fin -from $to }
+    $::_client iq feed [j iq {*}$fin {
+        j fin -ns urn:xmpp:mam:2 -complete true {
+            j set -ns http://jabber.org/protocol/rsm
+        }
+    }]
+}
+
+# The groupchat stanzas written to the room.
+proc sub_sent {} {
+    set out {}
+    foreach st [$::_client conn get_written] {
+        if {[dict get $st tag] eq "message" && [xsearch $st -get @to] eq $::room
+                && [xsearch $st -get @type] eq "groupchat"} {
+            lappend out $st
+        }
+    }
+    return $out
+}
+
+test message-mucsub-message-is-stored-and-told-as-a-live-room-message \
+    {a subscribed room's message from the mucsub module is stored in room?join with the room's stanza-id and told as <New>, without a join} \
+    {*}$sub_common -body {
+        set ::news {}
+        tacky listen message <New> {apply {{ev} {
+            lappend ::news [dict get $ev -jid] [dict get [dict get $ev -message] content body]
+        }}}
+        sub_deliver [sub_msg alice "hello subscribers" s1]
+        set row [lindex [sub_rows $::room?join] 0]
+        list [$::_client muc is_joined -jid $::room] $::news \
+            [dict get $row server_id] [dict get $row is_outgoing] \
+            [llength [sub_rows $::room]] [llength [sub_rows $::room/alice]]
+    } -result {0 {room@muc.example.com?join {hello subscribers}} s1 0 0 0}
+
+test message-mucsub-message-from-another-room-is-dropped \
+    {an inner message whose sender is not the subscribed room is not stored} \
+    {*}$sub_common -body {
+        $::_client message OnSubscribedRoomMessage $::room [j message -type groupchat \
+            -from other@muc.example.com/alice { j body -body "not yours" }]
+        list [llength [sub_rows $::room?join]] [llength [sub_rows other@muc.example.com?join]]
+    } -result {0 0}
+
+test message-mucsub-same-message-live-archived-and-subscribed-is-stored-once \
+    {one room message arriving through mucsub, our own archive and the joined room's live replay is one row} \
+    {*}$sub_common -body {
+        sub_ready
+        sub_deliver [sub_msg alice "only once" r1 -origin a-1]
+        # Our archive's copy: its own id u1, the room's stanza-id inside.
+        sub_mam_answer [sub_mam_iq] [list u1 [sub_msg alice "only once" r1 -origin a-1]]
+        # Joined later, the room replays it live.
+        $::_client muc join -jid $::room -nick me
+        $::_client conn feed [j presence -from $::room/me {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation member
+                j status -code 110
+            }
+        }]
+        $::_client conn feed [sub_msg alice "only once" r1 -origin a-1]
+        list [llength [sub_rows $::room?join]] [llength [sub_rows $::room/alice]] \
+            [llength [sub_rows $::room]]
+    } -result {1 0 0}
+
+test message-mucsub-send-goes-out-at-once-and-the-echo-confirms-it \
+    {a send to a subscribed unjoined room is written to the room at once, and its echo through mucsub confirms the row} \
+    {*}$sub_common -body {
+        set ::conf {}
+        tacky listen message <Confirmed> {apply {{ev} { lappend ::conf [dict get $ev -jid] }}}
+        $::_client message send -chat $::room?join -body "from outside"
+        set sent [lindex [sub_sent] end]
+        set oid [xsearch $sent origin-id -ns urn:xmpp:sid:0 -get @id]
+        set before [dict get [lindex [sub_rows $::room?join] 0] server_status]
+        # The service's echo; the nick alone would not do (another may hold it).
+        sub_deliver [sub_msg someone "from outside" s9 -origin $oid -id $oid]
+        set row [lindex [sub_rows $::room?join] 0]
+        list [llength [sub_sent]] $before [dict get $row server_status] \
+            [dict get $row server_id] [llength [sub_rows $::room?join]] $::conf
+    } -result {1 pending {} s9 1 room@muc.example.com?join}
+
+test message-mucsub-pending-send-is-retried-after-the-catch-up-without-a-join \
+    {a send to a subscribed room still pending at the next connect goes out again after the catch-up, not at a join} \
+    {*}$sub_common -body {
+        sub_ready
+        sub_mam_answer [sub_mam_iq] {}
+        $::_client message send -chat $::room?join -body "again"
+        # A fresh stream: the archive did not have it, so it is sent again.
+        sub_ready
+        sub_mam_answer [sub_mam_iq] {}
+        llength [sub_sent]
+    } -result {2}
+
+test message-mucsub-user-archive-copy-lands-in-the-room-chat \
+    {a subscribed room's message in our own archive is filed in room?join under the room's stanza-id} \
+    {*}$sub_common -body {
+        sub_ready
+        sub_mam_answer [sub_mam_iq] [list u7 [sub_msg alice "archived for me" r7]]
+        set row [lindex [sub_rows $::room?join] 0]
+        list [dict get $row content body] [dict get $row server_id] \
+            [llength [sub_rows $::room/alice]] [llength [sub_rows $::room]]
+    } -result {{archived for me} r7 0 0}
+
+# The event as ejabberd archives it under our JID: the room's pubsub#event
+# wrapper, from its bare JID and with no type, round the groupchat.
+proc sub_archived_event {inner} {
+    j message -from $::room -to $::acc {
+        j event -ns http://jabber.org/protocol/pubsub#event {
+            j items -node urn:xmpp:mucsub:nodes:messages {
+                j item -id [xsearch $inner stanza-id -get @id] {
+                    j #as-is $inner
+                }
+            }
+        }
+    }
+}
+
+test message-mucsub-archived-event-wrapper-lands-once-in-the-room-chat \
+    {a mucsub event our archive keeps whole is unwrapped into room?join under the room's stanza-id, and the live event after it is the same row} \
+    {*}$sub_common -body {
+        sub_ready
+        sub_mam_answer [sub_mam_iq] [list u8 [sub_archived_event [sub_msg alice "while away" r8 -origin a-8]]]
+        set first [llength [sub_rows $::room?join]]
+        sub_deliver [sub_msg alice "while away" r8 -origin a-8]
+        set row [lindex [sub_rows $::room?join] 0]
+        list $first [llength [sub_rows $::room?join]] [dict get $row server_id] \
+            [llength [sub_rows $::room]]
+    } -result {1 1 r8 0}
+
+test message-mucsub-archived-event-of-an-unsubscribed-room-is-not-unwrapped \
+    {a mucsub wrapper in our archive from a room we are not subscribed to files nothing in the room chat} \
+    {*}$sub_common -body {
+        mockmucsub::subscribe $::room ""
+        sub_ready
+        sub_mam_answer [sub_mam_iq] [list u8 [sub_archived_event [sub_msg alice "while away" r8]]]
+        llength [sub_rows $::room?join]
+    } -result {0}
+
+test message-mucsub-correction-edits-the-message-it-corrects \
+    {in a subscribed room that vouches for occupant ids, a correction through mucsub edits its author's message} \
+    {*}$sub_common -body {
+        # The room's disco#info, asked on its first event.
+        $::_client muc SubRoom $::room
+        foreach st [$::_client conn get_written] {
+            if {[xsearch $st -get @to] eq $::room
+                    && [xsearch $st query -ns http://jabber.org/protocol/disco#info] ne ""} {
+                set q $st
+            }
+        }
+        $::_client conn feed [j iq -type result -from $::room -id [xsearch $q -get @id] {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category conference -type text
+                j feature -var urn:xmpp:occupant-id:0
+                j feature -var urn:xmpp:sid:0
+            }
+        }]
+        sub_deliver [sub_msg alice "helo" s1 -origin a-1 -occ occ-a]
+        sub_deliver [sub_msg alice "hello" s2 -origin a-2 -occ occ-a -replace a-1]
+        set rows [sub_rows $::room?join]
+        list [llength $rows] [lmap r $rows { dict get $r content body }]
+    } -result {1 hello}
+
+test message-mucsub-a-decline-is-no-stranger-when-subscribed \
+    {the stranger rule lets a subscribed room through as it does a joined one} \
+    {*}$sub_common -body {
+        tacky setting set -key messages_from_strangers -value 0
+        $::_client message StrangerBlocked $::room [j message -type groupchat -from $::room/alice]
+    } -result {0}

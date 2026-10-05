@@ -392,3 +392,73 @@ proc mockconn::uninstall {} {
     rename ::conn__real ::conn
     set Installed 0
 }
+
+# A fake of the mucsub module (ejabberd's MUC/Sub), for the suites that test
+# what message, muc and chatlist do with a subscription: taco_muc asks the
+# module through one door (its Mucsub method), and while the fake is on that
+# door answers from mockmucsub::State instead of the client's module:
+#   rooms   room bare JID -> the nick we subscribed with
+#   gone    the OnRoomGone calls, as {room reason} in order
+# mockmucsub::install turns it on with no subscription (after the taco
+# package is loaded: it redefines a taco_muc method), uninstall off; the
+# door then goes to the client's own module, as it does unfaked.
+namespace eval mockmucsub {
+    variable Active 0
+    variable Defined 0
+    variable State {}
+}
+
+proc mockmucsub::install {} {
+    variable Active
+    variable Defined
+    variable State
+    set State [dict create rooms {} gone {}]
+    set Active 1
+    if {$Defined} return
+    snit::method ::taco_muc Mucsub {args} {
+        if {!$::mockmucsub::Active} { return [$client mucsub {*}$args] }
+        mockmucsub::Answer {*}$args
+    }
+    set Defined 1
+}
+
+proc mockmucsub::uninstall {} {
+    variable Active
+    set Active 0
+}
+
+# Subscribe to $room as $nick (or drop the subscription with nick "").
+proc mockmucsub::subscribe {room {nick me}} {
+    variable State
+    if {$nick eq ""} {
+        dict unset State rooms $room
+    } else {
+        dict set State rooms $room $nick
+    }
+}
+
+# The OnRoomGone calls so far.
+proc mockmucsub::gone {} {
+    variable State
+    dict get $State gone
+}
+
+proc mockmucsub::Answer {verb args} {
+    variable State
+    set rooms [dict get $State rooms]
+    switch -- $verb {
+        subscribed {
+            return [dict exists $rooms [jid norm [dict get $args -jid]]]
+        }
+        nick {
+            set room [jid norm [dict get $args -jid]]
+            return [expr {[dict exists $rooms $room] ? [dict get $rooms $room] : ""}]
+        }
+        rooms { return [dict keys $rooms] }
+        OnRoomGone {
+            dict lappend State gone $args
+            return
+        }
+    }
+    error "mock mucsub: no method $verb"
+}

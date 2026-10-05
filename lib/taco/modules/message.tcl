@@ -766,9 +766,13 @@ snit::type taco_message {
         set perChatMax [dict create]
         # Per 1:1 chat, the newest message of ours the page held.
         set perChatOwnMax [dict create]
+        # The subscribed rooms' chats the page brought messages for
+        # (MUC/Sub): told their tail, never swept or bracketed, as below.
+        set roomCopies [dict create]
 
         foreach resultNode [dict get $mamResult messages] {
             set ownRow 0
+            set roomCopy 0
             if {$fixedChatJid ne ""} {
                 set chatJid $fixedChatJid
             } else {
@@ -806,9 +810,30 @@ snit::type taco_message {
                         set chatJid $inviteChat
                     }
                 }
+                # MUC/Sub: the service archives a subscribed room's messages
+                # under our JID too, so this archive holds them beside the
+                # 1:1 ones (https://docs.ejabberd.im/developer/xmpp-clients-bots/extensions/muc-sub/).
+                # A groupchat from such a room (or ours to it) is filed in
+                # the room's chat, as the room's own archive would file it.
+                # ejabberd keeps the event itself there: the room's
+                # pubsub#event wrapper, from its bare JID, round the
+                # groupchat (MucsubArchived), filed as the groupchat is.
+                if {[$self MucsubArchived $msgNode] ne ""} {
+                    set chatJid [jid norm [xsearch $msgNode -get @from]]?join
+                    set roomCopy 1
+                } elseif {[xsearch $msgNode -get @type] eq "groupchat"} {
+                    set peer [xsearch $msgNode -get [expr {$ownRow ? "@to" : "@from"}]]
+                    if {[jid valid $peer]} {
+                        set room [jid norm [jid bare $peer]]
+                        if {[catch {$client muc Subscribed $room} sub] == 0 && $sub} {
+                            set chatJid ${room}?join
+                            set roomCopy 1
+                        }
+                    }
+                }
             }
 
-            set r [$self ParseResultNode $resultNode $chatJid]
+            set r [$self ParseResultNode $resultNode $chatJid $roomCopy]
             set verdict [dict get $r verdict]
             if {[dict exists $r timestamp]} {
                 set rts [dict get $r timestamp]
@@ -823,13 +848,20 @@ snit::type taco_message {
             if {$verdict eq "drop"} continue
 
             set msgTs [dict get $r timestamp]
-            if {![dict exists $perChatMin $chatJid]
-                || $msgTs < [dict get $perChatMin $chatJid]} {
-                dict set perChatMin $chatJid $msgTs
-            }
-            if {![dict exists $perChatMax $chatJid]
-                || $msgTs > [dict get $perChatMax $chatJid]} {
-                dict set perChatMax $chatJid $msgTs
+            # Our archive holds a room's messages only while we were not
+            # joined to it, so it speaks for no span of the room's chat: a
+            # copy neither sweeps the chat's holes nor places one.
+            if {$roomCopy} {
+                dict set roomCopies $chatJid 1
+            } else {
+                if {![dict exists $perChatMin $chatJid]
+                    || $msgTs < [dict get $perChatMin $chatJid]} {
+                    dict set perChatMin $chatJid $msgTs
+                }
+                if {![dict exists $perChatMax $chatJid]
+                    || $msgTs > [dict get $perChatMax $chatJid]} {
+                    dict set perChatMax $chatJid $msgTs
+                }
             }
             if {$ownRow && (![dict exists $perChatOwnMax $chatJid]
                 || $msgTs > [dict get $perChatOwnMax $chatJid])} {
@@ -873,7 +905,7 @@ snit::type taco_message {
         }
         $self ResolvePendingMds
 
-        dict for {jid _} $perChatMax {
+        dict for {jid _} [dict merge $perChatMax $roomCopies] {
             $self EmitTail $jid
         }
         return [list $perChatCount $archiveFloor $perChatMin]
@@ -979,10 +1011,12 @@ snit::type taco_message {
         return $bare
     }
 
-    # A room this client is in or joining, or has bookmarked.
+    # A room this client is in or joining, has bookmarked, or is subscribed
+    # to (MUC/Sub, muc.tcl).
     method IsKnownRoom {bare} {
         if {[catch {$client muc IsKnown $bare} known] == 0 && $known} { return 1 }
         if {[catch {$client bookmarks Row $bare} bm] == 0 && $bm ne ""} { return 1 }
+        if {[catch {$client muc Subscribed $bare} sub] == 0 && $sub} { return 1 }
         return 0
     }
 
@@ -1001,6 +1035,8 @@ snit::type taco_message {
         # A server or a component (a gateway, a MUC service) has no node.
         if {[string first @ $fromBare] < 0} { return 0 }
         if {[catch {$client muc is_joined -jid $fromBare} joined] == 0 && $joined} { return 0 }
+        # A room we are subscribed to (MUC/Sub) is as much ours as a joined one.
+        if {[catch {$client muc Subscribed $fromBare} sub] == 0 && $sub} { return 0 }
         if {[$client roster subscription -jid $fromBare] in {to from both}} { return 0 }
         return 1
     }
@@ -1240,8 +1276,9 @@ snit::type taco_message {
     # MUC module (groupchat with room@muc?join, PMs with room@muc/nick).
     # Builds the {serverId ownId originId} triple off the stanza (live
     # messages carry their own stanza-id; an own echo's @id is passed
-    # explicitly via isOwn) then funnels into the shared Classify core.
-    method ingestLive {chatJid stanza {isOwn 0}} {
+    # explicitly via isOwn, or $ownId when the caller knows it otherwise)
+    # then funnels into the shared Classify core.
+    method ingestLive {chatJid stanza {isOwn 0} {ownId ""}} {
         # XEP-0085: a peer's or an occupant's state, beside a body or alone;
         # ours (an echo, a carbon) says nothing we do not know.
         if {!$isOwn} {
@@ -1255,7 +1292,8 @@ snit::type taco_message {
         set ts [$self LiveStamp $chatJid $stanza]
         set idArgs {}
         if {$isOwn} {
-            set idArgs [list -own_id [xsearch $stanza -get @id]]
+            if {$ownId eq ""} { set ownId [xsearch $stanza -get @id] }
+            set idArgs [list -own_id $ownId]
         }
         set ids [$self ExtractEnvelopeIds $stanza $chatJid {*}$idArgs]
         set verdict [$self Classify $chatJid $stanza $ts $ids]
@@ -1265,6 +1303,77 @@ snit::type taco_message {
         # write, and any sender's would otherwise silence its own ring.
         dict set verdict delayed [expr {$trusted ne ""}]
         $self DispatchLive $chatJid $verdict
+    }
+
+    # MUC/Sub (ejabberd, urn:xmpp:mucsub:0): a message of a room we are
+    # subscribed to, unwrapped by the mucsub module from the room's event
+    # (https://docs.ejabberd.im/developer/xmpp-clients-bots/extensions/muc-sub/).
+    # $stanza is the room's <message type='groupchat' from='room/nick'/>.
+    # It is the room's message as a joined room's live one is: the same
+    # chat (room?join), the same row, the same events, the same patches,
+    # decrypted the same way, deduplicated on the room's stanza-id against
+    # the live copy and both archives' -- only our presence in the room is
+    # missing, so what is ours is told by our send's origin-id (SubscribedOwnId).
+    # A room we are joined to meanwhile sends its live traffic, and a copy
+    # that still comes this way goes the live way.
+    method OnSubscribedRoomMessage {room stanza} {
+        if {[catch {jid norm [jid bare $room]} room]} return
+        set from [xsearch $stanza -get @from]
+        if {![jid valid $from] || [jid norm [jid bare $from]] ne $room} {
+            jlog debug "mucsub message of $room from \"$from\" dropped"
+            return
+        }
+        if {[xsearch $stanza -get @type] ne "groupchat"} return
+        set nick [jid resource $from]
+        if {[catch {$client muc is_joined -jid $room} joined] == 0 && $joined} {
+            $client muc OnGroupchatMessage $room $nick $stanza
+            return
+        }
+        # A subject-only message is the subject node's news.
+        if {[llength [xsearch $stanza subject]] > 0 && [xsearch $stanza body -get body] eq ""} {
+            $client muc OnSubscribedSubject $room $stanza
+            return
+        }
+        # What the room vouches for (occupant ids, stanza-ids) is asked of
+        # it once, as a join asks it.
+        catch {$client muc SubRoom $room}
+        set stanza [$client omemo decryptRoomMessage $room $stanza]
+        if {$stanza eq ""} return
+        set ownId [$self SubscribedOwnId $room $stanza]
+        $self ingestLive ${room}?join $stanza [expr {$ownId ne ""}] $ownId
+    }
+
+    # The own id of a subscribed room's message when it is ours, else "".
+    # Ours is what carries the origin-id of a send of ours in the room's
+    # chat (the service's echo of it: muc.tcl learns our occupant id off the
+    # one that confirms the send), what carries our occupant id where the room vouches for
+    # them, or, in a room that stamps none, what comes from the nick we
+    # subscribed with, which the service holds for us as a joined room does
+    # an occupant's.
+    method SubscribedOwnId {room stanza} {
+        set chatJid ${room}?join
+        set originId [xsearch $stanza origin-id -ns urn:xmpp:sid:0 -get @id]
+        if {$originId ne ""} {
+            set row [$messagestore rowByOwnId $chatJid $originId]
+            if {$row ne ""} {
+                if {[dict get $row server_status] eq "pending"} {
+                    catch {$client muc NoteSubscribedOccupantId $room [$self OccupantIdOf $stanza]}
+                }
+                return $originId
+            }
+        }
+        set id [xsearch $stanza -get @id]
+        if {$id eq ""} { set id $originId }
+        set occ [$self OccupantIdOf $stanza]
+        if {$occ ne ""} {
+            set myOcc [$self MyOccupantIdFor $room]
+            return [expr {$myOcc ne "" && $occ eq $myOcc ? $id : ""}]
+        }
+        set myNick [$self MyNickFor $room]
+        if {$myNick ne "" && [jid resource [xsearch $stanza -get @from]] eq $myNick} {
+            return $id
+        }
+        return ""
     }
 
     # The row time of a live stanza: its XEP-0203 <delay/> only when the
@@ -3045,9 +3154,12 @@ snit::type taco_message {
             # room already joined (it joined before the catch-up settled)
             # takes them now; any other is marked, and its <Joined> reads
             # what is still pending then (OnMucJoined).
+            # A room we are subscribed to (MUC/Sub) takes a subscriber's
+            # groupchat unjoined, and is sent to now as a joined one is.
             if {[string match {*\?join} $chatJid]} {
                 regsub {\?join$} $chatJid {} roomJid
-                if {[catch {$client muc is_joined -jid $roomJid} joined] == 0 && $joined} {
+                if {([catch {$client muc is_joined -jid $roomJid} joined] == 0 && $joined)
+                        || ([catch {$client muc Subscribed $roomJid} sub] == 0 && $sub)} {
                     $self RetrySend $msg
                 } else {
                     set PendingRetry($roomJid) 1
@@ -4958,7 +5070,11 @@ snit::type taco_message {
 
     # MAM preamble: pull the envelope (archive id, server stamp, ids) off one
     # <result>/<forwarded> wrapper, then hand to the shared Classify core.
-    method ParseResultNode {resultNode chatJid} {
+    # $roomCopy 1: a subscribed room's message in our own archive (MUC/Sub,
+    # CatchupPage), keyed by the room's stanza-id in it, as the room's
+    # archive and its live copy are -- our archive's id is no cursor into
+    # the room's -- and ours as SubscribedOwnId tells.
+    method ParseResultNode {resultNode chatJid {roomCopy 0}} {
         set serverId [xsearch $resultNode -get @id]
         set fwdNode [lindex [xsearch $resultNode forwarded -ns urn:xmpp:forward:0] 0]
         set ts [ParseTimestamp \
@@ -4971,8 +5087,41 @@ snit::type taco_message {
                 -stanza $resultNode
             return [dict create verdict drop timestamp $ts]
         }
-        set ids [$self ExtractEnvelopeIds $msgNode $chatJid -server_id $serverId]
+        if {$roomCopy} {
+            set inner [$self MucsubArchived $msgNode]
+            if {$inner ne ""} { set msgNode $inner }
+            set idArgs {}
+            set from [xsearch $msgNode -get @from]
+            if {![jid valid $from] || [jid bare $from] ne [jid bare [$client cget -jid]]} {
+                set ownId [$self SubscribedOwnId [regsub {\?join$} $chatJid {}] $msgNode]
+                if {$ownId ne ""} { set idArgs [list -own_id $ownId] }
+            }
+            set ids [$self ExtractEnvelopeIds $msgNode $chatJid {*}$idArgs]
+        } else {
+            set ids [$self ExtractEnvelopeIds $msgNode $chatJid -server_id $serverId]
+        }
         return [$self Classify $chatJid $msgNode $ts $ids]
+    }
+
+    # A MUC/Sub messages-node event as ejabberd archives it under the
+    # subscriber's JID: <message from='room'><event xmlns=pubsub#event>
+    # <items node='urn:xmpp:mucsub:nodes:messages'><item><message
+    # type='groupchat' from='room/nick'/>. The inner groupchat when the
+    # wrapper is that, comes from the bare JID of a room we are subscribed
+    # to, and the inner one is from that room or an occupant of it; else "".
+    method MucsubArchived {msgNode} {
+        set from [xsearch $msgNode -get @from]
+        if {![jid valid $from] || [jid resource $from] ne ""} { return "" }
+        set items [lindex [xsearch $msgNode event -ns http://jabber.org/protocol/pubsub#event \
+            items @node urn:xmpp:mucsub:nodes:messages] 0]
+        if {$items eq ""} { return "" }
+        set room [jid norm $from]
+        if {[catch {$client muc Subscribed $room} sub] || !$sub} { return "" }
+        set inner [$client ingressAddresses [lindex [xsearch $items item message] 0]]
+        if {$inner eq "" || [xsearch $inner -get @type] ne "groupchat"} { return "" }
+        set innerFrom [xsearch $inner -get @from]
+        if {![jid valid $innerFrom] || [jid norm [jid bare $innerFrom]] ne $room} { return "" }
+        return $inner
     }
 
     # The single ingestion core, shared by the live path (ingestLive) and

@@ -1,11 +1,13 @@
 # taco_chatlist - one flat list of chat entries (roster + bookmarks + chats).
 #
-# The list is the union of roster contacts, bookmarked rooms, and any chat
-# with message history. Each entry is keyed by its chat JID and carries a
-# `source`:
+# The list is the union of roster contacts, bookmarked rooms, rooms we are
+# subscribed to (ejabberd's MUC/Sub: their messages come without a join),
+# and any chat with message history. Each entry is keyed by its chat JID
+# and carries a `source`:
 #   roster     - a roster contact (bare JID)
 #   bookmarks  - a bookmarked room (room@muc?join)
-#   free       - has chat history but is in neither roster nor bookmarks
+#   free       - has chat history, or is a subscribed room, but is in
+#                neither roster nor bookmarks
 #
 # Every jid is a chat JID, opened verbatim: bare = 1:1, room@muc?join = group
 # chat, room@muc/nick = MUC PM. The ?join suffix is the tell for group vs 1:1.
@@ -103,6 +105,9 @@ snit::type taco_chatlist {
         # one re-emit per chat the walk brought anything for
         # (CHAOS-FINDINGS.md §3).
         $client bus subscribe $self message:<CatchupDone> [mymethod OnCatchupDone]
+        # A room subscribed to or unsubscribed from (MUC/Sub): bus only,
+        # -jid the room's bare JID.
+        $client bus subscribe $self mucsub:<Changed> [mymethod OnRoomState]
     }
 
     # bare JID -> the callable and the presence last put in an entry, to
@@ -141,6 +146,13 @@ snit::type taco_chatlist {
         dict for {chatJid tail} $tails {
             if {[dict exists $seen $chatJid]} continue
             lappend entries [$self MakeEntry $chatJid free {} $tail \
+                [$self Tally $tallies $chatJid] $pins $closed]
+            dict set seen $chatJid 1
+        }
+        foreach room [$client muc SubscribedRooms] {
+            set chatJid $room?join
+            if {[dict exists $seen $chatJid]} continue
+            lappend entries [$self MakeEntry $chatJid free {} "" \
                 [$self Tally $tallies $chatJid] $pins $closed]
             dict set seen $chatJid 1
         }
@@ -282,7 +294,7 @@ snit::type taco_chatlist {
                 return [$self MakeEntry $chatJid roster $r $tail $tally $pins $closed]
             }
         }
-        if {$tail ne ""} {
+        if {$tail ne "" || ($isRoom && [$client muc Subscribed $bare])} {
             return [$self MakeEntry $chatJid free {} $tail $tally $pins $closed]
         }
         return ""

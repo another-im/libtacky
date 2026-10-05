@@ -3654,3 +3654,174 @@ test muc-set-avatar-refuses-what-is-no-image {set_avatar with a type that is no 
             [catch {c muc set_avatar -jid room@muc.example.com -data [string repeat x 1048577]}] \
             [llength [c.conn get_written]]
     } -result {1 1 0}
+
+# -- MUC/Sub: a room we are subscribed to and not joined ----------------------
+# ejabberd's MUC/Sub (urn:xmpp:mucsub:0): the mucsub module unwraps the
+# room's subject, config and presence/affiliations events and hands them to
+# the OnSubscribed* hooks; what puts us out of the room for good is told
+# back to it (OnRoomGone). The module is faked (mock_conn.tcl's mockmucsub).
+
+set mucsub_common [tacky_env -mock conn -taco-client {
+    -host test.example.com -port 5222
+    -username user -password pass -resource res
+} -extra-setup {mockmucsub::install; mockmucsub::subscribe room@muc.example.com me} \
+  -extra-cleanup {mockmucsub::uninstall}]
+
+# An inner presence of the presence/affiliations nodes: from $from, with
+# one muc#user item of $itemAttrs and the status $codes.
+proc mucsub_presence {from itemAttrs {codes {}} {type ""}} {
+    set attrs [list -from $from]
+    if {$type ne ""} { lappend attrs -type $type }
+    j presence {*}$attrs {
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item {*}$itemAttrs
+            foreach c $codes { j status -code $c }
+        }
+    }
+}
+
+proc mucsub_events {name} {
+    set ::mucsub_got {}
+    tacky listen muc $name {apply {{ev} { lappend ::mucsub_got $ev }}}
+}
+
+test muc-mucsub-subject-is-kept-and-told \
+    {a subscribed room's subject event sets the room's subject and is told as <Subject>, without a join} \
+    {*}$mucsub_common -body {
+        mucsub_events <Subject>
+        c muc OnSubscribedSubject room@muc.example.com [j message -type groupchat \
+            -from room@muc.example.com/alice { j subject -body "Today: mucsub" }]
+        list [c muc is_joined -jid room@muc.example.com] \
+            [c muc get_subject -jid room@muc.example.com] \
+            [dict get [lindex $::mucsub_got 0] -nick] [dict get [lindex $::mucsub_got 0] -subject]
+    } -result {0 {Today: mucsub} alice {Today: mucsub}}
+
+test muc-mucsub-subject-from-another-room-is-dropped \
+    {a subject event whose inner sender is not the room changes nothing} \
+    {*}$mucsub_common -body {
+        c muc OnSubscribedSubject room@muc.example.com [j message -type groupchat \
+            -from mallory@evil.example/x { j subject -body "forged" }]
+        c muc get_subject -jid room@muc.example.com
+    } -result {}
+
+test muc-mucsub-affiliation-change-is-told \
+    {the affiliations node naming someone's new affiliation is told as <AffiliationChanged>} \
+    {*}$mucsub_common -body {
+        mucsub_events <AffiliationChanged>
+        c muc OnSubscribedPresence room@muc.example.com \
+            [mucsub_presence room@muc.example.com {-jid bob@example.com -affiliation admin}]
+        set e [lindex $::mucsub_got 0]
+        list [dict get $e -target] [dict get $e -affiliation]
+    } -result {bob@example.com admin}
+
+test muc-mucsub-occupant-presence-fills-the-occupants \
+    {an occupant's presence event puts it among the subscribed room's occupants, and its unavailable one takes it out} \
+    {*}$mucsub_common -body {
+        c muc OnSubscribedPresence room@muc.example.com \
+            [mucsub_presence room@muc.example.com/alice {-role participant -affiliation member}]
+        set in [lmap o [c muc occupants -jid room@muc.example.com] { dict get $o nick }]
+        c muc OnSubscribedPresence room@muc.example.com \
+            [mucsub_presence room@muc.example.com/alice {-role none -affiliation member} {} unavailable]
+        list $in [c muc occupants -jid room@muc.example.com]
+    } -result {alice {}}
+
+test muc-mucsub-our-ban-is-told-to-mucsub \
+    {our JID made outcast in a subscribed room is told as <Banned> and OnRoomGone banned} \
+    {*}$mucsub_common -body {
+        mucsub_events <Banned>
+        c muc OnSubscribedPresence room@muc.example.com \
+            [mucsub_presence room@muc.example.com {-jid user@test.example.com -affiliation outcast}]
+        list [llength $::mucsub_got] [mockmucsub::gone]
+    } -result {1 {{room@muc.example.com banned}}}
+
+test muc-mucsub-our-kick-is-told-to-mucsub \
+    {a 307 with 110 through the presence node is told as <Kicked> and OnRoomGone kicked} \
+    {*}$mucsub_common -body {
+        mucsub_events <Kicked>
+        c muc OnSubscribedPresence room@muc.example.com \
+            [mucsub_presence room@muc.example.com/me {-role none -affiliation none} {110 307} unavailable]
+        list [llength $::mucsub_got] [mockmucsub::gone]
+    } -result {1 {{room@muc.example.com kicked}}}
+
+test muc-mucsub-someone-elses-kick-under-our-nick-is-not-ours \
+    {a kick of whoever holds our nick, naming no JID of ours and no 110, leaves the subscription alone} \
+    {*}$mucsub_common -body {
+        c muc OnSubscribedPresence room@muc.example.com \
+            [mucsub_presence room@muc.example.com/me {-role none -affiliation none} {307} unavailable]
+        mockmucsub::gone
+    } -result {}
+
+test muc-mucsub-room-destroyed-is-told-to-mucsub \
+    {a <destroy/> through the presence node is told as <Destroyed> and OnRoomGone destroyed} \
+    {*}$mucsub_common -body {
+        mucsub_events <Destroyed>
+        c muc OnSubscribedPresence room@muc.example.com [j presence \
+            -from room@muc.example.com/me -type unavailable {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -affiliation none -role none
+                j destroy -jid new@muc.example.com { j reason -body "moved" }
+            }
+        }]
+        set e [lindex $::mucsub_got 0]
+        list [dict get $e -altRoom] [dict get $e -reason] [mockmucsub::gone]
+    } -result {new@muc.example.com moved {{room@muc.example.com destroyed}}}
+
+test muc-mucsub-joined-room-destroyed-live-is-told-to-mucsub \
+    {a joined room's live destruction is told to the mucsub module when we are subscribed} \
+    {*}$mucsub_common -body {
+        muc_join room@muc.example.com me
+        c.conn feed [j presence -from room@muc.example.com/me -type unavailable {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -affiliation none -role none
+                j destroy
+                j status -code 110
+            }
+        }]
+        mockmucsub::gone
+    } -result {{room@muc.example.com destroyed}}
+
+test muc-mucsub-joined-room-ban-live-is-told-to-mucsub \
+    {our live ban from a joined room we are subscribed to is told as OnRoomGone banned} \
+    {*}$mucsub_common -body {
+        muc_join room@muc.example.com me
+        c.conn feed [muc_presence from room@muc.example.com/me type unavailable \
+            role none affiliation outcast codes {301}]
+        mockmucsub::gone
+    } -result {{room@muc.example.com banned}}
+
+test muc-mucsub-live-kick-of-an-unsubscribed-room-tells-nobody \
+    {a kick from a room we are not subscribed to is not told to the mucsub module} \
+    {*}$mucsub_common -body {
+        muc_join other@muc.example.com me
+        c.conn feed [muc_presence from other@muc.example.com/me type unavailable \
+            role none affiliation none codes {307}]
+        mockmucsub::gone
+    } -result {}
+
+test muc-mucsub-config-change-is-told \
+    {a config event's status codes are told as <ConfigChanged>} \
+    {*}$mucsub_common -body {
+        mucsub_events <ConfigChanged>
+        c muc OnSubscribedConfig room@muc.example.com [j message -type groupchat \
+            -from room@muc.example.com {
+            j x -ns http://jabber.org/protocol/muc#user { j status -code 104 }
+        }]
+        dict get [lindex $::mucsub_got 0] -codes
+    } -result {104}
+
+test muc-mucsub-my-nick-is-the-subscription-nick \
+    {our nick in a subscribed unjoined room is the one we subscribed with} \
+    {*}$mucsub_common -body {
+        mockmucsub::subscribe room@muc.example.com subnick
+        list [c muc my_nick -jid room@muc.example.com] [c muc my_nick -jid other@muc.example.com]
+    } -result {subnick {}}
+
+test muc-mucsub-room-vouches-for-occupant-ids-once-asked \
+    {a subscribed room's disco#info is asked on its first event, and its occupant-id feature is trusted without a join} \
+    {*}$mucsub_common -body {
+        c muc OnSubscribedPresence room@muc.example.com \
+            [mucsub_presence room@muc.example.com/alice {-role participant -affiliation member}]
+        set before [c muc TrustsOccupantId room@muc.example.com]
+        muc_info_answer room@muc.example.com {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0}
+        list $before [c muc TrustsOccupantId room@muc.example.com]
+    } -result {0 1}

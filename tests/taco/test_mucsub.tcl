@@ -1,0 +1,591 @@
+# Tests for taco_mucsub (ejabberd's MUC/Sub, urn:xmpp:mucsub:0)
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+package require tackywire
+
+set NS urn:xmpp:mucsub:0
+set ROOM coven@conference.test.example.com
+set SERVICE conference.test.example.com
+
+# The message and muc modules' hooks this module hands events to are
+# recorded instead of run: their own suites test what they do with them.
+# The component's command is wrapped, everything else passes through.
+proc ms_stub {} {
+    set ::ms_calls {}
+    foreach {comp hooks} {
+        message {OnSubscribedRoomMessage}
+        muc {OnSubscribedSubject OnSubscribedPresence OnSubscribedConfig}
+    } {
+        rename ::c.$comp ::c.$comp.real
+        proc ::c.$comp {args} [string map [list %C% $comp %H% $hooks] {
+            if {[lindex $args 0] in {%H%}} {
+                lappend ::ms_calls [list %C% {*}$args]
+                return
+            }
+            tailcall ::c.%C%.real {*}$args
+        }]
+    }
+}
+
+proc ms_unstub {} {
+    foreach comp {message muc} {
+        if {[info commands ::c.$comp.real] ne ""} {
+            rename ::c.$comp {}
+            rename ::c.$comp.real ::c.$comp
+        }
+    }
+}
+
+# Every event this module emits, in order, as {Name payload}.
+proc ms_listen {} {
+    set ::ms_events {}
+    foreach ev {<Subscribed> <Unsubscribed> <SubscriberChanged>} {
+        tacky listen mucsub $ev [list apply {{name ev} {
+            lappend ::ms_events [list $name [dict remove $ev -acc]]
+        }} $ev]
+    }
+}
+
+set ms_common [tacky_env -mock conn -taco-client {
+    -host test.example.com -port 5222
+    -username user -password pass -resource res
+} -bound-jid user@test.example.com/res \
+  -extra-setup {ms_stub; ms_listen} -extra-cleanup {ms_unstub}]
+
+proc last_written {} { lindex [c.conn get_written] end }
+
+# The script builds the payload in the caller's frame, its variables.
+proc ms_result {iq {script {}}} {
+    c.conn feed [uplevel 1 [list j iq -type result -id [xsearch $iq -get @id] \
+        -from [xsearch $iq -get @to] $script]]
+    update idletasks
+}
+
+proc ms_error {iq condition {text ""}} {
+    c.conn feed [j iq -type error -id [xsearch $iq -get @id] -from [xsearch $iq -get @to] {
+        j error -type cancel {
+            j $condition -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            if {$text ne ""} { j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body $text }
+        }
+    }]
+    update idletasks
+}
+
+# Subscribes to $room as $nick, the room accepting every node asked.
+proc ms_subscribe {room nick} {
+    c mucsub subscribe -jid $room -nick $nick
+    ms_result [last_written]
+}
+
+# The last written IQ addressed to $to carrying <$tag xmlns=$ns>, or "".
+proc ms_iq_to {to tag ns} {
+    set found ""
+    foreach st [c.conn get_written] {
+        if {[dict get $st tag] eq "iq" && [xsearch $st -get @to] eq $to
+                && [xsearch $st $tag -ns $ns] ne ""} {
+            set found $st
+        }
+    }
+    return $found
+}
+
+# Answers the domain walk <Ready> started: one conference service, which
+# speaks MUC/Sub when $mucsub.
+proc ms_walk {{mucsub 1}} {
+    set items [ms_iq_to test.example.com query http://jabber.org/protocol/disco#items]
+    ms_result $items {
+        j query -ns http://jabber.org/protocol/disco#items {
+            j item -jid $::SERVICE
+        }
+    }
+    set info [ms_iq_to $::SERVICE query http://jabber.org/protocol/disco#info]
+    ms_result $info {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category conference -type text -name Chatrooms
+            j feature -var http://jabber.org/protocol/muc
+            if {$mucsub} { j feature -var $::NS }
+        }
+    }
+}
+
+proc ms_rows {rows} {
+    j subscriptions -ns $::NS {
+        foreach {jid nick events} $rows {
+            j subscription -jid $jid -nick $nick {
+                foreach e $events { j event -node urn:xmpp:mucsub:nodes:$e }
+            }
+        }
+    }
+}
+
+# A room's MUC/Sub event: $from wraps one $child on node $node.
+proc ms_event {from node child} {
+    j message -from $from -to user@test.example.com/res {
+        j event -ns http://jabber.org/protocol/pubsub#event {
+            j items -node urn:xmpp:mucsub:nodes:$node {
+                j item -id 1846 {
+                    j #as-is $child
+                }
+            }
+        }
+    }
+}
+
+proc ms_groupchat {from body} {
+    j message -ns jabber:client -from $from -to user@test.example.com/res -type groupchat {
+        j stanza-id -ns urn:xmpp:sid:0 -by $::ROOM -id 1467896732929849
+        j body -body $body
+    }
+}
+
+# -- subscribe ----------------------------------------------------------------
+
+test mucsub-subscribe-sends-the-iq-with-the-default-events \
+    {subscribe sends a set to the room with the nick and every node but presence} \
+    {*}$ms_common \
+    -body {
+        c.conn clear
+        c mucsub subscribe -jid Coven@conference.test.example.com -nick hag
+        set iq [last_written]
+        list [xsearch $iq -get @type] [xsearch $iq -get @to] \
+            [xsearch $iq subscribe -ns $NS -get @nick] \
+            [xsearch $iq subscribe -ns $NS -get @password] \
+            [xsearch $iq subscribe -ns $NS event -gather @node]
+    } -result [list set coven@conference.test.example.com hag {} [list \
+        urn:xmpp:mucsub:nodes:affiliations urn:xmpp:mucsub:nodes:config \
+        urn:xmpp:mucsub:nodes:messages urn:xmpp:mucsub:nodes:subject \
+        urn:xmpp:mucsub:nodes:subscribers urn:xmpp:mucsub:nodes:system]]
+
+test mucsub-subscribe-names-the-password-and-the-events-asked \
+    {a password and a list of events go into the request as given} \
+    {*}$ms_common \
+    -body {
+        c mucsub subscribe -jid $ROOM -nick hag -password secret -events {presence messages}
+        set iq [last_written]
+        list [xsearch $iq subscribe -ns $NS -get @password] \
+            [xsearch $iq subscribe -ns $NS event -gather @node]
+    } -result {secret {urn:xmpp:mucsub:nodes:messages urn:xmpp:mucsub:nodes:presence}}
+
+test mucsub-subscribe-refuses-what-is-no-room-or-no-event \
+    {a full JID, a missing nick or an unknown event is the caller's error, and nothing is sent} \
+    {*}$ms_common \
+    -body {
+        c.conn clear
+        list [catch {c mucsub subscribe -jid $ROOM/hag -nick hag}] \
+            [catch {c mucsub subscribe -jid $ROOM}] \
+            [catch {c mucsub subscribe -jid $ROOM -nick hag -events {messages gossip}} err] $err \
+            [llength [c.conn get_written]]
+    } -result {1 1 1 {mucsub subscribe: unknown event "gossip", expected one of presence messages affiliations subscribers config subject system} 0}
+
+test mucsub-subscribe-stores-the-row-on-the-result \
+    {only the room's result stores the subscription, emits <Subscribed> and answers} \
+    {*}$ms_common \
+    -body {
+        set ::answer none
+        c mucsub subscribe -jid $ROOM -nick hag -command {apply {{r} { set ::answer [list ok $r] }}}
+        set iq [last_written]
+        set before [c mucsub subscribed -jid $ROOM]
+        # The room took fewer nodes than were asked for: those are kept.
+        ms_result $iq {
+            j subscribe -ns $::NS {
+                j event -node urn:xmpp:mucsub:nodes:messages
+                j event -node urn:xmpp:mucsub:nodes:subject
+            }
+        }
+        list $before [c mucsub subscribed -jid $ROOM] $::answer $::ms_events \
+            [lmap {k v} [[c store] module_prefix [c account_id] mucsub] {
+                list $k [encoding convertfrom utf-8 $v]
+            }]
+    } -result [list 0 1 {ok {}} \
+        [list [list <Subscribed> [list -jid $ROOM -nick hag -events {messages subject}]]] \
+        [list [list $ROOM {nick hag events {messages subject}}]]]
+
+test mucsub-subscribe-error-reports-and-stores-nothing \
+    {a refused subscription goes to -onerror with the room's text, and no row is kept} \
+    {*}$ms_common \
+    -body {
+        set ::err ""
+        set ::ok 0
+        c mucsub subscribe -jid $ROOM -nick hag \
+            -command {apply {{r} { set ::ok 1 }}} \
+            -onerror {apply {{m} { set ::err $m }}}
+        ms_error [last_written] not-allowed "Subscriptions are not allowed"
+        list $::ok $::err [c mucsub subscribed -jid $ROOM] $::ms_events
+    } -result {0 {Subscriptions are not allowed} 0 {}}
+
+test mucsub-subscribed-takes-a-lone-room-jid \
+    {subscribed answers the plain form other modules call, with -jid or the JID alone, any resource stripped} \
+    {*}$ms_common \
+    -body {
+        ms_subscribe $ROOM hag
+        list [c mucsub subscribed -jid $ROOM] [c mucsub subscribed $ROOM/someone] \
+            [c mucsub subscribed other@conference.test.example.com] \
+            [c mucsub subscribed -jid not@a@jid]
+    } -result {1 1 0 0}
+
+test mucsub-nick-and-rooms-read-the-store \
+    {nick answers the nick of a stored subscription ("" for none), rooms the stored rooms sorted} \
+    {*}$ms_common \
+    -body {
+        set empty [list [c mucsub rooms] [c mucsub nick -jid $ROOM]]
+        ms_subscribe $ROOM hag
+        ms_subscribe aa@conference.test.example.com wyrd
+        list $empty [c mucsub rooms] [c mucsub nick -jid $ROOM/someone] \
+            [c mucsub nick -jid aa@conference.test.example.com] \
+            [c mucsub nick -jid other@conference.test.example.com]
+    } -result [list {{} {}} [list aa@conference.test.example.com $ROOM] hag wyrd {}]
+
+test mucsub-changed-on-the-bus-for-every-row-added-replaced-or-dropped \
+    {mucsub:<Changed> -jid reaches the bus when a row is added, replaced by the reconcile and dropped} \
+    {*}$ms_common \
+    -body {
+        set ::changed {}
+        c bus subscribe mstest mucsub:<Changed> {apply {{args} { lappend ::changed $args }}}
+        ms_subscribe $ROOM hag
+        ms_subscribe gone@conference.test.example.com hag
+        ms_walk
+        ms_result [ms_iq_to $SERVICE subscriptions $NS] {
+            j #as-is [ms_rows [list $::ROOM newnick messages]]
+        }
+        c bus unsubscribe mstest
+        set ::changed
+    } -result [list [list -jid $ROOM] {-jid gone@conference.test.example.com} \
+        [list -jid $ROOM] {-jid gone@conference.test.example.com}]
+
+# -- unsubscribe --------------------------------------------------------------
+
+test mucsub-unsubscribe-drops-the-row \
+    {unsubscribe sends an empty <unsubscribe/> and, on the result, drops the row with reason requested} \
+    {*}$ms_common \
+    -body {
+        ms_subscribe $ROOM hag
+        set ::ms_events {}
+        c mucsub unsubscribe -jid $ROOM
+        set iq [last_written]
+        set shape [list [xsearch $iq -get @type] [xsearch $iq -get @to] \
+            [llength [xsearch $iq unsubscribe -ns $NS]] [xsearch $iq unsubscribe -ns $NS -get @jid]]
+        ms_result $iq
+        list $shape [c mucsub subscribed -jid $ROOM] $::ms_events \
+            [[c store] module_prefix [c account_id] mucsub]
+    } -result [list [list set $ROOM 1 {}] 0 \
+        [list [list <Unsubscribed> [list -jid $ROOM -reason requested]]] {}]
+
+# -- subscriptions ------------------------------------------------------------
+
+test mucsub-subscriptions-run-after-the-domain-walk \
+    {the walk each <Ready> starts ends in a subscriptions get to the MUC/Sub service} \
+    {*}$ms_common \
+    -body {
+        set before [ms_iq_to $SERVICE subscriptions $NS]
+        ms_walk
+        set iq [ms_iq_to $SERVICE subscriptions $NS]
+        list [expr {$before eq ""}] [xsearch $iq -get @type]
+    } -result {1 get}
+
+test mucsub-subscriptions-skip-a-service-without-the-feature \
+    {a conference service that does not say urn:xmpp:mucsub:0 (Prosody) is not asked} \
+    {*}$ms_common \
+    -body {
+        ms_walk 0
+        ms_iq_to $SERVICE subscriptions $NS
+    } -result {}
+
+test mucsub-subscriptions-at-ready-replace-the-rows \
+    {the server's list replaces the rows on its service: a room it lacks is unsubscribed (server), a new one subscribed; another domain's room stays} \
+    {*}$ms_common \
+    -body {
+        ms_subscribe $ROOM hag
+        ms_subscribe gone@conference.test.example.com hag
+        ms_subscribe far@muc.elsewhere.example hag
+        set ::ms_events {}
+        ms_walk
+        ms_result [ms_iq_to $SERVICE subscriptions $NS] {
+            j #as-is [ms_rows [list $::ROOM hag {messages subject} \
+                new@conference.test.example.com wyrd messages \
+                stray@muc.elsewhere.example liar messages]]
+        }
+        list [lmap {k v} [[c store] module_prefix [c account_id] mucsub] { set k }] \
+            [lsort $::ms_events]
+    } -result [list {coven@conference.test.example.com far@muc.elsewhere.example new@conference.test.example.com} \
+        [list [list <Subscribed> {-jid new@conference.test.example.com -nick wyrd -events messages}] \
+              [list <Unsubscribed> {-jid gone@conference.test.example.com -reason server}]]]
+
+test mucsub-subscriptions-answers-the-servers-list \
+    {subscriptions asks the service again and answers its rows as {jid nick events}} \
+    {*}$ms_common \
+    -body {
+        ms_walk
+        ms_result [ms_iq_to $SERVICE subscriptions $NS] { j #as-is [ms_rows {}] }
+        c.conn clear
+        set ::answer none
+        c mucsub subscriptions -command {apply {{r} { set ::answer $r }}}
+        ms_result [last_written] {
+            j #as-is [ms_rows [list $::ROOM MyNick {messages affiliations}]]
+        }
+        set ::answer
+    } -result [list [list jid $ROOM nick MyNick events {affiliations messages}]]
+
+test mucsub-subscriptions-error-keeps-the-rows \
+    {a service that refuses the list leaves the stored rows alone and reports} \
+    {*}$ms_common \
+    -body {
+        ms_subscribe $ROOM hag
+        ms_walk
+        ms_result [ms_iq_to $SERVICE subscriptions $NS] {
+            j #as-is [ms_rows [list $::ROOM hag messages]]
+        }
+        set ::err ""
+        c mucsub subscriptions -onerror {apply {{m} { set ::err $m }}} -command {apply {{r} {}}}
+        ms_error [last_written] service-unavailable
+        list $::err [c mucsub subscribed -jid $ROOM]
+    } -result {{The service did not list the subscriptions (service-unavailable)} 1}
+
+# -- the admin forms ----------------------------------------------------------
+
+test mucsub-subscribers-lists-a-rooms-subscribers \
+    {subscribers asks the room and answers its rows} \
+    {*}$ms_common \
+    -body {
+        set ::answer none
+        c mucsub subscribers -jid $ROOM -command {apply {{r} { set ::answer $r }}}
+        set iq [last_written]
+        ms_result $iq {
+            j #as-is [ms_rows {juliet@test.example.com Juliet {messages affiliations}
+                               romeo@test.example.com Romeo messages}]
+        }
+        list [xsearch $iq -get @type] [xsearch $iq -get @to] $::answer
+    } -result [list get $ROOM {{jid juliet@test.example.com nick Juliet events {affiliations messages}} {jid romeo@test.example.com nick Romeo events messages}}]
+
+test mucsub-subscribe-user-and-unsubscribe-user-name-the-user \
+    {the admin forms carry the user's jid (and nick), and answer on the result} \
+    {*}$ms_common \
+    -body {
+        set ::answers {}
+        c mucsub subscribe_user -jid $ROOM -user_jid Bob@test.example.com/phone -nick bob \
+            -command {apply {{r} { lappend ::answers sub }}}
+        set sub [last_written]
+        ms_result $sub
+        c mucsub unsubscribe_user -jid $ROOM -user_jid bob@test.example.com \
+            -command {apply {{r} { lappend ::answers unsub }}}
+        set unsub [last_written]
+        ms_result $unsub
+        list [xsearch $sub subscribe -ns $NS -get {@jid @nick}] \
+            [llength [xsearch $sub subscribe -ns $NS event]] \
+            [xsearch $unsub unsubscribe -ns $NS -get @jid] $::answers \
+            [c mucsub subscribed -jid $ROOM]
+    } -result {{bob@test.example.com bob} 6 bob@test.example.com {sub unsub} 0}
+
+# -- supported ----------------------------------------------------------------
+
+test mucsub-supported-answers-a-service-from-the-walk \
+    {a service the walk found is answered from its features, with nothing sent} \
+    {*}$ms_common \
+    -body {
+        ms_walk
+        c.conn clear
+        set ::answer none
+        c mucsub supported -jid $SERVICE -command {apply {{r} { set ::answer $r }}}
+        list $::answer [llength [c.conn get_written]]
+    } -result {1 0}
+
+test mucsub-supported-asks-a-room \
+    {a room nobody has asked is sent a disco#info, and its features answer} \
+    {*}$ms_common \
+    -body {
+        set ::answers {}
+        foreach feature [list $NS http://jabber.org/protocol/muc] {
+            c mucsub supported -jid $ROOM -command {apply {{r} { lappend ::answers $r }}}
+            set iq [last_written]
+            ms_result $iq {
+                j query -ns http://jabber.org/protocol/disco#info {
+                    j feature -var $feature
+                }
+            }
+        }
+        list [xsearch $iq -get @to] [llength [xsearch $iq query -ns http://jabber.org/protocol/disco#info]] $::answers
+    } -result [list $ROOM 1 {1 0}]
+
+# -- incoming events ----------------------------------------------------------
+
+test mucsub-messages-event-reaches-the-message-module \
+    {a messages event from a subscribed room hands its inner groupchat to message OnSubscribedRoomMessage} \
+    {*}$ms_common \
+    -body {
+        ms_subscribe $ROOM hag
+        set inner [ms_groupchat $ROOM/secondwitch "Hello from the MUC room !"]
+        c.conn feed [ms_event $ROOM messages $inner]
+        update idletasks
+        lassign [lindex $::ms_calls 0] comp hook room got
+        list [llength $::ms_calls] $comp $hook $room [expr {$got eq $inner}]
+    } -result [list 1 message OnSubscribedRoomMessage $ROOM 1]
+
+test mucsub-events-from-a-room-not-subscribed-are-dropped \
+    {an event from a room we are not subscribed to, from an occupant's full JID, or relaying another room's message goes nowhere} \
+    {*}$ms_common \
+    -body {
+        ms_subscribe $ROOM hag
+        set other other@conference.test.example.com
+        c.conn feed [ms_event $other messages [ms_groupchat $other/x hi]]
+        c.conn feed [ms_event $ROOM/secondwitch messages [ms_groupchat $ROOM/secondwitch hi]]
+        c.conn feed [ms_event $ROOM messages [ms_groupchat $other/x hi]]
+        c.conn feed [ms_event $ROOM messages [j message -from $ROOM/x -type chat { j body -body hi }]]
+        update idletasks
+        set ::ms_calls
+    } -result {}
+
+test mucsub-claims-only-mucsub-events \
+    {a real PEP event and a plain message are left to the rest of the chain; an unsubscribed room's event is claimed and dropped} \
+    {*}$ms_common \
+    -body {
+        set pep [j message -from juliet@test.example.com {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:avatar:metadata { j item -id abc }
+            }
+        }]
+        list [c mucsub OnMessage $pep] \
+            [c mucsub OnMessage [j message -from $ROOM { j body -body hi }]] \
+            [c mucsub OnMessage [ms_event $ROOM messages [ms_groupchat $ROOM/x hi]]]
+    } -result {0 0 1}
+
+test mucsub-subject-affiliation-presence-and-config-reach-muc \
+    {the subject, affiliations, presence and config nodes go to muc's hooks with the room and the inner stanza} \
+    {*}$ms_common \
+    -body {
+        ms_subscribe $ROOM hag
+        set subject [j message -from $ROOM/secondwitch -type groupchat { j subject -body Brew }]
+        set pres [j presence -from $ROOM/secondwitch -type unavailable {
+            j x -ns http://jabber.org/protocol/muc#user { j item -affiliation none -role none }
+        }]
+        set config [j message -from $ROOM -type groupchat {
+            j x -ns http://jabber.org/protocol/muc#user { j status -code 104 }
+        }]
+        foreach {node child} [list subject $subject affiliations $pres presences $pres \
+                presence $pres config $config] {
+            c.conn feed [ms_event $ROOM $node $child]
+        }
+        update idletasks
+        lmap call $::ms_calls {
+            lassign $call comp hook room got
+            list $comp $hook $room [expr {$got in [list $subject $pres $config]}]
+        }
+    } -result [list \
+        [list muc OnSubscribedSubject $ROOM 1] \
+        [list muc OnSubscribedPresence $ROOM 1] \
+        [list muc OnSubscribedPresence $ROOM 1] \
+        [list muc OnSubscribedPresence $ROOM 1] \
+        [list muc OnSubscribedConfig $ROOM 1]]
+
+test mucsub-subscribers-event-emits-subscriber-changed \
+    {a subscribers event says who subscribed or left, as <SubscriberChanged>} \
+    {*}$ms_common \
+    -body {
+        ms_subscribe $ROOM hag
+        set ::ms_events {}
+        c.conn feed [ms_event $ROOM subscribers [j subscribe -ns $NS -jid Bob@server.com -nick bob]]
+        c.conn feed [ms_event $ROOM subscribers [j unsubscribe -ns $NS -jid bob@server.com -nick bob]]
+        update idletasks
+        list $::ms_events [c mucsub subscribed -jid $ROOM]
+    } -result [list [list \
+        [list <SubscriberChanged> [list -jid $ROOM -user_jid bob@server.com -nick bob -subscribed 1]] \
+        [list <SubscriberChanged> [list -jid $ROOM -user_jid bob@server.com -nick bob -subscribed 0]]] 1]
+
+test mucsub-a-moderator-unsubscribing-us-drops-the-row \
+    {our own JID leaving the room's subscribers drops the row with reason removed} \
+    {*}$ms_common \
+    -body {
+        ms_subscribe $ROOM hag
+        set ::ms_events {}
+        c.conn feed [ms_event $ROOM subscribers [j unsubscribe -ns $NS -jid user@test.example.com -nick hag]]
+        update idletasks
+        list [lindex $::ms_events end] [c mucsub subscribed -jid $ROOM]
+    } -result [list [list <Unsubscribed> [list -jid $ROOM -reason removed]] 0]
+
+test mucsub-server-side-unsubscribe-emits-unsubscribed \
+    {a message from the room carrying <unsubscribe/> drops the row and emits <Unsubscribed>; from another room it changes nothing} \
+    {*}$ms_common \
+    -body {
+        ms_subscribe $ROOM hag
+        set ::ms_events {}
+        c.conn feed [j message -from other@conference.test.example.com { j unsubscribe -ns $NS }]
+        update idletasks
+        set kept [c mucsub subscribed -jid $ROOM]
+        c.conn feed [j message -from $ROOM -to user@test.example.com { j unsubscribe -ns $NS }]
+        update idletasks
+        list $kept [c mucsub subscribed -jid $ROOM] $::ms_events
+    } -result [list 1 0 [list [list <Unsubscribed> [list -jid $ROOM -reason removed]]]]
+
+test mucsub-a-room-gone-drops-the-row-with-mucs-reason \
+    {muc telling of a destroyed room drops its row with that reason; a room we never subscribed to emits nothing} \
+    {*}$ms_common \
+    -body {
+        ms_subscribe $ROOM hag
+        set ::ms_events {}
+        c mucsub OnRoomGone other@conference.test.example.com destroyed
+        c mucsub OnRoomGone $ROOM/hag destroyed
+        list [c mucsub subscribed -jid $ROOM] $::ms_events
+    } -result [list 0 [list [list <Unsubscribed> [list -jid $ROOM -reason destroyed]]]]
+
+test mucsub-a-kick-or-ban-unsubscribes-at-the-room \
+    {OnRoomGone kicked or banned sends <unsubscribe/> to the room (ejabberd keeps a kicked user's subscription); destroyed sends nothing; a refusal leaves the row dropped} \
+    {*}$ms_common \
+    -body {
+        set out {}
+        foreach {room reason} [list $ROOM kicked b@conference.test.example.com banned \
+                d@conference.test.example.com destroyed] {
+            ms_subscribe $room hag
+            c.conn clear
+            c mucsub OnRoomGone $room $reason
+            set iq [last_written]
+            lappend out $reason [llength [c.conn get_written]]
+            if {$iq ne ""} {
+                lappend out [xsearch $iq -get @to] [llength [xsearch $iq unsubscribe -ns $NS]]
+                ms_error $iq item-not-found
+            }
+            lappend out [c mucsub subscribed -jid $room]
+        }
+        set out
+    } -result [list kicked 1 $ROOM 1 0 banned 1 b@conference.test.example.com 1 0 destroyed 0 0]
+
+test mucsub-own-subscription-announced-before-the-result-is-taken \
+    {the room's subscribers event for our own subscribe, ahead of the IQ result, is ours: told, not dropped; other nodes wait for the result} \
+    {*}$ms_common \
+    -body {
+        set ::ms_events {}
+        c mucsub subscribe -jid $ROOM -nick hag
+        set iq [last_written]
+        set claimed [c mucsub OnMessage [ms_event $ROOM subscribers \
+            [j subscribe -ns $NS -jid user@test.example.com -nick hag]]]
+        c.conn feed [ms_event $ROOM messages [ms_groupchat $ROOM/x early]]
+        update idletasks
+        set early [list $claimed $::ms_events $::ms_calls]
+        set ::ms_events {}
+        ms_result $iq
+        # Once answered, an unsubscribed room's event is a stranger's again.
+        set other other@conference.test.example.com
+        list $early [c mucsub OnMessage [ms_event $other subscribers \
+            [j subscribe -ns $NS -jid user@test.example.com -nick hag]]] $::ms_events
+    } -result [list [list 1 [list [list <SubscriberChanged> \
+            {-jid coven@conference.test.example.com -user_jid user@test.example.com -nick hag -subscribed 1}]] {}] \
+        1 [list [list <Subscribed> [list -jid $ROOM -nick hag -events {affiliations config messages subject subscribers system}]]]]
+
+# -- the wire -----------------------------------------------------------------
+
+test mucsub-wire-types-the-lists-and-events \
+    {subscriptions and subscribers cross as arrays of objects with an events array; the bools as bools} \
+    -body {
+        list [::tacky::wire::jsonify convert mucsub/subscriptions \
+                [list [dict create jid $ROOM nick hag events {messages subject}]] string] \
+            [::tacky::wire::jsonify convert mucsub/subscribers \
+                [list [dict create jid bob@server.com nick bob events messages]] string] \
+            [::tacky::wire::jsonify convert mucsub/subscribed 1 string] \
+            [::tacky::wire::jsonify convert mucsub/<Subscribed> \
+                [dict create jid $ROOM nick hag events messages]] \
+            [::tacky::wire::jsonify convert mucsub/<SubscriberChanged> \
+                [dict create jid $ROOM user_jid bob@server.com nick bob subscribed 0]]
+    } -result [list \
+        {[{"jid":"coven@conference.test.example.com","nick":"hag","events":["messages","subject"]}]} \
+        {[{"jid":"bob@server.com","nick":"bob","events":["messages"]}]} \
+        true \
+        {{"jid":"coven@conference.test.example.com","nick":"hag","events":["messages"]}} \
+        {{"jid":"coven@conference.test.example.com","user_jid":"bob@server.com","nick":"bob","subscribed":false}}]

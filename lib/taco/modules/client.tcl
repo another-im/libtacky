@@ -6,7 +6,7 @@ snit::type taco_client {
     set mods {
         pubsub caps message mam roster bookmarks presence avatar muc vcard
         nick chats chatlist author extdisco calls groupcall omemo file ibb jinglefile notify chatsync blocking clients push
-        search adhoc disco captcha serverinfo
+        search adhoc disco captcha serverinfo mucsub
         ephemeral polls webxdc
         stickers atm stories spaces
     }
@@ -532,6 +532,7 @@ snit::type taco_client {
         #   muc:     groupchat → store under room@muc?join
         #            MUC PM    → store under room@muc/nick
         #            invites, declines, voice requests, config changes
+        #   mucsub:  ejabberd MUC/Sub events from a subscribed room
         #   pubsub:  XEP-0060 event stanzas → per-node handler
         #   calls:   XEP-0353 JMI propose/proceed/reject/retract
         #   omemo:   XEP-0384 <encrypted> → decrypts and re-injects
@@ -543,6 +544,9 @@ snit::type taco_client {
         # Before muc: a room's XEP-0158 challenge on a join is no groupchat.
         if {[$captcha OnMessage $stanza]} return
         if {[$muc OnMessage $stanza]} return
+        # A room's MUC/Sub event is a pubsub#event too, on a node pubsub has no
+        # handler for (mucsub.tcl).
+        if {[$mucsub OnMessage $stanza]} return
         if {[$pubsub OnMessage $stanza]} return
         if {[$calls OnMessage $stanza]} return
         if {[$omemo OnMessage $stanza]} return

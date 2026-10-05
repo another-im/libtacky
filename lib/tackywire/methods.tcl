@@ -121,6 +121,10 @@ namespace eval ::tacky::wire {
             reserved_nick revoke_invite_link role room_info rooms say
             set_avatar status subject
         }
+        mucsub {
+            subscribe subscribe_user subscribed subscribers subscriptions
+            supported unsubscribe unsubscribe_user
+        }
         nick {
             fetch get publish set
         }

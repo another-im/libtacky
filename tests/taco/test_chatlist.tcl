@@ -1005,3 +1005,39 @@ test chatlist-json-presence-notify-strings {presence and notify go over the wire
         ::tacky::wire::jsonify convert chatlist/<Item> [dict create jid a@b item [dict create \
             jid a@b unread 0 last_activity 0 presence away notify all]]
     } -result {{"jid":"a@b","item":{"jid":"a@b","unread":0,"last_activity":0,"presence":"away","notify":"all"}}}
+
+# -- MUC/Sub: a room we are subscribed to ------------------------------------
+# ejabberd's MUC/Sub brings a subscribed room's messages without a join, so
+# the room is a group chat of the list from the subscription on, before any
+# message and without a bookmark. The mucsub module is faked (mock_conn.tcl's
+# mockmucsub); a change of subscription reaches the list as the bus-only
+# mucsub:<Changed> -jid room.
+
+set chatlist_mucsub [tacky_env -mock conn -taco-client {
+    -host test.example.com -port 5222
+    -username user -password pass -resource res
+} -extra-setup {mockmucsub::install} -extra-cleanup {mockmucsub::uninstall}]
+
+test chatlist-mucsub-subscribed-room-is-a-group-chat-before-any-message \
+    {a subscribed room with no history and no bookmark is in the list as a group chat} \
+    {*}$chatlist_mucsub \
+    -body {
+        mockmucsub::subscribe room@muc.example.com me
+        set e [dict get [by_jid [c chatlist get]] room@muc.example.com?join]
+        list [dict get $e source] [dict get $e groupchat] [dict get $e kind] \
+            [dict get $e last_activity]
+    } -result {free 1 muc 0}
+
+test chatlist-mucsub-subscription-change-emits-the-row \
+    {a subscription is told as the room's <Item>, and its end with no history as <Remove>} \
+    {*}$chatlist_mucsub \
+    -body {
+        set ::got {}
+        tacky listen chatlist <Item> {apply {{ev} { lappend ::got item [dict get $ev -jid] }}}
+        tacky listen chatlist <Remove> {apply {{ev} { lappend ::got remove [dict get $ev -jid] }}}
+        mockmucsub::subscribe room@muc.example.com me
+        c bus publish mucsub:<Changed> -jid room@muc.example.com
+        mockmucsub::subscribe room@muc.example.com ""
+        c bus publish mucsub:<Changed> -jid room@muc.example.com
+        set ::got
+    } -result {item room@muc.example.com?join remove room@muc.example.com?join}

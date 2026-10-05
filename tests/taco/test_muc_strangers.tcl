@@ -360,3 +360,24 @@ test muc-strangers-decline-and-voice-request-from-a-room-we-are-in-pass \
         }]
         list [ms_events <Decline>] [ms_events <VoiceRequest>] [ms_blocked]
     } -result {1 1 {}}
+
+# -- MUC/Sub: a room we are subscribed to is a room we keep ------------------
+# A subscribed room (ejabberd's MUC/Sub) relays declines and voice requests
+# to us without a join, so it vouches for itself as a joined or bookmarked
+# one does. The mucsub module is faked (mock_conn.tcl's mockmucsub).
+
+set ms_sub [tacky_env -mock conn -account $acc -capture-emit 1 \
+    -extra-setup {mockmucsub::install} -extra-cleanup {mockmucsub::uninstall}]
+
+test muc-strangers-decline-from-a-subscribed-room-passes \
+    {a decline relayed by a room we are subscribed to, not joined, is told as <Decline>} \
+    {*}$ms_sub -body {
+        ms_closed
+        mockmucsub::subscribe room@muc.example.org me
+        $::_client conn feed [j message -from room@muc.example.org {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j decline -from friend@example.org
+            }
+        }]
+        list [ms_events <Decline>] [ms_blocked]
+    } -result {1 {}}

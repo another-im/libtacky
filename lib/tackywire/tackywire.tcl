@@ -289,6 +289,11 @@ snit::type ::tacky::wire::jsonify_type {
         clients/list            {list {dict {connected bool auth list}}}
         ephemeral/get_timer     int
         webxdc/updates          {list webxdc_update}
+        mucsub/subscriptions    {list {dict {events list}}}
+        mucsub/subscribers      {list {dict {events list}}}
+        mucsub/subscribed       bool
+        mucsub/rooms            list
+        mucsub/supported        bool
         account/list            list
         account/exists          bool
         account/get             {dict {enabled bool port int fast_token_count int}}
@@ -436,6 +441,8 @@ snit::type ::tacky::wire::jsonify_type {
         ephemeral/<TimerChanged> {dict {seconds int}}
         polls/<Updated>         {dict {poll poll}}
         webxdc/<Update>         {dict {serial int}}
+        mucsub/<Subscribed>     {dict {events list}}
+        mucsub/<SubscriberChanged> {dict {subscribed bool}}
         disco/<Truncated>       {dict {received int}}
         captcha/<Challenge>     {dict {known bool form form media {map {dict {type string data string}}}}}
         roster/<Subscribe>      {dict {preauth bool}}

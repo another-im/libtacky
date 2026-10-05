@@ -94,6 +94,16 @@ snit::type taco_muc {
     # withholds it where the room does not vouch)
     variable Rooms -array {}
 
+    # ejabberd's MUC/Sub (urn:xmpp:mucsub:0): what we learn of a room we are
+    # subscribed to and not joined, from the events the mucsub module hands
+    # here (OnSubscribed*). roomJid -> dict: subject, occupants (as Rooms'),
+    # myOccupantId (learnt from the echo of our own send), info and asked
+    # (its disco#info, asked once a session). Not "joined": everything that
+    # needs our presence in the room still looks at Rooms alone; the room's
+    # live traffic takes over while we are joined (the service stops the
+    # events then).
+    variable SubRooms -array {}
+
     # roomJid -> the {command onerror} pairs of a pending join, one per
     # `join` asked of the room while it was pending; answered together,
     # once, by AnswerJoin (never left unanswered: a host awaiting the
@@ -178,6 +188,14 @@ snit::type taco_muc {
         set ServiceJid ""
         foreach t [array names JoinTimers] { after cancel $JoinTimers($t) }
         array unset JoinTimers *
+        # A subscribed room's subject outlives the stream (the service tells
+        # it again only on a change); who is in it and what it does are
+        # asked again.
+        foreach room [array names SubRooms] {
+            dict set SubRooms($room) occupants {}
+            dict set SubRooms($room) asked 0
+            dict set SubRooms($room) info [dict create fetched 0 features {} name "" form {}]
+        }
     }
 
     # =====================================================================
@@ -346,13 +364,31 @@ snit::type taco_muc {
         if {![info exists Rooms($roomJid)]
                 || [dict get $Rooms($roomJid) serial] != $serial} return
         dict set Rooms($roomJid) infoPending 0
+        set info [$self ParseRoomInfo $roomJid $stanza]
+        if {$info eq ""} return
+        set trusted [$self TrustsOccupantId $roomJid]
+        dict set Rooms($roomJid) info $info
+        $self emit muc <RoomInfo> -jid $roomJid -info [$self RoomInfoOf $roomJid]
+        if {![info exists Hidden($roomJid)]} { $self CheckAvatar $roomJid [dict get $info form] }
+        # The occupants' ids were withheld until the room vouched for them.
+        if {!$trusted && [$self TrustsOccupantId $roomJid]} {
+            dict for {onick occ} [dict get $Rooms($roomJid) occupants] {
+                $self emit muc <Presence> -jid $roomJid -nick $onick \
+                    -occupant [$self WithCaps $roomJid $occ]
+            }
+        }
+    }
+
+    # A disco#info answer as the info dict Rooms and SubRooms keep, or ""
+    # for an error or no answer.
+    method ParseRoomInfo {roomJid stanza} {
         if {[xsearch $stanza -get @type] ne "result"} {
             jlog debug "$roomJid: disco#info answered\
                 [dict get [stanza_error $stanza] condition]"
-            return
+            return ""
         }
         set query [lindex [xsearch $stanza query -ns http://jabber.org/protocol/disco#info] 0]
-        if {$query eq ""} return
+        if {$query eq ""} { return "" }
         set name ""
         xsearch $query identity -script i {
             if {[xsearch $i -get @category] eq "conference" && $name eq ""} {
@@ -367,19 +403,26 @@ snit::type taco_muc {
                 break
             }
         }
-        set trusted [$self TrustsOccupantId $roomJid]
-        dict set Rooms($roomJid) info [dict create fetched 1 \
+        return [dict create fetched 1 \
             features [lsort -unique [xsearch $query feature -gather @var]] \
             name $name form $form]
-        $self emit muc <RoomInfo> -jid $roomJid -info [$self RoomInfoOf $roomJid]
-        if {![info exists Hidden($roomJid)]} { $self CheckAvatar $roomJid $form }
-        # The occupants' ids were withheld until the room vouched for them.
-        if {!$trusted && [$self TrustsOccupantId $roomJid]} {
-            dict for {onick occ} [dict get $Rooms($roomJid) occupants] {
-                $self emit muc <Presence> -jid $roomJid -nick $onick \
-                    -occupant [$self WithCaps $roomJid $occ]
-            }
+    }
+
+    # The info dict a room's questions are answered from: the joined (or
+    # joining) room's own once it has answered, else what a subscription
+    # learnt, else the join's unanswered one.
+    method InfoOf {roomJid} {
+        if {[info exists Rooms($roomJid)]
+                && [dict get $Rooms($roomJid) info fetched]} {
+            return [dict get $Rooms($roomJid) info]
         }
+        if {[info exists SubRooms($roomJid)]} {
+            return [dict get $SubRooms($roomJid) info]
+        }
+        if {[info exists Rooms($roomJid)]} {
+            return [dict get $Rooms($roomJid) info]
+        }
+        return [dict create fetched 0 features {} name "" form {}]
     }
 
     # XEP-0486: the room's disco#info names its avatar's hash in
@@ -423,10 +466,7 @@ snit::type taco_muc {
     }
 
     method RoomInfoOf {roomJid} {
-        set info [dict create fetched 0 features {} name "" form {}]
-        if {[info exists Rooms($roomJid)]} {
-            set info [dict get $Rooms($roomJid) info]
-        }
+        set info [$self InfoOf $roomJid]
         set f [dict get $info features]
         set form [dict get $info form]
         set occupants [lindex [$self RoomInfoField $form muc#roominfo_occupants] 0]
@@ -459,8 +499,7 @@ snit::type taco_muc {
     # in (the room itself refuses what it does not do).
     method MayHave {roomJid feature} {
         set roomJid [jid norm $roomJid]
-        if {![info exists Rooms($roomJid)]} { return 1 }
-        set info [dict get $Rooms($roomJid) info]
+        set info [$self InfoOf $roomJid]
         if {![dict get $info fetched]} { return 1 }
         expr {$feature in [dict get $info features]}
     }
@@ -1448,17 +1487,27 @@ snit::type taco_muc {
     # Local state queries
     # =====================================================================
 
+    # A subscribed room we are not in answers from what its events said
+    # (SubRooms): the subject, the occupants the presence node told, and
+    # the nick we subscribed with.
     tackymethod get_subject {args} {
         set jid [jid norm [dict get $args -jid]]
-        if {![info exists Rooms($jid)]} {return ""}
-        return [dict get $Rooms($jid) subject]
+        if {[info exists Rooms($jid)]} { return [dict get $Rooms($jid) subject] }
+        if {[info exists SubRooms($jid)]} { return [dict get $SubRooms($jid) subject] }
+        return ""
+    }
+
+    # The occupants dict of a joined room, or of a subscribed one's events.
+    method OccupantsOf {jid} {
+        if {[info exists Rooms($jid)]} { return [dict get $Rooms($jid) occupants] }
+        if {[info exists SubRooms($jid)]} { return [dict get $SubRooms($jid) occupants] }
+        return {}
     }
 
     tackymethod occupants {args} {
         set jid [jid norm [dict get $args -jid]]
-        if {![info exists Rooms($jid)]} {return {}}
         set result {}
-        dict for {nick occ} [dict get $Rooms($jid) occupants] {
+        dict for {nick occ} [$self OccupantsOf $jid] {
             lappend result [$self WithCaps $jid $occ]
         }
         return $result
@@ -1467,8 +1516,7 @@ snit::type taco_muc {
     tackymethod occupant {args} {
         array set opts $args
         set opts(-jid) [jid norm $opts(-jid)]
-        if {![info exists Rooms($opts(-jid))]} {return ""}
-        set occs [dict get $Rooms($opts(-jid)) occupants]
+        set occs [$self OccupantsOf $opts(-jid)]
         if {[dict exists $occs $opts(-nick)]} {
             return [$self WithCaps $opts(-jid) [dict get $occs $opts(-nick)]]
         }
@@ -1477,7 +1525,7 @@ snit::type taco_muc {
 
     tackymethod my_nick {args} {
         set jid [jid norm [dict get $args -jid]]
-        if {![info exists Rooms($jid)]} {return ""}
+        if {![info exists Rooms($jid)]} { return [$self SubscribedNick $jid] }
         return [dict get $Rooms($jid) nick]
     }
 
@@ -1488,7 +1536,8 @@ snit::type taco_muc {
     tackymethod my_occupant_id {args} {
         set jid [jid norm [dict get $args -jid]]
         if {![$self TrustsOccupantId $jid]} {return ""}
-        return [dict get $Rooms($jid) myOccupantId]
+        if {[info exists Rooms($jid)]} { return [dict get $Rooms($jid) myOccupantId] }
+        return [dict get $SubRooms($jid) myOccupantId]
     }
 
     # Whether the room vouches for XEP-0421 occupant ids: it advertises
@@ -1499,8 +1548,8 @@ snit::type taco_muc {
     # occupant pass for another (an edit, a reaction, our own message).
     method TrustsOccupantId {roomJid} {
         set roomJid [jid norm $roomJid]
-        if {![info exists Rooms($roomJid)]} { return 0 }
-        set info [dict get $Rooms($roomJid) info]
+        if {![info exists Rooms($roomJid)] && ![info exists SubRooms($roomJid)]} { return 0 }
+        set info [$self InfoOf $roomJid]
         expr {[dict get $info fetched]
               && "urn:xmpp:occupant-id:0" in [dict get $info features]}
     }
@@ -1733,6 +1782,7 @@ snit::type taco_muc {
             $self FailJoin $roomJid "The room was destroyed"
             $self CleanupRoom $roomJid
             $self emit muc <Destroyed> -jid $roomJid -altRoom $altRoom -reason $destroyReason
+            $self RoomGone $roomJid destroyed
             return
         }
 
@@ -1777,6 +1827,13 @@ snit::type taco_muc {
         if {$isSelf} {
             $self SelfLeft $roomJid \
                 [expr {![dict get $Rooms($roomJid) leaving]}] $codes
+            # Put out for good: a subscription to the room goes with it
+            # (a ban), or is the mucsub module's to judge (a kick).
+            if {301 in $codes} {
+                $self RoomGone $roomJid banned
+            } elseif {307 in $codes && !(333 in $codes)} {
+                $self RoomGone $roomJid kicked
+            }
             return
         }
 
@@ -1946,23 +2003,7 @@ snit::type taco_muc {
             }
             # Config change notifications come as groupchat with muc#user status codes
             if {$mucX ne ""} {
-                set codes [$self ParseStatusCodes $mucX]
-                if {[llength $codes] > 0} {
-                    $self emit muc <ConfigChanged> -jid $roomJid -codes $codes
-                    # 104 (a configuration change) and 170-174 (logging,
-                    # anonymity) change what the room is: ask it again.
-                    # 104 may be a new avatar (XEP-0486): the answer's
-                    # muc#roominfo_avatarhash says, or the vCard does.
-                    if {104 in $codes} {
-                        dict set Rooms($roomJid) avatarCheck 1
-                    }
-                    foreach c $codes {
-                        if {$c == 104 || ($c >= 170 && $c <= 174)} {
-                            $self FetchRoomInfo $roomJid
-                            break
-                        }
-                    }
-                }
+                $self ConfigChanged $roomJid [$self ParseStatusCodes $mucX]
             }
             return 1
         }
@@ -2012,6 +2053,10 @@ snit::type taco_muc {
                 set itemJid [xsearch $mucX item -get @jid]
                 $self emit muc <AffiliationChanged> \
                     -jid $roomJid -target $itemJid -affiliation $itemAffil
+                # Outcast while out of the room: banned from it.
+                if {$itemAffil eq "outcast" && [$self IsOwn $itemJid]} {
+                    $self RoomGone $roomJid banned
+                }
                 return 1
             }
         }
@@ -2093,9 +2138,39 @@ snit::type taco_muc {
         return $blocked
     }
 
+    # A configuration change the room told with status codes (XEP-0045
+    # 10.2.1): told as <ConfigChanged>. 104 (a configuration change) and
+    # 170-174 (logging, anonymity) change what the room is, so a joined one
+    # is asked again; 104 may be a new avatar (XEP-0486): the answer's
+    # muc#roominfo_avatarhash says, or the vCard does. A subscribed room's
+    # disco#info is asked again on its next event.
+    method ConfigChanged {roomJid codes} {
+        if {[llength $codes] == 0} return
+        $self emit muc <ConfigChanged> -jid $roomJid -codes $codes
+        set refetch 0
+        foreach c $codes {
+            if {$c == 104 || ($c >= 170 && $c <= 174)} { set refetch 1 }
+        }
+        if {!$refetch} return
+        if {[info exists SubRooms($roomJid)]} {
+            dict set SubRooms($roomJid) asked 0
+            $self SubRoom $roomJid
+        }
+        if {[info exists Rooms($roomJid)]} {
+            if {104 in $codes} {
+                dict set Rooms($roomJid) avatarCheck 1
+            }
+            $self FetchRoomInfo $roomJid
+        }
+    }
+
     method OnSubjectMessage {roomJid nick subjectText} {
         if {[info exists Rooms($roomJid)]} {
             dict set Rooms($roomJid) subject $subjectText
+        }
+        # A subscribed room's, for after we leave it.
+        if {[info exists SubRooms($roomJid)]} {
+            dict set SubRooms($roomJid) subject $subjectText
         }
         $self emit muc <Subject> -jid $roomJid -nick $nick -subject $subjectText
     }
@@ -2331,6 +2406,199 @@ snit::type taco_muc {
 
         set nick [xsearch $stanza query identity -get @name]
         {*}$command $nick
+    }
+
+    # =====================================================================
+    # MUC/Sub (ejabberd, urn:xmpp:mucsub:0): a room we are subscribed to
+    # =====================================================================
+    # https://docs.ejabberd.im/developer/xmpp-clients-bots/extensions/muc-sub/
+    # A subscriber gets the room's messages, subject, presence, affiliation
+    # and configuration events without being joined (no presence of ours in
+    # the room). The mucsub module subscribes, keeps the subscriptions and
+    # unwraps the events; what they say about the room comes to the hooks
+    # here, each with the room's bare JID and the inner stanza, whose sender
+    # must be the room or one of its occupants. While we are joined the
+    # service sends the room's live traffic instead, so a presence that
+    # still comes this way then is read as the live one.
+
+    # The mucsub module, asked $args; an error when the client has none.
+    # Every call this module and its neighbours make of it goes here.
+    method Mucsub {args} {
+        $client mucsub {*}$args
+    }
+
+    # Whether we are subscribed to $roomJid: the mucsub module's word, 0
+    # when there is no such module.
+    method Subscribed {roomJid} {
+        if {[catch {$self Mucsub subscribed -jid $roomJid} yes]} { return 0 }
+        string is true -strict $yes
+    }
+
+    # The nick we subscribed to $roomJid with, or "".
+    method SubscribedNick {roomJid} {
+        if {[catch {$self Mucsub nick -jid $roomJid} nick]} { return "" }
+        return $nick
+    }
+
+    # The bare JIDs of the rooms we are subscribed to.
+    method SubscribedRooms {} {
+        if {[catch {$self Mucsub rooms} rooms]} { return {} }
+        return $rooms
+    }
+
+    # We are out of $roomJid: `destroyed`, `banned` or `kicked`. The mucsub
+    # module hears of it when we are subscribed, and decides what becomes of
+    # the subscription; what a destroyed room or a ban leaves of the room's
+    # subscribed state is dropped here.
+    method RoomGone {roomJid reason} {
+        if {$reason ne "kicked"} { unset -nocomplain SubRooms($roomJid) }
+        if {![$self Subscribed $roomJid]} return
+        if {[catch {$self Mucsub OnRoomGone $roomJid $reason} err]} {
+            jlog warn "muc: mucsub OnRoomGone $roomJid $reason: $err"
+        }
+    }
+
+    # 1 when an event's inner stanza comes from $room or an occupant of it.
+    method FromSubscribed {room stanza} {
+        set from [xsearch $stanza -get @from]
+        if {[jid valid $from] && [jid norm [jid bare $from]] eq $room} { return 1 }
+        jlog debug "muc: a mucsub event of $room from \"$from\" dropped"
+        return 0
+    }
+
+    # The room's SubRooms entry, made on its first event, and its disco#info,
+    # asked once a session as a join asks it: whether the room vouches for
+    # occupant ids (TrustsOccupantId) and stanza-ids (message.tcl, through
+    # <RoomInfo>).
+    method SubRoom {room} {
+        if {![info exists SubRooms($room)]} {
+            set SubRooms($room) [dict create subject "" occupants {} \
+                myOccupantId "" affiliation "" asked 0 \
+                info [dict create fetched 0 features {} name "" form {}]]
+        }
+        if {[dict get $SubRooms($room) asked]} return
+        dict set SubRooms($room) asked 1
+        $client iq request -type get -to $room \
+            -payload [j query -ns http://jabber.org/protocol/disco#info] \
+            -command [mymethod OnSubRoomInfo $room]
+    }
+
+    method OnSubRoomInfo {room stanza} {
+        if {![info exists SubRooms($room)]} return
+        set info [$self ParseRoomInfo $room $stanza]
+        if {$info eq ""} return
+        dict set SubRooms($room) info $info
+        # A joined room's own answer has been told already.
+        if {[info exists Rooms($room)] && [dict get $Rooms($room) info fetched]} return
+        $self emit muc <RoomInfo> -jid $room -info [$self RoomInfoOf $room]
+    }
+
+    # Our occupant id in a subscribed room, off the echo of a send of ours
+    # (message.tcl knows the send by its origin-id): what tells our own
+    # messages from the room's other ones afterwards, where it vouches for
+    # occupant ids (my_occupant_id).
+    method NoteSubscribedOccupantId {room occ} {
+        if {$occ eq "" || ![info exists SubRooms($room)]} return
+        dict set SubRooms($room) myOccupantId $occ
+    }
+
+    # The subject node: the room's subject, kept and told as a live
+    # change is (<Subject>).
+    method OnSubscribedSubject {room stanza} {
+        if {[catch {jid norm [jid bare $room]} room]} return
+        if {![$self FromSubscribed $room $stanza]} return
+        if {[llength [xsearch $stanza subject]] == 0} return
+        $self SubRoom $room
+        set text [xsearch $stanza subject -get body]
+        $self OnSubjectMessage $room [jid resource [xsearch $stanza -get @from]] $text
+    }
+
+    # The config node: the room's status codes (XEP-0045 10.2.1), told as
+    # <ConfigChanged>, and what the room is asked again.
+    method OnSubscribedConfig {room stanza} {
+        if {[catch {jid norm [jid bare $room]} room]} return
+        if {![$self FromSubscribed $room $stanza]} return
+        set mucX [lindex [xsearch $stanza x -ns http://jabber.org/protocol/muc#user] 0]
+        if {$mucX eq ""} return
+        $self SubRoom $room
+        $self ConfigChanged $room [$self ParseStatusCodes $mucX]
+    }
+
+    # The presence and affiliations nodes: an occupant's presence (from
+    # room/nick), someone's affiliation (from the room), the room's end
+    # (<destroy/>), or our own removal -- the item naming our JID, or status
+    # 110 -- banned (301, or outcast) or kicked (307). Our nick alone does
+    # not make it ours: unjoined, we do not hold the nick in the room.
+    method OnSubscribedPresence {room stanza} {
+        if {[catch {jid norm [jid bare $room]} room]} return
+        if {![$self FromSubscribed $room $stanza]} return
+        set isPresence [expr {[dict get $stanza tag] eq "presence"}]
+        if {$isPresence && [info exists Rooms($room)] && [dict get $Rooms($room) joined]} {
+            $self OnPresence $stanza
+            return
+        }
+        set mucX [lindex [xsearch $stanza x -ns http://jabber.org/protocol/muc#user] 0]
+        if {$mucX eq ""} return
+        $self SubRoom $room
+        set nick [jid resource [xsearch $stanza -get @from]]
+        set codes [$self ParseStatusCodes $mucX]
+        set item [lindex [xsearch $mucX item] 0]
+        set itemJid [expr {$item eq "" ? "" : [xsearch $item -get @jid]}]
+        set affil [expr {$item eq "" ? "" : [xsearch $item -get @affiliation]}]
+        set actor [xsearch $mucX item actor -get @nick]
+        set reason [xsearch $mucX item reason -get body]
+
+        set destroy [lindex [xsearch $mucX destroy] 0]
+        if {$destroy ne ""} {
+            set altRoom [xsearch $destroy -get @jid]
+            set destroyReason [xsearch $destroy reason -get body]
+            $self emit muc <Destroyed> -jid $room -altRoom $altRoom -reason $destroyReason
+            $self RoomGone $room destroyed
+            return
+        }
+
+        if {110 in $codes || ($itemJid ne "" && [$self IsOwn $itemJid])} {
+            if {301 in $codes || $affil eq "outcast"} {
+                $self emit muc <Banned> -jid $room -nick $nick -actor $actor -reason $reason
+                $self RoomGone $room banned
+            } elseif {307 in $codes && !(333 in $codes)} {
+                $self emit muc <Kicked> -jid $room -nick $nick -actor $actor -reason $reason
+                $self RoomGone $room kicked
+            } elseif {$affil in {owner admin member none}
+                    && $affil ne [dict get $SubRooms($room) affiliation]} {
+                dict set SubRooms($room) affiliation $affil
+                $self emit muc <AffiliationChanged> -jid $room \
+                    -target [jid norm [jid bare [$client cget -jid]]] -affiliation $affil
+            }
+            return
+        }
+
+        # From the room itself: an affiliation of someone not in it.
+        if {$nick eq ""} {
+            $self RoomAffiliationNotice $room $mucX
+            return
+        }
+        if {!$isPresence} return
+
+        set occs [dict get $SubRooms($room) occupants]
+        set occupant [$self ParseItem $mucX $nick $stanza]
+        if {[xsearch $stanza -get @type] eq "unavailable"} {
+            dict unset occs $nick
+            dict set SubRooms($room) occupants $occs
+            if {307 in $codes && !(333 in $codes)} {
+                $self emit muc <Kicked> -jid $room -nick $nick -actor $actor -reason $reason
+            }
+            if {301 in $codes} {
+                $self emit muc <Banned> -jid $room -nick $nick -actor $actor -reason $reason
+            }
+            $self emit muc <Unavailable> -jid $room -nick $nick -reason $reason \
+                -codes $codes -occupant [$self Shown $room $occupant]
+            return
+        }
+        if {![dict exists $occs $nick] && [dict size $occs] >= $MaxOccupants} return
+        dict set SubRooms($room) occupants $nick $occupant
+        $self emit muc <Presence> -jid $room -nick $nick \
+            -occupant [$self WithCaps $room $occupant]
     }
 
     # =====================================================================
