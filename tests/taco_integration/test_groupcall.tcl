@@ -13,15 +13,17 @@ package require taco
 package require tacky::testwait
 
 # End-to-end XEP-0272 (Muji) group calls in a real Prosody room: the presence
-# choreography, who calls whom, the Jingle legs going live over the real rtc
-# backend, and leaving - plus the ways a join can fail that only a real server
-# shows, such as a nick shared with another session of the same account.
-# Audio devices are stubbed as in test_calls.tcl; DTLS and ICE run for real.
+# choreography, who calls whom, the Jingle legs going live over the build's
+# in-process backend (webrtc or fartc, `realMedia` in helpers.tcl), and
+# leaving - plus the ways a join can fail that only a real server shows,
+# such as a nick shared with another session of the same account.
+# Audio devices are stubbed (fartc) or dummies (webrtc) as in test_calls.tcl;
+# DTLS and ICE run for real.
 namespace eval ::test::groupcall_int {
 
     variable HOST "example.local"
     variable TIMEOUT 15000
-    # A leg going live: loopback DTLS, with slack for a cold libdatachannel.
+    # A leg going live: loopback DTLS, with slack for a cold backend.
     variable LIVE_TIMEOUT 30000
 
     variable ROMEO  "romeo@example.local"
@@ -305,9 +307,10 @@ namespace eval ::test::groupcall_int {
         array unset Dir
         muteRtcma
         server_tacky
-        # Loopback candidates only, as test_jinglefile_rtc.tcl does: this
-        # host's IPv6 host candidates make libjuice fail a leg now and then
-        # ("media path failed (ICE/DTLS)"), which is not what these test.
+        # On fartc, loopback candidates only, as test_jinglefile_rtc.tcl
+        # does: this host's IPv6 host candidates make libjuice fail a leg
+        # now and then ("media path failed (ICE/DTLS)"), which is not what
+        # these test. webrtc gathers its own and needs no such hint.
         set ::tacky::media::fartc::BindAddress 127.0.0.1
         # No mod_external_services on the rig: ICE runs on host candidates.
         foreach {acc pass} $PASS {
@@ -378,7 +381,7 @@ namespace eval ::test::groupcall_int {
     }
 
     set common {
-        -constraints {withServer && notMongoose && !wasm && fartc}
+        -constraints {withServer && notMongoose && !wasm && realMedia}
         -setup   { ::test::groupcall_int::setup }
         -cleanup { ::test::groupcall_int::cleanup }
     }
@@ -600,7 +603,7 @@ namespace eval ::test::groupcall_int {
 
     test groupcall-int-peer-connection-resumes \
         {a participant whose dropped connection resumes stays in the call, on both sides} \
-        -constraints {withServer && notMongoose && !wasm && fartc} \
+        -constraints {withServer && notMongoose && !wasm && realMedia} \
         -setup   { ::test::groupcall_int::setup anyone juliet@example.local } \
         -cleanup { ::test::groupcall_int::cleanup } -body {
             variable ROMEO
@@ -626,7 +629,7 @@ namespace eval ::test::groupcall_int {
     # for the nick, which this test is about.
     test groupcall-int-shared-nick \
         {a nick another session of ours holds is reported, never a silent hang} \
-        -constraints {withServer && notMongoose && notEjabberd && !wasm && fartc} \
+        -constraints {withServer && notMongoose && notEjabberd && !wasm && realMedia} \
         -setup   { ::test::groupcall_int::setup } \
         -cleanup { ::test::groupcall_int::cleanup } -body {
             variable ROMEO
@@ -652,7 +655,7 @@ namespace eval ::test::groupcall_int {
 
     test groupcall-int-hidden-jids \
         {in a room that hides real JIDs a joiner cannot reach the others: warned, no leg} \
-        -constraints {withServer && notMongoose && !wasm && fartc} \
+        -constraints {withServer && notMongoose && !wasm && realMedia} \
         -setup { ::test::groupcall_int::setup moderators } \
         -cleanup { ::test::groupcall_int::cleanup } \
         -body {

@@ -33,18 +33,53 @@ proc server_fartc {} {
 }
 ::tcltest::testConstraint fartc [server_fartc]
 
+# This build's libtacky_webrtc.so: $TACKY_WEBRTC_LIB, else dist/, where
+# platforms/webrtc.mk puts it. "" when there is none.
+namespace eval ::test::server {
+    variable WEBRTC_LIB [expr {[info exists ::env(TACKY_WEBRTC_LIB)]
+        ? $::env(TACKY_WEBRTC_LIB)
+        : [file join [file dirname [file dirname [file dirname \
+            [file normalize [info script]]]]] dist libtacky_webrtc.so]}]
+}
+proc server_webrtc_lib {} {
+    set lib $::test::server::WEBRTC_LIB
+    expr {[file exists $lib] ? $lib : ""}
+}
+
+# The real media stack this build runs calls on: webrtc when its library is
+# built (MEDIA_BACKEND=webrtc, the default), fartc when its natives are real
+# (MEDIA_BACKEND=fartc), else remote, which needs nothing native and carries
+# no call's media. The call suites need a real one (`realMedia`) and test
+# the backend-agnostic tacky::media contract over it, so they run on
+# whichever of the two this build has.
+proc server_media_backend {} {
+    if {[server_webrtc_lib] ne ""} { return webrtc }
+    if {[server_fartc]} { return fartc }
+    return remote
+}
+::tcltest::testConstraint realMedia [expr {[server_media_backend] ne "remote"}]
+
 # Create the `tacky` front end for a suite: transient (no store on disk
 # between runs), dialling the launcher's address and trusting its
 # certificate, with `installBgerror` so a background error fails a test
 # instead of vanishing. Any further taco_type options are passed through.
 proc server_tacky {args} {
-    # The media backend is the embedder's to name (no chooser since
-    # 2026-09-24): fartc when this build has its extensions
-    # (MEDIA_BACKEND=fartc), else remote, which needs nothing native,
-    # unless a suite says otherwise. The call suites that need a real
-    # stack run under the `fartc` constraint.
+    # The media backend is the embedder's to name: `auto`, handed this
+    # build's libtacky_webrtc.so when it has one, so a webrtc build runs on
+    # webrtc and a fartc build on fartc; remote on a build with neither,
+    # unless a suite says otherwise. webrtc runs on its fake camera and
+    # dummy audio device: the container has neither a camera nor a sound
+    # card, and the media still flows end to end.
     if {"-media-backend" ni $args && "-media" ni $args} {
-        lappend args -media-backend [expr {[server_fartc] ? "fartc" : "remote"}]
+        switch -- [server_media_backend] {
+            webrtc {
+                set ::env(TACKY_WEBRTC_FAKE_CAMERA) 1
+                set ::env(TACKY_WEBRTC_DUMMY_AUDIO) 1
+                lappend args -media-backend auto -webrtc-lib [server_webrtc_lib]
+            }
+            fartc  { lappend args -media-backend auto }
+            default { lappend args -media-backend remote }
+        }
     }
     tacky_init -transient 1 {*}[server_args] {*}$args
     # The stranger rule (message.tcl and calls.tcl StrangerBlocked) is

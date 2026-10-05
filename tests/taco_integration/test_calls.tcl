@@ -5,9 +5,11 @@
 # suite into a bare one), and `tacky_init` became `server_tacky`, which makes
 # the front end transient and hands it the test server's certificate
 # (`-tls-ca $::env(SPOOF_SSL_CERT)`), without which no connection completes
-# against the launcher's self-signed server. Every test, its constraints and
-# the rtcma muting are as they were: `tacky calls`, its events and the
-# ::tacky::media::datachannel::audio::player/capturer command names are unchanged in this tree.
+# against the launcher's self-signed server. The calls run on the build's
+# in-process backend (`realMedia`, helpers.tcl): webrtc on its fake camera
+# and dummy audio device on a default build, fartc with its audio devices
+# stubbed out below on a MEDIA_BACKEND=fartc one; nothing here depends on
+# which.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -47,8 +49,10 @@ namespace eval ::test::calls_int {
         variable JulietWarnings   {}
     }
 
-    # Stub the audio-device commands out with unique integer handles so
-    # no real device is opened. tacky::media::datachannel::rtc::* stays real: DTLS/ICE must run.
+    # fartc: stub the audio-device commands out with unique integer handles
+    # so no real device is opened. tacky::media::datachannel::rtc::* stays
+    # real: DTLS/ICE must run. A no-op on webrtc, which has no such commands
+    # and runs on its dummy audio device instead (server_tacky).
     proc muteRtcma {} {
         variable _rtcmaMuted
         if {$_rtcmaMuted} return
@@ -183,7 +187,7 @@ namespace eval ::test::calls_int {
     }
 
     set common {
-        -constraints {withServer fartc}
+        -constraints {withServer realMedia}
         -setup    { ::test::calls_int::setup }
         -cleanup  { ::test::calls_int::cleanup }
     }
@@ -201,6 +205,14 @@ namespace eval ::test::calls_int {
         }
         return $out
     }
+
+    # --- The backend the calls run on ---
+
+    test calls-int-backend \
+        {the calls run on this build's in-process media backend, picked by auto} \
+        {*}$common -body {
+            list [tacky media backend] [dict get [tacky media status] requested]
+        } -result [list [server_media_backend] auto]
 
     # --- Callee rejects an incoming JMI propose ---
 
@@ -246,7 +258,7 @@ namespace eval ::test::calls_int {
 
     test calls-int-accept-active-hangup \
         {Romeo calls Juliet, Juliet accepts, both reach active, Romeo hangs up} \
-        {*}$common -constraints {withServer notMongoose notEjabberd fartc} -body {
+        {*}$common -constraints {withServer notMongoose realMedia} -body {
             set sid [tacky calls start -acc $ROMEO -to $JULIET]
 
             waitUntil {[set ::test::calls_int::IncomingSid] eq $sid}
@@ -254,7 +266,7 @@ namespace eval ::test::calls_int {
             tacky calls accept -acc $JULIET -sid $sid
 
             # Loopback DTLS lands well under 10s; the rest is slack for
-            # cold libdatachannel init.
+            # a cold backend's init.
             waitUntil {
                 "active" in [set ::test::calls_int::RomeoStates] &&
                 "active" in [set ::test::calls_int::JulietStates]
