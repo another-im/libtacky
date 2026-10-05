@@ -210,7 +210,7 @@ set common {
     -setup {
         rename bareconn _real_bareconn
         rename mock_bareconn bareconn
-        tacky_type create ::tacky -media-backend datachannel
+        tacky_type create ::tacky -media-backend remote
         set ::_events {}
         tacky listen register <Form>       {apply {{ev} {lappend ::_events [list <Form> {*}$ev]}}}
         tacky listen register <MediaReady> {apply {{ev} {lappend ::_events [list <MediaReady> {*}$ev]}}}
@@ -240,7 +240,7 @@ test reg-connect-uses-the-taco-connection-options {a registration dials with the
         rename bareconn _real_bareconn
         rename mock_bareconn bareconn
         set ::reg_ca [makeFile "" reg-ca.pem]
-        tacky_type create ::tacky -media-backend datachannel \
+        tacky_type create ::tacky -media-backend remote \
             -tls-ca $::reg_ca -connect-host 127.0.0.1 -allow-plain 1
     } \
     -cleanup {

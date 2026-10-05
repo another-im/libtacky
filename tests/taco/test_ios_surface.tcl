@@ -37,7 +37,7 @@ proc isSetup {} {
     # Install the emit sink before taco exists: the constructor emits for
     # accounts it already knows about.
     ::tacky::wire::install_emit isSink
-    taco_type create ::taco -media-backend datachannel -transient 1 \
+    taco_type create ::taco -media-backend remote -transient 1 \
         -config-dir $::isDir -data-dir $::isDir -cache-dir $::isDir
     # Added but deliberately not enabled. The modules a request routes to are
     # built the moment an account is named, and none of them needs a stream to

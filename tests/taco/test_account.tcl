@@ -431,7 +431,7 @@ test account-remove-deletes-the-account-files {remove deletes the account's stor
         set data [file join $cfg data]
         set cache [file join $cfg cache]
         file mkdir $data $cache
-        taco_type create ::t -media-backend datachannel -transient 0 \
+        taco_type create ::t -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         foreach jid {foo@example.com bar@example.com} {
             t account add -acc $jid

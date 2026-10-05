@@ -1,4 +1,4 @@
-# patches/libdatachannel-dtls-bio-lock.patch, through the real datachannel
+# fartc's patches/libdatachannel-dtls-bio-lock.patch, through the real fartc
 # backend: pairs of data pcs in this process, connected over the loopback
 # at once, so each side's DTLS start() and the peer's first flight meet as
 # they do in a group call's mesh. Unpatched, libdatachannel wrote the peer's
@@ -6,14 +6,14 @@
 # handshake in ten failed at once ("Handshake failed: fatal I/O error"); every
 # pair must now connect.
 #
-# Skipped, not failed, on a build whose rtc is the stub from lib/stubs.
+# Skipped, not failed, under the `fartc` constraint (tests/taco/helpers.tcl)
+# on a build without the fartc extensions: a MEDIA_BACKEND=webrtc build.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 package require tackymedia
-package require tackymedia::datachannel
+package require tackymedia::fartc
 
-testConstraint realRtc [::tacky::media::datachannel::Have rtc]
 
 namespace eval ::dr {
     variable PAIRS 64
@@ -49,19 +49,19 @@ proc ::dr::settled {} {
 
 test media-dtls-pairs-connected-at-once-all-connect \
     {data pcs connected in pairs, all at once, over the loopback: every DTLS handshake completes} \
-    -constraints realRtc -setup {
+    -constraints fartc -setup {
         set ::dr_was [::tacky::media backend]
         ::tacky::media close
-        ::tacky::media open datachannel
-        set ::dr_bind [expr {[info exists ::tacky::media::datachannel::BindAddress] ? $::tacky::media::datachannel::BindAddress : ""}]
-        set ::tacky::media::datachannel::BindAddress 127.0.0.1
+        ::tacky::media open fartc
+        set ::dr_bind [expr {[info exists ::tacky::media::fartc::BindAddress] ? $::tacky::media::fartc::BindAddress : ""}]
+        set ::tacky::media::fartc::BindAddress 127.0.0.1
         array unset ::dr::State
     } -cleanup {
         for {set i 0} {$i < $::dr::PAIRS} {incr i} {
             catch {::tacky::media closePeer dra$i}
             catch {::tacky::media closePeer drb$i}
         }
-        set ::tacky::media::datachannel::BindAddress $::dr_bind
+        set ::tacky::media::fartc::BindAddress $::dr_bind
         ::tacky::media close
         if {$::dr_was ne ""} { ::tacky::media open $::dr_was }
     } -body {

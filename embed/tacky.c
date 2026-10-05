@@ -34,13 +34,13 @@ extern int Tackytls_Init(Tcl_Interp *);
 extern int Tackycore_Init(Tcl_Interp *);
 extern int Tackyomemo_Init(Tcl_Interp *);
 extern int Tclcrypto_Init(Tcl_Interp *);
-/* The a/v extensions are absent from an embedding whose target has no
- * cross-built libdatachannel/opus/libvpx: the browser, and Android until
- * 2026-09-22 (../Makefile's android-av-libs builds them for bionic now, so the
- * apk's archive registers all three like the desktop's). TACKY_WITHOUT_AV
- * leaves them out of both the externs and the registrations below; `package
- * require tackymedia::datachannel::rtc` then falls to the stub in lib/stubs, and only the call paths
- * notice. */
+/* The fartc backend's extensions, static. Every archive libtacky builds
+ * defines TACKY_WITHOUT_AV since 2026-10-05, when that stack left for the
+ * fartc repository (the Makefile says why): `package require
+ * tackymedia::datachannel::rtc` then finds fartc's shared extension when
+ * the host puts it on auto_path, or the stub in lib/stubs, and only the call
+ * paths notice. The registrations stay for an embedder that links fartc's
+ * static archives into its own build. */
 #ifndef TACKY_WITHOUT_AV
 extern int Tackymediartc_Init(Tcl_Interp *);
 extern int Tackymediaaudio_Init(Tcl_Interp *);
@@ -270,9 +270,8 @@ static int BackendInit(tacky *c) {
     Tcl_StaticLibrary(NULL, "Tackyomemo",   Tackyomemo_Init,   NULL);
     Tcl_StaticLibrary(NULL, "Tclcrypto", Tclcrypto_Init, NULL);
 #ifndef TACKY_WITHOUT_AV
-    /* The a/v extensions (tacky-media), static archives from the same
-     * libdatachannel-tcl, rtc-ma and rtc-mv sources the shared ext-tcl9/
-     * build uses. */
+    /* The fartc extensions, static archives from the same sources the
+     * shared ext-tcl9/ build uses (see the externs above). */
     Tcl_StaticLibrary(NULL, "Tackymediartc",    Tackymediartc_Init,    NULL);
     Tcl_StaticLibrary(NULL, "Tackymediaaudio",  Tackymediaaudio_Init,  NULL);
     Tcl_StaticLibrary(NULL, "Tackymediavideo",  Tackymediavideo_Init,  NULL);

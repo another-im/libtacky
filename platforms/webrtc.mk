@@ -10,8 +10,10 @@
 # build trees under _build/webrtc/, the interpreter prefix under _build/ --
 # and the workspace's webrtc.mk now calls this file. The package the library
 # provides is tackymedia::webrtc (load prefix Tackymediawebrtc; Tackywebrtc
-# until 2026-09-29), and when the build carries the datachannel backend too
-# the two are each other's fallback at run time (lib/taco/modules/media.tcl).
+# until 2026-09-29). It is the build's one native media backend when
+# deps.mk's MEDIA_BACKEND is webrtc (the default); a build carries webrtc or
+# fartc, never both, and neither falls back to the other at run time
+# (lib/taco/modules/media.tcl, since 2026-10-05).
 #
 TACKY_DIR ?= .
 # webrtc.mk - the libwebrtc media backend, as a library beside libtacky.a.
@@ -39,8 +41,9 @@ TACKY_DIR ?= .
 # with the AVFoundation camera the wrapper compiles only for that platform.
 #
 # WHAT THIS BUILDS, AND WHY IT IS A SEPARATE LIBRARY. Tacky has two media
-# stacks. `rtc` -- libdatachannel with rtc-ma and rtc-mv -- is linked into
-# libtacky.a in every build and carries Opus and VP8. `webrtc` is libwebrtc
+# stacks, one per build. `fartc` -- libdatachannel with rtc-ma and rtc-mv,
+# the fartc repository since 2026-10-05 (linked into libtacky.a until
+# then) -- carries Opus and VP8, for a build without libwebrtc. `webrtc` is libwebrtc
 # whole: its codecs, its echo cancellation, its ICE. It is an order of magnitude
 # larger than everything else in the archive put together, it brings its own
 # libc++, and it is not wanted on every platform -- so it is loaded rather than
@@ -71,8 +74,8 @@ TACKY_DIR ?= .
 #      sources at the commits the archive names. Fetched here too; see "The
 #      wrapper, and what it is built against" for why the image's compiler
 #      will not do.
-#   3. rtc-mv, the frame stream the video path writes into. Ours, pinned at
-#      another-rtc/third_party/rtc-mv.
+#   3. rtc-mv's frame stream the video path writes into. Ours, in
+#      tacky-media/framestream (RTCMV_SRC below).
 #   4. tacky-media/webrtc, the wrapper: the C++ that implements the media API of
 #      lib/media/media.tcl over libwebrtc's PeerConnection API and exposes it
 #      as a Tcl extension. Ours, in the another-rtc submodule at webrtc/ (it
@@ -206,14 +209,14 @@ WEBRTC_SRC ?= $(TACKY_DIR)/tacky-media/webrtc
 # libgcc_s), which is also what lets it load next to Qt's. The wrapper's
 # CMakeLists refuses to configure without the four trees.
 
-# rtc-mv: our video frame stream, which the wrapper compiles in so that a frame
-# from libwebrtc reaches the same channel the rtc backend writes and the
-# clients already read. The submodule pin, not a copy -- one commit of the
-# stream in the tree, whichever backend is carrying frames. The wrapper at
-# the wrapper compiles src/rtcmv_stream.c, the frame-stream rtc-mv
-# (5dfa7c7 or later, "Deliver frames over a Unix socket or named pipe"); a
-# shm-ring rtc-mv has no such file and the configure says so.
-RTCMV_SRC ?= $(TACKY_DIR)/tacky-media/rtc-mv
+# rtc-mv's video frame stream, which the wrapper compiles in so that a frame
+# from libwebrtc reaches the same channel the fartc backend writes and the
+# clients already read: tacky-media/framestream, the writer's files from
+# rtc-mv under their own names (include/rtcmv.h, src/rtcmv_stream.c,
+# src/rtcmv_log.c), kept here since rtc-mv left for the fartc repository
+# on 2026-10-05 so the webrtc build needs no fartc checkout. Its format is
+# shared with fartc's copy and changes in both (its README).
+RTCMV_SRC ?= $(TACKY_DIR)/tacky-media/framestream
 
 # The interpreter the library will be loaded into, which is the one libtacky.a
 # carries: tcl.mk installs it at <BUILDDIR>/local, and the AppImage build
@@ -377,9 +380,9 @@ status:
 	@printf '%-21s%s\n' "wrapper (tacky-media/webrtc)" "$$([ -f $(WEBRTC_SRC)/CMakeLists.txt ] \
 	    && echo "$(WEBRTC_SRC) @ $$(git -C $(WEBRTC_SRC) rev-parse --short HEAD 2>/dev/null)" \
 	    || echo 'missing  (git submodule update --init $(WEBRTC_SRC))')"
-	@printf '%-21s%s\n' rtc-mv "$$([ -f $(RTCMV_SRC)/src/rtcmv_stream.c ] \
-	    && echo "$(RTCMV_SRC) @ $$(git -C $(RTCMV_SRC) rev-parse --short HEAD 2>/dev/null)" \
-	    || echo 'missing or pre-frame-stream  (git submodule update --init --recursive)')"
+	@printf '%-21s%s\n' "frame stream" "$$([ -f $(RTCMV_SRC)/src/rtcmv_stream.c ] \
+	    && echo "$(RTCMV_SRC)" \
+	    || echo 'missing or pre-frame-stream  (tacky-media/framestream, RTCMV_SRC)')"
 	@printf '%-21s%s\n' "tcl (desktop)" "$$([ -f $(WEBRTC_TCL_PREFIX)/include/tcl.h ] \
 	    && echo "$(WEBRTC_TCL_PREFIX)" || echo 'missing  (docker/appimage-qt.sh builds it)')"
 	@printf '%-21s%s\n' "tcl (android)" "$$([ -f $(WEBRTC_ANDROID_TCL_PREFIX)/include/tcl.h ] \
@@ -687,13 +690,13 @@ check-wrapper:
 	  echo "  A checkout elsewhere: WEBRTC_SRC=<path>. docs/DEPLOY.md has the rest."; \
 	  exit 1; }
 	@test -f $(RTCMV_SRC)/include/rtcmv.h || { \
-	  echo "webrtc.mk: no rtc-mv sources at $(RTCMV_SRC)"; \
-	  echo "      git submodule update --init --recursive"; \
+	  echo "webrtc.mk: no frame-stream sources at $(RTCMV_SRC) (tacky-media/framestream,"; \
+	  echo "  or RTCMV_SRC=<an rtc-mv with include/rtcmv.h and src/rtcmv_stream.c>)"; \
 	  exit 1; }
 	@test -f $(RTCMV_SRC)/src/rtcmv_stream.c || { \
 	  echo "webrtc.mk: $(RTCMV_SRC) has no src/rtcmv_stream.c"; \
 	  echo "  The wrapper publishes frames into rtc-mv frame streams and needs the"; \
-	  echo "  rtc-mv that has them (5dfa7c7 or later); this pin is the shm ring."; \
+	  echo "  writer that has them (tacky-media/framestream; rtc-mv 5dfa7c7 or later)."; \
 	  exit 1; }
 
 # Desktop Linux, in the common image so the result matches the AppImage's

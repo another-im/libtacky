@@ -7,6 +7,9 @@
 #   docker/run.sh docker/in-image.sh                  build, then `make test`
 #   docker/run.sh docker/in-image.sh all test release  and the release archives
 #   docker/run.sh docker/in-image.sh test-tacky        one corner of the gate
+#   docker/run.sh docker/in-image.sh all test MEDIA_BACKEND=fartc
+#                     the fartc backend instead of webrtc, from the fartc
+#                     submodule once it is checked out (deps.mk, MEDIA_BACKEND)
 set -euo pipefail
 
 build=/src/_build/linux
@@ -41,7 +44,7 @@ run() {
         JOBS="$(nproc)" \
         CARGO_TARGET_DIR="$build/target" \
         OMEMO_BUILD="$build/omemo" LIBOMEMO_BUILD="$build/libomemo-c" \
-        MEDIA_BUILD="$build/media" LIBRESSL_BUILD="$build/libressl" \
+        FARTC_BUILD="$build/fartc" LIBRESSL_BUILD="$build/libressl" \
         BUILDDIR="$build/tacky" DEPSDIR="$build/deps" \
         WASM_CARGO="$ANOTHER_IM_WASM_CARGO" WASM_RUSTC="$ANOTHER_IM_WASM_RUSTC" \
         WASM_TARGET_DIR="$build/target-wasm" \

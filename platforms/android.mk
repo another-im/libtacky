@@ -6,10 +6,9 @@
 # Moved here from the workspace's android.mk on 2026-09-29 (the backend is
 # self-contained, ARCHITECTURE.md §9.2 there): every path is inside this
 # repository, the build tree is _build/android/ (ANDROID_OUT moves it), and
-# the workspace's android.mk now calls this file. The a/v inputs are
-# tacky-media's; opus and libvpx are the checksummed tarballs deps.mk fetches
-# (media-sources). Not run in this repository's own image, which has no NDK:
-# the workspace's android image is where it has been verified.
+# the workspace's android.mk now calls this file. Not run in this
+# repository's own image, which has no NDK: the workspace's android image is
+# where it has been verified.
 #
 # android.mk - the backend's dependencies, cross-built for Android arm64.
 #
@@ -28,26 +27,23 @@
 # each recipe below states its own environment and there is no chance of a
 # host header reaching a bionic object.
 #
-# WHAT IS HERE: the same backend the desktop archive carries, calls included.
-# LibreSSL, libomemo-c/tacky-omemo and the Rust FFI archive (tacky-core: the
-# keyring and the session; the store itself is the sqlite3 Tcl package,
-# SQLCipher over the LibreSSL built here, which the Makefile's android-lib
-# compiles from the shared amalgamation -- see SQLCIPHER_BUILD below), and
-# since 2026-09-22 the a/v stack's libraries as well: a static libdatachannel
-# with its vendored libjuice, libsrtp2 and libusrsctp over the LibreSSL above,
-# and the opus and libvpx sources unpacked from the pinned tarballs so that the
-# rtc, rtcma and rtcmv bindings (built by libtacky's `android-av-libs`,
-# against the bionic Tcl's headers) can bundle the codecs the way the host
-# rules do. `package require rtc|rtcma|rtcmv` therefore resolves in the apk
-# exactly as on the desktop, and the `rtc` media backend exists beside the
-# libwebrtc one (webrtc.mk).
+# WHAT IS HERE: the same backend the desktop archive carries. LibreSSL,
+# libomemo-c/tacky-omemo and the Rust FFI archive (tacky-core: the keyring
+# and the session; the store itself is the sqlite3 Tcl package, SQLCipher
+# over the LibreSSL built here, which the Makefile's android-lib compiles
+# from the shared amalgamation -- see SQLCIPHER_BUILD below).
 #
-# THE CAMERA CAVEAT: rtc-mv has no Android camera backend (its CMakeLists'
-# `elseif(ANDROID)` branch adds no capture source), so on the rtc backend a
-# call from a phone is audio both ways and video *receive* only; rtc-ma's
-# miniaudio dlopens AAudio/OpenSL ES at run time and needs nothing linked.
-# Sending video from Android is the webrtc backend's job. The browser build
-# (anotherim-web/worker) is still the reduced one without any of this.
+# NO A/V: Android is webrtc-only, like iOS (platforms/ios.mk), since
+# 2026-10-05 (the user: "when the webrtc is available (android, ios, windows
+# etc) we use webrtc"). Media on the phone is the app's own org.webrtc under
+# the `host` media backend (lib/tackymedia/media_host.tcl), or libtacky_webrtc
+# for Android under `webrtc` (platforms/webrtc.mk android-so); the archive
+# carries no media natives and the shim is compiled with -DTACKY_WITHOUT_AV
+# (the Makefile's android-lib). From 2026-09-22 until then this file also
+# cross-built a static libdatachannel with libjuice, libsrtp2 and libusrsctp
+# and unpacked Opus and libvpx for the rtc, rtcma and rtcmv bindings; that
+# stack is the fartc repository now and none of it is built for Android.
+# The browser build (anotherim-web/worker) has no native media either.
 
 ANDROID_API    ?= 30
 ANDROID_ABI    ?= arm64-v8a
@@ -130,31 +126,8 @@ A_CARGO_TARGET_DIR ?= $(A_OUT)/target
 A_RUST_PROFILE     ?= release
 A_RUST_FFI := $(A_CARGO_TARGET_DIR)/$(ANDROID_TRIPLE)/$(A_RUST_PROFILE)/libtacky_core.a
 
-# The a/v stack's libraries. libdatachannel and its vendored deps are cmake
-# projects and cross-build here; opus and libvpx are only *unpacked* here, from
-# the tarballs build.mk pins (same files, same checksums), because the bindings'
-# own bundle steps compile them (rtc-ma's opus_external, rtc-mv's vpx_external)
-# and those want a source tree, not an install.
-MEDIA_DIR    := $(TACKY_DIR)/tacky-media
-RTC_TP       := $(MEDIA_DIR)/third_party
-LIBDC_SRC    := $(RTC_TP)/libdatachannel
-OPUS_VER     := 1.6.1
-OPUS_TAR     := $(abspath $(TACKY_DIR)/_build/dl)/opus-$(OPUS_VER).tar.gz
-OPUS_SHA256  := 6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1
-VPX_VER      := 1.15.2
-VPX_TAR      := $(abspath $(TACKY_DIR)/_build/dl)/libvpx-$(VPX_VER).tar.gz
-VPX_SHA256   := 26fcd3db88045dee380e581862a6ef106f49b74b6396ee95c2993a260b4636aa
-
-A_LIBDC_PREFIX := $(A_OUT)/libdatachannel/prefix
-A_LIBDC_CONFIG := $(A_LIBDC_PREFIX)/lib/cmake/LibDataChannel/LibDataChannelConfig.cmake
-A_LIBDC_LIBS   := $(A_LIBDC_PREFIX)/lib/libdatachannel.a $(A_LIBDC_PREFIX)/lib/libjuice.a \
-                  $(A_LIBDC_PREFIX)/lib/libsrtp2.a $(A_LIBDC_PREFIX)/lib/libusrsctp.a
-A_OPUS_SRC     := $(A_OUT)/opus-$(OPUS_VER)
-A_VPX_SRC      := $(A_OUT)/libvpx-$(VPX_VER)
-
 ANDROID_ARCHIVES := $(A_SSL) $(A_CRYPTO) $(A_LIBOMEMO) $(A_OMEMO) \
-                    $(A_PROTOBUF) $(A_RUST_FFI) $(A_LIBDC_LIBS)
-ANDROID_AV_SRCS  := $(A_OPUS_SRC)/CMakeLists.txt $(A_VPX_SRC)/configure
+                    $(A_PROTOBUF) $(A_RUST_FFI)
 
 .PHONY: help android-deps libtacky-android clean-android check-ndk
 .DEFAULT_GOAL := help
@@ -162,8 +135,7 @@ ANDROID_AV_SRCS  := $(A_OPUS_SRC)/CMakeLists.txt $(A_VPX_SRC)/configure
 help:
 	@echo "android.mk - the backend cross-built for Android $(ANDROID_ABI), API $(ANDROID_API)"
 	@echo
-	@echo "  android-deps       LibreSSL, tacky-omemo, the Rust archive,"
-	@echo "                     a static libdatachannel and the opus/libvpx sources"
+	@echo "  android-deps       LibreSSL, tacky-omemo and the Rust archive"
 	@echo "  libtacky-android   those, then ANDROID_LIB_OUT/libtacky-android.a (dist/ by default)"
 	@echo "  clean-android      drop $(ANDROID_OUT)"
 	@echo
@@ -176,8 +148,8 @@ check-ndk:
 	  echo "  Run this inside that image: docker/run.sh android make -f android.mk ..."; \
 	  exit 1; }
 
-android-deps: check-ndk $(ANDROID_ARCHIVES) $(ANDROID_AV_SRCS)
-	@echo "android-deps: $(A_PREFIX), $(A_RUST_FFI) and $(A_LIBDC_PREFIX) ready"
+android-deps: check-ndk $(ANDROID_ARCHIVES)
+	@echo "android-deps: $(A_PREFIX) and $(A_RUST_FFI) ready"
 
 # ---------------------------------------------------------------------------
 # LibreSSL. Same tarball and the same switches as the native build; only the
@@ -227,62 +199,6 @@ $(A_OMEMO) $(A_PROTOBUF) &: $(A_LIBOMEMO) $(A_CRYPTO) $(OMEMO_DIR)/CMakeLists.tx
 	    -DOPENSSL_CRYPTO_LIBRARY=$(A_CRYPTO) -DOPENSSL_SSL_LIBRARY=$(A_SSL) \
 	    -DLIBOMEMO_C_ARCHIVE=$(A_LIBOMEMO)
 	$(NINJA) -C $(A_OUT)/omemo -j $(JOBS)
-
-# ---------------------------------------------------------------------------
-# libdatachannel, static, with its vendored libjuice, libsrtp2 and libusrsctp:
-# build.mk's `libdatachannel-static` switch for switch, over the LibreSSL above
-# and under the NDK toolchain file. Position-independent because it ends up in
-# libtackyjni.so. FindOpenSSL's cache variables are set outright rather than
-# searched for: the toolchain file confines find_library to the sysroot, where
-# there is no LibreSSL. find-openssl.cmake runs find_package(OpenSSL) after
-# every project() call, as the host's binding builds have it, so the export
-# that names OpenSSL::SSL resolves in every sub-project too.
-# libdatachannel from a hard-linked copy of the submodule with
-# patches/libdatachannel-*.patch applied, as deps.mk builds it (the stamp
-# made only once every patch applied).
-A_LIBDC_SRC := $(A_OUT)/libdatachannel-src
-A_LIBDC_STAMP := $(A_LIBDC_SRC)/.tacky-patched
-$(A_LIBDC_STAMP): $(LIBDC_SRC)/CMakeLists.txt $(wildcard $(TACKY_DIR)/patches/libdatachannel-*.patch)
-	rm -rf $(A_LIBDC_SRC) $(A_OUT)/libdatachannel/build
-	mkdir -p $(A_OUT)
-	cp -al $(abspath $(LIBDC_SRC)) $(A_LIBDC_SRC)
-	for p in $(sort $(wildcard $(TACKY_DIR)/patches/libdatachannel-*.patch)); do patch -p1 -s -d $(A_LIBDC_SRC) < $$p || exit 1; done
-	touch $@
-
-$(A_LIBDC_LIBS) &: $(A_LIBDC_STAMP) $(A_SSL) $(A_CRYPTO)
-	@test -f $(LIBDC_SRC)/deps/libjuice/CMakeLists.txt || { \
-	   echo "error: libdatachannel submodules are not checked out:"; \
-	   echo "  git -C $(LIBDC_SRC) submodule update --init --depth 1"; exit 1; }
-	CMAKE_POLICY_VERSION_MINIMUM=3.5 \
-	$(CMAKE) -S $(A_LIBDC_SRC) -B $(A_OUT)/libdatachannel/build -G Ninja $(A_CMAKE) \
-	    -DCMAKE_INSTALL_PREFIX=$(A_LIBDC_PREFIX) -DCMAKE_INSTALL_LIBDIR=lib \
-	    -DCMAKE_PROJECT_INCLUDE=$(abspath $(MEDIA_DIR)/find-openssl.cmake) \
-	    -DOPENSSL_ROOT_DIR=$(A_PREFIX) -DOPENSSL_USE_STATIC_LIBS=TRUE \
-	    -DOPENSSL_INCLUDE_DIR=$(A_PREFIX)/include \
-	    -DOPENSSL_CRYPTO_LIBRARY=$(A_CRYPTO) -DOPENSSL_SSL_LIBRARY=$(A_SSL) \
-	    -DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-	    -DUSE_MBEDTLS=OFF -DUSE_GNUTLS=OFF -DUSE_NICE=OFF \
-	    -DNO_EXAMPLES=ON -DNO_TESTS=ON
-	CMAKE_POLICY_VERSION_MINIMUM=3.5 \
-	$(NINJA) -C $(A_OUT)/libdatachannel/build -j $(JOBS) install
-
-# opus and libvpx sources, checksummed and unpacked. The bindings compile them.
-$(A_OPUS_SRC)/CMakeLists.txt: $(OPUS_TAR)
-	@echo "$(OPUS_SHA256)  $(OPUS_TAR)" | sha256sum -c --quiet -
-	rm -rf $(A_OPUS_SRC)
-	mkdir -p $(A_OUT)
-	tar xzf $(OPUS_TAR) -C $(A_OUT)
-	touch $@
-
-$(A_VPX_SRC)/configure: $(VPX_TAR)
-	@echo "$(VPX_SHA256)  $(VPX_TAR)" | sha256sum -c --quiet -
-	rm -rf $(A_VPX_SRC)
-	mkdir -p $(A_OUT)
-	tar xzf $(VPX_TAR) -C $(A_OUT)
-	touch $@
-
-$(OPUS_TAR) $(VPX_TAR):
-	@echo "error: $@ is missing; build.mk says where to fetch it and its checksum"; exit 1
 
 # ---------------------------------------------------------------------------
 # The Rust FFI archive: tacky-core, the C ABI over the keyring and the session
@@ -354,9 +270,6 @@ libtacky-android: android-deps
 	    ANDROID_OMEMO_A=$(A_OMEMO) \
 	    ANDROID_LIBOMEMO_A=$(A_LIBOMEMO) \
 	    ANDROID_PROTOBUF_A=$(A_PROTOBUF) \
-	    ANDROID_LIBDC_PREFIX=$(A_LIBDC_PREFIX) \
-	    ANDROID_OPUS_SRC=$(A_OPUS_SRC) \
-	    ANDROID_VPX_SRC=$(A_VPX_SRC) \
 	    SQLCIPHER_BUILD=$(SQLCIPHER_BUILD) \
 	    TCLSH9=$(HOST_TCLSH) \
 	    $(if $(ANDROID_BUILD),ANDROID_BUILD=$(ANDROID_BUILD),)
@@ -372,7 +285,3 @@ libtacky-android: android-deps
 
 clean-android:
 	rm -rf $(ANDROID_OUT)
-
-# The opus and libvpx tarballs: deps.mk's pins and checksums, one copy.
-$(OPUS_TAR) $(VPX_TAR):
-	$(MAKE) -C $(TACKY_DIR) media-sources

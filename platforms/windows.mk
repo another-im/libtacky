@@ -18,7 +18,16 @@
 # §9.2 there): the paths are inside this repository, the build tree is
 # _build/windows/ (WIN_OUT), the MinGW toolchain file is
 # platforms/mingw-w64-toolchain.cmake (a copy of the one in
-# anotherim-desktop/cmake). The a/v inputs are tacky-media's.
+# anotherim-desktop/cmake).
+#
+# Webrtc-only since 2026-10-05 (the user: "when the webrtc is available
+# (android, ios, windows etc) we use webrtc"): media on Windows is the
+# libtacky_webrtc DLL, webrtc.mk's `win-dll` (clang-cl over the MSVC CRT),
+# loaded beside the executable under the `webrtc` backend. The static
+# libdatachannel and the opus/libvpx sources this file built for the
+# archive's rtc, rtcma and rtcmv bindings went with that stack to the
+# fartc repository, and the archive carries no a/v (the Makefile's win-lib
+# compiles the shim with -DTACKY_WITHOUT_AV).
 #
 # WHY A FILE OF ITS OWN, rather than targets in build.mk -- the reason
 # android.mk gives. build.mk `export`s OPENSSL_ROOT_DIR, OPENSSL_LIB_DIR,
@@ -35,14 +44,11 @@
 #   tacky-omemo     libtacky-omemo.a
 #                     libprotobuf-c-runtime.a             cmake
 #   Rust FFI          libtacky_core.a                     cargo --target x86_64-pc-windows-gnu
-#   libdatachannel    libdatachannel.a libjuice.a
-#                     libsrtp2.a libusrsctp.a             cmake, static, over the LibreSSL above
-#   opus, libvpx      sources unpacked, checksummed       for the rtc/rtcma/rtcmv bindings
 #
 # WHAT IS NOT HERE: the archive itself. libtacky's `win-lib` (since
 # 2026-09-22; see docs/DEPLOY.md) takes every path below the way `android-lib`
-# takes android.mk's, compiles the Tcl extensions and the a/v bindings against
-# the MinGW Tcl tcl.mk builds, and merges the lot into
+# takes android.mk's, compiles the Tcl extensions against the MinGW Tcl
+# tcl.mk builds, and merges the lot into
 # another-tacky/dist/libtacky-win.a. Nothing in this file runs libtacky's
 # make. The webrtc media backend DLL is webrtc.mk's `win-dll`, a different
 # toolchain altogether (clang-cl over the MSVC CRT), and is not merged either.
@@ -91,7 +97,7 @@ W_PREFIX := $(W_OUT)/prefix
 # anotherim-desktop's own MinGW toolchain file, reused rather than duplicated: it is
 # exactly CMAKE_SYSTEM_NAME=Windows, the three compilers and the find_* root
 # modes, which is all a dependency's cmake needs. CMAKE_PREFIX_PATH joins the
-# find roots there, so naming $(W_PREFIX) is what lets libdatachannel's
+# find roots there, so naming $(W_PREFIX) is what lets a dependency's
 # find_package(OpenSSL) see the LibreSSL installed below (the FindOpenSSL cache
 # variables are set outright as well, as build.mk does, so nothing else can be
 # found by accident).
@@ -112,9 +118,6 @@ W_CMAKE := -DCMAKE_TOOLCHAIN_FILE=$(W_TOOLCHAIN) \
 OMEMO_DIR    := $(TACKY_DIR)/tacky-omemo
 LIBOMEMO_DIR := $(OMEMO_DIR)/third_party/libomemo-c
 CARGO_MANIFEST := $(TACKY_DIR)/Cargo.toml
-MEDIA_DIR    := $(TACKY_DIR)/tacky-media
-RTC_TP       := $(MEDIA_DIR)/third_party
-LIBDC_SRC    := $(RTC_TP)/libdatachannel
 
 LIBRESSL_VER    ?= 4.3.2
 LIBRESSL_SHA256 ?= edf01aee24c65d69e6a9efcb9d44bcda682ff9d4f3bbbd95e794e1dfa90847b5
@@ -136,34 +139,12 @@ LIBRESSL_SRC := $(W_OUT)/libressl-$(LIBRESSL_VER)
 # runs as a build tool (see libtacky-win).
 SQLCIPHER_BUILD ?= $(abspath $(TACKY_DIR)/_build/sqlcipher)
 
-# The codec tarballs build.mk pins (same names, same checksums); build.mk only
-# tells you how to fetch them, this file fetches them so a fresh clone can run.
-OPUS_VER    := 1.6.1
-OPUS_TAR    := $(abspath $(TACKY_DIR)/_build/dl)/opus-$(OPUS_VER).tar.gz
-OPUS_SHA256 := 6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1
-VPX_VER     := 1.15.2
-VPX_TAR     := $(abspath $(TACKY_DIR)/_build/dl)/libvpx-$(VPX_VER).tar.gz
-VPX_SHA256  := 26fcd3db88045dee380e581862a6ef106f49b74b6396ee95c2993a260b4636aa
-
 W_SSL      := $(W_PREFIX)/lib/libssl.a
 W_CRYPTO   := $(W_PREFIX)/lib/libcrypto.a
 W_TLS      := $(W_PREFIX)/lib/libtls.a
 W_LIBOMEMO := $(W_OUT)/libomemo-c/src/libomemo-c.a
 W_OMEMO    := $(W_OUT)/omemo/libtacky-omemo.a
 W_PROTOBUF := $(W_OUT)/omemo/libprotobuf-c-runtime.a
-
-# libdatachannel and its three vendored dependencies, installed as a prefix of
-# their own so the bindings' find_package(LibDataChannel) has a config to read.
-W_LIBDC_PREFIX := $(W_OUT)/libdatachannel/prefix
-W_LIBDC_BUILD  := $(W_OUT)/libdatachannel/build
-W_LIBDC_CONFIG := $(W_LIBDC_PREFIX)/lib/cmake/LibDataChannel/LibDataChannelConfig.cmake
-W_LIBDC        := $(W_LIBDC_PREFIX)/lib/libdatachannel.a
-W_JUICE        := $(W_LIBDC_PREFIX)/lib/libjuice.a
-W_SRTP         := $(W_LIBDC_PREFIX)/lib/libsrtp2.a
-W_USRSCTP      := $(W_LIBDC_PREFIX)/lib/libusrsctp.a
-
-W_OPUS_SRC := $(W_OUT)/opus-$(OPUS_VER)
-W_VPX_SRC  := $(W_OUT)/libvpx-$(VPX_VER)
 
 # The Rust staticlib. Its own target dir, so the native and cross builds never
 # share one lock or one set of build-script outputs; its own CARGO_HOME under
@@ -175,11 +156,10 @@ W_RUST_PROFILE     ?= release
 W_RUST_FFI := $(W_CARGO_TARGET_DIR)/$(RUST_TRIPLE)/$(W_RUST_PROFILE)/libtacky_core.a
 
 WINDOWS_ARCHIVES := $(W_SSL) $(W_CRYPTO) $(W_TLS) $(W_LIBOMEMO) $(W_OMEMO) \
-                    $(W_PROTOBUF) $(W_RUST_FFI) $(W_LIBDC) $(W_JUICE) $(W_SRTP) $(W_USRSCTP)
+                    $(W_PROTOBUF) $(W_RUST_FFI)
 
 .PHONY: help windows-deps verify-windows clean-windows check-mingw \
-        libressl-win omemo-win rust-ffi-win \
-        libdatachannel-win codecs-win libtacky-win
+        libressl-win omemo-win rust-ffi-win libtacky-win
 .DEFAULT_GOAL := help
 # A recipe that fails halfway must not leave its target behind as if it had
 # not.
@@ -188,11 +168,10 @@ WINDOWS_ARCHIVES := $(W_SSL) $(W_CRYPTO) $(W_TLS) $(W_LIBOMEMO) $(W_OMEMO) \
 help:
 	@echo "windows.mk - the backend's dependencies cross-built for Windows x64 ($(WIN_TRIPLE))"
 	@echo
-	@echo "  windows-deps        LibreSSL, tacky-omemo, the Rust archive,"
-	@echo "                      static libdatachannel, and the opus/libvpx sources"
+	@echo "  windows-deps        LibreSSL, tacky-omemo and the Rust archive"
 	@echo "  verify-windows      list every archive with its size and object format"
 	@echo "  libressl-win        one component at a time: also omemo-win,"
-	@echo "  rust-ffi-win        rust-ffi-win, libdatachannel-win, codecs-win"
+	@echo "  rust-ffi-win        rust-ffi-win"
 	@echo "  libtacky-win        windows-deps, then libtacky's win-lib -> dist/libtacky-win.a"
 	@echo "  clean-windows       drop $(WIN_OUT)"
 	@echo
@@ -209,8 +188,8 @@ check-mingw:
 	  echo "windows.mk: no MinGW sysroot at $(W_SYSROOT); W_SYSROOT=<dir> if it is elsewhere"; \
 	  exit 1; }
 
-windows-deps: check-mingw $(WINDOWS_ARCHIVES) $(W_OPUS_SRC)/CMakeLists.txt $(W_VPX_SRC)/configure
-	@echo "windows-deps: $(W_PREFIX), $(W_LIBDC_PREFIX) and $(W_RUST_FFI) ready"
+windows-deps: check-mingw $(WINDOWS_ARCHIVES)
+	@echo "windows-deps: $(W_PREFIX) and $(W_RUST_FFI) ready"
 
 # What came out, checked rather than assumed: objdump -f on an archive prints
 # each member's format, and one line per archive is the whole question.
@@ -222,9 +201,6 @@ verify-windows:
 	  else \
 	    printf '%10s  %-42s %s\n' - "$${a#$(W_OUT)/}" missing; \
 	  fi; \
-	done
-	@for d in $(W_OPUS_SRC) $(W_VPX_SRC); do \
-	  printf '%10s  %-42s %s\n' - "$${d#$(W_OUT)/}" "$$([ -d $$d ] && echo 'sources unpacked' || echo missing)"; \
 	done
 
 # ---------------------------------------------------------------------------
@@ -369,78 +345,6 @@ $(W_RUST_FFI): $(W_RUST_SRCS) | check-mingw
 	  exit 1; }
 
 # ---------------------------------------------------------------------------
-# libdatachannel as static archives, with its vendored libjuice, libsrtp2 and
-# libusrsctp, over the LibreSSL above -- build.mk's `libdatachannel-static`
-# switch list with the MinGW toolchain instead of the host's. The system
-# libraries the archives will want (ws2_32, bcrypt, iphlpapi, and winpthread
-# from mingw64-winpthreads-static) are the final link's business, which is
-# `win-lib`'s; an archive records no such thing.
-#
-# CMAKE_POLICY_VERSION_MINIMUM in the environment rather than -D, as build.mk
-# does: the libdatachannel submodules are configured as ExternalProject
-# sub-builds where a -D flag would not reach, and CMake 4 refuses their
-# cmake_minimum_required otherwise.
-#
-# ENABLE_WARNINGS_AS_ERRORS=OFF is for libsrtp, which defaults it ON and
-# prints ntohl()'s result with %x: MinGW's ntohl returns u_long, a 32-bit
-# `long unsigned int` that gcc's -Wformat still flags. A warning on the host
-# too, an error only here.
-libdatachannel-win: $(W_LIBDC_CONFIG)
-
-$(W_LIBDC) $(W_JUICE) $(W_SRTP) $(W_USRSCTP): $(W_LIBDC_CONFIG)
-
-# libdatachannel from a hard-linked copy of the submodule with
-# patches/libdatachannel-*.patch applied, as deps.mk builds it (the stamp
-# made only once every patch applied).
-W_LIBDC_SRC := $(W_OUT)/libdatachannel-src
-W_LIBDC_STAMP := $(W_LIBDC_SRC)/.tacky-patched
-$(W_LIBDC_STAMP): $(LIBDC_SRC)/CMakeLists.txt $(wildcard $(TACKY_DIR)/patches/libdatachannel-*.patch)
-	rm -rf $(W_LIBDC_SRC) $(W_LIBDC_BUILD)
-	mkdir -p $(W_OUT)
-	cp -al $(abspath $(LIBDC_SRC)) $(W_LIBDC_SRC)
-	for p in $(sort $(wildcard $(TACKY_DIR)/patches/libdatachannel-*.patch)); do patch -p1 -s -d $(W_LIBDC_SRC) < $$p || exit 1; done
-	touch $@
-
-$(W_LIBDC_CONFIG): $(W_LIBDC_STAMP) $(W_SSL)
-	@test -f $(LIBDC_SRC)/deps/libjuice/CMakeLists.txt || { \
-	   echo "error: libdatachannel submodules are not checked out:"; \
-	   echo "  git -C $(LIBDC_SRC) submodule update --init --depth 1"; exit 1; }
-	CMAKE_POLICY_VERSION_MINIMUM=3.5 $(CMAKE) -S $(W_LIBDC_SRC) -B $(W_LIBDC_BUILD) -G Ninja $(W_CMAKE) \
-	    -DCMAKE_INSTALL_PREFIX=$(W_LIBDC_PREFIX) -DCMAKE_INSTALL_LIBDIR=lib \
-	    $(W_SSL_CMAKE) \
-	    -DBUILD_SHARED_LIBS=OFF \
-	    -DUSE_MBEDTLS=OFF -DUSE_GNUTLS=OFF -DUSE_NICE=OFF \
-	    -DNO_EXAMPLES=ON -DNO_TESTS=ON \
-	    -DENABLE_WARNINGS_AS_ERRORS=OFF -DBUILD_WITH_WARNINGS=OFF
-	CMAKE_POLICY_VERSION_MINIMUM=3.5 $(NINJA) -C $(W_LIBDC_BUILD) -j $(JOBS) install
-	@for a in $(W_LIBDC) $(W_JUICE) $(W_SRTP) $(W_USRSCTP); do \
-	  test -f "$$a" || { echo "windows.mk: libdatachannel installed no $$a"; \
-	    ls $(W_LIBDC_PREFIX)/lib; exit 1; }; done
-
-# ---------------------------------------------------------------------------
-# The codec sources, unpacked and checksummed, for the bindings phase: rtc-ma
-# bundles opus and rtc-mv bundles libvpx from a source directory each
-# (RTCMA_OPUS_SOURCE_DIR, RTCMV_LIBVPX_SOURCE_DIR), and compiles them with
-# whatever toolchain the binding is built with -- so these are sources, not
-# archives, and `win-lib` compiles them for MinGW. libvpx's x86 assembly wants
-# nasm, which the image has; its configure takes --target=x86_64-win64-gcc.
-codecs-win: $(W_OPUS_SRC)/CMakeLists.txt $(W_VPX_SRC)/configure
-
-$(W_OPUS_SRC)/CMakeLists.txt: $(OPUS_TAR)
-	@echo "$(OPUS_SHA256)  $(OPUS_TAR)" | sha256sum -c --quiet -
-	rm -rf $(W_OPUS_SRC)
-	mkdir -p $(W_OUT)
-	tar xzf $(OPUS_TAR) -C $(W_OUT)
-	@test -f $@ && touch $@
-
-$(W_VPX_SRC)/configure: $(VPX_TAR)
-	@echo "$(VPX_SHA256)  $(VPX_TAR)" | sha256sum -c --quiet -
-	rm -rf $(W_VPX_SRC)
-	mkdir -p $(W_OUT)
-	tar xzf $(VPX_TAR) -C $(W_OUT)
-	@test -f $@ && touch $@
-
-# ---------------------------------------------------------------------------
 # The archive itself: libtacky's win-lib, handed everything above under
 # the names below -- one place for the paths, so docker/in-image-windows.sh
 # names none of them. The check below dates from before that target existed
@@ -478,20 +382,8 @@ libtacky-win: windows-deps
 	    WIN_OMEMO_A=$(W_OMEMO) \
 	    WIN_LIBOMEMO_A=$(W_LIBOMEMO) \
 	    WIN_PROTOBUF_A=$(W_PROTOBUF) \
-	    WIN_LIBDC_PREFIX=$(W_LIBDC_PREFIX) \
-	    WIN_OPUS_SRC=$(W_OPUS_SRC) \
-	    WIN_VPX_SRC=$(W_VPX_SRC) \
-	    WIN_VPX_TARGET=x86_64-win64-gcc \
 	    SQLCIPHER_BUILD=$(SQLCIPHER_BUILD) \
 	    TCLSH9=$(WIN_TCLSH)
 
 clean-windows:
 	rm -rf $(WIN_OUT)
-
-# The opus and libvpx tarballs: deps.mk's pins and checksums, one copy (its
-# media-sources fetches into MEDIA_DL; a caller moving OPUS_TAR/VPX_TAR
-# names MEDIA_DL alike, as docker/in-image-windows.sh does). Until
-# 2026-09-30 this file carried a second, duplicate fetch rule for each,
-# which make overrode with this one and warned about on every run.
-$(OPUS_TAR) $(VPX_TAR):
-	$(MAKE) -C $(TACKY_DIR) media-sources

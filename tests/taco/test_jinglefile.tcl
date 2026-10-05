@@ -226,10 +226,10 @@ proc ::ftt::session {who sid} { return [dict get [$who jinglefile sessions] $sid
 
 # The mock pc and data channel of a session on $who.
 proc ::ftt::pc {who sid} {
-    return [::tacky::media::datachannel::pc-id [dict get [::ftt::session $who $sid] pc]]
+    return [::tacky::media::fartc::pc-id [dict get [::ftt::session $who $sid] pc]]
 }
 proc ::ftt::dc {who sid} {
-    return [set ::tacky::media::datachannel::Dc([dict get [::ftt::session $who $sid] pc])]
+    return [set ::tacky::media::fartc::Dc([dict get [::ftt::session $who $sid] pc])]
 }
 
 # What libdatachannel writes for a data-only pc.

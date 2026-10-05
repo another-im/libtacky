@@ -27,7 +27,7 @@ check "split_debug separates flags" {$dbg eq {-debug-level 3} && $rest eq {-conf
 # The real thing: tacky_init builds the global router over a live taco backend.
 set dir [file join /tmp libtacky-test-[pid]]
 file mkdir $dir
-if {[catch {tacky_init -media-backend datachannel -config-dir $dir -data-dir $dir -cache-dir $dir} e]} {
+if {[catch {tacky_init -media-backend remote -config-dir $dir -data-dir $dir -cache-dir $dir} e]} {
     puts "FAIL tacky_init: [string range $e 0 200]"
     incr fails
 } else {

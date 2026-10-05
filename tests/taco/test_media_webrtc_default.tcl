@@ -17,17 +17,19 @@ testConstraint noWebrtcBesideExe [expr {![file exists $::wd_expected]
 test media-webrtc-default-lib-is-beside-the-executable \
     {with no -webrtc-lib the library is looked for next to the executable} \
     -constraints noWebrtcBesideExe -body {
-        taco_type create ::taco_wd -transient 1 -media-backend webrtc
-        set st [::taco_wd media status]
-        ::taco_wd destroy
-        list [dict get $st fallback] [dict get $st reason]
-    } -result [list 1 "no library at $::wd_expected"]
+        catch {taco_type create ::taco_wd -transient 1 -media-backend webrtc} err
+        catch {::taco_wd destroy}
+        set st [::tacky::media status]
+        list [string match "*media backend webrtc would not open: no library at $::wd_expected" $err] \
+            [dict get $st fallback] [dict get $st reason]
+    } -result [list 1 0 "no library at $::wd_expected"]
 
 test media-webrtc-default-failure-registers-nothing \
-    {a webrtc that is not there does not register itself; the fallback opens instead} \
+    {a webrtc that is not there does not register itself, and nothing opens in its place} \
     -constraints noWebrtcBesideExe -body {
-        taco_type create ::taco_wd -transient 1 -media-backend webrtc
-        set got [list [::tacky::media backend] [expr {"webrtc" in [::tacky::media available]}]]
-        ::taco_wd destroy
-        set got
-    } -result {datachannel 0}
+        set before [::tacky::media backend]
+        catch {taco_type create ::taco_wd -transient 1 -media-backend webrtc}
+        catch {::taco_wd destroy}
+        list [expr {[::tacky::media backend] eq $before}] \
+            [expr {"webrtc" in [::tacky::media available]}]
+    } -result {1 0}

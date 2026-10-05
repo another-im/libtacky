@@ -35,8 +35,10 @@
 # media belongs to WebRTC.xcframework under Tacky's `host` media backend --
 # the app starts tacky with `-media-backend host`, the one backend an iOS
 # build has (ROBOTS.md §10.82; anotherim-swift/TACKY-MIGRATION.md) -- so
-# libdatachannel, rtc-ma, rtc-mv, opus and libvpx are not built, and the
-# archive carries no C++.
+# none of the in-process stack (libdatachannel, rtc-ma, rtc-mv, Opus and
+# libvpx: the fartc repository since 2026-10-05) is built, and the archive
+# carries no C++. Android and Windows are webrtc-only the same way since
+# then (platforms/android.mk, platforms/windows.mk).
 #
 #   LibreSSL          libssl.a libcrypto.a      cmake, CMAKE_SYSTEM_NAME=iOS
 #   libomemo-c        libomemo-c.a              cmake

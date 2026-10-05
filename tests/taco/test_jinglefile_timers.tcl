@@ -183,10 +183,10 @@ proc ::fjt::sids {who} { return [dict keys [$who jinglefile sessions]] }
 proc ::fjt::session {who sid} { return [dict get [$who jinglefile sessions] $sid] }
 
 proc ::fjt::pc {who sid} {
-    return [::tacky::media::datachannel::pc-id [dict get [::fjt::session $who $sid] pc]]
+    return [::tacky::media::fartc::pc-id [dict get [::fjt::session $who $sid] pc]]
 }
 proc ::fjt::dc {who sid} {
-    return [set ::tacky::media::datachannel::Dc([dict get [::fjt::session $who $sid] pc])]
+    return [set ::tacky::media::fartc::Dc([dict get [::fjt::session $who $sid] pc])]
 }
 
 proc ::fjt::sdp {type} {

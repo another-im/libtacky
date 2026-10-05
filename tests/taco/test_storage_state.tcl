@@ -24,7 +24,7 @@ set persistent {
         st_stub_tacky
         jlog configure -logproc {apply {{opts} {}}}
         lassign [st_dirs] cfg data cache
-        taco_type create ::t -media-backend datachannel -transient 0 \
+        taco_type create ::t -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
     }
     -cleanup {
@@ -38,7 +38,7 @@ set persistent {
 test storage-state-plaintext-transient {a transient store is plaintext and readable} \
     -setup {
         st_stub_tacky
-        taco_type create ::t -media-backend datachannel
+        taco_type create ::t -media-backend remote
     } -cleanup {
         t destroy
         catch {rename ::tacky {}}

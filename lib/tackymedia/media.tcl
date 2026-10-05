@@ -1,7 +1,9 @@
 # The backend-neutral media API: the one boundary taco_calls, taco_audio and
-# taco_video talk to. `datachannel` (libdatachannel + rtc-ma + rtc-mv, in process) is
-# the backend that ships today; `webrtc` (libtacky_webrtc.so) and `host`
-# (media owned by the embedding app) plug in the same way.
+# taco_video talk to. Two in-process backends, one per build: `webrtc`
+# (libtacky_webrtc.so over libwebrtc, wherever libwebrtc is bundled) or
+# `fartc` (the fartc repository's libdatachannel + rtc-ma + rtc-mv, for a
+# build without it; lib/tackymedia/media_fartc.tcl). `host` (media owned by
+# the embedding app) and `remote` (the browser page's) plug in the same way.
 #
 # Shape is RTCPeerConnection's: peer connections, tracks, local/remote
 # descriptions, candidates, state. Every command is asynchronous - none
@@ -55,7 +57,7 @@
 #                 connections at once (a mesh group call). webrtc opens one
 #                 camera for the process, held while any sender or preview
 #                 uses it, and declares 1, as do the page and the app, which
-#                 own their devices; datachannel opens the camera once per
+#                 own their devices; fartc opens the camera once per
 #                 pc, so it leaves it 0 and a group call sends it no video
 #   preview       openPreview works: the camera shows as a self-view with
 #                 no pc (a group call's, which outlives every leg), on the
@@ -63,7 +65,7 @@
 #                 sharedCapture)
 #   audioCalls    the backend can carry an audio call: a sendrecv audio
 #                 track to and from the peer (the lib/stubs stand-ins, the
-#                 browser build's datachannel natives, cannot)
+#                 browser build's fartc natives, cannot)
 #   videoCalls    and a video one
 #   iceRestart    a pc that is up takes a second setRemoteDescription(offer)
 #                 carrying new ICE credentials and answers it (the peer's
@@ -78,9 +80,11 @@
 #   tacky::media backends                      -> dict name -> open|available|loadable:
 #                                              ;# every backend compiled into this build
 #   tacky::media open <name> ?-opt val ...?    ;# throws if it will not start
-#   tacky::media init -backend <b> ?-fallback <f>? ?-options {name {-opt v ...} ...}?
-#                                              ;# open b, or f when b will not
-#                                              ;# initialise; -> the name opened
+#   tacky::media init -backend <b> ?-requested <r>? ?-options {name {-opt v ...} ...}?
+#                                              ;# open b (loading it first when
+#                                              ;# it is a loader's); -> the name
+#                                              ;# opened. r is what the embedder
+#                                              ;# named (auto), for `status`
 #   tacky::media status                        -> dict backend requested fallback reason
 #   tacky::media backend                       -> open backend's name, "" if none
 #   tacky::media capabilities                  -> dict of flag -> 0|1
@@ -218,7 +222,7 @@ proc ::tacky::media::loader {name probe load} {
 }
 
 # Is $name in this build? A registered backend is unless it says otherwise
-# (the datachannel adapter answers `Compiled` 0 over the lib/stubs stand-ins
+# (the fartc adapter answers `Compiled` 0 over the lib/stubs stand-ins
 # of its natives); a loader's backend is when its probe finds nothing wrong.
 # Returns "" or the reason it is not.
 proc ::tacky::media::Missing {name} {
@@ -258,48 +262,51 @@ proc ::tacky::media::backends {} {
     return $out
 }
 
-# Open $backend -- loading it first when it is a loader's -- or, when it will
-# not initialise and a -fallback is named and is in this build, that one
-# instead. -options gives each backend its own open arguments. Returns the
-# name opened; throws with the primary's reason when neither opens. What
-# happened is `status`: the backend open, the one asked for, whether it is
-# the fallback, and why the primary would not open.
+# Open $backend -- loading it first when it is a loader's. -options gives
+# each backend its own open arguments; -requested is what the embedder named
+# when that was not $backend itself (`auto`), for `status`. Returns the name
+# opened; throws with the reason it will not open. There is no fallback: one
+# native backend per build, and a backend that will not open is the
+# embedder's error to see (lib/taco/modules/media.tcl). What happened is
+# `status`: the backend open, the one asked for, `fallback` (always 0, kept
+# in the API since webrtc and datachannel were each other's fallback until
+# 2026-10-05) and why it would not open.
 proc ::tacky::media::init {args} {
     variable Status
-    set opts [dict merge {-backend "" -fallback "" -options {}} $args]
-    set primary [dict get $opts -backend]
-    set fallback [dict get $opts -fallback]
-    if {$primary eq ""} { error "media init: -backend is required" }
-    set Status [dict create backend "" requested $primary fallback 0 reason ""]
-    if {[catch {InitOne $primary [dict get $opts -options]} reason]} {
-        if {$fallback eq "" || $fallback eq $primary
-                || [Missing $fallback] ne ""} {
-            dict set Status reason $reason
-            error $reason
-        }
-        if {[catch {InitOne $fallback [dict get $opts -options]} why]} {
-            dict set Status reason $reason
-            error "$reason (and the fallback $fallback: $why)"
-        }
-        set Status [dict create backend $fallback requested $primary \
-            fallback 1 reason $reason]
-        return $fallback
+    set opts [dict merge {-backend "" -requested "" -options {}} $args]
+    set name [dict get $opts -backend]
+    if {$name eq ""} { error "media init: -backend is required" }
+    set requested [dict get $opts -requested]
+    if {$requested eq ""} { set requested $name }
+    set Status [dict create backend "" requested $requested fallback 0 reason ""]
+    if {[catch {InitOne $name [dict get $opts -options]} reason]} {
+        dict set Status reason $reason
+        error $reason
     }
-    dict set Status backend $primary
-    return $primary
+    dict set Status backend $name
+    return $name
+}
+
+# Load a loader's backend (it registers itself); a registered one is left as
+# it is. Throws when it is not in this build or loading it registers nothing.
+proc ::tacky::media::Load {name} {
+    variable Backends
+    variable Loaders
+    if {[dict exists $Backends $name]} return
+    set why [Missing $name]
+    if {$why ne ""} { error $why }
+    {*}[lindex [dict get $Loaders $name] 1]
+    if {![dict exists $Backends $name]} {
+        error "loading it registered no backend"
+    }
+    return
 }
 
 proc ::tacky::media::InitOne {name options} {
     variable Backends
-    variable Loaders
     set why [Missing $name]
     if {$why ne ""} { error $why }
-    if {![dict exists $Backends $name]} {
-        {*}[lindex [dict get $Loaders $name] 1]
-        if {![dict exists $Backends $name]} {
-            error "loading it registered no backend"
-        }
-    }
+    Load $name
     set openArgs {}
     if {[dict exists $options $name]} { set openArgs [dict get $options $name] }
     open $name {*}$openArgs

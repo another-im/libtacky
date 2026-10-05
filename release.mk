@@ -5,13 +5,14 @@
 #
 #   libtacky-<ver>-linux-x86_64.tar.gz  lib/libtacky.a (the interpreter, the
 #                        script tree as a zipfs image, every extension, the
-#                        Rust core, OMEMO, LibreSSL and -- with the datachannel
-#                        backend -- the a/v natives) and include/ (tacky.h, the
-#                        three-function host ABI; tacky_core.h and tacky_ffi.h,
-#                        the Rust core's C ABI)
-#                        and, when `make webrtc` has built it, lib/
-#                        libtacky_webrtc.so, the webrtc media backend the
-#                        archive loads beside itself
+#                        Rust core, OMEMO and LibreSSL; no media natives) and
+#                        include/ (tacky.h, the three-function host ABI;
+#                        tacky_core.h and tacky_ffi.h, the Rust core's C ABI)
+#                        and, on a MEDIA_BACKEND=webrtc build (the default,
+#                        whose `media` builds it), lib/libtacky_webrtc.so,
+#                        the webrtc media backend the archive loads beside
+#                        itself; a fartc build's extensions are fartc's
+#                        release, not this one's
 #   tackyd-json-<ver>-linux-x86_64      the daemon, one static executable
 #   libtacky-<ver>-wasm.tar.gz          the backend for the browser, as
 #                        platforms/wasm.mk builds it (dist/wasm): lib/ (Tcl,

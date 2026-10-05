@@ -308,7 +308,7 @@ namespace eval ::test::groupcall_int {
         # Loopback candidates only, as test_jinglefile_rtc.tcl does: this
         # host's IPv6 host candidates make libjuice fail a leg now and then
         # ("media path failed (ICE/DTLS)"), which is not what these test.
-        set ::tacky::media::datachannel::BindAddress 127.0.0.1
+        set ::tacky::media::fartc::BindAddress 127.0.0.1
         # No mod_external_services on the rig: ICE runs on host candidates.
         foreach {acc pass} $PASS {
             set via {}
@@ -351,7 +351,7 @@ namespace eval ::test::groupcall_int {
         variable Proxy
         dict for {acc p} $Proxy { catch {$p destroy} }
         set Proxy {}
-        set ::tacky::media::datachannel::BindAddress ""
+        set ::tacky::media::fartc::BindAddress ""
         unmuteRtcma
     }
 
@@ -378,7 +378,7 @@ namespace eval ::test::groupcall_int {
     }
 
     set common {
-        -constraints {withServer && notMongoose && !wasm}
+        -constraints {withServer && notMongoose && !wasm && fartc}
         -setup   { ::test::groupcall_int::setup }
         -cleanup { ::test::groupcall_int::cleanup }
     }
@@ -600,7 +600,7 @@ namespace eval ::test::groupcall_int {
 
     test groupcall-int-peer-connection-resumes \
         {a participant whose dropped connection resumes stays in the call, on both sides} \
-        -constraints {withServer && notMongoose && !wasm} \
+        -constraints {withServer && notMongoose && !wasm && fartc} \
         -setup   { ::test::groupcall_int::setup anyone juliet@example.local } \
         -cleanup { ::test::groupcall_int::cleanup } -body {
             variable ROMEO
@@ -626,7 +626,7 @@ namespace eval ::test::groupcall_int {
     # for the nick, which this test is about.
     test groupcall-int-shared-nick \
         {a nick another session of ours holds is reported, never a silent hang} \
-        -constraints {withServer && notMongoose && notEjabberd && !wasm} \
+        -constraints {withServer && notMongoose && notEjabberd && !wasm && fartc} \
         -setup   { ::test::groupcall_int::setup } \
         -cleanup { ::test::groupcall_int::cleanup } -body {
             variable ROMEO
@@ -652,7 +652,7 @@ namespace eval ::test::groupcall_int {
 
     test groupcall-int-hidden-jids \
         {in a room that hides real JIDs a joiner cannot reach the others: warned, no leg} \
-        -constraints {withServer && notMongoose && !wasm} \
+        -constraints {withServer && notMongoose && !wasm && fartc} \
         -setup { ::test::groupcall_int::setup moderators } \
         -cleanup { ::test::groupcall_int::cleanup } \
         -body {

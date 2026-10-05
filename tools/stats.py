@@ -30,12 +30,11 @@ ROOT is the libtacky checkout (default: this file's parent directory).
 
 What is counted (`loc`): the files git tracks, so a count is the same on
 every clone of one commit. Skipped: third_party/ and the other vendored
-sources (rtc-ma's speexdsp/, miniaudio.h), lockfiles, and prose and data
+sources, lockfiles, and prose and data
 (Markdown, text, JSON, YAML, images). A line is blank, comment or code;
 a file under a tests/ directory is test code, and so is a Rust
 `#[cfg(test)]` module inside a source file. Generated files (the C ABI
-header cbindgen writes, the libdatachannel binding's generated glue, the
-recorded host surfaces, tackywire's method table) are counted apart and
+header cbindgen writes, the recorded host surfaces, tackywire's method table) are counted apart and
 not as code. The counting is this file's own, not cloc's: the build
 images carry no cloc, and a count must not depend on which machine made it.
 
@@ -97,8 +96,6 @@ SKIP = re.compile(
 
 GENERATED = {
     'tacky-core/include/tacky_ffi.h',
-    'tacky-media/tcl/tcl/rtc_generated.c',
-    'tacky-media/tcl/tcl/rtc_generated.h',
     'tests/taco/qt_surface.tcl',
     'tests/taco/ios_surface.tcl',
     'lib/tackywire/methods.tcl',
@@ -316,9 +313,12 @@ COMPONENTS = [
     ('`tclcrypto`, `tclemnotify`', 'C',
      "the push envelope, the browser's event notifier",
      ('ext/tclcrypto/', 'ext/tclemnotify/', 'lib/tclcrypto/')),
+    # The webrtc backend only since 2026-10-05: the in-process stack
+    # (libdatachannel, rtc-ma, rtc-mv: the `fartc` backend) is the
+    # fartc repository's, and only its Tcl adapter is counted here.
     ('`tacky-media`', 'C, C++, Tcl',
-     'call media: `datachannel` (libdatachannel, Opus, VP8) and `webrtc` (libwebrtc, loaded at run time), '
-     'and the `tacky::media` backends',
+     'call media: the `webrtc` backend (libwebrtc, loaded at run time) and its frame stream, '
+     'and the `tacky::media` backends (`fartc`, the in-process stack, is the fartc repository)',
      ('tacky-media/', 'lib/tackymedia/', 'lib/stubs/tackymedia_')),
     ('`embed/`', 'C, Rust',
      '`tacky.h`: the three functions a host links against, and a Rust binding of them',
@@ -401,7 +401,12 @@ def component_coverage(cov, root):
             for fn, covered, total in files:
                 add('Rust', fn, covered, total)
     for label, covered, total in c:
-        add('C', label.split(': ', 1)[1], covered, total)
+        path = label.split(': ', 1)[1]
+        # fartc's rows are another repository's lines: REPORT.md lists
+        # them, this table (libtacky's lines, per component) does not.
+        if path.startswith('fartc/'):
+            continue
+        add('C', path, covered, total)
     for f, covered, total in t or ():
         add('Tcl', 'lib/' + f, covered, total)
     return per
@@ -494,11 +499,11 @@ FAMILIES = [
     ('Rust: tacky-xmpp', re.compile(r'^tacky-xmpp/.*\.rs$'), RUST_CASE),
     ('Rust: tacky-core', re.compile(r'^tacky-core/.*\.rs$'), RUST_CASE),
     ('Rust: tacky-keyring', re.compile(r'^tacky-keyring/.*\.rs$'), RUST_CASE),
-    ('Tcl extensions (ext/*, tacky-omemo/tcl, tacky-media/tcl)',
-     re.compile(r'^(ext/[^/]+|tacky-omemo/tcl|tacky-media/(tcl|rtc-m[av]/tcl))/tests/.*\.tcl$'),
+    ('Tcl extensions (ext/*, tacky-omemo/tcl)',
+     re.compile(r'^(ext/[^/]+|tacky-omemo/tcl)/tests/.*\.tcl$'),
      TCL_CASE),
     ('C: tacky-omemo (ctest programs)', re.compile(r'^tacky-omemo/tests/.*\.c$'), C_CASE),
-    ('C: tacky-media: rtc-ma, rtc-mv, webrtc (ctest programs)', re.compile(r'^tacky-media/(rtc-m[av]|webrtc)/tests/.*\.(c|cc|cpp)$'), C_CASE),
+    ('C: tacky-media: webrtc (ctest programs)', re.compile(r'^tacky-media/webrtc/tests/.*\.(c|cc|cpp)$'), C_CASE),
 ]
 
 
@@ -596,16 +601,20 @@ def c_rows(cov):
             # The extensions' own sources: ext/<name>/ (the standalone
             # tclcrypto and tclemnotify among them), tacky-omemo/tcl/, the OMEMO C library
             # (tacky-omemo/src/, coverage.mk's coverage-omemo), the embedding's
-            # embed/ (coverage.mk's coverage-embed) and tacky-media's rtc-ma,
-            # rtc-mv and tcl/ (coverage.mk's coverage-media; rtc-ma's
-            # src/speexdsp/ is vendored); not the headers of the libraries
-            # under them.
-            m2 = re.search(r'(?:^|/)((?:ext/[^/]+|tacky-omemo/tcl|tacky-omemo/src|embed'
-                           r'|tacky-media/rtc-m[av]/(?:src|tcl)|tacky-media/tcl/tcl)/[^/]+\.c)$', src)
+            # embed/ (coverage.mk's coverage-embed); not the headers of the
+            # libraries under them. The fartc backend's rtc-ma, rtc-mv and
+            # tcl/ come from fartc's own `make coverage` (coverage.mk's
+            # coverage-fartc) as c/media-<tree>.gcov.txt, their sources
+            # under a fartc checkout (rtc-ma's src/speexdsp/ is vendored).
+            m2 = re.search(r'(?:^|/)((?:ext/[^/]+|tacky-omemo/tcl|tacky-omemo/src|embed)/[^/]+\.c)$', src)
+            prefix = ''
+            if not m2 and ext.startswith('media-'):
+                m2 = re.search(r'(?:^|/)((?:rtc-m[av]/(?:src|tcl)|tcl/tcl)/[^/]+\.c)$', src)
+                prefix = 'fartc/'
             if not m2:
                 continue
             covered = round(p * n / 100.0)
-            rows.append(('%s: %s' % (ext, m2.group(1)), covered, n))
+            rows.append(('%s: %s%s' % (ext, prefix, m2.group(1)), covered, n))
     return rows
 
 
@@ -690,9 +699,9 @@ def report(cov, root):
 # library.
 C_GROUPS = [
     (r'^embed', 'embed/ (the libtacky shim, launcher)'),
-    (r'^media-rtc$', 'tacky-media: libdatachannel binding'),
-    (r'^media-rtcma$', 'tacky-media: rtc-ma (audio)'),
-    (r'^media-rtcmv$', 'tacky-media: rtc-mv (video)'),
+    (r'^media-rtc$', 'fartc: libdatachannel binding'),
+    (r'^media-rtcma$', 'fartc: rtc-ma (audio)'),
+    (r'^media-rtcmv$', 'fartc: rtc-mv (video)'),
     (r'^omemo-lib$', 'tacky-omemo (the library)'),
 ]
 

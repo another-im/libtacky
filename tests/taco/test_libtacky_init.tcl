@@ -16,7 +16,7 @@ proc init_cleanup {} {
     catch {rename ::bgerror {}}
 }
 
-set boot_args {-transient 1 -media-backend datachannel -transfer builtin}
+set boot_args [list -transient 1 -media-backend [tacky_test_backend] -transfer builtin]
 
 test libtacky-init-builds-the-in-process-front-end {tacky_init leaves ::tacky as the in-process front end over a live taco} \
     -body {

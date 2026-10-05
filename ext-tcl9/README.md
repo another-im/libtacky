@@ -14,15 +14,17 @@ source it isn't reproducible.
 | `tackycore/` | `tackycore` | `make tackycore` | `ext/tackycore`, over `tacky-core` through the FFI |
 | `tackyomemo/` | `tackyomemo` | `make tackyomemo` | `tacky-omemo/tcl`, with libomemo-c and LibreSSL's libcrypto linked in |
 | `tclcrypto/` | `tclcrypto` | `make tclcrypto` | `ext/tclcrypto` (standalone, its own Makefile), LibreSSL's libcrypto linked in |
-| `rtc/` | `rtc` | `make av` | `another-rtc/tcl` (`../../another-rtc/` beside this checkout, or `../another-rtc/` as the nested submodule); `libdatachannel.so` lives beside it |
-| `rtcma/` | `rtcma` | `make av` | rtc-ma with bundled Opus, pinned in another-rtc |
-| `rtcmv/` | `rtcmv` | `make av` | rtc-mv with bundled libvpx, pinned likewise |
+| `rtc/` | `tackymedia::datachannel::rtc` | `make fartc` (`MEDIA_BACKEND=fartc`) | the fartc repository's libdatachannel binding, through its `make tcl-ext` (`deps.mk`, `FARTC_DIR`); `libdatachannel.so` lives beside it |
+| `rtcma/` | `tackymedia::datachannel::audio` | likewise | fartc's rtc-ma with bundled Opus |
+| `rtcmv/` | `tackymedia::datachannel::video` | likewise | fartc's rtc-mv with bundled libvpx |
 
 `taco` requires `sqlite3`, `tackykeyring`, `tackycore`, `tackyxml`, `tackyomemo`
 and `tclcrypto` at load time (tackystorage.tcl, storage.tcl, connection.tcl, omemo.tcl, transfer.tcl,
 push.tcl), and `tackyhttp` (Tcl, lib/tackyhttp) loads `tackytls` at
 its first https request; the
-a/v three are loaded by the `rtc` media backend. They live here rather than
+a/v three, only on a `MEDIA_BACKEND=fartc` build, are loaded by the
+`fartc` media backend (a webrtc build has none of them: its backend is
+`dist/libtacky_webrtc.so`). They live here rather than
 in `lib/` because Tcl scans one level of subdirectories of every `auto_path`
 entry, and `lib/` is the script tree tcl.mk bundles; the shared objects
 are the development form of what tcl.mk links statically into
@@ -37,6 +39,6 @@ To use them:
 `tests/taco_integration/` suites, and `deps.mk`'s `test-tackykeyring` / `test-tackycore`
 run the `tests/tcl/*.tcl` ones.
 
-`libdatachannel.so` lives beside `rtc.so`, and the three a/v extensions carry
-an `$ORIGIN`-relative RUNPATH (`rtcma`/`rtcmv`: `$ORIGIN/../rtc`), so the
+`libdatachannel.so` lives beside `rtc.so`, and the three a/v extensions
+fartc installs carry an `$ORIGIN`-relative RUNPATH (`rtcma`/`rtcmv`: `$ORIGIN/../rtc`), so the
 directory can move as a unit.

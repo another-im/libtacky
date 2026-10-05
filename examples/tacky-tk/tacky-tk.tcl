@@ -52,13 +52,16 @@ foreach arg $argv {
 # The library, in this interpreter. `-app-name` gives this client a profile
 # of its own under ~/.config/tacky/tacky-tk (and the data and cache roots
 # beside it), so it never shares an account list with another product.
-# A media backend must be named, and `rtc` is the one every build links.
-tacky_init \
-    -transient $transient \
-    -app-name tacky-tk \
-    -client-name "Tacky (Tk)" \
-    -client-form pc \
-    -media-backend rtc
+# A media backend must be named: `auto` takes whichever native one the build
+# carries (webrtc beside the executable, or fartc's extensions). This
+# client draws no calls, so a build with neither runs on `remote`, which
+# needs nothing native, rather than not starting.
+set tk_boot [list -transient $transient -app-name tacky-tk \
+    -client-name "Tacky (Tk)" -client-form pc]
+if {[catch {tacky_init {*}$tk_boot -media-backend auto}]} {
+    tacky_init {*}$tk_boot -media-backend remote
+}
+unset tk_boot
 
 # ---------------------------------------------------------------------------
 # Small helpers over the shapes Tacky answers with.

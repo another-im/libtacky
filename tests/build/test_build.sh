@@ -18,7 +18,8 @@ MAKE=${MAKE:-make}
 # gate's trees) through MAKEFLAGS, nor the variables a make exports from its
 # command line into the environment (the gate's REQUIRE=1, its target trees):
 # each case names what it depends on.
-unset MAKEFLAGS MFLAGS MAKELEVEL REQUIRE WASM_TARGET_DIR WASM_PROFILE WASM_OUT WASM_BUILD
+unset MAKEFLAGS MFLAGS MAKELEVEL REQUIRE WASM_TARGET_DIR WASM_PROFILE WASM_OUT WASM_BUILD \
+    MEDIA_BACKEND MEDIA_BACKENDS FARTC_DIR FARTC_BUILD FARTC_DL
 
 # make's database, for a rule's prerequisites, without building anything.
 database() { $MAKE -f Makefile -pq __no_such_goal__ "$@" 2>/dev/null; }
@@ -41,18 +42,77 @@ test_a_tcl_tarball_that_is_an_http_error_is_not_kept() {
 
 test_a_deps_tarball_that_fails_its_checksum_is_not_kept() {
     d=$tmp/dl; mkdir -p "$d"
-    echo 'not opus' > "$tmp/opus.tar.gz"
-    if $MAKE -s -f deps.mk MEDIA_DL="$d" OPUS_URL="file://$tmp/opus.tar.gz" "$d/opus-1.6.1.tar.gz" >/dev/null 2>&1; then
-        echo "the fetch of opus with the wrong checksum succeeded"; return 1; fi
-    [ ! -e "$d/opus-1.6.1.tar.gz" ] && [ ! -e "$d/opus-1.6.1.tar.gz.part" ] || {
-        echo "the unverified opus download was kept"; return 1; }
+    echo 'not sqlcipher' > "$tmp/sqlcipher.tar.gz"
+    if $MAKE -s -f deps.mk SQLCIPHER_BUILD="$d" SQLCIPHER_URL="file://$tmp/sqlcipher.tar.gz" "$d/sqlcipher-4.14.0.tar.gz" >/dev/null 2>&1; then
+        echo "the fetch of sqlcipher with the wrong checksum succeeded"; return 1; fi
+    [ ! -e "$d/sqlcipher-4.14.0.tar.gz" ] && [ ! -e "$d/sqlcipher-4.14.0.tar.gz.part" ] || {
+        echo "the unverified sqlcipher download was kept"; return 1; }
 }
 
 test_an_offline_build_names_a_tarball_the_staging_missed() {
     d=$tmp/dl-offline; mkdir -p "$d"
-    out=$($MAKE -s -f deps.mk MEDIA_DL="$d" TCL_OFFLINE=1 OPUS_URL="file://$tmp/opus.tar.gz" "$d/opus-1.6.1.tar.gz" 2>&1) && {
+    out=$($MAKE -s -f deps.mk SQLCIPHER_BUILD="$d" TCL_OFFLINE=1 SQLCIPHER_URL="file://$tmp/sqlcipher.tar.gz" "$d/sqlcipher-4.14.0.tar.gz" 2>&1) && {
         echo "an offline build fetched"; return 1; }
     case $out in *TCL_OFFLINE=1*) ;; *) echo "no named error: $out"; return 1 ;; esac
+}
+
+# MEDIA_BACKEND (deps.mk): one native media backend per build, never both.
+test_the_media_backend_is_webrtc_by_default_and_builds_nothing_of_fartc() {
+    db=$(database)
+    printf '%s\n' "$db" | grep -Eq '^media: webrtc *$' || {
+        echo "media is not webrtc alone: $(printf '%s\n' "$db" | grep '^media:')"; return 1; }
+    printf '%s\n' "$db" | grep -Eq '^floor-test:.*\btest-media-webrtc\b' || {
+        echo "floor-test lacks test-media-webrtc"; return 1; }
+    if printf '%s\n' "$db" | grep -Eq '^floor-test:.*\btest-media( |$)'; then
+        echo "a webrtc build runs fartc's test-media"; return 1; fi
+}
+
+test_a_fartc_build_builds_fartc_alone() {
+    db=$(database MEDIA_BACKEND=fartc FARTC_DIR="$tmp/fartc")
+    printf '%s\n' "$db" | grep -Eq '^media: fartc *$' || {
+        echo "media is not fartc alone: $(printf '%s\n' "$db" | grep '^media:')"; return 1; }
+    printf '%s\n' "$db" | grep -Eq '^floor-test:.*\btest-media( |$)' || {
+        echo "floor-test lacks test-media"; return 1; }
+    if printf '%s\n' "$db" | grep -Eq '^floor-test:.*\btest-media-webrtc\b'; then
+        echo "a fartc build runs the webrtc suite"; return 1; fi
+}
+
+test_the_fartc_build_calls_its_tcl_ext_with_the_tree_s_libressl_and_tcl() {
+    n=$tmp/fartc-fake; mkdir -p "$n"
+    printf 'tcl-ext:\n\t@echo TCL-EXT EXT_DIR=$(EXT_DIR) LIBRESSL_PREFIX=$(LIBRESSL_PREFIX) TCL9_STUB=$(TCL9_STUB) JOBS=$(JOBS)\n' > "$n/Makefile"
+    out=$($MAKE -s -f deps.mk MEDIA_BACKEND=fartc FARTC_DIR="$n" \
+        LIBRESSL_BUILD="$tmp/ssl" -o "$tmp/ssl/prefix/lib/libssl.a" TCL9_STUB=/x/libtclstub.a JOBS=3 fartc 2>&1) || {
+        echo "fartc failed: $out"; return 1; }
+    case $out in
+        *"TCL-EXT EXT_DIR=$root/ext-tcl9 LIBRESSL_PREFIX=$tmp/ssl/prefix TCL9_STUB=/x/libtclstub.a JOBS=3"*) ;;
+        *) echo "tcl-ext was not called as the interface says: $out"; return 1 ;;
+    esac
+}
+
+test_a_fartc_build_without_the_checkout_names_the_command() {
+    out=$($MAKE -s -f deps.mk MEDIA_BACKEND=fartc FARTC_DIR="$tmp/no-fartc" fartc-checkout 2>&1) && {
+        echo "a missing fartc checkout passed"; return 1; }
+    case $out in *"git submodule update --init --checkout --recursive fartc"*) ;;
+        *) echo "no command named: $out"; return 1 ;; esac
+}
+
+test_naming_two_media_backends_is_an_error_that_names_the_three() {
+    out=$($MAKE -s -f deps.mk MEDIA_BACKEND="webrtc fartc" help 2>&1) && {
+        echo "two backends were taken"; return 1; }
+    case $out in *"webrtc, fartc or none"*) ;; *) echo "no list of the three: $out"; return 1 ;; esac
+    out=$($MAKE -s -f deps.mk MEDIA_BACKEND=datachannel help 2>&1) && {
+        echo "MEDIA_BACKEND=datachannel was taken"; return 1; }
+    case $out in *"webrtc, fartc or none"*) ;; *) echo "no list of the three: $out"; return 1 ;; esac
+}
+
+test_the_old_media_backends_list_is_refused_with_two_and_read_with_one() {
+    out=$($MAKE -s -f deps.mk MEDIA_BACKENDS="datachannel webrtc" help 2>&1) && {
+        echo "MEDIA_BACKENDS with both was taken"; return 1; }
+    case $out in *"never both"*) ;; *) echo "the error does not explain: $out"; return 1 ;; esac
+    out=$($MAKE -f Makefile -pq __no_such_goal__ MEDIA_BACKENDS=datachannel 2>&1)
+    case $out in *"MEDIA_BACKENDS=datachannel is MEDIA_BACKEND=fartc"*) ;; *) echo "no warning"; return 1 ;; esac
+    printf '%s\n' "$out" | grep -Eq '^media: fartc *$' || {
+        echo "MEDIA_BACKENDS=datachannel is not fartc"; return 1; }
 }
 
 test_the_amalgamation_is_generated_by_the_bundled_tclsh_when_the_machine_has_none() {

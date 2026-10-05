@@ -54,7 +54,7 @@ proc qsSetup {} {
     # answers is a transfer that waits for its timeout (TRANSFER.md §3) --
     # `file download` owes its reply now, as it did when the connection was
     # refused in-process.
-    taco_type create ::taco -media-backend datachannel -transient 1 -transfer none \
+    taco_type create ::taco -media-backend remote -transient 1 -transfer none \
         -config-dir $::qsDir -data-dir $::qsDir -cache-dir $::qsDir
     # Added but deliberately not enabled. The modules a request routes to are
     # built the moment an account is named, and none of them needs a stream to

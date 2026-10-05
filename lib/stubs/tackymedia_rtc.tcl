@@ -18,7 +18,7 @@ package provide tackymedia::datachannel::rtc 0.0
 # tests/taco/mock_rtc.tcl renames these aside and back, so a mocked suite is
 # unaffected.
 namespace eval ::tacky::media::datachannel::rtc {
-    # Read by the datachannel media backend's capabilities: a stub is a library the
+    # Read by the fartc media backend's capabilities: a stub is a library the
     # build does not have, and saying so beats refusing later. mock_rtc.tcl
     # clears it while installed, since a mock stands in for the real thing.
     variable stub 1

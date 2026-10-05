@@ -20,6 +20,49 @@ package require tacky::testwait
 ::tcltest::testConstraint omemoV2 [expr {!!$::taco::omemo::V2_ENABLED}]
 ::tcltest::testConstraint omemoLegacyOnly [expr {!$::taco::omemo::V2_ENABLED}]
 
+# The fartc media backend's natives (the fartc repository's rtc, rtcma
+# and rtcmv, packages tackymedia::datachannel::{rtc,audio,video}) are the
+# real extensions rather than the lib/stubs stand-ins (version 0.0): a
+# MEDIA_BACKEND=fartc build. A suite that needs them for real -- a peer
+# connection, a device, a data channel over loopback -- runs under the
+# `fartc` constraint and is skipped on a webrtc build, where none of them
+# is built (deps.mk, MEDIA_BACKEND).
+proc tacky_fartc_real {} {
+    foreach pkg {tackymedia::datachannel::rtc tackymedia::datachannel::audio
+                 tackymedia::datachannel::video} {
+        if {[catch {package present $pkg} v] || $v eq "0.0"} { return 0 }
+    }
+    return 1
+}
+::tcltest::testConstraint fartc [tacky_fartc_real]
+
+# The media backend a fixture runs on when the suite names none (taco_type
+# takes none for granted, ROBOTS.md §10.80): fartc where it opens -- its
+# natives real, or tests/taco/mock_rtc.tcl installed in their place, which
+# the call suites drive -- and otherwise remote, which opens on every build
+# and needs nothing native (the page's backend: its commands leave as
+# events). Asked when the taco is made, so a suite that installs the mock
+# after building its tacky_env still gets fartc. -real 1 asks for the
+# real natives only: a taco in another thread (the threaded front end) sees
+# none of this interpreter's mock.
+proc tacky_test_backend {{real 0}} {
+    if {$real} {
+        return [expr {[tacky_fartc_real] ? "fartc" : "remote"}]
+    }
+    if {![catch {::tacky::media::fartc::Compiled} c] && $c} { return fartc }
+    return remote
+}
+
+# Create the fixture's taco as $type, on tacky_test_backend's backend unless
+# the arguments name one.
+proc tacky_fixture_create {type args} {
+    if {"-media-backend" ni $args && "-media" ni $args} {
+        set args [list -media-backend \
+            [tacky_test_backend [expr {$type ne "tacky_type"}]] {*}$args]
+    }
+    return [$type create ::tacky {*}$args]
+}
+
 # The two interchangeable tacky front ends: the type that creates one, and
 # the constraint gating it. tacky_env builds a single mode; tacky_test fans a
 # test out over all of them.
@@ -172,11 +215,9 @@ proc tacky_env {args} {
     # and downstream snit code that hard-references "tacky" fails.
     lassign [dict get [tacky_modes] $opts(-mode)] modeType
     # taco_type takes no media backend for granted (ROBOTS.md §10.80): a
-    # fixture that names none runs on rtc, the one linked into every build.
+    # fixture that names none runs on tacky_test_backend's, chosen when the
+    # taco is made (tacky_fixture_create).
     set tacoArgs $opts(-taco-args)
-    if {"-media-backend" ni $tacoArgs && "-media" ni $tacoArgs} {
-        set tacoArgs [list -media-backend datachannel {*}$tacoArgs]
-    }
     # The bytes of a transfer move through Tacky's own client, the taco's
     # default (TRANSFER.md §8, `builtin`); named here all the same so a
     # suite that reads the fixture sees the choice. A suite names another
@@ -185,7 +226,7 @@ proc tacky_env {args} {
         set tacoArgs [list -transfer builtin {*}$tacoArgs]
     }
     lappend layers [list \
-        [list $modeType create ::tacky {*}$tacoArgs] {tacky destroy}]
+        [list tacky_fixture_create $modeType {*}$tacoArgs] {tacky destroy}]
     # The stranger rule (message.tcl StrangerBlocked) is on by default and
     # would drop the unrostered peers every suite talks to; the fixtures get
     # the open door, and the rule's own suite closes it again.

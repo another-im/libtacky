@@ -21,7 +21,7 @@ proc check {name cond} {
 }
 set dir [file join /tmp taco-boot-[pid]]
 file mkdir $dir
-if {[catch {taco_type create ::t -media-backend datachannel -config-dir $dir -data-dir $dir -cache-dir $dir} e]} {
+if {[catch {taco_type create ::t -media-backend remote -config-dir $dir -data-dir $dir -cache-dir $dir} e]} {
     puts "BOOT FAILED: [string range $e 0 400]"
     puts $::errorInfo
     exit 1
@@ -56,7 +56,7 @@ t destroy
 # Restart against the same directory. This is what a plain sqlite3 handle gave
 # for free and is the first thing a rewrite can silently lose: data that is
 # written but never actually committed looks perfect until the process exits.
-taco_type create ::t2 -media-backend datachannel -config-dir $dir -data-dir $dir -cache-dir $dir
+taco_type create ::t2 -media-backend remote -config-dir $dir -data-dir $dir -cache-dir $dir
 check "accounts survive a restart" {[t2 account list] eq {alice@example.com}}
 check "settings survive a restart" {[t2 setting get -key theme] eq "dark"}
 check "passwords survive a restart" {[t2 account get -acc alice@example.com -field password] eq "secret"}

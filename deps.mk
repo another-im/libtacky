@@ -3,10 +3,11 @@
 # Everything the archive merges that is not a Tcl script: the crypto library
 # (LibreSSL, from a pinned tarball), the sqlite3 Tcl package (SQLCipher, from
 # a pinned tarball, over LibreSSL), libomemo-c and tacky-omemo, the Rust
-# FFI archive (the keyring and session crates), the a/v stack from
-# tacky-media (libdatachannel, opus, libvpx, the three bindings), and the
-# shared Tcl 9 extensions in ext-tcl9/ that the test suites load into the
-# machine's own tclsh. Plus those suites.
+# FFI archive (the keyring and session crates), the one native media backend
+# MEDIA_BACKEND names (webrtc: platforms/webrtc.mk's library; fartc: the
+# fartc repository's three Tcl extensions), and the shared Tcl 9
+# extensions in ext-tcl9/ that the test suites load into the machine's own
+# tclsh. Plus those suites.
 #
 # Two makefiles include this one and nothing here knows which:
 #
@@ -26,7 +27,8 @@
 #
 # One crypto library for the whole tree: LibreSSL, built here for every build
 # alike, since no distribution we build on packages it. tacky-omemo uses it
-# directly, libdatachannel is built against it for DTLS-SRTP, the sqlite3
+# directly, fartc's libdatachannel is built against it for DTLS-SRTP
+# (FARTC_MAKE hands it the prefix), the sqlite3
 # package's SQLCipher runs on it (ext/sqlite3/sqlcipher_libressl.c), and the
 # XMPP stream's TLS is rustls inside
 # tacky-xmpp. OpenSSL left on 2026-09-19 (ROBOTS.md 10.41), and
@@ -36,32 +38,97 @@
 
 TACKY_DIR     ?= .
 # The media library: tacky-media/, a directory of this repository since
-# 2026-09-29 (the user: the a/v stack cannot be used apart from tacky, so it
-# is not a repository of its own; it was another-rtc). Our code is there --
-# the libdatachannel binding (tcl/), the audio and video engines (rtc-ma/,
-# rtc-mv/), the libwebrtc wrapper (webrtc/) -- and the one third-party
-# source kept as a pinned submodule,
-# third_party/libdatachannel. Opus and libvpx are fetched by checksum, as
-# LibreSSL is (MEDIA_DL below).
+# 2026-09-29 (it was another-rtc). What is left of it is the libwebrtc
+# wrapper (webrtc/, which platforms/webrtc.mk builds) and the frame-stream
+# writer it compiles in (framestream/: rtc-mv's rtcmv.h, rtcmv_stream.c and
+# rtcmv_log.c, kept so a webrtc build needs no fartc). The
+# in-process stack -- the libdatachannel binding, rtc-ma, rtc-mv's codec and
+# camera halves, the pinned libdatachannel, Opus and libvpx -- is the
+# fartc repository since 2026-10-05 (the user's ruling: the stack
+# separated into a repository of its own, webrtc or fartc selectable per
+# build, not both).
 MEDIA_DIR     := $(TACKY_DIR)/tacky-media
 
-# MEDIA_BACKENDS: which media backends this build compiles, a comma or space
-# list out of `datachannel` (libdatachannel with rtc-ma and rtc-mv: the
-# native extensions tackymedia::datachannel::{rtc,audio,video}, in ext-tcl9/
-# for the suites and merged into libtacky.a) and `webrtc` (libwebrtc: the
-# library libtacky_webrtc.so beside the archive, loaded rather than linked --
-# platforms/webrtc.mk builds it). Default both, where the toolchain allows:
-# the Android, iOS and Windows builds pick what they can (platforms/*.mk).
-# At run time the configured backend is the primary and the other one
-# compiled in is the fallback (lib/taco/modules/media.tcl).
+# MEDIA_BACKEND: the one native media backend this build carries, never two
+# (lib/taco/modules/media.tcl: one per build, no fallback between them):
+#
+#   webrtc   libwebrtc: the library libtacky_webrtc.so beside the archive,
+#            loaded rather than linked (platforms/webrtc.mk builds it; `make
+#            webrtc`). The default, and what every build that bundles
+#            libwebrtc uses: Android, iOS and Windows are webrtc-only
+#            (platforms/*.mk), the desktop packages ship the library.
+#   fartc    the fartc repository's in-process stack, for a build without
+#            libwebrtc (optional): its `make tcl-ext` installs the three Tcl 9
+#            extensions in EXT_DIR/{rtc,rtcma,rtcmv} (the packages keep the
+#            names tackymedia::datachannel::{rtc,audio,video}) against this
+#            tree's LibreSSL and Tcl 9 (FARTC_MAKE below), and its `make
+#            test` runs behind test-media. Not merged into libtacky.a: the
+#            archive is built with -DTACKY_WITHOUT_AV whichever backend is
+#            named, and a bundled host on fartc loads the shared extensions
+#            (fartc's libdatachannel-static and codecs targets are there
+#            for a static merge, which this tree does not do since the move).
+#   none     neither: calls run on the host's or the page's stack (the host
+#            and remote backends), or nowhere.
+#
+# MEDIA_BACKENDS, the list this replaced on 2026-10-05, is read once more for
+# one release: a single `datachannel` is fartc (with a warning), a single
+# `webrtc` is webrtc; naming two, or anything else, is an error.
 comma         := ,
-MEDIA_BACKENDS ?= datachannel webrtc
-MEDIA_BACKEND_LIST := $(sort $(subst $(comma), ,$(MEDIA_BACKENDS)))
-ifneq (,$(filter-out datachannel webrtc,$(MEDIA_BACKEND_LIST)))
-$(error MEDIA_BACKENDS names $(filter-out datachannel webrtc,$(MEDIA_BACKEND_LIST)): the backends are datachannel and webrtc)
+MEDIA_BACKEND ?= webrtc
+ifneq ($(origin MEDIA_BACKENDS),undefined)
+MEDIA_BACKENDS_LIST := $(sort $(subst $(comma), ,$(MEDIA_BACKENDS)))
+ifneq ($(words $(MEDIA_BACKENDS_LIST)),1)
+$(error MEDIA_BACKENDS=$(MEDIA_BACKENDS) names $(words $(MEDIA_BACKENDS_LIST)) backends: a build carries one native media backend since 2026-10-05, never both -- say MEDIA_BACKEND=webrtc, fartc or none (MEDIA_BACKENDS is gone; the in-process stack is the fartc repository))
 endif
-MEDIA_DATACHANNEL := $(filter datachannel,$(MEDIA_BACKEND_LIST))
-MEDIA_WEBRTC      := $(filter webrtc,$(MEDIA_BACKEND_LIST))
+ifeq ($(MEDIA_BACKENDS_LIST),datachannel)
+$(warning MEDIA_BACKENDS=datachannel is MEDIA_BACKEND=fartc since 2026-10-05 (the stack moved to the fartc repository); read so for this release)
+override MEDIA_BACKEND := fartc
+else ifeq ($(MEDIA_BACKENDS_LIST),webrtc)
+$(warning MEDIA_BACKENDS=webrtc is MEDIA_BACKEND=webrtc since 2026-10-05; read so for this release)
+override MEDIA_BACKEND := webrtc
+else
+$(error MEDIA_BACKENDS=$(MEDIA_BACKENDS) is not a backend: MEDIA_BACKENDS is gone since 2026-10-05, say MEDIA_BACKEND=webrtc, fartc or none)
+endif
+endif
+ifneq ($(words $(MEDIA_BACKEND)),1)
+$(error MEDIA_BACKEND=$(MEDIA_BACKEND): one backend, never both -- webrtc, fartc or none)
+endif
+ifeq ($(filter webrtc fartc none,$(MEDIA_BACKEND)),)
+$(error MEDIA_BACKEND=$(MEDIA_BACKEND) is not a media backend: webrtc, fartc or none)
+endif
+MEDIA_FARTC := $(filter fartc,$(MEDIA_BACKEND))
+MEDIA_WEBRTC  := $(filter webrtc,$(MEDIA_BACKEND))
+
+# fartc, when MEDIA_BACKEND=fartc: the submodule fartc/ (the fartc
+# repository, https://dev.another.im/another-im/fartc.git), which no clone
+# checks out by default -- .gitmodules marks it `update = none`, so a webrtc
+# build, the default, never fetches it or the libdatachannel submodule inside
+# it. A fartc build checks it out once:
+#
+#     git submodule update --init --checkout --recursive fartc
+#
+# FARTC_DIR names another checkout instead (the workspace's ../fartc, a
+# branch of it). The build image mounts only this checkout (docker/run.sh),
+# so one outside it is made visible with a bind mount and named by its path
+# inside; ../fartc beside the checkout is /fartc there:
+#
+#     LIBTACKY_RUN_ARGS="-v $PWD/../fartc:/fartc" \
+#         docker/run.sh docker/in-image.sh all test MEDIA_BACKEND=fartc FARTC_DIR=/fartc
+#
+# (a `make ... MEDIA_BACKEND=fartc FARTC_DIR=/fartc` from the host
+# delegates the same way: LIBTACKY_RUN_ARGS reaches docker/run.sh, the
+# variables the make inside).
+FARTC_DIR   ?= $(TACKY_DIR)/fartc
+override FARTC_DIR := $(abspath $(FARTC_DIR))
+# Its build tree and its downloads (Opus and libvpx, fetched by checksum):
+# fartc's own objects (libdatachannel, the codecs and the three extensions)
+# under this tree's build root, as every other dependency's are, so a
+# container run never meets a host one (docker/in-image.sh moves the tree
+# under _build/linux; the tarballs stay shared).
+FARTC_BUILD ?= $(TACKY_DIR)/_build/fartc
+override FARTC_BUILD := $(abspath $(FARTC_BUILD))
+FARTC_DL    ?= $(TACKY_DIR)/_build/dl
+override FARTC_DL := $(abspath $(FARTC_DL))
 
 # The Cargo workspace is this repository's root (Cargo.toml here, the three
 # crates as submodules). Every cargo call names its manifest; the target tree
@@ -95,7 +162,6 @@ LIBOMEMO_DIR  := $(OMEMO_DIR)/third_party/libomemo-c
 #                     amalgamation and tclsqlite.c from the pinned tarball,
 #                     with our LibreSSL provider (LOCALSTORE.md §2);
 #   tacky-omemo/tcl   tackyomemo, the binding beside the C library it binds;
-#   tacky-media/tcl   rtc, the libdatachannel binding, beside the a/v stack;
 #   ext/tclcrypto/ ext/tclemnotify/
 #                     general-purpose extensions, each a directory with its own
 #                     Makefile and suite that needs nothing of Tacky's (future
@@ -109,54 +175,6 @@ TCLEMNOTIFY_DIR := $(TACKY_DIR)/ext/tclemnotify
 EXT_DIR         := $(TACKY_DIR)/ext-tcl9
 # The C ABI header, generated from the Rust by `headers` and checked in.
 FFI_HEADER    := $(FFI_DIR)/include/tacky_ffi.h
-
-# a/v. tacky-media's sources and the pinned upstreams (see its README),
-# built into ext-tcl9/{rtc,rtcma,rtcmv}. These are Tcl 9 extensions and use
-# the Tcl 9 headers and stub library, like the whole tree (ROBOTS.md §9). The
-# bindings' own find_library(tclstub) cannot see a versioned libtclstub9.0.a,
-# hence the explicit paths.
-RTC_TP        := $(MEDIA_DIR)/third_party
-LIBDC_SRC     := $(RTC_TP)/libdatachannel
-# The libdatachannel binding is ours (ROBOTS.md §10.113): tacky-media/tcl,
-# beside the libdatachannel it binds, its own CMake project; the audio and
-# video engines beside it (both were submodules of another-rtc until
-# 2026-09-29, and are directories with their history now).
-RTC_TCL_SRC   := $(MEDIA_DIR)/tcl
-RTCMA_SRC     := $(MEDIA_DIR)/rtc-ma
-RTCMV_SRC     := $(MEDIA_DIR)/rtc-mv
-# Their sources, so an edit under tacky-media/ rebuilds the extension: cmake's
-# own graph only helps once make has decided to run it at all.
-RTC_TCL_SRCS  := $(wildcard $(RTC_TCL_SRC)/*.c $(RTC_TCL_SRC)/*/*.c $(RTC_TCL_SRC)/*/*.h)
-RTCMA_SRCS    := $(wildcard $(RTCMA_SRC)/*/*.c $(RTCMA_SRC)/*/*.h)
-RTCMV_SRCS    := $(wildcard $(RTCMV_SRC)/*/*.c $(RTCMV_SRC)/*/*.h)
-# The two third-party tarballs, fetched by checksum into MEDIA_DL the way
-# LibreSSL is (they were checked in under another-rtc/third_party until
-# 2026-09-29).
-MEDIA_DL      ?= $(TACKY_DIR)/_build/dl
-override MEDIA_DL := $(abspath $(MEDIA_DL))
-OPUS_VER      := 1.6.1
-OPUS_URL      := https://downloads.xiph.org/releases/opus/opus-$(OPUS_VER).tar.gz
-OPUS_TAR      := $(MEDIA_DL)/opus-$(OPUS_VER).tar.gz
-OPUS_SHA256   := 6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1
-# libvpx (VP8) for rtc-mv, bundled statically the way opus is into rtcma.
-# Its configure wants nasm or yasm for the x86 assembly; a machine without
-# either gets the C-only `generic-gnu` target, which encodes slower but builds.
-VPX_VER       := 1.15.2
-VPX_URL       := https://github.com/webmproject/libvpx/archive/refs/tags/v$(VPX_VER).tar.gz
-VPX_TAR       := $(MEDIA_DL)/libvpx-$(VPX_VER).tar.gz
-VPX_SHA256    := 26fcd3db88045dee380e581862a6ef106f49b74b6396ee95c2993a260b4636aa
-VPX_TARGET    ?= $(if $(shell command -v nasm yasm 2>/dev/null),,generic-gnu)
-# The media build tree (another-rtc/build until 2026-09-29; the old RTC_BUILD
-# name is not read, so a tree configured against the old sources is never
-# handed to cmake again).
-MEDIA_BUILD   ?= $(TACKY_DIR)/_build/media
-# (made absolute below, with the other build trees)
-RTC_PREFIX    := $(abspath $(MEDIA_BUILD)/prefix)
-OPUS_SRC      := $(abspath $(MEDIA_BUILD)/opus-$(OPUS_VER))
-VPX_SRC       := $(abspath $(MEDIA_BUILD)/libvpx-$(VPX_VER))
-# libdatachannel's export names OpenSSL::SSL without finding it; this runs
-# find_package(OpenSSL) after each binding's project() (see the file).
-AV_PROJECT_INCLUDE := $(abspath $(MEDIA_DIR)/find-openssl.cmake)
 
 # The machine's Tcl 9, for the shared extensions and the suites (the archive's
 # interpreter is the one tcl.mk builds, and is not this). The build
@@ -180,10 +198,6 @@ TCLEXT_CFLAGS := -std=c11 -O2 -fPIC -fvisibility=hidden -DUSE_TCL_STUBS \
 # The optimisation the standalone extensions' Makefiles are handed (their
 # OPT); coverage-c replaces it.
 TCLEXT_OPT    ?= -O2
-# CMake 4 refuses projects whose cmake_minimum_required predates 3.5, and the
-# libdatachannel submodules and opus do. The env form reaches the
-# ExternalProject sub-builds too, where a -D flag would not.
-RTC_CMAKE_ENV := CMAKE_POLICY_VERSION_MINIMUM=3.5
 
 # Every build tree below is overridable, and that is what lets a containerised
 # build run over this same checkout without meeting a host-native build in it:
@@ -199,7 +213,6 @@ LIBOMEMO_BUILD ?= $(LIBOMEMO_DIR)/build
 # through $(abspath), and make matches a prerequisite to a rule by its text.
 override OMEMO_BUILD    := $(abspath $(OMEMO_BUILD))
 override LIBOMEMO_BUILD := $(abspath $(LIBOMEMO_BUILD))
-override MEDIA_BUILD    := $(abspath $(MEDIA_BUILD))
 
 CARGO         ?= cargo
 CMAKE         ?= cmake
@@ -285,17 +298,17 @@ SQLCIPHER_CFLAGS := -DSQLITE_HAS_CODEC -DSQLITE_TEMP_STORE=2 -DSQLITE_THREADSAFE
                     -DSQLCIPHER_CRYPTO_CUSTOM=sqlcipher_libressl_setup \
                     -DSQLITE_OMIT_CODEC_FROM_TCL -DSQLCIPHER_OMIT_DEFAULT_LOGGING -DHAVE_STDINT_H=1
 
-.PHONY: rust omemo libomemo av libdatachannel libdatachannel-static rtc rtcma rtcmv \
+.PHONY: rust omemo libomemo \
         sqlite3 tackykeyring tackyxml tackytls tls-test-server tackycore tclcrypto tackyomemo libressl sqlcipher-sources libtacky \
         floor floor-test floor-clean floor-distclean \
-        test-rust test-rust-full test-omemo test-media test-rtc test-media-audio test-media-video test-media-webrtc test-sqlite3 test-tackykeyring test-tackyxml test-tackytls test-tackycore \
+        test-rust test-rust-full test-omemo test-media test-media-webrtc test-sqlite3 test-tackykeyring test-tackyxml test-tackytls test-tackycore \
         test-tclcrypto test-libressl test-tackyomemo test-tclemnotify test-tclemnotify-native \
         test-tacky test-tacky-prosody test-tacky-ejabberd test-integration test-tackyd-json test-lib \
         headers check-headers doc check-api gen-api
 
 ## floor: everything under the archive that a machine's own Tcl can load --
-##   the crates, tacky-omemo, the a/v stack, the shared extensions in
-##   ext-tcl9/, and the load check. What build.mk's `all` and this
+##   the crates, tacky-omemo, the media backend MEDIA_BACKEND names, the
+##   shared extensions in ext-tcl9/, and the load check. What build.mk's `all` and this
 ##   repository's `make` build before the archive itself.
 floor: rust omemo media sqlite3 tackykeyring tackyxml tackytls tackycore tclcrypto tackyomemo another-tacky
 
@@ -340,52 +353,45 @@ $(OMEMO_BUILD)/libtacky-omemo.a $(OMEMO_BUILD)/libprotobuf-c-runtime.a &: $(OMEM
 	$(NINJA) -C $(OMEMO_BUILD) -j $(JOBS)
 	touch $(OMEMO_BUILD)/libtacky-omemo.a $(OMEMO_BUILD)/libprotobuf-c-runtime.a
 
-## media: the media backends MEDIA_BACKENDS names that build here -- for
-##   datachannel, libdatachannel and then the three native extensions in
-##   ext-tcl9/{rtc,rtcma,rtcmv}; webrtc is platforms/webrtc.mk's (`make webrtc`)
-.PHONY: media media-datachannel media-sources
-media: $(if $(MEDIA_DATACHANNEL),media-datachannel)
-media-datachannel: rtc rtcma rtcmv
-# The old name of `media-datachannel`, kept for the scripts that say it.
-av: media-datachannel
+## media: the one media backend MEDIA_BACKEND names -- webrtc: its library,
+##   dist/libtacky_webrtc.so (`webrtc` below); fartc: its three extensions
+##   in ext-tcl9/{rtc,rtcma,rtcmv} through fartc's `make tcl-ext`; none:
+##   nothing. Never both, and nothing of the other one is fetched or built.
+.PHONY: media fartc fartc-checkout
+media: $(if $(MEDIA_FARTC),fartc) $(if $(MEDIA_WEBRTC),webrtc)
 
-# libdatachannel is the pinned submodule; a clone that skipped it gets the
-# command rather than a cmake error three directories deep.
-define MEDIA_MISSING
-	@echo "error: $(1) is missing: libdatachannel is the submodule tacky-media/third_party/libdatachannel."; \
-	 echo "    git submodule update --init --recursive tacky-media/third_party/libdatachannel"; \
-	 exit 1
-endef
-$(LIBDC_SRC)/CMakeLists.txt:
-	$(call MEDIA_MISSING,$@)
+# fartc's make with what its interface takes (fartc's README): where the
+# extensions go, its build tree and downloads, the LibreSSL prefix it builds
+# libdatachannel's DTLS against, the Tcl 9 headers, stub library and tclsh,
+# and the parallelism. Recursive: EXT_DIR is the caller's.
+FARTC_MAKE = $(MAKE) -C $(FARTC_DIR) EXT_DIR=$(abspath $(EXT_DIR)) BUILD_DIR=$(FARTC_BUILD) \
+    DL_DIR=$(FARTC_DL) LIBRESSL_PREFIX=$(LIBRESSL_PREFIX) \
+    TCL9_INCLUDE=$(TCL9_INCLUDE) TCL9_STUB=$(TCL9_STUB) TCLSH9=$(TCLSH9) JOBS=$(JOBS)
 
-# The tree the native builds compile: the submodule hard-linked into
-# MEDIA_BUILD and patches/libdatachannel-*.patch applied there (each says
-# what it fixes; patch replaces a file rather than writing through the link,
-# so the submodule stays clean). A new patch rebuilds it, and the libraries
-# configured from it start their cmake build trees afresh. The stamp
-# .tacky-patched is made only once every patch applied, so a failed or
-# partial patch leaves no target make would take as up to date (the copied
-# CMakeLists.txt is the submodule's own inode and keeps its mtime).
-LIBDC_PATCHES   := $(sort $(wildcard $(TACKY_DIR)/patches/libdatachannel-*.patch))
-LIBDC_BUILD_SRC := $(abspath $(MEDIA_BUILD))/libdatachannel-src
-LIBDC_BUILD_STAMP := $(LIBDC_BUILD_SRC)/.tacky-patched
-$(LIBDC_BUILD_STAMP): $(LIBDC_SRC)/CMakeLists.txt $(LIBDC_PATCHES)
-	rm -rf $(LIBDC_BUILD_SRC) $(MEDIA_BUILD)/libdatachannel $(MEDIA_BUILD)/static/libdatachannel
-	mkdir -p $(MEDIA_BUILD)
-	cp -al $(abspath $(LIBDC_SRC)) $(LIBDC_BUILD_SRC)
-	for p in $(LIBDC_PATCHES); do patch -p1 -s -d $(LIBDC_BUILD_SRC) < $$p || exit 1; done
-	touch $@
+# The checkout is there, or the build stops with the command that makes it.
+fartc-checkout:
+	@test -f $(FARTC_DIR)/Makefile || { \
+	   echo "deps.mk: fartc is not checked out at $(FARTC_DIR) (MEDIA_BACKEND=fartc):"; \
+	   echo "    git submodule update --init --checkout --recursive fartc"; \
+	   echo "  or FARTC_DIR=<a checkout of it> (deps.mk, MEDIA_BACKEND)"; exit 1; }
+
+## fartc: fartc's three Tcl 9 extensions into ext-tcl9/{rtc,rtcma,rtcmv}
+##   (MEDIA_BACKEND=fartc's `media`) through its `make tcl-ext`, from the
+##   submodule fartc/ or FARTC_DIR, against the tree's LibreSSL.
+##   fartc's own make decides what is up to date.
+fartc: fartc-checkout $(LIBRESSL_LIB)
+	$(FARTC_MAKE) tcl-ext
 
 ## webrtc: the webrtc backend's library, dist/libtacky_webrtc.so, when
-##   MEDIA_BACKENDS names webrtc (platforms/webrtc.mk linux-so: the pinned
+##   MEDIA_BACKEND is webrtc (platforms/webrtc.mk linux-so: the pinned
 ##   libwebrtc prebuilt and Chromium's clang are fetched by checksum, the
 ##   wrapper is compiled against the bundled interpreter's prefix)
 .PHONY: webrtc
-# That file's variables (WEBRTC_PREBUILT, WEBRTC_TCL_PREFIX, WEBRTC_BUILD, ...)
-# reach it from the command line, as the gate passes them.
+# That file's variables (WEBRTC_PREBUILT, WEBRTC_BUILD, ...) reach it from
+# the command line; WEBRTC_TCL_PREFIX also from the Makefile, which names
+# tcl.mk's prefix (the interpreter libtacky.a carries) and builds it first.
 webrtc:
-	$(if $(MEDIA_WEBRTC),$(MAKE) -C $(TACKY_DIR) -f platforms/webrtc.mk linux-so JOBS=$(JOBS),@echo "webrtc: MEDIA_BACKENDS does not name webrtc")
+	$(if $(MEDIA_WEBRTC),$(MAKE) -C $(TACKY_DIR) -f platforms/webrtc.mk linux-so JOBS=$(JOBS) $(if $(WEBRTC_TCL_PREFIX),WEBRTC_TCL_PREFIX=$(WEBRTC_TCL_PREFIX)),@echo "webrtc: MEDIA_BACKEND is $(MEDIA_BACKEND), not webrtc")
 
 # Every tarball this file downloads, one way (the 2026-09-29 review, M2 and
 # H2): curl -f, so an HTTP error page is a failure and not a file; into
@@ -405,133 +411,6 @@ define fetch
 	echo "$(2)  $@.part" | sha256sum -c --quiet - || { rm -f $@.part; exit 1; }
 	mv $@.part $@
 endef
-
-## media-sources: fetch the opus and libvpx tarballs by checksum into MEDIA_DL
-##   (a prerequisite of whatever unpacks them; the cross builds and the
-##   Flatpak staging ask for it by name)
-media-sources: $(OPUS_TAR) $(VPX_TAR)
-
-$(VPX_TAR):
-	$(call fetch,$(VPX_URL),$(VPX_SHA256))
-$(OPUS_TAR):
-	$(call fetch,$(OPUS_URL),$(OPUS_SHA256))
-
-## libdatachannel: WebRTC core, shared, against the tree's LibreSSL
-##   Installed to MEDIA_BUILD/prefix so the two bindings find it via
-##   find_package(LibDataChannel); the .so is then copied beside rtc.so.
-libdatachannel: $(RTC_PREFIX)/lib/cmake/LibDataChannel/LibDataChannelConfig.cmake
-
-$(RTC_PREFIX)/lib/cmake/LibDataChannel/LibDataChannelConfig.cmake: $(LIBDC_BUILD_STAMP) $(LIBRESSL_LIB)
-	@test -f $(LIBDC_SRC)/deps/libjuice/CMakeLists.txt || { \
-	   echo "error: libdatachannel submodules are not checked out:"; \
-	   echo "  git -C $(LIBDC_SRC) submodule update --init --depth 1"; exit 1; }
-	$(RTC_CMAKE_ENV) $(CMAKE) -S $(LIBDC_BUILD_SRC) -B $(MEDIA_BUILD)/libdatachannel -G Ninja \
-	    -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) \
-	    -DCMAKE_INSTALL_PREFIX=$(RTC_PREFIX) -DCMAKE_INSTALL_LIBDIR=lib \
-	    $(LIBRESSL_CMAKE_FLAGS) \
-	    -DBUILD_SHARED_LIBS=ON -DUSE_MBEDTLS=OFF -DUSE_GNUTLS=OFF -DUSE_NICE=OFF \
-	    -DNO_EXAMPLES=ON -DNO_TESTS=ON
-	$(RTC_CMAKE_ENV) $(NINJA) -C $(MEDIA_BUILD)/libdatachannel -j $(JOBS) install
-	# cmake leaves an unchanged config file's stamp alone, which would keep
-	# what links the library (the rtc binding's copy) from seeing a rebuild.
-	touch $@
-
-## libdatachannel-static: the same library as static archives, for libtacky.a
-##   The bundled interpreter cannot dlopen anything, so the a/v extensions go
-##   into the archive as static packages (ROBOTS.md §7.5), and that needs
-##   libdatachannel and its vendored juice, srtp2 and usrsctp as .a files.
-##   Position-independent, because anotherim-desktop is a PIE. Same LibreSSL as the
-##   shared build; the archive already carries its libssl.a and libcrypto.a.
-LIBDC_STATIC_PREFIX := $(abspath $(MEDIA_BUILD)/static/prefix)
-LIBDC_STATIC_CONFIG := $(LIBDC_STATIC_PREFIX)/lib/cmake/LibDataChannel/LibDataChannelConfig.cmake
-libdatachannel-static: $(LIBDC_STATIC_CONFIG)
-
-$(LIBDC_STATIC_CONFIG): $(LIBDC_BUILD_STAMP) $(LIBRESSL_LIB)
-	@test -f $(LIBDC_SRC)/deps/libjuice/CMakeLists.txt || { \
-	   echo "error: libdatachannel submodules are not checked out:"; \
-	   echo "  git -C $(LIBDC_SRC) submodule update --init --depth 1"; exit 1; }
-	$(RTC_CMAKE_ENV) $(CMAKE) -S $(LIBDC_BUILD_SRC) -B $(MEDIA_BUILD)/static/libdatachannel -G Ninja \
-	    -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) \
-	    -DCMAKE_INSTALL_PREFIX=$(LIBDC_STATIC_PREFIX) -DCMAKE_INSTALL_LIBDIR=lib \
-	    $(LIBRESSL_CMAKE_FLAGS) \
-	    -DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-	    -DUSE_MBEDTLS=OFF -DUSE_GNUTLS=OFF -DUSE_NICE=OFF \
-	    -DNO_EXAMPLES=ON -DNO_TESTS=ON
-	$(RTC_CMAKE_ENV) $(NINJA) -C $(MEDIA_BUILD)/static/libdatachannel -j $(JOBS) install
-	# cmake leaves an unchanged config file's stamp alone, which would keep
-	# what links the library (the rtc binding's copy) from seeing a rebuild.
-	touch $@
-
-## rtc: the `rtc` Tcl 9 extension (tacky-media/tcl, the libdatachannel binding) -> ext-tcl9/rtc/
-##   RUNPATH is $ORIGIN, so libdatachannel.so is found beside rtc.so wherever
-##   the directory ends up, instead of at the absolute path it was built from.
-rtc: $(EXT_DIR)/rtc/rtc.so
-
-# Depends on the installed config file, not the PHONY `libdatachannel`: a PHONY
-# prerequisite forces the copy step to re-run on every make.
-$(EXT_DIR)/rtc/rtc.so: $(RTC_TCL_SRC)/CMakeLists.txt $(RTC_TCL_SRCS) $(RTC_PREFIX)/lib/cmake/LibDataChannel/LibDataChannelConfig.cmake
-	$(RTC_CMAKE_ENV) $(CMAKE) -S $(RTC_TCL_SRC) -B $(MEDIA_BUILD)/rtc -G Ninja \
-	    -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) \
-	    -DCMAKE_PREFIX_PATH=$(RTC_PREFIX) \
-	    -DRTC_BUNDLE_LIBDATACHANNEL=OFF \
-	    -DRTC_TCL_INCLUDE_DIR=$(TCL9_INCLUDE) -DRTC_TCL_STUB_LIBRARY=$(TCL9_STUB) \
-	    -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON '-DCMAKE_INSTALL_RPATH=$$ORIGIN'
-	$(RTC_CMAKE_ENV) $(NINJA) -C $(MEDIA_BUILD)/rtc -j $(JOBS) rtc_tcl
-	mkdir -p $(EXT_DIR)/rtc
-	rm -f $(EXT_DIR)/rtc/libdatachannel.so*
-	cp -a $(RTC_PREFIX)/lib/libdatachannel.so* $(EXT_DIR)/rtc/
-	cp $(MEDIA_BUILD)/rtc/tcl/rtc.so $(MEDIA_BUILD)/rtc/tcl/pkgIndex.tcl $(EXT_DIR)/rtc/
-	touch $@
-
-## rtcma: the `rtcma` Tcl 9 extension (rtc-ma, Opus bundled) -> ext-tcl9/rtcma/
-##   Also links libdatachannel, so its RUNPATH is $ORIGIN/../rtc.
-rtcma: $(EXT_DIR)/rtcma/rtcma.so
-
-$(OPUS_SRC)/CMakeLists.txt: $(OPUS_TAR)
-	@echo "$(OPUS_SHA256)  $(OPUS_TAR)" | sha256sum -c --quiet -
-	mkdir -p $(MEDIA_BUILD)
-	tar xzf $(OPUS_TAR) -C $(MEDIA_BUILD)
-	touch $@
-
-$(EXT_DIR)/rtcma/rtcma.so: $(RTCMA_SRC)/CMakeLists.txt $(RTCMA_SRCS) $(OPUS_SRC)/CMakeLists.txt $(RTC_PREFIX)/lib/cmake/LibDataChannel/LibDataChannelConfig.cmake
-	$(RTC_CMAKE_ENV) $(CMAKE) -S $(RTCMA_SRC) -B $(MEDIA_BUILD)/rtcma -G Ninja \
-	    -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) \
-	    -DCMAKE_PREFIX_PATH=$(RTC_PREFIX) \
-	    -DRTCMA_BUILD_TCL=ON -DRTCMA_BUNDLE_LIBDATACHANNEL=OFF \
-	    -DRTCMA_BUNDLE_OPUS=ON -DRTCMA_OPUS_SOURCE_DIR=$(OPUS_SRC) \
-	    -DRTCMA_TCL_INCLUDE_DIR=$(TCL9_INCLUDE) -DRTCMA_TCL_STUB_LIBRARY=$(TCL9_STUB) \
-	    -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON '-DCMAKE_INSTALL_RPATH=$$ORIGIN/../rtc'
-	$(RTC_CMAKE_ENV) $(NINJA) -C $(MEDIA_BUILD)/rtcma -j $(JOBS) rtcma_tcl
-	mkdir -p $(EXT_DIR)/rtcma
-	cp $(MEDIA_BUILD)/rtcma/tcl/rtcma.so $(MEDIA_BUILD)/rtcma/tcl/pkgIndex.tcl $(EXT_DIR)/rtcma/
-	touch $@
-
-## rtcmv: the `rtcmv` Tcl 9 extension (rtc-mv, libvpx bundled) -> ext-tcl9/rtcmv/
-##   VP8 video to go with rtcma's audio: camera (V4L2) -> encode -> RTP, and
-##   RTP -> decode -> a frame stream (Unix socket) the front end connects to.
-##   libdatachannel is shared beside rtc.so, so RUNPATH is $ORIGIN/../rtc as
-##   for rtcma.
-rtcmv: $(EXT_DIR)/rtcmv/rtcmv.so
-
-$(VPX_SRC)/configure: $(VPX_TAR)
-	@echo "$(VPX_SHA256)  $(VPX_TAR)" | sha256sum -c --quiet -
-	mkdir -p $(MEDIA_BUILD)
-	tar xzf $(VPX_TAR) -C $(MEDIA_BUILD)
-	touch $@
-
-$(EXT_DIR)/rtcmv/rtcmv.so: $(RTCMV_SRC)/CMakeLists.txt $(RTCMV_SRCS) $(VPX_SRC)/configure $(RTC_PREFIX)/lib/cmake/LibDataChannel/LibDataChannelConfig.cmake
-	$(RTC_CMAKE_ENV) $(CMAKE) -S $(RTCMV_SRC) -B $(MEDIA_BUILD)/rtcmv -G Ninja \
-	    -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) \
-	    -DCMAKE_PREFIX_PATH=$(RTC_PREFIX) \
-	    -DRTCMV_CORE_ONLY=OFF -DRTCMV_BUILD_TCL=ON -DRTCMV_BUNDLE_LIBDATACHANNEL=OFF \
-	    -DRTCMV_BUNDLE_LIBVPX=ON -DRTCMV_LIBVPX_SOURCE_DIR=$(VPX_SRC) \
-	    -DRTCMV_LIBVPX_TARGET=$(VPX_TARGET) \
-	    -DRTCMV_TCL_INCLUDE_DIR=$(TCL9_INCLUDE) -DRTCMV_TCL_STUB_LIBRARY=$(TCL9_STUB) \
-	    -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON '-DCMAKE_INSTALL_RPATH=$$ORIGIN/../rtc'
-	$(RTC_CMAKE_ENV) $(NINJA) -C $(MEDIA_BUILD)/rtcmv -j $(JOBS) rtcmv_tcl
-	mkdir -p $(EXT_DIR)/rtcmv
-	cp $(MEDIA_BUILD)/rtcmv/tcl/rtcmv.so $(MEDIA_BUILD)/rtcmv/tcl/pkgIndex.tcl $(EXT_DIR)/rtcmv/
-	touch $@
 
 ## sqlite3: the `sqlite3` Tcl package, SQLCipher over LibreSSL -> ext-tcl9/sqlite3/
 ##   Tcl owns SQLite (the user's ruling, 2026-09-29; LOCALSTORE.md §2): the
@@ -738,7 +617,7 @@ $(EXT_DIR)/tackyomemo/tackyomemo.so: $(TACKYOMEMO_TCL)/tackyomemo.c $(OMEMO_DIR)
 # auto_path and nothing else, so a directory a removed extension left in
 # ext-tcl9/ (tackystorage, tclwuffs, the C tackyhttp: the 2026-09-29 review,
 # L2) cannot answer a `package require` here that libtacky.a would fail.
-EXT_NAMES := sqlite3 tackykeyring tackyxml tackytls tackycore tclcrypto tackyomemo rtc rtcma rtcmv
+EXT_NAMES := sqlite3 tackykeyring tackyxml tackytls tackycore tclcrypto tackyomemo $(if $(MEDIA_FARTC),rtc rtcma rtcmv)
 
 another-tacky: rust omemo sqlite3 tackykeyring tackyxml tackytls tackycore tclcrypto tackyomemo
 	@printf 'lappend auto_path [file normalize %s/lib] [file normalize %s/lib/stubs]\n' \
@@ -811,19 +690,19 @@ $(LIBRESSL_LIB): $(LIBRESSL_TAR) $(LIBRESSL_PATCHES)
 
 # ---------------------------------------------------------------------------
 # The suites. Every one runs in-process and needs no network (ROBOTS.md §8);
-# test-media enumerates audio devices and cameras; a container reports dummy
-# ones, which is enough.
+# test-media (MEDIA_BACKEND=fartc) enumerates audio devices and cameras; a
+# container reports dummy ones, which is enough.
 
 ## floor-test: every suite of the floor and of Tacky itself (what `make test`
 ##   in this repository runs; build.mk's `test` adds the superproject's own)
 ##   REQUIRE=1 (the gate sets it): a suite whose prerequisite is missing
 ##   fails instead of printing `skip:` and passing -- test-media-webrtc
-##   without dist/libtacky_webrtc.so, test-tk-example without wish9.0 or
+##   without dist/libtacky_webrtc.so (MEDIA_BACKEND=webrtc), test-tk-example without wish9.0 or
 ##   xvfb-run, test-tclemnotify without emcc, node or the Tcl tarball,
 ##   test-lib without dist/libtacky.a.
 floor-test: test-rust test-omemo test-sqlite3 test-libressl test-tackykeyring test-tackyxml test-tackytls test-tackycore test-tclcrypto \
             test-tackyomemo test-tclemnotify test-tclemnotify-native \
-            $(if $(MEDIA_DATACHANNEL),test-media test-media-audio test-media-video) \
+            $(if $(MEDIA_FARTC),test-media) \
             $(if $(MEDIA_WEBRTC),test-media-webrtc) \
             test-tacky test-tackyd-json test-lib test-tk-example check-api check-headers test-build test-stats
 
@@ -883,10 +762,16 @@ test-rust-full:
 test-omemo: omemo
 	$(CTEST) --test-dir $(OMEMO_BUILD) --output-on-failure
 
-## test-media: the three a/v extensions load under the machine's tclsh, rtcma sees
-##   audio devices and rtcmv answers for cameras (a machine may have none).
-##   A script file, not stdin: tclsh exits 0 on stdin errors (ROBOTS.md §9).
-test-media: media-datachannel
+## test-media: MEDIA_BACKEND=fartc's suites -- fartc's own `make test`
+##   (its ctest programs and binding suites, against the same build tree),
+##   then the three extensions load from ext-tcl9/ under the machine's tclsh,
+##   rtcma sees audio devices and rtcmv answers for cameras (a machine may
+##   have none). A script file, not stdin: tclsh exits 0 on stdin errors
+##   (ROBOTS.md §9). The Tcl media suites under tests/taco (test-tacky) run
+##   against the same extensions. The rtc-ma and rtc-mv ctest runs were
+##   test-media-audio and test-media-video here until 2026-10-05.
+test-media: fartc
+	$(FARTC_MAKE) test
 	@printf 'lappend auto_path [file normalize %s/rtc] [file normalize %s/rtcma] [file normalize %s/rtcmv]\n' \
 	    "$(EXT_DIR)" "$(EXT_DIR)" "$(EXT_DIR)" > .rtc-load.tcl
 	@printf 'set bad 0\n' >> .rtc-load.tcl
@@ -899,32 +784,6 @@ test-media: media-datachannel
 	@printf '  else { puts "ok   enumerate-cameras: [llength $$d] entries" } }\n' >> .rtc-load.tcl
 	@printf 'exit $$bad\n' >> .rtc-load.tcl
 	@$(TCLSH9) .rtc-load.tcl; rc=$$?; rm -f .rtc-load.tcl; exit $$rc
-
-# The old name, for the scripts that say it.
-test-rtc: test-media
-
-## test-media-audio / test-media-video: rtc-ma's and rtc-mv's own ctest suites,
-##   built in the cmake trees the extensions were configured in (which build
-##   only the extension target; this builds the tests beside it).
-##   libdatachannel is shared from the prefix and the test binaries carry no
-##   RUNPATH, so the loader is told where it is. rtc-ma's tests labelled
-##   `audible` open a real device and are left out; everything else, jitter
-##   to the attach/detach race, runs on no hardware: the headless ones on
-##   rtcma_testnull, which RTCMA_TEST_NULL_BACKEND=ON builds beside the
-##   extension with miniaudio's null backend that rtcma.so and librtcma.a
-##   never carry (MA_NO_NULL). rtc-mv's suite runs
-##   whole with RTCMV_CAMERA=test, the synthetic camera its Tcl test asks for
-##   (test_camera_enumerate is happy with none). The superproject's
-##   test-rtcma and test-rtcmv until 2026-09-29.
-RTC_TEST_LDPATH = LD_LIBRARY_PATH=$(RTC_PREFIX)/lib$(if $(LD_LIBRARY_PATH),:$(LD_LIBRARY_PATH))
-test-media-audio: rtcma
-	$(RTC_CMAKE_ENV) $(CMAKE) -S $(RTCMA_SRC) -B $(MEDIA_BUILD)/rtcma -DRTCMA_TEST_NULL_BACKEND=ON
-	$(RTC_CMAKE_ENV) $(NINJA) -C $(MEDIA_BUILD)/rtcma -j $(JOBS)
-	$(RTC_TEST_LDPATH) $(CTEST) --test-dir $(MEDIA_BUILD)/rtcma -LE audible --output-on-failure -j $(JOBS)
-
-test-media-video: rtcmv
-	$(RTC_CMAKE_ENV) $(NINJA) -C $(MEDIA_BUILD)/rtcmv -j $(JOBS)
-	$(RTC_TEST_LDPATH) RTCMV_CAMERA=test $(CTEST) --test-dir $(MEDIA_BUILD)/rtcmv --output-on-failure -j $(JOBS)
 
 ## test-media-webrtc: the libwebrtc backend's own ctest (the camera fan-out's
 ##   contract, platforms/webrtc.mk test-linux: RemoveSink returns only once no
@@ -1046,7 +905,7 @@ test-tackyomemo: tackyomemo
 
 ## test-libressl: what patches/libressl-*.patch fix, against the LibreSSL the
 ##   tree links (tests/c/test_libressl_dtls_mtu.c: a DTLS handshake nobody
-##   answers, with libdatachannel's BIO, outlives its third retransmission;
+##   answers, with a BIO like libdatachannel's, outlives its third retransmission;
 ##   unpatched, LibreSSL _exit(1)s the process there). About 7 s of timers.
 test-libressl: $(LIBRESSL_LIB)
 	mkdir -p $(LIBRESSL_BUILD)/tests
@@ -1358,7 +1217,7 @@ docs: gen-api doc stats
 
 
 ## floor-clean: remove what the floor builds, keep what it fetched
-##   Cargo's target tree, the OMEMO and a/v build trees, every extension in
+##   Cargo's target tree, the OMEMO and fartc build trees, every extension in
 ##   ext-tcl9/, libtacky.a and dist/ (the engine with it), the LibreSSL
 ##   build, the SQLCipher tree and objects, and the zipfs image. Kept: tcl.mk's
 ##   Tcl toolchain and its downloaded sources under _build/{local,deps} (a long
@@ -1367,7 +1226,7 @@ docs: gen-api doc stats
 floor-clean:
 	$(CARGO) clean $(CARGO_WS) 2>/dev/null || true
 	rm -rf $(OMEMO_BUILD) $(OMEMO_DIR)/build-asan
-	rm -rf $(MEDIA_BUILD)
+	rm -rf $(FARTC_BUILD)
 	@# Every extension directory, not only today's names: one a removed
 	@# extension left behind stays on the suites' auto_path otherwise
 	@# (tests/run.tcl globs ext-tcl9/*). README.md is the one file there.

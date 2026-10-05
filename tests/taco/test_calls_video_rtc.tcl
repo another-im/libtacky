@@ -2,7 +2,7 @@
 # juliet and romeo -- each on a mock conn, with this file playing both of
 # their servers by carrying every stanza from one conn to the other. Nothing
 # below the calls module is mocked: XEP-0353 and Jingle go through calls.tcl
-# and jinglesdp.tcl on both ends, the media is the real `rtc` backend, so
+# and jinglesdp.tcl on both ends, the media is the real `fartc` backend, so
 # libdatachannel negotiates ICE and DTLS-SRTP over the loopback, rtc-ma puts
 # Opus on the audio track and rtc-mv puts VP8 from a synthetic camera
 # (RTCMV_CAMERA=test) on the video track, and the frames the far side
@@ -16,22 +16,19 @@
 # of b150110 went with the rings); the frame count and geometry checks come
 # back with it.
 #
-# Skipped, not failed, on a build whose rtc, rtcma or rtcmv is the stub from
-# lib/stubs.
+# Skipped, not failed, under the `fartc` constraint (tests/taco/helpers.tcl)
+# on a build without the fartc extensions: a MEDIA_BACKEND=webrtc build.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 package require tackymedia
-package require tackymedia::datachannel
+package require tackymedia::fartc
 package require tacky::omemoharness
 
 # rtc-mv's synthetic camera. Read by rtcmv when a sender opens the default
 # device, which is what calls.tcl asks for when no camera is preferred.
 set ::env(RTCMV_CAMERA) test
 
-testConstraint realVideo [expr {
-    [::tacky::media::datachannel::Have rtc] && [::tacky::media::datachannel::Have audio]
-    && [::tacky::media::datachannel::Have video]}]
 
 namespace eval ::test::vc {
     variable JBARE juliet@capulet.lit
@@ -233,7 +230,7 @@ proc vc_streams {names} {
 # -- Tests -----------------------------------------------------------------
 
 test video-rtc-call-streams-both-ways {juliet calls romeo with video; both see the other's camera} \
-    -constraints realVideo {*}$vc_env -body {
+    -constraints fartc {*}$vc_env -body {
         set J $::test::vc::JBARE
         set R $::test::vc::RBARE
         set r {}
@@ -300,7 +297,7 @@ test video-rtc-call-streams-both-ways {juliet calls romeo with video; both see t
         {failed 0 0}]
 
 test video-rtc-audio-call-has-no-video {the same rig without -video connects and never names a stream} \
-    -constraints realVideo {*}$vc_env -body {
+    -constraints fartc {*}$vc_env -body {
         set J $::test::vc::JBARE
         set R $::test::vc::RBARE
         set r {}

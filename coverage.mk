@@ -23,8 +23,7 @@
 #
 # The same three inputs tools/stats.py coverage reads, so REPORT.md is the one
 # table either way. tests/run.tcl takes the tree from TACO_EXT_DIR, falling
-# back to ext-tcl9/ for what is not in it (the a/v three), which
-# stay uninstrumented.
+# back to ext-tcl9/ for what is not in it.
 
 COV_ALL_TARGET := $(COV_DIR)/target-ext
 COV_ALL_PROF   := $(COV_DIR)/rust/prof
@@ -282,84 +281,35 @@ $(COV_EMBED_DIR)/launcher/tackyd-json: $(LAUNCHER_TCLSH) $(TCL_STAMPS) $(TCLIMAG
 	$(call tclimage,$@,$(LAUNCHER_TCLSH),0,lib examples/tackyd-json,examples/tackyd-json/tackyd-json.tcl,$(APP_EXCLUDE) test.tcl README.md)
 endif
 
-# ---- coverage-media (the a/v three) -----------------------------------
+# ---- the fartc backend's C (MEDIA_BACKEND=fartc) -------------------
 #
-#     make -f deps.mk -f coverage.mk coverage-media      (MEDIA_BUILD as for deps.mk)
-#
-# tacky-media's own C: rtc-ma (audio), rtc-mv (video) and tcl/ (the
-# libdatachannel binding), each configured by cmake the way deps.mk's media
-# rules do it, in a tree of its own under COV_DIR/media with --coverage on
-# our targets only (CMAKE_C_FLAGS is not forwarded to the bundled opus and
-# libvpx, which stay Release; libdatachannel is the ordinary prefix). Built
-# with the tests, installed into COV_DIR/ext/{rtc,rtcma,rtcmv} so
-# tests/run.tcl's calls and media suites load the instrumented copies, and
-# run through the three ctest suites (rtc-ma's `audible` left out, rtc-mv on
-# RTCMV_CAMERA=test) and test-media's load check. gcov over every object the
-# extensions and the tests link (not the *_static archives, which nothing
-# runs) writes COV_DIR/c/media-<tree>.gcov.txt, a never-run source counting
-# as 0% rather than missing. coverage-all builds and runs these before its
-# Tcl suites and reports them with the rest.
+# The in-process media stack's own C -- rtc-ma (audio), rtc-mv (video) and
+# the libdatachannel binding -- was counted here (coverage-media) until it
+# moved to the fartc repository on 2026-10-05. fartc's own make counts
+# it now (`make coverage COV_DIR=<dir>`, its three steps callable apart):
+# coverage-build makes the instrumented trees under COV_DIR/media and
+# installs them into COV_DIR/ext/{rtc,rtcma,rtcmv}, coverage-run runs its
+# ctest suites and load check there, coverage-report writes
+# COV_DIR/c/media-{rtc,rtcma,rtcmv}.gcov.txt, the rows tools/stats.py reads
+# as fartc's. coverage-all runs the three around its own when fartc is
+# the build's backend: the build after coverage-all-build (which empties
+# COV_DIR/ext and COV_DIR/c), so the Tcl suites load the instrumented
+# extensions and count into them too, and the report before stats.py's, so
+# REPORT.md still carries the C media rows. A webrtc build has none to count
+# (the libwebrtc wrapper is C++ outside this coverage, as before).
+FARTC_COV_MAKE = $(FARTC_MAKE) EXT_DIR=$(COV_DIR)/ext COV_DIR=$(COV_DIR)
 
-COV_MEDIA := $(COV_DIR)/media
-COV_MEDIA_TREES := rtc rtcma rtcmv
-COV_MEDIA_CMAKE := -G Ninja -DCMAKE_BUILD_TYPE=Release \
-    '-DCMAKE_C_FLAGS_RELEASE=-O0 -g -DNDEBUG' -DCMAKE_C_FLAGS=--coverage \
-    -DCMAKE_EXE_LINKER_FLAGS=--coverage -DCMAKE_MODULE_LINKER_FLAGS=--coverage \
-    -DCMAKE_SHARED_LINKER_FLAGS=--coverage \
-    -DCMAKE_PREFIX_PATH=$(RTC_PREFIX) -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON
+.PHONY: coverage-fartc coverage-fartc-build coverage-fartc-run coverage-fartc-report
+coverage-fartc: coverage-fartc-build coverage-fartc-run coverage-fartc-report
+coverage-fartc-build: $(if $(MEDIA_FARTC),fartc-checkout) $(LIBRESSL_LIB)
+	$(if $(MEDIA_FARTC),$(FARTC_COV_MAKE) coverage-build,@echo "coverage-fartc: MEDIA_BACKEND is $(MEDIA_BACKEND), not fartc: no C media rows")
+coverage-fartc-run: coverage-fartc-build
+	$(if $(MEDIA_FARTC),$(FARTC_COV_MAKE) coverage-run,@:)
+coverage-fartc-report: coverage-fartc-run
+	$(if $(MEDIA_FARTC),$(FARTC_COV_MAKE) coverage-report,@:)
 
-.PHONY: coverage-media coverage-media-build coverage-media-run coverage-media-report
-
-coverage-media: coverage-media-build coverage-media-run coverage-media-report
-	python3 $(TACKY_DIR)/tools/stats.py coverage $(COV_DIR) $(TACKY_DIR)
-
-coverage-media-build: $(RTC_PREFIX)/lib/cmake/LibDataChannel/LibDataChannelConfig.cmake $(OPUS_SRC)/CMakeLists.txt $(VPX_SRC)/configure
-	$(RTC_CMAKE_ENV) $(CMAKE) -S $(RTC_TCL_SRC) -B $(COV_MEDIA)/rtc $(COV_MEDIA_CMAKE) \
-	    -DRTC_BUNDLE_LIBDATACHANNEL=OFF \
-	    -DRTC_TCL_INCLUDE_DIR=$(TCL9_INCLUDE) -DRTC_TCL_STUB_LIBRARY=$(TCL9_STUB) \
-	    '-DCMAKE_INSTALL_RPATH=$$ORIGIN'
-	$(RTC_CMAKE_ENV) $(CMAKE) -S $(RTCMA_SRC) -B $(COV_MEDIA)/rtcma $(COV_MEDIA_CMAKE) \
-	    -DRTCMA_BUILD_TCL=ON -DRTCMA_BUNDLE_LIBDATACHANNEL=OFF \
-	    -DRTCMA_BUNDLE_OPUS=ON -DRTCMA_OPUS_SOURCE_DIR=$(OPUS_SRC) \
-	    -DRTCMA_TCL_INCLUDE_DIR=$(TCL9_INCLUDE) -DRTCMA_TCL_STUB_LIBRARY=$(TCL9_STUB) \
-	    '-DCMAKE_INSTALL_RPATH=$$ORIGIN/../rtc'
-	$(RTC_CMAKE_ENV) $(CMAKE) -S $(RTCMV_SRC) -B $(COV_MEDIA)/rtcmv $(COV_MEDIA_CMAKE) \
-	    -DRTCMV_CORE_ONLY=OFF -DRTCMV_BUILD_TCL=ON -DRTCMV_BUNDLE_LIBDATACHANNEL=OFF \
-	    -DRTCMV_BUNDLE_LIBVPX=ON -DRTCMV_LIBVPX_SOURCE_DIR=$(VPX_SRC) \
-	    -DRTCMV_LIBVPX_TARGET=$(VPX_TARGET) \
-	    -DRTCMV_TCL_INCLUDE_DIR=$(TCL9_INCLUDE) -DRTCMV_TCL_STUB_LIBRARY=$(TCL9_STUB) \
-	    '-DCMAKE_INSTALL_RPATH=$$ORIGIN/../rtc'
-	for t in $(COV_MEDIA_TREES); do $(RTC_CMAKE_ENV) $(NINJA) -C $(COV_MEDIA)/$$t -j $(JOBS) || exit 1; done
-	rm -rf $(COV_DIR)/ext/rtc $(COV_DIR)/ext/rtcma $(COV_DIR)/ext/rtcmv
-	mkdir -p $(COV_DIR)/ext/rtc $(COV_DIR)/ext/rtcma $(COV_DIR)/ext/rtcmv
-	cp -a $(RTC_PREFIX)/lib/libdatachannel.so* $(COV_DIR)/ext/rtc/
-	cp $(COV_MEDIA)/rtc/tcl/rtc.so $(COV_MEDIA)/rtc/tcl/pkgIndex.tcl $(COV_DIR)/ext/rtc/
-	cp $(COV_MEDIA)/rtcma/tcl/rtcma.so $(COV_MEDIA)/rtcma/tcl/pkgIndex.tcl $(COV_DIR)/ext/rtcma/
-	cp $(COV_MEDIA)/rtcmv/tcl/rtcmv.so $(COV_MEDIA)/rtcmv/tcl/pkgIndex.tcl $(COV_DIR)/ext/rtcmv/
-	find $(COV_MEDIA) -name '*.gcda' -delete
-
-# A failing test still measures what it ran: reported, not a gate
-# (test-media-audio and test-media-video are).
-coverage-media-run:
-	cd $(COV_MEDIA) && $(RTC_TEST_LDPATH) $(CTEST) --test-dir $(COV_MEDIA)/rtc --output-on-failure -j $(JOBS) \
-	    || echo "coverage-media: rtc ctest failed (above)"
-	cd $(COV_MEDIA) && $(RTC_TEST_LDPATH) $(CTEST) --test-dir $(COV_MEDIA)/rtcma -LE audible --output-on-failure -j $(JOBS) \
-	    || echo "coverage-media: rtcma ctest failed (above)"
-	cd $(COV_MEDIA) && $(RTC_TEST_LDPATH) RTCMV_CAMERA=test $(CTEST) --test-dir $(COV_MEDIA)/rtcmv --output-on-failure -j $(JOBS) \
-	    || echo "coverage-media: rtcmv ctest failed (above)"
-	$(MAKE) -f $(firstword $(MAKEFILE_LIST)) EXT_DIR=$(COV_DIR)/ext test-media \
-	    || echo "coverage-media: test-media failed (above)"
-
-coverage-media-report:
-	mkdir -p $(COV_DIR)/c
-	for t in $(COV_MEDIA_TREES); do \
-	    rm -rf $(COV_MEDIA)/gcov-$$t && mkdir -p $(COV_MEDIA)/gcov-$$t && \
-	    ( cd $(COV_MEDIA)/gcov-$$t && find $(COV_MEDIA)/$$t -name '*.gcno' -not -path '*_static.dir/*' \
-	        -not -path '*/_opus/*' -not -path '*/_vpx/*' | sort | xargs $(GCOV) -p ) \
-	      > $(COV_DIR)/c/media-$$t.gcov.txt 2>&1 || exit 1; \
-	done
-
-# In coverage-all: built and run after coverage-all-build (which clears
-# COV_DIR/ext) and before the Tcl suites, reported before the summary.
-coverage-all-run: coverage-media-build coverage-media-run
-coverage-all-report: coverage-media-report
+ifneq (,$(filter coverage-all,$(MAKECMDGOALS)))
+coverage-fartc-build: coverage-all-build
+coverage-all-run: coverage-fartc-build coverage-fartc-run
+coverage-all-report: coverage-fartc-report
+endif

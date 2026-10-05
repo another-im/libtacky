@@ -29,7 +29,7 @@ proc dl_setup {secret} {
     file mkdir $::dlDir
     fakepeer create ::peer -domain $::dir -component-secret hunter2
     jlog configure -logproc {apply {{msg} {}}}
-    taco_type create ::taco -media-backend datachannel -transient 1 \
+    taco_type create ::taco -media-backend remote -transient 1 \
         -config-dir $::dlDir -data-dir $::dlDir -cache-dir $::dlDir \
         -directory [list domain $::dir host 127.0.0.1 port [peer port] secret $secret \
             broker http://broker.test:8080 token t0ken rate 3 lookup dl_lookup]

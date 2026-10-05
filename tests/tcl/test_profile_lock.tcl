@@ -99,17 +99,17 @@ check "SIGKILL leaves no stale lock" {[childTry $dir] eq "OK"}
 
 # --- through taco -------------------------------------------------------
 
-taco_type create ::t -media-backend datachannel -config-dir $dir -data-dir $dir -cache-dir $dir
+taco_type create ::t -media-backend remote -config-dir $dir -data-dir $dir -cache-dir $dir
 check "taco holds its profile" {[childTry $dir] eq "LOCK_HELD"}
 check "a second taco on it is refused" {
-    [catch {taco_type create ::t2 -media-backend datachannel -config-dir $dir -data-dir $dir -cache-dir $dir} e]
+    [catch {taco_type create ::t2 -media-backend remote -config-dir $dir -data-dir $dir -cache-dir $dir} e]
         && [string match "*already open*" $e]
 }
 t destroy
 check "and releases it on destroy" {[childTry $dir] eq "OK"}
 
 # A transient session has no profile to guard and must not trip over the lock.
-taco_type create ::t3 -media-backend datachannel
+taco_type create ::t3 -media-backend remote
 check "a transient taco needs no lock" {[info commands ::t3] ne ""}
 t3 destroy
 

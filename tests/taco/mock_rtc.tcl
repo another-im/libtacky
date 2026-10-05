@@ -84,6 +84,9 @@ proc mockrtc::install {} {
     if {$Installed} { reset; return }
     foreach cmd $COMMANDS {
         if {[info commands $cmd] ne ""} { rename $cmd ${cmd}__real }
+        # Over the lib/stubs stand-ins (a webrtc build has no fartc
+        # extensions) some of these namespaces do not exist yet.
+        namespace eval [namespace qualifiers $cmd] {}
         proc $cmd args [format {return [mockrtc::Dispatch %s {*}$args]} \
             [list $cmd]]
     }

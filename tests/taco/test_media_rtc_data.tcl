@@ -6,7 +6,7 @@ package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 package require tackymedia
-package require tackymedia::datachannel
+package require tackymedia::fartc
 package require tacky::mockrtc
 
 mockrtc::install
@@ -17,7 +17,7 @@ proc rd_setup {} {
     set ::rd_was [::tacky::media backend]
     set ::rd_events {}
     mockrtc::reset
-    ::tacky::media open datachannel
+    ::tacky::media open fartc
 }
 
 proc rd_cleanup {} {
@@ -31,7 +31,7 @@ set rd_env [list -setup rd_setup -cleanup rd_cleanup]
 proc rd_data_pc {h} {
     ::tacky::media createPeer $h -command rd_sink -data 1
     ::tacky::media openDataChannel $h
-    return $::tacky::media::datachannel::Dc($h)
+    return $::tacky::media::fartc::Dc($h)
 }
 
 proc rd_types {} { lmap ev $::rd_events { dict get $ev type } }
@@ -74,7 +74,7 @@ test media-rtc-close-data-closes-the-channel \
         ::tacky::media closeData d1
         list [mockrtc::calls ::tacky::media::datachannel::rtc::common::close] \
             [llength [mockrtc::calls ::tacky::media::datachannel::rtc::pc::close]] \
-            [expr {[::tacky::media::datachannel::pc-id d1] >= 0}]
+            [expr {[::tacky::media::fartc::pc-id d1] >= 0}]
     } -result [list [list 501] 0 1]
 
 test media-rtc-close-data-without-a-channel-is-quiet \
@@ -179,7 +179,7 @@ test media-rtc-close-peer-deletes-its-tracks \
         ::tacky::media setRemoteDescription c1 -sdp [rd_offer sendrecv sendrecv] -type offer
         ::tacky::media addTrack c1 mine -kind audio
         set added [lsort -unique [dict values \
-            [array get ::tacky::media::datachannel::TrackId c1,*]]]
+            [array get ::tacky::media::fartc::TrackId c1,*]]]
         ::tacky::media closePeer c1
         set deleted [lmap c [mockrtc::calls ::tacky::media::datachannel::rtc::track::delete] {
             lindex $c 0

@@ -17,7 +17,7 @@
    ├── sqlite3 (SQLCipher) ─ lib/tackystorage: one encrypted store per account
    ├── tackytls ─ lib/tackyhttp: HTTP uploads and downloads
    ├── tackyomemo: end-to-end encryption
-   └── tacky::media: datachannel | webrtc | host backend for calls
+   └── tacky::media: webrtc | fartc | host | remote backend for calls
 ```
 
 **One contract.** `api/tacky.schema.json` lists every module, method,
@@ -50,9 +50,12 @@ and the automatic-fetch host gate hold for the hosts' requests too. The
 one exception is the browser tab: its worker has no sockets (`-transfer
 none`) and the page keeps its own fetch, under the browser's TLS and trust.
 
-**Media.** Calls are Jingle in Tcl; the media engine is a runtime-chosen
-backend: libdatachannel with rtc-ma/rtc-mv, libwebrtc as a loaded
-`libtacky_webrtc.so`, or the host's own. A group call (groupcall.tcl, XEP-0272 Muji with
+**Media.** Calls are Jingle in Tcl; the media engine is the backend the
+host names (`-media-backend`): libwebrtc as a loaded `libtacky_webrtc.so`
+(`webrtc`), the fartc repository's libdatachannel with rtc-ma/rtc-mv
+(`fartc`), or the host's or the page's own (`host`, `remote`). A build
+carries one native backend, webrtc or fartc, never both (deps.mk's
+`MEDIA_BACKEND`); Android, iOS and Windows are webrtc-only. A group call (groupcall.tcl, XEP-0272 Muji with
 XEP-0482 invites) is a MUC room and a mesh of those calls' legs, one per
 pair of participants; calls.tcl carries the legs, groupcall decides who
 calls whom.

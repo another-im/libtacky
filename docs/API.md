@@ -4257,7 +4257,7 @@ The log level of a native source (the Rust floor).
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
-| `source` | `string` | yes | The native source, libdatachannel on every a/v build. |
+| `source` | `string` | yes | The native source: libdatachannel or rtcma on a fartc build, webrtc on a webrtc one. |
 
 #### `log.read`
 
@@ -4443,7 +4443,7 @@ An archive query finished.
 
 ### Module `media`
 
-The media backend calls run on (rtc, webrtc, host or remote) and the host backend's event channel.
+The media backend calls run on (webrtc, fartc, host or remote, one per process; taco_type's -media-backend also takes auto) and the host backend's event channel.
 
 - Scope: `process`
 - Tcl: `lib/taco/modules/media.tcl`
@@ -4510,7 +4510,7 @@ No arguments.
 
 #### `media.status`
 
-The media backend open, the one asked for, whether the open one is the fallback (the other in-process backend, opened because the one asked for would not initialise) and why.
+The media backend open, the one asked for (auto, when the build picked it) and why it would not open; fallback is always 0.
 
 - Kind: request
 - Reply: [`MediaStatus`](#type-mediastatus)
@@ -10304,9 +10304,9 @@ Which media backend runs (media status).
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `backend` | `string` | yes | The backend open, "" when none opened. |
-| `fallback` | `bool` | yes | 1 when the open backend is the fallback. |
-| `reason` | `string` | yes | Why the requested backend would not initialise, "" when it did. |
-| `requested` | `string` | yes | The backend -media-backend named. |
+| `fallback` | `bool` | yes | Always 0: one native backend per build, and a backend that will not open is an error, never a switch to another (webrtc and datachannel were each other's fallback until 2026-10-05). Kept so a host that reads it still finds it. |
+| `reason` | `string` | yes | Why the backend would not initialise, "" when it did. |
+| `requested` | `string` | yes | The backend -media-backend named: webrtc, fartc, host, remote or auto (whichever of webrtc and fartc this build carries; `backend` says which opened). The old names datachannel and rtc are reported as fartc, which they are read as. |
 
 ### Type `Mention`
 

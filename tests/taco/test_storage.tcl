@@ -22,10 +22,10 @@ proc storagetest_newdirs {} {
 }
 
 # taco_type's own `tacky emit ...` calls need a `tacky` command to exist -
-# tacky_type create ::tacky -media-backend datachannel supplies a real one, but these tests construct
+# tacky_type create ::tacky -media-backend remote supplies a real one, but these tests construct
 # taco_type directly (to reach its private, non-dispatched methods) and so
 # need a no-op stand-in instead. Idempotent and self-cleaning: never left
-# behind for a later tacky_type create ::tacky -media-backend datachannel test to trip over.
+# behind for a later tacky_type create ::tacky -media-backend remote test to trip over.
 proc storagetest_stub_tacky {} {
     catch {rename ::tacky {}}
     proc ::tacky {args} {}
@@ -38,7 +38,7 @@ proc storagetest_unstub_tacky {} {
 
 test storage-status-plaintext-transient {a transient db is plaintext and every module is up} \
     -setup {
-        tacky_type create ::tacky -media-backend datachannel
+        tacky_type create ::tacky -media-backend remote
     } -cleanup {
         tacky destroy
     } -body {
@@ -69,7 +69,7 @@ test storage-legacy-axst-files-are-renamed {an install from before the rename fi
         set fh [open [file join $data foo@example.com.axst-wal] wb]; close $fh
         set fh [open [file join $data bar@example.com.axst] wb]; puts -nonewline $fh old; close $fh
         set fh [open [file join $data bar@example.com.aps] wb]; puts -nonewline $fh new; close $fh
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
     } -cleanup {
         tacky destroy
@@ -86,7 +86,7 @@ test storage-status-locked {a garbage accounts.db reports locked and defers setu
     -setup {
         lassign [storagetest_newdirs] cfg data cache
         storagetest_plantgarbage [file join $cfg accounts.db]
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
     } -cleanup {
         tacky destroy
@@ -99,7 +99,7 @@ test storage-locked-account-unavailable {other modules aren't installed while lo
     -setup {
         lassign [storagetest_newdirs] cfg data cache
         storagetest_plantgarbage [file join $cfg accounts.db]
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
     } -cleanup {
         tacky destroy
@@ -112,7 +112,7 @@ test storage-unlock-wrong-passphrase-stays-locked {a passphrase that can't read 
     -setup {
         lassign [storagetest_newdirs] cfg data cache
         storagetest_plantgarbage [file join $cfg accounts.db]
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
     } -cleanup {
         tacky destroy
@@ -129,7 +129,7 @@ test storage-unlock-wrong-passphrase-stays-locked {a passphrase that can't read 
 
 test storage-unlock-when-plaintext-errors {unlock when not locked is rejected} \
     -setup {
-        tacky_type create ::tacky -media-backend datachannel
+        tacky_type create ::tacky -media-backend remote
     } -cleanup {
         tacky destroy
     } -body {
@@ -141,7 +141,7 @@ test storage-encrypt-when-locked-errors {encrypt requires plaintext} \
     -setup {
         lassign [storagetest_newdirs] cfg data cache
         storagetest_plantgarbage [file join $cfg accounts.db]
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
     } -cleanup {
         tacky destroy
@@ -153,7 +153,7 @@ test storage-encrypt-when-locked-errors {encrypt requires plaintext} \
 
 test storage-decrypt-when-plaintext-errors {decrypt requires unlocked} \
     -setup {
-        tacky_type create ::tacky -media-backend datachannel
+        tacky_type create ::tacky -media-backend remote
     } -cleanup {
         tacky destroy
     } -body {
@@ -167,7 +167,7 @@ test storage-request-encrypt-sets-pending-status \
     {request_encrypt records intent without touching any file; status reflects it immediately} \
     -setup {
         lassign [storagetest_newdirs] cfg data cache
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
     } -cleanup {
         tacky destroy
@@ -180,7 +180,7 @@ test storage-request-encrypt-sets-pending-status \
 
 test storage-request-encrypt-requires-persistent-storage {transient mode has nothing to migrate} \
     -setup {
-        tacky_type create ::tacky -media-backend datachannel
+        tacky_type create ::tacky -media-backend remote
     } -cleanup {
         tacky destroy
     } -body {
@@ -192,7 +192,7 @@ test storage-request-encrypt-requires-plaintext {request_encrypt requires plaint
     -setup {
         lassign [storagetest_newdirs] cfg data cache
         storagetest_plantgarbage [file join $cfg accounts.db]
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
     } -cleanup {
         tacky destroy
@@ -205,7 +205,7 @@ test storage-request-encrypt-requires-plaintext {request_encrypt requires plaint
 test storage-request-encrypt-rejects-when-already-pending {a second request is rejected, not silently replaced} \
     -setup {
         lassign [storagetest_newdirs] cfg data cache
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         tacky storage request_encrypt
     } -cleanup {
@@ -219,7 +219,7 @@ test storage-request-encrypt-rejects-when-already-pending {a second request is r
 test storage-request-decrypt-requires-unlocked {request_decrypt requires unlocked, like decrypt itself} \
     -setup {
         lassign [storagetest_newdirs] cfg data cache
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
     } -cleanup {
         tacky destroy
@@ -231,7 +231,7 @@ test storage-request-decrypt-requires-unlocked {request_decrypt requires unlocke
 
 test storage-cancel-pending-errors-when-nothing-pending {cancel_pending errors rather than silently no-op'ing} \
     -setup {
-        tacky_type create ::tacky -media-backend datachannel
+        tacky_type create ::tacky -media-backend remote
     } -cleanup {
         tacky destroy
     } -body {
@@ -242,7 +242,7 @@ test storage-cancel-pending-errors-when-nothing-pending {cancel_pending errors r
 test storage-cancel-pending-clears-marker {cancel_pending reverts status to the plain (unmigrated) state} \
     -setup {
         lassign [storagetest_newdirs] cfg data cache
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         tacky storage request_encrypt
     } -cleanup {
@@ -258,7 +258,7 @@ test storage-cancel-pending-encrypt-completes-boot \
     {cancelling the pre-boot encrypt gate installs the modules the constructor deferred} \
     -setup {
         lassign [storagetest_newdirs] cfg data cache
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         tacky storage request_encrypt
         tacky destroy
@@ -266,7 +266,7 @@ test storage-cancel-pending-encrypt-completes-boot \
         catch {tacky destroy}
         file delete -force $cfg
     } -body {
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         set results {}
         lappend results relaunch=[tacky storage status]
@@ -280,7 +280,7 @@ test storage-cancel-pending-decrypt-completes-boot \
     {cancelling the pre-boot decrypt gate installs the modules unlock deferred} \
     -setup {
         lassign [storagetest_newdirs] cfg data cache
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         tacky storage encrypt -passphrase cancelpass
         tacky storage request_decrypt
@@ -289,7 +289,7 @@ test storage-cancel-pending-decrypt-completes-boot \
         catch {tacky destroy}
         file delete -force $cfg
     } -body {
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         set results {}
         tacky storage unlock -passphrase cancelpass
@@ -304,7 +304,7 @@ test storage-cancel-pending-decrypt-while-locked-stays-locked \
     {cancelling a decrypt before unlocking leaves storage locked, boot still deferred} \
     -setup {
         lassign [storagetest_newdirs] cfg data cache
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         tacky storage encrypt -passphrase cancelpass
         tacky storage request_decrypt
@@ -313,7 +313,7 @@ test storage-cancel-pending-decrypt-while-locked-stays-locked \
         catch {tacky destroy}
         file delete -force $cfg
     } -body {
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         set results {}
         tacky storage cancel_pending
@@ -337,7 +337,7 @@ test storage-stale-encrypt-marker-cleaned-when-actually-locked \
         set fh [open [file join $cfg .storage-pending] w]
         puts -nonewline $fh "encrypt"
         close $fh
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
     } -cleanup {
         tacky destroy
@@ -353,7 +353,7 @@ test storage-stale-decrypt-marker-cleaned-when-actually-plaintext \
         set fh [open [file join $cfg .storage-pending] w]
         puts -nonewline $fh "decrypt"
         close $fh
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
     } -cleanup {
         tacky destroy
@@ -371,7 +371,7 @@ test storage-encrypt-disconnects-connected-account \
         rename conn _real_conn
         rename mock_conn conn
         lassign [storagetest_newdirs] cfg data cache
-        taco_type create ::t -media-backend datachannel -transient 0 \
+        taco_type create ::t -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         t account add -acc foo@example.com
         set client [t client foo@example.com]
@@ -408,7 +408,7 @@ test storage-encrypt-checkpoints-live-wal-connection \
     -setup {
         storagetest_stub_tacky
         lassign [storagetest_newdirs] cfg data cache
-        taco_type create ::t -media-backend datachannel -transient 0 \
+        taco_type create ::t -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         t account add -acc foo@example.com
         set client [t client foo@example.com]
@@ -425,7 +425,7 @@ test storage-encrypt-checkpoints-live-wal-connection \
         t storage encrypt -passphrase walpass
         t destroy
 
-        taco_type create ::t -media-backend datachannel -transient 0 \
+        taco_type create ::t -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         lappend results relaunchStatus=[t storage status]
         t storage unlock -passphrase walpass
@@ -440,7 +440,7 @@ test storage-encrypt-checkpoints-live-wal-connection \
         t storage decrypt
         t destroy
 
-        taco_type create ::t -media-backend datachannel -transient 0 \
+        taco_type create ::t -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         set openErr2 [catch {t client foo@example.com} client3]
         lappend results openAfterDecrypt=$openErr2
@@ -458,7 +458,7 @@ test storage-migrate-db-files {accounts.db plus one per account, none missing} \
     -setup {
         storagetest_stub_tacky
         lassign [storagetest_newdirs] cfg data cache
-        taco_type create ::t -media-backend datachannel -transient 0 \
+        taco_type create ::t -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         t account add -acc foo@example.com
         t account add -acc bar@example.com
@@ -477,7 +477,7 @@ test storage-migrate-attach-files-empty {no attachments dir yet is an empty list
     -setup {
         storagetest_stub_tacky
         lassign [storagetest_newdirs] cfg data cache
-        taco_type create ::t -media-backend datachannel -transient 0 \
+        taco_type create ::t -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
     } -cleanup {
         t destroy
@@ -495,7 +495,7 @@ test storage-migrate-attach-files-selects-matching-hashes-only \
         file mkdir [file join $data attachments]
         close [open [file join $data attachments omemohash.png] w]
         close [open [file join $data attachments plainhash.jpg] w]
-        taco_type create ::t -media-backend datachannel -transient 0 \
+        taco_type create ::t -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
     } -cleanup {
         t destroy
@@ -531,7 +531,7 @@ test storage-omemo-attach-urls-by-account \
     -setup {
         storagetest_stub_tacky
         lassign [storagetest_newdirs] cfg data cache
-        taco_type create ::t -media-backend datachannel -transient 0 \
+        taco_type create ::t -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         t account add -acc foo@example.com
         storagetest_plant_chat_message [file join $data foo@example.com.aps] \
@@ -553,12 +553,12 @@ test storage-omemo-attach-keys \
     -setup {
         storagetest_stub_tacky
         lassign [storagetest_newdirs] cfg data cache
-        taco_type create ::t -media-backend datachannel -transient 0 \
+        taco_type create ::t -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         t account add -acc foo@example.com
         t storage encrypt -passphrase testpass
         t destroy
-        taco_type create ::t -media-backend datachannel -transient 0 \
+        taco_type create ::t -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         t storage unlock -passphrase testpass
         [t client foo@example.com] file StoreAttachKey keyedhash ivbytes keybytes
@@ -578,7 +578,7 @@ test storage-seal-attach-file-roundtrip \
     -setup {
         storagetest_stub_tacky
         lassign [storagetest_newdirs] cfg data cache
-        taco_type create ::t -media-backend datachannel -transient 0 \
+        taco_type create ::t -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         set live [file join $data plain.bin]
         set fh [open $live wb]; puts -nonewline $fh "some attachment bytes"; close $fh
@@ -606,7 +606,7 @@ test storage-full-migration-cycle \
     -setup {
         storagetest_stub_tacky
         lassign [storagetest_newdirs] cfg data cache
-        taco_type create ::t -media-backend datachannel -transient 0 \
+        taco_type create ::t -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         t account add -acc foo@example.com
 
@@ -659,7 +659,7 @@ test storage-full-migration-cycle \
         ::_fullcycle destroy
 
         t destroy
-        taco_type create ::t2 -media-backend datachannel -transient 0 \
+        taco_type create ::t2 -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         lappend results relaunch-status=[t2 storage status]
         t2 storage unlock -passphrase "correct horse battery staple"
@@ -693,7 +693,7 @@ test storage-encrypt-keeping-decrypted-leaves-files-plaintext \
     -setup {
         storagetest_stub_tacky
         lassign [storagetest_newdirs] cfg data cache
-        taco_type create ::t -media-backend datachannel -transient 0 \
+        taco_type create ::t -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         t account add -acc foo@example.com
         t setting set -key keep_attachments_decrypted -value 1
@@ -724,7 +724,7 @@ test storage-encrypt-two-accounts-one-file \
     -setup {
         storagetest_stub_tacky
         lassign [storagetest_newdirs] cfg data cache
-        taco_type create ::t -media-backend datachannel -transient 0 \
+        taco_type create ::t -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         t account add -acc foo@example.com
         t account add -acc bar@example.com
@@ -762,7 +762,7 @@ test storage-full-migration-cycle-sealed-files \
     -setup {
         storagetest_stub_tacky
         lassign [storagetest_newdirs] cfg data cache
-        taco_type create ::t -media-backend datachannel -transient 0 \
+        taco_type create ::t -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         t account add -acc foo@example.com
 
@@ -806,7 +806,7 @@ test storage-full-migration-cycle-sealed-files \
         ::_otf2 destroy
 
         t destroy
-        taco_type create ::t2 -media-backend datachannel -transient 0 \
+        taco_type create ::t2 -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         t2 storage unlock -passphrase "correct horse battery staple"
         t2 storage decrypt
@@ -825,7 +825,7 @@ test storage-pending-encrypt-end-to-end \
     {request_encrypt, relaunch, status is pending-encrypt, encrypt resolves it and proceeds straight to unlocked} \
     -setup {
         lassign [storagetest_newdirs] cfg data cache
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         tacky storage request_encrypt
         tacky destroy
@@ -834,7 +834,7 @@ test storage-pending-encrypt-end-to-end \
         file delete -force $cfg
     } -body {
         set results {}
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         lappend results relaunch=[tacky storage status]
         tacky storage encrypt -passphrase pendingpass
@@ -847,7 +847,7 @@ test storage-pending-decrypt-end-to-end \
     {request_decrypt while unlocked, relaunch, unlocking reveals pending-decrypt, decrypt resolves it and proceeds straight to plaintext} \
     -setup {
         lassign [storagetest_newdirs] cfg data cache
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         tacky storage encrypt -passphrase pendingpass
         # encrypt itself proceeds straight to unlocked - request a decrypt
@@ -860,7 +860,7 @@ test storage-pending-decrypt-end-to-end \
         file delete -force $cfg
     } -body {
         set results {}
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         lappend results relaunch=[tacky storage status]
         tacky storage unlock -passphrase pendingpass
@@ -980,7 +980,7 @@ test storage-failed-decrypt-leaves-no-plaintext-copy {a decrypt whose staging fa
     -setup {
         storagetest_stub_tacky
         lassign [storagetest_newdirs] cfg data cache
-        taco_type create ::t -media-backend datachannel -transient 0 \
+        taco_type create ::t -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         t storage encrypt -passphrase "correct horse battery staple"
         t account add -acc foo@example.com
@@ -1021,7 +1021,7 @@ set storagetest_key32 [string repeat K 32]
 test storage-encrypt-with-pin-only {encrypt takes a pin; the keyring is written; a relaunch is locked and the pin opens it} \
     -setup {
         lassign [storagetest_newdirs] cfg data cache
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
     } -cleanup {
         catch {tacky destroy}
@@ -1033,7 +1033,7 @@ test storage-encrypt-with-pin-only {encrypt takes a pin; the keyring is written;
         lappend results info=[tacky storage info]
         lappend results keys=[file exists [file join $cfg accounts.db.keys]]
         tacky destroy
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         lappend results relaunch=[tacky storage status]
         lappend results relaunch-info=[tacky storage info]
@@ -1053,7 +1053,7 @@ test storage-encrypt-with-pin-only {encrypt takes a pin; the keyring is written;
 test storage-encrypt-takes-one-secret {encrypt wants exactly one of -passphrase or -pin, never -key} \
     -setup {
         lassign [storagetest_newdirs] cfg data cache
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
     } -cleanup {
         tacky destroy
@@ -1073,7 +1073,7 @@ test storage-lock-and-unlock-at-run-time {lock drops the key and refuses reads; 
     -setup {
         storagetest_record_tacky
         lassign [storagetest_newdirs] cfg data cache
-        taco_type create ::t -media-backend datachannel -transient 0 \
+        taco_type create ::t -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         t storage encrypt -passphrase pw
         t account add -acc foo@example.com
@@ -1106,7 +1106,7 @@ test storage-lock-and-unlock-at-run-time {lock drops the key and refuses reads; 
 
 test storage-lock-refused-on-plaintext {a plaintext store has nothing to lock with} \
     -setup {
-        tacky_type create ::tacky -media-backend datachannel
+        tacky_type create ::tacky -media-backend remote
     } -cleanup {
         tacky destroy
     } -body {
@@ -1122,7 +1122,7 @@ test storage-lock-destroys-live-clients {lock destroys every client: a session w
         rename conn _real_conn
         rename mock_conn conn
         lassign [storagetest_newdirs] cfg data cache
-        taco_type create ::t -media-backend datachannel -transient 0 \
+        taco_type create ::t -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         t storage encrypt -passphrase pw
         t account add -acc foo@example.com
@@ -1148,7 +1148,7 @@ test storage-lock-destroys-live-clients {lock destroys every client: a session w
 test storage-set-and-clear-pin {set_pin adds a slot the store then opens with; clear_pin removes it; autolock follows the pin slot} \
     -setup {
         lassign [storagetest_newdirs] cfg data cache
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         tacky storage encrypt -passphrase pw
     } -cleanup {
@@ -1175,7 +1175,7 @@ test storage-set-and-clear-pin {set_pin adds a slot the store then opens with; c
 test storage-clear-pin-never-leaves-no-slot {the last slot cannot be cleared: a store nobody can open is not something clear should make} \
     -setup {
         lassign [storagetest_newdirs] cfg data cache
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         tacky storage encrypt -pin 1234
     } -cleanup {
@@ -1189,7 +1189,7 @@ test storage-clear-pin-never-leaves-no-slot {the last slot cannot be cleared: a 
 test storage-device-key-slot {set_device_key wraps the DEK under 32 host-held bytes; unlock -key opens it; the size is checked} \
     -setup {
         lassign [storagetest_newdirs] cfg data cache
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         tacky storage encrypt -pin 1234
     } -cleanup {
@@ -1215,7 +1215,7 @@ test storage-device-key-slot {set_device_key wraps the DEK under 32 host-held by
 test storage-unlock-takes-exactly-one-secret {unlock refuses no secret and two secrets alike} \
     -setup {
         lassign [storagetest_newdirs] cfg data cache
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         tacky storage encrypt -pin 1234
         tacky storage lock
@@ -1231,7 +1231,7 @@ test storage-unlock-takes-exactly-one-secret {unlock refuses no secret and two s
 test storage-slot-changes-need-the-store-unlocked {set_pin and friends need the DEK in hand} \
     -setup {
         lassign [storagetest_newdirs] cfg data cache
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         tacky storage encrypt -pin 1234
         tacky storage lock
@@ -1248,7 +1248,7 @@ test storage-autolock-locks-after-inactivity {the inactivity timer locks the sto
     -setup {
         storagetest_record_tacky
         lassign [storagetest_newdirs] cfg data cache
-        taco_type create ::t -media-backend datachannel -transient 0 \
+        taco_type create ::t -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         t storage encrypt -pin 1234
         set ::storagetest_emits {}
@@ -1266,7 +1266,7 @@ test storage-autolock-locks-after-inactivity {the inactivity timer locks the sto
 test storage-touch-restarts-the-timer {activity before the deadline defers the lock; silence after it does not} \
     -setup {
         lassign [storagetest_newdirs] cfg data cache
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         tacky storage encrypt -pin 1234
     } -cleanup {
@@ -1285,7 +1285,7 @@ test storage-touch-restarts-the-timer {activity before the deadline defers the l
 test storage-autolock-zero-never-locks {0 means never} \
     -setup {
         lassign [storagetest_newdirs] cfg data cache
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         tacky storage encrypt -pin 1234
     } -cleanup {
@@ -1301,7 +1301,7 @@ test storage-autolock-zero-never-locks {0 means never} \
 test storage-autolock-persists-and-reads-while-locked {the delay lives in the keyring: a relaunch reports it before anything is unlocked, and it can be set then too} \
     -setup {
         lassign [storagetest_newdirs] cfg data cache
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         tacky storage encrypt -pin 1234
         tacky storage set_autolock -seconds 42
@@ -1310,7 +1310,7 @@ test storage-autolock-persists-and-reads-while-locked {the delay lives in the ke
         catch {tacky destroy}
         file delete -force $cfg
     } -body {
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         set results [list [tacky storage status] [dict get [tacky storage info] autolock]]
         tacky storage set_autolock -seconds 7
@@ -1339,7 +1339,7 @@ test storage-legacy-passphrase-store-adopts-a-keyring \
         file delete -force $cfg
     } -body {
         set results {}
-        taco_type create ::t -media-backend datachannel -transient 0 \
+        taco_type create ::t -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         lappend results status=[t storage status]
         lappend results info=[t storage info]
@@ -1358,7 +1358,7 @@ test storage-legacy-passphrase-store-adopts-a-keyring \
         lappend results direct=[catch {taco_store ::_direct -path [file join $cfg accounts.db] -passphrase legacypw}]
         lappend results direct-code=[lindex $::errorCode 3]
         # ...but still unlocks the store, through the keyring now.
-        taco_type create ::t -media-backend datachannel -transient 0 \
+        taco_type create ::t -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         lappend results relaunch=[t storage status]
         t storage unlock -passphrase legacypw
@@ -1397,7 +1397,7 @@ test storage-interrupted-adoption-rekeys-the-account-stores-on-the-next-unlock \
         storagetest_unstub_tacky
         file delete -force $cfg
     } -body {
-        taco_type create ::t -media-backend datachannel -transient 0 \
+        taco_type create ::t -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         t storage unlock -passphrase legacypw
         list [t storage status] [dict get [::tackykeyring::info $keys] pending_rekey] \
@@ -1450,7 +1450,7 @@ test storage-passphrase-unlock-rekeys-an-account-store-left-without-a-mark \
         storagetest_unstub_tacky
         file delete -force $cfg
     } -body {
-        taco_type create ::t -media-backend datachannel -transient 0 \
+        taco_type create ::t -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         t storage unlock -passphrase legacypw
         [[t client foo@example.com] store] module_get_text \
@@ -1471,7 +1471,7 @@ test storage-adoption-keeps-its-mark-while-an-account-store-is-not-rekeyed \
         storagetest_unstub_tacky
         file delete -force $cfg
     } -body {
-        taco_type create ::t -media-backend datachannel -transient 0 \
+        taco_type create ::t -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         set failed [catch {t storage unlock -passphrase legacypw} err]
         list $failed [string match "storage is unlocked, but re-keying failed for:*" $err] \
@@ -1482,7 +1482,7 @@ test storage-adoption-keeps-its-mark-while-an-account-store-is-not-rekeyed \
 test storage-decrypt-removes-the-keyring {turning encryption off deletes accounts.db.keys and lock is refused again} \
     -setup {
         lassign [storagetest_newdirs] cfg data cache
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         tacky storage encrypt -pin 1234
     } -cleanup {
@@ -1498,7 +1498,7 @@ test storage-destroy-removes-every-file-and-leaves-a-fresh-store \
     {destroy takes the database, the per-account stores and the keyring, and reopens empty} \
     -setup {
         lassign [storagetest_newdirs] cfg data cache
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         # `encrypt` leaves the store open, so there is nothing to unlock.
         tacky storage encrypt -pin 1234
@@ -1528,7 +1528,7 @@ test storage-destroy-removes-every-file-and-leaves-a-fresh-store \
 test storage-destroy-removes-staged-copies {destroy also takes what a migration or a restore left staged, which are copies of the stores} \
     -setup {
         lassign [storagetest_newdirs] cfg data cache
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         tacky storage encrypt -pin 1234
         foreach stage {.storage-migrate .aimbak-import} {
@@ -1547,7 +1547,7 @@ test storage-destroy-works-while-locked \
     {being unable to unlock is the reason destroy is called, so it must not need an unlock} \
     -setup {
         lassign [storagetest_newdirs] cfg data cache
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         tacky storage encrypt -pin 1234
         tacky destroy
@@ -1555,7 +1555,7 @@ test storage-destroy-works-while-locked \
         catch {tacky destroy}
         file delete -force $cfg $data
     } -body {
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         set locked [tacky storage status]
         tacky storage destroy
@@ -1567,7 +1567,7 @@ test storage-destroy-refused-on-a-plaintext-store \
     {there is nothing to destroy and no lock to escape} \
     -setup {
         lassign [storagetest_newdirs] cfg data cache
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
     } -cleanup {
         catch {tacky destroy}
@@ -1581,7 +1581,7 @@ test storage-pin-bound-to-a-device-key \
     {a device-bound pin needs both halves: the copied keyring is worth nothing without the device} \
     -setup {
         lassign [storagetest_newdirs] cfg data cache
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         set dev [string repeat \x07 32]
         set other [string repeat \x08 32]
@@ -1614,7 +1614,7 @@ test storage-software-pin-refuses-a-device-key \
     {the two kinds of pin slot cannot be confused for one another} \
     -setup {
         lassign [storagetest_newdirs] cfg data cache
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         tacky storage encrypt -pin 482915
     } -cleanup {
@@ -1633,7 +1633,7 @@ test storage-device-key-must-accompany-a-pin \
     {a device key is a companion to a pin, never to a passphrase} \
     -setup {
         lassign [storagetest_newdirs] cfg data cache
-        tacky_type create ::tacky -media-backend datachannel -transient 0 \
+        tacky_type create ::tacky -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         tacky storage encrypt -passphrase hunter2
         tacky storage lock

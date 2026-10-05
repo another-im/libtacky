@@ -22,15 +22,29 @@ namespace eval ::test::server {
     variable DOMAIN example.local
 }
 
+# The fartc backend's natives are the real extensions, not the lib/stubs
+# stand-ins (version 0.0).
+proc server_fartc {} {
+    foreach pkg {tackymedia::datachannel::rtc tackymedia::datachannel::audio
+                 tackymedia::datachannel::video} {
+        if {[catch {package require $pkg} v] || $v eq "0.0"} { return 0 }
+    }
+    return 1
+}
+::tcltest::testConstraint fartc [server_fartc]
+
 # Create the `tacky` front end for a suite: transient (no store on disk
 # between runs), dialling the launcher's address and trusting its
 # certificate, with `installBgerror` so a background error fails a test
 # instead of vanishing. Any further taco_type options are passed through.
 proc server_tacky {args} {
     # The media backend is the embedder's to name (no chooser since
-    # 2026-09-24): rtc, the stack in libtacky.a, unless a suite says otherwise.
+    # 2026-09-24): fartc when this build has its extensions
+    # (MEDIA_BACKEND=fartc), else remote, which needs nothing native,
+    # unless a suite says otherwise. The call suites that need a real
+    # stack run under the `fartc` constraint.
     if {"-media-backend" ni $args && "-media" ni $args} {
-        lappend args -media-backend datachannel
+        lappend args -media-backend [expr {[server_fartc] ? "fartc" : "remote"}]
     }
     tacky_init -transient 1 {*}[server_args] {*}$args
     # The stranger rule (message.tcl and calls.tcl StrangerBlocked) is

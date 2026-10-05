@@ -2,9 +2,10 @@
 # libtacky for Windows x64, inside docker/windows.Dockerfile (`make
 # docker-windows`, which runs it through docker/run.sh windows):
 #
-#   1. platforms/windows.mk libtacky-win: LibreSSL, tacky-omemo, the
-#      tacky-core staticlib and a static libdatachannel cross-built with
-#      MinGW-w64, then the Makefile's win-lib -> dist/libtacky-win.a
+#   1. platforms/windows.mk libtacky-win: LibreSSL, tacky-omemo and the
+#      tacky-core staticlib cross-built with MinGW-w64, then the
+#      Makefile's win-lib -> dist/libtacky-win.a (no a/v: Windows is
+#      webrtc-only since 2026-10-05)
 #   2. platforms/webrtc.mk win-dll: the libwebrtc media backend, clang-cl
 #      over the MSVC CRT that xwin lays down -> dist/libtacky_webrtc-win.dll
 #
@@ -26,15 +27,13 @@ echo "==> Windows x64 build under $W, JOBS=$J"
 # What windows.mk and the Makefile are told. The tarballs' names keep their
 # pins' versions ($(...) is expanded in the sub-make, where they are
 # defined); a command-line variable reaches every recursive make, so the
-# Makefile's win-lib and deps.mk's media-sources see the same paths.
+# Makefile's win-lib sees the same paths.
 winmk=(make -f platforms/windows.mk TACKY_DIR=/src JOBS="$J"
     WIN_OUT="$W/deps" WIN_BUILD="$W/tacky" WIN_DEPS_DIR="$W/deps-src"
     WIN_TCLSH=/usr/local/bin/tclsh9.0
     W_CARGO_HOME="$W/.cargo"
-    SQLCIPHER_BUILD="$W/sqlcipher" MEDIA_DL="$W/dl"
-    'LIBRESSL_TAR='"$W"'/dl/libressl-$(LIBRESSL_VER).tar.gz'
-    'OPUS_TAR='"$W"'/dl/opus-$(OPUS_VER).tar.gz'
-    'VPX_TAR='"$W"'/dl/libvpx-$(VPX_VER).tar.gz')
+    SQLCIPHER_BUILD="$W/sqlcipher"
+    'LIBRESSL_TAR='"$W"'/dl/libressl-$(LIBRESSL_VER).tar.gz')
 
 goal=${1:-all}
 case $goal in

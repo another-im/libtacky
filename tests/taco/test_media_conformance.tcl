@@ -1,5 +1,5 @@
 # The tacky::media conformance script (tests/taco/media_conformance.tcl) run
-# against every backend this build has: the mock, and rtc driven through
+# against every backend this build has: the mock, and fartc driven through
 # mock_rtc.tcl. A new backend earns its place here by passing the same run.
 #
 # These take the backend over for the duration, so they do not use tacky_env -
@@ -7,7 +7,7 @@
 package require tcltest
 namespace import ::tcltest::*
 package require tackymedia
-package require tackymedia::datachannel
+package require tackymedia::fartc
 package require tackymedia::host
 package require tackymedia::remote
 package require tacky::mockmedia
@@ -23,7 +23,7 @@ proc conform_drive_mock {what pc args} {
 # rtc has no events of its own without a peer, so mock_rtc.tcl plays one.
 # The libdatachannel pc is looked up from the handle the backend was given.
 proc conform_drive_rtc {what pc args} {
-    set id [::tacky::media::datachannel::pc-id $pc]
+    set id [::tacky::media::fartc::pc-id $pc]
     switch -- $what {
         localDescription {
             lassign $args sdp type
@@ -128,12 +128,12 @@ test media-conformance-mock {the mock backend conforms to tacky::media} -setup {
     mediaconform::run mock -drive conform_drive_mock
 } -result {}
 
-test media-conformance-rtc {the rtc backend conforms to tacky::media} -setup {
+test media-conformance-fartc {the fartc backend conforms to tacky::media} -setup {
     mockrtc::install
 } -cleanup {
     mockrtc::uninstall
 } -body {
-    mediaconform::run datachannel -drive conform_drive_rtc
+    mediaconform::run fartc -drive conform_drive_rtc
 } -result {}
 
 test media-conformance-host {the host backend conforms to tacky::media} -body {
@@ -205,9 +205,9 @@ test media-conformance-catches-missed-event {a dropped event is caught} -setup {
 
 # -- payloadTypes: what each backend sends, for a Muji room's intersection --
 
-test media-payload-types-datachannel {the datachannel backend announces the opus and VP8 ids its m-lines carry} -setup {
+test media-payload-types-fartc {the fartc backend announces the opus and VP8 ids its m-lines carry} -setup {
     mockrtc::install
-    ::tacky::media open datachannel
+    ::tacky::media open fartc
 } -cleanup {
     ::tacky::media close
     mockrtc::uninstall
@@ -215,12 +215,12 @@ test media-payload-types-datachannel {the datachannel backend announces the opus
     ::tacky::media payloadTypes
 } -result {audio {{id 111 name opus clockrate 48000 channels 2}} video {{id 96 name VP8 clockrate 90000}}}
 
-test media-payload-types-datachannel-stub-sends-nothing {a stubbed rtc-mv leaves video empty, as the backend cannot send it} -setup {
+test media-payload-types-fartc-stub-sends-nothing {a stubbed rtc-mv leaves video empty, as the backend cannot send it} -setup {
     mockrtc::install
     set ::pt_had [info exists ::tacky::media::datachannel::video::stub]
     if {$::pt_had} { set ::pt_was $::tacky::media::datachannel::video::stub }
     set ::tacky::media::datachannel::video::stub 1
-    ::tacky::media open datachannel
+    ::tacky::media open fartc
 } -cleanup {
     ::tacky::media close
     if {$::pt_had} {
@@ -259,9 +259,9 @@ test media-conformance-catches-bad-payload-type {a payload type without a clock 
 
 # -- openPreview / closePreview: the self-view with no pc --
 
-test media-preview-refused-without-the-capability {openPreview throws on a backend without preview (datachannel opens the camera per pc)} -setup {
+test media-preview-refused-without-the-capability {openPreview throws on a backend without preview (fartc opens the camera per pc)} -setup {
     mockrtc::install
-    ::tacky::media open datachannel
+    ::tacky::media open fartc
 } -cleanup {
     ::tacky::media close
     mockrtc::uninstall
@@ -269,7 +269,7 @@ test media-preview-refused-without-the-capability {openPreview throws on a backe
     list [::tacky::media capability preview] \
         [catch {::tacky::media openPreview pv -command {apply {ev {}}}} err] $err \
         [catch {::tacky::media closePreview pv}]
-} -result {0 1 {openPreview: the datachannel media backend has no preview} 0}
+} -result {0 1 {openPreview: the fartc media backend has no preview} 0}
 
 test media-preview-events-reach-its-command {a preview's events go to its -command under its name, until closePreview} -setup {
     mockmedia::reset

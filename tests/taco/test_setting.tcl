@@ -3,7 +3,7 @@ namespace import ::tcltest::*
 package require libtacky
 
 set common {
-    -setup   {tacky_type create ::tacky -media-backend datachannel}
+    -setup   {tacky_type create ::tacky -media-backend remote}
     -cleanup {tacky destroy}
 }
 

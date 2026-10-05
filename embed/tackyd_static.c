@@ -55,11 +55,11 @@ __attribute__((constructor)) static void TackydRegisterStaticPackages(void) {
     /* push.tcl requires tclcrypto at load, so a daemon without it does not
      * boot at all; the archive was already linked in (EXT_STATIC_LIBS). */
     Tcl_StaticLibrary(NULL, "Tclcrypto", Tclcrypto_Init, NULL);
-    /* The a/v pair, from the same tacky-media sources the shared ext-tcl9/
-     * build uses. The daemon has no calls UI yet, but audio.tcl and video.tcl
-     * are sourced by taco at boot and `package require tackymedia::datachannel::audio` has to resolve
-     * to something -- and the loud stub is not in the image next to a real
-     * index (lib/stubs is, but 0.0 loses to 0.1.0). */
+    /* The fartc extensions, for an embedder that links their static
+     * archives; libtacky's own builds define TACKY_WITHOUT_AV since
+     * 2026-10-05 (the Makefile says why), and then `package require
+     * tackymedia::datachannel::audio`, which taco's audio.tcl and video.tcl
+     * make at boot, resolves to the loud stub in lib/stubs. */
 #ifndef TACKY_WITHOUT_AV
     Tcl_StaticLibrary(NULL, "Tackymediartc", Tackymediartc_Init, NULL);
     Tcl_StaticLibrary(NULL, "Tackymediaaudio", Tackymediaaudio_Init, NULL);

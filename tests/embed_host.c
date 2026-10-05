@@ -123,7 +123,7 @@ static void exit_guard(void) {
  * this run's own, the in-process rtc media backend (statically linked), as
  * examples/tackyd-json/test.tcl passes to the daemon. */
 static const char *base_args[] = {
-    "-transient", "1", "-media-backend", "datachannel",
+    "-transient", "1", "-media-backend", "remote",
     "-data-dir", g_dir, "-cache-dir", g_dir, "-config-dir", g_dir,
     NULL
 };
@@ -210,7 +210,7 @@ static int stall_cycle(int n) {
     const char *args[] = {
         "-test-stop-script",
         "after 3000; tacky_native_emit {[\"event\",\"test\",\"Late\",{}]}",
-        "-transient", "1", "-media-backend", "datachannel",
+        "-transient", "1", "-media-backend", "remote",
         "-data-dir", g_dir, "-cache-dir", g_dir, "-config-dir", g_dir,
         NULL
     };
@@ -410,7 +410,7 @@ static int stop_script_cycle(int n) {
         "-test-stop-script",
         "if {[catch {tacky_native_emit} m] && [string match {wrong # args*} $m]} {"
         " tacky_native_emit {[\"event\",\"test\",\"WrongArgs\",{}]} }; error {stop script boom}",
-        "-transient", "1", "-media-backend", "datachannel",
+        "-transient", "1", "-media-backend", "remote",
         "-data-dir", g_dir, "-cache-dir", g_dir, "-config-dir", g_dir,
         NULL
     };
@@ -483,7 +483,7 @@ static int surrogate_cycle(int n) {
     const char *args[] = {
         "-test-stop-script",
         "tacky_native_emit [format {[\"event\",\"test\",\"Surrogate\",{\"s\":\"a%cb\"}]} 0xD800]",
-        "-transient", "1", "-media-backend", "datachannel",
+        "-transient", "1", "-media-backend", "remote",
         "-data-dir", g_dir, "-cache-dir", g_dir, "-config-dir", g_dir,
         NULL
     };

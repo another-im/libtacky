@@ -447,7 +447,7 @@ test http-verbs-as-json-frames {upload's data and download's data cross as base6
         ::tacky::wire::install_emit {apply {{json} {lappend ::jsonFrames $json}}}
         set ::jdir [file join [temporaryDirectory] tj-httpverbs-[pid]]
         file mkdir $::jdir
-        taco_type create ::taco -media-backend datachannel -transient 1 -transfer builtin \
+        taco_type create ::taco -media-backend remote -transient 1 -transfer builtin \
             -config-dir $::jdir -data-dir $::jdir -cache-dir $::jdir
     } -cleanup {
         catch {::taco destroy}

@@ -45,7 +45,7 @@ test taco-online-is-kept-when-refused {a set_online that is refused leaves the r
 
 test taco-online-without-accounts-still-remembers {with no live account the word is still kept for the first client} \
     -setup {
-        tacky_type create ::tacky -media-backend datachannel -transfer builtin
+        tacky_type create ::tacky -media-backend remote -transfer builtin
     } -cleanup {
         tacky destroy
     } -body {

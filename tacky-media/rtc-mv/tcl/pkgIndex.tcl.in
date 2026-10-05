@@ -1,5 +1,0 @@
-# Generated from tcl/pkgIndex.tcl.in by CMake. Put build/tcl/ on Tcl's
-# auto_path (or set TCLLIBPATH=...) and `package require tackymedia::datachannel::video` resolves
-# to the .so beside this file.
-package ifneeded tackymedia::datachannel::video @PROJECT_VERSION@ \
-    [list load [file join $dir "rtcmv[info sharedlibextension]"] Tackymediavideo]

@@ -94,7 +94,7 @@ test appdirs-taco-app-name {taco -app-name puts the profile under the leaf, crea
         file delete -force $home
     } -body {
         with_platform Linux unix [list HOME $home] {
-            tacky_type create ::tacky -media-backend datachannel -transient 0 -app-name example.app
+            tacky_type create ::tacky -media-backend remote -transient 0 -app-name example.app
         }
         set cfg [tacky cget -config-dir]
         set perms [expr {$::tcl_platform(platform) eq "unix"
@@ -115,7 +115,7 @@ test appdirs-taco-explicit-dirs-win {an explicit directory wins over the leaf} \
         file delete -force $home
     } -body {
         with_platform Linux unix [list HOME $home] {
-            tacky_type create ::tacky -media-backend datachannel -transient 0 -app-name example.app \
+            tacky_type create ::tacky -media-backend remote -transient 0 -app-name example.app \
                 -config-dir $own
         }
         list [string map [list $home HOME] [tacky cget -config-dir]] \
@@ -130,7 +130,7 @@ test appdirs-taco-transient-ignores-name {-transient 1 touches no root, name or 
         file delete -force $home
     } -body {
         with_platform Linux unix [list HOME $home] {
-            tacky_type create ::tacky -media-backend datachannel -transient 1 -app-name example.app
+            tacky_type create ::tacky -media-backend remote -transient 1 -app-name example.app
         }
         list [tacky cget -config-dir] [file exists [file join $home .config]]
     } -result {{} 0}
@@ -143,7 +143,7 @@ test appdirs-taco-bad-name {a name that is not a path component is refused befor
         file delete -force $home
     } -body {
         with_platform Linux unix [list HOME $home] {
-            catch {tacky_type create ::tacky -media-backend datachannel -transient 0 -app-name ../evil} why
+            catch {tacky_type create ::tacky -media-backend remote -transient 0 -app-name ../evil} why
         }
         list [string match {*-app-name must be one plain path component*} $why] \
             [file exists [file join $home .config]]

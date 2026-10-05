@@ -32,7 +32,7 @@ if {![file executable $bin]} {
 set dir [file join [file tempdir] tackyd-smoke-[pid]]
 file mkdir $dir
 
-set pipe [open "|[list $bin --transient 1 --media-backend datachannel --data-dir $dir --cache-dir $dir \
+set pipe [open "|[list $bin --transient 1 --media-backend remote --data-dir $dir --cache-dir $dir \
                        --config-dir $dir] 2>@stderr" r+]
 fconfigure $pipe -translation binary -buffering none -blocking 0
 

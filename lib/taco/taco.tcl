@@ -299,11 +299,13 @@ snit::type taco_type {
     option -config-dir -readonly yes -default ""
     option -data-dir -readonly yes -default ""
     option -cache-dir -readonly yes -default ""
-    # Which media backend calls run on: datachannel, webrtc, host or remote, exactly
-    # one, and required -- the embedder was built for one of them and names
-    # it; nothing here chooses, remembers or falls back (ROBOTS.md §10.80,
+    # Which media backend calls run on: webrtc, fartc, host, remote or auto,
+    # exactly one, and required -- the embedder was built for one of them and
+    # names it (auto: whichever of webrtc and fartc this build carries);
+    # nothing here remembers or falls back (ROBOTS.md §10.80,
     # lib/taco/modules/media.tcl). Constructing without it, or naming a
-    # backend that will not open, is an error.
+    # backend that will not open, is an error. datachannel and rtc, the
+    # fartc backend's old names, are read as fartc for one release.
     option -media-backend -readonly yes -default ""
     option -webrtc-lib -readonly yes -default ""
     # The browser client's older spelling of the same thing: `-media remote`
@@ -385,7 +387,7 @@ snit::type taco_type {
     method MediaBackendChoice {} {
         if {$options(-media-backend) ne ""} { return $options(-media-backend) }
         if {$options(-media) eq "remote"} { return remote }
-        error "-media-backend is required: datachannel, webrtc, host or remote"
+        error "-media-backend is required: webrtc, fartc, host, remote, auto"
     }
 
     constructor args {

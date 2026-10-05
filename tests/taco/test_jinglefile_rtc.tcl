@@ -4,23 +4,23 @@
 # other (and answering the XEP-0215 fetch and PEP, as test_calls_video_rtc
 # does). Nothing below the jinglefile module is mocked: XEP-0234 goes
 # through jinglefile.tcl and jinglesdp.tcl on both ends, the media is the
-# real `rtc` backend, so libdatachannel negotiates ICE, DTLS and SCTP over
+# real `fartc` backend, so libdatachannel negotiates ICE, DTLS and SCTP over
 # the loopback and the bytes cross a real data channel. The JET case runs
 # both accounts' OMEMO against the harness's fake PEP service.
 #
-# Skipped, not failed, on a build whose rtc is the stub from lib/stubs.
+# Skipped, not failed, under the `fartc` constraint (tests/taco/helpers.tcl)
+# on a build without the fartc extensions: a MEDIA_BACKEND=webrtc build.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 package require tackymedia
-package require tackymedia::datachannel
+package require tackymedia::fartc
 package require tacky::omemoharness
 
-testConstraint realRtc [::tacky::media::datachannel::Have rtc]
 # Loopback candidates only (media_rtc.tcl, BindAddress): this host's IPv6
 # host candidates make libjuice fail a session now and then, which is the
 # HTTP fallback's job in life but not this suite's.
-set ::tacky::media::datachannel::BindAddress 127.0.0.1
+set ::tacky::media::fartc::BindAddress 127.0.0.1
 
 namespace eval ::frt {
     variable JBARE juliet@capulet.lit
@@ -263,7 +263,7 @@ proc frt_transfer {path} {
 # -- Tests -----------------------------------------------------------------
 
 test jinglefile-rtc-plain-3mib {3 MiB crosses a real data channel in a plaintext chat, byte for byte} \
-    -constraints realRtc {*}$frt_env -body {
+    -constraints fartc {*}$frt_env -body {
         c omemo set_enabled -jid $::frt::RBARE -value 0
         set path [frt_write_file big.bin 3145728]
         set ok [frt_transfer $path]
@@ -291,7 +291,7 @@ test jinglefile-rtc-plain-3mib {3 MiB crosses a real data channel in a plaintext
     } -result {{waited 1} {url p2p: big.bin} {same 1} {c done p2p p2p:} {c2 done p2p 3145728} {initiate 1 security 0} {received 1 terminated success} {sender-row pending p2p:}}
 
 test jinglefile-rtc-jet-at-rest {an OMEMO chat's file is sealed with JET and stays ciphertext at rest with its key row} \
-    -constraints realRtc {*}$frt_env -body {
+    -constraints fartc {*}$frt_env -body {
         set warm [frt_warm_jet]
         set path [frt_write_file secret.png 100000]
         set ok [frt_transfer $path]
@@ -319,7 +319,7 @@ test jinglefile-rtc-jet-at-rest {an OMEMO chat's file is sealed with JET and sta
     } -result {{waited 1 warm 1 security 1} {cipher urn:xmpp:ciphers:aes-128-gcm-nopadding:0 1} {at-rest 1 {}} {on-disk-differs 1} {key-row 1} {read-same 1} {c2 done 1}}
 
 test jinglefile-rtc-receiver-cancels {the receiver's cancel mid-way terminates and fails the sender's row} \
-    -constraints realRtc {*}$frt_env -body {
+    -constraints fartc {*}$frt_env -body {
         c omemo set_enabled -jid $::frt::RBARE -value 0
         # Over the autofetch cap, so the cap is lifted: a contact's offer of
         # this size is then taken at once and the cancel lands mid-way.
@@ -346,7 +346,7 @@ test jinglefile-rtc-receiver-cancels {the receiver's cancel mid-way terminates a
     } -result {{started 1} {ended 1} {sender-row failed cancelled} {receiver-row cancelled} {c failed cancelled} {c2 idle} {terminate cancel} {part-gone 0}}
 
 test jinglefile-rtc-decline {a stranger's offer waits and a decline ends both sides with the word} \
-    -constraints realRtc {*}$frt_env -body {
+    -constraints fartc {*}$frt_env -body {
         c omemo set_enabled -jid $::frt::RBARE -value 0
         # juliet is no contact of romeo's: the offer waits.
         c2 roster StoreItem [j item -jid $::frt::JBARE -subscription none]

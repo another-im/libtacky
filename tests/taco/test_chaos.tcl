@@ -74,7 +74,7 @@ proc chaos_setup {seed args} {
     jlog configure -logproc {apply {{msg} {}}}
     chaospeer create ::chaos -seed $seed -domain 127.0.0.1 -username me \
         -resource desk -contacts $o(-contacts)
-    tacky_type create ::tacky -media-backend datachannel
+    tacky_type create ::tacky -media-backend remote
     oo::objdefine tacky method emit {module event args} {
         lappend ::_emitted [list $module $event {*}$args]
     }

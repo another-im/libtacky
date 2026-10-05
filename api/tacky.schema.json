@@ -622,9 +622,9 @@
       "kind": "object",
       "fields": {
         "backend": {"type": "string", "required": true, "doc": "The backend open, \"\" when none opened."},
-        "fallback": {"type": "bool", "required": true, "doc": "1 when the open backend is the fallback."},
-        "reason": {"type": "string", "required": true, "doc": "Why the requested backend would not initialise, \"\" when it did."},
-        "requested": {"type": "string", "required": true, "doc": "The backend -media-backend named."}
+        "fallback": {"type": "bool", "required": true, "doc": "Always 0: one native backend per build, and a backend that will not open is an error, never a switch to another (webrtc and datachannel were each other's fallback until 2026-10-05). Kept so a host that reads it still finds it."},
+        "reason": {"type": "string", "required": true, "doc": "Why the backend would not initialise, \"\" when it did."},
+        "requested": {"type": "string", "required": true, "doc": "The backend -media-backend named: webrtc, fartc, host, remote or auto (whichever of webrtc and fartc this build carries; `backend` says which opened). The old names datachannel and rtc are reported as fartc, which they are read as."}
       }
     },
     "Mention": {
@@ -4652,7 +4652,7 @@
           "since": "0.18.0-alpha1",
           "hosts": ["web"],
           "args": {
-            "source": {"type": "string", "required": true, "doc": "The native source, libdatachannel on every a/v build."}
+            "source": {"type": "string", "required": true, "doc": "The native source: libdatachannel or rtcma on a fartc build, webrtc on a webrtc one."}
           },
           "reply": "string"
         },
@@ -4806,7 +4806,7 @@
       }
     },
     "media": {
-      "doc": "The media backend calls run on (rtc, webrtc, host or remote) and the host backend's event channel.",
+      "doc": "The media backend calls run on (webrtc, fartc, host or remote, one per process; taco_type's -media-backend also takes auto) and the host backend's event channel.",
       "scope": "process",
       "tcl": ["lib/taco/modules/media.tcl"],
       "methods": {
@@ -4855,7 +4855,7 @@
         },
         "status": {
           "kind": "request",
-          "doc": "The media backend open, the one asked for, whether the open one is the fallback (the other in-process backend, opened because the one asked for would not initialise) and why.",
+          "doc": "The media backend open, the one asked for (auto, when the build picked it) and why it would not open; fallback is always 0.",
           "since": "0.19.0-alpha1",
           "hosts": [],
           "args": {},
