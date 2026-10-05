@@ -1,0 +1,38 @@
+libdatachannel 0.24.3, include/rtc/rtc.h: five C API functions of the media
+section -- rtcGetTrackPayloadTypesForCodec, rtcGetSsrcsForTrack,
+rtcGetCNameForSsrc, rtcGetSsrcsForType and rtcSetSsrcForType -- are declared
+without RTC_C_EXPORT. On ELF and Mach-O that changes nothing (the macro is
+empty there and the symbols are visible), but a Windows DLL exports only what
+is marked __declspec(dllexport), so libdatachannel.dll lacked the five and
+rtcma.dll, which calls the first two, failed to link against it ("undefined
+reference to `rtcGetTrackPayloadTypesForCodec'"). The declarations now carry
+the macro like every other function of the header. Applied by the Makefile
+to a copy of the submodule, for the native build and win-tcl-ext alike.
+
+--- a/include/rtc/rtc.h
++++ b/include/rtc/rtc.h
+@@ -448,19 +448,19 @@
+ 
+ // Get all available payload types for given codec and stores them in buffer, does nothing if
+ // buffer is NULL
+-int rtcGetTrackPayloadTypesForCodec(int tr, const char *ccodec, int *buffer, int size);
++RTC_C_EXPORT int rtcGetTrackPayloadTypesForCodec(int tr, const char *ccodec, int *buffer, int size);
+ 
+ // Get all SSRCs for given track
+-int rtcGetSsrcsForTrack(int tr, uint32_t *buffer, int count);
++RTC_C_EXPORT int rtcGetSsrcsForTrack(int tr, uint32_t *buffer, int count);
+ 
+ // Get CName for SSRC
+-int rtcGetCNameForSsrc(int tr, uint32_t ssrc, char *cname, int cnameSize);
++RTC_C_EXPORT int rtcGetCNameForSsrc(int tr, uint32_t ssrc, char *cname, int cnameSize);
+ 
+ // Get all SSRCs for given media type in given SDP
+-int rtcGetSsrcsForType(const char *mediaType, const char *sdp, uint32_t *buffer, int bufferSize);
++RTC_C_EXPORT int rtcGetSsrcsForType(const char *mediaType, const char *sdp, uint32_t *buffer, int bufferSize);
+ 
+ // Set SSRC for given media type in given SDP
+-int rtcSetSsrcForType(const char *mediaType, const char *sdp, char *buffer, const int bufferSize,
++RTC_C_EXPORT int rtcSetSsrcForType(const char *mediaType, const char *sdp, char *buffer, const int bufferSize,
+                       rtcSsrcForTypeInit *init);
+ 
+ // For backward compatibility, do not use
