@@ -310,8 +310,12 @@ namespace eval ::test::groupcall_int {
         # On another-rtc, loopback candidates only, as test_jinglefile_rtc.tcl
         # does: this host's IPv6 host candidates make libjuice fail a leg
         # now and then ("media path failed (ICE/DTLS)"), which is not what
-        # these test. webrtc gathers its own and needs no such hint.
-        set ::tacky::media::another_rtc::BindAddress 127.0.0.1
+        # these test. webrtc gathers its own and needs no such hint, and
+        # since 241c90db a webrtc build does not load the adapter at all, so
+        # the hint is set only where its namespace is.
+        if {[namespace exists ::tacky::media::another_rtc]} {
+            set ::tacky::media::another_rtc::BindAddress 127.0.0.1
+        }
         # No mod_external_services on the rig: ICE runs on host candidates.
         foreach {acc pass} $PASS {
             set via {}
@@ -354,7 +358,9 @@ namespace eval ::test::groupcall_int {
         variable Proxy
         dict for {acc p} $Proxy { catch {$p destroy} }
         set Proxy {}
-        set ::tacky::media::another_rtc::BindAddress ""
+        if {[namespace exists ::tacky::media::another_rtc]} {
+            set ::tacky::media::another_rtc::BindAddress ""
+        }
         unmuteRtcma
     }
 
