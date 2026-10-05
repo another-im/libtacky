@@ -503,10 +503,15 @@ check "and so is setting one" {[string match {bad option "-peername"*} [errmsg {
 check "a request and its answer through the pipe" {[string match "*hello over tls" [get_blocking $p /hello]]}
 catch {close $p}
 # The close of a layer holding ciphertext the pipe will not take: it waits
-# on the pipe's descriptor, and for no longer than its bound.
+# on the pipe's descriptor, and for no longer than its bound. The bound is
+# set short (-close-wait-ms 200; the library's own is 3 s) so what is
+# checked is that the close waited for the bound and no longer, not how
+# fast the machine was: the cap is ten times the bound, room the gate's
+# parallel make has never used, where a 3 s bound was seen stretched past
+# 6 s on 2026-10-05.
 set p [open |[list [info nameofexecutable] $pipe_relay localhost $port 8192] r+]
 fconfigure $p -translation binary
-tacky::tls::import $p -servername localhost -cafile $pem
+tacky::tls::import $p -servername localhost -cafile $pem -close-wait-ms 200
 tacky::tls::handshake $p
 fconfigure $p -blocking 0
 puts -nonewline $p [string repeat x 200000]
@@ -515,12 +520,8 @@ check "the pipe took what it could and the layer holds the rest, nothing above" 
 set t0 [clock milliseconds]
 close $p
 set waited [expr {[clock milliseconds] - $t0}]
-# The upper bound is loose on purpose: under the gate's parallel make
-# (every suite at once, the webrtc and rtc flood cases among them since
-# 2026-10-05) a 3 s wait has been seen stretched well past 6 s, and the
-# point is that the wait is bounded, not that the machine is idle; the
-# https cases' 20 s -timeout is loose for the same reason.
-check "a close waits on the pipe for what it holds, at most its bound (3 s)" {$waited >= 2500 && $waited < 15000}
+check "a close waits on the pipe for what it holds, at most its bound (200 ms here)" {$waited >= 200 && $waited < 2000}
+check "-close-wait-ms wants milliseconds" {[errname {tacky::tls::import stdin -servername x -close-wait-ms soon}] eq "ARG" && [errname {tacky::tls::socket -close-wait-ms -1 localhost $port}] eq "ARG" && [errname {tacky::tls::socket -close-wait-ms 600001 localhost $port}] eq "ARG"}
 
 puts "-- peers that are not TLS"
 # Reads the ClientHello, then hangs up without a word.
@@ -558,24 +559,29 @@ close $gl
 puts "-- the http package over tacky::tls::socket"
 package require http
 http::register https 443 [list tacky::tls::socket -cafile $pem]
-set tok [http::geturl https://localhost:$port/hello -timeout 20000]
+set tok [http::geturl https://localhost:$port/hello -timeout 60000]
 check "http::geturl https, synchronous" {[http::status $tok] eq "ok" && [http::ncode $tok] == 200 && [http::data $tok] eq "hello over tls"}
 http::cleanup $tok
-set tok [http::geturl https://localhost:$port/chunked -timeout 20000]
+set tok [http::geturl https://localhost:$port/chunked -timeout 60000]
 check "a chunked answer" {[http::ncode $tok] == 200 && [http::data $tok] eq "hello world"}
 http::cleanup $tok
-set tok [http::geturl https://localhost:$port/echo -query "a=1&b=2" -type text/plain -timeout 20000]
+set tok [http::geturl https://localhost:$port/echo -query "a=1&b=2" -type text/plain -timeout 60000]
 check "a POST" {[http::ncode $tok] == 200 && [http::data $tok] eq "a=1&b=2" && [dict get [http::meta $tok] x-content-type] eq "text/plain"}
 http::cleanup $tok
 set ::hdone ""
-set tok [http::geturl https://localhost:$port/bytes/100000 -timeout 20000 -command {apply {{t} { set ::hdone $t }}}]
+set tok [http::geturl https://localhost:$port/bytes/100000 -timeout 60000 -command {apply {{t} { set ::hdone $t }}}]
 wait_for {$::hdone ne ""} 5000
 check "asynchronous, -command" {$::hdone eq $tok && [http::ncode $tok] == 200 && [string length [http::data $tok]] == 100000}
 http::cleanup $tok
 http::register https 443 tacky::tls::socket
-check "an untrusted root: a synchronous geturl raises it, named" {[string match {*invalid peer certificate*} [errmsg {http::geturl https://localhost:$port/hello -timeout 20000}]]}
+# No -timeout on the two refusals: the handshake's failure is deterministic
+# and a timeout shorter than the machine's worst case would test the machine
+# (it fired once under the gate's parallel make on 2026-10-05, and the error
+# named a timeout instead of the certificate). The successes above keep one,
+# as a guard against a hang only, so it is long.
+check "an untrusted root: a synchronous geturl raises it, named" {[string match {*invalid peer certificate*} [errmsg {http::geturl https://localhost:$port/hello}]]}
 set ::hdone ""
-set tok [http::geturl https://localhost:$port/hello -timeout 20000 -command {apply {{t} { set ::hdone $t }}}]
+set tok [http::geturl https://localhost:$port/hello -command {apply {{t} { set ::hdone $t }}}]
 wait_for {$::hdone ne ""} 5000
 check "and an asynchronous one ends in error, named" {[http::status $tok] eq "error" && [string match {*invalid peer certificate*} [http::error $tok]]}
 http::cleanup $tok

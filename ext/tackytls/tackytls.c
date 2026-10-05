@@ -5,10 +5,10 @@
  * HTTP-TCL.md §2): the XMPP connection's own roots and anchors, from Tcl.
  *
  *   tacky::tls::import CHAN -servername HOST ?-cafile PATH? ?-pin SHA256?
- *                           ?-ignore-until SECONDS?               -> CHAN
+ *                           ?-ignore-until SECONDS? ?-close-wait-ms MS? -> CHAN
  *   tacky::tls::socket ?-cafile PATH? ?-servername HOST? ?-pin SHA256?
- *                      ?-ignore-until SECONDS? ?socket options...? HOST PORT
- *                                                                  -> CHAN
+ *                      ?-ignore-until SECONDS? ?-close-wait-ms MS?
+ *                      ?socket options...? HOST PORT                -> CHAN
  *   tacky::tls::handshake CHAN   -> 1 done, 0 in progress; raises on failure
  *   tacky::tls::status CHAN      -> dict {handshake done|pending protocol
  *                                   cipher alpn server_name peer_closed error
@@ -25,6 +25,10 @@
  * `socket` is `::socket` (options passed through, -async included) and then
  * `import -servername HOST`: what `http::register https 443
  * tacky::tls::socket` calls. `-server` is refused: this is a client.
+ * `-close-wait-ms` is how long a close waits for the channel below to take
+ * the ciphertext still held here (CLOSE_FLUSH_MS, 3 s, when not given; 0 to
+ * 600000): a test sets it short so the bound, not the clock, is what it
+ * checks.
  *
  * The channel. A transform in the manner of `zlib push` and tcltls: the
  * layer below is any byte channel, normally a TCP socket. The input proc
@@ -82,8 +86,10 @@
  * answers EAGAIN. */
 #define OUT_HIGH (256 * 1024)
 #define HS_HIGH (64 * 1024)
-/* How long a close waits for the socket to take what this layer holds. */
+/* How long a close waits for the socket to take what this layer holds,
+ * unless -close-wait-ms said otherwise (tls_chan.close_wait_ms). */
 #define CLOSE_FLUSH_MS 3000
+#define CLOSE_WAIT_MAX_MS 600000
 
 typedef struct {
     Tcl_Channel self;          /* this layer */
@@ -99,6 +105,7 @@ typedef struct {
     size_t out_off, out_len, out_cap;
     size_t hs_plain;           /* plaintext written while handshaking */
     int busy;                  /* inside a raw read or write below */
+    int close_wait_ms;         /* the close's bound (-close-wait-ms) */
     Tcl_TimerToken timer;
 } tls_chan;
 
@@ -529,7 +536,7 @@ now_us(void)
 static void
 flush_on_close(tls_chan *c)
 {
-    Tcl_WideInt deadline = now_us() + (Tcl_WideInt) CLOSE_FLUSH_MS * 1000;
+    Tcl_WideInt deadline = now_us() + (Tcl_WideInt) c->close_wait_ms * 1000;
     int err = 0;
 #ifndef _WIN32
     void *h = NULL;
@@ -646,15 +653,37 @@ find_layer(Tcl_Interp *interp, Tcl_Obj *obj)
 
 /* Stack a TLS client layer on `ch` for `server` (with `cafile`, or NULL).
  * TCL_OK with the channel's name as the result. */
-/* The certificate options of import and socket: -pin and -ignore-until. */
-typedef struct { const char *pin, *until; } trust_opts;
+/* The options import and socket share: the certificates the user accepted
+ * (-pin and -ignore-until) and the close's bound (-close-wait-ms). */
+typedef struct { const char *pin, *until, *close_wait; } trust_opts;
 
 static int
 trust_opt(const char *opt, Tcl_Obj *val, trust_opts *t)
 {
     if (strcmp(opt, "-pin") == 0) { t->pin = Tcl_GetString(val); return 1; }
     if (strcmp(opt, "-ignore-until") == 0) { t->until = Tcl_GetString(val); return 1; }
+    if (strcmp(opt, "-close-wait-ms") == 0) { t->close_wait = Tcl_GetString(val); return 1; }
     return 0;
+}
+
+/* -close-wait-ms, or CLOSE_FLUSH_MS when not given. */
+static int
+close_wait_ms(Tcl_Interp *interp, const trust_opts *t, int *ms)
+{
+    Tcl_WideInt v;
+    Tcl_Obj *o;
+    int ok;
+    *ms = CLOSE_FLUSH_MS;
+    if (!t->close_wait || !*t->close_wait) return TCL_OK;
+    o = Tcl_NewStringObj(t->close_wait, -1);
+    Tcl_IncrRefCount(o);
+    ok = Tcl_GetWideIntFromObj(NULL, o, &v) == TCL_OK && v >= 0 && v <= CLOSE_WAIT_MAX_MS;
+    Tcl_DecrRefCount(o);
+    if (!ok) {
+        return atcl_error(interp, PKG, TACKY_TLS_E_ARG, "ARG", "-close-wait-ms takes milliseconds, 0 to 600000");
+    }
+    *ms = (int) v;
+    return TCL_OK;
 }
 
 /* The one-entry overrides array for `server`, or "" for none. */
@@ -701,7 +730,7 @@ do_import(Tcl_Interp *interp, Tcl_Channel ch, const char *server, const char *ca
     Tcl_DString ds;
     Tcl_Channel top;
     int mode;
-    int rc;
+    int rc, wait_ms;
     /* The layer this one goes on: the current top (Tcl_GetChannel answers
      * the bottom). */
     ch = Tcl_GetTopChannel(ch);
@@ -709,6 +738,7 @@ do_import(Tcl_Interp *interp, Tcl_Channel ch, const char *server, const char *ca
     if (mode != (TCL_READABLE | TCL_WRITABLE)) {
         return atcl_error(interp, PKG, TACKY_TLS_E_ARG, "ARG", "the channel must be readable and writable");
     }
+    if (close_wait_ms(interp, trust, &wait_ms) != TCL_OK) return TCL_ERROR;
     Tcl_DStringInit(&ds);
     if (trust_json(interp, server, trust, &ds) != TCL_OK) {
         Tcl_DStringFree(&ds);
@@ -721,6 +751,7 @@ do_import(Tcl_Interp *interp, Tcl_Channel ch, const char *server, const char *ca
     memset(c, 0, sizeof *c);
     c->tls = t;
     c->parent = ch;
+    c->close_wait_ms = wait_ms;
     Tcl_DStringInit(&ds);
     if (Tcl_GetChannelOption(NULL, ch, "-blocking", &ds) == TCL_OK) {
         c->nonblocking = strcmp(Tcl_DStringValue(&ds), "0") == 0;
@@ -741,13 +772,13 @@ static int
 ImportCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
     const char *server = NULL, *cafile = NULL;
-    trust_opts trust = {NULL, NULL};
+    trust_opts trust = {NULL, NULL, NULL};
     Tcl_Channel ch;
     int mode;
     Tcl_Size i;
     (void) cd;
     if (objc < 2 || objc % 2 != 0) {
-        Tcl_WrongNumArgs(interp, 1, objv, "channel -servername host ?-cafile path? ?-pin sha256? ?-ignore-until seconds?");
+        Tcl_WrongNumArgs(interp, 1, objv, "channel -servername host ?-cafile path? ?-pin sha256? ?-ignore-until seconds? ?-close-wait-ms ms?");
         return TCL_ERROR;
     }
     for (i = 2; i < objc; i += 2) {
@@ -760,7 +791,7 @@ ImportCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
             continue;
         } else {
             char msg[200];
-            snprintf(msg, sizeof msg, "unknown option \"%.100s\": must be -servername, -cafile, -pin or -ignore-until", opt);
+            snprintf(msg, sizeof msg, "unknown option \"%.100s\": must be -servername, -cafile, -pin, -ignore-until or -close-wait-ms", opt);
             return atcl_error(interp, PKG, TACKY_TLS_E_ARG, "ARG", msg);
         }
     }
@@ -776,14 +807,14 @@ static int
 SocketCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
     const char *server = NULL, *cafile = NULL;
-    trust_opts trust = {NULL, NULL};
+    trust_opts trust = {NULL, NULL, NULL};
     Tcl_Obj *cmd;
     Tcl_Channel ch;
     Tcl_Size i;
     int mode, code;
     (void) cd;
     if (objc < 3) {
-        Tcl_WrongNumArgs(interp, 1, objv, "?-cafile path? ?-servername host? ?-pin sha256? ?-ignore-until seconds? ?options...? host port");
+        Tcl_WrongNumArgs(interp, 1, objv, "?-cafile path? ?-servername host? ?-pin sha256? ?-ignore-until seconds? ?-close-wait-ms ms? ?options...? host port");
         return TCL_ERROR;
     }
     cmd = Tcl_NewListObj(0, NULL);
