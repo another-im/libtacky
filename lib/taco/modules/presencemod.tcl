@@ -1,6 +1,10 @@
 # tacky presence get -acc $jid -jid $bareJid
 # tacky presence resources -acc $jid -jid $bareJid
 # tacky presence is_online -acc $jid -jid $bareJid
+# tacky presence idle -acc $jid -jid $bareJid      -> microseconds, 0: none
+#     XEP-0319 (or XEP-0256): when the contact last used the device they
+#     used last, across resources; 0 while one available resource reports
+#     no idle time, or nothing is online.
 # tacky presence own -acc $jid                      -> {show status priority}
 # tacky presence set -acc $jid -show available|chat|away|xa|dnd \
 #     ?-status TEXT? ?-priority N?
@@ -12,13 +16,16 @@
 #   -action clear           (all presence wiped on disconnect)
 #   -jid $bareJid           (presence changed for specific JID)
 #     -show $show -status $text   (the best resource's, or offline/"")
+#     -idle_since $us             (the contact's idle time across their
+#                                  resources, 0 for none; `idle`)
 # tacky listen presence <Own> -acc $jid $command
 #   -show $show -status $text -priority $n -idle_since $us
 #                                            (our own presence was set)
 
 if 0 {
     taco_presence - tracks 1-1 contact availability per resource:
-    show/status/priority, XEP-0319 idle time, XEP-0115 client details.
+    show/status/priority, XEP-0319 idle time (XEP-0256's from an older
+    client), XEP-0115 client details.
 
     In-memory only — presence is ephemeral (re-received on every reconnect).
     Trusts the server for presence authorization — any presence stanza
@@ -133,7 +140,33 @@ snit::type taco_presence {
     method EmitChanged {bareJid} {
         set best [$self get -jid $bareJid]
         $client emit presence <Changed> -jid $bareJid \
-            -show [dict get $best show] -status [dict get $best status]
+            -show [dict get $best show] -status [dict get $best status] \
+            -idle_since [$self IdleOf $bareJid]
+    }
+
+    # The contact's own idle time (XEP-0319, or XEP-0256 from an older
+    # client), across their resources: the device used last decides. A
+    # resource available (or free for chat) that reports no idle time
+    # could be in use right now, so it makes the contact 0 -- not idle,
+    # their presence says it all; otherwise the newest idle time any
+    # resource reports, 0 when none does or nothing is online.
+    method IdleOf {bareJid} {
+        if {![info exists Presence($bareJid)]} { return 0 }
+        set newest 0
+        dict for {res info} $Presence($bareJid) {
+            set idle [dict get $info idle_since]
+            if {$idle == 0} {
+                if {[dict get $info show] in {available chat}} { return 0 }
+                continue
+            }
+            if {$idle > $newest} { set newest $idle }
+        }
+        return $newest
+    }
+
+    # tacky presence idle -acc $jid -jid $bareJid -> microseconds, 0 for none
+    tackymethod idle {args} {
+        $self IdleOf [jid norm [dict get $args -jid]]
     }
 
     # -- our own presence -------------------------------------------------
@@ -375,6 +408,14 @@ snit::type taco_presence {
             set since [xsearch $stanza idle -ns urn:xmpp:idle:1 -get @since]
             set idle [expr {$since ne "" ? [ParseTimestamp $since] : ""}]
             if {$idle eq ""} { set idle 0 }
+            # XEP-0256, which XEP-0319 replaced and older clients still
+            # send: seconds since the last interaction, as of this stanza.
+            if {$idle == 0} {
+                set secs [xsearch $stanza query -ns jabber:iq:last -get @seconds]
+                if {[string is digit -strict $secs] && [string length $secs] <= 10 && $secs > 0} {
+                    set idle [expr {[clock microseconds] - $secs * 1000000}]
+                }
+            }
             # Nobody went idle in the future: a peer's clock ahead of ours
             # (or a lie) is taken as now.
             set now [clock microseconds]

@@ -5,7 +5,7 @@ library only, like tools/api.
 
     python3 tools/stats.py coverage COV_DIR [ROOT]
         COV_DIR/REPORT.md from what the coverage targets leave there (and
-        print it): cov.mk's coverage-all-report and deps.mk's coverage run
+        print it): coverage.mk's coverage-all-report and deps.mk's coverage run
         this.
     python3 tools/stats.py loc [ROOT]
         the lines-of-code table, Markdown, on stdout
@@ -81,12 +81,13 @@ PARTS = [
     ('tacky-keyring (Rust)', ('tacky-keyring/',)),
     ('tacky-omemo (C)', ('tacky-omemo/',)),
     ('tacky-media (C, C++)', ('tacky-media/',)),
+    # Before ext/: first match wins.
+    ('tclcrypto', ('ext/tclcrypto/',)),
+    ('tclemnotify', ('ext/tclemnotify/',)),
     ('ext/ (the Tcl bindings)', ('ext/',)),
     ('embed/', ('embed/',)),
-    ('tclcrypto', ('tclcrypto/',)),
-    ('tclemnotify', ('tclemnotify/',)),
     ('tools/', ('tools/',)),
-    ('build files', ('Makefile', 'deps.mk', 'tcl.mk', 'cov.mk', 'release.mk',
+    ('build files', ('Makefile', 'deps.mk', 'tcl.mk', 'coverage.mk', 'release.mk',
                      'platforms/', 'docker/', 'Cargo.toml')),
 ]
 
@@ -314,7 +315,7 @@ COMPONENTS = [
      ('tacky-omemo/', 'lib/tackyomemo/')),
     ('`tclcrypto`, `tclemnotify`', 'C',
      "the push envelope, the browser's event notifier",
-     ('tclcrypto/', 'tclemnotify/', 'lib/tclcrypto/')),
+     ('ext/tclcrypto/', 'ext/tclemnotify/', 'lib/tclcrypto/')),
     ('`tacky-media`', 'C, C++, Tcl',
      'call media: `datachannel` (libdatachannel, Opus, VP8) and `webrtc` (libwebrtc, loaded at run time), '
      'and the `tacky::media` backends',
@@ -413,7 +414,7 @@ def coverage_cell(langs):
 
 
 def run_stamp(cov):
-    """When and at which commit the run was made: COV_DIR/RUN (cov.mk's
+    """When and at which commit the run was made: COV_DIR/RUN (coverage.mk's
     coverage-all-report writes `date YYYY-MM-DD` and `commit HASH`), else
     the date of its newest input and no commit."""
     info = {}
@@ -493,8 +494,8 @@ FAMILIES = [
     ('Rust: tacky-xmpp', re.compile(r'^tacky-xmpp/.*\.rs$'), RUST_CASE),
     ('Rust: tacky-core', re.compile(r'^tacky-core/.*\.rs$'), RUST_CASE),
     ('Rust: tacky-keyring', re.compile(r'^tacky-keyring/.*\.rs$'), RUST_CASE),
-    ('Tcl extensions (ext/*, tacky-omemo/tcl, tclcrypto, tacky-media/tcl)',
-     re.compile(r'^(ext/[^/]+|tacky-omemo/tcl|tclcrypto|tacky-media/(tcl|rtc-m[av]/tcl))/tests/.*\.tcl$'),
+    ('Tcl extensions (ext/*, tacky-omemo/tcl, tacky-media/tcl)',
+     re.compile(r'^(ext/[^/]+|tacky-omemo/tcl|tacky-media/(tcl|rtc-m[av]/tcl))/tests/.*\.tcl$'),
      TCL_CASE),
     ('C: tacky-omemo (ctest programs)', re.compile(r'^tacky-omemo/tests/.*\.c$'), C_CASE),
     ('C: tacky-media: rtc-ma, rtc-mv, webrtc (ctest programs)', re.compile(r'^tacky-media/(rtc-m[av]|webrtc)/tests/.*\.(c|cc|cpp)$'), C_CASE),
@@ -592,14 +593,14 @@ def c_rows(cov):
         # gcov: "File '<src>'\nLines executed:89.33% of 862"
         for m in re.finditer(r"File '([^']+)'\nLines executed:([0-9.]+)% of (\d+)", text):
             src, p, n = m.group(1), float(m.group(2)), int(m.group(3))
-            # The extensions' own sources: ext/<name>/, the standalone
-            # tclcrypto/, tacky-omemo/tcl/, the OMEMO C library
-            # (tacky-omemo/src/, cov.mk's coverage-omemo), the embedding's
-            # embed/ (cov.mk's coverage-embed) and tacky-media's rtc-ma,
-            # rtc-mv and tcl/ (cov.mk's coverage-media; rtc-ma's
+            # The extensions' own sources: ext/<name>/ (the standalone
+            # tclcrypto and tclemnotify among them), tacky-omemo/tcl/, the OMEMO C library
+            # (tacky-omemo/src/, coverage.mk's coverage-omemo), the embedding's
+            # embed/ (coverage.mk's coverage-embed) and tacky-media's rtc-ma,
+            # rtc-mv and tcl/ (coverage.mk's coverage-media; rtc-ma's
             # src/speexdsp/ is vendored); not the headers of the libraries
             # under them.
-            m2 = re.search(r'(?:^|/)((?:ext/[^/]+|tclcrypto|tacky-omemo/tcl|tacky-omemo/src|embed'
+            m2 = re.search(r'(?:^|/)((?:ext/[^/]+|tacky-omemo/tcl|tacky-omemo/src|embed'
                            r'|tacky-media/rtc-m[av]/(?:src|tcl)|tacky-media/tcl/tcl)/[^/]+\.c)$', src)
             if not m2:
                 continue
@@ -685,7 +686,7 @@ def report(cov, root):
 
 
 # The C rows grouped into what a reader knows them as, from the gcov file's
-# name (cov.mk's): an extension, the OMEMO library, the embedding, a media
+# name (coverage.mk's): an extension, the OMEMO library, the embedding, a media
 # library.
 C_GROUPS = [
     (r'^embed', 'embed/ (the libtacky shim, launcher)'),

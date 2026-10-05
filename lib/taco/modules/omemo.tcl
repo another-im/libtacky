@@ -778,8 +778,16 @@ namespace eval ::taco::omemo {
         variable SERVER_SIDE; variable PEER_SIGNALS; variable LEGACY_OUTSIDE
         if {[inTable $SERVER_SIDE $node] || [inTable $PEER_SIGNALS $node]} { return 1 }
         if {$p ne "legacy" || ![inTable $LEGACY_OUTSIDE $node]} { return 0 }
+        # A file share's fallback, and a reply's: the legacy profile has
+        # nowhere else to put a reply's quote marker, and without it the
+        # quote stayed in the text under the reply banner (the user,
+        # 2026-10-05: "in message with replies both reply and fallback
+        # displays"). A reply's is taken only as a quote (SynthesisePlain
+        # marks it `outside`; reply::fallback_ranges then cuts nothing but
+        # `>` lines at the body's start), so a forged one hides no word of
+        # the sender's own.
         if {[dict get $node tag] eq "fallback"} {
-            return [expr {[dict getdef [dict get $node attrs] for ""] eq "urn:xmpp:sfs:0"}]
+            return [expr {[dict getdef [dict get $node attrs] for ""] in {urn:xmpp:sfs:0 urn:xmpp:reply:0}}]
         }
         # A <reference/> only as a SIMS share; a bare XEP-0372 reference is
         # not the share's and stays out.
@@ -3372,6 +3380,8 @@ snit::type taco_omemo {
                 if {$p eq "legacy" && [dict get $c tag] in {file-sharing reference}} {
                     set c [::taco::omemo::legacyShare $c]
                 }
+                # Read from the clear, not the envelope: never serialised.
+                if {[dict get $c tag] eq "fallback"} { dict set c outside 1 }
                 lappend children $c
             } else {
                 lappend droppedOut [dict get $c tag]

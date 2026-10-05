@@ -502,7 +502,7 @@ test push-targets-persist-across-clients-sharing-a-store \
 
 # -- fpush envelope encryption (ROADMAP #13) ----------------------------------
 # The crypto math itself (X25519/HKDF/AES-256-GCM) is tested where it lives:
-# tclcrypto/tests (the tclcrypto extension, C over libcrypto). What
+# ext/tclcrypto/tests (the tclcrypto extension, C over libcrypto). What
 # belongs here is the wiring push.tcl owns on top of it -- key persistence and
 # error propagation -- not re-proving the algorithm.
 

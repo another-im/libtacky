@@ -162,7 +162,7 @@ if {$env(TACO_COVER_SCRIPT) ne ""} { set env(TACO_COVER) [file normalize $env(TA
 # primitives the integration suites share live there.
 #
 # TACO_EXT_DIR names another tree of the same shape to take them from first
-# (cov.mk's coverage-all: the instrumented build), and an extension it has
+# (coverage.mk's coverage-all: the instrumented build), and an extension it has
 # not got still comes from ext-tcl9/ -- one directory per package, so the
 # list simply leaves out the ext-tcl9/ copy of anything the other tree has.
 set extDirs {}

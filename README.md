@@ -236,7 +236,7 @@ defines, per suite family:
 | Rust: tacky-xmpp | 33 | 371 |
 | Rust: tacky-core | 19 | 69 |
 | Rust: tacky-keyring | 3 | 23 |
-| Tcl extensions (ext/*, tacky-omemo/tcl, tclcrypto, tacky-media/tcl) | 10 | 672 |
+| Tcl extensions (ext/*, tacky-omemo/tcl, tacky-media/tcl) | 10 | 672 |
 | C: tacky-omemo (ctest programs) | 5 | 5 |
 | C: tacky-media: rtc-ma, rtc-mv, webrtc (ctest programs) | 32 | 32 |
 | **total** | **250** | **4974** |

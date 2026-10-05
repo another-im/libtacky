@@ -13,7 +13,7 @@ source it isn't reproducible.
 | `tackytls/` | `tackytls` | `make tackytls` | `ext/tackytls`, TLS as a Tcl stacked channel over `tacky-core`'s sans-io rustls (`tacky_tls_*`) |
 | `tackycore/` | `tackycore` | `make tackycore` | `ext/tackycore`, over `tacky-core` through the FFI |
 | `tackyomemo/` | `tackyomemo` | `make tackyomemo` | `tacky-omemo/tcl`, with libomemo-c and LibreSSL's libcrypto linked in |
-| `tclcrypto/` | `tclcrypto` | `make tclcrypto` | `tclcrypto/` (standalone), LibreSSL's libcrypto linked in |
+| `tclcrypto/` | `tclcrypto` | `make tclcrypto` | `ext/tclcrypto` (standalone, its own Makefile), LibreSSL's libcrypto linked in |
 | `rtc/` | `rtc` | `make av` | `another-rtc/tcl` (`../../another-rtc/` beside this checkout, or `../another-rtc/` as the nested submodule); `libdatachannel.so` lives beside it |
 | `rtcma/` | `rtcma` | `make av` | rtc-ma with bundled Opus, pinned in another-rtc |
 | `rtcmv/` | `rtcmv` | `make av` | rtc-mv with bundled libvpx, pinned likewise |

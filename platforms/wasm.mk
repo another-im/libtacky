@@ -107,7 +107,7 @@ KEYRING   := $(TACKY_DIR)/tacky-keyring
 OMEMO     := $(TACKY_DIR)/tacky-omemo
 OMEMO_TCL := $(OMEMO)/tcl
 TCLCRYPTO := $(TACKY_DIR)/tclcrypto
-NOTIFY    := $(TACKY_DIR)/tclemnotify
+NOTIFY    := $(TACKY_DIR)/ext/tclemnotify
 EMBED_TCL := $(TACKY_DIR)/bin/tacky-embed.tcl
 RUST_SRCS := $(shell find $(FFI)/src $(XMPP)/src $(KEYRING)/src -name '*.rs' 2>/dev/null) \
              $(FFI)/Cargo.toml $(XMPP)/Cargo.toml $(KEYRING)/Cargo.toml \

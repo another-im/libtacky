@@ -95,6 +95,43 @@ test presence-idle-unparsable {a malformed idle timestamp reports 0, not ""} \
         dict get [c presence get -jid peer@example.com] idle_since
     } -result 0
 
+test presence-idle-xep0256 {an older client's XEP-0256 seconds count back from now} \
+    {*}$presence_common -body {
+        c.conn feed [j presence -from peer@example.com/pc {
+            j query -ns jabber:iq:last -seconds 600
+        }]
+        set idle [dict get [c presence get -jid peer@example.com] idle_since]
+        expr {abs(([clock microseconds] - $idle) - 600000000) < 5000000}
+    } -result 1
+
+test presence-idle-across-resources {the contact's idle time: the newest a resource reports; an available one reporting none makes it 0} \
+    {*}$presence_common -body {
+        c.conn feed [j presence -from peer@example.com/phone {
+            j show -body away
+            j idle -ns urn:xmpp:idle:1 -since 2026-08-15T10:00:00Z
+        }]
+        c.conn feed [j presence -from peer@example.com/pc {
+            j idle -ns urn:xmpp:idle:1 -since 2026-08-15T12:00:00Z
+        }]
+        set newest [c presence idle -jid peer@example.com]
+        c.conn feed [j presence -from peer@example.com/tablet { j show -body xa }]
+        set xa [c presence idle -jid peer@example.com]
+        c.conn feed [j presence -from peer@example.com/web]
+        list [expr {$newest == [ParseTimestamp 2026-08-15T12:00:00Z]}] \
+            [expr {$xa == $newest}] [c presence idle -jid peer@example.com] \
+            [c presence idle -jid nobody@example.com]
+    } -result {1 1 0 0}
+
+test presence-changed-carries-idle {<Changed> carries the contact's idle time} \
+    {*}$presence_common -body {
+        set ::evs {}
+        tacky listen presence <Changed> {apply {{ev} { lappend ::evs [dict get $ev -idle_since] }}}
+        c.conn feed [j presence -from peer@example.com/phone {
+            j idle -ns urn:xmpp:idle:1 -since 2026-08-15T10:00:00Z
+        }]
+        expr {[lindex $::evs end] == [ParseTimestamp 2026-08-15T10:00:00Z]}
+    } -result 1
+
 test presence-priority-not-an-integer-is-zero {a priority that is not an integer in -128..127 reports 0, so the int the wire promises is an int} \
     {*}$presence_common -body {
         set out {}

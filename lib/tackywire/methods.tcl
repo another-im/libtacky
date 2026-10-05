@@ -142,7 +142,7 @@ namespace eval ::tacky::wire {
             close send vote
         }
         presence {
-            get is_online own resources set set_idle
+            get idle is_online own resources set set_idle
         }
         push {
             decrypt_envelope disable enable remove_target set_target supported

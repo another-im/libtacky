@@ -1971,7 +1971,7 @@ test omemo-outer-pointers-dropped-v2 {an unencrypted <replace/> or <reply/> besi
         list [xsearch $s body -get body] [dict get $s decrypted] [::test::omemo::childTags $s]
     } -result {{authentic text} 1 {body encryption stanza-id}}
 
-test omemo-outer-content-dropped {OOB, SIMS, BOB, reactions, retractions and a reply's fallback beside the ciphertext are dropped under both profiles (legacy alone while :2 is off); the legacy profile keeps the share alone, without its sources} \
+test omemo-outer-content-dropped {OOB, SIMS, BOB, reactions and retractions beside the ciphertext are dropped under both profiles (legacy alone while :2 is off); the legacy profile keeps the share, without its sources, and a reply's fallback, which reply.tcl takes only as a quote (test_message_reply.tcl), so this one, over the sender's own words, cuts nothing; :2 keeps neither} \
     {*}$common -body {
         ::test::omemo::up
         set out {}
@@ -2001,8 +2001,8 @@ test omemo-outer-content-dropped {OOB, SIMS, BOB, reactions, retractions and a r
         }
         set out
     } -result [expr {$::taco::omemo::V2_ENABLED
-        ? {legacy {authentic text} {body encryption file-sharing stanza-id} 0 v2 {authentic text} {body encryption stanza-id} 0}
-        : {legacy {authentic text} {body encryption file-sharing stanza-id} 0}}]
+        ? {legacy {authentic text} {body encryption fallback file-sharing stanza-id} 0 v2 {authentic text} {body encryption stanza-id} 0}
+        : {legacy {authentic text} {body encryption fallback file-sharing stanza-id} 0}}]
 
 test omemo-outer-routing-kept {the server's side of the stanza and a peer's signalling still stand beside the ciphertext (under the first profile spoken)} \
     {*}$common -body {
@@ -2093,7 +2093,7 @@ test omemo-outer-thread-dropped-v2 {an unencrypted <thread/> beside a :2 ciphert
 # stripped of its <sources/> (the file is the body's, which the ratchet
 # covered -- never one a server wrote beside it); the share's whole-body
 # fallback is kept, a reply's span over the text is not.
-test omemo-outer-legacy-share-kept-without-its-source {beside a legacy ciphertext a share and a <p2p/> stand, the share without its sources; the sfs fallback is kept and a reply's dropped} \
+test omemo-outer-legacy-share-kept-without-its-source {beside a legacy ciphertext a share and a <p2p/> stand, the share without its sources; the sfs fallback is kept, and since 2026-10-05 a reply's too (read only as a quote, reply.tcl)} \
     {*}$common -body {
         ::test::omemo::up
         ::test::omemo::romeoLearnsJuliet legacy
@@ -2115,7 +2115,7 @@ test omemo-outer-legacy-share-kept-without-its-source {beside a legacy ciphertex
              [xsearch $fs file length -get body] [xsearch $fs -get @disposition] \
              [xsearch $s p2p -ns urn:libtacky:p2p:0 -get @sid] \
              [lmap fb [xsearch $s fallback -ns urn:xmpp:fallback:0] {xsearch $fb -get @for}]
-    } -result {{body encryption fallback file-sharing p2p stanza-id} 0 2300 inline ft-1 urn:xmpp:sfs:0}
+    } -result {{body encryption fallback fallback file-sharing p2p stanza-id} 0 2300 inline ft-1 {urn:xmpp:sfs:0 urn:xmpp:reply:0}}
 
 set legacy_sims_url "aesgcm://dl.example/GET/v.ogg#[string repeat 0a 12][string repeat 1b 32]"
 

@@ -209,7 +209,7 @@ snit::type ::tacky::wire::jsonify_type {
         tag_filter  {accounts list groups list muted bool unread bool}
         tag_match   {}
         space       {rooms list}
-        chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool invited bool approved bool groups list}
+        chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool invited bool approved bool groups list idle_since int}
         avatar_meta {bytes int width int height int}
         presence    {priority int idle_since int client {dict {features list}}}
         omemo_trust {device int active bool profiles list downgrade bool last_active int}
@@ -323,6 +323,7 @@ snit::type ::tacky::wire::jsonify_type {
         chats/drafts            {map {dict {ts int}}}
         presence/get            presence
         presence/is_online      bool
+        presence/idle           int
         presence/resources      {map presence}
         presence/own            {dict {priority int idle_since int}}
         caps/software_version   {dict {}}
@@ -418,6 +419,7 @@ snit::type ::tacky::wire::jsonify_type {
         account/<XmlConsole>    {dict {bytes int ts int}}
         setting/<CertificateUntrusted> {dict {not_before int not_after int changed bool exception_ended bool}}
         presence/<Own>          {dict {priority int idle_since int}}
+        presence/<Changed>      {dict {idle_since int}}
         message/<New>           {dict {message message}}
         message/<Status>        {dict {timestamp int server_status string remote_status string fail_reason string encryption string}}
         message/<Confirmed>     {dict {timestamp int newtimestamp int server_status string}}

@@ -1,6 +1,6 @@
 # The whole-tree coverage run: every language counted from every suite.
 #
-#     make -f deps.mk -f cov.mk coverage-all        (COV_DIR as for deps.mk)
+#     make -f deps.mk -f coverage.mk coverage-all        (COV_DIR as for deps.mk)
 #
 # deps.mk's three coverage targets each count one language from that
 # language's own tests: the crates from `cargo test`, the C extensions from
@@ -121,7 +121,7 @@ coverage-all-report:
 # gcov's the library's objects into c/omemo-lib.gcov.txt. coverage-all
 # picks it up through the two prerequisites below: the build after the
 # extensions are made and before the suites, the gcov before the summary.
-# `make -f deps.mk -f cov.mk coverage-omemo` alone is the ctest part.
+# `make -f deps.mk -f coverage.mk coverage-omemo` alone is the ctest part.
 
 OMEMO_COV_BUILD := $(COV_DIR)/omemo
 
@@ -197,7 +197,7 @@ coverage-cext-lines:
 # date first with the ordinary flags, so the instrumented sub-make relinks
 # and never rebuilds a shared tree with --coverage.
 #
-#     make -f deps.mk -f cov.mk coverage-embed COV_TACKY_FLAGS='BUILDDIR=... DEPSDIR=... CARGO_TARGET_DIR=...'
+#     make -f deps.mk -f coverage.mk coverage-embed COV_TACKY_FLAGS='BUILDDIR=... DEPSDIR=... CARGO_TARGET_DIR=...'
 #
 # coverage-all runs it too: the build after coverage-all-build, the gcov
 # into $(COV_DIR)/c/embed-*.gcov.txt before its report.
@@ -205,7 +205,7 @@ coverage-cext-lines:
 COV_EMBED_DIR   := $(COV_DIR)/embed
 COV_SQLITE3_DIR := $(COV_DIR)/ext/sqlite3
 COV_TACKY_FLAGS ?=
-COV_EMBED_MAKE = $(MAKE) -C $(TACKY_DIR) -f Makefile -f cov.mk $(COV_TACKY_FLAGS) COV_DIR=$(COV_DIR)
+COV_EMBED_MAKE = $(MAKE) -C $(TACKY_DIR) -f Makefile -f coverage.mk $(COV_TACKY_FLAGS) COV_DIR=$(COV_DIR)
 COV_EMBED_VARS = EMBED_CFLAGS=--coverage 'CXX=$(CXX) --coverage' STRIP=0 \
     EMBED_HOST=$(COV_EMBED_DIR)/shim/embed_host EMBED_HOST_SHIM=$(COV_EMBED_DIR)/shim/embed_host_shim.o \
     EMBED_HOST_OBJ=$(COV_EMBED_DIR)/shim/embed_host.o \
@@ -271,7 +271,7 @@ endif
 
 # ---- coverage-media (the a/v three) -----------------------------------
 #
-#     make -f deps.mk -f cov.mk coverage-media      (MEDIA_BUILD as for deps.mk)
+#     make -f deps.mk -f coverage.mk coverage-media      (MEDIA_BUILD as for deps.mk)
 #
 # tacky-media's own C: rtc-ma (audio), rtc-mv (video) and tcl/ (the
 # libdatachannel binding), each configured by cmake the way deps.mk's media

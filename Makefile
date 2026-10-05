@@ -329,13 +329,13 @@ test: floor-test
 help:
 	@grep -hE '^## ' $(firstword $(MAKEFILE_LIST)) $(TACKY_DIR)/deps.mk | sed 's/^## /  /'
 
-## coverage-all: the whole-tree coverage run (cov.mk: every language counted
-##   from every suite, REPORT.md under COV_DIR); cov.mk's own header has the
-##   variables. It is `make -f deps.mk -f cov.mk coverage-all`, which cov.mk
-##   is written for (its embed half runs this Makefile with cov.mk again), so
+## coverage-all: the whole-tree coverage run (coverage.mk: every language counted
+##   from every suite, REPORT.md under COV_DIR); coverage.mk's own header has the
+##   variables. It is `make -f deps.mk -f coverage.mk coverage-all`, which coverage.mk
+##   is written for (its embed half runs this Makefile with coverage.mk again), so
 ##   it is not included here.
 coverage-all:
-	$(MAKE) -f $(TACKY_DIR)/deps.mk -f $(TACKY_DIR)/cov.mk coverage-all
+	$(MAKE) -f $(TACKY_DIR)/deps.mk -f $(TACKY_DIR)/coverage.mk coverage-all
 
 ## wasm: the backend for the browser, dist/wasm (platforms/wasm.mk: Tcl,
 ##   our packages, the ratchet, libcrypto and the Rust core for

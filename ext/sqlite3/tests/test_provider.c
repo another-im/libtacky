@@ -7,7 +7,7 @@
  *
  * Linked with the provider's object, the amalgamation's (sqlcipher_mutex
  * and sqlcipher_log live there) and libcrypto.a, by deps.mk's test-sqlite3
- * and cov.mk's coverage-embed:
+ * and coverage.mk's coverage-embed:
  *
  *     cc -I<sqlcipher-src> -I<libressl>/include -o test_provider test_provider.c \
  *        sqlcipher_libressl.o sqlite3.o libcrypto.a -lpthread -lm -ldl

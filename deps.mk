@@ -96,7 +96,7 @@ LIBOMEMO_DIR  := $(OMEMO_DIR)/third_party/libomemo-c
 #                     with our LibreSSL provider (LOCALSTORE.md §2);
 #   tacky-omemo/tcl   tackyomemo, the binding beside the C library it binds;
 #   tacky-media/tcl   rtc, the libdatachannel binding, beside the a/v stack;
-#   tclcrypto/ tclemnotify/
+#   ext/tclcrypto/ ext/tclemnotify/
 #                     general-purpose extensions, each a directory with its own
 #                     Makefile and suite that needs nothing of Tacky's (future
 #                     repositories of their own); built here through those
@@ -104,8 +104,8 @@ LIBOMEMO_DIR  := $(OMEMO_DIR)/third_party/libomemo-c
 EXT_SRC         := $(TACKY_DIR)/ext
 EXT_COMMON      := $(EXT_SRC)/common
 TACKYOMEMO_TCL  := $(TACKY_DIR)/tacky-omemo/tcl
-TCLCRYPTO_DIR   := $(TACKY_DIR)/tclcrypto
-TCLEMNOTIFY_DIR := $(TACKY_DIR)/tclemnotify
+TCLCRYPTO_DIR   := $(TACKY_DIR)/ext/tclcrypto
+TCLEMNOTIFY_DIR := $(TACKY_DIR)/ext/tclemnotify
 EXT_DIR         := $(TACKY_DIR)/ext-tcl9
 # The C ABI header, generated from the Rust by `headers` and checked in.
 FFI_HEADER    := $(FFI_DIR)/include/tacky_ffi.h
@@ -695,7 +695,7 @@ $(EXT_DIR)/tackycore/tackycore.so: $(EXT_SRC)/tackycore/tackycore.c $(EXT_SRC)/t
 	    > $(EXT_DIR)/tackycore/pkgIndex.tcl
 
 ## tclcrypto: the `tclcrypto` Tcl 9 extension -> ext-tcl9/tclcrypto/
-##   tclcrypto/ (standalone, its own Makefile): the push envelope's
+##   ext/tclcrypto/ (standalone, its own Makefile): the push envelope's
 ##   X25519/HKDF-SHA256/AES-256-GCM and XEP-0158's hashcash, C over
 ##   LibreSSL's libcrypto, bytes in and bytes out, linked statically so the
 ##   .so depends only on the Tcl stubs. push.tcl and register.tcl are the
@@ -966,7 +966,7 @@ test-sqlite3: sqlite3
 	$(call sqlite3-provider-test,$(SQLITE3_TCL9_OBJ)/sqlcipher_libressl.o,$(SQLITE3_TCL9_OBJ)/test_provider,)
 	$(SQLITE3_TCL9_OBJ)/test_provider
 
-# $(1) the provider's object, $(2) the test binary, $(3) extra flags (cov.mk:
+# $(1) the provider's object, $(2) the test binary, $(3) extra flags (coverage.mk:
 # --coverage). The amalgamation's object brings sqlcipher_mutex and
 # sqlcipher_log.
 define sqlite3-provider-test
@@ -1035,7 +1035,7 @@ test-libressl: $(LIBRESSL_LIB)
 test-tclcrypto: tclcrypto
 	$(TCLSH9) $(TCLCRYPTO_DIR)/tests/test_tclcrypto.tcl $(abspath $(EXT_DIR)/tclcrypto)
 
-## test-tclemnotify: the Emscripten notifier under node (tclemnotify/tests,
+## test-tclemnotify: the Emscripten notifier under node (ext/tclemnotify/tests,
 ##   through its own Makefile: a wasm Tcl from the pinned tarball, a test
 ##   program that sleeps in `after`/`vwait` and hands the thread back).
 ##   Skipped where emcc or node is missing, or no Tcl tarball is at hand

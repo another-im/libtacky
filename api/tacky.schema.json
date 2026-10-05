@@ -246,6 +246,7 @@
         "encrypted_possible": {"type": "bool"},
         "groupchat": {"type": "bool", "required": true},
         "groups": {"type": "list<string>", "required": true},
+        "idle_since": {"type": "timestamp_us", "doc": "A 1:1 contact's XEP-0319 idle time across their resources (`presence idle`), 0 for none and always for a room; tacky re-emits the row when it moves."},
         "invited": {"type": "bool", "doc": "A group chat we are not in (no `autojoin`) that holds an invite still `pending`: usually why an unjoined room is listed at all."},
         "jid": {"type": "jid", "required": true},
         "kind": {"type": "string", "doc": "What kind of conversation the row is: `muc` for a XEP-0045 room, `chat` for anyone else."},
@@ -6682,7 +6683,7 @@
           "kind": "request",
           "doc": "What OMEMO can do in a room: whether it can be used and why not, whether it is on, who a message is encrypted to, the version the last one went under and who stopped the last one that failed. An error for a JID that is no room JID.",
           "since": "1.0.0-beta2",
-          "hosts": [],
+          "hosts": ["web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."}
@@ -6960,6 +6961,17 @@
           },
           "reply": "Presence"
         },
+        "idle": {
+          "kind": "request",
+          "doc": "A contact's XEP-0319 idle time across their resources (XEP-0256's from an older client): the newest any resource reports, 0 while an available resource reports none or nothing is online.",
+          "since": "1.0.0-beta2",
+          "hosts": [],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "A bare JID."}
+          },
+          "reply": "timestamp_us"
+        },
         "is_online": {
           "kind": "request",
           "doc": "Whether any resource of a JID is available.",
@@ -7009,7 +7021,7 @@
           "kind": "request",
           "doc": "Set our own XEP-0319 idle time, sent with our presence from now on.",
           "since": "1.0.0-beta2",
-          "hosts": [],
+          "hosts": ["web"],
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "since": {"type": "timestamp_us", "required": true, "doc": "When we went idle; 0 for not idle. A time in the future is taken as now; the wire carries whole seconds."}
@@ -7025,6 +7037,7 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "action": {"type": "string"},
+            "idle_since": {"type": "timestamp_us", "doc": "The contact's idle time across their resources, as `idle` answers; 0 for none."},
             "jid": {"type": "jid"},
             "show": {"type": "string"},
             "status": {"type": "string"}

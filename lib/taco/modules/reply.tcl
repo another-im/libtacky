@@ -13,7 +13,7 @@
 # strip_fallback removes it.
 
 namespace eval reply {
-    namespace export parse strip_fallback fallback_ranges strip_ranges map_offset quote pick_id
+    namespace export parse strip_fallback fallback_ranges strip_ranges map_offset quote pick_id quote_lines
 }
 
 # Extract {reply_id reply_to} from a <message> node, or {"" ""}.
@@ -33,14 +33,21 @@ proc reply::parse {msgNode} {
 # non-negative integer makes its span unreadable, and it is skipped rather
 # than guessed at. Overlapping and touching spans are merged, so that every
 # span indexes the original body and removing one never shifts another.
+#
+# A <fallback/> that came in the clear beside a legacy OMEMO body (marked
+# `outside` by omemo.tcl's SynthesisePlain) is the server's word, not the
+# sender's: its spans count only when they are a reply's quote -- they
+# begin the body and every line in them is a `>` line -- so it can hide the
+# quote the reply banner shows and never the sender's own words.
 proc reply::fallback_ranges {msgNode body {fors urn:xmpp:reply:0}} {
     set len [string length $body]
     set ranges {}
     foreach fb [xsearch $msgNode fallback -ns urn:xmpp:fallback:0] {
         if {[xsearch $fb -get @for] ni $fors} continue
+        set outside [dict exists $fb outside]
         set bodies [xsearch $fb body]
         if {[llength $bodies] == 0} {
-            lappend ranges [list 0 $len]
+            if {!$outside} { lappend ranges [list 0 $len] }
             continue
         }
         foreach b $bodies {
@@ -52,6 +59,7 @@ proc reply::fallback_ranges {msgNode body {fors urn:xmpp:reply:0}} {
                     || $start < 0 || $end < 0} continue
             if {$end > $len} { set end $len }
             if {$start >= $end} continue
+            if {$outside && ($start != 0 || ![reply::quote_lines [string range $body 0 [expr {$end - 1}]]])} continue
             lappend ranges [list $start $end]
         }
     }
@@ -66,6 +74,18 @@ proc reply::fallback_ranges {msgNode body {fors urn:xmpp:reply:0}} {
         }
     }
     return $merged
+}
+
+# Whether `text` is nothing but quote lines: each non-empty line begins
+# with `>`, and there is at least one.
+proc reply::quote_lines {text} {
+    set any 0
+    foreach line [split [string trimright $text "\n"] \n] {
+        if {$line eq ""} continue
+        if {[string index $line 0] ne ">"} { return 0 }
+        set any 1
+    }
+    return $any
 }
 
 # Drop the fallback span(s) from a body (fallback_ranges). The spans are

@@ -179,3 +179,62 @@ test reply-under-legacy-omemo-quotes-with-the-fallback-beside \
             [xsearch $stanza fallback -ns urn:xmpp:fallback:0 body -get @end] \
             [llength [xsearch $stanza reply -ns urn:xmpp:reply:0]]
     } -result {1 urn:xmpp:reply:0 11 1}
+
+# A <fallback/> read from the clear beside a legacy OMEMO body: omemo.tcl's
+# SynthesisePlain marks it `outside`, and fallback_ranges then takes only a
+# quote at the body's start (the user, 2026-10-05: "in message with replies
+# both reply and fallback displays").
+proc outside_node {body fallbacks} {
+    set n [fb_node $body $fallbacks]
+    dict set n children [lmap c [dict get $n children] {
+        if {[dict get $c tag] eq "fallback"} { dict set c outside 1 }
+        set c
+    }]
+    return $n
+}
+
+proc strip_outside {body fallbacks} {
+    reply::strip_fallback [outside_node $body $fallbacks] $body
+}
+
+test reply-fallback-from-the-clear-strips-a-quote \
+    {a fallback beside a legacy OMEMO body cuts the quote it marks, one line or several} \
+    -body {
+        list [strip_outside "> hi there\nhello" {urn:xmpp:reply:0 {{0 11}}}] \
+            [strip_outside "> one\n> two\nhello" {urn:xmpp:reply:0 {{0 12}}}]
+    } -result {hello hello}
+
+test reply-fallback-from-the-clear-cuts-nothing-but-a-quote \
+    {one that marks the sender's own words, starts past the body's start, names no span or runs past the quote cuts nothing} \
+    -body {
+        set words "secret words\nhello"
+        set quoted "> q\nhello"
+        list [string equal [strip_outside $words {urn:xmpp:reply:0 {{0 13}}}] $words] \
+            [string equal [strip_outside $quoted {urn:xmpp:reply:0 {{4 9}}}] $quoted] \
+            [string equal [strip_outside $quoted {urn:xmpp:reply:0 {}}] $quoted] \
+            [string equal [strip_outside $quoted {urn:xmpp:reply:0 {{0 9}}}] $quoted]
+    } -result {1 1 1 1}
+
+test reply-fallback-quote-lines \
+    {quote_lines: > lines only, blank lines between them allowed, at least one} \
+    -body {
+        list [reply::quote_lines "> a\n"] [reply::quote_lines "> a\n\n>b"] \
+            [reply::quote_lines "> a\nb"] [reply::quote_lines ""] [reply::quote_lines "\n"]
+    } -result {1 1 0 0 0}
+
+test reply-legacy-omemo-fallback-from-the-clear-is-read-as-a-quote \
+    {a legacy OMEMO reply (Conversations', and ours) keeps its fallback from the clear, marked, and the quote goes; under :2 an outer one is still not the sender's} \
+    {*}$common -body {
+        set stanza [j message -from bob@example.com/phone -to $::acc -type chat {
+            j reply -ns urn:xmpp:reply:0 -id m1 -to bob@example.com
+            j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:reply:0 { j body -start 0 -end 11 }
+            j encrypted -ns eu.siacs.conversations.axolotl
+        }]
+        set plain "> hi there\nhello"
+        set legacy [$::_client omemo SynthesisePlain $stanza $plain fp legacy]
+        set v2 [$::_client omemo SynthesisePlain $stanza $plain fp v2]
+        list [reply::strip_fallback $legacy $plain] \
+            [dict exists [lindex [xsearch $legacy fallback -ns urn:xmpp:fallback:0] 0] outside] \
+            [llength [xsearch $v2 fallback -ns urn:xmpp:fallback:0]] \
+            [string first outside [::tacky::xml::write $legacy]]
+    } -result {hello 1 0 -1}

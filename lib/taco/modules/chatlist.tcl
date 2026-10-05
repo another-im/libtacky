@@ -59,8 +59,10 @@
 # `presence` is the peer's best resource's show for a 1:1 contact
 # (available|chat|away|xa|dnd), "" while nothing is online and always "" for
 # a room and a MUC PM (CHATLIST.md 4): the dot on the row's avatar. Presence
-# flaps, so a presence change re-emits the entry only when `presence` or
-# `callable` moved, never on a status line or a priority alone.
+# flaps, so a presence change re-emits the entry only when `presence`,
+# `idle_since` (the contact's XEP-0319 idle time, `presence idle`; 0 for
+# none and for a room) or `callable` moved, never on a status line or a
+# priority alone.
 #
 # `notify` folds the notification policy into the one word a row draws a
 # bell from: all (not muted), mentions (muted, a mention still alerts) or
@@ -335,8 +337,13 @@ snit::type taco_chatlist {
         if {$direct} { set Callable($chatJid) [dict get $entry callable] }
         # The show of the best resource, for the same bare JIDs a call
         # would reach; a room's occupants and a PM's nick have no dot.
+        # Beside it the contact's XEP-0319 idle time, which a front end
+        # may colour the dot by over the show; 0 for none.
         dict set entry presence [expr {$direct ? [$self ShowOf $chatJid] : ""}]
-        if {$direct} { set Shown($chatJid) [dict get $entry presence] }
+        dict set entry idle_since [expr {$direct ? [$client presence idle -jid $chatJid] : 0}]
+        if {$direct} {
+            set Shown($chatJid) [list [dict get $entry presence] [dict get $entry idle_since]]
+        }
         # The mute policy (notify.tcl, expiry applied) and the draft
         # (chatsync.tcl), both synced across the account's devices
         # (NOTIFY.md 2-3): muted 0|1, muted_until "" | never | RFC 3339,
@@ -493,8 +500,8 @@ snit::type taco_chatlist {
             # were callable or had a dot have anything new to say.
             set were {}
             foreach {bare v} [array get Callable] { if {$v} { lappend were $bare } }
-            foreach {bare show} [array get Shown] {
-                if {$show ne "" && $bare ni $were} { lappend were $bare }
+            foreach {bare shown} [array get Shown] {
+                if {$shown ne [list "" 0] && $bare ni $were} { lappend were $bare }
             }
             array unset Callable *
             array unset Shown *
@@ -504,8 +511,10 @@ snit::type taco_chatlist {
         if {$opts(-jid) eq ""} return
         set bare $opts(-jid)
         set was [expr {[info exists Callable($bare)] ? $Callable($bare) : 0}]
-        set shown [expr {[info exists Shown($bare)] ? $Shown($bare) : ""}]
-        if {[$client caps callable $bare] == $was && [$self ShowOf $bare] eq $shown} return
+        set shown [list "" 0]
+        if {[info exists Shown($bare)]} { set shown $Shown($bare) }
+        set now [list [$self ShowOf $bare] [$client presence idle -jid $bare]]
+        if {[$client caps callable $bare] == $was && $now eq $shown} return
         $self EmitIfChat $bare
     }
 

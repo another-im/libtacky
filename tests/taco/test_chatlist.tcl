@@ -939,6 +939,27 @@ test chatlist-presence-change-reemits {a show change re-emits the row with the n
         set evs
     } -result {alice@example.com available alice@example.com dnd alice@example.com {}}
 
+test chatlist-idle-of-contact {a contact's XEP-0319 idle time rides beside the show, and a change of it alone re-emits the row} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert alice@example.com name Alice
+        c chatlist get
+        set evs {}
+        tacky listen chatlist <Item> \
+            {apply {{ev} {
+                lappend ::evs [dict get [dict get $ev -item] idle_since]
+            }}}
+        c.conn feed [j presence -from alice@example.com/phone]
+        c.conn feed [j presence -from alice@example.com/phone {
+            j idle -ns urn:xmpp:idle:1 -since 2026-08-15T10:00:00Z
+        }]
+        c.conn feed [j presence -from alice@example.com/phone {
+            j idle -ns urn:xmpp:idle:1 -since 2026-08-15T10:00:00Z
+        }]
+        list $evs [by_jid [c chatlist get] idle_since]
+    } -result [list [list 0 [ParseTimestamp 2026-08-15T10:00:00Z]] \
+        [list alice@example.com [ParseTimestamp 2026-08-15T10:00:00Z]]]
+
 test chatlist-presence-of-stranger-not-emitted {presence from a JID that is no chat emits nothing, not a <Remove>} \
     {*}$chatlist_common \
     -body {
