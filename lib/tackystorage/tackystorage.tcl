@@ -800,7 +800,12 @@ snit::type taco_store {
                 $db eval {DELETE FROM roster WHERE account_id = $account AND bare_jid = $bare}
             }
             clear_roster {
+                # The version goes with the items it described (XEP-0237):
+                # a version kept over an emptied store would have the next
+                # fetch answered "nothing changed" and the roster stay empty.
+                # A full result sets its own version after this in the group.
                 $db eval {DELETE FROM roster WHERE account_id = $account}
+                $db eval {DELETE FROM roster_meta WHERE account_id = $account}
             }
             set_roster_version {
                 if {$version eq ""} { unset version }

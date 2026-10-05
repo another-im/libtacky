@@ -234,3 +234,133 @@ test roster-preapprove-refused-without-the-feature {a server that did not advert
         list [catch {tacky roster preapprove -acc user@example.com -jid bob@example.com} msg] $msg \
             [llength [$::_client.conn get_written]]
     } -result {1 {the server does not support subscription pre-approval} 0}
+
+# -- XEP-0237 roster versioning ------------------------------------------------
+
+# The last roster get the client wrote, or "".
+proc rp_last_get {} {
+    set found ""
+    foreach st [$::_client.conn get_written] {
+        if {[dict get $st tag] eq "iq" && [xsearch $st -get @type] eq "get"
+                && [llength [xsearch $st query -ns jabber:iq:roster]]} {
+            set found $st
+        }
+    }
+    return $found
+}
+
+# The ver the roster get $st carried, or MISSING when it carried none.
+proc rp_sent_ver {st} {
+    dict getdef [dict get [xsearch $st query -get node] attrs] ver MISSING
+}
+
+# Answer the roster get $st with an empty IQ result: nothing changed.
+proc rp_unchanged {st} {
+    $::_client.conn feed [j iq -type result -id [xsearch $st -get @id]]
+}
+
+proc rp_stored_ver {} {
+    [$::_client store] roster_version [$::_client account_id]
+}
+
+test roster-ver-full-result-replaces-and-stores-ver \
+    {a full roster answering a versioned fetch replaces every stored item and records its ver, which the next fetch sends} \
+    {*}$roster_common \
+    -body {
+        rp_push p1 {{-jid old@example.com -subscription both}} -ver v1
+        rp_result {{-jid alice@example.com -subscription both -name Alice}
+                   {-jid bob@example.com -subscription to}} v5
+        $::_client.conn clear
+        $::_client roster request
+        list [rp_roster] [rp_stored_ver] [rp_sent_ver [rp_last_get]]
+    } -result {{{alice@example.com Alice both} {bob@example.com {} to}} v5 v5}
+
+test roster-ver-empty-result-keeps-the-store \
+    {an empty IQ result to a fetch with a stored ver keeps the rows and the ver, and says clear as a full fetch does} \
+    {*}$roster_common \
+    -body {
+        rp_result {{-jid alice@example.com -subscription both -name Alice}} v5
+        set ::rp_events {}
+        $::_client.conn clear
+        $::_client roster request
+        set get [rp_last_get]
+        rp_unchanged $get
+        list [rp_sent_ver $get] [rp_roster] [rp_stored_ver] $::rp_events
+    } -result {v5 {{alice@example.com Alice both}} v5 {{clear {}}}}
+
+test roster-ver-empty-result-calls-back \
+    {a tokened request hears its command once the server says the stored roster is current} \
+    {*}$roster_common \
+    -body {
+        rp_result {{-jid alice@example.com -subscription both}} v5
+        set ::rp_done {}
+        $::_client.conn clear
+        $::_client roster request -command {apply {{e} { lappend ::rp_done ok $e }}}
+        rp_unchanged [rp_last_get]
+        set ::rp_done
+    } -result {ok {}}
+
+test roster-ver-pushes-advance-the-version \
+    {each push is applied on its own and its ver stored after it: add, update and remove each move the version on} \
+    {*}$roster_common \
+    -body {
+        rp_result {{-jid alice@example.com -subscription to}} v1
+        set seen {}
+        rp_push p1 {{-jid bob@example.com -subscription none}} -ver v2
+        lappend seen [rp_stored_ver]
+        rp_push p2 {{-jid alice@example.com -subscription both -name Al}} -ver v3
+        lappend seen [rp_stored_ver]
+        rp_push p3 {{-jid bob@example.com -subscription remove}} -ver v4
+        lappend seen [rp_stored_ver]
+        $::_client.conn clear
+        $::_client roster request
+        list $seen [rp_roster] [lrange $::rp_events 1 end] [rp_sent_ver [rp_last_get]]
+    } -result {{v2 v3 v4} {{alice@example.com Al both}} {{add bob@example.com} {update alice@example.com} {remove bob@example.com}} v4}
+
+test roster-ver-server-without-the-feature \
+    {a server that does not advertise rosterver is asked with no ver and its full answer, without one, replaces the store as before} \
+    {*}$roster_common \
+    -body {
+        $::_client.conn set_features {}
+        rp_push p1 {{-jid old@example.com -subscription both}}
+        rp_result {{-jid alice@example.com -subscription both}}
+        set first [rp_sent_ver [rp_last_get]]
+        rp_result {{-jid alice@example.com -subscription both}
+                   {-jid carol@example.com -subscription from}}
+        list $first [rp_sent_ver [rp_last_get]] [rp_roster] [rp_stored_ver] $::rp_events
+    } -result {MISSING MISSING {{alice@example.com {} both} {carol@example.com {} from}} {} {{add old@example.com} {clear {}} {clear {}}}}
+
+test roster-ver-cleared-with-the-roster \
+    {a wipe of the roster store takes its version too, so the next fetch asks with ver="" for the whole roster} \
+    {*}$roster_common \
+    -body {
+        rp_result {{-jid alice@example.com -subscription both}} v5
+        [$::_client store] commit [list [::tacky::storage::op_roster_clear [$::_client account_id]]]
+        $::_client.conn clear
+        $::_client roster request
+        list [rp_roster] [rp_stored_ver] [rp_sent_ver [rp_last_get]]
+    } -result {{} {} {}}
+
+test roster-ver-reconnect-sends-the-stored-version \
+    {a fresh session's fetch on <Ready> carries the ver stored by the last one, and an unchanged answer leaves the roster as it was} \
+    {*}$roster_common \
+    -body {
+        rp_result {{-jid alice@example.com -subscription both -name Alice}} v5
+        rp_push p1 {{-jid bob@example.com -subscription to}} -ver v6
+        set ::rp_events {}
+        $::_client.conn clear
+        $::_client.conn fire_ready 0
+        set get [rp_last_get]
+        rp_unchanged $get
+        list [rp_sent_ver $get] [rp_roster] [rp_stored_ver] $::rp_events
+    } -result {v6 {{alice@example.com Alice both} {bob@example.com {} to}} v6 {{clear {}}}}
+
+test roster-ver-resume-does-not-refetch \
+    {a resumed stream (XEP-0198) sends no roster get: the pushes it missed are replayed by the server} \
+    {*}$roster_common \
+    -body {
+        rp_result {{-jid alice@example.com -subscription both}} v5
+        $::_client.conn clear
+        $::_client.conn fire_ready 1
+        rp_last_get
+    } -result {}

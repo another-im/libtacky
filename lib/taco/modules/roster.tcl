@@ -31,6 +31,9 @@
 # tacky listen roster <Changed> -acc $jid $command
 #   -action clear | add | update | remove
 #   -jid $contactJid  (present when action is add/update/remove)
+#   clear follows every successful fetch: the whole roster stored anew, or
+#   (XEP-0237 roster versioning) the server's empty answer that the stored
+#   one is current, so a host rereads `roster get` the same way either time.
 #
 # tacky listen roster <Subscribe> -acc $jid $command
 #   -jid $contactJid
@@ -156,7 +159,8 @@ if 0 {
         $client roster subscription -jid $jid               - query subscription state
 
     Events (via $client emit roster ...):
-        <Changed> -action clear                     - full roster replaced
+        <Changed> -action clear                     - full roster replaced, or
+                                                      confirmed current (XEP-0237)
         <Changed> -action add -jid <jid>            - item added
         <Changed> -action update -jid <jid>         - item updated
         <Changed> -action remove -jid <jid>         - item removed
@@ -323,9 +327,13 @@ snit::type taco_roster {
             return
         }
 
-        # Empty IQ-result (no query child) means server has nothing new
-        # and will send changes via roster pushes (roster versioning)
+        # XEP-0237 / RFC 6121 2.6.3: an empty IQ-result (no query child)
+        # to a versioned fetch means the stored roster is current, or that
+        # what changed follows as pushes; the rows and the version stay.
+        # It is announced as a full fetch is, so a host that rebuilds its
+        # contact list on clear does so after every successful fetch.
         if {[llength [xsearch $stanza query]] == 0} {
+            $client emit roster <Changed> -action clear
             return
         }
 

@@ -103,6 +103,15 @@ test tackystorage-roster-clear-empties-one-account {op_roster_clear drops every 
         list [llength [S roster_items $a]] [lmap r [S roster_items $b] {dict get $r jid}]
     } -result {0 nurse@x}
 
+test tackystorage-roster-clear-drops-the-version {op_roster_clear takes the account's roster version with its items (XEP-0237), and leaves another account's} \
+    {*}$store_common -body {
+        set b [S account_id bob@example.com]
+        S commit [list [::tacky::storage::op_roster_put $a romeo@x] [::tacky::storage::op_roster_version $a v3] \
+                       [::tacky::storage::op_roster_version $b w7]]
+        S commit [list [::tacky::storage::op_roster_clear $a]]
+        list [S roster_version $a] [S roster_version $b]
+    } -result {{} w7}
+
 test tackystorage-roster-full-replace-in-one-group {a clear, the new items and the new version in one group leave exactly the new roster} \
     {*}$store_common -body {
         S commit [list [::tacky::storage::op_roster_put $a old@x] [::tacky::storage::op_roster_version $a v1]]
