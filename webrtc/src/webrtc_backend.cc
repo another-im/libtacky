@@ -631,8 +631,10 @@ int OpCreatePeer(Tcl_Interp* ip, int objc, Tcl_Obj* const objv[]) {
         Tcl_SetResult(ip, const_cast<char*>("webrtc backend is not open"), TCL_STATIC);
         return TCL_ERROR;
     }
-    if (b->peers.empty() && b->adm != nullptr &&
-        !b->worker->BlockingCall([&] { return b->adm->Initialized(); })) {
+    // A failed rebuild leaves no factory: made again, whatever the ADM says.
+    if (b->factory == nullptr ||
+        (b->peers.empty() && b->adm != nullptr &&
+         !b->worker->BlockingCall([&] { return b->adm->Initialized(); }))) {
         b->factory = nullptr;
         b->adm = nullptr;
         if (!MakeFactory()) {
@@ -795,7 +797,12 @@ void OpSetRemoteDescription(int objc, Tcl_Obj* const objv[]) {
     peer->pc()->SetRemoteDescription(std::move(desc), obs);
     // Before the caller asks for the answer.
     if (*parsed != SdpType::kOffer) return;
-    if (!obs->done.Wait(TimeDelta::Seconds(5)) || !obs->ok) return;
+    if (!obs->done.Wait(TimeDelta::Seconds(5))) {
+        EmitError(handle, "setRemoteDescription", "timed out; nothing sent on the offered lines",
+                  false);
+        return;
+    }
+    if (!obs->ok) return;
     SendOnOfferedLines(peer);
 }
 
