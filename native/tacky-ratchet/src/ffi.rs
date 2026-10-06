@@ -1,0 +1,445 @@
+//! The C ABI over the crate, declared in include/tacky_ratchet.h; the header
+//! is where each function's contract is written down, and the comments here
+//! say only how the Rust keeps it.
+//!
+//! tacky-crypto's conventions: every pointer is checked before it becomes a
+//! slice or a reference, every result of a length only the call knows lands
+//! in a caller's buffer, and no panic crosses the boundary. One addition: a
+//! call that advances a session or consumes a pre-key does so on copies,
+//! kept only once the result has been delivered, so a buffer too small
+//! changes nothing and the call can be made again.
+#![allow(unsafe_code)]
+// The signatures are C's, argument for argument.
+#![allow(clippy::too_many_arguments)]
+
+use std::ffi::c_int;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::slice;
+
+use crate::session::{PeerBundle, Session};
+use crate::store::Store;
+use crate::{Error, Key, Legacy, Signature, payload};
+
+/// [`Error::Random`].
+pub const TACKY_RATCHET_E_RANDOM: c_int = -1;
+/// [`Error::Encoding`].
+pub const TACKY_RATCHET_E_ENCODING: c_int = -2;
+/// [`Error::Crypto`].
+pub const TACKY_RATCHET_E_CRYPTO: c_int = -3;
+/// [`Error::State`], or a panic was caught.
+pub const TACKY_RATCHET_E_STATE: c_int = -4;
+/// A null pointer where something was expected.
+pub const TACKY_RATCHET_E_NULL: c_int = -5;
+/// An output buffer too small for the result.
+pub const TACKY_RATCHET_E_LENGTH: c_int = -6;
+
+/// The one profile the ABI speaks for now (`tacky_ratchet_session_t`).
+type Omemo = Session<Legacy>;
+
+/// A one-time pre-key as a bundle lists it (`tacky_ratchet_prekey_t`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Prekey {
+    /// Its id.
+    pub id: u32,
+    /// Its public key.
+    pub key: Key,
+}
+
+fn code(error: Error) -> c_int {
+    match error {
+        Error::Random => TACKY_RATCHET_E_RANDOM,
+        Error::Encoding => TACKY_RATCHET_E_ENCODING,
+        Error::Crypto => TACKY_RATCHET_E_CRYPTO,
+        Error::State => TACKY_RATCHET_E_STATE,
+    }
+}
+
+/// The status of a function body, as the header's codes. Unwind safety is
+/// asserted because what a panic interrupts is a copy or a value not yet
+/// handed to the caller: handles are written last.
+fn run(f: impl FnOnce() -> Result<(), c_int>) -> c_int {
+    catch_unwind(AssertUnwindSafe(f)).map_or(TACKY_RATCHET_E_STATE, |status| status.map_or_else(|code| code, |()| 0))
+}
+
+/// The value at `ptr`: a handle, or a fixed-size argument.
+///
+/// # Safety
+/// A non-null `ptr` must point to a live `T` for the call.
+unsafe fn get<'a, T>(ptr: *const T) -> Result<&'a T, c_int> {
+    // SAFETY: by this function's contract.
+    unsafe { ptr.as_ref() }.ok_or(TACKY_RATCHET_E_NULL)
+}
+
+/// [`get`] for a place the call writes.
+///
+/// # Safety
+/// A non-null `ptr` must point to a `T` writable and not otherwise borrowed
+/// for the call.
+unsafe fn get_mut<'a, T>(ptr: *mut T) -> Result<&'a mut T, c_int> {
+    // SAFETY: by this function's contract.
+    unsafe { ptr.as_mut() }.ok_or(TACKY_RATCHET_E_NULL)
+}
+
+/// `len` bytes at `ptr`; a null pointer is the empty slice when `len` is 0.
+///
+/// # Safety
+/// A non-null `ptr` must be readable for `len` bytes for the call.
+unsafe fn bytes<'a>(ptr: *const u8, len: usize) -> Result<&'a [u8], c_int> {
+    match (ptr.is_null(), len) {
+        (_, 0) => Ok(&[]),
+        (true, _) => Err(TACKY_RATCHET_E_NULL),
+        // SAFETY: non-null and readable for `len` bytes by this function's contract.
+        (false, _) => Ok(unsafe { slice::from_raw_parts(ptr, len) }),
+    }
+}
+
+/// [`bytes`] for `len` items the call writes.
+///
+/// # Safety
+/// A non-null `ptr` must be writable for `len` items and not otherwise
+/// borrowed for the call.
+unsafe fn slice_mut<'a, T>(ptr: *mut T, len: usize) -> Result<&'a mut [T], c_int> {
+    match (ptr.is_null(), len) {
+        (_, 0) => Ok(&mut []),
+        (true, _) => Err(TACKY_RATCHET_E_NULL),
+        // SAFETY: non-null and writable for `len` items by this function's contract.
+        (false, _) => Ok(unsafe { slice::from_raw_parts_mut(ptr, len) }),
+    }
+}
+
+/// A result of a length only the call knows: its length to `*out_len`, and
+/// its items to `out` when `out_cap` holds them, else
+/// [`TACKY_RATCHET_E_LENGTH`] with nothing written.
+///
+/// # Safety
+/// As [`slice_mut`] for `out` and `out_cap`; a non-null `out_len` must be
+/// writable.
+unsafe fn deliver<T: Copy>(result: &[T], out: *mut T, out_cap: usize, out_len: *mut usize) -> Result<(), c_int> {
+    // SAFETY: by this function's contract.
+    *unsafe { get_mut(out_len) }? = result.len();
+    if result.len() > out_cap {
+        return Err(TACKY_RATCHET_E_LENGTH);
+    }
+    // SAFETY: `out` holds `out_cap` items, and `out_cap` is at least the length.
+    unsafe { slice_mut(out, result.len()) }?.copy_from_slice(result);
+    Ok(())
+}
+
+/// A handle for C to hold until it frees it.
+fn boxed<T>(value: T) -> *mut T {
+    Box::into_raw(Box::new(value))
+}
+
+/// Free a handle; NULL is ignored.
+///
+/// # Safety
+/// `ptr` is null or from [`boxed`], and never used again.
+unsafe fn free<T>(ptr: *mut T) {
+    if !ptr.is_null() {
+        // SAFETY: from Box::into_raw, and given up by the caller here.
+        drop(unsafe { Box::from_raw(ptr) });
+    }
+}
+
+/// A new device's store.
+///
+/// # Safety
+/// As the header states for `tacky_ratchet_store_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_ratchet_store_new(out: *mut *mut Store) -> c_int {
+    run(|| {
+        // SAFETY: the header asks for a writable handle at `out`.
+        let out = unsafe { get_mut(out) }?;
+        *out = boxed(Store::generate().map_err(code)?);
+        Ok(())
+    })
+}
+
+/// A store from the bytes `tacky_ratchet_store_to_bytes` gave.
+///
+/// # Safety
+/// As the header states for `tacky_ratchet_store_from_bytes`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_ratchet_store_from_bytes(data: *const u8, len: usize, out: *mut *mut Store) -> c_int {
+    run(|| {
+        // SAFETY: the header asks for `len` readable bytes at `data` and a writable handle at `out`.
+        let (data, out) = unsafe { (bytes(data, len)?, get_mut(out)?) };
+        *out = boxed(Store::from_bytes(data).map_err(code)?);
+        Ok(())
+    })
+}
+
+/// The store's bytes to keep.
+///
+/// # Safety
+/// As the header states for `tacky_ratchet_store_to_bytes`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_ratchet_store_to_bytes(store: *const Store, out: *mut u8, out_cap: usize, out_len: *mut usize) -> c_int {
+    // SAFETY: the header asks for a live store, `out_cap` writable bytes at `out` and a writable `out_len`.
+    run(|| unsafe { deliver(&get(store)?.to_bytes(), out, out_cap, out_len) })
+}
+
+/// Free a store.
+///
+/// # Safety
+/// As the header states for `tacky_ratchet_store_free`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_ratchet_store_free(store: *mut Store) {
+    // SAFETY: the header asks for a store from this ABI, given up here.
+    unsafe { free(store) }
+}
+
+/// The identity public key.
+///
+/// # Safety
+/// As the header states for `tacky_ratchet_store_identity`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_ratchet_store_identity(store: *const Store, out: *mut Key) -> c_int {
+    run(|| {
+        // SAFETY: the header asks for a live store and 32 writable bytes at `out`.
+        let (store, out) = unsafe { (get(store)?, get_mut(out)?) };
+        *out = store.identity().public;
+        Ok(())
+    })
+}
+
+/// The bundle's signed pre-key and pre-keys.
+///
+/// # Safety
+/// As the header states for `tacky_ratchet_store_bundle`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_ratchet_store_bundle(store: *const Store, signed_prekey_id: *mut u32, signed_prekey: *mut Key, signature: *mut Signature, prekeys: *mut Prekey, prekeys_cap: usize, prekeys_len: *mut usize) -> c_int {
+    run(|| {
+        // SAFETY: the header asks for a live store and writable places for the signed pre-key's parts.
+        let (store, id, key, signature) = unsafe { (get(store)?, get_mut(signed_prekey_id)?, get_mut(signed_prekey)?, get_mut(signature)?) };
+        let bundle = store.bundle();
+        let listed: Vec<Prekey> = bundle.prekeys.iter().map(|&(id, key)| Prekey { id, key }).collect();
+        // SAFETY: the header asks for `prekeys_cap` writable entries at `prekeys` and a writable `prekeys_len`.
+        unsafe { deliver(&listed, prekeys, prekeys_cap, prekeys_len) }?;
+        (*id, *key, *signature) = bundle.signed_prekey;
+        Ok(())
+    })
+}
+
+/// Top the pre-keys up.
+///
+/// # Safety
+/// As the header states for `tacky_ratchet_store_refill_prekeys`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_ratchet_store_refill_prekeys(store: *mut Store, made: *mut usize) -> c_int {
+    run(|| {
+        // SAFETY: the header asks for a live store, not in use elsewhere, and a writable `made`.
+        let (store, made) = unsafe { (get_mut(store)?, get_mut(made)?) };
+        *made = store.refill_prekeys().map_err(code)?;
+        Ok(())
+    })
+}
+
+/// A new signed pre-key.
+///
+/// # Safety
+/// As the header states for `tacky_ratchet_store_rotate_signed_prekey`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_ratchet_store_rotate_signed_prekey(store: *mut Store) -> c_int {
+    // SAFETY: the header asks for a live store, not in use elsewhere.
+    run(|| unsafe { get_mut(store) }?.rotate_signed_prekey().map_err(code))
+}
+
+/// The fingerprint of an identity key, 64 hex digits.
+///
+/// # Safety
+/// As the header states for `tacky_ratchet_fingerprint`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_ratchet_fingerprint(identity: *const Key, out: *mut [u8; 64]) -> c_int {
+    run(|| {
+        // SAFETY: the header asks for 32 readable bytes at `identity` and 64 writable ones at `out`.
+        let (identity, out) = unsafe { (get(identity)?, get_mut(out)?) };
+        out.copy_from_slice(Store::fingerprint(identity).as_bytes());
+        Ok(())
+    })
+}
+
+/// A session started from the peer's bundle.
+///
+/// # Safety
+/// As the header states for `tacky_ratchet_session_initiate`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_ratchet_session_initiate(store: *const Store, identity: *const Key, signed_prekey_id: u32, signed_prekey: *const Key, signature: *const Signature, prekey_id: u32, prekey: *const Key, out: *mut *mut Omemo) -> c_int {
+    run(|| {
+        // SAFETY: the header asks for a live store, the bundle's keys and signature readable, `prekey` NULL or readable, and a writable handle at `out`.
+        let (store, out, bundle) = unsafe {
+            let bundle = PeerBundle {
+                identity: *get(identity)?,
+                signed_prekey: (signed_prekey_id, *get(signed_prekey)?),
+                signature: *get(signature)?,
+                prekey: prekey.as_ref().map(|key| (prekey_id, *key)),
+            };
+            (get(store)?, get_mut(out)?, bundle)
+        };
+        *out = boxed(Session::initiate(store, &bundle).map_err(code)?);
+        Ok(())
+    })
+}
+
+/// A session accepted from the peer's first pre-key message.
+///
+/// # Safety
+/// As the header states for `tacky_ratchet_session_accept`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_ratchet_session_accept(store: *mut Store, message: *const u8, len: usize, out: *mut *mut Omemo, key: *mut u8, key_cap: usize, key_len: *mut usize, used_prekey: *mut u32) -> c_int {
+    run(|| {
+        // SAFETY: the header asks for a live store, not in use elsewhere, `len` readable bytes at `message`, and writable places for the handle and the pre-key id.
+        let (store, message, out, used) = unsafe { (get_mut(store)?, bytes(message, len)?, get_mut(out)?, get_mut(used_prekey)?) };
+        let mut next = store.clone();
+        let (session, unwrapped) = Session::accept(&mut next, message).map_err(code)?;
+        // SAFETY: the header asks for `key_cap` writable bytes at `key` and a writable `key_len`.
+        unsafe { deliver(&unwrapped.key_material, key, key_cap, key_len) }?;
+        (*store, *out, *used) = (next, boxed(session), unwrapped.used_prekey.unwrap_or(0));
+        Ok(())
+    })
+}
+
+/// Wrap key material for the peer.
+///
+/// # Safety
+/// As the header states for `tacky_ratchet_session_encrypt_key`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_ratchet_session_encrypt_key(session: *mut Omemo, store: *const Store, key: *const u8, key_len: usize, out: *mut u8, out_cap: usize, out_len: *mut usize, prekey: *mut c_int) -> c_int {
+    run(|| {
+        // SAFETY: the header asks for a live session, not in use elsewhere, a live store, `key_len` readable bytes at `key` and a writable `prekey`.
+        let (session, store, key, prekey) = unsafe { (get_mut(session)?, get(store)?, bytes(key, key_len)?, get_mut(prekey)?) };
+        let mut next = session.clone();
+        let (message, is_prekey) = next.encrypt_key(store, key).map_err(code)?;
+        // SAFETY: the header asks for `out_cap` writable bytes at `out` and a writable `out_len`.
+        unsafe { deliver(&message, out, out_cap, out_len) }?;
+        (*session, *prekey) = (next, is_prekey.into());
+        Ok(())
+    })
+}
+
+/// Unwrap what the peer sent.
+///
+/// # Safety
+/// As the header states for `tacky_ratchet_session_decrypt_key`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_ratchet_session_decrypt_key(session: *mut Omemo, store: *mut Store, message: *const u8, len: usize, prekey: c_int, key: *mut u8, key_cap: usize, key_len: *mut usize, used_prekey: *mut u32) -> c_int {
+    run(|| {
+        // SAFETY: the header asks for a live session and store, neither in use elsewhere, `len` readable bytes at `message` and a writable `used_prekey`.
+        let (session, store, message, used) = unsafe { (get_mut(session)?, get_mut(store)?, bytes(message, len)?, get_mut(used_prekey)?) };
+        let (mut next, mut next_store) = (session.clone(), store.clone());
+        let unwrapped = next.decrypt_key(&mut next_store, message, prekey != 0).map_err(code)?;
+        // SAFETY: the header asks for `key_cap` writable bytes at `key` and a writable `key_len`.
+        unsafe { deliver(&unwrapped.key_material, key, key_cap, key_len) }?;
+        (*session, *store, *used) = (next, next_store, unwrapped.used_prekey.unwrap_or(0));
+        Ok(())
+    })
+}
+
+/// 1 when a heartbeat is due, else 0.
+///
+/// # Safety
+/// As the header states for `tacky_ratchet_session_wants_heartbeat`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_ratchet_session_wants_heartbeat(session: *const Omemo) -> c_int {
+    // SAFETY: the header asks for a live session or NULL.
+    unsafe { session.as_ref() }.is_some_and(Omemo::wants_heartbeat).into()
+}
+
+/// The peer's identity public key.
+///
+/// # Safety
+/// As the header states for `tacky_ratchet_session_remote_identity`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_ratchet_session_remote_identity(session: *const Omemo, out: *mut Key) -> c_int {
+    run(|| {
+        // SAFETY: the header asks for a live session and 32 writable bytes at `out`.
+        let (session, out) = unsafe { (get(session)?, get_mut(out)?) };
+        *out = *session.remote_identity();
+        Ok(())
+    })
+}
+
+/// The session's bytes to keep.
+///
+/// # Safety
+/// As the header states for `tacky_ratchet_session_to_bytes`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_ratchet_session_to_bytes(session: *const Omemo, out: *mut u8, out_cap: usize, out_len: *mut usize) -> c_int {
+    // SAFETY: the header asks for a live session, `out_cap` writable bytes at `out` and a writable `out_len`.
+    run(|| unsafe { deliver(&get(session)?.to_bytes(), out, out_cap, out_len) })
+}
+
+/// A session from the bytes `tacky_ratchet_session_to_bytes` gave.
+///
+/// # Safety
+/// As the header states for `tacky_ratchet_session_from_bytes`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_ratchet_session_from_bytes(data: *const u8, len: usize, out: *mut *mut Omemo) -> c_int {
+    run(|| {
+        // SAFETY: the header asks for `len` readable bytes at `data` and a writable handle at `out`.
+        let (data, out) = unsafe { (bytes(data, len)?, get_mut(out)?) };
+        *out = boxed(Omemo::from_bytes(data).map_err(code)?);
+        Ok(())
+    })
+}
+
+/// Free a session.
+///
+/// # Safety
+/// As the header states for `tacky_ratchet_session_free`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_ratchet_session_free(session: *mut Omemo) {
+    // SAFETY: the header asks for a session from this ABI, given up here.
+    unsafe { free(session) }
+}
+
+/// Seal a payload under a fresh key.
+///
+/// # Safety
+/// As the header states for `tacky_ratchet_payload_seal`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_ratchet_payload_seal(plaintext: *const u8, len: usize, iv: *mut [u8; 12], key_material: *mut [u8; 32], out: *mut u8, out_cap: usize, out_len: *mut usize) -> c_int {
+    run(|| {
+        // SAFETY: the header asks for `len` readable bytes at `plaintext`, 12 writable at `iv` and 32 at `key_material`.
+        let (plaintext, iv, key_material) = unsafe { (bytes(plaintext, len)?, get_mut(iv)?, get_mut(key_material)?) };
+        let sealed = payload::seal(plaintext).map_err(code)?;
+        // SAFETY: the header asks for `out_cap` writable bytes at `out` and a writable `out_len`.
+        unsafe { deliver(&sealed.ciphertext, out, out_cap, out_len) }?;
+        (*iv, *key_material) = (sealed.iv, sealed.key_material);
+        Ok(())
+    })
+}
+
+/// Open a payload.
+///
+/// # Safety
+/// As the header states for `tacky_ratchet_payload_open`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_ratchet_payload_open(key_material: *const u8, key_len: usize, iv: *const u8, iv_len: usize, ciphertext: *const u8, len: usize, out: *mut u8, out_cap: usize, out_len: *mut usize) -> c_int {
+    run(|| {
+        // SAFETY: the header asks for `key_len`, `iv_len` and `len` readable bytes at the inputs.
+        let (key_material, iv, ciphertext) = unsafe { (bytes(key_material, key_len)?, bytes(iv, iv_len)?, bytes(ciphertext, len)?) };
+        let plaintext = payload::open(key_material, iv, ciphertext).map_err(code)?;
+        // SAFETY: the header asks for `out_cap` writable bytes at `out` and a writable `out_len`.
+        unsafe { deliver(&plaintext, out, out_cap, out_len) }
+    })
+}
+
+// What tests/ffi.rs cannot reach through the ABI: nothing here panics, and
+// the operating system's generator does not fail on demand.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panic_is_reported_not_unwound() {
+        assert_eq!(run(|| panic!("below the boundary")), TACKY_RATCHET_E_STATE);
+    }
+
+    #[test]
+    fn errors_map_to_their_codes() {
+        let codes = [Error::Random, Error::Encoding, Error::Crypto, Error::State].map(code);
+        assert_eq!(codes, [TACKY_RATCHET_E_RANDOM, TACKY_RATCHET_E_ENCODING, TACKY_RATCHET_E_CRYPTO, TACKY_RATCHET_E_STATE]);
+    }
+}
