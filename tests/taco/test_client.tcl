@@ -443,6 +443,62 @@ test client-durable-stands-down-for-the-host {with ::tacky::durable_by_host set 
         c.conn get_durables
     } -result 0
 
+# A flood (a transport's roster presences at login, ten thousand and more)
+# arrives as one long run of deliveries: the queue never drains, so the idle
+# callback alone would say nothing until the end, and every <r/> of the
+# server in between would be answered with the h of before the flood -- past
+# the server's unacked limit, a closed stream and the same flood again. The
+# client says durable itself every 50 stanzas: at the top of the 51st, with
+# the 50 before it handled.
+test client-durable-every-50-in-a-burst {a synchronous burst of 1000 stanzas is followed by a durable every 50 handled, before any idle callback} \
+    -setup [dict get $common -setup] -cleanup [dict get $common -cleanup] \
+    -body {
+        for {set i 0} {$i < 1000} {incr i} {
+            c.conn feed [j presence -from u$i@tg.example.org/tg]
+        }
+        set marks [c.conn get_durable_marks]
+        set gaps {}
+        set prev 0
+        foreach m $marks { lappend gaps [expr {$m - $prev}]; set prev $m }
+        update idletasks
+        list [llength $marks] [lsort -unique $gaps] [lindex $marks end] \
+            [lindex [c.conn get_durable_marks] end]
+    } -result {19 50 950 1000}
+
+# The timer covers what the count does not reach while the queue stays busy:
+# here an `after 0` chain feeds a stanza every 20 ms for 400 ms (fewer than
+# 50), each callback re-arming the next, so the loop always has a timer due
+# and never reaches its idle callbacks -- the test's own `after idle` proves
+# it -- and the durable still comes, from the 200 ms timer.
+test client-durable-timer-under-a-busy-queue {with the event queue never empty and fewer than 50 stanzas the 200 ms timer says durable; the idle callback never ran} \
+    -setup [dict get $common -setup] \
+    -body {
+        set ::idleRan 0
+        after idle {set ::idleRan 1}
+        set ::pumpStart [clock milliseconds]
+        set ::pumpLast 0
+        set ::pumpFed 0
+        proc ::pump {} {
+            set now [clock milliseconds]
+            if {$now - $::pumpStart >= 400} {
+                set ::pumpDone [list $::idleRan $::pumpFed [c.conn get_durable_marks]]
+                return
+            }
+            if {$now - $::pumpLast >= 20} {
+                set ::pumpLast $now
+                c.conn feed [j presence -from u$::pumpFed@tg.example.org/tg]
+                incr ::pumpFed
+            }
+            after 0 ::pump
+        }
+        after 0 ::pump
+        vwait ::pumpDone
+        lassign $::pumpDone idle fed marks
+        list $idle [expr {$fed < 50}] [expr {[llength $marks] >= 1}] \
+            [expr {[llength $marks] && [lindex $marks 0] > 0 && [lindex $marks 0] < $fed}]
+    } -cleanup [concat [dict get $common -cleanup] {; rename ::pump {}; unset -nocomplain ::pumpDone ::idleRan}] \
+    -result {0 1 1 1}
+
 test client-close-publishes-disconnect {closing the account's connection is a <Disconnect> on the bus} \
     {*}$common \
     -body {

@@ -64,6 +64,19 @@ use crate::xmlstream::Framing;
 /// the queue grows until the process does.
 pub const MAX_UNACKED: usize = 5000;
 
+/// How long the `<r/>` behind a send waits for more sends to cover: one
+/// `<r/>` for whatever goes out within this much of the first stanza not yet
+/// asked about, so a burst of sends -- the caps queries after a roster's
+/// presences, a MAM page's receipts -- is not one `<r/>` (and one `<a/>`)
+/// per stanza. Short beside any `ack_timeout`, and the stanzas themselves
+/// go out at once: only the request waits.
+pub const R_DELAY: Duration = Duration::from_millis(100);
+
+/// How many stanzas sent without an `<r/>` have it sent at once, the
+/// window notwithstanding: a long burst is asked about as it goes, not only
+/// at its end, so the unacknowledged queue on both sides stays short.
+pub const R_BATCH: u32 = 50;
+
 /// The default [`Config::probe_grace`]: how long a probe `<r/>` waits for
 /// the server's `<a/>` before the connection is given up as dead. One
 /// second (LIVENESS.md §2.2): a live link answers a one-byte request well
@@ -280,8 +293,10 @@ struct Conn {
     ack_owed: bool,
     /// The `h` in the last `<a/>` we sent.
     last_acked: Option<u32>,
-    /// A stanza went out since the last `<r/>`.
-    sent_since_r: bool,
+    /// Stanzas went out since the last `<r/>`: when the first of them did,
+    /// and how many. The `<r/>` covering them goes out `R_DELAY` after the
+    /// first, or at once on the `R_BATCH`th (`r_due`).
+    unrequested: Option<(Instant, u32)>,
     /// An `<r/>` went out as a probe at this instant -- for a network
     /// change, a clock jump or the idle keepalive -- and no byte has come
     /// back yet; the probe grace after it the connection is dead.
@@ -331,7 +346,7 @@ impl Conn {
             r_pending: false,
             ack_owed: false,
             last_acked: None,
-            sent_since_r: false,
+            unrequested: None,
             probe: None,
             probe_failed: false,
             ping_id: None,
@@ -1224,6 +1239,8 @@ impl Session {
                 if c.ready && s.sm_enabled() && c.probe.is_none() {
                     me.log("verbose", format!("probe: <r/> sent, {}ms to answer", grace.as_millis()));
                     s.request_ack();
+                    // It asks about every stanza sent before it too.
+                    c.unrequested = None;
                     c.probe = Some(now);
                 }
             }
@@ -1459,9 +1476,11 @@ impl Session {
         self.pending.splice(0..0, replay);
         self.flush_pending(c)?;
         let Some(s) = c.stream.as_mut() else { return Ok(()) };
-        if c.sent_since_r && s.sm_enabled() {
+        // The replay is asked about at once, not after `R_DELAY`: it is
+        // what the server is to confirm before anything else.
+        if c.unrequested.is_some() && s.sm_enabled() {
             s.request_ack();
-            c.sent_since_r = false;
+            c.unrequested = None;
             c.ack_due.get_or_insert(self.now);
         }
         // XEP-0352 is per stream on the server's side, and a resumed
@@ -1516,7 +1535,8 @@ impl Session {
             return Ok(());
         }
         s.send(&el);
-        c.sent_since_r = true;
+        let (first, n) = c.unrequested.unwrap_or((self.now, 0));
+        c.unrequested = Some((first, n.saturating_add(1)));
         if s.sm_enabled() {
             // `seq` is the server's numbering, what its next `h` names; the
             // session's count of what it sent is the stream's total, which a
@@ -1594,10 +1614,11 @@ impl Session {
         if let Some(cfg) = self.config.clone() {
             let srtt = self.srtt;
             let expired = self.with_conn(|me, c| {
+                let r_due = r_due(c, now);
                 let Some(s) = c.stream.as_mut() else { return None };
-                if c.sent_since_r && s.sm_enabled() {
+                if s.sm_enabled() && r_due {
                     s.request_ack();
-                    c.sent_since_r = false;
+                    c.unrequested = None;
                     c.ack_due.get_or_insert(now);
                 }
                 // The idle keepalive: nothing read for `ping_interval` on a
@@ -1611,6 +1632,7 @@ impl Session {
                     let Some(s) = c.stream.as_mut() else { return None };
                     let what = if s.sm_enabled() {
                         s.request_ack();
+                        c.unrequested = None;
                         "<r/>"
                     } else {
                         me.pings += 1;
@@ -1727,6 +1749,9 @@ impl Session {
                 }
                 note(c.probe.map(|t0| t0 + probe_grace(cfg, self.srtt)));
                 note(c.ack_due.map(|t0| t0 + cfg.ack_timeout));
+                if s.sm_enabled() {
+                    note(c.unrequested.map(|(t0, _)| t0 + R_DELAY));
+                }
                 if keepalive_due(cfg, c) {
                     note(Some(c.last_read + cfg.ping_interval));
                 }
@@ -1802,6 +1827,12 @@ fn redirect_uri(to: &str, encrypted: bool) -> Result<Endpoint, String> {
         return Err("the URI has spaces or control characters in it".to_owned());
     }
     Ok(Endpoint::WebSocket { url: to.to_owned() })
+}
+
+/// Whether the `<r/>` for the stanzas sent since the last one is due: the
+/// first of them went out `R_DELAY` ago, or `R_BATCH` of them have.
+fn r_due(c: &Conn, now: Instant) -> bool {
+    c.unrequested.is_some_and(|(t0, n)| n >= R_BATCH || now.duration_since(t0) >= R_DELAY)
 }
 
 /// Whether the idle keepalive may run on this connection: ready, nothing
@@ -1994,7 +2025,16 @@ mod tests {
             let t0 = Instant::now();
             let mut s = Session::new(t0);
             s.configure(cfg);
-            Self { s, t0, wall: SystemTime::now(), now: Duration::ZERO, outs: Vec::new(), evs: Vec::new(), last_sleep: None }
+            let mut r = Self { s, t0, wall: SystemTime::now(), now: Duration::ZERO, outs: Vec::new(), evs: Vec::new(), last_sleep: None };
+            // The session's wall clock is the epoch until a tick says
+            // otherwise, so the first tick of a connection would read as a
+            // process that slept (`clock_jumped`) and probe: told once, up
+            // front, a tick is only the time passing.
+            let wall = r.wall;
+            r.feed(Input::Tick { wall });
+            r.outs.clear();
+            r.evs.clear();
+            r
         }
 
         fn now(&self) -> Instant {
@@ -2179,6 +2219,9 @@ mod tests {
         let m = out.iter().find(|(d, x, _)| *d == "out" && x.starts_with("<message")).expect("the message went out");
         assert!(wire.starts_with(&m.1), "shown as written: {} / {wire}", m.1);
         assert_eq!(m.2, m.1.len());
+        // Its <r/> follows the window (R_DELAY), and the console shows it too.
+        r.advance(R_DELAY);
+        let out = console(&mut r);
         assert!(out.iter().any(|(d, x, _)| *d == "out" && x == "<r xmlns='urn:xmpp:sm:3'/>"), "{out:?}");
 
         r.bytes("<message from='you@example.test/p' id='in1'><body>hi</body></message>");
@@ -2262,10 +2305,15 @@ mod tests {
         r.cmd(Command::Durable);
         assert_eq!(r.wire(), "<a xmlns='urn:xmpp:sm:3' h='1'/>");
 
-        // Outbound: the stanza, its <r/>, and the server's <a/> frees it.
+        // Outbound: the stanza at once, its <r/> once the window has passed
+        // (the window is the deadline meanwhile), and the server's <a/>
+        // frees it.
         r.cmd(Command::Send(message("m1")));
         let out = r.wire();
-        assert!(out.starts_with("<message") && out.ends_with("<r xmlns='urn:xmpp:sm:3'/>"), "{out}");
+        assert!(out.starts_with("<message") && !out.contains("<r "), "{out}");
+        assert_eq!(r.sleep(), Some(R_DELAY), "the <r/> is the deadline");
+        r.advance(R_DELAY);
+        assert_eq!(r.wire(), "<r xmlns='urn:xmpp:sm:3'/>");
         assert_eq!(r.s.status(r.now()).unacked, 1);
         r.bytes("<a xmlns='urn:xmpp:sm:3' h='1'/>");
         assert!(matches!(r.events().as_slice(), [Event::Acked(v)] if v.len() == 1));
@@ -2404,6 +2452,92 @@ mod tests {
         r.cmd(Command::Connect);
         r.login();
         assert!(r.wire().contains("<iq type='set' id='bind'>"), "a fresh bind, not a resume of sid-evil");
+    }
+
+    /// Sends within `R_DELAY` of the first one not yet asked about share one
+    /// `<r/>`, sent at the end of the window; the server's one `<a/>`
+    /// confirms them all, and the next send opens a new window.
+    #[test]
+    fn sends_within_the_window_share_one_r() {
+        let mut r = Rig::new(config());
+        r.cmd(Command::Connect);
+        r.ready_fresh("sid-1");
+        r.events();
+        let _ = r.wire();
+        let step = R_DELAY / 4;
+        for (i, id) in ["m1", "m2", "m3"].iter().enumerate() {
+            if i > 0 {
+                r.advance(step);
+            }
+            r.cmd(Command::Send(message(id)));
+        }
+        let out = r.wire();
+        assert_eq!(out.matches("<message").count(), 3, "{out}");
+        assert!(!out.contains("<r "), "no <r/> inside the window: {out}");
+        assert_eq!(r.sleep(), Some(R_DELAY - 2 * step), "the window of the first send is the deadline");
+        r.advance(R_DELAY - 2 * step - Duration::from_millis(1));
+        assert_eq!(r.wire(), "", "not a millisecond early");
+        r.advance(Duration::from_millis(1));
+        assert_eq!(r.wire(), "<r xmlns='urn:xmpp:sm:3'/>", "one <r/> for the three");
+        r.advance(R_DELAY);
+        assert_eq!(r.wire(), "", "and no second one");
+        r.bytes("<a xmlns='urn:xmpp:sm:3' h='3'/>");
+        assert!(matches!(r.events().as_slice(), [Event::Acked(v)] if v.len() == 3));
+        assert_eq!(r.s.status(r.now()).unacked, 0);
+
+        r.cmd(Command::Send(message("m4")));
+        assert!(!r.wire().contains("<r "));
+        r.advance(R_DELAY);
+        assert_eq!(r.wire(), "<r xmlns='urn:xmpp:sm:3'/>", "a new window for the next send");
+    }
+
+    /// The `R_BATCH`th stanza without an `<r/>` is asked about at once: a
+    /// long burst is acknowledged as it goes.
+    #[test]
+    fn the_r_batch_th_send_asks_at_once() {
+        let mut r = Rig::new(config());
+        r.cmd(Command::Connect);
+        r.ready_fresh("sid-1");
+        r.events();
+        let _ = r.wire();
+        for i in 1..R_BATCH {
+            r.cmd(Command::Send(message(&format!("m{i}"))));
+        }
+        assert!(!r.wire().contains("<r "), "{} sends, no <r/> yet", R_BATCH - 1);
+        r.cmd(Command::Send(message("last")));
+        let out = r.wire();
+        assert!(out.starts_with("<message") && out.ends_with("<r xmlns='urn:xmpp:sm:3'/>"), "{out}");
+        assert_eq!(out.matches("<r ").count(), 1);
+        // Covered: the window that was running asks for nothing more.
+        r.advance(R_DELAY);
+        assert_eq!(r.wire(), "");
+        // A hundred and twenty at once: two <r/>s as they go, the last
+        // twenty after the window.
+        for i in 0..120 {
+            r.cmd(Command::Send(message(&format!("b{i}"))));
+        }
+        assert_eq!(r.wire().matches("<r ").count(), 2);
+        r.advance(R_DELAY);
+        assert_eq!(r.wire(), "<r xmlns='urn:xmpp:sm:3'/>");
+    }
+
+    /// A probe `<r/>` asks about what went out before it too: no second
+    /// `<r/>` when the window ends.
+    #[test]
+    fn a_probe_covers_the_sends_before_it() {
+        let mut r = Rig::new(config());
+        r.cmd(Command::Connect);
+        r.ready_fresh("sid-1");
+        r.events();
+        let _ = r.wire();
+        r.cmd(Command::Send(message("m1")));
+        let _ = r.wire();
+        assert!(r.cmd(Command::NetworkChanged));
+        assert_eq!(r.wire(), "<r xmlns='urn:xmpp:sm:3'/>");
+        r.bytes("<a xmlns='urn:xmpp:sm:3' h='1'/>");
+        assert!(matches!(r.notable().as_slice(), [Event::Acked(v)] if v.len() == 1));
+        r.advance(R_DELAY);
+        assert_eq!(r.wire(), "", "nothing left to ask about");
     }
 
     #[test]

@@ -22,13 +22,24 @@
  * the frames cross as text, converted to and from UTF-8 at the boundary.
  *
  * Delivery. With -command, the core's notify (which may run on a transport
- * thread) queues a Tcl_Event to the interpreter's
- * thread -- Tcl_ThreadQueueEvent + Tcl_ThreadAlert, the pattern the removed C tackyhttp used,
- * through the same mutex-guarded id table, so a handle destroyed while a
- * wakeup is in flight is simply not found -- and the event proc drains
- * tacky_core_poll there, calling   {*}PREFIX HANDLE FRAME   for each frame,
- * a batch of 16 at a time with the rest queued behind whatever else is
- * waiting. Without -command nothing is delivered and the script polls.
+ * thread) marks the handle as having frames and alerts the interpreter's
+ * thread (Tcl_ThreadAlert), through a mutex-guarded id table, so a handle
+ * destroyed while a wakeup is in flight is simply not found. Each handle is
+ * an event source of that thread: its check proc turns the mark into a
+ * Tcl_Event, and the event proc drains tacky_core_poll there, calling
+ *   {*}PREFIX HANDLE FRAME   for each frame, a batch of 16 at a time.
+ * A batch that stops short marks the handle again instead of queueing the
+ * next event itself: the next batch is queued by the check proc, which Tcl
+ * runs only once the queue is empty, after the notifier's poll -- so the
+ * timer handlers that came due and the file events that came in meanwhile
+ * are queued ahead of it and served between two batches. An event that
+ * queued its successor at the tail starved them for as long as frames kept
+ * coming (Tcl_DoOneEvent services a queued event before it asks any event
+ * source), which held an `after` timer -- taco's durable fallback, a
+ * browser host's store sync -- and an in-process peer's socket until the
+ * whole flood was in. Idle callbacks still wait for the backlog: an event
+ * is pending whenever frames are. Without -command nothing is delivered and
+ * the script polls.
  *
  * `durable` is the ack contract of docs/LOCALSTORE.md §4: the core defers
  * the <a/> for every inbound stanza the host has reported `handled` until
@@ -86,7 +97,8 @@ typedef struct tc_handle {
     Tcl_Obj *command;          /* prefix, or NULL */
     Tcl_Obj *name;
     uintptr_t id;
-    int wake_pending;          /* guarded by g_mutex */
+    int wake_pending;          /* a DeliverFrames event is queued; g_mutex */
+    int more;                  /* frames may be waiting; g_mutex */
     struct tc_handle *next;
 } tc_handle;
 
@@ -132,21 +144,53 @@ typedef struct {
 
 static int DeliverFrames(Tcl_Event *evPtr, int flags);
 
-static void
-queue_wakeup_locked(tc_handle *h, int alert)
+/* Whether the check proc has an event to queue for h. */
+static int
+wake_due_locked(tc_handle *h)
 {
-    tc_event *e;
-    if (h->wake_pending || h->command == NULL) return;
-    h->wake_pending = 1;
-    e = (tc_event *) Tcl_Alloc(sizeof *e);
-    e->ev.proc = DeliverFrames;
-    e->ev.nextPtr = NULL;
-    e->id = h->id;
-    Tcl_ThreadQueueEvent(h->thread, &e->ev, TCL_QUEUE_TAIL);
-    if (alert) Tcl_ThreadAlert(h->thread);
+    return h->more && !h->wake_pending && h->command != NULL;
 }
 
-/* The notify. Any thread. Nothing but a wakeup. */
+/* The event source's setup proc, on the handle's thread: frames waiting
+ * mean the notifier must not block. File events only, as DeliverFrames. */
+static void
+SourceSetup(void *cd, int flags)
+{
+    static const Tcl_Time zero = {0, 0};
+    tc_handle *h;
+    int due;
+    if (!(flags & TCL_FILE_EVENTS)) return;
+    Tcl_MutexLock(&g_mutex);
+    h = find_locked((uintptr_t) cd);
+    due = h && wake_due_locked(h);
+    Tcl_MutexUnlock(&g_mutex);
+    if (due) Tcl_SetMaxBlockTime(&zero);
+}
+
+/* The check proc: queue the delivery the mark asks for, behind whatever
+ * the other sources have just queued. */
+static void
+SourceCheck(void *cd, int flags)
+{
+    tc_handle *h;
+    tc_event *e;
+    if (!(flags & TCL_FILE_EVENTS)) return;
+    Tcl_MutexLock(&g_mutex);
+    h = find_locked((uintptr_t) cd);
+    if (h && wake_due_locked(h)) {
+        h->more = 0;
+        h->wake_pending = 1;
+        e = (tc_event *) Tcl_Alloc(sizeof *e);
+        e->ev.proc = DeliverFrames;
+        e->ev.nextPtr = NULL;
+        e->id = h->id;
+        Tcl_QueueEvent(&e->ev, TCL_QUEUE_TAIL);
+    }
+    Tcl_MutexUnlock(&g_mutex);
+}
+
+/* The notify. Any thread. Nothing but a wakeup: the mark, and the alert
+ * that has the thread's notifier return and run the check procs. */
 static void
 tc_notify(void *ud)
 {
@@ -154,7 +198,10 @@ tc_notify(void *ud)
     tc_handle *h;
     Tcl_MutexLock(&g_mutex);
     h = find_locked(id);
-    if (h) queue_wakeup_locked(h, 1);
+    if (h && h->command != NULL) {
+        h->more = 1;
+        Tcl_ThreadAlert(h->thread);
+    }
     Tcl_MutexUnlock(&g_mutex);
 }
 
@@ -181,6 +228,9 @@ handle_free(void *p)
     /* Out of the table first: a notify from here on finds nothing. Then the
      * core, whose destroy waits for a notify already running. */
     table_remove(h);
+    /* A no-op on another thread than the one that opened it; the source
+     * left behind finds no handle by its id and does nothing. */
+    Tcl_DeleteEventSource(SourceSetup, SourceCheck, (void *) h->id);
     tacky_core_destroy(h->c);
     if (h->command) Tcl_DecrRefCount(h->command);
     Tcl_DecrRefCount(h->name);
@@ -242,7 +292,7 @@ DeliverFrames(Tcl_Event *evPtr, int flags)
         h->wake_pending = 0;
         interp = h->interp;
         c = h->c;
-        /* Never NULL: queue_wakeup_locked queues nothing for a handle
+        /* Never NULL: SourceCheck queues nothing for a handle
          * without a command, and a handle's command is fixed at open. */
         command = h->command;
         name = h->name;
@@ -264,7 +314,9 @@ DeliverFrames(Tcl_Event *evPtr, int flags)
         Tcl_MutexLock(&g_mutex);
         h = find_locked(id);
         if (h && delivered >= TC_DELIVER_BATCH) {
-            queue_wakeup_locked(h, 0);
+            /* The rest after the other sources have had a turn: see the
+             * header. */
+            h->more = 1;
             Tcl_MutexUnlock(&g_mutex);
             break;
         }
@@ -328,11 +380,13 @@ OpenCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     h->command = command;
     if (command) Tcl_IncrRefCount(command);
     table_add(h);
+    Tcl_CreateEventSource(SourceSetup, SourceCheck, (void *) h->id);
 
     h->c = tacky_core_open(tc_notify, (void *) h->id);
     if (h->c == NULL) {
         int rc = tc_fail(interp, TACKY_CORE_E_PANIC);
         table_remove(h);
+        Tcl_DeleteEventSource(SourceSetup, SourceCheck, (void *) h->id);
         if (command) Tcl_DecrRefCount(command);
         Tcl_Free((char *) h);
         return rc;
