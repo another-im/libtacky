@@ -289,28 +289,30 @@ snit::type taco_chatlist {
 
     # The unified entry for one chat JID, or "" if it belongs to no source
     # and has no chat history.
+    # The source is looked up first, and the unread tally, the pins and
+    # the closed chats only for a chat that has a row: a presence from a
+    # stranger costs the tail's lookup and no more.
     method EntryFor {chatJid} {
         set bare [regsub {\?join$} $chatJid {}]
         set isRoom [expr {$bare ne $chatJid}]
-        set tally [$client message messagestore unreadTally $chatJid]
         set tail [$client message messagestore lastMessage $chatJid]
-        set pins [$self Pins]
-        set closed [$self Closed]
         if {$isRoom} {
-            set bm [$self BookmarkEntry $bare]
-            if {$bm ne ""} {
-                return [$self MakeEntry $chatJid bookmarks $bm $tail $tally $pins $closed]
-            }
+            set source bookmarks
+            set base [$self BookmarkEntry $bare]
         } else {
-            set r [$self RosterEntry $bare]
-            if {$r ne ""} {
-                return [$self MakeEntry $chatJid roster $r $tail $tally $pins $closed]
+            set source roster
+            set base [$self RosterEntry $bare]
+        }
+        if {$base eq ""} {
+            if {$tail eq "" && !($isRoom && [$client muc Subscribed $bare])} {
+                return ""
             }
+            set source free
+            set base {}
         }
-        if {$tail ne "" || ($isRoom && [$client muc Subscribed $bare])} {
-            return [$self MakeEntry $chatJid free {} $tail $tally $pins $closed]
-        }
-        return ""
+        set tally [$client message messagestore unreadTally $chatJid]
+        return [$self MakeEntry $chatJid $source $base $tail $tally \
+            [$self Pins] [$self Closed]]
     }
 
     # tail is the chat's newest message dict, or "" for a chat with no history;
@@ -393,11 +395,13 @@ snit::type taco_chatlist {
 
     # -- source lookups -------------------------------------------------
 
+    # By the roster table's key: this runs on every presence change that
+    # moved a row's dot, and a walk of the whole roster here made a login
+    # flood cost stanzas times contacts.
     method RosterEntry {bare} {
-        foreach item [$client roster get] {
-            if {[dict get $item jid] eq $bare} { return $item }
-        }
-        return ""
+        set item [$client roster itemOf $bare]
+        if {$item eq "" || [dict get $item jid] ne $bare} { return "" }
+        return $item
     }
 
     method BookmarkEntry {bare} {
@@ -533,7 +537,13 @@ snit::type taco_chatlist {
         set shown [list "" 0]
         if {[info exists Shown($bare)]} { set shown $Shown($bare) }
         set now [list [$self ShowOf $bare] [$client presence idle -jid $bare]]
-        if {[$client caps callable $bare] == $was && $now eq $shown} return
+        set callable [$client caps callable $bare]
+        if {$callable == $was && $now eq $shown} return
+        # Kept for a JID that turns out to be no chat as well, so a
+        # stranger's next presence with the same show is not looked up
+        # again; a row built for it later (MakeEntry) writes its own.
+        set Callable($bare) $callable
+        set Shown($bare) $now
         $self EmitIfChat $bare
     }
 

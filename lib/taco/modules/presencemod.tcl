@@ -18,6 +18,10 @@
 #     -show $show -status $text   (the best resource's, or offline/"")
 #     -idle_since $us             (the contact's idle time across their
 #                                  resources, 0 for none; `idle`)
+#   Coalesced under a flood: past 32 changes in 400 ms, a JID's further
+#   changes go out as one <Changed> with its state at the time, 400 ms
+#   later (up to 2 s while the flood lasts). `get` and `resources` are
+#   current all along; the event may lag them, never contradict them.
 # tacky listen presence <Own> -acc $jid $command
 #   -show $show -status $text -priority $n -idle_since $us
 #                                            (our own presence was set)
@@ -61,6 +65,23 @@ if 0 {
         <Changed> -action clear                   - all presence wiped on disconnect
         <Changed> -jid <bare-jid> -show -status   - presence changed for a specific JID
         <Own> -show -status -priority             - our own presence was set
+
+    Coalescing <Changed> -jid: a transport (telegabber) logs in with its
+    whole roster flapping, 10,000 presences and more, and a <Changed> per
+    stanza was a frame to the host and a chat list row rebuilt per stanza.
+    While the changes are few they go out as they happen, which is what an
+    open chat's header wants; past BurstMax of them inside BurstWindowMs
+    (counted over every JID, so one contact flapping fast counts as a
+    flood too) the changed JIDs are only noted, and a timer says each of
+    them once with the state it then has: a contact that flapped twenty
+    times in the window is one event. A flood that goes on past the flush
+    is coalesced again, the flush's delay doubling up to FlushMaxMs, and
+    it falls back to as-it-happens once a flush finds fewer than BurstMax
+    changes folded. A timer and not `after idle`: the event queue is
+    never empty during a flood. Presence itself (`get`, `resources`,
+    `is_online`) is never deferred, only the word that it moved, and a
+    disconnect drops whatever was still to be said: its `-action clear`
+    covers every JID.
 }
 
 snit::type taco_presence {
@@ -120,19 +141,98 @@ snit::type taco_presence {
     }
 
     destructor {
+        after cancel $FlushTimer
         catch {$client bus unsubscribe $self}
     }
 
     method OnDisconnect {args} {
         array unset Presence *
+        $self DropPending
         $client emit presence <Changed> -action clear
     }
 
     method OnCapsResolved {args} {
         set bareJid [jid norm [jid bare [dict get $args -jid]]]
         if {[info exists Presence($bareJid)]} {
-            $self EmitChanged $bareJid
+            $self Changed $bareJid
         }
+    }
+
+    # -- coalescing <Changed> (see the header) ------------------------------
+
+    # As they happen while there are at most BurstMax in BurstWindowMs.
+    typevariable BurstMax 32
+    typevariable BurstWindowMs 400
+    # A noted JID is said this long after the burst overflowed, the delay
+    # doubling while the flood goes on, to at most FlushMaxMs.
+    typevariable FlushMaxMs 2000
+
+    # The current window: when it began and the changes said in it.
+    variable BurstStart 0
+    variable BurstCount 0
+    # The JIDs whose change is still to be said (a dict, kept in arrival
+    # order), the timer that says them, its delay, and how many changes
+    # were folded into them since the last flush.
+    variable Pending {}
+    variable FlushTimer ""
+    variable FlushDelay 400
+    variable Folded 0
+
+    # A JID's presence moved: say so now, or note it for the flush.
+    method Changed {bareJid} {
+        if {$FlushTimer eq ""} {
+            set now [clock milliseconds]
+            if {$now - $BurstStart >= $BurstWindowMs} {
+                set BurstStart $now
+                set BurstCount 0
+            }
+            if {$BurstCount < $BurstMax} {
+                incr BurstCount
+                $self EmitChanged $bareJid
+                return
+            }
+            set FlushTimer [after $FlushDelay [mymethod FlushChanged]]
+        }
+        dict set Pending $bareJid 1
+        incr Folded
+    }
+
+    # The timer: one <Changed> per noted JID, with its state now. When as
+    # many changes were folded as make a burst, the flood is still on and
+    # the next ones are noted at once, for a flush twice as far off.
+    method FlushChanged {} {
+        set FlushTimer ""
+        set jids [dict keys $Pending]
+        set Pending {}
+        if {$Folded >= $BurstMax} {
+            set FlushDelay [expr {min($FlushDelay * 2, $FlushMaxMs)}]
+            set FlushTimer [after $FlushDelay [mymethod FlushChanged]]
+        } else {
+            set FlushDelay $BurstWindowMs
+            set BurstStart [clock milliseconds]
+            set BurstCount 0
+        }
+        set Folded 0
+        foreach bareJid $jids {
+            if {[catch {$self EmitChanged $bareJid} err]} {
+                jlog error "presence: <Changed> for $bareJid failed: $err"
+            }
+        }
+    }
+
+    # How many JIDs have a change still to be said (tests, diagnostics).
+    method pendingChanged {} {
+        dict size $Pending
+    }
+
+    method DropPending {} {
+        after cancel $FlushTimer
+        set FlushTimer ""
+        set Pending {}
+        set Folded 0
+        set FlushDelay $BurstWindowMs
+        set BurstStart 0
+        set BurstCount 0
     }
 
     # <Changed> carries the best resource's show and status beside the JID,
@@ -451,6 +551,6 @@ snit::type taco_presence {
             }
         }
 
-        $self EmitChanged $bare
+        $self Changed $bare
     }
 }
