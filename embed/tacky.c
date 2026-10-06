@@ -29,8 +29,6 @@
  * bundled tree resolves `package require` through `load {} <Name>`. */
 extern int Sqlite3_Init(Tcl_Interp *);
 extern int Tackykeyring_Init(Tcl_Interp *);
-extern int Tackyxml_Init(Tcl_Interp *);
-extern int Tackytls_Init(Tcl_Interp *);
 extern int Tackycore_Init(Tcl_Interp *);
 extern int Tackyomemo_Init(Tcl_Interp *);
 extern int Tclcrypto_Init(Tcl_Interp *);
@@ -262,10 +260,9 @@ static int BackendInit(tacky *c) {
      * keyring binding: the store is Tcl's since 2026-09-29 (LOCALSTORE.md). */
     Tcl_StaticLibrary(NULL, "Sqlite3",   Sqlite3_Init,   NULL);
     Tcl_StaticLibrary(NULL, "Tackykeyring", Tackykeyring_Init, NULL);
-    Tcl_StaticLibrary(NULL, "Tackyxml",  Tackyxml_Init,  NULL);
-    /* TLS as a stacked channel: what lib/tackyhttp (Tcl, the builtin
-     * transfer backend's client) loads at its first https request. */
-    Tcl_StaticLibrary(NULL, "Tackytls",  Tackytls_Init,  NULL);
+    /* The binding of tacky-core: `tackycore`, `tackyxml` and `tackytls`
+     * (TLS as a stacked channel, what lib/tackyhttp loads at its first
+     * https request) from one Init. */
     Tcl_StaticLibrary(NULL, "Tackycore", Tackycore_Init, NULL);
     Tcl_StaticLibrary(NULL, "Tackyomemo",   Tackyomemo_Init,   NULL);
     Tcl_StaticLibrary(NULL, "Tclcrypto", Tclcrypto_Init, NULL);

@@ -15,7 +15,7 @@ namespace eval ::jab {}
 # rather than the stanza itself: an OMEMO SCE envelope out of a decrypted
 # payload, and a bookmark's <extensions/> blob kept verbatim for another
 # client. The envelope goes through `tacky::xml::parse` / `tacky::xml::write`
-# now (the tackyxml extension, ext/tackyxml), over the same minidom the wire uses; the bookmark keeps the node it
+# now (the tackyxml package, ext/tackycore), over the same minidom the wire uses; the bookmark keeps the node it
 # arrived as, because a row is a Tcl value already. With those gone the reader,
 # the serialiser, `xesc`, `xname` and the tdom dependency went too.
 #

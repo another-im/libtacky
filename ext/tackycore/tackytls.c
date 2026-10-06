@@ -1,6 +1,6 @@
 /*
- * tackytls.c - Tcl 9 extension: TLS as a stacked channel, over tacky-core's
- * sans-io rustls object (tacky_tls_*, src/ffi/tls.rs). The transport under
+ * tackytls.c - the `tackytls` package of the tackycore extension: TLS as a
+ * stacked channel, over tacky-core's sans-io rustls object (tacky_tls_*, src/ffi/tls.rs). The transport under
  * the transfers' HTTP client (lib/tackyhttp, in Tcl over a plain socket,
  * HTTP-TCL.md §2): the XMPP connection's own roots and anchors, from Tcl.
  *
@@ -61,7 +61,8 @@
  * right after one must still send it), then the whole stack closes.
  * Half-closes are refused (EINVAL), as `zlib push` refuses them.
  *
- * Built with -DUSE_TCL_STUBS against the Tcl 9 stub library (ROBOTS.md §7.1).
+ * Its own extension until 2026-10-07; now one of the three packages
+ * Tackycore_Init provides (tackycore.c).
  */
 #include <errno.h>
 #include <stdint.h>
@@ -74,7 +75,7 @@
 
 #include "another_tcl.h"
 #include "atcl_json.h"
-#include "tackytls.h"
+#include "tackycore.h"
 
 #define PKG "tackytls"
 #define PKG_VERSION "0.1"
@@ -915,16 +916,9 @@ StatusCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     return TCL_OK;
 }
 
-#ifdef _WIN32
-#define TACKYTLS_EXPORT __declspec(dllexport)
-#else
-#define TACKYTLS_EXPORT __attribute__((visibility("default")))
-#endif
-
-TACKYTLS_EXPORT int
-Tackytls_Init(Tcl_Interp *interp)
+int
+tackytls_init(Tcl_Interp *interp)
 {
-    ATCL_INIT_STUBS(interp, "9.0");
     Tcl_CreateObjCommand2(interp, "::tacky::tls::import",    ImportCmd,    NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::tls::socket",    SocketCmd,    NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::tls::handshake", HandshakeCmd, NULL, NULL);

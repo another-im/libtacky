@@ -39,7 +39,7 @@ library and collide when linked into one binary.
   `_info` / `_close` / `_eof` / `_free` / `_destroy`, one
   `rustls::ClientConnection` per handle over the session crate's
   `tls_config`, no socket: the host moves the bytes. It is the TLS under the
-  Tcl channel `tacky::tls` (ext/tackytls), which the transfers' HTTP client
+  Tcl channel `tacky::tls` (ext/tackycore), which the transfers' HTTP client
   (lib/tackyhttp, Tcl) stacks on its socket for https. The crate's own HTTP
   client (`axh_*`, src/http.rs) went on 2026-09-29 (HTTP-TCL.md §4).
 - **No crypto.** The stateless routines the crate carried until 2026-09-29
@@ -92,7 +92,7 @@ and byte layouts: the method table, the tree; the `host` module the frames.
 
 `cargo build -p tacky-core` produces `libtacky_core.{a,so}`. A
 host links the static archive (as `libtacky.a` does) or the shared object
-(as the `tackykeyring`, `tackyxml`, `tackytls` and `tackycore` Tcl extensions do, sharing one copy).
+(as the `tackykeyring` and `tackycore` Tcl extensions do, sharing one copy).
 Pure Rust throughout: no C library is linked, and the same crate builds
 for the browser worker.
 

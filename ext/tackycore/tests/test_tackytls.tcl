@@ -1,4 +1,4 @@
-# Test of the tackytls extension under tclsh 9: TLS as a stacked channel
+# Test of the tackytls package under tclsh 9: TLS as a stacked channel
 # (tacky::tls::import/socket/handshake/status, HTTP-TCL.md §2) over
 # tacky-core's sans-io rustls object. Plain asserts like the sibling suites.
 #
@@ -8,8 +8,8 @@
 # -cafile. The plain-TCP peers (one that hangs up, one that answers
 # garbage) run in this interpreter's event loop.
 #
-# Usage: tclsh9.0 test_tackytls.tcl /path/to/_build/ext/tackytls /path/to/tls-test-server ?/path/to/_build/ext/tackykeyring?
-#   The tackykeyring directory defaults to the sibling of the tackytls one;
+# Usage: tclsh9.0 test_tackytls.tcl /path/to/_build/ext/tackycore /path/to/tls-test-server ?/path/to/_build/ext/tackykeyring?
+#   The tackykeyring directory defaults to the sibling of the tackycore one;
 #   the shared Rust library lives there.
 set extdir [file normalize [lindex $argv 0]]
 set server [file normalize [lindex $argv 1]]

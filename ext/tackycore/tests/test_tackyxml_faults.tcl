@@ -1,11 +1,11 @@
-# The tackyxml extension's answers to what no XML or node can make the FFI
+# The tackyxml package's answers to what no XML or node can make the FFI
 # say: every code of axs_parse_element mapped to its name -- PANIC (a Rust
 # panic caught at the boundary), the two the HTTP client used to answer and
 # that stay reserved (CLOSED, IO), and one this file does not know (OTHER).
 # Run under ext/common/tests/fault_shim.c, which answers a call named in
-# ::env(TACKY_FAULT) without calling the library (deps.mk test-tackyxml):
+# ::env(TACKY_FAULT) without calling the library (deps.mk test-tackycore):
 #
-#   LD_PRELOAD=libtackyfault.so tclsh9.0 test_tackyxml_faults.tcl /path/to/_build/ext/tackyxml
+#   LD_PRELOAD=libtackyfault.so tclsh9.0 test_tackyxml_faults.tcl /path/to/_build/ext/tackycore
 set extdir [file normalize [lindex $argv 0]]
 lappend auto_path $extdir
 package require tackyxml

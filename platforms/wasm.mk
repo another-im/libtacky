@@ -14,7 +14,8 @@
 #   WASM_OUT/lib/libtcl9.0.a        Tcl 9 for wasm32-unknown-emscripten, static,
 #                                   no loading (tcl.mk's pinned tarball)
 #   WASM_OUT/lib/libtacky-wasm.a    our C, as static packages without stubs:
-#                                   tackykeyring, tackyxml, tackycore,
+#                                   tackykeyring, tackycore (with tackyxml;
+#                                   no tackytls, the core here has no TLS),
 #                                   tackyomemo with tacky-omemo and its
 #                                   protobuf-c runtime, tclcrypto, the
 #                                   sqlite3 package
@@ -156,7 +157,7 @@ SQLITE_CFLAGS := -DSQLITE_TEMP_STORE=2 -DSQLITE_THREADSAFE=0 -DSQLITE_DQS=0 -DSQ
 # libtcl9.0.a provides.
 EMFLAGS  := -O2 -fexceptions -sUSE_ZLIB=1
 INCLUDES := -I$(TCL_SRC)/generic -I$(TCL_SRC)/unix -I$(TCL_OBJ) -I$(NOTIFY)
-EXT_INCLUDES := -I$(EXT_COMMON) -I$(EXT)/tackykeyring -I$(EXT)/tackyxml -I$(EXT)/tackycore
+EXT_INCLUDES := -I$(EXT_COMMON) -I$(EXT)/tackykeyring -I$(EXT)/tackycore
 
 PKG_OBJS := $(OBJ)/tackykeyring.o $(OBJ)/tackyxml.o $(OBJ)/tackycore.o $(OBJ)/tackyomemo.o \
             $(OBJ)/tclcrypto.o $(OBJ)/sqlite3.o $(OBJ)/tclsqlite.o \
@@ -326,16 +327,14 @@ $(OBJ)/tackykeyring.o: $(EXT)/tackykeyring/tackykeyring.c $(EXT)/tackykeyring/ta
 	mkdir -p $(@D)
 	$(EMCC) $(EMFLAGS) $(INCLUDES) $(EXT_INCLUDES) -c $< -o $@
 
-$(OBJ)/tackyxml.o: $(EXT)/tackyxml/tackyxml.c $(EXT)/tackyxml/tackyxml.h $(EXT_COMMON)/atcl_json.h \
-                   $(EXT_COMMON)/another_tcl.h $(FFI)/include/tacky_ffi.h $(TCL_LIB) | $(EM_READY)
+# ext/tackycore without tackytls.c: the browser's core is built without
+# `net` and has no tacky_tls_*, so TACKY_WITHOUT_TLS keeps Tackycore_Init
+# from providing the package.
+$(OBJ)/tackycore.o $(OBJ)/tackyxml.o: $(OBJ)/%.o: $(EXT)/tackycore/%.c $(EXT)/tackycore/tackycore.h \
+        $(EXT_COMMON)/atcl_json.h $(EXT_COMMON)/another_tcl.h $(FFI)/include/tacky_core.h \
+        $(FFI)/include/tacky_ffi.h $(TCL_LIB) | $(EM_READY)
 	mkdir -p $(@D)
-	$(EMCC) $(EMFLAGS) $(INCLUDES) $(EXT_INCLUDES) -c $< -o $@
-
-$(OBJ)/tackycore.o: $(EXT)/tackycore/tackycore.c $(EXT)/tackycore/tackycore.h $(EXT_COMMON)/atcl_json.h \
-                    $(EXT_COMMON)/another_tcl.h $(FFI)/include/tacky_core.h $(FFI)/include/tacky_ffi.h \
-                    $(TCL_LIB) | $(EM_READY)
-	mkdir -p $(@D)
-	$(EMCC) $(EMFLAGS) $(INCLUDES) $(EXT_INCLUDES) -c $< -o $@
+	$(EMCC) $(EMFLAGS) -DTACKY_WITHOUT_TLS $(INCLUDES) $(EXT_INCLUDES) -c $< -o $@
 
 $(OBJ)/tclemnotify.o: $(NOTIFY)/tclemnotify.c $(NOTIFY)/tclemnotify.h $(TCL_LIB) | $(EM_READY)
 	mkdir -p $(@D)

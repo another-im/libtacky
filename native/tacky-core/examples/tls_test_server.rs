@@ -1,5 +1,5 @@
 //! A small HTTPS server for the Tcl suites of `tacky::tls` and `tacky::http`
-//! (ext/tackytls/tests, tests/taco/test_tackyhttp.tcl; HTTP-TCL.md §2):
+//! (ext/tackycore/tests, tests/taco/test_tackyhttp.tcl; HTTP-TCL.md §2):
 //! HTTP/1.1 over the same rustls the client links, with a certificate made
 //! at start by rcgen and written as PEM for the client's `-cafile`. Not
 //! shipped anywhere; an example rather than a binary so that rcgen stays a

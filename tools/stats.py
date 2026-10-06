@@ -299,7 +299,7 @@ def loc_markdown(root):
 # belongs to the first component one of whose prefixes it starts with, and
 # its test lines with it: native/tacky-xmpp/tests/, ext/sqlite3/tests/,
 # native/tacky-omemo/tests/, a Rust #[cfg(test)] module. A lib/<pkg>/ that only
-# loads a component's extension (lib/tackytls, lib/tclcrypto, ...) is that
+# loads a component's extension (lib/tackycore, lib/tclcrypto, ...) is that
 # component's. The component cell is also the key the last coverage figures
 # are read back by (readme()).
 COMPONENTS = [
@@ -312,9 +312,9 @@ COMPONENTS = [
     ('`lib/tackystorage`, `ext/sqlite3`', 'Tcl, C',
      'the store: SQLCipher through the `sqlite3` package',
      ('lib/tackystorage/', 'lib/sqlite3/', 'ext/sqlite3/')),
-    ('`lib/tackyhttp`, `ext/tackytls`', 'Tcl, C',
+    ('`lib/tackyhttp`', 'Tcl',
      "HTTP/1.1 over libtacky's TLS channel",
-     ('lib/tackyhttp/', 'lib/tackytls/', 'ext/tackytls/')),
+     ('lib/tackyhttp/',)),
     ('`lib/jid`, `lib/xmppnode`, `lib/lenpipe`, `lib/libtacky`', 'Tcl',
      'JIDs (RFC 7622), the stanza node, length-prefixed framing, the boot procedures a host calls',
      ('lib/jid/', 'lib/xmppnode/', 'lib/lenpipe/', 'lib/libtacky/')),
@@ -324,10 +324,11 @@ COMPONENTS = [
      "(`rtc/gen.tcl` writes most of it from its header), `another_rtc::audio` and `another_rtc::video` "
      "over rtc-ma and rtc-mv, the Tk viewer `another_rtc::view`; another-rtc's own ext/ until its v0.2",
      ('ext/another_rtc/',)),
-    ('`ext/tackycore`, `ext/tackykeyring`, `ext/tackyxml`', 'C, Tcl',
-     'the Tcl bindings of tacky-core and tacky-keyring, the XML boundary, and the JSON helpers they share',
-     # after ext/sqlite3 and ext/tackytls above: ext/common and the three
-     ('ext/', 'lib/tackycore/', 'lib/tackykeyring/', 'lib/tackyxml/')),
+    ('`ext/tackycore`, `ext/tackykeyring`', 'C, Tcl',
+     'the Tcl bindings of tacky-core (the core, the XML boundary, the TLS channel) and tacky-keyring, '
+     'and the JSON helpers they share',
+     # after ext/sqlite3 and ext/another_rtc above: ext/common and the two
+     ('ext/', 'lib/tackycore/', 'lib/tackykeyring/')),
     ('`ext/tclcrypto`, `ext/tclemnotify`', 'C',
      "the push envelope, the browser's event notifier",
      ('ext/tclcrypto/', 'ext/tclemnotify/', 'lib/tclcrypto/')),
@@ -369,11 +370,11 @@ REST = ('everything else', 'Tcl, Python, sh, make',
 TEST_RULES = [
     (r'^tests/taco/test_tackywire', '`lib/tackywire`'),
     (r'^tests/(taco|tcl)/test_tackystorage', '`lib/tackystorage`, `ext/sqlite3`'),
-    (r'^tests/taco/test_tackyhttp', '`lib/tackyhttp`, `ext/tackytls`'),
+    (r'^tests/taco/test_tackyhttp', '`lib/tackyhttp`'),
     (r'^tests/taco/(test_media_|media_conformance|mock_media|mock_rtc)', '`native/tacky-media`'),
     (r'^tests/taco/test_(jid|lenpipe|xmppnode|libtacky_init)\.tcl$|^tests/tcl/test_libtacky\.tcl$',
      '`lib/jid`, `lib/xmppnode`, `lib/lenpipe`, `lib/libtacky`'),
-    (r'^tests/tcl/test_profile_lock\.tcl$', '`ext/tackycore`, `ext/tackykeyring`, `ext/tackyxml`'),
+    (r'^tests/tcl/test_profile_lock\.tcl$', '`ext/tackycore`, `ext/tackykeyring`'),
     (r'^tests/embed_host\.c$', '`embed/`'),
     (r'^tests/(taco|taco_integration|tcl)/', '`lib/taco`'),
 ]

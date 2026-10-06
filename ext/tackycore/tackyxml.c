@@ -1,5 +1,6 @@
 /*
- * tackyxml.c - Tcl 9 extension: the XML boundary of tacky-core.
+ * tackyxml.c - the `tackyxml` package of the tackycore extension: the XML
+ * boundary of tacky-core.
  *
  *   tacky::xml::parse TEXT     -> node   XML a stanza carries (an OMEMO SCE
  *                                        envelope, a bookmark's extension
@@ -17,7 +18,8 @@
  * Errors raise with -errorcode {ATCL tackyxml <code> <NAME>}: ARG, CLOSED,
  * IO, PANIC.
  *
- * Built with -DUSE_TCL_STUBS against the Tcl 9 stub library (ROBOTS.md §7.1).
+ * Its own extension until 2026-10-07; now one of the three packages
+ * Tackycore_Init provides (tackycore.c).
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -26,7 +28,7 @@
 
 #include "another_tcl.h"
 #include "atcl_json.h"
-#include "tackyxml.h"
+#include "tackycore.h"
 
 #define PKG "tackyxml"
 #define PKG_VERSION "0.1"
@@ -109,16 +111,9 @@ XmlWriteCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     return TCL_OK;
 }
 
-#ifdef _WIN32
-#define TACKYXML_EXPORT __declspec(dllexport)
-#else
-#define TACKYXML_EXPORT __attribute__((visibility("default")))
-#endif
-
-TACKYXML_EXPORT int
-Tackyxml_Init(Tcl_Interp *interp)
+int
+tackyxml_init(Tcl_Interp *interp)
 {
-    ATCL_INIT_STUBS(interp, "9.0");
     Tcl_CreateObjCommand2(interp, "::tacky::xml::parse", XmlParseCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::xml::write", XmlWriteCmd, NULL, NULL);
     return Tcl_PkgProvide(interp, PKG, PKG_VERSION);

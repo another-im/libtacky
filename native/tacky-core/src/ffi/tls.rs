@@ -1,7 +1,7 @@
 //! TLS without a socket: a C ABI over one `rustls::ClientConnection`, the
-//! object under the Tcl channel `tacky::tls` (ext/tackytls) that the
-//! transfers' HTTP client (lib/tackyhttp, in Tcl over a plain socket) runs
-//! over (HTTP-TCL.md §1).
+//! object under the Tcl channel `tacky::tls` (ext/tackycore's tackytls)
+//! that the transfers' HTTP client (lib/tackyhttp, in Tcl over a plain
+//! socket) runs over (HTTP-TCL.md §1).
 //!
 //! Sans-io. The host owns the socket: it feeds what it read with
 //! [`tacky_tls_feed`], writes out what [`tacky_tls_take`] hands it, puts

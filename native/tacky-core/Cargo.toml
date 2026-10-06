@@ -24,7 +24,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [[example]]
 # The HTTPS peer of the Tcl suites for tacky::tls and tacky::http
-# (ext/tackytls/tests, tests/taco/test_tackyhttp.tcl): HTTP/1.1 over rustls
+# (ext/tackycore/tests, tests/taco/test_tackyhttp.tcl): HTTP/1.1 over rustls
 # with an rcgen certificate it writes as PEM. An example so that rcgen and
 # the server side of rustls stay dev-dependencies. Not shipped anywhere.
 name = "tls-test-server"
