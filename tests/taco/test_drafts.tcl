@@ -34,7 +34,7 @@ proc draft_iqs {} {
     foreach st [$::_client conn get_written] {
         if {[xsearch $st pubsub publish -get @node] eq $::NS_DRAFT} {
             set id [xsearch $st pubsub publish item -get @id]
-            set draft [lindex [xsearch $st pubsub publish item draft] 0]
+            set draft [lindex [dict get [lindex [xsearch $st pubsub publish item] 0] children] 0]
             lappend out [list publish $id [::drafts_h::open $id $draft $me]]
         } elseif {[xsearch $st pubsub retract -get @node] eq $::NS_DRAFT} {
             lappend out [list retract [xsearch $st pubsub retract item -get @id] ""]
@@ -44,15 +44,16 @@ proc draft_iqs {} {
 }
 
 # The draft the phone would publish for $jid, stamped $secs and $usec:
-# sealed to this device, signed by the phone. A usec that is not 0-999999
-# goes on the item as given, signed over the whole second, which is what a
-# reader counts such a stamp as.
+# sealed to this device under PTE, signed by the phone. A usec that is not
+# 0-999999 goes on the item as given, signed over the whole second, which
+# is what a reader counts such a stamp as.
 proc draft_from_phone {jid text secs usec} {
     set ts [expr {$secs * 1000000}]
     if {[regexp {^[0-9]{1,6}$} $usec]} { incr ts [scan $usec %d] }
-    set draft [::drafts_h::fromOther $::_client $::phone $jid $ts $text]
-    dict set draft attrs usec $usec
-    return $draft
+    set draft [::drafts_h::draftFromOther $::_client $::phone $jid $ts $text]
+    set inner [::drafts_h::inner $draft]
+    dict set inner attrs usec $usec
+    return [::drafts_h::withInner $draft $inner]
 }
 
 # The item fed as an event, stamped the second and its microseconds.
@@ -109,7 +110,7 @@ test draft-item-shape {the item is keyed by the chat JID, private, with an RFC 3
         xsearch $st pubsub publish-options x field -script f {
             lappend fields [xsearch $f -get @var] [xsearch $f value -get body]
         }
-        set stamp [xsearch $st pubsub publish item draft -get @ts]
+        set stamp [xsearch $st pubsub publish item encrypted sealed -get @ts]
         list [dict get $fields pubsub#access_model] [dict get $fields pubsub#max_items] \
             [regexp {^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$} $stamp]
     } -result {whitelist max 1}
@@ -208,7 +209,7 @@ test draft-own-echo-after-send-does-not-return \
         set item ""
         foreach st [$::_client conn get_written] {
             if {[xsearch $st pubsub publish -get @node] eq $::NS_DRAFT} {
-                set item [lindex [xsearch $st pubsub publish item draft] 0]
+                set item [lindex [xsearch $st pubsub publish item encrypted] 0]
             }
         }
         $::_client message send -chat alice@example.com -body "on its way"
@@ -241,7 +242,7 @@ test draft-item-carries-its-microseconds \
         tacky chats draft -acc $acc -jid alice@example.com -text "hello"
         set st [lindex [$::_client conn get_written] end]
         set ts [dict get [tacky chats drafts -acc $acc] alice@example.com ts]
-        set node [xsearch $st pubsub publish item draft -get node]
+        set node [xsearch $st pubsub publish item encrypted sealed -get node]
         set secs [clock scan [xsearch $node -get @ts] -format "%Y-%m-%dT%H:%M:%SZ" -gmt 1]
         list [expr {[xsearch $node -get @usec] == $ts % 1000000}] \
             [expr {$secs == $ts / 1000000}]

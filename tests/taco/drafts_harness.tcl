@@ -2,7 +2,9 @@
 # with an OMEMO identity against omemo_fake_server's PEP, and other devices
 # of the same account played with a bare tackyomemo handle and a drafts
 # keypair of their own, sealing and opening with ::taco::drafts the way the
-# module does.
+# module does: in the form of v0.9.9-alpha3/alpha4 (fromOther, a
+# urn:libtacky:drafts:1 envelope) or as this release's XEP-0477 item
+# (pteFromOther, draftFromOther).
 package provide tacky::draftsharness 0.1
 
 package require tacky::omemoharness
@@ -19,6 +21,8 @@ namespace eval ::drafts_h {
     variable NS_DRAFT urn:libtacky:drafts:0
     variable NS_SEALED urn:libtacky:drafts:1
     variable NS_KEYS urn:libtacky:drafts-keys:0
+    variable NS_SEALED1 urn:libtacky:sealed:1
+    variable NS_PTE urn:xmpp:pte:0
     # dev -> {h H dev D priv P pub Q}: the other devices of the account
     variable Others {}
 }
@@ -111,21 +115,46 @@ proc ::drafts_h::self {client} {
     return [dict create dev [$client omemo device_id] priv $priv pub $pub]
 }
 
-# The <draft/> the server holds for $chat, "" when none.
+# The payload the server holds for $chat's draft, "" when none: the PTE
+# element this release publishes.
 proc ::drafts_h::stored {acc chat} {
     variable NS_DRAFT
     ::drafts_srv item $acc $NS_DRAFT $chat
 }
 
-# The rids a stored sealed draft carries a key for, sorted.
+# Whether $payload is a PTE element.
+proc ::drafts_h::isPte {payload} {
+    variable NS_PTE
+    expr {$payload ne "" && [dict get $payload tag] eq "encrypted" && [dict get $payload ns] eq $NS_PTE}
+}
+
+# The sealed envelope of $payload: the <sealed/> inside a PTE element, or
+# the payload itself (a <draft/> of urn:libtacky:drafts:1).
+proc ::drafts_h::inner {payload} {
+    if {[isPte $payload]} { return [lindex [dict get $payload children] 0] }
+    return $payload
+}
+
+# $payload with its sealed envelope replaced by $node (a PTE element keeps
+# its wrapper).
+proc ::drafts_h::withInner {payload node} {
+    if {[isPte $payload]} {
+        dict set payload children [list $node]
+        return $payload
+    }
+    return $node
+}
+
+# The rids a stored sealed envelope carries a key for, sorted.
 proc ::drafts_h::rids {draft} {
     set out {}
-    xsearch $draft key -script k { lappend out [xsearch $k -get @rid] }
+    xsearch [inner $draft] key -script k { lappend out [xsearch $k -get @rid] }
     lsort -integer $out
 }
 
-# The microsecond stamp a <draft/> carries.
+# The microsecond stamp a sealed envelope carries.
 proc ::drafts_h::stamp {draft} {
+    set draft [inner $draft]
     set secs [clock scan [xsearch $draft -get @ts] -format "%Y-%m-%dT%H:%M:%SZ" -gmt 1]
     expr {$secs * 1000000 + [xsearch $draft -get @usec]}
 }
@@ -140,18 +169,60 @@ proc ::drafts_h::fromOther {client o chat ts text} {
         [dict get $o h]
 }
 
+# The plaintext of a draft under PTE: the <draft/> of drafts:0.
+proc ::drafts_h::draftXml {ts text} {
+    variable NS_DRAFT
+    ::tacky::xml::write [j draft -ns $NS_DRAFT \
+        -ts [clock format [expr {$ts / 1000000}] -format "%Y-%m-%dT%H:%M:%SZ" -gmt 1] \
+        -usec [expr {$ts % 1000000}] { j body -body $text }]
+}
+
+# The PTE item payload the other device $o publishes as item $itemId of
+# $node: $text sealed under urn:libtacky:sealed:1 to this client's device
+# and to $o, signed by $o, `by` $acc (the account, unless a test says
+# otherwise).
+proc ::drafts_h::pteFromOther {client o node itemId ts text {by ""}} {
+    variable NS_SEALED1
+    set me [self $client]
+    if {$by eq ""} { set by [tacky::omemo::jid [dict get $o h]] }
+    ::taco::pte::wrap $by $NS_SEALED1 [::taco::drafts::seal [list $node $itemId] $ts $text \
+        [list [list [dict get $me dev] [dict get $me pub]] [list [dict get $o dev] [dict get $o pub]]] \
+        [dict get $o h] $NS_SEALED1]
+}
+
+# A draft for $chat as the other device $o publishes it this release.
+proc ::drafts_h::draftFromOther {client o chat ts text} {
+    variable NS_DRAFT
+    pteFromOther $client $o $NS_DRAFT $chat $ts [draftXml $ts $text]
+}
+
 # $draft with its <sig/> left out, as a device of v0.9.9-alpha3 (or the
 # server) would write it.
 proc ::drafts_h::unsigned {draft} {
+    set node [inner $draft]
     set kept {}
-    foreach c [dict get $draft children] {
+    foreach c [dict get $node children] {
         if {[dict get $c tag] ne "sig"} { lappend kept $c }
     }
-    dict set draft children $kept
-    return $draft
+    dict set node children $kept
+    return [withInner $draft $node]
 }
 
-# $draft opened as device $o ({dev priv ...}) would open it.
-proc ::drafts_h::open {chat draft o} {
-    ::taco::drafts::open $chat [stamp $draft] $draft [dict get $o dev] [dict get $o priv]
+# $draft opened as device $o ({dev priv ...}) would open it. $what is the
+# chat (for a draft) or the node's namespace (for the tags list, item
+# `current`); a PTE draft opens to its body text, anything else to the
+# plaintext as it is.
+proc ::drafts_h::open {what draft o} {
+    variable NS_DRAFT
+    if {![isPte $draft]} {
+        return [::taco::drafts::open $what [stamp $draft] $draft [dict get $o dev] [dict get $o priv]]
+    }
+    if {[string match urn:* $what]} {
+        set context [list $what current]
+    } else {
+        set context [list $NS_DRAFT $what]
+    }
+    set text [::taco::drafts::open $context [stamp $draft] [inner $draft] [dict get $o dev] [dict get $o priv]]
+    if {[lindex $context 0] ne $NS_DRAFT} { return $text }
+    return [xsearch [::tacky::xml::parse $text] body -get body]
 }

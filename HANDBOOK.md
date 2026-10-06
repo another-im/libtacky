@@ -689,7 +689,7 @@ Events:
 
 ## chats
 
-Per-chat mute policy and drafts, synced to our other devices (NOTIFY.md §2-§3).
+Per-chat mute policy, pinned messages and drafts, synced to our other devices (NOTIFY.md §2-§3) through private PEP nodes whose items are XEP-0477 (Pubsub Targeted Encryption) items sealed to our own devices under urn:libtacky:sealed:1. Without an OMEMO identity drafts stay on this device and the mute list and pins go out in clear.
 
     chats draft {acc: jid, jid: jid, text: string}              -> string
     chats drafts {acc: jid}                                     -> {string: Draft}
@@ -714,7 +714,7 @@ Per-chat mute policy and drafts, synced to our other devices (NOTIFY.md §2-§3)
 
 `Draft`: A synced draft.
 
-`PinnedMessage`: One pinned message of a chat (chats pin_message / pinned_messages): pinned for this account on every device of ours, synced through the private PEP node urn:libtacky:pins:0. Reserved at 0.9.9-alpha6; nothing returns it yet. `at`: When it was pinned. `id`: The message's id as pinned: its server stanza-id, else its origin-id, else our send id. `timestamp`: The stored message's timestamp on this device, 0 while the message is not stored here.
+`PinnedMessage`: One pinned message of a chat (chats pin_message / pinned_messages): pinned for this account on every device of ours, synced through the private PEP node urn:libtacky:pins:0 as a XEP-0477 item sealed to our own devices (in clear from a device without an OMEMO identity). Reserved at 0.9.9-alpha6; nothing returns it yet. `at`: When it was pinned. `id`: The message's id as pinned: its server stanza-id, else its origin-id, else our send id. `timestamp`: The stored message's timestamp on this device, 0 while the message is not stored here.
 
 Events:
 
@@ -2478,7 +2478,7 @@ The daemon itself (tackyd-json only).
 
 ## tagsync
 
-The PEP sync behind `tags` for one account (tagsync.tcl): reads the account's urn:libtacky:tags:0 node when the session is ready, applies a newer sealed list from it, and publishes the installation's list, sealed and signed through chatsync's envelope, whenever it changes here. No methods: `tags` is the face hosts call.
+The PEP sync behind `tags` for one account (tagsync.tcl): reads the account's urn:libtacky:tags:0 node when the session is ready, applies a newer sealed list from it, and publishes the installation's list, sealed and signed through chatsync's envelope (a XEP-0477 item under urn:libtacky:sealed:1), whenever it changes here. No methods: `tags` is the face hosts call.
 
 ## webxdc
 
