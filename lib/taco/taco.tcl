@@ -809,13 +809,21 @@ snit::type taco_type {
 
     # An installation-wide setting was written (taco_setting -onchange): the
     # one that names a file this process holds open state for is re-read,
-    # and the file modules react to `keep_attachments_decrypted` by sweeping
-    # their files (MEDIA.md §0.2) -- the clients that exist; one built later
+    # the file modules react to `keep_attachments_decrypted` by sweeping
+    # their files (MEDIA.md §0.2), and the sessions take a new
+    # `xml_console_backlog` -- the clients that exist; one built later
     # reads the setting itself.
     method SettingChanged {key value} {
         if {$key eq "keep_attachments_decrypted"} {
             foreach client [info commands "$self.client(*)"] {
                 catch {$client file OnSetting $key $value}
+            }
+        }
+        # The XML console's backlog (serverinfo.tcl): every client's session
+        # keeps the new count from now on.
+        if {$key eq "xml_console_backlog"} {
+            foreach client [info commands "$self.client(*)"] {
+                catch {$client serverinfo backlog $value}
             }
         }
         if {$key eq "tls_ca_file"} {

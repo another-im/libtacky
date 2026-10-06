@@ -141,6 +141,18 @@ pub enum Command {
     /// [`Event::Console`] ([`crate::console`]). Off at start; kept across
     /// connections.
     SetConsole(bool),
+    /// The console's backlog ([`crate::console::Ring`]): keep the last
+    /// `count` elements written or read, `bytes` bytes of text at most,
+    /// whether the console is on or not, for
+    /// [`Session::console_backlog`]. 0 (the default) keeps nothing and
+    /// drops what was kept; a smaller size drops the oldest at once. Kept
+    /// across connections.
+    SetConsoleRing {
+        /// Elements kept at most.
+        count: usize,
+        /// Bytes of text kept at most.
+        bytes: usize,
+    },
 }
 
 /// What a shell feeds the session.
@@ -404,6 +416,11 @@ pub struct Session {
     pings: u64,
     /// The XML console is on ([`Command::SetConsole`]).
     console: bool,
+    /// The console's backlog ([`Command::SetConsoleRing`]).
+    ring: crate::console::Ring,
+    /// The monotonic clock at the tick that gave `wall`: a kept element's
+    /// stamp is `wall` plus the time since.
+    wall_at: Instant,
 }
 
 impl core::fmt::Debug for Session {
@@ -441,6 +458,8 @@ impl Session {
             dialled: None,
             pings: 0,
             console: false,
+            ring: crate::console::Ring::default(),
+            wall_at: now,
         }
     }
 
@@ -556,20 +575,65 @@ impl Session {
         l
     }
 
-    /// One element for the wire, and for the console when it is on.
+    /// One element for the wire, and for the console when it is on or its
+    /// backlog keeps anything.
     fn write(&mut self, frame: Vec<u8>) {
-        if self.console {
+        if self.tapping() {
             let line = crate::console::outbound(&frame);
-            self.event(Event::Console { dir: "out", xml: line.xml, bytes: line.bytes });
+            self.console_line("out", line);
         }
         self.io.push_back(Output::Write(frame));
     }
 
-    /// The console's inbound elements the stream has read, as events.
+    /// The console's inbound elements the stream has read, as events and
+    /// into the backlog.
     fn console_in(&mut self, s: &mut Stream) {
         for line in s.take_console() {
-            self.event(Event::Console { dir: "in", xml: line.xml, bytes: line.bytes });
+            self.console_line("in", line);
         }
+    }
+
+    /// Whether elements are rendered at all: the console is on, or the
+    /// backlog keeps something. Neither, and nothing is.
+    fn tapping(&self) -> bool {
+        self.console || self.ring.on()
+    }
+
+    /// One rendered element: kept in the backlog when it keeps anything, an
+    /// event when the console is on.
+    fn console_line(&mut self, dir: &'static str, line: crate::console::Line) {
+        let crate::console::Line { xml, bytes } = line;
+        match (self.ring.on(), self.console) {
+            (true, true) => {
+                let ts = self.wall_ms();
+                self.ring.push(crate::console::Kept { dir, xml: xml.clone(), bytes, ts });
+                self.event(Event::Console { dir, xml, bytes });
+            }
+            (true, false) => {
+                let ts = self.wall_ms();
+                self.ring.push(crate::console::Kept { dir, xml, bytes, ts });
+            }
+            (false, true) => self.event(Event::Console { dir, xml, bytes }),
+            (false, false) => {}
+        }
+    }
+
+    /// The wall clock now, in milliseconds since the Unix epoch: the last
+    /// tick's, moved on by the monotonic clock since.
+    fn wall_ms(&self) -> u64 {
+        let wall = self.wall + self.now.saturating_duration_since(self.wall_at);
+        wall.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+    }
+
+    /// The console's backlog, oldest first ([`Command::SetConsoleRing`]):
+    /// the elements kept so far, which stay kept.
+    pub fn console_backlog(&self) -> Vec<crate::console::Kept> {
+        self.ring.snapshot()
+    }
+
+    /// The backlog's bounds, (count, bytes).
+    pub fn console_ring(&self) -> (usize, usize) {
+        self.ring.size()
     }
 
     /// Feed one input at `now`. Returns whether it did anything beyond
@@ -653,6 +717,7 @@ impl Session {
             }
             Input::Tick { wall } => {
                 self.wall = wall;
+                self.wall_at = now;
                 self.on_tick();
                 true
             }
@@ -731,11 +796,22 @@ impl Session {
             }
             Command::SetConsole(on) => {
                 self.console = on;
-                if let Some(s) = self.conn.as_mut().and_then(|c| c.stream.as_mut()) {
-                    s.set_console(on);
-                }
+                self.tap();
                 true
             }
+            Command::SetConsoleRing { count, bytes } => {
+                self.ring.resize(count, bytes);
+                self.tap();
+                true
+            }
+        }
+    }
+
+    /// The stream's inbound tap follows [`Session::tapping`].
+    fn tap(&mut self) {
+        let on = self.tapping();
+        if let Some(s) = self.conn.as_mut().and_then(|c| c.stream.as_mut()) {
+            s.set_console(on);
         }
     }
 
@@ -931,7 +1007,7 @@ impl Session {
             if let Some(m) = &cfg.fast_request_mechanism {
                 stream = stream.with_fast_request(m.clone());
             }
-            stream.set_console(me.console);
+            stream.set_console(me.tapping());
             stream = stream.with_oauth_discover(cfg.oauth_discover);
             c.received_h = resume.as_ref().map(|r| r.inbound_h).unwrap_or(0);
             if let Some(r) = resume {
@@ -1264,7 +1340,7 @@ impl Session {
                 return;
             };
             let polled = s.poll();
-            if self.console {
+            if self.tapping() {
                 self.console_in(s);
             }
             if let Some(count) = s.take_fast_count() {
@@ -2199,6 +2275,114 @@ mod tests {
         r.cmd(Command::SetConsole(true));
         r.bytes("<iq from='example.test' type='get' id='p1'><ping xmlns='urn:xmpp:ping'/></iq>");
         assert!(console(&mut r).iter().any(|(d, x, _)| *d == "in" && x.contains("urn:xmpp:ping")));
+    }
+
+    /// The backlog as (dir, xml, bytes), oldest first.
+    fn backlog(r: &Rig) -> Vec<(&'static str, String, usize)> {
+        r.s.console_backlog().into_iter().map(|k| (k.dir, k.xml, k.bytes)).collect()
+    }
+
+    #[test]
+    fn the_backlog_fills_while_the_console_is_off_and_emits_nothing() {
+        let mut r = Rig::new(config());
+        r.feed(Input::Tick { wall: r.wall });
+        r.cmd(Command::SetConsoleRing { count: 1000, bytes: crate::console::BACKLOG_BYTES });
+        r.cmd(Command::Connect);
+        r.ready_fresh("secret-resume-id");
+        r.cmd(Command::Send(message("m1")));
+        r.bytes("<message from='you@example.test/p' id='in1'><body>hi</body></message>");
+        assert!(console(&mut r).is_empty(), "no event while the console is off");
+        let kept = backlog(&r);
+        let auth = kept.iter().find(|(d, x, _)| *d == "out" && x.starts_with("<auth")).expect("the auth was kept");
+        assert!(auth.1.contains("[redacted]"), "kept redacted: {}", auth.1);
+        assert!(kept.iter().all(|(_, x, _)| !x.contains("secret-resume-id") && !x.contains("AG1lAHg")), "{kept:?}");
+        // Oldest first: the stream's header before the message out before the one in.
+        let pos = |p: &str| kept.iter().position(|(_, x, _)| x.contains(p)).unwrap();
+        assert!(pos("<?xml") < pos("id='m1'") && pos("id='m1'") < pos("id='in1'"));
+        let (last_dir, last, n) = kept.last().unwrap();
+        assert!(*last_dir == "in" && last.contains("id='in1'") && *n == last.len(), "{kept:?}");
+        // Stamped with the wall clock, moved on by the monotonic one.
+        let ms = |t: SystemTime| t.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_millis() as u64;
+        r.now += Duration::from_secs(7);
+        r.bytes("<message from='you@example.test/p' id='in2'><body>later</body></message>");
+        let ts = r.s.console_backlog().last().unwrap().ts;
+        assert_eq!(ts, ms(r.wall) + 7000);
+        // Asking does not take: a second ask has it all again.
+        assert_eq!(backlog(&r).len(), kept.len() + 1);
+    }
+
+    #[test]
+    fn the_backlog_keeps_the_newest_within_both_bounds() {
+        let mut r = Rig::new(config());
+        r.cmd(Command::Connect);
+        r.ready_fresh("sid-1");
+        r.cmd(Command::SetConsoleRing { count: 3, bytes: crate::console::BACKLOG_BYTES });
+        for i in 0..5 {
+            r.bytes(&format!("<message from='you@example.test/p' id='in{i}'><body>x</body></message>"));
+        }
+        let ids: Vec<bool> = backlog(&r).iter().map(|(_, x, _)| x.contains("id='in")).collect();
+        assert_eq!(ids, [true, true, true], "the count bounds it: {:?}", backlog(&r));
+        assert!(backlog(&r)[0].1.contains("id='in2'") && backlog(&r)[2].1.contains("id='in4'"));
+
+        // The byte bound evicts the oldest: room for two of these, not three.
+        let one = "<message from='you@example.test/p' id='bN'><body>".len() + 1000 + "</body></message>".len();
+        r.cmd(Command::SetConsoleRing { count: 100, bytes: 2 * one + one / 2 });
+        assert_eq!(backlog(&r).len(), 3, "small lines fit both bounds");
+        for i in 0..3 {
+            r.bytes(&format!("<message from='you@example.test/p' id='b{i}'><body>{}</body></message>", "y".repeat(1000)));
+        }
+        let kept = backlog(&r);
+        let held: usize = kept.iter().map(|(_, x, _)| x.len()).sum();
+        assert!(held <= 2 * one + one / 2, "{held}");
+        assert!(kept.iter().all(|(_, x, _)| !x.contains("id='b0'")), "the oldest big one went");
+        assert!(kept.last().unwrap().1.contains("id='b2'"));
+        assert_eq!(kept.iter().filter(|(_, x, _)| x.contains("id='b")).count(), 2);
+
+        // Shrunk to 0: emptied, and nothing more is kept or rendered.
+        r.cmd(Command::SetConsoleRing { count: 0, bytes: crate::console::BACKLOG_BYTES });
+        assert!(backlog(&r).is_empty());
+        r.bytes("<message from='you@example.test/p' id='z'><body>z</body></message>");
+        assert!(backlog(&r).is_empty() && console(&mut r).is_empty());
+    }
+
+    #[test]
+    fn the_backlog_and_the_console_run_together() {
+        let mut r = Rig::new(config());
+        r.cmd(Command::SetConsoleRing { count: 50, bytes: crate::console::BACKLOG_BYTES });
+        r.cmd(Command::Connect);
+        r.ready_fresh("sid-1");
+        r.bytes("<message from='you@example.test/p' id='before'><body>a</body></message>");
+        let before = backlog(&r).len();
+        r.cmd(Command::SetConsole(true));
+        assert_eq!(backlog(&r).len(), before, "turning the console on keeps the ring");
+        r.bytes("<message from='you@example.test/p' id='during'><body>b</body></message>");
+        let live = console(&mut r);
+        assert!(matches!(live.as_slice(), [("in", x, _)] if x.contains("id='during'")), "{live:?}");
+        assert!(!live.iter().any(|(_, x, _)| x.contains("id='before'")), "the past is no event");
+        assert!(backlog(&r).last().unwrap().1.contains("id='during'"), "and it keeps filling");
+        r.cmd(Command::SetConsole(false));
+        r.bytes("<message from='you@example.test/p' id='after'><body>c</body></message>");
+        assert!(console(&mut r).is_empty());
+        assert!(backlog(&r).last().unwrap().1.contains("id='after'"), "closed again, the ring still fills");
+    }
+
+    #[test]
+    fn a_session_with_no_backlog_and_no_console_renders_nothing() {
+        let mut r = Rig::new(config());
+        r.cmd(Command::Connect);
+        r.ready_fresh("sid-1");
+        r.bytes("<message from='you@example.test/p' id='in1'><body>hi</body></message>");
+        assert!(backlog(&r).is_empty());
+        assert_eq!(r.s.console_ring(), (0, 0));
+        let tapped = |r: &Rig| r.s.conn.as_ref().and_then(|c| c.stream.as_ref()).unwrap().console_tapped();
+        assert!(!tapped(&r), "the stream's tap is closed");
+        r.cmd(Command::SetConsoleRing { count: 1, bytes: 1 << 20 });
+        assert!(tapped(&r), "a backlog opens it");
+        r.cmd(Command::SetConsole(true));
+        r.cmd(Command::SetConsoleRing { count: 0, bytes: 1 << 20 });
+        assert!(tapped(&r), "the console keeps it open");
+        r.cmd(Command::SetConsole(false));
+        assert!(!tapped(&r), "both off closes it");
     }
 
     #[test]

@@ -73,7 +73,16 @@
 #                          {*}$cmd in|out $xml $bytes, credentials redacted and
 #                          the text bounded by the session (tacky-xmpp's
 #                          console.rs); remembered across connections, off
-#                          at start
+#                          at start. Turned on, it answers the backlog: the
+#                          elements the session kept before (console_backlog),
+#                          oldest first, {dir xml bytes ts} each (ts clock
+#                          milliseconds); off, {}
+#   console_backlog N      conn only: keep the last N elements written or
+#                          read (CONSOLE_BACKLOG_BYTES of text at most) in
+#                          the session's memory, console on or off, for the
+#                          next `console 1`; 0 (the default) keeps nothing
+#                          and drops what was kept. Answers N. Remembered
+#                          across connections; never stored, never logged
 #   writeStanza stanza     Queue a stanza dict
 #   state                  Current connection state
 #
@@ -449,9 +458,35 @@ proc ::tacky::session::online {h on} {
     return [expr {[dict get [On $h network.online "\"online\":[expr {$on ? "true" : "false"}]"] did] ? 1 : 0}]
 }
 
+# The XML console on or off. Turned on, it answers what the session's
+# backlog (console_ring) held before, oldest first, as a list of {dir xml
+# bytes ts} dicts, taken in the same step as the console went on; off, {}.
 proc ::tacky::session::console {h on} {
-    On $h account.console "\"on\":[expr {$on ? "true" : "false"}]"
+    return [dict get [On $h account.console "\"on\":[expr {$on ? "true" : "false"}]"] backlog]
+}
+
+# The console's backlog: the session keeps the last `count` elements it
+# wrote or read, `bytes` bytes of their text at most (the core's 2 MiB when
+# ""), redacted as the console's, in memory, whether the console is on or
+# not. 0 keeps nothing and drops what was kept.
+proc ::tacky::session::console_ring {h count {bytes ""}} {
+    if {![string is entier -strict $count] || $count < 0} {
+        return -code error -errorcode {ATCL tackycore 1 ARG} "console_ring: expected a count, got \"$count\""
+    }
+    set a "\"count\":$count"
+    if {$bytes ne ""} {
+        if {![string is entier -strict $bytes] || $bytes < 0} {
+            return -code error -errorcode {ATCL tackycore 1 ARG} "console_ring: expected a byte count, got \"$bytes\""
+        }
+        append a ",\"bytes\":$bytes"
+    }
+    On $h account.console_ring $a
     return
+}
+
+# What the backlog holds, as `console` answers it; it keeps holding it.
+proc ::tacky::session::console_backlog {h} {
+    return [dict get [On $h account.console_backlog] backlog]
 }
 
 proc ::tacky::session::status {h} {
@@ -798,6 +833,11 @@ snit::type conn {
     variable Handle ""
     # The XML console is on (`console`); handed to each session handle.
     variable ConsoleOn 0
+    # The console's backlog, in elements (`console_backlog`); handed to each
+    # session handle.
+    variable ConsoleBacklog 0
+    # The backlog's bound in bytes of text, whatever the count.
+    typevariable CONSOLE_BACKLOG_BYTES [expr {2 * 1024 * 1024}]
     # When the current stream became ready (clock milliseconds), 0 when none.
     variable ReadyAt 0
     # disconnected | connecting | authenticating | binding | connected | waiting
@@ -838,6 +878,9 @@ snit::type conn {
     method Handle {} {
         if {$Handle eq ""} {
             set Handle [tacky::session::open -command [mymethod OnEvent] -core $options(-core)]
+            if {$ConsoleBacklog} {
+                tacky::session::console_ring $Handle $ConsoleBacklog $CONSOLE_BACKLOG_BYTES
+            }
             if {$ConsoleOn} { tacky::session::console $Handle 1 }
         }
         return $Handle
@@ -850,8 +893,20 @@ snit::type conn {
             error "console: expected a boolean, got \"$on\""
         }
         set ConsoleOn [expr {!!$on}]
-        if {$Handle ne ""} { tacky::session::console $Handle $ConsoleOn }
-        return $ConsoleOn
+        if {$Handle eq ""} { return {} }
+        return [tacky::session::console $Handle $ConsoleOn]
+    }
+
+    # The console's backlog (see the header).
+    method console_backlog {n} {
+        if {![string is entier -strict $n] || $n < 0} {
+            error "console_backlog: expected a count, got \"$n\""
+        }
+        set ConsoleBacklog [expr {$n + 0}]
+        if {$Handle ne ""} {
+            tacky::session::console_ring $Handle $ConsoleBacklog $CONSOLE_BACKLOG_BYTES
+        }
+        return $ConsoleBacklog
     }
 
     method connected_since {} {

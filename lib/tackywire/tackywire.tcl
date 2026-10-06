@@ -326,7 +326,7 @@ snit::type ::tacky::wire::jsonify_type {
         account/ignore_certificate_errors int
         account/untrust_certificate string
         account/server_info     server_info
-        account/xml_console     {dict {enabled bool}}
+        account/xml_console     {dict {enabled bool backlog {list {dict {bytes int ts int}}}}}
         account/outage_status   {dict {addresses list fetched_at int active bool planned bool beginning int expected_end int messages {map string}}}
         setting/certificates    {list {dict {trusted_at int ignore_until int ignored_at int expired bool}}}
         setting/trust_certificate {dict {}}

@@ -360,6 +360,29 @@ impl Runner {
         self.command(Command::SetConsole(on));
     }
 
+    /// The console turned on with what its backlog held before it was,
+    /// oldest first, in one step: every element after the snapshot is an
+    /// [`crate::api::Event::Console`] and none before it is, so a host that
+    /// shows the backlog and then the events misses nothing and shows
+    /// nothing twice (unless the console was on already, when the events
+    /// still queued are in the snapshot as well).
+    pub fn open_console(&self) -> Vec<crate::console::Kept> {
+        self.command_with(Command::SetConsole(true), |s| s.console_backlog()).1
+    }
+
+    /// The console's backlog: keep the last `count` elements written or
+    /// read, `bytes` bytes of text at most, whether the console is on or
+    /// not (credentials redacted as the console's; in memory only). 0 keeps
+    /// nothing and drops what was kept.
+    pub fn set_console_ring(&self, count: usize, bytes: usize) {
+        self.command(Command::SetConsoleRing { count, bytes });
+    }
+
+    /// What the console's backlog holds, oldest first; it keeps holding it.
+    pub fn console_backlog(&self) -> Vec<crate::console::Kept> {
+        lock(&self.core.shared).session.console_backlog()
+    }
+
     /// Whether the user is looking (XEP-0352 Client State Indication). Sent to
     /// the server when the stream offers `urn:xmpp:csi:0`, on this connection
     /// and again on every later one, so the server can hold presence and
@@ -389,16 +412,23 @@ impl Runner {
     /// The host's word to the session, its orders carried out, the host
     /// woken if anything was queued for it.
     fn command(&self, cmd: Command) -> bool {
-        let (did, woke) = {
+        self.command_with(cmd, |_| ()).0
+    }
+
+    /// [`Runner::command`], with `first` read off the session under the same
+    /// lock, just before the command is fed.
+    fn command_with<R>(&self, cmd: Command, first: impl FnOnce(&Session) -> R) -> (bool, R) {
+        let (did, woke, r) = {
             let mut g = lock(&self.core.shared);
+            let r = first(&g.session);
             let before = g.session.events_queued();
             let did = feed(&self.core, &mut g, Instant::now(), None, Input::Command(cmd));
-            (did, g.session.events_queued() > before)
+            (did, g.session.events_queued() > before, r)
         };
         if woke {
             self.core.notify();
         }
-        did
+        (did, r)
     }
 }
 

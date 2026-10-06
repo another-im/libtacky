@@ -216,8 +216,11 @@ fn configure_hands_the_backend_its_settings_and_answers_its_refusal() {
 fn a_backend_without_a_console_says_it_is_off() {
     let mut core = Core::new(Role::Client, None);
     core.add_backend("s", Scripted::new(vec![]).0).unwrap();
-    assert_eq!(ok(&mut core, "account.console", json!({"acc": "s", "on": true})), json!({"on": false}));
-    assert_eq!(ok(&mut core, "account.console", json!({"acc": "s", "on": false})), json!({"on": false}));
+    assert_eq!(ok(&mut core, "account.console", json!({"acc": "s", "on": true})), json!({"on": false, "backlog": []}));
+    assert_eq!(ok(&mut core, "account.console", json!({"acc": "s", "on": false})), json!({"on": false, "backlog": []}));
+    assert_eq!(ok(&mut core, "account.console_ring", json!({"acc": "s", "count": 10})), json!({"count": 0, "bytes": 0}));
+    assert_eq!(ok(&mut core, "account.console_backlog", json!({"acc": "s"})), json!({"backlog": []}));
+    assert_eq!(err(&mut core, "account.console_ring", json!({"acc": "s", "count": 1, "bytes": "x"})), "missing argument: bytes (a count)");
 }
 
 #[test]

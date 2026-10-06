@@ -31,7 +31,8 @@
 #       is all in or after WAIT_MS, whichever comes first; disconnected, it
 #       answers at once with what is known.
 #
-#   tacky account xml_console -acc $acc -enabled 0|1 -> {enabled 0|1}
+#   tacky account xml_console -acc $acc -enabled 0|1
+#           -> {enabled 0|1 backlog {{dir D xml X bytes N ts MS} ...}}
 #       (`$client serverinfo console 0|1`.) While on, every element the session writes or reads is
 #         tacky listen account <XmlConsole> -acc $acc
 #             -dir in|out -xml X -bytes N -ts MS
@@ -39,6 +40,19 @@
 #       size (tacky-xmpp's console.rs); this module only stamps and emits.
 #       Per client, in memory: off when the client is made, never stored,
 #       and never logged.
+#       The backlog: with the installation setting `xml_console_backlog` at
+#       N > 0 the session keeps the last N elements it rendered (and 2 MiB
+#       of their text at most) while the console is off too, so a console
+#       opened after something went wrong shows what led to it. Turning the
+#       console on answers them, oldest first, with the same fields as the
+#       event (`ts` when the session wrote or read the element), taken in the
+#       same step as the console went on: every element after them is an
+#       event. The ring is not emptied by that and keeps filling, so a
+#       console closed and opened again has its history; `-enabled 0`
+#       answers an empty backlog. 0 or unset keeps nothing (and renders
+#       nothing while the console is off). Read when the client is made and
+#       applied at once when the setting changes (taco.tcl SettingChanged);
+#       held in memory only, like the console's lines, never stored or logged.
 #
 #   tacky account outage_status -acc $acc -> OutageStatus
 #       (`$client serverinfo outage`.) XEP-0455 Service Outage Status. The
@@ -102,9 +116,14 @@ snit::type taco_serverinfo {
     variable OutageError ""
     variable OutageSeq 0
 
+    # The most elements `xml_console_backlog` may ask the session to keep;
+    # the session's 2 MiB of text bounds the memory whatever the count.
+    typevariable BACKLOG_MAX 100000
+
     constructor args {
         $self configurelist $args
         set client $options(-client)
+        $self backlog [taco_setting_get $client xml_console_backlog 0]
         $client bus subscribe $self search:<Services> [mymethod OnServices]
         $client bus subscribe $self caps:<ServerFeatures> [mymethod OnServerFeatures]
         $client bus subscribe $self conn:<ConnError> [mymethod OnConnFailed]
@@ -128,21 +147,44 @@ snit::type taco_serverinfo {
 
     # -- the XML console ---------------------------------------------------
 
-    # `account xml_console`'s: on is a boolean; answers {enabled 0|1}.
+    # `account xml_console`'s: on is a boolean; answers {enabled 0|1
+    # backlog {...}}, the backlog the session kept before (the header).
     method console {on} {
         if {![string is boolean -strict $on]} {
             error "xml_console: -enabled expects a boolean, got \"$on\""
         }
         set on [expr {!!$on}]
+        set backlog {}
         if {$on} {
             $client conn configure -onconsole [mymethod OnConsole]
-            $client conn console 1
+            foreach l [$client conn console 1] {
+                lappend backlog [dict create dir [dict get $l dir] xml [dict get $l xml] \
+                    bytes [dict get $l bytes] ts [dict get $l ts]]
+            }
+            set Console 1
         } else {
             $client conn console 0
             $client conn configure -onconsole ""
+            set Console 0
         }
-        set Console $on
-        return [dict create enabled $Console]
+        return [dict create enabled $Console backlog $backlog]
+    }
+
+    # The `xml_console_backlog` setting's value, handed to the session: a
+    # count, 0 for none. What is not a count is 0 (and said in the log);
+    # past BACKLOG_MAX is BACKLOG_MAX. Answers the count applied.
+    method backlog {value} {
+        set value [string trim $value]
+        if {$value eq ""} { set value 0 }
+        if {![string is entier -strict $value] || $value < 0} {
+            jlog warn "xml_console_backlog is not a count; no backlog" -acc [$self Acc]
+            set value 0
+        }
+        set n [expr {min($value, $BACKLOG_MAX)}]
+        if {[catch {$client conn console_backlog $n} err]} {
+            jlog warn "xml_console_backlog: $err" -acc [$self Acc]
+        }
+        return $n
     }
 
     method OnConsole {dir xml bytes} {

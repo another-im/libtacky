@@ -39,7 +39,7 @@ pub mod tree;
 pub mod xmpp;
 
 pub use backend::{
-    AccountConfig, Backend, BackendError, Capabilities, Inbound, NetworkEvent, OpId, Outbound, Role,
+    AccountConfig, Backend, BackendError, Capabilities, ConsoleLine, Inbound, NetworkEvent, OpId, Outbound, Role,
     Status, Wake,
 };
 pub use host::Core;

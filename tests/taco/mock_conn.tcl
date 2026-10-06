@@ -122,18 +122,48 @@ snit::type mock_conn {
     # mimicked; the mock writes each stanza out with the stream's own writer
     # and reports its UTF-8 size. `console_line` hands over a line as the
     # session would.
+    #
+    # The backlog as the session keeps it (`console_backlog N`): the last N
+    # lines, console on or off, 2 MiB of text at most, handed back by
+    # `console 1` oldest first as {dir xml bytes ts} dicts and kept.
     variable consoleOn 0
+    variable backlogN 0
+    variable backlog {}
     method console {on} {
         set consoleOn [expr {!!$on}]
-        return $consoleOn
+        if {!$consoleOn} { return {} }
+        return $backlog
     }
     method get_console {} { return $consoleOn }
+    method console_backlog {n} {
+        if {![string is entier -strict $n] || $n < 0} {
+            error "console_backlog: expected a count, got \"$n\""
+        }
+        set backlogN $n
+        $self Trim
+        return $n
+    }
+    method get_console_backlog {} { return $backlogN }
+    method Trim {} {
+        if {$backlogN == 0} { set backlog {}; return }
+        set backlog [lrange $backlog end-[expr {$backlogN - 1}] end]
+        set held 0
+        foreach l $backlog { incr held [string length [dict get $l xml]] }
+        while {$held > 2097152 && [llength $backlog]} {
+            incr held -[string length [dict get [lindex $backlog 0] xml]]
+            set backlog [lrange $backlog 1 end]
+        }
+    }
     method Console {dir stanza} {
-        if {!$consoleOn || $options(-onconsole) eq ""} return
+        if {!$consoleOn && !$backlogN} return
         set xml [::tacky::xml::write $stanza]
-        {*}$options(-onconsole) $dir $xml [string length [encoding convertto utf-8 $xml]]
+        $self console_line $dir $xml [string length [encoding convertto utf-8 $xml]]
     }
     method console_line {dir xml bytes} {
+        if {$backlogN} {
+            lappend backlog [dict create dir $dir xml $xml bytes $bytes ts [clock milliseconds]]
+            $self Trim
+        }
         if {!$consoleOn || $options(-onconsole) eq ""} return
         {*}$options(-onconsole) $dir $xml $bytes
     }
