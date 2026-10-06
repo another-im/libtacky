@@ -101,6 +101,15 @@
 #       plaintext T device D fingerprint F trust S}, or {status <why> reason R
 #       device D}: an <encrypted/> carried by something other than a <message/>
 #   $client omemo trustOf $peerJid $device                 -> trust word, or ""
+#   $client omemo encrypt_item $targetJid $payloadNode     -> a XEP-0477 (PTE)
+#       <encrypted xmlns='urn:xmpp:pte:0' type='urn:xmpp:omemo:2'/> around an
+#       OMEMO 2 element whose envelope's <content/> is $payloadNode: a pubsub
+#       item for $targetJid's devices and ours (our own bare JID: our own
+#       devices alone). :2 only; raises as `encrypt` does, and
+#       {TACO_OMEMO_TERMINAL V2_OFF} while OMEMO 2 is switched off
+#   $client omemo decrypt_item $pteNode $fromJid           -> the payload node
+#       of such an item published by $fromJid; opens once per device (see
+#       there), an error {TACO_PTE ...} otherwise
 #
 # Events (tacky listen / observe; noun-named ones are pullable):
 #   omemo <TrustList>           -jid $peerJid -trustList L         [pullable]
@@ -2575,13 +2584,21 @@ snit::type taco_omemo {
     # $call is `encrypt` or `key_transport_encrypt`; $what is a command
     # prefix giving the call's last argument for a profile (the plaintext
     # for encrypt, the key length for a key transport), as {*}$what $p.
-    method EncryptWith {chatJid call what} {
+    # $only, when given, is the one profile to use (encrypt_item: :2).
+    method EncryptWith {chatJid call what {only ""}} {
         if {$H eq ""} {
             return -code error -errorcode TACO_OMEMO_NOT_READY \
                 "OMEMO account not initialised yet"
         }
         set downgraded {}
         set ps [$self ProfilesFor $chatJid]
+        if {$only ne ""} {
+            if {$only ni $ps} {
+                return -code error -errorcode TACO_OMEMO_TERMINAL \
+                    "no devices on $chatJid's $only device list"
+            }
+            set ps [list $only]
+        }
         foreach p $ps {
             if {![tacky::omemo::has_device_list $H $accountJid $p]} {
                 $self FetchDevicelist $accountJid $p [list apply {args {}}]
@@ -2765,6 +2782,86 @@ snit::type taco_omemo {
             trust [$self trustOf $peer $dev]]
     }
 
+    # -- XEP-0477: OMEMO 2 as a PTE mechanism ---------------------------------
+    #
+    # An item of a pubsub node encrypted for someone (XEP-0477 Pubsub
+    # Targeted Encryption, pte.tcl): the OMEMO 2 element a 1:1 message to
+    # $targetJid would carry -- the same devices (theirs and ours; for our
+    # own bare JID our own, this one among them through the session with
+    # oneself), the same trust, the same fetches -- whose XEP-0420 envelope
+    # holds $payloadNode as its <content/> (no <body/>), <to/> the target,
+    # <from/> us, <time/> now, padded as a message is. Wrapped in
+    # <encrypted xmlns='urn:xmpp:pte:0' by='<our bare JID>'
+    # type='urn:xmpp:omemo:2'/>. Raises as `encrypt` does
+    # (TACO_OMEMO_NOT_READY: keys are being fetched, try again on
+    # omemo:<SessionReady> / <DevicelistResolved> / <SelfReady>;
+    # TACO_OMEMO_TERMINAL: no one to encrypt to), and {TACO_OMEMO_TERMINAL
+    # V2_OFF} while OMEMO 2 is switched off (V2_ENABLED): an item is never
+    # sent under OMEMO 0.3, which has no envelope to hold it.
+    method encrypt_item {targetJid payloadNode} {
+        if {"v2" ni $::taco::omemo::PROFILES} {
+            return -code error -errorcode {TACO_OMEMO_TERMINAL V2_OFF} \
+                "a PTE item is encrypted with OMEMO 2 only, and OMEMO 2 is switched off"
+        }
+        set target [jid bare $targetJid]
+        set r [$self EncryptWith $target encrypt \
+            [list apply {{self target payload p} {
+                $self Plaintext $p "" [list $payload] $target 0
+            }} $self $target $payloadNode] v2]
+        return [::taco::pte::wrap [jid bare $accountJid] $::taco::pte::OMEMO2 \
+            [::taco::omemo::encToNode [dict get $r enc]]]
+    }
+
+    # The payload node of a PTE item under OMEMO 2 that $fromJid published
+    # (the pubsub service's owner: a contact's PEP, or ours), opened with
+    # the rules a message from $fromJid gets (DoDecrypt: the session, trust,
+    # heal and heartbeat, records committed) and its envelope's affixes
+    # checked (<from/> $fromJid; <to/> us, or for an item of ours anyone).
+    # `by` must name $fromJid. One-shot by nature: the ratchet consumes the
+    # message key, so the same item opens once on each device and a second
+    # open is {TACO_PTE duplicate} -- a reader keeps what it read, as
+    # XEP-0477 §4 says; state a device reads again at every connect belongs
+    # under chatsync's sealed mechanism instead. Errors: {TACO_PTE
+    # MALFORMED|TYPE|BY} for the wrapper, TACO_OMEMO_NOT_READY with no
+    # identity yet, {TACO_OMEMO_TERMINAL V2_OFF}, and {TACO_PTE <status>}
+    # with the reason when the element does not open (not_for_us, crypto,
+    # untrusted, sce, duplicate, refused, ...).
+    method decrypt_item {pteNode fromJid} {
+        set w [::taco::pte::unwrap $pteNode]
+        if {[dict get $w type] ne $::taco::pte::OMEMO2} {
+            return -code error -errorcode {TACO_PTE TYPE} "not an OMEMO 2 PTE item"
+        }
+        set peer [jid norm [jid bare $fromJid]]
+        if {[catch {jid norm [dict get $w by]} by] || $by ne $peer} {
+            return -code error -errorcode {TACO_PTE BY} "the item names another publisher"
+        }
+        set enc [dict get $w inner]
+        if {[::taco::omemo::profileOf $enc] ne "v2"} {
+            return -code error -errorcode {TACO_PTE MALFORMED} "no OMEMO 2 <encrypted/> inside"
+        }
+        if {"v2" ni $::taco::omemo::PROFILES} {
+            return -code error -errorcode {TACO_OMEMO_TERMINAL V2_OFF} \
+                "OMEMO 2 is switched off"
+        }
+        if {$H eq ""} {
+            return -code error -errorcode TACO_OMEMO_NOT_READY "OMEMO account not initialised yet"
+        }
+        set me [jid norm $accountJid]
+        set r [$self DoDecrypt $enc $peer 0 [expr {$peer eq $me ? "" : $me}]]
+        if {$r eq ""} {
+            return -code error -errorcode {TACO_PTE refused} "<encrypted/> refused"
+        }
+        lassign $r kind body fp p dev kept reason
+        if {$kind ne "plaintext"} {
+            set why [expr {$reason ne "" ? $reason : $kind}]
+            return -code error -errorcode [list TACO_PTE $why] "the item does not open here: $why"
+        }
+        if {$body ne "" || [llength $kept] != 1} {
+            return -code error -errorcode {TACO_PTE MALFORMED} "the envelope holds no single payload"
+        }
+        return [lindex $kept 0]
+    }
+
     # The generations a message to $chatJid may go out under, best first:
     # each profile the peer lists a device under, in PROFILES order. Both
     # lists are waited for (a list still unknown is fetched, and the send
@@ -2807,11 +2904,14 @@ snit::type taco_omemo {
     # envelope is filled to at least SCE_PAD_MIN bytes and then by 0 to
     # SCE_PAD_RANDOM random bytes more, so a short message's length says
     # nothing and a long one's says little.
-    method Plaintext {p plaintext {extra {}} {to ""}} {
+    #
+    # $withBody 0 leaves the <body/> out: a PTE item's envelope (encrypt_item)
+    # carries the item's payload in <content/> and nothing else.
+    method Plaintext {p plaintext {extra {}} {to ""} {withBody 1}} {
         if {$p ne "v2"} { return [encoding convertto utf-8 $plaintext] }
         set env [j envelope -ns $::taco::omemo::NS_SCE {
             j content {
-                j body -ns $::taco::omemo::NS_CLIENT -body $plaintext
+                if {$withBody} { j body -ns $::taco::omemo::NS_CLIENT -body $plaintext }
                 foreach n $extra { j #as-is $n }
             }
             j rpad

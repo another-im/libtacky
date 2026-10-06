@@ -3,17 +3,27 @@
 # devices through this account's private node
 #
 #   urn:libtacky:tags:0   one item, id `current`, the whole list each time,
-#       as a sealed envelope: the <draft xmlns='urn:libtacky:drafts:1'
-#       ts='RFC3339' usec='N'/> chatsync.tcl seals a draft in, with this
-#       node's namespace in the chat's place (the associated data and the
-#       signature bind it, so a sealed draft never reads as a tags list nor
-#       the other way round) and the list's XML (tags.tcl Serialize) as the
-#       text. Sealed to the account's own devices OMEMO trusts and signed by
-#       the publishing device's identity (chatsync sealFor), opened only
-#       when that signature verifies under a device of ours (openSealed):
-#       the server, which holds the node, can neither read the list nor
-#       plant one. The stamp is the list's own (tags.tcl Ts), so every
-#       account's item carries the same one for the same list.
+#       as a XEP-0477 (PTE) item under our mechanism urn:libtacky:sealed:1,
+#       the envelope chatsync.tcl's header describes:
+#         <encrypted xmlns='urn:xmpp:pte:0' by='<account>'
+#                    type='urn:libtacky:sealed:1'>
+#           <sealed xmlns='urn:libtacky:sealed:1' ts='RFC3339' usec='N'>...
+#         </encrypted>
+#       with the list's XML (tags.tcl Serialize) as the plaintext and
+#       {urn:libtacky:tags:0 current} as its context (the associated data
+#       and the signature bind node and item id, so neither a draft nor a
+#       mute list ever reads as a tags list nor the other way round). Sealed
+#       to the account's own devices OMEMO trusts and signed by the
+#       publishing device's identity (chatsync sealFor), opened only when
+#       `by` is this account and the signature verifies under a device of
+#       ours (pteEnvelope, openSealed): the server, which holds the node,
+#       can neither read the list nor plant one. The stamp is the list's
+#       own (tags.tcl Ts), so every account's item carries the same one for
+#       the same list.
+#     Read for one release, never written: the list as v0.9.9-alpha4
+#       published it, a bare <draft xmlns='urn:libtacky:drafts:1'/> envelope
+#       with the node's namespace as its context. An alpha4 device does not
+#       read the PTE item; it sees no newer list until it upgrades.
 #
 # The node is read once on <Ready>; a newer item than the list here is
 # applied (tags applyRemote, which passes it on to the other accounts'
@@ -125,12 +135,26 @@ snit::type taco_tagsync {
     # its stamp either way (0 for no envelope), so the reader knows what
     # the node holds.
     method Apply {itemNode} {
-        set envelopes [xsearch $itemNode draft -ns $::taco::drafts::NS_SEALED]
-        if {[llength $envelopes] == 0} { return 0 }
-        set node [lindex $envelopes 0]
-        set ts [StampOf $node]
+        # The PTE envelope (this release on), whose context is the node and
+        # the item's id; else the sealed <draft/> of urn:libtacky:drafts:1
+        # v0.9.9-alpha4 published, whose context is the node's namespace,
+        # read for one release.
+        set enc [::taco::pte::find $itemNode]
+        if {$enc ne ""} {
+            if {[catch {$client chatsync pteEnvelope $enc} node]} {
+                jlog inform "tagsync: a tags list on the server was refused: $node"
+                return 0
+            }
+            set context [list $NS [xsearch $itemNode -get @id]]
+        } else {
+            set envelopes [xsearch $itemNode draft -ns $::taco::drafts::NS_SEALED]
+            if {[llength $envelopes] == 0} { return 0 }
+            set node [lindex $envelopes 0]
+            set context $NS
+        }
+        set ts [::taco::drafts::stampOf $node]
         if {$ts <= [$Taco tags ts]} { return $ts }
-        if {[catch {$client chatsync openSealed $NS $ts $node} xml]} {
+        if {[catch {$client chatsync openSealed $context $ts $node} xml]} {
             # One of chatsync's fixed reasons, never the list.
             jlog inform "tagsync: a tags list on the server was refused: $xml"
             return 0
@@ -142,18 +166,6 @@ snit::type taco_tagsync {
         return $ts
     }
 
-    # The envelope's stamp in microseconds, 0 when it has none.
-    proc StampOf {node} {
-        set stamp [xsearch $node -get @ts]
-        if {$stamp eq "" || [catch {
-            clock scan $stamp -format "%Y-%m-%dT%H:%M:%SZ" -gmt 1
-        } secs]} { return 0 }
-        set ts [expr {$secs * 1000000}]
-        set usec [xsearch $node -get @usec]
-        if {[regexp {^[0-9]{1,6}$} $usec]} { incr ts [scan $usec %d] }
-        return $ts
-    }
-
     # -- publishing ---------------------------------------------------------
 
     # The list here to the node, sealed; nothing while the session is down
@@ -161,7 +173,7 @@ snit::type taco_tagsync {
     method publish {} {
         if {!$Ready || $Taco eq ""} return
         lassign [$Taco tags snapshot] ts xml
-        set sealed [$client chatsync sealFor "tags" $NS $ts $xml]
+        set sealed [$client chatsync sealFor "tags" $NS $ITEM $ts $xml]
         if {$sealed eq ""} return
         $client pubsub publishPrivate $NS [j item -id $ITEM { j #as-is $sealed }] \
             $PRIVATE [mymethod OnPublishResult]

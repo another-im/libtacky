@@ -323,11 +323,11 @@ test tags-change-is-published-sealed {a change goes to the tags node as one priv
         set item [tags_stored]
         set me [::drafts_h::self $::_client]
         set opened [::drafts_h::open $NS_TAGS $item $other]
-        list [dict get $item ns] [tags_on_wire "Secret club"] [tags_on_wire "club.example"] \
+        list [dict get [::drafts_h::inner $item] ns] [tags_on_wire "Secret club"] [tags_on_wire "club.example"] \
             [expr {[::drafts_h::rids $item] eq [lsort -integer [list [dict get $me dev] 777]]}] \
             [string match "*<tags xmlns=?urn:libtacky:tags:0?>*Secret club*<jid>*@club.example</jid>*" $opened] \
             [expr {[::drafts_h::stamp $item] == [tacky setting get -key tags_ts]}]
-    } -result {urn:libtacky:drafts:1 0 0 1 1 1}
+    } -result {urn:libtacky:sealed:1 0 0 1 1 1}
 
 test tags-publish-is-private {the item goes with XEP-0223's publish-options: whitelist, persistent, one item} \
     {*}$tags_env -body {

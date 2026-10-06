@@ -886,6 +886,13 @@
     </implements>
     <implements>
       <xmpp:SupportedXep>
+        <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0477.html"/>
+        <xmpp:status>complete</xmpp:status>
+        <xmpp:note>Pubsub Targeted Encryption</xmpp:note>
+      </xmpp:SupportedXep>
+    </implements>
+    <implements>
+      <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0478.html"/>
         <xmpp:status>planned</xmpp:status>
         <xmpp:note>Stream Limits Advertisement</xmpp:note>

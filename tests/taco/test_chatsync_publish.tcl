@@ -88,9 +88,9 @@ test chatsync-mute-publish-refused-is-logged {a refused mute-list publish is log
         tacky chatsync mute -acc $acc -jid bob@example.com
         set iq [csp_iq $NS_MUTE]
         csp_answer $iq error forbidden
-        list [xsearch $iq pubsub publish item chats chat -get @jid] \
+        list [xsearch $iq pubsub publish item encrypted -get @type] \
              [csp_logged "chatsync: could not publish mutes: forbidden"]
-    } -result {bob@example.com 1}
+    } -result {urn:libtacky:sealed:1 1}
 
 test chatsync-publish-refused-without-condition {an error answer naming no condition is logged as unknown} \
     {*}$csp_env \

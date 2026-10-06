@@ -6,6 +6,10 @@
 # a device of ours OMEMO trusts (so the server, which holds every drafts
 # key, cannot plant one), a device without an OMEMO identity keeping its
 # drafts to itself, and the plaintext items of older clients ignored.
+# What this device publishes is the XEP-0477 item (urn:libtacky:sealed:1,
+# test_pte.tcl); the drafts played in from other devices here are mostly the
+# urn:libtacky:drafts:1 form v0.9.9-alpha3 and alpha4 published, which is
+# still read for one release under the same rules.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -74,11 +78,11 @@ test draft-is-sealed-and-opens-on-another-own-device \
         ::drafts_h::settle $acc
         set draft [::drafts_h::stored $acc bob@example.com]
         set me [::drafts_h::self $::_client]
-        list [dict get $draft ns] [ds_on_wire "secret plans"] \
+        list [dict get [::drafts_h::inner $draft] ns] [ds_on_wire "secret plans"] \
             [expr {[::drafts_h::rids $draft] eq [lsort -integer [list [dict get $me dev] 777]]}] \
             [::drafts_h::open bob@example.com $draft $other] \
             [::drafts_h::open bob@example.com $draft $me]
-    } -result {urn:libtacky:drafts:1 0 1 {secret plans} {secret plans}}
+    } -result {urn:libtacky:sealed:1 0 1 {secret plans} {secret plans}}
 
 test draft-is-signed-by-the-publishing-devices-identity \
     {the published item carries a signature by this device's OMEMO identity over the item as it went out} \
@@ -89,7 +93,8 @@ test draft-is-signed-by-the-publishing-devices-identity \
         set draft [::drafts_h::stored $acc bob@example.com]
         set me [::drafts_h::self $::_client]
         set h [$::_client omemo handle]
-        lassign [::taco::drafts::signature $acc bob@example.com [::drafts_h::stamp $draft] $draft] by msg sig
+        lassign [::taco::drafts::signature $acc [list $NS_DRAFT bob@example.com] [::drafts_h::stamp $draft] \
+            [::drafts_h::inner $draft]] by msg sig
         list [expr {$by == [dict get $me dev]}] [string length $sig] \
             [tacky::omemo::verify_device_label $h $acc $by $msg $sig] \
             [tacky::omemo::verify_device_label $h $acc $by [string replace $msg end end x] $sig]
@@ -122,8 +127,8 @@ test draft-on-the-server-is-read-back-by-this-device \
                 j items -node $::NS_DRAFT { j item -id bob@example.com { j #as-is $stored } }
             }
         }]
-        list [dict get $stored ns] [ds_texts]
-    } -result {urn:libtacky:drafts:1 {bob@example.com mine}}
+        list [dict get [::drafts_h::inner $stored] ns] [ds_texts]
+    } -result {urn:libtacky:sealed:1 {bob@example.com mine}}
 
 test draft-is-not-sealed-to-a-key-with-a-bad-signature \
     {a key whose signature does not verify under its device's identity is left out} \
@@ -365,6 +370,6 @@ test draft-legacy-plaintext-item-is-ignored \
         set draft [::drafts_h::stored $acc bob@example.com]
         list $read [llength [lsearch -all -glob $::ds_log "chatsync: a plaintext draft item*ignored*"]] \
             [llength [lsearch -all -glob $::ds_log "*I resign*"]] \
-            [dict get $draft ns] [llength [xsearch $draft body]] \
+            [dict get [::drafts_h::inner $draft] ns] [llength [xsearch $draft body]] \
             [::drafts_h::open bob@example.com $draft [::drafts_h::self $::_client]]
-    } -result {{{} {}} 1 0 urn:libtacky:drafts:1 0 {my own words}}
+    } -result {{{} {}} 1 0 urn:libtacky:sealed:1 0 {my own words}}

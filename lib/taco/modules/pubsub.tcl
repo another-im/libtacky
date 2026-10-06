@@ -54,6 +54,26 @@
 #         configuration the node now has, never by a bare publish, so the
 #         node never goes out at the server's default access model.
 #
+# Encrypted items (XEP-0477 Pubsub Targeted Encryption, pte.tcl), for a
+# module that keeps an item no one but its readers should see; internal,
+# no host reaches them:
+#     $client pubsub encryptItem $type $node $itemId $payload ?$target?
+#         -> the <encrypted xmlns='urn:xmpp:pte:0'/> to publish as item
+#         $itemId of $node in $payload's place. $type urn:libtacky:sealed:1
+#         seals to the account's own devices (chatsync sealFor; an error
+#         {TACO_PTE NO_IDENTITY} without an OMEMO identity); urn:xmpp:omemo:2
+#         encrypts to $target's devices and ours (omemo encrypt_item; $target
+#         defaults to our own bare JID; its TACO_OMEMO_NOT_READY / TERMINAL
+#         errors). Any other type is {TACO_PTE UNSUPPORTED}.
+#     $client pubsub openItem $node $itemNode ?$owner?
+#         -> {type T by B payload P} for an item of $node on $owner's service
+#         (our own by default) whose payload is a PTE element, P the payload
+#         node it decrypts to; dispatched on `type` to the same two. An
+#         OMEMO 2 item opens once per device (the ratchet moves on; a second
+#         open is an error), so its reader keeps what it read. An error,
+#         {TACO_PTE ...} or the mechanism's own, for an item that is no PTE
+#         item, one refused, or one that does not open here.
+#
 # Generic subscribe/unsubscribe/subscriptions are not offered: every node
 # libtacky reads is PEP, which delivers through +notify filtered
 # notifications (XEP-0163 §4.3) and our own nodes' events unasked, and no
@@ -211,6 +231,57 @@ snit::type taco_pubsub {
     method ownFeature {var} {
         if {!$OwnKnown} { return unknown }
         return [expr {$var in $OwnFeatures ? "supported" : "unsupported"}]
+    }
+
+    # -- encrypted items (XEP-0477) -----------------------------------------
+
+    method encryptItem {mech node itemId payload {target ""}} {
+        switch -- $mech {
+            urn:libtacky:sealed:1 {
+                set enc [$client chatsync sealFor "$node items" $node $itemId \
+                    [clock microseconds] [::tacky::xml::write $payload]]
+                if {$enc eq ""} {
+                    return -code error -errorcode {TACO_PTE NO_IDENTITY} \
+                        "no OMEMO identity to seal the item with"
+                }
+                return $enc
+            }
+            urn:xmpp:omemo:2 {
+                if {$target eq ""} { set target [jid bare [$client cget -jid]] }
+                return [$client omemo encrypt_item $target $payload]
+            }
+        }
+        return -code error -errorcode {TACO_PTE UNSUPPORTED} "no PTE mechanism $mech here"
+    }
+
+    method openItem {node itemNode {owner ""}} {
+        set me [jid bare [$client cget -jid]]
+        if {$owner eq ""} { set owner $me }
+        set enc [::taco::pte::find $itemNode]
+        if {$enc eq ""} {
+            return -code error -errorcode {TACO_PTE NONE} "the item is no PTE item"
+        }
+        set w [::taco::pte::unwrap $enc]
+        set mech [dict get $w type]
+        switch -- $mech {
+            urn:libtacky:sealed:1 {
+                # Our own devices' seal: only on our own service.
+                if {[jid norm $owner] ne [jid norm $me]} {
+                    return -code error -errorcode {TACO_PTE BY} "a sealed item on another account's service"
+                }
+                lassign [$client chatsync openPte $node [xsearch $itemNode -get @id] $enc] ts xml
+                if {[catch {::tacky::xml::parse $xml} payload]} {
+                    return -code error -errorcode {TACO_PTE MALFORMED} "the plaintext is no XML element"
+                }
+            }
+            urn:xmpp:omemo:2 {
+                set payload [$client omemo decrypt_item $enc $owner]
+            }
+            default {
+                return -code error -errorcode {TACO_PTE UNSUPPORTED} "no PTE mechanism $mech here"
+            }
+        }
+        return [dict create type $mech by [dict get $w by] payload $payload]
     }
 
     # -- publishing ----------------------------------------------------------

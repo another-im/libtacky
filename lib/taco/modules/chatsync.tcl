@@ -1,58 +1,125 @@
-# taco_chatsync - what a chat's other devices should know: the mute policy
-# and the draft, synced through two private PEP nodes (NOTIFY.md 1-3).
+# taco_chatsync - what a chat's other devices should know: the mute policy,
+# the pinned messages and the draft, synced through private PEP nodes
+# (NOTIFY.md 1-3), and the seal those nodes (and tagsync.tcl's tags list)
+# are encrypted under.
 #
-# Neither has a XEP, so both namespaces are ours and said so (ROBOTS.md 7):
+# None has a XEP, so the namespaces are ours and said so (ROBOTS.md 7). What
+# each node's items carry is a XEP-0477 Pubsub Targeted Encryption (PTE)
+# item (pte.tcl) under our own mechanism, urn:libtacky:sealed:1:
+#
+#   <encrypted xmlns='urn:xmpp:pte:0' by='<account bare JID>'
+#              type='urn:libtacky:sealed:1'>
+#     <sealed xmlns='urn:libtacky:sealed:1' ts='RFC3339' usec='N'>
+#       <payload iv='B64'>B64 of AES-256-GCM(plaintext) || tag</payload>
+#       <key rid='DEVICE'>B64 of the content key sealed to DEVICE</key>...
+#       <sig by='DEVICE'>B64 XEdDSA signature by DEVICE's OMEMO identity</sig>
+#     </sealed>
+#   </encrypted>
+#
+# where the plaintext is the XML of the item's real payload, the element
+# the node held in clear before (below, per node). Sealed so only the
+# account's own devices read it (the server and anyone it shows the node
+# to do not), and signed so only one of them can have written it.
+#
+#   Sealing (::taco::drafts::seal): a fresh 32-byte content key and 12-byte
+#   IV; the plaintext (UTF-8) under AES-256-GCM, the associated data
+#     "urn:libtacky:sealed:1" 0x00 <node> 0x00 <item id> 0x00 <stamp in
+#     microseconds, decimal>
+#   so neither the node, the item, nor the stamp can be changed; the
+#   content key sealed to each recipient's drafts key (urn:libtacky:
+#   drafts-keys:0, below) with tclcrypto box_seal (the fpush envelope:
+#   X25519, HKDF-SHA256, AES-256-GCM) under the label
+#   "urn:libtacky:sealed:1 key"; and the whole signed by this device's OMEMO
+#   identity (tackyomemo sign) over (::taco::drafts::sigMessage)
+#     "urn:libtacky:sealed:1" 0x00 <account bare JID> 0x00
+#       <signing device id, 4 bytes big-endian> <node> 0x00 <item id> 0x00
+#       <stamp in microseconds, decimal> 0x00
+#     and then, each with a 4-byte big-endian length in front: the IV,
+#     the ciphertext, the number of <key/>s, and for each <key/> in order
+#     its rid (4 bytes big-endian) and its sealed key
+#   so neither the node, the item, the stamp, the content nor the
+#   recipients can be moved, altered or added to: an item copied into
+#   another node, or under another id, does not verify. This device is
+#   always a recipient, with every own device whose drafts key verifies and
+#   that OMEMO would encrypt to (SealRecipients).
+#
+#   Reading: an item is applied only when the PTE element is well formed
+#   (exactly one mechanism element, `by` a bare JID, a `type`), `by` is this
+#   account's bare JID (pteEnvelope; whatever the server put in the event's
+#   from), `type` is urn:libtacky:sealed:1 -- an item under another
+#   mechanism, OMEMO 2 say, is refused and logged: a ratchet opens it once
+#   per device, and these nodes are read again at every connect -- the
+#   signature verifies under the identity OMEMO holds for the signing device
+#   of ours (tackyomemo verify_device_label) and OMEMO would encrypt to that
+#   device (this one; or one trusted, or undecided under blind trust while
+#   no device of ours is verified: the rule an item is sealed under,
+#   OwnDeviceTrusted), and it then opens with this device's key and is the
+#   element the node holds. Anything else is refused and logged with a
+#   fixed reason, never the content; one that is merely not sealed to this
+#   device (it joined later) is logged at debug and changes nothing. The
+#   nodes are whitelist, so no contact writes them, but the server does, and
+#   it holds every device's public drafts key (it serves the keys node), so
+#   it could seal an item of its own making to our devices; that is why a
+#   sealed item without a signature is refused as well.
+#
+#   The server can still hand back an older item this device itself sealed
+#   (a replay of the node's past): a draft or a tags list older than the one
+#   here is never applied (their stamps), but a mute list or the pins carry
+#   no ordering a device keeps, as when they were in clear.
+#
+#   A device without an OMEMO identity (or a build without OMEMO) cannot
+#   seal: its drafts and its tags list stay on it and nothing is published;
+#   its mute list and pins are published in clear, the element itself as the
+#   item's payload, as before PTE, so it does not lose their sync. Each is
+#   logged once a connection, never with the content, and no key is ever
+#   logged. A device that joins later reads a draft or the tags once another
+#   device saves them again, the mute list and the pins once they next
+#   change.
+#
+#   Read for one release, never written (so a device of v0.9.9-alpha3 or
+#   alpha4 and this one interoperate as far as they can): the sealed
+#   <draft xmlns='urn:libtacky:drafts:1'/> drafts and the tags list were
+#   published as (the same cipher, with "urn:libtacky:drafts:1" in the
+#   associated data, the signature and the key label, the chat JID -- or
+#   for the tags list the node's namespace -- in the context's place, and
+#   for a draft the body text alone as the plaintext; the same signature
+#   rule), and a mute list or pins in clear. An older device reads none of
+#   the PTE items: it keeps its own drafts and tags, and it takes a mute
+#   list or pins it cannot read as an empty one, so it shows every chat
+#   with the default policy and no pins until it upgrades (or the next
+#   change from a device without OMEMO).
+#
+# The nodes:
 #
 #   urn:libtacky:mute:0    one item, id `current`, the whole list each time:
 #       <chats xmlns='urn:libtacky:mute:0'>
 #         <chat jid='J' muted='0|1' mentions='0|1' until='never|RFC3339'/>...
 #       </chats>
-#     A chat that is not listed has the default policy (a room starts muted
-#     with mentions on, a 1:1 chat unmuted -- messagestore notifyPolicy).
-#     Last writer wins; the list is small.
-#   urn:libtacky:drafts:0  the drafts node: one item per chat, id = the chat JID.
-#     What this device publishes there is sealed, so only the account's own
-#     devices read it (the server and anyone it shows the node to do not),
-#     and signed, so only one of them can have written it:
-#       <draft xmlns='urn:libtacky:drafts:1' ts='RFC3339' usec='N'>
-#         <payload iv='B64'>B64 of AES-256-GCM(body) || tag</payload>
-#         <key rid='DEVICE'>B64 of the content key sealed to DEVICE</key>...
-#         <sig by='DEVICE'>B64 XEdDSA signature by DEVICE's OMEMO identity</sig>
-#       </draft>
-#     The signature (::taco::drafts::sigMessage) is over
-#       "urn:libtacky:drafts:1" 0x00 <account bare JID> 0x00
-#         <signing device id, 4 bytes big-endian> <chat> 0x00
-#         <stamp in microseconds, decimal> 0x00
-#       and then, each with a 4-byte big-endian length in front: the IV,
-#       the ciphertext, the number of <key/>s, and for each <key/> in order
-#       its rid (4 bytes big-endian) and its sealed key
-#     so neither the chat, the stamp, the text nor the recipients can be
-#     moved, altered or added to. An item is applied only when that
-#     signature verifies under the identity OMEMO holds for the signing
-#     device of ours (tackyomemo verify_device_label) and OMEMO would encrypt
-#     to that device (this one; or one trusted, or undecided under blind
-#     trust while no device of ours is verified: the rule a draft is sealed
-#     under, OwnDeviceTrusted), and when it then opens with this device's
-#     key. Anything else is refused and logged with a fixed reason, never
-#     the text. The node is whitelist, so no contact writes it, but the
-#     server does, and it holds every device's public drafts key (it serves
-#     the keys node), so it could seal a draft of its own making to our
-#     devices; that is why a sealed item without a signature, such as the
-#     devices of v0.9.9-alpha3 published, is refused as well (they read
-#     what this device writes as before).
-#     The pre-sealing plaintext item
+#     sealed under PTE (the item's stamp: when it was published). A chat
+#     that is not listed has the default policy (a room starts muted with
+#     mentions on, a 1:1 chat unmuted -- messagestore notifyPolicy). Last
+#     writer wins; the list is small. An item with neither a PTE element
+#     nor a <chats/> empties the list; a PTE element refused or not
+#     readable here changes nothing.
+#   urn:libtacky:drafts:0  the drafts node: one item per chat, id = the chat
+#     JID, sealed under PTE, the plaintext
 #       <draft xmlns='urn:libtacky:drafts:0' ts='RFC3339' usec='N'><body>text</body></draft>
-#     is never read any more (ignored, logged once a connection): the
-#     server could as well have written it. This device never writes one;
-#     one still on the server goes when the chat's draft is next saved here
-#     (the sealed item replaces it, same id) or cleared (retracted).
+#     (the element the first clients published in clear) with the same
+#     stamp as the <sealed/>; the <sealed/>'s is the one read.
+#     The plaintext item itself (<draft xmlns='urn:libtacky:drafts:0'/> as
+#     the payload) is never read any more (ignored, logged once a
+#     connection): the server could as well have written it. This device
+#     never writes one; one still on the server goes when the chat's draft
+#     is next saved here (the sealed item replaces it, same id) or cleared
+#     (retracted).
 #     A retracted item is no draft. ts is whole seconds (what the first
 #     clients read); usec, 0-999999, the microseconds within that second,
 #     so two devices editing within one second still agree on which draft is
 #     newer. The newer stamp wins on every device; an equal one is ours.
 #     An item whose id is not a chat JID is ignored.
 #   urn:libtacky:pins:0    one item, id `current`, every chat's pinned
-#       messages, the whole list each time, as the mute list:
+#       messages, the whole list each time, as the mute list (sealed under
+#       PTE, in clear without an OMEMO identity):
 #       <pins xmlns='urn:libtacky:pins:0'>
 #         <chat jid='J'><message id='ID' at='RFC3339'/>...</chat>...
 #       </pins>
@@ -63,13 +130,15 @@
 #     2026-10-05: "Implement 'pinned messages' at least for myself using
 #     existing chatstate sync"): nothing is told to the chat's peer.
 #     Last writer wins; a chat not listed has none.
-#   urn:libtacky:drafts-keys:0  one item per device, id = its OMEMO device id:
+#   urn:libtacky:drafts-keys:0  one item per device, id = its OMEMO device id,
+#     in clear (public keys, signed):
 #       <key xmlns='urn:libtacky:drafts-keys:0' device='N'>
 #         <pub>B64 X25519 public key</pub><sig>B64 XEdDSA signature</sig>
 #       </key>
-#     Each device's drafts key: an X25519 pair of its own, made the way the
-#     fpush envelope key is (keypair.tcl) but never the same key, and kept
-#     in the module store (chatsync/drafts_private_key, drafts_public_key).
+#     Each device's drafts key, the one every sealed item's content key is
+#     sealed to: an X25519 pair of its own, made the way the fpush envelope
+#     key is (keypair.tcl) but never the same key, and kept in the module
+#     store (chatsync/drafts_private_key, drafts_public_key).
 #     sig is the device's OMEMO identity key over
 #       "urn:libtacky:drafts-keys:0" 0x00 <account bare JID> 0x00
 #         <device id, 4 bytes big-endian> <pub>
@@ -78,26 +147,16 @@
 #     identity OMEMO holds for that device of ours (tackyomemo
 #     verify_device_label) and OMEMO would encrypt to that device (trusted,
 #     or undecided under blind trust while no device of ours is verified).
+#   (urn:libtacky:tags:0, the tags list, is tagsync.tcl's, sealed the same
+#   way through sealFor / pteEnvelope / openSealed.)
 #
-#   Sealing a draft (::taco::drafts::seal): a fresh 32-byte content key and
-#   12-byte IV; the body (UTF-8) under AES-256-GCM, the associated data
-#   "urn:libtacky:drafts:1" 0x00 <chat> 0x00 <stamp in microseconds>, so
-#   neither the chat nor the stamp can be changed; the content key sealed to
-#   each recipient's drafts key with tclcrypto box_seal (the fpush envelope:
-#   X25519, HKDF-SHA256, AES-256-GCM) under the label
-#   "urn:libtacky:drafts:1 key"; and the whole signed by this device's
-#   OMEMO identity (tackyomemo sign) as above. This device is always a
-#   recipient. A device without an OMEMO identity yet (or a build without
-#   OMEMO) keeps its drafts on this device and publishes nothing; that is
-#   logged once a connection, never with a draft's text, and no key is ever
-#   logged. A device that joins later reads a draft once another device
-#   saves it again.
-#
-# All three nodes are published XEP-0223 style (access_model whitelist,
+# All four nodes are published XEP-0223 style (access_model whitelist,
 # persist_items true) so only the account's own devices read them, and all
-# three namespaces are in our caps with +notify. All three are read once on
-# <Ready>; this device's drafts key is published after the keys node
-# answers, or when OMEMO makes its identity (omemo <IdentityReady>).
+# four namespaces are in our caps with +notify, beside urn:xmpp:pte:0 and
+# urn:libtacky:sealed:1 (XEP-0477 §5: the wrapper and the mechanism we
+# speak). All four are read once on <Ready>; this device's drafts key is
+# published after the keys node answers, or when OMEMO makes its identity
+# (omemo <IdentityReady>).
 #
 # The mute policy itself lives in the notify module (per chat: muted,
 # mentions, until); this module mirrors every explicit policy in the
@@ -110,6 +169,13 @@
 # without PEP, or one that cannot keep a node private (no publish-options),
 # leaves them on this device: nothing is published or retracted there, and
 # that is logged once a connection, never per draft and never with its text.
+#
+# Internal, for tagsync.tcl and pubsub.tcl (openItem / encryptItem):
+#   $client chatsync sealFor $what $node $itemId $ts $text -> PTE node or ""
+#   $client chatsync pteEnvelope $encNode   -> the <sealed/>, or an error
+#   $client chatsync openPte $node $itemId $encNode -> {ts text}, or an error
+#   $client chatsync openSealed $context $ts $node -> text, or an error
+#       (errorcode {CHATSYNC REFUSED} or {CHATSYNC UNREADABLE})
 #
 # Verbs (also reachable as `chats mute|unmute|draft|drafts`, chats.tcl):
 #   tacky chatsync mute    -acc A -jid J ?-until never|<seconds>|<RFC3339>?
@@ -133,6 +199,8 @@ snit::type taco_chatsync {
     typevariable NS_MUTE  urn:libtacky:mute:0
     typevariable NS_DRAFT urn:libtacky:drafts:0
     typevariable NS_SEALED urn:libtacky:drafts:1
+    typevariable NS_SEALED1 urn:libtacky:sealed:1
+    typevariable NS_PTE urn:xmpp:pte:0
     typevariable NS_KEYS urn:libtacky:drafts-keys:0
     typevariable NS_PINS urn:libtacky:pins:0
     typevariable PINS_KEY chatsync_pins
@@ -159,6 +227,9 @@ snit::type taco_chatsync {
     # 1 once this connection logged that drafts stay here for want of an
     # OMEMO identity.
     variable NoSealLogged 0
+    # 1 once this connection logged that the mute list and the pins went
+    # out in clear for want of an OMEMO identity.
+    variable PlainLogged 0
     # 1 once this connection logged a plaintext (urn:libtacky:drafts:0)
     # item ignored.
     variable LegacyLogged 0
@@ -179,6 +250,9 @@ snit::type taco_chatsync {
         $client caps addFeature $NS_MUTE+notify
         $client caps addFeature $NS_DRAFT+notify
         $client caps addFeature $NS_KEYS+notify
+        # XEP-0477: we read and write PTE items, under our own mechanism.
+        $client caps addFeature $NS_PTE
+        $client caps addFeature $NS_SEALED1
         $client bus subscribe $self <Ready> [mymethod OnReady]
         $client bus subscribe $self omemo:<IdentityReady> [mymethod PublishOwnKey]
         $client bus subscribe $self notify:<Settings> [mymethod OnSettings]
@@ -242,6 +316,7 @@ snit::type taco_chatsync {
     method OnReady {args} {
         set NoPepLogged 0
         set NoSealLogged 0
+        set PlainLogged 0
         set LegacyLogged 0
         $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
             j items -node $NS_KEYS
@@ -338,7 +413,8 @@ snit::type taco_chatsync {
                 }
             }
         }]
-        $client pubsub publishPrivate $NS_PINS [j item -id $MUTE_ITEM { j #as-is $node }] \
+        set payload [$self StatePayloadOut $NS_PINS $node]
+        $client pubsub publishPrivate $NS_PINS [j item -id $MUTE_ITEM { j #as-is $payload }] \
             [PrivateOptions 1] [mymethod OnPublishResult pins]
     }
 
@@ -365,9 +441,14 @@ snit::type taco_chatsync {
     # The remote list is the truth, as the mute list's is; every chat
     # whose pins moved is told.
     method ApplyPinsItem {itemNode} {
-        set remote {}
+        set pinsNode ""
         if {$itemNode ne ""} {
-            xsearch $itemNode pins chat -script chatNode {
+            lassign [$self StatePayloadIn $NS_PINS $itemNode pins "the pins list"] status pinsNode
+            if {$status ne "apply"} return
+        }
+        set remote {}
+        if {$pinsNode ne ""} {
+            xsearch $pinsNode chat -script chatNode {
                 set jid [xsearch $chatNode -get @jid]
                 if {![IsChatJid $jid]} continue
                 set list {}
@@ -467,7 +548,8 @@ snit::type taco_chatsync {
                 }
             }
         }]
-        $client pubsub publishPrivate $NS_MUTE [j item -id $MUTE_ITEM { j #as-is $node }] \
+        set payload [$self StatePayloadOut $NS_MUTE $node]
+        $client pubsub publishPrivate $NS_MUTE [j item -id $MUTE_ITEM { j #as-is $payload }] \
             [PrivateOptions 1] [mymethod OnPublishResult mutes]
     }
 
@@ -478,6 +560,52 @@ snit::type taco_chatsync {
     proc PrivateOptions {maxItems} {
         return [list pubsub#persist_items true pubsub#max_items $maxItems \
             pubsub#send_last_published_item never pubsub#access_model whitelist]
+    }
+
+    # What goes in the item of a single-item state node (mutes, pins):
+    # $payload sealed under PTE (sealFor) when this device has an OMEMO
+    # identity to seal with, else $payload in clear as before -- said once a
+    # connection -- so a device without OMEMO does not lose the sync.
+    method StatePayloadOut {node payload} {
+        set recipients [$self SealRecipients]
+        if {![llength $recipients]} {
+            if {!$PlainLogged} {
+                set PlainLogged 1
+                jlog inform "chatsync: the mute list and the pins go out unsealed: no OMEMO identity to seal them with"
+            }
+            return $payload
+        }
+        return [$self SealPte $node $MUTE_ITEM [clock microseconds] \
+            [::tacky::xml::write $payload] $recipients]
+    }
+
+    # The payload of an item of a single-item state node as this device
+    # applies it: {apply NODE} for the <$tag/> of $node's namespace the
+    # item's PTE envelope opened to, or that it carries in clear (an older
+    # client's, or a device's without OMEMO: read for one release); {apply
+    # ""} for an item with neither (the list emptied); {skip ""} for an
+    # envelope that was refused or does not open here, which changes
+    # nothing (logged with one fixed reason, never the content).
+    method StatePayloadIn {node itemNode tag what} {
+        set enc [::taco::pte::find $itemNode]
+        if {$enc eq ""} {
+            return [list apply [lindex [xsearch $itemNode $tag -ns $node] 0]]
+        }
+        if {[catch {$self openPte $node [xsearch $itemNode -get @id] $enc} r opts]} {
+            if {[lindex [dict get $opts -errorcode] 1] eq "UNREADABLE"} {
+                jlog debug "chatsync: $what on the server is not readable here: $r"
+            } else {
+                jlog inform "chatsync: $what on the server was refused: $r"
+            }
+            return {skip ""}
+        }
+        set xml [lindex $r 1]
+        if {[catch {::tacky::xml::parse $xml} payload]
+                || [dict get $payload tag] ne $tag || [dict get $payload ns] ne $node} {
+            jlog inform "chatsync: $what on the server was not read: not a <$tag/> of $node"
+            return {skip ""}
+        }
+        return [list apply $payload]
     }
 
     method OnPublishResult {what stanza} {
@@ -527,9 +655,14 @@ snit::type taco_chatsync {
     # An entry whose jid is no chat JID is dropped: the list goes on to the
     # push server (push.tcl) and into the account's settings as it is.
     method ApplyMuteItem {itemNode} {
-        set remote {}
+        set chatsNode ""
         if {$itemNode ne ""} {
-            xsearch $itemNode chats chat -script chatNode {
+            lassign [$self StatePayloadIn $NS_MUTE $itemNode chats "the mute list"] status chatsNode
+            if {$status ne "apply"} return
+        }
+        set remote {}
+        if {$chatsNode ne ""} {
+            xsearch $chatsNode chat -script chatNode {
                 set jid [xsearch $chatNode -get @jid]
                 if {![IsChatJid $jid]} continue
                 set until [xsearch $chatNode -get @until]
@@ -579,16 +712,15 @@ snit::type taco_chatsync {
     }
 
     # Sealed to our own devices, or not published at all: never in clear.
+    # The plaintext is the draft as the first clients wrote it in clear,
+    # <draft xmlns='urn:libtacky:drafts:0' ts usec><body/></draft>.
     method PublishDraft {jid ts text} {
-        set recipients [$self SealRecipients]
-        if {![llength $recipients]} {
-            if {!$NoSealLogged} {
-                set NoSealLogged 1
-                jlog inform "chatsync: drafts stay on this device: no OMEMO identity to seal them with"
-            }
-            return
-        }
-        set sealed [::taco::drafts::seal $jid $ts $text $recipients [$self OmemoHandle]]
+        set xml [::tacky::xml::write [j draft -ns $NS_DRAFT \
+            -ts [EpochToRfc3339 [expr {$ts / 1000000}]] -usec [expr {$ts % 1000000}] {
+                j body -body $text
+            }]]
+        set sealed [$self sealFor drafts $NS_DRAFT $jid $ts $xml]
+        if {$sealed eq ""} return
         $client pubsub publishPrivate $NS_DRAFT [j item -id $jid { j #as-is $sealed }] \
             [PrivateOptions max] [mymethod OnPublishResult "draft $jid"]
     }
@@ -666,24 +798,30 @@ snit::type taco_chatsync {
             }
             return
         }
-        set drafts [xsearch $itemNode draft -ns $NS_SEALED]
-        if {[llength $drafts] == 0} {
-            if {[llength [xsearch $itemNode draft -ns $NS_DRAFT]] && !$LegacyLogged} {
-                set LegacyLogged 1
-                jlog inform "chatsync: a plaintext draft item ($NS_DRAFT, an older client's) was ignored: only sealed and signed drafts are read"
+        # The PTE envelope (this release on), else the sealed <draft/> of
+        # urn:libtacky:drafts:1 (v0.9.9-alpha3 and alpha4), read for one
+        # release: the context is {node chat} for the one, the chat for
+        # the other.
+        set enc [::taco::pte::find $itemNode]
+        if {$enc ne ""} {
+            if {[catch {$self pteEnvelope $enc} draftNode]} {
+                jlog inform "chatsync: draft for $jid refused: $draftNode"
+                return
             }
-            return
-        }
-        set draftNode [lindex $drafts 0]
-        set stamp [xsearch $draftNode -get @ts]
-        set ts 0
-        if {$stamp ne "" && ![catch {Rfc3339ToEpoch $stamp} secs]} {
-            set ts [expr {$secs * 1000000}]
-            set usec [xsearch $draftNode -get @usec]
-            if {[regexp {^[0-9]{1,6}$} $usec]} {
-                incr ts [scan $usec %d]
+            set context [list $NS_DRAFT $jid]
+        } else {
+            set drafts [xsearch $itemNode draft -ns $NS_SEALED]
+            if {[llength $drafts] == 0} {
+                if {[llength [xsearch $itemNode draft -ns $NS_DRAFT]] && !$LegacyLogged} {
+                    set LegacyLogged 1
+                    jlog inform "chatsync: a plaintext draft item ($NS_DRAFT, an older client's) was ignored: only sealed and signed drafts are read"
+                }
+                return
             }
+            set draftNode [lindex $drafts 0]
+            set context $jid
         }
+        set ts [::taco::drafts::stampOf $draftNode]
         # Ours when not older: an equal stamp is our own publish coming back.
         if {[dict exists $Drafts $jid] && [dict get $Drafts $jid ts] >= $ts} return
         # Not newer than our own clear: the echo of a draft we have since
@@ -694,19 +832,29 @@ snit::type taco_chatsync {
             jlog debug "chatsync: draft for $jid not readable here: no OMEMO identity"
             return
         }
-        if {[catch {$self VerifyDraft $h $jid $ts $draftNode} reason]} {
+        if {[catch {$self VerifyDraft $h $context $ts $draftNode} reason]} {
             # Not signed by a device of ours that OMEMO trusts: whoever can
             # write the node (the server, holding every drafts key) may
             # have sealed it to us. One of VerifyDraft's fixed reasons.
             jlog inform "chatsync: draft for $jid refused: $reason"
             return
         }
-        if {[catch {$self OpenDraft $h $jid $ts $draftNode} text]} {
+        if {[catch {$self OpenDraft $h $context $ts $draftNode} text]} {
             # Not sealed to this device (it joined later, or its key was
             # not trusted yet), or altered: the draft stays as it is. The
             # error is one of OpenDraft's fixed reasons, never the text.
             jlog debug "chatsync: draft for $jid not readable here: $text"
             return
+        }
+        if {$enc ne ""} {
+            # Under PTE the plaintext is the <draft/> of drafts:0; its own
+            # stamp is not read, the sealed (and signed) one is.
+            if {[catch {::tacky::xml::parse $text} inner]
+                    || [dict get $inner tag] ne "draft" || [dict get $inner ns] ne $NS_DRAFT} {
+                jlog inform "chatsync: draft for $jid was not read: not a <draft/> of $NS_DRAFT"
+                return
+            }
+            set text [xsearch $inner body -get body]
         }
         dict unset Cleared $jid
         if {$text eq ""} {
@@ -720,15 +868,15 @@ snit::type taco_chatsync {
 
     # -- the envelope, for other private nodes ---------------------------
 
-    # What another module publishes under the same seal as a draft
-    # (tagsync.tcl): $text sealed to this device and every own device a
-    # draft would be sealed to, and signed by this device's OMEMO identity,
-    # with $context (the publishing node's namespace, no chat JID) in the
-    # chat's place of the associated data and the signature, so a sealed
-    # draft can never be read as a tags list or the other way round; "" when
-    # there is no OMEMO identity to seal with (logged once a connection, by
-    # the caller's name).
-    method sealFor {what context ts text} {
+    # The PTE item payload for $text in item $itemId of $node (drafts,
+    # tags.tcl's list, mutes, pins): <encrypted xmlns='urn:xmpp:pte:0'
+    # by='<account>' type='urn:libtacky:sealed:1'> around the <sealed/>
+    # envelope, sealed to this device and every own device a draft is
+    # sealed to and signed by this device's OMEMO identity, stamped $ts
+    # (microseconds), with {$node $itemId} as its context so it opens only
+    # there; "" when there is no OMEMO identity to seal with (logged once a
+    # connection, by the caller's name $what).
+    method sealFor {what node itemId ts text} {
         set recipients [$self SealRecipients]
         if {![llength $recipients]} {
             if {!$NoSealLogged} {
@@ -737,18 +885,70 @@ snit::type taco_chatsync {
             }
             return ""
         }
-        return [::taco::drafts::seal $context $ts $text $recipients [$self OmemoHandle]]
+        return [$self SealPte $node $itemId $ts $text $recipients]
     }
 
-    # The text of an envelope sealFor made (here or on another own device):
-    # verified first (VerifyDraft: signed by a device of ours OMEMO would
-    # encrypt to), then opened with this device's key. An error with one of
-    # their fixed reasons otherwise, never the text.
+    method SealPte {node itemId ts text recipients} {
+        set h [$self OmemoHandle]
+        return [::taco::pte::wrap [jid bare [tacky::omemo::jid $h]] $NS_SEALED1 \
+            [::taco::drafts::seal [list $node $itemId] $ts $text $recipients $h $NS_SEALED1]]
+    }
+
+    # The <sealed/> inside a PTE element of one of our nodes, once the
+    # wrapper is well formed, says it was published by this account (`by`,
+    # whatever the server put in the event's from) and names our mechanism;
+    # an error with one fixed reason otherwise (errorcode {CHATSYNC
+    # REFUSED}). A mechanism this node is not read under -- an OMEMO 2
+    # item, which a device can open only once -- is refused the same way.
+    method pteEnvelope {encNode} {
+        if {[catch {::taco::pte::unwrap $encNode} w]} {
+            return -code error -errorcode {CHATSYNC REFUSED} "malformed PTE element: $w"
+        }
+        set me [jid norm [jid bare [$client cget -jid]]]
+        if {[catch {jid norm [dict get $w by]} by] || $by ne $me} {
+            return -code error -errorcode {CHATSYNC REFUSED} "published by another account"
+        }
+        if {[dict get $w type] ne $NS_SEALED1} {
+            return -code error -errorcode {CHATSYNC REFUSED} \
+                "encrypted with a mechanism this node is not read under"
+        }
+        set inner [dict get $w inner]
+        if {[dict get $inner tag] ne "sealed" || [dict get $inner ns] ne $NS_SEALED1} {
+            return -code error -errorcode {CHATSYNC REFUSED} "no <sealed/> of $NS_SEALED1"
+        }
+        return $inner
+    }
+
+    # {ts text}: the PTE item payload sealFor made for item $itemId of
+    # $node (here or on another own device), checked (pteEnvelope),
+    # verified and opened (openSealed). An error with one fixed reason
+    # otherwise, never the text.
+    method openPte {node itemId encNode} {
+        set sealed [$self pteEnvelope $encNode]
+        set ts [::taco::drafts::stampOf $sealed]
+        return [list $ts [$self openSealed [list $node $itemId] $ts $sealed]]
+    }
+
+    # The text of a sealed envelope: a <sealed/> of a PTE item ($context
+    # {node itemId}) or a <draft/> of urn:libtacky:drafts:1 still on a
+    # server ($context the node's namespace, as tags.tcl's list was sealed
+    # in v0.9.9-alpha4). Verified first (VerifyDraft: signed by a device of
+    # ours OMEMO would encrypt to; errorcode {CHATSYNC REFUSED}), then
+    # opened with this device's key ({CHATSYNC UNREADABLE}, as for no
+    # OMEMO identity here). An error with one of their fixed reasons
+    # otherwise, never the text.
     method openSealed {context ts node} {
         set h [$self OmemoHandle]
-        if {$h eq ""} { error "no OMEMO identity" }
-        $self VerifyDraft $h $context $ts $node
-        return [$self OpenDraft $h $context $ts $node]
+        if {$h eq ""} {
+            return -code error -errorcode {CHATSYNC UNREADABLE} "no OMEMO identity"
+        }
+        if {[catch {$self VerifyDraft $h $context $ts $node} r]} {
+            return -code error -errorcode {CHATSYNC REFUSED} $r
+        }
+        if {[catch {$self OpenDraft $h $context $ts $node} r]} {
+            return -code error -errorcode {CHATSYNC UNREADABLE} $r
+        }
+        return $r
     }
 
     # -- drafts: the keys they are sealed to ------------------------------
@@ -811,9 +1011,9 @@ snit::type taco_chatsync {
     # verifies under the identity OMEMO holds for that device and OMEMO
     # would encrypt to it (this device, or OwnDeviceTrusted); an error
     # naming one fixed reason otherwise, never the text.
-    method VerifyDraft {h jid ts draftNode} {
+    method VerifyDraft {h context ts draftNode} {
         set acc [tacky::omemo::jid $h]
-        lassign [::taco::drafts::signature $acc $jid $ts $draftNode] dev msg sig
+        lassign [::taco::drafts::signature $acc $context $ts $draftNode] dev msg sig
         if {[catch {tacky::omemo::verify_device_label $h $acc $dev $msg $sig} verdict]
                 || $verdict ne "ok"} {
             error "the signature does not verify under a device of ours"
@@ -826,8 +1026,8 @@ snit::type taco_chatsync {
 
     # The text of a sealed draft, opened with this device's key; an error
     # when there is no key for this device or the item does not open.
-    method OpenDraft {h jid ts draftNode} {
-        ::taco::drafts::open $jid $ts $draftNode [tacky::omemo::device_id $h] \
+    method OpenDraft {h context ts draftNode} {
+        ::taco::drafts::open $context $ts $draftNode [tacky::omemo::device_id $h] \
             [lindex [$self DraftKeypair] 0]
     }
 
@@ -909,11 +1109,23 @@ snit::type taco_chatsync {
 }
 
 # The drafts' cipher, apart from the module so a test can play another
-# device of the account with it.
+# device of the account with it. One cipher, two envelopes, told apart by
+# the element's namespace:
+#   urn:libtacky:drafts:1  <draft/>, the context a chat JID (drafts as
+#       v0.9.9-alpha3 and alpha4 published them) or a node namespace (the
+#       tags list as alpha4 published it); read for one release, never
+#       written any more.
+#   urn:libtacky:sealed:1  <sealed/>, the PTE mechanism (pte.tcl): the
+#       context {node itemId}, so an item opens only in the node and under
+#       the id it was sealed for.
+# The namespace leads the associated data, the signed message and the key
+# label, so an envelope of one kind can never be read as the other.
 namespace eval ::taco::drafts {
     variable NS_SEALED urn:libtacky:drafts:1
+    variable NS_SEALED1 urn:libtacky:sealed:1
     variable NS_KEYS urn:libtacky:drafts-keys:0
     variable LABEL "urn:libtacky:drafts:1 key"
+    variable LABEL1 "urn:libtacky:sealed:1 key"
 }
 
 # What a device's OMEMO identity signs to vouch for its drafts key.
@@ -922,21 +1134,50 @@ proc ::taco::drafts::keyMessage {acc dev pub} {
     return [binary format a*ca*cIa* $NS_KEYS 0 [encoding convertto utf-8 $acc] 0 $dev $pub]
 }
 
-proc ::taco::drafts::aad {chat ts} {
+# The envelope namespace of a sealed node, or an error for any other node.
+proc ::taco::drafts::kindOf {node} {
     variable NS_SEALED
-    return [binary format a*ca*ca* $NS_SEALED 0 [encoding convertto utf-8 $chat] 0 $ts]
+    variable NS_SEALED1
+    set ns [expr {[dict exists $node ns] ? [dict get $node ns] : ""}]
+    if {$ns ni [list $NS_SEALED $NS_SEALED1]} { error "not a sealed envelope" }
+    return $ns
 }
 
-# What the publishing device's OMEMO identity signs over a sealed draft:
-# the account, the device, the chat and the stamp, then every byte the
+# The context as the associated data and the signature carry it: under
+# drafts:1 the chat (or node namespace) in UTF-8; under sealed:1 the node
+# namespace, 0x00, the item id.
+proc ::taco::drafts::contextBytes {ns context} {
+    variable NS_SEALED
+    if {$ns eq $NS_SEALED} { return [encoding convertto utf-8 $context] }
+    if {[llength $context] != 2} { error "the context is {node itemId}" }
+    lassign $context node id
+    return [binary format a*ca* [encoding convertto utf-8 $node] 0 [encoding convertto utf-8 $id]]
+}
+
+proc ::taco::drafts::label {ns} {
+    variable NS_SEALED
+    variable LABEL
+    variable LABEL1
+    expr {$ns eq $NS_SEALED ? $LABEL : $LABEL1}
+}
+
+proc ::taco::drafts::aad {context ts {ns ""}} {
+    variable NS_SEALED
+    if {$ns eq ""} { set ns $NS_SEALED }
+    return [binary format a*ca*ca* $ns 0 [contextBytes $ns $context] 0 $ts]
+}
+
+# What the publishing device's OMEMO identity signs over a sealed envelope:
+# the account, the device, the context and the stamp, then every byte the
 # item carries (the IV, the ciphertext, each recipient's id and sealed key
 # in order), each variable part with its length in front so no two inputs
 # read the same. $keys: {rid wrapped} per <key/>, raw bytes.
-proc ::taco::drafts::sigMessage {acc dev chat ts iv ct keys} {
+proc ::taco::drafts::sigMessage {acc dev context ts iv ct keys {ns ""}} {
     variable NS_SEALED
+    if {$ns eq ""} { set ns $NS_SEALED }
     set parts [list \
-        [binary format a*ca*cIa*ca*c $NS_SEALED 0 [encoding convertto utf-8 $acc] 0 $dev \
-            [encoding convertto utf-8 $chat] 0 $ts 0] \
+        [binary format a*ca*cIa*ca*c $ns 0 [encoding convertto utf-8 $acc] 0 $dev \
+            [contextBytes $ns $context] 0 $ts 0] \
         [binary format Ia*Ia*I [string length $iv] $iv [string length $ct] $ct [llength $keys]]]
     foreach k $keys {
         lassign $k rid wrapped
@@ -950,25 +1191,41 @@ proc ::taco::drafts::isDeviceId {id} {
     expr {[regexp {^[1-9][0-9]{0,9}$} $id] && $id <= 0x7fffffff}
 }
 
-# The <draft xmlns='urn:libtacky:drafts:1'/> for $text in $chat, stamped
-# $ts (microseconds), sealed to each {device pub} of $recipients and signed
-# by the OMEMO identity behind the tackyomemo handle $h (the publishing
-# device's).
-proc ::taco::drafts::seal {chat ts text recipients h} {
+# The microsecond stamp a sealed envelope carries (ts, whole seconds in
+# RFC 3339, and usec), 0 when it has none.
+proc ::taco::drafts::stampOf {node} {
+    set stamp [xsearch $node -get @ts]
+    if {$stamp eq "" || [catch {
+        clock scan $stamp -format "%Y-%m-%dT%H:%M:%SZ" -gmt 1
+    } secs]} { return 0 }
+    set ts [expr {$secs * 1000000}]
+    set usec [xsearch $node -get @usec]
+    if {[regexp {^[0-9]{1,6}$} $usec]} { incr ts [scan $usec %d] }
+    return $ts
+}
+
+# The envelope for $text under $context, stamped $ts (microseconds), sealed
+# to each {device pub} of $recipients and signed by the OMEMO identity
+# behind the tackyomemo handle $h (the publishing device's): a <draft/> of
+# urn:libtacky:drafts:1 by default (what the tests play older devices
+# with), a <sealed/> of urn:libtacky:sealed:1 when $ns says so.
+proc ::taco::drafts::seal {context ts text recipients h {ns ""}} {
     variable NS_SEALED
-    variable LABEL
+    if {$ns eq ""} { set ns $NS_SEALED }
+    set label [label $ns]
     set key [tclcrypto::random 32]
     set iv [tclcrypto::random 12]
-    set ct [tclcrypto::aead_seal $key $iv [aad $chat $ts] [encoding convertto utf-8 $text]]
+    set ct [tclcrypto::aead_seal $key $iv [aad $context $ts $ns] [encoding convertto utf-8 $text]]
     set wrapped {}
     foreach r $recipients {
         lassign $r dev pub
-        lappend wrapped [list $dev [tclcrypto::box_seal $LABEL $pub $key]]
+        lappend wrapped [list $dev [tclcrypto::box_seal $label $pub $key]]
     }
     set acc [tacky::omemo::jid $h]
     set dev [tacky::omemo::device_id $h]
-    set sig [tacky::omemo::sign $h [sigMessage $acc $dev $chat $ts $iv $ct $wrapped]]
-    return [j draft -ns $NS_SEALED -ts [clock format [expr {$ts / 1000000}] \
+    set sig [tacky::omemo::sign $h [sigMessage $acc $dev $context $ts $iv $ct $wrapped $ns]]
+    set tag [expr {$ns eq $NS_SEALED ? "draft" : "sealed"}]
+    return [j $tag -ns $ns -ts [clock format [expr {$ts / 1000000}] \
             -format "%Y-%m-%dT%H:%M:%SZ" -gmt 1] -usec [expr {$ts % 1000000}] {
         j payload -iv [binary encode base64 $iv] -body [binary encode base64 $ct]
         foreach k $wrapped {
@@ -979,12 +1236,14 @@ proc ::taco::drafts::seal {chat ts text recipients h} {
     }]
 }
 
-# {dev message sig}: the device a sealed <draft/> for $chat at $ts says
+# {dev message sig}: the device a sealed envelope for $context at $ts says
 # signed it, what that signature must be over (sigMessage, rebuilt from
 # the item as it arrived) and the signature's 64 bytes; an error, one of
-# two fixed reasons, when the item carries no signature or a malformed one.
-# Whether the signature holds is for the caller, with the identity it has.
-proc ::taco::drafts::signature {acc chat ts draftNode} {
+# a few fixed reasons, when the item carries no signature or a malformed
+# one. Whether the signature holds is for the caller, with the identity it
+# has.
+proc ::taco::drafts::signature {acc context ts draftNode} {
+    set ns [kindOf $draftNode]
     set sigNode [lindex [xsearch $draftNode sig] 0]
     if {$sigNode eq ""} { error "not signed" }
     set dev [xsearch $sigNode -get @by]
@@ -1000,13 +1259,16 @@ proc ::taco::drafts::signature {acc chat ts draftNode} {
             lappend keys [list $rid [binary decode base64 -strict [xsearch $keyNode -get body]]]
         }
     }] || [string length $sig] != 64} { error "malformed signature" }
-    return [list $dev [sigMessage $acc $dev $chat $ts $iv $ct $keys] $sig]
+    if {[catch {sigMessage $acc $dev $context $ts $iv $ct $keys $ns} msg]} {
+        error "malformed signature"
+    }
+    return [list $dev $msg $sig]
 }
 
-# The text of a sealed <draft/> for device $dev holding the drafts private
+# The text of a sealed envelope for device $dev holding the drafts private
 # key $priv; an error when no key is for $dev or anything fails to open.
-proc ::taco::drafts::open {chat ts draftNode dev priv} {
-    variable LABEL
+proc ::taco::drafts::open {context ts draftNode dev priv} {
+    set ns [kindOf $draftNode]
     set wrapped ""
     xsearch $draftNode key -script keyNode {
         if {$wrapped eq "" && [xsearch $keyNode -get @rid] eq $dev} {
@@ -1021,8 +1283,8 @@ proc ::taco::drafts::open {chat ts draftNode dev priv} {
         set iv [binary decode base64 -strict [xsearch $payload -get @iv]]
         set ct [binary decode base64 -strict [xsearch $payload -get body]]
     }]} { error "not base64" }
-    if {[catch {tclcrypto::box_open $LABEL $priv $wrapped} key]} { error "the key does not open" }
-    if {[catch {tclcrypto::aead_open $key $iv [aad $chat $ts] $ct} plain]} {
+    if {[catch {tclcrypto::box_open [label $ns] $priv $wrapped} key]} { error "the key does not open" }
+    if {[catch {aad $context $ts $ns} ad] || [catch {tclcrypto::aead_open $key $iv $ad $ct} plain]} {
         error "the draft does not open"
     }
     if {[catch {encoding convertfrom -profile strict utf-8 $plain} text]} {
