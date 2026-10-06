@@ -262,6 +262,29 @@ impl Runner {
         self.command(Command::SetConsole(on));
     }
 
+    /// The console turned on with what its backlog held before it was,
+    /// oldest first, in one step: every element after the snapshot is an
+    /// [`crate::api::Event::Console`] and none before it is, so a host that
+    /// shows the backlog and then the events misses nothing and shows
+    /// nothing twice (unless the console was on already, when the events
+    /// still queued are in the snapshot as well).
+    pub fn open_console(&self) -> Vec<crate::console::Kept> {
+        self.command_with(Command::SetConsole(true), |s| s.console_backlog()).1
+    }
+
+    /// The console's backlog: keep the last `count` elements written or
+    /// read, `bytes` bytes of text at most, whether the console is on or
+    /// not (credentials redacted as the console's; in memory only). 0 keeps
+    /// nothing and drops what was kept.
+    pub fn set_console_ring(&self, count: usize, bytes: usize) {
+        self.command(Command::SetConsoleRing { count, bytes });
+    }
+
+    /// What the console's backlog holds, oldest first; it keeps holding it.
+    pub fn console_backlog(&self) -> Vec<crate::console::Kept> {
+        self.inner.borrow().session.console_backlog()
+    }
+
     /// XEP-0352: whether the user is looking. Sent when the server offers
     /// `urn:xmpp:csi:0`, now and again on every later ready stream.
     pub fn set_active(&self, active: bool) {
@@ -292,16 +315,23 @@ impl Runner {
     /// The host's word to the session, its orders carried out, the host
     /// woken if anything was queued for it.
     fn command(&self, cmd: Command) -> bool {
-        let (did, woke) = {
+        self.command_with(cmd, |_| ()).0
+    }
+
+    /// [`Runner::command`], with `first` read off the session in the same
+    /// borrow, just before the command is fed.
+    fn command_with<R>(&self, cmd: Command, first: impl FnOnce(&Session) -> R) -> (bool, R) {
+        let (did, woke, r) = {
             let mut g = self.inner.borrow_mut();
+            let r = first(&g.session);
             let before = g.session.events_queued();
             let did = self.feed(&mut g, Instant::now(), Input::Command(cmd));
-            (did, g.session.events_queued() > before)
+            (did, g.session.events_queued() > before, r)
         };
         if woke {
             (self.notify)();
         }
-        did
+        (did, r)
     }
 
     /// Apply whatever the browser left in the mailbox, on the host's stack.

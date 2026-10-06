@@ -183,3 +183,116 @@ test conncon-status-reports-the-link-as-negotiated \
             [dict get $l sasl2] [dict get $l fast] [dict get $l bind2] [dict get $l resumed] \
             [expr {abs([clock milliseconds] - $since) < 10000}]
     } -result {tcp 127.0.0.1 1 manual {} {} SCRAM-SHA-256 {} 0 0 0 0 1}
+
+# -- the backlog (`console_backlog`) ------------------------------------------
+
+# The backlog's lines whose xml matches the pattern, {dir xml bytes ts} each.
+proc kept_matching {backlog pattern} {
+    lmap l $backlog {
+        if {![string match $pattern [dict get $l xml]]} continue
+        set l
+    }
+}
+
+test conncon-no-backlog-by-default \
+    {without console_backlog, turning the console on mid-session answers no history} \
+    {*}$common \
+    -body {
+        c connect
+        until {[llength $::_tready] > 0}
+        c write [j message -to you@127.0.0.1 -id out1 {j body -body hello}]
+        peer wait stanza
+        list [c console 1] [c console 0]
+    } -result {{} {}}
+
+test conncon-the-backlog-fills-while-the-console-is-closed \
+    {with a backlog asked before the connect, nothing is reported while the console is closed, and turning it on answers the negotiation and the traffic, oldest first, redacted, stamped} \
+    {*}$common \
+    -body {
+        set n [c console_backlog 1000]
+        c connect
+        until {[llength $::_tready] > 0}
+        c write [j message -to you@127.0.0.1 -id out1 {j body -body héllo}]
+        peer wait stanza
+        peer send message -from you@127.0.0.1/p -id in1 {j body -body hi}
+        until {[llength $::_tstanzas] > 0}
+        set quiet [llength $::_lines]
+        set b [c console 1]
+        set auth [lindex [kept_matching $b {<auth *}] 0]
+        set out [lindex [kept_matching $b {<message*out1*}] 0]
+        set in [lindex [kept_matching $b {<message*in1*}] 0]
+        set pos [lmap p {{<auth *} {<message*out1*} {<message*in1*}} {
+            lsearch -glob [lmap l $b {dict get $l xml}] $p
+        }]
+        list $n $quiet [dict get $auth dir] [string match {*\[redacted\]*} [dict get $auth xml]] \
+            [llength [kept_matching $b *secret*]] \
+            [dict get $out dir] [expr {[dict get $out bytes] == [string length [encoding convertto utf-8 [dict get $out xml]]]}] \
+            [dict get $in dir] [expr {abs([clock milliseconds] - [dict get $in ts]) < 60000}] \
+            [expr {[lindex $pos 0] < [lindex $pos 1] && [lindex $pos 1] < [lindex $pos 2]}]
+    } -result {1000 0 out 1 0 out 1 in 1 1}
+
+test conncon-the-backlog-is-not-emptied-and-keeps-filling \
+    {after the console is on the lines are events, not backlog; closed and opened again, the ring has kept what came in between and before} \
+    {*}$common \
+    -body {
+        c console_backlog 1000
+        c connect
+        until {[llength $::_tready] > 0}
+        set first [c console 1]
+        peer send message -from you@127.0.0.1/p -id during {j body -body a}
+        until {[llength [lines_matching {*during*}]] > 0}
+        c console 0
+        peer send message -from you@127.0.0.1/p -id after {j body -body b}
+        until {[llength $::_tstanzas] > 1}
+        set lines [llength [lines_matching {*after*}]]
+        set again [c console 1]
+        list [expr {[llength $first] > 0}] [llength [kept_matching $first *during*]] $lines \
+            [expr {[llength $again] >= [llength $first] + 2}] \
+            [llength [kept_matching $again *during*]] [llength [kept_matching $again *after*]] \
+            [string match *after* [dict get [lindex $again end] xml]]
+    } -result {1 0 0 1 1 1 1}
+
+test conncon-the-backlog-applies-live-and-0-drops-it \
+    {set mid-session it keeps the newest N from then on; 0 drops what was kept} \
+    {*}$common \
+    -body {
+        c connect
+        until {[llength $::_tready] > 0}
+        c console_backlog 2
+        foreach id {a1 a2 a3} {
+            peer send message -from you@127.0.0.1/p -id $id {j body -body x}
+        }
+        until {[llength $::_tstanzas] > 2}
+        set two [c console 1]
+        c console 0
+        c console_backlog 0
+        set none [c console 1]
+        list [llength $two] [llength [kept_matching $two *a1*]] \
+            [llength [kept_matching $two *a3*]] $none
+    } -result {2 0 1 {}}
+
+test conncon-console-backlog-wants-a-count \
+    {console_backlog refuses what is not a count} \
+    {*}$common \
+    -body {
+        list [catch {c console_backlog -1} e1] $e1 [catch {c console_backlog many} e2] $e2
+    } -result {1 {console_backlog: expected a count, got "-1"} 1 {console_backlog: expected a count, got "many"}}
+
+test conncon-the-backlog-never-reaches-the-log \
+    {what the ring keeps is handed only to `console 1`: none of it goes to the log} \
+    {*}$common \
+    -body {
+        set ::_log {}
+        jlog configure -logproc {apply {{msg} {lappend ::_log $msg}}} -defaultlevel info
+        c console_backlog 1000
+        c connect
+        until {[llength $::_tready] > 0}
+        c write [j message -to you@127.0.0.1 -id out1 {j body -body ring-marker-q7}]
+        peer wait stanza
+        peer send message -from you@127.0.0.1/p -id in1 {j body -body ring-marker-k3}
+        until {[llength $::_tstanzas] > 0}
+        set b [c console 1]
+        jlog configure -defaultlevel warning
+        list [expr {[llength $::_log] > 0}] [llength [kept_matching $b *ring-marker-q7*]] [llength [kept_matching $b *ring-marker-k3*]] \
+            [lsearch -all -glob $::_log *ring-marker*] [lsearch -all -glob $::_log {*<auth *}]
+    } -result {1 1 1 {} {}}

@@ -20,7 +20,9 @@
 //! | `account.configure` | `acc`, `config` | `true` |
 //! | `account.connect` / `account.close` | `acc` | `true` |
 //! | `account.suspend` | `acc` | `{did}` |
-//! | `account.console` | `acc`, `on` | `{on}`: the XML console; while on the account's events include `Event {module xmpp, name Console, args {dir, xml, bytes}}` for every element written or read (XMPP: tacky-xmpp's `console`) |
+//! | `account.console` | `acc`, `on` | `{on, backlog}`: the XML console; while on the account's events include `Event {module xmpp, name Console, args {dir, xml, bytes}}` for every element written or read (XMPP: tacky-xmpp's `console`); `backlog` is what `account.console_ring` kept before it was turned on, `[{dir, xml, bytes, ts}]` oldest first (`ts` milliseconds since the epoch), taken in the same step, `[]` when turned off |
+//! | `account.console_ring` | `acc`, `count`, `bytes?` (2 MiB when absent) | `{count, bytes}`: the console's backlog, the last `count` elements written or read kept in memory, `bytes` bytes of text at most, whether the console is on or not; 0 keeps nothing and drops what was kept (`{0, 0}` for a protocol without a console) |
+//! | `account.console_backlog` | `acc` | `{backlog}`: what the backlog holds, as `account.console`'s, which it keeps holding |
 //! | `account.list` | | `[{acc, kind, state}]` |
 //! | `network.online` | `online`, `acc?` | `{did}` (how many did something) |
 //! | `network.changed` | `acc?` | `{did}` |
@@ -56,7 +58,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 
-use crate::backend::{AccountConfig, Backend, Inbound, NetworkEvent, Outbound, Role, Wake};
+use crate::backend::{AccountConfig, Backend, ConsoleLine, Inbound, NetworkEvent, Outbound, Role, Wake};
 #[cfg(any(feature = "net", feature = "browser"))]
 use crate::xmpp::XmppBackend;
 
@@ -129,6 +131,23 @@ fn arg_bool(args: &Value, key: &str) -> Result<bool, String> {
         Some(Value::String(s)) if s == "0" || s == "1" || s == "true" || s == "false" => Ok(s == "1" || s == "true"),
         _ => Err(format!("missing argument: {key} (a boolean)")),
     }
+}
+
+/// A non-negative count argument.
+fn arg_size(args: &Value, key: &str) -> Result<usize, String> {
+    args.get(key)
+        .and_then(Value::as_u64)
+        .and_then(|n| usize::try_from(n).ok())
+        .ok_or_else(|| format!("missing argument: {key} (a count)"))
+}
+
+/// The console backlog's byte bound when the host names none: 2 MiB, as
+/// tacky-xmpp's `console::BACKLOG_BYTES`.
+const CONSOLE_BACKLOG_BYTES: usize = 2 * 1024 * 1024;
+
+/// Kept console lines as the frames carry them, oldest first.
+fn console_lines(lines: Vec<ConsoleLine>) -> Value {
+    Value::Array(lines.into_iter().map(|l| json!({"dir": l.dir, "xml": l.xml, "bytes": l.bytes, "ts": l.ts})).collect())
 }
 
 fn opt(s: Option<String>) -> Value {
@@ -383,8 +402,22 @@ impl Core {
             }
             "account.console" => {
                 let on = arg_bool(args, "on")?;
-                let on = self.backend(arg_str(args, "acc")?)?.console(on);
-                Ok(json!({"on": on}))
+                let (on, backlog) = self.backend(arg_str(args, "acc")?)?.console(on);
+                Ok(json!({"on": on, "backlog": console_lines(backlog)}))
+            }
+            "account.console_ring" => {
+                let acc = arg_str(args, "acc")?.to_owned();
+                let count = arg_size(args, "count")?;
+                let bytes = match args.get("bytes") {
+                    None | Some(Value::Null) => CONSOLE_BACKLOG_BYTES,
+                    Some(_) => arg_size(args, "bytes")?,
+                };
+                let (count, bytes) = self.backend(&acc)?.console_ring(count, bytes);
+                Ok(json!({"count": count, "bytes": bytes}))
+            }
+            "account.console_backlog" => {
+                let backlog = self.backend(arg_str(args, "acc")?)?.console_backlog();
+                Ok(json!({"backlog": console_lines(backlog)}))
             }
             "account.list" => Ok(Value::Array(
                 self.accounts

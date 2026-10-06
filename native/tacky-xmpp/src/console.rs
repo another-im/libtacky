@@ -38,6 +38,16 @@
 //! An element longer than [`MAX_XML`] (an archive page, an avatar) is cut
 //! there, at a character boundary, and says so; its size is still the
 //! whole of it.
+//!
+//! The backlog ([`Ring`]): a host may also have the session keep the last
+//! elements it rendered, in memory, while the console is off
+//! ([`crate::session::Command::SetConsoleRing`]), so that a console opened
+//! after something went wrong still shows what led to it. The elements kept
+//! are the same redacted, bounded lines, stamped with the wall clock; they
+//! are handed to the host only when it asks
+//! ([`crate::session::Session::console_backlog`]), never logged, never
+//! stored. A ring of size 0 (the default) keeps nothing, and while it and
+//! the console are both off nothing here runs.
 
 use std::borrow::Cow;
 
@@ -270,6 +280,92 @@ pub fn redact(el: &mut Element) -> bool {
     changed
 }
 
+/// The bytes of text a [`Ring`] holds at most unless told otherwise: 2 MiB.
+pub const BACKLOG_BYTES: usize = 2 * 1024 * 1024;
+
+/// One element the ring kept: a [`Line`] with its direction and when it was
+/// written or read.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Kept {
+    /// `in` from the server, `out` to it.
+    pub dir: &'static str,
+    /// The element as text, as [`Line::xml`].
+    pub xml: String,
+    /// The whole element's size, as [`Line::bytes`].
+    pub bytes: usize,
+    /// When it was written or read, milliseconds since the Unix epoch.
+    pub ts: u64,
+}
+
+impl core::fmt::Debug for Kept {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        // The text stays out of every Debug, as the console event's does.
+        f.debug_struct("Kept").field("dir", &self.dir).field("bytes", &self.bytes).field("ts", &self.ts).finish()
+    }
+}
+
+/// The console's backlog: the last `count` elements rendered, oldest
+/// first, holding at most `bytes` bytes of text between them. A push past
+/// either bound drops the oldest; an element whose text alone is over the
+/// byte bound is not kept at all, and drops nothing.
+#[derive(Debug, Default)]
+pub struct Ring {
+    lines: std::collections::VecDeque<Kept>,
+    held: usize,
+    count: usize,
+    bytes: usize,
+}
+
+impl Ring {
+    /// Whether the ring keeps anything (a size above 0).
+    pub fn on(&self) -> bool {
+        self.count > 0 && self.bytes > 0
+    }
+
+    /// The bounds, (count, bytes).
+    pub fn size(&self) -> (usize, usize) {
+        (self.count, self.bytes)
+    }
+
+    /// New bounds; what is held past them goes now, oldest first, and a
+    /// size of 0 empties the ring.
+    pub fn resize(&mut self, count: usize, bytes: usize) {
+        self.count = count;
+        self.bytes = bytes;
+        self.trim();
+    }
+
+    /// Keep one element.
+    pub fn push(&mut self, kept: Kept) {
+        if !self.on() || kept.xml.len() > self.bytes {
+            return;
+        }
+        self.held += kept.xml.len();
+        self.lines.push_back(kept);
+        self.trim();
+    }
+
+    /// What is held, oldest first; the ring keeps it.
+    pub fn snapshot(&self) -> Vec<Kept> {
+        self.lines.iter().cloned().collect()
+    }
+
+    /// How many elements and bytes of text are held.
+    pub fn held(&self) -> (usize, usize) {
+        (self.lines.len(), self.held)
+    }
+
+    fn trim(&mut self) {
+        while self.lines.len() > self.count || self.held > self.bytes {
+            match self.lines.pop_front() {
+                Some(k) => self.held -= k.xml.len(),
+                None => break,
+            }
+        }
+    }
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -434,5 +530,28 @@ mod tests {
         );
         assert!(!x.contains("hunter2"), "{x}");
         assert!(x.contains(REDACTED) && x.contains("<hint xmlns='urn:example:hint'/>"), "{x}");
+    }
+
+    fn kept(xml: &str) -> Kept {
+        Kept { dir: "in", xml: xml.to_owned(), bytes: xml.len(), ts: 1 }
+    }
+
+    #[test]
+    fn the_ring_bounds_by_count_and_bytes_and_skips_what_cannot_fit() {
+        let mut r = Ring::default();
+        r.push(kept("<a/>"));
+        assert_eq!(r.held(), (0, 0), "size 0 keeps nothing");
+        r.resize(2, 10);
+        r.push(kept("<a/>"));
+        r.push(kept("<bb/>"));
+        assert_eq!(r.held(), (2, 9));
+        r.push(kept("<c/>"));
+        assert_eq!(r.snapshot().iter().map(|k| k.xml.as_str()).collect::<Vec<_>>(), ["<bb/>", "<c/>"]);
+        r.push(kept("<too-long-for-it/>"));
+        assert_eq!(r.held(), (2, 9), "a line over the byte bound is not kept, and drops nothing");
+        r.push(kept("<d/>"));
+        r.resize(0, 10);
+        assert!(r.snapshot().is_empty() && !r.on());
+        assert!(!format!("{:?}", kept("<secret/>")).contains("secret"), "no text in Debug");
     }
 }

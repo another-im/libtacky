@@ -382,7 +382,7 @@ test serverinfo-console-on-emits-both-directions-with-sizes \
                 [expr {abs([clock milliseconds] - [dict get $e -ts]) < 60000}]
         }
         list $r [$::_client.conn get_console] $out
-    } -result {{enabled 1} 1 {in1 in 1 1 1 out1 out 1 1 1}}
+    } -result {{enabled 1 backlog {}} 1 {in1 in 1 1 1 out1 out 1 1 1}}
 
 test serverinfo-console-off-stops-the-events \
     {turned off, the console emits nothing more and the session's tap is closed} \
@@ -396,7 +396,7 @@ test serverinfo-console-off-stops-the-events \
         $::_client write [j message -to you@example.test -id out2 { j body -body c }]
         list [expr {$before > 0}] $r [expr {[llength [consoles]] == $before}] \
             [$::_client.conn get_console]
-    } -result {1 {enabled 0} 1 0}
+    } -result {1 {enabled 0 backlog {}} 1 0}
 
 test serverinfo-console-hands-on-what-the-session-renders \
     {a line the session rendered (redacted, truncated) reaches the host as it is, its size the whole element's} \
@@ -441,3 +441,76 @@ test serverinfo-console-event-serialises-with-the-schemas-types \
             {acc me@example.test dir in xml <a/> bytes 4 ts 1700000000000}
     } -result {{"acc":"me@example.test","dir":"in","xml":"<a/>","bytes":4,"ts":1700000000000}}
 
+
+# -- the XML console's backlog (the xml_console_backlog setting) -----------------
+
+test serverinfo-console-backlog-is-off-without-the-setting \
+    {unset, the session keeps nothing: the console's reply has an empty backlog} \
+    {*}$si_console \
+    -body {
+        $::_client.conn feed [j message -from you@example.test/p -id in1 { j body -body hi }]
+        list [$::_client.conn get_console_backlog] \
+            [dict get [tacky account xml_console -acc $ACC -enabled 1] backlog]
+    } -result {0 {}}
+
+test serverinfo-console-backlog-setting-applies-live-and-answers-on-open \
+    {the setting reaches the session at once; turning the console on answers the newest N, oldest first, with the event's fields; turning it off answers none; the ring is not emptied} \
+    {*}$si_console \
+    -body {
+        tacky setting set -key xml_console_backlog -value 3
+        set n [$::_client.conn get_console_backlog]
+        set ::_emitted {}
+        foreach id {k1 k2 k3 k4} {
+            $::_client.conn feed [j message -from you@example.test/p -id $id { j body -body x }]
+        }
+        $::_client write [j message -to you@example.test -id k5 { j body -body y }]
+        set quiet [llength [consoles]]
+        set r [tacky account xml_console -acc $ACC -enabled 1]
+        set b [dict get $r backlog]
+        set ids [lmap l $b { regexp -inline {k[0-9]} [dict get $l xml] }]
+        set last [lindex $b end]
+        set off [tacky account xml_console -acc $ACC -enabled 0]
+        set again [dict get [tacky account xml_console -acc $ACC -enabled 1] backlog]
+        list $n $quiet [dict get $r enabled] $ids [lsort [dict keys $last]] [dict get $last dir] \
+            [expr {[dict get $last bytes] == [string length [encoding convertto utf-8 [dict get $last xml]]]}] \
+            [expr {abs([clock milliseconds] - [dict get $last ts]) < 60000}] \
+            $off [llength $again]
+    } -result {3 0 1 {k3 k4 k5} {bytes dir ts xml} out 1 1 {enabled 0 backlog {}} 3}
+
+test serverinfo-console-backlog-setting-0-drops-it \
+    {set back to 0, the session drops what it kept} \
+    {*}$si_console \
+    -body {
+        tacky setting set -key xml_console_backlog -value 5
+        $::_client.conn feed [j message -from you@example.test/p -id d1 { j body -body x }]
+        tacky setting set -key xml_console_backlog -value 0
+        list [$::_client.conn get_console_backlog] \
+            [dict get [tacky account xml_console -acc $ACC -enabled 1] backlog]
+    } -result {0 {}}
+
+test serverinfo-console-backlog-is-read-when-the-client-is-made \
+    {an account added after the setting was written keeps its backlog from the start} \
+    {*}$si_console \
+    -body {
+        tacky setting set -key xml_console_backlog -value 7
+        tacky account add -acc other@example.test
+        [tacky client other@example.test].conn get_console_backlog
+    } -result 7
+
+test serverinfo-console-backlog-setting-that-is-not-a-count \
+    {a value that is not a count keeps nothing; one past the bound is the bound} \
+    {*}$si_console \
+    -body {
+        tacky setting set -key xml_console_backlog -value lots
+        set a [$::_client.conn get_console_backlog]
+        tacky setting set -key xml_console_backlog -value 10000000
+        list $a [$::_client.conn get_console_backlog]
+    } -result {0 100000}
+
+test serverinfo-console-state-serialises-with-the-schemas-types \
+    {xml_console's reply goes on the wire with enabled a boolean and each backlog line's bytes and ts numbers} \
+    {*}$si_console \
+    -body {
+        ::tacky::wire::jsonify convert account/xml_console \
+            {enabled 1 backlog {{dir in xml <a/> bytes 4 ts 1700000000000}}}
+    } -result {{"enabled":true,"backlog":[{"dir":"in","xml":"<a/>","bytes":4,"ts":1700000000000}]}}

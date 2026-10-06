@@ -170,6 +170,28 @@ pub enum Inbound {
     },
 }
 
+/// One element of an account's stream as its XML console kept it
+/// ([`Backend::console_backlog`]): the same fields as the `Console` event,
+/// and when it was written or read.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ConsoleLine {
+    /// `in` or `out`.
+    pub dir: &'static str,
+    /// The element as text, credentials redacted, bounded.
+    pub xml: String,
+    /// The element's whole size in bytes.
+    pub bytes: u64,
+    /// When, milliseconds since the Unix epoch.
+    pub ts: u64,
+}
+
+impl core::fmt::Debug for ConsoleLine {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        // The text is the user's to look at, not a log's.
+        f.debug_struct("ConsoleLine").field("dir", &self.dir).field("bytes", &self.bytes).field("ts", &self.ts).finish()
+    }
+}
+
 /// A snapshot of one account's backend.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Status {
@@ -258,10 +280,23 @@ pub trait Backend: Send {
     /// A fact about the network; whether anything was done beyond noting it.
     fn network(&mut self, ev: NetworkEvent) -> bool;
     /// Turn the account's XML console on or off; whether it is on now (a
-    /// protocol without one says false). While on, every element written or
-    /// read is also an [`Inbound::Event`] `Console`.
-    fn console(&mut self, _on: bool) -> bool {
-        false
+    /// protocol without one says false), and, turned on, what its backlog
+    /// held before (see [`Backend::console_ring`]), oldest first, in the
+    /// same step. While on, every element written or read is also an
+    /// [`Inbound::Event`] `Console`.
+    fn console(&mut self, _on: bool) -> (bool, Vec<ConsoleLine>) {
+        (false, Vec::new())
+    }
+    /// The console's backlog: keep the last `count` elements written or
+    /// read, at most `bytes` bytes of their text, in memory, whether the
+    /// console is on or not; 0 keeps nothing. The bounds now kept to
+    /// ((0, 0) for a protocol without a console).
+    fn console_ring(&mut self, _count: usize, _bytes: usize) -> (usize, usize) {
+        (0, 0)
+    }
+    /// What the console's backlog holds, oldest first; it keeps holding it.
+    fn console_backlog(&mut self) -> Vec<ConsoleLine> {
+        Vec::new()
     }
     /// Queue something to send; the op names it in [`Inbound::Acked`].
     fn submit(&mut self, op: Outbound) -> Result<OpId, BackendError>;

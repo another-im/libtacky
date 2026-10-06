@@ -174,7 +174,7 @@ fn the_xml_console_and_the_link_through_the_frames() {
     let mut h = H::new(Role::Client);
     h.ok("account.add", json!({"acc": "me@example.test", "kind": "xmpp", "config": xmpp_config(peer.addr.port())}));
     assert_eq!(h.err("account.console", json!({"acc": "me@example.test"})), "missing argument: on (a boolean)");
-    assert_eq!(h.ok("account.console", json!({"acc": "me@example.test", "on": true})), json!({"on": true}));
+    assert_eq!(h.ok("account.console", json!({"acc": "me@example.test", "on": true})), json!({"on": true, "backlog": []}));
     h.ok("account.connect", json!({"acc": "me@example.test"}));
     h.event("Ready", "me@example.test");
     let lines: Vec<Value> = h
@@ -198,7 +198,7 @@ fn the_xml_console_and_the_link_through_the_frames() {
     assert_eq!(link["sasl_mechanism"], "SCRAM-SHA-256");
     assert_eq!(link["tls_version"], "");
 
-    assert_eq!(h.ok("account.console", json!({"acc": "me@example.test", "on": false})), json!({"on": false}));
+    assert_eq!(h.ok("account.console", json!({"acc": "me@example.test", "on": false})), json!({"on": false, "backlog": []}));
     h.seen.clear();
     peer.send("<message xmlns='jabber:client' from='you@example.test/p' id='in1'><body>hi</body></message>");
     h.event("Stanza", "me@example.test");
@@ -237,4 +237,44 @@ fn no_wake_after_the_core_is_dropped() {
     let after = calls.load(Ordering::SeqCst);
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(calls.load(Ordering::SeqCst), after, "a wake reached the host after the core was dropped");
+}
+
+#[test]
+fn the_console_backlog_through_the_frames() {
+    let peer = FakePeer::spawn(PeerConfig::default());
+    let mut h = H::new(Role::Client);
+    let acc = "me@example.test";
+    h.ok("account.add", json!({"acc": acc, "kind": "xmpp", "config": xmpp_config(peer.addr.port())}));
+    assert_eq!(h.err("account.console_ring", json!({"acc": acc})), "missing argument: count (a count)");
+    assert_eq!(h.err("account.console_ring", json!({"acc": acc, "count": -1})), "missing argument: count (a count)");
+    assert_eq!(h.ok("account.console_ring", json!({"acc": acc, "count": 500})), json!({"count": 500, "bytes": 2 * 1024 * 1024}));
+    assert_eq!(h.ok("account.console_backlog", json!({"acc": acc})), json!({"backlog": []}));
+    h.ok("account.connect", json!({"acc": acc}));
+    h.event("Ready", acc);
+    assert!(
+        !h.seen.iter().any(|v| v[2] == "Event" && v[3]["name"] == "Console"),
+        "a backlog is no event: {:?}",
+        h.seen
+    );
+    let kept = h.ok("account.console_backlog", json!({"acc": acc}))["backlog"].as_array().unwrap().clone();
+    let auth = kept.iter().find(|l| l["xml"].as_str().unwrap().starts_with("<auth")).expect("the auth was kept");
+    assert_eq!(auth["dir"], "out");
+    assert!(auth["xml"].as_str().unwrap().contains("[redacted]"), "{auth}");
+    assert!(kept.iter().all(|l| !l["xml"].as_str().unwrap().contains("secret")), "the password stays out");
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    assert!(kept.iter().all(|l| l["bytes"].as_u64().unwrap() > 0 && now.abs_diff(l["ts"].as_u64().unwrap()) < 60_000));
+
+    // Turned on: the backlog in the reply, all of it, and the ring kept.
+    let on = h.ok("account.console", json!({"acc": acc, "on": true}));
+    assert_eq!(on["on"], true);
+    assert_eq!(on["backlog"].as_array().unwrap().len(), kept.len());
+    assert_eq!(h.ok("account.console_backlog", json!({"acc": acc}))["backlog"].as_array().unwrap().len(), kept.len());
+    h.ok("account.console", json!({"acc": acc, "on": false}));
+
+    // Smaller: the newest stay; 0: nothing.
+    assert_eq!(h.ok("account.console_ring", json!({"acc": acc, "count": 2, "bytes": 4096})), json!({"count": 2, "bytes": 4096}));
+    let two = h.ok("account.console_backlog", json!({"acc": acc}))["backlog"].clone();
+    assert_eq!(two.as_array().unwrap().as_slice(), &kept[kept.len() - 2..]);
+    h.ok("account.console_ring", json!({"acc": acc, "count": 0}));
+    assert_eq!(h.ok("account.console_backlog", json!({"acc": acc})), json!({"backlog": []}));
 }

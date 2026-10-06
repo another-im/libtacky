@@ -1410,7 +1410,10 @@ snit::type taco_account {
         return [$client serverinfo fetch $command]
     }
 
-    # tacky account xml_console -acc $jid -enabled 0|1 -> {enabled 0|1}
+    # tacky account xml_console -acc $jid -enabled 0|1
+    #     -> {enabled 0|1 backlog {{dir D xml X bytes N ts MS} ...}}
+    # (the backlog: what the session kept before, per the
+    # xml_console_backlog setting; empty when turning it off)
     tackymethod xml_console {args} {
         set client [$options(-taco) client [dict get $args -acc]]
         return [$client serverinfo console [dict get $args -enabled]]

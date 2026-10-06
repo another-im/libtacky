@@ -1536,11 +1536,23 @@
         "xep": {"type": "string", "required": true, "doc": "The XEP's number, four digits (`0198`), or `RFC 6121` for roster versioning."}
       }
     },
+    "XmlConsoleLine": {
+      "doc": "One element of the account's stream the session kept for the console's backlog (the `xml_console_backlog` setting): the fields of `account <XmlConsole>`, without `acc`.",
+      "kind": "object",
+      "open": false,
+      "fields": {
+        "bytes": {"type": "int", "required": true, "doc": "The element's whole size in bytes, as `<XmlConsole>`'s."},
+        "dir": {"type": "string", "required": true, "doc": "`in` from the server, `out` to it."},
+        "ts": {"type": "timestamp_ms", "required": true, "doc": "When the session wrote or read the element."},
+        "xml": {"type": "string", "required": true, "doc": "The element as text, redacted and bounded as `<XmlConsole>`'s."}
+      }
+    },
     "XmlConsoleState": {
       "doc": "What `account xml_console` answers.",
       "kind": "object",
       "open": false,
       "fields": {
+        "backlog": {"type": "list<XmlConsoleLine>", "required": true, "doc": "Turning the console on: the elements the session kept before this call while the installation setting `xml_console_backlog` is above 0, oldest first, taken in the same step as the console went on, so every later element is an `<XmlConsole>` and none of these is. The backlog is not emptied by this and keeps filling, console on or off. Empty when turning the console off, and when the setting is 0 or unset."},
         "enabled": {"type": "bool", "required": true, "doc": "Whether the console is on now."}
       }
     },
@@ -1910,7 +1922,7 @@
         },
         "xml_console": {
           "kind": "request",
-          "doc": "Turn the account's XML console on or off. While on, every top-level element written to or read from the account's stream (headers, SASL, stream management, every stanza) is an `account <XmlConsole>`, credentials redacted. Per account, in memory only, off at start and after a restart, never persisted and never written to the log. A host counts the traffic by summing the events' bytes.",
+          "doc": "Turn the account's XML console on or off. While on, every top-level element written to or read from the account's stream (headers, SASL, stream management, every stanza) is an `account <XmlConsole>`, credentials redacted. Per account, in memory only, off at start and after a restart, never persisted and never written to the log. A host counts the traffic by summing the events' bytes. With the installation setting `xml_console_backlog` at N > 0 the session also keeps the last N elements (and 2 MiB of their text at most) while the console is off, and turning it on answers them as `backlog`, so a console opened after something went wrong shows what led to it.",
           "since": "1.0.0-beta2",
           "hosts": ["swift", "web"],
           "args": {
@@ -8164,7 +8176,7 @@
       }
     },
     "setting": {
-      "doc": "Installation-wide settings, a key/value store the host reads and writes, and the installation's answers about certificates that do not verify for the requests of no account (CERTPIN). Keys are free-form; reserved at 0.9.9-alpha6 and read by nothing yet: `link_previews` (`never`, `sender` or `always`; unset is `never`) -- whether XEP-0511 link previews are attached to links we send (`sender`, `always`) and shown on rows received (`always`), Message.link_metadata.",
+      "doc": "Installation-wide settings, a key/value store the host reads and writes, and the installation's answers about certificates that do not verify for the requests of no account (CERTPIN). Keys are free-form. `xml_console_backlog` (a count; unset or 0 is none, at most 100000): each account's session keeps the last that many elements of its stream in memory, rendered and redacted as the XML console's and 2 MiB of text at most, whether the console is on or not, for `account xml_console` to answer as its `backlog`; applied to every account at once when set, never stored beyond the setting itself and never logged; 0 drops what was kept. Reserved at 0.9.9-alpha6 and read by nothing yet: `link_previews` (`never`, `sender` or `always`; unset is `never`) -- whether XEP-0511 link previews are attached to links we send (`sender`, `always`) and shown on rows received (`always`), Message.link_metadata.",
       "scope": "process",
       "tcl": ["lib/taco/modules/setting.tcl", "lib/taco/modules/certtrust.tcl"],
       "methods": {

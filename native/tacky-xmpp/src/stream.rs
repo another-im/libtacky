@@ -588,9 +588,16 @@ impl Stream {
     }
 
     /// Turn the XML console's inbound tap on or off. Off drops whatever
-    /// was not taken yet.
+    /// was not taken yet; on while on keeps it.
     pub fn set_console(&mut self, on: bool) {
-        self.console = on.then(Vec::new);
+        if on != self.console.is_some() {
+            self.console = on.then(Vec::new);
+        }
+    }
+
+    /// Whether the console's inbound tap is open.
+    pub fn console_tapped(&self) -> bool {
+        self.console.is_some()
     }
 
     /// The inbound elements read since the last call, oldest first, while

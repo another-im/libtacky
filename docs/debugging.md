@@ -15,6 +15,14 @@ line into the same file, so one file tells the whole story.
 **The stream.** `account xml_console {acc, enabled: true}` turns on
 `account <XmlConsole>`: every top-level element written to or read from the
 account's stream, stream headers and SASL included, credentials redacted.
+A console opened after the fact has history only if it was asked for: with
+the installation setting `xml_console_backlog` at N (`setting set {key:
+xml_console_backlog, value: 500}`), each account's session keeps the last N
+elements, rendered and redacted the same way and 2 MiB of text at most,
+while the console is closed, and `xml_console`'s reply carries them as
+`backlog` (oldest first, `{dir, xml, bytes, ts}`); the events follow from
+there. Like the console it is per account and in memory only: never stored,
+never logged, gone with the process; 0 (the default) keeps nothing.
 `debugtap on` is the lower tap for a stanza console: `<Stanza>` events as
 they pass, and `debugtap write` sends a raw stanza through it.
 

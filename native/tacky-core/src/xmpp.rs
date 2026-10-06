@@ -27,7 +27,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::backend::{
-    AccountConfig, Backend, BackendError, Capabilities, Inbound, NetworkEvent, OpId, Outbound,
+    AccountConfig, Backend, BackendError, Capabilities, ConsoleLine, Inbound, NetworkEvent, OpId, Outbound,
     Role, Status, Wake, next_op,
 };
 use crate::tree::{element_to_json, json_to_element};
@@ -492,6 +492,11 @@ impl XmppBackend {
     }
 }
 
+/// A kept console element as the core hands it on.
+fn console_line(k: tacky_xmpp::console::Kept) -> ConsoleLine {
+    ConsoleLine { dir: k.dir, xml: k.xml, bytes: k.bytes as u64, ts: k.ts }
+}
+
 impl Backend for XmppBackend {
     fn kind(&self) -> &'static str {
         "xmpp"
@@ -536,9 +541,22 @@ impl Backend for XmppBackend {
         }
     }
 
-    fn console(&mut self, on: bool) -> bool {
-        self.runner.set_console(on);
-        on
+    fn console(&mut self, on: bool) -> (bool, Vec<ConsoleLine>) {
+        if on {
+            (true, self.runner.open_console().into_iter().map(console_line).collect())
+        } else {
+            self.runner.set_console(false);
+            (false, Vec::new())
+        }
+    }
+
+    fn console_ring(&mut self, count: usize, bytes: usize) -> (usize, usize) {
+        self.runner.set_console_ring(count, bytes);
+        (count, bytes)
+    }
+
+    fn console_backlog(&mut self) -> Vec<ConsoleLine> {
+        self.runner.console_backlog().into_iter().map(console_line).collect()
     }
 
     fn submit(&mut self, op: Outbound) -> Result<OpId, BackendError> {
