@@ -439,8 +439,13 @@ fn a_refused_token_falls_back_to_the_password_and_gets_a_new_one() {
     assert!(h.runner.status().last_error.is_none());
 }
 
+/// A device whose only credential is the token: refused as dead, it is
+/// the end of the attempt, and the auth error says the device needs
+/// linking again -- but the token is kept, by the session and (no
+/// rejection being said) by the host, so a server that refused it by
+/// mistake does not lock the device out for good.
 #[test]
-fn a_refused_token_without_a_password_is_an_auth_error() {
+fn a_refused_token_without_a_password_is_an_auth_error_that_asks_for_a_relink_and_keeps_it() {
     let h = Harness::tls(|_| {});
     h.connect(Credentials {
         username: "me".into(),
@@ -449,14 +454,60 @@ fn a_refused_token_without_a_password_is_an_auth_error() {
         oauth_token: None,
     });
     match h.next_matching(|e| matches!(e, Event::FastTokenRejected { .. }) || Harness::terminal(e)) {
-        Some(Event::FastTokenRejected { .. }) => {}
-        other => panic!("{other:?}"),
-    }
-    match h.next_matching(Harness::terminal) {
-        Some(Event::AuthError { condition, .. }) => assert_eq!(condition.as_deref(), Some("not-authorized")),
+        Some(Event::AuthError { condition, relink, .. }) => {
+            assert_eq!(condition.as_deref(), Some("not-authorized"));
+            assert!(relink, "the only credential died: link the device again");
+        }
         other => panic!("{other:?}"),
     }
     assert_eq!(h.runner.status().state, "disconnected");
+    assert_eq!(
+        h.runner.config().unwrap().creds.fast_token.map(|t| t.token).as_deref(),
+        Some("never-issued"),
+        "the token is kept"
+    );
+}
+
+/// A refusal that says nothing against the token -- the server having a
+/// moment -- keeps it, says no rejection, and is an auth error without
+/// `relink`: the next connect presents the same token.
+#[test]
+fn a_temporary_refusal_keeps_the_token_and_asks_for_no_relink() {
+    let h = Harness::tls(|c| {
+        c.fast_tokens = vec!["good".into()];
+        c.refuse_tokens_with = Some("temporary-auth-failure".into());
+    });
+    h.connect(Credentials {
+        username: "me".into(),
+        password: String::new(),
+        fast_token: Some(FastToken::new("good", "HT-SHA-256-EXPR")),
+        oauth_token: None,
+    });
+    match h.next_matching(|e| matches!(e, Event::FastTokenRejected { .. }) || Harness::terminal(e)) {
+        Some(Event::AuthError { condition, relink, .. }) => {
+            assert_eq!(condition.as_deref(), Some("temporary-auth-failure"));
+            assert!(!relink);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(h.runner.config().unwrap().creds.fast_token.map(|t| t.token).as_deref(), Some("good"));
+    // With a password beside it the same: the token is not the problem,
+    // and the password is not tried behind it.
+    let h = Harness::tls(|c| {
+        c.fast_tokens = vec!["good".into()];
+        c.refuse_tokens_with = Some("temporary-auth-failure".into());
+    });
+    let mut creds = Credentials::new("me", "secret");
+    creds.fast_token = Some(FastToken::new("good", "HT-SHA-256-EXPR"));
+    h.connect(creds);
+    match h.next_matching(|e| matches!(e, Event::FastTokenRejected { .. }) || Harness::terminal(e)) {
+        Some(Event::AuthError { condition, relink, .. }) => {
+            assert_eq!(condition.as_deref(), Some("temporary-auth-failure"));
+            assert!(!relink);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(h.runner.config().unwrap().creds.fast_token.map(|t| t.token).as_deref(), Some("good"));
 }
 
 #[test]
@@ -749,13 +800,16 @@ fn after_a_rotation_the_automatic_reconnect_presents_the_new_token_with_a_fresh_
         other => panic!("{other:?}"),
     }
     match h.next_matching(|e| matches!(e, Event::FastTokenUsed { .. }) || Harness::terminal(e)) {
-        Some(Event::FastTokenUsed { count }) => assert_eq!(count, 7),
+        Some(Event::FastTokenUsed { count, token }) => assert_eq!((count, token.as_str()), (7, "first")),
         other => panic!("{other:?}"),
     }
     h.expect_ready();
     let (rotated, _, mechanism) = h.expect_token();
     assert_eq!(mechanism, "HT-SHA-256-EXPR");
     assert_ne!(rotated, "first");
+    // The host has stored it: from now on it is the one to present.
+    h.runner.fast_token_stored(&rotated);
+    assert_eq!(h.runner.config().unwrap().creds.fast_token.map(|t| t.token), Some(rotated));
 
     h.peer.cmd(PeerCmd::Drop(0));
     match h.peer_sasl2() {
@@ -771,6 +825,92 @@ fn after_a_rotation_the_automatic_reconnect_presents_the_new_token_with_a_fresh_
         Some(Event::Ready { resumed, .. }) => assert!(resumed, "and the session resumed inside it"),
         other => panic!("the spent token was presented: {other:?}"),
     }
+}
+
+/// ejabberd's rotation: the token signed in with stays good until the one
+/// issued in its place has been used. The session presents a new token
+/// only once the host has said it stored it, so a process killed before
+/// the store still holds a token that works: until the acknowledgement the
+/// redials present the stored one (counting on), and a rotation on such a
+/// redial replaces the token pending -- an acknowledgement of the older
+/// one, which the server has dropped, changes nothing -- and after the
+/// acknowledgement the newest goes out with a fresh count.
+#[test]
+fn a_rotated_token_is_presented_only_once_the_host_has_stored_it() {
+    let h = Harness::tls(|c| {
+        c.fast_tokens = vec!["first".into()];
+        c.rotate_tokens = true;
+        c.rotate_keeps_current = true;
+    });
+    let mut creds = Credentials::new("me", "");
+    let mut first = FastToken::new("first", "HT-SHA-256-EXPR");
+    first.count = Some(6);
+    creds.fast_token = Some(first);
+    auto(&h, creds);
+    match h.peer_sasl2() {
+        PeerEvent::Sasl2 { count, .. } => assert_eq!(count, Some(7)),
+        other => panic!("{other:?}"),
+    }
+    h.expect_ready();
+    let (second, _, _) = h.expect_token();
+    assert_eq!(h.runner.config().unwrap().creds.fast_token.map(|t| t.token).as_deref(), Some("first"));
+
+    // No acknowledgement: the redial presents the stored token, counting on.
+    let _ = h.peer.drain();
+    h.peer.cmd(PeerCmd::Drop(0));
+    match h.peer_sasl2() {
+        PeerEvent::Sasl2 { mechanism, fast, count, .. } => {
+            assert!(mechanism == "HT-SHA-256-EXPR" && fast);
+            assert_eq!(count, Some(8), "the stored token, not the one issued");
+        }
+        other => panic!("{other:?}"),
+    }
+    match h.next_matching(|e| matches!(e, Event::Ready { .. } | Event::FastTokenRejected { .. } | Event::AuthError { .. })) {
+        Some(Event::Ready { .. }) => {}
+        other => panic!("the stored token was refused: {other:?}"),
+    }
+    let (third, _, _) = h.expect_token();
+    assert_ne!(third, second);
+
+    // The older issue's acknowledgement is stale: the server replaced it.
+    h.runner.fast_token_stored(&second);
+    assert_eq!(h.runner.config().unwrap().creds.fast_token.map(|t| t.token).as_deref(), Some("first"));
+    h.runner.fast_token_stored(&third);
+    assert_eq!(h.runner.config().unwrap().creds.fast_token.map(|t| t.token), Some(third.clone()));
+
+    let _ = h.peer.drain();
+    h.peer.cmd(PeerCmd::Drop(0));
+    match h.peer_sasl2() {
+        PeerEvent::Sasl2 { count, .. } => assert_eq!(count, Some(1), "the new token, from the start"),
+        other => panic!("{other:?}"),
+    }
+    match h.next_matching(|e| matches!(e, Event::Ready { .. } | Event::FastTokenRejected { .. } | Event::AuthError { .. })) {
+        Some(Event::Ready { .. }) => {}
+        other => panic!("the stored token was refused: {other:?}"),
+    }
+}
+
+/// What the host has not drained when it closes still reaches it: a token
+/// issued on the login, and the count, ahead of the one `disconnected`.
+#[test]
+fn a_close_keeps_the_token_events_the_host_has_not_drained() {
+    let h = Harness::tls(|_| {});
+    h.connect(Credentials::new("me", "secret"));
+    let deadline = Instant::now() + T;
+    while h.runner.status().state != "connected" {
+        assert!(Instant::now() < deadline, "never connected");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Ready and the token come from one <success/>: both are queued now.
+    h.runner.close();
+    let mut evs = Vec::new();
+    while let Some(e) = h.runner.next_event() {
+        evs.push(e);
+    }
+    let evs: Vec<&Event> = evs.iter().filter(|e| !matches!(e, Event::Log { .. })).collect();
+    assert!(matches!(evs.first(), Some(Event::FastTokenIssued { .. })), "{evs:?}");
+    assert!(matches!(evs.last(), Some(Event::State("disconnected"))), "{evs:?}");
+    assert!(!evs.iter().any(|e| matches!(e, Event::Ready { .. })), "the rest is cleared: {evs:?}");
 }
 
 /// A refused token is dead (XEP-0484 §3.4): the session forgets it, so
@@ -789,6 +929,7 @@ fn a_refused_token_is_not_presented_again_by_the_redials_that_follow() {
     }
     h.expect_ready();
     let (issued, _, mechanism) = h.expect_token();
+    h.runner.fast_token_stored(&issued);
     for _ in 0..2 {
         let _ = h.peer.drain();
         h.peer.cmd(PeerCmd::Drop(0));

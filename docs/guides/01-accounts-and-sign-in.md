@@ -41,7 +41,12 @@ answers it with the JID, the mechanism and the WebSocket URL, also as an
 add_from_uri` with that URI (or `account add` with the `token` and
 `token-mechanism` fields) creates the account and signs it in without the
 password; after its first session every device holds a FAST token of its
-own, so the password is never typed again. The same `add_from_uri` takes an
+own, so the password is never typed again. When such a device's token, its
+only credential, is refused as dead, `conn <AuthError>` carries `relink` 1:
+the token is kept (a server that refused it by mistake does not lock the
+device out), and the host offers to link the device again; `add_from_uri`
+with a new link for the same account replaces the token and signs in. Any
+other `<AuthError>` has `relink` 0. The same `add_from_uri` takes an
 XEP-0445 invitation link (`xmpp:domain?register;preauth=TOKEN`): it holds
 the token for the domain, and the next `register connect` to it presents it,
 so the server asks for no proof of work.

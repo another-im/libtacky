@@ -315,20 +315,23 @@ snit::type taco_client {
     }
 
     # XEP-0484: the server issued this device a FAST token, or rotated the
-    # one it signed in with. conn already presents it on the next dial; the
-    # account row is what the next process reads, so it goes there too.
+    # one it signed in with. The account row is what the next process
+    # reads, so it goes there; once this has returned (the commit is
+    # synchronous) conn tells the session, whose redials present the new
+    # token from then on. An error here leaves them on the old one.
     method OnFastToken {token mechanism expiry} {
         $options(-taco) account store_fast_token -acc [jid bare $options(-jid)] \
             -token $token -mechanism $mechanism -expiry $expiry
     }
 
     # The token is dead: the server refused it (it expired there, was
-    # invalidated, or was issued to a different user-agent id), it passed
-    # its expiry, or it was invalidated on purpose. With a password the
-    # session has already signed in with that and a new token follows;
-    # without one the auth error that follows is the user's cue to link the
-    # device again. Only that token is forgotten: a newer one stored since
-    # stays.
+    # invalidated, or was issued to a different user-agent id) or it was
+    # invalidated on purpose, and a password or an OAuth token stands
+    # behind it: the session has already signed in with that and a new
+    # token follows. Only that token is forgotten: a newer one stored since
+    # stays. A token that is the account's only credential never comes
+    # here: the session keeps it, and conn <AuthError> -relink 1 is the
+    # user's cue to link the device again (account add_from_uri).
     method OnFastTokenRejected {condition token} {
         $options(-taco) account clear_fast_token -acc [jid bare $options(-jid)] -token $token
     }

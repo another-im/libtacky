@@ -74,8 +74,8 @@ fn every_event_has_a_debug_form_that_names_it() {
         (Event::Acked(7), "Acked(7)"),
         (Event::AckRequested, "AckRequested"),
         (
-            Event::FastTokenRejected { condition: "not-authorized".into() },
-            "FastTokenRejected { condition: \"not-authorized\" }",
+            Event::FastTokenRejected { condition: "not-authorized".into(), token: "s3cret".into() },
+            "FastTokenRejected { condition: \"not-authorized\", token: \"<redacted>\" }",
         ),
         (
             Event::OAuthTokenRejected { condition: "invalid_token".into() },

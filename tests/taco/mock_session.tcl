@@ -11,6 +11,7 @@
 #   mocksession::sent HANDLE         nodes passed to send
 #   mocksession::handled HANDLE      h values passed to handled
 #   mocksession::durables HANDLE     how many times durable was called
+#   mocksession::stored HANDLE       tokens passed to fast_token_stored, in order
 #   mocksession::event HANDLE DICT   deliver an event to the handle's -command
 #   mocksession::clear HANDLE        forget sent/handled/calls
 #
@@ -24,7 +25,8 @@ namespace eval mocksession {
     variable LastCalls {}
     variable S            ;# handle -> dict command config calls sent handled durables attempt
     variable Last ""
-    variable Cmds {open configure connect send handled durable close suspend network_changed active online status destroy}
+    variable Cmds {open configure connect send handled durable close suspend network_changed active online status destroy
+                   fast_token_stored}
 }
 
 proc mocksession::install {} {
@@ -58,7 +60,7 @@ proc mocksession::Cmd {c args} {
     if {$c eq "open"} {
         set h mocksession[incr N]
         array set o $args
-        set S($h) [dict create command $o(-command) config {} calls {} sent {} handled {} durables 0 attempt 0 \
+        set S($h) [dict create command $o(-command) config {} calls {} sent {} handled {} durables 0 attempt 0 stored {} \
             live 0 active 1 online 1 \
             core [expr {[info exists o(-core)] ? $o(-core) : ""}]]
         set Last $h
@@ -80,6 +82,7 @@ proc mocksession::Cmd {c args} {
         send      { dict lappend S($h) sent [lindex $args 1] }
         handled   { dict lappend S($h) handled [lindex $args 1] }
         durable   { dict incr S($h) durables }
+        fast_token_stored { dict lappend S($h) stored [lindex $args 1] }
         suspend - network_changed {
             # As the core: 1 when there was a live or waiting connection.
             set live [dict get $S($h) live]
@@ -117,6 +120,7 @@ proc mocksession::calls {h} { variable S; return [dict get $S($h) calls] }
 proc mocksession::sent {h} { variable S; return [dict get $S($h) sent] }
 proc mocksession::handled {h} { variable S; return [dict get $S($h) handled] }
 proc mocksession::durables {h} { variable S; return [dict get $S($h) durables] }
+proc mocksession::stored {h} { variable S; return [dict get $S($h) stored] }
 proc mocksession::core {h} { variable S; return [dict get $S($h) core] }
 proc mocksession::active {h} { variable S; return [dict get $S($h) active] }
 proc mocksession::clear {h} {

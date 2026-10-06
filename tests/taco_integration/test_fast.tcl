@@ -145,4 +145,34 @@ namespace eval ::test::fast_int {
             wait_events [list [list conn <State> -acc $jid -state connected]] $TIMEOUT
             list [field $jid password] [expr {[field $jid fast_token] ne ""}]
         } -result {{} 1}
+
+    test fast-int-a-refused-token-asks-for-a-relink-and-a-new-link-signs-in \
+        {a linked device whose token the server refuses keeps it and is told to link again (<AuthError> -relink 1); add_from_uri with a new link for the same account replaces the token and signs in} \
+        -constraints withServer \
+        -setup { ::test::fast_int::bringUp } \
+        -cleanup { ::test::fast_int::cleanup } \
+        -body {
+            variable TEST
+            variable TIMEOUT
+            set link [wait_call tacky account link_device -acc $TEST -device-name "Integration phone"]
+            cleanup
+            server_tacky
+            # A token the server never issued, under the link's id: what a
+            # device holds whose token the server has forgotten.
+            set bad [::taco_account::LoginUri build [dict replace \
+                [::taco_account::LoginUri parse [dict get $link uri]] token never-issued]]
+            set jid [wait_call tacky account add_from_uri -uri $bad]
+            set ::test::fast_int::autherr {}
+            tacky listen -tag fastrelink conn <AuthError> -acc $jid \
+                {apply {{ev} {lappend ::test::fast_int::autherr $ev}}}
+            tacky account enable -acc $jid
+            wait_var ::test::fast_int::autherr $TIMEOUT
+            tacky unlisten fastrelink
+            set relink [dict get [lindex $::test::fast_int::autherr 0] -relink]
+            set kept [field $jid fast_token]
+            tacky account add_from_uri -uri [dict get $link uri] -command {apply {{r} {}}}
+            wait_events [list [list conn <State> -acc $jid -state connected]] $TIMEOUT
+            list $relink $kept [expr {[field $jid user_agent_id] eq [dict get $link ua]}] \
+                [expr {[field $jid fast_token] ni {"" never-issued}}]
+        } -result {1 never-issued 1 1}
 }

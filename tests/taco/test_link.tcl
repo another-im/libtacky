@@ -137,15 +137,49 @@ tacky_test link-add-from-uri-rejects-junk {add_from_uri answers -onerror for a U
         wait_call_error tacky account add_from_uri -uri "xmpp:bob@example.org?roster;preauth=T"
     } -result {not a device sign-in link (query type is "roster", not login)}
 
-tacky_test link-add-from-uri-leaves-an-existing-account-alone {a link naming an account already here is refused, so it cannot repoint the account its stored password signs in to} \
+tacky_test link-add-from-uri-on-an-account-with-a-password {a link naming an account already here that holds a password replaces its token, but does not repoint the account its stored password signs in to} \
     {*}$common \
     -body {
         set uri [::taco_account::LoginUri build [dict create jid user@example.com \
             token tok ua $::UA mech HT-SHA-256-NONE ws wss://evil.example/ws]]
-        set err [wait_call_error tacky account add_from_uri -uri $uri]
+        set jid [wait_call tacky account add_from_uri -uri $uri]
         set d [wait_call tacky account get -acc user@example.com]
-        list $err [dict get $d websocket_url] [dict get $d fast_token] [dict get $d password]
-    } -result {{user@example.com is already on this device: a sign-in link only adds an account} {} {} secret}
+        list $jid [dict get $d websocket_url] [dict get $d fast_token] [dict get $d fast_token_mechanism] \
+            [dict get $d user_agent_id] [dict get $d password]
+    } -result [list user@example.com {} tok HT-SHA-256-NONE $UA secret]
+
+tacky_test link-add-from-uri-links-an-account-again {a link naming a linked account already here replaces its token, mechanism, user-agent id and endpoint, and what the row knew of the old token -- expiry, count, an invalidation asked for it -- goes with it} \
+    -modes direct \
+    -body {
+        tacky account add -acc new@example.com -token dead -token-mechanism HT-SHA-256-EXPR \
+            -user-agent-id 11111111-2222-4333-8444-555555555555 -websocket-url wss://old.example/ws
+        wait_call tacky account store_fast_token -acc new@example.com -token dead \
+            -mechanism HT-SHA-256-EXPR -expiry 2027-01-01T00:00:00Z
+        wait_call tacky account fast_token_used -acc new@example.com -token dead -count 7
+        set uri [::taco_account::LoginUri build [dict create jid new@example.com \
+            token fresh ua $::UA mech HT-SHA-256-NONE ws wss://example.com/ws]]
+        set jid [wait_call tacky account add_from_uri -uri $uri]
+        set d [wait_call tacky account get -acc new@example.com]
+        list $jid [dict get $d fast_token] [dict get $d fast_token_mechanism] [dict get $d user_agent_id] \
+            [dict get $d websocket_url] [dict get $d fast_token_expiry] [dict get $d fast_token_count] \
+            [wait_call tacky account list]
+    } -result [list new@example.com fresh HT-SHA-256-NONE $UA wss://example.com/ws {} {} new@example.com]
+
+tacky_test link-add-from-uri-reconnects-an-enabled-account {linking an enabled account again hands its connection the new token and reconnects it} \
+    -modes direct -mock conn \
+    -body {
+        tacky account add -acc new@example.com -token dead -token-mechanism HT-SHA-256-NONE \
+            -user-agent-id 11111111-2222-4333-8444-555555555555
+        tacky account enable -acc new@example.com
+        set c [tacky client new@example.com]
+        # An invalidation asked for the old token is the old token's.
+        wait_call tacky account invalidate_fast_token -acc new@example.com
+        set before [$c cget -fast-token-invalidate]
+        set uri [::taco_account::LoginUri build [dict create jid new@example.com \
+            token fresh ua $::UA mech HT-SHA-256-NONE ws {}]]
+        wait_call tacky account add_from_uri -uri $uri
+        list $before [$c cget -fast-token] [$c cget -user-agent-id] [$c cget -fast-token-invalidate]
+    } -result [list 1 fresh $UA 0]
 
 tacky_test link-uri-websocket-must-be-wss {a link whose websocket is not wss:// is not a link} \
     -modes direct \
@@ -196,11 +230,11 @@ tacky_test link-rotated-token-is-stored {the token the session reports on login 
         list [dict get $d fast_token] [dict get $d fast_token_expiry]
     } -result {tok2 2027-01-01T00:00:00Z}
 
-tacky_test link-rejected-token-is-cleared {a token the server refuses is forgotten on the row} \
+tacky_test link-rejected-token-is-cleared {a token the server refuses while a password stands behind it is forgotten on the row} \
     -modes direct -mock conn \
     -body {
         tacky account add -acc new@example.com -token tok -token-mechanism HT-SHA-256-NONE \
-            -user-agent-id $::UA
+            -user-agent-id $::UA -password secret
         tacky account enable -acc new@example.com
         [tacky client new@example.com].conn fire_fast_token_rejected
         set d [wait_call tacky account get -acc new@example.com]
@@ -219,6 +253,71 @@ tacky_test link-a-late-refusal-leaves-a-newer-token {the refusal of a token no l
         set d [wait_call tacky account get -acc new@example.com]
         list [dict get $d fast_token] [dict get $d fast_token_mechanism] [$c cget -fast-token]
     } -result {tok2 HT-SHA-256-NONE tok2}
+
+# -- the real conn over the recording session -------------------------------
+
+set session_common {
+    -modes direct
+    -setup {
+        mocksession::install
+        tacky account add -acc new@example.com -token tok -token-mechanism HT-SHA-256-NONE \
+            -user-agent-id $::UA
+        wait_call tacky account exists -acc new@example.com
+        set ::_autherr {}
+        tacky listen -tag linktest conn <AuthError> {apply {{ev} {lappend ::_autherr $ev}}}
+    }
+    -cleanup {
+        tacky unlisten linktest
+        mocksession::uninstall
+    }
+}
+
+# The args of the first conn <AuthError> the host heard.
+proc first_autherror {} {
+    wait_var ::_autherr
+    return [lindex $::_autherr 0]
+}
+
+tacky_test link-rotated-token-is-stored-before-the-session-presents-it {a rotated token reaches the row first, and only then is the session told it is stored} \
+    {*}$session_common \
+    -body {
+        tacky account enable -acc new@example.com
+        set h [mocksession::last]
+        # What the row held when the session heard it was stored.
+        set ::_row_at_ack ""
+        trace add execution ::mocksession::Cmd enter {apply {{cmd op} {
+            if {[lindex $cmd 1] eq "fast_token_stored"} {
+                set ::_row_at_ack [[info object namespace ::tacky]::taco account get \
+                    -acc new@example.com -field fast_token]
+            }
+        }}}
+        mocksession::event $h {type fast_token token tok2 mechanism HT-SHA-256-NONE expiry 2027-01-01T00:00:00Z}
+        trace remove execution ::mocksession::Cmd enter [lindex [trace info execution ::mocksession::Cmd] 0 1]
+        set d [wait_call tacky account get -acc new@example.com]
+        list [dict get $d fast_token] [mocksession::stored $h] $::_row_at_ack
+    } -result {tok2 tok2 tok2}
+
+tacky_test link-a-sole-token-refused-keeps-the-row-and-asks-for-a-relink {a passwordless account whose token is refused as dead keeps it, and <AuthError> carries -relink 1} \
+    {*}$session_common \
+    -body {
+        tacky account enable -acc new@example.com
+        set h [mocksession::last]
+        mocksession::event $h {type auth_error reason {authentication failed: not-authorized} condition not-authorized relink true}
+        mocksession::event $h {type state state disconnected}
+        set d [wait_call tacky account get -acc new@example.com]
+        set ev [first_autherror]
+        list [dict get $d fast_token] [dict get $d fast_token_mechanism] \
+            [dict get $ev -relink] [dict get $ev -acc] [[tacky client new@example.com] cget -fast-token]
+    } -result {tok HT-SHA-256-NONE 1 new@example.com tok}
+
+tacky_test link-another-auth-error-asks-for-no-relink {an auth error without relink says -relink 0} \
+    {*}$session_common \
+    -body {
+        tacky account enable -acc new@example.com
+        set h [mocksession::last]
+        mocksession::event $h {type auth_error reason {authentication failed: temporary-auth-failure} condition temporary-auth-failure relink false}
+        list [dict get [first_autherror] -relink] [wait_call tacky account get -acc new@example.com -field fast_token]
+    } -result {0 tok}
 
 tacky_test link-clear-fast-token-names-the-token {clear_fast_token -token forgets the row's token only when it is that one} \
     {*}$common \

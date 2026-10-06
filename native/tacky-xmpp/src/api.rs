@@ -283,12 +283,19 @@ pub enum Event {
     },
     /// The server issued an XEP-0484 FAST token for this account and this
     /// device (user-agent id): on a password login because the driver asked,
-    /// on a token login because the server rotated it. The driver presents
-    /// it from now on, its own redials included; the host stores it as a
-    /// credential in place of any it held (its count starting at 0), and
+    /// on a token login because the server rotated it. The host stores it as
+    /// a credential in place of any it held (its count starting at 0), and
     /// offers it as [`Credentials::fast_token`] on the next process's
     /// connect -- or shows it in a QR code for a second device to sign in
-    /// with.
+    /// with. Once it is stored the host says so (`Command::FastTokenStored`,
+    /// or a configure that carries it): only from then on do the driver's
+    /// own redials present it. Until then they present the token stored
+    /// before, which the server keeps honouring until the new one has been
+    /// used once, so a process killed before the store leaves the host with
+    /// a token that still works (the state machine is in the `session`
+    /// module docs). The one exception is a token presented with
+    /// `invalidate`: it is gone once it has worked, and its replacement is
+    /// presented at once.
     FastTokenIssued {
         /// The token.
         token: String,
@@ -299,27 +306,38 @@ pub enum Event {
         /// with another does not work.
         mechanism: String,
     },
-    /// The FAST token the driver held is dead: the server refused it (one
-    /// past its stored expiry is presented all the same, since the device's
-    /// clock may run ahead of the server's), or it signed in with
-    /// `invalidate` and nothing replaced it (`invalidated`). The host
-    /// forgets it -- that token, not a newer one it may have stored since.
-    /// The driver has forgotten it already, so no redial presents it again.
-    /// With a password configured the driver has already signed in with
-    /// that (and a `FastTokenIssued` follows the Ready); without one an
-    /// [`Event::AuthError`] follows.
+    /// The FAST token the driver presented is dead and the driver has
+    /// forgotten it: the server refused it with `not-authorized`,
+    /// `credentials-expired` or `account-disabled` (one past its stored
+    /// expiry is presented all the same, since the device's clock may run
+    /// ahead of the server's) while a password or an OAuth token is
+    /// configured, or it signed in with `invalidate` and nothing replaced
+    /// it (`invalidated`). The host forgets it -- that token, not a newer
+    /// one it may have stored since. With a password the driver has
+    /// already signed in with that (and a `FastTokenIssued` follows the
+    /// Ready); with an OAuth token it is signing in with that.
+    ///
+    /// Not said when the token is the account's only credential: the
+    /// driver keeps it, and the [`Event::AuthError`] that ends the attempt
+    /// carries `relink` -- a transient fault on the server must not delete
+    /// the only way the device has to sign in. Nor for any other
+    /// condition (`temporary-auth-failure`, ...): the token is kept and the
+    /// attempt ends with an `AuthError` without `relink`.
     FastTokenRejected {
         /// The SASL condition, `not-authorized` in the usual case.
         condition: Option<String>,
         /// The token that died, for the host to compare with what it holds.
         token: Option<String>,
     },
-    /// The driver presented its FAST token, and this is the `count` it
-    /// carried (XEP-0484 §3.3): the host stores it beside the token, so the
-    /// next process's first presentation counts on from it.
+    /// The driver presented a FAST token, and this is the `count` it
+    /// carried (XEP-0484 §3.3): the host stores it beside that token -- and
+    /// only that one, when it holds it still -- so the next process's first
+    /// presentation counts on from it.
     FastTokenUsed {
         /// The count sent, one more than the one before.
         count: u32,
+        /// The token it was sent with.
+        token: String,
     },
     /// The server refused the OAuth token (XEP-0493). The driver has
     /// forgotten it, so no redial presents it again, and the host gets a
@@ -383,6 +401,14 @@ pub enum Event {
         /// which is how a server that let the *other* session win says so),
         /// …
         condition: Option<String>,
+        /// The account's only credential, a FAST token, was refused as dead
+        /// (`not-authorized`, `credentials-expired`, `account-disabled`)
+        /// with no password and no OAuth token to fall back on: the device
+        /// has to be linked again (a new sign-in link from a device that
+        /// holds the password). The driver keeps the token, and so should
+        /// the host, so a refusal that was the server's mistake does not
+        /// lock the device out for good.
+        relink: bool,
     },
     /// A line of the driver's own diagnostic log: what it resolved, which
     /// address it dialled and why that failed, the TLS upgrade, the bind,
@@ -434,7 +460,11 @@ impl core::fmt::Debug for Event {
                 .field("condition", condition)
                 .field("token", &"<redacted>")
                 .finish(),
-            Event::FastTokenUsed { count } => f.debug_struct("FastTokenUsed").field("count", count).finish(),
+            Event::FastTokenUsed { count, token: _ } => f
+                .debug_struct("FastTokenUsed")
+                .field("count", count)
+                .field("token", &"<redacted>")
+                .finish(),
             Event::OAuthTokenRejected { condition } => {
                 f.debug_struct("OAuthTokenRejected").field("condition", condition).finish()
             }
@@ -452,9 +482,12 @@ impl core::fmt::Debug for Event {
             Event::Disconnected { reason, condition } => {
                 f.debug_struct("Disconnected").field("reason", reason).field("condition", condition).finish()
             }
-            Event::AuthError { reason, condition } => {
-                f.debug_struct("AuthError").field("reason", reason).field("condition", condition).finish()
-            }
+            Event::AuthError { reason, condition, relink } => f
+                .debug_struct("AuthError")
+                .field("reason", reason)
+                .field("condition", condition)
+                .field("relink", relink)
+                .finish(),
             Event::Log { level, text } => f.debug_struct("Log").field("level", level).field("text", text).finish(),
             // Redacted already, and possibly long: the size says enough.
             Event::Console { dir, xml: _, bytes } => {

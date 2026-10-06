@@ -383,6 +383,16 @@ impl Runner {
         lock(&self.core.shared).session.console_backlog()
     }
 
+    /// The host has stored this FAST token, the one an
+    /// [`crate::api::Event::FastTokenIssued`] named, where its next process
+    /// reads it: only now do the session's own redials present it. Until
+    /// then they present the token stored before, which the server honours
+    /// until the new one is used. A token that is not the one pending
+    /// changes nothing.
+    pub fn fast_token_stored(&self, token: &str) {
+        self.command(Command::FastTokenStored(token.to_owned()));
+    }
+
     /// Whether the user is looking (XEP-0352 Client State Indication). Sent to
     /// the server when the stream offers `urn:xmpp:csi:0`, on this connection
     /// and again on every later one, so the server can hold presence and

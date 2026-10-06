@@ -351,9 +351,11 @@ snit::type mock_conn {
         }
     }
 
-    method fire_autherror {msg} {
+    # relink 1: the account's only credential, its FAST token, was refused
+    # as dead and kept (the real conn's auth_error).
+    method fire_autherror {msg {relink 0}} {
         if {$options(-emit) ne ""} {
-            {*}$options(-emit) conn <AuthError> -message $msg
+            {*}$options(-emit) conn <AuthError> -message $msg -relink $relink
         }
         if {$options(-onautherror) ne ""} {
             {*}$options(-onautherror) $msg

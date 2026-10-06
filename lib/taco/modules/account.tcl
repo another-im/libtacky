@@ -6,14 +6,19 @@
 #   creates account if new; updates fields if it already exists
 # taco account add -acc $jid -token $t -token-mechanism $m -user-agent-id $ua
 #                            ?-websocket-url ...?
-#   the linked-device form: no password, a FAST token instead (see below)
+#   the linked-device form: no password, a FAST token instead (see below);
+#   on an existing account the token replaces the row's with its mechanism
+#   and user-agent id, its expiry and count start over, and a pending
+#   invalidate_fast_token request goes with the old token
 # taco account add -acc $jid -oauth_token $t ?-oauth_refresh_token $r?
 #                            ?-oauth_token_endpoint $u? ?-oauth_client_id $c?
 #                            ?-oauth_client_secret $s?
 #   the OAuth form (XEP-0493): no password, an access token the host
 #   obtained itself instead (see OAuth below)
 # taco account add_from_uri -uri xmpp:...?login;token=..;ua=..;mech=..;ws=..
-#   the same, from the URI a QR code carries; returns the JID
+#   the same, from the URI a QR code carries; returns the JID. For an
+#   account already here it links the device again: the token, its
+#   mechanism and the user-agent id replace the row's (see add)
 # taco account add_from_uri -uri xmpp:[user@]domain?register;preauth=TOKEN
 #   an XEP-0445 invitation: no account is made (the user registers it),
 #   the token is held for the domain, for the next `register connect` to
@@ -278,6 +283,21 @@ snit::type taco_account {
         }
         set exists [$self exists -acc $jid]
 
+        if {$exists && [dict exists $fields -fast_token]} {
+            # The device linked again: a new token, from a new link, under
+            # the id it was issued for. Whatever the row knew of the token
+            # it replaces -- its expiry, its count, an invalidation asked
+            # for it -- goes with it.
+            foreach k {-fast_token_expiry -fast_token_count} {
+                if {![dict exists $fields $k]} { dict set fields $k "" }
+            }
+            set id [$self Id $jid]
+            if {[$options(-store) module_get_text $id account fast_token_invalidate] ne ""} {
+                $options(-store) commit [list [::tacky::storage::op_module_delete \
+                    $id account fast_token_invalidate]]
+            }
+        }
+
         if {!$exists} {
             # Creates the row and returns its id.
             $options(-store) account_id $jid
@@ -298,10 +318,14 @@ snit::type taco_account {
     # The linked-device form, from the URI the other device showed. Returns
     # the JID, so the caller can enable it.
     #
-    # Only for an account this device does not have: a link that could
-    # rewrite an existing row would keep its stored password beside the
-    # link's endpoint, and a server there that offers no FAST, only PLAIN,
-    # is handed that password (and the account stays pointed at it).
+    # For an account this device has already, it links the device again
+    # (what a refused token's conn <AuthError> -relink 1 asks the user
+    # for): the link's token, mechanism and user-agent id replace the row's
+    # (add), and an enabled account reconnects with them. The link's
+    # endpoint is taken only for a row that holds no password and no OAuth
+    # token: one that does would keep that credential beside an endpoint a
+    # link named, and a server there that offers no FAST, only PLAIN, is
+    # handed the password.
     #
     # An XEP-0445 invitation (xmpp:[user@]domain?register;preauth=TOKEN)
     # makes no account -- there is none until the user registers it, and
@@ -321,18 +345,22 @@ snit::type taco_account {
             return [expr {[dict get $link jid] ne "" ? [dict get $link jid] : [dict get $link domain]}]
         }
         set parsed [LoginUri parse $uri]
-        if {[$self exists -acc [dict get $parsed jid]]} {
-            error "[dict get $parsed jid] is already on this device: a sign-in link only adds an account"
-        }
-        set fields [list -acc [dict get $parsed jid] \
+        set jid [dict get $parsed jid]
+        set row [$self Row $jid]
+        set fields [list -acc $jid \
             -token [dict get $parsed token] \
             -token-mechanism [dict get $parsed mech] \
             -user-agent-id [dict get $parsed ua]]
-        if {[dict get $parsed ws] ne ""} {
+        if {[dict get $parsed ws] ne "" && ($row eq ""
+                || ([dict get $row password] eq "" && [dict get $row oauth_token] eq ""))} {
             lappend fields -websocket-url [dict get $parsed ws]
         }
         $self add {*}$fields
-        return [dict get $parsed jid]
+        if {$row ne ""} {
+            jlog inform "the device is linked again: a new FAST token replaces the one held" -acc $jid
+            if {[dict get $row enabled]} { $self enable -acc $jid }
+        }
+        return $jid
     }
 
     # What an xmpp: link does, so the host knows which flow to start:

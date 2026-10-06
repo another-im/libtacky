@@ -151,12 +151,17 @@ check "handled refuses a negative h" {[catch {tacky::session::handled $h -1}] &&
 check "handled wants an integer" {[catch {tacky::session::handled $h x}] && [lindex $::errorCode 3] eq "ARG"}
 check "handled refuses h above 32 bits, in the core's words" {[catch {tacky::session::handled $h 4294967296} e] && [string match {*h (a count)*} $e]}
 
-# Polite close: the peer sees our footer; one state event, then silence.
+# Polite close: the peer sees our footer; one state event, then silence. An
+# ack the server sent before the close and the host had not drained yet is
+# kept ahead of it (the session keeps the credential and ack events through
+# a close), so m3's may or may not come first, by the race with its <a/>.
 reset_events
 tacky::session::close $h
 check "peer sees the close" {[peer wait closed] ne ""}
 after 300 {set ::tick 0}; vwait ::tick
-check "close delivers exactly one disconnected state" {[llength $::events] == 1 && [dict get [lindex $::events 0 1] type] eq "state" && [dict get [lindex $::events 0 1] state] eq "disconnected"}
+set others {}
+foreach e $::events { if {[dict get [lindex $e 1] type] ne "acked"} { lappend others $e } }
+check "close delivers exactly one disconnected state" {[llength $others] == 1 && [dict get [lindex $others 0 1] type] eq "state" && [dict get [lindex $others 0 1] state] eq "disconnected" && [lindex $::events end] eq [lindex $others 0]}
 set st [tacky::session::status $h]
 check "closed status" {![dict get $st connected] && ![dict get $st resumable] && [dict get $st state] eq "disconnected"}
 tacky::session::destroy $h

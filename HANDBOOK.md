@@ -388,7 +388,7 @@ The account list: add, change, enable and remove accounts, and link a second dev
     XmlConsoleLine = {bytes: int, dir: string, ts: timestamp_ms, xml: string}
 
 - `add`: Create the account, or update its fields when it exists; with -token, the linked-device form, and with -oauth_token the OAuth form (no password either way). A notify: a bad password comes back as `conn <AuthError>`, not as a reply.
-- `add_from_uri`: Add the account a device-link `xmpp:...?login` URI names, and answer its bare JID. Given an XEP-0445 invitation (`xmpp:[user@]domain?register;preauth=TOKEN`, since 1.0.0-beta2) it makes no account: the token is held for the domain, presented by the next `register connect` to it (with the user name the link names filled into the form) until a registration there succeeds, and the answer is the JID the link names, or the domain. `account parse_uri` says which a link is.
+- `add_from_uri`: Add the account a device-link `xmpp:...?login` URI names, and answer its bare JID. For an account already on this device it links the device again (what `conn <AuthError>` with `relink` 1 asks for): the link's token, mechanism and user-agent id replace the account's, the old token's expiry, count and any invalidation asked for it are forgotten, the link's websocket endpoint is taken only when the account holds no password and no OAuth token, and an enabled account reconnects. Given an XEP-0445 invitation (`xmpp:[user@]domain?register;preauth=TOKEN`, since 1.0.0-beta2) it makes no account: the token is held for the domain, presented by the next `register connect` to it (with the user name the link names filled into the form) until a registration there succeeds, and the answer is the JID the link names, or the domain. `account parse_uri` says which a link is.
 - `certificates`: The certificates the user accepted for the account although they do not verify: one entry per host, its pin and/or its exception.
 - `change_password`: Change the account's password at the server (XEP-0077). A server that answers with its password-change form (3.3) is sent it filled, once, with the username, the current password and the new one; a form asking for anything else is an error naming it.
 - `disable`: Disconnect the account and keep it disabled.
@@ -540,7 +540,7 @@ Internal, the modules' own plumbing rather than an API: `csi_supported`, `durabl
 
 Events:
 
-    conn <AuthError> {acc: jid, message?: string}
+    conn <AuthError> {acc: jid, message?: string, relink?: bool}
     conn <ConnError> {acc: jid, message?: string}
     conn <Disconnected> {acc: jid, message?: string}
     conn <Features> {acc: jid, features?: string}
@@ -2547,7 +2547,12 @@ answers it with the JID, the mechanism and the WebSocket URL, also as an
 add_from_uri` with that URI (or `account add` with the `token` and
 `token-mechanism` fields) creates the account and signs it in without the
 password; after its first session every device holds a FAST token of its
-own, so the password is never typed again. The same `add_from_uri` takes an
+own, so the password is never typed again. When such a device's token, its
+only credential, is refused as dead, `conn <AuthError>` carries `relink` 1:
+the token is kept (a server that refused it by mistake does not lock the
+device out), and the host offers to link the device again; `add_from_uri`
+with a new link for the same account replaces the token and signs in. Any
+other `<AuthError>` has `relink` 0. The same `add_from_uri` takes an
 XEP-0445 invitation link (`xmpp:domain?register;preauth=TOKEN`): it holds
 the token for the domain, and the next `register connect` to it presents it,
 so the server asks for no proof of work.

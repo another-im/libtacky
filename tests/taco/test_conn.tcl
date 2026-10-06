@@ -717,6 +717,61 @@ test conn-fast-token-without-expiry {a token the server put no expiry on reports
         set _tfast
     } -result {{t2 HT-SHA-256-NONE {}}}
 
+test conn-fast-token-is-acknowledged-once-stored {the session hears a token is stored only after -onfasttoken has returned} \
+    {*}$common \
+    -body {
+        c configure -onfasttoken {apply {{token mech expiry} {
+            lappend ::_tfast [list $token [mocksession::stored [mocksession::last]]]
+        }}}
+        c connect
+        mocksession::event [h] {type fast_token token t1 mechanism HT-SHA-256-NONE expiry {}}
+        list $_tfast [mocksession::stored [h]] [c cget -fast-token]
+    } -result {{{t1 {}}} t1 t1}
+
+test conn-fast-token-not-stored-is-not-acknowledged {a token -onfasttoken could not store is neither handed to the session nor kept in the options} \
+    {*}$common \
+    -body {
+        c configure -fast-token old -fast-token-mechanism HT-SHA-256-NONE \
+            -onfasttoken {apply {{token mech expiry} {error "disk full"}}}
+        c connect
+        mocksession::event [h] {type fast_token token t1 mechanism HT-SHA-256-NONE expiry {}}
+        c close
+        c connect
+        array set cfg [mocksession::config [h]]
+        list [mocksession::stored [h]] $cfg(-fast-token)
+    } -result {{} old}
+
+test conn-fast-token-without-a-store-is-acknowledged {with no -onfasttoken the options are the store, and the session is told at once} \
+    {*}$common \
+    -body {
+        c configure -onfasttoken ""
+        c connect
+        mocksession::event [h] {type fast_token token t1 mechanism HT-SHA-256-NONE expiry {}}
+        list [mocksession::stored [h]] [c cget -fast-token]
+    } -result {t1 t1}
+
+test conn-fast-token-used-names-the-token {a count reported for a token no longer held goes to -onfasttokenused with that token and leaves the options' count alone} \
+    {*}$common \
+    -body {
+        c configure -fast-token new -fast-token-mechanism HT-SHA-256-NONE -fast-token-count 2
+        c connect
+        mocksession::event [h] {type fast_token_used count 5 token old}
+        set a [list [c cget -fast-token-count] $_tfast_used]
+        mocksession::event [h] {type fast_token_used count 3 token new}
+        list $a [c cget -fast-token-count] $_tfast_used
+    } -result {{2 {{old 5}}} 3 {{old 5} {new 3}}}
+
+test conn-auth-error-says-relink {an auth error the session marks relink emits <AuthError> -relink 1, any other -relink 0} \
+    {*}$common \
+    -body {
+        c configure -fast-token only -fast-token-mechanism HT-SHA-256-NONE -password ""
+        c connect
+        mocksession::event [h] {type auth_error reason {authentication failed: not-authorized} condition not-authorized relink true}
+        mocksession::event [h] {type auth_error reason {authentication failed: temporary-auth-failure} condition temporary-auth-failure relink false}
+        mocksession::event [h] {type auth_error reason {authentication failed: not-authorized} condition not-authorized}
+        list [emitted <AuthError> -relink] [c cget -fast-token]
+    } -result {{1 0 0} only}
+
 test conn-fast-token-rejected-is-forgotten {a fast_token_rejected event clears the token and reaches -onfasttokenrejected} \
     {*}$common \
     -body {

@@ -493,7 +493,7 @@ fn a_wrong_password_is_an_auth_failure_and_is_not_retried() {
     h.runner.configure(cfg);
     h.runner.connect().unwrap();
     match h.next_matching(Harness::terminal) {
-        Some(Event::AuthError { reason, condition }) => {
+        Some(Event::AuthError { reason, condition, .. }) => {
             assert!(reason.contains("not-authorized"), "{reason}");
             // The bare condition rides separately, so a host can branch on it
             // the way it does on a bind `conflict`.
@@ -1502,7 +1502,7 @@ fn a_conflict_stream_error_is_not_retried_and_names_its_condition() {
     h.peer.drain();
     h.peer.send("<stream:error><conflict xmlns='urn:ietf:params:xml:ns:xmpp-streams'/></stream:error>");
     match h.next_matching(Harness::terminal) {
-        Some(Event::AuthError { reason, condition }) => {
+        Some(Event::AuthError { reason, condition, .. }) => {
             assert!(reason.contains("conflict"), "{reason}");
             assert_eq!(condition.as_deref(), Some("conflict"));
         }

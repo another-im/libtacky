@@ -174,13 +174,18 @@
 #   -fast-token-mechanism m   the password (which may then be ""), under the
 #                          HT-SHA-256-* mechanism it was issued for. The
 #                          session holds its own copy: a rotated token is
-#                          what its automatic reconnects present, and a
-#                          refused or expired one is dropped there, so a
-#                          redial never offers it again. Both options follow
-#                          the events too (`fast_token` replaces them,
-#                          `fast_token_rejected` clears them when they are
-#                          the token that died), so the next `connect`
-#                          hands the session the same token it holds.
+#                          what its automatic reconnects present once it is
+#                          stored (below), and one refused as dead is
+#                          dropped there when a password or an OAuth token
+#                          stands behind it, so a redial never offers it
+#                          again. Both options follow the events too
+#                          (`fast_token` replaces them once -onfasttoken has
+#                          stored the new one, `fast_token_rejected` clears
+#                          them when they are the token that died), so the
+#                          next `connect` hands the session the same token
+#                          it holds. A token that is the account's only
+#                          credential is never dropped: its refusal is an
+#                          auth error with -relink 1.
 #   -fast-token-count n    How many times the token was presented (XEP-0484
 #                          count; "" for none): the next presentation sends
 #                          one more. Follows `fast_token_used`.
@@ -194,10 +199,21 @@
 #                          device (account.tcl link_device), which can only
 #                          present HT-SHA-256-NONE. "" asks for the strongest.
 #   -onfasttoken cmd       Called with token mechanism expiry when the server
-#                          issues or rotates the token
+#                          issues or rotates the token. It stores it; once
+#                          it has returned without an error the session is
+#                          told (tacky::session::fast_token_stored) and its
+#                          own redials present the new token from then on --
+#                          until then they present the one stored before,
+#                          which the server still honours, so a process
+#                          killed in between keeps a token that works. One
+#                          that raises leaves the session on the old token.
+#                          Without -onfasttoken the options are the store.
 #   -onfasttokenrejected cmd  Called with the condition and the token when
-#                          the token held is dead: refused by the server,
-#                          past its expiry, or invalidated
+#                          the token presented is dead and the session has
+#                          dropped it: refused by the server while a
+#                          password or an OAuth token stands behind it, or
+#                          invalidated. Not for the account's only
+#                          credential (that is <AuthError> -relink 1)
 #   -onfasttokenused cmd   Called with the token and the count it was just
 #                          presented with, for the host to store beside it
 #   -oauth-token t         XEP-0493: an OAuth 2.0 access token (RFC 6750
@@ -237,7 +253,9 @@
 #
 # conn emits, besides <State>: conn <ConnError> -message (a failure being
 # retried), conn <Disconnected> -message (a final one), conn <AuthError>
-# -message, conn <Features> -features (the server's post-auth feature
+# -message -relink (relink 1: the account's only credential, its FAST token,
+# was refused as dead and kept -- the device needs linking again; 0 for any
+# other refusal), conn <Features> -features (the server's post-auth feature
 # namespaces, on every ready), and sm <Ack> -stanzas (the stanzas the server
 # just acknowledged, which message.tcl turns into delivery status).
 #
@@ -287,15 +305,19 @@ package require json::write
 #   tacky::session::suspend H | network_changed H      -> 0|1
 #   tacky::session::active H 0|1 | online H 0|1         (online -> 0|1)
 #   tacky::session::status H                 -> the session's status dict
+#   tacky::session::fast_token_stored H T    the host has stored FAST token T
+#                                            (a fast_token event's): the
+#                                            session's redials may present it
 #
 # CB is called as {*}CB H EVENT, EVENT one of
 #   {type state state S}  {type ready jid J resumed 0|1 features {..} inline {..}}
 #   {type stanza h N node NODE}  {type acked stanzas {NODE ..} ops {..}}
 #   {type conn_error reason R condition C retry_in_ms N}
-#   {type disconnected reason R condition C}  {type auth_error reason R condition C}
+#   {type disconnected reason R condition C}
+#   {type auth_error reason R condition C relink 0|1}
 #   {type log level L text T}
 #   {type fast_token token T mechanism M expiry E}
-#   {type fast_token_rejected condition C token T}  {type fast_token_used count N}
+#   {type fast_token_rejected condition C token T}  {type fast_token_used count N token T}
 #   {type oauth_discovery url U scope S}  {type oauth_token_rejected condition C}
 #   {type certificate_untrusted host H reason R sha256 S subject S issuer I
 #         not_before N not_after N detail D}
@@ -494,6 +516,13 @@ proc ::tacky::session::console_backlog {h} {
 
 proc ::tacky::session::status {h} {
     return [dict get [On $h status] detail]
+}
+
+# The FAST token a `fast_token` event named is on disk (the core's
+# account.credential_stored; tacky-xmpp's session docs, FAST tokens).
+proc ::tacky::session::fast_token_stored {h token} {
+    On $h account.credential_stored "\"token\":[::json::write string $token]"
+    return
 }
 
 proc ::tacky::session::destroy {h} {
@@ -1290,22 +1319,32 @@ snit::type conn {
                 }
             }
             fast_token {
-                # The server issued or rotated this device's token. The one
-                # that got us here is spent: the session presents this one
-                # on its own reconnects already, the options follow so the
-                # next `connect` hands it the same, and the host stores it
-                # for the next process through -onfasttoken.
+                # The server issued or rotated this device's token. The host
+                # stores it for the next process through -onfasttoken first;
+                # only then do the options follow (so the next `connect`
+                # hands the session the same) and is the session told, and
+                # only then do its own redials present it. Until then they
+                # present the token stored before, which the server honours
+                # until this one has been used: a process killed before the
+                # store comes back with a token that works.
                 set expiry ""
                 if {[dict exists $ev expiry]} { set expiry [dict get $ev expiry] }
-                set options(-fast-token) [dict get $ev token]
-                set options(-fast-token-mechanism) [dict get $ev mechanism]
+                set token [dict get $ev token]
+                set mechanism [dict get $ev mechanism]
+                jlog inform "FAST token issued for $mechanism"
+                if {$options(-onfasttoken) ne ""} {
+                    if {[catch {{*}$options(-onfasttoken) $token $mechanism $expiry} err]} {
+                        jlog error "the FAST token issued could not be stored, the one before stays in use: $err"
+                        return
+                    }
+                }
+                set options(-fast-token) $token
+                set options(-fast-token-mechanism) $mechanism
                 set options(-fast-token-count) 0
                 set options(-fast-token-expiry) $expiry
                 set options(-fast-token-invalidate) 0
-                jlog inform "FAST token issued for [dict get $ev mechanism]"
-                if {$options(-onfasttoken) ne ""} {
-                    {*}$options(-onfasttoken) [dict get $ev token] \
-                        [dict get $ev mechanism] $expiry
+                if {[catch {tacky::session::fast_token_stored $h $token} err]} {
+                    jlog warn "the session did not take the stored FAST token: $err"
                 }
             }
             fast_token_rejected {
@@ -1330,12 +1369,19 @@ snit::type conn {
             }
             fast_token_used {
                 # Presented with this count: the next presentation, the
-                # next process's included, counts on from it.
+                # next process's included, counts on from it -- for the
+                # token presented, which the options may have moved past.
                 set count [dict get $ev count]
-                set options(-fast-token-count) $count
-                set options(-fast-token-invalidate) 0
+                set token $options(-fast-token)
+                if {[dict exists $ev token] && [dict get $ev token] ne ""} {
+                    set token [dict get $ev token]
+                }
+                if {$token eq $options(-fast-token)} {
+                    set options(-fast-token-count) $count
+                    set options(-fast-token-invalidate) 0
+                }
                 if {$options(-onfasttokenused) ne ""} {
-                    {*}$options(-onfasttokenused) $options(-fast-token) $count
+                    {*}$options(-onfasttokenused) $token $count
                 }
             }
             oauth_discovery {
@@ -1412,9 +1458,19 @@ snit::type conn {
                     return
                 }
                 # Louder than a transport error: nothing retries this one.
+                # relink: the account's only credential, its FAST token, was
+                # refused as dead; the session kept it, and so do we -- the
+                # device needs linking again, unless the server was wrong.
+                set relink 0
+                if {[dict exists $ev relink] && [string is true -strict [dict get $ev relink]]} {
+                    set relink 1
+                }
                 jlog error $msg
+                if {$relink} {
+                    jlog error "the FAST token, this account's only credential, was refused: the device needs linking again"
+                }
                 if {$options(-emit) ne ""} {
-                    {*}$options(-emit) conn <AuthError> -message $msg
+                    {*}$options(-emit) conn <AuthError> -message $msg -relink $relink
                 }
                 if {$options(-onautherror) ne ""} {
                     {*}$options(-onautherror) $msg

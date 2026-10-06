@@ -175,7 +175,7 @@ fn a_wake_kept_past_the_core_does_not_reach_the_host() {
 #[test]
 fn every_way_an_account_ends_is_a_frame_of_its_own() {
     let (b, _) = Scripted::new(vec![
-        Inbound::AuthError { reason: "not-authorized".into(), condition: Some("not-authorized".into()) },
+        Inbound::AuthError { reason: "not-authorized".into(), condition: Some("not-authorized".into()), relink: true },
         Inbound::Disconnected { reason: "closed".into(), condition: None },
         Inbound::ConnError { reason: "reset".into(), condition: None, retry_in_ms: 1500 },
     ]);
@@ -184,7 +184,7 @@ fn every_way_an_account_ends_is_a_frame_of_its_own() {
     let r: Value = serde_json::from_str(&core.poll().unwrap()).unwrap();
     assert_eq!(
         r,
-        json!(["event", "core", "AuthError", {"acc": "s", "reason": "not-authorized", "condition": "not-authorized"}])
+        json!(["event", "core", "AuthError", {"acc": "s", "reason": "not-authorized", "condition": "not-authorized", "relink": true}])
     );
     let r: Value = serde_json::from_str(&core.poll().unwrap()).unwrap();
     assert_eq!(r, json!(["event", "core", "Disconnected", {"acc": "s", "reason": "closed", "condition": null}]));
