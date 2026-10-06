@@ -2354,8 +2354,15 @@ mod tests {
         r.bytes("<message from='you@example.test/p' id='in2'><body>later</body></message>");
         let ts = r.s.console_backlog().last().unwrap().ts;
         assert_eq!(ts, ms(r.wall) + 7000);
-        // Asking does not take: a second ask has it all again.
-        assert_eq!(backlog(&r).len(), kept.len() + 1);
+        // The 7 s also let the deferred <r/> for m1 go out (R_DELAY), so two
+        // lines joined: the request and in2. Asking does not take: a second
+        // ask has it all again.
+        let again = backlog(&r);
+        assert_eq!(again.len(), kept.len() + 2, "{again:?}");
+        let tail = &again[kept.len()..];
+        assert!(tail.iter().any(|(d, x, _)| *d == "out" && x.starts_with("<r ")), "{tail:?}");
+        assert!(tail.iter().any(|(d, x, _)| *d == "in" && x.contains("id='in2'")), "{tail:?}");
+        assert_eq!(backlog(&r).len(), again.len());
     }
 
     #[test]
