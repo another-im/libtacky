@@ -1,7 +1,7 @@
 //! The XML boundary: `axs_parse_element` / `axs_write_element`, and the
 //! error codes and the buffer free of `axs_*` (the `axh_*` HTTP client that
-//! shared them went on 2026-09-29, HTTP-TCL.md §4: the transfers' client is
-//! Tcl, lib/tackyhttp, over [`crate::ffi::tls`]).
+//! shared them went on 2026-09-29, when the transfers' client moved to the
+//! host, over [`crate::ffi::tls`]).
 //!
 //! Until 2026-09-29 this file was also the session: one handle per account
 //! over `tacky-xmpp`'s driver (`axs_open`, `axs_configure`,
@@ -14,7 +14,8 @@
 //!
 //! # The tree
 //!
-//! A stanza is the node shape Tacky's `xmpprw` already uses, spelled in JSON:
+//! A stanza is the node shape that came from Tacky's `xmpprw`, spelled in
+//! JSON:
 //!
 //! ```json
 //! {"tag": "message", "ns": "jabber:client",
@@ -602,7 +603,7 @@ mod tests {
     fn what_the_xml_writer_would_panic_on_is_refused_up_front() {
         // minidom's builder takes any element name and its encoder then
         // panics on the transport thread; each of these came back as an
-        // error instead. Found by the Tcl suite sending a U+0001 in a body.
+        // error instead. Found by a host's suite sending a U+0001 in a body.
         let bad = [
             json!({"tag":"a b"}),
             json!({"tag":"a","body":"ctl\u{1}"}),

@@ -35,8 +35,7 @@
 //! | `capabilities` | `acc` | `{protocol, stanzas, resume, suspend, csi, features, role}` |
 //!
 //! A `network.*` without `acc` goes to every account and is remembered for
-//! accounts added later, as `conn set_online` is in the taco. Every method
-//! answers at once.
+//! accounts added later. Every method answers at once.
 //!
 //! Events, each with `acc`: `State {state}`, `Ready {resumed, jid, features,
 //! inline}`, `Stanza {h, node}` (answer with `handled`), `Acked {ops,

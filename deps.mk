@@ -315,7 +315,7 @@ SQLCIPHER_CFLAGS := -DSQLITE_HAS_CODEC -DSQLITE_TEMP_STORE=2 -DSQLITE_THREADSAFE
         test-rust test-rust-full test-omemo test-media test-media-webrtc test-sqlite3 test-tackykeyring test-tackyxml test-tackytls test-tackycore \
         test-tclcrypto test-libressl test-tackyomemo test-tclemnotify test-tclemnotify-native \
         test-tacky test-tacky-prosody test-tacky-ejabberd test-integration test-tackyd-json test-lib \
-        headers check-headers doc check-api gen-api
+        headers check-headers check-native-neutral doc check-api gen-api
 
 ## floor: everything under the archive that a machine's own Tcl can load --
 ##   the crates, tacky-omemo, the media backend MEDIA_BACKEND names, the
@@ -755,7 +755,8 @@ floor-test: test-rust test-omemo test-sqlite3 test-libressl test-tackykeyring te
             test-tackyomemo test-tclemnotify test-tclemnotify-native \
             $(if $(MEDIA_ANOTHER_RTC),test-media) \
             $(if $(MEDIA_WEBRTC),test-media-webrtc) \
-            test-tacky test-tackyd-json test-lib test-tk-example check-api check-headers test-build test-stats
+            test-tacky test-tackyd-json test-lib test-tk-example check-api check-headers check-native-neutral \
+            test-build test-stats
 
 # A suite's skip: `skip: <why>` and success, or with REQUIRE=1 a failure
 # (the 2026-09-29 review, M1: two gate suites skipped and counted as passes).
@@ -1243,6 +1244,28 @@ check-headers: check-cbindgen
 	else diff -u $(FFI_HEADER) .ffi-header.tmp | head -40; rm -f .ffi-header.tmp; \
 	     echo "$(FFI_HEADER) is stale: run 'make headers'" >&2; exit 1; fi
 	@python3 $(TACKY_DIR)/tools/check-core-header.py $(FFI_DIR)/include/tacky_core.h $(FFI_DIR)/src
+
+## check-native-neutral: nothing under native/ knows Tcl: no file includes
+##   tcl.h or tk.h or names a Tcl_ or Tk_ identifier, and no Rust, C or TOML
+##   source names a path under ext/ or lib/, comments included (a README may
+##   point to the bindings). What is Tcl lives in ext/ and lib/. The
+##   submodules (.gitmodules) are other repositories, under their own rules.
+##   Left out until they leave native/: native/tacky-media/webrtc, because the
+##   webrtc wrapper is being moved to the another-rtc repository (the
+##   exclusion goes with it), and native/tacky-omemo/tcl, the Tcl binding of
+##   the C OMEMO library the Rust ratchet replaces (it goes with the library).
+NATIVE_NEUTRAL_EXCLUDE := native/tacky-media/webrtc native/tacky-omemo/tcl
+check-native-neutral:
+	@cd $(TACKY_DIR) && \
+	 prune=$$(for d in $(NATIVE_NEUTRAL_EXCLUDE) $$(sed -n 's/^[[:space:]]*path = //p' .gitmodules); do \
+	          printf -- '-path %s -prune -o ' "$$d"; done); \
+	 files=$$(find native $$prune -type f -print); \
+	 hits=$$( { printf '%s\n' $$files | xargs -r grep -InE '#[[:space:]]*include[[:space:]]*[<"]([^>"]*/)?(tcl|tk)\.h[>"]|\b(Tcl|Tk)_[A-Za-z]'; \
+	           printf '%s\n' $$files | grep -E '\.(rs|c|h|cc|cpp|hpp|toml)$$' | \
+	             xargs -r grep -InE '(^|[^A-Za-z0-9_./-])(\.\./)*(ext|lib)/[A-Za-z_]'; } ); \
+	 if [ -n "$$hits" ]; then printf '%s\n' "$$hits"; \
+	     echo "check-native-neutral: native/ must not know Tcl (tcl.h, Tcl_*, or a path into ext/ or lib/)" >&2; exit 1; fi; \
+	 echo "check-native-neutral: nothing under native/ knows Tcl"
 
 ## doc: API documentation for the three Rust crates (rustdoc, all features)
 ##   Warnings are errors: a broken intra-doc link or an undocumented public

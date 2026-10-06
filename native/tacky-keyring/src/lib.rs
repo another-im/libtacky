@@ -3,9 +3,9 @@
 //! that file and the sealed backup are made of.
 //!
 //! This is `tacky-storage/src/keyring.rs` on its own (LOCALSTORE.md §3,
-//! 2026-09-29): the storage crate is gone, Tcl owns SQLite through the
-//! `sqlite3` package, and what Rust keeps is the one piece that has to be
-//! the same on every host and must not be re-implemented in Tcl -- Argon2id
+//! 2026-09-29): the storage crate is gone, the host owns SQLite, and what
+//! Rust keeps is the one piece that has to be the same on every host and
+//! must not be re-implemented in one -- Argon2id
 //! at a memory-hard cost, XChaCha20-Poly1305, an atomic save. The file
 //! format is unchanged: a `<store>.keys` written before the split unlocks
 //! after it, and the other way round.
@@ -37,8 +37,8 @@ pub use keyring::{
 ///
 /// JSON has no byte type; serde's default for `Vec<u8>` is an array of
 /// integers, which is ten times the size and painful for every host. Standard
-/// alphabet with padding, so `binary decode base64` in Tcl and `atob` in a
-/// browser both take it unchanged.
+/// alphabet with padding (RFC 4648 §4), what every host's base64 decoder
+/// takes by default.
 pub mod b64 {
     use base64::Engine as _;
     use base64::engine::general_purpose::STANDARD;

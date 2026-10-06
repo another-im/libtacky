@@ -2307,7 +2307,7 @@ impl Stream {
             // was resumed with, and the next drop resumes with it again.
             // Without this line a session could be resumed exactly once --
             // the second drop found no id and bound afresh (seen 2026-09-23
-            // from the Tcl suite, whose peer had every session on file).
+            // from a host's suite, whose peer had every session on file).
             self.sm_id = self.resume.as_ref().map(|r| r.id.clone());
             self.outbound_h = acked;
             self.sent_total = self.resume.as_ref().map_or(0, |r| r.sent_h);

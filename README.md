@@ -314,7 +314,7 @@ them). `HOST=1` runs a target on the host anyway.
 | `make`, `make dist` | build everything; `dist/libtacky.a` |
 | `make floor` | every extension a machine's own Tcl can load (`_build/ext/`), the Rust crates, OMEMO, the one media backend |
 | `make media`, `make webrtc`, `make another-rtc` | the native media backend `MEDIA_BACKEND` names: `webrtc` (default; `dist/libtacky_webrtc.so`) or `another-rtc` (`ext/another_rtc`'s three extensions over the submodule `native/tacky-media/another-rtc/`, checked out on demand, into `_build/ext/another_rtc/`); `none` for a build without one |
-| `make test` | every suite that needs no server (`floor-test`: Rust, the extensions, Tacky's own 4,000-odd Tcl tests, `test-build`, `test-stats`, `check-api`) |
+| `make test` | every suite that needs no server (`floor-test`: Rust, the extensions, Tacky's own 4,000-odd Tcl tests, `test-build`, `test-stats`, `check-api`, `check-native-neutral`) |
 | `make test-tacky-prosody`, `make test-tacky-ejabberd` | the integration suites against a server the target starts in a container, with the OMEMO bot; `make test-integration` against one already running |
 | `make coverage-all` | the whole-tree coverage run (`_build/cov/REPORT.md`; `make stats` then writes the README's numbers) |
 | `make host-web` | what anotherim-js builds against (`libtacky.a`, the wasm backend, `api.ts`) |

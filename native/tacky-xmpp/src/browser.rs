@@ -19,8 +19,8 @@
 //!
 //! # Re-entrancy, which is the thing to be careful about
 //!
-//! A browser callback runs when the C stack has been unwound -- for the Tcl
-//! host, inside the Asyncify sleep in its notifier. So `onmessage` can arrive
+//! A browser callback runs when the C stack has been unwound -- for a host
+//! that waits in an Asyncify sleep (an interpreter's notifier), inside it. So `onmessage` can arrive
 //! at what looks like an arbitrary moment. Two rules keep that safe, and both
 //! are load-bearing:
 //!

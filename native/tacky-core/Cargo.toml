@@ -15,7 +15,7 @@ all-features = true
 name = "tacky_core"
 # The one library every host links, as a static archive (libtacky.a merges
 # libtacky_core.a; the wasm worker builds the staticlib alone) or a shared
-# object (the Tcl extensions in ext/ share one libtacky_core.so). The C ABI is
+# object (a host's extensions share one libtacky_core.so). The C ABI is
 # the `ffi` module (src/ffi/, another-xmpp-ffi until 2026-09-29): one crate
 # for all of it, because two Rust staticlibs in one binary carry two standard
 # libraries and collide, and two cdylibs would give a process two copies of
@@ -23,10 +23,10 @@ name = "tacky_core"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [[example]]
-# The HTTPS peer of the Tcl suites for tacky::tls and tacky::http
-# (ext/tackytls/tests, tests/taco/test_tackyhttp.tcl): HTTP/1.1 over rustls
-# with an rcgen certificate it writes as PEM. An example so that rcgen and
-# the server side of rustls stay dev-dependencies. Not shipped anywhere.
+# The HTTPS peer of a host's tests of the TLS client (src/ffi/tls.rs) and of
+# an HTTP client over it: HTTP/1.1 over rustls with an rcgen certificate it
+# writes as PEM. An example so that rcgen and the server side of rustls stay
+# dev-dependencies. Not shipped anywhere.
 name = "tls-test-server"
 path = "examples/tls_test_server.rs"
 
@@ -45,7 +45,7 @@ jid = { version = "0.12", features = ["serde"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 
-# The TLS object of the transfers' channel (src/ffi/tls.rs, HTTP-TCL.md §1):
+# The sans-io TLS client (src/ffi/tls.rs):
 # the rustls tacky-xmpp already links, driven sans-io over the session
 # crate's `tls_config`, so the lockfile gains no crate.
 rustls = { version = "0.23.45", optional = true }

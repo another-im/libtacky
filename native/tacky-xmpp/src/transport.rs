@@ -202,8 +202,8 @@ const ANDROID_CA_DIRS: &[&str] = &[
 /// `bundled-roots`) plus `trust`'s extra anchors, no client certificate,
 /// verified by the normal WebPKI verifier behind `trust`'s overrides
 /// ([`crate::certtrust::TrustingVerifier`]).
-/// Public for tacky-core's sans-io TLS object (`ffi::tls`, the Tcl channel
-/// under the transfers' HTTP), which clones it to set ALPN: one set of roots
+/// Public for tacky-core's sans-io TLS object (`ffi::tls`, under the host's
+/// HTTP for the transfers), which clones it to set ALPN: one set of roots
 /// for the XMPP connection and the transfers alike.
 pub fn tls_config(trust: &TlsTrust) -> Result<Arc<rustls::ClientConfig>, Error> {
     tls_config_flagged(trust, crate::certtrust::ExceptionFlag::default())
@@ -251,7 +251,7 @@ static PLATFORM_LOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::Atomi
 
 /// The platform's roots, read and parsed on first use and kept for the
 /// process. They were reloaded for every XMPP dial and STARTTLS and, since
-/// the transfers' HTTP went to Tcl over `ffi::tls`, for every HTTPS request:
+/// the transfers' HTTP moved to the host over `ffi::tls`, for every HTTPS request:
 /// a gallery of thumbnails re-parsed the whole system bundle per picture. A
 /// bundle changed while running is seen at the next start.
 fn platform_roots() -> &'static rustls::RootCertStore {

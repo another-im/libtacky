@@ -2,11 +2,10 @@
 //!
 //! One stateless call. There is no handle: every method names the `.keys`
 //! file by path, reads it, does one thing and (for the writing methods)
-//! saves it atomically, so the Tcl binding (`ext/tackykeyring`) is a few
-//! lines around [`tacky_keyring_call`]. The store the file belongs to is
-//! the host's (Tcl over the `sqlite3` package); what crosses here is the
-//! DEK the host keys it with, and the primitives the sealed XEP-0227 backup
-//! is written with.
+//! saves it atomically, so a host's binding is a few lines around
+//! [`tacky_keyring_call`]. The store the file belongs to is the host's;
+//! what crosses here is the DEK the host keys it with, and the primitives
+//! the sealed XEP-0227 backup is written with.
 //!
 //! # Methods
 //!

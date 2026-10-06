@@ -7,11 +7,10 @@
 //! sleeps for the soonest deadline or until it is woken, and a timer thread
 //! for the waits with no connection under them -- and for those a
 //! connection's thread misses while it is stuck in a blocking read or
-//! write. Everything Tacky's `conn`
-//! type used to do in Tcl -- the state machine, the connect watchdog, the
-//! reconnect schedule, the pre-ready buffer, the bound-JID check, XEP-0198
-//! -- lives in the session, so the Tcl side is left with mapping events onto
-//! callbacks.
+//! write. Everything the previous connection type, Tacky's `conn` in Tcl,
+//! used to do -- the state machine, the connect watchdog, the reconnect
+//! schedule, the pre-ready buffer, the bound-JID check, XEP-0198 -- lives in
+//! the session, so a host is left with mapping events onto callbacks.
 //!
 //! # Contract with the host
 //!
@@ -105,8 +104,8 @@
 //!
 //! # Why threads and `poll(2)` rather than an async runtime
 //!
-//! The host is Tcl. It has an event loop and wants to be woken, not driven. A
-//! thread per connection blocking in `poll(2)` on the socket and one wakeup
+//! The host has an event loop and wants to be woken, not driven. A thread per
+//! connection blocking in `poll(2)` on the socket and one wakeup
 //! gives sends and released acks zero latency without spinning; the one
 //! timer thread sleeps on a condition variable for the waits that have no
 //! socket to wait on. None of it needs a runtime inside a static library

@@ -4,7 +4,7 @@
 //!
 //! Until 2026-09-29 this file drove `transport::dial_with`, the cancellable
 //! dial tacky-core's HTTP client shared with the runner; that client moved to
-//! Tcl (HTTP-TCL.md §4) and took the abort, the deadline and the helper thread
+//! the host and took the abort, the deadline and the helper thread
 //! with it, so only the resolve-and-connect cases remain.
 
 use std::net::TcpListener;

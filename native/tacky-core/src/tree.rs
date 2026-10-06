@@ -2,8 +2,8 @@
 //!
 //! Moved here from the C ABI's session module (now `ffi::session`, which re-exports
 //! both functions unchanged), so the core and the `axs_*` ABI convert with
-//! one implementation. The shape is the one Tacky's `xmpprw` uses, spelled
-//! in JSON:
+//! one implementation. The shape came from Tacky's `xmpprw`, spelled in
+//! JSON:
 //!
 //! ```json
 //! {"tag": "message", "ns": "jabber:client",

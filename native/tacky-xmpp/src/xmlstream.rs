@@ -52,8 +52,8 @@ pub enum Incoming {
 /// Per-stanza resource caps, tripping one tears the stream down (RFC 6120
 /// §13.12 policy-violation territory -- nothing here is a valid document, it
 /// is a peer trying to make this side hold unbounded memory for it). Values
-/// match the old Tcl `xmpprw` reader's defaults exactly: they sit well above
-/// any real stanza, so nothing legitimate trips them.
+/// are exactly the defaults of the previous reader, Tcl's `xmpprw`: they
+/// sit well above any real stanza, so nothing legitimate trips them.
 ///
 /// The same three guard [`parse_element`], and through it the FFI's carried
 /// XML (`axs_parse_element`); the FFI restates the depth as its own
@@ -83,7 +83,7 @@ pub struct Reader {
     closed: bool,
     /// Bytes consumed, and elements opened, since the top-level entity now
     /// in progress began -- reset at `content_depth()`, so a completed
-    /// stanza's cost never carries into the next one. Unlike the old Tcl
+    /// stanza's cost never carries into the next one. Unlike the previous
     /// reader's tag-name-plus-attributes approximation, this counts every
     /// byte the wire actually spent (tags, attributes, text, whitespace):
     /// broader than the original, never narrower.
@@ -133,7 +133,7 @@ impl Reader {
     /// The depth at which the top-level entity these caps guard begins.
     ///
     /// `Open`: 1, the stream root's own depth -- it is never a stanza, so
-    /// nothing is charged against it (the old Tcl reader's guard was the
+    /// nothing is charged against it (the previous reader's guard was the
     /// same: its checks only ran once its node stack was non-empty). `Framed`:
     /// 0 -- `next_document` gives every frame a fresh builder, so the frame's
     /// own root *is* the stanza (see the module doc), and depth 0 is "no
