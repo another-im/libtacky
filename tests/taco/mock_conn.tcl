@@ -10,6 +10,10 @@ snit::type mock_conn {
     # How many times the client said everything it was handed is on disk
     # (the real conn's `durable`, LOCALSTORE.md §4).
     variable durables 0
+    # The stanzas fed so far, counted as the real conn reports them handled
+    # (as -onstanza returns), and that count at each durable.
+    variable fed 0
+    variable durableMarks {}
 
     # Connection options (stored, not used)
     option -host -default ""
@@ -168,8 +172,9 @@ snit::type mock_conn {
         {*}$options(-onconsole) $dir $xml $bytes
     }
 
-    method durable {args} { incr durables }
+    method durable {args} { incr durables; lappend durableMarks $fed }
     method get_durables {} { return $durables }
+    method get_durable_marks {} { return $durableMarks }
 
     method write {stanza} {
         $self Console out $stanza
@@ -258,8 +263,12 @@ snit::type mock_conn {
 
     method feed {stanza} {
         $self Console in $stanza
-        if {$options(-onstanza) ne ""} {
-            {*}$options(-onstanza) $stanza
+        try {
+            if {$options(-onstanza) ne ""} {
+                {*}$options(-onstanza) $stanza
+            }
+        } finally {
+            incr fed
         }
     }
 

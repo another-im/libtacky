@@ -222,6 +222,45 @@ test chaos-burst-presence {1500 presences interleaved with 200 messages: presenc
         chaos_report $seed $v
     } -result {}
 
+# A transport's login flood: the server asks for an ack every 100 stanzas
+# while thousands are still on the way, and past its unacked limit
+# (ejabberd's max_ack_queue, 5000) it closes the stream -- after which the
+# transport sends everything again. The client's <a/>s must rise while the
+# flood is being handled (client.tcl says durable every 50 stanzas and from
+# a timer, the session sends the <a/> it owes each time), not jump from the
+# count before the burst to the final one once the queue drains, as they did
+# when the only durable was an idle callback the busy queue never reached.
+test chaos-burst-acks-advance {3000 presences with an <r/> every 100: the h the client acknowledges rises during the burst, not only at its end} \
+    -setup {chaos_setup [set seed [::chaos::seed 103]] -contacts 40} -cleanup chaos_cleanup \
+    -body {
+        chaos_connect
+        chaos_wait_acked
+        set base [chaos last-ack]
+        set sid [chaos peer sid]
+        set from [llength [chaos peer events]]
+        chaos burst -presences 3000 -ack-every 100
+        chaos_wait_acked 60000
+        set final [chaos last-ack]
+        set v {}
+        if {$final != [chaos sent-count]} { lappend v "last ack $final, [chaos sent-count] sent" }
+        set mids {}
+        set prev $base
+        foreach ev [lrange [chaos peer events] $from end] {
+            lassign $ev kind h esid
+            if {$kind ne "ack" || $esid ne $sid} continue
+            if {$h < $prev} { lappend v "ack h=$h after h=$prev" }
+            set prev $h
+            if {$h > $base && $h < $final} { lappend mids $h }
+        }
+        set mids [lsort -integer -unique $mids]
+        # An ack at least every 50 handled, give or take where the reads fall:
+        # 3000 stanzas leave room for 59; ask for a third of that.
+        if {[llength $mids] < 20} {
+            lappend v "[llength $mids] acks between h=$base and h=$final during the burst: $mids"
+        }
+        chaos_report $seed $v
+    } -result {}
+
 proc chaos_mam_pages {seed skip} {
     chaos mam-archive 140
     chaos_connect

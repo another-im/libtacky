@@ -95,14 +95,38 @@ snit::type taco_client {
     # The ack contract (docs/LOCALSTORE.md §4): the session defers the <a/>
     # for every inbound stanza until this client says what it was handed is
     # on disk. The sqlite3 package commits every statement outside an
-    # explicit transaction before it returns, so "handled by the modules"
-    # is "on disk", and one `$conn durable` after each batch of inbound
-    # stanzas says so. The batch is the event loop's: the core's delivery
-    # (tackycore.c) dispatches what it pulled as Tcl events, so an idle
-    # callback scheduled by the first stanza runs once the queue is drained
-    # -- after every stanza of the batch has been handled and reported
-    # (connection.tcl reports `handled` as each -onstanza returns). The
-    # pending callback, cancelled by the destructor.
+    # explicit transaction before it returns (and the `$db transaction`
+    # blocks of messagestore.tcl and backup.tcl commit before theirs), so
+    # "handled by the modules" is "on disk" as soon as OnStanza returns:
+    # what a module defers to an idle callback is never a write of what the
+    # stanza said -- chats.tcl's <Updated> emits and omemo.tcl's bundle and
+    # device-list republishes are events and outbound publishes, and a
+    # republish lost to a crash is made at the next connect, which fetches
+    # our own bundle and lists and publishes what differs. connection.tcl reports a stanza `handled` as its -onstanza
+    # returns, before the next one is delivered, so `$conn durable` at any
+    # point between two stanzas -- including at the top of OnStanza for the
+    # next one -- releases exactly the stanzas already handled.
+    #
+    # When it is said. Once per batch, from an idle callback the batch's
+    # first stanza arms (DurableAfter): the core's delivery (tackycore.c)
+    # hands the frames over from Tcl events, so the callback runs once the
+    # backlog is drained -- one durable for a burst, not one per stanza.
+    # That alone does not hold under a flood: while frames keep arriving the
+    # event queue is never empty and the idle callback never runs, so every
+    # <r/> of the server is answered with the h of before the flood, and
+    # past its unacked limit (ejabberd's max_ack_queue, 5000) the server
+    # closes the stream, the client resumes or reconnects, the stanzas come
+    # again, and it loops. So it is also said
+    #   - synchronously, at the top of OnStanza, once DURABLE_EVERY stanzas
+    #     have been handled since the last durable (DurableCount), which
+    #     holds whatever the deliverer's batching or the loop do; and
+    #   - from a timer, DURABLE_MS after the first stanza not yet covered
+    #     (DurableTimer): a timer event, unlike an idle callback, is served
+    #     between the deliverer's batches (tackycore.c), so a trickle the
+    #     count does not reach is not held behind a busy queue either.
+    # Each of the three cancels the other two: a durable covers everything
+    # handled before it. The pending callbacks are cancelled by the
+    # destructor.
     #
     # A host whose commit is not the durable point owns the receipt instead:
     # the browser worker's store is copied to IndexedDB on a timer, so it
@@ -110,6 +134,10 @@ snit::type taco_client {
     # tacky::session::durable_all itself after a sync that succeeded; this
     # client then says nothing, or the ack would go out before the copy.
     variable DurableAfter ""
+    variable DurableTimer ""
+    variable DurableCount 0
+    typevariable DURABLE_EVERY 50
+    typevariable DURABLE_MS 200
 
     # The XEP-0280 carbon kind (sent/received) of the message the handler
     # chain is on, "" when it came to us directly. The chain is synchronous
@@ -554,15 +582,25 @@ snit::type taco_client {
         $message OnMessage $stanza
     }
 
-    # One durable per batch of inbound stanzas: see DurableAfter.
+    # Called at the top of OnStanza, before the stanza is handled: see
+    # DurableAfter. Every stanza counted in DurableCount was handled and
+    # reported before this one was delivered.
     method DurableSoon {} {
         if {[info exists ::tacky::durable_by_host] && $::tacky::durable_by_host} return
-        if {$DurableAfter ne ""} return
-        set DurableAfter [after idle [mymethod Durable]]
+        if {$DurableCount >= $DURABLE_EVERY} { $self Durable }
+        incr DurableCount
+        if {$DurableAfter eq ""} {
+            set DurableAfter [after idle [mymethod Durable]]
+        }
+        if {$DurableTimer eq ""} {
+            set DurableTimer [after $DURABLE_MS [mymethod Durable]]
+        }
     }
 
     method Durable {} {
-        set DurableAfter ""
+        if {$DurableAfter ne ""} { after cancel $DurableAfter; set DurableAfter "" }
+        if {$DurableTimer ne ""} { after cancel $DurableTimer; set DurableTimer "" }
+        set DurableCount 0
         # Every module's writes are committed (see DurableAfter).
         if {[catch {$conn durable} err]} {
             jlog warn "durable: $err"
@@ -571,6 +609,7 @@ snit::type taco_client {
 
     destructor {
         if {$DurableAfter ne ""} { after cancel $DurableAfter; set DurableAfter "" }
+        if {$DurableTimer ne ""} { after cancel $DurableTimer; set DurableTimer "" }
         foreach mod $_modules {
             catch {$self.$mod destroy}
         }

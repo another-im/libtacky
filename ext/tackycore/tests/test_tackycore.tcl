@@ -6,8 +6,8 @@
 #
 # Covered: the command surface and its errors, frames both ways as text
 # (UTF-8 at the boundary, a frame that is none refused), replies, delivery on
-# the Tcl event loop in batches, a poll-only handle (a session's frames
-# waiting for poll), `durable` and the acks it releases, the settings object
+# the Tcl event loop in batches with the loop's timers served between them,
+# a poll-only handle (a session's frames waiting for poll), `durable` and the acks it releases, the settings object
 # from the conn options (the checks the session extension's configure had
 # until 2026-09-29), the node tree both ways (`tree`, `decode`, the JSON
 # parser's escapes and refusals), an XMPP account end to end, destroying a
@@ -336,6 +336,29 @@ for {set i 0} {$i < 40} {incr i} {
 }
 set r [wait_frame {expr {[lindex $f 2] eq "Stanza" && [dict get [lindex $f 3] h] == 40}}]
 check "forty stanzas, forty frames, all delivered" {$r ne "" && [llength $::frames] - $before >= 40}
+
+puts "-- a timer between two batches"
+# The flood is all in the core before the first of it is handed over (the
+# hook sleeps in the first callback while the session reads the rest), and
+# a timer comes due in that callback: it runs once the batch is out, not
+# after the last frame -- an event queueing its own successor kept the
+# queue busy and the timer out until the end.
+set before [llength $::frames]
+for {set i 0} {$i < 200} {incr i} {
+    peer::send "<message xmlns='jabber:client' from='you@example.test/p' id='t$i'><body>$i</body></message>"
+}
+set ::hook {apply {{handle frame} {
+    if {![string match {*"Stanza"*} $frame]} return
+    unset ::hook
+    after 300
+    after 0 {set ::timerAt [llength $::frames]}
+}}}
+set r [wait_frame {expr {[lindex $f 2] eq "Stanza" && [dict get [lindex $f 3] h] == 240}}]
+check "two hundred stanzas, all delivered" {$r ne "" && [llength $::frames] - $before >= 200}
+# A batch or two: the order of the timer's event and the next batch's is the
+# order the two sources were created in.
+check "the timer ran a batch or two after the first, not after the flood" \
+    {[info exists ::timerAt] && $::timerAt - $before < 64}
 
 puts "-- destroy from inside the callback"
 set ::hook {apply {{handle frame} { if {[string match {*"Stanza"*} $frame]} { tacky::core destroy $handle; unset ::hook } }}}
