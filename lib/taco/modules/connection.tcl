@@ -59,8 +59,11 @@
 #                          dials at once. Returns 1 when anything was done
 #   features               conn only: the namespaces the server's post-auth
 #                          <stream:features/> offered on the current session
-#                          ({} before ready); `csi_supported` is the one test
-#                          of them a module asks for
+#                          ({} before ready) as Ready carried them -- over
+#                          SASL2 + Bind 2, the bind's inline features;
+#                          `csi_supported` is the one test of them a module
+#                          asks for, and also sees features the server sent
+#                          after Ready (through `status`)
 #   isReady                True when stanzas may be sent
 #   status                 conn only: the session's status dict (sm_enabled,
 #                          encrypted, resumable, unacked, ..., and `link`: the
@@ -1046,9 +1049,17 @@ snit::type conn {
     method features {args} { return $Features }
     method inline {args} { return $Inline }
 
-    # Whether the current session's server offered XEP-0352.
+    # Whether the current session's server offered XEP-0352. $Features is
+    # what Ready carried (over SASL2 + Bind 2, the bind's inline features);
+    # a <stream:features/> the server sends once the stream is ready comes
+    # with no event, so the session's status, which reads the stream's
+    # current list, is asked as well.
     method csi_supported {args} {
-        return [expr {"urn:xmpp:csi:0" in $Features}]
+        if {"urn:xmpp:csi:0" in $Features} { return 1 }
+        if {$connState ne "connected" || $Handle eq ""} { return 0 }
+        set st {}
+        catch {set st [tacky::session::status $Handle]}
+        return [expr {[dict exists $st csi] && [string is true -strict [dict get $st csi]]}]
     }
 
     method state {args} {

@@ -46,7 +46,7 @@ use sasl::common::scram::{ScramProvider, Sha256};
 
 use crate::auth::{ht_initiator, ht_responder};
 use crate::stream::{
-    NS_BIND, NS_BIND2, NS_CARBONS, NS_FAST, NS_SASL, NS_SASL2, NS_SASL_CB, NS_SASL_UPGRADE, NS_SCRAM_UPGRADE, NS_SM,
+    NS_BIND, NS_BIND2, NS_CARBONS, NS_CSI, NS_FAST, NS_SASL, NS_SASL2, NS_SASL_CB, NS_SASL_UPGRADE, NS_SCRAM_UPGRADE, NS_SM,
 };
 
 /// The salt the peer hands an XEP-0480 upgrade task.
@@ -187,6 +187,11 @@ pub struct PeerConfig {
     /// account. The peer then answers `<authenticate/>` with one
     /// `<success/>` carrying `<bound/>`, and never restarts the stream.
     pub offer_sasl2: bool,
+    /// With `offer_sasl2`, also name XEP-0352 among the Bind 2 inline
+    /// features (`<feature var='urn:xmpp:csi:0'/>`), as ejabberd does with
+    /// `mod_client_state`: the only place a client binding inside SASL2
+    /// learns of CSI, since no post-authentication features follow.
+    pub offer_csi_inline: bool,
     /// With `offer_sasl2`, also offer XEP-0484 FAST: `HT-SHA-256-NONE`,
     /// `-EXPR` and `-ENDP` under `<fast/>`, a token on `<request-token/>`,
     /// and token logins verified against what was issued.
@@ -253,6 +258,7 @@ impl Default for PeerConfig {
             tls: None,
             require_starttls: true,
             offer_sasl2: false,
+            offer_csi_inline: false,
             offer_fast: false,
             fast_tokens: Vec::new(),
             tls12_only: false,
@@ -315,6 +321,9 @@ pub enum PeerEvent {
         sm_inline: bool,
         /// XEP-0280 `<enable/>` inside the bind.
         carbons_inline: bool,
+        /// XEP-0352 inside the bind: `inactive` or `active`, the element's
+        /// name.
+        csi_inline: Option<String>,
         /// XEP-0198 `<resume previd=…/>` inline, with its previd.
         resume: Option<String>,
         /// A FAST token was presented (`<fast/>`).
@@ -1078,6 +1087,9 @@ fn serve_one(
                                 sm_inline: req.sm_inline,
                                 carbons_inline: bind
                                     .is_some_and(|b| b.get_child("enable", NS_CARBONS).is_some()),
+                                csi_inline: bind.and_then(|b| {
+                                    b.children().find(|c| c.ns() == NS_CSI).map(|c| c.name().to_owned())
+                                }),
                                 resume: resume.map(|(id, _)| id),
                                 fast: el.get_child("fast", NS_FAST).is_some(),
                                 count: el
@@ -1685,8 +1697,9 @@ impl PeerSock {
 /// SM is on, and FAST's mechanisms under `<fast/>` rather than in the list.
 fn sasl2_feature(cfg: &PeerConfig, plus: bool) -> String {
     let mut inline = format!(
-        "<bind xmlns='{NS_BIND2}'><inline><feature var='{NS_CARBONS}'/>{}</inline></bind>",
-        if cfg.offer_sm { format!("<feature var='{NS_SM}'/>") } else { String::new() }
+        "<bind xmlns='{NS_BIND2}'><inline><feature var='{NS_CARBONS}'/>{}{}</inline></bind>",
+        if cfg.offer_sm { format!("<feature var='{NS_SM}'/>") } else { String::new() },
+        if cfg.offer_csi_inline { format!("<feature var='{NS_CSI}'/>") } else { String::new() }
     );
     if cfg.offer_sm {
         inline.push_str(&format!("<sm xmlns='{NS_SM}'/>"));
