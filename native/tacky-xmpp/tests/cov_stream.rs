@@ -421,7 +421,7 @@ fn a_refused_token_with_no_password_reports_the_rejection_then_fails() {
         &format!("<failure xmlns='{SASL2}'><credentials-expired xmlns='{SASL}'/></failure>"),
     );
     assert!(
-        matches!(ev.as_slice(), [Event::FastTokenRejected { condition }] if condition == "credentials-expired"),
+        matches!(ev.as_slice(), [Event::FastTokenRejected { condition, .. }] if condition == "credentials-expired"),
         "{ev:?}"
     );
     assert!(matches!(err, Some(Error::SaslFailure(ref c)) if c == "credentials-expired"), "{err:?}");

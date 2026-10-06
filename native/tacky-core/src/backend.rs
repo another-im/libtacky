@@ -142,6 +142,10 @@ pub enum Inbound {
         reason: String,
         /// The condition word.
         condition: Option<String>,
+        /// The account's only credential (an XMPP FAST token) was refused
+        /// as dead: the device has to be linked again. The credential is
+        /// kept, for a refusal that turns out to be the server's mistake.
+        relink: bool,
     },
     /// A failure that will not be retried (reconnect off).
     Disconnected {
@@ -272,6 +276,10 @@ pub trait Backend: Send {
     /// Everything the host has handled is on disk: release the acks it was
     /// holding (LOCALSTORE.md §4). A no-op elsewhere.
     fn durable(&mut self) {}
+    /// The host has stored this credential, which an [`Inbound::Event`]
+    /// issued (XMPP: the `FastToken` event's token), where its next process
+    /// reads it: the backend may present it from now on. A no-op elsewhere.
+    fn credential_stored(&mut self, _token: &str) {}
     /// The oldest undelivered item.
     fn poll(&mut self) -> Option<Inbound>;
     /// A snapshot.

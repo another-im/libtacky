@@ -167,17 +167,24 @@ pub enum Event {
         /// The `HT-SHA-256-*` mechanism it must be presented with.
         mechanism: String,
     },
-    /// The FAST token is dead: the server refused it (a token past the
-    /// expiry the server gave is presented all the same, and the server
-    /// judges it), or it signed in with `invalidate` and nothing replaced
-    /// it (`invalidated`). The
-    /// host should forget it; when a password is held the stream is
-    /// already signing in with it (and asking for a new token), otherwise
-    /// an error follows.
+    /// The FAST token is dead: the server refused it with a condition that
+    /// says the token is bad (`not-authorized`, `credentials-expired`,
+    /// `account-disabled`; a token past the expiry the server gave is
+    /// presented all the same, and the server judges it), or it signed in
+    /// with `invalidate` and nothing replaced it (`invalidated`). Any other
+    /// condition (`temporary-auth-failure`, `malformed-request`, ...) says
+    /// nothing against the token and ends the stream without this event.
+    /// When a password (or an OAuth token) is held the stream is already
+    /// signing in with it (and asking for a new token), otherwise an error
+    /// follows; what the host is told to do with the token is the
+    /// session's call.
     FastTokenRejected {
         /// The SASL failure condition, `not-authorized` in the usual case;
         /// `invalidated` for the one the client decided.
         condition: String,
+        /// The token that was presented and refused: the one the stream
+        /// was built with, which may no longer be the one the host holds.
+        token: String,
     },
     /// The server refused the OAuth token (XEP-0493): it is dead, and the
     /// stream has forgotten it. The host should too, and get a new one
@@ -222,9 +229,11 @@ impl core::fmt::Debug for Event {
                 .field("expiry", expiry)
                 .field("mechanism", mechanism)
                 .finish(),
-            Event::FastTokenRejected { condition } => {
-                f.debug_struct("FastTokenRejected").field("condition", condition).finish()
-            }
+            Event::FastTokenRejected { condition, token: _ } => f
+                .debug_struct("FastTokenRejected")
+                .field("condition", condition)
+                .field("token", &"<redacted>")
+                .finish(),
             Event::OAuthTokenRejected { condition } => {
                 f.debug_struct("OAuthTokenRejected").field("condition", condition).finish()
             }
@@ -458,6 +467,10 @@ pub struct Stream {
     /// The `count` the last presentation of the FAST token carried, until
     /// the session takes it (see [`Stream::take_fast_count`]).
     presented_count: Option<u32>,
+    /// The FAST token this stream presented, as it went out (its count the
+    /// one sent, `invalidate` as asked); kept for the life of the stream
+    /// (see [`Stream::presented_fast_token`]).
+    presented: Option<FastToken>,
     /// What authentication used, for [`Stream::auth_info`].
     auth: AuthInfo,
     /// The XML console's inbound elements, oldest first, while it is on
@@ -566,6 +579,7 @@ impl Stream {
             cb_types: None,
             ssdp_pending: false,
             presented_count: None,
+            presented: None,
             auth: AuthInfo::default(),
             console: None,
             oauth_discover: false,
@@ -682,6 +696,13 @@ impl Stream {
     /// keeps it and the next presentation sends one more (XEP-0484 §3.3).
     pub fn take_fast_count(&mut self) -> Option<u32> {
         self.presented_count.take()
+    }
+
+    /// The FAST token this stream presented, if it presented one: what a
+    /// count, a refusal or a rotation is about. Not necessarily the token
+    /// the host holds by then -- it may have handed the session another.
+    pub fn presented_fast_token(&self) -> Option<&FastToken> {
+        self.presented.as_ref()
     }
 
     /// Ask for a FAST token under this `HT-SHA-256-*` mechanism instead of
@@ -1614,6 +1635,7 @@ impl Stream {
                     let mut presented = t.clone();
                     presented.count = Some(t.count.unwrap_or(0).saturating_add(1));
                     self.presented_count = presented.count;
+                    self.presented = Some(presented.clone());
                     attempt.token = Some(presented);
                 }
             }
@@ -1816,13 +1838,24 @@ impl Stream {
                 }
                 return self.fail_after_queued(Error::SaslFailure(condition));
             }
-            if attempt.token.is_some() {
-                // XEP-0484 §3.4: a refused token is a dead token. With a
-                // password (or an OAuth token) in hand the stream is still
-                // open and the server still holds its offer, so sign in with
-                // that and ask for a replacement; without one, this is the end.
+            if let Some(presented) = attempt.token {
+                // XEP-0484 §3.4: a token refused as bad is a dead token. Only
+                // the conditions that say so count: a server that is having
+                // a moment (`temporary-auth-failure`), a request it could
+                // not read, or anything else says nothing against the token,
+                // which is kept, and the failure is the end -- as on the
+                // OAuth path. A device whose only credential is the token
+                // must not lose it to a transient refusal.
+                if !token_dead(&condition) {
+                    return Err(Error::SaslFailure(condition));
+                }
+                // With a password (or an OAuth token) in hand the stream is
+                // still open and the server still holds its offer, so sign
+                // in with that and ask for a replacement; without one, this
+                // is the end.
                 self.queued.push_back(Event::FastTokenRejected {
                     condition: condition.clone(),
+                    token: presented.token,
                 });
                 if !self.creds.password.is_empty() || self.creds.oauth().is_some() {
                     if let Some(offer) = self.sasl2_offer.clone() {
@@ -1988,8 +2021,11 @@ impl Stream {
         // A token signed in with `invalidate` is gone once it has worked
         // (XEP-0484 §3.5); with no replacement in the `<success/>` the host
         // is told, as for a refused one, and forgets it.
-        let invalidated = (token.is_none() && attempt.token.as_ref().is_some_and(|t| t.invalidate))
-            .then(|| Event::FastTokenRejected { condition: "invalidated".into() });
+        let invalidated = attempt
+            .token
+            .as_ref()
+            .filter(|t| token.is_none() && t.invalidate)
+            .map(|t| Event::FastTokenRejected { condition: "invalidated".into(), token: t.token.clone() });
         let token: Vec<Event> = token.into_iter().chain(invalidated).collect();
 
         if let Some(resumed) = el.get_child("resumed", NS_SM) {
@@ -2364,6 +2400,18 @@ fn discovery_url_ok(url: &str) -> bool {
         || (octets.len() == 4
             && octets[0] == "127"
             && octets[1..].iter().all(|o| (1..=3).contains(&o.len()) && o.bytes().all(|b| b.is_ascii_digit())))
+}
+
+/// Whether a SASL `<failure/>` condition says the FAST token presented is
+/// dead (XEP-0484 §3.4): refused (`not-authorized`), past its life
+/// (`credentials-expired`), or of an account that can no longer sign in
+/// with it (`account-disabled`). Every other condition --
+/// `temporary-auth-failure`, `malformed-request`, `mechanism-too-weak`,
+/// `incorrect-encoding`, `aborted`, ... -- is about the attempt, not the
+/// token. The list is public so a host can tell the two apart in the same
+/// words ([`Event::FastTokenRejected`]).
+pub fn token_dead(condition: &str) -> bool {
+    matches!(condition, "not-authorized" | "credentials-expired" | "account-disabled")
 }
 
 fn condition_of(el: &Element) -> String {

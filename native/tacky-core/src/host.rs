@@ -21,6 +21,7 @@
 //! | `account.connect` / `account.close` | `acc` | `true` |
 //! | `account.suspend` | `acc` | `{did}` |
 //! | `account.console` | `acc`, `on` | `{on}`: the XML console; while on the account's events include `Event {module xmpp, name Console, args {dir, xml, bytes}}` for every element written or read (XMPP: tacky-xmpp's `console`) |
+//! | `account.credential_stored` | `acc`, `token` | `true`: the host has stored the credential an event issued (XMPP: the `FastToken` event's token) where its next process reads it, so the session's own redials may present it; until then they present the one stored before (tacky-xmpp's `session` module docs, FAST tokens) |
 //! | `account.list` | | `[{acc, kind, state}]` |
 //! | `network.online` | `online`, `acc?` | `{did}` (how many did something) |
 //! | `network.changed` | `acc?` | `{did}` |
@@ -38,7 +39,9 @@
 //! Events, each with `acc`: `State {state}`, `Ready {resumed, jid, features,
 //! inline}`, `Stanza {h, node}` (answer with `handled`), `Acked {ops,
 //! stanzas}`, `ConnError {reason, condition, retry_in_ms}`, `AuthError
-//! {reason, condition}`, `Disconnected {reason, condition}`, `Log {level,
+//! {reason, condition, relink}` (`relink`: the account's only credential,
+//! a FAST token, was refused as dead and kept; the device needs linking
+//! again), `Disconnected {reason, condition}`, `Log {level,
 //! text}`, `Event {module, name, args}` (an XMPP extra such as
 //! `FastToken`), and `Error {method, message}` for a notify that failed (a
 //! notify gets no reply, so this is where its failure goes; it carries
@@ -322,9 +325,10 @@ impl Core {
                 "ConnError",
                 json!({"acc": acc, "reason": reason, "condition": opt(condition), "retry_in_ms": retry_in_ms}),
             ),
-            Inbound::AuthError { reason, condition } => {
-                event("AuthError", json!({"acc": acc, "reason": reason, "condition": opt(condition)}))
-            }
+            Inbound::AuthError { reason, condition, relink } => event(
+                "AuthError",
+                json!({"acc": acc, "reason": reason, "condition": opt(condition), "relink": relink}),
+            ),
             Inbound::Disconnected { reason, condition } => {
                 event("Disconnected", json!({"acc": acc, "reason": reason, "condition": opt(condition)}))
             }
@@ -385,6 +389,11 @@ impl Core {
                 let on = arg_bool(args, "on")?;
                 let on = self.backend(arg_str(args, "acc")?)?.console(on);
                 Ok(json!({"on": on}))
+            }
+            "account.credential_stored" => {
+                let token = arg_str(args, "token")?.to_owned();
+                self.backend(arg_str(args, "acc")?)?.credential_stored(&token);
+                Ok(json!(true))
             }
             "account.list" => Ok(Value::Array(
                 self.accounts

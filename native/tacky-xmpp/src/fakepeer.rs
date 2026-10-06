@@ -209,6 +209,16 @@ pub struct PeerConfig {
     /// in the `<success/>`, unasked (XEP-0484 §3.3), and the token used is
     /// forgotten, so presenting it again is refused.
     pub rotate_tokens: bool,
+    /// With `rotate_tokens`, rotate the way ejabberd's mod_auth_fast does
+    /// instead: a current and a next token, the current one still good
+    /// after the next is issued and until the next has been used once, and
+    /// a login with the current one issuing a next in place of the one
+    /// before (which stops working).
+    pub rotate_keeps_current: bool,
+    /// Refuse every FAST token login with this SASL condition
+    /// (`temporary-auth-failure`, ...), whatever the token: a server
+    /// having a moment.
+    pub refuse_tokens_with: Option<String>,
     /// XEP-0480 upgrades to offer in the SASL2 feature (`UPGR-SCRAM-SHA-256`
     /// and the like). A SCRAM login that asks for one is answered with a
     /// `<continue/>` naming it, the task's salt, and a `<success/>` once the
@@ -258,6 +268,8 @@ impl Default for PeerConfig {
             tls12_only: false,
             channel_binding_types: None,
             rotate_tokens: false,
+            rotate_keeps_current: false,
+            refuse_tokens_with: None,
             offer_upgrades: Vec::new(),
             offer_oauth: Vec::new(),
             oauth_tokens: Vec::new(),
@@ -521,6 +533,8 @@ struct Shared {
     /// FAST tokens that sign in: the configured ones and every one issued.
     tokens: Vec<String>,
     next_token: u32,
+    /// Under `rotate_keeps_current`: the current token and the next one.
+    fast_pair: Option<(String, String)>,
 }
 
 /// What one SASL2 `<authenticate/>` asked for inline, held until the
@@ -560,6 +574,7 @@ fn accept_loop(
         next_sid: 1,
         tokens,
         next_token: 1,
+        fast_pair: None,
     };
     while !stop.load(Ordering::SeqCst) {
         match listener.accept() {
@@ -1152,11 +1167,36 @@ fn serve_one(
                                         .cloned(),
                                     _ => None,
                                 };
+                                if let Some(c) = shared.cfg.refuse_tokens_with.clone() {
+                                    out!(format!(
+                                        "<failure xmlns='{NS_SASL2}'><{c} xmlns='{NS_SASL}'/></failure>"
+                                    ));
+                                    continue;
+                                }
                                 match (matched, cb) {
                                     (Some(token), Some(cb)) => {
                                         let data = ht_responder(&token, &cb);
                                         let mut req = req.clone();
-                                        if shared.cfg.rotate_tokens {
+                                        if shared.cfg.rotate_tokens && shared.cfg.rotate_keeps_current {
+                                            // finish_sasl2 issues the next one under this name.
+                                            let next = format!("fast-token-{}", shared.next_token);
+                                            let current = match shared.fast_pair.take() {
+                                                // The next token used: the current one is retired.
+                                                Some((cur, nxt)) if nxt == token => {
+                                                    shared.tokens.retain(|t| *t != cur);
+                                                    token.clone()
+                                                }
+                                                // The current one again: the next one issued before
+                                                // is replaced by this login's.
+                                                Some((cur, nxt)) => {
+                                                    shared.tokens.retain(|t| *t != nxt);
+                                                    cur
+                                                }
+                                                None => token.clone(),
+                                            };
+                                            shared.fast_pair = Some((current, next));
+                                            req.request_token.get_or_insert(mechanism.clone());
+                                        } else if shared.cfg.rotate_tokens {
                                             shared.tokens.retain(|t| *t != token);
                                             req.request_token.get_or_insert(mechanism.clone());
                                         }

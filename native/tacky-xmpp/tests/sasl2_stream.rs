@@ -112,7 +112,7 @@ fn describe(ev: Event) -> String {
         Event::FastTokenIssued { token, expiry, mechanism } => {
             format!("token {token} {} {mechanism}", expiry.unwrap_or_default())
         }
-        Event::FastTokenRejected { condition } => format!("token-rejected {condition}"),
+        Event::FastTokenRejected { condition, .. } => format!("token-rejected {condition}"),
         Event::OAuthTokenRejected { condition } => format!("oauth-rejected {condition}"),
         Event::OAuthDiscovery { url, scope } => format!("oauth-discovery {url} scope={scope}"),
         Event::Stanza(el) => format!("stanza {}", el.name()),

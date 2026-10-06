@@ -45,6 +45,57 @@
 //! The rules the events follow -- what a host is told and in what order --
 //! are those of the threaded runner's contract, restated in `runner`'s
 //! module docs; nothing here changes them.
+//!
+//! # FAST tokens: persisted before they are used
+//!
+//! The host stores the FAST token (XEP-0484) for the next process, and it
+//! hears of a new one only when it drains [`Event::FastTokenIssued`] --
+//! while this session redials on its own schedule, whether or not the host
+//! is listening. A server such as ejabberd keeps a current and a next token
+//! per user-agent id and retires the current one the first time the next
+//! is used; a redial that presented a token the host had not stored yet
+//! retired the only one the host had, and a process killed in between came
+//! back with a dead credential. So the session keeps two tokens apart:
+//!
+//! - *stored*, `config.creds.fast_token`: the token the host has on disk
+//!   (it came with the config, or the host acknowledged it). The only one
+//!   a dial presents. A `count` and the `invalidate` flag belong to it.
+//! - *issued*, `Session::issued`: the newest token the server has issued
+//!   that the host has not acknowledged. Never presented.
+//!
+//! The transitions:
+//!
+//! - `<token/>` in a `<success/>`: *issued* := the new token (count 0),
+//!   replacing an earlier unacknowledged one -- the latest wins, the
+//!   server having replaced its next token too. *Stored* stays, and the
+//!   redials keep presenting it: the server honours it until the new token
+//!   has been used once, which nothing does before the host has it. The
+//!   exception is a login that presented *stored* with `invalidate`: that
+//!   token is gone once it has worked, so the new one becomes *stored* at
+//!   once (no worse than before: there is nothing else to present).
+//! - [`Command::FastTokenStored`] naming *issued*, or a
+//!   [`Session::configure`] whose token is *issued* (a host that handed the
+//!   new token back has it): *stored* := *issued*, *issued* := none. From
+//!   then on the redials present it, with a fresh count. One naming
+//!   anything else is stale -- a token since replaced by a newer issue,
+//!   which the server will not take any more -- and changes nothing.
+//! - A configure whose token is neither (a device linked again, a token
+//!   the host decided on): that is *stored*, and *issued* is dropped.
+//!   One with the same *stored* token, or none, leaves *issued* pending.
+//! - The token a dial presented went out with a count: the count is kept
+//!   on *stored* only while *stored* is still that token
+//!   ([`Event::FastTokenUsed`] names the token, for the host to compare).
+//! - The token a dial presented was refused as dead (`not-authorized`,
+//!   `credentials-expired`, `account-disabled`): with a password or an
+//!   OAuth token configured *stored* is dropped when it is that token and
+//!   [`Event::FastTokenRejected`] names it; the stream is already signing
+//!   in with the other credential. Without one, *stored* is kept, no
+//!   rejection is said, and the [`Event::AuthError`] that ends the attempt
+//!   carries `relink`: the host keeps the token and asks the user to link
+//!   the device again. Any other condition keeps the token and ends with
+//!   an `AuthError` without `relink`.
+//! - A token reaching Ready changes nothing: it was *stored* (nothing else
+//!   is presented), and stays so.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant, SystemTime};
@@ -141,6 +192,11 @@ pub enum Command {
     /// [`Event::Console`] ([`crate::console`]). Off at start; kept across
     /// connections.
     SetConsole(bool),
+    /// The host has stored this FAST token (the one an
+    /// [`Event::FastTokenIssued`] named) where the next process reads it:
+    /// the session's own redials may present it now. See the module docs'
+    /// FAST tokens.
+    FastTokenStored(String),
 }
 
 /// What a shell feeds the session.
@@ -316,6 +372,10 @@ struct Conn {
     link: Option<LinkInfo>,
     /// The stream resumed rather than bound afresh.
     resumed: bool,
+    /// The FAST token this connection presented, the account's only
+    /// credential, was refused as dead and kept: the auth error that ends
+    /// the connection says the device needs linking again.
+    relink: bool,
 }
 
 impl Conn {
@@ -343,6 +403,7 @@ impl Conn {
             last_state: None,
             link: None,
             resumed: false,
+            relink: false,
         }
     }
 
@@ -404,6 +465,9 @@ pub struct Session {
     pings: u64,
     /// The XML console is on ([`Command::SetConsole`]).
     console: bool,
+    /// The newest FAST token the server issued that the host has not said
+    /// it stored: never presented (the module docs' FAST tokens).
+    issued: Option<FastToken>,
 }
 
 impl core::fmt::Debug for Session {
@@ -441,6 +505,7 @@ impl Session {
             dialled: None,
             pings: 0,
             console: false,
+            issued: None,
         }
     }
 
@@ -448,7 +513,10 @@ impl Session {
     /// `Connect` -- and at the session's own redials; a live connection is
     /// left alone. A FAST token the host hands back that the session holds
     /// already keeps the higher of the two counts: a host whose copy is a
-    /// step behind the session's must not make it send a count twice.
+    /// step behind the session's must not make it send a count twice. A
+    /// token the server issued and the host had not acknowledged yet is
+    /// acknowledged by a config that carries it, and dropped by one that
+    /// carries another token (the module docs' FAST tokens).
     pub fn configure(&mut self, mut cfg: Config) {
         let held = self.config.as_ref().and_then(|c| c.creds.fast_token.as_ref());
         if let (Some(old), Some(new)) = (held, cfg.creds.fast_token.as_mut()) {
@@ -456,7 +524,28 @@ impl Session {
                 new.count = old.count;
             }
         }
+        let held = held.map(|t| t.token.clone());
+        if let (Some(issued), Some(new)) = (self.issued.as_ref(), cfg.creds.fast_token.as_mut()) {
+            if issued.token == new.token {
+                if issued.count > new.count {
+                    new.count = issued.count;
+                }
+                self.issued = None;
+            } else if held.as_deref() != Some(new.token.as_str()) {
+                // Neither the stored token nor the issued one: the host's
+                // own decision (a device linked again), which the issued
+                // token does not outrank.
+                self.issued = None;
+            }
+        }
         self.config = Some(cfg);
+    }
+
+    /// The FAST token the server issued that the host has not said it
+    /// stored, if any: not presented until it has (the module docs' FAST
+    /// tokens).
+    pub fn issued_fast_token(&self) -> Option<&FastToken> {
+        self.issued.as_ref()
     }
 
     /// The stored config.
@@ -736,6 +825,21 @@ impl Session {
                 }
                 true
             }
+            Command::FastTokenStored(token) => {
+                if self.issued.as_ref().is_some_and(|t| t.token == token) {
+                    let t = self.issued.take();
+                    if let Some(cfg) = self.config.as_mut() {
+                        cfg.creds.fast_token = t;
+                    }
+                    self.log("debug", "the host stored the FAST token issued: the redials present it from now on".into());
+                } else {
+                    // A token issued since replaced this one, and the server
+                    // has dropped it with that; or it is the stored one
+                    // already.
+                    self.log("debug", "the host stored a FAST token that is not the one pending: nothing changes".into());
+                }
+                true
+            }
         }
     }
 
@@ -950,6 +1054,7 @@ impl Session {
     /// and runs the retry policy.
     fn end(&mut self, (kind, reason, condition): Ended) {
         let Some(mut c) = self.conn.take() else { return };
+        let relink = c.relink;
         // A silent probe is the one death recovery follows at once.
         if c.probe_failed {
             self.redial_now = true;
@@ -993,7 +1098,7 @@ impl Session {
         let ended_line = format!("connection ended ({what}): {reason}");
         match kind {
             Kind::Auth => {
-                self.event(Event::AuthError { reason, condition });
+                self.event(Event::AuthError { reason, condition, relink });
                 self.set_state("disconnected");
                 self.log("debug", ended_line);
             }
@@ -1077,7 +1182,13 @@ impl Session {
     /// Close politely and stop retrying. The resume id is dropped -- a closed
     /// stream cannot be resumed -- but unacknowledged and pending stanzas are
     /// kept for the next fresh session. One `State("disconnected")` is
-    /// delivered and nothing more for this connection.
+    /// delivered and nothing more for this connection, beside what the host
+    /// must still hear of what happened before the close: the credential
+    /// events (`FastTokenIssued`, `FastTokenUsed`, `FastTokenRejected`,
+    /// `OAuthTokenRejected`) and the `Acked`s already queued stay queued,
+    /// ahead of it. A rotated token the host never drained would leave its
+    /// store a token behind the server's, and an ack it never heard a
+    /// stanza unconfirmed for ever.
     fn close(&mut self) {
         if let Some(mut c) = self.conn.take() {
             match c.stream.as_mut() {
@@ -1099,8 +1210,18 @@ impl Session {
         self.next_attempt = None;
         self.redial_now = false;
         // Silence means silence: what was queued and not yet drained is
-        // about a connection the host has just declared over.
-        self.events.clear();
+        // about a connection the host has just declared over -- except
+        // what changes the host's own records, which outlive it.
+        self.events.retain(|e| {
+            matches!(
+                e,
+                Event::FastTokenIssued { .. }
+                    | Event::FastTokenUsed { .. }
+                    | Event::FastTokenRejected { .. }
+                    | Event::OAuthTokenRejected { .. }
+                    | Event::Acked(_)
+            )
+        });
         self.set_state("disconnected");
     }
 
@@ -1269,13 +1390,21 @@ impl Session {
             }
             if let Some(count) = s.take_fast_count() {
                 // The token went out with this count: the next one counts
-                // on from it, on a redial of ours or the host's next process.
-                if let Some(t) = self.config.as_mut().and_then(|c| c.creds.fast_token.as_mut()) {
+                // on from it, on a redial of ours or the host's next process
+                // -- the token presented, which the config may have
+                // replaced since the dial.
+                let token = s.presented_fast_token().map(|t| t.token.clone()).unwrap_or_default();
+                if let Some(t) = self
+                    .config
+                    .as_mut()
+                    .and_then(|c| c.creds.fast_token.as_mut())
+                    .filter(|t| t.token == token)
+                {
                     t.count = Some(count);
                     // Asked once: a redial must not invalidate its successor.
                     t.invalidate = false;
                 }
-                self.event(Event::FastTokenUsed { count });
+                self.event(Event::FastTokenUsed { count, token });
             }
             // Most negotiation steps produce no event, so the phase is read
             // after every poll, not only when one surfaces.
@@ -1332,23 +1461,52 @@ impl Session {
                 self.on_ready(c, jid, resumed)?;
             }
             StreamEvent::FastTokenIssued { token, expiry, mechanism } => {
-                self.log("debug", format!("FAST token issued for {mechanism}"));
-                // The token that got us here is spent (XEP-0484 §3.3): the
-                // session's own redials present the new one from now on,
-                // not only the host's next connect.
-                if let Some(cfg) = self.config.as_mut() {
-                    let mut t = FastToken::new(token.clone(), mechanism.clone());
-                    t.count = Some(0);
-                    t.expiry = expiry.clone();
-                    cfg.creds.fast_token = Some(t);
+                let mut t = FastToken::new(token.clone(), mechanism.clone());
+                t.count = Some(0);
+                t.expiry = expiry.clone();
+                // The token this login presented with `invalidate` is gone
+                // now that it has worked: the new one is all there is.
+                let spent = s.presented_fast_token().filter(|p| p.invalidate).map(|p| p.token.clone());
+                let stored = self.config.as_ref().and_then(|c| c.creds.fast_token.as_ref()).map(|t| t.token.clone());
+                if spent.is_some() && spent == stored {
+                    self.log("debug", format!("FAST token issued for {mechanism}, replacing the one invalidated"));
+                    if let Some(cfg) = self.config.as_mut() {
+                        cfg.creds.fast_token = Some(t);
+                    }
+                    self.issued = None;
+                } else {
+                    // Not presented until the host has stored it: the
+                    // token stored before stays good on the server until
+                    // this one is used (the module docs' FAST tokens).
+                    self.log("debug", format!("FAST token issued for {mechanism}; presented once the host has stored it"));
+                    self.issued = Some(t);
                 }
                 self.event(Event::FastTokenIssued { token, expiry, mechanism });
             }
-            StreamEvent::FastTokenRejected { condition } => {
-                self.log("debug", format!("FAST token refused: {condition}"));
-                // Dead, so no redial presents it again.
-                let token = self.config.as_mut().and_then(|c| c.creds.fast_token.take()).map(|t| t.token);
-                self.event(Event::FastTokenRejected { condition: Some(condition), token });
+            StreamEvent::FastTokenRejected { condition, token } => {
+                let cfg = self.config.as_ref();
+                let held = cfg
+                    .and_then(|c| c.creds.fast_token.as_ref())
+                    .is_some_and(|t| t.token == token);
+                let sole = cfg.is_some_and(|c| c.creds.password.is_empty() && c.creds.oauth().is_none());
+                if held && sole && condition != "invalidated" {
+                    // The account's only credential. The stream ends with
+                    // the refusal; the token is kept -- a server that was
+                    // wrong for a moment must not cost the device its only
+                    // way in -- and the auth error says to link again.
+                    self.log("debug", format!("FAST token refused: {condition}; it is the only credential, kept"));
+                    c.relink = true;
+                } else {
+                    self.log("debug", format!("FAST token refused: {condition}"));
+                    // Dead, so no redial presents it again -- that token,
+                    // not one the host has configured since.
+                    if held {
+                        if let Some(cfg) = self.config.as_mut() {
+                            cfg.creds.fast_token = None;
+                        }
+                    }
+                    self.event(Event::FastTokenRejected { condition: Some(condition), token: Some(token) });
+                }
             }
             StreamEvent::OAuthTokenRejected { condition } => {
                 self.log("debug", format!("OAuth token refused: {condition}"));
@@ -2935,6 +3093,149 @@ mod tests {
         assert_eq!(r.s.config().unwrap().creds.fast_token.as_ref().unwrap().count, Some(9));
         r.s.configure(with("b", 0));
         assert_eq!(r.s.config().unwrap().creds.fast_token.as_ref().unwrap().count, Some(0));
+    }
+
+    /// The host's acknowledgement of an issued token, by the command or
+    /// by a configure that carries it, makes it the one presented; one of
+    /// a token no longer pending changes nothing; a configure with the
+    /// stored token leaves the issued one pending, and one with a third
+    /// token (a device linked again) drops it.
+    #[test]
+    fn an_issued_token_is_stored_only_on_the_hosts_word() {
+        let token = |t: &str, count: u32| {
+            let mut f = FastToken::new(t, "HT-SHA-256-NONE");
+            f.count = Some(count);
+            f
+        };
+        let with = |t: Option<FastToken>| {
+            let mut c = config();
+            c.creds.fast_token = t;
+            c
+        };
+        let stored = |r: &Rig| r.s.config().unwrap().creds.fast_token.as_ref().map(|t| t.token.clone());
+        let mut r = Rig::new(with(Some(token("t1", 4))));
+        r.s.issued = Some(token("t2", 0));
+        r.cmd(Command::FastTokenStored("t9".into()));
+        assert_eq!((stored(&r).as_deref(), r.s.issued_fast_token().is_some()), (Some("t1"), true), "stale");
+        r.cmd(Command::FastTokenStored("t2".into()));
+        assert_eq!((stored(&r).as_deref(), r.s.issued_fast_token().is_some()), (Some("t2"), false));
+
+        let mut r = Rig::new(with(Some(token("t1", 4))));
+        r.s.issued = Some(token("t2", 0));
+        r.s.configure(with(Some(token("t1", 2))));
+        assert_eq!(stored(&r).as_deref(), Some("t1"));
+        assert_eq!(r.s.config().unwrap().creds.fast_token.as_ref().unwrap().count, Some(4));
+        assert!(r.s.issued_fast_token().is_some(), "a host a step behind is not an acknowledgement");
+        r.s.configure(with(None));
+        assert!(r.s.issued_fast_token().is_some(), "nor is one that holds no token");
+        r.s.configure(with(Some(token("t2", 0))));
+        assert_eq!((stored(&r).as_deref(), r.s.issued_fast_token().is_some()), (Some("t2"), false));
+
+        let mut r = Rig::new(with(Some(token("t1", 4))));
+        r.s.issued = Some(token("t2", 0));
+        r.s.configure(with(Some(token("linked", 0))));
+        assert_eq!((stored(&r).as_deref(), r.s.issued_fast_token().is_some()), (Some("linked"), false));
+    }
+
+    /// Open a SASL2 stream offering FAST `HT-SHA-256-NONE` and PLAIN, up to
+    /// the `<authenticate/>`, which is returned.
+    fn sasl2_offer(r: &mut Rig) -> String {
+        r.feed(Input::Opened { encrypted: true, framing: Framing::Open });
+        let _ = r.wire();
+        r.bytes(
+            "<?xml version='1.0'?><stream:stream xmlns='jabber:client' \
+             xmlns:stream='http://etherx.jabber.org/streams' id='s1' from='example.test' version='1.0'>\
+             <stream:features><authentication xmlns='urn:xmpp:sasl:2'><mechanism>PLAIN</mechanism>\
+             <inline><fast xmlns='urn:xmpp:fast:0'><mechanism>HT-SHA-256-NONE</mechanism></fast></inline>\
+             </authentication></stream:features>",
+        );
+        r.wire()
+    }
+
+    /// The count and the refusal are about the token the dial presented:
+    /// a host that configured another one meanwhile keeps it, its count
+    /// untouched, and the events name the one presented.
+    #[test]
+    fn the_count_and_the_refusal_name_the_token_presented() {
+        let mut c = config();
+        c.creds.fast_token = Some(FastToken::new("old", "HT-SHA-256-NONE"));
+        let mut r = Rig::new(c);
+        r.cmd(Command::Connect);
+        let auth = sasl2_offer(&mut r);
+        assert!(auth.contains("mechanism='HT-SHA-256-NONE'"), "{auth}");
+        let used = r.notable().iter().find_map(|e| match e {
+            Event::FastTokenUsed { count, token } => Some((*count, token.clone())),
+            _ => None,
+        });
+        assert_eq!(used, Some((1, "old".to_owned())));
+        let mut newer = config();
+        let mut t = FastToken::new("new", "HT-SHA-256-NONE");
+        t.count = Some(3);
+        newer.creds.fast_token = Some(t);
+        r.s.configure(newer);
+        r.events();
+        r.bytes("<failure xmlns='urn:xmpp:sasl:2'><not-authorized xmlns='urn:ietf:params:xml:ns:xmpp-sasl'/></failure>");
+        let evs = r.notable();
+        let refused = evs.iter().find_map(|e| match e {
+            Event::FastTokenRejected { condition, token } => Some((condition.clone(), token.clone())),
+            _ => None,
+        });
+        assert_eq!(refused, Some((Some("not-authorized".to_owned()), Some("old".to_owned()))), "{evs:?}");
+        let held = r.s.config().unwrap().creds.fast_token.clone().unwrap();
+        assert_eq!((held.token.as_str(), held.count), ("new", Some(3)), "the newer token is not the one that died");
+    }
+
+    /// The account's only credential refused as dead is kept, nothing says
+    /// it was rejected, and the auth error asks for a relink; refused for
+    /// anything else it is kept and the error does not.
+    #[test]
+    fn a_sole_token_refused_is_kept_and_the_auth_error_says_relink() {
+        for (condition, relink) in [("not-authorized", true), ("credentials-expired", true), ("account-disabled", true), ("temporary-auth-failure", false), ("malformed-request", false), ("aborted", false)] {
+            let mut c = config();
+            c.creds.password = String::new();
+            c.creds.fast_token = Some(FastToken::new("only", "HT-SHA-256-NONE"));
+            let mut r = Rig::new(c);
+            r.cmd(Command::Connect);
+            let _ = sasl2_offer(&mut r);
+            r.events();
+            r.bytes(&format!(
+                "<failure xmlns='urn:xmpp:sasl:2'><{condition} xmlns='urn:ietf:params:xml:ns:xmpp-sasl'/></failure>"
+            ));
+            let evs = r.notable();
+            assert!(!evs.iter().any(|e| matches!(e, Event::FastTokenRejected { .. })), "{condition}: {evs:?}");
+            let err = evs.iter().find_map(|e| match e {
+                Event::AuthError { condition, relink, .. } => Some((condition.clone(), *relink)),
+                _ => None,
+            });
+            assert_eq!(err, Some((Some(condition.to_owned()), relink)), "{condition}: {evs:?}");
+            assert_eq!(r.s.config().unwrap().creds.fast_token.as_ref().map(|t| t.token.as_str()), Some("only"));
+        }
+    }
+
+    /// Close keeps what changes the host's records -- a token used, issued
+    /// or refused, an OAuth token refused, an ack -- and drops the rest.
+    #[test]
+    fn close_keeps_the_credential_and_ack_events() {
+        let mut r = Rig::new(config());
+        r.cmd(Command::Connect);
+        r.ready_fresh("sid-1");
+        r.events();
+        r.s.event(Event::FastTokenUsed { count: 2, token: "a".into() });
+        r.s.event(Event::FastTokenIssued { token: "b".into(), expiry: None, mechanism: "HT-SHA-256-NONE".into() });
+        r.s.event(Event::Stanza { h: 1, stanza: message("in") });
+        r.s.event(Event::FastTokenRejected { condition: Some("not-authorized".into()), token: Some("a".into()) });
+        r.s.event(Event::OAuthTokenRejected { condition: "not-authorized".into() });
+        r.s.event(Event::Acked(vec![message("m1")]));
+        r.cmd(Command::Close);
+        let names: Vec<String> = r
+            .notable()
+            .iter()
+            .map(|e| format!("{e:?}").split([' ', '(']).next().unwrap_or_default().to_owned())
+            .collect();
+        assert_eq!(
+            names,
+            ["FastTokenUsed", "FastTokenIssued", "FastTokenRejected", "OAuthTokenRejected", "Acked", "State"],
+        );
     }
 
     /// The pieces of a redirect on their own: direct TLS stays direct TLS

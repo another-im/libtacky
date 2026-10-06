@@ -125,7 +125,7 @@ fn a_refused_fast_token_and_the_new_one_are_events() {
     match h.next_matching(is_event) {
         Inbound::Event { module, name, args } => {
             assert_eq!((module.as_str(), name.as_str()), ("xmpp", "FastTokenUsed"));
-            assert_eq!(args, json!({"count": 1}), "the token went out with its first count");
+            assert_eq!(args, json!({"count": 1, "token": "never-issued"}), "the token went out with its first count");
         }
         other => panic!("{other:?}"),
     }

@@ -455,10 +455,10 @@ impl XmppBackend {
                 name: "FastTokenRejected".into(),
                 args: json!({"condition": condition, "token": token}),
             },
-            Event::FastTokenUsed { count } => Inbound::Event {
+            Event::FastTokenUsed { count, token } => Inbound::Event {
                 module: "xmpp".into(),
                 name: "FastTokenUsed".into(),
-                args: json!({"count": count}),
+                args: json!({"count": count, "token": token}),
             },
             Event::OAuthTokenRejected { condition } => Inbound::Event {
                 module: "xmpp".into(),
@@ -481,7 +481,7 @@ impl XmppBackend {
                 retry_in_ms: retry_in.as_millis() as u64,
             },
             Event::Disconnected { reason, condition } => Inbound::Disconnected { reason, condition },
-            Event::AuthError { reason, condition } => Inbound::AuthError { reason, condition },
+            Event::AuthError { reason, condition, relink } => Inbound::AuthError { reason, condition, relink },
             Event::Log { level, text } => Inbound::Log { level, text },
             Event::Console { dir, xml, bytes } => Inbound::Event {
                 module: "xmpp".into(),
@@ -559,6 +559,10 @@ impl Backend for XmppBackend {
 
     fn durable(&mut self) {
         self.runner.durable();
+    }
+
+    fn credential_stored(&mut self, token: &str) {
+        self.runner.fast_token_stored(token);
     }
 
     fn poll(&mut self) -> Option<Inbound> {

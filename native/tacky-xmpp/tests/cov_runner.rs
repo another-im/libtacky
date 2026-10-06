@@ -232,9 +232,10 @@ fn sasl2_with_no_password_and_no_token_is_an_auth_error_and_not_retried() {
     cfg.auto_reconnect = true;
     h.connect_with(cfg);
     match h.next_matching(terminal) {
-        Some(Event::AuthError { reason, condition }) => {
+        Some(Event::AuthError { reason, condition, relink }) => {
             assert!(reason.contains("no password and no FAST token"), "{reason}");
             assert_eq!(condition, None);
+            assert!(!relink, "no token was refused");
         }
         other => panic!("expected AuthError, got {other:?}"),
     }

@@ -253,7 +253,7 @@ Create the account, or update its fields when it exists; with -token, the linked
 | `password` | `string` | no | The password; left out for a linked device, which signs in with -token, or an OAuth one (-oauth_token). |
 | `port` | `int` \| `string` | no | The TCP port; 5222, or 5223 under direct TLS, when left out or empty. |
 | `tls` | `string` | no | `starttls` (the default) or `direct` (XEP-0368). |
-| `token` | `string` | no | The linked-device form: a FAST token in place of the password. |
+| `token` | `string` | no | The linked-device form: a FAST token in place of the password. On an existing account it replaces the account's token, and the old one's expiry, count and any invalidation asked for it are forgotten. |
 | `token-mechanism` | `string` | no | The HT-SHA-256-\* mechanism the token was issued for. |
 | `user-agent-id` | `string` | no | The XEP-0388 user-agent id the token is bound to. |
 | `username` | `string` | no | Accepted for old hosts and ignored: the local part is the JID's. |
@@ -264,7 +264,7 @@ Notes: A notify: a bad password comes back as `conn <AuthError>`, not as a reply
 
 #### `account.add_from_uri`
 
-Add the account a device-link `xmpp:...?login` URI names, and answer its bare JID. Given an XEP-0445 invitation (`xmpp:[user@]domain?register;preauth=TOKEN`, since 1.0.0-beta2) it makes no account: the token is held for the domain, presented by the next `register connect` to it (with the user name the link names filled into the form) until a registration there succeeds, and the answer is the JID the link names, or the domain. `account parse_uri` says which a link is.
+Add the account a device-link `xmpp:...?login` URI names, and answer its bare JID. For an account already on this device it links the device again (what `conn <AuthError>` with `relink` 1 asks for): the link's token, mechanism and user-agent id replace the account's, the old token's expiry, count and any invalidation asked for it are forgotten, the link's websocket endpoint is taken only when the account holds no password and no OAuth token, and an enabled account reconnects. Given an XEP-0445 invitation (`xmpp:[user@]domain?register;preauth=TOKEN`, since 1.0.0-beta2) it makes no account: the token is held for the domain, presented by the next `register connect` to it (with the user name the link names filled into the form) until a registration there succeeds, and the answer is the JID the link names, or the domain. `account parse_uri` says which a link is.
 
 - Kind: request
 - Reply: `string`
@@ -2942,6 +2942,7 @@ Sign-in was refused.
 |---|---|---|---|
 | `acc` | `jid` | yes | The account the event is about. |
 | `message` | `string` | no |  |
+| `relink` | `bool` | no | 1 when the account's only credential, its FAST token (a device linked by QR code, no password and no OAuth token), was refused as dead: the device has to be linked again (`account add_from_uri` with a new link replaces the token). The token is kept, so a refusal that was the server's mistake does not lock the device out. 0 for every other refusal. |
 
 #### `conn` event `ConnError`
 

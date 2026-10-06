@@ -68,7 +68,10 @@ fn every_event_prints_its_variant_and_fields_in_debug_form() {
             Event::FastTokenRejected { condition: Some("credentials-expired".into()), token: Some("s3cret".into()) },
             &["FastTokenRejected", "condition: Some(\"credentials-expired\")", "token: \"<redacted>\""],
         ),
-        (Event::FastTokenUsed { count: 3 }, &["FastTokenUsed { count: 3 }"]),
+        (
+            Event::FastTokenUsed { count: 3, token: "s3cret".into() },
+            &["FastTokenUsed { count: 3, token: \"<redacted>\" }"],
+        ),
         (
             Event::OAuthTokenRejected { condition: "not-authorized".into() },
             &["OAuthTokenRejected { condition: \"not-authorized\" }"],
@@ -92,8 +95,8 @@ fn every_event_prints_its_variant_and_fields_in_debug_form() {
             &["Disconnected { reason: \"closed\", condition: None }"],
         ),
         (
-            Event::AuthError { reason: "bad password".into(), condition: Some("not-authorized".into()) },
-            &["AuthError { reason: \"bad password\", condition: Some(\"not-authorized\") }"],
+            Event::AuthError { reason: "bad password".into(), condition: Some("not-authorized".into()), relink: false },
+            &["AuthError { reason: \"bad password\", condition: Some(\"not-authorized\"), relink: false }"],
         ),
         (Event::Log { level: "info", text: "dialling".into() }, &["Log { level: \"info\", text: \"dialling\" }"]),
         (Event::Console { dir: "in", xml: "<presence/>".into(), bytes: 11 }, &["Console { dir: \"in\", bytes: 11 }"]),
