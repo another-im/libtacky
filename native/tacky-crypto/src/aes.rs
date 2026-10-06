@@ -1,0 +1,440 @@
+//! AES: CBC and CTR for libomemo-c and SQLCipher, GCM for the envelopes.
+//!
+//! Keys of 16, 24 and 32 bytes are all taken, because libomemo-c asks for
+//! all three (`SG_CIPHER_AES_CBC_PKCS5`, `SG_CIPHER_AES_CTR_NOPADDING`);
+//! SQLCipher and tclcrypto use 32 alone. Any other key length is
+//! [`Error::Length`].
+//!
+//! Each mode is written once, generic over the block cipher, and the key
+//! length is judged in one place, the `keyed!` macro, which picks the AES
+//! size.
+
+use ::aes::cipher::block_padding::{NoPadding, Pkcs7};
+use ::aes::cipher::consts::{U12, U16};
+use ::aes::cipher::generic_array::GenericArray;
+use ::aes::cipher::{
+    BlockCipher, BlockDecrypt, BlockDecryptMut, BlockEncrypt, BlockEncryptMut, BlockSizeUser,
+    InnerIvInit, KeyInit, StreamCipher,
+};
+use aes_gcm::AesGcm;
+use aes_gcm::aead::{Aead, Payload};
+
+use crate::Error;
+
+/// Evaluates `$body` with `$aes` bound to the AES cipher keyed by `$key`,
+/// AES-128, -192 or -256 by the key's length, and to [`Error::Length`] for
+/// any other. A macro rather than a generic function because the three
+/// ciphers are three types: the body is compiled once for each, and the
+/// match is the one place a key length is judged.
+macro_rules! keyed {
+    ($key:expr, |$aes:ident| $body:expr) => {
+        // `from_slice` panics on a length mismatch, which each arm has
+        // already ruled out.
+        match $key.len() {
+            16 => {
+                let $aes = ::aes::Aes128::new(GenericArray::from_slice($key));
+                $body
+            }
+            24 => {
+                let $aes = ::aes::Aes192::new(GenericArray::from_slice($key));
+                $body
+            }
+            32 => {
+                let $aes = ::aes::Aes256::new(GenericArray::from_slice($key));
+                $body
+            }
+            _ => Err(Error::Length),
+        }
+    };
+}
+
+/// How a block cipher call treats its input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// CBC with PKCS#7 padding: the output is the input rounded up to the
+    /// next whole block, and a decrypt refuses bad padding as
+    /// [`Error::Invalid`]. libomemo-c's `SG_CIPHER_AES_CBC_PKCS5`.
+    CbcPkcs7,
+    /// CBC without padding: the input must be whole blocks
+    /// ([`Error::Length`] otherwise). SQLCipher's page cipher.
+    CbcNoPadding,
+    /// CTR with a big-endian 128-bit counter starting at the IV, any input
+    /// length. libomemo-c's `SG_CIPHER_AES_CTR_NOPADDING`.
+    Ctr,
+}
+
+/// Encrypt `plaintext` under `key` and `iv` in `mode`.
+pub fn encrypt(mode: Mode, key: &[u8], iv: &[u8; 16], plaintext: &[u8]) -> Result<Vec<u8>, Error> {
+    keyed!(key, |aes| encrypt_with(aes, mode, iv, plaintext))
+}
+
+/// Decrypt `ciphertext` under `key` and `iv` in `mode`.
+///
+/// CBC ciphertext is whole blocks in either mode, padded or not, so any
+/// other length is [`Error::Length`] before the padding is looked at.
+pub fn decrypt(mode: Mode, key: &[u8], iv: &[u8; 16], ciphertext: &[u8]) -> Result<Vec<u8>, Error> {
+    keyed!(key, |aes| decrypt_with(aes, mode, iv, ciphertext))
+}
+
+/// AES-GCM: `plaintext` under `key` (16, 24 or 32 bytes) and `nonce`, with
+/// `aad` authenticated alongside. The nonce is 12 bytes, GCM's own size,
+/// or 16, which OMEMO 0.3 clients before 2018 and XEP-0454 files still
+/// carry (a 16-byte IV goes through GHASH to the counter, as the
+/// specification says, and the aes-gcm crate does that); any other length
+/// is [`Error::Length`]. The result is the ciphertext followed by the
+/// 16-byte tag, the order the RustCrypto crates, tclcrypto's envelopes
+/// (which move the tag in front themselves) and most wire formats use.
+pub fn gcm_seal(key: &[u8], nonce: &[u8], aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, Error> {
+    // GCM's only other refusal on this side is a plaintext past its
+    // 2^36 - 32 byte limit, which is a length like any other.
+    nonced!(nonce, |N| keyed!(key, |aes| {
+        AesGcm::<_, N>::from(aes)
+            .encrypt(GenericArray::from_slice(nonce), Payload { msg: plaintext, aad })
+            .or(Err(Error::Length))
+    }))
+}
+
+/// The inverse of [`gcm_seal`]: `sealed` is ciphertext followed by its tag.
+/// A tag that does not verify is [`Error::Invalid`], and nothing of the
+/// plaintext is returned.
+///
+/// A `sealed` shorter than the tag is [`Error::Invalid`] as well, not
+/// [`Error::Length`]: it is a forgery like any other, and a caller handling
+/// a received envelope has one refusal to treat, not two.
+pub fn gcm_open(key: &[u8], nonce: &[u8], aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, Error> {
+    nonced!(nonce, |N| keyed!(key, |aes| {
+        AesGcm::<_, N>::from(aes)
+            .decrypt(GenericArray::from_slice(nonce), Payload { msg: sealed, aad })
+            .or(Err(Error::Invalid))
+    }))
+}
+
+/// Evaluates `$body` with `$n` the type-level length of `$nonce`, 12 or 16
+/// bytes, and to [`Error::Length`] for any other: the one place a nonce
+/// length is judged, as [`keyed!`] is for keys.
+macro_rules! nonced {
+    ($nonce:expr, |$n:ident| $body:expr) => {
+        match $nonce.len() {
+            12 => {
+                type $n = U12;
+                $body
+            }
+            16 => {
+                type $n = U16;
+                $body
+            }
+            _ => Err(Error::Length),
+        }
+    };
+}
+use nonced;
+
+/// What the modes need of a block cipher: 128-bit blocks, both directions.
+/// The three AES sizes are it, and a named bound keeps it out of every
+/// signature below.
+trait Aes: BlockCipher + BlockEncrypt + BlockDecrypt + BlockSizeUser<BlockSize = U16> {}
+
+impl<C: BlockCipher + BlockEncrypt + BlockDecrypt + BlockSizeUser<BlockSize = U16>> Aes for C {}
+
+fn encrypt_with<C: Aes>(aes: C, mode: Mode, iv: &[u8; 16], plaintext: &[u8]) -> Result<Vec<u8>, Error> {
+    if mode == Mode::Ctr {
+        return Ok(keystream(aes, iv, plaintext));
+    }
+    let cbc = cbc::Encryptor::<C>::inner_iv_init(aes, iv.into());
+    Ok(match mode {
+        Mode::CbcPkcs7 => cbc.encrypt_padded_vec_mut::<Pkcs7>(plaintext),
+        // `NoPadding` panics on a partial last block rather than refusing
+        // it, so the length is checked first.
+        _ => cbc.encrypt_padded_vec_mut::<NoPadding>(whole_blocks(plaintext)?),
+    })
+}
+
+fn decrypt_with<C: Aes>(aes: C, mode: Mode, iv: &[u8; 16], ciphertext: &[u8]) -> Result<Vec<u8>, Error> {
+    if mode == Mode::Ctr {
+        return Ok(keystream(aes, iv, ciphertext));
+    }
+    let cbc = cbc::Decryptor::<C>::inner_iv_init(aes, iv.into());
+    let ciphertext = whole_blocks(ciphertext)?;
+    // With whole blocks in hand only the PKCS#7 padding check can fail.
+    match mode {
+        Mode::CbcPkcs7 => cbc.decrypt_padded_vec_mut::<Pkcs7>(ciphertext),
+        _ => cbc.decrypt_padded_vec_mut::<NoPadding>(ciphertext),
+    }
+    .or(Err(Error::Invalid))
+}
+
+/// CTR is its own inverse: the keystream XORed onto the input, either way.
+fn keystream<C: Aes>(aes: C, iv: &[u8; 16], input: &[u8]) -> Vec<u8> {
+    let mut output = input.to_vec();
+    let core = ctr::CtrCore::inner_iv_init(aes, iv.into());
+    ctr::Ctr128BE::<C>::from_core(core).apply_keystream(&mut output);
+    output
+}
+
+/// `input` if it is whole AES blocks, [`Error::Length`] if not.
+fn whole_blocks(input: &[u8]) -> Result<&[u8], Error> {
+    if input.len() % 16 == 0 { Ok(input) } else { Err(Error::Length) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hex(s: &str) -> Vec<u8> {
+        assert!(s.len() % 2 == 0, "odd hex string");
+        (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+    }
+
+    fn iv(s: &str) -> [u8; 16] {
+        hex(s).try_into().unwrap()
+    }
+
+    // NIST SP 800-38A, "Recommendation for Block Cipher Modes of Operation"
+    // (2001), appendix F: one plaintext and key per AES size for every mode.
+    const SP800_38A_PLAINTEXT: &str = "6bc1bee22e409f96e93d7e117393172a\
+        ae2d8a571e03ac9c9eb76fac45af8e5130c81c46a35ce411e5fbc1191a0a52ef\
+        f69f2445df4f9b17ad2b417be66c3710";
+    const SP800_38A_KEYS: [&str; 3] = [
+        "2b7e151628aed2a6abf7158809cf4f3c",
+        "8e73b0f7da0e6452c810f32b809079e562f8ead2522c6b7b",
+        "603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4",
+    ];
+
+    // F.2.1, F.2.3 and F.2.5: CBC-AES128, -AES192 and -AES256.Encrypt.
+    const CBC_IV: &str = "000102030405060708090a0b0c0d0e0f";
+    const CBC_CIPHERTEXTS: [&str; 3] = [
+        "7649abac8119b246cee98e9b12e9197d5086cb9b507219ee95db113a917678b2\
+         73bed6b8e3c1743b7116e69e222295163ff1caa1681fac09120eca307586e1a7",
+        "4f021db243bc633d7178183a9fa071e8b4d9ada9ad7dedf4e5e738763f69145a\
+         571b242012fb7ae07fa9baac3df102e008b0e27988598881d920a9e64f5615cd",
+        "f58c4c04d6e5f1ba779eabfb5f7bfbd69cfc4e967edb808d679f777bc6702c7d\
+         39f23369a9d9bacfa530e26304231461b2eb05e2c39be9fcda6c19078c6a9d1b",
+    ];
+
+    // F.5.1, F.5.3 and F.5.5: CTR-AES128, -AES192 and -AES256.Encrypt, with
+    // the four counter blocks the appendix lists. The second carries into
+    // the fifteenth byte, which a 64-bit or 32-bit counter would also do;
+    // `ctr_counter_is_128_bits` tells those apart.
+    const CTR_COUNTER_BLOCKS: [&str; 4] = [
+        "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+        "f0f1f2f3f4f5f6f7f8f9fafbfcfdff00",
+        "f0f1f2f3f4f5f6f7f8f9fafbfcfdff01",
+        "f0f1f2f3f4f5f6f7f8f9fafbfcfdff02",
+    ];
+    const CTR_CIPHERTEXTS: [&str; 3] = [
+        "874d6191b620e3261bef6864990db6ce9806f66b7970fdff8617187bb9fffdff\
+         5ae4df3edbd5d35e5b4f09020db03eab1e031dda2fbe03d1792170a0f3009cee",
+        "1abc932417521ca24f2b0459fe7e6e0b090339ec0aa6faefd5ccc2c6f4ce8e94\
+         1e36b26bd1ebc670d1bd1d665620abf74f78a7f6d29809585a97daec58c6b050",
+        "601ec313775789a5b7a7f504bbf3d228f443e3ca4d62b59aca84e990cacaf5c5\
+         2b0930daa23de94ce87017ba2d84988ddfc9c58db67aada613c2dd08457941a6",
+    ];
+
+    /// One block through the bare cipher: CBC of a single block under an
+    /// all-zero IV is exactly that.
+    fn ecb(key: &[u8], block: &[u8]) -> Vec<u8> {
+        encrypt(Mode::CbcNoPadding, key, &[0; 16], block).unwrap()
+    }
+
+    #[test]
+    fn cbc_known_answers() {
+        let plaintext = hex(SP800_38A_PLAINTEXT);
+        for (key, ciphertext) in SP800_38A_KEYS.iter().zip(CBC_CIPHERTEXTS) {
+            let (key, ciphertext) = (hex(key), hex(ciphertext));
+            assert_eq!(encrypt(Mode::CbcNoPadding, &key, &iv(CBC_IV), &plaintext), Ok(ciphertext.clone()));
+            assert_eq!(decrypt(Mode::CbcNoPadding, &key, &iv(CBC_IV), &ciphertext), Ok(plaintext.clone()));
+        }
+    }
+
+    #[test]
+    fn ctr_known_answers() {
+        let plaintext = hex(SP800_38A_PLAINTEXT);
+        let counter = iv(CTR_COUNTER_BLOCKS[0]);
+        for (key, ciphertext) in SP800_38A_KEYS.iter().zip(CTR_CIPHERTEXTS) {
+            let (key, ciphertext) = (hex(key), hex(ciphertext));
+            assert_eq!(encrypt(Mode::Ctr, &key, &counter, &plaintext), Ok(ciphertext.clone()));
+            assert_eq!(decrypt(Mode::Ctr, &key, &counter, &ciphertext), Ok(plaintext.clone()));
+            // The keystream is the published counter blocks enciphered.
+            for (i, block) in CTR_COUNTER_BLOCKS.iter().enumerate() {
+                let keystream: Vec<u8> =
+                    (16 * i..16 * i + 16).map(|j| plaintext[j] ^ ciphertext[j]).collect();
+                assert_eq!(ecb(&key, &hex(block)), keystream);
+            }
+            // Any length, not only whole blocks: a prefix of the stream.
+            assert_eq!(encrypt(Mode::Ctr, &key, &counter, &plaintext[..23]), Ok(ciphertext[..23].to_vec()));
+        }
+    }
+
+    /// OpenSSL's `EVP_aes_*_ctr`, which libomemo-c was written against,
+    /// counts over all sixteen bytes: after all ones comes all zeros.
+    #[test]
+    fn ctr_counter_is_128_bits() {
+        let key = hex(SP800_38A_KEYS[0]);
+        let stream = encrypt(Mode::Ctr, &key, &[0xff; 16], &[0; 32]).unwrap();
+        assert_eq!(stream[..16], ecb(&key, &[0xff; 16]));
+        assert_eq!(stream[16..], ecb(&key, &[0; 16]));
+    }
+
+    #[test]
+    fn pkcs7_round_trips() {
+        let iv = iv(CBC_IV);
+        for key in SP800_38A_KEYS.map(hex) {
+            for len in [0, 1, 15, 16, 17] {
+                let plaintext = vec![0x5a; len];
+                let ciphertext = encrypt(Mode::CbcPkcs7, &key, &iv, &plaintext).unwrap();
+                // Always at least one byte of padding, so a whole block of
+                // input gains a whole block.
+                assert_eq!(ciphertext.len(), (len / 16 + 1) * 16);
+                assert_eq!(decrypt(Mode::CbcPkcs7, &key, &iv, &ciphertext), Ok(plaintext));
+            }
+        }
+    }
+
+    #[test]
+    fn pkcs7_refuses_bad_padding() {
+        let (key, iv) = (hex(SP800_38A_KEYS[2]), iv(CBC_IV));
+        let mut ciphertext = encrypt(Mode::CbcPkcs7, &key, &iv, b"seventeen bytes!!").unwrap();
+        // The last block decrypts to noise, which for this key and message
+        // does not end in valid padding (a random block would, about one
+        // time in 256).
+        *ciphertext.last_mut().unwrap() ^= 1;
+        assert_eq!(decrypt(Mode::CbcPkcs7, &key, &iv, &ciphertext), Err(Error::Invalid));
+        // Nothing at all has no padding block to check either.
+        assert_eq!(decrypt(Mode::CbcPkcs7, &key, &iv, &[]), Err(Error::Invalid));
+    }
+
+    #[test]
+    fn cbc_refuses_partial_blocks() {
+        let (key, iv) = (hex(SP800_38A_KEYS[0]), iv(CBC_IV));
+        assert_eq!(encrypt(Mode::CbcNoPadding, &key, &iv, &[0; 17]), Err(Error::Length));
+        assert_eq!(decrypt(Mode::CbcNoPadding, &key, &iv, &[0; 15]), Err(Error::Length));
+        assert_eq!(decrypt(Mode::CbcPkcs7, &key, &iv, &[0; 31]), Err(Error::Length));
+    }
+
+    #[test]
+    fn wrong_key_lengths() {
+        for key in [&[0u8; 0][..], &[0; 15], &[0; 33]] {
+            for mode in [Mode::CbcPkcs7, Mode::CbcNoPadding, Mode::Ctr] {
+                assert_eq!(encrypt(mode, key, &[0; 16], &[0; 16]), Err(Error::Length));
+                assert_eq!(decrypt(mode, key, &[0; 16], &[0; 16]), Err(Error::Length));
+            }
+            assert_eq!(gcm_seal(key, &[0; 12], &[], &[]), Err(Error::Length));
+            assert_eq!(gcm_open(key, &[0; 12], &[], &[0; 16]), Err(Error::Length));
+        }
+        // And a nonce of any length but 12 or 16, under a good key.
+        for nonce in [&[0u8; 0][..], &[0; 11], &[0; 13], &[0; 15], &[0; 17]] {
+            assert_eq!(gcm_seal(&[0; 16], nonce, &[], &[]), Err(Error::Length), "{}", nonce.len());
+            assert_eq!(gcm_open(&[0; 16], nonce, &[], &[0; 16]), Err(Error::Length), "{}", nonce.len());
+        }
+    }
+
+    // McGrew and Viega, "The Galois/Counter Mode of Operation (GCM)",
+    // revised 2005, appendix B: Test Cases 1-4 (AES-128), 7-8 (AES-192) and
+    // 13-16 (AES-256), the vectors NIST's GCM validation was built from.
+    const GCM_KEY_3: &str = "feffe9928665731c6d6a8f9467308308";
+    const GCM_NONCE_3: &str = "cafebabefacedbaddecaf888";
+    const GCM_PLAINTEXT_3: &str = "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a72\
+        1c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b391aafd255";
+    const GCM_AAD_4: &str = "feedfacedeadbeeffeedfacedeadbeefabaddad2";
+
+    struct Gcm {
+        case: u32,
+        key: String,
+        nonce: &'static str,
+        aad: &'static str,
+        plaintext: &'static str,
+        ciphertext: &'static str,
+        tag: &'static str,
+    }
+
+    fn gcm_cases() -> Vec<Gcm> {
+        let zeros = |bytes| "00".repeat(bytes);
+        let (z12, z16) = ("000000000000000000000000", "00000000000000000000000000000000");
+        let (k3, k15) = (GCM_KEY_3.to_owned(), GCM_KEY_3.repeat(2));
+        let (n3, p3, a4) = (GCM_NONCE_3, GCM_PLAINTEXT_3, GCM_AAD_4);
+        // Cases 4 and 16 drop the last four bytes of the plaintext.
+        let p4 = &GCM_PLAINTEXT_3[..120];
+        let case = |case, key, nonce, aad, plaintext, ciphertext, tag| Gcm {
+            case,
+            key,
+            nonce,
+            aad,
+            plaintext,
+            ciphertext,
+            tag,
+        };
+        vec![
+            case(1, zeros(16), z12, "", "", "", "58e2fccefa7e3061367f1d57a4e7455a"),
+            case(2, zeros(16), z12, "", z16, "0388dace60b6a392f328c2b971b2fe78", "ab6e47d42cec13bdf53a67b21257bddf"),
+            case(3, k3.clone(), n3, "", p3,
+                "42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e\
+                 21d514b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e091473f5985",
+                "4d5c2af327cd64a62cf35abd2ba6fab4"),
+            case(4, k3, n3, a4, p4,
+                "42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e\
+                 21d514b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e091",
+                "5bc94fbc3221a5db94fae95ae7121a47"),
+            case(7, zeros(24), z12, "", "", "", "cd33b28ac773f74ba00ed1f312572435"),
+            case(8, zeros(24), z12, "", z16, "98e7247c07f0fe411c267e4384b0f600", "2ff58d80033927ab8ef4d4587514f0fb"),
+            case(13, zeros(32), z12, "", "", "", "530f8afbc74536b9a963b4f1c4cb738b"),
+            case(14, zeros(32), z12, "", z16, "cea7403d4d606b6e074ec5d3baf39d18", "d0d1c8a799996bf0265b98b5d48ab919"),
+            case(15, k15.clone(), n3, "", p3,
+                "522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa\
+                 8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f662898015ad",
+                "b094dac5d93471bdec1a502270e3cc6c"),
+            case(16, k15, n3, a4, p4,
+                "522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa\
+                 8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f662",
+                "76fc6ece0f4e1768cddf8853bb2d551b"),
+        ]
+    }
+
+    #[test]
+    fn gcm_known_answers() {
+        for c in gcm_cases() {
+            let (key, nonce, aad) = (hex(&c.key), hex(c.nonce), hex(c.aad));
+            let sealed = [hex(c.ciphertext), hex(c.tag)].concat();
+            assert_eq!(gcm_seal(&key, &nonce, &aad, &hex(c.plaintext)), Ok(sealed.clone()), "test case {}", c.case);
+            assert_eq!(gcm_open(&key, &nonce, &aad, &sealed), Ok(hex(c.plaintext)), "test case {}", c.case);
+        }
+    }
+
+    #[test]
+    fn gcm_refuses_tampering() {
+        let c = &gcm_cases()[3];
+        let (key, nonce, aad) = (hex(&c.key), hex(c.nonce), hex(c.aad));
+        let sealed = [hex(c.ciphertext), hex(c.tag)].concat();
+        let flipped = |bytes: &[u8], at: usize| {
+            let mut bytes = bytes.to_vec();
+            bytes[at] ^= 0x80;
+            bytes
+        };
+        assert_eq!(gcm_open(&key, &nonce, &aad, &flipped(&sealed, sealed.len() - 1)), Err(Error::Invalid));
+        assert_eq!(gcm_open(&key, &nonce, &aad, &flipped(&sealed, 0)), Err(Error::Invalid));
+        assert_eq!(gcm_open(&key, &nonce, &flipped(&aad, 0), &sealed), Err(Error::Invalid));
+    }
+
+    #[test]
+    fn gcm_refuses_short_sealed() {
+        let key = [0; 16];
+        assert_eq!(gcm_open(&key, &[0; 12], &[], &[]), Err(Error::Invalid));
+        assert_eq!(gcm_open(&key, &[0; 12], &[], &[0; 15]), Err(Error::Invalid));
+    }
+
+    /// A 16-byte IV, the size the pre-2018 OMEMO 0.3 clients and XEP-0454
+    /// files use: not GCM's native size, so the counter comes from GHASH of
+    /// the IV. The aes-gcm crate checks that path against NIST's CAVP
+    /// vectors itself; here the round trip, the tag and that it differs from
+    /// the 12-byte case under the same key are checked.
+    #[test]
+    fn a_16_byte_nonce_is_taken_too() {
+        let key = [7u8; 32];
+        let sealed = gcm_seal(&key, &[1; 16], b"aad", b"an older client's payload").unwrap();
+        assert_eq!(sealed.len(), 25 + 16);
+        assert_eq!(gcm_open(&key, &[1; 16], b"aad", &sealed).unwrap(), b"an older client's payload");
+        let mut forged = sealed.clone();
+        forged[30] ^= 0x80;
+        assert_eq!(gcm_open(&key, &[1; 16], b"aad", &forged), Err(Error::Invalid));
+        assert_ne!(gcm_seal(&key, &[1; 12], b"aad", b"an older client's payload").unwrap(), sealed);
+    }
+}

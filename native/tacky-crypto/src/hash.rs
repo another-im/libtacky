@@ -1,0 +1,377 @@
+//! Digests and what is built on them: HMAC, HKDF and PBKDF2.
+//!
+//! Three hashes are enough for the whole tree: SHA-1 only because SQLCipher's
+//! provider table offers it, SHA-256 for HMAC, HKDF and PBKDF2 everywhere
+//! else, SHA-512 for libomemo-c's fingerprints and SQLCipher's default KDF.
+
+use std::fmt;
+
+use hmac::Mac;
+use sha1::Sha1;
+use sha2::digest::{FixedOutput, Update};
+use sha2::{Sha256, Sha512};
+
+use crate::Error;
+
+/// The hash functions offered. [`Hash::output_len`] is the digest size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hash {
+    /// SHA-1, 20 bytes: SQLCipher's `SQLCIPHER_HMAC_SHA1` alone.
+    Sha1,
+    /// SHA-256, 32 bytes.
+    Sha256,
+    /// SHA-512, 64 bytes.
+    Sha512,
+}
+
+impl Hash {
+    /// The digest's size in bytes.
+    pub fn output_len(self) -> usize {
+        match self {
+            Hash::Sha1 => 20,
+            Hash::Sha256 => 32,
+            Hash::Sha512 => 64,
+        }
+    }
+}
+
+/// What a digest and an HMAC have in common: input in pieces, then one
+/// output of the hash's size. `digest::DynDigest` would be the ready-made
+/// object for this, but it asks for `Reset`, which `hmac::Hmac` has only
+/// with the crate's `reset` feature, and nothing here resets a state.
+/// `Send`, so that a [`Digest`] or [`Hmac`] may move between threads as any
+/// RustCrypto state can.
+trait Streaming: Send {
+    fn update(&mut self, data: &[u8]);
+    fn finish(self: Box<Self>) -> Vec<u8>;
+}
+
+impl<T: Update + FixedOutput + Send> Streaming for T {
+    fn update(&mut self, data: &[u8]) {
+        Update::update(self, data);
+    }
+
+    fn finish(self: Box<Self>) -> Vec<u8> {
+        self.finalize_fixed().to_vec()
+    }
+}
+
+/// A digest or an HMAC under way, the choice of hash made once, when the
+/// state is built, so feeding and finishing are the same code for all six.
+struct Running {
+    hash: Hash,
+    state: Box<dyn Streaming>,
+}
+
+impl Running {
+    fn update(&mut self, data: &[u8]) {
+        self.state.update(data);
+    }
+
+    fn finish(self) -> Vec<u8> {
+        self.state.finish()
+    }
+}
+
+/// The hash alone: an HMAC's state is derived from its key, and a debug
+/// print is no place for that.
+impl fmt::Debug for Running {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Running").field("hash", &self.hash).finish_non_exhaustive()
+    }
+}
+
+/// The digest of `data` in one call.
+pub fn digest(hash: Hash, data: &[u8]) -> Vec<u8> {
+    let mut digest = Digest::new(hash);
+    digest.update(data);
+    digest.finish()
+}
+
+/// A digest fed in pieces: libomemo-c's SHA-512 context (init, update,
+/// final) is one of these.
+#[derive(Debug)]
+pub struct Digest(Running);
+
+impl Digest {
+    /// Start a digest.
+    pub fn new(hash: Hash) -> Self {
+        let state: Box<dyn Streaming> = match hash {
+            Hash::Sha1 => Box::new(Sha1::default()),
+            Hash::Sha256 => Box::new(Sha256::default()),
+            Hash::Sha512 => Box::new(Sha512::default()),
+        };
+        Digest(Running { hash, state })
+    }
+
+    /// Feed more input.
+    pub fn update(&mut self, data: &[u8]) {
+        self.0.update(data);
+    }
+
+    /// The digest of everything fed so far.
+    pub fn finish(self) -> Vec<u8> {
+        self.0.finish()
+    }
+}
+
+/// HMAC (RFC 2104) of `data` under `key` in one call. A key of any length,
+/// as the RFC allows.
+pub fn hmac(hash: Hash, key: &[u8], data: &[u8]) -> Vec<u8> {
+    let mut mac = Hmac::new(hash, key);
+    mac.update(data);
+    mac.finish()
+}
+
+/// An HMAC fed in pieces: libomemo-c's HMAC-SHA256 context.
+#[derive(Debug)]
+pub struct Hmac(Running);
+
+impl Hmac {
+    /// Start an HMAC under `key`.
+    pub fn new(hash: Hash, key: &[u8]) -> Self {
+        // `new_from_slice` returns a Result only because `Mac` is shared with
+        // fixed-key MACs; HMAC hashes a key longer than a block and pads a
+        // shorter one, so no length is refused.
+        const ANY_KEY: &str = "HMAC takes a key of any length";
+        let state: Box<dyn Streaming> = match hash {
+            Hash::Sha1 => Box::new(hmac::Hmac::<Sha1>::new_from_slice(key).expect(ANY_KEY)),
+            Hash::Sha256 => Box::new(hmac::Hmac::<Sha256>::new_from_slice(key).expect(ANY_KEY)),
+            Hash::Sha512 => Box::new(hmac::Hmac::<Sha512>::new_from_slice(key).expect(ANY_KEY)),
+        };
+        Hmac(Running { hash, state })
+    }
+
+    /// Feed more input.
+    pub fn update(&mut self, data: &[u8]) {
+        self.0.update(data);
+    }
+
+    /// The tag over everything fed so far.
+    pub fn finish(self) -> Vec<u8> {
+        self.0.finish()
+    }
+}
+
+/// HKDF-SHA256 (RFC 5869): extract `ikm` under `salt`, then expand with
+/// `info` to fill `out`. An empty `salt` is the RFC's default of 32 zero
+/// bytes. More than 255 × 32 bytes out is [`Error::Length`].
+pub fn hkdf_sha256(salt: &[u8], ikm: &[u8], info: &[u8], out: &mut [u8]) -> Result<(), Error> {
+    // HMAC pads an empty key with zeros to the block size, exactly as it does
+    // the RFC's 32 zero bytes, so tclcrypto's explicit zero salt and an empty
+    // one give the same key; `None` is the crate's spelling of that default.
+    hkdf::Hkdf::<Sha256>::new((!salt.is_empty()).then_some(salt), ikm)
+        .expand(info, out)
+        .map_err(|_| Error::Length)
+}
+
+/// PBKDF2-HMAC (RFC 8018) of `password` under `salt` for `rounds`
+/// iterations, filling `out`. SQLCipher's key derivation.
+///
+/// RFC 8018 requires a positive count, and the `pbkdf2` crate would quietly
+/// run one iteration for 0; a count of 0 is a mistake in the caller's
+/// configuration, so it is [`Error::Length`] here rather than a weak key.
+pub fn pbkdf2(hash: Hash, password: &[u8], salt: &[u8], rounds: u32, out: &mut [u8]) -> Result<(), Error> {
+    if rounds == 0 {
+        return Err(Error::Length);
+    }
+    match hash {
+        Hash::Sha1 => pbkdf2::pbkdf2_hmac::<Sha1>(password, salt, rounds, out),
+        Hash::Sha256 => pbkdf2::pbkdf2_hmac::<Sha256>(password, salt, rounds, out),
+        Hash::Sha512 => pbkdf2::pbkdf2_hmac::<Sha512>(password, salt, rounds, out),
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hex(s: &str) -> Vec<u8> {
+        (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+    }
+
+    const ALL: [Hash; 3] = [Hash::Sha1, Hash::Sha256, Hash::Sha512];
+
+    // "abc": the one-block examples of FIPS 180-2 appendices A.1, B.1 and C.1
+    // (NIST's examples for FIPS 180-4), RFC 6234 §8.4 TEST1.
+    const SHA1_ABC: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";
+    const SHA256_ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    const SHA512_ABC: &str = "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a\
+                              2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f";
+    // The empty message: NIST CAVP SHAVS, byte-oriented ShortMsg, Len = 0.
+    const SHA1_EMPTY: &str = "da39a3ee5e6b4b0d3255bfef95601890afd80709";
+    const SHA256_EMPTY: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    const SHA512_EMPTY: &str = "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce\
+                                47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e";
+    // One million "a": FIPS 180-2 appendices A.3, B.3 and C.3, RFC 6234 §8.4 TEST3.
+    const SHA1_MILLION_A: &str = "34aa973cd4c4daa4f61eeb2bdbad27316534016f";
+    const SHA256_MILLION_A: &str = "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0";
+    const SHA512_MILLION_A: &str = "e718483d0ce769644e2e42c7bc15b4638e1f98b13b2044285632a803afa973eb\
+                                    de0ff244877ea60a4cb0432ce577c31beb009c5c2c49aa2e4eadb217ad8cc09b";
+
+    #[test]
+    fn output_len_is_the_digest_size() {
+        assert_eq!(ALL.map(Hash::output_len), [20, 32, 64]);
+        for hash in ALL {
+            assert_eq!(digest(hash, b"").len(), hash.output_len());
+        }
+    }
+
+    #[test]
+    fn digest_known_answers() {
+        let cases = [
+            (Hash::Sha1, SHA1_ABC, SHA1_EMPTY),
+            (Hash::Sha256, SHA256_ABC, SHA256_EMPTY),
+            (Hash::Sha512, SHA512_ABC, SHA512_EMPTY),
+        ];
+        for (hash, abc, empty) in cases {
+            assert_eq!(digest(hash, b"abc"), hex(abc), "{hash:?}");
+            assert_eq!(digest(hash, b""), hex(empty), "{hash:?}");
+        }
+    }
+
+    /// 997 is prime, so the pieces end at every offset within the 64- and
+    /// 128-byte blocks in turn: where the input is cut must not matter.
+    #[test]
+    fn digest_in_pieces() {
+        let message = vec![b'a'; 1_000_000];
+        let cases = [
+            (Hash::Sha1, SHA1_MILLION_A),
+            (Hash::Sha256, SHA256_MILLION_A),
+            (Hash::Sha512, SHA512_MILLION_A),
+        ];
+        for (hash, expected) in cases {
+            let mut digest = Digest::new(hash);
+            for piece in message.chunks(997) {
+                digest.update(piece);
+            }
+            assert_eq!(digest.finish(), hex(expected), "{hash:?}");
+        }
+    }
+
+    // RFC 4231 test cases 1, 2 and 6 (a 131-byte key, longer than a block),
+    // and RFC 2202 test cases 1 and 2 for SHA-1.
+    const HI_THERE: &[u8] = b"Hi There";
+    const JEFE: &[u8] = b"what do ya want for nothing?";
+    const LONG_KEY: &[u8] = b"Test Using Larger Than Block-Size Key - Hash Key First";
+    const HMAC_SHA1_1: &str = "b617318655057264e28bc0b6fb378c8ef146be00";
+    const HMAC_SHA1_2: &str = "effcdf6ae5eb2fa2d27416d5f184df9c259a7c79";
+    const HMAC_SHA256_1: &str = "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7";
+    const HMAC_SHA256_2: &str = "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843";
+    const HMAC_SHA256_6: &str = "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54";
+    const HMAC_SHA512_1: &str = "87aa7cdea5ef619d4ff0b4241a1d6cb02379f4e2ce4ec2787ad0b30545e17cde\
+                                 daa833b7d6b8a702038b274eaea3f4e4be9d914eeb61f1702e696c203a126854";
+    const HMAC_SHA512_2: &str = "164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea250554\
+                                 9758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737";
+    const HMAC_SHA512_6: &str = "80b24263c7c1a3ebb71493c1dd7be8b49b46d1f41b4aeec1121b013783f8f352\
+                                 6b56d037e05f2598bd0fd2215d6a1e5295e64f73f63f0aec8b915a985d786598";
+
+    #[test]
+    fn hmac_known_answers() {
+        let key_1 = [0x0b; 20];
+        let key_6 = [0xaa; 131];
+        let cases: [(Hash, &[u8], &[u8], &str); 8] = [
+            (Hash::Sha1, &key_1, HI_THERE, HMAC_SHA1_1),
+            (Hash::Sha1, b"Jefe", JEFE, HMAC_SHA1_2),
+            (Hash::Sha256, &key_1, HI_THERE, HMAC_SHA256_1),
+            (Hash::Sha256, b"Jefe", JEFE, HMAC_SHA256_2),
+            (Hash::Sha256, &key_6, LONG_KEY, HMAC_SHA256_6),
+            (Hash::Sha512, &key_1, HI_THERE, HMAC_SHA512_1),
+            (Hash::Sha512, b"Jefe", JEFE, HMAC_SHA512_2),
+            (Hash::Sha512, &key_6, LONG_KEY, HMAC_SHA512_6),
+        ];
+        for (hash, key, data, expected) in cases {
+            assert_eq!(hmac(hash, key, data), hex(expected), "{hash:?} {key:02x?}");
+            let mut mac = Hmac::new(hash, key);
+            for piece in data.chunks(3) {
+                mac.update(piece);
+            }
+            assert_eq!(mac.finish(), hex(expected), "{hash:?} in pieces");
+        }
+    }
+
+    #[test]
+    fn debug_shows_no_key() {
+        let printed = format!("{:?} {:?}", Digest::new(Hash::Sha1), Hmac::new(Hash::Sha256, b"secret"));
+        assert_eq!(printed, "Digest(Running { hash: Sha1, .. }) Hmac(Running { hash: Sha256, .. })");
+    }
+
+    // RFC 5869 appendix A.1 to A.3. The RFC lists the inputs of A.2 as byte
+    // ranges, and so are they here.
+    const HKDF_1: &str = "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf\
+                          34007208d5b887185865";
+    const HKDF_2: &str = "b11e398dc80327a1c8e7f78c596a49344f012eda2d4efad8a050cc4c19afa97c\
+                          59045a99cac7827271cb41c65e590e09da3275600c2f09b8367793a9aca3db71\
+                          cc30c58179ec3e87c14c01d5c1f3434f1d87";
+    const HKDF_3: &str = "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d\
+                          9d201395faa4b61a96c8";
+
+    #[test]
+    fn hkdf_known_answers() {
+        let ikm = [0x0b; 22];
+        let mut out = [0; 42];
+        hkdf_sha256(&hex("000102030405060708090a0b0c"), &ikm, &hex("f0f1f2f3f4f5f6f7f8f9"), &mut out).unwrap();
+        assert_eq!(out[..], hex(HKDF_1));
+
+        let range = |r: std::ops::RangeInclusive<u8>| r.collect::<Vec<u8>>();
+        let mut out = [0; 82];
+        hkdf_sha256(&range(0x60..=0xaf), &range(0x00..=0x4f), &range(0xb0..=0xff), &mut out).unwrap();
+        assert_eq!(out[..], hex(HKDF_2));
+
+        // A.3 has no salt; tclcrypto passes the default's 32 zero bytes
+        // explicitly, and both must give the RFC's answer.
+        for salt in [&[][..], &[0; 32]] {
+            let mut out = [0; 42];
+            hkdf_sha256(salt, &ikm, b"", &mut out).unwrap();
+            assert_eq!(out[..], hex(HKDF_3), "salt of {} bytes", salt.len());
+        }
+    }
+
+    #[test]
+    fn hkdf_refuses_more_than_255_blocks() {
+        let mut out = vec![0; 255 * 32 + 1];
+        assert_eq!(hkdf_sha256(b"", b"ikm", b"", &mut out), Err(Error::Length));
+        assert_eq!(hkdf_sha256(b"", b"ikm", b"", &mut out[..255 * 32]), Ok(()));
+    }
+
+    // RFC 6070 for SHA-1. For SHA-256 and SHA-512, the same inputs as
+    // published with the SHA-2 test vectors of Stack Overflow question
+    // 5130513 (and cross-checked against OpenSSL and Python's hashlib), and
+    // RFC 7914 §11's PBKDF2-HMAC-SHA256 vector, two blocks of output.
+    const PBKDF2_SHA1_1: &str = "0c60c80f961f0e71f3a9b524af6012062fe037a6";
+    const PBKDF2_SHA1_4096: &str = "4b007901b765489abead49d926f721d065a429c1";
+    const PBKDF2_SHA256_1: &str = "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b";
+    const PBKDF2_SHA256_4096: &str = "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a";
+    const PBKDF2_SHA256_RFC7914: &str = "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc\
+                                         49ca9cccf179b645991664b39d77ef317c71b845b1e30bd509112041d3a19783";
+    const PBKDF2_SHA512_1: &str = "867f70cf1ade02cff3752599a3a53dc4af34c7a669815ae5d513554e1c8cf252\
+                                   c02d470a285a0501bad999bfe943c08f050235d7d68b1da55e63f73b60a57fce";
+    const PBKDF2_SHA512_4096: &str = "d197b1b33db0143e018b12f3d1d1479e6cdebdcc97c5c0f87f6902e072f457b5\
+                                      143f30602641b3d55cd335988cb36b84376060ecd532e039b742a239434af2d5";
+
+    #[test]
+    fn pbkdf2_known_answers() {
+        let cases: [(Hash, &[u8], u32, &str); 7] = [
+            (Hash::Sha1, b"password", 1, PBKDF2_SHA1_1),
+            (Hash::Sha1, b"password", 4096, PBKDF2_SHA1_4096),
+            (Hash::Sha256, b"password", 1, PBKDF2_SHA256_1),
+            (Hash::Sha256, b"password", 4096, PBKDF2_SHA256_4096),
+            (Hash::Sha256, b"passwd", 1, PBKDF2_SHA256_RFC7914),
+            (Hash::Sha512, b"password", 1, PBKDF2_SHA512_1),
+            (Hash::Sha512, b"password", 4096, PBKDF2_SHA512_4096),
+        ];
+        for (hash, password, rounds, expected) in cases {
+            let mut out = vec![0; expected.len() / 2];
+            pbkdf2(hash, password, b"salt", rounds, &mut out).unwrap();
+            assert_eq!(out, hex(expected), "{hash:?} {rounds}");
+        }
+    }
+
+    #[test]
+    fn pbkdf2_refuses_zero_rounds() {
+        let mut out = [0; 20];
+        assert_eq!(pbkdf2(Hash::Sha1, b"password", b"salt", 0, &mut out), Err(Error::Length));
+        assert_eq!(out, [0; 20], "nothing derived");
+    }
+}
