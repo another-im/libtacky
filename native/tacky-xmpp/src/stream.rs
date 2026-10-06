@@ -424,6 +424,16 @@ pub struct Stream {
     /// `urn:xmpp:features:rosterver` -- and what a host consults before it
     /// sends a nonza the server would otherwise answer with a stream error.
     features: Vec<String>,
+    /// `features` stands in from the SASL2 offer's Bind 2 list: a
+    /// `<success/>` bound or resumed and no `<stream:features/>` has come
+    /// since. What a server lists inline it need not take as a nonza:
+    /// Prosody's community mod_sasl2_bind2 lists urn:xmpp:csi:0 whether or
+    /// not mod_csi is loaded, and without it an `<active/>` on the stream is
+    /// answered with unsupported-stanza-type and a closed stream (the rig's
+    /// group-call resume case, 2026-10-06). The session holds a CSI word
+    /// back a moment while this is set, for the features Prosody sends right
+    /// after `<success/>` to replace the list (Session::on_ready).
+    features_provisional: bool,
     /// The resource to ask for at bind, if any.
     resource: Option<String>,
     /// The host has said the user is not looking (XEP-0352) before this
@@ -573,6 +583,7 @@ impl Stream {
             authenticated: false,
             resume_sent: false,
             features: Vec::new(),
+            features_provisional: false,
             resource: None,
             mode: Mode::Client,
             queued: VecDeque::new(),
@@ -810,6 +821,12 @@ impl Stream {
     /// Whether the server offered XEP-0352 on this stream.
     pub fn csi_offered(&self) -> bool {
         self.features.iter().any(|f| f == NS_CSI)
+    }
+
+    /// Whether `features` is still the Bind 2 inline list standing in for
+    /// the post-authentication features (the field's note).
+    pub fn features_provisional(&self) -> bool {
+        self.features_provisional
     }
 
     /// Tell the server whether the user is looking (XEP-0352): `<active/>` or
@@ -1090,6 +1107,7 @@ impl Stream {
         self.out.extend_from_slice(header.as_bytes());
         self.state = State::Opening;
         self.features.clear();
+        self.features_provisional = false;
         self.sm_offered = false;
         self.cb_types = None;
     }
@@ -1273,6 +1291,7 @@ impl Stream {
             return Ok(None);
         }
         self.features = el.children().map(|c| c.ns()).collect();
+        self.features_provisional = false;
 
         // TLS before anything else: everything after it is a credential.
         if self.may_starttls {
@@ -2087,6 +2106,7 @@ impl Stream {
             el.get_child("resumed", NS_SM).is_some() || el.get_child("bound", NS_BIND2).is_some();
         if bound_or_resumed {
             self.features = attempt.bound_features.clone();
+            self.features_provisional = true;
         }
 
         if let Some(resumed) = el.get_child("resumed", NS_SM) {
@@ -2334,6 +2354,7 @@ impl Stream {
         // never gets here with one.
         if self.mode == Mode::Client && el.is("features", crate::xmlstream::NS_STREAM) {
             self.features = el.children().map(|c| c.ns()).collect();
+        self.features_provisional = false;
             return Ok(None);
         }
         // SM traffic is not application data and must not reach the pipeline.

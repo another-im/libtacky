@@ -156,6 +156,13 @@ pub struct PeerConfig {
     /// What the client sends in answer to one (`<inactive/>`, say) is not a
     /// stanza and reaches the test as a [`PeerEvent::Stanza`] all the same.
     pub extra_post_auth_features: Vec<String>,
+    /// Follow a SASL2 `<success/>` that bound or resumed with
+    /// `<stream:features/>` of its own, as Prosody does and ejabberd does
+    /// not: `extra_post_auth_features` alone (no `<bind/>`, no `<sm/>`), in
+    /// the same write. With CSI named inline but not here, a client that
+    /// trusted the inline list and said `<active/>` would be answered with
+    /// unsupported-stanza-type by a Prosody without mod_csi.
+    pub features_after_bound: bool,
     /// Answer the client's `<r/>`. Off, the client's unacked queue only ever
     /// drains through an explicit `<a/>` from the test, which is how a test
     /// arranges for stanzas to be in flight when the connection drops.
@@ -260,6 +267,7 @@ impl Default for PeerConfig {
             resume_h_extra: 0,
             extra_pre_auth_features: Vec::new(),
             extra_post_auth_features: Vec::new(),
+            features_after_bound: false,
             answer_r: true,
             bind_as: None,
             refuse_bind: None,
@@ -1945,7 +1953,14 @@ fn finish_sasl2(
     let xml = format!("<success xmlns='{NS_SASL2}'>{body}</success>");
     let feats = if phase == Phase::Active {
         let _ = events.send(PeerEvent::Ready { resumed });
-        None
+        if shared.cfg.features_after_bound {
+            // Prosody's shape: the bound session's features right behind
+            // the `<success/>`, without `<bind/>` or `<sm/>`.
+            let extra: String = shared.cfg.extra_post_auth_features.concat();
+            Some(features(framing, &format!("<ver xmlns='urn:xmpp:features:rosterver'/>{extra}")))
+        } else {
+            None
+        }
     } else {
         // Authenticated and not bound: the features follow, no restart. A
         // write of their own, since over RFC 7395 they are a frame of their own.

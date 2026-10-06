@@ -394,6 +394,11 @@ struct Conn {
     /// Only the oldest unanswered `<r/>` is kept: an `<a/>` answers every
     /// `<r/>` before it.
     ack_due: Option<Instant>,
+    /// The CSI word Ready would have said, held from this instant for
+    /// `R_DELAY` because the stream's features were still the Bind 2 inline
+    /// list (`Stream::features_provisional`): said then, if the features
+    /// the server sent meanwhile still offer it.
+    csi_due: Option<Instant>,
     last_state: Option<&'static str>,
     /// What the shell said of the transport ([`Input::Link`]).
     link: Option<LinkInfo>,
@@ -427,6 +432,7 @@ impl Conn {
             last_wall: wall,
             last_mono: now,
             ack_due: None,
+            csi_due: None,
             last_state: None,
             link: None,
             resumed: false,
@@ -882,12 +888,22 @@ impl Session {
                     }
                 }
                 if let Some(c) = self.conn.as_mut() {
-                    if c.ready {
+                    // Held back already (`csi_due`): the word said then is
+                    // the one current then, so nothing goes now.
+                    if c.ready && c.csi_due.is_none() {
                         if let Some(s) = c.stream.as_mut() {
-                            // A nonza, straight onto the stream: not counted,
-                            // not tracked, and refused by the stream itself
-                            // when the server never offered the feature.
-                            s.set_csi(active);
+                            if s.features_provisional() {
+                                // The features are still the Bind 2 list:
+                                // held as on_ready holds its word, for the
+                                // server's own features to decide.
+                                c.csi_due = Some(self.now);
+                            } else {
+                                // A nonza, straight onto the stream: not
+                                // counted, not tracked, and refused by the
+                                // stream itself when the server never
+                                // offered the feature.
+                                s.set_csi(active);
+                            }
                         }
                     }
                 }
@@ -1725,7 +1741,16 @@ impl Session {
         // whatever differs, or a resume, is said now, before the host hears
         // Ready.
         let said_inactive = !resumed && s.inline_enabled().iter().any(|f| f == stream::NS_CSI);
-        if resumed || self.active == said_inactive {
+        let say_csi = resumed || self.active == said_inactive;
+        // Said at once when the server's own features offered it; held
+        // `R_DELAY` while the features are still the SASL2 offer's Bind 2
+        // list, which a server may advertise without taking the nonza
+        // (Prosody's community mod_sasl2_bind2 without mod_csi answers
+        // unsupported-stanza-type, and the stream is gone). Prosody sends
+        // its features right after `<success/>`, so they decide; ejabberd
+        // sends none and the word goes when the delay is up.
+        let hold_csi = say_csi && s.features_provisional();
+        if say_csi && !hold_csi {
             s.set_csi(self.active);
         }
         let line = format!(
@@ -1737,6 +1762,9 @@ impl Session {
             s.features().join(" ")
         );
         let (features, inline) = (s.features().to_vec(), s.inline_enabled().to_vec());
+        if hold_csi {
+            c.csi_due = Some(self.now);
+        }
         self.set_state("connected");
         self.event(Event::Ready { jid: effective_jid, resumed, features, inline });
         self.log("info", line);
@@ -1858,6 +1886,13 @@ impl Session {
                     s.request_ack();
                     c.unrequested = None;
                     c.ack_due.get_or_insert(now);
+                }
+                // The CSI word Ready held back (`csi_due`): the features the
+                // server sent since, if any, have replaced the Bind 2 list by
+                // now, and `set_csi` says nothing to one that offers no CSI.
+                if c.csi_due.is_some_and(|t0| now.duration_since(t0) >= R_DELAY) {
+                    c.csi_due = None;
+                    s.set_csi(me.active);
                 }
                 // The idle keepalive: nothing read for `ping_interval` on a
                 // ready stream with nothing else outstanding, and an `<r/>`
@@ -1987,6 +2022,7 @@ impl Session {
                 }
                 note(c.probe.map(|t0| t0 + probe_grace(cfg, self.srtt)));
                 note(c.ack_due.map(|t0| t0 + cfg.ack_timeout));
+                note(c.csi_due.map(|t0| t0 + R_DELAY));
                 if s.sm_enabled() {
                     note(c.unrequested.map(|(t0, _)| t0 + R_DELAY));
                 }

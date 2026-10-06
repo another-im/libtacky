@@ -1234,6 +1234,44 @@ fn an_inline_resume_keeps_csi_and_says_the_inactive_state_again() {
     assert!(peer_csi(&h.peer, Duration::from_millis(300)).is_none(), "and told once");
 }
 
+/// Prosody with the community mod_sasl2_bind2 and no mod_csi: the Bind 2
+/// list names CSI, `<stream:features/>` without `<csi/>` follow the
+/// `<success/>` at once, and an `<active/>` on the stream is answered with
+/// unsupported-stanza-type and a closed stream (the rig's group-call resume
+/// case, 2026-10-06). The word a resume or a toggle at Ready would say waits
+/// for those features, which say no, and nothing goes.
+#[test]
+fn a_csi_word_waits_for_the_features_behind_a_sasl2_success_and_goes_nowhere_without_csi() {
+    let h = Harness::tls(|c| {
+        c.offer_csi_inline = true;
+        c.features_after_bound = true;
+        c.answer_r = false;
+    });
+    h.connect(Credentials::new("me", "secret"));
+    let _ = h.peer_sasl2();
+    let (_, resumed, _) = h.expect_ready();
+    assert!(!resumed);
+    h.runner.set_active(false);
+    assert!(peer_csi(&h.peer, Duration::from_millis(400)).is_none(), "the features behind the success offer no CSI");
+    assert!(!h.runner.status().csi);
+
+    h.peer.cmd(PeerCmd::Drop(0));
+    assert!(matches!(h.next_matching(Harness::terminal), Some(Event::Disconnected { .. })));
+    h.runner.connect().unwrap();
+    match h.peer_sasl2() {
+        PeerEvent::Sasl2 { resume, csi_inline, .. } => {
+            assert_eq!(resume.as_deref(), Some("sid-1"));
+            assert_eq!(csi_inline.as_deref(), Some("inactive"), "inside the bind is what the list promised");
+        }
+        other => panic!("{other:?}"),
+    }
+    let (_, resumed, _) = h.expect_ready();
+    assert!(resumed);
+    assert!(peer_csi(&h.peer, Duration::from_millis(400)).is_none(), "the resumed stream is not told");
+    assert!(!h.runner.status().csi);
+    both_ways(&h);
+}
+
 /// Inactive before the dial: `<inactive/>` rides inside the Bind 2 request
 /// (XEP-0386 §3.2) and is not said again after Ready.
 #[test]
