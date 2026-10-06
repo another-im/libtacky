@@ -230,7 +230,7 @@ CMAKE         ?= cmake
 NINJA         ?= ninja
 CTEST         ?= ctest
 BUILD_TYPE    ?= Release
-JOBS          ?= $(shell n=$$(nproc 2>/dev/null || echo 4); echo $$(( n > 1 ? n - 1 : 1 )))  # every thread but one, for every build and test (the user, 2026-09-25)
+JOBS          ?= $(shell nproc 2>/dev/null || echo 4)  # every thread, for every build and test (the user, 2026-10-07; every thread but one until then)
 
 # The crypto library (`libressl`), named up here because rules above its
 # section list it as a prerequisite, and make expands a prerequisite list

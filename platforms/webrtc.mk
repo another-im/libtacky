@@ -288,7 +288,7 @@ DIST  := $(TACKY_DIR)/dist
 CMAKE ?= cmake
 # nproc is coreutils, which a Mac has only if Homebrew put it there; sysctl is
 # the platform's own answer and `macos-dylib` is the target that runs there.
-JOBS  ?= $(shell n=$$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4); echo $$(( n > 1 ? n - 1 : 1 )))
+JOBS  ?= $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
 # The same question for the checksums. macOS 26 does ship a coreutils-shaped
 # sha256sum (in /sbin), earlier ones ship none; shasum is perl and has always
 # been there, and takes the same `-c -` on stdin. ios.mk made the same choice.
