@@ -1018,3 +1018,110 @@ fn a_discovery_dial_reports_the_providers_url_and_sends_no_credential() {
         );
     }
 }
+
+/// The next XEP-0352 nonza the peer saw from the client, by name.
+fn peer_csi(peer: &FakePeer, within: Duration) -> Option<String> {
+    peer.wait_for(within, |e| matches!(e, PeerEvent::Stanza(el) if el.ns() == "urn:xmpp:csi:0"))
+        .map(|e| match e {
+            PeerEvent::Stanza(el) => el.name().to_owned(),
+            _ => unreachable!(),
+        })
+}
+
+fn peer_csi_inline(h: &Harness) -> Option<String> {
+    match h.peer_sasl2() {
+        PeerEvent::Sasl2 { csi_inline, .. } => csi_inline,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// ejabberd names CSI only among the Bind 2 inline features, and sends no
+/// features after a SASL2 bind: that is where the session learns of it, and
+/// the host's Ready carries it.
+#[test]
+fn csi_named_in_bind_2_is_offered_and_spoken() {
+    let h = Harness::tls(|c| c.offer_csi_inline = true);
+    h.connect(Credentials::new("me", "secret"));
+    assert_eq!(peer_csi_inline(&h), None, "an active host says nothing inside the bind");
+    match h.next_matching(|e| matches!(e, Event::Ready { .. }) || Harness::terminal(e)) {
+        Some(Event::Ready { features, inline, .. }) => {
+            assert!(features.iter().any(|f| f == "urn:xmpp:csi:0"), "{features:?}");
+            assert!(features.iter().any(|f| f == "urn:xmpp:sm:3"), "{features:?}");
+            assert!(!features.iter().any(|f| f == "urn:xmpp:sasl:2"), "not the pre-auth list: {features:?}");
+            assert!(!inline.iter().any(|f| f == "urn:xmpp:csi:0"), "{inline:?}");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(h.runner.status().csi);
+    assert!(peer_csi(&h.peer, Duration::from_millis(300)).is_none(), "a fresh stream is active already");
+    h.runner.set_active(false);
+    assert_eq!(peer_csi(&h.peer, T).as_deref(), Some("inactive"));
+    h.runner.set_active(true);
+    assert_eq!(peer_csi(&h.peer, T).as_deref(), Some("active"));
+    both_ways(&h);
+}
+
+/// Resumed inside the `<authenticate/>`: CSI is still offered, and the
+/// remembered inactive state is said again, once, over the resumed stream.
+#[test]
+fn an_inline_resume_keeps_csi_and_says_the_inactive_state_again() {
+    let h = Harness::tls(|c| {
+        c.offer_csi_inline = true;
+        c.answer_r = false;
+    });
+    h.connect(Credentials::new("me", "secret"));
+    let _ = h.peer_sasl2();
+    h.expect_ready();
+    h.runner.set_active(false);
+    assert_eq!(peer_csi(&h.peer, T).as_deref(), Some("inactive"));
+
+    h.peer.cmd(PeerCmd::Drop(0));
+    assert!(matches!(h.next_matching(Harness::terminal), Some(Event::Disconnected { .. })));
+    h.runner.connect().unwrap();
+    match h.peer_sasl2() {
+        PeerEvent::Sasl2 { resume, csi_inline, .. } => {
+            assert_eq!(resume.as_deref(), Some("sid-1"));
+            assert_eq!(csi_inline.as_deref(), Some("inactive"), "the bind behind the resume says it too");
+        }
+        other => panic!("{other:?}"),
+    }
+    let (_, resumed, inline) = h.expect_ready();
+    assert!(resumed);
+    assert!(inline.is_empty(), "{inline:?}");
+    assert!(h.runner.status().csi);
+    assert_eq!(peer_csi(&h.peer, T).as_deref(), Some("inactive"), "the resumed stream is told");
+    assert!(peer_csi(&h.peer, Duration::from_millis(300)).is_none(), "and told once");
+}
+
+/// Inactive before the dial: `<inactive/>` rides inside the Bind 2 request
+/// (XEP-0386 §3.2) and is not said again after Ready.
+#[test]
+fn csi_declared_before_connect_goes_inside_the_bind() {
+    let h = Harness::tls(|c| c.offer_csi_inline = true);
+    h.runner.set_active(false);
+    h.connect(Credentials::new("me", "secret"));
+    assert_eq!(peer_csi_inline(&h).as_deref(), Some("inactive"));
+    let (_, resumed, inline) = h.expect_ready();
+    assert!(!resumed);
+    assert!(inline.iter().any(|f| f == "urn:xmpp:csi:0"), "{inline:?}");
+    assert!(h.runner.status().csi);
+    assert!(peer_csi(&h.peer, Duration::from_millis(300)).is_none(), "said once, inside the bind");
+    h.runner.set_active(true);
+    assert_eq!(peer_csi(&h.peer, T).as_deref(), Some("active"));
+}
+
+/// A server whose Bind 2 offer does not name CSI: not offered, nothing
+/// inside the bind, and the host's word goes nowhere.
+#[test]
+fn csi_absent_from_bind_2_is_not_offered_and_nothing_is_said() {
+    let h = Harness::tls(|_| {});
+    h.runner.set_active(false);
+    h.connect(Credentials::new("me", "secret"));
+    assert_eq!(peer_csi_inline(&h), None);
+    h.expect_ready();
+    assert!(!h.runner.status().csi);
+    h.runner.set_active(true);
+    h.runner.set_active(false);
+    assert!(peer_csi(&h.peer, Duration::from_millis(500)).is_none());
+    both_ways(&h);
+}

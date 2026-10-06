@@ -932,7 +932,7 @@ impl Session {
                 stream = stream.with_fast_request(m.clone());
             }
             stream.set_console(me.console);
-            stream = stream.with_oauth_discover(cfg.oauth_discover);
+            stream = stream.with_oauth_discover(cfg.oauth_discover).with_csi_inactive(!me.active);
             c.received_h = resume.as_ref().map(|r| r.inbound_h).unwrap_or(0);
             if let Some(r) = resume {
                 stream = stream.with_resume(r);
@@ -1466,9 +1466,13 @@ impl Session {
         }
         // XEP-0352 is per stream on the server's side, and a resumed
         // session keeps whatever the old stream last said. A fresh stream
-        // starts active, so an active host has nothing to say to one;
-        // everything else is said now, before the host hears Ready.
-        if !self.active || resumed {
+        // starts active, or inactive when Bind 2 said `<inactive/>` inside
+        // the bind (the host was inactive when the stream was opened); what
+        // the server holds and the host wants differ only then, and
+        // whatever differs, or a resume, is said now, before the host hears
+        // Ready.
+        let said_inactive = !resumed && s.inline_enabled().iter().any(|f| f == stream::NS_CSI);
+        if resumed || self.active == said_inactive {
             s.set_csi(self.active);
         }
         let line = format!(

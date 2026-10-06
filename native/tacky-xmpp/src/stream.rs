@@ -246,6 +246,14 @@ struct Sasl2Attempt {
     requested: Option<String>,
     /// Carbons were asked for inside the Bind 2 request.
     carbons: bool,
+    /// `<inactive/>` (XEP-0352) was said inside the Bind 2 request.
+    csi_inactive: bool,
+    /// What the offer said a bound session has: the Bind 2 `<inline/>`
+    /// features, and XEP-0198 when the offer's `<inline/>` had `<sm/>`.
+    /// The server sends no post-authentication features after a SASL2
+    /// `<success/>` that binds or resumes, so these become
+    /// [`Stream::features`] then.
+    bound_features: Vec<String>,
     /// The XEP-0480 upgrades asked for (`UPGR-SCRAM-SHA-256`, ...).
     upgrades: Vec<String>,
     /// The upgrade task under way, once `<next/>` named it.
@@ -409,6 +417,10 @@ pub struct Stream {
     features: Vec<String>,
     /// The resource to ask for at bind, if any.
     resource: Option<String>,
+    /// The host has said the user is not looking (XEP-0352) before this
+    /// stream was bound: a Bind 2 request to a server that does CSI inline
+    /// says `<inactive/>` inside it. See [`Stream::with_csi_inactive`].
+    csi_inactive: bool,
     mode: Mode,
     /// Events produced but not yet returned, oldest first. `poll` returns one
     /// event at a time, and a few transitions produce two.
@@ -561,6 +573,7 @@ impl Stream {
             sasl2: None,
             sasl2_offer: None,
             inline_enabled: Vec::new(),
+            csi_inactive: false,
             pending_error: None,
             sasl_offered: Vec::new(),
             cb_types: None,
@@ -744,16 +757,24 @@ impl Stream {
 
     /// The namespaces Bind 2 enabled inline on this stream --
     /// `urn:xmpp:sm:3` when the server answered `<enabled/>` in `<bound/>`,
-    /// `urn:xmpp:carbons:2` when carbons were requested there. A host that
-    /// enables carbons itself after Ready checks this first, or it enables
-    /// them twice. Empty on the RFC 6120 path.
+    /// `urn:xmpp:carbons:2` when carbons were requested there,
+    /// `urn:xmpp:csi:0` when `<inactive/>` was said there (see
+    /// [`Stream::with_csi_inactive`]). A host that enables carbons itself
+    /// after Ready checks this first, or it enables them twice. Empty on the
+    /// RFC 6120 path and after a resume.
     pub fn inline_enabled(&self) -> &[String] {
         &self.inline_enabled
     }
 
     /// The namespaces the last `<stream:features/>` offered, in order. Once
     /// the stream is [`State::Active`] in [`Mode::Client`] this is the
-    /// post-authentication set. Empty for a component, which gets none.
+    /// post-authentication set. A SASL2 `<success/>` that binds or resumes
+    /// is followed by no features, so there it is what the SASL2 offer said
+    /// a bound session has: the Bind 2 inline features (XEP-0386 §3.1:
+    /// `urn:xmpp:sm:3`, `urn:xmpp:carbons:2`, `urn:xmpp:csi:0` on ejabberd),
+    /// and XEP-0198 when the offer had inline `<sm/>` -- until the server
+    /// sends `<stream:features/>` of its own, which replace them. Empty for
+    /// a component, which gets none.
     pub fn features(&self) -> &[String] {
         &self.features
     }
@@ -776,6 +797,18 @@ impl Stream {
         self.out
             .extend_from_slice(format!("<{name} xmlns='{NS_CSI}'/>").as_bytes());
         true
+    }
+
+    /// The host has already said the user is not looking (XEP-0352): a
+    /// Bind 2 request to a server whose inline features name
+    /// `urn:xmpp:csi:0` carries `<inactive/>` (XEP-0386 §3.2), so the
+    /// session starts inactive with no nonza after Ready, and
+    /// [`Stream::inline_enabled`] names CSI when it was said. Anywhere
+    /// else (no Bind 2, no CSI inline, a resume) the host says it with
+    /// [`Stream::set_csi`] once the stream is ready.
+    pub fn with_csi_inactive(mut self, inactive: bool) -> Self {
+        self.csi_inactive = inactive;
+        self
     }
 
     /// Ask for a particular resource at bind. The server may still assign
@@ -1583,7 +1616,11 @@ impl Stream {
             end_point: self.end_point.clone(),
             tls12_exporter: self.tls12_exporter.clone(),
         };
-        let mut attempt = Sasl2Attempt::default();
+        let mut bound_features = bind_features.clone();
+        if sm_inline && !bound_features.iter().any(|f| f == NS_SM) {
+            bound_features.push(NS_SM.to_owned());
+        }
+        let mut attempt = Sasl2Attempt { bound_features, ..Sasl2Attempt::default() };
 
         // The token first: that is what it is for. Only with the mechanism it
         // was issued for, only when this stream can bind to what that
@@ -1730,6 +1767,12 @@ impl Stream {
             if bind_features.iter().any(|f| f == NS_CARBONS) {
                 bind = bind.append(Element::builder("enable", NS_CARBONS).build());
                 attempt.carbons = true;
+            }
+            // XEP-0352 inline: a fresh session starts active, so only the
+            // other word is worth saying.
+            if self.csi_inactive && bind_features.iter().any(|f| f == NS_CSI) {
+                bind = bind.append(Element::builder("inactive", NS_CSI).build());
+                attempt.csi_inactive = true;
             }
             el = el.append(bind.build());
         }
@@ -1992,6 +2035,17 @@ impl Stream {
             .then(|| Event::FastTokenRejected { condition: "invalidated".into() });
         let token: Vec<Event> = token.into_iter().chain(invalidated).collect();
 
+        // No `<stream:features/>` follows a `<success/>` that binds or
+        // resumes: what the offer said a bound session has stands for them,
+        // and the pre-authentication list (mechanisms, SASL2, registration)
+        // goes, or nothing offered post-authentication -- CSI above all --
+        // would ever be seen on this path.
+        let bound_or_resumed =
+            el.get_child("resumed", NS_SM).is_some() || el.get_child("bound", NS_BIND2).is_some();
+        if bound_or_resumed {
+            self.features = attempt.bound_features.clone();
+        }
+
         if let Some(resumed) = el.get_child("resumed", NS_SM) {
             let acked = self.check_resumed(resumed)?;
             self.sm_enabled = true;
@@ -2034,6 +2088,10 @@ impl Stream {
             // there is to record.
             if attempt.carbons {
                 self.inline_enabled.push(NS_CARBONS.to_owned());
+            }
+            // Like carbons, `<inactive/>` is answered with nothing.
+            if attempt.csi_inactive {
+                self.inline_enabled.push(NS_CSI.to_owned());
             }
             self.state = State::Active;
             self.queued.extend(token);

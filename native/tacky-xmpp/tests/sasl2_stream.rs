@@ -944,3 +944,100 @@ fn a_discovery_dial_never_signs_in_even_when_the_server_takes_the_empty_token() 
         assert_ne!(s.state(), State::Opening, "no restart either");
     }
 }
+
+const CSI: &str = "urn:xmpp:csi:0";
+
+/// ejabberd's offer with `mod_client_state`: XEP-0352 among the Bind 2
+/// inline features, the only place a client that binds inside SASL2 hears
+/// of it, since no post-authentication features follow.
+fn sasl2_features_with_csi() -> String {
+    sasl2_features(false).replace(
+        &format!("<feature var='{SM}'/></inline></bind>"),
+        &format!("<feature var='{SM}'/><feature var='{CSI}'/></inline></bind>"),
+    )
+}
+
+/// A Bind 2 `<bound/>` leaves the stream with what the offer said a bound
+/// session has, not the pre-authentication list: CSI is offered, and the
+/// mechanisms are gone. A fresh session is active, so nothing went inline.
+#[test]
+fn csi_named_inline_in_bind_2_is_offered_once_bound() {
+    let mut s = stream(creds());
+    let (_, written) = drive(&mut s, &[sasl2_features_with_csi()], 0);
+    let bind = written[0].get_child("bind", BIND2).expect("bind inline");
+    assert!(bind.children().all(|c| c.ns() != CSI), "an active host says nothing: {bind:?}");
+    let (events, _) = drive(&mut s, &[bound_success()], 0);
+    assert_eq!(events[0], "ready jid=me@example.com/abc resumed=false", "{events:?}");
+    assert!(s.csi_offered());
+    assert_eq!(s.features(), [CARBONS, SM, CSI]);
+    assert!(!s.inline_enabled().iter().any(|f| f == CSI), "{:?}", s.inline_enabled());
+    assert!(s.set_csi(false));
+    assert_eq!(String::from_utf8(s.take_output()).unwrap(), format!("<inactive xmlns='{CSI}'/>"));
+    assert!(s.set_csi(true));
+    assert_eq!(String::from_utf8(s.take_output()).unwrap(), format!("<active xmlns='{CSI}'/>"));
+}
+
+/// XEP-0386 §3.2: an inactive host says so inside the bind, and the bound
+/// stream names CSI among what Bind 2 enabled, so nothing need follow.
+#[test]
+fn an_inactive_host_says_inactive_inside_the_bind() {
+    let mut s = stream(creds()).with_csi_inactive(true);
+    let (_, written) = drive(&mut s, &[sasl2_features_with_csi()], 0);
+    let bind = written[0].get_child("bind", BIND2).expect("bind inline");
+    assert!(bind.get_child("inactive", CSI).is_some(), "{bind:?}");
+    assert!(bind.get_child("active", CSI).is_none());
+    let (events, _) = drive(&mut s, &[bound_success()], 0);
+    assert_eq!(events[0], "ready jid=me@example.com/abc resumed=false", "{events:?}");
+    assert!(s.csi_offered());
+    assert!(s.inline_enabled().iter().any(|f| f == CSI), "{:?}", s.inline_enabled());
+}
+
+/// A server that does not name CSI inline is not told about it inside the
+/// bind, and the bound stream does not offer it: `set_csi` stays silent.
+#[test]
+fn csi_absent_from_bind_2_is_neither_said_inline_nor_offered() {
+    let mut s = stream(creds()).with_csi_inactive(true);
+    let (_, written) = drive(&mut s, &[sasl2_features(false)], 0);
+    let bind = written[0].get_child("bind", BIND2).expect("bind inline");
+    assert!(bind.children().all(|c| c.ns() != CSI), "{bind:?}");
+    let (events, _) = drive(&mut s, &[bound_success()], 0);
+    assert_eq!(events[0], "ready jid=me@example.com/abc resumed=false", "{events:?}");
+    assert!(!s.csi_offered());
+    assert_eq!(s.features(), [CARBONS, SM], "the pre-authentication list is gone");
+    assert!(!s.set_csi(false));
+    assert!(s.take_output().is_empty());
+}
+
+/// An inline `<resumed/>` keeps the offer's word on CSI: the bind (and the
+/// `<inactive/>` in it) was not used, so nothing is recorded as enabled and
+/// the host says its state again over the resumed stream.
+#[test]
+fn an_inline_resume_keeps_csi_offered_and_enables_nothing() {
+    let resume = Resume { id: "prev-1".into(), inbound_h: 5, sent_h: 0 };
+    let mut s = stream(creds()).with_resume(resume).with_csi_inactive(true);
+    let (_, written) = drive(&mut s, &[sasl2_features_with_csi()], 0);
+    assert!(written[0].get_child("resume", SM).is_some());
+    let success = format!(
+        "<success xmlns='{SASL2}'><authorization-identifier>me@example.com/abc</authorization-identifier>\
+         <resumed xmlns='{SM}' previd='prev-1' h='0'/></success>"
+    );
+    let (events, _) = drive(&mut s, &[success], 0);
+    assert_eq!(events, vec!["ready jid= resumed=true"]);
+    assert!(s.csi_offered());
+    assert!(s.inline_enabled().is_empty(), "{:?}", s.inline_enabled());
+    assert!(s.set_csi(false));
+    assert_eq!(String::from_utf8(s.take_output()).unwrap(), format!("<inactive xmlns='{CSI}'/>"));
+}
+
+/// Features the server sends after a SASL2 bind replace what the offer
+/// said: they are the server's own post-authentication list.
+#[test]
+fn features_after_a_sasl2_bind_replace_the_inline_list() {
+    let mut s = stream(creds());
+    let late = format!("<stream:features><csi xmlns='{CSI}'/><ver xmlns='urn:xmpp:features:rosterver'/></stream:features>");
+    let (events, _) = drive(&mut s, &[sasl2_features(false), bound_success(), late], 0);
+    assert_eq!(events[0], "ready jid=me@example.com/abc resumed=false", "{events:?}");
+    assert!(!events.iter().any(|e| e.starts_with("stanza")), "{events:?}");
+    assert_eq!(s.features(), [CSI, "urn:xmpp:features:rosterver"]);
+    assert!(s.csi_offered());
+}

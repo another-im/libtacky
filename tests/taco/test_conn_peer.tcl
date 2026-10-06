@@ -397,6 +397,20 @@ test connpeer-csi-is-silent-without-the-feature {set_active says nothing to a se
         list [c csi_supported] [expr {[peer wait stanza 300] eq ""}]
     } -result {0 1}
 
+test connpeer-csi-offered-after-ready-is-seen {a <stream:features/> naming XEP-0352 after the stream is ready makes csi_supported true and set_active reach the wire} \
+    {*}$common \
+    -body {
+        c connect
+        until {[llength $::_tready] > 0}
+        set before [c csi_supported]
+        peer send-xml "<stream:features><csi xmlns='urn:xmpp:csi:0'/></stream:features>"
+        until {[c csi_supported]} 3000
+        peer forget
+        c set_active 0
+        set tag [dict get [lindex [peer wait stanza] 1] tag]
+        list $before [c csi_supported] $tag [dict get [c status] csi]
+    } -result {0 1 inactive 1}
+
 test connpeer-bareconn-registration-shape {bareconn hands the features over and exchanges iqs unauthenticated} \
     -setup {
         fakepeer create ::peer -domain 127.0.0.1 -features "<register xmlns='http://jabber.org/features/iq-register'/>"
