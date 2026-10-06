@@ -1,0 +1,22 @@
+libdatachannel 0.24.6, src/configuration.cpp: an ICE server URL with an IPv6
+literal ("stun:[2001:db8::1]:3478", "turn:u:p@[2001:db8::1]:3478") is
+refused. parse_url's host group is [^:/?#]*, so the host stops at the first
+colon inside the brackets, the rest fails as a port, and the IceServer
+constructor throws; its own bracket-stripping branch for IPv6 literals is
+unreachable. The host group here also takes a bracketed literal,
+([[][^]/?#]*[]]|[^:/?#]*), as RFC 3986's IP-literal; it stays one group, so
+the match indices the constructor reads do not move. The brackets are
+bracket expressions rather than \[ \]: std::regex::extended (libstdc++)
+refuses those escapes. Applied by the Makefile's libdatachannel rule.
+
+--- a/src/configuration.cpp
++++ b/src/configuration.cpp
+@@ -18,7 +18,7 @@
+ bool parse_url(const std::string &url, std::vector<std::optional<std::string>> &result) {
+ 	// Modified regex from RFC 3986, see https://www.rfc-editor.org/rfc/rfc3986.html#appendix-B
+ 	static const char *rs =
+-	    R"(^(([^:.@/?#]+):)?(/{0,2}((([^:@]*)(:([^@]*))?)@)?(([^:/?#]*)(:([^/?#]*))?))?([^?#]*)(\?([^#]*))?(#(.*))?)";
++	    R"(^(([^:.@/?#]+):)?(/{0,2}((([^:@]*)(:([^@]*))?)@)?(([[][^]/?#]*[]]|[^:/?#]*)(:([^/?#]*))?))?([^?#]*)(\?([^#]*))?(#(.*))?)";
+ 	static const std::regex r(rs, std::regex::extended);
+ 
+ 	std::smatch m;

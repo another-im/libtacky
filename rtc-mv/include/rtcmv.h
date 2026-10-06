@@ -1,15 +1,16 @@
 /* rtcmv.h - libdatachannel + libvpx video adapter.
  *
  * Sibling of rtc-ma. Binds a libdatachannel track id (the int from
- * ::another_rtc::rtc::pc::add-track / rtcAddTrack) to a local camera and a VP8
+ * rtcAddTrack) to a local camera and a VP8
  * codec: outbound frames become RFC 3550 + RFC 7741 RTP packets shipped
  * with rtcSendMessage (no media handler on the track, exactly like
  * rtc-ma); inbound RTP is reassembled, decoded, and published into a
  * frame stream that a frontend connects to and renders.
  *
  * VP8 only. I420 frames only. Everything in this header is the stable
- * C API; libtacky's ::another_rtc::video::* Tcl binding (its ext/another_rtc/video)
- * is a thin lifecycle wrapper over it.
+ * C API: libanother_rtc and any host binding are thin lifecycle wrappers
+ * over it, and a renderer reads the frames with the frame stream reader
+ * (RtcmvFrameReader, below).
  */
 
 #ifndef RTCMV_H

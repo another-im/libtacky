@@ -1,0 +1,28 @@
+libdatachannel 0.24.6, src/impl/datachannel.cpp: a data channel created
+while the SCTP transport is coming up sends its DCEP OPEN twice, and the
+peer closes it. When the transport connects, PeerConnection queues
+openDataChannels on its processor; a channel created before that runs
+(rtcCreateDataChannel right after the connected state, as a peer that opens
+its channel on "connected" does) is assigned and opened at once by
+emplaceDataChannel, and openDataChannels then opens it again, since an
+outgoing channel is not isOpen() until the peer's ACK. The second OPEN on a
+used stream makes the peer close the channel (forwardMessage, "Got open
+message on already used stream"), so the channel dies as it opens. Here
+OutgoingDataChannel::open sends nothing for a transport it was already
+opened on. Applied by the Makefile's libdatachannel rule.
+
+--- a/src/impl/datachannel.cpp
++++ b/src/impl/datachannel.cpp
+@@ -250,6 +250,12 @@
+ 
+ void OutgoingDataChannel::open(shared_ptr<SctpTransport> transport) {
+ 	std::unique_lock lock(mMutex);
++	// Opened already: a channel created as the SCTP transport connects is opened by
++	// emplaceDataChannel and again by openDataChannels, and a second OPEN on the
++	// stream makes the peer close the channel (RFC 8832 section 6).
++	if (mSctpTransport.lock() == transport)
++		return;
++
+ 	mSctpTransport = transport;
+ 
+ 	if (!mStream.has_value())

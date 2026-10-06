@@ -453,7 +453,8 @@ static void t_names(void)
     CHECK(another_rtc_event_type_name(0) == NULL && another_rtc_event_type_name(13) == NULL);
     static const char *const caps[ANOTHER_RTC_CAP_COUNT] = { "audioDevices", "audioVolume", "cameras",
         "videoDevice", "videoChannel", "autoAnswer", "sdpSanitize", "trickleIce",
-        "sharedCapture", "dataChannel", "audioCalls", "videoCalls", "iceRestart", "preview" };
+        "sharedCapture", "dataChannel", "audioCalls", "videoCalls", "iceRestart", "preview",
+        "dataBackpressure" };
     for (int i = 0; i < ANOTHER_RTC_CAP_COUNT; i++)
         CHECK(strcmp(another_rtc_capability_name((another_rtc_cap)(1u << i)), caps[i]) == 0);
     CHECK(another_rtc_capability_name(0) == NULL);
@@ -523,7 +524,7 @@ static void t_open(void)
     EQ(flags, ANOTHER_RTC_CAP_AUDIO_DEVICES | ANOTHER_RTC_CAP_AUDIO_VOLUME | ANOTHER_RTC_CAP_CAMERAS |
               ANOTHER_RTC_CAP_VIDEO_DEVICE | ANOTHER_RTC_CAP_VIDEO_CHANNEL | ANOTHER_RTC_CAP_AUTO_ANSWER |
               ANOTHER_RTC_CAP_SDP_SANITIZE | ANOTHER_RTC_CAP_TRICKLE_ICE | ANOTHER_RTC_CAP_DATA_CHANNEL |
-              ANOTHER_RTC_CAP_AUDIO_CALLS | ANOTHER_RTC_CAP_VIDEO_CALLS);
+              ANOTHER_RTC_CAP_AUDIO_CALLS | ANOTHER_RTC_CAP_VIDEO_CALLS | ANOTHER_RTC_CAP_DATA_BACKPRESSURE);
     EQ(another_rtc_capability(b, ANOTHER_RTC_CAP_TRICKLE_ICE), 1);
     EQ(another_rtc_capability(b, ANOTHER_RTC_CAP_SHARED_CAPTURE), 0);
     EQ(another_rtc_capability(b, ANOTHER_RTC_CAP_ICE_RESTART), 0);
@@ -901,6 +902,15 @@ static int data_open(int from)
     return a && b && count(&A, "file", ANOTHER_RTC_EV_DATA_LOW, from) && count(&B, "file", ANOTHER_RTC_EV_DATA_LOW, from);
 }
 static int g_want_msgs;
+/* Both sides' last word on the channel is open, with the same label. */
+static int same_channel(int from)
+{
+    rec *a = NULL, *b = NULL;
+    for (int i = from; i < g_nrec; i++)
+        if (g_rec[i].type == ANOTHER_RTC_EV_DATA_CHANNEL && strcmp(g_rec[i].pc, "file") == 0)
+            *(g_rec[i].s == &A ? &a : &b) = &g_rec[i];
+    return a && b && a->i1 == ANOTHER_RTC_DATA_OPEN && b->i1 == ANOTHER_RTC_DATA_OPEN && strcmp(a->a, b->a) == 0;
+}
 #define BURST 512   /* 8 MiB in 16 KiB chunks */
 static int b_got(int from) { return count(&B, "file", ANOTHER_RTC_EV_DATA_MESSAGE, from) >= g_want_msgs; }
 static int a_got(int from) { return count(&A, "file", ANOTHER_RTC_EV_DATA_MESSAGE, from) >= g_want_msgs; }
@@ -1033,15 +1043,26 @@ static void t_data(void)
     EQ(another_rtc_send_data(a, "re", 2), ANOTHER_RTC_OK);
     g_want_msgs = 1;
     CHECK(pump(10.0, b_got, mark));
-    /* Both sides open the next one at once (glare): each closes the
-     * channel the peer opened while its own is not closed. */
+    /* Both sides open the next one at once (glare): both keep the channel
+     * with the lower stream id, and it carries messages both ways. */
     mark = g_nrec;
     EQ(another_rtc_close_data(a), ANOTHER_RTC_OK);
     CHECK(pump(10.0, both_closed, mark));
+    mark = g_nrec;
     EQ(another_rtc_open_data_channel(a, "glare-a"), ANOTHER_RTC_OK);
     EQ(another_rtc_open_data_channel(b, "glare-b"), ANOTHER_RTC_OK);
     settle(1.0);
-    printf("  data: glare: %d channel events\n", count(NULL, "file", ANOTHER_RTC_EV_DATA_CHANNEL, mark));
+    CHECK(same_channel(mark));
+    int sent = g_nrec;
+    EQ(another_rtc_send_data(a, "ga", 2), ANOTHER_RTC_OK);
+    EQ(another_rtc_send_data(b, "gb", 2), ANOTHER_RTC_OK);
+    g_want_msgs = 1;
+    CHECK(pump(5.0, a_got, sent) && pump(5.0, b_got, sent));
+    CHECK(strcmp(find(&A, "file", ANOTHER_RTC_EV_DATA_MESSAGE, sent)->text, "gb") == 0);
+    CHECK(strcmp(find(&B, "file", ANOTHER_RTC_EV_DATA_MESSAGE, sent)->text, "ga") == 0);
+    for (int i = mark; i < g_nrec; i++)   /* the channel dropped is dropped quietly */
+        CHECK(g_rec[i].type != ANOTHER_RTC_EV_DATA_CHANNEL || g_rec[i].i1 == ANOTHER_RTC_DATA_OPEN);
+    printf("  data: glare: %d channel events, one channel kept\n", count(NULL, "file", ANOTHER_RTC_EV_DATA_CHANNEL, mark));
 
     /* The offerer goes first this time, then the answerer's backend. */
     EQ(another_rtc_close_peer(a), ANOTHER_RTC_OK);

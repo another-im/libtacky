@@ -1,24 +1,31 @@
-# libanother_rtc: another_rtc.h, libtacky's media backend API in C (include/another_rtc.h,
-# src/another_rtc.c), over libdatachannel's C API, rtc-ma and rtc-mv.
+# libanother_rtc: include/another_rtc.h, a WebRTC media backend's C ABI, over
+# libdatachannel's C API, rtc-ma and rtc-mv (src/another_rtc.c, with
+# src/common.c, the part of the ABI the libwebrtc implementation in webrtc/
+# shares).
 #
 # The engines are not built here: the Makefile builds rtc-ma and rtc-mv in
-# their own trees, exactly as for the Tcl extensions (`make lib`), and names
-# their archives below; libdatachannel is the shared library of the
-# Makefile's prefix (CMAKE_PREFIX_PATH). Out of them come
+# their own trees (`make lib`) and names their archives below;
+# libdatachannel is the shared library of the Makefile's prefix
+# (CMAKE_PREFIX_PATH). Out of them come
 #
-#   libanother_rtc.so.<major>   another_rtc.c with rtc-ma, rtc-mv, Opus and libvpx inside
-#                         (their symbols hidden), linking libdatachannel.so
+#   libanother_rtc.so.<major>   another_rtc.c and common.c with rtc-ma, rtc-mv, Opus and
+#                         libvpx inside (their symbols hidden), linking libdatachannel.so
 #   libanother_rtc.a            the same objects in one archive, for a static link
 #                         (with libdatachannel.so: pkg-config --static)
 #   test_another_rtc            the loopback suite: another_rtc.c again, with the test
 #                         seams (ANOTHER_RTC_TESTING) and rtc-ma's null backend
+#   test_contract               the header's contract (tests/test_contract.c), held
+#                         against the library's own objects on rtc-ma's null backend
 #   test_another_rtc_shared     what links the shared library and another_rtc.h alone
+#   test_contract_webrtc, test_another_rtc_shared_webrtc
+#                         the same two against libanother_rtc_webrtc.so, when
+#                         ANOTHER_RTC_WEBRTC_LIBRARY names it (`make webrtc`)
 #
 # and `cmake --install` puts the libraries, another_rtc.h, another_rtc.pc and the
 # libdatachannel they link into the prefix (`make install PREFIX=...`).
 cmake_minimum_required(VERSION 3.21)
 # The version is the ABI's: ANOTHER_RTC_ABI_MAJOR.ANOTHER_RTC_ABI_MINOR.<patch>.
-project(another_rtc VERSION 1.1.0 LANGUAGES C)
+project(another_rtc VERSION 1.2.0 LANGUAGES C)
 
 set(ANOTHER_RTC_RTCMA_LIBRARY "" CACHE FILEPATH "rtc-ma's librtcma.a")
 set(ANOTHER_RTC_RTCMA_TESTNULL_LIBRARY "" CACHE FILEPATH
@@ -50,8 +57,10 @@ set(_another_rtc_includes
   ${PROJECT_SOURCE_DIR}/rtc-mv/include)
 set(_another_rtc_sys Threads::Threads ${CMAKE_DL_LIBS} m)
 
-# another_rtc.c once, position-independent, for both libraries.
-add_library(another_rtc_obj OBJECT src/another_rtc.c)
+# another_rtc.c once, position-independent, for both libraries, with
+# common.c: the part of another_rtc.h the libwebrtc implementation (webrtc/)
+# links too (src/common.h).
+add_library(another_rtc_obj OBJECT src/another_rtc.c src/common.c)
 target_include_directories(another_rtc_obj PRIVATE ${_another_rtc_includes})
 target_link_libraries(another_rtc_obj PRIVATE LibDataChannel::LibDataChannel)
 target_compile_definitions(another_rtc_obj PRIVATE ANOTHER_RTC_BUILDING)
@@ -111,9 +120,21 @@ install(DIRECTORY ${_ldc_dir}/ DESTINATION lib
 
 if(ANOTHER_RTC_BUILD_TESTS)
   enable_testing()
+  # The libwebrtc implementation of the same header is built by its own
+  # project (webrtc/, `make webrtc`); given by path, the tests that hold both
+  # implementations to the header run against it too, under the same names
+  # with _webrtc appended. It has no soname: it is linked by its file name.
+  set(ANOTHER_RTC_WEBRTC_LIBRARY "" CACHE FILEPATH
+    "libanother_rtc_webrtc.so, to run the contract tests against it as well")
+  if(ANOTHER_RTC_WEBRTC_LIBRARY)
+    add_library(another_rtc_webrtc SHARED IMPORTED)
+    set_target_properties(another_rtc_webrtc PROPERTIES
+      IMPORTED_LOCATION ${ANOTHER_RTC_WEBRTC_LIBRARY} IMPORTED_NO_SONAME TRUE)
+  endif()
+
   if(ANOTHER_RTC_RTCMA_TESTNULL_LIBRARY)
     # another_rtc.c compiled again with its test seams, on rtc-ma's null backend.
-    add_executable(test_another_rtc tests/test_another_rtc.c src/another_rtc.c)
+    add_executable(test_another_rtc tests/test_another_rtc.c src/another_rtc.c src/common.c)
     target_include_directories(test_another_rtc PRIVATE ${_another_rtc_includes})
     target_compile_definitions(test_another_rtc PRIVATE ANOTHER_RTC_TESTING)
     target_compile_options(test_another_rtc PRIVATE -UNDEBUG)
@@ -122,14 +143,46 @@ if(ANOTHER_RTC_BUILD_TESTS)
       LibDataChannel::LibDataChannel ${_another_rtc_sys})
     add_test(NAME test_another_rtc COMMAND test_another_rtc)
     set_tests_properties(test_another_rtc PROPERTIES TIMEOUT 300)
+
+    # The contract over libdatachannel: the library's own objects, on
+    # rtc-ma's null backend so the audio runs where there is no sound card.
+    add_executable(test_contract tests/test_contract.c $<TARGET_OBJECTS:another_rtc_obj>)
+    target_include_directories(test_contract PRIVATE ${_another_rtc_includes})
+    target_link_libraries(test_contract PRIVATE
+      ${ANOTHER_RTC_RTCMA_TESTNULL_LIBRARY} ${ANOTHER_RTC_RTCMV_LIBRARY} ${ANOTHER_RTC_OPUS_LIBRARY} ${ANOTHER_RTC_VPX_LIBRARY}
+      LibDataChannel::LibDataChannel ${_another_rtc_sys})
+    add_test(NAME test_contract COMMAND test_contract)
+    set_tests_properties(test_contract PROPERTIES TIMEOUT 300)
   endif()
-  add_executable(test_another_rtc_shared tests/test_another_rtc_shared.c)
-  target_include_directories(test_another_rtc_shared PRIVATE ${PROJECT_SOURCE_DIR}/include)
-  target_compile_options(test_another_rtc_shared PRIVATE -UNDEBUG)
-  target_link_libraries(test_another_rtc_shared PRIVATE another_rtc)
-  # Beside libanother_rtc.so in the build tree, also when a tree is built with its
-  # install RPATH (the coverage build).
-  set_target_properties(test_another_rtc_shared PROPERTIES INSTALL_RPATH "\$ORIGIN")
-  add_test(NAME test_another_rtc_shared COMMAND test_another_rtc_shared)
-  set_tests_properties(test_another_rtc_shared PROPERTIES TIMEOUT 60)
+  if(TARGET another_rtc_webrtc)
+    # The contract over libwebrtc, with its hooks (webrtc/src/test_hooks.h);
+    # rtc-mv only for its frame stream reader. Its devices are libwebrtc's
+    # dummy audio module and the synthetic camera ("test").
+    add_executable(test_contract_webrtc tests/test_contract.c)
+    target_include_directories(test_contract_webrtc PRIVATE ${_another_rtc_includes} ${PROJECT_SOURCE_DIR}/webrtc/src)
+    target_compile_definitions(test_contract_webrtc PRIVATE TEST_WEBRTC_HOOKS)
+    target_link_libraries(test_contract_webrtc PRIVATE
+      another_rtc_webrtc ${ANOTHER_RTC_RTCMV_LIBRARY} ${ANOTHER_RTC_VPX_LIBRARY} ${_another_rtc_sys})
+    add_test(NAME test_contract_webrtc COMMAND test_contract_webrtc)
+    set_tests_properties(test_contract_webrtc PROPERTIES TIMEOUT 300
+      ENVIRONMENT ANOTHER_RTC_WEBRTC_DUMMY_AUDIO=1)
+  endif()
+
+  # The shared library through the header alone, once per implementation.
+  foreach(_impl another_rtc another_rtc_webrtc)
+    if(NOT TARGET ${_impl})
+      continue()
+    endif()
+    string(REPLACE another_rtc "" _suffix ${_impl})   # "" or "_webrtc"
+    set(_t test_another_rtc_shared${_suffix})
+    add_executable(${_t} tests/test_another_rtc_shared.c)
+    target_include_directories(${_t} PRIVATE ${PROJECT_SOURCE_DIR}/include)
+    target_compile_options(${_t} PRIVATE -UNDEBUG)
+    target_link_libraries(${_t} PRIVATE ${_impl})
+    # Beside libanother_rtc.so in the build tree, also when a tree is built with its
+    # install RPATH (the coverage build).
+    set_target_properties(${_t} PROPERTIES INSTALL_RPATH "\$ORIGIN")
+    add_test(NAME ${_t} COMMAND ${_t})
+    set_tests_properties(${_t} PROPERTIES TIMEOUT 60 ENVIRONMENT ANOTHER_RTC_WEBRTC_DUMMY_AUDIO=1)
+  endforeach()
 endif()

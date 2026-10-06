@@ -2,11 +2,11 @@
  *
  * The m-lines, payload types and SSRC announcements, the pre-added tracks for
  * a multi-line offer, the device fallback, the data-channel pacing and the
- * teardown order are those of the Tcl adapter this was ported from
- * (libtacky's media_another_rtc.tcl, which binds the same engines through
- * their Tcl extensions); what that adapter got from Tcl's event loop --
- * libdatachannel's callbacks arriving on one thread, `after idle` -- is the
- * queue below.
+ * teardown order are those of the host-side adapter this was ported from,
+ * which bound the same engines from a scripting language; what that adapter
+ * got from its host's event loop -- libdatachannel's callbacks arriving on
+ * one thread, an idle callback -- is the backend's queue, common.c's arq,
+ * which the libwebrtc implementation of another_rtc.h shares (common.h).
  *
  * Threads. libdatachannel calls back on its own threads. Those callbacks
  * only copy what they were given into an item and append it to the
@@ -44,13 +44,13 @@
 
 #define _GNU_SOURCE
 #include "another_rtc.h"
+#include "common.h"
 
 #include <rtc/rtc.h>
 #include "rtcma.h"
 #include "rtcmv.h"
 
 #include <ctype.h>
-#include <errno.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdatomic.h>
@@ -58,10 +58,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#ifndef _WIN32
-#include <fcntl.h>
-#include <unistd.h>
-#endif
 
 /* The m-line labels this backend builds its tracks with; they double as the
  * mid a caller sees on its own tracks. */
@@ -78,24 +74,8 @@
 /* Test seams (ANOTHER_RTC_TESTING, the test build only)                      */
 /* ------------------------------------------------------------------ */
 
+/* The seams themselves (another_rtc_test_alloc_fail, FAULT) are in common.h. */
 #ifdef ANOTHER_RTC_TESTING
-/* another_rtc_test_alloc_fail = n > 0: the n-th allocation from now fails.
- * another_rtc_test_faults: ANOTHER_RTC_TEST_F_* bits, each call it names fails. */
-ANOTHER_RTC_API _Atomic int another_rtc_test_alloc_fail;
-ANOTHER_RTC_API _Atomic unsigned another_rtc_test_faults;
-#define F_PIPE        (1u << 0)
-#define F_THREAD      (1u << 1)
-#define F_CREATE_DC   (1u << 2)
-#define F_ENUM_AUDIO  (1u << 3)
-#define F_ENUM_CAMS   (1u << 4)
-#define F_SENDER_NEW  (1u << 5)
-#define F_RECV_NEW    (1u << 6)
-#define F_RECV_ATTACH (1u << 7)
-#define F_START       (1u << 8)
-#define F_ADD_TRACK   (1u << 9)
-#define F_NO_DEVICE   (1u << 10)
-#define F_EVENT_OOM   (1u << 11)
-#define FAULT(f) ((atomic_load(&another_rtc_test_faults) & (f)) != 0)
 static void *xmalloc(size_t n)
 {
     int k = atomic_load(&another_rtc_test_alloc_fail);
@@ -103,7 +83,6 @@ static void *xmalloc(size_t n)
     return malloc(n);
 }
 #else
-#define FAULT(f) 0
 #define xmalloc malloc
 #endif
 
@@ -123,89 +102,6 @@ static char *xstrdup(const char *s)
 }
 
 static int empty(const char *s) { return !s || !*s; }
-
-/* ------------------------------------------------------------------ */
-/* Names                                                                */
-/* ------------------------------------------------------------------ */
-
-#define NAME(arr, v) (((unsigned)(v) < sizeof(arr) / sizeof(arr[0])) ? arr[(unsigned)(v)] : NULL)
-
-uint32_t another_rtc_abi_version(void) { return ANOTHER_RTC_ABI_VERSION; }
-
-const char *another_rtc_strerror(int status)
-{
-    static const char *const s[] = {
-        "ok", "invalid argument", "closed", "not supported by this backend",
-        "out of memory", "already exists", "not now", "ABI version mismatch",
-        "the engine refused"
-    };
-    return (status <= 0 && -status < (int)(sizeof(s) / sizeof(s[0]))) ? s[-status] : "unknown status";
-}
-
-const char *another_rtc_media_kind_name(another_rtc_media_kind k)
-{
-    static const char *const n[] = { NULL, "audio", "video" };
-    return NAME(n, k);
-}
-const char *another_rtc_direction_name(another_rtc_direction d)
-{
-    static const char *const n[] = { "sendrecv", "sendonly", "recvonly", "inactive" };
-    return NAME(n, d);
-}
-const char *another_rtc_device_kind_name(another_rtc_device_kind k)
-{
-    static const char *const n[] = { NULL, "capture", "playback", "camera" };
-    return NAME(n, k);
-}
-const char *another_rtc_connection_state_name(another_rtc_connection_state s)
-{
-    static const char *const n[] = { "new", "connecting", "connected", "disconnected", "failed", "closed" };
-    return NAME(n, s);
-}
-const char *another_rtc_gathering_state_name(another_rtc_gathering_state s)
-{
-    static const char *const n[] = { "new", "inprogress", "complete" };
-    return NAME(n, s);
-}
-const char *another_rtc_signaling_state_name(another_rtc_signaling_state s)
-{
-    static const char *const n[] = { "stable", "have-local-offer", "have-remote-offer",
-                                     "have-local-pranswer", "have-remote-pranswer" };
-    return NAME(n, s);
-}
-const char *another_rtc_video_direction_name(another_rtc_video_direction d)
-{
-    static const char *const n[] = { NULL, "incoming", "preview" };
-    return NAME(n, d);
-}
-const char *another_rtc_channel_kind_name(another_rtc_channel_kind k)
-{
-    static const char *const n[] = { NULL, "stream", "host" };
-    return NAME(n, k);
-}
-const char *another_rtc_data_state_name(another_rtc_data_state s)
-{
-    static const char *const n[] = { NULL, "open", "closed" };
-    return NAME(n, s);
-}
-const char *another_rtc_event_type_name(another_rtc_event_type t)
-{
-    static const char *const n[] = { NULL, "localDescription", "iceCandidate", "gatheringState",
-        "connectionState", "track", "videoChannel", "deviceFallback", "error",
-        "dataChannel", "dataMessage", "dataLow", "deviceLost" };
-    return NAME(n, t);
-}
-const char *another_rtc_capability_name(another_rtc_cap flag)
-{
-    static const char *const n[ANOTHER_RTC_CAP_COUNT] = { "audioDevices", "audioVolume", "cameras",
-        "videoDevice", "videoChannel", "autoAnswer", "sdpSanitize", "trickleIce",
-        "sharedCapture", "dataChannel", "audioCalls", "videoCalls", "iceRestart", "preview" };
-    unsigned f = (unsigned)flag;
-    if (f == 0 || (f & (f - 1)) != 0) return NULL;
-    for (int i = 0; i < ANOTHER_RTC_CAP_COUNT; i++)
-        if (f == 1u << i) return n[i];
-    return NULL;
-}
 
 /* ------------------------------------------------------------------ */
 /* Logging (process-wide, as the engines' loggers are)                  */
@@ -325,41 +221,28 @@ struct another_rtc_backend {
     another_rtc_config    cfg;
     char           *frame_dir;     /* "" for the default */
     pthread_mutex_t lock;          /* ops and items -> events */
-    pthread_mutex_t deliver;       /* held while the callback runs */
-    pthread_mutex_t qlock;
-    pthread_cond_t  qcond;
-    item           *qhead, *qtail;
-    uint64_t        qseq;
-    int             wake;
-    int             pipe_r, pipe_w;
-    pthread_t       thread;
-    int             thread_on;
-    int             stop;
-    _Atomic int     polling;
-    _Atomic int     dispatching;
-    pthread_t       dispatcher;
+    arq             q;             /* items, from any thread (common.c) */
     another_rtc_pc       *pcs;
     size_t          live;
     uint64_t        rng;
 };
 
 /* ------------------------------------------------------------------ */
-/* Items and the queue                                                  */
+/* Items                                                                */
 /* ------------------------------------------------------------------ */
 
 enum {
     IT_EVENT = 0,        /* built by an op: ev[0] is ready */
     IT_LOCAL_DESC, IT_CANDIDATE, IT_GATHERING, IT_STATE, IT_SIGNALING, IT_TRACK,
     IT_DATA_CHANNEL, IT_DC_OPEN, IT_DC_CLOSED, IT_DC_ERROR, IT_DC_AVAILABLE, IT_DC_LOW,
-    IT_MAYBE_LOW,        /* `after idle`: is the buffer still low? */
+    IT_MAYBE_LOW,        /* once the queue is next taken: is the buffer still low? */
     IT_AUDIO_STOPPED     /* rtc-ma: a side's device stopped by itself (ival: the kind) */
 };
 
 #define ITEM_STRS 8
 
 struct item {
-    item       *next;
-    uint64_t    seq;
+    arq_node    n;       /* first: the queue's link */
     int         kind;
     another_rtc_pc   *pc;
     int         id;      /* the track or data channel it is about */
@@ -392,71 +275,6 @@ static const char *item_str(item *it, const char *s)
     if (!d) { it->oom = 1; return ""; }
     it->str[it->nstr++] = d;
     return d;
-}
-
-static void wake_fd(another_rtc_backend *b)
-{
-#ifndef _WIN32
-    if (b->pipe_w >= 0) {
-        char c = 1;
-        ssize_t r = write(b->pipe_w, &c, 1);
-        (void)r;   /* full: it is readable already */
-    }
-#else
-    (void)b;
-#endif
-}
-
-static void drain_fd(another_rtc_backend *b)
-{
-#ifndef _WIN32
-    char buf[64];
-    if (b->pipe_r >= 0)
-        while (read(b->pipe_r, buf, sizeof(buf)) > 0) {}
-#else
-    (void)b;
-#endif
-}
-
-static void q_push(another_rtc_backend *b, item *it)
-{
-    pthread_mutex_lock(&b->qlock);
-    it->seq = ++b->qseq;
-    it->next = NULL;
-    if (b->qtail) b->qtail->next = it; else b->qhead = it;
-    b->qtail = it;
-    if (it == b->qhead) wake_fd(b);
-    pthread_cond_signal(&b->qcond);
-    pthread_mutex_unlock(&b->qlock);
-}
-
-static uint64_t q_mark(another_rtc_backend *b)
-{
-    pthread_mutex_lock(&b->qlock);
-    uint64_t s = b->qseq;
-    pthread_mutex_unlock(&b->qlock);
-    return s;
-}
-
-/* Put `list` before the first queued item newer than `mark`: the events an
- * op makes after a libdatachannel call go before what that call queued (a
- * synchronous report comes before the asynchronous ones it caused). */
-static void q_insert(another_rtc_backend *b, uint64_t mark, item *list)
-{
-    if (!list) return;
-    item *last = list;
-    while (last->next) last = last->next;
-    pthread_mutex_lock(&b->qlock);
-    item **at = &b->qhead;
-    item *prev = NULL;
-    while (*at && (*at)->seq <= mark) { prev = *at; at = &(*at)->next; }
-    for (item *i = list; i; i = i->next) i->seq = mark;
-    last->next = *at;
-    if (!*at) b->qtail = last;
-    *at = list;
-    if (!prev) wake_fd(b);
-    pthread_cond_signal(&b->qcond);
-    pthread_mutex_unlock(&b->qlock);
 }
 
 /* ------------------------------------------------------------------ */
@@ -513,7 +331,7 @@ static void raw_push(void *ptr, int kind, int id, int ival, const char *s1, cons
     for (size_t i = 0; i < g_reg_n; i++) {
         if (g_reg[i].tag == (uintptr_t)ptr) {
             it->pc = g_reg[i].pc;
-            q_push(it->pc->b, it);
+            arq_push(&it->pc->b->q, &it->n);
             it = NULL;
             break;
         }
@@ -620,9 +438,9 @@ ANOTHER_RTC_API void another_rtc_test_dc_error(another_rtc_pc *pc, const char *r
 ANOTHER_RTC_API size_t another_rtc_test_queued_bytes(another_rtc_backend *b)
 {
     size_t n = 0;
-    pthread_mutex_lock(&b->qlock);
-    for (item *it = b->qhead; it; it = it->next) n += it->size;
-    pthread_mutex_unlock(&b->qlock);
+    pthread_mutex_lock(&b->q.lock);
+    for (arq_node *i = b->q.head; i; i = i->next) n += ((item *)i)->size;
+    pthread_mutex_unlock(&b->q.lock);
     return n;
 }
 
@@ -660,9 +478,9 @@ static item *ev_new(another_rtc_pc *pc, another_rtc_event_type type)
     return it;
 }
 
-/* Queue it, or with `list` keep it for q_insert. One that could not be
+/* Queue it, or with `list` keep it for arq_insert. One that could not be
  * made whole is dropped and said in the log. */
-static void ev_queue(item *it, item **list)
+static void ev_queue(item *it, arq_node **list)
 {
     if (!it) { flog(ANOTHER_RTC_LOG_ERROR, "out of memory: an event is lost"); return; }
     if (it->oom) {
@@ -672,11 +490,11 @@ static void ev_queue(item *it, item **list)
         return;
     }
     if (list) {
-        it->next = NULL;
+        it->n.next = NULL;
         while (*list) list = &(*list)->next;
-        *list = it;
+        *list = &it->n;
     } else {
-        q_push(it->pc->b, it);
+        arq_push(&it->pc->b->q, &it->n);
     }
 }
 
@@ -1042,13 +860,17 @@ static void dc_open_events(another_rtc_pc *pc, item *it)
     it->nev = 2;
 }
 
-/* The peer's channel. Whichever arrives is the channel; a second one while
- * ours is not closed is closed (one channel is the contract), one after
- * ours closed replaces it (the next transfer's). */
+/* The peer's channel. One channel is the contract: one that arrives after
+ * ours closed replaces it (the next transfer's), and a glare -- both sides
+ * opened one -- keeps the lower SCTP stream id on both sides, the other
+ * dropped quietly, as the libwebrtc implementation does (IncomingWins).
+ * Closing one channel each, as this did, reset both streams and left none.
+ * Ours with no stream yet loses, as there. */
 static void tr_data_channel(another_rtc_pc *pc, item *it)
 {
     int dc = it->id;
-    if (pc->dc >= 0 && !rtcIsClosed(pc->dc)) {
+    int ours = pc->dc >= 0 && !rtcIsClosed(pc->dc) ? rtcGetDataChannelStream(pc->dc) : -1;
+    if (ours >= 0 && ours < rtcGetDataChannelStream(dc)) {
         dc_destroy(dc);
         return;
     }
@@ -1203,15 +1025,12 @@ static void translate(another_rtc_backend *b, item *it)
 static int deliver(another_rtc_backend *b, item *it)
 {
     int n = 0;
-    pthread_mutex_lock(&b->deliver);
-    b->dispatcher = pthread_self();
-    atomic_store(&b->dispatching, 1);
+    arq_deliver_begin(&b->q);
     for (int i = 0; i < it->nev && !atomic_load(&it->pc->closed); i++) {
         b->cfg.on_event(b->cfg.user, &it->ev[i]);
         n++;
     }
-    atomic_store(&b->dispatching, 0);
-    pthread_mutex_unlock(&b->deliver);
+    arq_deliver_end(&b->q);
     return n;
 }
 
@@ -1229,7 +1048,7 @@ static void dc_pull_later(another_rtc_pc *pc, int dc)
     it->kind = IT_DC_AVAILABLE;
     it->pc = pc;
     it->id = dc;
-    q_push(pc->b, it);
+    arq_push(&pc->b->q, &it->n);
 }
 
 /* The next message of channel `dc`, the pc's, out of libdatachannel as a
@@ -1296,12 +1115,13 @@ static int dc_deliver_pulled(another_rtc_backend *b, another_rtc_pc *pc, int dc,
  * are pulled where libdatachannel said they wait, after it opened, and all
  * of them before its close: what the peer sent before closing arrives
  * before the close. */
-static int dispatch(another_rtc_backend *b, item *list)
+static int dispatch(void *owner, arq_node *list)
 {
+    another_rtc_backend *b = owner;
     int n = 0;
     while (list) {
-        item *it = list;
-        list = it->next;
+        item *it = (item *)list;
+        list = list->next;
         if (it->kind == IT_DC_CLOSED) n += dc_deliver_pulled(b, it->pc, it->id, 0);
         pthread_mutex_lock(&b->lock);
         translate(b, it);
@@ -1314,47 +1134,6 @@ static int dispatch(another_rtc_backend *b, item *list)
     return n;
 }
 
-static int on_dispatcher(another_rtc_backend *b)
-{
-    return atomic_load(&b->dispatching) && pthread_equal(b->dispatcher, pthread_self());
-}
-
-/* Take what is queued, waiting up to timeout_ms (< 0: for ever) for it. */
-static item *q_take(another_rtc_backend *b, int timeout_ms)
-{
-    pthread_mutex_lock(&b->qlock);
-    if (timeout_ms < 0) {
-        while (!b->qhead && !b->wake && !b->stop) pthread_cond_wait(&b->qcond, &b->qlock);
-    } else if (timeout_ms > 0) {
-        struct timespec dl;
-        clock_gettime(CLOCK_MONOTONIC, &dl);
-        dl.tv_sec += timeout_ms / 1000;
-        dl.tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
-        if (dl.tv_nsec >= 1000000000L) { dl.tv_sec++; dl.tv_nsec -= 1000000000L; }
-        while (!b->qhead && !b->wake)
-            if (pthread_cond_timedwait(&b->qcond, &b->qlock, &dl) == ETIMEDOUT) break;
-    }
-    item *list = b->qhead;
-    b->qhead = b->qtail = NULL;
-    b->wake = 0;
-    drain_fd(b);
-    pthread_mutex_unlock(&b->qlock);
-    return list;
-}
-
-static void *event_thread(void *arg)
-{
-    another_rtc_backend *b = arg;
-    for (;;) {
-        item *list = q_take(b, -1);
-        dispatch(b, list);
-        pthread_mutex_lock(&b->qlock);
-        int stop = b->stop;
-        pthread_mutex_unlock(&b->qlock);
-        if (stop) return NULL;
-    }
-}
-
 /* ------------------------------------------------------------------ */
 /* The backend                                                          */
 /* ------------------------------------------------------------------ */
@@ -1364,22 +1143,18 @@ static uint32_t caps_of(const another_rtc_backend *b)
     uint32_t c = ANOTHER_RTC_CAP_AUDIO_DEVICES | ANOTHER_RTC_CAP_AUDIO_VOLUME | ANOTHER_RTC_CAP_CAMERAS |
                  ANOTHER_RTC_CAP_VIDEO_DEVICE | ANOTHER_RTC_CAP_VIDEO_CHANNEL | ANOTHER_RTC_CAP_AUTO_ANSWER |
                  ANOTHER_RTC_CAP_TRICKLE_ICE | ANOTHER_RTC_CAP_DATA_CHANNEL | ANOTHER_RTC_CAP_AUDIO_CALLS |
-                 ANOTHER_RTC_CAP_VIDEO_CALLS;
+                 ANOTHER_RTC_CAP_VIDEO_CALLS | ANOTHER_RTC_CAP_DATA_BACKPRESSURE;
     if (!(b->cfg.flags & ANOTHER_RTC_FLAG_SANITIZE_SDP)) c |= ANOTHER_RTC_CAP_SDP_SANITIZE;
     return c;
 }
 
 int another_rtc_open(const another_rtc_config *config, another_rtc_backend **out)
 {
-    if (out) *out = NULL;
-    if (!config || !out || !config->on_event) return ANOTHER_RTC_E_INVALID;
-    if ((config->abi >> 16) != ANOTHER_RTC_ABI_MAJOR || (config->abi & 0xffffu) > ANOTHER_RTC_ABI_MINOR)
-        return ANOTHER_RTC_E_VERSION;
-    if (config->flags & ~(ANOTHER_RTC_FLAG_EVENT_THREAD | ANOTHER_RTC_FLAG_SANITIZE_SDP)) return ANOTHER_RTC_E_INVALID;
+    int rc = ar_open_check(config, out);
+    if (rc != ANOTHER_RTC_OK) return rc;
     another_rtc_backend *b = xcalloc(sizeof(*b));
     if (!b) return ANOTHER_RTC_E_NOMEM;
     b->cfg = *config;
-    b->pipe_r = b->pipe_w = -1;
     if (!(b->frame_dir = xstrdup(config->frame_dir))) { free(b); return ANOTHER_RTC_E_NOMEM; }
     b->cfg.frame_dir = b->frame_dir;
     struct timespec ts;
@@ -1387,32 +1162,12 @@ int another_rtc_open(const another_rtc_config *config, another_rtc_backend **out
     b->rng = ((uint64_t)ts.tv_sec << 32) ^ (uint64_t)ts.tv_nsec ^ (uint64_t)(uintptr_t)b;
     if (!b->rng) b->rng = 0x9e3779b97f4a7c15ull;
     pthread_mutex_init(&b->lock, NULL);
-    pthread_mutex_init(&b->deliver, NULL);
-    pthread_mutex_init(&b->qlock, NULL);
-    pthread_condattr_t ca;
-    pthread_condattr_init(&ca);
-    pthread_condattr_setclock(&ca, CLOCK_MONOTONIC);
-    pthread_cond_init(&b->qcond, &ca);
-    pthread_condattr_destroy(&ca);
-    int rc = ANOTHER_RTC_OK;
-#ifndef _WIN32
-    if (!(config->flags & ANOTHER_RTC_FLAG_EVENT_THREAD)) {
-        int fds[2];
-        if (FAULT(F_PIPE) || pipe(fds) != 0) { rc = ANOTHER_RTC_E_FAILURE; goto fail; }
-        for (int i = 0; i < 2; i++) {
-            fcntl(fds[i], F_SETFL, fcntl(fds[i], F_GETFL) | O_NONBLOCK);
-            fcntl(fds[i], F_SETFD, FD_CLOEXEC);
-        }
-        b->pipe_r = fds[0];
-        b->pipe_w = fds[1];
-    }
-#endif
-    if (config->flags & ANOTHER_RTC_FLAG_EVENT_THREAD) {
-        if (FAULT(F_THREAD) || pthread_create(&b->thread, NULL, event_thread, b) != 0) {
-            rc = ANOTHER_RTC_E_FAILURE;
-            goto fail;
-        }
-        b->thread_on = 1;
+    rc = arq_init(&b->q, (config->flags & ANOTHER_RTC_FLAG_EVENT_THREAD) != 0, dispatch, b);
+    if (rc != ANOTHER_RTC_OK) {
+        pthread_mutex_destroy(&b->lock);
+        free(b->frame_dir);
+        free(b);
+        return rc;
     }
     pthread_mutex_lock(&g_log_lock);
     int apply = config->on_log || !g_ldc_logger;
@@ -1428,14 +1183,6 @@ int another_rtc_open(const another_rtc_config *config, another_rtc_backend **out
     if (apply) apply_log_level(level, sink);
     *out = b;
     return ANOTHER_RTC_OK;
-fail:
-    pthread_mutex_destroy(&b->lock);
-    pthread_mutex_destroy(&b->deliver);
-    pthread_mutex_destroy(&b->qlock);
-    pthread_cond_destroy(&b->qcond);
-    free(b->frame_dir);
-    free(b);
-    return rc;
 }
 
 static void pc_teardown(another_rtc_pc *pc);
@@ -1443,33 +1190,22 @@ static void pc_teardown(another_rtc_pc *pc);
 int another_rtc_close(another_rtc_backend *b)
 {
     if (!b) return ANOTHER_RTC_OK;
-    if (on_dispatcher(b) || atomic_load(&b->polling)) return ANOTHER_RTC_E_STATE;
-    if (b->thread_on) {
-        pthread_mutex_lock(&b->qlock);
-        b->stop = 1;
-        pthread_cond_signal(&b->qcond);
-        pthread_mutex_unlock(&b->qlock);
-        pthread_join(b->thread, NULL);
-    }
-    pthread_mutex_lock(&b->deliver);
+    if (arq_stop(&b->q) != ANOTHER_RTC_OK) return ANOTHER_RTC_E_STATE;
+    pthread_mutex_lock(&b->q.deliver);
     pthread_mutex_lock(&b->lock);
     for (another_rtc_pc *pc = b->pcs; pc; pc = pc->next)
         if (!atomic_load(&pc->closed)) pc_teardown(pc);
     pthread_mutex_unlock(&b->lock);
-    pthread_mutex_unlock(&b->deliver);
+    pthread_mutex_unlock(&b->q.deliver);
     /* Nothing can queue now: every tag is out of the registry. */
-    item *it = b->qhead;
-    while (it) { item *n = it->next; item_free(it); it = n; }
+    arq_node *left = arq_destroy(&b->q);
+    while (left) { item *it = (item *)left; left = left->next; item_free(it); }
     while (b->pcs) {
         another_rtc_pc *pc = b->pcs;
         b->pcs = pc->next;
         free(pc->id);
         free(pc);
     }
-#ifndef _WIN32
-    if (b->pipe_r >= 0) close(b->pipe_r);
-    if (b->pipe_w >= 0) close(b->pipe_w);
-#endif
     pthread_mutex_lock(&g_log_lock);
     int owner = g_log_owner == b;
     if (owner) {
@@ -1481,39 +1217,13 @@ int another_rtc_close(another_rtc_backend *b)
     pthread_mutex_unlock(&g_log_lock);
     if (owner) apply_log_level(ANOTHER_RTC_LOG_NONE, 0);
     pthread_mutex_destroy(&b->lock);
-    pthread_mutex_destroy(&b->deliver);
-    pthread_mutex_destroy(&b->qlock);
-    pthread_cond_destroy(&b->qcond);
     free(b->frame_dir);
     free(b);
     return ANOTHER_RTC_OK;
 }
 
-int another_rtc_poll(another_rtc_backend *b, int timeout_ms)
-{
-    if (!b) return ANOTHER_RTC_E_INVALID;
-    if (b->thread_on || on_dispatcher(b)) return ANOTHER_RTC_E_STATE;
-    if (atomic_exchange(&b->polling, 1)) return ANOTHER_RTC_E_STATE;
-    int n = dispatch(b, q_take(b, timeout_ms));
-    atomic_store(&b->polling, 0);
-    return n;
-}
-
-int another_rtc_poll_fd(another_rtc_backend *b)
-{
-    return b ? b->pipe_r : -1;
-}
-
-int another_rtc_wakeup(another_rtc_backend *b)
-{
-    if (!b) return ANOTHER_RTC_E_INVALID;
-    pthread_mutex_lock(&b->qlock);
-    b->wake = 1;
-    wake_fd(b);
-    pthread_cond_signal(&b->qcond);
-    pthread_mutex_unlock(&b->qlock);
-    return ANOTHER_RTC_OK;
-}
+/* another_rtc_poll, _poll_fd and _wakeup are common.c's, over this. */
+arq *ar_queue(another_rtc_backend *b) { return &b->q; }
 
 int another_rtc_set_log_level(another_rtc_backend *b, another_rtc_log_level level)
 {
@@ -1580,14 +1290,12 @@ int another_rtc_status_get(another_rtc_backend *b, another_rtc_status *out, size
     s.name = "another-rtc";
     s.capabilities = caps_of(b);
     s.peers = b->live;
-    s.event_thread = b->thread_on;
+    s.event_thread = b->q.thread_on;
     s.frame_dir = b->frame_dir;
     pthread_mutex_unlock(&b->lock);
     memcpy(out, &s, size < sizeof(s) ? size : sizeof(s));
     return ANOTHER_RTC_OK;
 }
-
-void another_rtc_free(void *p) { free(p); }
 
 /* ------------------------------------------------------------------ */
 /* Peer connections                                                     */
@@ -1744,12 +1452,12 @@ int another_rtc_close_peer(another_rtc_pc *pc)
 {
     if (!pc) return ANOTHER_RTC_E_INVALID;
     another_rtc_backend *b = pc->b;
-    int mine = on_dispatcher(b);
-    if (!mine) pthread_mutex_lock(&b->deliver);
+    int mine = arq_on_dispatcher(&b->q);
+    if (!mine) pthread_mutex_lock(&b->q.deliver);
     pthread_mutex_lock(&b->lock);
     if (!atomic_load(&pc->closed)) pc_teardown(pc);
     pthread_mutex_unlock(&b->lock);
-    if (!mine) pthread_mutex_unlock(&b->deliver);
+    if (!mine) pthread_mutex_unlock(&b->q.deliver);
     return ANOTHER_RTC_OK;
 }
 
@@ -1819,11 +1527,11 @@ int another_rtc_set_local_description(another_rtc_pc *pc, const char *sdp, const
  * announces nothing it did not create, so the tracks are returned as
  * events for after. A single-line offer is libdatachannel's alone: both
  * sides then have one line, and the shortcut applies. */
-static item *pre_add_tracks(another_rtc_pc *pc, const char *sdp)
+static arq_node *pre_add_tracks(another_rtc_pc *pc, const char *sdp)
 {
     size_t n = 0;
     int oom = 0;
-    item *added = NULL;
+    arq_node *added = NULL;
     section *s = offer_sections(sdp, &n, &oom);
     if (oom) {
         emit_error(pc, "setRemoteDescription", "out of memory: no tracks of ours on the offer",
@@ -1864,18 +1572,18 @@ int another_rtc_set_remote_description(another_rtc_pc *pc, const char *sdp, cons
 {
     if (!sdp || !valid_type(type, 1)) return ANOTHER_RTC_E_INVALID;
     PC_ENTER(pc);
-    item *added = strcmp(type, "offer") == 0 ? pre_add_tracks(pc, sdp) : NULL;
-    uint64_t mark = q_mark(b);
+    arq_node *added = strcmp(type, "offer") == 0 ? pre_add_tracks(pc, sdp) : NULL;
+    uint64_t mark = arq_mark(&b->q);
     ldc_clear();
     int rc = rtcSetRemoteDescription(pc->pc, sdp, type);
     if (rc < 0) {
         /* The type goes with it: rejecting an offer and rejecting an answer
          * mean very different things to a caller. */
         emit_error(pc, "setRemoteDescription", ldc_reason(rc), 1, ANOTHER_RTC_DEVICE_NONE, type);
-        while (added) { item *n = added->next; item_free(added); added = n; }
+        while (added) { item *it = (item *)added; added = added->next; item_free(it); }
         PC_LEAVE(ANOTHER_RTC_OK);
     }
-    q_insert(b, mark, added);
+    arq_insert(&b->q, mark, added);
     PC_LEAVE(ANOTHER_RTC_OK);
 }
 
@@ -1945,7 +1653,7 @@ int another_rtc_send_data(another_rtc_pc *pc, const void *bytes, size_t size)
             it->kind = IT_MAYBE_LOW;
             it->pc = pc;
             pc->low_pending = 1;
-            q_push(b, it);
+            arq_push(&b->q, &it->n);
         }
     }
     PC_LEAVE(ANOTHER_RTC_OK);

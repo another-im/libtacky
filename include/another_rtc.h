@@ -2,12 +2,12 @@
  * calling application, as one C11 header. libanother_rtc (this repository:
  * libdatachannel for ICE, DTLS-SRTP and SCTP, rtc-ma for audio devices, Opus
  * and the jitter buffer, rtc-mv for the camera, VP8 and frame streams)
- * implements it; so does libtacky's libwebrtc backend, so a host links either
- * and calls the same functions. What one backend cannot do answers
- * ANOTHER_RTC_E_UNSUPPORTED and its capability bit is 0. The header was
- * written as the C form of libtacky's media backend contract
- * (lib/tackymedia/media.tcl), which is where its event and operation names
- * come from; nothing in it needs Tcl or libtacky.
+ * implements it; so does libanother_rtc_webrtc (webrtc/, over libwebrtc), so
+ * a host links either and calls the same functions. What one backend cannot
+ * do answers ANOTHER_RTC_E_UNSUPPORTED and its capability bit is 0. The
+ * header is the C form of the backend contract a host's media layer speaks
+ * to its WebRTC engine, which is where its event and operation names come
+ * from; nothing in it assumes a particular host or language.
  *
  * Shape is RTCPeerConnection's: peer connections, tracks, local/remote
  * descriptions, candidates, state. The caller names the peer connections it
@@ -81,12 +81,19 @@
  *     The data channel of a data pc opened (another_rtc_send_data may be called)
  *     or closed.
  *   dataMessage       bytes, size
- *     One message, as sent. Messages wait in libdatachannel until they are
- *     delivered (at most 64 per channel per another_rtc_poll round): a
- *     host that does not poll fills that queue, and SCTP's flow control
- *     then holds the peer back (its buffered amount grows) instead of the
- *     backend's memory growing. What the peer sent before it closed the
- *     channel is delivered before dataChannel closed.
+ *     One message, as sent. How a backend holds what the host has not
+ *     polled yet is ANOTHER_RTC_CAP_DATA_BACKPRESSURE:
+ *     1 (libanother_rtc): messages wait in the engine until they are
+ *       delivered (at most 64 per channel per another_rtc_poll round); a
+ *       host that does not poll fills the engine's queue, and SCTP's flow
+ *       control then holds the peer back (its buffered amount grows).
+ *       Nothing is lost however slowly the host polls.
+ *     0 (libanother_rtc_webrtc: libwebrtc pushes every message as it
+ *       arrives): the backend queues them, up to 16 MiB not yet delivered;
+ *       past that the channel is closed with `error op dataChannel fatal 1`,
+ *       so such a host must poll at the pace of the wire.
+ *     Either way what the peer sent before it closed the channel is
+ *     delivered before dataChannel closed.
  *   dataLow
  *     The send buffer fell below ANOTHER_RTC_DATA_LOW (64 KiB); once right after
  *     open too. Pacing is the caller's: at most ANOTHER_RTC_DATA_WINDOW bytes
@@ -126,6 +133,7 @@
  *   1.1  deviceLost (ANOTHER_RTC_EV_DEVICE_LOST, another_rtc_event.u.device_lost);
  *        another_rtc_stats.audio_capture and audio_playback say whether the
  *        side runs, not only whether it is open
+ *   1.2  ANOTHER_RTC_CAP_DATA_BACKPRESSURE (see dataMessage)
  */
 
 #ifndef ANOTHER_RTC_H
@@ -151,7 +159,7 @@ extern "C" {
 /* ------------------------------------------------------------------ */
 
 #define ANOTHER_RTC_ABI_MAJOR 1
-#define ANOTHER_RTC_ABI_MINOR 1
+#define ANOTHER_RTC_ABI_MINOR 2
 #define ANOTHER_RTC_ABI_VERSION ((uint32_t)((ANOTHER_RTC_ABI_MAJOR << 16) | ANOTHER_RTC_ABI_MINOR))
 
 /* The ABI the library implements: (major << 16) | minor. */
@@ -250,10 +258,14 @@ typedef enum {
     ANOTHER_RTC_CAP_VIDEO_CALLS    = 1u << 11, /* and a video one */
     ANOTHER_RTC_CAP_ICE_RESTART    = 1u << 12, /* a pc that is up takes a second remote offer with
                                             new ICE credentials and answers it */
-    ANOTHER_RTC_CAP_PREVIEW        = 1u << 13  /* another_rtc_open_preview works (comes with
+    ANOTHER_RTC_CAP_PREVIEW        = 1u << 13, /* another_rtc_open_preview works (comes with
                                             SHARED_CAPTURE: one camera for all) */
+    ANOTHER_RTC_CAP_DATA_BACKPRESSURE = 1u << 14 /* ABI 1.2: incoming data-channel messages
+                                            wait in the engine and the peer is held back
+                                            by flow control; nothing is lost however
+                                            slowly the host polls (see dataMessage) */
 } another_rtc_cap;
-#define ANOTHER_RTC_CAP_COUNT 14
+#define ANOTHER_RTC_CAP_COUNT 15
 
 /* The name of one flag ("audioDevices", ...), NULL if it is not one. */
 ANOTHER_RTC_API const char *another_rtc_capability_name(another_rtc_cap flag);
@@ -339,8 +351,7 @@ typedef void (*another_rtc_log_fn)(void *user, another_rtc_log_level level, cons
 /* Strip a=extmap, a=extmap-allow-mixed and a=rtcp-fb:<pt> transport-cc from
  * every localDescription before it is delivered (what rtc-ma and rtc-mv
  * cannot honour), so the caller need not: ANOTHER_RTC_CAP_SDP_SANITIZE then
- * answers 0. Without it the SDP is libdatachannel's and the flag answers 1,
- * as media_another_rtc.tcl's does. */
+ * answers 0. Without it the SDP is libdatachannel's and the flag answers 1. */
 #define ANOTHER_RTC_FLAG_SANITIZE_SDP 0x2u
 
 typedef struct another_rtc_config {
@@ -388,9 +399,9 @@ ANOTHER_RTC_API int another_rtc_set_log_level(another_rtc_backend *b, another_rt
 /* The ANOTHER_RTC_CAP_* bits this backend declares, and one of them: 1 or 0, ANOTHER_RTC_E_INVALID for a value that is not one flag.
  * another-rtc: AUDIO_DEVICES AUDIO_VOLUME CAMERAS VIDEO_DEVICE VIDEO_CHANNEL
  * AUTO_ANSWER SDP_SANITIZE (unless ANOTHER_RTC_FLAG_SANITIZE_SDP) TRICKLE_ICE
- * DATA_CHANNEL AUDIO_CALLS VIDEO_CALLS; not SHARED_CAPTURE (a camera per
- * pc), ICE_RESTART (libdatachannel has none), PREVIEW (needs the shared
- * camera). */
+ * DATA_CHANNEL AUDIO_CALLS VIDEO_CALLS DATA_BACKPRESSURE; not SHARED_CAPTURE
+ * (a camera per pc), ICE_RESTART (libdatachannel has none), PREVIEW (needs
+ * the shared camera). */
 ANOTHER_RTC_API int another_rtc_capabilities(another_rtc_backend *b, uint32_t *flags);
 ANOTHER_RTC_API int another_rtc_capability(another_rtc_backend *b, another_rtc_cap flag);
 
@@ -512,11 +523,14 @@ ANOTHER_RTC_API int another_rtc_add_remote_candidate(another_rtc_pc *pc, const c
  * initiator's, before its offer: libdatachannel negotiates by itself and the
  * offer arrives as localDescription). A second call is a no-op while the
  * channel is not closed; a closed one is replaced (the next transfer's). The
- * responder's channel arrives as dataChannel open; a second channel from the
- * peer while ours is not closed is closed, one after ours closed replaces
- * it. ANOTHER_RTC_E_STATE for an ANSWERER pc. A failure is
- * `error op openDataChannel fatal 1`; a channel error later
- * `error op dataChannel fatal 1`. */
+ * responder's channel arrives as dataChannel open. When both sides open one
+ * (glare), each side keeps the channel with the lower SCTP stream id and
+ * drops the other quietly (no event of it), so both agree without a word
+ * between them; the one kept is reported as dataChannel open with its
+ * label, which may be the peer's and may follow an open of our own. A peer's
+ * channel that arrives after ours closed replaces it. ANOTHER_RTC_E_STATE for
+ * an ANSWERER pc. A failure is `error op openDataChannel fatal 1`; a channel
+ * error later `error op dataChannel fatal 1`. */
 ANOTHER_RTC_API int another_rtc_open_data_channel(another_rtc_pc *pc, const char *label);
 
 /* One message, in order (sendData). ANOTHER_RTC_E_STATE without a data channel;

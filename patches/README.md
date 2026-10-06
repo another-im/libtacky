@@ -9,6 +9,8 @@ removed here once the pinned version carries the fix.
 | patch | upstream | status |
 |---|---|---|
 | `libressl-dtls-no-query-mtu.patch` | LibreSSL (OpenBSD `src/lib/libssl/d1_lib.c`) | **not reported yet** as of 2026-10-05; still present in OpenBSD `d1_lib.c` r1.70 (2026-09-21). The report below is ready to send. |
+| `libdatachannel-ipv6-ice-url.patch` | libdatachannel (`src/configuration.cpp`, `parse_url`) | **not reported yet** as of 2026-10-07; still in v0.24.6. Upstream-worthy as it stands: the IPv6 branch of `IceServer::IceServer` is dead code without it. The report below is ready to send. |
+| `libdatachannel-dcep-open-once.patch` | libdatachannel (`src/impl/datachannel.cpp`, `OutgoingDataChannel::open`) | **not reported yet** as of 2026-10-07; still in v0.24.6. Upstream-worthy: a channel created as the SCTP transport connects sends its DCEP OPEN twice and the peer closes it (found by `test_contract`'s glare section, the side that opens on "connected"). The patch's header is the report. |
 | ~~`libdatachannel-dtls-bio-lock.patch`~~ | libdatachannel | fixed upstream in 0.24.4 ("fix: OpenSSL DTLS input BIO synchronization"); removed 2026-10-05 with the bump to 0.24.6 |
 | ~~`libdatachannel-export-media-api.patch`~~ | libdatachannel | fixed upstream in 0.24.4 ("Export remaining C-API symbols for the Windows DLL"); removed 2026-10-05 |
 
@@ -78,9 +80,43 @@ Thanks for looking,
 
 ---
 
+## The libdatachannel report
+
+Open at <https://github.com/paullouisageneau/libdatachannel/issues> (or as a
+pull request with the patch's hunk). The text:
+
+---
+
+Title: IceServer refuses URLs with an IPv6 literal host ("stun:[2001:db8::1]:3478")
+
+`rtc::IceServer(const string &url)` throws "Invalid ICE server port in URL"
+for an ICE server given by an IPv6 address, e.g. `stun:[2001:db8::1]:3478`
+or `turn:user:pass@[2001:db8::1]:3478?transport=udp` (RFC 7064/7065 URIs
+take an RFC 3986 IP-literal there). `parse_url` in `src/configuration.cpp`
+matches the host as `[^:/?#]*`, which stops at the first colon inside the
+brackets, so the port group gets `2001:db8::1]:3478` and `std::stoul`
+fails. The constructor already strips the brackets of an IPv6 literal, but
+that branch cannot be reached.
+
+Letting the host group take a bracketed literal fixes it without moving
+any group index:
+
+    (([[][^]/?#]*[]]|[^:/?#]*)(:([^/?#]*))?)
+
+(bracket expressions for `[` and `]`, because libstdc++'s
+`std::regex::extended` rejects `\[`). With it the five URLs of our test
+(IPv4 and IPv6, STUN and TURN, percent-encoded credentials, `turns:` with a
+host name) parse as before or now parse, and `foo://bar` is still refused
+by the scheme check. Tested against v0.24.6.
+
+---
+
 ## When upstream takes it
 
-Bump the LibreSSL pin (`LIBRESSL_VER`, `LIBRESSL_SHA256` in the Makefile) to
-the release that carries the fix, delete `libressl-dtls-no-query-mtu.patch`
-(the Makefile's glob then applies nothing), and move its row above into the
-struck-through part of the table with the version.
+For LibreSSL: bump the pin (`LIBRESSL_VER`, `LIBRESSL_SHA256` in the
+Makefile) to the release that carries the fix, delete
+`libressl-dtls-no-query-mtu.patch` (the Makefile's glob then applies
+nothing), and move its row above into the struck-through part of the table
+with the version. For libdatachannel: move the submodule
+(`third_party/libdatachannel`) to that release, delete
+the libdatachannel patch it carries, and strike its row through the same way.
