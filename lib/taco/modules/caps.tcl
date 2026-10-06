@@ -8,6 +8,13 @@ if 0 {
     Responds to disco#info queries. Processes incoming presence <c/> elements,
     queries and validates remote caps, caches in SQLite.
 
+    Peers' caps are asked at most -max-queries (4) at a time; up to
+    -max-queued (256) more wait, a roster contact's, a known room's and our
+    own resources' before a stranger's, and past that the newcomer is
+    dropped (asked again when a later presence names it). The cache keeps
+    MaxCached (500) vers, evicting the least recently used, and remembers
+    up to MaxMissing (4096) vers found absent so a repeat costs no lookup.
+
     Usage:
         Instantiated by Client, not directly.
         $client caps cNode          - get <c/> element dict for inclusion in presence
@@ -43,15 +50,35 @@ snit::type taco_caps {
     variable cachedQueryNode ""
     variable cachedVer ""
 
-    # ver hashes with a disco#info query in flight
+    # ver hashes with a disco#info query in flight, ver -> the JID asked
     variable Resolving -array {}
 
-    # The most verification strings kept; past it the cache starts over.  A
-    # roster sees tens; only a peer minting feature sets reaches this.
+    # ver hashes waiting for a free slot, ver -> {node jid} to ask, oldest
+    # first: Wanted for one a contact, a room we know or our own account
+    # named, Strangers for the rest. A ver is in at most one of these and
+    # Resolving.
+    variable Wanted {}
+    variable Strangers {}
+
+    # The most verification strings kept; past it the least recently used
+    # go. A roster sees tens; only a peer minting feature sets reaches this.
     typevariable MaxCached 500
+
+    # The most verification strings remembered as not stored, so a presence
+    # naming one again costs no lookup; past it the oldest is forgotten.
+    typevariable MaxMissing 4096
 
     option -client -readonly yes
     option -node -default "https://tacky.example"
+
+    # How many disco#info queries for peers' caps may be in flight at once,
+    # how many more may wait for a slot, and how long one waits for its
+    # answer (ms) before the slot goes to the next. A transport can present
+    # thousands of resources at login, each with a ver of its own; without
+    # a bound each was asked at once.
+    option -max-queries -default 4
+    option -max-queued -default 256
+    option -query-timeout -default 20000
 
     constructor args {
         $self configurelist $args
@@ -129,6 +156,12 @@ snit::type taco_caps {
     }
 
     method OnDisconnect {args} {
+        # What waits was named by the session's presences, which go with
+        # it; the next session's presences queue what is still unknown.
+        # Queries in flight end on their own (an answer or the iq timeout)
+        # and free their slots then.
+        set Wanted {}
+        set Strangers {}
         set ServerQuery ""
         if {[llength $ServerFeatures] == 0 && [llength $ServerIdentities] == 0} return
         set ServerFeatures {}
@@ -665,25 +698,106 @@ snit::type taco_caps {
         # every presence, the answer never matching.
         if {$hash ne "sha-1"} return
 
+        # Nothing is cached until the first reply lands, so without this a
+        # roomful of occupants running one client asks each of them.
+        if {[info exists Resolving($ver)] || [dict exists $Wanted $ver]} return
+
         # Check cache
         if {[$self Cached $ver] ne ""} return
 
-        # Nothing is cached until the first reply lands, so without this a
-        # roomful of occupants running one client asks each of them.
-        if {[info exists Resolving($ver)]} return
-        set Resolving($ver) 1
+        $self Enqueue $ver $node $from
+    }
 
-        # Query the entity for its disco#info
-        set queryNode "$node#$ver"
+    # Whether a presence from $from is worth asking before a stranger's:
+    # our own resources, an occupant of a room we know, a roster contact.
+    # In memory but for the roster, one row by its key.
+    method IsWanted {from} {
+        if {![jid valid $from]} { return 0 }
+        set bare [jid norm [jid bare $from]]
+        if {[jid matches-bare $bare [$client cget -jid]]} { return 1 }
+        if {[catch {$client muc IsKnown $bare} known] == 0 && $known} { return 1 }
+        if {[catch {$client roster subscription -jid $bare} sub] == 0 && $sub ne ""} { return 1 }
+        return 0
+    }
+
+    # Ask for $ver now when a slot is free, or queue it. The queue holds
+    # -max-queued vers between both lists. When it is full the newcomer is
+    # what goes: a stranger's ver is dropped, and a wanted one takes the
+    # place of the newest stranger's, or is dropped when there is none. The
+    # oldest are kept since a flood's later presences say no more than its
+    # earlier ones, and dropping the newest leaves the order of what was
+    # already queued alone. A dropped ver is forgotten outright: the next
+    # presence naming it queues it again.
+    method Enqueue {ver node from} {
+        set query [list $node $from]
+        if {[array size Resolving] < $options(-max-queries)
+                && [dict size $Wanted] == 0 && [dict size $Strangers] == 0} {
+            $self Ask $ver $query
+            return
+        }
+        set wanted [$self IsWanted $from]
+        if {[dict exists $Strangers $ver]} {
+            # A contact names a ver a stranger queued: it moves up, and is
+            # asked of the contact.
+            if {!$wanted} return
+            dict unset Strangers $ver
+            dict set Wanted $ver $query
+            return
+        }
+        if {[dict size $Wanted] + [dict size $Strangers] >= $options(-max-queued)} {
+            if {!$wanted || [dict size $Strangers] == 0} {
+                jlog debug "caps: queue full, $ver from $from not asked"
+                return
+            }
+            set Strangers [dict remove $Strangers [lindex [dict keys $Strangers] end]]
+        }
+        if {$wanted} {
+            dict set Wanted $ver $query
+        } else {
+            dict set Strangers $ver $query
+        }
+    }
+
+    # Fill the free slots from the queue, wanted vers first.
+    method Pump {} {
+        while {[array size Resolving] < $options(-max-queries)} {
+            if {[dict size $Wanted]} {
+                set q Wanted
+            } elseif {[dict size $Strangers]} {
+                set q Strangers
+            } else {
+                return
+            }
+            dict for {ver query} [set $q] break
+            dict unset $q $ver
+            if {[info exists Known($ver)]} continue
+            $self Ask $ver $query
+        }
+    }
+
+    method Ask {ver query} {
+        lassign $query node from
+        set Resolving($ver) $from
         $client iq request \
             -to $from \
+            -timeout $options(-query-timeout) \
             -payload [j query -ns http://jabber.org/protocol/disco#info \
-                          -node $queryNode] \
+                          -node "$node#$ver"] \
             -command [mymethod OnDiscoInfoResult $ver $from]
     }
 
+    # An answer, an error or the iq module's timeout: each frees the slot
+    # and the next queued ver is asked.
     method OnDiscoInfoResult {expectedVer from stanza} {
         unset -nocomplain Resolving($expectedVer)
+        try {
+            $self TakeDiscoInfo $expectedVer $from $stanza
+        } finally {
+            $self Pump
+        }
+    }
+
+    method TakeDiscoInfo {expectedVer from stanza} {
         set type_ [xsearch $stanza -get @type]
         if {$type_ eq "error"} return
 
@@ -713,38 +827,89 @@ snit::type taco_caps {
                 type [xsearch $identityNode -get @type]
         }]
 
-        $self MakeRoom
-        [$client store] commit [list [::tacky::storage::op_module_put_text \
-            [$client account_id] caps $expectedVer \
-            [dict create node $node identities $theirIdentities features $featuresStr]]]
+        $self Store $expectedVer [dict create node $node \
+            identities $theirIdentities features $featuresStr \
+            stored [clock milliseconds]]
 
         $client bus publish <CapsResolved> -jid $from
     }
 
     # The cached disco#info for a verification string, as a dict
-    # {node identities features}, or "" when never resolved. A pure cache in
-    # the account's module state, keyed by ver. A row read once is kept in
-    # memory: a hash names its disco#info for good, and the chat list asks
-    # for every online resource each time it builds an entry.
+    # {node identities features stored}, or "" when never resolved. A pure
+    # cache in the account's module state, keyed by ver. A row read once
+    # is kept in memory: a hash names its disco#info for good, and the chat
+    # list asks for every online resource each time it builds an entry. A
+    # ver found missing is remembered too (Missing), until it is stored or
+    # MaxMissing newer misses push it out, so a presence flood naming
+    # unknown vers again and again costs one lookup each.
     variable Known -array {}
+    variable Missing {}
 
-    # A cache past MaxCached rows is emptied: every row is re-asked the next
-    # time a presence names it, which is all a cache owes.
-    method MakeRoom {} {
-        set rows [[$client store] module_prefix [$client account_id] caps]
-        if {[llength $rows] / 2 < $MaxCached} return
-        set ops {}
-        foreach {key value} $rows {
-            lappend ops [::tacky::storage::op_module_delete [$client account_id] caps $key]
+    # The stored vers, least recently used first, once Store has needed
+    # them: read once from the store, ordered by when each was stored (a
+    # row from before `stored` was kept counts as oldest), and kept here
+    # after. Only Store writes the caps rows, so this is all of them.
+    variable Order {}
+    variable OrderLoaded 0
+
+    method LoadOrder {} {
+        set rows {}
+        foreach {key value} [[$client store] module_prefix [$client account_id] caps] {
+            set value [encoding convertfrom utf-8 $value]
+            set stamp 0
+            if {[catch {dict get $value stored} stamp] || ![string is wide -strict $stamp]} {
+                set stamp 0
+            }
+            lappend rows [list $stamp $key $value]
         }
+        set Order {}
+        foreach row [lsort -index 0 -integer [lsort -index 1 $rows]] {
+            lassign $row _ key value
+            dict set Order $key 1
+            set Known($key) $value
+        }
+        set OrderLoaded 1
+    }
+
+    # Store a resolved ver, evicting the least recently used past
+    # MaxCached, in one commit.
+    method Store {ver row} {
+        if {!$OrderLoaded} { $self LoadOrder }
+        dict unset Order $ver
+        set ops {}
+        while {[dict size $Order] > 0 && [dict size $Order] >= $MaxCached} {
+            dict for {old _} $Order break
+            dict unset Order $old
+            unset -nocomplain Known($old)
+            lappend ops [::tacky::storage::op_module_delete [$client account_id] caps $old]
+        }
+        lappend ops [::tacky::storage::op_module_put_text \
+            [$client account_id] caps $ver $row]
         [$client store] commit $ops
-        array unset Known
+        dict set Order $ver 1
+        set Known($ver) $row
+        dict unset Missing $ver
     }
 
     method Cached {ver} {
-        if {[info exists Known($ver)]} { return $Known($ver) }
+        if {[info exists Known($ver)]} {
+            if {$OrderLoaded && [dict exists $Order $ver]} {
+                dict unset Order $ver
+                dict set Order $ver 1
+            }
+            return $Known($ver)
+        }
+        if {[dict exists $Missing $ver]} { return "" }
         set row [[$client store] module_get_text [$client account_id] caps $ver]
-        if {$row ne ""} { set Known($ver) $row }
+        if {$row ne ""} {
+            set Known($ver) $row
+        } else {
+            if {[dict size $Missing] >= $MaxMissing} {
+                dict for {old _} $Missing break
+                dict unset Missing $old
+            }
+            dict set Missing $ver 1
+        }
         return $row
     }
 }

@@ -351,7 +351,7 @@ test caps-non-sha1-ver-is-not-asked {a ver under a hash this client cannot check
     c.conn get_written
 } -result {}
 
-test caps-cache-is-bounded {past MaxCached verification strings the cache starts over rather than growing} {*}$caps_common -body {
+test caps-cache-is-bounded {past MaxCached verification strings the oldest are evicted rather than the cache growing} {*}$caps_common -body {
     set ::taco_caps::MaxCached 3
     try {
         foreach i {1 2 3 4 5} {
@@ -776,3 +776,216 @@ test caps-time-through-the-wire {a caps/time frame reaches the account's caps, t
             [dict get $reply utc] [regexp {"offset_ms":-?\d+[,\}]} $ok] \
             [lindex [::json::json2dict $bad] 2]
     } -result {peer@example.com/x urn:xmpp:time +05:30 2006-12-19T17:58:35Z 1 {The entity did not say its time (service-unavailable)}}
+
+# -- a presence flood: queries bounded, misses remembered, oldest evicted ------
+
+# A disco#info naming client X$i, and the ver it hashes to.
+proc caps_flood_query {i} {
+    j query -ns http://jabber.org/protocol/disco#info {
+        j identity -category client -type pc -name X$i
+    }
+}
+# (As text: the hash comes back a byte array, which SQLite would take for a
+# BLOB key.)
+proc caps_flood_ver {i} { string trimright "[taco_caps::HashDiscoQuery [caps_flood_query $i]] " }
+
+# Present client X$i from $from.
+proc caps_flood_presence {i {from ""}} {
+    if {$from eq ""} { set from peer$i@example.com/x }
+    c.conn feed [j presence -from $from {
+        j c -ns http://jabber.org/protocol/caps -hash sha-1 \
+            -node http://example.com -ver [caps_flood_ver $i]
+    }]
+}
+
+# The caps queries written so far (disco#info with a node), oldest first,
+# as {to ver id}.
+proc caps_flood_asked {} {
+    set out {}
+    foreach s [c.conn get_written] {
+        if {[dict get $s tag] ne "iq"} continue
+        set node [xsearch $s query -ns http://jabber.org/protocol/disco#info -get @node]
+        if {$node eq ""} continue
+        lappend out [list [xsearch $s -get @to] [lindex [split $node #] end] [xsearch $s -get @id]]
+    }
+    return $out
+}
+
+# Answer the query asked for client X$i, with its disco#info or an error.
+proc caps_flood_answer {i {type result}} {
+    set ver [caps_flood_ver $i]
+    foreach a [caps_flood_asked] {
+        lassign $a to v id
+        if {$v ne $ver} continue
+        if {$type eq "result"} {
+            c.conn feed [j iq -type result -from $to -id $id { j #as-is [caps_flood_query $i] }]
+        } else {
+            c.conn feed [j iq -type error -from $to -id $id {
+                j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+        }
+        return
+    }
+    error "client X$i was not asked"
+}
+
+# Count the caps rows read from the store by key, as a stubbed lookup
+# would: every module_get_text of the caps module through the store.
+proc caps_count_lookups {script} {
+    set ::capsLookups 0
+    set store [c store]
+    set cb [list apply {{cmd op} {
+        if {[lindex $cmd 1] eq "module_get_text" && [lindex $cmd 3] eq "caps"} {
+            incr ::capsLookups
+        }
+    }}]
+    trace add execution $store enter $cb
+    try {
+        uplevel 1 $script
+    } finally {
+        trace remove execution $store enter $cb
+    }
+    return $::capsLookups
+}
+
+test caps-flood-asks-at-most-max-queries {a hundred presences with a hundred unknown vers ask four at once, the first four, and queue the rest} {*}$caps_common -body {
+    c.conn clear
+    for {set i 1} {$i <= 100} {incr i} { caps_flood_presence $i }
+    set asked [caps_flood_asked]
+    list [c.caps cget -max-queries] [llength $asked] \
+        [expr {[lmap a $asked { lindex $a 1 }] eq [lmap i {1 2 3 4} { caps_flood_ver $i }]}]
+} -result {4 4 1}
+
+test caps-flood-an-answer-releases-the-next {a result, an error and a timeout each free their slot for the oldest queued ver, one at a time} {*}$caps_common -body {
+    # No session, so a request is on the offline clock; both are short.
+    c.caps configure -query-timeout 50
+    c iq configure -offline-timeout 50
+    c.conn clear
+    for {set i 1} {$i <= 10} {incr i} { caps_flood_presence $i }
+    set out [llength [caps_flood_asked]]
+    caps_flood_answer 1
+    lappend out [llength [caps_flood_asked]] [expr {[lindex [caps_flood_asked] end 1] eq [caps_flood_ver 5]}]
+    caps_flood_answer 2 error
+    lappend out [llength [caps_flood_asked]] [expr {[lindex [caps_flood_asked] end 1] eq [caps_flood_ver 6]}]
+    # 3, 4, 5 and 6 time out; 7 to 10 take their slots, and nothing is left.
+    after 200 { set ::capsWaited 1 }
+    vwait ::capsWaited
+    lappend out [llength [caps_flood_asked]] [expr {[c.caps discoFor [caps_flood_ver 1]] ne ""}]
+} -result {4 5 1 6 1 10 1}
+
+test caps-flood-queue-is-bounded {past -max-queued waiting vers a stranger's newest are dropped, and a dropped ver presented again is asked} {*}$caps_common -body {
+    c.caps configure -max-queued 10
+    c.conn clear
+    for {set i 1} {$i <= 100} {incr i} { caps_flood_presence $i }
+    # Answer everything as it is asked: 4 in flight and 10 queued are all
+    # that were kept, in the order they came.
+    set n 0
+    while {$n < [llength [caps_flood_asked]]} {
+        set ver [lindex [caps_flood_asked] $n 1]
+        for {set i 1} {[caps_flood_ver $i] ne $ver} {incr i} {}
+        caps_flood_answer $i
+        incr n
+    }
+    set kept [llength [caps_flood_asked]]
+    set inOrder [expr {[lmap a [caps_flood_asked] { lindex $a 1 }] eq [lmap i [lrange {1 2 3 4 5 6 7 8 9 10 11 12 13 14} 0 end] { caps_flood_ver $i }]}]
+    caps_flood_presence 50
+    list $kept $inOrder [llength [caps_flood_asked]] [lindex [caps_flood_asked] end 0]
+} -result {14 1 15 peer50@example.com/x}
+
+test caps-flood-contacts-first {a roster contact's ver is asked before strangers queued earlier, takes a full queue's newest stranger's place, and a ver a stranger queued moves up when a contact names it} {*}$caps_common -body {
+    c roster StoreItem [j item -jid friend@example.com -subscription both]
+    c roster StoreItem [j item -jid mate@example.com -subscription to]
+    c.caps configure -max-queued 4
+    c.conn clear
+    for {set i 1} {$i <= 8} {incr i} { caps_flood_presence $i }
+    # In flight 1-4, queued 5-8 (full). The contact's 20 displaces 8; mate
+    # names 6, queued for a stranger, which moves up behind 20.
+    caps_flood_presence 20 friend@example.com/phone
+    caps_flood_presence 6 mate@example.com/pc
+    foreach i {1 2 3 4} { caps_flood_answer $i error }
+    lmap a [lrange [caps_flood_asked] 4 end] { lindex $a 0 }
+} -result {friend@example.com/phone mate@example.com/pc peer5@example.com/x peer7@example.com/x}
+
+test caps-miss-is-remembered {a ver found missing is not looked up again, and stops being missing once its answer is stored} {*}$caps_common -body {
+    set ver [caps_flood_ver 1]
+    set first [caps_count_lookups { c.caps discoFor $ver }]
+    set again [caps_count_lookups {
+        c.caps discoFor $ver
+        c.caps discoFor $ver
+        c.caps callable peer1@example.com
+    }]
+    c.conn clear
+    caps_flood_presence 1
+    caps_flood_answer 1
+    set after [caps_count_lookups { set d [c.caps discoFor $ver] }]
+    list $first $again $after [dict get $d name]
+} -result {1 0 0 X1}
+
+test caps-flood-repeated-presence-costs-no-lookup {a flood that names the same unknown vers again reads the store once per ver} {*}$caps_common -body {
+    c.caps configure -max-queued 0
+    caps_count_lookups {
+        foreach round {1 2 3} {
+            for {set i 1} {$i <= 20} {incr i} { caps_flood_presence $i }
+        }
+    }
+} -result 20
+
+test caps-flood-cache-holds-the-newest {after a flood with every query answered, the cache holds the newest MaxCached vers, evicted one by one rather than emptied} {*}$caps_common -body {
+    set ::taco_caps::MaxCached 10
+    try {
+        c.conn clear
+        set sizes {}
+        for {set i 1} {$i <= 30} {incr i} { caps_flood_presence $i }
+        for {set i 1} {$i <= 30} {incr i} {
+            caps_flood_answer $i
+            lappend sizes [expr {[llength [[c store] module_prefix [c account_id] caps]] / 2}]
+        }
+        set keys [dict keys [[c store] module_prefix [c account_id] caps]]
+        list [lsort -unique [lrange $sizes 9 end]] \
+            [expr {[lsort $keys] eq [lsort [lmap i {21 22 23 24 25 26 27 28 29 30} { caps_flood_ver $i }]]}] \
+            [c.caps discoFor [caps_flood_ver 20]] [dict get [c.caps discoFor [caps_flood_ver 30]] name]
+    } finally {
+        set ::taco_caps::MaxCached 500
+    }
+} -result {10 1 {} X30}
+
+test caps-cache-evicts-least-recently-used {a ver read since it was stored outlives one stored after it but never read} {*}$caps_common -body {
+    set ::taco_caps::MaxCached 3
+    try {
+        foreach i {1 2 3} {
+            caps_resolve [caps_flood_ver $i] [caps_flood_query $i]
+        }
+        c.caps discoFor [caps_flood_ver 1]
+        caps_resolve [caps_flood_ver 4] [caps_flood_query 4]
+        lmap i {1 2 3 4} { expr {[c.caps discoFor [caps_flood_ver $i]] ne ""} }
+    } finally {
+        set ::taco_caps::MaxCached 500
+    }
+} -result {1 0 1 1}
+
+test caps-cache-order-survives-a-restart {rows stored before the module started are evicted by when they were stored} {*}$caps_common -body {
+    set ::taco_caps::MaxCached 3
+    try {
+        set a [c account_id]
+        set ops {}
+        foreach {i stamp} {1 300 2 100 3 200} {
+            lappend ops [::tacky::storage::op_module_put_text $a caps [caps_flood_ver $i] \
+                [dict create node "" identities {} features "" stored $stamp]]
+        }
+        [c store] commit $ops
+        caps_resolve [caps_flood_ver 4] [caps_flood_query 4]
+        lmap i {1 2 3 4} { expr {[c.caps discoFor [caps_flood_ver $i]] ne ""} }
+    } finally {
+        set ::taco_caps::MaxCached 500
+    }
+} -result {1 0 1 1}
+
+test caps-flood-queue-goes-with-the-session {a disconnect drops what waits; queries in flight still end and nothing queued is asked after} {*}$caps_common -body {
+    c.conn clear
+    for {set i 1} {$i <= 10} {incr i} { caps_flood_presence $i }
+    c.conn fire_disconnect gone
+    foreach i {1 2 3 4} { caps_flood_answer $i }
+    set n [llength [caps_flood_asked]]
+    caps_flood_presence 7
+    list $n [llength [caps_flood_asked]] [dict get [c.caps discoFor [caps_flood_ver 4]] name]
+} -result {4 5 X4}
