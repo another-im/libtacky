@@ -79,6 +79,23 @@ test roster-incoming-subscribe-emits {incoming subscribe emits roster <Subscribe
         list [dict get $_got -jid] [dict get $_got -type]
     } -result {bob@example.com subscribe}
 
+test roster-incoming-subscribe-repeat-said-once {the same subscribe again is the same question: one <Subscribe>, and a new one after deny or with other words} \
+    {*}$roster_common \
+    -body {
+        set ::_got {}
+        tacky listen roster <Subscribe> -type subscribe {apply {{ev} {
+            lappend ::_got [dict get $ev -jid] [dict get $ev -status]
+        }}}
+        for {set i 0} {$i < 3} {incr i} {
+            $_client.conn feed [j presence -type subscribe -from bob@example.com/res]
+        }
+        $_client.conn feed [j presence -type subscribe -from bob@example.com/res { j status -body "it's Bob" }]
+        $_client roster deny -jid bob@example.com
+        $_client.conn feed [j presence -type subscribe -from bob@example.com/res { j status -body "it's Bob" }]
+        $_client.conn feed [j presence -type subscribe -from carol@example.com/res]
+        set ::_got
+    } -result {bob@example.com {} bob@example.com {it's Bob} bob@example.com {it's Bob} carol@example.com {}}
+
 # -- Incoming: subscribed emits event -----------------------------------------
 
 test roster-incoming-subscribed-emits {incoming subscribed emits roster <Subscribe>} \

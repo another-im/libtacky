@@ -42,6 +42,10 @@
 #   -status $text    the <status/> line, or ""
 #   -preauth 0|1     1 when a subscribe carried one of our tokens and was
 #                    approved (and reciprocated) here without asking
+#   A subscribe repeated with the same nick and status inside 60 s is the
+#   same question and is said once (a transport repeats its contacts'
+#   pending requests at every login); approve, deny or any other type from
+#   the JID lets the next one through.
 
 namespace eval ::tacky {}
 # Percent-decoding for the xmpp: URIs invitations and device links travel as
@@ -194,12 +198,26 @@ snit::type taco_roster {
     tackymethod get {args} {
         set results {}
         foreach item [[$self S] roster_items [$self A]] {
-            lappend results [list jid [dict get $item jid] name [dict get $item name] \
-                subscription [dict get $item subscription] ask [dict get $item ask] \
-                approved [dict get $item approved] \
-                groups [lsort [dict get $item groups]]]
+            lappend results [Shape $item]
         }
         return $results
+    }
+
+    # One contact's item in the shape `get` lists it, "" for a stranger:
+    # a lookup by the table's key, for a caller that holds one JID (the
+    # chat list's row on every presence change) and must not walk the
+    # whole roster for it.
+    method itemOf {jid} {
+        set item [[$self S] roster_item [$self A] [jid norm $jid]]
+        if {$item eq ""} { return "" }
+        return [Shape $item]
+    }
+
+    proc Shape {item} {
+        list jid [dict get $item jid] name [dict get $item name] \
+            subscription [dict get $item subscription] ask [dict get $item ask] \
+            approved [dict get $item approved] \
+            groups [lsort [dict get $item groups]]
     }
 
     # The display name of one contact, "" for a stranger or an item that has
@@ -437,6 +455,7 @@ snit::type taco_roster {
 
     method approve {args} {
         set jid [jid norm [dict get $args -jid]]
+        unset -nocomplain AskedAt($jid)
         $client write [j presence -type subscribed -to $jid]
     }
 
@@ -461,6 +480,7 @@ snit::type taco_roster {
 
     method deny {args} {
         set jid [jid norm [dict get $args -jid]]
+        unset -nocomplain AskedAt($jid)
         $client write [j presence -type unsubscribed -to $jid]
     }
 
@@ -496,9 +516,28 @@ snit::type taco_roster {
                 $self subscribe -jid $bare
             }
         }
+        # A subscribe asked again the same way, as a transport repeats
+        # its contacts' pending requests on every login, is the same
+        # question: said once per SubscribeRepeatMs.
+        if {$type_ eq "subscribe" && !$preauth} {
+            set now [clock milliseconds]
+            set sig [list $nick $status]
+            if {[info exists AskedAt($bare)]
+                    && [lindex $AskedAt($bare) 0] eq $sig
+                    && $now - [lindex $AskedAt($bare) 1] < $SubscribeRepeatMs} {
+                return
+            }
+            set AskedAt($bare) [list $sig $now]
+        } else {
+            unset -nocomplain AskedAt($bare)
+        }
         $client emit roster <Subscribe> -jid $bare -type $type_ \
             -nick $nick -status $status -preauth $preauth
     }
+
+    # bare JID -> {{nick status} ms} of the last subscribe said for it.
+    variable AskedAt -array {}
+    typevariable SubscribeRepeatMs 60000
 
     # -- XEP-0379 invitations -----------------------------------------------
 
