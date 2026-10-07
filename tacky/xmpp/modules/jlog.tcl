@@ -1,21 +1,46 @@
 package require snit
+# ::tacky::media::redact: the ICE password, TURN credential and STUN/TURN
+# URL userinfo redaction the media layer applies to the engines' own lines.
+package require tacky::media
 
-# The one redaction of an aesgcm:// URL's key (::tacky::redact::url,
-# tacky/xmpp/client/redact.tcl), for every log line, trace and debug view: the
-# fragment becomes `#<redacted>`, the rest of the URL is kept.
+# What every log line, trace and debug view has blanked before it is
+# written or handed to a sink (an embedder's -logproc as much as the file):
+# an aesgcm:// URL's key (::tacky::redact::url, tacky/xmpp/client/
+# redact.tcl), as `#<redacted>`; a call's ICE password and the ufrag beside
+# it, a TURN password or credential and a STUN/TURN URL's user:pass@, in
+# any of the spellings an SDP (a=ice-pwd:), an XML attribute (pwd='..',
+# password='..'), a JSON key or a dict (password=..) gives them
+# (::tacky::media::redact), as `***`; and the value of every secret option
+# a trace blanks (-password, -secret, -token, -body, ...:
+# ::tacky::redact::secretKeys), as `<redacted>`. A debug line quoting an
+# SDP, a media event or a method's arguments thus writes none of them.
 proc log_redact {text} {
-    ::tacky::redact::url $text
+    set text [::tacky::redact::url $text]
+    set text [::tacky::redact::options $text $::tacky::redact::secretKeys <redacted>]
+    ::tacky::media::redact $text
 }
 
 # The same over a stanza node, for the stanza dumps and the debug tap
-# (debugtap.tcl). Every text and attribute is passed through log_redact,
-# and a node an OMEMO decryption produced (omemo.tcl SynthesisePlain marks
-# it `decrypted`) keeps only its outer attributes and the shape of its
+# (debugtap.tcl), done on the node so every sink gets it at every level:
+# every text and attribute is passed through log_redact; an attribute that
+# names a secret (a Jingle ICE transport's pwd, an XEP-0215 service's
+# password, any credential or secret) is blanked whatever it holds; the
+# text of a <password/> or <secret/> element (XEP-0077 registration and
+# password change, a MUC join's or a bookmark's room password) and the
+# values of a form's private field (log_private_field) are blanked; and a
+# node an OMEMO decryption produced (omemo.tcl SynthesisePlain marks it
+# `decrypted`) keeps only its outer attributes and the shape of its
 # children: their text and attribute values are end-to-end plaintext, the
 # body first of all, and are blanked whatever they hold.
 proc log_redact_node {node} {
     if {[dict exists $node attrs]} {
-        dict set node attrs [dict map {k v} [dict get $node attrs] {log_redact $v}]
+        dict set node attrs [dict map {k v} [dict get $node attrs] {
+            if {[string tolower $k] in {pwd password passwd credential secret}} {
+                string cat {[redacted]}
+            } else {
+                log_redact $v
+            }
+        }]
     }
     foreach k {body tail} {
         if {[dict exists $node $k]} { dict set node $k [log_redact [dict get $node $k]] }
@@ -23,9 +48,18 @@ proc log_redact_node {node} {
     if {[dict exists $node decrypted] && [string is true -strict [dict get $node decrypted]]} {
         return [log_blank_node $node 1]
     }
+    set tag [dict getdef $node tag ""]
+    if {$tag in {password secret}} {
+        return [log_blank_node $node 1]
+    }
+    if {$tag eq "field" && [log_private_field $node]} {
+        dict set node children [lmap c [dict getdef $node children {}] {
+            if {[dict getdef $c tag ""] eq "value"} { log_blank_node $c } else { set c }
+        }]
+    }
     # A XEP-0448 source holds the file's key and iv as elements of their
     # own, base64 beside the https URL, wherever the stanza came from.
-    if {[dict getdef $node tag ""] eq "encrypted" && [dict getdef $node ns ""] eq "urn:xmpp:esfs:0"
+    if {$tag eq "encrypted" && [dict getdef $node ns ""] eq "urn:xmpp:esfs:0"
             && [dict exists $node children]} {
         dict set node children [lmap c [dict get $node children] {
             if {[dict getdef $c tag ""] in {key iv}} { log_blank_node $c } else { set c }
@@ -35,6 +69,22 @@ proc log_redact_node {node} {
         dict set node children [lmap c [dict get $node children] {log_redact_node $c}]
     }
     return $node
+}
+
+# A data form's field that holds a secret: one that says so
+# (text-private), or one whose var names a password, passphrase or secret
+# anywhere in it, or is `pin`, whatever its type -- a room's
+# muc#roomconfig_roomsecret (XEP-0045 10.2) declared text-single, a form's
+# old_password with no type. A boolean so named
+# (muc#roomconfig_passwordprotectedroom) holds no secret. jlog's RedactXml
+# reads the serialised text by the same rule.
+proc log_private_field {node} {
+    set attrs [dict getdef $node attrs {}]
+    set type [dict getdef $attrs type ""]
+    if {$type eq "boolean"} { return 0 }
+    if {$type eq "text-private"} { return 1 }
+    set var [string tolower [dict getdef $attrs var ""]]
+    expr {$var eq "pin" || [regexp {password|passphrase|secret} $var]}
 }
 
 # A decrypted node's text and, below it, its attribute values, as
@@ -111,9 +161,11 @@ snit::type jlog_type {
         set objlevel [$self getLevel $opts(-obj)]
         if {[lsearch $LEVELS $opts(-level)] >= [lsearch $LEVELS $objlevel]} {
             # Redacted here, once for every sink (an embedder's -logproc as
-            # much as the line format): no record leaves with an aesgcm://
-            # URL's key in its text or its stanza, nor with a decrypted
-            # message's content (log_redact, log_redact_node).
+            # much as the line format) and at every level: no record leaves
+            # with an aesgcm:// URL's key, an ICE password, a TURN
+            # credential, a password or a secret option in its text or its
+            # stanza, nor with a decrypted message's content (log_redact,
+            # log_redact_node).
             if {[info exists opts(-text)]} {
                 set opts(-text) [log_redact $opts(-text)]
             }
@@ -455,20 +507,18 @@ snit::type jlog_type {
         return [log_redact $line]
     }
 
-    # Every stanza goes to the debug log as-is, and some carry a secret in
-    # clear: the XEP-0077 password change and registration (<password/>), a
-    # MUC room password, a <secret/> element, and a form's private field (a
-    # registration form's password, a passphrase). Blanked here, on the text
-    # the log keeps, and on what the debug tap shows (debugtap.tcl); the
-    # stream sends the stanza whole. (An aesgcm:// URL's key is blanked
-    # before this, in Log, and in the tap.)
-    # A field is private when it says so (text-private) or when its var
-    # names a password, passphrase or secret anywhere in it, whatever its
-    # type: a room's muc#roomconfig_roomsecret (XEP-0045 10.2) declared
-    # text-single, a form's old_password with no type. A boolean so named
-    # (muc#roomconfig_passwordprotectedroom) holds no secret and is kept.
+    # Some stanzas carry a secret in clear: the XEP-0077 password change
+    # and registration (<password/>), a MUC room password, a <secret/>
+    # element, a form's private field (a registration form's password, a
+    # passphrase), a Jingle transport's pwd and an XEP-0215 service's
+    # password. log_redact_node blanks them on the node, before any sink
+    # (Log) and in the debug tap (debugtap.tcl); this is the same over the
+    # serialised text, a second pass on what the log file keeps and the
+    # tap shows. The stream sends the stanza whole. A field is private by
+    # log_private_field's rule.
     method RedactXml {xml} {
         set xml [regsub -all {<(password|secret)(\s[^>]*)?>[^<]*</\1>} $xml {<\1\2>[redacted]</\1>}]
+        set xml [regsub -all -nocase {(\s(?:pwd|password|passwd|credential|secret)=)('[^']*'|"[^"]*")} $xml {\1'[redacted]'}]
         set out ""
         set re {<field\s[^>]*?(?:var=['"](?:[^'"]*(?:password|passphrase|secret)[^'"]*|pin)['"]|type=['"]text-private['"])[^>]*>.*?</field>}
         while {[regexp -nocase -indices $re $xml m]} {
