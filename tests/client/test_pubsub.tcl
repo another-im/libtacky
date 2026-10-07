@@ -125,6 +125,26 @@ test pubsub-own-only-event-from-another-jid-is-dropped \
         list $claimed $::ps_seen
     } -result {1 {}}
 
+# N1 (the audit of 2026-10-08): a handler that unregisters another node
+# while its part is handled takes that node's filter with it; the later part
+# is skipped, not read from a filter that is gone (which threw and lost the
+# rest of the dispatch).
+test pubsub-handler-gone-with-an-earlier-part-is-skipped \
+    {a node unregistered by an earlier part's handler is skipped, and the dispatch ends normally} \
+    {*}$ps_common -body {
+        c pubsub handler test:a {apply {{stanza} {
+            lappend ::ps_seen test:a
+            c pubsub unhandler test:b
+        }}}
+        set r [catch {c pubsub OnMessage [j message -from alice@example.com {
+            j event -ns $::NS_EVENT {
+                j items -node test:a { j item -id a1 }
+                j items -node test:b { j item -id b1 }
+            }
+        }]} claimed]
+        list $r $claimed $::ps_seen
+    } -result {0 1 test:a}
+
 test pubsub-event-for-an-unhandled-node-is-not-claimed \
     {an event for a node nobody handles is left to the rest of the chain} \
     {*}$ps_common -body {

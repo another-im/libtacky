@@ -322,8 +322,16 @@ snit::type tacky_roster {
     # The answer to `request`: a tokened call hears $command with "" once the
     # roster is stored (or the server said nothing changed), or $onerror
     # with the refusal.
+    #
+    # A fetch that fails (an error, the IQ layer's timeout, a store that
+    # will not take the answer) publishes roster:<Unavailable> on the bus
+    # (bus only: nothing changed for a host to reread): a module waiting for
+    # this session's roster (pubsub's held -contacts events) stops waiting
+    # and judges by the stored one, which is all there is (the audit of
+    # 2026-10-08, S11).
     method OnResult {command onerror stanza} {
         if {[xsearch $stanza -get @type] eq "error"} {
+            $client bus publish roster:<Unavailable>
             if {$onerror ne ""} {
                 set err [stanza_error $stanza]
                 set text [dict get $err text]
@@ -332,7 +340,10 @@ snit::type tacky_roster {
             }
             return
         }
-        $self StoreResult $stanza
+        if {[catch {$self StoreResult $stanza} err opts]} {
+            $client bus publish roster:<Unavailable>
+            return -options $opts $err
+        }
         if {$command ne ""} { {*}$command "" }
     }
 
@@ -528,6 +539,7 @@ snit::type tacky_roster {
                 return
             }
             set AskedAt($bare) [list $sig $now]
+            if {[array size AskedAt] > $AskedMax} { $self PruneAsked $now $bare }
         } else {
             unset -nocomplain AskedAt($bare)
         }
@@ -538,6 +550,30 @@ snit::type tacky_roster {
     # bare JID -> {{nick status} ms} of the last subscribe said for it.
     variable AskedAt -array {}
     typevariable SubscribeRepeatMs 60000
+    # Entries kept before the map is pruned. Subscribes come from any JID,
+    # and an entry used to stay until that JID was answered or wrote again
+    # (the audit of 2026-10-08, S27). Past this many, the ones whose window
+    # has passed go, and if the flood is still inside its window only the
+    # newest half stay: a forgotten one is at worst one repeated question.
+    # 1024 is far past the requests a transport repeats at a login.
+    typevariable AskedMax 1024
+
+    method PruneAsked {now keep} {
+        set kept $AskedAt($keep)
+        foreach jid [array names AskedAt] {
+            if {$now - [lindex $AskedAt($jid) 1] >= $SubscribeRepeatMs} {
+                unset AskedAt($jid)
+            }
+        }
+        if {[array size AskedAt] <= $AskedMax} return
+        set byAge [lsort -integer -decreasing -index 1 \
+            [lmap jid [array names AskedAt] { list $jid [lindex $AskedAt($jid) 1] }]]
+        foreach pair [lrange $byAge [expr {$AskedMax / 2}] end] {
+            unset AskedAt([lindex $pair 0])
+        }
+        # The one just said stays, whatever the order among equal stamps.
+        set AskedAt($keep) $kept
+    }
 
     # -- XEP-0379 invitations -----------------------------------------------
 

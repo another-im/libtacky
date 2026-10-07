@@ -176,6 +176,26 @@ test avatar-metadata-held-for-the-roster-from-a-stranger-is-dropped {a push held
         list [c avatar metadata -jid stranger@example.com] [c.conn get_written]
     } -result {{} {}}
 
+# S11 (the audit of 2026-10-08): a session whose roster fetch fails gets no
+# <Changed> -action clear; the fetch's failure ends the wait instead, and what
+# was held is judged by the stored roster (here a contact a push stored
+# meanwhile), not kept until the disconnect.
+test avatar-metadata-held-for-a-roster-that-fails-is-judged-by-the-store \
+    {when the session's roster fetch fails, a held contact's metadata is judged against the stored roster and taken} \
+    {*}$avatar_common \
+    -body {
+        c avatar visible -jid dave@example.com
+        c.conn clear
+        c.conn feed [avf_metadata_push dave@example.com $::avf_h1]
+        c roster StoreItem [j item -jid dave@example.com -subscription both]
+        set before [c avatar metadata -jid dave@example.com]
+        c roster OnResult "" "" [j iq -type error {
+            j error -type wait { j internal-server-error -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        set req [avf_request urn:xmpp:avatar:data]
+        list $before [dict get [c avatar metadata -jid dave@example.com] hash] [xsearch $req -get @to]
+    } -result [list {} $avf_h1 dave@example.com]
+
 test avatar-data-error-stores-nothing {a refused data fetch stores no bytes and announces nothing} \
     {*}$avatar_common \
     -body {

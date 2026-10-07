@@ -96,6 +96,35 @@ test roster-incoming-subscribe-repeat-said-once {the same subscribe again is the
         set ::_got
     } -result {bob@example.com {} bob@example.com {it's Bob} bob@example.com {it's Bob} carol@example.com {}}
 
+# S27 (the audit of 2026-10-08): the subscribes remembered for the repeat rule
+# are pruned past AskedMax: entries whose window has passed go first, and a
+# flood inside the window keeps only its newest half.
+test roster-asked-memory-is-pruned {the remembered subscribes stay at most AskedMax, expired ones dropped first} \
+    {*}$roster_common \
+    -body {
+        set saved $::tacky_roster::AskedMax
+        set ::tacky_roster::AskedMax 8
+        try {
+            set asked [lindex [$_client roster info vars AskedAt] 0]
+            # Three whose window has passed.
+            foreach who {old1 old2 old3} {
+                $_client.conn feed [j presence -type subscribe -from $who@example.com]
+                set ${asked}($who@example.com) [list {{} {}} 0]
+            }
+            for {set i 0} {$i < 6} {incr i} {
+                $_client.conn feed [j presence -type subscribe -from new$i@example.com]
+            }
+            set afterExpiry [lsort [array names $asked]]
+            for {set i 6} {$i < 20} {incr i} {
+                $_client.conn feed [j presence -type subscribe -from new$i@example.com]
+            }
+            list [expr {"old1@example.com" in $afterExpiry}] [llength $afterExpiry] \
+                [expr {[array size $asked] <= 8}] [info exists ${asked}(new19@example.com)]
+        } finally {
+            set ::tacky_roster::AskedMax $saved
+        }
+    } -result {0 6 1 1}
+
 # -- Incoming: subscribed emits event -----------------------------------------
 
 test roster-incoming-subscribed-emits {incoming subscribed emits roster <Subscribe>} \
