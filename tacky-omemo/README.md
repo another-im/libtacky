@@ -28,6 +28,7 @@ here stores, fetches or trusts anything.
 | `src/ffi.rs`, `include/tacky_omemo.h` | the C ABI: opaque store and session handles, status codes, every result into a caller's buffer |
 | `tests/ffi.rs` | the C ABI called as C would, a whole exchange through it alone, every code provoked, the header compiled with `-Werror` |
 | `tests/interop.rs` | the picomemo oracle (feature `oracle`) |
+| `tests/wipe.rs` | a global allocator that looks through freed memory for the secrets a case watches: what the crate frees holds none |
 | `tests/picomemo/` | picomemo, vendored, and `shim.c`, the sizes of its structs |
 | `tests/fixtures/` | stores, sessions and messages written by the version 1 code, for the upgrade test |
 

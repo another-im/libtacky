@@ -43,13 +43,15 @@ pub fn sign(secret: &Key, message: &[u8], random: &[u8; 64]) -> Signature {
     clamped[0] &= 0xf8;
     clamped[31] &= 0x7f;
     clamped[31] |= 0x40;
-    let a = Scalar::from_bytes_mod_order(*clamped);
+    // The secret scalar and the nonce wipe themselves: dalek's Scalar is
+    // Zeroize but does not wipe on drop.
+    let a = Zeroizing::new(Scalar::from_bytes_mod_order(*clamped));
     let public = EdwardsPoint::mul_base(&a).compress();
 
-    let r = hash_to_scalar(&[&HASH_1_PREFIX, &clamped[..], message, random]);
+    let r = Zeroizing::new(hash_to_scalar(&[&HASH_1_PREFIX, &clamped[..], message, random]));
     let big_r = EdwardsPoint::mul_base(&r).compress();
     let h = hash_to_scalar(&[big_r.as_bytes(), public.as_bytes(), message]);
-    let s = r + h * a;
+    let s = *r + h * *a;
 
     let mut signature = [0; 64];
     signature[..32].copy_from_slice(big_r.as_bytes());

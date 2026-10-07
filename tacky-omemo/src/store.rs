@@ -4,7 +4,7 @@
 //! The host persists what [`Store::to_bytes`] gives it after every change
 //! and never sees a secret otherwise; the bundle is what it publishes.
 
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::protobuf::{self, Value, Writer};
 use crate::{Error, Key, KeyPair, Legacy, Signature, wire, xeddsa};
@@ -18,7 +18,7 @@ pub const PREKEYS: usize = 100;
 pub const MAX_ACCEPTED_BASES: usize = 2000;
 
 /// A one-time pre-key.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Zeroize)]
 pub struct PreKey {
     /// Its id in the bundle, unique for the store's lifetime.
     pub id: u32,
@@ -27,7 +27,7 @@ pub struct PreKey {
 }
 
 /// The signed pre-key: a pre-key the identity vouches for.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Zeroize)]
 pub struct SignedPreKey {
     /// Its id, unique for the store's lifetime.
     pub id: u32,
@@ -48,8 +48,8 @@ pub struct Bundle {
     pub prekeys: Vec<(u32, Key)>,
 }
 
-/// A device's keys.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A device's keys, wiped when dropped (each pair wipes itself too).
+#[derive(Debug, Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 pub struct Store {
     identity: KeyPair,
     signed: SignedPreKey,
@@ -101,6 +101,7 @@ impl Store {
     /// Generate pre-keys until there are [`PREKEYS`]; how many were made.
     pub fn refill_prekeys(&mut self) -> Result<usize, Error> {
         let missing = PREKEYS.saturating_sub(self.prekeys.len());
+        crate::reserve_wiped(&mut self.prekeys, missing);
         for _ in 0..missing {
             let pair = KeyPair::generate()?;
             let id = self.take_id();
@@ -191,28 +192,20 @@ impl Store {
     /// [`Error::Encoding`].
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
         let fields = protobuf::fields(bytes)?;
-        let prekeys = fields
-            .iter()
-            .filter(|(number, _)| *number == 4)
-            .map(|(_, value)| match value {
-                Value::Bytes(message) => {
-                    let fields = protobuf::fields(message)?;
-                    Ok(PreKey { id: id(protobuf::uint(&fields, 1)?)?, pair: KeyPair::from_secret(array(protobuf::bytes(&fields, 2)?)?) })
-                }
-                Value::Varint(_) => Err(Error::Encoding),
-            })
-            .collect::<Result<_, _>>()?;
-        let accepted: Vec<(u32, Key)> = fields
-            .iter()
-            .filter(|(number, _)| *number == 6)
-            .map(|(_, value)| match value {
-                Value::Bytes(message) => {
-                    let fields = protobuf::fields(message)?;
-                    Ok((id(protobuf::uint(&fields, 1)?)?, array(protobuf::bytes(&fields, 2)?)?))
-                }
-                Value::Varint(_) => Err(Error::Encoding),
-            })
-            .collect::<Result<_, _>>()?;
+        let prekeys = crate::read_repeated(&fields, 4, |value| match value {
+            Value::Bytes(message) => {
+                let fields = protobuf::fields(message)?;
+                Ok(PreKey { id: id(protobuf::uint(&fields, 1)?)?, pair: KeyPair::from_secret(array(protobuf::bytes(&fields, 2)?)?) })
+            }
+            Value::Varint(_) => Err(Error::Encoding),
+        })?;
+        let accepted = crate::read_repeated(&fields, 6, |value| match value {
+            Value::Bytes(message) => {
+                let fields = protobuf::fields(message)?;
+                Ok((id(protobuf::uint(&fields, 1)?)?, array(protobuf::bytes(&fields, 2)?)?))
+            }
+            Value::Varint(_) => Err(Error::Encoding),
+        })?;
         if accepted.len() > MAX_ACCEPTED_BASES {
             return Err(Error::Encoding);
         }
@@ -305,9 +298,10 @@ mod tests {
         assert_eq!(store.accepted.len(), 1);
     }
 
-    /// The bytes hold every secret of the device, and wipe themselves.
+    /// The bytes hold every secret of the device, and are of a type that
+    /// wipes itself.
     #[test]
-    fn the_bytes_are_wiped_when_dropped() {
+    fn the_bytes_are_zeroize_on_drop() {
         fn wiped_on_drop<T: zeroize::ZeroizeOnDrop>(_: &T) {}
         let store = Store::generate().unwrap();
         wiped_on_drop(&store.to_bytes());
@@ -388,6 +382,8 @@ mod tests {
         assert!(!debug.contains(&format!("{:?}", store.identity.secret)));
         assert!(!debug.contains(&format!("{:?}", store.signed.pair.secret)));
         assert!(!debug.contains(&format!("{:?}", store.prekeys[0].pair.secret)));
+        // A sealed payload's and an unwrapped key's: session.rs's
+        // debug_hides_key_material.
     }
 
     #[test]

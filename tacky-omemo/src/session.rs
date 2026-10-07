@@ -103,7 +103,7 @@ pub struct PeerBundle {
 }
 
 /// What a wrapped key came with.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Unwrapped {
     /// The key material the sender wrapped: empty for our heartbeats, not
     /// for every client's (picomemo's are 32 zero bytes); a heartbeat is
@@ -112,6 +112,13 @@ pub struct Unwrapped {
     /// The one-time pre-key of ours a pre-key message used and consumed,
     /// for the host to refill the bundle.
     pub used_prekey: Option<u32>,
+}
+
+/// The key material stays out of every debug print: its length is shown.
+impl std::fmt::Debug for Unwrapped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Unwrapped").field("key_material_len", &self.key_material.len()).field("used_prekey", &self.used_prekey).finish()
+    }
 }
 
 /// The Double Ratchet state with one peer device.
@@ -349,14 +356,10 @@ impl<P: Profile> Session<P> {
             return Err(Error::Encoding);
         }
         let previous = protobuf::bytes(&fields, 16)?.map(|entry| State::read(&protobuf::fields(entry)?)).transpose()?;
-        let accepted: Vec<Key> = fields
-            .iter()
-            .filter(|(number, _)| *number == 17)
-            .map(|(_, value)| match value {
-                Value::Bytes(base) => Key::try_from(*base).map_err(|_| Error::Encoding),
-                Value::Varint(_) => Err(Error::Encoding),
-            })
-            .collect::<Result<_, _>>()?;
+        let accepted = crate::read_repeated(&fields, 17, |value| match value {
+            Value::Bytes(base) => Key::try_from(*base).map_err(|_| Error::Encoding),
+            Value::Varint(_) => Err(Error::Encoding),
+        })?;
         if accepted.len() > MAX_ACCEPTED_BASES {
             return Err(Error::Encoding);
         }
@@ -406,15 +409,11 @@ impl State {
 
     /// Fields 1 to 13 of [`Session::to_bytes`] out of `fields`.
     fn read(fields: &[(u32, Value<'_>)]) -> Result<Self, Error> {
-        let skipped = fields
-            .iter()
-            .filter(|(number, _)| *number == 10)
-            .map(|(_, value)| {
-                let Value::Bytes(entry) = value else { return Err(Error::Encoding) };
-                let entry = protobuf::fields(entry)?;
-                Ok(SkippedKey { dh: required_key(&entry, 1)?, n: required_number(&entry, 2)?, seed: required_key(&entry, 3)? })
-            })
-            .collect::<Result<_, _>>()?;
+        let skipped = crate::read_repeated(fields, 10, |value| {
+            let Value::Bytes(entry) = value else { return Err(Error::Encoding) };
+            let entry = protobuf::fields(entry)?;
+            Ok(SkippedKey { dh: required_key(&entry, 1)?, n: required_number(&entry, 2)?, seed: required_key(&entry, 3)? })
+        })?;
         let pending = protobuf::bytes(fields, 11)?
             .map(|entry| {
                 let entry = protobuf::fields(entry)?;
@@ -448,11 +447,12 @@ impl State {
         crate::xeddsa::verify(&bundle.identity, &wire::encode_key::<P>(&signed_prekey), &bundle.signature)?;
         let base = KeyPair::generate()?;
         let identity = store.identity();
-        let mut agreements = Zeroizing::new(vec![
-            dh(&identity.secret, &signed_prekey)?,
-            dh(&base.secret, &bundle.identity)?,
-            dh(&base.secret, &signed_prekey)?,
-        ]);
+        // Room for all four at once: a push past the capacity would free
+        // the first three unwiped.
+        let mut agreements = Zeroizing::new(Vec::with_capacity(4));
+        agreements.push(dh(&identity.secret, &signed_prekey)?);
+        agreements.push(dh(&base.secret, &bundle.identity)?);
+        agreements.push(dh(&base.secret, &signed_prekey)?);
         if let Some((_, prekey)) = &bundle.prekey {
             agreements.push(dh(&base.secret, prekey)?);
         }
@@ -483,11 +483,10 @@ impl State {
             }
         };
         let identity = store.identity();
-        let mut agreements = Zeroizing::new(vec![
-            dh(&signed.secret, &message.identity)?,
-            dh(&identity.secret, &message.base)?,
-            dh(&signed.secret, &message.base)?,
-        ]);
+        let mut agreements = Zeroizing::new(Vec::with_capacity(4));
+        agreements.push(dh(&signed.secret, &message.identity)?);
+        agreements.push(dh(&identity.secret, &message.base)?);
+        agreements.push(dh(&signed.secret, &message.base)?);
         if let Some(prekey) = &prekey {
             agreements.push(dh(&prekey.secret, &message.base)?);
         }
@@ -538,8 +537,8 @@ impl State {
         let keys = message_keys::<P>(&seed)?;
         let ciphertext = aes::encrypt(Mode::CbcPkcs7, &keys[..32], &iv(&keys), key_material).map_err(crypto)?;
         let header = Header { dh: self.ratchet.public, n: self.sent, pn: self.previous_sent };
-        let message = wire::encode_message::<P>(&header, &ciphertext, &key(&keys[32..64]), our_identity, &self.remote_identity);
-        self.sending = sending;
+        let message = wire::encode_message::<P>(&header, &ciphertext, &Zeroizing::new(key(&keys[32..64])), our_identity, &self.remote_identity);
+        self.sending = *sending;
         self.sent += 1;
         self.since_sent = 0;
         Ok(match &self.pending {
@@ -579,7 +578,7 @@ impl State {
             }
         };
         let keys = message_keys::<P>(&seed)?;
-        let mac = wire::mac::<P>(&key(&keys[32..64]), &self.remote_identity, our_identity, &message.signed);
+        let mac = wire::mac::<P>(&Zeroizing::new(key(&keys[32..64])), &self.remote_identity, our_identity, &message.signed);
         if !tacky_crypto::ct_eq(&mac, &message.mac) {
             return Err(Error::Crypto);
         }
@@ -622,10 +621,13 @@ impl State {
         if until.saturating_sub(self.received) > MAX_SKIP {
             return Err(Error::State);
         }
+        // Room first: the state is a clone whose vector is full, and a
+        // push past it would free every seed in it unwiped.
+        crate::reserve_wiped(&mut self.skipped, until.saturating_sub(self.received) as usize);
         while self.received < until {
             let n = self.received;
             let seed = self.next_receiving_seed();
-            self.skipped.push(SkippedKey { dh, n, seed });
+            self.skipped.push(SkippedKey { dh, n, seed: *seed });
         }
         let excess = self.skipped.len().saturating_sub(MAX_SKIPPED_KEYS);
         self.skipped.drain(..excess);
@@ -634,15 +636,15 @@ impl State {
 
     /// The skipped key for message `n` under ratchet key `dh`, removed: a
     /// key opens one message.
-    fn take_skipped(&mut self, dh: &Key, n: u32) -> Option<Key> {
+    fn take_skipped(&mut self, dh: &Key, n: u32) -> Option<Zeroizing<Key>> {
         let index = self.skipped.iter().position(|skipped| skipped.dh == *dh && skipped.n == n)?;
-        Some(self.skipped.remove(index).seed)
+        Some(Zeroizing::new(self.skipped.remove(index).seed))
     }
 
     /// The receiving chain stepped once; the step's message key seed.
-    fn next_receiving_seed(&mut self) -> Key {
+    fn next_receiving_seed(&mut self) -> Zeroizing<Key> {
         let (seed, receiving) = chain_step(&self.receiving);
-        self.receiving = receiving;
+        self.receiving = *receiving;
         self.received += 1;
         seed
     }
@@ -652,7 +654,8 @@ impl State {
 /// input off any valid curve point) and the agreements, into the root key
 /// and the first chain key.
 fn x3dh<P: Profile>(agreements: &[Key]) -> Result<(Key, Key), Error> {
-    let mut master = Zeroizing::new(vec![0xFF; 32]);
+    let mut master = Zeroizing::new(Vec::with_capacity(32 * (1 + agreements.len())));
+    master.extend([0xFF; 32]);
     master.extend(agreements.iter().flatten());
     let out = hkdf::<64>(&[], &master, P::INFO_X3DH)?;
     Ok((key(&out[..32]), key(&out[32..])))
@@ -687,10 +690,10 @@ fn hkdf<const N: usize>(salt: &[u8], ikm: &[u8], info: &[u8]) -> Result<Zeroizin
 /// KDF_CK: a chain key gives a message key seed (HMAC over 0x01) and the
 /// next chain key (HMAC over 0x02).
 /// The HMACs' own buffers are wiped once the keys are out of them.
-fn chain_step(chain: &Key) -> (Key, Key) {
+fn chain_step(chain: &Key) -> (Zeroizing<Key>, Zeroizing<Key>) {
     let seed = Zeroizing::new(hash::hmac(Hash::Sha256, chain, &[1]));
     let next = Zeroizing::new(hash::hmac(Hash::Sha256, chain, &[2]));
-    (key(&seed), key(&next))
+    (Zeroizing::new(key(&seed)), Zeroizing::new(key(&next)))
 }
 
 /// A seed's 80 bytes of message keys: the AES-256 key, the MAC key and the
@@ -920,7 +923,7 @@ mod tests {
         let keys = message_keys::<Legacy>(&seed).unwrap();
         let ciphertext = aes::encrypt(Mode::CbcNoPadding, &keys[..32], &iv(&keys), &[0; 16]).unwrap();
         let header = Header { dh: a.state.ratchet.public, n: a.state.sent, pn: a.state.previous_sent };
-        let bytes = wire::encode_message::<Legacy>(&header, &ciphertext, &key(&keys[32..64]), &alice.identity().public, &bob.identity().public);
+        let bytes = wire::encode_message::<Legacy>(&header, &ciphertext, &Zeroizing::new(key(&keys[32..64])), &alice.identity().public, &bob.identity().public);
         let before = b.to_bytes();
         assert_eq!(b.decrypt_key(&mut bob, &bytes, false).unwrap_err(), Error::Crypto);
         assert_eq!(b.to_bytes(), before);
@@ -1114,6 +1117,20 @@ mod tests {
     }
 
     #[test]
+    fn debug_hides_key_material() {
+        let (alice, mut a, mut bob, mut b) = started();
+        let sealed = crate::payload::seal(b"text").unwrap();
+        let (bytes, _) = a.encrypt_key(&alice, &sealed.key_material).unwrap();
+        let unwrapped = b.decrypt_key(&mut bob, &bytes, true).unwrap();
+        let material = format!("{:?}", sealed.key_material);
+        let inner = format!("{:?}", &sealed.key_material[..]);
+        for debug in [format!("{sealed:?}"), format!("{unwrapped:?}")] {
+            assert!(!debug.contains(&material) && !debug.contains(&inner) && debug.contains("key_material_len: 32"), "{debug}");
+        }
+        assert!(format!("{sealed:?}").contains(&format!("{:?}", sealed.iv)));
+    }
+
+    #[test]
     fn a_restart_from_another_identity_is_refused() {
         for with_prekey in [false, true] {
             let (mut alice, mut a, mut bob, mut b) = established();
@@ -1240,14 +1257,16 @@ mod tests {
         assert_eq!(with(&b.to_bytes(), &|w| _ = w.bytes(17, &[8; 32])), Err(Error::Encoding));
     }
 
-    /// What holds a secret wipes it when dropped: the state, a skipped key
-    /// taken out of it or dropped as the oldest, what a message unwrapped,
-    /// and the session's bytes.
+    /// What holds a secret is of a type that wipes itself when dropped:
+    /// the state, a skipped key taken out of it or dropped as the oldest,
+    /// what a message unwrapped, and the session's bytes. That nothing is
+    /// left in freed memory is observed in tests/wipe.rs.
     #[test]
-    fn secrets_are_wiped_when_dropped() {
+    fn what_holds_a_secret_is_zeroize_on_drop() {
         fn wiped_on_drop<T: ZeroizeOnDrop>() {}
         wiped_on_drop::<State>();
         wiped_on_drop::<SkippedKey>();
+        wiped_on_drop::<Store>();
         wiped_on_drop::<Zeroizing<Vec<u8>>>();
         let (alice, mut a, mut bob, mut b) = started();
         let (bytes, _) = a.encrypt_key(&alice, b"second").unwrap();

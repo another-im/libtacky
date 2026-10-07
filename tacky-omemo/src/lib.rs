@@ -52,9 +52,9 @@ pub struct KeyPair {
 impl KeyPair {
     /// A fresh pair from the operating system's randomness.
     pub fn generate() -> Result<Self, Error> {
-        let mut secret = [0; 32];
-        tacky_crypto::random::fill(&mut secret).or(Err(Error::Random))?;
-        Ok(Self::from_secret(secret))
+        let mut secret = zeroize::Zeroizing::new([0; 32]);
+        tacky_crypto::random::fill(&mut *secret).or(Err(Error::Random))?;
+        Ok(Self::from_secret(*secret))
     }
 
     /// The pair a stored secret names.
@@ -163,6 +163,36 @@ impl Profile for Legacy {
         prekey_base: 2,
         prekey_message: 4,
     };
+}
+
+/// Room for `additional` more items in `items`, in a new buffer when the
+/// one there is too small, the old one wiped before it is freed: a `Vec`
+/// left to grow on its own frees its old buffers as they were, secrets and
+/// all (protobuf's `Writer` does the same for its bytes).
+pub(crate) fn reserve_wiped<T: Zeroize>(items: &mut Vec<T>, additional: usize) {
+    if items.capacity() - items.len() >= additional {
+        return;
+    }
+    let wanted = (items.len() + additional).max(items.capacity() * 2).max(4);
+    let mut bigger = Vec::with_capacity(wanted);
+    bigger.extend(items.drain(..));
+    // Empty now, so zeroize wipes its whole capacity.
+    std::mem::replace(items, bigger).zeroize();
+}
+
+/// The items of `fields` numbered `number`, each read by `read`, into a
+/// vector sized for them at once, so that no secret is left behind in a
+/// buffer it outgrew.
+pub(crate) fn read_repeated<'a, T>(
+    fields: &[(u32, protobuf::Value<'a>)],
+    number: u32,
+    read: impl Fn(&protobuf::Value<'a>) -> Result<T, Error>,
+) -> Result<Vec<T>, Error> {
+    let mut items = Vec::with_capacity(fields.iter().filter(|(n, _)| *n == number).count());
+    for (_, value) in fields.iter().filter(|(n, _)| *n == number) {
+        items.push(read(value)?);
+    }
+    Ok(items)
 }
 
 #[cfg(test)]
