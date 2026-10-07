@@ -18,7 +18,12 @@
 # a contact's PEP to its subscribers, but nothing stops a stranger sending
 # us a message with an <event/> in it, and its nick or avatar would then
 # be filed for its JID as though it were a contact's (a name and picture
-# the chat list shows on that stranger's first message).
+# the chat list shows on that stranger's first message). On a client, an
+# event from a JID the store does not hold, arriving before the session's
+# roster fetch has landed, waits for it (at most MaxHeld) and is judged
+# then: the last items the server pushes on our initial presence come
+# ahead of the roster, and a store without one yet has every contact a
+# stranger.
 #
 # Events from a full JID are dropped for every node: PEP publishes from the
 # bare JID. An event with no `from` is our own account's (RFC 6120 §8.1.2.1),
@@ -110,6 +115,18 @@ snit::type tacky_pubsub {
     variable OwnFeatures {}
     variable OwnKnown 0
 
+    # A client's roster as this session fetched it: 0 until the fetch has
+    # landed (roster <Changed> -action clear), and again from a disconnect.
+    # A -contacts event from a JID the store does not hold is kept in Held,
+    # {node handler-stanza}, oldest first, until then and judged again: the
+    # server sends a contact's last items the moment our initial presence
+    # names their +notify, ahead of the roster fetch, and on a store with no
+    # roster yet (a first sign-in) they were taken for a stranger's and
+    # never sent again. A component has no roster; it judges at once.
+    variable RosterKnown 1
+    variable Held {}
+    typevariable MaxHeld 256
+
     constructor {args} {
         $self configurelist $args
         set client $options(-client)
@@ -117,6 +134,10 @@ snit::type tacky_pubsub {
         array set OwnOnly {}
         $client bus subscribe $self <Ready> [mymethod OnReady]
         $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
+        if {[$client kind] eq "client"} {
+            set RosterKnown 0
+            $client bus subscribe $self roster:<Changed> [mymethod OnRosterChanged]
+        }
     }
 
     destructor {
@@ -158,17 +179,44 @@ snit::type tacky_pubsub {
                 jlog error "Dropping $node event from '$from'" -stanza $stanza
                 continue
             }
-            if {$OwnOnly($node) eq "contacts" && ![jid fromMe $from [$client cget -jid]]
-                    && ([catch {$client roster itemOf $from} item] || $item eq "")} {
+            set out [dict replace $stanza children [list {*}$others $event]]
+            if {$OwnOnly($node) eq "contacts" && ![$self IsContact $from]} {
+                if {!$RosterKnown && [llength $Held] < $MaxHeld} {
+                    lappend Held [list $node $out]
+                    continue
+                }
                 jlog inform "Dropping $node event from '$from', not a contact"
                 continue
             }
             # The handler may have gone with an earlier part's work.
             if {![info exists PubSubHandlers($node)]} continue
-            {*}$PubSubHandlers($node) [dict replace $stanza children \
-                [list {*}$others $event]]
+            {*}$PubSubHandlers($node) $out
         }
         return 1
+    }
+
+    method IsContact {from} {
+        expr {[jid fromMe $from [$client cget -jid]]
+            || (![catch {$client roster itemOf $from} item] && $item ne "")}
+    }
+
+    # The session's roster is in: what waited for it is judged now, in the
+    # order it came.
+    method OnRosterChanged {args} {
+        if {[dict getdef $args -action ""] ne "clear"} return
+        set RosterKnown 1
+        set held $Held
+        set Held {}
+        foreach entry $held {
+            lassign $entry node out
+            set from [xsearch $out -get @from]
+            if {![$self IsContact $from]} {
+                jlog inform "Dropping $node event from '$from', not a contact"
+                continue
+            }
+            if {![info exists PubSubHandlers($node)]} continue
+            {*}$PubSubHandlers($node) $out
+        }
     }
 
     # handler $node ?-own-only|-contacts? $command
@@ -203,6 +251,10 @@ snit::type tacky_pubsub {
         set Pep unknown
         set OwnFeatures {}
         set OwnKnown 0
+        if {[$client kind] eq "client"} {
+            set RosterKnown 0
+            set Held {}
+        }
     }
 
     method OnOwnInfo {stanza} {
