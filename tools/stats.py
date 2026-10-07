@@ -31,12 +31,15 @@ header cbindgen writes, tacky::wire's method table) are not counted. The
 counting is this file's own, not cloc's: the build images carry no cloc, and
 a count must not depend on which machine made it.
 
-The architecture table counts those lines per component: COMPONENTS names
-each component's paths, and TEST_RULES says which component a suite of the shared tests/
-tree exercises; whatever neither claims is the `everything else` row.
-Its coverage cell aggregates the run's figures per component and language
-(Rust and C by source file, Tcl by tacky/ file), and says when the run was
-made: COV_DIR/RUN, which coverage-all-report writes.
+The architecture table counts those lines per component and language:
+COMPONENTS names each component's paths and describes each language's part
+of it, a file counts under its own language, and TEST_RULES says which
+component (and which of its languages) a suite of the shared tests/ tree
+exercises; whatever no component claims, and a component's build and tool
+files, is the `everything else` row. Its coverage cell is the run's figure
+for that component and language (Rust and C by source file, Tcl by tacky/
+file), and the note says when the run was made: COV_DIR/RUN, which
+coverage-all-report writes.
 
 Coverage (`coverage`): Rust and C count lines, Tcl counts procedures (a
 procedure is covered when any suite called it). The inputs:
@@ -170,17 +173,20 @@ def tracked_files(root):
         return sorted(files)
 
 
-# The language a code line is counted under in the architecture table's
-# total: Tcl, C/C++ (and the other C-like compiled sources) or Rust; the
-# build and tool files (make, CMake, Python, sh) are none of them.
+# The language a line is counted under in the architecture table: Tcl, C,
+# C++ or Rust, each a row of its component; the build and tool files (make,
+# CMake, Python, sh) are none of them and count as everything else.
 def language_of(path):
     ext = os.path.splitext(path)[1]
     if ext in ('.tcl', '.tm'):
         return 'Tcl'
     if ext == '.rs':
         return 'Rust'
-    if ext in ('.c', '.h', '.cc', '.cpp', '.hpp', '.m', '.mm'):
-        return 'C/C++'
+    if ext in ('.cc', '.cpp', '.hpp', '.mm'):
+        return 'C++'
+    if ext in ('.c', '.h', '.m'):
+        # tacky-media/webrtc is C++ with C headers for its C API.
+        return 'C++' if path.startswith('tacky-media/webrtc/') else 'C'
     return None
 
 
@@ -219,183 +225,174 @@ def file_counts(root):
 
 
 # ---------------------------------------------------------------------------
-# The architecture table: the lines per component
+# The architecture table: the lines per component and language
 
-# (component, language, what it is, the path prefixes of its code). A file
-# belongs to the first component one of whose prefixes it starts with, and
-# its test lines with it: tacky-core/tests/, ext/sqlite3/tests/,
-# tacky-omemo/tests/, a Rust #[cfg(test)] module. The component cell
-# is also the key the last coverage figures are read back by (readme()).
+# The table groups the tree by component, one per tacky:: namespace plus the
+# embedding, and within a component by language: a row is (component,
+# language). A file belongs to the component with the longest matching path
+# prefix and to the row of its own language (language_of, LANG_ORDER); its
+# test lines go with it (tacky-core/tests/, a Rust #[cfg(test)] module,
+# tacky-media's tests/), except where TEST_RULES says otherwise: the shared
+# tests/ tree, and an extension's Tcl suites, which test its C. A
+# component's build and tool files (make, CMake, Python, sh) are everything
+# else's. The pair is also the key the last coverage figures are read back
+# by (readme()).
 COMPONENTS = [
-    # Before `tacky/xmpp/client`: the first matching prefix wins.
-    ('`tacky/xmpp/session`', 'Tcl 9',
-     'the XMPP session over the stream core: SASL2, Bind 2, FAST, SCRAM, stream management, CSI, '
-     'liveness and reconnects, the XML console',
-     ('tacky/xmpp/session/',)),
-    ('`tacky/xmpp/client`', 'Tcl 9',
-     'the client: accounts, roster, messages, MUC, OMEMO, calls, files; one module per area',
-     ('tacky/xmpp/client/',)),
-    ('`tacky/wire`', 'Tcl',
-     "the wire: dispatch through the schema's allow-list, replies, events",
-     ('tacky/wire/',)),
-    ('`tacky/storage`, `ext/sqlite3`', 'Tcl, C',
-     'the store: SQLCipher through the `sqlite3` package',
-     ('tacky/storage/', 'ext/sqlite3/')),
-    ('`tacky/https`', 'Tcl',
-     "HTTP/1.1 over libtacky's TLS channel",
-     ('tacky/https/',)),
-    ('`tacky/xmpp/component`', 'Tcl',
-     'the XEP-0114 component host: a handle over one `tacky::xmpp::session`, the iq router and addressing '
-     'rule, and the XEP-0030 and XEP-0050 responders, with no client loaded',
-     ('tacky/xmpp/component/',)),
-    ('`tacky/xmpp`, `tests/driver`', 'Tcl',
-     'JIDs (RFC 7622) and the stanza node, and taco driven in process for the test suites and the Tk example',
-     ('tacky/xmpp/', 'tests/driver/')),
-    # Before the `ext/` catch-all below: the first matching prefix wins.
-    ('`ext/crypto`, `tacky-crypto`', 'C, Rust',
-     "the crypto the store and the `tacky::crypto` package run on: SHA-1/2/3, HMAC, HKDF, PBKDF2, "
-     "AES (CBC, CTR, GCM) and X25519 over the RustCrypto crates with a C ABI, and the Tcl binding "
-     "(the push envelope, boxes, AEAD, hashcash, digests, HMAC, PBKDF2); the SQLCipher provider "
-     "(`sqlcipher/sqlcipher_tacky.c`) counts here too, by path",
-     ('ext/crypto/', 'tacky-crypto/')),
-    ('`ext/media`', 'C, Tcl',
-     "the native media backends' Tcl 9 binding: `tacky::media::rtc` over tacky-media's C ABI "
-     "(`tacky_media.h`, either implementation, linked or loaded by path), and the Tk viewer "
-     "of a frame stream `tacky::media::view`",
-     ('ext/media/',)),
-    ('`tacky/media`', 'Tcl',
-     'the `tacky::media` contract calls run on, and its backends: the native adapter over '
-     '`ext/media` (`webrtc` or `datachannel`, one per build), `host` and `remote`',
-     ('tacky/media/',)),
-    ('`ext/core`, `ext/keyring`, `ext/omemo`', 'C, Tcl',
-     'the Tcl bindings of tacky-core (the stream, the XML fragments, the TLS channel), tacky-keyring '
-     'and tacky-omemo, and the header and fault shim they share',
-     # after ext/sqlite3, ext/crypto and ext/media above: ext/common.h and the three
-     # bindings left under ext/ (the fault shim they share is attributed by
-     # path below: it moved out to tests/c/fault_shim.c)
-     ('ext/', 'tacky/keyring/')),
-    ('`tacky-core`', 'Rust',
-     'the stream core: SRV and host-meta, TCP, STARTTLS, direct TLS and WebSocket over rustls, the '
-     'certificate verdicts, the bounded XML stream; sans-io TLS and the C ABI',
-     ('tacky-core/',)),
-    ('`tacky-keyring`', 'Rust',
-     'the key vault: Argon2id, XChaCha20-Poly1305',
-     ('tacky-keyring/',)),
-    ('`tacky-omemo`', 'Rust',
-     'the OMEMO ratchet: X3DH, the Double Ratchet, XEdDSA, the wire framing and payload cipher of OMEMO 0.3, with a C ABI',
-     ('tacky-omemo/',)),
-    # tacky-media's parts; its build files (Makefile, webrtc.mk, the
-    # CMake projects, docker/, tools/) are everything else's.
-    ('`tacky-media/include`, `src`', 'C',
-     "libtackymedia: the media library's C API (`tacky_media.h`) over libdatachannel, rtc-ma "
-     'and rtc-mv; its tests hold both implementations to the header',
-     ('tacky-media/include/', 'tacky-media/src/', 'tacky-media/tests/')),
-    ('`tacky-media/rtc-ma`', 'C',
-     'the audio engine: miniaudio devices, Opus, the jitter buffer, RTP',
-     ('tacky-media/rtc-ma/',)),
-    ('`tacky-media/rtc-mv`', 'C',
-     'the video engine: V4L2 and test cameras, VP8 over libvpx, RTP, frame streams',
-     ('tacky-media/rtc-mv/',)),
-    ('`tacky-media/webrtc`', 'C++, C',
-     'libtackymedia_webrtc: the same C API over libwebrtc, with its frame stream writer',
-     ('tacky-media/webrtc/',)),
-    ('`embed/`', 'C, Tcl',
-     '`tacky.h`: the three functions a host links against, the daemon `tackyd.c` that hosts them on stdin/stdout, the image builder `tclimage.tcl`, and the browser host\'s event notifier (`tclemnotify.c`, compiled into the wasm binary)',
-     ('embed/',)),
+    # (component, {language: what it is}, path prefixes), listed alphabetically.
+    ('crypto', {
+        'Rust': '`tacky-crypto`: SHA-1/2/3, HMAC, HKDF, PBKDF2, AES (CBC, CTR, GCM) and X25519 over '
+                'the RustCrypto crates, with a C ABI',
+        'C': '`ext/crypto`: the `tacky::crypto` binding: the push envelope, boxes, AEAD, hashcash, '
+             'digests, HMAC, PBKDF2',
+    }, ('tacky-crypto/', 'ext/crypto/')),
+    ('embed', {
+        'C': '`embed/`: `tacky.h`, the three functions a host links against; `tackyd.c`, the daemon that '
+             'hosts them on stdin/stdout; `tackyd_main.c`, which runs a Tcl program from the image; and '
+             "`tclemnotify.c`, the browser host's event notifier (compiled into the wasm binary)",
+        'Tcl': '`embed/tclimage.tcl`: the image builder',
+    }, ('embed/',)),
+    ('https', {
+        'Tcl': "`tacky/https`: `tacky::https` get, post and put, HTTP/1.1 over libtacky's TLS channel",
+    }, ('tacky/https/',)),
+    ('keyring', {
+        'Tcl': '`tacky/keyring`: `tacky::keyring`, the typed layer over the native binding: the `.keys` '
+               'file, its slots and autolock, with dicts in and out',
+        'C': '`ext/keyring`: `tacky::keyring::native`, one stateless call into the vault, and the profile lock',
+        'Rust': '`tacky-keyring`: the key vault: Argon2id, XChaCha20-Poly1305',
+    }, ('tacky/keyring/', 'ext/keyring/', 'tacky-keyring/')),
+    ('media', {
+        'Tcl': '`tacky/media`: the `tacky::media` contract calls run on, and its backends: the native '
+               'adapter over `ext/media` (`webrtc` or `datachannel`, one per build), `host` and `remote`',
+        'C': "`ext/media`: `tacky::media::rtc` over tacky-media's C ABI and `tacky::media::view`, the Tk "
+             "viewer of a frame stream; `tacky-media`: libtackymedia, the media library's C API "
+             '(`tacky_media.h`) over libdatachannel, rtc-ma (miniaudio devices, Opus, the jitter buffer, '
+             'RTP) and rtc-mv (V4L2 and test cameras, VP8 over libvpx, RTP, frame streams)',
+        'C++': '`tacky-media/webrtc`: libtackymedia_webrtc, the same C API over libwebrtc, with its frame '
+               'stream writer',
+    }, ('tacky/media/', 'ext/media/', 'tacky-media/')),
+    ('omemo', {
+        'C': "`ext/omemo`: the `tacky::omemo` binding of the ratchet; its Tcl side, `omemo.tcl`, is the client's",
+        'Rust': '`tacky-omemo`: the OMEMO ratchet: X3DH, the Double Ratchet, XEdDSA, the wire framing and '
+                'payload cipher of OMEMO 0.3, with a C ABI',
+    }, ('ext/omemo/', 'tacky-omemo/')),
+    ('storage', {
+        'Tcl': '`tacky/storage`: the store, `taco_store` over the `sqlite3` package',
+        'C': '`tacky-crypto/sqlcipher`: the SQLCipher provider on tacky-crypto; the `sqlite3` package '
+             'itself is the SQLCipher amalgamation, built and not counted (`ext/sqlite3` holds its tests)',
+    }, ('tacky/storage/', 'ext/sqlite3/', 'tacky-crypto/sqlcipher/')),
+    ('wire', {
+        'Tcl': "`tacky/wire`: dispatch through the schema's allow-list, replies, events",
+    }, ('tacky/wire/',)),
+    ('xmpp', {
+        'Tcl': '`tacky/xmpp`: JIDs (RFC 7622), the stanza node, `xsearch` and data forms; `session`, the '
+               'XMPP session over the stream core (SASL2, Bind 2, FAST, SCRAM, stream management, CSI, '
+               'liveness and reconnects, the XML console); `client`, one module per area (accounts, roster, '
+               'messages, MUC, OMEMO, calls, files); `component`, the XEP-0114 host with its iq router and '
+               'the XEP-0030 and XEP-0050 responders; and `tests/driver`, taco driven in process',
+        'C': '`ext/core`: `tacky::core`, the binding of tacky-core: the stream, the TLS channel, the XML '
+             'fragments crossing as node dicts, and `json` over serde_json',
+        'Rust': '`tacky-core`: the stream core: SRV and host-meta, TCP, STARTTLS, direct TLS and WebSocket '
+                'over rustls, the certificate verdicts, the bounded XML stream; sans-io TLS and the C ABI',
+    }, ('tacky/xmpp/', 'tests/driver/', 'ext/', 'tacky-core/')),
 ]
-# Whatever no component claims: examples/, tools/, the build files,
-# and tests/'s runner (run.tcl, cov.tcl), build check and
-# server scripts.
+# Whatever no component claims, and the build and tool files inside one:
+# examples/, tools/, the build files, and tests/'s runner (run.tcl,
+# cov.tcl), build check and server scripts.
 REST = ('everything else', 'Tcl, Python, sh, make, CMake',
         'examples/, tools/, the test runner and server scripts, the build files (tacky-media\'s '
         'among them); not in the total')
 
-# The shared tests/ tree, before the prefixes: first match wins. tests/client/
+# The shared tests/ tree and the extensions' suites, before the prefixes;
+# first match wins. (regex, component or None, language or None): None
+# keeps the file's own component (by prefix) or language. tests/client/
 # and tests/tcl/ are the client's suites, peers and helpers unless a suite's
-# name says it is about another component; tests/integration/ drives
-# the client against a real server.
+# name says it is about another component; tests/integration/ drives the
+# client against a real server; an extension's Tcl suites test its C.
 TEST_RULES = [
-    (r'^tests/client/test_wire', '`tacky/wire`'),
-    (r'^tests/client/(test_session_|session_rig|session_auth_rig|mock_stream)', '`tacky/xmpp/session`'),
-    (r'^tests/(client|tcl)/test_storage_package', '`tacky/storage`, `ext/sqlite3`'),
-    (r'^tests/client/test_https', '`tacky/https`'),
-    (r'^tests/client/(test_media_|media_conformance|mock_media|mock_rtc)', '`tacky/media`'),
-    (r'^tests/client/test_(jid|xmppnode|driver_init)\.tcl$|^tests/tcl/test_driver\.tcl$',
-     '`tacky/xmpp`, `tests/driver`'),
-    (r'^tests/tcl/test_profile_lock\.tcl$', '`ext/core`, `ext/keyring`, `ext/omemo`'),
-    (r'^tests/c/fault_shim\.c$', '`ext/core`, `ext/keyring`, `ext/omemo`'),
-    (r'^tests/embed_host\.c$', '`embed/`'),
-    (r'^tests/emnotify/', '`embed/`'),
-    (r'^tests/(client|integration)/test_component', '`tacky/xmpp/component`'),
-    (r'^tests/(client|integration|tcl)/', '`tacky/xmpp/client`'),
+    (r'^tests/client/test_wire', 'wire', None),
+    (r'^tests/(client|tcl)/test_storage_package', 'storage', None),
+    (r'^tests/client/test_https', 'https', None),
+    (r'^tests/client/(test_media_|media_conformance|mock_media|mock_rtc)', 'media', None),
+    (r'^tests/client/test_keyring_layer', 'keyring', None),
+    (r'^tests/tcl/test_profile_lock\.tcl$', 'keyring', 'C'),
+    (r'^tests/c/fault_shim\.c$', 'xmpp', 'C'),
+    (r'^tests/embed_host\.c$', 'embed', 'C'),
+    (r'^tests/emnotify/', 'embed', 'C'),
+    (r'^tests/(client|integration|tcl)/', 'xmpp', None),
+    (r'^ext/[^/]+/tests/', None, 'C'),
+    (r'^tacky-media/webrtc/tests/', None, 'C++'),
+    (r'^tacky-media/(rtc-m[av]/)?tests/', None, 'C'),
 ]
 
 
 def component_of(path):
-    """The component a tracked path (or a covered source) belongs to."""
-    for rx, name in TEST_RULES:
-        if re.search(rx, path):
-            return name
-    for name, _, _, prefixes in COMPONENTS:
+    """The component with the longest path prefix of a tracked path or a
+    covered source, else everything else."""
+    best, best_len = REST[0], -1
+    for name, _, prefixes in COMPONENTS:
         for p in prefixes:
-            if path.startswith(p):
-                return name
-    return REST[0]
+            if path.startswith(p) and len(p) > best_len:
+                best, best_len = name, len(p)
+    return best
+
+
+def row_of(path):
+    """The (component, language) a tracked path counts under; (REST[0],
+    None) for everything else, a component's build and tool files among it."""
+    comp = lang = None
+    for rx, c, l in TEST_RULES:
+        if re.search(rx, path):
+            comp, lang = c, l
+            break
+    comp = comp or component_of(path)
+    lang = lang or language_of(path)
+    if comp == REST[0] or lang is None:
+        return REST[0], None
+    return comp, lang
 
 
 # The lines of test code that drive the client against a real server
-# (tests/integration/): counted in `tacky/xmpp/client`'s tests like the rest,
-# and named apart in the summary.
+# (tests/integration/): counted in xmpp's Tcl tests like the rest, and
+# named apart in the summary.
 INTEGRATION = re.compile(r'^tests/integration/')
 
 
 def count_components(root):
-    """({component: {code, comment, tests, langs}}, integration test lines),
-    REST included; langs is {language: code lines} for the total row's split."""
-    rows = {c[0]: dict(code=0, comment=0, tests=0, langs={}) for c in COMPONENTS + [REST]}
+    """({(component, language): {code, comment, tests}}, integration test
+    lines); everything else is the row (REST[0], None)."""
+    rows = {}
     integration = 0
     for path, counts in file_counts(root):
-        row = rows[component_of(path)]
+        row = rows.setdefault(row_of(path), dict(code=0, comment=0, tests=0))
         for k, v in counts.items():
             row[k] += v
-        lang = language_of(path)
-        if lang and counts['code']:
-            row['langs'][lang] = row['langs'].get(lang, 0) + counts['code']
         if INTEGRATION.search(path):
             integration += counts['tests']
     return rows, integration
 
 
-# The order the architecture table lists the components in: tacky/ first,
-# then ext/, then the rest, each group by its first path. COMPONENTS itself
-# stays in matching order (the ext/ catch-all after the specific ext/ rows).
-def display_order(components):
-    def key(c):
-        first = c[3][0] if c[3] else '~'
-        group = 0 if first.startswith('tacky/') else 1 if first.startswith('ext/') else 2
-        return (group, first)
-    return sorted(components, key=key)
-
-
+# The languages in the order a component lists them, and the language each
+# is counted under in the total's split (C and C++ together).
+LANG_ORDER = ('Tcl', 'C', 'C++', 'Rust')
 TOTAL_LANGS = ('Tcl', 'C/C++', 'Rust')
+TOTAL_LANG = {'Tcl': 'Tcl', 'C': 'C/C++', 'C++': 'C/C++', 'Rust': 'Rust'}
 
 
-# The coverage cell: each language the run measured in the component, in
-# this order, with its unit.
-COV_LANGS = [('Tcl', 'procs'), ('Rust', 'lines'), ('C', 'lines')]
+# The unit each measured language's coverage is in, in the order the total
+# cell lists them; C++ is not measured.
+COV_UNIT = {'Tcl': 'procs', 'Rust': 'lines', 'C': 'lines'}
 
 
 def component_coverage(cov, root):
-    """{component: {language: [covered, measured]}} from a coverage run, REST
-    and '**total**' included: Rust per source file, C per source file of each
-    gcov summary, Tcl per tacky/ file."""
-    per = {c[0]: {} for c in COMPONENTS + [REST]}
-    per['**total**'] = {}
+    """{(component, language): [covered, measured]} from a coverage run, the
+    total per language under ('**total**', language): Rust per source file,
+    C per source file of each gcov summary, Tcl per tacky/ file."""
+    per = {}
     r, c, t = measure(cov, root)
 
     def add(lang, path, covered, total):
-        for key in (component_of(path), '**total**'):
-            cell = per[key].setdefault(lang, [0, 0])
+        for key in ((component_of(path), lang), ('**total**', lang)):
+            cell = per.setdefault(key, [0, 0])
             cell[0] += covered
             cell[1] += total
     if r is not None:
@@ -410,10 +407,17 @@ def component_coverage(cov, root):
     return per
 
 
-def coverage_cell(langs):
-    parts = ['%s %s %% %s' % (lang, pct(*langs[lang]), unit)
-             for lang, unit in COV_LANGS if lang in langs and langs[lang][1]]
-    return ' · '.join(parts) or '--'
+def coverage_cells(per):
+    """The table's cells from component_coverage's figures: one row's is its
+    percentage and unit, the total's ('**total**') every measured language's."""
+    cells = {}
+    for (comp, lang), (covered, total) in per.items():
+        if comp != '**total**' and total:
+            cells[(comp, lang)] = '%s %% %s' % (pct(covered, total), COV_UNIT[lang])
+    parts = ['%s %s %% %s' % (lang, pct(*per[('**total**', lang)]), unit)
+             for lang, unit in COV_UNIT.items() if per.get(('**total**', lang), [0, 0])[1]]
+    cells['**total**'] = ' · '.join(parts) or '--'
+    return cells
 
 
 def run_stamp(cov):
@@ -447,13 +451,22 @@ RUN_RX = re.compile(r'`make coverage-all` run (on \d{4}-\d\d-\d\d[^\n]*?)\.$', r
 
 def old_coverage(section):
     """The coverage cells and the run of an architecture section already in
-    the README: ({component: cell}, run or None)."""
+    the README: ({(component, language): cell, '**total**': cell}, run or
+    None). A component is named on its first row only; the rows below it
+    leave the cell empty."""
     cells = {}
+    comp = None
     for line in section.split('\n'):
         cols = [x.strip() for x in line.strip().strip('|').split('|')]
-        if len(cols) == len(ARCH_HEAD[0].strip('|').split('|')) and not cols[0].startswith(('component', '---')):
-            # The total row's label carries a note; its cell is keyed '**total**'.
-            cells['**total**' if cols[0].startswith('**total**') else cols[0]] = cols[-1]
+        if len(cols) != len(ARCH_HEAD[0].strip('|').split('|')) or cols[0].startswith(('component', '---')):
+            continue
+        if cols[0].startswith('**total**'):
+            cells['**total**'] = cols[-1]
+            continue
+        if cols[0]:
+            comp = cols[0].strip('*')
+        if comp and comp != REST[0] and cols[-1] != '--':
+            cells[(comp, cols[1])] = cols[-1]
     m = RUN_RX.search(section)
     run = m.group(1) if m else None
     return cells, run
@@ -461,32 +474,39 @@ def old_coverage(section):
 
 def architecture(root, cells, run):
     """The architecture table and its note, and the code, test and
-    integration test lines. cells: {component: coverage cell}, the total
-    row's under '**total**'; run: when it was measured."""
+    integration test lines. cells: {(component, language): coverage cell},
+    the total row's under '**total**'; run: when it was measured."""
     rows, integration = count_components(root)
     out = list(ARCH_HEAD)
     code = tests = 0
     langs = {}
-    for name, lang, what, _ in display_order(COMPONENTS) + [REST + ((),)]:
-        r = rows[name]
-        if name != REST[0]:
-            # The total is the components': the build files, tools and
-            # examples of the last row are not counted in it.
+    for name, whats, _ in COMPONENTS:
+        first = True
+        for lang in LANG_ORDER:
+            r = rows.get((name, lang))
+            if not r or not (r['code'] or r['tests']):
+                continue
             code += r['code']
             tests += r['tests']
-            for l, n in r['langs'].items():
-                langs[l] = langs.get(l, 0) + n
-        out.append('| %s | %s | %s | %s | %s | %s |' % (
-            name, lang, what, format(r['code'], ','), format(r['tests'], ','), cells.get(name, '--')))
+            langs[TOTAL_LANG[lang]] = langs.get(TOTAL_LANG[lang], 0) + r['code']
+            out.append('| %s | %s | %s | %s | %s | %s |' % (
+                '**%s**' % name if first else '', lang, whats.get(lang, ''),
+                format(r['code'], ','), format(r['tests'], ','), cells.get((name, lang), '--')))
+            first = False
+    # The build files, tools and examples: shown, not counted in the total.
+    r = rows.get((REST[0], None), dict(code=0, tests=0))
+    out.append('| %s | %s | %s | %s | %s | -- |' % (REST + (format(r['code'], ','), format(r['tests'], ','))))
     split = ' · '.join('%s %s' % (l, format(langs[l], ',')) for l in TOTAL_LANGS if langs.get(l))
     out.append('| **total** (without *everything else*) | %s | | **%s** | **%s** | %s |' % (
         split, format(code, ','), format(tests, ','), cells.get('**total**', '--')))
     out += ['',
+            'One row per component and language, the component named on its first row. '
             '*code*: lines of code, without blank lines, comments and generated files; '
             'the total counts the components alone, by language in its second column, '
             'and leaves the *everything else* row out. '
-            '*tests*: the lines of test code that exercise the component '
-            '(tools/stats.py\'s `COMPONENTS` and `TEST_RULES` say which go where). '
+            '*tests*: the lines of test code that exercise that part '
+            '(tools/stats.py\'s `COMPONENTS` and `TEST_RULES` say which go where; '
+            'an extension\'s Tcl suites count as tests of its C). '
             'The total and the summary count the library alone, its Tcl, C, C++ and Rust '
             'and their tests; the *everything else* row is shown but not counted. '
             '*coverage*: Tcl the procedures of tacky/ some suite called, Rust and C the lines run'
@@ -749,7 +769,7 @@ def readme(root, cov, check, path=None):
         old = f.read()
     new = splice(old, 'tests', tests_markdown(root))
     if cov:
-        cells = {k: coverage_cell(v) for k, v in component_coverage(cov, root).items()}
+        cells = coverage_cells(component_coverage(cov, root))
         run = run_stamp(cov)
     else:
         # The coverage column is the record of the last full run, which
