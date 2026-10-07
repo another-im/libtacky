@@ -23,7 +23,12 @@ source "${SCRIPT_DIR}/_lib.sh"
 # ─── Server config ───────────────────────────────────────────────────────────
 
 DISPLAY_NAME="ejabberd"
-IMAGE="ghcr.io/processone/ejabberd:latest"
+# Pinned to the release the rig is meant to test (26.09: the :latest this
+# machine pulled on 2026-09-29, image 48aa9d77d535, labelled 26.09, which
+# the component probe of 2026-10-07 ran against), so a new image cannot
+# change the ejabberd_service option syntax or a refusal under the suites
+# unnoticed. Move it on purpose.
+IMAGE="ghcr.io/processone/ejabberd:26.09"
 MYSQL_IMAGE="docker.io/library/mysql:8.0"
 MAX_WAIT=90
 INTERVAL=2

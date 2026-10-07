@@ -230,7 +230,7 @@ package for server-side programs, not a tackyd method, so `schema/tacky.schema.j
 and `make check-api` know nothing of it, and its README is the whole
 contract. No snit: a handle is a dict in one array, as the session's own
 is, and a component host loads no client to need taco's object system.
-Both rigs (Prosody 13.0, ejabberd :latest on 2026-10-07) answer an XEP-0199 ping from a
+Both rigs (Prosody 13.0, ejabberd 26.09) answer an XEP-0199 ping from a
 component to its server domain, so the session's liveness probes a
 component stream under `-ping-interval` exactly like a client one's,
 through `-ping-to` (the component's `-server`, by default its domain minus
@@ -362,7 +362,8 @@ is not release material. Check with `objdump -T | grep GLIBC_`.
   on the host from the checkout root. `run.tcl -integration` takes one suite
   name and ignores the rest. The Prosody rig needs `PROSODY_MODULES_CACHE`
   in a directory you own. The two rigs run side by side with
-  `XMPP_PORT=6222 XMPP_HTTP_PORT=6280` on the second. Server logs drop lines
+  `XMPP_PORT=6222 XMPP_HTTP_PORT=6280 XMPP_COMPONENT_PORT=6347` on the
+  second; a rig refuses to start while one of its ports is taken. Server logs drop lines
   under load; trace from the client instead (`conn console_backlog 400`,
   then `conn console 1`). Prosody's community `mod_sasl2_bind2` advertises
   CSI inline without `mod_csi`; the session holds its CSI word briefly after

@@ -81,10 +81,18 @@ USERS=(
 
 # ─── Functions ───────────────────────────────────────────────────────────────
 
-# Remove stale containers from earlier runs of this launcher. Every launcher
-# names its container <prefix>-$$, so anything still carrying the prefix is a
-# leftover; with --network host nothing is "published", which is also why the
-# legacy publish= filter never found anything (and podman rejects it).
+# Remove stale containers from earlier runs of this launcher, then refuse to
+# start while anything still listens on one of this rig's ports. Every
+# launcher names its container <prefix>-$$, so anything still carrying the
+# prefix is a leftover; with --network host nothing is "published", which is
+# also why the legacy publish= filter never found anything (and podman
+# rejects it). A port still taken after that is another rig's or another
+# program's: under --network host the server would fail to bind it, keep
+# running, and the readiness checks (lib_port_open) would be answered by
+# the other listener, so the suites would pass against the wrong server --
+# the component port above all, which both servers accept with the same
+# domain and secret. Rigs side by side each set their own XMPP_PORT,
+# XMPP_HTTP_PORT and XMPP_COMPONENT_PORT.
 lib_ensure_port_free() {
   local container_name="$1"
   local prefix="${container_name%-*}-"
@@ -93,6 +101,16 @@ lib_ensure_port_free() {
     "$CTR" rm -f "$cid" >/dev/null 2>&1 || true
   done
   "$CTR" rm -f "$container_name" >/dev/null 2>&1 || true
+  local entry port var
+  for entry in "XMPP_PORT:${PORT_HOST}" "XMPP_HTTP_PORT:${HTTP_PORT_HOST}" \
+               "XMPP_COMPONENT_PORT:${COMPONENT_PORT_HOST}"; do
+    var="${entry%%:*}"
+    port="${entry##*:}"
+    if lib_port_open "$port"; then
+      echo "ERROR: 127.0.0.1:${port} is already taken (another rig?); set ${var} to a free port." >&2
+      exit 1
+    fi
+  done
 }
 
 # Pre-start cleanup: stale containers, temp dir.
