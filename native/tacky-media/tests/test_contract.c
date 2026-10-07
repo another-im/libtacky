@@ -27,11 +27,16 @@
  *             both ways
  *   repeat    three calls in a row on the same backends: each connects
  *             quickly, and no pc or descriptor outlives its call
+ *   redact    the log at debug through a call and TURN URLs with
+ *             credentials: neither side's ICE pwd nor a TURN password in it
  *   callback  close and poll refused inside the callback; no event of a
  *             pc closed with events on their way
  *   hooks     (test_contract_webrtc only, through webrtc/src/test_hooks.h)
  *             the shared camera opened once for every sender and held while
  *             one is left; the receive cap's prefix, error and close
+ *   exit      a process that exits with a backend open, a pc sending
+ *             audio and video on it, exits cleanly: no engine torn down by
+ *             the static destructors under its own threads
  *   flood     a receiver that does not poll while the sender keeps to the
  *             window: under 16 MiB everything arrives; past it, as
  *             dataBackpressure says (dataMessage): 1, the sender is held
@@ -49,9 +54,12 @@
 
 #include <dirent.h>
 #include <poll.h>
+#include <signal.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -315,12 +323,10 @@ static int open_fds(void)
 
 /* I420 frames read off a stream within `secs` (both backends kept polling);
  * the last one's size. */
-static int read_frames(const char *name, int want, double secs, int *w, int *h)
+/* Frames read off a stream's open connection within `secs`, the last
+ * one's size; its end fails the check. */
+static int read_on(intptr_t fd, RtcmvFrameReader *r, int want, double secs, int *w, int *h)
 {
-    intptr_t fd = rtcmv_stream_connect(name);
-    CHECK(fd >= 0);
-    RtcmvFrameReader *r = rtcmv_frame_reader_new();
-    CHECK(r);
     static uint8_t buf[1 << 20];
     int frames = 0;
     double end = now_s() + secs;
@@ -339,6 +345,16 @@ static int read_frames(const char *name, int want, double secs, int *w, int *h)
             *h = m.height;
         }
     }
+    return frames;
+}
+
+static int read_frames(const char *name, int want, double secs, int *w, int *h)
+{
+    intptr_t fd = rtcmv_stream_connect(name);
+    CHECK(fd >= 0);
+    RtcmvFrameReader *r = rtcmv_frame_reader_new();
+    CHECK(r);
+    int frames = read_on(fd, r, want, secs, w, h);
     rtcmv_frame_reader_free(r);
     close((int)fd);
     return frames;
@@ -647,6 +663,19 @@ static void t_call(void)
     int frames = read_frames(in->text, 10, 15.0, &w, &h);
     printf("  video: %d frames %dx%d read off B's stream\n", frames, w, h);
     CHECK(frames >= 10 && w > 0 && h > 0);
+    /* Another backend opening on the same frame directory sweeps it: the
+     * stream's reader keeps its picture (the sweep's probe is no reader). */
+    intptr_t fd = rtcmv_stream_connect(in->text);
+    CHECK(fd >= 0);
+    RtcmvFrameReader *rr = rtcmv_frame_reader_new();
+    CHECK(rr && read_on(fd, rr, 2, 10.0, &w, &h) >= 2);
+    side C = { .name = "C" };
+    open_backend(&C);
+    EQ(tacky_media_close(C.b), TACKY_MEDIA_OK);
+    CHECK(read_on(fd, rr, 5, 10.0, &w, &h) >= 5);
+    rtcmv_frame_reader_free(rr);
+    close((int)fd);
+    printf("  video: the reader kept its stream through another backend's sweep\n");
 
     settle(1.5);   /* audio both ways for a while */
     tacky_media_stats s;
@@ -725,6 +754,17 @@ static void glare_round(int round, int on_connect)
     rec *ac = find_last(&A, "file", TACKY_MEDIA_EV_DATA_CHANNEL, from);
     rec *bc = find_last(&B, "file", TACKY_MEDIA_EV_DATA_CHANNEL, from);
     CHECK(strcmp(ac->a, bc->a) == 0);   /* one channel, the same on both sides */
+    /* A channel is said open once, with one dataLow after it. */
+    for (side *sd = &A; sd; sd = sd == &A ? &B : NULL) {
+        rec *last = NULL;
+        for (int i = from; i < g_nrec; i++) {
+            rec *r = &g_rec[i];
+            if (r->s != sd || strcmp(r->pc, "file") != 0 || r->type != TACKY_MEDIA_EV_DATA_CHANNEL) continue;
+            CHECK(!last || !(last->i1 == TACKY_MEDIA_DATA_OPEN && r->i1 == TACKY_MEDIA_DATA_OPEN &&
+                             strcmp(last->a, r->a) == 0));
+            last = r;
+        }
+    }
     tacky_media_pc *b = tacky_media_peer(B.b, "file");
     tacky_media_stats s;
     EQ(tacky_media_pc_stats(a, &s, sizeof(s)), TACKY_MEDIA_OK);
@@ -800,6 +840,106 @@ static void t_repeat(void)
         if (i == 1) fds_after_first = fds;
         else CHECK(fds <= fds_after_first);
     }
+}
+
+/* ------------------------------------------------------------------ */
+/* redact                                                               */
+/* ------------------------------------------------------------------ */
+
+static pthread_mutex_t g_log_mu = PTHREAD_MUTEX_INITIALIZER;
+static char **g_lines;
+static int g_nlines;
+
+static void on_log(void *user, tacky_media_log_level level, const char *line)
+{
+    (void)user;
+    (void)level;
+    pthread_mutex_lock(&g_log_mu);
+    char **l = realloc(g_lines, (size_t)(g_nlines + 1) * sizeof(*l));
+    CHECK(l && (l[g_nlines] = strdup(line)));
+    g_lines = l;
+    g_nlines++;
+    pthread_mutex_unlock(&g_log_mu);
+}
+
+static int lines_with(const char *needle)
+{
+    int n = 0;
+    pthread_mutex_lock(&g_log_mu);
+    for (int i = 0; i < g_nlines; i++)
+        if (strstr(g_lines[i], needle)) {
+            if (!n) fprintf(stderr, "  log line with %s: %s\n", needle, g_lines[i]);
+            n++;
+        }
+    pthread_mutex_unlock(&g_log_mu);
+    return n;
+}
+
+static void t_redact(void)
+{
+    /* The sink is process-wide: a third backend's, at debug, hears both. */
+    side L = { .name = "L" };
+    tacky_media_config cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.abi = TACKY_MEDIA_ABI_VERSION;
+    cfg.frame_dir = g_frame_dir;
+    cfg.on_event = on_event;
+    cfg.user = &L;
+    cfg.on_log = on_log;
+    cfg.log_level = TACKY_MEDIA_LOG_DEBUG;
+    EQ(tacky_media_open(&cfg, &L.b), TACKY_MEDIA_OK);
+
+    /* TURN URLs with credentials, as t_ice has them, and one nobody parses. */
+    static const char *const urls[] = {
+        "turn:1789622312%3Aabc:c2VjcmV0%2B%2F%3D@192.0.2.1:3478?transport=udp",
+        "turns:user%40example:pa%3Ass@turn.example.com:5349?transport=tcp",
+        "turn:alice:hunter2@:3478",
+    };
+    tacky_media_peer_config c = local_cfg(0, TACKY_MEDIA_ROLE_OFFERER);
+    tacky_media_pc *a;
+    for (size_t i = 0; i < sizeof(urls) / sizeof(urls[0]); i++) {
+        c.ice_servers = &urls[i];
+        c.ice_server_count = 1;
+        if (tacky_media_create_peer(A.b, "rd", &c, &a) == TACKY_MEDIA_OK)
+            EQ(tacky_media_close_peer(a), TACKY_MEDIA_OK);
+    }
+
+    /* A call: each side's ICE ufrag and pwd, set and sent. */
+    int from = g_nrec;
+    g_pc = "rd";
+    c = local_cfg(0, TACKY_MEDIA_ROLE_OFFERER);
+    EQ(tacky_media_create_peer(A.b, "rd", &c, &a), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_track(a, "mic", TACKY_MEDIA_AUDIO, TACKY_MEDIA_SENDRECV), TACKY_MEDIA_OK);
+    B.callee = local_cfg(0, TACKY_MEDIA_ROLE_AUTO);
+    A.route = B.route = 1;
+    EQ(tacky_media_set_local_description(a, NULL, NULL), TACKY_MEDIA_OK);
+    CHECK(pump(15.0, both_up, from));
+    settle(0.3);
+    EQ(tacky_media_close_peer(tacky_media_peer(B.b, "rd")), TACKY_MEDIA_OK);
+    EQ(tacky_media_close_peer(a), TACKY_MEDIA_OK);
+    A.route = B.route = 0;
+    EQ(tacky_media_close(L.b), TACKY_MEDIA_OK);
+
+    int pwds = 0;
+    for (int i = from; i < g_nrec; i++) {
+        const char *p = g_rec[i].type == TACKY_MEDIA_EV_LOCAL_DESCRIPTION && strcmp(g_rec[i].pc, "rd") == 0
+                      ? strstr(g_rec[i].text, "a=ice-pwd:") : NULL;
+        if (!p) continue;
+        char pwd[128];
+        CHECK(sscanf(p + 10, "%127[^\r\n]", pwd) == 1 && strlen(pwd) >= 22);
+        EQ(lines_with(pwd), 0);
+        pwds++;
+    }
+    CHECK(pwds >= 2);   /* the offer's and the answer's */
+    EQ(lines_with("c2VjcmV0"), 0);
+    EQ(lines_with("pa%3Ass"), 0);
+    EQ(lines_with("hunter2"), 0);
+    CHECK(g_nlines > 0);
+    printf("  redact: %d log lines, no ICE pwd or TURN password in them\n", g_nlines);
+    for (int i = 0; i < g_nlines; i++) free(g_lines[i]);
+    free(g_lines);
+    g_lines = NULL;
+    g_nlines = 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1037,15 +1177,57 @@ static void t_flood(void)
     EQ(tacky_media_close_peer(b), TACKY_MEDIA_OK);
 }
 
+/* ------------------------------------------------------------------ */
+/* exit                                                                 */
+/* ------------------------------------------------------------------ */
+
+#define EXIT_CHILD "--exit-with-a-backend-open"
+
+/* The child: a backend, a pc with its devices and an offer on the way,
+ * never closed; then exit(), with the engines' threads running. */
+static int exit_child(void)
+{
+    open_backend(&A);
+    tacky_media_peer_config c = local_cfg(0, TACKY_MEDIA_ROLE_OFFERER);
+    tacky_media_pc *a;
+    EQ(tacky_media_create_peer(A.b, "exit", &c, &a), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_track(a, "mic", TACKY_MEDIA_AUDIO, TACKY_MEDIA_SENDRECV), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_track(a, "cam", TACKY_MEDIA_VIDEO, TACKY_MEDIA_SENDRECV), TACKY_MEDIA_OK);
+    EQ(tacky_media_attach_audio(a, "mic", NULL), TACKY_MEDIA_OK);
+    EQ(tacky_media_attach_video_sender(a, "cam", "test"), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_local_description(a, NULL, NULL), TACKY_MEDIA_OK);
+    double end = now_s() + 0.5;
+    while (now_s() < end) CHECK(tacky_media_poll(A.b, 10) >= 0);
+    exit(0);
+}
+
+static void t_exit(void)
+{
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (pid == 0) {
+        execl("/proc/self/exe", "test_contract", EXIT_CHILD, g_frame_dir, (char *)NULL);
+        _exit(127);
+    }
+    int status = 0;
+    pid_t got = 0;
+    for (double end = now_s() + 30; (got = waitpid(pid, &status, WNOHANG)) == 0 && now_s() < end; )
+        usleep(20 * 1000);
+    if (got == 0) { kill(pid, SIGKILL); waitpid(pid, &status, 0); }
+    printf("  exit: the child %s\n", got == 0 ? "hung at exit" :
+           WIFEXITED(status) ? "exited" : "was killed by a signal");
+    CHECK(got == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
+
 /* Each test in order; `test_contract name...` runs only those (after open
  * and caps, which every other one needs). */
 static const struct { const char *name; void (*fn)(void); } tests[] = {
     { "handles", t_handles }, { "preview", t_preview }, { "ice", t_ice }, { "call", t_call },
-    { "glare", t_glare }, { "repeat", t_repeat }, { "callback", t_callback },
+    { "glare", t_glare }, { "repeat", t_repeat }, { "redact", t_redact }, { "callback", t_callback },
 #ifdef TEST_WEBRTC_HOOKS
     { "hooks", t_hooks },
 #endif
-    { "flood", t_flood },
+    { "exit", t_exit }, { "flood", t_flood },
 };
 
 int main(int argc, char **argv)
@@ -1053,9 +1235,13 @@ int main(int argc, char **argv)
     setvbuf(stdout, NULL, _IOLBF, 0);
     snprintf(g_frame_dir, sizeof(g_frame_dir), "%s/tacky-media-contract-XXXXXX",
              getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp");
-    CHECK(mkdtemp(g_frame_dir));
     A.peer = &B;
     B.peer = &A;
+    if (argc > 2 && strcmp(argv[1], EXIT_CHILD) == 0) {   /* t_exit's child, in its frame directory */
+        snprintf(g_frame_dir, sizeof(g_frame_dir), "%s", argv[2]);
+        return exit_child();
+    }
+    CHECK(mkdtemp(g_frame_dir));
 
     printf("open\n");
     t_open();

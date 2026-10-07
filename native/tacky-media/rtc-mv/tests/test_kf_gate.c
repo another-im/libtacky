@@ -83,6 +83,32 @@ int main(void)
     rtcmv_kfgate_on_admit_keyframe(&need);
     assert(rtcmv_kfgate_admit(&need, 0) == 1);
 
+    /* Counted, as the receiver does it: a frame queued before a keyframe
+     * that fails to decode leaves the gate as the keyframe set it. I1 was
+     * admitted, then K2; I1 fails (it referenced what K2 replaces), K2
+     * decodes, and I3 behind K2 goes through. Shutting there would drop
+     * every frame until the next keyframe, and ask for one. */
+    atomic_uint gen;
+    atomic_init(&gen, 0);
+    atomic_store(&need, 1);
+    const unsigned k0 = rtcmv_kfgate_on_admit_keyframe_gen(&need, &gen);   /* K0 */
+    assert(k0 == 1 && atomic_load(&need) == 0);
+    const unsigned i1 = atomic_load(&gen);                                /* I1 */
+    const unsigned k2 = rtcmv_kfgate_on_admit_keyframe_gen(&need, &gen);   /* K2 */
+    assert(k2 == 2 && i1 == 1);
+    rtcmv_kfgate_on_decode_gen(&need, /*decode_ok=*/1, k0, &gen);         /* K0 ok */
+    rtcmv_kfgate_on_decode_gen(&need, /*decode_ok=*/0, i1, &gen);         /* I1 fails */
+    assert(rtcmv_kfgate_admit(&need, 0) == 1);                            /* still open */
+    rtcmv_kfgate_on_decode_gen(&need, 1, k2, &gen);                       /* K2 ok */
+    assert(rtcmv_kfgate_admit(&need, 0) == 1);                            /* I3 in */
+    /* A frame after the last keyframe that fails shuts it, as before. */
+    rtcmv_kfgate_on_decode_gen(&need, 0, atomic_load(&gen), &gen);
+    assert(rtcmv_kfgate_admit(&need, 0) == 0);
+    /* And so does the last keyframe failing itself. */
+    const unsigned k3 = rtcmv_kfgate_on_admit_keyframe_gen(&need, &gen);
+    rtcmv_kfgate_on_decode_gen(&need, 0, k3, &gen);
+    assert(rtcmv_kfgate_admit(&need, 0) == 0);
+
     printf("test_kf_gate: OK\n");
     return 0;
 }

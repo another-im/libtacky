@@ -68,7 +68,7 @@ class HostLogSink : public LogSink {
  private:
     void Relay(const std::string& message, LoggingSeverity severity) {
         // One line, no newline (tacky_media.h).
-        std::string text = "webrtc: " + message;
+        std::string text = "webrtc: " + Redact(message);
         while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
         std::lock_guard<std::mutex> guard(mu_);
         if (fn_ != nullptr) fn_(user_, LevelOf(severity), text.c_str());
@@ -79,9 +79,11 @@ class HostLogSink : public LogSink {
     void* user_ = nullptr;
 };
 
+// Never destroyed (webrtc_backend.cc's E()): libwebrtc's threads log until
+// the process is gone.
 HostLogSink* Sink() {
-    static HostLogSink sink;
-    return &sink;
+    static HostLogSink* sink = new HostLogSink;
+    return sink;
 }
 
 // Under g_ops, as are all three entry points below.
@@ -109,6 +111,20 @@ void Apply() {
 }
 
 }  // namespace
+
+// The line with its secrets out of sight (src/common.c's ar_redact): at
+// info libwebrtc logs the ICE ufrag and pwd it sets, and an ICE server's
+// URL with its TURN credentials.
+std::string Redact(const std::string& message) {
+    std::string out(message.size() + 1, '\0');
+    size_t n = ar_redact(message.c_str(), &out[0], out.size());
+    if (n >= out.size()) {
+        out.assign(n + 1, '\0');
+        ar_redact(message.c_str(), &out[0], out.size());
+    }
+    out.resize(n);
+    return out;
+}
 
 void LogOpen(const tacky_media_backend* owner, tacky_media_log_fn fn, void* user,
              tacky_media_log_level level) {

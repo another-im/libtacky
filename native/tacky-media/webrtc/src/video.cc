@@ -305,9 +305,11 @@ struct SharedCamera {
     int opens = 0;                       // for tests
 };
 
+// Never destroyed (webrtc_backend.cc's E()): its source's capture thread
+// may still deliver at exit.
 SharedCamera& Cam() {
-    static SharedCamera cam;
-    return cam;
+    static SharedCamera* cam = new SharedCamera;
+    return *cam;
 }
 
 scoped_refptr<CameraSource> CameraSourceShared() {

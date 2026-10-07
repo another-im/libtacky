@@ -57,6 +57,11 @@ typedef struct {
 
 /* 0 on success, -1 malformed / not VP8-shaped. */
 int rtcmv_rtp_parse(const uint8_t *pkt, size_t len, RtcmvRtpView *out);
+/* 1 when the packet is RTP that carries padding and nothing else (RFC 3550
+ * 5.1: the P bit, its count the whole payload), its sequence number and
+ * SSRC in *seq and *ssrc: it takes its place in the sequence. 0 for
+ * anything else, a malformed packet among them, which is a loss. */
+int rtcmv_rtp_padding_only(const uint8_t *pkt, size_t len, uint16_t *seq, uint32_t *ssrc);
 
 /* ---- frame reassembly ---------------------------------------------- */
 
@@ -100,9 +105,16 @@ int rtcmv_kf_throttle(int64_t *last_ns, int64_t now_ns, int64_t min_gap_ns);
 /* Frame stream.                                                        */
 /* ==================================================================== */
 
-/* Tight I420 size; chroma rounds up for odd sizes. */
+/* The largest width or height of a picture anywhere in rtc-mv: a frame
+ * stream's reader refuses more, and 16384 x 16384 keeps every size product
+ * here inside 2^31, so none wraps on a 32-bit size_t. */
+#define RTCMV_MAX_DIM 16384
+
+/* Tight I420 size; chroma rounds up for odd sizes. 0 for a size out of
+ * range (<= 0, or over RTCMV_MAX_DIM). */
 static inline size_t rtcmv_i420_bytes(int w, int h)
 {
+    if (w <= 0 || h <= 0 || w > RTCMV_MAX_DIM || h > RTCMV_MAX_DIM) return 0;
     return (size_t)w * h + 2 * ((size_t)((w + 1) / 2) * ((h + 1) / 2));
 }
 
@@ -228,6 +240,25 @@ static inline void rtcmv_kfgate_on_decode(atomic_int *need_keyframe, int decode_
     if (!decode_ok) atomic_store(need_keyframe, 1);
 }
 
+/* The same with the keyframes counted, as the receiver does it: each
+ * admitted keyframe advances *kf_gen, and a queued frame carries the count
+ * at its admission. A frame that fails to decode shuts the gate only if no
+ * keyframe was admitted after it: one that was is queued behind it, resets
+ * the reference, and what was admitted after that depends on it alone, so
+ * shutting would throw away a picture that decodes. Admission and decode
+ * call these under one lock (the receiver's queue lock). */
+static inline unsigned rtcmv_kfgate_on_admit_keyframe_gen(atomic_int *need_keyframe,
+                                                         atomic_uint *kf_gen)
+{
+    atomic_store(need_keyframe, 0);
+    return atomic_fetch_add(kf_gen, 1) + 1;
+}
+static inline void rtcmv_kfgate_on_decode_gen(atomic_int *need_keyframe, int decode_ok,
+                                              unsigned frame_gen, atomic_uint *kf_gen)
+{
+    if (!decode_ok && frame_gen == atomic_load(kf_gen)) atomic_store(need_keyframe, 1);
+}
+
 /* ==================================================================== */
 /* Camera capture. Backends: v4l2 (Linux), test (synthetic).            */
 /* ==================================================================== */
@@ -251,8 +282,12 @@ struct RtcmvCam {
     /* Set once (rtcmv_cam_fail) when the backend's capture thread quit on
      * an error it cannot recover from - the device unplugged - so the
      * frame callback will not fire again; start refuses such a camera
-     * and the sender says so. The synthetic camera never sets it. */
+     * and the sender says so. The synthetic camera sets it only as
+     * "test:unplug=N" asks. */
     atomic_int failed;
+    /* Told once, on the capture thread, when it is set (rtcmv_cam_on_lost). */
+    void (*lost)(void *ud, const char *why);
+    void *lost_ud;
 };
 typedef struct RtcmvCam RtcmvCam;
 
@@ -270,6 +305,9 @@ int       rtcmv_cam_stop(RtcmvCam *);
 void      rtcmv_cam_geometry(RtcmvCam *, int *w, int *h);
 /* 1 once the camera's capture thread has quit on an error (see failed). */
 int       rtcmv_cam_failed(const RtcmvCam *);
+/* `fn(ud, why)` when the camera fails, from its capture thread; set before
+ * it starts. */
+void      rtcmv_cam_on_lost(RtcmvCam *, void (*fn)(void *ud, const char *why), void *ud);
 
 /* Backend enumerate hooks - each translation unit that is linked in
  * contributes; the dispatcher calls whichever exist. Return count added. */
@@ -304,8 +342,17 @@ extern int (*rtcmv_test_vpx_fail)(const char *call);
 /* Called on the receiver's decode thread before each frame it decodes:
  * a test holds the thread there to let the queue in front of it fill. */
 extern void (*rtcmv_test_before_decode)(void);
+
+/* The receiver's allocations a test fails: RTCMV_FAULT_QUEUE_ALLOC the
+ * decode queue's room for the next frame, RTCMV_FAULT_DECODE_THREAD the
+ * decode thread at attach. */
+#define RTCMV_FAULT_QUEUE_ALLOC   (1u << 0)
+#define RTCMV_FAULT_DECODE_THREAD (1u << 1)
+extern atomic_uint rtcmv_test_receiver_faults;
+#define RTCMV_RECEIVER_FAULT(f) ((atomic_load(&rtcmv_test_receiver_faults) & (f)) != 0)
 #else
 #define RTCMV_VPX_FAILS(call) 0
+#define RTCMV_RECEIVER_FAULT(f) 0
 #endif
 
 int64_t rtcmv_now_ns(void);   /* CLOCK_MONOTONIC nanoseconds */
@@ -329,5 +376,14 @@ RtcmvReceiver *rtcmv_reg_receiver(int track);
 int            rtcmv_reg_with_sender(int track,
                                      void (*fn)(RtcmvSender *, void *),
                                      void *arg);
+
+/* The handlers chained on a track once for its life (libdatachannel has
+ * no unchaining): 1 the first time `what` (an RTCMV_CHAIN_* bit) is asked
+ * for `track`, 0 after, as many senders or receivers as attach to it in
+ * turn. The handlers find their sender or receiver through the registry
+ * by track id, so the first chain serves them all. */
+#define RTCMV_CHAIN_SENDER   (1u << 0)
+#define RTCMV_CHAIN_RECEIVER (1u << 1)
+int            rtcmv_reg_chain_once(int track, unsigned what);
 
 #endif /* RTCMV_INTERNAL_H */

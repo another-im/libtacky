@@ -17,9 +17,16 @@ void tfs_log(tfsLogLevel level, const char *fmt, ...)
 #define TFS_INFO(...) TFS_LOGF(TFS_LOG_INFO,    __VA_ARGS__)
 #define TFS_DBG(...)  TFS_LOGF(TFS_LOG_DEBUG,   __VA_ARGS__)
 
-/* Tight I420 size; chroma rounds up for odd sizes. */
+/* The largest width or height a frame stream carries (rtc-mv's reader
+ * refuses more): it keeps every size product inside 2^31, so none wraps
+ * on a 32-bit size_t. */
+#define TFS_MAX_DIM 16384
+
+/* Tight I420 size; chroma rounds up for odd sizes. 0 for a size out of
+ * range (<= 0, or over TFS_MAX_DIM). */
 static inline size_t tfs_i420_bytes(int w, int h)
 {
+    if (w <= 0 || h <= 0 || w > TFS_MAX_DIM || h > TFS_MAX_DIM) return 0;
     return (size_t)w * h + 2 * ((size_t)((w + 1) / 2) * ((h + 1) / 2));
 }
 

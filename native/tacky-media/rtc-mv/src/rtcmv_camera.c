@@ -50,9 +50,18 @@ int  rtcmv_cam_failed(const RtcmvCam *c) { return c ? atomic_load(&c->failed) : 
 void rtcmv_cam_fail(RtcmvCam *c, const char *why)
 {
     if (!c) return;
-    if (!atomic_exchange(&c->failed, 1))
+    if (!atomic_exchange(&c->failed, 1)) {
         RTCMV_ERR("camera stopped delivering frames: %s (reopen it)",
                   why ? why : "capture thread quit");
+        if (c->lost) c->lost(c->lost_ud, why ? why : "capture thread quit");
+    }
+}
+
+void rtcmv_cam_on_lost(RtcmvCam *c, void (*fn)(void *ud, const char *why), void *ud)
+{
+    if (!c) return;
+    c->lost = fn;
+    c->lost_ud = ud;
 }
 
 void rtcmv_cam_geometry(RtcmvCam *c, int *w, int *h)

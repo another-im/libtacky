@@ -208,6 +208,6 @@ proc ::tacky::media::native::Log {level line} {
     set order {none fatal error warning info debug verbose}
     if {[lsearch $order $level] > [lsearch $order $want]} return
     # jlog's callback takes an id first, the engines' handle once; there is
-    # none now.
-    {*}$command 0 $level $line
+    # none now. The implementation redacts its lines; an older one may not.
+    {*}$command 0 $level [::tacky::media::redact $line]
 }

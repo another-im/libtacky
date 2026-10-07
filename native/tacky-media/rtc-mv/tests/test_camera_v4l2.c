@@ -27,7 +27,7 @@
 #define FAKE_FD   100
 #define MAXBUF    8
 
-typedef struct { int err; unsigned index; unsigned bytesused; } Step;
+typedef struct { int err; unsigned index; unsigned bytesused; unsigned flags; } Step;
 
 static struct {
     int       open_errno;          /* open fails with this                  */
@@ -43,6 +43,8 @@ static struct {
     int       querybuf_fail_at;    /* index QUERYBUF fails at (-1: never)   */
     int       mmap_fail_at;
     int       qbuf_errno;          /* QBUF fails (in start) with this       */
+    int       qbuf_fail_from;      /* QBUFs from this many on fail (0: none) */
+    char      opened[8192];        /* the path open was given               */
     int       streamon_errno;
     size_t    buflen;              /* each buffer's length                  */
     const Step *script;            /* DQBUF answers, then EAGAIN forever    */
@@ -74,6 +76,7 @@ static int fake_open(const char *path, int flags)
     (void)flags;
     assert(path);
     if (F.open_errno) { errno = F.open_errno; return -1; }
+    snprintf(F.opened, sizeof(F.opened), "%s", path);
     F.opens++;
     return FAKE_FD;
 }
@@ -150,9 +153,10 @@ static int fake_ioctl(int fd, unsigned long req, void *arg)
     }
     case VIDIOC_QBUF: {
         pthread_mutex_lock(&F_lock);
-        F.qbufs++;
+        const int n = ++F.qbufs;
         pthread_mutex_unlock(&F_lock);
         if (F.qbuf_errno) return fail(F.qbuf_errno);
+        if (F.qbuf_fail_from && n >= F.qbuf_fail_from) return fail(EINVAL);
         return 0;
     }
     case VIDIOC_STREAMON:
@@ -171,7 +175,7 @@ static int fake_ioctl(int fd, unsigned long req, void *arg)
         else {
             const Step *s = &F.script[F.pos++];
             if (s->err) r = fail(s->err);
-            else { b->index = s->index; b->bytesused = s->bytesused; }
+            else { b->index = s->index; b->bytesused = s->bytesused; b->flags = s->flags; }
         }
         pthread_mutex_unlock(&F_lock);
         return r;
@@ -216,12 +220,19 @@ static void fill_nv12(uint8_t *p, size_t len)
         }
 }
 
+/* At the driver's stride (its padding 0xEE): luma rows of g_fill_bpl,
+ * chroma rows of half that, as V4L2 lays the planar formats out. */
 static void fill_planar(uint8_t *p, int u_first)
 {
-    const size_t ys = (size_t)g_fill_w * g_fill_h, cs = ys / 4;
-    memset(p, YV, ys);
-    memset(p + ys, u_first ? UV : VV, cs);
-    memset(p + ys + cs, u_first ? VV : UV, cs);
+    const size_t bpl = (size_t)g_fill_bpl, cbpl = bpl / 2;
+    const size_t cw = (size_t)g_fill_w / 2, ch = (size_t)g_fill_h / 2;
+    memset(p, 0xEE, bpl * g_fill_h + 2 * cbpl * ch);
+    for (int r = 0; r < g_fill_h; r++) memset(p + r * bpl, YV, (size_t)g_fill_w);
+    uint8_t *c1 = p + bpl * g_fill_h, *c2 = c1 + cbpl * ch;
+    for (size_t r = 0; r < ch; r++) {
+        memset(c1 + r * cbpl, u_first ? UV : VV, cw);
+        memset(c2 + r * cbpl, u_first ? VV : UV, cw);
+    }
 }
 static void fill_i420(uint8_t *p, size_t len) { (void)len; fill_planar(p, 1); }
 static void fill_yv12(uint8_t *p, size_t len) { (void)len; fill_planar(p, 0); }
@@ -330,6 +341,44 @@ static void test_refusals(void)
     F.mmap_fail_at = 2;                       /* buffers 0,1 mapped, 2 failed */
     assert(!open_cam("/dev/video1", 64, 48));
     assert(F.mapped == 2 && F.unmapped == 2 && F.closes == 1);
+
+    /* A stride shorter than a row of the format would have every row read
+     * into the next and the last past the frame; an absurd one is no
+     * driver's either. */
+    fake_reset();
+    F.bpl = 100;                              /* YUYV, 64 wide: 128 at least */
+    assert(!open_cam("/dev/video1", 64, 48));
+    F.accept = V4L2_PIX_FMT_NV12;
+    F.bpl = 32;                               /* NV12: 64 at least */
+    assert(!open_cam("/dev/video1", 64, 48));
+    F.accept = V4L2_PIX_FMT_YUV420;
+    F.bpl = 1u << 20;
+    assert(!open_cam("/dev/video1", 64, 48));
+    assert(F.closes == 3 && F.mapped == 0);
+
+    /* Buffers too small for a frame of the format: never mapped. */
+    fake_reset();
+    F.bpl = 128;
+    F.buflen = 1000;
+    assert(!open_cam("/dev/video1", 64, 48));
+    assert(F.closes == 1 && F.mapped == 0);
+
+    /* The device path whole: a long one reaches open as it is, one
+     * longer than a path can be is refused before. */
+    {
+        static char id[5000];
+        fake_reset();
+        F.bpl = 128;
+        memset(id, 'v', sizeof(id) - 1);
+        memcpy(id, "/dev/", 5);
+        id[100] = 0;
+        RtcmvCam *c = open_cam(id, 64, 48);
+        assert(c && strcmp(F.opened, id) == 0);
+        rtcmv_cam_close(c);
+        id[100] = 'v';
+        assert(!open_cam(id, 64, 48));
+        assert(F.opens == 1);
+    }
     fake_reset();
 }
 
@@ -415,6 +464,67 @@ static void test_vanish(void)
     rtcmv_cam_close(c);                       /* joins the quit thread */
     assert(F.closes == 1);
     rtcmv_cam_fail(NULL, "no camera");        /* nothing to mark */
+    fake_reset();
+}
+
+/* EIO from DQBUF restarts the stream, a few times in a row; a buffer
+ * flagged as an error is given back unread; a QBUF refused costs that
+ * buffer, and with none left the camera has failed. */
+static int script_left_ok(void) { return script_done(); }
+static void test_recovery(void)
+{
+    fake_reset();
+    F.fill = fill_yuyv; g_fill_bpl = 128;
+    F.bpl = 128;
+    g_want_w = 64; g_want_h = 48;
+    RtcmvCam *c = open_cam("/dev/video6", 64, 48);
+    assert(c);
+    static const Step eio[] = {
+        { 0, 0, 1 << 20, 0 },
+        { EIO, 0, 0, 0 },                     /* restarted */
+        { 0, 1, 1 << 20, V4L2_BUF_FLAG_ERROR },  /* not shown */
+        { 0, 1, 1 << 20, 0 },
+    };
+    F.script = eio; F.nscript = 4;
+    atomic_store(&g_frames, 0); atomic_store(&g_bad, 0);
+    assert(rtcmv_cam_start(c) == 0);
+    wait_until(script_left_ok, "the EIO script");
+    usleep(30000);
+    assert(atomic_load(&g_frames) == 2 && atomic_load(&g_bad) == 0);
+    assert(!rtcmv_cam_failed(c));
+    assert(F.streamons == 2 && F.streamoffs == 1);
+    assert(rtcmv_cam_stop(c) == 0);
+
+    /* EIO again and again: given up after the retries. */
+    static const Step eios[] = {
+        { EIO, 0, 0, 0 }, { EIO, 0, 0, 0 }, { EIO, 0, 0, 0 },
+        { EIO, 0, 0, 0 }, { EIO, 0, 0, 0 }, { EIO, 0, 0, 0 },
+    };
+    pthread_mutex_lock(&F_lock);
+    F.script = eios; F.nscript = 6; F.pos = 0;
+    pthread_mutex_unlock(&F_lock);
+    assert(rtcmv_cam_start(c) == 0);
+    for (int i = 0; i < 1000 && !rtcmv_cam_failed(c); i++) usleep(2000);
+    assert(rtcmv_cam_failed(c));
+    rtcmv_cam_close(c);
+    assert(F.closes == 1);
+
+    /* QBUF refused in the loop: each costs a buffer; the last one lost is
+     * a failure, not a camera that waits for ever. */
+    fake_reset();
+    F.fill = fill_yuyv; F.bpl = 128;
+    F.grant = 2;
+    c = open_cam("/dev/video6", 64, 48);
+    assert(c);
+    static const Step two[] = { { 0, 0, 1 << 20, 0 }, { 0, 1, 1 << 20, 0 } };
+    F.script = two; F.nscript = 2;
+    F.qbuf_fail_from = 3;                     /* start's two pass */
+    atomic_store(&g_frames, 0);
+    assert(rtcmv_cam_start(c) == 0);
+    for (int i = 0; i < 1000 && !rtcmv_cam_failed(c); i++) usleep(2000);
+    assert(rtcmv_cam_failed(c));
+    assert(atomic_load(&g_frames) == 2);
+    rtcmv_cam_close(c);
     fake_reset();
 }
 
@@ -516,7 +626,11 @@ int main(void)
     run_format(V4L2_PIX_FMT_NV12, fill_nv12, 0, 64, 2);
     run_format(V4L2_PIX_FMT_YUV420, fill_i420, 64, 64, 4);
     run_format(V4L2_PIX_FMT_YVU420, fill_yv12, 64, 64, 4);
+    /* The planar ones at a padded stride, its chroma rows half of it. */
+    run_format(V4L2_PIX_FMT_YUV420, fill_i420, 96, 96, 4);
+    run_format(V4L2_PIX_FMT_YVU420, fill_yv12, 96, 96, 4);
     test_vanish();
+    test_recovery();
     test_start_errors();
     test_dispatch();
     test_enumerate();

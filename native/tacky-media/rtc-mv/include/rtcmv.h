@@ -155,6 +155,11 @@ typedef struct {
     int start_bitrate;         /* bps; 0 = 600000                       */
     int want_preview;          /* also expose a pre-encode preview stream */
     const char *stream_dir;    /* see rtcmv_stream_create                */
+    /* The camera stopped by itself (unplugged): called once per camera
+     * opened, on its capture thread, which must not call back into the
+     * sender; rtcmv_sender_reopen brings one back. NULL: not told. */
+    void (*on_camera_lost)(void *user, const char *why);
+    void *camera_lost_user;
 } RtcmvSenderConfig;
 
 RtcmvSender *rtcmv_sender_new(const RtcmvSenderConfig *);
@@ -171,6 +176,14 @@ int rtcmv_sender_set_bitrate(RtcmvSender *, int bps);
 int rtcmv_sender_request_keyframe(RtcmvSender *);
 /* Name of the preview stream, or NULL before attach / without preview. */
 const char *rtcmv_sender_preview_stream(RtcmvSender *);
+/* 1 when the camera open has stopped by itself (on_camera_lost), 0 when it
+ * runs or none is open. */
+int rtcmv_sender_camera_failed(RtcmvSender *);
+
+/* The most a REMB from the peer sets the encoder to, in bps: past it the
+ * encoder spends bits the picture does not need, and an absurd value is
+ * not taken as it is. */
+#define RTCMV_REMB_MAX_BPS 4000000
 
 /* ------------------------------------------------------------------ */
 /* Receiver: RTP -> VP8 -> I420 -> frame stream                       */

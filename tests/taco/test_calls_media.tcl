@@ -440,6 +440,15 @@ test media-device-lost-warns {a device that stops mid-call warns, and the call r
             [dict exists [calls_state] $sid]]
     } -result {{<Warning> -sid SID -reason {output device lost: the device stopped}} 1}
 
+test media-camera-lost-warns-as-camera {a camera unplugged mid-call warns as the camera, not an audio side} \
+    {*}$media_env -body {
+        set sid [media_caller]
+        mockrtc::fire [media_pc $sid] deviceLost kind camera id cam0 \
+            reason "the camera was unplugged"
+        string map [list $sid SID] [list [lindex [calls_events] end] \
+            [dict exists [calls_state] $sid]]
+    } -result {{<Warning> -sid SID -reason {camera device lost: the camera was unplugged}} 1}
+
 test media-set-devices-moves-each-side {picking devices mid-call moves each side named, and only those} \
     {*}$media_env -body {
         set sid [media_caller]
@@ -1137,9 +1146,10 @@ test media-ice-restart-the-backend-cannot-follow-warns \
             [lindex [calls_events] end]]
     } -result {{{result {}}} 0 {<Warning> -sid SID -reason {the peer restarted ICE; this media backend cannot follow}}}
 
-test media-ice-restart-is-followed {on a backend with iceRestart, new credentials re-apply the peer's description as an offer, and our answer's credentials go back in a transport-info} \
+test media-ice-restart-is-followed {on a backend with iceRestart, the callee re-applies the peer's description with new credentials as an offer, and our answer's credentials go back in a transport-info} \
     {*}$media_env -body {
-        set sid [media_live_caller]
+        set sid tk-ir1
+        media_callee $sid
         dict set ::tacky::media::Caps iceRestart 1
         try {
             c.conn feed [media_ti $sid $::MEDIA_PEER newu newpwnewpwnewpw $::MEDIA_RESTART_CAND]
@@ -1152,10 +1162,38 @@ test media-ice-restart-is-followed {on a backend with iceRestart, new credential
         set ti [media_jingle_sent]
         list [media_opt $applied -type] [expr {"a=ice-ufrag:newu" in $sdp}] \
             [expr {"a=candidate:9 1 udp 2122260223 192.0.2.9 9999 typ host generation 1" in $sdp}] \
-            [expr {"a=fingerprint:sha-256 CC:DD" in $sdp}] \
+            [expr {"a=fingerprint:sha-256 AA:BB" in $sdp}] \
             [media_written] [xsearch $ti content transport -get {@ufrag @pwd}] \
             [llength [xsearch $ti content transport candidate -gather node]]
     } -result {offer 1 1 1 {{set transport-info}} {ours2 ourpw2ourpw2} 0}
+
+# The audit of 2026-10-02: the caller applied the callee's description with
+# the new credentials as an offer, so its pc answered its own callee. The
+# caller sets a new offer of its own and applies the description as the
+# answer to it.
+test media-ice-restart-on-the-callers-side-applies-an-answer {on a backend with iceRestart, the caller sets a new offer and applies the callee's description with the new credentials as the answer to it, sending our credentials and no new session-initiate} \
+    {*}$media_env -body {
+        set sid [media_live_caller]
+        set remotes [llength [mockrtc::calls set-remote-description]]
+        dict set ::tacky::media::Caps iceRestart 1
+        try {
+            c.conn feed [media_ti $sid $::MEDIA_PEER newu newpwnewpwnewpw $::MEDIA_RESTART_CAND]
+        } finally { dict set ::tacky::media::Caps iceRestart 0 }
+        set local [lindex [mockrtc::calls set-local-description] end]
+        set before [expr {[llength [mockrtc::calls set-remote-description]] - $remotes}]
+        c.conn clear
+        set offer [string map {ice-ufrag:abc ice-ufrag:ours2 ice-pwd:xyzxyzxyzxyz ice-pwd:ourpw2ourpw2} $::MEDIA_OFFER_SDP]
+        mockrtc::fire [media_pc $sid] localDescription sdp $offer sdpType offer
+        set applied [lindex [mockrtc::calls set-remote-description] end]
+        set sdp [split [string map {"\r" ""} [media_opt $applied -sdp]] "\n"]
+        set ti [media_jingle_sent]
+        list [media_opt $local -type] $before [media_opt $applied -type] \
+            [expr {"a=ice-ufrag:newu" in $sdp}] \
+            [expr {"a=candidate:9 1 udp 2122260223 192.0.2.9 9999 typ host generation 1" in $sdp}] \
+            [expr {"a=fingerprint:sha-256 CC:DD" in $sdp}] \
+            [media_written] [xsearch $ti content transport -get {@ufrag @pwd}] \
+            [dict get [calls_state] $sid restarting]
+    } -result {offer 0 answer 1 1 1 {{set transport-info}} {ours2 ourpw2ourpw2} 0}
 
 # A transport-info whose transport names a ufrag but no pwd.
 proc media_ti_ufrag_only {sid ufrag} {

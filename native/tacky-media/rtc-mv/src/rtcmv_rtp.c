@@ -71,6 +71,25 @@ int rtcmv_rtp_packetize(const uint8_t *frame, size_t frame_len,
 /* Parse                                                            */
 /* ---------------------------------------------------------------- */
 
+int rtcmv_rtp_padding_only(const uint8_t *pkt, size_t len, uint16_t *seq, uint32_t *ssrc)
+{
+    if (!pkt || len < RTCMV_RTP_HDR_LEN || (pkt[0] >> 6) != 2 || !(pkt[0] & 0x20)) return 0;
+    size_t hdr = RTCMV_RTP_HDR_LEN + (size_t)(pkt[0] & 0x0F) * 4;
+    if (len < hdr) return 0;
+    if (pkt[0] & 0x10) {
+        if (len - hdr < 4) return 0;
+        const size_t words = ((size_t)pkt[hdr + 2] << 8) | pkt[hdr + 3];
+        if ((len - hdr - 4) / 4 < words) return 0;
+        hdr += 4 + words * 4;
+    }
+    const size_t pad = pkt[len - 1];
+    if (len <= hdr || pad == 0 || len - hdr != pad) return 0;
+    if (seq) *seq = (uint16_t)(((uint16_t)pkt[2] << 8) | pkt[3]);
+    if (ssrc) *ssrc = ((uint32_t)pkt[8] << 24) | ((uint32_t)pkt[9] << 16) |
+                      ((uint32_t)pkt[10] << 8) | pkt[11];
+    return 1;
+}
+
 int rtcmv_rtp_parse(const uint8_t *pkt, size_t len, RtcmvRtpView *out)
 {
     if (!out) return -1;
@@ -137,10 +156,12 @@ struct RtcmvReasm {
         uint16_t seq;
         uint32_t ts;
         int      marker;
+        int      start;         /* a frame's first packet                */
         uint8_t  data[RTCMV_RTP_MAX_PKT];
         size_t   dlen;
     } pend[RTCMV_REASM_WINDOW];
     int pend_count;
+    uint8_t  replay[RTCMV_RTP_MAX_PKT];   /* a stashed packet, pushed again */
 
     int      idle_nostart;      /* consecutive mid-frame pkts w/o a start */
 
@@ -153,6 +174,11 @@ struct RtcmvReasm {
 /* How many packets past the hole we'll wait for a straggler before
  * declaring the frame lost and asking for a keyframe. */
 #define RTCMV_REASM_REORDER 32
+/* The same once the hole is the frame's last gap: its marker came, or the
+ * next frame's packets do (reordered across the frame boundary). Those
+ * are held, and the frame given up only this many packets on; the held
+ * ones then start the next frame. */
+#define RTCMV_REASM_REORDER_TAIL 16
 
 static int seq_cmp(uint16_t a, uint16_t b) { return (int16_t)(a - b); }
 
@@ -202,10 +228,29 @@ void rtcmv_reasm_reset(RtcmvReasm *r)
     reasm_clear_pend(r);
 }
 
+/* The frame in progress is over, emitted or given up: what the stash
+ * holds of it, or from before it, goes; a later frame's packets stay for
+ * reasm_replay. */
+static void reasm_end_frame(RtcmvReasm *r)
+{
+    for (int i = 0; i < RTCMV_REASM_WINDOW; i++) {
+        if (r->pend[i].valid &&
+            (r->pend[i].ts == r->ts || seq_cmp(r->pend[i].seq, r->next_seq) < 0)) {
+            r->pend[i].valid = 0;
+            r->pend_count--;
+        }
+    }
+    r->have_prev = 0;
+    r->have = 0;
+    r->len = 0;
+    r->overflow = 0;
+    r->idle_nostart = 0;
+}
+
 static void reasm_give_up(RtcmvReasm *r)
 {
     if (r->have) r->stats.frames_abandoned++;
-    rtcmv_reasm_reset(r);
+    reasm_end_frame(r);
     reasm_req_key(r);
 }
 
@@ -221,7 +266,7 @@ static void reasm_emit(RtcmvReasm *r)
         r->stats.frames_emitted++;
         r->sink.emit_frame(r->buf, r->len, keyframe, r->ts, r->sink.ud);
     }
-    rtcmv_reasm_reset(r);
+    reasm_end_frame(r);
     if (complete) {
         r->have_prev = 1;
         r->prev_next = next;
@@ -251,12 +296,13 @@ static void reasm_append(RtcmvReasm *r, const uint8_t *p, size_t n)
     r->len += n;
 }
 
-/* Drop any stash entry whose timestamp is not the current frame's - it
- * belongs to a different frame we can no longer place. */
-static void reasm_purge_foreign(RtcmvReasm *r)
+/* Drop any stash entry of an earlier frame than the one starting at
+ * `start` - one we can no longer place. A later frame's (held across the
+ * frame boundary) stays. */
+static void reasm_purge_foreign(RtcmvReasm *r, uint16_t start)
 {
     for (int i = 0; i < RTCMV_REASM_WINDOW; i++) {
-        if (r->pend[i].valid && r->pend[i].ts != r->ts) {
+        if (r->pend[i].valid && r->pend[i].ts != r->ts && seq_cmp(r->pend[i].seq, start) < 0) {
             r->pend[i].valid = 0;
             r->pend_count--;
         }
@@ -297,6 +343,7 @@ static void reasm_stash(RtcmvReasm *r, const RtcmvRtpView *v)
             r->pend[i].seq    = v->seq;
             r->pend[i].ts     = v->timestamp;
             r->pend[i].marker = v->marker;
+            r->pend[i].start  = v->start_of_partition;
             r->pend[i].dlen   = v->payload_len;
             memcpy(r->pend[i].data, v->payload, v->payload_len);
             r->pend_count++;
@@ -318,10 +365,45 @@ void rtcmv_reasm_note_seq(RtcmvReasm *r, uint16_t seq, uint32_t ssrc)
     if (r->have_prev && seq == r->prev_next) r->prev_next++;
 }
 
+static void reasm_push1(RtcmvReasm *r, const RtcmvRtpView *v);
+
+/* No frame in progress: the earliest frame start the stash holds (a later
+ * frame's packets held while the one before waited for a straggler) is
+ * pushed again, and with it the rest of that frame. */
+static void reasm_replay(RtcmvReasm *r)
+{
+    while (!r->have && r->pend_count > 0) {
+        int best = -1;
+        for (int i = 0; i < RTCMV_REASM_WINDOW; i++)
+            if (r->pend[i].valid && r->pend[i].start &&
+                (best < 0 || seq_cmp(r->pend[i].seq, r->pend[best].seq) < 0))
+                best = i;
+        if (best < 0) return;
+        RtcmvRtpView v;
+        memset(&v, 0, sizeof(v));
+        v.seq = r->pend[best].seq;
+        v.timestamp = r->pend[best].ts;
+        v.ssrc = r->ssrc;
+        v.marker = r->pend[best].marker;
+        v.start_of_partition = 1;
+        v.payload_len = r->pend[best].dlen;
+        memcpy(r->replay, r->pend[best].data, v.payload_len);
+        v.payload = r->replay;
+        r->pend[best].valid = 0;
+        r->pend_count--;
+        reasm_push1(r, &v);
+    }
+}
+
 void rtcmv_reasm_push(RtcmvReasm *r, const RtcmvRtpView *v)
 {
     if (!r || !v) return;
+    reasm_push1(r, v);
+    reasm_replay(r);
+}
 
+static void reasm_push1(RtcmvReasm *r, const RtcmvRtpView *v)
+{
     if (!r->have) {
         if (!v->start_of_partition) {
             /* Stash continuation packets that beat their own start
@@ -349,7 +431,7 @@ void rtcmv_reasm_push(RtcmvReasm *r, const RtcmvRtpView *v)
         r->next_seq = (uint16_t)(v->seq + 1);
         r->len      = 0;
         r->overflow = 0;
-        reasm_purge_foreign(r);
+        reasm_purge_foreign(r, v->seq);
         reasm_append(r, v->payload, v->payload_len);
         if (v->marker) { reasm_emit(r); return; }
         reasm_drain_pend(r);
@@ -357,14 +439,23 @@ void rtcmv_reasm_push(RtcmvReasm *r, const RtcmvRtpView *v)
     }
 
     /* A frame is in progress. */
+    const int rel = seq_cmp(v->seq, r->next_seq);
     if (v->timestamp != r->ts) {
-        /* Previous frame lost its marker. Abandon it. */
+        /* A later frame's packet with this one still open: a straggler of
+         * this one may be on its way, reordered across the boundary, so
+         * the packet is held for a few; past that, or one that cannot be
+         * placed after this frame, and this frame is given up (its marker
+         * lost, or a packet). What was held then starts the next. */
+        if (rel > 0 && rel < RTCMV_REASM_REORDER_TAIL && v->ssrc == r->ssrc) {
+            reasm_stash(r, v);
+            return;
+        }
         reasm_give_up(r);
-        rtcmv_reasm_push(r, v);          /* re-evaluate as a fresh packet */
+        reasm_replay(r);
+        reasm_push1(r, v);               /* re-evaluate as a fresh packet */
         return;
     }
 
-    const int rel = seq_cmp(v->seq, r->next_seq);
     if (rel == 0) {
         reasm_append(r, v->payload, v->payload_len);
         r->next_seq++;
@@ -379,10 +470,9 @@ void rtcmv_reasm_push(RtcmvReasm *r, const RtcmvRtpView *v)
         reasm_stash(r, v);
         if (!r->have) return;                 /* stash reset us          */
         if (rel >= RTCMV_REASM_REORDER) { reasm_give_up(r); return; }
-        if (v->marker) {
-            reasm_drain_pend(r);
-            if (r->have) reasm_give_up(r);    /* end seen, hole remains  */
-        }
+        /* The marker with the hole still open waits for the straggler
+         * too, as long as the next frame's packets are held (above). */
+        if (v->marker) reasm_drain_pend(r);
     }
     /* rel < 0: duplicate / already consumed - ignore. */
 }

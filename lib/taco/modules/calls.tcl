@@ -329,7 +329,7 @@ snit::type taco_calls {
             peer $peer initiator $initiator state $state peer_ringing 0 \
             group $group \
             pc -1 track -1 jingle 0 accepted 0 contents {} \
-            local_ice {} remote_ice {} remote_jingle "" restarting 0 \
+            local_ice {} remote_ice {} remote_jingle "" restarting 0 restart_answer "" \
             pending_fingerprints "" \
             held 0 audio_muted 0 video_muted 0 \
             peer_held 0 peer_audio_muted 0 peer_video_muted 0 \
@@ -1077,6 +1077,12 @@ snit::type taco_calls {
             $self SendIceCredentials $sid
             return
         }
+        # The caller's side of one: our new offer is set, and the peer's
+        # description is the answer to it (FollowIceRestart).
+        if {[dict get $call restarting] && $sdpType eq "offer" && $isInitiator} {
+            $self ApplyRestartAnswer $sid
+            return
+        }
         # Our half of the SAS, read before the fingerprint is sealed.
         set ownFp [calls_first_fingerprint $jingle]
         if {$ownFp ne ""} {
@@ -1540,7 +1546,11 @@ snit::type taco_calls {
     }
 
     method AudioSide {ev} {
-        return [expr {[dict get $ev kind] eq "capture" ? "input" : "output"}]
+        switch -- [dict get $ev kind] {
+            capture { return input }
+            camera  { return camera }
+            default { return output }
+        }
     }
 
     # Did the setRemoteDescription just issued for $sid fail? Only a
@@ -2468,10 +2478,12 @@ snit::type taco_calls {
     # generated a new ufrag and pwd), and a DTLS fingerprint (XEP-0320
     # lets one travel here rather than in the description).
     #
-    # A restart is followed where the backend can take a second offer
-    # (the iceRestart capability): the peer's last description with the
-    # new credentials and candidates is applied as an offer, and our
-    # answer's credentials go back in a transport-info (OnLocalDescription).
+    # A restart is followed where the backend can renegotiate (the
+    # iceRestart capability): the peer's last description with the new
+    # credentials and candidates is applied, as the offer it is on the
+    # callee's side and as the answer to a new offer of ours on the
+    # caller's (FollowIceRestart), and our credentials go back in a
+    # transport-info (OnLocalDescription).
     # A backend that cannot is told nothing, and the new generation's
     # candidates are not handed to an agent still on the old credentials;
     # the call is warned and lives or dies on the old path. We never start
@@ -2548,7 +2560,13 @@ snit::type taco_calls {
     }
 
     # The peer restarted ICE on the contents in $restart (name ->
-    # transport with the new credentials and candidates).
+    # transport with the new credentials and candidates). The callee
+    # applies the initiator's description with them as the offer it is,
+    # and answers it. The caller holds the responder's answer, which a pc
+    # takes only against an offer of its own: it sets a new offer first,
+    # and the description is applied as the answer to that once it is set
+    # (OnLocalDescription, ApplyRestartAnswer). It used to be applied as an
+    # offer, which made the caller answer its own callee.
     method FollowIceRestart {sid restart} {
         set call [dict get $Calls $sid]
         set pc [dict get $call pc]
@@ -2570,6 +2588,11 @@ snit::type taco_calls {
         dict set Calls $sid remote_jingle $remote
         $self NoteRemoteIce $sid $remote
         dict set Calls $sid restarting 1
+        if {[dict get $call initiator]} {
+            dict set Calls $sid restart_answer $sdp
+            ::tacky::media setLocalDescription $pc -type offer
+            return
+        }
         ::tacky::media setRemoteDescription $pc -sdp $sdp -type offer
         if {![dict exists $Calls $sid]} return
         if {[$self TakeSdpError $sid] ne ""} {
@@ -2579,6 +2602,21 @@ snit::type taco_calls {
         if {![::tacky::media capability autoAnswer]} {
             ::tacky::media setLocalDescription $pc -type answer
         }
+    }
+
+    # The caller's restart, its new offer set: the peer's description with
+    # the new credentials goes on as the answer, and our credentials go
+    # back to the peer.
+    method ApplyRestartAnswer {sid} {
+        set pc [dict get $Calls $sid pc]
+        set sdp [dict get $Calls $sid restart_answer]
+        dict set Calls $sid restart_answer ""
+        dict set Calls $sid restarting 0
+        if {$sdp eq ""} return
+        ::tacky::media setRemoteDescription $pc -sdp $sdp -type answer
+        if {![dict exists $Calls $sid]} return
+        if {[$self TakeSdpError $sid] ne ""} return
+        $self SendIceCredentials $sid
     }
 
     # Our current credentials, one transport-info with a content per

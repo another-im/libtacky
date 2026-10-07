@@ -25,7 +25,7 @@
 #   track             track <handle> kind audio|video mid <m>
 #   videoChannel      track <h> direction incoming|preview mid <m> channel <desc>
 #   deviceFallback    kind capture|playback|camera id <requested> reason <t>
-#   deviceLost        kind capture|playback id <open> reason <t>
+#   deviceLost        kind capture|playback|camera id <open> reason <t>
 #   error             op <command> reason <text> fatal 0|1
 #
 # An event may be delivered before the command that caused it returns, so
@@ -45,7 +45,9 @@
 # stays usable and setAudioDevice for that kind opens it. A device that stops
 # by itself mid-call (a headset unplugged) is `deviceLost`, its id "" for the
 # default; the side stays attached and silent until setAudioDevice for that
-# kind brings it back.
+# kind brings it back. A camera unplugged mid-call is `deviceLost` of kind
+# camera (datachannel); the sender stays attached, sending nothing, until
+# setVideoDevice opens one.
 #
 # Capabilities (`tacky::media capabilities` -> flag -> 0|1) let callers skip
 # what a backend cannot do:
@@ -73,9 +75,10 @@
 #   audioCalls    the backend can carry an audio call: a sendrecv audio
 #                 track to and from the peer
 #   videoCalls    and a video one
-#   iceRestart    a pc that is up takes a second setRemoteDescription(offer)
-#                 carrying new ICE credentials and answers it (the peer's
-#                 ICE restart); without it the caller does not try
+#   iceRestart    a pc that is up takes new ICE credentials: either side may
+#                 set a new offer, and the caller applies the peer's answer
+#                 to it (webrtc); without it (datachannel: libjuice has no
+#                 ICE restart) the caller does not try
 #   dataBackpressure  incoming data-channel messages wait in the backend
 #                 and the peer is held back by flow control, so nothing is
 #                 lost however slowly the caller takes them (datachannel);
@@ -201,6 +204,7 @@ namespace eval ::tacky::media {
     variable DATA_LOW    65536
 
     namespace export register loader backends init status available open backend capabilities capability \
+        redact \
         codecs payloadTypes close createPeer closePeer addTrack setLocalDescription \
         setRemoteDescription addRemoteCandidate attachAudio setAudioDevice \
         setAudioVolume attachVideoSender attachVideoReceiver setVideoEnabled \
@@ -424,11 +428,40 @@ proc ::tacky::media::Dispatch {op args} {
 
 # Backends call this; it routes to the pc's own callback. A pc that has
 # already been closed swallows its late events rather than throwing on a dead
-# callback - the backend's queue can outlive closePeer.
+# callback - the backend's queue can outlive closePeer. An error's reason is
+# an engine's text, which the caller logs: redacted.
 proc ::tacky::media::emit {pc type args} {
     variable PcCb
     if {![info exists PcCb($pc)]} return
-    uplevel #0 [list {*}$PcCb($pc) [dict create pc $pc type $type {*}$args]]
+    set ev [dict create pc $pc type $type {*}$args]
+    if {$type eq "error" && [dict exists $ev reason]} {
+        dict set ev reason [redact [dict get $ev reason]]
+    }
+    uplevel #0 [list {*}$PcCb($pc) $ev]
+}
+
+# $text with what would let a reader of the log into a call put out of
+# sight, as native/tacky-media's ar_redact does for the engines' own lines:
+# the value of an ICE password (a=ice-pwd:, ice_pwd=, "icePwd":), a password
+# or a credential, of an ICE ufrag where a password is on the line too, the
+# ufrag and pwd of a candidate as libwebrtc logs it (Cand[...:<ufrag>:<pwd>:
+# <network id>:<cost>:<generation>]), and the user:pass@ of a STUN or TURN
+# URL (turn:user:pass@host, turns://user:pass@host), each as "***".
+proc ::tacky::media::redact {text} {
+    set value {[^][:space:]"',;\})<>&]+}
+    set sep {["']?[ \t]*[:=][ \t]*["']?}
+    set pwd {ice-pwd|ice_pwd|icepwd|pwd|passwd|password|credential}
+    set ufrag {ice-ufrag|ice_ufrag|iceufrag|ufrag|usernamefragment}
+    set keys $pwd
+    if {[regexp -nocase "(?:^|\[^\[:alnum:\]_-\])(?:$pwd)$sep$value" $text]} {
+        append keys |$ufrag
+    }
+    regsub -all -nocase "(^|\[^\[:alnum:\]_-\])((?:$keys)$sep)$value" $text {\1\2***} text
+    regsub -all -nocase {(^|[^[:alnum:]])((?:turns?|stuns?):(?://)?)[^][:space:]"',;\})<>&]+@} \
+        $text {\1\2***@} text
+    regsub -all {(Cand\[[^[:space:]]*:)[^:[:space:]]*:[^:[:space:]]*(:[^:[:space:]]*:[^:[:space:]]*:[^:[:space:]\]]*\])} \
+        $text {\1***:***\2} text
+    return $text
 }
 
 # ==========================================================================

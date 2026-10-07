@@ -117,7 +117,12 @@ int     rtcma_internal_id_from_string(const char *s, int backend,
  * more than 64 packets released after a stall left the first ones pointing
  * at later packets' bytes. */
 
-#define RTCMA_JITTER_MAX_PAYLOAD 1500   /* one MTU is enough for Opus 20 ms */
+/* The largest Opus payload kept: libjuice reads no datagram longer than
+ * 4096 bytes (its conn_* BUFFER_SIZE), so no RTP packet libdatachannel
+ * hands over carries more. One MTU is 20 ms of Opus, but a peer may pack
+ * 60 or 120 ms of high-rate frames into one packet (RFC 6716 3.2.5), which
+ * at 1500 were dropped. */
+#define RTCMA_JITTER_MAX_PAYLOAD 4096
 #define RTCMA_JITTER_SLOTS       201    /* SPEEX_JITTER_MAX_BUFFER_SIZE + 1 */
 
 typedef struct {
@@ -257,6 +262,9 @@ typedef struct {
      * buffer's clock has already counted the whole span, so the rest is
      * served on the following pulls without asking the buffer again. */
     int              pending_conceal;
+    /* The payload rtcma_recv_track_pull_pcm takes off the buffer: here,
+     * not on the audio thread's stack. */
+    uint8_t          opus_buf[RTCMA_JITTER_MAX_PAYLOAD];
 } RtcmaRecvTrack;
 
 typedef struct {

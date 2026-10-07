@@ -55,6 +55,8 @@ extern AR_ATOMIC unsigned tacky_media_test_faults;
 #define F_ADD_TRACK   (1u << 9)
 #define F_NO_DEVICE   (1u << 10)
 #define F_EVENT_OOM   (1u << 11)
+#define F_TRACK_OOM   (1u << 12)
+#define F_VOLUME      (1u << 13)
 #define FAULT(f) ((tacky_media_test_faults & (f)) != 0)
 #else
 #define FAULT(f) 0
@@ -62,9 +64,20 @@ extern AR_ATOMIC unsigned tacky_media_test_faults;
 
 /* tacky_media_open's checks before it allocates: *out NULL, then
  * TACKY_MEDIA_E_INVALID (no config, out or on_event; a flag tacky_media.h
- * does not define), TACKY_MEDIA_E_VERSION (another major, a later minor),
+ * does not define; an on_log with a level that is none), TACKY_MEDIA_E_VERSION (another major, a later minor),
  * or TACKY_MEDIA_OK. */
 int ar_open_check(const tacky_media_config *config, tacky_media_backend **out);
+
+/* `in` with what would let a reader of the log into a call put out of
+ * sight, for a log line or an error text from an engine: the value of an
+ * ICE password (a=ice-pwd:, ice_pwd=, "icePwd":, pwd="..."), of a password
+ * or credential, of an ICE ufrag on a line that also has a password, the
+ * ufrag and pwd of a candidate as libwebrtc logs it (Cand[...]), and the
+ * user:pass@ of a STUN or TURN URL (turn:user:pass@host,
+ * turns://user:pass@host), each as "***". Written to `out`, NUL-ended and
+ * cut to `cap` bytes; returns the length the whole text takes, as snprintf
+ * does: never more than strlen(in) plus 6 per secret. */
+size_t ar_redact(const char *in, char *out, size_t cap);
 
 typedef struct arq_node {
     struct arq_node *next;

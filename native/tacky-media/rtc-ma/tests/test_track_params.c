@@ -31,6 +31,15 @@
 static char g_last_line[512];
 static int  g_lines;
 
+/* libdatachannel's lines about a track (rtcInitLogger): its own threads
+ * may say other things meanwhile. */
+static atomic_int g_ldc_lines;
+static void RTC_API ldc_cb(rtcLogLevel level, const char *msg)
+{
+    (void)level;
+    if (strstr(msg, "Track")) atomic_fetch_add(&g_ldc_lines, 1);
+}
+
 static void log_cb(rtcmaLogLevel level, const char *msg)
 {
     (void)level;
@@ -89,10 +98,16 @@ static void send_params(int pc)
         assert(t.rtc_track_id == tr);
 
         /* Not connected: the frame encodes, the send fails, and the
-         * sequence does not advance. Wrong frame sizes never encode. */
+         * sequence does not advance; nothing goes to libdatachannel, so it
+         * logs nothing (a line a frame during DTLS warm-up, until the
+         * track is open). Wrong frame sizes never encode. */
         int16_t pcm[RTCMA_FRAME_SAMPLES] = {0};
         uint16_t seq = t.next_seq;
+        rtcInitLogger(RTC_LOG_ERROR, ldc_cb);
+        atomic_store(&g_ldc_lines, 0);
         assert(rtcma_send_track_push_pcm(&t, pcm, RTCMA_FRAME_SAMPLES) == -1);
+        assert(atomic_load(&g_ldc_lines) == 0);
+        rtcInitLogger(RTC_LOG_NONE, NULL);
         assert(t.next_seq == seq);
         assert(atomic_load(&t.diag_send_fail) == 1);
         assert(rtcma_send_track_push_pcm(&t, pcm, 480) == -1);

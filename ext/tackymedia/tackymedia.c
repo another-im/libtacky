@@ -90,6 +90,7 @@
 #include "tacky_media.h"
 
 #include <dlfcn.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -206,39 +207,84 @@ typedef struct {
 /* -- the log sink -------------------------------------------------------- */
 
 /* The header's log sink is process-wide and called at once from any thread,
- * so a line is copied into a Tcl event for the thread that set the sink and
- * runs its command there. One sink for the process, as the library has. */
+ * so a line is copied into a Tcl event for the thread that set the sink
+ * (log-level) and runs its command there. One sink for the process, as the
+ * library has, but each thread's interp and command are that thread's own
+ * (LogTarget, thread data) and never touched from another: a line carries
+ * the generation of the setting it was queued under, and runs only if its
+ * thread's target is still that one. So a line queued before another
+ * thread took the sink over runs in the interp it was queued for, or not
+ * at all, never in the other thread's; and one queued before log-level
+ * none, or before the interp went, is dropped.
+ *
+ * The library's threads keep calling OnLog for as long as a backend is
+ * open, which can be after Tcl_Finalize (a host that exits with a backend
+ * open): from then on OnLog returns at once (logDead), without the Tcl
+ * mutex Tcl has finalized. logUsers counts the calls inside it, so the exit
+ * handler waits for those before Tcl goes. */
 typedef struct {
     Tcl_Event header;
     tacky_media_log_level level;
+    unsigned gen;
     char line[];
 } LogEvent;
 
-static Tcl_Mutex logMutex;
+typedef struct {
+    Tcl_Interp *interp;   /* NULL: none on this thread */
+    Tcl_Obj *command;
+    unsigned gen;         /* the setting this thread's lines run for */
+    int exitHandler;      /* LogThreadExit registered */
+} LogTarget;
+
+static Tcl_ThreadDataKey logKey;
+static Tcl_Mutex logMutex;        /* the four below */
+static int logOn;                 /* a thread wants lines */
 static Tcl_ThreadId logThread;
-static Tcl_Interp *logInterp;     /* NULL: no sink */
-static Tcl_Obj *logCommand;       /* owned by logThread */
+static unsigned logGen;
 static tacky_media_log_level logLevel = TACKY_MEDIA_LOG_NONE;
+static atomic_int logDead, logUsers;
+static int logExitHandler;        /* LogExit registered (under logMutex) */
 
 /* The levels, in the header's order (tacky_media_log_level). */
 static const char *const LOG_LEVELS[] = {
     "none", "fatal", "error", "warning", "info", "debug", "verbose", NULL
 };
 
+static LogTarget *
+Target(void)
+{
+    return (LogTarget *) Tcl_GetThreadData(&logKey, sizeof(LogTarget));
+}
+
+/* This thread's target set to {interp command}, or to none. */
+static void
+SetTarget(LogTarget *t, Tcl_Interp *interp, Tcl_Obj *command, unsigned gen)
+{
+    if (t->command) Tcl_DecrRefCount(t->command);
+    t->interp = interp;
+    t->command = command;
+    if (command) Tcl_IncrRefCount(command);
+    t->gen = gen;
+}
+
 static int
 LogEventProc(Tcl_Event *evPtr, int flags)
 {
     LogEvent *e = (LogEvent *) evPtr;
+    LogTarget *t = Target();
+    Tcl_Interp *interp = t->interp;
     Tcl_Obj *cmd;
     (void) flags;
-    if (logInterp == NULL || logCommand == NULL) return 1;
-    cmd = Tcl_DuplicateObj(logCommand);
+    if (interp == NULL || t->command == NULL || t->gen != e->gen) return 1;
+    cmd = Tcl_DuplicateObj(t->command);
     Tcl_IncrRefCount(cmd);
     Tcl_ListObjAppendElement(NULL, cmd, Tcl_NewStringObj(LOG_LEVELS[e->level], -1));
     Tcl_ListObjAppendElement(NULL, cmd, Tcl_NewStringObj(e->line, -1));
-    if (Tcl_EvalObjEx(logInterp, cmd, TCL_EVAL_GLOBAL) != TCL_OK) {
-        Tcl_BackgroundException(logInterp, TCL_ERROR);
+    Tcl_Preserve(interp);
+    if (Tcl_EvalObjEx(interp, cmd, TCL_EVAL_GLOBAL) != TCL_OK) {
+        Tcl_BackgroundException(interp, TCL_ERROR);
     }
+    Tcl_Release(interp);
     Tcl_DecrRefCount(cmd);
     return 1;
 }
@@ -250,36 +296,59 @@ OnLog(void *user, tacky_media_log_level level, const char *line)
     LogEvent *e;
     (void) user;
     if ((int) level < TACKY_MEDIA_LOG_FATAL || level > TACKY_MEDIA_LOG_VERBOSE) return;
-    Tcl_MutexLock(&logMutex);
-    if (logInterp != NULL) {
-        e = (LogEvent *) Tcl_Alloc(sizeof *e + n + 1);
-        e->header.proc = LogEventProc;
-        e->level = level;
-        memcpy(e->line, line, n + 1);
-        Tcl_ThreadQueueEvent(logThread, &e->header, TCL_QUEUE_TAIL | TCL_QUEUE_ALERT_IF_EMPTY);
+    atomic_fetch_add(&logUsers, 1);
+    if (!atomic_load(&logDead)) {
+        Tcl_MutexLock(&logMutex);
+        if (logOn) {
+            e = (LogEvent *) Tcl_Alloc(sizeof *e + n + 1);
+            e->header.proc = LogEventProc;
+            e->level = level;
+            e->gen = logGen;
+            memcpy(e->line, line, n + 1);
+            Tcl_ThreadQueueEvent(logThread, &e->header, TCL_QUEUE_TAIL | TCL_QUEUE_ALERT_IF_EMPTY);
+        }
+        Tcl_MutexUnlock(&logMutex);
     }
+    atomic_fetch_sub(&logUsers, 1);
+}
+
+/* This thread no longer takes lines: its target cleared, and the sink off
+ * if it was the one the lines went to. */
+static void
+LogStop(void)
+{
+    LogTarget *t = Target();
+    SetTarget(t, NULL, NULL, 0);
+    Tcl_MutexLock(&logMutex);
+    if (logOn && logThread == Tcl_GetCurrentThread()) logOn = 0;
     Tcl_MutexUnlock(&logMutex);
 }
 
-static int
-IsLogEvent(Tcl_Event *evPtr, void *cd)
-{
-    (void) cd;
-    return evPtr->proc == LogEventProc;
-}
-
-/* The interp that holds the sink goes away: no line runs against it. */
+/* The interp that holds this thread's sink goes away: no line runs against
+ * it, and none is queued for it. */
 static void
 LogInterpDeleted(void *cd, Tcl_Interp *interp)
 {
     (void) cd;
-    if (logInterp != interp) return;
-    Tcl_MutexLock(&logMutex);
-    logInterp = NULL;
-    Tcl_MutexUnlock(&logMutex);
-    Tcl_DeleteEvents(IsLogEvent, NULL);
-    if (logCommand) Tcl_DecrRefCount(logCommand);
-    logCommand = NULL;
+    if (Target()->interp == interp) LogStop();
+}
+
+/* A thread ends: nothing is queued to it any more. */
+static void
+LogThreadExit(void *cd)
+{
+    (void) cd;
+    LogStop();
+}
+
+/* Tcl_Finalize: OnLog says nothing from now on, and no call of it is
+ * inside the mutex Tcl is about to finalize. */
+static void
+LogExit(void *cd)
+{
+    (void) cd;
+    atomic_store(&logDead, 1);
+    while (atomic_load(&logUsers) > 0) Tcl_Sleep(1);
 }
 
 /* -- errors -------------------------------------------------------------- */
@@ -859,6 +928,8 @@ LogLevelCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     atcl_handles *hs = Handles(interp);
     Tcl_HashSearch s;
     Tcl_HashEntry *e;
+    LogTarget *t;
+    unsigned gen;
     int level;
     (void) cd;
     if (objc != 2 && objc != 3) return atcl_wrong_args(interp, 1, objv, "level ?command?");
@@ -866,17 +937,19 @@ LogLevelCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
         return TCL_ERROR;
     }
     if (objc == 2) level = TACKY_MEDIA_LOG_NONE;
-    if (logCommand) Tcl_DecrRefCount(logCommand);
-    logCommand = NULL;
-    if (level != TACKY_MEDIA_LOG_NONE) {
-        logCommand = objv[2];
-        Tcl_IncrRefCount(logCommand);
+    t = Target();
+    if (!t->exitHandler) {
+        Tcl_CreateThreadExitHandler(LogThreadExit, NULL);
+        t->exitHandler = 1;
     }
     Tcl_MutexLock(&logMutex);
+    gen = ++logGen;
     logThread = Tcl_GetCurrentThread();
-    logInterp = level == TACKY_MEDIA_LOG_NONE ? NULL : interp;
+    logOn = level != TACKY_MEDIA_LOG_NONE;
     logLevel = (tacky_media_log_level) level;
     Tcl_MutexUnlock(&logMutex);
+    if (level != TACKY_MEDIA_LOG_NONE) SetTarget(t, interp, objv[2], gen);
+    else SetTarget(t, NULL, NULL, gen);
     for (e = Tcl_FirstHashEntry(&hs->table, &s); e; e = Tcl_NextHashEntry(&s)) {
         Backend *be = (Backend *) Tcl_GetHashValue(e);
         be->api->tacky_media_set_log_level(be->b, logLevel);
@@ -1419,5 +1492,11 @@ Tackymedia_Init(Tcl_Interp *interp)
     Tcl_SetVar2Ex(interp, NS "linked", NULL, Tcl_NewBooleanObj(1), TCL_GLOBAL_ONLY);
 #endif
     Tcl_CallWhenDeleted(interp, LogInterpDeleted, NULL);
+    Tcl_MutexLock(&logMutex);
+    if (!logExitHandler) {
+        Tcl_CreateExitHandler(LogExit, NULL);
+        logExitHandler = 1;
+    }
+    Tcl_MutexUnlock(&logMutex);
     return Tcl_PkgProvide(interp, PKG, PKG_VERSION);
 }

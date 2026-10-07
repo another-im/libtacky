@@ -323,6 +323,11 @@ struct RtcmaPlayer {
      * Sized for one max-duration opus frame (120 ms x 2ch). */
     int16_t           pb_leftover[RTCMA_DECODE_MAX_SAMPLES * 2];
     int               pb_leftover_samples;
+    /* A decoded frame and its mix to the device's channels: 23 kB each,
+     * which on the audio thread's stack (some backends' threads have
+     * little) were most of what on_playback took. Audio thread only. */
+    int16_t           pb_decoded[RTCMA_DECODE_MAX_SAMPLES * 2];
+    int16_t           pb_mixed[RTCMA_DECODE_MAX_SAMPLES * 2];
 
     /* Heap-allocated so reopen() can test-then-swap: init the new
      * device first, only tear down the old one on success. */
@@ -412,9 +417,9 @@ static void on_playback(ma_device *dev, void *output, const void *input,
      * Real-world peers send 20 ms most of the time; this just covers the
      * libwebrtc 40/60 ms case without the decoder returning -2. */
     while (filled < want_samples && p->attached) {
-        int16_t opus_pcm[RTCMA_DECODE_MAX_SAMPLES * 2];
+        int16_t *opus_pcm = p->pb_decoded;
         int decoded = rtcma_recv_track_pull_pcm(&p->recv, opus_pcm,
-                                                sizeof(opus_pcm) / sizeof(opus_pcm[0]));
+                                                sizeof(p->pb_decoded) / sizeof(p->pb_decoded[0]));
         if (decoded <= 0) {
             size_t under = want_samples - filled;
             atomic_fetch_add(&p->pb_underrun_samples, under);
@@ -428,7 +433,7 @@ static void on_playback(ma_device *dev, void *output, const void *input,
             break;
         }
 
-        int16_t dev_pcm[RTCMA_DECODE_MAX_SAMPLES * 2];
+        int16_t *dev_pcm = p->pb_mixed;
         mix_channels(opus_pcm, p->recv.channels, dev_pcm, p->channels,
                      decoded);
 

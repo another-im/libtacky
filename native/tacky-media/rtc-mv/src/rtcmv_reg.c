@@ -1,6 +1,7 @@
 #include "rtcmv_internal.h"
 
 #include <pthread.h>
+#include <string.h>
 
 #define RTCMV_REG_MAX 64
 
@@ -84,4 +85,32 @@ RtcmvReceiver *rtcmv_reg_receiver(int track)
     RtcmvReceiver *r = i >= 0 ? g_reg[i].r : NULL;
     pthread_mutex_unlock(&g_lock);
     return r;
+}
+
+/* Chained tracks, newest last; libdatachannel's ids only grow, so the
+ * oldest is the one dropped when the table is full (its track long gone,
+ * or chained once more at worst). */
+#define RTCMV_CHAIN_MAX 256
+static struct { int track; unsigned what; } g_chain[RTCMV_CHAIN_MAX];
+static int g_nchain;
+
+int rtcmv_reg_chain_once(int track, unsigned what)
+{
+    int first = 1;
+    pthread_mutex_lock(&g_lock);
+    int i = 0;
+    while (i < g_nchain && g_chain[i].track != track) i++;
+    if (i == g_nchain) {
+        if (g_nchain == RTCMV_CHAIN_MAX) {
+            memmove(g_chain, g_chain + 1, sizeof(g_chain[0]) * (RTCMV_CHAIN_MAX - 1));
+            g_nchain--;
+        }
+        i = g_nchain++;
+        g_chain[i].track = track;
+        g_chain[i].what = 0;
+    }
+    if (g_chain[i].what & what) first = 0;
+    g_chain[i].what |= what;
+    pthread_mutex_unlock(&g_lock);
+    return first;
 }

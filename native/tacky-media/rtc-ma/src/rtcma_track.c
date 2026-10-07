@@ -102,7 +102,7 @@ static int resolve_pt_and_params(int rtc_track_id,
                                  RtcmaOpusParams *params)
 {
     if (*pt_inout == 0) {
-        int pts[8] = {0};
+        int pts[128] = {0};   /* room for every payload type there is */
         int n = rtcGetTrackPayloadTypesForCodec(rtc_track_id, "opus", pts,
                                                 (int)(sizeof(pts) / sizeof(pts[0])));
         if (n <= 0) {
@@ -285,10 +285,10 @@ int rtcma_recv_track_pull_pcm(RtcmaRecvTrack *t, int16_t *pcm,
     if (t->pending_conceal > 0)
         return rtcma_recv_track_conceal(t, t->pending_conceal, NULL, 0, pcm);
 
-    uint8_t opus_buf[RTCMA_JITTER_MAX_PAYLOAD];
+    uint8_t *opus_buf = t->opus_buf;
     int     opus_len = 0, span = 0, skip = 0;
 
-    switch (rtcma_jitter_get(&t->jitter, opus_buf, sizeof(opus_buf),
+    switch (rtcma_jitter_get(&t->jitter, opus_buf, (int)sizeof(t->opus_buf),
                              &opus_len, &span, &skip)) {
     case RTCMA_JITTER_SILENT:
         return 0;
@@ -505,8 +505,13 @@ int rtcma_send_track_push_pcm(RtcmaSendTrack *t, const int16_t *pcm,
     build_rtp_header(pkt, t->payload_type,
                      t->next_seq, t->next_timestamp, t->ssrc);
 
-    int rc = rtcSendMessage(t->rtc_track_id,
-                            (const char *)pkt, 12 + enc_size);
+    /* Not open yet (DTLS warm-up) or not any more: nothing is sent, as
+     * rtc-mv's sender does. rtcSendMessage on such a track fails too, but
+     * logs an error line each time, 50 a second, each through the host's
+     * sink under its log lock on this audio thread. */
+    int rc = rtcIsOpen(t->rtc_track_id)
+        ? rtcSendMessage(t->rtc_track_id, (const char *)pkt, 12 + enc_size)
+        : RTC_ERR_FAILURE;
 
     /* Advance only on success: keeps the wire stream gapless (no seq
      * holes) during DTLS warmup, when rtcSendMessage returns -2 for

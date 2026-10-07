@@ -5,6 +5,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -35,6 +36,9 @@ const RtcmvV4l2Sys *rtcmv_v4l2_sys;
 #endif
 
 #define NBUF 4   /* buffers asked for; the driver may grant fewer (2 at least) */
+/* DQBUF failing with EIO (a driver's transient error, signal loss) in a
+ * row before the camera is given up; each restarts the stream. */
+#define EIO_RETRIES 5
 
 typedef struct {
     RtcmvCam  base;
@@ -60,18 +64,26 @@ static int xioctl(int fd, unsigned long req, void *arg)
 /* The bytes a frame of the chosen format takes at this size, with the
  * plane layout read below; a buffer holding fewer (a short frame the
  * driver flagged with a small bytesused, or none at all) is skipped
- * rather than read past. */
+ * rather than read past. The planar formats' chroma rows are half the
+ * luma's stride, as V4L2 lays them out. */
 static size_t frame_bytes(const V4l2Cam *c)
 {
-    const size_t w = (size_t)c->base.w, h = (size_t)c->base.h;
+    const size_t h = (size_t)c->base.h;
     const size_t bpl = (size_t)c->bytesperline;
     switch (c->pixfmt) {
     case V4L2_PIX_FMT_YUYV:   return bpl * h;
     case V4L2_PIX_FMT_NV12:   return bpl * h + bpl * (h / 2);
     case V4L2_PIX_FMT_YUV420:
-    case V4L2_PIX_FMT_YVU420: return w * h + 2 * (w / 2) * (h / 2);
+    case V4L2_PIX_FMT_YVU420: return bpl * h + 2 * (bpl / 2) * (h / 2);
     default:                  return 0;
     }
+}
+
+/* The least stride a row of the format takes: a driver answering less
+ * would have the conversion read each row past the next. */
+static size_t min_bytesperline(uint32_t pixfmt, int w)
+{
+    return pixfmt == V4L2_PIX_FMT_YUYV ? (size_t)w * 2 : (size_t)w;
 }
 
 static void convert_and_emit(V4l2Cam *c, const uint8_t *src, size_t n)
@@ -93,20 +105,15 @@ static void convert_and_emit(V4l2Cam *c, const uint8_t *src, size_t n)
                              c->y, c->u, c->v, w, h);
         break;
     }
-    case V4L2_PIX_FMT_YUV420: {           /* I420 already - plain copy */
+    case V4L2_PIX_FMT_YUV420:             /* I420, at the driver's stride */
+    case V4L2_PIX_FMT_YVU420: {           /* YV12: V before U */
+        const int bpl = c->bytesperline, cbpl = bpl / 2;
         const uint8_t *sy = src;
-        const uint8_t *su = sy + (size_t)w * h;
-        const uint8_t *sv = su + (size_t)(w / 2) * (h / 2);
-        memcpy(c->y, sy, (size_t)w * h);
-        memcpy(c->u, su, (size_t)(w / 2) * (h / 2));
-        memcpy(c->v, sv, (size_t)(w / 2) * (h / 2));
-        break;
-    }
-    case V4L2_PIX_FMT_YVU420: {           /* YV12 */
-        const uint8_t *sy = src;
-        const uint8_t *sv = sy + (size_t)w * h;
-        const uint8_t *su = sv + (size_t)(w / 2) * (h / 2);
-        rtcmv_i420_from_yv12(sy, w, sv, w / 2, su, w / 2, c->y, c->u, c->v, w, h);
+        const uint8_t *s1 = sy + (size_t)bpl * h;
+        const uint8_t *s2 = s1 + (size_t)cbpl * (h / 2);
+        const int i420 = c->pixfmt == V4L2_PIX_FMT_YUV420;
+        rtcmv_i420_from_yv12(sy, bpl, i420 ? s2 : s1, cbpl, i420 ? s1 : s2, cbpl,
+                             c->y, c->u, c->v, w, h);
         break;
     }
     default:
@@ -115,32 +122,93 @@ static void convert_and_emit(V4l2Cam *c, const uint8_t *src, size_t n)
     c->base.cb(c->y, c->u, c->v, w, h, rtcmv_now_ns(), c->base.ud);
 }
 
+/* Every buffer queued and the stream on; 0, or -1 with errno and the
+ * stream off again (STREAMOFF also takes back what was queued). */
+static int stream_on(V4l2Cam *c)
+{
+    enum v4l2_buf_type t = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    for (int i = 0; i < c->nbuf; i++) {
+        struct v4l2_buffer b;
+        memset(&b, 0, sizeof(b));
+        b.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+        b.memory = V4L2_MEMORY_MMAP;
+        b.index = (unsigned)i;
+        if (xioctl(c->fd, VIDIOC_QBUF, &b) == -1) {
+            const int e = errno;
+            RTCMV_ERR("QBUF: %s", strerror(e));
+            xioctl(c->fd, VIDIOC_STREAMOFF, &t);
+            errno = e;
+            return -1;
+        }
+    }
+    if (xioctl(c->fd, VIDIOC_STREAMON, &t) == -1) {
+        const int e = errno;
+        RTCMV_ERR("STREAMON: %s", strerror(e));
+        xioctl(c->fd, VIDIOC_STREAMOFF, &t);
+        errno = e;
+        return -1;
+    }
+    return 0;
+}
+
 static void *run(void *arg)
 {
     V4l2Cam *c = arg;
+    int queued = c->nbuf;   /* buffers the driver holds to fill */
+    int eio = 0;            /* EIOs since the last frame */
+    char why[128];
     while (!__atomic_load_n(&c->stop, __ATOMIC_ACQUIRE)) {
         struct v4l2_buffer b;
         memset(&b, 0, sizeof(b));
         b.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
         b.memory = V4L2_MEMORY_MMAP;
         if (xioctl(c->fd, VIDIOC_DQBUF, &b) == -1) {
-            if (errno == EAGAIN) { usleep(2000); continue; }
+            int e = errno;
+            if (e == EAGAIN) { usleep(2000); continue; }
+            /* EIO is the driver's trouble, which may pass (signal lost,
+             * an internal error): the stream is restarted, every buffer
+             * queued again, a few times in a row. */
+            if (e == EIO && eio < EIO_RETRIES) {
+                eio++;
+                RTCMV_WARN("v4l2: VIDIOC_DQBUF: %s; restarting the stream (%d of %d)",
+                           strerror(e), eio, EIO_RETRIES);
+                enum v4l2_buf_type t = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+                xioctl(c->fd, VIDIOC_STREAMOFF, &t);
+                usleep(10000 * eio);
+                if (stream_on(c) == 0) { queued = c->nbuf; continue; }
+                e = errno;
+            }
             /* The device is gone (unplugged: ENODEV) or the driver gave
              * up: no frame will come again. Say so where the sender can
              * see it; running stays set so stop/close join this thread. */
-            char why[128];
-            snprintf(why, sizeof(why), "VIDIOC_DQBUF: %s", strerror(errno));
+            snprintf(why, sizeof(why), "VIDIOC_DQBUF: %s", strerror(e));
             rtcmv_cam_fail(&c->base, why);
             break;
         }
-        if (b.index < (unsigned)c->nbuf) {
+        if (b.index >= (unsigned)c->nbuf) continue;   /* not ours: ignored */
+        queued--;
+        if (!(b.flags & V4L2_BUF_FLAG_ERROR)) {
             /* A driver's bytesused never exceeds the mapping; one that
-             * says so is not read past it. */
+             * says so is not read past it. A buffer flagged as an error
+             * holds no picture worth showing. */
             size_t n = b.bytesused;
             if (n > c->lens[b.index]) n = c->lens[b.index];
             convert_and_emit(c, c->bufs[b.index], n);
+            eio = 0;
         }
-        xioctl(c->fd, VIDIOC_QBUF, &b);
+        if (xioctl(c->fd, VIDIOC_QBUF, &b) == -1) {
+            /* That buffer is the driver's no more. With none left to
+             * fill, nothing would come again: said as a failure. */
+            const int e = errno;
+            snprintf(why, sizeof(why), "VIDIOC_QBUF: %s", strerror(e));
+            RTCMV_WARN("v4l2: %s (%d buffers left)", why, queued);
+            if (e == ENODEV || queued <= 0) {
+                rtcmv_cam_fail(&c->base, why);
+                break;
+            }
+            continue;
+        }
+        queued++;
     }
     return NULL;
 }
@@ -165,18 +233,13 @@ static int v4_start(RtcmvCam *base)
     V4l2Cam *c = (V4l2Cam *)base;
     if (rtcmv_cam_failed(base)) return -1;
     if (c->running) return 0;
-    for (int i = 0; i < c->nbuf; i++) {
-        struct v4l2_buffer b;
-        memset(&b, 0, sizeof(b));
-        b.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-        b.memory = V4L2_MEMORY_MMAP;
-        b.index = i;
-        if (xioctl(c->fd, VIDIOC_QBUF, &b) == -1) { RTCMV_ERR("QBUF: %s", strerror(errno)); return -1; }
-    }
-    enum v4l2_buf_type t = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-    if (xioctl(c->fd, VIDIOC_STREAMON, &t) == -1) { RTCMV_ERR("STREAMON: %s", strerror(errno)); return -1; }
+    if (stream_on(c) != 0) return -1;
     c->stop = 0;
-    if (pthread_create(&c->th, NULL, run, c) != 0) return -1;
+    if (pthread_create(&c->th, NULL, run, c) != 0) {
+        enum v4l2_buf_type t = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+        xioctl(c->fd, VIDIOC_STREAMOFF, &t);
+        return -1;
+    }
     c->running = 1;
     return 0;
 }
@@ -196,9 +259,12 @@ static int v4_stop(RtcmvCam *base)
 RtcmvCam *rtcmv_cam_v4l2_open(const char *id, int w, int h, int fps,
                               RtcmvCamFrameFn cb, void *ud)
 {
-    char path[64];
-    if (id && *id) snprintf(path, sizeof(path), "%s", id);
-    else           snprintf(path, sizeof(path), "/dev/video0");
+    /* The id whole: one cut short would open another device, or none. */
+    char path[PATH_MAX];
+    if (snprintf(path, sizeof(path), "%s", id && *id ? id : "/dev/video0") >= (int)sizeof(path)) {
+        RTCMV_ERR("v4l2: device path too long (%zu bytes)", strlen(id));
+        return NULL;
+    }
     if (w & 1) w++;
     if (h & 1) h++;
 
@@ -242,10 +308,26 @@ RtcmvCam *rtcmv_cam_v4l2_open(const char *id, int w, int h, int fps,
      * the preview reads (w+1)/2 x (h+1)/2 of them, the encoder refuses an
      * odd size, and the plane offsets of the formats read here are the
      * driver's. Such a camera is refused rather than read past. */
+    if (fmt.fmt.pix.width > RTCMV_MAX_DIM || fmt.fmt.pix.height > RTCMV_MAX_DIM) {
+        RTCMV_ERR("%s: driver size %ux%u is over %d", path, fmt.fmt.pix.width,
+                  fmt.fmt.pix.height, RTCMV_MAX_DIM);
+        V_CLOSE(fd);
+        return NULL;
+    }
     w = (int)fmt.fmt.pix.width;
     h = (int)fmt.fmt.pix.height;
     if (w <= 0 || h <= 0 || (w & 1) || (h & 1)) {
         RTCMV_ERR("%s: driver size %dx%d is not an even one", path, w, h);
+        V_CLOSE(fd);
+        return NULL;
+    }
+    /* The driver's stride: a row of the format at least, and no more than
+     * a generous padding past it; 0 is "packed", the format's own. */
+    const size_t minbpl = min_bytesperline(chosen, w);
+    const size_t bpl = fmt.fmt.pix.bytesperline ? fmt.fmt.pix.bytesperline : minbpl;
+    if (bpl < minbpl || bpl > 2 * minbpl + 4096) {
+        RTCMV_ERR("%s: bytesperline %zu for a %dx%d %.4s frame (a row is %zu)", path, bpl,
+                  w, h, (char *)&chosen, minbpl);
         V_CLOSE(fd);
         return NULL;
     }
@@ -281,8 +363,7 @@ RtcmvCam *rtcmv_cam_v4l2_open(const char *id, int w, int h, int fps,
     c->base.cb = cb; c->base.ud = ud;
     c->fd = fd;
     c->pixfmt = chosen;
-    c->bytesperline = fmt.fmt.pix.bytesperline ? (int)fmt.fmt.pix.bytesperline
-                    : (chosen == V4L2_PIX_FMT_YUYV ? w * 2 : w);
+    c->bytesperline = (int)bpl;
     c->nbuf = nbuf;
     c->cw = w / 2; c->ch = h / 2;
     c->y = malloc((size_t)w * h);
@@ -301,6 +382,13 @@ RtcmvCam *rtcmv_cam_v4l2_open(const char *id, int w, int h, int fps,
         b.memory = V4L2_MEMORY_MMAP;
         b.index = i;
         if (xioctl(fd, VIDIOC_QUERYBUF, &b) == -1) { v4_close(&c->base); return NULL; }
+        /* A buffer that cannot hold a frame of this format never would. */
+        if (b.length < frame_bytes(c)) {
+            RTCMV_ERR("%s: buffer %d holds %u bytes, a frame takes %zu", path, i, b.length,
+                      frame_bytes(c));
+            v4_close(&c->base);
+            return NULL;
+        }
         c->lens[i] = b.length;
         c->bufs[i] = V_MMAP(b.length, fd, b.m.offset);
         if (c->bufs[i] == MAP_FAILED) { v4_close(&c->base); return NULL; }

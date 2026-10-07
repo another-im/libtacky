@@ -40,7 +40,13 @@
 #define PKG "tackymedia::view"
 #define PKG_VERSION "0.1"
 
-/* -- handle registry (only ever used on the Tk thread) -- */
+/* -- handle registry --
+ *
+ * One per thread (Tcl thread data), never shared: a view is its interp's,
+ * served by its thread's event loop, and Tk is loaded in a thread of its
+ * own when there are several. A handle names a view of the interp that
+ * opened it only: another interp's, on this thread or another, is not
+ * found. */
 
 #define READ_CHUNK (256 * 1024)
 
@@ -55,18 +61,37 @@ typedef struct {
     size_t            rgbacap;
 } View;
 
-static Tcl_HashTable g_views;
-static int           g_next_id = 1;
-static int           g_inited  = 0;
+typedef struct {
+    Tcl_HashTable views;
+    int           next_id;
+    int           inited;
+} Registry;
 
-static void EnsureRegistry(void) {
-    if (!g_inited) { Tcl_InitHashTable(&g_views, TCL_ONE_WORD_KEYS); g_inited = 1; }
+static Tcl_ThreadDataKey g_registry_key;
+
+static void FreeRegistry(void *cd) {
+    Registry *r = (Registry *)cd;
+    if (r->inited) Tcl_DeleteHashTable(&r->views);
+    r->inited = 0;
+}
+
+/* This thread's registry, made on first use. */
+static Registry *Views(void) {
+    Registry *r = (Registry *)Tcl_GetThreadData(&g_registry_key, sizeof(Registry));
+    if (!r->inited) {
+        Tcl_InitHashTable(&r->views, TCL_ONE_WORD_KEYS);
+        r->next_id = 1;
+        r->inited = 1;
+        Tcl_CreateThreadExitHandler(FreeRegistry, r);
+    }
+    return r;
 }
 
 static int InsertView(View *v) {
-    int id = g_next_id++;
+    Registry *r = Views();
+    int id = r->next_id++;
     int isNew;
-    Tcl_HashEntry *he = Tcl_CreateHashEntry(&g_views, (void *)(intptr_t)id, &isNew);
+    Tcl_HashEntry *he = Tcl_CreateHashEntry(&r->views, (void *)(intptr_t)id, &isNew);
     Tcl_SetHashValue(he, v);
     return id;
 }
@@ -74,8 +99,9 @@ static int InsertView(View *v) {
 static View *LookupView(Tcl_Interp *interp, Tcl_Obj *o) {
     int id;
     if (Tcl_GetIntFromObj(interp, o, &id) != TCL_OK) return NULL;
-    Tcl_HashEntry *he = Tcl_FindHashEntry(&g_views, (void *)(intptr_t)id);
+    Tcl_HashEntry *he = Tcl_FindHashEntry(&Views()->views, (void *)(intptr_t)id);
     View *v = he ? (View *)Tcl_GetHashValue(he) : NULL;
+    if (v && v->interp != interp) v = NULL;
     if (!v) {
         Tcl_SetObjResult(interp, Tcl_ObjPrintf("invalid view handle: %d", id));
         Tcl_SetErrorCode(interp, "TACKYMEDIA", "invalid-handle", (char *)NULL);
@@ -86,7 +112,7 @@ static View *LookupView(Tcl_Interp *interp, Tcl_Obj *o) {
 static void RemoveView(Tcl_Interp *interp, Tcl_Obj *o) {
     int id;
     if (Tcl_GetIntFromObj(interp, o, &id) != TCL_OK) return;
-    Tcl_HashEntry *he = Tcl_FindHashEntry(&g_views, (void *)(intptr_t)id);
+    Tcl_HashEntry *he = Tcl_FindHashEntry(&Views()->views, (void *)(intptr_t)id);
     if (he) Tcl_DeleteHashEntry(he);
     (void)interp;
 }
@@ -209,7 +235,6 @@ static int Cmd_view_open(void *cd, Tcl_Interp *interp, int objc, Tcl_Obj *const 
     Tcl_CreateChannelHandler(chan, TCL_READABLE, OnReadable, v);
     v->watching = 1;
 
-    EnsureRegistry();
     Tcl_SetObjResult(interp, Tcl_NewIntObj(InsertView(v)));
     return TCL_OK;
 }
@@ -243,14 +268,13 @@ static int Cmd_view_close(void *cd, Tcl_Interp *interp, int objc, Tcl_Obj *const
  * OnReadable -> Tk_FindPhoto on the freed interp whenever the writer
  * publishes another frame while this thread services events. Close every
  * view that interp opened, as view::close would. Runs on the interp's own
- * thread, which is the only one this registry is used from. */
+ * thread, whose registry this is. */
 static void RtcmvViewInterpDeleted(void *cd, Tcl_Interp *interp) {
     (void)cd;
-    if (!g_inited) return;
     Tcl_HashSearch search;
     /* Deleting the entry the search last returned is the one change Tcl
      * allows during a search. */
-    for (Tcl_HashEntry *he = Tcl_FirstHashEntry(&g_views, &search);
+    for (Tcl_HashEntry *he = Tcl_FirstHashEntry(&Views()->views, &search);
          he; he = Tcl_NextHashEntry(&search)) {
         View *v = (View *)Tcl_GetHashValue(he);
         if (v->interp != interp) continue;
@@ -282,7 +306,7 @@ VIEW_EXPORT int Tackymediaview_Init(Tcl_Interp *interp) {
 #ifdef USE_TK_STUBS
     if (Tk_InitStubs(interp, "9.0", 0) == NULL) return TCL_ERROR;
 #endif
-    EnsureRegistry();
+    Views();
     Tcl_CallWhenDeleted(interp, RtcmvViewInterpDeleted, NULL);
     Tcl_CreateNamespace(interp, "::tacky::media::view", NULL, NULL);
     for (const Command *c = kCommands; c->name; c++)

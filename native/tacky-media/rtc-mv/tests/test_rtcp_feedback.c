@@ -58,7 +58,7 @@ static const char *const kWatch[] = {
     "applying REMB bitrate=250000",
     "below 50000 floor",
     "dropping packet pt=100",
-    "rtp parse failed",
+    "padding-only packet",
     "frame loss detected by reassembler",
     "requesting keyframe",
     "keyframe request throttled",

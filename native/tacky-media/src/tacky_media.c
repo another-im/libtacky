@@ -111,20 +111,29 @@ static pthread_mutex_t g_log_lock = PTHREAD_MUTEX_INITIALIZER;
 static tacky_media_log_fn    g_log_fn;
 static void           *g_log_user;
 static tacky_media_backend  *g_log_owner;
-static int             g_log_level;
+/* Written under g_log_lock, read without it first: a line above the level
+ * (most of them) never takes the lock. */
+static _Atomic int     g_log_level;
 static int             g_ldc_logger;   /* libdatachannel's logger is ours */
 /* The last error libdatachannel logged on this thread: its C API returns a
- * bare code, and says why only in the log. */
+ * bare code, and says why only in the log. Redacted (ar_redact): it becomes
+ * an error event's reason. */
 static _Thread_local char t_ldc_error[256];
 
+/* Every line is redacted (ar_redact: ICE passwords, TURN credentials) and
+ * formatted before the lock; only the sink's call is under it, which is
+ * what makes tacky_media_close wait for a line in progress before its
+ * caller frees what the sink writes to. */
 static void log_line(int level, const char *prefix, const char *msg)
 {
+    if (level <= 0 || level > atomic_load(&g_log_level)) return;
+    char buf[1024];
+    size_t p = (size_t)snprintf(buf, sizeof(buf) / 2, "%s", prefix);
+    if (p >= sizeof(buf) / 2) p = sizeof(buf) / 2 - 1;
+    ar_redact(msg, buf + p, sizeof(buf) - p);   /* the whole text, then cut */
     pthread_mutex_lock(&g_log_lock);
-    if (g_log_fn && level > 0 && level <= g_log_level) {
-        char buf[1024];
-        snprintf(buf, sizeof(buf), "%s%s", prefix, msg);
+    if (g_log_fn && level <= atomic_load(&g_log_level))
         g_log_fn(g_log_user, (tacky_media_log_level)level, buf);
-    }
     pthread_mutex_unlock(&g_log_lock);
 }
 
@@ -143,7 +152,7 @@ static void RTC_API ldc_log(rtcLogLevel level, const char *message)
     if (level <= RTC_LOG_ERROR) {
         /* plog's "function@line: text": the text is the reason. */
         const char *m = strstr(message, ": ");
-        snprintf(t_ldc_error, sizeof(t_ldc_error), "%s", m ? m + 2 : message);
+        ar_redact(m ? m + 2 : message, t_ldc_error, sizeof(t_ldc_error));
     }
     log_line((int)level, "rtc: ", message);
 }
@@ -236,7 +245,8 @@ enum {
     IT_LOCAL_DESC, IT_CANDIDATE, IT_GATHERING, IT_STATE, IT_SIGNALING, IT_TRACK,
     IT_DATA_CHANNEL, IT_DC_OPEN, IT_DC_CLOSED, IT_DC_ERROR, IT_DC_AVAILABLE, IT_DC_LOW,
     IT_MAYBE_LOW,        /* once the queue is next taken: is the buffer still low? */
-    IT_AUDIO_STOPPED     /* rtc-ma: a side's device stopped by itself (ival: the kind) */
+    IT_AUDIO_STOPPED,    /* rtc-ma: a side's device stopped by itself (ival: the kind) */
+    IT_CAMERA_LOST       /* rtc-mv: the sender's camera stopped by itself */
 };
 
 #define ITEM_STRS 8
@@ -827,6 +837,7 @@ static item *track_event(tacky_media_pc *pc, int tr, int video, const char *mid)
 /* ------------------------------------------------------------------ */
 
 static void drop_dc(tacky_media_pc *pc);
+static void item_orphan(item *it);
 
 static void tr_track(tacky_media_pc *pc, item *it)
 {
@@ -840,7 +851,12 @@ static void tr_track(tacky_media_pc *pc, item *it)
     free(desc);
     char name[16];
     snprintf(name, sizeof(name), "%d", it->id);
-    if (track_add(pc, name, it->id) != 0) { it->oom = 1; return; }
+    if (FAULT(F_TRACK_OOM) || track_add(pc, name, it->id) != 0) {
+        /* Not the pc's, so not pc_teardown's to delete. */
+        item_orphan(it);
+        it->oom = 1;
+        return;
+    }
     it->ev[0].type = TACKY_MEDIA_EV_TRACK;
     it->ev[0].u.track.track = item_str(it, name);
     it->ev[0].u.track.kind = video ? TACKY_MEDIA_VIDEO : TACKY_MEDIA_AUDIO;
@@ -923,11 +939,52 @@ static void tr_audio_stopped(tacky_media_backend *b, tacky_media_pc *pc, item *i
     it->nev = 1;
 }
 
+/* What an item that will never be translated holds of libdatachannel's: a
+ * track or a channel the peer created, which only its translation makes
+ * the pc's (and pc_teardown delete). Its pc closed before the item was
+ * taken, or the backend closed with it queued: deleted here, or it would
+ * live in libdatachannel's maps, its handler chains with it, for the life
+ * of the process. Under the lock, or with nothing else left to run. */
+static void item_orphan(item *it)
+{
+    if (it->kind == IT_TRACK && it->id >= 0) rtcDeleteTrack(it->id);
+    else if (it->kind == IT_DATA_CHANNEL && it->id >= 0) dc_destroy(it->id);
+    it->id = -1;
+}
+
+/* The video sender's camera stopped by itself (rtc-mv's on_camera_lost):
+ * unplugged. Nothing to say if the sender is gone or has a camera again
+ * since (tacky_media_set_video_device). A caller that knows deviceLost of
+ * a camera (ABI 1.3) gets it; an older one the advisory error. */
+static void tr_camera_lost(tacky_media_backend *b, tacky_media_pc *pc, item *it)
+{
+    if (!pc->vsend || !rtcmv_sender_camera_failed(pc->vsend)) return;
+    const char *id = pc->vdev ? pc->vdev : "";
+    char why[384];
+    snprintf(why, sizeof(why), "the camera %s stopped: %s", *id ? id : "(default)",
+             it->s1 ? it->s1 : "");
+    flog(TACKY_MEDIA_LOG_WARNING, "pc %s: %s", pc->id, why);
+    tacky_media_event *ev = &it->ev[0];
+    if ((b->cfg.abi & 0xffffu) >= 3) {
+        ev->type = TACKY_MEDIA_EV_DEVICE_LOST;
+        ev->u.device_lost.kind = TACKY_MEDIA_DEVICE_CAMERA;
+        ev->u.device_lost.id = item_str(it, id);
+        ev->u.device_lost.reason = item_str(it, why);
+    } else {
+        ev->type = TACKY_MEDIA_EV_ERROR;
+        ev->u.error.op = "attachVideoSender";
+        ev->u.error.reason = item_str(it, why);
+        ev->u.error.fatal = 0;
+        ev->u.error.kind = TACKY_MEDIA_DEVICE_NONE;
+    }
+    it->nev = 1;
+}
+
 static void translate(tacky_media_backend *b, item *it)
 {
     tacky_media_pc *pc = it->pc;
     tacky_media_event *ev = &it->ev[0];
-    if (atomic_load(&pc->closed)) { it->nev = 0; return; }
+    if (atomic_load(&pc->closed)) { item_orphan(it); it->nev = 0; return; }
     switch (it->kind) {
     case IT_EVENT:
         break;
@@ -974,6 +1031,9 @@ static void translate(tacky_media_backend *b, item *it)
         break;
     case IT_AUDIO_STOPPED:
         tr_audio_stopped(b, pc, it);
+        break;
+    case IT_CAMERA_LOST:
+        tr_camera_lost(b, pc, it);
         break;
     default:
         /* The rest is about the data channel, and only the current one. */
@@ -1202,7 +1262,7 @@ int tacky_media_close(tacky_media_backend *b)
     pthread_mutex_unlock(&b->q.deliver);
     /* Nothing can queue now: every tag is out of the registry. */
     arq_node *left = arq_destroy(&b->q);
-    while (left) { item *it = (item *)left; left = left->next; item_free(it); }
+    while (left) { item *it = (item *)left; left = left->next; item_orphan(it); item_free(it); }
     while (b->pcs) {
         tacky_media_pc *pc = b->pcs;
         b->pcs = pc->next;
@@ -1757,6 +1817,12 @@ static int open_side(tacky_media_pc *pc, tacky_media_device_kind kind, const cha
     if ((capture ? rtcma_capturer_set_stopped_callback(h, cb_capture_stopped, tag)
                  : rtcma_player_set_stopped_callback(h, cb_playback_stopped, tag)) != 0)
         flog(TACKY_MEDIA_LOG_WARNING, "pc %s: the %s's watchdog did not start", pc->id, which);
+    /* Levelled before the start too: a muted microphone sends no first
+     * frames at full volume. The volume was checked, so a refusal is the
+     * device's, and the side goes on at its own level. */
+    float vol = capture ? pc->vol_cap : pc->vol_play;
+    if ((FAULT(F_VOLUME) ? -1 : capture ? rtcma_capturer_set_volume(h, vol) : rtcma_player_set_volume(h, vol)) != 0)
+        flog(TACKY_MEDIA_LOG_WARNING, "pc %s: the %s's volume %g does not set", pc->id, which, (double)vol);
     rc = FAULT(F_START) ? -1 : capture ? rtcma_capturer_start(h) : rtcma_player_start(h);
     if (rc != 0) {
         if (capture) rtcma_capturer_destroy(h); else rtcma_player_destroy(h);
@@ -1764,15 +1830,12 @@ static int open_side(tacky_media_pc *pc, tacky_media_device_kind kind, const cha
         return -1;
     }
     set_side_id(pc, capture, opened);
-    if (capture) {
-        rtcma_capturer_set_volume(h, pc->vol_cap);
-        pc->cap = h;
-    } else {
-        rtcma_player_set_volume(h, pc->vol_play);
-        pc->play = h;
-    }
+    if (capture) pc->cap = h; else pc->play = h;
     return 0;
 }
+
+/* rtc-ma's range, which refuses NaN too. */
+static int volume_ok(float v) { return v >= 0.0f && v <= 1.0f; }
 
 int tacky_media_attach_audio(tacky_media_pc *pc, const char *track, const tacky_media_audio_options *options)
 {
@@ -1790,8 +1853,19 @@ int tacky_media_attach_audio(tacky_media_pc *pc, const char *track, const tacky_
     }
     pc->audio = 1;
     pc->audio_tr = tr;
-    pc->vol_cap = o->input_volume;
-    pc->vol_play = o->output_volume;
+    /* A volume out of range is said, as setAudioVolume says it, and that
+     * side opens at full volume. */
+    for (int i = 0; i < 2; i++) {
+        float v = i == 0 ? o->input_volume : o->output_volume;
+        if (!volume_ok(v)) {
+            char why[96];
+            snprintf(why, sizeof(why), "volume %g is not in 0..1", (double)v);
+            emit_error(pc, "attachAudio", why, 0, i == 0 ? TACKY_MEDIA_DEVICE_CAPTURE : TACKY_MEDIA_DEVICE_PLAYBACK,
+                       NULL);
+            v = 1.0f;
+        }
+        if (i == 0) pc->vol_cap = v; else pc->vol_play = v;
+    }
     /* A device id this backend cannot open falls back to the default; a side
      * not even the default opens is left closed and advisory, and the call
      * goes on with the other; only a track that will not attach is fatal. */
@@ -1845,12 +1919,12 @@ int tacky_media_set_audio_volume(tacky_media_pc *pc, tacky_media_device_kind kin
     if (!pc->audio) PC_LEAVE(TACKY_MEDIA_OK);
     int capture = kind == TACKY_MEDIA_DEVICE_CAPTURE;
     /* Kept for a side not open yet, which open_side levels when it opens. */
-    if (capture) pc->vol_cap = volume; else pc->vol_play = volume;
+    if (volume_ok(volume)) { if (capture) pc->vol_cap = volume; else pc->vol_play = volume; }
     void *dev = capture ? (void *)pc->cap : (void *)pc->play;
-    if (!dev) PC_LEAVE(TACKY_MEDIA_OK);
+    if (!dev && volume_ok(volume)) PC_LEAVE(TACKY_MEDIA_OK);
     /* rtc-ma changes the mixer factor atomically, with no clicks, and
      * refuses an out-of-range or NaN value. */
-    int rc = capture ? rtcma_capturer_set_volume(dev, volume) : rtcma_player_set_volume(dev, volume);
+    int rc = !dev ? -1 : capture ? rtcma_capturer_set_volume(dev, volume) : rtcma_player_set_volume(dev, volume);
     if (rc != 0) {
         char why[96];
         snprintf(why, sizeof(why), "volume %g is not in 0..1", (double)volume);
@@ -1884,6 +1958,10 @@ static int open_camera(tacky_media_pc *pc, const char *id, const char *keep)
     return 0;
 }
 
+/* rtc-mv, from the camera's capture thread: it stopped by itself. */
+static void cb_camera_lost(void *user, const char *why)
+{ raw_push(user, IT_CAMERA_LOST, -1, 0, why, NULL); }
+
 /* Camera -> VP8 -> RTP, the camera also to a preview stream. */
 int tacky_media_attach_video_sender(tacky_media_pc *pc, const char *track, const char *device_id)
 {
@@ -1898,8 +1976,9 @@ int tacky_media_attach_video_sender(tacky_media_pc *pc, const char *track, const
         emit_error(pc, "attachVideoSender", why, 0, TACKY_MEDIA_DEVICE_NONE, NULL);
         PC_LEAVE(TACKY_MEDIA_OK);
     }
-    int pt;
-    if (rtcGetTrackPayloadTypesForCodec(tr, "VP8", &pt, 1) <= 0) {
+    /* However many payload types VP8 has on it (libwebrtc offers it with
+     * and without a profile): rtc-mv sends on the first. */
+    if (rtcGetTrackPayloadTypesForCodec(tr, "VP8", NULL, 0) <= 0) {
         snprintf(why, sizeof(why), "no VP8 on track %s", track);
         emit_error(pc, "attachVideoSender", why, 0, TACKY_MEDIA_DEVICE_NONE, NULL);
         PC_LEAVE(TACKY_MEDIA_OK);
@@ -1908,6 +1987,8 @@ int tacky_media_attach_video_sender(tacky_media_pc *pc, const char *track, const
     memset(&c, 0, sizeof(c));
     c.want_preview = 1;
     c.stream_dir = b->frame_dir;
+    c.on_camera_lost = cb_camera_lost;
+    c.camera_lost_user = (void *)pc->tag;
     RtcmvSender *s = FAULT(F_SENDER_NEW) ? NULL : rtcmv_sender_new(&c);
     if (!s) {
         emit_error(pc, "attachVideoSender", "rtcmv_sender_new failed", 0, TACKY_MEDIA_DEVICE_NONE, NULL);

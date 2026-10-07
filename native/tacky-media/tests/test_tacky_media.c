@@ -7,6 +7,9 @@
  * Video comes from rtc-mv's synthetic camera (device id "test").
  *
  *   names     the ABI, the status texts, every enum's name
+ *   redact    common.c's ar_redact: ICE passwords in SDP, in libjuice's and
+ *             JSON-ish lines, a ufrag beside one, TURN URLs' user:pass@;
+ *             what is no secret left alone; the cut at the buffer
  *   open      tacky_media_open's refusals and the backend calls' argument checks
  *   devices   audio devices (the null backend's), cameras with and without
  *             the test camera listed, the engines failing
@@ -21,7 +24,9 @@
  *             deviceLost with the side's kind and id, the stats saying it
  *             no longer runs, setAudioDevice bringing it back, a loss that
  *             is over before the host hears it, and a 1.0 caller told with
- *             the advisory attachAudio error instead
+ *             the advisory attachAudio error instead; the camera unplugged,
+ *             deviceLost of kind camera (an older caller the advisory
+ *             attachVideoSender error), setVideoDevice bringing one back
  *   data      a data pc pair: the initiator's channel, open and dataLow on
  *             both sides, binary messages both ways, buffered amount, close
  *   flood     a sender flooding a data channel whose receiver does not poll:
@@ -29,7 +34,10 @@
  *             bounded, the sender held back by flow control; then every
  *             message delivered, in order and intact
  *   sdp       an offer with extmaps answered with and without
- *             TACKY_MEDIA_FLAG_SANITIZE_SDP, a line with no codec of ours
+ *             TACKY_MEDIA_FLAG_SANITIZE_SDP, a line with no codec of ours,
+ *             a line with VP8 at two payload types sending
+ *   orphans   a peer's track whose pc closes before it is polled, and one
+ *             no memory takes: deleted, none left in libdatachannel
  *   errors    every refusal and every error event: bad SDP, a closed pc,
  *             duplicates, out of turn, unsupported, the engines failing,
  *             allocations failing
@@ -44,6 +52,8 @@
 #include "tacky_media.h"
 #include "rtcma.h"
 #include "rtcmv.h"
+
+#include <rtc/rtc.h>
 
 #include <errno.h>
 #include <math.h>
@@ -74,10 +84,14 @@ extern _Atomic unsigned tacky_media_test_faults;
 #define F_ADD_TRACK   (1u << 9)
 #define F_NO_DEVICE   (1u << 10)
 #define F_EVENT_OOM   (1u << 11)
+#define F_TRACK_OOM   (1u << 12)
+#define F_VOLUME      (1u << 13)
 extern void tacky_media_test_dc_error(tacky_media_pc *pc, const char *reason);
 extern size_t tacky_media_test_queued_bytes(tacky_media_backend *b);
 extern long tacky_media_test_dc_pending(tacky_media_pc *pc);
 extern void *tacky_media_test_audio_side(tacky_media_pc *pc, tacky_media_device_kind kind);
+/* src/common.c's (common.h). */
+extern size_t ar_redact(const char *in, char *out, size_t cap);
 /* rtc-ma's (rtcma_testnull, rtc-ma/src/rtcma_internal.h). */
 #define RTCMA_TEST_NOTIFY_STOPPED 1
 #define RTCMA_FAULT_WATCH_THREAD (1u << 10)
@@ -325,6 +339,37 @@ static void settle(double secs) { pump(secs, NULL, 0); }
 static pthread_mutex_t g_log_lock = PTHREAD_MUTEX_INITIALIZER;
 static int g_cap_lines, g_cap_ok, g_jit_lines, g_jit_ok, g_recv_dec;
 static int g_log_lines, g_tacky_media_lines;
+/* Every line while g_keep is set, for what they must not say. */
+static char **g_kept;
+static int g_nkept, g_keep;
+
+static void kept_clear(void)
+{
+    pthread_mutex_lock(&g_log_lock);
+    for (int i = 0; i < g_nkept; i++) free(g_kept[i]);
+    free(g_kept);
+    g_kept = NULL;
+    g_nkept = 0;
+    pthread_mutex_unlock(&g_log_lock);
+}
+
+static void keep(int on)
+{
+    pthread_mutex_lock(&g_log_lock);
+    g_keep = on;
+    pthread_mutex_unlock(&g_log_lock);
+}
+
+/* The kept lines that say `needle`. */
+static int kept_with(const char *needle)
+{
+    int n = 0;
+    pthread_mutex_lock(&g_log_lock);
+    for (int i = 0; i < g_nkept; i++)
+        if (strstr(g_kept[i], needle)) n++;
+    pthread_mutex_unlock(&g_log_lock);
+    return n;
+}
 
 static void on_log(void *user, tacky_media_log_level level, const char *line)
 {
@@ -334,6 +379,12 @@ static void on_log(void *user, tacky_media_log_level level, const char *line)
     const char *p;
     pthread_mutex_lock(&g_log_lock);
     g_log_lines++;
+    if (g_keep) {
+        char **k = realloc(g_kept, (size_t)(g_nkept + 1) * sizeof(*k));
+        CHECK(k && (k[g_nkept] = strdup(line)));
+        g_kept = k;
+        g_nkept++;
+    }
     if (strncmp(line, "datachannel: ", 13) == 0) g_tacky_media_lines++;
     if ((p = strstr(line, "capturer stats: ")) &&
         sscanf(p, "capturer stats: cap_frames=%llu cap_drops=%llu send_ok=%llu send_fail=%llu",
@@ -468,6 +519,64 @@ static void t_names(void)
 /* open                                                                 */
 /* ------------------------------------------------------------------ */
 
+/* ------------------------------------------------------------------ */
+/* redact                                                               */
+/* ------------------------------------------------------------------ */
+
+static void redacts(const char *in, const char *want)
+{
+    char out[512];
+    size_t n = ar_redact(in, out, sizeof(out));
+    if (strcmp(out, want) != 0 || n != strlen(want)) {
+        fprintf(stderr, "ar_redact(\"%s\")\n  is \"%s\"\n want \"%s\"\n", in, out, want);
+        exit(1);
+    }
+}
+
+static void t_redact(void)
+{
+    /* SDP, as libdatachannel logs a remote description at verbose */
+    redacts("Setting remote description: v=0\r\na=ice-ufrag:Ab1x\r\na=ice-pwd:S3cretPwd0123456789abcd\r\n",
+            "Setting remote description: v=0\r\na=ice-ufrag:***\r\na=ice-pwd:***\r\n");
+    /* libjuice's lines, and libwebrtc's */
+    redacts("Parsed remote description: ufrag=\"uf1\", pwd=\"pw1\", candidates=2",
+            "Parsed remote description: ufrag=\"***\", pwd=\"***\", candidates=2");
+    redacts("Set ICE ufrag: uf3 pwd: pw3 on transport audio",
+            "Set ICE ufrag: *** pwd: *** on transport audio");
+    /* libwebrtc's candidates, IPv4 and IPv6 */
+    redacts("Gathered candidate: Cand[:2134748263:1:udp:2121867007:10.13.13.x:33285:host::0:mciz:"
+            "3zx20YT4W1fj5OmnZB0eUn+n:3:10:0]",
+            "Gathered candidate: Cand[:2134748263:1:udp:2121867007:10.13.13.x:33285:host::0:***:***:3:10:0]");
+    redacts("Cand[0:1:1:udp:1:[2001:db8::1]:9:host:[::]:0:uf:pw:1:10:0], next",
+            "Cand[0:1:1:udp:1:[2001:db8::1]:9:host:[::]:0:***:***:1:10:0], next");
+    /* JSON-ish */
+    redacts("{\"type\":\"answer\",\"ice-pwd\":\"pw2\",\"iceUfrag\": \"uf2\"}",
+            "{\"type\":\"answer\",\"ice-pwd\":\"***\",\"iceUfrag\": \"***\"}");
+    redacts("{\"urls\":\"turn:relay\",\"username\":\"u\",\"credential\":\"c'\"}",
+            "{\"urls\":\"turn:relay\",\"username\":\"u\",\"credential\":\"***'\"}");
+    redacts("ICE_PWD=x; Password = y", "ICE_PWD=***; Password = ***");
+    /* TURN URLs */
+    redacts("Invalid ICE server URL: turn:alice:hunter2@turn.example:3478?transport=udp",
+            "Invalid ICE server URL: turn:***@turn.example:3478?transport=udp");
+    redacts("turns:1696700000%3Aalice:p%40ss@[::1]:5349 refused", "turns:***@[::1]:5349 refused");
+    redacts("\"TURNS://bob:pw@relay\", stun:s:p@x", "\"TURNS://***@relay\", stun:***@x");
+    /* no secret: as it was */
+    const char *as_is[] = {
+        "a=ice-ufrag:alone", "candidate:1 1 UDP 2122 10.0.0.1 9 typ host ufrag uf",
+        "stun:stun.example.org:3478", "Using TURN server \"relay.example:3478\"",
+        "no pwd", "password:", "pwd= ", "cwd=/tmp", "a=ice-pwdx:y", "return:a@b",
+        "mailto:a@b", "turn:@relay", "Cand[a:b:c]", "Cand[1:2:3:4:5:6", ""
+    };
+    for (size_t i = 0; i < sizeof(as_is) / sizeof(as_is[0]); i++) redacts(as_is[i], as_is[i]);
+    /* the whole length, the text cut to the buffer */
+    char small[8];
+    EQ(ar_redact("a=ice-pwd:123456", small, sizeof(small)), 13);
+    CHECK(strcmp(small, "a=ice-p") == 0);
+    EQ(ar_redact("pwd=1", NULL, 0), 7);
+    EQ(ar_redact("turn:a:b@h", small, 1), 10);
+    CHECK(small[0] == 0);
+}
+
 static void t_open(void)
 {
     tacky_media_config c;
@@ -488,6 +597,19 @@ static void t_open(void)
     c.flags = 0x80;
     EQ(tacky_media_open(&c, &b), TACKY_MEDIA_E_INVALID);
     c.flags = 0;
+    /* A sink's level is one of the levels, as set_log_level takes it. */
+    c.on_log = on_log;
+    c.log_user = &A;
+    c.log_level = (tacky_media_log_level)7;
+    EQ(tacky_media_open(&c, &b), TACKY_MEDIA_E_INVALID);
+    c.log_level = (tacky_media_log_level)-1;
+    EQ(tacky_media_open(&c, &b), TACKY_MEDIA_E_INVALID);
+    c.on_log = NULL;
+    c.log_user = NULL;
+    c.log_level = (tacky_media_log_level)7;   /* no sink: not read */
+    EQ(tacky_media_open(&c, &b), TACKY_MEDIA_OK);
+    EQ(tacky_media_close(b), TACKY_MEDIA_OK);
+    c.log_level = TACKY_MEDIA_LOG_NONE;
     atomic_store(&tacky_media_test_faults, F_PIPE);
     EQ(tacky_media_open(&c, &b), TACKY_MEDIA_E_FAILURE);
     atomic_store(&tacky_media_test_faults, F_THREAD);
@@ -885,7 +1007,38 @@ static void t_lost(void)
     EQ(count(&L, "old", TACKY_MEDIA_EV_DEVICE_LOST, from), 0);
     EQ(tacky_media_pc_stats(pc, &s, sizeof(s)), TACKY_MEDIA_OK);
     CHECK(!s.audio_capture && s.audio_playback);
+
+    /* The camera unplugged mid-call (the test camera's "test:unplug=N"):
+     * a caller older than 1.3 hears the advisory attachVideoSender error. */
+    EQ(tacky_media_add_track(pc, "v", TACKY_MEDIA_VIDEO, TACKY_MEDIA_SENDRECV), TACKY_MEDIA_OK);
+    from = g_nrec;
+    EQ(tacky_media_attach_video_sender(pc, "v", "test:unplug=5"), TACKY_MEDIA_OK);
+    e = NULL;
+    for (double end = now_s() + 5; now_s() < end && !(e = find_error(&L, "old", "attachVideoSender", from)); )
+        CHECK(tacky_media_poll(lb, 10) >= 0);
+    CHECK(e && e->i1 == 0 && strstr(e->text, "unplugged"));
+    EQ(count(&L, "old", TACKY_MEDIA_EV_DEVICE_LOST, from), 0);
     EQ(tacky_media_close(lb), TACKY_MEDIA_OK);
+
+    /* A 1.3 caller: deviceLost of kind camera, its id the one open; once,
+     * and tacky_media_set_video_device brings a camera back. */
+    tacky_media_pc *v = NULL;
+    EQ(tacky_media_create_peer(A.b, "cam", &c, &v), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_track(v, "v", TACKY_MEDIA_VIDEO, TACKY_MEDIA_SENDRECV), TACKY_MEDIA_OK);
+    from = g_nrec;
+    EQ(tacky_media_attach_video_sender(v, "v", "test:unplug=5"), TACKY_MEDIA_OK);
+    rec *cl = NULL;
+    for (double end = now_s() + 5; now_s() < end && !(cl = find(&A, "cam", TACKY_MEDIA_EV_DEVICE_LOST, from)); )
+        settle(0.01);
+    CHECK(cl && cl->i1 == TACKY_MEDIA_DEVICE_CAMERA && strcmp(cl->a, "test:unplug=5") == 0 &&
+          strstr(cl->text, "unplugged"));
+    printf("  lost: %s\n", cl->text);
+    int mark = g_nrec;
+    EQ(tacky_media_set_video_device(v, "test"), TACKY_MEDIA_OK);
+    settle(0.5);
+    EQ(count(&A, "cam", TACKY_MEDIA_EV_DEVICE_LOST, from), 1);
+    CHECK(find_error(&A, "cam", "setVideoDevice", mark) == NULL);
+    EQ(tacky_media_close_peer(v), TACKY_MEDIA_OK);
 }
 
 /* ------------------------------------------------------------------ */
@@ -937,10 +1090,29 @@ static void t_data(void)
     EQ(tacky_media_close_data(a), TACKY_MEDIA_OK);                     /* a no-op */
     B.callee = local_cfg(1, TACKY_MEDIA_ROLE_AUTO);
     A.route = B.route = 1;
+    /* At verbose libdatachannel logs each remote description whole and
+     * libjuice each side's ufrag and pwd: kept, to look for the pwds. */
+    keep(1);
+    EQ(tacky_media_set_log_level(A.b, TACKY_MEDIA_LOG_VERBOSE), TACKY_MEDIA_OK);
     EQ(tacky_media_open_data_channel(a, NULL), TACKY_MEDIA_OK);         /* the offer comes by itself */
     EQ(tacky_media_open_data_channel(a, "other"), TACKY_MEDIA_OK);      /* one channel: a no-op */
     EQ(tacky_media_set_local_description(a, NULL, "offer"), TACKY_MEDIA_OK);  /* on its way already */
     CHECK(pump(15.0, data_open, from));
+    EQ(tacky_media_set_log_level(A.b, TACKY_MEDIA_LOG_INFO), TACKY_MEDIA_OK);
+    keep(0);
+    int pwds = 0;
+    for (int i = from; i < g_nrec; i++) {
+        const char *p = g_rec[i].type == TACKY_MEDIA_EV_LOCAL_DESCRIPTION && strcmp(g_rec[i].pc, "file") == 0
+                      ? strstr(g_rec[i].text, "a=ice-pwd:") : NULL;
+        if (!p) continue;
+        char pwd[128];
+        CHECK(sscanf(p + 10, "%127[^\r\n]", pwd) == 1 && strlen(pwd) >= 22);
+        EQ(kept_with(pwd), 0);
+        pwds++;
+    }
+    EQ(pwds, 2);   /* the offer's and the answer's */
+    CHECK(kept_with("a=ice-pwd:***") > 0 && kept_with("pwd=\"***\"") > 0);
+    kept_clear();
     EQ(count(&A, "file", TACKY_MEDIA_EV_LOCAL_DESCRIPTION, from), 1);
     rec *o = find(&A, "file", TACKY_MEDIA_EV_DATA_CHANNEL, from);
     CHECK(strcmp(o->a, "file") == 0);
@@ -1333,6 +1505,103 @@ static void t_sdp(void)
     EQ(tacky_media_close_peer(pc), TACKY_MEDIA_OK);
     EQ(tacky_media_close_peer(tacky_media_peer(A.b, "x2")), TACKY_MEDIA_OK);
     EQ(tacky_media_close(sb), TACKY_MEDIA_OK);
+
+    /* A video line with VP8 at two payload types, as libwebrtc offers it
+     * (with and without a profile): a sender attaches, on the first. */
+    from = g_nrec;
+    tacky_media_peer_config vc = local_cfg(0, TACKY_MEDIA_ROLE_AUTO);
+    tacky_media_pc *va = NULL;
+    EQ(tacky_media_create_peer(A.b, "x3", &vc, &va), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_track(va, "v", TACKY_MEDIA_VIDEO, TACKY_MEDIA_SENDRECV), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_local_description(va, "", ""), TACKY_MEDIA_OK);
+    rec *r = NULL;
+    for (int i = 0; i < 400 && !(r = find(&A, "x3", TACKY_MEDIA_EV_LOCAL_DESCRIPTION, from)); i++) settle(0.01);
+    CHECK(r && strstr(r->text, "UDP/TLS/RTP/SAVPF 96\r\n"));
+    char *v2 = replace_all(r->text, "UDP/TLS/RTP/SAVPF 96\r\n", "UDP/TLS/RTP/SAVPF 96 98\r\n");
+    char *v3 = insert_after(v2, "a=rtpmap:96", "a=rtpmap:98 VP8/90000\r\n");
+    tacky_media_pc *vb = NULL;
+    EQ(tacky_media_create_peer(B.b, "x3", &vc, &vb), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_remote_description(vb, v3, "offer"), TACKY_MEDIA_OK);
+    rec *t3 = NULL;
+    for (int i = 0; i < 100 && !(t3 = find(&B, "x3", TACKY_MEDIA_EV_TRACK, from)); i++) settle(0.01);
+    CHECK(t3 && t3->i1 == TACKY_MEDIA_VIDEO);
+    int mark = g_nrec;
+    EQ(tacky_media_attach_video_sender(vb, t3->a, "test"), TACKY_MEDIA_OK);
+    settle(0.2);
+    CHECK(find_error(&B, "x3", "attachVideoSender", mark) == NULL);
+    rec *pv = find(&B, "x3", TACKY_MEDIA_EV_VIDEO_CHANNEL, mark);
+    CHECK(pv && pv->i1 == TACKY_MEDIA_VIDEO_PREVIEW);
+    printf("  sdp: VP8 at 96 and 98: the sender attaches\n");
+    free(v3);
+    free(v2);
+    EQ(tacky_media_close_peer(vb), TACKY_MEDIA_OK);
+    EQ(tacky_media_close_peer(va), TACKY_MEDIA_OK);
+}
+
+/* ------------------------------------------------------------------ */
+/* orphans                                                              */
+/* ------------------------------------------------------------------ */
+
+/* An id libdatachannel has just given out: the ones after it are newer. */
+static int ldc_id_now(void)
+{
+    rtcConfiguration rc;
+    memset(&rc, 0, sizeof(rc));
+    int id = rtcCreatePeerConnection(&rc);
+    CHECK(id >= 0);
+    rtcDeletePeerConnection(id);
+    return id;
+}
+
+/* The tracks libdatachannel holds with ids between lo and hi. */
+static int ldc_tracks(int lo, int hi)
+{
+    int n = 0;
+    char mid[64];
+    for (int id = lo + 1; id < hi; id++) n += rtcGetTrackMid(id, mid, sizeof(mid)) >= 0;
+    return n;
+}
+
+/* B offered one audio line, so libdatachannel makes B's track and says so
+ * (cb_track); A's pc is closed already. */
+static tacky_media_pc *orphan_offer(const char *id, int *from)
+{
+    char *offer = offer_of(&A, id, 0, NULL);
+    EQ(tacky_media_close_peer(tacky_media_peer(A.b, id)), TACKY_MEDIA_OK);
+    tacky_media_peer_config c = local_cfg(0, TACKY_MEDIA_ROLE_ANSWERER);
+    tacky_media_pc *pc = NULL;
+    EQ(tacky_media_create_peer(B.b, id, &c, &pc), TACKY_MEDIA_OK);
+    *from = g_nrec;
+    EQ(tacky_media_set_remote_description(pc, offer, "offer"), TACKY_MEDIA_OK);
+    free(offer);
+    usleep(300 * 1000);   /* libdatachannel's track callback, queued */
+    return pc;
+}
+
+static void t_orphans(void)
+{
+    /* The pc closes with the track's item queued: the track goes with it. */
+    int from, lo = ldc_id_now();
+    tacky_media_pc *pc = orphan_offer("o1", &from);
+    EQ(tacky_media_close_peer(pc), TACKY_MEDIA_OK);
+    settle(0.2);
+    EQ(count(&B, "o1", TACKY_MEDIA_EV_TRACK, from), 0);
+    EQ(ldc_tracks(lo, ldc_id_now()), 0);
+
+    /* No memory to make it the pc's: no event, and the track deleted then
+     * (the pc's teardown only knows its own). */
+    lo = ldc_id_now();
+    pc = orphan_offer("o2", &from);
+    int lines = g_tacky_media_lines;
+    atomic_store(&tacky_media_test_faults, F_TRACK_OOM);
+    settle(0.1);
+    atomic_store(&tacky_media_test_faults, 0);
+    EQ(count(&B, "o2", TACKY_MEDIA_EV_TRACK, from), 0);
+    CHECK(g_tacky_media_lines > lines);   /* "out of memory: an event of o2 is lost" */
+    CHECK(tacky_media_peer(B.b, "o2") == pc);
+    EQ(ldc_tracks(lo, ldc_id_now()), 0);
+    EQ(tacky_media_close_peer(pc), TACKY_MEDIA_OK);
+    printf("  orphans: no peer track left in libdatachannel\n");
 }
 
 /* ------------------------------------------------------------------ */
@@ -1356,6 +1625,17 @@ static void t_errors(void)
     EQ(tacky_media_create_peer(b, "e", &c, &pc), TACKY_MEDIA_E_INVALID);
     c.ice_servers = bad_url;
     EQ(tacky_media_create_peer(b, "e", &c, &pc), TACKY_MEDIA_E_FAILURE);       /* libdatachannel refuses it */
+    /* A TURN URL it will not parse: its error line, and ours with the
+     * reason, say the URL without the credentials. */
+    const char *turn_url[] = { "turn:alice:hunter2@:3478" };
+    c.ice_servers = turn_url;
+    keep(1);
+    EQ(tacky_media_create_peer(b, "e", &c, &pc), TACKY_MEDIA_E_FAILURE);
+    keep(0);
+    CHECK(kept_with("rtc: ") > 0 && kept_with("datachannel: pc e: ") > 0);
+    CHECK(kept_with("turn:***@:3478") >= 2);
+    EQ(kept_with("hunter2"), 0);
+    kept_clear();
     c.ice_server_count = 0;
     c.role = (tacky_media_role)9;
     EQ(tacky_media_create_peer(b, "e", &c, &pc), TACKY_MEDIA_E_INVALID);
@@ -1707,6 +1987,37 @@ static void t_close(void)
     CHECK(tacky_media_peer(B.b, "file") == NULL);
     A.route = B.route = 0;
 
+    /* Volumes: one out of range is said, as setAudioVolume says it, and
+     * the side opens at full volume; one the device refuses is logged, and
+     * the side starts all the same. */
+    tacky_media_pc *v = NULL;
+    from = g_nrec;
+    EQ(tacky_media_create_peer(A.b, "vol", &c, &v), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_track(v, "a", TACKY_MEDIA_AUDIO, TACKY_MEDIA_SENDRECV), TACKY_MEDIA_OK);
+    tacky_media_audio_options ao = TACKY_MEDIA_AUDIO_OPTIONS_INIT;
+    ao.input_volume = 2.0f;
+    ao.output_volume = NAN;
+    int lines = g_tacky_media_lines;
+    atomic_store(&tacky_media_test_faults, F_VOLUME);
+    EQ(tacky_media_attach_audio(v, "a", &ao), TACKY_MEDIA_OK);
+    atomic_store(&tacky_media_test_faults, 0);
+    CHECK(g_tacky_media_lines >= lines + 2);   /* "the capturer's volume 1 does not set", the player's */
+    EQ(tacky_media_set_audio_volume(v, TACKY_MEDIA_DEVICE_CAPTURE, -1.0f), TACKY_MEDIA_OK);
+    settle(0.1);
+    int said[3] = { 0, 0, 0 };
+    for (int i = from; i < g_nrec; i++) {
+        rec *r = &g_rec[i];
+        if (r->type != TACKY_MEDIA_EV_ERROR || strcmp(r->pc, "vol") != 0) continue;
+        CHECK(r->i1 == 0 && strstr(r->text, "is not in 0..1"));
+        if (strcmp(r->a, "attachAudio") == 0) said[r->i2]++;
+        else if (strcmp(r->a, "setAudioVolume") == 0 && r->i2 == TACKY_MEDIA_DEVICE_CAPTURE) said[0]++;
+    }
+    CHECK(said[TACKY_MEDIA_DEVICE_CAPTURE] == 1 && said[TACKY_MEDIA_DEVICE_PLAYBACK] == 1 && said[0] == 1);
+    tacky_media_stats vs;
+    EQ(tacky_media_pc_stats(v, &vs, sizeof(vs)), TACKY_MEDIA_OK);
+    CHECK(vs.audio_capture && vs.audio_playback);
+    EQ(tacky_media_close_peer(v), TACKY_MEDIA_OK);
+
     /* The backend with live pcs, B's first, then A's. */
     tacky_media_pc *p2 = NULL;
     EQ(tacky_media_create_peer(B.b, "live", &c, &p2), TACKY_MEDIA_OK);
@@ -1731,6 +2042,7 @@ int main(void)
     B.peer = &A;
 
     printf("names\n");   t_names();
+    printf("redact\n");  t_redact();
     printf("open\n");    t_open();
     /* A frame stream a crashed run left behind: bound, never unlinked, so
      * it refuses connections. The first open sweeps it. */
@@ -1749,6 +2061,7 @@ int main(void)
     printf("data\n");    t_data();
     printf("flood\n");   t_flood();
     printf("sdp\n");     t_sdp();
+    printf("orphans\n"); t_orphans();
     printf("errors\n");  t_errors();
     printf("threads\n"); t_threads();
     printf("close\n");   t_close();
