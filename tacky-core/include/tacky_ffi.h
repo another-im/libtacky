@@ -119,7 +119,6 @@
  */
 #define TACKY_KEYRING_E_PANIC 5
 
-#if (defined(TACKY_FFI_NET) && !defined(__EMSCRIPTEN__))
 /*
  [`tacky_keyring_secret_t`] `kind`: a passphrase, the `passphrase` slot.
  */
@@ -171,6 +170,7 @@
  */
 #define TACKY_KEYRING_TAG_LEN 16
 
+#if (defined(TACKY_FFI_NET) && !defined(__EMSCRIPTEN__))
 /*
  Success.
  */
@@ -328,7 +328,6 @@ typedef struct tacky_net_socket_t tacky_net_socket_t;
  */
 typedef struct tacky_net_tls_t tacky_net_tls_t;
 
-#if (defined(TACKY_FFI_NET) && !defined(__EMSCRIPTEN__))
 /*
  What unlocks a slot.
  */
@@ -390,6 +389,7 @@ typedef struct {
   uint32_t p;
 } tacky_keyring_params_t;
 
+#if (defined(TACKY_FFI_NET) && !defined(__EMSCRIPTEN__))
 /*
  A connect's one event, filled by [`tacky_net_socket_poll`].
  */
