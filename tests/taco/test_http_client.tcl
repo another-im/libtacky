@@ -9,7 +9,7 @@
 package require tcltest
 namespace import ::tcltest::*
 
-package require tackyhttp
+package require tacky::http
 
 # The https cases need tackytls and a TLS server (T1's, HTTP-TCL.md §5).
 testConstraint tackytls [expr {![catch {package require tackytls}]}]
@@ -258,20 +258,20 @@ proc redirect_to {loc {code 302}} {
 }
 
 # ===========================================================================
-# The package and the command surface (test_tackyhttp.tcl's first half)
+# The package and the command surface (this suite's first half)
 
-test http-package-is-tcl {tackyhttp 0.2 is the Tcl package, four commands in ::tacky::http} -body {
+test http-package-is-tcl {tacky::http 0.2 is the Tcl package, four commands in ::tacky::http} -body {
     set public [lmap c [info commands ::tacky::http::*] {
         expr {[string is lower [string index [namespace tail $c] 0]] ? $c : [continue]}
     }]
-    list [package present tackyhttp] [expr {[info procs ::tacky::http::start] ne ""}] \
+    list [package present tacky::http] [expr {[info procs ::tacky::http::start] ne ""}] \
         [expr {[lsort $public] eq [lsort {::tacky::http::open ::tacky::http::start ::tacky::http::cancel ::tacky::http::close}]}]
 } -result {0.2 1 1}
 
 test http-tackytls-is-lazy {the package loads without tackytls and an http transfer never asks for it} -body {
     set i [interp create]
     $i eval [list set auto_path $::auto_path]
-    $i eval {package require tackyhttp}
+    $i eval {package require tacky::http}
     set loaded [$i eval {expr {"tackytls" in [package names] && ![catch {package present tackytls}]}}]
     interp delete $i
     set port [srv_new [list [list send $::OK2]]]
@@ -300,7 +300,7 @@ test http-bad-handle {an unknown or closed handle is BAD_HANDLE for all three} -
 } -result {1 BAD_HANDLE BAD_HANDLE BAD_HANDLE BAD_HANDLE}
 
 # ffi/http.rs a_bad_spec_is_refused_at_start_with_the_reason_and_starts_nothing,
-# and test_tackyhttp.tcl's synchronous refusals.
+# and this suite's synchronous refusals.
 test http-spec-refusals {a bad spec is refused at start with the reason and starts nothing} -setup reset -body {
     set out {}
     foreach {spec name why} {
@@ -416,7 +416,7 @@ test http-get-memory {a GET with Content-Length lands in memory with progress, t
         [string match -nocase *accept* $head] [srv_accepts $port] [dict get $d url]
 } -match glob -result {200 hello {5 5} 1 0 1 http://127.0.0.1:*/x?y=1}
 
-# test_tackyhttp.tcl's first transfer: the keys, the first and last progress.
+# this suite's first transfer: the keys, the first and last progress.
 test http-event-shapes {done and progress carry exactly the documented keys; done comes last} -setup reset -body {
     set body [string repeat 0123456789abcdef 1000]
     set port [srv_new [list [list send "HTTP/1.1 200 OK\r\nContent-Length: 16000\r\n\r\n$body"]]]
@@ -786,11 +786,11 @@ test http-put-progress {an upload's progress is the upload's: every total its si
 test http-file-errors {a sink that cannot be created, a body file that is not there (before any connection)} -setup reset -body {
     set p1 [srv_new [list [list send "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello"]]]
     set p2 [srv_new [list [list send $::OK2]]]
-    set d1 [run [list url [url $p1] path /nonexistent-dir-for-tackyhttp-tests/down.bin]]
-    set d2 [run [list method PUT url [url $p2] path /nonexistent-dir-for-tackyhttp-tests/up.bin]]
+    set d1 [run [list url [url $p1] path /nonexistent-dir-for-http-client-tests/down.bin]]
+    set d2 [run [list method PUT url [url $p2] path /nonexistent-dir-for-http-client-tests/up.bin]]
     pump 50
-    list [string match {cannot write /nonexistent-dir-for-tackyhttp-tests/down.bin: *} [err $d1]] \
-        [string match {cannot read /nonexistent-dir-for-tackyhttp-tests/up.bin: *} [err $d2]] [srv_accepts $p2]
+    list [string match {cannot write /nonexistent-dir-for-http-client-tests/down.bin: *} [err $d1]] \
+        [string match {cannot read /nonexistent-dir-for-http-client-tests/up.bin: *} [err $d2]] [srv_accepts $p2]
 } -result {1 1 0}
 
 # http.rs bad_headers_are_refused_before_a_byte_goes_out
@@ -985,11 +985,11 @@ test http-connect-deadline-and-cancel {the deadline, a cancel and a close all en
 test http-ca-file {a trust anchor that does not read, or holds no certificate, is the transfer's error, whatever the scheme} -setup reset -body {
     set port [srv_new [list [list send $::OK2]] -many]
     set words [tmpfile words.pem "just words, no certificate here\n"]
-    set d1 [run [list url [url $port] ca_file /nonexistent-tackyhttp/ca.pem]]
+    set d1 [run [list url [url $port] ca_file /nonexistent-http-client/ca.pem]]
     set d2 [run [list url https://127.0.0.1:1/ ca_file $words]]
     set d3 [run [list url [url $port] ca_file $words]]
     pump 50
-    list [status $d1] [string match {ca_file /nonexistent-tackyhttp/ca.pem: *} [err $d1]] \
+    list [status $d1] [string match {ca_file /nonexistent-http-client/ca.pem: *} [err $d1]] \
         [string match "ca_file $words: *no CERTIFICATE block" [err $d2]] [string match "*no CERTIFICATE block" [err $d3]] \
         [srv_accepts $port]
 } -cleanup { file delete $words } -result {0 1 1 1 0}
@@ -1018,7 +1018,7 @@ test http-step-error-is-a-done {an error inside a step ends in one done error an
 } -result {0 1 1 200}
 
 # ===========================================================================
-# Delivery and lifetime (test_tackyhttp.tcl's second half; ffi/http.rs
+# Delivery and lifetime (this suite's second half; ffi/http.rs
 # destroy_cancels_what_is_in_flight_joins_it_and_no_notify_follows)
 
 test http-progress-throttled {a dribbled body arrives whole with progress more than once, throttled, in order} -setup reset -body {
@@ -1099,7 +1099,7 @@ test http-interp-teardown {deleting an interpreter with transfers in flight cuts
     set slow [srv_new [list [list dribble "HTTP/1.1 200 OK\r\nContent-Length: 50000\r\n\r\n" 50000]] -many]
     set kid [interp create]
     $kid eval [list set auto_path $::auto_path]
-    $kid eval {package require tackyhttp}
+    $kid eval {package require tacky::http}
     $kid eval [list set hang [url $hang]]
     $kid eval [list set slow [url $slow]]
     $kid eval {
@@ -1181,7 +1181,7 @@ test https-trusted-root {https needs the anchor: refused without it, answered wi
 test https-lazy-tackytls {an https request is what loads tackytls} -constraints tlsServer -setup reset -body {
     set i [interp create]
     $i eval [list set auto_path $::auto_path]
-    $i eval {package require tackyhttp}
+    $i eval {package require tacky::http}
     set before [$i eval {catch {package present tackytls}}]
     $i eval [list set url [surl /hello]]
     $i eval [list set ca $::tlsCert]

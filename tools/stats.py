@@ -314,7 +314,7 @@ TEST_RULES = [
     (r'^tests/taco/test_tackywire', '`lib/wire`'),
     (r'^tests/taco/(test_session_|session_rig|session_auth_rig|mock_stream)', '`lib/taco/session`'),
     (r'^tests/(taco|tcl)/test_tackystorage', '`lib/storage`, `ext/sqlite3`'),
-    (r'^tests/taco/test_tackyhttp', '`lib/http`'),
+    (r'^tests/taco/test_http_client', '`lib/http`'),
     (r'^tests/taco/(test_media_|media_conformance|mock_media|mock_rtc)', '`lib/media`'),
     (r'^tests/taco/test_(jid|xmppnode|tackydriver_init)\.tcl$|^tests/tcl/test_tackydriver\.tcl$',
      '`lib/xmpp`, `tests/driver`'),

@@ -1,5 +1,12 @@
-# tackyhttp.tcl - the HTTP client of the builtin transfer backend, in Tcl
-# (HTTP-TCL.md §3; TRANSFER.md §8; the consumer is lib/taco/modules/transfer.tcl).
+# client.tcl - the client half of the `tacky::http` package: the HTTP
+# client of the builtin transfer backend, in Tcl (HTTP-TCL.md §3;
+# TRANSFER.md §8; the consumer is lib/taco/modules/transfer.tcl). A server
+# half may join it one day as lib/http/server.tcl.
+#
+# The package is `tacky::http`, named like tacky::session, tacky::storage
+# and tacky::keyring; until 2026-10-07 it was `tackyhttp` (the file was
+# tackyhttp.tcl). The commands were already ::tacky::http::*, so nothing
+# else moved.
 #
 #   tacky::http::open -command CMD   -> handle
 #   tacky::http::start HANDLE SPEC   SPEC a dict: id method url ?path type body
@@ -45,7 +52,7 @@
 # trust as the XMPP connection. It is required at the first https request
 # only, so a build without it (the browser worker) loads this package.
 #
-# Errors raise with -errorcode {ATCL tackyhttp <code> <NAME>}: ARG (1) for a
+# Errors raise with -errorcode {ATCL http <code> <NAME>}: ARG (1) for a
 # refused spec or option, BAD_HANDLE (-1) for an unknown handle; a spec that
 # is not a dict, a count that is not an integer or headers that are not a
 # dict are plain Tcl errors, as the C binding had them.
@@ -105,7 +112,7 @@ proc ::tacky::http::open {args} {
         return -code error -errorcode {TCL WRONGARGS} \
             {wrong # args: should be "tacky::http::open -command CMD"}
     }
-    set h tackyhttp[incr handleSeq]
+    set h http[incr handleSeq]
     set Hcmd($h) $command
     set Hqueue($h) {}
     set Hwake($h) ""
@@ -210,13 +217,13 @@ proc ::tacky::http::close {handle} {
 # Helpers of the command surface
 
 proc ::tacky::http::Raise {code name msg} {
-    return -code error -level 2 -errorcode [list ATCL tackyhttp $code $name] $msg
+    return -code error -level 2 -errorcode [list ATCL http $code $name] $msg
 }
 
 proc ::tacky::http::Handle {handle} {
     variable Hcmd
     if {![info exists Hcmd($handle)]} {
-        return -code error -level 2 -errorcode {ATCL tackyhttp -1 BAD_HANDLE} \
+        return -code error -level 2 -errorcode {ATCL http -1 BAD_HANDLE} \
             "no such http handle \"$handle\""
     }
 }
@@ -928,4 +935,4 @@ proc ::tacky::http::Complete {t} {
     Finish $t $T(status) "" $body [Render $T(cur)]
 }
 
-package provide tackyhttp 0.2
+package provide tacky::http 0.2

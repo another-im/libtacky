@@ -436,7 +436,7 @@ test transfer-builtin-done-url-reaches-the-result {the builtin client's done fra
     } -result {{status ok code 200 url http://127.0.0.1:1/after} {status error code 0 message refused error refused}}
 
 # A done frame whose TLS refused the certificate carries the verifier's
-# report (tackyhttp's Handshake, CERTPIN): the user of the transfer's
+# report (client.tcl's Handshake, CERTPIN): the user of the transfer's
 # account is asked, or the installation's when the transfer has no account,
 # before the transfer completes as the error it is. A report for a token no
 # longer held asks nobody.

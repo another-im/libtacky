@@ -36,7 +36,7 @@
 #
 # - https, or http to this machine (127.0.0.0/8, ::1, localhost) only:
 #   nothing a host asks for goes out in the clear, and redirects never go
-#   down from https (tackyhttp).
+#   down from https (client.tcl).
 # - `-acc` makes the exchange that account's: its certificate answers
 #   apply, and a certificate its TLS refuses is `account
 #   <CertificateUntrusted>` (source https). Without it the installation's
@@ -225,7 +225,7 @@ snit::type taco_http {
     }
 
     # A Content-Type among the headers (a slot's list, a page's object) is
-    # the body's type: tackyhttp writes that header itself and refuses it
+    # the body's type: client.tcl writes that header itself and refuses it
     # as a caller's, so it moves to -type, which it fills when empty.
     method TypeFromHeaders {var} {
         upvar 1 $var o
