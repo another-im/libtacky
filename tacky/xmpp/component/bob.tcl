@@ -31,7 +31,7 @@ namespace eval ::tacky::xmpp::component::bob {
 
 # The handle's bob module (made by New).
 proc ::tacky::xmpp::component::bob::Mod {H} {
-    return [component::LoadModule $H bob]
+    return [LoadModule $H bob]
 }
 
 proc ::tacky::xmpp::component::bob::New {H} {

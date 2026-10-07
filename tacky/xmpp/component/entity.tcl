@@ -9,7 +9,7 @@
 #   $E cget -jid                  the component's domain
 #   $E write NODE                 sends a stanza through the handle: its `from`
 #                                 defaulted to the domain, an address not at
-#                                 the domain refused (component::Send)
+#                                 the domain refused (Send)
 #   $E iq request -type get|set -to J -payload P ?-command CB? ?-timeout MS? ?-id ID?
 #                                 CB gets the answer stanza, result or error;
 #                                 no answer in time (MS, the handle's
@@ -125,7 +125,7 @@ proc ::tacky::xmpp::component::entity::Handler {cmd H node} {
 # A request's answer, from the router's result dict: the stanza when there is
 # one, else (a timeout, the stream gone) the error stanza a server that gave
 # up would have sent.
-proc ::tacky::xmpp::component::entity::Answer {cmd to id result} {
+proc ::tacky::xmpp::component::entity::AnswerTo {cmd to id result} {
     if {$cmd eq ""} return
     set node [dict get $result node]
     if {$node eq ""} {
@@ -167,7 +167,7 @@ snit::type ::tacky::xmpp::component::entity::Entity {
     method kind {} { return component }
 
     method write {node} {
-        ::tacky::xmpp::component::component::Send $options(-handle) $node
+        ::tacky::xmpp::component::Send $options(-handle) $node
     }
 
     # -- iq ------------------------------------------------------------------------
@@ -179,7 +179,7 @@ snit::type ::tacky::xmpp::component::entity::Entity {
                 "wrong # args: should be \"iq request -type get|set -to J -payload P ?-command CB? ?-timeout MS? ?-id ID?\""
         }
         set o [dict create -type get -to "" -payload "" -command "" -id "" \
-            -timeout [::tacky::xmpp::component::component::Opt $H request_timeout]]
+            -timeout [::tacky::xmpp::component::Opt $H request_timeout]]
         foreach {k v} $args {
             if {![dict exists $o $k]} {
                 return -code error -errorcode {TACKY COMPONENT ARG} "unknown option $k"
@@ -197,25 +197,25 @@ snit::type ::tacky::xmpp::component::entity::Entity {
                 "-timeout: expected a non-negative integer but got \"$ms\""
         }
         set to ${-to}
-        if {$to eq ""} { set to [::tacky::xmpp::component::component::Server $H] }
+        if {$to eq ""} { set to [::tacky::xmpp::component::Server $H] }
         set id ${-id}
         if {$id eq ""} { set id [binary encode hex [tacky::crypto::random 16]] }
         set kids {}
         if {${-payload} ne ""} { lappend kids ${-payload} }
         set node [dict create tag iq ns {} body {} tail {} \
             attrs [dict create type ${-type} to $to id $id] children $kids]
-        ::tacky::xmpp::component::component::Request $H $node \
-            [list ::tacky::xmpp::component::entity::Answer ${-command} $to $id] $ms
+        ::tacky::xmpp::component::Request $H $node \
+            [list ::tacky::xmpp::component::entity::AnswerTo ${-command} $to $id] $ms
         return $id
     }
 
     method {iq handler} {iqtype ns cmd} {
-        ::tacky::xmpp::component::component::Route $options(-handle) iq $iqtype $ns \
+        ::tacky::xmpp::component::Route $options(-handle) iq $iqtype $ns \
             [list ::tacky::xmpp::component::entity::Handler $cmd]
     }
 
     method {iq unhandler} {iqtype ns} {
-        ::tacky::xmpp::component::component::Unroute $options(-handle) iq $iqtype $ns
+        ::tacky::xmpp::component::Unroute $options(-handle) iq $iqtype $ns
     }
 
     method {iq respond} args {
@@ -234,7 +234,7 @@ snit::type ::tacky::xmpp::component::entity::Entity {
             return -code error -errorcode {TACKY COMPONENT ARG} \
                 "iq respond: -type must be result or error, not \"[dict get $o -type]\""
         }
-        ::tacky::xmpp::component::component::Respond $options(-handle) \
+        ::tacky::xmpp::component::Respond $options(-handle) \
             [dict get $o -for] [dict get $o -type] [dict get $o -payload]
     }
 
@@ -255,7 +255,7 @@ snit::type ::tacky::xmpp::component::entity::Entity {
         $self Publish ${module}:${event} {*}$args
         set ev [dict create type module module $module event $event]
         foreach {k v} $args { dict set ev [string trimleft $k -] $v }
-        ::tacky::xmpp::component::component::Emit $options(-handle) $ev
+        ::tacky::xmpp::component::Emit $options(-handle) $ev
     }
 
     method after {ms script} {
@@ -285,7 +285,7 @@ snit::type ::tacky::xmpp::component::entity::Entity {
             return -code error -errorcode {TACKY COMPONENT ARG} \
                 "log: level must be debug, info, warn or error, not \"$level\""
         }
-        ::tacky::xmpp::component::component::Log $options(-handle) $level $text
+        ::tacky::xmpp::component::Log $options(-handle) $level $text
     }
 
     # -- modules -------------------------------------------------------------------

@@ -18,15 +18,15 @@ namespace eval ::tacky::xmpp::component::adhoc {
 }
 
 proc ::tacky::xmpp::component::adhoc::New {H} {
-    component::LoadModule $H adhoc \
-        -session-timeout [component::Opt $H session_timeout] \
-        -max-sessions [component::Opt $H max_sessions] \
-        -max-sessions-per-jid [component::Opt $H max_sessions_per_jid] \
-        -defer-timeout [component::Opt $H defer_timeout]
+    LoadModule $H adhoc \
+        -session-timeout [Opt $H session_timeout] \
+        -max-sessions [Opt $H max_sessions] \
+        -max-sessions-per-jid [Opt $H max_sessions_per_jid] \
+        -defer-timeout [Opt $H defer_timeout]
 }
 
 proc ::tacky::xmpp::component::adhoc::Module {H} {
-    return [[component::Entity $H] load adhoc]
+    return [[Entity $H] load adhoc]
 }
 
 proc ::tacky::xmpp::component::adhoc::Cmd {H args} {

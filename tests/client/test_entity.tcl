@@ -66,7 +66,7 @@ proc mk {args} {
     fakepeer create ::peer -domain $::D -component-secret $::SECRET
     set ::H [tacky::xmpp::component new -domain $::D -secret $::SECRET -host 127.0.0.1 \
         -port [peer port] -command onEvent -backoff {50} {*}$args]
-    set ::E [::tacky::xmpp::component::component::Entity $::H]
+    set ::E [::tacky::xmpp::component::Entity $::H]
     return $::H
 }
 
@@ -397,16 +397,16 @@ test entity-timers-go-with-destroy {destroy cancels the entity's timers: none is
 test entity-load-a-module {LoadModule makes taco_NAME once with -client the entity and the options; the entity reaches it as a method, `info` its describe; a second load returns it as it is} {*}$common -body {
     mk
     set ::etest {}
-    set m [::tacky::xmpp::component::component::LoadModule $::H etest -x 7]
-    set again [::tacky::xmpp::component::component::LoadModule $::H etest -x 8]
+    set m [::tacky::xmpp::component::LoadModule $::H etest -x 7]
+    set again [::tacky::xmpp::component::LoadModule $::H etest -x 8]
     list $::etest [expr {$m eq $again}] [$::E etest hello you] [$::E etest info] [lrange [$::E modules] end-[expr {[llength [lsearch -all [$::E modules] etest]] - 1}] end] \
-        [catch {$::E nosuch x}] [catch {::tacky::xmpp::component::component::LoadModule $::H no_such_module}]
+        [catch {$::E nosuch x}] [catch {::tacky::xmpp::component::LoadModule $::H no_such_module}]
 } -result {{made component 7} 1 {hi you} described etest 1 1}
 
 test entity-a-module-hears-the-bus-and-goes-with-destroy {a loaded module hears the entity's <Ready>, and destroy destroys it before the handle goes} {*}$common -body {
     set ::etest {}
     up
-    ::tacky::xmpp::component::component::LoadModule $::H etest
+    ::tacky::xmpp::component::LoadModule $::H etest
     tacky::xmpp::component close $::H
     tacky::xmpp::component connect $::H
     next ready
@@ -420,7 +420,7 @@ test entity-a-part-that-fails-takes-the-handle {a part whose New fails makes new
     namespace eval ::tacky::xmpp::component::zzpart {}
     proc ::tacky::xmpp::component::zzpart::New {H} {
         set ::zzH $H
-        ::tacky::xmpp::component::component::LoadModule $H etest -x z
+        ::tacky::xmpp::component::LoadModule $H etest -x z
         error "the part refused"
     }
     set saved $::tacky::xmpp::component::Parts

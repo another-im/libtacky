@@ -25,7 +25,7 @@
 #
 # The procs other parts called (README: Calls across files) stay, as calls on
 # the module: AddIdentity, RemoveIdentity, AddFeature, RemoveFeature,
-# SetItems; a part may as well call the module itself, `[component::Entity H]
+# SetItems; a part may as well call the module itself, `[Entity H]
 # disco ...`.
 
 namespace eval ::tacky::xmpp::component::disco {
@@ -34,12 +34,12 @@ namespace eval ::tacky::xmpp::component::disco {
 
 # The handle's disco module (made by New).
 proc ::tacky::xmpp::component::disco::Mod {H} {
-    return [component::LoadModule $H disco]
+    return [LoadModule $H disco]
 }
 
 proc ::tacky::xmpp::component::disco::New {H} {
-    set name [component::Opt $H name]
-    component::LoadModule $H disco \
+    set name [Opt $H name]
+    LoadModule $H disco \
         -default-identity [dict create category component type generic name $name]
 }
 
@@ -47,7 +47,7 @@ proc ::tacky::xmpp::component::disco::New {H} {
 proc ::tacky::xmpp::component::disco::EnsureRoutes {H} { Mod $H }
 
 # A host's callback, called with H before the module's arguments.
-proc ::tacky::xmpp::component::disco::Call {H cmd args} {
+proc ::tacky::xmpp::component::disco::HostCall {H cmd args} {
     tailcall {*}$cmd $H {*}$args
 }
 
@@ -87,7 +87,7 @@ proc ::tacky::xmpp::component::disco::SetItems {H node value} {
     } elseif {[IsItemList $value]} {
         [Mod $H] listing -list $value -node $node
     } else {
-        [Mod $H] listing -command [list ::tacky::xmpp::component::disco::Call $H $value] -node $node
+        [Mod $H] listing -command [list ::tacky::xmpp::component::disco::HostCall $H $value] -node $node
     }
 }
 
@@ -122,7 +122,7 @@ proc ::tacky::xmpp::component::disco::Cmd {H args} {
         feature  { Feature $H {*}$rest }
         form     { Form $H {*}$rest }
         items    { ItemsCmd $H {*}$rest }
-        entity   { Entity $H {*}$rest }
+        entity   { SetEntity $H {*}$rest }
         forget   { Forget $H {*}$rest }
         default  { Arg "disco: unknown subcommand \"$sub\"" }
     }
@@ -200,13 +200,13 @@ proc ::tacky::xmpp::component::disco::ItemsCmd {H args} {
     SetItems $H $node $value
 }
 
-proc ::tacky::xmpp::component::disco::Entity {H args} {
+proc ::tacky::xmpp::component::disco::SetEntity {H args} {
     if {[llength $args] != 1} { Arg "wrong # args: should be \"disco H entity CMD\"" }
     set cmd [lindex $args 0]
     if {$cmd eq ""} {
         [Mod $H] entity ""
     } else {
-        [Mod $H] entity [list ::tacky::xmpp::component::disco::Call $H $cmd]
+        [Mod $H] entity [list ::tacky::xmpp::component::disco::HostCall $H $cmd]
     }
 }
 

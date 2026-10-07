@@ -30,7 +30,7 @@ component.tcl sources entity.tcl, then disco.tcl, bob.tcl and adhoc.tcl
 (the *parts*) when they are there, in that order, after its own procs are
 defined. Each file is one `namespace eval
 ::tacky::xmpp::component::<file>` of procs taking the handle `H` first, each opened
-with `namespace path ::tacky::xmpp::component`, so `Get`, `Set`, `component::Route`
+with `namespace path ::tacky::xmpp::component`, so `Get`, `Set`, `Route`
 and the rest resolve from any of them. No file keeps state outside
 `::tacky::xmpp::component::State(H)`, except component.tcl's
 `Retired` array: the sessions of destroyed handles still in their polite
@@ -212,7 +212,7 @@ logged at debug and dropped.
 
 `from` is never trusted for authorisation beyond handing it to `-allow`
 (adhoc) and the entity callback (disco) as a prepared bare JID
-(`component::Bare`). No peer data reaches `eval`, `subst` or a command
+(`Bare`). No peer data reaches `eval`, `subst` or a command
 prefix: every callback is a prefix the host registered, called with nodes
 and dicts as arguments only. The secret is never logged (the session sends
 only its digest).
@@ -252,8 +252,8 @@ adhoc.tcl, bob.tcl), loaded on the entity; the parts are wiring.
 
 ## Calls across files
 
-component.tcl provides, in `::tacky::xmpp::component::component` (called as
-`component::X` from the other files):
+component.tcl provides, in `::tacky::xmpp::component` itself (called by name
+from the parts, whose namespace path is it):
 
     Route H iq get|set NS CMD          register a handler (what `handle` uses);
                                        disco and adhoc register their
@@ -298,7 +298,7 @@ that order), each only when the proc exists:
 
     PART::New H                        at `new`, once the entity exists: the
                                        part loads its modules
-                                       (`component::LoadModule H NAME ..`)
+                                       (`LoadModule H NAME ..`)
                                        and sets up what it needs; an error
                                        fails `new` and takes the handle
     PART::Cmd H ARGS                   `tacky::xmpp::component PART H ...`
