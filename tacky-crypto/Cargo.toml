@@ -7,11 +7,11 @@
 # family, with a C ABI (src/ffi.rs, include/tacky_crypto.h).
 #
 # Its own workspace root, like every crate here: there is no Cargo workspace
-# in this repository since the restructure of 2026-10-07, and deps.mk builds
+# in this repository since the restructure of 2026-10-07, and mk/rust.mk builds
 # this one by its own manifest (TACKY_CRYPTO_CARGO) into libtacky_crypto.a,
 # always in release, into the shared target tree (CARGO_TARGET_DIR) the
 # other three crates build into too; `cargo test` here runs its suite, as
-# deps.mk's test-rust does.
+# mk/rust.mk's test-rust does.
 [workspace]
 
 [package]

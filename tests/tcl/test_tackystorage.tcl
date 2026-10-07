@@ -3,7 +3,7 @@
 # tables and the exact Tcl shapes it hands back, and a mock would agree with
 # it by construction. Run from anywhere:
 #   tclsh9.0 another-tacky/tests/tcl/test_tackystorage.tcl
-# The sqlite3 package comes from _build/ext/sqlite3 (deps.mk `sqlite3`); as
+# The sqlite3 package comes from _build/ext/sqlite3 (mk/ext.mk `sqlite3`); as
 # tests/run.tcl does, TACO_EXT_DIR names another tree of extension
 # directories to look in first.
 set root [file normalize [file join [file dirname [info script]] .. ..]]

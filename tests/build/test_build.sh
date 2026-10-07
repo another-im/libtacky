@@ -1,5 +1,5 @@
 #!/bin/sh
-# The build's own suite (deps.mk `test-build`, in floor-test): what the
+# The build's own suite (mk/tests.mk `test-build`, in floor-test): what the
 # makefiles promise about fetching, skipping, pinning and the generated
 # headers, checked by running make on scratch trees, dry-running it
 # (make -n) or reading its database (make -p), never by building anything.
@@ -27,7 +27,7 @@ database() { $MAKE -f Makefile -pq __no_such_goal__ "$@" 2>/dev/null; }
 test_a_tcl_tarball_that_fails_its_checksum_is_not_kept() {
     d=$tmp/tcl-deps; mkdir -p "$d"
     echo 'not a tarball' > "$tmp/bogus.tar.gz"
-    if $MAKE -s -f tcl.mk DEPSDIR="$d" TCL_URL="file://$tmp/bogus.tar.gz" "$d/tcl9.0.3-src.tar.gz" >/dev/null 2>&1; then
+    if $MAKE -s -f mk/tcl.mk DEPSDIR="$d" TCL_URL="file://$tmp/bogus.tar.gz" "$d/tcl9.0.3-src.tar.gz" >/dev/null 2>&1; then
         echo "the fetch of a tarball with the wrong checksum succeeded"; return 1; fi
     [ ! -e "$d/tcl9.0.3-src.tar.gz" ] || { echo "the unverified tarball was kept under its name"; return 1; }
     [ ! -e "$d/tcl9.0.3-src.tar.gz.part" ] || { echo "the unverified download was left as .part"; return 1; }
@@ -35,7 +35,7 @@ test_a_tcl_tarball_that_fails_its_checksum_is_not_kept() {
 
 test_a_tcl_tarball_that_is_an_http_error_is_not_kept() {
     d=$tmp/tcl-deps-404; mkdir -p "$d"
-    if $MAKE -s -f tcl.mk DEPSDIR="$d" TCL_URL="file://$tmp/no-such-file.tar.gz" "$d/tcl9.0.3-src.tar.gz" >/dev/null 2>&1; then
+    if $MAKE -s -f mk/tcl.mk DEPSDIR="$d" TCL_URL="file://$tmp/no-such-file.tar.gz" "$d/tcl9.0.3-src.tar.gz" >/dev/null 2>&1; then
         echo "a failed download succeeded"; return 1; fi
     [ ! -e "$d/tcl9.0.3-src.tar.gz" ] || { echo "a failed download left a tarball"; return 1; }
 }
@@ -43,7 +43,7 @@ test_a_tcl_tarball_that_is_an_http_error_is_not_kept() {
 test_a_deps_tarball_that_fails_its_checksum_is_not_kept() {
     d=$tmp/dl; mkdir -p "$d"
     echo 'not sqlcipher' > "$tmp/sqlcipher.tar.gz"
-    if $MAKE -s -f deps.mk SQLCIPHER_BUILD="$d" SQLCIPHER_URL="file://$tmp/sqlcipher.tar.gz" "$d/sqlcipher-4.14.0.tar.gz" >/dev/null 2>&1; then
+    if $MAKE -s -f mk/floor.mk SQLCIPHER_BUILD="$d" SQLCIPHER_URL="file://$tmp/sqlcipher.tar.gz" "$d/sqlcipher-4.14.0.tar.gz" >/dev/null 2>&1; then
         echo "the fetch of sqlcipher with the wrong checksum succeeded"; return 1; fi
     [ ! -e "$d/sqlcipher-4.14.0.tar.gz" ] && [ ! -e "$d/sqlcipher-4.14.0.tar.gz.part" ] || {
         echo "the unverified sqlcipher download was kept"; return 1; }
@@ -51,12 +51,12 @@ test_a_deps_tarball_that_fails_its_checksum_is_not_kept() {
 
 test_an_offline_build_names_a_tarball_the_staging_missed() {
     d=$tmp/dl-offline; mkdir -p "$d"
-    out=$($MAKE -s -f deps.mk SQLCIPHER_BUILD="$d" TCL_OFFLINE=1 SQLCIPHER_URL="file://$tmp/sqlcipher.tar.gz" "$d/sqlcipher-4.14.0.tar.gz" 2>&1) && {
+    out=$($MAKE -s -f mk/floor.mk SQLCIPHER_BUILD="$d" TCL_OFFLINE=1 SQLCIPHER_URL="file://$tmp/sqlcipher.tar.gz" "$d/sqlcipher-4.14.0.tar.gz" 2>&1) && {
         echo "an offline build fetched"; return 1; }
     case $out in *TCL_OFFLINE=1*) ;; *) echo "no named error: $out"; return 1 ;; esac
 }
 
-# MEDIA_BACKEND (deps.mk): one native media backend per build, never both.
+# MEDIA_BACKEND (mk/floor.mk): one native media backend per build, never both.
 test_the_media_backend_is_webrtc_by_default_and_builds_nothing_of_datachannel() {
     db=$(database)
     printf '%s\n' "$db" | grep -Eq '^media: webrtc *$' || {
@@ -85,7 +85,7 @@ test_the_datachannel_build_installs_libtackymedia_with_the_tree_s_libressl_then_
     # library, into _build/ext/tackymedia beside it. A dry run (make -n)
     # prints the recipe; the checkout check needs a Makefile to find.
     n=$tmp/tacky-media-fake; mkdir -p "$n"; printf 'install:\n' > "$n/Makefile"
-    out=$($MAKE -n -s -f deps.mk MEDIA_BACKEND=datachannel TACKY_MEDIA_DIR="$n" \
+    out=$($MAKE -n -s -f mk/floor.mk MEDIA_BACKEND=datachannel TACKY_MEDIA_DIR="$n" \
         LIBRESSL_BUILD="$tmp/ssl" -o "$tmp/ssl/prefix/lib/libssl.a" TCL9_STUB=/x/libtclstub.a JOBS=3 tacky-media 2>&1) || {
         echo "tacky-media failed: $out"; return 1; }
     sub=$(printf '%s\n' "$out" | grep -E "^make -C $n ")
@@ -111,7 +111,7 @@ test_a_webrtc_build_builds_the_webrtc_lane_and_a_binding_that_links_none() {
     # linked in. A dry run, over a stand-in for the media Makefile (make -n
     # runs a recipe that calls $(MAKE)).
     n=$tmp/tacky-media-fake; mkdir -p "$n"; printf 'webrtc:\nwebrtc-verify:\n' > "$n/Makefile"
-    out=$($MAKE -n -s -f deps.mk TACKY_MEDIA_DIR="$n" TCL9_STUB=/x/libtclstub.a webrtc 2>&1) || {
+    out=$($MAKE -n -s -f mk/floor.mk TACKY_MEDIA_DIR="$n" TCL9_STUB=/x/libtclstub.a webrtc 2>&1) || {
         echo "webrtc failed: $out"; return 1; }
     case $(printf '%s\n' "$out" | grep -E "^make -C $n .* webrtc$") in
         *"WEBRTC_PREBUILT=$root/_build/webrtc/\$(WEBRTC_RELEASE)"*) ;;
@@ -125,22 +125,22 @@ test_a_webrtc_build_builds_the_webrtc_lane_and_a_binding_that_links_none() {
 }
 
 test_a_datachannel_build_without_the_checkout_names_the_command() {
-    out=$($MAKE -s -f deps.mk MEDIA_BACKEND=datachannel TACKY_DIR="$tmp/no-checkout" tacky-media-checkout 2>&1) && {
+    out=$($MAKE -s -f mk/floor.mk MEDIA_BACKEND=datachannel TACKY_DIR="$tmp/no-checkout" tacky-media-checkout 2>&1) && {
         echo "a missing libdatachannel checkout passed"; return 1; }
     case $out in *"git submodule update --init --recursive tacky-media/third_party/libdatachannel"*) ;;
         *) echo "no command named: $out"; return 1 ;; esac
 }
 
 test_naming_two_media_backends_is_an_error_that_names_the_three() {
-    out=$($MAKE -s -f deps.mk MEDIA_BACKEND="webrtc datachannel" help 2>&1) && {
+    out=$($MAKE -s -f mk/floor.mk MEDIA_BACKEND="webrtc datachannel" help 2>&1) && {
         echo "two backends were taken"; return 1; }
     case $out in *"webrtc, datachannel or none"*) ;; *) echo "no list of the three: $out"; return 1 ;; esac
-    out=$($MAKE -s -f deps.mk MEDIA_BACKEND=nanortc help 2>&1) && {
+    out=$($MAKE -s -f mk/floor.mk MEDIA_BACKEND=nanortc help 2>&1) && {
         echo "MEDIA_BACKEND=nanortc was taken"; return 1; }
     case $out in *"webrtc, datachannel or none"*) ;; *) echo "no list of the three: $out"; return 1 ;; esac
 }
 
-# The datachannel backend's earlier values (deps.mk's MEDIA_BACKEND_OLD) are
+# The datachannel backend's earlier values (mk/floor.mk's MEDIA_BACKEND_OLD) are
 # read as datachannel, with a warning, for one release.
 test_the_old_media_backend_values_are_read_as_datachannel() {
     for old in fartc another-rtc; do
@@ -153,7 +153,7 @@ test_the_old_media_backend_values_are_read_as_datachannel() {
 }
 
 test_the_old_media_backends_list_is_refused_with_two_and_read_with_one() {
-    out=$($MAKE -s -f deps.mk MEDIA_BACKENDS="datachannel webrtc" help 2>&1) && {
+    out=$($MAKE -s -f mk/floor.mk MEDIA_BACKENDS="datachannel webrtc" help 2>&1) && {
         echo "MEDIA_BACKENDS with both was taken"; return 1; }
     case $out in *"never both"*) ;; *) echo "the error does not explain: $out"; return 1 ;; esac
     out=$($MAKE -f Makefile -pq __no_such_goal__ MEDIA_BACKENDS=datachannel 2>&1)
@@ -169,7 +169,7 @@ test_the_amalgamation_is_generated_by_the_bundled_tclsh_when_the_machine_has_non
     case $line in
         *'command -v /nonexistent/'*) echo "configure is handed the missing tclsh: $line"; return 1 ;;
         *'/bin/tclsh9.0)'*) ;;
-        *) echo "no configure line naming tcl.mk's tclsh: $line"; return 1 ;;
+        *) echo "no configure line naming mk/tcl.mk's tclsh: $line"; return 1 ;;
     esac
 }
 

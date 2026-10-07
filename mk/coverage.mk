@@ -1,8 +1,8 @@
 # The whole-tree coverage run: every language counted from every suite.
 #
-#     make -f deps.mk -f coverage.mk coverage-all        (COV_DIR as for deps.mk)
+#     make -f mk/floor.mk -f mk/coverage.mk coverage-all        (COV_DIR as for mk/floor.mk)
 #
-# deps.mk's three coverage targets each count one language from that
+# mk/tests.mk's three coverage targets each count one language from that
 # language's own tests: the crates from `cargo test`, the C extensions from
 # their extension suites, lib/ from tests/run.tcl. But the Tcl suites drive
 # the same Rust and C -- every `tacky message history` is the storage
@@ -15,7 +15,7 @@
 #   rust/  the cargo test profile exported over the test binaries and every
 #          suite process's over the instrumented libtacky_core.so,
 #          unioned line by line (tools/cov-union.py: each source line counts
-#          once, which reads about a point above deps.mk's coverage-rust
+#          once, which reads about a point above mk/tests.mk's coverage-rust
 #          summary for the same run), with missed.txt the lines neither ran;
 #   c/     gcov over the .gcda the extension suites and the Tcl suites both
 #          wrote into the same objects;
@@ -115,7 +115,7 @@ coverage-all-report:
 	done
 	python3 $(TACKY_DIR)/tools/stats.py coverage $(COV_DIR) $(TACKY_DIR)
 
-# The Emscripten notifier, natively (deps.mk's coverage-tclemnotify): after
+# The Emscripten notifier, natively (mk/tests.mk's coverage-tclemnotify): after
 # the build, which empties COV_DIR/ext, and before the summary.
 ifneq (,$(filter coverage-all,$(MAKECMDGOALS)))
 coverage-tclemnotify: coverage-all-build
@@ -163,7 +163,7 @@ coverage-cext-lines:
 # brought up to date first with the ordinary flags, so the instrumented
 # sub-make only compiles the two objects and links against it.
 #
-#     make -f deps.mk -f coverage.mk coverage-embed COV_TACKY_FLAGS='BUILDDIR=... DEPSDIR=... CARGO_TARGET_DIR=...'
+#     make -f mk/floor.mk -f mk/coverage.mk coverage-embed COV_TACKY_FLAGS='BUILDDIR=... DEPSDIR=... CARGO_TARGET_DIR=...'
 #
 # coverage-all runs it too: the build after coverage-all-build, the gcov
 # into $(COV_DIR)/c/embed-*.gcov.txt before its report.

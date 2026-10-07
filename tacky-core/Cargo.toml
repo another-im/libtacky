@@ -1,6 +1,6 @@
 # Its own workspace root: there is no Cargo workspace in this repository
 # since the restructure of 2026-10-07 (before that, since 2026-09-24, the
-# workspace lived at libtacky's root). deps.mk builds each of the four
+# workspace lived at libtacky's root). mk/rust.mk builds each of the four
 # crates here (tacky-core, tacky-keyring, tacky-crypto, tacky-omemo) by its
 # own manifest, all into one shared target tree (CARGO_TARGET_DIR), so a
 # caller moves it once and every build follows. tacky-core is the stream

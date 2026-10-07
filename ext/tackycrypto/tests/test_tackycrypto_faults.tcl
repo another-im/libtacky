@@ -2,7 +2,7 @@
 # entropy, a key derivation, GCM either way, a digest, an HMAC or a PBKDF2
 # that does not complete. Each command must fail closed -- the error
 # {ATCL tackycrypto 2 CRYPTO} and its words, no bytes -- and work again once
-# tacky-crypto does. Runs against the tackycrypto.so deps.mk's
+# tacky-crypto does. Runs against the tackycrypto.so mk/ext.mk's
 # test-tackycrypto links with tests/crypto_faults.c, whose wrappers fail
 # while ::env(TACKYCRYPTO_FAULT) names them.
 # Usage: tclsh9.0 test_tackycrypto_faults.tcl /path/to/_build/fault/tackycrypto

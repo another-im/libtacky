@@ -5,7 +5,7 @@ that, and its BIO answers BIO_CTRL_DGRAM_GET_FALLBACK_MTU with 0, so the
 third retransmission of a handshake nobody answers (a call leg to a peer
 that went away) asserts mtu >= dtls1_min_mtu() in dtls1_do_write, and
 OpenSSLDie _exit(1)s the whole process. OpenSSL guards this with the same
-option check; so does this patch. Applied by deps.mk's libressl rule.
+option check; so does this patch. Applied by mk/media.mk's libressl rule.
 
 --- a/ssl/d1_lib.c
 +++ b/ssl/d1_lib.c

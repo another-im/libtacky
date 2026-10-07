@@ -1,6 +1,6 @@
 # The tests of embed/tclemnotify.c, the Tcl 9 notifier for Emscripten (its
 # header comment says what it is). This Makefile builds a wasm libtcl for the
-# node test and compiles the notifier natively for the other; deps.mk's
+# node test and compiles the notifier natively for the other; mk/tests.mk's
 # test-tclemnotify and test-tclemnotify-native call it.
 #
 # Not a loadable package: an embedder compiles tclemnotify.c into its wasm
@@ -24,7 +24,7 @@
 # with native/emscripten.h standing in for Emscripten (its sleep
 # records the slice asked for and sleeps natively), into $(OUTDIR)/native/,
 # and runs test_native.c: every path of the notifier through Tcl's
-# public notifier calls. No emcc needed; OPT=-O0 -g --coverage is how deps.mk's
+# public notifier calls. No emcc needed; OPT=-O0 -g --coverage is how mk/tests.mk's
 # coverage-tclemnotify measures it.
 
 EMCC     ?= emcc

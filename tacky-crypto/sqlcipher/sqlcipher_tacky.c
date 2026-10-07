@@ -1,7 +1,7 @@
 /* SQLCipher's crypto provider over tacky-crypto (tacky-crypto).
  *
  * SQLCipher leaves a door for a provider of one's own: built with
- * -DSQLCIPHER_CRYPTO_CUSTOM=<fn> (deps.mk's SQLCIPHER_CFLAGS sets it, for
+ * -DSQLCIPHER_CRYPTO_CUSTOM=<fn> (mk/ext.mk's SQLCIPHER_CFLAGS sets it, for
  * every build of the sqlite3 Tcl package), it calls <fn> to fill in its
  * provider table instead of compiling one of its own. This is that provider,
  * the one the tree's LibreSSL filled until 2026-10-07 (sqlcipher_libressl.c,
@@ -14,13 +14,13 @@
  *
  * The provider table and the constants below are SQLCipher's own, copied from
  * its crypto.h because the amalgamation does not install a header for them.
- * They are what ties this file to one SQLCipher version: deps.mk's
+ * They are what ties this file to one SQLCipher version: mk/ext.mk's
  * amalgamation rule refuses any other (SQLCIPHER_VER), so a bump of the
  * pinned tarball is a re-read of this file against the new crypto.h, not a
  * silent layout mismatch.
  *
  * Compiled with the amalgamation and tclsqlite.c into _build/ext/sqlite3/
- * sqlite3.so and the static libsqlite3tcl.a (deps.mk, Makefile).
+ * sqlite3.so and the static libsqlite3tcl.a (mk/ext.mk, Makefile).
  */
 
 #include <stddef.h>

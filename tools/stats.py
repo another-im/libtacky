@@ -5,7 +5,7 @@ only.
 
     python3 tools/stats.py coverage COV_DIR [ROOT]
         COV_DIR/REPORT.md from what the coverage targets leave there (and
-        print it): coverage.mk's coverage-all-report runs this.
+        print it): mk/coverage.mk's coverage-all-report runs this.
     python3 tools/stats.py --readme [--cov COV_DIR] [--check] [ROOT]
         rewrite README.md's generated sections, each between its markers:
           <!-- stats:architecture --> ... <!-- /stats:architecture -->
@@ -412,7 +412,7 @@ def coverage_cell(langs):
 
 
 def run_stamp(cov):
-    """When and at which commit the run was made: COV_DIR/RUN (coverage.mk's
+    """When and at which commit the run was made: COV_DIR/RUN (mk/coverage.mk's
     coverage-all-report writes `date YYYY-MM-DD` and `commit HASH`), else
     the date of its newest input and no commit."""
     info = {}
@@ -612,10 +612,10 @@ def c_rows(cov):
         for m in re.finditer(r"File '([^']+)'\nLines executed:([0-9.]+)% of (\d+)", text):
             src, p, n = m.group(1), float(m.group(2)), int(m.group(3))
             # The extensions' own sources: ext/<name>/, the embedding's
-            # embed/ (coverage.mk's coverage-embed); not the headers of the
+            # embed/ (mk/coverage.mk's coverage-embed); not the headers of the
             # libraries under them. tacky-media's rtc-ma, rtc-mv and
             # libtackymedia (src/tacky_media.c, the tree tacky_media) come
-            # from its own `make coverage` (coverage.mk's
+            # from its own `make coverage` (mk/coverage.mk's
             # coverage-tacky-media) as c/<tree>.gcov.txt, named by their
             # place in it (rtc-ma's src/speexdsp/ is vendored). The binding
             # over it, ext/tackymedia, is c/tackymedia.gcov.txt.

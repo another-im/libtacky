@@ -3,7 +3,7 @@
 # tacky-core's sans-io rustls object. Plain asserts like the sibling suites.
 #
 # The TLS peer is tacky-core's tls-test-server (examples/tls_test_server.rs,
-# `make -f deps.mk tls-test-server`): HTTP/1.1 over rustls with a
+# `make tls-test-server`): HTTP/1.1 over rustls with a
 # certificate it makes at start and writes as PEM, trusted here with
 # -cafile. The plain-TCP peers (one that hangs up, one that answers
 # garbage) run in this interpreter's event loop.

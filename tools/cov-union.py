@@ -3,7 +3,7 @@
 
     python3 tools/cov-union.py OUT_SUMMARY_JSON OUT_MISSED_TXT EXPORT_JSON...
 
-coverage.mk's coverage-all counts the Rust twice over: once from the crates' own
+mk/coverage.mk's coverage-all counts the Rust twice over: once from the crates' own
 `cargo test` binaries, once from the instrumented FFI library the Tcl suites
 drive. The two builds are not the same code -- a test binary is compiled
 with cfg(test) and the storage crate's fast-kdf, the library in the

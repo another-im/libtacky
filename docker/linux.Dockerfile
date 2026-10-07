@@ -18,7 +18,7 @@
 #   libx11-dev & co.     Tk built into the bundled interpreter (tacky-tk)
 #   libspeexdsp-dev      rtc-ma includes <speex/speex_jitter.h>
 #   no libssl-dev: the crypto library is LibreSSL, built from its pinned
-#   tarball by deps.mk; leaving OpenSSL out proves nothing reaches for it.
+#   tarball by mk/media.mk; leaving OpenSSL out proves nothing reaches for it.
 #   emscripten, nodejs   the wasm floor (make release's libtacky-wasm) and
 #                        tclemnotify's suite, which runs a wasm Tcl under node
 #
@@ -42,7 +42,7 @@ RUN apt-get update \
         llvm-19 \
     && rm -rf /var/lib/apt/lists/*
 
-# The interpreter the makefiles read (deps.mk: TCLSH9, TCL9_INCLUDE,
+# The interpreter the makefiles read (mk/floor.mk: TCLSH9, TCL9_INCLUDE,
 # TCL9_STUB default to these when set). Debian stable is a minor version
 # behind the reference machine's 9.1, which is the point: every extension is a
 # stubs build and must load into either.

@@ -3,7 +3,7 @@
  * suites' fault halves (ext/<name>/tests/test_<name>_faults.tcl).
  *
  * The four Rust-backed extensions call the FFI through the one shared
- * libtacky_core.so (deps.mk: tackykeyring's RUNPATH), tackyomemo calls the
+ * libtacky_core.so (mk/ext.mk: tackykeyring's RUNPATH), tackyomemo calls the
  * ratchet's ABI it links in and exports, and the profile lock calls libc's
  * flock: dynamic calls, so a library preloaded ahead of all of them
  * (LD_PRELOAD) answers them first. This one passes every call through to the
@@ -20,7 +20,7 @@
  * change is seen at once). What it reaches is what no real input reaches: a
  * panic caught at the boundary, a code the binding does not know, an
  * allocation the library refused, a lock the kernel could not take. Not
- * part of any build that ships: deps.mk builds it as $(FAULT_SHIM) for the
+ * part of any build that ships: mk/ext.mk builds it as $(FAULT_SHIM) for the
  * fault suites only.
  */
 #define _GNU_SOURCE

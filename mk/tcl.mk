@@ -1,4 +1,4 @@
-# tcl.mk -- the embeddable interpreter, built here (ARCHITECTURE.md §9.1).
+# mk/tcl.mk -- the embeddable interpreter, built here (ARCHITECTURE.md §9.1).
 #
 # What it produces: a static Tcl 9 and a tcllib whitelist, the script tree as
 # a zipfs image, and `lib`: libtacky.a -- the shim (LIB_SHIM_SRC,
@@ -31,8 +31,12 @@
 #                   target's image (the cross-built one cannot run)
 
 # ==== Paths ====
-TCLMK_DIR := $(abspath $(patsubst %/,%,$(dir $(lastword $(MAKEFILE_LIST)))))
+# TCLMK_DIR used to be this file's own directory, back when it sat at the
+# project root beside embed/ and lib/; now that it lives in mk/, the embed/
+# sources and the image's root are keyed to BASEDIR instead (make always
+# runs from the project root, so BASEDIR is that root, not mk/).
 BASEDIR   ?= $(CURDIR)
+TCLMK_DIR := $(BASEDIR)
 
 # ==== Host tools ====
 # macOS ships a BSD sha256sum and a BSD sed; select by host.
@@ -248,8 +252,8 @@ TAR_DEPS := TCL TCLLIB
 define fetch-tar
 $$(DEPSDIR)/$$($(1)_TAR):
 ifeq ($(TCL_OFFLINE),1)
-	@echo "tcl.mk: TCL_OFFLINE=1, but $$@ is not in DEPSDIR=$$(DEPSDIR)" >&2; \
-	 echo "  seed it with 'make -f tcl.mk download' (needs network)" >&2; exit 1
+	@echo "mk/tcl.mk: TCL_OFFLINE=1, but $$@ is not in DEPSDIR=$$(DEPSDIR)" >&2; \
+	 echo "  seed it with 'make -f mk/tcl.mk download' (needs network)" >&2; exit 1
 else
 	mkdir -p $$(DEPSDIR)
 	rm -f $$@.part
@@ -323,7 +327,7 @@ ifdef IOS
 # registered with Tcl_StaticLibrary is generic code that still works.
 # --disable-framework: the plain archive, not a bundle.
 $(TCLSH): $(TCL_SRC)
-	@test -n "$(IOS_SDKROOT)" || { echo "tcl.mk: xcrun found no $(IOS_SDK) SDK; is Xcode installed and selected?" >&2; exit 1; }
+	@test -n "$(IOS_SDKROOT)" || { echo "mk/tcl.mk: xcrun found no $(IOS_SDK) SDK; is Xcode installed and selected?" >&2; exit 1; }
 	cd $(TCL_SRC)/unix && \
 		$(TCL_TC) CFLAGS="$(SIZE_CFLAGS) $(IOS_CFLAGS)" CXXFLAGS="$(SIZE_CFLAGS) $(IOS_CFLAGS)" \
 		./configure --host=$(CROSS) --build=$(CROSS_BUILD) \

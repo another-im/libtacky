@@ -3,7 +3,7 @@
  * native build of tests/test_native.c (the Makefile's `test-native`): the
  * notifier's logic -- the slice it chooses for each wait, the pump after it,
  * the hooks Tcl calls -- is the same C on any platform, so it is tested and
- * its lines measured (deps.mk's coverage-tclemnotify) under the machine's
+ * its lines measured (mk/tests.mk's coverage-tclemnotify) under the machine's
  * own Tcl, which Emscripten's wasm build cannot be measured in. Only the
  * sleep differs: test_native.c's records the slice asked for and sleeps that
  * long with nanosleep, where Asyncify's hands the thread back to JavaScript;

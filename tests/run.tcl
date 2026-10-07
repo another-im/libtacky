@@ -151,19 +151,19 @@ set env(TACO_VERBOSE) $verbose
 set env(TACO_SKIPS) $skips
 set env(TACO_SERVER) $server
 # TACO_COVER=DIR in the environment: every suite's child records which of
-# lib/'s procedures it called into DIR/<suite>.tsv (tests/cov.tcl; deps.mk
+# lib/'s procedures it called into DIR/<suite>.tsv (tests/cov.tcl; mk/tests.mk
 # `coverage-tcl` reads them).
 set env(TACO_COVER_SCRIPT) [expr {[info exists env(TACO_COVER)] && $env(TACO_COVER) ne ""
     ? [file join $here cov.tcl] : ""}]
 if {$env(TACO_COVER_SCRIPT) ne ""} { set env(TACO_COVER) [file normalize $env(TACO_COVER)] }
-# _build/ext/* holds the Tcl 9 extensions built by deps.mk (sqlite3,
+# _build/ext/* holds the Tcl 9 extensions built by mk/ext.mk (sqlite3,
 # tackyomemo, ...; taco cannot load without those two, and tackymedia in a
 # build with a native media backend), one directory per extension.
 # tests/taco stays on the path in integration mode: the helpers and wait
 # primitives the integration suites share live there.
 #
 # TACO_EXT_DIR names another tree of the same shape to take them from first
-# (coverage.mk's coverage-all: the instrumented build), and an extension it has
+# (mk/coverage.mk's coverage-all: the instrumented build), and an extension it has
 # not got still comes from _build/ext/ -- one directory per package, so the
 # list simply leaves out the _build/ext/ copy of anything the other tree has
 # (by its name under the tree).

@@ -1,7 +1,7 @@
 # The sqlite3 package (ext/sqlite3: SQLCipher over tacky-crypto) under the
 # machine's tclsh. Plain asserts, the shape of the other extension suites.
 # Usage: tclsh9.0 test_sqlite3.tcl /path/to/_build/ext/sqlite3 ?/path/to/sqlcipher-src?
-# The SQLCipher tree (deps.mk passes SQLCIPHER_SRC) holds the reference
+# The SQLCipher tree (mk/ext.mk passes SQLCIPHER_SRC) holds the reference
 # databases the known-answer section opens; without it that section skips.
 lappend auto_path [lindex $argv 0]
 set sqlcipherSrc [lindex $argv 1]

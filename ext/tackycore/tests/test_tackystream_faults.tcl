@@ -4,7 +4,7 @@
 # boundary (PANIC) and one this file does not know (OTHER), and a poll that
 # fails in the delivery pass (a background error, then closed io). Run under
 # tests/c/fault_shim.c, which answers a call named in
-# ::env(TACKY_FAULT) without calling the core (deps.mk test-tackycore):
+# ::env(TACKY_FAULT) without calling the core (mk/ext.mk test-tackycore):
 #
 #   LD_PRELOAD=libtackyfault.so tclsh9.0 test_tackystream_faults.tcl /path/to/_build/ext/tackycore
 set extdir [file normalize [lindex $argv 0]]

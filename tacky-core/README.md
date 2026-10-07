@@ -86,11 +86,11 @@ signatures with cbindgen and checked in, so a C reader and a Rust reader
 see one reference.
 
 ```sh
-make -f deps.mk headers          # regenerate tacky_ffi.h (libtacky's root)
-make -f deps.mk check-headers    # fail if either header no longer matches
+make headers          # regenerate tacky_ffi.h (libtacky's root)
+make check-headers    # fail if either header no longer matches
 ```
 
-`make -f deps.mk doc` runs the check.
+`make doc` runs the check.
 
 ## Tests
 

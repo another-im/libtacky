@@ -76,7 +76,7 @@ implementations of `tacky_media.h` under the one binding `ext/tackymedia`
 libdatachannel with rtc-ma/rtc-mv as the linked libtackymedia
 (`datachannel`) -- or the host's or the page's own (`host`, `remote`). A
 build carries one native backend, webrtc or datachannel, never both
-(deps.mk's `MEDIA_BACKEND`); Android, iOS and Windows are webrtc-only. A group call (groupcall.tcl, XEP-0272 Muji with
+(mk/floor.mk's `MEDIA_BACKEND`); Android, iOS and Windows are webrtc-only. A group call (groupcall.tcl, XEP-0272 Muji with
 XEP-0482 invites) is a MUC room and a mesh of those calls' legs, one per
 pair of participants; calls.tcl carries the legs, groupcall decides who
 calls whom.
@@ -322,7 +322,7 @@ them. Line numbers drift.
   not in `make test`.
 - **Build.** No `cargo audit` or `cargo deny` in the gate (both need the
   network). libtacky's own C is built with `_FORTIFY_SOURCE=2` and
-  `-fstack-protector-strong` (deps.mk `HARDEN_O2`); vendored CMake builds
+  `-fstack-protector-strong` (mk/floor.mk `HARDEN_O2`); vendored CMake builds
   and the wasm and MinGW targets are not.
 
 ## Details the handbook leaves out

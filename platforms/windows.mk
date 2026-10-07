@@ -47,7 +47,7 @@
 # WHAT IS NOT HERE: the archive itself. libtacky's `win-lib` (since
 # 2026-09-22; see docs/DEPLOY.md) takes every path below the way `android-lib`
 # takes android.mk's, compiles the Tcl extensions against the MinGW Tcl
-# tcl.mk builds, and merges the lot into
+# mk/tcl.mk builds, and merges the lot into
 # another-tacky/dist/libtacky-win.a. Nothing in this file runs libtacky's
 # make. The webrtc media DLL is tacky-media's `win-webrtc`, a different
 # toolchain altogether (clang-cl over the MSVC CRT), and is not merged either.
@@ -113,8 +113,8 @@ W_CMAKE := -DCMAKE_TOOLCHAIN_FILE=$(W_TOOLCHAIN) \
 # what the tree tests.
 # The floor is under libtacky since 2026-09-24 (ROBOTS.md §10.103): the
 # C library, the Tcl extensions and the Rust crates are its submodules. No
-# crate is a Cargo workspace member since 2026-10-07 (deps.mk says why), so
-# this names tacky-core's own manifest.
+# crate is a Cargo workspace member since 2026-10-07: each stands alone with
+# its own Cargo.lock (mk/rust.mk says why), so this names tacky-core's own manifest.
 CARGO_MANIFEST := $(TACKY_DIR)/tacky-core/Cargo.toml
 TACKY_OMEMO_DIR    := $(TACKY_DIR)/tacky-omemo
 
@@ -125,15 +125,15 @@ LIBRESSL_SHA256 ?= edf01aee24c65d69e6a9efcb9d44bcda682ff9d4f3bbbd95e794e1dfa9084
 LIBRESSL_TAR := $(abspath $(TACKY_DIR)/_build/libressl)/libressl-$(LIBRESSL_VER).tar.gz
 LIBRESSL_SRC := $(W_OUT)/libressl-$(LIBRESSL_VER)
 
-# SQLCipher, the source of the sqlite3 Tcl package (deps.mk: SQLCIPHER_VER,
+# SQLCipher, the source of the sqlite3 Tcl package (mk/ext.mk: SQLCIPHER_VER,
 # `sqlcipher-sources`; LOCALSTORE.md §2). Not built here: the Makefile's
 # win-lib compiles the amalgamation, its tclsqlite.c and the tree's
 # tacky-crypto provider with MinGW (libsqlite3tcl.a in its cross tree). The amalgamation itself is generated C, platform-neutral, so
-# the cross build shares the one deps.mk generates at its default location
+# the cross build shares the one mk/ext.mk generates at its default location
 # -- the way the LibreSSL tarball above is shared -- rather than unpacking
 # and configuring a second SQLCipher tree; the sub-make generates it there
 # when it is missing. That rule runs SQLCipher's configure with a tclsh, so
-# TCLSH9 is passed down as well: WIN_TCLSH, the host tclsh tcl.mk already
+# TCLSH9 is passed down as well: WIN_TCLSH, the host tclsh mk/tcl.mk already
 # runs as a build tool (see libtacky-win).
 SQLCIPHER_BUILD ?= $(abspath $(TACKY_DIR)/_build/sqlcipher)
 
@@ -149,7 +149,7 @@ W_CARGO_TARGET_DIR ?= $(W_OUT)/target
 W_CARGO_HOME       ?= $(W_OUT)/.cargo
 W_RUST_PROFILE     ?= release
 W_RUST_FFI := $(W_CARGO_TARGET_DIR)/$(RUST_TRIPLE)/$(W_RUST_PROFILE)/libtacky_core.a
-# tacky-crypto, always release (deps.mk says why).
+# tacky-crypto, always release (mk/rust.mk says why).
 W_TACKY_CRYPTO := $(W_CARGO_TARGET_DIR)/$(RUST_TRIPLE)/release/libtacky_crypto.a
 # The OMEMO ratchet (with tacky-crypto), a workspace of its own (its
 # Cargo.toml says why), always release; the same target tree as the two
@@ -264,7 +264,7 @@ W_CARGO_ENV := \
   AR_$(subst -,_,$(RUST_TRIPLE))=$(W_AR)
 
 CARGO ?= cargo
-# Cargo.lock is the pin (deps.mk says why); CARGO_LOCKED= to re-resolve on purpose.
+# Cargo.lock is the pin (mk/rust.mk says why); CARGO_LOCKED= to re-resolve on purpose.
 CARGO_LOCKED ?= --locked
 
 # Every Rust source either crate has, so a change anywhere in the two
@@ -326,11 +326,11 @@ $(W_OMEMO): $(shell find $(TACKY_OMEMO_DIR)/src $(TACKY_DIR)/tacky-crypto/src -n
 #
 # WIN_TCLSH, WIN_BUILD and WIN_DEPS_DIR are the three the script already
 # passed to win-lib before this file existed and keep their meaning: the native
-# tclsh tcl.mk runs as a build tool, the object tree (relative to the
+# tclsh mk/tcl.mk runs as a build tool, the object tree (relative to the
 # libtacky checkout, see the script), and the unpacked Tcl/tcllib sources.
 # SQLCIPHER_BUILD and TCLSH9 are for the sqlite3 package's amalgamation (see
 # SQLCIPHER_BUILD above): the same host tclsh generates it.
-# ac_cv_path_tclsh is tcllib's autoconf cache answer: tcl.mk runs its
+# ac_cv_path_tclsh is tcllib's autoconf cache answer: mk/tcl.mk runs its
 # configure with no --with-tclsh, and it searches <prefix>/bin first, where
 # the pass has just installed the MinGW tclsh9.0 it cannot run, and then
 # installs every module flat under lib/ instead of lib/tcllib2.0, where the

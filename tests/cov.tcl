@@ -1,7 +1,7 @@
 # Procedure-level coverage of lib/ for one suite's interpreter.
 #
 # tests/run.tcl sources this file in each suite's child before the suite
-# when TACO_COVER names a directory (deps.mk `coverage-tcl` does that).
+# when TACO_COVER names a directory (mk/tests.mk `coverage-tcl` does that).
 # Every procedure created while a file under lib/ is being sourced -- a
 # plain proc, and every snit method, typemethod and constructor, which snit
 # compiles into procs -- gets an enter trace that records its first call and

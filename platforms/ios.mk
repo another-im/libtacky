@@ -68,7 +68,7 @@ JOBS     ?= $(shell n=$$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || e
 CMAKE    ?= cmake
 NINJA    ?= ninja
 CARGO    ?= cargo
-# Cargo.lock is the pin (deps.mk says why); CARGO_LOCKED= to re-resolve on purpose.
+# Cargo.lock is the pin (mk/rust.mk says why); CARGO_LOCKED= to re-resolve on purpose.
 CARGO_LOCKED ?= --locked
 
 # Everything lands under one tree: build-ios/<sdk>/ per slice, build-ios/target
@@ -86,8 +86,8 @@ IOS_LIB_OUT ?= $(abspath $(TACKY_DIR)/dist)
 # The floor is under libtacky since 2026-09-24 (ROBOTS.md §10.103): the
 # C library, the Tcl extensions and the Rust crates (with the FFI crate
 # this build takes) are its submodules. No crate is a Cargo workspace
-# member since 2026-10-07 (deps.mk says why), so this names tacky-core's
-# own manifest.
+# member since 2026-10-07: each stands alone with its own Cargo.lock
+# (mk/rust.mk says why), so this names tacky-core's own manifest.
 CARGO_MANIFEST := $(TACKY_DIR)/tacky-core/Cargo.toml
 TACKY_OMEMO_DIR    := $(TACKY_DIR)/tacky-omemo
 
@@ -96,20 +96,20 @@ LIBRESSL_SHA256 ?= edf01aee24c65d69e6a9efcb9d44bcda682ff9d4f3bbbd95e794e1dfa9084
 LIBRESSL_TAR := $(abspath $(TACKY_DIR)/_build/libressl)/libressl-$(LIBRESSL_VER).tar.gz
 SHA256SUM    := shasum -a 256
 
-# SQLCipher, the source of the sqlite3 Tcl package (deps.mk: SQLCIPHER_VER,
+# SQLCipher, the source of the sqlite3 Tcl package (mk/ext.mk: SQLCIPHER_VER,
 # `sqlcipher-sources`). Not built here: the Makefile's ios-lib compiles the
 # amalgamation, its tclsqlite.c and the tree's tacky-crypto provider per
 # slice. The amalgamation is generated C, platform-
-# neutral, so every slice shares the one deps.mk generates at its default
+# neutral, so every slice shares the one mk/ext.mk generates at its default
 # location (as the LibreSSL tarball above is shared), and the sub-make
 # generates it there when missing -- with a tclsh, hence HOST_TCLSH passed
 # down as TCLSH9 (Homebrew's tclsh9.0). The tarball is fetched *here*, with
-# shasum: deps.mk's own fetch rule checks it with sha256sum, which a Mac has
-# only from coreutils. Same version and checksum as deps.mk, read from it so
+# shasum: mk/floor.mk's own fetch rule checks it with sha256sum, which a Mac has
+# only from coreutils. Same version and checksum as mk/ext.mk, read from it so
 # the two cannot drift.
 SQLCIPHER_BUILD  ?= $(abspath $(TACKY_DIR)/_build/sqlcipher)
-SQLCIPHER_VER    := $(shell sed -n 's/^SQLCIPHER_VER *:= *//p' $(TACKY_DIR)/deps.mk)
-SQLCIPHER_SHA256 := $(shell sed -n 's/^SQLCIPHER_SHA256 *:= *//p' $(TACKY_DIR)/deps.mk)
+SQLCIPHER_VER    := $(shell sed -n 's/^SQLCIPHER_VER *:= *//p' $(TACKY_DIR)/mk/ext.mk)
+SQLCIPHER_SHA256 := $(shell sed -n 's/^SQLCIPHER_SHA256 *:= *//p' $(TACKY_DIR)/mk/ext.mk)
 SQLCIPHER_TAR    := $(SQLCIPHER_BUILD)/sqlcipher-$(SQLCIPHER_VER).tar.gz
 HOST_TCLSH       ?= $(shell command -v tclsh9.0 || echo tclsh9.0)
 
@@ -213,7 +213,7 @@ $(call rust_ffi_of,$(1)): $(RUST_SRCS)
 	    --features bundled-roots
 
 # tacky-crypto for the slice: a workspace of its own, so its manifest is
-# named; always release (deps.mk says why).
+# named; always release (mk/rust.mk says why).
 $(call tacky_crypto_of,$(1)): $(CRYPTO_SRCS)
 	env CARGO_TARGET_DIR=$(I_OUT)/target \
 	    SDKROOT=$(call sdkroot,$(1)) IPHONEOS_DEPLOYMENT_TARGET=$(IOS_MIN) \

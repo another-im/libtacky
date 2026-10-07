@@ -4,7 +4,7 @@
 # (OTHER), an OK that hands back no document, and a lock the kernel refuses
 # for a reason other than another holder (LOCK_IO, naming errno's message).
 # Run under tests/c/fault_shim.c, which answers a call named in
-# ::env(TACKY_FAULT) without calling the real one (deps.mk test-tackykeyring):
+# ::env(TACKY_FAULT) without calling the real one (mk/ext.mk test-tackykeyring):
 #
 #   LD_PRELOAD=libtackyfault.so tclsh9.0 test_tackykeyring_faults.tcl /path/to/_build/ext/tackykeyring
 set extdir [file normalize [lindex $argv 0]]

@@ -14,7 +14,7 @@
  * -sASYNCIFY, and calls TclEm_InstallNotifier() before the first interpreter
  * and, if it has anything JavaScript queued to hand in, TclEm_SetPump().
  * platforms/wasm.mk does this for the browser build; tests/emnotify holds
- * its tests (deps.mk's test-tclemnotify under node, test-tclemnotify-native
+ * its tests (mk/tests.mk's test-tclemnotify under node, test-tclemnotify-native
  * against the machine's Tcl).
  */
 #ifndef TCLEMNOTIFY_H

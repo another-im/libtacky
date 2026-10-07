@@ -2,7 +2,7 @@
  * embed_host.c - the C ABI's own test (embed/tacky.h): a host in C linking
  * libtacky.a, as the Tauri shells and anotherim-swift do.
  *
- * Built and run twice by the Makefile's test-embed-host (deps.mk's
+ * Built and run twice by the Makefile's test-embed-host (mk/tests.mk's
  * test-lib): embed_host links the archive alone, so tacky.h is served by the
  * archive's own shim; embed_host_hooks is this file compiled with
  * TACKY_TEST_HOOKS and linked with a shim compiled the same way, and adds

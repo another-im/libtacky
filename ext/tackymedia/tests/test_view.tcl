@@ -3,7 +3,7 @@
 # view, and the pixels the view blitted are read back with `$photo get` to
 # confirm the CPU I420->RGBA path is exact.
 #
-# Needs a display: deps.mk's test-media runs it under xvfb-run, where the
+# Needs a display: mk/media.mk's test-media runs it under xvfb-run, where the
 # viewer was built (Tk's headers).
 #   RTCMV_CAMERA=test wish9.0 test_view.tcl <dir with tackymedia.so and tackymedia_view.so>
 #
