@@ -1,7 +1,12 @@
 //! The C ABI called as C calls it: raw pointers, NULL where C would pass
 //! NULL, and status codes. A whole exchange between two devices through the
-//! ABI alone, and every code the header documents; what the ratchet does
-//! with the bytes is the modules' business and is tested there.
+//! ABI alone, and every code the header documents that an input can
+//! provoke; what the ratchet does with the bytes is the modules' business
+//! and is tested there. Two codes no input reaches: TACKY_OMEMO_E_RANDOM
+//! (the operating system's generator does not fail on demand) and
+//! TACKY_OMEMO_E_STATE from a panic caught at the boundary; src/ffi.rs's
+//! unit tests reach both, and the Tcl binding's fault suite answers them
+//! through the binding.
 
 use std::collections::BTreeSet;
 use std::ffi::c_int;
@@ -378,11 +383,83 @@ fn header_and_source_name_the_same_functions() {
     assert_eq!(defined, declared);
 }
 
+/// A C compiler is part of the build image, so its absence is a failure,
+/// not a reason to skip.
 #[test]
 fn header_compiles_as_c() {
     let header = concat!(env!("CARGO_MANIFEST_DIR"), "/include/tacky_omemo.h");
-    match Command::new("cc").args(["-fsyntax-only", "-Wall", "-Wextra", "-Werror", "-x", "c", header]).status() {
-        Ok(status) => assert!(status.success(), "the header does not compile"),
-        Err(_) => eprintln!("no cc on PATH: the header's syntax is left unchecked"),
+    let status = Command::new("cc").args(["-fsyntax-only", "-Wall", "-Wextra", "-Werror", "-x", "c", header]).status();
+    assert!(status.expect("no cc on PATH to compile the header with").success(), "the header does not compile");
+}
+
+#[test]
+fn every_abi_function_on_empty_input() {
+    let (alice, bob) = (new_store(), new_store());
+    let (mut out, mut len, mut used, mut key) = (null_mut(), 0, 0, [0u8; 64]);
+    unsafe {
+        assert_eq!(tacky_omemo_session_accept(bob, null(), 0, &mut out, key.as_mut_ptr(), 64, &mut len, &mut used), TACKY_OMEMO_E_ENCODING);
+        assert_eq!(tacky_omemo_session_from_bytes(null(), 0, &mut out), TACKY_OMEMO_E_ENCODING);
+        assert_eq!(tacky_omemo_prekey_message_identity(null(), 0, &mut [0; 32]), TACKY_OMEMO_E_ENCODING);
+        assert_eq!(tacky_omemo_payload_open(null(), 0, null(), 0, null(), 0, key.as_mut_ptr(), 64, &mut len), TACKY_OMEMO_E_ENCODING);
+        assert!(out.is_null());
+    }
+    let a = initiate(alice, bob);
+    let (first, _) = encrypt(a, alice, b"first");
+    let mut b = null_mut();
+    fetch(|out, cap, len| unsafe { tacky_omemo_session_accept(bob, first.as_ptr(), first.len(), &mut b, out, cap, len, &mut used) }).unwrap();
+    for prekey in [0, 1] {
+        let rc = unsafe { tacky_omemo_session_decrypt_key(b, bob, null(), 0, prekey, key.as_mut_ptr(), 64, &mut len, &mut used) };
+        assert_eq!(rc, TACKY_OMEMO_E_ENCODING, "prekey {prekey}");
+    }
+    // Empty key material is a heartbeat, and unwraps empty.
+    let mut prekey = -1;
+    let heartbeat = fetch(|out, cap, len| unsafe { tacky_omemo_session_encrypt_key(b, bob, null(), 0, out, cap, len, &mut prekey) }).unwrap();
+    assert_eq!((decrypt(a, alice, &heartbeat, prekey).unwrap(), prekey), (Vec::new(), 0));
+    // The empty plaintext seals to an empty ciphertext that opens.
+    let (mut iv, mut material) = ([0; 12], [0; 32]);
+    let sealed = fetch(|out, cap, len| unsafe { tacky_omemo_payload_seal(null(), 0, &mut iv, &mut material, out, cap, len) }).unwrap();
+    assert!(sealed.is_empty() && material != [0; 32]);
+    let plain = fetch(|out, cap, len| unsafe { tacky_omemo_payload_open(material.as_ptr(), 32, iv.as_ptr(), 12, null(), 0, out, cap, len) });
+    assert_eq!(plain, Ok(Vec::new()));
+    // The empty string signs and verifies.
+    let mut signature = [0; 64];
+    unsafe {
+        assert_eq!(tacky_omemo_store_sign(alice, null(), 0, &mut signature), 0);
+        assert_eq!(tacky_omemo_verify(&identity(alice), null(), 0, &signature), 0);
+        assert_eq!(tacky_omemo_verify(&identity(alice), b"x".as_ptr(), 1, &signature), TACKY_OMEMO_E_CRYPTO);
+        for (session, store) in [(a, alice), (b, bob)] {
+            tacky_omemo_session_free(session);
+            tacky_omemo_store_free(store);
+        }
+    }
+}
+
+#[test]
+fn a_restart_through_decrypt_key_with_no_room_consumes_nothing() {
+    let (alice, bob) = (new_store(), new_store());
+    let a = initiate(alice, bob);
+    let (first, _) = encrypt(a, alice, b"first");
+    let (mut b, mut used) = (null_mut(), 0);
+    fetch(|out, cap, len| unsafe { tacky_omemo_session_accept(bob, first.as_ptr(), first.len(), &mut b, out, cap, len, &mut used) }).unwrap();
+    // Alice starts over, with another of Bob's one-time pre-keys.
+    let (id, key, signature, prekeys) = bundle(bob);
+    let mut again = null_mut();
+    let rc = unsafe { tacky_omemo_session_initiate(alice, &identity(bob), id, &key, &signature, prekeys[1].id, &prekeys[1].key, &mut again) };
+    assert_eq!(rc, 0);
+    let (restart, _) = encrypt(again, alice, b"from the top");
+    let (session, store) = (session_bytes(b), store_bytes(bob));
+    let mut len = usize::MAX;
+    let rc = unsafe { tacky_omemo_session_decrypt_key(b, bob, restart.as_ptr(), restart.len(), 1, null_mut(), 0, &mut len, &mut used) };
+    assert_eq!((rc, len), (TACKY_OMEMO_E_LENGTH, 12));
+    assert_eq!((session_bytes(b), store_bytes(bob)), (session, store), "no room: the pre-key is still there");
+    let mut out = vec![0; len];
+    let rc = unsafe { tacky_omemo_session_decrypt_key(b, bob, restart.as_ptr(), restart.len(), 1, out.as_mut_ptr(), len, &mut len, &mut used) };
+    assert_eq!((rc, &out[..], used), (0, &b"from the top"[..], prekeys[1].id));
+    unsafe {
+        for (session, store) in [(a, alice), (b, bob)] {
+            tacky_omemo_session_free(session);
+            tacky_omemo_store_free(store);
+        }
+        tacky_omemo_session_free(again);
     }
 }

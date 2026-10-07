@@ -219,6 +219,21 @@ impl Store {
         })
     }
 
+    /// A store of the keys given, the signed pre-key unsigned: for the
+    /// known-answer tests, which bring the keys of their vectors.
+    #[cfg(test)]
+    pub(crate) fn with_keys(identity: KeyPair, signed: (u32, KeyPair), prekey: Option<(u32, KeyPair)>) -> Self {
+        let (id, pair) = signed;
+        Store {
+            identity,
+            signed: SignedPreKey { id, pair, signature: [0; 64] },
+            previous: None,
+            prekeys: prekey.map(|(id, pair)| PreKey { id, pair }).into_iter().collect(),
+            next_id: 1000,
+            accepted: Vec::new(),
+        }
+    }
+
     /// The next id, counted on. After 2^32 - 1 keys the counter wraps
     /// past 0, which no key may have; no device lives that long.
     fn take_id(&mut self) -> u32 {

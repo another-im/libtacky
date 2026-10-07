@@ -492,3 +492,76 @@ fn a_restored_session_keeps_talking_to_picomemo() {
     restore(&mut ours);
     pico_to_ours(&mut pico, &mut ours, 2);
 }
+
+/// picomemo starts over (a fresh omemoInitiateSession against our bundle)
+/// while we hold a session with it: we take the restart, both sides talk on
+/// the new session, and both of its key exchanges replayed are refused.
+#[test]
+fn picomemo_restarting_against_our_session_is_accepted() {
+    let mut pico = Pico::new();
+    let mut store = Store::generate().unwrap();
+    assert_eq!(pico.initiate(&store.bundle()), 0);
+    let (first, _) = pico.encrypt(b"first");
+    let (session, _) = Session::<Legacy>::accept(&mut store, &first).unwrap();
+    let mut ours = Ours { store, session };
+    ours_to_pico(&mut ours, &mut pico, 2);
+    pico_to_ours(&mut pico, &mut ours, 2);
+
+    pico.session = Box::new(unsafe { zeroed() });
+    let bundle = ours.store.bundle();
+    assert_eq!(pico.initiate(&bundle), 0);
+    let (restart, prekey) = pico.encrypt(b"from the top");
+    assert!(prekey);
+    let unwrapped = ours.session.decrypt_key(&mut ours.store, &restart, true).unwrap();
+    assert_eq!((unwrapped.key_material.to_vec(), unwrapped.used_prekey), (b"from the top".to_vec(), Some(bundle.prekeys[0].0)));
+    ours_to_pico(&mut ours, &mut pico, 3);
+    pico_to_ours(&mut pico, &mut ours, 3);
+
+    let (session, store) = (ours.session.to_bytes(), ours.store.clone());
+    for replayed in [&first, &restart] {
+        assert_eq!(ours.session.decrypt_key(&mut ours.store, replayed, true).unwrap_err(), tacky_omemo::Error::State);
+        assert_eq!((ours.session.to_bytes(), &ours.store), (session.clone(), &store));
+    }
+    pico_to_ours(&mut pico, &mut ours, 1);
+}
+
+/// Both sides initiate at once. picomemo refuses a key exchange while its
+/// own is unanswered (OMEMO_ESTATE) and keeps its session; we restart from
+/// picomemo's and keep ours as the previous state, so the two converge on
+/// picomemo's session.
+#[test]
+fn both_initiating_at_once_with_picomemo_converges_on_its_session() {
+    let mut pico = Pico::new();
+    let store = Store::generate().unwrap();
+    assert_eq!(pico.initiate(&store.bundle()), 0);
+    let session = Session::initiate(&store, &pico.bundle()).unwrap();
+    let mut ours = Ours { store, session };
+    let (from_us, _) = ours.encrypt(b"hello from us");
+    let (from_pico, _) = pico.encrypt(b"hello from picomemo");
+    assert_eq!(ours.decrypt(&from_pico, true), b"hello from picomemo");
+    assert!(pico.decrypt(&from_us, true).is_err(), "picomemo keeps its own exchange");
+    // picomemo repeats its key exchange until we answer; then plain both ways.
+    let (repeat, prekey) = pico.encrypt(b"again");
+    assert!(prekey);
+    assert_eq!(ours.decrypt(&repeat, true), b"again");
+    ours_to_pico(&mut ours, &mut pico, 1);
+    for turn in 1..4 {
+        pico_to_ours(&mut pico, &mut ours, turn);
+        ours_to_pico(&mut ours, &mut pico, turn);
+    }
+}
+
+/// A key exchange without a one-time pre-key is ours alone: picomemo needs
+/// one (its Bob looks the pre-key up and fails without), so that path is
+/// held against libsignal's vector instead (session.rs's
+/// x3dh_and_first_chain_match_libsignal_without_a_prekey).
+#[test]
+fn picomemo_refuses_a_key_exchange_without_a_prekey() {
+    let mut pico = Pico::new();
+    let store = Store::generate().unwrap();
+    let bundle = PeerBundle { prekey: None, ..pico.bundle() };
+    let mut session = Session::<Legacy>::initiate(&store, &bundle).unwrap();
+    let (bytes, prekey) = session.encrypt_key(&store, b"no pre-key").unwrap();
+    assert!(prekey);
+    assert!(pico.decrypt(&bytes, true).is_err(), "picomemo's parser requires the pre-key id");
+}
