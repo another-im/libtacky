@@ -1,11 +1,15 @@
 // libwebrtc's log to the host's on_log (tacky_media_config). The frame stream
 // writer (framestream/) logs into it too. Process-wide, as libwebrtc's log
 // is: the last tacky_media_open with an on_log owns the sink, and closing that
-// backend silences it.
+// backend hands it to the newest other backend opened with an on_log (at the
+// level set), or silences it when there is none. tacky_media_set_log_level on
+// a backend opened with an on_log takes the sink over.
 #include "backend.h"
 
+#include <algorithm>
 #include <mutex>
 #include <string>
+#include <vector>
 
 #include "rtc_base/logging.h"
 
@@ -91,6 +95,17 @@ const tacky_media_backend* g_owner = nullptr;
 tacky_media_log_level g_level = TACKY_MEDIA_LOG_NONE;
 bool g_attached = false;
 
+// Every open backend that gave an on_log, oldest first: the heirs of the sink.
+struct SinkOf {
+    const tacky_media_backend* backend;
+    tacky_media_log_fn fn;
+    void* user;
+};
+std::vector<SinkOf>& Sinks() {
+    static std::vector<SinkOf>* sinks = new std::vector<SinkOf>;
+    return *sinks;
+}
+
 // The frame stream writer logs through its own hook; its levels are ours.
 void TfsToWebrtcLog(tfsLogLevel level, const char* message) {
     LoggingSeverity sev = SeverityOf(static_cast<tacky_media_log_level>(level));
@@ -129,6 +144,7 @@ std::string Redact(const std::string& message) {
 void LogOpen(const tacky_media_backend* owner, tacky_media_log_fn fn, void* user,
              tacky_media_log_level level) {
     if (fn != nullptr) {
+        Sinks().push_back({owner, fn, user});
         g_owner = owner;
         g_level = level;
         Sink()->Set(fn, user);
@@ -137,13 +153,30 @@ void LogOpen(const tacky_media_backend* owner, tacky_media_log_fn fn, void* user
 }
 
 void LogSetLevel(const tacky_media_backend* owner, tacky_media_log_level level) {
-    if (owner != g_owner) return;
+    if (owner != g_owner) {
+        auto& sinks = Sinks();
+        auto it = std::find_if(sinks.begin(), sinks.end(),
+                               [owner](const SinkOf& s) { return s.backend == owner; });
+        if (it == sinks.end()) return;
+        g_owner = owner;
+        Sink()->Set(it->fn, it->user);
+    }
     g_level = level;
     Apply();
 }
 
 void LogClose(const tacky_media_backend* owner) {
+    auto& sinks = Sinks();
+    sinks.erase(std::remove_if(sinks.begin(), sinks.end(),
+                               [owner](const SinkOf& s) { return s.backend == owner; }),
+                sinks.end());
     if (owner != g_owner) return;
+    if (!sinks.empty()) {
+        g_owner = sinks.back().backend;
+        Sink()->Set(sinks.back().fn, sinks.back().user);
+        Apply();
+        return;
+    }
     g_owner = nullptr;
     g_level = TACKY_MEDIA_LOG_NONE;
     Apply();

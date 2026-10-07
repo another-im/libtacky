@@ -615,6 +615,139 @@ check "a plain-text answer is a TLS error" {[string match {tls: *} $msg]}
 close $s
 close $gl
 
+puts "-- a blocking stack and the event loop"
+# A server that answers the ClientHello's connection with the first 15
+# bytes of a 100-byte record and then says nothing, for STALL ms, before it
+# hangs up: in a child tclsh, so a client that blocks cannot hold it too.
+set stall_file [file join $tmp stall.tcl]
+set f [open $stall_file w]
+puts $f {
+    proc stall_accept {chan addr p} {
+        fconfigure $chan -translation binary -blocking 0
+        fileevent $chan readable [list read $chan]
+        puts -nonewline $chan [binary format H* 1603030064[string repeat 00 10]]
+        flush $chan
+        after [lindex $::argv 0] [list catch [list close $chan]]
+    }
+    set l [socket -server stall_accept -myaddr 127.0.0.1 0]
+    puts [lindex [fconfigure $l -sockname] 2]
+    flush stdout
+    fileevent stdin readable exit
+    vwait forever
+}
+close $f
+set stallsrv [open |[list [info nameofexecutable] $stall_file 3000] r+]
+set sport [gets $stallsrv]
+# A channel as tacky::core::net::socket::connect hands it out: blocking.
+proc stall_dial {} {
+    set ::dialed ""
+    tacky::core::net::socket::connect 127.0.0.1 $::sport -command {apply {{t d} { set ::dialed $d }}}
+    wait_for {$::dialed ne ""} 5000
+    return [dict get $::dialed channel]
+}
+set s [stall_dial]
+check "the channel connect hands out is blocking" {[fconfigure $s -blocking] == 1}
+tacky::core::net::tls::import $s -servername localhost -cafile $pem -handshake-wait-ms 500
+fileevent $s readable {set ::stallReadable 1}
+set t0 [clock milliseconds]
+after 300 {set ::stallTick [clock milliseconds]}
+vwait ::stallTick
+set ms [expr {$::stallTick - $t0}]
+check "a readable event mid-handshake on a blocking stack does not hold the event loop for the server ($ms ms)" {$ms < 1500}
+fileevent $s readable {}
+set t0 [clock milliseconds]
+set rc [catch {tacky::core::net::tls::handshake $s} msg opts]
+set ms [expr {[clock milliseconds] - $t0}]
+check "a blocking handshake against a silent server ends at -handshake-wait-ms ($ms ms)" {$rc == 1 && $ms >= 450 && $ms < 1500}
+check "as a TLS error that names the bound" {[lindex [dict get $opts -errorcode] 3] eq "TLS" && [string match {*did not finish within 500 ms*} $msg]}
+check "status says so too" {[string match {*did not finish within 500 ms*} [dict get [tacky::core::net::tls::status $s] error]]}
+check "and the channel below is blocking again" {[fconfigure $s -blocking] == 1}
+close $s
+set s [stall_dial]
+tacky::core::net::tls::import $s -servername localhost -cafile $pem -handshake-wait-ms 400
+set t0 [clock milliseconds]
+set rc [catch {read $s 1} msg]
+set ms [expr {[clock milliseconds] - $t0}]
+check "a blocking read that meets the handshake waits for it at most its bound too ($ms ms)" {$rc == 1 && $ms < 1500 && [string match {*did not finish within 400 ms*} $msg]}
+close $s
+check "-handshake-wait-ms wants milliseconds, 1 to 600000" {[errname {tacky::core::net::tls::import stdin -servername x -handshake-wait-ms soon}] eq "ARG" && [errname {tacky::core::net::tls::socket -handshake-wait-ms 0 localhost $port}] eq "ARG" && [errname {tacky::core::net::tls::socket -handshake-wait-ms 600001 localhost $port}] eq "ARG"}
+close $stallsrv
+
+puts "-- a script below that re-enters the layer"
+# A reflected channel below whose read handler, the first time it runs
+# (inside the layer's raw read of a blocking handshake), does I/O on the TLS
+# channel above it or closes it. In a child tclsh with a deadline: the
+# write and the read used to spin for ever, and the close freed the layer
+# under the read it was called from.
+set reenter_file [file join $tmp reenter.tcl]
+set f [open $reenter_file w]
+puts $f {
+    lassign $argv extdir port pem what
+    lappend auto_path $extdir
+    package require tacky::core
+    set ::sock [socket localhost $port]
+    fconfigure $::sock -blocking 0 -translation binary
+    set ::once 0
+    set ::nested {}
+    proc relay {op chan args} {
+        switch -- $op {
+            initialize { return {initialize finalize watch read write blocking} }
+            finalize { catch {close $::sock} }
+            read {
+                if {!$::once} {
+                    set ::once 1
+                    set ::nested [list [catch $::nestedScript m] $m]
+                }
+                set d [read $::sock [lindex $args 0]]
+                if {$d eq "" && ![eof $::sock]} { return -code error EAGAIN }
+                return $d
+            }
+            write {
+                puts -nonewline $::sock [lindex $args 0]
+                flush $::sock
+                return [string length [lindex $args 0]]
+            }
+        }
+    }
+    set ::r [chan create {read write} relay]
+    tacky::core::net::tls::import $::r -servername localhost -cafile $pem -close-wait-ms 2000
+    fconfigure $::r -translation binary
+    set ::nestedScript [dict get {
+        write {puts -nonewline $::r x; flush $::r}
+        read {read $::r 1}
+        close {close $::r}
+    } $what]
+    set t0 [clock milliseconds]
+    set rc [catch {tacky::core::net::tls::handshake $::r} m]
+    puts [list $::nested $rc $m [expr {[clock milliseconds] - $t0}]]
+    if {$what ne "close"} { catch {close $::r} }
+    exit 0
+}
+close $f
+proc reenter {what} {
+    set ch [open |[list [info nameofexecutable] $::reenter_file $::extdir $::port $::pem $what 2>@1] r]
+    fconfigure $ch -blocking 0
+    set ::reenterOut ""
+    fileevent $ch readable [list apply {{ch} {
+        append ::reenterOut [read $ch]
+        if {[eof $ch]} { set ::reenterDone 1 }
+    }} $ch]
+    set ::reenterDone 0
+    set ok [wait_for {$::reenterDone} 8000]
+    if {!$ok} { catch {exec kill -9 [pid $ch]} }
+    fconfigure $ch -blocking 1
+    set code [catch {close $ch}]
+    if {!$ok} { return hung }
+    if {$code} { return [list crashed $::reenterOut] }
+    return [string trim $::reenterOut]
+}
+set out [reenter write]
+check "a write from a script below, inside the layer's read, is refused (EINVAL), and the handshake goes on: $out" {[string match {*invalid argument*} [lindex $out 0 1]] && [lindex $out 0 0] == 1 && [lrange $out 1 2] eq {0 1}}
+set out [reenter read]
+check "so is a read from there: $out" {[string match {*invalid argument*} [lindex $out 0 1]] && [lindex $out 0 0] == 1 && [lrange $out 1 2] eq {0 1}}
+set out [reenter close]
+check "a close from there frees nothing under the read, and the handshake ends as IO: $out" {[lindex $out 0 0] == 0 && [lindex $out 1] == 1 && [string match {*bad file*} [lindex $out 2]] && [lindex $out 3] < 1500}
+
 puts "-- the http package over tacky::core::net::tls::socket"
 package require http
 http::register https 443 [list tacky::core::net::tls::socket -cafile $pem]

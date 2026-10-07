@@ -496,11 +496,13 @@ DigestCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     return TCL_OK;
 }
 
+#define DIGEST_FILE_CHUNK 65536
+
 static int
 DigestFileCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
     unsigned char out[64];
-    char buf[65536];
+    char *buf;          /* 64 KiB: on the heap, not a host thread's stack */
     Tcl_Channel ch;
     Tcl_Size n;
     tacky_crypto_digest_t *ctx;
@@ -513,9 +515,11 @@ DigestFileCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[]
         Tcl_Close(NULL, ch);
         return fail(interp, TACKYCRYPTO_E_CRYPTO, "digest failed");
     }
-    while ((n = Tcl_Read(ch, buf, sizeof buf)) > 0) {
+    buf = (char *) Tcl_Alloc(DIGEST_FILE_CHUNK);
+    while ((n = Tcl_Read(ch, buf, DIGEST_FILE_CHUNK)) > 0) {
         tacky_crypto_digest_update(ctx, (const uint8_t *) buf, (size_t) n);
     }
+    Tcl_Free(buf);
     if (n < 0) {
         tacky_crypto_digest_free(ctx);
         Tcl_SetObjResult(interp, Tcl_ObjPrintf("reading \"%s\": %s",

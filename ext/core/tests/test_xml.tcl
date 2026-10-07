@@ -93,6 +93,13 @@ for {set i 0} {$i < 40} {incr i} { set shared [list tag x ns urn:x children [lis
 set t0 [clock milliseconds]
 set m [errmsg {tacky::core::xml::write $shared}]
 check "a tree of shared values, 2^40 elements in a few kilobytes, is refused at once, before the core sees it" {$m eq "stanza tree too large" && [clock milliseconds] - $t0 < 2000 && [errname {tacky::core::xml::write $shared}] eq "TCL"}
+set wide {}
+for {set i 0} {$i < 1000} {incr i} { dict set wide a$i v }
+set many [list tag x ns urn:x children [lrepeat 3000 [list tag y ns urn:x attrs $wide]]]
+set t0 [clock milliseconds]
+set m [errmsg {tacky::core::xml::write $many}]
+check "one shared dict of 1000 attributes under 3000 nodes, 3e6 attributes, is refused before anything is allocated" {$m eq "stanza tree too large" && [clock milliseconds] - $t0 < 2000}
+unset wide many
 check "attrs that are not a dict are a Tcl error" {[errname {tacky::core::xml::write {tag x attrs {a}}}] eq "TCL"}
 check "children that are not a list are a Tcl error" {[errname [list tacky::core::xml::write [list tag x children "\{"]]] eq "TCL"}
 
