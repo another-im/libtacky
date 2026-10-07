@@ -3,7 +3,7 @@
  * tackycore extension): tacky-core's parser (tacky_json_*, tacky_core.h)
  * and the writer, which is only quoting and so is done here.
  *
- *   tacky::core::json::parse TEXT        -> value  exactly one JSON value
+ *   tacky::core::json::parse ?-null VALUE? TEXT  -> value  exactly one JSON value
  *   tacky::core::json::string S          -> text   S as a JSON string
  *   tacky::core::json::object ?KEY JSON ...?  -> text   {"KEY":JSON,...}
  *   tacky::core::json::array ?JSON ...?  -> text   [JSON,...]
@@ -16,6 +16,11 @@
  * escape (JSON.stringify's, for a string cut inside a pair) reads as U+FFFD.
  * Nesting past 128 levels and a number too large for a double are refused,
  * as anything that is not one JSON value with whitespace around it.
+ * With -null, every JSON null reads as VALUE instead of the word, so a
+ * caller that must tell null from the string "null" (the wire's dispatch,
+ * where null means "not given") passes a VALUE no JSON string can give:
+ * a lone surrogate, since one in a string's escape reads as U+FFFD and the
+ * text itself must be UTF-8. Without it null is the word, as json2dict had it.
  *
  * The writers replace tcllib's json::write with `indented` and `aligned`
  * off: string quotes S, escaping the quote, the backslash and the controls
@@ -67,14 +72,15 @@ json_str(tacky_str_t s)
     return Tcl_DStringToObj(&ds);
 }
 
-/* A node as a Tcl value, json2dict's way. The core bounds the depth. */
+/* A node as a Tcl value, json2dict's way, a null as NUL when that is not
+ * NULL. The core bounds the depth. */
 static Tcl_Obj *
-json_value(const tacky_json_node_t *n)
+json_value(const tacky_json_node_t *n, Tcl_Obj *nul)
 {
     Tcl_Obj *o;
     size_t i;
     switch (n->kind) {
-    case TACKY_JSON_NULL:   return Tcl_NewStringObj("null", 4);
+    case TACKY_JSON_NULL:   return nul ? nul : Tcl_NewStringObj("null", 4);
     case TACKY_JSON_FALSE:  return Tcl_NewStringObj("false", 5);
     case TACKY_JSON_TRUE:   return Tcl_NewStringObj("true", 4);
     case TACKY_JSON_NUMBER:
@@ -82,34 +88,39 @@ json_value(const tacky_json_node_t *n)
     case TACKY_JSON_ARRAY:
         o = Tcl_NewListObj(0, NULL);
         for (i = 0; i < n->n_children; i++) {
-            Tcl_ListObjAppendElement(NULL, o, json_value(&n->children[i]));
+            Tcl_ListObjAppendElement(NULL, o, json_value(&n->children[i], nul));
         }
         return o;
     default:
         o = Tcl_NewDictObj();
         for (i = 0; i < n->n_children; i++) {
-            Tcl_DictObjPut(NULL, o, json_str(n->children[i].key), json_value(&n->children[i]));
+            Tcl_DictObjPut(NULL, o, json_str(n->children[i].key), json_value(&n->children[i], nul));
         }
         return o;
     }
 }
 
-/* tacky::core::json::parse TEXT -> value */
+/* tacky::core::json::parse ?-null VALUE? TEXT -> value */
 static int
 JsonParseCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
     tacky_json_doc_t *doc = NULL;
     const tacky_json_node_t *root;
+    Tcl_Obj *nul = NULL;
     const char *text;
     Tcl_Size textLen;
     int rc;
     (void) cd;
-    if (objc != 2) return atcl_wrong_args(interp, 1, objv, "json");
-    text = Tcl_GetStringFromObj(objv[1], &textLen);
+    if (objc == 4 && strcmp(Tcl_GetString(objv[1]), "-null") == 0) {
+        nul = objv[2];
+    } else if (objc != 2) {
+        return atcl_wrong_args(interp, 1, objv, "?-null value? json");
+    }
+    text = Tcl_GetStringFromObj(objv[objc - 1], &textLen);
     rc = tacky_json_parse((const uint8_t *) text, (size_t) textLen, &doc);
     if (rc != TACKY_STREAM_OK) return json_fail(interp, rc);
     root = tacky_json_root(doc);
-    Tcl_SetObjResult(interp, json_value(root));
+    Tcl_SetObjResult(interp, json_value(root, nul));
     tacky_json_free(doc);
     return TCL_OK;
 }

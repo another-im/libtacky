@@ -46,6 +46,16 @@ check "an object is a dict" {[P {{"a":1,"b":"x"}}] eq {a 1 b x}}
 check "an array is a list" {[P {[1,"two",[3]]}] eq {1 two 3}}
 check "nested" {[dict get [P {{"a":{"b":[{"c":true}]}}}] a b] eq {{c true}}}
 check "the words stay words" {[P {[true,false,null]}] eq {true false null}}
+
+puts "-- parse -null"
+set N \uDFFF
+check "-null: a null is VALUE, at any depth" {[tacky::core::json::parse -null $N {[null,{"a":null,"b":[null]}]}] eq [list $N [list a $N b [list $N]]]}
+check "-null: the string \"null\" stays the word" {[tacky::core::json::parse -null $N {{"p":"null","q":null}}] eq [list p null q $N]}
+check "-null: a null at the top" {[tacky::core::json::parse -null $N null] eq $N}
+check "-null: no JSON string gives a lone surrogate" {[tacky::core::json::parse -null $N {"\udfff"}] eq "�"}
+check "-null: the default is the word" {[tacky::core::json::parse null] eq "null"}
+check "-null without TEXT" {[string match {wrong # args*} [errmsg {tacky::core::json::parse -null x}]]}
+check "an option other than -null" {[string match {wrong # args*} [errmsg {tacky::core::json::parse -nul x null}]]}
 check "empties" {[P {{}}] eq "" && [P {[]}] eq "" && [P {""}] eq "" && [P {{"":""}}] eq [list {} {}]}
 check "a scalar at the top" {[P { 42 }] eq 42 && [P {"s"}] eq "s"}
 check "members keep their order" {[dict keys [P {{"z":1,"a":2,"m":3}}]] eq {z a m}}
