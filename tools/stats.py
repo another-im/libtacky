@@ -227,82 +227,39 @@ def file_counts(root):
 # tacky-omemo/tests/, a Rust #[cfg(test)] module. The component cell
 # is also the key the last coverage figures are read back by (readme()).
 COMPONENTS = [
-    # Before `tacky/xmpp/client`: the first matching prefix wins.
-    ('`tacky/xmpp/session`', 'Tcl 9',
-     'the XMPP session over the stream core: SASL2, Bind 2, FAST, SCRAM, stream management, CSI, '
-     'liveness and reconnects, the XML console',
-     ('tacky/xmpp/session/',)),
-    ('`tacky/xmpp/client`', 'Tcl 9',
-     'the client: accounts, roster, messages, MUC, OMEMO, calls, files; one module per area '
-     '(tacky/xmpp/modules, which the component loads too)',
-     ('tacky/xmpp/client/', 'tacky/xmpp/modules/')),
-    ('`tacky/wire`', 'Tcl',
-     "the wire: dispatch through the schema's allow-list, replies, events",
-     ('tacky/wire/',)),
-    ('`tacky/storage`, `ext/sqlite3`', 'Tcl, C',
-     'the store: SQLCipher through the `sqlite3` package',
-     ('tacky/storage/', 'ext/sqlite3/')),
-    ('`tacky/https`', 'Tcl',
-     "HTTP/1.1 over libtacky's TLS channel",
-     ('tacky/https/',)),
-    ('`tacky/xmpp/component`', 'Tcl',
-     'the XEP-0114 component host: a handle over one `tacky::xmpp::session`, the iq router and addressing '
-     'rule, and the XEP-0030 and XEP-0050 responders, with no client loaded',
-     ('tacky/xmpp/component/',)),
-    ('`tacky/xmpp`, `tests/driver`', 'Tcl',
-     'JIDs (RFC 7622) and the stanza node, and taco driven in process for the test suites and the Tk example',
-     ('tacky/xmpp/', 'tests/driver/')),
-    # Before the `ext/` catch-all below: the first matching prefix wins.
-    ('`ext/crypto`, `tacky-crypto`', 'C, Rust',
-     "the crypto the store and the `tacky::crypto` package run on: SHA-1/2/3, HMAC, HKDF, PBKDF2, "
-     "AES (CBC, CTR, GCM) and X25519 over the RustCrypto crates with a C ABI, and the Tcl binding "
-     "(the push envelope, boxes, AEAD, hashcash, digests, HMAC, PBKDF2); the SQLCipher provider "
-     "(`sqlcipher/sqlcipher_tacky.c`) counts here too, by path",
-     ('ext/crypto/', 'tacky-crypto/')),
-    ('`ext/media`', 'C, Tcl',
-     "the native media backends' Tcl 9 binding: `tacky::media::rtc` over tacky-media's C ABI "
-     "(`tacky_media.h`, either implementation, linked or loaded by path), and the Tk viewer "
-     "of a frame stream `tacky::media::view`",
-     ('ext/media/',)),
-    ('`tacky/media`', 'Tcl',
-     'the `tacky::media` contract calls run on, and its backends: the native adapter over '
-     '`ext/media` (`webrtc` or `datachannel`, one per build), `host` and `remote`',
-     ('tacky/media/',)),
-    ('`ext/core`, `ext/keyring`, `ext/omemo`', 'C, Tcl',
-     'the Tcl bindings of tacky-core (the stream, the XML fragments, the TLS channel), tacky-keyring '
-     'and tacky-omemo, and the header and fault shim they share',
-     # after ext/sqlite3, ext/crypto and ext/media above: ext/common.h and the three
-     # bindings left under ext/ (the fault shim they share is attributed by
-     # path below: it moved out to tests/c/fault_shim.c)
-     ('ext/', 'tacky/keyring/')),
+    # In the order the table lists them (the user's, 2026-10-07): embed/,
+    # ext/, the crates, then the whole Tcl tree. Nothing else is counted.
+    ('`embed/`', 'C, Tcl',
+     '`tacky.h`: the three functions a host links against, the daemons `tackyd-json` (the wire on '
+     'stdin/stdout) and `tackyd` (a Tcl program, or one appended to it), the image builder '
+     '`tclimage.tcl`, and the browser host\'s event notifier (`tclemnotify.c`)',
+     ('embed/',)),
+    ('`ext/`', 'C, Tcl',
+     'the Tcl 9 bindings: `tacky::core` (the stream, XML, JSON, the TLS channel), `tacky::crypto`, '
+     'the keyring, `tacky::omemo`, `tacky::media::rtc` and its viewer, and the `sqlite3` package '
+     'over SQLCipher with its tacky-crypto provider',
+     ('ext/',)),
     ('`tacky-core`', 'Rust',
      'the stream core: SRV and host-meta, TCP, STARTTLS, direct TLS and WebSocket over rustls, the '
-     'certificate verdicts, the bounded XML stream; sans-io TLS and the C ABI',
+     'certificate verdicts, the bounded XML stream, the JSON view; sans-io TLS and the C ABI',
      ('tacky-core/',)),
-    ('`tacky-keyring`', 'Rust',
-     'the key vault: Argon2id, XChaCha20-Poly1305',
-     ('tacky-keyring/',)),
+    ('`tacky-crypto`', 'Rust',
+     'SHA-1/2/3, HMAC, HKDF, PBKDF2, AES (CBC, CTR, GCM) and X25519 over the RustCrypto crates, '
+     'with a C ABI',
+     ('tacky-crypto/',)),
+    ('`tacky-media`', 'C, C++',
+     'libtackymedia: the media C API over libdatachannel with the rtc-ma audio and rtc-mv video '
+     'engines, or over libwebrtc',
+     ('tacky-media/include/', 'tacky-media/src/', 'tacky-media/tests/', 'tacky-media/rtc-ma/',
+      'tacky-media/rtc-mv/', 'tacky-media/webrtc/')),
     ('`tacky-omemo`', 'Rust',
-     'the OMEMO ratchet: X3DH, the Double Ratchet, XEdDSA, the wire framing and payload cipher of OMEMO 0.3, with a C ABI',
+     'the OMEMO ratchet: X3DH, the Double Ratchet, XEdDSA, the wire framing and payload cipher of '
+     'OMEMO 0.3, with a C ABI',
      ('tacky-omemo/',)),
-    # tacky-media's parts; its build files (Makefile, webrtc.mk, the
-    # CMake projects, docker/, tools/) are everything else's.
-    ('`tacky-media/include`, `src`', 'C',
-     "libtackymedia: the media library's C API (`tacky_media.h`) over libdatachannel, rtc-ma "
-     'and rtc-mv; its tests hold both implementations to the header',
-     ('tacky-media/include/', 'tacky-media/src/', 'tacky-media/tests/')),
-    ('`tacky-media/rtc-ma`', 'C',
-     'the audio engine: miniaudio devices, Opus, the jitter buffer, RTP',
-     ('tacky-media/rtc-ma/',)),
-    ('`tacky-media/rtc-mv`', 'C',
-     'the video engine: V4L2 and test cameras, VP8 over libvpx, RTP, frame streams',
-     ('tacky-media/rtc-mv/',)),
-    ('`tacky-media/webrtc`', 'C++, C',
-     'libtackymedia_webrtc: the same C API over libwebrtc, with its frame stream writer',
-     ('tacky-media/webrtc/',)),
-    ('`embed/`', 'C, Tcl',
-     '`tacky.h`: the three functions a host links against, the daemon `tackyd.c` that hosts them on stdin/stdout, the image builder `tclimage.tcl`, and the browser host\'s event notifier (`tclemnotify.c`, compiled into the wasm binary)',
-     ('embed/',)),
+    ('`tacky/`', 'Tcl 9',
+     'the Tcl tree: the XMPP session, the client and the component over the shared XEP modules, '
+     'the wire, the store, HTTPS, media and the keyring layer',
+     ('tacky/',)),
 ]
 # Whatever no component claims: examples/, tools/, the build files,
 # and tests/'s runner (run.tcl, cov.tcl), build check and
@@ -316,19 +273,9 @@ REST = ('everything else', 'Tcl, Python, sh, make, CMake',
 # name says it is about another component; tests/integration/ drives
 # the client against a real server.
 TEST_RULES = [
-    (r'^tests/client/test_wire', '`tacky/wire`'),
-    (r'^tests/client/(test_session_|session_rig|session_auth_rig|mock_stream)', '`tacky/xmpp/session`'),
-    (r'^tests/(client|tcl)/test_storage_package', '`tacky/storage`, `ext/sqlite3`'),
-    (r'^tests/client/test_https', '`tacky/https`'),
-    (r'^tests/client/(test_media_|media_conformance|mock_media|mock_rtc)', '`tacky/media`'),
-    (r'^tests/client/test_(jid|xmppnode|driver_init)\.tcl$|^tests/tcl/test_driver\.tcl$',
-     '`tacky/xmpp`, `tests/driver`'),
-    (r'^tests/tcl/test_profile_lock\.tcl$', '`ext/core`, `ext/keyring`, `ext/omemo`'),
-    (r'^tests/c/fault_shim\.c$', '`ext/core`, `ext/keyring`, `ext/omemo`'),
-    (r'^tests/embed_host\.c$', '`embed/`'),
-    (r'^tests/emnotify/', '`embed/`'),
-    (r'^tests/(client|integration)/test_component', '`tacky/xmpp/component`'),
-    (r'^tests/(client|integration|tcl)/', '`tacky/xmpp/client`'),
+    (r'^tests/c/fault_shim\.c$', '`ext/`'),
+    (r'^tests/(embed_host\.c|emnotify/)', '`embed/`'),
+    (r'^tests/(client|integration|tcl|driver)/', '`tacky/`'),
 ]
 
 
@@ -371,11 +318,7 @@ def count_components(root):
 # then ext/, then the rest, each group by its first path. COMPONENTS itself
 # stays in matching order (the ext/ catch-all after the specific ext/ rows).
 def display_order(components):
-    def key(c):
-        first = c[3][0] if c[3] else '~'
-        group = 0 if first.startswith('tacky/') else 1 if first.startswith('ext/') else 2
-        return (group, first)
-    return sorted(components, key=key)
+    return list(components)
 
 
 TOTAL_LANGS = ('Tcl', 'C/C++', 'Rust')
@@ -468,7 +411,7 @@ def architecture(root, cells, run):
     out = list(ARCH_HEAD)
     code = tests = 0
     langs = {}
-    for name, lang, what, _ in display_order(COMPONENTS) + [REST + ((),)]:
+    for name, lang, what, _ in display_order(COMPONENTS):
         r = rows[name]
         if name != REST[0]:
             # The total is the components': the build files, tools and
@@ -480,16 +423,16 @@ def architecture(root, cells, run):
         out.append('| %s | %s | %s | %s | %s | %s |' % (
             name, lang, what, format(r['code'], ','), format(r['tests'], ','), cells.get(name, '--')))
     split = ' · '.join('%s %s' % (l, format(langs[l], ',')) for l in TOTAL_LANGS if langs.get(l))
-    out.append('| **total** (without *everything else*) | %s | | **%s** | **%s** | %s |' % (
+    out.append('| **total** | %s | | **%s** | **%s** | %s |' % (
         split, format(code, ','), format(tests, ','), cells.get('**total**', '--')))
     out += ['',
             '*code*: lines of code, without blank lines, comments and generated files; '
-            'the total counts the components alone, by language in its second column, '
-            'and leaves the *everything else* row out. '
+            'only these components are counted (the build files, tools and examples are not), '
+            'the total by language in its second column. '
             '*tests*: the lines of test code that exercise the component '
             '(tools/stats.py\'s `COMPONENTS` and `TEST_RULES` say which go where). '
             'The total and the summary count the library alone, its Tcl, C, C++ and Rust '
-            'and their tests; the *everything else* row is shown but not counted. '
+            'and their tests. '
             '*coverage*: Tcl the procedures of tacky/ some suite called, Rust and C the lines run'
             + (', from the `make coverage-all` run %s.' % run if run else ' (%s).' % NO_RUN)]
     return '\n'.join(out) + '\n', code, tests, integration
