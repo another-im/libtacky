@@ -426,7 +426,10 @@ void tacky_stream_release(tacky_stream_t *s);
  * namespace ("jabber:client" when absent). On a WebSocket it is written as
  * <open/>. A header with xmlns "jabber:component:accept" (XEP-0114) maps
  * that namespace to and from "jabber:client" in every element after it, so
- * the host speaks one namespace either way. Before OPEN is
+ * the host speaks one namespace either way: the stanza and each descendant
+ * in the stream's namespace, down to the first element in another one,
+ * under which nothing is mapped (a "jabber:client" message forwarded
+ * inside "urn:xmpp:forward:0" crosses as it is, both ways). Before OPEN is
  * TACKY_STREAM_E_STATE. When the link says `opened` (the core opened the
  * stream in the clear), the host's first open is already the restart.
  * A restart is exact only when open is called before the next

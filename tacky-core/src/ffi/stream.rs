@@ -15,7 +15,8 @@
 //! declared `jabber:component:accept`, inbound elements are converted with
 //! [`crate::view::NsMap::COMPONENT_IN`] and outbound ones with
 //! [`crate::view::NsMap::COMPONENT_OUT`],
-//! so the host speaks `jabber:client` either way.
+//! so the host speaks `jabber:client` either way; a payload under an element
+//! in another namespace (a forwarded message) is left as it is.
 
 #![allow(non_camel_case_types)]
 

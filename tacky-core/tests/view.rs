@@ -308,8 +308,8 @@ fn both_helpers_refuse_nulls_and_bad_text() {
 
 #[test]
 fn a_component_stream_maps_its_namespace_both_ways() {
-    // Inbound, jabber:component:accept at every depth reaches the host as
-    // jabber:client; other namespaces pass as they are.
+    // Inbound, jabber:component:accept, the stanza's and what inherits it,
+    // reaches the host as jabber:client; other namespaces pass as they are.
     let el: Element = "<message xmlns='jabber:component:accept' to='a@b'><body>hi</body><x xmlns='urn:x'/></message>"
         .parse()
         .unwrap();
@@ -329,4 +329,43 @@ fn a_component_stream_maps_its_namespace_both_ways() {
     assert!(el.get_child("show", "jabber:component:accept").is_some());
     // A client stream maps nothing.
     assert_eq!(NsMap::for_stream("jabber:client", true), None);
+}
+
+/// The mapping is the stream's default namespace, so it covers the run of
+/// elements that inherit it from the root down, and stops at the first
+/// element in another namespace: a forwarded `<message/>` (XEP-0297, and
+/// carbons, MAM and MUC history over it) must be `jabber:client` on the
+/// wire whoever forwards it, and a component's payload nested that way is
+/// left alone both ways.
+#[test]
+fn component_mapping_leaves_forwarded_payloads() {
+    let out = NsMap::for_stream("jabber:component:accept", false);
+    let host = OwnedNode::new("message", "jabber:client").attr("to", "a@b").child(OwnedNode::new("body", "").text("outer")).child(
+        OwnedNode::new("forwarded", "urn:xmpp:forward:0").child(
+            OwnedNode::new("message", "jabber:client")
+                .attr("from", "c@d")
+                .child(OwnedNode::new("body", "").text("inner")),
+        ),
+    );
+    let el = unsafe { element_from_view(host.view().root(), "jabber:client", out) }.unwrap();
+    assert_eq!(el.ns(), "jabber:component:accept");
+    assert!(el.get_child("body", "jabber:component:accept").is_some(), "{}", String::from(&el));
+    let fwd = el.get_child("forwarded", "urn:xmpp:forward:0").unwrap();
+    let inner = fwd.get_child("message", "jabber:client").unwrap_or_else(|| panic!("{}", String::from(&el)));
+    assert!(inner.get_child("body", "jabber:client").is_some(), "{}", String::from(&el));
+
+    // Inbound, the same shape from the server keeps its jabber:client
+    // payload, and a component-namespace element under a foreign parent is
+    // the payload's own business.
+    let inbound = NsMap::for_stream("jabber:component:accept", true);
+    let wire: Element = "<message xmlns='jabber:component:accept'><body>outer</body>\
+        <forwarded xmlns='urn:xmpp:forward:0'><message xmlns='jabber:component:accept'><body>inner</body></message></forwarded>\
+        </message>"
+        .parse()
+        .unwrap();
+    let v = View::from_element(&wire, inbound).unwrap();
+    let n = unsafe { OwnedNode::from_view(v.root()) };
+    assert_eq!((n.ns.as_str(), n.children[0].ns.as_str()), ("jabber:client", "jabber:client"));
+    let inner = &n.children[1].children[0];
+    assert_eq!((inner.ns.as_str(), inner.children[0].ns.as_str()), ("jabber:component:accept", "jabber:component:accept"));
 }
