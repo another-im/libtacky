@@ -215,18 +215,20 @@ EXT_STATIC_LIBS := $(EXT_STATIC_DIR)/libsqlite3tcl.a $(EXT_STATIC_DIR)/libtackyk
 # compiled with no implementation linked in (-DTACKYMEDIA_NO_LINKED), which
 # needs nothing but libdl and opens libtackymedia_webrtc.so by path, beside
 # the executable where the packages put it (the webrtc backend's loader,
-# lib/taco/modules/media.tcl); embed/extensions.h lists it, so embed/tacky.c calls its Init. Any
-# other build compiles them with -DTACKY_WITHOUT_AV, as iOS's always were:
+# lib/taco/modules/media.tcl); embed/extensions.h lists it, so embed/tacky.c
+# calls its Init. Its archive is libtackymedia_ext.a, not libtackymedia.a,
+# which is the C library's own name in the tacky-media stage. Any other
+# build compiles the shim with -DTACKY_WITHOUT_AV, as iOS's always were:
 # a datachannel build's binding links libtackymedia and libdatachannel,
 # shared, so a bundled host on that backend loads the shared extension, and
 # `package require tackymedia::rtc` in the image finds it when the host puts
 # it on auto_path, or nothing, and the backend says it is not in the build.
 ifneq ($(MEDIA_WEBRTC),)
-$(EXT_STATIC_DIR)/libtackymedia.a: $(EXT_SRC)/tackymedia/tackymedia.c $(EXT_COMMON)/another_tcl.h $(TCLSH)
+$(EXT_STATIC_DIR)/libtackymedia_ext.a: $(EXT_SRC)/tackymedia/tackymedia.c $(EXT_COMMON)/another_tcl.h $(TCLSH)
 	mkdir -p $(@D)
 	$(CC) $(EXT_CFLAGS) -DTACKYMEDIA_NO_LINKED -I$(TACKY_MEDIA_DIR)/include -c -o $(@D)/tackymedia.o $<
 	rm -f $@ && $(AR) rcs $@ $(@D)/tackymedia.o
-EXT_STATIC_LIBS += $(EXT_STATIC_DIR)/libtackymedia.a
+EXT_STATIC_LIBS += $(EXT_STATIC_DIR)/libtackymedia_ext.a
 else
 EMBED_CFLAGS += -DTACKY_WITHOUT_AV
 endif

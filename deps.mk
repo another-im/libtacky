@@ -1253,15 +1253,12 @@ check-headers: check-cbindgen
 ##   tcl.h or tk.h or names a Tcl_ or Tk_ identifier, and no Rust, C or TOML
 ##   source names a path under ext/ or lib/, comments included (a README may
 ##   point to the bindings). What is Tcl lives in ext/ and lib/. The
-##   submodules (.gitmodules) are other repositories, under their own rules.
-##   Left out until they leave native/: native/tacky-media/webrtc, because the
-##   webrtc wrapper is being moved to the another-rtc repository (the
-##   exclusion goes with it), and native/tacky-omemo/tcl, the Tcl binding of
-##   the C OMEMO library the Rust ratchet replaces (it goes with the library).
-NATIVE_NEUTRAL_EXCLUDE := native/tacky-media/webrtc native/tacky-omemo/tcl
+##   submodules (.gitmodules) are other repositories, under their own rules;
+##   nothing else is left out (native/tacky-media/webrtc has no Tcl since the
+##   media merge, and native/tacky-omemo went with the ratchet).
 check-native-neutral:
 	@cd $(TACKY_DIR) && \
-	 prune=$$(for d in $(NATIVE_NEUTRAL_EXCLUDE) $$(sed -n 's/^[[:space:]]*path = //p' .gitmodules); do \
+	 prune=$$(for d in $$(sed -n 's/^[[:space:]]*path = //p' .gitmodules); do \
 	          printf -- '-path %s -prune -o ' "$$d"; done); \
 	 files=$$(find native $$prune -type f -print); \
 	 hits=$$( { printf '%s\n' $$files | xargs -r grep -InE '#[[:space:]]*include[[:space:]]*[<"]([^>"]*/)?(tcl|tk)\.h[>"]|\b(Tcl|Tk)_[A-Za-z]'; \

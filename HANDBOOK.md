@@ -2603,7 +2603,7 @@ build tree under `_build/<platform>/`:
 | `make docker-windows` | `dist/libtacky-win.a` (MinGW-w64) and `dist/libtackymedia_webrtc-win.dll` | the Windows image, `docker/windows.Dockerfile` |
 | `make webrtc-android` | `dist/libtackymedia_webrtc-android.so` and `dist/webrtc-android.jar` | an image with the NDK (a client's) |
 | `make webrtc-macos` | `dist/libtackymedia_webrtc.dylib` | a Mac with Xcode |
-| `make wasm` | `dist/wasm/`: Tcl, the packages, the OMEMO ratchet, libcrypto, the Rust core and tacky-crypto for `wasm32-unknown-emscripten`, which anotherim-js's worker links | the Linux image |
+| `make wasm` | `dist/wasm/`: Tcl, the packages, the OMEMO ratchet, the Rust core and tacky-crypto for `wasm32-unknown-emscripten`, which anotherim-js's worker links | the Linux image |
 | `make -f platforms/android.mk libtacky-android` | the Android arm64 archive | an image with the NDK (a client's) |
 | `make -f platforms/ios.mk libtacky-ios` | `dist/ios/AnotherTacky.xcframework` | a Mac with Xcode |
 | `make host-web`, `make host-swift` | everything one client builds against, then `gen-api` into that client's checkout beside this one | as above |

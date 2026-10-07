@@ -24,10 +24,6 @@
 #                                   (tclemnotify)
 #   WASM_OUT/lib/libtacky_ratchet.a the OMEMO ratchet (tacky-ratchet with
 #                                   tacky-crypto), -C panic=abort, WASM_PROFILE
-#   WASM_OUT/lib/libcrypto.a        LibreSSL's libcrypto (deps.mk's tarball);
-#                                   nothing in the archive calls it since
-#                                   tacky-omemo went, kept for the link lines
-#                                   that still name it
 #   WASM_OUT/lib/libtacky_crypto.a  tacky-crypto, what tclcrypto calls,
 #                                   -C panic=abort, WASM_PROFILE
 #   WASM_OUT/lib/libtacky_core.a    tacky-core with the session's browser
@@ -166,7 +162,7 @@ PKG_OBJS := $(OBJ)/tackykeyring.o $(OBJ)/tackyxml.o $(OBJ)/tackycore.o $(OBJ)/ta
             $(OBJ)/tclemnotify.o
 
 OUT_LIBS := $(WASM_OUT)/lib/libtcl9.0.a $(WASM_OUT)/lib/libtacky-wasm.a $(WASM_OUT)/lib/libtacky_ratchet.a \
-            $(WASM_OUT)/lib/libcrypto.a $(WASM_OUT)/lib/libtacky_core.a $(WASM_OUT)/lib/libtacky_crypto.a
+            $(WASM_OUT)/lib/libtacky_core.a $(WASM_OUT)/lib/libtacky_crypto.a
 OUT_HDRS := $(WASM_OUT)/include/.stamp
 OUT_FS   := $(WASM_OUT)/fs/.stamp
 STAGED_SRCS := $(shell find $(TACKY_DIR)/lib -type f 2>/dev/null)
@@ -203,7 +199,7 @@ endif
 help:
 	@echo "platforms/wasm.mk - the backend for wasm32-unknown-emscripten, into $(WASM_OUT)"
 	@echo
-	@echo "  wasm            lib/ (Tcl, our packages, the ratchet, libcrypto, the Rust core, tacky-crypto),"
+	@echo "  wasm            lib/ (Tcl, our packages, the ratchet, the Rust core, tacky-crypto),"
 	@echo "                  include/, fs/ (the preloaded tree) and VERSION"
 	@echo "  wasm-sources    only fetch the source tarballs (through the backend's make)"
 	@echo "  wasm-toolchain  say what is missing: emcc, a Rust with the $(RUST_TGT) std"
@@ -367,9 +363,6 @@ $(WASM_OUT)/lib/libtcl9.0.a: $(TCL_LIB)
 	mkdir -p $(@D)
 	cp -f $< $@
 $(WASM_OUT)/lib/libtacky_ratchet.a: $(RATCHET_A)
-	mkdir -p $(@D)
-	cp -f $< $@
-$(WASM_OUT)/lib/libcrypto.a: $(SSL_LIB)
 	mkdir -p $(@D)
 	cp -f $< $@
 $(WASM_OUT)/lib/libtacky_core.a: $(RUST_A)
