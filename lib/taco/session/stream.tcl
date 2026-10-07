@@ -103,11 +103,13 @@ proc ::tacky::session::stream::Drop {S polite} {
         return
     }
     Set $S dying [linsert [Get $S dying] end $h]
-    after $DYING_MS [list ::tacky::session::stream::Bury $S $h]
+    # The timer is kept so destroy can cancel it with the handle.
+    Dset $S bury $h [after $DYING_MS [list ::tacky::session::stream::Bury $S $h]]
 }
 
 proc ::tacky::session::stream::Bury {S h} {
     if {![Exists $S]} return
+    dict unset ::tacky::session::State($S) bury $h
     set dying [Get $S dying]
     set i [lsearch -exact $dying $h]
     if {$i < 0} return

@@ -411,6 +411,16 @@ test stream-seam-errors {an unknown handle is BAD_HANDLE; connect before configu
     set out
 } -result {BAD_HANDLE ERROR {node has no tag} ARG 1 ARG ARG}
 
+test stream-destroy-cancels-the-wait-for-a-dropped-stream {a stream given up politely is waited for, and destroy right after leaves no timer naming the session: the handle and the wait for it go together} -body {
+    set S [rig::new]
+    rig::connect
+    tacky::session::close $S
+    set waiting [llength [lsearch -all -glob [lmap a [after info] {after info $a}] *Bury*$S*]]
+    tacky::session::destroy $S
+    set left [lsearch -all -inline -glob [lmap a [after info] {lindex [after info $a] 0}] "*$S *"]
+    list [expr {$waiting > 0}] $left
+} -result {1 {}}
+
 test stream-r10-the-bound-jid-any-case {the bound JID is compared with user@domain in lower case: one in other case is the account, another account is an auth error never retried} -body {
     set S [rig::new -autoreconnect 1]
     set ::rig::Server(jid) ME@Example.TEST/desk

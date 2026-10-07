@@ -118,7 +118,7 @@ proc ::tacky::session::open {args} {
         state disconnected events {} evhead 0 deliver "" \
         pending {} opseq 0 attempt 0 last_error "" \
         conn 0 opened 0 ready 0 resumed 0 framed 0 \
-        dialled "" redirect "" redirects 0 relink 0 bound_jid "" dying {}]
+        dialled "" redirect "" redirects 0 relink 0 bound_jid "" dying {} bury {}]
     sm::Init $S
     liveness::Init $S
     console::Init $S
@@ -389,6 +389,7 @@ proc ::tacky::session::destroy {S} {
     Check $S
     session::Abandon $S
     foreach h [Get $S dying] { catch {tacky::stream destroy $h} }
+    dict for {h id} [Get $S bury] { after cancel $id }
     liveness::Cancel $S
     set d [Get $S deliver]
     if {$d ne ""} { after cancel $d }
