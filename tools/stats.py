@@ -318,7 +318,7 @@ TEST_RULES = [
     (r'^tests/client/test_wire', '`lib/wire`'),
     (r'^tests/client/(test_session_|session_rig|session_auth_rig|mock_stream)', '`lib/xmpp/session`'),
     (r'^tests/(client|tcl)/test_storage_package', '`lib/storage`, `ext/sqlite3`'),
-    (r'^tests/client/test_https_request', '`lib/https`'),
+    (r'^tests/client/test_https', '`lib/https`'),
     (r'^tests/client/(test_media_|media_conformance|mock_media|mock_rtc)', '`lib/media`'),
     (r'^tests/client/test_(jid|xmppnode|driver_init)\.tcl$|^tests/tcl/test_driver\.tcl$',
      '`lib/xmpp`, `tests/driver`'),

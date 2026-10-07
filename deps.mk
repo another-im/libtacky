@@ -317,8 +317,8 @@ tacky-crypto: $(TACKY_CRYPTO_A)
 $(TACKY_CRYPTO_A): $(wildcard $(TACKY_CRYPTO_DIR)/src/*.rs) $(TACKY_CRYPTO_DIR)/Cargo.toml $(TACKY_CRYPTO_DIR)/Cargo.lock
 	$(CARGO) build $(TACKY_CRYPTO_CARGO) --release --lib
 
-## tls-test-server: the HTTPS peer of the tackytls and tacky::https::request suites (the
-##   latter is tests/client/test_https_request.tcl, lib/https's)
+## tls-test-server: the HTTPS peer of the tackytls and tacky::https suites (the
+##   latter is tests/client/test_https.tcl, lib/https's)
 ##   (tacky-core/examples/tls_test_server.rs) -> $(TLS_TEST_SERVER). Run as
 ##   `tls-test-server --cert PEM`: it writes its certificate to PEM, prints
 ##   `port N`, and exits when its stdin ends.

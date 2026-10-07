@@ -18,7 +18,7 @@ is dropped there: if it does not build from source it is not reproducible.
 
 `tacky::xmpp::client` requires `sqlite3`, `tackykeyring`, `tackycore`, `tackyxml`,
 `tackyomemo` and `tackycrypto` at load time (lib/storage/storage.tcl; the
-client's storage.tcl, connection.tcl, omemo.tcl, transfer.tcl, push.tcl), and `tacky::https::request` (Tcl,
+client's storage.tcl, connection.tcl, omemo.tcl, transfer.tcl, push.tcl), and `tacky::https` (Tcl,
 lib/https) loads `tackytls` at its first https request
 (`tackycore`, `tackyxml` and `tackytls` are one shared object, so the
 first of them to be required provides the other two); `tackymedia::rtc`

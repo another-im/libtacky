@@ -59,9 +59,11 @@ tacky-xmpp, did this until 2026-10-07). Everything above the session
 data key sealed in the keyring (`<store>.keys`, Argon2id) unlocks them.
 Acks to the server are released only after a stanza is stored.
 
-**HTTP.** Every HTTP exchange is Tacky's: lib/https (HTTP/1.1 in Tcl)
-over tacky::tls (rustls, the connection's roots and the user's anchor).
-Tacky's own transfers (file.tcl, the directory) use it through the
+**HTTP.** Every HTTP exchange is Tacky's: lib/https (`tacky::https`,
+HTTP/1.1 in Tcl) over tacky::tls (rustls, the connection's roots and the
+user's anchor), which sends plain http only to this machine and never
+follows https down to http. A Tcl program calls its one-call verbs
+(`tacky::https::get`, `post`, `put`, `cancel ID`). Tacky's own transfers (file.tcl, the directory) use it through the
 transfer object's `builtin` backend, and a host makes its own through the
 `http` module: `http upload` (a file or bytes, PUT or POST), `http
 download` (to a file or into the answer, with a size cap), `http request`
@@ -289,9 +291,10 @@ the package `xmpp` is `tacky::xmpp`; tests/taco/ and tests/taco_integration/
 are tests/client/ and tests/integration/. lib/xmpp/pkgIndex.tcl registers
 `tacky::xmpp` and its three subpackages, since pkgUnknown looks only one
 level below lib/. lib/http/client.tcl (`tacky::http`, `::tacky::http::*`,
-handles httpN) is lib/https/request.tcl (`tacky::https::request`,
-`::tacky::https::request::*`, handles httpsN), its suite
-tests/client/test_https_request.tcl. The package `tackywire`
+handles httpN) is lib/https (`tacky::https`: https.tcl sourcing client.tcl,
+the engine; `::tacky::https::*`, handles httpsN; plus the one-call verbs
+get, post, put and cancel by id over one shared handle), its suite
+tests/client/test_https.tcl. The package `tackywire`
 (lib/wire/tackywire.tcl) is `tacky::wire` (lib/wire/wire.tcl); `tackymedia`
 and `tackymedia::native`, `::host` and `::remote` are `tacky::media` and
 `tacky::media::native`, `::host` and `::remote` (the files keep their

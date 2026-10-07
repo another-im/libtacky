@@ -356,7 +356,7 @@ snit::type taco_type {
     # -client-name (account oauth_begin); libtacky's own page when empty.
     option -client-uri -readonly yes -default ""
     # Who moves the bytes of an HTTP transfer (TRANSFER.md §1, §8, §9):
-    # `builtin`, the default since 2026-09-27, Tacky itself (tacky::https::request::*,
+    # `builtin`, the default since 2026-09-27, Tacky itself (tacky::https::*,
     # lib/https in Tcl, over tacky::tls: the rustls and the trust of the
     # XMPP connection); `host`,
     # the embedding program, over `file <Transfer>` and the transfer_progress
