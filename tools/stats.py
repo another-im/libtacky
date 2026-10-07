@@ -227,8 +227,7 @@ def file_counts(root):
 # ---------------------------------------------------------------------------
 # The architecture table: the lines per component and language
 
-# The table groups the tree by component, one per tacky:: namespace plus the
-# embedding, and within a component by language: a row is (component,
+# The table groups the tree by component, one per tacky:: namespace, and within a component by language: a row is (component,
 # language). A file belongs to the component with the longest matching path
 # prefix and to the row of its own language (language_of, LANG_ORDER); its
 # test lines go with it (tacky-core/tests/, a Rust #[cfg(test)] module,
@@ -245,12 +244,6 @@ COMPONENTS = [
         'C': '`ext/crypto`: the `tacky::crypto` binding: the push envelope, boxes, AEAD, hashcash, '
              'digests, HMAC, PBKDF2',
     }, ('tacky-crypto/', 'ext/crypto/')),
-    ('embed', {
-        'C': '`embed/`: `tacky.h`, the three functions a host links against; `tackyd.c`, the daemon that '
-             'hosts them on stdin/stdout; `tackyd_main.c`, which runs a Tcl program from the image; and '
-             "`tclemnotify.c`, the browser host's event notifier (compiled into the wasm binary)",
-        'Tcl': '`embed/tclimage.tcl`: the image builder',
-    }, ('embed/',)),
     ('https', {
         'Tcl': "`tacky/https`: `tacky::https` get, post and put, HTTP/1.1 over libtacky's TLS channel",
     }, ('tacky/https/',)),
@@ -296,11 +289,13 @@ COMPONENTS = [
     }, ('tacky/xmpp/', 'tests/driver/', 'ext/', 'tacky-core/')),
 ]
 # Whatever no component claims, and the build and tool files inside one:
-# examples/, tools/, the build files, and tests/'s runner (run.tcl,
-# cov.tcl), build check and server scripts.
-REST = ('everything else', 'Tcl, Python, sh, make, CMake',
-        'examples/, tools/, the test runner and server scripts, the build files (tacky-media\'s '
-        'among them); not in the total')
+# embed/ (the host side: tacky.h, tackyd, the image builder, the browser
+# notifier), examples/, tools/, the build files, and tests/'s runner
+# (run.tcl, cov.tcl), build check and server scripts.
+REST = ('everything else', 'C, Tcl, Python, sh, make, CMake',
+        'embed/ (the host side: `tacky.h`, `tackyd`, the image builder, the browser notifier), examples/, '
+        'tools/, the test runner and server scripts, the build files (tacky-media\'s among them); '
+        'not in the total')
 
 # The shared tests/ tree and the extensions' suites, before the prefixes;
 # first match wins. (regex, component or None, language or None): None
@@ -316,8 +311,6 @@ TEST_RULES = [
     (r'^tests/client/test_keyring_layer', 'keyring', None),
     (r'^tests/tcl/test_profile_lock\.tcl$', 'keyring', 'C'),
     (r'^tests/c/fault_shim\.c$', 'xmpp', 'C'),
-    (r'^tests/embed_host\.c$', 'embed', 'C'),
-    (r'^tests/emnotify/', 'embed', 'C'),
     (r'^tests/(client|integration|tcl)/', 'xmpp', None),
     (r'^ext/[^/]+/tests/', None, 'C'),
     (r'^tacky-media/webrtc/tests/', None, 'C++'),
