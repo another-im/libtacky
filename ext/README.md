@@ -8,9 +8,9 @@ is dropped there: if it does not build from source it is not reproducible.
 
 | source | package | built by | over |
 |---|---|---|---|
-| `common/` | — | — | the header layer the bindings share: `another_tcl.h`, `atcl_json.h`, and the fault shim their fault suites preload |
+| `common/` | — | — | the header layer the bindings share: `another_tcl.h`, and the fault shim their fault suites preload |
 | `sqlite3/` | `sqlite3` | `make sqlite3` | SQLCipher's amalgamation and `tclsqlite.c` from the pinned tarball (`deps.mk`, `SQLCIPHER_VER`), with our provider over `native/tacky-crypto` (`sqlcipher_tacky.c`) |
-| `tackycore/` | `tackycore`, `tackyxml`, `tackytls` | `make tackycore` | the binding of `native/tacky-core`, one shared object (`tackycore/README.md`): the stream core (`tacky_stream.h`, `tacky::stream`) and the core's frames through the FFI (`tacky_core.h`), the XML fragments (`tacky_xml_*`), and TLS as a Tcl stacked channel over the sans-io rustls (`tacky_tls_*`) |
+| `tackycore/` | `tackycore`, `tackyxml`, `tackytls` | `make tackycore` | the binding of `native/tacky-core`, one shared object (`tackycore/README.md`): the stream core (`tacky_stream.h`, `tacky::stream`) with its delivery on the Tcl event loop, the XML fragments (`tacky_xml_*`), and TLS as a Tcl stacked channel over the sans-io rustls (`tacky_tls_*`) |
 | `tackykeyring/` | `tackykeyring` | `make tackykeyring` | `native/tacky-core`'s keyring (`tacky_keyring_*`); `libtacky_core.so` lands beside it |
 | `tackyomemo/` | `tackyomemo` | `make tackyomemo` | the OMEMO ratchet of `native/tacky-ratchet` (`tacky_ratchet.h`), its archive linked in; one command per ABI function (`tackyomemo/README.md`) |
 | `tackycrypto/` | `tclcrypto` | `make tackycrypto` | `native/tacky-crypto` (`tacky_crypto.h`, its static library linked in); the package keeps the name it had over LibreSSL (README beside it) |

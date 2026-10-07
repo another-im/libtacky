@@ -144,7 +144,9 @@ puts "-- package and command surface"
 set cmds {binding close connect destroy info new now open send stats}
 check "ten commands in ::tacky::stream" {[lsort [lmap c [info commands ::tacky::stream::*] {namespace tail $c}]] eq $cmds}
 check "::tacky::stream is an ensemble over them" {[namespace ensemble exists ::tacky::stream] && [lsort [namespace eval ::tacky::stream {namespace export}]] eq $cmds}
-check "the frame commands are still there beside them" {[llength [info commands ::tacky::core::*]] == 8}
+check "package version" {[package present tackycore] eq "0.1"}
+# The Rust session's frame commands went with it on 2026-10-07.
+check "and no frame commands beside the stream's: ::tacky has no core namespace" {"core" ni [lmap n [namespace children ::tacky] {namespace tail $n}]}
 
 puts "-- now"
 set t0 [tacky::stream now]
@@ -177,8 +179,7 @@ foreach c {connect open send close binding info stats destroy} {
     check "$c on an unknown handle is BAD_HANDLE" {[errname [list tacky::stream $c {*}$a]] eq "BAD_HANDLE"}
 }
 check "errorcode is {ATCL tackycore -1 BAD_HANDLE}" {[catch {tacky::stream info tackystream999}] && $::errorCode eq {ATCL tackycore -1 BAD_HANDLE}}
-check "a core handle is no stream handle" {[set ch [tacky::core open]] ne "" && [errname {tacky::stream info $ch}] eq "BAD_HANDLE"}
-tacky::core destroy $ch
+check "a name of another package's table is no stream handle" {[errname {tacky::stream info tackycore1}] eq "BAD_HANDLE"}
 tacky::stream destroy $h2
 check "destroy forgets the handle" {[errname {tacky::stream destroy $h2}] eq "BAD_HANDLE" && [errname {tacky::stream stats $h2}] eq "BAD_HANDLE"}
 check "the next handle is a new name" {[set h3 [tacky::stream new -command {on_ev c}]] ni [list $h1 $h2]}
@@ -637,6 +638,17 @@ if {$relay eq ""} {
     close $r12
     file delete -force $tmp
 }
+
+puts "-- an interpreter that cannot take the ensemble"
+# The init makes ::tacky::stream an ensemble with `namespace`: an
+# interpreter that has no such command (one a host stripped down) refuses
+# the load with that error rather than half-providing the package.
+set bare [interp create]
+$bare eval {rename namespace {}}
+set rc [catch {$bare eval [list load [file join $extdir tackycore[info sharedlibextension]] Tackycore]} msg]
+check "the load fails with the error of the missing namespace command, and no package is provided" \
+    {$rc == 1 && [string match {*"::namespace"*} $msg] && [$bare eval {package provide tackycore}] eq ""}
+interp delete $bare
 
 close $srv
 puts ""

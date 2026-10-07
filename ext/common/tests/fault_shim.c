@@ -34,7 +34,6 @@
 
 #include "../../../native/tacky-core/include/tacky_stream.h"
 #include "../../../native/tacky-core/include/tacky_ffi.h"
-#include "../../../native/tacky-core/include/tacky_core.h"
 #include "../../../native/tacky-ratchet/include/tacky_ratchet.h"
 
 /* 1 with *code set when TACKY_FAULT names `name`. */
@@ -126,24 +125,6 @@ flock(int fd, int op)
     REAL(flock);
     if (fault(__func__, &code)) { errno = code; return -1; }
     return real(fd, op);
-}
-
-TackyCore *
-tacky_core_open(TackyCoreNotifyFn notify, void *ud)
-{
-    int code;
-    REAL(tacky_core_open);
-    if (fault(__func__, &code)) return NULL;
-    return real(notify, ud);
-}
-
-int
-tacky_core_call(TackyCore *c, const uint8_t *json, size_t len, uint8_t **out, size_t *out_len)
-{
-    int code;
-    REAL(tacky_core_call);
-    if (fault(__func__, &code)) return code;
-    return real(c, json, len, out, out_len);
 }
 
 int

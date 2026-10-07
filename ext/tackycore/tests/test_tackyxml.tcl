@@ -124,7 +124,7 @@ check "65,537 are ARG writing" {[errname [list tacky::xml::write [list tag x ns 
 check "and parsing" {[errname [list tacky::xml::parse "<x xmlns='urn:x'>[string repeat <y/> 65536]</x>"]] eq "ARG"}
 check "more than 1 MiB of text is ARG" {[errname [list tacky::xml::parse "<x xmlns='urn:x'>[string repeat a 1048577]</x>"]] eq "ARG"}
 check "two elements are not one" {[errname {tacky::xml::parse "<a xmlns='urn:x'/><b xmlns='urn:x'/>"}] eq "ARG"}
-check "the ARG errorcode is the one axs_* gave: {ATCL tackyxml 1 ARG}" {[catch {tacky::xml::parse "<open"}] && $::errorCode eq {ATCL tackyxml 1 ARG}}
+check "the ARG errorcode is the one the calls before 2026-10-07 gave: {ATCL tackyxml 1 ARG}" {[catch {tacky::xml::parse "<open"}] && $::errorCode eq {ATCL tackyxml 1 ARG}}
 
 puts ""
 if {$fails} { puts "$fails FAILED"; exit 1 }

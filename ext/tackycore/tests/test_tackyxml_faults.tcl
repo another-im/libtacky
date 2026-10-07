@@ -1,9 +1,9 @@
 # The tackyxml package's answers to what no XML or node can make the FFI
-# say: tacky_xml_parse's codes mapped to the names and numbers the axs_*
-# calls had -- ARG (1) and PANIC (4, a Rust panic caught at the boundary) --
-# and one this file does not know (OTHER, with the core's number). CLOSED
-# and IO, which only the HTTP client ever answered, went with axs_* on
-# 2026-10-07.
+# say: tacky_xml_parse's codes mapped to the names and numbers the XML
+# calls had until 2026-10-07 -- ARG (1) and PANIC (4, a Rust panic caught at
+# the boundary) -- and one this file does not know (OTHER, with the core's
+# number). CLOSED and IO, which only the HTTP client ever answered, went
+# with those calls.
 # Run under ext/common/tests/fault_shim.c, which answers a call named in
 # ::env(TACKY_FAULT) without calling the library (deps.mk test-tackycore):
 #

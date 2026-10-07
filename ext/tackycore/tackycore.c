@@ -1,11 +1,11 @@
 /*
  * tackycore.c - the `tackycore` Tcl 9 extension, the binding of tacky-core:
- * the stream core and the core's frames through the commands here, and two
- * more of the crate's C ABIs as packages of their own from the same Init --
- * `tackyxml` (tackyxml.c, the XML fragments) and `tackytls` (tackytls.c,
- * the TLS channel) -- so a `package require` of any of the three loads the
- * one shared object and provides all three. view.c converts the element
- * view and the reports for all of them.
+ * the stream core through the commands here, and two more of the crate's C
+ * ABIs as packages of their own from the same Init -- `tackyxml`
+ * (tackyxml.c, the XML fragments) and `tackytls` (tackytls.c, the TLS
+ * channel) -- so a `package require` of any of the three loads the one
+ * shared object and provides all three. view.c converts the element view
+ * and the reports for all of them.
  *
  *   tacky::stream new -command PREFIX                 -> handle
  *   tacky::stream connect HANDLE CONFIG
@@ -43,81 +43,27 @@
  * stream core over the page's WebSocket (TACKY_WITHOUT_TLS leaves out only
  * the tackytls package, tackytls.c).
  *
- * The frame commands below stay until the Tcl session replaces the Rust one
- * (the stream design's milestone 4), and with them this file's use of
- * ../common/atcl_json.h:
- *
- *   tacky::core open ?-command PREFIX?                -> handle
- *   tacky::core call HANDLE FRAME                     -> reply frame | ""
- *   tacky::core poll HANDLE                           -> frame | ""
- *   tacky::core destroy HANDLE
- *   tacky::core durable HANDLE                         release the acks
- *   tacky::core settings ?-domain D ...?               -> settings JSON
- *   tacky::core tree NODE                              -> tree JSON
- *   tacky::core decode FRAME                           -> Tcl list
- *
- * (also reachable as ::tacky::core::open and so on; ::tacky::core is an
- * ensemble over them.)
- *
- * FRAME is a request of ARCHITECTURE.md §2.1 as JSON text, for the module
- * "core": ["core","method",{args}] (a notify) or ["core","method",{args},tok].
- * `call` returns the reply frame, "" for a notify; `poll` returns the next
- * event frame, "" when there is none. The methods and events
- * are tacky-core's (its src/host.rs module docs). Nothing here parses JSON:
- * the frames cross as text, converted to and from UTF-8 at the boundary.
- *
- * Delivery, of frames and of stream events alike. With -command, the
- * core's notify or the stream's wake (which may run on a transport thread)
- * marks the handle as having frames and alerts the interpreter's
- * thread (Tcl_ThreadAlert), through a mutex-guarded id table, so a handle
- * destroyed while a wakeup is in flight is simply not found. Each handle is
- * an event source of that thread: its check proc turns the mark into a
- * Tcl_Event, and the event proc drains tacky_core_poll there, calling
- *   {*}PREFIX HANDLE FRAME   for each frame, a batch of 16 at a time.
- * A batch that stops short marks the handle again instead of queueing the
- * next event itself: the next batch is queued by the check proc, which Tcl
- * runs only once the queue is empty, after the notifier's poll -- so the
- * timer handlers that came due and the file events that came in meanwhile
- * are queued ahead of it and served between two batches. An event that
- * queued its successor at the tail starved them for as long as frames kept
- * coming (Tcl_DoOneEvent services a queued event before it asks any event
+ * Delivery. The stream's wake (which runs on the stream's I/O thread)
+ * marks the handle as having events and alerts the interpreter's thread
+ * (Tcl_ThreadAlert), through a mutex-guarded id table, so a handle
+ * destroyed while a wakeup is in flight is simply not found. Each handle
+ * is an event source of that thread: its check proc turns the mark into a
+ * Tcl_Event, and the event proc drains tacky_stream_poll there, calling
+ * the prefix for each event, a batch of 16 at a time. A batch that stops
+ * short marks the handle again instead of queueing the next event itself:
+ * the next batch is queued by the check proc, which Tcl runs only once the
+ * queue is empty, after the notifier's poll -- so the timer handlers that
+ * came due and the file events that came in meanwhile are queued ahead of
+ * it and served between two batches. An event that queued its successor
+ * at the tail starved them for as long as events kept coming
+ * (Tcl_DoOneEvent services a queued event before it asks any event
  * source), which held an `after` timer -- taco's durable fallback, a
  * browser host's store sync -- and an in-process peer's socket until the
  * whole flood was in. Idle callbacks still wait for the backlog: an event
- * is pending whenever frames are. Without -command nothing is delivered and
- * the script polls.
+ * is pending whenever the stream has one.
  *
- * `durable` is the ack contract of docs/LOCALSTORE.md §4: the core defers
- * the <a/> for every inbound stanza the host has reported `handled` until
- * the host says everything handed to it so far is on disk, which this
- * call says for every account of the core at once (tacky_core_durable).
- * The host calls it after each batch of inbound stanzas its modules have
- * handled (taco's client.tcl); nothing is acked without it.
- *
- * The other three are the conversions a Tcl caller needs to speak frames
- * (../common/atcl_json.h's, which nothing else in ext/ uses any more):
- *   settings  the XMPP account settings object (account.add's `config`,
- *             account.configure's) from the options lib/taco's conn type
- *             speaks -- -domain -host -port -tls -url -username -password
- *             -resource -mode -autoreconnect -connect-timeout -backoff
- *             -ack-timeout -probe-grace -resume-timeout -ping-interval
- *             -allow-plain -tls-ca-pem -user-agent-id
- *             -device-name -software -fast-token -fast-token-mechanism
- *             -fast-token-count -fast-token-expiry -fast-token-invalidate
- *             -fast-request-mechanism -oauth-token -oauth-discover --
- *             checked as the session extension's configure checked them
- *             until 2026-09-29, raising ARG with the same words;
- *   tree      a node dict {tag ns attrs children body tail} as the JSON tree
- *             `send`'s `node` takes;
- *   decode    a frame out of `call` or `poll` as a list: objects become
- *             dicts, arrays lists, null "" and true/false 1/0, and for the
- *             core's own events the trees become node dicts -- `node` of a
- *             Stanza, every element of `stanzas` of an Acked -- so a
- *             handler reads ["event","core","Stanza",{acc h node}] as
- *             {event core Stanza {acc A h N node NODE}}.
- *
- * The frame commands' errors raise with -errorcode
- * {ATCL tackycore <code> <NAME>}: ARG, PANIC, BAD_HANDLE.
+ * Until 2026-10-07 the same delivery carried the frames of `tacky::core`,
+ * the Rust session's commands, which went with that session.
  *
  * Built with -DUSE_TCL_STUBS against the Tcl 9 stub library (ROBOTS.md §7.1).
  */
@@ -127,26 +73,24 @@
 #include <string.h>
 
 #include "another_tcl.h"
-#include "atcl_json.h"
 #include "tackycore.h"
 #include "view.h"
 
 #define PKG "tackycore"
 #define PKG_VERSION "0.1"
 
-/* How many frames one wakeup delivers before yielding the thread. */
+/* How many events one wakeup delivers before yielding the thread. */
 #define TC_DELIVER_BATCH 16
 
 typedef struct tc_handle {
-    TackyCore *c;              /* a tacky::core handle's core, or NULL */
-    tacky_stream_t *s;         /* a tacky::stream handle's stream, or NULL */
+    tacky_stream_t *s;         /* the handle's stream */
     Tcl_Interp *interp;
     Tcl_ThreadId thread;
     Tcl_Obj *command;          /* prefix, or NULL */
     Tcl_Obj *name;
     uintptr_t id;
-    int wake_pending;          /* a DeliverFrames event is queued; g_mutex */
-    int more;                  /* frames may be waiting; g_mutex */
+    int wake_pending;          /* a DeliverEvents event is queued; g_mutex */
+    int more;                  /* events may be waiting; g_mutex */
     int failed;                /* a stream whose poll failed: its closed
                                 * went out, nothing more is polled (the
                                 * host thread only) */
@@ -193,7 +137,7 @@ typedef struct {
     uintptr_t id;
 } tc_event;
 
-static int DeliverFrames(Tcl_Event *evPtr, int flags);
+static int DeliverEvents(Tcl_Event *evPtr, int flags);
 
 /* Whether the check proc has an event to queue for h. */
 static int
@@ -202,8 +146,8 @@ wake_due_locked(tc_handle *h)
     return h->more && !h->wake_pending && h->command != NULL;
 }
 
-/* The event source's setup proc, on the handle's thread: frames waiting
- * mean the notifier must not block. File events only, as DeliverFrames. */
+/* The event source's setup proc, on the handle's thread: events waiting
+ * mean the notifier must not block. File events only, as DeliverEvents. */
 static void
 SourceSetup(void *cd, int flags)
 {
@@ -232,7 +176,7 @@ SourceCheck(void *cd, int flags)
         h->more = 0;
         h->wake_pending = 1;
         e = (tc_event *) Tcl_Alloc(sizeof *e);
-        e->ev.proc = DeliverFrames;
+        e->ev.proc = DeliverEvents;
         e->ev.nextPtr = NULL;
         e->id = h->id;
         Tcl_QueueEvent(&e->ev, TCL_QUEUE_TAIL);
@@ -240,7 +184,7 @@ SourceCheck(void *cd, int flags)
     Tcl_MutexUnlock(&g_mutex);
 }
 
-/* The notify. Any thread. Nothing but a wakeup: the mark, and the alert
+/* The stream's wake. Any thread. Nothing but a wakeup: the mark, and the alert
  * that has the thread's notifier return and run the check procs. */
 static void
 tc_notify(void *ud)
@@ -256,74 +200,22 @@ tc_notify(void *ud)
     Tcl_MutexUnlock(&g_mutex);
 }
 
-static const char *
-tc_code_name(int rc)
-{
-    switch (rc) {
-    case TACKY_CORE_E_ARG:   return "ARG";
-    case TACKY_CORE_E_PANIC: return "PANIC";
-    default:                 return "OTHER";
-    }
-}
-
-static int
-tc_fail(Tcl_Interp *interp, int rc)
-{
-    return atcl_error(interp, PKG, rc, tc_code_name(rc), tacky_core_last_error());
-}
-
 static void
 handle_free(void *p)
 {
     tc_handle *h = (tc_handle *) p;
-    /* Out of the table first: a notify from here on finds nothing. Then the
-     * core, whose destroy waits for a notify already running. */
+    /* Out of the table first: a wake from here on finds nothing. Then the
+     * stream, whose destroy waits for a wake already running. */
     table_remove(h);
     /* A no-op on another thread than the one that opened it; the source
      * left behind finds no handle by its id and does nothing. */
     Tcl_DeleteEventSource(SourceSetup, SourceCheck, (void *) h->id);
     /* The stream's destroy cuts without joining, and its wake never runs
      * once it has returned. */
-    if (h->s) tacky_stream_destroy(h->s);
-    else tacky_core_destroy(h->c);
+    tacky_stream_destroy(h->s);
     if (h->command) Tcl_DecrRefCount(h->command);
     Tcl_DecrRefCount(h->name);
     Tcl_Free((char *) h);
-}
-
-static atcl_handles *
-handles(Tcl_Interp *interp)
-{
-    return atcl_handles_get(interp, PKG, "tackycore", handle_free);
-}
-
-/* Frame text in: the value as UTF-8 proper (Tcl's own encoding writes NUL
- * as C0 80). */
-static void
-frame_in(Tcl_Obj *obj, Tcl_DString *ds)
-{
-    Tcl_Size len;
-    const char *s = Tcl_GetStringFromObj(obj, &len);
-    Tcl_Encoding utf8 = Tcl_GetEncoding(NULL, "utf-8");
-    Tcl_DStringInit(ds);
-    Tcl_UtfToExternalDString(utf8, s, len, ds);
-    Tcl_FreeEncoding(utf8);
-}
-
-/* Frame text out, freeing the buffer the core handed over. */
-static Tcl_Obj *
-frame_out(uint8_t *p, size_t len)
-{
-    Tcl_DString ds;
-    Tcl_Obj *o;
-    Tcl_Encoding utf8 = Tcl_GetEncoding(NULL, "utf-8");
-    Tcl_DStringInit(&ds);
-    Tcl_ExternalToUtfDString(utf8, (const char *) p, (Tcl_Size) len, &ds);
-    Tcl_FreeEncoding(utf8);
-    tacky_core_free(p, len);
-    o = Tcl_NewStringObj(Tcl_DStringValue(&ds), Tcl_DStringLength(&ds));
-    Tcl_DStringFree(&ds);
-    return o;
 }
 
 /* One tacky::stream event as {*}PREFIX H KIND DATA's KIND and DATA, built
@@ -379,48 +271,38 @@ stream_event(const tacky_stream_event_t *ev, const char **kind)
 
 static int ts_fail(Tcl_Interp *interp, int rc);
 
-/* The next delivery of handle h's core or stream as the arguments to append
- * to the prefix: KIND DATA for a stream, FRAME for a core. 1 with them set,
- * 0 when nothing waits, -1 when a stream's poll failed (*rc its code, the
- * message in tacky_stream_last_error()). */
+/* The next event of stream s as the arguments to append to the prefix,
+ * KIND and DATA: 1 with them set, 0 when nothing waits, -1 when the poll
+ * failed (*rc its code, the message in tacky_stream_last_error()). */
 static int
-next_delivery(TackyCore *c, tacky_stream_t *s, Tcl_Obj **a1, Tcl_Obj **a2, int *rc)
+next_delivery(tacky_stream_t *s, Tcl_Obj **a1, Tcl_Obj **a2, int *rc)
 {
     *a1 = *a2 = NULL;
-    if (s) {
-        for (;;) {
-            tacky_stream_event_t ev;
-            const char *kind = NULL;
-            Tcl_Obj *data;
-            memset(&ev, 0, sizeof ev);
-            *rc = tacky_stream_poll(s, &ev);
-            if (*rc != TACKY_STREAM_OK) return -1;
-            if (ev.kind == TACKY_STREAM_EV_NONE) return 0;
-            data = stream_event(&ev, &kind);
-            /* Copied: the view (an element may carry a token) goes now,
-             * not at the next poll. */
-            tacky_stream_release(s);
-            if (data == NULL) continue;
-            *a1 = Tcl_NewStringObj(kind, -1);
-            *a2 = data;
-            return 1;
-        }
-    } else {
-        uint8_t *out = NULL;
-        size_t outLen = 0;
-        if (tacky_core_poll(c, &out, &outLen) != TACKY_CORE_OK || out == NULL) return 0;
-        *a1 = frame_out(out, outLen);
+    for (;;) {
+        tacky_stream_event_t ev;
+        const char *kind = NULL;
+        Tcl_Obj *data;
+        memset(&ev, 0, sizeof ev);
+        *rc = tacky_stream_poll(s, &ev);
+        if (*rc != TACKY_STREAM_OK) return -1;
+        if (ev.kind == TACKY_STREAM_EV_NONE) return 0;
+        data = stream_event(&ev, &kind);
+        /* Copied: the view (an element may carry a token) goes now, not at
+         * the next poll. */
+        tacky_stream_release(s);
+        if (data == NULL) continue;
+        *a1 = Tcl_NewStringObj(kind, -1);
+        *a2 = data;
         return 1;
     }
 }
 
 static int
-DeliverFrames(Tcl_Event *evPtr, int flags)
+DeliverEvents(Tcl_Event *evPtr, int flags)
 {
     tc_event *e = (tc_event *) evPtr;
     tc_handle *h;
     Tcl_Interp *interp = NULL;
-    TackyCore *c = NULL;
     tacky_stream_t *s = NULL;
     Tcl_Obj *command = NULL, *name = NULL;
     uintptr_t id = e->id;
@@ -434,7 +316,6 @@ DeliverFrames(Tcl_Event *evPtr, int flags)
     if (h) {
         h->wake_pending = 0;
         interp = h->interp;
-        c = h->c;
         s = h->s;
         /* Never NULL: SourceCheck queues nothing for a handle
          * without a command, and a handle's command is fixed at open. */
@@ -466,7 +347,7 @@ DeliverFrames(Tcl_Event *evPtr, int flags)
         if (!h || Tcl_InterpDeleted(interp)) break;
 
         if (h->failed) break;
-        got = next_delivery(c, s, &a1, &a2, &prc);
+        got = next_delivery(s, &a1, &a2, &prc);
         if (got == 0) break;
         if (got < 0) {
             /* A poll that failed (a panic caught below; the handle stays
@@ -490,7 +371,7 @@ DeliverFrames(Tcl_Event *evPtr, int flags)
         Tcl_IncrRefCount(cmd);
         Tcl_ListObjAppendElement(NULL, cmd, name);
         Tcl_ListObjAppendElement(NULL, cmd, a1);
-        if (a2) Tcl_ListObjAppendElement(NULL, cmd, a2);
+        Tcl_ListObjAppendElement(NULL, cmd, a2);
         rc = Tcl_EvalObjEx(interp, cmd, TCL_EVAL_GLOBAL);
         Tcl_DecrRefCount(cmd);
         if (rc != TCL_OK) Tcl_BackgroundException(interp, rc);
@@ -499,534 +380,6 @@ DeliverFrames(Tcl_Event *evPtr, int flags)
     Tcl_DecrRefCount(command);
     Tcl_DecrRefCount(name);
     return 1;
-}
-
-static tc_handle *
-get_handle(Tcl_Interp *interp, Tcl_Obj *nameObj)
-{
-    return (tc_handle *) atcl_handle_get(interp, handles(interp), nameObj, PKG);
-}
-
-/* tacky::core open ?-command PREFIX? */
-static int
-OpenCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
-{
-    Tcl_Obj *command = NULL;
-    tc_handle *h;
-    Tcl_Size i;
-    (void) cd;
-
-    if ((objc % 2) != 1) {
-        return atcl_wrong_args(interp, 1, objv, "?-command prefix?");
-    }
-    for (i = 1; i + 1 < objc; i += 2) {
-        const char *opt = Tcl_GetString(objv[i]);
-        if (strcmp(opt, "-command") == 0) {
-            command = objv[i + 1];
-        } else {
-            return atcl_error(interp, PKG, TACKY_CORE_E_ARG, "ARG", "expected -command");
-        }
-    }
-    if (command != NULL && Tcl_GetCharLength(command) == 0) command = NULL;
-    /* The prefix gets the event name and the frame appended at each delivery;
-     * one that is not a list refused that silently, leaked the frame and ran
-     * the callback with no arguments. Refused here, with Tcl's own error. */
-    if (command != NULL) {
-        Tcl_Size n;
-        if (Tcl_ListObjLength(interp, command, &n) != TCL_OK) return TCL_ERROR;
-    }
-
-    h = (tc_handle *) Tcl_Alloc(sizeof *h);
-    memset(h, 0, sizeof *h);
-    h->interp = interp;
-    h->thread = Tcl_GetCurrentThread();
-    h->command = command;
-    if (command) Tcl_IncrRefCount(command);
-    table_add(h);
-    Tcl_CreateEventSource(SourceSetup, SourceCheck, (void *) h->id);
-
-    h->c = tacky_core_open(tc_notify, (void *) h->id);
-    if (h->c == NULL) {
-        int rc = tc_fail(interp, TACKY_CORE_E_PANIC);
-        table_remove(h);
-        Tcl_DeleteEventSource(SourceSetup, SourceCheck, (void *) h->id);
-        if (command) Tcl_DecrRefCount(command);
-        Tcl_Free((char *) h);
-        return rc;
-    }
-    h->name = atcl_handle_new(handles(interp), h);
-    Tcl_IncrRefCount(h->name);
-    Tcl_SetObjResult(interp, h->name);
-    return TCL_OK;
-}
-
-/* tacky::core call HANDLE FRAME */
-static int
-CallCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
-{
-    tc_handle *h;
-    Tcl_DString ds;
-    uint8_t *out = NULL;
-    size_t outLen = 0;
-    int rc;
-    (void) cd;
-    if (objc != 3) return atcl_wrong_args(interp, 1, objv, "handle frame");
-    if ((h = get_handle(interp, objv[1])) == NULL) return TCL_ERROR;
-    frame_in(objv[2], &ds);
-    rc = tacky_core_call(h->c, (const uint8_t *) Tcl_DStringValue(&ds),
-                         (size_t) Tcl_DStringLength(&ds), &out, &outLen);
-    /* An account.add frame carries the password (review 2026-09-29, c L8). */
-    atcl_dstring_wipe_free(&ds);
-    if (rc != TACKY_CORE_OK) return tc_fail(interp, rc);
-    if (out) Tcl_SetObjResult(interp, frame_out(out, outLen));
-    return TCL_OK;
-}
-
-/* tacky::core poll HANDLE */
-static int
-PollCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
-{
-    tc_handle *h;
-    uint8_t *out = NULL;
-    size_t outLen = 0;
-    int rc;
-    (void) cd;
-    if (objc != 2) return atcl_wrong_args(interp, 1, objv, "handle");
-    if ((h = get_handle(interp, objv[1])) == NULL) return TCL_ERROR;
-    rc = tacky_core_poll(h->c, &out, &outLen);
-    if (rc != TACKY_CORE_OK) return tc_fail(interp, rc);
-    if (out) Tcl_SetObjResult(interp, frame_out(out, outLen));
-    return TCL_OK;
-}
-
-/* tacky::core destroy HANDLE */
-static int
-DestroyCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
-{
-    atcl_handles *hs = handles(interp);
-    tc_handle *h;
-    (void) cd;
-    if (objc != 2) return atcl_wrong_args(interp, 1, objv, "handle");
-    if (atcl_handle_get(interp, hs, objv[1], PKG) == NULL) return TCL_ERROR;
-    h = (tc_handle *) atcl_handle_take(hs, objv[1]);
-    handle_free(h);
-    return TCL_OK;
-}
-
-/* tacky::core durable HANDLE -- everything handed to the host is on disk:
- * release the deferred acks of every account (LOCALSTORE.md §4). */
-static int
-DurableCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
-{
-    tc_handle *h;
-    int rc;
-    (void) cd;
-    if (objc != 2) return atcl_wrong_args(interp, 1, objv, "handle");
-    if ((h = get_handle(interp, objv[1])) == NULL) return TCL_ERROR;
-    rc = tacky_core_durable(h->c);
-    if (rc != TACKY_CORE_OK) return tc_fail(interp, rc);
-    return TCL_OK;
-}
-
-/* Which of the liveness options `opt` is, or -1. The table is the command's
- * own (it points at its locals), hence a helper that takes it. */
-struct liveness_opt { const char *opt, *key; Tcl_WideInt *val; };
-
-static int
-liveness_opt(const char *opt, const void *table, size_t n)
-{
-    const struct liveness_opt *t = table;
-    size_t i;
-    for (i = 0; i < n; i++) {
-        if (strcmp(opt, t[i].opt) == 0) return (int) i;
-    }
-    return -1;
-}
-
-/* -tls-overrides: a list of dicts {host H ?sha256 HEX? ?ignore_until S?},
- * the certificates the user accepted although they do not verify (CERTPIN;
- * tacky-core's tls_overrides), appended as `,"tls_overrides":[...]`. The
- * fingerprint is checked by the core, which refuses one that is not 32
- * bytes of hex; here only the shape: a dict with a host, a whole
- * ignore_until. */
-static int
-tls_overrides_json(Tcl_Interp *interp, Tcl_Obj *list, Tcl_DString *ds)
-{
-    Tcl_Size n, j;
-    Tcl_Obj **elems;
-    char num[48];
-    if (Tcl_ListObjGetElements(interp, list, &n, &elems) != TCL_OK) return TCL_ERROR;
-    if (n == 0) return TCL_OK;
-    Tcl_DStringAppend(ds, ",\"tls_overrides\":[", -1);
-    for (j = 0; j < n; j++) {
-        Tcl_Obj *host = NULL, *sha = NULL, *until = NULL;
-        Tcl_WideInt secs;
-        if (dict_get_or_empty(interp, elems[j], "host", &host) != TCL_OK ||
-            dict_get_or_empty(interp, elems[j], "sha256", &sha) != TCL_OK ||
-            dict_get_or_empty(interp, elems[j], "ignore_until", &until) != TCL_OK) {
-            return TCL_ERROR;
-        }
-        if (host == NULL || Tcl_GetCharLength(host) == 0) {
-            return atcl_error(interp, PKG, TACKY_CORE_E_ARG, "ARG", "-tls-overrides: an entry names no host");
-        }
-        Tcl_DStringAppend(ds, j ? ",{\"host\":" : "{\"host\":", -1);
-        json_string(ds, host);
-        if (sha != NULL && Tcl_GetCharLength(sha) > 0) {
-            Tcl_DStringAppend(ds, ",\"sha256\":", -1);
-            json_string(ds, sha);
-        }
-        if (until != NULL && Tcl_GetCharLength(until) > 0) {
-            if (Tcl_GetWideIntFromObj(interp, until, &secs) != TCL_OK) return TCL_ERROR;
-            if (secs < 0) {
-                return atcl_error(interp, PKG, TACKY_CORE_E_ARG, "ARG", "-tls-overrides: ignore_until must be >= 0");
-            }
-            snprintf(num, sizeof num, ",\"ignore_until\":%lld", (long long) secs);
-            Tcl_DStringAppend(ds, num, -1);
-        }
-        Tcl_DStringAppend(ds, "}", 1);
-    }
-    Tcl_DStringAppend(ds, "]", 1);
-    return TCL_OK;
-}
-
-/* tacky::core settings -domain D ... -> JSON
- *
- * The XMPP account settings object account.add/account.configure take
- * (tacky-core's ConfigArg), from the options the conn type has always
- * spoken: the vocabulary the session extension's configure had, checked the same way, with the
- * same words for what is wrong. */
-static int
-SettingsCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
-{
-    Tcl_Obj *domain = NULL, *host = NULL, *url = NULL, *username = NULL,
-            *password = NULL, *resource = NULL, *backoff = NULL, *caPem = NULL,
-            *userAgentId = NULL, *deviceName = NULL, *software = NULL, *fastToken = NULL,
-            *fastMechanism = NULL, *fastRequest = NULL, *overrides = NULL, *oauthToken = NULL,
-            *fastExpiry = NULL;
-    const char *tls = "starttls", *mode = "client";
-    int port = 5222, autoreconnect = 0, allowPlain = 0, fastInvalidate = 0, oauthDiscover = 0;
-    /* The token's count (XEP-0484 §3.3), -1 for none given. */
-    Tcl_WideInt fastCount = -1;
-    Tcl_WideInt connectTimeout = -1;
-    /* The liveness knobs (LIVENESS.md §3), ms; -1 leaves the session's
-     * default in place, as connectTimeout does. */
-    Tcl_WideInt ackTimeout = -1, probeGrace = -1, resumeTimeout = -1, pingInterval = -1;
-    struct liveness_opt liveness[] = {
-        {"-ack-timeout",    "ack_timeout_ms",    &ackTimeout},
-        {"-probe-grace",    "probe_grace_ms",    &probeGrace},
-        {"-resume-timeout", "resume_timeout_ms", &resumeTimeout},
-        {"-ping-interval",  "ping_interval_ms",  &pingInterval},
-    };
-    size_t k;
-    int which;
-    Tcl_Size i;
-    Tcl_DString ds;
-    char num[48];
-    (void) cd;
-
-    if ((objc % 2) != 1) {
-        return atcl_wrong_args(interp, 1, objv,
-            "-domain D ?-host H? ?-port P? ?-tls starttls|direct? ?-url U? "
-            "?-username U? ?-password P? ?-resource R? ?-mode client|bare|component? "
-            "?-autoreconnect 0|1? ?-connect-timeout MS? ?-backoff {MS ...}? "
-            "?-ack-timeout MS? ?-probe-grace MS? ?-resume-timeout MS? ?-ping-interval MS? "
-            "?-allow-plain 0|1? ?-tls-ca-pem TEXT? ?-tls-overrides {{host H sha256 S ignore_until N} ...}? ?-user-agent-id UUID? ?-device-name NAME? ?-software NAME? "
-            "?-fast-token T? ?-fast-token-mechanism M? ?-fast-token-count N? "
-            "?-fast-token-expiry TIME? ?-fast-token-invalidate 0|1? ?-fast-request-mechanism M? "
-            "?-oauth-token T? ?-oauth-discover 0|1?");
-    }
-    for (i = 1; i + 1 < objc; i += 2) {
-        const char *opt = Tcl_GetString(objv[i]);
-        Tcl_Obj *val = objv[i + 1];
-        if (strcmp(opt, "-domain") == 0) domain = val;
-        else if (strcmp(opt, "-host") == 0) host = val;
-        else if (strcmp(opt, "-url") == 0) url = val;
-        else if (strcmp(opt, "-username") == 0) username = val;
-        else if (strcmp(opt, "-password") == 0) password = val;
-        else if (strcmp(opt, "-resource") == 0) resource = val;
-        else if (strcmp(opt, "-backoff") == 0) backoff = val;
-        else if (strcmp(opt, "-tls-ca-pem") == 0) caPem = val;
-        else if (strcmp(opt, "-tls-overrides") == 0) overrides = val;
-        else if (strcmp(opt, "-user-agent-id") == 0) userAgentId = val;
-        else if (strcmp(opt, "-device-name") == 0) deviceName = val;
-        else if (strcmp(opt, "-software") == 0) software = val;
-        else if (strcmp(opt, "-fast-token") == 0) fastToken = val;
-        else if (strcmp(opt, "-fast-token-mechanism") == 0) fastMechanism = val;
-        else if (strcmp(opt, "-fast-request-mechanism") == 0) fastRequest = val;
-        else if (strcmp(opt, "-oauth-token") == 0) oauthToken = val;
-        else if (strcmp(opt, "-oauth-discover") == 0) {
-            if (Tcl_GetBooleanFromObj(interp, val, &oauthDiscover) != TCL_OK) return TCL_ERROR;
-        }
-        else if (strcmp(opt, "-fast-token-expiry") == 0) fastExpiry = val;
-        else if (strcmp(opt, "-fast-token-invalidate") == 0) {
-            if (Tcl_GetBooleanFromObj(interp, val, &fastInvalidate) != TCL_OK) return TCL_ERROR;
-        } else if (strcmp(opt, "-fast-token-count") == 0) {
-            /* "" is the account column's "none", as for the other FAST
-             * fields: a token never presented. */
-            if (Tcl_GetCharLength(val) == 0) {
-                fastCount = -1;
-            } else {
-                if (Tcl_GetWideIntFromObj(interp, val, &fastCount) != TCL_OK) return TCL_ERROR;
-                if (fastCount < 0 || fastCount > 4294967295LL) {
-                    return atcl_error(interp, PKG, TACKY_CORE_E_ARG, "ARG",
-                                      "-fast-token-count must be a count from 0 to 4294967295");
-                }
-            }
-        }
-        else if (strcmp(opt, "-port") == 0) {
-            if (Tcl_GetIntFromObj(interp, val, &port) != TCL_OK) return TCL_ERROR;
-            if (port < 1 || port > 65535) {
-                return atcl_error(interp, PKG, TACKY_CORE_E_ARG, "ARG", "-port out of range");
-            }
-        } else if (strcmp(opt, "-autoreconnect") == 0) {
-            if (Tcl_GetBooleanFromObj(interp, val, &autoreconnect) != TCL_OK) return TCL_ERROR;
-        } else if (strcmp(opt, "-allow-plain") == 0) {
-            if (Tcl_GetBooleanFromObj(interp, val, &allowPlain) != TCL_OK) return TCL_ERROR;
-        } else if (strcmp(opt, "-connect-timeout") == 0) {
-            if (Tcl_GetWideIntFromObj(interp, val, &connectTimeout) != TCL_OK) return TCL_ERROR;
-            if (connectTimeout < 0) {
-                return atcl_error(interp, PKG, TACKY_CORE_E_ARG, "ARG", "-connect-timeout must be >= 0");
-            }
-        } else if ((which = liveness_opt(opt, liveness, sizeof liveness / sizeof liveness[0])) >= 0) {
-            if (Tcl_GetWideIntFromObj(interp, val, liveness[which].val) != TCL_OK) return TCL_ERROR;
-            if (*liveness[which].val < 0) {
-                char msg[96];
-                snprintf(msg, sizeof msg, "%s must be >= 0", opt);
-                return atcl_error(interp, PKG, TACKY_CORE_E_ARG, "ARG", msg);
-            }
-        } else if (strcmp(opt, "-tls") == 0) {
-            tls = Tcl_GetString(val);
-            if (strcmp(tls, "starttls") != 0 && strcmp(tls, "direct") != 0) {
-                return atcl_error(interp, PKG, TACKY_CORE_E_ARG, "ARG", "-tls must be starttls or direct");
-            }
-        } else if (strcmp(opt, "-mode") == 0) {
-            mode = Tcl_GetString(val);
-            if (strcmp(mode, "client") != 0 && strcmp(mode, "bare") != 0 &&
-                strcmp(mode, "component") != 0) {
-                return atcl_error(interp, PKG, TACKY_CORE_E_ARG, "ARG",
-                                  "-mode must be client, bare or component");
-            }
-        } else {
-            char msg[128];
-            snprintf(msg, sizeof msg, "unknown option %s", opt);
-            return atcl_error(interp, PKG, TACKY_CORE_E_ARG, "ARG", msg);
-        }
-    }
-    if (domain == NULL || Tcl_GetCharLength(domain) == 0) {
-        return atcl_error(interp, PKG, TACKY_CORE_E_ARG, "ARG", "-domain is required");
-    }
-    Tcl_DStringInit(&ds);
-    Tcl_DStringAppend(&ds, "{\"domain\":", -1);
-    json_string(&ds, domain);
-    Tcl_DStringAppend(&ds, ",\"endpoint\":{\"kind\":", -1);
-    if (url != NULL) {
-        Tcl_DStringAppend(&ds, "\"websocket\",\"url\":", -1);
-        json_string(&ds, url);
-    } else if (host == NULL) {
-        /* Nothing named: the session resolves the domain (src/srv.rs in
-         * tacky-xmpp) and falls back to it on 5222. */
-        Tcl_DStringAppend(&ds, "\"srv\"", -1);
-    } else {
-        Tcl_DStringAppend(&ds, strcmp(tls, "direct") == 0 ? "\"directtls\"" : "\"starttls\"", -1);
-        Tcl_DStringAppend(&ds, ",\"host\":", -1);
-        json_string(&ds, host);
-        snprintf(num, sizeof num, ",\"port\":%d", port);
-        Tcl_DStringAppend(&ds, num, -1);
-    }
-    Tcl_DStringAppend(&ds, "},\"username\":", -1);
-    if (username) json_string(&ds, username); else Tcl_DStringAppend(&ds, "\"\"", 2);
-    Tcl_DStringAppend(&ds, ",\"password\":", -1);
-    if (password) json_string(&ds, password); else Tcl_DStringAppend(&ds, "\"\"", 2);
-    Tcl_DStringAppend(&ds, ",\"resource\":", -1);
-    if (resource) json_string(&ds, resource); else Tcl_DStringAppend(&ds, "null", 4);
-    Tcl_DStringAppend(&ds, ",\"mode\":\"", -1);
-    Tcl_DStringAppend(&ds, mode, -1);
-    Tcl_DStringAppend(&ds, "\",\"auto_reconnect\":", -1);
-    Tcl_DStringAppend(&ds, autoreconnect ? "true" : "false", -1);
-    Tcl_DStringAppend(&ds, ",\"allow_plain\":", -1);
-    Tcl_DStringAppend(&ds, allowPlain ? "true" : "false", -1);
-    if (connectTimeout >= 0) {
-        snprintf(num, sizeof num, ",\"connect_timeout_ms\":%lld", (long long) connectTimeout);
-        Tcl_DStringAppend(&ds, num, -1);
-    }
-    for (k = 0; k < sizeof liveness / sizeof liveness[0]; k++) {
-        if (*liveness[k].val < 0) continue;
-        snprintf(num, sizeof num, ",\"%s\":%lld", liveness[k].key, (long long) *liveness[k].val);
-        Tcl_DStringAppend(&ds, num, -1);
-    }
-    if (backoff != NULL) {
-        Tcl_Size n, k;
-        Tcl_Obj **elems;
-        if (Tcl_ListObjGetElements(interp, backoff, &n, &elems) != TCL_OK) {
-            Tcl_DStringFree(&ds);
-            return TCL_ERROR;
-        }
-        Tcl_DStringAppend(&ds, ",\"backoff_ms\":[", -1);
-        for (k = 0; k < n; k++) {
-            Tcl_WideInt ms;
-            if (Tcl_GetWideIntFromObj(interp, elems[k], &ms) != TCL_OK || ms < 0) {
-                Tcl_DStringFree(&ds);
-                return atcl_error(interp, PKG, TACKY_CORE_E_ARG, "ARG", "-backoff takes non-negative milliseconds");
-            }
-            snprintf(num, sizeof num, "%s%lld", k ? "," : "", (long long) ms);
-            Tcl_DStringAppend(&ds, num, -1);
-        }
-        Tcl_DStringAppend(&ds, "]", 1);
-    }
-    if (caPem != NULL && Tcl_GetCharLength(caPem) > 0) {
-        Tcl_DStringAppend(&ds, ",\"tls_extra_roots_pem\":", -1);
-        json_string(&ds, caPem);
-    }
-    if (overrides != NULL && tls_overrides_json(interp, overrides, &ds) != TCL_OK) {
-        Tcl_DStringFree(&ds);
-        return TCL_ERROR;
-    }
-    /* An empty value is the Tcl side's "none" for each of these, as it is
-     * for the account columns they come from; the FFI treats an empty
-     * string the same way, so omitting them here is only tidiness. A token
-     * without its mechanism is not sent at all: it could not be presented. */
-    if (userAgentId != NULL && Tcl_GetCharLength(userAgentId) > 0) {
-        Tcl_DStringAppend(&ds, ",\"user_agent_id\":", -1);
-        json_string(&ds, userAgentId);
-    }
-    if (deviceName != NULL && Tcl_GetCharLength(deviceName) > 0) {
-        Tcl_DStringAppend(&ds, ",\"device_name\":", -1);
-        json_string(&ds, deviceName);
-    }
-    if (software != NULL && Tcl_GetCharLength(software) > 0) {
-        Tcl_DStringAppend(&ds, ",\"software\":", -1);
-        json_string(&ds, software);
-    }
-    if (fastToken != NULL && Tcl_GetCharLength(fastToken) > 0 &&
-        fastMechanism != NULL && Tcl_GetCharLength(fastMechanism) > 0) {
-        Tcl_DStringAppend(&ds, ",\"fast_token\":", -1);
-        json_string(&ds, fastToken);
-        Tcl_DStringAppend(&ds, ",\"fast_token_mechanism\":", -1);
-        json_string(&ds, fastMechanism);
-        if (fastCount >= 0) {
-            snprintf(num, sizeof num, ",\"fast_token_count\":%lld", (long long) fastCount);
-            Tcl_DStringAppend(&ds, num, -1);
-        }
-        if (fastExpiry != NULL && Tcl_GetCharLength(fastExpiry) > 0) {
-            Tcl_DStringAppend(&ds, ",\"fast_token_expiry\":", -1);
-            json_string(&ds, fastExpiry);
-        }
-        if (fastInvalidate) {
-            Tcl_DStringAppend(&ds, ",\"fast_token_invalidate\":true", -1);
-        }
-    }
-    if (fastRequest != NULL && Tcl_GetCharLength(fastRequest) > 0) {
-        Tcl_DStringAppend(&ds, ",\"fast_request_mechanism\":", -1);
-        json_string(&ds, fastRequest);
-    }
-    /* XEP-0493: a bearer token to sign in with, or a dial that only asks
-     * where the authorization server is. */
-    if (oauthToken != NULL && Tcl_GetCharLength(oauthToken) > 0) {
-        Tcl_DStringAppend(&ds, ",\"oauth_token\":", -1);
-        json_string(&ds, oauthToken);
-    }
-    if (oauthDiscover) {
-        Tcl_DStringAppend(&ds, ",\"oauth_discover\":true", -1);
-    }
-    Tcl_DStringAppend(&ds, "}", 1);
-
-    Tcl_DStringResult(interp, &ds);
-    return TCL_OK;
-}
-
-
-/* tacky::core tree NODE -> JSON */
-static int
-TreeCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
-{
-    Tcl_DString ds;
-    (void) cd;
-    if (objc != 2) return atcl_wrong_args(interp, 1, objv, "node");
-    Tcl_DStringInit(&ds);
-    /* A node that is not one raises as the session extension's send raised: the message
-     * ("node has no tag", "stanza tree too deep") or Tcl's own error for
-     * attrs that are not a dict, children that are not a list. */
-    if (node_to_json(interp, objv[1], &ds, 0) != TCL_OK) {
-        Tcl_DStringFree(&ds);
-        return TCL_ERROR;
-    }
-    Tcl_DStringResult(interp, &ds);
-    return TCL_OK;
-}
-
-/* One key of an event's args, a tree or a list of them, as node dicts. */
-static int
-decode_trees(Tcl_Interp *interp, Tcl_Obj *args, const char *key, int many)
-{
-    Tcl_Obj *v, *k;
-    if (dict_get_or_empty(interp, args, key, &v) != TCL_OK) return TCL_ERROR;
-    if (v == NULL) return TCL_OK;
-    k = Tcl_NewStringObj(key, -1);
-    Tcl_IncrRefCount(k);
-    if (many) {
-        Tcl_Size n, i;
-        Tcl_Obj **elems;
-        Tcl_Obj *list;
-        if (Tcl_ListObjGetElements(interp, v, &n, &elems) != TCL_OK) goto fail;
-        list = Tcl_NewListObj(0, NULL);
-        for (i = 0; i < n; i++) {
-            Tcl_Obj *node = tree_to_node(interp, elems[i]);
-            if (!node) { Tcl_DecrRefCount(list); goto fail; }
-            Tcl_ListObjAppendElement(NULL, list, node);
-        }
-        Tcl_DictObjPut(NULL, args, k, list);
-    } else {
-        Tcl_Obj *node = tree_to_node(interp, v);
-        if (!node) goto fail;
-        Tcl_DictObjPut(NULL, args, k, node);
-    }
-    Tcl_DecrRefCount(k);
-    return TCL_OK;
-fail:
-    Tcl_DecrRefCount(k);
-    return TCL_ERROR;
-}
-
-/* tacky::core decode FRAME -> list */
-static int
-DecodeCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
-{
-    Tcl_Obj *f, *args;
-    Tcl_Size n;
-    Tcl_Obj **elems;
-    const char *text;
-    Tcl_Size len;
-    (void) cd;
-    if (objc != 2) return atcl_wrong_args(interp, 1, objv, "frame");
-    text = Tcl_GetStringFromObj(objv[1], &len);
-    f = json_parse(interp, (const uint8_t *) text, (size_t) len);
-    if (f == NULL) {
-        return atcl_error(interp, PKG, TACKY_CORE_E_ARG, "ARG",
-                          Tcl_GetString(Tcl_GetObjResult(interp)));
-    }
-    Tcl_IncrRefCount(f);
-    if (Tcl_ListObjGetElements(NULL, f, &n, &elems) == TCL_OK && n == 4
-        && strcmp(Tcl_GetString(elems[0]), "event") == 0
-        && strcmp(Tcl_GetString(elems[1]), "core") == 0) {
-        const char *name = Tcl_GetString(elems[2]);
-        int stanza = strcmp(name, "Stanza") == 0, acked = strcmp(name, "Acked") == 0;
-        if (stanza || acked) {
-            /* f is json_parse's own, held once: unshared, so replaced in
-             * place. */
-            args = Tcl_DuplicateObj(elems[3]);
-            Tcl_IncrRefCount(args);
-            if (decode_trees(interp, args, stanza ? "node" : "stanzas", acked) != TCL_OK) {
-                Tcl_DecrRefCount(args);
-                Tcl_DecrRefCount(f);
-                return TCL_ERROR;
-            }
-            Tcl_ListObjReplace(NULL, f, 3, 1, 1, &args);
-            Tcl_DecrRefCount(args);
-        }
-    }
-    Tcl_SetObjResult(interp, f);
-    Tcl_DecrRefCount(f);
-    return TCL_OK;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1388,20 +741,6 @@ TC_EXPORT int
 Tackycore_Init(Tcl_Interp *interp)
 {
     ATCL_INIT_STUBS(interp, "9.0");
-    Tcl_CreateObjCommand2(interp, "::tacky::core::open",    OpenCmd,    NULL, NULL);
-    Tcl_CreateObjCommand2(interp, "::tacky::core::call",    CallCmd,    NULL, NULL);
-    Tcl_CreateObjCommand2(interp, "::tacky::core::poll",    PollCmd,    NULL, NULL);
-    Tcl_CreateObjCommand2(interp, "::tacky::core::destroy", DestroyCmd, NULL, NULL);
-    Tcl_CreateObjCommand2(interp, "::tacky::core::durable", DurableCmd, NULL, NULL);
-    Tcl_CreateObjCommand2(interp, "::tacky::core::settings", SettingsCmd, NULL, NULL);
-    Tcl_CreateObjCommand2(interp, "::tacky::core::tree",    TreeCmd,    NULL, NULL);
-    Tcl_CreateObjCommand2(interp, "::tacky::core::decode",  DecodeCmd,  NULL, NULL);
-    if (Tcl_EvalEx(interp,
-            "namespace eval ::tacky::core {"
-            " namespace export open call poll destroy durable settings tree decode;"
-            " namespace ensemble create }", -1, TCL_EVAL_GLOBAL) != TCL_OK) {
-        return TCL_ERROR;
-    }
     Tcl_CreateObjCommand2(interp, "::tacky::stream::new",     StreamNewCmd,     NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::stream::connect", StreamConnectCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::stream::open",    StreamOpenCmd,    NULL, NULL);

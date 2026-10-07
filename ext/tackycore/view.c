@@ -5,9 +5,9 @@
  * between the two sides: an inbound element is read out of the core's view
  * into a node dict in one walk, and an outbound node dict is walked into a
  * view whose strings are the Tcl values' own, in one walk to count and one
- * to fill a single allocation. This replaced ../common/atcl_json.h's two
- * conversions each way (node dict to JSON text and JSON text through a
- * generic tree to a node dict) on 2026-10-07.
+ * to fill a single allocation. Until 2026-10-07 the same crossing took two
+ * conversions each way, node dict to JSON text and JSON text through a
+ * generic tree to a node dict (../common/atcl_json.h, gone with them).
  */
 #include <stdint.h>
 #include <stdio.h>

@@ -18,8 +18,8 @@
  *
  * Errors raise with -errorcode {ATCL tackyxml <code> <NAME>}: ARG (1) for
  * XML or a node the core refuses, PANIC (4), OTHER for a code this file
- * does not know -- the codes the axs_* calls had, kept for the scripts that
- * match them. A node that is not one (no tag, attrs not a dict, children
+ * does not know -- the codes these calls had before 2026-10-07, kept for
+ * the scripts that match them. A node that is not one (no tag, attrs not a dict, children
  * not a list, deeper than view.h's guard) is Tcl's error, as it always was.
  *
  * Its own extension until 2026-10-07; now one of the three packages
