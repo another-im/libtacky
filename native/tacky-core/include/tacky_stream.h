@@ -112,8 +112,8 @@ extern "C" {
  * Inbound (an event's node, a parsed fragment), `ns` is always the resolved
  * namespace and a root's `tail` is "". Outbound, a node's `ns` "" inherits
  * its parent's; a root's "" inherits the stream's content namespace in
- * tacky_stream_send, and is refused in tacky_xml_write, where there is no
- * parent to inherit from.
+ * tacky_stream_send, and is written with no namespace by tacky_xml_write,
+ * where there is no parent to inherit from.
  *
  * Bounds, both ways: 100 levels, the root counting as 1, and 65,536 elements
  * in one tree. Inbound, the core builds nothing past them (a stream breaching
@@ -339,6 +339,20 @@ typedef struct {
     uint8_t exception;                      /* 1: the certificate passed only
                                              * by a user's exception */
     uint8_t pinned;                         /* 1: it passed by a user's pin */
+    uint8_t opened;                         /* 1: the core has already written
+                                             * the client's stream header and
+                                             * read the server's, which happens
+                                             * only with TLS PREFER when the
+                                             * features offered no <starttls/>:
+                                             * the HEADER and features ELEMENT
+                                             * read in the clear follow OPEN,
+                                             * and the host does not call
+                                             * tacky_stream_open until a
+                                             * restart. 0 in every other case
+                                             * (REQUIRED after the preamble,
+                                             * NONE, PREFER after STARTTLS):
+                                             * the host opens the stream itself
+                                             * after OPEN. */
     tacky_cert_report_t certificate;        /* the leaf's facts; reason and
                                              * detail "" when it verified */
 } tacky_stream_link_t;
@@ -397,7 +411,8 @@ void tacky_stream_release(tacky_stream_t *s);
  * <open/>. A header with xmlns "jabber:component:accept" (XEP-0114) maps
  * that namespace to and from "jabber:client" in every element after it, so
  * the host speaks one namespace either way. Before OPEN is
- * TACKY_STREAM_E_STATE. */
+ * TACKY_STREAM_E_STATE. When the link says `opened` (the core opened the
+ * stream in the clear), the host's first open is already the restart. */
 int tacky_stream_open(tacky_stream_t *s, const tacky_xml_node_t *header);
 
 /* Write one element (one WebSocket frame). `*wire_len` (when not NULL)
@@ -461,8 +476,9 @@ const tacky_xml_node_t *tacky_xml_root(const tacky_xml_doc_t *d);
 void tacky_xml_free(tacky_xml_doc_t *d);
 
 /* Serialise one element to UTF-8 into *out, *out_len bytes (not
- * NUL-terminated), freed with tacky_xml_bytes_free. The root must name its
- * namespace. *out is NULL on failure. */
+ * NUL-terminated), freed with tacky_xml_bytes_free. A carried element names
+ * its own namespace; a root whose ns is "" is written without one. *out is
+ * NULL on failure. */
 int tacky_xml_write(const tacky_xml_node_t *el, uint8_t **out, size_t *out_len);
 
 /* Zero and free what tacky_xml_write handed out; NULL is ignored. */
