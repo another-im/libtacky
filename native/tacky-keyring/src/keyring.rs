@@ -101,9 +101,10 @@ pub const DEFAULT_AUTOLOCK_WITH_PIN: u32 = 900;
 /// 64 MiB/t=3 takes 42 ms, 32 MiB/t=3 21 ms, 128 MiB/t=3 97 ms; the
 /// pure-Rust Argon2 runs five to eight times slower on a mid-range ARM
 /// core, which puts this setting at 0.2-0.35 s there. A debug build is
-/// twenty times slower again (0.7 s here), which is why the Tcl suite is
-/// run against a release build. Memory rather than passes is what makes an
-/// offline guess expensive on a GPU, so `m` is the knob that was pushed.
+/// twenty times slower again (0.7 s here), too slow for a suite that
+/// derives often: that wants a release build or `fast-kdf`. Memory rather
+/// than passes is what makes an offline guess expensive on a GPU, so `m` is
+/// the knob that was pushed.
 /// Recorded in every slot, so a later build can raise them without breaking
 /// a file written under these; `argon2_parameter_grid` (an ignored test in
 /// `tests/argon2_grid.rs`) prints the timings for retuning.

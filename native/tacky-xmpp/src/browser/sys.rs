@@ -1,8 +1,8 @@
 //! The browser's WebSocket and timers, as the two types the driver needs.
 //!
 //! Emscripten's C API rather than `web-sys`, because this crate is built for
-//! `wasm32-unknown-emscripten` and linked into a wasm module beside Tcl and
-//! SQLite -- there is no `wasm-bindgen` in that picture, and introducing one
+//! `wasm32-unknown-emscripten` and linked into a wasm module beside the host's
+//! own C (its interpreter, SQLite) -- there is no `wasm-bindgen` in that picture, and introducing one
 //! would mean a second, incompatible toolchain for one socket.
 //!
 //! Link with `-lwebsocket.js`, which is where the JavaScript half lives.

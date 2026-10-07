@@ -18,9 +18,8 @@
  *            tacky_core_* in tacky_core.h (hand-written, not generated).
  *   tacky_tls_*  tls (rustls, sans-io): one client connection per
  *            handle; feed it ciphertext, take ciphertext out, write and
- *            read plaintext. No socket: the host (ext/tackytls, a Tcl
- *            stacked channel) moves the bytes. Life and codes: the module
- *            docs of src/ffi/tls.rs.
+ *            read plaintext. No socket: the host moves the bytes. Life
+ *            and codes: the module docs of src/ffi/tls.rs.
  *
  * Conventions:
  *   - Every function returns an int code; 0 is success. On failure
@@ -207,7 +206,7 @@
 
 /*
  One TLS client connection. Opaque to C; not synchronised, so one thread
- at a time (a Tcl channel lives on one thread).
+ at a time, the caller serialising.
  */
 typedef struct TackyTls TackyTls;
 

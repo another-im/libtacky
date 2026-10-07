@@ -4,7 +4,8 @@ The messenger core under every host (`src/`: the `Backend` trait, the XMPP
 backend over tacky-xmpp, `Core` and its frame dispatcher;
 the crate docs and libtacky's README say what each holds) and, in its
 `ffi` module (`src/ffi/`, the crate another-xmpp-ffi until 2026-09-29), the
-one C ABI every host links.
+one C ABI every host links. libtacky's ext/tackycore, ext/tackykeyring,
+ext/tackytls and ext/tackyxml bind it for Tcl.
 
 ## The C ABI (`src/ffi/`)
 
@@ -28,8 +29,8 @@ library and collide when linked into one binary.
   `info`, `unwrap`, `set_slot`, `clear_slot`, `set_autolock`,
   `set_pending_rekey`, `delete`, and the primitives `argon2id`, `seal`,
   `open`, `random`) and the `secret` object are the module's table. The
-  store itself is Tcl's (the `sqlite3` package); this is the `.keys` file
-  beside it (LOCALSTORE.md §3).
+  store itself is the host's; this is the `.keys` file beside it
+  (LOCALSTORE.md §3).
 - **XML** (`src/ffi/session.rs`): `axs_parse_element` / `axs_write_element`
   convert between XML text a stanza carries and the JSON tree in the
   `{tag ns attrs body tail children}` shape; `axs_free` frees what they
@@ -38,14 +39,13 @@ library and collide when linked into one binary.
   `tacky_tls_new` / `_feed` / `_take` / `_write` / `_read` / `_state` /
   `_info` / `_close` / `_eof` / `_free` / `_destroy`, one
   `rustls::ClientConnection` per handle over the session crate's
-  `tls_config`, no socket: the host moves the bytes. It is the TLS under the
-  Tcl channel `tacky::tls` (ext/tackytls), which the transfers' HTTP client
-  (lib/tackyhttp, Tcl) stacks on its socket for https. The crate's own HTTP
-  client (`axh_*`, src/http.rs) went on 2026-09-29 (HTTP-TCL.md §4).
+  `tls_config`, no socket: the host moves the bytes, and runs its own HTTP
+  over it for https. The crate's own HTTP client (`axh_*`, src/http.rs) went
+  to the host on 2026-09-29.
 - **No crypto.** The stateless routines the crate carried until 2026-09-29
   (`axcrypto_*`: the push envelope, the X25519 keypair, the hashcash) went
   when tacky-core took the ABI in (the user's ruling: no crypto module under
-  the core); `tclcrypto`, C over LibreSSL, is what Tacky calls.
+  the core); they are the host's.
 - **Errors** are integer codes; `axs_last_error()` holds the message for the
   calling thread, shared by every prefix. A Rust panic below the ABI
   is caught at the boundary and comes back as `TACKY_CORE_E_PANIC`,
@@ -92,7 +92,8 @@ and byte layouts: the method table, the tree; the `host` module the frames.
 
 `cargo build -p tacky-core` produces `libtacky_core.{a,so}`. A
 host links the static archive (as `libtacky.a` does) or the shared object
-(as the `tackykeyring`, `tackyxml`, `tackytls` and `tackycore` Tcl extensions do, sharing one copy).
+(as a host whose several extensions load into one process does, sharing one
+copy).
 Pure Rust throughout: no C library is linked, and the same crate builds
 for the browser worker.
 

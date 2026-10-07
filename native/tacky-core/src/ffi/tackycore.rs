@@ -4,8 +4,8 @@
 //! module `core` and returns its reply, when there is one now;
 //! `tacky_core_poll` drains event frames. The methods,
 //! arguments and events are the module docs of `crate::host`. This is
-//! what replaced the `axs_*` session entry points (2026-09-29): Tacky's
-//! `conn` holds an XMPP account on the core instead of a session handle.
+//! what replaced the `axs_*` session entry points (2026-09-29): a host
+//! holds an XMPP account on the core instead of a session handle.
 //!
 //! Here rather than in a crate of its own because this is the one library
 //! every host links (the crate docs say why there is only one), and so the
@@ -488,8 +488,8 @@ mod tests {
         unsafe { tacky_core_destroy(c) };
     }
 
-    /// The Tcl host queues a `Tcl_Event` from the notify and frees the target
-    /// behind `ud` right after `tacky_core_destroy`. Destroy a core while its
+    /// A host may queue an event from the notify and free the target behind
+    /// `ud` right after `tacky_core_destroy`. Destroy a core while its
     /// account is dialling, logging in or receiving, and count the notifies
     /// that run after the destroy returned: there must be none, or the host
     /// would be handed a freed pointer. `ud` is leaked on purpose, so a late

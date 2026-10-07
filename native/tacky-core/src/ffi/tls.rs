@@ -1,13 +1,12 @@
-//! TLS without a socket: a C ABI over one `rustls::ClientConnection`, the
-//! object under the Tcl channel `tacky::tls` (ext/tackytls) that the
-//! transfers' HTTP client (lib/tackyhttp, in Tcl over a plain socket) runs
-//! over (HTTP-TCL.md §1).
+//! TLS without a socket: a C ABI over one `rustls::ClientConnection`, for a
+//! host that owns its socket and runs its own protocol (HTTP, for the
+//! transfers) over it.
 //!
 //! Sans-io. The host owns the socket: it feeds what it read with
 //! [`tacky_tls_feed`], writes out what [`tacky_tls_take`] hands it, puts
 //! plaintext in with [`tacky_tls_write`] and gets it out with
 //! [`tacky_tls_read`]. Nothing here blocks, spawns or touches a descriptor,
-//! so the Tcl event loop drives it exactly as it drives a plain socket.
+//! so a host's event loop drives it exactly as it drives a plain socket.
 //!
 //! The configuration is the XMPP connection's own
 //! (`tacky_xmpp::transport::tls_config`): the platform's roots, Android's
@@ -88,7 +87,7 @@ pub const TACKY_TLS_PEER_CLOSED: c_int = 8;
 pub const TACKY_TLS_FAILED: c_int = 16;
 
 /// One TLS client connection. Opaque to C; not synchronised, so one thread
-/// at a time (a Tcl channel lives on one thread).
+/// at a time, the caller serialising.
 pub struct TackyTls {
     #[cfg(feature = "net")]
     inner: imp::Tls,

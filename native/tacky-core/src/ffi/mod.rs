@@ -18,7 +18,7 @@
 //! |---|---|---|---|
 //! | keyring | [`keyring`] | `tacky_keyring_` | `tacky-keyring`: the `.keys` file and the sealing primitives, one stateless JSON call, no handle |
 //! | xml | `session` (`net` or `browser`) | `axs_` | `tacky-xmpp`'s reader and minidom: XML text to the tree and back |
-//! | tls | [`tls`] (the `net` feature; refuses otherwise) | `tacky_tls_` | rustls, sans-io, over `tacky-xmpp`'s `tls_config`: the TLS under the Tcl channel `tacky::tls` (HTTP-TCL.md §1) |
+//! | tls | [`tls`] (the `net` feature; refuses otherwise) | `tacky_tls_` | rustls, sans-io, over `tacky-xmpp`'s `tls_config`: TLS for a host that owns its socket and runs its own HTTP over it |
 //! | core | `tackycore` (`net` or `browser`) | `tacky_core_` | `tacky-core`: two calls (`call`, `poll`) over frames, for every account and backend |
 //!
 //! The core's XMPP accounts have two drivers beneath them. A desktop build
@@ -29,17 +29,15 @@
 //!
 //! # Why JSON and not a struct ABI
 //!
-//! The first host is Tcl, whose values are strings anyway. The second, if there
-//! is one, is a browser. Both already parse JSON. A struct ABI would need every
-//! argument shape laid out as `#[repr(C)]`, with ownership rules for every
-//! string inside it, and would still have to be converted to a dict on the
-//! Tcl side. Byte fields are base64 strings (§9), and this crate only moves
-//! bytes.
+//! The first host was Tcl, whose values are strings anyway; the next, a
+//! browser. Both already parse JSON. A struct ABI would need every argument
+//! shape laid out as `#[repr(C)]`, with ownership rules for every string
+//! inside it, and a host would still have to convert it to its own values.
+//! Byte fields are base64 strings (§9), and this crate only moves bytes.
 //!
 //! The session has no byte path at all: the Rust side owns the socket, TLS
 //! and the XML stream, and stanzas cross the core's frames as JSON trees in
-//! the node shape the Tcl host already uses (see [`session`]). Nothing on
-//! that path is binary.
+//! the node shape [`session`] describes. Nothing on that path is binary.
 //!
 //! # The C header
 //!

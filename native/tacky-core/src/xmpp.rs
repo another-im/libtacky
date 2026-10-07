@@ -6,7 +6,7 @@
 //! watchdog, the backoff, the offline hold, the probe grace and resume stay
 //! the runner's (LIVENESS.md §2-§3, §9). What this file adds is the mapping:
 //! settings JSON to `Config` (the object `axs_configure` took until
-//! 2026-09-29, which `tacky::core settings` builds now), a node
+//! 2026-09-29, which a host builds now), a node
 //! tree to a stanza and back, the runner's events to [`Inbound`], and the
 //! bookkeeping that names acknowledged stanzas by the op that sent them.
 

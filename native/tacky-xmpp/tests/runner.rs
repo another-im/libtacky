@@ -527,7 +527,7 @@ fn a_foreign_bound_jid_is_refused() {
 }
 
 /// A bind the server refuses with `<conflict/>` reaches the host as an
-/// auth error whose condition is `conflict` -- what `connection.tcl`
+/// auth error whose condition is `conflict` -- what a host
 /// branches on to pick another resource (review 2026-09-23 M4: the
 /// condition used to be read from the `<iq/>` itself and came out as
 /// "bind").

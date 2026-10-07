@@ -7,7 +7,7 @@
 //! peer's own exporter, resource binding, XEP-0198 enable, resume,
 //! `<r/>`/`<a/>`, and then stanzas both ways under a test's control. Nothing
 //! here is a server; it is a fixture with a socket, so the transport thread,
-//! the FFI and the Tcl binding can be driven end to end without leaving the
+//! the FFI and a host's binding can be driven end to end without leaving the
 //! process, and so the same fixture serves every layer.
 //!
 //! Since 2026-09-18 it also plays TLS, which is what makes the rustls paths

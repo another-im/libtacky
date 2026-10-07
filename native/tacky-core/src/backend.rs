@@ -64,8 +64,7 @@ impl Role {
 
 /// What a backend is configured with: the account, the core's role, and the
 /// protocol's own settings as JSON (for XMPP the object
-/// [`crate::xmpp::config_from_value`] reads, which the Tcl side builds with
-/// `tacky::core settings`).
+/// [`crate::xmpp::config_from_value`] reads).
 #[derive(Debug, Clone)]
 pub struct AccountConfig {
     /// The account's name in the core (for XMPP, conventionally the bare JID).
