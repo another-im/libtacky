@@ -68,9 +68,15 @@
 #   -tls 0|1                 the stream is encrypted (the relay's, or what the
 #                            test told the mock stream): -PLUS is offered when
 #                            -bindings has bytes for it, and PLAIN is played
-#   -bindings DICT           {exporter BYTES end-point BYTES}: this end's
-#                            channel-binding bytes, which a -PLUS c= and an
-#                            HT-*-EXPR/-ENDP proof must match
+#   -bindings DICT           {exporter BYTES end-point BYTES tls12-exporter
+#                            BYTES}: this end's channel-binding bytes, which a
+#                            -PLUS c= and an HT-*-EXPR/-ENDP proof must match
+#                            (-EXPR takes the TLS 1.2 exporter when it is all
+#                            there is)
+#   -relay 0|1               behind the stream core's relay (--peer): every
+#                            connection starts with its line naming the TLS
+#                            version and the binding bytes, which set -tls and
+#                            -bindings; recorded as {relay LINE}
 #   -channel-binding-types L the XEP-0440 types named beside the mechanisms;
 #                            "absent" (the default) names none
 #   -ssdp 0|1                send XEP-0474's h= in the SCRAM server-first;
@@ -190,6 +196,10 @@ snit::type fakepeer {
     option -oauth-tokens -default {}
     option -bind-as -default ""
     option -refuse-bind -default ""
+    # Behind the stream core's relay (native/tacky-core/examples/
+    # stream_relay.rs --peer): each connection starts with the relay's line
+    # naming the channel, whose bytes become -bindings and -tls.
+    option -relay -default 0
 
     variable Listener ""
     variable Chan ""
@@ -299,6 +309,7 @@ snit::type fakepeer {
         set OutQueue {}
         set DropAfterWrite -1
         set LastSentAck -1
+        if {$options(-relay)} { $self RelayLine $chan }
         fconfigure $chan -blocking 0 -buffering none -encoding utf-8 -translation lf
         $self NewReader
         $self Record connected
@@ -432,6 +443,25 @@ snit::type fakepeer {
                 set Phase postauth
             }
         }
+    }
+
+    # relay transport=tcp|websocket tls=TLSv1.3|TLSv1.2|- exporter=HEX|-
+    # tls12-exporter=HEX|- end-point=HEX|-
+    method RelayLine {chan} {
+        fconfigure $chan -blocking 1 -translation lf -encoding iso8859-1
+        gets $chan line
+        set b [dict create]
+        set tls 0
+        foreach part [lrange [split [string trim $line]] 1 end] {
+            lassign [split $part =] k v
+            if {$k eq "tls"} { set tls [expr {$v ne "-"}] }
+            if {$k in {exporter tls12-exporter end-point} && $v ne "-"} {
+                dict set b $k [binary decode hex $v]
+            }
+        }
+        set options(-bindings) $b
+        set options(-tls) $tls
+        $self Record [list relay $line]
     }
 
     method PostAuthFeatures {} {
@@ -978,7 +1008,13 @@ snit::type fakepeer {
         }
         switch -- $mech {
             HT-SHA-256-NONE { set cb "" ; set ok 1 }
-            HT-SHA-256-EXPR { set cb [$self CbData tls-exporter] ; set ok [expr {$cb ne ""}] }
+            HT-SHA-256-EXPR {
+                set cb [$self CbData tls-exporter]
+                if {$cb eq "" && [dict exists $options(-bindings) tls12-exporter]} {
+                    set cb [dict get $options(-bindings) tls12-exporter]
+                }
+                set ok [expr {$cb ne ""}]
+            }
             HT-SHA-256-ENDP { set cb [$self CbData tls-server-end-point] ; set ok [expr {$cb ne ""}] }
             default { set ok 0 }
         }

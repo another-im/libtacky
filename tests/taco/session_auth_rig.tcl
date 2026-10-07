@@ -25,6 +25,16 @@
 #   arig::initial NODE             an <auth/>'s or <authenticate/>'s first
 #                                  message, decoded
 #   arig::st KEY                   a key of `status`
+#   arig::relay                    the stream core's relay binary, "" when none
+#                                  is built ($STREAM_RELAY, else target/'s)
+#   arig::relayed PEER MODE ?RELAYARGS? ?OPTIONS?
+#                                  the real tacky::stream (the mock put
+#                                  aside), a new session dialling a relay in
+#                                  MODE (direct|starttls) in front of PEER
+#                                  (which gets the relay's line), connected;
+#                                  RELAYARGS go to the relay (--tls12 ...),
+#                                  OPTIONS to configure (@CA@ stands for the
+#                                  relay's certificate)
 #   arig::redial PEER ?LINK? ?BINDINGS?  move the clock until the session's
 #                                  own redial makes a new stream, and link
 #                                  that one to PEER
@@ -275,4 +285,59 @@ proc arig::redial {peer {link {}} {bindings {}}} {
     dict for {type bytes} $bindings { mockstream::binding $h $type $bytes }
     fakepeer_link $h $peer [link $link]
     return 1
+}
+
+proc arig::relay {} {
+    if {[info exists ::env(STREAM_RELAY)] && [file executable $::env(STREAM_RELAY)]} {
+        return $::env(STREAM_RELAY)
+    }
+    set root [file dirname [file dirname [file dirname [file normalize [info script]]]]]
+    foreach p [list [file join $root target release examples stream-relay] \
+                    [file join $root target debug examples stream-relay]] {
+        if {[file executable $p]} { return $p }
+    }
+    return ""
+}
+set ::arig::RelayBin [arig::relay]
+
+# Whether the real stream and the relay are both here.
+::tcltest::testConstraint relay [expr {$::arig::RelayBin ne ""
+    && ![catch {package require tackycore}] && [info commands ::tacky::stream] ne ""}]
+
+proc arig::relayed {peer mode {relayArgs {}} {options {}} {pemVar ""}} {
+    variable S
+    variable Relays
+    variable Events
+    variable RelayBin
+    mockstream::uninstall
+    if {$S ne "" && [::tacky::session::Exists $S]} { catch {tacky::session::destroy $S} }
+    set pem [file join [::tcltest::temporaryDirectory] relay-[pid]-[clock microseconds].pem]
+    set chan [::open |[list $RelayBin --mode $mode --peer 127.0.0.1:[$peer port] --cert $pem \
+        --name example.test --domain example.test {*}$relayArgs] r+]
+    gets $chan line
+    regexp {^port (\d+)$} $line -> port
+    lappend Relays $chan
+    set f [::open $pem]
+    set ca [read $f]
+    close $f
+    set Events {}
+    set S [tacky::session::open -command ::arig::OnEvent]
+    tacky::session::configure $S -domain example.test -host 127.0.0.1 -port $port \
+        -tls [expr {$mode eq "direct" ? "direct" : "starttls"}] -tls-ca-pem $ca \
+        -username me -password secret -resource desk {*}[string map [list @CA@ $ca] $options]
+    tacky::session::connect $S
+    return $S
+}
+
+# Stop the relays and put the mock back.
+proc arig::unrelay {} {
+    variable Relays
+    variable S
+    if {$S ne "" && [::tacky::session::Exists $S]} { catch {tacky::session::destroy $S} }
+    set S ""
+    if {[info exists Relays]} {
+        foreach chan $Relays { catch {close $chan} }
+    }
+    set Relays {}
+    mockstream::install
 }

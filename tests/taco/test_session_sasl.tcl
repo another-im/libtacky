@@ -1004,3 +1004,81 @@ test upgrade-peer-performed-inside-the-login {against the peer: a SCRAM login as
     cut
 } -result {1 {UPGR-SCRAM-SHA-256 1} me@example.test/peer-res}
 
+
+# -- over the stream core's relay: real TLS, real channel bindings -------------------
+#
+# The real tacky::stream dials the relay (native/tacky-core/examples/
+# stream_relay.rs), which terminates TLS with a test certificate for
+# example.test and forwards the plaintext to the peer, telling it the
+# exporter, the TLS 1.2 exporter and the end point of the connection: the
+# peer checks -PLUS's c= against the channel itself.
+
+test relay-scram-plus-over-the-exporter {over the relay, direct TLS and STARTTLS: SCRAM-SHA-256-PLUS bound to the connection's own exporter, checked by the peer, Bind 2 and an -EXPR token (sasl2.rs a_password_login_binds_inline_and_receives_an_exporter_bound_token, over the real stream)} -constraints relay -body {
+    set out {}
+    foreach mode {direct starttls} {
+        set p [fakepeer create ::arig::rpeer -username me -password secret -domain example.test \
+            -relay 1 -offer-sasl2 1 -offer-fast 1]
+        arig::relayed $p $mode
+        set ok [until {[st ready]} 10000]
+        set tok [wait fast_token]
+        lappend out $mode $ok [lindex [lsearch -inline -index 0 [$p events] scram] 1] \
+            [dict get $tok mechanism] [dict get [st link] channel_binding] [dict get [st link] tls_version] \
+            [string match "relay * tls=TLSv1.3 exporter=* *" [lindex [lsearch -inline -index 0 [$p events] relay] 1]]
+        arig::unrelay
+        $p destroy
+    }
+    set out
+} -cleanup {
+    arig::unrelay
+    catch {::arig::rpeer destroy}
+} -result {direct 1 tls-exporter HT-SHA-256-EXPR tls-exporter TLSv1.3 1 starttls 1 tls-exporter HT-SHA-256-EXPR tls-exporter TLSv1.3 1}
+
+test relay-scram-plus-over-the-end-point {over the relay, a server naming tls-server-end-point alone gets -PLUS bound to the certificate's hash, over TLS 1.3 and TLS 1.2; the peer checks c= against the relay's own end point (sasl2.rs a_server_naming_only_tls_server_end_point_gets_scram_plus_bound_to_its_certificate, over the real stream)} -constraints relay -body {
+    set out {}
+    foreach args {{} --tls12} {
+        set p [fakepeer create ::arig::rpeer -username me -password secret -domain example.test \
+            -relay 1 -offer-sasl2 1 -channel-binding-types tls-server-end-point]
+        arig::relayed $p direct $args
+        lappend out [until {[st ready]} 10000] [lindex [lsearch -inline -index 0 [$p events] scram] 1] [dict get [st link] tls_version]
+        arig::unrelay
+        $p destroy
+    }
+    set out
+} -cleanup {
+    arig::unrelay
+    catch {::arig::rpeer destroy}
+} -result {1 tls-server-end-point TLSv1.3 1 tls-server-end-point TLSv1.2}
+
+test relay-tls12-plain-scram-and-an-endp-token {over the relay speaking TLS 1.2: plain SCRAM with n (no exporter, no types named), the token asked for -ENDP, and that token signing in over TLS 1.2 (sasl2.rs over_tls_1_2_nothing_is_bound_to_the_exporter_and_the_token_to_the_certificate, over the real stream)} -constraints relay -body {
+    set p [fakepeer create ::arig::rpeer -username me -password secret -domain example.test \
+        -relay 1 -offer-sasl2 1 -offer-fast 1]
+    arig::relayed $p direct --tls12
+    set r [list [until {[st ready]} 10000]]
+    set tok [wait fast_token]
+    set d [lindex [lsearch -inline -index 0 [$p events] sasl2] 1]
+    lappend r [dict get $d mechanism] [dict get $d request_token] [dict get $tok mechanism]
+    arig::unrelay
+    arig::relayed $p direct --tls12 [list -password "" -fast-token [dict get $tok token] -fast-token-mechanism [dict get $tok mechanism]]
+    lappend r [until {[st ready]} 10000] [dict get [lindex [lsearch -all -inline -index 0 [$p events] sasl2] end 1] mechanism]
+} -cleanup {
+    arig::unrelay
+    catch {::arig::rpeer destroy}
+} -result {1 SCRAM-SHA-256 HT-SHA-256-ENDP HT-SHA-256-ENDP 1 HT-SHA-256-ENDP}
+
+test relay-exception-gets-only-plus {over the relay with its certificate untrusted and an exception for it: the core reports the exception, a server offering only PLAIN is refused for it, one offering -PLUS is signed in bound (tls.rs, the exception cases over the real stream)} -constraints relay -body {
+    set until [expr {[clock seconds] + 3600}]
+    set over [list -tls-ca-pem "" -tls-overrides [list [list host example.test ignore_until $until] [list host 127.0.0.1 ignore_until $until]]]
+    set p [fakepeer create ::arig::rpeer -username me -password secret -domain example.test -relay 1 \
+        -password-mechanisms PLAIN]
+    arig::relayed $p direct {} $over
+    set e [wait auth_error 10000]
+    set r [list [string match "*accepted only by an exception*" [dict get $e reason]] [lsearch -index 0 [$p events] auth]]
+    arig::unrelay
+    $p destroy
+    set p [fakepeer create ::arig::rpeer -username me -password secret -domain example.test -relay 1]
+    arig::relayed $p direct {} $over
+    lappend r [until {[st ready]} 10000] [lindex [lsearch -inline -index 0 [$p events] scram] 1]
+} -cleanup {
+    arig::unrelay
+    catch {::arig::rpeer destroy}
+} -result {1 -1 1 tls-exporter}

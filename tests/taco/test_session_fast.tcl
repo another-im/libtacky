@@ -468,3 +468,59 @@ test life-token-never-in-a-log {no log line or error text carries a token, the p
     }
     list [string first s3cret $text] [string first tok-1 $text]
 } -result {-1 -1}
+
+# -- over the stream core's relay: the HT proofs against the real channel ------------
+
+test relay-expr-token-issued-and-signing-in {over the relay: a password login is issued an -EXPR token bound to its connection; the token, and no password, signs in on the next connection, the proof checked by the peer against that connection's own exporter, over direct TLS and STARTTLS (sasl2.rs a_token_signs_in_bound_to_the_tls_exporter, _over_starttls, a_token_issued_over_direct_tls_signs_in_bound_over_starttls, over the real stream)} -constraints relay -body {
+    set p [fakepeer create ::arig::rpeer -username me -password secret -domain example.test \
+        -relay 1 -offer-sasl2 1 -offer-fast 1]
+    arig::relayed $p direct
+    set r [list [until {[st ready]} 10000]]
+    set tok [wait fast_token]
+    lappend r [dict get $tok mechanism]
+    foreach mode {starttls direct} {
+        arig::unrelay
+        arig::relayed $p $mode {} [list -password "" -fast-token [dict get $tok token] -fast-token-mechanism [dict get $tok mechanism]]
+        lappend r [until {[st ready]} 10000]
+        set d [lindex [peer_sasl2 $p] end]
+        lappend r [dict get $d mechanism] [dict get $d fast] [dict get [st link] channel_binding]
+    }
+    set r
+} -cleanup {
+    arig::unrelay
+    catch {::arig::rpeer destroy}
+} -result {1 HT-SHA-256-EXPR 1 HT-SHA-256-EXPR 1 tls-exporter 1 HT-SHA-256-EXPR 1 tls-exporter}
+
+test relay-expr-token-over-tls12 {over the relay speaking TLS 1.2: an -EXPR token held from before is presented with the connection's TLS 1.2 exporter, which the peer checks, rather than reported unusable (sasl2.rs an_exporter_bound_token_held_from_before_still_signs_in_over_tls_1_2, over the real stream)} -constraints relay -body {
+    set p [fakepeer create ::arig::rpeer -username me -password secret -domain example.test \
+        -relay 1 -offer-sasl2 1 -offer-fast 1 -fast-tokens pre]
+    arig::relayed $p direct --tls12 [list -password "" -fast-token pre -fast-token-mechanism HT-SHA-256-EXPR]
+    list [until {[st ready]} 10000] [dict get [lindex [peer_sasl2 $p] 0] mechanism] [dict get [st link] tls_version] \
+        [string match "*tls=TLSv1.2 exporter=- tls12-exporter=*" [lindex [lsearch -inline -index 0 [$p events] relay] 1]]
+} -cleanup {
+    arig::unrelay
+    catch {::arig::rpeer destroy}
+} -result {1 HT-SHA-256-EXPR TLSv1.2 1}
+
+test relay-wrong-binding-refused {over the relay, a token bound to another connection's exporter cannot pass for this one: the peer computes the proof against its own channel and the login fails (what makes -EXPR a binding)} -constraints relay -body {
+    set p [fakepeer create ::arig::rpeer -username me -password secret -domain example.test \
+        -relay 1 -offer-sasl2 1 -offer-fast 1 -fast-tokens pre]
+    # The session's binding bytes are another connection's: the real stream
+    # is wrapped before the dial so that `binding` answers wrong.
+    mockstream::uninstall
+    rename ::tacky::stream ::tacky::stream__relaytest
+    proc ::tacky::stream {sub args} {
+        if {$sub eq "binding"} { return [binary format cu* [lrepeat 32 1]] }
+        tailcall ::tacky::stream__relaytest $sub {*}$args
+    }
+    arig::relayed $p direct {} [list -password "" -fast-token pre -fast-token-mechanism HT-SHA-256-EXPR]
+    set e [wait auth_error 10000]
+    list [dict get $e condition] [dict get $e relink]
+} -cleanup {
+    if {[info commands ::tacky::stream__relaytest] ne ""} {
+        rename ::tacky::stream {}
+        rename ::tacky::stream__relaytest ::tacky::stream
+    }
+    arig::unrelay
+    catch {::arig::rpeer destroy}
+} -result {not-authorized 1}

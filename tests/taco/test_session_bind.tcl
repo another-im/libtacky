@@ -244,3 +244,13 @@ test bind2-refused-enable-inside-bound {a <failed/> inside <bound/> (the server 
 } -cleanup {
     cut
 } -result {1 0 urn:xmpp:carbons:2}
+
+test relay-rfc-6120-bind-over-starttls {over the relay's STARTTLS preamble and the real stream: SCRAM-SHA-256-PLUS, the restart, the RFC 6120 bind with the resource asked for, and SM (sasl2.rs a_peer_without_sasl2_still_binds_the_old_way, over the real stream)} -constraints relay -body {
+    set p [fakepeer create ::arig::rpeer -username me -password secret -domain example.test -relay 1]
+    arig::relayed $p starttls
+    list [until {[st ready]} 10000] [dict get [lindex [of [notable] ready] 0] jid] [st sm_enabled] \
+        [lindex [lsearch -inline -index 0 [$p events] scram] 1] [lindex [lsearch -inline -index 0 [$p events] bind] 1]
+} -cleanup {
+    arig::unrelay
+    catch {::arig::rpeer destroy}
+} -result {1 me@example.test/desk 1 tls-exporter desk}
