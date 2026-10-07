@@ -19,6 +19,9 @@ check (`make check-api`) fails, with one line per finding, when:
   events     a Tcl `emit` of a literal event the schema lacks, or a schema
              event no Tcl emits that is not marked `dynamic` or `dead`
   generated  tacky/wire/methods.tcl is not what the schema generates now
+  tclref     a public command of a tacky::* package is missing from its
+             file header, or a header names a command no file defines
+             (tclref.py: the handbook's Tcl reference is those headers)
 
 gen (`make gen-api`) writes this repository's one tracked generated file,
 tacky/wire/methods.tcl (tcl.py), and with --ts or --swift the bindings in that
@@ -410,7 +413,7 @@ def _show(shape):
 
 
 def check(schema):
-    findings = {k: [] for k in ('schema', 'tcl', 'replies', 'events', 'generated')}
+    findings = {k: [] for k in ('schema', 'tcl', 'replies', 'events', 'generated', 'tclref')}
     findings['schema'] = validate(schema)
     if findings['schema']:
         return findings
@@ -513,6 +516,10 @@ def check(schema):
         with open(path, encoding='utf-8') as f:
             if f.read() != text:
                 findings['generated'].append('%s: not what the schema generates; run `make gen-api`' % rel)
+
+    # -- tclref ---------------------------------------------------------------------------
+    import tclref
+    findings['tclref'] = tclref.check()
     return findings
 
 
@@ -577,7 +584,8 @@ def main(argv):
             print('check-api: %d finding%s' % (total, '' if total == 1 else 's'), file=sys.stderr)
             return 1
         print('check-api: %d modules, %d methods, %d events, %d types; Tcl, tacky::wire '
-              'and generated files agree' % counts(schema))
+              'and generated files agree, and every tacky::* package header names its '
+              'public commands' % counts(schema))
         return 0
     errs = validate(schema)
     if errs:

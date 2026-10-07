@@ -41,7 +41,7 @@ breaking changes may still be made before 1.0.0 proper. Licence GPL-3.0 (`LICENS
 | `tacky-media/rtc-mv` | C | the video engine: V4L2 and test cameras, VP8 over libvpx, RTP, frame streams | 3,253 | 3,758 | -- |
 | `tacky-media/webrtc` | C++, C | libtackymedia_webrtc: the same C API over libwebrtc, with its frame stream writer | 3,907 | 271 | -- |
 | `tacky-omemo` | Rust | the OMEMO ratchet: X3DH, the Double Ratchet, XEdDSA, the wire framing and payload cipher of OMEMO 0.3, with a C ABI | 1,285 | 1,579 | -- |
-| everything else | Tcl, Python, sh, make, CMake | examples/, tools/, the test runner and server scripts, the build files (tacky-media's among them); not in the total | 7,408 | 1,615 | -- |
+| everything else | Tcl, Python, sh, make, CMake | examples/, tools/, the test runner and server scripts, the build files (tacky-media's among them); not in the total | 7,773 | 1,615 | -- |
 | **total** (without *everything else*) | Tcl 46,602 · C/C++ 16,887 · Rust 9,936 | | **74,224** | **98,820** | Tcl 99.7 % procs · Rust 99.4 % lines · C 99.8 % lines |
 
 *code*: lines of code, without blank lines, comments and generated files; the total counts the components alone, by language in its second column, and leaves the *everything else* row out. *tests*: the lines of test code that exercise the component (tools/stats.py's `COMPONENTS` and `TEST_RULES` say which go where). The total and the summary count the library alone, its Tcl, C, C++ and Rust and their tests; the *everything else* row is shown but not counted. *coverage*: Tcl the procedures of tacky/ some suite called, Rust and C the lines run, from the `make coverage-all` run on 2026-10-07 at commit `fc66bd3a`.

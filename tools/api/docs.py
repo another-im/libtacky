@@ -11,13 +11,15 @@ signature lines
     module method {arg: type}                          (a notify)
 
 and the named types it uses, then docs/modules/<module>.md if present;
-"Guides", docs/guides/*.md by file name; then the PARTS below. Modules come
-in docs/order's order first, the rest by name.
+"Guides", docs/guides/*.md by file name; the "Tcl reference", the tacky::*
+packages' file headers (tclref.py); then the PARTS below. Modules come in
+docs/order's order first, the rest by name.
 """
 import os
 import re
 
 import api as S
+import tclref
 
 OUT = 'dist/HANDBOOK.md'
 
@@ -200,6 +202,9 @@ def generate(schema):
         w('- [Guides](#guides)')
         for title, _ in guides:
             w('  - [%s](#%s)' % (title, slug(title)))
+    w('- [Tcl reference](#tcl-reference)')
+    for h in tclref.headings():
+        w('  - [%s](#%s)' % (h, slug(h)))
     for title, name in PARTS:
         body = _fragment(name)
         if body:
@@ -298,6 +303,7 @@ def generate(schema):
         for _, body in guides:
             w(body)
             w('')
+    L.extend(tclref.render(_escape))
     for title, name in PARTS:
         body = _fragment(name)
         if body:

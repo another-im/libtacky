@@ -143,6 +143,10 @@ failures for the host for 7 days.
    ones were renamed before the API froze, and check-api refuses a new one),
    events `<PascalCase>`, types `PascalCase`. Generated files (`tacky/wire/methods.tcl`,
    `tacky_ffi.h`, the handbook at `dist/HANDBOOK.md`) are never edited by hand.
+   The handbook's Tcl reference is generated from the `tacky::*` package
+   file headers (`tools/api/tclref.py`), and check-api fails when a public
+   command is missing from its header or a header names one that does not
+   exist.
 4. **Every fix gets a test that fails without it.** Tests are named as
    sentences, in the style of the suite beside them.
 5. **Commits.** Small, one per change. The message is one descriptive
@@ -272,7 +276,10 @@ user's ruling). Re-check it when the submodule pin moves.
 
 **Tools and docs (2026-10-07).** `tools/` is the minimum in use:
 `api/api.py` (check, gen, format, handbook) with `tcl.py` (the Tcl reader
-and `methods.tcl`), `docs.py` (the handbook) and `bindings.py` (TS, Swift);
+and `methods.tcl`), `docs.py` (the handbook), `tclref.py` (its Tcl
+reference, from the package file headers: the package table, the static
+parse of the public commands, the header check) and `bindings.py` (TS,
+Swift);
 `stats.py` (the README's tables, REPORT.md); `doap.py`; `cov-union.py`;
 `check-core-header.py`. There are no tests of the tools: check-api and the
 `--check` modes are the guard. `docs/` is for people: short sections,

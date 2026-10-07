@@ -38,4 +38,6 @@ Never edit these by hand; `make docs` rewrites them all.
 - the README's tables
 - `schema/tacky.doap`
 - the handbook, `dist/HANDBOOK.md` (`make handbook`); a build output, not
-  tracked in git
+  tracked in git. Its Tcl reference part comes from the file headers of the
+  `tacky::*` packages: a public command goes in its file's header, or
+  `make check-api` fails
