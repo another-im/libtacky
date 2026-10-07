@@ -151,9 +151,11 @@ snit::type iq {
     }
 
     # The ResponseHandlers key for an answer from $jid to $id: localpart and
-    # domain are compared without case (RFC 7622), the resource as it is.
+    # domain are compared without case (RFC 7622), the resource as it is,
+    # and an IDN domain in either spelling (A-label or U-label) as one, as
+    # every other comparison of JIDs reads it (jid compared).
     proc Key {jid id} {
-        if {$jid ne "" && [jid valid $jid]} { set jid [jid norm $jid] }
+        if {$jid ne "" && [jid valid $jid]} { set jid [jid compared $jid] }
         return $jid,$id
     }
 

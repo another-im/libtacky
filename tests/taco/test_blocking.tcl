@@ -217,6 +217,27 @@ test blocking-push-unblock-empty-clears-list \
         c blocking list
     } -result {}
 
+test blocking-push-in-the-other-idn-spelling-is-the-same-entry \
+    {a block in a U-label of a JID already listed under its A-label adds nothing, and an unblock in it takes the entry off} \
+    {*}$blocking_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        c.conn feed [j iq -type set -id b1 -from user@test.example.com {
+            j block -ns urn:xmpp:blocking {
+                j item -jid alice@xn--mnchen-3ya.de
+                j item -jid bob@example.com
+            }
+        }]
+        c.conn feed [j iq -type set -id b2 -from user@test.example.com {
+            j block -ns urn:xmpp:blocking { j item -jid alice@münchen.de }
+        }]
+        set afterBlock [c blocking list]
+        c.conn feed [j iq -type set -id u1 -from user@test.example.com {
+            j unblock -ns urn:xmpp:blocking { j item -jid alice@münchen.de }
+        }]
+        list $afterBlock [c blocking list]
+    } -result {{alice@xn--mnchen-3ya.de bob@example.com} bob@example.com}
+
 test blocking-push-from-stranger-rejected \
     {a push from anyone but our own account or server is refused, not applied} \
     {*}$blocking_common \

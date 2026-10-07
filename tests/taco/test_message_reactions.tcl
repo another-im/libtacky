@@ -46,6 +46,16 @@ test reaction-one-emoji-refuses-the-rest \
         }
     } -result {0 0 0 0 0 0 0 0 0 0 0 0 0 0}
 
+test reaction-one-emoji-refuses-unassigned-private-use-and-surrogates \
+    {an unassigned code point, a private-use one, a lone surrogate, and an emoji modified by one of them are not one emoji} \
+    -body {
+        lmap cp {0x1FAFF 0x1F7DA 0xE000 0xF0000 0x10FFFD 0xD83D 0xDE00} {
+            set ch [format %c $cp]
+            list [reaction_is_one_emoji $ch] [reaction_is_one_emoji $ch\uFE0F] \
+                [reaction_is_one_emoji 👍\u200D$ch]
+        }
+    } -result {{0 0 0} {0 0 0} {0 0 0} {0 0 0} {0 0 0} {0 0 0} {0 0 0}}
+
 test reaction-incoming-keeps-only-single-emoji \
     {a received set keeps each <reaction/> that is one emoji and drops the others} \
     {*}$common -body {

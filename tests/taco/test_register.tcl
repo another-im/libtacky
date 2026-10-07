@@ -667,6 +667,17 @@ test reg-answer-from-another-entity-is-ignored {the submit's id from someone oth
         list $a [lmap e $::_events { lindex $e 0 }]
     } -result {0 <Success>}
 
+test reg-answer-from-the-idn-server-in-its-other-spelling-is-its-answer {a server dialled by its A-label answers from its U-label, and that is the server} \
+    {*}$common \
+    -body {
+        tacky register connect -host xn--mnchen-3ya.de
+        drive_to_form
+        tacky register submit -values {username alice password secret}
+        set ::_events {}
+        $::_mock_conn inject [j iq -type result -id reg-2 -from münchen.de]
+        lmap e $::_events { lindex $e 0 }
+    } -result <Success>
+
 test reg-register-feature-in-another-namespace-is-not-it {a <register/> stream feature outside http://jabber.org/features/iq-register is no in-band registration} \
     {*}$common \
     -body {

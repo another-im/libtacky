@@ -159,6 +159,39 @@ test debugtap-stanza-carries-no-aesgcm-key {a stanza with an aesgcm:// URL reach
         aesgcm://up.example/a.png#<redacted> aesgcm://up.example/b.png#<redacted> \
         aesgcm://up.example/b.png#<redacted> m2]
 
+# The tap blanks what the log blanks (jlog RedactXml): a XEP-0077 password,
+# a <secret/>, a form's private field; the rest of the stanza is kept.
+test debugtap-stanza-carries-no-password-or-secret {a password change, a secret and a form's password field reach the tap blanked, their ids and usernames as they were} \
+    {*}$acc_common -body {
+        set id [tacky debugtap on -acc $acc]
+        set hook [[tacky client $acc].conn cget -ondebugstanza]
+        {*}$hook out [j iq -ns jabber:client -type set -id pw1 {
+            j query -ns jabber:iq:register {
+                j username -body juliet
+                j password -body hunter2
+            }
+        }]
+        {*}$hook in [j message -ns jabber:client -id s1 { j secret -ns urn:example -body s3cr3t }]
+        {*}$hook out [j iq -ns jabber:client -type set -id f1 {
+            j query -ns jabber:iq:register {
+                j x -ns jabber:x:data -type submit {
+                    j field -var password { j value -body hunter3 }
+                    j field -var username { j value -body juliet }
+                }
+            }
+        }]
+        set stanzas [lmap e $::_emitted {
+            if {[lindex $e 0] ne "debugtap"} continue
+            dict get [lrange $e 2 end] -stanza
+        }]
+        list [regexp {hunter|s3cr3t} $stanzas] \
+            [xsearch [lindex $stanzas 0] query password -get body] \
+            [xsearch [lindex $stanzas 0] query username -get body] \
+            [xsearch [lindex $stanzas 1] secret -get body] \
+            [lmap f [xsearch [lindex $stanzas 2] query x field] {xsearch $f value -get body}] \
+            [lmap s $stanzas {xsearch $s -get @id}]
+    } -result {0 {[redacted]} juliet {[redacted]} {{[redacted]} juliet} {pw1 s1 f1}}
+
 test debugtap-account-report-after-off-is-dropped {a report that arrives after the account's last tap went off raises nothing} \
     {*}$acc_common -body {
         set id [tacky debugtap on -acc $acc]

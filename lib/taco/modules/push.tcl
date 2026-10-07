@@ -77,6 +77,15 @@ if 0 {
         every declared fpush target is enabled again with the new lists,
         once, after push_mute_debounce_ms (2000) of quiet. Other XEP-0357
         services get none of this.
+        What that discloses: the enable's form goes, through our server, to
+        the App Server as the publish-options of every push (XEP-0357 §5).
+        A room's default level is mentions only, so with no setting of the
+        user's at all fpushMentionsOnly names every room bookmarked or
+        joined, with our nick in each, and fpushMuted every chat muted: the
+        App Server (and the push service operator behind it) learns the
+        account's rooms, its nicks there and whom it muted, kept fresh on
+        every change. A host that must keep these from it registers no
+        fpush target (neither option) or sets those rooms to `all`.
         tacky push targets -acc $acc
             -> declared targets, as a list of {serviceJid ... node ... options ...}
             dicts (introspection/tests).
@@ -143,11 +152,15 @@ snit::type taco_push {
     # Mute lists (fpush targets only, see the module doc). MutedAt: chat ->
     # when this device first saw it muted (milliseconds), persisted, so the
     # 1000-entry cap keeps the latest mutes. Sent: target key -> the lists
-    # that target was last enabled with, so a change that leaves them as
-    # they were sends nothing. MuteTimer: the pending debounce;
+    # the server last took that target's enable with, so a change that
+    # leaves them as they were sends nothing; Pending: the lists of an
+    # enable not answered yet, which is not repeated meanwhile. A refused
+    # enable is neither: the next look at the lists (a change, the next
+    # <Ready>) sends it again. MuteTimer: the pending debounce;
     # UntilTimer: the next time a mute's end passes.
     variable MutedAt
     variable Sent
+    variable Pending
     variable MuteTimer ""
     variable UntilTimer ""
 
@@ -166,6 +179,7 @@ snit::type taco_push {
         if {$stored ne ""} { set Removed $stored }
         set MutedAt [dict create]
         set Sent [dict create]
+        set Pending [dict create]
         set stored [[$client store] module_get_text [$client account_id] \
             $STORE_MODULE $STORE_KEY_MUTED_AT]
         if {$stored ne "" && ![catch {dict size $stored}]} { set MutedAt $stored }
@@ -463,6 +477,7 @@ snit::type taco_push {
         if {![dict exists $Targets $key]} { return }
         dict unset Targets $key
         dict unset Sent $key
+        dict unset Pending $key
         if {$Ready && $Support ne "unsupported"} {
             $self PersistTargets
             $self SendDisable $opts(-serviceJid) $opts(-node) \
@@ -496,15 +511,15 @@ snit::type taco_push {
     }
 
     # One declared target's enable, remembering which mute lists it went
-    # with.
+    # with until the server answers (OnTargetFlushResult).
     method SendTarget {key target {lists ""}} {
         set optList [dict get $target options]
         if {[IsFpush $optList]} {
             if {$lists eq ""} { set lists [$self MuteLists] }
-            dict set Sent $key $lists
+            dict set Pending $key $lists
         }
         $self SendEnable [dict get $target serviceJid] [dict get $target node] \
-            $optList [mymethod OnTargetFlushResult $key] $lists
+            $optList [mymethod OnTargetFlushResult $key $lists] $lists
     }
 
     # ---- fpush mute lists (see the module doc) ------------------------------
@@ -559,7 +574,8 @@ snit::type taco_push {
         set sent 0
         dict for {key target} $Targets {
             if {![IsFpush [dict get $target options]]} continue
-            if {[dict exists $Sent $key] && [dict get $Sent $key] eq $lists} continue
+            if {[dict getdef $Sent $key ""] eq $lists
+                || [dict getdef $Pending $key ""] eq $lists} continue
             $self SendTarget $key $target $lists
             incr sent
         }
@@ -664,14 +680,22 @@ snit::type taco_push {
 
     # A flush is automatic upkeep, not a caller-initiated request -- nothing
     # to call back to. Logged so a silently-rejected target is at least
-    # visible somewhere, same spirit as axc's own push-module logging.
-    method OnTargetFlushResult {key stanza} {
+    # visible somewhere, same spirit as axc's own push-module logging. Only
+    # an enable the server took counts as sent with its mute lists; after a
+    # refusal (or a timeout) the target has none, so the next look at the
+    # lists sends it again.
+    method OnTargetFlushResult {key lists stanza} {
+        if {[dict exists $Pending $key] && [dict get $Pending $key] eq $lists} {
+            dict unset Pending $key
+        }
         if {[xsearch $stanza -get @type] ne "result"} {
+            dict unset Sent $key
             jlog warn "push: target flush rejected" -key $key \
                 -reason [$self ErrorText $stanza "unknown error"]
             return
         }
         set Support supported
+        if {$lists ne "" && [dict exists $Targets $key]} { dict set Sent $key $lists }
     }
 
     # Any answer settles a pending disable: a result, or an error (the

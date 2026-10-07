@@ -672,8 +672,11 @@ snit::type taco_register_session {
         if {[dict get $stanza tag] ne "iq"} return
         lassign [xsearch $stanza -get {@type @id @from}] type id from
         if {$type ni {result error}} return
-        # Only the server answers here: no from, or the domain dialled.
-        if {$from ne "" && ![string equal -nocase $from $options(-host)]} {
+        # Only the server answers here: no from, or the domain dialled,
+        # compared as every JID is (jid compared: without case, an IDN
+        # domain in either spelling).
+        if {$from ne "" && ([catch {jid compared $from} f] || [catch {jid compared $options(-host)} h]
+                || $f ne $h)} {
             jlog debug "register: answer from $from, not the server; ignored"
             return
         }

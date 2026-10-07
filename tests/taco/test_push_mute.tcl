@@ -159,6 +159,35 @@ test push-mute-an-ending-mute-re-enables-without-its-entry \
             [lindex $all 2 0] [dict keys [lindex $all 2 1]]
     } -result {3 1 fp {FORM_TYPE pushModule fpushEncryptionPublicKey}}
 
+# Answer the latest push enable written: a result, or an error.
+proc mute_answer {type} {
+    set iq [lindex [lmap q [$::_client conn get_written] {
+        if {[xsearch $q enable -ns urn:xmpp:push:0] eq ""} continue
+        set q
+    }] end]
+    $::_client conn feed [j iq -type $type -id [xsearch $iq -get @id] -from user@test.example.com {
+        if {$type eq "error"} {
+            j error -type cancel { j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }
+    }]
+}
+
+test push-mute-a-refused-enable-is-sent-again-with-the-same-lists \
+    {an fpush enable the server refused does not count as sent: the next look at the lists sends it again though they did not change, while one the server took is not repeated} \
+    {*}$mute_common -body {
+        fpush_target refused
+        mute_answer error
+        $::_client push set_target -serviceJid push.example.org -node taken \
+            -options {pushModule exampleIOSprod fpushEncryptionPublicKey KEY=}
+        mute_answer result
+        $::_client conn clear
+        # A settings event that changes nothing: the lists are looked at again.
+        $::_client notify set -chat alice@example.com -muted 0
+        mute_await 1 "the refused target's re-send"
+        mute_quiet
+        lmap e [mute_enables] { lindex $e 0 }
+    } -result refused
+
 test push-mute-mentions-only-carries-our-nick-in-the-room \
     {a room on mentions only carries the nick we are joined under, ahead of the bookmark's} \
     {*}$mute_common -body {

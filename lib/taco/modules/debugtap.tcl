@@ -56,11 +56,24 @@ snit::type taco_debugtap {
     }
 
     # A console is a debug view a host may keep, so the stanza reaches it
-    # as the log has it (log_redact_node, jlog.tcl): an aesgcm:// URL's key
-    # blanked, the rest as it went over the wire.
+    # as the log has it (jlog.tcl): an aesgcm:// URL's key blanked
+    # (log_redact_node), then the secrets the log file blanks in the text
+    # (jlog's RedactXml: <password/>, <secret/>, a form's private field),
+    # the rest as it went over the wire. The text is read back only when
+    # RedactXml changed it, so an ordinary stanza is passed on as it came;
+    # one it changed into text that does not read back keeps only its
+    # shape (log_blank_node).
     method OnDebugStanza {connKey dir stanza} {
         if {![info exists ConnTaps($connKey)]} return
         set stanza [log_redact_node $stanza]
+        if {![catch {::tacky::xml::write $stanza} xml]} {
+            set redacted [jlog RedactXml $xml]
+            if {$redacted ne $xml && [catch {::tacky::xml::parse $redacted} parsed]} {
+                set stanza [log_blank_node $stanza 1]
+            } elseif {$redacted ne $xml} {
+                set stanza $parsed
+            }
+        }
         foreach id $ConnTaps($connKey) {
             $options(-taco) emit debugtap <Stanza> \
                 -tap $id -dir $dir -stanza $stanza

@@ -27,7 +27,8 @@
 #               letters, superscripts) that this does not.
 #
 # Everything that compares JIDs goes through the preparation: matches-bare,
-# forMe and fromMe compare prepared forms, not `string equal -nocase`, and
+# forMe and fromMe compare prepared forms (`compared` gives the form, for a
+# key), not `string equal -nocase`, and
 # beyond norm they read an A-label as the U-label it spells, so
 # user@xn--mnchen-3ya.de and user@münchen.de are one JID to them (RFC 7622
 # 3.2). norm itself does not decode: it names the stored rows, and decoding
@@ -233,6 +234,15 @@ proc jid {cmd args} {
             set e(domain) $domain
             set e(resource) [::jid::PrepResource $e(resource)]
             jid assemble e
+        }
+
+        compared {lassign $args jid
+            # The JID as every comparison here reads it: norm, with its
+            # A-labels decoded, so the one JID in either spelling is the
+            # one string. A key to file JIDs under and look them up by
+            # (iq.tcl's answers, blocking.tcl's list); errors on a JID
+            # that is not valid.
+            ::jid::Compared $jid
         }
 
         noquery {lassign $args jid

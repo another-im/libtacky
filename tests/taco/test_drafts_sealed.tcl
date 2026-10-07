@@ -67,6 +67,22 @@ test drafts-key-is-published-signed-by-the-omemo-identity \
             [expr {$pub ne $pushPub}]
     } -result {1 1 ok 1}
 
+test drafts-key-of-a-renewed-identity-is-retracted \
+    {after this device's OMEMO identity is renewed under a new device id, the drafts key it published under the old one is retracted and the new one published} \
+    {*}$ds_env -body {
+        ::drafts_h::up $::_client $acc laptop
+        set old [$::_client omemo device_id]
+        set had [expr {[::drafts_srv item $acc $NS_KEYS $old] ne ""}]
+        unset -nocomplain ::ds_wiped
+        $::_client omemo wipe_own_devices -profile legacy -include_self 1 \
+            -command {set ::ds_wiped} -onerror {set ::ds_wiped}
+        ::drafts_h::settle $acc
+        set new [$::_client omemo device_id]
+        list $had [expr {$new != $old}] [info exists ::ds_wiped] \
+            [expr {[::drafts_srv item $acc $NS_KEYS $old] ne ""}] \
+            [expr {[::drafts_srv item $acc $NS_KEYS $new] ne ""}]
+    } -result {1 1 1 0 1}
+
 test draft-is-sealed-and-opens-on-another-own-device \
     {a draft goes out sealed, never in clear, to this device and a trusted own device, and that device opens it} \
     {*}$ds_env -body {

@@ -12,6 +12,14 @@
 # any other sender are dropped before dispatch:
 #     $client pubsub handler urn:xmpp:bookmarks:1 -own-only [mymethod OnNotification]
 #
+# Nodes a contact publishes for us to show (an avatar's metadata, a nick)
+# register with -contacts: an event for them is taken from our own account
+# or from a JID in our roster, and dropped from anyone else. A server sends
+# a contact's PEP to its subscribers, but nothing stops a stranger sending
+# us a message with an <event/> in it, and its nick or avatar would then
+# be filed for its JID as though it were a contact's (a name and picture
+# the chat list shows on that stranger's first message).
+#
 # Events from a full JID are dropped for every node: PEP publishes from the
 # bare JID. An event with no `from` is our own account's (RFC 6120 §8.1.2.1),
 # and reaches the handler with our bare JID filled in.
@@ -96,6 +104,7 @@ snit::type taco_pubsub {
 
     variable client
     variable PubSubHandlers
+    # node -> whose events it takes: any, own (-own-only), contacts.
     variable OwnOnly
     variable Pep unknown
     variable OwnFeatures {}
@@ -145,8 +154,13 @@ snit::type taco_pubsub {
             dict set stanza attrs from $from
         }
         foreach {node event} $parts {
-            if {$OwnOnly($node) && ![jid fromMe $from [$client cget -jid]]} {
+            if {$OwnOnly($node) eq "own" && ![jid fromMe $from [$client cget -jid]]} {
                 jlog error "Dropping $node event from '$from'" -stanza $stanza
+                continue
+            }
+            if {$OwnOnly($node) eq "contacts" && ![jid fromMe $from [$client cget -jid]]
+                    && ([catch {$client roster itemOf $from} item] || $item eq "")} {
+                jlog inform "Dropping $node event from '$from', not a contact"
                 continue
             }
             # The handler may have gone with an earlier part's work.
@@ -157,15 +171,15 @@ snit::type taco_pubsub {
         return 1
     }
 
-    # handler $node ?-own-only? $command
+    # handler $node ?-own-only|-contacts? $command
     method handler {node args} {
-        set ownOnly 0
-        if {[lindex $args 0] eq "-own-only"} {
-            set ownOnly 1
-            set args [lrange $args 1 end]
+        set from any
+        switch -- [lindex $args 0] {
+            -own-only { set from own; set args [lrange $args 1 end] }
+            -contacts { set from contacts; set args [lrange $args 1 end] }
         }
         set PubSubHandlers($node) [lindex $args 0]
-        set OwnOnly($node) $ownOnly
+        set OwnOnly($node) $from
     }
 
     method unhandler {node} {

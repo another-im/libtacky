@@ -63,6 +63,37 @@ tacky_test account-get-badfield {get routes invalid field name to -onerror} \
         wait_call_error tacky account get -acc user@example.com -field bogus
     } -result {Invalid field: bogus}
 
+# -- oauth_begin's arguments ------------------------------------------------
+# A client_uri or redirect_uri no authorization server registers is refused
+# at once, before anything is dialled (the wire probes of 2026-10-07 waited
+# out a 20 s connect timeout for junk).
+
+tacky_test account-oauth-begin-refuses-junk-uris-at-once {oauth_begin with a client_uri that is not https, or a redirect_uri that is neither the out-of-band urn, loopback http, https nor a private scheme, answers an error without dialling} \
+    {*}$common \
+    -body {
+        set t0 [clock milliseconds]
+        set out {}
+        foreach {cu ru} {
+            junk urn:ietf:wg:oauth:2.0:oob
+            http://example.org urn:ietf:wg:oauth:2.0:oob
+            https://example.org junk
+            https://example.org http://example.org/cb
+            https://example.org javascript:alert(1)
+        } {
+            lappend out [string match "oauth_begin: *" [wait_call_error tacky account oauth_begin \
+                -acc user@example.com -client_uri $cu -redirect_uri $ru]]
+        }
+        lappend out [expr {[clock milliseconds] - $t0 < 1000}]
+    } -result {1 1 1 1 1 1}
+
+tacky_test account-oauth-uris-a-native-client-may-register {the redirects a native client registers (RFC 8252) and an https home page pass} \
+    -body {
+        lmap ru {urn:ietf:wg:oauth:2.0:oob http://127.0.0.1:9/cb http://[::1]/cb
+                 http://localhost:8080 https://app.example/cb com.example.app:/cb} {
+            ::taco_account::OAuthUrisProblem https://example.org $ru
+        }
+    } -result {{} {} {} {} {} {}}
+
 # -- token bookkeeping -----------------------------------------------------
 # Only one of -command/-onerror fires, and a caller gating on `listening $tag`
 # never asks again if the other is left behind.

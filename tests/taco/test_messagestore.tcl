@@ -1670,6 +1670,20 @@ test messagestore-pending-patches-are-taken-once-in-order \
         list [lmap p $got { lrange $p 0 1 }] [store pendingPatchCount alice@example.com]
     } -result {{{edit 300} {retract 400} {edit 500}} 0}
 
+test messagestore-one-sender-cannot-evict-everyones-pending-patches \
+    {past 100 pending patches of one sender its oldest go, while another sender's and an unkeyed one stay} \
+    {*}$ms_common \
+    -body {
+        store addPendingPatch room@muc.example.com?join a1 edit 1 {new_body a sender_key id:alice}
+        store addPendingPatch room@muc.example.com?join r1 retract 2 {sender_key {}}
+        for {set i 0} {$i < 150} {incr i} {
+            store addPendingPatch room@muc.example.com?join m$i retract [expr {10 + $i}] {sender_key id:mallory}
+        }
+        list [store pendingPatchCount room@muc.example.com?join] \
+            [llength [store takePendingPatches room@muc.example.com?join {a1 r1}]] \
+            [llength [store takePendingPatches room@muc.example.com?join {m49 m50}]]
+    } -result {102 2 1}
+
 test messagestore-retract-is-sticky {a retracted message cannot be edited afterwards} \
     {*}$ms_common \
     -body {

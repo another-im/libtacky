@@ -796,6 +796,12 @@ snit::type taco_account {
         array set o [list -command "" -onerror "" -client_name $name \
             -client_uri $uri -redirect_uri urn:ietf:wg:oauth:2.0:oob]
         array set o $args
+        # What no authorization server takes is refused now, not after a
+        # dial and a metadata read (20 s of silence when the server is not
+        # reachable, the wire probes of 2026-10-07 found) ending in a
+        # refused registration.
+        set why [OAuthUrisProblem $o(-client_uri) $o(-redirect_uri)]
+        if {$why ne ""} { error "oauth_begin: $why" }
         $self OAuthDrop $jid
         set d ${selfns}::oauth[incr LinkSeq]
         set row [$self Row $jid]
@@ -1209,6 +1215,29 @@ snit::type taco_account {
     # RFC 4648 §5, unpadded (RFC 7636 §4.1, §4.2).
     proc Base64Url {bytes} {
         string map {+ - / _ = ""} [binary encode base64 $bytes]
+    }
+
+    # Why a sign-in's client_uri or redirect_uri cannot be registered, ""
+    # when they can: the client's home page is an https URL (Prosody's
+    # mod_http_oauth2 wants one, RFC 7591 §2 a URL), and a native client's
+    # redirect (RFC 8252 §7) is the out-of-band urn, plain http to this
+    # machine (a loopback address, any port), https, or a private-use
+    # scheme (`com.example.app:/cb`) -- never plain http elsewhere, which
+    # would send the code over the network in clear.
+    proc OAuthUrisProblem {clientUri redirectUri} {
+        if {![regexp {^https://[^\s/?#@]+(?:[/?#]\S*)?$} $clientUri]} {
+            return "client_uri is not an https URL: $clientUri"
+        }
+        if {$redirectUri eq "urn:ietf:wg:oauth:2.0:oob"
+                || [regexp {^http://(?:127\.0\.0\.1|\[::1\]|localhost)(?::[0-9]{1,5})?(?:[/?#]\S*)?$} $redirectUri]
+                || [regexp {^https://[^\s/?#@]+(?:[/?#]\S*)?$} $redirectUri]} {
+            return ""
+        }
+        if {[regexp {^([A-Za-z][A-Za-z0-9+.-]*):\S+$} $redirectUri -> scheme]
+                && [string tolower $scheme] ni {http https javascript data file vbscript}} {
+            return ""
+        }
+        return "redirect_uri is not the out-of-band urn, a loopback http URL, https or a private scheme: $redirectUri"
     }
 
     # The issuer a metadata URL is of: RFC 8414 §3.1's well-known path put
