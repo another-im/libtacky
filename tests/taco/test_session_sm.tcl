@@ -300,7 +300,7 @@ test sm-r14-resume-timeout-counts-from-the-resume {the resume deadline runs from
     rig::open
     rig::login
     set w [rig::wire]
-    lappend out [string match *<resume* $w] [string match *id='bind'* $w]
+    lappend out [string match *<resume* $w] [string match *urn:ietf:params:xml:ns:xmpp-bind* $w]
 } -result {1 {} conn_error 1 0 connecting 0 0 1}
 
 test sm-r14-failed-confirms-what-its-h-says {a resume refused with <failed h='1'/> after the server's max: the fresh bind confirms the stanza the server had and does not send it again} -body {
@@ -315,7 +315,7 @@ test sm-r14-failed-confirms-what-its-h-says {a resume refused with <failed h='1'
     rig::open
     rig::login
     set w [rig::wire]
-    list [string match *<resume* $w] [string match *id='bind'* $w] [string match *id='m1'* $w] \
+    list [string match *<resume* $w] [string match *urn:ietf:params:xml:ns:xmpp-bind* $w] [string match *id='m1'* $w] \
         [acked_ids [rig::events]] [rig::st unacked] [rig::st resumable]
 } -result {1 1 0 m1 0 1}
 

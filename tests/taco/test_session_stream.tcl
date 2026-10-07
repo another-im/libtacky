@@ -323,16 +323,17 @@ test stream-a-second-open-is-nothing {a second `open` event for the same dial do
     list [llength [mockstream::headers [rig::h]]] [rig::st state]
 } -result {1 connecting}
 
-test stream-opened-in-the-clear-by-the-core {a link that says the core opened the stream itself is not opened again; its header and features follow} -body {
+test stream-opened-in-the-clear-by-the-core {a link that says the core opened the stream itself is not opened again; its header and features follow, and the sign-in starts on them} -body {
     set S [rig::new -allow-plain 1]
     tacky::session::connect $S
-    mockstream::onsend [rig::h] ::rig::Serve
-    mockstream::opened [rig::h] {encrypted 0 opened 1}
-    mockstream::header [rig::h]
-    set n [llength [mockstream::headers [rig::h]]]
-    rig::login
-    list $n [dict get [mockstream::config [rig::h]] tls] [rig::st ready] [llength [mockstream::headers [rig::h]]]
-} -result {0 prefer 1 1}
+    set h [rig::h]
+    rig::events
+    mockstream::opened $h {encrypted 0 opened 1}
+    mockstream::header $h
+    set n [llength [mockstream::headers $h]]
+    mockstream::features $h "<mechanisms xmlns='urn:ietf:params:xml:ns:xmpp-sasl'><mechanism>SCRAM-SHA-256</mechanism></mechanisms>"
+    list $n [dict get [mockstream::config $h] tls] [expr {"authenticating" in [rig::states]}]
+} -result {0 prefer 1}
 
 test stream-the-link-before-and-after {before the stream core speaks, the link is the endpoint dialled (direct TLS named, an SRV lookup naming none); once open, the core's word; the negotiation's own facts beside it} -body {
     set S [rig::new -host xmpp.example.test -port 5223 -tls direct]
