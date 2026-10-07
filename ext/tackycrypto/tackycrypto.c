@@ -1,0 +1,532 @@
+/*
+ * tackycrypto.c - the Tcl 9 binding of tacky-crypto (native/tacky-crypto,
+ * include/tacky_crypto.h): bytes-in, bytes-out crypto calls as the package
+ * `tclcrypto`, under the name and with the commands tclcrypto.c had over
+ * LibreSSL's libcrypto until 2026-10-07, word for word.
+ *
+ *   tclcrypto::generate_keypair            -> {privKeyBytes pubKeyBytes}
+ *       A fresh X25519 keypair, 32 raw bytes each. The private half is the
+ *       raw scalar (clamped at use, not here), so a key stored by an earlier
+ *       implementation of the same call loads unchanged.
+ *   tclcrypto::fpush_decrypt PRIV ENVELOPE -> plaintextBytes
+ *       Opens one push envelope, version 1:
+ *
+ *         version(1) || ephemeral X25519 public key(32) || nonce(12)
+ *           || AES-256-GCM tag(16) || ciphertext
+ *
+ *       (the tag before the ciphertext). Key agreement X25519, refused when
+ *       the shared secret is all zero; KDF HKDF-SHA256 with a salt of 32
+ *       zero bytes, info = the AAD string below and 32 bytes out; AEAD
+ *       AES-256-GCM with that same AAD.
+ *   tclcrypto::box_seal LABEL PUB PLAIN     -> envelopeBytes
+ *   tclcrypto::box_open LABEL PRIV ENVELOPE -> plaintextBytes
+ *       The same envelope under a caller's label (1 to 255 bytes, the HKDF
+ *       info and the AEAD's AAD in place of the push string), so one
+ *       purpose's envelope never opens as another's: box_seal draws a fresh
+ *       ephemeral X25519 key and nonce and seals PLAIN to the X25519 public
+ *       key PUB; box_open is fpush_decrypt with LABEL, and fpush_decrypt is
+ *       box_open with the push label.
+ *   tclcrypto::aead_seal KEY IV AAD PLAIN   -> ciphertext || tag(16)
+ *   tclcrypto::aead_open KEY IV AAD SEALED  -> plaintextBytes
+ *       AES-GCM, AES-128 or AES-256 by KEY's length (16 or 32 bytes), under
+ *       a 12-byte IV or the 16-byte one older OMEMO clients and XEP-0454
+ *       files carry; the tag after the ciphertext; AAD may be empty.
+ *   tclcrypto::random N                     -> N random bytes (1 to 65536)
+ *   tclcrypto::hashcash_solve PREFIX SUFFIX ?START? ?MAX? -> counter
+ *       XEP-0158's SHA-256 hashcash (mod_register_pow): the first counter
+ *       from START (0) within MAX tries (1000000) whose lowercase hex
+ *       SHA-256 of <PREFIX><counter> (the counter in decimal) ends with
+ *       SUFFIX (1 to 64 hex digits). Out of tries is an error with the name
+ *       NOTFOUND, so a caller can go on from START+MAX and keep its event
+ *       loop turning between slices.
+ *   tclcrypto::digest ALGO BYTES            -> digestBytes
+ *       A XEP-0300 hash function by its text name: sha-256, sha-512,
+ *       sha3-256, sha3-512 (its MUST and SHOULD functions but BLAKE2).
+ *       Another name is an ARG error, so a caller can ask `digest` itself
+ *       which names this build knows.
+ *   tclcrypto::hmac ALGO KEY BYTES          -> tagBytes
+ *       HMAC (RFC 2104) under a KEY of any length, ALGO one of digest's
+ *       names or sha-1, which SCRAM-SHA-1 needs.
+ *   tclcrypto::pbkdf2 ALGO PASSWORD SALT ROUNDS LENGTH -> keyBytes
+ *       PBKDF2-HMAC (RFC 8018), ALGO as for hmac, ROUNDS 1 to 4294967295,
+ *       LENGTH 1 to 65536 bytes out. PASSWORD and SALT are bytes: a caller
+ *       encodes a password (to UTF-8, after SASLprep for SCRAM) first.
+ *   tclcrypto::equal A B                    -> 1 or 0
+ *       Whether two byte strings are equal, in time that depends on their
+ *       lengths alone: for comparing a MAC or a server signature.
+ *
+ * No handle, no state, no JSON: the Tcl byte array is the whole marshalling
+ * layer. Errors raise with -errorcode {ATCL tclcrypto <code> <NAME>}, NAME
+ * one of ARG, CRYPTO, NOTFOUND. An AEAD failure never says which check
+ * failed.
+ *
+ * The package keeps the name tclcrypto: lib/ requires it, and its errorcode
+ * is part of what push.tcl reports. Built with -DUSE_TCL_STUBS against the
+ * Tcl 9 stub library and libtacky_crypto.a (deps.mk); an embedder that links
+ * it statically compiles it without the define and registers
+ * Tclcrypto_Init.
+ */
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "another_tcl.h"
+#include "tacky_crypto.h"
+
+#define PKG "tclcrypto"
+#define PKG_VERSION "0.2"
+
+#define TCLCRYPTO_E_ARG      1
+#define TCLCRYPTO_E_CRYPTO   2
+#define TCLCRYPTO_E_NOTFOUND 3
+
+#define ENV_VERSION   1
+#define KEY_LEN       32
+#define NONCE_LEN     12
+#define TAG_LEN       16
+#define HEADER_LEN    (1 + KEY_LEN + NONCE_LEN + TAG_LEN)
+#define LABEL_MAX     255
+#define BYTES_MAX     65536
+static const unsigned char AAD[] = "anotherim-fpush-encrypted-v1";
+#define AAD_LEN (sizeof AAD - 1)
+
+/* ---- the helpers every command uses --------------------------------------- */
+
+static int
+fail(Tcl_Interp *interp, int code, const char *msg)
+{
+    static const char *names[] = { "OK", "ARG", "CRYPTO", "NOTFOUND" };
+    return atcl_error(interp, PKG, code, names[code], msg);
+}
+
+/* A buffer of n bytes for a result, wiped before it is freed: everything
+ * that passes through one here is a key or a plaintext. One byte more, so
+ * an empty result still has a buffer to point at. */
+static unsigned char *
+scratch(size_t n)
+{
+    return (unsigned char *) Tcl_Alloc(n + 1);
+}
+
+static void
+scratch_free(unsigned char *p, size_t n)
+{
+    tacky_crypto_memzero(p, n + 1);
+    Tcl_Free((char *) p);
+}
+
+/* ---- generate_keypair ----------------------------------------------------- */
+
+static int
+GenerateKeypairCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    unsigned char priv[KEY_LEN], pub[KEY_LEN];
+    Tcl_Obj *pair;
+    (void) cd;
+    if (objc != 1) return atcl_wrong_args(interp, 1, objv, "");
+    if (tacky_crypto_random(priv, sizeof priv) != 0) {
+        tacky_crypto_memzero(priv, sizeof priv);
+        return fail(interp, TCLCRYPTO_E_CRYPTO, "key generation failed");
+    }
+    tacky_crypto_x25519_public(priv, pub);
+    pair = Tcl_NewListObj(0, NULL);
+    Tcl_ListObjAppendElement(NULL, pair, atcl_new_bytes(priv, sizeof priv));
+    Tcl_ListObjAppendElement(NULL, pair, atcl_new_bytes(pub, sizeof pub));
+    tacky_crypto_memzero(priv, sizeof priv);
+    Tcl_SetObjResult(interp, pair);
+    return TCL_OK;
+}
+
+/* ---- the envelope --------------------------------------------------------- */
+
+/* The envelope's AES key: X25519(mine, theirs), refused when all zero (a
+ * low-order public key), then HKDF-SHA256 under 32 zero bytes of salt
+ * with the label as info. 1 on success. */
+static int
+envelope_key(const unsigned char *mine, const unsigned char *theirs,
+             const unsigned char *label, size_t labelLen, unsigned char *key)
+{
+    static const unsigned char salt[32];
+    unsigned char shared[KEY_LEN];
+    int ok = tacky_crypto_x25519(mine, theirs, shared) == 0
+        && tacky_crypto_hkdf_sha256(salt, sizeof salt, shared, sizeof shared,
+                                    label, labelLen, key, KEY_LEN) == 0;
+    tacky_crypto_memzero(shared, sizeof shared);
+    return ok;
+}
+
+/* Opens one envelope under LABEL; the result is the plaintext, or an error
+ * in the interpreter. */
+static int
+box_open(Tcl_Interp *interp, const unsigned char *label, size_t labelLen,
+         Tcl_Obj *privObj, Tcl_Obj *envObj)
+{
+    const unsigned char *priv, *env;
+    Tcl_Size privLen, envLen;
+    unsigned char key[KEY_LEN];
+    unsigned char *sealed, *pt;
+    size_t ctLen, ptLen = 0;
+    int ok;
+    char msg[64];
+
+    if ((priv = atcl_bytes(interp, privObj, &privLen)) == NULL) return TCL_ERROR;
+    if ((env = atcl_bytes(interp, envObj, &envLen)) == NULL) return TCL_ERROR;
+    if (envLen < HEADER_LEN) {
+        return fail(interp, TCLCRYPTO_E_ARG, "envelope shorter than its fixed header");
+    }
+    if (env[0] != ENV_VERSION) {
+        snprintf(msg, sizeof msg, "unsupported envelope version %u", (unsigned) env[0]);
+        return fail(interp, TCLCRYPTO_E_ARG, msg);
+    }
+    if (privLen != KEY_LEN) return fail(interp, TCLCRYPTO_E_ARG, "invalid private key");
+    if (!envelope_key(priv, env + 1, label, labelLen, key)) {
+        return fail(interp, TCLCRYPTO_E_CRYPTO, "key agreement failed");
+    }
+    /* tacky-crypto takes the tag after the ciphertext; the envelope carries
+     * it before. */
+    ctLen = (size_t) envLen - HEADER_LEN;
+    sealed = scratch(ctLen + TAG_LEN);
+    memcpy(sealed, env + HEADER_LEN, ctLen);
+    memcpy(sealed + ctLen, env + 1 + KEY_LEN + NONCE_LEN, TAG_LEN);
+    pt = scratch(ctLen);
+    ok = tacky_crypto_aes_gcm_open(key, KEY_LEN, env + 1 + KEY_LEN, NONCE_LEN, label, labelLen,
+                                   sealed, ctLen + TAG_LEN, pt, ctLen, &ptLen) == 0;
+    tacky_crypto_memzero(key, sizeof key);
+    Tcl_Free((char *) sealed);
+    if (ok) Tcl_SetObjResult(interp, atcl_new_bytes(pt, ptLen));
+    scratch_free(pt, ctLen);
+    return ok ? TCL_OK : fail(interp, TCLCRYPTO_E_CRYPTO, "envelope authentication failed");
+}
+
+static int
+FpushDecryptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    (void) cd;
+    if (objc != 3) return atcl_wrong_args(interp, 1, objv, "privKey envelope");
+    return box_open(interp, AAD, AAD_LEN, objv[1], objv[2]);
+}
+
+/* A label from a Tcl value: 1 to LABEL_MAX bytes. */
+static const unsigned char *
+get_label(Tcl_Interp *interp, Tcl_Obj *obj, Tcl_Size *len)
+{
+    const unsigned char *label = atcl_bytes(interp, obj, len);
+    if (label == NULL) return NULL;
+    if (*len < 1 || *len > LABEL_MAX) {
+        fail(interp, TCLCRYPTO_E_ARG, "the label is 1 to 255 bytes");
+        return NULL;
+    }
+    return label;
+}
+
+static int
+BoxOpenCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    const unsigned char *label;
+    Tcl_Size labelLen;
+    (void) cd;
+    if (objc != 4) return atcl_wrong_args(interp, 1, objv, "label privKey envelope");
+    if ((label = get_label(interp, objv[1], &labelLen)) == NULL) return TCL_ERROR;
+    return box_open(interp, label, (size_t) labelLen, objv[2], objv[3]);
+}
+
+static int
+BoxSealCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    const unsigned char *label, *pub, *pt;
+    Tcl_Size labelLen, pubLen, ptLen;
+    unsigned char ephPriv[KEY_LEN], key[KEY_LEN];
+    unsigned char *env, *sealed;
+    size_t envLen, sealedLen = 0;
+    int ok;
+    (void) cd;
+
+    if (objc != 4) return atcl_wrong_args(interp, 1, objv, "label pubKey plaintext");
+    if ((label = get_label(interp, objv[1], &labelLen)) == NULL) return TCL_ERROR;
+    if ((pub = atcl_bytes(interp, objv[2], &pubLen)) == NULL) return TCL_ERROR;
+    if ((pt = atcl_bytes(interp, objv[3], &ptLen)) == NULL) return TCL_ERROR;
+    if (pubLen != KEY_LEN) return fail(interp, TCLCRYPTO_E_ARG, "invalid public key");
+    if (ptLen > INT32_MAX - HEADER_LEN) return fail(interp, TCLCRYPTO_E_ARG, "plaintext too long");
+
+    envLen = (size_t) ptLen + HEADER_LEN;
+    env = (unsigned char *) Tcl_Alloc(envLen);
+    env[0] = ENV_VERSION;
+    if (tacky_crypto_random(ephPriv, sizeof ephPriv) != 0
+        || tacky_crypto_random(env + 1 + KEY_LEN, NONCE_LEN) != 0) {
+        tacky_crypto_memzero(ephPriv, sizeof ephPriv);
+        Tcl_Free((char *) env);
+        return fail(interp, TCLCRYPTO_E_CRYPTO, "key generation failed");
+    }
+    tacky_crypto_x25519_public(ephPriv, env + 1);
+    ok = envelope_key(ephPriv, pub, label, (size_t) labelLen, key);
+    tacky_crypto_memzero(ephPriv, sizeof ephPriv);
+    if (!ok) {
+        Tcl_Free((char *) env);
+        return fail(interp, TCLCRYPTO_E_CRYPTO, "key agreement failed");
+    }
+    sealed = (unsigned char *) Tcl_Alloc((size_t) ptLen + TAG_LEN);
+    ok = tacky_crypto_aes_gcm_seal(key, KEY_LEN, env + 1 + KEY_LEN, NONCE_LEN, label, (size_t) labelLen,
+                                   pt, (size_t) ptLen, sealed, (size_t) ptLen + TAG_LEN, &sealedLen) == 0;
+    tacky_crypto_memzero(key, sizeof key);
+    if (ok) {
+        /* The tag goes before the ciphertext in the envelope. */
+        memcpy(env + 1 + KEY_LEN + NONCE_LEN, sealed + ptLen, TAG_LEN);
+        memcpy(env + HEADER_LEN, sealed, (size_t) ptLen);
+        Tcl_SetObjResult(interp, atcl_new_bytes(env, envLen));
+    }
+    Tcl_Free((char *) sealed);
+    Tcl_Free((char *) env);
+    return ok ? TCL_OK : fail(interp, TCLCRYPTO_E_CRYPTO, "sealing failed");
+}
+
+/* ---- aead_seal, aead_open ------------------------------------------------- */
+
+static int
+AeadCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    int encrypt = cd != NULL;
+    const unsigned char *key, *iv, *aad, *in;
+    Tcl_Size keyLen, ivLen, aadLen, inLen;
+    size_t cap, outLen = 0;
+    unsigned char *out;
+    int ok;
+
+    if (objc != 5) {
+        return atcl_wrong_args(interp, 1, objv, encrypt ? "key iv aad plaintext" : "key iv aad sealed");
+    }
+    if ((key = atcl_bytes(interp, objv[1], &keyLen)) == NULL) return TCL_ERROR;
+    if ((iv = atcl_bytes(interp, objv[2], &ivLen)) == NULL) return TCL_ERROR;
+    if ((aad = atcl_bytes(interp, objv[3], &aadLen)) == NULL) return TCL_ERROR;
+    if ((in = atcl_bytes(interp, objv[4], &inLen)) == NULL) return TCL_ERROR;
+    if (keyLen != 16 && keyLen != 32) return fail(interp, TCLCRYPTO_E_ARG, "the key is 16 or 32 bytes");
+    if (ivLen != 12 && ivLen != 16) return fail(interp, TCLCRYPTO_E_ARG, "the iv is 12 or 16 bytes");
+    if (inLen > INT32_MAX - TAG_LEN) return fail(interp, TCLCRYPTO_E_ARG, "input too long");
+    if (!encrypt && inLen < TAG_LEN) {
+        return fail(interp, TCLCRYPTO_E_ARG, "sealed data shorter than its tag");
+    }
+    cap = encrypt ? (size_t) inLen + TAG_LEN : (size_t) inLen - TAG_LEN;
+    out = scratch(cap);
+    ok = (encrypt ? tacky_crypto_aes_gcm_seal : tacky_crypto_aes_gcm_open)(
+             key, (size_t) keyLen, iv, (size_t) ivLen, aad, (size_t) aadLen, in, (size_t) inLen,
+             out, cap, &outLen) == 0;
+    if (ok) Tcl_SetObjResult(interp, atcl_new_bytes(out, outLen));
+    scratch_free(out, cap);
+    return ok ? TCL_OK
+              : fail(interp, TCLCRYPTO_E_CRYPTO, encrypt ? "sealing failed" : "authentication failed");
+}
+
+/* ---- random --------------------------------------------------------------- */
+
+/* A length argument from 1 to max; an ARG error naming WHAT otherwise. */
+static int
+get_length(Tcl_Interp *interp, Tcl_Obj *obj, Tcl_WideInt max, const char *what, size_t *n)
+{
+    Tcl_WideInt v;
+    if (Tcl_GetWideIntFromObj(interp, obj, &v) != TCL_OK) return TCL_ERROR;
+    if (v < 1 || v > max) return fail(interp, TCLCRYPTO_E_ARG, what);
+    *n = (size_t) v;
+    return TCL_OK;
+}
+
+static int
+RandomCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    size_t n;
+    unsigned char *buf;
+    int ok;
+    (void) cd;
+    if (objc != 2) return atcl_wrong_args(interp, 1, objv, "count");
+    if (get_length(interp, objv[1], BYTES_MAX, "random: 1 to 65536 bytes", &n) != TCL_OK) return TCL_ERROR;
+    buf = scratch(n);
+    ok = tacky_crypto_random(buf, n) == 0;
+    if (ok) Tcl_SetObjResult(interp, atcl_new_bytes(buf, n));
+    scratch_free(buf, n);
+    return ok ? TCL_OK : fail(interp, TCLCRYPTO_E_CRYPTO, "random: no randomness");
+}
+
+/* ---- hashcash_solve ------------------------------------------------------- */
+
+static int
+HashcashSolveCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    static const char *usage = "prefix suffixHex ?start? ?maxIterations?";
+    const char *prefix, *suffix;
+    Tcl_Size prefixLen, suffixLen, i;
+    Tcl_WideInt start = 0, max = 1000000;
+    unsigned char want[64], digest[32];
+    unsigned char *buf;
+    uint64_t counter, tries;
+    (void) cd;
+
+    if (objc < 3 || objc > 5) return atcl_wrong_args(interp, 1, objv, usage);
+    /* The prefix is what the server hashes: its own JID, as UTF-8. */
+    prefix = Tcl_GetStringFromObj(objv[1], &prefixLen);
+    suffix = Tcl_GetStringFromObj(objv[2], &suffixLen);
+    if (objc > 3 && (Tcl_GetWideIntFromObj(interp, objv[3], &start) != TCL_OK || start < 0)) {
+        return atcl_wrong_args(interp, 1, objv, usage);
+    }
+    if (objc > 4 && (Tcl_GetWideIntFromObj(interp, objv[4], &max) != TCL_OK || max < 1)) {
+        return atcl_wrong_args(interp, 1, objv, usage);
+    }
+    if (suffixLen < 1 || suffixLen > 64) {
+        return fail(interp, TCLCRYPTO_E_ARG, "hashcash_solve: the suffix is 1 to 64 hex digits");
+    }
+    for (i = 0; i < suffixLen; i++) {
+        char c = suffix[i];
+        if (c >= '0' && c <= '9') want[i] = (unsigned char) (c - '0');
+        else if (c >= 'a' && c <= 'f') want[i] = (unsigned char) (c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F') want[i] = (unsigned char) (c - 'A' + 10);
+        else return fail(interp, TCLCRYPTO_E_ARG, "hashcash_solve: the suffix is not hex");
+    }
+    buf = (unsigned char *) Tcl_Alloc((size_t) prefixLen + 21);
+    memcpy(buf, prefix, (size_t) prefixLen);
+    counter = (uint64_t) start;
+    for (tries = 0; tries < (uint64_t) max; tries++) {
+        int n = snprintf((char *) buf + prefixLen, 21, "%llu", (unsigned long long) counter);
+        int hit = 1;
+        if (tacky_crypto_digest(TACKY_CRYPTO_SHA256, buf, (size_t) prefixLen + (size_t) n,
+                                digest, sizeof digest) != 0) {
+            Tcl_Free((char *) buf);
+            return fail(interp, TCLCRYPTO_E_CRYPTO, "digest failed");
+        }
+        /* Hex digit 63 - j of the digest against suffix digit len - 1 - j. */
+        for (i = 0; i < suffixLen; i++) {
+            int pos = 63 - (int) i;
+            unsigned char b = digest[pos / 2];
+            unsigned char have = (pos % 2 == 0) ? (unsigned char) (b >> 4) : (unsigned char) (b & 0x0f);
+            if (have != want[suffixLen - 1 - i]) { hit = 0; break; }
+        }
+        if (hit) {
+            Tcl_Free((char *) buf);
+            Tcl_SetObjResult(interp, Tcl_NewWideIntObj((Tcl_WideInt) counter));
+            return TCL_OK;
+        }
+        if (counter == UINT64_MAX) break;
+        counter++;
+    }
+    Tcl_Free((char *) buf);
+    return fail(interp, TCLCRYPTO_E_NOTFOUND, "hashcash_solve: no match within max_iterations");
+}
+
+/* ---- digest, hmac, pbkdf2 ------------------------------------------------- */
+
+/* A hash function by its IANA text name (the names XEP-0300 uses), as a
+ * TACKY_CRYPTO_* number; 0 for a name this build does not know. SHA-1 only
+ * where WITH_SHA1 says: it is SCRAM-SHA-1's, and no file hash's. */
+static int
+hash_named(Tcl_Obj *obj, int withSha1)
+{
+    const char *name = Tcl_GetString(obj);
+    if (strcmp(name, "sha-256") == 0)  return TACKY_CRYPTO_SHA256;
+    if (strcmp(name, "sha-512") == 0)  return TACKY_CRYPTO_SHA512;
+    if (strcmp(name, "sha3-256") == 0) return TACKY_CRYPTO_SHA3_256;
+    if (strcmp(name, "sha3-512") == 0) return TACKY_CRYPTO_SHA3_512;
+    if (withSha1 && strcmp(name, "sha-1") == 0) return TACKY_CRYPTO_SHA1;
+    return 0;
+}
+
+static int
+DigestCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    const unsigned char *bytes;
+    Tcl_Size len;
+    unsigned char out[64];
+    int hash;
+    (void) cd;
+    if (objc != 3) return atcl_wrong_args(interp, 1, objv, "algo bytes");
+    if ((hash = hash_named(objv[1], 0)) == 0) return fail(interp, TCLCRYPTO_E_ARG, "unknown hash function");
+    if ((bytes = atcl_bytes(interp, objv[2], &len)) == NULL) return TCL_ERROR;
+    if (tacky_crypto_digest(hash, bytes, (size_t) len, out, tacky_crypto_hash_len(hash)) != 0) {
+        return fail(interp, TCLCRYPTO_E_CRYPTO, "digest failed");
+    }
+    Tcl_SetObjResult(interp, atcl_new_bytes(out, tacky_crypto_hash_len(hash)));
+    return TCL_OK;
+}
+
+static int
+HmacCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    const unsigned char *key, *bytes;
+    Tcl_Size keyLen, len;
+    unsigned char out[64];
+    int hash;
+    (void) cd;
+    if (objc != 4) return atcl_wrong_args(interp, 1, objv, "algo key bytes");
+    if ((hash = hash_named(objv[1], 1)) == 0) return fail(interp, TCLCRYPTO_E_ARG, "unknown hash function");
+    if ((key = atcl_bytes(interp, objv[2], &keyLen)) == NULL) return TCL_ERROR;
+    if ((bytes = atcl_bytes(interp, objv[3], &len)) == NULL) return TCL_ERROR;
+    if (tacky_crypto_hmac(hash, key, (size_t) keyLen, bytes, (size_t) len,
+                          out, tacky_crypto_hash_len(hash)) != 0) {
+        return fail(interp, TCLCRYPTO_E_CRYPTO, "hmac failed");
+    }
+    Tcl_SetObjResult(interp, atcl_new_bytes(out, tacky_crypto_hash_len(hash)));
+    tacky_crypto_memzero(out, sizeof out);
+    return TCL_OK;
+}
+
+static int
+Pbkdf2Cmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    const unsigned char *password, *salt;
+    Tcl_Size passwordLen, saltLen;
+    size_t rounds, len;
+    unsigned char *out;
+    int hash, ok;
+    (void) cd;
+    if (objc != 6) return atcl_wrong_args(interp, 1, objv, "algo password salt rounds length");
+    if ((hash = hash_named(objv[1], 1)) == 0) return fail(interp, TCLCRYPTO_E_ARG, "unknown hash function");
+    if ((password = atcl_bytes(interp, objv[2], &passwordLen)) == NULL) return TCL_ERROR;
+    if ((salt = atcl_bytes(interp, objv[3], &saltLen)) == NULL) return TCL_ERROR;
+    if (get_length(interp, objv[4], UINT32_MAX, "pbkdf2: 1 to 4294967295 rounds", &rounds) != TCL_OK
+        || get_length(interp, objv[5], BYTES_MAX, "pbkdf2: 1 to 65536 bytes", &len) != TCL_OK) {
+        return TCL_ERROR;
+    }
+    out = scratch(len);
+    ok = tacky_crypto_pbkdf2(hash, password, (size_t) passwordLen, salt, (size_t) saltLen,
+                             (uint32_t) rounds, out, len) == 0;
+    if (ok) Tcl_SetObjResult(interp, atcl_new_bytes(out, len));
+    scratch_free(out, len);
+    return ok ? TCL_OK : fail(interp, TCLCRYPTO_E_CRYPTO, "pbkdf2 failed");
+}
+
+/* ---- equal ---------------------------------------------------------------- */
+
+static int
+EqualCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    const unsigned char *a, *b;
+    Tcl_Size aLen, bLen;
+    (void) cd;
+    if (objc != 3) return atcl_wrong_args(interp, 1, objv, "a b");
+    if ((a = atcl_bytes(interp, objv[1], &aLen)) == NULL) return TCL_ERROR;
+    if ((b = atcl_bytes(interp, objv[2], &bLen)) == NULL) return TCL_ERROR;
+    Tcl_SetObjResult(interp, Tcl_NewBooleanObj(tacky_crypto_ct_eq(a, (size_t) aLen, b, (size_t) bLen)));
+    return TCL_OK;
+}
+
+/* ---- init ----------------------------------------------------------------- */
+
+#ifdef _WIN32
+#define TCLCRYPTO_EXPORT __declspec(dllexport)
+#else
+#define TCLCRYPTO_EXPORT __attribute__((visibility("default")))
+#endif
+
+TCLCRYPTO_EXPORT int
+Tclcrypto_Init(Tcl_Interp *interp)
+{
+    ATCL_INIT_STUBS(interp, "9.0");
+    Tcl_CreateObjCommand2(interp, "::tclcrypto::generate_keypair", GenerateKeypairCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tclcrypto::fpush_decrypt", FpushDecryptCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tclcrypto::box_seal", BoxSealCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tclcrypto::box_open", BoxOpenCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tclcrypto::aead_seal", AeadCmd, (void *) 1, NULL);
+    Tcl_CreateObjCommand2(interp, "::tclcrypto::aead_open", AeadCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tclcrypto::random", RandomCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tclcrypto::hashcash_solve", HashcashSolveCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tclcrypto::digest", DigestCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tclcrypto::hmac", HmacCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tclcrypto::pbkdf2", Pbkdf2Cmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tclcrypto::equal", EqualCmd, NULL, NULL);
+    return Tcl_PkgProvide(interp, PKG, PKG_VERSION);
+}

@@ -258,7 +258,7 @@ static int BackendInit(tacky *c) {
      * process-globally and lazily, so `load {} <Name>` resolves on demand -
      * matching how the launcher (embed/launcher.c) registers them. */
     Tacky_RegisterBundledPackages(NULL);
-    /* The sqlite3 package (SQLCipher over LibreSSL, ext/sqlite3) and the
+    /* The sqlite3 package (SQLCipher over tacky-crypto, ext/sqlite3) and the
      * keyring binding: the store is Tcl's since 2026-09-29 (LOCALSTORE.md). */
     Tcl_StaticLibrary(NULL, "Sqlite3",   Sqlite3_Init,   NULL);
     Tcl_StaticLibrary(NULL, "Tackykeyring", Tackykeyring_Init, NULL);
@@ -268,6 +268,7 @@ static int BackendInit(tacky *c) {
     Tcl_StaticLibrary(NULL, "Tackytls",  Tackytls_Init,  NULL);
     Tcl_StaticLibrary(NULL, "Tackycore", Tackycore_Init, NULL);
     Tcl_StaticLibrary(NULL, "Tackyomemo",   Tackyomemo_Init,   NULL);
+    /* tclcrypto, ext/tackycrypto over tacky-crypto. */
     Tcl_StaticLibrary(NULL, "Tclcrypto", Tclcrypto_Init, NULL);
 #ifndef TACKY_WITHOUT_AV
     /* The another-rtc extensions, static archives from the same sources the

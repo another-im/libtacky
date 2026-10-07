@@ -45,7 +45,8 @@ library and collide when linked into one binary.
 - **No crypto.** The stateless routines the crate carried until 2026-09-29
   (`axcrypto_*`: the push envelope, the X25519 keypair, the hashcash) went
   when tacky-core took the ABI in (the user's ruling: no crypto module under
-  the core); `tclcrypto`, C over LibreSSL, is what Tacky calls.
+  the core); the `tclcrypto` package (ext/tackycrypto, over
+  native/tacky-crypto) is what Tacky calls.
 - **Errors** are integer codes; `axs_last_error()` holds the message for the
   calling thread, shared by every prefix. A Rust panic below the ABI
   is caught at the boundary and comes back as `TACKY_CORE_E_PANIC`,

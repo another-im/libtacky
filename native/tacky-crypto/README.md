@@ -1,15 +1,15 @@
 # tacky-crypto
 
-The cryptographic primitives libtacky's C parts take from a libcrypto today,
-as one Rust crate over the RustCrypto family, with a C ABI. It exists so that
+The cryptographic primitives libtacky's C parts took from a libcrypto, as
+one Rust crate over the RustCrypto family, with a C ABI. It exists so that
 LibreSSL can leave the tree: three C consumers call it instead, each through
-the same handful of functions it calls in libcrypto now.
+the same handful of functions it called in libcrypto.
 
-| consumer | today | what it needs |
+| consumer | before | what it needs |
 |---|---|---|
-| tacky-omemo's provider for libomemo-c (`native/tacky-omemo/src/crypto.c`) | LibreSSL EVP, HMAC_CTX, BN | random bytes; streaming HMAC-SHA256 and SHA-512; AES-CBC with PKCS#7 and AES-CTR without, keys of 16, 24 and 32 bytes; the Ed25519 to X25519 public-key conversion |
-| tclcrypto (`ext/tclcrypto/tclcrypto.c`) | LibreSSL EVP | X25519 key pairs and agreement; HKDF-SHA256; AES-256-GCM |
-| SQLCipher's provider (`ext/sqlite3/sqlcipher_libressl.c`) | LibreSSL EVP, PKCS5_PBKDF2_HMAC | HMAC and PBKDF2 over SHA-1, SHA-256 and SHA-512; AES-256-CBC without padding over whole pages |
+| tacky-omemo's provider for libomemo-c (`native/tacky-omemo/src/crypto.c`), still on LibreSSL | LibreSSL EVP, HMAC_CTX, BN | random bytes; streaming HMAC-SHA256 and SHA-512; AES-CBC with PKCS#7 and AES-CTR without, keys of 16, 24 and 32 bytes; the Ed25519 to X25519 public-key conversion |
+| the `tclcrypto` package (`ext/tackycrypto/tackycrypto.c`), moved 2026-10-07 | LibreSSL EVP | X25519 key pairs and agreement; HKDF-SHA256; AES-256-GCM; SHA-2 and SHA-3 digests (XEP-0300's names); HMAC and PBKDF2 for SCRAM |
+| SQLCipher's provider (`ext/sqlite3/sqlcipher_tacky.c`), moved 2026-10-07 | LibreSSL EVP, PKCS5_PBKDF2_HMAC | HMAC and PBKDF2 over SHA-1, SHA-256 and SHA-512; AES-256-CBC without padding over whole pages |
 
 The ratchet itself, the Curve25519 arithmetic it runs on and XEdDSA stay in
 libomemo-c for now; this crate is the floor they will stand on when they move.
@@ -28,15 +28,16 @@ libomemo-c for now; this crate is the floor they will stand on when they move.
 | `tests/consumers.rs` | the three consumers' constructions rebuilt from the primitives |
 
 Nothing here implements a primitive: `aes`, `aes-gcm`, `cbc`, `ctr`, `hmac`,
-`sha1`, `sha2`, `hkdf`, `pbkdf2`, `x25519-dalek`, `curve25519-dalek` and
+`sha1`, `sha2`, `sha3`, `hkdf`, `pbkdf2`, `x25519-dalek`, `curve25519-dalek` and
 `getrandom` do, all pure Rust, constant-time where it matters, with hardware
 AES where the target has it.
 
 ## Building and testing
 
 Its own workspace root, deliberately: libtacky's `Cargo.toml` is a workspace
-of the three backend crates, and this one joins it when the C parts are
-moved onto it. Until then, in the build image:
+of the three backend crates. `deps.mk` names this manifest (`TACKY_CRYPTO_WS`):
+`make tacky-crypto` builds `libtacky_crypto.a` in release, and `test-rust`
+runs the suite below. Alone, in the build image:
 
 ```sh
 docker/run.sh bash -c 'cd /src/native/tacky-crypto && \
@@ -44,17 +45,18 @@ docker/run.sh bash -c 'cd /src/native/tacky-crypto && \
     cargo test --offline'
 ```
 
-Every known-answer vector is cited where it is used: FIPS 180-4 and RFC 6234
-for the digests, RFC 4231 and RFC 2202 for HMAC, RFC 5869 for HKDF, RFC 6070
-and RFC 7914 for PBKDF2, NIST SP 800-38A for CBC and CTR, McGrew and Viega's
-GCM test vectors, RFC 7748 and RFC 8032 for the curve. Coverage is measured
-the way `deps.mk`'s `coverage-rust` measures the workspace (`-C
-instrument-coverage`, `llvm-profdata-19`, `llvm-cov-19`) and is 100 % of
-lines in every file.
+Every known-answer vector is cited where it is used: FIPS 180-4, RFC 6234
+and NIST's FIPS 202 examples for the digests, RFC 4231, RFC 2202 and NIST's
+HMAC-SHA3 examples for HMAC, RFC 5869 for HKDF, RFC 6070 and RFC 7914 for
+PBKDF2 (Python's hashlib the referee where no vector is published: PBKDF2
+over SHA-3), NIST SP 800-38A for CBC and CTR, McGrew and Viega's GCM test
+vectors, RFC 7748 and RFC 8032 for the curve. Coverage is measured the way
+`deps.mk`'s `coverage-rust` measures the workspace (`-C instrument-coverage`,
+`llvm-profdata-19`, `llvm-cov-19`) and is 100 % of lines in every file.
 
 ## Not yet
 
-- The three C consumers still call LibreSSL; moving them is the next step and
-  touches `deps.mk`, `platforms/*.mk` and the Android, iOS and Windows recipes.
+- tacky-omemo's provider still calls LibreSSL; moving it (or replacing it
+  with native/tacky-ratchet) is the last step before LibreSSL leaves.
 - `pbkdf2` and `encrypt` return fresh buffers; an in-place page cipher for
   SQLCipher can come when its throughput is measured to matter.

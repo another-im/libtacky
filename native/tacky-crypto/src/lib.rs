@@ -1,15 +1,16 @@
 //! libtacky's cryptographic primitives.
 //!
-//! Three C parts of libtacky call a libcrypto today, and this crate is what
-//! they are to call instead:
+//! Three C parts of libtacky called a libcrypto, and this crate is what they
+//! call instead (the two last since 2026-10-07; tacky-omemo still to move):
 //!
 //! - tacky-omemo's provider for libomemo-c (native/tacky-omemo/src/crypto.c):
 //!   random bytes, a streaming HMAC-SHA256, a streaming SHA-512, AES-CBC
 //!   with PKCS#7 padding and AES-CTR without, for keys of 16, 24 and 32
 //!   bytes, and the Ed25519 to X25519 public-key conversion;
-//! - the tclcrypto extension (ext/tclcrypto/tclcrypto.c): X25519 key pairs
-//!   and agreement, HKDF-SHA256 and AES-256-GCM for its sealed envelopes;
-//! - the SQLCipher provider (ext/sqlite3/sqlcipher_libressl.c): HMAC and
+//! - the tclcrypto package (ext/tackycrypto/tackycrypto.c): X25519 key pairs
+//!   and agreement, HKDF-SHA256 and AES-256-GCM for its sealed envelopes,
+//!   SHA-2 and SHA-3 digests, HMAC and PBKDF2;
+//! - the SQLCipher provider (ext/sqlite3/sqlcipher_tacky.c): HMAC and
 //!   PBKDF2 over SHA-1, SHA-256 and SHA-512, and AES-256-CBC without padding
 //!   over whole pages.
 //!

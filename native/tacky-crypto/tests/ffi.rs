@@ -35,8 +35,8 @@ fn random_fills_any_buffer_and_refuses_null() {
 
 #[test]
 fn digests_in_one_call() {
-    let hashes = [TACKY_CRYPTO_SHA1, TACKY_CRYPTO_SHA256, TACKY_CRYPTO_SHA512, 0, 4];
-    assert_eq!(hashes.map(|hash| tacky_crypto_hash_len(hash)), [20, 32, 64, 0, 0]);
+    let hashes = [TACKY_CRYPTO_SHA1, TACKY_CRYPTO_SHA256, TACKY_CRYPTO_SHA512, TACKY_CRYPTO_SHA3_256, TACKY_CRYPTO_SHA3_512, 0, 6];
+    assert_eq!(hashes.map(|hash| tacky_crypto_hash_len(hash)), [20, 32, 64, 32, 64, 0, 0]);
     let abc = b"abc".as_ptr();
     let mut out = [UNTOUCHED; 32];
     unsafe {
@@ -49,7 +49,7 @@ fn digests_in_one_call() {
         assert_eq!(tacky_crypto_digest(TACKY_CRYPTO_SHA256, abc, 3, out.as_mut_ptr(), 31), TACKY_CRYPTO_E_LENGTH);
         assert_eq!(tacky_crypto_digest(TACKY_CRYPTO_SHA256, null(), 3, out.as_mut_ptr(), 32), TACKY_CRYPTO_E_NULL);
         assert_eq!(tacky_crypto_digest(TACKY_CRYPTO_SHA256, abc, 3, null_mut(), 32), TACKY_CRYPTO_E_NULL);
-        assert_eq!(tacky_crypto_digest(4, abc, 3, out.as_mut_ptr(), 32), TACKY_CRYPTO_E_ARG);
+        assert_eq!(tacky_crypto_digest(6, abc, 3, out.as_mut_ptr(), 32), TACKY_CRYPTO_E_ARG);
     }
     assert_eq!(out, [UNTOUCHED; 32]);
 }
@@ -99,7 +99,7 @@ fn stream_errors_surface_at_finish_and_free_the_context() {
     let mut out = [UNTOUCHED; 64];
     unsafe {
         assert!(tacky_crypto_digest_new(0).is_null());
-        assert!(tacky_crypto_hmac_new(4, HMAC_KEY.as_ptr(), 20).is_null());
+        assert!(tacky_crypto_hmac_new(6, HMAC_KEY.as_ptr(), 20).is_null());
         assert!(tacky_crypto_hmac_new(TACKY_CRYPTO_SHA256, null(), 20).is_null());
 
         // A refused update poisons the context; finishing still frees it.
@@ -288,6 +288,12 @@ fn ed25519_public_keys_convert() {
 }
 
 #[test]
+fn version_names_the_crate() {
+    let version = unsafe { std::ffi::CStr::from_ptr(tacky_crypto_version()) };
+    assert_eq!(version.to_str(), Ok(concat!("tacky-crypto ", env!("CARGO_PKG_VERSION"))));
+}
+
+#[test]
 fn ct_eq_and_memzero() {
     let (a, b) = (*b"tag one", *b"tag two");
     unsafe {
@@ -312,7 +318,7 @@ fn header_and_source_name_the_same_functions() {
     let header = include_str!("../include/tacky_crypto.h");
     let code: String = header.split("/*").map(|s| s.split_once("*/").map_or(s, |(_, code)| code)).collect();
     let declared: BTreeSet<&str> = code.split('(').filter_map(|s| s.rsplit(ident).next()).filter(|name| name.starts_with("tacky_crypto_")).collect();
-    assert_eq!(defined.len(), 23);
+    assert_eq!(defined.len(), 24);
     assert_eq!(defined, declared);
 }
 

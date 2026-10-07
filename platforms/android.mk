@@ -27,12 +27,12 @@
 # each recipe below states its own environment and there is no chance of a
 # host header reaching a bionic object.
 #
-# WHAT IS HERE: the same backend the desktop archive carries. LibreSSL,
-# the Rust FFI archive (tacky-core: the keyring and the session) and the
-# OMEMO ratchet's (tacky-ratchet with tacky-crypto). The store itself is the
-# sqlite3 Tcl package, SQLCipher over the LibreSSL built here, which the
-# Makefile's android-lib compiles from the shared amalgamation (see
-# SQLCIPHER_BUILD below).
+# WHAT IS HERE: the same backend the desktop archive carries. LibreSSL, the
+# Rust FFI archive (tacky-core: the keyring and the session), tacky-crypto's
+# (what the tclcrypto package and SQLCipher's provider call) and the OMEMO
+# ratchet's (tacky-ratchet with its own tacky-crypto). The store itself is the
+# sqlite3 Tcl package, which the Makefile's android-lib compiles from the
+# shared amalgamation (see SQLCIPHER_BUILD below).
 #
 # NO A/V: Android is webrtc-only, like iOS (platforms/ios.mk), since
 # 2026-10-05 (the user: "when the webrtc is available (android, ios, windows
@@ -102,8 +102,8 @@ LIBRESSL_SRC := $(A_OUT)/libressl-$(LIBRESSL_VER)
 # SQLCipher, the source of the sqlite3 Tcl package (deps.mk: SQLCIPHER_VER,
 # `sqlcipher-sources`; LOCALSTORE.md §2). Not built here: the Makefile's
 # android-lib compiles the amalgamation, its tclsqlite.c and the tree's
-# LibreSSL provider with the NDK clang against $(A_PREFIX)'s headers
-# (libsqlite3tcl.a in its cross tree). The amalgamation itself is generated
+# tacky-crypto provider with the NDK clang (libsqlite3tcl.a in its cross
+# tree). The amalgamation itself is generated
 # C, platform-neutral, so the cross build shares the one deps.mk generates at
 # its default location -- the way the LibreSSL tarball above is shared --
 # rather than unpacking and configuring a second SQLCipher tree; the sub-make
@@ -122,12 +122,14 @@ A_CRYPTO   := $(A_PREFIX)/lib/libcrypto.a
 A_CARGO_TARGET_DIR ?= $(A_OUT)/target
 A_RUST_PROFILE     ?= release
 A_RUST_FFI := $(A_CARGO_TARGET_DIR)/$(ANDROID_TRIPLE)/$(A_RUST_PROFILE)/libtacky_core.a
+# tacky-crypto, always release (deps.mk says why).
+A_TACKY_CRYPTO := $(A_CARGO_TARGET_DIR)/$(ANDROID_TRIPLE)/release/libtacky_crypto.a
 # The OMEMO ratchet (with tacky-crypto), a workspace of its own: its own
 # target dir too, always release.
 A_RATCHET_TARGET_DIR ?= $(A_OUT)/target-ratchet
 A_RATCHET := $(A_RATCHET_TARGET_DIR)/$(ANDROID_TRIPLE)/release/libtacky_ratchet.a
 
-ANDROID_ARCHIVES := $(A_SSL) $(A_CRYPTO) $(A_RUST_FFI) $(A_RATCHET)
+ANDROID_ARCHIVES := $(A_SSL) $(A_CRYPTO) $(A_RUST_FFI) $(A_TACKY_CRYPTO) $(A_RATCHET)
 
 .PHONY: help android-deps libtacky-android clean-android check-ndk
 .DEFAULT_GOAL := help
@@ -217,6 +219,13 @@ $(A_RUST_FFI): $(A_RUST_SRCS)
 	    $(if $(filter release,$(A_RUST_PROFILE)),--release,) \
 	    --target $(ANDROID_TRIPLE) -p tacky-core
 
+# tacky-crypto: a workspace of its own (native/tacky-crypto/Cargo.toml), so
+# its manifest is named; pure Rust, so nothing but the linker is needed.
+A_TACKY_CRYPTO_DIR := $(TACKY_DIR)/native/tacky-crypto
+$(A_TACKY_CRYPTO): $(wildcard $(A_TACKY_CRYPTO_DIR)/src/*.rs) $(A_TACKY_CRYPTO_DIR)/Cargo.toml $(A_TACKY_CRYPTO_DIR)/Cargo.lock
+	env $(A_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) --manifest-path $(A_TACKY_CRYPTO_DIR)/Cargo.toml \
+	    --release --lib --target $(ANDROID_TRIPLE)
+
 $(A_RATCHET): $(shell find $(RATCHET_DIR)/src $(TACKY_DIR)/native/tacky-crypto/src -name '*.rs' 2>/dev/null) \
               $(RATCHET_DIR)/Cargo.toml $(RATCHET_DIR)/Cargo.lock $(TACKY_DIR)/native/tacky-crypto/Cargo.toml
 	env $(A_CARGO_ENV) CARGO_TARGET_DIR=$(A_RATCHET_TARGET_DIR) $(CARGO) build $(CARGO_LOCKED) \
@@ -243,6 +252,7 @@ libtacky-android: android-deps
 	    ANDROID_NDK=$(ANDROID_NDK) \
 	    ANDROID_PREFIX=$(A_PREFIX) \
 	    ANDROID_RUST_FFI=$(A_RUST_FFI) \
+	    ANDROID_CRYPTO_A=$(A_TACKY_CRYPTO) \
 	    ANDROID_RATCHET_A=$(A_RATCHET) \
 	    SQLCIPHER_BUILD=$(SQLCIPHER_BUILD) \
 	    TCLSH9=$(HOST_TCLSH) \

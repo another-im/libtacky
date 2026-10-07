@@ -1,13 +1,13 @@
-# The cryptographic primitives libtacky's C parts take from a libcrypto
-# (LibreSSL) today: tacky-omemo's provider for libomemo-c, the tclcrypto
-# extension's envelopes, and the SQLCipher provider in ext/sqlite3. One
-# Rust crate over the RustCrypto family, with a C ABI (src/ffi.rs,
-# include/tacky_crypto.h) those three can call instead.
+# The cryptographic primitives libtacky's C parts took from a libcrypto
+# (LibreSSL): the tclcrypto package (ext/tackycrypto) and the SQLCipher
+# provider in ext/sqlite3 call it since 2026-10-07, tacky-omemo's provider
+# for libomemo-c is still to move. One Rust crate over the RustCrypto
+# family, with a C ABI (src/ffi.rs, include/tacky_crypto.h).
 #
 # Its own workspace root, deliberately, like embed/rust: libtacky's root
-# Cargo.toml is a workspace of the three backend crates, and this one joins
-# it only when the C parts are moved onto it. Until then it builds and tests
-# on its own: `cargo test` here.
+# Cargo.toml is a workspace of the three backend crates, and deps.mk builds
+# this one by its manifest (TACKY_CRYPTO_WS) into libtacky_crypto.a, always
+# in release; `cargo test` here runs its suite, as deps.mk's test-rust does.
 [workspace]
 
 [package]
@@ -34,6 +34,7 @@ hmac = "0.12"
 pbkdf2 = "0.12"
 sha1 = "0.10"
 sha2 = "0.10"
+sha3 = "0.10"
 subtle = "2"
 x25519-dalek = { version = "2", features = ["static_secrets"] }
 zeroize = "1"

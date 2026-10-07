@@ -425,9 +425,17 @@ mod tests {
     /// files use: not GCM's native size, so the counter comes from GHASH of
     /// the IV. The aes-gcm crate checks that path against NIST's CAVP
     /// vectors itself; here the round trip, the tag and that it differs from
-    /// the 12-byte case under the same key are checked.
+    /// the 12-byte case under the same key are checked, and test case 16's
+    /// inputs under the IV cafebabefacedbaddecaf888feedface give what
+    /// Python's cryptography (OpenSSL) gives: neither NIST's CAVP files nor
+    /// the GCM paper have a 16-byte IV.
     #[test]
     fn a_16_byte_nonce_is_taken_too() {
+        let (k15, aad) = (hex(&GCM_KEY_3.repeat(2)), hex(GCM_AAD_4));
+        let sealed = gcm_seal(&k15, &hex("cafebabefacedbaddecaf888feedface"), &aad, &hex(&GCM_PLAINTEXT_3[..120])).unwrap();
+        assert_eq!(sealed, hex("3dabe8c2c442b078986cd191bd84ec31ee311189a8ad97ab7964cb95f3b90dc13164021ff694951f66f88dbf\
+                                c72d41e3469c881a08e02d29b37cfeb37f69084b3da90040aba0ba1012f8efaf"));
+
         let key = [7u8; 32];
         let sealed = gcm_seal(&key, &[1; 16], b"aad", b"an older client's payload").unwrap();
         assert_eq!(sealed.len(), 25 + 16);

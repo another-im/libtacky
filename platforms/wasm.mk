@@ -15,15 +15,20 @@
 #                                   no loading (tcl.mk's pinned tarball)
 #   WASM_OUT/lib/libtacky-wasm.a    our C, as static packages without stubs:
 #                                   tackykeyring, tackyxml, tackycore,
-#                                   tackyomemo, tclcrypto, the
-#                                   sqlite3 package
+#                                   tackyomemo, tclcrypto
+#                                   (ext/tackycrypto), the sqlite3 package
 #                                   (SQLCipher's amalgamation and tclsqlite.c
 #                                   WITHOUT the codec: LOCALSTORE.md §2's wasm
 #                                   paragraph) and the Emscripten notifier
 #                                   (tclemnotify)
 #   WASM_OUT/lib/libtacky_ratchet.a the OMEMO ratchet (tacky-ratchet with
 #                                   tacky-crypto), -C panic=abort, WASM_PROFILE
-#   WASM_OUT/lib/libcrypto.a        LibreSSL's libcrypto (deps.mk's tarball)
+#   WASM_OUT/lib/libcrypto.a        LibreSSL's libcrypto (deps.mk's tarball);
+#                                   nothing in the archive calls it since
+#                                   tacky-omemo went, kept for the link lines
+#                                   that still name it
+#   WASM_OUT/lib/libtacky_crypto.a  tacky-crypto, what tclcrypto calls,
+#                                   -C panic=abort, WASM_PROFILE
 #   WASM_OUT/lib/libtacky_core.a    tacky-core with the session's browser
 #                                   driver and the keyring, -C panic=abort,
 #                                   WASM_PROFILE (release unless told debug)
@@ -99,6 +104,7 @@ CARGO_LOCKED    ?= --locked
 RUST_TGT        := wasm32-unknown-emscripten
 RUST_A          := $(WASM_TARGET_DIR)/$(RUST_TGT)/$(WASM_PROFILE)/libtacky_core.a
 RATCHET_A       := $(WASM_TARGET_DIR)-ratchet/$(RUST_TGT)/$(WASM_PROFILE)/libtacky_ratchet.a
+CRYPTO_A        := $(WASM_TARGET_DIR)/$(RUST_TGT)/$(WASM_PROFILE)/libtacky_crypto.a
 
 EXT       := $(TACKY_DIR)/ext
 EXT_COMMON := $(EXT)/common
@@ -106,7 +112,8 @@ FFI       := $(TACKY_DIR)/native/tacky-core
 XMPP      := $(TACKY_DIR)/native/tacky-xmpp
 KEYRING   := $(TACKY_DIR)/native/tacky-keyring
 RATCHET   := $(TACKY_DIR)/native/tacky-ratchet
-TCLCRYPTO := $(TACKY_DIR)/ext/tclcrypto
+TACKYCRYPTO := $(TACKY_DIR)/ext/tackycrypto
+CRYPTO_RS := $(TACKY_DIR)/native/tacky-crypto
 NOTIFY    := $(TACKY_DIR)/ext/tclemnotify
 EMBED_TCL := $(TACKY_DIR)/embed/tacky-embed.tcl
 RUST_SRCS := $(shell find $(FFI)/src $(XMPP)/src $(KEYRING)/src -name '*.rs' 2>/dev/null) \
@@ -154,11 +161,11 @@ INCLUDES := -I$(TCL_SRC)/generic -I$(TCL_SRC)/unix -I$(TCL_OBJ) -I$(NOTIFY)
 EXT_INCLUDES := -I$(EXT_COMMON) -I$(EXT)/tackykeyring -I$(EXT)/tackyxml -I$(EXT)/tackycore
 
 PKG_OBJS := $(OBJ)/tackykeyring.o $(OBJ)/tackyxml.o $(OBJ)/tackycore.o $(OBJ)/tackyomemo.o \
-            $(OBJ)/tclcrypto.o $(OBJ)/sqlite3.o $(OBJ)/tclsqlite.o \
+            $(OBJ)/tackycrypto.o $(OBJ)/sqlite3.o $(OBJ)/tclsqlite.o \
             $(OBJ)/tclemnotify.o
 
 OUT_LIBS := $(WASM_OUT)/lib/libtcl9.0.a $(WASM_OUT)/lib/libtacky-wasm.a $(WASM_OUT)/lib/libtacky_ratchet.a \
-            $(WASM_OUT)/lib/libcrypto.a $(WASM_OUT)/lib/libtacky_core.a
+            $(WASM_OUT)/lib/libcrypto.a $(WASM_OUT)/lib/libtacky_core.a $(WASM_OUT)/lib/libtacky_crypto.a
 OUT_HDRS := $(WASM_OUT)/include/.stamp
 OUT_FS   := $(WASM_OUT)/fs/.stamp
 STAGED_SRCS := $(shell find $(TACKY_DIR)/lib -type f 2>/dev/null) $(EMBED_TCL)
@@ -195,7 +202,7 @@ endif
 help:
 	@echo "platforms/wasm.mk - the backend for wasm32-unknown-emscripten, into $(WASM_OUT)"
 	@echo
-	@echo "  wasm            lib/ (Tcl, our packages, the ratchet, libcrypto, the Rust core),"
+	@echo "  wasm            lib/ (Tcl, our packages, the ratchet, libcrypto, the Rust core, tacky-crypto),"
 	@echo "                  include/, fs/ (the preloaded tree) and VERSION"
 	@echo "  wasm-sources    only fetch the source tarballs (through the backend's make)"
 	@echo "  wasm-toolchain  say what is missing: emcc, a Rust with the $(RUST_TGT) std"
@@ -269,7 +276,7 @@ $(TCL_LIB): $(TCL_OBJ)/Makefile | $(EM_READY)
 	cd $(TCL_OBJ) && $(EMMAKE) $(MAKE) libtcl9.0.a
 
 # LibreSSL's libcrypto: its cmake knows Emscripten (no assembly), only the
-# crypto target (tclcrypto needs no TLS).
+# crypto target (nothing here needs TLS).
 $(SSL_LIB): $(SSL_TAR) | $(EM_READY)
 	mkdir -p $(WASM_BUILD)
 	rm -rf $(SSL_SRC) $(SSL_OBJ)
@@ -285,9 +292,9 @@ $(OBJ)/tackyomemo.o: $(EXT)/tackyomemo/tackyomemo.c $(RATCHET)/include/tacky_rat
 	mkdir -p $(@D)
 	$(EMCC) $(EMFLAGS) $(INCLUDES) -I$(EXT_COMMON) -I$(RATCHET)/include -c $< -o $@
 
-$(OBJ)/tclcrypto.o: $(TCLCRYPTO)/tclcrypto.c $(SSL_LIB) $(TCL_LIB) | $(EM_READY)
+$(OBJ)/tackycrypto.o: $(TACKYCRYPTO)/tackycrypto.c $(CRYPTO_RS)/include/tacky_crypto.h $(EXT_COMMON)/another_tcl.h $(TCL_LIB) | $(EM_READY)
 	mkdir -p $(@D)
-	$(EMCC) $(EMFLAGS) $(INCLUDES) -I$(SSL_SRC)/include -c $< -o $@
+	$(EMCC) $(EMFLAGS) $(INCLUDES) -I$(EXT_COMMON) -I$(CRYPTO_RS)/include -c $< -o $@
 
 $(OBJ)/sqlite3.o: $(SQLCIPHER_AMALG) | $(EM_READY)
 	mkdir -p $(@D)
@@ -333,6 +340,14 @@ $(RUST_A): $(RUST_SRCS) | $(EM_READY)
 	    $(if $(filter release,$(WASM_PROFILE)),--release) \
 	    --no-default-features --features browser --crate-type staticlib
 
+# tacky-crypto the same way: its own workspace, so its manifest is named;
+# panic=abort for the reason above.
+$(CRYPTO_A): $(wildcard $(CRYPTO_RS)/src/*.rs) $(CRYPTO_RS)/Cargo.toml $(CRYPTO_RS)/Cargo.lock | $(EM_READY)
+	CARGO_TARGET_DIR=$(WASM_TARGET_DIR) \
+	    $(if $(WASM_RUSTC),RUSTC=$(WASM_RUSTC)) RUSTFLAGS="-C panic=abort" \
+	    $(WASM_CARGO) rustc $(CARGO_LOCKED) --manifest-path $(CRYPTO_RS)/Cargo.toml --lib --target $(RUST_TGT) \
+	    $(if $(filter release,$(WASM_PROFILE)),--release) --crate-type staticlib
+
 # The OMEMO ratchet, a workspace of its own (tacky-crypto beside it by
 # path), with the same panic=abort and its own target tree; it declares no
 # cdylib, so a plain build.
@@ -359,6 +374,9 @@ $(WASM_OUT)/lib/libcrypto.a: $(SSL_LIB)
 	mkdir -p $(@D)
 	cp -f $< $@
 $(WASM_OUT)/lib/libtacky_core.a: $(RUST_A)
+	mkdir -p $(@D)
+	cp -f $< $@
+$(WASM_OUT)/lib/libtacky_crypto.a: $(CRYPTO_A)
 	mkdir -p $(@D)
 	cp -f $< $@
 

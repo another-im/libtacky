@@ -21,20 +21,21 @@ breaking changes may still be made before 1.0.0 proper. Licence GPL-3.0 (`LICENS
 |---|---|---|---:|---:|---|
 | `lib/jid`, `lib/xmppnode`, `lib/lenpipe`, `lib/libtacky` | Tcl | JIDs (RFC 7622), the stanza node, length-prefixed framing, the boot procedures a host calls | 929 | 275 | Tcl 100.0 % procs |
 | `lib/tackyhttp`, `ext/tackytls` | Tcl, C | HTTP/1.1 over libtacky's TLS channel | 1,474 | 1,687 | Tcl 100.0 % procs · C 100.0 % lines |
-| `lib/tackystorage`, `ext/sqlite3` | Tcl, C | the store: SQLCipher through the `sqlite3` package | 1,148 | 968 | Tcl 100.0 % procs · C 100.0 % lines |
+| `lib/tackystorage`, `ext/sqlite3` | Tcl, C | the store: SQLCipher through the `sqlite3` package | 1,036 | 1,005 | Tcl 100.0 % procs · C 100.0 % lines |
 | `lib/tackywire` | Tcl | the wire: dispatch through the schema's allow-list, replies, events | 686 | 236 | Tcl 100.0 % procs |
-| `lib/taco` | Tcl 9 | the client: accounts, roster, messages, MUC, OMEMO, calls, files; one module per area | 37,309 | 67,228 | Tcl 99.9 % procs |
-| `ext/tackycore`, `ext/tackykeyring`, `ext/tackyxml` | C, Tcl | the Tcl bindings of tacky-core and tacky-keyring, the XML boundary, and the JSON helpers they share | 2,318 | 1,776 | Tcl 100.0 % procs · C 100.0 % lines |
+| `lib/taco` | Tcl 9 | the client: accounts, roster, messages, MUC, OMEMO, calls, files; one module per area | 37,179 | 66,160 | Tcl 99.9 % procs |
+| `ext/tackycore`, `ext/tackykeyring`, `ext/tackyxml`, `ext/tackyomemo` | C, Tcl | the Tcl bindings of tacky-core, tacky-keyring and tacky-ratchet, the XML boundary, and the JSON helpers they share | 2,270 | 1,466 | -- |
 | `ext/another_rtc` | C, Tcl | the another-rtc backend's Tcl 9 bindings: `another_rtc::rtc` over libdatachannel (`rtc/gen.tcl` writes most of it from its header), `another_rtc::audio` and `another_rtc::video` over rtc-ma and rtc-mv, the Tk viewer `another_rtc::view`; another-rtc's own ext/ until its v0.2 | 2,661 | 1,167 | -- |
-| `ext/tclcrypto`, `ext/tclemnotify` | C | the push envelope, the browser's event notifier | 3 | 0 | -- |
+| `ext/tackycrypto`, `native/tacky-crypto` | C, Rust | the crypto the store and the `tclcrypto` package run on: SHA-1/2/3, HMAC, HKDF, PBKDF2, AES (CBC, CTR, GCM) and X25519 over the RustCrypto crates with a C ABI, and the Tcl binding (the push envelope, boxes, AEAD, hashcash, digests, HMAC, PBKDF2) | 1,046 | 1,334 | -- |
+| `ext/tclemnotify` | C | the browser's event notifier | 164 | 337 | -- |
 | `embed/` | C, Rust, Tcl | `tacky.h`: the three functions a host links against, a Rust binding of them, and the entry script of the embedded backend | 791 | 442 | -- |
 | `native/tacky-core` | Rust | the runner, the backend dispatcher, sans-io TLS and the C ABI | 2,981 | 2,161 | Rust 99.6 % lines |
 | `native/tacky-keyring` | Rust | the key vault: Argon2id, XChaCha20-Poly1305 | 581 | 576 | Rust 99.9 % lines |
 | `native/tacky-media` | C, C++, Tcl | call media: one native backend per build, `webrtc` (libwebrtc, loaded at run time; the wrapper and its frame stream are here) or `another-rtc` (the in-process stack, the another-rtc repository, as the submodule native/tacky-media/another-rtc/), under the `tacky::media` contract the `host` and `remote` backends share | 5,205 | 3,131 | Tcl 100.0 % procs |
-| `native/tacky-omemo` | C | OMEMO 0.3 and `urn:xmpp:omemo:2` over libomemo-c, and its Tcl binding | 5,680 | 5,811 | C 99.5 % lines |
+| `native/tacky-ratchet` | Rust | the OMEMO ratchet: X3DH, the Double Ratchet, XEdDSA, the wire framing and payload cipher of OMEMO 0.3, with a C ABI | 1,254 | 1,547 | -- |
 | `native/tacky-xmpp` | Rust | the sans-io XMPP session: SASL2, Bind 2, FAST, SCRAM, stream management, rustls, SRV, WebSocket | 9,302 | 12,185 | Rust 99.3 % lines |
-| everything else | Tcl, Python, sh, make | examples/, tools/, the test runner and server scripts, the build files; not in the total | 9,058 | 1,502 | -- |
-| **total** (without *everything else*) | Tcl 42,812 · C/C++ 14,601 · Rust 12,909 | | **71,068** | **97,643** | Tcl 99.9 % procs · Rust 99.4 % lines · C 99.7 % lines |
+| everything else | Tcl, Python, sh, make | examples/, tools/, the test runner and server scripts, the build files; not in the total | 8,977 | 1,502 | -- |
+| **total** (without *everything else*) | Tcl 42,682 · C/C++ 9,614 · Rust 14,591 | | **67,559** | **93,709** | Tcl 99.9 % procs · Rust 99.4 % lines · C 99.7 % lines |
 
 *code*: lines of code, without blank lines, comments and generated files; the total counts the components alone, by language in its second column, and leaves the *everything else* row out. *tests*: the lines of test code that exercise the component (tools/stats.py's `COMPONENTS` and `TEST_RULES` say which go where). The total and the summary count the library alone, its Tcl, C, C++ and Rust and their tests; the *everything else* row is shown but not counted. *coverage*: Tcl the procedures of lib/ some suite called, Rust and C the lines run, from the `make coverage-all` run on 2026-10-05 at commit `b26d42f1`.
 <!-- /stats:architecture -->
@@ -250,7 +251,7 @@ Nothing has yet been verified by hand against public servers or other
 clients, which is why no row above is DONE.
 
 <!-- stats:summary -->
-71,068 lines of code and 97,643 lines of tests (the table under Architecture), 4,947 of them the integration suites run against a real server; 5,874 test cases defined (below). Coverage: Tcl 99.9 % procs · Rust 99.4 % lines · C 99.7 % lines (the `make coverage-all` run on 2026-10-05 at commit `b26d42f1`).
+67,559 lines of code and 93,709 lines of tests (the table under Architecture), 4,944 of them the integration suites run against a real server; 5,859 test cases defined (below). Coverage: Tcl 99.9 % procs · Rust 99.4 % lines · C 99.7 % lines (the `make coverage-all` run on 2026-10-05 at commit `b26d42f1`).
 <!-- /stats:summary -->
 
 The figures here and under Architecture are generated by `tools/stats.py`
@@ -261,15 +262,16 @@ defines, per suite family:
 <!-- stats:tests -->
 | suite family | files | cases |
 |---|---:|---:|
-| Tacky unit suites (tests/taco, tests/tcl) | 153 | 4302 |
+| Tacky unit suites (tests/taco, tests/tcl) | 152 | 4232 |
 | Tacky integration suites (tests/taco_integration, need a server) | 21 | 142 |
 | Rust: tacky-xmpp | 38 | 509 |
 | Rust: tacky-core | 19 | 89 |
 | Rust: tacky-keyring | 4 | 32 |
-| Tcl extensions (ext/*, ext/another_rtc/*, native/tacky-omemo/tcl) | 19 | 790 |
-| C: tacky-omemo (ctest programs) | 6 | 7 |
+| Rust: tacky-crypto | 8 | 54 |
+| Rust: tacky-ratchet | 11 | 73 |
+| Tcl extensions (ext/*, ext/another_rtc/*) | 20 | 725 |
 | C: tacky-media: webrtc (ctest programs) | 3 | 3 |
-| **total** | **263** | **5874** |
+| **total** | **276** | **5859** |
 <!-- /stats:tests -->
 
 ## How to use it

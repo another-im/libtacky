@@ -1,10 +1,11 @@
 /*
  * tacky_crypto.h - C ABI of libtacky's cryptographic primitives.
  *
- * Digests, HMAC, HKDF, PBKDF2, AES in CBC, CTR and GCM, X25519 and the
- * Ed25519 to X25519 conversion, implemented in Rust (native/tacky-crypto)
- * over the RustCrypto crates. It replaces libcrypto for tacky-omemo's
- * libomemo-c provider, the tclcrypto extension and SQLCipher's provider.
+ * Digests (SHA-1, SHA-2, SHA-3), HMAC, HKDF, PBKDF2, AES in CBC, CTR and
+ * GCM, X25519 and the Ed25519 to X25519 conversion, implemented in Rust
+ * (native/tacky-crypto) over the RustCrypto crates. It replaces libcrypto
+ * for tacky-omemo's libomemo-c provider, the tclcrypto extension
+ * (ext/tackycrypto) and SQLCipher's provider.
  *
  * Conventions, for every function below:
  *   - Bytes are passed as a pointer and a length. A NULL pointer with a
@@ -57,10 +58,13 @@ extern "C" {
 /* A hash or mode number not defined below. */
 #define TACKY_CRYPTO_E_ARG     (-5)
 
-/* Hashes: SHA-1 (20 bytes, for SQLCipher alone), SHA-256 (32), SHA-512 (64). */
-#define TACKY_CRYPTO_SHA1   1
-#define TACKY_CRYPTO_SHA256 2
-#define TACKY_CRYPTO_SHA512 3
+/* Hashes: SHA-1 (20 bytes, for SQLCipher alone), SHA-256 (32), SHA-512 (64),
+ * SHA3-256 (32) and SHA3-512 (64), the last two for XEP-0300's file hashes. */
+#define TACKY_CRYPTO_SHA1     1
+#define TACKY_CRYPTO_SHA256   2
+#define TACKY_CRYPTO_SHA512   3
+#define TACKY_CRYPTO_SHA3_256 4
+#define TACKY_CRYPTO_SHA3_512 5
 
 /* AES modes, for keys of 16, 24 or 32 bytes and a 16-byte IV:
  * CBC with PKCS#7 padding (libomemo-c's SG_CIPHER_AES_CBC_PKCS5), CBC over
@@ -78,6 +82,9 @@ typedef struct tacky_crypto_hmac tacky_crypto_hmac_t;
 /* Fill `buf` with `len` bytes from the operating system's generator.
  * TACKY_CRYPTO_E_RANDOM when it gives none; `buf` must not be used then. */
 int tacky_crypto_random(uint8_t *buf, size_t len);
+
+/* "tacky-crypto <version>", a static string. */
+const char *tacky_crypto_version(void);
 
 /* The digest size of `hash` in bytes, 0 for an unknown hash. */
 size_t tacky_crypto_hash_len(int hash);

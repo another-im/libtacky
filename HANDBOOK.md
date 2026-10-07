@@ -2571,15 +2571,18 @@ outputs under `dist/`.
 
 What `make` produces, bottom up:
 
-- **the floor** (`make floor`): the three Rust crates (`make rust`), the
+- **the floor** (`make floor`): the three Rust crates (`make rust`),
+  tacky-crypto's static library (`make tacky-crypto`), the
   OMEMO library over libomemo-c (`make omemo`), the one media backend
   `MEDIA_BACKEND` names (`make media`), and the shared Tcl 9 extensions a
   machine's own `tclsh9.0` can load, one directory each under `_build/ext/`
   (`sqlite3`, `tackykeyring`, `tackyxml`, `tackytls`, `tackycore`,
-  `tclcrypto`, `tackyomemo`; `ext/README.md`). The suites load these.
+  `tackycrypto` (the package `tclcrypto`), `tackyomemo`; `ext/README.md`).
+  The suites load these.
 - **the archive** (`make dist`): `dist/libtacky.a`, the interpreter with
   the script tree as a zipfs image, every extension linked statically, the
-  Rust core, OMEMO and LibreSSL; `embed/tacky.h` is its ABI. Beside it
+  Rust core, tacky-crypto, OMEMO and the LibreSSL OMEMO still runs on;
+  `embed/tacky.h` is its ABI. Beside it
   `dist/tackyd-json`, the one-file daemon, and `dist/tacky-tk`, the Tk
   example as one file (`make tacky-tk`).
 - **the media backend**: `MEDIA_BACKEND=webrtc` (the default) builds
@@ -2600,7 +2603,7 @@ build tree under `_build/<platform>/`:
 | goal | what | where it runs |
 |---|---|---|
 | `make docker-windows` | `dist/libtacky-win.a` (MinGW-w64) and `dist/libtacky_webrtc-win.dll` | the Windows image, `docker/windows.Dockerfile` |
-| `make wasm` | `dist/wasm/`: Tcl, the packages, OMEMO, libcrypto and the Rust core for `wasm32-unknown-emscripten`, which anotherim-js's worker links | the Linux image |
+| `make wasm` | `dist/wasm/`: Tcl, the packages, OMEMO, libcrypto, the Rust core and tacky-crypto for `wasm32-unknown-emscripten`, which anotherim-js's worker links | the Linux image |
 | `make -f platforms/android.mk libtacky-android` | the Android arm64 archive | an image with the NDK (a client's) |
 | `make -f platforms/ios.mk libtacky-ios` | `dist/ios/AnotherTacky.xcframework` | a Mac with Xcode |
 | `make host-web`, `make host-swift` | everything one client builds against, then `gen-api` into that client's checkout beside this one | as above |
@@ -2612,10 +2615,11 @@ drops the fetched sources too.
 
 ## Testing
 
-`make test` is `floor-test`: `cargo test` over the workspace (`test-rust`),
+`make test` is `floor-test`: `cargo test` over the workspace and over
+tacky-crypto (`test-rust`),
 each extension's own suite (`test-tackykeyring`, `test-tackyxml`,
 `test-tackytls`, `test-tackycore`, `test-tackyomemo`, `test-sqlite3`,
-`test-tclcrypto`), the media backend's (`test-media-webrtc`, or
+`test-tackycrypto`), the media backend's (`test-media-webrtc`, or
 `test-media` on an another-rtc build), Tacky's own 4,000-odd Tcl tests
 (`test-tacky`), the daemon and the Tk example coming up (`test-tackyd-json`,
 `test-tk-example`), the C ABI (`test-lib`), the makefiles' own suite
