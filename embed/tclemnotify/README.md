@@ -7,7 +7,9 @@ which under Asyncify unwinds the C stack, hands the thread back to the
 JavaScript event loop, and rewinds it later. Installed with
 `Tcl_SetNotifier`, so Tcl itself is not patched.
 
-Not a loadable package (no `Init`, no `pkgIndex.tcl`): an embedder compiles
+Not a loadable package (no `Init`, no `pkgIndex.tcl`), which is why it lives
+under `embed/` with the rest of the embedding layer rather than under `ext/`
+with the bindings (moved 2026-10-07): an embedder compiles
 `tclemnotify.c` into its wasm binary beside `libtcl9.0.a`, links with
 `-sASYNCIFY`, and calls
 

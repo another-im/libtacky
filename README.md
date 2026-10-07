@@ -24,10 +24,10 @@ breaking changes may still be made before 1.0.0 proper. Licence GPL-3.0 (`LICENS
 | `lib/tackystorage`, `ext/sqlite3` | Tcl, C | the store: SQLCipher through the `sqlite3` package | 1,148 | 968 | Tcl 100.0 % procs · C 100.0 % lines |
 | `lib/tackywire` | Tcl | the wire: dispatch through the schema's allow-list, replies, events | 686 | 236 | Tcl 100.0 % procs |
 | `lib/taco` | Tcl 9 | the client: accounts, roster, messages, MUC, OMEMO, calls, files; one module per area | 37,309 | 67,228 | Tcl 99.9 % procs |
-| `ext/tackycore`, `ext/tackykeyring`, `ext/tackyxml` | C, Tcl | the Tcl bindings of tacky-core and tacky-keyring, the XML boundary, and the JSON helpers they share | 2,318 | 1,776 | Tcl 100.0 % procs · C 100.0 % lines |
+| `ext/tackycore`, `ext/tackykeyring`, `ext/tackyxml` | C, Tcl | the Tcl bindings of tacky-core and tacky-keyring, the XML boundary, and the JSON helpers they share | 2,154 | 1,439 | Tcl 100.0 % procs · C 100.0 % lines |
 | `ext/another_rtc` | C, Tcl | the another-rtc backend's Tcl 9 bindings: `another_rtc::rtc` over libdatachannel (`rtc/gen.tcl` writes most of it from its header), `another_rtc::audio` and `another_rtc::video` over rtc-ma and rtc-mv, the Tk viewer `another_rtc::view`; another-rtc's own ext/ until its v0.2 | 2,661 | 1,167 | -- |
-| `ext/tclcrypto`, `ext/tclemnotify` | C | the push envelope, the browser's event notifier | 3 | 0 | -- |
-| `embed/` | C, Rust, Tcl | `tacky.h`: the three functions a host links against, a Rust binding of them, and the entry script of the embedded backend | 791 | 442 | -- |
+| `ext/tclcrypto` | C | the push envelope | 3 | 0 | -- |
+| `embed/` | C, Rust, Tcl | `tacky.h`: the three functions a host links against, a Rust binding of them, the entry script of the embedded backend, and the browser host's event notifier (`tclemnotify/`, compiled into the wasm binary) | 955 | 779 | -- |
 | `native/tacky-core` | Rust | the runner, the backend dispatcher, sans-io TLS and the C ABI | 2,981 | 2,161 | Rust 99.6 % lines |
 | `native/tacky-keyring` | Rust | the key vault: Argon2id, XChaCha20-Poly1305 | 581 | 576 | Rust 99.9 % lines |
 | `native/tacky-media` | C, C++, Tcl | call media: one native backend per build, `webrtc` (libwebrtc, loaded at run time; the wrapper and its frame stream are here) or `another-rtc` (the in-process stack, the another-rtc repository, as the submodule native/tacky-media/another-rtc/), under the `tacky::media` contract the `host` and `remote` backends share | 5,205 | 3,131 | Tcl 100.0 % procs |

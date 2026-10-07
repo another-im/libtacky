@@ -82,9 +82,9 @@ PARTS = [
     ('tacky-media (C, C++)', ('native/tacky-media/',)),
     # Before ext/: first match wins.
     ('tclcrypto', ('ext/tclcrypto/',)),
-    ('tclemnotify', ('ext/tclemnotify/',)),
     ("ext/another_rtc (the another-rtc backend's Tcl bindings)", ('ext/another_rtc/',)),
     ('ext/ (the Tcl bindings)', ('ext/',)),
+    ('tclemnotify', ('embed/tclemnotify/',)),
     ('embed/', ('embed/',)),
     ('tools/', ('tools/',)),
     ('build files', ('Makefile', 'deps.mk', 'tcl.mk', 'coverage.mk', 'release.mk',
@@ -328,9 +328,9 @@ COMPONENTS = [
      'the Tcl bindings of tacky-core and tacky-keyring, the XML boundary, and the JSON helpers they share',
      # after ext/sqlite3 and ext/tackytls above: ext/common and the three
      ('ext/', 'lib/tackycore/', 'lib/tackykeyring/', 'lib/tackyxml/')),
-    ('`ext/tclcrypto`, `ext/tclemnotify`', 'C',
-     "the push envelope, the browser's event notifier",
-     ('ext/tclcrypto/', 'ext/tclemnotify/', 'lib/tclcrypto/')),
+    ('`ext/tclcrypto`', 'C',
+     'the push envelope',
+     ('ext/tclcrypto/', 'lib/tclcrypto/')),
     # The webrtc backend only since 2026-10-05: the in-process stack
     # (libdatachannel, rtc-ma, rtc-mv: the `another-rtc` backend) is the
     # another-rtc repository's, and only its Tcl adapter is counted here.
@@ -353,7 +353,7 @@ COMPONENTS = [
      '`remote` backends share',
      ('native/tacky-media/', 'lib/tackymedia/', 'lib/stubs/another_rtc_')),
     ('`embed/`', 'C, Rust, Tcl',
-     '`tacky.h`: the three functions a host links against, a Rust binding of them, and the entry script of the embedded backend',
+     '`tacky.h`: the three functions a host links against, a Rust binding of them, the entry script of the embedded backend, and the browser host\'s event notifier (`tclemnotify/`, compiled into the wasm binary)',
      ('embed/',)),
 ]
 # Whatever no component claims: examples/, tools/, the build files,
