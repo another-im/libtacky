@@ -80,9 +80,9 @@ test_a_datachannel_build_builds_datachannel_alone() {
 test_the_datachannel_build_installs_libtackymedia_with_the_tree_s_libressl_then_links_the_binding() {
     # The sub-make installs libtackymedia with the tree's LibreSSL prefix and
     # no Tcl (tacky-media is C alone), into its stage; the one
-    # binding, ext/tackymedia, is compiled against the staged tacky_media.h
+    # binding, ext/media, is compiled against the staged tacky_media.h
     # with the machine's Tcl stub library and linked against the staged
-    # library, into _build/ext/tackymedia beside it. A dry run (make -n)
+    # library, into _build/ext/media beside it. A dry run (make -n)
     # prints the recipe; the checkout check needs a Makefile to find.
     n=$tmp/tacky-media-fake; mkdir -p "$n"; printf 'install:\n' > "$n/Makefile"
     out=$($MAKE -n -s -f deps.mk MEDIA_BACKEND=datachannel TACKY_MEDIA_DIR="$n" \
@@ -98,7 +98,7 @@ test_the_datachannel_build_installs_libtackymedia_with_the_tree_s_libressl_then_
     esac
     # The compile is one recipe line continued over three.
     cc=$(printf '%s\n' "$out" | sed -e ':a' -e '/\\$/N; s/\\\n//; ta' | grep -E "tackymedia\.c")
-    for want in "-I$root/_build/tacky-media/stage/include" "-o ./_build/ext/tackymedia/tackymedia.so" \
+    for want in "-I$root/_build/tacky-media/stage/include" "-o ./_build/ext/media/tackymedia.so" \
                 "-L$root/_build/tacky-media/stage/lib -ltackymedia" "/x/libtclstub.a" '$ORIGIN'; do
         case $cc in *"$want"*) ;; *) echo "the binding's compile lacks $want: $cc"; return 1 ;; esac
     done

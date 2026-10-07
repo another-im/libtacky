@@ -234,18 +234,18 @@ coverage-embed-report:
 # makes the instrumented trees under COV_DIR/media, coverage-run runs its
 # ctest suites there, coverage-report writes
 # COV_DIR/c/{rtcma,rtcmv,tacky_media}.gcov.txt, the rows tools/stats.py reads
-# as tacky-media's parts. For the binding over its header (ext/tackymedia)
+# as tacky-media's parts. For the binding over its header (ext/media)
 # between its build and run this file compiles the binding again,
 # instrumented, against the instrumented libtackymedia, into
-# COV_DIR/ext/tackymedia (where the Tcl suites load it from, through
+# COV_DIR/ext/media (where the Tcl suites load it from, through
 # TACO_EXT_DIR), runs the binding's suite in coverage-tacky-media-run, and
-# gcov's its object into c/tackymedia.gcov.txt, a row of ours. coverage-all
+# gcov's its object into c/media.gcov.txt, a row of ours. coverage-all
 # runs the three around its own: the build after coverage-all-build (which
 # empties COV_DIR/ext and COV_DIR/c), the report before stats.py's, so
 # REPORT.md carries the C media rows and the binding's. A webrtc build has
 # none to count (libtackymedia_webrtc is C++ outside this coverage).
 TACKY_MEDIA_COV_MAKE = $(TACKY_MEDIA_MAKE) COV_DIR=$(COV_DIR)
-COV_TACKYMEDIA       := $(COV_DIR)/ext/tackymedia
+COV_TACKYMEDIA       := $(COV_DIR)/ext/media
 
 .PHONY: coverage-tacky-media coverage-tacky-media-build coverage-tacky-media-run coverage-tacky-media-report
 coverage-tacky-media: coverage-tacky-media-build coverage-tacky-media-run coverage-tacky-media-report
@@ -266,7 +266,7 @@ coverage-tacky-media-run: coverage-tacky-media-build $(if $(MEDIA_DATACHANNEL),t
 ifneq (,$(MEDIA_DATACHANNEL))
 	$(TACKY_MEDIA_COV_MAKE) coverage-run
 	RTCMV_CAMERA=test TACKYMEDIA_TESTNULL=$(TACKY_MEDIA_TESTNULL) \
-	    $(TCLSH9) $(abspath $(TACKYMEDIA_SRC))/tests/test_tackymedia.tcl $(COV_TACKYMEDIA) \
+	    $(TCLSH9) $(abspath $(TACKYMEDIA_SRC))/tests/test_media.tcl $(COV_TACKYMEDIA) \
 	    || echo "coverage-tacky-media: the binding's suite failed (above); the report counts what it ran"
 else
 	@:
@@ -275,7 +275,7 @@ coverage-tacky-media-report: coverage-tacky-media-run
 ifneq (,$(MEDIA_DATACHANNEL))
 	$(TACKY_MEDIA_COV_MAKE) coverage-report
 	mkdir -p $(COV_DIR)/c
-	( cd $(COV_TACKYMEDIA) && $(GCOV) *.gcda ) > $(COV_DIR)/c/tackymedia.gcov.txt 2>&1 || true
+	( cd $(COV_TACKYMEDIA) && $(GCOV) *.gcda ) > $(COV_DIR)/c/media.gcov.txt 2>&1 || true
 else
 	@:
 endif

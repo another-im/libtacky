@@ -3,7 +3,7 @@
 # implementation -- the libtackymedia it is linked against, and a library
 # named by path.
 #
-#   tclsh9.0 test_tackymedia.tcl <dir with tackymedia.so>
+#   tclsh9.0 test_media.tcl <dir with tackymedia.so>
 #
 # deps.mk's test-media runs it with RTCMV_CAMERA=test (rtc-mv's synthetic
 # camera: a container has none) and TACKYMEDIA_TESTNULL naming

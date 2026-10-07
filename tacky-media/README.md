@@ -18,7 +18,7 @@ Opus or libvpx itself.
 
 History: until v0.2 this directory carried Tcl bindings of its engines
 (`ext/`), which moved to libtacky as `ext/another_rtc` and gave way there to
-one Tcl binding of the header, `ext/tackymedia`, on 2026-10-07; the
+one Tcl binding of the header, `ext/media`, on 2026-10-07; the
 libwebrtc implementation in `webrtc/` was libtacky's Tcl extension
 `libtacky_webrtc.so` until the same day. Since then nothing here is Tcl.
 

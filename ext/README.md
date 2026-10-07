@@ -22,7 +22,7 @@ client's storage.tcl, connection.tcl, omemo.tcl, transfer.tcl, push.tcl),
 and `tacky::https` (Tcl, lib/https) requires `tacky::core` for its
 TLS commands at its first https request; `tacky::media::rtc`
 is loaded by the native media backends only (`webrtc` or `datachannel`; a
-build with neither has no `_build/ext/tackymedia/` at all). They are built under
+build with neither has no `_build/ext/media/` at all). They are built under
 `_build/ext/` rather than into `lib/` because Tcl scans one level of
 subdirectories of every `auto_path` entry, and `lib/` is the script tree
 tcl.mk bundles; the shared objects are the development form of what tcl.mk
@@ -44,5 +44,5 @@ is under its `tests/` (`make test-<name>`). Their fault halves
 to a panic below it rather than the real call.
 
 `libtackymedia.so.1` and the `libdatachannel.so` it links live beside
-`tackymedia.so`, whose RUNPATH is `$ORIGIN`, so `_build/ext/tackymedia/` can
+`tackymedia.so`, whose RUNPATH is `$ORIGIN`, so `_build/ext/media/` can
 move as a unit.

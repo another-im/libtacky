@@ -18,7 +18,7 @@
  *                    tacky-crypto (ext/crypto)
  *   X(Tackymedia)    tacky::media::rtc, the media binding with no
  *                    implementation linked in, which opens
- *                    libtackymedia_webrtc by path (ext/tackymedia); only in
+ *                    libtackymedia_webrtc by path (ext/media); only in
  *                    an archive built without TACKY_WITHOUT_AV, which the
  *                    Makefile defines for every build but webrtc's
  */

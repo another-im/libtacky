@@ -79,7 +79,7 @@ APP_EXCLUDE  := tests dist
 # package (SQLCipher, ext/sqlite3, since 2026-09-29) and crypto
 # (ext/crypto), both over tacky-crypto, omemo over the tacky-omemo
 # crate, and the Rust core; on a webrtc build the media binding
-# ext/tackymedia with no implementation linked in, which opens
+# ext/media with no implementation linked in, which opens
 # libtackymedia_webrtc.so beside the archive by path (below). No media
 # library itself: both are tacky-media's (deps.mk, MEDIA_BACKEND). No
 # XML parser:
@@ -222,7 +222,7 @@ EXT_STATIC_LIBS := $(EXT_STATIC_DIR)/libsqlite3tcl.a $(EXT_STATIC_DIR)/libtackyk
                    $(EXT_STATIC_DIR)/libtackycrypto.a
 
 # ---------------------------------------------------------------------------
-# The media binding in the archive: on a webrtc build, ext/tackymedia
+# The media binding in the archive: on a webrtc build, ext/media
 # compiled with no implementation linked in (-DTACKYMEDIA_NO_LINKED), which
 # needs nothing but libdl and opens libtackymedia_webrtc.so by path, beside
 # the executable where the packages put it (the webrtc backend's loader,
@@ -235,7 +235,7 @@ EXT_STATIC_LIBS := $(EXT_STATIC_DIR)/libsqlite3tcl.a $(EXT_STATIC_DIR)/libtackyk
 # `package require tacky::media::rtc` in the image finds it when the host puts
 # it on auto_path, or nothing, and the backend says it is not in the build.
 ifneq ($(MEDIA_WEBRTC),)
-$(EXT_STATIC_DIR)/libtackymedia_ext.a: $(EXT_SRC)/tackymedia/tackymedia.c $(EXT_COMMON_H) $(TCLSH)
+$(EXT_STATIC_DIR)/libtackymedia_ext.a: $(EXT_SRC)/media/tackymedia.c $(EXT_COMMON_H) $(TCLSH)
 	mkdir -p $(@D)
 	$(CC) $(EXT_CFLAGS) -DTACKYMEDIA_NO_LINKED -I$(TACKY_MEDIA_DIR)/include -c -o $(@D)/tackymedia.o $<
 	rm -f $@ && $(AR) rcs $@ $(@D)/tackymedia.o

@@ -3,7 +3,7 @@ set dir [file dirname [info script]]
 # `::remote` until 2026-10-07.
 package ifneeded tacky::media 0.1 [list source [file join $dir media.tcl]]
 # The native backends' adapter, over the binding tacky::media::rtc
-# (ext/tackymedia), in a build that carries one: one with no native backend,
+# (ext/media), in a build that carries one: one with no native backend,
 # or the browser's, leaves the file out (the Makefile's APP_EXCLUDE, wasm.mk).
 if {[file exists [file join $dir media_native.tcl]]} {
     package ifneeded tacky::media::native 0.1 [list source [file join $dir media_native.tcl]]

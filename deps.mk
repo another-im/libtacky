@@ -6,7 +6,7 @@
 # over tacky-crypto), the Rust FFI archive (the keyring and session crates),
 # the OMEMO ratchet's archive (tacky-omemo), the one native media backend
 # MEDIA_BACKEND names (tacky-media's libtackymedia_webrtc or
-# libtackymedia, under the one binding ext/tackymedia), and the shared Tcl 9
+# libtackymedia, under the one binding ext/media), and the shared Tcl 9
 # extensions in _build/ext/ that the test suites load into the machine's own
 # tclsh. Plus those suites.
 #
@@ -45,7 +45,7 @@ TACKY_DIR     ?= .
 #   webrtc   libwebrtc: tacky-media's libtackymedia_webrtc.so (its
 #            webrtc.mk: tacky_media.h over a pinned prebuilt libwebrtc) in
 #            dist/ beside the archive, loaded by path rather than linked
-#            (`make webrtc`), under the binding ext/tackymedia built with no
+#            (`make webrtc`), under the binding ext/media built with no
 #            implementation linked in, which libtacky.a merges. The default,
 #            and what every build that bundles libwebrtc uses: Android, iOS
 #            and Windows are webrtc-only (platforms/*.mk), the desktop
@@ -55,7 +55,7 @@ TACKY_DIR     ?= .
 #            (tacky_media.h's library, over libdatachannel, rtc-ma and rtc-mv)
 #            and the libdatachannel it links into TACKY_MEDIA_BUILD/stage,
 #            built against this tree's LibreSSL (TACKY_MEDIA_MAKE below), and
-#            the binding is linked against it into EXT_DIR/tackymedia with
+#            the binding is linked against it into EXT_DIR/media with
 #            both libraries beside it; its `make test` runs behind
 #            test-media. Not merged into libtacky.a: a bundled host on
 #            datachannel loads the shared extension.
@@ -458,7 +458,7 @@ doc: check-headers
 #   ext/sqlite3       the `sqlite3` Tcl package itself: SQLCipher's
 #                     amalgamation and tclsqlite.c from the pinned tarball,
 #                     with our tacky-crypto provider (LOCALSTORE.md §2);
-#   ext/tackymedia    tacky::media::rtc, the binding of tacky-media's C
+#   ext/media    tacky::media::rtc, the binding of tacky-media's C
 #                     ABI (tacky_media.h), for either backend (`media`), and
 #                     tacky::media::view, the Tk viewer of a frame stream
 #                     (datachannel's).
@@ -694,7 +694,7 @@ $(EXT_DIR)/omemo/tackyomemo.so: $(EXT_SRC)/omemo/tackyomemo.c $(TACKY_OMEMO_DIR)
 # auto_path and nothing else, so a directory a removed extension left in
 # _build/ext/ (tackystorage, tclwuffs, the C tackyhttp: the 2026-09-29 review,
 # L2) cannot answer a `package require` here that libtacky.a would fail.
-EXT_NAMES := sqlite3 keyring core crypto omemo $(if $(MEDIA_DATACHANNEL)$(MEDIA_WEBRTC),tackymedia)
+EXT_NAMES := sqlite3 keyring core crypto omemo $(if $(MEDIA_DATACHANNEL)$(MEDIA_WEBRTC),media)
 
 another-tacky: rust sqlite3 keyring core crypto omemo
 	@printf 'lappend auto_path [file normalize %s/lib]\n' \
@@ -846,7 +846,7 @@ test-crypto: crypto
 # ---------------------------------------------------------------------------
 # The one native media backend MEDIA_BACKEND names (tacky-media's
 # libtackymedia_webrtc or libtackymedia, under the one binding
-# ext/tackymedia), and LibreSSL, which since tacky-crypto arrived is only
+# ext/media), and LibreSSL, which since tacky-crypto arrived is only
 # libdatachannel's crypto library (TACKY_MEDIA_MAKE hands it the prefix).
 
 # The media library: tacky-media, both implementations of its one
@@ -910,7 +910,7 @@ endif
 .PHONY: libressl test-media test-media-webrtc test-libressl
 
 ## media: the one media backend MEDIA_BACKEND names, under the one binding
-##   ext/tackymedia in _build/ext/tackymedia -- webrtc: libtackymedia_webrtc.so
+##   ext/media in _build/ext/media -- webrtc: libtackymedia_webrtc.so
 ##   into dist/ (`webrtc` below); datachannel: libtackymedia beside the
 ##   binding (`tacky-media`); none: nothing. Never both, and nothing of the
 ##   other one is fetched or built.
@@ -933,8 +933,8 @@ TACKY_MEDIA_STAGE      := $(TACKY_MEDIA_BUILD)/stage
 TACKY_MEDIA_PREFIX     := $(TACKY_MEDIA_BUILD)/prefix
 TACKY_MEDIA_RTCMA_TREE := $(TACKY_MEDIA_BUILD)/rtcma
 TACKY_MEDIA_RTCMV_TREE := $(TACKY_MEDIA_BUILD)/rtcmv
-TACKYMEDIA_SRC         := $(EXT_SRC)/tackymedia
-TACKYMEDIA_DIR         := $(EXT_DIR)/tackymedia
+TACKYMEDIA_SRC         := $(EXT_SRC)/media
+TACKYMEDIA_DIR         := $(EXT_DIR)/media
 # Tk 9's headers and stub library, for tacky::media::view (the Tk photo sink):
 # built when the headers are there, left out with a note otherwise (the Linux
 # image has Tk's library for the Tk example but not its headers).
@@ -952,8 +952,8 @@ tacky-media-checkout:
 	 || { echo "deps.mk: $(TACKY_MEDIA_LIBDC) is not checked out (libtackymedia's libdatachannel); on the host:"; \
 	      echo "    git submodule update --init --recursive $(TACKY_MEDIA_LIBDC)"; exit 1; }
 
-## tacky-media: the binding tacky::media::rtc (ext/tackymedia/tackymedia.c)
-##   into _build/ext/tackymedia (MEDIA_BACKEND=datachannel's `media`):
+## tacky-media: the binding tacky::media::rtc (ext/media/tackymedia.c)
+##   into _build/ext/media (MEDIA_BACKEND=datachannel's `media`):
 ##   tacky-media's `install` first, through its own make, against the
 ##   tree's LibreSSL (its make decides what of that is up to date); the
 ##   binding is linked against the libtackymedia it staged, which lands
@@ -973,7 +973,7 @@ tacky-media: tacky-media-checkout $(LIBRESSL_LIB)
 	    @echo "tacky-media: no $(TK9_INCLUDE)/tk.h: tacky::media::view (the Tk viewer) is not built")
 	$(call tackymedia_pkgindex,$(TACKYMEDIA_DIR))
 
-# A tackymedia directory's index: the viewer only where it was built.
+# A media directory's index: the viewer only where it was built.
 #   $(call tackymedia_pkgindex,DIR)
 define tackymedia_pkgindex
 	printf '%s\n' \
@@ -1010,7 +1010,7 @@ tacky-media-testnull: tacky-media
 ##   webrtc/ built), its library copied to WEBRTC_SO and described
 ##   (webrtc-verify: its exports, what it needs, its glibc floor); then the
 ##   binding with no implementation linked in (-DTACKYMEDIA_NO_LINKED: every
-##   open names the library by path) into _build/ext/tackymedia, made
+##   open names the library by path) into _build/ext/media, made
 ##   afresh as `tacky-media` makes it. libtacky.a merges the same binding
 ##   (the Makefile). Nothing on another build, where it would put this
 ##   binding in place of the one linked against libtackymedia.
@@ -1093,7 +1093,7 @@ $(LIBRESSL_LIB): $(LIBRESSL_TAR) $(LIBRESSL_PATCHES)
 ##   `make test` (its C ctest programs, against the same build tree: the
 ##   engines on rtc-ma's null backend and rtc-mv's test camera,
 ##   libtackymedia's loopback and the header's contract), then the
-##   binding's (ext/tackymedia/tests/test_tackymedia.tcl: every command and
+##   binding's (ext/media/tests/test_media.tcl: every command and
 ##   every event's shape over the linked libtackymedia, a loopback call
 ##   over the null-backend build loaded by path, the refusals, and paths
 ##   that are not an implementation), on the test camera (RTCMV_CAMERA=test),
@@ -1104,7 +1104,7 @@ XVFB_RUN := $(shell command -v xvfb-run 2>/dev/null)
 test-media: tacky-media tacky-media-testnull
 	$(TACKY_MEDIA_MAKE) test
 	RTCMV_CAMERA=test TACKYMEDIA_TESTNULL=$(TACKY_MEDIA_TESTNULL) \
-	    $(TCLSH9) $(TACKYMEDIA_SRC)/tests/test_tackymedia.tcl $(TACKYMEDIA_DIR)
+	    $(TCLSH9) $(TACKYMEDIA_SRC)/tests/test_media.tcl $(TACKYMEDIA_DIR)
 	$(if $(and $(TACKYMEDIA_VIEW),$(XVFB_RUN)),RTCMV_CAMERA=test $(XVFB_RUN) -a wish9.0 \
 	    $(TACKYMEDIA_SRC)/tests/test_view.tcl $(TACKYMEDIA_DIR),\
 	    @echo "test-media: the Tk viewer's suite needs tacky::media::view built (Tk's headers) and xvfb-run")

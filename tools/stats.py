@@ -258,19 +258,19 @@ COMPONENTS = [
      "(the push envelope, boxes, AEAD, hashcash, digests, HMAC, PBKDF2); the SQLCipher provider "
      "(`sqlcipher/sqlcipher_tacky.c`) counts here too, by path",
      ('ext/crypto/', 'tacky-crypto/')),
-    ('`ext/tackymedia`', 'C, Tcl',
+    ('`ext/media`', 'C, Tcl',
      "the native media backends' Tcl 9 binding: `tacky::media::rtc` over tacky-media's C ABI "
      "(`tacky_media.h`, either implementation, linked or loaded by path), and the Tk viewer "
      "of a frame stream `tacky::media::view`",
-     ('ext/tackymedia/',)),
+     ('ext/media/',)),
     ('`lib/media`', 'Tcl',
      'the `tacky::media` contract calls run on, and its backends: the native adapter over '
-     '`ext/tackymedia` (`webrtc` or `datachannel`, one per build), `host` and `remote`',
+     '`ext/media` (`webrtc` or `datachannel`, one per build), `host` and `remote`',
      ('lib/media/',)),
     ('`ext/core`, `ext/keyring`, `ext/omemo`', 'C, Tcl',
      'the Tcl bindings of tacky-core (the stream, the XML fragments, the TLS channel), tacky-keyring '
      'and tacky-omemo, and the header and fault shim they share',
-     # after ext/sqlite3, ext/crypto and ext/tackymedia above: ext/common.h and the three
+     # after ext/sqlite3, ext/crypto and ext/media above: ext/common.h and the three
      # bindings left under ext/ (the fault shim they share is attributed by
      # path below: it moved out to tests/c/fault_shim.c)
      ('ext/', 'lib/keyring/')),
@@ -623,7 +623,7 @@ def c_rows(cov):
             # from its own `make coverage` (coverage.mk's
             # coverage-tacky-media) as c/<tree>.gcov.txt, named by their
             # place in it (rtc-ma's src/speexdsp/ is vendored). The binding
-            # over it, ext/tackymedia, is c/tackymedia.gcov.txt.
+            # over it, ext/media, is c/media.gcov.txt.
             prefix = ''
             if ext in TACKY_MEDIA_TREES:
                 lib = '|src' if ext == 'tacky_media' else ''

@@ -23,7 +23,7 @@ breaking changes may still be made before 1.0.0 proper. Licence GPL-3.0 (`LICENS
 | component | language | what it is | code | tests | coverage |
 |---|---|---|---:|---:|---|
 | `lib/https` | Tcl | HTTP/1.1 over libtacky's TLS channel | 726 | 1,075 | -- |
-| `lib/media` | Tcl | the `tacky::media` contract calls run on, and its backends: the native adapter over `ext/tackymedia` (`webrtc` or `datachannel`, one per build), `host` and `remote` | 990 | 1,769 | -- |
+| `lib/media` | Tcl | the `tacky::media` contract calls run on, and its backends: the native adapter over `ext/media` (`webrtc` or `datachannel`, one per build), `host` and `remote` | 990 | 1,769 | -- |
 | `lib/storage`, `ext/sqlite3` | Tcl, C | the store: SQLCipher through the `sqlite3` package | 864 | 1,005 | -- |
 | `lib/xmpp/client` | Tcl 9 | the client: accounts, roster, messages, MUC, OMEMO, calls, files; one module per area | 37,509 | 67,049 | Tcl 99.8 % procs |
 | `lib/xmpp/session` | Tcl 9 | the XMPP session over the stream core: SASL2, Bind 2, FAST, SCRAM, stream management, CSI, liveness and reconnects, the XML console | 3,451 | 4,280 | -- |
@@ -31,7 +31,7 @@ breaking changes may still be made before 1.0.0 proper. Licence GPL-3.0 (`LICENS
 | `lib/xmpp`, `tests/driver` | Tcl | JIDs (RFC 7622) and the stanza node, and taco driven in process for the test suites and the Tk example | 312 | 327 | -- |
 | `ext/core`, `ext/keyring`, `ext/omemo` | C, Tcl | the Tcl bindings of tacky-core (the stream, the XML fragments, the TLS channel), tacky-keyring and tacky-omemo, and the header and fault shim they share | 2,870 | 2,041 | Tcl 100.0 % procs · C 99.8 % lines |
 | `ext/crypto`, `tacky-crypto` | C, Rust | the crypto the store and the `tacky::crypto` package run on: SHA-1/2/3, HMAC, HKDF, PBKDF2, AES (CBC, CTR, GCM) and X25519 over the RustCrypto crates with a C ABI, and the Tcl binding (the push envelope, boxes, AEAD, hashcash, digests, HMAC, PBKDF2); the SQLCipher provider (`sqlcipher/sqlcipher_tacky.c`) counts here too, by path | 1,244 | 1,353 | -- |
-| `ext/tackymedia` | C, Tcl | the native media backends' Tcl 9 binding: `tacky::media::rtc` over tacky-media's C ABI (`tacky_media.h`, either implementation, linked or loaded by path), and the Tk viewer of a frame stream `tacky::media::view` | 1,446 | 586 | -- |
+| `ext/media` | C, Tcl | the native media backends' Tcl 9 binding: `tacky::media::rtc` over tacky-media's C ABI (`tacky_media.h`, either implementation, linked or loaded by path), and the Tk viewer of a frame stream `tacky::media::view` | 1,446 | 586 | -- |
 | `embed/` | C, Tcl | `tacky.h`: the three functions a host links against, the daemon `tackyd.c` that hosts them on stdin/stdout, the image builder `tclimage.tcl`, and the browser host's event notifier (`tclemnotify.c`, compiled into the wasm binary) | 546 | 817 | C 100.0 % lines |
 | `tacky-core` | Rust | the stream core: SRV and host-meta, TCP, STARTTLS, direct TLS and WebSocket over rustls, the certificate verdicts, the bounded XML stream; sans-io TLS and the C ABI | 7,944 | 4,355 | -- |
 | `tacky-keyring` | Rust | the key vault: Argon2id, XChaCha20-Poly1305 | 595 | 576 | -- |
@@ -296,7 +296,7 @@ make all test REQUIRE=1           # the gate
 
 Calls run on one native media backend per build, never both, both of them
 `tacky-media`'s implementations of one C ABI, `tacky_media.h`, under
-one Tcl binding of it, `ext/tackymedia`: `MEDIA_BACKEND` is `webrtc` (the
+one Tcl binding of it, `ext/media`: `MEDIA_BACKEND` is `webrtc` (the
 default: `libtackymedia_webrtc.so` over a pinned prebuilt libwebrtc, beside
 the archive and opened by path; what Android, iOS and Windows always use),
 `datachannel` (another-rtc until 2026-10-07 and fartc before, names
@@ -324,7 +324,7 @@ them). `HOST=1` runs a target on the host anyway.
 | `make`, `make dist` | build everything; `dist/libtacky.a` |
 | `make tackyd-json` | `dist/tackyd-json`, the daemon: `libtacky.a` behind length-prefixed JSON on stdin/stdout |
 | `make floor` | every extension a machine's own Tcl can load (`_build/ext/`), the Rust crates, OMEMO, the one media backend |
-| `make media`, `make webrtc`, `make tacky-media` | the native media backend `MEDIA_BACKEND` names, from `tacky-media`, with the binding `ext/tackymedia` in `_build/ext/tackymedia/`: `webrtc` (default; `dist/libtackymedia_webrtc.so`) or `datachannel` (libtackymedia beside the binding); `none` for a build without one |
+| `make media`, `make webrtc`, `make tacky-media` | the native media backend `MEDIA_BACKEND` names, from `tacky-media`, with the binding `ext/media` in `_build/ext/media/`: `webrtc` (default; `dist/libtackymedia_webrtc.so`) or `datachannel` (libtackymedia beside the binding); `none` for a build without one |
 | `make test` | every suite that needs no server (`floor-test`: Rust, the extensions, Tacky's own 4,000-odd Tcl tests, `test-build`, `check-api`) |
 | `make test-tacky-prosody`, `make test-tacky-ejabberd` | the integration suites against a server the target starts in a container, with the OMEMO bot; `make test-integration` against one already running |
 | `make coverage-all` | the whole-tree coverage run (`_build/cov/REPORT.md`; `make stats` then writes the README's numbers) |

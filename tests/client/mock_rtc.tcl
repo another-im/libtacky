@@ -1,4 +1,4 @@
-# Stand-in for tacky::media::rtc, the native media binding (ext/tackymedia):
+# Stand-in for tacky::media::rtc, the native media binding (ext/media):
 # install swaps its commands for recorders, so the datachannel backend's
 # adapter (lib/media/media_native.tcl) -- and through it taco_calls and
 # taco_jinglefile -- can be driven without a peer connection or a device.
@@ -15,7 +15,7 @@
 # backend handle. What the implementation does with them (the fallback to a
 # default device, the teardown order, the data channel's pacing) is
 # libtackymedia's, proven by its own suite (tacky-media's test_tacky_media)
-# and over the real binding by ext/tackymedia/tests; a suite here proves
+# and over the real binding by ext/media/tests; a suite here proves
 # what taco does with the calls it makes and the events it is given.
 package provide tacky::mockrtc 0.1
 # The adapter the mock sits under, loaded first so nothing sources it later

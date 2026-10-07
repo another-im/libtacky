@@ -77,7 +77,7 @@ none`) and the page keeps its own fetch, under the browser's TLS and trust.
 
 **Media.** Calls are Jingle in Tcl; the media engine is the backend the
 host names (`-media-backend`): one of tacky-media's two
-implementations of `tacky_media.h` under the one binding `ext/tackymedia`
+implementations of `tacky_media.h` under the one binding `ext/media`
 -- libwebrtc as `libtackymedia_webrtc.so`, opened by path (`webrtc`), or
 libdatachannel with rtc-ma/rtc-mv as the linked libtackymedia
 (`datachannel`) -- or the host's or the page's own (`host`, `remote`). A
@@ -264,7 +264,7 @@ as `tacky-media`: two implementations of one C ABI,
 `tacky_media.h`. `webrtc` is `libtackymedia_webrtc.so` over a prebuilt
 libwebrtc, opened by path; `datachannel` is libtackymedia over
 libdatachannel, rtc-ma (audio) and rtc-mv (video). One per build
-(`MEDIA_BACKEND`); `ext/tackymedia` binds the header once for both. The
+(`MEDIA_BACKEND`); `ext/media` binds the header once for both. The
 old names (another-rtc, fartc) are read as aliases for one release only.
 libdatachannel's ICE URL parser cannot read bracketed IPv6; the fix is a
 local patch under `tacky-media/patches/`, with no upstream PR (the
@@ -325,7 +325,8 @@ suites test_crypto and test_crypto_faults). ext/tackykeyring is ext/keyring
 RUNPATH `$ORIGIN/../keyring` points, `make keyring`, `test-keyring`, its
 suites test_keyring and test_keyring_faults). ext/tackyomemo is ext/omemo
 (`_build/ext/omemo/`, `make omemo`, `test-omemo`, its suites test_omemo and
-test_omemo_faults).
+test_omemo_faults). ext/tackymedia is ext/media (`_build/ext/media/`, its
+suite test_media; the goals `media` and `test-media` were already so).
 
 **Releases.** Tags `v1.0.0-alpha1` to `alpha5`; alpha5 (2026-10-07) is
 pushed. The API is frozen except where the user accepts a break (it is

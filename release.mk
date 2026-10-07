@@ -13,7 +13,7 @@
 #                        `media` builds it), lib/libtackymedia_webrtc.so,
 #                        the media library the archive's binding opens
 #                        beside the executable; a datachannel build's
-#                        binding (_build/ext/tackymedia, with
+#                        binding (_build/ext/media, with
 #                        libtackymedia) is not in it; HANDBOOK.md beside
 #                        LICENSE
 #   tackyd-json-<ver>-linux-x86_64      the daemon, one static executable
