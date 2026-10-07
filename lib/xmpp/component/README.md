@@ -287,6 +287,76 @@ carries the root defaults below).
   entity answers disco#info, so a component whose host registers nothing
   answers with the default identity and the two disco features.
 
+## Ad-hoc commands (XEP-0050)
+
+    tacky::xmpp::component adhoc H command NODE -name NAME -command CMD
+        ?-allow CMD? ?-features {VAR ..}?
+    tacky::xmpp::component adhoc H forget NODE
+
+CMD is called once per stage, `{*}CMD H REQ -> STAGE`:
+
+    REQ   {node N sessionid S action execute|next|prev|complete|cancel
+           from JID first 0|1 form FORMDICT|"" values {var {v ..} ..} state X}
+    STAGE {status executing|completed|canceled actions {next prev complete ..}
+           default ACTION form FORMDICT|"" notes {{type info|warn|error text T} ..}
+           state X}
+
+- A `<command/>` iq set with no sessionid is a fresh run (`first 1`), gated
+  by the command's own registration and `-allow` (`{*}CMD H FROM NODE ->
+  0|1`, FROM the prepared bare JID, default allows everyone; a denial
+  answers `forbidden`). With a sessionid it must name a live session of the
+  same requester on the same node, else `bad-request` with the XEP-0050 4.4
+  `<bad-sessionid/>` application condition. An unknown node is
+  `item-not-found`. `action` (default `execute`) outside the five XEP-0050
+  actions, a first request with anything but `execute` or `cancel`, or a
+  continuation with an action the last stage did not list, each answer
+  `bad-request` with `<bad-action/>`. Within a session `execute` is the
+  last stage's default action (XEP-0050 3.4: `<actions execute=DEFAULT/>`
+  names it), and CMD hears that action. An `-allow` that throws or answers
+  no boolean denies, logged at warn, and the commands list still shows the
+  others.
+- `cancel` always reaches CMD, whatever the last stage allowed (even a
+  fresh one with no session yet: REQ's `first 1`, `sessionid ""`); the
+  reply's status is forced to `canceled` regardless of what CMD returns,
+  and the session, if any, is gone after.
+- `state` is opaque to the module, kept per session and handed back with
+  the next REQ exactly as the previous STAGE set it (`""` on a fresh
+  `execute`). A STAGE's `actions` while `executing`, if given, is drawn
+  from `{next prev complete}` (never `execute`, never `cancel`: both are
+  implicit); left empty or out entirely, it is XEP-0050 3.4's single-stage
+  command, `{execute}` with default `execute` for what the module checks
+  the next action against, and no `<actions/>` element goes on the wire at
+  all (the client half's own default, read back the same way). A session
+  open past `-session-timeout` ms of silence calls CMD with `action
+  cancel` and `timeout 1` in REQ so it can clean up, and sends nothing; a
+  fresh `execute` past `-max-sessions` live sessions is
+  `resource-constraint`.
+- The reply is `<command xmlns='http://jabber.org/protocol/commands'
+  node=N sessionid=S status=..>` with `<actions execute=DEFAULT>` (only
+  when STAGE named real actions), one `<note type=..>` per STAGE note, and
+  STAGE's form through `::tacky::forms::offer` (never `serialize`, the
+  client's submit writer). The session id is 16 random bytes, hex
+  (`tackycrypto::random`), minted fresh for every reply that needs one.
+  Validating a submitted form against `forms::validate` is CMD's own
+  choice, not the module's: a command may accept a partial form on `prev`.
+  A STAGE the wire cannot carry (an unknown status or action, a default it
+  does not list, a note type outside info/warn/error, a form that is not a
+  form dict) is the host's bug: a Tcl error, so internal-server-error under
+  the error rule, the reason only in a `log error` event. REQ's `from` is
+  the requester's JID as it came (the full JID), the timeout's REQ included;
+  only `-allow` and the session binding use the prepared bare JID.
+- Disco: the commands node (`http://jabber.org/protocol/commands`) gets
+  identity `automation`/`command-list`, its own feature, and `disco#items`
+  with one entry per command the requester's `-allow` admits (`jid` the
+  component's domain, `name` and `node` as registered); the component's
+  root gets the commands feature; each command's own node gets identity
+  `automation`/`command-node` and features (its own `-features` plus the
+  commands namespace and `jabber:x:data`) -- all added the first time a
+  command (or, for the commands node and the root, the first command of
+  any) is registered, through disco.tcl's `AddIdentity`/`AddFeature`/
+  `SetItems` (above), and removed the same way once `forget` leaves none.
+  Registering a command again under its node replaces its `-features`.
+
 ## Decisions (2026-10-07)
 
 1. **Keepalive: an XEP-0199 ping to the server domain.** Both rigs were
