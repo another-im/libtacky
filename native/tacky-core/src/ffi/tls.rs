@@ -52,6 +52,7 @@ use std::ffi::{CStr, c_char, c_int};
 use std::ptr;
 
 use crate::ffi::set_error;
+pub use crate::view::{tacky_tls_info_t, tacky_trust_override_t};
 
 /// Success.
 pub const TACKY_TLS_OK: c_int = 0;
@@ -121,6 +122,8 @@ mod imp {
     use serde_json::json;
     use tacky_xmpp::transport::{TlsTrust, tls_config};
 
+    use crate::view::{CertReportView, tacky_str_t, tacky_tls_info_t};
+
     use super::*;
 
     /// What `read` found.
@@ -149,9 +152,29 @@ mod imp {
         /// Where the verifier leaves a refused certificate's report, for
         /// `info` (CERTPIN).
         rejected: tacky_xmpp::certtrust::RejectionSlot,
+        /// What the last `tacky_tls_info` handed out points into, kept
+        /// until the next one or the handle's end. A cell because the call
+        /// takes a const handle; the handle is one thread's at a time.
+        info: std::cell::RefCell<Option<InfoStore>>,
     }
 
-    pub(super) fn new(server_name: &str, ca_file: &str, overrides: &str) -> Result<Tls, (c_int, String)> {
+    /// The strings and the report of one `tacky_tls_info_t`.
+    pub(super) struct InfoStore {
+        text: Vec<u8>,
+        cert: Option<CertReportView>,
+    }
+
+    impl Drop for InfoStore {
+        fn drop(&mut self) {
+            crate::view::wipe(&mut self.text);
+        }
+    }
+
+    pub(super) fn new(
+        server_name: &str,
+        ca_file: &str,
+        overrides: Vec<tacky_xmpp::certtrust::CertOverride>,
+    ) -> Result<Tls, (c_int, String)> {
         let name = ServerName::try_from(server_name.to_owned())
             .map_err(|e| (TACKY_TLS_E_ARG, format!("bad server name {server_name:?}: {e}")))?;
         let mut trust = if ca_file.is_empty() {
@@ -160,7 +183,7 @@ mod imp {
             let pem = std::fs::read_to_string(ca_file).map_err(|e| (TACKY_TLS_E_ARG, format!("ca_file {ca_file}: {e}")))?;
             TlsTrust::from_pem(&pem).map_err(|e| (TACKY_TLS_E_ARG, format!("ca_file {ca_file}: {e}")))?
         };
-        trust.overrides = crate::xmpp::tls_overrides_json(overrides).map_err(|m| (TACKY_TLS_E_ARG, m))?;
+        trust.overrides = overrides;
         let rejected = trust.rejected.clone();
         let base = tls_config(&trust).map_err(|e| (TACKY_TLS_E_TLS, format!("tls: {e}")))?;
         let mut config = (*base).clone();
@@ -181,6 +204,7 @@ mod imp {
             closed: false,
             failed: None,
             rejected,
+            info: std::cell::RefCell::new(None),
         })
     }
 
@@ -340,6 +364,42 @@ mod imp {
             s
         }
 
+        /// What was negotiated, into `out`, its strings and report kept in
+        /// the handle until the next call of this.
+        pub fn info_struct(&self, out: &mut tacky_tls_info_t) {
+            let protocol = self.conn.protocol_version().map(|v| format!("{v:?}")).unwrap_or_default();
+            let cipher = self.conn.negotiated_cipher_suite().map(|c| format!("{:?}", c.suite())).unwrap_or_default();
+            let alpn = self.conn.alpn_protocol().map(|a| String::from_utf8_lossy(a).into_owned()).unwrap_or_default();
+            let error = self.failed.clone().unwrap_or_default();
+            let parts = [protocol.as_str(), cipher.as_str(), alpn.as_str(), self.server_name.as_str(), error.as_str()];
+            let store = InfoStore {
+                text: parts.concat().into_bytes(),
+                cert: self.rejected.peek().map(|r| CertReportView::new(&r)),
+            };
+            let mut spans = [tacky_str_t::EMPTY; 5];
+            let mut off = 0;
+            for (slot, p) in spans.iter_mut().zip(parts) {
+                if !p.is_empty() {
+                    // SAFETY: within `store.text`, which holds the parts in
+                    // this order; its heap buffer does not move with it.
+                    *slot = tacky_str_t { p: unsafe { store.text.as_ptr().add(off) }.cast(), len: p.len() };
+                }
+                off += p.len();
+            }
+            let [protocol, cipher, alpn, server_name, error] = spans;
+            *out = tacky_tls_info_t {
+                protocol,
+                cipher,
+                alpn,
+                server_name,
+                error,
+                handshaking: u8::from(self.conn.is_handshaking()),
+                peer_closed: u8::from(self.peer_closed),
+                certificate: store.cert.as_ref().map_or(ptr::null(), CertReportView::as_ptr),
+            };
+            *self.info.borrow_mut() = Some(store);
+        }
+
         pub fn info(&self) -> String {
             let protocol = self.conn.protocol_version().map(|v| format!("{v:?}")).unwrap_or_default();
             let cipher = self.conn.negotiated_cipher_suite().map(|c| format!("{:?}", c.suite())).unwrap_or_default();
@@ -409,10 +469,77 @@ unsafe fn hand_out(bytes: Vec<u8>, out: *mut *mut u8, len: *mut usize) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tacky_tls_new(server_name: *const c_char, ca_file: *const c_char, out: *mut *mut TackyTls) -> c_int {
     // SAFETY: the same contract, and no overrides.
-    unsafe { tacky_tls_new_trusting(server_name, ca_file, ptr::null(), out) }
+    unsafe { tacky_tls_new_trusting(server_name, ca_file, ptr::null(), 0, out) }
 }
 
 /// [`tacky_tls_new`] with the certificates the user accepted although they
+/// do not verify (CERTPIN): `overrides`, `n_overrides` entries (NULL and 0
+/// for none), each the pin of one exact leaf (`sha256_hex`), an exception
+/// until a moment (`ignore_until`, seconds since the epoch, 0 or less for
+/// none), or both, for the server name `host` (`tacky_trust_override_t` in
+/// tacky_stream.h; `tacky_xmpp::certtrust`). Consulted only after the normal
+/// verification refused; the handshake signature is checked as always. A
+/// refusal they do not answer fails the handshake as before, and
+/// [`tacky_tls_info`]'s `certificate` then holds the report. An entry with
+/// no host, or a `sha256_hex` that is not 32 bytes of hex, is
+/// [`TACKY_TLS_E_ARG`]; the array is read during the call only.
+///
+/// # Safety
+///
+/// As [`tacky_tls_new`]; `overrides` readable for `n_overrides` entries.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_tls_new_trusting(
+    server_name: *const c_char,
+    ca_file: *const c_char,
+    overrides: *const tacky_trust_override_t,
+    n_overrides: usize,
+    out: *mut *mut TackyTls,
+) -> c_int {
+    crate::ffi::guarded(TACKY_TLS_E_PANIC, || {
+        if out.is_null() || server_name.is_null() {
+            return fail(TACKY_TLS_E_ARG, "null pointer");
+        }
+        // SAFETY: `out` valid per contract.
+        unsafe { *out = ptr::null_mut() };
+        // SAFETY: NUL-terminated per contract.
+        let name = match unsafe { opt_str(server_name, "server_name") } {
+            Ok(s) => s,
+            Err(rc) => return rc,
+        };
+        // SAFETY: null or NUL-terminated per contract.
+        let ca = match unsafe { opt_str(ca_file, "ca_file") } {
+            Ok(s) => s,
+            Err(rc) => return rc,
+        };
+        #[cfg(feature = "net")]
+        {
+            // SAFETY: readable per contract.
+            let trusting = match unsafe { crate::view::trust_overrides(overrides, n_overrides) } {
+                Ok(v) => v,
+                Err(m) => return fail(TACKY_TLS_E_ARG, m),
+            };
+            match imp::new(name, ca, trusting) {
+                Ok(inner) => {
+                    // SAFETY: `out` valid per contract.
+                    unsafe { *out = Box::into_raw(Box::new(TackyTls { inner })) };
+                    TACKY_TLS_OK
+                }
+                Err((rc, msg)) => fail(rc, msg),
+            }
+        }
+        #[cfg(not(feature = "net"))]
+        {
+            let _ = (name, ca, overrides, n_overrides);
+            unavailable()
+        }
+    })
+}
+
+/// [`tacky_tls_new_trusting`] with the overrides as JSON text, from before
+/// the stream core: leaving in M4 of the stream-core design, once the host
+/// binding has moved to the struct form; nothing new should call it.
+///
+/// The certificates the user accepted although they
 /// do not verify (CERTPIN): `overrides` NULL or "" for none, or a JSON array
 /// of `{"host": H, "sha256": HEX?, "ignore_until": SECONDS?}` -- the pin of
 /// one exact leaf, an exception until a moment, or both, for the server
@@ -427,7 +554,7 @@ pub unsafe extern "C" fn tacky_tls_new(server_name: *const c_char, ca_file: *con
 ///
 /// As [`tacky_tls_new`]; `overrides` null or a valid NUL-terminated string.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_tls_new_trusting(
+pub unsafe extern "C" fn tacky_tls_new_trusting_json(
     server_name: *const c_char,
     ca_file: *const c_char,
     overrides: *const c_char,
@@ -456,6 +583,10 @@ pub unsafe extern "C" fn tacky_tls_new_trusting(
         };
         #[cfg(feature = "net")]
         {
+            let trusting = match crate::xmpp::tls_overrides_json(trusting) {
+                Ok(v) => v,
+                Err(m) => return fail(TACKY_TLS_E_ARG, m),
+            };
             match imp::new(name, ca, trusting) {
                 Ok(inner) => {
                     // SAFETY: `out` valid per contract.
@@ -645,6 +776,40 @@ pub unsafe extern "C" fn tacky_tls_state(t: *const TackyTls) -> c_int {
     })
 }
 
+/// What was negotiated, into `*info` (`tacky_tls_info_t` in
+/// tacky_stream.h): `protocol` ("TLSv1_3", ...), `cipher`, `alpn`
+/// ("http/1.1" or ""), `server_name`, `error` (the failure, "" when none),
+/// `handshaking` and `peer_closed` (0 or 1), and `certificate`: NULL, or
+/// the report of the certificate the verifier refused. The empty strings
+/// stand for what is not known yet. Everything it points at is the
+/// handle's, valid until the next call of this on it or its destroy.
+///
+/// # Safety
+///
+/// `t` a live handle; `info` valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_tls_info(t: *const TackyTls, info: *mut tacky_tls_info_t) -> c_int {
+    crate::ffi::guarded(TACKY_TLS_E_PANIC, || {
+        if t.is_null() || info.is_null() {
+            return fail(TACKY_TLS_E_ARG, "null pointer");
+        }
+        #[cfg(feature = "net")]
+        {
+            // SAFETY: live handle and valid out per contract.
+            unsafe { &(*t).inner }.info_struct(unsafe { &mut *info });
+            TACKY_TLS_OK
+        }
+        #[cfg(not(feature = "net"))]
+        {
+            unavailable()
+        }
+    })
+}
+
+/// [`tacky_tls_info`] as a JSON object, from before the stream core:
+/// leaving in M4 of the stream-core design, once the host binding reads the
+/// struct; nothing new should call it.
+///
 /// What was negotiated, as a JSON object (`*out`/`*len`, freed with
 /// [`tacky_tls_free`]): `handshake` ("pending" or "done"), `protocol`
 /// ("TLSv1_3", ...), `cipher`, `alpn` ("http/1.1" or ""), `server_name`,
@@ -658,7 +823,7 @@ pub unsafe extern "C" fn tacky_tls_state(t: *const TackyTls) -> c_int {
 ///
 /// `t` a live handle; `out` and `len` valid.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_tls_info(t: *const TackyTls, out: *mut *mut u8, len: *mut usize) -> c_int {
+pub unsafe extern "C" fn tacky_tls_info_json(t: *const TackyTls, out: *mut *mut u8, len: *mut usize) -> c_int {
     crate::ffi::guarded(TACKY_TLS_E_PANIC, || {
         if t.is_null() || out.is_null() || len.is_null() {
             return fail(TACKY_TLS_E_ARG, "null pointer");
@@ -735,7 +900,7 @@ pub unsafe extern "C" fn tacky_tls_eof(t: *mut TackyTls) -> c_int {
     })
 }
 
-/// Free a buffer from [`tacky_tls_take`] or [`tacky_tls_info`]. A null
+/// Free a buffer from [`tacky_tls_take`] or [`tacky_tls_info_json`]. A null
 /// pointer is a no-op.
 ///
 /// # Safety
@@ -888,7 +1053,7 @@ mod tests {
         let mut p = ptr::null_mut();
         let mut n = 0;
         // SAFETY: live handle, valid out pointers.
-        assert_eq!(unsafe { tacky_tls_info(t, &mut p, &mut n) }, TACKY_TLS_OK);
+        assert_eq!(unsafe { tacky_tls_info_json(t, &mut p, &mut n) }, TACKY_TLS_OK);
         // SAFETY: a buffer of n bytes handed out above, freed once.
         let v = serde_json::from_slice(unsafe { std::slice::from_raw_parts(p, n) }).unwrap();
         unsafe { tacky_tls_free(p, n) };
@@ -1063,7 +1228,7 @@ mod tests {
         let o = cstr(overrides);
         let mut t = ptr::null_mut();
         // SAFETY: valid strings and out pointer.
-        let rc = unsafe { tacky_tls_new_trusting(n.as_ptr(), ptr::null(), o.as_ptr(), &mut t) };
+        let rc = unsafe { tacky_tls_new_trusting_json(n.as_ptr(), ptr::null(), o.as_ptr(), &mut t) };
         if rc == TACKY_TLS_OK { Ok(t) } else { Err((rc, last_error())) }
     }
 
@@ -1098,6 +1263,97 @@ mod tests {
         unsafe { tacky_tls_destroy(t) };
         assert_eq!(new_trusting("localhost", "{").unwrap_err().0, TACKY_TLS_E_ARG);
         assert_eq!(new_trusting("localhost", r#"[{"host":"x","sha256":"zz"}]"#).unwrap_err().0, TACKY_TLS_E_ARG);
+    }
+
+    fn new_trusting_c(name: &str, overrides: &[(&str, &str, i64)]) -> Result<*mut TackyTls, (c_int, String)> {
+        let n = cstr(name);
+        let ov: Vec<tacky_trust_override_t> = overrides
+            .iter()
+            .map(|(h, s, u)| tacky_trust_override_t {
+                host: crate::view::tacky_str_t::of(h),
+                sha256_hex: crate::view::tacky_str_t::of(s),
+                ignore_until: *u,
+            })
+            .collect();
+        let mut t = ptr::null_mut();
+        // SAFETY: valid strings, array and out pointer.
+        let rc = unsafe { tacky_tls_new_trusting(n.as_ptr(), ptr::null(), ov.as_ptr(), ov.len(), &mut t) };
+        if rc == TACKY_TLS_OK { Ok(t) } else { Err((rc, last_error())) }
+    }
+
+    /// The struct form: what `tacky_tls_info` fills, its strings and report
+    /// read back as a host reads them.
+    struct Info {
+        protocol: String,
+        alpn: String,
+        server_name: String,
+        error: String,
+        handshaking: u8,
+        cert: Option<(String, String, [u8; 32], i64)>,
+    }
+
+    fn info_c(t: *mut TackyTls) -> Info {
+        let mut i = std::mem::MaybeUninit::<tacky_tls_info_t>::uninit();
+        // SAFETY: live handle, valid out pointer.
+        assert_eq!(unsafe { tacky_tls_info(t, i.as_mut_ptr()) }, TACKY_TLS_OK);
+        // SAFETY: filled on OK.
+        let i = unsafe { i.assume_init() };
+        let s = |x: &crate::view::tacky_str_t| unsafe { x.as_str("info") }.unwrap().to_owned();
+        Info {
+            protocol: s(&i.protocol),
+            alpn: s(&i.alpn),
+            server_name: s(&i.server_name),
+            error: s(&i.error),
+            handshaking: i.handshaking,
+            cert: (!i.certificate.is_null()).then(|| {
+                // SAFETY: the handle's report, alive until the next info.
+                let c = unsafe { &*i.certificate };
+                (s(&c.host), s(&c.reason), c.sha256, c.not_after)
+            }),
+        }
+    }
+
+    #[test]
+    fn the_struct_forms_pin_report_and_describe_like_the_json_ones() {
+        let p = peer(&["localhost"]);
+        let fp = tacky_xmpp::certtrust::fingerprint(&p.der);
+        let sha = tacky_xmpp::certtrust::fingerprint_hex(&fp);
+        // Refused, and the report is in the struct.
+        let t = new_trusting_c("localhost", &[]).unwrap();
+        let i = info_c(t);
+        assert!(i.cert.is_none() && i.handshaking == 1 && i.protocol.is_empty(), "nothing refused yet");
+        assert_eq!(i.server_name, "localhost");
+        assert_eq!(shuttle(t, &mut server(&p), usize::MAX), TACKY_TLS_E_TLS);
+        let i = info_c(t);
+        let (host, reason, hash, not_after) = i.cert.unwrap();
+        assert_eq!((host.as_str(), reason.as_str(), hash), ("localhost", "self_signed", fp));
+        assert!(not_after > 0, "rcgen's certificate has a notAfter");
+        assert!(i.error.starts_with("tls: "), "{}", i.error);
+        unsafe { tacky_tls_destroy(t) };
+        // Pinned by its hash (colons and all), the handshake completes and
+        // the struct says what was negotiated.
+        let t = new_trusting_c("localhost", &[("localhost", &sha, 0)]).unwrap();
+        assert_eq!(shuttle(t, &mut server(&p), usize::MAX), TACKY_TLS_OK);
+        let i = info_c(t);
+        assert!(i.cert.is_none());
+        assert_eq!((i.handshaking, i.alpn.as_str(), i.error.as_str()), (0, "http/1.1", ""));
+        assert!(i.protocol.starts_with("TLSv1_"), "{}", i.protocol);
+        unsafe { tacky_tls_destroy(t) };
+        // Another host's pin does nothing; an exception does; a negative
+        // ignore_until is none.
+        let t = new_trusting_c("localhost", &[("elsewhere", &sha, 0)]).unwrap();
+        assert_eq!(shuttle(t, &mut server(&p), usize::MAX), TACKY_TLS_E_TLS);
+        unsafe { tacky_tls_destroy(t) };
+        let t = new_trusting_c("localhost", &[("localhost", "", 99_999_999_999)]).unwrap();
+        assert_eq!(shuttle(t, &mut server(&p), usize::MAX), TACKY_TLS_OK);
+        unsafe { tacky_tls_destroy(t) };
+        let t = new_trusting_c("localhost", &[("localhost", "", -1)]).unwrap();
+        assert_eq!(shuttle(t, &mut server(&p), usize::MAX), TACKY_TLS_E_TLS);
+        unsafe { tacky_tls_destroy(t) };
+        // Refused by name: no host, a hash that is not one.
+        assert_eq!(new_trusting_c("localhost", &[("", &sha, 0)]).unwrap_err().0, TACKY_TLS_E_ARG);
+        let (rc, m) = new_trusting_c("localhost", &[("x", "zz", 0)]).unwrap_err();
+        assert!(rc == TACKY_TLS_E_ARG && m.contains("SHA-256"), "{rc} {m}");
     }
 
     #[test]
@@ -1217,7 +1473,7 @@ mod tests {
         let bad = [0xffu8, 0];
         assert_eq!(unsafe { tacky_tls_new(bad.as_ptr().cast(), ptr::null(), &mut out) }, TACKY_TLS_E_ARG);
         assert_eq!(unsafe { tacky_tls_new(n.as_ptr(), bad.as_ptr().cast(), &mut out) }, TACKY_TLS_E_ARG);
-        assert_eq!(unsafe { tacky_tls_new_trusting(n.as_ptr(), ptr::null(), bad.as_ptr().cast(), &mut out) }, TACKY_TLS_E_ARG);
+        assert_eq!(unsafe { tacky_tls_new_trusting_json(n.as_ptr(), ptr::null(), bad.as_ptr().cast(), &mut out) }, TACKY_TLS_E_ARG);
         assert_eq!(last_error(), "overrides: not UTF-8");
         let mut p = ptr::null_mut();
         let mut len = 0;
@@ -1228,7 +1484,14 @@ mod tests {
         assert_eq!(unsafe { tacky_tls_write(null, ptr::null(), 0) }, TACKY_TLS_E_ARG);
         assert_eq!(unsafe { tacky_tls_read(null, ptr::null_mut(), 0, &mut got) }, TACKY_TLS_E_ARG);
         assert_eq!(unsafe { tacky_tls_state(null) }, -1);
-        assert_eq!(unsafe { tacky_tls_info(null, &mut p, &mut len) }, TACKY_TLS_E_ARG);
+        assert_eq!(unsafe { tacky_tls_info_json(null, &mut p, &mut len) }, TACKY_TLS_E_ARG);
+        let mut st = std::mem::MaybeUninit::<tacky_tls_info_t>::uninit();
+        assert_eq!(unsafe { tacky_tls_info(null, st.as_mut_ptr()) }, TACKY_TLS_E_ARG);
+        let live = new("localhost", None).unwrap();
+        assert_eq!(unsafe { tacky_tls_info(live, ptr::null_mut()) }, TACKY_TLS_E_ARG);
+        unsafe { tacky_tls_destroy(live) };
+        assert_eq!(unsafe { tacky_tls_new_trusting(n.as_ptr(), ptr::null(), ptr::null(), 1, &mut out) }, TACKY_TLS_E_ARG);
+        assert!(last_error().contains("NULL"), "{}", last_error());
         assert_eq!(unsafe { tacky_tls_close(null) }, TACKY_TLS_E_ARG);
         assert_eq!(unsafe { tacky_tls_eof(null) }, TACKY_TLS_E_ARG);
         unsafe { tacky_tls_free(ptr::null_mut(), 0) };

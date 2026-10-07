@@ -11,6 +11,11 @@ style = "type"
 usize_is_size_t = true
 no_includes = true
 sys_includes = ["stddef.h", "stdint.h"]
+# The hand-written header of the stream core: the types tacky_tls_* shares
+# with it (tacky_trust_override_t, tacky_tls_info_t, tacky_cert_report_t)
+# are declared there once, and the modules defining them in Rust are kept
+# out of this header (cbindgen:ignore).
+includes = ["tacky_stream.h"]
 line_length = 80
 header = """/*
  * tacky_ffi.h - the C ABI of tacky-core.
@@ -33,7 +38,11 @@ header = """/*
  *   tacky_tls_*  tls (rustls, sans-io): one client connection per
  *            handle; feed it ciphertext, take ciphertext out, write and
  *            read plaintext. No socket: the host moves the bytes. Life
- *            and codes: the module docs of src/ffi/tls.rs.
+ *            and codes: the module docs of src/ffi/tls.rs. Its trust
+ *            overrides and info are structs of tacky_stream.h.
+ *
+ * The stream core (tacky_stream_*) and the fragment API (tacky_xml_*) are
+ * declared in tacky_stream.h, written by hand and included below.
  *
  * Conventions:
  *   - Every function returns an int code; 0 is success. On failure

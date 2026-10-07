@@ -88,8 +88,17 @@ pub mod session;
 /// cbindgen:ignore
 #[cfg(any(feature = "net", feature = "browser"))]
 pub mod tackycore;
+/// The codes, last error, panic guard and clock of tacky_stream.h, whose
+/// constants are written there by hand.
+///
+/// cbindgen:ignore
+pub mod err;
 pub mod keyring;
 pub mod tls;
+/// The fragment API of tacky_stream.h (`tacky_xml_*`), declared there.
+///
+/// cbindgen:ignore
+pub mod xml;
 
 thread_local! {
     static LAST_ERROR: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };

@@ -19,7 +19,11 @@
  *   tacky_tls_*  tls (rustls, sans-io): one client connection per
  *            handle; feed it ciphertext, take ciphertext out, write and
  *            read plaintext. No socket: the host moves the bytes. Life
- *            and codes: the module docs of src/ffi/tls.rs.
+ *            and codes: the module docs of src/ffi/tls.rs. Its trust
+ *            overrides and info are structs of tacky_stream.h.
+ *
+ * The stream core (tacky_stream_*) and the fragment API (tacky_xml_*) are
+ * declared in tacky_stream.h, written by hand and included below.
  *
  * Conventions:
  *   - Every function returns an int code; 0 is success. On failure
@@ -44,6 +48,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "tacky_stream.h"
 
 /*
  Success. Shared by every subsystem; failure codes are per-subsystem.
@@ -205,6 +210,11 @@
 #define TACKY_TLS_FAILED 16
 
 /*
+ Unparsed input the queue holds before the thread stops reading.
+ */
+#define INPUT_CAP (1 << 20)
+
+/*
  One TLS client connection. Opaque to C; not synchronised, so one thread
  at a time, the caller serialising.
  */
@@ -331,6 +341,33 @@ int tacky_tls_new(const char *server_name, const char *ca_file, TackyTls **out);
 
 /*
  [`tacky_tls_new`] with the certificates the user accepted although they
+ do not verify (CERTPIN): `overrides`, `n_overrides` entries (NULL and 0
+ for none), each the pin of one exact leaf (`sha256_hex`), an exception
+ until a moment (`ignore_until`, seconds since the epoch, 0 or less for
+ none), or both, for the server name `host` (`tacky_trust_override_t` in
+ tacky_stream.h; `tacky_xmpp::certtrust`). Consulted only after the normal
+ verification refused; the handshake signature is checked as always. A
+ refusal they do not answer fails the handshake as before, and
+ [`tacky_tls_info`]'s `certificate` then holds the report. An entry with
+ no host, or a `sha256_hex` that is not 32 bytes of hex, is
+ [`TACKY_TLS_E_ARG`]; the array is read during the call only.
+
+ # Safety
+
+ As [`tacky_tls_new`]; `overrides` readable for `n_overrides` entries.
+ */
+int tacky_tls_new_trusting(const char *server_name,
+                           const char *ca_file,
+                           const tacky_trust_override_t *overrides,
+                           size_t n_overrides,
+                           TackyTls **out);
+
+/*
+ [`tacky_tls_new_trusting`] with the overrides as JSON text, from before
+ the stream core: leaving in M4 of the stream-core design, once the host
+ binding has moved to the struct form; nothing new should call it.
+
+ The certificates the user accepted although they
  do not verify (CERTPIN): `overrides` NULL or "" for none, or a JSON array
  of `{"host": H, "sha256": HEX?, "ignore_until": SECONDS?}` -- the pin of
  one exact leaf, an exception until a moment, or both, for the server
@@ -345,10 +382,10 @@ int tacky_tls_new(const char *server_name, const char *ca_file, TackyTls **out);
 
  As [`tacky_tls_new`]; `overrides` null or a valid NUL-terminated string.
  */
-int tacky_tls_new_trusting(const char *server_name,
-                           const char *ca_file,
-                           const char *overrides,
-                           TackyTls **out);
+int tacky_tls_new_trusting_json(const char *server_name,
+                                const char *ca_file,
+                                const char *overrides,
+                                TackyTls **out);
 
 /*
  Ciphertext read from the socket, `len` bytes (`in` may be null when
@@ -409,6 +446,25 @@ int tacky_tls_read(TackyTls *t, uint8_t *buf, size_t cap, size_t *got);
 int tacky_tls_state(const TackyTls *t);
 
 /*
+ What was negotiated, into `*info` (`tacky_tls_info_t` in
+ tacky_stream.h): `protocol` ("TLSv1_3", ...), `cipher`, `alpn`
+ ("http/1.1" or ""), `server_name`, `error` (the failure, "" when none),
+ `handshaking` and `peer_closed` (0 or 1), and `certificate`: NULL, or
+ the report of the certificate the verifier refused. The empty strings
+ stand for what is not known yet. Everything it points at is the
+ handle's, valid until the next call of this on it or its destroy.
+
+ # Safety
+
+ `t` a live handle; `info` valid.
+ */
+int tacky_tls_info(const TackyTls *t, tacky_tls_info_t *info);
+
+/*
+ [`tacky_tls_info`] as a JSON object, from before the stream core:
+ leaving in M4 of the stream-core design, once the host binding reads the
+ struct; nothing new should call it.
+
  What was negotiated, as a JSON object (`*out`/`*len`, freed with
  [`tacky_tls_free`]): `handshake` ("pending" or "done"), `protocol`
  ("TLSv1_3", ...), `cipher`, `alpn` ("http/1.1" or ""), `server_name`,
@@ -422,7 +478,7 @@ int tacky_tls_state(const TackyTls *t);
 
  `t` a live handle; `out` and `len` valid.
  */
-int tacky_tls_info(const TackyTls *t, uint8_t **out, size_t *len);
+int tacky_tls_info_json(const TackyTls *t, uint8_t **out, size_t *len);
 
 /*
  Queue close_notify for [`tacky_tls_take`]; later writes are refused.
@@ -448,7 +504,7 @@ int tacky_tls_close(TackyTls *t);
 int tacky_tls_eof(TackyTls *t);
 
 /*
- Free a buffer from [`tacky_tls_take`] or [`tacky_tls_info`]. A null
+ Free a buffer from [`tacky_tls_take`] or [`tacky_tls_info_json`]. A null
  pointer is a no-op.
 
  # Safety

@@ -1239,7 +1239,9 @@ headers: check-cbindgen
 ##   tacky_ffi.h against what the pinned cbindgen generates, and the
 ##   hand-written tacky_core.h against the `extern "C" fn tacky_core_*` it
 ##   declares (tools/check-core-header.py: the functions both ways, every
-##   parameter's and return's C type). embed/tacky.h is C over C
+##   parameter's and return's C type), the hand-written tacky_stream.h
+##   against its `tacky_stream_*` and `tacky_xml_*` the same way, and the
+##   three headers compiled together as C11 with -Werror. embed/tacky.h is C over C
 ##   (embed/tacky.c includes it, and tests/embed_host.c compiles against it),
 ##   so its compiler is its check.
 check-headers: check-cbindgen
@@ -1248,6 +1250,10 @@ check-headers: check-cbindgen
 	else diff -u $(FFI_HEADER) .ffi-header.tmp | head -40; rm -f .ffi-header.tmp; \
 	     echo "$(FFI_HEADER) is stale: run 'make headers'" >&2; exit 1; fi
 	@python3 $(TACKY_DIR)/tools/check-core-header.py $(FFI_DIR)/include/tacky_core.h $(FFI_DIR)/src
+	@python3 $(TACKY_DIR)/tools/check-core-header.py $(FFI_DIR)/include/tacky_stream.h $(FFI_DIR)/src 'tacky_(?:stream|xml)_'
+	@printf '#include "tacky_core.h"\n#include "tacky_stream.h"\n' | \
+	 $(CC) -std=c11 -Wall -Wextra -Wpedantic -Werror -fsyntax-only -I$(FFI_DIR)/include -x c - && \
+	 echo "tacky_ffi.h, tacky_core.h and tacky_stream.h compile as C11 with -Werror"
 
 ## check-native-neutral: nothing under native/ knows Tcl: no file includes
 ##   tcl.h or tk.h or names a Tcl_ or Tk_ identifier, and no Rust, C or TOML
