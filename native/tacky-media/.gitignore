@@ -1,0 +1,5 @@
+# The default build tree (BUILD_DIR), downloads (DL_DIR) and installed
+# extensions (EXT_DIR) under it, and any cmake tree configured by hand.
+/_build/
+build/
+__pycache__/

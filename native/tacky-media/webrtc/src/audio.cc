@@ -1,0 +1,224 @@
+// Audio devices and gain. The device module is process-global.
+#include "backend.h"
+#include "mic_gain.h"
+
+#include <string>
+#include <vector>
+
+#include "api/audio/create_audio_device_module.h"
+
+namespace tackywebrtc {
+using namespace webrtc;
+
+std::vector<AudioDevice> AudioDevices(scoped_refptr<AudioDeviceModule> adm, bool capture) {
+    std::vector<AudioDevice> out;
+    if (adm == nullptr) return out;
+#if defined(WEBRTC_ANDROID)
+    // Android routes audio itself; its device module has no device names.
+    out.push_back({"Default", "default", true});
+    return out;
+#endif
+    E()->worker->BlockingCall([&] {
+        int16_t count = capture ? adm->RecordingDevices() : adm->PlayoutDevices();
+        for (int16_t i = 0; i < count; i++) {
+            char name[kAdmMaxDeviceNameSize] = {0};
+            char guid[kAdmMaxGuidSize] = {0};
+            int32_t rc = capture ? adm->RecordingDeviceName(i, name, guid)
+                                 : adm->PlayoutDeviceName(i, name, guid);
+            if (rc != 0) continue;
+            std::string id = guid[0] != '\0' ? std::string(guid) : std::to_string(i);
+            out.push_back({name, id, i == 0});
+        }
+    });
+    return out;
+}
+
+bool AudioRunning(bool capture) {
+    Engine* e = E();
+    if (e->adm == nullptr) return false;
+    return e->worker->BlockingCall(
+        [&] { return capture ? e->adm->Recording() : e->adm->Playing(); });
+}
+
+namespace {
+
+// libwebrtc addresses devices by index; -1 when the id is unknown.
+//
+// The id may be another backend's. The preferred device is one setting for
+// the process (audio_output_device), and the rtc backend's rtcma writes it as
+// `<backend>:<name>` -- `pulse:alsa_output.pci-0000_00_1f.3.analog-stereo`
+// -- where this module's guid is the bare PulseAudio sink or source name. A
+// user who picked a speaker on the one backend keeps it on the other, so the
+// part after the colon is matched too, and the human-readable name last: the
+// alternative was "output device unavailable, using default" on every call
+// after switching backends, for a device that is right there.
+int IndexOf(bool capture, const std::string& id) {
+    if (id.empty()) return -1;
+    std::vector<AudioDevice> devices = AudioDevices(E()->adm, capture);
+    for (size_t i = 0; i < devices.size(); i++) {
+        if (devices[i].id == id) return static_cast<int>(i);
+    }
+    size_t colon = id.find(':');
+    if (colon != std::string::npos && colon + 1 < id.size()) {
+        std::string bare = id.substr(colon + 1);
+        for (size_t i = 0; i < devices.size(); i++) {
+            if (devices[i].id == bare) return static_cast<int>(i);
+        }
+    }
+    for (size_t i = 0; i < devices.size(); i++) {
+        if (devices[i].name == id) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+// Switching device needs the stream stopped and rebuilt around it. A device
+// that will not open gives way to the default (index 0) so the stream comes
+// back either way; false says the fallback happened.
+bool UseDevice(bool capture, int index) {
+    Engine* b = E();
+    if (b->adm == nullptr || index < 0) return false;
+    return b->worker->BlockingCall([&] {
+        if (capture) {
+            bool was = b->adm->Recording();
+            if (was) b->adm->StopRecording();
+            bool ok = b->adm->SetRecordingDevice(index) == 0 && b->adm->InitRecording() == 0;
+            if (!ok) {
+                b->adm->SetRecordingDevice(0);
+                b->adm->InitRecording();
+            }
+            if (was) b->adm->StartRecording();
+            return ok;
+        }
+        bool was = b->adm->Playing();
+        if (was) b->adm->StopPlayout();
+        bool ok = b->adm->SetPlayoutDevice(index) == 0 && b->adm->InitPlayout() == 0;
+        if (!ok) {
+            b->adm->SetPlayoutDevice(0);
+            b->adm->InitPlayout();
+        }
+        if (was) b->adm->StartPlayout();
+        return ok;
+    });
+}
+
+// An unknown id, or one that will not open, keeps the default device. The
+// device module is the process's, so this moves every call's audio.
+void SelectDevice(uint64_t tag, bool capture, const std::string& id) {
+    if (id.empty()) return;
+    auto kind = capture ? ANOTHER_RTC_DEVICE_CAPTURE : ANOTHER_RTC_DEVICE_PLAYBACK;
+    int index = IndexOf(capture, id);
+    if (index < 0) {
+        EmitFallback(tag, kind, id, "no such device in this backend");
+        return;
+    }
+    if (!UseDevice(capture, index)) EmitFallback(tag, kind, id, "device could not be opened");
+}
+
+// Called under g_ops only (AudioAttach, AudioSetVolume), so the policy needs
+// no lock of its own. Process-wide like the device and its level: a new call
+// at the level already written does not write it again.
+MicGainPolicy mic_gain_policy;
+
+// Mute and hold reach here as volume 0 and stop at the policy; see mic_gain.h
+// for why the OS level is written only for a new positive level.
+void SetMicrophoneGain(double volume) {
+    Engine* b = E();
+    if (b->adm == nullptr) return;
+    std::optional<double> decided = mic_gain_policy.Decide(volume);
+    if (!decided) return;
+    const double gain = *decided;
+    b->worker->BlockingCall([&] {
+        bool available = false;
+        if (b->adm->MicrophoneVolumeIsAvailable(&available) != 0 || !available) return;
+        uint32_t min = 0, max = 0;
+        if (b->adm->MinMicrophoneVolume(&min) != 0 || b->adm->MaxMicrophoneVolume(&max) != 0) {
+            return;
+        }
+        b->adm->SetMicrophoneVolume(min + static_cast<uint32_t>((max - min) * gain));
+    });
+}
+
+// Playback gain is the remote source's volume.
+void SetPlaybackGain(Peer* peer, double gain) {
+    for (const auto& track : peer->RemoteTracks()) {
+        if (track->kind() != MediaStreamTrackInterface::kAudioKind) continue;
+        auto* audio = static_cast<AudioTrackInterface*>(track.get());
+        if (audio->GetSource() != nullptr) audio->GetSource()->SetVolume(gain);
+    }
+}
+
+// Volume 0 disables the track, so nothing is sent.
+void MuteLocalAudio(Peer* peer, bool muted) {
+    for (auto& [handle, track] : peer->local_tracks) {
+        if (track->kind() == MediaStreamTrackInterface::kAudioKind) {
+            track->set_enabled(!muted);
+        }
+    }
+}
+
+}  // namespace
+
+// libwebrtc's dummy module stands in when no platform module opens, so a
+// call still connects; it moves no audio, and AudioAttach says so.
+scoped_refptr<AudioDeviceModule> CreateAdm(const Environment& env) {
+    E()->no_audio_device = false;
+    if (getenv("ANOTHER_RTC_WEBRTC_DUMMY_AUDIO") != nullptr) {
+        auto null = CreateNullAdm();
+        null->Init();
+        return null;
+    }
+#if defined(WEBRTC_ANDROID)
+    scoped_refptr<AudioDeviceModule> adm = CreateJavaAdm(env);
+#else
+    auto adm = CreateAudioDeviceModule(env, AudioDeviceModule::kPlatformDefaultAudio);
+#endif
+    if (adm != nullptr && adm->Init() == 0) return adm;
+    E()->no_audio_device = true;
+    adm = CreateAudioDeviceModule(env, AudioDeviceModule::kDummyAudio);
+    if (adm != nullptr) adm->Init();
+    return adm;
+}
+
+void AudioAttach(Peer* peer, const another_rtc_audio_options& o) {
+    // A side no device serves is advisory (another_rtc.h, Devices): the call
+    // goes on, and the stats say the side does not run.
+    if (E()->no_audio_device) {
+        for (auto kind : {ANOTHER_RTC_DEVICE_CAPTURE, ANOTHER_RTC_DEVICE_PLAYBACK}) {
+            EmitError(peer->tag(), "attachAudio",
+                      std::string("no ") + another_rtc_device_kind_name(kind) + " device opens",
+                      false, kind);
+        }
+    }
+    SelectDevice(peer->tag(), true, o.input ? o.input : "");
+    SelectDevice(peer->tag(), false, o.output ? o.output : "");
+    MuteLocalAudio(peer, o.input_volume <= 0.0f);
+    SetMicrophoneGain(o.input_volume);
+    SetPlaybackGain(peer, o.output_volume);
+}
+
+// "" is the default device (index 0): the caller moving back to it, where
+// attach's "" keeps whatever another call chose for the process's module.
+void AudioSetDevice(Peer* peer, bool capture, const std::string& id) {
+    if (!id.empty()) {
+        SelectDevice(peer->tag(), capture, id);
+        return;
+    }
+    UseDevice(capture, 0);
+}
+
+void AudioSetVolume(Peer* peer, bool capture, float volume) {
+    if (!(volume >= 0.0f && volume <= 1.0f)) {
+        EmitError(peer->tag(), "setAudioVolume", "volume " + std::to_string(volume) +
+                  " is not in 0..1", false,
+                  capture ? ANOTHER_RTC_DEVICE_CAPTURE : ANOTHER_RTC_DEVICE_PLAYBACK);
+        return;
+    }
+    if (capture) {
+        MuteLocalAudio(peer, volume <= 0.0f);
+        SetMicrophoneGain(volume);
+    } else {
+        SetPlaybackGain(peer, volume);
+    }
+}
+
+}  // namespace tackywebrtc

@@ -1,0 +1,12 @@
+prefix=${pcfiledir}/../..
+exec_prefix=${prefix}
+libdir=${prefix}/lib
+includedir=${prefix}/include
+
+Name: another_rtc
+Description: another-rtc: libtacky's media backend API in C, over libdatachannel, rtc-ma and rtc-mv
+URL: https://dev.another.im/another-im/another-rtc
+Version: @PROJECT_VERSION@
+Libs: -L${libdir} -lanother_rtc
+Libs.private: -ldatachannel -lpthread -ldl -lm
+Cflags: -I${includedir}

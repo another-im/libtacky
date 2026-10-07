@@ -1,0 +1,5 @@
+# ld64 takes a list of symbols where the ELF linker takes a version
+# script, with the leading underscore of a C symbol and the same wildcard:
+# another_rtc.h's functions and the test hooks. Everything else is hidden by
+# -fvisibility=hidden and dropped by -dead_strip.
+_another_rtc_*

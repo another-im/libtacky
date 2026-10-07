@@ -1,0 +1,1484 @@
+// another_rtc.h over libwebrtc. This was libtacky's tacky::media backend, a
+// Tcl extension whose Op command took each media.tcl verb; every verb is an
+// another_rtc_* function now, and every event libwebrtc's threads queued to
+// the Tcl thread is an Item on the backend's queue (src/common.c), delivered
+// by another_rtc_poll or the event thread. What ran on the one Tcl thread
+// runs under g_ops.
+#include "backend.h"
+#include "recv_budget.h"
+#include "test_hooks.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <string>
+
+#include "api/audio_options.h"
+#include "api/create_modular_peer_connection_factory.h"
+#include "api/enable_media_with_defaults.h"
+#include "api/environment/environment_factory.h"
+#include "api/jsep.h"
+#include "api/make_ref_counted.h"
+#include "api/set_local_description_observer_interface.h"
+#include "api/set_remote_description_observer_interface.h"
+#include "api/stats/rtc_stats_collector_callback.h"
+#include "api/stats/rtcstats_objects.h"
+#include "rtc_base/event.h"
+#include "rtc_base/logging.h"
+
+extern "C" {
+#include "framestream.h"
+}
+
+namespace tackywebrtc {
+
+std::mutex g_ops;
+
+Engine* E() {
+    static Engine engine;
+    return &engine;
+}
+
+namespace {
+using namespace webrtc;
+
+// The registry: the tag every event of a pc or preview is addressed by, to
+// the pc. libwebrtc calls back on its own threads, and some callbacks come
+// after the pc closed (a SetLocalDescription that completes with an error,
+// a send's completion), even after its backend was closed while another
+// keeps the engine going; a tag leaves the registry before its pc is torn
+// down, so what comes later finds nothing and is dropped.
+std::mutex g_reg_mu;
+std::map<uint64_t, another_rtc_pc*> g_reg;
+uint64_t g_reg_next = 1;
+
+uint64_t RegAdd(another_rtc_pc* pc) {
+    std::lock_guard<std::mutex> guard(g_reg_mu);
+    pc->tag = g_reg_next++;
+    g_reg[pc->tag] = pc;
+    return pc->tag;
+}
+
+void RegDel(uint64_t tag) {
+    std::lock_guard<std::mutex> guard(g_reg_mu);
+    g_reg.erase(tag);
+}
+
+// The receive cap every new channel's budget takes (RecvBudget::kDefaultCap);
+// another_rtc_test_recv_cap lowers it so a test can reach it on loopback.
+std::atomic<uint64_t> g_recv_cap{RecvBudget::kDefaultCap};
+
+std::unique_ptr<Item> NewItem(another_rtc_event_type type) {
+    return std::make_unique<Item>(type);
+}
+
+void EmitData(uint64_t tag, const uint8_t* data, size_t size,
+              std::shared_ptr<RecvBudget> budget, uint64_t charge) {
+    auto it = NewItem(ANOTHER_RTC_EV_DATA_MESSAGE);
+    const char* bytes = it->Keep(std::string(reinterpret_cast<const char*>(data), size));
+    it->ev.u.data_message.bytes = reinterpret_cast<const uint8_t*>(bytes);
+    it->ev.u.data_message.size = size;
+    it->budget = std::move(budget);
+    it->charge = charge;
+    Emit(tag, std::move(it));
+}
+
+void EmitDataChannel(uint64_t tag, another_rtc_data_state state, const std::string& label) {
+    auto it = NewItem(ANOTHER_RTC_EV_DATA_CHANNEL);
+    it->ev.u.data_channel.state = state;
+    it->ev.u.data_channel.label = it->Keep(label);
+    Emit(tag, std::move(it));
+}
+
+// Keeps the peer connection alive until the callback: another_rtc_close_peer
+// may drop its reference while this is pending.
+class LocalObs : public SetLocalDescriptionObserverInterface {
+ public:
+    LocalObs(uint64_t tag, scoped_refptr<PeerConnectionInterface> conn)
+        : tag_(tag), conn_(std::move(conn)) {}
+    void OnSetLocalDescriptionComplete(RTCError error) override {
+        if (!error.ok()) {
+            EmitError(tag_, "setLocalDescription", error.message(), true);
+            return;
+        }
+        const SessionDescriptionInterface* desc = conn_->local_description();
+        if (desc == nullptr) return;
+        std::string sdp;
+        desc->ToString(&sdp);
+        auto it = NewItem(ANOTHER_RTC_EV_LOCAL_DESCRIPTION);
+        it->ev.u.local_description.sdp = it->Keep(std::move(sdp));
+        it->ev.u.local_description.sdp_type = SdpTypeToString(desc->GetType());
+        Emit(tag_, std::move(it));
+    }
+ private:
+    uint64_t tag_;
+    scoped_refptr<PeerConnectionInterface> conn_;
+};
+
+class RemoteObs : public SetRemoteDescriptionObserverInterface {
+ public:
+    RemoteObs(uint64_t tag, SdpType type) : tag_(tag), type_(type) {}
+    void OnSetRemoteDescriptionComplete(RTCError error) override {
+        ok = error.ok();
+        if (!ok) EmitError(tag_, "setRemoteDescription", error.message(), true,
+                           ANOTHER_RTC_DEVICE_NONE, SdpTypeToString(type_));
+        done.Set();
+    }
+    bool ok = false;
+    Event done;
+ private:
+    uint64_t tag_;
+    SdpType type_;
+};
+
+}  // namespace
+
+// Events
+
+void Emit(uint64_t tag, std::unique_ptr<Item> it) {
+    std::lock_guard<std::mutex> guard(g_reg_mu);
+    auto found = g_reg.find(tag);
+    if (found == g_reg.end()) return;
+    another_rtc_pc* pc = found->second;
+    // One dataLow waiting is as good as several (another_rtc.h: coalesced).
+    if (it->ev.type == ANOTHER_RTC_EV_DATA_LOW && pc->low_queued.exchange(true)) return;
+    it->pc = pc;
+    it->ev.pc = pc->id.c_str();
+    it->ev.peer = pc->preview ? nullptr : pc;
+    it->ev.pc_user = pc->user;
+    arq_push(&pc->b->q, it.release());
+}
+
+void EmitError(uint64_t tag, const char* op, const std::string& reason, bool fatal,
+               another_rtc_device_kind kind, const char* sdp_type) {
+    auto it = NewItem(ANOTHER_RTC_EV_ERROR);
+    it->ev.u.error.op = op;
+    it->ev.u.error.reason = it->Keep(reason);
+    it->ev.u.error.fatal = fatal ? 1 : 0;
+    it->ev.u.error.kind = kind;
+    it->ev.u.error.sdp_type = sdp_type;
+    Emit(tag, std::move(it));
+}
+
+void EmitFallback(uint64_t tag, another_rtc_device_kind kind, const std::string& id,
+                  const std::string& reason) {
+    auto it = NewItem(ANOTHER_RTC_EV_DEVICE_FALLBACK);
+    it->ev.u.device_fallback.kind = kind;
+    it->ev.u.device_fallback.id = it->Keep(id);
+    it->ev.u.device_fallback.reason = it->Keep(reason);
+    Emit(tag, std::move(it));
+}
+
+void EmitVideoChannel(uint64_t tag, const std::string& track, another_rtc_video_direction dir,
+                      const std::string& mid, const char* stream) {
+    auto it = NewItem(ANOTHER_RTC_EV_VIDEO_CHANNEL);
+    it->ev.u.video_channel.track = it->Keep(track);
+    it->ev.u.video_channel.direction = dir;
+    it->ev.u.video_channel.mid = it->Keep(mid);
+    it->ev.u.video_channel.channel.kind = ANOTHER_RTC_CHANNEL_STREAM;
+    it->ev.u.video_channel.channel.name = it->Keep(stream);
+    Emit(tag, std::move(it));
+}
+
+void EmitDataLow(uint64_t tag) { Emit(tag, NewItem(ANOTHER_RTC_EV_DATA_LOW)); }
+
+// One observer per channel. libwebrtc calls it on the signaling thread
+// (OnMessage stays there too: IsOkToCallOnTheNetworkThread is left false);
+// everything here queues through Emit. Each callback first asks whether it
+// is still the peer's current observer: a channel that lost a glare (see
+// SetChannel) can still deliver its close, and one whose registration
+// crossed a replacement must say nothing for it.
+class ChannelObs : public DataChannelObserver {
+ public:
+    ChannelObs(Peer* peer, scoped_refptr<DataChannelInterface> channel)
+        : peer_(peer), channel_(std::move(channel)),
+          budget_(std::make_shared<RecvBudget>(g_recv_cap.load())) {}
+
+    void OnStateChange() override {
+        if (!peer_->IsCurrentObserver(this)) return;
+        DataChannelInterface::DataState s = channel_->state();
+        if (s == DataChannelInterface::kOpen) {
+            EmitDataChannel(peer_->tag(), ANOTHER_RTC_DATA_OPEN, channel_->label());
+            // Once right after open, so a sender waiting for room is released.
+            peer_->data_above = false;
+            EmitDataLow(peer_->tag());
+        } else if (s == DataChannelInterface::kClosed) {
+            EmitDataChannel(peer_->tag(), ANOTHER_RTC_DATA_CLOSED, channel_->label());
+        }
+    }
+
+    // Every message is copied to the backend's queue and counted against the
+    // channel's budget until the host has had it (recv_budget.h says why the
+    // cap closes the channel rather than pausing or dropping). The message
+    // that goes over is not queued: the fatal error follows the ones already
+    // queued, so the host sees an unbroken prefix of the stream and then the
+    // failure, never a hole. The close is posted rather than called from
+    // inside libwebrtc's delivery; what still arrives before it is refused.
+    void OnMessage(const DataBuffer& buffer) override {
+        if (!peer_->IsCurrentObserver(this)) return;
+        const size_t size = buffer.data.size();
+        switch (budget_->Add(size)) {
+            case RecvBudget::Verdict::kQueue:
+                EmitData(peer_->tag(), buffer.data.data(), size, budget_, RecvBudget::Charge(size));
+                return;
+            case RecvBudget::Verdict::kTrip:
+                EmitError(peer_->tag(), "dataChannel",
+                          "receive queue over " + std::to_string(budget_->cap()) +
+                              " bytes: the host is not reading the data channel",
+                          true);
+                E()->signaling->PostTask([c = channel_] { c->Close(); });
+                return;
+            case RecvBudget::Verdict::kRefuse:
+                return;
+        }
+    }
+
+    // Called as sends complete. A drop below the mark after a send that left
+    // the buffer above it is the one dataLow the contract asks for.
+    void OnBufferedAmountChange(uint64_t) override {
+        if (!peer_->IsCurrentObserver(this)) return;
+        if (peer_->data_above.load() && channel_->buffered_amount() < DATA_LOW_MARK &&
+            peer_->data_above.exchange(false)) {
+            EmitDataLow(peer_->tag());
+        }
+    }
+
+ private:
+    Peer* peer_;
+    scoped_refptr<DataChannelInterface> channel_;
+    std::shared_ptr<RecvBudget> budget_;
+};
+
+namespace {
+
+// The glare rule. Both sides may open a channel before the descriptions are
+// exchanged (JINGLE-FT.md §2.5 has only the initiator open one, but nothing
+// stops the other end); each side then holds one of its own and gets the
+// peer's through OnDataChannel, and whatever each keeps, the two must keep
+// the same one. The SCTP stream id is what both see alike -- the DTLS client
+// takes the even ids, the server the odd -- so the lower id wins. An id not
+// yet assigned loses to one that is; a channel already closing or closed
+// never wins (a new transfer's channel replaces the last one's); with
+// nothing to judge by, the newer one wins, as before.
+bool IncomingWins(int incoming_id, int current_id,
+                  DataChannelInterface::DataState current_state) {
+    if (current_state == DataChannelInterface::kClosing ||
+        current_state == DataChannelInterface::kClosed) return true;
+    if (incoming_id < 0) return current_id < 0;
+    if (current_id < 0) return true;
+    return incoming_id < current_id;
+}
+
+}  // namespace
+
+Peer::Peer(uint64_t tag, std::string handle) : tag_(tag), handle_(std::move(handle)) {}
+
+Peer::~Peer() {
+    DropChannel();
+    VideoClosePeer(this);
+}
+
+// Called by the op (OpenDataChannel) and on the signaling thread
+// (OnDataChannel). Every DataChannelInterface call here -- id(), state(),
+// RegisterObserver, UnregisterObserver, Close -- is a proxy that blocks until
+// the signaling thread runs it, and the signaling thread takes channel_mu_ on
+// its way in through OnDataChannel: holding the mutex across any of them was
+// a lock-order inversion (review 2026-09-28 M2, the shape of the rtc binding's
+// 2026-09-25 H1), a hang of the whole client when a peer's channel arrived
+// while ours was being registered. So the mutex covers only the swap, the
+// registration happens with nothing held, and the registrant looks again
+// afterwards: if the other thread replaced it in between, it lost and
+// unregisters itself. The observer is shared so that a loser still mid-
+// registration keeps its own alive until then; the winner never frees it.
+void Peer::SetChannel(scoped_refptr<DataChannelInterface> channel) {
+    const int incoming_id = channel->id();
+    auto obs = std::make_shared<ChannelObs>(this, channel);
+    scoped_refptr<DataChannelInterface> old;
+    std::shared_ptr<ChannelObs> old_obs;
+    bool won = false;
+    for (;;) {
+        scoped_refptr<DataChannelInterface> current = Channel();
+        int current_id = -1;
+        DataChannelInterface::DataState current_state = DataChannelInterface::kConnecting;
+        if (current != nullptr) {
+            current_id = current->id();
+            current_state = current->state();
+        }
+        std::lock_guard<std::mutex> guard(channel_mu_);
+        if (channel_ != current) continue;  // replaced while we asked: judge again
+        if (current != nullptr && !IncomingWins(incoming_id, current_id, current_state)) break;
+        old = std::move(channel_);
+        old_obs = std::move(channel_obs_);
+        channel_ = channel;
+        channel_obs_ = obs;
+        won = true;
+        break;
+    }
+    if (!won) {
+        // The one we hold loses the glare: never registered, closed quietly.
+        channel->Close();
+        return;
+    }
+    // The channel this one replaces is closed quietly (a peer that opened one
+    // of its own after ours, or the last transfer's). Unregister before its
+    // observer may die: the proxy blocks until the signaling thread let go.
+    if (old != nullptr) {
+        old->UnregisterObserver();
+        old->Close();
+    }
+    old_obs.reset();
+    channel->RegisterObserver(obs.get());
+    if (!IsCurrentObserver(obs.get())) {
+        // Replaced while registering (the peer's channel came through
+        // OnDataChannel on the other thread and won): the winner closed this
+        // channel already; the registration must not outlive the observer.
+        channel->UnregisterObserver();
+        channel->Close();
+        return;
+    }
+    // The channel may already be open by the time an observer is registered
+    // (the peer's channel arrives open on some paths); say so once.
+    if (channel->state() == DataChannelInterface::kOpen) {
+        obs->OnStateChange();
+    }
+}
+
+bool Peer::IsCurrentObserver(const ChannelObs* obs) const {
+    std::lock_guard<std::mutex> guard(channel_mu_);
+    return channel_obs_.get() == obs;
+}
+
+scoped_refptr<DataChannelInterface> Peer::Channel() const {
+    std::lock_guard<std::mutex> guard(channel_mu_);
+    return channel_;
+}
+
+void Peer::DropChannel() {
+    scoped_refptr<DataChannelInterface> c;
+    std::shared_ptr<ChannelObs> obs;
+    {
+        std::lock_guard<std::mutex> guard(channel_mu_);
+        c = std::move(channel_);
+        obs = std::move(channel_obs_);
+    }
+    if (c != nullptr) {
+        // Unregister before the observer dies: the proxy blocks until the
+        // signaling thread has let go of it.
+        c->UnregisterObserver();
+        c->Close();
+    }
+}
+
+// The peer's channel (signaling thread). A pc that was not made for data still
+// takes it: the caller decides what to do with the event.
+void Peer::OnDataChannel(scoped_refptr<DataChannelInterface> channel) {
+    SetChannel(std::move(channel));
+}
+
+void Peer::AddRemoteTrack(scoped_refptr<MediaStreamTrackInterface> track) {
+    std::lock_guard<std::mutex> guard(remote_mu_);
+    remote_tracks_[track->id()] = std::move(track);
+}
+
+scoped_refptr<MediaStreamTrackInterface> Peer::FindRemoteTrack(const std::string& id) const {
+    std::lock_guard<std::mutex> guard(remote_mu_);
+    auto it = remote_tracks_.find(id);
+    return it == remote_tracks_.end() ? nullptr : it->second;
+}
+
+std::vector<scoped_refptr<MediaStreamTrackInterface>> Peer::RemoteTracks() const {
+    std::lock_guard<std::mutex> guard(remote_mu_);
+    std::vector<scoped_refptr<MediaStreamTrackInterface>> out;
+    out.reserve(remote_tracks_.size());
+    for (const auto& [id, track] : remote_tracks_) out.push_back(track);
+    return out;
+}
+
+// Peer connection observer. libwebrtc's states are another_rtc.h's value for
+// value (new connecting connected disconnected failed closed; new gathering
+// complete).
+
+void Peer::OnIceGatheringChange(PeerConnectionInterface::IceGatheringState s) {
+    auto it = NewItem(ANOTHER_RTC_EV_GATHERING_STATE);
+    it->ev.u.gathering_state.state = static_cast<another_rtc_gathering_state>(s);
+    Emit(tag_, std::move(it));
+}
+
+void Peer::OnConnectionChange(PeerConnectionInterface::PeerConnectionState s) {
+    auto it = NewItem(ANOTHER_RTC_EV_CONNECTION_STATE);
+    it->ev.u.connection_state.state = static_cast<another_rtc_connection_state>(s);
+    Emit(tag_, std::move(it));
+}
+
+void Peer::OnIceCandidate(const IceCandidate* c) {
+    std::string mid = c->sdp_mid();
+    if (mid.empty()) mid = "0";
+    auto it = NewItem(ANOTHER_RTC_EV_ICE_CANDIDATE);
+    it->ev.u.ice_candidate.candidate = it->Keep(c->ToString());
+    it->ev.u.ice_candidate.mid = it->Keep(mid);
+    Emit(tag_, std::move(it));
+}
+
+// Peer tracks are named by libwebrtc's track id.
+void Peer::OnTrack(scoped_refptr<RtpTransceiverInterface> transceiver) {
+    auto receiver = transceiver->receiver();
+    if (receiver == nullptr || receiver->track() == nullptr) return;
+    auto track = receiver->track();
+    AddRemoteTrack(track);
+    auto it = NewItem(ANOTHER_RTC_EV_TRACK);
+    it->ev.u.track.track = it->Keep(track->id());
+    it->ev.u.track.kind = track->kind() == MediaStreamTrackInterface::kVideoKind
+                              ? ANOTHER_RTC_VIDEO : ANOTHER_RTC_AUDIO;
+    it->ev.u.track.mid = it->Keep(transceiver->mid().value_or(""));
+    Emit(tag_, std::move(it));
+}
+
+namespace {
+
+// ICE servers
+
+int HexValue(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+std::string PercentDecode(const std::string& in) {
+    std::string out;
+    for (size_t i = 0; i < in.size(); i++) {
+        if (in[i] == '%' && i + 2 < in.size() && HexValue(in[i + 1]) >= 0 &&
+            HexValue(in[i + 2]) >= 0) {
+            out.push_back(static_cast<char>(HexValue(in[i + 1]) * 16 + HexValue(in[i + 2])));
+            i += 2;
+        } else {
+            out.push_back(in[i]);
+        }
+    }
+    return out;
+}
+
+// turn:user:pass@host:port, percent-encoded; libwebrtc wants the credentials as fields.
+PeerConnectionInterface::IceServer ParseIceServer(const std::string& url) {
+    PeerConnectionInterface::IceServer server;
+    size_t colon = url.find(':');
+    size_t at = url.rfind('@');
+    if (colon == std::string::npos || at == std::string::npos || at < colon) {
+        server.urls.push_back(url);
+        return server;
+    }
+    std::string userinfo = url.substr(colon + 1, at - colon - 1);
+    size_t split = userinfo.find(':');
+    server.username = PercentDecode(userinfo.substr(0, split));
+    if (split != std::string::npos) server.password = PercentDecode(userinfo.substr(split + 1));
+    server.urls.push_back(url.substr(0, colon + 1) + url.substr(at + 1));
+    return server;
+}
+
+// Audio has no periodic stats in libwebrtc's log, yet its delay is what lip
+// sync holds video back to. Every 10 s, one line per peer for incoming audio,
+// averaged over the interval, and one for the device's playout delay.
+constexpr int kAudioStatsMs = 10000;
+
+struct AudioTotals {
+    double jb_delay = 0, jb_target = 0;
+    uint64_t emitted = 0, samples = 0, concealed = 0, inserted = 0, removed = 0;
+    int32_t lost = 0;
+};
+
+class AudioStatsCb : public RTCStatsCollectorCallback {
+ public:
+    AudioStatsCb(uint64_t tag, std::string handle) : tag_(tag), handle_(std::move(handle)) {}
+
+    // Signaling thread, as is every GetStats callback, so Prev needs no lock.
+    void OnStatsDelivered(const scoped_refptr<const RTCStatsReport>& report) override {
+        for (auto* s : report->GetStatsOfType<RTCInboundRtpStreamStats>()) {
+            if (s->kind.value_or("") != "audio") continue;
+            AudioTotals now;
+            now.jb_delay = s->jitter_buffer_delay.value_or(0);
+            now.jb_target = s->jitter_buffer_target_delay.value_or(0);
+            now.emitted = s->jitter_buffer_emitted_count.value_or(0);
+            now.samples = s->total_samples_received.value_or(0);
+            now.concealed = s->concealed_samples.value_or(0);
+            now.inserted = s->inserted_samples_for_deceleration.value_or(0);
+            now.removed = s->removed_samples_for_acceleration.value_or(0);
+            now.lost = s->packets_lost.value_or(0);
+            AudioTotals& was = Prev()[{tag_, s->ssrc.value_or(0)}];
+            double emitted = double(now.emitted - was.emitted);
+            double samples = double(now.samples - was.samples);
+            RTC_LOG(LS_INFO) << "audio in " << handle_ << " ssrc " << s->ssrc.value_or(0)
+                             << ": jitter buffer " << Ms(now.jb_delay - was.jb_delay, emitted)
+                             << " ms (target " << Ms(now.jb_target - was.jb_target, emitted)
+                             << " ms), jitter " << int(s->jitter.value_or(0) * 1000)
+                             << " ms, lost " << now.lost - was.lost << ", concealed "
+                             << Pct(now.concealed - was.concealed, samples) << "%, stretched "
+                             << Pct(now.inserted - was.inserted, samples) << "%, squeezed "
+                             << Pct(now.removed - was.removed, samples) << "%";
+            was = now;
+        }
+    }
+
+    static void Forget(uint64_t tag) {
+        auto& prev = Prev();
+        prev.erase(prev.lower_bound({tag, 0}), prev.lower_bound({tag + 1, 0}));
+    }
+
+ private:
+    static std::map<std::pair<uint64_t, uint32_t>, AudioTotals>& Prev() {
+        static std::map<std::pair<uint64_t, uint32_t>, AudioTotals> prev;
+        return prev;
+    }
+    static int Ms(double seconds, double n) { return n > 0 ? int(seconds / n * 1000) : 0; }
+    static double Pct(uint64_t part, double whole) {
+        return whole > 0 ? int(part / whole * 1000) / 10.0 : 0;
+    }
+
+    uint64_t tag_;
+    std::string handle_;
+};
+
+// On the signaling thread. g_ops is only tried: an op holding it may be
+// waiting on this very thread (BlockingCall), and a tick skipped is no loss.
+void AudioStatsTick() {
+    Engine* e = E();
+    std::unique_lock<std::mutex> ops(g_ops, std::try_to_lock);
+    if (ops.owns_lock()) {
+        for (another_rtc_backend* b : e->backends) {
+            for (auto& pc : b->pcs) {
+                if (pc->closed || pc->preview) continue;
+                pc->peer->pc()->GetStats(make_ref_counted<AudioStatsCb>(pc->tag, pc->id).get());
+            }
+        }
+        // Posted, not blocking: a device that stalls the worker must not stall us.
+        if (e->live != 0 && e->adm != nullptr) {
+            e->worker->PostTask([adm = e->adm] {
+                uint16_t ms = 0;
+                if (adm->Playing() && adm->PlayoutDelay(&ms) == 0) {
+                    RTC_LOG(LS_INFO) << "audio playout: device delay " << ms << " ms";
+                }
+            });
+        }
+    }
+    e->signaling->PostDelayedTask(AudioStatsTick, TimeDelta::Millis(kAudioStatsMs));
+}
+
+// libwebrtc terminates the device module when its last peer connection goes,
+// and the PulseAudio one cannot be initialised again: its threads quit at once
+// and every start waits out a 10 s timeout. A factory keeps one module for
+// life, so another_rtc_create_peer builds a new pair when the old module is spent.
+bool MakeFactory() {
+    Engine* e = E();
+    PeerConnectionFactoryDependencies deps;
+    deps.network_thread = e->network.get();
+    deps.worker_thread = e->worker.get();
+    deps.signaling_thread = e->signaling.get();
+    deps.env = CreateEnvironment();
+    Environment env = *deps.env;
+    e->adm = e->worker->BlockingCall([&] { return CreateAdm(env); });
+    deps.adm = e->adm;
+    EnableMediaWithDefaults(deps);
+    e->factory = CreateModularPeerConnectionFactory(std::move(deps));
+    return e->factory != nullptr;
+}
+
+// Once every pc is closed.
+void StopEngine() {
+    Engine* e = E();
+    VideoCloseAll();
+    e->factory = nullptr;
+    e->adm = nullptr;
+    e->signaling.reset();
+    e->worker.reset();
+    e->network.reset();
+}
+
+bool StartEngine() {
+    Engine* e = E();
+    e->network = Thread::CreateWithSocketServer();
+    e->worker = Thread::Create();
+    e->signaling = Thread::Create();
+    if (!e->network->Start() || !e->worker->Start() || !e->signaling->Start() || !MakeFactory()) {
+        RTC_LOG(LS_ERROR) << "the webrtc engine did not start";
+        StopEngine();
+        return false;
+    }
+    e->signaling->PostDelayedTask(AudioStatsTick, TimeDelta::Millis(kAudioStatsMs));
+    return true;
+}
+
+// A transceiver from the peer's offer is sent on instead of adding one.
+bool AudioAddTrack(Peer* peer, const std::string& track,
+                   scoped_refptr<RtpTransceiverInterface> transceiver, std::string* err) {
+    Engine* e = E();
+    auto source = e->factory->CreateAudioSource(AudioOptions());
+    // The peer's track already has that id.
+    auto audio = e->factory->CreateAudioTrack(
+        transceiver != nullptr ? "tacky-audio" : track, source.get());
+    if (transceiver != nullptr) {
+        if (!transceiver->sender()->SetTrack(audio.get())) {
+            *err = "audio track could not be set";
+            return false;
+        }
+        transceiver->sender()->SetStreams({"tacky"});
+        RTCError rc = transceiver->SetDirectionWithError(RtpTransceiverDirection::kSendRecv);
+        if (!rc.ok()) {
+            *err = rc.message();
+            return false;
+        }
+    } else {
+        auto sender = peer->pc()->AddTrack(audio, {"tacky"});
+        if (!sender.ok()) {
+            *err = sender.error().message();
+            return false;
+        }
+    }
+    peer->local_tracks[track] = audio;
+    return true;
+}
+
+// AddTrack makes a sendrecv transceiver; another direction is set on it after.
+bool SetDirection(Peer* peer, const std::string& track, another_rtc_direction direction,
+                  std::string* err) {
+    if (direction == ANOTHER_RTC_SENDRECV) return true;
+    static const RtpTransceiverDirection dirs[] = {
+        RtpTransceiverDirection::kSendRecv, RtpTransceiverDirection::kSendOnly,
+        RtpTransceiverDirection::kRecvOnly, RtpTransceiverDirection::kInactive};
+    for (auto& transceiver : peer->pc()->GetTransceivers()) {
+        if (transceiver->sender()->track() != peer->local_tracks[track]) continue;
+        RTCError e = transceiver->SetDirectionWithError(dirs[direction]);
+        if (!e.ok()) *err = e.message();
+        return e.ok();
+    }
+    return true;
+}
+
+// Transceivers from a peer's offer only receive, and a callee adds no tracks.
+// Send on each, as libdatachannel does, keyed by the peer's track id that the
+// track event carries and attach is called with; no video on a pc that has
+// none of ours.
+void SendOnOfferedLines(Peer* peer, bool no_video) {
+    for (auto& transceiver : peer->pc()->GetTransceivers()) {
+        if (transceiver->stopped() || transceiver->sender()->track() != nullptr) continue;
+        auto remote = transceiver->receiver()->track();
+        if (remote == nullptr) continue;
+        bool ok = false;
+        std::string err;
+        if (remote->kind() == MediaStreamTrackInterface::kVideoKind) {
+            if (no_video) continue;
+            ok = VideoAddTrack(peer, remote->id(), transceiver);
+            if (!ok) err = "video track could not be created";
+        } else if (remote->kind() == MediaStreamTrackInterface::kAudioKind) {
+            ok = AudioAddTrack(peer, remote->id(), transceiver, &err);
+        } else {
+            continue;
+        }
+        if (!ok) {
+            EmitError(peer->tag(), "setRemoteDescription",
+                      "no " + remote->kind() + " sent on " +
+                          transceiver->mid().value_or("?") + ": " + err,
+                      false);
+        }
+    }
+}
+
+void MakeLocalDescription(Peer* peer) {
+    peer->pc()->SetLocalDescription(make_ref_counted<LocalObs>(
+        peer->tag(), scoped_refptr<PeerConnectionInterface>(peer->pc())));
+}
+
+// What another_rtc_pc_stats takes from one GetStats: the RTP counters and
+// the selected candidate pair.
+class StatsCb : public RTCStatsCollectorCallback {
+ public:
+    uint64_t sent = 0, received = 0, bytes_sent = 0, bytes_received = 0;
+    std::string local, remote, local_address, remote_address;
+    Event done;
+
+    void OnStatsDelivered(const scoped_refptr<const RTCStatsReport>& report) override {
+        for (auto* s : report->GetStatsOfType<RTCOutboundRtpStreamStats>()) {
+            sent += s->packets_sent.value_or(0);
+            bytes_sent += s->bytes_sent.value_or(0);
+        }
+        for (auto* s : report->GetStatsOfType<RTCInboundRtpStreamStats>()) {
+            received += s->packets_received.value_or(0);
+            bytes_received += s->bytes_received.value_or(0);
+        }
+        for (auto* t : report->GetStatsOfType<RTCTransportStats>()) {
+            auto* pair = report->GetAs<RTCIceCandidatePairStats>(
+                t->selected_candidate_pair_id.value_or(""));
+            if (pair == nullptr) continue;
+            Describe(report->GetAs<RTCLocalIceCandidateStats>(pair->local_candidate_id.value_or("")),
+                     &local, &local_address);
+            Describe(report->GetAs<RTCRemoteIceCandidateStats>(pair->remote_candidate_id.value_or("")),
+                     &remote, &remote_address);
+            break;
+        }
+        done.Set();
+    }
+
+ private:
+    // The candidate in its SDP attribute form, as iceCandidate carries one,
+    // and host:port.
+    static void Describe(const RTCIceCandidateStats* c, std::string* cand, std::string* addr) {
+        if (c == nullptr) return;
+        std::string ip = c->address.value_or(c->ip.value_or(""));
+        std::string port = std::to_string(c->port.value_or(0));
+        *cand = "candidate:" + c->foundation.value_or("0") + " 1 " + c->protocol.value_or("udp") +
+                " " + std::to_string(c->priority.value_or(0)) + " " + ip + " " + port + " typ " +
+                c->candidate_type.value_or("host");
+        *addr = ip + ":" + port;
+    }
+};
+
+another_rtc_signaling_state SignalingOf(PeerConnectionInterface::SignalingState s) {
+    using S = PeerConnectionInterface::SignalingState;
+    switch (s) {
+        case S::kHaveLocalOffer: return ANOTHER_RTC_SIGNALING_HAVE_LOCAL_OFFER;
+        case S::kHaveLocalPrAnswer: return ANOTHER_RTC_SIGNALING_HAVE_LOCAL_PRANSWER;
+        case S::kHaveRemoteOffer: return ANOTHER_RTC_SIGNALING_HAVE_REMOTE_OFFER;
+        case S::kHaveRemotePrAnswer: return ANOTHER_RTC_SIGNALING_HAVE_REMOTE_PRANSWER;
+        case S::kStable:
+        case S::kClosed: break;
+    }
+    return ANOTHER_RTC_SIGNALING_STABLE;
+}
+
+// The queue's dispatch (common.h): deliver each item, none of a closed pc.
+int Dispatch(void* owner, arq_node* list) {
+    auto* b = static_cast<another_rtc_backend*>(owner);
+    int n = 0;
+    while (list != nullptr) {
+        std::unique_ptr<Item> it(static_cast<Item*>(list));
+        list = list->next;
+        another_rtc_pc* pc = it->pc;
+        if (it->ev.type == ANOTHER_RTC_EV_DATA_LOW) pc->low_queued = false;
+        arq_deliver_begin(&b->q);
+        if (!pc->closed) {
+            if (it->ev.type == ANOTHER_RTC_EV_DATA_MESSAGE) {
+                pc->msgs_received++;
+                pc->bytes_received += static_cast<int64_t>(it->ev.u.data_message.size);
+            }
+            b->cfg.on_event(b->cfg.user, &it->ev);
+            n++;
+        }
+        arq_deliver_end(&b->q);
+    }
+    return n;
+}
+
+bool Empty(const char* s) { return s == nullptr || *s == '\0'; }
+
+// A pc or preview of b that has the name now.
+another_rtc_pc* FindLive(another_rtc_backend* b, const char* id) {
+    for (auto& pc : b->pcs) {
+        if (!pc->closed && pc->id == id) return pc.get();
+    }
+    return nullptr;
+}
+
+// Under g_ops (and, but on the delivering thread, the delivery lock).
+void Teardown(another_rtc_pc* pc) {
+    RegDel(pc->tag);
+    pc->closed = true;
+    if (pc->preview) {
+        VideoClosePreview(pc->tag);
+        return;
+    }
+    E()->live--;
+    pc->peer->pc()->Close();
+    pc->peer.reset();
+    E()->signaling->PostTask([tag = pc->tag] { AudioStatsCb::Forget(tag); });
+}
+
+// Close one pc or preview: what another_rtc_close_peer says, for both.
+void Close(another_rtc_pc* pc) {
+    arq* q = &pc->b->q;
+    bool mine = arq_on_dispatcher(q);
+    if (!mine) arq_deliver_begin(q);
+    {
+        std::lock_guard<std::mutex> guard(g_ops);
+        if (!pc->closed) Teardown(pc);
+    }
+    if (!mine) arq_deliver_end(q);
+}
+
+// Every op on a pc: g_ops held, a closed pc refused.
+template <typename F>
+int OnPc(another_rtc_pc* pc, F op) {
+    if (pc == nullptr) return ANOTHER_RTC_E_INVALID;
+    std::lock_guard<std::mutex> guard(g_ops);
+    if (pc->closed) return ANOTHER_RTC_E_CLOSED;
+    return op(pc->peer.get());
+}
+
+uint32_t Capabilities() {
+    return ANOTHER_RTC_CAP_AUDIO_DEVICES | ANOTHER_RTC_CAP_AUDIO_VOLUME | ANOTHER_RTC_CAP_CAMERAS |
+           ANOTHER_RTC_CAP_VIDEO_DEVICE | ANOTHER_RTC_CAP_VIDEO_CHANNEL |
+           ANOTHER_RTC_CAP_SHARED_CAPTURE | ANOTHER_RTC_CAP_PREVIEW | ANOTHER_RTC_CAP_TRICKLE_ICE |
+           ANOTHER_RTC_CAP_DATA_CHANNEL | ANOTHER_RTC_CAP_ICE_RESTART |
+           ANOTHER_RTC_CAP_AUDIO_CALLS | ANOTHER_RTC_CAP_VIDEO_CALLS;
+}
+
+struct DeviceIn {
+    another_rtc_device_kind kind;
+    const std::string& id;
+    const std::string& name;
+    bool is_default;
+    int facing;
+};
+
+// One allocation: the array, then its strings.
+int DevicesOut(const std::vector<DeviceIn>& in, another_rtc_device** out, size_t* count) {
+    size_t bytes = in.size() * sizeof(another_rtc_device) + 1;
+    for (const DeviceIn& d : in) bytes += d.id.size() + d.name.size() + 2;
+    auto* devs = static_cast<another_rtc_device*>(malloc(bytes));
+    if (devs == nullptr) return ANOTHER_RTC_E_NOMEM;
+    char* p = reinterpret_cast<char*>(devs + in.size());
+    auto copy = [&p](const std::string& s) {
+        const char* at = static_cast<char*>(memcpy(p, s.c_str(), s.size() + 1));
+        p += s.size() + 1;
+        return at;
+    };
+    for (size_t i = 0; i < in.size(); i++) {
+        devs[i].kind = in[i].kind;
+        devs[i].id = copy(in[i].id);
+        devs[i].name = copy(in[i].name);
+        devs[i].is_default = in[i].is_default ? 1 : 0;
+        devs[i].facing = in[i].facing;
+    }
+    *out = devs;
+    *count = in.size();
+    return ANOTHER_RTC_OK;
+}
+
+}  // namespace
+}  // namespace tackywebrtc
+
+using namespace tackywebrtc;
+
+Item::~Item() {
+    if (budget != nullptr) budget->Release(charge);
+}
+
+// The ABI. Validation first, so a refusal does nothing and queues nothing.
+
+extern "C" arq* ar_queue(another_rtc_backend* b) { return &b->q; }
+
+int another_rtc_open(const another_rtc_config* config, another_rtc_backend** out) {
+    int rc = ar_open_check(config, out);
+    if (rc != ANOTHER_RTC_OK) return rc;
+    auto b = std::make_unique<another_rtc_backend>();
+    b->cfg = *config;
+    b->frame_dir = config->frame_dir != nullptr ? config->frame_dir : "";
+    b->cfg.frame_dir = b->frame_dir.c_str();
+    std::lock_guard<std::mutex> guard(g_ops);
+    LogOpen(b.get(), config->on_log, config->log_user, config->log_level);
+    Engine* e = E();
+    if (e->backends.empty() && !StartEngine()) {
+        LogClose(b.get());
+        return ANOTHER_RTC_E_FAILURE;
+    }
+    rc = arq_init(&b->q, (config->flags & ANOTHER_RTC_FLAG_EVENT_THREAD) != 0, Dispatch, b.get());
+    if (rc != ANOTHER_RTC_OK) {
+        if (e->backends.empty()) StopEngine();
+        LogClose(b.get());
+        return rc;
+    }
+    // Streams a crashed run left in the frame directory refuse connections:
+    // gone before this backend opens its own.
+    if (!b->frame_dir.empty()) tfs_stream_sweep(b->frame_dir.c_str());
+    e->backends.push_back(b.get());
+    *out = b.release();
+    return ANOTHER_RTC_OK;
+}
+
+int another_rtc_close(another_rtc_backend* b) {
+    if (b == nullptr) return ANOTHER_RTC_OK;
+    int rc = arq_stop(&b->q);
+    if (rc != ANOTHER_RTC_OK) return rc;
+    arq_deliver_begin(&b->q);
+    {
+        std::lock_guard<std::mutex> guard(g_ops);
+        for (auto& pc : b->pcs) {
+            if (!pc->closed) Teardown(pc.get());
+        }
+        LogClose(b);
+        Engine* e = E();
+        e->backends.erase(std::find(e->backends.begin(), e->backends.end(), b));
+        if (e->backends.empty()) StopEngine();
+    }
+    arq_deliver_end(&b->q);
+    // Nothing can queue now: every tag is out of the registry.
+    for (arq_node* n = arq_destroy(&b->q); n != nullptr;) {
+        Item* it = static_cast<Item*>(n);
+        n = n->next;
+        delete it;
+    }
+    delete b;
+    return ANOTHER_RTC_OK;
+}
+
+int another_rtc_set_log_level(another_rtc_backend* b, another_rtc_log_level level) {
+    if (b == nullptr || level < ANOTHER_RTC_LOG_NONE || level > ANOTHER_RTC_LOG_VERBOSE) {
+        return ANOTHER_RTC_E_INVALID;
+    }
+    std::lock_guard<std::mutex> guard(g_ops);
+    LogSetLevel(b, level);
+    return ANOTHER_RTC_OK;
+}
+
+int another_rtc_capabilities(another_rtc_backend* b, uint32_t* flags) {
+    if (b == nullptr || flags == nullptr) return ANOTHER_RTC_E_INVALID;
+    *flags = Capabilities();
+    return ANOTHER_RTC_OK;
+}
+
+int another_rtc_capability(another_rtc_backend* b, another_rtc_cap flag) {
+    if (b == nullptr || another_rtc_capability_name(flag) == nullptr) return ANOTHER_RTC_E_INVALID;
+    return (Capabilities() & flag) != 0 ? 1 : 0;
+}
+
+// H.264 is off in the prebuilt.
+int another_rtc_codecs(another_rtc_backend* b, another_rtc_media_kind kind,
+                       const char* const** names, size_t* count) {
+    static const char* const audio[] = {"opus"};
+    static const char* const video[] = {"vp8", "vp9", "av1"};
+    if (b == nullptr || names == nullptr || count == nullptr ||
+        (kind != ANOTHER_RTC_AUDIO && kind != ANOTHER_RTC_VIDEO)) {
+        return ANOTHER_RTC_E_INVALID;
+    }
+    *names = kind == ANOTHER_RTC_AUDIO ? audio : video;
+    *count = kind == ANOTHER_RTC_AUDIO ? 1 : 3;
+    return ANOTHER_RTC_OK;
+}
+
+// libwebrtc's own defaults; what a Muji conference is announced with. Each
+// session still negotiates its ids on its own.
+int another_rtc_payload_types(another_rtc_backend* b, another_rtc_media_kind kind,
+                              another_rtc_payload_type** out, size_t* count) {
+    static const another_rtc_payload_type audio[] = {{ANOTHER_RTC_AUDIO, 111, "opus", 48000, 2}};
+    static const another_rtc_payload_type video[] = {{ANOTHER_RTC_VIDEO, 96, "VP8", 90000, 0},
+                                                     {ANOTHER_RTC_VIDEO, 98, "VP9", 90000, 0},
+                                                     {ANOTHER_RTC_VIDEO, 35, "AV1", 90000, 0}};
+    if (b == nullptr || out == nullptr || count == nullptr ||
+        (kind != ANOTHER_RTC_AUDIO && kind != ANOTHER_RTC_VIDEO)) {
+        return ANOTHER_RTC_E_INVALID;
+    }
+    // The names are static: the one allocation is the array.
+    const another_rtc_payload_type* from = kind == ANOTHER_RTC_AUDIO ? audio : video;
+    size_t n = kind == ANOTHER_RTC_AUDIO ? 1 : 3;
+    *out = static_cast<another_rtc_payload_type*>(malloc(n * sizeof(**out)));
+    if (*out == nullptr) return ANOTHER_RTC_E_NOMEM;
+    memcpy(*out, from, n * sizeof(**out));
+    *count = n;
+    return ANOTHER_RTC_OK;
+}
+
+int another_rtc_status_get(another_rtc_backend* b, another_rtc_status* out, size_t size) {
+    if (b == nullptr || out == nullptr || size == 0) return ANOTHER_RTC_E_INVALID;
+    another_rtc_status s;
+    memset(&s, 0, sizeof(s));
+    s.abi = ANOTHER_RTC_ABI_VERSION;
+    s.name = "webrtc";
+    s.capabilities = Capabilities();
+    s.event_thread = b->q.thread_on;
+    s.frame_dir = b->frame_dir.c_str();
+    {
+        std::lock_guard<std::mutex> guard(g_ops);
+        for (auto& pc : b->pcs) s.peers += !pc->closed && !pc->preview;
+    }
+    memcpy(out, &s, size < sizeof(s) ? size : sizeof(s));
+    return ANOTHER_RTC_OK;
+}
+
+int another_rtc_create_peer(another_rtc_backend* b, const char* id,
+                            const another_rtc_peer_config* config, another_rtc_pc** out) {
+    static const another_rtc_peer_config defaults{};
+    const another_rtc_peer_config* c = config != nullptr ? config : &defaults;
+    if (out != nullptr) *out = nullptr;
+    if (b == nullptr || Empty(id) || (c->ice_server_count != 0 && c->ice_servers == nullptr) ||
+        c->role < ANOTHER_RTC_ROLE_AUTO || c->role > ANOTHER_RTC_ROLE_ANSWERER ||
+        c->ice_server_count > 64) {
+        return ANOTHER_RTC_E_INVALID;
+    }
+    for (size_t i = 0; i < c->ice_server_count; i++) {
+        if (c->ice_servers[i] == nullptr) return ANOTHER_RTC_E_INVALID;
+    }
+    std::lock_guard<std::mutex> guard(g_ops);
+    if (FindLive(b, id) != nullptr) return ANOTHER_RTC_E_EXISTS;
+    Engine* e = E();
+    // A failed rebuild leaves no factory: made again, whatever the ADM says.
+    if (e->factory == nullptr ||
+        (e->live == 0 && e->adm != nullptr &&
+         !e->worker->BlockingCall([&] { return e->adm->Initialized(); }))) {
+        e->factory = nullptr;
+        e->adm = nullptr;
+        if (!MakeFactory()) return ANOTHER_RTC_E_FAILURE;
+    }
+    auto pc = std::make_unique<another_rtc_pc>();
+    pc->b = b;
+    pc->id = id;
+    pc->user = c->user;
+    pc->role = c->role;
+    pc->data = c->data != 0;
+    pc->no_video = c->disable_video != 0;
+    // libwebrtc has no bind address (another_rtc_peer_config.bind_address):
+    // it gathers on every interface it uses, and ignores loopback.
+    PeerConnectionInterface::RTCConfiguration cfg;
+    cfg.sdp_semantics = SdpSemantics::kUnifiedPlan;
+    for (size_t i = 0; i < c->ice_server_count; i++) {
+        cfg.servers.push_back(ParseIceServer(c->ice_servers[i]));
+    }
+    // Registered before the pc exists, so nothing it says is lost.
+    RegAdd(pc.get());
+    pc->peer = std::make_unique<Peer>(pc->tag, pc->id);
+    auto result = e->factory->CreatePeerConnectionOrError(cfg, PeerConnectionDependencies(pc->peer.get()));
+    if (!result.ok()) {
+        RTC_LOG(LS_ERROR) << "pc " << id << ": " << result.error().message();
+        RegDel(pc->tag);
+        return ANOTHER_RTC_E_FAILURE;
+    }
+    pc->peer->set_pc(result.MoveValue());
+    e->live++;
+    if (out != nullptr) *out = pc.get();
+    b->pcs.push_back(std::move(pc));
+    return ANOTHER_RTC_OK;
+}
+
+another_rtc_pc* another_rtc_peer(another_rtc_backend* b, const char* id) {
+    if (b == nullptr || id == nullptr) return nullptr;
+    std::lock_guard<std::mutex> guard(g_ops);
+    another_rtc_pc* pc = FindLive(b, id);
+    return pc != nullptr && !pc->preview ? pc : nullptr;
+}
+
+const char* another_rtc_peer_id(const another_rtc_pc* pc) {
+    return pc != nullptr ? pc->id.c_str() : nullptr;
+}
+
+int another_rtc_close_peer(another_rtc_pc* pc) {
+    if (pc == nullptr) return ANOTHER_RTC_E_INVALID;
+    Close(pc);
+    return ANOTHER_RTC_OK;
+}
+
+int another_rtc_add_track(another_rtc_pc* pc, const char* track, another_rtc_media_kind kind,
+                          another_rtc_direction direction) {
+    if (Empty(track) || (kind != ANOTHER_RTC_AUDIO && kind != ANOTHER_RTC_VIDEO) ||
+        another_rtc_direction_name(direction) == nullptr) {
+        return ANOTHER_RTC_E_INVALID;
+    }
+    return OnPc(pc, [&](Peer* peer) {
+        if (peer->local_tracks.count(track) != 0) return ANOTHER_RTC_E_EXISTS;
+        if (kind == ANOTHER_RTC_VIDEO && pc->no_video) return ANOTHER_RTC_E_STATE;
+        std::string err;
+        bool ok = kind == ANOTHER_RTC_VIDEO ? VideoAddTrack(peer, track)
+                                            : AudioAddTrack(peer, track, nullptr, &err);
+        if (!ok && err.empty()) err = "video track could not be created";
+        if (ok) ok = SetDirection(peer, track, direction, &err);
+        if (!ok) EmitError(peer->tag(), "addTrack", err, true);
+        return ANOTHER_RTC_OK;
+    });
+}
+
+static bool ValidType(const char* type, bool remote) {
+    if (Empty(type)) return !remote;
+    return strcmp(type, "offer") == 0 || strcmp(type, "answer") == 0 ||
+           (remote && strcmp(type, "pranswer") == 0);
+}
+
+// libwebrtc's implicit SetLocalDescription: offer or answer by its signaling
+// state, which is what `type` would say; `sdp` is not ours to apply.
+int another_rtc_set_local_description(another_rtc_pc* pc, const char* sdp, const char* type) {
+    (void)sdp;
+    if (!ValidType(type, false)) return ANOTHER_RTC_E_INVALID;
+    return OnPc(pc, [&](Peer* peer) {
+        // The offer of a data pc whose channel this side opened is on its way
+        // already (another_rtc_open_data_channel); a second would be a second offer.
+        if (pc->offered && !(type != nullptr && strcmp(type, "answer") == 0)) return ANOTHER_RTC_OK;
+        MakeLocalDescription(peer);
+        return ANOTHER_RTC_OK;
+    });
+}
+
+int another_rtc_set_remote_description(another_rtc_pc* pc, const char* sdp, const char* type) {
+    if (sdp == nullptr || !ValidType(type, true)) return ANOTHER_RTC_E_INVALID;
+    return OnPc(pc, [&](Peer* peer) {
+        SdpType parsed = *SdpTypeFromString(type);
+        SdpParseError err;
+        std::unique_ptr<SessionDescriptionInterface> desc = CreateSessionDescription(parsed, sdp, &err);
+        if (desc == nullptr) {
+            EmitError(peer->tag(), "setRemoteDescription", err.description, true,
+                      ANOTHER_RTC_DEVICE_NONE, SdpTypeToString(parsed));
+            return ANOTHER_RTC_OK;
+        }
+        auto obs = make_ref_counted<RemoteObs>(peer->tag(), parsed);
+        peer->pc()->SetRemoteDescription(std::move(desc), obs);
+        // Before the caller asks for the answer.
+        if (parsed != SdpType::kOffer) return ANOTHER_RTC_OK;
+        if (!obs->done.Wait(TimeDelta::Seconds(5))) {
+            EmitError(peer->tag(), "setRemoteDescription",
+                      "timed out; nothing sent on the offered lines", false);
+            return ANOTHER_RTC_OK;
+        }
+        if (obs->ok) SendOnOfferedLines(peer, pc->no_video);
+        return ANOTHER_RTC_OK;
+    });
+}
+
+// A rejected candidate is not fatal.
+int another_rtc_add_remote_candidate(another_rtc_pc* pc, const char* candidate, const char* mid) {
+    if (Empty(candidate)) return ANOTHER_RTC_E_INVALID;
+    return OnPc(pc, [&](Peer* peer) {
+        SdpParseError err;
+        std::unique_ptr<IceCandidate> parsed(
+            IceCandidate::Create(mid != nullptr ? mid : "", 0, candidate, &err));
+        if (parsed == nullptr) {
+            EmitError(peer->tag(), "addRemoteCandidate", err.description, false);
+            return ANOTHER_RTC_OK;
+        }
+        peer->pc()->AddIceCandidate(std::move(parsed), [tag = peer->tag()](RTCError e) {
+            if (!e.ok()) EmitError(tag, "addRemoteCandidate", e.message(), false);
+        });
+        return ANOTHER_RTC_OK;
+    });
+}
+
+// Data channel (JINGLE-FT.md §2.5). The initiator opens one before its offer;
+// the responder gets the peer's through OnDataChannel. Label `file`, protocol
+// `xmpp-jingle`, ordered and reliable, which is DataChannelInit's default.
+int another_rtc_open_data_channel(another_rtc_pc* pc, const char* label) {
+    return OnPc(pc, [&](Peer* peer) {
+        if (pc->role == ANOTHER_RTC_ROLE_ANSWERER) return ANOTHER_RTC_E_STATE;
+        // One channel; one that closed is replaced (the next transfer's).
+        auto current = peer->Channel();
+        if (current != nullptr && current->state() != DataChannelInterface::kClosed) {
+            return ANOTHER_RTC_OK;
+        }
+        DataChannelInit init;
+        init.ordered = true;
+        init.protocol = "xmpp-jingle";
+        auto result = peer->pc()->CreateDataChannelOrError(Empty(label) ? "file" : label, &init);
+        if (!result.ok()) {
+            EmitError(peer->tag(), "openDataChannel", result.error().message(), true);
+            return ANOTHER_RTC_OK;
+        }
+        peer->SetChannel(result.MoveValue());
+        // libdatachannel offers by itself as a data pc's first channel is
+        // made, and another_rtc.h says so; libwebrtc waits to be asked. A
+        // later channel rides the SCTP association there is.
+        if (pc->data && peer->pc()->local_description() == nullptr &&
+            peer->pc()->signaling_state() == PeerConnectionInterface::kStable) {
+            pc->offered = true;
+            MakeLocalDescription(peer);
+        }
+        return ANOTHER_RTC_OK;
+    });
+}
+
+// One message, binary on the wire. The send is queued to the network thread;
+// a failure comes back as a non-fatal error since the channel itself may
+// still be fine. After the send, the buffer is checked against the low mark:
+// a buffer that has already drained would otherwise never report the drop.
+int another_rtc_send_data(another_rtc_pc* pc, const void* bytes, size_t size) {
+    if ((bytes == nullptr && size != 0) || size > INT32_MAX) return ANOTHER_RTC_E_INVALID;
+    return OnPc(pc, [&](Peer* peer) {
+        scoped_refptr<DataChannelInterface> c = peer->Channel();
+        if (c == nullptr) return ANOTHER_RTC_E_STATE;
+        if (c->state() != DataChannelInterface::kOpen) {
+            EmitError(peer->tag(), "sendData", "data channel is not open", false);
+            return ANOTHER_RTC_OK;
+        }
+        static const uint8_t none = 0;
+        auto* data = bytes != nullptr ? static_cast<const uint8_t*>(bytes) : &none;
+        c->SendAsync(DataBuffer(CopyOnWriteBuffer(data, size), true), [tag = peer->tag()](RTCError e) {
+            if (!e.ok()) EmitError(tag, "sendData", e.message(), false);
+        });
+        pc->msgs_sent++;
+        pc->bytes_sent += static_cast<int64_t>(size);
+        peer->data_above = true;
+        if (c->buffered_amount() < DATA_LOW_MARK && peer->data_above.exchange(false)) {
+            EmitDataLow(peer->tag());
+        }
+        return ANOTHER_RTC_OK;
+    });
+}
+
+int another_rtc_buffered_amount(another_rtc_pc* pc, size_t* out) {
+    if (out == nullptr) return ANOTHER_RTC_E_INVALID;
+    return OnPc(pc, [&](Peer* peer) {
+        scoped_refptr<DataChannelInterface> c = peer->Channel();
+        if (c == nullptr) return ANOTHER_RTC_E_STATE;
+        *out = static_cast<size_t>(c->buffered_amount());
+        return ANOTHER_RTC_OK;
+    });
+}
+
+int another_rtc_close_data(another_rtc_pc* pc) {
+    return OnPc(pc, [&](Peer* peer) {
+        // The observer stays: the close reaches the caller as dataChannel closed.
+        scoped_refptr<DataChannelInterface> c = peer->Channel();
+        if (c != nullptr) c->Close();
+        return ANOTHER_RTC_OK;
+    });
+}
+
+// The device module is the process's and plays every remote audio track by
+// itself: attaching chooses the devices and levels, and checks the track.
+int another_rtc_attach_audio(another_rtc_pc* pc, const char* track,
+                             const another_rtc_audio_options* options) {
+    static const another_rtc_audio_options defaults = ANOTHER_RTC_AUDIO_OPTIONS_INIT;
+    if (Empty(track)) return ANOTHER_RTC_E_INVALID;
+    return OnPc(pc, [&](Peer* peer) {
+        if (pc->audio) return ANOTHER_RTC_OK;
+        if (peer->local_tracks.count(track) == 0 && peer->FindRemoteTrack(track) == nullptr) {
+            EmitError(peer->tag(), "attachAudio", std::string("no such track: ") + track, true);
+            return ANOTHER_RTC_OK;
+        }
+        pc->audio = true;
+        AudioAttach(peer, options != nullptr ? *options : defaults);
+        return ANOTHER_RTC_OK;
+    });
+}
+
+int another_rtc_set_audio_device(another_rtc_pc* pc, another_rtc_device_kind kind, const char* id) {
+    if (kind != ANOTHER_RTC_DEVICE_CAPTURE && kind != ANOTHER_RTC_DEVICE_PLAYBACK) {
+        return ANOTHER_RTC_E_INVALID;
+    }
+    return OnPc(pc, [&](Peer* peer) {
+        if (pc->audio) AudioSetDevice(peer, kind == ANOTHER_RTC_DEVICE_CAPTURE, id != nullptr ? id : "");
+        return ANOTHER_RTC_OK;
+    });
+}
+
+int another_rtc_set_audio_volume(another_rtc_pc* pc, another_rtc_device_kind kind, float volume) {
+    if (kind != ANOTHER_RTC_DEVICE_CAPTURE && kind != ANOTHER_RTC_DEVICE_PLAYBACK) {
+        return ANOTHER_RTC_E_INVALID;
+    }
+    return OnPc(pc, [&](Peer* peer) {
+        if (pc->audio) AudioSetVolume(peer, kind == ANOTHER_RTC_DEVICE_CAPTURE, volume);
+        return ANOTHER_RTC_OK;
+    });
+}
+
+int another_rtc_attach_video_sender(another_rtc_pc* pc, const char* track, const char* device_id) {
+    if (Empty(track)) return ANOTHER_RTC_E_INVALID;
+    return OnPc(pc, [&](Peer* peer) {
+        if (pc->no_video) return ANOTHER_RTC_E_STATE;
+        VideoAttachSender(peer, track, device_id != nullptr ? device_id : "", pc->b->frame_dir);
+        return ANOTHER_RTC_OK;
+    });
+}
+
+int another_rtc_attach_video_receiver(another_rtc_pc* pc, const char* track) {
+    if (Empty(track)) return ANOTHER_RTC_E_INVALID;
+    return OnPc(pc, [&](Peer* peer) {
+        if (pc->no_video) return ANOTHER_RTC_E_STATE;
+        VideoAttachReceiver(peer, track, pc->b->frame_dir);
+        return ANOTHER_RTC_OK;
+    });
+}
+
+int another_rtc_set_video_enabled(another_rtc_pc* pc, int on) {
+    return OnPc(pc, [&](Peer* peer) {
+        VideoSetEnabled(peer, on != 0);
+        return ANOTHER_RTC_OK;
+    });
+}
+
+int another_rtc_set_video_device(another_rtc_pc* pc, const char* id) {
+    return OnPc(pc, [&](Peer* peer) {
+        VideoSetDevice(peer, id != nullptr ? id : "");
+        return ANOTHER_RTC_OK;
+    });
+}
+
+// The camera on its own, held under the preview's name the way a pc holds it.
+// One that will not open has said so (error op openPreview fatal 1) and
+// holds nothing; its name stays taken until another_rtc_close_preview, so the
+// error reaches the caller under it.
+int another_rtc_open_preview(another_rtc_backend* b, const char* name, const char* device_id,
+                             void* user) {
+    if (b == nullptr || Empty(name)) return ANOTHER_RTC_E_INVALID;
+    std::lock_guard<std::mutex> guard(g_ops);
+    if (FindLive(b, name) != nullptr) return ANOTHER_RTC_E_EXISTS;
+    auto pc = std::make_unique<another_rtc_pc>();
+    pc->b = b;
+    pc->id = name;
+    pc->user = user;
+    pc->preview = true;
+    RegAdd(pc.get());
+    VideoOpenPreview(pc->tag, device_id != nullptr ? device_id : "", b->frame_dir);
+    b->pcs.push_back(std::move(pc));
+    return ANOTHER_RTC_OK;
+}
+
+// Twice is harmless.
+int another_rtc_close_preview(another_rtc_backend* b, const char* name) {
+    if (b == nullptr || Empty(name)) return ANOTHER_RTC_E_INVALID;
+    another_rtc_pc* pc;
+    {
+        std::lock_guard<std::mutex> guard(g_ops);
+        pc = FindLive(b, name);
+    }
+    if (pc != nullptr && pc->preview) Close(pc);
+    return ANOTHER_RTC_OK;
+}
+
+// Neither enumeration holds g_ops while it runs: PulseAudio's round trips and
+// the V4L2 scan took seconds on some systems.
+int another_rtc_enumerate_audio_devices(another_rtc_backend* b, another_rtc_device** out,
+                                        size_t* count) {
+    if (b == nullptr || out == nullptr || count == nullptr) return ANOTHER_RTC_E_INVALID;
+    *out = nullptr;
+    *count = 0;
+    webrtc::scoped_refptr<webrtc::AudioDeviceModule> adm;
+    {
+        std::lock_guard<std::mutex> guard(g_ops);
+        adm = E()->adm;
+    }
+    std::vector<AudioDevice> capture = AudioDevices(adm, true);
+    std::vector<AudioDevice> playback = AudioDevices(adm, false);
+    std::vector<DeviceIn> in;
+    for (const AudioDevice& d : capture) in.push_back({ANOTHER_RTC_DEVICE_CAPTURE, d.id, d.name, d.is_default, 0});
+    for (const AudioDevice& d : playback) in.push_back({ANOTHER_RTC_DEVICE_PLAYBACK, d.id, d.name, d.is_default, 0});
+    return DevicesOut(in, out, count);
+}
+
+int another_rtc_enumerate_cameras(another_rtc_backend* b, another_rtc_device** out, size_t* count) {
+    if (b == nullptr || out == nullptr || count == nullptr) return ANOTHER_RTC_E_INVALID;
+    *out = nullptr;
+    *count = 0;
+    std::vector<CameraInfo> cams = VideoEnumerate();
+    std::vector<DeviceIn> in;
+    for (const CameraInfo& c : cams) in.push_back({ANOTHER_RTC_DEVICE_CAMERA, c.id, c.name, false, c.facing});
+    return DevicesOut(in, out, count);
+}
+
+int another_rtc_pc_stats(another_rtc_pc* pc, another_rtc_stats* out, size_t size) {
+    if (out == nullptr || size == 0) return ANOTHER_RTC_E_INVALID;
+    return OnPc(pc, [&](Peer* peer) {
+        another_rtc_stats s;
+        memset(&s, 0, sizeof(s));
+        webrtc::PeerConnectionInterface* conn = peer->pc();
+        s.connection_state = static_cast<another_rtc_connection_state>(conn->peer_connection_state());
+        s.gathering_state = static_cast<another_rtc_gathering_state>(conn->ice_gathering_state());
+        s.signaling_state = SignalingOf(conn->signaling_state());
+        s.rtp_packets_sent = s.rtp_bytes_sent = s.rtp_packets_received = s.rtp_bytes_received = -1;
+        auto cb = webrtc::make_ref_counted<StatsCb>();
+        conn->GetStats(cb.get());
+        // On time or not at all: a late callback writes what would be read.
+        if (cb->done.Wait(webrtc::TimeDelta::Seconds(5))) {
+            snprintf(s.local_candidate, sizeof(s.local_candidate), "%s", cb->local.c_str());
+            snprintf(s.remote_candidate, sizeof(s.remote_candidate), "%s", cb->remote.c_str());
+            snprintf(s.local_address, sizeof(s.local_address), "%s", cb->local_address.c_str());
+            snprintf(s.remote_address, sizeof(s.remote_address), "%s", cb->remote_address.c_str());
+            s.rtp_packets_sent = static_cast<int64_t>(cb->sent);
+            s.rtp_bytes_sent = static_cast<int64_t>(cb->bytes_sent);
+            s.rtp_packets_received = static_cast<int64_t>(cb->received);
+            s.rtp_bytes_received = static_cast<int64_t>(cb->bytes_received);
+        }
+        s.tracks = peer->local_tracks.size() + peer->RemoteTracks().size();
+        // The module's sides run for every call at once; a pc that attached
+        // its audio has them.
+        s.audio_capture = pc->audio && AudioRunning(true);
+        s.audio_playback = pc->audio && AudioRunning(false);
+        bool sending = false, receiving = false;
+        VideoState(peer, &sending, &receiving);
+        s.video_sender = sending;
+        s.video_receiver = receiving;
+        if (auto c = peer->Channel()) {
+            s.data_open = c->state() == webrtc::DataChannelInterface::kOpen;
+            s.buffered_amount = static_cast<size_t>(c->buffered_amount());
+        }
+        s.data_messages_sent = pc->msgs_sent;
+        s.data_bytes_sent = pc->bytes_sent;
+        s.data_messages_received = pc->msgs_received;
+        s.data_bytes_received = pc->bytes_received;
+        memcpy(out, &s, size < sizeof(s) ? size : sizeof(s));
+        return ANOTHER_RTC_OK;
+    });
+}
+
+// Test hooks (test_hooks.h)
+
+int another_rtc_test_drive(another_rtc_pc* pc, const another_rtc_event* ev) {
+    if (pc == nullptr || ev == nullptr) return ANOTHER_RTC_E_INVALID;
+    auto it = std::make_unique<Item>(ev->type);
+    auto& u = it->ev.u;
+    u = ev->u;
+    auto keep = [&it](const char*& s) {
+        if (s != nullptr) s = it->Keep(s);
+    };
+    switch (ev->type) {
+        case ANOTHER_RTC_EV_LOCAL_DESCRIPTION:
+            keep(u.local_description.sdp);
+            keep(u.local_description.sdp_type);
+            break;
+        case ANOTHER_RTC_EV_ICE_CANDIDATE:
+            keep(u.ice_candidate.candidate);
+            keep(u.ice_candidate.mid);
+            break;
+        case ANOTHER_RTC_EV_GATHERING_STATE:
+        case ANOTHER_RTC_EV_CONNECTION_STATE:
+        case ANOTHER_RTC_EV_DATA_LOW:
+            break;
+        case ANOTHER_RTC_EV_TRACK:
+            keep(u.track.track);
+            keep(u.track.mid);
+            break;
+        case ANOTHER_RTC_EV_VIDEO_CHANNEL:
+            keep(u.video_channel.track);
+            keep(u.video_channel.mid);
+            keep(u.video_channel.channel.name);
+            keep(u.video_channel.channel.id);
+            break;
+        case ANOTHER_RTC_EV_DEVICE_FALLBACK:
+            keep(u.device_fallback.id);
+            keep(u.device_fallback.reason);
+            break;
+        case ANOTHER_RTC_EV_ERROR:
+            keep(u.error.op);
+            keep(u.error.reason);
+            keep(u.error.sdp_type);
+            break;
+        case ANOTHER_RTC_EV_DATA_CHANNEL:
+            keep(u.data_channel.label);
+            break;
+        case ANOTHER_RTC_EV_DATA_MESSAGE:
+            u.data_message.bytes = reinterpret_cast<const uint8_t*>(it->Keep(
+                std::string(reinterpret_cast<const char*>(ev->u.data_message.bytes),
+                            ev->u.data_message.bytes != nullptr ? ev->u.data_message.size : 0)));
+            break;
+        case ANOTHER_RTC_EV_DEVICE_LOST:
+            keep(u.device_lost.id);
+            keep(u.device_lost.reason);
+            break;
+        default:
+            return ANOTHER_RTC_E_INVALID;
+    }
+    std::lock_guard<std::mutex> guard(g_ops);
+    if (pc->closed) return ANOTHER_RTC_E_CLOSED;
+    Emit(pc->tag, std::move(it));
+    return ANOTHER_RTC_OK;
+}
+
+int64_t another_rtc_test_recv_cap(int64_t cap) {
+    if (cap >= 0) g_recv_cap = cap > 0 ? static_cast<uint64_t>(cap) : RecvBudget::kDefaultCap;
+    return static_cast<int64_t>(g_recv_cap.load());
+}
+
+void another_rtc_test_camera(another_rtc_test_camera_state* out) {
+    std::lock_guard<std::mutex> guard(g_ops);
+    VideoCameraState(&out->open, &out->opens, &out->users, &out->preview_frames);
+}
+
+int another_rtc_test_streams(another_rtc_pc* pc, uint64_t* preview, uint64_t* incoming) {
+    if (preview == nullptr || incoming == nullptr) return ANOTHER_RTC_E_INVALID;
+    return OnPc(pc, [&](Peer* peer) {
+        VideoStreamCounts(peer, preview, incoming);
+        return ANOTHER_RTC_OK;
+    });
+}

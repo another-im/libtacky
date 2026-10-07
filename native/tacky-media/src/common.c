@@ -1,0 +1,352 @@
+/* common.c -- the backend-neutral part of another_rtc.h, linked by both
+ * implementations (common.h says what and why): the names, the config
+ * check, and the event queue with its poll descriptor and event thread. */
+
+#define _GNU_SOURCE
+#include "common.h"
+
+#include <errno.h>
+#include <stdatomic.h>
+#include <stdlib.h>
+#include <time.h>
+#ifndef _WIN32
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+
+#ifdef ANOTHER_RTC_TESTING
+ANOTHER_RTC_API _Atomic int another_rtc_test_alloc_fail;
+ANOTHER_RTC_API _Atomic unsigned another_rtc_test_faults;
+#endif
+
+/* ------------------------------------------------------------------ */
+/* Names                                                                */
+/* ------------------------------------------------------------------ */
+
+#define NAME(arr, v) (((unsigned)(v) < sizeof(arr) / sizeof(arr[0])) ? arr[(unsigned)(v)] : NULL)
+
+uint32_t another_rtc_abi_version(void) { return ANOTHER_RTC_ABI_VERSION; }
+
+const char *another_rtc_strerror(int status)
+{
+    static const char *const s[] = {
+        "ok", "invalid argument", "closed", "not supported by this backend",
+        "out of memory", "already exists", "not now", "ABI version mismatch",
+        "the engine refused"
+    };
+    return (status <= 0 && -status < (int)(sizeof(s) / sizeof(s[0]))) ? s[-status] : "unknown status";
+}
+
+const char *another_rtc_media_kind_name(another_rtc_media_kind k)
+{
+    static const char *const n[] = { NULL, "audio", "video" };
+    return NAME(n, k);
+}
+const char *another_rtc_direction_name(another_rtc_direction d)
+{
+    static const char *const n[] = { "sendrecv", "sendonly", "recvonly", "inactive" };
+    return NAME(n, d);
+}
+const char *another_rtc_device_kind_name(another_rtc_device_kind k)
+{
+    static const char *const n[] = { NULL, "capture", "playback", "camera" };
+    return NAME(n, k);
+}
+const char *another_rtc_connection_state_name(another_rtc_connection_state s)
+{
+    static const char *const n[] = { "new", "connecting", "connected", "disconnected", "failed", "closed" };
+    return NAME(n, s);
+}
+const char *another_rtc_gathering_state_name(another_rtc_gathering_state s)
+{
+    static const char *const n[] = { "new", "inprogress", "complete" };
+    return NAME(n, s);
+}
+const char *another_rtc_signaling_state_name(another_rtc_signaling_state s)
+{
+    static const char *const n[] = { "stable", "have-local-offer", "have-remote-offer",
+                                     "have-local-pranswer", "have-remote-pranswer" };
+    return NAME(n, s);
+}
+const char *another_rtc_video_direction_name(another_rtc_video_direction d)
+{
+    static const char *const n[] = { NULL, "incoming", "preview" };
+    return NAME(n, d);
+}
+const char *another_rtc_channel_kind_name(another_rtc_channel_kind k)
+{
+    static const char *const n[] = { NULL, "stream", "host" };
+    return NAME(n, k);
+}
+const char *another_rtc_data_state_name(another_rtc_data_state s)
+{
+    static const char *const n[] = { NULL, "open", "closed" };
+    return NAME(n, s);
+}
+const char *another_rtc_event_type_name(another_rtc_event_type t)
+{
+    static const char *const n[] = { NULL, "localDescription", "iceCandidate", "gatheringState",
+        "connectionState", "track", "videoChannel", "deviceFallback", "error",
+        "dataChannel", "dataMessage", "dataLow", "deviceLost" };
+    return NAME(n, t);
+}
+const char *another_rtc_capability_name(another_rtc_cap flag)
+{
+    static const char *const n[ANOTHER_RTC_CAP_COUNT] = { "audioDevices", "audioVolume", "cameras",
+        "videoDevice", "videoChannel", "autoAnswer", "sdpSanitize", "trickleIce",
+        "sharedCapture", "dataChannel", "audioCalls", "videoCalls", "iceRestart", "preview",
+        "dataBackpressure" };
+    unsigned f = (unsigned)flag;
+    if (f == 0 || (f & (f - 1)) != 0) return NULL;
+    for (int i = 0; i < ANOTHER_RTC_CAP_COUNT; i++)
+        if (f == 1u << i) return n[i];
+    return NULL;
+}
+
+void another_rtc_free(void *p) { free(p); }
+
+int ar_open_check(const another_rtc_config *config, another_rtc_backend **out)
+{
+    if (out) *out = NULL;
+    if (!config || !out || !config->on_event) return ANOTHER_RTC_E_INVALID;
+    if ((config->abi >> 16) != ANOTHER_RTC_ABI_MAJOR || (config->abi & 0xffffu) > ANOTHER_RTC_ABI_MINOR)
+        return ANOTHER_RTC_E_VERSION;
+    if (config->flags & ~(ANOTHER_RTC_FLAG_EVENT_THREAD | ANOTHER_RTC_FLAG_SANITIZE_SDP)) return ANOTHER_RTC_E_INVALID;
+    return ANOTHER_RTC_OK;
+}
+
+/* ------------------------------------------------------------------ */
+/* The queue                                                            */
+/* ------------------------------------------------------------------ */
+
+static void wake_fd(arq *q)
+{
+#ifndef _WIN32
+    if (q->pipe_w >= 0) {
+        char c = 1;
+        ssize_t r = write(q->pipe_w, &c, 1);
+        (void)r;   /* full: it is readable already */
+    }
+#else
+    (void)q;
+#endif
+}
+
+static void drain_fd(arq *q)
+{
+#ifndef _WIN32
+    char buf[64];
+    if (q->pipe_r >= 0)
+        while (read(q->pipe_r, buf, sizeof(buf)) > 0) {}
+#else
+    (void)q;
+#endif
+}
+
+void arq_push(arq *q, arq_node *n)
+{
+    pthread_mutex_lock(&q->lock);
+    n->seq = ++q->seq;
+    n->next = NULL;
+    if (q->tail) q->tail->next = n; else q->head = n;
+    q->tail = n;
+    if (n == q->head) wake_fd(q);
+    pthread_cond_signal(&q->cond);
+    pthread_mutex_unlock(&q->lock);
+}
+
+uint64_t arq_mark(arq *q)
+{
+    pthread_mutex_lock(&q->lock);
+    uint64_t s = q->seq;
+    pthread_mutex_unlock(&q->lock);
+    return s;
+}
+
+void arq_insert(arq *q, uint64_t mark, arq_node *list)
+{
+    if (!list) return;
+    arq_node *last = list;
+    while (last->next) last = last->next;
+    pthread_mutex_lock(&q->lock);
+    arq_node **at = &q->head;
+    arq_node *prev = NULL;
+    while (*at && (*at)->seq <= mark) { prev = *at; at = &(*at)->next; }
+    for (arq_node *i = list; i; i = i->next) i->seq = mark;
+    last->next = *at;
+    if (!*at) q->tail = last;
+    *at = list;
+    if (!prev) wake_fd(q);
+    pthread_cond_signal(&q->cond);
+    pthread_mutex_unlock(&q->lock);
+}
+
+/* Wait on the queue until `dl`, a CLOCK_MONOTONIC time. */
+static int wait_until(arq *q, const struct timespec *dl)
+{
+#ifdef __APPLE__
+    /* macOS has no pthread_condattr_setclock: its relative wait takes the
+     * time left, measured on the same monotonic clock. */
+    struct timespec now, left;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    left.tv_sec = dl->tv_sec - now.tv_sec;
+    left.tv_nsec = dl->tv_nsec - now.tv_nsec;
+    if (left.tv_nsec < 0) { left.tv_sec--; left.tv_nsec += 1000000000L; }
+    if (left.tv_sec < 0) return ETIMEDOUT;
+    return pthread_cond_timedwait_relative_np(&q->cond, &q->lock, &left);
+#else
+    return pthread_cond_timedwait(&q->cond, &q->lock, dl);
+#endif
+}
+
+/* Take what is queued, waiting up to timeout_ms (< 0: for ever) for it. */
+static arq_node *take(arq *q, int timeout_ms)
+{
+    pthread_mutex_lock(&q->lock);
+    if (timeout_ms < 0) {
+        while (!q->head && !q->wake && !q->stop) pthread_cond_wait(&q->cond, &q->lock);
+    } else if (timeout_ms > 0) {
+        struct timespec dl;
+        clock_gettime(CLOCK_MONOTONIC, &dl);
+        dl.tv_sec += timeout_ms / 1000;
+        dl.tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
+        if (dl.tv_nsec >= 1000000000L) { dl.tv_sec++; dl.tv_nsec -= 1000000000L; }
+        while (!q->head && !q->wake)
+            if (wait_until(q, &dl) == ETIMEDOUT) break;
+    }
+    arq_node *list = q->head;
+    q->head = q->tail = NULL;
+    q->wake = 0;
+    drain_fd(q);
+    pthread_mutex_unlock(&q->lock);
+    return list;
+}
+
+static void *event_thread(void *arg)
+{
+    arq *q = arg;
+    for (;;) {
+        q->dispatch(q->owner, take(q, -1));
+        pthread_mutex_lock(&q->lock);
+        int stop = q->stop;
+        pthread_mutex_unlock(&q->lock);
+        if (stop) return NULL;
+    }
+}
+
+static void destroy_locks(arq *q)
+{
+    pthread_mutex_destroy(&q->lock);
+    pthread_mutex_destroy(&q->deliver);
+    pthread_cond_destroy(&q->cond);
+}
+
+int arq_init(arq *q, int event_thread_on, arq_dispatch_fn dispatch, void *owner)
+{
+    q->dispatch = dispatch;
+    q->owner = owner;
+    q->pipe_r = q->pipe_w = -1;
+    pthread_mutex_init(&q->lock, NULL);
+    pthread_mutex_init(&q->deliver, NULL);
+    /* The poll timeout is a duration: the wall clock may jump. */
+    pthread_condattr_t ca;
+    pthread_condattr_init(&ca);
+#ifndef __APPLE__
+    pthread_condattr_setclock(&ca, CLOCK_MONOTONIC);
+#endif
+    pthread_cond_init(&q->cond, &ca);
+    pthread_condattr_destroy(&ca);
+#ifndef _WIN32
+    if (!event_thread_on) {
+        int fds[2];
+        if (FAULT(F_PIPE) || pipe(fds) != 0) { destroy_locks(q); return ANOTHER_RTC_E_FAILURE; }
+        for (int i = 0; i < 2; i++) {
+            fcntl(fds[i], F_SETFL, fcntl(fds[i], F_GETFL) | O_NONBLOCK);
+            fcntl(fds[i], F_SETFD, FD_CLOEXEC);
+        }
+        q->pipe_r = fds[0];
+        q->pipe_w = fds[1];
+    }
+#endif
+    if (event_thread_on) {
+        if (FAULT(F_THREAD) || pthread_create(&q->thread, NULL, event_thread, q) != 0) {
+            destroy_locks(q);
+            return ANOTHER_RTC_E_FAILURE;
+        }
+        q->thread_on = 1;
+    }
+    return ANOTHER_RTC_OK;
+}
+
+int arq_stop(arq *q)
+{
+    if (arq_on_dispatcher(q) || atomic_load(&q->polling)) return ANOTHER_RTC_E_STATE;
+    if (q->thread_on) {
+        pthread_mutex_lock(&q->lock);
+        q->stop = 1;
+        pthread_cond_signal(&q->cond);
+        pthread_mutex_unlock(&q->lock);
+        pthread_join(q->thread, NULL);
+    }
+    return ANOTHER_RTC_OK;
+}
+
+arq_node *arq_destroy(arq *q)
+{
+#ifndef _WIN32
+    if (q->pipe_r >= 0) close(q->pipe_r);
+    if (q->pipe_w >= 0) close(q->pipe_w);
+#endif
+    destroy_locks(q);
+    return q->head;
+}
+
+void arq_deliver_begin(arq *q)
+{
+    pthread_mutex_lock(&q->deliver);
+    q->dispatcher = pthread_self();
+    atomic_store(&q->dispatching, 1);
+}
+
+void arq_deliver_end(arq *q)
+{
+    atomic_store(&q->dispatching, 0);
+    pthread_mutex_unlock(&q->deliver);
+}
+
+int arq_on_dispatcher(arq *q)
+{
+    return atomic_load(&q->dispatching) && pthread_equal(q->dispatcher, pthread_self());
+}
+
+/* ------------------------------------------------------------------ */
+/* Polling                                                              */
+/* ------------------------------------------------------------------ */
+
+int another_rtc_poll(another_rtc_backend *b, int timeout_ms)
+{
+    if (!b) return ANOTHER_RTC_E_INVALID;
+    arq *q = ar_queue(b);
+    if (q->thread_on || arq_on_dispatcher(q)) return ANOTHER_RTC_E_STATE;
+    if (atomic_exchange(&q->polling, 1)) return ANOTHER_RTC_E_STATE;
+    int n = q->dispatch(q->owner, take(q, timeout_ms));
+    atomic_store(&q->polling, 0);
+    return n;
+}
+
+int another_rtc_poll_fd(another_rtc_backend *b)
+{
+    return b ? ar_queue(b)->pipe_r : -1;
+}
+
+int another_rtc_wakeup(another_rtc_backend *b)
+{
+    if (!b) return ANOTHER_RTC_E_INVALID;
+    arq *q = ar_queue(b);
+    pthread_mutex_lock(&q->lock);
+    q->wake = 1;
+    wake_fd(q);
+    pthread_cond_signal(&q->cond);
+    pthread_mutex_unlock(&q->lock);
+    return ANOTHER_RTC_OK;
+}
