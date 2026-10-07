@@ -211,6 +211,13 @@ snit::type tacky_account {
     # Per account: {source host sha256 reason} of the last report emitted,
     # so the session's retries do not ask again (see the header).
     variable LastCert -array {}
+    # Reports remembered per account. An HTTPS transfer reaches whatever host
+    # a peer's url names, so each distinct failing host and fingerprint would
+    # otherwise add one for the life of the process (the audit of 2026-10-08,
+    # N17); 64 is far past the hosts one account dials in earnest (its
+    # server, its upload and proxy services), and the oldest forgotten is at
+    # worst asked about once more.
+    typevariable LAST_CERT_MAX 64
 
     constructor args {
         $self configurelist $args
@@ -280,6 +287,7 @@ snit::type tacky_account {
                 }
             }
         }
+        $self ValidateFields $fields
         set exists [$self exists -acc $jid]
 
         if {$exists && [dict exists $fields -fast_token]} {
@@ -305,12 +313,17 @@ snit::type tacky_account {
             $self AdoptHeld $jid
         }
 
-        if {[dict size $fields] > 0} {
-            $self set -acc $jid {*}$fields
-        }
-
-        if {!$exists} {
-            $options(-owner) emit account <Added> -acc $jid
+        # A row made is announced, even when what follows fails (an enable
+        # whose connect throws): the account is there, and a retry would
+        # find it and announce nothing.
+        try {
+            if {[dict size $fields] > 0} {
+                $self set -acc $jid {*}$fields
+            }
+        } finally {
+            if {!$exists} {
+                $options(-owner) emit account <Added> -acc $jid
+            }
         }
     }
 
@@ -397,18 +410,39 @@ snit::type tacky_account {
         }
     }
 
-    method set {args} {
-        set jid [dict get $args -acc]
-        $self Require $jid
-        set id [$self Id $jid]
-
-        set changes {}
-        dict for {key value} $args {
+    # The fields of a `set` (or an `add`), refused before anything is
+    # written: an unknown column, and the endpoint columns checked at the one
+    # door they come in by -- the storage stores what it is given, and a
+    # port of "abc" would otherwise surface as a failed connect with nothing
+    # to say why. `add` asks before it makes the row, so a refusal leaves no
+    # half-made account (the audit of 2026-10-08, S20).
+    method ValidateFields {fields} {
+        dict for {key value} $fields {
             if {$key eq "-acc" || $key in $transport_opts} continue
             set field [string range $key 1 end]
             if {$field ni $valid_columns} {
                 error "Invalid field: $field"
             }
+            if {$field eq "port" && $value ne "" &&
+                    (![string is integer -strict $value] || $value < 1 || $value > 65535)} {
+                error "Invalid port: $value"
+            }
+            if {$field eq "tls" && $value ni {"" starttls direct}} {
+                error "Invalid tls: $value (starttls or direct)"
+            }
+        }
+    }
+
+    method set {args} {
+        set jid [dict get $args -acc]
+        $self Require $jid
+        set id [$self Id $jid]
+        $self ValidateFields $args
+
+        set changes {}
+        dict for {key value} $args {
+            if {$key eq "-acc" || $key in $transport_opts} continue
+            set field [string range $key 1 end]
             # username/domain are derived from the JID. Accepting them keeps
             # the caller's contract; storing them would let them drift.
             if {$field in $derived_columns} continue
@@ -417,17 +451,6 @@ snit::type tacky_account {
                 # disconnect -- so they stay the only way through.
                 if {$value} { $self enable -acc $jid } else { $self disable -acc $jid }
             } else {
-                # The endpoint columns are checked here, at the one door they
-                # come in by: the storage stores what it is given, and a
-                # port of "abc" would otherwise surface as a failed connect
-                # with nothing to say why.
-                if {$field eq "port" && $value ne "" &&
-                        (![string is integer -strict $value] || $value < 1 || $value > 65535)} {
-                    error "Invalid port: $value"
-                }
-                if {$field eq "tls" && $value ni {"" starttls direct}} {
-                    error "Invalid tls: $value (starttls or direct)"
-                }
                 lappend changes -$field $value
             }
         }
@@ -1641,6 +1664,9 @@ snit::type tacky_account {
         set key [::tacky_cert::key $source $report]
         if {[info exists LastCert($jid)] && $key in $LastCert($jid)} return
         lappend LastCert($jid) $key
+        if {[llength $LastCert($jid)] > $LAST_CERT_MAX} {
+            set LastCert($jid) [lrange $LastCert($jid) end-[expr {$LAST_CERT_MAX - 1}] end]
+        }
         $options(-owner) emit account <CertificateUntrusted> -acc $jid \
             {*}[::tacky_cert::judge [$self CertRecords $jid] $source $report -acc $jid]
     }

@@ -92,6 +92,17 @@ snit::type tacky_presence {
     # Cap on resources tracked per bare JID; new ones past it are dropped.
     typevariable MaxResources 50
 
+    # Bare JIDs tracked that nothing vouches for (not our own, not in the
+    # roster, not a room muc knows): anyone can address a directed presence
+    # to us, and each JID was a Presence entry and a <Changed> for the life
+    # of the session (the audit of 2026-10-08, S26). Past MaxStrangers a new
+    # one is not tracked; one already tracked goes on as before, and one
+    # leaves the count when it goes unavailable. 256 leaves room for the
+    # strangers a session meets in earnest (a call's peer that sent its
+    # presence before it was added); a roster of any size is not counted.
+    variable Strangers -array {}
+    typevariable MaxStrangers 256
+
     # The shows RFC 6121 §4.7.2.1 allows, `available` standing for none.
     typevariable Shows {available chat away xa dnd}
 
@@ -147,6 +158,7 @@ snit::type tacky_presence {
 
     method OnDisconnect {args} {
         array unset Presence *
+        array unset Strangers *
         $self DropPending
         $client emit presence <Changed> -action clear
     }
@@ -456,6 +468,15 @@ snit::type tacky_presence {
         info exists Presence($bareJid)
     }
 
+    # Our own bare JID, a roster item of any subscription, or a room the
+    # muc module knows.
+    method Vouched {bare} {
+        if {$bare eq [jid norm [jid bare [$client cget -jid]]]} { return 1 }
+        if {![catch {$client roster subscription -jid $bare} sub] && $sub ne ""} { return 1 }
+        if {![catch {$client muc IsKnown $bare} known] && $known} { return 1 }
+        return 0
+    }
+
     method OnPresence {stanza} {
         set from [xsearch $stanza -get @from]
         if {$from eq ""} return
@@ -484,11 +505,13 @@ snit::type tacky_presence {
                     dict unset d $resource
                     if {[dict size $d] == 0} {
                         unset Presence($bare)
+                        unset -nocomplain Strangers($bare)
                     } else {
                         set Presence($bare) $d
                     }
                 } else {
                     unset Presence($bare)
+                    unset -nocomplain Strangers($bare)
                 }
             }
         } else {
@@ -528,6 +551,13 @@ snit::type tacky_presence {
                 caps_ver [xsearch $stanza c -ns $capsNs -get @ver]]
 
             if {![info exists Presence($bare)]} {
+                if {![$self Vouched $bare]} {
+                    if {[array size Strangers] >= $MaxStrangers} {
+                        jlog debug "presence: $MaxStrangers strangers tracked; not tracking $bare"
+                        return
+                    }
+                    set Strangers($bare) 1
+                }
                 set Presence($bare) [dict create $resource $info]
             } else {
                 if {![dict exists $Presence($bare) $resource]

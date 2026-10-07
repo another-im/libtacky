@@ -115,6 +115,13 @@ snit::type tacky_jinglefile {
     typevariable MAX_PENDING_CANDIDATES 64
     # Kept for asking again and resuming (Request, MaybeKeepPartial).
     typevariable SENT_MAX     64
+    # Offers received, kept so their file can be asked for again (Request).
+    # Each peer's offer added one and only a successful receive removed it,
+    # so declined, expired and failed ones stayed for ever, after their rows
+    # too (the audit of 2026-10-08, S30). The oldest rows' go first past
+    # this; an offer that old is asked for again by an upload, not a
+    # request. 128 is twice the sent side's, since a declined one is kept.
+    typevariable OFFER_MAX    128
     typevariable PARTIALS_MAX 8
     typevariable SCTP_PORT 5000
 
@@ -964,7 +971,8 @@ snit::type tacky_jinglefile {
         if {[hash_check $hashes ""] eq "unknown"} return
         $self StatePut p2p_offer "[dict get $s chat]|[dict get $s row_ts]" \
             [dict create peer [dict get $s peer] name [dict get $s name] size [dict get $s size] \
-                mime [dict get $s mime] hashes $hashes]
+                mime [dict get $s mime] hashes $hashes ts [dict get $s row_ts]]
+        $self StateTrim p2p_offer $OFFER_MAX
     }
 
     # A plain file we sent, for a request from its receiver (HandleRequest).
@@ -1064,8 +1072,14 @@ snit::type tacky_jinglefile {
         set all [$self StateList $module]
         if {[dict size $all] <= $max} return
         set aged {}
-        dict for {k v} $all { lappend aged [list [dict getdef $v ts 0] $k] }
-        foreach e [lrange [lsort -index 0 $aged] 0 end-$max] {
+        dict for {k v} $all {
+            set ts [dict getdef $v ts 0]
+            if {![string is entier -strict $ts]} { set ts 0 }
+            lappend aged [list $ts $k]
+        }
+        # By number: a row timestamp is microseconds, and a seeded or old
+        # entry's ts may be shorter (or 0), which sorts wrongly as a string.
+        foreach e [lrange [lsort -integer -index 0 $aged] 0 end-$max] {
             $self StateDrop $module [lindex $e 1]
         }
     }

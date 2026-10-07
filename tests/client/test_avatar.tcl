@@ -337,6 +337,55 @@ test avatar-vcard-presence-not-ready-keeps-vcard {an update element with no <pho
         list [avatar_row room@muc.example.com/nick] $::avatar_updates
     } -result {{vc 64 vcard} {}}
 
+# S25 (the audit of 2026-10-08): occupant avatar state is pruned. The parked
+# hashes are capped (oldest out first), an occupant's goes when it leaves or
+# changes nick, and leaving a room drops its occupants' metadata and the
+# bytes nobody else names.
+proc avatar_pending {} {
+    set var [lindex [c avatar info vars PendingVCardHash] 0]
+    dict keys [set $var]
+}
+
+test avatar-parked-vcard-hashes-are-capped {past MaxPendingVCard the oldest parked hash goes} \
+    {*}$avatar_common \
+    -body {
+        set saved $::tacky_avatar::MaxPendingVCard
+        set ::tacky_avatar::MaxPendingVCard 3
+        try {
+            for {set i 0} {$i < 5} {incr i} {
+                c avatar OnVCardPresence room@muc.example.com/n$i \
+                    [vcard_presence room@muc.example.com/n$i h$i]
+            }
+            avatar_pending
+        } finally {
+            set ::tacky_avatar::MaxPendingVCard $saved
+        }
+    } -result {room@muc.example.com/n2 room@muc.example.com/n3 room@muc.example.com/n4}
+
+test avatar-parked-vcard-hash-goes-with-the-occupant {an occupant leaving or changing nick takes its parked hash with it} \
+    {*}$avatar_common \
+    -body {
+        foreach n {a b c} {
+            c avatar OnVCardPresence room@muc.example.com/$n [vcard_presence room@muc.example.com/$n h$n]
+        }
+        c bus publish muc:<Unavailable> -jid room@muc.example.com -nick a -reason "" -codes {} -occupant {}
+        c bus publish muc:<NickChanged> -jid room@muc.example.com -oldNick b -newNick bb -self 0
+        avatar_pending
+    } -result {room@muc.example.com/c}
+
+test avatar-leaving-a-room-drops-its-occupants-metadata {leaving a room drops its occupants' rows, and the bytes only they named} \
+    {*}$avatar_common \
+    -body {
+        avatar_seed alice@example.com shared -source pubsub
+        avatar_seed room@muc.example.com/a shared -source vcard
+        avatar_seed room@muc.example.com/b own -source vcard
+        avatar_seed room@muc.example.com own2 -source vcard
+        c bus publish muc:<Left> -jid room@muc.example.com -nick me -involuntary 0 -codes {}
+        list [avatar_row room@muc.example.com/a] [avatar_row room@muc.example.com/b] \
+            [lindex [avatar_row room@muc.example.com] 0] [lindex [avatar_row alice@example.com] 0] \
+            [expr {[c avatar data -hash shared] ne ""}] [expr {[c avatar data -hash own] ne ""}]
+    } -result {{} {} own2 shared 1 0}
+
 # inject: offline cache seeding
 
 test avatar-inject-seeds-cache {inject caches bytes and metadata and emits <Update>} \

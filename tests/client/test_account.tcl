@@ -316,6 +316,18 @@ tacky_test account-endpoint-bad-port {a port that is not 1..65535 is refused bef
             [wait_call tacky account get -acc user@example.com -field port]
     } -result {{Invalid port: abc} {Invalid port: 0} {Invalid port: 65536} {}}
 
+# The audit of 2026-10-08, S20: `add` checks the fields before it makes the
+# row, so a refusal leaves no half-made account behind (and a retry with good
+# fields is a first add, announced as one).
+tacky_test account-add-bad-field-makes-no-row {an add whose fields are refused makes no account} \
+    -body {
+        list [wait_call_error tacky account add -acc half@example.com -port abc] \
+            [wait_call_error tacky account add -acc half@example.com -tls ssl] \
+            [wait_call_error tacky account add -acc half@example.com -nosuch 1] \
+            [wait_call tacky account exists -acc half@example.com] \
+            [wait_call tacky account list]
+    } -result {{Invalid port: abc} {Invalid tls: ssl (starttls or direct)} {Invalid field: nosuch} 0 {}}
+
 tacky_test account-endpoint-bad-tls {a TLS mode other than starttls or direct is refused} \
     {*}$common \
     -body {

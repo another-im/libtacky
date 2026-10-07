@@ -292,3 +292,102 @@ test file-upload-that-stalls-fails-and-stops-the-put \
             list [upf_last] [llength [upf_events <TransferCancel>]] [expr {$::upf_res eq ""}]
         }
     } -result {{failed timeout} 1 1}
+
+# -- the transfer id and the redirect rule (the audit of 2026-10-08) -----------
+
+# S5: the completion callback is where an album starts its next file under the
+# same id; the finished transfer's entry is gone by then, so the next one's
+# slot answer still finds it and its PUT goes out.
+test file-upload-next-upload-from-the-callback-under-the-same-id \
+    {an upload started from the completion callback under the same id is not dropped with the finished one} \
+    {*}$upf_env -body {
+        set p2 [upf_file second.png 512]
+        $::_client file upload -id 7700 -path [upf_file pic.png 2048] \
+            -command [list apply {{p2 u} {
+                lappend ::upf_got $u
+                $::_client file upload -id 7700 -path $p2 \
+                    -command [list apply {{u} {lappend ::upf_got $u}}]
+            }} $p2]
+        set ::upf_got {}
+        upf_serve_disco
+        upf_serve_slot
+        tacky file transfer_done -id [dict get [lindex [upf_events <Transfer>] 0] -id] \
+            -status 201 -error ""
+        upf_serve_slot
+        set puts [upf_events <Transfer>]
+        set ok [expr {[llength $puts] == 2}]
+        if {$ok} {
+            tacky file transfer_done -id [dict get [lindex $puts 1] -id] -status 201 -error ""
+        }
+        list $ok $::upf_got [upf_last]
+    } -result [list 1 [list $UPF_GET $UPF_GET] {done {}}]
+
+# S6: a second upload under an id still in flight is refused; the first goes
+# on and reports as it would have.
+test file-upload-under-a-live-id-is-refused \
+    {an upload under the id of one still in flight is refused, and the first ends done with its url} \
+    {*}$upf_env -body {
+        upf_upload [upf_file pic.png 2048]
+        upf_serve_disco
+        upf_serve_slot
+        set r [catch {upf_upload [upf_file other.png 64]} err]
+        tacky file transfer_done -id [dict get [lindex [upf_events <Transfer>] 0] -id] \
+            -status 201 -error ""
+        list $r $err [upf_last] $::upf_res
+    } -result [list 1 {transfer 7700 is already in progress} {done {}} $UPF_GET]
+
+# S7: the PUT carries the upload's same-origin redirect rule.
+test file-upload-put-follows-only-same-origin-redirects \
+    {the PUT is handed the same-origin rule: a redirect within the slot's origin is allowed, another origin is not} \
+    {*}$upf_env -body {
+        set ::upf_reqs {}
+        set spy [list apply {{cmd op} {
+            if {[lindex $cmd 1] eq "request"} { lappend ::upf_reqs [lrange $cmd 2 end] }
+        }}]
+        set xfers [tacky_transfer info instances]
+        foreach x $xfers { trace add execution $x enter $spy }
+        try {
+            upf_upload [upf_file pic.png 2048]
+            upf_serve_disco
+            upf_serve_slot
+        } finally {
+            foreach x $xfers { trace remove execution $x enter $spy }
+        }
+        set req [lindex $::upf_reqs end]
+        set rule [dict get $req -redirect-allowed]
+        list [{*}$rule https://up.test.example.com/elsewhere/pic.png] \
+            [{*}$rule https://other.example/x] [{*}$rule http://up.test.example.com/put/abc/pic.png]
+    } -result {1 0 0}
+
+# S7, the host backend's backstop: a PUT the host followed to another origin
+# did not fill the slot.
+test file-upload-put-answered-by-another-origin-fails \
+    {a PUT whose answering url is on another origin fails, though it was 2xx} \
+    {*}$upf_env -body {
+        upf_upload [upf_file pic.png 2048]
+        upf_serve_disco
+        upf_serve_slot
+        tacky file transfer_done -id [dict get [lindex [upf_events <Transfer>] 0] -id] \
+            -status 201 -error "" -url https://other.example/x
+        list [upf_last] [expr {$::upf_res eq ""}]
+    } -result {{failed {PUT redirected to another origin}} 1}
+
+# N13: the user's own download of a url an automatic fetch is getting lifts the
+# autofetch gates: the capped request is withdrawn and made again uncapped,
+# under the same transfer id.
+test file-download-user-join-lifts-the-autofetch-cap \
+    {a user download joining an automatic one restarts it with no size cap under the same id} \
+    {*}$upf_env -body {
+        set url https://up.test.example.com/get/abc/big.png
+        $::_client file download -url $url -auto 1 -from friend@test.example.com
+        set first [lindex [upf_events <Transfer>] 0]
+        $::_client file download -url $url \
+            -command [list apply {{p} {set ::upf_res $p}}]
+        set gets [upf_events <Transfer>]
+        set second [lindex $gets end]
+        set ids [lsort -unique [lmap u [upf_events <Update>] {dict get $u -id}]]
+        list [llength $gets] [expr {[dict get $first -max_bytes] > 0}] \
+            [dict get $second -max_bytes] \
+            [lmap c [upf_events <TransferCancel>] {expr {[dict get $c -id] eq [dict get $first -id]}}] \
+            [llength $ids]
+    } -result {2 1 0 1 1}

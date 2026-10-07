@@ -3591,6 +3591,55 @@ proc bob_asks {} {
     return $out
 }
 
+# S31 (the audit of 2026-10-08): a peer's max-age is taken for a day at most,
+# a <data/> with no type is refused, and expired blobs are swept on a keep
+# rather than only when their own cid is read again.
+test bob-keep-clamps-sweeps-and-needs-a-type \
+    {a kept blob lives at most BOB_MAX_AGE, one without a type is refused, and an expired row is swept by the next keep} \
+    {*}[tacky_env -mock conn -account $acc] -body {
+    set b [binary decode base64 $thumb_b64]
+    set cid [::tacky::bob::cid $b]
+    set store [$::_client store]
+    set id [$::_client account_id]
+    # An expired row some earlier session kept.
+    set stale [::tacky::bob::cid stale]
+    $store commit [list [::tacky::core::storage::op_module_put_text $id bob $stale \
+        [list image/webp AAAA [expr {[clock seconds] - 10}]]]]
+    set untyped [$::_client bob keep [j data -ns urn:xmpp:bob -cid $cid -max-age 60 -body $thumb_b64]]
+    set kept [$::_client bob keep [j data -ns urn:xmpp:bob -cid $cid -type image/webp \
+        -max-age 999999999 -body $thumb_b64]]
+    set expires [lindex [$store module_get_text $id bob $cid] 2]
+    list $untyped [expr {$kept ne {}}] \
+        [expr {$expires <= [clock seconds] + $::tacky_bob::BOB_MAX_AGE}] \
+        [$store module_get_text $id bob $stale]
+} -result {{} 1 1 {}}
+
+# N18: fetches in flight to one bare JID are capped; past the cap a fetch
+# answers {} without asking, and one answered frees its slot.
+test bob-fetches-in-flight-per-peer-are-capped \
+    {past BOB_FETCH_MAX_PER_PEER fetches in flight to one bare JID, another answers {} at once with no IQ} \
+    {*}[tacky_env -mock conn -account $acc] -body {
+    set saved $::tacky_bob::BOB_FETCH_MAX_PER_PEER
+    set ::tacky_bob::BOB_FETCH_MAX_PER_PEER 2
+    try {
+        $::_client conn clear
+        set ::_got {}
+        foreach {res word} {phone a laptop b phone c} {
+            $::_client bob fetch bob@example.com/$res [::tacky::bob::cid $word] \
+                [list apply {{w b} {lappend ::_got $w $b}} $word]
+        }
+        update
+        set asked [llength [bob_asks]]
+        set capped $::_got
+        bob_answer [::tacky::bob::cid a] $thumb_b64 60
+        $::_client bob fetch bob@example.com/phone [::tacky::bob::cid d] {}
+        list $asked $capped [llength [bob_asks]]
+    } finally {
+        set ::tacky_bob::BOB_FETCH_MAX_PER_PEER $saved
+    }
+} -result {2 {c {}} 3}
+
+
 proc thumb_share_no_data {id {from bob@example.com/phone}} {
     set cid [::tacky::bob::cid [binary decode base64 $::thumb_b64]]
     j message -from $from -to $::acc -type chat -id $id {

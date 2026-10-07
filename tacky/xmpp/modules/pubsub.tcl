@@ -23,7 +23,8 @@
 # roster fetch has landed, waits for it (at most MaxHeld) and is judged
 # then: the last items the server pushes on our initial presence come
 # ahead of the roster, and a store without one yet has every contact a
-# stranger.
+# stranger. A fetch that fails (roster:<Unavailable>) ends the wait too, and
+# what waited is judged by the stored roster.
 #
 # Events from a full JID are dropped for every node: PEP publishes from the
 # bare JID. An event with no `from` is our own account's (RFC 6120 §8.1.2.1),
@@ -137,6 +138,7 @@ snit::type tacky_pubsub {
         if {[$client kind] eq "client"} {
             set RosterKnown 0
             $client bus subscribe $self roster:<Changed> [mymethod OnRosterChanged]
+            $client bus subscribe $self roster:<Unavailable> [mymethod OnRosterUnavailable]
         }
     }
 
@@ -175,6 +177,9 @@ snit::type tacky_pubsub {
             dict set stanza attrs from $from
         }
         foreach {node event} $parts {
+            # The handler may have gone with an earlier part's work, and
+            # OwnOnly with it.
+            if {![info exists PubSubHandlers($node)]} continue
             if {$OwnOnly($node) eq "own" && ![jid fromMe $from [$client cget -jid]]} {
                 jlog error "Dropping $node event from '$from'" -stanza $stanza
                 continue
@@ -188,8 +193,6 @@ snit::type tacky_pubsub {
                 jlog inform "Dropping $node event from '$from', not a contact"
                 continue
             }
-            # The handler may have gone with an earlier part's work.
-            if {![info exists PubSubHandlers($node)]} continue
             {*}$PubSubHandlers($node) $out
         }
         return 1
@@ -204,6 +207,16 @@ snit::type tacky_pubsub {
     # order it came.
     method OnRosterChanged {args} {
         if {[dict getdef $args -action ""] ne "clear"} return
+        $self ReleaseHeld
+    }
+
+    # The session's roster fetch failed (roster.tcl OnResult): nothing more
+    # is coming this session, so what waited is judged by the stored roster.
+    method OnRosterUnavailable {args} {
+        $self ReleaseHeld
+    }
+
+    method ReleaseHeld {} {
         set RosterKnown 1
         set held $Held
         set Held {}

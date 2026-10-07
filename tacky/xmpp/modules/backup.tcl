@@ -718,6 +718,35 @@ proc ::tacky_backup::ModuleStateKept {module key} {
     return 0
 }
 
+# An installation certificate record (setting.tcl, certtrust.tcl) as an
+# import may restore it: the pin as given, an ignore_certificate_errors
+# exception ending at most the seven days the method gives from now (rule 6's
+# bound; a document is anyone's text, and an exception years ahead would
+# accept any certificate on the host until then). A record that is no record
+# is left out (""). The audit of 2026-10-08, S8.
+proc ::tacky_backup::CertOnImport {value} {
+    if {[catch {encoding convertfrom utf-8 $value} text]
+            || [catch {dict size $text}]} {
+        return ""
+    }
+    set rec [dict merge [::tacky_cert::blank] [dict filter $text key \
+        sha256 trusted_at ignore_until ignored_at]]
+    set until [dict get $rec ignore_until]
+    if {$until ne ""} {
+        set now [clock seconds]
+        set limit [expr {$now + [::tacky_cert::ignore_seconds]}]
+        if {![string is entier -strict $until]} {
+            dict set rec ignore_until ""
+            dict set rec ignored_at ""
+        } elseif {$until > $limit} {
+            dict set rec ignore_until $limit
+            dict set rec ignored_at $now
+        }
+    }
+    if {[dict get $rec sha256] eq "" && [dict get $rec ignore_until] eq ""} { return "" }
+    return [encoding convertto utf-8 $rec]
+}
+
 proc ::tacky_backup::ClientText {children} {
     variable NS_AIM
     set out "      [OpenTag client $NS_AIM {}]\n"
@@ -1593,6 +1622,10 @@ proc ::tacky_backup::ImportInto {text survey slots accounts accountDir stage nam
                 set key [Attr $el key]
                 if {$module eq "" || $key eq ""} continue
                 set value [UnB64 [Text $el]]
+                if {$module eq "certificate"} {
+                    set value [CertOnImport $value]
+                    if {$value eq ""} continue
+                }
                 $db eval {INSERT OR REPLACE INTO app_state(module, key, value) VALUES ($module, $key, @value)}
             }
         }
@@ -1619,16 +1652,39 @@ proc ::tacky_backup::ImportInto {text survey slots accounts accountDir stage nam
 
     # The swap: the keyring first, then accounts.db, then the per-account
     # stores; a sidecar left at a destination would be replayed against the
-    # new file's pages.
+    # new file's pages. A failure part way undoes what was moved, so the
+    # target is as it was (the header's promise; the audit of 2026-10-08,
+    # S29): CheckFresh found nothing at any destination but, at most, the
+    # welcome screen's empty accounts.db, which is set aside in the staging
+    # directory and put back.
     set keyringPath [KeyringPath $accounts]
-    if {[catch {file rename -force -- $stagedKeyring $keyringPath} err]} { IoErr move $keyringPath $err }
-    foreach name $names {
-        # -force: the welcome screen's empty accounts.db is what CheckFresh
-        # allowed, and it is replaced.
-        set dest [Destination $accounts $accountDir $name]
-        file mkdir [file dirname $dest]
-        foreach suffix {-wal -shm -journal} { file delete -force -- $dest$suffix }
-        if {[catch {file rename -force -- [file join $stage $name] $dest} err]} { IoErr move $dest $err }
+    set moved {}
+    set prior ""
+    try {
+        if {[catch {file rename -force -- $stagedKeyring $keyringPath} err]} { IoErr move $keyringPath $err }
+        lappend moved $keyringPath
+        foreach name $names {
+            set dest [Destination $accounts $accountDir $name]
+            file mkdir [file dirname $dest]
+            if {$name eq $AccountsEntry && [file exists $dest]} {
+                set prior [file join $stage .prior-accounts]
+                if {[catch {file rename -force -- $dest $prior} err]} {
+                    set prior ""
+                    IoErr move $dest $err
+                }
+            }
+            foreach suffix {-wal -shm -journal} { file delete -force -- $dest$suffix }
+            if {[catch {file rename -force -- [file join $stage $name] $dest} err]} { IoErr move $dest $err }
+            lappend moved $dest
+        }
+    } on error {err opts} {
+        foreach dest [lreverse $moved] {
+            foreach suffix {"" -wal -shm -journal} { catch {file delete -force -- $dest$suffix} }
+        }
+        if {$prior ne ""} {
+            catch {file rename -force -- $prior $accounts}
+        }
+        return -options $opts $err
     }
     set total 0
     foreach e $entries { incr total [dict get $e size] }
@@ -1833,9 +1889,19 @@ proc ::tacky_backup::InsertRow {row} {
     set acc $st(acc)
     set db $st(db)
     dict with row {
+        # A taken (chat, timestamp) moves the row to the next free
+        # microsecond. The walk starts past the last row moved off the same
+        # stamp, not at the stamp: N rows at one stamp would otherwise cost
+        # N²/2 queries, and a crafted document fits about a million (the
+        # audit of 2026-10-08, S28). Rows are only added during an import,
+        # so every stamp below that one is still taken.
+        set bumpKey [list bump $acc $chat_jid $timestamp]
+        set base $timestamp
+        if {[info exists st($bumpKey)]} { set timestamp [expr {$st($bumpKey) + 1}] }
         while {[$db exists {SELECT 1 FROM chat_message WHERE account_id = $acc AND chat_jid = $chat_jid AND timestamp = $timestamp}]} {
             incr timestamp
         }
+        if {$timestamp != $base} { set st($bumpKey) $timestamp }
         $db eval {INSERT INTO chat_message(account_id, chat_jid, timestamp, from_jid, from_resource, body,
             server_id, own_id, origin_id, occupant_id, edited_ts, retracted, reply_id, reply_to, raw_xml, kind,
             server_status, remote_status, encryption, sender_fp, fail_reason, mentions_me, attachments, call,

@@ -194,6 +194,25 @@ tacky_test cert-https-refusal-is-the-accounts {an HTTPS transfer of the account 
         list [dict get $e -source] [dict get $e -host] [dict get $e -reason]
     } -result {https upload.example.com expired}
 
+# N17: what was asked is remembered per account up to LAST_CERT_MAX reports;
+# past it the oldest is forgotten (asked about again), the newest kept.
+tacky_test cert-asked-memory-is-capped {the remembered refusals of an account are capped, the oldest forgotten first} \
+    {*}$common \
+    -body {
+        set max $::tacky_account::LAST_CERT_MAX
+        proc report {i} {
+            tacky account CertificateRejected user@example.com https [dict create host h$i.example \
+                reason expired sha256 $::SHA2 subject CN=x issuer CN=ca not_before 1 not_after 2 detail x]
+        }
+        for {set i 0} {$i <= $max} {incr i} { report $i }
+        set n [llength [untrusted]]
+        report $max
+        set newest [expr {[llength [untrusted]] - $n}]
+        report 0
+        set oldest [expr {[llength [untrusted]] - $n - $newest}]
+        list [expr {$n == $max + 1}] $newest $oldest
+    } -result {1 0 1}
+
 tacky_test cert-transfers-carry-the-accounts-overrides {a transfer naming the account hands its overrides to the HTTP client} \
     {*}$common \
     -body {
