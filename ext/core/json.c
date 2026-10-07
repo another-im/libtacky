@@ -16,6 +16,10 @@
  * escape (JSON.stringify's, for a string cut inside a pair) reads as U+FFFD.
  * Nesting past 128 levels and a number too large for a double are refused,
  * as anything that is not one JSON value with whitespace around it.
+ * TEXT is a string, or a byte array with no string form (an HTTP body or a
+ * file read as bytes), taken as UTF-8 as tacky::core::xml::parse takes one;
+ * until 2026-10-08 such a byte array was read through its string form, each
+ * byte one character (Latin-1), and non-ASCII text came out mangled.
  * With -null, every JSON null reads as VALUE instead of the word, so a
  * caller that must tell null from the string "null" (the wire's dispatch,
  * where null means "not given") passes a VALUE no JSON string can give:
@@ -42,6 +46,10 @@
 #include "core.h"
 
 #define PKG "tacky::core"
+
+/* Tcl 9 registers no "bytearray" type to look up: its pointer is taken
+ * from a byte array made at init, as xml.c does. */
+static const Tcl_ObjType *byteArrayType;
 
 static int
 json_fail(Tcl_Interp *interp, int rc)
@@ -116,7 +124,13 @@ JsonParseCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     } else if (objc != 2) {
         return atcl_wrong_args(interp, 1, objv, "?-null value? json");
     }
-    text = Tcl_GetStringFromObj(objv[objc - 1], &textLen);
+    if (objv[objc - 1]->bytes == NULL && byteArrayType != NULL
+            && objv[objc - 1]->typePtr == byteArrayType) {
+        text = (const char *) Tcl_GetBytesFromObj(interp, objv[objc - 1], &textLen);
+        if (text == NULL) return TCL_ERROR;
+    } else {
+        text = Tcl_GetStringFromObj(objv[objc - 1], &textLen);
+    }
     rc = tacky_json_parse((const uint8_t *) text, (size_t) textLen, &doc);
     if (rc != TACKY_STREAM_OK) return json_fail(interp, rc);
     root = tacky_json_root(doc);
@@ -233,6 +247,11 @@ JsonArrayCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 int
 tackyjson_init(Tcl_Interp *interp)
 {
+    if (byteArrayType == NULL) {
+        Tcl_Obj *b = Tcl_NewByteArrayObj(NULL, 0);
+        byteArrayType = b->typePtr;
+        Tcl_DecrRefCount(b);
+    }
     Tcl_CreateObjCommand2(interp, "::tacky::core::json::parse",  JsonParseCmd,  NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::core::json::string", JsonStringCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::core::json::object", JsonObjectCmd, NULL, NULL);
