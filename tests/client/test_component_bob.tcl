@@ -150,8 +150,11 @@ test bob-wire-unknown-cid-is-item-not-found {an <iq type='get'><data cid=.../></
 
 # -- disco ------------------------------------------------------------------------------
 
-test bob-feature-shown-in-disco {urn:xmpp:bob is among the domain's disco#info features once the host has put something} {*}$common -body {
+test bob-feature-shown-in-disco-only-after-the-first-put {urn:xmpp:bob is not among the domain's disco#info features until the host has put something -- an entity serving nothing must not claim it answers XEP-0231 -- and is from then on} {*}$common -body {
     up
+    set before [features [lindex [dict get [getInfo $::D] children] 0]]
     tacky::xmpp::component bob $::H put image/png "x"
-    features [lindex [dict get [getInfo $::D] children] 0]
-} -result {http://jabber.org/protocol/disco#info http://jabber.org/protocol/disco#items urn:xmpp:bob}
+    set after [features [lindex [dict get [getInfo $::D] children] 0]]
+    list $before $after
+} -result [list {http://jabber.org/protocol/disco#info http://jabber.org/protocol/disco#items} \
+    {http://jabber.org/protocol/disco#info http://jabber.org/protocol/disco#items urn:xmpp:bob}]

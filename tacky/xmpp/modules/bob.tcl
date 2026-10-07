@@ -7,10 +7,11 @@
 #
 #   $E bob put TYPE BYTES ?-max-age S?   -> cid, served from now on (this
 #       session): a client's thumbnail (jinglefile.tcl), a component's QR
-#       code (tackygram's STORAGE.md stage). The feature is announced
-#       (`$client caps addFeature`, same as any other module) and an
-#       <iq type='get'><data cid=../></iq> for it is answered from the store;
-#       any other cid is item-not-found.
+#       code (tackygram's STORAGE.md stage). An <iq type='get'><data cid=../></iq>
+#       for it is answered from the store from the start (any other cid is
+#       item-not-found); the feature itself is announced only once something
+#       is actually served (see below), never from an entity that would only
+#       ever answer item-not-found.
 #   $E bob get CID                       -> {mime base64} of a cid we serve
 #       or, for a client, have kept from a fetch; {} for neither.
 #   $E bob drop CID                      -> stop serving it.
@@ -39,6 +40,15 @@
 # `bob`, [$client store]); a component has none, so what it is asked for by
 # `fetch` is asked again every time -- moot today, since nothing calls
 # `fetch` on a component (component/bob.tcl offers put/get/drop/data alone).
+#
+# The feature: a client always carried it (file.tcl did, unconditionally,
+# before this split; `$client caps addFeature` here keeps that, deferred to
+# <DiscoReady> as caps.tcl defers every feature). A component has no caps
+# module to hold it unflushed the same way, and advertising urn:xmpp:bob
+# before anything is served would be a lie disco#info cannot take back
+# before the next request; so there the feature waits for the first
+# successful `put`, straight onto disco (already wired by the time a part's
+# New runs, component.tcl's Parts order being disco, bob, adhoc).
 
 snit::type taco_bob {
     option -client -readonly yes
@@ -49,20 +59,22 @@ snit::type taco_bob {
     variable client
     variable Store
     variable Waiters -array {}
+    # Whether the feature is announced yet: a client's is, from the start
+    # (caps.addFeature below); a component's waits for Announce, called by
+    # the first successful `put`.
+    variable Announced 0
 
     constructor args {
         $self configurelist $args
         set client $options(-client)
         set Store [::tacky::bob::store new]
         array set Waiters {}
-        # A client's caps.addFeature (deferred to <DiscoReady>; bob loads
-        # before disco in modules/client.tcl's `set mods`, caps right
-        # before bob). A component has no caps module (none shared yet):
-        # straight onto disco, already wired by the time a part's New runs
-        # (component.tcl's Parts order is disco, bob, adhoc).
-        if {[catch {$client caps addFeature $NS}]} {
-            $client disco feature $NS
-        }
+        # A client's caps.addFeature (deferred to <DiscoReady>, as every
+        # feature is; file.tcl carried urn:xmpp:bob unconditionally before
+        # this split, so a client keeps doing so). A component has no caps
+        # module to hold it unflushed the same way, so there Announce waits
+        # for something to actually be served.
+        if {![catch {$client caps addFeature $NS}]} { set Announced 1 }
         $client iq handler get $NS [mymethod OnGet]
     }
 
@@ -78,7 +90,17 @@ snit::type taco_bob {
     # snit reserves the argument name "type" (its own type-name variable):
     # mime here, TYPE in the header, is the same thing.
     method put {mime bytes args} {
-        return [::tacky::bob::store put $Store $mime $bytes {*}$args]
+        set cid [::tacky::bob::store put $Store $mime $bytes {*}$args]
+        $self Announce
+        return $cid
+    }
+
+    # The feature, the first time anything is actually served (a client
+    # already carries it from construction, Announced 1 there already).
+    method Announce {} {
+        if {$Announced} return
+        set Announced 1
+        $client disco feature $NS
     }
 
     method drop {cid} {
