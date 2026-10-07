@@ -196,6 +196,11 @@ enum Item {
     /// Connected: the link, and the preamble's input when the core's header
     /// opened the stream in the clear (PREFER, no STARTTLS).
     Opened { link: Link, websocket: bool, clear: bool },
+    /// The server's end of the connection, `truncated` when the TLS ended
+    /// without close_notify: CLOSED, eof or io, decided by the host's side
+    /// once everything before it is parsed (after the server's footer an
+    /// end without close_notify is still a clean one).
+    Ended { truncated: bool },
 }
 
 enum Op {
@@ -259,7 +264,7 @@ impl Inner {
             for it in items {
                 match &it {
                     Item::Bytes(b) => g.buffered += b.len(),
-                    Item::Event(Event::Closed(..)) => g.ended = true,
+                    Item::Event(Event::Closed(..)) | Item::Ended { .. } => g.ended = true,
                     _ => {}
                 }
                 g.items.push_back(it);
@@ -447,6 +452,22 @@ impl Stream {
                         self.state = State::Open;
                     }
                     return Some(Event::Open(link));
+                }
+                Item::Ended { truncated } => {
+                    // Everything read before the end is parsed by now, so
+                    // the reader knows whether the server's footer came.
+                    let footer = self.reader.as_ref().is_some_and(Reader::is_closed);
+                    self.state = State::Done;
+                    self.reader = None;
+                    self.dirty = false;
+                    return Some(if truncated && !footer {
+                        Event::Closed(
+                            ClosedCode::Io,
+                            "the server's TLS ended without close_notify and before its footer (truncated)".into(),
+                        )
+                    } else {
+                        Event::Closed(ClosedCode::Eof, "connection closed by the server".into())
+                    });
                 }
                 Item::Event(ev) => {
                     if matches!(ev, Event::Closed(..)) {
@@ -956,6 +977,7 @@ fn starttls(ctx: &Ctx, t: &mut Transport, timeout: Duration) -> Result<Preamble,
             let _ = tcp.set_write_timeout(d);
         }
     };
+    let deadline = Instant::now() + timeout;
     bound(t, Some(timeout));
     let to = escape(&cfg.domain).map_err(|e| Fail::new(ClosedCode::Io, e))?;
     let header = format!(
@@ -963,7 +985,6 @@ fn starttls(ctx: &Ctx, t: &mut Transport, timeout: Duration) -> Result<Preamble,
     );
     t.write_all(header.as_bytes()).map_err(io)?;
     ctx.trace(TraceDir::Out, header);
-    let deadline = Instant::now() + timeout;
     let silent = || Fail::new(ClosedCode::Timeout, format!("STARTTLS: no <proceed/> within {}s", timeout.as_secs()));
     let mut reader = Reader::new(Framing::Open);
     let mut raw = Vec::new();
@@ -1013,9 +1034,14 @@ fn starttls(ctx: &Ctx, t: &mut Transport, timeout: Duration) -> Result<Preamble,
                 }
             }
         }
-        if Instant::now() >= deadline {
+        // Each read gets what is left of the step, so the preamble as a
+        // whole ends at it (a whole step per read let a server that spoke
+        // just before the deadline hold it for nearly two).
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
             return Err(silent());
         }
+        bound(t, Some(left));
         buf.clear();
         match t.read(&mut buf) {
             Ok(0) => return Err(Fail::new(ClosedCode::Eof, "STARTTLS: connection closed by the server")),
@@ -1131,6 +1157,12 @@ fn serve(ctx: &Ctx) {
                             await_footer(&mut t, framing, deadline);
                         }
                     }
+                    // RFC 8446 §6.1: the TLS ends with close_notify, not a
+                    // bare TCP close a server logs as truncation; within
+                    // what is left of the grace (the timer cuts it at the
+                    // end anyway).
+                    let left = lock(&ctx.inner.shared).close_by.map_or(CLOSE_GRACE, |by| by.saturating_duration_since(Instant::now()));
+                    t.close_tls(left);
                     t.shutdown();
                     ctx.closed(ClosedCode::Eof, "closed by the host");
                     return;
@@ -1186,8 +1218,9 @@ fn serve(ctx: &Ctx) {
             // being there (what a host's liveness asks of last_read_ms).
             lock(&ctx.inner.shared).last_read_ms = now_ms();
         }
+        let mut ended_by_server = false;
         match first {
-            Ok(0) => end = Some((ClosedCode::Eof, "connection closed by the server".into())),
+            Ok(0) => ended_by_server = true,
             Ok(_) => {
                 if websocket {
                     // tungstenite may hold frames the socket no longer
@@ -1229,9 +1262,11 @@ fn serve(ctx: &Ctx) {
             drop(g);
             items.push(Item::Bytes(std::mem::take(&mut buf)));
         }
-        let ended = end.is_some();
+        let ended = end.is_some() || ended_by_server;
         if let Some((code, reason)) = end {
             items.push(Item::Event(Event::Closed(code, reason)));
+        } else if ended_by_server {
+            items.push(Item::Ended { truncated: t.truncated() });
         }
         if !items.is_empty() && !ctx.inner.push(items) {
             t.shutdown();

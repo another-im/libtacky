@@ -25,7 +25,12 @@ bounded reader of `xml.rs` (1 MiB a stanza, 100 levels, 65,536 elements, 256
 attributes; both framings), so a stream restart resets the reader at the
 element boundary. A failure of the dial carries its kind (`error.rs`), and
 the connection's end is reported as one of io, tls, cert, timeout, resolve,
-eof or refused from that kind. In the browser the same interface runs over
+eof or refused from that kind, refused and resolve only when every candidate
+failed so. Each connect step (a name and its addresses, tried RFC 8305's way
+250 ms apart; the STARTTLS preamble; a TLS or WebSocket handshake) is bounded
+by the step timeout as a whole; a polite close ends the TLS with close_notify,
+and a server's TLS that ends without one before its XMPP footer is reported
+as cut (io), after it as the end it is (eof). In the browser the same interface runs over
 the page's WebSocket, XMLHttpRequest and timers (`browser/`), with no thread
 and none of rustls, tungstenite or hickory.
 

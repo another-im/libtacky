@@ -31,7 +31,12 @@
 //!    socket ended. After the plaintext is read out, `read` answers
 //!    [`TACKY_TLS_EOF`] when the peer sent close_notify, and
 //!    [`TACKY_TLS_E_TLS`] ("truncated") when the socket ended without it: a
-//!    cut connection is reported, never passed off as a complete one.
+//!    cut connection is reported, never passed off as a complete one. The
+//!    stream core (tacky_stream.h) keeps the same rule with the one
+//!    exception its protocol makes: after the server's XMPP footer, the
+//!    stream's own close, an end without close_notify is a clean CLOSED
+//!    eof; before it, CLOSED io, truncated. Both send close_notify when
+//!    they close.
 //!
 //! A TLS failure (a bad record, a certificate that does not verify, an alert
 //! from the peer) is [`TACKY_TLS_E_TLS`] with the reason in the error slot,

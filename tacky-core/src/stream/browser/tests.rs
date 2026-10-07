@@ -464,6 +464,20 @@ fn there_is_no_channel_binding_in_a_browser() {
     assert_eq!(s.binding(1), Err(StreamError::Closed));
 }
 
+/// A frame the socket refuses is our write failing: CLOSED io, as a failed
+/// write is in the native build, not the server's EOF.
+#[test]
+fn a_refused_frame_is_closed_io() {
+    let (mut s, _) = connected();
+    msg(&server_open("1"));
+    drain(&mut s);
+    page(|p| p.refuse_send = true);
+    s.send(&Element::builder("presence", "jabber:client").build()).unwrap();
+    page(|p| p.refuse_send = false);
+    let evs = quiet(drain(&mut s));
+    assert!(matches!(evs.as_slice(), [Event::Closed(ClosedCode::Io, r)] if r.contains("refused a frame")), "{evs:?}");
+}
+
 #[test]
 fn input_that_is_not_xml_ends_the_connection_not_the_process() {
     let (mut s, _) = connected();

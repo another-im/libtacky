@@ -198,8 +198,11 @@ enum Item {
     Opened(c_int),
     /// A frame's text.
     Bytes(c_int, Vec<u8>),
-    /// The socket closed (the server's close, or a send it refused).
+    /// The socket closed (the server's close).
     Closed(c_int, String),
+    /// The socket refused a frame we sent: our write failed, CLOSED io as
+    /// in the native build, not the server's EOF.
+    Refused(c_int, String),
     /// The socket failed (the browser never says why).
     Failed(c_int),
     /// The host-meta GET with this handle finished: the body, or the HTTP
@@ -683,6 +686,7 @@ impl Stream {
                 }
             }
             Item::Closed(h, why) if self.live(h) => self.dropped(ClosedCode::Eof, why),
+            Item::Refused(h, why) if self.live(h) => self.dropped(ClosedCode::Io, why),
             Item::Failed(h) if self.live(h) => self.dropped(ClosedCode::Io, "the connection failed".into()),
             Item::Fetched(h, result) if self.fetch.as_ref().is_some_and(|f| f.is(h)) => {
                 let domain = self.cfg.as_ref().map(|c| c.domain.clone()).unwrap_or_default();
@@ -853,7 +857,7 @@ impl Stream {
         let Some(socket) = &self.socket else { return };
         match socket.send_text(bytes) {
             Ok(()) => self.bytes_out += bytes.len() as u64,
-            Err(e) => self.mail.post(Item::Closed(socket.handle(), e.to_string())),
+            Err(e) => self.mail.post(Item::Refused(socket.handle(), format!("sending a frame: {e}"))),
         }
     }
 

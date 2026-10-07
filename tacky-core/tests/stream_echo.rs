@@ -266,13 +266,22 @@ fn a_websocket_footer_carries_its_close_element() {
     }
 }
 
+/// The relay's `<drop/>` cuts the connection with no footer: in the clear
+/// that is the server's EOF; under TLS, with no close_notify either, it is
+/// a cut connection, and says so (stream_tls_close.rs has the rest).
 #[test]
-fn the_server_hanging_up_is_closed_eof() {
-    let (_r, c, _) = echo(Mode::Direct, TLS_REQUIRED);
+fn the_server_hanging_up_is_closed_eof_in_the_clear_and_io_under_tls() {
+    let (_r, c, _) = echo(Mode::Plain, TLS_NONE);
     c.open_and_read();
     c.send_ok(&cmd("drop"));
     let (code, reason) = c.expect_closed();
     assert_eq!(code, CLOSED_EOF, "{reason}");
+    let (_r, c, _) = echo(Mode::Direct, TLS_REQUIRED);
+    c.open_and_read();
+    c.send_ok(&cmd("drop"));
+    let (code, reason) = c.expect_closed();
+    assert_eq!(code, CLOSED_IO, "{reason}");
+    assert!(reason.contains("close_notify"), "{reason}");
 }
 
 #[test]

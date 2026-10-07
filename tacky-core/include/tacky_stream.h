@@ -226,7 +226,9 @@ typedef struct {
  *      tacky_stream_open on the same handle.
  *   4. tacky_stream_send writes one element; inbound ones keep arriving.
  *   5. The end is one CLOSED event, whatever ended it; FOOTER first when
- *      the server closed its stream in good order. Nothing the server
+ *      the server closed its stream in good order on its own. After the
+ *      host's polite close, what the server sends in the grace is read
+ *      only for its footer, and CLOSED comes alone. Nothing the server
  *      sends after its footer is kept or shown, and past 1 MiB of it the
  *      connection ends, CLOSED io.
  *
@@ -276,15 +278,20 @@ typedef void (*tacky_stream_wake_fn)(void *ud);
 #define TACKY_STREAM_TRACE_OUT 1
 
 /* Why the connection ended (`code` of a CLOSED event). */
-#define TACKY_STREAM_CLOSED_IO      1   /* a socket error, or the reader's
-                                         * bounds breached */
+#define TACKY_STREAM_CLOSED_IO      1   /* a socket error, the reader's
+                                         * bounds breached, or the TLS cut
+                                         * without close_notify before the
+                                         * server's footer (truncated) */
 #define TACKY_STREAM_CLOSED_TLS     2   /* the handshake or a record failed */
 #define TACKY_STREAM_CLOSED_CERT    3   /* the certificate was refused; a
                                          * CERT event came first */
 #define TACKY_STREAM_CLOSED_TIMEOUT 4   /* a step outlived its timeout */
 #define TACKY_STREAM_CLOSED_RESOLVE 5   /* no address for the domain:
                                          * no candidate resolved */
-#define TACKY_STREAM_CLOSED_EOF     6   /* the server ended the connection */
+#define TACKY_STREAM_CLOSED_EOF     6   /* the server ended the connection:
+                                         * in the clear, with close_notify,
+                                         * or after its footer; and the
+                                         * host's own close */
 #define TACKY_STREAM_CLOSED_REFUSED 7   /* every candidate refused us. A
                                          * walk whose candidates failed in
                                          * different ways ends with the
@@ -461,10 +468,11 @@ int tacky_stream_send(tacky_stream_t *s, const tacky_xml_node_t *el, size_t *wir
 
 /* End the connection. `polite` 1 writes the stream footer and waits (2 s at
  * most, counted from this call, whatever is still being written) for the
- * server's before cutting; 0 cuts at once, dropping what was not polled
- * yet, and may follow a polite close still under way. CLOSED follows
- * either way, with code TACKY_STREAM_CLOSED_EOF and the text "closed by
- * the host". */
+ * server's, then ends the TLS with close_notify before cutting; what the
+ * server sends meanwhile is read only for its footer (no ELEMENT or FOOTER
+ * follows). 0 cuts at once, dropping what was not polled yet, and may
+ * follow a polite close still under way. CLOSED follows either way, with
+ * code TACKY_STREAM_CLOSED_EOF and the text "closed by the host". */
 int tacky_stream_close(tacky_stream_t *s, int polite);
 
 /* The channel binding `type` (TACKY_STREAM_CB_*) of the secured connection,
