@@ -107,7 +107,7 @@ TACKY_OMEMO_A       := $(WASM_TARGET_DIR)/$(RUST_TGT)/$(WASM_PROFILE)/libtacky_o
 CRYPTO_A        := $(WASM_TARGET_DIR)/$(RUST_TGT)/$(WASM_PROFILE)/libtacky_crypto.a
 
 EXT       := $(TACKY_DIR)/ext
-EXT_COMMON := $(EXT)/common
+EXT_COMMON_H := $(EXT)/common.h
 FFI       := $(TACKY_DIR)/tacky-core
 KEYRING   := $(TACKY_DIR)/tacky-keyring
 TACKY_OMEMO   := $(TACKY_DIR)/tacky-omemo
@@ -156,7 +156,7 @@ SQLITE_CFLAGS := -DSQLITE_TEMP_STORE=2 -DSQLITE_THREADSAFE=0 -DSQLITE_DQS=0 -DSQ
 # libtcl9.0.a provides.
 EMFLAGS  := -O2 -fexceptions -sUSE_ZLIB=1
 INCLUDES := -I$(TCL_SRC)/generic -I$(TCL_SRC)/unix -I$(TCL_OBJ) -I$(NOTIFY)
-EXT_INCLUDES := -I$(EXT_COMMON) -I$(EXT)/tackykeyring -I$(EXT)/tackycore
+EXT_INCLUDES := -I$(EXT)/tackykeyring -I$(EXT)/tackycore
 
 PKG_OBJS := $(OBJ)/tackykeyring.o $(OBJ)/tackyxml.o $(OBJ)/tackycore.o $(OBJ)/view.o $(OBJ)/tackyomemo.o \
             $(OBJ)/tackycrypto.o $(OBJ)/sqlite3.o $(OBJ)/tclsqlite.o \
@@ -286,13 +286,13 @@ $(SSL_LIB): $(SSL_TAR) | $(EM_READY)
 	$(CMAKE) --build $(SSL_OBJ) --target crypto -j $(JOBS)
 
 # Our packages, for the interpreter above.
-$(OBJ)/tackyomemo.o: $(EXT)/tackyomemo/tackyomemo.c $(TACKY_OMEMO)/include/tacky_omemo.h $(EXT_COMMON)/another_tcl.h $(TCL_LIB) | $(EM_READY)
+$(OBJ)/tackyomemo.o: $(EXT)/tackyomemo/tackyomemo.c $(TACKY_OMEMO)/include/tacky_omemo.h $(EXT_COMMON_H) $(TCL_LIB) | $(EM_READY)
 	mkdir -p $(@D)
-	$(EMCC) $(EMFLAGS) $(INCLUDES) -I$(EXT_COMMON) -I$(TACKY_OMEMO)/include -c $< -o $@
+	$(EMCC) $(EMFLAGS) $(INCLUDES) -I$(TACKY_OMEMO)/include -c $< -o $@
 
-$(OBJ)/tackycrypto.o: $(TACKYCRYPTO)/tackycrypto.c $(CRYPTO_RS)/include/tacky_crypto.h $(EXT_COMMON)/another_tcl.h $(TCL_LIB) | $(EM_READY)
+$(OBJ)/tackycrypto.o: $(TACKYCRYPTO)/tackycrypto.c $(CRYPTO_RS)/include/tacky_crypto.h $(EXT_COMMON_H) $(TCL_LIB) | $(EM_READY)
 	mkdir -p $(@D)
-	$(EMCC) $(EMFLAGS) $(INCLUDES) -I$(EXT_COMMON) -I$(CRYPTO_RS)/include -c $< -o $@
+	$(EMCC) $(EMFLAGS) $(INCLUDES) -I$(CRYPTO_RS)/include -c $< -o $@
 
 $(OBJ)/sqlite3.o: $(SQLCIPHER_AMALG) | $(EM_READY)
 	mkdir -p $(@D)
@@ -302,7 +302,7 @@ $(OBJ)/tclsqlite.o: $(SQLCIPHER_AMALG) $(TCL_LIB) | $(EM_READY)
 	mkdir -p $(@D)
 	$(EMCC) $(EMFLAGS) $(SQLITE_CFLAGS) $(INCLUDES) -I$(SQLCIPHER_SRC) -c $(SQLCIPHER_TCLSRC) -o $@
 
-$(OBJ)/tackykeyring.o: $(EXT)/tackykeyring/tackykeyring.c $(EXT)/tackykeyring/tackykeyring.h $(EXT_COMMON)/another_tcl.h \
+$(OBJ)/tackykeyring.o: $(EXT)/tackykeyring/tackykeyring.c $(EXT)/tackykeyring/tackykeyring.h $(EXT_COMMON_H) \
                        $(FFI)/include/tacky_ffi.h $(TCL_LIB) | $(EM_READY)
 	mkdir -p $(@D)
 	$(EMCC) $(EMFLAGS) $(INCLUDES) $(EXT_INCLUDES) -c $< -o $@
@@ -314,7 +314,7 @@ $(OBJ)/tackykeyring.o: $(EXT)/tackykeyring/tackykeyring.c $(EXT)/tackykeyring/ta
 # src/stream/browser), and view.c serves them and tackyxml.
 $(OBJ)/tackycore.o $(OBJ)/tackyxml.o $(OBJ)/view.o: $(OBJ)/%.o: $(EXT)/tackycore/%.c $(EXT)/tackycore/tackycore.h \
         $(EXT)/tackycore/view.h $(FFI)/include/tacky_stream.h \
-        $(EXT_COMMON)/another_tcl.h $(FFI)/include/tacky_ffi.h $(TCL_LIB) | $(EM_READY)
+        $(EXT_COMMON_H) $(FFI)/include/tacky_ffi.h $(TCL_LIB) | $(EM_READY)
 	mkdir -p $(@D)
 	$(EMCC) $(EMFLAGS) -DTACKY_WITHOUT_TLS $(INCLUDES) $(EXT_INCLUDES) -c $< -o $@
 

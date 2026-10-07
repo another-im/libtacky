@@ -13,7 +13,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "another_tcl.h"
+#include "../common.h"
 #include "tackycore.h"
 #include "view.h"
 

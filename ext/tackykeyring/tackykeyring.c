@@ -18,7 +18,7 @@
  * TAMPERED, PANIC, and OTHER for a code this file does not know -- so
  * scripts can do
  *     if {[lindex $::errorCode 3] eq "WRONG_SECRET"} ...
- * the way every another-* extension reports (ext/common/another_tcl.h).
+ * the way every another-* extension reports (ext/common.h).
  *
  * The other two are not over the FFI at all: they are the profile lock
  * ext/tackystorage/tackystorage.c held until the storage crate went
@@ -42,7 +42,7 @@
 #  define _DEFAULT_SOURCE 1
 #endif
 
-#include "another_tcl.h"
+#include "../common.h"
 #include "tackykeyring.h"
 
 #include <errno.h>

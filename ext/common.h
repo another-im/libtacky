@@ -1,5 +1,5 @@
 /*
- * another_tcl.h - the shared layer every another-* Tcl extension is built on.
+ * common.h - the shared layer every another-* Tcl extension is built on.
  *
  * ROBOTS.md §7.1 (Phase 0): settle the binding pattern once. Three rules:
  *

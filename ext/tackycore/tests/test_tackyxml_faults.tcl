@@ -4,7 +4,7 @@
 # the boundary) -- and one this file does not know (OTHER, with the core's
 # number). CLOSED and IO, which only the HTTP client ever answered, went
 # with those calls.
-# Run under ext/common/tests/fault_shim.c, which answers a call named in
+# Run under tests/c/fault_shim.c, which answers a call named in
 # ::env(TACKY_FAULT) without calling the library (deps.mk test-tackycore):
 #
 #   LD_PRELOAD=libtackyfault.so tclsh9.0 test_tackyxml_faults.tcl /path/to/_build/ext/tackycore

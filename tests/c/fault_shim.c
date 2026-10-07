@@ -32,9 +32,9 @@
 #include <string.h>
 #include <sys/file.h>
 
-#include "../../../tacky-core/include/tacky_stream.h"
-#include "../../../tacky-core/include/tacky_ffi.h"
-#include "../../../tacky-omemo/include/tacky_omemo.h"
+#include "../../tacky-core/include/tacky_stream.h"
+#include "../../tacky-core/include/tacky_ffi.h"
+#include "../../tacky-omemo/include/tacky_omemo.h"
 
 /* 1 with *code set when TACKY_FAULT names `name`. */
 static int

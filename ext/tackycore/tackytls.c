@@ -77,7 +77,7 @@
 #include <poll.h>
 #endif
 
-#include "another_tcl.h"
+#include "../common.h"
 #include "tackycore.h"
 #include "view.h"
 

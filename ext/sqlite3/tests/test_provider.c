@@ -1,4 +1,4 @@
-/* The SQLCipher crypto provider (ext/sqlite3/sqlcipher_tacky.c) called
+/* The SQLCipher crypto provider (tacky-crypto/sqlcipher/sqlcipher_tacky.c) called
  * through its table, the way SQLCipher calls it, with known answers from the
  * standards and with the inputs SQLCipher never passes -- an unknown digest,
  * a NULL buffer, a negative length, a length that is not whole blocks --

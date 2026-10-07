@@ -8,8 +8,8 @@ is dropped there: if it does not build from source it is not reproducible.
 
 | source | package | built by | over |
 |---|---|---|---|
-| `common/` | — | — | the header layer the bindings share: `another_tcl.h`, and the fault shim their fault suites preload |
-| `sqlite3/` | `sqlite3` | `make sqlite3` | SQLCipher's amalgamation and `tclsqlite.c` from the pinned tarball (`deps.mk`, `SQLCIPHER_VER`), with our provider over `tacky-crypto` (`sqlcipher_tacky.c`) |
+| `common.h` | — | — | the header layer every binding shares |
+| `sqlite3/` | `sqlite3` | `make sqlite3` | SQLCipher's amalgamation and `tclsqlite.c` from the pinned tarball (`deps.mk`, `SQLCIPHER_VER`), with our provider over `tacky-crypto` (`tacky-crypto/sqlcipher/sqlcipher_tacky.c`) |
 | `tackycore/` | `tackycore`, `tackyxml`, `tackytls` | `make tackycore` | the binding of `tacky-core`, one shared object (`tackycore/README.md`): the stream core (`tacky_stream.h`, `tacky::stream`) with its delivery on the Tcl event loop, the XML fragments (`tacky_xml_*`), and TLS as a Tcl stacked channel over the sans-io rustls (`tacky_tls_*`) |
 | `tackykeyring/` | `tackykeyring` | `make tackykeyring` | `tacky-core`'s keyring (`tacky_keyring_*`); `libtacky_core.so` lands beside it |
 | `tackyomemo/` | `tackyomemo` | `make tackyomemo` | the OMEMO ratchet of `tacky-omemo` (`tacky_omemo.h`), its archive linked in; one command per ABI function (`tackyomemo/README.md`) |
@@ -39,7 +39,10 @@ To use them:
 `tests/run.tcl` does exactly that for the `tests/taco/` and
 `tests/taco_integration/` suites, and `deps.mk`'s `test-tackykeyring` /
 `test-tackycore` run the `tests/tcl/*.tcl` ones; each extension's own suite
-is under its `tests/` (`make test-<name>`).
+is under its `tests/` (`make test-<name>`). Their fault halves
+(`test_<name>_faults.tcl`) run under `tests/c/fault_shim.c`
+(`deps.mk`'s `fault-shim`), preloaded so a suite reaches the binding's answer
+to a panic below it rather than the real call.
 
 `libtackymedia.so.1` and the `libdatachannel.so` it links live beside
 `tackymedia.so`, whose RUNPATH is `$ORIGIN`, so `_build/ext/tackymedia/` can

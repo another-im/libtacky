@@ -141,7 +141,7 @@ coverage-cext-lines:
 #
 # Three files of ours that no extension suite measured:
 #
-#   ext/sqlite3/sqlcipher_tacky.c  the SQLCipher crypto provider every
+#   tacky-crypto/sqlcipher/sqlcipher_tacky.c  the SQLCipher crypto provider every
 #       keyed store runs on. The sqlite3 package is relinked into
 #       $(COV_DIR)/ext/sqlite3 from the ordinary build's amalgamation and
 #       tclsqlite.c objects (third-party, not counted) and the provider

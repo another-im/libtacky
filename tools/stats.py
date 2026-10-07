@@ -251,7 +251,8 @@ COMPONENTS = [
     ('`ext/tackycrypto`, `tacky-crypto`', 'C, Rust',
      "the crypto the store and the `tackycrypto` package run on: SHA-1/2/3, HMAC, HKDF, PBKDF2, "
      "AES (CBC, CTR, GCM) and X25519 over the RustCrypto crates with a C ABI, and the Tcl binding "
-     "(the push envelope, boxes, AEAD, hashcash, digests, HMAC, PBKDF2)",
+     "(the push envelope, boxes, AEAD, hashcash, digests, HMAC, PBKDF2); the SQLCipher provider "
+     "(`sqlcipher/sqlcipher_tacky.c`) counts here too, by path",
      ('ext/tackycrypto/', 'tacky-crypto/')),
     ('`ext/tackymedia`', 'C, Tcl',
      "the native media backends' Tcl 9 binding: `tackymedia::rtc` over tacky-media's C ABI "
@@ -265,7 +266,9 @@ COMPONENTS = [
     ('`ext/tackycore`, `ext/tackykeyring`, `ext/tackyomemo`', 'C, Tcl',
      'the Tcl bindings of tacky-core (the stream, the XML fragments, the TLS channel), tacky-keyring '
      'and tacky-omemo, and the header and fault shim they share',
-     # after ext/sqlite3, ext/tackycrypto and ext/tackymedia above: ext/common and the three
+     # after ext/sqlite3, ext/tackycrypto and ext/tackymedia above: ext/common.h and the three
+     # bindings left under ext/ (the fault shim they share is attributed by
+     # path below: it moved out to tests/c/fault_shim.c)
      ('ext/', 'lib/tackykeyring/')),
     ('`tacky-core`', 'Rust',
      'the stream core: SRV and host-meta, TCP, STARTTLS, direct TLS and WebSocket over rustls, the '
@@ -316,6 +319,7 @@ TEST_RULES = [
     (r'^tests/taco/test_(jid|xmppnode|tackydriver_init)\.tcl$|^tests/tcl/test_tackydriver\.tcl$',
      '`lib/xmpp`, `lib/tackydriver`'),
     (r'^tests/tcl/test_profile_lock\.tcl$', '`ext/tackycore`, `ext/tackykeyring`, `ext/tackyomemo`'),
+    (r'^tests/c/fault_shim\.c$', '`ext/tackycore`, `ext/tackykeyring`, `ext/tackyomemo`'),
     (r'^tests/embed_host\.c$', '`embed/`'),
     (r'^tests/emnotify/', '`embed/`'),
     (r'^tests/(taco|taco_integration|tcl)/', '`lib/taco`'),

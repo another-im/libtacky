@@ -163,10 +163,10 @@ TACKY_OMEMO_LIB_A ?= $(TACKY_OMEMO_A)
 SYSLIB_DIR   ?= $(LIBRESSL_PREFIX)/lib
 
 EXT_STATIC_DIR := $(BUILDDIR)/ext-static
-EXT_CFLAGS     := $(TCL_CFLAGS) -I$(EXT_COMMON) -DUSE_TCL_STUBS -O2 -fPIC \
+EXT_CFLAGS     := $(TCL_CFLAGS) -DUSE_TCL_STUBS -O2 -fPIC \
                   -fvisibility=hidden -Wall -Wextra
 
-$(EXT_STATIC_DIR)/libtackykeyring.a: $(EXT_SRC)/tackykeyring/tackykeyring.c $(EXT_SRC)/tackykeyring/tackykeyring.h $(EXT_COMMON)/another_tcl.h $(TCLSH)
+$(EXT_STATIC_DIR)/libtackykeyring.a: $(EXT_SRC)/tackykeyring/tackykeyring.c $(EXT_SRC)/tackykeyring/tackykeyring.h $(EXT_COMMON_H) $(TCLSH)
 	mkdir -p $(@D)
 	$(CC) $(EXT_CFLAGS) -I$(EXT_SRC)/tackykeyring -c -o $(@D)/tackykeyring.o $<
 	rm -f $@ && $(AR) rcs $@ $(@D)/tackykeyring.o
@@ -197,7 +197,7 @@ endif
 
 # tackycore: the binding of tacky-core, its three packages (the core's
 # commands, the XML boundary, the TLS channel) over the same Rust archive.
-$(EXT_STATIC_DIR)/libtackycore.a: $(TACKYCORE_SRCS) $(EXT_SRC)/tackycore/tackycore.h $(EXT_SRC)/tackycore/view.h $(EXT_COMMON)/another_tcl.h $(TCLSH)
+$(EXT_STATIC_DIR)/libtackycore.a: $(TACKYCORE_SRCS) $(EXT_SRC)/tackycore/tackycore.h $(EXT_SRC)/tackycore/view.h $(EXT_COMMON_H) $(TCLSH)
 	mkdir -p $(@D)
 	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackycore.o $(EXT_SRC)/tackycore/tackycore.c
 	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackyxml.o $(EXT_SRC)/tackycore/tackyxml.c
@@ -207,12 +207,12 @@ $(EXT_STATIC_DIR)/libtackycore.a: $(TACKYCORE_SRCS) $(EXT_SRC)/tackycore/tackyco
 
 # tackyomemo: the ratchet's commands (tacky::ratchet), over the crate's own
 # archive, merged below beside the core's.
-$(EXT_STATIC_DIR)/libtackyomemo.a: $(EXT_SRC)/tackyomemo/tackyomemo.c $(TACKY_OMEMO_DIR)/include/tacky_omemo.h $(EXT_COMMON)/another_tcl.h $(TCLSH)
+$(EXT_STATIC_DIR)/libtackyomemo.a: $(EXT_SRC)/tackyomemo/tackyomemo.c $(TACKY_OMEMO_DIR)/include/tacky_omemo.h $(EXT_COMMON_H) $(TCLSH)
 	mkdir -p $(@D)
 	$(CC) $(EXT_CFLAGS) -I$(TACKY_OMEMO_DIR)/include -c -o $(@D)/tackyomemo.o $<
 	rm -f $@ && $(AR) rcs $@ $(@D)/tackyomemo.o
 
-$(EXT_STATIC_DIR)/libtackycrypto.a: $(EXT_SRC)/tackycrypto/tackycrypto.c $(TACKY_CRYPTO_DIR)/include/tacky_crypto.h $(EXT_COMMON)/another_tcl.h $(TCLSH)
+$(EXT_STATIC_DIR)/libtackycrypto.a: $(EXT_SRC)/tackycrypto/tackycrypto.c $(TACKY_CRYPTO_DIR)/include/tacky_crypto.h $(EXT_COMMON_H) $(TCLSH)
 	mkdir -p $(@D)
 	$(CC) $(EXT_CFLAGS) -I$(TACKY_CRYPTO_DIR)/include -c -o $(@D)/tackycrypto.o $<
 	rm -f $@ && $(AR) rcs $@ $(@D)/tackycrypto.o
@@ -235,7 +235,7 @@ EXT_STATIC_LIBS := $(EXT_STATIC_DIR)/libsqlite3tcl.a $(EXT_STATIC_DIR)/libtackyk
 # `package require tackymedia::rtc` in the image finds it when the host puts
 # it on auto_path, or nothing, and the backend says it is not in the build.
 ifneq ($(MEDIA_WEBRTC),)
-$(EXT_STATIC_DIR)/libtackymedia_ext.a: $(EXT_SRC)/tackymedia/tackymedia.c $(EXT_COMMON)/another_tcl.h $(TCLSH)
+$(EXT_STATIC_DIR)/libtackymedia_ext.a: $(EXT_SRC)/tackymedia/tackymedia.c $(EXT_COMMON_H) $(TCLSH)
 	mkdir -p $(@D)
 	$(CC) $(EXT_CFLAGS) -DTACKYMEDIA_NO_LINKED -I$(TACKY_MEDIA_DIR)/include -c -o $(@D)/tackymedia.o $<
 	rm -f $@ && $(AR) rcs $@ $(@D)/tackymedia.o
@@ -504,7 +504,7 @@ ANDROID_OMEMO_A  ?= $(abspath _build/android/deps/target/aarch64-linux-android/r
 # Same sources and same flags as the native rules above; only the compiler and
 # the include root differ, which is why they cannot simply reuse EXT_CFLAGS
 # (that one carries the native TCL_CFLAGS).
-A_EXT_CFLAGS := -I$(A_ZPREFIX)/include -I$(EXT_COMMON) -DUSE_TCL_STUBS -O2 -fPIC \
+A_EXT_CFLAGS := -I$(A_ZPREFIX)/include -DUSE_TCL_STUBS -O2 -fPIC \
                 -fvisibility=hidden -Wall -Wextra
 
 A_EXT_LIBS := $(A_EXT_DIR)/libsqlite3tcl.a $(A_EXT_DIR)/libtackykeyring.a $(A_EXT_DIR)/libtackycore.a $(A_EXT_DIR)/libtackyomemo.a \
@@ -644,7 +644,7 @@ IOS_OMEMO_A  ?= $(abspath _build/ios/target/$(if $(filter iphonesimulator,$(IOS_
 # Our extensions against the cross interpreter's headers: the Android rules'
 # flags with the iOS compiler. -fvisibility=hidden as everywhere; the
 # archive's public face is the three functions of embed/tacky.h.
-I_EXT_CFLAGS := $(I_CFLAGS) -I$(I_ZPREFIX)/include -I$(EXT_COMMON) -DUSE_TCL_STUBS -O2 -fPIC \
+I_EXT_CFLAGS := $(I_CFLAGS) -I$(I_ZPREFIX)/include -DUSE_TCL_STUBS -O2 -fPIC \
                 -fvisibility=hidden -Wall -Wextra
 
 I_EXT_LIBS := $(I_EXT_DIR)/libsqlite3tcl.a $(I_EXT_DIR)/libtackykeyring.a $(I_EXT_DIR)/libtackycore.a $(I_EXT_DIR)/libtackyomemo.a \
@@ -807,7 +807,7 @@ WIN_OMEMO_A    ?= $(WIN_DEPS_OUT)/target/x86_64-pc-windows-gnu/release/libtacky_
 # Same sources as the native rules above; the compiler, the include root and
 # STATIC_BUILD differ (see the header), which is why they cannot reuse
 # EXT_CFLAGS (that one carries the native TCL_CFLAGS).
-W_EXT_CFLAGS := -I$(W_ZPREFIX)/include -I$(EXT_COMMON) -DUSE_TCL_STUBS -DSTATIC_BUILD \
+W_EXT_CFLAGS := -I$(W_ZPREFIX)/include -DUSE_TCL_STUBS -DSTATIC_BUILD \
                 -O2 -fvisibility=hidden -Wall -Wextra
 
 W_EXT_LIBS := $(W_EXT_DIR)/libsqlite3tcl.a $(W_EXT_DIR)/libtackykeyring.a $(W_EXT_DIR)/libtackycore.a $(W_EXT_DIR)/libtackyomemo.a \

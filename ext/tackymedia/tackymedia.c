@@ -86,7 +86,7 @@
 #  define _DEFAULT_SOURCE 1
 #endif
 
-#include "another_tcl.h"
+#include "../common.h"
 #include "tacky_media.h"
 
 #include <dlfcn.h>

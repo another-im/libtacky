@@ -74,7 +74,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "another_tcl.h"
+#include "../common.h"
 #include "tacky_crypto.h"
 
 #define PKG "tackycrypto"

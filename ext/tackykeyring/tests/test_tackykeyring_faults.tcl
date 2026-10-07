@@ -3,7 +3,7 @@
 # for a panic caught at the boundary (PANIC) and one this file does not know
 # (OTHER), an OK that hands back no document, and a lock the kernel refuses
 # for a reason other than another holder (LOCK_IO, naming errno's message).
-# Run under ext/common/tests/fault_shim.c, which answers a call named in
+# Run under tests/c/fault_shim.c, which answers a call named in
 # ::env(TACKY_FAULT) without calling the real one (deps.mk test-tackykeyring):
 #
 #   LD_PRELOAD=libtackyfault.so tclsh9.0 test_tackykeyring_faults.tcl /path/to/_build/ext/tackykeyring

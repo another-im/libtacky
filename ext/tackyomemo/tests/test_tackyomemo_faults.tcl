@@ -1,7 +1,7 @@
 # The tackyomemo extension's answers to what no input makes the ratchet say:
 # no randomness (RANDOM), a NULL it was handed (NULL), a result that will not
 # fit however it is asked for (LENGTH), and a status the binding does not
-# know (OTHER, with its number). Run under ext/common/tests/fault_shim.c,
+# know (OTHER, with its number). Run under tests/c/fault_shim.c,
 # which answers a call named in ::env(TACKY_FAULT) without calling the real
 # one (deps.mk test-tackyomemo):
 #

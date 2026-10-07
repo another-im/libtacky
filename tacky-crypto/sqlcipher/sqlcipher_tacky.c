@@ -8,8 +8,9 @@
  * SQLCipher 4.14.0's crypto_openssl.c function for function), moved onto
  * tacky-crypto with the same answers: AES-256-CBC without padding over a
  * page, HMAC and PBKDF2 over SHA-1, SHA-256 and SHA-512. A file either
- * provider wrote opens under the other (ext/sqlite3/tests: fixtures the
- * LibreSSL provider wrote, and SQLCipher's own reference databases).
+ * provider wrote opens under the other (the sqlite3 Tcl package's test
+ * fixtures: databases the LibreSSL provider wrote, and SQLCipher's own
+ * reference databases).
  *
  * The provider table and the constants below are SQLCipher's own, copied from
  * its crypto.h because the amalgamation does not install a header for them.
