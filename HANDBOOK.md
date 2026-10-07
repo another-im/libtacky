@@ -2572,16 +2572,17 @@ outputs under `dist/`.
 What `make` produces, bottom up:
 
 - **the floor** (`make floor`): the three Rust crates (`make rust`),
-  tacky-crypto's static library (`make tacky-crypto`), the
-  OMEMO library over libomemo-c (`make omemo`), the one media backend
+  tacky-crypto's static library (`make tacky-crypto`), the one media backend
   `MEDIA_BACKEND` names (`make media`), and the shared Tcl 9 extensions a
   machine's own `tclsh9.0` can load, one directory each under `_build/ext/`
   (`sqlite3`, `tackykeyring`, `tackyxml`, `tackytls`, `tackycore`,
-  `tackycrypto` (the package `tclcrypto`), `tackyomemo`; `ext/README.md`).
+  `tackycrypto` (the package `tclcrypto`), and `tackyomemo`, which links
+  the OMEMO ratchet of `native/tacky-ratchet` in; `ext/README.md`).
   The suites load these.
 - **the archive** (`make dist`): `dist/libtacky.a`, the interpreter with
   the script tree as a zipfs image, every extension linked statically, the
-  Rust core, tacky-crypto, OMEMO and the LibreSSL OMEMO still runs on;
+  Rust core, tacky-crypto, the OMEMO ratchet, and LibreSSL's libssl and
+  libcrypto for the media stack's DTLS;
   `embed/tacky.h` is its ABI. Beside it
   `dist/tackyd-json`, the one-file daemon, and `dist/tacky-tk`, the Tk
   example as one file (`make tacky-tk`).
@@ -2603,7 +2604,7 @@ build tree under `_build/<platform>/`:
 | goal | what | where it runs |
 |---|---|---|
 | `make docker-windows` | `dist/libtacky-win.a` (MinGW-w64) and `dist/libtacky_webrtc-win.dll` | the Windows image, `docker/windows.Dockerfile` |
-| `make wasm` | `dist/wasm/`: Tcl, the packages, OMEMO, libcrypto, the Rust core and tacky-crypto for `wasm32-unknown-emscripten`, which anotherim-js's worker links | the Linux image |
+| `make wasm` | `dist/wasm/`: Tcl, the packages, the OMEMO ratchet, libcrypto, the Rust core and tacky-crypto for `wasm32-unknown-emscripten`, which anotherim-js's worker links | the Linux image |
 | `make -f platforms/android.mk libtacky-android` | the Android arm64 archive | an image with the NDK (a client's) |
 | `make -f platforms/ios.mk libtacky-ios` | `dist/ios/AnotherTacky.xcframework` | a Mac with Xcode |
 | `make host-web`, `make host-swift` | everything one client builds against, then `gen-api` into that client's checkout beside this one | as above |
@@ -2709,8 +2710,9 @@ with `trust_certificate` or `ignore_certificate_errors`.
 
 **Where things are.** [ROBOTS.md](ROBOTS.md) has the architecture and the
 layout: `native/` the libraries (the Rust crates tacky-core, tacky-keyring
-and tacky-xmpp; tacky-omemo; tacky-media), `ext/` their Tcl bindings,
-`lib/` the Tcl packages (`lib/taco/modules/*.tcl`, one module per protocol
+and tacky-xmpp; tacky-crypto; tacky-ratchet, the OMEMO ratchet; tacky-media),
+`ext/` their Tcl bindings, `lib/` the Tcl packages
+(`lib/taco/modules/*.tcl`, one module per protocol
 area, is most of the client), `embed/` the C a host links, `schema/` the
 wire contract, `docs/` this handbook's sources. The rules there are not
 optional: build and test in the container, no real servers in tests,

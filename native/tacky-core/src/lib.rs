@@ -7,7 +7,7 @@
 //! | `xmpp` (`net` or `browser`) | [`XmppBackend`]: tacky-xmpp's session driver, one per account, and the settings parser |
 //! | [`host`] | [`Core`]: accounts in a role, network facts forwarded, and the frame dispatcher (`call` / `poll`) for the module `core` |
 //! | [`tree`] | the JSON node tree a stanza crosses boundaries as |
-//! | [`ffi`] | the C ABI every host links: `tacky_core_*` over [`Core`], `tacky_keyring_*` over tacky-keyring, the XML boundary (`axs_*`), a sans-io TLS client for the Tcl channel `tacky::tls` (`tacky_tls_*`) under the transfers' HTTP client in Tcl (lib/tackyhttp); no crypto: OMEMO is tacky-omemo, the push envelope and hashcash tclcrypto |
+//! | [`ffi`] | the C ABI every host links: `tacky_core_*` over [`Core`], `tacky_keyring_*` over tacky-keyring, the XML boundary (`axs_*`), a sans-io TLS client for the Tcl channel `tacky::tls` (`tacky_tls_*`) under the transfers' HTTP client in Tcl (lib/tackyhttp); no crypto: OMEMO is tacky-ratchet with omemo.tcl, the push envelope and hashcash tclcrypto over tacky-crypto |
 //!
 //! The C ABI over [`Core`] -- `tacky_core_open`, `tacky_core_call`,
 //! `tacky_core_poll`, `tacky_core_durable`, `tacky_core_free`,

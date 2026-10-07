@@ -7,12 +7,14 @@ the same handful of functions it called in libcrypto.
 
 | consumer | before | what it needs |
 |---|---|---|
-| tacky-omemo's provider for libomemo-c (`native/tacky-omemo/src/crypto.c`), still on LibreSSL | LibreSSL EVP, HMAC_CTX, BN | random bytes; streaming HMAC-SHA256 and SHA-512; AES-CBC with PKCS#7 and AES-CTR without, keys of 16, 24 and 32 bytes; the Ed25519 to X25519 public-key conversion |
+| tacky-omemo's provider for libomemo-c (`native/tacky-omemo/src/crypto.c`), deleted 2026-10-07 with tacky-omemo | LibreSSL EVP, HMAC_CTX, BN | random bytes; streaming HMAC-SHA256 and SHA-512; AES-CBC with PKCS#7 and AES-CTR without, keys of 16, 24 and 32 bytes; the Ed25519 to X25519 public-key conversion |
 | the `tclcrypto` package (`ext/tackycrypto/tackycrypto.c`), moved 2026-10-07 | LibreSSL EVP | X25519 key pairs and agreement; HKDF-SHA256; AES-256-GCM; SHA-2 and SHA-3 digests (XEP-0300's names); HMAC and PBKDF2 for SCRAM |
 | SQLCipher's provider (`ext/sqlite3/sqlcipher_tacky.c`), moved 2026-10-07 | LibreSSL EVP, PKCS5_PBKDF2_HMAC | HMAC and PBKDF2 over SHA-1, SHA-256 and SHA-512; AES-256-CBC without padding over whole pages |
 
-The ratchet itself, the Curve25519 arithmetic it runs on and XEdDSA stay in
-libomemo-c for now; this crate is the floor they will stand on when they move.
+The ratchet itself, the Curve25519 arithmetic it runs on and XEdDSA moved
+out of libomemo-c into `native/tacky-ratchet`, which stands on this crate;
+the provider row above is history, kept for the vectors `tests/consumers.rs`
+still reproduces.
 
 ## Layout
 
@@ -56,7 +58,7 @@ vectors, RFC 7748 and RFC 8032 for the curve. Coverage is measured the way
 
 ## Not yet
 
-- tacky-omemo's provider still calls LibreSSL; moving it (or replacing it
-  with native/tacky-ratchet) is the last step before LibreSSL leaves.
+- LibreSSL is left to the media stack's libdatachannel (DTLS-SRTP); this
+  crate has no TLS to offer it.
 - `pbkdf2` and `encrypt` return fresh buffers; an in-place page cipher for
   SQLCipher can come when its throughput is measured to matter.

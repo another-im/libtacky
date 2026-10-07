@@ -1305,38 +1305,6 @@ test omemo-trust-persists {trust decisions survive a client restart} \
         dict get [lindex [c2 omemo trust_list -jid $::test::omemo::ROMEO] 0] trust
     } -result trusted
 
-# A store written before sessions were kept per profile: session/<jid>/<dev>
-# rows whose record names the bare address, and an identity record without
-# the flag that says the rows are per profile. Rewritten here from a current
-# store, byte for byte (tacky-omemo's record.h: "AOR1", the kind, three zero
-# bytes, then the body), so the restore has real ratchets to move.
-proc ::test::omemo::oldStore {client} {
-    set store [$client store]
-    set acct [$client account_id]
-    set ops {}
-    foreach {key value} [$store module_prefix $acct omemo] {
-        binary scan $value a4cu magic kind
-        if {$key eq "identity"} {
-            # device, spk id, next pre-key id, then the flag word.
-            binary scan $value @20Iu flags
-            set value [binary format a*Iua* [string range $value 0 19] \
-                [expr {$flags & ~2}] [string range $value 24 end]]
-            lappend ops [::tacky::storage::op_module_put $acct omemo $key $value]
-        } elseif {[string match session/legacy/* $key]} {
-            binary scan $value @8IuIu dev nlen
-            set name [string range $value 16 [expr {16 + $nlen - 1}]]
-            set rest [string range $value [expr {16 + $nlen}] end]
-            set bare [string range $name [string length legacy/] end]
-            set value [binary format a8IuIua*a* [string range $value 0 7] $dev \
-                [string length $bare] $bare $rest]
-            lappend ops [::tacky::storage::op_module_delete $acct omemo $key]
-            lappend ops [::tacky::storage::op_module_put $acct omemo \
-                session/$bare/$dev $value]
-        }
-    }
-    $store commit $ops
-}
-
 # The state a backup import leaves (backup.tcl): our own identity and
 # sessions gone, what we know of other devices (the device/ rows) kept. The next account must be a new device *and* honour the kept rows in
 # its first session, not TOFU the peer afresh and only find the rows on the

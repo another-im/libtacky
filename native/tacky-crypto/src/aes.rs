@@ -1,7 +1,7 @@
 //! AES: CBC and CTR for libomemo-c and SQLCipher, GCM for the envelopes.
 //!
-//! Keys of 16, 24 and 32 bytes are all taken, because libomemo-c asks for
-//! all three (`SG_CIPHER_AES_CBC_PKCS5`, `SG_CIPHER_AES_CTR_NOPADDING`);
+//! Keys of 16, 24 and 32 bytes are all taken, because libomemo-c asked for
+//! all three when it was in the tree (`SG_CIPHER_AES_CBC_PKCS5`, `SG_CIPHER_AES_CTR_NOPADDING`);
 //! SQLCipher and tclcrypto use 32 alone. Any other key length is
 //! [`Error::Length`].
 //!

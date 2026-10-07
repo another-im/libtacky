@@ -1,12 +1,13 @@
 # The OMEMO ratchet, written from scratch in Rust after picomemo
 # (mierenhoop, ISC: one omemo.c with X3DH, the Double Ratchet and the
-# protobuf framing, no libsignal) and meant to replace libomemo-c and the
-# C of native/tacky-omemo. Tcl keeps the XMPP side -- bundles, device lists,
-# the stanzas, trust -- as the first Tacky's omemo.tcl did over picomemo;
+# protobuf framing, no libsignal), in place of libomemo-c and the C of
+# native/tacky-omemo since 2026-10-07. Tcl keeps the XMPP side -- bundles,
+# device lists, the stanzas, trust -- as the first Tacky's omemo.tcl did over
+# picomemo;
 # C remains only as the Tcl glue over this crate's C ABI.
 #
-# Its own workspace root, like native/tacky-crypto, until the C it replaces
-# is gone. Its only cryptography is tacky-crypto's, plus curve25519-dalek
+# Its own workspace root, like native/tacky-crypto: deps.mk builds it by its
+# manifest into a target tree of its own. Its only cryptography is tacky-crypto's, plus curve25519-dalek
 # for the Edwards arithmetic XEdDSA needs.
 [workspace]
 

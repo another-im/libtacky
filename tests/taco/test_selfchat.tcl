@@ -8,7 +8,7 @@
 # no presence subscription asked for, the row flagged `self` for the front
 # ends -- and the two things the contract adds: an upload in that chat goes
 # to the personal storage service, and a note from an account with no other
-# device is still sealed: tacky-omemo's session with oneself (its README) gives the
+# device is still sealed: the omemo module's session with oneself gives the
 # sending device a key of its own, so nothing goes in clear, and a send that
 # cannot be sealed fails with a reason and is retried by `message retry`
 # (the user's rule, 2026-09-25).

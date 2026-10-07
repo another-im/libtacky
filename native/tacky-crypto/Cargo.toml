@@ -1,7 +1,8 @@
 # The cryptographic primitives libtacky's C parts took from a libcrypto
 # (LibreSSL): the tclcrypto package (ext/tackycrypto) and the SQLCipher
-# provider in ext/sqlite3 call it since 2026-10-07, tacky-omemo's provider
-# for libomemo-c is still to move. One Rust crate over the RustCrypto
+# provider in ext/sqlite3 call it since 2026-10-07, and so does the OMEMO
+# ratchet (native/tacky-ratchet), which replaced tacky-omemo and libomemo-c
+# the same day. One Rust crate over the RustCrypto
 # family, with a C ABI (src/ffi.rs, include/tacky_crypto.h).
 #
 # Its own workspace root, deliberately, like embed/rust: libtacky's root

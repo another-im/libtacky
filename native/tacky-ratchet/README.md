@@ -3,9 +3,10 @@
 The OMEMO ratchet (XEP-0384) as one Rust crate with a C ABI: X3DH, the Double
 Ratchet, XEdDSA, the wire framing and the payload cipher of OMEMO 0.3
 (`eu.siacs.conversations.axolotl`). It was written from scratch after
-mierenhoop's picomemo, keeping libsignal's wire behaviour, and is meant to
-replace libomemo-c and the C of `native/tacky-omemo`. The only C left will be
-the Tcl glue over `include/tacky_ratchet.h`.
+mierenhoop's picomemo, keeping libsignal's wire behaviour, and replaced
+libomemo-c and the C of `native/tacky-omemo` on 2026-10-07. The only C left
+is the Tcl glue over `include/tacky_ratchet.h`, `ext/tackyomemo`; the rest
+of OMEMO is `lib/taco/modules/omemo.tcl`.
 
 It covers what a device needs to take part in OMEMO and nothing of XMPP. The
 host (Tcl, as the first Tacky's `omemo.tcl` over picomemo) publishes the
@@ -109,6 +110,5 @@ binary first.
 
 ## Not yet
 
-- The Tcl glue over the C ABI, and the move of `lib/` off libomemo-c.
 - OMEMO 2: a second `Profile`, its payload in `payload.rs`, its Ed25519
   identity in `xeddsa.rs`, and a profile argument in the ABI.

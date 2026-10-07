@@ -1,10 +1,12 @@
 //! libtacky's cryptographic primitives.
 //!
-//! Three C parts of libtacky called a libcrypto, and this crate is what they
-//! call instead (the two last since 2026-10-07; tacky-omemo still to move):
+//! Three C parts of libtacky called a libcrypto, and this crate was written
+//! for them (2026-10-07): the two last call it now, and the first went with
+//! native/tacky-omemo the same day, when OMEMO moved to native/tacky-ratchet,
+//! which runs on this crate too:
 //!
-//! - tacky-omemo's provider for libomemo-c (native/tacky-omemo/src/crypto.c):
-//!   random bytes, a streaming HMAC-SHA256, a streaming SHA-512, AES-CBC
+//! - tacky-omemo's provider for libomemo-c (native/tacky-omemo/src/crypto.c,
+//!   deleted): random bytes, a streaming HMAC-SHA256, a streaming SHA-512, AES-CBC
 //!   with PKCS#7 padding and AES-CTR without, for keys of 16, 24 and 32
 //!   bytes, and the Ed25519 to X25519 public-key conversion;
 //! - the tclcrypto package (ext/tackycrypto/tackycrypto.c): X25519 key pairs

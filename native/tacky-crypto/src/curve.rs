@@ -1,10 +1,10 @@
 //! Curve25519: X25519 key agreement and the Ed25519 to X25519 conversion.
 //!
-//! The ratchet's own curve arithmetic and XEdDSA stay in libomemo-c; what
-//! the tree needs beside it is a key pair and an agreement for tclcrypto's
-//! envelopes and the one conversion tacky-omemo does by hand today (an
-//! Ed25519 public key, as OMEMO 2 publishes identities, named as the X25519
-//! key the ratchet runs on).
+//! The ratchet's own curve arithmetic and XEdDSA are native/tacky-ratchet's
+//! (over curve25519-dalek); what the tree needs beside it is a key pair and an
+//! agreement for tclcrypto's envelopes and the one conversion tacky-omemo did
+//! by hand until it was deleted (an Ed25519 public key, as OMEMO 2 publishes
+//! identities, named as the X25519 key the ratchet runs on).
 
 use curve25519_dalek::edwards::CompressedEdwardsY;
 use x25519_dalek::{PublicKey, StaticSecret};

@@ -2,7 +2,7 @@
 //!
 //! Five hashes are enough for the whole tree: SHA-1 only because SQLCipher's
 //! provider table offers it, SHA-256 for HMAC, HKDF and PBKDF2 everywhere
-//! else, SHA-512 for libomemo-c's fingerprints and SQLCipher's default KDF,
+//! else, SHA-512 for SQLCipher's default KDF (and libomemo-c's fingerprints, once),
 //! and SHA3-256 and SHA3-512 because XEP-0300 names them for the files Tacky
 //! hashes (tclcrypto's `digest`).
 
