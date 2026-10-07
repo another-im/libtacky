@@ -26,6 +26,10 @@ interp alias {} rtc {} ::tacky::media::rtc
 
 set TESTNULL [expr {[info exists env(TACKYMEDIA_TESTNULL)] ? $env(TACKYMEDIA_TESTNULL) : ""}]
 testConstraint testnull [expr {$TESTNULL ne "" && [file exists $TESTNULL]}]
+# libtackymedia_nofd.so: testnull with no poll descriptor (tests/nofd.c),
+# which the binding polls from its timer.
+set NOFD [expr {[info exists env(TACKYMEDIA_NOFD)] ? $env(TACKYMEDIA_NOFD) : ""}]
+testConstraint nofd [expr {$NOFD ne "" && [file exists $NOFD]}]
 testConstraint testCamera [expr {[info exists env(RTCMV_CAMERA)] && $env(RTCMV_CAMERA) eq "test"}]
 # libtackymedia_webrtc.so, the one implementation with test hooks: this
 # build's, when it is a webrtc build (TACKY_WEBRTC_LIB, else dist/).
@@ -89,6 +93,23 @@ proc connected {pc} {
 proc reset {} {
     set ::Events {}
     array unset ::Peer
+}
+
+# Run $body in a tclsh of its own with the package loaded (::NOFD set):
+# {0 output} when it exited 0, {1 output} when it failed, crashed or ran
+# past its 20 s watchdog. For the cases a use after free would crash.
+proc inChild {body} {
+    set script [file join [temporaryDirectory] tm-child-[pid]-[incr ::childN].tcl]
+    set f [open $script w]
+    puts $f [list lappend auto_path {*}$::auto_path]
+    puts $f [list set ::NOFD $::NOFD]
+    puts $f {package require tacky::media::rtc}
+    puts $f {after 20000 {puts watchdog; exit 3}}
+    puts $f $body
+    close $f
+    set rc [catch {exec [info nameofexecutable] $script 2>@1} out]
+    file delete $script
+    list $rc $out
 }
 
 # -- the package ------------------------------------------------------------
@@ -467,6 +488,65 @@ test tackymedia-close-from-the-callback {a backend closed from its own event: th
     list $::seen [catch {rtc status $h}]
 } -result {localDescription 1}
 
+test tackymedia-close-from-a-fatal-error-on-the-timer {a timer-polled backend closed from its fatal error event: the handle is gone and no later tick runs against it} -constraints nofd -body {
+    # The ordinary "close on fatal 1" over an implementation with no poll
+    # descriptor: the round that finished the close freed the backend, and
+    # the timer must not be armed again on it (the freed memory is zeroed,
+    # so a tick that still ran would crash this child).
+    inChild {
+        set ::seen {}
+        set h [::tacky::media::rtc::open -lib $::NOFD -command {apply {{pc type args} {
+            lappend ::seen [list $type [dict get $args fatal]]
+            ::tacky::media::rtc::close $::h
+        }}}]
+        ::tacky::media::rtc::create-peer $h p -bind-address 127.0.0.1
+        # Two refusals queued, so the round has a second event after the close.
+        ::tacky::media::rtc::set-remote-description $h p -sdp garbage -type offer
+        ::tacky::media::rtc::set-remote-description $h p -sdp garbage -type offer
+        after 300 {set ::tick 1}; vwait ::tick
+        set n [llength $::seen]
+        after 200 {set ::tick 1}; vwait ::tick
+        puts [list $::seen [catch {::tacky::media::rtc::status $h}] [expr {[llength $::seen] == $n}]]
+    }
+} -result {0 {{{error 1}} 1 1}}
+
+test tackymedia-close-after-a-nested-loop {a callback that runs update and then closes: no second round inside it, the close lands after the round, no event follows} -body {
+    # The callback queues one more event (a refused description) and runs a
+    # nested loop while the round still has events to deliver; the backend
+    # is closed when the loop returns. A second poll inside the first, or a
+    # close finished before the round is over, would deliver the rest of the
+    # round to a freed backend (zeroed: this child would crash).
+    inChild {
+        set ::seen {}
+        set h [::tacky::media::rtc::open -command {apply {{pc type args} {
+            lappend ::seen $type
+            if {[llength $::seen] == 1} {
+                ::tacky::media::rtc::set-remote-description $::h p -sdp garbage -type offer
+                after 50
+                update
+                lappend ::seen updated
+                ::tacky::media::rtc::close $::h
+            }
+        }}}]
+        ::tacky::media::rtc::create-peer $h p -bind-address 127.0.0.1
+        ::tacky::media::rtc::add-track $h p a
+        ::tacky::media::rtc::set-local-description $h p
+        after 500
+        after 500 {set ::tick 1}; vwait ::tick
+        puts [list $::seen [catch {::tacky::media::rtc::status $h}]]
+    }
+} -result {0 {{localDescription updated} 1}}
+
+test tackymedia-create-peer-shared-literal {one literal as -ice-servers and as -data: the URLs survive the boolean's conversion} -setup {
+    set h [rtc open -command ev]
+} -body {
+    # The ICE server list and the boolean are the same object; the URLs are
+    # taken from the list after the boolean is read, not before.
+    set one [lindex {1 x} 0]
+    rtc create-peer $h p -ice-servers $one -data $one -bind-address 127.0.0.1
+    dict get [rtc status $h] peers
+} -cleanup { rtc close $h } -result 1
+
 test tackymedia-close-peer-from-the-callback {a pc closed from its own event hears no more of itself} -setup {
     set ::seen {}
     set h [rtc open -command {apply {{pc type args} {
@@ -499,20 +579,40 @@ test tackymedia-callback-error {an event command that fails is a background erro
     list [lindex $::bg 0] [lindex $::seen 0] [expr {"gatheringState" in $::seen}]
 } -cleanup { rtc close $h; interp bgerror {} $::wasBg } -result {{the handler broke} localDescription 1}
 
-test tackymedia-interp-deleted {an interpreter deleted with a backend open closes it: nothing runs against it afterwards} -body {
+test tackymedia-interp-deleted {an interpreter deleted with a backend open closes it: no event and no log line runs against it afterwards} -body {
+    # The child's event and log commands are aliases of this interpreter's
+    # lappend, so whatever would run in the child afterwards shows here.
+    set ::childEvents {}
+    set ::childLines {}
     interp create child
+    interp alias child note {} lappend ::childEvents
+    interp alias child noteLog {} lappend ::childLines
     child eval [list set auto_path $::auto_path]
     child eval {
         package require tacky::media::rtc
-        set h [::tacky::media::rtc::open -command {apply {{args} {}}}]
+        ::tacky::media::rtc::log-level debug noteLog
+        set h [::tacky::media::rtc::open -command note]
         ::tacky::media::rtc::create-peer $h p -bind-address 127.0.0.1
         ::tacky::media::rtc::add-track $h p a
         ::tacky::media::rtc::set-local-description $h p
     }
+    # Both reach the child while it lives...
+    waitFor {[llength $::childEvents] && [llength $::childLines]} 5000
+    set alive [list [expr {[llength $::childEvents] > 0}] [expr {[llength $::childLines] > 0}]]
+    # ...and with more of each on their way (a second pc gathering, its
+    # events and lines queued while no loop runs), the child goes.
+    child eval {
+        ::tacky::media::rtc::create-peer $h q -bind-address 127.0.0.1
+        ::tacky::media::rtc::add-track $h q a
+        ::tacky::media::rtc::set-local-description $h q
+        after 300
+    }
+    set events [llength $::childEvents]
+    set lines [llength $::childLines]
     interp delete child
     after 500 {set ::tick 1}; vwait ::tick
-    set ok 1
-} -result 1
+    list {*}$alive [expr {[llength $::childEvents] - $events}] [expr {[llength $::childLines] - $lines}]
+} -cleanup { rtc log-level none } -result {1 1 0 0}
 
 # -- the log -----------------------------------------------------------------
 
@@ -559,6 +659,26 @@ test tackymedia-log-exit {a process that exits while the implementation's thread
     file delete $script
     set out
 } -result {0 0 0 0 0}
+
+test tackymedia-log-level-every-backend {log-level tells the backend another interpreter opened, not only this one's} -body {
+    # This interpreter has no backend; the child's was opened with the log
+    # off. Its lines come here once log-level here asks for them.
+    set ::lines {}
+    interp create child
+    child eval [list set auto_path $::auto_path]
+    child eval {
+        package require tacky::media::rtc
+        set h [::tacky::media::rtc::open -command {apply {{args} {}}}]
+    }
+    rtc log-level debug {apply {{level line} { lappend ::lines $line }}}
+    child eval {
+        ::tacky::media::rtc::create-peer $h p -bind-address 127.0.0.1
+        ::tacky::media::rtc::add-track $h p a
+        ::tacky::media::rtc::set-local-description $h p
+    }
+    waitFor {[llength $::lines]} 5000
+    expr {[llength $::lines] > 0}
+} -cleanup { rtc log-level none; interp delete child } -result 1
 
 test tackymedia-log-bad-level {log-level takes the header's levels} -body {
     rtc log-level loud {apply {{l m} {}}}

@@ -265,7 +265,7 @@ endif
 coverage-tacky-media-run: coverage-tacky-media-build $(if $(MEDIA_DATACHANNEL),tacky-media-testnull)
 ifneq (,$(MEDIA_DATACHANNEL))
 	$(TACKY_MEDIA_COV_MAKE) coverage-run
-	RTCMV_CAMERA=test TACKYMEDIA_TESTNULL=$(TACKY_MEDIA_TESTNULL) \
+	RTCMV_CAMERA=test TACKYMEDIA_TESTNULL=$(TACKY_MEDIA_TESTNULL) TACKYMEDIA_NOFD=$(TACKY_MEDIA_TESTNULL_NOFD) \
 	    $(TCLSH9) $(abspath $(TACKYMEDIA_SRC))/tests/test_media.tcl $(COV_TACKYMEDIA) \
 	    || echo "coverage-tacky-media: the binding's suite failed (above); the report counts what it ran"
 else
