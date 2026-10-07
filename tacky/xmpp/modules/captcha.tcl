@@ -31,8 +31,10 @@
 #       expires at the challenger).
 #
 # Who may ask (ROBOTS.md §6). A challenge is taken from our own server, from
-# a room we know (one we are in, joining or have bookmarked: a joining
-# room's challenge comes from the room's bare JID or room/nick) and from a
+# a room we know (one we are in, joining or have bookmarked) by its bare
+# JID or our own occupant JID in it -- from any other room/nick it is an
+# occupant's, never taken as a challenge, and goes on to muc as the
+# occupant's message -- and from a
 # sender the stranger rule admits (message.tcl StrangerBlocked: a roster
 # contact, a component, or anyone with messages_from_strangers open), the
 # last marked -known 0 so the host can say so. A stranger's is dropped
@@ -91,6 +93,17 @@ snit::type tacky_captcha {
         # A carbon is another session's challenge, not ours to answer.
         if {[$client IsCarbon] ne ""} { return 1 }
         if {$from eq "" || ![jid valid $from]} { return 1 }
+        # A room asks from its own bare JID (or from the occupant JID it is
+        # holding for us, our own nick, which no one else in it can use).
+        # From any other room/nick it is one of its occupants, who may not
+        # ask in the room's name (raise a "known" challenge, receive the
+        # answer, hold our join): no challenge, the occupant's message as
+        # any other (muc, after this module).
+        if {[jid resource $from] ne "" && [$self IsRoom [jid norm [jid bare $from]]]
+                && ![$self OurOccupant $from]} {
+            jlog debug "captcha from $from: an occupant's, not the room's; not taken as a challenge"
+            return 0
+        }
         # Who asks, before the form is so much as parsed (the header): our
         # server or a room we know, or else a sender the stranger rule
         # admits, which the host is told is not known. A stranger's goes to
@@ -139,7 +152,7 @@ snit::type tacky_captcha {
         set Pending($id) [dict create from $from known $known form $form \
             at [clock milliseconds] seq [incr Seq]]
         # A room asking on our join holds the join while the user answers.
-        catch {$client muc HoldJoin [jid norm [jid bare $from]] $EXPIRE_MS}
+        if {$known} { catch {$client muc HoldJoin [jid norm [jid bare $from]] $EXPIRE_MS} }
 
         # Inline renderings the fields point at, from the message's <data/>
         # (beside <captcha/>, 4.1) or inside it; only base64 that decodes.
@@ -168,10 +181,26 @@ snit::type tacky_captcha {
     # Our own server (or our own account, which only it speaks for), or a
     # room we are in, joining or have bookmarked, asks as a matter of
     # course; anyone else may be fishing for an answer.
+    # A room only by its bare JID or our own occupant JID in it (OnMessage
+    # turns any other room/nick away first).
     method Known {from} {
         set bare [jid norm [jid bare $from]]
         set mine [jid norm [$client cget -jid]]
         if {$bare eq [jid norm [jid domain $mine]] || $bare eq [jid bare $mine]} { return 1 }
+        if {[jid resource $from] ne "" && ![$self OurOccupant $from]} { return 0 }
+        return [$self IsRoom $bare]
+    }
+
+    # Whether $from is room/nick with the nick we hold or are joining with.
+    method OurOccupant {from} {
+        set nick [jid resource $from]
+        if {$nick eq ""} { return 0 }
+        if {[catch {$client muc my_nick -jid [jid norm [jid bare $from]]} mine]} { return 0 }
+        expr {$mine ne "" && $mine eq $nick}
+    }
+
+    # A room we are in, joining or have bookmarked.
+    method IsRoom {bare} {
         if {![catch {$client message IsKnownRoom $bare} known] && $known} { return 1 }
         if {![catch {$client muc IsKnown $bare} known] && $known} { return 1 }
         return 0
