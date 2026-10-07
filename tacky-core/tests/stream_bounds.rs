@@ -75,6 +75,25 @@ fn input_past_the_queue_cap_waits_and_arrives_in_order() {
     assert!(c.stats().bytes_in > (1 << 20) as u64);
 }
 
+/// After the server's footer nothing it sends is kept: past a stanza's
+/// worth of it the connection ends, CLOSED io, once.
+#[test]
+fn bytes_after_the_footer_are_not_buffered() {
+    for mode in [Mode::Plain, Mode::Ws] {
+        let (_r, c, _) = echo(mode, TLS_NONE);
+        c.open_and_read();
+        c.send_ok(&cmd("footer"));
+        assert!(matches!(c.next(), Ev::Footer(_)), "{mode:?}");
+        // Two frames' worth over a WebSocket, whose frames are capped.
+        c.send_ok(&cmd("big").attr("n", "900000"));
+        c.send_ok(&cmd("big").attr("n", "900000"));
+        let (code, reason) = c.expect_closed();
+        assert_eq!(code, CLOSED_IO, "{mode:?}: {reason}");
+        assert!(reason.contains("after"), "{reason}");
+        assert!(c.poll().is_none());
+    }
+}
+
 #[test]
 fn an_outbound_tree_past_the_bounds_is_refused_before_a_byte() {
     let (_r, c, _) = echo(Mode::Plain, TLS_NONE);

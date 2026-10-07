@@ -124,8 +124,12 @@ extern "C" {
  * them is TACKY_STREAM_E_ARG before a byte is written. So is, outbound, a
  * tag or attribute name that is not an XML NCName, text (a body, a tail, an
  * attribute value, a namespace) holding a character outside XML's Char
- * production, an attribute named xmlns or in the namespace
- * "http://www.w3.org/2000/xmlns/", or a node in that namespace.
+ * production, an attribute given twice (one ns, one name), an attribute
+ * named xmlns or in the namespace "http://www.w3.org/2000/xmlns/", or a
+ * node in that namespace. Inbound, an attribute given twice (by its name as
+ * written, or by its resolved name under two prefixes of one namespace) is
+ * not well-formed, and so is a stream whose root is not the RFC 6120
+ * stream header: CLOSED io.
  */
 
 /* UTF-8 text, not NUL-terminated. len 0 is "", whatever p is. */
@@ -224,7 +228,11 @@ typedef struct {
  *      tacky_stream_open on the same handle.
  *   4. tacky_stream_send writes one element; inbound ones keep arriving.
  *   5. The end is one CLOSED event, whatever ended it; FOOTER first when
- *      the server closed its stream in good order.
+ *      the server closed its stream in good order on its own. After the
+ *      host's polite close, what the server sends in the grace is read
+ *      only for its footer, and CLOSED comes alone. Nothing the server
+ *      sends after its footer is kept or shown, and past 1 MiB of it the
+ *      connection ends, CLOSED io.
  *
  * Threading: wake runs on the I/O thread. It fires when poll goes from
  * having nothing to having something, and again only after poll has once
@@ -272,15 +280,25 @@ typedef void (*tacky_stream_wake_fn)(void *ud);
 #define TACKY_STREAM_TRACE_OUT 1
 
 /* Why the connection ended (`code` of a CLOSED event). */
-#define TACKY_STREAM_CLOSED_IO      1   /* a socket error, or the reader's
-                                         * bounds breached */
+#define TACKY_STREAM_CLOSED_IO      1   /* a socket error, the reader's
+                                         * bounds breached, or the TLS cut
+                                         * without close_notify before the
+                                         * server's footer (truncated) */
 #define TACKY_STREAM_CLOSED_TLS     2   /* the handshake or a record failed */
 #define TACKY_STREAM_CLOSED_CERT    3   /* the certificate was refused; a
                                          * CERT event came first */
 #define TACKY_STREAM_CLOSED_TIMEOUT 4   /* a step outlived its timeout */
-#define TACKY_STREAM_CLOSED_RESOLVE 5   /* no address for the domain */
-#define TACKY_STREAM_CLOSED_EOF     6   /* the server ended the connection */
-#define TACKY_STREAM_CLOSED_REFUSED 7   /* every candidate refused us */
+#define TACKY_STREAM_CLOSED_RESOLVE 5   /* no address for the domain:
+                                         * no candidate resolved */
+#define TACKY_STREAM_CLOSED_EOF     6   /* the server ended the connection:
+                                         * in the clear, with close_notify,
+                                         * or after its footer; and the
+                                         * host's own close */
+#define TACKY_STREAM_CLOSED_REFUSED 7   /* every candidate refused us. A
+                                         * walk whose candidates failed in
+                                         * different ways ends with the
+                                         * last one's code, io in place of
+                                         * refused or resolve */
 
 /* Channel bindings (tacky_stream_binding's `type`). */
 #define TACKY_STREAM_CB_EXPORTER       1   /* tls-exporter, RFC 9266 (TLS 1.3) */
@@ -322,13 +340,23 @@ typedef struct {
     const tacky_trust_override_t *overrides;
     size_t n_overrides;
     int discover_websocket;                 /* SRV: 1 to try XEP-0156's
-                                             * wss:// last */
-    uint32_t step_timeout_ms;               /* each connect step: a TCP
-                                             * connect (per address), a
-                                             * WebSocket's handshake, the
+                                             * wss:// last. The host-meta
+                                             * document is fetched under the
+                                             * roots, ca_pem and the pins,
+                                             * never an exception: what it
+                                             * names is dialled verified for
+                                             * its own host */
+    uint32_t step_timeout_ms;               /* each connect step as a
+                                             * whole: resolving a host and
+                                             * connecting to it (all its
+                                             * addresses together, each
+                                             * started 250 ms after the one
+                                             * before, RFC 8305), the
                                              * STARTTLS preamble, a TLS
+                                             * handshake, a WebSocket's
                                              * handshake; 0 the default
-                                             * (10 s) */
+                                             * (10 s). The SRV lookup has
+                                             * its own 0.5 s per name. */
 } tacky_stream_config_t;
 
 /* What the connection is, as the host reports it. Valid until destroy. */
@@ -349,7 +377,9 @@ typedef struct {
     uint8_t encrypted;                      /* 1: the stream is under TLS */
     uint8_t exception;                      /* 1: the certificate passed only
                                              * by a user's exception */
-    uint8_t pinned;                         /* 1: it passed by a user's pin */
+    uint8_t pinned;                         /* 1: it passed by a user's pin
+                                             * (0 for a pinned certificate
+                                             * that verified on its own) */
     uint8_t opened;                         /* 1: the core has already written
                                              * the client's stream header and
                                              * read the server's, which happens
@@ -421,7 +451,10 @@ void tacky_stream_release(tacky_stream_t *s);
  * namespace ("jabber:client" when absent). On a WebSocket it is written as
  * <open/>. A header with xmlns "jabber:component:accept" (XEP-0114) maps
  * that namespace to and from "jabber:client" in every element after it, so
- * the host speaks one namespace either way. Before OPEN is
+ * the host speaks one namespace either way: the stanza and each descendant
+ * in the stream's namespace, down to the first element in another one,
+ * under which nothing is mapped (a "jabber:client" message forwarded
+ * inside "urn:xmpp:forward:0" crosses as it is, both ways). Before OPEN is
  * TACKY_STREAM_E_STATE. When the link says `opened` (the core opened the
  * stream in the clear), the host's first open is already the restart.
  * A restart is exact only when open is called before the next
@@ -437,10 +470,11 @@ int tacky_stream_send(tacky_stream_t *s, const tacky_xml_node_t *el, size_t *wir
 
 /* End the connection. `polite` 1 writes the stream footer and waits (2 s at
  * most, counted from this call, whatever is still being written) for the
- * server's before cutting; 0 cuts at once, dropping what was not polled
- * yet, and may follow a polite close still under way. CLOSED follows
- * either way, with code TACKY_STREAM_CLOSED_EOF and the text "closed by
- * the host". */
+ * server's, then ends the TLS with close_notify before cutting; what the
+ * server sends meanwhile is read only for its footer (no ELEMENT or FOOTER
+ * follows). 0 cuts at once, dropping what was not polled yet, and may
+ * follow a polite close still under way. CLOSED follows either way, with
+ * code TACKY_STREAM_CLOSED_EOF and the text "closed by the host". */
 int tacky_stream_close(tacky_stream_t *s, int polite);
 
 /* The channel binding `type` (TACKY_STREAM_CB_*) of the secured connection,

@@ -87,10 +87,12 @@ pub struct Transport {
     /// The host and port dialled, for [`Transport::link`].
     peer: (String, u16),
     /// Raised by this connection's verifier when its certificate was
-    /// accepted only by an exception ([`super::certtrust::ExceptionFlag`]).
-    excepted: super::certtrust::ExceptionFlag,
+    /// accepted only by an exception or by a pin.
+    verdicts: Verdicts,
     /// TLS came through STARTTLS, not before the first XMPP byte.
     upgraded: bool,
+    /// The last read found the TLS connection ended without close_notify.
+    truncated: bool,
 }
 
 impl core::fmt::Debug for Transport {
@@ -148,13 +150,33 @@ impl TlsTrust {
 
     /// The same roots, pins and exceptions, with a rejection slot of its
     /// own: for a connection whose refused certificate is not the account's
-    /// to report. The XEP-0156 host-meta fetch is one: a domain whose web
-    /// front serves a certificate for another name is not the XMPP server
-    /// presenting it, and a report of it in the account's slot would be
-    /// shown as the stream's refusal -- and an exception taken on it would
-    /// cover every later XMPP handshake to the domain.
+    /// to report.
     pub fn with_fresh_rejections(&self) -> Self {
         Self { extra_roots: self.extra_roots.clone(), overrides: self.overrides.clone(), rejected: Default::default() }
+    }
+
+    /// The trust of the XEP-0156 host-meta fetch: the same roots and pins,
+    /// no exception, and a rejection slot of its own.
+    ///
+    /// No exception, because what the fetch answers is where the stream
+    /// goes next, verified for *that* host: an exception accepts any
+    /// certificate for the domain, an attacker's included, so under one
+    /// whoever answers on 443 could name a `wss://` host with a real
+    /// certificate of its own, and the stream would open there with
+    /// nothing saying an exception was ever involved. A pin names one key
+    /// and stays. A slot of its own, because a domain whose web front
+    /// serves a certificate for another name is not the XMPP server
+    /// presenting it: a report of it in the account's slot would be shown
+    /// as the stream's refusal, and an exception taken on it would cover
+    /// every later XMPP handshake to the domain.
+    pub fn for_host_meta(&self) -> Self {
+        let overrides = self
+            .overrides
+            .iter()
+            .filter(|o| o.sha256.is_some())
+            .map(|o| super::certtrust::CertOverride { ignore_until: None, ..o.clone() })
+            .collect();
+        Self { extra_roots: self.extra_roots.clone(), overrides, rejected: Default::default() }
     }
 
     /// The native store plus every `CERTIFICATE` block in a PEM text.
@@ -181,31 +203,7 @@ impl TlsTrust {
 /// trust anchor that silently added nothing would leave the handshake failing
 /// for a reason nothing names.
 fn pem_certificates(pem: &str) -> Result<Vec<Vec<u8>>, Error> {
-    use base64::Engine;
-    use base64::prelude::BASE64_STANDARD;
-
-    let mut certs = Vec::new();
-    let mut body: Option<String> = None;
-    for line in pem.lines() {
-        let line = line.trim();
-        if line == "-----BEGIN CERTIFICATE-----" {
-            body = Some(String::new());
-        } else if line == "-----END CERTIFICATE-----" {
-            let b64 = body
-                .take()
-                .ok_or_else(|| Error::tls("pem: END CERTIFICATE without BEGIN"))?;
-            let der = BASE64_STANDARD
-                .decode(b64)
-                .map_err(|e| Error::tls(format!("pem: bad base64 in certificate: {e}")))?;
-            certs.push(der);
-        } else if let Some(b) = body.as_mut() {
-            b.push_str(line);
-        }
-    }
-    if body.is_some() {
-        return Err(Error::tls("pem: BEGIN CERTIFICATE without END"));
-    }
-    Ok(certs)
+    super::common::pem_certificates(pem).map_err(Error::tls)
 }
 
 /// The certificates in a directory of PEM files, as DER: one file per
@@ -253,13 +251,21 @@ const ANDROID_CA_DIRS: &[&str] = &[
 /// HTTP for the transfers), which clones it to set ALPN: one set of roots
 /// for the XMPP connection and the transfers alike.
 pub fn tls_config(trust: &TlsTrust) -> Result<Arc<rustls::ClientConfig>, Error> {
-    tls_config_flagged(trust, super::certtrust::ExceptionFlag::default())
+    tls_config_flagged(trust, &Verdicts::default())
 }
 
-/// [`tls_config`], its verifier raising `excepted` when a certificate is
-/// accepted by an exception: one flag per XMPP connection, which the
-/// stream reads to keep to mechanisms bound to the channel.
-fn tls_config_flagged(trust: &TlsTrust, excepted: super::certtrust::ExceptionFlag) -> Result<Arc<rustls::ClientConfig>, Error> {
+/// What a connection's verifier says beyond accepting or refusing: the
+/// certificate passed only by an exception (which the stream reads to keep
+/// to mechanisms bound to the channel), or by a pin. One pair per
+/// connection, never shared between connections.
+#[derive(Debug, Clone, Default)]
+struct Verdicts {
+    excepted: super::certtrust::ExceptionFlag,
+    pinned: super::certtrust::PinnedFlag,
+}
+
+/// [`tls_config`], its verifier raising `verdicts`' flags.
+fn tls_config_flagged(trust: &TlsTrust, verdicts: &Verdicts) -> Result<Arc<rustls::ClientConfig>, Error> {
     let mut roots = platform_roots().clone();
     for der in &trust.extra_roots {
         roots
@@ -273,7 +279,8 @@ fn tls_config_flagged(trust: &TlsTrust, excepted: super::certtrust::ExceptionFla
         .build()
         .map_err(|e| Error::tls(format!("tls verifier: {e}")))?;
     let verifier = super::certtrust::TrustingVerifier::new(webpki, trust.overrides.clone(), trust.rejected.clone())
-        .with_exception_flag(excepted);
+        .with_exception_flag(verdicts.excepted.clone())
+        .with_pin_flag(verdicts.pinned.clone());
     let mut config = rustls::ClientConfig::builder()
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(verifier))
@@ -337,11 +344,11 @@ fn wrap_tls(
     domain: &str,
     trust: &TlsTrust,
     direct: bool,
-    excepted: &super::certtrust::ExceptionFlag,
+    verdicts: &Verdicts,
 ) -> Result<Box<Tls>, Error> {
     let name = ServerName::try_from(domain.to_owned())
         .map_err(|e| Error::tls(format!("bad server name {domain:?}: {e}")))?;
-    let mut config = tls_config_flagged(trust, excepted.clone())?;
+    let mut config = tls_config_flagged(trust, verdicts)?;
     if direct {
         let mut c = (*config).clone();
         c.alpn_protocols = vec![ALPN_XMPP_CLIENT.to_vec()];
@@ -352,35 +359,68 @@ fn wrap_tls(
     Ok(Box::new(StreamOwned::new(conn, tcp)))
 }
 
-/// How long one TCP connect attempt may take before the next address is tried.
+/// How long one connect step may take: resolving a name and connecting to
+/// it, all its addresses together, by default.
 ///
 /// Without a bound, a host whose firewall drops SYNs silently holds the dial
 /// for the kernel's own timeout, which is minutes.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Resolve and dial, trying every address the name resolves to,
-/// `per_attempt` each (the connection's step timeout, [`CONNECT_TIMEOUT`] by default), giving up
-/// between addresses once `stop` says so. `trace` hears what was resolved
-/// and which addresses failed, one line each.
+/// RFC 8305 §5's "Connection Attempt Delay": the head start one address's
+/// connect has over the next one's. A failure before it starts the next at
+/// once.
+pub const ATTEMPT_DELAY: Duration = Duration::from_millis(250);
+
+/// Resolve and dial within `step` (the connection's step timeout,
+/// [`CONNECT_TIMEOUT`] by default): the name's resolution and then every
+/// address it resolves to, RFC 8305's way ([`dial_addresses`]), giving up
+/// once `stop` says so. `trace` hears what was resolved and which
+/// addresses failed, one line each.
 fn dial_bounded(
     host: &str,
     port: u16,
-    per_attempt: Duration,
+    step: Duration,
     stop: &dyn Fn() -> bool,
     trace: &dyn Fn(String),
 ) -> Result<TcpStream, Error> {
-    let addrs = resolve(host, port, trace)?;
-    try_each(host, port, &addrs, per_attempt, stop, trace)
+    let deadline = std::time::Instant::now() + step;
+    let addrs = resolve(host, port, step, trace)?;
+    let left = deadline.saturating_duration_since(std::time::Instant::now()).max(Duration::from_millis(1));
+    try_each(host, port, &addrs, left, stop, trace)
 }
 
-fn resolve(host: &str, port: u16, trace: &dyn Fn(String)) -> Result<Vec<std::net::SocketAddr>, Error> {
-    let addrs: Vec<_> = (host, port)
-        .to_socket_addrs()
-        .map_err(|e| Error::Io(Kind::Resolve, format!("resolving {host}: {e}")))?
-        .collect();
+/// The addresses of `host`, the families interleaved (RFC 8305 §4: the
+/// first address's family first, then the other, and so on), within
+/// `within`: getaddrinfo blocks for as long as the system's resolver
+/// likes, so it runs on a thread of its own and is given up on (left to
+/// finish by itself) at the bound. An address literal needs no thread.
+fn resolve(host: &str, port: u16, within: Duration, trace: &dyn Fn(String)) -> Result<Vec<std::net::SocketAddr>, Error> {
+    let found = if host.parse::<std::net::IpAddr>().is_ok() {
+        (host, port).to_socket_addrs().map(Iterator::collect::<Vec<_>>)
+    } else {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let name = host.to_owned();
+        std::thread::Builder::new()
+            .name("tacky-resolve".into())
+            .spawn(move || {
+                let _ = tx.send((name.as_str(), port).to_socket_addrs().map(Iterator::collect::<Vec<_>>));
+            })
+            .map_err(|e| Error::io(format!("resolving {host}: {e}")))?;
+        match rx.recv_timeout(within) {
+            Ok(r) => r,
+            Err(_) => {
+                return Err(Error::Io(Kind::TimedOut, format!(
+                    "resolving {host}: no answer within {}s",
+                    within.as_secs_f32()
+                )));
+            }
+        }
+    };
+    let addrs = found.map_err(|e| Error::Io(Kind::Resolve, format!("resolving {host}: {e}")))?;
     if addrs.is_empty() {
         return Err(Error::Io(Kind::Resolve, format!("{host} resolved to no addresses")));
     }
+    let addrs = interleave(addrs);
     trace(format!(
         "{host}:{port} resolves to {}",
         addrs.iter().map(|a| a.ip().to_string()).collect::<Vec<_>>().join(", ")
@@ -388,35 +428,123 @@ fn resolve(host: &str, port: u16, trace: &dyn Fn(String)) -> Result<Vec<std::net
     Ok(addrs)
 }
 
-/// One connect attempt per address, `per_attempt` each, stopping at the
-/// first that succeeds.
+/// RFC 8305 §4's order: the first address's family, then the other, one of
+/// each in turn, each family in the order the resolver gave it.
+fn interleave(addrs: Vec<std::net::SocketAddr>) -> Vec<std::net::SocketAddr> {
+    let Some(first) = addrs.first().map(std::net::SocketAddr::is_ipv6) else { return addrs };
+    let (mut lead, mut other): (std::collections::VecDeque<_>, std::collections::VecDeque<_>) =
+        addrs.into_iter().partition(|a| a.is_ipv6() == first);
+    let mut out = Vec::with_capacity(lead.len() + other.len());
+    loop {
+        match (lead.pop_front(), other.pop_front()) {
+            (None, None) => return out,
+            (a, b) => out.extend(a.into_iter().chain(b)),
+        }
+    }
+}
+
+/// [`try_each`], for a test that names its addresses.
+#[doc(hidden)]
+pub fn dial_addresses(
+    host: &str,
+    port: u16,
+    addrs: &[std::net::SocketAddr],
+    step: Duration,
+    stop: &dyn Fn() -> bool,
+    trace: &dyn Fn(String),
+) -> Result<TcpStream, Error> {
+    try_each(host, port, addrs, step, stop, trace)
+}
+
+/// Connect to the first of `addrs` that answers, within `step` for all of
+/// them: RFC 8305's staggered attempts, each address's connect started
+/// [`ATTEMPT_DELAY`] after the one before (or as soon as that one failed),
+/// each on a thread of its own, the first to connect winning and the rest
+/// left to end by themselves (a socket that connects after the winner is
+/// closed). It was one address after another, the whole step each, so a
+/// broken IPv6 route cost every AAAA address ten seconds before the first
+/// IPv4 attempt. `stop` is asked between the waits.
 fn try_each(
     host: &str,
     port: u16,
     addrs: &[std::net::SocketAddr],
-    per_attempt: Duration,
+    step: Duration,
     stop: &dyn Fn() -> bool,
     trace: &dyn Fn(String),
 ) -> Result<TcpStream, Error> {
-    let mut last = None;
-    for addr in addrs {
+    use std::time::Instant;
+    type Outcome = (std::net::SocketAddr, Duration, std::io::Result<TcpStream>);
+    let deadline = Instant::now() + step;
+    let (tx, rx) = std::sync::mpsc::channel::<Outcome>();
+    let mut next = 0usize;
+    let mut next_at = Instant::now();
+    let mut pending = 0usize;
+    let mut last: Option<std::io::Error> = None;
+    let mut all_refused = true;
+    loop {
         if stop() {
             return Err(Error::io(format!("connecting to {host}:{port}: given up")));
         }
-        let t0 = std::time::Instant::now();
-        match TcpStream::connect_timeout(addr, per_attempt) {
-            Ok(s) => {
+        let now = Instant::now();
+        if now >= deadline {
+            break;
+        }
+        if let Some(&addr) = addrs.get(next) {
+            if now >= next_at || pending == 0 {
+                next += 1;
+                next_at = now + ATTEMPT_DELAY;
+                let left = deadline - now;
+                let tx = tx.clone();
+                let spawned = std::thread::Builder::new().name("tacky-dial".into()).spawn(move || {
+                    let t0 = Instant::now();
+                    let r = TcpStream::connect_timeout(&addr, left);
+                    let _ = tx.send((addr, t0.elapsed(), r));
+                });
+                match spawned {
+                    Ok(_) => pending += 1,
+                    Err(e) => {
+                        trace(format!("tcp {addr}: {e}"));
+                        all_refused = false;
+                        last = Some(e);
+                    }
+                }
+                continue;
+            }
+        } else if pending == 0 {
+            break;
+        }
+        let until = if next < addrs.len() { next_at.min(deadline) } else { deadline };
+        let wait = until.saturating_duration_since(now).min(Duration::from_millis(100));
+        match rx.recv_timeout(wait) {
+            Ok((addr, took, Ok(s))) => {
                 let _ = s.set_nodelay(true);
-                trace(format!("tcp {addr}: connected in {}ms", t0.elapsed().as_millis()));
+                trace(format!("tcp {addr}: connected in {}ms", took.as_millis()));
                 return Ok(s);
             }
-            Err(e) => {
-                trace(format!("tcp {addr}: {e} after {}ms", t0.elapsed().as_millis()));
+            Ok((addr, took, Err(e))) => {
+                trace(format!("tcp {addr}: {e} after {}ms", took.as_millis()));
+                pending -= 1;
+                all_refused &= e.kind() == std::io::ErrorKind::ConnectionRefused;
                 last = Some(e);
+                // The next address need not wait out the head start.
+                next_at = Instant::now();
             }
+            Err(_) => {}
         }
     }
-    let kind = last.as_ref().map_or(Kind::Io, kind_of);
+    if pending > 0 || last.is_none() {
+        return Err(Error::Io(Kind::TimedOut, format!(
+            "connecting to {host}:{port}: no answer within {}s",
+            step.as_secs_f32()
+        )));
+    }
+    // Refused only when every address refused: one refusal among
+    // failures of another kind is not the host refusing us.
+    let kind = match last.as_ref().map(kind_of) {
+        _ if all_refused => Kind::Refused,
+        Some(Kind::Refused) | None => Kind::Io,
+        Some(k) => k,
+    };
     let e = last.map(|e| e.to_string()).unwrap_or_default();
     Err(Error::Io(kind, format!("connecting to {host}:{port}: {e}")))
 }
@@ -428,15 +556,16 @@ pub const HOST_META_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// XEP-0156: the `wss://` endpoint `domain`'s host-meta document names,
 /// fetched from `https://<domain>/.well-known/host-meta` over rustls with
-/// `trust` (the account's roots, pins and exceptions), the certificate
-/// verified for the domain. No redirect is followed: the answer must be the
-/// domain's own.
+/// `trust`'s roots and pins and never its exceptions
+/// ([`TlsTrust::for_host_meta`]), the certificate verified for the domain.
+/// No redirect is followed: the answer must be the domain's own.
 ///
 /// A certificate refused here is named in the error and nowhere else: the
-/// fetch runs on a copy of `trust` with a rejection slot of its own
-/// ([`TlsTrust::with_fresh_rejections`]), so the account's slot -- what the
-/// host turns into `CertificateUntrusted` -- only ever holds a certificate
-/// the XMPP stream itself was offered.
+/// fetch runs on a copy of `trust` with a rejection slot of its own, so the
+/// account's slot -- what the host turns into `CertificateUntrusted` --
+/// only ever holds a certificate the XMPP stream itself was offered. And
+/// should the fetch's verifier ever accept a certificate by an exception,
+/// the answer is refused rather than dialled.
 pub fn discover_websocket(domain: &str, trust: &TlsTrust, trace: &dyn Fn(String)) -> Result<String, Error> {
     discover_websocket_at(domain, 443, domain, trust, trace)
 }
@@ -450,12 +579,13 @@ pub fn discover_websocket_at(
     trust: &TlsTrust,
     trace: &dyn Fn(String),
 ) -> Result<String, Error> {
-    let trust = trust.with_fresh_rejections();
-    let addrs = resolve(host, port, trace)?;
+    let trust = trust.for_host_meta();
+    let addrs = resolve(host, port, HOST_META_TIMEOUT, trace)?;
     let tcp = try_each(host, port, &addrs, HOST_META_TIMEOUT, &|| false, trace)?;
     tcp.set_read_timeout(Some(HOST_META_TIMEOUT))?;
     tcp.set_write_timeout(Some(HOST_META_TIMEOUT))?;
-    let mut tls = wrap_tls(tcp, domain, &trust, false, &Default::default())?;
+    let verdicts = Verdicts::default();
+    let mut tls = wrap_tls(tcp, domain, &trust, false, &verdicts)?;
     // An I/O failure that the verifier's refusal caused says so, with the
     // facts the slot holds; the connection logs it, and that is all it is for.
     let failed = |e: std::io::Error| match trust.rejected.take() {
@@ -501,6 +631,11 @@ pub fn discover_websocket_at(
             }
             Err(e) => return Err(failed(e)),
         }
+    }
+    // Not reachable while the trust above holds no exception; kept so that
+    // a change there cannot quietly launder one into a verified link.
+    if verdicts.excepted.get() {
+        return Err(Error::tls("host-meta: the certificate passed only by an exception, so its answer is not taken"));
     }
     let body = super::hostmeta::response_body(&raw).map_err(|e| Error::io(format!("host-meta: {e}")))?;
     super::hostmeta::websocket_from_xrd(&body)
@@ -556,10 +691,10 @@ impl Transport {
     }
 
     /// [`Transport::connect_with`] with `step` in place of
-    /// [`CONNECT_TIMEOUT`] (each TCP connect, each read and write of a
-    /// WebSocket's handshake), and `stop` asked between the addresses a
-    /// name resolves to, so a driver that gave up on the dial is not held
-    /// for the rest of them (the stream core's).
+    /// [`CONNECT_TIMEOUT`] (resolving and connecting as a whole, and a
+    /// WebSocket's handshake as a whole), and `stop` asked while the
+    /// addresses a name resolves to are tried, so a driver that gave up on
+    /// the dial is not held for the rest of them (the stream core's).
     pub fn connect_bounded(
         endpoint: &Candidate,
         domain: &str,
@@ -570,7 +705,7 @@ impl Transport {
         stop: &dyn Fn() -> bool,
     ) -> Result<Self, Error> {
         let peer: (String, u16);
-        let excepted = super::certtrust::ExceptionFlag::default();
+        let verdicts = Verdicts::default();
         let inner = match endpoint {
             Candidate::StartTls { host, port } => {
                 peer = (host.clone(), *port);
@@ -582,7 +717,7 @@ impl Transport {
                 peer = (host.clone(), *port);
                 let tcp = dial_bounded(host, *port, step, stop, trace)?;
                 dialled(&tcp);
-                Inner::Tls(wrap_tls(tcp, domain, trust, true, &excepted)?)
+                Inner::Tls(wrap_tls(tcp, domain, trust, true, &verdicts)?)
             }
             Candidate::WebSocket { url } => {
                 // RFC 7395 requires this subprotocol; a server that does not see
@@ -635,26 +770,36 @@ impl Transport {
                 // proxy holding TLS to hosts it does not know) kept this
                 // thread, its socket and its wakeup for as long as it held
                 // the connection: each redial leaked one more. Each read and
-                // write now gets what a TCP connect gets.
+                // write gets the step, and the handshake as a whole does
+                // too: tungstenite drives it to the end inside one call, so
+                // a peer answering a byte at a time, each inside the
+                // timeout, held it for as long as it liked; the guard cuts
+                // the socket at the step's end.
                 tcp.set_read_timeout(Some(step))?;
                 tcp.set_write_timeout(Some(step))?;
+                let guard = StepGuard::new(&tcp, std::time::Instant::now() + step);
                 let connector = if secure {
-                    tungstenite::Connector::Rustls(tls_config_flagged(trust, excepted.clone())?)
+                    tungstenite::Connector::Rustls(tls_config_flagged(trust, &verdicts)?)
                 } else {
                     tungstenite::Connector::Plain
                 };
-                let (ws, _) =
-                    tungstenite::client_tls_with_config(request, tcp, Some(ws_config()), Some(connector))
-                        .map_err(|e| match e {
-                            // A timed-out read or write is WouldBlock to
-                            // tungstenite, which reports it as a handshake
-                            // to be resumed; nothing resumes it here.
-                            tungstenite::HandshakeError::Interrupted(_) => Error::Io(Kind::TimedOut, format!(
-                                "websocket: no answer from {host}:{port} within {}s",
-                                step.as_secs_f32()
-                            )),
-                            tungstenite::HandshakeError::Failure(e) => ws_error(e),
-                        })?;
+                let shaken = tungstenite::client_tls_with_config(request, tcp, Some(ws_config()), Some(connector));
+                let timed_out = guard.finish();
+                let (ws, _) = shaken.map_err(|e| match e {
+                    // A timed-out read or write is WouldBlock to
+                    // tungstenite, which reports it as a handshake to be
+                    // resumed; nothing resumes it here. The guard's cut is
+                    // whatever error the cut socket gave.
+                    tungstenite::HandshakeError::Interrupted(_) => Error::Io(Kind::TimedOut, format!(
+                        "websocket: no answer from {host}:{port} within {}s",
+                        step.as_secs_f32()
+                    )),
+                    _ if timed_out => Error::Io(Kind::TimedOut, format!(
+                        "websocket: no answer from {host}:{port} within {}s (the handshake did not end)",
+                        step.as_secs_f32()
+                    )),
+                    tungstenite::HandshakeError::Failure(e) => ws_error(e),
+                })?;
                 // The stream itself blocks without a bound: the I/O thread waits
                 // on the socket with `poll` and its own deadlines, and a
                 // write that timed out halfway through a frame could not be
@@ -676,8 +821,9 @@ impl Transport {
             inner,
             peer,
             domain: domain.to_owned(),
-            excepted,
+            verdicts,
             upgraded: false,
+            truncated: false,
         })
     }
 
@@ -708,14 +854,13 @@ impl Transport {
 
     /// Whether TLS holds decrypted bytes that a `poll(2)` on the socket would
     /// not reveal. A driver that waits on the descriptor must ask this first
-    /// or it parks on a socket whose data has already arrived.
+    /// or it parks on a socket whose data has already arrived. A record that
+    /// fails to process answers true as well: its bytes are consumed, so
+    /// the socket may never be readable again, and the next read is what
+    /// reports the failure.
     pub fn buffered_plaintext(&mut self) -> bool {
         match &mut self.inner {
-            Inner::Tls(s) => s
-                .conn
-                .process_new_packets()
-                .map(|st| st.plaintext_bytes_to_read() > 0)
-                .unwrap_or(false),
+            Inner::Tls(s) => s.conn.process_new_packets().map_or(true, |st| st.plaintext_bytes_to_read() > 0),
             _ => false,
         }
     }
@@ -727,6 +872,39 @@ impl Transport {
             Some(tcp) => Ok(tcp.set_read_timeout(dur)?),
             None => Ok(()),
         }
+    }
+
+    /// End the TLS politely: close_notify (RFC 8446 §6.1), after a WebSocket's
+    /// own Close frame on `wss://`, written within `within`. A plain
+    /// transport has nothing to say. Failures change nothing: the socket is
+    /// shut down next whatever happened.
+    pub fn close_tls(&mut self, within: Duration) {
+        if let Some(tcp) = self.tcp() {
+            let _ = tcp.set_write_timeout(Some(within.max(Duration::from_millis(1))));
+        }
+        match &mut self.inner {
+            Inner::Tls(tls) => {
+                tls.conn.send_close_notify();
+                let _ = tls.flush();
+            }
+            Inner::Ws(ws) => {
+                let _ = ws.close(None);
+                let _ = ws.flush();
+                if let tungstenite::stream::MaybeTlsStream::Rustls(s) = ws.get_mut() {
+                    s.conn.send_close_notify();
+                    let _ = s.flush();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether the last read found the TLS connection ended without
+    /// close_notify: the peer, or something on the path, cut it. The read
+    /// itself answered 0, the end; what that end means is the stream's
+    /// call (the XMPP footer is the stream's own close).
+    pub fn truncated(&self) -> bool {
+        self.truncated
     }
 
     /// Shut the socket down in both directions. Safe to call from another
@@ -762,7 +940,7 @@ impl Transport {
             self.inner = taken;
             return Err(Error::tls("transport is already encrypted"));
         };
-        self.inner = Inner::Tls(wrap_tls(tcp, &self.domain, trust, false, &self.excepted)?);
+        self.inner = Inner::Tls(wrap_tls(tcp, &self.domain, trust, false, &self.verdicts)?);
         self.upgraded = true;
         Ok(())
     }
@@ -773,7 +951,15 @@ impl Transport {
     /// is done; false before it, on a plain connection, for a certificate
     /// that verified and for a pinned one.
     pub fn accepted_by_exception(&self) -> bool {
-        self.excepted.get()
+        self.verdicts.excepted.get()
+    }
+
+    /// Whether this connection's certificate was accepted by one of the
+    /// user's pins after the normal verification refused it (see
+    /// [`super::certtrust::PinnedFlag`]). False before the handshake, on a
+    /// plain connection, and for a pinned certificate that verified anyway.
+    pub fn accepted_by_pin(&self) -> bool {
+        self.verdicts.pinned.get()
     }
 
     /// Whether the transport was TLS before the first XMPP byte (direct
@@ -783,9 +969,10 @@ impl Transport {
     }
 
     /// Complete a pending TLS handshake now rather than on the first read
-    /// or write, each read and write bounded by `timeout`: for the SRV
-    /// walk, which moves to the next target when this one cannot finish
-    /// TLS. Nothing to do on a plain transport or a finished handshake.
+    /// or write, within `timeout` as a whole (each read and write given
+    /// what is left of it): for the SRV walk, which moves to the next target
+    /// when this one cannot finish TLS. Nothing to do on a plain transport
+    /// or a finished handshake.
     ///
     /// The error says whether the verifier refused the certificate
     /// ([`HandshakeError::refused`]): that is a verdict on the domain, not
@@ -794,10 +981,14 @@ impl Transport {
         let Inner::Tls(tls) = &mut self.inner else { return Ok(()) };
         let (host, port) = (&self.peer.0, self.peer.1);
         let io = |e: std::io::Error| HandshakeError { error: Error::tls(format!("TLS with {host}:{port}: {e}")), refused: false };
-        tls.sock.set_read_timeout(Some(timeout)).map_err(io)?;
-        tls.sock.set_write_timeout(Some(timeout)).map_err(io)?;
+        // rustls drives the whole handshake inside one complete_io, read
+        // after read: a per-read timeout let a peer answering a byte at a
+        // time hold it for ever. Each read and write here gets the rest of
+        // the step, and none starts once it is spent.
+        let deadline = std::time::Instant::now() + timeout;
         while tls.conn.is_handshaking() {
-            let e = match tls.conn.complete_io(&mut tls.sock) {
+            let mut sock = DeadlineIo { sock: &mut tls.sock, deadline };
+            let e = match tls.conn.complete_io(&mut sock) {
                 Ok((0, 0)) => std::io::Error::from(std::io::ErrorKind::UnexpectedEof),
                 Ok(_) => continue,
                 Err(e) => e,
@@ -920,7 +1111,16 @@ impl Transport {
     /// have grown by nothing: over a WebSocket that is a control frame (see
     /// `read_ws_frame`).
     pub fn read(&mut self, buf: &mut Vec<u8>) -> Result<usize, Error> {
-        read_raw(&mut self.inner, buf)
+        match &mut self.inner {
+            Inner::Tls(s) => match read_into(&mut **s, buf) {
+                Err(Error::Io(_, m)) if m == TRUNCATED => {
+                    self.truncated = true;
+                    Ok(0)
+                }
+                r => r,
+            },
+            inner => read_raw(inner, buf),
+        }
     }
 
     /// Write bytes. For WebSocket the bytes must be exactly one element (RFC
@@ -1031,20 +1231,113 @@ fn write_raw(inner: &mut Inner, bytes: &[u8]) -> Result<(), Error> {
     }
 }
 
+/// What [`read_into`] answers for a TLS connection that ended without
+/// close_notify, which [`Transport::read`] turns into the end with
+/// [`Transport::truncated`] set.
+const TRUNCATED: &str = "the connection ended without close_notify (truncated)";
+
 fn read_into<R: Read>(r: &mut R, buf: &mut Vec<u8>) -> Result<usize, Error> {
     let mut chunk = [0u8; 8192];
     let n = match r.read(&mut chunk) {
         Ok(n) => n,
         // rustls reports a TCP close without a TLS close_notify as
-        // UnexpectedEof, with a manual URL in the text. Servers and
-        // middleboxes do that all the time, and XMPP has its own end-of-stream
-        // marker, so it is the same event as a plain EOF: the connection is
-        // gone, and the host decides what follows.
-        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => 0,
+        // UnexpectedEof, with a manual URL in the text. It is the end of
+        // the connection either way; whether it is a clean one is the
+        // stream's to say: after the server's XMPP footer, the stream's own
+        // close, servers and middleboxes skip close_notify all the time,
+        // and before it the stream was cut (ffi::tls reports the same case
+        // as truncation).
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Err(Error::Io(Kind::Io, TRUNCATED.into())),
         Err(e) => return Err(e.into()),
     };
     buf.extend_from_slice(&chunk[..n]);
     Ok(n)
+}
+
+/// A socket whose every read and write is given what is left until
+/// `deadline`, and refused once it has passed: what bounds a handshake
+/// rustls drives in one call by the step as a whole.
+struct DeadlineIo<'a> {
+    sock: &'a mut TcpStream,
+    deadline: std::time::Instant,
+}
+
+impl DeadlineIo<'_> {
+    fn left(&self) -> std::io::Result<Duration> {
+        let left = self.deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Err(std::io::Error::from(std::io::ErrorKind::TimedOut));
+        }
+        Ok(left)
+    }
+}
+
+impl Read for DeadlineIo<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let left = self.left()?;
+        self.sock.set_read_timeout(Some(left))?;
+        self.sock.read(buf)
+    }
+}
+
+impl Write for DeadlineIo<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let left = self.left()?;
+        self.sock.set_write_timeout(Some(left))?;
+        self.sock.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.sock.flush()
+    }
+}
+
+/// Cuts a socket at a deadline from a thread of its own, unless
+/// [`StepGuard::finish`] came first: the bound of a handshake that a
+/// library drives to its end inside one call (tungstenite's), where no
+/// read can be given the rest of the step.
+struct StepGuard {
+    state: Arc<(std::sync::Mutex<(bool, bool)>, std::sync::Condvar)>,
+}
+
+impl StepGuard {
+    fn new(tcp: &TcpStream, deadline: std::time::Instant) -> StepGuard {
+        // (finished, fired)
+        let state = Arc::new((std::sync::Mutex::new((false, false)), std::sync::Condvar::new()));
+        if let Ok(sock) = tcp.try_clone() {
+            let st = state.clone();
+            let _ = std::thread::Builder::new().name("tacky-step".into()).spawn(move || {
+                let (lock, cv) = &*st;
+                let mut g = lock.lock().unwrap_or_else(|e| e.into_inner());
+                while !g.0 {
+                    let left = deadline.saturating_duration_since(std::time::Instant::now());
+                    if left.is_zero() {
+                        g.1 = true;
+                        let _ = sock.shutdown(std::net::Shutdown::Both);
+                        return;
+                    }
+                    g = cv.wait_timeout(g, left).map(|(g, _)| g).unwrap_or_else(|e| e.into_inner().0);
+                }
+            });
+        }
+        StepGuard { state }
+    }
+
+    /// The guarded call returned: stand down, and say whether the deadline
+    /// had cut the socket first.
+    fn finish(&self) -> bool {
+        let (lock, cv) = &*self.state;
+        let mut g = lock.lock().unwrap_or_else(|e| e.into_inner());
+        g.0 = true;
+        cv.notify_all();
+        g.1
+    }
+}
+
+impl Drop for StepGuard {
+    fn drop(&mut self) {
+        self.finish();
+    }
 }
 
 #[cfg(test)]
@@ -1117,8 +1410,9 @@ mod cov_tests {
             inner,
             domain: "localhost".into(),
             peer: ("localhost".into(), 0),
-            excepted: Default::default(),
+            verdicts: Default::default(),
             upgraded: false,
+            truncated: false,
         }
     }
 
@@ -1181,6 +1475,24 @@ mod cov_tests {
         assert_eq!(io_msg(t.read(&mut Vec::new())), "transport mid-upgrade");
         assert_eq!(io_msg(t.write_all(b"<x/>")), "transport mid-upgrade");
         assert!(t.tls_exporter().is_none());
+    }
+
+    /// A record that fails to process has been consumed from the socket,
+    /// which may never be readable again: buffered_plaintext answers true
+    /// so the I/O thread reads, and the read reports the failure, rather
+    /// than park in poll(2) on a socket with nothing more to say.
+    #[test]
+    fn a_record_that_fails_to_process_is_not_hidden_from_the_reader() {
+        let (c, _s) = tcp_pair();
+        let mut tls = wrap_tls(c, "localhost", &TlsTrust::native(), false, &Default::default()).unwrap();
+        let mut garbage: &[u8] = b"\x16\x03\x03\x00\x05\x02\x00\x00\x01\xff";
+        tls.conn.read_tls(&mut garbage).unwrap();
+        let mut t = transport(Inner::Tls(tls));
+        assert!(t.buffered_plaintext(), "the failure was hidden");
+        // The failure sticks: the read reports it (bounded, should it wait).
+        t.set_read_timeout(Some(Duration::from_millis(300))).unwrap();
+        let r = t.read(&mut Vec::new());
+        assert!(matches!(&r, Err(Error::Io(..))), "{r:?}");
     }
 
     #[test]

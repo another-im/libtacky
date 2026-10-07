@@ -26,8 +26,14 @@
 //!
 //! The component mapping ([`NsMap`](crate::view::NsMap)) is a parameter of both conversions: an
 //! XEP-0114 stream's `jabber:component:accept` is the host's
-//! `jabber:client`, mapped at every depth on the way in and on the way out,
-//! so the host speaks one namespace whatever the stream.
+//! `jabber:client`, mapped on the way in and on the way out, so the host
+//! speaks one namespace whatever the stream. It is the stream's *default*
+//! namespace that is renamed, so the mapping covers the run of elements in
+//! it from the root down (the stanza and every descendant that inherits its
+//! namespace) and stops at the first element in another namespace: a
+//! `jabber:client` message forwarded inside `urn:xmpp:forward:0` (XEP-0297,
+//! carbons, MAM, MUC history) is that payload's own and crosses as it is,
+//! either way.
 //!
 //! The certificate report and the trust overrides that tacky_stream.h shares
 //! with `tacky_tls_*` are here too, as [`CertReportView`](crate::view::CertReportView) and
@@ -144,9 +150,11 @@ pub struct tacky_xml_node_t {
 // ---------------------------------------------------------------------------
 // The component mapping
 
-/// A namespace renamed at every depth of a conversion: the hook of an
-/// XEP-0114 stream, whose `jabber:component:accept` the host sees as
-/// `jabber:client`.
+/// A namespace renamed in a conversion: the hook of an XEP-0114 stream,
+/// whose `jabber:component:accept` the host sees as `jabber:client`. It
+/// applies to the root and, below it, to each element whose parent it
+/// applied to; an element in any other namespace ends it for its subtree
+/// (see the module documentation).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NsMap {
     /// The namespace renamed.
@@ -169,10 +177,13 @@ impl NsMap {
         (content_ns == NS_COMPONENT).then_some(if inbound { Self::COMPONENT_IN } else { Self::COMPONENT_OUT })
     }
 
-    fn apply<'a>(map: Option<NsMap>, ns: Cow<'a, str>) -> Cow<'a, str> {
+    /// `ns` renamed when `map` applies at this element (`within`: its
+    /// parent was renamed, or it is the root), and whether it did, which is
+    /// `within` for its children.
+    fn apply<'a>(map: Option<NsMap>, ns: Cow<'a, str>, within: bool) -> (Cow<'a, str>, bool) {
         match map {
-            Some(m) if ns == m.from => Cow::Borrowed(m.to),
-            _ => ns,
+            Some(m) if within && ns == m.from => (Cow::Borrowed(m.to), true),
+            _ => (ns, false),
         }
     }
 }
@@ -224,7 +235,8 @@ impl std::fmt::Debug for View {
 }
 
 impl View {
-    /// `el` as the C view, with `map` applied to every element's namespace.
+    /// `el` as the C view, with `map` applied to the run of elements in its
+    /// namespace from the root down.
     ///
     /// Refuses an element nested past [`MAX_DEPTH`] or holding more than
     /// [`MAX_ELEMENTS`] elements, naming which: the reader stops at both
@@ -239,13 +251,14 @@ impl View {
         };
         let mut pend: Vec<Pending> = vec![Pending::default()];
         let mut attrs: Vec<(Span, Span, Span)> = Vec::new();
-        let mut queue: VecDeque<(&Element, usize, usize)> = VecDeque::from([(el, 0, 1)]);
-        while let Some((e, at, depth)) = queue.pop_front() {
+        let mut queue: VecDeque<(&Element, usize, usize, bool)> = VecDeque::from([(el, 0, 1, true)]);
+        while let Some((e, at, depth, within)) = queue.pop_front() {
             if depth > MAX_DEPTH {
                 return Err(format!("element nested deeper than {MAX_DEPTH} levels"));
             }
             let tag = put(e.name());
-            let ns = put(&NsMap::apply(map, Cow::Owned(e.ns())));
+            let (ns, mapped) = NsMap::apply(map, Cow::Owned(e.ns()), within);
+            let ns = put(&ns);
             let first_attr = attrs.len();
             for ((ans, name), value) in e.attrs().iter() {
                 attrs.push((put(ans.as_str()), put(name.as_str()), put(value)));
@@ -268,7 +281,7 @@ impl View {
             }
             for (i, (c, tail)) in kids.iter().enumerate() {
                 pend.push(Pending { tail: put(tail), ..Pending::default() });
-                queue.push_back((c, first_child + i, depth + 1));
+                queue.push_back((c, first_child + i, depth + 1, mapped));
             }
             let p = pend.get_mut(at).ok_or("view: a node out of place")?;
             p.tag = tag;
@@ -403,15 +416,18 @@ unsafe fn items<'a, T>(p: *const T, n: usize, what: &str) -> Result<&'a [T], Str
 
 /// The view at `node` as an element the writer can serialise. A node's `ns`
 /// "" inherits its parent's, the root's inheriting `parent_ns`; `map` then
-/// renames a namespace at every depth (the component stream's).
+/// renames the run of elements in its namespace from the root down (the
+/// component stream's), and leaves alone whatever sits under an element in
+/// another namespace.
 ///
 /// Refused, before anything is built: a NULL node, NULL arrays with a
 /// count, strings that are not UTF-8; a tree nested past [`MAX_DEPTH`] or
 /// holding more than [`MAX_ELEMENTS`] elements; a tag or attribute name that
 /// is not an `NcName`; text (body, tail, attribute value, namespace) with a
-/// character outside XML's `Char`; an attribute named `xmlns` or in
-/// [`NS_XMLNS`], or an element in that namespace, which the writer would
-/// serialise as XML no parser reads.
+/// character outside XML's `Char`; an attribute given twice (one namespace,
+/// one name), of which the writer would keep one; an attribute named
+/// `xmlns` or in [`NS_XMLNS`], or an element in that namespace, which the
+/// writer would serialise as XML no parser reads.
 ///
 /// # Safety
 ///
@@ -423,13 +439,20 @@ pub unsafe fn element_from_view(node: *const tacky_xml_node_t, parent_ns: &str, 
     }
     let mut elements = 0usize;
     // SAFETY: per contract.
-    unsafe { build(&*node, parent_ns, map, 1, &mut elements) }
+    unsafe { build(&*node, parent_ns, map, true, 1, &mut elements) }
 }
 
 /// # Safety
 ///
 /// As [`element_from_view`].
-unsafe fn build(n: &tacky_xml_node_t, parent_ns: &str, map: Option<NsMap>, depth: usize, elements: &mut usize) -> Result<Element, String> {
+unsafe fn build(
+    n: &tacky_xml_node_t,
+    parent_ns: &str,
+    map: Option<NsMap>,
+    within: bool,
+    depth: usize,
+    elements: &mut usize,
+) -> Result<Element, String> {
     if depth > MAX_DEPTH {
         return Err(format!("tree nested deeper than {MAX_DEPTH} levels"));
     }
@@ -449,14 +472,22 @@ unsafe fn build(n: &tacky_xml_node_t, parent_ns: &str, map: Option<NsMap>, depth
     if ns == NS_XMLNS {
         return Err(format!("element {tag} is in the xmlns namespace: {DECLARED_BY_NS}"));
     }
-    let wire_ns = NsMap::apply(map, Cow::Borrowed(ns)).into_owned();
+    let (wire_ns, mapped) = NsMap::apply(map, Cow::Borrowed(ns), within);
+    let wire_ns = wire_ns.into_owned();
     let mut b = Element::builder(name.as_str(), wire_ns);
-    for a in unsafe { items(n.attrs, n.n_attrs, "attrs") }? {
+    let attrs = unsafe { items(n.attrs, n.n_attrs, "attrs") }?;
+    let mut names = std::collections::HashSet::with_capacity(attrs.len());
+    for a in attrs {
         let aname = unsafe { a.name.as_str("attribute name") }?;
         let ans = unsafe { a.ns.as_str("attribute ns") }?;
         let value = unsafe { a.value.as_str("attribute value") }?;
         let nc = ncname("attribute", aname)?;
         check_text(&format!("attribute {aname}"), value)?;
+        // minidom keeps one of two attributes of one name, and the wire
+        // would carry the other: refused, as the reader refuses it inbound.
+        if !names.insert((ans, aname)) {
+            return Err(format!("attribute {aname} given twice on {tag}"));
+        }
         if ans.is_empty() {
             if aname == "xmlns" {
                 return Err(format!("attribute xmlns: {DECLARED_BY_NS}"));
@@ -477,7 +508,7 @@ unsafe fn build(n: &tacky_xml_node_t, parent_ns: &str, map: Option<NsMap>, depth
         b = b.append(Node::Text(body.to_owned()));
     }
     for c in unsafe { items(n.children, n.n_children, "children") }? {
-        let child = unsafe { build(c, ns, map, depth + 1, elements) }?;
+        let child = unsafe { build(c, ns, map, mapped, depth + 1, elements) }?;
         let tail = unsafe { c.tail.as_str("tail") }?;
         check_text("text", tail)?;
         b = b.append(Node::Element(child));
@@ -803,17 +834,43 @@ impl Drop for CertReportView {
     }
 }
 
-/// The overrides of a `tacky_trust_override_t` array as the verifier takes
-/// them. An entry with no host, or a `sha256_hex` that is not 32 bytes of
-/// hex, is refused, not dropped: a pin that pinned nothing would fail the
-/// connection for a reason nothing names. An `ignore_until` of 0 or less is
-/// no exception.
+/// A SHA-256 fingerprint in hex, with or without colons or spaces, either
+/// case; `None` when it is not 32 bytes of hex.
+pub fn parse_sha256_hex(s: &str) -> Option<[u8; 32]> {
+    let hex: Vec<u8> = s.bytes().filter(|c| !matches!(c, b':' | b' ')).collect();
+    if hex.len() != 64 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (o, pair) in out.iter_mut().zip(hex.chunks(2)) {
+        let text = std::str::from_utf8(pair).ok()?;
+        *o = u8::from_str_radix(text, 16).ok()?;
+    }
+    Some(out)
+}
+
+/// One `tacky_trust_override_t`, read and checked: the host, the pin, the
+/// end of the exception. What [`trust_overrides`] hands the verifier, and
+/// what the browser build checks and drops (it has no verifier of its own).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OverrideEntry {
+    /// The server name.
+    pub host: String,
+    /// The pinned leaf's SHA-256.
+    pub sha256: Option<[u8; 32]>,
+    /// Seconds since the epoch until which any certificate passes.
+    pub ignore_until: Option<u64>,
+}
+
+/// The entries of a `tacky_trust_override_t` array. An entry with no host,
+/// or a `sha256_hex` that is not 32 bytes of hex, is refused, not dropped:
+/// a pin that pinned nothing would fail the connection for a reason
+/// nothing names. An `ignore_until` of 0 or less is no exception.
 ///
 /// # Safety
 ///
 /// `p` readable for `n` entries, and each entry's strings, during the call.
-#[cfg(feature = "net")]
-pub unsafe fn trust_overrides(p: *const tacky_trust_override_t, n: usize) -> Result<Vec<crate::stream::certtrust::CertOverride>, String> {
+pub unsafe fn override_entries(p: *const tacky_trust_override_t, n: usize) -> Result<Vec<OverrideEntry>, String> {
     // SAFETY: per contract.
     let entries = unsafe { items(p, n, "overrides") }?;
     entries
@@ -829,13 +886,26 @@ pub unsafe fn trust_overrides(p: *const tacky_trust_override_t, n: usize) -> Res
             let sha256 = if hex.is_empty() {
                 None
             } else {
-                Some(
-                    crate::stream::certtrust::parse_fingerprint(hex)
-                        .ok_or_else(|| format!("tls_overrides: {hex:?} is not a SHA-256 fingerprint"))?,
-                )
+                Some(parse_sha256_hex(hex).ok_or_else(|| format!("tls_overrides: {hex:?} is not a SHA-256 fingerprint"))?)
             };
             let ignore_until = (o.ignore_until > 0).then_some(o.ignore_until as u64);
-            Ok(crate::stream::certtrust::CertOverride { host: host.to_owned(), sha256, ignore_until })
+            Ok(OverrideEntry { host: host.to_owned(), sha256, ignore_until })
         })
         .collect()
+}
+
+/// The overrides of a `tacky_trust_override_t` array as the verifier takes
+/// them ([`override_entries`], refusing what it refuses).
+///
+/// # Safety
+///
+/// `p` readable for `n` entries, and each entry's strings, during the call.
+#[cfg(feature = "net")]
+pub unsafe fn trust_overrides(p: *const tacky_trust_override_t, n: usize) -> Result<Vec<crate::stream::certtrust::CertOverride>, String> {
+    // SAFETY: per contract.
+    let entries = unsafe { override_entries(p, n) }?;
+    Ok(entries
+        .into_iter()
+        .map(|e| crate::stream::certtrust::CertOverride { host: e.host, sha256: e.sha256, ignore_until: e.ignore_until })
+        .collect())
 }

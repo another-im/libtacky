@@ -101,3 +101,28 @@ fn a_websocket_handshake_nobody_answers_ends_after_the_connect_timeout() {
     let m = err.expect("a dial nobody answers fails").to_string();
     assert!(m.contains("no answer from 127.0.0.1:") && m.contains(&format!("within {}s", CONNECT_TIMEOUT.as_secs())), "{m}");
 }
+
+/// RFC 8305: with more than one address, the next is tried after a short
+/// head start rather than after the whole step: a first address that
+/// swallows the SYN (RFC 5737's TEST-NET-1 here) does not hold the dial for
+/// the step's ten seconds before the one that answers.
+#[test]
+fn a_dead_first_address_does_not_cost_the_whole_step() {
+    use std::time::{Duration, Instant};
+    use tacky_core::stream::transport::dial_addresses;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let addrs: Vec<std::net::SocketAddr> = vec!["192.0.2.1:9".parse().unwrap(), format!("127.0.0.1:{port}").parse().unwrap()];
+    let lines = Mutex::new(Vec::new());
+    let trace = |l: String| lines.lock().unwrap().push(l);
+    let t0 = Instant::now();
+    let tcp = dial_addresses("example.test", port, &addrs, Duration::from_secs(10), &|| false, &trace).unwrap();
+    assert!(t0.elapsed() < Duration::from_secs(3), "{:?}", t0.elapsed());
+    assert_eq!(tcp.peer_addr().unwrap().port(), port);
+    // The whole walk still ends within the step when nothing answers.
+    let dead: Vec<std::net::SocketAddr> = vec!["192.0.2.1:9".parse().unwrap(), "192.0.2.2:9".parse().unwrap()];
+    let t0 = Instant::now();
+    let e = dial_addresses("example.test", 9, &dead, Duration::from_millis(800), &|| false, &|_| ()).unwrap_err();
+    assert!(t0.elapsed() < Duration::from_secs(3), "{:?}", t0.elapsed());
+    assert!(matches!(&e, Error::Io(Kind::TimedOut, _)), "{e:?}");
+}

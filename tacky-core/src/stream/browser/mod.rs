@@ -26,7 +26,12 @@
 //! the page's origin), the `wss://` URL it names is dialled first, and
 //! the conventional URL on the domain follows it -- also when the document
 //! is not there, or not within [`super::hostmeta::FETCH_TIMEOUT`],
-//! as the Rust session's browser driver did until 2026-10-07.
+//! as the Rust session's browser driver did until 2026-10-07. Two
+//! differences from the native fetch remain, both the page's: the request
+//! follows a redirect (XMLHttpRequest does so before the page hears of it,
+//! where the native fetch refuses a 3xx), and the body is buffered whole
+//! before it is looked at (one past [`super::hostmeta::MAX_BYTES`] is then
+//! refused, as the native one is part way).
 //!
 //! **The TLS policy**, where this module picks the scheme (a named host,
 //! the conventional URL): `Required` is `wss://` only, `None` is `ws://`
@@ -193,8 +198,11 @@ enum Item {
     Opened(c_int),
     /// A frame's text.
     Bytes(c_int, Vec<u8>),
-    /// The socket closed (the server's close, or a send it refused).
+    /// The socket closed (the server's close).
     Closed(c_int, String),
+    /// The socket refused a frame we sent: our write failed, CLOSED io as
+    /// in the native build, not the server's EOF.
+    Refused(c_int, String),
     /// The socket failed (the browser never says why).
     Failed(c_int),
     /// The host-meta GET with this handle finished: the body, or the HTTP
@@ -662,10 +670,15 @@ impl Stream {
                 self.bytes_in += b.len() as u64;
                 self.last_read_ms = now_ms();
                 if self.state == State::Closing {
-                    // After our <close/>: only the server's is looked for.
+                    // After our <close/>: only the server's is looked for,
+                    // and only the last bytes are kept between frames, so a
+                    // flood in the grace costs neither memory nor a rescan.
                     self.seen.extend_from_slice(&b);
                     if self.seen.windows(6).any(|w| w == b"<close") {
                         self.finish_close();
+                    } else if self.seen.len() > 5 {
+                        let cut = self.seen.len() - 5;
+                        self.seen.drain(..cut);
                     }
                 } else if let Some(r) = self.reader.as_mut() {
                     r.feed(&b);
@@ -673,15 +686,23 @@ impl Stream {
                 }
             }
             Item::Closed(h, why) if self.live(h) => self.dropped(ClosedCode::Eof, why),
+            Item::Refused(h, why) if self.live(h) => self.dropped(ClosedCode::Io, why),
             Item::Failed(h) if self.live(h) => self.dropped(ClosedCode::Io, "the connection failed".into()),
             Item::Fetched(h, result) if self.fetch.as_ref().is_some_and(|f| f.is(h)) => {
                 let domain = self.cfg.as_ref().map(|c| c.domain.clone()).unwrap_or_default();
+                // The page's request has buffered the whole body by now,
+                // where the native fetch stops reading past the bound; a
+                // document past it is no answer here either.
+                let too_long = matches!(&result, Ok(body) if body.len() > hostmeta::MAX_BYTES);
                 let named = match &result {
-                    Ok(body) => hostmeta::websocket_from_xrd(&String::from_utf8_lossy(body)),
-                    Err(_) => None,
+                    Ok(body) if !too_long => hostmeta::websocket_from_xrd(&String::from_utf8_lossy(body)),
+                    _ => None,
                 };
                 let line = match (&named, &result) {
                     (Some(u), _) => format!("XEP-0156: {domain}'s host-meta names {u}"),
+                    (None, Ok(_)) if too_long => {
+                        format!("XEP-0156: {domain}'s host-meta is a document of more than {} bytes", hostmeta::MAX_BYTES)
+                    }
                     (None, Ok(_)) => format!("XEP-0156: {domain}'s host-meta names no wss:// endpoint"),
                     (None, Err(status)) => format!("XEP-0156: no host-meta from {domain} (status {status})"),
                 };
@@ -772,6 +793,14 @@ impl Stream {
         }
     }
 
+    /// End the connection from the host's side for a reason of the core's
+    /// own (an element the C view cannot hold): the socket goes, what was
+    /// queued goes, and the handle is done. The caller reports the CLOSED.
+    pub fn abort(&mut self) {
+        self.end(ClosedCode::Io, String::new());
+        let _ = self.deliver(Event::Closed(ClosedCode::Io, String::new()));
+    }
+
     /// Write an `<open/>` and restart the reader at the element boundary,
     /// keeping the input not yet parsed. Answers the bytes it took.
     ///
@@ -828,7 +857,7 @@ impl Stream {
         let Some(socket) = &self.socket else { return };
         match socket.send_text(bytes) {
             Ok(()) => self.bytes_out += bytes.len() as u64,
-            Err(e) => self.mail.post(Item::Closed(socket.handle(), e.to_string())),
+            Err(e) => self.mail.post(Item::Refused(socket.handle(), format!("sending a frame: {e}"))),
         }
     }
 

@@ -31,6 +31,8 @@ pub(super) struct Page {
     /// The socket's failure is delivered from inside `send_text`, which
     /// then fails: the re-entrancy the module documentation is about.
     pub fail_on_send: bool,
+    /// `send_text` fails without the socket saying anything first.
+    pub refuse_send: bool,
     /// The socket's failure is delivered from inside `on_events` (a
     /// connection that failed before its handlers were registered).
     pub fail_on_register: bool,
@@ -53,6 +55,7 @@ impl Default for Page {
             timers: Vec::new(),
             refuse: Vec::new(),
             fail_on_send: false,
+            refuse_send: false,
             fail_on_register: false,
             buffered: 0,
             origin: Instant::now(),
@@ -148,7 +151,10 @@ impl Socket {
     }
 
     pub(super) fn send_text(&self, bytes: &[u8]) -> Result<(), SocketError> {
-        let (fail, ud) = page(|p| (p.fail_on_send, p.ud));
+        let (fail, refuse, ud) = page(|p| (p.fail_on_send, p.refuse_send, p.ud));
+        if refuse {
+            return Err(SocketError("the socket refused a frame (-3)".into()));
+        }
         if fail {
             super::on_closed(ud, self.handle, "the server closed the connection (1006)".into());
             return Err(SocketError("the socket refused a frame (-3)".into()));

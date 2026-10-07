@@ -53,8 +53,8 @@ use super::common::{escape, header_event, header_text, nc};
 /// Unparsed input the queue holds before the thread stops reading.
 pub const INPUT_CAP: usize = 1 << 20;
 
-/// The default of each connect step: a TCP connect, the preamble, a
-/// handshake (`transport::CONNECT_TIMEOUT`).
+/// The default of each connect step, each bounded as a whole: a name and
+/// its addresses, the preamble, a handshake (`transport::CONNECT_TIMEOUT`).
 pub const STEP_TIMEOUT: Duration = Duration::from_secs(10);
 
 const NS_TLS: &str = "urn:ietf:params:xml:ns:xmpp-tls";
@@ -196,6 +196,11 @@ enum Item {
     /// Connected: the link, and the preamble's input when the core's header
     /// opened the stream in the clear (PREFER, no STARTTLS).
     Opened { link: Link, websocket: bool, clear: bool },
+    /// The server's end of the connection, `truncated` when the TLS ended
+    /// without close_notify: CLOSED, eof or io, decided by the host's side
+    /// once everything before it is parsed (after the server's footer an
+    /// end without close_notify is still a clean one).
+    Ended { truncated: bool },
 }
 
 enum Op {
@@ -259,7 +264,7 @@ impl Inner {
             for it in items {
                 match &it {
                     Item::Bytes(b) => g.buffered += b.len(),
-                    Item::Event(Event::Closed(..)) => g.ended = true,
+                    Item::Event(Event::Closed(..)) | Item::Ended { .. } => g.ended = true,
                     _ => {}
                 }
                 g.items.push_back(it);
@@ -448,6 +453,22 @@ impl Stream {
                     }
                     return Some(Event::Open(link));
                 }
+                Item::Ended { truncated } => {
+                    // Everything read before the end is parsed by now, so
+                    // the reader knows whether the server's footer came.
+                    let footer = self.reader.as_ref().is_some_and(Reader::is_closed);
+                    self.state = State::Done;
+                    self.reader = None;
+                    self.dirty = false;
+                    return Some(if truncated && !footer {
+                        Event::Closed(
+                            ClosedCode::Io,
+                            "the server's TLS ended without close_notify and before its footer (truncated)".into(),
+                        )
+                    } else {
+                        Event::Closed(ClosedCode::Eof, "connection closed by the server".into())
+                    });
+                }
                 Item::Event(ev) => {
                     if matches!(ev, Event::Closed(..)) {
                         self.state = State::Done;
@@ -489,6 +510,18 @@ impl Stream {
                 Some(Event::Closed(ClosedCode::Io, e.to_string()))
             }
         }
+    }
+
+    /// End the connection from the host's side for a reason of the core's
+    /// own (an element the C view cannot hold): the I/O thread is cut, what
+    /// was queued goes, and the handle is done, as when the reader's bounds
+    /// end it. The caller reports the CLOSED (`io`, `reason`) itself.
+    pub fn abort(&mut self) {
+        self.inner.cut();
+        lock(&self.inner.shared).items.clear();
+        self.reader = None;
+        self.dirty = false;
+        self.state = State::Done;
     }
 
     /// Write a stream header and restart the reader at the element
@@ -784,8 +817,7 @@ fn dial(ctx: &Ctx) -> Result<Dialled, Fail> {
         Endpoint::WebSocket { url } => vec![Candidate::WebSocket { url: url.clone() }],
     };
     let source = if srv { "srv" } else { "manual" };
-    let mut last: Option<Fail> = None;
-    let mut all_refused = true;
+    let mut walk = Walk::default();
     for c in &candidates {
         if ctx.cut() {
             return Err(Fail::new(ClosedCode::Eof, "closed by the host"));
@@ -802,8 +834,7 @@ fn dial(ctx: &Ctx) -> Result<Dialled, Fail> {
                     // target: the walk ends here (runner.rs's rule).
                     return Err(f);
                 }
-                all_refused &= f.code == ClosedCode::Refused;
-                last = Some(f);
+                walk.failed(f);
             }
         }
     }
@@ -823,17 +854,51 @@ fn dial(ctx: &Ctx) -> Result<Dialled, Fail> {
                         return Ok(Dialled { t, source: "host-meta", clear });
                     }
                     Err(f) if f.code == ClosedCode::Cert => return Err(f),
-                    Err(f) => ctx.log(LogLevel::Warn, format!("{c}: {}", f.reason)),
+                    Err(f) => {
+                        ctx.log(LogLevel::Warn, format!("{c}: {}", f.reason));
+                        walk.failed(f);
+                    }
                 }
             }
             Err(e) => ctx.log(LogLevel::Debug, format!("XEP-0156: {e}")),
         }
     }
-    let mut f = last.unwrap_or_else(|| Fail::new(ClosedCode::Io, format!("{domain}: nothing to dial")));
-    if all_refused {
-        f.code = ClosedCode::Refused;
+    Err(walk.end(domain))
+}
+
+/// What the candidates of a walk said, for the CLOSED that ends it: the
+/// last failure's words, and a code that is the walk's, not the last
+/// candidate's. REFUSED is "every candidate refused us" and RESOLVE "no
+/// address for the domain" (tacky_stream.h): a walk whose first target
+/// timed out and whose last refused, or did not resolve, is neither, and
+/// a host keying its retry on the code (back off on refused, give up on
+/// resolve) must not act on one target's failure.
+#[derive(Default)]
+struct Walk {
+    last: Option<Fail>,
+    tried: usize,
+    refused: usize,
+    unresolved: usize,
+}
+
+impl Walk {
+    fn failed(&mut self, f: Fail) {
+        self.tried += 1;
+        self.refused += usize::from(f.code == ClosedCode::Refused);
+        self.unresolved += usize::from(f.code == ClosedCode::Resolve);
+        self.last = Some(f);
     }
-    Err(f)
+
+    fn end(self, domain: &str) -> Fail {
+        let Some(mut f) = self.last else { return Fail::new(ClosedCode::Io, format!("{domain}: nothing to dial")) };
+        f.code = match f.code {
+            _ if self.refused == self.tried => ClosedCode::Refused,
+            _ if self.unresolved == self.tried => ClosedCode::Resolve,
+            ClosedCode::Refused | ClosedCode::Resolve => ClosedCode::Io,
+            code => code,
+        };
+        f
+    }
 }
 
 /// One candidate: connect, and secure it as the policy says.
@@ -912,6 +977,7 @@ fn starttls(ctx: &Ctx, t: &mut Transport, timeout: Duration) -> Result<Preamble,
             let _ = tcp.set_write_timeout(d);
         }
     };
+    let deadline = Instant::now() + timeout;
     bound(t, Some(timeout));
     let to = escape(&cfg.domain).map_err(|e| Fail::new(ClosedCode::Io, e))?;
     let header = format!(
@@ -919,7 +985,6 @@ fn starttls(ctx: &Ctx, t: &mut Transport, timeout: Duration) -> Result<Preamble,
     );
     t.write_all(header.as_bytes()).map_err(io)?;
     ctx.trace(TraceDir::Out, header);
-    let deadline = Instant::now() + timeout;
     let silent = || Fail::new(ClosedCode::Timeout, format!("STARTTLS: no <proceed/> within {}s", timeout.as_secs()));
     let mut reader = Reader::new(Framing::Open);
     let mut raw = Vec::new();
@@ -969,9 +1034,14 @@ fn starttls(ctx: &Ctx, t: &mut Transport, timeout: Duration) -> Result<Preamble,
                 }
             }
         }
-        if Instant::now() >= deadline {
+        // Each read gets what is left of the step, so the preamble as a
+        // whole ends at it (a whole step per read let a server that spoke
+        // just before the deadline hold it for nearly two).
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
             return Err(silent());
         }
+        bound(t, Some(left));
         buf.clear();
         match t.read(&mut buf) {
             Ok(0) => return Err(Fail::new(ClosedCode::Eof, "STARTTLS: connection closed by the server")),
@@ -990,10 +1060,6 @@ fn link_of(cfg: &Config, t: &Transport, source: &'static str) -> Link {
     let l = t.link();
     let der = t.peer_certificate();
     let name = if t.is_websocket() { l.host.clone() } else { cfg.domain.clone() };
-    let pinned = der.as_ref().is_some_and(|d| {
-        let digest = super::certtrust::fingerprint(d);
-        cfg.trust.overrides.iter().any(|o| o.host.eq_ignore_ascii_case(&name) && o.sha256 == Some(digest))
-    });
     Link {
         transport: l.transport,
         host: l.host,
@@ -1004,7 +1070,9 @@ fn link_of(cfg: &Config, t: &Transport, source: &'static str) -> Link {
         direct_tls: t.direct_tls(),
         encrypted: t.is_encrypted(),
         exception: t.accepted_by_exception(),
-        pinned,
+        // The verifier's word, not a fingerprint match: a pinned
+        // certificate that verifies on its own did not pass by the pin.
+        pinned: t.accepted_by_pin(),
         certificate: der.map(|d| super::certtrust::describe(&name, &d)),
         opened: false,
     }
@@ -1089,6 +1157,12 @@ fn serve(ctx: &Ctx) {
                             await_footer(&mut t, framing, deadline);
                         }
                     }
+                    // RFC 8446 §6.1: the TLS ends with close_notify, not a
+                    // bare TCP close a server logs as truncation; within
+                    // what is left of the grace (the timer cuts it at the
+                    // end anyway).
+                    let left = lock(&ctx.inner.shared).close_by.map_or(CLOSE_GRACE, |by| by.saturating_duration_since(Instant::now()));
+                    t.close_tls(left);
                     t.shutdown();
                     ctx.closed(ClosedCode::Eof, "closed by the host");
                     return;
@@ -1144,8 +1218,9 @@ fn serve(ctx: &Ctx) {
             // being there (what a host's liveness asks of last_read_ms).
             lock(&ctx.inner.shared).last_read_ms = now_ms();
         }
+        let mut ended_by_server = false;
         match first {
-            Ok(0) => end = Some((ClosedCode::Eof, "connection closed by the server".into())),
+            Ok(0) => ended_by_server = true,
             Ok(_) => {
                 if websocket {
                     // tungstenite may hold frames the socket no longer
@@ -1187,9 +1262,11 @@ fn serve(ctx: &Ctx) {
             drop(g);
             items.push(Item::Bytes(std::mem::take(&mut buf)));
         }
-        let ended = end.is_some();
+        let ended = end.is_some() || ended_by_server;
         if let Some((code, reason)) = end {
             items.push(Item::Event(Event::Closed(code, reason)));
+        } else if ended_by_server {
+            items.push(Item::Ended { truncated: t.truncated() });
         }
         if !items.is_empty() && !ctx.inner.push(items) {
             t.shutdown();
@@ -1234,6 +1311,9 @@ fn await_footer(t: &mut Transport, framing: Framing, deadline: Instant) {
         Framing::Open => b"</stream:stream>",
         Framing::Framed => b"<close",
     };
+    // What was read, searched for the footer: only its last bytes are kept
+    // between reads (a footer split across two still matches), so a server
+    // that floods during the grace costs a bounded buffer and no rescan.
     let mut seen: Vec<u8> = Vec::new();
     let mut buf = Vec::new();
     loop {
@@ -1248,6 +1328,10 @@ fn await_footer(t: &mut Transport, framing: Framing, deadline: Instant) {
                 seen.extend_from_slice(&buf);
                 if seen.windows(footer.len()).any(|w| w == footer) {
                     return;
+                }
+                let keep = footer.len() - 1;
+                if seen.len() > keep {
+                    seen.drain(..seen.len() - keep);
                 }
             }
             Err(Error::Timeout) => {}

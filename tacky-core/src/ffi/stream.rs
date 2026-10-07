@@ -15,7 +15,8 @@
 //! declared `jabber:component:accept`, inbound elements are converted with
 //! [`crate::view::NsMap::COMPONENT_IN`] and outbound ones with
 //! [`crate::view::NsMap::COMPONENT_OUT`],
-//! so the host speaks `jabber:client` either way.
+//! so the host speaks `jabber:client` either way; a payload under an element
+//! in another namespace (a forwarded message) is left as it is.
 
 #![allow(non_camel_case_types)]
 
@@ -36,7 +37,7 @@ use crate::view::{
 // the native build's: the browser verifies the certificate itself and tells
 // the page nothing about it (crate::stream's browser module).
 #[cfg(not(target_os = "emscripten"))]
-use crate::view::{CertReportView, trust_overrides};
+use crate::view::CertReportView;
 
 /// `tacky_stream_config_t`.
 #[repr(C)]
@@ -324,24 +325,74 @@ unsafe fn config_of(c: &tacky_stream_config_t) -> Result<Config, String> {
         n => return Err(format!("connect: no such TLS policy {n}")),
     };
     let mut cfg = Config::new(domain, endpoint, tls);
-    let pem = unsafe { c.ca_pem.as_str("ca_pem") }?;
+    // SAFETY: per contract.
+    let trust = unsafe { trust_of(c) }?;
     #[cfg(not(target_os = "emscripten"))]
     {
-        if !pem.is_empty() {
-            cfg.trust =
-                crate::stream::transport::TlsTrust::from_pem(pem).map_err(|e| format!("connect: ca_pem: {e}"))?;
-        }
-        cfg.trust.overrides = unsafe { trust_overrides(c.overrides, c.n_overrides) }?;
+        cfg.trust = trust;
     }
-    // The browser's trust is the browser's: anchors and overrides are
-    // read (a bad string is still E_ARG) and have nothing to apply to.
     #[cfg(target_os = "emscripten")]
-    let _ = (pem, c.overrides, c.n_overrides);
+    let () = trust;
     cfg.discover_websocket = c.discover_websocket != 0;
     if c.step_timeout_ms != 0 {
         cfg.step_timeout = Duration::from_millis(c.step_timeout_ms.into());
     }
     Ok(cfg)
+}
+
+/// The roots, pins and exceptions a C config names, checked the same on
+/// every build: a `ca_pem` with no certificate block (or a broken one),
+/// an override with no host or a `sha256_hex` that is not one, is refused.
+/// The native build answers the trust they make; the browser's trust is
+/// the browser's, so there the checked config has nothing to apply to,
+/// and a config the native build refuses is not dialled there either.
+///
+/// # Safety
+///
+/// `c`'s strings and arrays readable during the call.
+#[cfg(not(target_os = "emscripten"))]
+pub(crate) unsafe fn trust_of(c: &tacky_stream_config_t) -> Result<crate::stream::transport::TlsTrust, String> {
+    // SAFETY: per contract.
+    let (roots, entries) = unsafe { checked_trust(c) }?;
+    let mut trust = crate::stream::transport::TlsTrust::native();
+    trust.extra_roots = roots;
+    trust.overrides = entries
+        .into_iter()
+        .map(|e| crate::stream::certtrust::CertOverride { host: e.host, sha256: e.sha256, ignore_until: e.ignore_until })
+        .collect();
+    Ok(trust)
+}
+
+/// [`trust_of`] in the browser: checked and dropped.
+///
+/// # Safety
+///
+/// As the native one.
+#[cfg(target_os = "emscripten")]
+pub(crate) unsafe fn trust_of(c: &tacky_stream_config_t) -> Result<(), String> {
+    // SAFETY: per contract.
+    unsafe { checked_trust(c) }.map(|_| ())
+}
+
+/// The anchors and the overrides of `c`, read and checked.
+///
+/// # Safety
+///
+/// As [`trust_of`].
+unsafe fn checked_trust(c: &tacky_stream_config_t) -> Result<(Vec<Vec<u8>>, Vec<crate::view::OverrideEntry>), String> {
+    // SAFETY (both reads): per contract.
+    let pem = unsafe { c.ca_pem.as_str("ca_pem") }?;
+    let roots = if pem.is_empty() {
+        Vec::new()
+    } else {
+        let roots = crate::stream::common::pem_certificates(pem).map_err(|e| format!("connect: ca_pem: {e}"))?;
+        if roots.is_empty() {
+            return Err("connect: ca_pem: pem: no CERTIFICATE block".into());
+        }
+        roots
+    };
+    let overrides = unsafe { crate::view::override_entries(c.overrides, c.n_overrides) }?;
+    Ok((roots, overrides))
 }
 
 /// Start the connection `cfg` describes; OPEN or CLOSED follows.
@@ -410,16 +461,7 @@ pub unsafe extern "C" fn tacky_stream_poll(s: *mut tacky_stream, ev: *mut tacky_
                 ev.node = view.root();
                 h.last = Last::View(view);
             }
-            Event::Element(el) => match View::from_element(&el, inbound) {
-                Ok(view) => {
-                    ev.kind = EV_ELEMENT;
-                    ev.node = view.root();
-                    h.last = Last::View(view);
-                }
-                // The reader stops at the view's own bounds, so this is a
-                // tree no reader built; refused rather than half shown.
-                Err(m) => return fail(TACKY_STREAM_E_ARG, m),
-            },
+            Event::Element(el) => element_event(h, ev, &el, inbound),
             Event::Footer(el) => {
                 ev.kind = EV_FOOTER;
                 if let Some(el) = el {
@@ -442,6 +484,24 @@ pub unsafe extern "C" fn tacky_stream_poll(s: *mut tacky_stream, ev: *mut tacky_
         }
         TACKY_STREAM_OK
     })
+}
+
+/// An ELEMENT, or the end of the connection when the view cannot hold the
+/// element: the reader stops at the view's own bounds, so that is a tree no
+/// reader built, and poll's answer stays what the header says it is (OK,
+/// with the event), never a refusal that leaves the stream half alive.
+fn element_event(h: &mut tacky_stream, ev: &mut tacky_stream_event_t, el: &minidom::Element, map: Option<NsMap>) {
+    match View::from_element(el, map) {
+        Ok(view) => {
+            ev.kind = EV_ELEMENT;
+            ev.node = view.root();
+            h.last = Last::View(view);
+        }
+        Err(m) => {
+            h.stream.abort();
+            text_event(h, ev, EV_CLOSED, crate::stream::ClosedCode::Io as c_int, format!("an element the view cannot hold: {m}"));
+        }
+    }
 }
 
 fn text_event(h: &mut tacky_stream, ev: &mut tacky_stream_event_t, kind: c_int, code: c_int, text: String) {
@@ -660,15 +720,68 @@ pub unsafe extern "C" fn tacky_stream_destroy(s: *mut tacky_stream) {
 mod tests {
     use super::*;
 
+    /// Every struct of tacky_stream.h, its size and its last field's offset
+    /// as a C compiler lays the header's declaration out on an LP64 target
+    /// (the hosts' and the tests'), so a field added, moved or retyped on
+    /// one side only is caught here, not in a host reading garbage.
     #[test]
+    #[cfg(target_pointer_width = "64")]
     fn the_layouts_are_the_headers() {
-        use std::mem::{offset_of, size_of};
-        // tacky_stream_link_t: five strings, then the port and five flags
-        // packed into the next eight bytes, then the report.
+        use crate::view::{tacky_tls_info_t, tacky_xml_attr_t};
+        use std::mem::{align_of, offset_of, size_of};
+        assert_eq!((size_of::<tacky_str_t>(), offset_of!(tacky_str_t, len)), (16, 8));
+        assert_eq!((size_of::<tacky_xml_attr_t>(), offset_of!(tacky_xml_attr_t, value)), (48, 32));
+        // Four strings, then two pointer-and-count pairs.
+        assert_eq!((size_of::<tacky_xml_node_t>(), offset_of!(tacky_xml_node_t, n_children)), (96, 88));
+        // Five strings, the hash, two int64s.
+        assert_eq!(offset_of!(tacky_cert_report_t, sha256), 80);
+        assert_eq!((size_of::<tacky_cert_report_t>(), offset_of!(tacky_cert_report_t, not_after)), (128, 120));
+        assert_eq!((size_of::<tacky_trust_override_t>(), offset_of!(tacky_trust_override_t, ignore_until)), (40, 32));
+        assert_eq!((size_of::<tacky_tls_info_t>(), offset_of!(tacky_tls_info_t, certificate)), (96, 88));
+        assert_eq!(offset_of!(tacky_tls_info_t, peer_closed), 81);
+        // domain; endpoint (int, padded); host; url; port (uint16) and
+        // direct_tls (int) in one eight; tls (int, padded); ca_pem;
+        // overrides; n_overrides; discover_websocket and step_timeout_ms.
+        assert_eq!(offset_of!(tacky_stream_config_t, endpoint), 16);
+        assert_eq!(offset_of!(tacky_stream_config_t, port), 56);
+        assert_eq!(offset_of!(tacky_stream_config_t, direct_tls), 60);
+        assert_eq!(offset_of!(tacky_stream_config_t, ca_pem), 72);
+        assert_eq!(offset_of!(tacky_stream_config_t, discover_websocket), 104);
+        assert_eq!((size_of::<tacky_stream_config_t>(), offset_of!(tacky_stream_config_t, step_timeout_ms)), (112, 108));
+        // Five strings, then the port and five flags packed into the next
+        // eight bytes, then the report.
         assert_eq!(offset_of!(tacky_stream_link_t, port), 5 * size_of::<tacky_str_t>());
         assert_eq!(offset_of!(tacky_stream_link_t, opened), offset_of!(tacky_stream_link_t, port) + 6);
-        assert_eq!(size_of::<tacky_stream_stats_t>(), 32);
+        assert_eq!((size_of::<tacky_stream_link_t>(), offset_of!(tacky_stream_link_t, certificate)), (216, 88));
         assert_eq!(offset_of!(tacky_stream_event_t, node), 8);
+        assert_eq!((size_of::<tacky_stream_event_t>(), offset_of!(tacky_stream_event_t, cert)), (48, 40));
+        assert_eq!((size_of::<tacky_stream_stats_t>(), offset_of!(tacky_stream_stats_t, queued_out)), (32, 24));
+        assert_eq!(align_of::<tacky_cert_report_t>(), 8);
+    }
+
+    /// An element past the view's bounds ends the connection as CLOSED io,
+    /// and poll answers OK with it and nothing ever after, as the header's
+    /// poll contract says: no E_ARG that consumed the event and left the
+    /// stream to a binding that reads any failure as a dead stream.
+    #[test]
+    fn an_element_the_view_cannot_hold_is_closed_io_not_a_failed_poll() {
+        let mut deep = minidom::Element::builder("a", "urn:x").build();
+        for _ in 0..crate::view::MAX_DEPTH {
+            deep = minidom::Element::builder("a", "urn:x").append(deep).build();
+        }
+        unsafe {
+            let s = tacky_stream_new(None, ptr::null_mut());
+            let h = &mut *s;
+            let mut ev = tacky_stream_event_t::NONE;
+            element_event(h, &mut ev, &deep, None);
+            assert_eq!((ev.kind, ev.code), (EV_CLOSED, 1));
+            let text = std::str::from_utf8(std::slice::from_raw_parts(ev.text.p.cast::<u8>(), ev.text.len)).unwrap();
+            assert!(text.contains("100 levels"), "{text}");
+            let mut next = tacky_stream_event_t::NONE;
+            assert_eq!(tacky_stream_poll(s, &mut next), TACKY_STREAM_OK);
+            assert_eq!(next.kind, 0);
+            tacky_stream_destroy(s);
+        }
     }
 
     #[test]
@@ -691,6 +804,15 @@ mod tests {
             let s = tacky_stream_new(None, ptr::null_mut());
             assert_eq!(tacky_stream_poll(s, ptr::null_mut()), TACKY_STREAM_E_ARG);
             assert_eq!(tacky_stream_connect(s, ptr::null()), TACKY_STREAM_E_ARG);
+            // A live handle with a NULL header or element: refused as such,
+            // before the state is looked at.
+            let said = || std::ffi::CStr::from_ptr(crate::ffi::last_error()).to_string_lossy().into_owned();
+            assert_eq!(tacky_stream_open(s, ptr::null()), TACKY_STREAM_E_ARG);
+            assert!(said().contains("null node"), "{}", said());
+            let mut wire = 7usize;
+            assert_eq!(tacky_stream_send(s, ptr::null(), &mut wire), TACKY_STREAM_E_ARG);
+            assert!(said().contains("null node"), "{}", said());
+            assert_eq!(wire, 7, "nothing written to wire_len on a refusal");
             assert_eq!(tacky_stream_binding(s, 1, ptr::null_mut(), 0, ptr::null_mut()), TACKY_STREAM_E_ARG);
             assert_eq!(tacky_stream_info(s, ptr::null_mut()), TACKY_STREAM_E_ARG);
             assert_eq!(tacky_stream_stats(s, ptr::null_mut()), TACKY_STREAM_E_ARG);

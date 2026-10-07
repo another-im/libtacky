@@ -125,6 +125,31 @@ fn a_footer_answered_with_a_reset_ends_the_wait() {
     assert!(t0.elapsed() < CLOSE_GRACE, "{:?}", t0.elapsed());
 }
 
+/// The server's footer in two reads still ends the wait at once: the
+/// polite close keeps only the last bytes of what it read, enough for a
+/// footer split anywhere.
+#[test]
+fn a_footer_answered_in_two_pieces_still_ends_the_wait() {
+    let (l, port) = listener();
+    let server = std::thread::spawn(move || {
+        let mut w = Wire::accept(&l, false);
+        w.answer_open();
+        w.wait_for("</stream:stream>");
+        w.send("<message xmlns='jabber:client' id='late'/></stream:");
+        w.tcp().set_nodelay(true).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        w.send("stream>");
+        let t0 = Instant::now();
+        w.until_gone();
+        t0.elapsed()
+    });
+    let c = scripted(port, false);
+    assert_eq!(c.close(true), OK);
+    let gone = server.join().unwrap();
+    assert!(gone < Duration::from_secs(1), "the second half did not end the wait: {gone:?}");
+    assert_eq!(c.expect_closed().0, CLOSED_EOF);
+}
+
 /// A trust anchor that is not a certificate is caught when the STARTTLS
 /// upgrade builds its TLS configuration: CLOSED tls, saying why. (The C
 /// config refuses such a PEM at connect; the Rust config can carry one.)
