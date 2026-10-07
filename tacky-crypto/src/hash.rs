@@ -452,6 +452,24 @@ mod tests {
         }
     }
 
+    /// RFC 6070 §2's two cases with inputs of their own: a 25-byte output,
+    /// two blocks of PBKDF2 with the second cut short, from a 24-byte
+    /// password and a 36-byte salt; and a password and a salt with a NUL
+    /// inside, which must reach HMAC whole (the third case, c = 16777216,
+    /// is left out for its time).
+    #[test]
+    fn pbkdf2_rfc6070_long_and_nul_inputs() {
+        let cases: [(&[u8], &[u8], &str); 2] = [
+            (b"passwordPASSWORDpassword", b"saltSALTsaltSALTsaltSALTsaltSALTsalt", "3d2eec4fe41c849b80c8d83662c0e44a8b291a964cf2f07038"),
+            (b"pass\0word", b"sa\0lt", "56fa6aa75548099dcc37d7f03425e0c3"),
+        ];
+        for (password, salt, expected) in cases {
+            let mut out = vec![0; expected.len() / 2];
+            pbkdf2(Hash::Sha1, password, salt, 4096, &mut out).unwrap();
+            assert_eq!(out, hex(expected), "{password:?}");
+        }
+    }
+
     #[test]
     fn pbkdf2_refuses_zero_rounds() {
         let mut out = [0; 20];

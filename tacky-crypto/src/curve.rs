@@ -98,12 +98,14 @@ mod tests {
         assert_eq!(x25519(&h(BOB_SECRET), &h(ALICE_PUBLIC)), Ok(h(SHARED)));
     }
 
+    const NINE: &str = "0900000000000000000000000000000000000000000000000000000000000000";
+
     #[test]
     fn rfc7748_scalar_multiplication() {
         // §5.2, the two single-call vectors (unclamped scalars, and the
         // second u with its top bit set, which is masked) and the result
         // of the iterated test after one iteration, k = u = 9.
-        let nine = h("0900000000000000000000000000000000000000000000000000000000000000");
+        let nine = h(NINE);
         for (k, u, out) in [
             (
                 "a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4",
@@ -121,6 +123,108 @@ mod tests {
         let once = h("422c8e7a6227d7bca1350b3e2bb7279f7897b87bb6854b783c60e80311ae3079");
         assert_eq!(x25519(&nine, &nine), Ok(once));
         assert_eq!(x25519_public(&nine), once);
+    }
+
+    /// RFC 7748 §5.2's iterated test to 1,000: k and u start at 9, and each
+    /// round sets k to X25519(k, u) and u to the old k.
+    #[test]
+    fn rfc7748_scalar_multiplication_iterated_a_thousand_times() {
+        let (mut k, mut u) = (h(NINE), h(NINE));
+        for _ in 0..1000 {
+            let next = x25519(&k, &u).unwrap();
+            u = k;
+            k = next;
+        }
+        assert_eq!(k, h("684cf59ba83309552800ef566f2f4d3c1c3887c49360e3875f2eb94d99532c51"));
+    }
+
+    /// Project Wycheproof's x25519_test.json (testvectors/x25519_test.json,
+    /// XdhComp, curve25519), the cases by their tcId: public keys on the
+    /// twist, non-canonical u (u + p, and bit 255 set, which RFC 7748 masks),
+    /// edge cases of the shared secret and the private key, all computed;
+    /// and the low-order public keys, among them ones with bit 255 set and
+    /// u + p, whose shared secret is zero and is refused (Wycheproof's
+    /// "acceptable": a library may refuse them, and this one must).
+    #[test]
+    fn wycheproof_x25519_cases() {
+        let cases: [(u32, &str, &str, &str); 17] = [
+            // tcId 1: normal case.
+            (1, "c8a9d5a91091ad851c668b0736c1c9a02936c0d3ad62670858088047ba057475",
+             "504a36999f489cd2fdbc08baff3d88fa00569ba986cba22548ffde80f9806829",
+             "436a2c040cf45fea9b29a0cb81b1f41458f863d0d61b453d0a982720d6d61320"),
+            // tcId 2: public key on twist.
+            (2, "d85d8c061a50804ac488ad774ac716c3f5ba714b2712e048491379a500211958",
+             "63aa40c6e38346c5caf23a6df0a5e6c80889a08647e551b3563449befcfc9733",
+             "279df67a7c4611db4708a0e8282b195e5ac0ed6f4b2f292c6fbd0acac30d1332"),
+            // tcId 34: edge case public key.
+            (34, "a8386f7f16c50731d64f82e6a170b142a4e34f31fd7768fcb8902925e7d1e25a",
+             "0400000000000000000000000000000000000000000000000000000000000000",
+             "34b7e4fa53264420d9f943d15513902342b386b172a0b0b7c8b8f2dd3d669f59"),
+            // tcId 104: edge case for shared secret.
+            (104, "60a3a4f130b98a5be4b1cedb7cb85584a3520e142d474dc9ccb909a073a9767f",
+             "3b18df1e50b899ebd588c3161cbd3bf98ebcc2c1f7df53b811bd0e91b4d5153d",
+             "0900000000000000000000000000000000000000000000000000000000000000"),
+            // tcId 511: private key == -1 (mod order).
+            (511, "a023cdd083ef5bb82f10d62e59e15a6800000000000000000000000000000050",
+             "6c05871352a451dbe182ed5e6ba554f2034456ffe041a054ff9cc56b8e946376",
+             "6c05871352a451dbe182ed5e6ba554f2034456ffe041a054ff9cc56b8e946376"),
+            // tcId 512: private key == 1 (mod order) on twist.
+            (512, "58083dd261ad91eff952322ec824c682ffffffffffffffffffffffffffffff5f",
+             "2eae5ec3dd494e9f2d37d258f873a8e6e9d0dbd1e383ef64d98bb91b3e0be035",
+             "2eae5ec3dd494e9f2d37d258f873a8e6e9d0dbd1e383ef64d98bb91b3e0be035"),
+            // tcId 87: non-canonical public key.
+            (87, "0016b62af5cabde8c40938ebf2108e05d27fa0533ed85d70015ad4ad39762d54",
+             "efffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+             "b4d10e832714972f96bd3382e4d082a21a8333a16315b3ffb536061d2482360d"),
+            // tcId 88: non-canonical public key.
+            (88, "d83650ba7cec115881916255e3fa5fa0d6b8dcf968731bd2c9d2aec3f561f649",
+             "f0ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+             "515eac8f1ed0b00c70762322c3ef86716cd2c51fe77cec3d31b6388bc6eea336"),
+            // tcId 91: non-canonical public key.
+            (91, "c0697b6f05e0f3433b44ea352f20508eb0623098a7770853af5ca09727340c4e",
+             "0200000000000000000000000000000000000000000000000000000000000080",
+             "ed18b06da512cab63f22d2d51d77d99facd3c4502e4abf4e97b094c20a9ddf10"),
+            // tcId 92: non-canonical public key.
+            (92, "18422b58a18e0f4519b7a887b8cfb649e0bfe4b34d75963350a9944e5b7f5b7e",
+             "0300000000000000000000000000000000000000000000000000000000000080",
+             "448ce410fffc7e6149c5abec0ad5f3607dfde8a34e2ac3243c3009176168b432"),
+            // tcId 99: non-canonical public key.
+            (99, "c85f08e60c845f82099141a66dc4583d2b1040462c544d33d0453b20b1a6377e",
+             "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+             "e9db74bc88d0d9bf046ddd13f943bccbe6dbb47d49323f8dfeedc4a694991a3c"),
+            // tcId 32: public key = 0.
+            (32, "88227494038f2bb811d47805bcdf04a2ac585ada7f2f23389bfd4658f9ddd45e",
+             "0000000000000000000000000000000000000000000000000000000000000000",
+             "0000000000000000000000000000000000000000000000000000000000000000"),
+            // tcId 33: public key = 1.
+            (33, "48232e8972b61c7e61930eb9450b5070eae1c670475685541f0476217e48184f",
+             "0100000000000000000000000000000000000000000000000000000000000000",
+             "0000000000000000000000000000000000000000000000000000000000000000"),
+            // tcId 63: public key with low order.
+            (63, "e0f978dfcd3a8f1a5093418de54136a584c20b7b349afdf6c0520886f95b1272",
+             "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800",
+             "0000000000000000000000000000000000000000000000000000000000000000"),
+            // tcId 66: public key with low order.
+            (66, "c8d74acde5934e64b9895d5ff7afbffd7f704f7dfccff7ac28fa62a1e6410347",
+             "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b880",
+             "0000000000000000000000000000000000000000000000000000000000000000"),
+            // tcId 81: public key with low order.
+            (81, "786a33a4f7af297a20e7642925932bf509e7070fa1bc36986af1eb13f4f50b55",
+             "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+             "0000000000000000000000000000000000000000000000000000000000000000"),
+            // tcId 85: public key == 1.
+            (85, "584fceaebae944bfe93b2e0d0a575f706ce5ada1da2b1311c3b421f9186c7a6f",
+             "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+             "0000000000000000000000000000000000000000000000000000000000000000"),
+        ];
+        for (tc, private, public, shared) in cases {
+            let got = x25519(&h(private), &h(public));
+            if shared == "0".repeat(64) {
+                assert_eq!(got, Err(Error::Invalid), "tcId {tc}");
+            } else {
+                assert_eq!(got, Ok(h(shared)), "tcId {tc}");
+            }
+        }
     }
 
     #[test]
