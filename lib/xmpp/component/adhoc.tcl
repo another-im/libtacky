@@ -11,7 +11,9 @@
 # into the `<command/>` reply (`<actions execute=DEFAULT>`, `<note type=..>`,
 # the form through `::tacky::forms::offer`, never `serialize`, which is the
 # client's submit writer), mints and times out session ids (tackycrypto
-# random bytes, hex), enforces `-allow` and `-max-sessions`, and keeps
+# random bytes, hex), enforces `-allow`, `-max-sessions` and
+# `-max-sessions-per-jid`, remembers the sessions that ended for a while
+# (session-expired, XEP-0050 4.6), and keeps
 # nothing outside `::tacky::xmpp::component::State(H)`'s own `adhoc` key.
 #
 # `cancel` always reaches CMD, whatever the last stage allowed, and its
@@ -169,6 +171,10 @@ proc ::tacky::xmpp::component::adhoc::Register {H} {
 #   commands   node -> {name NAME cmd CMD allow ALLOWCMD features {VAR ..}}
 #   sessions   sessionid -> {node N requester BARE from FULLJID timer TID
 #                            actions {..} default ACTION state X cmd CMD}
+#   ended      sessionid -> {requester BARE node N at MS}: the sessions that
+#              completed, were canceled or timed out, oldest first, each kept
+#              for -session-timeout ms and never more than -max-sessions of
+#              them, so a continuation can be told session-expired
 #
 # `cmd` is copied into a session at creation, so a session already open
 # keeps running even if its node is later forgotten.
@@ -203,10 +209,60 @@ proc ::tacky::xmpp::component::adhoc::SetSession {H sid rec} {
     Set $H adhoc $a
 }
 
+# The session goes, remembered as ended.
 proc ::tacky::xmpp::component::adhoc::DropSession {H sid} {
     set a [Get $H adhoc]
-    if {[dict exists $a sessions $sid]} { dict unset a sessions $sid }
+    if {[dict exists $a sessions $sid]} {
+        set sess [dict get $a sessions $sid]
+        dict unset a sessions $sid
+        Set $H adhoc $a
+        Tombstone $H $sid [DGet $sess requester] [DGet $sess node]
+        return
+    }
     Set $H adhoc $a
+}
+
+# A sessionid handed out that names no live session any more (or never
+# did: a single-stage run, a fresh cancel) is remembered for
+# -session-timeout ms, at most -max-sessions of them, oldest dropped first.
+proc ::tacky::xmpp::component::adhoc::Tombstone {H sid requester node} {
+    set ended [PruneEnded $H]
+    dict unset ended $sid
+    dict set ended $sid [dict create requester $requester node $node at [clock milliseconds]]
+    set max [component::Opt $H max_sessions]
+    while {[dict size $ended] > $max} {
+        dict unset ended [lindex [dict keys $ended] 0]
+    }
+    Dset $H adhoc ended $ended
+}
+
+# The ended sessions still remembered, those past -session-timeout dropped.
+proc ::tacky::xmpp::component::adhoc::PruneEnded {H} {
+    set ended [Dget $H adhoc ended {}]
+    set oldest [expr {[clock milliseconds] - [component::Opt $H session_timeout]}]
+    dict for {sid rec} $ended {
+        if {[dict get $rec at] >= $oldest} break
+        dict unset ended $sid
+    }
+    Dset $H adhoc ended $ended
+    return $ended
+}
+
+# Whether SID is a session of REQUESTER on NODE that has ended.
+proc ::tacky::xmpp::component::adhoc::Expired {H sid requester node} {
+    set ended [PruneEnded $H]
+    if {![dict exists $ended $sid]} { return 0 }
+    set rec [dict get $ended $sid]
+    return [expr {[dict get $rec requester] eq $requester && [dict get $rec node] eq $node}]
+}
+
+# The live sessions of one requester (a prepared bare JID).
+proc ::tacky::xmpp::component::adhoc::CountOf {H bare} {
+    set n 0
+    dict for {sid sess} [Dget $H adhoc sessions {}] {
+        if {[DGet $sess requester] eq $bare} { incr n }
+    }
+    return $n
 }
 
 # Called by component.tcl's `status` (README: "adhoc::Count H -> live sessions").
@@ -238,6 +294,17 @@ proc ::tacky::xmpp::component::adhoc::BadSessionid {} {
 proc ::tacky::xmpp::component::adhoc::BadAction {} {
     variable NS_COMMANDS
     return [j bad-action -ns $NS_COMMANDS]
+}
+
+# XEP-0050 4.6: an action the responder does not understand at all.
+proc ::tacky::xmpp::component::adhoc::MalformedAction {} {
+    variable NS_COMMANDS
+    return [j malformed-action -ns $NS_COMMANDS]
+}
+
+proc ::tacky::xmpp::component::adhoc::SessionExpired {} {
+    variable NS_COMMANDS
+    return [j session-expired -ns $NS_COMMANDS]
 }
 
 # One field of any dict, "" (or DEFAULT) when the key is absent.
@@ -274,11 +341,17 @@ proc ::tacky::xmpp::component::adhoc::CheckStage {stage} {
     set actions [DGet $stage actions {}]
     if {[catch {llength $actions}]} { error "adhoc: CMD returned actions that are not a list" }
     foreach a $actions {
-        if {$a ni {execute next prev complete}} {
+        if {$a eq "execute"} {
+            error "adhoc: CMD returned execute among its actions; execute is implicit (it means the default), name next, prev or complete"
+        }
+        if {$a ni {next prev complete}} {
             error "adhoc: CMD returned an unknown action \"$a\""
         }
     }
     set default [DGet $stage default ""]
+    if {$default eq "execute" && [llength $actions]} {
+        error "adhoc: CMD returned default execute with actions; execute is implicit, the default must be one of the actions"
+    }
     if {$default ne "" && $default ni $actions && !($default eq "execute" && ![llength $actions])} {
         error "adhoc: CMD's default action \"$default\" is not one of its actions"
     }
@@ -305,12 +378,10 @@ proc ::tacky::xmpp::component::adhoc::NormalizeActions {stage} {
     if {![llength $raw]} {
         return [list {} "" {execute} execute]
     }
-    set xmlActions [lsearch -all -inline -not -exact $raw execute]
+    # CheckStage refused execute among the actions and as their default.
     set xmlDefault [DGet $stage default ""]
-    if {$xmlDefault eq "" && [llength $xmlActions]} { set xmlDefault [lindex $xmlActions 0] }
-    set validDefault [DGet $stage default $xmlDefault]
-    if {$validDefault eq ""} { set validDefault $xmlDefault }
-    return [list $xmlActions $xmlDefault $raw $validDefault]
+    if {$xmlDefault eq ""} { set xmlDefault [lindex $raw 0] }
+    return [list $raw $xmlDefault $raw $xmlDefault]
 }
 
 # The <command/> reply: node, sessionid and status always given; actions
@@ -363,7 +434,7 @@ proc ::tacky::xmpp::component::adhoc::Handler {H node} {
     set sessionid [xsearch $cmdNode -get @sessionid]
     set action [xsearch $cmdNode -get @action]
     if {$action eq ""} { set action execute }
-    if {$action ni $ACTIONS} { component::Fail bad-request -app [BadAction] }
+    if {$action ni $ACTIONS} { component::Fail bad-request -app [MalformedAction] }
 
     lassign [ParseForm $cmdNode] form values
 
@@ -384,12 +455,17 @@ proc ::tacky::xmpp::component::adhoc::Handler {H node} {
             set stage [{*}$cmd $H $req]
             if {![Exists $H]} return
             CheckStage $stage
+            Tombstone $H $sid $bare $cnode
             SendStage $H $node $sid $cnode canceled {} "" $stage
             return
         }
 
-        set max [component::Opt $H max_sessions]
-        if {[Count $H] >= $max} { component::Fail resource-constraint }
+        # One requester may not take every session (-max-sessions-per-jid),
+        # nor all of them together more than -max-sessions.
+        if {[Count $H] >= [component::Opt $H max_sessions]
+                || [CountOf $H $bare] >= [component::Opt $H max_sessions_per_jid]} {
+            component::Fail resource-constraint
+        }
 
         set req [dict create node $cnode sessionid "" action execute from $from \
             first 1 form $form values $values state ""]
@@ -406,15 +482,20 @@ proc ::tacky::xmpp::component::adhoc::Handler {H node} {
         } else {
             set xmlActions {}
             set xmlDefault ""
+            Tombstone $H $sid $bare $cnode
         }
         SendStage $H $node $sid $cnode $status $xmlActions $xmlDefault $stage
         return
     }
 
     # Continuing: the sessionid must name a live session of this requester
-    # on this node (README 3.4 / XEP-0050 4.4: else bad-request <bad-sessionid/>).
+    # on this node; one of theirs that ended is not-allowed <session-expired/>,
+    # anything else bad-request <bad-sessionid/> (XEP-0050 4.6).
     set sess [GetSession $H $sessionid]
     if {$sess eq "" || [DGet $sess node] ne $cnode || [DGet $sess requester] ne $bare} {
+        if {$sess eq "" && [Expired $H $sessionid $bare $cnode]} {
+            component::Fail not-allowed -app [SessionExpired]
+        }
         component::Fail bad-request -app [BadSessionid]
     }
     set cmd [DGet $sess cmd]

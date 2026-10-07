@@ -37,7 +37,7 @@ close's grace (`destroy` below).
         ?-port 5347? ?-server SERVER? ?-name "Human name"? ?-reconnect 1?
         ?-connect-timeout MS? ?-backoff {MS ..}? ?-ping-interval MS?
         ?-ack-timeout MS? ?-request-timeout 30000? ?-session-timeout 600000?
-        ?-max-sessions 1000?
+        ?-max-sessions 1000? ?-max-sessions-per-jid 10?
             -> H (tackycomponentN)
     tacky::xmpp::component connect H      dial; nothing while connecting or connected
     tacky::xmpp::component close H        polite close, no reconnect; `disconnected` follows
@@ -185,7 +185,8 @@ one key of a file's own dict). component.tcl's keys:
     session      the tacky::xmpp::session handle
     domain       D, as given
     server       the server's domain
-    opts         {name reconnect request_timeout session_timeout max_sessions backoff}
+    opts         {name reconnect request_timeout session_timeout max_sessions
+                  max_sessions_per_jid backoff}
     state        the module's state word (the last `state` event)
     ready        1 while the stream is ready
     ever_ready   1 once any dial of this connect has been ready
@@ -229,7 +230,8 @@ component.tcl provides, in `::tacky::xmpp::component::component` (called as
                                        (an error in it is logged at error)
     Cancel H ID                        cancel it (an unknown or fired ID is fine)
     Domain H -> D;  Server H -> the server's domain
-    Opt H KEY -> request_timeout | session_timeout | max_sessions | name | reconnect
+    Opt H KEY -> request_timeout | session_timeout | max_sessions |
+                 max_sessions_per_jid | name | reconnect | backoff
 
 Every timer of every file goes through After/Cancel, so `destroy` cancels
 them all: after `destroy`, `after info` holds nothing of this handle, and
@@ -334,12 +336,16 @@ CMD is called once per stage, `{*}CMD H REQ -> STAGE`:
   by the command's own registration and `-allow` (`{*}CMD H FROM NODE ->
   0|1`, FROM the prepared bare JID, default allows everyone; a denial
   answers `forbidden`). With a sessionid it must name a live session of the
-  same requester on the same node, else `bad-request` with the XEP-0050 4.4
-  `<bad-sessionid/>` application condition. An unknown node is
-  `item-not-found`. `action` (default `execute`) outside the five XEP-0050
-  actions, a first request with anything but `execute` or `cancel`, or a
-  continuation with an action the last stage did not list, each answer
-  `bad-request` with `<bad-action/>`. Within a session `execute` is the
+  same requester on the same node. One of that requester's on that node
+  that has ended (completed, canceled or timed out; remembered for
+  `-session-timeout` ms, at most `-max-sessions` of them) is `not-allowed`
+  with `<session-expired/>`; anything else is `bad-request` with
+  `<bad-sessionid/>` (XEP-0050 4.6). An unknown node is `item-not-found`.
+  `action` (default `execute`) outside the five XEP-0050 actions is
+  `bad-request` with `<malformed-action/>` (not understood); a first
+  request with anything but `execute` or `cancel`, or a continuation with
+  an action the last stage did not list, is `bad-request` with
+  `<bad-action/>` (not accepted now). Within a session `execute` is the
   last stage's default action (XEP-0050 3.4: `<actions execute=DEFAULT/>`
   names it), and CMD hears that action. An `-allow` that throws or answers
   no boolean denies, logged at warn, and the commands list still shows the
@@ -352,24 +358,27 @@ CMD is called once per stage, `{*}CMD H REQ -> STAGE`:
   the next REQ exactly as the previous STAGE set it (`""` on a fresh
   `execute`). A STAGE's `actions` while `executing`, if given, is drawn
   from `{next prev complete}` (never `execute`, never `cancel`: both are
-  implicit); left empty or out entirely, it is XEP-0050 3.4's single-stage
+  implicit; `execute` among the actions, or as the default of real
+  actions, is refused as a STAGE the wire cannot carry, below); left empty or out entirely, it is XEP-0050 3.4's single-stage
   command, `{execute}` with default `execute` for what the module checks
   the next action against, and no `<actions/>` element goes on the wire at
   all (the client half's own default, read back the same way). A session
   open past `-session-timeout` ms of silence calls CMD with `action
   cancel` and `timeout 1` in REQ so it can clean up, and sends nothing; a
-  fresh `execute` past `-max-sessions` live sessions is
-  `resource-constraint`.
+  fresh `execute` past `-max-sessions` live sessions in all, or past
+  `-max-sessions-per-jid` live sessions of the same requester (its
+  prepared bare JID, any resource), is `resource-constraint`.
 - The reply is `<command xmlns='http://jabber.org/protocol/commands'
   node=N sessionid=S status=..>` with `<actions execute=DEFAULT>` (only
   when STAGE named real actions), one `<note type=..>` per STAGE note, and
   STAGE's form through `::tacky::forms::offer` (never `serialize`, the
   client's submit writer). The session id is 16 random bytes, hex
-  (`tacky::crypto::random`), minted fresh for every reply that needs one.
+  (`tacky::crypto::random`), minted once per session (a fresh run) and
+  kept for every stage of it.
   Validating a submitted form against `forms::validate` is CMD's own
   choice, not the module's: a command may accept a partial form on `prev`.
-  A STAGE the wire cannot carry (an unknown status or action, a default it
-  does not list, a note type outside info/warn/error, a form that is not a
+  A STAGE the wire cannot carry (an unknown status or action, `execute`
+  among the actions or as their default, a default it does not list, a note type outside info/warn/error, a form that is not a
   form dict) is the host's bug: a Tcl error, so internal-server-error under
   the error rule, the reason only in a `log error` event. REQ's `from` is
   the requester's JID as it came (the full JID), the timeout's REQ included;

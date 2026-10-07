@@ -3,10 +3,12 @@
 # as test_component.tcl does: single-stage execute to completed, a
 # multi-stage command round-tripping state through next/prev/complete,
 # cancel always reaching CMD with its status forced to canceled, a bad
-# sessionid (unknown, or another requester's) and a bad action each with
-# their XEP-0050 app condition, forbidden from -allow, an unknown node,
+# sessionid (unknown, or another requester's), an ended session
+# (session-expired), a malformed and a bad action, each with their XEP-0050
+# app condition, a stage naming execute among its actions, forbidden from -allow, an unknown node,
 # -session-timeout calling CMD with action cancel and sending nothing,
-# -max-sessions, a reply's actions/notes/form, and destroy leaving no timer.
+# -max-sessions and -max-sessions-per-jid, a reply's actions/notes/form, and
+# destroy leaving no timer.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::xmpp::component
@@ -292,7 +294,7 @@ proc cancelAwareCmd {h req} {
     return [dict create status executing actions {next} default next state mid]
 }
 
-test adhoc-cancel-always-reaches-cmd-with-status-forced-to-canceled {cancel reaches CMD even though the last stage did not list it, and the reply is canceled no matter what CMD returns; the session is gone after} {*}$common -body {
+test adhoc-cancel-always-reaches-cmd-with-status-forced-to-canceled {cancel reaches CMD even though the last stage did not list it, and the reply is canceled no matter what CMD returns; the session is gone after (session-expired)} {*}$common -body {
     up
     set ::calls {}
     tacky::xmpp::component adhoc $::H command job -name Job -command cancelAwareCmd
@@ -304,7 +306,7 @@ test adhoc-cancel-always-reaches-cmd-with-status-forced-to-canceled {cancel reac
     peer send-xml [commandXml x3 job -sessionid $sid -action next]
     set r3 [got]
     list [lrange $r1 2 4] [lrange $r2 2 4] [llength $::calls] [condition $r3] [appcond $r3]
-} -result {{executing next next} {canceled {} {}} 2 {modify bad-request} bad-sessionid}
+} -result {{executing next next} {canceled {} {}} 2 {cancel not-allowed} session-expired}
 
 # -- a fresh cancel with no session is still answered, calling CMD once -------------
 
@@ -341,7 +343,7 @@ test adhoc-bad-sessionid-is-bad-request-with-the-app-condition {an unknown sessi
 
 # -- bad action: outside the enum, or not offered by the last stage -----------------
 
-test adhoc-bad-action-is-bad-request-with-the-app-condition {an action outside the five XEP-0050 actions, and one the last stage did not list, both answer bad-request with bad-action} {*}$common -body {
+test adhoc-bad-action-is-bad-request-with-the-app-condition {an action outside the five XEP-0050 actions answers bad-request with malformed-action (not understood), and one the last stage did not list answers bad-request with bad-action (not accepted now), XEP-0050 4.6} {*}$common -body {
     up
     reset
     tacky::xmpp::component adhoc $::H command p -name P -command scriptedCmd
@@ -354,7 +356,7 @@ test adhoc-bad-action-is-bad-request-with-the-app-condition {an action outside t
     peer send-xml [commandXml a3 p -sessionid $sid -action complete]
     set notoffered [got]
     list [condition $bogus] [appcond $bogus] [condition $notoffered] [appcond $notoffered]
-} -result {{modify bad-request} bad-action {modify bad-request} bad-action}
+} -result {{modify bad-request} malformed-action {modify bad-request} bad-action}
 
 test adhoc-execute-in-a-session-is-the-stages-default-action {within a session, execute is the action the last stage named as its default (XEP-0050 3.4), and CMD hears that action} {*}$common -body {
     up
@@ -386,6 +388,53 @@ test adhoc-a-stage-the-wire-cannot-carry-is-internal-server-error {a STAGE namin
     settle 50
     list $out [llength [lsearch -all -glob [logs error] *adhoc:*]] [dict get [tacky::xmpp::component status $::H] sessions]
 } -result {{{cancel internal-server-error} {cancel internal-server-error} {cancel internal-server-error}} 3 0}
+
+test adhoc-an-ended-session-is-not-allowed-with-session-expired {a sessionid that completed or was canceled answers not-allowed with session-expired (XEP-0050 4.6), CMD hearing nothing; an unknown one, or an ended one from another requester, is still bad-sessionid} {*}$common -body {
+    up
+    reset
+    tacky::xmpp::component adhoc $::H command e -name E -command scriptedCmd
+    pushStage {status executing actions {complete} default complete}
+    peer send-xml [commandXml k1 e -action execute]
+    set done [lindex [readReply] 1]
+    pushStage {status completed}
+    peer send-xml [commandXml k2 e -sessionid $done -action complete]
+    readReply
+    pushStage {status executing actions {complete} default complete}
+    peer send-xml [commandXml k3 e -action execute]
+    set gone [lindex [readReply] 1]
+    pushStage {status canceled}
+    peer send-xml [commandXml k4 e -sessionid $gone -action cancel]
+    readReply
+    set before [llength $::calls]
+    peer send-xml [commandXml k5 e -sessionid $done -action complete]
+    set a [got]
+    peer send-xml [commandXml k6 e -sessionid $gone -action next]
+    set b [got]
+    peer send-xml [commandXml k7 e -sessionid $done -action complete -from mallory@example.test]
+    set c [got]
+    peer send-xml [commandXml k8 e -sessionid feedface -action complete]
+    set d [got]
+    list [condition $a] [appcond $a] [condition $b] [appcond $b] [appcond $c] [appcond $d] \
+        [expr {[llength $::calls] - $before}]
+} -result {{cancel not-allowed} session-expired {cancel not-allowed} session-expired bad-sessionid bad-sessionid 0}
+
+test adhoc-a-stage-naming-execute-among-its-actions-is-refused {a STAGE with execute among its actions, or execute as the default of real actions, is the host's bug: internal-server-error, a log error saying execute is implicit, and no session is opened} {*}$common -body {
+    up
+    reset
+    tacky::xmpp::component adhoc $::H command ex -name Ex -command scriptedCmd
+    set out {}
+    foreach stage {
+        {status executing actions {execute next} default next}
+        {status executing actions {next} default execute}
+    } {
+        pushStage $stage
+        peer send-xml [commandXml x[llength $out] ex -action execute]
+        lappend out [condition [got]]
+    }
+    settle 50
+    list $out [llength [lsearch -all -glob [logs error] "*execute*implicit*"]] \
+        [dict get [tacky::xmpp::component status $::H] sessions]
+} -result {{{cancel internal-server-error} {cancel internal-server-error}} 2 0}
 
 # -- forbidden: -allow denies, and an unknown node is item-not-found ----------------
 
@@ -431,21 +480,22 @@ test adhoc-registering-a-command-again-replaces-its-features {a command register
 
 # -- session timeout: CMD gets cancel/timeout 1, nothing is sent --------------------
 
-test adhoc-session-timeout-calls-cmd-with-cancel-and-sends-nothing {a session idle past -session-timeout calls CMD with action cancel and timeout 1 in REQ (from the requester's JID as it came), nothing goes on the wire, and the sessionid is gone after} {*}$common -body {
+test adhoc-session-timeout-calls-cmd-with-cancel-and-sends-nothing {a session idle past -session-timeout calls CMD with action cancel and timeout 1 in REQ (from the requester's JID as it came), nothing goes on the wire, and the sessionid is gone after (session-expired)} {*}$common -body {
     up -session-timeout 150
     reset
     tacky::xmpp::component adhoc $::H command slow -name Slow -command scriptedCmd
     pushStage {status executing actions {complete} default complete state waiting}
     peer send-xml [commandXml t1 slow -action execute -from u@example.test/desk]
     set sid [lindex [readReply] 1]
-    settle 400
+    set end [expr {[clock milliseconds] + 2000}]
+    while {[llength $::calls] < 2 && [clock milliseconds] < $end} { settle 10 }
     set req [lindex $::calls end]
     pushStage {status completed}
     peer send-xml [commandXml t2 slow -sessionid $sid -action complete -from u@example.test/desk]
     set after [got 300]
     list [dict get $req action] [dict get $req timeout] [dict get $req state] \
-        [llength $::calls] [condition $after] [dict get $req from]
-} -result {cancel 1 waiting 2 {modify bad-request} u@example.test/desk}
+        [llength $::calls] [condition $after] [appcond $after] [dict get $req from]
+} -result {cancel 1 waiting 2 {cancel not-allowed} session-expired u@example.test/desk}
 
 # -- max-sessions: resource-constraint, then room again once one finishes ----------
 
@@ -466,6 +516,26 @@ test adhoc-max-sessions-refuses-a-new-one-with-resource-constraint {a second fre
     set again [readReply]
     list [condition $full] [lrange $again 2 2]
 } -result {{wait resource-constraint} executing}
+
+test adhoc-max-sessions-per-jid-limits-one-requester {past -max-sessions-per-jid live sessions of one bare JID (any resource) a fresh execute of that JID is resource-constraint, while another requester still gets one} {*}$common -body {
+    up -max-sessions-per-jid 2
+    reset
+    tacky::xmpp::component adhoc $::H command one -name One -command scriptedCmd
+    set out {}
+    foreach {id from} {q1 mallory@example.test/a q2 mallory@example.test/b q3 Mallory@example.test/c q4 alice@example.test} {
+        pushStage {status executing actions {complete} default complete}
+        peer send-xml [commandXml $id one -action execute -from $from]
+        set r [got]
+        set st [condition $r]
+        if {$st eq ""} { set st [attr [xsearch $r command -ns $::NS_COMMANDS -get node] status] }
+        lappend out $st
+    }
+    list $out [dict get [tacky::xmpp::component status $::H] sessions]
+} -result {{executing executing {wait resource-constraint} executing} 3}
+
+test adhoc-max-sessions-per-jid-must-be-a-positive-integer {new refuses a -max-sessions-per-jid that is not a positive integer} -body {
+    list [catch {tacky::xmpp::component new -domain c.x -secret s -host h -command c -max-sessions-per-jid 0} e] $e
+} -result {1 {-max-sessions-per-jid must be >= 1}}
 
 # -- the reply's actions, notes and form ---------------------------------------------
 
