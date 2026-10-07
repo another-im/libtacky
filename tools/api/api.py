@@ -5,6 +5,7 @@ the files generated from it (ROBOTS.md).
     python3 tools/api/api.py check
     python3 tools/api/api.py gen [--ts FILE] [--swift FILE]
     python3 tools/api/api.py format
+    python3 tools/api/api.py handbook [FILE]
 
 check (`make check-api`) fails, with one line per finding, when:
 
@@ -17,17 +18,21 @@ check (`make check-api`) fails, with one line per finding, when:
              from the schema, or names a method or event the schema lacks
   events     a Tcl `emit` of a literal event the schema lacks, or a schema
              event no Tcl emits that is not marked `dynamic` or `dead`
-  generated  a file generated here is not what the schema generates now
+  generated  lib/wire/methods.tcl is not what the schema generates now
 
-gen (`make gen-api`) writes this repository's generated files,
-lib/wire/methods.tcl (tcl.py) and HANDBOOK.md (docs.py), and with --ts
-or --swift the bindings in that language (bindings.py) at the path given, for
-a program embedding libtacky to keep its own copy.
+gen (`make gen-api`) writes this repository's one tracked generated file,
+lib/wire/methods.tcl (tcl.py), and with --ts or --swift the bindings in that
+language (bindings.py) at the path given, for a program embedding libtacky
+to keep its own copy.
 
 format rewrites the schema in its canonical form: modules, methods, events,
 types and their fields sorted by name, two-space indent, and each argument
 and field on one line, so a new method is a few lines in one place and a diff
 reads as one.
+
+handbook (`make handbook`) writes the handbook (docs.py) to FILE, default
+dist/HANDBOOK.md under the repository root: a build output, not tracked in
+git, created fresh (its directory too) each time.
 """
 import json
 import os
@@ -514,23 +519,23 @@ def check(schema):
 # -- the generated files --------------------------------------------------------
 
 def outputs(schema):
-    """-> {absolute path: text} for every file generated in this repository."""
-    import docs
-    return {os.path.join(ROOT, gen.OUT): gen.generate(schema) for gen in (tcl, docs)}
+    """-> {absolute path: text} for every file generated in this repository
+    (the handbook is a build output, not one of these; see `handbook`)."""
+    return {os.path.join(ROOT, tcl.OUT): tcl.generate(schema)}
 
 
-def write(path, text):
+def write(path, text, label='gen-api'):
     old = None
     if os.path.exists(path):
         with open(path, encoding='utf-8') as f:
             old = f.read()
     if old == text:
-        print('gen-api: %s is up to date' % os.path.relpath(path))
+        print('%s: %s is up to date' % (label, os.path.relpath(path)))
         return
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, 'w', encoding='utf-8') as f:
         f.write(text)
-    print('gen-api: wrote %s' % os.path.relpath(path))
+    print('%s: wrote %s' % (label, os.path.relpath(path)))
 
 
 def main(argv):
@@ -538,7 +543,9 @@ def main(argv):
     # is that module too rather than a second copy.
     sys.modules.setdefault('api', sys.modules[__name__])
     cmd, rest = (argv[0], argv[1:]) if argv else ('', [])
-    if cmd not in ('check', 'gen', 'format') or (cmd != 'gen' and rest):
+    if (cmd not in ('check', 'gen', 'format', 'handbook')
+            or (cmd in ('check', 'format') and rest)
+            or (cmd == 'handbook' and len(rest) > 1)):
         print(__doc__, file=sys.stderr)
         return 2
     schema = load()
@@ -549,6 +556,16 @@ def main(argv):
         for e in errs:
             print('schema: ' + e, file=sys.stderr)
         return 1 if errs else 0
+    if cmd == 'handbook':
+        errs = validate(schema)
+        if errs:
+            for e in errs:
+                print('handbook: schema: ' + e, file=sys.stderr)
+            return 1
+        import docs
+        path = rest[0] if rest else os.path.join(ROOT, docs.OUT)
+        write(path, docs.generate(schema), 'handbook')
+        return 0
     if cmd == 'check':
         findings = check(schema)
         total = 0

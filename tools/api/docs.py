@@ -1,4 +1,7 @@
-"""HANDBOOK.md, from schema/tacky.schema.json and the prose under docs/.
+"""The handbook, from schema/tacky.schema.json and the prose under docs/.
+
+A build output, not tracked in git: `make handbook` (`tools/api/api.py
+handbook`) writes it to dist/HANDBOOK.md by default.
 
 In order: a contents list; "Using the backend" (docs/using.md); the
 "Reference", one section per module with its methods and events as
@@ -16,7 +19,7 @@ import re
 
 import api as S
 
-OUT = 'HANDBOOK.md'
+OUT = 'dist/HANDBOOK.md'
 
 FRAGMENTS = os.path.join(S.ROOT, 'docs')
 
@@ -177,7 +180,7 @@ def generate(schema):
 
     w('# The libtacky handbook')
     w('')
-    w('Generated from `schema/tacky.schema.json` and `docs/` by `make gen-api`. Do not edit.')
+    w('Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.')
     w('')
     w('libtacky is a headless XMPP client: a host drives it with requests and gets back '
       'replies and events. Schema version %s: %d modules, %d methods, %d events, %d types.'

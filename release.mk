@@ -14,15 +14,16 @@
 #                        the media library the archive's binding opens
 #                        beside the executable; a datachannel build's
 #                        binding (_build/ext/tackymedia, with
-#                        libtackymedia) is not in it
+#                        libtackymedia) is not in it; HANDBOOK.md beside
+#                        LICENSE
 #   tackyd-json-<ver>-linux-x86_64      the daemon, one static executable
 #   libtacky-<ver>-wasm.tar.gz          the backend for the browser, as
 #                        platforms/wasm.mk builds it (dist/wasm): lib/ (Tcl,
 #                        our packages with the sqlite3 package *without* the
 #                        codec, the ratchet, libcrypto, the release Rust core
 #                        with its browser stream, panic=abort), include/, fs/
-#                        (the preloaded tree) and VERSION -- the same
-#                        directory anotherim-js's worker links
+#                        (the preloaded tree), VERSION and HANDBOOK.md -- the
+#                        same directory anotherim-js's worker links
 #   SHA256SUMS                          of the three
 #
 # `dist` stays what it has always been, the archive alone (dist/libtacky.a,
@@ -49,7 +50,7 @@ wasm-core:
 	$(MAKE) -f $(TACKY_DIR)/platforms/wasm.mk TACKY_DIR=$(TACKY_DIR) $(abspath dist/wasm)/lib/libtacky_core.a
 
 ## release: the release archives and their SHA256SUMS in dist/release/
-release: dist/lib$(LIB_NAME).a dist/tackyd-json
+release: dist/lib$(LIB_NAME).a dist/tackyd-json handbook
 	$(MAKE) -f $(TACKY_DIR)/platforms/wasm.mk TACKY_DIR=$(TACKY_DIR) WASM_OUT=$(RELEASE_WASM) WASM_PROFILE=release wasm
 	rm -rf $(RELEASE_STAGE) $(RELEASE_DIR)
 	mkdir -p $(RELEASE_DIR)
@@ -58,11 +59,11 @@ release: dist/lib$(LIB_NAME).a dist/tackyd-json
 	 mkdir -p $$d/lib $$d/include; \
 	 cp dist/lib$(LIB_NAME).a $$d/lib/; cp $(RELEASE_HEADERS) $$d/include/; \
 	 if [ -f $(WEBRTC_SO) ]; then cp $(WEBRTC_SO) $$d/lib/; fi; \
-	 cp LICENSE $$d/; \
+	 cp LICENSE dist/HANDBOOK.md $$d/; \
 	 tar -C $(RELEASE_STAGE) --sort=name --owner=0 --group=0 --numeric-owner -czf $(RELEASE_DIR)/$$n.tar.gz $$n; \
 	 cp dist/tackyd-json $(RELEASE_DIR)/tackyd-json-$$v-linux-x86_64; \
 	 n=libtacky-$$v-wasm; d=$(RELEASE_STAGE)/$$n; \
-	 mkdir -p $$d; cp -R $(RELEASE_WASM)/. $$d/; cp LICENSE $$d/; \
+	 mkdir -p $$d; cp -R $(RELEASE_WASM)/. $$d/; cp LICENSE dist/HANDBOOK.md $$d/; \
 	 tar -C $(RELEASE_STAGE) --sort=name --owner=0 --group=0 --numeric-owner -czf $(RELEASE_DIR)/$$n.tar.gz $$n
 	cd $(RELEASE_DIR) && sha256sum * > SHA256SUMS
 	@echo "$(RELEASE_DIR):"; ls -l $(RELEASE_DIR); cat $(RELEASE_DIR)/SHA256SUMS

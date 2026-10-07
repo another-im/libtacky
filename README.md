@@ -46,10 +46,11 @@ breaking changes may still be made before 1.0.0 proper. Licence GPL-3.0 (`LICENS
 *code*: lines of code, without blank lines, comments and generated files; the total counts the components alone, by language in its second column, and leaves the *everything else* row out. *tests*: the lines of test code that exercise the component (tools/stats.py's `COMPONENTS` and `TEST_RULES` say which go where). The total and the summary count the library alone, its Tcl, C, C++ and Rust and their tests; the *everything else* row is shown but not counted. *coverage*: Tcl the procedures of lib/ some suite called, Rust and C the lines run, from the `make coverage-all` run on 2026-10-07 at commit `fc66bd3a`.
 <!-- /stats:architecture -->
 
-The handbook of the API a host speaks: [HANDBOOK.md](HANDBOOK.md) (how to
-run the backend, every module's signatures, the guides). The architecture in brief and the rules for AI
-agents working here: [ROBOTS.md](ROBOTS.md). The handbook's prose is under
-`docs/`.
+The handbook of the API a host speaks (how to run the backend, every
+module's signatures, the guides) is generated, not tracked: `make handbook`
+writes it to `dist/HANDBOOK.md`. The architecture in brief and the rules for
+AI agents working here: [ROBOTS.md](ROBOTS.md). The handbook's prose is
+under `docs/`.
 
 ## Supported features
 
@@ -332,7 +333,7 @@ them). `HOST=1` runs a target on the host anyway.
 | `make docker-windows` | from the host: `dist/libtacky-win.a` (MinGW-w64) and `dist/libtackymedia_webrtc-win.dll` in the Windows image (`docker/windows.Dockerfile`) |
 | `make webrtc-android`, `make webrtc-macos` | the webrtc library for Android arm64 (with libwebrtc's `webrtc.jar`) and for macOS, into `dist/`: in an image with the NDK, on a Mac |
 | `make gen-api`, `make check-api` | regenerate / check everything generated from the schema |
-| `make docs` | `HANDBOOK.md` (the handbook: how to run the backend, every module's signatures, the guides), the README's generated sections and the Rust API docs (rustdoc, not committed) |
+| `make docs` | `dist/HANDBOOK.md` (the handbook: how to run the backend, every module's signatures, the guides), the README's generated sections and the Rust API docs (rustdoc, not committed) |
 | `make help` | every target, and where each one runs |
 
 A host links `embed/tacky.h`:

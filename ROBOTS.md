@@ -3,7 +3,9 @@
 The architecture first, then where things are, the rules (not optional),
 how a XEP is added, the decisions behind the current shape and the work in
 flight, how to work here efficiently, the open findings of the audits and
-probes, and the details the human docs leave out. The handbook of the API a host speaks is [HANDBOOK.md](HANDBOOK.md).
+probes, and the details the human docs leave out. The handbook of the API a
+host speaks is generated, not tracked: `make handbook` writes it to
+`dist/HANDBOOK.md`.
 Dates are when a decision was made; check `git log` for what landed since.
 
 ## Architecture
@@ -109,8 +111,9 @@ failures for the host for 7 days.
   hosts it on stdin/stdout, and `tclimage.tcl`, which zips `lib/` into the
   archive.
 - `schema/tacky.schema.json`: the wire contract. `tools/api/`: its checker and
-  generators; `HANDBOOK.md` (the signatures from the schema, the prose from
-  `docs/`) comes from it.
+  generators; the handbook (the signatures from the schema, the prose from
+  `docs/`) comes from it, written by `make handbook` to `dist/HANDBOOK.md`,
+  not tracked.
 - `tests/taco/`: the Tcl suites (`mock_conn.tcl`, `fakepeer.tcl` and
   `xmlpeer.tcl` are the peers). The Rust tests are in each crate's
   `tests/`.
@@ -128,8 +131,8 @@ failures for the host for 7 days.
    commit the regenerated files.
    `make check-api` must pass. Every method is `snake_case` (the older camelCase
    ones were renamed before the API froze, and check-api refuses a new one),
-   events `<PascalCase>`, types `PascalCase`. Generated files (`HANDBOOK.md`,
-   `lib/wire/methods.tcl`, `tacky_ffi.h`) are never edited by hand.
+   events `<PascalCase>`, types `PascalCase`. Generated files (`lib/wire/methods.tcl`,
+   `tacky_ffi.h`, the handbook at `dist/HANDBOOK.md`) are never edited by hand.
 4. **Every fix gets a test that fails without it.** Tests are named as
    sentences, in the style of the suite beside them.
 5. **Commits.** Small, one per change. The message is one descriptive
@@ -235,8 +238,8 @@ local patch under `tacky-media/patches/`, with no upstream PR (the
 user's ruling). Re-check it when the submodule pin moves.
 
 **Tools and docs (2026-10-07).** `tools/` is the minimum in use:
-`api/api.py` (check, gen, format) with `tcl.py` (the Tcl reader and
-`methods.tcl`), `docs.py` (HANDBOOK.md) and `bindings.py` (TS, Swift);
+`api/api.py` (check, gen, format, handbook) with `tcl.py` (the Tcl reader
+and `methods.tcl`), `docs.py` (the handbook) and `bindings.py` (TS, Swift);
 `stats.py` (the README's tables, REPORT.md); `doap.py`; `cov-union.py`;
 `check-core-header.py`. There are no tests of the tools: check-api and the
 `--check` modes are the guard. `docs/` is for people: short sections,
