@@ -9,6 +9,9 @@
 #   forms.tcl   `::tacky::forms::*`: XEP-0004 data forms over node dicts
 #   bob.tcl     `::tacky::bob::*`: XEP-0231 bits of binary, the cid, its check,
 #               the <data/> node and a store of what an entity serves
+#   fail.tcl    `::tacky::xmpp::fail`: the failure rule of an iq handler,
+#               which the client's and the component's routers both answer
+#               as that stanza error, and `::tacky::xmpp::stanza_error`
 #
 # Until 2026-10-07 jid.tcl and node.tcl were the packages `jid` and
 # `xmppnode`; the commands are the same. xsearch.tcl and forms.tcl (named
@@ -22,3 +25,4 @@ source [file join [file dirname [info script]] node.tcl]
 source [file join [file dirname [info script]] xsearch.tcl]
 source [file join [file dirname [info script]] forms.tcl]
 source [file join [file dirname [info script]] bob.tcl]
+source [file join [file dirname [info script]] fail.tcl]

@@ -8,28 +8,69 @@ component`): the dial, the SHA-1 handshake, the namespace swap, reconnects,
 backoff and the keepalive are the session's. This package adds what a
 component does on top: the default `from`, the iq router (requests with
 their answers and timeouts, handlers by type and namespace), the addressing
-rule, and the XEP-0030 and XEP-0050 responders. Nothing here is in the wire
-schema; this file is its contract. It needs `tacky::xmpp::session`, `tacky::xmpp`
-and `tackycrypto` (through the session), and nothing of the client
-(`tacky::xmpp::client`), tacky/storage, tacky/keyring or snit.
+rule, and the entity on which the XEP modules shared with the client
+(tacky/xmpp/modules/: XEP-0030, XEP-0050 and the rest the parts load) run.
+Nothing here is in the wire schema; this file is its contract. It needs
+`tacky::xmpp::session`, `tacky::xmpp`, `tackycrypto` (through the session)
+and snit (the entity and the modules are snit types), and nothing of the
+client package (`tacky::xmpp::client`), tacky/storage or tacky/keyring: the
+module files it loads are sourced one by one.
 
 ## Files
 
 | file | holds |
 |---|---|
-| component.tcl | the public ensemble; a handle over one `tacky::xmpp::session`; lifecycle and events; `send` with the default `from`; the iq router (ids, pending answers with timeouts, handlers by type and namespace, service-unavailable for the rest); the addressing check; the timers of every file (After/Cancel) |
+| component.tcl | the public ensemble; a handle over one `tacky::xmpp::session`; lifecycle and events; `send` with the default `from`; the iq router (ids, pending answers with timeouts, handlers by type and namespace, service-unavailable for the rest); the addressing check; the timers of every file (After/Cancel); the parts' hooks |
+| entity.tcl | the entity: one snit object per handle, the `-client` of the shared modules (below) |
 | disco.tcl | the XEP-0030 responder: identities, features, XEP-0128 forms and items per node for the component's own JID; the entity callback for sub-JIDs |
 | adhoc.tcl | the XEP-0050 responder: commands by node, sessions, stages, actions, cancel, timeouts, the commands list under disco#items |
 | ../pkgIndex.tcl | `package ifneeded tacky::xmpp::component 0.1`, pointing in here (pkgUnknown looks only one level below tacky/) |
 
-component.tcl sources disco.tcl and adhoc.tcl when they are there, after
-its own procs are defined. Each file is one `namespace eval
+component.tcl sources entity.tcl, then disco.tcl, bob.tcl and adhoc.tcl
+(the *parts*) when they are there, in that order, after its own procs are
+defined. Each file is one `namespace eval
 ::tacky::xmpp::component::<file>` of procs taking the handle `H` first, each opened
 with `namespace path ::tacky::xmpp::component`, so `Get`, `Set`, `component::Route`
 and the rest resolve from any of them. No file keeps state outside
 `::tacky::xmpp::component::State(H)`, except component.tcl's
 `Retired` array: the sessions of destroyed handles still in their polite
-close's grace (`destroy` below).
+close's grace (`destroy` below), and the entity, a snit object named
+`::tacky::xmpp::component::entity::H`, with its modules.
+
+## The entity
+
+Each handle has one entity, the object a module of tacky/xmpp/modules/ is
+handed as `-client`. The client's `taco_client` (modules/client.tcl) is the
+other kind of entity; a module that calls only what both have is *shared*:
+the same file serves an account's client and a component. The interface
+(entity.tcl's header has it in full):
+
+    $E kind                                   -> component (a client: client)
+    $E cget -jid                              -> D (a client: its full JID)
+    $E write NODE                             = send: `from` defaulted, no spoofing
+    $E iq request -type get|set -to J -payload P ?-command CB? ?-timeout MS? ?-id ID?
+                                              CB gets the answer stanza; a
+                                              timeout or the stream's end is
+                                              <remote-server-timeout/> from J
+    $E iq handler get|set NS CMD | iq unhandler get|set NS
+                                              {*}CMD STANZA, through the router
+                                              (addressing check, the error rule)
+    $E iq respond -for STANZA ?-type result|error? ?-payload P?
+    $E bus subscribe|unsubscribe|publish ..   <Ready>, <Disconnect>, <Message> N,
+                                              <Presence> N (a stanza no host
+                                              `handle` took), MODULE:EVENT
+    $E emit MODULE EVENT ?-key value ..?      the host event {type module module M
+                                              event E key value ..}
+    $E after MS SCRIPT -> TOKEN | cancel TOKEN    timers destroy cancels
+    $E log LEVEL TEXT                         a `log` event
+    $E MODULE ...                             a module loaded on the entity
+
+A module that needs more (the store, MUC, OMEMO, settings) is client-only
+and no part loads it. A shared module's file uses snit, `j`, `xsearch`,
+`jid`, `::tacky::forms`, `::tacky::bob`, `::tacky::xmpp::fail`,
+`::tacky::xmpp::stanza_error`, the bus type and `tackymethod` (entity.tcl
+defines a plain one when the client is not loaded), and logs and emits
+through the entity, never through the client's `jlog` or `tacky emit`.
 
 ## Public commands
 
@@ -144,14 +185,15 @@ row is fatal. Under `-reconnect 0` a conflict is fatal at once.
 
 ## The error rule
 
-A handler (the host's, disco.tcl's or adhoc.tcl's) refuses a request by
-raising `tacky::xmpp::component fail CONDITION ?-type T? ?-text TEXT? ?-app NODE?`,
-which is
+A handler (the host's, a part's or a module's) refuses a request by
+raising `tacky::xmpp::component fail CONDITION ?-type T? ?-text TEXT? ?-app NODE?`
+or `::tacky::xmpp::fail` with the same arguments (tacky/xmpp/fail.tcl, the
+rule the client's iq.tcl follows too), which is
 
-    return -code error -errorcode [list TACKY COMPONENT FAIL $cond $type $text $app] ...
+    return -code error -errorcode [list TACKY XMPP FAIL $cond $type $text $app] ...
 
-(type "" means the condition's default). The dispatcher answers the request
-with that iq error. Any other Tcl error in a handler answers
+(TACKY COMPONENT FAIL, its name before 2026-10-07, is still read). The
+dispatcher answers the request with that iq error. Any other Tcl error in a handler answers
 internal-server-error, emits `{type log level error text ...}` with the
 message and the handler named, and never puts the message on the wire. A
 handler that already answered (reply or error) before raising is not
@@ -202,6 +244,7 @@ one key of a file's own dict). component.tcl's keys:
     tseq         the last timer number
     events deliver                      the event queue and its after id
     current      {key answered} of the request being dispatched
+    entity       the entity's command (entity.tcl)
 
 and the files' own:
 
@@ -232,25 +275,43 @@ component.tcl provides, in `::tacky::xmpp::component::component` (called as
     Domain H -> D;  Server H -> the server's domain
     Opt H KEY -> request_timeout | session_timeout | max_sessions |
                  max_sessions_per_jid | defer_timeout | name | reconnect | backoff
+    Entity H -> E                      the handle's entity
+    LoadModule H NAME ?-opt value ..? -> the module's command
+                                       the module taco_NAME on the entity,
+                                       made once with -client E and the
+                                       options (tacky/xmpp/modules/NAME.tcl
+                                       sourced when taco_NAME is not defined
+                                       yet); a second call returns it as it is
+    Publish H EVENT ?ARG ..?           an event on the entity's bus
+    Request H NODE CB MS -> id         send an iq get/set that has its `to`
+                                       and `id` and call {*}CB RESULT with its
+                                       answer (as `request`); MS 0 waits for ever
+    Respond H REQUEST result|error PAYLOAD
+                                       an answer whose payload is the node
+                                       given (for an error, the <error/>)
 
 Every timer of every file goes through After/Cancel, so `destroy` cancels
 them all: after `destroy`, `after info` holds nothing of this handle, and
 nothing of this package once a retired session's grace is over (above).
 
-What component.tcl calls on the other files, each only when the proc
-exists:
+What component.tcl calls on the parts (PART one of disco, bob, adhoc, in
+that order), each only when the proc exists:
 
-    disco::Cmd H ARGS                  `tacky::xmpp::component disco H ...`
-    adhoc::Cmd H ARGS                  `tacky::xmpp::component adhoc H ...`
-    disco::Destroy H, adhoc::Destroy H at `destroy`, before State(H) goes,
-                                       each only when it exists (today only
-                                       adhoc.tcl has one, and it does nothing)
-                                       (their sessions die; their timers are
-                                       cancelled by component.tcl anyway)
+    PART::New H                        at `new`, once the entity exists: the
+                                       part loads its modules
+                                       (`component::LoadModule H NAME ..`)
+                                       and sets up what it needs; an error
+                                       fails `new` and takes the handle
+    PART::Cmd H ARGS                   `tacky::xmpp::component PART H ...`
+    PART::Destroy H                    at `destroy`, the last part first,
+                                       before the entity (its modules, the
+                                       last loaded first, then its timers)
+                                       and State(H) go
+    disco::EnsureRoutes H              at `new`, after the parts' New
     adhoc::Count H -> live sessions    for `status`'s `sessions`
 
-The ensemble's `disco` and `adhoc` subcommands exist only when those files
-are loaded.
+The ensemble's subcommand of a part exists only when that part is loaded
+and has a Cmd.
 
 What adhoc.tcl calls on disco.tcl, to put its commands node and each
 command's own node on disco without disco.tcl knowing what a command is:

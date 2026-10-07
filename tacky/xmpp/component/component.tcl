@@ -14,6 +14,14 @@
 # destroy leaves none of the handle behind (a stream that is up is closed
 # politely, its session kept for the close's grace).
 #
+# Each handle has an entity (entity.tcl): the object the shared XEP modules
+# of tacky/xmpp/modules/ take as `-client`, so a module file serves a client
+# and a component alike. The parts beside this file (disco.tcl, bob.tcl,
+# adhoc.tcl, whichever exist) load the modules they wire into the entity from
+# their `New H` and give the ensemble its subcommand from their `Cmd H ..`
+# (README.md: Calls across files). An iq handler, the host's or a module's,
+# fails by the one rule of tacky/xmpp/fail.tcl.
+#
 # Events and request callbacks are queued and delivered from the event loop,
 # never from inside the call that caused them, as the session's are.
 
@@ -182,11 +190,27 @@ proc ::tacky::xmpp::component::api::New {args} {
             defer_timeout [dict get $o -defer-timeout] backoff $backoff] \
         state disconnected ready 0 ever_ready 0 fatal 0 conflicts 0 redial "" redial_at "" \
         pending {} routes {} handlers {} timers {} tseq 0 \
-        events {} deliver "" current {}]
-    # Every entity answers disco#info (XEP-0030), so the responder's routes
-    # are there from the start, before any disco call of the host's.
-    if {[info commands ::tacky::xmpp::component::disco::EnsureRoutes] ne ""} {
-        ::tacky::xmpp::component::disco::EnsureRoutes $H
+        events {} deliver "" current {} entity ""]
+    # The entity, then each part's modules on it, in the parts' order (a
+    # part's modules may use an earlier part's). A part that fails takes the
+    # handle with it: the host gets the error and no half-made component.
+    if {[catch {
+        Set $H entity \
+            [::tacky::xmpp::component::entity::Entity ::tacky::xmpp::component::entity::$H \
+                -handle $H -jid $domain]
+        foreach part $::tacky::xmpp::component::Parts {
+            if {[info commands ::tacky::xmpp::component::${part}::New] ne ""} {
+                ::tacky::xmpp::component::${part}::New $H
+            }
+        }
+        # Every entity answers disco#info (XEP-0030), so the responder's routes
+        # are there from the start, before any disco call of the host's.
+        if {[info commands ::tacky::xmpp::component::disco::EnsureRoutes] ne ""} {
+            ::tacky::xmpp::component::disco::EnsureRoutes $H
+        }
+    } err opts]} {
+        catch {Destroy $H}
+        return -options [dict replace $opts -level 1] $err
     }
     return $H
 }
@@ -211,10 +235,12 @@ proc ::tacky::xmpp::component::api::Connect {H} {
 proc ::tacky::xmpp::component::api::Close {H} {
     Check $H
     set was [Get $H state]
+    set wasReady [Get $H ready]
     component::CancelRedial $H
     tacky::xmpp::session::close [Get $H session]
     Set $H ready 0
     component::FailPending $H "closed by the host"
+    if {$wasReady} { component::Publish $H <Disconnect> }
     if {$was ne "disconnected"} {
         component::Emit $H [dict create type disconnected reason "closed by the host" condition ""]
         Set $H state disconnected
@@ -226,10 +252,17 @@ proc ::tacky::xmpp::component::api::Close {H} {
 proc ::tacky::xmpp::component::api::Destroy {H} {
     variable ::tacky::xmpp::component::State
     Check $H
-    foreach f {disco adhoc} {
+    # The parts' own state first (the last part first), then the entity: its
+    # modules, the last loaded first, and its timers; then the handle.
+    foreach f [lreverse $::tacky::xmpp::component::Parts] {
         if {[info commands ::tacky::xmpp::component::${f}::Destroy] ne ""} {
             catch {::tacky::xmpp::component::${f}::Destroy $H}
         }
+    }
+    set E [Get $H entity]
+    if {$E ne ""} {
+        catch {$E destroy}
+        Set $H entity ""
     }
     # A stream that is up ends politely, its footer written; the session
     # is kept for the session's own grace for that close, then destroyed.
@@ -304,11 +337,7 @@ proc ::tacky::xmpp::component::api::Request {H node args} {
         dict set node attrs id $id
     }
     if {[dict exists [Get $H pending] $id]} { Arg "request: id \"$id\" is already pending" }
-    component::Send $H $node
-    set server [expr {$want eq [jid compared [Get $H server]]}]
-    set timer [component::After $H $ms [list ::tacky::xmpp::component::component::Timeout $H $id $ms]]
-    Dset $H pending $id [dict create to $want server $server cmd $cb timer $timer]
-    return $id
+    tailcall component::Request $H $node $cb $ms
 }
 
 proc ::tacky::xmpp::component::api::Reply {H request {payload ""}} {
@@ -364,14 +393,10 @@ proc ::tacky::xmpp::component::api::Fail {condition args} {
     tailcall ::tacky::xmpp::component::component::Fail $condition {*}$args
 }
 
-proc ::tacky::xmpp::component::api::Disco {H args} {
+# `tacky::xmpp::component PART H ..`: the part's Cmd.
+proc ::tacky::xmpp::component::api::Part {part H args} {
     Check $H
-    tailcall ::tacky::xmpp::component::disco::Cmd $H {*}$args
-}
-
-proc ::tacky::xmpp::component::api::Adhoc {H args} {
-    Check $H
-    tailcall ::tacky::xmpp::component::adhoc::Cmd $H {*}$args
+    tailcall ::tacky::xmpp::component::${part}::Cmd $H {*}$args
 }
 
 # -- the cross-file calls (README: Calls across files) ------------------------------
@@ -389,6 +414,37 @@ proc ::tacky::xmpp::component::component::Bare {j} {
 
 proc ::tacky::xmpp::component::component::Log {H level text} {
     Emit $H [dict create type log level $level text $text]
+}
+
+# The handle's entity (entity.tcl): the `-client` of its modules.
+proc ::tacky::xmpp::component::component::Entity {H} { return [Get $H entity] }
+
+# The module NAME of tacky/xmpp/modules/ on the handle's entity, made with
+# -client the entity and OPTS the first time (a part's New calls this);
+# returns the module's command.
+proc ::tacky::xmpp::component::component::LoadModule {H name args} {
+    tailcall [Get $H entity] load $name {*}$args
+}
+
+# A bus event of the entity's (<Ready>, <Disconnect>, <Message>, <Presence>).
+proc ::tacky::xmpp::component::component::Publish {H event args} {
+    set E [Get $H entity]
+    if {$E ne ""} { $E Publish $event {*}$args }
+}
+
+# Send the iq get or set NODE, which has its `to` and `id`, and call {*}CB
+# RESULT with its answer (README: request); MS 0 waits for ever.
+proc ::tacky::xmpp::component::component::Request {H node cb ms} {
+    set id [Attr $node id]
+    set want [jid compared [Attr $node to]]
+    Send $H $node
+    set server [expr {$want eq [jid compared [Get $H server]]}]
+    set timer ""
+    if {$ms > 0} {
+        set timer [After $H $ms [list ::tacky::xmpp::component::component::Timeout $H $id $ms]]
+    }
+    Dset $H pending $id [dict create to $want server $server cmd $cb timer $timer]
+    return $id
 }
 
 proc ::tacky::xmpp::component::component::Route {H kind type ns cmd} {
@@ -535,6 +591,7 @@ proc ::tacky::xmpp::component::component::OnSession {H S ev} {
             Set $H fatal 0
             Set $H conflicts 0
             Emit $H [dict create type ready domain [Get $H domain]]
+            Publish $H <Ready>
         }
         stanza { Inbound $H [dict get $ev node] }
         conn_error - disconnected - auth_error { Ended $H $ev }
@@ -562,6 +619,7 @@ proc ::tacky::xmpp::component::component::Ended {H ev} {
     set cond [dict get $ev condition]
     set wasReady [Get $H ready]
     Set $H ready 0
+    if {$wasReady} { Publish $H <Disconnect> }
     if {[Get $H fatal]} return
     set conflict [expr {$kind eq "auth_error" || $cond eq "conflict"}]
     if {$conflict && [Opt $H reconnect] && [Get $H conflicts] < $CONFLICT_RETRIES} {
@@ -642,6 +700,8 @@ proc ::tacky::xmpp::component::component::Inbound {H node} {
         message - presence {
             set cmd [Dget $H handlers $tag]
             if {$cmd eq ""} {
+                Publish $H [expr {$tag eq "message" ? "<Message>" : "<Presence>"}] $node
+                if {![Exists $H]} return
                 Emit $H [dict create type $tag node $node]
                 return
             }
@@ -691,7 +751,9 @@ proc ::tacky::xmpp::component::component::Incoming {H node type} {
     Set $H current $saved
     if {$code != 1} return
     set ec [dict get $opts -errorcode]
-    if {[lrange $ec 0 2] eq {TACKY COMPONENT FAIL}} {
+    # The rule of tacky/xmpp/fail.tcl; TACKY COMPONENT FAIL is its name
+    # before 2026-10-07, still read.
+    if {[lrange $ec 0 2] in {{TACKY XMPP FAIL} {TACKY COMPONENT FAIL}}} {
         if {$answered} return
         lassign [lrange $ec 3 end] cond etype text app
         if {[catch {Error $H $node $cond -type $etype -text $text -app $app} err]} {
@@ -826,7 +888,16 @@ proc ::tacky::xmpp::component::component::Answered {H request} {
 }
 
 proc ::tacky::xmpp::component::component::Reply {H request {payload ""}} {
+    Respond $H $request result $payload
+}
+
+# The answer of TYPE (result or error) to REQUEST with PAYLOAD, a node or
+# "" (for an error, the <error/> node; "" is undefined-condition).
+proc ::tacky::xmpp::component::component::Respond {H request type payload} {
     CheckRequest $request
+    if {$type eq "error" && $payload eq ""} {
+        set payload [::tacky::xmpp::fail::error_node undefined-condition]
+    }
     set kids {}
     if {$payload ne ""} {
         if {[catch {dict size $payload}] || ![dict exists $payload tag]} {
@@ -838,7 +909,7 @@ proc ::tacky::xmpp::component::component::Reply {H request {payload ""}} {
         set kids [list $payload]
     }
     set node [dict create tag iq ns {} body {} tail {} \
-        attrs [AnswerAttrs $H $request result] children $kids]
+        attrs [AnswerAttrs $H $request $type] children $kids]
     Answered $H $request
     Send $H $node
 }
@@ -890,19 +961,31 @@ proc ::tacky::xmpp::component::component::Error {H request condition args} {
     Send $H $node
 }
 
-# Raised from a handler: the dispatcher answers with this iq error.
+# Raised from a handler: the dispatcher answers with this iq error. The code
+# is ::tacky::xmpp::fail's (tacky/xmpp/fail.tcl), the arguments checked here
+# so that a bad one stays a TACKY COMPONENT ARG.
 proc ::tacky::xmpp::component::component::Fail {condition args} {
     lassign [ErrorArgs $condition {*}$args] type text app
-    return -code error -errorcode [list TACKY COMPONENT FAIL $condition $type $text $app] \
+    return -code error -errorcode [list TACKY XMPP FAIL $condition $type $text $app] \
         "refused: $condition[expr {$text eq "" ? "" : " ($text)"}]"
 }
 
 # -- the ensemble, and the responders ---------------------------------------------------
 
+# The entity, then the parts that exist, in the order their New runs: a
+# part's modules may use an earlier part's (adhoc announces through disco and
+# writes bob's data).
+namespace eval ::tacky::xmpp::component {
+    variable Parts {}
+}
 apply {{dir} {
-    foreach f {disco.tcl adhoc.tcl} {
-        set path [file join $dir $f]
-        if {[file exists $path]} { uplevel #0 [list source $path] }
+    uplevel #0 [list source [file join $dir entity.tcl]]
+    foreach f {disco bob adhoc} {
+        set path [file join $dir $f.tcl]
+        if {[file exists $path]} {
+            uplevel #0 [list source $path]
+            lappend ::tacky::xmpp::component::Parts $f
+        }
     }
 }} [file dirname [file normalize [info script]]]
 
@@ -921,11 +1004,10 @@ apply {{} {
         unhandle ::tacky::xmpp::component::api::Unhandle
         fail ::tacky::xmpp::component::api::Fail
     }
-    if {[info commands ::tacky::xmpp::component::disco::Cmd] ne ""} {
-        dict set map disco ::tacky::xmpp::component::api::Disco
-    }
-    if {[info commands ::tacky::xmpp::component::adhoc::Cmd] ne ""} {
-        dict set map adhoc ::tacky::xmpp::component::api::Adhoc
+    foreach part $::tacky::xmpp::component::Parts {
+        if {[info commands ::tacky::xmpp::component::${part}::Cmd] ne ""} {
+            dict set map $part [list ::tacky::xmpp::component::api::Part $part]
+        }
     }
     namespace eval ::tacky::xmpp::component [list namespace ensemble create \
         -command ::tacky::xmpp::component -map $map]
