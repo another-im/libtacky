@@ -448,6 +448,19 @@ static void test_oversized_payload_rejected(void)
     RtcmaJitter j;
     assert(rtcma_jitter_init(&j, FRAME) == 0);
 
+    /* Over one MTU, as 120 ms of Opus packed in one packet is: kept whole. */
+    static uint8_t large[3000], out[RTCMA_JITTER_MAX_PAYLOAD];
+    for (size_t i = 0; i < sizeof(large); i++) large[i] = (uint8_t)(i * 13);
+    assert(rtcma_jitter_put(&j, 1000, 1, large, sizeof(large), FRAME));
+    int len = 0, span = 0, skip = 0;
+    RtcmaJitterResult r = RTCMA_JITTER_SILENT;
+    for (int k = 0; k < 50 && r != RTCMA_JITTER_FRAME; k++)
+        r = rtcma_jitter_get(&j, out, (int)sizeof(out), &len, &span, &skip);
+    assert(r == RTCMA_JITTER_FRAME && len == (int)sizeof(large));
+    assert(memcmp(out, large, sizeof(large)) == 0);
+    rtcma_jitter_destroy(&j);
+    assert(rtcma_jitter_init(&j, FRAME) == 0);
+
     static uint8_t big[RTCMA_JITTER_MAX_PAYLOAD + 1];
     assert(!rtcma_jitter_put(&j, 1000, 1, big, sizeof(big), FRAME));
     assert(j.stat_put_reject == 1);

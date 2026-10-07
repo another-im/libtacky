@@ -290,7 +290,9 @@ int main(void)
         /* A sender that pads mid-frame: 500 501 [pad 502] 503 504. The
          * packet after the pad waits in the stash; noted, the pad closes
          * the hole and the frame completes, and a marker that comes while
-         * the hole is still open gives the frame up. */
+         * the hole is still open waits for it, until the next frames'
+         * packets are RTCMV_REASM_REORDER_TAIL on: then the frame is given
+         * up and those frames come through. */
         sink_reset();
         RtcmvReasm *r = fresh_reasm();
         static uint8_t f[3996];
@@ -303,28 +305,106 @@ int main(void)
             const uint16_t q = (uint16_t)(500 + i + 1);
             g_pkts[i].buf[2] = (uint8_t)(q >> 8); g_pkts[i].buf[3] = (uint8_t)q;
         }
-        feed(r, &g_pkts[0]);
-        feed(r, &g_pkts[1]);
-        feed(r, &g_pkts[2]);                   /* 503: stashed, 502 open  */
+        static Pkt pk[4];                      /* feed_frame below reuses g_pkts */
+        memcpy(pk, g_pkts, sizeof(pk));
+        feed(r, &pk[0]);
+        feed(r, &pk[1]);
+        feed(r, &pk[2]);                       /* 503: stashed, 502 open  */
         rtcmv_reasm_note_seq(r, 502, 0x4321);  /* another SSRC: no effect */
-        feed(r, &g_pkts[3]);                   /* the marker, hole still open */
-        assert(g_frames == 0 && g_keyreq == 1);
+        feed(r, &pk[3]);                       /* the marker, hole still open */
+        assert(g_frames == 0 && g_keyreq == 0);
+        uint16_t s2 = 505;
+        for (int k = 0; k < 5; k++) feed_frame(r, &s2, 50000 + 3000 * (uint32_t)k, 4000, 1);
+        assert(g_keyreq == 1);
+        assert(g_frames == 5 && g_ts == 50000 + 3000 * 4 && g_len == 4000);
         rtcmv_reasm_free(r);
 
         /* The same with the pad noted before the marker arrives. */
         sink_reset();
         r = fresh_reasm();
-        feed(r, &g_pkts[0]);
-        feed(r, &g_pkts[1]);
-        feed(r, &g_pkts[2]);
+        feed(r, &pk[0]);
+        feed(r, &pk[1]);
+        feed(r, &pk[2]);
         rtcmv_reasm_note_seq(r, 502, 0x1234);  /* drains 503 */
         assert(g_frames == 0);
-        feed(r, &g_pkts[3]);
+        feed(r, &pk[3]);
         assert(g_frames == 1);
         assert(g_len == sizeof(f) && memcmp(g_frame, f, sizeof(f)) == 0);
         assert(g_keyreq == 0);
         rtcmv_reasm_free(r);
         printf("padding inside a frame: the frame completes\n");
+    }
+
+    /* -- reordered across the frame boundary, and the marker before the
+     *    packet in front of it: both frames whole, no keyframe asked ---- */
+    {
+        static uint8_t fa[2300], fb[2300];   /* three packets each at 800 */
+        static Pkt a[3], b[3];
+        uint16_t s = 65534;                    /* across the 16-bit wrap */
+        make_frame(fa, sizeof(fa), 1);
+        g_npkts = 0;
+        rtcmv_rtp_packetize(fa, sizeof(fa), 1, 5, 96, &s, 1000, 800, on_pkt, NULL);
+        assert(g_npkts == 3);
+        memcpy(a, g_pkts, sizeof(a));
+        make_frame(fb, sizeof(fb), 0);
+        g_npkts = 0;
+        rtcmv_rtp_packetize(fb, sizeof(fb), 0, 5, 96, &s, 4000, 800, on_pkt, NULL);
+        assert(g_npkts == 3);
+        memcpy(b, g_pkts, sizeof(b));
+
+        sink_reset();
+        RtcmvReasm *r = fresh_reasm();
+        feed(r, &a[0]); feed(r, &a[1]);
+        feed(r, &b[0]);                        /* B's start before A's end */
+        feed(r, &b[1]);
+        assert(g_frames == 0);
+        feed(r, &a[2]);                        /* A ends: A, and B so far */
+        assert(g_frames == 1 && g_ts == 1000 && g_len == sizeof(fa));
+        assert(memcmp(g_frame, fa, sizeof(fa)) == 0);
+        feed(r, &b[2]);
+        assert(g_frames == 2 && g_ts == 4000 && g_len == sizeof(fb));
+        assert(memcmp(g_frame, fb, sizeof(fb)) == 0);
+        assert(g_keyreq == 0);
+        rtcmv_reasm_free(r);
+
+        sink_reset();
+        r = fresh_reasm();
+        feed(r, &a[0]); feed(r, &a[2]); feed(r, &a[1]);   /* marker first */
+        assert(g_frames == 1 && g_len == sizeof(fa) && memcmp(g_frame, fa, sizeof(fa)) == 0);
+        assert(g_keyreq == 0);
+        rtcmv_reasm_free(r);
+        printf("reordered across the frame boundary: both frames, no keyframe asked\n");
+    }
+
+    /* -- padding is told from a malformed packet: only padding takes its
+     *    place in the sequence (the receiver notes it), a malformed one
+     *    stays a hole and costs its frame --------------------------- */
+    {
+        uint8_t p[12 + 8] = {0};
+        uint16_t q = 0;
+        uint32_t ss = 0;
+        rtcmv_rtp_build_header(p, 96, 4242, 9000, 0xABCD, 0);
+        p[0] |= 0x20;                          /* P: the last octet counts */
+        p[19] = 8;                             /* all 8 payload octets      */
+        assert(rtcmv_rtp_padding_only(p, sizeof(p), &q, &ss) == 1 && q == 4242 && ss == 0xABCD);
+        p[19] = 4;                             /* 4 octets of payload left  */
+        assert(rtcmv_rtp_padding_only(p, sizeof(p), NULL, NULL) == 0);
+        p[19] = 9;                             /* more than there is        */
+        assert(rtcmv_rtp_padding_only(p, sizeof(p), NULL, NULL) == 0);
+        p[19] = 0;
+        assert(rtcmv_rtp_padding_only(p, sizeof(p), NULL, NULL) == 0);
+        /* A VP8 packet whose descriptor runs out: malformed, not padding. */
+        uint8_t m[12 + 2] = {0};
+        rtcmv_rtp_build_header(m, 96, 4243, 9000, 0xABCD, 0);
+        m[12] = 0x90;                          /* X and S, then nothing     */
+        m[13] = 0x80;                          /* I: a PictureID that is not there */
+        RtcmvRtpView v;
+        assert(rtcmv_rtp_parse(m, sizeof(m), &v) != 0);
+        assert(rtcmv_rtp_padding_only(m, sizeof(m), NULL, NULL) == 0);
+        assert(rtcmv_rtp_padding_only(m, 11, NULL, NULL) == 0);   /* no header */
+        m[0] = 0x40 | 0x20;                    /* version 1 */
+        assert(rtcmv_rtp_padding_only(m, sizeof(m), NULL, NULL) == 0);
+        printf("padding told from a malformed packet\n");
     }
 
     /* -- a frame over the reassembly cap is dropped, not emitted ----- */

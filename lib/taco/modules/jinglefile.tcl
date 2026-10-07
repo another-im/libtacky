@@ -498,6 +498,20 @@ snit::type taco_jinglefile {
             return
         }
         set bare [jid bare $from]
+        # The stranger rule (message.tcl StrangerBlocked, MEDIA.md §5.4)
+        # holds for a file as for a message or a call (calls.tcl
+        # HandleJmiPropose): an offer from anyone would make a row, ask its
+        # thumbnail of the offerer and wait for an answer, as often as
+        # anyone cares to send one. It is refused as an IQ nobody handles
+        # is, which says no more than that. Our own devices are never
+        # strangers.
+        if {![jid matches-bare $from [$client cget -jid]]
+                && ![catch {$client message StrangerBlocked $bare $stanza} blocked] && $blocked} {
+            jlog debug "direct transfer $sid from $bare refused: no subscription and messages_from_strangers is off"
+            $self IqError $stanza service-unavailable
+            $client emit message <Blocked> -from $bare -reason stranger
+            return
+        }
         set s [$self NewSession $sid $from 0 recv]
         dict set s content_name $cname
         dict set s name $name
@@ -570,7 +584,10 @@ snit::type taco_jinglefile {
         dict set att p2p 1
         dict set att p2p_sid $sid
         # XEP-0264: the offer's thumbnail, drawn now when its bytes are kept
-        # already, else asked of the offerer once the row exists (Thumbnail).
+        # already, else asked of the offerer once the row exists
+        # (OnThumbnail): at once when the autofetch policy admits the
+        # offerer, else only when the offer is accepted (Accept), as asking
+        # tells the offerer this device is here and looking.
         set thumb [$self OfferedThumbnail $fileNode $s]
         if {$thumb ne ""} {
             dict set att thumb_width [dict get $thumb width]
@@ -588,8 +605,8 @@ snit::type taco_jinglefile {
         dict set RowBySid $sid [list [dict get $s chat] $ts]
         $self KeepOffer $sid
         if {$thumb ne ""} {
-            $client file BobFetch -from $from -cid [dict get $thumb cid] \
-                -command [mymethod OnThumbnail [dict get $s chat] $ts [dict get $thumb mime]]
+            dict set Sessions $sid thumb_fetch [list [dict get $thumb cid] [dict get $thumb mime]]
+            if {[$client file AutofetchAllowed $from]} { $self FetchThumbnail $sid }
         }
         set id [$client file p2p_open -direction download \
             -transport [$self TransportName [dict get $s transport]] \
@@ -603,6 +620,16 @@ snit::type taco_jinglefile {
         $client file p2pState $id offered
         dict set Sessions $sid offer_timer \
             [after $OFFER_TTL_MS [mymethod OnOfferExpired $sid]]
+    }
+
+    # Ask the offerer for its offer's thumbnail (file.tcl, BobFetch), once.
+    method FetchThumbnail {sid} {
+        set s [dict get $Sessions $sid]
+        if {[dict get $s thumb_fetch] eq ""} return
+        lassign [dict get $s thumb_fetch] cid mime
+        dict set Sessions $sid thumb_fetch ""
+        $client file BobFetch -from [dict get $s peer] -cid $cid \
+            -command [mymethod OnThumbnail [dict get $s chat] [dict get $s row_ts] $mime]
     }
 
     # {cid mime width height} of the XEP-0264 thumbnail an offer names by a
@@ -671,6 +698,7 @@ snit::type taco_jinglefile {
         catch {after cancel [dict get $s offer_timer]}
         dict set Sessions $sid offer_timer ""
         dict set Sessions $sid state connecting
+        $self FetchThumbnail $sid
         $self ArmConnectTimer $sid
         if {[catch {$self OpenPart $sid} err]} {
             $self Fail $sid "cannot write: $err" failed-application 0
@@ -1688,11 +1716,10 @@ snit::type taco_jinglefile {
     method Verify {sid {final 0}} {
         set s [dict get $Sessions $sid]
         set hashes [concat [dict get $s offered_hashes] [dict get $s remote_hashes]]
-        if {[catch {read_file [dict get $s part]} bytes]} {
-            $self Fail $sid "cannot read the received bytes: $bytes" failed-application 0
+        if {[catch {hash_file_check $hashes [dict get $s part]} verdict]} {
+            $self Fail $sid "cannot read the received bytes: $verdict" failed-application 0
             return
         }
-        set verdict [hash_check $hashes $bytes]
         if {$verdict eq "unknown" && [dict get $s jet]} { set verdict ok }
         switch -- $verdict {
             ok {
@@ -2063,7 +2090,7 @@ snit::type taco_jinglefile {
             path "" wirepath "" wiresize 0 part "" transport "" transports {} \
             content_name "" pc "" channel_open 0 ibb_sid "" ibb_block $IBB_BLOCK \
             jet 0 key "" iv "" security "" desc "" offer "" \
-            omemo_device "" omemo_trust "" thumb "" \
+            omemo_device "" omemo_trust "" thumb "" thumb_fetch "" \
             sent 0 received 0 window 0 state new offered_hashes {} remote_hashes {} \
             wire_hash "" verify_timer "" content_creator initiator \
             senders initiator range_offset 0 keep_part 0 resume_key "" \

@@ -25,7 +25,7 @@
 # libdatachannel they link into the prefix (`make install PREFIX=...`).
 cmake_minimum_required(VERSION 3.21)
 # The version is the ABI's: TACKY_MEDIA_ABI_MAJOR.TACKY_MEDIA_ABI_MINOR.<patch>.
-project(tacky_media VERSION 1.2.0 LANGUAGES C)
+project(tacky_media VERSION 1.3.0 LANGUAGES C)
 
 set(TACKY_MEDIA_RTCMA_LIBRARY "" CACHE FILEPATH "rtc-ma's librtcma.a")
 set(TACKY_MEDIA_RTCMA_TESTNULL_LIBRARY "" CACHE FILEPATH

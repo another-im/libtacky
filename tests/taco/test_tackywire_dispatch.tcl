@@ -87,6 +87,57 @@ test dispatch-a-module-the-schema-lacks-is-unknown \
         list $code $err $::dwCalls
     } -result {1 {unknown method: exec sh} {}}
 
+test dispatch-a-request-missing-a-required-argument-is-refused-on-its-token \
+    {account exists without acc gets an error reply naming the argument, and taco never sees it} \
+    {*}$dw -body {
+        ::tacky::wire::dispatch {["account","exists",{},5]}
+        list [::json::json2dict [lindex $::dwFrames 0]] $::dwCalls
+    } -result {{error 5 {account exists: missing argument "acc"}} {}}
+
+test dispatch-a-notify-missing-a-required-argument-is-refused \
+    {roster add without jid is refused before taco sees it} \
+    {*}$dw -body {
+        set code [catch {::tacky::wire::dispatch {["roster","add",{"acc":"a@b"}]}} err]
+        list $code $err $::dwCalls
+    } -result {1 {roster add: missing argument "jid"} {}}
+
+test dispatch-an-argument-of-the-wrong-type-is-refused \
+    {an int that is no number, a list that does not parse and an object that is no dict are refused} \
+    {*}$dw -body {
+        lmap frame {
+            {["message","upload_slot",{"acc":"a@b","chat":"c@d","name":"x","size":"big"}]}
+            {["blocking","block",{"acc":"a@b","jid":"\"oops"}]}
+            {["tags","set",{"name":"Work","filter":"x"}]}
+        } {
+            catch {::tacky::wire::dispatch $frame} err
+            set err
+        }
+    } -result {{message upload_slot: argument "size" is not a valid int} {blocking block: argument "jid" is not a valid list} {tags set: argument "filter" is not a valid dict}}
+
+test dispatch-a-required-typed-argument-sent-empty-is-missing \
+    {a required int sent as "" or null is missing, not an optional argument left out} \
+    {*}$dw -body {
+        lmap size {{""} null} {
+            catch {::tacky::wire::dispatch [format {["message","upload_slot",{"acc":"a@b","chat":"c@d","name":"x","size":%s}]} $size]} err
+            set err
+        }
+    } -result {{message upload_slot: missing argument "size"} {message upload_slot: missing argument "size"}}
+
+test dispatch-a-list-of-objects-is-checked-element-by-element \
+    {an album whose files are not objects is refused before the method reads them} \
+    {*}$dw -body {
+        catch {::tacky::wire::dispatch {["message","send_album",{"acc":"a@b","chat":"c@d","files":["x","y z w"]}]}} err
+        set err
+    } -result {message send_album: argument "files" is not a valid list of dict}
+
+test dispatch-null-or-empty-stands-for-an-optional-argument-left-out \
+    {a typed argument sent as null or "" is not checked, as hosts send it for "not given"} \
+    {*}$dw -body {
+        ::tacky::wire::dispatch {["roster","add",{"acc":"a@b","jid":"c@d","groups":null}]}
+        ::tacky::wire::dispatch {["roster","add",{"acc":"a@b","jid":"c@d","groups":""}]}
+        llength $::dwCalls
+    } -result 2
+
 test dispatch-a-schema-method-reaches-taco-with-dashed-args-and-the-token-wired \
     {a listed method goes on to taco_call with its keys as options and the token's -command answering} \
     {*}$dw -body {

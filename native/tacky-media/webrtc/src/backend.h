@@ -276,6 +276,9 @@ void LogOpen(const tacky_media_backend* owner, tacky_media_log_fn fn, void* user
              tacky_media_log_level level);
 void LogSetLevel(const tacky_media_backend* owner, tacky_media_log_level level);
 void LogClose(const tacky_media_backend* owner);
+// A log line or an error event's reason with its ICE passwords and TURN
+// credentials out of sight (src/common.c's ar_redact).
+std::string Redact(const std::string& text);
 
 // video.cc. `dir` is the frame directory the streams listen in.
 bool VideoAddTrack(Peer* peer, const std::string& track,

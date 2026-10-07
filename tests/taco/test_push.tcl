@@ -502,7 +502,7 @@ test push-targets-persist-across-clients-sharing-a-store \
 
 # -- fpush envelope encryption (ROADMAP #13) ----------------------------------
 # The crypto math itself (X25519/HKDF/AES-256-GCM) is tested where it lives:
-# ext/tclcrypto/tests (the tclcrypto extension, C over libcrypto). What
+# ext/tackycrypto/tests (the tackycrypto extension, C over libcrypto). What
 # belongs here is the wiring push.tcl owns on top of it -- key persistence and
 # error propagation -- not re-proving the algorithm.
 
@@ -541,42 +541,42 @@ test push-encryption-key-persists-across-clients-sharing-a-store \
         expr {$pub1 eq $pub2}
     } -result 1
 
-test push-decrypt-envelope-propagates-tclcrypto-errors \
-    {a garbage envelope surfaces tclcrypto's own error, not a generic one} \
+test push-decrypt-envelope-propagates-tackycrypto-errors \
+    {a garbage envelope surfaces tackycrypto's own error, not a generic one} \
     {*}$push_common \
     -body {
         set rc [catch {c push decryptEnvelope "not an envelope"} err]
         list $rc [lindex $::errorCode 1] [lindex $::errorCode 3]
-    } -result {1 tclcrypto ARG}
+    } -result {1 tackycrypto ARG}
 
 test push-decrypt-envelope-reads-the-plaintext-as-utf-8 \
     {fpush_decrypt hands back the UTF-8 bytes of the plaintext; a non-ASCII sender name and body come out of decryptEnvelope as the characters they were, not one character per byte} \
     {*}$push_common \
     -body {
-        # The seal itself is tclcrypto's to test; here the plaintext bytes
+        # The seal itself is tackycrypto's to test; here the plaintext bytes
         # stand in for a real open, which nothing in this tree can seal.
-        rename ::tclcrypto::fpush_decrypt ::tclcrypto::_real_fpush_decrypt
-        proc ::tclcrypto::fpush_decrypt {priv envelope} {
+        rename ::tackycrypto::fpush_decrypt ::tackycrypto::_real_fpush_decrypt
+        proc ::tackycrypto::fpush_decrypt {priv envelope} {
             encoding convertto utf-8 "<x xmlns='jabber:x:data' type='submit'><field var='last-message-sender'><value>J\u00fcrgen \u0422\u0430\u0440\u0442\u0443</value></field><field var='last-message-body'><value>Tere, s\u00f5ber! \U1f44b</value></field></x>"
         }
         try {
             set x [c push decryptEnvelope "any envelope"]
         } finally {
-            rename ::tclcrypto::fpush_decrypt {}
-            rename ::tclcrypto::_real_fpush_decrypt ::tclcrypto::fpush_decrypt
+            rename ::tackycrypto::fpush_decrypt {}
+            rename ::tackycrypto::_real_fpush_decrypt ::tackycrypto::fpush_decrypt
         }
         lmap f [xsearch $x field] { xsearch $f value -get body }
     } -result [list "J\u00fcrgen \u0422\u0430\u0440\u0442\u0443" "Tere, s\u00f5ber! \U1f44b"]
 
 # The wire's decrypt_envelope: the plaintext's shape, not a node dict.
 proc with_plaintext {xml body} {
-    rename ::tclcrypto::fpush_decrypt ::tclcrypto::_real_fpush_decrypt
-    proc ::tclcrypto::fpush_decrypt {priv envelope} [list encoding convertto utf-8 $xml]
+    rename ::tackycrypto::fpush_decrypt ::tackycrypto::_real_fpush_decrypt
+    proc ::tackycrypto::fpush_decrypt {priv envelope} [list encoding convertto utf-8 $xml]
     try {
         uplevel 1 $body
     } finally {
-        rename ::tclcrypto::fpush_decrypt {}
-        rename ::tclcrypto::_real_fpush_decrypt ::tclcrypto::fpush_decrypt
+        rename ::tackycrypto::fpush_decrypt {}
+        rename ::tackycrypto::_real_fpush_decrypt ::tackycrypto::fpush_decrypt
     }
 }
 
@@ -603,7 +603,7 @@ test push-decrypt-envelope-answers-a-summary-form-by-field \
     } -result [list form [list message-count 2 last-message-sender Jürgen]]
 
 test push-decrypt-envelope-refuses-an-envelope-that-does-not-open \
-    {decrypt_envelope with a garbage envelope answers -onerror with tclcrypto's error} \
+    {decrypt_envelope with a garbage envelope answers -onerror with tackycrypto's error} \
     {*}$push_common \
     -body {
         set ::err ""

@@ -315,13 +315,26 @@ int main(void)
     fclose(fopen(plain, "w"));
     RtcmvStream *live = rtcmv_stream_create(dir);
     assert(live);
+    /* A live stream's reader stays its reader through the sweep's probe
+     * (another backend opening on this frame directory sweeps it). */
+    intptr_t r = rtcmv_stream_connect(rtcmv_stream_name(live));
+    assert(r != -1);
+    RtcmvFrameReader *rdr = rtcmv_frame_reader_new();
+    assert(publish(live, buf, 32, 16, 1, 1, 1) == 0);
+    expect_frame(r, rdr, buf, 32, 16, 1, 1);
     assert(rtcmv_stream_sweep(dir) == 1);
     assert(stat(stale, &st) != 0);
     assert(stat(plain, &st) == 0);
     assert(stat(rtcmv_stream_name(live), &st) == 0);
+    assert(rtcmv_stream_sweep(dir) == 0);
+    sleep_ms(300);                            /* past the hold of a newcomer */
+    assert(publish(live, buf, 32, 16, 2, 2, 0) == 0);
+    expect_frame(r, rdr, buf, 32, 16, 2, 0);
+    conn_close(r);
+    rtcmv_frame_reader_free(rdr);
     rtcmv_stream_destroy(live);
     unlink(plain);
-    printf("sweep removes only dead sockets: OK\n");
+    printf("sweep removes only dead sockets, a live one's reader stays: OK\n");
 
     /* A directory too deep for sun_path fails cleanly. */
     char deep[300];

@@ -381,8 +381,8 @@ snit::type omemo_test_peer {
     # {status ok enc E key K iv V}: a JET key transport of a fresh $len-byte
     # key, the file's IV in the header's <iv/>.
     method key_transport_encrypt {p jids len} {
-        set key [tclcrypto::random $len]
-        set iv [tclcrypto::random 12]
+        set key [tackycrypto::random $len]
+        set iv [tackycrypto::random 12]
         dict create status ok key $key iv $iv enc [dict replace [$self Wrap $p $jids $key] iv $iv]
     }
 
@@ -411,7 +411,7 @@ snit::type omemo_test_peer {
         foreach t $targets {
             lassign $t jid dev
             if {$p eq "v2"} {
-                lappend keys [dict create device $dev kex 1 jid $jid data [tclcrypto::random 40]]
+                lappend keys [dict create device $dev kex 1 jid $jid data [tackycrypto::random 40]]
                 continue
             }
             set w [tacky::ratchet session encrypt_key [$self Session $jid $dev] $Store $material]

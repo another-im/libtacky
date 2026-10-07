@@ -2,7 +2,7 @@
 //!
 //! The ratchet's own curve arithmetic and XEdDSA are native/tacky-ratchet's
 //! (over curve25519-dalek); what the tree needs beside it is a key pair and an
-//! agreement for tclcrypto's envelopes and the one conversion tacky-omemo did
+//! agreement for tackycrypto's envelopes and the one conversion tacky-omemo did
 //! by hand until it was deleted (an Ed25519 public key, as OMEMO 2 publishes
 //! identities, named as the X25519 key the ratchet runs on).
 
@@ -16,7 +16,7 @@ use crate::Error;
 /// implementation made loads unchanged.
 pub fn x25519_public(secret: &[u8; 32]) -> [u8; 32] {
     // dalek clamps when it multiplies, not when it stores, exactly as
-    // LibreSSL did: the raw scalars tclcrypto kept under LibreSSL are taken
+    // LibreSSL did: the raw scalars the Tcl binding kept under LibreSSL are taken
     // as they are, clamped or not.
     PublicKey::from(&StaticSecret::from(*secret)).to_bytes()
 }

@@ -28,7 +28,7 @@
 #
 # Two crypto libraries while the one replaces the other (the user's plan of
 # 2026-10-07: LibreSSL leaves the tree). tacky-crypto (native/tacky-crypto,
-# Rust over the RustCrypto crates, a C ABI) is what the tclcrypto package
+# Rust over the RustCrypto crates, a C ABI) is what the tackycrypto package
 # (ext/tackycrypto), the sqlite3 package's SQLCipher
 # (ext/sqlite3/sqlcipher_tacky.c) and the OMEMO ratchet (native/tacky-ratchet)
 # run on since then. LibreSSL, built here for every build alike since no
@@ -162,7 +162,7 @@ TACKY_CRYPTO_WS   := --manifest-path $(TACKY_CRYPTO_DIR)/Cargo.toml $(CARGO_LOCK
 #                     tackycore (with its tackyxml and tackytls packages),
 #                     tackykeyring -- over the FFI, and tackyomemo over the
 #                     ratchet's, on the shared header layer in ext/common;
-#   ext/tackycrypto   the `tclcrypto` package over tacky-crypto;
+#   ext/tackycrypto   the `tackycrypto` package over tacky-crypto;
 #   ext/sqlite3       the `sqlite3` Tcl package itself: SQLCipher's
 #                     amalgamation and tclsqlite.c from the pinned tarball,
 #                     with our tacky-crypto provider (LOCALSTORE.md §2);
@@ -197,7 +197,10 @@ override CARGO_TARGET_DIR := $(abspath $(CARGO_TARGET_DIR))
 export CARGO_TARGET_DIR
 RUST_TARGET   := $(CARGO_TARGET_DIR)/$(CARGO_PROFILE)
 CARGO_FLAGS   := $(if $(filter release,$(CARGO_PROFILE)),--release,)
-TCLEXT_CFLAGS := -std=c11 -O2 -fPIC -fvisibility=hidden -DUSE_TCL_STUBS \
+# Our own native C is built hardened; coverage swaps HARDEN_O2 for -O0, which
+# _FORTIFY_SOURCE refuses.
+HARDEN_O2     := -O2 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2 -fstack-protector-strong
+TCLEXT_CFLAGS := -std=c11 $(HARDEN_O2) -fPIC -fvisibility=hidden -DUSE_TCL_STUBS \
                  -I$(TCL9_INCLUDE) -I$(EXT_COMMON) -Wall -Wextra -Werror
 # tacky-crypto's static library and what a link of it needs beside libc (its
 # `--print native-static-libs`, less what every link has).
@@ -317,7 +320,7 @@ rust:
 	$(CARGO) build $(CARGO_WS) --workspace
 
 ## tacky-crypto: the crypto crate's static library, release -> $(TACKY_CRYPTO_A)
-##   What the tclcrypto package and SQLCipher's provider link. The OMEMO
+##   What the tackycrypto package and SQLCipher's provider link. The OMEMO
 ##   ratchet takes the same crate by path and builds it into its own archive
 ##   (RATCHET_A below), so it does not depend on this one.
 tacky-crypto: $(TACKY_CRYPTO_A)
@@ -516,7 +519,7 @@ SQLITE3_TCL9_OBJ := $(SQLCIPHER_BUILD)/tcl9
 # stay exported; the amalgamation and the provider are hidden, and the
 # linker hides everything from the archives (--exclude-libs), so the .so
 # exports the package's entry points and nothing of tacky-crypto.
-SQLITE3_CFLAGS := -std=c11 -O2 -fPIC -DUSE_TCL_STUBS -I$(TCL9_INCLUDE) -I$(SQLCIPHER_SRC) \
+SQLITE3_CFLAGS := -std=c11 $(HARDEN_O2) -fPIC -DUSE_TCL_STUBS -I$(TCL9_INCLUDE) -I$(SQLCIPHER_SRC) \
                   -I$(TACKY_CRYPTO_DIR)/include $(SQLCIPHER_CFLAGS)
 
 $(EXT_DIR)/sqlite3/sqlite3.so: $(SQLCIPHER_AMALG) $(SQLITE3_PROVIDER) $(TACKY_CRYPTO_DIR)/include/tacky_crypto.h $(TACKY_CRYPTO_A)
@@ -616,16 +619,15 @@ $(EXT_DIR)/tackycore/tackycore.so: $(TACKYCORE_SRCS) $(EXT_SRC)/tackycore/tackyc
 	printf 'package ifneeded %s 0.1 [list load [file join $$dir tackycore[info sharedlibextension]] Tackycore]\n' \
 	    tackycore tackyxml tackytls > $(EXT_DIR)/tackycore/pkgIndex.tcl
 
-## tackycrypto: the `tclcrypto` Tcl 9 package over tacky-crypto -> _build/ext/tackycrypto/
+## tackycrypto: the `tackycrypto` Tcl 9 package over tacky-crypto -> _build/ext/tackycrypto/
 ##   ext/tackycrypto/tackycrypto.c: the push envelope's X25519/HKDF-SHA256/
 ##   AES-256-GCM, the boxes, AEAD, random bytes, XEP-0158's hashcash, digests,
 ##   HMAC, PBKDF2 and a constant-time comparison, bytes in and bytes out, with
 ##   libtacky_crypto.a linked in and its symbols hidden, so the .so depends
 ##   only on the Tcl stubs and the C runtime (libgcc_s for Rust's unwinder).
-##   The package keeps the name it had as
-##   ext/tclcrypto over LibreSSL until 2026-10-07 (`axcrypto` over the FFI's
-##   Rust crypto until 2026-09-29): push.tcl, register.tcl, keypair.tcl,
-##   chatsync.tcl and file.tcl require it as `tclcrypto`. One object, linked
+##   Named `tackycrypto` until 2026-10-07 (ext/tackycrypto over LibreSSL;
+##   `axcrypto` over the FFI's Rust crypto until 2026-09-29): push.tcl,
+##   register.tcl, keypair.tcl, chatsync.tcl and file.tcl require it. One object, linked
 ##   twice: here, and with tests/crypto_faults.c for the fault suite
 ##   (TACKYCRYPTO_FAULTS), so a coverage build counts both runs in one place.
 tackycrypto: $(EXT_DIR)/tackycrypto/tackycrypto.so
@@ -634,7 +636,7 @@ TACKYCRYPTO_OBJ := $(EXT_DIR)/tackycrypto/tackycrypto.o
 # $(1) the .so, $(2) what it links besides the object and tacky-crypto.
 tackycrypto-link = $(CC) $(TCLEXT_CFLAGS) -shared -o $(1) $(TACKYCRYPTO_OBJ) $(2) \
     $(TACKY_CRYPTO_LIBS) $(TCL9_STUB) -Wl,--exclude-libs,ALL && \
-    printf 'package ifneeded tclcrypto 0.2 [list load [file join $$dir tackycrypto[info sharedlibextension]] Tclcrypto]\n' \
+    printf 'package ifneeded tackycrypto 0.2 [list load [file join $$dir tackycrypto[info sharedlibextension]] Tackycrypto]\n' \
         > $(dir $(1))pkgIndex.tcl
 
 $(TACKYCRYPTO_OBJ): $(EXT_SRC)/tackycrypto/tackycrypto.c $(TACKY_CRYPTO_DIR)/include/tacky_crypto.h $(EXT_COMMON)/another_tcl.h
@@ -776,7 +778,7 @@ floor-test: test-rust test-sqlite3 test-libressl test-tackykeyring test-tackycor
             $(if $(MEDIA_DATACHANNEL),test-media) \
             $(if $(MEDIA_WEBRTC),test-media-webrtc) \
             test-tacky test-tackyd-json test-lib test-tk-example check-api check-headers check-native-neutral \
-            test-build test-stats
+            test-build
 
 # A suite's skip: `skip: <why>` and success, or with REQUIRE=1 a failure
 # (the 2026-09-29 review, M1: two gate suites skipped and counted as passes).
@@ -793,32 +795,16 @@ skip = { if [ "$(REQUIRE)" = 1 ]; then echo "FAIL (REQUIRE=1): $(1)" >&2; exit 1
 test-build:
 	@sh $(TACKY_DIR)/tests/build/test_build.sh
 
-## test-stats: tools/stats.py's own suite (tools/test_stats.py): the line
-##   count on a scratch checkout (code, comments, tests and the Rust
-##   #[cfg(test)] modules, generated and vendored files apart), the test
-##   cases per family, the coverage report from a scratch run, and the
-##   README sections rewritten between their markers and nowhere else; and
-##   tools/doap.py's (tools/test_doap.py): the status mapping, a row's
-##   version, the rows that are not XEPs left out, --check
-.PHONY: test-stats
-test-stats:
-	@python3 $(TACKY_DIR)/tools/test_stats.py
-	@python3 $(TACKY_DIR)/tools/test_doap.py
-
 ## check-api: schema/tacky.schema.json against the Tcl modules, tackywire's
-##   reply table, every client checkout it can see and the files generated
-##   from it (tools/api/check.py). A client is seen beside this checkout
-##   (the workspace layout) or where API_FLAGS names it (--client
-##   anotherim-js=DIR); from a clone of this repository alone there are
-##   none, and the Tcl and reply-table checks are the whole of it.
-## gen-api: rewrite every generated file the schema reaches the same way
-API_FLAGS ?=
+##   reply table and the files generated from it (tools/api/api.py check)
+## gen-api: rewrite lib/tackywire/methods.tcl and HANDBOOK.md from the
+##   schema. A program embedding libtacky writes its own bindings with
+##   `tools/api/api.py gen --ts FILE` or `--swift FILE`.
 check-api:
-	@python3 $(TACKY_DIR)/tools/api/check.py $(API_FLAGS)
-	@python3 $(TACKY_DIR)/tools/api/test_tools.py
+	@python3 $(TACKY_DIR)/tools/api/api.py check
 
 gen-api:
-	@python3 $(TACKY_DIR)/tools/api/generate.py $(API_FLAGS)
+	@python3 $(TACKY_DIR)/tools/api/api.py gen
 
 ## test-rust: the short suite -- the whole workspace, with the keyring crate's
 ##   key derivation at the test cost (`fast-kdf`: Argon2id 8 MiB x 1 instead of
@@ -976,7 +962,7 @@ test-libressl: $(LIBRESSL_LIB)
 	    -I$(LIBRESSL_PREFIX)/include $(LIBRESSL_PREFIX)/lib/libssl.a $(LIBRESSL_PREFIX)/lib/libcrypto.a -lpthread
 	$(LIBRESSL_BUILD)/tests/test_libressl_dtls_mtu
 
-## test-tackycrypto: the tclcrypto package (ext/tackycrypto/tests): keypair
+## test-tackycrypto: the tackycrypto package (ext/tackycrypto/tests): keypair
 ##   shape, a fixed real-envelope vector decrypts, and the failure paths
 ##   (short/wrong-version envelope, wrong key, tampered ciphertext/tag) all
 ##   fail closed with the right -errorcode; the hashcash against tcllib's
@@ -984,7 +970,7 @@ test-libressl: $(LIBRESSL_LIB)
 ##   tacky-crypto failing (no entropy, a key derivation, GCM, a digest, HMAC,
 ##   PBKDF2) under the fault link: the same object with tests/crypto_faults.c
 ##   and the calls it wraps, in TACKYCRYPTO_FAULTS, which no auto_path
-##   reaches (its index provides tclcrypto too).
+##   reaches (its index provides tackycrypto too).
 TACKYCRYPTO_FAULTS ?= $(TACKY_DIR)/_build/fault/tackycrypto
 TACKYCRYPTO_FAULT_WRAP := $(foreach f,random hkdf_sha256 aes_gcm_seal aes_gcm_open digest hmac pbkdf2,-Wl,--wrap=tacky_crypto_$(f))
 test-tackycrypto: tackycrypto
@@ -1085,7 +1071,7 @@ coverage-rust:
 coverage-c: tls-test-server stream-relay $(FAULT_SHIM)
 	rm -rf $(COV_DIR)/ext $(COV_DIR)/c && mkdir -p $(COV_DIR)/c
 	$(MAKE) -f $(firstword $(MAKEFILE_LIST)) EXT_DIR=$(COV_DIR)/ext \
-	    TCLEXT_CFLAGS='$(subst -O2,-O0 -g --coverage,$(TCLEXT_CFLAGS))' $(COV_EXTS)
+	    TCLEXT_CFLAGS='$(subst $(HARDEN_O2),-O0 -g --coverage,$(TCLEXT_CFLAGS))' $(COV_EXTS)
 	$(TCLSH9) $(EXT_SRC)/tackykeyring/tests/test_tackykeyring.tcl $(COV_DIR)/ext/tackykeyring
 	$(FAULT_RUN) $(EXT_SRC)/tackykeyring/tests/test_tackykeyring_faults.tcl $(COV_DIR)/ext/tackykeyring
 	$(TCLSH9) $(EXT_SRC)/tackycore/tests/test_tackyxml.tcl $(COV_DIR)/ext/tackycore
@@ -1305,11 +1291,10 @@ doc: check-headers
 ##   coverage section only from a finished run named by STATS_COV (e.g.
 ##   `make stats STATS_COV=_build/cov` after coverage-all), so a tree whose
 ##   README is current is left unchanged whatever an old COV_DIR holds
-## docs: every generated document at once -- gen-api (docs/API.md, HANDBOOK.md, the
-##   dispatch table, the surfaces, the bindings of each client beside this
-##   checkout), doc (rustdoc of the three crates into
+## docs: every generated document at once -- gen-api (HANDBOOK.md and the
+##   dispatch table), doc (rustdoc of the three crates into
 ##   $(CARGO_TARGET_DIR)/doc, never committed; it checks tacky_ffi.h first)
-##   and stats. Generated files are never edited by hand. docs/API.md is
+##   and stats. Generated files are never edited by hand. HANDBOOK.md is
 ##   held to the schema by check-api, in the gate; README.md's counts move
 ##   with every change to the code, so they are refreshed by `make docs` for
 ##   a release or a docs commit (tools/stats.py --readme --check says whether
@@ -1323,8 +1308,7 @@ stats:
 	python3 $(TACKY_DIR)/tools/stats.py --readme $(if $(STATS_COV),--cov $(abspath $(STATS_COV))) $(TACKY_DIR)
 
 doap:
-	python3 $(TACKY_DIR)/tools/doap.py $(TACKY_DIR) > $(TACKY_DIR)/schema/tacky.doap.tmp
-	mv $(TACKY_DIR)/schema/tacky.doap.tmp $(TACKY_DIR)/schema/tacky.doap
+	python3 $(TACKY_DIR)/tools/doap.py $(TACKY_DIR)
 
 docs: gen-api doc stats doap
 

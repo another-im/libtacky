@@ -6,6 +6,11 @@ package require tacky::testhelpers
 set avatar_common [tacky_env -mock conn -taco-client {
     -host test.example.com -port 5222
     -username user -password pass -resource res
+} -extra-setup {
+    # PEP nicks and avatars are taken from contacts only (pubsub.tcl -contacts).
+    foreach who {alice bob carol mallory} {
+        c roster StoreItem [j item -jid $who@example.com -subscription both]
+    }
 }]
 
 # Helper: seed a cached avatar. -data "" stores metadata without the blob.
@@ -228,7 +233,12 @@ test avatar-visible-refetches-changed-hash {a hash that moved on since the unans
 set avatar_ready_common [tacky_env -mock conn -taco-client {
     -host test.example.com -port 5222
     -username user -password pass -resource res
-} -bound-jid user@test.example.com/res]
+} -bound-jid user@test.example.com/res -extra-setup {
+    # PEP nicks and avatars are taken from contacts only (pubsub.tcl -contacts).
+    foreach who {alice bob carol mallory} {
+        c roster StoreItem [j item -jid $who@example.com -subscription both]
+    }
+}]
 
 test avatar-ready-refetches-missing-bytes {a new session goes after bytes a marked JID is still missing} \
     {*}$avatar_ready_common \

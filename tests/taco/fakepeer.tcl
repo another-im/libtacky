@@ -1166,29 +1166,29 @@ snit::type fakepeer {
 
 namespace eval fpeer {
     variable OAUTH_DISCOVERY_URL https://example.test/.well-known/oauth-authorization-server
-    # tclcrypto where it loads (the taco suites), tcllib's otherwise (the
+    # tackycrypto where it loads (the taco suites), tcllib's otherwise (the
     # contract suite under test-tackycore, which loads neither taco nor it).
-    variable Crypto [expr {![catch {package require tclcrypto}]}]
+    variable Crypto [expr {![catch {package require tackycrypto}]}]
     if {!$Crypto} { package require sha1 }
 }
 
 proc fpeer::Digest {hash data} {
     variable Crypto
-    if {$Crypto} { return [tclcrypto::digest $hash $data] }
+    if {$Crypto} { return [tackycrypto::digest $hash $data] }
     if {$hash eq "sha-1"} { return [::sha1::sha1 -bin $data] }
     return [::sha2::sha256 -bin $data]
 }
 
 proc fpeer::Hmac {hash key data} {
     variable Crypto
-    if {$Crypto} { return [tclcrypto::hmac $hash $key $data] }
+    if {$Crypto} { return [tackycrypto::hmac $hash $key $data] }
     if {$hash eq "sha-1"} { return [::sha1::hmac -bin -key $key $data] }
     return [::sha2::hmac -bin -key $key $data]
 }
 
 proc fpeer::Pbkdf2 {hash password salt iterations len} {
     variable Crypto
-    if {$Crypto} { return [tclcrypto::pbkdf2 $hash $password $salt $iterations $len] }
+    if {$Crypto} { return [tackycrypto::pbkdf2 $hash $password $salt $iterations $len] }
     # RFC 8018 with one block, which both hashes' key lengths fit in.
     set u [Hmac $hash $password "$salt\x00\x00\x00\x01"]
     set t $u

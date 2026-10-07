@@ -12,6 +12,10 @@ set av_common [tacky_env -mock conn -taco-client {
     -username user -password pass -resource res
 } -extra-setup {
     c configure -jid user@test.example.com/res
+    # PEP nicks and avatars are taken from contacts only (pubsub.tcl -contacts).
+    foreach who {alice bob carol mallory} {
+        c roster StoreItem [j item -jid $who@example.com -subscription both]
+    }
     set ::av_updates {}
     tacky listen avatar <Update> {apply {{ev} {
         lappend ::av_updates [list [dict get $ev -jid] [dict get $ev -hash]]

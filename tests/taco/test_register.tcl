@@ -541,12 +541,12 @@ test reg-pow-no-field-no-solving {a form without the field submits at once, as b
         llength [$::_mock_conn get_written]
     } -result 1
 
-# With the tclcrypto extension the solve is native: a five-digit label, which
+# With the tackycrypto extension the solve is native: a five-digit label, which
 # pure Tcl would take a minute over, goes through in a slice or two.
-::tcltest::testConstraint hasTclcrypto [expr {![catch {package require tclcrypto}]}]
+::tcltest::testConstraint hasTackycrypto [expr {![catch {package require tackycrypto}]}]
 
 test reg-pow-native-solves-a-real-difficulty {a five-hex-digit label is solved natively within the submit} \
-    -constraints hasTclcrypto {*}$common \
+    -constraints hasTackycrypto {*}$common \
     -body {
         tacky register connect -host example.com
         $::_mock_conn inject [make_reg_features]
@@ -666,6 +666,17 @@ test reg-answer-from-another-entity-is-ignored {the submit's id from someone oth
         $::_mock_conn inject [j iq -type result -id reg-2 -from Example.com]
         list $a [lmap e $::_events { lindex $e 0 }]
     } -result {0 <Success>}
+
+test reg-answer-from-the-idn-server-in-its-other-spelling-is-its-answer {a server dialled by its A-label answers from its U-label, and that is the server} \
+    {*}$common \
+    -body {
+        tacky register connect -host xn--mnchen-3ya.de
+        drive_to_form
+        tacky register submit -values {username alice password secret}
+        set ::_events {}
+        $::_mock_conn inject [j iq -type result -id reg-2 -from münchen.de]
+        lmap e $::_events { lindex $e 0 }
+    } -result <Success>
 
 test reg-register-feature-in-another-namespace-is-not-it {a <register/> stream feature outside http://jabber.org/features/iq-register is no in-band registration} \
     {*}$common \

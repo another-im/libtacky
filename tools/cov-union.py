@@ -27,11 +27,6 @@ Writes OUT_SUMMARY_JSON in the shape tools/stats.py coverage reads
 (data[0].files[].filename and .summary.lines.{count,covered}) and
 OUT_MISSED_TXT, every file's lines no export ran, as `file: 12 14-20 31`:
 the list the next test is written from.
-
-    python3 tools/cov-union.py --check EXPORT_JSON
-
-prints, per file, the rebuilt count beside the export's own summary: equal
-where no closure nests, higher in the summary where one does.
 """
 import json
 import sys
@@ -98,21 +93,7 @@ def ranges(nums):
     return ' '.join(str(a) if a == b else '%d-%d' % (a, b) for a, b in out)
 
 
-def check(path):
-    bad = 0
-    for f in files_of(path):
-        stats = line_stats(f['segments'])
-        mine = (len(stats), sum(1 for c in stats.values() if c))
-        theirs = (f['summary']['lines']['count'], f['summary']['lines']['covered'])
-        flag = '' if mine == theirs else '   <-- differs'
-        bad += bool(flag)
-        print('%s rebuilt %d/%d export %d/%d%s' % (f['filename'], mine[0], mine[1], theirs[0], theirs[1], flag))
-    sys.exit(0)
-
-
 def main():
-    if len(sys.argv) == 3 and sys.argv[1] == '--check':
-        check(sys.argv[2])
     if len(sys.argv) < 4:
         sys.exit(__doc__)
     summary_out, missed_out, inputs = sys.argv[1], sys.argv[2], sys.argv[3:]

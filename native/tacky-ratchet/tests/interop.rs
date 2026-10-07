@@ -264,7 +264,7 @@ impl Ours {
     }
 
     fn decrypt(&mut self, bytes: &[u8], prekey: bool) -> Vec<u8> {
-        self.session.decrypt_key(&mut self.store, bytes, prekey).unwrap().key_material
+        self.session.decrypt_key(&mut self.store, bytes, prekey).unwrap().key_material.to_vec()
     }
 }
 
@@ -340,7 +340,7 @@ fn picomemo_initiates_and_we_accept() {
     let (bytes, prekey) = pico.encrypt(&first);
     assert!(prekey);
     let (session, unwrapped) = Session::<Legacy>::accept(&mut store, &bytes).unwrap();
-    assert_eq!((unwrapped.key_material, unwrapped.used_prekey), (first, Some(bundle.prekeys[0].0)));
+    assert_eq!((unwrapped.key_material.to_vec(), unwrapped.used_prekey), (first, Some(bundle.prekeys[0].0)));
     let mut ours = Ours { store, session };
 
     let reply = material();

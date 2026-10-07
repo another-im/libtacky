@@ -76,7 +76,7 @@ APP_EXCLUDE  := tests dist tackydriver
 # modules below (tclwuffs left on 2026-09-29, the user's ruling: Tacky
 # decodes no images, thumbnails are the hosts'). Everything else in the
 # archive is ours and is merged below: the extensions in ext/, the sqlite3
-# package (SQLCipher, ext/sqlite3, since 2026-09-29) and tclcrypto
+# package (SQLCipher, ext/sqlite3, since 2026-09-29) and tackycrypto
 # (ext/tackycrypto), both over tacky-crypto, tackyomemo over the tacky-ratchet
 # crate, and the Rust core; on a webrtc build the media binding
 # ext/tackymedia with no implementation linked in, which opens
@@ -143,7 +143,7 @@ include $(TACKY_DIR)/tcl.mk
 # extension is compiled against the Tcl tcl.mk just built (its headers are in
 # $(PREFIX)/include, not the machine's Tcl 9), archived, and merged together with
 # what it links: the Rust staticlibs (the core with keyring and stream core;
-# tacky-crypto's, what tclcrypto and SQLCipher's provider call; the OMEMO
+# tacky-crypto's, what tackycrypto and SQLCipher's provider call; the OMEMO
 # ratchet with its own tacky-crypto), the sqlite3 package (SQLCipher), and the
 # static LibreSSL deps.mk builds (`libressl`; SYSLIB_DIR names its lib/) -- a
 # host links only dl, z, m, rt and pthread beside the archive. There is no libzstd.a
@@ -374,25 +374,20 @@ wasm:
 ## host-web: everything anotherim-js builds against, in one target --
 ##   dist/libtacky.a with embed/tacky.h (what the Tauri shells link),
 ##   dist/libtackymedia_webrtc.so (their media backend; HOST_WEB_WEBRTC=0
-##   leaves it out, since it fetches the libwebrtc prebuilt), dist/wasm (the browser
-##   worker's backend, platforms/wasm.mk) and gen-api, which writes the
-##   client's ui/src/protocol/generated/api.ts when anotherim-js is checked
-##   out beside this repository. The client's own build does the rest (vite,
-##   the worker's link, the Tauri bundle); its `make backend` makes the same
-##   inputs from its nested tacky/.
+##   leaves it out, since it fetches the libwebrtc prebuilt) and dist/wasm (the
+##   browser worker's backend, platforms/wasm.mk). The client's own build does
+##   the rest (its bindings, vite, the worker's link, the Tauri bundle); its
+##   `make backend` makes the same inputs from its nested tacky/.
 ## host-swift: everything anotherim-swift builds against, on a Mac with
 ##   Xcode: platforms/ios.mk's libtacky-ios (dist/ios/AnotherTacky.xcframework
-##   and its Package.swift), then gen-api for the client's
-##   AnotherIM/Tacky/Generated/TackyWire.swift when anotherim-swift is beside
-##   this repository. Unexecuted: no Mac has run it. (The workspace's
+##   and its Package.swift). Unexecuted: no Mac has run it. (The workspace's
 ##   mac-host-swift, which ran it over ssh, went with the workspace.)
 HOST_WEB_WEBRTC ?= 1
 .PHONY: host-web host-swift
-host-web: dist $(if $(filter 1,$(HOST_WEB_WEBRTC)),webrtc) wasm gen-api
+host-web: dist $(if $(filter 1,$(HOST_WEB_WEBRTC)),webrtc) wasm
 
 host-swift:
 	$(MAKE) -f $(TACKY_DIR)/platforms/ios.mk TACKY_DIR=$(TACKY_DIR) libtacky-ios
-	$(MAKE) gen-api
 
 ## docker-windows: from the host, what a Windows host links and ships --
 ##   dist/libtacky-win.a (platforms/windows.mk: MinGW-w64) and

@@ -92,6 +92,19 @@ test iq-feed-response-result "feed calls response handler for result" {*}$common
     expr {$received ne ""}
 } -result {1}
 
+test iq-feed-response-from-the-other-idn-spelling "an answer from the U-label of the domain a request went to as an A-label, or the other way round, is its answer" {*}$common -body {
+    set received {}
+    .iq request -to user@xn--mnchen-3ya.de -payload [j query -ns urn:test] \
+        -command {apply {{stanza} { lappend ::received a }}}
+    .iq request -to user@münchen.de/res -payload [j query -ns urn:test] \
+        -command {apply {{stanza} { lappend ::received u }}}
+    set idA [xsearch [lindex $iq_test_sent 0] -get @id]
+    set idU [xsearch [lindex $iq_test_sent 1] -get @id]
+    .iq feed [j iq -type result -id $idA -from user@MÜNCHEN.de]
+    .iq feed [j iq -type result -id $idU -from user@xn--mnchen-3ya.de/res]
+    set received
+} -result {a u}
+
 test iq-feed-response-error "feed calls response handler for error" {*}$common -body {
     set received_type {}
     .iq request -to user@example.org -payload [j query -ns urn:test] \

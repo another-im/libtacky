@@ -4448,8 +4448,31 @@ snit::type taco_message {
             j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:message-retract:1
             j store -ns urn:xmpp:hints
         }]
-        set targetTs [$messagestore applyRetract $chatJid $targetId]
+        set targetTs [$self Retract $chatJid $targetId]
         if {$targetTs ne ""} { $self EmitRetracted $chatJid $targetTs }
+    }
+
+    # Tombstone the row $targetId names (messagestore applyRetract) and drop
+    # what of its files we hold: the downloaded copy, its OMEMO key row, its
+    # thumbnail and hash records (file uncache), so a retracted picture is
+    # not still on disk and readable with its key. Only hash-derived paths
+    # under our own roots go; a file of ours we sent from stays where it is.
+    # Answers the row's timestamp, or "" when nothing was stored under it.
+    method Retract {chatJid targetId} {
+        set row [$messagestore rowByTarget $chatJid $targetId]
+        set targetTs [$messagestore applyRetract $chatJid $targetId]
+        if {$targetTs eq "" || $row eq ""} { return $targetTs }
+        set urls {}
+        foreach att [dict getdef $row attachments {}] {
+            set url [dict getdef $att url ""]
+            if {$url ne ""} { lappend urls $url }
+        }
+        foreach url [lsort -unique $urls] {
+            if {[catch {$client file uncache -url $url} err]} {
+                jlog warn "message: a retracted row's file was not dropped: $err"
+            }
+        }
+        return $targetTs
     }
 
     # moderate -chat $chatJid -timestamp $targetTs ?-reason $text? ?-onerror $cb?
@@ -4758,7 +4781,10 @@ snit::type taco_message {
             # RSM with no <before/> is the archive's first page, its oldest:
             # an empty one asks for the newest, which is what a chat opened
             # with nothing stored shows, and paging back goes on from there.
-            set cursorId [$messagestore cursorServerId $chatJid first]
+            # A thread-scoped open counts only its own scope's rows: the
+            # chat's oldest row may be another thread's, or the timeline's.
+            set scopeOpt [expr {[llength $scope] ? [list -thread [lindex $scope 0]] : {}}]
+            set cursorId [$messagestore cursorServerId $chatJid first "" {*}$scopeOpt]
             lappend mamArgs -before $cursorId
         }
 
@@ -5807,7 +5833,7 @@ snit::type taco_message {
         set targetId [dict get $verdict target_id]
         if {[dict getdef $verdict pending 0]} {
             $messagestore addPendingPatch $chatJid $targetId edit \
-                [dict get $verdict timestamp] [dict remove $verdict verdict pending timestamp]
+                [dict get $verdict timestamp] [PendingPatch $chatJid $verdict]
             return
         }
         set targetTs [$messagestore applyEdit $chatJid \
@@ -5831,14 +5857,33 @@ snit::type taco_message {
     method ApplyRetractVerdict {chatJid verdict} {
         if {[dict getdef $verdict pending 0]} {
             $messagestore addPendingPatch $chatJid [dict get $verdict target_id] retract \
-                [dict get $verdict timestamp] [dict remove $verdict verdict pending timestamp]
+                [dict get $verdict timestamp] [PendingPatch $chatJid $verdict]
             return
         }
-        set targetTs [$messagestore applyRetract $chatJid \
-            [dict get $verdict target_id]]
+        set targetTs [$self Retract $chatJid [dict get $verdict target_id]]
         if {$targetTs eq ""} return
         $self EmitRetracted $chatJid $targetTs \
             [dict getdef $verdict moderated_by ""] [dict getdef $verdict reason ""]
+    }
+
+    # What message_patch keeps of a pending correction or retraction: the
+    # verdict, less its bookkeeping, with the `sender_key` messagestore caps
+    # each sender's share by (addPendingPatch). The sender is the stable
+    # identity resolveSender found (a room occupant's occupant-id, a 1:1
+    # partner's bare JID), else the full JID it came from; the room's own
+    # broadcast (its moderation) has none.
+    proc PendingPatch {chatJid verdict} {
+        set sender [dict getdef $verdict sender {}]
+        set from [dict getdef $verdict from [dict getdef $sender from ""]]
+        if {[IsRoomChatJid $chatJid] && [jid resource $from] eq ""} {
+            set key ""
+        } elseif {[dict getdef $sender sender_id ""] ne ""} {
+            set key id:[dict get $sender sender_id]
+        } else {
+            set key from:$from
+        }
+        dict set verdict sender_key $key
+        dict remove $verdict verdict pending timestamp
     }
 
     # A row was stored (messagestore:<Inserted>): the corrections and
@@ -5992,7 +6037,7 @@ snit::type taco_message {
         # Before the classification: a XEP-0447 share may come with no body
         # at all, and is a message for having something to show.
         set attachments [$self ExpectAttachmentHashes $chatJid \
-            [NormalizeAuthorJid $chatJid [xsearch $msgNode -get @from]] \
+            [HashAuthorKey $chatJid [xsearch $msgNode -get @from] [$self OccupantIdOf $msgNode]] \
             [ExtractAttachments $msgNode $body]]
         set attachments [$self FetchThumbnails $chatJid $msgNode $args $attachments]
         # An invitation may come bodyless; it is still something to show.
@@ -6174,6 +6219,21 @@ snit::type taco_message {
         return $out
     }
 
+    # The key the hashes of a share by $fromJid were recorded under
+    # (HashAuthorKey), for the file module judging a download by its
+    # sender: a room occupant (room/nick) is the occupant-id of whoever
+    # holds that nick now, where the room vouches for one; anyone else is
+    # NormalizeAuthorJid's. Live only: the nick's holder now.
+    method hashAuthor {fromJid} {
+        if {![jid valid $fromJid] || [jid resource $fromJid] eq ""} { return $fromJid }
+        set room [jid norm [jid bare $fromJid]]
+        if {[catch {$client muc occupant -jid $room -nick [jid resource $fromJid]} occ]
+                || $occ eq ""} {
+            return $fromJid
+        }
+        return [HashAuthorKey $room?join $fromJid [dict getdef $occ occupant_id ""]]
+    }
+
     method MayFetchThumbnail {rawFrom} {
         if {$rawFrom eq "" || [jid resource $rawFrom] eq ""} { return 0 }
         if {![$client file AutofetchAllowed $rawFrom]} { return 0 }
@@ -6253,11 +6313,13 @@ snit::type taco_message {
                 set url [dict get $sources $sfsId]
                 dict set att url $url
                 # The hashes its share advertised now stand for the url.
+                set author [HashAuthorKey $chatJid [dict get $row from_jid] \
+                    [dict get $row occupant_id]]
                 set pending [$client file ExpectedHashes \
-                    [sfs_hash_key $chatJid [dict get $row from_jid] $sfsId]]
+                    [sfs_hash_key $chatJid $author $sfsId]]
                 if {[llength $pending]} {
                     catch {$client file ExpectHashes -url $url -hashes $pending \
-                        -from [dict get $row from_jid]}
+                        -from $author}
                 }
                 set changed 1
             }
@@ -6315,7 +6377,8 @@ snit::type taco_message {
         if {$nick eq "" || $senderNick eq $nick} { return 0 }
         set me [list [jid norm [jid bare [$client cget -jid]]] [jid norm $room]/$nick]
         foreach m $mentions {
-            set who [string range [dict get $m uri] 5 end]
+            # The JID without the ?query an xmpp: URI may carry (?message).
+            set who [lindex [split [string range [dict get $m uri] 5 end] ?] 0]
             if {[catch {jid norm [jid bare $who]} bare]} continue
             set res [jid resource $who]
             if {($res eq "" && $bare in $me) || "$bare/$res" in $me} { return 1 }
@@ -6417,9 +6480,13 @@ proc MentionNodes {mentions shift} {
 # indicators are one flag. Letters, digits, punctuation, spaces and control
 # characters are not emoji, save a keycap's base (0-9 # *) before its mark
 # and the five emoji Unicode files under punctuation or letters (‼ ⁉ ℹ 〰 〽).
+# Nor is a code point Tcl's Unicode tables call no graphic character: an
+# unassigned one, a private-use one (whose picture is the sender's font's
+# guess), a lone surrogate (which no UTF-8 encodes).
 proc reaction_is_one_emoji {e} {
     set n [string length $e]
-    if {$n == 0 || $n > 16 || [string length [encoding convertto utf-8 $e]] > 64} { return 0 }
+    if {$n == 0 || $n > 16 || [catch {encoding convertto utf-8 $e} bytes]
+            || [string length $bytes] > 64} { return 0 }
     set clusters 0
     set joined 0
     set ri 0
@@ -6448,7 +6515,8 @@ proc reaction_is_one_emoji {e} {
                   || $cp == 0x3030 || $cp == 0x303D} {
             # Emoji=Yes (emoji-data.txt), though Po, Ll or Pd.
         } elseif {$cp < 0xA9 || [string is space $ch] || [string is control $ch]
-                  || [string is alnum $ch] || [string is punct $ch]} {
+                  || [string is alnum $ch] || [string is punct $ch]
+                  || ![string is graph $ch]} {
             return 0
         }
         if {$joined} {
@@ -7057,6 +7125,25 @@ proc NormalizeAuthorJid {chatJid fromJid} {
         return $fromJid
     }
     return [jid bare $fromJid]
+}
+
+# Who a share's advertised hashes are recorded for (file.tcl ExpectHashes
+# -from, sfs_hash_key): the author as NormalizeAuthorJid has it, except a
+# room occupant the room vouches an occupant-id for (XEP-0421; OccupantIdOf,
+# a row's occupant_id), which is that id in the room, written
+# `occupant-id:ID@room`: a nick is not an identity, and another occupant
+# who takes it later must not be judged by the hashes the first one gave,
+# nor have its own judged by them. No JID is spelt so (a localpart has no
+# ':'), so neither a contact nor a nick can stand for it. A room's
+# occupant with none stays room/nick. The real JID behind a nick is not
+# used: the occupant list says who holds the nick now, which for a page of
+# the archive is not who held it then.
+proc HashAuthorKey {chatJid fromJid occupantId} {
+    if {$occupantId ne "" && [IsRoomChatJid $chatJid] && [jid valid $fromJid]
+            && [jid resource $fromJid] ne ""} {
+        return "occupant-id:$occupantId@[jid norm [jid bare $fromJid]]"
+    }
+    return [NormalizeAuthorJid $chatJid $fromJid]
 }
 
 # Resource component for 1:1 senders (the ephemeral client tag — useful

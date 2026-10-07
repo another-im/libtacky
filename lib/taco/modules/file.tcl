@@ -1,7 +1,7 @@
 package require sha1
-# XEP-0300's other hash functions (tclcrypto::digest); a build without the
+# XEP-0300's other hash functions (tackycrypto::digest); a build without the
 # extension computes sha-256 alone, through ::tacky::omemo::sha256.
-catch {package require tclcrypto}
+catch {package require tackycrypto}
 
 # File transfers (XEP-0363 upload + download). Every transfer has an id and
 # reports progress/completion through one event, both directions:
@@ -453,9 +453,12 @@ snit::type taco_file {
         array set opts $args
         set id $opts(-id)
         set part $opts(-part)
-        set bytes [read_file $part]
         set sealed 0
-        if {$opts(-key) ne ""} {
+        if {$opts(-key) eq ""} {
+            # A plain file is hashed in pieces, never read whole.
+            set digest [hash_file_digest sha-256 $part]
+        } else {
+            set bytes [read_file $part]
             # The GCM tag is checked now in either mode: a file whose tag
             # fails is refused here, never kept to fail each later `read`.
             set plain [::tacky::omemo::media_decrypt $opts(-key) $opts(-iv) $bytes]
@@ -466,8 +469,10 @@ snit::type taco_file {
                 write_file_atomic $part $bytes
             }
             unset plain
+            set digest [::tacky::omemo::sha256 $bytes]
+            unset bytes
         }
-        set url [p2p_url [binary encode base64 [::tacky::omemo::sha256 $bytes]] $opts(-name)]
+        set url [p2p_url [binary encode base64 $digest] $opts(-name)]
         set hash [$self UrlHash $url]
         set full [$self AttachPath $url $hash]
         file mkdir [file dirname $full]
@@ -821,15 +826,19 @@ snit::type taco_file {
         # later `read` -- and the hash its share advertised (XEP-0300 in the
         # XEP-0446 or XEP-0385 metadata, ExpectHashes), of the plaintext. A
         # file that fails either is refused, the .part deleted (Terminal).
-        # The whole file is read once, as the decrypt needs it anyway.
-        # A plain share with no hash to check it by is kept as it came and
-        # never read: a user's download has no size cap, and a large video
-        # read whole would cost its size in RAM.
+        # An OMEMO share is read whole once, as the decrypt needs it; a plain
+        # one is hashed from the file in pieces, and with no hash to check it
+        # by is not read at all: a user's download has no size cap.
         set mediakey [dict get $Transfers($id) mediakey]
         set url [dict get $Transfers($id) url]
         set from [dict get $Transfers($id) from]
         set verdict unknown
-        if {$mediakey ne "" || [$self HashesToCheck $url $from]} {
+        if {$mediakey eq "" && [$self HashesToCheck $url $from]} {
+            if {[catch {$self HashVerdictFile $url $from $full.part} verdict]} {
+                $self Terminal $id failed "read: $verdict"
+                return
+            }
+        } elseif {$mediakey ne ""} {
             if {[catch {read_file $full.part} bytes]} {
                 $self Terminal $id failed "read: $bytes"
                 return
@@ -876,7 +885,7 @@ snit::type taco_file {
     # Whether a url's shares advertised a hash HashVerdict would check for a
     # download from $from: one in a function this build computes.
     method HashesToCheck {url from} {
-        foreach pair [$self ExpectedHashes $url $from] {
+        foreach pair [$self JudgingHashes [$self HashRecords $url] $from] {
             if {[lindex $pair 0] in [hash_algos]} { return 1 }
         }
         return 0
@@ -949,6 +958,13 @@ snit::type taco_file {
     method HashSender {recs from} {
         if {$from eq ""} { return "" }
         if {[dict exists $recs $from]} { return $from }
+        # A room share is kept under its sharer's occupant-id when the room
+        # vouches for it (message.tcl HashAuthorKey): room/nick stands for
+        # whoever holds that nick now.
+        if {![catch {$client message hashAuthor $from} k] && [dict exists $recs $k]} {
+            return $k
+        }
+        if {![jid valid $from]} { return "" }
         set bare [jid bare $from]
         if {$bare ne $from && [dict exists $recs $bare]} { return $bare }
         return ""
@@ -969,19 +985,37 @@ snit::type taco_file {
         return $out
     }
 
-    # Whether $bytes are the file the url's shares advertised: ok, mismatch
-    # or unknown (hash_check). The share being downloaded is what counts:
-    # with its sender known ($from, the download's -from), only that
-    # sender's hashes judge it, and a sender with none leaves it unknown.
-    # With no sender, the bytes are ok when any sender's hashes match them
-    # and refused only when some mismatch and none match.
+    # The pairs that judge a download from $from: that sender's (HashSender)
+    # when it is named; with none named, only the hashes recorded with no
+    # sender (a record from before they were kept per sender, or a share
+    # whose sender was not given), the share's own as far as we know. Any
+    # other sender's are not the share's: a stranger's bogus hash used to
+    # refuse a hash-less share downloaded without -from (the 2026-10-02
+    # audit), so those leave the download unverified rather than blocked.
+    method JudgingHashes {recs from} {
+        if {$from eq ""} { return [dict getdef $recs "" {}] }
+        set k [$self HashSender $recs $from]
+        return [expr {$k eq "" ? {} : [dict get $recs $k]}]
+    }
+
+    # Whether $bytes are the file the url's share advertised: ok, mismatch
+    # or unknown (hash_check) against the share's own hashes (JudgingHashes);
+    # a share with none leaves it unknown.
     method HashVerdict {url from bytes} {
+        return [hash_check [$self JudgingHashes [$self HashRecords $url] $from] $bytes]
+    }
+
+    # HashVerdict over the file at $path, hashed in pieces.
+    method HashVerdictFile {url from path} {
+        return [hash_file_check [$self JudgingHashes [$self HashRecords $url] $from] $path]
+    }
+
+    # Whether $bytes are what any of the url's shares advertised, for a
+    # cached file no share is being downloaded for (Unseal): ok when some
+    # sender's hashes match them, mismatch only when some mismatch and none
+    # match, unknown when there is nothing to check.
+    method AnyHashVerdict {url bytes} {
         set recs [$self HashRecords $url]
-        if {$from ne ""} {
-            set k [$self HashSender $recs $from]
-            if {$k eq ""} { return unknown }
-            return [hash_check [dict get $recs $k] $bytes]
-        }
         set verdict unknown
         dict for {k pairs} $recs {
             switch -- [hash_check $pairs $bytes] {
@@ -1104,7 +1138,7 @@ snit::type taco_file {
             if {$parsed eq "" || [lindex $parsed 1] ne $iv || [lindex $parsed 2] ne $key} {
                 error $plain
             }
-            set verdict [$self HashVerdict $url "" $ct]
+            set verdict [$self AnyHashVerdict $url $ct]
             if {$verdict eq "mismatch"} {
                 error "does not decrypt and does not match its advertised hash"
             }
@@ -2077,8 +2111,8 @@ snit::type taco_file {
         }
     }
 
-    # Drop the downloaded original, its key row and its read cache entry
-    # for a source. Only ever touches
+    # Drop the downloaded original, its key row, its read cache entry and
+    # the hashes its shares advertised for a source. Only ever touches
     # hash-derived paths under our own roots, so the file behind a -path is
     # never at risk.
     method uncache {args} {
@@ -2093,6 +2127,12 @@ snit::type taco_file {
         $self DropAttachKey $hash
         $self RecordVerified $hash 0
         $self ThumbDrop $hash
+        # The hashes its shares advertised go too, the old single record
+        # with them: a stranger's bogus one would otherwise judge every
+        # later download of the url.
+        [$client store] commit [list \
+            [::tacky::storage::op_module_delete [$client account_id] attachment_hashes $hash] \
+            [::tacky::storage::op_module_delete [$client account_id] attachment_hash $hash]]
     }
 
     # --- Thumbnails a host drew, kept -------------------------------------
@@ -2421,24 +2461,33 @@ proc esfs_url {encNode} {
 }
 
 # XEP-0300 sha-256 of a file, base64 as the <hash/> element carries it. The
-# digest is ::tacky::omemo::sha256 (omemo.tcl, over tclcrypto); a build without the
+# digest is ::tacky::omemo::sha256 (omemo.tcl, over tackycrypto); a build without the
 # extension has none, and the caller treats that as "no hash", which
 # XEP-0447 allows.
 proc sha256_file_b64 {path} {
-    set fh [open $path rb]
-    try { set bytes [read $fh] } finally { close $fh }
-    return [binary encode base64 [::tacky::omemo::sha256 $bytes]]
+    return [binary encode base64 [hash_file_digest sha-256 $path]]
+}
+
+# The raw digest of the file at $path under $algo, read in pieces where the
+# extension can (tackycrypto::digest_file), so a large file is never held in
+# memory whole; read whole otherwise.
+proc hash_file_digest {algo path} {
+    if {[llength [info commands ::tackycrypto::digest_file]]} {
+        if {$algo ni [hash_algos]} { error "unsupported hash function $algo" }
+        return [::tackycrypto::digest_file $algo $path]
+    }
+    return [hash_digest $algo [read_file $path]]
 }
 
 # --- XEP-0300 hashes -------------------------------------------------------
 #
 # The functions this build computes, by their text names: the MUST and
-# SHOULD ones of XEP-0300 §4 that libcrypto has (tclcrypto::digest), sha-256
+# SHOULD ones of XEP-0300 §4 that libcrypto has (tackycrypto::digest), sha-256
 # first, the one every peer speaks and the one we send. BLAKE2b, the other
 # MUST, is not in LibreSSL. A peer's hash in any other function is one we
 # cannot check, never one we trust.
 proc hash_algos {} {
-    if {[llength [info commands ::tclcrypto::digest]]} {
+    if {[llength [info commands ::tackycrypto::digest]]} {
         return {sha-256 sha-512 sha3-256 sha3-512}
     }
     return {sha-256}
@@ -2448,8 +2497,8 @@ proc hash_algos {} {
 # hash_algos.
 proc hash_digest {algo bytes} {
     if {$algo ni [hash_algos]} { error "unsupported hash function $algo" }
-    if {[llength [info commands ::tclcrypto::digest]]} {
-        return [::tclcrypto::digest $algo $bytes]
+    if {[llength [info commands ::tackycrypto::digest]]} {
+        return [::tackycrypto::digest $algo $bytes]
     }
     return [::tacky::omemo::sha256 $bytes]
 }
@@ -2475,12 +2524,21 @@ proc hash_nodes {node} {
 # not (a value that is not base64 is a mismatch), `unknown` when there was
 # nothing we can compute.
 proc hash_check {hashes bytes} {
+    return [HashCheckWith $hashes [list hash_digest] $bytes]
+}
+
+# hash_check over the file at $path, hashed in pieces (hash_file_digest).
+proc hash_file_check {hashes path} {
+    return [HashCheckWith $hashes [list hash_file_digest] $path]
+}
+
+proc HashCheckWith {hashes digest subject} {
     set checked 0
     foreach pair $hashes {
         lassign $pair algo value
         if {$algo ni [hash_algos]} continue
         if {[catch {binary decode base64 -strict $value} want]} { return mismatch }
-        if {[hash_digest $algo $bytes] ne $want} { return mismatch }
+        if {[{*}$digest $algo $subject] ne $want} { return mismatch }
         incr checked
     }
     return [expr {$checked ? "ok" : "unknown"}]

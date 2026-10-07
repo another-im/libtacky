@@ -56,7 +56,7 @@ fn open(label: &[u8], private: &[u8; 32], envelope: &[u8]) -> Result<Vec<u8>, Er
 }
 
 #[test]
-fn tclcrypto_opens_the_pinned_push_envelope() {
+fn tackycrypto_opens_the_pinned_push_envelope() {
     // The host binding's suite's fixed vector, sealed once by an
     // independent implementation of the push server's seal.
     let private = hex("0f861ecb838d61aee6f0e098e154ee9cf121f1a118bf0dd6533df3a84e6b6eb3").try_into().unwrap();
@@ -70,7 +70,7 @@ fn tclcrypto_opens_the_pinned_push_envelope() {
     let low_order = [&envelope[..1], &[0; 32], &envelope[33..]].concat();
     assert_eq!(open(FPUSH_LABEL, &private, &low_order), Err(Error::Invalid));
 
-    // tclcrypto writes HKDF out as an extract and one expand block, so the
+    // tackycrypto writes HKDF out as an extract and one expand block, so the
     // crate's HKDF has to be exactly those two HMACs for the swap to be one.
     let prk = hash::hmac(Hash::Sha256, &[0; 32], &[7; 32]);
     let block = hash::hmac(Hash::Sha256, &prk, &[FPUSH_LABEL, &[1]].concat());
@@ -78,7 +78,7 @@ fn tclcrypto_opens_the_pinned_push_envelope() {
 }
 
 #[test]
-fn tclcrypto_box_round_trips_and_refuses_what_it_must() {
+fn tackycrypto_box_round_trips_and_refuses_what_it_must() {
     // `box_seal` and `box_open` under a label, as the drafts store calls them.
     let private = [3; 32];
     let public = curve::x25519_public(&private);

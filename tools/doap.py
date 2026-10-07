@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
 """libtacky's DOAP file (XEP-0453), generated from README.md's feature table.
 
-    python3 tools/doap.py [ROOT] > schema/tacky.doap
-        the DOAP on stdout
-    python3 tools/doap.py --check [ROOT]
-        writes nothing; fails when schema/tacky.doap is not what the
-        README's table makes now
+    python3 tools/doap.py [--check] [ROOT]
+        rewrite schema/tacky.doap; --check writes nothing and fails when
+        the file is not what the README's table makes now
 
 The project block is the XSF template's (xmpp.org's data/doap_template.xml):
 name, descriptions, homepage, bug database, licence, languages, systems and
@@ -14,8 +12,8 @@ mapped (DONE and MOSTLY: complete, WIP: partial, TODO: planned), the version
 when the row names one ("version 1.2", "v1.2", or the title followed by a
 number, as in "**OMEMO.** OMEMO 0.3"), and the row's bold title as the note.
 RFC rows, namespaced rows (urn:...) and libtacky's own rows are not XEPs and
-are left out. Standard library only, like tools/stats.py; `make doap` writes
-the file and `make test-stats` runs tools/test_doap.py with stats.py's suite.
+are left out. Standard library only, like tools/stats.py; `make doap` runs
+it.
 
 ROOT is the libtacky checkout (default: this file's parent directory).
 """
@@ -194,20 +192,19 @@ def main(argv):
             root = a
     with open(os.path.join(root, 'README.md'), encoding='utf-8') as f:
         doap = render(f.read())
-    if not check:
-        sys.stdout.reconfigure(encoding="utf-8")
-        sys.stdout.write(doap)
-        return 0
     path = os.path.join(root, DOAP_PATH)
     try:
         with open(path, encoding='utf-8') as f:
             current = f.read()
     except OSError:
         current = None
-    if current != doap:
-        print('doap.py: %s is stale; run `make doap` (python3 tools/doap.py > %s)'
-              % (DOAP_PATH, DOAP_PATH), file=sys.stderr)
+    if current == doap:
+        return 0
+    if check:
+        print('doap.py: %s is stale; run `make doap`' % DOAP_PATH, file=sys.stderr)
         return 1
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(doap)
     return 0
 
 

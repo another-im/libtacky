@@ -21,7 +21,7 @@
 # session has now. Such a handle is kept only to be destroyed once it says
 # it is closed.
 
-package require tclcrypto
+package require tackycrypto
 
 namespace eval ::tacky::session::stream {
     namespace path ::tacky::session
@@ -273,7 +273,7 @@ proc ::tacky::session::stream::OnHeader {S node} {
     if {$mode eq "component"} {
         # XEP-0114 §3: no features; the stream id is the challenge.
         set secret [dict get [Get $S config] -password]
-        set digest [binary encode hex [tclcrypto::digest sha-1 \
+        set digest [binary encode hex [tackycrypto::digest sha-1 \
             [encoding convertto utf-8 "[Get $S stream_id]$secret"]]]
         Phase $S handshake
         session::Send $S [dict create tag handshake ns jabber:client attrs {} \

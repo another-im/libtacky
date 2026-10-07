@@ -16,6 +16,7 @@
 
 #ifdef RTCMV_TESTING
 void (*rtcmv_test_before_decode)(void);
+atomic_uint rtcmv_test_receiver_faults;
 #endif
 
 typedef struct {
@@ -23,13 +24,17 @@ typedef struct {
     size_t   len, cap;
     int      keyframe;
     uint32_t ts;
+    unsigned kf_gen;      /* keyframes admitted when it was (kf_gen below) */
 } EncFrame;
 
 struct RtcmvReceiver {
     RtcmvReceiverConfig cfg;
     /* atomic: the decode thread reads it unlocked, detach() writes it */
     atomic_int  track;
-    int         pt;         /* negotiated VP8 payload type; -1 = unknown */
+    /* the negotiated VP8 payload types, any of which may come (a line can
+     * carry several); none known: every one is taken */
+    uint8_t     pt_ok[128];
+    int         pt_known;
 
     RtcmvReasm *reasm;
     RtcmvDec   *dec;
@@ -65,6 +70,7 @@ struct RtcmvReceiver {
      * failing. Gate on this so nothing but a keyframe gets decoded once
      * that happens. */
     atomic_int  need_keyframe;
+    atomic_uint kf_gen;       /* keyframes admitted (rtcmv_kfgate_*_gen) */
 
     atomic_uint frames_in, frames_dec;
 };
@@ -119,7 +125,11 @@ static void *decode_loop(void *arg)
             if (rtcmv_test_before_decode) rtcmv_test_before_decode();
 #endif
             const int ok = rtcmv_dec_frame(r->dec, f.buf, f.len, on_decoded, r) == 0;
-            rtcmv_kfgate_on_decode(&r->need_keyframe, ok);
+            /* Under the queue's lock, as admission: a keyframe admitted
+             * after this frame keeps the gate open (rtcmv_internal.h). */
+            pthread_mutex_lock(&r->q_lock);
+            rtcmv_kfgate_on_decode_gen(&r->need_keyframe, ok, f.kf_gen, &r->kf_gen);
+            pthread_mutex_unlock(&r->q_lock);
             RTCMV_DBG("decode %s ts=%u len=%zu keyframe=%d first_byte=0x%02x",
                      ok ? "ok" : "FAILED", f.ts, f.len, f.keyframe,
                      f.len ? f.buf[0] : 0);
@@ -197,15 +207,26 @@ static void reasm_on_frame(const uint8_t *frame, size_t len, int keyframe,
             return;
         }
     }
-    if (keyframe) rtcmv_kfgate_on_admit_keyframe(&r->need_keyframe);
     int slot = (r->q_head + r->q_count) % DECODE_Q;
     EncFrame *e = &r->q[slot];
     if (e->cap < len) {
-        uint8_t *nb = realloc(e->buf, len);
-        if (!nb) { pthread_mutex_unlock(&r->q_lock); return; }
+        uint8_t *nb = RTCMV_RECEIVER_FAULT(RTCMV_FAULT_QUEUE_ALLOC) ? NULL : realloc(e->buf, len);
+        if (!nb) {
+            /* A frame dropped for want of room is a lost frame: the gate
+             * shuts (a keyframe's admission opened nothing yet). */
+            RTCMV_WARN("no memory for a %zu-byte frame: dropped, waiting for a keyframe", len);
+            rtcmv_kfgate_on_loss(&r->need_keyframe);
+            pthread_mutex_unlock(&r->q_lock);
+            receiver_request_keyframe(r);
+            return;
+        }
         e->buf = nb; e->cap = len;
     }
     memcpy(e->buf, frame, len);
+    /* The gate opens once the keyframe is queued, which is what the
+     * interframes after it need. */
+    e->kf_gen = keyframe ? rtcmv_kfgate_on_admit_keyframe_gen(&r->need_keyframe, &r->kf_gen)
+                         : atomic_load(&r->kf_gen);
     e->len = len; e->keyframe = keyframe; e->ts = ts;
     r->q_count++;
     pthread_cond_signal(&r->q_cv);
@@ -236,17 +257,18 @@ static void on_msg(int id, const char *msg, int size, void *ptr)
          * companion stream feeding straight into reassembly alongside
          * VP8 is a much better fit for "corruption with no detected
          * loss" than actual bit errors ever are. */
-        if (rtcmv_rtp_parse((const uint8_t *)msg, (size_t)size, &v) != 0) {
-            RTCMV_WARN("rtp parse failed, size=%d", size);
+        uint16_t pad_seq;
+        uint32_t pad_ssrc;
+        if (rtcmv_rtp_padding_only((const uint8_t *)msg, (size_t)size, &pad_seq, &pad_ssrc)) {
             /* Padding-only packets still take a sequence number. */
-            const uint8_t *b = (const uint8_t *)msg;
-            if (size >= 12 && (b[0] >> 6) == 2) {
-                rtcmv_reasm_note_seq(r->reasm, (uint16_t)(b[2] << 8 | b[3]),
-                                     (uint32_t)b[8] << 24 | (uint32_t)b[9] << 16 |
-                                     (uint32_t)b[10] << 8 | b[11]);
-            }
-        } else if (r->pt >= 0 && v.pt != r->pt) {
-            RTCMV_DBG("dropping packet pt=%u (expected %d) seq=%u", v.pt, r->pt, v.seq);
+            RTCMV_DBG("padding-only packet seq=%u", pad_seq);
+            rtcmv_reasm_note_seq(r->reasm, pad_seq, pad_ssrc);
+        } else if (rtcmv_rtp_parse((const uint8_t *)msg, (size_t)size, &v) != 0) {
+            /* Malformed: its sequence number stays a hole, so the frame
+             * it belonged to is given up, not completed without it. */
+            RTCMV_WARN("rtp parse failed, size=%d", size);
+        } else if (r->pt_known && !r->pt_ok[v.pt & 0x7f]) {
+            RTCMV_DBG("dropping packet pt=%u (not VP8's) seq=%u", v.pt, v.seq);
             rtcmv_reasm_note_seq(r->reasm, v.seq, v.ssrc);
         } else {
             rtcmv_reasm_push(r->reasm, &v);
@@ -265,7 +287,6 @@ RtcmvReceiver *rtcmv_receiver_new(const RtcmvReceiverConfig *cfg)
         snprintf(r->stream_dir, sizeof(r->stream_dir), "%s", cfg->stream_dir);
     r->cfg.stream_dir = r->stream_dir;
     atomic_init(&r->track, -1);
-    r->pt    = -1;
     atomic_init(&r->need_keyframe, 1);
     pthread_mutex_init(&r->q_lock, NULL);
     pthread_mutex_init(&r->kf_lock, NULL);
@@ -308,9 +329,11 @@ int rtcmv_receiver_attach(RtcmvReceiver *r, int rtc_track)
     if (!r->stream) r->stream = rtcmv_stream_create(r->stream_dir);
     if (!r->stream) return -1;
 
-    int pts[8] = {0};
-    int n = rtcGetTrackPayloadTypesForCodec(rtc_track, "VP8", pts, 8);
-    r->pt = n > 0 ? pts[0] : -1;
+    int pts[128] = {0};   /* room for every payload type there is */
+    int n = rtcGetTrackPayloadTypesForCodec(rtc_track, "VP8", pts, 128);
+    memset(r->pt_ok, 0, sizeof(r->pt_ok));
+    for (int i = 0; i < n; i++) r->pt_ok[pts[i] & 0x7f] = 1;
+    r->pt_known = n > 0;
     if (n <= 0) RTCMV_WARN("no VP8 payload type on track %d (rc=%d); "
                           "accepting any PT", rtc_track, n);
 
@@ -326,13 +349,20 @@ int rtcmv_receiver_attach(RtcmvReceiver *r, int rtc_track)
 
     atomic_store(&r->track, rtc_track);
     rtcmv_reg_set_receiver(rtc_track, r);
-    rtcChainRtcpReceivingSession(rtc_track);
+    /* Once for the track, as the sender's handlers (rtcmv_sender.c). */
+    if (rtcmv_reg_chain_once(rtc_track, RTCMV_CHAIN_RECEIVER))
+        rtcChainRtcpReceivingSession(rtc_track);
     rtcSetUserPointer(rtc_track, r);
     rtcSetMessageCallback(rtc_track, on_msg);
 
     if (!atomic_exchange(&r->run, 1)
-            && pthread_create(&r->dec_th, NULL, decode_loop, r) != 0) {
+            && (RTCMV_RECEIVER_FAULT(RTCMV_FAULT_DECODE_THREAD) ||
+                pthread_create(&r->dec_th, NULL, decode_loop, r) != 0)) {
+        /* Nothing to decode with: the attach undone, the track the
+         * receiver's no more. */
+        RTCMV_ERR("receiver: the decode thread did not start");
         atomic_store(&r->run, 0);
+        rtcmv_receiver_detach(r);
         return -1;
     }
     RTCMV_INFO("receiver attached track=%d stream=%s", rtc_track,

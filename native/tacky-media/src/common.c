@@ -5,9 +5,12 @@
 #define _GNU_SOURCE
 #include "common.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <stdatomic.h>
 #include <stdlib.h>
+#include <string.h>
+#include <strings.h>
 #include <time.h>
 #ifndef _WIN32
 #include <fcntl.h>
@@ -112,7 +115,119 @@ int ar_open_check(const tacky_media_config *config, tacky_media_backend **out)
     if ((config->abi >> 16) != TACKY_MEDIA_ABI_MAJOR || (config->abi & 0xffffu) > TACKY_MEDIA_ABI_MINOR)
         return TACKY_MEDIA_E_VERSION;
     if (config->flags & ~(TACKY_MEDIA_FLAG_EVENT_THREAD | TACKY_MEDIA_FLAG_SANITIZE_SDP)) return TACKY_MEDIA_E_INVALID;
+    /* As tacky_media_set_log_level takes it; without a sink it is not read. */
+    if (config->on_log && ((int)config->log_level < TACKY_MEDIA_LOG_NONE || config->log_level > TACKY_MEDIA_LOG_VERBOSE))
+        return TACKY_MEDIA_E_INVALID;
     return TACKY_MEDIA_OK;
+}
+
+/* ------------------------------------------------------------------ */
+/* Redaction                                                            */
+/* ------------------------------------------------------------------ */
+
+/* The keys whose value is a secret, and those (an ICE ufrag) that are one
+ * only beside a password: with the pwd, the ufrag is the credential. */
+static const char *const R_PWD[] = {
+    "ice-pwd", "ice_pwd", "icepwd", "pwd", "passwd", "password", "credential", NULL
+};
+static const char *const R_UFRAG[] = {
+    "ice-ufrag", "ice_ufrag", "iceufrag", "ufrag", "usernamefragment", NULL
+};
+
+static int r_word(char c) { return isalnum((unsigned char)c) || c == '_' || c == '-'; }
+static int r_end(char c) { return !c || isspace((unsigned char)c) || strchr("\"',;}])<>&", c); }
+
+/* At s[i], one of `keys` (any case, a whole word) with its separator (":",
+ * "=", JSON's '":"'): the length up to its value, 0 when there is none. */
+static size_t r_key(const char *s, size_t i, const char *const *keys)
+{
+    if (i > 0 && r_word(s[i - 1])) return 0;
+    for (; *keys; keys++) {
+        size_t j = i + strlen(*keys);
+        if (strncasecmp(s + i, *keys, j - i) != 0 || r_word(s[j])) continue;
+        if (s[j] == '"' || s[j] == '\'') j++;
+        while (s[j] == ' ' || s[j] == '\t') j++;
+        if (s[j] != ':' && s[j] != '=') continue;
+        j++;
+        while (s[j] == ' ' || s[j] == '\t') j++;
+        if (s[j] == '"' || s[j] == '\'') j++;
+        if (!r_end(s[j])) return j - i;
+    }
+    return 0;
+}
+
+/* At s[i], a STUN or TURN URL with credentials (turn:user:pass@host,
+ * turns://user:pass@host): the length of the scheme, and in *at where its
+ * last '@' is; 0 when it is not one. */
+static size_t r_url(const char *s, size_t i, size_t *at)
+{
+    static const char *const schemes[] = { "turns:", "turn:", "stuns:", "stun:", NULL };
+    if (i > 0 && isalnum((unsigned char)s[i - 1])) return 0;
+    for (const char *const *k = schemes; *k; k++) {
+        size_t j = i + strlen(*k);
+        if (strncasecmp(s + i, *k, j - i) != 0) continue;
+        if (s[j] == '/' && s[j + 1] == '/') j += 2;
+        size_t last = 0;
+        for (size_t e = j; !r_end(s[e]); e++)
+            if (s[e] == '@') last = e;
+        if (last <= j) return 0;
+        *at = last;
+        return j - i;
+    }
+    return 0;
+}
+
+/* At s[i], libwebrtc's candidate as it logs one (Candidate::ToString:
+ * Cand[<transport>:<foundation>:...:<ufrag>:<pwd>:<network id>:<cost>:
+ * <generation>], its addresses perhaps IPv6 in brackets): where its ufrag
+ * starts (*u), its pwd (*p) and what follows the pwd (*rest), counted from
+ * the closing bracket; 0 when it is not one. */
+static int r_cand(const char *s, size_t i, size_t *u, size_t *p, size_t *rest)
+{
+    if (strncmp(s + i, "Cand[", 5) != 0) return 0;
+    size_t close = 0, colon[5];
+    int k = 0;
+    for (size_t e = i + 5; s[e] && !isspace((unsigned char)s[e]); e++)
+        if (s[e] == ']') close = e;
+    for (size_t j = close; j > i + 5 && k < 5; j--)
+        if (s[j - 1] == ':') colon[k++] = j - 1;
+    if (!close || k < 5) return 0;
+    *u = colon[4] + 1;
+    *p = colon[3] + 1;
+    *rest = colon[2];
+    return 1;
+}
+
+size_t ar_redact(const char *in, char *out, size_t cap)
+{
+    static const char mark[] = "***";
+    size_t n = 0, i = 0, k, at, u, p, rest;
+    int paired = 0;
+    for (size_t p = 0; in[p] && !paired; p++) paired = r_key(in, p, R_PWD) != 0;
+#define PUT(c) do { if (n + 1 < cap) out[n] = (c); n++; } while (0)
+    while (in[i]) {
+        if (r_cand(in, i, &u, &p, &rest)) {
+            for (; i < u; i++) PUT(in[i]);
+            for (const char *m = mark; *m; m++) PUT(*m);
+            PUT(':');
+            for (const char *m = mark; *m; m++) PUT(*m);
+            i = rest;
+        } else if ((k = r_key(in, i, R_PWD)) || (paired && (k = r_key(in, i, R_UFRAG)))) {
+            for (size_t e = i + k; i < e; i++) PUT(in[i]);
+            for (const char *m = mark; *m; m++) PUT(*m);
+            while (!r_end(in[i])) i++;
+        } else if ((k = r_url(in, i, &at))) {
+            for (size_t e = i + k; i < e; i++) PUT(in[i]);
+            for (const char *m = mark; *m; m++) PUT(*m);
+            i = at;
+        } else {
+            PUT(in[i]);
+            i++;
+        }
+    }
+#undef PUT
+    if (cap) out[n < cap ? n : cap - 1] = 0;
+    return n;
 }
 
 /* ------------------------------------------------------------------ */

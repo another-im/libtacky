@@ -8,6 +8,11 @@ package require sha1
 set avatar_common [tacky_env -mock conn -taco-client {
     -host test.example.com -port 5222
     -username user -password pass -resource res
+} -extra-setup {
+    # PEP nicks and avatars are taken from contacts only (pubsub.tcl -contacts).
+    foreach who {alice bob carol mallory} {
+        c roster StoreItem [j item -jid $who@example.com -subscription both]
+    }
 }]
 
 proc avf_watch {} {
@@ -125,6 +130,15 @@ test avatar-metadata-from-a-full-jid-is-ignored {avatar metadata sent by a room 
         c.conn clear
         c.conn feed [avf_metadata_push room@muc.example.com/mallory $::avf_h1]
         list [c avatar metadata -jid room@muc.example.com] [c.conn get_written]
+    } -result {{} {}}
+
+test avatar-metadata-from-a-stranger-is-ignored {avatar metadata from a bare JID not in the roster is not recorded and fetches nothing, even for a JID on screen} \
+    {*}$avatar_common \
+    -body {
+        c avatar visible -jid stranger@example.com
+        c.conn clear
+        c.conn feed [avf_metadata_push stranger@example.com $::avf_h1]
+        list [c avatar metadata -jid stranger@example.com] [c.conn get_written]
     } -result {{} {}}
 
 test avatar-data-error-stores-nothing {a refused data fetch stores no bytes and announces nothing} \

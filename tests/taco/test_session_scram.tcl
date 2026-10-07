@@ -9,7 +9,7 @@
 # and the `=`/`,` escapes in `n=` (auth.rs a_scram_username_with_...).
 package require tcltest
 namespace import ::tcltest::*
-package require tclcrypto
+package require tackycrypto
 
 if {[info commands ::tacky::session::scram::ClientFinal] eq ""} {
     source [file join [file dirname [file normalize [info script]]] .. .. lib taco session scram.tcl]
@@ -155,9 +155,9 @@ test scram-keys-handed-back-and-taken-in {ClientFinal hands back {ClientKey Serv
         lassign [ClientFinal sha-256 pw "n,,n=u,r=abcd" $sf "" $keys] b sb keys2
         set second [expr {[clock microseconds] - $t0}]
         lassign [ClientFinal sha-256 pencil "n,,n=user,r=$nonce256" $first256 ""] - - k7677
-        set salted [tclcrypto::pbkdf2 sha-256 pencil [binary decode base64 W22ZaJ0SNY7soEsUEjb6gQ==] 4096 32]
+        set salted [tackycrypto::pbkdf2 sha-256 pencil [binary decode base64 W22ZaJ0SNY7soEsUEjb6gQ==] 4096 32]
         list [expr {$a eq $b && $sa eq $sb && $keys eq $keys2}] [expr {$second * 5 < $first}] \
-            [expr {$k7677 eq [list [tclcrypto::hmac sha-256 $salted "Client Key"] [tclcrypto::hmac sha-256 $salted "Server Key"]]}] \
+            [expr {$k7677 eq [list [tackycrypto::hmac sha-256 $salted "Client Key"] [tackycrypto::hmac sha-256 $salted "Server Key"]]}] \
             [Salt "r=x,s=c2FsdA==,i=1"] [Salt "r=x,i=1"] [Salt "r=x,s=***,i=1"]
     }
 } -result {1 1 1 salt {} {}}
@@ -172,7 +172,7 @@ test scram-salted-is-pbkdf2-for-xep-0480 {Salted is Hi(password, salt, i), XEP-0
     }
 } -result {YJpitbaHumWSsSpVLHn+O/GeThRaFnt5W3rKteifoPY= ITERATIONS}
 
-test scram-hash-and-nonce {mechanisms map to tclcrypto's names; a nonce is 24 base64 characters, no comma, fresh each time} -body {
+test scram-hash-and-nonce {mechanisms map to tackycrypto's names; a nonce is 24 base64 characters, no comma, fresh each time} -body {
     namespace eval ::scramtest {
         set a [Nonce]; set b [Nonce]
         list [Hash SCRAM-SHA-1] [Hash SCRAM-SHA-1-PLUS] [Hash SCRAM-SHA-256] [Hash SCRAM-SHA-256-PLUS] \
@@ -192,7 +192,7 @@ test scram-errors-carry-no-secret {no error a server can provoke repeats the pas
 
 test scram-non-ascii-password-is-utf-8 {a password above ASCII is its UTF-8 bytes, as the Rust session's sasl crate took it (no SASLprep)} -body {
     namespace eval ::scramtest {
-        set want [tclcrypto::pbkdf2 sha-256 [encoding convertto utf-8 "pässwörd"] salt 1 32]
+        set want [tackycrypto::pbkdf2 sha-256 [encoding convertto utf-8 "pässwörd"] salt 1 32]
         expr {[Salted sha-256 "pässwörd" salt 1] eq $want}
     }
 } -result 1

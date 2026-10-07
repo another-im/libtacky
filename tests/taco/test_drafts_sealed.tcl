@@ -67,6 +67,22 @@ test drafts-key-is-published-signed-by-the-omemo-identity \
             [expr {$pub ne $pushPub}]
     } -result {1 1 ok 1}
 
+test drafts-key-of-a-renewed-identity-is-retracted \
+    {after this device's OMEMO identity is renewed under a new device id, the drafts key it published under the old one is retracted and the new one published} \
+    {*}$ds_env -body {
+        ::drafts_h::up $::_client $acc laptop
+        set old [$::_client omemo device_id]
+        set had [expr {[::drafts_srv item $acc $NS_KEYS $old] ne ""}]
+        unset -nocomplain ::ds_wiped
+        $::_client omemo wipe_own_devices -profile legacy -include_self 1 \
+            -command {set ::ds_wiped} -onerror {set ::ds_wiped}
+        ::drafts_h::settle $acc
+        set new [$::_client omemo device_id]
+        list $had [expr {$new != $old}] [info exists ::ds_wiped] \
+            [expr {[::drafts_srv item $acc $NS_KEYS $old] ne ""}] \
+            [expr {[::drafts_srv item $acc $NS_KEYS $new] ne ""}]
+    } -result {1 1 1 0 1}
+
 test draft-is-sealed-and-opens-on-another-own-device \
     {a draft goes out sealed, never in clear, to this device and a trusted own device, and that device opens it} \
     {*}$ds_env -body {
@@ -136,7 +152,7 @@ test draft-is-not-sealed-to-a-key-with-a-bad-signature \
         set other [::drafts_h::other $acc 777]
         # Signed over another key than the one published: the server's own,
         # say, slipped in under the device's signature.
-        lassign [tclcrypto::generate_keypair] -> planted
+        lassign [tackycrypto::generate_keypair] -> planted
         set good [::drafts_h::keyItem $acc $other]
         ::drafts_srv put $acc $NS_KEYS 777 [j key -ns $NS_KEYS -device 777 {
             j pub -body [binary encode base64 $planted]

@@ -1,26 +1,19 @@
 #!/usr/bin/env python3
-"""libtacky's numbers: lines of code by part, the test cases the tree
-defines, and the coverage table of a finished coverage run. Standard
-library only, like tools/api.
+"""libtacky's numbers: lines of code per component, the test cases the
+tree defines, and the coverage of a finished coverage run. Standard library
+only.
 
     python3 tools/stats.py coverage COV_DIR [ROOT]
         COV_DIR/REPORT.md from what the coverage targets leave there (and
-        print it): coverage.mk's coverage-all-report and deps.mk's coverage run
-        this.
-    python3 tools/stats.py loc [ROOT]
-        the lines-of-code table, Markdown, on stdout
-    python3 tools/stats.py tests [ROOT]
-        the test cases defined, per suite family, Markdown, on stdout
+        print it): coverage.mk's coverage-all-report runs this.
     python3 tools/stats.py --readme [--cov COV_DIR] [--check] [ROOT]
         rewrite README.md's generated sections, each between its markers:
-          <!-- stats:loc -->       ... <!-- /stats:loc -->        always
-          <!-- stats:tests -->     ... <!-- /stats:tests -->      always
-          <!-- stats:architecture --> ... <!-- /stats:architecture -->  always
-          <!-- stats:summary -->   ... <!-- /stats:summary -->    always
-          <!-- stats:coverage -->  ... <!-- /stats:coverage -->   with --cov
+          <!-- stats:architecture --> ... <!-- /stats:architecture -->
+          <!-- stats:summary -->   ... <!-- /stats:summary -->
+          <!-- stats:tests -->     ... <!-- /stats:tests -->
         architecture is the component table (COMPONENTS): each one's code
-        and test lines, and its coverage; summary one line of the totals.
-        Without --cov the coverage section is left as it is, and the
+        and test lines, and its coverage; summary one line of the totals;
+        tests the test cases defined, per suite family. Without --cov the
         coverage column, its run and the summary's coverage are read back
         from the README's architecture table and written again: they are
         the record of the last full run, which `make docs` does not repeat.
@@ -28,19 +21,18 @@ library only, like tools/api.
 
 ROOT is the libtacky checkout (default: this file's parent directory).
 
-What is counted (`loc`): the files git tracks, so a count is the same on
+What is counted: the files git tracks, so a count is the same on
 every clone of one commit. Skipped: third_party/ and the other vendored
 sources, lockfiles, and prose and data
 (Markdown, text, JSON, YAML, images). A line is blank, comment or code;
 a file under a tests/ directory is test code, and so is a Rust
 `#[cfg(test)]` module inside a source file. Generated files (the C ABI
-header cbindgen writes, the recorded host surfaces, tackywire's method table) are counted apart and
-not as code. The counting is this file's own, not cloc's: the build
-images carry no cloc, and a count must not depend on which machine made it.
+header cbindgen writes, tackywire's method table) are not counted. The
+counting is this file's own, not cloc's: the build images carry no cloc, and
+a count must not depend on which machine made it.
 
-The architecture table counts the same lines per component instead of
-per part, so its total is `loc`'s: COMPONENTS names each component's
-paths, and TEST_RULES says which component a suite of the shared tests/
+The architecture table counts those lines per component: COMPONENTS names
+each component's paths, and TEST_RULES says which component a suite of the shared tests/
 tree exercises; whatever neither claims is the `everything else` row.
 Its coverage cell aggregates the run's figures per component and language
 (Rust and C by source file, Tcl by lib/ file), and says when the run was
@@ -69,36 +61,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # ---------------------------------------------------------------------------
 # Lines of code
 
-# (part, path prefixes), first match wins; a path matching none is `other`.
-PARTS = [
-    ('lib/taco/session (the XMPP session)', ('lib/taco/session/',)),
-    ('lib/taco (the modules)', ('lib/taco/',)),
-    ('lib/ (the other packages)', ('lib/',)),
-    ('examples/', ('examples/',)),
-    ('tests/ (the suites and peers)', ('tests/',)),
-    ('tacky-core (Rust)', ('native/tacky-core/',)),
-    ('tacky-keyring (Rust)', ('native/tacky-keyring/',)),
-    ('tacky-crypto (Rust)', ('native/tacky-crypto/',)),
-    ('tacky-ratchet (Rust)', ('native/tacky-ratchet/',)),
-    ('tacky-media (C, C++)', ('native/tacky-media/',)),
-    # Before ext/: first match wins.
-    ('tackycrypto', ('ext/tackycrypto/',)),
-    ("ext/tackymedia (the native media backends' Tcl binding)", ('ext/tackymedia/',)),
-    ('ext/ (the Tcl bindings)', ('ext/',)),
-    ('embed/', ('embed/',)),
-    ('tools/', ('tools/',)),
-    ('build files', ('Makefile', 'deps.mk', 'tcl.mk', 'coverage.mk', 'release.mk',
-                     'platforms/', 'docker/', 'Cargo.toml')),
-]
-
 SKIP = re.compile(
     r'(^|/)third_party/|(^|/)speexdsp/|(^|/)miniaudio\.h$|(^|/)Cargo\.lock$|^native/tacky-ratchet/tests/picomemo/'
     r'|(^|/)package-lock\.json$|(^|/)LICENSE[^/]*$|(^|/)COPYING[^/]*$')
 
 GENERATED = {
     'native/tacky-core/include/tacky_ffi.h',
-    'tests/taco/qt_surface.tcl',
-    'tests/taco/ios_surface.tcl',
     'lib/tackywire/methods.tcl',
 }
 
@@ -216,16 +184,8 @@ def language_of(path):
     return None
 
 
-def part_of(path):
-    for name, prefixes in PARTS:
-        for p in prefixes:
-            if path == p or path.startswith(p):
-                return name
-    return 'other'
-
-
 def file_counts(root):
-    """(path, {code, comment, tests, generated}) for every file counted."""
+    """(path, {code, comment, tests}) for every file counted."""
     for path in tracked_files(root):
         if SKIP.search(path):
             continue
@@ -240,12 +200,10 @@ def file_counts(root):
             continue
         if lines and lines[-1] == '':
             lines.pop()
-        row = dict(code=0, comment=0, tests=0, generated=0)
-        kinds = classify(lines, kind)
         if path in GENERATED:
-            row['generated'] = sum(1 for k in kinds if k != 'blank')
-            yield path, row
             continue
+        row = dict(code=0, comment=0, tests=0)
+        kinds = classify(lines, kind)
         test_idx = set(range(len(lines))) if TESTS.search(path) else set()
         if path.endswith('.rs') and not test_idx:
             test_idx = rust_test_lines(lines)
@@ -260,38 +218,8 @@ def file_counts(root):
         yield path, row
 
 
-def count_loc(root):
-    """{part: {code, comment, tests, generated, files}} and the totals."""
-    parts = {name: dict(code=0, comment=0, tests=0, generated=0, files=0)
-             for name, _ in PARTS + [('other', ())]}
-    for path, counts in file_counts(root):
-        row = parts[part_of(path)]
-        row['files'] += 1
-        for k, v in counts.items():
-            row[k] += v
-    return parts
-
-
-def loc_markdown(root):
-    parts = count_loc(root)
-    out = ['| part | files | code | comments | tests | generated |',
-           '|---|---:|---:|---:|---:|---:|']
-    tot = dict(code=0, comment=0, tests=0, generated=0, files=0)
-    for name, _ in PARTS + [('other', ())]:
-        r = parts[name]
-        if not r['files']:
-            continue
-        out.append('| %s | %d | %d | %d | %d | %d |' % (
-            name, r['files'], r['code'], r['comment'], r['tests'], r['generated']))
-        for k in tot:
-            tot[k] += r[k]
-    out.append('| **total** | **%d** | **%d** | **%d** | **%d** | **%d** |' % (
-        tot['files'], tot['code'], tot['comment'], tot['tests'], tot['generated']))
-    return '\n'.join(out) + '\n'
-
-
 # ---------------------------------------------------------------------------
-# The architecture table: `loc`'s lines again, per component
+# The architecture table: the lines per component
 
 # (component, language, what it is, the path prefixes of its code). A file
 # belongs to the first component one of whose prefixes it starts with, and
@@ -321,7 +249,7 @@ COMPONENTS = [
      ('lib/xmpp/', 'lib/tackydriver/')),
     # Before the `ext/` catch-all below: the first matching prefix wins.
     ('`ext/tackycrypto`, `native/tacky-crypto`', 'C, Rust',
-     "the crypto the store and the `tclcrypto` package run on: SHA-1/2/3, HMAC, HKDF, PBKDF2, "
+     "the crypto the store and the `tackycrypto` package run on: SHA-1/2/3, HMAC, HKDF, PBKDF2, "
      "AES (CBC, CTR, GCM) and X25519 over the RustCrypto crates with a C ABI, and the Tcl binding "
      "(the push envelope, boxes, AEAD, hashcash, digests, HMAC, PBKDF2)",
      ('ext/tackycrypto/', 'native/tacky-crypto/')),
@@ -406,20 +334,27 @@ def component_of(path):
     return REST[0]
 
 
+# The lines of test code that drive the client against a real server
+# (tests/taco_integration/): counted in `lib/taco`'s tests like the rest,
+# and named apart in the summary.
+INTEGRATION = re.compile(r'^tests/taco_integration/')
+
+
 def count_components(root):
-    """{component: {code, comment, tests, generated, files, langs}}, REST
-    included; langs is {language: code lines} for the total row's split."""
-    rows = {c[0]: dict(code=0, comment=0, tests=0, generated=0, files=0, langs={})
-            for c in COMPONENTS + [REST]}
+    """({component: {code, comment, tests, langs}}, integration test lines),
+    REST included; langs is {language: code lines} for the total row's split."""
+    rows = {c[0]: dict(code=0, comment=0, tests=0, langs={}) for c in COMPONENTS + [REST]}
+    integration = 0
     for path, counts in file_counts(root):
         row = rows[component_of(path)]
-        row['files'] += 1
         for k, v in counts.items():
             row[k] += v
         lang = language_of(path)
         if lang and counts['code']:
             row['langs'][lang] = row['langs'].get(lang, 0) + counts['code']
-    return rows
+        if INTEGRATION.search(path):
+            integration += counts['tests']
+    return rows, integration
 
 
 # The order the architecture table lists the components in: lib/ first,
@@ -510,20 +445,16 @@ def old_coverage(section):
         if len(cols) == len(ARCH_HEAD[0].strip('|').split('|')) and not cols[0].startswith(('component', '---')):
             # The total row's label carries a note; its cell is keyed '**total**'.
             cells['**total**' if cols[0].startswith('**total**') else cols[0]] = cols[-1]
-    # The native libraries were `tacky-<name>` at the root until 2026-10-05
-    # and are `native/tacky-<name>` since: a README from before reads as today's.
-    for k, v in list(cells.items()):
-        if k.startswith('`tacky-'):
-            cells.setdefault('`native/' + k[1:], v)
     m = RUN_RX.search(section)
     run = m.group(1) if m else None
     return cells, run
 
 
 def architecture(root, cells, run):
-    """The architecture table and its note. cells: {component: coverage
-    cell}, the total row's under '**total**'; run: when it was measured."""
-    rows = count_components(root)
+    """The architecture table and its note, and the code, test and
+    integration test lines. cells: {component: coverage cell}, the total
+    row's under '**total**'; run: when it was measured."""
+    rows, integration = count_components(root)
     out = list(ARCH_HEAD)
     code = tests = 0
     langs = {}
@@ -551,7 +482,7 @@ def architecture(root, cells, run):
             'and their tests; the *everything else* row is shown but not counted. '
             '*coverage*: Tcl the procedures of lib/ some suite called, Rust and C the lines run'
             + (', from the `make coverage-all` run %s.' % run if run else ' (%s).' % NO_RUN)]
-    return '\n'.join(out) + '\n', code, tests
+    return '\n'.join(out) + '\n', code, tests, integration
 
 
 # ---------------------------------------------------------------------------
@@ -662,7 +593,7 @@ def rust_rows(cov, root):
 
 
 # tacky-media's gcov summaries, by the tree's name (its Makefile's COV_MEDIA_TREES).
-TACKY_MEDIA_TREES = ('rtc', 'rtcma', 'rtcmv', 'tacky_media')
+TACKY_MEDIA_TREES = ('rtcma', 'rtcmv', 'tacky_media')
 
 
 def c_rows(cov):
@@ -679,16 +610,13 @@ def c_rows(cov):
             # libraries under them. native/tacky-media's rtc-ma, rtc-mv and
             # libtackymedia (src/tacky_media.c, the tree tacky_media) come
             # from its own `make coverage` (coverage.mk's
-            # coverage-tacky-media) as c/<tree>.gcov.txt
-            # (c/media-<tree>.gcov.txt from older runs), named by their place
-            # in it (rtc-ma's src/speexdsp/ is vendored); checked for first,
-            # since the pattern for ext/ would read an older run's engine
-            # bindings as ours. The binding over it, ext/tackymedia, is
-            # c/tackymedia.gcov.txt.
+            # coverage-tacky-media) as c/<tree>.gcov.txt, named by their
+            # place in it (rtc-ma's src/speexdsp/ is vendored). The binding
+            # over it, ext/tackymedia, is c/tackymedia.gcov.txt.
             prefix = ''
-            if ext in TACKY_MEDIA_TREES or ext.startswith('media-'):
-                lib = '|src' if ext.endswith('tacky_media') else ''
-                m2 = re.search(r'(?:^|/)((?:rtc-m[av]/(?:src|tcl)|ext/(?:rtcma|rtcmv|rtc/tcl)|tcl/tcl%s)/[^/]+\.c)$' % lib, src)
+            if ext in TACKY_MEDIA_TREES:
+                lib = '|src' if ext == 'tacky_media' else ''
+                m2 = re.search(r'(?:^|/)((?:rtc-m[av]/src%s)/[^/]+\.c)$' % lib, src)
                 prefix = 'native/tacky-media/'
             else:
                 m2 = re.search(r'(?:^|/)((?:ext/[^/]+|embed)/[^/]+\.c)$', src)
@@ -775,69 +703,6 @@ def report(cov, root):
     return '\n'.join(lines[:6] + head + lines[6:]) + '\n'
 
 
-# The C rows grouped into what a reader knows them as, from the gcov file's
-# name (coverage.mk's): an extension, the embedding, a media library.
-C_GROUPS = [
-    (r'^embed', 'embed/ (the libtacky shim, the daemon)'),
-    (r'^(media-)?rtc$', 'tacky-media: libdatachannel binding'),
-    (r'^(media-)?rtcma$', 'tacky-media: rtc-ma (audio)'),
-    (r'^(media-)?rtcmv$', 'tacky-media: rtc-mv (video)'),
-    (r'^(media-)?tacky_media$', 'tacky-media: libtackymedia (the C API)'),
-]
-
-
-def c_group(ext, src):
-    if src.startswith('ext/sqlite3/'):
-        return 'ext/sqlite3 (the SQLCipher provider)'
-    for rx, name in C_GROUPS:
-        if re.search(rx, ext):
-            return name
-    return 'binding: ' + ext
-
-
-def coverage_markdown(cov, root):
-    r, c, t = measure(cov, root)
-    out = ['| language | unit | measured | covered | % |', '|---|---|---:|---:|---:|']
-    if r is not None:
-        rc = sum(x[1] for x in r[0])
-        rt = sum(x[2] for x in r[0])
-        out.append('| Rust | lines | %d | %d | %s |' % (rt, rc, pct(rc, rt)))
-    if c:
-        cc = sum(x[1] for x in c)
-        ct = sum(x[2] for x in c)
-        out.append('| C | lines | %d | %d | %s |' % (ct, cc, pct(cc, ct)))
-    if t:
-        tc = sum(x[1] for x in t)
-        tt = sum(x[2] for x in t)
-        out.append('| Tcl | procedures | %d | %d | %s |' % (tt, tc, pct(tc, tt)))
-    out.append('')
-    out += ['| component | measured | covered | % |', '|---|---:|---:|---:|']
-    if r is not None:
-        for name, cov_, tot in r[0]:
-            out.append('| Rust: %s | %d | %d | %s |' % (name, tot, cov_, pct(cov_, tot)))
-    if c:
-        groups = {}
-        for label, cov_, tot in c:
-            ext, src = label.split(': ', 1)
-            g = groups.setdefault(c_group(ext, src), [0, 0])
-            g[0] += cov_
-            g[1] += tot
-        for name in sorted(groups):
-            cov_, tot = groups[name]
-            out.append('| C: %s | %d | %d | %s |' % (name, tot, cov_, pct(cov_, tot)))
-    out.append('')
-    if t:
-        below = [row for row in t if row[1] < row[2]]
-        out.append('Tcl modules below 100%% of their procedures (%d of %d modules are at 100%%):'
-                   % (len(t) - len(below), len(t)))
-        out.append('')
-        out += ['| file | procedures | covered | % |', '|---|---:|---:|---:|']
-        for f, cov_, tot in below:
-            out.append('| %s | %d | %d | %s |' % (f, tot, cov_, pct(cov_, tot)))
-        out.append('')
-    return '\n'.join(out)
-
-
 # ---------------------------------------------------------------------------
 # README.md's sections
 
@@ -857,16 +722,6 @@ def splice(text, name, body):
     return rx.sub(lambda m: m.group(1) + body + m.group(3), text, count=1)
 
 
-# The lines of test code that drive the client against a real server
-# (tests/taco_integration/): counted in `lib/taco`'s tests like the rest,
-# and named apart in the summary.
-INTEGRATION = re.compile(r'^tests/taco_integration/')
-
-
-def integration_lines(root):
-    return sum(counts['tests'] for path, counts in file_counts(root) if INTEGRATION.search(path))
-
-
 def summary_line(code, tests, integration, cases, total_cell, run):
     line = ('%s lines of code and %s lines of tests (the table under Architecture), '
             '%s of them the integration suites run against a real server; '
@@ -881,20 +736,18 @@ def readme(root, cov, check, path=None):
     path = path or os.path.join(root, 'README.md')
     with open(path, encoding='utf-8') as f:
         old = f.read()
-    new = splice(old, 'loc', loc_markdown(root))
-    new = splice(new, 'tests', tests_markdown(root))
+    new = splice(old, 'tests', tests_markdown(root))
     if cov:
-        new = splice(new, 'coverage', coverage_markdown(cov, root))
         cells = {k: coverage_cell(v) for k, v in component_coverage(cov, root).items()}
         run = run_stamp(cov)
     else:
         # The coverage column is the record of the last full run, which
         # `make docs` does not repeat: read it back and write it again.
         cells, run = old_coverage(section(old, 'architecture') or '')
-    table, code, tests = architecture(root, cells, run)
+    table, code, tests, integration = architecture(root, cells, run)
     new = splice(new, 'architecture', table)
     cases = sum(row[2] for row in count_tests(root))
-    new = splice(new, 'summary', summary_line(code, tests, integration_lines(root), cases, cells.get('**total**', '--'), run))
+    new = splice(new, 'summary', summary_line(code, tests, integration, cases, cells.get('**total**', '--'), run))
     if check:
         if new != old:
             print('%s: the stats sections are stale: run `make docs`' % path, file=sys.stderr)
@@ -921,12 +774,6 @@ def main(argv):
         with open(os.path.join(cov, 'REPORT.md'), 'w') as f:
             f.write(text)
         sys.stdout.write(text)
-        return 0
-    if args[0] == 'loc':
-        sys.stdout.write(loc_markdown(args[1] if len(args) > 1 else os.path.join(HERE, '..')))
-        return 0
-    if args[0] == 'tests':
-        sys.stdout.write(tests_markdown(args[1] if len(args) > 1 else os.path.join(HERE, '..')))
         return 0
     if args[0] == '--readme':
         cov = None

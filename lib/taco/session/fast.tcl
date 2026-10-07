@@ -248,7 +248,7 @@ proc ::tacky::session::fast::Request {S mechs} {
 
 # HMAC-SHA-256(token, ROLE || cb-data).
 proc ::tacky::session::fast::Hmac {token role cb} {
-    return [tclcrypto::hmac sha-256 [encoding convertto utf-8 $token] $role$cb]
+    return [tackycrypto::hmac sha-256 [encoding convertto utf-8 $token] $role$cb]
 }
 
 # The initial response: authcid NUL HMAC(token, "Initiator" || cb-data). The
@@ -264,7 +264,7 @@ proc ::tacky::session::fast::Proof {S token} {
 proc ::tacky::session::fast::Check {S data} {
     set t [dict get [Dict $S] presented]
     if {$t eq "" || $data eq ""} { return 0 }
-    return [tclcrypto::equal $data [Hmac [dict get $t token] Responder [dict get $t cb]]]
+    return [tackycrypto::equal $data [Hmac [dict get $t token] Responder [dict get $t cb]]]
 }
 
 # The token presented went out: the host hears the count to keep beside it.

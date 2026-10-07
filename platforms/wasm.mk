@@ -17,7 +17,7 @@
 #                                   tackykeyring, tackycore (with tackyxml
 #                                   and tacky::stream; no tackytls, the
 #                                   core here has no TLS of its own),
-#                                   tackyomemo, tclcrypto (ext/tackycrypto),
+#                                   tackyomemo, tackycrypto (ext/tackycrypto),
 #                                   the sqlite3 package
 #                                   (SQLCipher's amalgamation and tclsqlite.c
 #                                   WITHOUT the codec: LOCALSTORE.md §2's wasm
@@ -25,7 +25,7 @@
 #                                   (tclemnotify)
 #   WASM_OUT/lib/libtacky_ratchet.a the OMEMO ratchet (tacky-ratchet with
 #                                   tacky-crypto), -C panic=abort, WASM_PROFILE
-#   WASM_OUT/lib/libtacky_crypto.a  tacky-crypto, what tclcrypto calls,
+#   WASM_OUT/lib/libtacky_crypto.a  tacky-crypto, what tackycrypto calls,
 #                                   -C panic=abort, WASM_PROFILE
 #   WASM_OUT/lib/libtacky_core.a    tacky-core with the stream core over
 #                                   the page's WebSocket (src/stream/browser)

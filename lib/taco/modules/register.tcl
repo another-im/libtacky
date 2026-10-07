@@ -354,9 +354,9 @@ snit::type taco_register {
 # Contains all the XMPP protocol logic for XEP-0077 in-band registration.
 
 package require sha256
-# The native hashcash (tclcrypto::hashcash_solve, the tclcrypto extension) when the
+# The native hashcash (tackycrypto::hashcash_solve, the tackycrypto extension) when the
 # extension is there; pure Tcl otherwise.
-catch {package require tclcrypto}
+catch {package require tackycrypto}
 
 snit::type taco_register_session {
     component conn -public conn
@@ -544,7 +544,7 @@ snit::type taco_register_session {
 
     # A slice of the hashcash: candidates `<prefix><counter>` until the
     # lowercase hex SHA-256 ends with the label (mod_register_pow's
-    # verify_pow). With the tclcrypto extension a slice is 200000 digests in
+    # verify_pow). With the tackycrypto extension a slice is 200000 digests in
     # C, a few milliseconds and the whole of difficulty 4 to 5 in one go;
     # without it (a build that has no FFI, the fallback for the browser)
     # 512 digests of tcllib's pure Tcl. Either way the interpreter answers
@@ -558,8 +558,8 @@ snit::type taco_register_session {
             return
         }
         set found ""
-        if {[info commands ::tclcrypto::hashcash_solve] ne ""} {
-            set rc [catch {::tclcrypto::hashcash_solve $PowPrefix $PowLabel $PowCounter 200000} counter]
+        if {[info commands ::tackycrypto::hashcash_solve] ne ""} {
+            set rc [catch {::tackycrypto::hashcash_solve $PowPrefix $PowLabel $PowCounter 200000} counter]
             if {$rc == 0} {
                 set found "$PowPrefix$counter"
             } elseif {[lindex $::errorCode 3] eq "NOTFOUND"} {
@@ -672,8 +672,11 @@ snit::type taco_register_session {
         if {[dict get $stanza tag] ne "iq"} return
         lassign [xsearch $stanza -get {@type @id @from}] type id from
         if {$type ni {result error}} return
-        # Only the server answers here: no from, or the domain dialled.
-        if {$from ne "" && ![string equal -nocase $from $options(-host)]} {
+        # Only the server answers here: no from, or the domain dialled,
+        # compared as every JID is (jid compared: without case, an IDN
+        # domain in either spelling).
+        if {$from ne "" && ([catch {jid compared $from} f] || [catch {jid compared $options(-host)} h]
+                || $f ne $h)} {
             jlog debug "register: answer from $from, not the server; ignored"
             return
         }

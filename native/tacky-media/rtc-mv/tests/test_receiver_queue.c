@@ -10,7 +10,12 @@
  *     queued itself, the gate open behind it;
  *   - released, the decode thread drains what is queued (garbage that
  *     fails to decode, which asks for a keyframe again) and the receiver
- *     tears down cleanly.
+ *     tears down cleanly;
+ *   - no memory for a keyframe's room in the queue (RTCMV_FAULT_QUEUE_ALLOC):
+ *     dropped, the gate shut and a keyframe asked for, not left open for
+ *     the interframes after it;
+ *   - a decode thread that does not start: the attach undone, the track
+ *     no receiver's, and a second attach works.
  *
  * The rtcmv log is the observation point, as in test_rtcp_feedback. */
 
@@ -53,8 +58,9 @@ static const char *const kWatch[] = {
     "decode queue full",
     "requesting keyframe",
     "decode FAILED",
+    "no memory for a",
 };
-enum { W_GATE, W_FRAME, W_FULL, W_KFREQ, W_DECFAIL, W_N };
+enum { W_GATE, W_FRAME, W_FULL, W_KFREQ, W_DECFAIL, W_NOMEM, W_N };
 static atomic_int g_seen[W_N];
 
 static void on_log(rtcmvLogLevel level, const char *msg)
@@ -93,9 +99,10 @@ static uint32_t g_ts = 9000;
 
 /* One whole frame in one packet: S set, marker set; a keyframe's first
  * payload byte has bit 0 clear. The payload is not real VP8. */
-static void send_frame(int keyframe)
+static void send_frame_n(int keyframe, int n)
 {
-    uint8_t b[12 + 1 + 10];
+    uint8_t b[12 + 1 + 400];
+    assert(n >= 10 && n <= 400);
     const uint16_t seq = g_seq++;
     const uint32_t ts = (g_ts += 3000);
     b[0] = 0x80;
@@ -107,9 +114,10 @@ static void send_frame(int keyframe)
     b[10] = (uint8_t)(g_ssrc >> 8); b[11] = (uint8_t)g_ssrc;
     b[12] = 0x10;
     b[13] = keyframe ? 0x00 : 0x01;
-    for (int i = 1; i < 10; i++) b[13 + i] = (uint8_t)(0x40 + i);
-    assert(rtcSendMessage(tr_off, (const char *)b, (int)sizeof(b)) >= 0);
+    for (int i = 1; i < n; i++) b[13 + i] = (uint8_t)(0x40 + i);
+    assert(rtcSendMessage(tr_off, (const char *)b, 13 + n) >= 0);
 }
+static void send_frame(int keyframe) { send_frame_n(keyframe, 10); }
 
 int main(void)
 {
@@ -196,8 +204,41 @@ int main(void)
     for (int i = 0; i < 300 && atomic_load(&g_entered) < 3; i++) usleep(10000);
     assert(atomic_load(&g_entered) == 3);
 
+    /* No room for a keyframe bigger than any before it: dropped, and the
+     * gate stays shut rather than open for the interframes after it; the
+     * next keyframe opens it. The decode thread held meanwhile, so no
+     * failed decode of this garbage shuts the gate instead. */
+    const int gate = atomic_load(&g_seen[W_GATE]), frames = atomic_load(&g_seen[W_FRAME]);
+    const int entered = atomic_load(&g_entered);
+    atomic_store(&g_hold, 1);
+    send_frame(1);                            /* opens the gate */
+    for (int i = 0; i < 500 && atomic_load(&g_entered) == entered; i++) usleep(10000);
+    assert(atomic_load(&g_entered) == entered + 1);
+    atomic_store(&rtcmv_test_receiver_faults, RTCMV_FAULT_QUEUE_ALLOC);
+    send_frame_n(1, 300);
+    wait_count(W_NOMEM, 1, "the queue out of memory");
+    atomic_store(&rtcmv_test_receiver_faults, 0);
+    send_frame(0);
+    wait_count(W_GATE, gate + 1, "the gate shut behind the dropped keyframe");
+    send_frame_n(1, 300);
+    send_frame(0);
+    wait_count(W_FRAME, frames + 4, "a keyframe and an interframe through again");
+    assert(atomic_load(&g_seen[W_GATE]) == gate + 1);
+    atomic_store(&g_hold, 0);
+
     assert(rtcmv_receiver_detach(rcv) == 0);
     rtcmv_receiver_destroy(rcv);
+
+    /* A decode thread that will not start: the attach undone. */
+    RtcmvReceiver *again = rtcmv_receiver_new(&rc);
+    assert(again);
+    atomic_store(&rtcmv_test_receiver_faults, RTCMV_FAULT_DECODE_THREAD);
+    assert(rtcmv_receiver_attach(again, tr_ans) == -1);
+    atomic_store(&rtcmv_test_receiver_faults, 0);
+    assert(rtcmv_reg_receiver(tr_ans) == NULL);
+    assert(rtcmv_receiver_attach(again, tr_ans) == 0);
+    assert(rtcmv_reg_receiver(tr_ans) == again);
+    rtcmv_receiver_destroy(again);
     rtcDeletePeerConnection(pc_off);
     rtcDeletePeerConnection(pc_ans);
     rtcCleanup();

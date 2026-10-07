@@ -13,11 +13,11 @@ is dropped there: if it does not build from source it is not reproducible.
 | `tackycore/` | `tackycore`, `tackyxml`, `tackytls` | `make tackycore` | the binding of `native/tacky-core`, one shared object (`tackycore/README.md`): the stream core (`tacky_stream.h`, `tacky::stream`) with its delivery on the Tcl event loop, the XML fragments (`tacky_xml_*`), and TLS as a Tcl stacked channel over the sans-io rustls (`tacky_tls_*`) |
 | `tackykeyring/` | `tackykeyring` | `make tackykeyring` | `native/tacky-core`'s keyring (`tacky_keyring_*`); `libtacky_core.so` lands beside it |
 | `tackyomemo/` | `tackyomemo` | `make tackyomemo` | the OMEMO ratchet of `native/tacky-ratchet` (`tacky_ratchet.h`), its archive linked in; one command per ABI function (`tackyomemo/README.md`) |
-| `tackycrypto/` | `tclcrypto` | `make tackycrypto` | `native/tacky-crypto` (`tacky_crypto.h`, its static library linked in); the package keeps the name it had over LibreSSL (README beside it) |
+| `tackycrypto/` | `tackycrypto` | `make tackycrypto` | `native/tacky-crypto` (`tacky_crypto.h`, its static library linked in); `tackycrypto` until 2026-10-07 (README beside it) |
 | `tackymedia/` | `tackymedia::rtc` (and `tackymedia::view`) | `make media` (`datachannel` or `webrtc`, whichever `MEDIA_BACKEND` names) | `native/tacky-media`'s C ABI, `tacky_media.h`: on `datachannel`, linked against libtackymedia (libdatachannel, rtc-ma and rtc-mv), installed by that directory's make first; on `webrtc`, built with no implementation linked in (`-DTACKYMEDIA_NO_LINKED`) and opening `dist/libtackymedia_webrtc.so` by path (`open -lib`), as either build can any library implementing the header; `tackymedia.c` is the binding (its header comment lists the commands), `view.c` the Tk viewer of a frame stream, built on datachannel where Tk's headers are and linked with rtc-mv's stream reader |
 
 `taco` requires `sqlite3`, `tackykeyring`, `tackycore`, `tackyxml`,
-`tackyomemo` and `tclcrypto` at load time (tackystorage.tcl, storage.tcl,
+`tackyomemo` and `tackycrypto` at load time (tackystorage.tcl, storage.tcl,
 connection.tcl, omemo.tcl, transfer.tcl, push.tcl), and `tackyhttp` (Tcl,
 lib/tackyhttp) loads `tackytls` at its first https request
 (`tackycore`, `tackyxml` and `tackytls` are one shared object, so the

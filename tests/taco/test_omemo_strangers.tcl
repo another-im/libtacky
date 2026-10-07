@@ -196,7 +196,7 @@ proc ::os::count {module name} {
 
 # What went to $jid since the connection was cleared, as {tag sealed} each:
 # an empty OMEMO message (the key exchange's answer, a heal's key transport)
-# is {message 1}, a bundle fetch {iq 0}.
+# is {message 1}, a bundle or device list fetch {iq 0}.
 proc ::os::sentTo {jid} {
     lmap s [$::_client conn get_written] {
         set to [xsearch $s -get @to]
@@ -246,7 +246,7 @@ test omemo-strangers-an-undecryptable-message-from-a-stranger-is-not-healed \
     } -result {{{-from romeo@montague.lit -reason stranger}} {} {} 0 {}}
 
 test omemo-strangers-a-contacts-prekey-message-is-read-and-answered \
-    {with the rule closed the same message from a roster contact is decrypted and stored, its key exchange answered with an empty OMEMO message to the contact, and a trust row kept for the device} \
+    {with the rule closed the same message from a roster contact is decrypted and stored, its key exchange answered with an empty OMEMO message to the contact, the contact's device list asked for (the key exchange came before it), and a trust row kept for the device} \
     {*}$::os::common -body {
         ::os::up
         ::os::romeoOffers
@@ -258,10 +258,10 @@ test omemo-strangers-a-contacts-prekey-message-is-read-and-answered \
         ::os::settle
         list [::os::rows $::os::ROMEO] [::os::blocked] [::os::sentTo $::os::ROMEO] \
             [::os::devices $::os::ROMEO] [::os::count omemo <DecryptFailed>]
-    } -result {psst {} {{message 1}} 4242 0}
+    } -result {psst {} {{iq 0} {message 1}} 4242 0}
 
 test omemo-strangers-a-stranger-admitted-later-is-read-from-then-on \
-    {what a stranger sent before the subscription is gone, as a plaintext would be; the first message after it is read and answered} \
+    {what a stranger sent before the subscription is gone, as a plaintext would be; the first message after it is read and answered, and the contact's device list asked for} \
     {*}$::os::common -body {
         ::os::up
         ::os::romeoOffers
@@ -275,7 +275,7 @@ test omemo-strangers-a-stranger-admitted-later-is-read-from-then-on \
         ::os::settle
         list $before [::os::rows $::os::ROMEO] [::os::sentTo $::os::ROMEO] \
             [::os::devices $::os::ROMEO] [llength [::os::blocked]]
-    } -result {{{} {}} after {{message 1}} 4242 1}
+    } -result {{{} {}} after {{iq 0} {message 1}} 4242 1}
 
 test omemo-strangers-our-other-devices-copy-to-a-stranger-is-read \
     {the sent carbon of a message our other device wrote to someone we have no subscription with is ours, not a stranger's: decrypted and stored as ours} \
@@ -283,6 +283,11 @@ test omemo-strangers-our-other-devices-copy-to-a-stranger-is-read \
         ::os::up
         ::os::romeoOffers
         set me [$::_client omemo device_id]
+        # The phone is on our list, as a device of ours is.
+        srv put $::os::JBARE [::taco::omemo::devicesNode $::os::P] current \
+            [::taco::omemo::deviceListToNode $::os::P [list $me 777]]
+        $::_client omemo FetchDevicelist $::os::JBARE $::os::P [list apply {args {}}]
+        ::os::settle
         set J2 [omemo_peer $::os::JBARE 777]
         $J2 set_device_list $::os::JBARE $::os::P [list 777 $me]
         $J2 set_device_list $::os::ROMEO $::os::P [list $::os::RDEV]

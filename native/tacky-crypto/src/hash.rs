@@ -4,7 +4,7 @@
 //! provider table offers it, SHA-256 for HMAC, HKDF and PBKDF2 everywhere
 //! else, SHA-512 for SQLCipher's default KDF (and libomemo-c's fingerprints, once),
 //! and SHA3-256 and SHA3-512 because XEP-0300 names them for the files Tacky
-//! hashes (tclcrypto's `digest`).
+//! hashes (tackycrypto's `digest`).
 
 use std::fmt;
 
@@ -169,7 +169,7 @@ impl Hmac {
 /// bytes. More than 255 × 32 bytes out is [`Error::Length`].
 pub fn hkdf_sha256(salt: &[u8], ikm: &[u8], info: &[u8], out: &mut [u8]) -> Result<(), Error> {
     // HMAC pads an empty key with zeros to the block size, exactly as it does
-    // the RFC's 32 zero bytes, so tclcrypto's explicit zero salt and an empty
+    // the RFC's 32 zero bytes, so tackycrypto's explicit zero salt and an empty
     // one give the same key; `None` is the crate's spelling of that default.
     hkdf::Hkdf::<Sha256>::new((!salt.is_empty()).then_some(salt), ikm)
         .expand(info, out)
@@ -359,7 +359,7 @@ mod tests {
         hkdf_sha256(&range(0x60..=0xaf), &range(0x00..=0x4f), &range(0xb0..=0xff), &mut out).unwrap();
         assert_eq!(out[..], hex(HKDF_2));
 
-        // A.3 has no salt; tclcrypto passes the default's 32 zero bytes
+        // A.3 has no salt; tackycrypto passes the default's 32 zero bytes
         // explicitly, and both must give the RFC's answer.
         for salt in [&[][..], &[0; 32]] {
             let mut out = [0; 42];

@@ -459,8 +459,9 @@ snit::type jlog_type {
     # clear: the XEP-0077 password change and registration (<password/>), a
     # MUC room password, a <secret/> element, and a form's private field (a
     # registration form's password, a passphrase). Blanked here, on the text
-    # the log keeps; the stream and the debug tap see the stanza whole. (An
-    # aesgcm:// URL's key is blanked before this, in Log, and in the tap.)
+    # the log keeps, and on what the debug tap shows (debugtap.tcl); the
+    # stream sends the stanza whole. (An aesgcm:// URL's key is blanked
+    # before this, in Log, and in the tap.)
     # A field is private when it says so (text-private) or when its var
     # names a password, passphrase or secret anywhere in it, whatever its
     # type: a room's muc#roomconfig_roomsecret (XEP-0045 10.2) declared

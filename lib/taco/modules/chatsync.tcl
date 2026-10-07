@@ -27,7 +27,7 @@
 #     microseconds, decimal>
 #   so neither the node, the item, nor the stamp can be changed; the
 #   content key sealed to each recipient's drafts key (urn:libtacky:
-#   drafts-keys:0, below) with tclcrypto box_seal (the fpush envelope:
+#   drafts-keys:0, below) with tackycrypto box_seal (the fpush envelope:
 #   X25519, HKDF-SHA256, AES-256-GCM) under the label
 #   "urn:libtacky:sealed:1 key"; and the whole signed by this device's OMEMO
 #   identity (omemo sign) over (::taco::drafts::sigMessage)
@@ -217,7 +217,10 @@ snit::type taco_chatsync {
     variable Pins {}
     # chat_jid -> when this device cleared the chat's draft (microseconds):
     # our own publish of it may still come back as a PEP event after the
-    # clear, and must not bring it back (ApplyDraftItem).
+    # clear, or be read back from the node at the next connect when the
+    # retraction did not reach the server, and must not bring it back
+    # (ApplyDraftItem). Kept in the account's settings (draft_cleared:J)
+    # beside the drafts, so a restart in between does not forget it.
     variable Cleared {}
     # 1 while a remote list is being applied: notify <Settings> then must
     # not republish what was just read.
@@ -272,12 +275,20 @@ snit::type taco_chatsync {
     method Load {} {
         set Mutes {}
         set Drafts {}
+        set Cleared {}
         set raw [$client setting get -key $MUTES_KEY]
         if {$raw ne "" && ![catch {dict size $raw}]} { set Mutes $raw }
         set Pins {}
         set raw [$client setting get -key $PINS_KEY]
         if {$raw ne "" && ![catch {dict size $raw}]} { set Pins $raw }
         foreach key [$client setting list] {
+            if {[string match "draft_cleared:*" $key]} {
+                set val [$client setting get -key $key]
+                if {[string is wide -strict $val]} {
+                    dict set Cleared [string range $key 14 end] $val
+                }
+                continue
+            }
             if {![string match "draft:*" $key]} continue
             set jid [string range $key 6 end]
             set val [$client setting get -key $key]
@@ -299,6 +310,12 @@ snit::type taco_chatsync {
 
     method SaveMutes {} {
         $client setting set -key $MUTES_KEY -value $Mutes
+    }
+
+    # The clear's stamp, or none ("" is how a setting goes).
+    method SaveCleared {jid} {
+        $client setting set -key draft_cleared:$jid \
+            -value [expr {[dict exists $Cleared $jid] ? [dict get $Cleared $jid] : ""}]
     }
 
     method SaveDraft {jid} {
@@ -704,7 +721,10 @@ snit::type taco_chatsync {
         if {[dict exists $Drafts $jid]
                 && [dict get $Drafts $jid text] eq $opts(-text)} return
         set ts [clock microseconds]
-        dict unset Cleared $jid
+        if {[dict exists $Cleared $jid]} {
+            dict unset Cleared $jid
+            $self SaveCleared $jid
+        }
         dict set Drafts $jid [dict create ts $ts text $opts(-text)]
         $self SaveDraft $jid
         $client emit chats <Draft> -jid $jid -text $opts(-text) -ts $ts
@@ -744,7 +764,10 @@ snit::type taco_chatsync {
     method ClearDraft {jid retract} {
         if {![dict exists $Drafts $jid]} return
         dict unset Drafts $jid
-        if {$retract} { dict set Cleared $jid [clock microseconds] }
+        if {$retract} {
+            dict set Cleared $jid [clock microseconds]
+            $self SaveCleared $jid
+        }
         $self SaveDraft $jid
         $client emit chats <Draft> -jid $jid -text "" -ts 0
         if {!$retract} return
@@ -856,7 +879,10 @@ snit::type taco_chatsync {
             }
             set text [xsearch $inner body -get body]
         }
-        dict unset Cleared $jid
+        if {[dict exists $Cleared $jid]} {
+            dict unset Cleared $jid
+            $self SaveCleared $jid
+        }
         if {$text eq ""} {
             $self ClearDraft $jid 0
             return
@@ -1073,7 +1099,9 @@ snit::type taco_chatsync {
     }
 
     # Publishes this device's drafts key, signed by its OMEMO identity,
-    # unless the node already holds exactly that.
+    # unless the node already holds exactly that. The items this
+    # installation published under an earlier device id (an identity
+    # renewed, omemo.tcl RenewIdentity) are retracted (RetireOwnKeys).
     method PublishOwnKey {args} {
         set h [$self OmemoHandle]
         if {$h eq ""} return
@@ -1081,6 +1109,7 @@ snit::type taco_chatsync {
         set acc [$h account_jid]
         set dev [$h device_id]
         set pub [lindex [$self DraftKeypair] 1]
+        $self RetireOwnKeys $dev
         if {[dict exists $DraftKeys $dev]} {
             set have [dict get $DraftKeys $dev]
             if {[dict get $have pub] eq $pub && [$h verify $acc $dev \
@@ -1094,6 +1123,50 @@ snit::type taco_chatsync {
                 j sig -body [binary encode base64 $sig]
             }
         }] [PrivateOptions max] [mymethod OnPublishResult "drafts key"]
+    }
+
+    # The device ids this installation published a drafts key under, kept
+    # in the account's store (chatsync drafts_key_devices). Every one but
+    # $dev, the identity's now, is an identity this device no longer holds:
+    # its item is retracted, or other devices would go on sealing drafts to
+    # a key whose owner is gone. An id is forgotten once the server has
+    # answered its retraction (an error too: there was nothing to retract,
+    # or it never will be); a timeout leaves it for the next publish.
+    method OwnKeyDevices {} {
+        set raw [[$client store] module_get_text [$client account_id] chatsync drafts_key_devices]
+        lmap d $raw { if {![::taco::drafts::isDeviceId $d]} continue; set d }
+    }
+
+    method SaveOwnKeyDevices {devs} {
+        [$client store] commit [list [::tacky::storage::op_module_put_text \
+            [$client account_id] chatsync drafts_key_devices [lsort -unique -integer $devs]]]
+    }
+
+    method RetireOwnKeys {dev} {
+        set devs [$self OwnKeyDevices]
+        if {$dev ni $devs} { $self SaveOwnKeyDevices [concat $devs $dev] }
+        foreach old $devs {
+            if {$old == $dev} continue
+            dict unset DraftKeys $old
+            $client iq request -type set -command [mymethod OnOwnKeyRetired $old] -payload \
+                [j pubsub -ns $NS_PUBSUB {
+                    j retract -node $NS_KEYS -notify true {
+                        j item -id $old
+                    }
+                }]
+        }
+    }
+
+    method OnOwnKeyRetired {old stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} {
+            set cond [dict get [stanza_error $stanza] condition]
+            if {$cond eq "remote-server-timeout"} return
+            jlog debug "chatsync: retracting the drafts key of device $old: $cond"
+        }
+        set devs [$self OwnKeyDevices]
+        set i [lsearch -exact $devs $old]
+        if {$i < 0} return
+        $self SaveOwnKeyDevices [lreplace $devs $i $i]
     }
 
     # A chat's JID as the chat list keys it: a contact or a room PM (a JID),
@@ -1215,13 +1288,13 @@ proc ::taco::drafts::seal {context ts text recipients h {ns ""}} {
     variable NS_SEALED
     if {$ns eq ""} { set ns $NS_SEALED }
     set label [label $ns]
-    set key [tclcrypto::random 32]
-    set iv [tclcrypto::random 12]
-    set ct [tclcrypto::aead_seal $key $iv [aad $context $ts $ns] [encoding convertto utf-8 $text]]
+    set key [tackycrypto::random 32]
+    set iv [tackycrypto::random 12]
+    set ct [tackycrypto::aead_seal $key $iv [aad $context $ts $ns] [encoding convertto utf-8 $text]]
     set wrapped {}
     foreach r $recipients {
         lassign $r dev pub
-        lappend wrapped [list $dev [tclcrypto::box_seal $label $pub $key]]
+        lappend wrapped [list $dev [tackycrypto::box_seal $label $pub $key]]
     }
     set acc [$h account_jid]
     set dev [$h device_id]
@@ -1285,8 +1358,8 @@ proc ::taco::drafts::open {context ts draftNode dev priv} {
         set iv [binary decode base64 -strict [xsearch $payload -get @iv]]
         set ct [binary decode base64 -strict [xsearch $payload -get body]]
     }]} { error "not base64" }
-    if {[catch {tclcrypto::box_open [label $ns] $priv $wrapped} key]} { error "the key does not open" }
-    if {[catch {aad $context $ts $ns} ad] || [catch {tclcrypto::aead_open $key $iv $ad $ct} plain]} {
+    if {[catch {tackycrypto::box_open [label $ns] $priv $wrapped} key]} { error "the key does not open" }
+    if {[catch {aad $context $ts $ns} ad] || [catch {tackycrypto::aead_open $key $iv $ad $ct} plain]} {
         error "the draft does not open"
     }
     if {[catch {encoding convertfrom -profile strict utf-8 $plain} text]} {

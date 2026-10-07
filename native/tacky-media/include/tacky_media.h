@@ -99,7 +99,7 @@
  *     open too. Pacing is the caller's: at most TACKY_MEDIA_DATA_WINDOW bytes
  *     handed to tacky_media_send_data and not yet followed by a dataLow, in
  *     chunks of TACKY_MEDIA_DATA_CHUNK.
- *   deviceLost        kind capture|playback, id, reason          (ABI 1.1)
+ *   deviceLost        kind capture|playback|camera, id, reason   (ABI 1.1; camera 1.3)
  *     The device an audio side had open stopped by itself mid-call: the
  *     headset `id` names was unplugged ("" for the system default), the
  *     audio server killed or suspended the stream, it stopped delivering
@@ -108,6 +108,11 @@
  *     kind (the same id once it is back, another, or "" for the default)
  *     brings it back. A caller whose config.abi names 1.0 gets, instead,
  *     `error op attachAudio kind <k> fatal 0` with the same reason.
+ *     Kind camera: the video sender's camera stopped (unplugged); the sender
+ *     stays attached and sends nothing until tacky_media_set_video_device
+ *     opens one. A caller whose config.abi names 1.2 or older gets, instead,
+ *     `error op attachVideoSender fatal 0` with the same reason.
+ *     libtackymedia says it; libtackymedia_webrtc does not yet.
  *
  * -- Devices --------------------------------------------------------------
  * Device ids are opaque strings from the tacky_media_enumerate_* functions, and a
@@ -134,6 +139,7 @@
  *        tacky_media_stats.audio_capture and audio_playback say whether the
  *        side runs, not only whether it is open
  *   1.2  TACKY_MEDIA_CAP_DATA_BACKPRESSURE (see dataMessage)
+ *   1.3  deviceLost of kind camera
  */
 
 #ifndef TACKY_MEDIA_H
@@ -159,7 +165,7 @@ extern "C" {
 /* ------------------------------------------------------------------ */
 
 #define TACKY_MEDIA_ABI_MAJOR 1
-#define TACKY_MEDIA_ABI_MINOR 2
+#define TACKY_MEDIA_ABI_MINOR 3
 #define TACKY_MEDIA_ABI_VERSION ((uint32_t)((TACKY_MEDIA_ABI_MAJOR << 16) | TACKY_MEDIA_ABI_MINOR))
 
 /* The ABI the library implements: (major << 16) | minor. */
@@ -372,7 +378,7 @@ typedef struct tacky_media_config {
  * silences it. A frame_dir given is swept of the frame streams a process
  * that died left there (tv-*.sock sockets that refuse connections).
  * TACKY_MEDIA_E_VERSION for a config of another ABI, TACKY_MEDIA_E_INVALID
- * without on_event. */
+ * without on_event or with an on_log whose log_level is not a level. */
 TACKY_MEDIA_API int tacky_media_open(const tacky_media_config *config, tacky_media_backend **out);
 
 /* Close every pc (as tacky_media_close_peer) and free the backend; no event after
@@ -403,8 +409,11 @@ TACKY_MEDIA_API int tacky_media_set_log_level(tacky_media_backend *b, tacky_medi
  * libtackymedia: AUDIO_DEVICES AUDIO_VOLUME CAMERAS VIDEO_DEVICE VIDEO_CHANNEL
  * AUTO_ANSWER SDP_SANITIZE (unless TACKY_MEDIA_FLAG_SANITIZE_SDP) TRICKLE_ICE
  * DATA_CHANNEL AUDIO_CALLS VIDEO_CALLS DATA_BACKPRESSURE; not SHARED_CAPTURE
- * (a camera per pc), ICE_RESTART (libdatachannel has none), PREVIEW (needs
- * the shared camera). */
+ * (a camera per pc), ICE_RESTART, PREVIEW (needs the shared camera).
+ * ICE_RESTART: libdatachannel's ICE agent (libjuice) refuses new ICE
+ * credentials on a pc that is up ("ICE restart is not supported"), so a
+ * restart is a new pc there; a caller asks this flag before it offers or
+ * accepts one (its iceRestart capability is 0). */
 TACKY_MEDIA_API int tacky_media_capabilities(tacky_media_backend *b, uint32_t *flags);
 TACKY_MEDIA_API int tacky_media_capability(tacky_media_backend *b, tacky_media_cap flag);
 

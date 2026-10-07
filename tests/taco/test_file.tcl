@@ -3006,7 +3006,7 @@ test file-download-without-an-advertised-hash-is-unverified {a plain download wh
 # A user's download has no size cap, and every plain one was read whole
 # into memory on landing (the files audit, 5): one with no hash to check it
 # by is kept without reading it now.
-test file-plain-download-without-a-hash-is-not-read {a plain download with no advertised hash lands without its bytes being read; one with a hash is read to check it} \
+test file-plain-download-without-a-hash-is-not-read {a plain download lands without its bytes being read whole: with no advertised hash it is not read, with one it is hashed in pieces} \
     {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
         set ::_reads 0
         rename ::read_file ::_real_read_file
@@ -3027,7 +3027,7 @@ test file-plain-download-without-a-hash-is-not-read {a plain download with no ad
         }
         list $a $unread [expr {[up_readb [$::_client file AttachPath $url]] eq "movie bytes"}] \
             $b $::_reads
-    } -result {done 0 1 done 1}
+    } -result {done 0 1 done 0}
 
 test file-download-of-an-omemo-share-is-verified-by-its-tag {an aesgcm download whose GCM tag holds is verified with no hash advertised} \
     {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
@@ -3065,22 +3065,26 @@ test file-expect-hashes-accumulates {two shares that disagree about a url's hash
 # Anyone can repeat a url, so one sender's hashes never judge another's
 # share: a stranger who named a url with a bogus <hash/> made its download
 # refuse for good (the files audit, 4). The share being downloaded is what
-# counts: its sender's hashes when the download names it (-from), any
-# sender's that match when it does not.
+# counts: its sender's hashes when the download names it (-from), and with
+# no sender named, none of a named sender's (JudgingHashes).
+proc record_shared_hashes {url} {
+    $::_client file ExpectHashes -url $url -hashes [list [sha_pair sha-256 "the bytes"]] \
+        -from alice@example.com
+    $::_client file ExpectHashes -url $url -hashes [list [sha_pair sha-256 "bogus"]] \
+        -from room@conf.example.com/mallory
+}
 test file-expect-hashes-are-kept-per-sender \
     {a stranger's bogus hash for a url does not refuse a download of another sender's share of it, and still refuses one of the stranger's} \
     {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
         set url https://up.test.example.com/h/shared.bin
-        $::_client file ExpectHashes -url $url -hashes [list [sha_pair sha-256 "the bytes"]] \
-            -from alice@example.com
-        $::_client file ExpectHashes -url $url -hashes [list [sha_pair sha-256 "bogus"]] \
-            -from room@conf.example.com/mallory
         set res {}
-        foreach from {alice@example.com/phone room@conf.example.com/mallory "" carol@example.com} {
+        foreach from {alice@example.com/phone room@conf.example.com/mallory carol@example.com} {
+            record_shared_hashes $url
             set ev [land $url "the bytes" "" $from]
             lappend res [dict get $ev -state]/[dict get $ev -verified]
             catch {$::_client file uncache -url $url}
         }
+        record_shared_hashes $url
         # A share with no hash of its own is not judged by a stranger's.
         set url2 https://up.test.example.com/h/nohash.bin
         $::_client file ExpectHashes -url $url2 -hashes [list [sha_pair sha-256 "bogus"]] \
@@ -3089,7 +3093,42 @@ test file-expect-hashes-are-kept-per-sender \
         lappend res [dict get $ev -state]/[dict get $ev -verified] \
             [llength [$::_client file ExpectedHashes $url]] \
             [llength [$::_client file ExpectedHashes $url alice@example.com]]
-    } -result {done/1 failed/0 done/1 done/0 done/0 2 1}
+    } -result {done/1 failed/0 done/0 done/0 2 1}
+
+# The audit of 2026-10-02: a download that names no sender took every
+# sender's hashes together, so a stranger's bogus one refused a share that
+# gave none. With no sender named it is judged only by hashes recorded with
+# no sender; a named sender's leave it kept, unverified.
+test file-download-without-a-sender-is-not-refused-by-a-strangers-hash \
+    {a download that names no sender is kept unverified when only a named sender's hash for its url mismatches, and is not vouched for by one that matches} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        set url https://up.test.example.com/h/nosender.bin
+        $::_client file ExpectHashes -url $url -hashes [list [sha_pair sha-256 "bogus"]] \
+            -from mallory@example.com
+        set a [land $url "real bytes"]
+        set url2 https://up.test.example.com/h/nosender2.bin
+        $::_client file ExpectHashes -url $url2 -hashes [list [sha_pair sha-256 "real bytes"]] \
+            -from mallory@example.com
+        set b [land $url2 "real bytes"]
+        list [dict get $a -state]/[dict get $a -verified] \
+            [file exists [$::_client file AttachPath $url]] \
+            [dict get $b -state]/[dict get $b -verified]
+    } -result {done/0 1 done/0}
+
+test file-uncache-drops-the-urls-advertised-hashes \
+    {uncache drops the hashes a url's shares advertised, the record from before they were kept per sender too, so a later download is not judged by them} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        set url https://up.test.example.com/h/forgotten.bin
+        $::_client file ExpectHashes -url $url -hashes [list [sha_pair sha-256 "bogus"]] \
+            -from mallory@example.com
+        [$::_client store] commit [list [::tacky::storage::op_module_put_text \
+            [$::_client account_id] attachment_hash [$::_client file UrlHash $url] \
+            [list [sha_pair sha-256 "old bogus"]]]]
+        set before [llength [$::_client file ExpectedHashes $url]]
+        $::_client file uncache -url $url
+        set ev [land $url "real bytes" "" mallory@example.com]
+        list $before [$::_client file ExpectedHashes $url] [dict get $ev -state]/[dict get $ev -verified]
+    } -result {2 {} done/0}
 
 test file-expect-hashes-of-a-record-from-before-per-sender {a url's hashes recorded before they were kept per sender still judge a download that names no sender, and do not refuse one that names a sender with none} \
     {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
@@ -3109,7 +3148,7 @@ test sfs-received-hash-is-checked-on-download {the <hash/> of an incoming XEP-04
         -body $url -hashes [list [sha_pair sha-256 "the report"]]]
     set row [lindex [$::_client message messagestore rows bob@example.com] 0]
     set att [lindex [dict get $row attachments] 0]
-    set ev [land $url "a forgery"]
+    set ev [land $url "a forgery" "" bob@example.com/pc]
     list [dict exists $att hashes] [dict get $ev -state]/[dict get $ev -error]
 } -result {0 {failed/hash mismatch}}
 
@@ -3129,7 +3168,8 @@ test sims-received-hash-is-checked-on-download {the <hash/> of an incoming XEP-0
             }
         }
     }]
-    list [dict get [land $url "not the file"] -state] [dict get [land $url "the file"] -state]
+    list [dict get [land $url "not the file" "" bob@example.com] -state] \
+        [dict get [land $url "the file" "" bob@example.com] -state]
 } -result {failed done}
 
 # --- Keys never reach a log (XEP-0454, ROBOTS.md §6) -----------------------
@@ -3399,8 +3439,8 @@ test sfs-late-sources-carry-the-shares-hash {the hash a sourceless share adverti
     {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
     $::_client conn feed [late_share m1 f1 -hashes [list [sha_pair sha-256 "the pdf"]]]
     $::_client conn feed [late_sources m2 m1 f1 https://dl.example/GET/later.pdf]
-    list [dict get [land https://dl.example/GET/later.pdf "a forgery"] -state] \
-        [dict get [land https://dl.example/GET/later.pdf "the pdf"] -state]
+    list [dict get [land https://dl.example/GET/later.pdf "a forgery" "" bob@example.com] -state] \
+        [dict get [land https://dl.example/GET/later.pdf "the pdf" "" bob@example.com] -state]
 } -result {failed done}
 
 test sfs-send-late-sources {our own share's sources go out naming its message and its file-sharing id} \
@@ -3599,3 +3639,41 @@ test bob-features-advertised {the client advertises XEP-0231 and XEP-0264} \
     set feats [xsearch [$::_client caps BuildQueryNode] feature -gather @var]
     list [expr {"urn:xmpp:bob" in $feats}] [expr {"urn:xmpp:thumbs:1" in $feats}]
 } -result {1 1}
+
+# A plain file is hashed from disk in pieces, never read whole: read_file is
+# made to fail while each runs.
+proc file_without_whole_reads {script} {
+    rename ::read_file ::read_file_kept
+    proc ::read_file {path} { error "read whole: $path" }
+    try { uplevel 1 $script } finally {
+        rename ::read_file {}
+        rename ::read_file_kept ::read_file
+    }
+}
+
+test file-hashes-of-a-large-plain-file-are-checked-without-reading-it-whole \
+    {a file larger than one piece matches its hash and refuses another, with no whole read} \
+    {*}$file_env -body {
+        set bytes [string repeat [binary format c* {1 2 3 250}] 70000]
+        set path [file join $::_upcache big.bin]
+        set fh [open $path wb]; puts -nonewline $fh $bytes; close $fh
+        set good [list [list sha-256 [binary encode base64 [::tacky::omemo::sha256 $bytes]]]]
+        set bad [list [list sha-256 [binary encode base64 [::tacky::omemo::sha256 x]]]]
+        file_without_whole_reads {
+            list [hash_file_check $good $path] [hash_file_check $bad $path] \
+                [expr {[sha256_file_b64 $path] eq [lindex $good 0 1]}]
+        }
+    } -result {ok mismatch 1}
+
+test file-a-plain-p2p-file-lands-without-being-read-whole \
+    {a direct file without a key lands under the url of its sha-256, hashed in pieces} \
+    {*}$file_env -body {
+        set bytes [string repeat [binary format c* {9 8 7 6}] 70000]
+        set part [file join $::_upcache plain.bin.part]
+        set fh [open $part wb]; puts -nonewline $fh $bytes; close $fh
+        set out [file_without_whole_reads {
+            $::_client file p2p_land -part $part -name plain.bin
+        }]
+        list [expr {[dict get $out url] eq "p2p:[binary encode hex [::tacky::omemo::sha256 $bytes]]/plain.bin"}] \
+            [expr {[up_readb [dict get $out localpath]] eq $bytes}]
+    } -result {1 1}

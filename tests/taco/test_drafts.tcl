@@ -221,6 +221,33 @@ test draft-own-echo-after-send-does-not-return \
         list $afterEcho [draft_texts]
     } -result {{} {alice@example.com {from the phone}}}
 
+test draft-own-echo-after-a-restart-does-not-return \
+    {our own sealed draft read back from the node after the message went and the client started again does not bring the draft back} \
+    {*}$drafts_env -body {
+        draft_ready
+        tacky chats draft -acc $acc -jid alice@example.com -text "on its way"
+        set item ""
+        foreach st [$::_client conn get_written] {
+            if {[xsearch $st pubsub publish -get @node] eq $::NS_DRAFT} {
+                set item [lindex [xsearch $st pubsub publish item encrypted] 0]
+            }
+        }
+        $::_client message send -chat alice@example.com -body "on its way"
+        # A restart: what was only in memory is gone, the store is read again.
+        set [$::_client chatsync info vars Cleared] {}
+        $::_client chatsync Load
+        # The retraction never reached the server: the next connect reads
+        # the item back.
+        $::_client chatsync OnDraftResult [j iq -type result {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node $::NS_DRAFT { j item -id alice@example.com { j #as-is $item } }
+            }
+        }]
+        set afterReplay [draft_texts]
+        draft_remote alice@example.com "from the phone"
+        list $afterReplay [draft_texts]
+    } -result {{} {alice@example.com {from the phone}}}
+
 test drafts-node-purge-clears-every-draft \
     {a purge of the drafts node from our own account clears every draft here without retracting anything} \
     {*}$drafts_env -body {

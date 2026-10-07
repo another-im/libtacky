@@ -42,6 +42,10 @@ struct RtcmvSender {
     int             stopping;
 
     atomic_uint sent_ok, sent_fail;
+    /* The bitrate the last REMB asked for, 0 when taken: set on
+     * libdatachannel's thread with the registry held, applied on the
+     * capture thread, which holds send_lock for the encoder anyway. */
+    atomic_uint remb_bps;
 };
 
 /* ---- PLI ------------------------------------------------------------- */
@@ -67,25 +71,35 @@ static void on_pli(int tr, void *ptr)
 
 struct remb_arg { int track; unsigned int bitrate; };
 
+/* Only noted, under the registry: the encoder is retuned on the capture
+ * thread (apply_remb), where it waited for an encode in progress with the
+ * registry held, and every track's PLI and REMB with it. Capped at
+ * RTCMV_REMB_MAX_BPS: a peer's 2^32-1 would wrap the encoder's int. */
 static void remb_locked(RtcmvSender *s, void *arg)
 {
     const struct remb_arg *a = arg;
-    const unsigned int bitrate = a->bitrate;
+    unsigned int bitrate = a->bitrate;
     RTCMV_DBG("REMB received bitrate=%u (track=%d)", bitrate, a->track);
     pthread_mutex_lock(&s->cb_lock);
     if (!s->stopping && bitrate >= 50000) {
-        /* vpx_codec_enc_config_set races vpx_codec_encode on the
-         * capture thread otherwise - take the same lock. */
-        pthread_mutex_lock(&s->send_lock);
-        if (s->enc) {
-            RTCMV_INFO("applying REMB bitrate=%u", bitrate);
-            rtcmv_enc_set_bitrate(s->enc, (int)bitrate);
+        if (bitrate > RTCMV_REMB_MAX_BPS) {
+            RTCMV_INFO("REMB bitrate=%u above the %d ceiling, capped", bitrate, RTCMV_REMB_MAX_BPS);
+            bitrate = RTCMV_REMB_MAX_BPS;
         }
-        pthread_mutex_unlock(&s->send_lock);
+        atomic_store(&s->remb_bps, bitrate);
     } else if (bitrate < 50000) {
         RTCMV_WARN("REMB bitrate=%u below 50000 floor, ignored", bitrate);
     }
     pthread_mutex_unlock(&s->cb_lock);
+}
+
+/* The bitrate a REMB asked for, if one did since: under send_lock. */
+static void apply_remb(RtcmvSender *s)
+{
+    const unsigned int bitrate = atomic_exchange(&s->remb_bps, 0);
+    if (!bitrate || !s->enc) return;
+    RTCMV_INFO("applying REMB bitrate=%u", bitrate);
+    rtcmv_enc_set_bitrate(s->enc, (int)bitrate);
 }
 
 static void on_remb(int tr, unsigned int bitrate, void *ptr)
@@ -180,6 +194,7 @@ static void on_cam_frame(const uint8_t *y, const uint8_t *u, const uint8_t *v,
         RTCMV_INFO("encoder created %dx%d", w, h);
     }
 
+    apply_remb(s);
     const int64_t rel = mono_ns - s->first_ns;
     const uint32_t ts = (uint32_t)((rel < 0 ? 0 : rel) * 9 / 100000);  /* 90 kHz */
     const int force_kf = atomic_exchange(&s->want_kf, 0);
@@ -188,6 +203,23 @@ static void on_cam_frame(const uint8_t *y, const uint8_t *u, const uint8_t *v,
     struct enc_ctx c = { s, ts };
     rtcmv_enc_frame(s->enc, y, u, v, w, h, force_kf, emit_encoded, &c);
     pthread_mutex_unlock(&s->send_lock);
+}
+
+/* ---- the camera lost ------------------------------------------------ */
+
+/* From the camera's capture thread as it quits (rtcmv_cam_fail). */
+static void on_cam_lost(void *ud, const char *why)
+{
+    RtcmvSender *s = ud;
+    if (s->cfg.on_camera_lost) s->cfg.on_camera_lost(s->cfg.camera_lost_user, why);
+}
+
+static RtcmvCam *open_cam(RtcmvSender *s)
+{
+    RtcmvCam *c = rtcmv_cam_open(s->cfg.device_id, s->cfg.width, s->cfg.height,
+                                 s->cfg.fps, on_cam_frame, s);
+    rtcmv_cam_on_lost(c, on_cam_lost, s);
+    return c;
 }
 
 /* ---- public API -------------------------------------------------- */
@@ -236,8 +268,11 @@ int rtcmv_sender_attach(RtcmvSender *s, int rtc_track)
 {
     if (!s || rtc_track < 0 || s->track >= 0) return -1;
 
-    int pts[8] = {0};
-    int n = rtcGetTrackPayloadTypesForCodec(rtc_track, "VP8", pts, 8);
+    /* Room for every payload type there is: a line may carry VP8 at
+     * several (libwebrtc offers it with and without a profile), and a
+     * smaller array than they need is no answer at all. The first. */
+    int pts[128] = {0};
+    int n = rtcGetTrackPayloadTypesForCodec(rtc_track, "VP8", pts, 128);
     if (n <= 0) {
         RTCMV_ERR("no VP8 payload type on track %d (rc=%d)", rtc_track, n);
         return -1;
@@ -262,16 +297,19 @@ int rtcmv_sender_attach(RtcmvSender *s, int rtc_track)
      * receiver doesn't generate NACKs yet, so the other direction still
      * leans on keyframe requests.) The responder is an outgoing-chain
      * handler; our hand-built RTP passes through it unmodified. */
-    rtcChainRtcpNackResponder(rtc_track, 512);
-    rtcChainPliHandler(rtc_track, on_pli);
-    rtcChainRembHandler(rtc_track, on_remb);
+    /* Once for the track: chained again on a re-attach, each PLI and
+     * REMB would reach the sender once per chain. */
+    if (rtcmv_reg_chain_once(rtc_track, RTCMV_CHAIN_SENDER)) {
+        rtcChainRtcpNackResponder(rtc_track, 512);
+        rtcChainPliHandler(rtc_track, on_pli);
+        rtcChainRembHandler(rtc_track, on_remb);
+    }
 
     if (s->cfg.want_preview && !s->preview)
         s->preview = rtcmv_stream_create(s->stream_dir);
 
     if (!s->cam) {
-        s->cam = rtcmv_cam_open(s->cfg.device_id, s->cfg.width, s->cfg.height,
-                                s->cfg.fps, on_cam_frame, s);
+        s->cam = open_cam(s);
         if (!s->cam) { RTCMV_ERR("camera open failed"); }
     }
     RTCMV_INFO("sender attached track=%d pt=%d ssrc=%u preview=%d",
@@ -324,8 +362,7 @@ int rtcmv_sender_reopen(RtcmvSender *s, const char *device_id)
     if (s->cam) { rtcmv_cam_close(s->cam); s->cam = NULL; }
     snprintf(s->dev_id, sizeof(s->dev_id), "%s", device_id ? device_id : "");
     s->cfg.device_id = s->dev_id[0] ? s->dev_id : NULL;
-    s->cam = rtcmv_cam_open(s->cfg.device_id, s->cfg.width, s->cfg.height,
-                            s->cfg.fps, on_cam_frame, s);
+    s->cam = open_cam(s);
     if (!s->cam) return -1;
     return was_started ? rtcmv_cam_start(s->cam) : 0;
 }
@@ -357,4 +394,9 @@ int rtcmv_sender_request_keyframe(RtcmvSender *s)
 const char *rtcmv_sender_preview_stream(RtcmvSender *s)
 {
     return s ? rtcmv_stream_name(s->preview) : NULL;
+}
+
+int rtcmv_sender_camera_failed(RtcmvSender *s)
+{
+    return s && s->cam ? rtcmv_cam_failed(s->cam) : 0;
 }

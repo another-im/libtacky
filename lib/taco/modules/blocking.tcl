@@ -81,7 +81,7 @@ snit::type taco_blocking {
             set j_ [xsearch $it -get @jid]
             if {[jid valid $j_]} { lappend jids [Entry $j_] }
         }
-        set BlockedList [lsort -unique $jids]
+        set BlockedList [Unique [lsort -unique $jids]]
         $client emit blocking <Changed> -list $BlockedList
     }
 
@@ -89,6 +89,24 @@ snit::type taco_blocking {
     # domain (XEP-0191 §3.1), case-folded where JIDs fold. Stripping it to a
     # bare JID would leave a full-JID entry nothing could unblock.
     proc Entry {j_} { jid norm [jid noquery $j_] }
+
+    # Entries are told apart as every JID comparison tells them (jid
+    # compared): an IDN domain written as its A-label (xn--) and as its
+    # U-label is one entry, so a push in the other spelling than the list's
+    # unblocks it, and a block in it does not list it twice.
+    proc Same {a b} { string equal [jid compared $a] [jid compared $b] }
+
+    proc Has {list j_} {
+        foreach have $list { if {[Same $have $j_]} { return 1 } }
+        return 0
+    }
+
+    # $list without later spellings of an entry already in it.
+    proc Unique {list} {
+        set out {}
+        foreach j_ $list { if {![Has $out $j_]} { lappend out $j_ } }
+        return $out
+    }
 
     tackymethod supported {args} { return $Supported }
     tackymethod list {args} { return $BlockedList }
@@ -215,14 +233,14 @@ snit::type taco_blocking {
         $self AckIq $stanza
         if {$tag eq "block"} {
             foreach j_ $jids {
-                if {$j_ ni $BlockedList} { lappend BlockedList $j_ }
+                if {![Has $BlockedList $j_]} { lappend BlockedList $j_ }
             }
         } elseif {[llength $jids] == 0} {
             set BlockedList {}
         } else {
             set keep {}
             foreach have $BlockedList {
-                if {$have ni $jids} { lappend keep $have }
+                if {![Has $jids $have]} { lappend keep $have }
             }
             set BlockedList $keep
         }

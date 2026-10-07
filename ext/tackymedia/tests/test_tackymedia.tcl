@@ -123,7 +123,7 @@ test tackymedia-status {status names the implementation, its ABI, its pcs and th
     set h [rtc open -command ev -frame-dir /tmp/tm-frames]
 } -body {
     rtc status $h
-} -cleanup { rtc close $h } -result {abi 1.2 name datachannel peers 0 frameDir /tmp/tm-frames}
+} -cleanup { rtc close $h } -result {abi 1.3 name datachannel peers 0 frameDir /tmp/tm-frames}
 
 test tackymedia-capabilities {every flag of the header, 0 or 1: datachannel's} -setup {
     set h [rtc open -command ev]
@@ -531,6 +531,34 @@ test tackymedia-log {log-level: the implementation's lines, each `level line` on
     list [expr {$n > 0}] [lsort -unique [lmap l $::lines {expr {[lindex $l 0] in {fatal error warning info debug}}}]] \
         [expr {[llength $::lines] == $n}]
 } -cleanup { rtc close $h } -result {1 1 1}
+
+test tackymedia-log-exit {a process that exits while the implementation's threads log through the sink exits cleanly} -body {
+    # The pc is still gathering, its lines on their way, when exit runs
+    # Tcl_Finalize: from then on the sink takes no line, and none is inside
+    # a Tcl mutex that Tcl has finalized.
+    set script [file join [temporaryDirectory] log_exit.tcl]
+    set f [open $script w]
+    puts $f [list lappend auto_path {*}$::auto_path]
+    puts $f {
+        package require tackymedia::rtc
+        ::tacky::media::rtc::log-level verbose {apply {{level line} { incr ::n }}}
+        set h [::tacky::media::rtc::open -command {apply {{args} {}}}]
+        for {set i 0} {$i < 4} {incr i} {
+            ::tacky::media::rtc::create-peer $h p$i -bind-address 127.0.0.1
+            ::tacky::media::rtc::add-track $h p$i a
+            ::tacky::media::rtc::set-local-description $h p$i
+        }
+        after 50 {set ::tick 1}; vwait ::tick
+        exit 0
+    }
+    close $f
+    set out {}
+    for {set i 0} {$i < 5} {incr i} {
+        lappend out [catch {exec [info nameofexecutable] $script 2>@1} msg]
+    }
+    file delete $script
+    set out
+} -result {0 0 0 0 0}
 
 test tackymedia-log-bad-level {log-level takes the header's levels} -body {
     rtc log-level loud {apply {{l m} {}}}

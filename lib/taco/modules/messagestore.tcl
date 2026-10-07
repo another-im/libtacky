@@ -1020,15 +1020,37 @@ snit::type taco_messagestore {
     # A correction or retraction whose target is not stored, kept for when it
     # is (message.tcl ApplyPendingPatches). At most MaxPendingPatches per
     # chat: past it the oldest go, as a correction to a message no page ever
-    # brings is not worth keeping forever.
+    # brings is not worth keeping forever. And at most MaxPendingPerSender
+    # of one sender's (the patch's `sender_key`, which message.tcl sets: a
+    # room occupant's stable id, else its JID), the oldest going first, so
+    # one occupant sending patches for ids nobody has cannot push everyone
+    # else's out of the chat's 500. A patch with no sender_key (the room's
+    # own moderation) counts towards the chat's cap only.
     typevariable MaxPendingPatches 500
+    typevariable MaxPendingPerSender 100
     method addPendingPatch {chatJid targetId kind ts patch} {
         if {$targetId eq ""} return
         set ts [Int $ts]
         set targetId [CanonicalId $db $account $chatJid $targetId]
+        set sender [expr {[catch {dict getdef $patch sender_key ""} k] ? "" : $k}]
         $db transaction {
             $db eval {INSERT INTO message_patch(account_id, chat_jid, target_id, kind, ts, patch)
                 VALUES ($account, $chatJid, $targetId, $kind, $ts, $patch)}
+            set cap $MaxPendingPerSender
+            # Fewer in the chat than one sender may keep: nobody is over.
+            if {$sender ne "" && [One $db {SELECT COUNT(*) FROM message_patch
+                    WHERE account_id=$account AND chat_jid=$chatJid}] > $cap} {
+                set mine {}
+                $db eval {SELECT seq, patch AS p FROM message_patch
+                        WHERE account_id=$account AND chat_jid=$chatJid ORDER BY seq DESC} {
+                    if {![catch {dict getdef $p sender_key ""} k] && $k eq $sender} {
+                        lappend mine $seq
+                    }
+                }
+                foreach seq [lrange $mine $cap end] {
+                    $db eval {DELETE FROM message_patch WHERE seq=$seq}
+                }
+            }
             set cap $MaxPendingPatches
             $db eval {DELETE FROM message_patch WHERE account_id=$account AND chat_jid=$chatJid
                 AND seq NOT IN (SELECT seq FROM message_patch WHERE account_id=$account
@@ -1419,8 +1441,11 @@ snit::type taco_messagestore {
     }
 
     # The archive cursor for a MAM page: mode `before` (first citizen at or
-    # after ts), `after` (last citizen at or before ts), `first`.
-    method cursorServerId {chatJid mode {ts ""}} {
+    # after ts), `after` (last citizen at or before ts), `first` (the
+    # oldest). `first` takes `?-thread $scope?` as the page calls do, so a
+    # thread or the timeline is paged from its own oldest row (none: the
+    # archive's newest page), not from a row of another scope.
+    method cursorServerId {chatJid mode {ts ""} args} {
         if {$ts ne ""} { set ts [Int $ts] }
         if {$mode eq "before" && $ts ne ""} {
             return [One $db {SELECT server_id FROM chat_message WHERE account_id=$account
@@ -1432,8 +1457,11 @@ snit::type taco_messagestore {
                 AND chat_jid=$chatJid AND kind='message' AND server_id != '' AND timestamp <= $ts
                 ORDER BY timestamp DESC LIMIT 1}]
         }
+        set scope [ThreadScope {*}$args]
+        if {[llength $scope]} { set thread [lindex $scope 0] }
         One $db {SELECT server_id FROM chat_message WHERE account_id=$account
             AND chat_jid=$chatJid AND kind='message' AND server_id != ''
+            AND ($thread IS NULL OR thread = $thread)
             ORDER BY timestamp ASC LIMIT 1}
     }
 

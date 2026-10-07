@@ -10,7 +10,7 @@
 //!   with PKCS#7 padding and AES-CTR without, for keys of 16, 24 and 32
 //!   bytes, and the Ed25519 to X25519 public-key conversion;
 //! - the host's binding of the push envelope and the general primitives
-//!   (in libtacky the package tclcrypto): X25519 key pairs and agreement, HKDF-SHA256 and AES-256-GCM for its sealed envelopes,
+//!   (in libtacky the package tackycrypto): X25519 key pairs and agreement, HKDF-SHA256 and AES-256-GCM for its sealed envelopes,
 //!   SHA-2 and SHA-3 digests, HMAC and PBKDF2;
 //! - the host's SQLCipher crypto provider: HMAC and
 //!   PBKDF2 over SHA-1, SHA-256 and SHA-512, and AES-256-CBC without padding

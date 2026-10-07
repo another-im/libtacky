@@ -8,13 +8,14 @@
 //! when that profile comes.
 
 use tacky_crypto::aes::{gcm_open, gcm_seal};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::Error;
 
 /// A sealed payload: what goes in `<payload>`, the IV, and the 32 bytes of
-/// key material to wrap for every device.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// key material to wrap for every device. The key material is wiped when
+/// it is dropped.
+#[derive(Debug, Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 pub struct Sealed {
     /// The 12-byte IV, in the `<iv>` element.
     pub iv: [u8; 12],
@@ -117,6 +118,12 @@ mod tests {
         let mut ciphertext = sealed.ciphertext.clone();
         ciphertext[0] ^= 1;
         assert_eq!(open(&sealed.key_material, &sealed.iv, &ciphertext), Err(Error::Crypto));
+    }
+
+    #[test]
+    fn the_key_material_is_wiped_when_dropped() {
+        fn wiped_on_drop<T: ZeroizeOnDrop>(_: &T) {}
+        wiped_on_drop(&seal(TEXT).unwrap());
     }
 
     #[test]

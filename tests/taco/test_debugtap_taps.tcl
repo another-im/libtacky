@@ -53,6 +53,16 @@ test debugtap-register-session-unknown-token {register session on a token with n
         tacky register session -token nope
     } -returnCodes error -result {No registration session for token "nope"}
 
+test debugtap-on-needs-a-stream {a tap naming neither an account nor a registration token is refused, and takes no tap id} \
+    {*}$reg_common -body {
+        list [catch {tacky debugtap on} err] $err [tacky debugtap on -token ""]
+    } -result {1 {debugtap on needs -acc or -token} 1}
+
+test debugtap-write-to-an-unknown-tap-is-refused {a write naming a tap that is not open fails with the reason, not a Tcl internal} \
+    {*}$reg_common -body {
+        list [catch {tacky debugtap write -tap 99 -stanza <presence/>} err] $err
+    } -result {1 {debugtap write: no such tap: 99}}
+
 test debugtap-on-a-registration-hooks-its-stream {a tap on a registration token sets the bareconn's -ondebugstanza} \
     {*}$reg_common -body {
         set before [[regconn] cget -ondebugstanza]
@@ -148,6 +158,39 @@ test debugtap-stanza-carries-no-aesgcm-key {a stanza with an aesgcm:// URL reach
     } -result [list [list [list 1 in message] [list 1 out message]] 0 \
         aesgcm://up.example/a.png#<redacted> aesgcm://up.example/b.png#<redacted> \
         aesgcm://up.example/b.png#<redacted> m2]
+
+# The tap blanks what the log blanks (jlog RedactXml): a XEP-0077 password,
+# a <secret/>, a form's private field; the rest of the stanza is kept.
+test debugtap-stanza-carries-no-password-or-secret {a password change, a secret and a form's password field reach the tap blanked, their ids and usernames as they were} \
+    {*}$acc_common -body {
+        set id [tacky debugtap on -acc $acc]
+        set hook [[tacky client $acc].conn cget -ondebugstanza]
+        {*}$hook out [j iq -ns jabber:client -type set -id pw1 {
+            j query -ns jabber:iq:register {
+                j username -body juliet
+                j password -body hunter2
+            }
+        }]
+        {*}$hook in [j message -ns jabber:client -id s1 { j secret -ns urn:example -body s3cr3t }]
+        {*}$hook out [j iq -ns jabber:client -type set -id f1 {
+            j query -ns jabber:iq:register {
+                j x -ns jabber:x:data -type submit {
+                    j field -var password { j value -body hunter3 }
+                    j field -var username { j value -body juliet }
+                }
+            }
+        }]
+        set stanzas [lmap e $::_emitted {
+            if {[lindex $e 0] ne "debugtap"} continue
+            dict get [lrange $e 2 end] -stanza
+        }]
+        list [regexp {hunter|s3cr3t} $stanzas] \
+            [xsearch [lindex $stanzas 0] query password -get body] \
+            [xsearch [lindex $stanzas 0] query username -get body] \
+            [xsearch [lindex $stanzas 1] secret -get body] \
+            [lmap f [xsearch [lindex $stanzas 2] query x field] {xsearch $f value -get body}] \
+            [lmap s $stanzas {xsearch $s -get @id}]
+    } -result {0 {[redacted]} juliet {[redacted]} {{[redacted]} juliet} {pw1 s1 f1}}
 
 test debugtap-account-report-after-off-is-dropped {a report that arrives after the account's last tap went off raises nothing} \
     {*}$acc_common -body {

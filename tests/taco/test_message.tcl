@@ -5154,6 +5154,101 @@ test message-retract-before-its-target-tombstones-it \
         list $before [llength $rows] [dict get [lindex $rows 0] retracted]
     } -result {0 1 1}
 
+test message-pending-patches-are-capped-per-room-occupant \
+    {retractions of unknown ids from one occupant keep only its newest 100, and another occupant's still waits} \
+    {*}$msg_common -body {
+        msg_muc_join room@muc.example.com me
+        $::_client conn feed [j message -type groupchat -from room@muc.example.com/alice -id ra {
+            j retract -ns urn:xmpp:message-retract:1 -id alices
+        }]
+        for {set i 0} {$i < 120} {incr i} {
+            $::_client conn feed [j message -type groupchat -from room@muc.example.com/mallory -id r$i {
+                j retract -ns urn:xmpp:message-retract:1 -id nothing$i
+            }]
+        }
+        list [$::_client message messagestore pendingPatchCount room@muc.example.com?join] \
+            [llength [$::_client message messagestore takePendingPatches room@muc.example.com?join alices]]
+    } -result {101 1}
+
+# A room that vouches for occupant-ids (XEP-0421): joined as `me`, the
+# disco#info answered with the feature.
+proc msg_trusting_room {room} {
+    $::_client muc join -jid $room -nick me
+    foreach st [$::_client conn get_written] {
+        if {[xsearch $st -get @to] eq $room
+                && [xsearch $st query -ns http://jabber.org/protocol/disco#info] ne ""} {
+            set q $st
+        }
+    }
+    $::_client conn feed [j iq -type result -from $room -id [xsearch $q -get @id] {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category conference -type text
+            j feature -var http://jabber.org/protocol/muc
+            j feature -var urn:xmpp:occupant-id:0
+        }
+    }]
+    $::_client conn feed [j presence -from $room/me {
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-me
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item -role participant -affiliation member
+            j status -code 110
+        }
+    }]
+}
+
+# A room share of $url from $nick under occupant-id $occ, advertising the
+# sha-256 of $bytes.
+proc msg_room_share {room nick occ url bytes} {
+    j message -type groupchat -from $room/$nick -id [incr ::msg_share_n] {
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ
+        j body -body "a file"
+        j file-sharing -ns urn:xmpp:sfs:0 -disposition attachment {
+            j file -ns urn:xmpp:file:metadata:0 {
+                j media-type -body application/octet-stream
+                j name -body f.bin
+                j size -body 9
+                j hash -ns urn:xmpp:hashes:2 -algo sha-256 \
+                    -body [binary encode base64 [hash_digest sha-256 $bytes]]
+            }
+            j sources { j url-data -ns http://jabber.org/protocol/url-data -target $url }
+        }
+    }
+}
+
+test message-room-share-hashes-are-kept-for-the-occupant-not-the-nick \
+    {in a room that vouches for occupant-ids a share's hashes are recorded for the sharer's occupant-id, so another occupant later under the same nick neither inherits nor adds to them} \
+    {*}$msg_common -body {
+        msg_trusting_room room@muc.example.com
+        set url https://up.example.com/f.bin
+        $::_client conn feed [msg_room_share room@muc.example.com bob occ-a $url "the bytes"]
+        $::_client conn feed [msg_room_share room@muc.example.com bob occ-b $url "other bytes"]
+        set recs [$::_client file HashRecords $url]
+        list [lsort [dict keys $recs]] \
+             [llength [dict get $recs occupant-id:occ-a@room@muc.example.com]] \
+             [$::_client message hashAuthor room@muc.example.com/me] \
+             [HashAuthorKey room@muc.example.com?join room@muc.example.com/bob ""] \
+             [HashAuthorKey alice@example.com alice@example.com/phone occ-x]
+    } -result {{occupant-id:occ-a@room@muc.example.com occupant-id:occ-b@room@muc.example.com} 1 occupant-id:occ-me@room@muc.example.com room@muc.example.com/bob alice@example.com}
+
+test message-room-share-hashes-judge-a-download-from-the-nicks-holder \
+    {a download from room/nick is judged by the hashes of the occupant holding the nick now, and an occupant-id key is no JID to choke on} \
+    {*}$msg_common -body {
+        msg_trusting_room room@muc.example.com
+        set url https://up.example.com/f.bin
+        $::_client conn feed [msg_room_share room@muc.example.com bob occ-a $url "the bytes"]
+        $::_client conn feed [msg_room_share room@muc.example.com bob occ-b $url "other bytes"]
+        $::_client conn feed [j presence -from room@muc.example.com/bob {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-b
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation member
+            }
+        }]
+        set recs [$::_client file HashRecords $url]
+        list [expr {[$::_client file ExpectedHashes $url room@muc.example.com/bob]
+                    eq [dict get $recs occupant-id:occ-b@room@muc.example.com]}] \
+             [$::_client file ExpectedHashes $url occupant-id:occ-zz@room@muc.example.com]
+    } -result {1 {}}
+
 test message-edit-pending-from-another-identity-is-dropped \
     {a waiting correction is checked against the message when it lands: another sender identity rewrites nothing} \
     {*}$msg_common -body {
@@ -6645,6 +6740,20 @@ test message-thread-history-scopes {history -thread "" pages the timeline, -thre
              [apply $bodies [msg_history -chat alice@example.com -limit 10 -thread o1]] \
              [apply $bodies [msg_history -chat alice@example.com -limit 10 -thread "" -before 3000000]]
     } -result {{root t1 main t2} {root main} {t1 t2} root}
+
+test message-thread-first-open-pages-from-the-threads-oldest-id {a thread or a timeline with nothing stored asks the archive from its own oldest id, the newest page when it has none, not from the chat's oldest row in another scope} \
+    {*}$msg_common -body {
+        msg_store [list [msg_msg timestamp 1000000 body t1 server_id s1 origin_id o1 thread T] \
+                        [msg_msg timestamp 2000000 body t2 server_id s2 origin_id o2 thread T]]
+        set out {}
+        foreach scope {U ""} {
+            $::_client conn clear
+            msg_history -chat alice@example.com -limit 10 -thread $scope
+            set iq [lindex [$::_client conn get_written] end]
+            lappend out [mam_iq_has_rsm $iq before] [mam_iq_rsm $iq before]
+        }
+        set out
+    } -result {1 {} 1 {}}
 
 test message-threads-lists-with-root {threads lists each thread, newest activity first, with its root row when stored} \
     {*}$msg_common -body {

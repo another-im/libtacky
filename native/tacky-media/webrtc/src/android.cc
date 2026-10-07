@@ -74,7 +74,14 @@ std::vector<CameraInfo> AndroidCamera::Enumerate() {
     if (Ok(jni) && ids != nullptr) {
         for (jsize i = 0; i < jni->GetArrayLength(ids); i++) {
             auto id = static_cast<jstring>(jni->GetObjectArrayElement(ids, i));
-            const char* chars = jni->GetStringUTFChars(id, nullptr);
+            // NULL with an OutOfMemoryError pending, or a null element: that
+            // camera is left out, and the exception cleared (Ok).
+            const char* chars = id != nullptr ? jni->GetStringUTFChars(id, nullptr) : nullptr;
+            if (chars == nullptr) {
+                Ok(jni);
+                if (id != nullptr) jni->DeleteLocalRef(id);
+                continue;
+            }
             bool is_front = jni->CallBooleanMethod(e, front, id);
             Ok(jni);
             out.push_back({std::string(is_front ? "Front camera " : "Back camera ") + chars,

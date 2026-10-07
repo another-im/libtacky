@@ -29,7 +29,7 @@
 #
 # WHAT IS HERE: the same backend the desktop archive carries. LibreSSL, the
 # Rust FFI archive (tacky-core: the keyring and the stream core), tacky-crypto's
-# (what the tclcrypto package and SQLCipher's provider call) and the OMEMO
+# (what the tackycrypto package and SQLCipher's provider call) and the OMEMO
 # ratchet's (tacky-ratchet with its own tacky-crypto). The store itself is the
 # sqlite3 Tcl package, which the Makefile's android-lib compiles from the
 # shared amalgamation (see SQLCIPHER_BUILD below).

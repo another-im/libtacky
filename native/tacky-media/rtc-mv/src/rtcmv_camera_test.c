@@ -19,6 +19,7 @@ typedef struct {
     int       cw, ch;
     long      period_ns;
     uint64_t  n;
+    uint64_t  unplug_after;   /* "test:unplug=N": frames before it fails */
 } TestCam;
 
 static void render(TestCam *c)
@@ -52,6 +53,11 @@ static void *run(void *arg)
     struct timespec next;
     clock_gettime(CLOCK_MONOTONIC, &next);
     while (!__atomic_load_n(&c->stop, __ATOMIC_ACQUIRE)) {
+        if (c->unplug_after && c->n >= c->unplug_after) {
+            /* As a V4L2 device's DQBUF failing with ENODEV. */
+            rtcmv_cam_fail(&c->base, "the test camera was unplugged");
+            break;
+        }
         render(c);
         c->base.cb(c->y, c->u, c->v, c->base.w, c->base.h, rtcmv_now_ns(),
                    c->base.ud);
@@ -90,6 +96,7 @@ static void tc_close(RtcmvCam *base)
 static int tc_start(RtcmvCam *base)
 {
     TestCam *c = (TestCam *)base;
+    if (rtcmv_cam_failed(base)) return -1;
     if (c->running) return 0;
     c->stop = 0;
     if (pthread_create(&c->th, NULL, run, c) != 0) return -1;
@@ -112,12 +119,16 @@ RtcmvCam *rtcmv_cam_test_open(const char *id, int w, int h, int fps,
 {
     /* "test:WxH" is a camera whose native size is W x H whatever was
      * asked for, as a driver answers S_FMT with its nearest size: how a
-     * suite switches to a camera of another size mid-call. */
+     * suite switches to a camera of another size mid-call. "test:unplug=N"
+     * fails after N frames, as a camera unplugged mid-call does. */
     int nw, nh;
-    if (id && sscanf(id, "test:%dx%d", &nw, &nh) == 2 && nw > 0 && nh > 0) {
+    unsigned long long unplug = 0;
+    if (id && sscanf(id, "test:%dx%d", &nw, &nh) == 2 && nw > 0 && nh > 0 &&
+        nw <= RTCMV_MAX_DIM && nh <= RTCMV_MAX_DIM) {
         w = nw;
         h = nh;
     }
+    if (id && sscanf(id, "test:unplug=%llu", &unplug) == 1 && unplug == 0) unplug = 1;
     if (w & 1) w++;
     if (h & 1) h++;
     TestCam *c = calloc(1, sizeof(*c));
@@ -129,6 +140,7 @@ RtcmvCam *rtcmv_cam_test_open(const char *id, int w, int h, int fps,
     c->base.cb = cb; c->base.ud = ud;
     c->cw = w / 2; c->ch = h / 2;
     c->period_ns = 1000000000L / fps;
+    c->unplug_after = unplug;
     c->y = malloc((size_t)w * h);
     c->u = malloc((size_t)c->cw * c->ch);
     c->v = malloc((size_t)c->cw * c->ch);

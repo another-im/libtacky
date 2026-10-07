@@ -49,6 +49,8 @@ static void ans_track(int pc, int tr, void *p)
 /* ---- the log ------------------------------------------------------- */
 
 static atomic_int g_remb;          /* "applying REMB" lines seen          */
+static atomic_int g_remb_any;      /* REMBs heard, before they are applied */
+static atomic_int g_capped;        /* "applying REMB bitrate=4000000"     */
 static atomic_int g_park;          /* park the next PLI inside the sender */
 static atomic_int g_parked;        /* a PLI is parked                     */
 static atomic_int g_released;      /* ... and has left the sender         */
@@ -57,6 +59,8 @@ static void on_log(rtcmvLogLevel level, const char *msg)
 {
     (void)level;
     if (strstr(msg, "applying REMB bitrate=250000")) atomic_fetch_add(&g_remb, 1);
+    if (strstr(msg, "REMB received bitrate=")) atomic_fetch_add(&g_remb_any, 1);
+    if (strstr(msg, "applying REMB bitrate=4000000")) atomic_fetch_add(&g_capped, 1);
     if (strstr(msg, "PLI received") && atomic_exchange(&g_park, 0)) {
         atomic_store(&g_parked, 1);
         usleep(300000);
@@ -165,10 +169,20 @@ int main(void)
     assert(rtcmv_sender_attach(snd, tr_off) == 0);
     assert(rtcmv_sender_start(snd) == 0);
     atomic_store(&g_remb, 0);
+    atomic_store(&g_remb_any, 0);
     assert(rtcRequestBitrate(tr_ans, 250000) == 0);
     for (int i = 0; i < 300 && !atomic_load(&g_remb); i++) usleep(10000);
     assert(atomic_load(&g_remb));
-    printf("sender re-attached, REMB applied\n");
+    /* Heard once: its handlers were chained on the first attach only. */
+    usleep(300000);
+    assert(atomic_load(&g_remb_any) == 1);
+    printf("sender re-attached, REMB applied, heard once\n");
+
+    /* A REMB past the ceiling is applied at it. */
+    assert(rtcRequestBitrate(tr_ans, 3000000000u) == 0);
+    for (int i = 0; i < 300 && !atomic_load(&g_capped); i++) usleep(10000);
+    assert(atomic_load(&g_capped) == 1);
+    printf("REMB of 3 Gbps applied at the 4 Mbps ceiling\n");
 
     /* The receiver detached and attached again decodes again. */
     assert(rtcmv_receiver_detach(rcv) == 0);

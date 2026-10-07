@@ -590,7 +590,7 @@ proc ::tacky::session::sasl::UserAgent {S} {
     set id [Cfg $S -user-agent-id]
     if {$id ne ""} { return $id }
     set seed "tacky-xmpp user-agent\x00[Cfg $S -username]@[Cfg $S -domain]/[Cfg $S -resource]"
-    binary scan [string range [tclcrypto::digest sha-256 [encoding convertto utf-8 $seed]] 0 15] cu* b
+    binary scan [string range [tackycrypto::digest sha-256 [encoding convertto utf-8 $seed]] 0 15] cu* b
     lset b 6 [expr {([lindex $b 6] & 0x0f) | 0x80}]
     lset b 8 [expr {([lindex $b 8] & 0x3f) | 0x80}]
     set hex [binary encode hex [binary format cu* $b]]
@@ -749,7 +749,7 @@ proc ::tacky::session::sasl::SsdpHash {mechanism offered cbtypes} {
     if {$cbtypes ne "absent"} {
         append s \x1f [join [lsort $cbtypes] \x1e]
     }
-    return [tclcrypto::digest [scram::Hash $mechanism] [encoding convertto utf-8 $s]]
+    return [tackycrypto::digest [scram::Hash $mechanism] [encoding convertto utf-8 $s]]
 }
 
 # RFC 7628 §3.2.2's error report: its status for the failure it announces,

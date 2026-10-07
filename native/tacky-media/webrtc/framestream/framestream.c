@@ -30,6 +30,7 @@ typedef CRITICAL_SECTION lock_t;
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 typedef pthread_mutex_t lock_t;
 #define lock_init(l)    pthread_mutex_init(l, NULL)
@@ -97,7 +98,7 @@ static int frame_fill(Frame *f,
                       int64_t pts_ns, int keyframe)
 {
     const size_t payload = tfs_i420_bytes(w, h);
-    if (payload > TFS_FRAME_MAX_PAYLOAD) return -1;
+    if (payload == 0 || payload > TFS_FRAME_MAX_PAYLOAD) return -1;   /* 0: a size out of range */
     const size_t need = TFS_FRAME_HEADER_BYTES + payload;
     if (need > f->cap) {
         uint8_t *nb = realloc(f->buf, need);
@@ -219,6 +220,20 @@ static int make_addr(const char *path, struct sockaddr_un *a)
     return 0;
 }
 
+/* A connection while a reader is served is held back this long before it
+ * replaces the reader: what connects only to see whether the stream is
+ * alive (a sweep, another backend's on the same frame directory) goes
+ * before that, and the reader it would have cut off keeps its picture. A
+ * real newcomer waits that much for its first frame. */
+#define PENDING_MS 150
+
+static int64_t mono_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
 static THREAD_FN writer_main(void *arg)
 {
     TfsStream *s = arg;
@@ -227,6 +242,8 @@ static THREAD_FN writer_main(void *arg)
     int    replay = 0;       /* a new reader gets the last frame again */
     int    have_last = 0;
     size_t off = 0;
+    int    pending = -1;     /* a second connection, not the reader yet */
+    int64_t pending_since = 0;
 
     while (!atomic_load(&s->stop)) {
         if (client >= 0 && !sending) {
@@ -240,12 +257,19 @@ static THREAD_FN writer_main(void *arg)
             off = 0;
         }
 
-        struct pollfd p[3] = {
+        /* poll() leaves out a negative descriptor: no reader, none held. */
+        struct pollfd p[4] = {
             { s->wake[0], POLLIN, 0 },
             { s->lfd, POLLIN, 0 },
             { client, (short)(POLLIN | (sending ? POLLOUT : 0)), 0 },
+            { pending, POLLIN, 0 },
         };
-        if (poll(p, client >= 0 ? 3 : 2, -1) < 0) {
+        int64_t wait = -1;
+        if (pending >= 0) {
+            wait = PENDING_MS - (mono_ms() - pending_since);
+            if (wait < 0) wait = 0;
+        }
+        if (poll(p, 4, (int)wait) < 0) {
             if (errno == EINTR) continue;
             TFS_ERR("stream %s: poll: %s", s->name, strerror(errno));
             break;
@@ -264,15 +288,32 @@ static THREAD_FN writer_main(void *arg)
 #endif
                 const int sndbuf = 1 << 20;
                 setsockopt(c, SOL_SOCKET, SO_SNDBUF, &sndbuf, sizeof(sndbuf));
-                if (client >= 0) {
-                    TFS_INFO("stream %s: a new reader replaces the current one", s->name);
-                    close(client);
+                if (client < 0) {
+                    client = c;
+                    sending = 0;
+                    replay = 1;
+                } else {
+                    /* Held back: the newest of them replaces the reader
+                     * once it has kept quiet for PENDING_MS. */
+                    if (pending >= 0) close(pending);
+                    pending = c;
+                    pending_since = mono_ms();
                 }
-                client = c;
-                sending = 0;
-                replay = 1;
-                continue;        /* p[2] described the old reader */
+                continue;        /* p[2], p[3] described the old ones */
             }
+        }
+        if (pending >= 0 && p[3].revents) {
+            /* A reader never writes nor goes this soon: a sweep's probe. */
+            close(pending);
+            pending = -1;
+        } else if (pending >= 0 && mono_ms() - pending_since >= PENDING_MS) {
+            TFS_INFO("stream %s: a new reader replaces the current one", s->name);
+            if (client >= 0) close(client);
+            client = pending;
+            pending = -1;
+            sending = 0;
+            replay = 1;
+            continue;
         }
         if (client < 0 || !p[2].revents) continue;
 
@@ -299,6 +340,7 @@ static THREAD_FN writer_main(void *arg)
         }
     }
     if (client >= 0) close(client);
+    if (pending >= 0) close(pending);
     THREAD_RETURN;
 }
 

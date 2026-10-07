@@ -108,6 +108,26 @@ test mentions-a-reference-to-our-occupant-mentions-us \
         }
     } -result {1 0}
 
+test mentions-a-reference-with-a-uri-query-still-mentions-us \
+    {a reference to our occupant or our account whose xmpp: URI carries a ?query counts as a mention; another occupant's does not} \
+    {*}$common -body {
+        mn_join room@muc.example.com me
+        foreach {uri text} {
+            xmpp:room@muc.example.com/me?message "hey you, one"
+            xmpp:user@test.example.com?message "hey you, two"
+            xmpp:room@muc.example.com/bob?message "hey bob, three"
+        } {
+            $::_client conn feed [j message -type groupchat -from room@muc.example.com/alice {
+                j body -body $text
+                j reference -ns urn:xmpp:reference:0 -type mention -begin 4 -end 7 -uri $uri
+            }]
+        }
+        lmap r [$::_client message messagestore rows room@muc.example.com?join] {
+            if {[dict get $r kind] ne "message"} continue
+            dict get $r mentions_me
+        }
+    } -result {1 1 0}
+
 test mentions-nick-with-punctuation-at-its-ends-is-found \
     {a nick that starts or ends with punctuation is named as a whole word; inside a longer word it is not} \
     -body {

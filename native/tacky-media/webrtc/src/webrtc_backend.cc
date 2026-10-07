@@ -33,9 +33,16 @@ namespace tackywebrtc {
 
 std::mutex g_ops;
 
+// Never destroyed: a host that exits with a backend open (or another
+// library's thread still in libwebrtc) would have the engine's threads,
+// factory and device module torn down by the static destructors under the
+// threads still running in them. tacky_media_close stops it; at exit the
+// process goes with it as it is. So with every static a libwebrtc thread
+// reaches: the registry here, the camera (video.cc), the log sink
+// (logging.cc).
 Engine* E() {
-    static Engine engine;
-    return &engine;
+    static Engine* engine = new Engine;
+    return engine;
 }
 
 namespace {
@@ -48,7 +55,7 @@ using namespace webrtc;
 // keeps the engine going; a tag leaves the registry before its pc is torn
 // down, so what comes later finds nothing and is dropped.
 std::mutex g_reg_mu;
-std::map<uint64_t, tacky_media_pc*> g_reg;
+std::map<uint64_t, tacky_media_pc*>& g_reg = *new std::map<uint64_t, tacky_media_pc*>;   // never destroyed (E())
 uint64_t g_reg_next = 1;
 
 uint64_t RegAdd(tacky_media_pc* pc) {
@@ -90,12 +97,22 @@ void EmitDataChannel(uint64_t tag, tacky_media_data_state state, const std::stri
 }
 
 // Keeps the peer connection alive until the callback: tacky_media_close_peer
-// may drop its reference while this is pending.
+// may drop its reference while this is pending. Not past it, though:
+// libwebrtc calls this from inside the pc's own operation chain and lets go
+// of the observer on the way out, so were conn_ the pc's last reference by
+// then, the pc would be destroyed inside its own callback. Let go of in a
+// task of its own on the signaling thread instead (StopEngine runs what is
+// posted before the thread goes).
 class LocalObs : public SetLocalDescriptionObserverInterface {
  public:
     LocalObs(uint64_t tag, scoped_refptr<PeerConnectionInterface> conn)
         : tag_(tag), conn_(std::move(conn)) {}
     void OnSetLocalDescriptionComplete(RTCError error) override {
+        Complete(std::move(error));
+        if (Thread* t = Thread::Current()) t->PostTask([c = std::move(conn_)] {});
+    }
+ private:
+    void Complete(RTCError error) {
         if (!error.ok()) {
             EmitError(tag_, "setLocalDescription", error.message(), true);
             return;
@@ -109,7 +126,6 @@ class LocalObs : public SetLocalDescriptionObserverInterface {
         it->ev.u.local_description.sdp_type = SdpTypeToString(desc->GetType());
         Emit(tag_, std::move(it));
     }
- private:
     uint64_t tag_;
     scoped_refptr<PeerConnectionInterface> conn_;
 };
@@ -152,7 +168,7 @@ void EmitError(uint64_t tag, const char* op, const std::string& reason, bool fat
                tacky_media_device_kind kind, const char* sdp_type) {
     auto it = NewItem(TACKY_MEDIA_EV_ERROR);
     it->ev.u.error.op = op;
-    it->ev.u.error.reason = it->Keep(reason);
+    it->ev.u.error.reason = it->Keep(Redact(reason));
     it->ev.u.error.fatal = fatal ? 1 : 0;
     it->ev.u.error.kind = kind;
     it->ev.u.error.sdp_type = sdp_type;
@@ -197,6 +213,10 @@ class ChannelObs : public DataChannelObserver {
         if (!peer_->IsCurrentObserver(this)) return;
         DataChannelInterface::DataState s = channel_->state();
         if (s == DataChannelInterface::kOpen) {
+            // Once: Peer::SetChannel asks too, for a channel open by the
+            // time it registers, and libwebrtc may have told the same
+            // observer of that open meanwhile.
+            if (open_said_.exchange(true)) return;
             EmitDataChannel(peer_->tag(), TACKY_MEDIA_DATA_OPEN, channel_->label());
             // Once right after open, so a sender waiting for room is released.
             peer_->data_above = false;
@@ -246,6 +266,7 @@ class ChannelObs : public DataChannelObserver {
     Peer* peer_;
     scoped_refptr<DataChannelInterface> channel_;
     std::shared_ptr<RecvBudget> budget_;
+    std::atomic<bool> open_said_{false};
 };
 
 namespace {
@@ -523,9 +544,11 @@ class AudioStatsCb : public RTCStatsCollectorCallback {
     }
 
  private:
+    // On the signaling thread, which may outlive the statics: never
+    // destroyed (E()).
     static std::map<std::pair<uint64_t, uint32_t>, AudioTotals>& Prev() {
-        static std::map<std::pair<uint64_t, uint32_t>, AudioTotals> prev;
-        return prev;
+        static auto* prev = new std::map<std::pair<uint64_t, uint32_t>, AudioTotals>;
+        return *prev;
     }
     static int Ms(double seconds, double n) { return n > 0 ? int(seconds / n * 1000) : 0; }
     static double Pct(uint64_t part, double whole) {
@@ -584,6 +607,9 @@ bool MakeFactory() {
 void StopEngine() {
     Engine* e = E();
     VideoCloseAll();
+    // What the signaling thread has queued runs first: a LocalObs's
+    // release of its pc among it.
+    if (e->factory != nullptr) e->signaling->BlockingCall([] {});
     e->factory = nullptr;
     e->adm = nullptr;
     e->signaling.reset();

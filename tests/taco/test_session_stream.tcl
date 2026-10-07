@@ -216,7 +216,7 @@ test stream-r22-component {a component opens in jabber:component:accept with no 
     set hs [lindex [mockstream::headers [rig::h]] 0]
     set hand [lindex [mockstream::sent [rig::h]] 0]
     set w [rig::wire]
-    set want [binary encode hex [tclcrypto::digest sha-1 abcs3cret]]
+    set want [binary encode hex [tackycrypto::digest sha-1 abcs3cret]]
     rig::el "<handshake/>"
     set e [first ready]
     # The secret itself never goes on the wire, only its digest.

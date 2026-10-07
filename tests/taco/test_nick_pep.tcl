@@ -9,6 +9,10 @@ set nick_common [tacky_env -mock conn -taco-client {
     -username user -password pass -resource res
 } -extra-setup {
     c configure -jid user@test.example.com/res
+    # PEP nicks and avatars are taken from contacts only (pubsub.tcl -contacts).
+    foreach who {alice bob carol mallory} {
+        c roster StoreItem [j item -jid $who@example.com -subscription both]
+    }
     set ::nick_changed {}
     tacky listen nick <Changed> {apply {{ev} { lappend ::nick_changed [dict get $ev -jid] }}}
 }]
@@ -57,6 +61,16 @@ test nick-event-from-a-full-jid-is-dropped {a nick event from a room occupant is
         list [c nick get -jid room@muc.example.com] [c nick get -jid alice@example.com] \
              $::nick_changed
     } -result {{} {} {}}
+
+test nick-event-from-a-stranger-is-ignored {a nick event from a bare JID not in the roster files nothing; one from our own account and one from a contact do} \
+    {*}$nick_common \
+    -body {
+        c.conn feed [nickp_push stranger@example.com "Your Bank"]
+        c.conn feed [nickp_push user@test.example.com Me]
+        c.conn feed [nickp_push alice@example.com Alice]
+        list [c nick get -jid stranger@example.com] [c nick get -jid user@test.example.com] \
+             [c nick get -jid alice@example.com] $::nick_changed
+    } -result {{} Me Alice {user@test.example.com alice@example.com}}
 
 test nick-fetch-empty-keeps-cached {an empty fetch means nothing published, not a cleared nick} \
     {*}$nick_common \

@@ -682,6 +682,38 @@ proc refusal {module method d} {
             return "$module $method: argument \"$k\" is not accepted over the wire"
         }
     }
+    # The schema's required arguments and the types it can check
+    # (methods.tcl), so a method never meets an argument it cannot read.
+    variable required
+    variable argtypes
+    foreach a [dict getdef $required $module/$method {}] {
+        if {![dict exists $d $a]} {
+            return "$module $method: missing argument \"$a\""
+        }
+    }
+    set req [dict getdef $required $module/$method {}]
+    dict for {a type} [dict getdef $argtypes $module/$method {}] {
+        if {![dict exists $d $a]} continue
+        set v [dict get $d $a]
+        # null and "" mean "not given": fine for an optional argument, missing
+        # for a required one.
+        if {$v in {"" null}} {
+            if {$a in $req} { return "$module $method: missing argument \"$a\"" }
+            continue
+        }
+        switch -- $type {
+            int       { set ok [string is entier -strict $v] }
+            double    { set ok [string is double -strict $v] }
+            bool      { set ok [string is boolean -strict $v] }
+            list      { set ok [string is list $v] }
+            list_int  { set ok [expr {[string is list $v] && [::tcl::mathop::& 1 {*}[lmap e $v { string is entier -strict $e }]]}] }
+            list_dict { set ok [expr {[string is list $v] && [::tcl::mathop::& 1 {*}[lmap e $v { expr {![catch {dict size $e}]} }]]}] }
+            dict      { set ok [expr {![catch {dict size $v}]}] }
+        }
+        if {!$ok} {
+            return "$module $method: argument \"$a\" is not a valid [string map {_ " of "} $type]"
+        }
+    }
     return ""
 }
 
