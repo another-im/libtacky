@@ -642,7 +642,10 @@ proc ::tacky::session::sasl::Challenge {S node ns} {
     }
     switch -- [Take $S kind] {
         scram {
-            set text [encoding convertfrom utf-8 $data]
+            if {[catch {encoding convertfrom -profile strict utf-8 $data} text]} {
+                Fail $S "authentication failed: the SCRAM challenge is not UTF-8"
+                return
+            }
             set sc [Take $S scram]
             if {[dict get $sc serversig] ne ""} {
                 # The server-final as a challenge: proved here, answered empty.
@@ -764,7 +767,8 @@ proc ::tacky::session::sasl::Proved {S data} {
         scram {
             if {[Take $S verified 0]} { return 1 }
             set sig [dict get [Take $S scram] serversig]
-            return [expr {$sig ne "" && [scram::Verify [encoding convertfrom utf-8 $data] $sig]}]
+            if {$sig eq "" || [catch {encoding convertfrom -profile strict utf-8 $data} text]} { return 0 }
+            return [scram::Verify $text $sig]
         }
         ht { return [fast::Check $S $data] }
         bearer { return [expr {![Dget $S sasl bearer errored 0]}] }

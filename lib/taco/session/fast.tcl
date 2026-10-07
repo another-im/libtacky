@@ -281,7 +281,7 @@ proc ::tacky::session::fast::Used {S} {
         dict set stored invalidate 0
         StoreConfig $S $stored
     }
-    Emit $S [dict create type fast_token_used count [dict get $t count] token [dict get $t token]]
+    session::Emit $S [dict create type fast_token_used count [dict get $t count] token [dict get $t token]]
 }
 
 # A <token/> in a <success/>: issued, or rotated unasked. Its mechanism is the
@@ -312,7 +312,7 @@ proc ::tacky::session::fast::Issued {S node} {
         Put $S issued $t
         Log $S "FAST token issued for $mechanism; presented once the host has stored it"
     }
-    Emit $S [dict create type fast_token token $token mechanism $mechanism expiry $expiry]
+    session::Emit $S [dict create type fast_token token $token mechanism $mechanism expiry $expiry]
 }
 
 # A sign-in that presented its token with invalidate and got no replacement:
@@ -321,7 +321,7 @@ proc ::tacky::session::fast::Invalidated {S} {
     set t [dict get [Dict $S] presented]
     if {$t eq "" || ![dict get $t invalidate]} return
     Drop $S [dict get $t token]
-    Emit $S [dict create type fast_token_rejected condition invalidated token [dict get $t token]]
+    session::Emit $S [dict create type fast_token_rejected condition invalidated token [dict get $t token]]
 }
 
 # Forget the stored token if it is TOKEN (not one configured since).
@@ -362,7 +362,7 @@ proc ::tacky::session::fast::Rejected {S condition sole} {
     }
     Log $S "FAST token refused: $condition"
     Drop $S $token
-    Emit $S [dict create type fast_token_rejected condition $condition token $token]
+    session::Emit $S [dict create type fast_token_rejected condition $condition token $token]
     return [expr {$sole ? "end" : "retry"}]
 }
 
@@ -383,5 +383,5 @@ proc ::tacky::session::fast::Mechanisms {offer} {
 }
 
 proc ::tacky::session::fast::Log {S text} {
-    Emit $S [dict create type log level debug text $text]
+    session::Emit $S [dict create type log level debug text $text]
 }

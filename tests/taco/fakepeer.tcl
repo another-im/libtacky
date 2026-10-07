@@ -937,8 +937,9 @@ snit::type fakepeer {
     }
 
     method OnResponse2 {node} {
-        set v [$self ScramFinal [binary decode base64 [dict get $node body]]]
-        if {$v eq ""} { $self Failure not-authorized urn:xmpp:sasl:2; return }
+        set sig [$self ScramFinal [binary decode base64 [dict get $node body]]]
+        if {$sig eq ""} { $self Failure not-authorized urn:xmpp:sasl:2; return }
+        set v "v=[binary encode base64 $sig]"
         if {[llength [dict get $Req upgrades]]} {
             # XEP-0480: the proof now, the task next.
             set Proof $v
@@ -1175,6 +1176,8 @@ proc fpeer::Body {node} {
 namespace eval fpeer::link {
     variable Links
     array set Links {}
+    variable Headers
+    array set Headers {}
 }
 
 proc fakepeer_link {h peer {link {}}} {
@@ -1182,11 +1185,8 @@ proc fakepeer_link {h peer {link {}}} {
     set chan [socket 127.0.0.1 [$peer port]]
     fconfigure $chan -blocking 0 -buffering none -encoding utf-8 -translation lf
     set Links($h) $chan
-    ::jab::readChannel $chan \
-        -command [list fpeer::link::Element $h] \
-        -header-command [list fpeer::link::Header $h] \
-        -footer-command [list fpeer::link::Footer $h] \
-        -error-command [list fpeer::link::Gone $h]
+    set ::fpeer::link::Headers($h) 0
+    fpeer::link::Read $h
     fpeer::link::Pump $h
     mockstream::opened $h $link
 }
@@ -1197,6 +1197,19 @@ proc fakepeer_unlink {h} {
     ::jab::cancelRead $Links($h)
     catch {close $Links($h)}
     unset Links($h)
+}
+
+# A fresh reader for the peer's side: at the start, and at every restart,
+# where the peer opens a new document.
+proc fpeer::link::Read {h} {
+    variable Links
+    set chan $Links($h)
+    ::jab::cancelRead $chan
+    ::jab::readChannel $chan \
+        -command [list fpeer::link::Element $h] \
+        -header-command [list fpeer::link::Header $h] \
+        -footer-command [list fpeer::link::Footer $h] \
+        -error-command [list fpeer::link::Gone $h]
 }
 
 # What the session wrote since the last look, to the peer; every few
@@ -1210,6 +1223,12 @@ proc fpeer::link::Pump {h} {
         return
     }
     set text [mockstream::wire $h]
+    if {[string first <stream:stream $text] >= 0} {
+        # Our header: after the first, a restart, and the peer's answer is
+        # a new document.
+        variable Headers
+        if {[incr Headers($h)] > 1} { Read $h }
+    }
     if {$text ne ""} {
         if {[catch {puts -nonewline $Links($h) $text}]} {
             fakepeer_unlink $h
