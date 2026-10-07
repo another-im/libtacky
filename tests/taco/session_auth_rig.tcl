@@ -25,6 +25,9 @@
 #   arig::initial NODE             an <auth/>'s or <authenticate/>'s first
 #                                  message, decoded
 #   arig::st KEY                   a key of `status`
+#   arig::redial PEER ?LINK? ?BINDINGS?  move the clock until the session's
+#                                  own redial makes a new stream, and link
+#                                  that one to PEER
 package require taco
 package require tacky::mockstream
 package require tacky::fakepeer
@@ -259,4 +262,17 @@ proc arig::cut {} {
         catch {mockstream::closed $h eof "the link went away"}
     }
     drain
+}
+
+proc arig::redial {peer {link {}} {bindings {}}} {
+    set old [mockstream::last]
+    for {set i 0} {$i < 200 && [mockstream::last] eq $old} {incr i} {
+        mockstream::advance 250
+        drain
+    }
+    set h [mockstream::last]
+    if {$h eq $old} { return 0 }
+    dict for {type bytes} $bindings { mockstream::binding $h $type $bytes }
+    fakepeer_link $h $peer [link $link]
+    return 1
 }

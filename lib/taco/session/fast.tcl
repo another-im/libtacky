@@ -161,12 +161,12 @@ proc ::tacky::session::fast::Binding {S mechanism {request 0}} {
     variable EXPR
     variable ENDP
     switch -- $mechanism {
-        HT-SHA-256-NONE { return {1 ""} }
+        HT-SHA-256-NONE { return [list 1 ""] }
         HT-SHA-256-EXPR {
             set types [expr {$request ? {exporter} : {exporter tls12-exporter}}]
         }
         HT-SHA-256-ENDP { set types end-point }
-        default { return {0 ""} }
+        default { return [list 0 ""] }
     }
     set h [Get $S stream]
     foreach type $types {
@@ -174,7 +174,7 @@ proc ::tacky::session::fast::Binding {S mechanism {request 0}} {
             return [list 1 $bytes]
         }
     }
-    return {0 ""}
+    return [list 0 ""]
 }
 
 # Whether an unbound proof may go out: under TLS, and not under a certificate
