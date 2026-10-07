@@ -28,7 +28,7 @@ if 0 {
           one `account add_from_uri` held for the domain, if any.
 
     tacky register form ?-token $tok?
-        → Returns the form as a dict (see lib/taco/modules/form.tcl).
+        → Returns the form as a dict (see lib/xmpp/forms.tcl).
 
     tacky register media ?-token $tok? -var $v
         → Returns raw media bytes for field $v, or "".

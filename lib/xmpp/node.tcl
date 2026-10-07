@@ -43,7 +43,7 @@ namespace eval ::jab {}
 #       }
 #   }]
 #
-# Querying a node is `xsearch` (lib/taco/modules/xsearch.tcl), which is a
+# Querying a node is `xsearch` (lib/xmpp/xsearch.tcl), which is a
 # search over these dicts and stays in Tcl.
 
 proc j {tag args} {

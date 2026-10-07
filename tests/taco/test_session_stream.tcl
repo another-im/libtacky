@@ -222,7 +222,7 @@ test stream-r22-component {a component opens in jabber:component:accept with no 
     # The secret itself never goes on the wire, only its digest.
     list [dict get $cfg tls] $hs [dict get $hand tag] [expr {[dict get $hand body] eq $want}] \
         [string match "*s3cret*" $w] [string match "*$want*" $w] [dict get $e jid] [rig::st state]
-} -result {none {to comp.example.test version 1.0 xmlns jabber:component:accept} handshake 1 0 1 comp.example.test connected}
+} -result {none {to comp.example.test xmlns jabber:component:accept} handshake 1 0 1 comp.example.test connected}
 
 test stream-r22-component-stanzas {a component's stanzas reach the host with no SM count, and features announced to it are ignored} -body {
     set S [rig::new -mode component -domain comp.example.test -password s]
@@ -383,6 +383,19 @@ test stream-configure-checks {configure refuses what the Rust session's settings
     }
     set out
 } -result {{-port out of range} ARG {-backoff takes non-negative milliseconds} ARG {-domain is required} ARG {-mode must be client, bare or component} ARG {-tls must be starttls or direct} ARG {unknown option -bogus} ARG {-ack-timeout must be >= 0} ARG {-tls-overrides: an entry names no host} ARG {-tls-overrides: "zz" is not a SHA-256 fingerprint} ARG}
+
+test stream-component-requires-a-port {configure with -mode component and no -port, or -port "", is an error: a component is never the client's c2s fallback to 5222; a port given, or a WebSocket URL instead, is fine} -body {
+    set S [tacky::session::open -command list]
+    set out {}
+    foreach a {{-domain comp.example.test -mode component}
+               {-domain comp.example.test -mode component -port ""}
+               {-domain comp.example.test -mode component -port 5347}
+               {-domain comp.example.test -mode component -url wss://comp.example.test/x}} {
+        set code [catch {tacky::session::configure $S {*}$a} e]
+        lappend out [expr {$code ? $e : "ok"}]
+    }
+    set out
+} -result {{-port is required in component mode} {-port is required in component mode} ok ok}
 
 test stream-seam-errors {an unknown handle is BAD_HANDLE; connect before configure is ERROR; a tagless node and a bad h are ARG} -body {
     set S [tacky::session::open -command list]

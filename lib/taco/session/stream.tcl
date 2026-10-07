@@ -212,12 +212,16 @@ proc ::tacky::session::stream::Open {S} {
 
 # The header this session opens with: to the domain, version 1.0, from the
 # account's bare JID on a client stream (XEP-0388 servers key their offer
-# on it), and the content namespace a component speaks. ATTRS are merged
-# over it.
+# on it), and the content namespace a component speaks. A component's
+# header carries no version (XEP-0114 3.1: it is not an RFC 6120 stream).
+# ATTRS are merged over it.
 proc ::tacky::session::stream::Header {S attrs} {
     set cfg [Get $S config]
     set mode [dict get $cfg -mode]
-    set a [dict create to [dict get $cfg -domain] version 1.0]
+    set a [dict create to [dict get $cfg -domain]]
+    if {$mode ne "component"} {
+        dict set a version 1.0
+    }
     if {$mode eq "client" && [dict get $cfg -username] ne ""} {
         dict set a from "[dict get $cfg -username]@[dict get $cfg -domain]"
     }

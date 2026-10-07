@@ -239,9 +239,9 @@ proc taco_call {taco module method args} {
 
 # The XMPP session (lib/taco/session/: the seam tacky::session, over the
 # stream core's tacky::stream) before the modules, whose conn talks to it.
-foreach script [lsort [glob [file join [file dirname [info script]] session *.tcl]]] {
-    source $script
-}
+# Its own package now (session_pkg.tcl), so a host with no taco can load it
+# alone.
+package require tacky::session
 set _taco_dir [file join [file dirname [info script]] modules]
 foreach script [lsort [glob [file join $_taco_dir *.tcl]]] {
     source $script

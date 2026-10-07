@@ -153,8 +153,12 @@ proc ::tacky::session::Settings {args} {
         lappend named $opt
         switch -- $opt {
             -port {
-                if {![string is entier -strict $val]} { Arg "expected integer but got \"$val\"" }
-                if {$val < 1 || $val > 65535} { Arg "-port out of range" }
+                # "" means not given, same as the default: component mode
+                # says so below, where -mode is known too.
+                if {$val ne ""} {
+                    if {![string is entier -strict $val]} { Arg "expected integer but got \"$val\"" }
+                    if {$val < 1 || $val > 65535} { Arg "-port out of range" }
+                }
             }
             -autoreconnect - -allow-plain - -fast-token-invalidate - -oauth-discover {
                 if {![string is boolean -strict $val]} { Arg "expected boolean value but got \"$val\"" }
@@ -211,6 +215,15 @@ proc ::tacky::session::Settings {args} {
         dict set cfg $opt $val
     }
     if {[dict get $cfg -domain] eq ""} { Arg "-domain is required" }
+    # A component is never the client's c2s fallback (XEP-0114 names no
+    # well-known port, and a component speaking to a server's c2s listener
+    # on 5222 would not be answered as one): no silent default here, unlike
+    # the client's 5222 below. A WebSocket URL names its own endpoint, so
+    # it alone excuses a component from naming a port.
+    if {[dict get $cfg -mode] eq "component" && [dict get $cfg -url] eq "" \
+            && [dict get $cfg -port] eq ""} {
+        Arg "-port is required in component mode"
+    }
     # Where the dial goes: a WebSocket URL outranks a host, a host is TCP
     # (STARTTLS or direct, on 5222 unless named), nothing named is the
     # domain's SRV records. -port alone names nothing, as in the core.

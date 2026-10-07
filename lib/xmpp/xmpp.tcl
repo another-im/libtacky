@@ -1,14 +1,21 @@
-# xmpp: the two XMPP primitives the rest of the Tcl tree is written over,
-# with no client and no XML in them.
+# xmpp: the XMPP primitives the rest of the Tcl tree is written over, with
+# no client and no XML in them.
 #
-#   jid.tcl    the `jid` command: JIDs (RFC 7622), parsed, validated and
-#              prepared for comparison
-#   node.tcl   the stanza node dict {tag ns body tail attrs children} and
-#              the `j` builder that makes one
+#   jid.tcl     the `jid` command: JIDs (RFC 7622), parsed, validated and
+#               prepared for comparison
+#   node.tcl    the stanza node dict {tag ns body tail attrs children} and
+#               the `j` builder that makes one
+#   xsearch.tcl `xsearch`: search and filter over node dicts
+#   forms.tcl   `::tacky::forms::*`: XEP-0004 data forms over node dicts
 #
-# Until 2026-10-07 these were the packages `jid` and `xmppnode`; the commands
-# are the same.
+# Until 2026-10-07 jid.tcl and node.tcl were the packages `jid` and
+# `xmppnode`; the commands are the same. xsearch.tcl and forms.tcl (named
+# form.tcl then) sat among taco's client modules until the same date,
+# although they are pure protocol helpers with no client and no taco in
+# them; moved here so a component host can use them without taco.
 package provide xmpp 0.1
 
 source [file join [file dirname [info script]] jid.tcl]
 source [file join [file dirname [info script]] node.tcl]
+source [file join [file dirname [info script]] xsearch.tcl]
+source [file join [file dirname [info script]] forms.tcl]

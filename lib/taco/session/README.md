@@ -70,7 +70,9 @@ before, green on this one after. `-core` is accepted and ignored by `open`, and
 | liveness.tcl | the watchdog, backoff, offline hold and hedges, the fast-failure cap, probes with SRTT grace, idle keepalive, the clock-jump detector over `tacky::stream now`, redial at once, `network_changed`, `online` (R17, R18) |
 | console.tcl | redaction on nodes, the 64 KiB cut, the ring by count and bytes (R23); nothing is kept or emitted while off; no credential ever in a log (R24) |
 
-taco.tcl sources this directory before modules/. Every file is one
+The directory is the package `tacky::session` (session_pkg.tcl sources
+its files in lsort order; lib/taco/pkgIndex.tcl points at it), which
+taco.tcl requires before modules/ and a component host requires alone. Every file is one
 `namespace eval ::tacky::session::<file>` of procs taking the session handle
 `S` first; none keeps global state outside `::tacky::session::State(S)`.
 

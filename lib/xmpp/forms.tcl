@@ -1,6 +1,12 @@
 namespace eval ::tacky {}
 namespace eval ::tacky::forms {}
 
+# Until 2026-10-07 this was lib/taco/modules/form.tcl, among taco's client
+# modules, although it is a pure protocol helper with no client and no taco
+# in it; moved here as forms.tcl, sourced by xmpp.tcl after node.tcl and
+# xsearch.tcl, so a host with no taco (a component) can use it too. The
+# namespace and its commands are unchanged.
+#
 # XEP-0004 data forms as plain dicts. A form has a type (form/submit/cancel/
 # result), optional title and instructions (every <instructions> of the form,
 # one per line), a fields list, and for a result
@@ -17,9 +23,11 @@ namespace eval ::tacky::forms {}
 #
 # A field's var is its key, and what an answer is sent under. A fixed field
 # may have none (XEP-0004 3.2) and gets a synthetic _fixedN key, never sent
-# (fixed fields are not); any other field without one is kept for display
-# with var "" and is never sent either: nothing could answer to it. Boolean
-# values read and go up as 1 or 0, whatever spelling (true/false) came.
+# as a submission (serialize drops every fixed field) and never written as
+# a `var` attribute (offer writes the field, not the synthetic key); any
+# other field without one is kept for display with var "" and is never
+# written by either (nothing could answer to it). Boolean values read and
+# go up as 1 or 0, whatever spelling (true/false) came.
 
 # XML <x jabber:x:data> node -> form dict.
 proc ::tacky::forms::parse {formNode} {
@@ -181,10 +189,39 @@ proc ::tacky::forms::Boolean {v} {
     return $v
 }
 
+# Shared by serialize and offer: a result form's <reported> columns and
+# <item> rows (XEP-0004 3.4), as ready-made nodes for `j #as-is`. Empty for
+# any other type.
+proc ::tacky::forms::TableNodes {form} {
+    if {![dict exists $form type] || [dict get $form type] ne "result"} { return {} }
+    set nodes {}
+    set reported [expr {[dict exists $form reported] ? [dict get $form reported] : {}}]
+    if {[llength $reported]} {
+        lappend nodes [j reported {
+            foreach col $reported {
+                j field -var [dict get $col var] -type [dict get $col type] -label [dict get $col label]
+            }
+        }]
+    }
+    foreach row [expr {[dict exists $form items] ? [dict get $form items] : {}}] {
+        lappend nodes [j item {
+            foreach f $row {
+                j field -var [dict get $f var] {
+                    foreach v [dict get $f value] { j value -body $v }
+                }
+            }
+        }]
+    }
+    return $nodes
+}
+
 # form dict -> a bare submit <x> node; the caller adds the <query> wrapper.
 # Fixed fields are dropped, hidden ones kept so FORM_TYPE round-trips, and a
 # field with no var is never sent. A cancel carries no fields (XEP-0004 3.1:
-# the form-submitting entity is only saying it will not fill it in).
+# the form-submitting entity is only saying it will not fill it in). A
+# result form's <reported> and <item> rows go up too (XEP-0004 3.4,
+# TableNodes above) -- a form-submitting entity may itself be answering a
+# search with results of its own (XEP-0055).
 proc ::tacky::forms::serialize {form} {
     set type [expr {[dict exists $form type] ? [dict get $form type] : "submit"}]
     if {$type eq "form"} {
@@ -202,7 +239,70 @@ proc ::tacky::forms::serialize {form} {
                     }
                 }
             }
+            foreach n [TableNodes $form] { j #as-is $n }
         }
+    }
+}
+
+# form dict -> an <x jabber:x:data> node as the entity that owns the form
+# offers it (the ad-hoc responder's use, XEP-0050): type kept as given
+# (form or result; "form" when absent), <title>, one <instructions> per
+# line (the reverse of parse's join), every field including fixed ones --
+# a synthetic _fixedN var (parse's own marker for a fixed field the XML
+# gave none) is never written as `var`, and a field whose var is truly ""
+# (nothing could ever answer it) is left out entirely, as serialize does.
+# Each field carries its type, var, a label only when it differs from the
+# var (parse's fallback made them equal otherwise), <desc> when it has
+# one, <required/> when set, every value (a fixed field's constant one
+# included), and one <option label=L><value>V</value></option> per option
+# (XEP-0004 3.3). A result form's <reported> and <item> rows (XEP-0004 3.4)
+# are appended, through the same TableNodes serialize uses.
+#
+# Media (XEP-0221) is not written here: offer builds the fields an entity
+# hands out fresh, and nothing here holds the BOB payload or the https
+# rendering a `media` dict names -- whoever built the form dict (parse's
+# comment on `media`, above) kept those, and re-offers them its own way.
+proc ::tacky::forms::offer {form} {
+    set type [expr {[dict exists $form type] && [dict get $form type] ne "" ? [dict get $form type] : "form"}]
+    j x -ns jabber:x:data -type $type {
+        if {[dict exists $form title] && [dict get $form title] ne ""} {
+            j title -body [dict get $form title]
+        }
+        if {[dict exists $form instructions] && [dict get $form instructions] ne ""} {
+            foreach line [split [dict get $form instructions] \n] {
+                j instructions -body $line
+            }
+        }
+        # A field built by hand may leave out what parse always fills in.
+        foreach field [expr {[dict exists $form fields] ? [dict get $form fields] : {}}] {
+            set field [dict merge {var "" type text-single desc "" required 0 value {}} $field]
+            set var [dict get $field var]
+            set ftype [dict get $field type]
+            if {$var eq ""} continue
+            set opts [list -type $ftype]
+            if {!($ftype eq "fixed" && [regexp {^_fixed[0-9]+$} $var])} { lappend opts -var $var }
+            if {[dict exists $field label] && [dict get $field label] ne $var} {
+                lappend opts -label [dict get $field label]
+            }
+            j field {*}$opts {
+                set desc [dict get $field desc]
+                if {$desc ne ""} { j desc -body $desc }
+                if {[dict get $field required]} { j required }
+                foreach v [dict get $field value] { j value -body $v }
+                if {[dict exists $field options]} {
+                    foreach opt [dict get $field options] {
+                        set oopts {}
+                        if {[dict exists $opt label] && [dict get $opt label] ne ""} {
+                            lappend oopts -label [dict get $opt label]
+                        }
+                        j option {*}$oopts {
+                            j value -body [dict get $opt value]
+                        }
+                    }
+                }
+            }
+        }
+        foreach n [TableNodes $form] { j #as-is $n }
     }
 }
 

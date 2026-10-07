@@ -199,10 +199,15 @@ test form-parse-no-table-on-a-plain-form {a form without a table has empty repor
     list [dict get $form reported] [dict get $form items]
 } -result {{} {}}
 
-test form-serialize-drops-the-table {serialize sends the fields only; reported and items never go up} -body {
+test form-serialize-result-writes-the-table {serialize of a result form writes its <reported> columns and <item> rows too, not just fields (XEP-0004 3.4)} -body {
     set node [::tacky::forms::serialize [::tacky::forms::parse $::result_x]]
-    list [xsearch $node -get @type] [llength [xsearch $node field]] [llength [xsearch $node reported]] [llength [xsearch $node item]]
-} -result {result 0 0 0}
+    set reported [lindex [xsearch $node reported] 0]
+    list [xsearch $node -get @type] [llength [xsearch $node field]] \
+         [lmap f [xsearch $reported field] {xsearch $f -get {@var @type @label}}] \
+         [lmap it [xsearch $node item] {
+             lmap f [xsearch $it field] {list [xsearch $f -get @var] [xsearch $f value -get body]}
+         }]
+} -result {result 0 {{jid jid-single {Jabber ID}} {fn text-single {Full Name}}} {{{jid alice@example.org} {fn Alice}} {{jid bob@example.org} {fn Bob}}}}
 
 # -- what never goes up, and what is checked first (XEP-0004 3.1-3.3) -------
 
@@ -269,3 +274,66 @@ test form-parse-media-size-and-https-uri {the <media>'s width and height and its
     list [dict get [form_field $form 0] media] [dict get [form_field $form 1] media] \
         [::tacky::forms::mediaMap $form]
 } -result {{cid sha1+abc@bob.xmpp.org type image/png uri https://captcha.example.org/ocr.jpg uri_type image/jpeg uris {{type image/jpeg uri https://captcha.example.org/ocr.jpg}} width 290 height 80} {type image/png uri HTTPS://captcha.example.org/ocr.png uri_type image/png uris {{type image/png uri HTTPS://captcha.example.org/ocr.png}}} {sha1+abc@bob.xmpp.org ocr}}
+
+# -- offer: the form as an entity offers it (XEP-0050's use) ----------------
+
+set ::offer_x [::tacky::xml::parse {<x xmlns='jabber:x:data' type='form'>
+ <title>Room config</title>
+ <instructions>Line one</instructions>
+ <instructions>Line two</instructions>
+ <field type='fixed'><value>Read only banner</value></field>
+ <field var='access' type='list-single' label='Access'>
+  <required/>
+  <value>members</value>
+  <option label='Members only'><value>members</value></option>
+  <option label='Open'><value>open</value></option>
+ </field>
+ <field var='topic' type='text-single' label='Topic'>
+  <desc>Shown at the top of the room</desc>
+  <value>Welcome</value>
+ </field>
+</x>}]
+
+test form-offer-writes-title-instructions-fixed-options-required-desc {offer writes the title, one <instructions> per line, every field including a fixed one (its synthetic var never on the wire), a label only when it differs from the var, <required/>, <desc> and one <option label=L><value>V</value></option> per option} -body {
+    set form [::tacky::forms::parse $::offer_x]
+    set node [::tacky::forms::offer $form]
+    set fields [xsearch $node field]
+    set fixed [lindex $fields 0]
+    set access [lindex $fields 1]
+    set topic [lindex $fields 2]
+    list [xsearch $node -get @type] \
+         [xsearch $node title -get body] \
+         [xsearch $node instructions -gather body] \
+         [xsearch $fixed -get {@type @var}] [xsearch $fixed value -get body] \
+         [xsearch $access -get {@type @var @label}] [llength [xsearch $access required]] \
+         [lmap o [xsearch $access option] {list [xsearch $o -get @label] [xsearch $o value -get body]}] \
+         [xsearch $topic -get {@type @var @label}] [xsearch $topic desc -get body] [llength [xsearch $topic required]]
+} -result [list form {Room config} [list {Line one} {Line two}] \
+    [list fixed {}] {Read only banner} \
+    [list list-single access Access] 1 \
+    [list [list {Members only} members] [list Open open]] \
+    [list text-single topic Topic] {Shown at the top of the room} 0]
+
+test form-offer-type-defaults-to-form-and-keeps-result {offer keeps the type as given, "form" when absent} -body {
+    list [xsearch [::tacky::forms::offer [dict create type {} fields {}]] -get @type] \
+         [xsearch [::tacky::forms::offer [::tacky::forms::parse $::result_x]] -get @type]
+} -result {form result}
+
+test form-offer-takes-a-form-built-by-hand {offer takes a form built by hand, with no type and fields that name only a var (or a var and a type): such a field is a text-single with no label, desc or <required/>, and only a fixed field's synthetic _fixedN var is withheld} -body {
+    set node [::tacky::forms::offer [dict create fields [list \
+        [dict create var name] \
+        [dict create var _fixed9 type text-single value {x}] \
+        [dict create var mode type list-single options [list [dict create value a]]]]]]
+    set fields [xsearch $node field]
+    list [xsearch $node -get @type] \
+         [dict get [lindex $fields 0] attrs] [llength [dict get [lindex $fields 0] children]] \
+         [xsearch [lindex $fields 1] -get @var] \
+         [dict get [lindex [xsearch [lindex $fields 2] option] 0] attrs]
+} -result {form {type text-single var name} 0 _fixed9 {}}
+
+test form-offer-roundtrips-through-parse {parse[offer[form]] keeps the title, every instructions line, and each field's var, type, label, required, desc, value and options} -body {
+    set back [::tacky::forms::parse [::tacky::forms::offer [::tacky::forms::parse $::offer_x]]]
+    list [dict get $back title] [dict get $back instructions] [dict get $back fields]
+} -result [list [dict get [::tacky::forms::parse $::offer_x] title] \
+                 [dict get [::tacky::forms::parse $::offer_x] instructions] \
+                 [dict get [::tacky::forms::parse $::offer_x] fields]]

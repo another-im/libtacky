@@ -141,11 +141,9 @@ package require xmpp
 # without it) until the client side
 # stopped handling XML at all; the peer is not the client (xmlpeer.tcl).
 package require tacky::xmlpeer
-# xsearch is a plain proc of taco's, not a package; a test that drives the core
-# without taco (tests/tcl/test_session.tcl) still needs it.
-if {[info commands xsearch] eq ""} {
-    source [file join [file dirname [info script]] .. .. lib taco modules xsearch.tcl]
-}
+# xsearch is xmpp's now (lib/xmpp/xsearch.tcl), so a test that drives the
+# core without taco (tests/tcl/test_session.tcl) gets it from the
+# `package require xmpp` above, with no taco involved.
 
 snit::type fakepeer {
     option -username -default me
