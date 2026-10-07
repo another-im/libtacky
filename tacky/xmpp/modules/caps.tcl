@@ -106,7 +106,7 @@ snit::type taco_caps {
         $self configurelist $args
         set client $options(-client)
 
-        if {[$self Kind] eq "client"} {
+        if {[$client kind] eq "client"} {
             # Our identity: the client's name and form when the host said
             # them (client.tcl's -client-name / -client-form), Tacky on a pc
             # otherwise.
@@ -141,11 +141,6 @@ snit::type taco_caps {
     destructor {
         catch {$client bus unsubscribe $self}
         if {$Alias ne ""} { catch {$client disco unalias $Alias} }
-    }
-
-    method Kind {} {
-        if {[catch {$client kind} kind]} { return client }
-        return $kind
     }
 
     # The disco module is there (DISCO its own command: during its

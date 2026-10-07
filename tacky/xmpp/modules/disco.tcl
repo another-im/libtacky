@@ -329,15 +329,7 @@ snit::type taco_disco {
         if {$onerror ne ""} { {*}$onerror $text }
     }
 
-    method Log {level text} {
-        # The entity's log; a client from before `log` writes jlog.
-        if {[catch {$client log $level $text}]} { catch {jlog $level $text} }
-    }
-
-    method Kind {} {
-        if {[catch {$client kind} kind]} { return client }
-        return $kind
-    }
+    method Log {level text} { $client log $level $text }
 
     # -- answering: the table ----------------------------------------------
 
@@ -388,8 +380,11 @@ snit::type taco_disco {
         $self Store $node $nd
     }
 
-    # VAR ?VAR ..? with -node NODE anywhere among them.
-    method feature {args} {
+    # VAR ?VAR ..? with -node NODE anywhere among them. (No method here
+    # that is not the wire's takes a bare `args`: tools/api reads one as a
+    # wire verb.)
+    method feature {first args} {
+        set args [linsert $args 0 $first]
         set node ""
         set vars {}
         for {set i 0} {$i < [llength $args]} {incr i} {
@@ -427,8 +422,9 @@ snit::type taco_disco {
         $self Store $node $nd
     }
 
-    method listing {args} {
-        set o [Opts "listing -list LIST|-command CMD ?-node NODE?" {-list -command -node} $args]
+    method listing {how value args} {
+        set o [Opts "listing -list LIST|-command CMD ?-node NODE?" {-list -command -node} \
+            [linsert $args 0 $how $value]]
         if {[dict exists $o -list] == [dict exists $o -command]} {
             error "listing: one of -list LIST or -command CMD is required"
         }
@@ -446,9 +442,8 @@ snit::type taco_disco {
 
     method entity {cmd} { set Entity $cmd }
 
-    method forget {args} {
-        set o [Opts "forget ?-node NODE?" {-node} $args]
-        set node [dict getdef $o -node ""]
+    method forget {{opt ""} {node ""}} {
+        if {$opt ne "" && $opt ne "-node"} { error "wrong # args: should be \"forget ?-node NODE?\"" }
         if {![dict exists $Nodes $node]} return
         dict unset Nodes $node
         $self Changed $node
@@ -495,8 +490,8 @@ snit::type taco_disco {
 
     method nodes {} { dict keys $Nodes }
 
-    method query {args} {
-        set node [dict getdef [Opts "query ?-node NODE?" {-node} $args] -node ""]
+    method query {{opt ""} {node ""}} {
+        if {$opt ne "" && $opt ne "-node"} { error "wrong # args: should be \"query ?-node NODE?\"" }
         if {![$self has $node]} { error "query: no node \"$node\"" }
         if {$node eq "" || [dict exists $Aliases $node]} {
             set nd [$self Root]
@@ -527,7 +522,7 @@ snit::type taco_disco {
     # everything (only its own JIDs reach it), a component's domain with no
     # localpart and no resource.
     method IsSelf {to} {
-        if {[$self Kind] eq "client"} { return 1 }
+        if {[$client kind] eq "client"} { return 1 }
         if {$to eq "" || [catch {jid explode $to e}]} { return 0 }
         return [expr {$e(username) eq "" && $e(resource) eq ""}]
     }
