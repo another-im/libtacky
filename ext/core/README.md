@@ -3,14 +3,19 @@
 One stubs-linked extension over the C ABI of `tacky-core`
 (`tacky_core.h`, and `tacky_ffi.h`, which includes it), providing one
 package, `tacky::core` 0.1, from its one Init, `Tackycore_Init`. Its errors
-are `{TACKY tacky::core <code> <NAME>}`. Until 2026-10-07 it provided three
+are `{TACKY tacky::core <code> <NAME>}` (the keyring's, net's and TLS's
+name their own namespace in place of `tacky::core`). Until 2026-10-07 it provided three
 packages, `tackycore`, `tackyxml` and `tackytls` (the last two extensions
 of their own until earlier that day), with the commands `tacky::stream`,
 `tacky::xml::*` and `tacky::tls::*` and errorcodes `{ATCL <package> ...}`;
 the codes and names are unchanged. The keyring was the extension
 `tacky::keyring::native` (`ext/keyring/`, `tackykeyring.so`,
 `Tackykeyring_Init`, `make keyring`) until the core/net regrouping later that
-day; it is `keyring.c` here now and provides no package of its own.
+day; it is `keyring.c` here now and provides no package of its own. The
+TLS commands were `tacky::core::tls::*` with the errorcode
+`{TACKY tacky::core ...}` until later still that day, when TLS moved under
+net: `tacky::core::net::tls::*`, `{TACKY tacky::core::net::tls ...}`, over
+`tacky_net_tls_*` (`tacky_tls_*` before).
 
 | file | commands | over |
 |---|---|---|
@@ -18,7 +23,8 @@ day; it is `keyring.c` here now and provides no package of its own.
 | `xml.c` | `tacky::core::xml::parse`, `tacky::core::xml::write` | the XML fragments (`tacky_xml_*`) |
 | `json.c` | `tacky::core::json::parse`, `tacky::core::json::string/object/array` | JSON read through the crate's serde_json (`tacky_json_*`), written by quoting |
 | `keyring.c` | `tacky::core::keyring::native::call`, `::lock_profile`, `::unlock_profile` | the keyring (`tacky_keyring_call`, one stateless JSON call per method) and the profile lock (a kernel advisory lock on the profile directory's `.lock`) |
-| `tls.c` | `tacky::core::tls::import/socket/handshake/status` | the sans-io TLS object (`tacky_tls_*`) |
+| `net.c` | `tacky::core::net::socket::connect`, `::cancel` | a TCP connect by the stream core's resolve and dial (`tacky_net_socket_*`), handed over as a Tcl socket; each connect an event source of its thread; not in the browser build |
+| `tls.c` | `tacky::core::net::tls::import/socket/handshake/status` | the sans-io TLS object (`tacky_net_tls_*`) |
 | `view.c` | -- | the element view to and from a node dict, the certificate report, link and counters as dicts, for the others |
 
 `deps.mk`'s `core` (`make core`) builds `_build/ext/core/`:
@@ -26,20 +32,22 @@ day; it is `keyring.c` here now and provides no package of its own.
 copied beside it (RUNPATH `$ORIGIN`; one shared copy of the Rust library
 for whatever in the process links it), and a `pkgIndex.tcl`
 that names `tacky::core`, loaded as `Tackycore`. In
-`libtacky.a` it is one static library, `libtackycore.a` of six objects,
+`libtacky.a` it is one static library, `libtackycore.a` of seven objects,
 registered by `embed/tacky.c` directly (`embed/extensions.h`'s
 `TACKY_EXTENSIONS` list), so `package require` finds it already provided
 with no index at all. The browser build (`platforms/wasm.mk`) compiles
 `core.c`, `xml.c`, `json.c`, `keyring.c` and `view.c` with `-DTACKY_WITHOUT_TLS`, which
-means only "no `tacky::core::tls`": the browser's core has no sans-io TLS object
-(the page's WebSocket does the TLS), so `tls.c` is left out, while
+means only "no `tacky::core::net::tls`": the browser's core has no sans-io TLS object
+(the page's WebSocket does the TLS), so `tls.c` is left out, and no
+sockets, so `net.c` is too (and compiles to nothing under
+`__EMSCRIPTEN__`, where `Tackycore_Init` does not call it), while
 `tacky::core::stream` is there as everywhere, over the browser's stream core
 under the same ABI. No JSON crosses into the binding: an element is the
 element view both ways. Until 2026-10-07 the extension also carried the
 Rust session's frame commands, over the same delivery; the Tcl session
 (`tacky/xmpp/session/`) took their place.
 
-`make test-core` runs the five suites under `tests/`, each followed
+`make test-core` runs the six suites under `tests/`, each followed
 by its fault suite under `tests/c/fault_shim.c` (what no input makes
 the FFI say), then Tacky's `tests/tcl/test_session.tcl` and the store's
 suites (`test_storage_package.tcl`, `test_boot.tcl`,
@@ -52,6 +60,7 @@ directory:
     tclsh9.0 tests/test_json.tcl    _build/ext/core
     tclsh9.0 tests/test_keyring.tcl _build/ext/core
     tclsh9.0 tests/test_tls.tcl     _build/ext/core <tls-test-server>
+    tclsh9.0 tests/test_net.tcl     _build/ext/core <tls-test-server>
 
 `tests/` also holds the `sqlite3` package's suites (`ext/sqlite3/tests/`
 until 2026-10-07), which `make test-sqlite3` runs against
@@ -165,24 +174,68 @@ quote, the backslash and the controls, and U+0000 and a lone surrogate as
 `\uXXXX`; nothing is indented. They replace tcllib's `json::json2dict` and
 `json::write`, which left the archive with them.
 
-## tacky::core::tls: the TLS channel
+## tacky::core::net: sockets and TLS
 
-    tacky::core::tls::import CHAN -servername HOST ?-cafile PATH? ?-pin SHA256?
+`::tacky::core::net` has three children: `socket` (net.c) and `tls`
+(tls.c) from this extension, and `http`, the HTTP engine
+`tacky::core::net::http` (`tacky/core/net/http.tcl`, Tcl, at package load),
+which dials with `socket::connect` and, for https, wraps the socket with
+`tls::import`.
+
+### tacky::core::net::socket: the connect
+
+    tacky::core::net::socket::connect HOST PORT ?-timeout MS? -command CB   -> TOKEN
+    tacky::core::net::socket::cancel TOKEN                                   (no-op when done)
+
+A TCP connect done by tacky-core's net subsystem (`tacky_net_socket_*`):
+HOST is a name or a literal IPv4 or IPv6 address (with or without
+brackets), resolved and dialled by the stream core's own resolve and
+RFC 8305 staggered attempts; `-timeout` bounds the resolve and the connect
+together (30000 ms by default; 0 is the default too). `connect` answers a
+token at once, and CB is called exactly once, from the event loop and never
+inside `connect`:
+
+    {*}CB TOKEN {ok 1 channel CHAN peer IP port N}
+    {*}CB TOKEN {ok 0 kind resolve|refused|timeout|io|cancelled error TEXT}
+
+CHAN is an ordinary Tcl TCP client channel (`Tcl_MakeTcpClientChannel`)
+over the socket the library connected, registered in the interpreter and
+left at Tcl's defaults (blocking among them: the library hands the socket
+over non-blocking and the binding makes it blocking, so the channel and the
+descriptor agree); the caller configures it and may stack TLS with
+`tacky::core::net::tls::import CHAN -servername HOST`, exactly as after
+`socket`. `cancel` makes a running connect's CB say `cancelled` (a socket
+already connected is closed); after CB, or for a token that never was, it
+is nothing. An error in CB is a background error; an interpreter deleted
+with connects running cancels them, with no CB. Errors are argument errors
+only, `{TACKY tacky::core::net::socket <code> <NAME>}`: ARG, IO (no thread
+for the connect), and STATE, PANIC or OTHER from a cancel the library
+refuses. A poll that fails (a panic caught below) is the connect's CB with
+kind io, "poll failed: ...". Not in the browser build. The suite
+(`tests/test_net.tcl`) connects to an echo server by IPv4, IPv6 and
+`localhost`, to a refused port, a name that does not resolve and an address
+nothing answers, cancels, and stacks TLS against `tls-test-server`; its
+fault half (`tests/test_net_faults.tcl`) a connect that cannot start, a
+poll that fails and a cancel refused.
+
+### tacky::core::net::tls: the TLS channel
+
+    tacky::core::net::tls::import CHAN -servername HOST ?-cafile PATH? ?-pin SHA256?
                             ?-ignore-until SECONDS? ?-close-wait-ms MS?   -> CHAN
-    tacky::core::tls::socket ?options...? HOST PORT                             -> CHAN
-    tacky::core::tls::handshake CHAN   -> 1 done, 0 in progress
-    tacky::core::tls::status CHAN      -> dict
+    tacky::core::net::tls::socket ?options...? HOST PORT                        -> CHAN
+    tacky::core::net::tls::handshake CHAN   -> 1 done, 0 in progress
+    tacky::core::net::tls::status CHAN      -> dict
 
 TLS as a stacked channel over any byte channel, in the manner of `zlib
 push`, with the XMPP connection's roots and the user's accepted
-certificates (`-pin`, `-ignore-until`; CERTPIN): the transport of
-tacky/net's https (HTTP-TCL.md §2), which loads it at its first https
-request. `socket` is `::socket` and then `import`, what `http::register
-https 443 tacky::core::tls::socket` calls. Non-blocking mode and the readable
+certificates (`-pin`, `-ignore-until`; CERTPIN): the https of the HTTP
+engine `tacky::core::net::http` (`tacky/core/net/http.tcl`, HTTP-TCL.md §2).
+`socket` is `::socket` and then `import`, what `http::register
+https 443 tacky::core::net::tls::socket` calls. Non-blocking mode and the readable
 and writable events work as on a socket; a TLS failure is a channel error with
-`-errorcode {TACKY tacky::core 2 TLS}`, and the commands raise
-`{TACKY tacky::core <code> <NAME>}`: ARG, TLS, PANIC, UNAVAILABLE, IO,
-BAD_CHANNEL. The suite (`tests/test_tls.tcl`) runs against
+`-errorcode {TACKY tacky::core::net::tls 2 TLS}`, and the commands raise
+`{TACKY tacky::core::net::tls <code> <NAME>}`: ARG, TLS, PANIC, UNAVAILABLE, IO,
+BAD_CHANNEL. `tacky::core::tls` until 2026-10-07. The suite (`tests/test_tls.tcl`) runs against
 tacky-core's `tls-test-server` (`make tls-test-server`).
 
 The object below never blocks or touches a descriptor, so the Tcl event loop

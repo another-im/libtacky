@@ -16,8 +16,9 @@
 #   WASM_OUT/lib/libtacky-wasm.a    our C, as static packages without stubs:
 #                                   core (tacky::core with the
 #                                   keyring's commands, without
-#                                   tacky::core::tls: the core here
-#                                   has no TLS of its own),
+#                                   tacky::core::net: the core here
+#                                   has no TLS and no sockets of
+#                                   its own),
 #                                   omemo, crypto (ext/crypto),
 #                                   the sqlite3 package
 #                                   (SQLCipher's amalgamation and tclsqlite.c
@@ -303,9 +304,10 @@ $(OBJ)/tclsqlite.o: $(SQLCIPHER_AMALG) $(TCL_LIB) | $(EM_READY)
 	mkdir -p $(@D)
 	$(EMCC) $(EMFLAGS) $(SQLITE_CFLAGS) $(INCLUDES) -I$(SQLCIPHER_SRC) -c $(SQLCIPHER_TCLSRC) -o $@
 
-# ext/core without tls.c: the browser's core is built without
-# `net` and has no tacky_tls_*, so TACKY_WITHOUT_TLS keeps Tackycore_Init
-# from providing that package and nothing else. The tacky::core::stream commands
+# ext/core without tls.c and net.c: the browser's core is built without
+# `net` and has no tacky_net_tls_* and no tacky_net_socket_*, so
+# TACKY_WITHOUT_TLS keeps Tackycore_Init from providing the TLS commands and
+# __EMSCRIPTEN__ the socket commands, and nothing else. The tacky::core::stream commands
 # are here: the core's stream is the page's WebSocket (tacky-core's
 # src/stream/browser), and view.c serves them and tackyxml. keyring.c is
 # the keyring's commands (tacky::core::keyring::native), the object

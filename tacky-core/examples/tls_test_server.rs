@@ -1,4 +1,4 @@
-//! A small HTTPS server for a host's tests of the TLS client (`tacky_tls_*`)
+//! A small HTTPS server for a host's tests of the TLS client (`tacky_net_tls_*`)
 //! and of an HTTP client over it: HTTP/1.1 over the same rustls the client
 //! links, with a certificate made at start by rcgen and written as PEM for
 //! the client to trust. Not shipped anywhere; an example rather than a

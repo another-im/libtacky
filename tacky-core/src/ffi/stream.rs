@@ -727,7 +727,7 @@ mod tests {
     #[test]
     #[cfg(target_pointer_width = "64")]
     fn the_layouts_are_the_headers() {
-        use crate::view::{tacky_tls_info_t, tacky_xml_attr_t};
+        use crate::view::{tacky_net_tls_info_t, tacky_xml_attr_t};
         use std::mem::{align_of, offset_of, size_of};
         assert_eq!((size_of::<tacky_str_t>(), offset_of!(tacky_str_t, len)), (16, 8));
         assert_eq!((size_of::<tacky_xml_attr_t>(), offset_of!(tacky_xml_attr_t, value)), (48, 32));
@@ -737,8 +737,8 @@ mod tests {
         assert_eq!(offset_of!(tacky_cert_report_t, sha256), 80);
         assert_eq!((size_of::<tacky_cert_report_t>(), offset_of!(tacky_cert_report_t, not_after)), (128, 120));
         assert_eq!((size_of::<tacky_trust_override_t>(), offset_of!(tacky_trust_override_t, ignore_until)), (40, 32));
-        assert_eq!((size_of::<tacky_tls_info_t>(), offset_of!(tacky_tls_info_t, certificate)), (96, 88));
-        assert_eq!(offset_of!(tacky_tls_info_t, peer_closed), 81);
+        assert_eq!((size_of::<tacky_net_tls_info_t>(), offset_of!(tacky_net_tls_info_t, certificate)), (96, 88));
+        assert_eq!(offset_of!(tacky_net_tls_info_t, peer_closed), 81);
         // domain; endpoint (int, padded); host; url; port (uint16) and
         // direct_tls (int) in one eight; tls (int, padded); ca_pem;
         // overrides; n_overrides; discover_websocket and step_timeout_ms.

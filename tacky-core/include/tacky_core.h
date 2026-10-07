@@ -4,7 +4,8 @@
  * Written by hand, not generated: the Rust behind it (src/ffi/stream.rs,
  * src/ffi/xml.rs, src/ffi/json.rs, src/view.rs) is kept out of cbindgen's tacky_ffi.h, which
  * includes this file for the types the two share (the certificate report
- * and the trust overrides of tacky_tls_*).
+ * and the trust overrides of tacky_net_tls_*, the sans-io TLS client that
+ * was tacky_tls_* until 2026-10-07, its info struct tacky_tls_info_t).
  *
  * The stream core is what the host cannot do well itself: bytes to elements
  * and back on a secured connection. It resolves a domain (SRV, XEP-0156
@@ -30,7 +31,7 @@
  *   - Statuses are TACKY_STREAM_OK (0) or a negative TACKY_STREAM_E_* code.
  *     On a failure tacky_stream_last_error() holds a NUL-terminated message
  *     for the calling thread, valid until the next failing call on it. The
- *     slot is the library's one (tacky_tls_last_error and
+ *     slot is the library's one (tacky_net_tls_last_error and
  *     tacky_keyring_last_error read the same), so read it before making
  *     another call.
  *   - Strings are tacky_str_t: UTF-8, not NUL-terminated, a pointer and a
@@ -183,8 +184,8 @@ typedef struct {
  * until `ignore_until` (seconds since the epoch; 0 or less for none), or
  * both. Consulted only after normal verification refused; the handshake's
  * signature is checked as always. An entry with no host, or a sha256_hex
- * that is not 32 bytes of hex, is TACKY_STREAM_E_ARG (TACKY_TLS_E_ARG in
- * tacky_tls_*): a pin that pinned nothing would fail for a reason nothing
+ * that is not 32 bytes of hex, is TACKY_STREAM_E_ARG (TACKY_NET_TLS_E_ARG in
+ * tacky_net_tls_*): a pin that pinned nothing would fail for a reason nothing
  * names. */
 typedef struct {
     tacky_str_t host;
@@ -192,7 +193,7 @@ typedef struct {
     int64_t ignore_until;
 } tacky_trust_override_t;
 
-/* What a tacky_tls_* connection negotiated (tacky_ffi.h), filled by its
+/* What a tacky_net_tls_* connection negotiated (tacky_ffi.h), filled by its
  * info call. The strings are "" for what is not known yet: `protocol`
  * ("TLSv1_3", ...), `cipher`, `alpn` ("http/1.1" or ""), `server_name`,
  * `error` (the failure that ended the connection). `certificate` is NULL, or
@@ -207,7 +208,7 @@ typedef struct {
     uint8_t handshaking;                    /* 1 until the handshake completes */
     uint8_t peer_closed;                    /* 1 once close_notify arrived */
     const tacky_cert_report_t *certificate;
-} tacky_tls_info_t;
+} tacky_net_tls_info_t;
 
 /* ------------------------------------------------------------------------
  * The stream

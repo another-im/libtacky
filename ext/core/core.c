@@ -5,8 +5,10 @@
  * from the same Init -- ::tacky::core::xml (xml.c, the XML fragments),
  * ::tacky::core::json (json.c, JSON read through the crate's parser and
  * written by quoting), ::tacky::core::keyring::native (keyring.c, the
- * keyring's one call and the profile lock) and ::tacky::core::tls (tls.c,
- * the TLS channel). view.c converts the
+ * keyring's one call and the profile lock), ::tacky::core::net::socket
+ * (net.c, a TCP connect handed over as a Tcl socket; not in the browser
+ * build) and ::tacky::core::net::tls (tls.c, the TLS channel;
+ * ::tacky::core::tls until 2026-10-07). view.c converts the
  * element view and the reports for all of them. Until 2026-10-07 these were
  * the packages `tackycore`, `tackyxml` and `tackytls`, with the commands
  * ::tacky::stream, ::tacky::xml and ::tacky::tls and the errorcode word ATCL;
@@ -47,7 +49,7 @@
  * names: ARG, STATE, CLOSED, LENGTH, UNAVAILABLE, PANIC, OTHER, and
  * BAD_HANDLE. Every build has them, the browser's too: its core is the
  * stream core over the page's WebSocket (TACKY_WITHOUT_TLS leaves out only
- * the TLS commands, tls.c).
+ * the TLS commands, tls.c, and __EMSCRIPTEN__ the net commands, net.c).
  *
  * Delivery. The stream's wake (which runs on the stream's I/O thread)
  * marks the handle as having events and alerts the interpreter's thread
@@ -766,6 +768,9 @@ Tackycore_Init(Tcl_Interp *interp)
     if (tackyxml_init(interp) != TCL_OK) return TCL_ERROR;
     if (tackyjson_init(interp) != TCL_OK) return TCL_ERROR;
     if (tackykeyring_init(interp) != TCL_OK) return TCL_ERROR;
+#ifndef __EMSCRIPTEN__
+    if (tackynet_init(interp) != TCL_OK) return TCL_ERROR;
+#endif
 #ifndef TACKY_WITHOUT_TLS
     if (tackytls_init(interp) != TCL_OK) return TCL_ERROR;
 #endif
