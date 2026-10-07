@@ -297,10 +297,8 @@ def loc_markdown(root):
 # (component, language, what it is, the path prefixes of its code). A file
 # belongs to the first component one of whose prefixes it starts with, and
 # its test lines with it: native/tacky-xmpp/tests/, ext/sqlite3/tests/,
-# native/tacky-omemo/tests/, a Rust #[cfg(test)] module. A lib/<pkg>/ that only
-# loads a component's extension (lib/tackytls, lib/tclcrypto, ...) is that
-# component's. The component cell is also the key the last coverage figures
-# are read back by (readme()).
+# native/tacky-omemo/tests/, a Rust #[cfg(test)] module. The component cell
+# is also the key the last coverage figures are read back by (readme()).
 COMPONENTS = [
     ('`lib/taco`', 'Tcl 9',
      'the client: accounts, roster, messages, MUC, OMEMO, calls, files; one module per area',
@@ -310,26 +308,26 @@ COMPONENTS = [
      ('lib/tackywire/',)),
     ('`lib/tackystorage`, `ext/sqlite3`', 'Tcl, C',
      'the store: SQLCipher through the `sqlite3` package',
-     ('lib/tackystorage/', 'lib/sqlite3/', 'ext/sqlite3/')),
+     ('lib/tackystorage/', 'ext/sqlite3/')),
     ('`lib/tackyhttp`, `ext/tackytls`', 'Tcl, C',
      "HTTP/1.1 over libtacky's TLS channel",
-     ('lib/tackyhttp/', 'lib/tackytls/', 'ext/tackytls/')),
-    ('`lib/jid`, `lib/xmppnode`, `lib/lenpipe`, `lib/libtacky`', 'Tcl',
-     'JIDs (RFC 7622), the stanza node, length-prefixed framing, the boot procedures a host calls',
-     ('lib/jid/', 'lib/xmppnode/', 'lib/lenpipe/', 'lib/libtacky/')),
+     ('lib/tackyhttp/', 'ext/tackytls/')),
+    ('`lib/jid`, `lib/xmppnode`, `lib/tackydriver`', 'Tcl',
+     'JIDs (RFC 7622), the stanza node, and taco driven in process for the test suites and the Tk example',
+     ('lib/jid/', 'lib/xmppnode/', 'lib/tackydriver/')),
     # Before the `ext/` catch-all below: the first matching prefix wins.
     ('`ext/another_rtc`', 'C, Tcl',
      "the another-rtc backend's Tcl 9 bindings: `another_rtc::rtc` over libdatachannel "
      "(`rtc/gen.tcl` writes most of it from its header), `another_rtc::audio` and `another_rtc::video` "
      "over rtc-ma and rtc-mv, the Tk viewer `another_rtc::view`; another-rtc's own ext/ until its v0.2",
      ('ext/another_rtc/',)),
+    ('`ext/tclcrypto`', 'C',
+     'the push envelope',
+     ('ext/tclcrypto/',)),
     ('`ext/tackycore`, `ext/tackykeyring`, `ext/tackyxml`', 'C, Tcl',
      'the Tcl bindings of tacky-core and tacky-keyring, the XML boundary, and the JSON helpers they share',
      # after ext/sqlite3 and ext/tackytls above: ext/common and the three
-     ('ext/', 'lib/tackycore/', 'lib/tackykeyring/', 'lib/tackyxml/')),
-    ('`ext/tclcrypto`', 'C',
-     'the push envelope',
-     ('ext/tclcrypto/', 'lib/tclcrypto/')),
+     ('ext/', 'lib/tackykeyring/')),
     # The webrtc backend only since 2026-10-05: the in-process stack
     # (libdatachannel, rtc-ma, rtc-mv: the `another-rtc` backend) is the
     # another-rtc repository's, and only its Tcl adapter is counted here.
@@ -344,15 +342,15 @@ COMPONENTS = [
      ('native/tacky-keyring/',)),
     ('`native/tacky-omemo`', 'C',
      'OMEMO 0.3 and `urn:xmpp:omemo:2` over libomemo-c, and its Tcl binding',
-     ('native/tacky-omemo/', 'lib/tackyomemo/')),
+     ('native/tacky-omemo/',)),
     ('`native/tacky-media`', 'C, C++, Tcl',
      'call media: one native backend per build, `webrtc` (libwebrtc, loaded at run time; '
      'the wrapper and its frame stream are here) or `another-rtc` (the in-process stack, the '
      'another-rtc repository, as the submodule native/tacky-media/another-rtc/), under the `tacky::media` contract the `host` and '
      '`remote` backends share',
      ('native/tacky-media/', 'lib/tackymedia/', 'lib/stubs/another_rtc_')),
-    ('`embed/`', 'C, Rust, Tcl',
-     '`tacky.h`: the three functions a host links against, a Rust binding of them, the entry script of the embedded backend, and the browser host\'s event notifier (`tclemnotify.c`, compiled into the wasm binary)',
+    ('`embed/`', 'C, Tcl',
+     '`tacky.h`: the three functions a host links against, the daemon `tackyd.c` that hosts them on stdin/stdout, the image builder `tclimage.tcl`, and the browser host\'s event notifier (`tclemnotify.c`, compiled into the wasm binary)',
      ('embed/',)),
 ]
 # Whatever no component claims: examples/, tools/, the build files,
@@ -370,8 +368,8 @@ TEST_RULES = [
     (r'^tests/(taco|tcl)/test_tackystorage', '`lib/tackystorage`, `ext/sqlite3`'),
     (r'^tests/taco/test_tackyhttp', '`lib/tackyhttp`, `ext/tackytls`'),
     (r'^tests/taco/(test_media_|media_conformance|mock_media|mock_rtc)', '`native/tacky-media`'),
-    (r'^tests/taco/test_(jid|lenpipe|xmppnode|libtacky_init)\.tcl$|^tests/tcl/test_libtacky\.tcl$',
-     '`lib/jid`, `lib/xmppnode`, `lib/lenpipe`, `lib/libtacky`'),
+    (r'^tests/taco/test_(jid|xmppnode|tackydriver_init)\.tcl$|^tests/tcl/test_tackydriver\.tcl$',
+     '`lib/jid`, `lib/xmppnode`, `lib/tackydriver`'),
     (r'^tests/tcl/test_profile_lock\.tcl$', '`ext/tackycore`, `ext/tackykeyring`, `ext/tackyxml`'),
     (r'^tests/embed_host\.c$', '`embed/`'),
     (r'^tests/emnotify/', '`embed/`'),
@@ -768,7 +766,7 @@ def report(cov, root):
 # name (coverage.mk's): an extension, the OMEMO library, the embedding, a media
 # library.
 C_GROUPS = [
-    (r'^embed', 'embed/ (the libtacky shim, launcher)'),
+    (r'^embed', 'embed/ (the libtacky shim, the daemon)'),
     (r'^(media-)?rtc$', 'another-rtc: libdatachannel binding'),
     (r'^(media-)?rtcma$', 'another-rtc: rtc-ma (audio)'),
     (r'^(media-)?rtcmv$', 'another-rtc: rtc-mv (video)'),

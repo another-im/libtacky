@@ -24,9 +24,9 @@ What `make` produces, bottom up:
   `tclcrypto`, `tackyomemo`; `ext/README.md`). The suites load these.
 - **the archive** (`make dist`): `dist/libtacky.a`, the interpreter with
   the script tree as a zipfs image, every extension linked statically, the
-  Rust core, OMEMO and LibreSSL; `embed/tacky.h` is its ABI. Beside it
-  `dist/tackyd-json`, the one-file daemon, and `dist/tacky-tk`, the Tk
-  example as one file (`make tacky-tk`).
+  Rust core, OMEMO and LibreSSL; `embed/tacky.h` is its ABI. `make
+  tackyd-json` adds `dist/tackyd-json`, the daemon: a small C host of the
+  archive (`embed/tackyd.c`) speaking the wire on stdin/stdout.
 - **the media backend**: `MEDIA_BACKEND=webrtc` (the default) builds
   `dist/libtacky_webrtc.so`, the libwebrtc wrapper over a pinned prebuilt
   that is fetched by checksum (`platforms/webrtc.mk`), loaded at run time

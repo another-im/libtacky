@@ -166,7 +166,7 @@ class Coverage(unittest.TestCase):
 
 
 STORE = '`lib/tackystorage`, `ext/sqlite3`'
-PKGS = '`lib/jid`, `lib/xmppnode`, `lib/lenpipe`, `lib/libtacky`'
+PKGS = '`lib/jid`, `lib/xmppnode`, `lib/tackydriver`'
 
 
 class Components(unittest.TestCase):
@@ -183,13 +183,13 @@ class Components(unittest.TestCase):
             'ext/sqlite3/p.c': 'int p;\n',                                     # 1
             'ext/sqlite3/tests/test_p.tcl': 'test p {} {} 1\n',                # 1 test
             'ext/tackyxml/x.c': 'int x;\n// c\n',                              # 1
-            'lib/lenpipe/lenpipe.tcl': 'proc l {} {}\n',                        # 1
+            'lib/jid/jid.tcl': 'proc l {} {}\n',                                # 1
             'native/tacky-xmpp/src/lib.rs': 'fn f() {}\n#[cfg(test)]\nmod t {\n}\n',   # 1, 3 tests
             'tests/taco/test_a.tcl': 'test a {} {} 1\ntest b {} {} 1\n',       # 2 tests: lib/taco
             'tests/taco/mock_conn.tcl': 'proc m {} {}\n',                      # 1 test: lib/taco
             'tests/taco/test_tackywire.tcl': 'test w {} {} 1\n',               # tackywire
             'tests/tcl/test_tackystorage.tcl': 'test s {} {} 1\n',             # the store
-            'tests/taco/test_lenpipe.tcl': 'test l {} {} 1\n',                 # the packages
+            'tests/taco/test_jid.tcl': 'test l {} {} 1\n',                     # the packages
             'tests/taco/test_media_host.tcl': 'test h {} {} 1\n',              # tacky-media
             'tests/run.tcl': 'set x 1\n',                                      # the rest
             'tools/t.py': 'x = 1\n',                                           # the rest, code
@@ -215,7 +215,7 @@ class Components(unittest.TestCase):
         self.assertEqual(stats.component_of('tests/taco/mock_conn.tcl'), '`lib/taco`')
         self.assertEqual(stats.component_of('tests/taco/test_tackywire.tcl'), '`lib/tackywire`')
         self.assertEqual(stats.component_of('tests/tcl/test_tackystorage.tcl'), STORE)
-        self.assertEqual(stats.component_of('tests/taco/test_lenpipe.tcl'), PKGS)
+        self.assertEqual(stats.component_of('tests/taco/test_jid.tcl'), PKGS)
         self.assertEqual(stats.component_of('tests/taco/test_media_host.tcl'), '`native/tacky-media`')
         self.assertEqual(stats.component_of('tests/run.tcl'), 'everything else')
 

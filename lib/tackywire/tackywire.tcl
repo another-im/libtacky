@@ -4,23 +4,18 @@ package require json::write
 package require snit
 package require taco
 
-# The JSON wire protocol, the one package both of Tacky's JSON hosts load:
-# the stdio daemon examples/tackyd-json/tackyd-json.tcl (length-prefixed
-# frames on stdin/stdout, its own reader and sender) and the archive's entry
-# embed/tacky-embed.tcl (the host's native emit callback, inside libtacky.a).
-# Here: the schema conversion (jsonify), the emit sink behind `tacky`, the
-# request dispatcher, the argv and secret handling both entries share, and a
-# bgerror that reaches jlog. Only the transport differs between the two.
+# The JSON wire protocol every host of the backend speaks: the schema
+# conversion (jsonify), the emit sink behind `tacky`, the request dispatcher,
+# the argv and secret handling, and a bgerror that reaches jlog. One proc,
+# ::tacky::wire::boot, brings the backend up behind a host's sink; the hosts
+# are libtacky.a (embed/tacky.c, and the daemon dist/tackyd-json built on it)
+# and the browser worker (the entry platforms/wasm.mk stages), and only the
+# sink differs between them.
 #
 # Named tackyd / tackyd-json (two packages, after the daemon) until
 # 2026-09-29.
 
-namespace eval ::tacky::wire {
-    # Set by embed/tacky-embed.tcl: the backend runs in the host's own process,
-    # so `tackyd shutdown` must not exit (dispatch).
-    variable embedded 0
-}
-
+namespace eval ::tacky::wire {}
 json::write indented false
 
 # -- jsonify: Tcl-to-JSON converter with schema-based type hints --------
@@ -527,8 +522,7 @@ snit::type ::tacky::wire::jsonify_type {
 namespace eval ::tacky::wire {
 
 # jlog configureDebug's options; anything else on the command line is a
-# taco_type option. lib/libtacky/tacky.tcl carries its own copy for the GUI
-# side of the wire, which cannot reach this package.
+# taco_type option.
 variable debug_flags {
     -debug-level -debug-file
     -libdatachannel-debug-level -rtcma-debug-level
@@ -603,7 +597,7 @@ proc fill_secrets {tacoArgs} {
             set i [lsearch -exact -start [expr {$i + 1}] $rest $role]
         }
         if {$i < 0} {
-            ::jlog warn "tackyd: $envName / $fileOpt given but no $role role: ignored"
+            ::jlog warn "tackywire: $envName / $fileOpt given but no $role role: ignored"
             continue
         }
         set cfg [lindex $rest [expr {$i + 1}]]
@@ -686,8 +680,7 @@ proc refusal {module method d} {
     return ""
 }
 
-# Entry-point glue shared by examples/tackyd-json/tackyd-json.tcl (lenpipe)
-# and embed/tacky-embed.tcl (native callback); only the sink differs.
+# The emit side and the boot every host calls.
 
 # Maps callback token -> schema key (e.g. "roster/get") so the emit path can
 # serialise the result with the right schema.
@@ -742,6 +735,22 @@ proc install_emit {sink} {
     }
 }
 
+# Bring the backend up behind $sink, a command prefix taking one complete JSON
+# message; requests then go to dispatch. $args is the host's argv as it came:
+# taco_type's options, jlog's -debug-* flags and the -directory secret files,
+# each spelt -x or --x (split_argv, fill_secrets). Without a --debug-file the
+# host's stdout is the only log sink, which on a service process is nowhere.
+proc boot {sink args} {
+    # Before taco: its constructor emits for the accounts it already knows.
+    install_emit $sink
+    lassign [split_argv $args] debug tacoArgs
+    # Before taco too: its constructor logs.
+    jlog configureDebug {*}$debug
+    # ::taco, not taco: inside this namespace the bare name would make
+    # ::tacky::wire::taco, and dispatch and the hosts call ::taco.
+    taco_type create ::taco {*}[fill_secrets $tacoArgs]
+}
+
 # Surrogates the JSON parser left as characters: a high one followed by a
 # low one is the pair's character (the parser does not always join them), and
 # any other is U+FFFD, as a UTF-8 decoder would read it. Only called when
@@ -784,32 +793,6 @@ proc dispatch {msg} {
         tacky emit callback <Error> -token $token -result $why
         return
     }
-    # ["tackyd","shutdown",{}]: the same end as an EOF on stdin -- taco
-    # destroyed, so every session and a component stream close politely --
-    # for a host whose stdin cannot reach EOF: a server image holds it open
-    # on a fifo and sends this from its SIGTERM trap (TRANSFER.md §7). Answered before the exit when tokened.
-    #
-    # Only the daemon's: inside libtacky.a (embed/tacky-embed.tcl sets
-    # ::tacky::wire::embedded) the backend runs in the host's own process, and
-    # `exit` would end the host -- the Qt client, the Tauri shell -- not the
-    # backend. There it is an error; the host stops the backend with
-    # tacky_destroy.
-    if {$module eq "tackyd" && $method eq "shutdown"} {
-        variable embedded
-        if {$embedded} {
-            set err "tackyd shutdown: not available in an embedded backend (the host stops it with tacky_destroy)"
-            if {$token eq ""} {
-                return -code error $err
-            }
-            tacky emit callback <Error> -token $token -result $err
-            return
-        }
-        if {$token ne ""} {
-            tacky emit callback <Result> -token $token -result {}
-        }
-        catch {taco destroy}
-        exit 0
-    }
     # taco never sees a decode failure (or a refusal, above), so taco_call
     # cannot route it; answer the token here. Nothing times out a request, so
     # an escaping throw would hang the caller.
@@ -847,7 +830,6 @@ proc dispatch {msg} {
 }
 }
 
-# At load, not from a host's main: embed/tacky-embed.tcl brings taco up its own
-# way and still wants background errors in jlog, since a host embedding us
-# has no console to lose them to.
+# At load, not from boot: a test that only dispatches still wants background
+# errors in jlog, and a host embedding us has no console to lose them to.
 taco_install_bgerror

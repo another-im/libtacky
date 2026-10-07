@@ -26,12 +26,12 @@ never logged, gone with the process; 0 (the default) keeps nothing.
 `debugtap on` is the lower tap for a stanza console: `<Stanza>` events as
 they pass, and `debugtap write` sends a raw stanza through it.
 
-**Reproducing by hand.** `dist/tackyd-json` is the whole backend as a
-process that reads length-prefixed JSON on stdin (Using the backend); a
-request typed into it is the shortest reproduction of a bug. The Tk example
-is the same backend behind a window: `wish9.0 examples/tacky-tk/tacky-tk.tcl
--transient` runs from a checkout against the extensions in `_build/ext/`,
-`dist/tacky-tk` as one file. Both take the `--debug-*` flags.
+**Reproducing by hand.** `dist/tackyd-json` (`make tackyd-json`) is the
+whole backend as a process that reads length-prefixed JSON on stdin (Using
+the backend); a request typed into it is the shortest reproduction of a bug.
+The Tk example is the same backend behind a window: `wish9.0
+examples/tacky-tk/tacky-tk.tcl -transient` runs from a checkout against the
+extensions in `_build/ext/`. Both take the `--debug-*` flags.
 
 **A failing test.** `tclsh9.0 tests/run.tcl -v test_<name>` prints the
 failing case with its expected and actual result and the Tcl stack. The

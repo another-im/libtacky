@@ -189,9 +189,6 @@ namespace eval ::tacky::wire {
         stories {
             delete list mark_viewed publish
         }
-        tackyd {
-            shutdown
-        }
         tags {
             active list match remove select set
         }
