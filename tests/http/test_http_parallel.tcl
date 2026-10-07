@@ -232,6 +232,21 @@ test http-parallel-cancel-leaves-the-rest {cancelling one of several transfers i
         [expr {[slurp [file join [temporaryDirectory] cancel-c.bin]] eq [pattern_bytes 20000]}]
 } -result {{{} cancelled {}} 1 1}
 
+test http-no-body-statuses-end-at-the-head {a 204 or 304 without a length ends at its head, though the server keeps the socket open} -setup {
+    reset_events
+} -body {
+    set h [::tacky::http::open -command record]
+    ::tacky::http::start $h [list id s204 method GET url [loopback_url /status/204]]
+    ::tacky::http::start $h [list id s304 method GET url [loopback_url /status/304] \
+        path [file join [temporaryDirectory] s304.bin]]
+    set out [lmap id {s204 s304} {
+        set d [wait_done $id 3000]
+        if {$d eq ""} { list $id "no done" } else { list $id [dict get $d status] [dict get $d error] [dict get $d body] }
+    }]
+    ::tacky::http::close $h
+    set out
+} -result {{s204 204 {} {}} {s304 304 {} {}}}
+
 loopback_stop
 tls_server_stop
 file delete {*}[glob -nocomplain -directory [temporaryDirectory] *.bin]

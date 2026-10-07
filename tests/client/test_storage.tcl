@@ -1122,8 +1122,8 @@ test storage-encrypt-with-pin-only {encrypt takes a pin; the keyring is written;
         lappend results accounts-usable=[expr {![catch {tacky account list}]}]
         set results
     } -result [list status=unlocked \
-        {info=status unlocked slots pin hardware {} autolock 900 lockedBy {}} keys=1 \
-        relaunch=locked {relaunch-info=status locked slots pin hardware {} autolock 900 lockedBy startup} \
+        {info=status unlocked slots pin hardware {} autolock 900 lockedBy {} autolockVerified 1} keys=1 \
+        relaunch=locked {relaunch-info=status locked slots pin hardware {} autolock 900 lockedBy startup autolockVerified 1} \
         no-passphrase=1 {storage has no passphrase slot} \
         wrong-pin=1 {incorrect pin} \
         unlocked=unlocked lockedBy= accounts-usable=1]
@@ -1192,7 +1192,7 @@ test storage-lock-refused-on-plaintext {a plaintext store has nothing to lock wi
             [catch {tacky storage set_pin -pin 1234} err] $err \
             [catch {tacky storage set_autolock -seconds 60} err] $err \
             [tacky storage info]
-    } -result {1 {storage is plaintext} plaintext 1 {storage is not unlocked} 1 {storage is plaintext} {status plaintext slots {} hardware {} autolock 0 lockedBy {}}}
+    } -result {1 {storage is plaintext} plaintext 1 {storage is not unlocked} 1 {storage is plaintext} {status plaintext slots {} hardware {} autolock 0 lockedBy {} autolockVerified 1}}
 
 test storage-lock-destroys-live-clients {lock destroys every client: a session with nowhere to write is worse than none} \
     -setup {
@@ -1322,26 +1322,7 @@ test storage-slot-changes-need-the-store-unlocked {set_pin and friends need the 
             [catch {tacky storage set_device_key -key $storagetest_key32} err] $err
     } -result {1 {storage is not unlocked} 1 {storage is not unlocked} 1 {storage is not unlocked}}
 
-test storage-autolock-locks-after-inactivity {the inactivity timer locks the store and says so} \
-    -setup {
-        storagetest_record_tacky
-        lassign [storagetest_newdirs] cfg data cache
-        tacky_type create ::t -media-backend remote -transient 0 \
-            -config-dir $cfg -data-dir $data -cache-dir $cache
-        t storage encrypt -pin 1234
-        set ::storagetest_emits {}
-    } -cleanup {
-        t destroy
-        storagetest_unstub_tacky
-        file delete -force $cfg
-    } -body {
-        t storage set_autolock -seconds 1
-        set before [t storage status]
-        storagetest_sleep 1500
-        list $before [t storage status] [dict get [t storage info] lockedBy] $::storagetest_emits
-    } -result {unlocked locked autolock {{emit storage <Locked> -reason autolock}}}
-
-test storage-touch-restarts-the-timer {activity before the deadline defers the lock; silence after it does not} \
+test storage-autolock-is-stored-not-run {set_autolock stores the host's delay, 0 included, and refuses a negative one; libtacky runs no timer of its own, so even a delay that has passed leaves the store unlocked until the host locks it} \
     -setup {
         lassign [storagetest_newdirs] cfg data cache
         tacky_driver create ::tacky -media-backend remote -transient 0 \
@@ -1351,30 +1332,15 @@ test storage-touch-restarts-the-timer {activity before the deadline defers the l
         tacky destroy
         file delete -force $cfg
     } -body {
-        tacky storage set_autolock -seconds 2
+        tacky storage set_autolock -seconds 1
+        set stored [dict get [tacky storage info] autolock]
         storagetest_sleep 1300
-        tacky storage touch
-        storagetest_sleep 1300
-        set afterTouch [tacky storage status]
-        storagetest_sleep 1300
-        list $afterTouch [tacky storage status]
-    } -result {unlocked locked}
-
-test storage-autolock-zero-never-locks {0 means never} \
-    -setup {
-        lassign [storagetest_newdirs] cfg data cache
-        tacky_driver create ::tacky -media-backend remote -transient 0 \
-            -config-dir $cfg -data-dir $data -cache-dir $cache
-        tacky storage encrypt -pin 1234
-    } -cleanup {
-        tacky destroy
-        file delete -force $cfg
-    } -body {
+        set after [tacky storage status]
         tacky storage set_autolock -seconds 0
-        storagetest_sleep 300
-        list [tacky storage status] [dict get [tacky storage info] autolock] \
-            [catch {tacky storage set_autolock -seconds -5} err] $err
-    } -result {unlocked 0 1 {seconds must be a non-negative integer}}
+        list $stored $after [dict get [tacky storage info] autolock] \
+            [catch {tacky storage set_autolock -seconds -5} err] $err \
+            [catch {tacky storage touch} err] [string match {*touch*} $err]
+    } -result {1 unlocked 0 1 {seconds must be a non-negative integer} 1 1}
 
 test storage-autolock-persists-and-reads-while-locked {the delay lives in the keyring: a relaunch reports it before anything is unlocked, and it can be set then too} \
     -setup {
@@ -1397,6 +1363,50 @@ test storage-autolock-persists-and-reads-while-locked {the delay lives in the ke
         lappend results [dict get [tacky storage info] autolock]
         set results
     } -result {locked 42 7 7}
+
+test storage-autolock-unvouched-delay-is-reported-not-overridden \
+    {audit of 2026-10-08, S1: a delay set unlocked is vouched for with the key; one the next unlock finds unvouched (set while locked here, as an edit of the file would be) is reported as such and stored as it is: what to do about it is the host's, which runs the timer} \
+    -setup {
+        lassign [storagetest_newdirs] cfg data cache
+        tacky_driver create ::tacky -media-backend remote -transient 0 \
+            -config-dir $cfg -data-dir $data -cache-dir $cache
+        tacky storage encrypt -pin 1234
+    } -cleanup {
+        tacky destroy
+        file delete -force $cfg
+    } -body {
+        set results {}
+        tacky storage set_autolock -seconds 600
+        tacky storage lock
+        tacky storage unlock -pin 1234
+        lappend results set-unlocked=[dict get [tacky storage info] autolockVerified]
+        tacky storage lock
+        # "Never", written while locked: what a hand-edit of the file does.
+        tacky storage set_autolock -seconds 0
+        tacky storage unlock -pin 1234
+        lappend results set-locked=[dict get [tacky storage info] autolockVerified] [dict get [tacky storage info] autolock]
+        # Set again while unlocked, it is vouched for again.
+        tacky storage set_autolock -seconds 0
+        lappend results reset=[dict get [tacky storage info] autolockVerified]
+    } -result {set-unlocked=1 set-locked=0 0 reset=1}
+
+test storage-clearing-the-pin-keeps-the-delay-vouched-for \
+    {audit of 2026-10-08, S1 and S3: clear_pin passes the key, so the default delay that falls from 900 s to never with the pin slot stays vouched for at the next unlock} \
+    -setup {
+        lassign [storagetest_newdirs] cfg data cache
+        tacky_driver create ::tacky -media-backend remote -transient 0 \
+            -config-dir $cfg -data-dir $data -cache-dir $cache
+        tacky storage encrypt -passphrase pw
+    } -cleanup {
+        tacky destroy
+        file delete -force $cfg
+    } -body {
+        tacky storage set_pin -pin 1234
+        tacky storage clear_pin
+        tacky storage lock
+        tacky storage unlock -passphrase pw
+        list [dict get [tacky storage info] autolock] [dict get [tacky storage info] autolockVerified] [tacky storage status]
+    } -result {0 1 unlocked}
 
 test storage-legacy-passphrase-store-adopts-a-keyring \
     {a store keyed by its passphrase directly moves onto a DEK on its first unlock: accounts.db and the per-account file both, nothing changes for the user} \
@@ -1444,7 +1454,7 @@ test storage-legacy-passphrase-store-adopts-a-keyring \
         lappend results account-row=[[[t client foo@example.com] store] module_get_text \
             [[t client foo@example.com] account_id] scratch x]
         set results
-    } -result [list status=locked {info=status locked slots {} hardware {} autolock 0 lockedBy startup} \
+    } -result [list status=locked {info=status locked slots {} hardware {} autolock 0 lockedBy startup autolockVerified 1} \
         pin=1 {storage has no pin slot} wrong=1 {incorrect passphrase} still=locked \
         unlocked=unlocked slots=passphrase keys=1 account-row=hello \
         direct=1 direct-code=WRONG_KEY relaunch=locked relaunch-unlocked=unlocked account-row=hello]

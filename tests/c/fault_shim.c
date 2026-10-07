@@ -14,8 +14,8 @@
  *
  * a space-separated list of NAME=CODE; a named function returns CODE without
  * calling the real one -- or, for one that returns a pointer, NULL; for
- * flock, -1 with errno CODE; for tacky_keyring_call with CODE 0, success and
- * no document. A suite sets and unsets ::env(TACKY_FAULT) around the one
+ * flock, -1 with errno CODE; for tacky_keyring_seal with CODE 0, success and
+ * no buffer. A suite sets and unsets ::env(TACKY_FAULT) around the one
  * command it drives (Tcl's env array is the process environment, so the
  * change is seen at once). What it reaches is what no real input reaches: a
  * panic caught at the boundary, a code the binding does not know, an
@@ -147,12 +147,22 @@ tacky_net_socket_cancel(tacky_net_socket_t *h)
 }
 
 int
-tacky_keyring_call(const char *method, const char *json_in, char **json_out)
+tacky_keyring_exists(tacky_str_t path, int *exists)
 {
     int code;
-    REAL(tacky_keyring_call);
+    REAL(tacky_keyring_exists);
     if (fault(__func__, &code)) return code;
-    return real(method, json_in, json_out);
+    return real(path, exists);
+}
+
+int
+tacky_keyring_seal(const uint8_t *key, const uint8_t *nonce, const uint8_t *aad, size_t aad_len,
+                   const uint8_t *plain, size_t plain_len, uint8_t **out, size_t *out_len)
+{
+    int code;
+    REAL(tacky_keyring_seal);
+    if (fault(__func__, &code)) return code;
+    return real(key, nonce, aad, aad_len, plain, plain_len, out, out_len);
 }
 
 int

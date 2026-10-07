@@ -1,8 +1,9 @@
 # The keyring commands' answers (ext/core/keyring.c, part of tacky::core) to
-# what no document or directory can make the layers below it say: tacky_keyring_call's codes the crate keeps
-# for a panic caught at the boundary (PANIC) and one this file does not know
-# (OTHER), an OK that hands back no document, and a lock the kernel refuses
-# for a reason other than another holder (LOCK_IO, naming errno's message).
+# what no file or directory can make the layers below it say: the codes the
+# crate keeps for a panic caught at the boundary (PANIC) and one this file
+# does not know (OTHER), an OK that hands back no buffer, and a lock the
+# kernel refuses for a reason other than another holder (LOCK_IO, naming
+# errno's message).
 # Run under tests/c/fault_shim.c, which answers a call named in
 # ::env(TACKY_FAULT) without calling the real one (deps.mk test-core):
 #
@@ -28,14 +29,17 @@ set tmp [expr {[info exists ::env(TMPDIR)] ? $::env(TMPDIR) : "/tmp"}]
 set dir [file join $tmp tackykeyring-faults-[pid]]
 file delete -force $dir
 file mkdir $dir
-set doc "{\"path\":\"[file join $dir none.keys]\"}"
+set path [file join $dir none.keys]
+set key [string repeat k 32]
+set nonce [string repeat n 24]
 
-puts "-- tacky_keyring_call"
-check "the call answers when nothing is faulted" {[string match {*"exists":false*} [tacky::core::keyring::native::call exists $doc]]}
-check "a panic below the boundary is PANIC" {[lindex [faulted tacky_keyring_call=5 {tacky::core::keyring::native::call exists $doc}] 0] eq {TACKY tacky::core::keyring::native 5 PANIC}}
-check "a code the binding does not know is OTHER, with its number" {[lindex [faulted tacky_keyring_call=42 {tacky::core::keyring::native::call exists $doc}] 0] eq {TACKY tacky::core::keyring::native 42 OTHER}}
-set r [faulted tacky_keyring_call=0 {tacky::core::keyring::native::call exists $doc}]
-check "OK with no document is a PANIC, never an empty answer" {[lindex $r 0] eq {TACKY tacky::core::keyring::native 5 PANIC} && [string match {*returned OK and no document*} [lindex $r 1]]}
+puts "-- the typed calls"
+check "the call answers when nothing is faulted" {[tacky::core::keyring::native::exists $path] == 0}
+check "a panic below the boundary is PANIC" {[lindex [faulted tacky_keyring_exists=5 {tacky::core::keyring::native::exists $path}] 0] eq {TACKY tacky::core::keyring::native 5 PANIC}}
+check "a code the binding does not know is OTHER, with its number" {[lindex [faulted tacky_keyring_exists=42 {tacky::core::keyring::native::exists $path}] 0] eq {TACKY tacky::core::keyring::native 42 OTHER}}
+set r [faulted tacky_keyring_seal=0 {tacky::core::keyring::native::seal $key $nonce "" plain}]
+check "OK with no buffer is a PANIC, never an empty answer" {[lindex $r 0] eq {TACKY tacky::core::keyring::native 5 PANIC} && [string match {*returned OK and no buffer*} [lindex $r 1]]}
+check "and the call answers again once nothing is faulted" {[string length [tacky::core::keyring::native::seal $key $nonce "" plain]] == 21}
 
 puts "-- the profile lock"
 set r [faulted flock=5 {tacky::core::keyring::native::lock_profile $dir}]

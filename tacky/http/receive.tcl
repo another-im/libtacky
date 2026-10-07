@@ -71,7 +71,16 @@ proc ::tacky::http::ReadHead {t eof} {
 # of the body came with the head.
 proc ::tacky::http::BodyStart {t eof} {
     variable MEMORY_BOUND
-    set framing [Framing [Get $t rheaders]]
+    # 204 and 304 have no body whatever their headers say (RFC 9112 §6.3),
+    # nor does a status below 200 that gets this far: read to the close,
+    # a server that kept the socket open held the transfer until it closed
+    # (and for ever with no timeout).
+    set status [Get $t status]
+    if {$status in {204 304} || $status < 200} {
+        set framing {length 0}
+    } else {
+        set framing [Framing [Get $t rheaders]]
+    }
     set total [expr {[lindex $framing 0] eq "length" ? [lindex $framing 1] : 0}]
     set max [Get $t max_bytes]
     if {[Get $t sink] eq "memory"} {

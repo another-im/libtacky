@@ -36,6 +36,9 @@ proc errmsg {script} {
     return ""
 }
 proc hex {bytes} { binary encode hex $bytes }
+# The DEK an unwrap answers ({dek .. autolock_verified ..} since 2026-10-08).
+proc dek_of {path secret} { dict get [tacky::core::keyring::unwrap $path $secret] dek }
+proc verified {path secret} { dict get [tacky::core::keyring::unwrap $path $secret] autolock_verified }
 
 set tmp [expr {[info exists ::env(TMPDIR)] ? $::env(TMPDIR) : "/tmp"}]
 set dir [file join $tmp tackykeyring-test-[pid]]
@@ -46,15 +49,20 @@ set keys [file join $dir store.keys]
 # =============================================================================
 puts "-- package and command surface"
 check "the keyring's commands come with tacky::core" {[package present tacky::core] eq "0.1"}
-check "the typed layer is tacky::core::keyring" {[package present tacky::core::keyring] eq "0.1"}
-check "three commands from the extension" {[lsort [info commands ::tacky::core::keyring::native::call]] eq {::tacky::core::keyring::native::call} && [info commands ::tacky::core::keyring::native::lock_profile] ne "" && [info commands ::tacky::core::keyring::native::unlock_profile] ne ""}
-check "call is wrong # args without a document" {[string match {wrong # args*} [errmsg {tacky::core::keyring::native::call exists}]]}
-check "call is wrong # args with a third argument" {[string match {wrong # args*} [errmsg {tacky::core::keyring::native::call exists {{}} x}]]}
-check "an unknown method is ARG" {[errname {tacky::core::keyring::native::call nope {{}}}] eq "ARG"}
-check "errorcode is {TACKY tacky::core::keyring::native <int> NAME}" {[catch {tacky::core::keyring::native::call nope {{}}}] && [lrange $::errorCode 0 1] eq {TACKY tacky::core::keyring::native} && [string is integer [lindex $::errorCode 2]] && [lindex $::errorCode 2] == 1}
-check "what is not JSON is ARG" {[errname {tacky::core::keyring::native::call exists {not json}}] eq "ARG"}
-check "a document missing its fields is ARG" {[errname {tacky::core::keyring::native::call exists {{}}}] eq "ARG"}
-check "the raw call answers JSON" {[string match {*"exists":false*} [tacky::core::keyring::native::call exists "{\"path\":\"$keys\"}"]]}
+check "the typed layer is tacky::core::keyring" {[package present tacky::core::keyring] eq "0.2"}
+set natives {argon2id clear_slot delete exists info lock_profile new open params random seal set_autolock set_pending_rekey set_slot unlock_profile unwrap}
+check "one command per call of the typed ABI, and the profile lock" {[lsort [lmap c [info commands ::tacky::core::keyring::native::*] {namespace tail $c}]] eq $natives}
+check "the JSON call is gone" {[info commands ::tacky::core::keyring::native::call] eq ""}
+check "exists is wrong # args without a path" {[string match {wrong # args*} [errmsg {tacky::core::keyring::native::exists}]]}
+check "unwrap is wrong # args with a third argument" {[string match {wrong # args*} [errmsg {tacky::core::keyring::native::unwrap a b c}]]}
+check "an empty path is ARG" {[errname {tacky::core::keyring::native::exists ""}] eq "ARG"}
+check "errorcode is {TACKY tacky::core::keyring::native <int> NAME}" {[catch {tacky::core::keyring::native::exists ""}] && [lrange $::errorCode 0 1] eq {TACKY tacky::core::keyring::native} && [string is integer [lindex $::errorCode 2]] && [lindex $::errorCode 2] == 1}
+check "a secret that is not a dict is ARG at the native command too" {[errname {tacky::core::keyring::native::unwrap $keys "\{"}] eq "ARG"}
+check "an unknown kind is ARG at the native command" {[errname {tacky::core::keyring::native::unwrap $keys {kind key}}] eq "ARG"}
+check "a slot name it does not know is ARG at the native command" {[errname {tacky::core::keyring::native::clear_slot $keys pin_device}] eq "ARG"}
+check "a dek of the wrong length is ARG at the native command" {[errname {tacky::core::keyring::native::set_autolock $keys 1 short}] eq "ARG"}
+check "bytes that are not bytes are a Tcl error" {[errname {tacky::core::keyring::native::seal [string repeat \u2603 32] [string repeat n 24] "" ""}] in {TCL ARG}}
+check "the raw exists answers a boolean" {[tacky::core::keyring::native::exists $keys] == 0}
 
 # =============================================================================
 puts "-- the keyring file: passphrase"
@@ -67,22 +75,21 @@ check "new hands back a 32-byte dek" {[string length $dek] == 32}
 check "and writes the file" {[tacky::core::keyring::exists $keys] && [file exists $keys]}
 set info [tacky::core::keyring::info $keys]
 check "info: one software slot, no autolock, no pending rekey" {[dict get $info slots] eq {passphrase} && [dict get $info hardware] eq {} && [dict get $info autolock] == 0 && [dict get $info pending_rekey] == 0}
-check "unwrap with the passphrase gives the dek back" {[tacky::core::keyring::unwrap $keys $pass] eq $dek}
+check "unwrap with the passphrase gives the dek back" {[dek_of $keys $pass] eq $dek}
 check "a wrong passphrase is WRONG_SECRET" {[errname {tacky::core::keyring::unwrap $keys {kind passphrase secret wrong}}] eq "WRONG_SECRET"}
 check "a slot that is not there is ARG, not WRONG_SECRET" {[errname {tacky::core::keyring::unwrap $keys {kind pin secret 1234}}] eq "ARG"}
 check "the dek is not derived from the passphrase: a second keyring differs" {[tacky::core::keyring::new [file join $dir other.keys] $pass] ne $dek}
 
-puts "-- the document crosses in one buffer each way"
-# The binding converts the document into a buffer sized once from it (and the
-# answer back the same way), not a Tcl_DString that grows and leaves each
-# smaller copy of the passphrase behind (review of the C bindings,
-# 2026-10-07). A document far past any first guess, with text that is not
-# ASCII and a NUL (C0 80 inside Tcl, one byte to the crate), still crosses
-# whole both ways.
+puts "-- text crosses in one buffer"
+# The binding converts a passphrase into a buffer sized once from it, not a
+# Tcl_DString that grows and leaves each smaller copy of the passphrase
+# behind (review of the C bindings, 2026-10-07). Text far past any first
+# guess, not ASCII and with a NUL (C0 80 inside Tcl, one byte to the crate),
+# still crosses whole, and a large sealed message comes back whole.
 set long [dict create kind passphrase secret "[string repeat "é\u0000ж" 2000] end"]
 set longKeys [file join $dir long.keys]
 set longDek [tacky::core::keyring::new $longKeys $long]
-check "a passphrase of 10,004 characters with a NUL in it wraps and unwraps" {[tacky::core::keyring::unwrap $longKeys $long] eq $longDek}
+check "a passphrase of 10,004 characters with a NUL in it wraps and unwraps" {[dek_of $longKeys $long] eq $longDek}
 check "and one character fewer does not" {[errname {tacky::core::keyring::unwrap $longKeys [dict create kind passphrase secret [string range [dict get $long secret] 1 end]]}] eq "WRONG_SECRET"}
 set big [string repeat "\u2603" 30000]
 set sealed [tacky::core::keyring::seal [string repeat k 32] [string repeat n 24] "" [encoding convertto utf-8 $big]]
@@ -94,7 +101,7 @@ tacky::core::keyring::set_slot $keys $pin $dek
 set info [tacky::core::keyring::info $keys]
 check "set_slot adds the pin slot" {[lsort [dict get $info slots]] eq {passphrase pin}}
 check "a pin slot brings the default autolock" {[dict get $info autolock] == 900}
-check "the pin unwraps the same dek" {[tacky::core::keyring::unwrap $keys $pin] eq $dek}
+check "the pin unwraps the same dek" {[dek_of $keys $pin] eq $dek}
 check "a wrong pin is WRONG_SECRET" {[errname {tacky::core::keyring::unwrap $keys {kind pin secret 0000}}] eq "WRONG_SECRET"}
 set device [tacky::core::keyring::random 32]
 set dev [dict create kind device device $device]
@@ -103,16 +110,16 @@ set info [tacky::core::keyring::info $keys]
 # `hardware` names the slots that need the device key *beside* a typed
 # secret (Keyring::is_hardware): a plain device slot is not one.
 check "a device slot is a slot, not a hardware-bound one" {[lsort [dict get $info slots]] eq {device passphrase pin} && [dict get $info hardware] eq {}}
-check "the device key unwraps" {[tacky::core::keyring::unwrap $keys $dev] eq $dek}
+check "the device key unwraps" {[dek_of $keys $dev] eq $dek}
 check "another device key is WRONG_SECRET" {[errname {tacky::core::keyring::unwrap $keys [dict create kind device device [tacky::core::keyring::random 32]]}] eq "WRONG_SECRET"}
 set pindev [dict create kind pin_device secret 1234 device $device]
 tacky::core::keyring::set_slot $keys $pindev $dek
 set info [tacky::core::keyring::info $keys]
 check "pin_device replaces the pin slot and makes it hardware" {[lsort [dict get $info slots]] eq {device passphrase pin} && [dict get $info hardware] eq {pin}}
-check "pin_device unwraps" {[tacky::core::keyring::unwrap $keys $pindev] eq $dek}
+check "pin_device unwraps" {[dek_of $keys $pindev] eq $dek}
 check "the pin alone is refused as ARG, told the slot is device-bound" {[errname {tacky::core::keyring::unwrap $keys $pin}] eq "ARG" && [string match {*bound to this device*} [errmsg {tacky::core::keyring::unwrap $keys $pin}]]}
 check "the pin with another device does not either" {[errname {tacky::core::keyring::unwrap $keys [dict create kind pin_device secret 1234 device [tacky::core::keyring::random 32]]}] eq "WRONG_SECRET"}
-check "set_slot refuses a dek that is not the one the keyring wraps" {[errname {tacky::core::keyring::set_slot $keys $pin [tacky::core::keyring::random 32]}] eq "ARG" && [tacky::core::keyring::unwrap $keys $pindev] eq $dek}
+check "set_slot refuses a dek that is not the one the keyring wraps" {[errname {tacky::core::keyring::set_slot $keys $pin [tacky::core::keyring::random 32]}] eq "ARG" && [dek_of $keys $pindev] eq $dek}
 tacky::core::keyring::set_slot $keys $pin $dek
 
 puts "-- clear_slot"
@@ -122,7 +129,7 @@ check "clearing a slot that is not there is ARG" {[errname {tacky::core::keyring
 tacky::core::keyring::clear_slot $keys pin
 check "down to one slot" {[dict get [tacky::core::keyring::info $keys] slots] eq {passphrase}}
 check "the last slot cannot be cleared" {[errname {tacky::core::keyring::clear_slot $keys passphrase}] eq "ARG" && [string match {*only way*} [errmsg {tacky::core::keyring::clear_slot $keys passphrase}]]}
-check "and it still unwraps" {[tacky::core::keyring::unwrap $keys $pass] eq $dek}
+check "and it still unwraps" {[dek_of $keys $pass] eq $dek}
 
 puts "-- autolock and pending_rekey"
 check "without a pin the autolock is back to 0" {[dict get [tacky::core::keyring::info $keys] autolock] == 0}
@@ -132,6 +139,23 @@ tacky::core::keyring::set_slot $keys $pin $dek
 check "and outranks the pin default" {[dict get [tacky::core::keyring::info $keys] autolock] == 60}
 tacky::core::keyring::set_autolock $keys 0
 check "0 is never" {[dict get [tacky::core::keyring::info $keys] autolock] == 0}
+
+puts "-- the autolock policy (audit of 2026-10-08, S1)"
+check "a delay set without the key is not vouched for at the next unlock" {[verified $keys $pass] == 0}
+check "the unlock still answers the dek" {[dek_of $keys $pass] eq $dek}
+tacky::core::keyring::set_autolock $keys 300 $dek
+check "set with the key it is" {[verified $keys $pass] == 1 && [dict get [tacky::core::keyring::info $keys] autolock] == 300}
+check "set_autolock refuses a key that is not the keyring's, changing nothing" {[errname {tacky::core::keyring::set_autolock $keys 5 [tacky::core::keyring::random 32]}] eq "ARG" && [dict get [tacky::core::keyring::info $keys] autolock] == 300}
+check "set_autolock with a 31-byte dek is ARG at the Tcl layer" {[errname {tacky::core::keyring::set_autolock $keys 5 [tacky::core::keyring::random 31]}] eq "ARG"}
+set dkeys [file join $dir default.keys]
+set ddek [tacky::core::keyring::new $dkeys $pass]
+tacky::core::keyring::set_slot $dkeys $pin $ddek
+check "a new keyring's default delay is vouched for, 900 with a pin" {[verified $dkeys $pass] == 1 && [dict get [tacky::core::keyring::info $dkeys] autolock] == 900}
+tacky::core::keyring::clear_slot $dkeys pin $ddek
+check "clearing the pin with the key keeps it vouched for, now 0" {[verified $dkeys $pass] == 1 && [dict get [tacky::core::keyring::info $dkeys] autolock] == 0}
+tacky::core::keyring::set_slot $dkeys $pin $ddek
+tacky::core::keyring::clear_slot $dkeys pin
+check "clearing it without the key does not" {[verified $dkeys $pass] == 0}
 tacky::core::keyring::set_pending_rekey $keys 1
 check "pending_rekey set" {[dict get [tacky::core::keyring::info $keys] pending_rekey] == 1}
 tacky::core::keyring::set_pending_rekey $keys false
@@ -148,10 +172,8 @@ puts "-- the parameters this library writes slots with"
 # Review of tacky-crypto and tacky-keyring, 2026-10-07, S4: the library this
 # suite loads is the one deps.mk builds for the extensions, never with
 # fast-kdf, so new slots get the shipped cost: 64 MiB, three passes, one lane.
-set params [tacky::core::keyring::native::call params "{}"]
-check "params reports Argon2id at 65536 KiB, t=3, p=1" {
-    [regexp {"m_kib":65536\y} $params] && [regexp {"t":3\y} $params] && [regexp {"p":1\y} $params]
-}
+set params [tacky::core::keyring::native::params]
+check "params reports Argon2id at 65536 KiB, t=3, p=1" {[dict get $params m_kib] == 65536 && [dict get $params t] == 3 && [dict get $params p] == 1}
 
 puts "-- argon2id"
 # The secret is text (a passphrase, as the crate derives from it), the
@@ -171,6 +193,7 @@ check "the reference vector" {[hex [tacky::core::keyring::argon2id password some
 check "t=0 is refused" {[errname {tacky::core::keyring::argon2id password $salt 64 0 1}] eq "ARG"}
 check "less than 8 KiB per lane is refused" {[errname {tacky::core::keyring::argon2id password $salt 8 1 2}] eq "ARG"}
 check "more than the build's ceiling is refused before allocating" {[errname {tacky::core::keyring::argon2id password $salt 2000000 1 1}] eq "ARG"}
+check "1 GiB and 32 passes, which a backup could ask for until 2026-10-08, are refused" {[errname {tacky::core::keyring::argon2id password $salt 1048576 32 1}] eq "ARG" && [string match {*beyond what this build derives*} [errmsg {tacky::core::keyring::argon2id password $salt 1048576 32 1}]]}
 check "a negative parameter is ARG at the Tcl layer" {[errname {tacky::core::keyring::argon2id password $salt 64 -1 1}] eq "ARG"}
 
 puts "-- seal and open"

@@ -16,6 +16,7 @@
 #   GET /drip/N         200, Content-Length N, 1000 bytes every 20 ms
 #   GET /headers        200, the request head as the body
 #   GET /redirect?to=U  302 to U
+#   GET /status/S       S (204 or 304) with no length, the socket left open
 #   PUT|POST /sink      200, "LENGTH CRC32" of the request body
 #   anything else       404
 
@@ -97,6 +98,12 @@ proc route {chan method target head} {
     if {[regexp {^/redirect\?to=(.*)$} $target -> to]} {
         send_head $chan "302 Found" "Location: $to\r\nContent-Length: 0"
         finish $chan
+        return
+    }
+    if {[regexp {^/status/(204|304)$} $target -> code]} {
+        # No length and no close: the socket stays open after the head, as
+        # a server that ignores our Connection: close leaves it.
+        send_head $chan "$code Status" ""
         return
     }
     if {$target eq "/headers"} {

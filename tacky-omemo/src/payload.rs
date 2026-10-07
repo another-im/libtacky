@@ -8,7 +8,7 @@
 //! when that profile comes.
 
 use tacky_crypto::aes::{gcm_open, gcm_seal};
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::Error;
 
@@ -57,7 +57,12 @@ pub fn seal(plaintext: &[u8]) -> Result<Sealed, Error> {
 /// client, whose tag is then the last 16 bytes of `ciphertext`; the IV is
 /// 12 bytes, or 16 from an older client. Any other lengths are
 /// [`Error::Encoding`], a tag that does not verify [`Error::Crypto`].
-pub fn open(key_material: &[u8], iv: &[u8], ciphertext: &[u8]) -> Result<Vec<u8>, Error> {
+///
+/// The plaintext, a message body, comes back in a wiping wrapper, as
+/// tacky-crypto's own ABI hands out the same result: until the audit of
+/// 2026-10-08 (N1) it was a plain `Vec` and every opened body was freed
+/// unwiped.
+pub fn open(key_material: &[u8], iv: &[u8], ciphertext: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
     // Both forms come down to what gcm_open takes: the key, and the
     // ciphertext with the tag behind it.
     let (key, sealed) = match key_material.len() {
@@ -70,7 +75,7 @@ pub fn open(key_material: &[u8], iv: &[u8], ciphertext: &[u8]) -> Result<Vec<u8>
     if !matches!(iv.len(), 12 | 16) {
         return Err(Error::Encoding);
     }
-    gcm_open(key, iv, &[], &sealed).or(Err(Error::Crypto))
+    gcm_open(key, iv, &[], &sealed).map(Zeroizing::new).or(Err(Error::Crypto))
 }
 
 #[cfg(test)]
@@ -79,11 +84,20 @@ mod tests {
 
     const TEXT: &[u8] = b"Mass in B minor, BWV 232";
 
+    /// Audit of 2026-10-08, N1: the opened body is in a wiping wrapper
+    /// (a plain `Vec` here does not compile).
+    #[test]
+    fn the_plaintext_comes_back_in_a_wiping_wrapper() {
+        let sealed = seal(TEXT).unwrap();
+        let plain: Zeroizing<Vec<u8>> = open(&sealed.key_material, &sealed.iv, &sealed.ciphertext).unwrap();
+        assert_eq!(plain.as_slice(), TEXT);
+    }
+
     #[test]
     fn round_trip() {
         let sealed = seal(TEXT).unwrap();
         assert_eq!(sealed.ciphertext.len(), TEXT.len());
-        assert_eq!(open(&sealed.key_material, &sealed.iv, &sealed.ciphertext).unwrap(), TEXT);
+        assert_eq!(open(&sealed.key_material, &sealed.iv, &sealed.ciphertext).unwrap().as_slice(), TEXT);
         assert_eq!(open(&sealed.key_material, &sealed.iv, &[]), Err(Error::Crypto));
     }
 
@@ -93,7 +107,7 @@ mod tests {
     fn key_alone() {
         let sealed = seal(TEXT).unwrap();
         let ciphertext = [&sealed.ciphertext[..], &sealed.key_material[16..]].concat();
-        assert_eq!(open(&sealed.key_material[..16], &sealed.iv, &ciphertext).unwrap(), TEXT);
+        assert_eq!(open(&sealed.key_material[..16], &sealed.iv, &ciphertext).unwrap().as_slice(), TEXT);
     }
 
     /// And the IV was 16 bytes, which GCM hashes to its counter.
@@ -102,9 +116,9 @@ mod tests {
         let key = [7; 16];
         let iv = [9; 16];
         let sealed = gcm_seal(&key, &iv, &[], TEXT).unwrap();
-        assert_eq!(open(&key, &iv, &sealed).unwrap(), TEXT);
+        assert_eq!(open(&key, &iv, &sealed).unwrap().as_slice(), TEXT);
         let (ciphertext, tag) = sealed.split_at(TEXT.len());
-        assert_eq!(open(&[&key[..], tag].concat(), &iv, ciphertext).unwrap(), TEXT);
+        assert_eq!(open(&[&key[..], tag].concat(), &iv, ciphertext).unwrap().as_slice(), TEXT);
     }
 
     #[test]

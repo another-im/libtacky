@@ -9,9 +9,12 @@
  * Two subsystems here, beside the two of tacky_core.h:
  *
  *   tacky_keyring_*   keyring  (tacky-keyring): the <store>.keys file beside
- *            the host's SQLite store and the sealing primitives, as one
- *            stateless tacky_keyring_call(method, json) -> json; no handle.
- *            Methods and argument shapes: the module docs of src/ffi/keyring.rs.
+ *            the host's SQLite store and the sealing primitives, one typed
+ *            stateless call per method (a path as tacky_str_t, a secret as
+ *            tacky_keyring_secret_t, plain structs and arrays out); no
+ *            handle. One JSON call, tacky_keyring_call, until 2026-10-08.
+ *            The calls and their shapes: the module docs of
+ *            src/ffi/keyring.rs.
  *   tacky_net_*  net: what a host needs for a protocol of its own, over
  *            the stream core's resolver, dial and trust. Two parts:
  *            tacky_net_socket_* is one TCP connect per handle by the
@@ -42,13 +45,17 @@
  *     The destroys and frees return nothing; tacky_net_tls_state answers
  *     bits; tacky_net_socket_new answers a handle or NULL.
  *   - What the library hands out is freed exactly once by its own call:
- *     tacky_net_tls_take's bytes with tacky_net_tls_free(p, len), and the
- *     keyring's JSON, a NUL-terminated string, with tacky_keyring_free(p),
- *     which takes no length. A connect's socket is the host's to close.
- *   - Strings are UTF-8. The keyring's method and JSON, both ways, are
- *     NUL-terminated; tacky_net_tls_* names its server with a
+ *     tacky_net_tls_take's bytes with tacky_net_tls_free(p, len), and a
+ *     sealed or opened message from the keyring with
+ *     tacky_keyring_free(p, len), which zeroes it first. The keyring's
+ *     fixed-size results (a DEK, a derived key, random bytes) go into the
+ *     caller's arrays, the caller's to wipe. A connect's socket is the
+ *     host's to close.
+ *   - Strings are UTF-8. tacky_net_tls_* names its server with a
  *     NUL-terminated string and moves bytes with a length;
- *     tacky_net_socket_* takes its host as a tacky_str_t.
+ *     tacky_net_socket_* takes its host, and tacky_keyring_* its paths and
+ *     secrets' text, as a tacky_str_t; the keyring's bytes in are a pointer
+ *     and a length, or a pointer to the fixed length a key or nonce has.
  *   - Threads. The keyring has no handle and no state between calls: any
  *     thread may call it, and calls naming one keyring file serialise
  *     inside it. A tacky_net_tls_t is not synchronised: one thread at a
@@ -82,9 +89,10 @@
 #define TACKY_KEYRING_OK 0
 
 /*
- Bad argument: null pointer, non-UTF-8, malformed JSON, unknown method, a
- missing or malformed argument, no such slot, the last slot, parameters
- outside what this build derives with.
+ Bad argument: a NULL that is needed, a string that is not UTF-8, an
+ empty path, an unknown kind or slot, no such slot, the last slot, a DEK
+ that is not the keyring's, parameters outside what this build derives
+ with.
  */
 #define TACKY_KEYRING_E_ARG 1
 
@@ -112,6 +120,57 @@
 #define TACKY_KEYRING_E_PANIC 5
 
 #if (defined(TACKY_FFI_NET) && !defined(__EMSCRIPTEN__))
+/*
+ [`tacky_keyring_secret_t`] `kind`: a passphrase, the `passphrase` slot.
+ */
+#define TACKY_KEYRING_SECRET_PASSPHRASE 1
+
+/*
+ A PIN alone, the `pin` slot.
+ */
+#define TACKY_KEYRING_SECRET_PIN 2
+
+/*
+ 32 bytes the host keeps, the `device` slot.
+ */
+#define TACKY_KEYRING_SECRET_DEVICE 3
+
+/*
+ A PIN and 32 bytes the device holds, the `pin` slot bound to the device.
+ */
+#define TACKY_KEYRING_SECRET_PIN_DEVICE 4
+
+/*
+ The `passphrase` slot, as a bit of [`tacky_keyring_info_t`] and the
+ slot [`tacky_keyring_clear_slot`] names.
+ */
+#define TACKY_KEYRING_SLOT_PASSPHRASE 1
+
+/*
+ The `pin` slot.
+ */
+#define TACKY_KEYRING_SLOT_PIN 2
+
+/*
+ The `device` slot.
+ */
+#define TACKY_KEYRING_SLOT_DEVICE 4
+
+/*
+ The length of a DEK, a KEK and a seal key.
+ */
+#define TACKY_KEYRING_KEY_LEN 32
+
+/*
+ The length of an XChaCha20-Poly1305 nonce.
+ */
+#define TACKY_KEYRING_NONCE_LEN 24
+
+/*
+ What [`tacky_keyring_seal`] adds to a message: the Poly1305 tag.
+ */
+#define TACKY_KEYRING_TAG_LEN 16
+
 /*
  Success.
  */
@@ -271,6 +330,67 @@ typedef struct tacky_net_tls_t tacky_net_tls_t;
 
 #if (defined(TACKY_FFI_NET) && !defined(__EMSCRIPTEN__))
 /*
+ What unlocks a slot.
+ */
+typedef struct {
+  /*
+   `TACKY_KEYRING_SECRET_*`.
+   */
+  int kind;
+  /*
+   The passphrase or the PIN, UTF-8; not read for `DEVICE`.
+   */
+  tacky_str_t text;
+  /*
+   32 bytes the host keeps, for `DEVICE` and `PIN_DEVICE` (not NULL
+   there); not read for the other two.
+   */
+  const uint8_t *device;
+} tacky_keyring_secret_t;
+
+/*
+ What [`tacky_keyring_info`] answers: what a lock screen needs, read
+ while the store is locked.
+ */
+typedef struct {
+  /*
+   The slots present, `TACKY_KEYRING_SLOT_*` bits.
+   */
+  uint32_t slots;
+  /*
+   The slots that need the device's key as well as the typed secret.
+   */
+  uint32_t hardware;
+  /*
+   Seconds of inactivity before the store locks, 0 never: the user's
+   choice, else 900 with a pin slot and 0 without.
+   */
+  uint32_t autolock;
+  /*
+   1 between an adoption's keyring write and its rekey.
+   */
+  int pending_rekey;
+} tacky_keyring_info_t;
+
+/*
+ What [`tacky_keyring_params`] answers.
+ */
+typedef struct {
+  /*
+   Memory, in KiB.
+   */
+  uint32_t m_kib;
+  /*
+   Passes.
+   */
+  uint32_t t;
+  /*
+   Lanes.
+   */
+  uint32_t p;
+} tacky_keyring_params_t;
+
+/*
  A connect's one event, filled by [`tacky_net_socket_poll`].
  */
 typedef struct {
@@ -311,33 +431,205 @@ extern "C" {
 #endif // __cplusplus
 
 /*
- Call one keyring method with a JSON argument, receiving a JSON result.
-
- `method` and `json_in` are NUL-terminated UTF-8. On [`TACKY_KEYRING_OK`]
- `*json_out` is a NUL-terminated JSON document the caller frees with
- [`tacky_keyring_free`]; on any other return `*json_out` is null and
- [`tacky_keyring_last_error`] names the failure. The methods are the
- module's table.
+ Whether a keyring file exists at `path`: `*exists` 1 or 0.
 
  # Safety
 
- `method` and `json_in` must be valid NUL-terminated strings; `json_out`
- a valid pointer.
+ `path` readable as [`tacky_str_t`] says; `exists` writable.
  */
-int tacky_keyring_call(const char *method,
-                       const char *json_in,
-                       char **json_out);
+int tacky_keyring_exists(tacky_str_t path, int *exists);
 
 /*
- Free a document from [`tacky_keyring_call`]. Zeroed first: it may carry
- the DEK.
+ Make a keyring at `path` around a fresh random DEK, wrapped under
+ `secret`'s slot, and write it; the DEK goes to `dek_out` (32 bytes).
+ `pending_rekey` non-zero writes the adoption marker with the first slot,
+ so the file is never on disk without it. `E_ARG` when a keyring is
+ already there.
 
  # Safety
 
- `p` must be exactly what `tacky_keyring_call` handed out, freed once, or
- null.
+ `path` as [`tacky_str_t`] says; `secret` a valid secret; `dek_out`
+ writable for 32 bytes.
  */
-void tacky_keyring_free(char *p);
+int tacky_keyring_new(tacky_str_t path,
+                      const tacky_keyring_secret_t *secret,
+                      int pending_rekey,
+                      uint8_t *dek_out);
+
+/*
+ What the lock screen needs, read while the store is locked.
+
+ # Safety
+
+ `path` as [`tacky_str_t`] says; `out` writable.
+ */
+int tacky_keyring_info(tacky_str_t path, tacky_keyring_info_t *out);
+
+/*
+ Unwrap the DEK with `secret` into `dek_out` (32 bytes), and say in
+ `*autolock_verified` (1 or 0) whether the delay in effect is the one
+ last set with the key; see the module docs. A keyring from before the
+ key check records it now, a format 1 slot or one at cheaper Argon2
+ parameters is wrapped again, best effort. Nothing is written to the
+ outputs on a failure.
+
+ # Safety
+
+ `path` as [`tacky_str_t`] says; `secret` a valid secret; `dek_out`
+ writable for 32 bytes; `autolock_verified` writable.
+ */
+int tacky_keyring_unwrap(tacky_str_t path,
+                         const tacky_keyring_secret_t *secret,
+                         uint8_t *dek_out,
+                         int *autolock_verified);
+
+/*
+ Wrap `dek` (32 bytes) under `secret` in the slot it names, replacing
+ what was there, and save. `E_ARG` when `dek` is not the key the keyring
+ already wraps.
+
+ # Safety
+
+ `path` as [`tacky_str_t`] says; `secret` a valid secret; `dek` readable
+ for 32 bytes.
+ */
+int tacky_keyring_set_slot(tacky_str_t path,
+                           const tacky_keyring_secret_t *secret,
+                           const uint8_t *dek);
+
+/*
+ Remove `slot` (one `TACKY_KEYRING_SLOT_*` bit) and save; the last slot
+ is refused. With `dek` (32 bytes, or NULL), a delay that was vouched for
+ stays so though removing the pin slot changes the delay in effect;
+ without it, such a change reads as unvouched at the next unlock.
+
+ # Safety
+
+ `path` as [`tacky_str_t`] says; `dek` NULL or readable for 32 bytes.
+ */
+int tacky_keyring_clear_slot(tacky_str_t path,
+                             uint32_t slot,
+                             const uint8_t *dek);
+
+/*
+ Set the autolock delay, 0 for never. With `dek` (32 bytes, `E_ARG`
+ unless it is the keyring's key) the delay is vouched for; with NULL it
+ is not, which is how it is set while the store is locked.
+
+ # Safety
+
+ `path` as [`tacky_str_t`] says; `dek` NULL or readable for 32 bytes.
+ */
+int tacky_keyring_set_autolock(tacky_str_t path,
+                               uint32_t seconds,
+                               const uint8_t *dek);
+
+/*
+ Set (non-zero) or clear the adoption marker, and save.
+
+ # Safety
+
+ `path` as [`tacky_str_t`] says.
+ */
+int tacky_keyring_set_pending_rekey(tacky_str_t path, int pending);
+
+/*
+ Delete the keyring file; a missing one is not an error.
+
+ # Safety
+
+ `path` as [`tacky_str_t`] says.
+ */
+int tacky_keyring_delete(tacky_str_t path);
+
+/*
+ Argon2id over `secret` (UTF-8 text) and `salt` with `m_kib` KiB, `t`
+ passes and `p` lanes, the 32-byte key into `key_out`. Parameters
+ outside the bounds a file may ask for (at most 256 MiB, 8 passes, 16
+ lanes; at least what argon2 derives with) and a salt shorter than 8
+ bytes are `E_ARG`, before anything is derived.
+
+ # Safety
+
+ `secret` as [`tacky_str_t`] says; `salt` readable for `salt_len` bytes;
+ `key_out` writable for 32.
+ */
+int tacky_keyring_argon2id(tacky_str_t secret,
+                           const uint8_t *salt,
+                           size_t salt_len,
+                           uint32_t m_kib,
+                           uint32_t t,
+                           uint32_t p,
+                           uint8_t *key_out);
+
+/*
+ Seal `plain` under `key` (32 bytes) and `nonce` (24) with
+ XChaCha20-Poly1305, binding `aad`: the ciphertext and its 16-byte tag
+ into a buffer handed out through `out`/`out_len`, freed with
+ [`tacky_keyring_free`]. The nonce must never repeat under one key.
+
+ # Safety
+
+ `key` readable for 32 bytes, `nonce` for 24, `aad` and `plain` for
+ their lengths; `out` and `out_len` writable.
+ */
+int tacky_keyring_seal(const uint8_t *key,
+                       const uint8_t *nonce,
+                       const uint8_t *aad,
+                       size_t aad_len,
+                       const uint8_t *plain,
+                       size_t plain_len,
+                       uint8_t **out,
+                       size_t *out_len);
+
+/*
+ Open what [`tacky_keyring_seal`] made: the plaintext into a buffer
+ handed out through `out`/`out_len` (wiped and freed by
+ [`tacky_keyring_free`]), or `E_TAMPERED` when it does not authenticate
+ under this key, nonce and `aad`.
+
+ # Safety
+
+ As [`tacky_keyring_seal`], `sealed` readable for `sealed_len` bytes.
+ */
+int tacky_keyring_open(const uint8_t *key,
+                       const uint8_t *nonce,
+                       const uint8_t *aad,
+                       size_t aad_len,
+                       const uint8_t *sealed,
+                       size_t sealed_len,
+                       uint8_t **out,
+                       size_t *out_len);
+
+/*
+ Wipe and free a buffer from [`tacky_keyring_seal`] or
+ [`tacky_keyring_open`]. NULL is a no-op.
+
+ # Safety
+
+ `p`/`len` exactly what a call handed out, freed once, or NULL.
+ */
+void tacky_keyring_free(uint8_t *p, size_t len);
+
+/*
+ Fill `out` with `n` bytes from the operating system's generator.
+
+ # Safety
+
+ `out` writable for `n` bytes (NULL only with `n` 0).
+ */
+int tacky_keyring_random(uint8_t *out, size_t n);
+
+/*
+ The Argon2id parameters this library writes new slots with: 65536 KiB,
+ 3 passes and 1 lane in every build that ships, so a smoke test can see a
+ library is not the short test suite's.
+
+ # Safety
+
+ `out` writable.
+ */
+int tacky_keyring_params(tacky_keyring_params_t *out);
 
 /*
  The message of the last error on this thread, NUL-terminated; the same

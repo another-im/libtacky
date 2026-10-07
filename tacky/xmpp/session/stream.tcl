@@ -116,6 +116,9 @@ proc ::tacky::xmpp::session::stream::Drop {S polite} {
 
 proc ::tacky::xmpp::session::stream::Bury {S h} {
     if {![Exists $S]} return
+    # Called by the handle's `closed` as well as by its timer: the timer goes
+    # with the entry, or it would outlive what destroy can cancel.
+    after cancel [Dget $S bury $h]
     dict unset ::tacky::xmpp::session::State($S) bury $h
     set dying [Get $S dying]
     set i [lsearch -exact $dying $h]

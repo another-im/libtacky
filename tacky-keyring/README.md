@@ -8,9 +8,10 @@ backup are built from. It is `tacky-storage/src/keyring.rs` on its own
 Rust keeps. Pure Rust, `#![forbid(unsafe_code)]`, no dependency that touches a
 database, so the wasm worker takes it unchanged.
 
-The C ABI over it is `tacky_keyring_call` in tacky-core's `ffi::keyring`
-(one stateless JSON call per method); libtacky's `ext/core` binds
-that for Tcl.
+The C ABI over it is `tacky_keyring_*` in tacky-core's `ffi::keyring`
+(one typed stateless call per method, plain C structs; one JSON call,
+`tacky_keyring_call`, until 2026-10-08); libtacky's `ext/core` binds that
+for Tcl.
 
 ## The file
 
@@ -40,12 +41,15 @@ device secret (`"hw": true`), in which case the PIN alone is refused.
 }
 ```
 
-`autolock` is seconds of inactivity before the store locks (0 = never;
+`autolock` is seconds of inactivity before the host locks the store (0 = never;
 `null` until chosen, then 900 while a `pin` slot exists). `check` is an
 empty message sealed under the DEK: a slot that opens to another key (one
 copied from another keyring) is refused. `policy` is the same over the
-autolock value, so a delay edited in the file is reported unvouched at the
-next unlock. `"pending_rekey": true` marks a keyring written for a store
+delay in effect (the `autolock` value, or the default a `null` gets from
+the slots), so a delay edited in the file, or changed by deleting the
+`pin` slot from it, is reported unvouched at the next unlock; a host that
+holds the DEK vouches for the delay it sets (`set_autolock_vouched`,
+`clear_slot_vouched`). `"pending_rekey": true` marks a keyring written for a store
 still under its old passphrase. Every mutation writes a sibling temporary
 file and renames it into place, and a keyring with no slots is never
 written.
@@ -55,7 +59,9 @@ is read and migrated: the first unlock of a slot records what is missing
 and wraps that slot again as format 2, and under this build's Argon2
 parameters when it was written at cheaper ones; the file is version 2
 from then on, which builds from before refuse. A file stripped back to
-look older is refused at load.
+look older is refused at load. A format 1 file's delay is never vouched
+for (an old copy put back looks the same): it reads as unvouched until the
+host sets the delay with the key.
 
 ## Primitives
 

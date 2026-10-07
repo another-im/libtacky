@@ -456,8 +456,8 @@ snit::type ::tacky::core::wire::jsonify_type {
         chatlist/get            {list chat_entry}
         notify/get              {dict {muted bool mentions bool}}
         push/decrypt_envelope   {dict {v int kind string account string chat string name string nick string count int id string archive_id string media {list string}}}
-        storage/info            {dict {autolock int slots list hardware list}}
-        storage/lock_info       {dict {autolock int slots list hardware list}}
+        storage/info            {dict {autolock int autolockVerified bool slots list hardware list}}
+        storage/lock_info       {dict {autolock int autolockVerified bool slots list hardware list}}
         storage/export          {dict {bytes int accounts list entries {list {dict {size int}}}}}
         storage/import          {dict {bytes int accounts list entries {list {dict {size int}}}}}
         storage/inspect_backup  {dict {version int created int entries int encrypted bool}}
@@ -917,12 +917,6 @@ proc dispatch {msg} {
         dict set args -onerror \
             [list tacky emit callback <Error> -token $token -result]
     }
-    # Every request is user activity as far as the storage lock is concerned:
-    # the inactivity timer restarts here, before the request runs, so the UI
-    # only has to report the taps that cause no request (`storage touch`).
-    # A request that arrives while locked restarts nothing, and `lock`
-    # itself cancels the timer it just restarted.
-    catch {::tacky::backend storage touch}
     # tacky_call, not backend: it routes a synchronous error to -onerror, and lets a
     # tokenless one reach bgerror instead of dropping it.
     tacky_call ::tacky::backend $module $method {*}$args

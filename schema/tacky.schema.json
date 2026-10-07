@@ -1392,6 +1392,7 @@
       "open": true,
       "fields": {
         "autolock": {"type": "int"},
+        "autolockVerified": {"type": "bool", "doc": "Whether the last unlock found the autolock delay set with the key. False when it was edited in the keyring file, changed by a slot deleted from it, set while locked, or carried over from an older keyring. libtacky runs no timer: the host locks after `autolock` itself, and decides whether to trust an unvouched value (ask the user, lock sooner). True before any unlock in this process."},
         "hardware": {"type": "list<string>"},
         "slots": {"type": "list<string>"}
       }
@@ -8304,7 +8305,7 @@
         },
         "set_autolock": {
           "kind": "request",
-          "doc": "Set the inactivity lock delay in seconds; 0 is never.",
+          "doc": "Store the host's inactivity lock delay in seconds, 0 never; libtacky runs no timer, the host locks with `lock`.",
           "since": "0.18.0-alpha1",
           "args": {
             "seconds": {"type": "int", "required": true, "doc": "A number of seconds."}
@@ -8337,13 +8338,6 @@
           "args": {},
           "reply": "StorageStatus",
           "notes": "A bare string, not an object: there is no tacky::core::wire schema entry, so it crosses as a JSON string."
-        },
-        "touch": {
-          "kind": "request",
-          "doc": "User activity that caused no request: restart the inactivity timer.",
-          "since": "0.18.0-alpha1",
-          "args": {},
-          "reply": "string"
         },
         "unlock": {
           "kind": "request",
@@ -8386,7 +8380,7 @@
           "doc": "The store locked.",
           "since": "0.18.0-alpha1",
           "args": {
-            "reason": {"type": "string"}
+            "reason": {"type": "string", "doc": "`manual` (the host's `lock`) or `startup` (found locked at start)."}
           }
         },
         "MigrateProgress": {

@@ -421,6 +421,18 @@ test stream-destroy-cancels-the-wait-for-a-dropped-stream {a stream given up pol
     list [expr {$waiting > 0}] $left
 } -result {1 {}}
 
+test stream-a-handle-buried-on-closed-takes-its-timer {a dying handle buried by its `closed` event, before its timer, leaves no timer behind for destroy to miss (audit c3fbc76e, session N3)} -body {
+    set S [rig::new]
+    rig::connect
+    tacky::xmpp::session::close $S
+    set h [lindex [tacky::xmpp::session::Get $S dying] 0]
+    # What OnStream does on the handle's `closed`.
+    tacky::xmpp::session::stream::Bury $S $h
+    set left [llength [lsearch -all -glob [lmap a [after info] {after info $a}] *Bury*$S*]]
+    tacky::xmpp::session::destroy $S
+    list [expr {$h ne ""}] $left
+} -result {1 0}
+
 test stream-r10-the-bound-jid-any-case {the bound JID is compared with user@domain in lower case: one in other case is the account, another account is an auth error never retried} -body {
     set S [rig::new -autoreconnect 1]
     set ::rig::Server(jid) ME@Example.TEST/desk

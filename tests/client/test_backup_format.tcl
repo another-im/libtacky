@@ -56,7 +56,7 @@ proc bf_utf8 {s} { encoding convertto utf-8 $s }
 # The restored installation's DEK, from its new keyring.
 proc bf_restored_key {target secret} {
     lassign $target accounts data
-    ::tacky::core::keyring::unwrap $accounts.keys $secret
+    dict get [::tacky::core::keyring::unwrap $accounts.keys $secret] dek
 }
 
 # Run `script` with `db` the sqlite3 command of the store at `path`.
