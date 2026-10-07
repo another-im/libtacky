@@ -18,7 +18,7 @@
 # requires below. tacky::xmpp (jid.tcl, node.tcl) is required too, for whichever
 # file builds or reads a node the way the rest of the tree does.
 package require tacky::core
-package require tackycrypto
+package require tacky::crypto
 package require tacky::xmpp
 package require json
 

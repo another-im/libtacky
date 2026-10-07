@@ -543,7 +543,7 @@ test reg-pow-no-field-no-solving {a form without the field submits at once, as b
 
 # With the tackycrypto extension the solve is native: a five-digit label, which
 # pure Tcl would take a minute over, goes through in a slice or two.
-::tcltest::testConstraint hasTackycrypto [expr {![catch {package require tackycrypto}]}]
+::tcltest::testConstraint hasTackycrypto [expr {![catch {package require tacky::crypto}]}]
 
 test reg-pow-native-solves-a-real-difficulty {a five-hex-digit label is solved natively within the submit} \
     -constraints hasTackycrypto {*}$common \

@@ -54,7 +54,7 @@ proc ::tacky::xmpp::session::scram::Hash {name} {
 
 # 18 random bytes in base64: 24 printable characters, none of them a comma.
 proc ::tacky::xmpp::session::scram::Nonce {} {
-    return [binary encode base64 [tackycrypto::random 18]]
+    return [binary encode base64 [tacky::crypto::random 18]]
 }
 
 # RFC 5802 §5.1's saslname: `=` as =3D and `,` as =2C, the `=` first so the
@@ -100,7 +100,7 @@ proc ::tacky::xmpp::session::scram::Salted {hash password salt iterations} {
         Fail ITERATIONS "the server asks for $iterations SCRAM iterations; this client spends between 1 and $MAX_ITERATIONS"
     }
     set len [dict get {sha-1 20 sha-256 32} $hash]
-    return [tackycrypto::pbkdf2 $hash [encoding convertto utf-8 $password] $salt $iterations $len]
+    return [tacky::crypto::pbkdf2 $hash [encoding convertto utf-8 $password] $salt $iterations $len]
 }
 
 proc ::tacky::xmpp::session::scram::ClientFinal {hash password clientFirst serverFirst cbdata {keys {}}} {
@@ -139,18 +139,18 @@ proc ::tacky::xmpp::session::scram::ClientFinal {hash password clientFirst serve
         lassign $keys clientKey serverKey
     } else {
         set salted [Salted $hash $password $salt $i]
-        set clientKey [tackycrypto::hmac $hash $salted "Client Key"]
-        set serverKey [tackycrypto::hmac $hash $salted "Server Key"]
+        set clientKey [tacky::crypto::hmac $hash $salted "Client Key"]
+        set serverKey [tacky::crypto::hmac $hash $salted "Server Key"]
     }
 
     # c= is base64(gs2-header || cb-data): the binding, signed in.
     set withoutProof "c=[binary encode base64 [encoding convertto utf-8 $gs2header]$cbdata],r=$nonce"
     set authMessage [encoding convertto utf-8 "$bare,$serverFirst,$withoutProof"]
-    set storedKey [tackycrypto::digest $hash $clientKey]
-    set clientSignature [tackycrypto::hmac $hash $storedKey $authMessage]
+    set storedKey [tacky::crypto::digest $hash $clientKey]
+    set clientSignature [tacky::crypto::hmac $hash $storedKey $authMessage]
     set proof [Xor $clientKey $clientSignature]
     return [list "$withoutProof,p=[binary encode base64 $proof]" \
-                 [tackycrypto::hmac $hash $serverKey $authMessage] [list $clientKey $serverKey]]
+                 [tacky::crypto::hmac $hash $serverKey $authMessage] [list $clientKey $serverKey]]
 }
 
 proc ::tacky::xmpp::session::scram::Salt {serverFirst} {
@@ -167,7 +167,7 @@ proc ::tacky::xmpp::session::scram::Verify {serverFinal serverSig} {
     set attrs [Attrs $serverFinal]
     if {![dict exists $attrs v] || [dict exists $attrs e]} { return 0 }
     if {[catch {binary decode base64 -strict [dict get $attrs v]} v]} { return 0 }
-    return [tackycrypto::equal $v $serverSig]
+    return [tacky::crypto::equal $v $serverSig]
 }
 
 proc ::tacky::xmpp::session::scram::Xor {a b} {

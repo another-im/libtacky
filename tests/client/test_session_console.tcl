@@ -272,7 +272,7 @@ test console-a-component-handshake-on-the-wire-is-hidden {the handshake the sess
     set l [lines]
     set hs [lsearch -inline -index 1 -glob $l <handshake*]
     list [lindex $hs 0] [string match {*\[redacted\]*} [lindex $hs 1]] \
-        [string match *[binary encode hex [tackycrypto::digest sha-1 abcs3cret]]* $l]
+        [string match *[binary encode hex [tacky::crypto::digest sha-1 abcs3cret]]* $l]
 } -result {out 1 0}
 
 # -- R24: no credential anywhere ---------------------------------------------------------

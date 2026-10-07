@@ -68,7 +68,7 @@ whose `-domain` is its own, is pinged only when it is set, the ping carries
 | session.tcl | `::tacky::xmpp::session`: the public commands above; per-handle state (`disconnected connecting authenticating binding connected waiting suspended offline`, Rust's eight); the pending send queue; Ready; the end of a connection split into transport and auth outcomes; `status`; the `link` dict; event emission in the order the hosts rely on (a credential event before `disconnected`, `conn_error` before `waiting`) |
 | stream.tcl | one dial over `tacky::core::stream`: the generation guard (a dying handle's events are ignored), the header and its checks (R21), the restart after `<success/>`, dispatch of inbound elements by phase, `<stream:error/>` with `see-other-host` and `see-other-uri` (R19), the component handshake (R22), bare mode |
 | sasl.tcl | RFC 6120 SASL and XEP-0388 SASL2: mechanism policy (R2), XEP-0440 types, XEP-0474 (R4), PLAIN only under TLS, the exception rule (R3), OAUTHBEARER and X-OAUTH2 with discovery (R8), XEP-0480 tasks (R9), `<user-agent/>`, the one-round-trip `<authenticate/>` carrying Bind 2 and the SM request (R1) |
-| scram.tcl | SCRAM-SHA-1 and SCRAM-SHA-256 with -PLUS (R5): pure procedures over tackycrypto |
+| scram.tcl | SCRAM-SHA-1 and SCRAM-SHA-256 with -PLUS (R5): pure procedures over tacky::crypto |
 | fast.tcl | XEP-0484: HT-SHA-256-{EXPR,ENDP,NONE} proofs (R6), which token to ask for, the stored and issued lifecycle (R7) |
 | bind.tcl | RFC 6120 bind and the Bind 2 request (tag, inline `<enable/>`, carbons, `<inactive/>`), the bound-JID check and `<conflict/>` (R10), the inline features and their provisional status (R16) |
 | sm.tcl | XEP-0198: counters, the unacked queue with op ids, `handled`, `durable` and `base_h` (R11), `<r/>` coalescing (R12), the window (R13), resume and replay (R14), h sanity (R15) |
@@ -168,7 +168,7 @@ may assume them):
                   ClientFinal HASH PASSWORD CLIENTFIRST SERVERFIRST CBDATA ?KEYS?
                                  -> {message serversig keys}: KEYS {ClientKey ServerKey} given
                                  back skip PBKDF2; sasl.tcl keeps them in `scramkeys`
-                  Verify SERVERFINAL SERVERSIG -> 0|1      (constant time, tackycrypto equal)
+                  Verify SERVERFINAL SERVERSIG -> 0|1      (constant time, tacky::crypto equal)
                   Iterations SERVERFIRST -> N|""; IterationsOk N; Salt SERVERFIRST;
                   Salted HASH PASSWORD SALT N (XEP-0480); iterations outside 1..1000000 refused
     fast.tcl      Present S MECHS -> TOKEN|""      the stored token to present under the <fast/>

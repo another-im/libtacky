@@ -142,7 +142,7 @@
 # A build without the ratchet still loads this module: its methods sit on the
 # message path whether or not anything is encrypted (extension_present).
 catch {package require tackyomemo 0.2}
-package require tackycrypto
+package require tacky::crypto
 
 # The crypto lib/ uses beside OMEMO, under the names it has always called:
 # random bytes, SHA-256 (XEP-0300, a file's hash) and XEP-0454's AES-GCM,
@@ -154,15 +154,15 @@ package require tackycrypto
 # give GCM's authentication away, so a fresh pair per file is the caller's
 # duty (keyTransport draws one per transfer).
 namespace eval ::tacky::omemo {
-    proc random {n} { tackycrypto::random $n }
-    proc sha256 {bytes} { tackycrypto::digest sha-256 $bytes }
+    proc random {n} { tacky::crypto::random $n }
+    proc sha256 {bytes} { tacky::crypto::digest sha-256 $bytes }
     proc media_encrypt {plaintext} {
-        set key [tackycrypto::random 32]
-        set iv [tackycrypto::random 12]
-        dict create key $key iv $iv ct [tackycrypto::aead_seal $key $iv "" $plaintext]
+        set key [tacky::crypto::random 32]
+        set iv [tacky::crypto::random 12]
+        dict create key $key iv $iv ct [tacky::crypto::aead_seal $key $iv "" $plaintext]
     }
-    proc media_encrypt_with {key iv plaintext} { tackycrypto::aead_seal $key $iv "" $plaintext }
-    proc media_decrypt {key iv ciphertext} { tackycrypto::aead_open $key $iv "" $ciphertext }
+    proc media_encrypt_with {key iv plaintext} { tacky::crypto::aead_seal $key $iv "" $plaintext }
+    proc media_decrypt {key iv ciphertext} { tacky::crypto::aead_open $key $iv "" $ciphertext }
 }
 
 namespace eval ::taco::omemo {
@@ -289,7 +289,7 @@ namespace eval ::taco::omemo {
     # that it wants to see refused (EnsureAccount).
     proc drawDeviceId {} {
         while 1 {
-            binary scan [tackycrypto::random 4] Iu n
+            binary scan [tacky::crypto::random 4] Iu n
             set n [expr {$n & 0x7fffffff}]
             if {$n} { return $n }
         }
@@ -2537,7 +2537,7 @@ snit::type taco_omemo {
         set opts [list -identity [::taco::omemo::raw [dict get $bundle identity_key]] -signed_prekey $spk]
         set pks [dict get $bundle prekeys]
         if {[llength $pks]} {
-            binary scan [tackycrypto::random 4] Iu r
+            binary scan [tacky::crypto::random 4] Iu r
             set pk [lindex $pks [expr {$r % [llength $pks]}]]
             lappend opts -prekey [dict create id [dict get $pk id] key [::taco::omemo::raw [dict get $pk key]]]
         }
@@ -2684,7 +2684,7 @@ snit::type taco_omemo {
         set w [tacky::ratchet session encrypt_key [$self Session $jid $dev] $Keys ""]
         dict set Answered [list $jid $dev] 1
         $self Save [list session $jid $dev]
-        dict create profile legacy sender_device $Device iv [tackycrypto::random 12] payload "" \
+        dict create profile legacy sender_device $Device iv [tacky::crypto::random 12] payload "" \
             keys [list [dict create device $dev kex [dict get $w prekey] jid "" data [dict get $w bytes]]]
     }
 
@@ -3036,8 +3036,8 @@ snit::type taco_omemo {
     # key K iv V}: the node goes in the Jingle <security/>, K and V seal the
     # file (tacky::omemo::media_encrypt_with). Readiness is `encrypt`'s.
     method keyTransport {peerBare {keyLen 16}} {
-        set key [tackycrypto::random $keyLen]
-        set iv [tackycrypto::random 12]
+        set key [tacky::crypto::random $keyLen]
+        set iv [tacky::crypto::random 12]
         set r [$self EncryptWith [jid bare $peerBare] $key]
         return [dict create enc [::taco::omemo::encToNode [dict replace [dict get $r enc] iv $iv]] \
             key $key iv $iv]

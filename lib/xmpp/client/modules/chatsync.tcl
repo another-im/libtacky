@@ -1288,13 +1288,13 @@ proc ::taco::drafts::seal {context ts text recipients h {ns ""}} {
     variable NS_SEALED
     if {$ns eq ""} { set ns $NS_SEALED }
     set label [label $ns]
-    set key [tackycrypto::random 32]
-    set iv [tackycrypto::random 12]
-    set ct [tackycrypto::aead_seal $key $iv [aad $context $ts $ns] [encoding convertto utf-8 $text]]
+    set key [tacky::crypto::random 32]
+    set iv [tacky::crypto::random 12]
+    set ct [tacky::crypto::aead_seal $key $iv [aad $context $ts $ns] [encoding convertto utf-8 $text]]
     set wrapped {}
     foreach r $recipients {
         lassign $r dev pub
-        lappend wrapped [list $dev [tackycrypto::box_seal $label $pub $key]]
+        lappend wrapped [list $dev [tacky::crypto::box_seal $label $pub $key]]
     }
     set acc [$h account_jid]
     set dev [$h device_id]
@@ -1358,8 +1358,8 @@ proc ::taco::drafts::open {context ts draftNode dev priv} {
         set iv [binary decode base64 -strict [xsearch $payload -get @iv]]
         set ct [binary decode base64 -strict [xsearch $payload -get body]]
     }]} { error "not base64" }
-    if {[catch {tackycrypto::box_open [label $ns] $priv $wrapped} key]} { error "the key does not open" }
-    if {[catch {aad $context $ts $ns} ad] || [catch {tackycrypto::aead_open $key $iv $ad $ct} plain]} {
+    if {[catch {tacky::crypto::box_open [label $ns] $priv $wrapped} key]} { error "the key does not open" }
+    if {[catch {aad $context $ts $ns} ad] || [catch {tacky::crypto::aead_open $key $iv $ad $ct} plain]} {
         error "the draft does not open"
     }
     if {[catch {encoding convertfrom -profile strict utf-8 $plain} text]} {

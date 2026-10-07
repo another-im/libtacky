@@ -152,7 +152,7 @@ test draft-is-not-sealed-to-a-key-with-a-bad-signature \
         set other [::drafts_h::other $acc 777]
         # Signed over another key than the one published: the server's own,
         # say, slipped in under the device's signature.
-        lassign [tackycrypto::generate_keypair] -> planted
+        lassign [tacky::crypto::generate_keypair] -> planted
         set good [::drafts_h::keyItem $acc $other]
         ::drafts_srv put $acc $NS_KEYS 777 [j key -ns $NS_KEYS -device 777 {
             j pub -body [binary encode base64 $planted]

@@ -227,7 +227,7 @@ proc ::tacky::xmpp::component::adhoc::Destroy {H} {
 # -- helpers -----------------------------------------------------------------------
 
 proc ::tacky::xmpp::component::adhoc::NewSessionid {} {
-    return [binary encode hex [tackycrypto::random 16]]
+    return [binary encode hex [tacky::crypto::random 16]]
 }
 
 proc ::tacky::xmpp::component::adhoc::BadSessionid {} {

@@ -336,7 +336,7 @@ CMD is called once per stage, `{*}CMD H REQ -> STAGE`:
   when STAGE named real actions), one `<note type=..>` per STAGE note, and
   STAGE's form through `::tacky::forms::offer` (never `serialize`, the
   client's submit writer). The session id is 16 random bytes, hex
-  (`tackycrypto::random`), minted fresh for every reply that needs one.
+  (`tacky::crypto::random`), minted fresh for every reply that needs one.
   Validating a submitted form against `forms::validate` is CMD's own
   choice, not the module's: a command may accept a partial form on `prev`.
   A STAGE the wire cannot carry (an unknown status or action, a default it

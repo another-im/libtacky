@@ -1,23 +1,26 @@
 # tackycrypto
 
 The Tcl 9 binding of tacky-crypto (`tacky-crypto`): bytes-in,
-bytes-out crypto calls as the package `tackycrypto`, the name and the commands
-it had over LibreSSL's libcrypto until 2026-10-07. No handles, no state, no
+bytes-out crypto calls as the package `tacky::crypto`, commands
+`tacky::crypto::*`. Until 2026-10-07 it was the package `tackycrypto` with
+the commands `tackycrypto::*` and errorcodes `{ATCL tackycrypto ...}`, the
+name and the commands it had over LibreSSL's libcrypto; the calls are
+unchanged. No handles, no state, no
 JSON: a Tcl byte array is the whole marshalling layer.
 
 ```tcl
-package require tackycrypto
-lassign [tackycrypto::generate_keypair] priv pub          ;# X25519, 32 raw bytes each
-set env [tackycrypto::box_seal $label $pub $plain]        ;# an envelope, version 1
-set plain [tackycrypto::box_open $label $priv $env]
-set sealed [tackycrypto::aead_seal $key $iv $aad $plain]  ;# AES-GCM, tag appended
-set plain [tackycrypto::aead_open $key $iv $aad $sealed]
-set bytes [tackycrypto::random 32]
-set n [tackycrypto::hashcash_solve $prefix $suffix]       ;# XEP-0158 SHA-256 hashcash
-set d [tackycrypto::digest sha-256 $bytes]                ;# XEP-0300 functions
-set t [tackycrypto::hmac sha-256 $key $bytes]             ;# RFC 2104
-set k [tackycrypto::pbkdf2 sha-256 $password $salt 4096 32] ;# RFC 8018
-if {[tackycrypto::equal $t $expected]} { ... }            ;# constant time
+package require tacky::crypto
+lassign [tacky::crypto::generate_keypair] priv pub          ;# X25519, 32 raw bytes each
+set env [tacky::crypto::box_seal $label $pub $plain]        ;# an envelope, version 1
+set plain [tacky::crypto::box_open $label $priv $env]
+set sealed [tacky::crypto::aead_seal $key $iv $aad $plain]  ;# AES-GCM, tag appended
+set plain [tacky::crypto::aead_open $key $iv $aad $sealed]
+set bytes [tacky::crypto::random 32]
+set n [tacky::crypto::hashcash_solve $prefix $suffix]       ;# XEP-0158 SHA-256 hashcash
+set d [tacky::crypto::digest sha-256 $bytes]                ;# XEP-0300 functions
+set t [tacky::crypto::hmac sha-256 $key $bytes]             ;# RFC 2104
+set k [tacky::crypto::pbkdf2 sha-256 $password $salt 4096 32] ;# RFC 8018
+if {[tacky::crypto::equal $t $expected]} { ... }            ;# constant time
 ```
 
 - `generate_keypair` -- a fresh X25519 keypair; the private half is the raw
@@ -65,7 +68,7 @@ if {[tackycrypto::equal $t $expected]} { ... }            ;# constant time
   comparing a MAC, a SCRAM server signature or any other secret-derived
   value. Strings of different lengths are unequal.
 
-Errors raise with `-errorcode {TACKY tackycrypto <code> <NAME>}`, NAME one of
+Errors raise with `-errorcode {TACKY tacky::crypto <code> <NAME>}`, NAME one of
 `ARG` (1), `CRYPTO` (2), `NOTFOUND` (3). Every `CRYPTO` error leaves no bytes
 behind: nothing half-made is returned.
 

@@ -483,7 +483,7 @@ test push-targets-persist-across-clients-sharing-a-store \
 # An envelope sealed to the account's key as mod_apush seals it.
 proc sealed_summary {json {label apush-v2}} {
     set pub [binary decode base64 [c push encryption_public_key_base64]]
-    tackycrypto::box_seal $label $pub [encoding convertto utf-8 $json]
+    tacky::crypto::box_seal $label $pub [encoding convertto utf-8 $json]
 }
 
 test push-encryption-public-key-is-stable-across-calls \
@@ -544,7 +544,7 @@ test push-decrypt-envelope-refuses-another-label \
     -body {
         set rc [catch {c push decryptEnvelope [sealed_summary {{"v":2,"kind":"wake"}} anotherim-fpush-encrypted-v1]}]
         list $rc [lindex $::errorCode 1]
-    } -result {1 tackycrypto}
+    } -result {1 tacky::crypto}
 
 test push-decrypt-envelope-refuses-a-summary-that-is-no-json-object \
     {a plaintext that opens but is no JSON object with a kind is {TACKY push SUMMARY}} \
@@ -557,12 +557,12 @@ test push-decrypt-envelope-refuses-a-summary-that-is-no-json-object \
     } -result {{TACKY push SUMMARY} {TACKY push SUMMARY} {TACKY push SUMMARY}}
 
 test push-decrypt-envelope-propagates-tackycrypto-errors \
-    {a garbage envelope surfaces tackycrypto's own error, not a generic one} \
+    {a garbage envelope surfaces tacky::crypto's own error, not a generic one} \
     {*}$push_common \
     -body {
         set rc [catch {c push decryptEnvelope "not an envelope"} err]
         list $rc [lindex $::errorCode 1] [lindex $::errorCode 3]
-    } -result {1 tackycrypto ARG}
+    } -result {1 tacky::crypto ARG}
 
 test push-decrypt-envelope-answers-the-summary-on-the-wire \
     {decrypt_envelope answers the summary itself} \
@@ -573,7 +573,7 @@ test push-decrypt-envelope-answers-the-summary-on-the-wire \
     } -result {2 wake user@test.example.com}
 
 test push-decrypt-envelope-refuses-an-envelope-that-does-not-open \
-    {decrypt_envelope with a garbage envelope answers -onerror with tackycrypto's error} \
+    {decrypt_envelope with a garbage envelope answers -onerror with tacky::crypto's error} \
     {*}$push_common \
     -body {
         set ::err ""

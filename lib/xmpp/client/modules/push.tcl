@@ -91,7 +91,7 @@ if 0 {
             archive_id, media. An envelope that does not open is an error.
         $client push decryptEnvelope $envelope
             -> the same dict. Raises a Tcl error (-errorcode {TACKY
-            tackycrypto ARG|CRYPTO ...}) on a malformed or forged envelope,
+            tacky::crypto ARG|CRYPTO ...}) on a malformed or forged envelope,
             or one that is not a JSON object.
 
     The envelope is tackycrypto's box under the label "apush-v2":
@@ -100,7 +100,7 @@ if 0 {
     apushEncryptionPublicKey.
 }
 
-package require tackycrypto
+package require tacky::crypto
 package require json
 
 snit::type taco_push {
@@ -265,13 +265,13 @@ snit::type taco_push {
     }
 
     # Opens one apushEncrypted envelope: the summary as a dict. A Tcl error
-    # (-errorcode {TACKY tackycrypto ...}) when it does not open, unchanged
+    # (-errorcode {TACKY tacky::crypto ...}) when it does not open, unchanged
     # from tackycrypto's; one whose plaintext is not a JSON object is
     # {TACKY push SUMMARY}.
     method decryptEnvelope {envelope} {
         $self EnsureEncryptionKeypair
         set text [encoding convertfrom utf-8 \
-            [tackycrypto::box_open $ENVELOPE_LABEL $EncPriv $envelope]]
+            [tacky::crypto::box_open $ENVELOPE_LABEL $EncPriv $envelope]]
         if {[catch {json::json2dict $text} summary] || [catch {dict size $summary}]
                 || ![dict exists $summary kind]} {
             return -code error -errorcode {TACKY push SUMMARY} \

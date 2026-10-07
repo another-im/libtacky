@@ -16,7 +16,7 @@
 
 package require tacky::xmpp::session
 package require tacky::xmpp
-package require tackycrypto
+package require tacky::crypto
 
 namespace eval ::tacky::xmpp::component {
     variable N 0
@@ -264,7 +264,7 @@ proc ::tacky::xmpp::component::api::Request {H node args} {
     if {![jid valid $to] || [catch {jid compared $to} want]} { Arg "request: `to` is not a JID: \"$to\"" }
     set id [component::Attr $node id]
     if {$id eq ""} {
-        set id [binary encode hex [tackycrypto::random 16]]
+        set id [binary encode hex [tacky::crypto::random 16]]
         dict set node attrs id $id
     }
     if {[dict exists [Get $H pending] $id]} { Arg "request: id \"$id\" is already pending" }

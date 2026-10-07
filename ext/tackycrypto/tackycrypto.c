@@ -1,15 +1,16 @@
 /*
  * tackycrypto.c - the Tcl 9 binding of tacky-crypto (tacky-crypto,
  * include/tacky_crypto.h): bytes-in, bytes-out crypto calls as the package
- * `tackycrypto`, under the name and with the commands tackycrypto.c had over
- * LibreSSL's libcrypto until 2026-10-07, word for word.
+ * `tacky::crypto`, the calls tackycrypto.c had over LibreSSL's libcrypto,
+ * word for word; until 2026-10-07 the package `tackycrypto`, its commands
+ * ::tackycrypto::* and its errorcode {ATCL tackycrypto ...}.
  *
- *   tackycrypto::generate_keypair            -> {privKeyBytes pubKeyBytes}
+ *   tacky::crypto::generate_keypair            -> {privKeyBytes pubKeyBytes}
  *       A fresh X25519 keypair, 32 raw bytes each. The private half is the
  *       raw scalar (clamped at use, not here), so a key stored by an earlier
  *       implementation of the same call loads unchanged.
- *   tackycrypto::box_seal LABEL PUB PLAIN     -> envelopeBytes
- *   tackycrypto::box_open LABEL PRIV ENVELOPE -> plaintextBytes
+ *   tacky::crypto::box_seal LABEL PUB PLAIN     -> envelopeBytes
+ *   tacky::crypto::box_open LABEL PRIV ENVELOPE -> plaintextBytes
  *       An envelope sealed to an X25519 public key, version 1:
  *
  *         version(1) || ephemeral X25519 public key(32) || nonce(12)
@@ -21,8 +22,8 @@
  *       AES-256-GCM with LABEL as the AAD too, so one purpose's envelope
  *       never opens as another's (a push summary's is "apush-v2").
  *       box_seal draws a fresh ephemeral key and nonce.
- *   tackycrypto::aead_seal KEY IV AAD PLAIN   -> ciphertext || tag(16)
- *   tackycrypto::aead_open KEY IV AAD SEALED  -> plaintextBytes
+ *   tacky::crypto::aead_seal KEY IV AAD PLAIN   -> ciphertext || tag(16)
+ *   tacky::crypto::aead_open KEY IV AAD SEALED  -> plaintextBytes
  *       AES-GCM, AES-128 or AES-256 by KEY's length (16 or 32 bytes), under
  *       a 12-byte IV or the 16-byte one older OMEMO clients and XEP-0454
  *       files carry; the tag after the ciphertext; AAD may be empty.
@@ -30,16 +31,16 @@
  *       key is the caller's duty (GCM under a repeated IV gives the key's
  *       authentication away), so a caller draws a fresh one with `random`
  *       for each seal, or a fresh key.
- *   tackycrypto::random N                     -> N random bytes (1 to 65536)
- *   tackycrypto::hashcash_solve PREFIX SUFFIX ?START? ?MAX? -> counter
+ *   tacky::crypto::random N                     -> N random bytes (1 to 65536)
+ *   tacky::crypto::hashcash_solve PREFIX SUFFIX ?START? ?MAX? -> counter
  *       XEP-0158's SHA-256 hashcash (mod_register_pow): the first counter
  *       from START (0) within MAX tries (1000000) whose lowercase hex
  *       SHA-256 of <PREFIX><counter> (the counter in decimal) ends with
  *       SUFFIX (1 to 64 hex digits). Out of tries is an error with the name
  *       NOTFOUND, so a caller can go on from START+MAX and keep its event
  *       loop turning between slices.
- *   tackycrypto::digest ALGO BYTES            -> digestBytes
- *   tackycrypto::digest_file ALGO PATH        -> digestBytes
+ *   tacky::crypto::digest ALGO BYTES            -> digestBytes
+ *   tacky::crypto::digest_file ALGO PATH        -> digestBytes
  *       The same over a file's bytes, read in 64 KiB pieces, so a large
  *       file is never held in memory whole.
  *       A hash function by its text name: XEP-0300's sha-256, sha-512,
@@ -48,24 +49,23 @@
  *       need.
  *       Another name is an ARG error, so a caller can ask `digest` itself
  *       which names this build knows.
- *   tackycrypto::hmac ALGO KEY BYTES          -> tagBytes
+ *   tacky::crypto::hmac ALGO KEY BYTES          -> tagBytes
  *       HMAC (RFC 2104) under a KEY of any length, ALGO one of digest's
  *       names (sha-1 among them).
- *   tackycrypto::pbkdf2 ALGO PASSWORD SALT ROUNDS LENGTH -> keyBytes
+ *   tacky::crypto::pbkdf2 ALGO PASSWORD SALT ROUNDS LENGTH -> keyBytes
  *       PBKDF2-HMAC (RFC 8018), ALGO as for hmac, ROUNDS 1 to 4294967295,
  *       LENGTH 1 to 65536 bytes out. PASSWORD and SALT are bytes: a caller
  *       encodes a password (to UTF-8, after SASLprep for SCRAM) first.
- *   tackycrypto::equal A B                    -> 1 or 0
+ *   tacky::crypto::equal A B                    -> 1 or 0
  *       Whether two byte strings are equal, in time that depends on their
  *       lengths alone: for comparing a MAC or a server signature.
  *
  * No handle, no state, no JSON: the Tcl byte array is the whole marshalling
- * layer. Errors raise with -errorcode {TACKY tackycrypto <code> <NAME>}, NAME
+ * layer. Errors raise with -errorcode {TACKY tacky::crypto <code> <NAME>}, NAME
  * one of ARG, CRYPTO, NOTFOUND. An AEAD failure never says which check
  * failed.
  *
- * The package keeps the name tackycrypto: lib/ requires it, and its errorcode
- * is part of what push.tcl reports. Built with -DUSE_TCL_STUBS against the
+ * Its errorcode is part of what push.tcl reports. Built with -DUSE_TCL_STUBS against the
  * Tcl 9 stub library and libtacky_crypto.a (deps.mk); an embedder that links
  * it statically compiles it without the define and registers
  * Tackycrypto_Init.
@@ -77,7 +77,7 @@
 #include "../common.h"
 #include "tacky_crypto.h"
 
-#define PKG "tackycrypto"
+#define PKG "tacky::crypto"
 #define PKG_VERSION "0.2"
 
 #define TACKYCRYPTO_E_ARG      1
@@ -549,17 +549,17 @@ TACKYCRYPTO_EXPORT int
 Tackycrypto_Init(Tcl_Interp *interp)
 {
     TACKY_INIT_STUBS(interp, "9.0");
-    Tcl_CreateObjCommand2(interp, "::tackycrypto::generate_keypair", GenerateKeypairCmd, NULL, NULL);
-    Tcl_CreateObjCommand2(interp, "::tackycrypto::box_seal", BoxSealCmd, NULL, NULL);
-    Tcl_CreateObjCommand2(interp, "::tackycrypto::box_open", BoxOpenCmd, NULL, NULL);
-    Tcl_CreateObjCommand2(interp, "::tackycrypto::aead_seal", AeadCmd, (void *) 1, NULL);
-    Tcl_CreateObjCommand2(interp, "::tackycrypto::aead_open", AeadCmd, NULL, NULL);
-    Tcl_CreateObjCommand2(interp, "::tackycrypto::random", RandomCmd, NULL, NULL);
-    Tcl_CreateObjCommand2(interp, "::tackycrypto::hashcash_solve", HashcashSolveCmd, NULL, NULL);
-    Tcl_CreateObjCommand2(interp, "::tackycrypto::digest", DigestCmd, NULL, NULL);
-    Tcl_CreateObjCommand2(interp, "::tackycrypto::digest_file", DigestFileCmd, NULL, NULL);
-    Tcl_CreateObjCommand2(interp, "::tackycrypto::hmac", HmacCmd, NULL, NULL);
-    Tcl_CreateObjCommand2(interp, "::tackycrypto::pbkdf2", Pbkdf2Cmd, NULL, NULL);
-    Tcl_CreateObjCommand2(interp, "::tackycrypto::equal", EqualCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::crypto::generate_keypair", GenerateKeypairCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::crypto::box_seal", BoxSealCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::crypto::box_open", BoxOpenCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::crypto::aead_seal", AeadCmd, (void *) 1, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::crypto::aead_open", AeadCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::crypto::random", RandomCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::crypto::hashcash_solve", HashcashSolveCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::crypto::digest", DigestCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::crypto::digest_file", DigestFileCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::crypto::hmac", HmacCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::crypto::pbkdf2", Pbkdf2Cmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::crypto::equal", EqualCmd, NULL, NULL);
     return Tcl_PkgProvide(interp, PKG, PKG_VERSION);
 }

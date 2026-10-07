@@ -225,7 +225,7 @@ snit::type taco_tags {
     # An id no tag has: `t` and 8 hex digits of randomness.
     method NewId {} {
         while 1 {
-            set id t[binary encode hex [tackycrypto::random 4]]
+            set id t[binary encode hex [tacky::crypto::random 4]]
             if {[$self Find $id] eq ""} { return $id }
         }
     }

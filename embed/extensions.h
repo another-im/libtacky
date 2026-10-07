@@ -14,7 +14,7 @@
  *                    XML) and tacky::core::tls (TLS as a stacked channel,
  *                    for lib/https) (ext/tackycore)
  *   X(Tackyomemo)    the OMEMO ratchet's commands over tacky-omemo (ext/tackyomemo)
- *   X(Tackycrypto)     the tackycrypto package, hashes and ciphers over
+ *   X(Tackycrypto)     the tacky::crypto package, hashes and ciphers over
  *                    tacky-crypto (ext/tackycrypto)
  *   X(Tackymedia)    tackymedia::rtc, the media binding with no
  *                    implementation linked in, which opens

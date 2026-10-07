@@ -354,9 +354,9 @@ snit::type taco_register {
 # Contains all the XMPP protocol logic for XEP-0077 in-band registration.
 
 package require sha256
-# The native hashcash (tackycrypto::hashcash_solve, the tackycrypto extension) when the
+# The native hashcash (tacky::crypto::hashcash_solve, the tackycrypto extension) when the
 # extension is there; pure Tcl otherwise.
-catch {package require tackycrypto}
+catch {package require tacky::crypto}
 
 snit::type taco_register_session {
     component conn -public conn
@@ -558,8 +558,8 @@ snit::type taco_register_session {
             return
         }
         set found ""
-        if {[info commands ::tackycrypto::hashcash_solve] ne ""} {
-            set rc [catch {::tackycrypto::hashcash_solve $PowPrefix $PowLabel $PowCounter 200000} counter]
+        if {[info commands ::tacky::crypto::hashcash_solve] ne ""} {
+            set rc [catch {::tacky::crypto::hashcash_solve $PowPrefix $PowLabel $PowCounter 200000} counter]
             if {$rc == 0} {
                 set found "$PowPrefix$counter"
             } elseif {[lindex $::errorCode 3] eq "NOTFOUND"} {

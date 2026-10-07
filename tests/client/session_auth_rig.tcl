@@ -41,7 +41,7 @@
 package require tacky::xmpp::client
 package require tacky::mockstream
 package require tacky::fakepeer
-package require tackycrypto
+package require tacky::crypto
 
 namespace eval arig {
     variable S ""
@@ -253,7 +253,7 @@ proc arig::bound_success {} {
 
 # HMAC-SHA-256(token, ROLE || cb), as the HT mechanisms compute it.
 proc arig::ht {token role {cb ""}} {
-    return [tackycrypto::hmac sha-256 [encoding convertto utf-8 $token] $role$cb]
+    return [tacky::crypto::hmac sha-256 [encoding convertto utf-8 $token] $role$cb]
 }
 
 # A token login's <success/>, carrying the right responder proof.

@@ -8,7 +8,7 @@
 # and committed there in one transaction. One pair per purpose: push.tcl keeps
 # the push envelope key under push/encryption_*, chatsync.tcl the drafts key
 # under chatsync/drafts_*, and neither ever reads the other's.
-package require tackycrypto
+package require tacky::crypto
 
 namespace eval ::taco::keypair {}
 
@@ -18,7 +18,7 @@ proc ::taco::keypair::ensure {client module privKey pubKey} {
     set priv [$store module_get $acc $module $privKey]
     set pub [$store module_get $acc $module $pubKey]
     if {$priv ne "" && $pub ne ""} { return [list $priv $pub] }
-    lassign [tackycrypto::generate_keypair] priv pub
+    lassign [tacky::crypto::generate_keypair] priv pub
     $store commit [list \
         [::tacky::storage::op_module_put $acc $module $privKey $priv] \
         [::tacky::storage::op_module_put $acc $module $pubKey $pub]]

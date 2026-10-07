@@ -1,7 +1,7 @@
 package require sha1
-# XEP-0300's other hash functions (tackycrypto::digest); a build without the
+# XEP-0300's other hash functions (tacky::crypto::digest); a build without the
 # extension computes sha-256 alone, through ::tacky::omemo::sha256.
-catch {package require tackycrypto}
+catch {package require tacky::crypto}
 
 # File transfers (XEP-0363 upload + download). Every transfer has an id and
 # reports progress/completion through one event, both directions:
@@ -2469,12 +2469,12 @@ proc sha256_file_b64 {path} {
 }
 
 # The raw digest of the file at $path under $algo, read in pieces where the
-# extension can (tackycrypto::digest_file), so a large file is never held in
+# extension can (tacky::crypto::digest_file), so a large file is never held in
 # memory whole; read whole otherwise.
 proc hash_file_digest {algo path} {
-    if {[llength [info commands ::tackycrypto::digest_file]]} {
+    if {[llength [info commands ::tacky::crypto::digest_file]]} {
         if {$algo ni [hash_algos]} { error "unsupported hash function $algo" }
-        return [::tackycrypto::digest_file $algo $path]
+        return [::tacky::crypto::digest_file $algo $path]
     }
     return [hash_digest $algo [read_file $path]]
 }
@@ -2482,12 +2482,12 @@ proc hash_file_digest {algo path} {
 # --- XEP-0300 hashes -------------------------------------------------------
 #
 # The functions this build computes, by their text names: the MUST and
-# SHOULD ones of XEP-0300 §4 that libcrypto has (tackycrypto::digest), sha-256
+# SHOULD ones of XEP-0300 §4 that libcrypto has (tacky::crypto::digest), sha-256
 # first, the one every peer speaks and the one we send. BLAKE2b, the other
 # MUST, is not in LibreSSL. A peer's hash in any other function is one we
 # cannot check, never one we trust.
 proc hash_algos {} {
-    if {[llength [info commands ::tackycrypto::digest]]} {
+    if {[llength [info commands ::tacky::crypto::digest]]} {
         return {sha-256 sha-512 sha3-256 sha3-512}
     }
     return {sha-256}
@@ -2497,8 +2497,8 @@ proc hash_algos {} {
 # hash_algos.
 proc hash_digest {algo bytes} {
     if {$algo ni [hash_algos]} { error "unsupported hash function $algo" }
-    if {[llength [info commands ::tackycrypto::digest]]} {
-        return [::tackycrypto::digest $algo $bytes]
+    if {[llength [info commands ::tacky::crypto::digest]]} {
+        return [::tacky::crypto::digest $algo $bytes]
     }
     return [::tacky::omemo::sha256 $bytes]
 }

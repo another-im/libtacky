@@ -9,7 +9,7 @@
 # and the `=`/`,` escapes in `n=` (auth.rs a_scram_username_with_...).
 package require tcltest
 namespace import ::tcltest::*
-package require tackycrypto
+package require tacky::crypto
 
 if {[info commands ::tacky::xmpp::session::scram::ClientFinal] eq ""} {
     source [file join [file dirname [file normalize [info script]]] .. .. lib xmpp session scram.tcl]
@@ -155,9 +155,9 @@ test scram-keys-handed-back-and-taken-in {ClientFinal hands back {ClientKey Serv
         lassign [ClientFinal sha-256 pw "n,,n=u,r=abcd" $sf "" $keys] b sb keys2
         set second [expr {[clock microseconds] - $t0}]
         lassign [ClientFinal sha-256 pencil "n,,n=user,r=$nonce256" $first256 ""] - - k7677
-        set salted [tackycrypto::pbkdf2 sha-256 pencil [binary decode base64 W22ZaJ0SNY7soEsUEjb6gQ==] 4096 32]
+        set salted [tacky::crypto::pbkdf2 sha-256 pencil [binary decode base64 W22ZaJ0SNY7soEsUEjb6gQ==] 4096 32]
         list [expr {$a eq $b && $sa eq $sb && $keys eq $keys2}] [expr {$second * 5 < $first}] \
-            [expr {$k7677 eq [list [tackycrypto::hmac sha-256 $salted "Client Key"] [tackycrypto::hmac sha-256 $salted "Server Key"]]}] \
+            [expr {$k7677 eq [list [tacky::crypto::hmac sha-256 $salted "Client Key"] [tacky::crypto::hmac sha-256 $salted "Server Key"]]}] \
             [Salt "r=x,s=c2FsdA==,i=1"] [Salt "r=x,i=1"] [Salt "r=x,s=***,i=1"]
     }
 } -result {1 1 1 salt {} {}}
@@ -192,7 +192,7 @@ test scram-errors-carry-no-secret {no error a server can provoke repeats the pas
 
 test scram-non-ascii-password-is-utf-8 {a password above ASCII is its UTF-8 bytes, as the Rust session's sasl crate took it (no SASLprep)} -body {
     namespace eval ::scramtest {
-        set want [tackycrypto::pbkdf2 sha-256 [encoding convertto utf-8 "pässwörd"] salt 1 32]
+        set want [tacky::crypto::pbkdf2 sha-256 [encoding convertto utf-8 "pässwörd"] salt 1 32]
         expr {[Salted sha-256 "pässwörd" salt 1] eq $want}
     }
 } -result 1

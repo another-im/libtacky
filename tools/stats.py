@@ -253,7 +253,7 @@ COMPONENTS = [
      ('lib/xmpp/', 'tests/driver/')),
     # Before the `ext/` catch-all below: the first matching prefix wins.
     ('`ext/tackycrypto`, `tacky-crypto`', 'C, Rust',
-     "the crypto the store and the `tackycrypto` package run on: SHA-1/2/3, HMAC, HKDF, PBKDF2, "
+     "the crypto the store and the `tacky::crypto` package run on: SHA-1/2/3, HMAC, HKDF, PBKDF2, "
      "AES (CBC, CTR, GCM) and X25519 over the RustCrypto crates with a C ABI, and the Tcl binding "
      "(the push envelope, boxes, AEAD, hashcash, digests, HMAC, PBKDF2); the SQLCipher provider "
      "(`sqlcipher/sqlcipher_tacky.c`) counts here too, by path",

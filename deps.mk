@@ -24,7 +24,7 @@
 #
 # Two crypto libraries while the one replaces the other (the user's plan of
 # 2026-10-07: LibreSSL leaves the tree). tacky-crypto (
-# Rust over the RustCrypto crates, a C ABI) is what the tackycrypto package
+# Rust over the RustCrypto crates, a C ABI) is what the tacky::crypto package
 # (ext/tackycrypto), the sqlite3 package's SQLCipher
 # (tacky-crypto/sqlcipher/sqlcipher_tacky.c) and the OMEMO ratchet (tacky-omemo)
 # run on since then. LibreSSL, built here for every build alike since no
@@ -309,7 +309,7 @@ rust:
 	$(CARGO) build $(TACKY_CORE_CARGO)
 
 ## tacky-crypto: the crypto crate's static library, release -> $(TACKY_CRYPTO_A)
-##   What the tackycrypto package and SQLCipher's provider link. The OMEMO
+##   What the tacky::crypto package and SQLCipher's provider link. The OMEMO
 ##   ratchet takes the same crate by path and builds it into its own archive
 ##   (TACKY_OMEMO_A below), so it does not depend on this one.
 tacky-crypto: $(TACKY_CRYPTO_A)
@@ -454,7 +454,7 @@ doc: check-headers
 #                     tackycore (the package tacky::core),
 #                     tackykeyring -- over the FFI, and tackyomemo over the
 #                     ratchet's, on the shared header layer in ext/common.h;
-#   ext/tackycrypto   the `tackycrypto` package over tacky-crypto;
+#   ext/tackycrypto   the `tacky::crypto` package over tacky-crypto;
 #   ext/sqlite3       the `sqlite3` Tcl package itself: SQLCipher's
 #                     amalgamation and tclsqlite.c from the pinned tarball,
 #                     with our tacky-crypto provider (LOCALSTORE.md §2);
@@ -641,7 +641,7 @@ $(EXT_DIR)/tackycore/tackycore.so: $(TACKYCORE_SRCS) $(EXT_SRC)/tackycore/tackyc
 	printf 'package ifneeded tacky::core 0.1 [list load [file join $$dir tackycore[info sharedlibextension]] Tackycore]\n' \
 	    > $(EXT_DIR)/tackycore/pkgIndex.tcl
 
-## tackycrypto: the `tackycrypto` Tcl 9 package over tacky-crypto -> _build/ext/tackycrypto/
+## tackycrypto: the `tacky::crypto` Tcl 9 package over tacky-crypto -> _build/ext/tackycrypto/
 ##   ext/tackycrypto/tackycrypto.c: the push envelope's X25519/HKDF-SHA256/
 ##   AES-256-GCM, the boxes, AEAD, random bytes, XEP-0158's hashcash, digests,
 ##   HMAC, PBKDF2 and a constant-time comparison, bytes in and bytes out, with
@@ -658,7 +658,7 @@ TACKYCRYPTO_OBJ := $(EXT_DIR)/tackycrypto/tackycrypto.o
 # $(1) the .so, $(2) what it links besides the object and tacky-crypto.
 tackycrypto-link = $(CC) $(TCLEXT_CFLAGS) -shared -o $(1) $(TACKYCRYPTO_OBJ) $(2) \
     $(TACKY_CRYPTO_LIBS) $(TCL9_STUB) -Wl,--exclude-libs,ALL && \
-    printf 'package ifneeded tackycrypto 0.2 [list load [file join $$dir tackycrypto[info sharedlibextension]] Tackycrypto]\n' \
+    printf 'package ifneeded tacky::crypto 0.2 [list load [file join $$dir tackycrypto[info sharedlibextension]] Tackycrypto]\n' \
         > $(dir $(1))pkgIndex.tcl
 
 $(TACKYCRYPTO_OBJ): $(EXT_SRC)/tackycrypto/tackycrypto.c $(TACKY_CRYPTO_DIR)/include/tacky_crypto.h $(EXT_COMMON_H)
@@ -825,7 +825,7 @@ endef
 test-tackyomemo: tackyomemo $(FAULT_SHIM)
 	$(call tackyomemo-suite,$(abspath $(EXT_DIR)/tackyomemo))
 
-## test-tackycrypto: the tackycrypto package (ext/tackycrypto/tests): keypair
+## test-tackycrypto: the tacky::crypto package (ext/tackycrypto/tests): keypair
 ##   shape, a fixed real-envelope vector decrypts, and the failure paths
 ##   (short/wrong-version envelope, wrong key, tampered ciphertext/tag) all
 ##   fail closed with the right -errorcode; the hashcash against tcllib's
@@ -833,7 +833,7 @@ test-tackyomemo: tackyomemo $(FAULT_SHIM)
 ##   tacky-crypto failing (no entropy, a key derivation, GCM, a digest, HMAC,
 ##   PBKDF2) under the fault link: the same object with tests/crypto_faults.c
 ##   and the calls it wraps, in TACKYCRYPTO_FAULTS, which no auto_path
-##   reaches (its index provides tackycrypto too).
+##   reaches (its index provides tacky::crypto too).
 TACKYCRYPTO_FAULTS ?= $(TACKY_DIR)/_build/fault/tackycrypto
 TACKYCRYPTO_FAULT_WRAP := $(foreach f,random hkdf_sha256 aes_gcm_seal aes_gcm_open digest hmac pbkdf2,-Wl,--wrap=tacky_crypto_$(f))
 test-tackycrypto: tackycrypto
