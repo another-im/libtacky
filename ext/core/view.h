@@ -24,14 +24,19 @@ Tcl_Obj *view_node(const tacky_xml_node_t *n);
  * namespace. TCL_ERROR with the interp's result set: a node without a tag,
  * attrs that are not a dict, children that are not a list, a tree deeper
  * than VIEW_MAX_DEPTH (the C stack's guard; the core's caps are lower), or
- * one of more than VIEW_MAX_NODES elements, counted before anything is
- * allocated ("stanza tree too large": a tree of shared values, small in
- * memory, could otherwise take for ever to walk). Both guards sit above the
- * core's own caps (100 levels, 65,536 elements), so every tree the core
- * could judge still reaches it and is refused there as ARG; these are Tcl's
- * errors, with no TACKY errorcode, as they always were. */
+ * one of more than VIEW_MAX_NODES elements or VIEW_MAX_ATTRS attributes in
+ * all, counted before anything is allocated ("stanza tree too large": a
+ * tree of shared values, small in memory, could otherwise take for ever to
+ * walk, or ask for gigabytes -- one dict of a thousand attributes shared by
+ * every node). The depth and node guards sit above the core's own caps
+ * (100 levels, 65,536 elements), so every tree the core could judge still
+ * reaches it and is refused there as ARG; the core has no total for
+ * attributes, and 32 an element on average across its element cap is
+ * past any stanza. These are Tcl's errors, with no TACKY errorcode, as
+ * they always were. */
 #define VIEW_MAX_DEPTH 200
 #define VIEW_MAX_NODES (4 * 65536)
+#define VIEW_MAX_ATTRS (8 * VIEW_MAX_NODES)
 typedef struct {
     tacky_xml_node_t *root;     /* one Tcl_Alloc'd block: nodes, attrs, pins */
     Tcl_Obj **pins;             /* the values the strings are taken from, held */

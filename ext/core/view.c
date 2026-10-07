@@ -157,6 +157,12 @@ count(walk *w, Tcl_Obj *node, int depth)
     if (attrs != NULL) {
         if (Tcl_DictObjSize(w->interp, attrs, &n) != TCL_OK) return TCL_ERROR;
         w->na += (size_t) n;
+        /* The same for attributes: one shared dict of many, under every
+         * node, would otherwise size the block in gigabytes. */
+        if (w->na > VIEW_MAX_ATTRS) {
+            Tcl_SetObjResult(w->interp, Tcl_NewStringObj("stanza tree too large", -1));
+            return TCL_ERROR;
+        }
     }
     if (get(w, node, w->k.children, &children) != TCL_OK) return TCL_ERROR;
     if (children != NULL) {
