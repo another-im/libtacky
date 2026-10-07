@@ -996,6 +996,12 @@ endef
 # own tacky_media_* functions stay inside it rather than binding to the
 # libtackymedia the binding loaded first.
 TACKY_MEDIA_TESTNULL := $(TACKY_MEDIA_BUILD)/testnull/libtackymedia_testnull.so
+# And the same implementation with no poll descriptor
+# (ext/media/tests/nofd.c, its one tacky_media_poll_fd answering -1, the
+# rest found in testnull through its DT_NEEDED, kept with --no-as-needed
+# though no symbol of it is used), which the binding polls
+# from its timer.
+TACKY_MEDIA_TESTNULL_NOFD := $(TACKY_MEDIA_BUILD)/testnull/libtackymedia_nofd.so
 tacky-media-testnull: tacky-media
 	mkdir -p $(dir $(TACKY_MEDIA_TESTNULL))
 	$(CC) -std=gnu11 -O2 -fPIC -fvisibility=hidden -shared -DTACKY_MEDIA_BUILDING \
@@ -1006,6 +1012,8 @@ tacky-media-testnull: tacky-media
 	    $(TACKY_MEDIA_RTCMV_TREE)/librtcmv.a $(TACKY_MEDIA_RTCMV_TREE)/vendor/lib/libvpx.a \
 	    -L$(TACKY_MEDIA_PREFIX)/lib -ldatachannel -lpthread -ldl -lm \
 	    -Wl,-Bsymbolic -Wl,--exclude-libs,ALL '-Wl,-rpath,$(TACKY_MEDIA_PREFIX)/lib'
+	$(CC) -std=gnu11 -O2 -fPIC -fvisibility=hidden -shared -I$(TACKY_MEDIA_DIR)/include \
+	    -o $(TACKY_MEDIA_TESTNULL_NOFD) $(TACKYMEDIA_SRC)/tests/nofd.c -Wl,--no-as-needed $(TACKY_MEDIA_TESTNULL)
 
 ## webrtc: MEDIA_BACKEND=webrtc's `media`: tacky-media's webrtc lane
 ##   (its webrtc.mk: the pinned libwebrtc prebuilt, Chromium's clang and the
@@ -1107,6 +1115,7 @@ XVFB_RUN := $(shell command -v xvfb-run 2>/dev/null)
 test-media: tacky-media tacky-media-testnull
 	$(TACKY_MEDIA_MAKE) test
 	RTCMV_CAMERA=test TACKYMEDIA_TESTNULL=$(TACKY_MEDIA_TESTNULL) \
+	    TACKYMEDIA_NOFD=$(TACKY_MEDIA_TESTNULL_NOFD) \
 	    $(TCLSH9) $(TACKYMEDIA_SRC)/tests/test_media.tcl $(TACKYMEDIA_DIR)
 	$(if $(and $(TACKYMEDIA_VIEW),$(XVFB_RUN)),RTCMV_CAMERA=test $(XVFB_RUN) -a wish9.0 \
 	    $(TACKYMEDIA_SRC)/tests/test_view.tcl $(TACKYMEDIA_DIR),\

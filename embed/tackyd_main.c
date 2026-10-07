@@ -9,8 +9,8 @@
  *
  * The interpreter is the one libtacky.a carries: the static Tcl, every
  * extension of embed/extensions.h initialised in it (each provides its
- * package), and the script tree mounted from .rodata at //zipfs:/app, whose
- * init.tcl puts //zipfs:/app/lib (tcllib's modules and the tacky:: tree)
+ * package), and the script tree mounted from .rodata at //zipfs:/libtacky, whose
+ * init.tcl puts //zipfs:/libtacky/lib (tcllib's modules and the tacky:: tree)
  * on auto_path and nothing outside zipfs. A program is made by appending a
  * zip of its scripts with a main.tcl at the top to a copy of this file
  * (`zipfs mkzip PROGRAM.zip DIR DIR`, run by tackyd itself, then `cat tackyd
@@ -42,10 +42,10 @@ AppInit(Tcl_Interp *interp)
 {
     if (TclZipfs_MountBuffer(interp, _binary_scripts_zip_start,
                              (size_t) (_binary_scripts_zip_end - _binary_scripts_zip_start),
-                             "//zipfs:/app", 0) != TCL_OK) {
+                             "//zipfs:/libtacky", 0) != TCL_OK) {
         return TCL_ERROR;
     }
-    Tcl_SetVar2(interp, "tcl_library", NULL, "//zipfs:/app/tcl_library", TCL_GLOBAL_ONLY);
+    Tcl_SetVar2(interp, "tcl_library", NULL, "//zipfs:/libtacky/tcl_library", TCL_GLOBAL_ONLY);
     if (Tcl_Init(interp) != TCL_OK) return TCL_ERROR;
 #define INIT(name) if (name##_Init(interp) != TCL_OK) return TCL_ERROR;
     TACKY_EXTENSIONS(INIT)

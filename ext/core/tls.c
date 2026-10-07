@@ -51,6 +51,13 @@
  * error or the end to report), writable when a write would be taken.
  * Plaintext rustls already holds raises no event below, so a zero-length
  * timer announces it, as zlib's transform does for its buffered output.
+ * An event from below that arrives while this layer is inside its own raw
+ * read or write (a TCP socket notifies from there when an async connect
+ * ends) is not passed up then: the script's handlers would run nested in
+ * that call, and a close among them would free the layer under it. It is
+ * recorded and handled by the same timer, from the event loop. The timer
+ * belongs to the thread that armed it, so a channel moved to another
+ * thread (thread::transfer) takes it along (TlsThreadAction).
  *
  * Errors. A TLS failure (a certificate that does not verify, a bad record,
  * an alert, a truncated stream) is a channel error whose message names the
@@ -63,7 +70,12 @@
  * Close. A full close queues close_notify and writes it below behind any
  * ciphertext still held here, waiting for the socket at most CLOSE_FLUSH_MS
  * (a non-blocking write is done once rustls has its plaintext, so a close
- * right after one must still send it), then the whole stack closes.
+ * right after one must still send it), then the whole stack closes. The
+ * bound holds on a blocking stack too: the channel below is made
+ * non-blocking for that wait (its driver's own mode, restored after), so
+ * a peer that stopped reading cannot hold a blocking write past it. A
+ * channel still open at exit is closed the same way, each with its bound,
+ * as Tcl itself flushes a channel at exit in blocking mode.
  * Half-closes are refused (EINVAL), as `zlib push` refuses them.
  *
  * Its own extension until 2026-10-07, then the package `tackytls` beside
@@ -112,6 +124,8 @@ typedef struct {
     size_t out_off, out_len, out_cap;
     size_t hs_plain;           /* plaintext written while handshaking */
     int busy;                  /* inside a raw read or write below */
+    int pending_below;         /* events from below while busy, for the timer */
+    int rehome;                /* the timer was armed when the thread let go */
     int close_wait_ms;         /* the close's bound (-close-wait-ms) */
     Tcl_TimerToken timer;
 } tls_chan;
@@ -277,7 +291,13 @@ read_below(tls_chan *c, int *err)
         if (!Tcl_Eof(c->parent)) return 0;
         c->below_eof = 1;
         if (tacky_tls_eof(c->tls) != TACKY_TLS_OK) {
-            set_failed(c);
+            /* Named as this branch's, apart from a truncation the next read
+             * would report. */
+            Tcl_Obj *m = Tcl_ObjPrintf("tls: the end of the stream was refused: %s",
+                                       tacky_tls_last_error());
+            Tcl_IncrRefCount(m);
+            set_failed_msg(c, Tcl_GetString(m));
+            Tcl_DecrRefCount(m);
             *err = EIO;
             return -1;
         }
@@ -334,12 +354,34 @@ timer_kill(tls_chan *c)
     }
 }
 
+/* Whether a read above has something to say without the channel below:
+ * plaintext rustls holds, a failure, or the end. */
+static int
+readable_held(const tls_chan *c)
+{
+    int st = tacky_tls_state(c->tls);
+    if (st < 0) st = 0;
+    return (c->upmask & TCL_READABLE)
+        && ((st & (TACKY_TLS_HAS_PLAINTEXT | TACKY_TLS_FAILED)) || c->failed || c->below_eof
+            || c->below_errno);
+}
+
+static int TlsHandler(void *cd, int mask);
+
+/* The zero-length timer: the events from below that came inside a raw call,
+ * handled now, and what this layer holds already, passed up. Nothing
+ * touches `c` after the notification, whose handlers may close it. */
 static void
 timer_run(void *cd)
 {
     tls_chan *c = (tls_chan *) cd;
+    int below = c->pending_below, up = 0;
     c->timer = NULL;
-    Tcl_NotifyChannel(c->self, TCL_READABLE);
+    c->pending_below = 0;
+    if (below) up = TlsHandler(c, below);
+    if (readable_held(c)) up |= TCL_READABLE;
+    up &= c->upmask;
+    if (up) Tcl_NotifyChannel(c->self, up);
 }
 
 /* Tell the channel below what this layer needs from it, and arm the timer
@@ -363,9 +405,7 @@ update_watch(tls_chan *c)
     }
     watch = Tcl_ChannelWatchProc(Tcl_GetChannelType(c->parent));
     if (watch) watch(Tcl_GetChannelInstanceData(c->parent), below);
-    if ((c->upmask & TCL_READABLE)
-        && ((st & (TACKY_TLS_HAS_PLAINTEXT | TACKY_TLS_FAILED)) || c->failed || c->below_eof
-            || c->below_errno)) {
+    if (c->pending_below || readable_held(c)) {
         if (!c->timer) c->timer = Tcl_CreateTimerHandler(0, timer_run, c);
     } else {
         timer_kill(c);
@@ -387,10 +427,17 @@ TlsHandler(void *cd, int mask)
     tls_chan *c = (tls_chan *) cd;
     int err = 0, up = 0, st;
     if (c->busy) {
-        /* From inside a raw call below: pass the event on, touch nothing. */
-        return mask & c->upmask;
+        /* From inside a raw call below: nothing passes up now (a handler
+         * run here would run inside that call, and could close this layer
+         * under it). The timer handles it once the call is over. */
+        c->pending_below |= mask;
+        if (!c->timer) c->timer = Tcl_CreateTimerHandler(0, timer_run, c);
+        return 0;
     }
     timer_kill(c);
+    /* What came inside a raw call and has not been handled yet. */
+    mask |= c->pending_below;
+    c->pending_below = 0;
     if (mask & TCL_WRITABLE) (void) flush_below(c, &err);
     /* The handshake's records are read here, so a host that waits for
      * readable to call tacky::core::tls::handshake still hears of each step (its
@@ -545,6 +592,11 @@ flush_on_close(tls_chan *c)
 {
     Tcl_WideInt deadline = now_us() + (Tcl_WideInt) c->close_wait_ms * 1000;
     int err = 0;
+    /* A blocking stack's raw write below would block with no regard for
+     * the bound: the driver below is non-blocking for the wait. */
+    Tcl_DriverBlockModeProc *mode = Tcl_ChannelBlockModeProc(Tcl_GetChannelType(c->parent));
+    void *below = Tcl_GetChannelInstanceData(c->parent);
+    int switched = !c->nonblocking && mode && mode(below, TCL_MODE_NONBLOCKING) == 0;
 #ifndef _WIN32
     void *h = NULL;
     int fd = -1;
@@ -552,19 +604,20 @@ flush_on_close(tls_chan *c)
 #endif
     for (;;) {
         Tcl_WideInt left;
-        if (flush_below(c, &err) != 0) return;
+        if (flush_below(c, &err) != 0) break;
         left = deadline - now_us();
-        if (left <= 0) return;
+        if (left <= 0) break;
 #ifndef _WIN32
         if (fd >= 0) {
             struct pollfd p = { fd, POLLOUT, 0 };
             int ms = (int) (left / 1000) + 1;
-            if (poll(&p, 1, ms > 100 ? 100 : ms) < 0 && errno != EINTR) return;
+            if (poll(&p, 1, ms > 100 ? 100 : ms) < 0 && errno != EINTR) break;
             continue;
         }
 #endif
         Tcl_Sleep(10);
     }
+    if (switched) (void) mode(below, TCL_MODE_BLOCKING);
 }
 
 static int
@@ -579,11 +632,29 @@ TlsClose2(void *cd, Tcl_Interp *interp, int flags)
         (void) tacky_tls_close(c->tls);
     }
     flush_on_close(c);
+    /* An event from below during that flush armed the timer again. */
+    timer_kill(c);
     tacky_tls_destroy(c->tls);
     if (c->error) Tcl_DecrRefCount(c->error);
     if (c->out) Tcl_Free(c->out);
     Tcl_Free(c);
     return 0;
+}
+
+/* The channel moves between threads (Tcl_CutChannel, Tcl_SpliceChannel):
+ * the timer, which is the thread's, is cancelled in the one it leaves and
+ * armed again in the one it joins. */
+static void
+TlsThreadAction(void *cd, int action)
+{
+    tls_chan *c = (tls_chan *) cd;
+    if (action == TCL_CHANNEL_THREAD_REMOVE) {
+        c->rehome = c->timer != NULL;
+        timer_kill(c);
+    } else if (c->rehome) {
+        c->rehome = 0;
+        if (!c->timer) c->timer = Tcl_CreateTimerHandler(0, timer_run, c);
+    }
 }
 
 static int
@@ -633,7 +704,7 @@ static const Tcl_ChannelType TlsChannelType = {
     NULL,                 /* flushProc */
     TlsHandler,
     NULL,                 /* wideSeekProc */
-    NULL,                 /* threadActionProc */
+    TlsThreadAction,
     NULL,                 /* truncateProc */
 };
 

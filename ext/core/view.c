@@ -162,6 +162,12 @@ count(walk *w, Tcl_Obj *node, int depth)
     if (children != NULL) {
         if (Tcl_ListObjGetElements(w->interp, children, &n, &elems) != TCL_OK) return TCL_ERROR;
         w->nn += (size_t) n;
+        /* A tree of shared values can be small in memory and huge to
+         * walk; the walk stops once it is past what the core takes. */
+        if (w->nn > VIEW_MAX_NODES) {
+            Tcl_SetObjResult(w->interp, Tcl_NewStringObj("stanza tree too large", -1));
+            return TCL_ERROR;
+        }
         for (i = 0; i < n; i++) {
             if (count(w, elems[i], depth + 1) != TCL_OK) return TCL_ERROR;
         }

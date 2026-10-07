@@ -192,7 +192,7 @@ typedef void (*TestCameraFn)(TestCameraState *);
 typedef int (*TestStreamsFn)(tacky_media_pc *, uint64_t *, uint64_t *);
 
 /* One open backend. */
-typedef struct {
+typedef struct Backend {
     Tcl_Interp *interp;
     const Api *api;           /* &linkedApi, or &loaded */
     Api loaded;
@@ -203,9 +203,42 @@ typedef struct {
     Tcl_Obj *command;         /* the event callback prefix */
     int fd;                   /* tacky_media_poll_fd, -1: polled from `timer` */
     Tcl_TimerToken timer;
-    int dispatching;          /* inside tacky_media_poll */
-    int closing;              /* closed while dispatching: finished after it */
+    int depth;                /* delivery rounds on the stack: 0 or 1 */
+    int muted;                /* fd's handler removed for a nested event loop */
+    int closing;              /* closed during a round: finished after it */
+    struct Backend *prev, *next;  /* every open backend of the process (beMutex) */
 } Backend;
+
+/* Every open backend, of every interp and thread, for log-level: the
+ * level is process-wide, so every library behind a backend is told. A
+ * backend is in the list from its open until its close begins, and the
+ * mutex is held across each telling, so none is closed while it is told
+ * (tacky_media_set_log_level may be called from any thread, the header
+ * says; only tacky_media_close may not). */
+static Tcl_Mutex beMutex;
+static struct Backend *beAll;
+
+static void
+Register(Backend *be)
+{
+    Tcl_MutexLock(&beMutex);
+    be->prev = NULL;
+    be->next = beAll;
+    if (beAll) beAll->prev = be;
+    beAll = be;
+    Tcl_MutexUnlock(&beMutex);
+}
+
+static void
+Unregister(Backend *be)
+{
+    Tcl_MutexLock(&beMutex);
+    if (be->prev) be->prev->next = be->next;
+    else if (beAll == be) beAll = be->next;
+    if (be->next) be->next->prev = be->prev;
+    be->prev = be->next = NULL;
+    Tcl_MutexUnlock(&beMutex);
+}
 
 /* -- the log sink -------------------------------------------------------- */
 
@@ -578,48 +611,84 @@ OnEvent(void *user, const tacky_media_event *ev)
     Tcl_DecrRefCount(cmd);
 }
 
-static void Dispatch(Backend *be);
+static int Dispatch(Backend *be);
 static void FinishClose(Backend *be);
 
+/* The descriptor is readable. Inside a round (a callback running a nested
+ * event loop: update, vwait, a Tk dialog) the outer round drains the
+ * queue, and the descriptor stays readable until it does: its handler is
+ * taken away until the round is over, or the nested loop would find it
+ * readable on every pass and never end. */
 static void
 OnReadable(void *cd, int mask)
 {
+    Backend *be = (Backend *) cd;
     (void) mask;
-    Dispatch((Backend *) cd);
+    if (be->depth > 0) {
+        if (!be->muted) {
+            Tcl_DeleteFileHandler(be->fd);
+            be->muted = 1;
+        }
+        return;
+    }
+    (void) Dispatch(be);
 }
 
+/* An implementation without a descriptor, polled every POLL_MS. A round
+ * that finished a close has freed `be`: nothing touches it then. */
 static void
 OnTimer(void *cd)
 {
     Backend *be = (Backend *) cd;
     be->timer = NULL;
-    Dispatch(be);
-    if (!be->closing) be->timer = Tcl_CreateTimerHandler(POLL_MS, OnTimer, be);
+    if (!Dispatch(be)) be->timer = Tcl_CreateTimerHandler(POLL_MS, OnTimer, be);
 }
 
-/* Deliver what is queued. A close asked for from inside a callback, which
- * tacky_media_close refuses there, is finished once the round is over. */
-static void
+/* Deliver what is queued: 1 when the round finished a close (and `be` is
+ * freed), else 0. A close asked for from inside a callback, which
+ * tacky_media_close refuses there, is finished once the round is over. One
+ * round at a time: a nested event loop inside a callback does not poll
+ * again (the implementation's poll is not re-entered, and its round goes
+ * on delivering after the nested one), so the close waits for the
+ * outermost round, which is the only one. */
+static int
 Dispatch(Backend *be)
 {
-    be->dispatching = 1;
+    if (be->depth > 0) return 0;
+    be->depth++;
     be->api->tacky_media_poll(be->b, 0);
-    be->dispatching = 0;
-    if (be->closing) FinishClose(be);
+    be->depth--;
+    if (be->closing) {
+        FinishClose(be);
+        return 1;
+    }
+    if (be->muted) {
+        be->muted = 0;
+        Tcl_CreateFileHandler(be->fd, TCL_READABLE, OnReadable, be);
+    }
+    return 0;
 }
 
 /* -- the backend --------------------------------------------------------- */
 
+/* The backend closed and freed: no handler, no timer and no list entry
+ * names it any more. */
 static void
 FinishClose(Backend *be)
 {
-    if (be->fd >= 0) Tcl_DeleteFileHandler(be->fd);
+    Unregister(be);
+    if (be->fd >= 0 && !be->muted) Tcl_DeleteFileHandler(be->fd);
     if (be->timer) Tcl_DeleteTimerHandler(be->timer);
+    be->timer = NULL;
     be->api->tacky_media_close(be->b);
     Tcl_DecrRefCount(be->command);
     /* RTLD_NODELETE keeps it mapped: libdatachannel's threads, shared by
      * every implementation in the process, outlive tacky_media_close. */
     if (be->dl) dlclose(be->dl);
+    /* Zeroed before it goes, so a use after the free (a timer or a round
+     * that still named it) fails at once on a NULL api or command instead of
+     * reading what the allocator left. */
+    memset(be, 0, sizeof *be);
     Tcl_Free((char *) be);
 }
 
@@ -628,7 +697,7 @@ static void
 CloseBackend(void *ptr)
 {
     Backend *be = (Backend *) ptr;
-    if (be->dispatching) {
+    if (be->depth > 0) {
         be->closing = 1;
         return;
     }
@@ -732,6 +801,7 @@ OpenCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     be->command = v[0];
     Tcl_IncrRefCount(be->command);
     be->fd = be->api->tacky_media_poll_fd(be->b);
+    Register(be);
     if (be->fd >= 0) {
         Tcl_CreateFileHandler(be->fd, TCL_READABLE, OnReadable, be);
     } else {
@@ -924,13 +994,12 @@ EnumerateCamerasCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const 
 /* tacky::media::rtc::log-level LEVEL ?CMD?: the native log at LEVEL and
  * more severe, each line to `{*}CMD level line` on this thread; none, or no
  * CMD, silences it. Process-wide, as the header's sink is: every open
- * backend's library is told, and the next one opened. */
+ * backend's library is told, this interp's, another's and another
+ * thread's alike (beAll), and the next one opened. */
 static int
 LogLevelCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    atcl_handles *hs = Handles(interp);
-    Tcl_HashSearch s;
-    Tcl_HashEntry *e;
+    Backend *be;
     LogTarget *t;
     unsigned gen;
     int level;
@@ -953,10 +1022,9 @@ LogLevelCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     Tcl_MutexUnlock(&logMutex);
     if (level != TACKY_MEDIA_LOG_NONE) SetTarget(t, interp, objv[2], gen);
     else SetTarget(t, NULL, NULL, gen);
-    for (e = Tcl_FirstHashEntry(&hs->table, &s); e; e = Tcl_NextHashEntry(&s)) {
-        Backend *be = (Backend *) Tcl_GetHashValue(e);
-        be->api->tacky_media_set_log_level(be->b, logLevel);
-    }
+    Tcl_MutexLock(&beMutex);
+    for (be = beAll; be; be = be->next) be->api->tacky_media_set_log_level(be->b, (tacky_media_log_level) level);
+    Tcl_MutexUnlock(&beMutex);
     return TCL_OK;
 }
 
@@ -982,17 +1050,20 @@ CreatePeerCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[]
     if ((be = GetBackend(interp, objv[1])) == NULL) return TCL_ERROR;
     if (GetOptions(interp, objc, objv, 3, opts, v) != TCL_OK) return TCL_ERROR;
     memset(&pcfg, 0, sizeof pcfg);
-    if (v[0] && Tcl_ListObjGetElements(interp, v[0], &n, &servers) != TCL_OK) return TCL_ERROR;
-    if (n > 64) return Refused(interp, be, TACKY_MEDIA_E_INVALID, "create-peer: more than 64 ICE servers");
-    for (i = 0; i < n; i++) urls[i] = Tcl_GetString(servers[i]);
-    pcfg.ice_servers = urls;
-    pcfg.ice_server_count = (size_t) n;
+    /* The scalars first: the URLs point into the list's elements, which a
+     * later conversion of the same object (one literal given as
+     * -ice-servers and as -data) would free with the list. */
     if (Bool(interp, v[1], &pcfg.data) != TCL_OK
         || Enum(interp, v[2], ROLES, "role", 0, TACKY_MEDIA_ROLE_AUTO, &role) != TCL_OK
         || Bool(interp, v[3], &pcfg.disable_video) != TCL_OK) {
         return TCL_ERROR;
     }
     pcfg.role = (tacky_media_role) role;
+    if (v[0] && Tcl_ListObjGetElements(interp, v[0], &n, &servers) != TCL_OK) return TCL_ERROR;
+    if (n > 64) return Refused(interp, be, TACKY_MEDIA_E_INVALID, "create-peer: more than 64 ICE servers");
+    for (i = 0; i < n; i++) urls[i] = Tcl_GetString(servers[i]);
+    pcfg.ice_servers = urls;
+    pcfg.ice_server_count = (size_t) n;
     pcfg.bind_address = Str(v[4]);
     rc = be->api->tacky_media_create_peer(be->b, Tcl_GetString(objv[2]), &pcfg, &pc);
     return rc == TACKY_MEDIA_OK ? TCL_OK : Refused(interp, be, rc, "create-peer");
