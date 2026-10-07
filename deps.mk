@@ -161,7 +161,7 @@ skip = { if [ "$(REQUIRE)" = 1 ]; then echo "FAIL (REQUIRE=1): $(1)" >&2; exit 1
 ##   the crates, the media backend MEDIA_BACKEND names, the
 ##   shared extensions in _build/ext/, and the load check. What this repository's `make`
 ##   builds before the archive itself.
-floor: rust tacky-crypto media sqlite3 keyring core crypto tackyomemo another-tacky
+floor: rust tacky-crypto media sqlite3 keyring core crypto omemo another-tacky
 
 # ---------------------------------------------------------------------------
 # The suites. Every one runs in-process and needs no network (ROBOTS.md §8);
@@ -178,7 +178,7 @@ floor: rust tacky-crypto media sqlite3 keyring core crypto tackyomemo another-ta
 ##   xvfb-run, test-tclemnotify without emcc, node or the Tcl tarball,
 ##   test-lib without dist/libtacky.a.
 floor-test: test-rust test-sqlite3 test-libressl test-keyring test-core test-crypto \
-            test-tackyomemo test-tclemnotify test-tclemnotify-native \
+            test-omemo test-tclemnotify test-tclemnotify-native \
             $(if $(MEDIA_DATACHANNEL),test-media) \
             $(if $(MEDIA_WEBRTC),test-media-webrtc) \
             test-tacky test-tackyd-json test-lib test-tk-example check-api check-headers check-native-neutral \
@@ -443,7 +443,7 @@ doc: check-headers
 
 # ---------------------------------------------------------------------------
 # The Tcl 9 extensions in _build/ext/: the sqlite3 package (SQLCipher over
-# tacky-crypto), keyring, core, crypto and tackyomemo, the
+# tacky-crypto), keyring, core, crypto and omemo, the
 # fault shim their fault suites run under, and the load check
 # (another-tacky). Each extension's own suite sits beside the rules it
 # tests.
@@ -452,7 +452,7 @@ doc: check-headers
 # each lives since 2026-09-29), all stubs-linked:
 #   ext/<name>        the bindings of this repository's own components --
 #                     core (the package tacky::core),
-#                     keyring -- over the FFI, and tackyomemo over the
+#                     keyring -- over the FFI, and omemo over the
 #                     ratchet's, on the shared header layer in ext/common.h;
 #   ext/crypto   the `tacky::crypto` package over tacky-crypto;
 #   ext/sqlite3       the `sqlite3` Tcl package itself: SQLCipher's
@@ -513,8 +513,8 @@ SQLCIPHER_CFLAGS := -DSQLITE_HAS_CODEC -DSQLITE_TEMP_STORE=2 -DSQLITE_THREADSAFE
                     -DSQLCIPHER_CRYPTO_CUSTOM=sqlcipher_tacky_setup \
                     -DSQLITE_OMIT_CODEC_FROM_TCL -DSQLCIPHER_OMIT_DEFAULT_LOGGING -DHAVE_STDINT_H=1
 
-.PHONY: sqlite3 sqlcipher-sources keyring core crypto tackyomemo libtacky \
-        test-sqlite3 test-keyring test-core test-crypto test-tackyomemo
+.PHONY: sqlite3 sqlcipher-sources keyring core crypto omemo libtacky \
+        test-sqlite3 test-keyring test-core test-crypto test-omemo
 
 ## sqlite3: the `sqlite3` Tcl package, SQLCipher over tacky-crypto -> _build/ext/sqlite3/
 ##   Tcl owns SQLite (the user's ruling, 2026-09-29; LOCALSTORE.md §2): the
@@ -668,35 +668,35 @@ $(TACKYCRYPTO_OBJ): $(EXT_SRC)/crypto/tackycrypto.c $(TACKY_CRYPTO_DIR)/include/
 $(EXT_DIR)/crypto/tackycrypto.so: $(TACKYCRYPTO_OBJ) $(TACKY_CRYPTO_A)
 	$(call tackycrypto-link,$@,)
 
-## tackyomemo: the `tackyomemo` Tcl 9 extension over tacky-omemo -> _build/ext/tackyomemo/
-##   One command per function of the ratchet's C ABI (ext/tackyomemo/README.md);
+## omemo: the `tackyomemo` Tcl 9 extension over tacky-omemo -> _build/ext/omemo/
+##   One command per function of the ratchet's C ABI (ext/omemo/README.md);
 ##   OMEMO above the ratchet is lib/xmpp/client/modules/omemo.tcl. The crate is linked
 ##   in statically: no handle crosses to another extension, so the reason the
 ##   others share libtacky_core.so does not apply.
-tackyomemo: $(EXT_DIR)/tackyomemo/tackyomemo.so
+omemo: $(EXT_DIR)/omemo/tackyomemo.so
 
 # The version script exports the init and the ABI and hides the crate's
 # Rust runtime. The ABI stays exported, and called through the PLT, so the
-# fault shim preloaded under test-tackyomemo answers it; the soname is how
+# fault shim preloaded under test-omemo answers it; the soname is how
 # the shim finds the real functions in an object Tcl loaded RTLD_LOCAL.
-$(EXT_DIR)/tackyomemo/tackyomemo.so: $(EXT_SRC)/tackyomemo/tackyomemo.c $(TACKY_OMEMO_DIR)/include/tacky_omemo.h $(EXT_COMMON_H) $(TACKY_OMEMO_A)
-	mkdir -p $(EXT_DIR)/tackyomemo
-	printf '{ global: Tackyomemo_Init; tacky_omemo_*; local: *; };\n' > $(EXT_DIR)/tackyomemo/exports.map
-	$(CC) $(TCLEXT_CFLAGS) -shared -I$(TACKY_OMEMO_DIR)/include -o $@ $(EXT_SRC)/tackyomemo/tackyomemo.c \
+$(EXT_DIR)/omemo/tackyomemo.so: $(EXT_SRC)/omemo/tackyomemo.c $(TACKY_OMEMO_DIR)/include/tacky_omemo.h $(EXT_COMMON_H) $(TACKY_OMEMO_A)
+	mkdir -p $(EXT_DIR)/omemo
+	printf '{ global: Tackyomemo_Init; tacky_omemo_*; local: *; };\n' > $(EXT_DIR)/omemo/exports.map
+	$(CC) $(TCLEXT_CFLAGS) -shared -I$(TACKY_OMEMO_DIR)/include -o $@ $(EXT_SRC)/omemo/tackyomemo.c \
 	    $(TACKY_OMEMO_A) $(TCL9_STUB) -lpthread -ldl -lm \
-	    -Wl,-soname,tackyomemo.so -Wl,--version-script,$(EXT_DIR)/tackyomemo/exports.map
+	    -Wl,-soname,tackyomemo.so -Wl,--version-script,$(EXT_DIR)/omemo/exports.map
 	printf 'package ifneeded tacky::omemo 0.2 [list load [file join $$dir tackyomemo[info sharedlibextension]] Tackyomemo]\n' \
-	    > $(EXT_DIR)/tackyomemo/pkgIndex.tcl
+	    > $(EXT_DIR)/omemo/pkgIndex.tcl
 
 ## libtacky: Tcl library -- verify every package loads
-##   Needs the sqlite3, keyring and tackyomemo extensions: taco requires them at load time.
+##   Needs the sqlite3, keyring and omemo extensions: taco requires them at load time.
 # The extensions deps.mk builds, by name: the load check puts these on
 # auto_path and nothing else, so a directory a removed extension left in
 # _build/ext/ (tackystorage, tclwuffs, the C tackyhttp: the 2026-09-29 review,
 # L2) cannot answer a `package require` here that libtacky.a would fail.
-EXT_NAMES := sqlite3 keyring core crypto tackyomemo $(if $(MEDIA_DATACHANNEL)$(MEDIA_WEBRTC),tackymedia)
+EXT_NAMES := sqlite3 keyring core crypto omemo $(if $(MEDIA_DATACHANNEL)$(MEDIA_WEBRTC),tackymedia)
 
-another-tacky: rust sqlite3 keyring core crypto tackyomemo
+another-tacky: rust sqlite3 keyring core crypto omemo
 	@printf 'lappend auto_path [file normalize %s/lib]\n' \
 	    "$(TACKY_DIR)" > .tacky-load.tcl
 	@printf 'foreach e {$(EXT_NAMES)} { if {[file isdirectory [file join %s $$e]]} { lappend auto_path [file normalize [file join %s $$e]] } }\n' \
@@ -766,7 +766,7 @@ define tackykeyring-suite
 	$(FAULT_RUN) $(EXT_SRC)/keyring/tests/test_keyring_faults.tcl $(1)
 endef
 
-test-keyring: keyring sqlite3 tackyomemo $(FAULT_SHIM)
+test-keyring: keyring sqlite3 omemo $(FAULT_SHIM)
 	$(call tackykeyring-suite,$(abspath $(EXT_DIR)/keyring))
 	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_storage_package.tcl
 	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_boot.tcl
@@ -808,22 +808,22 @@ test-core: core keyring tls-test-server stream-relay $(FAULT_SHIM)
 	$(call tackycore-suite,$(abspath $(EXT_DIR)/core))
 	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_session.tcl
 
-## test-tackyomemo: the ratchet's extension (ext/tackyomemo/tests): every
+## test-omemo: the ratchet's extension (ext/omemo/tests): every
 ##   command and every refusal, Alice and Bob from a bundle through accept,
 ##   replies, a heartbeat, both stores and sessions put away and restored,
 ##   through the Tcl commands alone; then, under the fault shim, the codes no
 ##   input makes the ratchet say (RANDOM, NULL, LENGTH, one it does not know).
 # tackyomemo-suite: $(call tackyomemo-suite,DIR) runs the ratchet's own
-# suite and its fault half against the tackyomemo built in DIR; deps.mk's
+# suite and its fault half against the omemo built in DIR; deps.mk's
 # coverage-c calls it a second time, against the instrumented tree, so the
 # two never drift apart.
 define tackyomemo-suite
-	$(TCLSH9) $(EXT_SRC)/tackyomemo/tests/test_tackyomemo.tcl $(1)
-	$(FAULT_RUN) $(EXT_SRC)/tackyomemo/tests/test_tackyomemo_faults.tcl $(1)
+	$(TCLSH9) $(EXT_SRC)/omemo/tests/test_omemo.tcl $(1)
+	$(FAULT_RUN) $(EXT_SRC)/omemo/tests/test_omemo_faults.tcl $(1)
 endef
 
-test-tackyomemo: tackyomemo $(FAULT_SHIM)
-	$(call tackyomemo-suite,$(abspath $(EXT_DIR)/tackyomemo))
+test-omemo: omemo $(FAULT_SHIM)
+	$(call tackyomemo-suite,$(abspath $(EXT_DIR)/omemo))
 
 ## test-crypto: the tacky::crypto package (ext/crypto/tests): keypair
 ##   shape, a fixed real-envelope vector decrypts, and the failure paths
@@ -1214,7 +1214,7 @@ test-tacky: another-tacky stream-relay
 ##   llvm-19, which is rustc 1.85's LLVM, and no cargo-llvm-cov. Measures
 ##   tacky-crypto and tacky-omemo too now, not only the keyring and the core.
 ## coverage-c: keyring, core, crypto,
-##   and tackyomemo rebuilt -O0 --coverage into COV_DIR/ext, their own
+##   and omemo rebuilt -O0 --coverage into COV_DIR/ext, their own
 ##   suites run against that tree, then gcov per object
 ## coverage-tcl: tests/run.tcl with TACO_COVER set: each suite records which
 ##   procedures of lib/ it called (tests/cov.tcl), and a procedure counts once
@@ -1225,7 +1225,7 @@ override COV_DIR := $(abspath $(COV_DIR))
 LLVM_PROFDATA ?= $(if $(shell command -v llvm-profdata-19 2>/dev/null),llvm-profdata-19,llvm-profdata)
 LLVM_COV      ?= $(if $(shell command -v llvm-cov-19 2>/dev/null),llvm-cov-19,llvm-cov)
 GCOV          ?= gcov
-COV_EXTS      := keyring core crypto tackyomemo
+COV_EXTS      := keyring core crypto omemo
 
 .PHONY: coverage coverage-rust coverage-c coverage-tcl coverage-tclemnotify
 
@@ -1269,7 +1269,7 @@ coverage-c: tls-test-server stream-relay $(FAULT_SHIM)
 	$(call tackycore-suite,$(COV_DIR)/ext/core)
 	$(MAKE) -f $(firstword $(MAKEFILE_LIST)) EXT_DIR=$(COV_DIR)/ext TACKYCRYPTO_FAULTS=$(COV_DIR)/fault/crypto \
 	    TCLEXT_CFLAGS='$(subst -O2,-O0 -g --coverage,$(TCLEXT_CFLAGS))' test-crypto
-	$(call tackyomemo-suite,$(COV_DIR)/ext/tackyomemo)
+	$(call tackyomemo-suite,$(COV_DIR)/ext/omemo)
 	for e in $(COV_EXTS); do \
 	    ( cd $(COV_DIR)/ext/$$e && $(GCOV) -n *.gcda ) > $(COV_DIR)/c/$$e.gcov.txt 2>&1 || exit 1; \
 	done

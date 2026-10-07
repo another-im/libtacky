@@ -5,7 +5,7 @@
 # glue: every command, what each converts, every refusal the ratchet makes
 # from real input, and a whole conversation between two devices.
 #
-# Usage: tclsh9.0 test_tackyomemo.tcl /path/to/_build/ext/tackyomemo
+# Usage: tclsh9.0 test_omemo.tcl /path/to/_build/ext/omemo
 set extdir [file normalize [lindex $argv 0]]
 lappend auto_path $extdir
 package require tacky::omemo 0.2

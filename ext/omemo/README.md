@@ -108,8 +108,8 @@ not an integer, a boolean or bytes) are Tcl's own errors.
 
 ## Building and testing
 
-`make tackyomemo` builds `_build/ext/tackyomemo/tackyomemo.so` from
-`tackyomemo.c` and the crate's `libtacky_omemo.a`; `make test-tackyomemo`
-runs `tests/test_tackyomemo.tcl` and the fault half
-`tests/test_tackyomemo_faults.tcl` under `tests/c/fault_shim.c`. In
+`make omemo` builds `_build/ext/omemo/tackyomemo.so` from
+`tackyomemo.c` and the crate's `libtacky_omemo.a`; `make test-omemo`
+runs `tests/test_omemo.tcl` and the fault half
+`tests/test_omemo_faults.tcl` under `tests/c/fault_shim.c`. In
 the build image (`docker/run.sh`), like everything else.

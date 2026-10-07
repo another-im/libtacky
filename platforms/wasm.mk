@@ -17,7 +17,7 @@
 #                                   keyring, core (tacky::core
 #                                   without tacky::core::tls: the core here
 #                                   has no TLS of its own),
-#                                   tackyomemo, crypto (ext/crypto),
+#                                   omemo, crypto (ext/crypto),
 #                                   the sqlite3 package
 #                                   (SQLCipher's amalgamation and tclsqlite.c
 #                                   WITHOUT the codec: LOCALSTORE.md §2's wasm
@@ -286,7 +286,7 @@ $(SSL_LIB): $(SSL_TAR) | $(EM_READY)
 	$(CMAKE) --build $(SSL_OBJ) --target crypto -j $(JOBS)
 
 # Our packages, for the interpreter above.
-$(OBJ)/tackyomemo.o: $(EXT)/tackyomemo/tackyomemo.c $(TACKY_OMEMO)/include/tacky_omemo.h $(EXT_COMMON_H) $(TCL_LIB) | $(EM_READY)
+$(OBJ)/tackyomemo.o: $(EXT)/omemo/tackyomemo.c $(TACKY_OMEMO)/include/tacky_omemo.h $(EXT_COMMON_H) $(TCL_LIB) | $(EM_READY)
 	mkdir -p $(@D)
 	$(EMCC) $(EMFLAGS) $(INCLUDES) -I$(TACKY_OMEMO)/include -c $< -o $@
 

@@ -3,9 +3,9 @@
 # fit however it is asked for (LENGTH), and a status the binding does not
 # know (OTHER, with its number). Run under tests/c/fault_shim.c,
 # which answers a call named in ::env(TACKY_FAULT) without calling the real
-# one (deps.mk test-tackyomemo):
+# one (deps.mk test-omemo):
 #
-#   LD_PRELOAD=libtackyfault.so tclsh9.0 test_tackyomemo_faults.tcl /path/to/_build/ext/tackyomemo
+#   LD_PRELOAD=libtackyfault.so tclsh9.0 test_omemo_faults.tcl /path/to/_build/ext/omemo
 set extdir [file normalize [lindex $argv 0]]
 lappend auto_path $extdir
 package require tacky::omemo 0.2

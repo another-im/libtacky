@@ -238,7 +238,7 @@ its leftmost label); a component with no `-ping-to` is not probed.
 
 **OMEMO (2026-10-07).** The ratchet is Rust, `tacky-omemo`: X3DH,
 the Double Ratchet, XEdDSA, OMEMO 0.3's framing and payload cipher, over
-tacky-crypto, with a C ABI bound by `ext/tackyomemo`. Everything else (device
+tacky-crypto, with a C ABI bound by `ext/omemo`. Everything else (device
 lists, bundles, trust, stanzas) is `lib/xmpp/client/modules/omemo.tcl`.
 libomemo-c and the old C OMEMO glue over it (native/tacky-omemo, a
 different, deleted crate that once held this name) are deleted; upgrading
@@ -323,7 +323,9 @@ the fault build `_build/fault/crypto/`, `make crypto`, `test-crypto`, its
 suites test_crypto and test_crypto_faults). ext/tackykeyring is ext/keyring
 (`_build/ext/keyring/`, where libtacky_core.so lands and tackycore.so's
 RUNPATH `$ORIGIN/../keyring` points, `make keyring`, `test-keyring`, its
-suites test_keyring and test_keyring_faults).
+suites test_keyring and test_keyring_faults). ext/tackyomemo is ext/omemo
+(`_build/ext/omemo/`, `make omemo`, `test-omemo`, its suites test_omemo and
+test_omemo_faults).
 
 **Releases.** Tags `v1.0.0-alpha1` to `alpha5`; alpha5 (2026-10-07) is
 pushed. The API is frozen except where the user accepts a break (it is

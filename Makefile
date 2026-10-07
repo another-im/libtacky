@@ -77,7 +77,7 @@ APP_EXCLUDE  := tests dist
 # decodes no images, thumbnails are the hosts'). Everything else in the
 # archive is ours and is merged below: the extensions in ext/, the sqlite3
 # package (SQLCipher, ext/sqlite3, since 2026-09-29) and crypto
-# (ext/crypto), both over tacky-crypto, tackyomemo over the tacky-omemo
+# (ext/crypto), both over tacky-crypto, omemo over the tacky-omemo
 # crate, and the Rust core; on a webrtc build the media binding
 # ext/tackymedia with no implementation linked in, which opens
 # libtackymedia_webrtc.so beside the archive by path (below). No media
@@ -205,9 +205,9 @@ $(EXT_STATIC_DIR)/libtackycore.a: $(TACKYCORE_SRCS) $(EXT_SRC)/core/tackycore.h 
 	$(CC) $(EXT_CFLAGS) -c -o $(@D)/view.o $(EXT_SRC)/core/view.c
 	rm -f $@ && $(AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackytls.o $(@D)/view.o
 
-# tackyomemo: the ratchet's commands (tacky::omemo::ratchet), over the crate's own
+# omemo: the ratchet's commands (tacky::omemo::ratchet), over the crate's own
 # archive, merged below beside the core's.
-$(EXT_STATIC_DIR)/libtackyomemo.a: $(EXT_SRC)/tackyomemo/tackyomemo.c $(TACKY_OMEMO_DIR)/include/tacky_omemo.h $(EXT_COMMON_H) $(TCLSH)
+$(EXT_STATIC_DIR)/libtackyomemo.a: $(EXT_SRC)/omemo/tackyomemo.c $(TACKY_OMEMO_DIR)/include/tacky_omemo.h $(EXT_COMMON_H) $(TCLSH)
 	mkdir -p $(@D)
 	$(CC) $(EXT_CFLAGS) -I$(TACKY_OMEMO_DIR)/include -c -o $(@D)/tackyomemo.o $<
 	rm -f $@ && $(AR) rcs $@ $(@D)/tackyomemo.o
@@ -533,7 +533,7 @@ $(A_EXT_DIR)/libtackycore.a: $(TACKYCORE_SRCS)
 	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/view.o $(EXT_SRC)/core/view.c
 	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackytls.o $(@D)/view.o
 
-$(A_EXT_DIR)/libtackyomemo.a: $(EXT_SRC)/tackyomemo/tackyomemo.c
+$(A_EXT_DIR)/libtackyomemo.a: $(EXT_SRC)/omemo/tackyomemo.c
 	mkdir -p $(@D)
 	$(A_CC) $(A_EXT_CFLAGS) -I$(TACKY_OMEMO_DIR)/include -c -o $(@D)/tackyomemo.o $<
 	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackyomemo.o
@@ -673,7 +673,7 @@ $(I_EXT_DIR)/libtackycore.a: $(TACKYCORE_SRCS)
 	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/view.o $(EXT_SRC)/core/view.c
 	rm -f $@ && $(I_AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackytls.o $(@D)/view.o
 
-$(I_EXT_DIR)/libtackyomemo.a: $(EXT_SRC)/tackyomemo/tackyomemo.c
+$(I_EXT_DIR)/libtackyomemo.a: $(EXT_SRC)/omemo/tackyomemo.c
 	mkdir -p $(@D)
 	$(I_CC) $(I_EXT_CFLAGS) -I$(TACKY_OMEMO_DIR)/include -c -o $(@D)/tackyomemo.o $<
 	rm -f $@ && $(I_AR) rcs $@ $(@D)/tackyomemo.o
@@ -836,7 +836,7 @@ $(W_EXT_DIR)/libtackycore.a: $(TACKYCORE_SRCS)
 	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/view.o $(EXT_SRC)/core/view.c
 	rm -f $@ && $(W_AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackytls.o $(@D)/view.o
 
-$(W_EXT_DIR)/libtackyomemo.a: $(EXT_SRC)/tackyomemo/tackyomemo.c
+$(W_EXT_DIR)/libtackyomemo.a: $(EXT_SRC)/omemo/tackyomemo.c
 	mkdir -p $(@D)
 	$(W_CC) $(W_EXT_CFLAGS) -I$(TACKY_OMEMO_DIR)/include -c -o $(@D)/tackyomemo.o $<
 	rm -f $@ && $(W_AR) rcs $@ $(@D)/tackyomemo.o

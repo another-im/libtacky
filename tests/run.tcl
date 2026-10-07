@@ -157,7 +157,7 @@ set env(TACO_COVER_SCRIPT) [expr {[info exists env(TACO_COVER)] && $env(TACO_COV
     ? [file join $here cov.tcl] : ""}]
 if {$env(TACO_COVER_SCRIPT) ne ""} { set env(TACO_COVER) [file normalize $env(TACO_COVER)] }
 # _build/ext/* holds the Tcl 9 extensions built by deps.mk (sqlite3,
-# tackyomemo, ...; taco cannot load without those two, and tackymedia in a
+# omemo, ...; taco cannot load without those two, and tackymedia in a
 # build with a native media backend), one directory per extension.
 # tests/client stays on the path in integration mode: the helpers and wait
 # primitives the integration suites share live there.
