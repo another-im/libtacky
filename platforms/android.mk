@@ -28,10 +28,11 @@
 # host header reaching a bionic object.
 #
 # WHAT IS HERE: the same backend the desktop archive carries. LibreSSL,
-# libomemo-c/tacky-omemo and the Rust FFI archive (tacky-core: the keyring
-# and the session; the store itself is the sqlite3 Tcl package, SQLCipher
-# over the LibreSSL built here, which the Makefile's android-lib compiles
-# from the shared amalgamation -- see SQLCIPHER_BUILD below).
+# the Rust FFI archive (tacky-core: the keyring and the session) and the
+# OMEMO ratchet's (tacky-ratchet with tacky-crypto). The store itself is the
+# sqlite3 Tcl package, SQLCipher over the LibreSSL built here, which the
+# Makefile's android-lib compiles from the shared amalgamation (see
+# SQLCIPHER_BUILD below).
 #
 # NO A/V: Android is webrtc-only, like iOS (platforms/ios.mk), since
 # 2026-10-05 (the user: "when the webrtc is available (android, ios, windows
@@ -88,9 +89,8 @@ A_PREFIX    := $(A_OUT)/prefix
 # pinned tarballs, so a cross build cannot drift from what the tree tests.
 # The floor is under libtacky since 2026-09-24 (ROBOTS.md §10.103): the
 # C library, the Tcl extensions and the Cargo workspace are its submodules.
-OMEMO_DIR    := $(TACKY_DIR)/native/tacky-omemo
-LIBOMEMO_DIR := $(OMEMO_DIR)/third_party/libomemo-c
 CARGO_MANIFEST := $(TACKY_DIR)/Cargo.toml
+RATCHET_DIR    := $(TACKY_DIR)/native/tacky-ratchet
 
 LIBRESSL_VER    ?= 4.3.2
 LIBRESSL_SHA256 ?= edf01aee24c65d69e6a9efcb9d44bcda682ff9d4f3bbbd95e794e1dfa90847b5
@@ -116,18 +116,18 @@ HOST_TCLSH      ?= $(shell command -v tclsh9.0 || echo tclsh9.0)
 
 A_SSL      := $(A_PREFIX)/lib/libssl.a
 A_CRYPTO   := $(A_PREFIX)/lib/libcrypto.a
-A_LIBOMEMO := $(A_OUT)/libomemo-c/src/libomemo-c.a
-A_OMEMO    := $(A_OUT)/omemo/libtacky-omemo.a
-A_PROTOBUF := $(A_OUT)/omemo/libprotobuf-c-runtime.a
 
 # The Rust staticlib. Its own target dir, so the native and cross builds never
 # share one lock or one set of build-script outputs.
 A_CARGO_TARGET_DIR ?= $(A_OUT)/target
 A_RUST_PROFILE     ?= release
 A_RUST_FFI := $(A_CARGO_TARGET_DIR)/$(ANDROID_TRIPLE)/$(A_RUST_PROFILE)/libtacky_core.a
+# The OMEMO ratchet (with tacky-crypto), a workspace of its own: its own
+# target dir too, always release.
+A_RATCHET_TARGET_DIR ?= $(A_OUT)/target-ratchet
+A_RATCHET := $(A_RATCHET_TARGET_DIR)/$(ANDROID_TRIPLE)/release/libtacky_ratchet.a
 
-ANDROID_ARCHIVES := $(A_SSL) $(A_CRYPTO) $(A_LIBOMEMO) $(A_OMEMO) \
-                    $(A_PROTOBUF) $(A_RUST_FFI)
+ANDROID_ARCHIVES := $(A_SSL) $(A_CRYPTO) $(A_RUST_FFI) $(A_RATCHET)
 
 .PHONY: help android-deps libtacky-android clean-android check-ndk
 .DEFAULT_GOAL := help
@@ -135,7 +135,7 @@ ANDROID_ARCHIVES := $(A_SSL) $(A_CRYPTO) $(A_LIBOMEMO) $(A_OMEMO) \
 help:
 	@echo "android.mk - the backend cross-built for Android $(ANDROID_ABI), API $(ANDROID_API)"
 	@echo
-	@echo "  android-deps       LibreSSL, tacky-omemo and the Rust archive"
+	@echo "  android-deps       LibreSSL and the Rust archives"
 	@echo "  libtacky-android   those, then ANDROID_LIB_OUT/libtacky-android.a (dist/ by default)"
 	@echo "  clean-android      drop $(ANDROID_OUT)"
 	@echo
@@ -170,35 +170,6 @@ $(A_SSL) $(A_CRYPTO) &: $(LIBRESSL_TAR) $(wildcard $(TACKY_DIR)/patches/libressl
 	    -DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
 	    -DLIBRESSL_APPS=OFF -DLIBRESSL_TESTS=OFF
 	$(NINJA) -C $(A_OUT)/libressl-build -j $(JOBS) install
-
-# ---------------------------------------------------------------------------
-# libomemo-c (the ratchet) and tacky-omemo over it, both against the LibreSSL
-# above. tacky-omemo's cmake builds the protobuf-c runtime alongside.
-$(A_LIBOMEMO): $(A_CRYPTO)
-	@test -d $(LIBOMEMO_DIR) || { \
-	  echo "error: $(LIBOMEMO_DIR) is missing; init libtacky's submodules recursively"; exit 1; }
-	$(CMAKE) -S $(LIBOMEMO_DIR) -B $(A_OUT)/libomemo-c -G Ninja $(A_CMAKE) \
-	    -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-	    -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-	    -DCMAKE_C_FLAGS="-I$(abspath $(OMEMO_DIR)/third_party/protobuf-c-runtime)" \
-	    -DOPENSSL_ROOT_DIR=$(A_PREFIX) -DOPENSSL_USE_STATIC_LIBS=TRUE \
-	    -DOPENSSL_INCLUDE_DIR=$(A_PREFIX)/include \
-	    -DOPENSSL_CRYPTO_LIBRARY=$(A_CRYPTO) -DOPENSSL_SSL_LIBRARY=$(A_SSL)
-	$(NINJA) -C $(A_OUT)/libomemo-c -j $(JOBS)
-
-# The library's own sources are prerequisites too: without them a change
-# in tacky-omemo never rebuilt this archive, and the 0.13.0-alpha1 Windows
-# link failed on a binding compiled against newer headers than the library
-# it was merged with (docs/ROBOTS.md §10.113).
-$(A_OMEMO) $(A_PROTOBUF) &: $(A_LIBOMEMO) $(A_CRYPTO) $(OMEMO_DIR)/CMakeLists.txt \
-    $(wildcard $(OMEMO_DIR)/src/*.c $(OMEMO_DIR)/src/*.h) $(OMEMO_DIR)/include/tacky_omemo.h
-	$(CMAKE) -S $(OMEMO_DIR) -B $(A_OUT)/omemo -G Ninja $(A_CMAKE) \
-	    -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-	    -DOPENSSL_ROOT_DIR=$(A_PREFIX) -DOPENSSL_USE_STATIC_LIBS=TRUE \
-	    -DOPENSSL_INCLUDE_DIR=$(A_PREFIX)/include \
-	    -DOPENSSL_CRYPTO_LIBRARY=$(A_CRYPTO) -DOPENSSL_SSL_LIBRARY=$(A_SSL) \
-	    -DLIBOMEMO_C_ARCHIVE=$(A_LIBOMEMO)
-	$(NINJA) -C $(A_OUT)/omemo -j $(JOBS)
 
 # ---------------------------------------------------------------------------
 # The Rust FFI archive: tacky-core, the C ABI over the keyring and the session
@@ -246,6 +217,11 @@ $(A_RUST_FFI): $(A_RUST_SRCS)
 	    $(if $(filter release,$(A_RUST_PROFILE)),--release,) \
 	    --target $(ANDROID_TRIPLE) -p tacky-core
 
+$(A_RATCHET): $(shell find $(RATCHET_DIR)/src $(TACKY_DIR)/native/tacky-crypto/src -name '*.rs' 2>/dev/null) \
+              $(RATCHET_DIR)/Cargo.toml $(RATCHET_DIR)/Cargo.lock $(TACKY_DIR)/native/tacky-crypto/Cargo.toml
+	env $(A_CARGO_ENV) CARGO_TARGET_DIR=$(A_RATCHET_TARGET_DIR) $(CARGO) build $(CARGO_LOCKED) \
+	    --manifest-path $(RATCHET_DIR)/Cargo.toml --release --target $(ANDROID_TRIPLE) --lib
+
 # ---------------------------------------------------------------------------
 # The archive itself: libtacky's android-lib, handed everything above.
 # ANDROID_DOCKER=0 because we are already inside the image that carries the NDK.
@@ -267,9 +243,7 @@ libtacky-android: android-deps
 	    ANDROID_NDK=$(ANDROID_NDK) \
 	    ANDROID_PREFIX=$(A_PREFIX) \
 	    ANDROID_RUST_FFI=$(A_RUST_FFI) \
-	    ANDROID_OMEMO_A=$(A_OMEMO) \
-	    ANDROID_LIBOMEMO_A=$(A_LIBOMEMO) \
-	    ANDROID_PROTOBUF_A=$(A_PROTOBUF) \
+	    ANDROID_RATCHET_A=$(A_RATCHET) \
 	    SQLCIPHER_BUILD=$(SQLCIPHER_BUILD) \
 	    TCLSH9=$(HOST_TCLSH) \
 	    $(if $(ANDROID_BUILD),ANDROID_BUILD=$(ANDROID_BUILD),)

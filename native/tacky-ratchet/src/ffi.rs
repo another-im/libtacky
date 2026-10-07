@@ -18,7 +18,7 @@ use std::slice;
 
 use crate::session::{PeerBundle, Session};
 use crate::store::Store;
-use crate::{Error, Key, Legacy, Signature, payload};
+use crate::{Error, Key, Legacy, Signature, payload, xeddsa};
 
 /// [`Error::Random`].
 pub const TACKY_RATCHET_E_RANDOM: c_int = -1;
@@ -257,6 +257,35 @@ pub unsafe extern "C" fn tacky_ratchet_fingerprint(identity: *const Key, out: *m
         let (identity, out) = unsafe { (get(identity)?, get_mut(out)?) };
         out.copy_from_slice(Store::fingerprint(identity).as_bytes());
         Ok(())
+    })
+}
+
+/// An XEdDSA signature with the store's identity key.
+///
+/// # Safety
+/// As the header states for `tacky_ratchet_store_sign`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_ratchet_store_sign(store: *const Store, message: *const u8, len: usize, signature: *mut Signature) -> c_int {
+    run(|| {
+        // SAFETY: the header asks for a live store, `len` readable bytes at `message` and 64 writable ones at `signature`.
+        let (store, message, signature) = unsafe { (get(store)?, bytes(message, len)?, get_mut(signature)?) };
+        let mut random = [0; 64];
+        tacky_crypto::random::fill(&mut random).or(Err(TACKY_RATCHET_E_RANDOM))?;
+        *signature = xeddsa::sign(&store.identity().secret, message, &random);
+        Ok(())
+    })
+}
+
+/// An XEdDSA signature checked under an identity key.
+///
+/// # Safety
+/// As the header states for `tacky_ratchet_verify`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_ratchet_verify(identity: *const Key, message: *const u8, len: usize, signature: *const Signature) -> c_int {
+    run(|| {
+        // SAFETY: the header asks for 32 readable bytes at `identity`, `len` at `message` and 64 at `signature`.
+        let (identity, message, signature) = unsafe { (get(identity)?, bytes(message, len)?, get(signature)?) };
+        xeddsa::verify(identity, message, signature).map_err(code)
     })
 }
 

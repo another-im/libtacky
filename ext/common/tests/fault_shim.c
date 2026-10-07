@@ -3,8 +3,9 @@
  * suites' fault halves (ext/<name>/tests/test_<name>_faults.tcl).
  *
  * The four Rust-backed extensions call the FFI through the one shared
- * libtacky_core.so (deps.mk: tackykeyring's RUNPATH), and the profile lock
- * calls libc's flock: dynamic calls, so a library preloaded ahead of both
+ * libtacky_core.so (deps.mk: tackykeyring's RUNPATH), tackyomemo calls the
+ * ratchet's ABI it links in and exports, and the profile lock calls libc's
+ * flock: dynamic calls, so a library preloaded ahead of all of them
  * (LD_PRELOAD) answers them first. This one passes every call through to the
  * real function (dlsym RTLD_NEXT) unless the environment variable
  * TACKY_FAULT names it:
@@ -33,6 +34,7 @@
 
 #include "../../../native/tacky-core/include/tacky_ffi.h"
 #include "../../../native/tacky-core/include/tacky_core.h"
+#include "../../../native/tacky-ratchet/include/tacky_ratchet.h"
 
 /* 1 with *code set when TACKY_FAULT names `name`. */
 static int
@@ -52,15 +54,18 @@ fault(const char *name, int *code)
 }
 
 /* The real function: libc's are next in the global scope, the FFI's are in
- * libtacky_core.so, which Tcl's `load` brought in with RTLD_LOCAL (out of
- * RTLD_NEXT's sight) and which is found by its soname. */
+ * libtacky_core.so and the ratchet's in tackyomemo.so, which Tcl's `load`
+ * brought in with RTLD_LOCAL (out of RTLD_NEXT's sight) and which are found
+ * by their sonames. */
 static void *
 real_fn(const char *name)
 {
+    static const char *const libs[] = {"libtacky_core.so", "tackyomemo.so"};
     void *f = dlsym(RTLD_NEXT, name);
-    if (f == NULL) {
-        void *core = dlopen("libtacky_core.so", RTLD_LAZY | RTLD_NOLOAD);
-        if (core != NULL) f = dlsym(core, name);
+    size_t i;
+    for (i = 0; f == NULL && i < sizeof libs / sizeof libs[0]; i++) {
+        void *lib = dlopen(libs[i], RTLD_LAZY | RTLD_NOLOAD);
+        if (lib != NULL) f = dlsym(lib, name);
     }
     if (f == NULL) abort();
     return f;
@@ -147,4 +152,32 @@ tacky_tls_eof(TackyTls *t)
     REAL(tacky_tls_eof);
     if (fault(__func__, &code)) return code;
     return real(t);
+}
+
+int
+tacky_ratchet_store_new(tacky_ratchet_store_t **out)
+{
+    int code;
+    REAL(tacky_ratchet_store_new);
+    if (fault(__func__, &code)) return code;
+    return real(out);
+}
+
+int
+tacky_ratchet_session_remote_identity(const tacky_ratchet_session_t *session, uint8_t out[32])
+{
+    int code;
+    REAL(tacky_ratchet_session_remote_identity);
+    if (fault(__func__, &code)) return code;
+    return real(session, out);
+}
+
+int
+tacky_ratchet_payload_seal(const uint8_t *plaintext, size_t len, uint8_t iv[12], uint8_t key_material[32],
+                           uint8_t *out, size_t out_cap, size_t *out_len)
+{
+    int code;
+    REAL(tacky_ratchet_payload_seal);
+    if (fault(__func__, &code)) return code;
+    return real(plaintext, len, iv, key_material, out, out_cap, out_len);
 }

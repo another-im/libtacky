@@ -85,7 +85,8 @@ coverage-all-run: tls-test-server $(FAULT_SHIM)
 	$(TCLSH9) $(abspath $(TCLCRYPTO_DIR))/tests/test_tclcrypto.tcl $(COV_DIR)/ext/tclcrypto && \
 	$(MAKE) -C $(abspath $(TCLCRYPTO_DIR)) test-faults OUTDIR=$(COV_DIR)/ext/tclcrypto FAULTS=$(COV_DIR)/fault/tclcrypto \
 	    $(TCLEXT_MAKE_FLAGS) 'OPT=-O0 -g --coverage' && \
-	$(TCLSH9) $(abspath $(TACKYOMEMO_TCL))/tests/test_tackyomemo.tcl $(COV_DIR)/ext/tackyomemo
+	$(TCLSH9) $(abspath $(EXT_SRC))/tackyomemo/tests/test_tackyomemo.tcl $(COV_DIR)/ext/tackyomemo && \
+	$(FAULT_RUN) $(abspath $(EXT_SRC))/tackyomemo/tests/test_tackyomemo_faults.tcl $(COV_DIR)/ext/tackyomemo
 	@# A suite that fails still measures what it ran, and the instrumented
 	@# tree is slower, so a timing test can lose under -j: the run is reported,
 	@# not a gate (test-tacky is the gate).

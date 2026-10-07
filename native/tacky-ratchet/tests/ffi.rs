@@ -186,6 +186,15 @@ fn stores_refuse_null_and_what_they_did_not_write() {
         assert_eq!(fingerprint, hex.as_bytes());
         assert_eq!(tacky_ratchet_fingerprint(null(), &mut fingerprint), TACKY_RATCHET_E_NULL);
 
+        // Signatures by the identity, beyond the ratchet's own.
+        let message = b"Sig(IK, data)";
+        assert_eq!(tacky_ratchet_store_sign(store, message.as_ptr(), message.len(), &mut signature), 0);
+        assert_eq!(tacky_ratchet_verify(&identity, message.as_ptr(), message.len(), &signature), 0);
+        assert_eq!(tacky_ratchet_verify(&identity, message.as_ptr(), message.len() - 1, &signature), TACKY_RATCHET_E_CRYPTO);
+        assert_eq!(tacky_ratchet_verify(&[0xff; 32], message.as_ptr(), message.len(), &signature), TACKY_RATCHET_E_ENCODING);
+        assert_eq!(tacky_ratchet_store_sign(store, null(), 1, &mut signature), TACKY_RATCHET_E_NULL);
+        assert_eq!(tacky_ratchet_verify(&identity, message.as_ptr(), message.len(), null()), TACKY_RATCHET_E_NULL);
+
         tacky_ratchet_store_free(store);
         tacky_ratchet_store_free(null_mut());
     }
@@ -334,7 +343,7 @@ fn header_and_source_name_the_same_functions() {
     let header = include_str!("../include/tacky_ratchet.h");
     let code: String = header.split("/*").map(|s| s.split_once("*/").map_or(s, |(_, code)| code)).collect();
     let declared: BTreeSet<&str> = code.split('(').filter_map(|s| s.rsplit(ident).next()).filter(|name| name.starts_with("tacky_ratchet_")).collect();
-    assert_eq!(defined.len(), 20);
+    assert_eq!(defined.len(), 22);
     assert_eq!(defined, declared);
 }
 

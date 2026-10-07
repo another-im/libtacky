@@ -643,23 +643,40 @@ TCLEXT_MAKE_FLAGS = TCL_INCLUDE=-I$(TCL9_INCLUDE) TCL_STUB_LIB=$(TCL9_STUB) TCLS
 $(EXT_DIR)/tclcrypto/tclcrypto.so: $(TCLCRYPTO_DIR)/tclcrypto.c $(TCLCRYPTO_DIR)/Makefile $(LIBRESSL_LIB)
 	$(MAKE) -C $(TCLCRYPTO_DIR) OUTDIR=$(abspath $(EXT_DIR)/tclcrypto) $(TCLEXT_MAKE_FLAGS)
 
-## tackyomemo: the `tackyomemo` Tcl 9 extension over tacky-omemo -> _build/ext/tackyomemo/
-##   native/tacky-omemo/tcl since 2026-09-29: the binding lives with the library.
-##   One command per library call, no policy (ROBOTS.md §7.2). Links the C
-##   library, libomemo-c, the vendored protobuf-c runtime and LibreSSL's
-##   libcrypto statically, so the .so depends only on the Tcl stubs.
+## tackyomemo: the `tackyomemo` Tcl 9 extension over tacky-ratchet -> _build/ext/tackyomemo/
+##   One command per function of the ratchet's C ABI (ext/tackyomemo/README.md);
+##   OMEMO above the ratchet is lib/taco/modules/omemo.tcl. The crate is linked
+##   in statically: no handle crosses to another extension, so the reason the
+##   others share libtacky_core.so does not apply.
 tackyomemo: $(EXT_DIR)/tackyomemo/tackyomemo.so
 
-AOMEMO_LIBS   = $(OMEMO_BUILD)/libtacky-omemo.a \
-                 $(LIBOMEMO_BUILD)/src/libomemo-c.a \
-                 $(OMEMO_BUILD)/libprotobuf-c-runtime.a \
-                 $(LIBRESSL_PREFIX)/lib/libcrypto.a -lpthread
+# tacky-ratchet is a workspace root of its own (native/tacky-ratchet/
+# Cargo.toml), with tacky-crypto beside it by path, which cargo builds along
+# into the same archive; hence its own manifest, lock and target tree. Always
+# release: a debug ratchet is slow enough to matter to the suites, and there
+# is no debug build of it anyone steps through from here.
+RATCHET_DIR        := $(TACKY_DIR)/native/tacky-ratchet
+RATCHET_TARGET_DIR ?= $(CARGO_TARGET_DIR)-ratchet
+override RATCHET_TARGET_DIR := $(abspath $(RATCHET_TARGET_DIR))
+RATCHET_A          := $(RATCHET_TARGET_DIR)/release/libtacky_ratchet.a
+RATCHET_SRCS       := $(wildcard $(RATCHET_DIR)/src/*.rs $(TACKY_DIR)/native/tacky-crypto/src/*.rs) \
+                      $(RATCHET_DIR)/Cargo.toml $(RATCHET_DIR)/Cargo.lock $(TACKY_DIR)/native/tacky-crypto/Cargo.toml
 
-$(EXT_DIR)/tackyomemo/tackyomemo.so: $(TACKYOMEMO_TCL)/tackyomemo.c $(OMEMO_DIR)/include/tacky_omemo.h $(OMEMO_BUILD)/libtacky-omemo.a
+$(RATCHET_A): $(RATCHET_SRCS)
+	CARGO_TARGET_DIR=$(RATCHET_TARGET_DIR) $(CARGO) build --manifest-path $(RATCHET_DIR)/Cargo.toml $(CARGO_LOCKED) --release --lib
+	touch $@
+
+# The version script exports the init and the ABI and hides the crate's
+# Rust runtime. The ABI stays exported, and called through the PLT, so the
+# fault shim preloaded under test-tackyomemo answers it; the soname is how
+# the shim finds the real functions in an object Tcl loaded RTLD_LOCAL.
+$(EXT_DIR)/tackyomemo/tackyomemo.so: $(EXT_SRC)/tackyomemo/tackyomemo.c $(RATCHET_DIR)/include/tacky_ratchet.h $(EXT_COMMON)/another_tcl.h $(RATCHET_A)
 	mkdir -p $(EXT_DIR)/tackyomemo
-	$(CC) $(TCLEXT_CFLAGS) -shared -I$(OMEMO_DIR)/include -o $@ $(TACKYOMEMO_TCL)/tackyomemo.c \
-	    $(AOMEMO_LIBS) $(TCL9_STUB)
-	printf 'package ifneeded tackyomemo 0.1 [list load [file join $$dir tackyomemo[info sharedlibextension]] Tackyomemo]\n' \
+	printf '{ global: Tackyomemo_Init; tacky_ratchet_*; local: *; };\n' > $(EXT_DIR)/tackyomemo/exports.map
+	$(CC) $(TCLEXT_CFLAGS) -shared -I$(RATCHET_DIR)/include -o $@ $(EXT_SRC)/tackyomemo/tackyomemo.c \
+	    $(RATCHET_A) $(TCL9_STUB) -lpthread -ldl -lm \
+	    -Wl,-soname,tackyomemo.so -Wl,--version-script,$(EXT_DIR)/tackyomemo/exports.map
+	printf 'package ifneeded tackyomemo 0.2 [list load [file join $$dir tackyomemo[info sharedlibextension]] Tackyomemo]\n' \
 	    > $(EXT_DIR)/tackyomemo/pkgIndex.tcl
 
 ## libtacky: Tcl library -- verify every package loads
@@ -924,7 +941,7 @@ test-tackykeyring: tackykeyring sqlite3 tackyomemo $(FAULT_SHIM)
 FAULT_SHIM ?= $(TACKY_DIR)/_build/fault/libtackyfault.so
 FAULT_RUN   = LD_PRELOAD=$(abspath $(FAULT_SHIM)) $(TCLSH9)
 fault-shim: $(FAULT_SHIM)
-$(FAULT_SHIM): $(EXT_COMMON)/tests/fault_shim.c $(FFI_DIR)/include/tacky_ffi.h $(FFI_DIR)/include/tacky_core.h
+$(FAULT_SHIM): $(EXT_COMMON)/tests/fault_shim.c $(FFI_DIR)/include/tacky_ffi.h $(FFI_DIR)/include/tacky_core.h $(RATCHET_DIR)/include/tacky_ratchet.h
 	mkdir -p $(dir $@)
 	$(CC) -std=c11 -O2 -fPIC -shared -Wall -Wextra -Werror -o $@ $< -ldl
 
@@ -958,10 +975,14 @@ test-tackycore: tackycore tackykeyring tackyxml $(FAULT_SHIM)
 	$(FAULT_RUN) $(EXT_SRC)/tackycore/tests/test_tackycore_faults.tcl $(abspath $(EXT_DIR)/tackycore)
 	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_session.tcl
 
-## test-tackyomemo: the OMEMO extension -- two accounts talk through the binding,
-##   both profiles, trust, identity change, restore from records.
-test-tackyomemo: tackyomemo
-	$(TCLSH9) $(TACKYOMEMO_TCL)/tests/test_tackyomemo.tcl $(abspath $(EXT_DIR)/tackyomemo)
+## test-tackyomemo: the ratchet's extension (ext/tackyomemo/tests): every
+##   command and every refusal, Alice and Bob from a bundle through accept,
+##   replies, a heartbeat, both stores and sessions put away and restored,
+##   through the Tcl commands alone; then, under the fault shim, the codes no
+##   input makes the ratchet say (RANDOM, NULL, LENGTH, one it does not know).
+test-tackyomemo: tackyomemo $(FAULT_SHIM)
+	$(TCLSH9) $(EXT_SRC)/tackyomemo/tests/test_tackyomemo.tcl $(abspath $(EXT_DIR)/tackyomemo)
+	$(FAULT_RUN) $(EXT_SRC)/tackyomemo/tests/test_tackyomemo_faults.tcl $(abspath $(EXT_DIR)/tackyomemo)
 
 ## test-libressl: what patches/libressl-*.patch fix, against the LibreSSL the
 ##   tree links (tests/c/test_libressl_dtls_mtu.c: a DTLS handshake nobody
@@ -1080,7 +1101,8 @@ coverage-c: tls-test-server $(FAULT_SHIM)
 	$(TCLSH9) $(TCLCRYPTO_DIR)/tests/test_tclcrypto.tcl $(COV_DIR)/ext/tclcrypto
 	$(MAKE) -C $(TCLCRYPTO_DIR) test-faults OUTDIR=$(COV_DIR)/ext/tclcrypto FAULTS=$(COV_DIR)/fault/tclcrypto \
 	    $(TCLEXT_MAKE_FLAGS) 'OPT=-O0 -g --coverage'
-	$(TCLSH9) $(TACKYOMEMO_TCL)/tests/test_tackyomemo.tcl $(COV_DIR)/ext/tackyomemo
+	$(TCLSH9) $(EXT_SRC)/tackyomemo/tests/test_tackyomemo.tcl $(COV_DIR)/ext/tackyomemo
+	$(FAULT_RUN) $(EXT_SRC)/tackyomemo/tests/test_tackyomemo_faults.tcl $(COV_DIR)/ext/tackyomemo
 	for e in $(COV_EXTS); do \
 	    ( cd $(COV_DIR)/ext/$$e && $(GCOV) -n *.gcda ) > $(COV_DIR)/c/$$e.gcov.txt 2>&1 || exit 1; \
 	done

@@ -78,7 +78,7 @@ PARTS = [
     ('tacky-xmpp (Rust)', ('native/tacky-xmpp/',)),
     ('tacky-core (Rust)', ('native/tacky-core/',)),
     ('tacky-keyring (Rust)', ('native/tacky-keyring/',)),
-    ('tacky-omemo (C)', ('native/tacky-omemo/',)),
+    ('tacky-ratchet (Rust)', ('native/tacky-ratchet/',)),
     ('tacky-media (C, C++)', ('native/tacky-media/',)),
     # Before ext/: first match wins.
     ('tclcrypto', ('ext/tclcrypto/',)),
@@ -92,7 +92,7 @@ PARTS = [
 ]
 
 SKIP = re.compile(
-    r'(^|/)third_party/|(^|/)speexdsp/|(^|/)miniaudio\.h$|(^|/)Cargo\.lock$'
+    r'(^|/)third_party/|(^|/)speexdsp/|(^|/)miniaudio\.h$|(^|/)Cargo\.lock$|^native/tacky-ratchet/tests/picomemo/'
     r'|(^|/)package-lock\.json$|(^|/)LICENSE[^/]*$|(^|/)COPYING[^/]*$')
 
 GENERATED = {
@@ -298,7 +298,7 @@ def loc_markdown(root):
 # (component, language, what it is, the path prefixes of its code). A file
 # belongs to the first component one of whose prefixes it starts with, and
 # its test lines with it: native/tacky-xmpp/tests/, ext/sqlite3/tests/,
-# native/tacky-omemo/tests/, a Rust #[cfg(test)] module. A lib/<pkg>/ that only
+# native/tacky-ratchet/tests/, a Rust #[cfg(test)] module. A lib/<pkg>/ that only
 # loads a component's extension (lib/tackytls, lib/tclcrypto, ...) is that
 # component's. The component cell is also the key the last coverage figures
 # are read back by (readme()).
@@ -324,10 +324,10 @@ COMPONENTS = [
      "(`rtc/gen.tcl` writes most of it from its header), `another_rtc::audio` and `another_rtc::video` "
      "over rtc-ma and rtc-mv, the Tk viewer `another_rtc::view`; another-rtc's own ext/ until its v0.2",
      ('ext/another_rtc/',)),
-    ('`ext/tackycore`, `ext/tackykeyring`, `ext/tackyxml`', 'C, Tcl',
-     'the Tcl bindings of tacky-core and tacky-keyring, the XML boundary, and the JSON helpers they share',
-     # after ext/sqlite3 and ext/tackytls above: ext/common and the three
-     ('ext/', 'lib/tackycore/', 'lib/tackykeyring/', 'lib/tackyxml/')),
+    ('`ext/tackycore`, `ext/tackykeyring`, `ext/tackyxml`, `ext/tackyomemo`', 'C, Tcl',
+     'the Tcl bindings of tacky-core, tacky-keyring and tacky-ratchet, the XML boundary, and the JSON helpers they share',
+     # after ext/sqlite3 and ext/tackytls above: ext/common and the four
+     ('ext/', 'lib/tackycore/', 'lib/tackykeyring/', 'lib/tackyxml/', 'lib/tackyomemo/')),
     ('`ext/tclcrypto`, `ext/tclemnotify`', 'C',
      "the push envelope, the browser's event notifier",
      ('ext/tclcrypto/', 'ext/tclemnotify/', 'lib/tclcrypto/')),
@@ -343,9 +343,9 @@ COMPONENTS = [
     ('`native/tacky-keyring`', 'Rust',
      'the key vault: Argon2id, XChaCha20-Poly1305',
      ('native/tacky-keyring/',)),
-    ('`native/tacky-omemo`', 'C',
-     'OMEMO 0.3 and `urn:xmpp:omemo:2` over libomemo-c, and its Tcl binding',
-     ('native/tacky-omemo/', 'lib/tackyomemo/')),
+    ('`native/tacky-ratchet`', 'Rust',
+     'the OMEMO ratchet: X3DH, the Double Ratchet, XEdDSA, the wire framing and payload cipher of OMEMO 0.3, with a C ABI',
+     ('native/tacky-ratchet/',)),
     ('`native/tacky-media`', 'C, C++, Tcl',
      'call media: one native backend per build, `webrtc` (libwebrtc, loaded at run time; '
      'the wrapper and its frame stream are here) or `another-rtc` (the in-process stack, the '
@@ -373,7 +373,7 @@ TEST_RULES = [
     (r'^tests/taco/(test_media_|media_conformance|mock_media|mock_rtc)', '`native/tacky-media`'),
     (r'^tests/taco/test_(jid|lenpipe|xmppnode|libtacky_init)\.tcl$|^tests/tcl/test_libtacky\.tcl$',
      '`lib/jid`, `lib/xmppnode`, `lib/lenpipe`, `lib/libtacky`'),
-    (r'^tests/tcl/test_profile_lock\.tcl$', '`ext/tackycore`, `ext/tackykeyring`, `ext/tackyxml`'),
+    (r'^tests/tcl/test_profile_lock\.tcl$', '`ext/tackycore`, `ext/tackykeyring`, `ext/tackyxml`, `ext/tackyomemo`'),
     (r'^tests/embed_host\.c$', '`embed/`'),
     (r'^tests/(taco|taco_integration|tcl)/', '`lib/taco`'),
 ]
@@ -559,10 +559,10 @@ FAMILIES = [
     ('Rust: tacky-xmpp', re.compile(r'^native/tacky-xmpp/.*\.rs$'), RUST_CASE),
     ('Rust: tacky-core', re.compile(r'^native/tacky-core/.*\.rs$'), RUST_CASE),
     ('Rust: tacky-keyring', re.compile(r'^native/tacky-keyring/.*\.rs$'), RUST_CASE),
-    ('Tcl extensions (ext/*, ext/another_rtc/*, native/tacky-omemo/tcl)',
-     re.compile(r'^(ext/another_rtc/[^/]+|ext/[^/]+|native/tacky-omemo/tcl)/tests/.*\.tcl$'),
+    ('Rust: tacky-ratchet', re.compile(r'^native/tacky-ratchet/.*\.rs$'), RUST_CASE),
+    ('Tcl extensions (ext/*, ext/another_rtc/*)',
+     re.compile(r'^(ext/another_rtc/[^/]+|ext/[^/]+)/tests/.*\.tcl$'),
      TCL_CASE),
-    ('C: tacky-omemo (ctest programs)', re.compile(r'^native/tacky-omemo/tests/.*\.c$'), C_CASE),
     ('C: tacky-media: webrtc (ctest programs)', re.compile(r'^native/tacky-media/webrtc/tests/.*\.(c|cc|cpp)$'), C_CASE),
 ]
 
@@ -663,8 +663,7 @@ def c_rows(cov):
         for m in re.finditer(r"File '([^']+)'\nLines executed:([0-9.]+)% of (\d+)", text):
             src, p, n = m.group(1), float(m.group(2)), int(m.group(3))
             # The extensions' own sources: ext/<name>/ (the standalone
-            # tclcrypto and tclemnotify among them), native/tacky-omemo/tcl/, the OMEMO C library
-            # (native/tacky-omemo/src/, coverage.mk's coverage-omemo), the embedding's
+            # tclcrypto and tclemnotify among them), the embedding's
             # embed/ (coverage.mk's coverage-embed); not the headers of the
             # libraries under them. The another-rtc backend's rtc-ma, rtc-mv,
             # their Tcl bindings under its ext/ and its C library
@@ -680,7 +679,7 @@ def c_rows(cov):
                 m2 = re.search(r'(?:^|/)((?:rtc-m[av]/(?:src|tcl)|ext/(?:rtcma|rtcmv|rtc/tcl)|tcl/tcl%s)/[^/]+\.c)$' % lib, src)
                 prefix = 'another-rtc/'
             else:
-                m2 = re.search(r'(?:^|/)((?:ext/another_rtc/[^/]+|ext/[^/]+|native/tacky-omemo/tcl|native/tacky-omemo/src|embed)/[^/]+\.c)$', src)
+                m2 = re.search(r'(?:^|/)((?:ext/another_rtc/[^/]+|ext/[^/]+|embed)/[^/]+\.c)$', src)
             if not m2:
                 continue
             covered = round(p * n / 100.0)
@@ -746,7 +745,7 @@ def report(cov, root):
     else:
         lines += ['### Rust', '', 'not measured (no rust/summary.json)', '']
     if c:
-        out, cc, ct = table('C: the Tcl extensions and tacky-omemo (per file)', 'lines', c)
+        out, cc, ct = table('C: the Tcl extensions (per file)', 'lines', c)
         lines += out
         summary.append(('C', cc, ct))
     else:
@@ -765,15 +764,13 @@ def report(cov, root):
 
 
 # The C rows grouped into what a reader knows them as, from the gcov file's
-# name (coverage.mk's): an extension, the OMEMO library, the embedding, a media
-# library.
+# name (coverage.mk's): an extension, the embedding, a media library.
 C_GROUPS = [
     (r'^embed', 'embed/ (the libtacky shim, launcher)'),
     (r'^(media-)?rtc$', 'another-rtc: libdatachannel binding'),
     (r'^(media-)?rtcma$', 'another-rtc: rtc-ma (audio)'),
     (r'^(media-)?rtcmv$', 'another-rtc: rtc-mv (video)'),
     (r'^(media-)?another_rtc$', 'another-rtc: libanother_rtc (the C API)'),
-    (r'^omemo-lib$', 'tacky-omemo (the library)'),
 ]
 
 

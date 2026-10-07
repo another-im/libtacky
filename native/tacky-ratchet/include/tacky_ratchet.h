@@ -125,6 +125,21 @@ int tacky_ratchet_store_rotate_signed_prekey(tacky_ratchet_store_t *store);
  * hex digits, not NUL-terminated. */
 int tacky_ratchet_fingerprint(const uint8_t identity[32], char out[64]);
 
+/* Sign `message` with the store's identity key, as the signed pre-key is
+ * signed (XEdDSA, libsignal's form): for what the host signs as this device
+ * beyond the ratchet, XEP-0384's Sig(IK, data). */
+int tacky_ratchet_store_sign(const tacky_ratchet_store_t *store,
+                             const uint8_t *message, size_t len,
+                             uint8_t signature[64]);
+
+/* Check a signature tacky_ratchet_store_sign (or any OMEMO 0.3 client) made
+ * over `message` under a raw identity key: 0 when it verifies,
+ * TACKY_RATCHET_E_CRYPTO when it does not, TACKY_RATCHET_E_ENCODING when
+ * the key is not a point. */
+int tacky_ratchet_verify(const uint8_t identity[32],
+                         const uint8_t *message, size_t len,
+                         const uint8_t signature[64]);
+
 /* Start a session with a peer device from its bundle, as the initiator, into
  * `*out`: its identity key, its signed pre-key's id, key and signature, and
  * one of its one-time pre-keys picked at random, or `prekey` NULL when the
