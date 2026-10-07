@@ -67,7 +67,7 @@ SKIP = re.compile(
 
 GENERATED = {
     'tacky-core/include/tacky_ffi.h',
-    'lib/tackywire/methods.tcl',
+    'lib/wire/methods.tcl',
 }
 
 TESTS = re.compile(r'(^|/)tests?/')
@@ -235,18 +235,18 @@ COMPONENTS = [
     ('`lib/taco`', 'Tcl 9',
      'the client: accounts, roster, messages, MUC, OMEMO, calls, files; one module per area',
      ('lib/taco/',)),
-    ('`lib/tackywire`', 'Tcl',
+    ('`lib/wire`', 'Tcl',
      "the wire: dispatch through the schema's allow-list, replies, events",
-     ('lib/tackywire/',)),
-    ('`lib/tackystorage`, `ext/sqlite3`', 'Tcl, C',
+     ('lib/wire/',)),
+    ('`lib/storage`, `ext/sqlite3`', 'Tcl, C',
      'the store: SQLCipher through the `sqlite3` package',
-     ('lib/tackystorage/', 'ext/sqlite3/')),
-    ('`lib/tackyhttp`', 'Tcl',
+     ('lib/storage/', 'ext/sqlite3/')),
+    ('`lib/http`', 'Tcl',
      "HTTP/1.1 over libtacky's TLS channel",
-     ('lib/tackyhttp/',)),
-    ('`lib/xmpp`, `lib/tackydriver`', 'Tcl',
+     ('lib/http/',)),
+    ('`lib/xmpp`, `tests/driver`', 'Tcl',
      'JIDs (RFC 7622) and the stanza node, and taco driven in process for the test suites and the Tk example',
-     ('lib/xmpp/', 'lib/tackydriver/')),
+     ('lib/xmpp/', 'tests/driver/')),
     # Before the `ext/` catch-all below: the first matching prefix wins.
     ('`ext/tackycrypto`, `tacky-crypto`', 'C, Rust',
      "the crypto the store and the `tackycrypto` package run on: SHA-1/2/3, HMAC, HKDF, PBKDF2, "
@@ -259,17 +259,17 @@ COMPONENTS = [
      "(`tacky_media.h`, either implementation, linked or loaded by path), and the Tk viewer "
      "of a frame stream `tackymedia::view`",
      ('ext/tackymedia/',)),
-    ('`lib/tackymedia`', 'Tcl',
+    ('`lib/media`', 'Tcl',
      'the `tacky::media` contract calls run on, and its backends: the native adapter over '
      '`ext/tackymedia` (`webrtc` or `datachannel`, one per build), `host` and `remote`',
-     ('lib/tackymedia/',)),
+     ('lib/media/',)),
     ('`ext/tackycore`, `ext/tackykeyring`, `ext/tackyomemo`', 'C, Tcl',
      'the Tcl bindings of tacky-core (the stream, the XML fragments, the TLS channel), tacky-keyring '
      'and tacky-omemo, and the header and fault shim they share',
      # after ext/sqlite3, ext/tackycrypto and ext/tackymedia above: ext/common.h and the three
      # bindings left under ext/ (the fault shim they share is attributed by
      # path below: it moved out to tests/c/fault_shim.c)
-     ('ext/', 'lib/tackykeyring/')),
+     ('ext/', 'lib/keyring/')),
     ('`tacky-core`', 'Rust',
      'the stream core: SRV and host-meta, TCP, STARTTLS, direct TLS and WebSocket over rustls, the '
      'certificate verdicts, the bounded XML stream; sans-io TLS and the C ABI',
@@ -311,13 +311,13 @@ REST = ('everything else', 'Tcl, Python, sh, make, CMake',
 # name says it is about another component; tests/taco_integration/ drives
 # the client against a real server.
 TEST_RULES = [
-    (r'^tests/taco/test_tackywire', '`lib/tackywire`'),
+    (r'^tests/taco/test_tackywire', '`lib/wire`'),
     (r'^tests/taco/(test_session_|session_rig|session_auth_rig|mock_stream)', '`lib/taco/session`'),
-    (r'^tests/(taco|tcl)/test_tackystorage', '`lib/tackystorage`, `ext/sqlite3`'),
-    (r'^tests/taco/test_tackyhttp', '`lib/tackyhttp`'),
-    (r'^tests/taco/(test_media_|media_conformance|mock_media|mock_rtc)', '`lib/tackymedia`'),
+    (r'^tests/(taco|tcl)/test_tackystorage', '`lib/storage`, `ext/sqlite3`'),
+    (r'^tests/taco/test_tackyhttp', '`lib/http`'),
+    (r'^tests/taco/(test_media_|media_conformance|mock_media|mock_rtc)', '`lib/media`'),
     (r'^tests/taco/test_(jid|xmppnode|tackydriver_init)\.tcl$|^tests/tcl/test_tackydriver\.tcl$',
-     '`lib/xmpp`, `lib/tackydriver`'),
+     '`lib/xmpp`, `tests/driver`'),
     (r'^tests/tcl/test_profile_lock\.tcl$', '`ext/tackycore`, `ext/tackykeyring`, `ext/tackyomemo`'),
     (r'^tests/c/fault_shim\.c$', '`ext/tackycore`, `ext/tackykeyring`, `ext/tackyomemo`'),
     (r'^tests/embed_host\.c$', '`embed/`'),

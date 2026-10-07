@@ -11,7 +11,7 @@
  *
  * `call` is the whole binding to the crate: tacky_keyring_call(method,
  * json_in, &json_out). Typing (dicts in and out, base64 for bytes) lives in
- * lib/tackykeyring/tackykeyring.tcl, so this file never changes when the
+ * lib/keyring/tackykeyring.tcl, so this file never changes when the
  * keyring grows a method. Errors from the Rust side surface as Tcl errors
  * with -errorcode {ATCL tackykeyring <code> <NAME>}, NAME the
  * TACKY_KEYRING_E_* constant without its prefix -- ARG, IO, WRONG_SECRET,

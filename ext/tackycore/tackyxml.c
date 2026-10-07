@@ -14,7 +14,7 @@
  * no text between (until 2026-10-07 it crossed as JSON, through
  * ../common/atcl_json.h). Until 2026-09-29 these two commands were half of
  * the `axs` extension, whose other half became tackyhttp (and that, the
- * same day, Tcl in lib/tackyhttp).
+ * same day, Tcl in lib/http).
  *
  * Errors raise with -errorcode {ATCL tackyxml <code> <NAME>}: ARG (1) for
  * XML or a node the core refuses, PANIC (4), OTHER for a code this file

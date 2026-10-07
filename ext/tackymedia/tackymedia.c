@@ -3,11 +3,11 @@
  * the media library's C ABI (tacky-media/include/tacky_media.h).
  *
  * The header is the C form of the tacky::media contract
- * (lib/tackymedia/media.tcl), so this file only converts: Tcl values to C
+ * (lib/media/media.tcl), so this file only converts: Tcl values to C
  * strings, enums and byte buffers on the way in, and every tacky_media_event
  * to one Tcl callback in the contract's event shape on the way out. What the
  * peers, tracks, devices and data channels do is the implementation's;
- * lib/tackymedia/media_native.tcl registers the backend over these commands.
+ * lib/media/media_native.tcl registers the backend over these commands.
  *
  * Any implementation of the header can sit behind it: the libtackymedia
  * this extension is linked against (libdatachannel + rtc-ma + rtc-mv), or a

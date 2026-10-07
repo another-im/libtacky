@@ -28,14 +28,14 @@ another product on the machine.
 ## Where it runs
 
 Only from a checkout, under the machine's own `wish9.0`: it loads
-`lib/tackydriver` and the rest of `lib/` from the tree beside it and the C
+`tests/driver` and the rest of `lib/` from the tree beside it and the C
 extensions from `_build/ext/`. There is no one-file build of it; the
 backend ships as `dist/libtacky.a` for hosts that link it and as
 `dist/tackyd-json` for hosts that spawn it, and neither carries Tk.
 
 ## What it shows
 
-1. **Boot.** `package require tackydriver` (`lib/tackydriver`), then
+1. **Boot.** `package require tackydriver` (`tests/driver`), then
    `tacky_init` with the four options a host has to settle: whether stores
    live on disk, which product owns the profile, what the client calls itself on the wire, and
    which media backend calls run on (`auto`: webrtc or datachannel, whichever the
@@ -70,7 +70,7 @@ which is how the client changes account or chat cleanly.
 
 In this interpreter a method without `-command` answers in place (the read
 watermark uses that); with `-command` the answer comes through the same
-callback tokens a host over the JSON contract gets (`lib/tackywire`), so
+callback tokens a host over the JSON contract gets (`lib/wire`), so
 the code reads the same either way.
 
 ## The test

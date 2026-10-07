@@ -75,7 +75,7 @@ snit::type jlog_type {
 
     # Each a command prefix taking `level ?callback?`: an implementation's
     # engines share one sink, which the native backends' adapter splits by
-    # source (lib/tackymedia/media_native.tcl): libdatachannel, rtcma and
+    # source (lib/media/media_native.tcl): libdatachannel, rtcma and
     # rtcmv are datachannel's, webrtc is libtackymedia_webrtc's.
     typevariable NATIVE {
         libdatachannel {::tacky::media::native::set-log-level libdatachannel}

@@ -20,7 +20,7 @@ check (`make check-api`) fails, with one line per finding, when:
   generated  a file generated here is not what the schema generates now
 
 gen (`make gen-api`) writes this repository's generated files,
-lib/tackywire/methods.tcl (tcl.py) and HANDBOOK.md (docs.py), and with --ts
+lib/wire/methods.tcl (tcl.py) and HANDBOOK.md (docs.py), and with --ts
 or --swift the bindings in that language (bindings.py) at the path given, for
 a program embedding libtacky to keep its own copy.
 

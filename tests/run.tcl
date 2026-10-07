@@ -186,6 +186,7 @@ foreach d [extPackageDirs $buildTree] {
 set env(TACO_AUTOPATH) [join [list [file join $root lib] \
                                   {*}$extDirs \
                                   [file join $here taco] \
+                                  [file join $here driver] \
                                   $suiteDir] "
 "]
 

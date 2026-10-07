@@ -1,5 +1,5 @@
 # Test of the tackykeyring extension under tclsh 9 and of the typed Tcl
-# layer over it (lib/tackykeyring/tackykeyring.tcl, package tacky::keyring).
+# layer over it (lib/keyring/tackykeyring.tcl, package tacky::keyring).
 # No tcltest (its 9.1 package is broken on this machine, see tests/run.tcl);
 # plain asserts like the sibling suites.
 #
@@ -16,7 +16,7 @@ lappend auto_path $extdir
 set here [file dirname [file normalize [info script]]]
 # The typed layer, from the checkout (its package index is lib/'s, which is
 # not on this suite's path).
-source [file join $here .. .. .. lib tackykeyring tackykeyring.tcl]
+source [file join $here .. .. .. lib keyring tackykeyring.tcl]
 
 set fails 0
 proc check {name cond} {

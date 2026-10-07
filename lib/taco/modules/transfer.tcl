@@ -77,7 +77,7 @@
 #                                                  one that answered, if known)
 
 # The builtin backend's client is tacky::http::* (package tackyhttp,
-# lib/tackyhttp), Tcl over the interpreter's own sockets; its https is
+# lib/http), Tcl over the interpreter's own sockets; its https is
 # tacky::tls (the tackytls channel over tacky-core's rustls, the XMPP
 # connection's roots and anchors), loaded at the first https request only.
 package require tackyhttp

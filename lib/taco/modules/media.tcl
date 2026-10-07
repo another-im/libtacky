@@ -7,7 +7,7 @@
 # tacky media backends     ?-command $cb?  ;# name -> open|available|loadable, every
 #                                          ;# backend compiled into this build
 # tacky media status       ?-command $cb?  ;# backend requested fallback reason
-# tacky media capabilities ?-command $cb?  ;# flag -> bool, see lib/tackymedia/media.tcl
+# tacky media capabilities ?-command $cb?  ;# flag -> bool, see lib/media/media.tcl
 # tacky media host_event   -pc $pc -type $t ...  ;# host backend only
 #
 # tacky listen media <HostCommand> $cmd  ;# -op $verb -pc $pc ...
@@ -23,8 +23,8 @@
 #   datachannel    tacky-media's other stack in process (libtackymedia:
 #            libdatachannel with rtc-ma and rtc-mv, linked into the binding
 #            tackymedia::rtc), for a build that bundles no libwebrtc.
-#   host     the embedding app's own stack (lib/tackymedia/media_host.tcl).
-#   remote   the browser page's (lib/tackymedia/media_remote.tcl).
+#   host     the embedding app's own stack (lib/media/media_host.tcl).
+#   remote   the browser page's (lib/media/media_remote.tcl).
 #   auto     webrtc when -webrtc-lib names a library or the one beside the
 #            executable loads, else datachannel when its binding loads with
 #            libtackymedia linked in, else an error naming both.
@@ -50,9 +50,9 @@
 #
 # On the `host` backend the media half is the frontend's: every command
 # leaves as a <HostCommand> event and every answer comes back through
-# `host_event`. See lib/tackymedia/media_host.tcl. `remote` is the same idea in
+# `host_event`. See lib/media/media_host.tcl. `remote` is the same idea in
 # the shape the browser client already speaks -- four `calls` events out,
-# four `calls` reports in (lib/tackymedia/media_remote.tcl); taco_type's
+# four `calls` reports in (lib/media/media_remote.tcl); taco_type's
 # `-media remote` is its older spelling.
 
 package require tackymedia

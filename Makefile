@@ -65,12 +65,12 @@ LIB_NAME     := tacky
 LIB_SHIM_SRC := embed/tacky.c
 
 # Only the script tree goes into the image: embed/tacky.c boots the backend
-# through lib/tackywire. `tests/` is a development artefact, and so is
-# lib/tackydriver, the in-process driver the suites and the Tk example run
+# through lib/wire. `tests/` is a development artefact, and so is
+# tests/driver, the in-process driver the suites and the Tk example run
 # from a checkout; the shared extensions are built under _build/ext/,
 # outside SOURCES.
 SOURCES      := lib
-APP_EXCLUDE  := tests dist tackydriver
+APP_EXCLUDE  := tests dist
 
 # What the interpreter carries besides Tcl itself (tcl.mk): the tcllib
 # modules below (tclwuffs left on 2026-09-29, the user's ruling: Tacky
@@ -607,7 +607,7 @@ android-lib:
 # platforms/ios.mk folds the two into an xcframework.
 #
 # No a/v: the in-process stack is datachannel's, and on the phone media belongs to
-# WebRTC.xcframework under the `host` media backend (lib/tackymedia/media_host.tcl),
+# WebRTC.xcframework under the `host` media backend (lib/media/media_host.tcl),
 # so the shim is compiled with -DTACKY_WITHOUT_AV and the archive carries no
 # C++. The dependencies (LibreSSL, the Rust FFI, tacky-crypto and ratchet
 # archives) come from platforms/ios.mk, which calls this target with their paths.
@@ -761,7 +761,7 @@ ios-lib:
 #   file and pipe calls; the one the first link proof added) -- and naming
 #   them is the host's business (the Tauri shell's Windows link); an archive
 #   records no such thing.
-# * The transfers' HTTP client is Tcl (lib/tackyhttp, in the image) over
+# * The transfers' HTTP client is Tcl (lib/http, in the image) over
 #   tackytls (in the archive), as on every other target; which backend a
 #   Windows host picks is TRANSFER.md §3's.
 #

@@ -1,4 +1,4 @@
-# What the media layer keeps out of the log: lib/tackymedia's redact, as
+# What the media layer keeps out of the log: lib/media's redact, as
 # tacky-media's ar_redact does it for the engines' lines (an ICE pwd,
 # a password or credential, a ufrag beside a pwd, a STUN or TURN URL's
 # user:pass@), applied to every error event's reason a backend emits and to

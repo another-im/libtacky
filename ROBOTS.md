@@ -18,7 +18,7 @@ Dates are when a decision was made; check `git log` for what landed since.
    │              extension's *_Init (embed/extensions.h), then
    │              ::tacky::wire::boot with the host's sink
    ▼
- lib/tackywire   dispatch: only methods in the schema (lib/tackywire/methods.tcl,
+ lib/wire        dispatch: only methods in the schema (lib/wire/methods.tcl,
    │             generated); arguments typed; replies and events jsonified
    ▼
  lib/taco        the client object and one module per area (account, connection,
@@ -27,8 +27,8 @@ Dates are when a decision was made; check `git log` for what landed since.
    │     └── tackycore  ─ tacky-core (Rust): the stream core, one connection
    │                      per handle (resolve, connect, TLS, XML)
    ├── tackykeyring ─ tacky-keyring (Rust): the key vault
-   ├── sqlite3 (SQLCipher) ─ lib/tackystorage: one encrypted store per account
-   ├── tackytls ─ lib/tackyhttp: HTTP uploads and downloads
+   ├── sqlite3 (SQLCipher) ─ lib/storage: one encrypted store per account
+   ├── tackytls ─ lib/http: HTTP uploads and downloads
    ├── tackyomemo ─ tacky-omemo (Rust): the OMEMO ratchet; device lists,
    │             bundles, trust and the stanzas are omemo.tcl's
    └── tacky::media: webrtc | datachannel | host | remote backend for calls
@@ -56,7 +56,7 @@ tacky-xmpp, did this until 2026-10-07). Everything above the session
 data key sealed in the keyring (`<store>.keys`, Argon2id) unlocks them.
 Acks to the server are released only after a stanza is stored.
 
-**HTTP.** Every HTTP exchange is Tacky's: lib/tackyhttp (HTTP/1.1 in Tcl)
+**HTTP.** Every HTTP exchange is Tacky's: lib/http (HTTP/1.1 in Tcl)
 over tacky::tls (rustls, the connection's roots and the user's anchor).
 Tacky's own transfers (file.tcl, the directory) use it through the
 transfer object's `builtin` backend, and a host makes its own through the
@@ -129,7 +129,7 @@ failures for the host for 7 days.
    `make check-api` must pass. Every method is `snake_case` (the older camelCase
    ones were renamed before the API froze, and check-api refuses a new one),
    events `<PascalCase>`, types `PascalCase`. Generated files (`HANDBOOK.md`,
-   `lib/tackywire/methods.tcl`, `tacky_ffi.h`) are never edited by hand.
+   `lib/wire/methods.tcl`, `tacky_ffi.h`) are never edited by hand.
 4. **Every fix gets a test that fails without it.** Tests are named as
    sentences, in the style of the suite beside them.
 5. **Commits.** Small, one per change. The message is one descriptive
@@ -350,7 +350,7 @@ missing required argument (`null` and `""` count as missing), and a value
 that is not of its type where the schema's type can be checked (int,
 double, bool, list, a list of ints or of objects, dict; for an optional
 argument `null` and `""` mean "not given" and skip the check). The required and typed
-arguments are generated into `lib/tackywire/methods.tcl`. Other unknown
+arguments are generated into `lib/wire/methods.tcl`. Other unknown
 arguments pass through. `base64` arguments are
 decoded to bytes before dispatch; `bool` takes `true`/`false`, `1`/`0` and
 their string forms; otherwise the backend is untyped on the way in (`5` and
@@ -427,7 +427,7 @@ two rigs run side by side with their own `XMPP_PORT` and `XMPP_HTTP_PORT`
 (say 6222 and 6280 for the second). `make coverage` counts each language
 from its own tests; `coverage-all` instruments the extensions and merges.
 
-**Hacking, in detail.** Give `lib/tackywire`'s reply table the reply's type
+**Hacking, in detail.** Give `lib/wire`'s reply table the reply's type
 when it is not a string. A getter is a bare noun or `get_x`, a setter
 `set_x`, a predicate `is_x` or `has_x`. The handbook's prose: `docs/using.md`,
 `docs/building.md`, `docs/debugging.md`, `docs/hacking.md`;

@@ -37,7 +37,7 @@
 #
 # Package `tacky::keyring`: this file. It requires `tackykeyring`, the
 # extension, whose index is _build/ext/tackykeyring/ in a checkout and
-# lib/tackykeyring/pkgIndex.tcl's static registration inside the archive.
+# lib/keyring/pkgIndex.tcl's static registration inside the archive.
 
 package require tackykeyring
 package require json

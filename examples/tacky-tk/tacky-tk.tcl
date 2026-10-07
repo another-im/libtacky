@@ -34,6 +34,7 @@
 
 set root [file normalize [file join [file dirname [info script]] .. ..]]
 lappend auto_path [file join $root lib]
+lappend auto_path [file join $root tests driver]
 lappend auto_path {*}[glob -nocomplain -type d [file join $root _build ext *]]
 
 package require Tk

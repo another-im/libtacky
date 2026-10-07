@@ -1,4 +1,4 @@
-# The builtin transfer backend's HTTP client in Tcl (lib/tackyhttp,
+# The builtin transfer backend's HTTP client in Tcl (lib/http,
 # HTTP-TCL.md §3): tacky::http::open/start/cancel/close, the events, and every
 # rule of the Rust client it replaces -- tacky-core's src/http.rs and its
 # unit tests, ffi/http.rs's tests, tests/cov_http*.rs and

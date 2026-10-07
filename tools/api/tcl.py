@@ -3,7 +3,7 @@
 What a frame ["module","method",{args},token?] reaches is decided in three
 places, and this module reads all three the way they route:
 
-  lib/tackywire/tackywire.tcl      `::tacky::wire::dispatch`: every frame becomes
+  lib/wire/tackywire.tcl           `::tacky::wire::dispatch`: every frame becomes
                                    `taco_call ::taco <module> <method> -k v ...`
   lib/taco/taco.tcl                taco_type: a `component X -public X` is a
                                    process-wide module (account, storage, ...);
@@ -29,7 +29,7 @@ A `-command [mymethod ...]` the body hands an iq of its own is not an answer:
 the caller's token is never heard of. Everything else is a notify: a token
 sent to it is never answered.
 
-generate(schema) writes lib/tackywire/methods.tcl, the method table the
+generate(schema) writes lib/wire/methods.tcl, the method table the
 dispatcher admits: `::tacky::wire::dispatch` refuses a frame whose (module,
 method) is not in it, so a frame reaches exactly what the schema names: the
 internal verbs (hooks, getters that return instead of answering, verbs that
@@ -341,7 +341,7 @@ class TclTree:
 
 def reply_table(tacky_dir):
     """tackywire's -types and -schemas tables, parsed as Tcl lists."""
-    path = os.path.join(tacky_dir, 'lib', 'tackywire', 'tackywire.tcl')
+    path = os.path.join(tacky_dir, 'lib', 'wire', 'tackywire.tcl')
     src = open(path, encoding='utf-8').read()
     out = {}
     for opt in ('-types', '-schemas', '-argschemas'):
@@ -379,9 +379,9 @@ def tcl_list(text):
     return out
 
 
-# -- lib/tackywire/methods.tcl ------------------------------------------------
+# -- lib/wire/methods.tcl -----------------------------------------------------
 
-OUT = 'lib/tackywire/methods.tcl'
+OUT = 'lib/wire/methods.tcl'
 
 WIDTH = 78
 

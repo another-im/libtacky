@@ -19,7 +19,7 @@ is dropped there: if it does not build from source it is not reproducible.
 `taco` requires `sqlite3`, `tackykeyring`, `tackycore`, `tackyxml`,
 `tackyomemo` and `tackycrypto` at load time (tackystorage.tcl, storage.tcl,
 connection.tcl, omemo.tcl, transfer.tcl, push.tcl), and `tackyhttp` (Tcl,
-lib/tackyhttp) loads `tackytls` at its first https request
+lib/http) loads `tackytls` at its first https request
 (`tackycore`, `tackyxml` and `tackytls` are one shared object, so the
 first of them to be required provides the other two); `tackymedia::rtc`
 is loaded by the native media backends only (`webrtc` or `datachannel`; a

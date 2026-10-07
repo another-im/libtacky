@@ -143,7 +143,7 @@ OBJ          := $(WASM_BUILD)/obj
 # The sqlite3 package without the codec: deps.mk's SQLCIPHER_CFLAGS minus
 # SQLITE_HAS_CODEC, EXTRA_INIT and the provider; THREADSAFE=0 (one thread,
 # no pthreads), OMIT_LOAD_EXTENSION (nothing to dlopen). A `PRAGMA key`
-# against it is an unknown pragma, which lib/tackystorage refuses up front.
+# against it is an unknown pragma, which lib/storage refuses up front.
 SQLCIPHER_SRC    := $(SQLCIPHER_BUILD)/sqlcipher-$(SQLCIPHER_VER)
 SQLCIPHER_AMALG  := $(SQLCIPHER_SRC)/sqlite3.c
 SQLCIPHER_TCLSRC := $(SQLCIPHER_SRC)/src/tclsqlite.c
@@ -395,10 +395,10 @@ $(OUT_FS): $(TCL_SRC)/unix/configure $(TCLLIB_DIR) $(STAGED_SRCS)
 	cp -r $(TACKY_DIR)/lib $(@D)/tcl/tacky
 	# The browser runs on `remote`: nothing of the datachannel backend's Tcl
 	# half (its adapter over the native binding) goes in.
-	rm -f $(@D)/tcl/tacky/tackymedia/media_native.tcl
+	rm -f $(@D)/tcl/tacky/media/media_native.tcl
 	# The entry the worker sources before it calls tacky_embed_init: the
 	# name and path it has always had, so anotherim-js needs no change; the
-	# boot is the one libtacky.a runs (lib/tackywire, ::tacky::wire::boot).
+	# boot is the one libtacky.a runs (lib/wire, ::tacky::wire::boot).
 	printf '%s\n' \
 	    '# Written by platforms/wasm.mk: the worker boots the backend as libtacky.a does.' \
 	    'package require tackywire' \

@@ -7,7 +7,7 @@
  * that thread (Tcl_ThreadQueueEvent); the Tcl side emits through the command
  * tacky_native_emit, which calls the host's callback on the backend thread.
  * Requests go to ::tacky::wire::dispatch and the backend comes up through
- * ::tacky::wire::boot: the JSON contract is lib/tackywire's, this file only
+ * ::tacky::wire::boot: the JSON contract is lib/wire's, this file only
  * carries it across the thread boundary.
  */
 #include <stddef.h>
@@ -74,7 +74,7 @@ static void Emit(tacky *t, const char *s, Tcl_Size len) {
     Tcl_DStringFree(&ds);
 }
 
-/* tacky_native_emit json: what lib/tackywire's sink calls with one message. */
+/* tacky_native_emit json: what lib/wire's sink calls with one message. */
 static int EmitCmd(void *cd, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[]) {
     Tcl_Size len;
     const char *s;

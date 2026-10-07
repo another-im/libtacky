@@ -1574,7 +1574,7 @@ Internal, the modules' own plumbing rather than an API: `done`, `progress`, `req
 
 ## http
 
-The HTTP a host asks Tacky to make -- uploads, downloads and plain requests -- over lib/tackyhttp and rustls, with the account's or the installation's certificate answers and Tacky's redirect rules (TRANSFER.md §8, §10). Every host but the browser tab: its worker has no sockets, and the page keeps its own fetch.
+The HTTP a host asks Tacky to make -- uploads, downloads and plain requests -- over lib/http and rustls, with the account's or the installation's certificate answers and Tacky's redirect rules (TRANSFER.md §8, §10). Every host but the browser tab: its worker has no sockets, and the page keeps its own fetch.
 
     http cancel {id: string}
     http download {id: string, url: string, acc?: jid, auto?: bool, from?: jid,
@@ -2666,7 +2666,7 @@ A host can generate typed bindings from the schema:
 Never edit these by hand; `make docs` rewrites them all.
 
 - `HANDBOOK.md`
-- `lib/tackywire/methods.tcl`
+- `lib/wire/methods.tcl`
 - `tacky-core/include/tacky_ffi.h`
 - the README's tables
 - `schema/tacky.doap`

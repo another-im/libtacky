@@ -37,7 +37,7 @@
 # the prefix). The
 # XMPP stream's TLS is rustls inside
 # tacky-core's stream core. OpenSSL left on 2026-09-19 (ROBOTS.md 10.41), and
-# the builtin transfer backend's client (lib/tackyhttp, Tcl) runs its https
+# the builtin transfer backend's client (lib/http, Tcl) runs its https
 # over tackytls, the same rustls.
 # Nothing here needs mbedtls.
 
@@ -572,7 +572,7 @@ $(EXT_DIR)/tackykeyring/libtacky_core.so: $(RUST_FFI_SO)
 # and not a prerequisite here: naming it would run `headers` (cbindgen, which
 # the build images lack) whenever a .rs file is newer, and `check-headers` is
 # the guard that it matches the Rust.
-# lib/tackykeyring/pkgIndex.tcl registers the *static* package and is inert outside a
+# lib/keyring/pkgIndex.tcl registers the *static* package and is inert outside a
 # zipfs image, so a checkout needs an index of its own -- as every other
 # extension here has (the one tackystorage lacked until 2026-09-18, when a
 # `make clean && make all` could not produce a loadable tree).
@@ -583,7 +583,7 @@ $(EXT_DIR)/tackykeyring/tackykeyring.so: $(EXT_SRC)/tackykeyring/tackykeyring.c 
 	    > $(EXT_DIR)/tackykeyring/pkgIndex.tcl
 
 ## tls-test-server: the HTTPS peer of the tackytls and tackyhttp suites (the
-##   latter is tests/taco/test_tackyhttp.tcl, lib/tackyhttp's)
+##   latter is tests/taco/test_tackyhttp.tcl, lib/http's)
 ##   (tacky-core/examples/tls_test_server.rs) -> $(TLS_TEST_SERVER). Run as
 ##   `tls-test-server --cert PEM`: it writes its certificate to PEM, prints
 ##   `port N`, and exits when its stdin ends.
@@ -610,7 +610,7 @@ stream-relay:
 ##   carries, over tacky_xml_*); `tackytls`, TLS as a Tcl
 ##   stacked channel (tacky::tls::import/socket/handshake/status,
 ##   HTTP-TCL.md §2) over the sans-io rustls object, the transport of
-##   lib/tackyhttp's https with the XMPP connection's roots. The last two
+##   lib/http's https with the XMPP connection's roots. The last two
 ##   were extensions of their own until 2026-10-07. The C ABI (tacky_stream_*,
 ##   tacky_xml_*, tacky_tls_*) is in the same shared Rust library as
 ##   tackykeyring (RUNPATH $ORIGIN/../tackykeyring), headers
@@ -804,7 +804,7 @@ test-build:
 
 ## check-api: schema/tacky.schema.json against the Tcl modules, tackywire's
 ##   reply table and the files generated from it (tools/api/api.py check)
-## gen-api: rewrite lib/tackywire/methods.tcl and HANDBOOK.md from the
+## gen-api: rewrite lib/wire/methods.tcl and HANDBOOK.md from the
 ##   schema. A program embedding libtacky writes its own bindings with
 ##   `tools/api/api.py gen --ts FILE` or `--swift FILE`.
 check-api:
@@ -910,7 +910,7 @@ endef
 ##   the typed Tcl API over sqlite3, test_boot.tcl boots taco itself
 ##   (accounts, settings, surviving a restart), test_profile_lock.tcl holds
 ##   one profile against a second process, and test_tackydriver.tcl drives the
-##   whole stack through the in-process driver (lib/tackydriver).
+##   whole stack through the in-process driver (tests/driver).
 test-tackykeyring: tackykeyring sqlite3 tackyomemo $(FAULT_SHIM)
 	$(TCLSH9) $(EXT_SRC)/tackykeyring/tests/test_tackykeyring.tcl $(abspath $(EXT_DIR)/tackykeyring)
 	$(FAULT_RUN) $(EXT_SRC)/tackykeyring/tests/test_tackykeyring_faults.tcl $(abspath $(EXT_DIR)/tackykeyring)
@@ -1024,7 +1024,7 @@ test-tclemnotify-native:
 ## test-tacky: Tacky's own suite, one process per suite, under Tcl 9.
 ##   Green since Phase 3 (2026-09-17). `tclsh9.0 tests/run.tcl -v` in this
 ##   directory prints each failure's detail. The file suites transfer over
-##   Tacky's own client (TRANSFER.md §8), lib/tackyhttp over tackytls.
+##   Tacky's own client (TRANSFER.md §8), lib/http over tackytls.
 # On a webrtc build the suites that need a native backend for real run over
 # WEBRTC_SO through the binding (tests/taco/helpers.tcl: TACKY_WEBRTC_LIB).
 TACO_MEDIA_ENV := $(if $(MEDIA_WEBRTC),TACKY_WEBRTC_LIB=$(abspath $(WEBRTC_SO)))
