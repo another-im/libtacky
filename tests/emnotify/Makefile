@@ -1,4 +1,7 @@
-# tclemnotify -- a Tcl 9 notifier for Emscripten (see tclemnotify.c).
+# The tests of embed/tclemnotify.c, the Tcl 9 notifier for Emscripten (its
+# header comment says what it is). This Makefile builds a wasm libtcl for the
+# node test and compiles the notifier natively for the other; deps.mk's
+# test-tclemnotify and test-tclemnotify-native call it.
 #
 # Not a loadable package: an embedder compiles tclemnotify.c into its wasm
 # binary beside libtcl and calls TclEm_InstallNotifier() before the first
@@ -7,20 +10,20 @@
 #   make test TCL_TAR=/path/to/tcl9.0.x-src.tar.gz
 #
 # builds a wasm libtcl from that tarball under $(OUTDIR), links
-# tests/spike.c (an interpreter that sleeps in `after`/`vwait` and in
+# spike.c (an interpreter that sleeps in `after`/`vwait` and in
 # `vwait forever`, left by a message from JavaScript) against it and
-# tclemnotify.c (and tests/pthread_stub.js: Tcl's select notifier, replaced
+# tclemnotify.c (and pthread_stub.js: Tcl's select notifier, replaced
 # at run time, still names pthread_kill, which a threadless Emscripten 3.1
-# build does not stub), and runs tests/test_tclemnotify.mjs under node: the timers
+# build does not stub), and runs test_tclemnotify.mjs under node: the timers
 # fire, and a JavaScript interval keeps ticking while Tcl waits -- the thread
 # really was handed back. Needs emcc, emconfigure, emmake and node.
 #
 #   make test-native [TCL_INCLUDE=-I/usr/include/tcl9.0] [NATIVE_TCL_LIBS=-ltcl9.0]
 #
 # compiles the same tclemnotify.c natively, against the machine's own Tcl 9,
-# with tests/native/emscripten.h standing in for Emscripten (its sleep
+# with native/emscripten.h standing in for Emscripten (its sleep
 # records the slice asked for and sleeps natively), into $(OUTDIR)/native/,
-# and runs tests/test_native.c: every path of the notifier through Tcl's
+# and runs test_native.c: every path of the notifier through Tcl's
 # public notifier calls. No emcc needed; OPT=-O0 -g --coverage is how deps.mk's
 # coverage-tclemnotify measures it.
 
@@ -29,6 +32,7 @@ EMCONF   ?= emconfigure
 EMMAKE   ?= emmake
 NODE     ?= node
 OUTDIR   ?= _build
+SRC      := $(abspath ../../embed)
 TCL_TAR  ?=
 
 OUT      := $(abspath $(OUTDIR))
@@ -61,11 +65,11 @@ endif
 EMFLAGS   := -O2 -fexceptions -sUSE_ZLIB=1
 EMLDFLAGS := -sASYNCIFY -sASYNCIFY_STACK_SIZE=65536 -sEXIT_RUNTIME=0 -sALLOW_MEMORY_GROWTH=1 \
              -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORTED_RUNTIME_METHODS=ccall,cwrap,UTF8ToString,stringToNewUTF8 \
-             --js-library tests/pthread_stub.js
+             --js-library pthread_stub.js
 
 .PHONY: test test-native clean
 test: $(OUT)/spike.mjs
-	$(NODE) tests/test_tclemnotify.mjs $(OUT)/spike.mjs
+	$(NODE) test_tclemnotify.mjs $(OUT)/spike.mjs
 
 CC              ?= cc
 OPT             ?= -O2
@@ -76,7 +80,7 @@ NATIVE          := $(OUT)/native
 test-native:
 	rm -rf $(NATIVE) && mkdir -p $(NATIVE)
 	$(CC) -std=c11 -D_POSIX_C_SOURCE=200809L $(OPT) -Wall -Wextra -Werror $(TCL_INCLUDE) \
-	    -Itests/native -I. -o $(NATIVE)/test_native tests/test_native.c tclemnotify.c $(NATIVE_TCL_LIBS)
+	    -Inative -I$(SRC) -o $(NATIVE)/test_native test_native.c $(SRC)/tclemnotify.c $(NATIVE_TCL_LIBS)
 	$(NATIVE)/test_native
 
 $(OUT)/.emcache/.seeded:
@@ -104,10 +108,10 @@ $(TCL_LIB): $(TCL_OBJ)/Makefile | $(EM_READY)
 	cd $(TCL_OBJ) && $(EMMAKE) $(MAKE) libtcl9.0.a
 	touch $@
 
-$(OUT)/spike.mjs: tests/spike.c tests/pthread_stub.js tclemnotify.c tclemnotify.h $(TCL_LIB) | $(EM_READY)
+$(OUT)/spike.mjs: spike.c pthread_stub.js $(SRC)/tclemnotify.c $(SRC)/tclemnotify.h $(TCL_LIB) | $(EM_READY)
 	$(EMCC) $(EMFLAGS) $(EMLDFLAGS) -sEXPORT_NAME=createSpike \
 	    -I$(TCL_SRC)/generic -I$(TCL_SRC)/unix -I$(TCL_OBJ) -I. \
-	    tests/spike.c tclemnotify.c $(TCL_OBJ)/libtcl9.0.a -o $@
+	    -I$(SRC) spike.c $(SRC)/tclemnotify.c $(TCL_OBJ)/libtcl9.0.a -o $@
 
 clean:
 	rm -rf $(OUT)

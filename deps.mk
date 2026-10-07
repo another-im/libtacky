@@ -173,7 +173,7 @@ LIBOMEMO_DIR  := $(OMEMO_DIR)/third_party/libomemo-c
 #                     amalgamation and tclsqlite.c from the pinned tarball,
 #                     with our LibreSSL provider (LOCALSTORE.md §2);
 #   native/tacky-omemo/tcl   tackyomemo, the binding beside the C library it binds;
-#   ext/tclcrypto/ (and embed/emnotify/, the browser notifier, compiled into the wasm binary)
+#   ext/tclcrypto/ (and embed/tclemnotify.c, the browser notifier, compiled into the wasm binary)
 #                     general-purpose extensions, each a directory with its own
 #                     Makefile and suite that needs nothing of Tacky's (future
 #                     repositories of their own); built here through those
@@ -182,7 +182,7 @@ EXT_SRC         := $(TACKY_DIR)/ext
 EXT_COMMON      := $(EXT_SRC)/common
 TACKYOMEMO_TCL  := $(TACKY_DIR)/native/tacky-omemo/tcl
 TCLCRYPTO_DIR   := $(TACKY_DIR)/ext/tclcrypto
-TCLEMNOTIFY_DIR := $(TACKY_DIR)/embed/emnotify
+TCLEMNOTIFY_DIR := $(TACKY_DIR)/tests/emnotify
 EXT_DIR         := $(TACKY_DIR)/_build/ext
 # The C ABI header, generated from the Rust by `headers` and checked in.
 FFI_HEADER    := $(FFI_DIR)/include/tacky_ffi.h
@@ -983,7 +983,7 @@ test-tclcrypto: tclcrypto
 	$(MAKE) -C $(TCLCRYPTO_DIR) test-faults OUTDIR=$(abspath $(EXT_DIR)/tclcrypto) \
 	    FAULTS=$(abspath $(TACKY_DIR)/_build/fault/tclcrypto) $(TCLEXT_MAKE_FLAGS)
 
-## test-tclemnotify: the Emscripten notifier under node (embed/emnotify/tests,
+## test-tclemnotify: the Emscripten notifier under node (embed/tclemnotify.c, tests/emnotify,
 ##   through its own Makefile: a wasm Tcl from the pinned tarball, a test
 ##   program that sleeps in `after`/`vwait` and hands the thread back).
 ##   Skipped where emcc or node is missing, or no Tcl tarball is at hand
@@ -999,8 +999,8 @@ test-tclemnotify:
 	 $(MAKE) -C $(TCLEMNOTIFY_DIR) test TCL_TAR=$(abspath $(TCLEMNOTIFY_TAR)) OUTDIR=$(abspath $(TCLEMNOTIFY_BUILD))
 
 ## test-tclemnotify-native: the same notifier compiled natively against the
-##   machine's Tcl 9, Emscripten's sleep stood in for (embed/emnotify/tests/
-##   native/emscripten.h), and tests/test_native.c run over it: every slice
+##   machine's Tcl 9, Emscripten's sleep stood in for (tests/emnotify/
+##   native/emscripten.h), and tests/emnotify/test_native.c run over it: every slice
 ##   it picks, the pump, the hooks with nothing to do. Needs no emcc, so it
 ##   never skips; coverage-tclemnotify measures the notifier through it.
 TCL9_LIBS ?= -L$(dir $(TCL9_STUB)) -ltcl9.0
@@ -1086,18 +1086,18 @@ coverage-c: tls-test-server $(FAULT_SHIM)
 	done
 
 # The Emscripten notifier, measured natively (test-tclemnotify-native) into
-# COV_DIR/embed/emnotify: c/tclemnotify.gcov.txt the summary, its .lines.gcov
+# COV_DIR/emnotify: c/tclemnotify.gcov.txt the summary, its .lines.gcov
 # the annotated lines. After coverage-c, which empties COV_DIR/ext and c/.
 ifneq (,$(filter coverage,$(MAKECMDGOALS)))
 coverage-tclemnotify: coverage-c
 endif
 coverage-tclemnotify:
-	rm -rf $(COV_DIR)/embed/emnotify && mkdir -p $(COV_DIR)/c
-	$(MAKE) -C $(TCLEMNOTIFY_DIR) test-native OUTDIR=$(COV_DIR)/embed/emnotify 'OPT=-O0 -g --coverage' \
+	rm -rf $(COV_DIR)/emnotify && mkdir -p $(COV_DIR)/c
+	$(MAKE) -C $(TCLEMNOTIFY_DIR) test-native OUTDIR=$(COV_DIR)/emnotify 'OPT=-O0 -g --coverage' \
 	    $(TCLEMNOTIFY_NATIVE_FLAGS)
-	( cd $(TCLEMNOTIFY_DIR) && $(GCOV) -n -o $(COV_DIR)/embed/emnotify/native/test_native-tclemnotify.gcda tclemnotify.c ) \
-	  | sed -E "s|^File 'tclemnotify\.c'|File 'embed/emnotify/tclemnotify.c'|" > $(COV_DIR)/c/tclemnotify.gcov.txt
-	( cd $(TCLEMNOTIFY_DIR) && $(GCOV) -t -o $(COV_DIR)/embed/emnotify/native/test_native-tclemnotify.gcda tclemnotify.c ) \
+	( cd $(TACKY_DIR) && $(GCOV) -n -o $(COV_DIR)/emnotify/native/test_native-tclemnotify.gcda embed/tclemnotify.c ) \
+	  > $(COV_DIR)/c/tclemnotify.gcov.txt
+	( cd $(TACKY_DIR) && $(GCOV) -t -o $(COV_DIR)/emnotify/native/test_native-tclemnotify.gcda embed/tclemnotify.c ) \
 	  > $(COV_DIR)/c/tclemnotify.lines.gcov
 
 coverage-tcl: another-tacky
