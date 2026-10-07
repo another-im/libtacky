@@ -19,6 +19,15 @@
  * pinned tarball is a re-read of this file against the new crypto.h, not a
  * silent layout mismatch.
  *
+ * Key material: SQLCipher keeps its keys in its own shielded memory and
+ * hands them to `hmac` and `cipher` for every page. This file copies none of
+ * them: each call passes SQLCipher's pointer straight to tacky-crypto, whose
+ * HMAC context (one per page here) and AES schedule (one per page, on the
+ * Rust stack) are zeroed by tacky-crypto when the call drops them (review of
+ * 2026-10-07, S2: src/hash.rs's Wiped, the cipher crates' zeroize features;
+ * tests/wipe.rs looks for them in freed memory). What is left unwiped is
+ * inside the RustCrypto crates' own stack temporaries, as hash.rs says.
+ *
  * Compiled with the amalgamation and tclsqlite.c into _build/ext/sqlite3/
  * sqlite3.so and the static libsqlite3tcl.a (deps.mk, Makefile).
  */
@@ -123,7 +132,8 @@ static int tacky_random(void *ctx, void *buffer, int length) {
 }
 
 /* SQLCipher MACs a page as two inputs: the page body, then its IV and page
- * number. */
+ * number. The context is keyed with the HMAC key and freed (and zeroed, by
+ * tacky-crypto) by _finish, whatever it answers. */
 static int tacky_hmac(void *ctx, int algorithm,
                       const unsigned char *hmac_key, int key_sz,
                       const unsigned char *in, int in_sz,
