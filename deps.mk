@@ -685,7 +685,7 @@ another-tacky: rust sqlite3 tackykeyring tackycore tackycrypto tackyomemo
 	@printf 'foreach e {$(EXT_NAMES)} { if {[file isdirectory [file join %s $$e]]} { lappend auto_path [file normalize [file join %s $$e]] } }\n' \
 	    "$(EXT_DIR)" "$(EXT_DIR)" >> .tacky-load.tcl
 	@printf 'set bad 0\n' >> .tacky-load.tcl
-	@printf 'foreach p {jid xmppnode taco tackywire} {\n' >> .tacky-load.tcl
+	@printf 'foreach p {xmpp taco tackywire} {\n' >> .tacky-load.tcl
 	@printf '  if {[catch {package require $$p} e]} { puts "FAIL $$p: $$e"; incr bad } \\\n' >> .tacky-load.tcl
 	@printf '  else { puts "ok   $$p" }\n}\n' >> .tacky-load.tcl
 	@printf 'exit $$bad\n' >> .tacky-load.tcl

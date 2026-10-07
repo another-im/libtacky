@@ -64,8 +64,8 @@
 package provide tacky::fakepeer 0.1
 package require snit
 package require sha256
-package require xmppnode
-# The XML a server has to speak. It was lib/xmpprw's (now xmppnode's, and
+package require xmpp
+# The XML a server has to speak. It was lib/xmpprw's (now lib/xmpp's node.tcl, and
 # without it) until the client side
 # stopped handling XML at all; the peer is not the client (xmlpeer.tcl).
 package require tacky::xmlpeer

@@ -311,9 +311,9 @@ COMPONENTS = [
     ('`lib/tackyhttp`', 'Tcl',
      "HTTP/1.1 over libtacky's TLS channel",
      ('lib/tackyhttp/',)),
-    ('`lib/jid`, `lib/xmppnode`, `lib/tackydriver`', 'Tcl',
-     'JIDs (RFC 7622), the stanza node, and taco driven in process for the test suites and the Tk example',
-     ('lib/jid/', 'lib/xmppnode/', 'lib/tackydriver/')),
+    ('`lib/xmpp`, `lib/tackydriver`', 'Tcl',
+     'JIDs (RFC 7622) and the stanza node, and taco driven in process for the test suites and the Tk example',
+     ('lib/xmpp/', 'lib/tackydriver/')),
     # Before the `ext/` catch-all below: the first matching prefix wins.
     ('`ext/tackycrypto`, `native/tacky-crypto`', 'C, Rust',
      "the crypto the store and the `tclcrypto` package run on: SHA-1/2/3, HMAC, HKDF, PBKDF2, "
@@ -382,7 +382,7 @@ TEST_RULES = [
     (r'^tests/taco/test_tackyhttp', '`lib/tackyhttp`'),
     (r'^tests/taco/(test_media_|media_conformance|mock_media|mock_rtc)', '`lib/tackymedia`'),
     (r'^tests/taco/test_(jid|xmppnode|tackydriver_init)\.tcl$|^tests/tcl/test_tackydriver\.tcl$',
-     '`lib/jid`, `lib/xmppnode`, `lib/tackydriver`'),
+     '`lib/xmpp`, `lib/tackydriver`'),
     (r'^tests/tcl/test_profile_lock\.tcl$', '`ext/tackycore`, `ext/tackykeyring`, `ext/tackyomemo`'),
     (r'^tests/embed_host\.c$', '`embed/`'),
     (r'^tests/emnotify/', '`embed/`'),

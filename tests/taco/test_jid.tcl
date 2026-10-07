@@ -1,9 +1,9 @@
-# Unit tests for lib/jid (RFC 7622): parsing, the part limits, the
+# Unit tests for lib/xmpp's jid.tcl (RFC 7622): parsing, the part limits, the
 # characters a localpart may not hold, and the preparation JIDs are
 # compared by.
 package require tcltest
 namespace import ::tcltest::*
-package require jid
+package require xmpp
 
 # -- parsing -------------------------------------------------------------------
 

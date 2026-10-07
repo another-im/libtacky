@@ -18,7 +18,7 @@ package provide tacky::xmlpeer 0.1
 package require tdom
 package require snit
 package require control
-package require xmppnode
+package require xmpp
 namespace eval ::jab {}
 
 proc xesc {content} {

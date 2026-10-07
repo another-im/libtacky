@@ -1,9 +1,9 @@
 # The node builder. Everything else this file used to cover -- name checks,
 # the serialiser, the reader -- went to tests/taco/test_xmlpeer.tcl with the
-# code, when the client side of the tree stopped handling XML (xmppnode.tcl).
+# code, when the client side of the tree stopped handling XML (lib/xmpp/node.tcl).
 package require tcltest
 namespace import ::tcltest::*
-package require xmppnode
+package require xmpp
 
 test xmppnode-j-key-fields {-ns and -body set fields, not attributes} \
     -body {

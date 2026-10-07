@@ -9,7 +9,7 @@ set root [file normalize [file join [file dirname [info script]] .. ..]]
 lappend auto_path [file join $root lib] [file join $root tests taco] \
                   {*}[glob -nocomplain -type d [file join $root _build/ext *]]
 package require taco
-package require xmppnode
+package require xmpp
 package require tacky::fakepeer
 # jwrite below: this file writes wire XML at the peer, not at the client.
 package require tacky::xmlpeer
@@ -93,7 +93,7 @@ set ev [wait_event $h stanza]
 check "stanza event arrives" {$ev ne ""}
 check "with h 1" {[dict get $ev h] == 1}
 set node [dict get $ev node]
-check "node has the xmppnode shape" {[lsort [dict keys $node]] eq {attrs body children ns tag tail}}
+check "node has the xmpp node shape" {[lsort [dict keys $node]] eq {attrs body children ns tag tail}}
 check "node tag and ns" {[dict get $node tag] eq "message" && [dict get $node ns] eq "jabber:client"}
 check "attrs are a dict" {[dict get $node attrs id] eq "in1" && [dict get $node attrs type] eq "chat"}
 check "xml:lang is keyed the expat way" {[dict get $node attrs {http://www.w3.org/XML/1998/namespace lang}] eq "en"}

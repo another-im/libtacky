@@ -21,7 +21,7 @@ unset -nocomplain _pkg
 package require base64
 package require snit
 package require control
-package require jid
+package require xmpp
 # The redaction of every log and trace (redact.tcl): jlog and taco_bg use it.
 source [file join [file dirname [info script]] redact.tcl]
 # The keyring (docs/LOCALSTORE.md §3): the <store>.keys file the vault
@@ -243,9 +243,8 @@ foreach script [lsort [glob [file join $_taco_dir *.tcl]]] {
 }
 unset _taco_dir
 
-package require xmppnode
 # The storage layer every module writes through. Required after the modules are
-# sourced, like xmppnode: sourcing a module only defines a snit type, and nothing
+# sourced: sourcing a module only defines a snit type, and nothing
 # runs until taco_type is constructed.
 package require tacky::storage
 

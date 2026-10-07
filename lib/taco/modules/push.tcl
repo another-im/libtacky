@@ -279,7 +279,7 @@ snit::type taco_push {
     }
 
     # Decrypts one `fpushEncrypted` envelope and parses the result as XML,
-    # the same way an OMEMO SCE envelope is (xmppnode.tcl's own doc comment):
+    # the same way an OMEMO SCE envelope is (lib/xmpp/node.tcl's own doc comment):
     # a node dict, ready for xsearch, not a second payload format for the
     # caller to learn. Raises a Tcl error (-errorcode {ATCL tclcrypto ARG|
     # CRYPTO ...}) on a malformed or forged envelope -- unchanged from

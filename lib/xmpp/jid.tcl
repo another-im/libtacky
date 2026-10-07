@@ -1,4 +1,4 @@
-package provide jid 0.1
+# Part of the xmpp package (xmpp.tcl): the `jid` command.
 
 # JIDs (RFC 7622), as far as Tcl allows without a Unicode normalisation
 # table:

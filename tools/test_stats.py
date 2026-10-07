@@ -167,7 +167,7 @@ class Coverage(unittest.TestCase):
 
 
 STORE = '`lib/tackystorage`, `ext/sqlite3`'
-PKGS = '`lib/jid`, `lib/xmppnode`, `lib/tackydriver`'
+PKGS = '`lib/xmpp`, `lib/tackydriver`'
 
 
 class Components(unittest.TestCase):
@@ -184,7 +184,7 @@ class Components(unittest.TestCase):
             'ext/sqlite3/p.c': 'int p;\n',                                     # 1
             'ext/sqlite3/tests/test_p.tcl': 'test p {} {} 1\n',                # 1 test
             'ext/tackycore/x.c': 'int x;\n// c\n',                              # 1
-            'lib/jid/jid.tcl': 'proc l {} {}\n',                                # 1
+            'lib/xmpp/jid.tcl': 'proc l {} {}\n',                                # 1
             'native/tacky-xmpp/src/lib.rs': 'fn f() {}\n#[cfg(test)]\nmod t {\n}\n',   # 1, 3 tests
             'tests/taco/test_a.tcl': 'test a {} {} 1\ntest b {} {} 1\n',       # 2 tests: lib/taco
             'tests/taco/mock_conn.tcl': 'proc m {} {}\n',                      # 1 test: lib/taco

@@ -117,8 +117,7 @@
 
 package require tacky::keyring
 package require tackyxml
-package require xmppnode
-package require jid
+package require xmpp
 package require json
 package require json::write
 package require sqlite3
@@ -307,7 +306,7 @@ proc ::taco_backup::ParseStamp {s} {
 
 proc ::taco_backup::NowSecs {} { clock seconds }
 
-# -- the node dict (lib/xmppnode) ---------------------------------------------
+# -- the node dict (lib/xmpp) ---------------------------------------------
 
 proc ::taco_backup::Node {tag ns {attrs {}} {body ""} {children {}}} {
     dict create tag $tag body $body tail {} children $children ns $ns attrs $attrs

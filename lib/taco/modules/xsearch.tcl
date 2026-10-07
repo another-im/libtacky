@@ -1,7 +1,7 @@
 #!/usr/bin/env tclsh
 # xsearch - search and filter over node dicts.
 #
-# A node is what `xmppnode`'s `j` builds and what tacky-xmpp hands
+# A node is what lib/xmpp's `j` builds and what tacky-xmpp hands
 # over for every stanza; there is no XML here and no text to parse -- this is
 # dict navigation with a path syntax, which is why it stays in Tcl while the
 # XML does not.
