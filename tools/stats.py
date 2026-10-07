@@ -238,6 +238,13 @@ def file_counts(root):
 # by (readme()).
 COMPONENTS = [
     # (component, {language: what it is}, path prefixes), listed alphabetically.
+    ('core', {
+        'C': '`ext/core`: `tacky::core`, the binding of tacky-core: the stream, the TLS channel, the XML '
+             'fragments crossing as node dicts, and `json` over serde_json; `ext/common.h`, shared by the bindings',
+        'Rust': '`tacky-core`: the stream core: SRV and host-meta, TCP, STARTTLS, direct TLS and WebSocket '
+                'over rustls, the certificate verdicts, the bounded XML stream; sans-io TLS and the C ABI, '
+                'which also carries tacky-keyring\'s',
+    }, ('ext/core/', 'ext/', 'tacky-core/')),
     ('crypto', {
         'Rust': '`tacky-crypto`: SHA-1/2/3, HMAC, HKDF, PBKDF2, AES (CBC, CTR, GCM) and X25519 over '
                 'the RustCrypto crates, with a C ABI',
@@ -282,11 +289,7 @@ COMPONENTS = [
                'liveness and reconnects, the XML console); `client`, one module per area (accounts, roster, '
                'messages, MUC, OMEMO, calls, files); `component`, the XEP-0114 host with its iq router and '
                'the XEP-0030 and XEP-0050 responders; and `tests/driver`, taco driven in process',
-        'C': '`ext/core`: `tacky::core`, the binding of tacky-core: the stream, the TLS channel, the XML '
-             'fragments crossing as node dicts, and `json` over serde_json',
-        'Rust': '`tacky-core`: the stream core: SRV and host-meta, TCP, STARTTLS, direct TLS and WebSocket '
-                'over rustls, the certificate verdicts, the bounded XML stream; sans-io TLS and the C ABI',
-    }, ('tacky/xmpp/', 'tests/driver/', 'ext/', 'tacky-core/')),
+    }, ('tacky/xmpp/', 'tests/driver/')),
 ]
 # Whatever no component claims, and the build and tool files inside one:
 # embed/ (the host side: tacky.h, tackyd, the image builder, the browser
@@ -310,7 +313,7 @@ TEST_RULES = [
     (r'^tests/client/(test_media_|media_conformance|mock_media|mock_rtc)', 'media', None),
     (r'^tests/client/test_keyring_layer', 'keyring', None),
     (r'^tests/tcl/test_profile_lock\.tcl$', 'keyring', 'C'),
-    (r'^tests/c/fault_shim\.c$', 'xmpp', 'C'),
+    (r'^tests/c/fault_shim\.c$', 'core', 'C'),
     (r'^tests/(client|integration|tcl)/', 'xmpp', None),
     (r'^ext/[^/]+/tests/', None, 'C'),
     (r'^tacky-media/webrtc/tests/', None, 'C++'),
