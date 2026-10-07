@@ -50,12 +50,14 @@ tacky *tacky_create(const char *const *backend_args,
  * so the caller keeps ownership. */
 void tacky_send(tacky *t, const char *json, size_t len);
 
-/* Tear down: stop the backend (its destructor runs on the backend thread)
- * and free the handle. Waits for the backend to finish, up to a bound (two
- * seconds unless the library was built with another TACKY_REAP_MS); a
- * backend that takes longer is left to finish on its own, with the callback
- * disarmed and its handle leaked. Either way no callback is running when
- * this returns and none fires afterwards, so `ud` may be freed at once. */
+/* Tear down: stop the backend (its destructor runs on the backend thread,
+ * after any request still running there has returned) and free the handle.
+ * Waits for the backend to finish, up to a bound (two seconds unless the
+ * library was built with another TACKY_REAP_MS); a backend that takes
+ * longer is left to finish on its own, with the callback disarmed and its
+ * handle leaked. Either way no callback is running when this returns and
+ * none fires afterwards, so `ud` may be freed at once: a callback already
+ * running at the bound is waited for, which is why it must not block. */
 void tacky_destroy(tacky *t);
 
 #ifdef __cplusplus

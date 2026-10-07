@@ -12,8 +12,10 @@
  *
  * The init failure cases come first and take the process's zipfs mount in
  * hand: the image is mounted once per process, so this test mounts it itself
- * (the shim's mount then fails), and swaps zips of its own in at
- * //zipfs:/app (Tcl_Init and the boot then find what the case wants).
+ * at the shim's root, //zipfs:/libtacky (the shim's mount then fails), and
+ * swaps zips of its own in there (Tcl_Init and the boot then find what the
+ * case wants). A host's own mount at //zipfs:/app, Tcl's app root, is left
+ * to the host: a backend boots beside it.
  */
 #define _GNU_SOURCE  /* memmem */
 #include <pthread.h>
@@ -29,6 +31,8 @@
 #include "tacky.h"
 
 #define MAX_REPLIES 1024
+/* embed/tacky.c's TACKY_ZIPFS_ROOT. */
+#define IMAGE_ROOT "//zipfs:/libtacky"
 
 struct ctx {
     pthread_mutex_t lock;
@@ -44,6 +48,7 @@ struct ctx {
     int  dead_ev;
     char dead[8192];         /* the Dead event */
     int  late, wrongargs;    /* the hook cases' events */
+    char order[16];          /* N for NestedDone, S for StopRan, as they came */
     char surrogate[256];
     size_t surrogate_len;
 };
@@ -70,6 +75,8 @@ static void on_emit(void *ud, const char *json, size_t len) {
         c->dead_ev = 1;
     }
     if (strstr(json, "\"Late\"")) c->late = 1;
+    if (strstr(json, "\"NestedDone\"") && strlen(c->order) < sizeof c->order - 1) strcat(c->order, "N");
+    if (strstr(json, "\"StopRan\"") && strlen(c->order) < sizeof c->order - 1) strcat(c->order, "S");
     if (strstr(json, "\"WrongArgs\"")) c->wrongargs = 1;
     if (strstr(json, "\"Surrogate\"") && len < sizeof c->surrogate) {
         memcpy(c->surrogate, json, len);
@@ -187,12 +194,12 @@ extern const unsigned char _binary_scripts_zip_end[];
 static int mount_image(void) {
     return TclZipfs_MountBuffer(NULL, _binary_scripts_zip_start,
                                 (size_t)(_binary_scripts_zip_end - _binary_scripts_zip_start),
-                                "//zipfs:/app", 0) == TCL_OK;
+                                IMAGE_ROOT, 0) == TCL_OK;
 }
 
-/* Put at //zipfs:/app, instead of what is there, a zip of g_dir/<name>
- * holding `file` with `content`. */
-static int swap_in(const char *name, const char *file, const char *content) {
+/* Put at `root`, instead of what is there, a zip of g_dir/<name> holding
+ * `file` with `content`. */
+static int zip_at(const char *root, const char *name, const char *file, const char *content) {
     char dir[256], path[384], script[1024];
     Tcl_Interp *interp;
     FILE *f;
@@ -207,13 +214,17 @@ static int swap_in(const char *name, const char *file, const char *content) {
         fputs(content, f);
         fclose(f);
         snprintf(script, sizeof script,
-                 "zipfs unmount //zipfs:/app; zipfs mkzip {%s.zip} {%s} {%s}; zipfs mount {%s.zip} //zipfs:/app",
-                 dir, dir, dir, dir);
+                 "catch {zipfs unmount %s}; zipfs mkzip {%s.zip} {%s} {%s}; zipfs mount {%s.zip} %s",
+                 root, dir, dir, dir, dir, root);
         ok = Tcl_Eval(interp, script) == TCL_OK;
     }
-    if (!ok) fprintf(stderr, "swap_in %s: %s\n", name, Tcl_GetStringResult(interp));
+    if (!ok) fprintf(stderr, "zip_at %s: %s\n", name, Tcl_GetStringResult(interp));
     Tcl_DeleteInterp(interp);
     return ok;
+}
+
+static int swap_in(const char *name, const char *file, const char *content) {
+    return zip_at(IMAGE_ROOT, name, file, content);
 }
 
 /* One backend that dies at boot: its Dead event names `stage`, a request
@@ -255,7 +266,7 @@ static int init_failures(void) {
 
     /* The shim mounts it this time; taco's constructor refuses the option,
      * whose name carries each character the Dead event escapes by hand. */
-    CHECK(TclZipfs_Unmount(NULL, "//zipfs:/app") == TCL_OK, "unmount");
+    CHECK(TclZipfs_Unmount(NULL, IMAGE_ROOT) == TCL_OK, "unmount");
     ctx_init(&c);
     if (!dies_at("::tacky::wire::boot", make_args(g_dir, bad_option), &c)) return 0;
     CHECK(strstr(c.dead, "-no-such\\u0009\\\"opt\\\\ion"), "the error is not escaped as JSON");
@@ -268,7 +279,7 @@ static int init_failures(void) {
     CHECK(swap_in("no-tacky-wire", "tcl_library/init.tcl", "# usable, and nothing else\n"), "swap");
     if (!dies_at("package require tacky::wire", make_args(g_dir, NULL), &c)) return 0;
 
-    CHECK(TclZipfs_Unmount(NULL, "//zipfs:/app") == TCL_OK && mount_image(), "the image back");
+    CHECK(TclZipfs_Unmount(NULL, IMAGE_ROOT) == TCL_OK && mount_image(), "the image back");
 
     g_fail_thread = 1;
     tacky *t = tacky_create(make_args(g_dir, NULL), on_emit, &c);
@@ -381,6 +392,25 @@ static int churn(void) {
     return 1;
 }
 
+/* A host with a zipfs mount of its own at //zipfs:/app (Tcl's app root,
+ * where a wrapped executable's own scripts are): a backend boots beside
+ * it and answers. */
+static int host_mount(void) {
+    struct ctx c;
+    ctx_init(&c);
+    CHECK(zip_at("//zipfs:/app", "host-app", "main.tcl", "# the host's own\n"), "the host's mount");
+    tacky *t = start(&c, make_args(g_dir, NULL));
+    CHECK(t, "tacky_create returned NULL");
+    send_str(t, "[\"account\",\"list\",{},1]");
+    int got = wait_for(&c, NULL, 1, 20000);
+    stop(&c, t);
+    CHECK(TclZipfs_Unmount(NULL, "//zipfs:/app") == TCL_OK, "unmount the host's");
+    CHECK(!c.dead_ev, "the backend died beside the host's mount: %s", c.dead);
+    CHECK(got, "no reply beside the host's mount");
+    printf("host mount: ok\n");
+    return 1;
+}
+
 /* Requests the backend cannot take -- not JSON (bgerror), a module that
  * does not exist (an error reply), bytes that are not UTF-8 (U+FFFD) --
  * and the loop goes on answering. */
@@ -448,6 +478,39 @@ static int failing_stop_script(void) {
     CHECK(c.wrongargs, "tacky_native_emit with no argument was not an error");
     CHECK(took < 1900, "a failing stop script held destroy for %.0f ms", took);
     printf("failing stop script: ok\n");
+    return 1;
+}
+
+/* A request whose handler runs a nested event loop (a vwait, as tacky::wire
+ * and taco do) while tacky_destroy is called: `taco destroy` runs once the
+ * request has returned, not underneath it. The init script wraps the
+ * dispatch so one request waits 400 ms in vwait; the stop script says when
+ * the stop event ran. */
+static int nested_stop(void) {
+    struct ctx c;
+    static const char *const hook[] = {
+        "-test-init-script",
+        "rename ::tacky::wire::dispatch ::tacky::wire::Dispatch0\n"
+        "proc ::tacky::wire::dispatch {json} {\n"
+        "    if {$json ne \"nested\"} { return [::tacky::wire::Dispatch0 $json] }\n"
+        "    after 400 {set ::nestedDone 1}\n"
+        "    vwait ::nestedDone\n"
+        "    tacky_native_emit {[\"event\",\"test\",\"NestedDone\",{}]}\n"
+        "}",
+        "-test-stop-script", "tacky_native_emit {[\"event\",\"test\",\"StopRan\",{}]}",
+        NULL };
+
+    ctx_init(&c);
+    tacky *t = start(&c, make_args(g_dir, hook));
+    CHECK(t, "tacky_create returned NULL");
+    send_str(t, "[\"account\",\"list\",{},1]");
+    CHECK(wait_for(&c, NULL, 1, 20000), "no reply");
+    send_str(t, "nested");
+    usleep(100000);  /* the request is in its vwait */
+    double took = stop(&c, t);
+    CHECK(strcmp(c.order, "NS") == 0, "the stop ran under the request: events %s", c.order);
+    CHECK(took < 1900, "destroy took %.0f ms", took);
+    printf("nested stop: ok (destroy %.0f ms)\n", took);
     return 1;
 }
 
@@ -523,9 +586,10 @@ int main(void) {
     tacky_send(NULL, "[]", 2);
     tacky_destroy(NULL);
 
-    ok = init_failures() && cycles() && two_handles() && fifo() && churn() && bad_requests();
+    ok = init_failures() && cycles() && two_handles() && fifo() && churn() && bad_requests()
+         && host_mount();
 #ifdef TACKY_TEST_HOOKS
-    ok = ok && stall() && failing_stop_script() && surrogate();
+    ok = ok && stall() && failing_stop_script() && surrogate() && nested_stop();
 #endif
     snprintf(cmd, sizeof cmd, "rm -rf %s", g_dir);
     if (system(cmd) != 0) fprintf(stderr, "  (could not remove %s)\n", g_dir);

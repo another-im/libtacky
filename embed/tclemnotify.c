@@ -162,12 +162,24 @@ EmWaitForEvent(const Tcl_Time *timePtr)
     if (timePtr == NULL) {
         ms = IDLE_SLICE_MS;
     } else {
-        ms = (long)timePtr->sec * 1000 + (long)timePtr->usec / 1000;
-        if (ms < 0) {
+        /*
+         * The seconds are compared before they are multiplied: on wasm32 a
+         * long is 32 bits, and a timer more than about 24.8 days away
+         * (Tcl_Time's sec is wider) overflowed to a negative wait, slept as
+         * 0 ms on every pass -- a spin where a 50 ms slice was meant.
+         */
+        if (timePtr->sec < 0) {
             ms = 0;
-        }
-        if (ms > MAX_SLICE_MS) {
+        } else if (timePtr->sec > MAX_SLICE_MS / 1000) {
             ms = MAX_SLICE_MS;
+        } else {
+            ms = (long)timePtr->sec * 1000 + (long)timePtr->usec / 1000;
+            if (ms < 0) {
+                ms = 0;
+            }
+            if (ms > MAX_SLICE_MS) {
+                ms = MAX_SLICE_MS;
+            }
         }
     }
 
