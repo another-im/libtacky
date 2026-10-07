@@ -259,9 +259,9 @@ COMPONENTS = [
      "(`sqlcipher/sqlcipher_tacky.c`) counts here too, by path",
      ('ext/tackycrypto/', 'tacky-crypto/')),
     ('`ext/tackymedia`', 'C, Tcl',
-     "the native media backends' Tcl 9 binding: `tackymedia::rtc` over tacky-media's C ABI "
+     "the native media backends' Tcl 9 binding: `tacky::media::rtc` over tacky-media's C ABI "
      "(`tacky_media.h`, either implementation, linked or loaded by path), and the Tk viewer "
-     "of a frame stream `tackymedia::view`",
+     "of a frame stream `tacky::media::view`",
      ('ext/tackymedia/',)),
     ('`lib/media`', 'Tcl',
      'the `tacky::media` contract calls run on, and its backends: the native adapter over '

@@ -1,4 +1,4 @@
-# tackymedia::view against a real Tk photo image: the binding's preview
+# tacky::media::view against a real Tk photo image: the binding's preview
 # stream of rtc-mv's synthetic camera (RTCMV_CAMERA=test) is opened in a
 # view, and the pixels the view blitted are read back with `$photo get` to
 # confirm the CPU I420->RGBA path is exact.
@@ -18,8 +18,8 @@ if {[llength $argv] != 1} {
     exit 2
 }
 lappend auto_path [file normalize [lindex $argv 0]]
-package require tackymedia::rtc
-package require tackymedia::view
+package require tacky::media::rtc
+package require tacky::media::view
 
 set failed 0
 proc check {cond msg} {
@@ -107,7 +107,7 @@ check [catch {::tacky::media::view::open [file join $dir tv-none.sock] view_test
 # interpreter, and this interpreter's own view still works.
 interp create viewchild
 viewchild eval [list set auto_path $auto_path]
-viewchild eval {package require Tk; package require tackymedia::view; image create photo childphoto}
+viewchild eval {package require Tk; package require tacky::media::view; image create photo childphoto}
 viewchild eval [list ::tacky::media::view::open $::stream childphoto]
 interp delete viewchild
 after 300

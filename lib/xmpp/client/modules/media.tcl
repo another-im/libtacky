@@ -17,12 +17,12 @@
 #
 #   webrtc   libwebrtc in process: libtackymedia_webrtc beside the
 #            executable, or where -webrtc-lib says (tacky-media
-#            builds it), opened by path under the binding tackymedia::rtc.
+#            builds it), opened by path under the binding tacky::media::rtc.
 #            The backend wherever libwebrtc is bundled (Android, iOS,
 #            Windows, the desktop packages).
 #   datachannel    tacky-media's other stack in process (libtackymedia:
 #            libdatachannel with rtc-ma and rtc-mv, linked into the binding
-#            tackymedia::rtc), for a build that bundles no libwebrtc.
+#            tacky::media::rtc), for a build that bundles no libwebrtc.
 #   host     the embedding app's own stack (lib/media/media_host.tcl).
 #   remote   the browser page's (lib/media/media_remote.tcl).
 #   auto     webrtc when -webrtc-lib names a library or the one beside the
@@ -232,7 +232,7 @@ snit::type taco_media {
     }
 
     # Both native backends are the adapter tacky::media::native over the
-    # binding tackymedia::rtc, required only when one of them is asked for
+    # binding tacky::media::rtc, required only when one of them is asked for
     # (or `auto` gets that far): a build with neither does not carry it.
     method ProbeNative {} {
         if {[package versions tacky::media::native] eq ""

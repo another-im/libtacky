@@ -14,13 +14,13 @@ is dropped there: if it does not build from source it is not reproducible.
 | `tackykeyring/` | `tackykeyring` | `make tackykeyring` | `tacky-core`'s keyring (`tacky_keyring_*`); `libtacky_core.so` lands beside it |
 | `tackyomemo/` | `tacky::omemo` | `make tackyomemo` | the OMEMO ratchet of `tacky-omemo` (`tacky_omemo.h`), its archive linked in; one command per ABI function (`tackyomemo/README.md`) |
 | `tackycrypto/` | `tacky::crypto` | `make tackycrypto` | `tacky-crypto` (`tacky_crypto.h`, its static library linked in); `tackycrypto` until 2026-10-07 (README beside it) |
-| `tackymedia/` | `tackymedia::rtc` (and `tackymedia::view`) | `make media` (`datachannel` or `webrtc`, whichever `MEDIA_BACKEND` names) | `tacky-media`'s C ABI, `tacky_media.h`: on `datachannel`, linked against libtackymedia (libdatachannel, rtc-ma and rtc-mv), installed by that directory's make first; on `webrtc`, built with no implementation linked in (`-DTACKYMEDIA_NO_LINKED`) and opening `dist/libtackymedia_webrtc.so` by path (`open -lib`), as either build can any library implementing the header; `tackymedia.c` is the binding (its header comment lists the commands), `view.c` the Tk viewer of a frame stream, built on datachannel where Tk's headers are and linked with rtc-mv's stream reader |
+| `tackymedia/` | `tacky::media::rtc` (and `tacky::media::view`) | `make media` (`datachannel` or `webrtc`, whichever `MEDIA_BACKEND` names) | `tacky-media`'s C ABI, `tacky_media.h`: on `datachannel`, linked against libtackymedia (libdatachannel, rtc-ma and rtc-mv), installed by that directory's make first; on `webrtc`, built with no implementation linked in (`-DTACKYMEDIA_NO_LINKED`) and opening `dist/libtackymedia_webrtc.so` by path (`open -lib`), as either build can any library implementing the header; `tackymedia.c` is the binding (its header comment lists the commands), `view.c` the Tk viewer of a frame stream, built on datachannel where Tk's headers are and linked with rtc-mv's stream reader |
 
 `tacky::xmpp::client` requires `sqlite3`, `tackykeyring`, `tacky::core`,
 `tacky::omemo` and `tacky::crypto` at load time (lib/storage/storage.tcl; the
 client's storage.tcl, connection.tcl, omemo.tcl, transfer.tcl, push.tcl),
 and `tacky::https` (Tcl, lib/https) requires `tacky::core` for its
-TLS commands at its first https request; `tackymedia::rtc`
+TLS commands at its first https request; `tacky::media::rtc`
 is loaded by the native media backends only (`webrtc` or `datachannel`; a
 build with neither has no `_build/ext/tackymedia/` at all). They are built under
 `_build/ext/` rather than into `lib/` because Tcl scans one level of

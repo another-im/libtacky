@@ -1,6 +1,9 @@
 /*
  * tackymedia.c - Tcl 9 extension: libtacky's one native media binding, over
- * the media library's C ABI (tacky-media/include/tacky_media.h).
+ * the media library's C ABI (tacky-media/include/tacky_media.h), as the
+ * package `tacky::media::rtc` (view.c is `tacky::media::view`); until
+ * 2026-10-07 the packages were `tackymedia::rtc` and `tackymedia::view` and
+ * the errorcodes {ATCL tackymedia::rtc ...}.
  *
  * The header is the C form of the tacky::media contract
  * (lib/media/media.tcl), so this file only converts: Tcl values to C
@@ -75,7 +78,7 @@
  * descriptor is polled from a timer instead.
  *
  * A refusal (a negative TACKY_MEDIA_E_*) is a Tcl error with -errorcode
- * {TACKY tackymedia::rtc <code> <NAME>}, NAME the code without its prefix
+ * {TACKY tacky::media::rtc <code> <NAME>}, NAME the code without its prefix
  * (INVALID, CLOSED, UNSUPPORTED, NOMEM, EXISTS, STATE, VERSION, FAILURE), or
  * LOAD for a library that would not load. What goes wrong after a call was
  * accepted is an `error` event, as the header says.
@@ -95,7 +98,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define PKG "tackymedia::rtc"
+#define PKG "tacky::media::rtc"
 #define PKG_VERSION "0.1"
 #define NS "::tacky::media::rtc::"
 

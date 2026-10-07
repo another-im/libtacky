@@ -30,9 +30,9 @@ namespace eval ::test::server {
     variable COMPONENT_SECRET [expr {[info exists ::env(XMPP_COMPONENT_SECRET)] && $::env(XMPP_COMPONENT_SECRET) ne "" ? $::env(XMPP_COMPONENT_SECRET) : "tacky-component-secret"}]
 }
 
-# The binding (tackymedia::rtc) is built with libtackymedia linked in.
+# The binding (tacky::media::rtc) is built with libtackymedia linked in.
 proc server_datachannel {} {
-    return [expr {![catch {package require tackymedia::rtc}] && $::tacky::media::rtc::linked}]
+    return [expr {![catch {package require tacky::media::rtc}] && $::tacky::media::rtc::linked}]
 }
 ::tcltest::testConstraint datachannel [server_datachannel]
 
@@ -47,7 +47,7 @@ namespace eval ::test::server {
 }
 proc server_webrtc_lib {} {
     set lib $::test::server::WEBRTC_LIB
-    expr {[file exists $lib] && ![catch {package require tackymedia::rtc}] ? $lib : ""}
+    expr {[file exists $lib] && ![catch {package require tacky::media::rtc}] ? $lib : ""}
 }
 
 # The real media stack this build runs calls on: datachannel when it is

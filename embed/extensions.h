@@ -16,7 +16,7 @@
  *   X(Tackyomemo)    the OMEMO ratchet's commands over tacky-omemo (ext/tackyomemo)
  *   X(Tackycrypto)     the tacky::crypto package, hashes and ciphers over
  *                    tacky-crypto (ext/tackycrypto)
- *   X(Tackymedia)    tackymedia::rtc, the media binding with no
+ *   X(Tackymedia)    tacky::media::rtc, the media binding with no
  *                    implementation linked in, which opens
  *                    libtackymedia_webrtc by path (ext/tackymedia); only in
  *                    an archive built without TACKY_WITHOUT_AV, which the

@@ -1,4 +1,4 @@
-# Stand-in for tackymedia::rtc, the native media binding (ext/tackymedia):
+# Stand-in for tacky::media::rtc, the native media binding (ext/tackymedia):
 # install swaps its commands for recorders, so the datachannel backend's
 # adapter (lib/media/media_native.tcl) -- and through it taco_calls and
 # taco_jinglefile -- can be driven without a peer connection or a device.
@@ -147,7 +147,7 @@ proc mockrtc::Dispatch {name args} {
     foreach rule $Fail {
         lassign $rule failName pattern msg
         if {$name eq $failName && [string match $pattern $args]} {
-            return -code error -errorcode {TACKY tackymedia::rtc -8 FAILURE} $msg
+            return -code error -errorcode {TACKY tacky::media::rtc -8 FAILURE} $msg
         }
     }
     # The answers are libtackymedia's, so the adapter and taco see the
@@ -180,7 +180,7 @@ proc mockrtc::Dispatch {name args} {
         }
         buffered-amount { return $Buffered }
         open-preview {
-            return -code error -errorcode {TACKY tackymedia::rtc -3 UNSUPPORTED} \
+            return -code error -errorcode {TACKY tacky::media::rtc -3 UNSUPPORTED} \
                 "open-preview: not supported by this backend"
         }
     }

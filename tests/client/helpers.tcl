@@ -19,7 +19,7 @@ proc tacky_webrtc_lib {} {
 set ::tacky_webrtc_lib [tacky_webrtc_lib]
 
 # The native media backend this build carries for real, through the binding
-# tackymedia::rtc (ext/tackymedia): datachannel when libtackymedia is linked
+# tacky::media::rtc (ext/tackymedia): datachannel when libtackymedia is linked
 # into it (MEDIA_BACKEND=datachannel), webrtc when none is and the libwebrtc
 # implementation is there to open (MEDIA_BACKEND=webrtc), else "". On
 # webrtc the library runs on libwebrtc's dummy audio module and its
@@ -29,7 +29,7 @@ set ::tacky_webrtc_lib [tacky_webrtc_lib]
 # over loopback -- runs under the `nativeMedia` constraint, over whichever
 # this is.
 proc tacky_native_backend {} {
-    if {[catch {package require tackymedia::rtc}]} { return "" }
+    if {[catch {package require tacky::media::rtc}]} { return "" }
     if {$::tacky::media::rtc::linked} { return datachannel }
     if {[file exists $::tacky_webrtc_lib]} { return webrtc }
     return ""

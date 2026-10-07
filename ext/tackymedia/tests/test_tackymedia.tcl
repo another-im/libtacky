@@ -1,4 +1,4 @@
-# tackymedia::rtc, the binding of tacky_media.h: every command, the shape of
+# tacky::media::rtc, the binding of tacky_media.h: every command, the shape of
 # every event it delivers, the refusals, and the two ways to an
 # implementation -- the libtackymedia it is linked against, and a library
 # named by path.
@@ -18,7 +18,7 @@ namespace import ::tcltest::*
 configure -verbose {body error}
 
 lappend auto_path [file normalize [lindex $argv 0]]
-package require tackymedia::rtc
+package require tacky::media::rtc
 # The commands through an ensemble, `rtc open ...`: a plain namespace path
 # would lose `open` and `close` to Tcl's own.
 namespace eval ::tacky::media::rtc { namespace export *; namespace ensemble create }
@@ -182,7 +182,7 @@ test tackymedia-closed-handle {a closed backend's handle is no handle} -body {
     set h [rtc open -command ev]
     rtc close $h
     list [catch {rtc status $h} err] $err $::errorCode
-} -match glob -result {1 {no such tackymedia::rtc handle: rtc*} {TACKY tackymedia::rtc -1 BAD_HANDLE}}
+} -match glob -result {1 {no such tacky::media::rtc handle: rtc*} {TACKY tacky::media::rtc -1 BAD_HANDLE}}
 
 test tackymedia-handles-are-separate {two backends at once, each its own} -body {
     set a [rtc open -command ev]
@@ -195,12 +195,12 @@ test tackymedia-handles-are-separate {two backends at once, each its own} -body 
 
 test tackymedia-lib-no-such-file {-lib naming nothing is refused with the loader's reason} -body {
     list [catch {rtc open -command ev -lib /nonexistent/libtackymedia_none.so} err] $err $::errorCode
-} -result {1 {/nonexistent/libtackymedia_none.so: cannot open shared object file: No such file or directory} {TACKY tackymedia::rtc -100 LOAD}}
+} -result {1 {/nonexistent/libtackymedia_none.so: cannot open shared object file: No such file or directory} {TACKY tacky::media::rtc -100 LOAD}}
 
 test tackymedia-lib-not-an-implementation {-lib naming a library without the header's functions is refused by name} -body {
     set lib [lindex [glob [file join [lindex $::argv 0] libdatachannel.so.*]] 0]
     list [catch {rtc open -command ev -lib $lib} err] [string match "*has no tacky_media_abi_version: not an tacky_media.h library" $err] $::errorCode
-} -result {1 1 {TACKY tackymedia::rtc -100 LOAD}}
+} -result {1 1 {TACKY tacky::media::rtc -100 LOAD}}
 
 test tackymedia-lib-loads {-lib naming an implementation: it is the one that answers} -constraints testnull -body {
     set h [rtc open -command ev -lib $::TESTNULL]
@@ -223,7 +223,7 @@ test tackymedia-create-peer-twice {a live pc's id is taken} -setup {
     rtc create-peer $h p
 } -body {
     list [catch {rtc create-peer $h p} err] $err $::errorCode
-} -cleanup { rtc close $h } -result {1 {create-peer: already exists} {TACKY tackymedia::rtc -5 EXISTS}}
+} -cleanup { rtc close $h } -result {1 {create-peer: already exists} {TACKY tacky::media::rtc -5 EXISTS}}
 
 test tackymedia-create-peer-bad-options {options are checked before the implementation sees them} -setup {
     set h [rtc open -command ev]
@@ -232,7 +232,7 @@ test tackymedia-create-peer-bad-options {options are checked before the implemen
         [catch {rtc create-peer $h p -data maybe} e2] $e2 \
         [catch {rtc create-peer $h p -ice-servers [lrepeat 65 stun:127.0.0.1:3478]} e3] $e3 $::errorCode \
         [dict get [rtc status $h] peers]
-} -cleanup { rtc close $h } -result {1 {bad role "leader": must be auto, offerer, or answerer} 1 {expected boolean value but got "maybe"} 1 {create-peer: more than 64 ICE servers: invalid argument} {TACKY tackymedia::rtc -1 INVALID} 0}
+} -cleanup { rtc close $h } -result {1 {bad role "leader": must be auto, offerer, or answerer} 1 {expected boolean value but got "maybe"} 1 {create-peer: more than 64 ICE servers: invalid argument} {TACKY tacky::media::rtc -1 INVALID} 0}
 
 test tackymedia-create-peer-every-option {create-peer takes every field of the peer config} -setup {
     set h [rtc open -command ev]
@@ -503,7 +503,7 @@ test tackymedia-interp-deleted {an interpreter deleted with a backend open close
     interp create child
     child eval [list set auto_path $::auto_path]
     child eval {
-        package require tackymedia::rtc
+        package require tacky::media::rtc
         set h [::tacky::media::rtc::open -command {apply {{args} {}}}]
         ::tacky::media::rtc::create-peer $h p -bind-address 127.0.0.1
         ::tacky::media::rtc::add-track $h p a
@@ -540,7 +540,7 @@ test tackymedia-log-exit {a process that exits while the implementation's thread
     set f [open $script w]
     puts $f [list lappend auto_path {*}$::auto_path]
     puts $f {
-        package require tackymedia::rtc
+        package require tacky::media::rtc
         ::tacky::media::rtc::log-level verbose {apply {{level line} { incr ::n }}}
         set h [::tacky::media::rtc::open -command {apply {{args} {}}}]
         for {set i 0} {$i < 4} {incr i} {

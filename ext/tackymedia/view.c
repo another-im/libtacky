@@ -1,5 +1,5 @@
 /*
- * view.c - Tcl 9 extension tackymedia::view: blit a video frame stream into
+ * view.c - Tcl 9 extension tacky::media::view: blit a video frame stream into
  * a Tk photo image.
  *
  *   tacky::media::view::open NAME PHOTO   -> handle
@@ -11,10 +11,10 @@
  * implementation writes. Reading it takes rtc-mv's reader alone
  * (rtcmv_stream_connect and the rtcmv_frame_reader_* functions out of
  * librtcmv.a), not the binding: the viewer works on any stream whoever wrote
- * it. A package apart from tackymedia::rtc so that one stays Tk-free for
+ * it. A package apart from tacky::media::rtc so that one stays Tk-free for
  * the hosts without a GUI (tackyd-json, the embedded library); only a Tk
  * client loads this. It was another_rtc::view, ext/another_rtc/video, until
- * the bindings over the engines gave way to tackymedia::rtc.
+ * the bindings over the engines gave way to tacky::media::rtc.
  *
  * The stream is a Tcl channel with a readable handler: whenever bytes
  * arrive they go through the frame reader, and the newest completed
@@ -37,7 +37,7 @@
 #include <unistd.h>
 #endif
 
-#define PKG "tackymedia::view"
+#define PKG "tacky::media::view"
 #define PKG_VERSION "0.1"
 
 /* -- handle registry --

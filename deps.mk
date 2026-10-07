@@ -458,9 +458,9 @@ doc: check-headers
 #   ext/sqlite3       the `sqlite3` Tcl package itself: SQLCipher's
 #                     amalgamation and tclsqlite.c from the pinned tarball,
 #                     with our tacky-crypto provider (LOCALSTORE.md §2);
-#   ext/tackymedia    tackymedia::rtc, the binding of tacky-media's C
+#   ext/tackymedia    tacky::media::rtc, the binding of tacky-media's C
 #                     ABI (tacky_media.h), for either backend (`media`), and
-#                     tackymedia::view, the Tk viewer of a frame stream
+#                     tacky::media::view, the Tk viewer of a frame stream
 #                     (datachannel's).
 
 EXT_SRC         := $(TACKY_DIR)/ext
@@ -935,7 +935,7 @@ TACKY_MEDIA_RTCMA_TREE := $(TACKY_MEDIA_BUILD)/rtcma
 TACKY_MEDIA_RTCMV_TREE := $(TACKY_MEDIA_BUILD)/rtcmv
 TACKYMEDIA_SRC         := $(EXT_SRC)/tackymedia
 TACKYMEDIA_DIR         := $(EXT_DIR)/tackymedia
-# Tk 9's headers and stub library, for tackymedia::view (the Tk photo sink):
+# Tk 9's headers and stub library, for tacky::media::view (the Tk photo sink):
 # built when the headers are there, left out with a note otherwise (the Linux
 # image has Tk's library for the Tk example but not its headers).
 TK9_INCLUDE   ?= $(if $(ANOTHER_IM_TK9_INCLUDE),$(ANOTHER_IM_TK9_INCLUDE),/usr/include/tk9.0)
@@ -952,13 +952,13 @@ tacky-media-checkout:
 	 || { echo "deps.mk: $(TACKY_MEDIA_LIBDC) is not checked out (libtackymedia's libdatachannel); on the host:"; \
 	      echo "    git submodule update --init --recursive $(TACKY_MEDIA_LIBDC)"; exit 1; }
 
-## tacky-media: the binding tackymedia::rtc (ext/tackymedia/tackymedia.c)
+## tacky-media: the binding tacky::media::rtc (ext/tackymedia/tackymedia.c)
 ##   into _build/ext/tackymedia (MEDIA_BACKEND=datachannel's `media`):
 ##   tacky-media's `install` first, through its own make, against the
 ##   tree's LibreSSL (its make decides what of that is up to date); the
 ##   binding is linked against the libtackymedia it staged, which lands
 ##   beside it with its libdatachannel (RUNPATH $ORIGIN, so the directory
-##   moves as a unit). tackymedia::view, the Tk viewer of a frame stream,
+##   moves as a unit). tacky::media::view, the Tk viewer of a frame stream,
 ##   where Tk's headers are. The directory is made afresh: a webrtc build's
 ##   binding is another file of the same name.
 tacky-media: tacky-media-checkout $(LIBRESSL_LIB)
@@ -970,16 +970,16 @@ tacky-media: tacky-media-checkout $(LIBRESSL_LIB)
 	$(if $(TACKYMEDIA_VIEW),$(CC) $(TCLEXT_CFLAGS) -DUSE_TK_STUBS -shared -I$(TK9_INCLUDE) \
 	    -I$(TACKY_MEDIA_DIR)/rtc-mv/include -o $(TACKYMEDIA_VIEW) $(TACKYMEDIA_SRC)/view.c \
 	    $(TACKY_MEDIA_RTCMV_TREE)/librtcmv.a $(TK9_STUB) $(TCL9_STUB) -lpthread,\
-	    @echo "tacky-media: no $(TK9_INCLUDE)/tk.h: tackymedia::view (the Tk viewer) is not built")
+	    @echo "tacky-media: no $(TK9_INCLUDE)/tk.h: tacky::media::view (the Tk viewer) is not built")
 	$(call tackymedia_pkgindex,$(TACKYMEDIA_DIR))
 
 # A tackymedia directory's index: the viewer only where it was built.
 #   $(call tackymedia_pkgindex,DIR)
 define tackymedia_pkgindex
 	printf '%s\n' \
-	    'package ifneeded tackymedia::rtc 0.1 [list load [file join $$dir tackymedia[info sharedlibextension]] Tackymedia]' \
+	    'package ifneeded tacky::media::rtc 0.1 [list load [file join $$dir tackymedia[info sharedlibextension]] Tackymedia]' \
 	    'if {[file exists [file join $$dir tackymedia_view[info sharedlibextension]]]} {' \
-	    '    package ifneeded tackymedia::view 0.1 [list load [file join $$dir tackymedia_view[info sharedlibextension]] Tackymediaview]' \
+	    '    package ifneeded tacky::media::view 0.1 [list load [file join $$dir tackymedia_view[info sharedlibextension]] Tackymediaview]' \
 	    '}' > $(1)/pkgIndex.tcl
 endef
 
@@ -1107,7 +1107,7 @@ test-media: tacky-media tacky-media-testnull
 	    $(TCLSH9) $(TACKYMEDIA_SRC)/tests/test_tackymedia.tcl $(TACKYMEDIA_DIR)
 	$(if $(and $(TACKYMEDIA_VIEW),$(XVFB_RUN)),RTCMV_CAMERA=test $(XVFB_RUN) -a wish9.0 \
 	    $(TACKYMEDIA_SRC)/tests/test_view.tcl $(TACKYMEDIA_DIR),\
-	    @echo "test-media: the Tk viewer's suite needs tackymedia::view built (Tk's headers) and xvfb-run")
+	    @echo "test-media: the Tk viewer's suite needs tacky::media::view built (Tk's headers) and xvfb-run")
 
 ## test-media-webrtc: MEDIA_BACKEND=webrtc's suites -- tacky-media's
 ##   test-webrtc: webrtc/'s C++ unit tests (the camera fan-out, the

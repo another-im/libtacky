@@ -1,4 +1,4 @@
-# The native media backends: tacky::media over tackymedia::rtc
+# The native media backends: tacky::media over tacky::media::rtc
 # (ext/tackymedia), libtacky's one binding of the media library's C ABI
 # (tacky-media/include/tacky_media.h). The header is the contract of
 # media.tcl in C, so each verb below is one command of the binding with the
@@ -30,7 +30,7 @@ namespace eval ::tacky::media::native {
     # The binding is in this build when its package loads (webrtc's
     # Compiled): the browser's build, or one with no native backend, has
     # none, and the backend then says so instead of failing at open.
-    variable Binding [expr {![catch {package require tackymedia::rtc}]}]
+    variable Binding [expr {![catch {package require tacky::media::rtc}]}]
     # And datachannel's implementation is linked into it (datachannel's
     # Compiled): a webrtc build's binding links none.
     variable Have [expr {$Binding && $::tacky::media::rtc::linked}]
@@ -179,7 +179,7 @@ proc ::tacky::media::native::TestStreams {pc} {
 proc ::tacky::media::native::set-log-level {source level {command ""}} {
     variable LogLevels
     variable Binding
-    if {!$Binding} { error "tackymedia::rtc is not available in this build" }
+    if {!$Binding} { error "tacky::media::rtc is not available in this build" }
     if {$level eq "none" || $command eq ""} {
         unset -nocomplain LogLevels($source)
     } else {

@@ -3,7 +3,7 @@
 # webrtc and datachannel the build carries. No default, no stored preference,
 # and no fallback (the user, 2026-10-05: one native backend per build, never
 # both): a backend that will not open is a taco_type that does not
-# construct. datachannel's implementation in the binding (tackymedia::rtc) is
+# construct. datachannel's implementation in the binding (tacky::media::rtc) is
 # made present here by tests/client/mock_rtc.tcl and absent by the adapter's
 # own flag (`Have`, which Compiled reads), so every case runs on a webrtc
 # build too; the ones that need a native backend for real are under

@@ -109,7 +109,7 @@ endif
 include $(TACKY_DIR)/deps.mk
 
 # The native backends' Tcl half -- the adapter over the binding
-# tackymedia::rtc, one file for webrtc and datachannel -- goes into an image
+# tacky::media::rtc, one file for webrtc and datachannel -- goes into an image
 # only when the build carries one of them (MEDIA_BACKEND): a build with none
 # has nothing of it. taco requires the adapter only when a native backend is
 # asked for (lib/xmpp/client/modules/media.tcl, its loaders), and the index
@@ -232,7 +232,7 @@ EXT_STATIC_LIBS := $(EXT_STATIC_DIR)/libsqlite3tcl.a $(EXT_STATIC_DIR)/libtackyk
 # build compiles the shim with -DTACKY_WITHOUT_AV, as iOS's always were:
 # a datachannel build's binding links libtackymedia and libdatachannel,
 # shared, so a bundled host on that backend loads the shared extension, and
-# `package require tackymedia::rtc` in the image finds it when the host puts
+# `package require tacky::media::rtc` in the image finds it when the host puts
 # it on auto_path, or nothing, and the backend says it is not in the build.
 ifneq ($(MEDIA_WEBRTC),)
 $(EXT_STATIC_DIR)/libtackymedia_ext.a: $(EXT_SRC)/tackymedia/tackymedia.c $(EXT_COMMON_H) $(TCLSH)
