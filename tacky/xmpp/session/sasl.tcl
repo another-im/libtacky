@@ -985,6 +985,13 @@ proc ::tacky::xmpp::session::sasl::TaskData {S node} {
         Fail $S "authentication failed: $task: an empty salt"
         return
     }
+    # One answer per task: a server that sent <task-data/> again (a fresh
+    # salt, a million iterations each time) had the PBKDF2 run again on the
+    # event loop for every one, until the watchdog fired. The next one finds
+    # no task under way and fails the sign-in, and the task leaves the
+    # upgrades asked for, so a <continue/> naming it again fails too.
+    Put $S task ""
+    Put $S upgrades [lsearch -all -inline -not -exact [Take $S upgrades] $task]
     set hash [scram::Hash $task]
     set salted [scram::Salted $hash [Cfg $S -password] $bytes $i]
     session::Send $S [E task-data $NS_SASL2 {} [list [E hash $NS_SCRAM_UPGRADE {} {} [B64 $salted]]]]

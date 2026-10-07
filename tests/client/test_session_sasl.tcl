@@ -988,6 +988,25 @@ test upgrade-second-continue-and-empty-salt {a second <continue/> starts its tas
     list $a $b [llength [out]] [auth_reason [notable]]
 } -result {next next 0 {authentication failed: UPGR-SCRAM-SHA-256: an empty salt}}
 
+test upgrade-task-answered-once {a second <task-data/> for an answered task, or a <continue/> naming it again, fails the sign-in with nothing salted again (audit c3fbc76e, sasl N2)} -body {
+    set out {}
+    foreach again [list \
+            "<task-data xmlns='$NS_SASL2'><salt xmlns='$NS_SCRAM_UPGRADE' iterations='4096'>[binary encode base64 salt2]</salt></task-data>" \
+            [continue_with UPGR-SCRAM-SHA-256]] {
+        arig::new
+        arig::open
+        feats [upgrade_features]
+        out
+        el [continue_with UPGR-SCRAM-SHA-256]
+        out
+        el "<task-data xmlns='$NS_SASL2'><salt xmlns='$NS_SCRAM_UPGRADE' iterations='4096'>[binary encode base64 salt]</salt></task-data>"
+        set first [shape [out]]
+        el $again
+        lappend out [list $first [llength [out]] [auth_reason [notable]]]
+    }
+    set out
+} -result {{task-data 0 {authentication failed: task data for no task under way}} {task-data 0 {authentication failed: server requires a SASL2 task this client does not support: UPGR-SCRAM-SHA-256}}}
+
 test upgrade-peer-performed-inside-the-login {against the peer: a SCRAM login asking for UPGR-SCRAM-SHA-256 checks the proof in the <continue/>, sends the salted password the peer computes, and is signed in (sasl2.rs a_scram_upgrade_task_is_performed_inside_the_login)} -body {
     arig::new
     set p [peer -offer-sasl2 1 -offer-upgrades {UPGR-SCRAM-SHA-256 UPGR-UNKNOWN}]
