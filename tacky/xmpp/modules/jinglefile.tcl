@@ -626,8 +626,8 @@ snit::type taco_jinglefile {
         if {[dict get $s thumb_fetch] eq ""} return
         lassign [dict get $s thumb_fetch] cid mime
         dict set Sessions $sid thumb_fetch ""
-        $client bob fetch -from [dict get $s peer] -cid $cid \
-            -command [mymethod OnThumbnail [dict get $s chat] [dict get $s row_ts] $mime]
+        $client bob fetch [dict get $s peer] $cid \
+            [mymethod OnThumbnail [dict get $s chat] [dict get $s row_ts] $mime]
     }
 
     # {cid mime width height} of the XEP-0264 thumbnail an offer names by a

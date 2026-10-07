@@ -246,10 +246,9 @@ one key of a file's own dict). component.tcl's keys:
     current      {key answered} of the request being dispatched
     entity       the entity's command (entity.tcl)
 
-and the files' own:
-
-    disco        disco.tcl's dict (its own layout; nobody else reads it)
-    adhoc        adhoc.tcl's dict (likewise)
+The parts keep no key of their own: disco's table, the ad-hoc sessions and
+the served blobs are the shared modules' (tacky/xmpp/modules/disco.tcl,
+adhoc.tcl, bob.tcl), loaded on the entity; the parts are wiring.
 
 ## Calls across files
 
@@ -313,36 +312,13 @@ that order), each only when the proc exists:
 The ensemble's subcommand of a part exists only when that part is loaded
 and has a Cmd.
 
-What adhoc.tcl calls on disco.tcl, to put its commands node and each
-command's own node on disco without disco.tcl knowing what a command is:
-
-    disco::AddIdentity H NODE CATEGORY TYPE ?-name N? ?-lang L?
-    disco::RemoveIdentity H NODE CATEGORY TYPE
-                                       drops every identity of NODE matching
-                                       CATEGORY and TYPE (adhoc.tcl never
-                                       registers two alike on one node)
-    disco::AddFeature H NODE VAR
-    disco::RemoveFeature H NODE VAR
-    disco::SetItems H NODE LIST|CMD|"" as `items` below; "" clears NODE's
-                                       items (the same as never having set
-                                       any)
-
-Additive and removable, unlike the public ensemble's `identity`/`feature`
-(append-only) and `forget` (drops a whole node's identities, features, forms
-and items together): these change one identity, one feature or the items of
-one node at a time, leaving whatever else lives there (a host's own
-registrations, another command's node) alone. A node these build is not a
-different kind of node -- disco.tcl's table does not know who registered
-what -- so "http://jabber.org/protocol/commands" (or one command's node)
-answers disco#info and disco#items exactly as a node the host built through
-`tacky::xmpp::component disco H identity|feature|items` would. Remove*
-leaves a node that ends up with no identity, feature, form or items
-registration at all out of the table entirely, the same as `forget`: the
-next request for it is item-not-found again, as if it had never been
-registered. The root ("", the component's own JID with no node) is kept in
-the table like any node: removing adhoc.tcl's identity and feature from it
-leaves whatever the host registered there on its own (and its answer always
-carries the root defaults below).
+The ad-hoc module puts its commands node and each command's own node on
+disco through the disco module itself, the same on a client and a
+component (`$E disco identity|feature ... -node N`, `$E disco listing
+-command CMD -node N`, `$E disco remove identity|feature|listing ...`):
+additive and removable one identity, one feature or one node's items at a
+time, leaving the host's own registrations alone; a node left with nothing
+is item-not-found again, as if never registered.
 
 ## Service discovery (XEP-0030)
 
@@ -380,9 +356,9 @@ carries the root defaults below).
   `{identities {..} features {..} forms {..}}` in which any key may be left
   out (empty), and an identity's name and lang too; for items a LIST. It may
   `fail`. Without an entity callback those requests are item-not-found.
-- The disco#info and disco#items routes are installed when the handle is
-  made (`new` calls `disco::EnsureRoutes` when disco.tcl is loaded): every
-  entity answers disco#info, so a component whose host registers nothing
+- The disco module is loaded when the handle is made (disco.tcl's New;
+  `disco::EnsureRoutes` only makes sure of it): every entity answers
+  disco#info, so a component whose host registers nothing
   answers with the default identity and the two disco features.
 
 ## Ad-hoc commands (XEP-0050)
@@ -400,7 +376,7 @@ CMD is called once per stage, `{*}CMD H REQ -> STAGE`:
            ticket T}
     STAGE {status executing|completed|canceled|deferred actions {next prev complete ..}
            default ACTION form FORMDICT|"" notes {{type info|warn|error text T} ..}
-           state X}
+           data {CID ..} state X}
 
 - A `<command/>` iq set with no sessionid is a fresh run (`first 1`), gated
   by the command's own registration and `-allow` (`{*}CMD H FROM NODE ->
@@ -423,7 +399,7 @@ CMD is called once per stage, `{*}CMD H REQ -> STAGE`:
 - `cancel` always reaches CMD, whatever the last stage allowed (even a
   fresh one with no session yet: REQ's `first 1`, `sessionid ""`); the
   reply's status is forced to `canceled` regardless of what CMD returns,
-  without any form STAGE carries (STAGE's notes go out; no canceled reply,
+  without any form or data STAGE carries (STAGE's notes go out; no canceled reply,
   a resumed one included, carries a form), and the session, if any, is
   gone after.
 - `state` is opaque to the module, kept per session and handed back with
@@ -446,7 +422,12 @@ CMD is called once per stage, `{*}CMD H REQ -> STAGE`:
   node=N sessionid=S status=..>` with `<actions execute=DEFAULT>` (only
   when STAGE named real actions), one `<note type=..>` per STAGE note, and
   STAGE's form through `::tacky::forms::offer` (never `serialize`, the
-  client's submit writer). The session id is 16 random bytes, hex
+  client's submit writer), then one XEP-0231 `<data xmlns='urn:xmpp:bob'/>`
+  per cid of STAGE's `data`, in order: blobs the host put with
+  `tacky::xmpp::component bob H put TYPE BYTES ?-max-age S?` (which returns
+  the cid), so the bytes a form field's XEP-0221 media names travel with
+  it. A cid the bob part does not serve is the host's bug (a Tcl error,
+  internal-server-error), checked before any session opens or moves. The session id is 16 random bytes, hex
   (`tacky::crypto::random`), minted once per session (a fresh run) and
   kept for every stage of it.
   Validating a submitted form against `forms::validate` is CMD's own
@@ -497,8 +478,8 @@ CMD is called once per stage, `{*}CMD H REQ -> STAGE`:
   `automation`/`command-node` and features (its own `-features` plus the
   commands namespace and `jabber:x:data`) -- all added the first time a
   command (or, for the commands node and the root, the first command of
-  any) is registered, through disco.tcl's `AddIdentity`/`AddFeature`/
-  `SetItems` (above), and removed the same way once `forget` leaves none.
+  any) is registered, through the disco module (above), and removed the
+  same way once `forget` leaves none.
   Registering a command again under its node replaces its `-features`.
 
 ## Decisions (2026-10-07)

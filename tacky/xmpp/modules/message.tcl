@@ -6208,7 +6208,7 @@ snit::type taco_message {
                 set targetId [dict getdef $parseArgs -origin_id ""]
                 if {$targetId eq ""} { set targetId [dict getdef $parseArgs -server_id ""] }
                 if {$targetId ne "" && [$self MayFetchThumbnail $rawFrom]} {
-                    catch {$client bob fetch -from $rawFrom -cid $cid -command \
+                    catch {$client bob fetch $rawFrom $cid \
                         [mymethod OnThumbnailFetched $chatJid $targetId \
                             [NormalizeAuthorJid $chatJid $rawFrom] $idx $mime]}
                 }

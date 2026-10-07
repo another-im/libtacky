@@ -27,11 +27,11 @@
 # BobKeep did; a future caller wanting another shape of blob kept is reason
 # to lift that, not to re-add it elsewhere.
 #
-#   $E bob keep -node DATA                -> {mime base64} of an inbound
+#   $E bob keep DATA                      -> {mime base64} of an inbound
 #       <data/> checked against its own cid and kept for its max-age, or {}
 #       for one refused (not base64, too big, the wrong hash, not a type we
 #       draw). XEP-0231 §3: max-age 0 is not cached.
-#   $E bob fetch -from FULL -cid CID -command CB -> CB gets {mime base64}
+#   $E bob fetch FULL CID CB                     -> CB gets {mime base64}
 #       or {}; a kept blob (served or fetched already) answers at once, a
 #       second fetch of a cid already in flight from the same peer waits on
 #       the first.
@@ -142,10 +142,7 @@ snit::type taco_bob {
         $client iq respond -for $stanza -payload $node
     }
 
-    method keep {args} {
-        array set opts {-node ""}
-        array set opts $args
-        set node $opts(-node)
+    method keep {node} {
         set cid [xsearch $node -get @cid]
         set mime [string tolower [xsearch $node -get @type]]
         if {$mime ne "" && ![is_thumb_mime $mime]} { return {} }
@@ -163,23 +160,19 @@ snit::type taco_bob {
         return [list $mime $b64]
     }
 
-    method fetch {args} {
-        array set opts {-from "" -cid "" -command ""}
-        array set opts $args
-        set cid $opts(-cid)
-        set cmd $opts(-command)
+    method fetch {from cid cmd} {
         set have [$self get $cid]
-        if {$have ne {} || $opts(-from) eq "" || ![jid valid $opts(-from)] || ![::tacky::bob::valid $cid]} {
+        if {$have ne {} || $from eq "" || ![jid valid $from] || ![::tacky::bob::valid $cid]} {
             if {$cmd ne ""} { after idle [list {*}$cmd $have] }
             return
         }
-        set key $opts(-from)|$cid
+        set key $from|$cid
         if {[info exists Waiters($key)]} {
             lappend Waiters($key) $cmd
             return
         }
         set Waiters($key) [list $cmd]
-        $client iq request -type get -to $opts(-from) \
+        $client iq request -type get -to $from \
             -payload [j data -ns $NS -cid $cid] \
             -command [mymethod OnFetched $key $cid]
     }
@@ -192,7 +185,7 @@ snit::type taco_bob {
             set node [xsearch $stanza data -ns $NS -get node]
             # The answer names the cid we asked for, or it is not the answer.
             if {$node ne "" && [xsearch $node -get @cid] eq $cid} {
-                set got [$self keep -node $node]
+                set got [$self keep $node]
             }
         }
         foreach cmd $waiters {

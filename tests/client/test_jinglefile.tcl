@@ -1380,12 +1380,12 @@ test jinglefile-offer-carries-the-thumbnail {the host's thumbnail rides in the o
     set att [lindex [dict get [lindex [::ftt::rows d $::ftt::JBARE] 0] attachments] 0]
     list [xsearch $t -get @uri] [xsearch $t -get @media-type] [xsearch $t -get @width] \
         $asked [dict get $att thumb] [dict get $att thumb_width]
-} -result [list cid:[bob_cid [binary decode base64 $::ftt::THUMB_B64]] image/webp 160 1 $::ftt::THUMB_URI 160]
+} -result [list cid:[::tacky::bob::cid [binary decode base64 $::ftt::THUMB_B64]] image/webp 160 1 $::ftt::THUMB_URI 160]
 
 test jinglefile-offered-thumbnail-must-be-its-cid {a thumbnail whose fetched bytes do not hash to its cid is not drawn} \
     {*}$::ftt::common -body {
     ::ftt::contacts
-    set cid [bob_cid "some other picture"]
+    set cid [::tacky::bob::cid "some other picture"]
     d conn feed [j iq -type set -from $::ftt::JFULL -to $::ftt::RFULL -id i-th {
         j jingle -ns $::ftt::NS_JINGLE -action session-initiate -sid ft-th -initiator $::ftt::JFULL {
             j content -creator initiator -senders initiator -name file {
@@ -1431,7 +1431,7 @@ test jinglefile-jet-offer-has-no-thumbnail {under JET the offer names no thumbna
                         j file {
                             j name -body s.png
                             j size -body 10
-                            j thumbnail -ns urn:xmpp:thumbs:1 -uri cid:[bob_cid x] -media-type image/webp
+                            j thumbnail -ns urn:xmpp:thumbs:1 -uri cid:[::tacky::bob::cid x] -media-type image/webp
                         }
                     }
                     j security -ns $::ftt::NS_JET -name file \
@@ -1458,7 +1458,7 @@ test jinglefile-jet-offer-has-no-thumbnail {under JET the offer names no thumbna
 # the autofetch policy admits the offerer.
 proc ::ftt::thumb_offer {sid {picture ""}} {
     if {$picture eq ""} { set picture [binary decode base64 $::ftt::THUMB_B64] }
-    set cid [bob_cid $picture]
+    set cid [::tacky::bob::cid $picture]
     d conn feed [j iq -type set -from $::ftt::JFULL -to $::ftt::RFULL -id i-$sid {
         j jingle -ns $::ftt::NS_JINGLE -action session-initiate -sid $sid -initiator $::ftt::JFULL {
             j content -creator initiator -senders initiator -name file {

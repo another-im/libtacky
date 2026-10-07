@@ -2282,7 +2282,7 @@ proc sims_message {args} {
     array set o $args
     set cid $o(-cid)
     if {$cid eq "" && $o(-thumb) ne ""} {
-        set cid [bob_cid [binary decode base64 $o(-thumb)]]
+        set cid [::tacky::bob::cid [binary decode base64 $o(-thumb)]]
     }
     j message -from bob@example.com {
         j body -body $o(-uri)
@@ -2462,7 +2462,7 @@ test sims-send-omits-unmeasured-dimensions {a thumbnail with no size carries no 
         reference -ns urn:xmpp:reference:0 media-sharing -ns urn:xmpp:sims:1 \
         file thumbnail -ns urn:xmpp:thumbs:1] 0]
     list [dict get $t attrs] [dict exists $t attrs width]
-} -result [list [list uri "cid:[bob_cid [binary decode base64 $thumb_b64]]" \
+} -result [list [list uri "cid:[::tacky::bob::cid [binary decode base64 $thumb_b64]]" \
     media-type image/webp] 0]
 
 # A plain XEP-0066 share states no media type, and empty is the one value a
@@ -2489,7 +2489,7 @@ proc sfs_message {args} {
         -body "" -fallback 0 -encrypted "" -disposition inline -hashes {}}
     array set o $args
     set cid ""
-    if {$o(-thumb) ne ""} { set cid [bob_cid [binary decode base64 $o(-thumb)]] }
+    if {$o(-thumb) ne ""} { set cid [::tacky::bob::cid [binary decode base64 $o(-thumb)]] }
     j message -from bob@example.com -type chat {
         if {$o(-body) ne ""} { j body -body $o(-body) }
         if {$o(-fallback)} {
@@ -3466,25 +3466,23 @@ test sfs-feature-advertised {the client advertises XEP-0447} \
 
 # --- XEP-0231: the cid checked, ours served, theirs fetched and kept ---------
 
-test bob-check-takes-only-what-the-cid-says {bytes are taken only when they hash to their cid, in sha1 or a XEP-0300 function, strictly base64 and under the cap} -body {
+test bob-check-takes-only-what-the-cid-says {bytes are taken only when they hash to their cid, in sha1 or a XEP-0300 function, strictly base64 and under the cap (::tacky::bob::check; the type a thumbnail may have is bob keep's, below)} -body {
     set b [binary decode base64 $thumb_b64]
-    set sha1 [bob_cid $b]
+    set sha1 [::tacky::bob::cid $b]
     set sha256 "sha-256+[binary encode hex [hash_digest sha-256 $b]]@bob.xmpp.org"
     set out {}
-    foreach {cid mime b64 max} [list \
-            $sha1 image/webp $thumb_b64 "" \
-            $sha256 image/webp $thumb_b64 "" \
-            [bob_cid other] image/webp $thumb_b64 "" \
-            $sha1 image/webp "$thumb_b64***" "" \
-            $sha1 image/svg+xml $thumb_b64 "" \
-            $sha1 "" $thumb_b64 "" \
-            $sha1 image/webp $thumb_b64 10 \
-            "md5+00@bob.xmpp.org" image/webp $thumb_b64 "" \
-            "not-a-cid" image/webp $thumb_b64 ""] {
-        lappend out [expr {![catch {bob_check $cid $mime $b64 $max} r] && $r eq $b}]
+    foreach {cid b64 max} [list \
+            $sha1 $thumb_b64 [thumb_max_bytes] \
+            $sha256 $thumb_b64 [thumb_max_bytes] \
+            [::tacky::bob::cid other] $thumb_b64 [thumb_max_bytes] \
+            $sha1 "$thumb_b64***" [thumb_max_bytes] \
+            $sha1 $thumb_b64 10 \
+            "md5+00@bob.xmpp.org" $thumb_b64 [thumb_max_bytes] \
+            "not-a-cid" $thumb_b64 [thumb_max_bytes]] {
+        lappend out [expr {![catch {::tacky::bob::check $cid $b64 $max} r] && $r eq $b}]
     }
-    list $out [bob_cid_valid $sha1] [bob_cid_valid $sha256] [bob_cid_valid md5+00@bob.xmpp.org]
-} -result {{1 1 0 0 0 1 0 0 0} 1 1 0}
+    list $out [::tacky::bob::valid $sha1] [::tacky::bob::valid $sha256] [::tacky::bob::valid md5+00@bob.xmpp.org]
+} -result {{1 1 0 0 0 0 0} 1 1 0}
 
 test sims-thumbnail-whose-bytes-are-not-its-cid-is-refused {an inline <data/> that does not hash to the cid the thumbnail names is not drawn} -body {
     set m [sims_message -thumb $thumb_b64]
@@ -3515,14 +3513,14 @@ test bob-serves-our-published-cids {a cid we published is served with its max-ag
     }]
     set ok [lindex [$::_client conn get_written] end]
     $::_client conn feed [j iq -type get -id b2 -from bob@example.com/phone -to $::acc/r {
-        j data -ns urn:xmpp:bob -cid [bob_cid "someone else's"]
+        j data -ns urn:xmpp:bob -cid [::tacky::bob::cid "someone else's"]
     }]
     set no [lindex [$::_client conn get_written] end]
-    list [expr {$cid eq [bob_cid [binary decode base64 $thumb_b64]]}] $refused \
+    list [expr {$cid eq [::tacky::bob::cid [binary decode base64 $thumb_b64]]}] $refused \
         [xsearch $ok -get @type] [xsearch $ok data -get @cid] [xsearch $ok data -get @type] \
         [xsearch $ok data -get @max-age] [expr {[xsearch $ok data -get body] eq $thumb_b64}] \
         [xsearch $no -get @type] [xsearch $no error * -get tag]
-} -result [list 1 {} result [bob_cid [binary decode base64 $thumb_b64]] image/webp 86400 1 error item-not-found]
+} -result [list 1 {} result [::tacky::bob::cid [binary decode base64 $thumb_b64]] image/webp 86400 1 error item-not-found]
 
 proc bob_answer {cid b64 {maxAge ""} {answerCid ""}} {
     if {$answerCid eq ""} { set answerCid $cid }
@@ -3539,29 +3537,29 @@ proc bob_answer {cid b64 {maxAge ""} {answerCid ""}} {
 
 test bob-fetch-checks-and-keeps {a fetched blob is checked against its cid and kept for its max-age; max-age 0 is not kept} \
     {*}[tacky_env -mock conn -account $acc] -body {
-    set cid [bob_cid [binary decode base64 $thumb_b64]]
+    set cid [::tacky::bob::cid [binary decode base64 $thumb_b64]]
     set ::_got NONE
-    $::_client bob fetch -from bob@example.com/phone -cid $cid -command {apply {{b} {set ::_got $b}}}
+    $::_client bob fetch bob@example.com/phone $cid {apply {{b} {set ::_got $b}}}
     set q [bob_answer $cid $thumb_b64 60]
     set first [list [xsearch $q -get @type] [xsearch $q -get @to] [xsearch $q data -get @cid] \
         [expr {[lindex $::_got 1] eq $thumb_b64}] [expr {[$::_client bob get $cid] ne {}}]]
     # Kept: a second fetch asks nobody.
     $::_client conn clear
     set ::_got NONE
-    $::_client bob fetch -from bob@example.com/phone -cid $cid -command {apply {{b} {set ::_got $b}}}
+    $::_client bob fetch bob@example.com/phone $cid {apply {{b} {set ::_got $b}}}
     update
     lappend first [llength [$::_client conn get_written]] [expr {$::_got ne {}}]
     # Other bytes under the cid, and max-age 0.
-    set cid2 [bob_cid wanted]
+    set cid2 [::tacky::bob::cid wanted]
     set ::_got NONE
-    $::_client bob fetch -from bob@example.com/phone -cid $cid2 -command {apply {{b} {set ::_got $b}}}
+    $::_client bob fetch bob@example.com/phone $cid2 {apply {{b} {set ::_got $b}}}
     bob_answer $cid2 $thumb_b64
     set forged $::_got
     set b [binary decode base64 $thumb_b64]
     $::_client file uncache -url https://nothing
     set cid3 "sha-256+[binary encode hex [hash_digest sha-256 $b]]@bob.xmpp.org"
     set ::_got NONE
-    $::_client bob fetch -from bob@example.com/phone -cid $cid3 -command {apply {{b} {set ::_got $b}}}
+    $::_client bob fetch bob@example.com/phone $cid3 {apply {{b} {set ::_got $b}}}
     bob_answer $cid3 $thumb_b64 0
     list $first $forged [expr {$::_got ne {}}] [$::_client bob get $cid3]
 } -result {{get bob@example.com/phone sha1+* 1 1 0 1} {} 1 {}} -match glob
@@ -3570,19 +3568,19 @@ test bob-fetch-answer-naming-another-cid-is-refused {an answer whose <data/> nam
     {*}[tacky_env -mock conn -account $acc] -body {
     set b [binary decode base64 $thumb_b64]
     set ::_got NONE
-    $::_client bob fetch -from bob@example.com/phone -cid [bob_cid asked] -command {apply {{b} {set ::_got $b}}}
-    bob_answer [bob_cid asked] $thumb_b64 60 [bob_cid $b]
-    list $::_got [$::_client bob get [bob_cid $b]]
+    $::_client bob fetch bob@example.com/phone [::tacky::bob::cid asked] {apply {{b} {set ::_got $b}}}
+    bob_answer [::tacky::bob::cid asked] $thumb_b64 60 [::tacky::bob::cid $b]
+    list $::_got [$::_client bob get [::tacky::bob::cid $b]]
 } -result {{} {}}
 
 test bob-kept-blob-expires {a kept blob past its max-age is gone} \
     {*}[tacky_env -mock conn -account $acc] -body {
     set b [binary decode base64 $thumb_b64]
-    set node [j data -ns urn:xmpp:bob -cid [bob_cid $b] -type image/webp -max-age 1 -body $thumb_b64]
-    set kept [$::_client bob keep -node $node]
-    set now [expr {[$::_client bob get [bob_cid $b]] ne {}}]
+    set node [j data -ns urn:xmpp:bob -cid [::tacky::bob::cid $b] -type image/webp -max-age 1 -body $thumb_b64]
+    set kept [$::_client bob keep $node]
+    set now [expr {[$::_client bob get [::tacky::bob::cid $b]] ne {}}]
     after 2100
-    list [expr {$kept ne {}}] $now [$::_client bob get [bob_cid $b]]
+    list [expr {$kept ne {}}] $now [$::_client bob get [::tacky::bob::cid $b]]
 } -result {1 1 {}}
 
 proc bob_asks {} {
@@ -3594,7 +3592,7 @@ proc bob_asks {} {
 }
 
 proc thumb_share_no_data {id {from bob@example.com/phone}} {
-    set cid [bob_cid [binary decode base64 $::thumb_b64]]
+    set cid [::tacky::bob::cid [binary decode base64 $::thumb_b64]]
     j message -from $from -to $::acc -type chat -id $id {
         j body -body https://dl.example/GET/pic.png
         j reference -ns urn:xmpp:reference:0 -type data {
@@ -3627,7 +3625,7 @@ test bob-thumbnail-not-inlined-is-fetched-from-a-contact {a contact's thumbnail 
     list [xsearch $q -get @to] [xsearch $q data -ns urn:xmpp:bob -get @cid] $before \
         [string match data:image/webp* [dict get $att thumb]] [dict get $att thumb_width] \
         [dict exists $att thumb_cid]
-} -result [list bob@example.com/phone [bob_cid [binary decode base64 $thumb_b64]] {} 1 160 0]
+} -result [list bob@example.com/phone [::tacky::bob::cid [binary decode base64 $thumb_b64]] {} 1 160 0]
 
 test bob-thumbnail-not-fetched-for-a-stranger-or-an-offline-resource {no IQ goes to a stranger, or to a contact's resource that is not online} \
     {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {

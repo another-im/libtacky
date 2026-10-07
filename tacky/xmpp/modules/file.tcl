@@ -2180,37 +2180,11 @@ proc is_thumb_mime {mime} {
         {image/png image/jpeg image/gif image/webp}}]
 }
 
-# XEP-0231 names a blob by the hash of its bytes: the shared primitive
-# (tacky/xmpp/bob.tcl, ::tacky::bob::cid), kept under this name for the
-# callers left of this module that still use it (modules/adhoc.tcl's tests
-# among them; its own module call has moved to the primitive directly).
-proc bob_cid {bytes} {
-    return [::tacky::bob::cid $bytes]
-}
 
 # The most a data form's XEP-0221 media may be (a CAPTCHA's picture or
 # sound, inline as XEP-0231): more than a thumbnail, and still bounded.
 proc form_media_max {} { return 1048576 }
 
-# Whether a cid has XEP-0231's shape in a hash function we can check: the
-# shared primitive (::tacky::bob::valid), kept under this name for the same
-# reason as bob_cid.
-proc bob_cid_valid {cid} {
-    return [::tacky::bob::valid $cid]
-}
-
-# The bytes of a <data/>'s base64 when they are what its cid says, strictly
-# base64 and no more than $max bytes (the shared primitive, ::tacky::bob::check);
-# $mime, when given, must additionally be a type we would draw (is_thumb_mime),
-# the one restriction this file still adds over the primitive. Left here
-# in case modules/adhoc.tcl still called it; as of 2026-10-07
-# `grep -rn bob_check tacky` shows no caller anywhere, not even this file's
-# own, so it is free for the coordinator to drop.
-proc bob_check {cid mime b64 {max ""}} {
-    if {$max eq ""} { set max [thumb_max_bytes] }
-    if {$mime ne "" && ![is_thumb_mime $mime]} { error "not a type we draw: $mime" }
-    return [::tacky::bob::check $cid $b64 $max]
-}
 
 # A `data:` URI for base64 that came off the wire, or "" if we will not have
 # it: an unusable type, something that is not base64, or one too big. Built
