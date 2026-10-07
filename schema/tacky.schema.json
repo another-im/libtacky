@@ -763,7 +763,7 @@
         "sid": {"type": "string", "doc": "`call` only: the Jingle sid."},
         "state": {"type": "string", "doc": "`call`: how it ended. `invite`: `pending`, `joined` (the room is bookmarked with autojoin, through this invite or not) or `declined`. `call_invite`: `pending`, `joined` (we went into the call, here or by this invite), `declined` (we turned it down, here or on another device of ours), `missed` (the inviter took it back before anyone answered), `elsewhere` (another device of ours answered it) or `ended` (the call was over when we tried to join). A change arrives as `message <Edited>` with the whole row."},
         "text": {"type": "string", "doc": "`location` only (reserved, XEP-0080): a description of the place, '' for none."},
-        "type": {"type": "string", "required": true, "doc": "`text`; `media`; `call` for a one-to-one call that ended (see {@link messageCall}); `invite` for an invitation to a group chat (XEP-0045 mediated or XEP-0249 direct; `room`, `inviter`, `reason`, `state`, `body`), answered with `muc accept_invite` / `muc decline_invite`; `call_invite` for an invitation to a group call (XEP-0482 with XEP-0272 Muji; `room`, `id`, `inviter`, `video`, `state`, `active`, `live`, `body`), answered with `groupcall join` / `groupcall decline`. A `call_invite` is never a `call`: `call` stays the record of a finished one-to-one call. Reserved at 0.9.9-alpha6, sent and stored by nothing yet: `location` (XEP-0080; lat, lon, accuracy, text), `poll` (urn:libtacky:poll:0; poll) and `contact` (urn:libtacky:contact:0; jid, name). A host shows an unknown type as its fallback body."},
+        "type": {"type": "string", "required": true, "doc": "`text`; `media`; `call` for a one-to-one call that ended (see {@link messageCall}); `invite` for an invitation to a group chat (XEP-0045 mediated or XEP-0249 direct; `room`, `inviter`, `reason`, `state`, `body`), answered with `muc accept_invite` / `muc decline_invite`; `call_invite` for an invitation to a group call (XEP-0482 with XEP-0272 Muji; `room`, `id`, `inviter`, `video`, `state`, `active`, `live`, `body`), answered with `groupcall join` / `groupcall decline`. A `call_invite` is never a `call`: `call` stays the record of a finished one-to-one call. Reserved at 0.9.9-alpha6, sent and stored by nothing yet: `location` (XEP-0080; lat, lon, accuracy, text), `poll` (urn:tacky:poll:0; poll) and `contact` (urn:tacky:contact:0; jid, name). A host shows an unknown type as its fallback body."},
         "video": {"type": "bool", "doc": "`call`; and `call_invite`: whether the inviter started it as a video call."}
       }
     },
@@ -1093,7 +1093,7 @@
       }
     },
     "PinnedMessage": {
-      "doc": "One pinned message of a chat (chats pin_message / pinned_messages): pinned for this account on every device of ours, synced through the private PEP node urn:libtacky:pins:0 as a XEP-0477 item sealed to our own devices (in clear from a device without an OMEMO identity). Reserved at 0.9.9-alpha6; nothing returns it yet.",
+      "doc": "One pinned message of a chat (chats pin_message / pinned_messages): pinned for this account on every device of ours, synced through the private PEP node urn:tacky:pins:0 as a XEP-0477 item sealed to our own devices (in clear from a device without an OMEMO identity). Reserved at 0.9.9-alpha6; nothing returns it yet.",
       "kind": "object",
       "open": true,
       "fields": {
@@ -1103,7 +1103,7 @@
       }
     },
     "Poll": {
-      "doc": "A poll in a chat (reserved at 0.9.9-alpha6; module `polls`). No XEP covers polls: Tacky will carry them in its own namespace, urn:libtacky:poll:0, with a plain-text fallback body.",
+      "doc": "A poll in a chat (reserved at 0.9.9-alpha6; module `polls`). No XEP covers polls: Tacky will carry them in its own namespace, urn:tacky:poll:0, with a plain-text fallback body.",
       "kind": "object",
       "open": true,
       "fields": {
@@ -1430,7 +1430,7 @@
       }
     },
     "Tag": {
-      "doc": "One tag of the chat list (`tags list`): a named set of display filters a host narrows its list of conversations by, Telegram's folders. The three built-in ones (`all`, `unread`, `groupchats`) are fixed and never editable; custom ones are the user's, kept for the installation and synced to the account's other devices through every account's private PEP node urn:libtacky:tags:0, sealed and signed as drafts are (tagsync.tcl).",
+      "doc": "One tag of the chat list (`tags list`): a named set of display filters a host narrows its list of conversations by, Telegram's folders. The three built-in ones (`all`, `unread`, `groupchats`) are fixed and never editable; custom ones are the user's, kept for the installation and synced to the account's other devices through every account's private PEP node urn:tacky:tags:0, sealed and signed as drafts are (tagsync.tcl).",
       "kind": "object",
       "open": true,
       "fields": {
@@ -3165,7 +3165,7 @@
       }
     },
     "chats": {
-      "doc": "Per-chat mute policy, pinned messages and drafts, synced to our other devices (NOTIFY.md §2-§3) through private PEP nodes whose items are XEP-0477 (Pubsub Targeted Encryption) items sealed to our own devices under urn:libtacky:sealed:1. Without an OMEMO identity drafts stay on this device and the mute list and pins go out in clear.",
+      "doc": "Per-chat mute policy, pinned messages and drafts, synced to our other devices (NOTIFY.md §2-§3) through private PEP nodes whose items are XEP-0477 (Pubsub Targeted Encryption) items sealed to our own devices under urn:tacky:sealed:1. Without an OMEMO identity drafts stay on this device and the mute list and pins go out in clear.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/chats.tcl"],
       "methods": {
@@ -5304,7 +5304,7 @@
         },
         "send_contact": {
           "kind": "request",
-          "doc": "Share a contact card in a chat: the contact's JID and a name, stored with content type `contact`. No XEP covers it; Tacky will use urn:libtacky:contact:0, with the contact's xmpp: URI as the body a client without it shows.",
+          "doc": "Share a contact card in a chat: the contact's JID and a name, stored with content type `contact`. No XEP covers it; Tacky will use urn:tacky:contact:0, with the contact's xmpp: URI as the body a client without it shows.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -5313,7 +5313,7 @@
             "name": {"type": "string", "required": false, "doc": "The name to show for it."}
           },
           "reply": "string",
-          "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: message send_contact (urn:libtacky:contact:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing. It will answer the new row's id."
+          "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: message send_contact (urn:tacky:contact:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing. It will answer the new row's id."
         },
         "send_file": {
           "kind": "request",
@@ -7301,7 +7301,7 @@
       }
     },
     "polls": {
-      "doc": "Polls in a chat, reserved at 0.9.9-alpha6 and not implemented: every method fails with \"not implemented: ... (urn:libtacky:poll:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and advertises no disco feature. No XEP covers polls; Tacky will carry them in its own namespace, urn:libtacky:poll:0, a plain-text body being the fallback. A poll is a message with content type `poll` (MessageContent.poll); votes and the close are messages naming its id, folded into it like reactions, and each change is announced as <Updated>.",
+      "doc": "Polls in a chat, reserved at 0.9.9-alpha6 and not implemented: every method fails with \"not implemented: ... (urn:tacky:poll:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and advertises no disco feature. No XEP covers polls; Tacky will carry them in its own namespace, urn:tacky:poll:0, a plain-text body being the fallback. A poll is a message with content type `poll` (MessageContent.poll); votes and the close are messages naming its id, folded into it like reactions, and each change is announced as <Updated>.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/polls.tcl"],
       "methods": {
@@ -7315,7 +7315,7 @@
             "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."}
           },
           "reply": "string",
-          "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: polls close (urn:libtacky:poll:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
+          "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: polls close (urn:tacky:poll:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
         },
         "send": {
           "kind": "request",
@@ -7329,7 +7329,7 @@
             "question": {"type": "string", "required": true, "doc": "The question asked."}
           },
           "reply": "string",
-          "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: polls send (urn:libtacky:poll:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing. It will answer the poll message's id (Poll.id)."
+          "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: polls send (urn:tacky:poll:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing. It will answer the poll message's id (Poll.id)."
         },
         "vote": {
           "kind": "request",
@@ -7342,7 +7342,7 @@
             "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."}
           },
           "reply": "string",
-          "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: polls vote (urn:libtacky:poll:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
+          "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: polls vote (urn:tacky:poll:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
         }
       },
       "events": {
@@ -8462,7 +8462,7 @@
       }
     },
     "tags": {
-      "doc": "The chat list's tags (Telegram's folders): named sets of display filters a host shows its conversations under, one for every account at once. Three built-in tags are fixed (`all`: no filter; `unread`: unread chats; `groupchats`: rooms); custom tags are made, edited and removed here, and the active tag is the one in front on this device. The custom list belongs to the installation and is synced to the user's other devices through every account's private PEP node urn:libtacky:tags:0, sealed to the account's own devices and signed as drafts are (tagsync.tcl, chatsync.tcl), so the server can neither read nor plant one; a newer list from any account wins. Without an OMEMO identity the list stays on this device.",
+      "doc": "The chat list's tags (Telegram's folders): named sets of display filters a host shows its conversations under, one for every account at once. Three built-in tags are fixed (`all`: no filter; `unread`: unread chats; `groupchats`: rooms); custom tags are made, edited and removed here, and the active tag is the one in front on this device. The custom list belongs to the installation and is synced to the user's other devices through every account's private PEP node urn:tacky:tags:0, sealed to the account's own devices and signed as drafts are (tagsync.tcl, chatsync.tcl), so the server can neither read nor plant one; a newer list from any account wins. Without an OMEMO identity the list stays on this device.",
       "scope": "process",
       "tcl": ["tacky/xmpp/modules/tags.tcl"],
       "methods": {
@@ -8533,7 +8533,7 @@
       }
     },
     "tagsync": {
-      "doc": "The PEP sync behind `tags` for one account (tagsync.tcl): reads the account's urn:libtacky:tags:0 node when the session is ready, applies a newer sealed list from it, and publishes the installation's list, sealed and signed through chatsync's envelope (a XEP-0477 item under urn:libtacky:sealed:1), whenever it changes here. No methods: `tags` is the face hosts call.",
+      "doc": "The PEP sync behind `tags` for one account (tagsync.tcl): reads the account's urn:tacky:tags:0 node when the session is ready, applies a newer sealed list from it, and publishes the installation's list, sealed and signed through chatsync's envelope (a XEP-0477 item under urn:tacky:sealed:1), whenever it changes here. No methods: `tags` is the face hosts call.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/tagsync.tcl"],
       "methods": {},

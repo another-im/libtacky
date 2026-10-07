@@ -68,7 +68,7 @@ proc ::pte_o::payload {} {
 test pte-omemo-item-of-another-type-is-refused {decrypt_item reads urn:xmpp:omemo:2 alone, and the inner element must be an OMEMO 2 one} \
     {*}$common -body {
         ::pte_o::up
-        set item [::xmpp::client::pte::wrap $::pte_o::ROMEO urn:libtacky:sealed:1 [j sealed -ns urn:libtacky:sealed:1]]
+        set item [::xmpp::client::pte::wrap $::pte_o::ROMEO urn:tacky:sealed:1 [j sealed -ns urn:tacky:sealed:1]]
         set wrongInner [::xmpp::client::pte::wrap $::pte_o::ROMEO urn:xmpp:omemo:2 [j encrypted -ns eu.siacs.conversations.axolotl]]
         list [::pte_o::errcode {c omemo decrypt_item $item $::pte_o::ROMEO}] \
             [::pte_o::errcode {c omemo decrypt_item $wrongInner $::pte_o::ROMEO}] \

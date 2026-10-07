@@ -3,7 +3,7 @@
 # of the same account played with an omemo_test_peer and a drafts
 # keypair of their own, sealing and opening with ::xmpp::client::drafts the way the
 # module does: in the form of v0.9.9-alpha3/alpha4 (fromOther, a
-# urn:libtacky:drafts:1 envelope) or as this release's XEP-0477 item
+# urn:tacky:drafts:1 envelope) or as this release's XEP-0477 item
 # (pteFromOther, draftFromOther).
 package provide tacky::draftsharness 0.1
 
@@ -18,10 +18,10 @@ snit::type drafts_probe {
 }
 
 namespace eval ::drafts_h {
-    variable NS_DRAFT urn:libtacky:drafts:0
-    variable NS_SEALED urn:libtacky:drafts:1
-    variable NS_KEYS urn:libtacky:drafts-keys:0
-    variable NS_SEALED1 urn:libtacky:sealed:1
+    variable NS_DRAFT urn:tacky:drafts:0
+    variable NS_SEALED urn:tacky:drafts:1
+    variable NS_KEYS urn:tacky:drafts-keys:0
+    variable NS_SEALED1 urn:tacky:sealed:1
     variable NS_PTE urn:xmpp:pte:0
     # dev -> {h H dev D priv P pub Q}: the other devices of the account
     variable Others {}
@@ -128,7 +128,7 @@ proc ::drafts_h::isPte {payload} {
 }
 
 # The sealed envelope of $payload: the <sealed/> inside a PTE element, or
-# the payload itself (a <draft/> of urn:libtacky:drafts:1).
+# the payload itself (a <draft/> of urn:tacky:drafts:1).
 proc ::drafts_h::inner {payload} {
     if {[isPte $payload]} { return [lindex [dict get $payload children] 0] }
     return $payload
@@ -177,7 +177,7 @@ proc ::drafts_h::draftXml {ts text} {
 }
 
 # The PTE item payload the other device $o publishes as item $itemId of
-# $node: $text sealed under urn:libtacky:sealed:1 to this client's device
+# $node: $text sealed under urn:tacky:sealed:1 to this client's device
 # and to $o, signed by $o, `by` $acc (the account, unless a test says
 # otherwise).
 proc ::drafts_h::pteFromOther {client o node itemId ts text {by ""}} {

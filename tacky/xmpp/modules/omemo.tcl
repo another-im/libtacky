@@ -755,7 +755,7 @@ namespace eval ::xmpp::client::omemo {
         {}                                    thread
         urn:xmpp:sfs:0                        file-sharing
         urn:xmpp:reference:0                  reference
-        urn:libtacky:p2p:0                  p2p
+        urn:tacky:p2p:0                  p2p
         urn:xmpp:fallback:0                   fallback
     }
 

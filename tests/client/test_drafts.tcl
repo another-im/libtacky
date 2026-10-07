@@ -11,7 +11,7 @@ package require tacky::testhelpers
 package require tacky::draftsharness
 
 set acc user@example.com
-set NS_DRAFT urn:libtacky:drafts:0
+set NS_DRAFT urn:tacky:drafts:0
 
 set drafts_env [tacky_env -mock conn -account $acc -extra-setup {
     set ::draft_events {}

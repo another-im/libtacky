@@ -16,7 +16,7 @@ if 0 {
 # Raise the reserved-method error: "not implemented: $what ($ref; reserved
 # in the API at 0.9.9-alpha6)". $what names the call (`polls send`), $ref
 # the XEP it will follow (`XEP-0466`) or, for a feature no XEP covers, the
-# namespace Tacky will speak it under (`urn:libtacky:poll:0`).
+# namespace Tacky will speak it under (`urn:tacky:poll:0`).
 proc tacky_not_implemented {what ref} {
     return -code error -errorcode {TACKY NOT_IMPLEMENTED} \
         "not implemented: $what ($ref; reserved in the API at 0.9.9-alpha6)"

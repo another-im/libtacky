@@ -2,15 +2,15 @@
 # account: the installation's custom tags, synced to the user's other
 # devices through this account's private node
 #
-#   urn:libtacky:tags:0   one item, id `current`, the whole list each time,
-#       as a XEP-0477 (PTE) item under our mechanism urn:libtacky:sealed:1,
+#   urn:tacky:tags:0   one item, id `current`, the whole list each time,
+#       as a XEP-0477 (PTE) item under our mechanism urn:tacky:sealed:1,
 #       the envelope chatsync.tcl's header describes:
 #         <encrypted xmlns='urn:xmpp:pte:0' by='<account>'
-#                    type='urn:libtacky:sealed:1'>
-#           <sealed xmlns='urn:libtacky:sealed:1' ts='RFC3339' usec='N'>...
+#                    type='urn:tacky:sealed:1'>
+#           <sealed xmlns='urn:tacky:sealed:1' ts='RFC3339' usec='N'>...
 #         </encrypted>
 #       with the list's XML (tags.tcl Serialize) as the plaintext and
-#       {urn:libtacky:tags:0 current} as its context (the associated data
+#       {urn:tacky:tags:0 current} as its context (the associated data
 #       and the signature bind node and item id, so neither a draft nor a
 #       mute list ever reads as a tags list nor the other way round). Sealed
 #       to the account's own devices OMEMO trusts and signed by the
@@ -21,7 +21,7 @@
 #       own (tags.tcl Ts), so every account's item carries the same one for
 #       the same list.
 #     Read for one release, never written: the list as v0.9.9-alpha4
-#       published it, a bare <draft xmlns='urn:libtacky:drafts:1'/> envelope
+#       published it, a bare <draft xmlns='urn:tacky:drafts:1'/> envelope
 #       with the node's namespace as its context. An alpha4 device does not
 #       read the PTE item; it sees no newer list until it upgrades.
 #
@@ -41,7 +41,7 @@
 snit::type tacky_tagsync {
     option -client -readonly yes
 
-    typevariable NS urn:libtacky:tags:0
+    typevariable NS urn:tacky:tags:0
     typevariable NS_PUBSUB http://jabber.org/protocol/pubsub
     typevariable ITEM current
     # XEP-0223: whitelist, persistent, one item.
@@ -136,7 +136,7 @@ snit::type tacky_tagsync {
     # the node holds.
     method Apply {itemNode} {
         # The PTE envelope (this release on), whose context is the node and
-        # the item's id; else the sealed <draft/> of urn:libtacky:drafts:1
+        # the item's id; else the sealed <draft/> of urn:tacky:drafts:1
         # v0.9.9-alpha4 published, whose context is the node's namespace,
         # read for one release.
         set enc [::xmpp::client::pte::find $itemNode]

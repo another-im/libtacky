@@ -12,7 +12,7 @@
 # archive as XEP-0313 <result> elements under <archive xmlns='urn:xmpp:pie:0#mam'>.
 # Servers and migration tools read it; so does this module. A client's data is
 # a superset of a server's, so what the specification has no element for
-# travels in a namespace of ours, urn:libtacky:pie:0, placed where the
+# travels in a namespace of ours, urn:tacky:pie:0, placed where the
 # specification allows extensions and shaped so that a reader that ignores it
 # still gets a complete, meaningful account.
 #
@@ -20,7 +20,7 @@
 #
 #   <?xml version='1.0' encoding='UTF-8'?>
 #   <server-data xmlns='urn:xmpp:pie:0'>
-#     <installation xmlns='urn:libtacky:pie:0' created='…' generator='…'>
+#     <installation xmlns='urn:tacky:pie:0' created='…' generator='…'>
 #       <app-state module='…' key='…'>base64</app-state>*      installation settings
 #     </installation>
 #     <host jid='example.org'>
@@ -34,11 +34,11 @@
 #               <delay xmlns='urn:xmpp:delay' stamp='…'/>
 #               <message xmlns='jabber:client' …/>
 #             </forwarded>
-#             <row xmlns='urn:libtacky:pie:0' chat='…' ts='…' …/>   the row's own facets
+#             <row xmlns='urn:tacky:pie:0' chat='…' ts='…' …/>   the row's own facets
 #           </result>*
-#           <call xmlns='urn:libtacky:pie:0' …/>*  <hole …/>*     what has no stanza
+#           <call xmlns='urn:tacky:pie:0' …/>*  <hole …/>*     what has no stanza
 #         </archive>
-#         <client xmlns='urn:libtacky:pie:0'>
+#         <client xmlns='urn:tacky:pie:0'>
 #           <account …/> <read …/>* <notify …/>*
 #           <reaction …>…</reaction>* <module-state …>base64</module-state>*
 #           <pep-item …>base64</pep-item>*
@@ -155,7 +155,7 @@ namespace eval ::tacky_backup {
 
     variable NS_PIE       "urn:xmpp:pie:0"
     variable NS_PIE_MAM   "urn:xmpp:pie:0#mam"
-    variable NS_AIM       "urn:libtacky:pie:0"
+    variable NS_AIM       "urn:tacky:pie:0"
     variable NS_MAM       "urn:xmpp:mam:2"
     variable NS_FORWARD   "urn:xmpp:forward:0"
     variable NS_DELAY     "urn:xmpp:delay"

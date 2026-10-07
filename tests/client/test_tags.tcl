@@ -12,8 +12,8 @@ package require tacky::testhelpers
 package require tacky::draftsharness
 
 set acc user@example.com
-set NS_TAGS urn:libtacky:tags:0
-set NS_SEALED urn:libtacky:drafts:1
+set NS_TAGS urn:tacky:tags:0
+set NS_SEALED urn:tacky:drafts:1
 
 proc tags_log {record} { lappend ::tags_log [dict get $record -text] }
 
@@ -325,9 +325,9 @@ test tags-change-is-published-sealed {a change goes to the tags node as one priv
         set opened [::drafts_h::open $NS_TAGS $item $other]
         list [dict get [::drafts_h::inner $item] ns] [tags_on_wire "Secret club"] [tags_on_wire "club.example"] \
             [expr {[::drafts_h::rids $item] eq [lsort -integer [list [dict get $me dev] 777]]}] \
-            [string match "*<tags xmlns=?urn:libtacky:tags:0?>*Secret club*<jid>*@club.example</jid>*" $opened] \
+            [string match "*<tags xmlns=?urn:tacky:tags:0?>*Secret club*<jid>*@club.example</jid>*" $opened] \
             [expr {[::drafts_h::stamp $item] == [tacky setting get -key tags_ts]}]
-    } -result {urn:libtacky:sealed:1 0 0 1 1 1}
+    } -result {urn:tacky:sealed:1 0 0 1 1 1}
 
 test tags-publish-is-private {the item goes with XEP-0223's publish-options: whitelist, persistent, one item} \
     {*}$tags_env -body {
@@ -596,9 +596,9 @@ test tags-malformed-remote-list-is-not-read {a signed, newer item whose text is 
         set ::tag_events {}
         set ts [expr {[clock seconds] * 1000000 + 60000000}]
         ::drafts_h::event $::_client $acc $NS_TAGS current \
-            [tags_raw_from_other $other $ts {<draft xmlns='urn:libtacky:drafts:0'>hi</draft>}]
+            [tags_raw_from_other $other $ts {<draft xmlns='urn:tacky:drafts:0'>hi</draft>}]
         ::drafts_h::event $::_client $acc $NS_TAGS current \
-            [tags_raw_from_other $other [incr ts] {<tags xmlns='urn:libtacky:tags:0'><tag id='x' name=}]
+            [tags_raw_from_other $other [incr ts] {<tags xmlns='urn:tacky:tags:0'><tag id='x' name=}]
         ::drafts_h::event $::_client $acc $NS_TAGS current \
             [tags_raw_from_other $other [incr ts] {<tags xmlns='urn:other:0'/>}]
         list [expr {[tag_ids] eq [list all unread groupchats $mine]}] $::tag_events \

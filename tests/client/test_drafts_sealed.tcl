@@ -6,9 +6,9 @@
 # a device of ours OMEMO trusts (so the server, which holds every drafts
 # key, cannot plant one), a device without an OMEMO identity keeping its
 # drafts to itself, and the plaintext items of older clients ignored.
-# What this device publishes is the XEP-0477 item (urn:libtacky:sealed:1,
+# What this device publishes is the XEP-0477 item (urn:tacky:sealed:1,
 # test_pte.tcl); the drafts played in from other devices here are mostly the
-# urn:libtacky:drafts:1 form v0.9.9-alpha3 and alpha4 published, which is
+# urn:tacky:drafts:1 form v0.9.9-alpha3 and alpha4 published, which is
 # still read for one release under the same rules.
 package require tcltest
 namespace import ::tcltest::*
@@ -16,9 +16,9 @@ package require tacky::testhelpers
 package require tacky::draftsharness
 
 set acc user@example.com
-set NS_DRAFT urn:libtacky:drafts:0
-set NS_SEALED urn:libtacky:drafts:1
-set NS_KEYS urn:libtacky:drafts-keys:0
+set NS_DRAFT urn:tacky:drafts:0
+set NS_SEALED urn:tacky:drafts:1
+set NS_KEYS urn:tacky:drafts-keys:0
 
 proc ds_log {record} { lappend ::ds_log [dict get $record -text] }
 
@@ -98,7 +98,7 @@ test draft-is-sealed-and-opens-on-another-own-device \
             [expr {[::drafts_h::rids $draft] eq [lsort -integer [list [dict get $me dev] 777]]}] \
             [::drafts_h::open bob@example.com $draft $other] \
             [::drafts_h::open bob@example.com $draft $me]
-    } -result {urn:libtacky:sealed:1 0 1 {secret plans} {secret plans}}
+    } -result {urn:tacky:sealed:1 0 1 {secret plans} {secret plans}}
 
 test draft-is-signed-by-the-publishing-devices-identity \
     {the published item carries a signature by this device's OMEMO identity over the item as it went out} \
@@ -144,7 +144,7 @@ test draft-on-the-server-is-read-back-by-this-device \
             }
         }]
         list [dict get [::drafts_h::inner $stored] ns] [ds_texts]
-    } -result {urn:libtacky:sealed:1 {bob@example.com mine}}
+    } -result {urn:tacky:sealed:1 {bob@example.com mine}}
 
 test draft-is-not-sealed-to-a-key-with-a-bad-signature \
     {a key whose signature does not verify under its device's identity is left out} \
@@ -258,14 +258,14 @@ test draft-sealed-but-not-signed-is-refused \
     } -result {{} {} 0 {{chatsync: draft for boss@corp.example refused: not signed}} 0}
 
 test tags-list-planted-as-a-draft-is-refused \
-    {a signed tags list (sealed with urn:libtacky:tags:0 in the chat's place) that the server copies into the drafts node under that item id is refused and logged, not stored as a draft} \
+    {a signed tags list (sealed with urn:tacky:tags:0 in the chat's place) that the server copies into the drafts node under that item id is refused and logged, not stored as a draft} \
     {*}$ds_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
         set ts [expr {([clock seconds] + 5) * 1000000}]
-        set tags [::drafts_h::fromOther $::_client $other urn:libtacky:tags:0 $ts \
-            "<tags xmlns='urn:libtacky:tags:0'/>"]
-        ::drafts_h::event $::_client $acc $NS_DRAFT urn:libtacky:tags:0 $tags
+        set tags [::drafts_h::fromOther $::_client $other urn:tacky:tags:0 $ts \
+            "<tags xmlns='urn:tacky:tags:0'/>"]
+        ::drafts_h::event $::_client $acc $NS_DRAFT urn:tacky:tags:0 $tags
         list [ds_texts] $::draft_events \
             [lsearch -all -inline -glob $::ds_log "chatsync: *urn:*"]
     } -result {{} {} {{chatsync: a draft item under a urn: id was refused: not a chat}}}
@@ -388,4 +388,4 @@ test draft-legacy-plaintext-item-is-ignored \
             [llength [lsearch -all -glob $::ds_log "*I resign*"]] \
             [dict get [::drafts_h::inner $draft] ns] [llength [xsearch $draft body]] \
             [::drafts_h::open bob@example.com $draft [::drafts_h::self $::_client]]
-    } -result {{{} {}} 1 0 urn:libtacky:sealed:1 0 {my own words}}
+    } -result {{{} {}} 1 0 urn:tacky:sealed:1 0 {my own words}}

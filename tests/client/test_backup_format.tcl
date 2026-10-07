@@ -12,7 +12,7 @@ package require tacky::xmpp::client
 # Tcl; the module-level flow (when storage lets a backup run, the handle it
 # closes and reopens) is test_storage_backup.tcl's.
 
-set bf_NS_AIM urn:libtacky:pie:0
+set bf_NS_AIM urn:tacky:pie:0
 set bf_NS_PIE urn:xmpp:pie:0
 set bf_NS_BOOKMARKS urn:xmpp:bookmarks:1
 set bf_NS_NICK http://jabber.org/protocol/nick
@@ -866,7 +866,7 @@ test backup-format-archived-row-that-cannot-be-placed-in-time-fails-the-restore 
     } -body {
         set results {}
         foreach {tag result} [list \
-            row "<result xmlns='urn:xmpp:mam:2' id='r1'><forwarded xmlns='urn:xmpp:forward:0'>$message</forwarded><row xmlns='urn:libtacky:pie:0' chat='romeo@montague.lit' from='romeo@montague.lit'/></result>" \
+            row "<result xmlns='urn:xmpp:mam:2' id='r1'><forwarded xmlns='urn:xmpp:forward:0'>$message</forwarded><row xmlns='urn:tacky:pie:0' chat='romeo@montague.lit' from='romeo@montague.lit'/></result>" \
             delay "<result xmlns='urn:xmpp:mam:2' id='r2'><forwarded xmlns='urn:xmpp:forward:0'>$message</forwarded></result>"] {
             set file [file join $root $tag.xml]
             bf_write_text $file [bf_doc "<host jid='capulet.lit'><user name='juliet'><archive xmlns='urn:xmpp:pie:0#mam'>$result</archive></user></host>"]
@@ -880,7 +880,7 @@ test backup-format-archived-row-that-cannot-be-placed-in-time-fails-the-restore 
 
 set bf_SLOPPY {<?xml version='1.0' encoding='UTF-8'?>
 <server-data xmlns='urn:xmpp:pie:0'>
-  <installation xmlns='urn:libtacky:pie:0'>
+  <installation xmlns='urn:tacky:pie:0'>
     <app-state module='setting' key='theme'>ZGFyaw==</app-state>
     <app-state module='' key='orphan'>eA==</app-state>
   </installation>
@@ -914,11 +914,11 @@ set bf_SLOPPY {<?xml version='1.0' encoding='UTF-8'?>
           <forwarded xmlns='urn:xmpp:forward:0'><delay xmlns='urn:xmpp:delay' stamp='2010-07-10T23:08:25Z'/>
             <message xmlns='jabber:client' from='romeo@montague.lit/orchard' to='juliet@capulet.lit' type='chat'><body>second</body></message></forwarded>
         </result>
-        <hole xmlns='urn:libtacky:pie:0' chat='romeo@montague.lit' ts='0'/>
-        <call xmlns='urn:libtacky:pie:0' chat='romeo@montague.lit' ts='0'>state ended</call>
-        <sticker xmlns='urn:libtacky:pie:0' chat='romeo@montague.lit' ts='5'/>
+        <hole xmlns='urn:tacky:pie:0' chat='romeo@montague.lit' ts='0'/>
+        <call xmlns='urn:tacky:pie:0' chat='romeo@montague.lit' ts='0'>state ended</call>
+        <sticker xmlns='urn:tacky:pie:0' chat='romeo@montague.lit' ts='5'/>
       </archive>
-      <client xmlns='urn:libtacky:pie:0'>
+      <client xmlns='urn:tacky:pie:0'>
         <pep-item node='' id='x'>eA==</pep-item>
         <pep-item node='urn:xmpp:omemo:2:devices' id='current'>eA==</pep-item>
         <otr-key created='1'/>

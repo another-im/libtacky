@@ -497,7 +497,7 @@ proc file_seed_two_services {} {
     $::_client file OnDiscoInfo storage.test.example.com {} [j iq -type result {
         j query -ns http://jabber.org/protocol/disco#info {
             j feature -var urn:xmpp:http:upload:0
-            j feature -var urn:libtacky:storage:0
+            j feature -var urn:tacky:storage:0
             j x -ns jabber:x:data -type result {
                 j field -var FORM_TYPE -type hidden { j value -body urn:xmpp:http:upload:0 }
                 j field -var max-file-size { j value -body 4294967296 }

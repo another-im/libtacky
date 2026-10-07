@@ -5,11 +5,11 @@
 #
 # None has a XEP, so the namespaces are ours and said so (ROBOTS.md 7). What
 # each node's items carry is a XEP-0477 Pubsub Targeted Encryption (PTE)
-# item (pte.tcl) under our own mechanism, urn:libtacky:sealed:1:
+# item (pte.tcl) under our own mechanism, urn:tacky:sealed:1:
 #
 #   <encrypted xmlns='urn:xmpp:pte:0' by='<account bare JID>'
-#              type='urn:libtacky:sealed:1'>
-#     <sealed xmlns='urn:libtacky:sealed:1' ts='RFC3339' usec='N'>
+#              type='urn:tacky:sealed:1'>
+#     <sealed xmlns='urn:tacky:sealed:1' ts='RFC3339' usec='N'>
 #       <payload iv='B64'>B64 of AES-256-GCM(plaintext) || tag</payload>
 #       <key rid='DEVICE'>B64 of the content key sealed to DEVICE</key>...
 #       <sig by='DEVICE'>B64 XEdDSA signature by DEVICE's OMEMO identity</sig>
@@ -23,15 +23,15 @@
 #
 #   Sealing (::xmpp::client::drafts::seal): a fresh 32-byte content key and 12-byte
 #   IV; the plaintext (UTF-8) under AES-256-GCM, the associated data
-#     "urn:libtacky:sealed:1" 0x00 <node> 0x00 <item id> 0x00 <stamp in
+#     "urn:tacky:sealed:1" 0x00 <node> 0x00 <item id> 0x00 <stamp in
 #     microseconds, decimal>
 #   so neither the node, the item, nor the stamp can be changed; the
-#   content key sealed to each recipient's drafts key (urn:libtacky:
+#   content key sealed to each recipient's drafts key (urn:tacky:
 #   drafts-keys:0, below) with tackycrypto box_seal (the push envelope:
 #   X25519, HKDF-SHA256, AES-256-GCM) under the label
-#   "urn:libtacky:sealed:1 key"; and the whole signed by this device's OMEMO
+#   "urn:tacky:sealed:1 key"; and the whole signed by this device's OMEMO
 #   identity (omemo sign) over (::xmpp::client::drafts::sigMessage)
-#     "urn:libtacky:sealed:1" 0x00 <account bare JID> 0x00
+#     "urn:tacky:sealed:1" 0x00 <account bare JID> 0x00
 #       <signing device id, 4 bytes big-endian> <node> 0x00 <item id> 0x00
 #       <stamp in microseconds, decimal> 0x00
 #     and then, each with a 4-byte big-endian length in front: the IV,
@@ -46,7 +46,7 @@
 #   Reading: an item is applied only when the PTE element is well formed
 #   (exactly one mechanism element, `by` a bare JID, a `type`), `by` is this
 #   account's bare JID (pteEnvelope; whatever the server put in the event's
-#   from), `type` is urn:libtacky:sealed:1 -- an item under another
+#   from), `type` is urn:tacky:sealed:1 -- an item under another
 #   mechanism, OMEMO 2 say, is refused and logged: a ratchet opens it once
 #   per device, and these nodes are read again at every connect -- the
 #   signature verifies under the identity OMEMO holds for the signing device
@@ -78,8 +78,8 @@
 #
 #   Read for one release, never written (so a device of v0.9.9-alpha3 or
 #   alpha4 and this one interoperate as far as they can): the sealed
-#   <draft xmlns='urn:libtacky:drafts:1'/> drafts and the tags list were
-#   published as (the same cipher, with "urn:libtacky:drafts:1" in the
+#   <draft xmlns='urn:tacky:drafts:1'/> drafts and the tags list were
+#   published as (the same cipher, with "urn:tacky:drafts:1" in the
 #   associated data, the signature and the key label, the chat JID -- or
 #   for the tags list the node's namespace -- in the context's place, and
 #   for a draft the body text alone as the plaintext; the same signature
@@ -91,8 +91,8 @@
 #
 # The nodes:
 #
-#   urn:libtacky:mute:0    one item, id `current`, the whole list each time:
-#       <chats xmlns='urn:libtacky:mute:0'>
+#   urn:tacky:mute:0    one item, id `current`, the whole list each time:
+#       <chats xmlns='urn:tacky:mute:0'>
 #         <chat jid='J' muted='0|1' mentions='0|1' until='never|RFC3339'/>...
 #       </chats>
 #     sealed under PTE (the item's stamp: when it was published). A chat
@@ -101,12 +101,12 @@
 #     writer wins; the list is small. An item with neither a PTE element
 #     nor a <chats/> empties the list; a PTE element refused or not
 #     readable here changes nothing.
-#   urn:libtacky:drafts:0  the drafts node: one item per chat, id = the chat
+#   urn:tacky:drafts:0  the drafts node: one item per chat, id = the chat
 #     JID, sealed under PTE, the plaintext
-#       <draft xmlns='urn:libtacky:drafts:0' ts='RFC3339' usec='N'><body>text</body></draft>
+#       <draft xmlns='urn:tacky:drafts:0' ts='RFC3339' usec='N'><body>text</body></draft>
 #     (the element the first clients published in clear) with the same
 #     stamp as the <sealed/>; the <sealed/>'s is the one read.
-#     The plaintext item itself (<draft xmlns='urn:libtacky:drafts:0'/> as
+#     The plaintext item itself (<draft xmlns='urn:tacky:drafts:0'/> as
 #     the payload) is never read any more (ignored, logged once a
 #     connection): the server could as well have written it. This device
 #     never writes one; one still on the server goes when the chat's draft
@@ -117,10 +117,10 @@
 #     so two devices editing within one second still agree on which draft is
 #     newer. The newer stamp wins on every device; an equal one is ours.
 #     An item whose id is not a chat JID is ignored.
-#   urn:libtacky:pins:0    one item, id `current`, every chat's pinned
+#   urn:tacky:pins:0    one item, id `current`, every chat's pinned
 #       messages, the whole list each time, as the mute list (sealed under
 #       PTE, in clear without an OMEMO identity):
-#       <pins xmlns='urn:libtacky:pins:0'>
+#       <pins xmlns='urn:tacky:pins:0'>
 #         <chat jid='J'><message id='ID' at='RFC3339'/>...</chat>...
 #       </pins>
 #     ID is the message's server stanza-id, else its origin-id, else the
@@ -130,9 +130,9 @@
 #     2026-10-05: "Implement 'pinned messages' at least for myself using
 #     existing chatstate sync"): nothing is told to the chat's peer.
 #     Last writer wins; a chat not listed has none.
-#   urn:libtacky:drafts-keys:0  one item per device, id = its OMEMO device id,
+#   urn:tacky:drafts-keys:0  one item per device, id = its OMEMO device id,
 #     in clear (public keys, signed):
-#       <key xmlns='urn:libtacky:drafts-keys:0' device='N'>
+#       <key xmlns='urn:tacky:drafts-keys:0' device='N'>
 #         <pub>B64 X25519 public key</pub><sig>B64 XEdDSA signature</sig>
 #       </key>
 #     Each device's drafts key, the one every sealed item's content key is
@@ -140,20 +140,20 @@
 #     key is (keypair.tcl) but never the same key, and kept in the module
 #     store (chatsync/drafts_private_key, drafts_public_key).
 #     sig is the device's OMEMO identity key over
-#       "urn:libtacky:drafts-keys:0" 0x00 <account bare JID> 0x00
+#       "urn:tacky:drafts-keys:0" 0x00 <account bare JID> 0x00
 #         <device id, 4 bytes big-endian> <pub>
 #     (::xmpp::client::drafts::keyMessage), so the server cannot slip a key of its
 #     own in: a key is sealed to only when that signature verifies under the
 #     identity OMEMO holds for that device of ours (omemo verify) and
 #     OMEMO would encrypt to that device (trusted, or undecided under blind
 #     trust while no device of ours is verified).
-#   (urn:libtacky:tags:0, the tags list, is tagsync.tcl's, sealed the same
+#   (urn:tacky:tags:0, the tags list, is tagsync.tcl's, sealed the same
 #   way through sealFor / pteEnvelope / openSealed.)
 #
 # All four nodes are published XEP-0223 style (access_model whitelist,
 # persist_items true) so only the account's own devices read them, and all
 # four namespaces are in our caps with +notify, beside urn:xmpp:pte:0 and
-# urn:libtacky:sealed:1 (XEP-0477 §5: the wrapper and the mechanism we
+# urn:tacky:sealed:1 (XEP-0477 §5: the wrapper and the mechanism we
 # speak). All four are read once on <Ready>; this device's drafts key is
 # published after the keys node answers, or when OMEMO makes its identity
 # (omemo <IdentityReady>).
@@ -196,13 +196,13 @@
 snit::type tacky_chatsync {
     option -client -readonly yes
 
-    typevariable NS_MUTE  urn:libtacky:mute:0
-    typevariable NS_DRAFT urn:libtacky:drafts:0
-    typevariable NS_SEALED urn:libtacky:drafts:1
-    typevariable NS_SEALED1 urn:libtacky:sealed:1
+    typevariable NS_MUTE  urn:tacky:mute:0
+    typevariable NS_DRAFT urn:tacky:drafts:0
+    typevariable NS_SEALED urn:tacky:drafts:1
+    typevariable NS_SEALED1 urn:tacky:sealed:1
     typevariable NS_PTE urn:xmpp:pte:0
-    typevariable NS_KEYS urn:libtacky:drafts-keys:0
-    typevariable NS_PINS urn:libtacky:pins:0
+    typevariable NS_KEYS urn:tacky:drafts-keys:0
+    typevariable NS_PINS urn:tacky:pins:0
     typevariable PINS_KEY chatsync_pins
     typevariable NS_PUBSUB http://jabber.org/protocol/pubsub
     typevariable MUTE_ITEM current
@@ -233,7 +233,7 @@ snit::type tacky_chatsync {
     # 1 once this connection logged that the mute list and the pins went
     # out in clear for want of an OMEMO identity.
     variable PlainLogged 0
-    # 1 once this connection logged a plaintext (urn:libtacky:drafts:0)
+    # 1 once this connection logged a plaintext (urn:tacky:drafts:0)
     # item ignored.
     variable LegacyLogged 0
     # device -> {pub P sig S}: the drafts keys our keys node holds, raw
@@ -733,7 +733,7 @@ snit::type tacky_chatsync {
 
     # Sealed to our own devices, or not published at all: never in clear.
     # The plaintext is the draft as the first clients wrote it in clear,
-    # <draft xmlns='urn:libtacky:drafts:0' ts usec><body/></draft>.
+    # <draft xmlns='urn:tacky:drafts:0' ts usec><body/></draft>.
     method PublishDraft {jid ts text} {
         set xml [::tacky::core::xml::write [j draft -ns $NS_DRAFT \
             -ts [EpochToRfc3339 [expr {$ts / 1000000}]] -usec [expr {$ts % 1000000}] {
@@ -822,7 +822,7 @@ snit::type tacky_chatsync {
             return
         }
         # The PTE envelope (this release on), else the sealed <draft/> of
-        # urn:libtacky:drafts:1 (v0.9.9-alpha3 and alpha4), read for one
+        # urn:tacky:drafts:1 (v0.9.9-alpha3 and alpha4), read for one
         # release: the context is {node chat} for the one, the chat for
         # the other.
         set enc [::xmpp::client::pte::find $itemNode]
@@ -896,7 +896,7 @@ snit::type tacky_chatsync {
 
     # The PTE item payload for $text in item $itemId of $node (drafts,
     # tags.tcl's list, mutes, pins): <encrypted xmlns='urn:xmpp:pte:0'
-    # by='<account>' type='urn:libtacky:sealed:1'> around the <sealed/>
+    # by='<account>' type='urn:tacky:sealed:1'> around the <sealed/>
     # envelope, sealed to this device and every own device a draft is
     # sealed to and signed by this device's OMEMO identity, stamped $ts
     # (microseconds), with {$node $itemId} as its context so it opens only
@@ -956,7 +956,7 @@ snit::type tacky_chatsync {
     }
 
     # The text of a sealed envelope: a <sealed/> of a PTE item ($context
-    # {node itemId}) or a <draft/> of urn:libtacky:drafts:1 still on a
+    # {node itemId}) or a <draft/> of urn:tacky:drafts:1 still on a
     # server ($context the node's namespace, as tags.tcl's list was sealed
     # in v0.9.9-alpha4). Verified first (VerifyDraft: signed by a device of
     # ours OMEMO would encrypt to; errorcode {CHATSYNC REFUSED}), then
@@ -1185,21 +1185,21 @@ snit::type tacky_chatsync {
 # The drafts' cipher, apart from the module so a test can play another
 # device of the account with it. One cipher, two envelopes, told apart by
 # the element's namespace:
-#   urn:libtacky:drafts:1  <draft/>, the context a chat JID (drafts as
+#   urn:tacky:drafts:1  <draft/>, the context a chat JID (drafts as
 #       v0.9.9-alpha3 and alpha4 published them) or a node namespace (the
 #       tags list as alpha4 published it); read for one release, never
 #       written any more.
-#   urn:libtacky:sealed:1  <sealed/>, the PTE mechanism (pte.tcl): the
+#   urn:tacky:sealed:1  <sealed/>, the PTE mechanism (pte.tcl): the
 #       context {node itemId}, so an item opens only in the node and under
 #       the id it was sealed for.
 # The namespace leads the associated data, the signed message and the key
 # label, so an envelope of one kind can never be read as the other.
 namespace eval ::xmpp::client::drafts {
-    variable NS_SEALED urn:libtacky:drafts:1
-    variable NS_SEALED1 urn:libtacky:sealed:1
-    variable NS_KEYS urn:libtacky:drafts-keys:0
-    variable LABEL "urn:libtacky:drafts:1 key"
-    variable LABEL1 "urn:libtacky:sealed:1 key"
+    variable NS_SEALED urn:tacky:drafts:1
+    variable NS_SEALED1 urn:tacky:sealed:1
+    variable NS_KEYS urn:tacky:drafts-keys:0
+    variable LABEL "urn:tacky:drafts:1 key"
+    variable LABEL1 "urn:tacky:sealed:1 key"
 }
 
 # What a device's OMEMO identity signs to vouch for its drafts key.
@@ -1282,8 +1282,8 @@ proc ::xmpp::client::drafts::stampOf {node} {
 # to each {device pub} of $recipients and signed by the OMEMO identity
 # of $h, the publishing device (the omemo module, or a test's peer: what
 # answers account_jid, device_id and sign): a <draft/> of
-# urn:libtacky:drafts:1 by default (what the tests play older devices
-# with), a <sealed/> of urn:libtacky:sealed:1 when $ns says so.
+# urn:tacky:drafts:1 by default (what the tests play older devices
+# with), a <sealed/> of urn:tacky:sealed:1 when $ns says so.
 proc ::xmpp::client::drafts::seal {context ts text recipients h {ns ""}} {
     variable NS_SEALED
     if {$ns eq ""} { set ns $NS_SEALED }

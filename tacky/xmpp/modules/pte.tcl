@@ -12,7 +12,7 @@
 # does, beside the mechanisms it speaks).
 #
 # Two mechanisms are spoken here:
-#   urn:libtacky:sealed:1  our own, the drafts' seal (chatsync.tcl's header,
+#   urn:tacky:sealed:1  our own, the drafts' seal (chatsync.tcl's header,
 #       ::xmpp::client::drafts): a content key sealed to each own device's
 #       long-lived drafts key and the whole signed by the publishing
 #       device's OMEMO identity. Every device reads it again at every
@@ -34,7 +34,7 @@
 namespace eval ::xmpp::client::pte {
     variable NS urn:xmpp:pte:0
     # The mechanisms spoken here, by their `type`.
-    variable SEALED urn:libtacky:sealed:1
+    variable SEALED urn:tacky:sealed:1
     variable OMEMO2 urn:xmpp:omemo:2
 }
 

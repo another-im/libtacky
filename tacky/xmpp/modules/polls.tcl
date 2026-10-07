@@ -2,10 +2,10 @@ if 0 {
     tacky_polls - polls in a chat. RESERVED: not implemented.
 
     No XEP covers polls; Tacky will carry them in a namespace of its own,
-    urn:libtacky:poll:0, with a plain-text body as the fallback a client
+    urn:tacky:poll:0, with a plain-text body as the fallback a client
     without it shows. The API is reserved at 0.9.9-alpha6 (reserved.tcl);
     every method answers "not implemented: polls <method>
-    (urn:libtacky:poll:0; reserved in the API at 0.9.9-alpha6)" and does
+    (urn:tacky:poll:0; reserved in the API at 0.9.9-alpha6)" and does
     nothing else. No disco feature is advertised.
 
     What it will do: a poll is a message whose content type is `poll`
@@ -34,14 +34,14 @@ snit::type tacky_polls {
     }
 
     tackymethod send {args} {
-        tacky_not_implemented "polls send" urn:libtacky:poll:0
+        tacky_not_implemented "polls send" urn:tacky:poll:0
     }
 
     tackymethod vote {args} {
-        tacky_not_implemented "polls vote" urn:libtacky:poll:0
+        tacky_not_implemented "polls vote" urn:tacky:poll:0
     }
 
     tackymethod close {args} {
-        tacky_not_implemented "polls close" urn:libtacky:poll:0
+        tacky_not_implemented "polls close" urn:tacky:poll:0
     }
 }
