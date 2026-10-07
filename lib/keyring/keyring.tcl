@@ -1,6 +1,6 @@
 # keyring.tcl (tackykeyring.tcl until 2026-10-07) - the typed Tcl layer over
 # the `tackykeyring` extension (the package `tacky::keyring::native`)
-# (ext/tackykeyring/tackykeyring.c; docs/LOCALSTORE.md §3): the <store>.keys
+# (ext/keyring/tackykeyring.c; docs/LOCALSTORE.md §3): the <store>.keys
 # file, Argon2id, XChaCha20-Poly1305 and random bytes, as procedures with
 # dicts in and out and byte arrays for bytes. The extension has one command,
 # ::tacky::keyring::native::call METHOD JSON -> JSON; everything typed is here, so the
@@ -38,7 +38,7 @@
 #
 # Package `tacky::keyring`: this file, its commands ::tacky::keyring::*. It
 # requires `tacky::keyring::native`, the extension, whose index is
-# _build/ext/tackykeyring/ in a checkout and lib/keyring/pkgIndex.tcl's
+# _build/ext/keyring/ in a checkout and lib/keyring/pkgIndex.tcl's
 # static registration inside the archive.
 # Until 2026-10-07 the layer's commands were ::tackykeyring::* beside the
 # extension's own, which was the package `tackykeyring` with the errorcode

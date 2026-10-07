@@ -8,12 +8,12 @@
 # -cafile. The plain-TCP peers (one that hangs up, one that answers
 # garbage) run in this interpreter's event loop.
 #
-# Usage: tclsh9.0 test_tls.tcl /path/to/_build/ext/core /path/to/tls-test-server ?/path/to/_build/ext/tackykeyring?
-#   The tackykeyring directory defaults to the sibling of the tackycore one;
+# Usage: tclsh9.0 test_tls.tcl /path/to/_build/ext/core /path/to/tls-test-server ?/path/to/_build/ext/keyring?
+#   The keyring directory defaults to the sibling of the core one;
 #   the shared Rust library lives there.
 set extdir [file normalize [lindex $argv 0]]
 set server [file normalize [lindex $argv 1]]
-set apsdir [expr {[llength $argv] > 2 ? [lindex $argv 2] : [file join [file dirname $extdir] tackykeyring]}]
+set apsdir [expr {[llength $argv] > 2 ? [lindex $argv 2] : [file join [file dirname $extdir] keyring]}]
 lappend auto_path $extdir $apsdir
 package require tacky::core
 

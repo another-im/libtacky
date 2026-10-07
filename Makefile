@@ -166,9 +166,9 @@ EXT_STATIC_DIR := $(BUILDDIR)/ext-static
 EXT_CFLAGS     := $(TCL_CFLAGS) -DUSE_TCL_STUBS -O2 -fPIC \
                   -fvisibility=hidden -Wall -Wextra
 
-$(EXT_STATIC_DIR)/libtackykeyring.a: $(EXT_SRC)/tackykeyring/tackykeyring.c $(EXT_SRC)/tackykeyring/tackykeyring.h $(EXT_COMMON_H) $(TCLSH)
+$(EXT_STATIC_DIR)/libtackykeyring.a: $(EXT_SRC)/keyring/tackykeyring.c $(EXT_SRC)/keyring/tackykeyring.h $(EXT_COMMON_H) $(TCLSH)
 	mkdir -p $(@D)
-	$(CC) $(EXT_CFLAGS) -I$(EXT_SRC)/tackykeyring -c -o $(@D)/tackykeyring.o $<
+	$(CC) $(EXT_CFLAGS) -I$(EXT_SRC)/keyring -c -o $(@D)/tackykeyring.o $<
 	rm -f $@ && $(AR) rcs $@ $(@D)/tackykeyring.o
 
 # sqlite3: the SQLCipher amalgamation, its tclsqlite.c and our tacky-crypto
@@ -510,9 +510,9 @@ A_EXT_CFLAGS := -I$(A_ZPREFIX)/include -DUSE_TCL_STUBS -O2 -fPIC \
 A_EXT_LIBS := $(A_EXT_DIR)/libsqlite3tcl.a $(A_EXT_DIR)/libtackykeyring.a $(A_EXT_DIR)/libtackycore.a $(A_EXT_DIR)/libtackyomemo.a \
               $(A_EXT_DIR)/libtackycrypto.a
 
-$(A_EXT_DIR)/libtackykeyring.a: $(EXT_SRC)/tackykeyring/tackykeyring.c
+$(A_EXT_DIR)/libtackykeyring.a: $(EXT_SRC)/keyring/tackykeyring.c
 	mkdir -p $(@D)
-	$(A_CC) $(A_EXT_CFLAGS) -I$(EXT_SRC)/tackykeyring -c -o $(@D)/tackykeyring.o $<
+	$(A_CC) $(A_EXT_CFLAGS) -I$(EXT_SRC)/keyring -c -o $(@D)/tackykeyring.o $<
 	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackykeyring.o
 
 # sqlite3 (SQLCipher over tacky-crypto): the native rule's three
@@ -650,9 +650,9 @@ I_EXT_CFLAGS := $(I_CFLAGS) -I$(I_ZPREFIX)/include -DUSE_TCL_STUBS -O2 -fPIC \
 I_EXT_LIBS := $(I_EXT_DIR)/libsqlite3tcl.a $(I_EXT_DIR)/libtackykeyring.a $(I_EXT_DIR)/libtackycore.a $(I_EXT_DIR)/libtackyomemo.a \
               $(I_EXT_DIR)/libtackycrypto.a
 
-$(I_EXT_DIR)/libtackykeyring.a: $(EXT_SRC)/tackykeyring/tackykeyring.c
+$(I_EXT_DIR)/libtackykeyring.a: $(EXT_SRC)/keyring/tackykeyring.c
 	mkdir -p $(@D)
-	$(I_CC) $(I_EXT_CFLAGS) -I$(EXT_SRC)/tackykeyring -c -o $(@D)/tackykeyring.o $<
+	$(I_CC) $(I_EXT_CFLAGS) -I$(EXT_SRC)/keyring -c -o $(@D)/tackykeyring.o $<
 	rm -f $@ && $(I_AR) rcs $@ $(@D)/tackykeyring.o
 
 # sqlite3 (SQLCipher over tacky-crypto): the native rule's three
@@ -813,9 +813,9 @@ W_EXT_CFLAGS := -I$(W_ZPREFIX)/include -DUSE_TCL_STUBS -DSTATIC_BUILD \
 W_EXT_LIBS := $(W_EXT_DIR)/libsqlite3tcl.a $(W_EXT_DIR)/libtackykeyring.a $(W_EXT_DIR)/libtackycore.a $(W_EXT_DIR)/libtackyomemo.a \
               $(W_EXT_DIR)/libtackycrypto.a
 
-$(W_EXT_DIR)/libtackykeyring.a: $(EXT_SRC)/tackykeyring/tackykeyring.c
+$(W_EXT_DIR)/libtackykeyring.a: $(EXT_SRC)/keyring/tackykeyring.c
 	mkdir -p $(@D)
-	$(W_CC) $(W_EXT_CFLAGS) -I$(EXT_SRC)/tackykeyring -c -o $(@D)/tackykeyring.o $<
+	$(W_CC) $(W_EXT_CFLAGS) -I$(EXT_SRC)/keyring -c -o $(@D)/tackykeyring.o $<
 	rm -f $@ && $(W_AR) rcs $@ $(@D)/tackykeyring.o
 
 # sqlite3 (SQLCipher over tacky-crypto): the native rule's three

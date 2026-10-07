@@ -8,7 +8,7 @@ and, in its `ffi` module (`src/ffi/`, the crate another-xmpp-ffi until
 over a stream: authentication, binding, stream management and every stanza
 are the host's (until 2026-10-07 the session was Rust, the crate tacky-xmpp).
 libtacky's ext/core (the package `tacky::core`) and
-ext/tackykeyring bind it for Tcl.
+ext/keyring bind it for Tcl.
 
 ## The stream core (`src/stream/`)
 

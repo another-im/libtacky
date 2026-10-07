@@ -14,7 +14,7 @@
 #   WASM_OUT/lib/libtcl9.0.a        Tcl 9 for wasm32-unknown-emscripten, static,
 #                                   no loading (tcl.mk's pinned tarball)
 #   WASM_OUT/lib/libtacky-wasm.a    our C, as static packages without stubs:
-#                                   tackykeyring, core (tacky::core
+#                                   keyring, core (tacky::core
 #                                   without tacky::core::tls: the core here
 #                                   has no TLS of its own),
 #                                   tackyomemo, crypto (ext/crypto),
@@ -156,7 +156,7 @@ SQLITE_CFLAGS := -DSQLITE_TEMP_STORE=2 -DSQLITE_THREADSAFE=0 -DSQLITE_DQS=0 -DSQ
 # libtcl9.0.a provides.
 EMFLAGS  := -O2 -fexceptions -sUSE_ZLIB=1
 INCLUDES := -I$(TCL_SRC)/generic -I$(TCL_SRC)/unix -I$(TCL_OBJ) -I$(NOTIFY)
-EXT_INCLUDES := -I$(EXT)/tackykeyring -I$(EXT)/core
+EXT_INCLUDES := -I$(EXT)/keyring -I$(EXT)/core
 
 PKG_OBJS := $(OBJ)/tackykeyring.o $(OBJ)/tackyxml.o $(OBJ)/tackycore.o $(OBJ)/view.o $(OBJ)/tackyomemo.o \
             $(OBJ)/tackycrypto.o $(OBJ)/sqlite3.o $(OBJ)/tclsqlite.o \
@@ -302,7 +302,7 @@ $(OBJ)/tclsqlite.o: $(SQLCIPHER_AMALG) $(TCL_LIB) | $(EM_READY)
 	mkdir -p $(@D)
 	$(EMCC) $(EMFLAGS) $(SQLITE_CFLAGS) $(INCLUDES) -I$(SQLCIPHER_SRC) -c $(SQLCIPHER_TCLSRC) -o $@
 
-$(OBJ)/tackykeyring.o: $(EXT)/tackykeyring/tackykeyring.c $(EXT)/tackykeyring/tackykeyring.h $(EXT_COMMON_H) \
+$(OBJ)/tackykeyring.o: $(EXT)/keyring/tackykeyring.c $(EXT)/keyring/tackykeyring.h $(EXT_COMMON_H) \
                        $(FFI)/include/tacky_ffi.h $(TCL_LIB) | $(EM_READY)
 	mkdir -p $(@D)
 	$(EMCC) $(EMFLAGS) $(INCLUDES) $(EXT_INCLUDES) -c $< -o $@

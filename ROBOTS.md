@@ -320,7 +320,10 @@ prefix with their outputs and goals: ext/tackycore is ext/core
 (`_build/ext/core/`, `make core`, `test-core`, its suites test_stream,
 test_tls and test_xml). ext/tackycrypto is ext/crypto (`_build/ext/crypto/`,
 the fault build `_build/fault/crypto/`, `make crypto`, `test-crypto`, its
-suites test_crypto and test_crypto_faults).
+suites test_crypto and test_crypto_faults). ext/tackykeyring is ext/keyring
+(`_build/ext/keyring/`, where libtacky_core.so lands and tackycore.so's
+RUNPATH `$ORIGIN/../keyring` points, `make keyring`, `test-keyring`, its
+suites test_keyring and test_keyring_faults).
 
 **Releases.** Tags `v1.0.0-alpha1` to `alpha5`; alpha5 (2026-10-07) is
 pushed. The API is frozen except where the user accepts a break (it is

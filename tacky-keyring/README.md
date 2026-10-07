@@ -9,7 +9,7 @@ Rust keeps. Pure Rust, `#![forbid(unsafe_code)]`, no dependency that touches a
 database, so the wasm worker takes it unchanged.
 
 The C ABI over it is `tacky_keyring_call` in tacky-core's `ffi::keyring`
-(one stateless JSON call per method); libtacky's `ext/tackykeyring` binds
+(one stateless JSON call per method); libtacky's `ext/keyring` binds
 that for Tcl.
 
 ## The file

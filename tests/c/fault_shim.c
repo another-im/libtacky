@@ -3,7 +3,7 @@
  * suites' fault halves (ext/<name>/tests/test_<name>_faults.tcl).
  *
  * The four Rust-backed extensions call the FFI through the one shared
- * libtacky_core.so (deps.mk: tackykeyring's RUNPATH), tackyomemo calls the
+ * libtacky_core.so (deps.mk: the keyring directory's RUNPATH), tackyomemo calls the
  * ratchet's ABI it links in and exports, and the profile lock calls libc's
  * flock: dynamic calls, so a library preloaded ahead of all of them
  * (LD_PRELOAD) answers them first. This one passes every call through to the

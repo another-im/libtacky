@@ -9,7 +9,7 @@
 #   LD_PRELOAD=libtackyfault.so tclsh9.0 test_tls_faults.tcl /path/to/_build/ext/core /path/to/tls-test-server
 set extdir [file normalize [lindex $argv 0]]
 set server [file normalize [lindex $argv 1]]
-lappend auto_path $extdir [file join [file dirname $extdir] tackykeyring]
+lappend auto_path $extdir [file join [file dirname $extdir] keyring]
 package require tacky::core
 
 set fails 0

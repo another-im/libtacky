@@ -1,6 +1,6 @@
 # `tacky::keyring`, the typed Tcl layer over the `tackykeyring` extension
 # (the package `tacky::keyring::native`):
-# from a checkout that is the shared object in _build/ext/tackykeyring/,
+# from a checkout that is the shared object in _build/ext/keyring/,
 # whose own index names it; inside libtacky.a and the browser worker the host
 # calls Tackykeyring_Init, which provides it.
 set dir [file dirname [info script]]

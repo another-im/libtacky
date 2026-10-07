@@ -2,7 +2,7 @@
 # tree's own sqlite3 package (tacky::storage, LOCALSTORE.md), under Tcl 9. Run from anywhere:
 #   tclsh9.0 another-tacky/tests/tcl/test_boot.tcl
 set root [file normalize [file join [file dirname [info script]] .. ..]]
-# _build/ext/* holds every Tcl 9 extension of ours (sqlite3, tackykeyring, tackyomemo, rtc, rtcma);
+# _build/ext/* holds every Tcl 9 extension of ours (sqlite3, keyring, tackyomemo, rtc, rtcma);
 # taco needs the first three to load.
 lappend auto_path [file join $root lib] [file join $root lib stubs] \
                   {*}[glob -nocomplain -type d [file join $root _build ext *]]

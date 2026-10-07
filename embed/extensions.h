@@ -8,7 +8,7 @@
  * builds' lists); nothing else names it.
  *
  *   X(Sqlite3)       sqlite3: SQLCipher over tacky-crypto, the store (ext/sqlite3)
- *   X(Tackykeyring)  the keyring over the Rust core (ext/tackykeyring)
+ *   X(Tackykeyring)  the keyring over the Rust core (ext/keyring)
  *   X(Tackycore)     the package tacky::core: tacky::core::stream, the Rust
  *                    stream core, tacky::core::xml (the carried stanzas'
  *                    XML) and tacky::core::tls (TLS as a stacked channel,

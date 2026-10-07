@@ -27,7 +27,7 @@
 
 COV_ALL_TARGET := $(COV_DIR)/target-ext
 COV_ALL_PROF   := $(COV_DIR)/rust/prof
-COV_ALL_FFI_SO := $(COV_DIR)/ext/tackykeyring/libtacky_core.so
+COV_ALL_FFI_SO := $(COV_DIR)/ext/keyring/libtacky_core.so
 # The commit the run measured, for COV_DIR/RUN (tools/stats.py dates the
 # README's coverage column by it). Named on the command line where git
 # cannot see the repository, as in a worktree whose .git is outside the
@@ -70,8 +70,8 @@ coverage-all-build: $(LIBRESSL_LIB)
 # The extension suites and Tacky's, all against the instrumented tree.
 coverage-all-run: tls-test-server stream-relay $(FAULT_SHIM)
 	cd $(COV_DIR) && export LLVM_PROFILE_FILE=$(COV_ALL_PROF)/ext-%p-%m.profraw; \
-	$(TCLSH9) $(abspath $(EXT_SRC))/tackykeyring/tests/test_tackykeyring.tcl $(COV_DIR)/ext/tackykeyring && \
-	$(FAULT_RUN) $(abspath $(EXT_SRC))/tackykeyring/tests/test_tackykeyring_faults.tcl $(COV_DIR)/ext/tackykeyring && \
+	$(TCLSH9) $(abspath $(EXT_SRC))/keyring/tests/test_keyring.tcl $(COV_DIR)/ext/keyring && \
+	$(FAULT_RUN) $(abspath $(EXT_SRC))/keyring/tests/test_keyring_faults.tcl $(COV_DIR)/ext/keyring && \
 	$(TCLSH9) $(abspath $(EXT_SRC))/core/tests/test_xml.tcl $(COV_DIR)/ext/core && \
 	$(FAULT_RUN) $(abspath $(EXT_SRC))/core/tests/test_xml_faults.tcl $(COV_DIR)/ext/core && \
 	$(TCLSH9) $(abspath $(EXT_SRC))/core/tests/test_tls.tcl $(COV_DIR)/ext/core $(abspath $(TLS_TEST_SERVER)) && \

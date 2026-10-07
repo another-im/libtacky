@@ -2,7 +2,7 @@
 # anywhere:
 #   tclsh9.0 another-tacky/tests/tcl/test_profile_lock.tcl
 #
-# What is being defended is in ext/tackykeyring/tackykeyring.c: a profile holds
+# What is being defended is in ext/keyring/tackykeyring.c: a profile holds
 # the account's XMPP resource, so two hosts on one directory bind the same full
 # JID and the server drops one of them -- and taco's answer to <conflict/>,
 # reroll_resource, cannot break the tie, because it persists the new resource

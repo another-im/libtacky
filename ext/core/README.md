@@ -18,7 +18,7 @@ the codes and names are unchanged.
 
 `deps.mk`'s `core` (`make core`) builds `_build/ext/core/`:
 `tackycore.so`, linked against the one `libtacky_core.so` beside
-tackykeyring.so (RUNPATH `$ORIGIN/../tackykeyring`), and a `pkgIndex.tcl`
+tackykeyring.so (RUNPATH `$ORIGIN/../keyring`), and a `pkgIndex.tcl`
 that names `tacky::core`, loaded as `Tackycore`. In
 `libtacky.a` it is one static library, `libtackycore.a` of four objects,
 registered by `embed/tacky.c` directly (`embed/extensions.h`'s

@@ -8,7 +8,7 @@ package require tacky::keyring
 # document reaches the crate, each refused with the extension's own
 # -errorcode {TACKY tacky::keyring::native 1 ARG} and nothing written, and the file's
 # whole life through the procedures storage.tcl calls. The extension's own
-# suite (ext/tackykeyring/tests/test_tackykeyring.tcl) drives the crate
+# suite (ext/keyring/tests/test_keyring.tcl) drives the crate
 # through every secret kind; storage's suites drive these procedures only
 # with arguments storage has already checked, so a refusal here is the one
 # place they are seen.
