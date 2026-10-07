@@ -86,7 +86,8 @@ pub enum Error {
     Crypto,
     /// The ratchet cannot take this step: a pre-key message for a pre-key
     /// the store no longer has, a counter too far ahead, a session asked to
-    /// encrypt before it was started.
+    /// encrypt before it was started, a pre-key message whose key exchange
+    /// was accepted before and is no longer the session's.
     State,
 }
 
@@ -108,6 +109,9 @@ impl std::error::Error for Error {}
 /// `Session<Omemo2>` is a matter of a second `impl`. A profile is a marker
 /// type without state, hence the bounds: they let a session derive them.
 pub trait Profile: Clone + Eq {
+    /// The profile's number in a session's bytes, so that a record kept
+    /// under one profile is never read as another's: 1 for OMEMO 0.3.
+    const ID: u32;
     /// The byte in front of a message, when the profile has one:
     /// `(3 << 4) | 3` for OMEMO 0.3 (libsignal's current and minimum
     /// version), none for OMEMO 2.
@@ -134,6 +138,7 @@ pub trait Profile: Clone + Eq {
 pub struct Legacy;
 
 impl Profile for Legacy {
+    const ID: u32 = 1;
     const VERSION: Option<u8> = Some(0x33);
     const KEY_PREFIX: Option<u8> = Some(0x05);
     const MAC_LEN: usize = 8;

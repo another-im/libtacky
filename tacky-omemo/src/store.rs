@@ -13,6 +13,10 @@ use crate::{Error, Key, KeyPair, Legacy, Signature, wire, xeddsa};
 /// count: [`Store::refill_prekeys`] tops the store up to it.
 pub const PREKEYS: usize = 100;
 
+/// How many base keys of key exchanges without a one-time pre-key a store
+/// remembers ([`Store::note_accepted_base`]), oldest forgotten first.
+pub const MAX_ACCEPTED_BASES: usize = 2000;
+
 /// A one-time pre-key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreKey {
@@ -60,6 +64,13 @@ pub struct Store {
     /// log then means one key. A new store's signed pre-key is 1 and its
     /// pre-keys 2 to 101.
     next_id: u32,
+    /// The base keys of the key exchanges accepted without a one-time
+    /// pre-key, each with the signed pre-key it was made against, oldest
+    /// first: such a key exchange consumes nothing, so without these it
+    /// could be accepted again once the host has dropped the session it
+    /// made. An entry goes with its signed pre-key, and the oldest past
+    /// [`MAX_ACCEPTED_BASES`].
+    accepted: Vec<(u32, Key)>,
 }
 
 impl Store {
@@ -68,7 +79,7 @@ impl Store {
     pub fn generate() -> Result<Self, Error> {
         let identity = KeyPair::generate()?;
         let signed = SignedPreKey::generate(1, &identity)?;
-        let mut store = Store { identity, signed, previous: None, prekeys: Vec::with_capacity(PREKEYS), next_id: 2 };
+        let mut store = Store { identity, signed, previous: None, prekeys: Vec::with_capacity(PREKEYS), next_id: 2, accepted: Vec::new() };
         store.refill_prekeys()?;
         Ok(store)
     }
@@ -99,10 +110,27 @@ impl Store {
     }
 
     /// A new signed pre-key; the current one becomes the previous
-    /// and the one before that is forgotten.
+    /// and the one before that is forgotten, with the base keys noted
+    /// against it.
     pub fn rotate_signed_prekey(&mut self) -> Result<(), Error> {
         let next = SignedPreKey::generate(self.take_id(), &self.identity)?;
-        self.previous = Some(std::mem::replace(&mut self.signed, next));
+        if let Some(forgotten) = self.previous.replace(std::mem::replace(&mut self.signed, next)) {
+            self.accepted.retain(|(id, _)| *id != forgotten.id);
+        }
+        Ok(())
+    }
+
+    /// Note that a key exchange with base key `base` against the signed
+    /// pre-key `signed_prekey_id` and without a one-time pre-key was
+    /// accepted: [`Error::State`] when it was noted before, the key
+    /// exchange being a replay.
+    pub fn note_accepted_base(&mut self, signed_prekey_id: u32, base: &Key) -> Result<(), Error> {
+        if self.accepted.iter().any(|(_, seen)| seen == base) {
+            return Err(Error::State);
+        }
+        self.accepted.push((signed_prekey_id, *base));
+        let excess = self.accepted.len().saturating_sub(MAX_ACCEPTED_BASES);
+        self.accepted.drain(..excess);
         Ok(())
     }
 
@@ -138,6 +166,8 @@ impl Store {
         //   3  previous signed pre-key    the same message, absent when none
         //   4  one-time pre-key, repeated message: 1 id, 2 secret
         //   5  next id                    uint32
+        //   6  accepted base key, repeated message: 1 signed pre-key id, 2 base key
+        //      (absent from records before 2026-10-07, read as none)
         let mut store = Writer::new();
         store.bytes(1, &self.identity.secret).bytes(2, &self.signed.to_bytes());
         if let Some(previous) = &self.previous {
@@ -149,6 +179,11 @@ impl Store {
             store.bytes(4, &message.finish_secret());
         }
         store.uint(5, self.next_id.into());
+        for (id, base) in &self.accepted {
+            let mut message = Writer::new();
+            message.uint(1, (*id).into()).bytes(2, base);
+            store.bytes(6, &message.finish());
+        }
         store.finish_secret()
     }
 
@@ -167,12 +202,27 @@ impl Store {
                 Value::Varint(_) => Err(Error::Encoding),
             })
             .collect::<Result<_, _>>()?;
+        let accepted: Vec<(u32, Key)> = fields
+            .iter()
+            .filter(|(number, _)| *number == 6)
+            .map(|(_, value)| match value {
+                Value::Bytes(message) => {
+                    let fields = protobuf::fields(message)?;
+                    Ok((id(protobuf::uint(&fields, 1)?)?, array(protobuf::bytes(&fields, 2)?)?))
+                }
+                Value::Varint(_) => Err(Error::Encoding),
+            })
+            .collect::<Result<_, _>>()?;
+        if accepted.len() > MAX_ACCEPTED_BASES {
+            return Err(Error::Encoding);
+        }
         Ok(Store {
             identity: KeyPair::from_secret(array(protobuf::bytes(&fields, 1)?)?),
             signed: SignedPreKey::from_bytes(protobuf::bytes(&fields, 2)?.ok_or(Error::Encoding)?)?,
             previous: protobuf::bytes(&fields, 3)?.map(SignedPreKey::from_bytes).transpose()?,
             prekeys,
             next_id: id(protobuf::uint(&fields, 5)?)?,
+            accepted,
         })
     }
 
@@ -244,6 +294,15 @@ mod tests {
         store.rotate_signed_prekey().unwrap();
         store.take_prekey(50).unwrap();
         assert_eq!(Store::from_bytes(&store.to_bytes()).unwrap(), store);
+        // And with base keys of key exchanges noted, which a second note
+        // refuses.
+        store.note_accepted_base(store.signed.id, &[9; 32]).unwrap();
+        store.note_accepted_base(store.previous.as_ref().unwrap().id, &[8; 32]).unwrap();
+        assert_eq!(store.note_accepted_base(store.signed.id, &[8; 32]), Err(Error::State));
+        assert_eq!(Store::from_bytes(&store.to_bytes()).unwrap(), store);
+        // The rotation that forgets a signed pre-key forgets its base keys.
+        store.rotate_signed_prekey().unwrap();
+        assert_eq!(store.accepted.len(), 1);
     }
 
     /// The bytes hold every secret of the device, and wipe themselves.

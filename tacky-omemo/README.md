@@ -23,12 +23,13 @@ here stores, fetches or trusts anything.
 | `src/wire.rs` | the ratchet message and the pre-key message, with the profile's version byte, key prefix and MAC |
 | `src/xeddsa.rs` | `sign` and `verify` as libsignal makes them, over curve25519-dalek |
 | `src/store.rs` | `Store`: identity, signed pre-key and the one before it, 100 one-time pre-keys, `Bundle`, `to_bytes` |
-| `src/session.rs` | `Session<P>`: `initiate`, `accept`, `encrypt_key`, `decrypt_key`, `wants_heartbeat`, `to_bytes` |
+| `src/session.rs` | `Session<P>`: `initiate`, `accept`, `encrypt_key`, `decrypt_key`, `wants_heartbeat`, `to_bytes` and its versions |
 | `src/payload.rs` | `seal` and `open`: AES-128-GCM with the key and tag wrapped together |
 | `src/ffi.rs`, `include/tacky_omemo.h` | the C ABI: opaque store and session handles, status codes, every result into a caller's buffer |
 | `tests/ffi.rs` | the C ABI called as C would, a whole exchange through it alone, every code provoked, the header compiled with `-Werror` |
 | `tests/interop.rs` | the picomemo oracle (feature `oracle`) |
 | `tests/picomemo/` | picomemo, vendored, and `shim.c`, the sizes of its structs |
+| `tests/fixtures/` | stores, sessions and messages written by the version 1 code, for the upgrade test |
 
 The ratchet is generic over a `Profile`: OMEMO 2 differs from 0.3 in
 constants and encodings, not in the ratchet, and will be a second type.
@@ -47,7 +48,17 @@ In short:
   difference.
 - A pre-key message with a new base key on an existing session means the peer
   started over. The session is accepted from it anew, as libsignal does;
-  picomemo keeps the old state and fails the MAC.
+  picomemo keeps the old state and fails the MAC. The state it replaces is
+  kept as the previous one and tried when the current one refuses a message,
+  libsignal's archive cut to one state, so two devices that initiated at once
+  converge.
+- A pre-key message whose key exchange was accepted before and is neither
+  state's any longer is a replay, `State`: the session remembers the last 40
+  base keys, the store those of key exchanges without a one-time pre-key for
+  as long as their signed pre-key lives (at most 2000), so a dropped session
+  cannot be recreated from one either.
+- The session's bytes carry a format version (2) and the profile; a record
+  of version 1, from before 2026-10-07, is read and written back as 2.
 - A message replayed in the current chain is `State`. One from a chain the
   ratchet has left is `Crypto`. libsignal remembers five old chains to tell
   them apart; this crate and picomemo do not.

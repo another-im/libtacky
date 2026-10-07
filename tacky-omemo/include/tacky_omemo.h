@@ -158,7 +158,9 @@ int tacky_omemo_session_initiate(const tacky_omemo_store_t *store,
  * from a device we have no session with, into `*out`; the key material it
  * carries goes to `key` by the out_cap convention, and the id of the
  * one-time pre-key it consumed from the store to `*used_prekey` (0 when it
- * used none). Persist the store, refill it and republish the bundle. */
+ * used none, in which case the store notes its base key instead, so that
+ * the same message is TACKY_OMEMO_E_STATE ever after). Persist the store,
+ * refill it and republish the bundle. */
 int tacky_omemo_session_accept(tacky_omemo_store_t *store,
                                  const uint8_t *message, size_t len,
                                  tacky_omemo_session_t **out,
@@ -179,7 +181,11 @@ int tacky_omemo_session_encrypt_key(tacky_omemo_session_t *session,
  * (other clients' carry material: a heartbeat is known by its missing
  * <payload>). A pre-key message the session was accepted from is taken as
  * a repeat; one with another base key is the peer starting over, and the
- * session is accepted from it anew. `*used_prekey` is as for _accept. */
+ * session is accepted from it anew, the state it replaces kept as the
+ * previous one: a message the current state refuses is tried on it, which
+ * is how two devices that initiated at once converge. A pre-key message
+ * whose key exchange was accepted before and is no longer either state's
+ * is a replay, TACKY_OMEMO_E_STATE. `*used_prekey` is as for _accept. */
 int tacky_omemo_session_decrypt_key(tacky_omemo_session_t *session,
                                       tacky_omemo_store_t *store,
                                       const uint8_t *message, size_t len,
@@ -201,8 +207,10 @@ int tacky_omemo_session_remote_identity(const tacky_omemo_session_t *session,
 int tacky_omemo_session_to_bytes(const tacky_omemo_session_t *session,
                                    uint8_t *out, size_t out_cap, size_t *out_len);
 
-/* A session from what tacky_omemo_session_to_bytes gave, into `*out`;
- * TACKY_OMEMO_E_ENCODING for anything else. */
+/* A session from what tacky_omemo_session_to_bytes gave, into `*out`, of
+ * any version it has written (a record from before 2026-10-07 is read and
+ * written back in the current form); TACKY_OMEMO_E_ENCODING for anything
+ * else, a record of a version to come or of another profile included. */
 int tacky_omemo_session_from_bytes(const uint8_t *data, size_t len,
                                      tacky_omemo_session_t **out);
 

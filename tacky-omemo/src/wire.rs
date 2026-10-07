@@ -229,6 +229,7 @@ mod tests {
     struct Bare;
 
     impl Profile for Bare {
+        const ID: u32 = 0xb0;
         const VERSION: Option<u8> = None;
         const KEY_PREFIX: Option<u8> = None;
         const MAC_LEN: usize = 16;
