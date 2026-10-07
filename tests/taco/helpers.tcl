@@ -13,13 +13,6 @@ package require tacky::testwait
     && !([info exists ::env(NO_THREADED)] && $::env(NO_THREADED))
 }]
 
-# OMEMO 2 is behind a switch (omemo.tcl V2_ENABLED, off on master since
-# 2026-10-01): a test of :2 behaviour runs under `omemoV2` and is skipped
-# while the switch is off, one of what legacy-only does instead under
-# `omemoLegacyOnly`, so flipping the switch flips which of the two run.
-::tcltest::testConstraint omemoV2 [expr {!!$::taco::omemo::V2_ENABLED}]
-::tcltest::testConstraint omemoLegacyOnly [expr {!$::taco::omemo::V2_ENABLED}]
-
 # The another-rtc media backend's natives (the another-rtc repository's rtc, rtcma
 # and rtcmv, packages another_rtc::{rtc,audio,video}) are the
 # real extensions rather than the lib/stubs stand-ins (version 0.0): a

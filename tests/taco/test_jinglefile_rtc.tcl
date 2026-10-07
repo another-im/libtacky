@@ -304,8 +304,7 @@ test jinglefile-rtc-jet-at-rest {an OMEMO chat's file is sealed with JET and sta
             security [llength [xsearch [lindex [frt_jingles c session-initiate] 0] content security]]]
         set init [lindex [frt_jingles c session-initiate] 0]
         set sec [xsearch $init content security -ns $::frt::NS_JET -get node]
-        # Under the first profile spoken: :2, or 0.3 while :2 is off
-        # (omemo.tcl V2_ENABLED).
+        # Under the first profile spoken (omemo.tcl PROFILES).
         lappend r [list cipher [xsearch $sec -get @cipher] \
             [llength [xsearch $sec encrypted -ns [::taco::omemo::ns [lindex $::taco::omemo::PROFILES 0]]]]]
         lappend r [list at-rest [dict get $stored encrypted] [dict get $stored localpath]]

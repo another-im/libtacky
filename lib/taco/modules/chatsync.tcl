@@ -30,7 +30,7 @@
 #   drafts-keys:0, below) with tclcrypto box_seal (the fpush envelope:
 #   X25519, HKDF-SHA256, AES-256-GCM) under the label
 #   "urn:libtacky:sealed:1 key"; and the whole signed by this device's OMEMO
-#   identity (tackyomemo sign) over (::taco::drafts::sigMessage)
+#   identity (omemo sign) over (::taco::drafts::sigMessage)
 #     "urn:libtacky:sealed:1" 0x00 <account bare JID> 0x00
 #       <signing device id, 4 bytes big-endian> <node> 0x00 <item id> 0x00
 #       <stamp in microseconds, decimal> 0x00
@@ -50,7 +50,7 @@
 #   mechanism, OMEMO 2 say, is refused and logged: a ratchet opens it once
 #   per device, and these nodes are read again at every connect -- the
 #   signature verifies under the identity OMEMO holds for the signing device
-#   of ours (tackyomemo verify_device_label) and OMEMO would encrypt to that
+#   of ours (omemo verify) and OMEMO would encrypt to that
 #   device (this one; or one trusted, or undecided under blind trust while
 #   no device of ours is verified: the rule an item is sealed under,
 #   OwnDeviceTrusted), and it then opens with this device's key and is the
@@ -144,9 +144,9 @@
 #         <device id, 4 bytes big-endian> <pub>
 #     (::taco::drafts::keyMessage), so the server cannot slip a key of its
 #     own in: a key is sealed to only when that signature verifies under the
-#     identity OMEMO holds for that device of ours (tackyomemo
-#     verify_device_label) and OMEMO would encrypt to that device (trusted,
-#     or undecided under blind trust while no device of ours is verified).
+#     identity OMEMO holds for that device of ours (omemo verify) and
+#     OMEMO would encrypt to that device (trusted, or undecided under blind
+#     trust while no device of ours is verified).
 #   (urn:libtacky:tags:0, the tags list, is tagsync.tcl's, sealed the same
 #   way through sealFor / pteEnvelope / openSealed.)
 #
@@ -890,7 +890,7 @@ snit::type taco_chatsync {
 
     method SealPte {node itemId ts text recipients} {
         set h [$self OmemoHandle]
-        return [::taco::pte::wrap [jid bare [tacky::omemo::jid $h]] $NS_SEALED1 \
+        return [::taco::pte::wrap [jid bare [$h account_jid]] $NS_SEALED1 \
             [::taco::drafts::seal [list $node $itemId] $ts $text $recipients $h $NS_SEALED1]]
     }
 
@@ -953,7 +953,8 @@ snit::type taco_chatsync {
 
     # -- drafts: the keys they are sealed to ------------------------------
 
-    # The tackyomemo handle, "" while there is no identity (or no OMEMO).
+    # The omemo module, which signs and checks as this device (omemo
+    # handle); "" while there is no identity (or no OMEMO).
     method OmemoHandle {} {
         if {[catch {$client omemo handle} h]} { return "" }
         return $h
@@ -975,13 +976,13 @@ snit::type taco_chatsync {
     method SealRecipients {} {
         set h [$self OmemoHandle]
         if {$h eq ""} { return {} }
-        set acc [tacky::omemo::jid $h]
-        set own [tacky::omemo::device_id $h]
+        set acc [$h account_jid]
+        set own [$h device_id]
         set out [list [list $own [lindex [$self DraftKeypair] 1]]]
         dict for {dev entry} $DraftKeys {
             if {$dev == $own} continue
             set msg [::taco::drafts::keyMessage $acc $dev [dict get $entry pub]]
-            if {[catch {tacky::omemo::verify_device_label $h $acc $dev \
+            if {[catch {$h verify $acc $dev \
                     $msg [dict get $entry sig]} verdict] || $verdict ne "ok"} continue
             if {![OwnDeviceTrusted $h $acc $dev]} continue
             lappend out [list $dev [dict get $entry pub]]
@@ -993,15 +994,15 @@ snit::type taco_chatsync {
     # undecided under blind trust as OMEMO applies it, only while no device
     # of ours has been verified.
     proc OwnDeviceTrusted {h acc dev} {
-        switch -- [tacky::omemo::trust $h $acc $dev] {
+        switch -- [$h trustOf $acc $dev] {
             trusted { return 1 }
-            undecided { return [expr {[tacky::omemo::blind_trust $h] && ![OwnVerified $h $acc]}] }
+            undecided - "" { return [expr {[$h blind_trust] && ![OwnVerified $h $acc]}] }
         }
         return 0
     }
 
     proc OwnVerified {h acc} {
-        foreach row [tacky::omemo::peer_devices $h $acc] {
+        foreach row [$h trust_list -jid $acc] {
             if {[dict get $row trust] eq "trusted"} { return 1 }
         }
         return 0
@@ -1012,13 +1013,13 @@ snit::type taco_chatsync {
     # would encrypt to it (this device, or OwnDeviceTrusted); an error
     # naming one fixed reason otherwise, never the text.
     method VerifyDraft {h context ts draftNode} {
-        set acc [tacky::omemo::jid $h]
+        set acc [$h account_jid]
         lassign [::taco::drafts::signature $acc $context $ts $draftNode] dev msg sig
-        if {[catch {tacky::omemo::verify_device_label $h $acc $dev $msg $sig} verdict]
+        if {[catch {$h verify $acc $dev $msg $sig} verdict]
                 || $verdict ne "ok"} {
             error "the signature does not verify under a device of ours"
         }
-        if {$dev != [tacky::omemo::device_id $h] && ![OwnDeviceTrusted $h $acc $dev]} {
+        if {$dev != [$h device_id] && ![OwnDeviceTrusted $h $acc $dev]} {
             error "signed by a device of ours that is not trusted"
         }
         return $dev
@@ -1027,7 +1028,7 @@ snit::type taco_chatsync {
     # The text of a sealed draft, opened with this device's key; an error
     # when there is no key for this device or the item does not open.
     method OpenDraft {h context ts draftNode} {
-        ::taco::drafts::open $context $ts $draftNode [tacky::omemo::device_id $h] \
+        ::taco::drafts::open $context $ts $draftNode [$h device_id] \
             [lindex [$self DraftKeypair] 0]
     }
 
@@ -1077,15 +1078,15 @@ snit::type taco_chatsync {
         set h [$self OmemoHandle]
         if {$h eq ""} return
         if {[catch {$client pubsub pep} pep] || $pep eq "unsupported"} return
-        set acc [tacky::omemo::jid $h]
-        set dev [tacky::omemo::device_id $h]
+        set acc [$h account_jid]
+        set dev [$h device_id]
         set pub [lindex [$self DraftKeypair] 1]
         if {[dict exists $DraftKeys $dev]} {
             set have [dict get $DraftKeys $dev]
-            if {[dict get $have pub] eq $pub && [tacky::omemo::verify_device_label $h $acc $dev \
+            if {[dict get $have pub] eq $pub && [$h verify $acc $dev \
                     [::taco::drafts::keyMessage $acc $dev $pub] [dict get $have sig]] eq "ok"} return
         }
-        set sig [tacky::omemo::sign $h [::taco::drafts::keyMessage $acc $dev $pub]]
+        set sig [$h sign [::taco::drafts::keyMessage $acc $dev $pub]]
         dict set DraftKeys $dev [dict create pub $pub sig $sig]
         $client pubsub publishPrivate $NS_KEYS [j item -id $dev {
             j key -ns $NS_KEYS -device $dev {
@@ -1206,7 +1207,8 @@ proc ::taco::drafts::stampOf {node} {
 
 # The envelope for $text under $context, stamped $ts (microseconds), sealed
 # to each {device pub} of $recipients and signed by the OMEMO identity
-# behind the tackyomemo handle $h (the publishing device's): a <draft/> of
+# of $h, the publishing device (the omemo module, or a test's peer: what
+# answers account_jid, device_id and sign): a <draft/> of
 # urn:libtacky:drafts:1 by default (what the tests play older devices
 # with), a <sealed/> of urn:libtacky:sealed:1 when $ns says so.
 proc ::taco::drafts::seal {context ts text recipients h {ns ""}} {
@@ -1221,9 +1223,9 @@ proc ::taco::drafts::seal {context ts text recipients h {ns ""}} {
         lassign $r dev pub
         lappend wrapped [list $dev [tclcrypto::box_seal $label $pub $key]]
     }
-    set acc [tacky::omemo::jid $h]
-    set dev [tacky::omemo::device_id $h]
-    set sig [tacky::omemo::sign $h [sigMessage $acc $dev $context $ts $iv $ct $wrapped $ns]]
+    set acc [$h account_jid]
+    set dev [$h device_id]
+    set sig [$h sign [sigMessage $acc $dev $context $ts $iv $ct $wrapped $ns]]
     set tag [expr {$ns eq $NS_SEALED ? "draft" : "sealed"}]
     return [j $tag -ns $ns -ts [clock format [expr {$ts / 1000000}] \
             -format "%Y-%m-%dT%H:%M:%SZ" -gmt 1] -usec [expr {$ts % 1000000}] {

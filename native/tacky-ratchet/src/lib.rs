@@ -1,0 +1,167 @@
+//! The OMEMO ratchet (XEP-0384), from scratch.
+//!
+//! What a device needs to take part in OMEMO, and nothing of XMPP: a
+//! [`store::Store`] of its identity, signed pre-key and pre-keys; a
+//! [`session::Session`] per peer device, started from the peer's bundle or
+//! from their first message; the key material of a payload wrapped for one
+//! device by `encrypt_key` and unwrapped by `decrypt_key`; the payload
+//! itself sealed and opened by [`payload`]. The host (Tcl, through the C ABI
+//! in `ffi`) publishes bundles and device lists, carries the bytes in the
+//! stanzas, keeps what `to_bytes` gives it and decides whom to trust, as the
+//! first Tacky's omemo.tcl did over picomemo, whose shape this follows.
+//!
+//! Two profiles exist on the network: OMEMO 0.3 (`eu.siacs.conversations.
+//! axolotl`, the one every client speaks) and OMEMO 2 (`urn:xmpp:omemo:2`).
+//! They differ in constants and encodings, not in the ratchet, so the
+//! ratchet is generic over a [`Profile`] and [`Legacy`] is the one profile
+//! implemented now; the other comes later as a second type, and a device
+//! running both at once (two sessions per peer, one identity) is the host's
+//! business when it does. Nothing here implements a primitive: hashing, AES
+//! and X25519 are tacky-crypto's; XEdDSA is written in [`xeddsa`] over
+//! curve25519-dalek's arithmetic.
+
+// Unsafe code is for the C boundary alone: `ffi` allows it on itself, and
+// every raw pointer it takes is checked there before it is used.
+#![deny(unsafe_code)]
+
+pub mod ffi;
+pub mod payload;
+pub mod protobuf;
+pub mod session;
+pub mod store;
+pub mod wire;
+pub mod xeddsa;
+
+use zeroize::{Zeroize, ZeroizeOnDrop};
+
+/// 32 bytes: an X25519 key, either half, a chain key, a root key.
+pub type Key = [u8; 32];
+
+/// A 64-byte XEdDSA signature.
+pub type Signature = [u8; 64];
+
+/// An X25519 key pair; the secret is wiped when dropped.
+#[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
+pub struct KeyPair {
+    /// The 32 raw bytes, clamped at use as X25519 does.
+    pub secret: Key,
+    /// X25519(secret, 9).
+    pub public: Key,
+}
+
+impl KeyPair {
+    /// A fresh pair from the operating system's randomness.
+    pub fn generate() -> Result<Self, Error> {
+        let mut secret = [0; 32];
+        tacky_crypto::random::fill(&mut secret).or(Err(Error::Random))?;
+        Ok(Self::from_secret(secret))
+    }
+
+    /// The pair a stored secret names.
+    pub fn from_secret(secret: Key) -> Self {
+        KeyPair { public: tacky_crypto::curve::x25519_public(&secret), secret }
+    }
+}
+
+/// The secret stays out of every debug print.
+impl std::fmt::Debug for KeyPair {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KeyPair").field("public", &self.public).finish_non_exhaustive()
+    }
+}
+
+/// What can go wrong. Four kinds, because a host acts differently on each:
+/// retry randomness, drop a malformed message, treat a failed check as the
+/// peer's fault or ours, or start the session over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Error {
+    /// The operating system gave no random bytes.
+    Random,
+    /// Bytes that are not the message, bundle or record they claim to be:
+    /// a wrong version byte, a protobuf that does not parse, a key of the
+    /// wrong length.
+    Encoding,
+    /// A check failed: a MAC, a tag, a signature, or a Diffie-Hellman that
+    /// came out all zero.
+    Crypto,
+    /// The ratchet cannot take this step: a pre-key message for a pre-key
+    /// the store no longer has, a counter too far ahead, a session asked to
+    /// encrypt before it was started.
+    State,
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Error::Random => "the operating system gave no random bytes",
+            Error::Encoding => "malformed bytes",
+            Error::Crypto => "a MAC, tag, signature or key agreement did not verify",
+            Error::State => "the ratchet cannot take this step",
+        })
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// The constants and encodings that make one OMEMO profile out of the one
+/// ratchet. Everything a second profile changes is here, so a
+/// `Session<Omemo2>` is a matter of a second `impl`. A profile is a marker
+/// type without state, hence the bounds: they let a session derive them.
+pub trait Profile: Clone + Eq {
+    /// The byte in front of a message, when the profile has one:
+    /// `(3 << 4) | 3` for OMEMO 0.3 (libsignal's current and minimum
+    /// version), none for OMEMO 2.
+    const VERSION: Option<u8>;
+    /// The byte in front of a public key on the wire: 0x05, libsignal's
+    /// Curve25519 type, for OMEMO 0.3; none for OMEMO 2.
+    const KEY_PREFIX: Option<u8>;
+    /// How many bytes of the HMAC-SHA256 over a message are sent: 8 for
+    /// OMEMO 0.3, 16 for OMEMO 2.
+    const MAC_LEN: usize;
+    /// HKDF info of the X3DH secret.
+    const INFO_X3DH: &'static [u8];
+    /// HKDF info of a root-key step.
+    const INFO_ROOT: &'static [u8];
+    /// HKDF info of a message key's 80 bytes (cipher key, MAC key, IV).
+    const INFO_MESSAGE: &'static [u8];
+    /// The protobuf field numbers of the two messages.
+    const FIELDS: wire::Fields;
+}
+
+/// OMEMO 0.3, `eu.siacs.conversations.axolotl`: libsignal's protocol
+/// version 3 as Conversations, Gajim, Dino and the rest speak it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Legacy;
+
+impl Profile for Legacy {
+    const VERSION: Option<u8> = Some(0x33);
+    const KEY_PREFIX: Option<u8> = Some(0x05);
+    const MAC_LEN: usize = 8;
+    const INFO_X3DH: &'static [u8] = b"WhisperText";
+    const INFO_ROOT: &'static [u8] = b"WhisperRatchet";
+    const INFO_MESSAGE: &'static [u8] = b"WhisperMessageKeys";
+    const FIELDS: wire::Fields = wire::Fields {
+        message_dh: 1,
+        message_n: 2,
+        message_pn: 3,
+        message_ciphertext: 4,
+        prekey_registration: Some(5),
+        prekey_id: 1,
+        signed_prekey_id: 6,
+        prekey_identity: 3,
+        prekey_base: 2,
+        prekey_message: 4,
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn errors_say_what_went_wrong() {
+        for (error, word) in [(Error::Random, "random"), (Error::Encoding, "malformed"), (Error::Crypto, "verify"), (Error::State, "step")] {
+            assert!(error.to_string().contains(word), "{error:?}: {error}");
+        }
+    }
+}

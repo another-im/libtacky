@@ -64,8 +64,7 @@ coverage-all-build: $(LIBRESSL_LIB)
 	LLVM_PROFILE_FILE=$(COV_ALL_PROF)/build-%p-%m.profraw \
 	$(MAKE) -f $(firstword $(MAKEFILE_LIST)) EXT_DIR=$(COV_DIR)/ext \
 	    CARGO_TARGET_DIR=$(COV_ALL_TARGET) \
-	    TCLEXT_CFLAGS='$(subst -O2,-O0 -g --coverage,$(TCLEXT_CFLAGS))' \
-	    TCLEXT_OPT='-O0 -g --coverage' $(COV_EXTS)
+	    TCLEXT_CFLAGS='$(subst -O2,-O0 -g --coverage,$(TCLEXT_CFLAGS))' $(COV_EXTS)
 	@# Whatever the build itself ran (build scripts, a load check) is not a
 	@# suite's work.
 	rm -f $(COV_ALL_PROF)/build-*.profraw
@@ -82,10 +81,11 @@ coverage-all-run: tls-test-server $(FAULT_SHIM)
 	$(FAULT_RUN) $(abspath $(EXT_SRC))/tackycore/tests/test_tackytls_faults.tcl $(COV_DIR)/ext/tackycore $(abspath $(TLS_TEST_SERVER)) && \
 	$(TCLSH9) $(abspath $(EXT_SRC))/tackycore/tests/test_tackycore.tcl $(COV_DIR)/ext/tackycore && \
 	$(FAULT_RUN) $(abspath $(EXT_SRC))/tackycore/tests/test_tackycore_faults.tcl $(COV_DIR)/ext/tackycore && \
-	$(TCLSH9) $(abspath $(TCLCRYPTO_DIR))/tests/test_tclcrypto.tcl $(COV_DIR)/ext/tclcrypto && \
-	$(MAKE) -C $(abspath $(TCLCRYPTO_DIR)) test-faults OUTDIR=$(COV_DIR)/ext/tclcrypto FAULTS=$(COV_DIR)/fault/tclcrypto \
-	    $(TCLEXT_MAKE_FLAGS) 'OPT=-O0 -g --coverage' && \
-	$(TCLSH9) $(abspath $(TACKYOMEMO_TCL))/tests/test_tackyomemo.tcl $(COV_DIR)/ext/tackyomemo
+	$(MAKE) -C $(abspath $(TACKY_DIR)) -f $(abspath $(firstword $(MAKEFILE_LIST))) EXT_DIR=$(COV_DIR)/ext \
+	    CARGO_TARGET_DIR=$(COV_ALL_TARGET) TACKYCRYPTO_FAULTS=$(COV_DIR)/fault/tackycrypto \
+	    TCLEXT_CFLAGS='$(subst -O2,-O0 -g --coverage,$(TCLEXT_CFLAGS))' test-tackycrypto && \
+	$(TCLSH9) $(abspath $(EXT_SRC))/tackyomemo/tests/test_tackyomemo.tcl $(COV_DIR)/ext/tackyomemo && \
+	$(FAULT_RUN) $(abspath $(EXT_SRC))/tackyomemo/tests/test_tackyomemo_faults.tcl $(COV_DIR)/ext/tackyomemo
 	@# A suite that fails still measures what it ran, and the instrumented
 	@# tree is slower, so a timing test can lose under -j: the run is reported,
 	@# not a gate (test-tacky is the gate).
@@ -112,59 +112,11 @@ coverage-all-report:
 	python3 $(TACKY_DIR)/tools/cov-union.py $(COV_DIR)/rust/summary.json $(COV_DIR)/rust/missed.txt \
 	    $(COV_DIR)/rust/tests.json $(COV_DIR)/rust/suites.json
 	printf 'date %s\ncommit %s\n' "$$(date -u +%Y-%m-%d)" "$(COV_COMMIT)" > $(COV_DIR)/RUN
-	@# gcov names a source as it was compiled: the standalone extensions'
-	@# own Makefiles compile by bare name, so their directory is put back
-	@# for the summary, and every extension's .gcov line files stay beside
-	@# the objects.
+	@# Every extension's .gcov line files stay beside the objects.
 	for e in $(COV_EXTS); do \
-	    ( cd $(COV_DIR)/ext/$$e && $(GCOV) *.gcda ) 2>&1 \
-	      | sed -E "s|^File '([^/']+\.c)'|File 'ext/$$e/\1'|" > $(COV_DIR)/c/$$e.gcov.txt || exit 1; \
+	    ( cd $(COV_DIR)/ext/$$e && $(GCOV) *.gcda ) > $(COV_DIR)/c/$$e.gcov.txt 2>&1 || exit 1; \
 	done
 	python3 $(TACKY_DIR)/tools/stats.py coverage $(COV_DIR) $(TACKY_DIR)
-
-# ---- coverage-omemo: tacky-omemo's C library (src/*.c) -------------------
-#
-# The extension rebuilds above instrument tackyomemo.c only: the library it
-# links, native/tacky-omemo/src, comes from OMEMO_BUILD's uninstrumented archive,
-# so none of its lines were counted. This block builds the library -O0
-# --coverage in a cmake tree of its own (COV_DIR/omemo), runs its ctest
-# suite there, relinks COV_DIR/ext/tackyomemo/tackyomemo.so over that
-# archive when the extension tree exists (so the binding suite and the Tcl
-# suites that coverage-all-run starts write into the same objects), and
-# gcov's the library's objects into c/omemo-lib.gcov.txt. coverage-all
-# picks it up through the two prerequisites below: the build after the
-# extensions are made and before the suites, the gcov before the summary.
-# `make -f deps.mk -f coverage.mk coverage-omemo` alone is the ctest part.
-
-OMEMO_COV_BUILD := $(COV_DIR)/omemo
-
-.PHONY: coverage-omemo coverage-omemo-build coverage-omemo-report
-
-coverage-omemo: coverage-omemo-build coverage-omemo-report
-
-coverage-omemo-build: $(LIBOMEMO_BUILD)/src/libomemo-c.a $(LIBRESSL_LIB)
-	rm -rf $(OMEMO_COV_BUILD)
-	$(CMAKE) -S $(OMEMO_DIR) -B $(OMEMO_COV_BUILD) -G Ninja -DCMAKE_BUILD_TYPE=Debug \
-	    -DCMAKE_C_FLAGS='-O0 -g --coverage' -DCMAKE_EXE_LINKER_FLAGS=--coverage \
-	    $(LIBRESSL_CMAKE_FLAGS) \
-	    -DLIBOMEMO_C_ARCHIVE=$(abspath $(LIBOMEMO_BUILD))/src/libomemo-c.a
-	$(NINJA) -C $(OMEMO_COV_BUILD) -j $(JOBS)
-	$(CTEST) --test-dir $(OMEMO_COV_BUILD) -j $(JOBS) --output-on-failure \
-	    || echo "coverage-omemo: some ctest cases failed (above); the report counts what they ran"
-	if [ -d $(COV_DIR)/ext/tackyomemo ]; then \
-	    $(CC) $(subst -O2,-O0 -g --coverage,$(TCLEXT_CFLAGS)) -shared -I$(OMEMO_DIR)/include \
-	        -o $(COV_DIR)/ext/tackyomemo/tackyomemo.so $(TACKYOMEMO_TCL)/tackyomemo.c \
-	        $(subst $(OMEMO_BUILD)/,$(OMEMO_COV_BUILD)/,$(AOMEMO_LIBS)) $(TCL9_STUB) && \
-	    rm -f $(COV_DIR)/ext/tackyomemo/*.gcda; \
-	fi
-
-coverage-omemo-report:
-	mkdir -p $(COV_DIR)/c
-	( cd $(OMEMO_COV_BUILD)/CMakeFiles/tacky-omemo.dir/src && $(GCOV) *.gcda ) \
-	    > $(COV_DIR)/c/omemo-lib.gcov.txt 2>&1
-
-coverage-all-run: coverage-omemo-build
-coverage-all-report: coverage-omemo-report
 
 # The Emscripten notifier, natively (deps.mk's coverage-tclemnotify): after
 # the build, which empties COV_DIR/ext, and before the summary.
@@ -184,8 +136,7 @@ coverage-all: coverage-cext-lines
 
 coverage-cext-lines:
 	for e in $(COV_EXTS); do \
-	    case $$e in tclcrypto) src=$(TCLCRYPTO_DIR) ;; *) src=$(TACKY_DIR) ;; esac; \
-	    ( cd $$src && $(GCOV) -t -o $(COV_DIR)/ext/$$e $(COV_DIR)/ext/$$e/*.gcda 2>/dev/null ) \
+	    ( cd $(TACKY_DIR) && $(GCOV) -t -o $(COV_DIR)/ext/$$e $(COV_DIR)/ext/$$e/*.gcda 2>/dev/null ) \
 	      > $(COV_DIR)/c/$$e.lines.gcov || true; \
 	done
 
@@ -193,7 +144,7 @@ coverage-cext-lines:
 #
 # Three files of ours that no extension suite measured:
 #
-#   ext/sqlite3/sqlcipher_libressl.c  the SQLCipher crypto provider every
+#   ext/sqlite3/sqlcipher_tacky.c  the SQLCipher crypto provider every
 #       keyed store runs on. The sqlite3 package is relinked into
 #       $(COV_DIR)/ext/sqlite3 from the ordinary build's amalgamation and
 #       tclsqlite.c objects (third-party, not counted) and the provider
@@ -246,10 +197,10 @@ coverage-embed-build: sqlite3
 	rm -rf $(COV_SQLITE3_DIR) $(COV_EMBED_DIR)
 	mkdir -p $(COV_SQLITE3_DIR) $(COV_EMBED_DIR)/shim $(COV_EMBED_DIR)/launcher
 	$(CC) $(SQLITE3_CFLAGS) -fvisibility=hidden -Wall -Wextra -Werror -O0 -g --coverage \
-	    -c -o $(COV_SQLITE3_DIR)/sqlcipher_libressl.o $(abspath $(SQLITE3_PROVIDER))
+	    -c -o $(COV_SQLITE3_DIR)/sqlcipher_tacky.o $(abspath $(SQLITE3_PROVIDER))
 	$(CC) -shared --coverage -o $(COV_SQLITE3_DIR)/sqlite3.so \
-	    $(SQLITE3_TCL9_OBJ)/sqlite3.o $(SQLITE3_TCL9_OBJ)/tclsqlite.o $(COV_SQLITE3_DIR)/sqlcipher_libressl.o \
-	    $(LIBRESSL_PREFIX)/lib/libcrypto.a $(TCL9_STUB) -lpthread -lm -ldl -Wl,--exclude-libs,ALL
+	    $(SQLITE3_TCL9_OBJ)/sqlite3.o $(SQLITE3_TCL9_OBJ)/tclsqlite.o $(COV_SQLITE3_DIR)/sqlcipher_tacky.o \
+	    $(TACKY_CRYPTO_LIBS) $(TCL9_STUB) -Wl,--exclude-libs,ALL
 	cp $(EXT_DIR)/sqlite3/pkgIndex.tcl $(COV_SQLITE3_DIR)/
 ifneq (,$(strip $(COV_TACKY_FLAGS)))
 	$(MAKE) -C $(TACKY_DIR) $(COV_TACKY_FLAGS) dist/libtacky.a
@@ -261,7 +212,7 @@ endif
 
 coverage-embed-run:
 	$(TCLSH9) $(EXT_SRC)/sqlite3/tests/test_sqlite3.tcl $(COV_SQLITE3_DIR) $(SQLCIPHER_SRC)
-	$(call sqlite3-provider-test,$(COV_SQLITE3_DIR)/sqlcipher_libressl.o,$(COV_EMBED_DIR)/test_provider,--coverage)
+	$(call sqlite3-provider-test,$(COV_SQLITE3_DIR)/sqlcipher_tacky.o,$(COV_EMBED_DIR)/test_provider,--coverage)
 	$(COV_EMBED_DIR)/test_provider
 	if [ -x $(COV_EMBED_DIR)/shim/embed_host ]; then timeout 300 $(COV_EMBED_DIR)/shim/embed_host; fi
 	if [ -x $(COV_EMBED_DIR)/launcher/tackyd-json ]; then \
@@ -280,7 +231,7 @@ coverage-embed-report:
 	    ( cd $(COV_EMBED_DIR)/shim && $(GCOV) *.gcda ) > $(COV_DIR)/c/embed-shim.gcov.txt 2>&1; fi
 	if ls $(COV_EMBED_DIR)/launcher/*.gcda >/dev/null 2>&1; then \
 	    ( cd $(COV_EMBED_DIR)/launcher && $(GCOV) *.gcda ) > $(COV_DIR)/c/embed-launcher.gcov.txt 2>&1; fi
-	@grep -h -A1 "^File '.*\(sqlcipher_libressl\|embed/[a-z_]*\)\.c'" $(COV_DIR)/c/embed-*.gcov.txt || true
+	@grep -h -A1 "^File '.*\(sqlcipher_tacky\|embed/[a-z_]*\)\.c'" $(COV_DIR)/c/embed-*.gcov.txt || true
 
 # In the Makefile's context (COV_EMBED_MAKE): tackyd-json's image on the
 # instrumented launcher, as the Makefile's dist/tackyd-json rule appends it.

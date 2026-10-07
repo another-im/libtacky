@@ -17,6 +17,11 @@
 # same reading of the code it drives, so its agreeing with that code proves
 # nothing; that is exactly the seam the other suite covers.
 #
+# The peers -- a contact's device, another device of ours -- are
+# `omemo_test_peer`s: a device of another client, on the same ratchet, which
+# keeps its own lists and bundles and encrypts and decrypts the way such a
+# client does.
+#
 # The server side is a dict of PEP nodes. `answer` walks the IQs the client
 # wrote and replies the way a PEP service would: items for a node it has,
 # item-not-found for one it does not, an ack for a publish (which it records
@@ -25,15 +30,8 @@ package provide tacky::omemoharness 0.1
 
 package require snit
 package require taco
-package require tackyomemo
+package require tackyomemo 0.2
 package require tcltest
-
-# OMEMO 2 is behind a switch (omemo.tcl V2_ENABLED, off on master since
-# 2026-10-01): a test of :2 behaviour runs under `omemoV2` and is skipped
-# while the switch is off, one of what legacy-only does instead under
-# `omemoLegacyOnly`, so flipping the switch flips which of the two run.
-::tcltest::testConstraint omemoV2 [expr {!!$::taco::omemo::V2_ENABLED}]
-::tcltest::testConstraint omemoLegacyOnly [expr {!$::taco::omemo::V2_ENABLED}]
 
 snit::type omemo_test_client {
     option -jid -default ""
@@ -308,3 +306,159 @@ snit::type omemo_fake_server {
         return ""
     }
 }
+
+# Another client's device, on the same ratchet (tacky::ratchet), the way
+# such a client would drive it: what its account knows of lists and
+# bundles is set by hand (set_device_list, set_bundle), and it encrypts to
+# every device of the JIDs named and of its own account but itself,
+# starting a session from a bundle where it has none. Its methods answer
+# what a test asks of a peer: a bundle to publish, an <encrypted/> to send
+# (as a dict, encToNode's), what it reads of one, an empty message, a
+# signature. OMEMO 2 it does not speak: a :2 element it writes carries keys
+# of random bytes, enough for a reader that recognises :2 and reads none.
+snit::type omemo_test_peer {
+    option -jid -readonly yes
+    option -device -readonly yes
+
+    variable Store
+    # {jid profile} -> devices; {jid device} -> bundle (bundleFromNode's
+    # dict); {jid device} -> session.
+    variable Lists {}
+    variable Bundles {}
+    variable Sessions {}
+
+    constructor args {
+        $self configurelist $args
+        set Store [tacky::ratchet store new]
+    }
+    destructor {
+        dict for {k s} $Sessions { catch {tacky::ratchet session free $s} }
+        catch {tacky::ratchet store free $Store}
+    }
+
+    method account_jid {} { return $options(-jid) }
+    method device_id {} { return $options(-device) }
+    method fingerprint {} { binary encode hex [tacky::ratchet store identity $Store] }
+    method sign {bytes} { tacky::ratchet store sign $Store $bytes }
+
+    # The bundle it publishes under profile $p (the keys are the same).
+    method bundle {p} {
+        set b [tacky::ratchet store bundle $Store]
+        set spk [dict get $b signed_prekey]
+        dict create profile $p identity_key \x05[tacky::ratchet store identity $Store] \
+            signed_pre_key \x05[dict get $spk key] signed_pre_key_id [dict get $spk id] \
+            signature [dict get $spk signature] \
+            prekeys [lmap k [dict get $b prekeys] { dict create id [dict get $k id] key \x05[dict get $k key] }]
+    }
+
+    method set_device_list {jid p devices} { dict set Lists [list $jid $p] $devices }
+    method set_bundle {jid dev bundle} { dict set Bundles [list $jid $dev] $bundle }
+
+    method Session {jid dev} {
+        if {[dict exists $Sessions [list $jid $dev]]} { return [dict get $Sessions [list $jid $dev]] }
+        if {![dict exists $Bundles [list $jid $dev]]} { error "no session with and no bundle of $jid/$dev" }
+        set b [dict get $Bundles [list $jid $dev]]
+        set pks [dict get $b prekeys]
+        set pk [lindex $pks [expr {int(rand() * [llength $pks])}]]
+        set s [tacky::ratchet session initiate $Store \
+            -identity [::taco::omemo::raw [dict get $b identity_key]] \
+            -signed_prekey [dict create id [dict get $b signed_pre_key_id] \
+                key [::taco::omemo::raw [dict get $b signed_pre_key]] signature [dict get $b signature]] \
+            -prekey [dict create id [dict get $pk id] key [::taco::omemo::raw [dict get $pk key]]]]
+        dict set Sessions [list $jid $dev] $s
+        return $s
+    }
+
+    # {status ok enc E}: $plaintext (bytes) for every device of $jids and of
+    # its own account under $p.
+    method encrypt {p jids plaintext} {
+        set sealed [tacky::ratchet payload seal $plaintext]
+        set enc [$self Wrap $p $jids [dict get $sealed key_material]]
+        dict create status ok enc [dict replace $enc iv [dict get $sealed iv] \
+            payload [dict get $sealed ciphertext]]
+    }
+
+    # {status ok enc E key K iv V}: a JET key transport of a fresh $len-byte
+    # key, the file's IV in the header's <iv/>.
+    method key_transport_encrypt {p jids len} {
+        set key [tclcrypto::random $len]
+        set iv [tclcrypto::random 12]
+        dict create status ok key $key iv $iv enc [dict replace [$self Wrap $p $jids $key] iv $iv]
+    }
+
+    # {status ok enc E}: an empty message to one device, over a session
+    # started afresh from its bundle (a heal) or the one there is.
+    method heal {jid dev} {
+        dict unset Sessions [list $jid $dev]
+        dict create status ok enc [dict replace [$self Wrap legacy {} "" [list [list $jid $dev]]] \
+            iv [string repeat \x02 12]]
+    }
+    method heartbeat {jid dev} {
+        dict create status ok enc [dict replace [$self Wrap legacy {} "" [list [list $jid $dev]]] \
+            iv [string repeat \x02 12]]
+    }
+
+    method Wrap {p jids material {targets ""}} {
+        if {$targets eq ""} {
+            foreach jid [lsort -unique [concat $jids [list $options(-jid)]]] {
+                foreach dev [dict getdef $Lists [list $jid $p] {}] {
+                    if {$jid eq $options(-jid) && $dev == $options(-device)} continue
+                    lappend targets [list $jid $dev]
+                }
+            }
+        }
+        set keys {}
+        foreach t $targets {
+            lassign $t jid dev
+            if {$p eq "v2"} {
+                lappend keys [dict create device $dev kex 1 jid $jid data [tclcrypto::random 40]]
+                continue
+            }
+            set w [tacky::ratchet session encrypt_key [$self Session $jid $dev] $Store $material]
+            lappend keys [dict create device $dev kex [dict get $w prekey] jid "" data [dict get $w bytes]]
+        }
+        dict create profile $p sender_device $options(-device) keys $keys iv "" payload ""
+    }
+
+    # What it reads of an <encrypted/> (encFromNode's dict) from $jid:
+    # {status S profile P plaintext T is_key_transport K key M
+    #  session_established E}, S ok, not_for_us, no_session, crypto or
+    # duplicate.
+    method decrypt {jid enc} {
+        set d [dict create status ok profile [dict get $enc profile] plaintext "" \
+            is_key_transport 0 key "" session_established 0]
+        set mine ""
+        foreach k [dict get $enc keys] {
+            if {[dict get $k device] == $options(-device)} { set mine $k }
+        }
+        if {$mine eq ""} { return [dict set d status not_for_us] }
+        set dev [dict get $enc sender_device]
+        set key [list $jid $dev]
+        try {
+            if {[dict exists $Sessions $key]} {
+                set r [tacky::ratchet session decrypt_key [dict get $Sessions $key] $Store \
+                    [dict get $mine data] [dict get $mine kex]]
+            } elseif {[dict get $mine kex]} {
+                set r [tacky::ratchet session accept $Store [dict get $mine data]]
+                dict set Sessions $key [dict get $r session]
+                dict set d session_established 1
+            } else {
+                return [dict set d status no_session]
+            }
+        } trap {ATCL tackyomemo} {err opts} {
+            return [dict set d status [dict get {CRYPTO crypto STATE duplicate ENCODING crypto} \
+                [lindex [dict get $opts -errorcode] 3]]]
+        }
+        if {[dict get $r used_prekey]} { tacky::ratchet store refill_prekeys $Store }
+        if {[dict get $mine kex]} { dict set d session_established 1 }
+        set material [dict get $r key_material]
+        if {[dict get $enc payload] eq ""} {
+            return [dict replace $d is_key_transport 1 key $material]
+        }
+        dict set d plaintext [tacky::ratchet payload open $material [dict get $enc iv] [dict get $enc payload]]
+        return $d
+    }
+}
+
+# A peer device: `omemo_peer romeo@montague.lit 4242`.
+proc omemo_peer {jid dev} { omemo_test_peer %AUTO% -jid $jid -device $dev }

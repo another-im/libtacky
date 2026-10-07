@@ -115,11 +115,10 @@ Verona', 1)}
         ($a, 'foo@example.com', 'urn:example:blob', 'x', @blob, 7),
         ($a, 'romeo@montague.net', $bf_NS_NICK, 'current', @romy, 1)}
     foreach {module key value} {
-        omemo identity IDENTITY
-        omemo prekey/1 PK
-        omemo session/romeo@montague.net/1 SESSION
-        omemo peer/romeo@montague.net/1 PEER
-        omemo trust/romeo@montague.net/1 TRUST
+        omemo ratchet IDENTITY
+        omemo own {device 1}
+        omemo session/legacy/romeo@montague.net/1 SESSION
+        omemo device/romeo@montague.net/1 TRUST
         setting chatlist_pinned romeo@montague.net
         roster preauth {tok 1}
         push targets device-bound
@@ -380,7 +379,7 @@ test backup-format-plain-export-is-xep-0227 \
         second=foo@example.com romeo@montague.net {What man art thou} read \
         room=groupchat play@rooms.example.com play@rooms.example.com?join room-2 room-1 0 \
         holes=1 call=1 forward=1 \
-        {kept={omemo peer/romeo@montague.net/1} {omemo trust/romeo@montague.net/1} {roster preauth} {setting chatlist_pinned}} \
+        {kept={omemo device/romeo@montague.net/1} {roster preauth} {setting chatlist_pinned}} \
         generator=libtacky/test 1 notify_floor nopw=0 inspect=0 2 0 pie 1]
 
 test backup-format-old-otr-rows-stay-behind \
@@ -451,7 +450,7 @@ test backup-format-restores-as-a-new-device \
             lappend results axolotl=[$db onecolumn {SELECT count(*) FROM pep_items WHERE node LIKE 'eu.siacs%'}]
             lappend results romy=[$db onecolumn {SELECT count(*) FROM pep_items WHERE publisher = 'romeo@montague.net'}]
             lappend results modules=[lmap {m k} [$db eval {SELECT module, key FROM module_state WHERE account_id = $a ORDER BY module, key}] {list $m $k}]
-            lappend results trust=[encoding convertfrom utf-8 [$db onecolumn {SELECT value FROM module_state WHERE module = 'omemo' AND key = 'trust/romeo@montague.net/1'}]]
+            lappend results trust=[encoding convertfrom utf-8 [$db onecolumn {SELECT value FROM module_state WHERE module = 'omemo' AND key = 'device/romeo@montague.net/1'}]]
             lappend results rows=[$db onecolumn {SELECT count(*) FROM chat_message}]
             lappend results hole=[$db onecolumn {SELECT count(*) FROM chat_message WHERE kind = 'hole' AND timestamp = 2500000}]
             lappend results call=[$db onecolumn {SELECT call FROM chat_message WHERE timestamp = 5000000}]
@@ -487,7 +486,7 @@ test backup-format-restores-as-a-new-device \
         "roster=nurse@capulet.com {} to subscribe {} 0 romeo@montague.net Romeo both {} {Friends\nVerona} 1" \
         bookmark=play@rooms.example.com {The Play's the Thing} 1 Juliet extensions 1 \
         nick=Jules blob=000102ff axolotl=0 romy=0 \
-        {modules={omemo peer/romeo@montague.net/1} {omemo trust/romeo@montague.net/1} {roster preauth} {setting chatlist_pinned}} \
+        {modules={omemo device/romeo@montague.net/1} {roster preauth} {setting chatlist_pinned}} \
         trust=TRUST rows=7 hole=1 \
         {call=state ended direction out duration_ms 61000 video 0 sid s1 reason {}} \
         statuses=pending read omemo orchard \

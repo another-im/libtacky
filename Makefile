@@ -68,8 +68,9 @@ APP_EXCLUDE  := tests dist
 # tcllib modules below (tclwuffs left on 2026-09-29, the user's ruling: Tacky
 # decodes no images, thumbnails are the hosts'). Everything else in the
 # archive is ours and is merged below: the extensions in ext/, the sqlite3
-# package (SQLCipher over LibreSSL, ext/sqlite3, since 2026-09-29), tackyomemo
-# over tacky-omemo, tclcrypto over LibreSSL, and the Rust core. No media
+# package (SQLCipher, ext/sqlite3, since 2026-09-29) and tclcrypto
+# (ext/tackycrypto), both over tacky-crypto, tackyomemo over the tacky-ratchet
+# crate, and the Rust core. No media
 # natives: the webrtc backend is a library of its own beside the archive
 # (platforms/webrtc.mk), and the another-rtc one is the another-rtc repository's
 # shared extensions (deps.mk, MEDIA_BACKEND), so every archive is built with
@@ -83,7 +84,7 @@ APP_EXCLUDE  := tests dist
 # requires has to be listed. See the `package require` scan in ROBOTS.md §9.
 TCLLIB_INCLUDE := snit base64 json control sha1 md5 uuid
 
-# The floor: LibreSSL, tacky-omemo, the Rust FFI archive, the media
+# The floor: LibreSSL, tacky-crypto, the Rust FFI and ratchet archives, the media
 # backend MEDIA_BACKEND names and the shared Tcl 9 extensions, with their
 # suites. deps.mk builds
 # all of it from this clone (README.md); the superproject's build.mk includes
@@ -105,7 +106,7 @@ APP_EXCLUDE += $(if $(MEDIA_ANOTHER_RTC),,$(ANOTHER_RTC_TCL))
 # The top-level make runs its own recipes in parallel too, JOBS at a time
 # (deps.mk: every thread but one), unless the caller named -j itself. Before
 # 2026-10-02 only the sub-builds were parallel (ninja, Tcl's make -j, ctest)
-# and this file's own C objects -- the ext/ extensions, tclcrypto, embed/,
+# and this file's own C objects -- the ext/ extensions, embed/,
 # the coverage copies -- compiled one cc1 at a time (the user: "why cc1 is
 # in single thread?"). GNU make 4.4 honours -j added here.
 ifeq ($(filter -j%,$(MAKEFLAGS)),)
@@ -128,10 +129,10 @@ include $(TACKY_DIR)/tcl.mk
 # expanded, so filling the variable here, after the include, is in time). Each
 # extension is compiled against the Tcl tcl.mk just built (its headers are in
 # $(PREFIX)/include, not the machine's Tcl 9), archived, and merged together with
-# what it links: the Rust staticlib (keyring and session), the OMEMO C library and its ratchet,
-# the sqlite3 package (SQLCipher, whose libcrypto is the LibreSSL below),
-# and the static LibreSSL deps.mk builds
-# (`libressl`; SYSLIB_DIR names its lib/) -- anotherim-desktop's CMake
+# what it links: the Rust staticlibs (the core with keyring and session;
+# tacky-crypto's, what tclcrypto and SQLCipher's provider call; the OMEMO
+# ratchet with its own tacky-crypto), the sqlite3 package (SQLCipher), and the
+# static LibreSSL deps.mk builds (`libressl`; SYSLIB_DIR names its lib/) -- anotherim-desktop's CMake
 # links only dl, z, m, rt and pthread beside the archive. There is no libzstd.a
 # any more: it rode along only because Debian's libcrypto.a was built with
 # zstd certificate compression, and LibreSSL has none.
@@ -139,14 +140,13 @@ include $(TACKY_DIR)/tcl.mk
 # (guarded to the zipfs mount) says `load {} <Name>`.
 #
 # Where each piece is comes from deps.mk (its CARGO_TARGET_DIR, CARGO_PROFILE,
-# OMEMO_BUILD, LIBOMEMO_BUILD and LIBRESSL_BUILD, all `?=`), so a caller
+# RATCHET_TARGET_DIR and LIBRESSL_BUILD, all `?=`), so a caller
 # moves a build tree once and both the rules that build it and the archive
 # that merges it follow. The names below stay overridable for a caller with
 # an archive built elsewhere.
 RUST_FFI_A   ?= $(RUST_TARGET)/libtacky_core.a
-OMEMO_A      ?= $(OMEMO_BUILD)/libtacky-omemo.a
-LIBOMEMO_A   ?= $(LIBOMEMO_BUILD)/src/libomemo-c.a
-PROTOBUF_A   ?= $(OMEMO_BUILD)/libprotobuf-c-runtime.a
+CRYPTO_A     ?= $(TACKY_CRYPTO_A)
+RATCHET_LIB_A ?= $(RATCHET_A)
 SYSLIB_DIR   ?= $(LIBRESSL_PREFIX)/lib
 
 EXT_STATIC_DIR := $(BUILDDIR)/ext-static
@@ -158,19 +158,19 @@ $(EXT_STATIC_DIR)/libtackykeyring.a: $(EXT_SRC)/tackykeyring/tackykeyring.c $(EX
 	$(CC) $(EXT_CFLAGS) -I$(EXT_SRC)/tackykeyring -c -o $(@D)/tackykeyring.o $<
 	rm -f $@ && $(AR) rcs $@ $(@D)/tackykeyring.o
 
-# sqlite3: the SQLCipher amalgamation, its tclsqlite.c and our LibreSSL
+# sqlite3: the SQLCipher amalgamation, its tclsqlite.c and our tacky-crypto
 # provider (deps.mk: SQLCIPHER_AMALG, SQLITE3_PROVIDER, SQLCIPHER_CFLAGS), the
 # same three objects the shared _build/ext/sqlite3/sqlite3.so is made of, as an
-# archive; libcrypto is the LibreSSL merged below. -Wall -Wextra are left off
+# archive; tacky-crypto is merged below. -Wall -Wextra are left off
 # the two SQLite files (not ours to make warning-free), on for the provider.
 SQLITE3_STATIC_CFLAGS := $(filter-out -Wall -Wextra,$(EXT_CFLAGS)) -I$(SQLCIPHER_SRC) \
-                         -I$(abspath $(SYSLIB_DIR)/../include) $(SQLCIPHER_CFLAGS)
-$(EXT_STATIC_DIR)/libsqlite3tcl.a: $(SQLCIPHER_AMALG) $(SQLITE3_PROVIDER) $(TCLSH) $(LIBRESSL_LIB)
+                         -I$(TACKY_CRYPTO_DIR)/include $(SQLCIPHER_CFLAGS)
+$(EXT_STATIC_DIR)/libsqlite3tcl.a: $(SQLCIPHER_AMALG) $(SQLITE3_PROVIDER) $(TACKY_CRYPTO_DIR)/include/tacky_crypto.h $(TCLSH)
 	mkdir -p $(@D)
 	$(CC) $(SQLITE3_STATIC_CFLAGS) -c -o $(@D)/sqlite3.o $(SQLCIPHER_AMALG)
 	$(CC) $(SQLITE3_STATIC_CFLAGS) -c -o $(@D)/tclsqlite.o $(SQLCIPHER_TCLSRC)
-	$(CC) $(SQLITE3_STATIC_CFLAGS) -Wall -Wextra -c -o $(@D)/sqlcipher_libressl.o $(SQLITE3_PROVIDER)
-	rm -f $@ && $(AR) rcs $@ $(@D)/sqlite3.o $(@D)/tclsqlite.o $(@D)/sqlcipher_libressl.o
+	$(CC) $(SQLITE3_STATIC_CFLAGS) -Wall -Wextra -c -o $(@D)/sqlcipher_tacky.o $(SQLITE3_PROVIDER)
+	rm -f $@ && $(AR) rcs $@ $(@D)/sqlite3.o $(@D)/tclsqlite.o $(@D)/sqlcipher_tacky.o
 
 # The amalgamation's code generation wants a tclsh (deps.mk's
 # SQLCIPHER_TCLSH). A machine with no Tcl 9 of its own -- a Flatpak SDK, where
@@ -191,19 +191,21 @@ $(EXT_STATIC_DIR)/libtackycore.a: $(TACKYCORE_SRCS) $(EXT_SRC)/tackycore/tackyco
 	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/tackycore/tackytls.c
 	rm -f $@ && $(AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackytls.o
 
-$(EXT_STATIC_DIR)/libtackyomemo.a: $(TACKYOMEMO_TCL)/tackyomemo.c $(TCLSH)
+# tackyomemo: the ratchet's commands (tacky::ratchet), over the crate's own
+# archive, merged below beside the core's.
+$(EXT_STATIC_DIR)/libtackyomemo.a: $(EXT_SRC)/tackyomemo/tackyomemo.c $(RATCHET_DIR)/include/tacky_ratchet.h $(EXT_COMMON)/another_tcl.h $(TCLSH)
 	mkdir -p $(@D)
-	$(CC) $(EXT_CFLAGS) -I$(OMEMO_DIR)/include -c -o $(@D)/tackyomemo.o $<
+	$(CC) $(EXT_CFLAGS) -I$(RATCHET_DIR)/include -c -o $(@D)/tackyomemo.o $<
 	rm -f $@ && $(AR) rcs $@ $(@D)/tackyomemo.o
 
-$(EXT_STATIC_DIR)/libtclcrypto.a: $(TCLCRYPTO_DIR)/tclcrypto.c $(TCLSH) $(LIBRESSL_LIB)
+$(EXT_STATIC_DIR)/libtackycrypto.a: $(EXT_SRC)/tackycrypto/tackycrypto.c $(TACKY_CRYPTO_DIR)/include/tacky_crypto.h $(EXT_COMMON)/another_tcl.h $(TCLSH)
 	mkdir -p $(@D)
-	$(CC) $(EXT_CFLAGS) -I$(abspath $(SYSLIB_DIR)/../include) -c -o $(@D)/tclcrypto.o $<
-	rm -f $@ && $(AR) rcs $@ $(@D)/tclcrypto.o
+	$(CC) $(EXT_CFLAGS) -I$(TACKY_CRYPTO_DIR)/include -c -o $(@D)/tackycrypto.o $<
+	rm -f $@ && $(AR) rcs $@ $(@D)/tackycrypto.o
 
 EXT_STATIC_LIBS := $(EXT_STATIC_DIR)/libsqlite3tcl.a $(EXT_STATIC_DIR)/libtackykeyring.a \
                    $(EXT_STATIC_DIR)/libtackycore.a $(EXT_STATIC_DIR)/libtackyomemo.a \
-                   $(EXT_STATIC_DIR)/libtclcrypto.a
+                   $(EXT_STATIC_DIR)/libtackycrypto.a
 
 # ---------------------------------------------------------------------------
 # No media natives in the archive (2026-10-05). Until then the a/v
@@ -228,8 +230,7 @@ webrtc: $(TCLSH)
 # through EXTRA_LIBS, and the launchers tackyd-json and tacky-tk are linked
 # with it, because a daemon that cannot open a store is not a daemon.
 TACKY_STATIC_LIBS := $(abspath $(EXT_STATIC_LIBS)) \
-                  $(abspath $(RUST_FFI_A)) \
-                  $(abspath $(OMEMO_A)) $(abspath $(LIBOMEMO_A)) $(abspath $(PROTOBUF_A)) \
+                  $(abspath $(RUST_FFI_A)) $(abspath $(CRYPTO_A)) $(abspath $(RATCHET_LIB_A)) \
                   $(abspath $(SYSLIB_DIR))/libssl.a $(abspath $(SYSLIB_DIR))/libcrypto.a
 
 EXTRA_LIBS := $(TACKY_STATIC_LIBS)
@@ -380,7 +381,7 @@ $(TACKYD_STATIC_OBJ): embed/tackyd_static.c $(TCLSH)
 APP_OBJS    := $(abspath $(TACKYD_STATIC_OBJ))
 APP_LDFLAGS := -lstdc++
 # Everything a launcher links is its prerequisite (tcl.mk cannot know this
-# list): a clone that has built nothing yet gets the crates, tacky-omemo
+# list): a clone that has built nothing yet gets the crates
 # and LibreSSL built rather than a missing-header error, and a rebuilt
 # archive relinks the launcher.
 $(LAUNCHER_TCLSH) $(LAUNCHER_WISH): $(TACKYD_STATIC_OBJ) $(EXT_STATIC_LIBS) $(TACKY_STATIC_LIBS)
@@ -426,8 +427,8 @@ dist/tacky-tk: $(LAUNCHER_WISH) $(TCL_STAMPS) $(TCLIMAGE) $(SCRIPT_FILES) $(TK_E
 # everything below is about handing that build the archives this tree merges,
 # cross-built for bionic.
 #
-# The dependencies themselves (LibreSSL, tacky-omemo, the Rust FFI
-# archive) are not built here: platforms/android.mk builds them and calls
+# The dependencies themselves (LibreSSL, the Rust FFI, tacky-crypto and
+# ratchet archives) are not built here: platforms/android.mk builds them and calls
 # this target with their paths. What *is* built here is our own extensions,
 # against the interpreter the recursive make below produces. No a/v: Android
 # is webrtc-only since 2026-10-05, like iOS -- media through the app's
@@ -471,9 +472,8 @@ A_EXT_DIR := $(A_BASEDIR)/ext-static
 # a caller can point this at a tree built elsewhere.
 ANDROID_PREFIX     ?= $(abspath _build/android/deps/prefix)
 ANDROID_RUST_FFI   ?= $(abspath _build/android/deps/target/aarch64-linux-android/release/libtacky_core.a)
-ANDROID_OMEMO_A    ?= $(abspath _build/android/deps/omemo/libtacky-omemo.a)
-ANDROID_LIBOMEMO_A ?= $(abspath _build/android/deps/libomemo-c/src/libomemo-c.a)
-ANDROID_PROTOBUF_A ?= $(abspath _build/android/deps/omemo/libprotobuf-c-runtime.a)
+ANDROID_CRYPTO_A   ?= $(abspath _build/android/deps/target/aarch64-linux-android/release/libtacky_crypto.a)
+ANDROID_RATCHET_A  ?= $(abspath _build/android/deps/target-ratchet/aarch64-linux-android/release/libtacky_ratchet.a)
 
 # Our Tcl extensions, compiled against the *bionic* interpreter's headers.
 # Same sources and same flags as the native rules above; only the compiler and
@@ -483,22 +483,22 @@ A_EXT_CFLAGS := -I$(A_ZPREFIX)/include -I$(EXT_COMMON) -DUSE_TCL_STUBS -O2 -fPIC
                 -fvisibility=hidden -Wall -Wextra
 
 A_EXT_LIBS := $(A_EXT_DIR)/libsqlite3tcl.a $(A_EXT_DIR)/libtackykeyring.a $(A_EXT_DIR)/libtackycore.a $(A_EXT_DIR)/libtackyomemo.a \
-              $(A_EXT_DIR)/libtclcrypto.a
+              $(A_EXT_DIR)/libtackycrypto.a
 
 $(A_EXT_DIR)/libtackykeyring.a: $(EXT_SRC)/tackykeyring/tackykeyring.c
 	mkdir -p $(@D)
 	$(A_CC) $(A_EXT_CFLAGS) -I$(EXT_SRC)/tackykeyring -c -o $(@D)/tackykeyring.o $<
 	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackykeyring.o
 
-# sqlite3 (SQLCipher over this target's LibreSSL): the native rule's three
+# sqlite3 (SQLCipher over tacky-crypto): the native rule's three
 # objects with the cross compiler; the amalgamation is generated once, by the
 # host tclsh (deps.mk).
 $(A_EXT_DIR)/libsqlite3tcl.a: $(SQLCIPHER_AMALG) $(SQLITE3_PROVIDER)
 	mkdir -p $(@D)
-	$(A_CC) $(filter-out -Wall -Wextra,$(A_EXT_CFLAGS)) -I$(SQLCIPHER_SRC) -I$(ANDROID_PREFIX)/include $(SQLCIPHER_CFLAGS) -c -o $(@D)/sqlite3.o $(SQLCIPHER_AMALG)
-	$(A_CC) $(filter-out -Wall -Wextra,$(A_EXT_CFLAGS)) -I$(SQLCIPHER_SRC) -I$(ANDROID_PREFIX)/include $(SQLCIPHER_CFLAGS) -c -o $(@D)/tclsqlite.o $(SQLCIPHER_TCLSRC)
-	$(A_CC) $(A_EXT_CFLAGS) -I$(SQLCIPHER_SRC) -I$(ANDROID_PREFIX)/include $(SQLCIPHER_CFLAGS) -c -o $(@D)/sqlcipher_libressl.o $(SQLITE3_PROVIDER)
-	rm -f $@ && $(A_AR) rcs $@ $(@D)/sqlite3.o $(@D)/tclsqlite.o $(@D)/sqlcipher_libressl.o
+	$(A_CC) $(filter-out -Wall -Wextra,$(A_EXT_CFLAGS)) -I$(SQLCIPHER_SRC) $(SQLCIPHER_CFLAGS) -c -o $(@D)/sqlite3.o $(SQLCIPHER_AMALG)
+	$(A_CC) $(filter-out -Wall -Wextra,$(A_EXT_CFLAGS)) -I$(SQLCIPHER_SRC) $(SQLCIPHER_CFLAGS) -c -o $(@D)/tclsqlite.o $(SQLCIPHER_TCLSRC)
+	$(A_CC) $(A_EXT_CFLAGS) -I$(SQLCIPHER_SRC) -I$(TACKY_CRYPTO_DIR)/include $(SQLCIPHER_CFLAGS) -c -o $(@D)/sqlcipher_tacky.o $(SQLITE3_PROVIDER)
+	rm -f $@ && $(A_AR) rcs $@ $(@D)/sqlite3.o $(@D)/tclsqlite.o $(@D)/sqlcipher_tacky.o
 
 $(A_EXT_DIR)/libtackycore.a: $(TACKYCORE_SRCS)
 	mkdir -p $(@D)
@@ -507,15 +507,15 @@ $(A_EXT_DIR)/libtackycore.a: $(TACKYCORE_SRCS)
 	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/tackycore/tackytls.c
 	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackytls.o
 
-$(A_EXT_DIR)/libtackyomemo.a: $(TACKYOMEMO_TCL)/tackyomemo.c
+$(A_EXT_DIR)/libtackyomemo.a: $(EXT_SRC)/tackyomemo/tackyomemo.c
 	mkdir -p $(@D)
-	$(A_CC) $(A_EXT_CFLAGS) -I$(OMEMO_DIR)/include -c -o $(@D)/tackyomemo.o $<
+	$(A_CC) $(A_EXT_CFLAGS) -I$(RATCHET_DIR)/include -c -o $(@D)/tackyomemo.o $<
 	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackyomemo.o
 
-$(A_EXT_DIR)/libtclcrypto.a: $(TCLCRYPTO_DIR)/tclcrypto.c
+$(A_EXT_DIR)/libtackycrypto.a: $(EXT_SRC)/tackycrypto/tackycrypto.c
 	mkdir -p $(@D)
-	$(A_CC) $(A_EXT_CFLAGS) -I$(ANDROID_PREFIX)/include -c -o $(@D)/tclcrypto.o $<
-	rm -f $@ && $(A_AR) rcs $@ $(@D)/tclcrypto.o
+	$(A_CC) $(A_EXT_CFLAGS) -I$(TACKY_CRYPTO_DIR)/include -c -o $(@D)/tackycrypto.o $<
+	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackycrypto.o
 
 .PHONY: android-ext-libs
 android-ext-libs: $(A_EXT_LIBS)
@@ -524,8 +524,7 @@ android-ext-libs: $(A_EXT_LIBS)
 # from the cross-built copies. llvm-ar's MRI merge takes any number of input
 # archives.
 ANDROID_STATIC_LIBS := $(A_EXT_LIBS) \
-                       $(ANDROID_RUST_FFI) \
-                       $(ANDROID_OMEMO_A) $(ANDROID_LIBOMEMO_A) $(ANDROID_PROTOBUF_A) \
+                       $(ANDROID_RUST_FFI) $(ANDROID_CRYPTO_A) $(ANDROID_RATCHET_A) \
                        $(ANDROID_PREFIX)/lib/libssl.a $(ANDROID_PREFIX)/lib/libcrypto.a
 
 # The arguments both recursive passes share.
@@ -551,8 +550,7 @@ android-lib:
 	@test -x "$(A_CC)" || { \
 	  echo "libtacky: no NDK compiler at $(A_CC)"; \
 	  echo "  build it in the android image: docker/android.sh"; exit 1; }
-	@for a in $(ANDROID_RUST_FFI) $(ANDROID_OMEMO_A) $(ANDROID_LIBOMEMO_A) \
-	          $(ANDROID_PROTOBUF_A); do \
+	@for a in $(ANDROID_RUST_FFI) $(ANDROID_CRYPTO_A) $(ANDROID_RATCHET_A); do \
 	  test -f "$$a" || { \
 	    echo "libtacky: missing $$a"; \
 	    echo "  the dependencies come from the workspace's android.mk:"; \
@@ -585,8 +583,8 @@ android-lib:
 # No a/v: the in-process stack is another-rtc's, and on the phone media belongs to
 # WebRTC.xcframework under the `host` media backend (lib/tackymedia/media_host.tcl),
 # so the shim is compiled with -DTACKY_WITHOUT_AV and the archive carries no
-# C++. The dependencies (LibreSSL, tacky-omemo, the Rust FFI
-# archive) come from platforms/ios.mk, which calls this target with their paths.
+# C++. The dependencies (LibreSSL, the Rust FFI, tacky-crypto and ratchet
+# archives) come from platforms/ios.mk, which calls this target with their paths.
 #
 # UNEXECUTED as of 2026-09-23 (no Xcode where this was written); tcl.mk's
 # iOS recipe says what to check on the Mac.
@@ -614,9 +612,8 @@ I_EXT_DIR := $(I_BASEDIR)/ext-static
 # Where platforms/ios.mk installed the dependencies for this slice.
 IOS_PREFIX     ?= $(abspath _build/ios/$(IOS_SDK)/prefix)
 IOS_RUST_FFI   ?= $(abspath _build/ios/target/$(if $(filter iphonesimulator,$(IOS_SDK)),aarch64-apple-ios-sim,aarch64-apple-ios)/release/libtacky_core.a)
-IOS_OMEMO_A    ?= $(abspath _build/ios/$(IOS_SDK)/omemo/libtacky-omemo.a)
-IOS_LIBOMEMO_A ?= $(abspath _build/ios/$(IOS_SDK)/libomemo-c/src/libomemo-c.a)
-IOS_PROTOBUF_A ?= $(abspath _build/ios/$(IOS_SDK)/omemo/libprotobuf-c-runtime.a)
+IOS_CRYPTO_A   ?= $(abspath _build/ios/target/$(if $(filter iphonesimulator,$(IOS_SDK)),aarch64-apple-ios-sim,aarch64-apple-ios)/release/libtacky_crypto.a)
+IOS_RATCHET_A  ?= $(abspath _build/ios/target-ratchet/$(if $(filter iphonesimulator,$(IOS_SDK)),aarch64-apple-ios-sim,aarch64-apple-ios)/release/libtacky_ratchet.a)
 
 # Our extensions against the cross interpreter's headers: the Android rules'
 # flags with the iOS compiler. -fvisibility=hidden as everywhere; the
@@ -625,22 +622,22 @@ I_EXT_CFLAGS := $(I_CFLAGS) -I$(I_ZPREFIX)/include -I$(EXT_COMMON) -DUSE_TCL_STU
                 -fvisibility=hidden -Wall -Wextra
 
 I_EXT_LIBS := $(I_EXT_DIR)/libsqlite3tcl.a $(I_EXT_DIR)/libtackykeyring.a $(I_EXT_DIR)/libtackycore.a $(I_EXT_DIR)/libtackyomemo.a \
-              $(I_EXT_DIR)/libtclcrypto.a
+              $(I_EXT_DIR)/libtackycrypto.a
 
 $(I_EXT_DIR)/libtackykeyring.a: $(EXT_SRC)/tackykeyring/tackykeyring.c
 	mkdir -p $(@D)
 	$(I_CC) $(I_EXT_CFLAGS) -I$(EXT_SRC)/tackykeyring -c -o $(@D)/tackykeyring.o $<
 	rm -f $@ && $(I_AR) rcs $@ $(@D)/tackykeyring.o
 
-# sqlite3 (SQLCipher over this target's LibreSSL): the native rule's three
+# sqlite3 (SQLCipher over tacky-crypto): the native rule's three
 # objects with the cross compiler; the amalgamation is generated once, by the
 # host tclsh (deps.mk).
 $(I_EXT_DIR)/libsqlite3tcl.a: $(SQLCIPHER_AMALG) $(SQLITE3_PROVIDER)
 	mkdir -p $(@D)
-	$(I_CC) $(filter-out -Wall -Wextra,$(I_EXT_CFLAGS)) -I$(SQLCIPHER_SRC) -I$(IOS_PREFIX)/include $(SQLCIPHER_CFLAGS) -c -o $(@D)/sqlite3.o $(SQLCIPHER_AMALG)
-	$(I_CC) $(filter-out -Wall -Wextra,$(I_EXT_CFLAGS)) -I$(SQLCIPHER_SRC) -I$(IOS_PREFIX)/include $(SQLCIPHER_CFLAGS) -c -o $(@D)/tclsqlite.o $(SQLCIPHER_TCLSRC)
-	$(I_CC) $(I_EXT_CFLAGS) -I$(SQLCIPHER_SRC) -I$(IOS_PREFIX)/include $(SQLCIPHER_CFLAGS) -c -o $(@D)/sqlcipher_libressl.o $(SQLITE3_PROVIDER)
-	rm -f $@ && $(I_AR) rcs $@ $(@D)/sqlite3.o $(@D)/tclsqlite.o $(@D)/sqlcipher_libressl.o
+	$(I_CC) $(filter-out -Wall -Wextra,$(I_EXT_CFLAGS)) -I$(SQLCIPHER_SRC) $(SQLCIPHER_CFLAGS) -c -o $(@D)/sqlite3.o $(SQLCIPHER_AMALG)
+	$(I_CC) $(filter-out -Wall -Wextra,$(I_EXT_CFLAGS)) -I$(SQLCIPHER_SRC) $(SQLCIPHER_CFLAGS) -c -o $(@D)/tclsqlite.o $(SQLCIPHER_TCLSRC)
+	$(I_CC) $(I_EXT_CFLAGS) -I$(SQLCIPHER_SRC) -I$(TACKY_CRYPTO_DIR)/include $(SQLCIPHER_CFLAGS) -c -o $(@D)/sqlcipher_tacky.o $(SQLITE3_PROVIDER)
+	rm -f $@ && $(I_AR) rcs $@ $(@D)/sqlite3.o $(@D)/tclsqlite.o $(@D)/sqlcipher_tacky.o
 
 $(I_EXT_DIR)/libtackycore.a: $(TACKYCORE_SRCS)
 	mkdir -p $(@D)
@@ -649,23 +646,22 @@ $(I_EXT_DIR)/libtackycore.a: $(TACKYCORE_SRCS)
 	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/tackycore/tackytls.c
 	rm -f $@ && $(I_AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackytls.o
 
-$(I_EXT_DIR)/libtackyomemo.a: $(TACKYOMEMO_TCL)/tackyomemo.c
+$(I_EXT_DIR)/libtackyomemo.a: $(EXT_SRC)/tackyomemo/tackyomemo.c
 	mkdir -p $(@D)
-	$(I_CC) $(I_EXT_CFLAGS) -I$(OMEMO_DIR)/include -c -o $(@D)/tackyomemo.o $<
+	$(I_CC) $(I_EXT_CFLAGS) -I$(RATCHET_DIR)/include -c -o $(@D)/tackyomemo.o $<
 	rm -f $@ && $(I_AR) rcs $@ $(@D)/tackyomemo.o
 
-$(I_EXT_DIR)/libtclcrypto.a: $(TCLCRYPTO_DIR)/tclcrypto.c
+$(I_EXT_DIR)/libtackycrypto.a: $(EXT_SRC)/tackycrypto/tackycrypto.c
 	mkdir -p $(@D)
-	$(I_CC) $(I_EXT_CFLAGS) -I$(IOS_PREFIX)/include -c -o $(@D)/tclcrypto.o $<
-	rm -f $@ && $(I_AR) rcs $@ $(@D)/tclcrypto.o
+	$(I_CC) $(I_EXT_CFLAGS) -I$(TACKY_CRYPTO_DIR)/include -c -o $(@D)/tackycrypto.o $<
+	rm -f $@ && $(I_AR) rcs $@ $(@D)/tackycrypto.o
 
 .PHONY: ios-ext-libs
 ios-ext-libs: $(I_EXT_LIBS)
 
 # What the slice's archive merges: the desktop list without the a/v stack.
 IOS_STATIC_LIBS := $(I_EXT_LIBS) \
-                   $(IOS_RUST_FFI) \
-                   $(IOS_OMEMO_A) $(IOS_LIBOMEMO_A) $(IOS_PROTOBUF_A) \
+                   $(IOS_RUST_FFI) $(IOS_CRYPTO_A) $(IOS_RATCHET_A) \
                    $(IOS_PREFIX)/lib/libssl.a $(IOS_PREFIX)/lib/libcrypto.a
 
 IOS_TCL_ARGS := \
@@ -686,7 +682,7 @@ ios-lib:
 	@test -n "$(IOS_SDKROOT)" || { \
 	  echo "libtacky: xcrun found no $(IOS_SDK) SDK"; \
 	  echo "  this target runs on a Mac with Xcode; the workspace's Makefile has mac-* targets"; exit 1; }
-	@for a in $(IOS_RUST_FFI) $(IOS_OMEMO_A) $(IOS_LIBOMEMO_A) $(IOS_PROTOBUF_A) \
+	@for a in $(IOS_RUST_FFI) $(IOS_CRYPTO_A) $(IOS_RATCHET_A) \
 	          $(IOS_PREFIX)/lib/libssl.a $(IOS_PREFIX)/lib/libcrypto.a; do \
 	  test -f "$$a" || { \
 	    echo "libtacky: missing $$a"; \
@@ -717,8 +713,8 @@ ios-lib:
 # libz of its own beside the core (natively Tcl's make install provides both).
 #
 # What Windows shares with Android: the dependency set and where it comes
-# from (platforms/windows.mk builds LibreSSL, tacky-omemo and the Rust FFI
-# archive and calls this target with their paths, under the WIN_* names
+# from (platforms/windows.mk builds LibreSSL and the Rust FFI, tacky-crypto
+# and ratchet archives and calls this target with their paths, under the WIN_* names
 # below), and no a/v in the archive: Windows is webrtc-only since 2026-10-05,
 # its media the libtacky_webrtc DLL beside the executable (platforms/webrtc.mk
 # win-dll), so the shim is compiled with -DTACKY_WITHOUT_AV. Until then the
@@ -776,9 +772,8 @@ W_EXT_DIR   := $(W_BASEDIR)/ext-static
 WIN_DEPS_OUT     ?= $(abspath _build/windows/deps)
 WIN_PREFIX       ?= $(WIN_DEPS_OUT)/prefix
 WIN_RUST_FFI     ?= $(WIN_DEPS_OUT)/target/x86_64-pc-windows-gnu/release/libtacky_core.a
-WIN_OMEMO_A      ?= $(WIN_DEPS_OUT)/omemo/libtacky-omemo.a
-WIN_LIBOMEMO_A   ?= $(WIN_DEPS_OUT)/libomemo-c/src/libomemo-c.a
-WIN_PROTOBUF_A   ?= $(WIN_DEPS_OUT)/omemo/libprotobuf-c-runtime.a
+WIN_CRYPTO_A     ?= $(WIN_DEPS_OUT)/target/x86_64-pc-windows-gnu/release/libtacky_crypto.a
+WIN_RATCHET_A    ?= $(WIN_DEPS_OUT)/target-ratchet/x86_64-pc-windows-gnu/release/libtacky_ratchet.a
 
 # Our Tcl extensions, compiled against the MinGW interpreter's headers.
 # Same sources as the native rules above; the compiler, the include root and
@@ -788,22 +783,22 @@ W_EXT_CFLAGS := -I$(W_ZPREFIX)/include -I$(EXT_COMMON) -DUSE_TCL_STUBS -DSTATIC_
                 -O2 -fvisibility=hidden -Wall -Wextra
 
 W_EXT_LIBS := $(W_EXT_DIR)/libsqlite3tcl.a $(W_EXT_DIR)/libtackykeyring.a $(W_EXT_DIR)/libtackycore.a $(W_EXT_DIR)/libtackyomemo.a \
-              $(W_EXT_DIR)/libtclcrypto.a
+              $(W_EXT_DIR)/libtackycrypto.a
 
 $(W_EXT_DIR)/libtackykeyring.a: $(EXT_SRC)/tackykeyring/tackykeyring.c
 	mkdir -p $(@D)
 	$(W_CC) $(W_EXT_CFLAGS) -I$(EXT_SRC)/tackykeyring -c -o $(@D)/tackykeyring.o $<
 	rm -f $@ && $(W_AR) rcs $@ $(@D)/tackykeyring.o
 
-# sqlite3 (SQLCipher over this target's LibreSSL): the native rule's three
+# sqlite3 (SQLCipher over tacky-crypto): the native rule's three
 # objects with the cross compiler; the amalgamation is generated once, by the
 # host tclsh (deps.mk).
 $(W_EXT_DIR)/libsqlite3tcl.a: $(SQLCIPHER_AMALG) $(SQLITE3_PROVIDER)
 	mkdir -p $(@D)
-	$(W_CC) $(filter-out -Wall -Wextra,$(W_EXT_CFLAGS)) -I$(SQLCIPHER_SRC) -I$(WIN_PREFIX)/include $(SQLCIPHER_CFLAGS) -c -o $(@D)/sqlite3.o $(SQLCIPHER_AMALG)
-	$(W_CC) $(filter-out -Wall -Wextra,$(W_EXT_CFLAGS)) -I$(SQLCIPHER_SRC) -I$(WIN_PREFIX)/include $(SQLCIPHER_CFLAGS) -c -o $(@D)/tclsqlite.o $(SQLCIPHER_TCLSRC)
-	$(W_CC) $(W_EXT_CFLAGS) -I$(SQLCIPHER_SRC) -I$(WIN_PREFIX)/include $(SQLCIPHER_CFLAGS) -c -o $(@D)/sqlcipher_libressl.o $(SQLITE3_PROVIDER)
-	rm -f $@ && $(W_AR) rcs $@ $(@D)/sqlite3.o $(@D)/tclsqlite.o $(@D)/sqlcipher_libressl.o
+	$(W_CC) $(filter-out -Wall -Wextra,$(W_EXT_CFLAGS)) -I$(SQLCIPHER_SRC) $(SQLCIPHER_CFLAGS) -c -o $(@D)/sqlite3.o $(SQLCIPHER_AMALG)
+	$(W_CC) $(filter-out -Wall -Wextra,$(W_EXT_CFLAGS)) -I$(SQLCIPHER_SRC) $(SQLCIPHER_CFLAGS) -c -o $(@D)/tclsqlite.o $(SQLCIPHER_TCLSRC)
+	$(W_CC) $(W_EXT_CFLAGS) -I$(SQLCIPHER_SRC) -I$(TACKY_CRYPTO_DIR)/include $(SQLCIPHER_CFLAGS) -c -o $(@D)/sqlcipher_tacky.o $(SQLITE3_PROVIDER)
+	rm -f $@ && $(W_AR) rcs $@ $(@D)/sqlite3.o $(@D)/tclsqlite.o $(@D)/sqlcipher_tacky.o
 
 $(W_EXT_DIR)/libtackycore.a: $(TACKYCORE_SRCS)
 	mkdir -p $(@D)
@@ -812,15 +807,15 @@ $(W_EXT_DIR)/libtackycore.a: $(TACKYCORE_SRCS)
 	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/tackycore/tackytls.c
 	rm -f $@ && $(W_AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackytls.o
 
-$(W_EXT_DIR)/libtackyomemo.a: $(TACKYOMEMO_TCL)/tackyomemo.c
+$(W_EXT_DIR)/libtackyomemo.a: $(EXT_SRC)/tackyomemo/tackyomemo.c
 	mkdir -p $(@D)
-	$(W_CC) $(W_EXT_CFLAGS) -I$(OMEMO_DIR)/include -c -o $(@D)/tackyomemo.o $<
+	$(W_CC) $(W_EXT_CFLAGS) -I$(RATCHET_DIR)/include -c -o $(@D)/tackyomemo.o $<
 	rm -f $@ && $(W_AR) rcs $@ $(@D)/tackyomemo.o
 
-$(W_EXT_DIR)/libtclcrypto.a: $(TCLCRYPTO_DIR)/tclcrypto.c
+$(W_EXT_DIR)/libtackycrypto.a: $(EXT_SRC)/tackycrypto/tackycrypto.c
 	mkdir -p $(@D)
-	$(W_CC) $(W_EXT_CFLAGS) -I$(WIN_PREFIX)/include -c -o $(@D)/tclcrypto.o $<
-	rm -f $@ && $(W_AR) rcs $@ $(@D)/tclcrypto.o
+	$(W_CC) $(W_EXT_CFLAGS) -I$(TACKY_CRYPTO_DIR)/include -c -o $(@D)/tackycrypto.o $<
+	rm -f $@ && $(W_AR) rcs $@ $(@D)/tackycrypto.o
 
 .PHONY: win-ext-libs
 win-ext-libs: $(W_EXT_LIBS)
@@ -829,8 +824,7 @@ win-ext-libs: $(W_EXT_LIBS)
 # copies. Whether the Rust archive carries the session (axs_*) or
 # only the store is platforms/windows.mk's business; what it hands over is merged.
 WINDOWS_STATIC_LIBS := $(W_EXT_LIBS) \
-                       $(WIN_RUST_FFI) \
-                       $(WIN_OMEMO_A) $(WIN_LIBOMEMO_A) $(WIN_PROTOBUF_A) \
+                       $(WIN_RUST_FFI) $(WIN_CRYPTO_A) $(WIN_RATCHET_A) \
                        $(WIN_PREFIX)/lib/libssl.a $(WIN_PREFIX)/lib/libcrypto.a
 
 # The arguments both recursive passes share; see ANDROID_TCL_ARGS.
@@ -853,8 +847,7 @@ win-lib:
 	  echo "libtacky: no MinGW compiler ($(W_CC)) on PATH"; \
 	  echo "  libtacky's Windows image carries it: make docker-windows"; \
 	  exit 1; }
-	@for a in $(WIN_RUST_FFI) $(WIN_OMEMO_A) $(WIN_LIBOMEMO_A) \
-	          $(WIN_PROTOBUF_A) \
+	@for a in $(WIN_RUST_FFI) $(WIN_CRYPTO_A) $(WIN_RATCHET_A) \
 	          $(WIN_PREFIX)/lib/libssl.a $(WIN_PREFIX)/lib/libcrypto.a; do \
 	  test -f "$$a" || { \
 	    echo "libtacky: missing $$a"; \

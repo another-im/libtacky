@@ -2,7 +2,7 @@
 # wipe_own_device, wipe_own_devices): the user's ruling of 2026-10-01, no
 # automatic cleanup but a manual call to wipe them, all or one by one,
 # OMEMO 2 included. The harness (omemo_harness.tcl) plays the client and the
-# PEP service; our other devices are bare tackyomemo accounts whose keys the
+# PEP service; our other devices are omemo_test_peers whose keys the
 # test publishes under our JID, as an old install or 0.9.9-alpha1 left them.
 #
 # juliet@capulet.lit is the account under test. Her other devices: 111 on
@@ -29,7 +29,7 @@ set common [list -setup {
 
 proc ::test::omwipe::cleanup {} {
     foreach v {::O111 ::O222 ::O333} {
-        if {[info exists $v]} { catch {tacky::omemo::close [set $v]} }
+        if {[info exists $v]} { catch {[set $v] destroy} }
     }
     catch {c destroy}
     catch {srv destroy}
@@ -51,8 +51,8 @@ proc ::test::omwipe::settle {} {
 
 proc ::test::omwipe::up {} { c ready; settle }
 
-proc ::test::omwipe::dnode {p} { tacky::omemo::devices_node $p }
-proc ::test::omwipe::bnode {p dev} { tacky::omemo::bundles_node $p $dev }
+proc ::test::omwipe::dnode {p} { ::taco::omemo::devicesNode $p }
+proc ::test::omwipe::bnode {p dev} { ::taco::omemo::bundlesNode $p $dev }
 
 # Our list under $p as the server holds it, sorted.
 proc ::test::omwipe::served {p} {
@@ -66,7 +66,7 @@ proc ::test::omwipe::served {p} {
 proc ::test::omwipe::putBundle {p dev h} {
     variable JBARE
     srv put $JBARE [bnode $p $dev] [expr {$p eq "v2" ? $dev : "current"}] \
-        [::taco::omemo::bundleToNode [tacky::omemo::bundle $h $p]]
+        [::taco::omemo::bundleToNode [$h bundle $p]]
 }
 proc ::test::omwipe::hasBundle {p dev} {
     variable JBARE
@@ -78,8 +78,7 @@ proc ::test::omwipe::hasBundle {p dev} {
 proc ::test::omwipe::seed {{self 0}} {
     variable JBARE
     foreach dev {111 222 333} {
-        set ::O$dev [tacky::omemo::new $JBARE $dev 5 [clock seconds]]
-        tacky::omemo::pending_clear [set ::O$dev]
+        set ::O$dev [omemo_peer $JBARE $dev]
     }
     set own [c omemo device_id]
     srv put $JBARE [dnode legacy] current \
@@ -93,9 +92,9 @@ proc ::test::omwipe::seed {{self 0}} {
     putBundle v2 222 $::O222
     putBundle legacy 333 $::O333
     if {$self} {
-        set ownV2 [tacky::omemo::new $JBARE $own 5 [clock seconds]]
+        set ownV2 [omemo_peer $JBARE $own]
         putBundle v2 $own $ownV2
-        tacky::omemo::close $ownV2
+        $ownV2 destroy
     }
 }
 
@@ -173,8 +172,8 @@ test omemo-own-devices-fingerprints {a device's fingerprint is its legacy bundle
         set rows [::test::omwipe::call own_devices]
         set fp {}
         foreach r $rows { dict set fp [dict get $r device] [dict get $r fingerprint] }
-        list [expr {[dict get $fp 111] eq [tacky::omemo::fingerprint $::O111]}] \
-            [expr {[dict get $fp 333] eq [tacky::omemo::fingerprint $::O333]}] \
+        list [expr {[dict get $fp 111] eq [$::O111 fingerprint]}] \
+            [expr {[dict get $fp 333] eq [$::O333 fingerprint]}] \
             [expr {[dict get $fp [c omemo device_id]] eq [c omemo own_fingerprint]}]
     } -result {1 1 1}
 
@@ -368,7 +367,7 @@ test omemo-wipe-all-keeps-this-device {wiping everything keeps this device under
     } -result {{{111 legacy removed removed} {111 v2 removed removed} {222 v2 removed removed} {333 legacy absent removed}} 1 0 1 1 0 0 0 0 1 1 1}
 
 test omemo-wipe-all-takes-this-devices-v2-leftover {this device's own :2 publication, a profile it does not speak, goes without -include_self, and nothing puts it back: not our list's +notify, a label, a reconnect} \
-    {*}$common -constraints omemoLegacyOnly -body {
+    {*}$common -body {
         ::test::omwipe::upSeeded 1
         set own [c omemo device_id]
         set reply [::test::omwipe::call wipe_own_devices -profile v2]

@@ -6,7 +6,7 @@
 # reference resolvable and fails only if a feature is actually exercised --
 # which is what lets the real extensions drop in later with no code change.
 #
-# OMEMO is not stubbed any more: `tackyomemo` (_build/ext/tackyomemo, over tacky-omemo)
+# OMEMO is not stubbed any more: `tackyomemo` (_build/ext/tackyomemo, over tacky-ratchet)
 # is the real extension, and lib/taco/modules/omemo.tcl is written against it.
 # tclwuffs is gone (2026-09-29): Tacky decodes no images, thumbnails are the hosts'.
 # `mtls` is gone altogether (2026-09-17), and so is the libcurl binding

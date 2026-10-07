@@ -62,7 +62,7 @@ test drafts-key-is-published-signed-by-the-omemo-identity \
         set h [$::_client omemo handle]
         set pushPub [binary decode base64 [tacky push encryption_public_key_base64 -acc $acc]]
         list [expr {$pub eq [dict get $me pub]}] [expr {[xsearch $item -get @device] == $dev}] \
-            [tacky::omemo::verify_device_label $h $acc $dev \
+            [$h verify $acc $dev \
                 [::taco::drafts::keyMessage $acc $dev $pub] $sig] \
             [expr {$pub ne $pushPub}]
     } -result {1 1 ok 1}
@@ -96,8 +96,8 @@ test draft-is-signed-by-the-publishing-devices-identity \
         lassign [::taco::drafts::signature $acc [list $NS_DRAFT bob@example.com] [::drafts_h::stamp $draft] \
             [::drafts_h::inner $draft]] by msg sig
         list [expr {$by == [dict get $me dev]}] [string length $sig] \
-            [tacky::omemo::verify_device_label $h $acc $by $msg $sig] \
-            [tacky::omemo::verify_device_label $h $acc $by [string replace $msg end end x] $sig]
+            [$h verify $acc $by $msg $sig] \
+            [$h verify $acc $by [string replace $msg end end x] $sig]
     } -result {1 64 ok bad}
 
 test draft-sealed-and-signed-by-another-own-device-is-applied \
@@ -153,12 +153,12 @@ test draft-is-not-sealed-to-a-key-signed-by-another-identity \
     {a key signed by an identity that is not the one OMEMO holds for that device of ours is left out} \
     {*}$ds_env -body {
         set other [::drafts_h::other $acc 777]
-        set mallory [tacky::omemo::new $acc 888 10 [clock seconds]]
+        set mallory [omemo_peer $acc 888]
         ::drafts_h::publishKey $acc $other $mallory
         ::drafts_h::up $::_client $acc laptop
         tacky chats draft -acc $acc -jid bob@example.com -text "hello"
         ::drafts_h::settle $acc
-        tacky::omemo::close $mallory
+        $mallory destroy
         expr {777 in [::drafts_h::rids [::drafts_h::stored $acc bob@example.com]]}
     } -result 0
 
@@ -168,7 +168,7 @@ test draft-is-not-sealed-to-an-untrusted-own-device \
         set other [::drafts_h::other $acc 777]
         ::drafts_h::publishKey $acc $other
         ::drafts_h::up $::_client $acc laptop
-        tacky::omemo::set_trust [$::_client omemo handle] $acc 777 untrusted
+        $::_client omemo trust -jid $acc -device 777 -state untrusted
         tacky chats draft -acc $acc -jid bob@example.com -text "hello"
         ::drafts_h::settle $acc
         expr {777 in [::drafts_h::rids [::drafts_h::stored $acc bob@example.com]]}
@@ -182,7 +182,7 @@ test draft-is-not-sealed-to-an-undecided-device-once-another-is-verified \
         ::drafts_h::publishKey $acc $a
         ::drafts_h::publishKey $acc $b
         ::drafts_h::up $::_client $acc laptop
-        tacky::omemo::set_trust [$::_client omemo handle] $acc 778 trusted
+        $::_client omemo trust -jid $acc -device 778 -state trusted
         tacky chats draft -acc $acc -jid bob@example.com -text "hello"
         ::drafts_h::settle $acc
         set rids [::drafts_h::rids [::drafts_h::stored $acc bob@example.com]]
@@ -263,15 +263,15 @@ test draft-signed-by-an-identity-we-do-not-hold-is-refused \
         set to [list [list [dict get $me dev] [dict get $me pub]]]
         set ts [expr {([clock seconds] + 5) * 1000000}]
         # Claims to be device 777, whose identity we hold: another key.
-        set impostor [tacky::omemo::new $acc 777 10 [clock seconds]]
+        set impostor [omemo_peer $acc 777]
         ::drafts_h::event $::_client $acc $NS_DRAFT bob@example.com \
             [::taco::drafts::seal bob@example.com $ts "planted" $to $impostor]
         # A device id we hold no identity for at all.
-        set stranger [tacky::omemo::new $acc 888 10 [clock seconds]]
+        set stranger [omemo_peer $acc 888]
         ::drafts_h::event $::_client $acc $NS_DRAFT carol@example.com \
             [::taco::drafts::seal carol@example.com $ts "planted" $to $stranger]
-        tacky::omemo::close $impostor
-        tacky::omemo::close $stranger
+        $impostor destroy
+        $stranger destroy
         list [ds_texts] $::draft_events \
             [lsearch -all -inline -glob $::ds_log "chatsync: draft for *example.com refused: *"]
     } -result {{} {} {{chatsync: draft for bob@example.com refused: the signature does not verify under a device of ours} {chatsync: draft for carol@example.com refused: the signature does not verify under a device of ours}}}
@@ -281,7 +281,7 @@ test draft-signed-by-an-untrusted-own-device-is-refused \
     {*}$ds_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
-        tacky::omemo::set_trust [$::_client omemo handle] $acc 777 untrusted
+        $::_client omemo trust -jid $acc -device 777 -state untrusted
         set ts [expr {([clock seconds] + 5) * 1000000}]
         ::drafts_h::event $::_client $acc $NS_DRAFT bob@example.com \
             [::drafts_h::fromOther $::_client $other bob@example.com $ts "from a lost phone"]

@@ -1,0 +1,46 @@
+# The cryptographic primitives libtacky's C parts took from a libcrypto
+# (LibreSSL): the host's binding of the push envelope and its SQLCipher
+# provider call it since 2026-10-07, and so does the OMEMO
+# ratchet (native/tacky-ratchet), which replaced tacky-omemo and libomemo-c
+# the same day. One Rust crate over the RustCrypto
+# family, with a C ABI (src/ffi.rs, include/tacky_crypto.h).
+#
+# Its own workspace root, deliberately, like embed/rust: libtacky's root
+# Cargo.toml is a workspace of the three backend crates, and deps.mk builds
+# this one by its manifest (TACKY_CRYPTO_WS) into libtacky_crypto.a, always
+# in release; `cargo test` here runs its suite, as deps.mk's test-rust does.
+[workspace]
+
+[package]
+name = "tacky-crypto"
+description = "libtacky's cryptographic primitives: digests, HMAC, HKDF, PBKDF2, AES in CBC, CTR and GCM, X25519 and the Ed25519 to X25519 conversion, with a C ABI"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "GPL-3.0-or-later"
+repository = "https://dev.another.im/another-im/libtacky"
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[dependencies]
+aes = "0.8"
+aes-gcm = "0.10"
+cbc = { version = "0.1", features = ["alloc"] }
+ctr = "0.9"
+curve25519-dalek = "4"
+getrandom = "0.2"
+hkdf = "0.12"
+hmac = "0.12"
+pbkdf2 = "0.12"
+sha1 = "0.10"
+sha2 = "0.10"
+sha3 = "0.10"
+subtle = "2"
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+zeroize = "1"
+
+[lints.rust]
+missing_debug_implementations = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "warn"

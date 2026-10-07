@@ -47,11 +47,10 @@ proc backuptest_populate {t data} {
         set acc [$s account_id foo@example.com]
         $s commit [list \
             [::tacky::storage::op_module_put_text $acc setting x hello] \
-            [::tacky::storage::op_module_put_text $acc omemo identity me] \
-            [::tacky::storage::op_module_put_text $acc omemo prekey/1 pk] \
-            [::tacky::storage::op_module_put_text $acc omemo session/x@y/1 sess] \
-            [::tacky::storage::op_module_put_text $acc omemo peer/x@y/1 peer] \
-            [::tacky::storage::op_module_put_text $acc omemo trust/x@y/1 trust]]
+            [::tacky::storage::op_module_put_text $acc omemo ratchet me] \
+            [::tacky::storage::op_module_put_text $acc omemo own {device 1}] \
+            [::tacky::storage::op_module_put_text $acc omemo session/legacy/x@y/1 sess] \
+            [::tacky::storage::op_module_put_text $acc omemo device/x@y/1 trust]]
     } finally {
         $s destroy
     }
@@ -65,8 +64,8 @@ proc backuptest_rows {t data} {
     try {
         set acc [$s account_id foo@example.com]
         set out {}
-        foreach {module key} {setting x omemo identity omemo prekey/1 omemo session/x@y/1 \
-                              omemo peer/x@y/1 omemo trust/x@y/1} {
+        foreach {module key} {setting x omemo ratchet omemo own omemo session/legacy/x@y/1 \
+                              omemo device/x@y/1} {
             lappend out $key=[$s module_get_text $acc $module $key]
         }
         return $out
@@ -147,7 +146,7 @@ test storage-backup-round-trip \
         {accounts=bar@example.com foo@example.com} \
         keyring=1 staging-gone=1 \
         {imported-event=bar@example.com foo@example.com} \
-        {rows=x=hello identity= prekey/1= session/x@y/1= peer/x@y/1=peer trust/x@y/1=trust} \
+        {rows=x=hello ratchet= own= session/legacy/x@y/1= device/x@y/1=trust} \
         relaunch=locked wrong-pin=1 {incorrect pin} \
         after-pin=unlocked {bar@example.com foo@example.com}]
 
@@ -180,7 +179,7 @@ test storage-backup-plain-document \
             [string match "*<server-data xmlns='urn:xmpp:pie:0'>*" $text] \
             [string match "*password='s3cret pw'*" $text] \
             [string match "*<user name='bar'>*" $text] \
-            [string match "*trust/x@y/1*" $text] [string match "*prekey*" $text]
+            [string match "*device/x@y/1*" $text] [string match "*key='ratchet'*" $text]
         t storage export -path $bare -format plain -passwords 0
         set fh [open $bare r]; set text2 [read $fh]; close $fh
         lappend results bare=[string match "*s3cret*" $text2]
@@ -211,7 +210,7 @@ test storage-backup-plain-document \
         {imported=bar@example.com foo@example.com} \
         status=unlocked passphrase \
         {password=s3cret pw} \
-        {rows=x=hello identity= prekey/1= session/x@y/1= peer/x@y/1=peer trust/x@y/1=trust} \
+        {rows=x=hello ratchet= own= session/legacy/x@y/1= device/x@y/1=trust} \
         relaunch=unlocked {bar@example.com foo@example.com}]
 
 # -- an encrypted source: locked refuses, unlocked exports -------------------

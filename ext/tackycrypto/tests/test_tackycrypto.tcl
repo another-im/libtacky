@@ -1,0 +1,328 @@
+# Test of the tclcrypto package (ext/tackycrypto, over tacky-crypto) under
+# tclsh 9. Plain asserts, no tcltest. The cases above "hmac" are the ones the
+# package had over LibreSSL, kept as they were: the commands did not change.
+# Usage: tclsh9.0 test_tackycrypto.tcl /path/to/the/directory/of/tackycrypto.so
+lappend auto_path [lindex $argv 0]
+package require tclcrypto
+
+set fails 0
+proc check {name cond} {
+    if {[uplevel 1 [list expr $cond]]} { puts "ok   $name" } else { puts "FAIL $name"; incr ::fails }
+}
+
+# -- generate_keypair ---------------------------------------------------------
+
+lassign [tclcrypto::generate_keypair] priv1 pub1
+check "private key is 32 bytes" {[string length $priv1] == 32}
+check "public key is 32 bytes" {[string length $pub1] == 32}
+
+lassign [tclcrypto::generate_keypair] priv2 pub2
+check "two calls do not repeat the private key" {$priv1 ne $priv2}
+check "two calls do not repeat the public key" {$pub1 ne $pub2}
+
+# -- fpush_decrypt: a fixed vector, sealed once by an independent
+#    implementation of the server's seal and pinned here -- the only way to
+#    check a *real* decrypt: nothing here can encrypt, by design (a client
+#    only ever needs to decrypt what the server sends it). ------------------
+
+set fixedPriv [binary decode hex \
+    0f861ecb838d61aee6f0e098e154ee9cf121f1a118bf0dd6533df3a84e6b6eb3]
+set fixedEnvelope [binary decode hex [join {
+    01b26ee3664dfdd416156a28ac0c051496cff3e3b46598788c4f858984befde81f8cb5633a3ecc4
+    ef32ca3ecb8017e5ddc99d4d172225d47999a86cb66923babac50339485cecb6a3c6d54fdd4e39d
+    acbd299212678e4526b83406746b45aca6fa13b4a0d1
+} ""]]
+set fixedPlaintext {<x xmlns='jabber:x:data' type='submit'/>}
+
+set decrypted [tclcrypto::fpush_decrypt $fixedPriv $fixedEnvelope]
+check "a real envelope decrypts to its plaintext" {$decrypted eq $fixedPlaintext}
+
+# -- fpush_decrypt: argument errors --------------------------------------------
+
+# Byte-level edits go through binary scan/format, not string index/range:
+# these values are Tcl byte arrays, and only binary's own commands are
+# guaranteed not to shimmer them through a UTF-8 reinterpretation.
+proc replace_byte {bytes index value} {
+    binary scan $bytes c* vals
+    lset vals $index $value
+    return [binary format c* $vals]
+}
+proc flip_last_byte {bytes} {
+    binary scan $bytes c* vals
+    set last [expr {[llength $vals] - 1}]
+    lset vals $last [expr {([lindex $vals $last] ^ 0xff) & 0xff}]
+    return [binary format c* $vals]
+}
+
+set rc [catch {tclcrypto::fpush_decrypt $fixedPriv [string range $fixedEnvelope 0 10]} msg]
+check "a too-short envelope is an error" {$rc == 1}
+check "errorcode names ARG" {[lindex $::errorCode 3] eq "ARG"}
+
+set badVersion [replace_byte $fixedEnvelope 0 2]
+set rc [catch {tclcrypto::fpush_decrypt $fixedPriv $badVersion} msg]
+check "an unsupported version is an error" {$rc == 1}
+check "errorcode names ARG for a bad version" {[lindex $::errorCode 3] eq "ARG"}
+
+# -- fpush_decrypt: a wrong key authenticates as garbage -----------------------
+
+lassign [tclcrypto::generate_keypair] wrongPriv wrongPub
+set rc [catch {tclcrypto::fpush_decrypt $wrongPriv $fixedEnvelope} msg]
+check "the wrong private key fails closed" {$rc == 1}
+check "errorcode names CRYPTO for the wrong key" {[lindex $::errorCode 3] eq "CRYPTO"}
+
+# -- fpush_decrypt: a tampered envelope is rejected ----------------------------
+
+set tampered [flip_last_byte $fixedEnvelope]
+set rc [catch {tclcrypto::fpush_decrypt $fixedPriv $tampered} msg]
+check "a tampered envelope fails closed" {$rc == 1}
+check "errorcode names CRYPTO for tampering" {[lindex $::errorCode 3] eq "CRYPTO"}
+
+# -- hashcash_solve: the XEP-0158 SHA-256 proof of work (mod_register_pow) ---
+# Checked the way the server does (verify_pow): the lowercase hex SHA-256 of
+# <prefix><counter> ends with the label. tcllib's sha256 is the referee.
+package require sha256
+foreach suffix {a 7f abc} {
+    set counter [tclcrypto::hashcash_solve example.com $suffix]
+    set hex [::sha2::sha256 -hex "example.com$counter"]
+    check "a counter for suffix $suffix is found, and the server would accept it" \
+        {[string match "*$suffix" $hex]}
+}
+set c [tclcrypto::hashcash_solve example.com a 0 1000000]
+check "solving again from the solution's own counter returns it" \
+    {[tclcrypto::hashcash_solve example.com a $c 1] == $c}
+set rc [catch {tclcrypto::hashcash_solve example.com 00000 0 5} msg]
+check "out of iterations is an error" {$rc == 1}
+check "errorcode names NOTFOUND" {[lindex $::errorCode 3] eq "NOTFOUND"}
+set rc [catch {tclcrypto::hashcash_solve example.com zz} msg]
+check "a non-hex suffix is an ARG error" {$rc == 1 && [lindex $::errorCode 3] eq "ARG"}
+set rc [catch {tclcrypto::hashcash_solve example.com} msg]
+check "a missing suffix is a usage error" {$rc == 1}
+# Four hex digits, the rig's difficulty: what took pure Tcl seconds.
+set t0 [clock milliseconds]
+set c4 [tclcrypto::hashcash_solve gosplan.ee 1234]
+check "difficulty 4 is solved" {[string match "*1234" [::sha2::sha256 -hex "gosplan.ee$c4"]]}
+puts "     difficulty 4 in [expr {[clock milliseconds] - $t0}] ms (counter $c4)"
+
+# -- fpush_decrypt: a small-order ephemeral key -------------------------------
+# An all-zero X25519 point makes an all-zero shared secret whatever our key;
+# the envelope is refused before any key is derived from it.
+binary scan $fixedEnvelope c* vals
+set zeroEph [binary format c* [concat [lindex $vals 0] [lrepeat 32 0] [lrange $vals 33 end]]]
+set rc [catch {tclcrypto::fpush_decrypt $fixedPriv $zeroEph} msg]
+check "an all-zero ephemeral key fails the key agreement" {$rc == 1 && $msg eq "key agreement failed"}
+check "errorcode names CRYPTO for the key agreement" {[lindex $::errorCode 3] eq "CRYPTO"}
+
+# -- hashcash_solve: its bounds -----------------------------------------------
+foreach {what argv2} {
+    "a negative start"        {a -1}
+    "a start that is no integer" {a x}
+    "zero iterations"         {a 0 0}
+    "too many arguments"      {a 0 1 2}
+} {
+    set rc [catch {tclcrypto::hashcash_solve example.com {*}$argv2} msg]
+    check "$what is a usage error" {$rc == 1 && [string match "wrong # args*" $msg]}
+}
+set rc [catch {tclcrypto::hashcash_solve example.com ""} msg]
+check "an empty suffix is an ARG error" {$rc == 1 && [lindex $::errorCode 3] eq "ARG"}
+set rc [catch {tclcrypto::hashcash_solve example.com [string repeat a 65]} msg]
+check "a suffix of 65 digits is an ARG error" {$rc == 1 && [lindex $::errorCode 3] eq "ARG"}
+set c [tclcrypto::hashcash_solve example.com A]
+check "an uppercase suffix is accepted and matched" {[string match "*a" [::sha2::sha256 -hex "example.com$c"]]}
+
+# -- digest: the XEP-0300 functions, against their FIPS vectors for "abc" ------
+foreach {algo hex} {
+    sha-256  ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+    sha-512  ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f
+    sha3-256 3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532
+    sha3-512 b751850b1a57168a5693cd924b6b096e08f621827444f70d884f5d0240d2712e10e116e9192af3c91a7ec57647e3934057340b4cf408d5a56592f8274eec53f0
+} {
+    check "digest $algo of abc is the FIPS vector" {[binary encode hex [tclcrypto::digest $algo abc]] eq $hex}
+}
+check "digest sha-256 of nothing is the empty-message digest" \
+    {[binary encode hex [tclcrypto::digest sha-256 ""]] eq "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}
+set rc [catch {tclcrypto::digest md5 abc} msg]
+check "an unknown hash function is an ARG error" {$rc == 1 && [lindex $::errorCode 3] eq "ARG"}
+set rc [catch {tclcrypto::digest sha-256} msg]
+check "digest wants two arguments" {$rc == 1 && [string match "wrong # args*" $msg]}
+
+# -- box_seal / box_open: the envelope under a caller's label ----------------
+set FPUSH_LABEL anotherim-fpush-encrypted-v1
+check "box_open under the push label opens the fixed push envelope" \
+    {[tclcrypto::box_open $FPUSH_LABEL $fixedPriv $fixedEnvelope] eq $fixedPlaintext}
+lassign [tclcrypto::generate_keypair] bPriv bPub
+set sealed [tclcrypto::box_seal $FPUSH_LABEL $bPub "hello push"]
+check "a box sealed under the push label is a push envelope" \
+    {[tclcrypto::fpush_decrypt $bPriv $sealed] eq "hello push"}
+check "a box is the plaintext plus the 61-byte header" {[string length $sealed] == 61 + 10}
+set boxPlain [binary format c* {0 1 2 255 254 0}]
+set sealed [tclcrypto::box_seal drafts-v1 $bPub $boxPlain]
+check "a box opens to its bytes under its own label" \
+    {[tclcrypto::box_open drafts-v1 $bPriv $sealed] eq $boxPlain}
+check "two seals of one plaintext differ (fresh ephemeral key and nonce)" \
+    {[tclcrypto::box_seal drafts-v1 $bPub $boxPlain] ne $sealed}
+set rc [catch {tclcrypto::box_open drafts-v2 $bPriv $sealed} msg]
+check "a box does not open under another label" {$rc == 1 && [lindex $::errorCode 3] eq "CRYPTO"}
+set rc [catch {tclcrypto::fpush_decrypt $bPriv $sealed} msg]
+check "a box under another label is no push envelope" {$rc == 1 && [lindex $::errorCode 3] eq "CRYPTO"}
+set rc [catch {tclcrypto::box_open drafts-v1 $wrongPriv $sealed} msg]
+check "a box does not open under another key" {$rc == 1 && [lindex $::errorCode 3] eq "CRYPTO"}
+set rc [catch {tclcrypto::box_open drafts-v1 $bPriv [flip_last_byte $sealed]} msg]
+check "a tampered box fails closed" {$rc == 1 && [lindex $::errorCode 3] eq "CRYPTO"}
+check "an empty plaintext seals and opens" \
+    {[tclcrypto::box_open drafts-v1 $bPriv [tclcrypto::box_seal drafts-v1 $bPub ""]] eq ""}
+set rc [catch {tclcrypto::box_seal drafts-v1 [string range $bPub 0 30] x} msg]
+check "a public key of 31 bytes is an ARG error" {$rc == 1 && [lindex $::errorCode 3] eq "ARG"}
+set rc [catch {tclcrypto::box_seal drafts-v1 [string repeat \x00 32] x} msg]
+check "sealing to the all-zero point fails the key agreement" {$rc == 1 && [lindex $::errorCode 3] eq "CRYPTO"}
+foreach {what label} {"an empty label" "" "a label of 256 bytes" {[string repeat a 256]}} {
+    set label [subst $label]
+    set rc [catch {tclcrypto::box_seal $label $bPub x} msg]
+    check "$what is an ARG error to seal" {$rc == 1 && [lindex $::errorCode 3] eq "ARG"}
+    set rc [catch {tclcrypto::box_open $label $bPriv $sealed} msg]
+    check "$what is an ARG error to open" {$rc == 1 && [lindex $::errorCode 3] eq "ARG"}
+}
+set rc [catch {tclcrypto::box_seal drafts-v1 $bPub} msg]
+check "box_seal wants three arguments" {$rc == 1 && [string match "wrong # args*" $msg]}
+
+# -- aead_seal / aead_open: AES-256-GCM, the GCM paper's test case 16 ---------
+set gKey [binary decode hex feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308]
+set gIv  [binary decode hex cafebabefacedbaddecaf888]
+set gPt  [binary decode hex d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39]
+set gAad [binary decode hex feedfacedeadbeeffeedfacedeadbeefabaddad2]
+set gCt  522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f662
+set gTag 76fc6ece0f4e1768cddf8853bb2d551b
+set g [tclcrypto::aead_seal $gKey $gIv $gAad $gPt]
+check "aead_seal is the test vector, the tag after the ciphertext" \
+    {[binary encode hex $g] eq "$gCt$gTag"}
+check "aead_open opens the test vector" {[tclcrypto::aead_open $gKey $gIv $gAad $g] eq $gPt}
+set rc [catch {tclcrypto::aead_open $gKey $gIv "other" $g} msg]
+check "aead_open refuses other associated data" {$rc == 1 && [lindex $::errorCode 3] eq "CRYPTO"}
+set rc [catch {tclcrypto::aead_open $gKey $gIv $gAad [flip_last_byte $g]} msg]
+check "aead_open refuses a tampered tag" {$rc == 1 && [lindex $::errorCode 3] eq "CRYPTO"}
+set rc [catch {tclcrypto::aead_open $gKey $gIv $gAad [replace_byte $g 0 0]} msg]
+check "aead_open refuses a tampered ciphertext" {$rc == 1 && [lindex $::errorCode 3] eq "CRYPTO"}
+check "an empty plaintext under empty data is its tag alone" \
+    {[string length [tclcrypto::aead_seal $gKey $gIv "" ""]] == 16
+     && [tclcrypto::aead_open $gKey $gIv "" [tclcrypto::aead_seal $gKey $gIv "" ""]] eq ""}
+set rc [catch {tclcrypto::aead_open $gKey $gIv "" [string range $g 0 14]} msg]
+check "sealed data shorter than a tag is an ARG error" {$rc == 1 && [lindex $::errorCode 3] eq "ARG"}
+foreach n {0 15 24 33} {
+    set rc [catch {tclcrypto::aead_seal [string repeat k $n] $gIv "" x} msg]
+    check "a key of $n bytes is an ARG error" {$rc == 1 && [lindex $::errorCode 3] eq "ARG" && $msg eq "the key is 16 or 32 bytes"}
+}
+foreach n {0 11 13 15 17} {
+    set rc [catch {tclcrypto::aead_open $gKey [string repeat i $n] "" $g} msg]
+    check "an iv of $n bytes is an ARG error" {$rc == 1 && [lindex $::errorCode 3] eq "ARG" && $msg eq "the iv is 12 or 16 bytes"}
+}
+
+# -- AES-128-GCM: the GCM paper's test case 4 (case 16's inputs, a 16-byte key)
+set g128 [tclcrypto::aead_seal [string range $gKey 0 15] $gIv $gAad $gPt]
+check "a 16-byte key is AES-128-GCM: test case 4" \
+    {[binary encode hex $g128] eq "42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e21d514b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e0915bc94fbc3221a5db94fae95ae7121a47"}
+check "aead_open opens it under the 16-byte key" {[tclcrypto::aead_open [string range $gKey 0 15] $gIv $gAad $g128] eq $gPt}
+set rc [catch {tclcrypto::aead_open $gKey $gIv $gAad $g128} msg]
+check "and not under the 32-byte key" {$rc == 1 && [lindex $::errorCode 3] eq "CRYPTO"}
+
+# -- a 16-byte IV, as older OMEMO clients and XEP-0454 files have it. NIST's
+#    CAVP files carry 8-, 96- and 1024-bit IVs and the GCM paper 8- and
+#    60-byte ones, none of 16 bytes: these answers are the GCM paper's
+#    inputs with the IV cafebabefacedbaddecaf888feedface, computed by Python's
+#    cryptography (OpenSSL) and here by RustCrypto's aes-gcm.
+set iv16 [binary decode hex cafebabefacedbaddecaf888feedface]
+foreach {what key hex} {
+    AES-128 {[string range $gKey 0 15]} 710b5746678b6ba050b7b313b4eb3eb5b4b787bc37adf97a283cf269efb1745f33f559ac93afcc71c1527aca31492c6b1a33a3ce34872f7e05f793aa8632a7ac1974d9378bc3d3ac53a2a1ab
+    AES-256 {$gKey}                     3dabe8c2c442b078986cd191bd84ec31ee311189a8ad97ab7964cb95f3b90dc13164021ff694951f66f88dbfc72d41e3469c881a08e02d29b37cfeb37f69084b3da90040aba0ba1012f8efaf
+} {
+    set key [subst $key]
+    set s16 [tclcrypto::aead_seal $key $iv16 $gAad $gPt]
+    check "$what-GCM under a 16-byte IV is the cross-checked answer" {[binary encode hex $s16] eq $hex}
+    check "$what-GCM under a 16-byte IV opens" {[tclcrypto::aead_open $key $iv16 $gAad $s16] eq $gPt}
+    set rc [catch {tclcrypto::aead_open $key $iv16 $gAad [flip_last_byte $s16]} msg]
+    check "$what-GCM under a 16-byte IV refuses a tampered tag" {$rc == 1 && [lindex $::errorCode 3] eq "CRYPTO"}
+    set rc [catch {tclcrypto::aead_open $key [string range $iv16 0 11] $gAad $s16} msg]
+    check "$what-GCM: the IV's first 12 bytes are another IV" {$rc == 1 && [lindex $::errorCode 3] eq "CRYPTO"}
+}
+set rc [catch {tclcrypto::aead_open $gKey $gIv ""} msg]
+check "aead_open wants four arguments" {$rc == 1 && [string match "wrong # args*" $msg]}
+
+# -- hmac: RFC 4231 (SHA-256, SHA-512) and RFC 2202 (SHA-1) -------------------
+set key1 [string repeat \x0b 20]
+set key6 [string repeat \xaa 131]
+set jefe "what do ya want for nothing?"
+set long "Test Using Larger Than Block-Size Key - Hash Key First"
+foreach {what algo key data hex} {
+    "RFC 2202 case 1"  sha-1   $key1 "Hi There" b617318655057264e28bc0b6fb378c8ef146be00
+    "RFC 2202 case 2"  sha-1   Jefe  $jefe      effcdf6ae5eb2fa2d27416d5f184df9c259a7c79
+    "RFC 4231 case 1"  sha-256 $key1 "Hi There" b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7
+    "RFC 4231 case 2"  sha-256 Jefe  $jefe      5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843
+    "RFC 4231 case 6"  sha-256 $key6 $long      60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54
+    "RFC 4231 case 2"  sha-512 Jefe  $jefe      164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea2505549758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737
+    "RFC 4231 case 6"  sha-512 $key6 $long      80b24263c7c1a3ebb71493c1dd7be8b49b46d1f41b4aeec1121b013783f8f3526b56d037e05f2598bd0fd2215d6a1e5295e64f73f63f0aec8b915a985d786598
+} {
+    set key [subst $key]; set data [subst $data]
+    check "hmac $algo, $what" {[binary encode hex [tclcrypto::hmac $algo $key $data]] eq $hex}
+}
+check "hmac sha3-256, NIST's keylen<blocklen example" \
+    {[binary encode hex [tclcrypto::hmac sha3-256 [binary format c* [lseq 32]] "Sample message for keylen<blocklen"]]
+     eq "4fe8e202c4f058e8dddc23d8c34e467343e23555e24fc2f025d598f558f67205"}
+check "hmac under an empty key and over nothing is defined (RFC 2104)" {[string length [tclcrypto::hmac sha-256 "" ""]] == 32}
+set rc [catch {tclcrypto::hmac md5 k d} msg]
+check "hmac with an unknown hash function is an ARG error" {$rc == 1 && [lindex $::errorCode 3] eq "ARG"}
+set rc [catch {tclcrypto::digest sha-1 abc} msg]
+check "sha-1 is hmac's and pbkdf2's, not digest's (no XEP-0300 file hash)" {$rc == 1 && [lindex $::errorCode 3] eq "ARG"}
+set rc [catch {tclcrypto::hmac sha-256 \u0100 d} msg]
+check "hmac takes bytes: a character above \\xff in the key is an error" {$rc == 1}
+set rc [catch {tclcrypto::hmac sha-256 k} msg]
+check "hmac wants three arguments" {$rc == 1 && [string match "wrong # args*" $msg]}
+
+# -- pbkdf2: RFC 6070 (SHA-1), and the same inputs' published SHA-256 and
+#    SHA-512 answers (tacky-crypto's hash.rs cites them) --------------------
+foreach {what algo pw salt rounds len hex} {
+    "RFC 6070 case 1" sha-1 password salt 1    20 0c60c80f961f0e71f3a9b524af6012062fe037a6
+    "RFC 6070 case 2" sha-1 password salt 2    20 ea6c014dc72d6f8ccd1ed92ace1d41f0d8de8957
+    "RFC 6070 case 3" sha-1 password salt 4096 20 4b007901b765489abead49d926f721d065a429c1
+    "RFC 6070 case 5" sha-1 passwordPASSWORDpassword saltSALTsaltSALTsaltSALTsaltSALTsalt 4096 25 3d2eec4fe41c849b80c8d83662c0e44a8b291a964cf2f07038
+    "1 round"         sha-256 password salt 1  32 120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b
+    "1 round"         sha-512 password salt 1  64 867f70cf1ade02cff3752599a3a53dc4af34c7a669815ae5d513554e1c8cf252c02d470a285a0501bad999bfe943c08f050235d7d68b1da55e63f73b60a57fce
+} {
+    check "pbkdf2 $algo, $what" {[binary encode hex [tclcrypto::pbkdf2 $algo $pw $salt $rounds $len]] eq $hex}
+}
+check "pbkdf2, RFC 6070 case 6: a NUL in the password and the salt" \
+    {[binary encode hex [tclcrypto::pbkdf2 sha-1 pass\x00word sa\x00lt 4096 16]] eq "56fa6aa75548099dcc37d7f03425e0c3"}
+foreach {what args} {
+    "zero rounds"           {sha-256 p s 0 32}
+    "2^32 rounds"           {sha-256 p s 4294967296 32}
+    "zero bytes out"        {sha-256 p s 1 0}
+    "65537 bytes out"       {sha-256 p s 1 65537}
+    "an unknown hash"       {md5 p s 1 16}
+} {
+    set rc [catch {tclcrypto::pbkdf2 {*}$args} msg]
+    check "pbkdf2 with $what is an ARG error" {$rc == 1 && [lindex $::errorCode 3] eq "ARG"}
+}
+set rc [catch {tclcrypto::pbkdf2 sha-256 p s many 32} msg]
+check "pbkdf2 rounds that are no integer are an error" {$rc == 1 && [string match "expected integer*" $msg]}
+set rc [catch {tclcrypto::pbkdf2 sha-256 p s 1} msg]
+check "pbkdf2 wants five arguments" {$rc == 1 && [string match "wrong # args*" $msg]}
+
+# -- equal --------------------------------------------------------------------
+check "equal bytes are equal" {[tclcrypto::equal [binary decode hex 00ff10] [binary decode hex 00ff10]] == 1}
+check "one byte apart is unequal" {[tclcrypto::equal [binary decode hex 00ff10] [binary decode hex 00ff11]] == 0}
+check "a prefix is unequal" {[tclcrypto::equal abc ab] == 0}
+check "two empty strings are equal" {[tclcrypto::equal "" ""] == 1}
+check "the answer is 1 or 0, not a boolean word" {[tclcrypto::equal a a] eq "1" && [tclcrypto::equal a b] eq "0"}
+set rc [catch {tclcrypto::equal a} msg]
+check "equal wants two arguments" {$rc == 1 && [string match "wrong # args*" $msg]}
+
+# -- random -------------------------------------------------------------------
+check "random 32 is 32 bytes" {[string length [tclcrypto::random 32]] == 32}
+check "two draws differ" {[tclcrypto::random 16] ne [tclcrypto::random 16]}
+foreach n {0 65537 x} {
+    set rc [catch {tclcrypto::random $n} msg]
+    check "random $n is refused" {$rc == 1}
+}
+
+if {$fails} {
+    puts "FAILED: $fails check(s)"
+    exit 1
+}
+puts "ok: all checks passed"

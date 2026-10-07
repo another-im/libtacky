@@ -9,16 +9,13 @@ is dropped there: if it does not build from source it is not reproducible.
 | source | package | built by | over |
 |---|---|---|---|
 | `common/` | — | — | the header layer the bindings share: `another_tcl.h`, `atcl_json.h`, and the fault shim their fault suites preload |
-| `sqlite3/` | `sqlite3` | `make sqlite3` | SQLCipher's amalgamation and `tclsqlite.c` from the pinned tarball (`deps.mk`, `SQLCIPHER_VER`), with our LibreSSL provider (`sqlcipher_libressl.c`) |
+| `sqlite3/` | `sqlite3` | `make sqlite3` | SQLCipher's amalgamation and `tclsqlite.c` from the pinned tarball (`deps.mk`, `SQLCIPHER_VER`), with our provider over `native/tacky-crypto` (`sqlcipher_tacky.c`) |
 | `tackycore/` | `tackycore`, `tackyxml`, `tackytls` | `make tackycore` | the binding of `native/tacky-core`, one shared object (`tackycore/README.md`): the core through the FFI (`tacky_core.h`), the XML boundary (`axs_*`), and TLS as a Tcl stacked channel over the sans-io rustls (`tacky_tls_*`) |
 | `tackykeyring/` | `tackykeyring` | `make tackykeyring` | `native/tacky-core`'s keyring (`tacky_keyring_*`); `libtacky_core.so` lands beside it |
-| `tclcrypto/` | `tclcrypto` | `make tclcrypto` | LibreSSL's libcrypto (standalone: its own Makefile, README and tests) |
+| `tackyomemo/` | `tackyomemo` | `make tackyomemo` | the OMEMO ratchet of `native/tacky-ratchet` (`tacky_ratchet.h`), its archive linked in; one command per ABI function (`tackyomemo/README.md`) |
+| `tackycrypto/` | `tclcrypto` | `make tackycrypto` | `native/tacky-crypto` (`tacky_crypto.h`, its static library linked in); the package keeps the name it had over LibreSSL (README beside it) |
 
 | `another_rtc/` | `another_rtc::rtc`, `another_rtc::audio`, `another_rtc::video` (and `another_rtc::view`) | `make another-rtc` (a `MEDIA_BACKEND=another-rtc` build) | the another-rtc repository's libdatachannel, rtc-ma (Opus bundled) and rtc-mv (libvpx bundled), from the submodule `native/tacky-media/another-rtc` (pinned to its v0.3.0), built by its own make first; the bindings are `another_rtc/{rtc,audio,video}/` here, one CMake project (`another_rtc/README.md`), into `_build/ext/another_rtc/{rtc,audio,video}/` |
-
-One more extension is built from outside this directory into the same
-`_build/ext/`: `tackyomemo` from `native/tacky-omemo/tcl` (`make tackyomemo`,
-with libomemo-c and LibreSSL's libcrypto linked in).
 
 `taco` requires `sqlite3`, `tackykeyring`, `tackycore`, `tackyxml`,
 `tackyomemo` and `tclcrypto` at load time (tackystorage.tcl, storage.tcl,

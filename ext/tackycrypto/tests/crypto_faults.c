@@ -1,0 +1,72 @@
+/*
+ * crypto_faults.c - tacky-crypto failing on demand under the tclcrypto
+ * binding, for tests/test_tackycrypto_faults.tcl.
+ *
+ * tackycrypto.so links libtacky_crypto.a statically, so nothing can stand
+ * in for it at run time. deps.mk's test-tackycrypto links the same
+ * tackycrypto.o a second time, into _build/fault/tackycrypto/, with this file
+ * and -Wl,--wrap for the calls no input makes fail -- the generator
+ * (tacky_crypto_random), the key derivation, GCM both ways, the digest, HMAC
+ * and PBKDF2 -- and each wrapper answers a tacky-crypto error code while the
+ * environment variable TCLCRYPTO_FAULT names its function (a space-separated
+ * list; Tcl's env array is the process environment), and otherwise calls
+ * the real one. tacky-crypto's own tests prove the codes; this proves the
+ * binding fails closed on each. Never part of the tackycrypto.so that ships.
+ */
+#include <stdlib.h>
+#include <string.h>
+
+#include "tacky_crypto.h"
+
+static int
+failing(const char *fn)
+{
+    const char *spec = getenv("TCLCRYPTO_FAULT");
+    size_t n = strlen(fn);
+    const char *p;
+    if (spec == NULL) return 0;
+    for (p = spec; (p = strstr(p, fn)) != NULL; p += n) {
+        if ((p == spec || p[-1] == ' ') && (p[n] == '\0' || p[n] == ' ')) return 1;
+    }
+    return 0;
+}
+
+/* __wrap_<fn> answers `code` while TCLCRYPTO_FAULT names <fn>, else calls
+ * __real_<fn>; PARAMS is the declaration's parameter list, ARGS its names. */
+#define WRAP(fn, code, PARAMS, ARGS)                                          \
+    int __real_##fn PARAMS;                                                   \
+    int __wrap_##fn PARAMS;                                                   \
+    int __wrap_##fn PARAMS { return failing(#fn) ? (code) : __real_##fn ARGS; }
+
+WRAP(tacky_crypto_random, TACKY_CRYPTO_E_RANDOM, (uint8_t *buf, size_t len), (buf, len))
+
+WRAP(tacky_crypto_hkdf_sha256, TACKY_CRYPTO_E_INVALID,
+     (const uint8_t *salt, size_t salt_len, const uint8_t *ikm, size_t ikm_len,
+      const uint8_t *info, size_t info_len, uint8_t *out, size_t out_len),
+     (salt, salt_len, ikm, ikm_len, info, info_len, out, out_len))
+
+WRAP(tacky_crypto_aes_gcm_seal, TACKY_CRYPTO_E_INVALID,
+     (const uint8_t *key, size_t key_len, const uint8_t *nonce, size_t nonce_len,
+      const uint8_t *aad, size_t aad_len, const uint8_t *in, size_t in_len,
+      uint8_t *out, size_t out_cap, size_t *out_len),
+     (key, key_len, nonce, nonce_len, aad, aad_len, in, in_len, out, out_cap, out_len))
+
+WRAP(tacky_crypto_aes_gcm_open, TACKY_CRYPTO_E_INVALID,
+     (const uint8_t *key, size_t key_len, const uint8_t *nonce, size_t nonce_len,
+      const uint8_t *aad, size_t aad_len, const uint8_t *in, size_t in_len,
+      uint8_t *out, size_t out_cap, size_t *out_len),
+     (key, key_len, nonce, nonce_len, aad, aad_len, in, in_len, out, out_cap, out_len))
+
+WRAP(tacky_crypto_digest, TACKY_CRYPTO_E_INVALID,
+     (int hash, const uint8_t *data, size_t len, uint8_t *out, size_t out_len),
+     (hash, data, len, out, out_len))
+
+WRAP(tacky_crypto_hmac, TACKY_CRYPTO_E_INVALID,
+     (int hash, const uint8_t *key, size_t key_len, const uint8_t *data, size_t len,
+      uint8_t *out, size_t out_len),
+     (hash, key, key_len, data, len, out, out_len))
+
+WRAP(tacky_crypto_pbkdf2, TACKY_CRYPTO_E_INVALID,
+     (int hash, const uint8_t *password, size_t password_len, const uint8_t *salt, size_t salt_len,
+      uint32_t rounds, uint8_t *out, size_t out_len),
+     (hash, password, password_len, salt, salt_len, rounds, out, out_len))

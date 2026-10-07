@@ -4,9 +4,9 @@
  *
  * The two embeddings need the same static packages (seven, ten with a/v:
  * sqlite3, tackykeyring, tackyxml, tackytls, tackycore, tackyomemo,
- * tclcrypto, and the three tacky-media ones; tackyxml, tackytls and
- * tackycore are one library, Tackycore). `tackyhttp` is not among them
- * since 2026-09-29: it is Tcl (lib/tackyhttp), and loads tackytls at its
+ * tclcrypto (ext/tackycrypto), and the three tacky-media ones; tackyxml,
+ * tackytls and tackycore are one library, Tackycore). `tackyhttp` is not
+ * among them since 2026-09-29: it is Tcl (lib/tackyhttp), and loads tackytls at its
  * first https request (HTTP-TCL.md §4).
  * `libtacky.a` registers them from embed/tacky.c, which tcl.mk's `lib` target
  * compiles as the project's shim (LIB_SHIM_SRC). The launchers,

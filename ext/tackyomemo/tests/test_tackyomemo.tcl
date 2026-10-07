@@ -1,0 +1,261 @@
+# Test of the tackyomemo extension under tclsh 9: the ratchet of
+# native/tacky-ratchet through the Tcl commands alone. Plain asserts like
+# the sibling suites. What the ratchet does with the bytes is the crate's
+# own suites' business (native/tacky-ratchet/tests); this one holds the
+# glue: every command, what each converts, every refusal the ratchet makes
+# from real input, and a whole conversation between two devices.
+#
+# Usage: tclsh9.0 test_tackyomemo.tcl /path/to/_build/ext/tackyomemo
+set extdir [file normalize [lindex $argv 0]]
+lappend auto_path $extdir
+package require tackyomemo 0.2
+
+set fails 0
+proc check {name cond} {
+    if {[uplevel 1 [list expr $cond]]} { puts "ok   $name" } else { puts "FAIL $name"; incr ::fails }
+}
+proc errname {script} {
+    if {[catch [list uplevel 1 $script] msg]} {
+        if {[lindex $::errorCode 0] eq "ATCL"} { return [lindex $::errorCode 3] }
+        return TCL
+    }
+    return OK
+}
+proc errmsg {script} {
+    if {[catch [list uplevel 1 $script] msg]} { return $msg }
+    return ""
+}
+proc utf8 {s} { encoding convertto utf-8 $s }
+proc flip {bytes} {
+    # The last byte changed: a MAC, a tag or a signature that no longer holds.
+    set last [expr {[string length $bytes] - 1}]
+    binary scan [string index $bytes $last] cu b
+    return [string range $bytes 0 end-1][binary format c [expr {$b ^ 1}]]
+}
+
+namespace import ::tacky::ratchet::*
+
+# =============================================================================
+puts "-- package and command surface"
+check "package version" {[package present tackyomemo] eq "0.2"}
+check "tacky::ratchet is an ensemble of five" {[namespace ensemble exists ::tacky::ratchet] && [lsort [namespace eval ::tacky::ratchet {namespace export}]] eq {fingerprint payload session store verify}}
+check "store has nine subcommands" {[lsort [info commands ::tacky::ratchet::store::*]] eq [lsort [lmap c {bundle free from_bytes identity new refill_prekeys rotate_signed_prekey sign to_bytes} {string cat ::tacky::ratchet::store:: $c}]]}
+check "session has nine" {[llength [info commands ::tacky::ratchet::session::*]] == 9}
+check "payload has two" {[lsort [info commands ::tacky::ratchet::payload::*]] eq {::tacky::ratchet::payload::open ::tacky::ratchet::payload::seal}}
+check "the long names work" {[string length [::tacky::ratchet::fingerprint [string repeat \x09 32]]] == 64}
+
+set arities {
+    {store new x} {store from_bytes} {store to_bytes} {store free} {store identity}
+    {store bundle} {store refill_prekeys} {store rotate_signed_prekey} {store sign x}
+    {fingerprint} {verify a b}
+    {session initiate x} {session accept x} {session encrypt_key a b} {session decrypt_key a b c}
+    {session wants_heartbeat} {session remote_identity} {session to_bytes}
+    {session from_bytes} {session free} {payload seal} {payload open a b}
+}
+set wrong {}
+foreach call $arities {
+    if {![string match {wrong # args*} [errmsg [list tacky::ratchet {*}$call]]]} { lappend wrong $call }
+}
+check "every command refuses a wrong number of arguments" {$wrong eq {}}
+
+foreach call {
+    {store to_bytes nope} {store free nope} {store identity nope} {store bundle nope}
+    {store refill_prekeys nope} {store rotate_signed_prekey nope} {store sign nope x}
+    {session accept nope x} {session wants_heartbeat nope} {session remote_identity nope}
+    {session to_bytes nope} {session free nope}
+} { lappend names [errname [list tacky::ratchet {*}$call]] }
+check "every handle argument refuses a name it does not have: BAD_HANDLE" {[lsort -unique $names] eq {BAD_HANDLE}}
+catch {store identity nope}
+check "errorcode is {ATCL tackyomemo -1 BAD_HANDLE}" {$::errorCode eq {ATCL tackyomemo -1 BAD_HANDLE}}
+
+# =============================================================================
+puts "-- the store"
+set alice [store new]
+set bob [store new]
+check "a store handle is a plain word" {[string match ratchetstore* $alice] && [llength $alice] == 1}
+set ika [store identity $alice]
+check "identity: 32 raw bytes" {[string length $ika] == 32}
+check "two stores, two identities" {$ika ne [store identity $bob]}
+check "fingerprint: the key in lowercase hex" {[fingerprint $ika] eq [binary encode hex $ika]}
+check "a fingerprint of a key that is not 32 bytes is ENCODING" {[errname {fingerprint [string repeat x 31]}] eq "ENCODING"}
+check "and says why" {[errmsg {fingerprint x}] eq "an identity key must be 32 bytes, not 1"}
+check "a value that is not bytes is Tcl's error" {[errname {fingerprint [string repeat \u0100 32]}] eq "TCL"}
+
+set b [store bundle $alice]
+check "bundle: identity, signed_prekey, prekeys" {[lsort [dict keys $b]] eq {identity prekeys signed_prekey}}
+check "bundle's identity is the store's" {[dict get $b identity] eq $ika}
+set spk [dict get $b signed_prekey]
+check "signed_prekey: id, a 32-byte key, a 64-byte signature" {[string is integer -strict [dict get $spk id]] && [string length [dict get $spk key]] == 32 && [string length [dict get $spk signature]] == 64}
+set ids [lmap p [dict get $b prekeys] {dict get $p id}]
+check "a hundred pre-keys, distinct ids, none 0" {[llength $ids] == 100 && [llength [lsort -unique $ids]] == 100 && 0 ni $ids}
+check "each pre-key {id N key KEY}" {[lsort [dict keys [lindex [dict get $b prekeys] 0]]] eq {id key} && [string length [dict get [lindex [dict get $b prekeys] 0] key]] == 32}
+check "refill at a hundred makes none" {[store refill_prekeys $alice] == 0}
+
+set bytes [store to_bytes $alice]
+set again [store from_bytes $bytes]
+check "to_bytes and from_bytes: the same store" {[store bundle $again] eq $b && [store to_bytes $again] eq $bytes}
+store free $again
+check "free, then the handle is gone" {[errname {store identity $again}] eq "BAD_HANDLE"}
+check "and free twice is BAD_HANDLE" {[errname {store free $again}] eq "BAD_HANDLE"}
+check "a record that is not a store is ENCODING" {[errname {store from_bytes \xff\x01}] eq "ENCODING"}
+check "nor is the empty one" {[errname {store from_bytes {}}] eq "ENCODING"}
+catch {store from_bytes {}}
+check "errorcode {ATCL tackyomemo -2 ENCODING}, the command named" {$::errorCode eq {ATCL tackyomemo -2 ENCODING} && [string match "::tacky::ratchet::store::from_bytes: *" [errmsg {store from_bytes {}}]]}
+
+set rotating [store new]
+set before [dict get [store bundle $rotating] signed_prekey]
+store rotate_signed_prekey $rotating
+check "rotate: a new signed pre-key" {[dict get [store bundle $rotating] signed_prekey id] != [dict get $before id]}
+check "a session from the bundle before still starts" {[errname {session initiate $bob -identity [store identity $rotating] -signed_prekey $before}] eq "OK"}
+
+set sig [store sign $alice [utf8 "Sig(IK, data)"]]
+check "sign: 64 bytes" {[string length $sig] == 64}
+check "verify: 1 under the signer's identity" {[verify $ika [utf8 "Sig(IK, data)"] $sig] == 1}
+check "0 for other bytes" {[verify $ika [utf8 "Sig(IK, data!"] $sig] == 0}
+check "0 for another identity" {[verify [store identity $bob] [utf8 "Sig(IK, data)"] $sig] == 0}
+check "0 for a signature changed" {[verify $ika [utf8 "Sig(IK, data)"] [flip $sig]] == 0}
+check "a key that is not a point is ENCODING" {[errname {verify [string repeat \xff 32] x $sig}] eq "ENCODING"}
+check "a signature that is not 64 bytes is ENCODING" {[errname {verify $ika x [string range $sig 1 end]}] eq "ENCODING"}
+check "the empty message signs and verifies" {[verify $ika {} [store sign $alice {}]] == 1}
+check "a bundle's signed pre-key verifies with its 0x05" {[verify $ika \x05[dict get $spk key] [dict get $spk signature]] == 1}
+
+# =============================================================================
+puts "-- initiate"
+set bb [store bundle $bob]
+set ikb [dict get $bb identity]
+set usage "wrong # args: should be \"session initiate store -identity key -signed_prekey {id n key key signature sig} ?-prekey {id n key key}?\""
+check "without -signed_prekey: wrong # args" {[errmsg {session initiate $alice -identity $ikb -prekey {}}] eq $usage}
+check "an unknown option is Tcl's error" {[string match {bad option "-nope"*} [errmsg {session initiate $alice -identity $ikb -nope 1}]]}
+check "a store that is not there is BAD_HANDLE" {[errname {session initiate nope -identity $ikb -signed_prekey [dict get $bb signed_prekey]}] eq "BAD_HANDLE"}
+check "a -signed_prekey without its signature is ENCODING" {[errmsg {session initiate $alice -identity $ikb -signed_prekey [dict remove [dict get $bb signed_prekey] signature]}] eq "-signed_prekey has no signature"}
+check "a -prekey without its key is ENCODING" {[errname {session initiate $alice -identity $ikb -signed_prekey [dict get $bb signed_prekey] -prekey {id 1}}] eq "ENCODING"}
+check "what is not a dict is Tcl's error" {[errname {session initiate $alice -identity $ikb -signed_prekey {a b c}}] eq "TCL"}
+check "an id that is not an integer is Tcl's error" {[errname {session initiate $alice -identity $ikb -signed_prekey [dict replace [dict get $bb signed_prekey] id x]}] eq "TCL"}
+check "an id past 2^32-1 is ENCODING" {[errname {session initiate $alice -identity $ikb -signed_prekey [dict replace [dict get $bb signed_prekey] id 4294967296]}] eq "ENCODING"}
+check "and below 0" {[errname {session initiate $alice -identity $ikb -signed_prekey [dict replace [dict get $bb signed_prekey] id -1]}] eq "ENCODING"}
+check "an identity of 33 bytes is ENCODING" {[errname {session initiate $alice -identity \x05$ikb -signed_prekey [dict get $bb signed_prekey]}] eq "ENCODING"}
+check "a signature that does not verify is CRYPTO" {[errname {session initiate $alice -identity $ikb -signed_prekey [dict replace [dict get $bb signed_prekey] signature [flip [dict get $bb signed_prekey signature]]]}] eq "CRYPTO"}
+check "nor under another identity" {[errname {session initiate $alice -identity $ika -signed_prekey [dict get $bb signed_prekey]}] eq "CRYPTO"}
+set lone [session initiate $alice -identity $ikb -signed_prekey [dict get $bb signed_prekey]]
+check "a bundle without pre-keys still starts a session" {[string match ratchetsession* $lone]}
+session free $lone
+
+# =============================================================================
+puts "-- Alice and Bob"
+set prekey [lindex [dict get $bb prekeys] 7]
+set a [session initiate $alice -identity $ikb -signed_prekey [dict get $bb signed_prekey] -prekey $prekey]
+check "the session knows whom it is with" {[session remote_identity $a] eq $ikb}
+check "a store is not a session" {[errname {session remote_identity $alice}] eq "BAD_HANDLE"}
+check "nor a session a store" {[errname {store identity $a}] eq "BAD_HANDLE"}
+
+set text [utf8 "Goldberg-Variationen, BWV 988 — Aria"]
+set sealed [payload seal $text]
+check "seal: iv 12, ciphertext as long as the text, material 32" {[lsort [dict keys $sealed]] eq {ciphertext iv key_material} && [string length [dict get $sealed iv]] == 12 && [string length [dict get $sealed ciphertext]] == [string length $text] && [string length [dict get $sealed key_material]] == 32}
+set wrapped [session encrypt_key $a $alice [dict get $sealed key_material]]
+check "the first <key> is a pre-key message" {[lsort [dict keys $wrapped]] eq {bytes prekey} && [dict get $wrapped prekey] == 1}
+
+check "accept refuses what is not a message: ENCODING" {[errname {session accept $bob \x33}] eq "ENCODING"}
+check "and a pre-key message changed: CRYPTO" {[errname {session accept $bob [flip [dict get $wrapped bytes]]}] eq "CRYPTO"}
+set bob_before [store to_bytes $bob]
+set accepted [session accept $bob [dict get $wrapped bytes]]
+check "accept: session, key_material, used_prekey" {[lsort [dict keys $accepted]] eq {key_material session used_prekey}}
+set b_ [dict get $accepted session]
+check "the material comes out" {[dict get $accepted key_material] eq [dict get $sealed key_material]}
+check "and names the pre-key it took" {[dict get $accepted used_prekey] == [dict get $prekey id]}
+check "which the store no longer has" {[store to_bytes $bob] ne $bob_before && [dict get $prekey id] ni [lmap p [dict get [store bundle $bob] prekeys] {dict get $p id}]}
+check "a second accept of it is STATE: the pre-key is gone" {[errname {session accept $bob [dict get $wrapped bytes]}] eq "STATE"}
+check "errorcode {ATCL tackyomemo -4 STATE}" {$::errorCode eq {ATCL tackyomemo -4 STATE}}
+check "refill makes the one" {[store refill_prekeys $bob] == 1}
+check "Bob's session knows Alice" {[session remote_identity $b_] eq $ika}
+check "open: the text" {[payload open [dict get $accepted key_material] [dict get $sealed iv] [dict get $sealed ciphertext]] eq $text}
+
+# Alice again before Bob answers: still pre-key messages, the same base key.
+set second [session encrypt_key $a $alice [utf8 second]]
+check "unanswered, Alice still sends pre-key messages" {[dict get $second prekey] == 1}
+set kept [session to_bytes $b_]
+check "a pre-key message read as a plain one is ENCODING" {[errname {session decrypt_key $b_ $bob [dict get $second bytes] 0}] eq "ENCODING"}
+check "a changed one is CRYPTO" {[errname {session decrypt_key $b_ $bob [flip [dict get $second bytes]] true}] eq "CRYPTO"}
+check "errorcode {ATCL tackyomemo -3 CRYPTO}" {$::errorCode eq {ATCL tackyomemo -3 CRYPTO}}
+check "and a refused message changes nothing" {[session to_bytes $b_] eq $kept}
+check "PREKEY must be a boolean" {[errname {session decrypt_key $b_ $bob [dict get $second bytes] maybe}] eq "TCL"}
+set got [session decrypt_key $b_ $bob [dict get $second bytes] yes]
+check "decrypt_key: key_material, used_prekey 0 for a repeat of the base key" {[dict get $got key_material] eq [utf8 second] && [dict get $got used_prekey] == 0}
+check "unwrapped twice is STATE" {[errname {session decrypt_key $b_ $bob [dict get $second bytes] 1}] eq "STATE"}
+
+set reply [session encrypt_key $b_ $bob [utf8 reply]]
+check "Bob's reply is a plain message" {[dict get $reply prekey] == 0}
+check "Alice reads it" {[dict get [session decrypt_key $a $alice [dict get $reply bytes] 0] key_material] eq [utf8 reply]}
+set next [session encrypt_key $a $alice [utf8 "no longer a pre-key message"]]
+check "answered, Alice sends plain messages" {[dict get $next prekey] == 0}
+
+# Everything put away, freed, and taken out again.
+set saved [list [store to_bytes $alice] [store to_bytes $bob] [session to_bytes $a] [session to_bytes $b_]]
+foreach h [list $a $b_] { session free $h }
+foreach h [list $alice $bob] { store free $h }
+check "freed sessions are gone" {[errname {session to_bytes $a}] eq "BAD_HANDLE"}
+lassign $saved sa sb sessa sessb
+set alice [store from_bytes $sa]
+set bob [store from_bytes $sb]
+set a [session from_bytes $sessa]
+set b_ [session from_bytes $sessb]
+check "restored: the same bytes" {[list [store to_bytes $alice] [store to_bytes $bob] [session to_bytes $a] [session to_bytes $b_]] eq $saved}
+check "a record that is not a session is ENCODING" {[errname {session from_bytes \xff}] eq "ENCODING"}
+check "the restored Bob reads what Alice sent before" {[dict get [session decrypt_key $b_ $bob [dict get $next bytes] 0] key_material] eq [utf8 "no longer a pre-key message"]}
+
+# 53 unanswered messages make a heartbeat due, counted from Bob's last
+# wrap: one now, as Bob has unwrapped `next` since his reply.
+session decrypt_key $a $alice [dict get [session encrypt_key $b_ $bob [utf8 noted]] bytes] 0
+set due {}
+for {set i 0} {$i < 53} {incr i} {
+    lappend due [session wants_heartbeat $b_]
+    session decrypt_key $b_ $bob [dict get [session encrypt_key $a $alice [utf8 ping]] bytes] 0
+}
+check "no heartbeat for 52 and before" {[lsort -unique $due] eq {0}}
+check "a heartbeat due after 53" {[session wants_heartbeat $b_] == 1}
+set heartbeat [session encrypt_key $b_ $bob {}]
+check "a heartbeat wraps nothing" {[dict get [session decrypt_key $a $alice [dict get $heartbeat bytes] 0] key_material] eq {}}
+check "and is no longer due" {[session wants_heartbeat $b_] == 0}
+
+# Alice starts over from Bob's bundle: a new base key on the session Bob has.
+set fresh [lindex [dict get [store bundle $bob] prekeys] 0]
+set a2 [session initiate $alice -identity $ikb -signed_prekey [dict get [store bundle $bob] signed_prekey] -prekey $fresh]
+set restart [session encrypt_key $a2 $alice [utf8 again]]
+set got [session decrypt_key $b_ $bob [dict get $restart bytes] 1]
+check "a restart is unwrapped on the old session and takes its pre-key" {[dict get $got key_material] eq [utf8 again] && [dict get $got used_prekey] == [dict get $fresh id]}
+check "and the session talks on" {[dict get [session decrypt_key $a2 $alice [dict get [session encrypt_key $b_ $bob [utf8 ok]] bytes] 0] key_material] eq [utf8 ok]}
+
+# =============================================================================
+puts "-- payloads"
+set empty [payload seal {}]
+check "an empty text seals to an empty ciphertext" {[dict get $empty ciphertext] eq {} && [payload open [dict get $empty key_material] [dict get $empty iv] {}] eq {}}
+set big [string repeat [utf8 "Kunst der Fuge "] 10000]
+set s [payload seal $big]
+check "150 kB round trip" {[payload open [dict get $s key_material] [dict get $s iv] [dict get $s ciphertext]] eq $big}
+check "two seals, two keys and ivs" {[dict get $s key_material] ne [dict get [payload seal $big] key_material]}
+check "material of 31 bytes is ENCODING" {[errname {payload open [string range [dict get $s key_material] 1 end] [dict get $s iv] [dict get $s ciphertext]}] eq "ENCODING"}
+check "an iv of 11 is ENCODING" {[errname {payload open [dict get $s key_material] [string range [dict get $s iv] 1 end] [dict get $s ciphertext]}] eq "ENCODING"}
+check "a tag changed is CRYPTO" {[errname {payload open [flip [dict get $s key_material]] [dict get $s iv] [dict get $s ciphertext]}] eq "CRYPTO"}
+check "a ciphertext changed is CRYPTO" {[errname {payload open [dict get $s key_material] [dict get $s iv] [flip [dict get $s ciphertext]]}] eq "CRYPTO"}
+# Clients before 2018: the 16-byte key alone, the tag at the ciphertext's end.
+check "the pre-2018 form opens" {[payload open [string range [dict get $s key_material] 0 15] [dict get $s iv] [dict get $s ciphertext][string range [dict get $s key_material] 16 end]] eq $big}
+
+# =============================================================================
+puts "-- interpreters"
+set child [interp create]
+$child eval [list lappend auto_path $extdir]
+$child eval {package require tackyomemo}
+check "a handle is the interpreter's own" {[$child eval [list catch [list tacky::ratchet store identity $alice]]] == 1 && [lindex [$child eval {set ::errorCode}] 3] eq "BAD_HANDLE"}
+$child eval {
+    set s [tacky::ratchet store new]
+    set p [tacky::ratchet store bundle $s]
+    set x [tacky::ratchet session initiate $s -identity [dict get $p identity] -signed_prekey [dict get $p signed_prekey]]
+}
+interp delete $child
+check "an interpreter deleted with live handles frees them and leaves ours" {[store identity $alice] eq $ika}
+
+foreach h [list $a $b_ $a2] { session free $h }
+foreach h [list $alice $bob $rotating] { store free $h }
+
+puts ""
+if {$fails} { puts "$fails FAILED"; exit 1 }
+puts "all ok"

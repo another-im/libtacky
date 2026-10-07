@@ -40,10 +40,9 @@
 # WHAT IS HERE: the same set libtacky.a merges on the desktop, cross-built.
 #
 #   LibreSSL          libssl.a libcrypto.a libtls.a       cmake, MinGW toolchain file
-#   libomemo-c        libomemo-c.a                        cmake
-#   tacky-omemo     libtacky-omemo.a
-#                     libprotobuf-c-runtime.a             cmake
 #   Rust FFI          libtacky_core.a                     cargo --target x86_64-pc-windows-gnu
+#   tacky-crypto      libtacky_crypto.a                   cargo --target x86_64-pc-windows-gnu
+#   OMEMO ratchet     libtacky_ratchet.a                  the same, its own workspace (with tacky-crypto)
 #
 # WHAT IS NOT HERE: the archive itself. libtacky's `win-lib` (since
 # 2026-09-22; see docs/DEPLOY.md) takes every path below the way `android-lib`
@@ -57,9 +56,8 @@
 # `net` feature, since tacky-xmpp's runner got a Windows wakeup and wait,
 # src/wakeup.rs); see "The Rust FFI archive" below for what is checked. The
 # store is not in it: since 2026-09-29 (LOCALSTORE.md) it is the sqlite3 Tcl
-# package, SQLCipher over the LibreSSL above, which the Makefile's win-lib
-# compiles from the shared amalgamation and the archive links LibreSSL's
-# crypto for, as it did for the storage crate -- see SQLCIPHER_BUILD below.
+# package, SQLCipher over tacky-crypto, which the Makefile's win-lib
+# compiles from the shared amalgamation -- see SQLCIPHER_BUILD below.
 
 WIN_TRIPLE  ?= x86_64-w64-mingw32
 RUST_TRIPLE ?= x86_64-pc-windows-gnu
@@ -115,9 +113,8 @@ W_CMAKE := -DCMAKE_TOOLCHAIN_FILE=$(W_TOOLCHAIN) \
 # what the tree tests.
 # The floor is under libtacky since 2026-09-24 (ROBOTS.md §10.103): the
 # C library, the Tcl extensions and the Cargo workspace are its submodules.
-OMEMO_DIR    := $(TACKY_DIR)/native/tacky-omemo
-LIBOMEMO_DIR := $(OMEMO_DIR)/third_party/libomemo-c
 CARGO_MANIFEST := $(TACKY_DIR)/Cargo.toml
+RATCHET_DIR    := $(TACKY_DIR)/native/tacky-ratchet
 
 LIBRESSL_VER    ?= 4.3.2
 LIBRESSL_SHA256 ?= edf01aee24c65d69e6a9efcb9d44bcda682ff9d4f3bbbd95e794e1dfa90847b5
@@ -128,9 +125,8 @@ LIBRESSL_SRC := $(W_OUT)/libressl-$(LIBRESSL_VER)
 
 # SQLCipher, the source of the sqlite3 Tcl package (deps.mk: SQLCIPHER_VER,
 # `sqlcipher-sources`; LOCALSTORE.md §2). Not built here: the Makefile's
-# win-lib compiles the amalgamation, its tclsqlite.c and the tree's LibreSSL
-# provider with MinGW against $(W_PREFIX)'s headers (libsqlite3tcl.a in its
-# cross tree). The amalgamation itself is generated C, platform-neutral, so
+# win-lib compiles the amalgamation, its tclsqlite.c and the tree's
+# tacky-crypto provider with MinGW (libsqlite3tcl.a in its cross tree). The amalgamation itself is generated C, platform-neutral, so
 # the cross build shares the one deps.mk generates at its default location
 # -- the way the LibreSSL tarball above is shared -- rather than unpacking
 # and configuring a second SQLCipher tree; the sub-make generates it there
@@ -142,9 +138,6 @@ SQLCIPHER_BUILD ?= $(abspath $(TACKY_DIR)/_build/sqlcipher)
 W_SSL      := $(W_PREFIX)/lib/libssl.a
 W_CRYPTO   := $(W_PREFIX)/lib/libcrypto.a
 W_TLS      := $(W_PREFIX)/lib/libtls.a
-W_LIBOMEMO := $(W_OUT)/libomemo-c/src/libomemo-c.a
-W_OMEMO    := $(W_OUT)/omemo/libtacky-omemo.a
-W_PROTOBUF := $(W_OUT)/omemo/libprotobuf-c-runtime.a
 
 # The Rust staticlib. Its own target dir, so the native and cross builds never
 # share one lock or one set of build-script outputs; its own CARGO_HOME under
@@ -154,12 +147,17 @@ W_CARGO_TARGET_DIR ?= $(W_OUT)/target
 W_CARGO_HOME       ?= $(W_OUT)/.cargo
 W_RUST_PROFILE     ?= release
 W_RUST_FFI := $(W_CARGO_TARGET_DIR)/$(RUST_TRIPLE)/$(W_RUST_PROFILE)/libtacky_core.a
+# tacky-crypto, always release (deps.mk says why).
+W_TACKY_CRYPTO := $(W_CARGO_TARGET_DIR)/$(RUST_TRIPLE)/release/libtacky_crypto.a
+# The OMEMO ratchet (with tacky-crypto), a workspace of its own: its own
+# target dir too, always release.
+W_RATCHET_TARGET_DIR ?= $(W_OUT)/target-ratchet
+W_RATCHET := $(W_RATCHET_TARGET_DIR)/$(RUST_TRIPLE)/release/libtacky_ratchet.a
 
-WINDOWS_ARCHIVES := $(W_SSL) $(W_CRYPTO) $(W_TLS) $(W_LIBOMEMO) $(W_OMEMO) \
-                    $(W_PROTOBUF) $(W_RUST_FFI)
+WINDOWS_ARCHIVES := $(W_SSL) $(W_CRYPTO) $(W_TLS) $(W_RUST_FFI) $(W_TACKY_CRYPTO) $(W_RATCHET)
 
 .PHONY: help windows-deps verify-windows clean-windows check-mingw \
-        libressl-win omemo-win rust-ffi-win libtacky-win
+        libressl-win rust-ffi-win ratchet-win libtacky-win
 .DEFAULT_GOAL := help
 # A recipe that fails halfway must not leave its target behind as if it had
 # not.
@@ -168,10 +166,10 @@ WINDOWS_ARCHIVES := $(W_SSL) $(W_CRYPTO) $(W_TLS) $(W_LIBOMEMO) $(W_OMEMO) \
 help:
 	@echo "windows.mk - the backend's dependencies cross-built for Windows x64 ($(WIN_TRIPLE))"
 	@echo
-	@echo "  windows-deps        LibreSSL, tacky-omemo and the Rust archive"
+	@echo "  windows-deps        LibreSSL and the Rust archives"
 	@echo "  verify-windows      list every archive with its size and object format"
-	@echo "  libressl-win        one component at a time: also omemo-win,"
-	@echo "  rust-ffi-win        rust-ffi-win"
+	@echo "  libressl-win        one component at a time: also rust-ffi-win,"
+	@echo "  ratchet-win         ratchet-win"
 	@echo "  libtacky-win        windows-deps, then libtacky's win-lib -> dist/libtacky-win.a"
 	@echo "  clean-windows       drop $(WIN_OUT)"
 	@echo
@@ -225,53 +223,6 @@ $(W_SSL) $(W_CRYPTO) $(W_TLS) &: $(LIBRESSL_TAR) $(wildcard $(TACKY_DIR)/patches
 	    -DBUILD_SHARED_LIBS=OFF \
 	    -DLIBRESSL_APPS=OFF -DLIBRESSL_TESTS=OFF
 	$(NINJA) -C $(W_OUT)/libressl-build -j $(JOBS) install
-
-# What every cmake that finds OpenSSL is told: FindOpenSSL's own cache
-# variables, set outright, as build.mk's LIBRESSL_CMAKE_FLAGS do.
-W_SSL_CMAKE := -DOPENSSL_ROOT_DIR=$(W_PREFIX) -DOPENSSL_USE_STATIC_LIBS=TRUE \
-               -DOPENSSL_INCLUDE_DIR=$(W_PREFIX)/include \
-               -DOPENSSL_CRYPTO_LIBRARY=$(W_CRYPTO) -DOPENSSL_SSL_LIBRARY=$(W_SSL)
-
-# ---------------------------------------------------------------------------
-# libomemo-c (the ratchet) and tacky-omemo over it, both against the LibreSSL
-# above. tacky-omemo's cmake builds the protobuf-c runtime alongside.
-#
-# libomemo-c's signal_protocol.c includes "Windows.h" under _WIN32, the MSVC
-# spelling; MinGW's header is windows.h and this is a case-sensitive
-# filesystem. A one-line shim header in the build tree, first on the include
-# path, forwards it -- the file is upstream's and not ours to edit.
-W_SHIM := $(W_OUT)/shim
-
-$(W_SHIM)/Windows.h:
-	mkdir -p $(@D)
-	echo '#include <windows.h>' > $@
-
-omemo-win: $(W_OMEMO)
-
-$(W_LIBOMEMO): $(W_CRYPTO) $(W_SHIM)/Windows.h
-	@test -d $(LIBOMEMO_DIR) || { \
-	  echo "error: $(LIBOMEMO_DIR) is missing; init libtacky's submodules recursively"; exit 1; }
-	$(CMAKE) -S $(LIBOMEMO_DIR) -B $(W_OUT)/libomemo-c -G Ninja $(W_CMAKE) \
-	    -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-	    -DCMAKE_C_FLAGS="-I$(W_SHIM) -I$(abspath $(OMEMO_DIR)/third_party/protobuf-c-runtime)" \
-	    $(W_SSL_CMAKE)
-	$(NINJA) -C $(W_OUT)/libomemo-c -j $(JOBS)
-
-# The two library targets by name, not `all`: tacky-omemo's CMakeLists also
-# builds its test executables unconditionally, and those link libcrypto.a
-# without the -lbcrypt its getentropy needs on Windows -- and could not be run
-# here if they did link. The archives are all the merge wants.
-# The library's own sources are prerequisites too: without them a change
-# in tacky-omemo never rebuilt this archive, and the 0.13.0-alpha1 Windows
-# link failed on a binding compiled against newer headers than the library
-# it was merged with (docs/ROBOTS.md §10.113).
-$(W_OMEMO) $(W_PROTOBUF) &: $(W_LIBOMEMO) $(W_CRYPTO) $(OMEMO_DIR)/CMakeLists.txt \
-    $(wildcard $(OMEMO_DIR)/src/*.c $(OMEMO_DIR)/src/*.h) $(OMEMO_DIR)/include/tacky_omemo.h
-	$(CMAKE) -S $(OMEMO_DIR) -B $(W_OUT)/omemo -G Ninja $(W_CMAKE) \
-	    -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-	    $(W_SSL_CMAKE) \
-	    -DLIBOMEMO_C_ARCHIVE=$(W_LIBOMEMO)
-	$(NINJA) -C $(W_OUT)/omemo -j $(JOBS) tacky-omemo protobuf-c-runtime
 
 # ---------------------------------------------------------------------------
 # The Rust FFI archive: tacky-core, the C ABI over the keyring and the session
@@ -344,6 +295,25 @@ $(W_RUST_FFI): $(W_RUST_SRCS) | check-mingw
 	  echo "  net feature) is missing from the archive. W_RUST_FEATURES=$(W_RUST_FEATURES)"; \
 	  exit 1; }
 
+# tacky-crypto: a workspace of its own (native/tacky-crypto/Cargo.toml), so
+# its manifest is named; pure Rust, so the linker is all it needs.
+W_TACKY_CRYPTO_DIR := $(TACKY_DIR)/native/tacky-crypto
+$(W_TACKY_CRYPTO): $(wildcard $(W_TACKY_CRYPTO_DIR)/src/*.rs) $(W_TACKY_CRYPTO_DIR)/Cargo.toml $(W_TACKY_CRYPTO_DIR)/Cargo.lock | check-mingw
+	$(check-rust-target)
+	mkdir -p $(W_CARGO_HOME)
+	env $(W_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) --manifest-path $(W_TACKY_CRYPTO_DIR)/Cargo.toml \
+	    --release --lib --target $(RUST_TRIPLE)
+
+# The OMEMO ratchet: tacky-ratchet with tacky-crypto by path, pure Rust.
+ratchet-win: $(W_RATCHET)
+
+$(W_RATCHET): $(shell find $(RATCHET_DIR)/src $(TACKY_DIR)/native/tacky-crypto/src -name '*.rs' 2>/dev/null) \
+              $(RATCHET_DIR)/Cargo.toml $(RATCHET_DIR)/Cargo.lock $(TACKY_DIR)/native/tacky-crypto/Cargo.toml | check-mingw
+	$(check-rust-target)
+	mkdir -p $(W_CARGO_HOME)
+	env $(W_CARGO_ENV) CARGO_TARGET_DIR=$(W_RATCHET_TARGET_DIR) $(CARGO) build $(CARGO_LOCKED) \
+	    --manifest-path $(RATCHET_DIR)/Cargo.toml --release --target $(RUST_TRIPLE) --lib
+
 # ---------------------------------------------------------------------------
 # The archive itself: libtacky's win-lib, handed everything above under
 # the names below -- one place for the paths, so docker/in-image-windows.sh
@@ -379,9 +349,8 @@ libtacky-win: windows-deps
 	    WIN_DEPS_DIR=$(WIN_DEPS_DIR) \
 	    WIN_PREFIX=$(W_PREFIX) \
 	    WIN_RUST_FFI=$(W_RUST_FFI) \
-	    WIN_OMEMO_A=$(W_OMEMO) \
-	    WIN_LIBOMEMO_A=$(W_LIBOMEMO) \
-	    WIN_PROTOBUF_A=$(W_PROTOBUF) \
+	    WIN_CRYPTO_A=$(W_TACKY_CRYPTO) \
+	    WIN_RATCHET_A=$(W_RATCHET) \
 	    SQLCIPHER_BUILD=$(SQLCIPHER_BUILD) \
 	    TCLSH9=$(WIN_TCLSH)
 

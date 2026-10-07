@@ -1,0 +1,64 @@
+# tacky-crypto
+
+The cryptographic primitives libtacky's C parts took from a libcrypto, as
+one Rust crate over the RustCrypto family, with a C ABI. It exists so that
+LibreSSL can leave the tree: three C consumers call it instead, each through
+the same handful of functions it called in libcrypto.
+
+| consumer | before | what it needs |
+|---|---|---|
+| tacky-omemo's provider for libomemo-c (`native/tacky-omemo/src/crypto.c`), deleted 2026-10-07 with tacky-omemo | LibreSSL EVP, HMAC_CTX, BN | random bytes; streaming HMAC-SHA256 and SHA-512; AES-CBC with PKCS#7 and AES-CTR without, keys of 16, 24 and 32 bytes; the Ed25519 to X25519 public-key conversion |
+| the `tclcrypto` package (`ext/tackycrypto/tackycrypto.c`), moved 2026-10-07 | LibreSSL EVP | X25519 key pairs and agreement; HKDF-SHA256; AES-256-GCM; SHA-2 and SHA-3 digests (XEP-0300's names); HMAC and PBKDF2 for SCRAM |
+| SQLCipher's provider (`ext/sqlite3/sqlcipher_tacky.c`), moved 2026-10-07 | LibreSSL EVP, PKCS5_PBKDF2_HMAC | HMAC and PBKDF2 over SHA-1, SHA-256 and SHA-512; AES-256-CBC without padding over whole pages |
+
+The ratchet itself, the Curve25519 arithmetic it runs on and XEdDSA moved
+out of libomemo-c into `native/tacky-ratchet`, which stands on this crate;
+the provider row above is history, kept for the vectors `tests/consumers.rs`
+still reproduces.
+
+## Layout
+
+| file | what |
+|---|---|
+| `src/lib.rs` | `Error` (three variants: `Random`, `Length`, `Invalid`) and `ct_eq` |
+| `src/random.rs` | `fill`: the operating system's generator |
+| `src/hash.rs` | `Hash`, one-shot and streaming `Digest` and `Hmac`, `hkdf_sha256`, `pbkdf2` |
+| `src/aes.rs` | `Mode` (CBC with PKCS#7, CBC without padding, CTR), `encrypt`, `decrypt`, `gcm_seal`, `gcm_open` |
+| `src/curve.rs` | `x25519_public`, `x25519`, `ed25519_to_x25519` |
+| `src/ffi.rs`, `include/tacky_crypto.h` | the same face for C: `tacky_crypto_*`, status codes, every result into a caller's buffer |
+| `tests/ffi.rs` | the C ABI called as C would, every code provoked, the header compiled with `-Werror` |
+| `tests/consumers.rs` | the three consumers' constructions rebuilt from the primitives |
+
+Nothing here implements a primitive: `aes`, `aes-gcm`, `cbc`, `ctr`, `hmac`,
+`sha1`, `sha2`, `sha3`, `hkdf`, `pbkdf2`, `x25519-dalek`, `curve25519-dalek` and
+`getrandom` do, all pure Rust, constant-time where it matters, with hardware
+AES where the target has it.
+
+## Building and testing
+
+Its own workspace root, deliberately: libtacky's `Cargo.toml` is a workspace
+of the three backend crates. `deps.mk` names this manifest (`TACKY_CRYPTO_WS`):
+`make tacky-crypto` builds `libtacky_crypto.a` in release, and `test-rust`
+runs the suite below. Alone, in the build image:
+
+```sh
+docker/run.sh bash -c 'cd /src/native/tacky-crypto && \
+    CARGO_HOME=/src/_build/linux/.cargo CARGO_TARGET_DIR=/src/_build/linux/target-crypto \
+    cargo test --offline'
+```
+
+Every known-answer vector is cited where it is used: FIPS 180-4, RFC 6234
+and NIST's FIPS 202 examples for the digests, RFC 4231, RFC 2202 and NIST's
+HMAC-SHA3 examples for HMAC, RFC 5869 for HKDF, RFC 6070 and RFC 7914 for
+PBKDF2 (Python's hashlib the referee where no vector is published: PBKDF2
+over SHA-3), NIST SP 800-38A for CBC and CTR, McGrew and Viega's GCM test
+vectors, RFC 7748 and RFC 8032 for the curve. Coverage is measured the way
+`deps.mk`'s `coverage-rust` measures the workspace (`-C instrument-coverage`,
+`llvm-profdata-19`, `llvm-cov-19`) and is 100 % of lines in every file.
+
+## Not yet
+
+- LibreSSL is left to the media stack's libdatachannel (DTLS-SRTP); this
+  crate has no TLS to offer it.
+- `pbkdf2` and `encrypt` return fresh buffers; an in-place page cipher for
+  SQLCipher can come when its throughput is measured to matter.

@@ -43,7 +43,6 @@ run() {
     make -C /src \
         JOBS="$(nproc)" \
         CARGO_TARGET_DIR="$build/target" \
-        OMEMO_BUILD="$build/omemo" LIBOMEMO_BUILD="$build/libomemo-c" \
         ANOTHER_RTC_BUILD="$build/another-rtc" LIBRESSL_BUILD="$build/libressl" \
         BUILDDIR="$build/tacky" DEPSDIR="$build/deps" \
         WASM_CARGO="$ANOTHER_IM_WASM_CARGO" WASM_RUSTC="$ANOTHER_IM_WASM_RUSTC" \

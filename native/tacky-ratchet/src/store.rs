@@ -1,0 +1,354 @@
+//! A device's keys: the identity, the signed pre-key with its predecessor,
+//! the one-time pre-keys, and the bundle made of their public halves.
+//!
+//! The host persists what [`Store::to_bytes`] gives it after every change
+//! and never sees a secret otherwise; the bundle is what it publishes.
+
+use crate::protobuf::{self, Value, Writer};
+use crate::{Error, Key, KeyPair, Legacy, Signature, wire, xeddsa};
+
+/// How many one-time pre-keys a bundle offers, libsignal's and picomemo's
+/// count: [`Store::refill_prekeys`] tops the store up to it.
+pub const PREKEYS: usize = 100;
+
+/// A one-time pre-key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreKey {
+    /// Its id in the bundle, unique for the store's lifetime.
+    pub id: u32,
+    /// The pair.
+    pub pair: KeyPair,
+}
+
+/// The signed pre-key: a pre-key the identity vouches for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignedPreKey {
+    /// Its id, unique for the store's lifetime.
+    pub id: u32,
+    /// The pair.
+    pub pair: KeyPair,
+    /// XEdDSA over the encoded public key, by the identity.
+    pub signature: Signature,
+}
+
+/// The public half of a store: what a bundle carries (XEP-0384 §4.3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bundle {
+    /// The identity public key.
+    pub identity: Key,
+    /// The signed pre-key's id, public key and signature.
+    pub signed_prekey: (u32, Key, Signature),
+    /// Every one-time pre-key's id and public key.
+    pub prekeys: Vec<(u32, Key)>,
+}
+
+/// A device's keys.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Store {
+    identity: KeyPair,
+    signed: SignedPreKey,
+    /// The signed pre-key before the current one, kept through one rotation
+    /// so a pre-key message made against the old bundle still opens.
+    previous: Option<SignedPreKey>,
+    prekeys: Vec<PreKey>,
+    /// The next id a pre-key or signed pre-key takes; never reused. One
+    /// counter for both kinds, where libsignal and picomemo keep two: a
+    /// pre-key message names each in its own field, so the spaces could
+    /// overlap, but one counter is one field less to keep and an id in a
+    /// log then means one key. A new store's signed pre-key is 1 and its
+    /// pre-keys 2 to 101.
+    next_id: u32,
+}
+
+impl Store {
+    /// A new device: a fresh identity, a signed pre-key and [`PREKEYS`]
+    /// pre-keys.
+    pub fn generate() -> Result<Self, Error> {
+        let identity = KeyPair::generate()?;
+        let signed = SignedPreKey::generate(1, &identity)?;
+        let mut store = Store { identity, signed, previous: None, prekeys: Vec::with_capacity(PREKEYS), next_id: 2 };
+        store.refill_prekeys()?;
+        Ok(store)
+    }
+
+    /// The identity pair.
+    pub fn identity(&self) -> &KeyPair {
+        &self.identity
+    }
+
+    /// The bundle to publish.
+    pub fn bundle(&self) -> Bundle {
+        Bundle {
+            identity: self.identity.public,
+            signed_prekey: (self.signed.id, self.signed.pair.public, self.signed.signature),
+            prekeys: self.prekeys.iter().map(|prekey| (prekey.id, prekey.pair.public)).collect(),
+        }
+    }
+
+    /// Generate pre-keys until there are [`PREKEYS`]; how many were made.
+    pub fn refill_prekeys(&mut self) -> Result<usize, Error> {
+        let missing = PREKEYS.saturating_sub(self.prekeys.len());
+        for _ in 0..missing {
+            let pair = KeyPair::generate()?;
+            let id = self.take_id();
+            self.prekeys.push(PreKey { id, pair });
+        }
+        Ok(missing)
+    }
+
+    /// A new signed pre-key; the current one becomes the previous
+    /// and the one before that is forgotten.
+    pub fn rotate_signed_prekey(&mut self) -> Result<(), Error> {
+        let next = SignedPreKey::generate(self.take_id(), &self.identity)?;
+        self.previous = Some(std::mem::replace(&mut self.signed, next));
+        Ok(())
+    }
+
+    /// Remove and return the one-time pre-key `id`: a pre-key message used
+    /// it, and it is never used again. `None` when it is gone already.
+    pub fn take_prekey(&mut self, id: u32) -> Option<KeyPair> {
+        let index = self.prekeys.iter().position(|prekey| prekey.id == id)?;
+        Some(self.prekeys.remove(index).pair)
+    }
+
+    /// The signed pre-key `id`: the current one or the previous.
+    pub fn signed_prekey(&self, id: u32) -> Option<&KeyPair> {
+        std::iter::once(&self.signed).chain(&self.previous).find(|signed| signed.id == id).map(|signed| &signed.pair)
+    }
+
+    /// The fingerprint clients show and compare: the identity public key's
+    /// 32 bytes as 64 lowercase hex digits (Conversations' and Gajim's form
+    /// for OMEMO 0.3, without the 0x05 byte).
+    pub fn fingerprint(identity: &Key) -> String {
+        identity.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    /// The store as bytes for the host to keep: a protobuf of this
+    /// module's own field numbers, documented in the function.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        // Only secrets are kept, never the public halves: each public key
+        // is X25519 of its secret and is computed again on reading, so a
+        // record cannot hold a pair that does not belong together.
+        //
+        //   1  identity secret            bytes
+        //   2  signed pre-key             message: 1 id, 2 secret, 3 signature
+        //   3  previous signed pre-key    the same message, absent when none
+        //   4  one-time pre-key, repeated message: 1 id, 2 secret
+        //   5  next id                    uint32
+        let mut store = Writer::new();
+        store.bytes(1, &self.identity.secret).bytes(2, &self.signed.to_bytes());
+        if let Some(previous) = &self.previous {
+            store.bytes(3, &previous.to_bytes());
+        }
+        for prekey in &self.prekeys {
+            let mut message = Writer::new();
+            message.uint(1, prekey.id.into()).bytes(2, &prekey.pair.secret);
+            store.bytes(4, &message.finish());
+        }
+        store.uint(5, self.next_id.into());
+        store.finish()
+    }
+
+    /// The inverse of [`Store::to_bytes`]; anything else is
+    /// [`Error::Encoding`].
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let fields = protobuf::fields(bytes)?;
+        let prekeys = fields
+            .iter()
+            .filter(|(number, _)| *number == 4)
+            .map(|(_, value)| match value {
+                Value::Bytes(message) => {
+                    let fields = protobuf::fields(message)?;
+                    Ok(PreKey { id: id(protobuf::uint(&fields, 1)?)?, pair: KeyPair::from_secret(array(protobuf::bytes(&fields, 2)?)?) })
+                }
+                Value::Varint(_) => Err(Error::Encoding),
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Store {
+            identity: KeyPair::from_secret(array(protobuf::bytes(&fields, 1)?)?),
+            signed: SignedPreKey::from_bytes(protobuf::bytes(&fields, 2)?.ok_or(Error::Encoding)?)?,
+            previous: protobuf::bytes(&fields, 3)?.map(SignedPreKey::from_bytes).transpose()?,
+            prekeys,
+            next_id: id(protobuf::uint(&fields, 5)?)?,
+        })
+    }
+
+    /// The next id, counted on. After 2^32 - 1 keys the counter wraps
+    /// past 0, which no key may have; no device lives that long.
+    fn take_id(&mut self) -> u32 {
+        let id = self.next_id;
+        self.next_id = id.wrapping_add(1).max(1);
+        id
+    }
+}
+
+impl SignedPreKey {
+    /// A fresh signed pre-key `id`, signed by `identity` over its public
+    /// key as the wire encodes it, the 0x05 byte included, which is what
+    /// libsignal and every OMEMO 0.3 client sign and verify.
+    fn generate(id: u32, identity: &KeyPair) -> Result<Self, Error> {
+        let pair = KeyPair::generate()?;
+        let mut random = [0; 64];
+        tacky_crypto::random::fill(&mut random).or(Err(Error::Random))?;
+        let signature = xeddsa::sign(&identity.secret, &wire::encode_key::<Legacy>(&pair.public), &random);
+        Ok(SignedPreKey { id, pair, signature })
+    }
+
+    /// The nested message of fields 2 and 3 of [`Store::to_bytes`].
+    fn to_bytes(&self) -> Vec<u8> {
+        let mut message = Writer::new();
+        message.uint(1, self.id.into()).bytes(2, &self.pair.secret).bytes(3, &self.signature);
+        message.finish()
+    }
+
+    fn from_bytes(message: &[u8]) -> Result<Self, Error> {
+        let fields = protobuf::fields(message)?;
+        Ok(SignedPreKey {
+            id: id(protobuf::uint(&fields, 1)?)?,
+            pair: KeyPair::from_secret(array(protobuf::bytes(&fields, 2)?)?),
+            signature: array(protobuf::bytes(&fields, 3)?)?,
+        })
+    }
+}
+
+/// A key or signature field: present and of exactly its length.
+fn array<const N: usize>(field: Option<&[u8]>) -> Result<[u8; N], Error> {
+    field.ok_or(Error::Encoding)?.try_into().or(Err(Error::Encoding))
+}
+
+/// An id field: present and within 32 bits.
+fn id(field: Option<u64>) -> Result<u32, Error> {
+    field.ok_or(Error::Encoding)?.try_into().or(Err(Error::Encoding))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+
+    /// Every id the bundle names, the signed pre-key's included.
+    fn ids(store: &Store) -> Vec<u32> {
+        let bundle = store.bundle();
+        bundle.prekeys.iter().map(|(id, _)| *id).chain([bundle.signed_prekey.0]).collect()
+    }
+
+    #[test]
+    fn round_trip() {
+        let mut store = Store::generate().unwrap();
+        assert_eq!(Store::from_bytes(&store.to_bytes()).unwrap(), store);
+        // Once more with a previous signed pre-key and a pre-key gone.
+        store.rotate_signed_prekey().unwrap();
+        store.take_prekey(50).unwrap();
+        assert_eq!(Store::from_bytes(&store.to_bytes()).unwrap(), store);
+    }
+
+    #[test]
+    fn bundle_is_signed() {
+        let store = Store::generate().unwrap();
+        let bundle = store.bundle();
+        assert_eq!(bundle.identity, store.identity().public);
+        assert_eq!(bundle.prekeys.len(), PREKEYS);
+        let (id, public, signature) = bundle.signed_prekey;
+        assert_eq!(id, 1);
+        assert_eq!(bundle.prekeys.first().unwrap().0, 2);
+        assert_eq!(bundle.prekeys.last().unwrap().0, 101);
+        xeddsa::verify(&bundle.identity, &wire::encode_key::<Legacy>(&public), &signature).unwrap();
+        // Over the bare 32 bytes it does not: the 0x05 byte is signed too.
+        assert_eq!(xeddsa::verify(&bundle.identity, &public, &signature), Err(Error::Crypto));
+    }
+
+    #[test]
+    fn refill_never_repeats_an_id() {
+        let mut store = Store::generate().unwrap();
+        assert_eq!(store.refill_prekeys().unwrap(), 0);
+        let mut seen: HashSet<u32> = ids(&store).into_iter().collect();
+        for id in 20..30 {
+            store.take_prekey(id).unwrap();
+        }
+        assert_eq!(store.refill_prekeys().unwrap(), 10);
+        assert_eq!(store.bundle().prekeys.len(), PREKEYS);
+        let fresh: Vec<u32> = ids(&store).into_iter().filter(|id| !(20..30).contains(id)).filter(|id| !seen.contains(id)).collect();
+        assert_eq!(fresh.len(), 10);
+        seen.extend(fresh);
+        store.rotate_signed_prekey().unwrap();
+        assert!(!seen.contains(&store.signed.id));
+    }
+
+    #[test]
+    fn rotation_keeps_one_previous() {
+        let mut store = Store::generate().unwrap();
+        let mut signed = vec![store.signed.clone()];
+        for _ in 0..3 {
+            store.rotate_signed_prekey().unwrap();
+            signed.push(store.signed.clone());
+        }
+        let [first, second, previous, current] = &signed[..] else { unreachable!() };
+        assert_eq!(store.signed_prekey(current.id), Some(&current.pair));
+        assert_eq!(store.signed_prekey(previous.id), Some(&previous.pair));
+        assert_eq!(store.signed_prekey(second.id), None);
+        assert_eq!(store.signed_prekey(first.id), None);
+        assert_eq!(store.signed_prekey(9999), None);
+        let (_, public, signature) = store.bundle().signed_prekey;
+        assert_eq!(public, current.pair.public);
+        xeddsa::verify(&store.identity().public, &wire::encode_key::<Legacy>(&public), &signature).unwrap();
+    }
+
+    #[test]
+    fn prekey_taken_once() {
+        let mut store = Store::generate().unwrap();
+        let public = store.bundle().prekeys[0].1;
+        assert_eq!(store.take_prekey(2).unwrap().public, public);
+        assert_eq!(store.take_prekey(2), None);
+        assert_eq!(store.bundle().prekeys.len(), PREKEYS - 1);
+    }
+
+    #[test]
+    fn fingerprint() {
+        let key: Key = std::array::from_fn(|i| (i * 8) as u8);
+        assert_eq!(Store::fingerprint(&key), "0008101820283038404850586068707880889098a0a8b0b8c0c8d0d8e0e8f0f8");
+    }
+
+    #[test]
+    fn debug_hides_secrets() {
+        let store = Store::generate().unwrap();
+        let debug = format!("{store:?}");
+        assert!(debug.contains(&format!("{:?}", store.identity.public)));
+        assert!(!debug.contains(&format!("{:?}", store.identity.secret)));
+        assert!(!debug.contains(&format!("{:?}", store.signed.pair.secret)));
+        assert!(!debug.contains(&format!("{:?}", store.prekeys[0].pair.secret)));
+    }
+
+    #[test]
+    fn refusals() {
+        let store = Store::generate().unwrap();
+        let signed = store.signed.to_bytes();
+        let identity = &store.identity.secret;
+        assert_eq!(Store::from_bytes(&[]), Err(Error::Encoding));
+        assert_eq!(Store::from_bytes(&[0xff; 8]), Err(Error::Encoding));
+        // Each record is whole but for one flaw.
+        let record = |build: &dyn Fn(&mut Writer)| {
+            let mut writer = Writer::new();
+            build(&mut writer);
+            Store::from_bytes(&writer.finish())
+        };
+        assert_eq!(record(&|w| _ = w.bytes(1, identity).bytes(2, &signed).uint(5, 200)).unwrap().signed, store.signed);
+        assert_eq!(record(&|w| _ = w.bytes(1, identity).uint(5, 200)), Err(Error::Encoding));
+        assert_eq!(record(&|w| _ = w.bytes(2, &signed).uint(5, 200)), Err(Error::Encoding));
+        assert_eq!(record(&|w| _ = w.bytes(1, &identity[..31]).bytes(2, &signed).uint(5, 200)), Err(Error::Encoding));
+        assert_eq!(record(&|w| _ = w.bytes(1, identity).bytes(2, &signed[..signed.len() - 1]).uint(5, 200)), Err(Error::Encoding));
+        assert_eq!(record(&|w| _ = w.bytes(1, identity).bytes(2, &signed)), Err(Error::Encoding));
+        assert_eq!(record(&|w| _ = w.bytes(1, identity).bytes(2, &signed).uint(5, 1 << 32)), Err(Error::Encoding));
+        assert_eq!(record(&|w| _ = w.bytes(1, identity).bytes(2, &signed).uint(4, 7).uint(5, 200)), Err(Error::Encoding));
+        assert_eq!(record(&|w| _ = w.bytes(1, identity).bytes(2, &signed).bytes(4, &[0xff]).uint(5, 200)), Err(Error::Encoding));
+        assert_eq!(record(&|w| _ = w.bytes(1, identity).bytes(2, &signed).bytes(4, &[]).uint(5, 200)), Err(Error::Encoding));
+    }
+
+    #[test]
+    fn ids_wrap_past_zero() {
+        let mut store = Store::generate().unwrap();
+        store.next_id = u32::MAX;
+        assert_eq!(store.take_id(), u32::MAX);
+        assert_eq!(store.take_id(), 1);
+    }
+}

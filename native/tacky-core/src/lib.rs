@@ -7,7 +7,7 @@
 //! | `xmpp` (`net` or `browser`) | [`XmppBackend`]: tacky-xmpp's session driver, one per account, and the settings parser |
 //! | [`host`] | [`Core`]: accounts in a role, network facts forwarded, and the frame dispatcher (`call` / `poll`) for the module `core` |
 //! | [`tree`] | the JSON node tree a stanza crosses boundaries as |
-//! | [`ffi`] | the C ABI every host links: `tacky_core_*` over [`Core`], `tacky_keyring_*` over tacky-keyring, the XML boundary (`axs_*`), a sans-io TLS client (`tacky_tls_*`) for a host that owns its socket and runs its own HTTP over it; no crypto: OMEMO is tacky-omemo, the push envelope and hashcash the host's |
+//! | [`ffi`] | the C ABI every host links: `tacky_core_*` over [`Core`], `tacky_keyring_*` over tacky-keyring, the XML boundary (`axs_*`), a sans-io TLS client (`tacky_tls_*`) for a host that owns its socket and runs its own HTTP over it; no crypto: OMEMO is tacky-ratchet, the push envelope and hashcash the host's over tacky-crypto |
 //!
 //! The C ABI over [`Core`] -- `tacky_core_open`, `tacky_core_call`,
 //! `tacky_core_poll`, `tacky_core_durable`, `tacky_core_free`,

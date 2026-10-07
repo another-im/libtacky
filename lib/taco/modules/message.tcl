@@ -2483,10 +2483,11 @@ snit::type taco_message {
     # members-only, non-anonymous room, on unless switched off), else ''
     # (plaintext). The omemo module owns the per-chat toggle.
     # The chat with oneself (Saved messages, STORAGE.md 6.2) is no
-    # exception: tacky-omemo seals every message for the sending device
-    # too (its self key), so a device with no other still encrypts a note
-    # to itself, and a send that cannot be sealed fails -- never goes in
-    # clear on a guess (the user's rule, 2026-09-25: an error and a retry).
+    # exception: the omemo module seals every message for the sending
+    # device too (its session with itself), so a device with no other
+    # still encrypts a note to itself, and a send that cannot be sealed
+    # fails -- never goes in clear on a guess (the user's rule,
+    # 2026-09-25: an error and a retry).
     method OutgoingEncMode {chatJid msgType} {
         if {$msgType in {chat groupchat} && [$client omemo IsEnabled $chatJid]} {
             return omemo

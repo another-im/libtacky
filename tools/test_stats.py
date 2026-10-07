@@ -224,7 +224,7 @@ class Components(unittest.TestCase):
         self.assertEqual((rows[STORE]['code'], rows[STORE]['tests']), (2, 2))
         self.assertEqual((rows['`native/tacky-xmpp`']['code'], rows['`native/tacky-xmpp`']['tests']), (1, 3))
         self.assertEqual((rows['`lib/taco`']['code'], rows['`lib/taco`']['tests']), (2, 3))
-        self.assertEqual(rows['`ext/tackycore`, `ext/tackykeyring`']['code'], 1)
+        self.assertEqual(rows['`ext/tackycore`, `ext/tackykeyring`, `ext/tackyomemo`']['code'], 1)
         self.assertEqual((rows['everything else']['code'], rows['everything else']['tests']), (1, 1))
 
     def test_the_architecture_totals_are_the_loc_totals_without_everything_else(self):

@@ -25,9 +25,6 @@ namespace eval ::tacky::wire {
         author {
             get
         }
-        autotrust {
-            enabled set_enabled
-        }
         avatar {
             cancel data disable inject invisible metadata publish refresh
             visible
@@ -137,11 +134,12 @@ namespace eval ::tacky::wire {
             get set
         }
         omemo {
-            accept_identity account_jid blind_trust chat_state device_id
-            device_label device_list forget_inactive is_enabled mode
+            accept_identity account_jid auto_trust blind_trust chat_state
+            device_id device_label device_list forget_inactive is_enabled mode
             own_devices own_fingerprint prepare_chat pull reset_sessions
-            room_status set_blind_trust set_device_label set_enabled set_mode
-            trust trust_list wipe_own_device wipe_own_devices
+            room_status set_auto_trust set_blind_trust set_device_label
+            set_enabled set_mode trust trust_list wipe_own_device
+            wipe_own_devices
         }
         otr {
             end fingerprint forget pull resources smp_abort smp_answer

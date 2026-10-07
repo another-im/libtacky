@@ -3,8 +3,8 @@
 # way out and opened on the way in, the badge event, and the fail-closed
 # paths. Real ratchets on both ends: juliet is a taco_client with the real
 # omemo module over a fake PEP server (tacky::omemoharness, as
-# test_omemo_client.tcl uses it), and romeo is a bare tackyomemo account -- the
-# library another client would run -- so what juliet seals, romeo opens with
+# test_omemo_client.tcl uses it), and romeo is an omemo_test_peer -- another
+# client's device on the same ratchet -- so what juliet seals, romeo opens with
 # his own keys and nothing of hers. The media is tacky::mockrtc, so the SDP
 # that reaches the backend can be read back.
 package require tcltest
@@ -50,9 +50,7 @@ set ::test::callsomemo::env [tacky_env -mock conn -capture-emit 1 \
         mockrtc::reset
         omemo_fake_server create srv
         calls_omemo_probe create probe -client c
-        set ::R [tacky::omemo::new $::test::callsomemo::ROMEO \
-                     $::test::callsomemo::RDEV 10 [clock seconds]]
-        tacky::omemo::pending_clear $::R
+        set ::R [omemo_peer $::test::callsomemo::ROMEO $::test::callsomemo::RDEV]
         # A description waiting for keys retries every step; in a test the
         # fetch it waits for is answered by `settle` within the same
         # millisecond, so the step is shortened rather than slept through.
@@ -60,7 +58,7 @@ set ::test::callsomemo::env [tacky_env -mock conn -capture-emit 1 \
         set ::taco_calls::KEY_WAIT_STEP_MS 1
     } -extra-cleanup {
         set ::taco_calls::KEY_WAIT_STEP_MS $::test::callsomemo::step
-        catch {tacky::omemo::close $::R}
+        catch {$::R destroy}
         unset -nocomplain ::R
         catch {probe destroy}
         catch {srv destroy}
@@ -89,38 +87,36 @@ proc ::test::callsomemo::settle {} {
 # Romeo publishes a device list and a bundle, like any client would.
 proc ::test::callsomemo::romeoOffers {} {
     variable ROMEO; variable RDEV
-    srv put $ROMEO [tacky::omemo::devices_node legacy] current \
+    srv put $ROMEO [::taco::omemo::devicesNode legacy] current \
         [::taco::omemo::deviceListToNode legacy [list $RDEV]]
-    srv put $ROMEO [tacky::omemo::bundles_node legacy $RDEV] current \
-        [::taco::omemo::bundleToNode [tacky::omemo::bundle $::R legacy]]
+    srv put $ROMEO [::taco::omemo::bundlesNode legacy $RDEV] current \
+        [::taco::omemo::bundleToNode [$::R bundle legacy]]
 }
 
 # Romeo learns juliet's keys from what she published.
 proc ::test::callsomemo::romeoLearnsJuliet {} {
     variable JBARE; variable ROMEO; variable RDEV
     set dev [c omemo device_id]
-    tacky::omemo::set_device_list $::R $JBARE legacy [list $dev]
-    tacky::omemo::set_device_list $::R $ROMEO legacy [list $RDEV]
-    set bundle [srv item $JBARE [tacky::omemo::bundles_node legacy $dev] current]
+    $::R set_device_list $JBARE legacy [list $dev]
+    $::R set_device_list $ROMEO legacy [list $RDEV]
+    set bundle [srv item $JBARE [::taco::omemo::bundlesNode legacy $dev] current]
     if {$bundle eq ""} { error "juliet published no legacy bundle" }
-    tacky::omemo::set_bundle $::R $JBARE $dev [::taco::omemo::bundleFromNode $bundle legacy]
+    $::R set_bundle $JBARE $dev [::taco::omemo::bundleFromNode $bundle legacy]
 }
 
 # Romeo seals a fingerprint for juliet: the <encrypted/> another client
 # would put inside its <fingerprint xmlns=NS>.
 proc ::test::callsomemo::romeoSeals {text} {
     variable JBARE
-    set r [tacky::omemo::encrypt $::R legacy [list $JBARE] [encoding convertto utf-8 $text]]
+    set r [$::R encrypt legacy [list $JBARE] [encoding convertto utf-8 $text]]
     if {[dict get $r status] ne "ok"} { error "romeo cannot encrypt: $r" }
-    tacky::omemo::pending_clear $::R
     return [::taco::omemo::encToNode [dict get $r enc]]
 }
 
 # Romeo opens what juliet sealed.
 proc ::test::callsomemo::romeoOpens {enc} {
     variable JBARE
-    set d [tacky::omemo::decrypt $::R $JBARE [::taco::omemo::encFromNode $enc]]
-    tacky::omemo::pending_clear $::R
+    set d [$::R decrypt $JBARE [::taco::omemo::encFromNode $enc]]
     if {[dict get $d status] ne "ok"} { return "refused: [dict get $d status]" }
     return [encoding convertfrom utf-8 [dict get $d plaintext]]
 }
@@ -392,7 +388,7 @@ test calls-omemo-accept-is-opened {romeo's sealed accept reaches the backend in 
         set ev [lindex [::test::callsomemo::eventsNamed <Encryption>] 0]
         list [regexp {a=fingerprint:sha-256 DD:EE:FF} [::test::callsomemo::remoteSdp]] \
              [dict get $ev -encryption] [dict get $ev -device] \
-             [expr {[dict get $ev -fingerprint] eq [tacky::omemo::fingerprint $::R]}] \
+             [expr {[dict get $ev -fingerprint] eq [$::R fingerprint]}] \
              [dict get $ev -trust] \
              [dict get [lindex [c.calls list] 0] encryption]
     } -result [list 1 omemo $::test::callsomemo::RDEV 1 undecided omemo]
@@ -407,16 +403,16 @@ test calls-omemo-accept-from-a-new-device-is-undecided {a device never seen befo
         # exactly how a first message from a new device arrives, so it
         # opens; blind trust before verification leaves it undecided, and
         # the badge says so.
-        set newcomer [tacky::omemo::new $::test::callsomemo::ROMEO 777 10 [clock seconds]]
+        set newcomer [omemo_peer $::test::callsomemo::ROMEO 777]
         set dev [c omemo device_id]
-        tacky::omemo::set_device_list $newcomer $::test::callsomemo::JBARE legacy [list $dev]
-        tacky::omemo::set_device_list $newcomer $::test::callsomemo::ROMEO legacy [list 777]
-        tacky::omemo::set_bundle $newcomer $::test::callsomemo::JBARE $dev \
+        $newcomer set_device_list $::test::callsomemo::JBARE legacy [list $dev]
+        $newcomer set_device_list $::test::callsomemo::ROMEO legacy [list 777]
+        $newcomer set_bundle $::test::callsomemo::JBARE $dev \
             [::taco::omemo::bundleFromNode \
-                [srv item $::test::callsomemo::JBARE [tacky::omemo::bundles_node legacy $dev]] legacy]
-        set r [tacky::omemo::encrypt $newcomer legacy [list $::test::callsomemo::JBARE] \
+                [srv item $::test::callsomemo::JBARE [::taco::omemo::bundlesNode legacy $dev]] legacy]
+        set r [$newcomer encrypt legacy [list $::test::callsomemo::JBARE] \
                    [encoding convertto utf-8 DD:EE:FF]]
-        tacky::omemo::close $newcomer
+        $newcomer destroy
         c conn feed [::test::callsomemo::session session-accept $sid \
             [list [::test::callsomemo::sealedFp \
                 [::taco::omemo::encToNode [dict get $r enc]] active]]]

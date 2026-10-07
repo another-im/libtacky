@@ -42,8 +42,6 @@ namespace eval ::iossurface {
     notify   audio      set_preferred_device
     notify   audio      set_volume
     request  author     get
-    request  autotrust  enabled
-    request  autotrust  set_enabled
     request  avatar     data
     request  avatar     disable
     request  avatar     publish
@@ -187,6 +185,7 @@ namespace eval ::iossurface {
     request  nick       get
     request  nick       publish
     request  nick       set
+    request  omemo      auto_trust
     request  omemo      blind_trust
     request  omemo      chat_state
     request  omemo      device_id
@@ -200,6 +199,7 @@ namespace eval ::iossurface {
     notify   omemo      pull
     request  omemo      reset_sessions
     request  omemo      room_status
+    request  omemo      set_auto_trust
     notify   omemo      set_blind_trust
     notify   omemo      set_device_label
     notify   omemo      set_enabled
