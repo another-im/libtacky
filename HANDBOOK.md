@@ -431,7 +431,7 @@ Internal, the modules' own plumbing rather than an API: `clear_fast_token`, `fas
 
 `ServerInfo`: What `account server_info` answers: the account's server as this session knows it. `connection`: The connection as negotiated; all empty while disconnected. `domain`: The account's domain. `features`: The server's disco#info features, sorted. `forms`: The XEP-0128 extended information of the server's disco#info, e.g. the XEP-0157 contact addresses (FORM_TYPE http://jabber.org/network/serverinfo). `http_upload`: XEP-0363 HTTP File Upload. `identities`: The server's disco#info identities, in its order. `our_caps`: What this client advertises (XEP-0115). `push`: XEP-0357 Push Notifications. `server_software`: The server's XEP-0092 answer; absent when it did not answer within 5 s, refused, or there is no connection. `xeps`: The checklist, in a fixed order.
 
-`ServerConnection`: The account's current connection, as the session negotiated it (tacky-xmpp). A field nobody could know is "", 0 or false, never invented: a browser's WebSocket hides its TLS, so tls_version and cipher are "" there. `bind2`: XEP-0386 Bind 2 was used. `channel_binding`: The channel binding authentication used: `tls-exporter`, `tls-server-end-point`, `tls-unique`, or "" for none. `cipher`: The negotiated cipher suite as rustls names it, e.g. `TLS13_AES_256_GCM_SHA384`; "" when unknown. `connected_since`: When this stream became ready; 0 while disconnected. `csi`: The server offered XEP-0352 Client State Indication on this stream. `direct_tls`: TLS from the first byte (XEP-0368 direct TLS, or wss://) rather than STARTTLS. `endpoint_source`: How the endpoint was found: `srv` (looked up: the domain's RFC 6120 / XEP-0368 SRV records, or the domain on 5222 when it has none), `host-meta` (XEP-0156, the WebSocket the domain names), `manual` (named in the account), "" when unknown. `fast`: XEP-0484 FAST: the server offered it, or a token was used. `host`: The host dialled: the SRV target, the manual host, or the WebSocket URL's host. `port`: The port dialled; 0 when unknown. `sasl2`: XEP-0388 SASL2 was used. `sasl_mechanism`: The SASL mechanism that authenticated the stream, e.g. `SCRAM-SHA-256-PLUS` or a FAST `HT-SHA-256-EXPR`. `sm`: XEP-0198 on this stream: `resumed` (a held session was resumed), `enabled`, or `off`. `tls_version`: `TLSv1.3`, `TLSv1.2`, or "". `transport`: `tcp` (RFC 6120: STARTTLS or direct TLS) or `websocket` (RFC 7395); "" while disconnected.
+`ServerConnection`: The account's current connection, as the session negotiated it (lib/taco/session over the stream core). A field nobody could know is "", 0 or false, never invented: a browser's WebSocket hides its TLS, so tls_version and cipher are "" there. `bind2`: XEP-0386 Bind 2 was used. `channel_binding`: The channel binding authentication used: `tls-exporter`, `tls-server-end-point`, `tls-unique`, or "" for none. `cipher`: The negotiated cipher suite as rustls names it, e.g. `TLS13_AES_256_GCM_SHA384`; "" when unknown. `connected_since`: When this stream became ready; 0 while disconnected. `csi`: The server offered XEP-0352 Client State Indication on this stream. `direct_tls`: TLS from the first byte (XEP-0368 direct TLS, or wss://) rather than STARTTLS. `endpoint_source`: How the endpoint was found: `srv` (looked up: the domain's RFC 6120 / XEP-0368 SRV records, or the domain on 5222 when it has none), `host-meta` (XEP-0156, the WebSocket the domain names), `manual` (named in the account), "" when unknown. `fast`: XEP-0484 FAST: the server offered it, or a token was used. `host`: The host dialled: the SRV target, the manual host, or the WebSocket URL's host. `port`: The port dialled; 0 when unknown. `sasl2`: XEP-0388 SASL2 was used. `sasl_mechanism`: The SASL mechanism that authenticated the stream, e.g. `SCRAM-SHA-256-PLUS` or a FAST `HT-SHA-256-EXPR`. `sm`: XEP-0198 on this stream: `resumed` (a held session was resumed), `enabled`, or `off`. `tls_version`: `TLSv1.3`, `TLSv1.2`, or "". `transport`: `tcp` (RFC 6120: STARTTLS or direct TLS) or `websocket` (RFC 7395); "" while disconnected.
 
 `ServerForm`: One XEP-0128 extended-information form of a disco#info. `fields`: Every other field: its var, and its values in order. `form_type`: Its FORM_TYPE.
 
@@ -2606,7 +2606,7 @@ outputs under `dist/`.
 
 What `make` produces, bottom up:
 
-- **the floor** (`make floor`): the three Rust crates (`make rust`),
+- **the floor** (`make floor`): the Rust crates (`make rust`),
   tacky-crypto's static library (`make tacky-crypto`), the one media backend
   `MEDIA_BACKEND` names (`make media`), and the shared Tcl 9 extensions a
   machine's own `tclsh9.0` can load, one directory each under `_build/ext/`
@@ -2701,9 +2701,11 @@ default) and `-debug-file` set it at start; `dist/tackyd-json` takes them as
 same from the host: `log set_level`, `log set_file` and `log set_enabled`,
 `log get_file`, and `log read` hands back the file's tail for a log screen.
 The native layers log through the same file at their own levels:
-`log set_native_level {source, level}` for `rust` (the session and the core),
-`libdatachannel`, `rtcma`, `rtcmv` and `webrtc`, or the matching
-`-<source>-debug-level` constructor options. `log write` puts a host's own
+`log set_native_level {source, level}` for `libdatachannel`, `rtcma`,
+`rtcmv` and `webrtc`, or the matching `-<source>-debug-level` constructor
+options. The session's own lines, the stream core's among them (what it
+resolved, which address it dialled, the TLS upgrade), are Tcl's, filed
+under `::tacky::session` at the level `log set_level` sets. `log write` puts a host's own
 line into the same file, so one file tells the whole story.
 
 **The stream.** `account xml_console {acc, enabled: true}` turns on
@@ -2732,7 +2734,7 @@ failing case with its expected and actual result and the Tcl stack. The
 suites' peers are in `tests/taco/`: `mock_conn` records every stanza the
 client sent and answers what the test scripts, so a protocol bug is
 reproduced by scripting the peer, not by running a server. A Rust failure is
-`cargo test -p tacky-xmpp <name>` in the container (`docker/run.sh bash`,
+`cargo test -p tacky-core <name>` in the container (`docker/run.sh bash`,
 then `cargo` with `--manifest-path Cargo.toml`); a C extension's is its
 `tests/` under `ext/<name>/`, run by `make test-<name>`.
 
@@ -2751,11 +2753,11 @@ with `trust_certificate` or `ignore_certificate_errors`.
 # Hacking
 
 **Where things are.** [ROBOTS.md](ROBOTS.md) has the architecture and the
-layout: `native/` the libraries (the Rust crates tacky-core, tacky-keyring
-and tacky-xmpp; tacky-crypto; tacky-ratchet, the OMEMO ratchet; tacky-media),
-`ext/` their Tcl bindings, `lib/` the Tcl packages
-(`lib/taco/modules/*.tcl`, one module per protocol
-area, is most of the client), `embed/` the C a host links, `schema/` the
+layout: `native/` the libraries (the Rust crates tacky-core, the stream
+core, and tacky-keyring; tacky-crypto; tacky-ratchet, the OMEMO ratchet;
+tacky-media), `ext/` their Tcl bindings, `lib/` the Tcl packages
+(`lib/taco/modules/*.tcl`, one module per protocol area, is most of the
+client, and `lib/taco/session/` the XMPP session), `embed/` the C a host links, `schema/` the
 wire contract, `docs/` this handbook's sources. The rules there are not
 optional: build and test in the container, no real servers in tests,
 peers' input is checked, secrets are redacted, one small commit per change

@@ -36,7 +36,7 @@
 # libdatachannel, built against it for DTLS-SRTP (TACKY_MEDIA_MAKE hands it
 # the prefix). The
 # XMPP stream's TLS is rustls inside
-# tacky-xmpp. OpenSSL left on 2026-09-19 (ROBOTS.md 10.41), and
+# tacky-core's stream core. OpenSSL left on 2026-09-19 (ROBOTS.md 10.41), and
 # the builtin transfer backend's client (lib/tackyhttp, Tcl) runs its https
 # over tackytls, the same rustls.
 # Nothing here needs mbedtls.
@@ -140,14 +140,14 @@ CARGO_MANIFEST := $(TACKY_DIR)/Cargo.toml
 # CARGO_LOCKED= for the one run that means to update it.
 CARGO_LOCKED  ?= --locked
 CARGO_WS      := --manifest-path $(CARGO_MANIFEST) $(CARGO_LOCKED)
-# The three crates are directories of this repository (plain directories with
+# The two crates are directories of this repository (plain directories with
 # their history since 2026-09-29, ARCHITECTURE.md §9.1): the keyring (what
-# remains of the storage crate since Tcl took SQLite, LOCALSTORE.md), the
-# session (tacky-xmpp, another-xmpp-session until then) and the core, whose
-# `ffi` module (src/ffi/, the crate another-xmpp-ffi until then) is the C ABI
-# every host links, one Rust library: libtacky_core.a and libtacky_core.so.
+# remains of the storage crate since Tcl took SQLite, LOCALSTORE.md) and the
+# core, the stream core whose `ffi` module (src/ffi/, the crate
+# another-xmpp-ffi until then) is the C ABI every host links, one Rust
+# library: libtacky_core.a and libtacky_core.so. The XMPP session was the
+# crate tacky-xmpp until 2026-10-07; it is Tcl's now (lib/taco/session).
 TACKY_KEYRING_DIR := $(TACKY_DIR)/native/tacky-keyring
-TACKY_XMPP_DIR    := $(TACKY_DIR)/native/tacky-xmpp
 TACKY_CORE_DIR    := $(TACKY_DIR)/native/tacky-core
 FFI_DIR           := $(TACKY_CORE_DIR)
 # tacky-crypto is a workspace of its own (its Cargo.toml says why), so its
@@ -310,7 +310,7 @@ SQLCIPHER_CFLAGS := -DSQLITE_HAS_CODEC -DSQLITE_TEMP_STORE=2 -DSQLITE_THREADSAFE
 ##   repository's `make` build before the archive itself.
 floor: rust tacky-crypto media sqlite3 tackykeyring tackycore tackycrypto tackyomemo another-tacky
 
-## rust: the keyring, session and core crates
+## rust: the keyring and core crates (the core is the stream core and the C ABI)
 ##   Pure Rust and rustls: nothing here reads the LibreSSL prefix since the
 ##   storage crate went (2026-09-29).
 rust:
@@ -545,9 +545,9 @@ $(EXT_DIR)/sqlite3/sqlite3.so: $(SQLCIPHER_AMALG) $(SQLITE3_PROVIDER) $(TACKY_CR
 tackykeyring: $(EXT_DIR)/tackykeyring/tackykeyring.so
 
 RUST_FFI_SO   := $(RUST_TARGET)/libtacky_core.so
-RUST_FFI_SRCS := $(wildcard $(TACKY_CORE_DIR)/src/*.rs $(TACKY_CORE_DIR)/src/ffi/*.rs) $(wildcard $(TACKY_KEYRING_DIR)/src/*.rs) \
-                 $(wildcard $(TACKY_XMPP_DIR)/src/*.rs $(TACKY_XMPP_DIR)/src/*/*.rs) \
-                 $(TACKY_CORE_DIR)/Cargo.toml $(TACKY_XMPP_DIR)/Cargo.toml $(TACKY_KEYRING_DIR)/Cargo.toml \
+RUST_FFI_SRCS := $(wildcard $(TACKY_CORE_DIR)/src/*.rs $(TACKY_CORE_DIR)/src/*/*.rs $(TACKY_CORE_DIR)/src/*/*/*.rs) \
+                 $(wildcard $(TACKY_KEYRING_DIR)/src/*.rs) \
+                 $(TACKY_CORE_DIR)/Cargo.toml $(TACKY_KEYRING_DIR)/Cargo.toml \
                  $(CARGO_MANIFEST) $(TACKY_DIR)/Cargo.lock
 
 $(RUST_TARGET)/libtacky_core.a $(RUST_FFI_SO) &: $(RUST_FFI_SRCS)
@@ -565,7 +565,7 @@ $(EXT_DIR)/tackykeyring/libtacky_core.so: $(RUST_FFI_SO)
 # zipfs image, so a checkout needs an index of its own -- as every other
 # extension here has (the one tackystorage lacked until 2026-09-18, when a
 # `make clean && make all` could not produce a loadable tree).
-$(EXT_DIR)/tackykeyring/tackykeyring.so: $(EXT_SRC)/tackykeyring/tackykeyring.c $(EXT_SRC)/tackykeyring/tackykeyring.h $(EXT_COMMON)/another_tcl.h $(EXT_COMMON)/atcl_json.h $(EXT_DIR)/tackykeyring/libtacky_core.so
+$(EXT_DIR)/tackykeyring/tackykeyring.so: $(EXT_SRC)/tackykeyring/tackykeyring.c $(EXT_SRC)/tackykeyring/tackykeyring.h $(EXT_COMMON)/another_tcl.h $(EXT_DIR)/tackykeyring/libtacky_core.so
 	$(CC) $(TCLEXT_CFLAGS) -shared -I$(EXT_SRC)/tackykeyring -o $@ $(EXT_SRC)/tackykeyring/tackykeyring.c \
 	    -L$(EXT_DIR)/tackykeyring -ltacky_core $(TCL9_STUB) '-Wl,-rpath,$$ORIGIN'
 	printf 'package ifneeded tackykeyring 0.1 [list load [file join $$dir tackykeyring[info sharedlibextension]] Tackykeyring]\n' \
@@ -594,24 +594,21 @@ stream-relay:
 ##   One shared object, three packages from its one Init (ext/tackycore/):
 ##   `tackycore`, the stream core's connections (`tacky::stream`, over
 ##   tacky_stream.h, the elements crossing as the C view view.c reads and
-##   builds) beside the core's frames through two commands (`tacky::core
-##   call` and `tacky::core poll`, plus open/destroy/durable and the
-##   settings, tree and decode conversions, until the Tcl session replaces
-##   them), both delivered on the Tcl event loop; `tackyxml`, the XML
+##   builds, the events delivered on the Tcl event loop); `tackyxml`, the XML
 ##   fragments (tacky::xml::parse / tacky::xml::write: the XML a stanza
 ##   carries, over tacky_xml_*); `tackytls`, TLS as a Tcl
 ##   stacked channel (tacky::tls::import/socket/handshake/status,
 ##   HTTP-TCL.md §2) over the sans-io rustls object, the transport of
 ##   lib/tackyhttp's https with the XMPP connection's roots. The last two
 ##   were extensions of their own until 2026-10-07. The C ABI (tacky_stream_*,
-##   tacky_xml_*, tacky_core_*, tacky_tls_*) is in the same shared Rust
-##   library as tackykeyring (RUNPATH $ORIGIN/../tackykeyring), headers
-##   native/tacky-core/include/tacky_stream.h and tacky_core.h.
+##   tacky_xml_*, tacky_tls_*) is in the same shared Rust library as
+##   tackykeyring (RUNPATH $ORIGIN/../tackykeyring), headers
+##   native/tacky-core/include/tacky_stream.h and tacky_ffi.h.
 TACKYCORE_SRCS := $(addprefix $(EXT_SRC)/tackycore/,tackycore.c tackyxml.c tackytls.c view.c)
 tackycore: $(EXT_DIR)/tackycore/tackycore.so
 
 $(EXT_DIR)/tackycore/tackycore.so: $(TACKYCORE_SRCS) $(EXT_SRC)/tackycore/tackycore.h $(EXT_SRC)/tackycore/view.h \
-                                   $(FFI_DIR)/include/tacky_stream.h $(FFI_DIR)/include/tacky_core.h $(EXT_COMMON)/another_tcl.h $(EXT_COMMON)/atcl_json.h \
+                                   $(FFI_DIR)/include/tacky_stream.h $(FFI_DIR)/include/tacky_ffi.h $(EXT_COMMON)/another_tcl.h \
                                    $(EXT_DIR)/tackykeyring/libtacky_core.so
 	mkdir -p $(EXT_DIR)/tackycore
 	$(CC) $(TCLEXT_CFLAGS) -shared -o $@ $(TACKYCORE_SRCS) \
@@ -929,7 +926,7 @@ test-tackykeyring: tackykeyring sqlite3 tackyomemo $(FAULT_SHIM)
 FAULT_SHIM ?= $(TACKY_DIR)/_build/fault/libtackyfault.so
 FAULT_RUN   = LD_PRELOAD=$(abspath $(FAULT_SHIM)) $(TCLSH9)
 fault-shim: $(FAULT_SHIM)
-$(FAULT_SHIM): $(EXT_COMMON)/tests/fault_shim.c $(FFI_DIR)/include/tacky_stream.h $(FFI_DIR)/include/tacky_ffi.h $(FFI_DIR)/include/tacky_core.h $(RATCHET_DIR)/include/tacky_ratchet.h
+$(FAULT_SHIM): $(EXT_COMMON)/tests/fault_shim.c $(FFI_DIR)/include/tacky_stream.h $(FFI_DIR)/include/tacky_ffi.h $(RATCHET_DIR)/include/tacky_ratchet.h
 	mkdir -p $(dir $@)
 	$(CC) -std=c11 -O2 -fPIC -shared -Wall -Wextra -Werror -o $@ $< -ldl
 
@@ -940,14 +937,11 @@ $(FAULT_SHIM): $(EXT_COMMON)/tests/fault_shim.c $(FFI_DIR)/include/tacky_stream.
 ##   tls-test-server (test_tackytls.tcl: the commands, handshakes blocking
 ##   and not, verification failures as channel errors, truncation against
 ##   close_notify, the http package over tacky::tls::socket, a channel below
-##   that stalls, takes part, fails or is a pipe); the core's commands and
-##   lifecycle (test_tackycore.tcl: frames both ways, the settings object and
-##   the node tree, delivery on the Tcl event loop, and XMPP accounts
-##   against the Tcl peer beside it, tests/peer.tcl; under the shim, a core
-##   that cannot open and the call's codes no frame produces); the stream
-##   commands (test_tackystream.tcl: the handle table, connect's config, a
+##   that stalls, takes part, fails or is a pipe); the stream commands
+##   (test_tackystream.tcl: the handle table, connect's config, a
 ##   connection's events and their shapes, the element view both ways and
-##   its refusals, delivery, destroy with events queued, `now`, against a
+##   its refusals, delivery on the Tcl event loop in batches with the
+##   loop's timers served, destroy with events queued, `now`, against a
 ##   Tcl socket server for `tls none` and the stream core's relay
 ##   ($(STREAM_RELAY)) for TLS and WebSocket; under the shim, a stream that cannot be
 ##   made and connect's codes no config produces). Then Tacky's
@@ -961,8 +955,6 @@ test-tackycore: tackycore tackykeyring tls-test-server stream-relay $(FAULT_SHIM
 	$(FAULT_RUN) $(EXT_SRC)/tackycore/tests/test_tackytls_faults.tcl $(abspath $(EXT_DIR)/tackycore) $(TLS_TEST_SERVER)
 	$(TCLSH9) $(EXT_SRC)/tackycore/tests/test_tackystream.tcl $(abspath $(EXT_DIR)/tackycore) $(STREAM_RELAY)
 	$(FAULT_RUN) $(EXT_SRC)/tackycore/tests/test_tackystream_faults.tcl $(abspath $(EXT_DIR)/tackycore)
-	$(TCLSH9) $(EXT_SRC)/tackycore/tests/test_tackycore.tcl $(abspath $(EXT_DIR)/tackycore)
-	$(FAULT_RUN) $(EXT_SRC)/tackycore/tests/test_tackycore_faults.tcl $(abspath $(EXT_DIR)/tackycore)
 	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_session.tcl
 
 ## test-tackyomemo: the ratchet's extension (ext/tackyomemo/tests): every
@@ -1102,8 +1094,6 @@ coverage-c: tls-test-server stream-relay $(FAULT_SHIM)
 	$(FAULT_RUN) $(EXT_SRC)/tackycore/tests/test_tackytls_faults.tcl $(COV_DIR)/ext/tackycore $(TLS_TEST_SERVER)
 	$(TCLSH9) $(EXT_SRC)/tackycore/tests/test_tackystream.tcl $(COV_DIR)/ext/tackycore $(STREAM_RELAY)
 	$(FAULT_RUN) $(EXT_SRC)/tackycore/tests/test_tackystream_faults.tcl $(COV_DIR)/ext/tackycore
-	$(TCLSH9) $(EXT_SRC)/tackycore/tests/test_tackycore.tcl $(COV_DIR)/ext/tackycore
-	$(FAULT_RUN) $(EXT_SRC)/tackycore/tests/test_tackycore_faults.tcl $(COV_DIR)/ext/tackycore
 	$(MAKE) -f $(firstword $(MAKEFILE_LIST)) EXT_DIR=$(COV_DIR)/ext TACKYCRYPTO_FAULTS=$(COV_DIR)/fault/tackycrypto \
 	    TCLEXT_CFLAGS='$(subst -O2,-O0 -g --coverage,$(TCLEXT_CFLAGS))' test-tackycrypto
 	$(TCLSH9) $(EXT_SRC)/tackyomemo/tests/test_tackyomemo.tcl $(COV_DIR)/ext/tackyomemo
@@ -1262,12 +1252,11 @@ headers: check-cbindgen
 	$(CBINDGEN) --config $(FFI_DIR)/cbindgen.toml --crate tacky-core --output $(FFI_HEADER) $(TACKY_DIR)
 
 ## check-headers: fail if a checked-in C header no longer matches the Rust:
-##   tacky_ffi.h against what the pinned cbindgen generates, and the
-##   hand-written tacky_core.h against the `extern "C" fn tacky_core_*` it
-##   declares (tools/check-core-header.py: the functions both ways, every
-##   parameter's and return's C type), the hand-written tacky_stream.h
-##   against its `tacky_stream_*` and `tacky_xml_*` the same way, and the
-##   three headers compiled together as C11 with -Werror. embed/tacky.h is C over C
+##   tacky_ffi.h against what the pinned cbindgen generates, the
+##   hand-written tacky_stream.h against the `extern "C" fn tacky_stream_*`
+##   and `tacky_xml_*` it declares (tools/check-core-header.py: the
+##   functions both ways, every parameter's and return's C type), and the
+##   two headers compiled together as C11 with -Werror. embed/tacky.h is C over C
 ##   (embed/tacky.c includes it, and tests/embed_host.c compiles against it),
 ##   so its compiler is its check.
 check-headers: check-cbindgen
@@ -1275,11 +1264,10 @@ check-headers: check-cbindgen
 	if cmp -s .ffi-header.tmp $(FFI_HEADER); then rm -f .ffi-header.tmp; echo "$(FFI_HEADER) is up to date"; \
 	else diff -u $(FFI_HEADER) .ffi-header.tmp | head -40; rm -f .ffi-header.tmp; \
 	     echo "$(FFI_HEADER) is stale: run 'make headers'" >&2; exit 1; fi
-	@python3 $(TACKY_DIR)/tools/check-core-header.py $(FFI_DIR)/include/tacky_core.h $(FFI_DIR)/src
-	@python3 $(TACKY_DIR)/tools/check-core-header.py $(FFI_DIR)/include/tacky_stream.h $(FFI_DIR)/src 'tacky_(?:stream|xml)_'
-	@printf '#include "tacky_core.h"\n#include "tacky_stream.h"\n' | \
+	@python3 $(TACKY_DIR)/tools/check-core-header.py $(FFI_DIR)/include/tacky_stream.h $(FFI_DIR)/src
+	@printf '#include "tacky_ffi.h"\n#include "tacky_stream.h"\n' | \
 	 $(CC) -std=c11 -Wall -Wextra -Wpedantic -Werror -fsyntax-only -I$(FFI_DIR)/include -x c - && \
-	 echo "tacky_ffi.h, tacky_core.h and tacky_stream.h compile as C11 with -Werror"
+	 echo "tacky_ffi.h and tacky_stream.h compile as C11 with -Werror"
 
 ## check-native-neutral: nothing under native/ knows Tcl: no file includes
 ##   tcl.h or tk.h or names a Tcl_ or Tk_ identifier, and no Rust, C or TOML
@@ -1300,18 +1288,17 @@ check-native-neutral:
 	     echo "check-native-neutral: native/ must not know Tcl (tcl.h, Tcl_*, or a path into ext/ or lib/)" >&2; exit 1; fi; \
 	 echo "check-native-neutral: nothing under native/ knows Tcl"
 
-## doc: API documentation for the three Rust crates (rustdoc, all features)
+## doc: API documentation for the two Rust crates (rustdoc, all features)
 ##   Warnings are errors: a broken intra-doc link or an undocumented public
 ##   item fails the build. Entry points afterwards, under CARGO_TARGET_DIR:
 ##     doc/tacky_keyring/index.html
-##     doc/tacky_xmpp/index.html
 ##     doc/tacky_core/index.html
 ##   The C side of the FFI is native/tacky-core/include/tacky_ffi.h,
 ##   generated from the same doc comments; `doc` checks it is current.
 doc: check-headers
 	RUSTDOCFLAGS="-D warnings" $(CARGO) doc $(CARGO_WS) --workspace --no-deps --all-features
 	@echo
-	@echo "open $(CARGO_TARGET_DIR)/doc/tacky_keyring/index.html (keyring), .../tacky_xmpp (session), .../tacky_core (the core and its C ABI, module ffi)"
+	@echo "open $(CARGO_TARGET_DIR)/doc/tacky_keyring/index.html (keyring), .../tacky_core (the stream core and its C ABI, module ffi)"
 
 ## stats: README.md's generated sections (tools/stats.py --readme): the
 ##   lines of code by part and the test cases the tree defines, always; the

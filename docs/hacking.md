@@ -1,9 +1,9 @@
 **Where things are.** [ROBOTS.md](ROBOTS.md) has the architecture and the
-layout: `native/` the libraries (the Rust crates tacky-core, tacky-keyring
-and tacky-xmpp; tacky-crypto; tacky-ratchet, the OMEMO ratchet; tacky-media),
-`ext/` their Tcl bindings, `lib/` the Tcl packages
-(`lib/taco/modules/*.tcl`, one module per protocol
-area, is most of the client), `embed/` the C a host links, `schema/` the
+layout: `native/` the libraries (the Rust crates tacky-core, the stream
+core, and tacky-keyring; tacky-crypto; tacky-ratchet, the OMEMO ratchet;
+tacky-media), `ext/` their Tcl bindings, `lib/` the Tcl packages
+(`lib/taco/modules/*.tcl`, one module per protocol area, is most of the
+client, and `lib/taco/session/` the XMPP session), `embed/` the C a host links, `schema/` the
 wire contract, `docs/` this handbook's sources. The rules there are not
 optional: build and test in the container, no real servers in tests,
 peers' input is checked, secrets are redacted, one small commit per change

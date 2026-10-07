@@ -28,7 +28,7 @@
 # host header reaching a bionic object.
 #
 # WHAT IS HERE: the same backend the desktop archive carries. LibreSSL, the
-# Rust FFI archive (tacky-core: the keyring and the session), tacky-crypto's
+# Rust FFI archive (tacky-core: the keyring and the stream core), tacky-crypto's
 # (what the tclcrypto package and SQLCipher's provider call) and the OMEMO
 # ratchet's (tacky-ratchet with its own tacky-crypto). The store itself is the
 # sqlite3 Tcl package, which the Makefile's android-lib compiles from the
@@ -175,11 +175,11 @@ $(A_SSL) $(A_CRYPTO) &: $(LIBRESSL_TAR) $(wildcard $(TACKY_DIR)/patches/libressl
 	$(NINJA) -C $(A_OUT)/libressl-build -j $(JOBS) install
 
 # ---------------------------------------------------------------------------
-# The Rust FFI archive: tacky-core, the C ABI over the keyring and the session
-# (libtacky_core.a). The linker and the ar are named per target the way cargo
+# The Rust FFI archive: tacky-core, the C ABI over the keyring and the stream
+# core (libtacky_core.a). The linker and the ar are named per target the way cargo
 # expects, and the C compiler for the `cc` crate (aws-lc-sys, rustls's
 # backend, builds its C through it). Nothing here reads the LibreSSL above:
-# the session's TLS is rustls and the keyring is pure Rust. Until 2026-09-29
+# the stream's TLS is rustls and the keyring is pure Rust. Until 2026-09-29
 # the storage crate compiled SQLCipher's amalgamation inside this build
 # (OPENSSL_* for libsqlite3-sys, LIBSQLITE3_FLAGS for the provider); the
 # store is the sqlite3 Tcl package now, built by the Makefile's android-lib
@@ -199,14 +199,14 @@ CARGO ?= cargo
 # Cargo.lock is the pin (deps.mk says why); CARGO_LOCKED= to re-resolve on purpose.
 CARGO_LOCKED ?= --locked
 
-# Every Rust source in the workspace, so a change anywhere in the three crates
-# this archive rolls up (tacky-core, tacky-keyring, tacky-xmpp) re-runs cargo.
+# Every Rust source in the workspace, so a change anywhere in the two crates
+# this archive rolls up (tacky-core, tacky-keyring) re-runs cargo.
 # Without them the rule has no prerequisite that changes, and make skips
 # cargo entirely after a source change -- the archive then links with
 # whatever it held, and the first symptom is an undefined symbol from a
 # module that was added upstream.
 A_RUST_SRCS := $(shell find $(TACKY_DIR)/native/tacky-core $(TACKY_DIR)/native/tacky-keyring \
-                   $(TACKY_DIR)/native/tacky-xmpp -name '*.rs' -o -name 'Cargo.toml' 2>/dev/null) \
+                   -name '*.rs' -o -name 'Cargo.toml' 2>/dev/null) \
                $(CARGO_MANIFEST) $(TACKY_DIR)/Cargo.lock
 
 $(A_RUST_FFI): $(A_RUST_SRCS)

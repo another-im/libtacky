@@ -71,11 +71,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 # (part, path prefixes), first match wins; a path matching none is `other`.
 PARTS = [
+    ('lib/taco/session (the XMPP session)', ('lib/taco/session/',)),
     ('lib/taco (the modules)', ('lib/taco/',)),
     ('lib/ (the other packages)', ('lib/',)),
     ('examples/', ('examples/',)),
     ('tests/ (the suites and peers)', ('tests/',)),
-    ('tacky-xmpp (Rust)', ('native/tacky-xmpp/',)),
     ('tacky-core (Rust)', ('native/tacky-core/',)),
     ('tacky-keyring (Rust)', ('native/tacky-keyring/',)),
     ('tacky-crypto (Rust)', ('native/tacky-crypto/',)),
@@ -295,10 +295,15 @@ def loc_markdown(root):
 
 # (component, language, what it is, the path prefixes of its code). A file
 # belongs to the first component one of whose prefixes it starts with, and
-# its test lines with it: native/tacky-xmpp/tests/, ext/sqlite3/tests/,
+# its test lines with it: native/tacky-core/tests/, ext/sqlite3/tests/,
 # native/tacky-ratchet/tests/, a Rust #[cfg(test)] module. The component cell
 # is also the key the last coverage figures are read back by (readme()).
 COMPONENTS = [
+    # Before `lib/taco`: the first matching prefix wins.
+    ('`lib/taco/session`', 'Tcl 9',
+     'the XMPP session over the stream core: SASL2, Bind 2, FAST, SCRAM, stream management, CSI, '
+     'liveness and reconnects, the XML console',
+     ('lib/taco/session/',)),
     ('`lib/taco`', 'Tcl 9',
      'the client: accounts, roster, messages, MUC, OMEMO, calls, files; one module per area',
      ('lib/taco/',)),
@@ -330,15 +335,13 @@ COMPONENTS = [
      '`ext/tackymedia` (`webrtc` or `datachannel`, one per build), `host` and `remote`',
      ('lib/tackymedia/',)),
     ('`ext/tackycore`, `ext/tackykeyring`, `ext/tackyomemo`', 'C, Tcl',
-     'the Tcl bindings of tacky-core (the core, the XML boundary, the TLS channel), tacky-keyring '
-     'and tacky-ratchet, and the JSON helpers they share',
+     'the Tcl bindings of tacky-core (the stream, the XML fragments, the TLS channel), tacky-keyring '
+     'and tacky-ratchet, and the header and fault shim they share',
      # after ext/sqlite3, ext/tackycrypto and ext/tackymedia above: ext/common and the three
      ('ext/', 'lib/tackykeyring/')),
-    ('`native/tacky-xmpp`', 'Rust',
-     'the sans-io XMPP session: SASL2, Bind 2, FAST, SCRAM, stream management, rustls, SRV, WebSocket',
-     ('native/tacky-xmpp/',)),
     ('`native/tacky-core`', 'Rust',
-     'the runner, the backend dispatcher, sans-io TLS and the C ABI',
+     'the stream core: SRV and host-meta, TCP, STARTTLS, direct TLS and WebSocket over rustls, the '
+     'certificate verdicts, the bounded XML stream; sans-io TLS and the C ABI',
      ('native/tacky-core/',)),
     ('`native/tacky-keyring`', 'Rust',
      'the key vault: Argon2id, XChaCha20-Poly1305',
@@ -378,6 +381,7 @@ REST = ('everything else', 'Tcl, Python, sh, make, CMake',
 # the client against a real server.
 TEST_RULES = [
     (r'^tests/taco/test_tackywire', '`lib/tackywire`'),
+    (r'^tests/taco/(test_session_|session_rig|session_auth_rig|mock_stream)', '`lib/taco/session`'),
     (r'^tests/(taco|tcl)/test_tackystorage', '`lib/tackystorage`, `ext/sqlite3`'),
     (r'^tests/taco/test_tackyhttp', '`lib/tackyhttp`'),
     (r'^tests/taco/(test_media_|media_conformance|mock_media|mock_rtc)', '`lib/tackymedia`'),
@@ -563,7 +567,6 @@ FAMILIES = [
     ('Tacky unit suites (tests/taco, tests/tcl)', re.compile(r'^tests/(taco|tcl)/test_[^/]+\.tcl$'), TCL_CASE),
     ('Tacky integration suites (tests/taco_integration, need a server)',
      re.compile(r'^tests/taco_integration/test_[^/]+\.tcl$'), TCL_CASE),
-    ('Rust: tacky-xmpp', re.compile(r'^native/tacky-xmpp/.*\.rs$'), RUST_CASE),
     ('Rust: tacky-core', re.compile(r'^native/tacky-core/.*\.rs$'), RUST_CASE),
     ('Rust: tacky-keyring', re.compile(r'^native/tacky-keyring/.*\.rs$'), RUST_CASE),
     ('Rust: tacky-crypto', re.compile(r'^native/tacky-crypto/.*\.rs$'), RUST_CASE),
@@ -613,7 +616,6 @@ def tests_markdown(root):
 
 CRATES = [  # (name, path prefix relative to ROOT)
     ('tacky-keyring', 'native/tacky-keyring/src/'),
-    ('tacky-xmpp', 'native/tacky-xmpp/src/'),
     ('tacky-core (ffi)', 'native/tacky-core/src/ffi/'),
     ('tacky-core', 'native/tacky-core/src/'),
 ]

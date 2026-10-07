@@ -7,7 +7,7 @@
 #                        script tree as a zipfs image, every extension, the
 #                        Rust core, OMEMO and LibreSSL; on a webrtc build the
 #                        media binding too) and include/ (tacky.h, the
-#                        three-function host ABI; tacky_core.h and
+#                        three-function host ABI; tacky_stream.h and
 #                        tacky_ffi.h, the Rust core's C ABI) and, on a
 #                        MEDIA_BACKEND=webrtc build (the default, whose
 #                        `media` builds it), lib/libtackymedia_webrtc.so,
@@ -20,7 +20,7 @@
 #                        platforms/wasm.mk builds it (dist/wasm): lib/ (Tcl,
 #                        our packages with the sqlite3 package *without* the
 #                        codec, the ratchet, libcrypto, the release Rust core
-#                        with its browser driver, panic=abort), include/, fs/
+#                        with its browser stream, panic=abort), include/, fs/
 #                        (the preloaded tree) and VERSION -- the same
 #                        directory anotherim-js's worker links
 #   SHA256SUMS                          of the three
@@ -35,7 +35,7 @@ RELEASE_DIR     ?= dist/release
 RELEASE_VERSION ?= $(shell git -C $(TACKY_DIR) describe --tags --always --dirty 2>/dev/null || echo unknown)
 RELEASE_STAGE   := $(abspath _build/release-stage)
 
-RELEASE_HEADERS := embed/tacky.h $(TACKY_CORE_DIR)/include/tacky_core.h $(TACKY_CORE_DIR)/include/tacky_ffi.h
+RELEASE_HEADERS := embed/tacky.h $(TACKY_CORE_DIR)/include/tacky_stream.h $(TACKY_CORE_DIR)/include/tacky_ffi.h
 # The browser's backend: one recipe for it, platforms/wasm.mk's, which
 # anotherim-js's worker runs too (until 2026-09-29 this file built its own
 # release core and the worker a debug one: two recipes for one artifact).

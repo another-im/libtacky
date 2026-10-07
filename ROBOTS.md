@@ -21,7 +21,9 @@ how a XEP is added. The handbook of the API a host speaks is
    ▼
  lib/taco        the client object and one module per area (account, connection,
    │             roster, message, muc, omemo, calls, groupcall, file, …)
-   ├── tackycore  ─ tacky-core (Rust)  ─ tacky-xmpp: the XMPP session, sans-io
+   ├── lib/taco/session: the XMPP session, Tcl
+   │     └── tackycore  ─ tacky-core (Rust): the stream core, one connection
+   │                      per handle (resolve, connect, TLS, XML)
    ├── tackykeyring ─ tacky-keyring (Rust): the key vault
    ├── sqlite3 (SQLCipher) ─ lib/tackystorage: one encrypted store per account
    ├── tackytls ─ lib/tackyhttp: HTTP uploads and downloads
@@ -36,12 +38,17 @@ argument, reply, event and type. The hosts' bindings (`api.ts`,
 method not in the schema does not exist. Methods are `snake_case`, events
 `<PascalCase>`, types `PascalCase`.
 
-**The session is Rust, the client is Tcl.** tacky-xmpp is a sans-io state
-machine (stream negotiation, SASL2, Bind 2, FAST, SCRAM with channel
-binding, stream management with resume). tacky-core's runner owns the
-socket and TLS (rustls, the system roots plus user pins) and hands stanzas
-to Tcl as JSON trees. Everything above the stream (messages, archive,
-rooms, encryption, calls, files) is taco's Tcl.
+**The session is Tcl, the stream is Rust.** tacky-core's stream core owns
+one connection per handle: it resolves the domain (SRV, XEP-0156
+host-meta), walks the candidates (STARTTLS, direct TLS, WebSocket),
+verifies the certificate (rustls, the system roots plus the user's pins
+and exceptions), and turns bytes into elements and back under bounds,
+handing them to Tcl as plain C structs (`tacky::stream`). The XMPP session
+is `lib/taco/session/` in Tcl over it: stream negotiation, SASL and SASL2,
+Bind 2, FAST, SCRAM with channel binding, stream management with resume,
+CSI, the liveness rules and reconnects, the XML console (the Rust session,
+tacky-xmpp, did this until 2026-10-07). Everything above the session
+(messages, archive, rooms, encryption, calls, files) is taco's Tcl too.
 
 **The store.** Each account has its own SQLCipher database (`<jid>.aps`); a
 data key sealed in the keyring (`<store>.keys`, Argon2id) unlocks them.
@@ -86,8 +93,11 @@ failures for the host for 7 days.
 
 - `lib/taco/modules/*.tcl`: one module per protocol area. Most features
   are Tcl.
-- `native/tacky-xmpp/src`: the XMPP session (stream, auth, SM, transport).
-  `native/tacky-core/src`: runner, TLS, C ABI. `tacky-keyring`: the vault.
+- `lib/taco/session/*.tcl`: the XMPP session (stream, SASL, bind, FAST, SM,
+  CSI, liveness, console); its README is the contract with connection.tcl.
+- `native/tacky-core/src`: the stream core (`stream/`: resolve, connect,
+  TLS, the XML reader), the element view, the C ABI (`ffi/`, headers
+  `include/tacky_stream.h` and `tacky_ffi.h`). `tacky-keyring`: the vault.
   `native/tacky-crypto`: the primitives (digests, HMAC, HKDF, PBKDF2, AES,
   X25519) the tclcrypto package, SQLCipher and the ratchet run on.
   `native/tacky-ratchet`: OMEMO 0.3's X3DH, Double Ratchet and XEdDSA,
@@ -99,9 +109,10 @@ failures for the host for 7 days.
 - `schema/tacky.schema.json`: the wire contract. `tools/api/`: its checker and
   generators; `docs/API.md` (tables) and `HANDBOOK.md` (the handbook: the
   signatures from the schema, the prose from `docs/`) come from it.
-- `tests/taco/`: the Tcl suites (`mock_conn.tcl`, `fakepeer.tcl` and
-  `xmlpeer.tcl` are the peers). The Rust tests are in each crate's
-  `tests/`.
+- `tests/taco/`: the Tcl suites (`mock_conn.tcl`, `mock_stream.tcl`,
+  `fakepeer.tcl` and `xmlpeer.tcl` are the stand-ins and peers; the
+  session's own suites are `test_session_*.tcl`). The Rust tests are in
+  each crate's `tests/`.
 
 ## Rules
 

@@ -16,7 +16,7 @@ outputs under `dist/`.
 
 What `make` produces, bottom up:
 
-- **the floor** (`make floor`): the three Rust crates (`make rust`),
+- **the floor** (`make floor`): the Rust crates (`make rust`),
   tacky-crypto's static library (`make tacky-crypto`), the one media backend
   `MEDIA_BACKEND` names (`make media`), and the shared Tcl 9 extensions a
   machine's own `tclsh9.0` can load, one directory each under `_build/ext/`

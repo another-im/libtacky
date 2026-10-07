@@ -49,11 +49,11 @@
 # The store is none of these: it is the sqlite3 Tcl package (LOCALSTORE.md
 # §2), SQLCipher over tacky-crypto, which the Makefile's ios-lib
 # compiles per slice from the shared amalgamation -- see SQLCIPHER_BUILD
-# below. The Rust archive is tacky-core: the keyring and the session.
+# below. The Rust archive is tacky-core: the keyring and the stream core.
 #
-# TLS ROOTS: rustls-native-certs has no iOS backend, so the session is built
-# with the `bundled-roots` feature of tacky-core -- Mozilla's store
-# compiled into tacky-xmpp, the way an embedded CA set is on a
+# TLS ROOTS: rustls-native-certs has no iOS backend, so the stream core is
+# built with the `bundled-roots` feature of tacky-core -- Mozilla's store
+# compiled into the core, the way an embedded CA set is on a
 # platform with no usable system store. -tls-ca still adds a private CA on
 # top.
 #
@@ -196,8 +196,8 @@ $(call prefix_of,$(1))/lib/libssl.a $(call prefix_of,$(1))/lib/libcrypto.a &: $(
 	$(NINJA) -C $(I_OUT)/$(1)/libressl-build -j $(JOBS) install
 
 # The Rust FFI archive for the slice (tacky-core: the keyring and the
-# session), with bundled roots. Nothing in it reads the LibreSSL above: the
-# session's TLS is rustls and the keyring is pure Rust (until 2026-09-29 the
+# stream core), with bundled roots. Nothing in it reads the LibreSSL above: the
+# stream's TLS is rustls and the keyring is pure Rust (until 2026-09-29 the
 # storage crate compiled SQLCipher here, with OPENSSL_* and LIBSQLITE3_FLAGS
 # pointing it at the slice's LibreSSL; the store is the sqlite3 Tcl package
 # now, ios-lib's). SDKROOT and the deployment target reach cc-rs and
@@ -240,7 +240,7 @@ $(IOS_LIB_OUT)/libtacky-$(1).a: $(call prefix_of,$(1))/lib/libssl.a $(call rust_
 endef
 
 RUST_SRCS := $(shell find $(TACKY_DIR)/native/tacky-core $(TACKY_DIR)/native/tacky-keyring \
-                 $(TACKY_DIR)/native/tacky-xmpp -name '*.rs' -o -name 'Cargo.toml' 2>/dev/null) \
+                 -name '*.rs' -o -name 'Cargo.toml' 2>/dev/null) \
              $(CARGO_MANIFEST) $(TACKY_DIR)/Cargo.lock
 CRYPTO_SRCS := $(wildcard $(TACKY_DIR)/native/tacky-crypto/src/*.rs) \
                $(TACKY_DIR)/native/tacky-crypto/Cargo.toml $(TACKY_DIR)/native/tacky-crypto/Cargo.lock

@@ -71,7 +71,7 @@ coverage-all-build: $(LIBRESSL_LIB)
 	find $(COV_DIR)/ext -name '*.gcda' -delete
 
 # The extension suites and Tacky's, all against the instrumented tree.
-coverage-all-run: tls-test-server $(FAULT_SHIM)
+coverage-all-run: tls-test-server stream-relay $(FAULT_SHIM)
 	cd $(COV_DIR) && export LLVM_PROFILE_FILE=$(COV_ALL_PROF)/ext-%p-%m.profraw; \
 	$(TCLSH9) $(abspath $(EXT_SRC))/tackykeyring/tests/test_tackykeyring.tcl $(COV_DIR)/ext/tackykeyring && \
 	$(FAULT_RUN) $(abspath $(EXT_SRC))/tackykeyring/tests/test_tackykeyring_faults.tcl $(COV_DIR)/ext/tackykeyring && \
@@ -79,8 +79,8 @@ coverage-all-run: tls-test-server $(FAULT_SHIM)
 	$(FAULT_RUN) $(abspath $(EXT_SRC))/tackycore/tests/test_tackyxml_faults.tcl $(COV_DIR)/ext/tackycore && \
 	$(TCLSH9) $(abspath $(EXT_SRC))/tackycore/tests/test_tackytls.tcl $(COV_DIR)/ext/tackycore $(abspath $(TLS_TEST_SERVER)) && \
 	$(FAULT_RUN) $(abspath $(EXT_SRC))/tackycore/tests/test_tackytls_faults.tcl $(COV_DIR)/ext/tackycore $(abspath $(TLS_TEST_SERVER)) && \
-	$(TCLSH9) $(abspath $(EXT_SRC))/tackycore/tests/test_tackycore.tcl $(COV_DIR)/ext/tackycore && \
-	$(FAULT_RUN) $(abspath $(EXT_SRC))/tackycore/tests/test_tackycore_faults.tcl $(COV_DIR)/ext/tackycore && \
+	$(TCLSH9) $(abspath $(EXT_SRC))/tackycore/tests/test_tackystream.tcl $(COV_DIR)/ext/tackycore $(abspath $(STREAM_RELAY)) && \
+	$(FAULT_RUN) $(abspath $(EXT_SRC))/tackycore/tests/test_tackystream_faults.tcl $(COV_DIR)/ext/tackycore && \
 	$(MAKE) -C $(abspath $(TACKY_DIR)) -f $(abspath $(firstword $(MAKEFILE_LIST))) EXT_DIR=$(COV_DIR)/ext \
 	    CARGO_TARGET_DIR=$(COV_ALL_TARGET) TACKYCRYPTO_FAULTS=$(COV_DIR)/fault/tackycrypto \
 	    TCLEXT_CFLAGS='$(subst -O2,-O0 -g --coverage,$(TCLEXT_CFLAGS))' test-tackycrypto && \

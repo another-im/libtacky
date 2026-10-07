@@ -33,10 +33,10 @@ class Tree(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = self._tmp.name
         write(self.root, 'lib/taco/modules/x.tcl', '# a comment\n\nproc x {} {\n    return 1\n}\n')
-        write(self.root, 'native/tacky-xmpp/src/lib.rs',
+        write(self.root, 'native/tacky-keyring/src/lib.rs',
               '//! the crate\npub fn f() -> u8 {\n    1\n}\n\n#[cfg(test)]\nmod tests {\n'
               '    #[test]\n    fn f_is_one() {\n        assert_eq!(super::f(), 1);\n    }\n}\n')
-        write(self.root, 'native/tacky-xmpp/tests/t.rs', '#[test]\nfn a_test() {}\n')
+        write(self.root, 'native/tacky-keyring/tests/t.rs', '#[test]\nfn a_test() {}\n')
         write(self.root, 'ext/x/x.c', '/* a\n * block */\nint x(void) { return 0; } /* tail */\n// line\n')
         write(self.root, 'tests/taco/test_x.tcl', 'test x-one {x is one} -body { x } -result 1\ntest x-two {two} -body {} -result {}\n')
         write(self.root, 'native/tacky-core/include/tacky_ffi.h', '/* generated */\nint f(void);\n')
@@ -55,7 +55,7 @@ class Tree(unittest.TestCase):
         self.assertEqual(parts['ext/ (the Tcl bindings)']['comment'], 3)
 
     def test_a_rust_cfg_test_module_counts_as_tests_and_the_rest_as_code(self):
-        r = stats.count_loc(self.root)['tacky-xmpp (Rust)']
+        r = stats.count_loc(self.root)['tacky-keyring (Rust)']
         self.assertEqual(r['code'], 3)
         self.assertEqual(r['comment'], 1)
         # The module's seven lines, #[cfg(test)] to its closing brace, and tests/t.rs's two.
@@ -75,7 +75,7 @@ class Tree(unittest.TestCase):
     def test_the_test_cases_are_counted_per_family(self):
         rows = {name: (files, cases) for name, files, cases in stats.count_tests(self.root)}
         self.assertEqual(rows['Tacky unit suites (tests/taco, tests/tcl)'], (1, 2))
-        self.assertEqual(rows['Rust: tacky-xmpp'], (2, 2))
+        self.assertEqual(rows['Rust: tacky-keyring'], (2, 2))
 
     def test_the_readme_sections_are_rewritten_between_their_markers_and_nothing_else(self):
         readme = os.path.join(self.root, 'README.md')
@@ -109,7 +109,7 @@ class Coverage(unittest.TestCase):
         self.root = os.path.join(self._tmp.name, 'root')
         os.makedirs(self.root)
         write(self.cov, 'rust/summary.json', json.dumps({'data': [{'files': [
-            {'filename': os.path.join(self.root, 'native/tacky-xmpp/src/session.rs'),
+            {'filename': os.path.join(self.root, 'native/tacky-keyring/src/keys.rs'),
              'summary': {'lines': {'covered': 9, 'count': 10}}}]}]}))
         write(self.cov, 'c/tackycore.gcov.txt',
               "File '/src/ext/tackycore/tackyxml.c'\nLines executed:50.00% of 40\n"
@@ -134,14 +134,14 @@ class Coverage(unittest.TestCase):
         self.assertIn('| taco/modules/b.tcl | 2 | 1 | 50.0 |', text)
         self.assertNotIn('| taco/modules/a.tcl |', text)
         self.assertIn('| C: binding: tackycore | 40 | 20 | 50.0 |', text)
-        self.assertIn('| Rust: tacky-xmpp | 10 | 9 | 90.0 |', text)
+        self.assertIn('| Rust: tacky-keyring | 10 | 9 | 90.0 |', text)
 
     def test_a_source_named_as_the_container_saw_it_is_still_its_crates(self):
         with open(os.path.join(self.cov, 'rust/summary.json'), 'w') as f:
-            json.dump({'data': [{'files': [{'filename': '/src/libtacky/native/tacky-xmpp/src/session.rs',
+            json.dump({'data': [{'files': [{'filename': '/src/libtacky/native/tacky-keyring/src/keys.rs',
                                             'summary': {'lines': {'covered': 1, 'count': 2}}}]}]}, f)
         crates, _ = stats.rust_rows(self.cov, self.root)
-        self.assertIn(('tacky-xmpp', 1, 2), crates)
+        self.assertIn(('tacky-keyring', 1, 2), crates)
 
     def test_tacky_medias_rows_are_named_by_their_place_in_it_grouped_and_counted(self):
         write(self.cov, 'c/media-tacky_media.gcov.txt',
@@ -185,7 +185,7 @@ class Components(unittest.TestCase):
             'ext/sqlite3/tests/test_p.tcl': 'test p {} {} 1\n',                # 1 test
             'ext/tackycore/x.c': 'int x;\n// c\n',                              # 1
             'lib/xmpp/jid.tcl': 'proc l {} {}\n',                                # 1
-            'native/tacky-xmpp/src/lib.rs': 'fn f() {}\n#[cfg(test)]\nmod t {\n}\n',   # 1, 3 tests
+            'native/tacky-keyring/src/lib.rs': 'fn f() {}\n#[cfg(test)]\nmod t {\n}\n',   # 1, 3 tests
             'tests/taco/test_a.tcl': 'test a {} {} 1\ntest b {} {} 1\n',       # 2 tests: lib/taco
             'tests/taco/mock_conn.tcl': 'proc m {} {}\n',                      # 1 test: lib/taco
             'tests/taco/test_tackywire.tcl': 'test w {} {} 1\n',               # tackywire
@@ -200,7 +200,7 @@ class Components(unittest.TestCase):
         subprocess.run(['git', 'init', '-q', self.root], check=True)
         subprocess.run(['git', '-C', self.root, 'add', '-A'], check=True)
         write(self.cov, 'rust/summary.json', json.dumps({'data': [{'files': [
-            {'filename': os.path.join(self.root, 'native/tacky-xmpp/src/lib.rs'),
+            {'filename': os.path.join(self.root, 'native/tacky-keyring/src/lib.rs'),
              'summary': {'lines': {'covered': 3, 'count': 4}}}]}]}))
         write(self.cov, 'c/sqlite3.gcov.txt', "File '/src/ext/sqlite3/p.c'\nLines executed:25.00% of 8\n")
         write(self.cov, 'c/tackycore.gcov.txt', "File '/src/ext/tackycore/x.c'\nLines executed:100.00% of 2\n")
@@ -223,7 +223,7 @@ class Components(unittest.TestCase):
     def test_a_components_own_tests_and_cfg_test_modules_count_as_its_tests(self):
         rows = stats.count_components(self.root)
         self.assertEqual((rows[STORE]['code'], rows[STORE]['tests']), (2, 2))
-        self.assertEqual((rows['`native/tacky-xmpp`']['code'], rows['`native/tacky-xmpp`']['tests']), (1, 3))
+        self.assertEqual((rows['`native/tacky-keyring`']['code'], rows['`native/tacky-keyring`']['tests']), (1, 3))
         self.assertEqual((rows['`lib/taco`']['code'], rows['`lib/taco`']['tests']), (2, 3))
         self.assertEqual(rows['`ext/tackycore`, `ext/tackykeyring`, `ext/tackyomemo`']['code'], 1)
         self.assertEqual((rows['everything else']['code'], rows['everything else']['tests']), (1, 1))
@@ -241,7 +241,7 @@ class Components(unittest.TestCase):
         per = stats.component_coverage(self.cov, self.root)
         self.assertEqual(per[STORE], {'Tcl': [1, 2], 'C': [2, 8]})
         self.assertEqual(stats.coverage_cell(per[STORE]), 'Tcl 50.0 % procs · C 25.0 % lines')
-        self.assertEqual(stats.coverage_cell(per['`native/tacky-xmpp`']), 'Rust 75.0 % lines')
+        self.assertEqual(stats.coverage_cell(per['`native/tacky-keyring`']), 'Rust 75.0 % lines')
         self.assertEqual(stats.coverage_cell(per['`native/tacky-core`']), '--')
         self.assertEqual(per['**total**'], {'Rust': [3, 4], 'C': [4, 10], 'Tcl': [2, 3]})
 

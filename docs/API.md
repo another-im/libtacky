@@ -11631,7 +11631,7 @@ A reply or event object; fields not listed arrive as strings.
 
 ### Type `ServerConnection`
 
-The account's current connection, as the session negotiated it (tacky-xmpp). A field nobody could know is "", 0 or false, never invented: a browser's WebSocket hides its TLS, so tls_version and cipher are "" there.
+The account's current connection, as the session negotiated it (lib/taco/session over the stream core). A field nobody could know is "", 0 or false, never invented: a browser's WebSocket hides its TLS, so tls_version and cipher are "" there.
 
 - Kind: object
 - Open: no

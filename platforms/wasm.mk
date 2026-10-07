@@ -28,9 +28,8 @@
 #   WASM_OUT/lib/libtacky_crypto.a  tacky-crypto, what tclcrypto calls,
 #                                   -C panic=abort, WASM_PROFILE
 #   WASM_OUT/lib/libtacky_core.a    tacky-core with the stream core over
-#                                   the page's WebSocket (src/stream/browser),
-#                                   the session's browser driver until it
-#                                   goes, and the keyring, -C panic=abort,
+#                                   the page's WebSocket (src/stream/browser)
+#                                   and the keyring, -C panic=abort,
 #                                   WASM_PROFILE (release unless told debug)
 #   WASM_OUT/include/               tcl.h and the headers it includes,
 #                                   tclemnotify.h
@@ -110,14 +109,13 @@ CRYPTO_A        := $(WASM_TARGET_DIR)/$(RUST_TGT)/$(WASM_PROFILE)/libtacky_crypt
 EXT       := $(TACKY_DIR)/ext
 EXT_COMMON := $(EXT)/common
 FFI       := $(TACKY_DIR)/native/tacky-core
-XMPP      := $(TACKY_DIR)/native/tacky-xmpp
 KEYRING   := $(TACKY_DIR)/native/tacky-keyring
 RATCHET   := $(TACKY_DIR)/native/tacky-ratchet
 TACKYCRYPTO := $(TACKY_DIR)/ext/tackycrypto
 CRYPTO_RS := $(TACKY_DIR)/native/tacky-crypto
 NOTIFY    := $(TACKY_DIR)/embed
-RUST_SRCS := $(shell find $(FFI)/src $(XMPP)/src $(KEYRING)/src -name '*.rs' 2>/dev/null) \
-             $(FFI)/Cargo.toml $(XMPP)/Cargo.toml $(KEYRING)/Cargo.toml \
+RUST_SRCS := $(shell find $(FFI)/src $(KEYRING)/src -name '*.rs' 2>/dev/null) \
+             $(FFI)/Cargo.toml $(KEYRING)/Cargo.toml \
              $(TACKY_DIR)/Cargo.toml $(TACKY_DIR)/Cargo.lock
 RATCHET_SRCS := $(shell find $(RATCHET)/src $(TACKY_DIR)/native/tacky-crypto/src -name '*.rs' 2>/dev/null) \
                 $(RATCHET)/Cargo.toml $(RATCHET)/Cargo.lock $(TACKY_DIR)/native/tacky-crypto/Cargo.toml
@@ -316,8 +314,7 @@ $(OBJ)/tackykeyring.o: $(EXT)/tackykeyring/tackykeyring.c $(EXT)/tackykeyring/ta
 # src/stream/browser), and view.c serves them and tackyxml.
 $(OBJ)/tackycore.o $(OBJ)/tackyxml.o $(OBJ)/view.o: $(OBJ)/%.o: $(EXT)/tackycore/%.c $(EXT)/tackycore/tackycore.h \
         $(EXT)/tackycore/view.h $(FFI)/include/tacky_stream.h \
-        $(EXT_COMMON)/atcl_json.h $(EXT_COMMON)/another_tcl.h $(FFI)/include/tacky_core.h \
-        $(FFI)/include/tacky_ffi.h $(TCL_LIB) | $(EM_READY)
+        $(EXT_COMMON)/another_tcl.h $(FFI)/include/tacky_ffi.h $(TCL_LIB) | $(EM_READY)
 	mkdir -p $(@D)
 	$(EMCC) $(EMFLAGS) -DTACKY_WITHOUT_TLS $(INCLUDES) $(EXT_INCLUDES) -c $< -o $@
 
@@ -329,13 +326,13 @@ $(OBJ)/tclemnotify.o: $(NOTIFY)/tclemnotify.c $(NOTIFY)/tclemnotify.h $(TCL_LIB)
 # rather than `cargo build`: the crate also declares a cdylib, and a cdylib
 # for wasm has to be a position-independent side module; everything here
 # links into one binary. `--no-default-features --features browser` is the
-# stream core (and, until it goes, the session driver) over the page's
+# stream core over the page's
 # WebSocket, XMLHttpRequest and timers, whose callbacks wake the host:
 # no rustls, tungstenite, hickory or I/O thread. `-C
 # panic=abort` is not a size tweak: Rust's emscripten target unwinds with
 # the wasm exception proposal, which leaves __cpp_exception undefined against
 # the runtime emcc links, and a browser backend has no thread boundary for a
-# panic to stop at. `--lib`: the crate has a [[bin]] too (its fake engine).
+# panic to stop at. `--lib`: the crate has examples too (its test servers).
 $(RUST_A): $(RUST_SRCS) | $(EM_READY)
 	cd $(FFI) && CARGO_TARGET_DIR=$(WASM_TARGET_DIR) \
 	    $(if $(WASM_RUSTC),RUSTC=$(WASM_RUSTC)) RUSTFLAGS="-C panic=abort" \

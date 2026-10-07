@@ -7,9 +7,11 @@ default) and `-debug-file` set it at start; `dist/tackyd-json` takes them as
 same from the host: `log set_level`, `log set_file` and `log set_enabled`,
 `log get_file`, and `log read` hands back the file's tail for a log screen.
 The native layers log through the same file at their own levels:
-`log set_native_level {source, level}` for `rust` (the session and the core),
-`libdatachannel`, `rtcma`, `rtcmv` and `webrtc`, or the matching
-`-<source>-debug-level` constructor options. `log write` puts a host's own
+`log set_native_level {source, level}` for `libdatachannel`, `rtcma`,
+`rtcmv` and `webrtc`, or the matching `-<source>-debug-level` constructor
+options. The session's own lines, the stream core's among them (what it
+resolved, which address it dialled, the TLS upgrade), are Tcl's, filed
+under `::tacky::session` at the level `log set_level` sets. `log write` puts a host's own
 line into the same file, so one file tells the whole story.
 
 **The stream.** `account xml_console {acc, enabled: true}` turns on
@@ -38,7 +40,7 @@ failing case with its expected and actual result and the Tcl stack. The
 suites' peers are in `tests/taco/`: `mock_conn` records every stanza the
 client sent and answers what the test scripts, so a protocol bug is
 reproduced by scripting the peer, not by running a server. A Rust failure is
-`cargo test -p tacky-xmpp <name>` in the container (`docker/run.sh bash`,
+`cargo test -p tacky-core <name>` in the container (`docker/run.sh bash`,
 then `cargo` with `--manifest-path Cargo.toml`); a C extension's is its
 `tests/` under `ext/<name>/`, run by `make test-<name>`.
 

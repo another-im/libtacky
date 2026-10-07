@@ -83,7 +83,7 @@ APP_EXCLUDE  := tests dist tackydriver
 # libtackymedia_webrtc.so beside the archive by path (below). No media
 # library itself: both are native/tacky-media's (deps.mk, MEDIA_BACKEND). No
 # XML parser:
-# tacky-xmpp parses and writes the stream, and the carried elements go
+# tacky-core's stream core parses and writes the stream, and the carried elements go
 # through tacky::xml (the tackyxml package of ext/tackycore);
 # tests/taco/xmlpeer.tcl, which plays the *server*, runs against the
 # checkout with the system tdom.
@@ -142,7 +142,7 @@ include $(TACKY_DIR)/tcl.mk
 # expanded, so filling the variable here, after the include, is in time). Each
 # extension is compiled against the Tcl tcl.mk just built (its headers are in
 # $(PREFIX)/include, not the machine's Tcl 9), archived, and merged together with
-# what it links: the Rust staticlibs (the core with keyring and session;
+# what it links: the Rust staticlibs (the core with keyring and stream core;
 # tacky-crypto's, what tclcrypto and SQLCipher's provider call; the OMEMO
 # ratchet with its own tacky-crypto), the sqlite3 package (SQLCipher), and the
 # static LibreSSL deps.mk builds (`libressl`; SYSLIB_DIR names its lib/) -- a
@@ -166,7 +166,7 @@ EXT_STATIC_DIR := $(BUILDDIR)/ext-static
 EXT_CFLAGS     := $(TCL_CFLAGS) -I$(EXT_COMMON) -DUSE_TCL_STUBS -O2 -fPIC \
                   -fvisibility=hidden -Wall -Wextra
 
-$(EXT_STATIC_DIR)/libtackykeyring.a: $(EXT_SRC)/tackykeyring/tackykeyring.c $(EXT_SRC)/tackykeyring/tackykeyring.h $(EXT_COMMON)/atcl_json.h $(EXT_COMMON)/another_tcl.h $(TCLSH)
+$(EXT_STATIC_DIR)/libtackykeyring.a: $(EXT_SRC)/tackykeyring/tackykeyring.c $(EXT_SRC)/tackykeyring/tackykeyring.h $(EXT_COMMON)/another_tcl.h $(TCLSH)
 	mkdir -p $(@D)
 	$(CC) $(EXT_CFLAGS) -I$(EXT_SRC)/tackykeyring -c -o $(@D)/tackykeyring.o $<
 	rm -f $@ && $(AR) rcs $@ $(@D)/tackykeyring.o
@@ -197,7 +197,7 @@ endif
 
 # tackycore: the binding of tacky-core, its three packages (the core's
 # commands, the XML boundary, the TLS channel) over the same Rust archive.
-$(EXT_STATIC_DIR)/libtackycore.a: $(TACKYCORE_SRCS) $(EXT_SRC)/tackycore/tackycore.h $(EXT_SRC)/tackycore/view.h $(EXT_COMMON)/atcl_json.h $(EXT_COMMON)/another_tcl.h $(TCLSH)
+$(EXT_STATIC_DIR)/libtackycore.a: $(TACKYCORE_SRCS) $(EXT_SRC)/tackycore/tackycore.h $(EXT_SRC)/tackycore/view.h $(EXT_COMMON)/another_tcl.h $(TCLSH)
 	mkdir -p $(@D)
 	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackycore.o $(EXT_SRC)/tackycore/tackycore.c
 	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackyxml.o $(EXT_SRC)/tackycore/tackyxml.c
@@ -856,8 +856,8 @@ $(W_EXT_DIR)/libtackycrypto.a: $(EXT_SRC)/tackycrypto/tackycrypto.c
 win-ext-libs: $(W_EXT_LIBS)
 
 # What the PE archive merges: TACKY_STATIC_LIBS' list, from the cross-built
-# copies. Whether the Rust archive carries the session (axs_*) or
-# only the store is platforms/windows.mk's business; what it hands over is merged.
+# copies. Whether the Rust archive carries the stream core or only the
+# keyring is platforms/windows.mk's business; what it hands over is merged.
 WINDOWS_STATIC_LIBS := $(W_EXT_LIBS) \
                        $(WIN_RUST_FFI) $(WIN_CRYPTO_A) $(WIN_RATCHET_A) \
                        $(WIN_PREFIX)/lib/libssl.a $(WIN_PREFIX)/lib/libcrypto.a

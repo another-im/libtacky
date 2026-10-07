@@ -52,9 +52,9 @@
 # make. The webrtc media DLL is native/tacky-media's `win-webrtc`, a different
 # toolchain altogether (clang-cl over the MSVC CRT), and is not merged either.
 #
-# The Rust FFI archive is tacky-core's: the keyring and the session (its
-# `net` feature, since tacky-xmpp's runner got a Windows wakeup and wait,
-# src/wakeup.rs); see "The Rust FFI archive" below for what is checked. The
+# The Rust FFI archive is tacky-core's: the keyring and the stream core (its
+# `net` feature, with the Windows wakeup and wait of
+# src/stream/wakeup.rs); see "The Rust FFI archive" below for what is checked. The
 # store is not in it: since 2026-09-29 (LOCALSTORE.md) it is the sqlite3 Tcl
 # package, SQLCipher over tacky-crypto, which the Makefile's win-lib
 # compiles from the shared amalgamation -- see SQLCIPHER_BUILD below.
@@ -225,11 +225,11 @@ $(W_SSL) $(W_CRYPTO) $(W_TLS) &: $(LIBRESSL_TAR) $(wildcard $(TACKY_DIR)/patches
 	$(NINJA) -C $(W_OUT)/libressl-build -j $(JOBS) install
 
 # ---------------------------------------------------------------------------
-# The Rust FFI archive: tacky-core, the C ABI over the keyring and the session
-# (libtacky_core.a). The linker, the C compiler and the ar are named per
+# The Rust FFI archive: tacky-core, the C ABI over the keyring and the stream
+# core (libtacky_core.a). The linker, the C compiler and the ar are named per
 # target the way cargo and the `cc` crate expect; aws-lc-sys (rustls's
 # backend) builds aws-lc through cmake with the same CC and nasm from the
-# image. Nothing here reads the LibreSSL above: the session's TLS is rustls
+# image. Nothing here reads the LibreSSL above: the stream's TLS is rustls
 # and the keyring is pure Rust. Until 2026-09-29 the storage crate compiled
 # SQLCipher's amalgamation and the tree's provider inside this build
 # (OPENSSL_* for libsqlite3-sys, LIBSQLITE3_FLAGS for the provider); the
@@ -238,19 +238,18 @@ $(W_SSL) $(W_CRYPTO) $(W_TLS) &: $(LIBRESSL_TAR) $(wildcard $(TACKY_DIR)/patches
 #
 # `release`, as on Android: a debug Argon2 is ~20x slower.
 #
-# The default feature set (net, pipe): the session over the threaded runner.
-# The `net` feature -- the blocking transport thread the desktop clients run
-# the session on -- was written to Unix (eventfd + poll) and did not compile
-# for this target until the runner's wakeup and wait moved into
-# native/tacky-xmpp/src/wakeup.rs with a Windows form: a loopback socket
-# pair and WSAPoll from windows-sys, the crate the lockfile already carried
-# for rustls-native-certs. The recipe checks the result defines
-# `tacky_core_open` -- the core's module exists only under `net` or
-# `browser`; the keyring, XML and crypto entry points survive a build with
-# neither -- so a regression to a session-less archive fails the build here
+# The default feature set (net): the stream core over its I/O thread. The
+# `net` feature -- the blocking I/O thread per connection -- was written to
+# Unix (eventfd + poll) and did not compile for this target until its wakeup
+# and wait (native/tacky-core/src/stream/wakeup.rs) got a Windows form: a
+# loopback socket pair and WSAPoll from windows-sys, the crate the lockfile
+# already carried for rustls-native-certs. The recipe checks the result
+# defines `tacky_stream_new` -- the stream's module exists only under `net`
+# or `browser`; the keyring, XML and TLS entry points survive a build with
+# neither -- so a regression to a stream-less archive fails the build here
 # instead of at the app's first link. Override W_RUST_FEATURES for a reduced
 # archive on purpose (e.g. `--no-default-features`); the symbol check then
-# reports the session missing.
+# reports the stream core missing.
 W_RUST_FEATURES ?=
 
 W_CARGO_ENV := \
@@ -265,12 +264,12 @@ CARGO ?= cargo
 # Cargo.lock is the pin (deps.mk says why); CARGO_LOCKED= to re-resolve on purpose.
 CARGO_LOCKED ?= --locked
 
-# Every Rust source in the workspace, so a change anywhere in the three crates
-# this archive rolls up (tacky-core, tacky-keyring, tacky-xmpp) re-runs cargo
+# Every Rust source in the workspace, so a change anywhere in the two crates
+# this archive rolls up (tacky-core, tacky-keyring) re-runs cargo
 # (android.mk explains the failure mode without them: an archive that
 # quietly keeps what it held).
 W_RUST_SRCS := $(shell find $(TACKY_DIR)/native/tacky-core $(TACKY_DIR)/native/tacky-keyring \
-                   $(TACKY_DIR)/native/tacky-xmpp -name '*.rs' -o -name 'Cargo.toml' 2>/dev/null) \
+                   -name '*.rs' -o -name 'Cargo.toml' 2>/dev/null) \
                $(CARGO_MANIFEST) $(TACKY_DIR)/Cargo.lock
 
 define check-rust-target
@@ -290,8 +289,8 @@ $(W_RUST_FFI): $(W_RUST_SRCS) | check-mingw
 	env $(W_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) --manifest-path $(CARGO_MANIFEST) \
 	    $(if $(filter release,$(W_RUST_PROFILE)),--release,) \
 	    --target $(RUST_TRIPLE) -p tacky-core $(W_RUST_FEATURES)
-	@$(W_NM) --defined-only $@ 2>/dev/null | grep -q ' T tacky_core_open$$' || { \
-	  echo "windows.mk: $@ does not define tacky_core_open: the session (tacky-core's"; \
+	@$(W_NM) --defined-only $@ 2>/dev/null | grep -q ' T tacky_stream_new$$' || { \
+	  echo "windows.mk: $@ does not define tacky_stream_new: the stream core (tacky-core's"; \
 	  echo "  net feature) is missing from the archive. W_RUST_FEATURES=$(W_RUST_FEATURES)"; \
 	  exit 1; }
 
