@@ -72,6 +72,8 @@ namespace eval mockstream {
     variable WallOffset 0
     variable Subs {new connect open send close binding info stats destroy now}
     variable NS_STREAM http://etherx.jabber.org/streams
+    # Text written on handles destroyed before a test read it.
+    variable Orphans ""
 }
 
 proc mockstream::install {} {
@@ -231,6 +233,11 @@ proc mockstream::Cmd {sub args} {
             return [dict create bytes_in 0 bytes_out 0 last_read_ms 0 queued_out 0]
         }
         destroy {
+            # What it was given and nobody read yet stays readable: a
+            # session writes a stream error and destroys the handle in one
+            # breath.
+            variable Orphans
+            append Orphans [wire $h]
             unset H($h)
             return
         }
@@ -279,6 +286,14 @@ proc mockstream::take {h} {
     set nodes [sent $h]
     dict set H($h) out {}
     return $nodes
+}
+
+# What destroyed handles had written and nobody read; forgets it.
+proc mockstream::orphans {} {
+    variable Orphans
+    set t $Orphans
+    set Orphans ""
+    return $t
 }
 
 proc mockstream::wire {h} {

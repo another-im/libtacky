@@ -46,6 +46,7 @@ proc rig::new {args} {
     if {$S ne "" && [::tacky::session::Exists $S]} { catch {tacky::session::destroy $S} }
     mockstream::install
     mockstream::clock virtual
+    mockstream::orphans
     array unset Server
     array set Server {sid sid-1 resume resumed resume_h "" failed_h "" jid me@example.test/desk
                       enabled 1 auto 1}
@@ -103,7 +104,7 @@ proc rig::h {} {
 
 proc rig::wire {} {
     set h [h]
-    set text ""
+    set text [mockstream::orphans]
     foreach x [mockstream::handles] { append text [mockstream::wire $x] }
     return $text
 }
