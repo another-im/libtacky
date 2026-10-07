@@ -1,0 +1,396 @@
+# One dial of the Tcl session (lib/taco/session/stream.tcl) over
+# mock_stream.tcl: redirects (R19), the server's header and ours (R21), the
+# component and bare modes (R22), and the rest of what a dial is made of --
+# stream errors, the footer, a refused certificate, the generation guard,
+# the link the status reports, the stream opened in the clear by the core.
+# The Tcl ports of native/tacky-xmpp's session.rs tests
+# (see_other_host_redials_the_named_host_at_once_with_the_same_domain_and_policy,
+# a_redirect_loop_is_followed_only_so_far,
+# a_redirect_to_something_that_is_not_a_host_is_not_followed,
+# see_other_uri_moves_a_websocket_and_never_from_wss_to_ws,
+# a_redirect_keeps_the_kind_of_the_endpoint_it_replaces_and_refuses_what_is_not_one,
+# see_other_host_on_a_websocket_stream_is_not_followed,
+# the_status_says_what_the_connection_is_made_of,
+# before_the_shell_speaks_the_link_is_the_endpoint_dialled,
+# a_websocket_url_names_its_host_and_port, a_url_without_a_scheme...,
+# a_second_opened_for_the_same_dial_does_not_start_the_stream_over) and of
+# spec_stream.rs's header cases and negotiate.rs's component and bare ones.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::sessionrig
+
+# The server's header on the dial under way (the host's connect when none
+# is), then a redirect in place of features.
+proc redirected {to} {
+    if {[rig::h] eq ""} { tacky::session::connect $rig::S }
+    mockstream::opened [rig::h] {encrypted 0}
+    mockstream::header [rig::h]
+    rig::el "<stream:error><see-other-host xmlns='urn:ietf:params:xml:ns:xmpp-streams'>$to</see-other-host></stream:error>"
+}
+proc first {type} {
+    foreach e [rig::notable] { if {[dict get $e type] eq $type} { return $e } }
+    return ""
+}
+proc dialled {} {
+    set c [mockstream::config [rig::h]]
+    set out [list [dict get $c endpoint]]
+    foreach k {host port url direct_tls tls} { if {[dict exists $c $k]} { lappend out $k [dict get $c $k] } }
+    return $out
+}
+# Connect only, with the server's header given as ATTRS.
+proc header {attrs args} {
+    set S [rig::new {*}$args]
+    rig::events
+    rig::open {} $attrs
+    return $S
+}
+
+# -- R19: redirects -------------------------------------------------------------------
+
+test stream-r19-see-other-host-redials-at-once {see-other-host redials the named host at once, STARTTLS kept, no error said; no port is 5222; the header still names the domain} -body {
+    set S [rig::new]
+    rig::events
+    redirected xmpp2.example.test:5999
+    set out [list [dialled] [lsearch -all -inline [rig::types] *error*] [lsearch -inline -all [rig::types] disconnected]]
+    redirected {[2001:db8::7]}
+    lappend out [dialled]
+    rig::wire
+    mockstream::opened [rig::h] {encrypted 0}
+    lappend out [dict get [lindex [mockstream::headers [rig::h]] end] to] \
+        [dict get [mockstream::config [rig::h]] domain]
+} -result {{tcp host xmpp2.example.test port 5999 direct_tls 0 tls required} {} {} {tcp host 2001:db8::7 port 5222 direct_tls 0 tls required} example.test example.test}
+
+test stream-r19-a-loop-is-followed-only-so-far {five redirects in a row are followed, the sixth ends the connection with see-other-host; the host's next connect starts the count over} -body {
+    set S [rig::new]
+    for {set i 0} {$i < 5} {incr i} { redirected loop.example.test }
+    rig::events
+    redirected loop.example.test
+    set e [first disconnected]
+    set out [list [string match "*6 times in a row*" [dict get $e reason]] [dict get $e condition]]
+    tacky::session::connect $S
+    lappend out [dialled]
+    redirected loop.example.test
+    lappend out [lindex [dialled] 2]
+} -result {1 see-other-host {tcp host 127.0.0.1 port 1 direct_tls 0 tls required} loop.example.test}
+
+test stream-r19-not-a-host-is-not-followed {a redirect to something that is no host is not followed} -body {
+    set out {}
+    foreach bad {{} {bad host} a:b:c host:0 host:99999 {[::1}} {
+        set S [rig::new]
+        rig::events
+        redirected $bad
+        set e [first disconnected]
+        lappend out [string match "*not followed*" [dict get $e reason]]
+    }
+    set out
+} -result {1 1 1 1 1 1}
+
+test stream-r19-the-kind-of-the-endpoint-is-kept {direct TLS stays direct and keeps its port unless one is named; a WebSocket endpoint is not moved by see-other-host; a domain looked up goes to STARTTLS 5222; an IPv6 literal ends at its bracket; see-other-uri names ws:// or wss:// without spaces or control characters} -body {
+    namespace eval ::tacky::session::stream {
+        set direct {kind directtls host a.example.test port 5223}
+        list [RedirectHost $direct b.example.test] [RedirectHost $direct b.example.test:443] \
+            [RedirectHost {kind websocket url wss://a.example.test/ws} b.example.test] \
+            [RedirectHost {kind srv} {[::1]}] [SplitHostPort {[::1]5222}] \
+            [RedirectUri https://b.example.test/ws 0] [RedirectUri "wss://b.example.test/a b" 1] \
+            [RedirectUri "wss://b.example.test/\x07" 1] [RedirectUri " ws://b.example.test/ws " 0]
+    }
+} -result {{ok {kind directtls host b.example.test port 5223}} {ok {kind directtls host b.example.test port 443}} {error {a WebSocket endpoint is redirected with see-other-uri}} {ok {kind starttls host ::1 port 5222}} {error {text after the IPv6 literal}} {error {not a ws:// or wss:// URI}} {error {the URI has spaces or control characters in it}} {error {the URI has spaces or control characters in it}} {ok {kind websocket url ws://b.example.test/ws}}}
+
+test stream-r19-see-other-uri-moves-a-websocket {<close see-other-uri/> moves a WebSocket to the URI named; from wss never to ws} -body {
+    set S [rig::new -url wss://example.test/xmpp-websocket]
+    rig::open {transport websocket encrypted 1}
+    mockstream::footer [rig::h] {tag close ns urn:ietf:params:xml:ns:xmpp-framing attrs {see-other-uri wss://ws2.example.test/x} body {} tail {} children {}}
+    rig::drain
+    set out [list [dialled]]
+    set S [rig::new -url wss://example.test/xmpp-websocket]
+    rig::open {transport websocket encrypted 1}
+    rig::events
+    mockstream::footer [rig::h] {tag close ns urn:ietf:params:xml:ns:xmpp-framing attrs {see-other-uri ws://ws2.example.test/x} body {} tail {} children {}}
+    lappend out [string match *unencrypted* [dict get [first disconnected] reason]]
+} -result {{websocket url wss://ws2.example.test/x tls required} 1}
+
+test stream-r19-see-other-host-on-a-websocket {a WebSocket stream's see-other-host has no URI to dial and is not followed, its condition kept} -body {
+    set S [rig::new -url wss://example.test/xmpp-websocket]
+    rig::open {transport websocket encrypted 1}
+    rig::events
+    set h [rig::h]
+    rig::el "<stream:error><see-other-host xmlns='urn:ietf:params:xml:ns:xmpp-streams'>ws2.example.test</see-other-host></stream:error>"
+    set e [first disconnected]
+    list [string match "*is not followed: a WebSocket stream is redirected with see-other-uri, not see-other-host" [dict get $e reason]] \
+        [dict get $e condition] [rig::h]
+} -result {1 see-other-host {}}
+
+test stream-r19-a-redirect-keeps-the-resume-id {the session the server holds was never reached: the redirected dial still resumes} -body {
+    set S [rig::new -autoreconnect 1 -backoff {100}]
+    rig::connect
+    mockstream::closed [rig::h] eof gone
+    rig::advance 100
+    rig::events; rig::wire
+    redirected other.example.test
+    set ::rig::Server(resume_h) 0
+    mockstream::onsend [rig::h] ::rig::Serve
+    mockstream::opened [rig::h]
+    mockstream::header [rig::h]
+    rig::login
+    list [rig::st resumable] [string match *<resume* [rig::wire]]
+} -result {1 1}
+
+# -- R21: the header ---------------------------------------------------------------------
+
+test stream-r21-our-header {a client's header names the domain, version 1.0, the account as from, jabber:client} -body {
+    set S [rig::new]
+    rig::open
+    lindex [mockstream::headers [rig::h]] 0
+} -result {to example.test version 1.0 from me@example.test xmlns jabber:client}
+
+test stream-r21-from-any-case {a header from the domain in any case is the domain; no from is accepted} -body {
+    set S [header {from EXAMPLE.Test}]
+    set out [::tacky::session::Get $S phase]
+    set S [header {}]
+    rig::login
+    lappend out [rig::st ready]
+    set S [rig::new]
+    rig::events
+    tacky::session::connect $S
+    mockstream::opened [rig::h]
+    mockstream::Deliver [rig::h] header {tag stream ns http://etherx.jabber.org/streams attrs {version 1.0 id x} body {} tail {} children {}}
+    lappend out [::tacky::session::Get $S phase]
+} -result {features 1 features}
+
+test stream-r21-another-domain-is-refused {a header from somebody else's domain ends the dial} -body {
+    set S [header {from evil.test}]
+    dict get [first disconnected] reason
+} -result {negotiation failed: the server's stream header is from "evil.test", not "example.test"}
+
+test stream-r21-version-one-or-later {no version, or one below 1.0, is a pre-RFC 3920 server; 1.0 and 2.0 are taken} -body {
+    set out {}
+    foreach v {{} 0.9 1.0 2.0} {
+        set h [dict create from example.test]
+        if {$v ne ""} { dict set h version $v } else { dict set h version "" }
+        set S [rig::new]
+        rig::events
+        tacky::session::connect $S
+        mockstream::opened [rig::h]
+        set a [dict create from example.test id s1 xmlns jabber:client]
+        if {$v ne ""} { dict set a version $v }
+        mockstream::Deliver [rig::h] header [dict create tag stream ns http://etherx.jabber.org/streams attrs $a body {} tail {} children {}]
+        set e [first disconnected]
+        lappend out [expr {$e eq "" ? "ok" : [dict get $e reason]}]
+    }
+    set out
+} -result {{negotiation failed: the server's stream is version (none), and this client speaks 1.0} {negotiation failed: the server's stream is version 0.9, and this client speaks 1.0} ok ok}
+
+test stream-r21-a-header-that-is-no-stream {a header in another element or namespace is refused} -body {
+    set S [rig::new]
+    rig::events
+    tacky::session::connect $S
+    mockstream::opened [rig::h]
+    mockstream::Deliver [rig::h] header {tag feed ns urn:x attrs {version 1.0} body {} tail {} children {}}
+    dict get [first disconnected] reason
+} -result {negotiation failed: the server's stream header is <feed/> in urn:x, not a stream}
+
+test stream-r21-the-restart-opens-again {after <success/> the stream is opened again on the same handle, and the earlier features go with it} -body {
+    set S [rig::new]
+    rig::connect
+    set hs [mockstream::headers [rig::h]]
+    list [llength $hs] [expr {[lindex $hs 0] eq [lindex $hs 1]}]
+} -result {2 1}
+
+test stream-r21-no-mechanisms {features with neither SASL nor SASL2 before authentication end the dial} -body {
+    set S [rig::new]
+    rig::events
+    rig::open
+    mockstream::features [rig::h] "<bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/>"
+    dict get [first disconnected] reason
+} -result {negotiation failed: no SASL mechanisms offered}
+
+# -- R22: component and bare ---------------------------------------------------------------
+
+test stream-r22-component {a component opens in jabber:component:accept with no from, dials without TLS, answers the stream id with SHA-1(id + secret) and is ready on <handshake/> as its domain} -body {
+    set S [rig::new -mode component -domain comp.example.test -password s3cret -username {}]
+    tacky::session::connect $S
+    set cfg [mockstream::config [rig::h]]
+    mockstream::opened [rig::h] {encrypted 0}
+    mockstream::header [rig::h] {from comp.example.test id abc version {}}
+    rig::drain
+    set hs [lindex [mockstream::headers [rig::h]] 0]
+    set hand [lindex [mockstream::take [rig::h]] 0]
+    set want [binary encode hex [tclcrypto::digest sha-1 abcs3cret]]
+    rig::el "<handshake/>"
+    set e [first ready]
+    list [dict get $cfg tls] $hs [dict get $hand tag] [expr {[dict get $hand body] eq $want}] \
+        [string match "*s3cret*" [rig::wire]] [dict get $e jid] [rig::st state]
+} -result {none {to comp.example.test version 1.0 xmlns jabber:component:accept} handshake 1 0 comp.example.test connected}
+
+test stream-r22-component-stanzas {a component's stanzas reach the host with no SM count, and features announced to it are ignored} -body {
+    set S [rig::new -mode component -domain comp.example.test -password s]
+    tacky::session::connect $S
+    mockstream::opened [rig::h] {encrypted 0}
+    mockstream::header [rig::h] {from comp.example.test id abc}
+    rig::el "<stream:features/>"
+    rig::el "<handshake/>"
+    rig::events
+    rig::el "<message from='a@b' to='x@comp.example.test' id='c1'/>"
+    set e [first stanza]
+    list [dict get $e h] [dict get $e node attrs id]
+} -result {0 c1}
+
+test stream-r22-component-refused {an element other than <handshake/> during the handshake ends the dial} -body {
+    set S [rig::new -mode component -domain comp.example.test -password s]
+    rig::events
+    tacky::session::connect $S
+    mockstream::opened [rig::h] {encrypted 0}
+    mockstream::header [rig::h] {from comp.example.test id abc}
+    rig::el "<iq type='get' id='x'/>"
+    dict get [first disconnected] reason
+} -result {negotiation failed: unexpected <iq/> during component handshake}
+
+test stream-r22-bare {a bare stream is ready with no JID, hands the features over as a stanza, never authenticates, and carries what the host sends} -body {
+    set S [rig::new -mode bare -allow-plain 1 -username {} -password {}]
+    tacky::session::connect $S
+    set cfg [mockstream::config [rig::h]]
+    mockstream::opened [rig::h] {encrypted 0}
+    mockstream::header [rig::h]
+    set hs [lindex [mockstream::headers [rig::h]] 0]
+    rig::el "<stream:features><register xmlns='http://jabber.org/features/iq-register'/></stream:features>"
+    set evs [rig::notable]
+    set ready [lsearch -inline -index 1 $evs ready]
+    set st [lsearch -inline -index 1 $evs stanza]
+    tacky::session::send $S [dict create tag iq ns jabber:client attrs {type get id reg1} body {} tail {} \
+        children [list [dict create tag query ns jabber:iq:register attrs {} body {} tail {} children {}]]]
+    set w [rig::wire]
+    list [dict get $cfg tls] [dict exists $hs from] [dict get $ready jid] [dict get $st node tag] \
+        [string match *<auth* $w] [string match *id='reg1'* $w]
+} -result {prefer 0 {} features 0 1}
+
+# -- the rest of a dial ------------------------------------------------------------------------
+
+test stream-errors-end-with-their-condition {a stream error is a transport failure with its condition and text; <conflict/> is an auth error, never retried} -body {
+    set S [rig::new -autoreconnect 1]
+    rig::connect
+    rig::events
+    rig::el "<stream:error><policy-violation xmlns='urn:ietf:params:xml:ns:xmpp-streams'/><text xmlns='urn:ietf:params:xml:ns:xmpp-streams'>slow down</text></stream:error>"
+    set e [first conn_error]
+    set out [list [dict get $e reason] [dict get $e condition]]
+    set S [rig::new -autoreconnect 1]
+    rig::connect
+    rig::events
+    rig::el "<stream:error><conflict xmlns='urn:ietf:params:xml:ns:xmpp-streams'/></stream:error>"
+    set e [first auth_error]
+    lappend out [dict get $e reason] [dict get $e condition] [rig::st state]
+} -result {{stream error: policy-violation: slow down} policy-violation {stream error: conflict} conflict disconnected}
+
+test stream-the-server-closes {the server's footer ends the connection: stream closed by the server} -body {
+    set S [rig::new]
+    rig::connect
+    rig::events
+    mockstream::footer [rig::h]
+    rig::drain
+    dict get [first disconnected] reason
+} -result {stream closed by the server}
+
+test stream-a-refused-certificate {a refused certificate is reported, then the failure it caused} -body {
+    set S [rig::new]
+    tacky::session::connect $S
+    rig::events
+    mockstream::cert [rig::h] {host example.test reason self_signed sha256 AA:BB subject CN=x issuer CN=x not_before 1 not_after 2 detail d}
+    mockstream::closed [rig::h] cert "invalid peer certificate: UnknownIssuer"
+    set evs [rig::notable]
+    list [lmap e $evs {dict get $e type}] [dict get [lindex $evs 0] reason] [dict get [lindex $evs 0] sha256] \
+        [dict get [lindex $evs 1] reason]
+} -result {{certificate_untrusted disconnected state} self_signed AA:BB {invalid peer certificate: UnknownIssuer}}
+
+test stream-the-generation-guard {what a dial given up still says is dropped, and its handle buried once closed} -body {
+    set S [rig::new -resume-timeout 600]
+    tacky::session::connect $S
+    set old [rig::h]
+    mockstream::closing $old manual
+    rig::advance 600
+    tacky::session::network_changed $S
+    rig::events
+    mockstream::element $old "<message from='a@b' id='ghost'/>"
+    mockstream::Deliver $old open {encrypted 1}
+    set out [list [rig::notable] [mockstream::exists $old]]
+    mockstream::Deliver $old closed {reason eof text bye}
+    lappend out [rig::notable] [mockstream::exists $old] [rig::st state]
+} -result {{} 1 {} 0 connecting}
+
+test stream-a-second-open-is-nothing {a second `open` event for the same dial does not open the stream again} -body {
+    set S [rig::new]
+    tacky::session::connect $S
+    mockstream::opened [rig::h]
+    mockstream::opened [rig::h]
+    list [llength [mockstream::headers [rig::h]]] [rig::st state]
+} -result {1 connecting}
+
+test stream-opened-in-the-clear-by-the-core {a link that says the core opened the stream itself is not opened again; its header and features follow} -body {
+    set S [rig::new -allow-plain 1]
+    tacky::session::connect $S
+    mockstream::onsend [rig::h] ::rig::Serve
+    mockstream::opened [rig::h] {encrypted 0 opened 1}
+    mockstream::header [rig::h]
+    set n [llength [mockstream::headers [rig::h]]]
+    rig::login
+    list $n [dict get [mockstream::config [rig::h]] tls] [rig::st ready] [llength [mockstream::headers [rig::h]]]
+} -result {0 prefer 1 1}
+
+test stream-the-link-before-and-after {before the stream core speaks, the link is the endpoint dialled (direct TLS named, an SRV lookup naming none); once open, the core's word; the negotiation's own facts beside it} -body {
+    set S [rig::new -host xmpp.example.test -port 5223 -tls direct]
+    tacky::session::connect $S
+    set l [rig::st link]
+    set out [list [dict get $l host] [dict get $l port] [dict get $l direct_tls] [dict get $l endpoint_source] [dict get $l transport]]
+    set S2 [tacky::session::open -command list]
+    tacky::session::configure $S2 -domain example.test
+    tacky::session::connect $S2
+    set l [dict get [tacky::session::status $S2] link]
+    lappend out [dict get $l host] [dict get $l port] [dict get $l endpoint_source]
+    tacky::session::destroy $S2
+    set S [rig::new]
+    rig::connect
+    set l [rig::st link]
+    lappend out [dict get $l transport] [dict get $l tls_version] [dict get $l sasl_mechanism] [dict get $l resumed]
+} -result {xmpp.example.test 5223 1 manual {} {} 0 {} tcp TLSv1.3 PLAIN 0}
+
+test stream-a-websocket-url-names-its-host-and-port {wss and ws URLs, an IPv6 literal, a URL without a scheme} -body {
+    namespace eval ::tacky::session::session {
+        list [UrlHostPort wss://chat.example.test/xmpp-websocket] [UrlHostPort ws://127.0.0.1:5280/ws] \
+            [UrlHostPort {wss://[::1]:5443/ws}] [UrlHostPort chat.example.test:5280/ws] [UrlHostPort chat.example.test]
+    }
+} -result {{chat.example.test 443 1} {127.0.0.1 5280 0} {::1 5443 1} {chat.example.test 5280 0} {chat.example.test 80 0}}
+
+test stream-connect-dicts {what tacky::stream connect is told for each endpoint and policy} -body {
+    set out {}
+    foreach opts {{} {-host h -port 5269} {-host h -tls direct} {-url wss://w/x} {-host h -allow-plain 1}} {
+        set S [rig::new {*}$opts]
+        if {$opts eq ""} { tacky::session::configure $S -domain example.test }
+        tacky::session::connect $S
+        lappend out [dialled]
+    }
+    set out
+} -result {{srv tls required} {tcp host h port 5269 direct_tls 0 tls required} {tcp host h port 1 direct_tls 1 tls required} {websocket url wss://w/x tls required} {tcp host h port 1 direct_tls 0 tls prefer}}
+
+test stream-configure-checks {configure refuses what tacky::core settings refused, in its words} -body {
+    set S [rig::new]
+    set out {}
+    foreach a {{-domain d -port 70000} {-domain d -backoff {1 x}} {-port 1} {-domain d -mode x} {-domain d -tls x}
+               {-domain d -bogus 1} {-domain d -ack-timeout -1} {-domain d -tls-overrides {{sha256 zz}}}
+               {-domain d -tls-overrides {{host h sha256 zz}}}} {
+        catch {tacky::session::configure $S {*}$a} e
+        lappend out $e [lindex $::errorCode 3]
+    }
+    set out
+} -result {{-port out of range} ARG {-backoff takes non-negative milliseconds} ARG {-domain is required} ARG {-mode must be client, bare or component} ARG {-tls must be starttls or direct} ARG {unknown option -bogus} ARG {-ack-timeout must be >= 0} ARG {-tls-overrides: an entry names no host} ARG {-tls-overrides: "zz" is not a SHA-256 fingerprint} ARG}
+
+test stream-seam-errors {an unknown handle is BAD_HANDLE; connect before configure is ERROR; a tagless node and a bad h are ARG} -body {
+    set S [tacky::session::open -command list]
+    set out {}
+    catch {tacky::session::status tackysession999}; lappend out [lindex $::errorCode 3]
+    catch {tacky::session::connect $S}; lappend out [lindex $::errorCode 3]
+    catch {tacky::session::send $S {ns x}} e; lappend out $e
+    catch {tacky::session::handled $S -1}; lappend out [lindex $::errorCode 3]
+    catch {tacky::session::handled $S 4294967296} e; lappend out [string match {*h (a count)*} $e]
+    catch {tacky::session::active $S maybe}; lappend out [lindex $::errorCode 3]
+    catch {tacky::session::open -core x}; lappend out [lindex $::errorCode 3]
+    tacky::session::destroy $S
+    set out
+} -result {BAD_HANDLE ERROR {node has no tag} ARG 1 ARG ARG}
