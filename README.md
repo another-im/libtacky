@@ -91,7 +91,8 @@ pin or a time-limited exception; secrets never reach a log.
 <!-- stats:architecture -->
 | component | language | what it is | code | tests | coverage |
 |---|---|---|---:|---:|---|
-| **core** | C | `ext/core`: `tacky::core`, the binding of tacky-core: the stream, the TLS channel, the XML fragments crossing as node dicts, and `json` over serde_json; `ext/common.h`, shared by the bindings | 2,283 | 1,681 | 98.2 % lines |
+| **core** | Tcl | `tacky/wire`: the wire, a host's calls dispatched through the schema's allow-list, replies, events | 705 | 753 | 95.7 % procs |
+|  | C | `ext/core`: `tacky::core`, the binding of tacky-core: the stream, the TLS channel, the XML fragments crossing as node dicts, and `json` over serde_json; `ext/common.h`, shared by the bindings | 2,283 | 1,681 | 98.2 % lines |
 |  | Rust | `tacky-core`: the stream core: SRV and host-meta, TCP, STARTTLS, direct TLS and WebSocket over rustls, the certificate verdicts, the bounded XML stream; sans-io TLS and the C ABI, which also carries tacky-keyring's | 8,502 | 5,235 | 97.7 % lines |
 | **crypto** | C | `ext/crypto`: the `tacky::crypto` binding: the push envelope, boxes, AEAD, hashcash, digests, HMAC, PBKDF2 | 528 | 407 | 96.9 % lines |
 |  | Rust | `tacky-crypto`: SHA-1/2/3, HMAC, HKDF, PBKDF2, AES (CBC, CTR, GCM) and X25519 over the RustCrypto crates, with a C ABI | 543 | 1,375 | 91.5 % lines |
@@ -106,9 +107,8 @@ pin or a time-limited exception; secrets never reach a log.
 |  | Rust | `tacky-omemo`: the OMEMO ratchet: X3DH, the Double Ratchet, XEdDSA, the wire framing and payload cipher of OMEMO 0.3, with a C ABI | 1,394 | 2,437 | 97.2 % lines |
 | **storage** | Tcl | `tacky/storage`: the store, `taco_store` over the `sqlite3` package | 864 | 497 | 100.0 % procs |
 |  | C | `tacky-crypto/sqlcipher`: the SQLCipher provider on tacky-crypto; the `sqlite3` package itself is the SQLCipher amalgamation, built and not counted (`ext/sqlite3` holds its tests) | 169 | 527 | -- |
-| **wire** | Tcl | `tacky/wire`: dispatch through the schema's allow-list, replies, events | 705 | 753 | 95.7 % procs |
 | **xmpp** | Tcl | `tacky/xmpp`: JIDs (RFC 7622), the stanza node, `xsearch` and data forms; `session`, the XMPP session over the stream core (SASL2, Bind 2, FAST, SCRAM, stream management, CSI, liveness and reconnects, the XML console); `client`, one module per area (accounts, roster, messages, MUC, OMEMO, calls, files); `component`, the XEP-0114 host with its iq router and the XEP-0030 and XEP-0050 responders; and `tests/driver`, taco driven in process | 43,010 | 73,230 | 99.8 % procs |
-| everything else | C, Tcl, Python, sh, make, CMake | embed/ (the host side: `tacky.h`, `tackyd`, the image builder, the browser notifier), examples/, tools/, the test runner and server scripts, the build files (tacky-media's among them); not in the total | 9,402 | 2,638 | -- |
+| everything else | C, Tcl, Python, sh, make, CMake | embed/ (the host side: `tacky.h`, `tackyd`, the image builder, the browser notifier), examples/, tools/, the test runner and server scripts, the build files (tacky-media's among them); not in the total | 9,400 | 2,638 | -- |
 | **total** (without *everything else*) | Tcl 46,512 · C/C++ 16,849 · Rust 11,166 | | **74,527** | **100,809** | Tcl 99.6 % procs · Rust 97.3 % lines · C 97.6 % lines |
 
 One row per component and language, the component named on its first row. *code*: lines of code, without blank lines, comments and generated files; the total counts the components alone, by language in its second column, and leaves the *everything else* row out. *tests*: the lines of test code that exercise that part (tools/stats.py's `COMPONENTS` and `TEST_RULES` say which go where; an extension's Tcl suites count as tests of its C). The total and the summary count the library alone, its Tcl, C, C++ and Rust and their tests; the *everything else* row is shown but not counted. *coverage*: Tcl the procedures of tacky/ some suite called, Rust and C the lines run, from the `make coverage-all` run on 2026-10-07 at commit `835ccc80`.

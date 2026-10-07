@@ -239,12 +239,13 @@ def file_counts(root):
 COMPONENTS = [
     # (component, {language: what it is}, path prefixes), listed alphabetically.
     ('core', {
+        'Tcl': "`tacky/wire`: the wire, a host's calls dispatched through the schema's allow-list, replies, events",
         'C': '`ext/core`: `tacky::core`, the binding of tacky-core: the stream, the TLS channel, the XML '
              'fragments crossing as node dicts, and `json` over serde_json; `ext/common.h`, shared by the bindings',
         'Rust': '`tacky-core`: the stream core: SRV and host-meta, TCP, STARTTLS, direct TLS and WebSocket '
                 'over rustls, the certificate verdicts, the bounded XML stream; sans-io TLS and the C ABI, '
                 'which also carries tacky-keyring\'s',
-    }, ('ext/core/', 'ext/', 'tacky-core/')),
+    }, ('tacky/wire/', 'ext/core/', 'ext/', 'tacky-core/')),
     ('crypto', {
         'Rust': '`tacky-crypto`: SHA-1/2/3, HMAC, HKDF, PBKDF2, AES (CBC, CTR, GCM) and X25519 over '
                 'the RustCrypto crates, with a C ABI',
@@ -280,9 +281,6 @@ COMPONENTS = [
         'C': '`tacky-crypto/sqlcipher`: the SQLCipher provider on tacky-crypto; the `sqlite3` package '
              'itself is the SQLCipher amalgamation, built and not counted (`ext/sqlite3` holds its tests)',
     }, ('tacky/storage/', 'ext/sqlite3/', 'tacky-crypto/sqlcipher/')),
-    ('wire', {
-        'Tcl': "`tacky/wire`: dispatch through the schema's allow-list, replies, events",
-    }, ('tacky/wire/',)),
     ('xmpp', {
         'Tcl': '`tacky/xmpp`: JIDs (RFC 7622), the stanza node, `xsearch` and data forms; `session`, the '
                'XMPP session over the stream core (SASL2, Bind 2, FAST, SCRAM, stream management, CSI, '
@@ -307,7 +305,7 @@ REST = ('everything else', 'C, Tcl, Python, sh, make, CMake',
 # name says it is about another component; tests/integration/ drives the
 # client against a real server; an extension's Tcl suites test its C.
 TEST_RULES = [
-    (r'^tests/client/test_wire', 'wire', None),
+    (r'^tests/client/test_wire', 'core', None),
     (r'^tests/(client|tcl)/test_storage_package', 'storage', None),
     (r'^tests/client/test_https', 'https', None),
     (r'^tests/client/(test_media_|media_conformance|mock_media|mock_rtc)', 'media', None),
