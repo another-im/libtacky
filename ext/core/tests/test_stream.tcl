@@ -23,7 +23,7 @@
 # a refused certificate's CERT and CLOSED cert, pins and exceptions, and
 # channel binding bytes.
 #
-# Usage: tclsh9.0 test_tackystream.tcl /path/to/_build/ext/tackycore ?RELAY?
+# Usage: tclsh9.0 test_stream.tcl /path/to/_build/ext/core ?RELAY?
 set extdir [file normalize [lindex $argv 0]]
 set relay [lindex $argv 1]
 lappend auto_path $extdir

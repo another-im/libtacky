@@ -72,12 +72,12 @@ coverage-all-run: tls-test-server stream-relay $(FAULT_SHIM)
 	cd $(COV_DIR) && export LLVM_PROFILE_FILE=$(COV_ALL_PROF)/ext-%p-%m.profraw; \
 	$(TCLSH9) $(abspath $(EXT_SRC))/tackykeyring/tests/test_tackykeyring.tcl $(COV_DIR)/ext/tackykeyring && \
 	$(FAULT_RUN) $(abspath $(EXT_SRC))/tackykeyring/tests/test_tackykeyring_faults.tcl $(COV_DIR)/ext/tackykeyring && \
-	$(TCLSH9) $(abspath $(EXT_SRC))/tackycore/tests/test_tackyxml.tcl $(COV_DIR)/ext/tackycore && \
-	$(FAULT_RUN) $(abspath $(EXT_SRC))/tackycore/tests/test_tackyxml_faults.tcl $(COV_DIR)/ext/tackycore && \
-	$(TCLSH9) $(abspath $(EXT_SRC))/tackycore/tests/test_tackytls.tcl $(COV_DIR)/ext/tackycore $(abspath $(TLS_TEST_SERVER)) && \
-	$(FAULT_RUN) $(abspath $(EXT_SRC))/tackycore/tests/test_tackytls_faults.tcl $(COV_DIR)/ext/tackycore $(abspath $(TLS_TEST_SERVER)) && \
-	$(TCLSH9) $(abspath $(EXT_SRC))/tackycore/tests/test_tackystream.tcl $(COV_DIR)/ext/tackycore $(abspath $(STREAM_RELAY)) && \
-	$(FAULT_RUN) $(abspath $(EXT_SRC))/tackycore/tests/test_tackystream_faults.tcl $(COV_DIR)/ext/tackycore && \
+	$(TCLSH9) $(abspath $(EXT_SRC))/core/tests/test_xml.tcl $(COV_DIR)/ext/core && \
+	$(FAULT_RUN) $(abspath $(EXT_SRC))/core/tests/test_xml_faults.tcl $(COV_DIR)/ext/core && \
+	$(TCLSH9) $(abspath $(EXT_SRC))/core/tests/test_tls.tcl $(COV_DIR)/ext/core $(abspath $(TLS_TEST_SERVER)) && \
+	$(FAULT_RUN) $(abspath $(EXT_SRC))/core/tests/test_tls_faults.tcl $(COV_DIR)/ext/core $(abspath $(TLS_TEST_SERVER)) && \
+	$(TCLSH9) $(abspath $(EXT_SRC))/core/tests/test_stream.tcl $(COV_DIR)/ext/core $(abspath $(STREAM_RELAY)) && \
+	$(FAULT_RUN) $(abspath $(EXT_SRC))/core/tests/test_stream_faults.tcl $(COV_DIR)/ext/core && \
 	$(MAKE) -C $(abspath $(TACKY_DIR)) -f $(abspath $(firstword $(MAKEFILE_LIST))) EXT_DIR=$(COV_DIR)/ext \
 	    CARGO_TARGET_DIR=$(COV_ALL_TARGET) TACKYCRYPTO_FAULTS=$(COV_DIR)/fault/tackycrypto \
 	    TCLEXT_CFLAGS='$(subst $(HARDEN_O2),-O0 -g --coverage,$(TCLEXT_CFLAGS))' test-tackycrypto && \

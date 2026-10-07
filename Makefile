@@ -84,7 +84,7 @@ APP_EXCLUDE  := tests dist
 # library itself: both are tacky-media's (deps.mk, MEDIA_BACKEND). No
 # XML parser:
 # tacky-core's stream core parses and writes the stream, and the carried elements go
-# through tacky::core::xml (the package tacky::core, ext/tackycore);
+# through tacky::core::xml (the package tacky::core, ext/core);
 # tests/client/xmlpeer.tcl, which plays the *server*, runs against the
 # checkout with the system tdom.
 #
@@ -195,14 +195,14 @@ SQLCIPHER_TCLSH := $(abspath $(TCLSH))
 $(SQLCIPHER_AMALG): $(TCLSH)
 endif
 
-# tackycore: the binding of tacky-core, the package tacky::core (the core's
+# core: the binding of tacky-core, the package tacky::core (the core's
 # commands, the XML boundary, the TLS channel) over the same Rust archive.
-$(EXT_STATIC_DIR)/libtackycore.a: $(TACKYCORE_SRCS) $(EXT_SRC)/tackycore/tackycore.h $(EXT_SRC)/tackycore/view.h $(EXT_COMMON_H) $(TCLSH)
+$(EXT_STATIC_DIR)/libtackycore.a: $(TACKYCORE_SRCS) $(EXT_SRC)/core/tackycore.h $(EXT_SRC)/core/view.h $(EXT_COMMON_H) $(TCLSH)
 	mkdir -p $(@D)
-	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackycore.o $(EXT_SRC)/tackycore/tackycore.c
-	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackyxml.o $(EXT_SRC)/tackycore/tackyxml.c
-	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/tackycore/tackytls.c
-	$(CC) $(EXT_CFLAGS) -c -o $(@D)/view.o $(EXT_SRC)/tackycore/view.c
+	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackycore.o $(EXT_SRC)/core/tackycore.c
+	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackyxml.o $(EXT_SRC)/core/tackyxml.c
+	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/core/tackytls.c
+	$(CC) $(EXT_CFLAGS) -c -o $(@D)/view.o $(EXT_SRC)/core/view.c
 	rm -f $@ && $(AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackytls.o $(@D)/view.o
 
 # tackyomemo: the ratchet's commands (tacky::omemo::ratchet), over the crate's own
@@ -527,10 +527,10 @@ $(A_EXT_DIR)/libsqlite3tcl.a: $(SQLCIPHER_AMALG) $(SQLITE3_PROVIDER)
 
 $(A_EXT_DIR)/libtackycore.a: $(TACKYCORE_SRCS)
 	mkdir -p $(@D)
-	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/tackycore.o $(EXT_SRC)/tackycore/tackycore.c
-	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/tackyxml.o $(EXT_SRC)/tackycore/tackyxml.c
-	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/tackycore/tackytls.c
-	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/view.o $(EXT_SRC)/tackycore/view.c
+	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/tackycore.o $(EXT_SRC)/core/tackycore.c
+	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/tackyxml.o $(EXT_SRC)/core/tackyxml.c
+	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/core/tackytls.c
+	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/view.o $(EXT_SRC)/core/view.c
 	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackytls.o $(@D)/view.o
 
 $(A_EXT_DIR)/libtackyomemo.a: $(EXT_SRC)/tackyomemo/tackyomemo.c
@@ -667,10 +667,10 @@ $(I_EXT_DIR)/libsqlite3tcl.a: $(SQLCIPHER_AMALG) $(SQLITE3_PROVIDER)
 
 $(I_EXT_DIR)/libtackycore.a: $(TACKYCORE_SRCS)
 	mkdir -p $(@D)
-	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/tackycore.o $(EXT_SRC)/tackycore/tackycore.c
-	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/tackyxml.o $(EXT_SRC)/tackycore/tackyxml.c
-	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/tackycore/tackytls.c
-	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/view.o $(EXT_SRC)/tackycore/view.c
+	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/tackycore.o $(EXT_SRC)/core/tackycore.c
+	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/tackyxml.o $(EXT_SRC)/core/tackyxml.c
+	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/core/tackytls.c
+	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/view.o $(EXT_SRC)/core/view.c
 	rm -f $@ && $(I_AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackytls.o $(@D)/view.o
 
 $(I_EXT_DIR)/libtackyomemo.a: $(EXT_SRC)/tackyomemo/tackyomemo.c
@@ -830,10 +830,10 @@ $(W_EXT_DIR)/libsqlite3tcl.a: $(SQLCIPHER_AMALG) $(SQLITE3_PROVIDER)
 
 $(W_EXT_DIR)/libtackycore.a: $(TACKYCORE_SRCS)
 	mkdir -p $(@D)
-	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/tackycore.o $(EXT_SRC)/tackycore/tackycore.c
-	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/tackyxml.o $(EXT_SRC)/tackycore/tackyxml.c
-	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/tackycore/tackytls.c
-	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/view.o $(EXT_SRC)/tackycore/view.c
+	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/tackycore.o $(EXT_SRC)/core/tackycore.c
+	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/tackyxml.o $(EXT_SRC)/core/tackyxml.c
+	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/core/tackytls.c
+	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/view.o $(EXT_SRC)/core/view.c
 	rm -f $@ && $(W_AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackytls.o $(@D)/view.o
 
 $(W_EXT_DIR)/libtackyomemo.a: $(EXT_SRC)/tackyomemo/tackyomemo.c

@@ -1,4 +1,4 @@
-# ext/tackycore -- the Tcl 9 binding of tacky-core
+# ext/core -- the Tcl 9 binding of tacky-core
 
 One stubs-linked extension over the C ABI of `tacky-core`
 (`tacky_stream.h`, and `tacky_ffi.h`, which includes it), providing one
@@ -16,7 +16,7 @@ the codes and names are unchanged.
 | `tackytls.c` | `tacky::core::tls::import/socket/handshake/status` | the sans-io TLS object (`tacky_tls_*`) |
 | `view.c` | -- | the element view to and from a node dict, the certificate report, link and counters as dicts, for the other three |
 
-`deps.mk`'s `tackycore` (`make tackycore`) builds `_build/ext/tackycore/`:
+`deps.mk`'s `core` (`make core`) builds `_build/ext/core/`:
 `tackycore.so`, linked against the one `libtacky_core.so` beside
 tackykeyring.so (RUNPATH `$ORIGIN/../tackykeyring`), and a `pkgIndex.tcl`
 that names `tacky::core`, loaded as `Tackycore`. In
@@ -33,14 +33,14 @@ element view both ways. Until 2026-10-07 the extension also carried the
 Rust session's frame commands, over the same delivery; the Tcl session
 (`lib/xmpp/session/`) took their place.
 
-`make test-tackycore` runs the three suites under `tests/`, each followed
+`make test-core` runs the three suites under `tests/`, each followed
 by its fault suite under `tests/c/fault_shim.c` (what no input makes
 the FFI say), then Tacky's `tests/tcl/test_session.tcl`. Each suite is a
 plain script that takes the extension's directory:
 
-    tclsh9.0 tests/test_tackystream.tcl _build/ext/tackycore ?<relay>?
-    tclsh9.0 tests/test_tackyxml.tcl    _build/ext/tackycore
-    tclsh9.0 tests/test_tackytls.tcl    _build/ext/tackycore <tls-test-server>
+    tclsh9.0 tests/test_stream.tcl _build/ext/core ?<relay>?
+    tclsh9.0 tests/test_xml.tcl    _build/ext/core
+    tclsh9.0 tests/test_tls.tcl    _build/ext/core <tls-test-server>
 
 ## tacky::core::stream: the stream
 
@@ -126,7 +126,7 @@ https 443 tacky::core::tls::socket` calls. Non-blocking mode and the readable
 and writable events work as on a socket; a TLS failure is a channel error with
 `-errorcode {TACKY tacky::core 2 TLS}`, and the commands raise
 `{TACKY tacky::core <code> <NAME>}`: ARG, TLS, PANIC, UNAVAILABLE, IO,
-BAD_CHANNEL. The suite (`tests/test_tackytls.tcl`) runs against
+BAD_CHANNEL. The suite (`tests/test_tls.tcl`) runs against
 tacky-core's `tls-test-server` (`make tls-test-server`).
 
 The object below never blocks or touches a descriptor, so the Tcl event loop

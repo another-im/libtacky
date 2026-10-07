@@ -50,7 +50,7 @@ tests/client/mock_session.tcl); the namespace was `::tacky::session` until
       {type console dir in|out xml X bytes N ts T}
 
 The `-option`s of `configure` are the ones the Rust session's settings took
-(ext/tackycore/tackycore.c's SettingsCmd until 2026-10-07), with the same names,
+(ext/core/tackycore.c's SettingsCmd until 2026-10-07), with the same names,
 defaults and words for what is wrong; the session reads them from its own dict
 now. tests/tcl/test_session.tcl is the contract suite: green on the Rust session
 before, green on this one after. `-core` is accepted and ignored by `open`, and
@@ -249,7 +249,7 @@ Two things the session relies on that the section leaves open:
       not call `open` for that dial; without it the session answers `open`
       with `tacky::core::stream open H ATTRS` (to, from, version, xmlns)
 
-## What `tacky::core::stream` delivers (the binding, ext/tackycore)
+## What `tacky::core::stream` delivers (the binding, ext/core)
 
 `tacky::core::stream new -command PREFIX` calls `{*}PREFIX H KIND DATA`, KIND and DATA:
 

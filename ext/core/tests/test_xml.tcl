@@ -12,7 +12,7 @@
 # (100 levels, 65,536 elements, the binding's own depth guard), names XML
 # refuses, and Tcl 9's C0 80 for U+0000.
 #
-# Usage: tclsh9.0 test_tackyxml.tcl /path/to/_build/ext/tackycore
+# Usage: tclsh9.0 test_xml.tcl /path/to/_build/ext/core
 set extdir [file normalize [lindex $argv 0]]
 lappend auto_path $extdir
 package require tacky::core

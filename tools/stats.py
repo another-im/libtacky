@@ -267,7 +267,7 @@ COMPONENTS = [
      'the `tacky::media` contract calls run on, and its backends: the native adapter over '
      '`ext/tackymedia` (`webrtc` or `datachannel`, one per build), `host` and `remote`',
      ('lib/media/',)),
-    ('`ext/tackycore`, `ext/tackykeyring`, `ext/tackyomemo`', 'C, Tcl',
+    ('`ext/core`, `ext/tackykeyring`, `ext/tackyomemo`', 'C, Tcl',
      'the Tcl bindings of tacky-core (the stream, the XML fragments, the TLS channel), tacky-keyring '
      'and tacky-omemo, and the header and fault shim they share',
      # after ext/sqlite3, ext/tackycrypto and ext/tackymedia above: ext/common.h and the three
@@ -322,8 +322,8 @@ TEST_RULES = [
     (r'^tests/client/(test_media_|media_conformance|mock_media|mock_rtc)', '`lib/media`'),
     (r'^tests/client/test_(jid|xmppnode|driver_init)\.tcl$|^tests/tcl/test_driver\.tcl$',
      '`lib/xmpp`, `tests/driver`'),
-    (r'^tests/tcl/test_profile_lock\.tcl$', '`ext/tackycore`, `ext/tackykeyring`, `ext/tackyomemo`'),
-    (r'^tests/c/fault_shim\.c$', '`ext/tackycore`, `ext/tackykeyring`, `ext/tackyomemo`'),
+    (r'^tests/tcl/test_profile_lock\.tcl$', '`ext/core`, `ext/tackykeyring`, `ext/tackyomemo`'),
+    (r'^tests/c/fault_shim\.c$', '`ext/core`, `ext/tackykeyring`, `ext/tackyomemo`'),
     (r'^tests/embed_host\.c$', '`embed/`'),
     (r'^tests/emnotify/', '`embed/`'),
     (r'^tests/(client|integration)/test_component', '`lib/xmpp/component`'),

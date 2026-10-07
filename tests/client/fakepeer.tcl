@@ -1165,7 +1165,7 @@ snit::type fakepeer {
 namespace eval fpeer {
     variable OAUTH_DISCOVERY_URL https://example.test/.well-known/oauth-authorization-server
     # tackycrypto where it loads (the taco suites), tcllib's otherwise (the
-    # contract suite under test-tackycore, which loads neither taco nor it).
+    # contract suite under test-core, which loads neither taco nor it).
     variable Crypto [expr {![catch {package require tacky::crypto}]}]
     if {!$Crypto} { package require sha1 }
 }

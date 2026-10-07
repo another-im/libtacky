@@ -212,7 +212,7 @@ and SASL2, SCRAM, FAST, OAuth, bind and Bind 2, stream management, CSI,
 liveness, reconnection, the console. The seam `tacky::xmpp::session` kept its
 commands and event dicts field for field, so `connection.tcl`'s conn and
 bareconn did not change. No JSON crosses the Tcl boundary: the binding
-builds node dicts from the ABI's C element view (`ext/tackycore/view.c`).
+builds node dicts from the ABI's C element view (`ext/core/view.c`).
 tacky-xmpp, the `Backend` trait, the JSON tree commands and
 `ext/common/atcl_json.h` are deleted; the gate was the integration suite at
 develop's counts (Prosody 134/0/10, ejabberd 130/0/14), twice. Still to
@@ -307,7 +307,18 @@ tests/driver/tackydriver.tcl (`tackydriver`) is tests/driver/driver.tcl
 test_tackywire*.tcl are test_wire*.tcl, test_tackydriver*.tcl
 test_driver*.tcl, test_tackykeyring_layer.tcl test_keyring_layer.tcl, and
 test_tackystorage*.tcl test_storage_package*.tcl (test_storage*.tcl being
-the client module's); the bindings' suites under ext/ keep theirs.
+the client module's); the bindings' suites under ext/ keep theirs. The C
+bindings provide packages named after their crates: tackycore, tackyxml and
+tackytls are the one package `tacky::core` (commands `tacky::core::stream`,
+`tacky::core::xml::*`, `tacky::core::tls::*`), tackycrypto is
+`tacky::crypto`, tackyomemo `tacky::omemo` (`tacky::omemo::ratchet`),
+tackymedia::rtc and ::view `tacky::media::rtc` and `::view`, tackykeyring
+`tacky::keyring::native` (the typed layer's commands `::tacky::keyring::*`);
+every errorcode is `{TACKY <package> <code> <NAME>}` (ATCL until then), and
+the .so names and Init symbols stayed. The binding directories lost their
+prefix with their outputs and goals: ext/tackycore is ext/core
+(`_build/ext/core/`, `make core`, `test-core`, its suites test_stream,
+test_tls and test_xml).
 
 **Releases.** Tags `v1.0.0-alpha1` to `alpha5`; alpha5 (2026-10-07) is
 pushed. The API is frozen except where the user accepts a break (it is
@@ -335,7 +346,7 @@ is not release material. Check with `objdump -T | grep GLIBC_`.
   -j 8 test_x.tcl'`. Rust: `cargo test --offline` with
   `CARGO_HOME=/src/_build/linux/.cargo CARGO_TARGET_DIR=/src/_build/linux/target`;
   after a Rust change rebuild the binding (`docker/run.sh docker/in-image.sh
-  tackycore`).
+  core`).
 - Use every core: `JOBS` defaults to `nproc`; never pass a lower `-j`.
 - Parallel shell calls share one working directory: use absolute paths and
   `git -C`, never a `cd` another call could race.

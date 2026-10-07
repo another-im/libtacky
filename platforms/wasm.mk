@@ -14,7 +14,7 @@
 #   WASM_OUT/lib/libtcl9.0.a        Tcl 9 for wasm32-unknown-emscripten, static,
 #                                   no loading (tcl.mk's pinned tarball)
 #   WASM_OUT/lib/libtacky-wasm.a    our C, as static packages without stubs:
-#                                   tackykeyring, tackycore (tacky::core
+#                                   tackykeyring, core (tacky::core
 #                                   without tacky::core::tls: the core here
 #                                   has no TLS of its own),
 #                                   tackyomemo, tackycrypto (ext/tackycrypto),
@@ -156,7 +156,7 @@ SQLITE_CFLAGS := -DSQLITE_TEMP_STORE=2 -DSQLITE_THREADSAFE=0 -DSQLITE_DQS=0 -DSQ
 # libtcl9.0.a provides.
 EMFLAGS  := -O2 -fexceptions -sUSE_ZLIB=1
 INCLUDES := -I$(TCL_SRC)/generic -I$(TCL_SRC)/unix -I$(TCL_OBJ) -I$(NOTIFY)
-EXT_INCLUDES := -I$(EXT)/tackykeyring -I$(EXT)/tackycore
+EXT_INCLUDES := -I$(EXT)/tackykeyring -I$(EXT)/core
 
 PKG_OBJS := $(OBJ)/tackykeyring.o $(OBJ)/tackyxml.o $(OBJ)/tackycore.o $(OBJ)/view.o $(OBJ)/tackyomemo.o \
             $(OBJ)/tackycrypto.o $(OBJ)/sqlite3.o $(OBJ)/tclsqlite.o \
@@ -307,13 +307,13 @@ $(OBJ)/tackykeyring.o: $(EXT)/tackykeyring/tackykeyring.c $(EXT)/tackykeyring/ta
 	mkdir -p $(@D)
 	$(EMCC) $(EMFLAGS) $(INCLUDES) $(EXT_INCLUDES) -c $< -o $@
 
-# ext/tackycore without tackytls.c: the browser's core is built without
+# ext/core without tackytls.c: the browser's core is built without
 # `net` and has no tacky_tls_*, so TACKY_WITHOUT_TLS keeps Tackycore_Init
 # from providing that package and nothing else. The tacky::core::stream commands
 # are here: the core's stream is the page's WebSocket (tacky-core's
 # src/stream/browser), and view.c serves them and tackyxml.
-$(OBJ)/tackycore.o $(OBJ)/tackyxml.o $(OBJ)/view.o: $(OBJ)/%.o: $(EXT)/tackycore/%.c $(EXT)/tackycore/tackycore.h \
-        $(EXT)/tackycore/view.h $(FFI)/include/tacky_stream.h \
+$(OBJ)/tackycore.o $(OBJ)/tackyxml.o $(OBJ)/view.o: $(OBJ)/%.o: $(EXT)/core/%.c $(EXT)/core/tackycore.h \
+        $(EXT)/core/view.h $(FFI)/include/tacky_stream.h \
         $(EXT_COMMON_H) $(FFI)/include/tacky_ffi.h $(TCL_LIB) | $(EM_READY)
 	mkdir -p $(@D)
 	$(EMCC) $(EMFLAGS) -DTACKY_WITHOUT_TLS $(INCLUDES) $(EXT_INCLUDES) -c $< -o $@

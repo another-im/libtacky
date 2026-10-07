@@ -8,7 +8,7 @@
 # -cafile. The plain-TCP peers (one that hangs up, one that answers
 # garbage) run in this interpreter's event loop.
 #
-# Usage: tclsh9.0 test_tackytls.tcl /path/to/_build/ext/tackycore /path/to/tls-test-server ?/path/to/_build/ext/tackykeyring?
+# Usage: tclsh9.0 test_tls.tcl /path/to/_build/ext/core /path/to/tls-test-server ?/path/to/_build/ext/tackykeyring?
 #   The tackykeyring directory defaults to the sibling of the tackycore one;
 #   the shared Rust library lives there.
 set extdir [file normalize [lindex $argv 0]]

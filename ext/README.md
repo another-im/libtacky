@@ -10,7 +10,7 @@ is dropped there: if it does not build from source it is not reproducible.
 |---|---|---|---|
 | `common.h` | — | — | the header layer every binding shares |
 | `sqlite3/` | `sqlite3` | `make sqlite3` | SQLCipher's amalgamation and `tclsqlite.c` from the pinned tarball (`deps.mk`, `SQLCIPHER_VER`), with our provider over `tacky-crypto` (`tacky-crypto/sqlcipher/sqlcipher_tacky.c`) |
-| `tackycore/` | `tacky::core` | `make tackycore` | the binding of `tacky-core`, one shared object (`tackycore/README.md`): the stream core (`tacky_stream.h`, `tacky::core::stream`) with its delivery on the Tcl event loop, the XML fragments (`tacky_xml_*`), and TLS as a Tcl stacked channel over the sans-io rustls (`tacky_tls_*`) |
+| `core/` | `tacky::core` | `make core` | the binding of `tacky-core`, one shared object (`core/README.md`): the stream core (`tacky_stream.h`, `tacky::core::stream`) with its delivery on the Tcl event loop, the XML fragments (`tacky_xml_*`), and TLS as a Tcl stacked channel over the sans-io rustls (`tacky_tls_*`) |
 | `tackykeyring/` | `tacky::keyring::native` | `make tackykeyring` | `tacky-core`'s keyring (`tacky_keyring_*`); `libtacky_core.so` lands beside it |
 | `tackyomemo/` | `tacky::omemo` | `make tackyomemo` | the OMEMO ratchet of `tacky-omemo` (`tacky_omemo.h`), its archive linked in; one command per ABI function (`tackyomemo/README.md`) |
 | `tackycrypto/` | `tacky::crypto` | `make tackycrypto` | `tacky-crypto` (`tacky_crypto.h`, its static library linked in); `tackycrypto` until 2026-10-07 (README beside it) |
@@ -37,7 +37,7 @@ To use them:
 
 `tests/run.tcl` does exactly that for the `tests/client/` and
 `tests/integration/` suites, and `deps.mk`'s `test-tackykeyring` /
-`test-tackycore` run the `tests/tcl/*.tcl` ones; each extension's own suite
+`test-core` run the `tests/tcl/*.tcl` ones; each extension's own suite
 is under its `tests/` (`make test-<name>`). Their fault halves
 (`test_<name>_faults.tcl`) run under `tests/c/fault_shim.c`
 (`deps.mk`'s `fault-shim`), preloaded so a suite reaches the binding's answer

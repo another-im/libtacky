@@ -5,9 +5,9 @@
 # number). CLOSED and IO, which only the HTTP client ever answered, went
 # with those calls.
 # Run under tests/c/fault_shim.c, which answers a call named in
-# ::env(TACKY_FAULT) without calling the library (deps.mk test-tackycore):
+# ::env(TACKY_FAULT) without calling the library (deps.mk test-core):
 #
-#   LD_PRELOAD=libtackyfault.so tclsh9.0 test_tackyxml_faults.tcl /path/to/_build/ext/tackycore
+#   LD_PRELOAD=libtackyfault.so tclsh9.0 test_xml_faults.tcl /path/to/_build/ext/core
 set extdir [file normalize [lindex $argv 0]]
 lappend auto_path $extdir
 package require tacky::core
