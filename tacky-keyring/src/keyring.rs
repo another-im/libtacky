@@ -69,13 +69,32 @@
 //! share (review of 2026-10-07, S6). Written with the first slot, and by
 //! [`Keyring::unwrap_recording`] into a keyring from before it existed.
 //!
-//! `"policy"` is the same under the label `tacky-keyring autolock` and the
-//! autolock value: whoever holds the DEK vouches for the delay, so one
-//! changed by hand in the file is seen at the next unlock
-//! ([`Keyring::autolock_verified`]) rather than silently obeyed. The delay
-//! is still settable while locked ([`Keyring::set_autolock`]); a value set
-//! that way is unvouched until it is set again with the key
+//! `"policy"` is the same under the label `tacky-keyring autolock v2` and
+//! the delay in effect ([`Keyring::autolock`]: the file's `autolock`, or
+//! the default the slots give a `null`): whoever holds the DEK vouches for
+//! the delay, so one changed by hand in the file is seen at the next unlock
+//! ([`Keyring::autolock_verified`]) rather than silently obeyed. It covers
+//! the delay in effect and not the stored value, because a `null` reads as
+//! 900 s with a `pin` slot and 0 without one, and slots are not covered:
+//! deleting the pin slot from the file would otherwise turn 900 s into
+//! "never" under a policy that still verified (audit of 2026-10-08, S3).
+//! [`Keyring::set_slot`] and [`Keyring::clear_slot_vouched`] seal it again
+//! when they change the delay in effect of a keyring whose policy held.
+//! The delay is still settable while locked ([`Keyring::set_autolock`]); a
+//! value set that way is unvouched until it is set again with the key
 //! ([`Keyring::set_autolock_vouched`]).
+//!
+//! What is never vouched for: a format 1 file's delay. Format 1 carried no
+//! policy, so its `autolock` is whatever the file says, and a file rolled
+//! back to an old format 1 copy (or cut back to look like one) is
+//! indistinguishable from an honest one. Its first unlock records a policy
+//! that vouches for nothing, and [`Keyring::autolock_verified`] answers
+//! false until the delay is set with the key (audit of 2026-10-08, S2).
+//! The policy alpha6 wrote (label `tacky-keyring autolock`, the stored
+//! value) is read as vouching only for a `null` delay beside a `pin` slot,
+//! the one case where the stored value fixes the delay in effect (900 s)
+//! and no slot can be deleted to lower it; any other is unvouched until set
+//! again with the key.
 //!
 //! `"pending_rekey": true` is present only between the two halves of
 //! `Vault::adopt` -- the keyring written, the file not yet moved off its
@@ -151,11 +170,12 @@ pub struct Argon2Params {
 }
 
 impl Argon2Params {
-    /// The most memory a recorded parameter set may ask for: 1 GiB, sixteen
-    /// times [`ARGON2_FULL`].
-    pub const MAX_M_KIB: u32 = 1024 * 1024;
-    /// The most passes a recorded parameter set may ask for.
-    pub const MAX_T: u32 = 32;
+    /// The most memory a recorded parameter set may ask for: 256 MiB, four
+    /// times [`ARGON2_FULL`] (1 GiB until the audit of 2026-10-08, N2).
+    pub const MAX_M_KIB: u32 = 256 * 1024;
+    /// The most passes a recorded parameter set may ask for: 8, against
+    /// [`ARGON2_FULL`]'s 3 (32 until 2026-10-08).
+    pub const MAX_T: u32 = 8;
     /// The most lanes a recorded parameter set may ask for.
     pub const MAX_P: u32 = 16;
     /// The least memory per lane, in KiB: what the argon2 crate refuses
@@ -169,9 +189,19 @@ impl Argon2Params {
     /// can raise the cost without breaking older files. Read unbounded, that
     /// is an allocation the file chooses: a `.aimbak` someone was sent with
     /// `"m": 4294967295` makes the importing client try to take 4 TiB and
-    /// die of it before the passphrase is even checked. The bounds are far
-    /// above anything a client would tune to and far below what a machine
-    /// has, and one function serves every reader so none is forgotten.
+    /// die of it before the passphrase is even checked. One function serves
+    /// every reader so none is forgotten.
+    ///
+    /// The bound, stated: at most 256 MiB, 8 passes and 16 lanes, which is
+    /// at most about 10.7 times the work of one unlock at [`ARGON2_FULL`]
+    /// (64 MiB, 3 passes: 0.2-0.35 s on a mid-range phone, so a file at the
+    /// bound costs a few seconds there, and well under a second on a
+    /// desktop) and 256 MiB of memory, which a phone that runs the client
+    /// has. No build of ours has written more than [`ARGON2_FULL`]; the
+    /// headroom is for a later build that raises the cost. Until the audit
+    /// of 2026-10-08 (N2) the bound was 1 GiB and 32 passes, which a
+    /// `.aimbak` someone was sent could ask for to have a handset killed
+    /// for memory or hang for a minute before the passphrase was checked.
     ///
     /// The floor matters as much as the ceiling: a set the argon2 crate
     /// refuses (`t=0`, `p=0`, less than 8 KiB per lane) derives nothing,
@@ -454,13 +484,26 @@ impl Check {
     }
 
     /// The autolock policy: the same empty message under the DEK, its
-    /// associated data the label and the value vouched for.
-    fn policy(dek: &Dek, autolock: Option<u32>) -> Result<Self> {
-        Self::sealed(dek, &policy_aad(autolock))
+    /// associated data the label and the delay in effect vouched for.
+    fn policy(dek: &Dek, effective: u32) -> Result<Self> {
+        Self::sealed(dek, &policy_aad(effective))
     }
 
-    fn vouches(&self, dek: &Dek, autolock: Option<u32>) -> bool {
-        self.opens(dek, &policy_aad(autolock))
+    /// A policy that vouches for no delay: what a migrated format 1
+    /// keyring gets, so the file keeps the shape format 2 promises while
+    /// [`Keyring::autolock_verified`] answers false.
+    fn unvouched(dek: &Dek) -> Result<Self> {
+        Self::sealed(dek, UNVOUCHED_AAD)
+    }
+
+    fn vouches(&self, dek: &Dek, effective: u32) -> bool {
+        self.opens(dek, &policy_aad(effective))
+    }
+
+    /// Whether this is alpha6's policy over a `null` delay (its label and
+    /// the stored value, `null`).
+    fn vouches_legacy_null(&self, dek: &Dek) -> bool {
+        self.opens(dek, LEGACY_NULL_AAD)
     }
 
     fn sealed(dek: &Dek, aad: &[u8]) -> Result<Self> {
@@ -473,16 +516,21 @@ impl Check {
     }
 }
 
-/// `tacky-keyring autolock`, a NUL, and the value as the file writes it
-/// (`null` for none chosen).
-fn policy_aad(autolock: Option<u32>) -> Vec<u8> {
-    let mut a = b"tacky-keyring autolock\0".to_vec();
-    match autolock {
-        Some(n) => a.extend_from_slice(n.to_string().as_bytes()),
-        None => a.extend_from_slice(b"null"),
-    }
+/// `tacky-keyring autolock v2`, a NUL, and the delay in effect in decimal
+/// seconds ([`Keyring::autolock`]).
+fn policy_aad(effective: u32) -> Vec<u8> {
+    let mut a = b"tacky-keyring autolock v2\0".to_vec();
+    a.extend_from_slice(effective.to_string().as_bytes());
     a
 }
+
+/// What alpha6 sealed its policy over for a `null` delay: the label
+/// without `v2` and the stored value as the file spells it.
+const LEGACY_NULL_AAD: &[u8] = b"tacky-keyring autolock\0null";
+
+/// The associated data of a policy that vouches for nothing. No delay's
+/// [`policy_aad`] equals it.
+const UNVOUCHED_AAD: &[u8] = b"tacky-keyring autolock unvouched";
 
 /// The file.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -680,24 +728,50 @@ impl Keyring {
     /// 1 keyring before its first unlock): a policy must not be vouched for
     /// by a key nobody checked.
     pub fn set_autolock_vouched(&mut self, seconds: u32, dek: &Dek) -> Result<()> {
-        match &self.file.check {
-            Some(check) if check.matches(dek) => {}
-            Some(_) => return Err(KeyringError::Arg("the key given is not the one this keyring wraps".into())),
-            None => return Err(KeyringError::Arg("this keyring does not record its key yet; unlock it first".into())),
-        }
+        self.check_key(dek)?;
         let before = self.file.clone();
         self.file.autolock = Some(seconds);
-        self.file.policy = Some(Check::policy(dek, Some(seconds))?);
+        self.file.policy = Some(Check::policy(dek, seconds)?);
         self.save().inspect_err(|_| self.file = before)
     }
 
-    /// Whether the autolock delay in the file is the one the holder of
-    /// `dek` last set: false for a delay changed in the file by hand, set
-    /// while locked, or in a keyring that has no policy yet (review of
-    /// 2026-10-07, S6). A host decides what to do about a false; the delay
-    /// [`Keyring::autolock`] reports is the file's either way.
+    /// Refuse a key that is not the one this keyring records, or any key
+    /// while it records none (a format 1 keyring before its first unlock):
+    /// nothing is vouched for by a key nobody checked.
+    fn check_key(&self, dek: &Dek) -> Result<()> {
+        match &self.file.check {
+            Some(check) if check.matches(dek) => Ok(()),
+            Some(_) => Err(KeyringError::Arg("the key given is not the one this keyring wraps".into())),
+            None => Err(KeyringError::Arg("this keyring does not record its key yet; unlock it first".into())),
+        }
+    }
+
+    /// Whether the delay in effect ([`Keyring::autolock`]) is the one the
+    /// holder of `dek` last vouched for: false for a delay changed in the
+    /// file by hand, set while locked, made different by a slot deleted
+    /// from the file (a `null` delay follows the `pin` slot), in a format 1
+    /// keyring migrated by its first unlock, or in a keyring that has no
+    /// policy yet (review of 2026-10-07, S6; audit of 2026-10-08, S2 and
+    /// S3). An alpha6 policy counts only for a `null` delay beside a `pin`
+    /// slot; see the module docs. A host decides what to do about a false;
+    /// the delay [`Keyring::autolock`] reports is the file's either way.
     pub fn autolock_verified(&self, dek: &Dek) -> bool {
-        self.file.policy.as_ref().is_some_and(|p| p.vouches(dek, self.file.autolock))
+        self.file.policy.as_ref().is_some_and(|p| {
+            p.vouches(dek, self.autolock())
+                || (self.file.autolock.is_none() && self.has_slot(SLOT_PIN) && p.vouches_legacy_null(dek))
+        })
+    }
+
+    /// After a change to the slots: seal the policy again over the delay
+    /// now in effect, when it vouched for the one in effect `before` (the
+    /// [`Keyring::autolock_verified`] taken before the change). A policy
+    /// that did not hold is left as it is, so a slot change never vouches
+    /// for a delay nobody set with the key.
+    fn revouch(&mut self, dek: &Dek, held: bool) -> Result<()> {
+        if held {
+            self.file.policy = Some(Check::policy(dek, self.autolock())?);
+        }
+        Ok(())
     }
 
     /// Whether the database beside this keyring is still under the
@@ -732,25 +806,34 @@ impl Keyring {
     /// recorded it.
     pub fn set_slot(&mut self, secret: &Secret, dek: &Dek) -> Result<()> {
         let before = self.file.clone();
+        let first = self.file.slots.is_empty();
         match &self.file.check {
             Some(check) if !check.matches(dek) => {
                 return Err(KeyringError::Arg("the key given is not the one this keyring wraps".into()));
             }
             Some(_) => {}
-            None if self.file.slots.is_empty() => self.file.check = Some(Check::of(dek)?),
+            None if first => self.file.check = Some(Check::of(dek)?),
             None => {}
         }
+        let held = self.autolock_verified(dek);
         // A keyring that knows its key (it was checked just above) and has
-        // no policy yet gets one, vouching for the delay it has: the first
-        // slot of a new keyring, or a format 1 keyring being migrated.
-        if self.file.check.is_some() && self.file.policy.is_none() {
-            self.file.policy = Some(Check::policy(dek, self.file.autolock)?);
+        // no policy yet gets one: the first slot of a new keyring vouches
+        // for the delay it will have, a format 1 keyring being migrated for
+        // none (see the module docs).
+        let vouch = self.file.check.is_some() && self.file.policy.is_none() && first;
+        if self.file.check.is_some() && self.file.policy.is_none() && !first {
+            self.file.policy = Some(Check::unvouched(dek)?);
         }
         // A format 1 keyring that does not know its key yet stays format 1
         // until its first unlock records it; see the module docs.
         let aad = if self.file.check.is_some() { AAD_2 } else { 1 };
         let slot = wrap(secret, dek, aad)?;
         self.file.slots.insert(secret.slot().to_owned(), slot);
+        // The delay in effect follows the pin slot while it is `null`.
+        if let Err(e) = self.revouch(dek, held || vouch) {
+            self.file = before;
+            return Err(e);
+        }
         self.save().inspect_err(|_| self.file = before)
     }
 
@@ -762,6 +845,37 @@ impl Keyring {
     /// would leave the DEK wrapped under nothing -- a database nobody can
     /// ever open again is not something a `clear` should be able to make.
     pub fn clear_slot(&mut self, slot: &str) -> Result<()> {
+        self.clearing(slot)?;
+        let before = self.file.clone();
+        self.file.slots.remove(slot);
+        self.save().inspect_err(|_| self.file = before)
+    }
+
+    /// [`Keyring::clear_slot`] with the DEK at hand, which keeps the delay
+    /// vouched for: removing the `pin` slot under a `null` delay turns 900 s
+    /// into 0, and a policy that held for the one is sealed again for the
+    /// other. Without the key that change reads as unvouched at the next
+    /// unlock.
+    ///
+    /// # Errors
+    ///
+    /// As [`Keyring::clear_slot`], and [`KeyringError::Arg`] when `dek` is
+    /// not the key this keyring wraps (or it records none yet).
+    pub fn clear_slot_vouched(&mut self, slot: &str, dek: &Dek) -> Result<()> {
+        self.clearing(slot)?;
+        self.check_key(dek)?;
+        let held = self.autolock_verified(dek);
+        let before = self.file.clone();
+        self.file.slots.remove(slot);
+        if let Err(e) = self.revouch(dek, held) {
+            self.file = before;
+            return Err(e);
+        }
+        self.save().inspect_err(|_| self.file = before)
+    }
+
+    /// Refuse to clear an absent slot or the last one.
+    fn clearing(&self, slot: &str) -> Result<()> {
         if !self.file.slots.contains_key(slot) {
             return Err(KeyringError::Arg(format!("no {slot} slot")));
         }
@@ -770,8 +884,7 @@ impl Keyring {
                 "the {slot} slot is the only way to unlock this store"
             )));
         }
-        self.file.slots.remove(slot);
-        self.save()
+        Ok(())
     }
 
     /// Unwrap the DEK with `secret`.
@@ -818,8 +931,10 @@ impl Keyring {
     /// right one:
     ///
     /// - in a keyring from before the key check, record which key its slots
-    ///   wrap, and in one from before the policy, vouch for its autolock as
-    ///   it stands (format 1, migrating; see the module docs);
+    ///   wrap, and in one from before the policy, record a policy that
+    ///   vouches for no delay (format 1, migrating: its delay is never
+    ///   vouched for, since a rolled-back copy looks the same; see the
+    ///   module docs);
     /// - wrap the slot just opened again when it is bound as format 1, or
     ///   was derived at Argon2 parameters below this build's [`ARGON2`] --
     ///   an older build's, a `fast-kdf` build's, or a hand-edited file's --
@@ -843,8 +958,11 @@ impl Keyring {
                 changed = true;
             }
         }
+        // A policy that vouches for nothing: a format 1 file's delay is
+        // whatever the file says, an honest one or a rolled-back copy alike
+        // (audit of 2026-10-08, S2).
         if self.file.check.is_some() && self.file.policy.is_none() {
-            if let Ok(policy) = Check::policy(&dek, self.file.autolock) {
+            if let Ok(policy) = Check::unvouched(&dek) {
                 self.file.policy = Some(policy);
                 changed = true;
             }
@@ -1274,6 +1392,25 @@ mod tests {
         let _ = fs::remove_file(&path);
     }
 
+    /// Audit of 2026-10-08, N2: a backup someone sent could ask for 1 GiB
+    /// and 32 passes, an OOM kill or a minute's hang on a phone before the
+    /// passphrase was checked. The bound is 256 MiB and 8 passes now: at
+    /// most about ten unlocks' work, and reached at its edge.
+    #[test]
+    fn a_file_may_ask_for_at_most_256_mib_and_8_passes() {
+        let edge = Argon2Params { m_kib: 256 * 1024, t: 8, p: 1 };
+        assert_eq!(edge.checked(), Ok(edge));
+        for p in [
+            Argon2Params { m_kib: 1024 * 1024, t: 32, p: 1 },
+            Argon2Params { m_kib: 256 * 1024 + 1, t: 3, p: 1 },
+            Argon2Params { m_kib: 65536, t: 9, p: 1 },
+        ] {
+            assert!(p.checked().unwrap_err().contains("beyond what this build derives"), "{p:?}");
+        }
+        // The primitive a backup's reader calls refuses it before deriving.
+        assert!(matches!(crate::argon2id(b"x", b"saltsalt", 1024 * 1024, 32, 1), Err(KeyringError::Arg(_))));
+    }
+
     /// Review 2026-09-25, M1: a slot recording parameters argon2 refuses
     /// used to derive a KEK of thirty-two zeros and go on to unwrap with
     /// it. A file whose `wrapped` blob was sealed under those zeros then
@@ -1455,10 +1592,100 @@ mod tests {
         assert_eq!(k.unwrap_recording(&Secret::key([6u8; 32])).unwrap().as_bytes(), dek.as_bytes());
         let v: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert_eq!((v["version"].clone(), v["slots"]["device"]["aad"].clone()), (2.into(), 2.into()));
-        let k = Keyring::load(&path).unwrap().unwrap();
+        let mut k = Keyring::load(&path).unwrap().unwrap();
         assert_eq!(k.unwrap(&Secret::key([6u8; 32])).unwrap().as_bytes(), dek.as_bytes());
-        assert!(k.autolock_verified(&dek), "the delay it had is vouched for from here on");
+        assert!(!k.autolock_verified(&dek), "the delay a format 1 file carried is never vouched for");
         assert_eq!(k.autolock(), 120);
+        k.set_autolock_vouched(120, &dek).unwrap();
+        assert!(Keyring::load(&path).unwrap().unwrap().autolock_verified(&dek), "until it is set with the key");
+        let _ = fs::remove_file(&path);
+    }
+
+    /// Audit of 2026-10-08, S2: a format 1 keyring put back whole (an old
+    /// copy, or a migrated file cut back to look like one) loads, and its
+    /// first unlock used to vouch for the delay it carried, a forged
+    /// "never" included. Neither that unlock nor the next vouches for it.
+    #[test]
+    fn a_format_1_keyring_s_delay_is_not_vouched_for_by_its_migration() {
+        let path = temp("format-1-rollback");
+        let dek = Dek::generate();
+        for autolock in [Some(0), None, Some(900)] {
+            let mut k = format_1(&path, [6u8; 32], &dek, autolock);
+            let unlocked = k.unwrap_recording(&Secret::key([6u8; 32])).unwrap();
+            assert!(!k.autolock_verified(&unlocked), "{autolock:?}: not at the migrating unlock");
+            let mut k = Keyring::load(&path).unwrap().unwrap();
+            assert_eq!(k.file.version, VERSION, "{autolock:?}: migrated");
+            let unlocked = k.unwrap_recording(&Secret::key([6u8; 32])).unwrap();
+            assert!(!k.autolock_verified(&unlocked), "{autolock:?}: nor at the next");
+            // Adding a slot while unlocked does not vouch for it either.
+            k.set_slot(&Secret::pin("1234"), &dek).unwrap();
+            assert!(!k.autolock_verified(&dek), "{autolock:?}: nor by a new slot");
+        }
+        let _ = fs::remove_file(&path);
+    }
+
+    /// Audit of 2026-10-08, S3: the policy covers the delay in effect. A
+    /// `null` delay is 900 s beside a pin slot and 0 without one, and
+    /// slots are not covered by the policy, so deleting the pin slot from
+    /// the file used to turn 900 s into "never" under a policy that still
+    /// verified.
+    #[test]
+    fn deleting_the_pin_slot_from_the_file_unvouches_the_default_delay() {
+        let path = temp("pin-deleted");
+        let dek = Dek::generate();
+        let mut k = Keyring::new(&path);
+        k.set_slot(&Secret::pin("1234"), &dek).unwrap();
+        k.set_slot(&Secret::key([3u8; 32]), &dek).unwrap();
+        assert!(k.autolock_verified(&dek) && k.autolock() == DEFAULT_AUTOLOCK_WITH_PIN);
+        let mut k = edited(&path, |v| drop(v["slots"].as_object_mut().unwrap().remove("pin")));
+        let unlocked = k.unwrap_recording(&Secret::key([3u8; 32])).unwrap();
+        assert_eq!(k.autolock(), 0);
+        assert!(!k.autolock_verified(&unlocked), "the delay in effect changed, so the vouch is gone");
+        let _ = fs::remove_file(&path);
+    }
+
+    /// The other side of S3: a slot change made with the key keeps the
+    /// delay vouched for, whichever way it moves the delay in effect, and
+    /// one made without it (clear_slot) leaves it unvouched.
+    #[test]
+    fn a_slot_change_with_the_key_keeps_the_delay_vouched_for() {
+        let path = temp("slot-revouch");
+        let dek = Dek::generate();
+        let mut k = Keyring::new(&path);
+        k.set_slot(&Secret::passphrase("x"), &dek).unwrap();
+        assert!(k.autolock_verified(&dek) && k.autolock() == 0);
+        k.set_slot(&Secret::pin("1234"), &dek).unwrap();
+        assert!(k.autolock_verified(&dek) && k.autolock() == DEFAULT_AUTOLOCK_WITH_PIN, "0 -> 900 by a new pin slot");
+        k.clear_slot_vouched("pin", &dek).unwrap();
+        assert!(k.autolock_verified(&dek) && k.autolock() == 0, "900 -> 0 by clearing it with the key");
+        assert!(Keyring::load(&path).unwrap().unwrap().autolock_verified(&dek), "and saved so");
+        k.set_slot(&Secret::pin("1234"), &dek).unwrap();
+        k.clear_slot("pin").unwrap();
+        assert!(!k.autolock_verified(&dek), "cleared without the key: unvouched");
+        assert!(matches!(k.clear_slot_vouched("passphrase", &Dek::generate()), Err(KeyringError::Arg(_))));
+        // A policy that did not hold is not laundered by a slot change.
+        k.set_slot(&Secret::pin("5678"), &dek).unwrap();
+        k.set_autolock(0).unwrap();
+        k.clear_slot_vouched("pin", &dek).unwrap();
+        assert!(!k.autolock_verified(&dek), "set while locked stays unvouched");
+        let _ = fs::remove_file(&path);
+    }
+
+    /// The policy alpha6 wrote counts for a `null` delay beside a pin slot
+    /// (900 s, which no slot deletion can lower without changing what it
+    /// verifies against) and for nothing else.
+    #[test]
+    fn an_alpha6_policy_counts_only_for_the_default_beside_a_pin_slot() {
+        let path = temp("legacy-policy");
+        let dek = Dek::generate();
+        let mut k = Keyring::new(&path);
+        k.set_slot(&Secret::pin("1234"), &dek).unwrap();
+        k.set_slot(&Secret::key([3u8; 32]), &dek).unwrap();
+        k.file.policy = Some(Check::sealed(&dek, LEGACY_NULL_AAD).unwrap());
+        k.save().unwrap();
+        assert!(k.autolock_verified(&dek));
+        let k = edited(&path, |v| drop(v["slots"].as_object_mut().unwrap().remove("pin")));
+        assert!(!k.autolock_verified(&dek));
         let _ = fs::remove_file(&path);
     }
 

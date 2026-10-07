@@ -10,7 +10,7 @@ set dir [file dirname [info script]]
 # libtacky.a and the browser worker the core extension's static Init.
 package ifneeded tacky::core::wire 0.1 [list source [file join $dir wire.tcl]]
 package ifneeded tacky::core::storage 0.1 [list source [file join $dir storage.tcl]]
-package ifneeded tacky::core::keyring 0.1 [list source [file join $dir keyring.tcl]]
+package ifneeded tacky::core::keyring 0.2 [list source [file join $dir keyring.tcl]]
 # `tacky::core::net` is the C extension's alone (socket and tls). Until
 # 2026-10-08 this index also registered a Tcl package of that name
 # (net/net.tcl and net/http.tcl, the HTTP engine), now the library

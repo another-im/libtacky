@@ -599,8 +599,9 @@ $(EXT_DIR)/sqlite3/sqlite3.so: $(SQLCIPHER_AMALG) $(SQLITE3_PROVIDER) $(TACKY_CR
 ##   XMPP connection's roots. The XML and TLS halves were extensions of their
 ##   own until 2026-10-07, then the packages tackyxml and tackytls beside
 ##   tackycore until the rename that day. The keyring (keyring.c:
-##   tacky::core::keyring::native::call, one stateless JSON call per method
-##   over tacky_keyring_call, LOCALSTORE.md §3, and the profile lock,
+##   tacky::core::keyring::native::<method>, one command per call of the
+##   typed tacky_keyring_* ABI, LOCALSTORE.md §3 -- one JSON call, `call`
+##   over tacky_keyring_call, until 2026-10-08 -- and the profile lock,
 ##   lock_profile and unlock_profile) was the extension
 ##   tacky::keyring::native, tackykeyring.so in _build/ext/keyring/, until the
 ##   core/net regrouping later that day; it provides no package of its own.
@@ -750,10 +751,11 @@ endef
 ##   it. Its suites, each followed by its fault suite under the fault shim
 ##   (the codes no input makes the FFI answer), all in ext/core/tests:
 ##   the XML boundary both ways (test_xml.tcl); JSON read and written
-##   (test_json.tcl); the keyring (test_keyring.tcl: the binding's three
-##   commands and the typed Tcl layer over them, the keyring file through
-##   every secret kind, the primitives, the profile lock; its fault half a
-##   panic, an unknown code, an OK with no document and a refused flock --
+##   (test_json.tcl); the keyring (test_keyring.tcl: the binding's commands
+##   and the typed Tcl layer over them, the keyring file through every
+##   secret kind, the autolock policy, the primitives, the profile lock; its
+##   fault half a panic, an unknown code, an OK with no buffer and a refused
+##   flock --
 ##   test-keyring's until 2026-10-07); the TLS channel against
 ##   tls-test-server (test_tls.tcl: the commands, handshakes blocking
 ##   and not, verification failures as channel errors, truncation against

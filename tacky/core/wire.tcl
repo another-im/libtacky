@@ -453,8 +453,8 @@ snit::type ::tacky::core::wire::jsonify_type {
         chatlist/get            {list chat_entry}
         notify/get              {dict {muted bool mentions bool}}
         push/decrypt_envelope   {dict {v int kind string account string chat string name string nick string count int id string archive_id string media {list string}}}
-        storage/info            {dict {autolock int slots list hardware list}}
-        storage/lock_info       {dict {autolock int slots list hardware list}}
+        storage/info            {dict {autolock int autolockVerified bool slots list hardware list}}
+        storage/lock_info       {dict {autolock int autolockVerified bool slots list hardware list}}
         storage/export          {dict {bytes int accounts list entries {list {dict {size int}}}}}
         storage/import          {dict {bytes int accounts list entries {list {dict {size int}}}}}
         storage/inspect_backup  {dict {version int created int entries int encrypted bool}}

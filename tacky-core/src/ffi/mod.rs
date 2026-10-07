@@ -15,11 +15,11 @@
 //! | stream | `stream` (`net`, or `browser` on Emscripten) | `tacky_stream_` | one connection per handle: connect, open, send, poll, close, the link and the channel bindings, over the element view (include/tacky_core.h) |
 //! | xml | `xml` | `tacky_xml_` | XML a stanza carries, text to the element view and back, under the stream reader's bounds (include/tacky_core.h) |
 //! | net | [`net`]: `net::socket` (`net`; not in the browser build) and [`net::tls`] (the `net` feature; refuses otherwise) | `tacky_net_socket_`, `tacky_net_tls_` | what a host needs for a protocol of its own: a connected TCP socket by the stream's resolve and dial (one handle per connect on a thread of its own, its one event, DONE, polled as a stream's are, behind the same wake; the socket the host's once polled), and rustls, sans-io, over the stream's `tls_config` for the records over it (`tacky_tls_*` until 2026-10-07) |
-//! | keyring | [`keyring`] | `tacky_keyring_` | `tacky-keyring`: the `.keys` file and the sealing primitives, one stateless JSON call, no handle |
+//! | keyring | [`keyring`] | `tacky_keyring_` | `tacky-keyring`: the `.keys` file and the sealing primitives, one typed stateless call per method, no handle (one JSON call until 2026-10-08) |
 //!
-//! The stream and the fragments cross as plain C structs (the element view,
-//! [`crate::view`]); the keyring's arguments are JSON text, its bytes base64
-//! inside it, as they were before the stream core.
+//! Everything crosses as plain C structs: the stream and the fragments as
+//! the element view ([`crate::view`]), the keyring as its own structs and
+//! arrays (JSON text with base64 inside until 2026-10-08).
 //!
 //! # The C headers
 //!

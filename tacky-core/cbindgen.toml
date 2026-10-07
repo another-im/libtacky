@@ -28,9 +28,12 @@ header = """/*
  * Two subsystems here, beside the two of tacky_core.h:
  *
  *   tacky_keyring_*   keyring  (tacky-keyring): the <store>.keys file beside
- *            the host's SQLite store and the sealing primitives, as one
- *            stateless tacky_keyring_call(method, json) -> json; no handle.
- *            Methods and argument shapes: the module docs of src/ffi/keyring.rs.
+ *            the host's SQLite store and the sealing primitives, one typed
+ *            stateless call per method (a path as tacky_str_t, a secret as
+ *            tacky_keyring_secret_t, plain structs and arrays out); no
+ *            handle. One JSON call, tacky_keyring_call, until 2026-10-08.
+ *            The calls and their shapes: the module docs of
+ *            src/ffi/keyring.rs.
  *   tacky_net_*  net: what a host needs for a protocol of its own, over
  *            the stream core's resolver, dial and trust. Two parts:
  *            tacky_net_socket_* is one TCP connect per handle by the
@@ -61,13 +64,17 @@ header = """/*
  *     The destroys and frees return nothing; tacky_net_tls_state answers
  *     bits; tacky_net_socket_new answers a handle or NULL.
  *   - What the library hands out is freed exactly once by its own call:
- *     tacky_net_tls_take's bytes with tacky_net_tls_free(p, len), and the
- *     keyring's JSON, a NUL-terminated string, with tacky_keyring_free(p),
- *     which takes no length. A connect's socket is the host's to close.
- *   - Strings are UTF-8. The keyring's method and JSON, both ways, are
- *     NUL-terminated; tacky_net_tls_* names its server with a
+ *     tacky_net_tls_take's bytes with tacky_net_tls_free(p, len), and a
+ *     sealed or opened message from the keyring with
+ *     tacky_keyring_free(p, len), which zeroes it first. The keyring's
+ *     fixed-size results (a DEK, a derived key, random bytes) go into the
+ *     caller's arrays, the caller's to wipe. A connect's socket is the
+ *     host's to close.
+ *   - Strings are UTF-8. tacky_net_tls_* names its server with a
  *     NUL-terminated string and moves bytes with a length;
- *     tacky_net_socket_* takes its host as a tacky_str_t.
+ *     tacky_net_socket_* takes its host, and tacky_keyring_* its paths and
+ *     secrets' text, as a tacky_str_t; the keyring's bytes in are a pointer
+ *     and a length, or a pointer to the fixed length a key or nonce has.
  *   - Threads. The keyring has no handle and no state between calls: any
  *     thread may call it, and calls naming one keyring file serialise
  *     inside it. A tacky_net_tls_t is not synchronised: one thread at a

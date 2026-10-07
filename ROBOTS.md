@@ -314,7 +314,8 @@ tacky-xmpp, the `Backend` trait, the JSON tree commands and
 `ext/common/atcl_json.h` are deleted; the gate was the integration suite at
 develop's counts (Prosody 134/0/10, ejabberd 130/0/14), twice. Still to
 come: the keyring's JSON boundary (`tacky::core::keyring::native::call METHOD JSON`)
-becomes a typed C ABI on its own branch. tcllib's json has left the
+becomes a typed C ABI on its own branch (done 2026-10-08: `tacky_keyring_*`,
+one call per method, and one native command per call). tcllib's json has left the
 archive: JSON is read by tacky-core's serde_json through a C view
 (`tacky_json_*`, the same shape as the element view) and written by quoting
 in C, the commands `tacky::core::json::parse|string|object|array`
@@ -536,6 +537,39 @@ Facts for a host moving its libtacky pin past `v1.0.0-alpha6`, read from
   are `urn:tacky:` rather than `urn:libtacky:`. Keyring file format 2 is
   **not** one of these changes -- it was already in place at the
   `v1.0.0-alpha6` tag, not since.
+- **The keyring's C ABI is typed (2026-10-08).** `tacky_keyring_call(method,
+  json) -> json` and `tacky_keyring_free(char *)` are gone: one call per
+  method instead (`tacky_keyring_exists`, `_new`, `_info`, `_unwrap`,
+  `_set_slot`, `_clear_slot`, `_set_autolock`, `_set_pending_rekey`,
+  `_delete`, `_argon2id`, `_seal`, `_open`, `_random`, `_params`), paths
+  and text as `tacky_str_t`, a secret as `tacky_keyring_secret_t` (kind
+  `TACKY_KEYRING_SECRET_*`), slots as `TACKY_KEYRING_SLOT_*` bits, results
+  as `tacky_keyring_info_t` / `tacky_keyring_params_t`, caller arrays of 32
+  bytes for a DEK or key, and a sealed or opened message in a buffer freed
+  (and zeroed) by `tacky_keyring_free(p, len)`, which now takes a length.
+  The codes `TACKY_KEYRING_E_*` and `tacky_keyring_last_error` are
+  unchanged. `tacky_keyring_unwrap` answers `autolock_verified`;
+  `_clear_slot` and `_set_autolock` take the DEK or NULL. In Tcl the
+  native side is one command per call
+  (`::tacky::core::keyring::native::<method>`; `native::call` is gone),
+  `tacky::core::keyring` is 0.2, its `unwrap` answers `{dek ..
+  autolock_verified ..}` rather than the DEK, and `clear_slot` and
+  `set_autolock` take an optional DEK.
+- **The autolock policy is enforced (2026-10-08).** The keyring's policy
+  covers the delay in effect (a `null` delay is 900 s beside a pin slot, 0
+  without), and a format 1 file's delay, or a delay set while locked, is
+  never vouched for. The storage module sets the delay with the key while
+  unlocked, and when an unlock finds the delay unvouched it locks after
+  the stricter of it and 900 s until the delay is set again; `storage
+  info` carries `autolockVerified`. An alpha6 keyring's policy counts only
+  for a `null` delay beside a pin slot, so after the pin bump most
+  existing keyrings report `autolockVerified` false once, and a
+  passphrase-only store with no delay set starts locking after 900 s until
+  the user sets the delay. No file format change: the file is still
+  version 2 and an alpha6 build reads what this one writes.
+- **Argon2 bounds lowered (2026-10-08).** A keyring slot or a backup may
+  ask for at most 256 MiB and 8 passes (1 GiB and 32 before); no build
+  ever wrote more than 64 MiB and 3.
 
 ## Working here efficiently
 

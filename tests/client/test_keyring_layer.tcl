@@ -8,7 +8,7 @@ package require tacky::core::keyring
 # document reaches the crate, each refused with the extension's own
 # -errorcode {TACKY tacky::core::keyring::native 1 ARG} and nothing written, and the file's
 # whole life through the procedures storage.tcl calls. The extension's own
-# suite (ext/keyring/tests/test_keyring.tcl) drives the crate
+# suite (ext/core/tests/test_keyring.tcl) drives the crate
 # through every secret kind; storage's suites drive these procedures only
 # with arguments storage has already checked, so a refusal here is the one
 # place they are seen.
@@ -66,6 +66,8 @@ test keyring-layer-refuses-arguments-out-of-shape \
             [kl_refusal {::tacky::core::keyring::set_pending_rekey $keys maybe}] \
             [kl_refusal {::tacky::core::keyring::random 1.5}] \
             [kl_refusal {::tacky::core::keyring::argon2id pw [string repeat s 16] 64 2 -1}] \
+            [kl_refusal {::tacky::core::keyring::set_autolock $keys 60 [string range $dek 0 30]}] \
+            [kl_refusal {::tacky::core::keyring::clear_slot $keys pin $dek $dek}] \
             [::tacky::core::keyring::info $keys]
     } -result [list \
         {{TACKY tacky::core::keyring::native 1 ARG} {set_slot: the dek is 32 bytes, got 31}} \
@@ -75,6 +77,8 @@ test keyring-layer-refuses-arguments-out-of-shape \
         {{TACKY tacky::core::keyring::native 1 ARG} {set_pending_rekey: expected a boolean, got "maybe"}} \
         {{TACKY tacky::core::keyring::native 1 ARG} {n: expected a non-negative integer, got "1.5"}} \
         {{TACKY tacky::core::keyring::native 1 ARG} {p: expected a non-negative integer, got "-1"}} \
+        {{TACKY tacky::core::keyring::native 1 ARG} {set_autolock: the dek is 32 bytes, got 31}} \
+        {{TACKY tacky::core::keyring::native 1 ARG} {clear_slot: expected at most one dek}} \
         {slots passphrase hardware {} autolock 0 pending_rekey 0}]
 
 test keyring-layer-delete \
@@ -106,3 +110,23 @@ test keyring-layer-a-wrong-secret-is-named \
         lindex [kl_refusal {::tacky::core::keyring::unwrap $keys [dict create kind passphrase secret first]}] 0 3
     } -result WRONG_SECRET
 
+
+test keyring-layer-unwrap-answers-the-autolock-policy \
+    {unwrap answers the dek and whether the delay is the one set with it: a delay set without the key is not, one set with it is (audit of 2026-10-08, S1)} \
+    -setup {
+        set dir [kl_dir]
+        set keys [file join $dir e.keys]
+        set pass [dict create kind passphrase secret layerpw]
+        set dek [::tacky::core::keyring::new $keys $pass]
+    } -cleanup {
+        file delete -force $dir
+    } -body {
+        set r [list [dict keys [::tacky::core::keyring::unwrap $keys $pass]]]
+        lappend r [expr {[dict get [::tacky::core::keyring::unwrap $keys $pass] dek] eq $dek}]
+        lappend r [dict get [::tacky::core::keyring::unwrap $keys $pass] autolock_verified]
+        ::tacky::core::keyring::set_autolock $keys 0
+        ::tacky::core::keyring::set_autolock $keys 60
+        lappend r [dict get [::tacky::core::keyring::unwrap $keys $pass] autolock_verified]
+        ::tacky::core::keyring::set_autolock $keys 60 $dek
+        lappend r [dict get [::tacky::core::keyring::unwrap $keys $pass] autolock_verified]
+    } -result {{dek autolock_verified} 1 1 0 1}

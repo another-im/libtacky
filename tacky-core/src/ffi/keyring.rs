@@ -1,68 +1,85 @@
 //! The keyring: a C ABI over `tacky-keyring` (LOCALSTORE.md §3).
 //!
-//! One stateless call. There is no handle: every method names the `.keys`
-//! file by path, reads it, does one thing and (for the writing methods)
-//! saves it atomically, so a host's binding is a few lines around
-//! [`tacky_keyring_call`]. The store the file belongs to is the host's;
-//! what crosses here is the DEK the host keys it with, and the primitives
-//! the sealed XEP-0227 backup is written with.
+//! Stateless, no handle: every call that names a keyring file takes its
+//! path, reads the file, does one thing and (for the writing calls) saves
+//! it atomically. The store the file belongs to is the host's; what crosses
+//! here is the DEK the host keys it with, and the primitives the sealed
+//! XEP-0227 backup is written with.
 //!
-//! # Methods
+//! Typed, one function per method, in the conventions of the rest of
+//! tacky-core's ABI: strings in as [`tacky_str_t`] (UTF-8, a pointer and a
+//! length), bytes in as a pointer and a length (or a pointer to the fixed
+//! length a key has), plain structs and caller-sized arrays out, and the
+//! variable-length results (a sealed or an opened message) in a buffer the
+//! library allocates and [`tacky_keyring_free`] wipes and frees. Until
+//! 2026-10-08 this was one call, `tacky_keyring_call(method, json) ->
+//! json`, its bytes base64 inside the JSON (the user's ruling: "keyring C
+//! ABI -- plain C structs needed").
 //!
-//! Every `path` is the `.keys` file's path. Bytes are base64 in JSON
-//! (standard alphabet, padded, as `tacky_keyring::b64` writes them); text is
-//! UTF-8.
+//! # Calls
 //!
-//! | method | in | out |
+//! | call | in | out |
 //! |---|---|---|
-//! | `exists` | `{path}` | `{exists: bool}` |
-//! | `new` | `{path, secret, pending_rekey?}` | `{dek}`: a fresh random DEK wrapped under the one slot, the file written. Refused (`E_ARG`) when a keyring is already there: overwriting it would orphan a store's key. `pending_rekey` (default false) writes the adoption marker with the first slot, so the file is never on disk without it |
-//! | `info` | `{path}` | `{slots: [..], hardware: [..], autolock: n, pending_rekey: bool}` |
-//! | `unwrap` | `{path, secret}` | `{dek, autolock_verified}`, or `E_WRONG_SECRET`; `E_IO` for a slot that opens to a key other than the one the keyring records (copied from another keyring). `autolock_verified` is false when the delay in the file is not the one last set with the key (edited by hand, or set while locked). The keyring is brought up to date, best effort: a key check and a policy recorded where they are missing, the slot wrapped again when it was written as format 1 or at cheaper Argon2 parameters than this build's |
-//! | `set_slot` | `{path, secret, dek}` | `{}`: wrap `dek` under `secret` in the slot it names, replacing what was there. Refused (`E_ARG`) when `dek` is not the key the keyring already wraps (its key check; a keyring from before the check records it at its next `unwrap`) |
-//! | `clear_slot` | `{path, slot}` | `{}`; refuses the last slot (`E_ARG`), as `Keyring::clear_slot` does |
-//! | `set_autolock` | `{path, seconds, dek?}` | `{}`; with `dek` (refused, `E_ARG`, unless it is the keyring's key) the delay is vouched for, without it it is not |
-//! | `set_pending_rekey` | `{path, pending}` | `{}` |
-//! | `delete` | `{path}` | `{}` (a missing file is not an error) |
-//! | `argon2id` | `{secret, salt, m, t, p}` | `{key}`: `secret` is text, `salt` bytes, `m` in KiB |
-//! | `seal` | `{key, nonce, aad, plain}` | `{sealed}` (XChaCha20-Poly1305; `key` 32 bytes, `nonce` 24). The nonce is the caller's, and must never repeat under one key: a repeat gives away the XOR of the two plaintexts and the Poly1305 key, so both can be forged. Draw it from `random` or derive it from a counter that never repeats |
-//! | `open` | `{key, nonce, aad, sealed}` | `{plain}`, or `E_TAMPERED` |
-//! | `random` | `{n}` | `{bytes}` |
-//! | `params` | `{}` | `{argon2: {m_kib, t, p}}`: what this library writes new slots with, 65536/3/1 in every build that ships |
+//! | [`tacky_keyring_exists`] | path | `*exists` 0 or 1 |
+//! | [`tacky_keyring_new`] | path, secret, pending_rekey | the fresh DEK (32 bytes), wrapped under the one slot and the file written. `E_ARG` when a keyring is already there: overwriting it would orphan a store's key. `pending_rekey` writes the adoption marker with the first slot |
+//! | [`tacky_keyring_info`] | path | [`tacky_keyring_info_t`]: the slots and the hardware-bound ones as `TACKY_KEYRING_SLOT_*` bits, the autolock delay in effect, the adoption marker |
+//! | [`tacky_keyring_unwrap`] | path, secret | the DEK and `*autolock_verified`; `E_WRONG_SECRET`, or `E_IO` for a slot that opens to a key other than the one the keyring records. `autolock_verified` is 0 when the delay in effect is not the one last set with the key (edited in the file, set while locked, changed by a slot deleted from the file, or carried over from a format 1 file); see `tacky_keyring::keyring`. The keyring is brought up to date, best effort |
+//! | [`tacky_keyring_set_slot`] | path, secret, DEK | wrap the DEK under the secret's slot, replacing what was there; `E_ARG` for a DEK that is not the keyring's |
+//! | [`tacky_keyring_clear_slot`] | path, one slot bit, DEK or NULL | remove the slot; `E_ARG` for the last one. With the DEK a delay that was vouched for stays so |
+//! | [`tacky_keyring_set_autolock`] | path, seconds, DEK or NULL | with the DEK (`E_ARG` unless it is the keyring's) the delay is vouched for, without it it is not |
+//! | [`tacky_keyring_set_pending_rekey`] | path, 0 or 1 | |
+//! | [`tacky_keyring_delete`] | path | a missing file is not an error |
+//! | [`tacky_keyring_argon2id`] | text, salt, m (KiB), t, p | a 32-byte key; parameters outside [`tacky_keyring::Argon2Params::checked`]'s bounds are `E_ARG` |
+//! | [`tacky_keyring_seal`] | key (32), nonce (24), aad, plain | the ciphertext with its tag, XChaCha20-Poly1305. The nonce is the caller's and must never repeat under one key: draw it from [`tacky_keyring_random`] or a counter that never repeats |
+//! | [`tacky_keyring_open`] | key, nonce, aad, sealed | the plaintext, or `E_TAMPERED` |
+//! | [`tacky_keyring_random`] | n | n bytes from the operating system |
+//! | [`tacky_keyring_params`] | | [`tacky_keyring_params_t`]: what new slots are written with, 65536/3/1 in every build that ships |
 //!
-//! A `secret` is `{kind, secret?, device?}`: `kind` is `passphrase`, `pin`,
-//! `device` or `pin_device`; `secret` the typed text (not for `device`);
-//! `device` 32 bytes the host keeps (for the two device kinds). Every method
-//! that reads the file answers `E_IO` when there is none at `path`; `new`
-//! is the one that creates it.
+//! A secret is a [`tacky_keyring_secret_t`]: its `kind`
+//! (`TACKY_KEYRING_SECRET_*`), its `text` (the passphrase or the PIN, UTF-8;
+//! not read for `DEVICE`) and its `device` (32 bytes the host keeps; read
+//! for `DEVICE` and `PIN_DEVICE` only, which refuse NULL). Every call that
+//! reads the file answers `E_IO` when there is none at the path;
+//! [`tacky_keyring_new`] is the one that creates it.
+//!
+//! # Memory
+//!
+//! What the host hands in is read during the call only. Every secret the
+//! library copies (the text, the device key, the DEK, a derived key, an
+//! opened plaintext) is held in a wiping buffer and zeroed when dropped; a
+//! buffer handed out is zeroed by [`tacky_keyring_free`]. The arrays the
+//! host passes for a DEK or a key are the host's to wipe.
 //!
 //! # Errors
 //!
-//! [`TACKY_KEYRING_E_ARG`] for a bad call (null, not UTF-8, not JSON, an
-//! unknown method, a missing or malformed argument, no such slot, the last
-//! slot, Argon2 parameters outside the bounds); [`TACKY_KEYRING_E_IO`] when
-//! the file cannot be read, written, or is not a keyring this build reads;
+//! [`TACKY_KEYRING_E_ARG`] for a bad call (a NULL that is needed, a string
+//! that is not UTF-8, an empty path, an unknown kind or slot bit, no such
+//! slot, the last slot, a DEK that is not the keyring's, Argon2 parameters
+//! outside the bounds); [`TACKY_KEYRING_E_IO`] when the file cannot be
+//! read, written, or is not a keyring this build reads;
 //! [`TACKY_KEYRING_E_WRONG_SECRET`] and [`TACKY_KEYRING_E_TAMPERED`] as the
-//! table says; [`TACKY_KEYRING_E_PANIC`] for a panic caught at the boundary.
-//! The message is in [`tacky_keyring_last_error`], the crate's shared slot.
+//! table says; [`TACKY_KEYRING_E_PANIC`] for a panic caught at the
+//! boundary. The message is in [`tacky_keyring_last_error`], the crate's
+//! shared slot; it names arguments, slots and paths, never a secret's bytes.
 
-use std::ffi::{CStr, CString, c_char, c_int};
+#![allow(non_camel_case_types)]
+
+use std::ffi::{c_char, c_int};
 use std::path::Path;
 use std::ptr;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
-use serde_json::{Value, json};
 use tacky_keyring::zeroize::{Zeroize, Zeroizing};
 use tacky_keyring::{Dek, Keyring, KeyringError, Secret};
 
 use crate::ffi::set_error;
+use crate::view::tacky_str_t;
 
 /// Success.
 pub const TACKY_KEYRING_OK: c_int = 0;
-/// Bad argument: null pointer, non-UTF-8, malformed JSON, unknown method, a
-/// missing or malformed argument, no such slot, the last slot, parameters
-/// outside what this build derives with.
+/// Bad argument: a NULL that is needed, a string that is not UTF-8, an
+/// empty path, an unknown kind or slot, no such slot, the last slot, a DEK
+/// that is not the keyring's, parameters outside what this build derives
+/// with.
 pub const TACKY_KEYRING_E_ARG: c_int = 1;
 /// The keyring file could not be read or written, is missing, or is not a
 /// keyring this build reads.
@@ -76,7 +93,73 @@ pub const TACKY_KEYRING_E_TAMPERED: c_int = 4;
 /// [`tacky_keyring_last_error`]. See the crate docs, "Panics".
 pub const TACKY_KEYRING_E_PANIC: c_int = 5;
 
-/// Messages name arguments, slots and paths, never a secret's bytes.
+/// [`tacky_keyring_secret_t`] `kind`: a passphrase, the `passphrase` slot.
+pub const TACKY_KEYRING_SECRET_PASSPHRASE: c_int = 1;
+/// A PIN alone, the `pin` slot.
+pub const TACKY_KEYRING_SECRET_PIN: c_int = 2;
+/// 32 bytes the host keeps, the `device` slot.
+pub const TACKY_KEYRING_SECRET_DEVICE: c_int = 3;
+/// A PIN and 32 bytes the device holds, the `pin` slot bound to the device.
+pub const TACKY_KEYRING_SECRET_PIN_DEVICE: c_int = 4;
+
+/// The `passphrase` slot, as a bit of [`tacky_keyring_info_t`] and the
+/// slot [`tacky_keyring_clear_slot`] names.
+pub const TACKY_KEYRING_SLOT_PASSPHRASE: u32 = 1;
+/// The `pin` slot.
+pub const TACKY_KEYRING_SLOT_PIN: u32 = 2;
+/// The `device` slot.
+pub const TACKY_KEYRING_SLOT_DEVICE: u32 = 4;
+
+/// The length of a DEK, a KEK and a seal key.
+pub const TACKY_KEYRING_KEY_LEN: usize = 32;
+/// The length of an XChaCha20-Poly1305 nonce.
+pub const TACKY_KEYRING_NONCE_LEN: usize = 24;
+/// What [`tacky_keyring_seal`] adds to a message: the Poly1305 tag.
+pub const TACKY_KEYRING_TAG_LEN: usize = 16;
+
+/// What unlocks a slot.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct tacky_keyring_secret_t {
+    /// `TACKY_KEYRING_SECRET_*`.
+    pub kind: c_int,
+    /// The passphrase or the PIN, UTF-8; not read for `DEVICE`.
+    pub text: tacky_str_t,
+    /// 32 bytes the host keeps, for `DEVICE` and `PIN_DEVICE` (not NULL
+    /// there); not read for the other two.
+    pub device: *const u8,
+}
+
+/// What [`tacky_keyring_info`] answers: what a lock screen needs, read
+/// while the store is locked.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct tacky_keyring_info_t {
+    /// The slots present, `TACKY_KEYRING_SLOT_*` bits.
+    pub slots: u32,
+    /// The slots that need the device's key as well as the typed secret.
+    pub hardware: u32,
+    /// Seconds of inactivity before the store locks, 0 never: the user's
+    /// choice, else 900 with a pin slot and 0 without.
+    pub autolock: u32,
+    /// 1 between an adoption's keyring write and its rekey.
+    pub pending_rekey: c_int,
+}
+
+/// What [`tacky_keyring_params`] answers.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct tacky_keyring_params_t {
+    /// Memory, in KiB.
+    pub m_kib: u32,
+    /// Passes.
+    pub t: u32,
+    /// Lanes.
+    pub p: u32,
+}
+
+/// A failure: its code and message. Messages name arguments, slots and
+/// paths, never a secret's bytes.
 #[derive(Debug)]
 struct CallError {
     code: c_int,
@@ -99,143 +182,137 @@ impl From<KeyringError> for CallError {
     }
 }
 
-type CallResult = Result<Value, CallError>;
-
-fn b64(bytes: &[u8]) -> String {
-    STANDARD.encode(bytes)
-}
-
-/// `{key: base64 of bytes}`, the string moved into the answer. Not `json!`,
-/// which serialises the value it is given into a fresh `Value` (a copy) and
-/// drops the original unwiped: the DEK's base64 was left in freed memory by
-/// every `unwrap` that way (review of 2026-10-07, S3).
-fn answer(key: &str, bytes: &[u8]) -> Value {
-    let mut m = serde_json::Map::new();
-    m.insert(key.to_owned(), Value::String(b64(bytes)));
-    Value::Object(m)
-}
-
-fn str_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str, CallError> {
-    args.get(key).and_then(Value::as_str).ok_or_else(|| arg_err(format!("missing argument: {key} (a string)")))
-}
-
-/// The bytes a base64 argument decodes to, in a buffer wiped when dropped:
-/// `dek`, `key`, `plain` and a secret's `device` are among them (review of
-/// 2026-10-07, S3). base64 decodes into one allocation of the estimated
-/// size and truncates it, so no smaller copy is left behind.
-///
-/// For the arguments that are secrets the error says which argument and no
-/// more: base64's own message names the offending symbol and its offset,
-/// a byte of the secret, and reaches the host through
-/// `tacky_keyring_last_error` (review of 2026-10-07, nit 9).
-fn bytes_arg(args: &Value, key: &str) -> Result<Zeroizing<Vec<u8>>, CallError> {
-    let s = args.get(key).and_then(Value::as_str).ok_or_else(|| arg_err(format!("missing argument: {key} (base64)")))?;
-    STANDARD.decode(s).map(Zeroizing::new).map_err(|e| {
-        if SECRET_ARGS.contains(&key) {
-            arg_err(format!("{key}: not base64"))
-        } else {
-            arg_err(format!("{key}: not base64: {e}"))
+/// One entry point's body: a panic is `E_PANIC`, an error its code with its
+/// message in the slot.
+fn run(body: impl FnOnce() -> Result<(), CallError>) -> c_int {
+    crate::ffi::guarded(TACKY_KEYRING_E_PANIC, || match body() {
+        Ok(()) => TACKY_KEYRING_OK,
+        Err(e) => {
+            set_error(e.msg);
+            e.code
         }
     })
 }
 
-/// The base64 arguments that carry a secret: a DEK, a key, a plaintext, a
-/// device key.
-const SECRET_ARGS: [&str; 4] = ["dek", "key", "plain", "device"];
+/// A pointer the call needs, refused by name when NULL.
+fn need<T>(p: *const T, what: &str) -> Result<*const T, CallError> {
+    if p.is_null() { Err(arg_err(format!("{what}: NULL"))) } else { Ok(p) }
+}
 
-/// A fixed-size argument copied straight from its wiping buffer into a
-/// wiping array: no bare `[u8; N]` on the way.
-fn fixed<const N: usize>(bytes: &[u8], key: &str) -> Result<Zeroizing<[u8; N]>, CallError> {
-    if bytes.len() != N {
-        return Err(arg_err(format!("{key}: {} bytes, need {N}", bytes.len())));
+/// `len` bytes at `p`, "" for a length of 0 whatever `p` is.
+///
+/// # Safety
+///
+/// `p` readable for `len` bytes during the call, when `len` is not 0.
+unsafe fn bytes<'a>(p: *const u8, len: usize, what: &str) -> Result<&'a [u8], CallError> {
+    if len == 0 {
+        return Ok(&[]);
     }
+    // SAFETY: per contract.
+    Ok(unsafe { std::slice::from_raw_parts(need(p, what)?, len) })
+}
+
+/// `N` bytes at `p`, copied straight into a wiping array.
+///
+/// # Safety
+///
+/// `p` readable for `N` bytes, or NULL (refused).
+unsafe fn fixed<const N: usize>(p: *const u8, what: &str) -> Result<Zeroizing<[u8; N]>, CallError> {
+    let p = need(p, what)?;
     let mut out = Zeroizing::new([0u8; N]);
-    out.copy_from_slice(bytes);
+    // SAFETY: per contract, N readable bytes.
+    out.copy_from_slice(unsafe { std::slice::from_raw_parts(p, N) });
     Ok(out)
 }
 
-/// Zero every string in `v` where it lies, before `v` is dropped: the call's
-/// argument carries the passphrase, PIN, DEK and keys as JSON strings and
-/// its result the DEK, a derived key or an opened plaintext as base64, and
-/// serde_json frees a `Value`'s strings unwiped (review of 2026-10-07, S3).
-/// Object keys are the method's argument names, nothing secret.
-fn wipe(v: &mut Value) {
-    match v {
-        Value::String(s) => s.zeroize(),
-        Value::Array(items) => items.iter_mut().for_each(wipe),
-        Value::Object(members) => members.values_mut().for_each(wipe),
-        Value::Null | Value::Bool(_) | Value::Number(_) => {}
-    }
+/// The DEK at `p`: 32 bytes into the DEK's own wiping buffer.
+///
+/// # Safety
+///
+/// As [`fixed`].
+unsafe fn dek_at(p: *const u8) -> Result<Dek, CallError> {
+    // SAFETY: per contract.
+    Ok(Dek::from_zeroizing(unsafe { fixed::<32>(p, "dek") }?))
 }
 
-/// Counts what a serialiser writes, to size the document before it is made.
-struct Counted(usize);
-
-impl std::io::Write for Counted {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0 += buf.len();
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
+/// The DEK at `p`, or none for NULL.
+///
+/// # Safety
+///
+/// As [`fixed`], NULL allowed.
+unsafe fn optional_dek(p: *const u8) -> Result<Option<Dek>, CallError> {
+    // SAFETY: per contract.
+    if p.is_null() { Ok(None) } else { unsafe { dek_at(p) }.map(Some) }
 }
 
-/// `v` as the NUL-terminated document the caller gets, written into one
-/// buffer made at its exact size, NUL included. `v.to_string()` grows its
-/// buffer as it writes and `CString::new` may grow it again for the NUL,
-/// each growth leaving the smaller copy of the DEK's base64 to the allocator
-/// unwiped. An `Err` is a message: serde_json never writes a NUL, and a
-/// value that somehow held one is a bug reported, not a truncated document;
-/// the bytes are wiped then too.
-fn document(v: &Value) -> Result<CString, String> {
-    let mut size = Counted(0);
-    serde_json::to_writer(&mut size, v).map_err(|e| format!("cannot encode the result: {e}"))?;
-    let mut doc = Vec::with_capacity(size.0 + 1);
-    serde_json::to_writer(&mut doc, v).map_err(|e| format!("cannot encode the result: {e}"))?;
-    doc.push(0);
-    CString::from_vec_with_nul(doc).map_err(|e| {
-        let msg = format!("result contains NUL: {e}");
-        e.into_bytes().zeroize();
-        msg
+/// The text of a string argument.
+///
+/// # Safety
+///
+/// `s` as [`tacky_str_t::as_str`] asks.
+unsafe fn text<'a>(s: &tacky_str_t, what: &str) -> Result<&'a str, CallError> {
+    // SAFETY: per contract.
+    unsafe { s.as_str(what) }.map_err(arg_err)
+}
+
+/// The path of a keyring file: UTF-8, not empty.
+///
+/// # Safety
+///
+/// As [`text`].
+unsafe fn path_arg<'a>(s: &tacky_str_t) -> Result<&'a Path, CallError> {
+    // SAFETY: per contract.
+    let p = unsafe { text(s, "path") }?;
+    if p.is_empty() {
+        return Err(arg_err("path: empty"));
+    }
+    Ok(Path::new(p))
+}
+
+/// The secret a [`tacky_keyring_secret_t`] describes, its bytes copied into
+/// the variant's wiping buffers.
+///
+/// # Safety
+///
+/// `s` NULL or a valid secret whose `text` and `device` are readable as
+/// its `kind` says.
+unsafe fn secret_arg(s: *const tacky_keyring_secret_t) -> Result<Secret, CallError> {
+    // SAFETY: per contract, checked for NULL.
+    let s = unsafe { &*need(s, "secret")? };
+    // SAFETY: per contract.
+    let typed = || unsafe { text(&s.text, "secret.text") }.map(|t| Zeroizing::new(t.as_bytes().to_vec()));
+    // SAFETY: per contract.
+    let device = || unsafe { fixed::<32>(s.device, "secret.device") };
+    Ok(match s.kind {
+        TACKY_KEYRING_SECRET_PASSPHRASE => Secret::Passphrase(typed()?),
+        TACKY_KEYRING_SECRET_PIN => Secret::Pin(typed()?),
+        TACKY_KEYRING_SECRET_DEVICE => Secret::Key(device()?),
+        TACKY_KEYRING_SECRET_PIN_DEVICE => Secret::PinWithDevice(typed()?, device()?),
+        other => return Err(arg_err(format!("secret.kind: {other} is not one of TACKY_KEYRING_SECRET_*"))),
     })
 }
 
-fn u32_arg(args: &Value, key: &str) -> Result<u32, CallError> {
-    args.get(key)
-        .and_then(Value::as_u64)
-        .and_then(|n| u32::try_from(n).ok())
-        .ok_or_else(|| arg_err(format!("missing argument: {key} (a count)")))
-}
-
-fn bool_arg(args: &Value, key: &str) -> Result<bool, CallError> {
-    match args.get(key) {
-        Some(Value::Bool(b)) => Ok(*b),
-        Some(Value::Number(n)) => Ok(n.as_i64().unwrap_or(0) != 0),
-        Some(Value::String(s)) if s == "0" || s == "1" || s == "true" || s == "false" => Ok(s == "1" || s == "true"),
-        _ => Err(arg_err(format!("missing argument: {key} (a boolean)"))),
+/// The slot name of one `TACKY_KEYRING_SLOT_*` bit.
+fn slot_name(bit: u32) -> Result<&'static str, CallError> {
+    match bit {
+        TACKY_KEYRING_SLOT_PASSPHRASE => Ok(tacky_keyring::SLOT_PASSPHRASE),
+        TACKY_KEYRING_SLOT_PIN => Ok(tacky_keyring::SLOT_PIN),
+        TACKY_KEYRING_SLOT_DEVICE => Ok(tacky_keyring::SLOT_DEVICE),
+        other => Err(arg_err(format!("slot: {other} is not one of TACKY_KEYRING_SLOT_*"))),
     }
 }
 
-/// The `secret` object.
-fn secret_arg(args: &Value) -> Result<Secret, CallError> {
-    let s = args.get("secret").filter(|v| v.is_object()).ok_or_else(|| arg_err("missing argument: secret (an object)"))?;
-    let kind = str_arg(s, "kind")?;
-    let text = || str_arg(s, "secret").map_err(|_| arg_err(format!("secret: a {kind} secret needs `secret`, its text")));
-    let device = || bytes_arg(s, "device").and_then(|b| fixed::<32>(&b, "secret.device"));
-    Ok(match kind {
-        "passphrase" => Secret::passphrase(text()?),
-        "pin" => Secret::pin(text()?),
-        // The variants themselves, so the device key stays in its wrapper.
-        "device" => Secret::Key(device()?),
-        "pin_device" => Secret::PinWithDevice(Zeroizing::new(text()?.as_bytes().to_vec()), device()?),
-        other => return Err(arg_err(format!("secret.kind: {other} is not passphrase, pin, device or pin_device"))),
-    })
-}
-
-fn path_arg(args: &Value) -> Result<&Path, CallError> {
-    str_arg(args, "path").map(Path::new)
+/// The bits of the slot names given.
+fn slot_bits(names: &[&str]) -> u32 {
+    names
+        .iter()
+        .map(|n| match *n {
+            tacky_keyring::SLOT_PASSPHRASE => TACKY_KEYRING_SLOT_PASSPHRASE,
+            tacky_keyring::SLOT_PIN => TACKY_KEYRING_SLOT_PIN,
+            tacky_keyring::SLOT_DEVICE => TACKY_KEYRING_SLOT_DEVICE,
+            _ => 0,
+        })
+        .fold(0, |a, b| a | b)
 }
 
 /// The keyring at `path`, which must exist.
@@ -250,205 +327,414 @@ fn load(path: &Path) -> Result<Keyring, CallError> {
 /// process: the calls are rare and short, apart from a derivation.
 static FILES: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn dispatch(method: &str, args: &Value) -> CallResult {
-    let _guard = if args.get("path").is_some() {
-        // A panic under the lock (caught at the boundary) leaves no state
-        // behind it worth refusing the next call for.
-        Some(FILES.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
-    } else {
-        None
-    };
-    match method {
-        "exists" => Ok(json!({"exists": Keyring::exists(path_arg(args)?)})),
-        "new" => {
-            let path = path_arg(args)?;
-            if Keyring::exists(path) {
-                return Err(arg_err(format!("a keyring exists at {}; delete it first", path.display())));
-            }
-            let secret = secret_arg(args)?;
-            let pending = match args.get("pending_rekey") {
-                None | Some(Value::Null) => false,
-                Some(_) => bool_arg(args, "pending_rekey")?,
-            };
-            let dek = Dek::generate();
-            let mut k = Keyring::new(path);
-            k.set_pending_rekey(pending)?;
-            k.set_slot(&secret, &dek)?;
-            Ok(answer("dek", dek.as_bytes()))
+/// Run `body` under [`FILES`]. A panic under the lock (caught at the
+/// boundary) leaves no state behind it worth refusing the next call for.
+fn locked<T>(body: impl FnOnce() -> T) -> T {
+    let _guard = FILES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    body()
+}
+
+/// Write `n` bytes to `out`, a caller's buffer.
+///
+/// # Safety
+///
+/// `out` writable for `src.len()` bytes, or NULL (refused).
+unsafe fn write_out(out: *mut u8, src: &[u8], what: &str) -> Result<(), CallError> {
+    if out.is_null() {
+        return Err(arg_err(format!("{what}: NULL")));
+    }
+    // SAFETY: per contract.
+    unsafe { ptr::copy_nonoverlapping(src.as_ptr(), out, src.len()) };
+    Ok(())
+}
+
+/// `src` copied into a buffer of exactly its length, handed out through
+/// `out`/`out_len` for [`tacky_keyring_free`]. Exact so that no growth or
+/// shrink leaves a copy behind: the boxed slice is made at its size and
+/// filled.
+///
+/// # Safety
+///
+/// `out` and `out_len` writable (the callers check them first).
+unsafe fn hand_out(src: &[u8], out: *mut *mut u8, out_len: *mut usize) -> Result<(), CallError> {
+    let mut b = vec![0u8; src.len()].into_boxed_slice();
+    b.copy_from_slice(src);
+    let len = b.len();
+    // SAFETY: per contract; freed by tacky_keyring_free with this length.
+    unsafe {
+        *out = Box::into_raw(b).cast::<u8>();
+        *out_len = len;
+    }
+    Ok(())
+}
+
+/// Clear `out`/`out_len` first, so a failure hands out nothing.
+///
+/// # Safety
+///
+/// Each writable or NULL.
+unsafe fn clear_out(out: *mut *mut u8, out_len: *mut usize) {
+    // SAFETY: per contract.
+    unsafe {
+        if !out.is_null() {
+            *out = ptr::null_mut();
         }
-        "info" => {
-            let k = load(path_arg(args)?)?;
-            Ok(json!({
-                "slots": k.slots(),
-                "hardware": k.hardware_slots(),
-                "autolock": k.autolock(),
-                "pending_rekey": k.pending_rekey(),
-            }))
+        if !out_len.is_null() {
+            *out_len = 0;
         }
-        "unwrap" => {
-            // Recording: a keyring from before the key check gets it now,
-            // from the one key known to be right, so set_slot can refuse
-            // any other from here on.
-            let mut k = load(path_arg(args)?)?;
-            let dek = k.unwrap_recording(&secret_arg(args)?)?;
-            let mut v = answer("dek", dek.as_bytes());
-            v["autolock_verified"] = Value::Bool(k.autolock_verified(&dek));
-            Ok(v)
-        }
-        "set_slot" => {
-            let mut k = load(path_arg(args)?)?;
-            let secret = secret_arg(args)?;
-            let dek = Dek::from_zeroizing(fixed::<32>(&bytes_arg(args, "dek")?, "dek")?);
-            k.set_slot(&secret, &dek)?;
-            Ok(json!({}))
-        }
-        "clear_slot" => {
-            let mut k = load(path_arg(args)?)?;
-            k.clear_slot(str_arg(args, "slot")?)?;
-            Ok(json!({}))
-        }
-        "set_autolock" => {
-            let mut k = load(path_arg(args)?)?;
-            let seconds = u32_arg(args, "seconds")?;
-            match args.get("dek") {
-                None | Some(Value::Null) => k.set_autolock(seconds)?,
-                Some(_) => k.set_autolock_vouched(seconds, &Dek::from_zeroizing(fixed::<32>(&bytes_arg(args, "dek")?, "dek")?))?,
-            }
-            Ok(json!({}))
-        }
-        "set_pending_rekey" => {
-            let mut k = load(path_arg(args)?)?;
-            k.set_pending_rekey(bool_arg(args, "pending")?)?;
-            Ok(json!({}))
-        }
-        "delete" => {
-            Keyring::delete(path_arg(args)?)?;
-            Ok(json!({}))
-        }
-        "argon2id" => {
-            let secret = str_arg(args, "secret")?;
-            let salt = bytes_arg(args, "salt")?;
-            let key = tacky_keyring::argon2id(secret.as_bytes(), &salt, u32_arg(args, "m")?, u32_arg(args, "t")?, u32_arg(args, "p")?)?;
-            Ok(answer("key", &*key))
-        }
-        "seal" => {
-            let key = fixed::<32>(&bytes_arg(args, "key")?, "key")?;
-            let nonce = fixed::<{ tacky_keyring::NONCE_LEN }>(&bytes_arg(args, "nonce")?, "nonce")?;
-            let aad = bytes_arg(args, "aad")?;
-            let plain = bytes_arg(args, "plain")?;
-            Ok(answer("sealed", &tacky_keyring::seal(&key, &nonce, &aad, &plain)))
-        }
-        "open" => {
-            let key = fixed::<32>(&bytes_arg(args, "key")?, "key")?;
-            let nonce = fixed::<{ tacky_keyring::NONCE_LEN }>(&bytes_arg(args, "nonce")?, "nonce")?;
-            let aad = bytes_arg(args, "aad")?;
-            let sealed = bytes_arg(args, "sealed")?;
-            let plain = tacky_keyring::open(&key, &nonce, &aad, &sealed)?;
-            Ok(answer("plain", &plain))
-        }
-        "random" => {
-            let n = args.get("n").and_then(Value::as_u64).ok_or_else(|| arg_err("missing argument: n (a count)"))?;
-            let n = usize::try_from(n).ok().filter(|n| *n <= 1 << 20).ok_or_else(|| arg_err("n: at most 1 MiB at a time"))?;
-            Ok(answer("bytes", &Zeroizing::new(tacky_keyring::random(n))))
-        }
-        "params" => {
-            let a = tacky_keyring::ARGON2;
-            Ok(json!({"argon2": {"m_kib": a.m_kib, "t": a.t, "p": a.p}}))
-        }
-        other => Err(arg_err(format!("unknown method: {other}"))),
     }
 }
 
-/// Call one keyring method with a JSON argument, receiving a JSON result.
-///
-/// `method` and `json_in` are NUL-terminated UTF-8. On [`TACKY_KEYRING_OK`]
-/// `*json_out` is a NUL-terminated JSON document the caller frees with
-/// [`tacky_keyring_free`]; on any other return `*json_out` is null and
-/// [`tacky_keyring_last_error`] names the failure. The methods are the
-/// module's table.
+/// Whether a keyring file exists at `path`: `*exists` 1 or 0.
 ///
 /// # Safety
 ///
-/// `method` and `json_in` must be valid NUL-terminated strings; `json_out`
-/// a valid pointer.
+/// `path` readable as [`tacky_str_t`] says; `exists` writable.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_keyring_call(method: *const c_char, json_in: *const c_char, json_out: *mut *mut c_char) -> c_int {
-    crate::ffi::guarded(TACKY_KEYRING_E_PANIC, || {
-        if method.is_null() || json_in.is_null() || json_out.is_null() {
-            set_error("null pointer");
-            return TACKY_KEYRING_E_ARG;
-        }
+pub unsafe extern "C" fn tacky_keyring_exists(path: tacky_str_t, exists: *mut c_int) -> c_int {
+    run(|| {
         // SAFETY: per contract.
-        unsafe { *json_out = ptr::null_mut() };
-        // SAFETY: NUL-terminated per contract.
-        let method = match unsafe { CStr::from_ptr(method) }.to_str() {
-            Ok(m) => m,
-            Err(_) => {
-                set_error("method is not UTF-8");
-                return TACKY_KEYRING_E_ARG;
-            }
-        };
-        // SAFETY: NUL-terminated per contract.
-        let mut args: Value = match unsafe { CStr::from_ptr(json_in) }.to_str().map_err(|e| e.to_string()).and_then(|s| serde_json::from_str(s).map_err(|e| e.to_string())) {
-            Ok(v) => v,
-            Err(e) => {
-                set_error(format!("json: {e}"));
-                return TACKY_KEYRING_E_ARG;
-            }
-        };
-        if !args.is_object() {
-            wipe(&mut args);
-            set_error("json: the argument is not an object");
-            return TACKY_KEYRING_E_ARG;
+        let path = unsafe { path_arg(&path) }?;
+        if exists.is_null() {
+            return Err(arg_err("exists: NULL"));
         }
-        let result = dispatch(method, &args);
-        // The argument's strings are the passphrase, the PIN, the DEK and
-        // the keys; wiped before serde_json frees them. (A string the parser
-        // had to unescape went through its scratch buffer first, which is
-        // serde_json's and not reached from here.)
-        wipe(&mut args);
-        match result {
-            Ok(mut v) => {
-                let doc = document(&v);
-                wipe(&mut v);
-                match doc {
-                    Ok(c) => {
-                        // SAFETY: per contract.
-                        unsafe { *json_out = c.into_raw() };
-                        TACKY_KEYRING_OK
-                    }
-                    Err(e) => {
-                        set_error(e);
-                        TACKY_KEYRING_E_PANIC
-                    }
-                }
-            }
-            Err(e) => {
-                set_error(e.msg);
-                e.code
-            }
-        }
+        let e = locked(|| Keyring::exists(path));
+        // SAFETY: per contract, checked.
+        unsafe { *exists = c_int::from(e) };
+        Ok(())
     })
 }
 
-/// Free a document from [`tacky_keyring_call`]. Zeroed first: it may carry
-/// the DEK.
+/// Make a keyring at `path` around a fresh random DEK, wrapped under
+/// `secret`'s slot, and write it; the DEK goes to `dek_out` (32 bytes).
+/// `pending_rekey` non-zero writes the adoption marker with the first slot,
+/// so the file is never on disk without it. `E_ARG` when a keyring is
+/// already there.
 ///
 /// # Safety
 ///
-/// `p` must be exactly what `tacky_keyring_call` handed out, freed once, or
-/// null.
+/// `path` as [`tacky_str_t`] says; `secret` a valid secret; `dek_out`
+/// writable for 32 bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_keyring_free(p: *mut c_char) {
+pub unsafe extern "C" fn tacky_keyring_new(path: tacky_str_t, secret: *const tacky_keyring_secret_t, pending_rekey: c_int, dek_out: *mut u8) -> c_int {
+    run(|| {
+        // SAFETY: per contract.
+        let path = unsafe { path_arg(&path) }?;
+        // SAFETY: per contract.
+        let secret = unsafe { secret_arg(secret) }?;
+        if dek_out.is_null() {
+            return Err(arg_err("dek_out: NULL"));
+        }
+        locked(|| {
+            if Keyring::exists(path) {
+                return Err(arg_err(format!("a keyring exists at {}; delete it first", path.display())));
+            }
+            let dek = Dek::generate();
+            let mut k = Keyring::new(path);
+            k.set_pending_rekey(pending_rekey != 0)?;
+            k.set_slot(&secret, &dek)?;
+            // SAFETY: per contract, 32 writable bytes.
+            unsafe { write_out(dek_out, dek.as_bytes(), "dek_out") }
+        })
+    })
+}
+
+/// What the lock screen needs, read while the store is locked.
+///
+/// # Safety
+///
+/// `path` as [`tacky_str_t`] says; `out` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_keyring_info(path: tacky_str_t, out: *mut tacky_keyring_info_t) -> c_int {
+    run(|| {
+        // SAFETY: per contract.
+        let path = unsafe { path_arg(&path) }?;
+        if out.is_null() {
+            return Err(arg_err("out: NULL"));
+        }
+        let k = locked(|| load(path))?;
+        let info = tacky_keyring_info_t {
+            slots: slot_bits(&k.slots()),
+            hardware: slot_bits(&k.hardware_slots()),
+            autolock: k.autolock(),
+            pending_rekey: c_int::from(k.pending_rekey()),
+        };
+        // SAFETY: per contract, checked.
+        unsafe { *out = info };
+        Ok(())
+    })
+}
+
+/// Unwrap the DEK with `secret` into `dek_out` (32 bytes), and say in
+/// `*autolock_verified` (1 or 0) whether the delay in effect is the one
+/// last set with the key; see the module docs. A keyring from before the
+/// key check records it now, a format 1 slot or one at cheaper Argon2
+/// parameters is wrapped again, best effort. Nothing is written to the
+/// outputs on a failure.
+///
+/// # Safety
+///
+/// `path` as [`tacky_str_t`] says; `secret` a valid secret; `dek_out`
+/// writable for 32 bytes; `autolock_verified` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_keyring_unwrap(path: tacky_str_t, secret: *const tacky_keyring_secret_t, dek_out: *mut u8, autolock_verified: *mut c_int) -> c_int {
+    run(|| {
+        // SAFETY: per contract.
+        let path = unsafe { path_arg(&path) }?;
+        // SAFETY: per contract.
+        let secret = unsafe { secret_arg(secret) }?;
+        if dek_out.is_null() || autolock_verified.is_null() {
+            return Err(arg_err("dek_out or autolock_verified: NULL"));
+        }
+        let (dek, verified) = locked(|| {
+            let mut k = load(path)?;
+            let dek = k.unwrap_recording(&secret)?;
+            let verified = k.autolock_verified(&dek);
+            Ok::<_, CallError>((dek, verified))
+        })?;
+        // SAFETY: per contract, 32 writable bytes and a writable flag.
+        unsafe {
+            write_out(dek_out, dek.as_bytes(), "dek_out")?;
+            *autolock_verified = c_int::from(verified);
+        }
+        Ok(())
+    })
+}
+
+/// Wrap `dek` (32 bytes) under `secret` in the slot it names, replacing
+/// what was there, and save. `E_ARG` when `dek` is not the key the keyring
+/// already wraps.
+///
+/// # Safety
+///
+/// `path` as [`tacky_str_t`] says; `secret` a valid secret; `dek` readable
+/// for 32 bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_keyring_set_slot(path: tacky_str_t, secret: *const tacky_keyring_secret_t, dek: *const u8) -> c_int {
+    run(|| {
+        // SAFETY: per contract.
+        let (path, secret, dek) = unsafe { (path_arg(&path)?, secret_arg(secret)?, dek_at(dek)?) };
+        locked(|| Ok(load(path)?.set_slot(&secret, &dek)?))
+    })
+}
+
+/// Remove `slot` (one `TACKY_KEYRING_SLOT_*` bit) and save; the last slot
+/// is refused. With `dek` (32 bytes, or NULL), a delay that was vouched for
+/// stays so though removing the pin slot changes the delay in effect;
+/// without it, such a change reads as unvouched at the next unlock.
+///
+/// # Safety
+///
+/// `path` as [`tacky_str_t`] says; `dek` NULL or readable for 32 bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_keyring_clear_slot(path: tacky_str_t, slot: u32, dek: *const u8) -> c_int {
+    run(|| {
+        // SAFETY: per contract.
+        let (path, dek) = unsafe { (path_arg(&path)?, optional_dek(dek)?) };
+        let slot = slot_name(slot)?;
+        locked(|| {
+            let mut k = load(path)?;
+            match dek {
+                Some(dek) => k.clear_slot_vouched(slot, &dek)?,
+                None => k.clear_slot(slot)?,
+            }
+            Ok(())
+        })
+    })
+}
+
+/// Set the autolock delay, 0 for never. With `dek` (32 bytes, `E_ARG`
+/// unless it is the keyring's key) the delay is vouched for; with NULL it
+/// is not, which is how it is set while the store is locked.
+///
+/// # Safety
+///
+/// `path` as [`tacky_str_t`] says; `dek` NULL or readable for 32 bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_keyring_set_autolock(path: tacky_str_t, seconds: u32, dek: *const u8) -> c_int {
+    run(|| {
+        // SAFETY: per contract.
+        let (path, dek) = unsafe { (path_arg(&path)?, optional_dek(dek)?) };
+        locked(|| {
+            let mut k = load(path)?;
+            match dek {
+                Some(dek) => k.set_autolock_vouched(seconds, &dek)?,
+                None => k.set_autolock(seconds)?,
+            }
+            Ok(())
+        })
+    })
+}
+
+/// Set (non-zero) or clear the adoption marker, and save.
+///
+/// # Safety
+///
+/// `path` as [`tacky_str_t`] says.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_keyring_set_pending_rekey(path: tacky_str_t, pending: c_int) -> c_int {
+    run(|| {
+        // SAFETY: per contract.
+        let path = unsafe { path_arg(&path) }?;
+        locked(|| Ok(load(path)?.set_pending_rekey(pending != 0)?))
+    })
+}
+
+/// Delete the keyring file; a missing one is not an error.
+///
+/// # Safety
+///
+/// `path` as [`tacky_str_t`] says.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_keyring_delete(path: tacky_str_t) -> c_int {
+    run(|| {
+        // SAFETY: per contract.
+        let path = unsafe { path_arg(&path) }?;
+        locked(|| Ok(Keyring::delete(path)?))
+    })
+}
+
+/// Argon2id over `secret` (UTF-8 text) and `salt` with `m_kib` KiB, `t`
+/// passes and `p` lanes, the 32-byte key into `key_out`. Parameters
+/// outside the bounds a file may ask for (at most 256 MiB, 8 passes, 16
+/// lanes; at least what argon2 derives with) and a salt shorter than 8
+/// bytes are `E_ARG`, before anything is derived.
+///
+/// # Safety
+///
+/// `secret` as [`tacky_str_t`] says; `salt` readable for `salt_len` bytes;
+/// `key_out` writable for 32.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_keyring_argon2id(secret: tacky_str_t, salt: *const u8, salt_len: usize, m_kib: u32, t: u32, p: u32, key_out: *mut u8) -> c_int {
+    run(|| {
+        // SAFETY: per contract.
+        let (secret, salt) = unsafe { (text(&secret, "secret")?, bytes(salt, salt_len, "salt")?) };
+        if key_out.is_null() {
+            return Err(arg_err("key_out: NULL"));
+        }
+        let key = tacky_keyring::argon2id(secret.as_bytes(), salt, m_kib, t, p)?;
+        // SAFETY: per contract, 32 writable bytes.
+        unsafe { write_out(key_out, &*key, "key_out") }
+    })
+}
+
+/// Seal `plain` under `key` (32 bytes) and `nonce` (24) with
+/// XChaCha20-Poly1305, binding `aad`: the ciphertext and its 16-byte tag
+/// into a buffer handed out through `out`/`out_len`, freed with
+/// [`tacky_keyring_free`]. The nonce must never repeat under one key.
+///
+/// # Safety
+///
+/// `key` readable for 32 bytes, `nonce` for 24, `aad` and `plain` for
+/// their lengths; `out` and `out_len` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_keyring_seal(key: *const u8, nonce: *const u8, aad: *const u8, aad_len: usize, plain: *const u8, plain_len: usize, out: *mut *mut u8, out_len: *mut usize) -> c_int {
+    run(|| {
+        // SAFETY: per contract.
+        unsafe { clear_out(out, out_len) };
+        if out.is_null() || out_len.is_null() {
+            return Err(arg_err("out: NULL"));
+        }
+        // SAFETY: per contract.
+        let (key, nonce, aad, plain) = unsafe {
+            (
+                fixed::<32>(key, "key")?,
+                fixed::<{ tacky_keyring::NONCE_LEN }>(nonce, "nonce")?,
+                bytes(aad, aad_len, "aad")?,
+                bytes(plain, plain_len, "plain")?,
+            )
+        };
+        let sealed = tacky_keyring::seal(&key, &nonce, aad, plain);
+        // SAFETY: per contract.
+        unsafe { hand_out(&sealed, out, out_len) }
+    })
+}
+
+/// Open what [`tacky_keyring_seal`] made: the plaintext into a buffer
+/// handed out through `out`/`out_len` (wiped and freed by
+/// [`tacky_keyring_free`]), or `E_TAMPERED` when it does not authenticate
+/// under this key, nonce and `aad`.
+///
+/// # Safety
+///
+/// As [`tacky_keyring_seal`], `sealed` readable for `sealed_len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_keyring_open(key: *const u8, nonce: *const u8, aad: *const u8, aad_len: usize, sealed: *const u8, sealed_len: usize, out: *mut *mut u8, out_len: *mut usize) -> c_int {
+    run(|| {
+        // SAFETY: per contract.
+        unsafe { clear_out(out, out_len) };
+        if out.is_null() || out_len.is_null() {
+            return Err(arg_err("out: NULL"));
+        }
+        // SAFETY: per contract.
+        let (key, nonce, aad, sealed) = unsafe {
+            (
+                fixed::<32>(key, "key")?,
+                fixed::<{ tacky_keyring::NONCE_LEN }>(nonce, "nonce")?,
+                bytes(aad, aad_len, "aad")?,
+                bytes(sealed, sealed_len, "sealed")?,
+            )
+        };
+        let plain = tacky_keyring::open(&key, &nonce, aad, sealed)?;
+        // SAFETY: per contract.
+        unsafe { hand_out(&plain, out, out_len) }
+    })
+}
+
+/// Wipe and free a buffer from [`tacky_keyring_seal`] or
+/// [`tacky_keyring_open`]. NULL is a no-op.
+///
+/// # Safety
+///
+/// `p`/`len` exactly what a call handed out, freed once, or NULL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_keyring_free(p: *mut u8, len: usize) {
     crate::ffi::guarded_unit(|| {
         if p.is_null() {
             return;
         }
-        // SAFETY: from CString::into_raw in tacky_keyring_call, freed once.
-        let mut s = unsafe { CString::from_raw(p) }.into_bytes_with_nul();
+        // SAFETY: from Box::into_raw of a boxed slice of this length.
+        let mut b = unsafe { Box::from_raw(ptr::slice_from_raw_parts_mut(p, len)) };
         // zeroize's volatile writes, not `fill(0)`: a plain store just
         // before the deallocation is a dead store the optimiser may drop.
-        s.zeroize();
+        b.zeroize();
+    })
+}
+
+/// Fill `out` with `n` bytes from the operating system's generator.
+///
+/// # Safety
+///
+/// `out` writable for `n` bytes (NULL only with `n` 0).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_keyring_random(out: *mut u8, n: usize) -> c_int {
+    run(|| {
+        if n == 0 {
+            return Ok(());
+        }
+        let bytes = Zeroizing::new(tacky_keyring::random(n));
+        // SAFETY: per contract, n writable bytes.
+        unsafe { write_out(out, &bytes, "out") }
+    })
+}
+
+/// The Argon2id parameters this library writes new slots with: 65536 KiB,
+/// 3 passes and 1 lane in every build that ships, so a smoke test can see a
+/// library is not the short test suite's.
+///
+/// # Safety
+///
+/// `out` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_keyring_params(out: *mut tacky_keyring_params_t) -> c_int {
+    run(|| {
+        if out.is_null() {
+            return Err(arg_err("out: NULL"));
+        }
+        let a = tacky_keyring::ARGON2;
+        // SAFETY: per contract, checked.
+        unsafe { *out = tacky_keyring_params_t { m_kib: a.m_kib, t: a.t, p: a.p } };
+        Ok(())
     })
 }
 
@@ -462,35 +748,17 @@ pub extern "C" fn tacky_keyring_last_error() -> *const c_char {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::CStr;
     use std::path::PathBuf;
 
-    fn call(method: &str, args: &str) -> (c_int, Value, String) {
-        let m = CString::new(method).unwrap();
-        let a = CString::new(args).unwrap();
-        let mut out: *mut c_char = ptr::null_mut();
-        let rc = unsafe { tacky_keyring_call(m.as_ptr(), a.as_ptr(), &mut out) };
-        let (v, msg) = if rc == TACKY_KEYRING_OK {
-            assert!(!out.is_null());
-            let s = unsafe { CStr::from_ptr(out) }.to_str().unwrap().to_owned();
-            unsafe { tacky_keyring_free(out) };
-            (serde_json::from_str(&s).unwrap(), String::new())
-        } else {
-            assert!(out.is_null(), "no document on failure");
-            (Value::Null, unsafe { CStr::from_ptr(tacky_keyring_last_error()) }.to_str().unwrap().to_owned())
-        };
-        (rc, v, msg)
+    fn last() -> String {
+        // SAFETY: the slot's pointer, read before any other call.
+        unsafe { CStr::from_ptr(tacky_keyring_last_error()) }.to_str().unwrap().to_owned()
     }
 
-    fn ok(method: &str, args: &str) -> Value {
-        let (rc, v, msg) = call(method, args);
-        assert_eq!(rc, TACKY_KEYRING_OK, "{method} {args}: {msg}");
-        v
-    }
-
-    fn fails(method: &str, args: &str) -> (c_int, String) {
-        let (rc, _, msg) = call(method, args);
-        assert_ne!(rc, TACKY_KEYRING_OK, "{method} {args} succeeded");
-        (rc, msg)
+    /// A code and, for a failure, its message.
+    fn rc(code: c_int) -> (c_int, String) {
+        (code, if code == TACKY_KEYRING_OK { String::new() } else { last() })
     }
 
     fn temp(tag: &str) -> (PathBuf, String) {
@@ -501,7 +769,43 @@ mod tests {
         (p, s)
     }
 
-    const DEVICE: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="; // [1u8; 32]
+    fn s(v: &str) -> tacky_str_t {
+        tacky_str_t::of(v)
+    }
+
+    const DEVICE: [u8; 32] = [1u8; 32];
+
+    fn passphrase(t: &str) -> tacky_keyring_secret_t {
+        tacky_keyring_secret_t { kind: TACKY_KEYRING_SECRET_PASSPHRASE, text: s(t), device: ptr::null() }
+    }
+    fn pin(t: &str) -> tacky_keyring_secret_t {
+        tacky_keyring_secret_t { kind: TACKY_KEYRING_SECRET_PIN, text: s(t), device: ptr::null() }
+    }
+    fn device(k: &[u8; 32]) -> tacky_keyring_secret_t {
+        tacky_keyring_secret_t { kind: TACKY_KEYRING_SECRET_DEVICE, text: tacky_str_t::EMPTY, device: k.as_ptr() }
+    }
+    fn pin_device(t: &str, k: &[u8; 32]) -> tacky_keyring_secret_t {
+        tacky_keyring_secret_t { kind: TACKY_KEYRING_SECRET_PIN_DEVICE, text: s(t), device: k.as_ptr() }
+    }
+
+    fn exists(path: &str) -> bool {
+        let mut e = -1;
+        assert_eq!(unsafe { tacky_keyring_exists(s(path), &mut e) }, TACKY_KEYRING_OK);
+        e == 1
+    }
+    fn new(path: &str, secret: &tacky_keyring_secret_t, pending: bool) -> (c_int, [u8; 32]) {
+        let mut dek = [0u8; 32];
+        (unsafe { tacky_keyring_new(s(path), secret, c_int::from(pending), dek.as_mut_ptr()) }, dek)
+    }
+    fn info(path: &str) -> (c_int, tacky_keyring_info_t) {
+        let mut i = tacky_keyring_info_t::default();
+        (unsafe { tacky_keyring_info(s(path), &mut i) }, i)
+    }
+    fn unwrap(path: &str, secret: &tacky_keyring_secret_t) -> (c_int, [u8; 32], c_int) {
+        let mut dek = [0u8; 32];
+        let mut v = -1;
+        (unsafe { tacky_keyring_unwrap(s(path), secret, dek.as_mut_ptr(), &mut v) }, dek, v)
+    }
 
     /// This test binary's allocator looks at every block freed on a thread
     /// that has armed it for the patterns that thread named, and counts the
@@ -573,27 +877,14 @@ mod tests {
     #[global_allocator]
     static ALLOCATOR: scan::Scanning = scan::Scanning;
 
-    /// One call through the C ABI with its document freed by
-    /// `tacky_keyring_free`, as a binding makes it, the strings made by the
-    /// caller beforehand: what is freed inside is the ABI's alone.
-    fn raw_call(m: &CStr, a: &CStr) -> c_int {
-        let mut out: *mut c_char = ptr::null_mut();
-        let rc = unsafe { tacky_keyring_call(m.as_ptr(), a.as_ptr(), &mut out) };
-        unsafe { tacky_keyring_free(out) };
-        rc
-    }
-
     /// Review of tacky-crypto and tacky-keyring, 2026-10-07, S3: a call
-    /// leaves no copy of the passphrase, the DEK (raw or base64) or an
-    /// opened plaintext in the memory it frees -- not in the parsed
-    /// argument, the decoded bytes, the answer built nor the document
-    /// handed out and freed again.
+    /// leaves no copy of the passphrase, the DEK or an opened plaintext in
+    /// the memory it frees, the buffer handed out and freed again included.
     #[test]
     fn no_call_leaves_a_secret_it_carried_in_the_memory_it_frees() {
         const PASS: &str = "sentinel-passphrase-123";
         const DEK: [u8; 32] = *b"keyring wipe test sentinel DEK!!";
         const PLAIN: &[u8] = b"sentinel plaintext, opened here";
-        let dek64 = STANDARD.encode(DEK);
         // The scanner first: it finds what is left in a block freed as it was.
         assert_eq!(scan::hits_while(&[PASS.as_bytes()], || drop(PASS.to_owned())), vec![1]);
         assert_eq!(scan::hits_while(&[&DEK], || drop(Box::new(DEK))), vec![1]);
@@ -601,170 +892,108 @@ mod tests {
         let (p, path) = temp("wipe");
         let mut k = Keyring::new(&p);
         k.set_slot(&Secret::passphrase(PASS), &Dek::from_bytes(DEK)).unwrap();
-        let patterns: [&[u8]; 3] = [PASS.as_bytes(), &DEK, dek64.as_bytes()];
-        let unwrap = (c"unwrap", CString::new(format!(r#"{{"path":"{path}","secret":{{"kind":"passphrase","secret":"{PASS}"}}}}"#)).unwrap());
-        assert_eq!(scan::hits_while(&patterns, || assert_eq!(raw_call(unwrap.0, &unwrap.1), TACKY_KEYRING_OK)), vec![0, 0, 0], "unwrap");
-        let set_slot = (c"set_slot", CString::new(format!(r#"{{"path":"{path}","secret":{{"kind":"device","device":"{DEVICE}"}},"dek":"{dek64}"}}"#)).unwrap());
-        assert_eq!(scan::hits_while(&patterns, || assert_eq!(raw_call(set_slot.0, &set_slot.1), TACKY_KEYRING_OK)), vec![0, 0, 0], "set_slot");
-        // A bad call carrying the same secrets wipes them too.
-        let unknown = CString::new(format!(r#"{{"path":"{path}","secret":{{"kind":"passphrase","secret":"{PASS}"}},"dek":"{dek64}","x":["{PASS}"]}}"#)).unwrap();
-        let not_object = CString::new(format!(r#"["{PASS}","{dek64}"]"#)).unwrap();
-        let refusals = || {
-            assert_eq!(raw_call(c"no such method", &unknown), TACKY_KEYRING_E_ARG);
-            assert_eq!(raw_call(c"unwrap", &not_object), TACKY_KEYRING_E_ARG);
+        let patterns: [&[u8]; 2] = [PASS.as_bytes(), &DEK];
+        let pass = passphrase(PASS);
+        assert_eq!(scan::hits_while(&patterns, || assert_eq!(unwrap(&path, &pass).0, TACKY_KEYRING_OK)), vec![0, 0], "unwrap");
+        let dev = device(&DEVICE);
+        let set_slot = || assert_eq!(unsafe { tacky_keyring_set_slot(s(&path), &dev, DEK.as_ptr()) }, TACKY_KEYRING_OK);
+        assert_eq!(scan::hits_while(&patterns, set_slot), vec![0, 0], "set_slot");
+        // A refused call carrying the same secrets wipes them too.
+        let refused = || {
+            let other = [9u8; 32];
+            assert_eq!(unsafe { tacky_keyring_set_slot(s(&path), &pass, other.as_ptr()) }, TACKY_KEYRING_E_ARG);
         };
-        assert_eq!(scan::hits_while(&patterns, refusals), vec![0, 0, 0], "refused calls");
+        assert_eq!(scan::hits_while(&patterns, refused), vec![0, 0], "refused call");
 
-        let sealed = STANDARD.encode(tacky_keyring::seal(&DEK, &[3u8; 24], b"", PLAIN));
-        let nonce = STANDARD.encode([3u8; 24]);
-        let open = (c"open", CString::new(format!(r#"{{"key":"{dek64}","nonce":"{nonce}","aad":"","sealed":"{sealed}"}}"#)).unwrap());
-        let plain64 = STANDARD.encode(PLAIN);
-        let opened: [&[u8]; 4] = [PLAIN, plain64.as_bytes(), &DEK, dek64.as_bytes()];
-        assert_eq!(scan::hits_while(&opened, || assert_eq!(raw_call(open.0, &open.1), TACKY_KEYRING_OK)), vec![0, 0, 0, 0], "open");
+        let nonce = [3u8; 24];
+        let sealed = tacky_keyring::seal(&DEK, &nonce, b"", PLAIN);
+        let open = || {
+            let (mut out, mut len) = (ptr::null_mut(), 0);
+            let code = unsafe { tacky_keyring_open(DEK.as_ptr(), nonce.as_ptr(), ptr::null(), 0, sealed.as_ptr(), sealed.len(), &mut out, &mut len) };
+            assert_eq!(code, TACKY_KEYRING_OK);
+            assert_eq!(unsafe { std::slice::from_raw_parts(out, len) }, PLAIN);
+            unsafe { tacky_keyring_free(out, len) };
+        };
+        assert_eq!(scan::hits_while(&[PLAIN, &DEK], open), vec![0, 0], "open");
         let _ = std::fs::remove_file(&p);
-    }
-
-    /// Review of 2026-10-07, S3: the JSON values the call parses and builds
-    /// are wiped in place before they are dropped. Each string is looked at
-    /// where it lay, after the wipe: `zeroize` keeps a String's buffer
-    /// allocated (its capacity), so that is live memory still.
-    #[test]
-    fn a_wiped_value_has_every_string_zeroed_where_it_lies() {
-        let mut v = json!({
-            "path": "/x.keys",
-            "secret": {"kind": "passphrase", "secret": "correct horse battery staple"},
-            "list": ["a DEK's base64", {"deeper": "a device key"}],
-            "n": 7,
-        });
-        let mut spans = Vec::new();
-        fn collect(v: &Value, spans: &mut Vec<(*const u8, usize)>) {
-            match v {
-                Value::String(s) => spans.push((s.as_ptr(), s.len())),
-                Value::Array(a) => a.iter().for_each(|x| collect(x, spans)),
-                Value::Object(o) => o.values().for_each(|x| collect(x, spans)),
-                _ => {}
-            }
-        }
-        collect(&v, &mut spans);
-        assert_eq!(spans.len(), 5);
-        wipe(&mut v);
-        for (at, len) in spans {
-            // SAFETY: each String still owns its buffer after zeroize (capacity kept).
-            assert!(unsafe { std::slice::from_raw_parts(at, len) }.iter().all(|b| *b == 0));
-        }
-        assert_eq!(v["secret"]["secret"], "", "and the strings are empty");
-        assert_eq!(v["n"], 7, "numbers are no secret");
-    }
-
-    /// The document is written once into a buffer of its exact size, NUL
-    /// included, so no growth leaves a smaller copy behind; a value with a
-    /// NUL in it is refused, not handed out.
-    #[test]
-    fn a_document_is_made_in_one_buffer_of_its_exact_size() {
-        let doc = document(&json!({"dek": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA="})).unwrap();
-        let bytes = doc.into_bytes_with_nul();
-        assert_eq!(bytes.capacity(), bytes.len());
-        assert_eq!(&bytes[..], b"{\"dek\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=\"}\0");
-        // A string with a NUL in it is escaped by serde_json, never written raw.
-        assert!(document(&json!({"s": "a\u{0}b"})).is_ok());
-    }
-
-    /// The decoded arguments come in wiping wrappers: the DEK, a key, a
-    /// device secret and a plaintext are dropped zeroed.
-    #[test]
-    fn decoded_arguments_are_held_in_wiping_buffers() {
-        let args = json!({"dek": STANDARD.encode([9u8; 32]), "short": "AQ=="});
-        let dek: Zeroizing<Vec<u8>> = bytes_arg(&args, "dek").unwrap();
-        let fixed32: Zeroizing<[u8; 32]> = fixed::<32>(&dek, "dek").unwrap();
-        assert_eq!(*fixed32, [9u8; 32]);
-        let err = fixed::<32>(&bytes_arg(&args, "short").unwrap(), "short").unwrap_err();
-        assert_eq!(err.msg, "short: 1 bytes, need 32");
-        let mut z = fixed32;
-        z.zeroize();
-        assert_eq!(*z, [0u8; 32]);
     }
 
     #[test]
     fn a_keyring_is_made_read_changed_and_deleted_through_the_abi() {
         let (p, path) = temp("life");
-        assert_eq!(ok("exists", &format!(r#"{{"path":"{path}"}}"#)), json!({"exists": false}));
-        let (rc, msg) = fails("info", &format!(r#"{{"path":"{path}"}}"#));
-        assert_eq!(rc, TACKY_KEYRING_E_IO, "{msg}");
+        assert!(!exists(&path));
+        let (code, msg) = rc(info(&path).0);
+        assert_eq!(code, TACKY_KEYRING_E_IO, "{msg}");
         assert!(msg.starts_with("no keyring at "), "{msg}");
 
         // A device slot first: no KDF, so the whole cycle is instant.
-        let device = format!(r#"{{"kind":"device","device":"{DEVICE}"}}"#);
-        let dek = ok("new", &format!(r#"{{"path":"{path}","secret":{device}}}"#))["dek"].as_str().unwrap().to_owned();
-        assert_eq!(STANDARD.decode(&dek).unwrap().len(), 32);
-        assert_eq!(ok("exists", &format!(r#"{{"path":"{path}"}}"#)), json!({"exists": true}));
-        assert_eq!(
-            ok("info", &format!(r#"{{"path":"{path}"}}"#)),
-            json!({"slots": ["device"], "hardware": [], "autolock": 0, "pending_rekey": false})
-        );
-        assert_eq!(
-            ok("unwrap", &format!(r#"{{"path":"{path}","secret":{device}}}"#)),
-            json!({"dek": dek, "autolock_verified": true})
-        );
-        // A second `new` would orphan the store's key.
-        let (rc, msg) = fails("new", &format!(r#"{{"path":"{path}","secret":{device}}}"#));
-        assert_eq!(rc, TACKY_KEYRING_E_ARG, "{msg}");
+        let dev = device(&DEVICE);
+        let (code, dek) = new(&path, &dev, false);
+        assert_eq!(code, TACKY_KEYRING_OK);
+        assert_ne!(dek, [0u8; 32]);
+        assert!(exists(&path));
+        assert_eq!(info(&path), (TACKY_KEYRING_OK, tacky_keyring_info_t { slots: TACKY_KEYRING_SLOT_DEVICE, hardware: 0, autolock: 0, pending_rekey: 0 }));
+        assert_eq!(unwrap(&path, &dev), (TACKY_KEYRING_OK, dek, 1), "a new keyring's delay is vouched for");
+        let (code, msg) = rc(new(&path, &dev, false).0);
+        assert_eq!(code, TACKY_KEYRING_E_ARG, "{msg}");
         assert!(msg.contains("delete it first"), "{msg}");
 
-        // A wrong device key is the wrong-secret code, not tampering.
-        let other = r#"{"kind":"device","device":"AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="}"#;
-        let (rc, msg) = fails("unwrap", &format!(r#"{{"path":"{path}","secret":{other}}}"#));
-        assert_eq!(rc, TACKY_KEYRING_E_WRONG_SECRET, "{msg}");
-        assert_eq!(msg, "storage key is incorrect");
-        // A slot that is not there is named, as an argument error.
-        let (rc, msg) = fails("unwrap", &format!(r#"{{"path":"{path}","secret":{{"kind":"pin","secret":"1234"}}}}"#));
-        assert_eq!(rc, TACKY_KEYRING_E_ARG, "{msg}");
-        assert_eq!(msg, "no pin slot");
+        let other = [2u8; 32];
+        let (code, msg) = rc(unwrap(&path, &device(&other)).0);
+        assert_eq!((code, msg.as_str()), (TACKY_KEYRING_E_WRONG_SECRET, "storage key is incorrect"));
+        let (code, msg) = rc(unwrap(&path, &pin("1234")).0);
+        assert_eq!((code, msg.as_str()), (TACKY_KEYRING_E_ARG, "no pin slot"));
+        // A DEK that is not the keyring's is refused, and nothing is wrapped.
+        let (code, msg) = rc(unsafe { tacky_keyring_set_slot(s(&path), &device(&other), other.as_ptr()) });
+        assert_eq!((code, msg.as_str()), (TACKY_KEYRING_E_ARG, "the key given is not the one this keyring wraps"));
+        assert_eq!(unsafe { tacky_keyring_set_slot(s(&path), &passphrase("x"), dek.as_ptr()) }, TACKY_KEYRING_OK);
+        assert_eq!(info(&path).1.slots, TACKY_KEYRING_SLOT_PASSPHRASE | TACKY_KEYRING_SLOT_DEVICE);
 
-        // A second slot with the same DEK, then the first is cleared.
-        ok("set_slot", &format!(r#"{{"path":"{path}","secret":{other},"dek":"{dek}"}}"#));
-        let (rc, msg) = fails("set_slot", &format!(r#"{{"path":"{path}","secret":{other},"dek":"c2hvcnQ="}}"#));
-        assert_eq!(rc, TACKY_KEYRING_E_ARG, "{msg}");
-        assert_eq!(msg, "dek: 5 bytes, need 32");
-        // A key that is not this keyring's -- a stale one, another
-        // profile's -- is refused rather than wrapped.
-        let stranger = STANDARD.encode([9u8; 32]);
-        let (rc, msg) = fails("set_slot", &format!(r#"{{"path":"{path}","secret":{other},"dek":"{stranger}"}}"#));
-        assert_eq!(rc, TACKY_KEYRING_E_ARG, "{msg}");
-        assert_eq!(msg, "the key given is not the one this keyring wraps");
-        assert_eq!(ok("unwrap", &format!(r#"{{"path":"{path}","secret":{other}}}"#))["dek"], dek);
-        let (rc, msg) = fails("clear_slot", &format!(r#"{{"path":"{path}","slot":"pin"}}"#));
-        assert_eq!((rc, msg.as_str()), (TACKY_KEYRING_E_ARG, "no pin slot"));
-        // The device slot is the only one (the second write replaced it in
-        // the same slot), so clearing it is refused.
-        let (rc, msg) = fails("clear_slot", &format!(r#"{{"path":"{path}","slot":"device"}}"#));
-        assert_eq!(rc, TACKY_KEYRING_E_ARG, "{msg}");
+        // Clearing: the last slot is refused by name.
+        assert_eq!(unsafe { tacky_keyring_clear_slot(s(&path), TACKY_KEYRING_SLOT_DEVICE, ptr::null()) }, TACKY_KEYRING_OK);
+        let (code, msg) = rc(unsafe { tacky_keyring_clear_slot(s(&path), TACKY_KEYRING_SLOT_PASSPHRASE, ptr::null()) });
+        assert_eq!(code, TACKY_KEYRING_E_ARG, "{msg}");
         assert!(msg.contains("only way to unlock"), "{msg}");
-        // With a second way in, the device slot goes.
-        let pass = r#"{"kind":"passphrase","secret":"correct horse"}"#;
-        ok("set_slot", &format!(r#"{{"path":"{path}","secret":{pass},"dek":"{dek}"}}"#));
-        assert_eq!(ok("clear_slot", &format!(r#"{{"path":"{path}","slot":"device"}}"#)), json!({}));
-        assert_eq!(ok("info", &format!(r#"{{"path":"{path}"}}"#))["slots"], json!(["passphrase"]));
-        assert_eq!(ok("unwrap", &format!(r#"{{"path":"{path}","secret":{pass}}}"#))["dek"], dek);
+        let (code, msg) = rc(unsafe { tacky_keyring_clear_slot(s(&path), 3, ptr::null()) });
+        assert_eq!((code, msg.as_str()), (TACKY_KEYRING_E_ARG, "slot: 3 is not one of TACKY_KEYRING_SLOT_*"));
+        assert_eq!(unwrap(&path, &passphrase("x")).1, dek);
 
-        // Metadata, readable while locked; a delay set without the key is
-        // not vouched for, one set with it is, and a stranger's key is refused.
-        ok("set_autolock", &format!(r#"{{"path":"{path}","seconds":60}}"#));
-        assert_eq!(ok("unwrap", &format!(r#"{{"path":"{path}","secret":{pass}}}"#))["autolock_verified"], false);
-        ok("set_autolock", &format!(r#"{{"path":"{path}","seconds":60,"dek":"{dek}"}}"#));
-        assert_eq!(ok("unwrap", &format!(r#"{{"path":"{path}","secret":{pass}}}"#))["autolock_verified"], true);
-        let (rc, msg) = fails("set_autolock", &format!(r#"{{"path":"{path}","seconds":5,"dek":"{stranger}"}}"#));
-        assert_eq!((rc, msg.as_str()), (TACKY_KEYRING_E_ARG, "the key given is not the one this keyring wraps"));
-        ok("set_pending_rekey", &format!(r#"{{"path":"{path}","pending":true}}"#));
-        let info = ok("info", &format!(r#"{{"path":"{path}"}}"#));
-        assert_eq!(info["autolock"], 60);
-        assert_eq!(info["pending_rekey"], true);
-        ok("set_pending_rekey", &format!(r#"{{"path":"{path}","pending":"0"}}"#));
-        assert_eq!(ok("info", &format!(r#"{{"path":"{path}"}}"#))["pending_rekey"], false);
+        // The delay: set while locked it is not vouched for, with the key it is.
+        assert_eq!(unsafe { tacky_keyring_set_autolock(s(&path), 60, ptr::null()) }, TACKY_KEYRING_OK);
+        assert_eq!(unwrap(&path, &passphrase("x")).2, 0);
+        assert_eq!(unsafe { tacky_keyring_set_autolock(s(&path), 60, dek.as_ptr()) }, TACKY_KEYRING_OK);
+        assert_eq!(unwrap(&path, &passphrase("x")).2, 1);
+        let (code, msg) = rc(unsafe { tacky_keyring_set_autolock(s(&path), 5, other.as_ptr()) });
+        assert_eq!((code, msg.as_str()), (TACKY_KEYRING_E_ARG, "the key given is not the one this keyring wraps"));
+        assert_eq!(unsafe { tacky_keyring_set_pending_rekey(s(&path), 1) }, TACKY_KEYRING_OK);
+        assert_eq!(info(&path).1, tacky_keyring_info_t { slots: TACKY_KEYRING_SLOT_PASSPHRASE, hardware: 0, autolock: 60, pending_rekey: 1 });
+        assert_eq!(unsafe { tacky_keyring_set_pending_rekey(s(&path), 0) }, TACKY_KEYRING_OK);
+        assert_eq!(info(&path).1.pending_rekey, 0);
 
-        ok("delete", &format!(r#"{{"path":"{path}"}}"#));
+        assert_eq!(unsafe { tacky_keyring_delete(s(&path)) }, TACKY_KEYRING_OK);
         assert!(!p.exists());
-        ok("delete", &format!(r#"{{"path":"{path}"}}"#));
-        assert_eq!(ok("exists", &format!(r#"{{"path":"{path}"}}"#)), json!({"exists": false}));
+        assert_eq!(unsafe { tacky_keyring_delete(s(&path)) }, TACKY_KEYRING_OK, "a missing file is no error");
+        assert!(!exists(&path));
+    }
+
+    /// Audit of 2026-10-08, S3, through the ABI: clearing the pin slot with
+    /// the key keeps the delay vouched for, without it it is not.
+    #[test]
+    fn clearing_the_pin_slot_with_the_key_keeps_the_delay_vouched_for() {
+        let (p, path) = temp("clear-vouched");
+        let dev = device(&DEVICE);
+        let (_, dek) = new(&path, &dev, false);
+        assert_eq!(unsafe { tacky_keyring_set_slot(s(&path), &pin("1234"), dek.as_ptr()) }, TACKY_KEYRING_OK);
+        assert_eq!((info(&path).1.autolock, unwrap(&path, &dev).2), (900, 1));
+        assert_eq!(unsafe { tacky_keyring_clear_slot(s(&path), TACKY_KEYRING_SLOT_PIN, dek.as_ptr()) }, TACKY_KEYRING_OK);
+        assert_eq!((info(&path).1.autolock, unwrap(&path, &dev).2), (0, 1));
+        assert_eq!(unsafe { tacky_keyring_set_slot(s(&path), &pin("1234"), dek.as_ptr()) }, TACKY_KEYRING_OK);
+        assert_eq!(unsafe { tacky_keyring_clear_slot(s(&path), TACKY_KEYRING_SLOT_PIN, ptr::null()) }, TACKY_KEYRING_OK);
+        assert_eq!((info(&path).1.autolock, unwrap(&path, &dev).2), (0, 0));
+        let other = [2u8; 32];
+        assert_eq!(unsafe { tacky_keyring_set_slot(s(&path), &pin("1234"), dek.as_ptr()) }, TACKY_KEYRING_OK);
+        assert_eq!(unsafe { tacky_keyring_clear_slot(s(&path), TACKY_KEYRING_SLOT_PIN, other.as_ptr()) }, TACKY_KEYRING_E_ARG);
+        let _ = std::fs::remove_file(&p);
     }
 
     /// The file the ABI writes is the file the crate writes: one made by
@@ -772,108 +1001,112 @@ mod tests {
     #[test]
     fn the_abi_and_the_crate_read_each_others_files() {
         let (p, path) = temp("compat");
-        let pin_device = format!(r#"{{"kind":"pin_device","secret":"482913","device":"{DEVICE}"}}"#);
-        let dek = ok("new", &format!(r#"{{"path":"{path}","secret":{pin_device},"pending_rekey":true}}"#))["dek"].as_str().unwrap().to_owned();
-        let dek_bytes: [u8; 32] = STANDARD.decode(&dek).unwrap().try_into().unwrap();
+        let (code, dek) = new(&path, &pin_device("482913", &DEVICE), true);
+        assert_eq!(code, TACKY_KEYRING_OK);
 
         let k = Keyring::load(&p).unwrap().expect("written");
         assert_eq!(k.slots(), vec!["pin"]);
         assert_eq!(k.hardware_slots(), vec!["pin"]);
         assert!(k.pending_rekey(), "the marker landed with the first slot");
-        assert_eq!(k.unwrap(&Secret::pin_with_device("482913", [1u8; 32])).unwrap().as_bytes(), &dek_bytes);
-        assert_eq!(
-            ok("info", &format!(r#"{{"path":"{path}"}}"#)),
-            json!({"slots": ["pin"], "hardware": ["pin"], "autolock": 900, "pending_rekey": true})
-        );
+        assert_eq!(k.unwrap(&Secret::pin_with_device("482913", DEVICE)).unwrap().as_bytes(), &dek);
+        assert_eq!(info(&path).1, tacky_keyring_info_t { slots: TACKY_KEYRING_SLOT_PIN, hardware: TACKY_KEYRING_SLOT_PIN, autolock: 900, pending_rekey: 1 });
         // The PIN alone is refused by name, not as a wrong secret.
-        let (rc, msg) = fails("unwrap", &format!(r#"{{"path":"{path}","secret":{{"kind":"pin","secret":"482913"}}}}"#));
-        assert_eq!(rc, TACKY_KEYRING_E_ARG, "{msg}");
+        let (code, msg) = rc(unwrap(&path, &pin("482913")).0);
+        assert_eq!(code, TACKY_KEYRING_E_ARG, "{msg}");
         assert!(msg.contains("bound to this device"), "{msg}");
 
         // The crate adds a slot; the ABI unwraps it.
         let mut k = k;
-        k.set_slot(&Secret::key([1u8; 32]), &Dek::from_bytes(dek_bytes)).unwrap();
-        let device = format!(r#"{{"kind":"device","device":"{DEVICE}"}}"#);
-        assert_eq!(ok("unwrap", &format!(r#"{{"path":"{path}","secret":{device}}}"#))["dek"], dek);
+        k.set_slot(&Secret::key(DEVICE), &Dek::from_bytes(dek)).unwrap();
+        assert_eq!(unwrap(&path, &device(&DEVICE)).1, dek);
         let _ = std::fs::remove_file(&p);
     }
 
     #[test]
     fn calls_on_one_keyring_from_two_threads_neither_fail_nor_lose_a_change() {
         let (p, path) = temp("threads");
-        let device = format!(r#"{{"kind":"device","device":"{DEVICE}"}}"#);
-        ok("new", &format!(r#"{{"path":"{path}","secret":{device}}}"#));
+        new(&path, &device(&DEVICE), false);
         let a = {
             let path = path.clone();
-            std::thread::spawn(move || {
-                (0..50u32)
-                    .filter(|i| call("set_autolock", &format!(r#"{{"path":"{path}","seconds":{i}}}"#)).0 != TACKY_KEYRING_OK)
-                    .count()
-            })
+            std::thread::spawn(move || (0..50u32).filter(|i| unsafe { tacky_keyring_set_autolock(s(&path), *i, ptr::null()) } != TACKY_KEYRING_OK).count())
         };
         let b = {
             let path = path.clone();
-            std::thread::spawn(move || {
-                (0..50u32)
-                    .filter(|i| call("set_pending_rekey", &format!(r#"{{"path":"{path}","pending":{}}}"#, i % 2 == 1)).0 != TACKY_KEYRING_OK)
-                    .count()
-            })
+            std::thread::spawn(move || (0..50).filter(|i| unsafe { tacky_keyring_set_pending_rekey(s(&path), i % 2) } != TACKY_KEYRING_OK).count())
         };
         assert_eq!((a.join().unwrap(), b.join().unwrap()), (0, 0), "every call succeeded");
-        let info = ok("info", &format!(r#"{{"path":"{path}"}}"#));
-        assert_eq!((info["autolock"].clone(), info["pending_rekey"].clone()), (json!(49), json!(true)), "each thread's last change stands");
+        let i = info(&path).1;
+        assert_eq!((i.autolock, i.pending_rekey), (49, 1), "each thread's last change stands");
         let _ = std::fs::remove_file(&p);
     }
 
     #[test]
     fn a_passphrase_slot_derives_and_a_wrong_passphrase_is_wrong_secret() {
         let (p, path) = temp("passphrase");
-        let dek = ok("new", &format!(r#"{{"path":"{path}","secret":{{"kind":"passphrase","secret":"correct horse"}}}}"#))["dek"].clone();
-        assert_eq!(ok("unwrap", &format!(r#"{{"path":"{path}","secret":{{"kind":"passphrase","secret":"correct horse"}}}}"#))["dek"], dek);
-        let (rc, _) = fails("unwrap", &format!(r#"{{"path":"{path}","secret":{{"kind":"passphrase","secret":"correct hoarse"}}}}"#));
-        assert_eq!(rc, TACKY_KEYRING_E_WRONG_SECRET);
+        let (_, dek) = new(&path, &passphrase("correct horse"), false);
+        assert_eq!(unwrap(&path, &passphrase("correct horse")).1, dek);
+        assert_eq!(unwrap(&path, &passphrase("correct hoarse")).0, TACKY_KEYRING_E_WRONG_SECRET);
+        // A passphrase with a NUL in it is text like any other.
+        let (q, other) = temp("passphrase-nul");
+        let (_, dek2) = new(&other, &passphrase("a\0b"), false);
+        assert_eq!(unwrap(&other, &passphrase("a\0b")).1, dek2);
+        assert_eq!(unwrap(&other, &passphrase("a")).0, TACKY_KEYRING_E_WRONG_SECRET);
         // A file that is not a keyring is an I/O-class failure, not an argument.
         std::fs::write(&p, b"{\"version\": 7, \"slots\": {}}").unwrap();
-        let (rc, msg) = fails("info", &format!(r#"{{"path":"{path}"}}"#));
-        assert_eq!(rc, TACKY_KEYRING_E_IO, "{msg}");
+        let (code, msg) = rc(info(&path).0);
+        assert_eq!(code, TACKY_KEYRING_E_IO, "{msg}");
         assert!(msg.contains("keyring format v7"), "{msg}");
         let _ = std::fs::remove_file(&p);
+        let _ = std::fs::remove_file(&q);
     }
 
     #[test]
     fn the_primitives_round_trip_and_tampering_is_its_own_code() {
-        let key = ok("random", r#"{"n":32}"#)["bytes"].as_str().unwrap().to_owned();
-        let nonce = ok("random", r#"{"n":24}"#)["bytes"].as_str().unwrap().to_owned();
-        assert_eq!(STANDARD.decode(&key).unwrap().len(), 32);
-        assert_ne!(ok("random", r#"{"n":32}"#)["bytes"], key);
-        assert_eq!(ok("random", r#"{"n":0}"#), json!({"bytes": ""}));
-        let (rc, msg) = fails("random", r#"{"n":2000000}"#);
-        assert_eq!(rc, TACKY_KEYRING_E_ARG, "{msg}");
+        let (mut key, mut nonce, mut again) = ([0u8; 32], [0u8; 24], [0u8; 32]);
+        assert_eq!(unsafe { tacky_keyring_random(key.as_mut_ptr(), 32) }, TACKY_KEYRING_OK);
+        assert_eq!(unsafe { tacky_keyring_random(nonce.as_mut_ptr(), 24) }, TACKY_KEYRING_OK);
+        assert_eq!(unsafe { tacky_keyring_random(again.as_mut_ptr(), 32) }, TACKY_KEYRING_OK);
+        assert_ne!(key, again);
+        assert_eq!(unsafe { tacky_keyring_random(ptr::null_mut(), 0) }, TACKY_KEYRING_OK, "nothing to fill");
+        assert_eq!(unsafe { tacky_keyring_random(ptr::null_mut(), 1) }, TACKY_KEYRING_E_ARG);
 
-        let plain = b64(b"the plaintext");
-        let aad = b64(b"label");
-        let sealed = ok("seal", &format!(r#"{{"key":"{key}","nonce":"{nonce}","aad":"{aad}","plain":"{plain}"}}"#))["sealed"].as_str().unwrap().to_owned();
-        assert_eq!(STANDARD.decode(&sealed).unwrap().len(), 13 + 16);
-        assert_eq!(ok("open", &format!(r#"{{"key":"{key}","nonce":"{nonce}","aad":"{aad}","sealed":"{sealed}"}}"#))["plain"], plain);
-        let other_aad = b64(b"other");
-        let (rc, msg) = fails("open", &format!(r#"{{"key":"{key}","nonce":"{nonce}","aad":"{other_aad}","sealed":"{sealed}"}}"#));
-        assert_eq!(rc, TACKY_KEYRING_E_TAMPERED, "{msg}");
-        assert_eq!(msg, "the sealed data does not authenticate");
+        let (mut sealed, mut sealed_len) = (ptr::null_mut(), 0);
+        let plain = b"the plaintext";
+        let code = unsafe { tacky_keyring_seal(key.as_ptr(), nonce.as_ptr(), b"label".as_ptr(), 5, plain.as_ptr(), plain.len(), &mut sealed, &mut sealed_len) };
+        assert_eq!(code, TACKY_KEYRING_OK);
+        assert_eq!(sealed_len, plain.len() + TACKY_KEYRING_TAG_LEN);
+        let ct = unsafe { std::slice::from_raw_parts(sealed, sealed_len) }.to_vec();
+        unsafe { tacky_keyring_free(sealed, sealed_len) };
+        let (mut out, mut out_len) = (ptr::null_mut(), 0);
+        let code = unsafe { tacky_keyring_open(key.as_ptr(), nonce.as_ptr(), b"label".as_ptr(), 5, ct.as_ptr(), ct.len(), &mut out, &mut out_len) };
+        assert_eq!(code, TACKY_KEYRING_OK);
+        assert_eq!(unsafe { std::slice::from_raw_parts(out, out_len) }, plain);
+        unsafe { tacky_keyring_free(out, out_len) };
+        let (code, msg) = rc(unsafe { tacky_keyring_open(key.as_ptr(), nonce.as_ptr(), b"other".as_ptr(), 5, ct.as_ptr(), ct.len(), &mut out, &mut out_len) });
+        assert_eq!((code, msg.as_str()), (TACKY_KEYRING_E_TAMPERED, "the sealed data does not authenticate"));
+        assert!(out.is_null() && out_len == 0, "nothing handed out");
         // And the same bytes open with the crate's own function.
-        let k: [u8; 32] = STANDARD.decode(&key).unwrap().try_into().unwrap();
-        let n: [u8; 24] = STANDARD.decode(&nonce).unwrap().try_into().unwrap();
-        assert_eq!(tacky_keyring::open(&k, &n, b"label", &STANDARD.decode(&sealed).unwrap()).unwrap().as_slice(), b"the plaintext");
-        let (rc, msg) = fails("seal", &format!(r#"{{"key":"{nonce}","nonce":"{nonce}","aad":"","plain":""}}"#));
-        assert_eq!((rc, msg.as_str()), (TACKY_KEYRING_E_ARG, "key: 24 bytes, need 32"));
+        assert_eq!(tacky_keyring::open(&key, &nonce, b"label", &ct).unwrap().as_slice(), plain);
+        let code = unsafe { tacky_keyring_seal(ptr::null(), nonce.as_ptr(), ptr::null(), 0, ptr::null(), 0, &mut out, &mut out_len) };
+        assert_eq!(rc(code), (TACKY_KEYRING_E_ARG, "key: NULL".to_owned()));
+        // An empty message seals to its tag alone.
+        let code = unsafe { tacky_keyring_seal(key.as_ptr(), nonce.as_ptr(), ptr::null(), 0, ptr::null(), 0, &mut out, &mut out_len) };
+        assert_eq!((code, out_len), (TACKY_KEYRING_OK, TACKY_KEYRING_TAG_LEN));
+        unsafe { tacky_keyring_free(out, out_len) };
 
         // Argon2id: the reference vector at small parameters, `secret` as text.
-        let salt = b64(b"somesalt");
-        let key = ok("argon2id", &format!(r#"{{"secret":"password","salt":"{salt}","m":256,"t":2,"p":1}}"#))["key"].as_str().unwrap().to_owned();
-        let hex: String = STANDARD.decode(&key).unwrap().iter().map(|b| format!("{b:02x}")).collect();
+        let mut k = [0u8; 32];
+        let code = unsafe { tacky_keyring_argon2id(s("password"), b"somesalt".as_ptr(), 8, 256, 2, 1, k.as_mut_ptr()) };
+        assert_eq!(code, TACKY_KEYRING_OK);
+        let hex: String = k.iter().map(|b| format!("{b:02x}")).collect();
         assert_eq!(hex, "9dfeb910e80bad0311fee20f9c0e2b12c17987b4cac90c2ef54d5b3021c68bfe");
-        let (rc, msg) = fails("argon2id", &format!(r#"{{"secret":"password","salt":"{salt}","m":256,"t":0,"p":1}}"#));
-        assert_eq!(rc, TACKY_KEYRING_E_ARG, "{msg}");
+        let (code, msg) = rc(unsafe { tacky_keyring_argon2id(s("password"), b"somesalt".as_ptr(), 8, 256, 0, 1, k.as_mut_ptr()) });
+        assert_eq!(code, TACKY_KEYRING_E_ARG, "{msg}");
         assert!(msg.contains("below what argon2 derives"), "{msg}");
+        // Audit of 2026-10-08, N2: 1 GiB and 32 passes are refused before deriving.
+        let (code, msg) = rc(unsafe { tacky_keyring_argon2id(s("password"), b"somesalt".as_ptr(), 8, 1024 * 1024, 32, 1, k.as_mut_ptr()) });
+        assert_eq!(code, TACKY_KEYRING_E_ARG, "{msg}");
+        assert!(msg.contains("beyond what this build derives"), "{msg}");
     }
 
     /// Review of tacky-crypto and tacky-keyring, 2026-10-07, S4: what a
@@ -881,101 +1114,53 @@ mod tests {
     /// library that ships can see it is not `fast-kdf`'s (this test binary
     /// is built with that feature, so it sees the crate's constant).
     #[test]
+    fn the_lengths_the_header_states_are_the_crate_s() {
+        assert_eq!(TACKY_KEYRING_NONCE_LEN, tacky_keyring::NONCE_LEN);
+        assert_eq!(tacky_keyring::seal(&[0; 32], &[0; 24], b"", b"").len(), TACKY_KEYRING_TAG_LEN);
+    }
+
+    #[test]
     fn the_argon2_parameters_new_slots_get_are_reported() {
         let a = tacky_keyring::ARGON2;
-        assert_eq!(ok("params", "{}"), json!({"argon2": {"m_kib": a.m_kib, "t": a.t, "p": a.p}}));
+        let mut p = tacky_keyring_params_t::default();
+        assert_eq!(unsafe { tacky_keyring_params(&mut p) }, TACKY_KEYRING_OK);
+        assert_eq!(p, tacky_keyring_params_t { m_kib: a.m_kib, t: a.t, p: a.p });
+        assert_eq!(unsafe { tacky_keyring_params(ptr::null_mut()) }, TACKY_KEYRING_E_ARG);
     }
 
     #[test]
-    fn a_flag_is_a_boolean_a_number_or_one_of_four_words_and_nothing_else() {
-        let (_p, path) = temp("flags");
-        let device = format!(r#"{{"kind":"device","device":"{DEVICE}"}}"#);
-        ok("new", &format!(r#"{{"path":"{path}","secret":{device},"pending_rekey":1}}"#));
-        let pending = || ok("info", &format!(r#"{{"path":"{path}"}}"#))["pending_rekey"].clone();
-        assert_eq!(pending(), true, "a number other than 0 is true");
-        for (flag, want) in [("0", false), ("true", true), ("\"false\"", false), ("\"1\"", true), ("\"true\"", true), ("2", true)] {
-            ok("set_pending_rekey", &format!(r#"{{"path":"{path}","pending":{flag}}}"#));
-            assert_eq!(pending(), want, "{flag}");
+    fn a_bad_call_is_an_argument_error_and_names_what() {
+        let (p, path) = temp("bad");
+        let dev = device(&DEVICE);
+        let mut flag = 0;
+        let mut dek = [0u8; 32];
+        let cases: Vec<((c_int, String), &str)> = vec![
+            (rc(unsafe { tacky_keyring_exists(s(""), &mut flag) }), "path: empty"),
+            (rc(unsafe { tacky_keyring_exists(s(&path), ptr::null_mut()) }), "exists: NULL"),
+            (rc(unsafe { tacky_keyring_exists(tacky_str_t { p: ptr::null(), len: 3 }, &mut flag) }), "path: NULL with a length"),
+            (rc(unsafe { tacky_keyring_new(s(&path), ptr::null(), 0, dek.as_mut_ptr()) }), "secret: NULL"),
+            (rc(unsafe { tacky_keyring_new(s(&path), &dev, 0, ptr::null_mut()) }), "dek_out: NULL"),
+            (rc(unsafe { tacky_keyring_new(s(&path), &tacky_keyring_secret_t { kind: 9, ..dev }, 0, dek.as_mut_ptr()) }), "secret.kind: 9 is not one of TACKY_KEYRING_SECRET_*"),
+            (rc(unsafe { tacky_keyring_new(s(&path), &tacky_keyring_secret_t { device: ptr::null(), ..dev }, 0, dek.as_mut_ptr()) }), "secret.device: NULL"),
+            (rc(unsafe { tacky_keyring_new(s(&path), &tacky_keyring_secret_t { device: ptr::null(), ..pin_device("1", &DEVICE) }, 0, dek.as_mut_ptr()) }), "secret.device: NULL"),
+            (rc(unsafe { tacky_keyring_set_slot(s(&path), &dev, ptr::null()) }), "dek: NULL"),
+        ];
+        for (got, want) in cases {
+            assert_eq!(got, (TACKY_KEYRING_E_ARG, want.to_owned()));
         }
-        for flag in [r#""yes""#, "null", "[]"] {
-            let (rc, msg) = fails("set_pending_rekey", &format!(r#"{{"path":"{path}","pending":{flag}}}"#));
-            assert_eq!((rc, msg.as_str()), (TACKY_KEYRING_E_ARG, "missing argument: pending (a boolean)"), "{flag}");
-        }
-        let (rc, msg) = fails("set_pending_rekey", &format!(r#"{{"path":"{path}"}}"#));
-        assert_eq!((rc, msg.as_str()), (TACKY_KEYRING_E_ARG, "missing argument: pending (a boolean)"));
-        assert_eq!(pending(), true, "a refused flag changes nothing");
-        ok("delete", &format!(r#"{{"path":"{path}"}}"#));
-    }
-
-    #[test]
-    fn a_bad_call_is_an_argument_error_and_nothing_is_handed_out() {
-        let (rc, msg) = fails("nope", "{}");
-        assert_eq!((rc, msg.as_str()), (TACKY_KEYRING_E_ARG, "unknown method: nope"));
-        let (rc, msg) = fails("exists", "{}");
-        assert_eq!((rc, msg.as_str()), (TACKY_KEYRING_E_ARG, "missing argument: path (a string)"));
-        let (rc, msg) = fails("exists", "[]");
-        assert_eq!((rc, msg.as_str()), (TACKY_KEYRING_E_ARG, "json: the argument is not an object"));
-        let (rc, msg) = fails("exists", "{");
-        assert_eq!(rc, TACKY_KEYRING_E_ARG);
-        assert!(msg.starts_with("json: "), "{msg}");
-        let (rc, msg) = fails("random", r#"{"n":"many"}"#);
-        assert_eq!((rc, msg.as_str()), (TACKY_KEYRING_E_ARG, "missing argument: n (a count)"));
-        let (rc, msg) = fails("seal", r#"{"key":"not base64!","nonce":"","aad":"","plain":""}"#);
-        assert_eq!(rc, TACKY_KEYRING_E_ARG);
-        // A secret argument's message names it and not its bytes (review
-        // of 2026-10-07, nit 9: base64's message said "Invalid symbol 32,
-        // offset 3.", a byte of the key); one that is no secret keeps it.
-        assert_eq!(msg, "key: not base64");
-        let nonce = STANDARD.encode([0u8; 24]);
-        let (rc, msg) = fails("seal", &format!(r#"{{"key":"{DEVICE}","nonce":"{nonce}","aad":"","plain":"s3cr*t"}}"#));
-        assert_eq!((rc, msg.as_str()), (TACKY_KEYRING_E_ARG, "plain: not base64"));
-        for arg in SECRET_ARGS {
-            assert_eq!(bytes_arg(&json!({arg: "s3cr*t"}), arg).unwrap_err().msg, format!("{arg}: not base64"));
-        }
-        let (rc, msg) = fails("seal", &format!(r#"{{"key":"{DEVICE}","nonce":"A*AA","aad":"","plain":""}}"#));
-        assert_eq!(rc, TACKY_KEYRING_E_ARG);
-        assert!(msg.starts_with("nonce: not base64: Invalid symbol"), "{msg}");
-        let (_, path) = temp("badsecret");
-        for (secret, want) in [
-            (r#"{"kind":"pin"}"#, "secret: a pin secret needs `secret`, its text"),
-            (r#"{"kind":"device"}"#, "missing argument: device (base64)"),
-            (r#"{"kind":"device","device":"AQ=="}"#, "secret.device: 1 bytes, need 32"),
-            (r#"{"kind":"fingerprint"}"#, "secret.kind: fingerprint is not passphrase, pin, device or pin_device"),
-            ("7", "missing argument: secret (an object)"),
-        ] {
-            let (rc, msg) = fails("new", &format!(r#"{{"path":"{path}","secret":{secret}}}"#));
-            assert_eq!((rc, msg.as_str()), (TACKY_KEYRING_E_ARG, want));
-        }
-
-        // Nulls, and a method that is not UTF-8.
-        let m = CString::new("exists").unwrap();
-        let a = CString::new("{}").unwrap();
-        let mut out: *mut c_char = ptr::null_mut();
-        assert_eq!(unsafe { tacky_keyring_call(ptr::null(), a.as_ptr(), &mut out) }, TACKY_KEYRING_E_ARG);
-        assert_eq!(unsafe { tacky_keyring_call(m.as_ptr(), ptr::null(), &mut out) }, TACKY_KEYRING_E_ARG);
-        assert_eq!(unsafe { tacky_keyring_call(m.as_ptr(), a.as_ptr(), ptr::null_mut()) }, TACKY_KEYRING_E_ARG);
-        assert_eq!(unsafe { CStr::from_ptr(tacky_keyring_last_error()) }.to_str().unwrap(), "null pointer");
-        let bad = CString::new([0xffu8, 0xfe].to_vec()).unwrap();
-        assert_eq!(unsafe { tacky_keyring_call(bad.as_ptr(), a.as_ptr(), &mut out) }, TACKY_KEYRING_E_ARG);
-        assert_eq!(unsafe { CStr::from_ptr(tacky_keyring_last_error()) }.to_str().unwrap(), "method is not UTF-8");
-        assert!(out.is_null());
-        unsafe { tacky_keyring_free(ptr::null_mut()) };
-    }
-
-    #[test]
-    fn a_count_that_is_missing_and_a_document_that_is_not_utf8_are_refused() {
-        let (p, path) = temp("no-seconds");
-        let device = format!(r#"{{"kind":"device","device":"{DEVICE}"}}"#);
-        ok("new", &format!(r#"{{"path":"{path}","secret":{device}}}"#));
-        let (rc, msg) = fails("set_autolock", &format!(r#"{{"path":"{path}"}}"#));
-        assert_eq!((rc, msg.as_str()), (TACKY_KEYRING_E_ARG, "missing argument: seconds (a count)"));
-        let _ = std::fs::remove_file(p);
-        let m = CString::new("random").unwrap();
-        let bad = CString::new(vec![b'{', 0xff, b'}']).unwrap();
-        let mut out: *mut c_char = ptr::null_mut();
-        assert_eq!(unsafe { tacky_keyring_call(m.as_ptr(), bad.as_ptr(), &mut out) }, TACKY_KEYRING_E_ARG);
-        assert!(out.is_null());
-        let msg = unsafe { CStr::from_ptr(tacky_keyring_last_error()) }.to_str().unwrap().to_owned();
-        assert!(msg.starts_with("json: invalid utf-8"), "{msg}");
+        assert!(!p.exists(), "nothing written by a refused call");
+        // Text that is not UTF-8 is refused, the bytes left unnamed.
+        let bad = tacky_str_t { p: b"\xff\xfe".as_ptr().cast(), len: 2 };
+        let code = unsafe { tacky_keyring_new(s(&path), &tacky_keyring_secret_t { text: bad, ..passphrase("") }, 0, dek.as_mut_ptr()) };
+        assert_eq!(code, TACKY_KEYRING_E_ARG);
+        assert!(last().starts_with("secret.text: not UTF-8"), "{}", last());
+        let (mut v, mut out, mut len) = (0, ptr::null_mut(), 0);
+        assert_eq!(unsafe { tacky_keyring_unwrap(s(&path), &dev, dek.as_mut_ptr(), ptr::null_mut()) }, TACKY_KEYRING_E_ARG);
+        assert_eq!(unsafe { tacky_keyring_unwrap(s(&path), &dev, ptr::null_mut(), &mut v) }, TACKY_KEYRING_E_ARG);
+        assert_eq!(unsafe { tacky_keyring_open(dek.as_ptr(), dek.as_ptr(), ptr::null(), 0, ptr::null(), 1, &mut out, &mut len) }, TACKY_KEYRING_E_ARG);
+        assert_eq!(last(), "sealed: NULL");
+        assert_eq!(unsafe { tacky_keyring_open(dek.as_ptr(), dek.as_ptr(), ptr::null(), 0, ptr::null(), 0, ptr::null_mut(), &mut len) }, TACKY_KEYRING_E_ARG);
+        // A free of NULL is a no-op.
+        unsafe { tacky_keyring_free(ptr::null_mut(), 0) };
     }
 }

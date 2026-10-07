@@ -1380,6 +1380,7 @@
       "open": true,
       "fields": {
         "autolock": {"type": "int"},
+        "autolockVerified": {"type": "bool", "doc": "Whether the last unlock found the autolock delay set with the key. False when it was edited in the keyring file, changed by a slot deleted from it, set while locked, or carried over from an older keyring: the store then locks after the stricter of `autolock` and 900 s until the delay is set again while unlocked. True before any unlock in this process."},
         "hardware": {"type": "list<string>"},
         "slots": {"type": "list<string>"}
       }

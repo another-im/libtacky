@@ -51,13 +51,16 @@ and none of rustls, tungstenite or hickory.
   same kind of plain-C-struct view (`tacky_json_node_t`) the element view
   uses, so a host needs no parser of its own; writing stays the host's
   (quoting a string is all it takes).
-- **Keyring** (`src/ffi/keyring.rs`): `tacky_keyring_call(method, json) ->
-  json`, one stateless call, no handle; the methods (`exists`, `new`,
-  `info`, `unwrap`, `set_slot`, `clear_slot`, `set_autolock`,
-  `set_pending_rekey`, `delete`, and the primitives `argon2id`, `seal`,
-  `open`, `random`) and the `secret` object are the module's table. The
-  store itself is the host's; this is the `.keys` file beside it
-  (LOCALSTORE.md §3). JSON text, its bytes base64 inside it.
+- **Keyring** (`src/ffi/keyring.rs`): one typed stateless call per method,
+  no handle: `tacky_keyring_exists`, `_new`, `_info`, `_unwrap`,
+  `_set_slot`, `_clear_slot`, `_set_autolock`, `_set_pending_rekey`,
+  `_delete`, and the primitives `_argon2id`, `_seal`, `_open`, `_random`,
+  `_params`; a path is a `tacky_str_t`, a secret a
+  `tacky_keyring_secret_t`, results plain structs (`tacky_keyring_info_t`,
+  `tacky_keyring_params_t`), arrays the caller sizes, or a buffer
+  `tacky_keyring_free` wipes. The store itself is the host's; this is the
+  `.keys` file beside it (LOCALSTORE.md §3). It was one JSON call,
+  `tacky_keyring_call(method, json) -> json`, until 2026-10-08.
 - **Net** (`src/ffi/net/`, over `src/net/`): what a host needs for a
   protocol of its own, over the stream core's resolver, dial and trust.
   - **Socket** (`socket.rs`; the `net` feature, not in the browser

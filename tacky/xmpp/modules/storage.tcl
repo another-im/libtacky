@@ -36,6 +36,15 @@
 # request). The delay is the keyring's `autolock` metadata - readable while
 # locked, defaulting to 15 minutes once a `pin` slot exists and never
 # otherwise - so it survives a relaunch and can be shown on the lock screen.
+# The keyring vouches for it with the DEK (its `policy`): the delay is set
+# with the key whenever the store is unlocked, a slot is cleared with it,
+# and every unlock says whether the delay in effect is still the one set
+# that way. When it is not -- the file edited by hand (to "never", say),
+# the pin slot deleted from it, the delay set while locked, or a keyring
+# from before the policy -- the store does not obey it as it stands: it
+# locks after the stricter of it and 15 minutes until the delay is set
+# again while unlocked, and `storage info` says `autolockVerified` false so
+# the UI can ask (audit of 2026-10-08, S1).
 #
 # Migration from before the keyring. A store encrypted with a passphrase
 # directly (SQLCipher's own PBKDF2) has no `.keys` file and does not open
@@ -115,8 +124,17 @@ snit::type tacky_storage {
     variable LockedBy ""
     # The pending `after` id of the inactivity timer, or "".
     variable Timer ""
-    # The keyring's autolock delay, cached so `touch` costs no file read.
+    # The autolock delay in force, cached so `touch` costs no file read: the
+    # keyring's, or the stricter of it and DEFAULT_AUTOLOCK while it is not
+    # vouched for (RefreshAutolock).
     variable AutolockSecs 0
+    # Whether the last unlock in this process found the keyring's delay
+    # vouched for by the key (the keyring's `autolock_verified`); 1 before
+    # any unlock and for a keyring this process wrote.
+    variable AutolockVerified 1
+    # The delay a store whose keyring delay is not vouched for locks after at
+    # most: tacky-keyring's DEFAULT_AUTOLOCK_WITH_PIN, 15 minutes.
+    typevariable DEFAULT_AUTOLOCK 900
     # Whether tacky_type's CompleteUnlock has run in this process. The
     # constructor gate in tacky/xmpp/client/client.tcl defers it while the store is locked or an
     # encrypt is pending, and it is this module that ends the deferral; any
@@ -516,8 +534,12 @@ snit::type tacky_storage {
         # `hardware`: which slots also need the 32 bytes the device holds.
         # The client reads this before prompting: a bound pin slot refuses
         # the PIN on its own, so the device key has to be fetched first.
+        # `autolockVerified`: whether the last unlock found the delay set
+        # with the key; false means the store locks after the stricter of
+        # `autolock` and 15 minutes until the delay is set again unlocked.
         dict create status [$self status] slots [dict get $li slots] \
-            hardware [dict get $li hardware] autolock [dict get $li autolock] lockedBy $LockedBy
+            hardware [dict get $li hardware] autolock [dict get $li autolock] lockedBy $LockedBy \
+            autolockVerified $AutolockVerified
     }
 
     # The one secret among -passphrase, -pin and -key in $args, as {kind
@@ -577,15 +599,17 @@ snit::type tacky_storage {
     # The DEK from the slot `kind` opens, or the client's wording for a
     # secret that does not open it. The slot's existence is checked first,
     # so a missing slot is "storage has no pin slot", not a wrong pin.
+    # Records whether the keyring's delay is vouched for (AutolockVerified).
     method Unwrap {kind secret device} {
         set slot [SlotOf $kind]
         if {$slot ni [dict get [$self KeyringInfo] slots]} {
             error "storage has no $kind slot"
         }
         $self Unwrapping $kind {
-            set dek [::tacky::core::keyring::unwrap [$self KeyringPath] [SecretDict $kind $secret $device]]
+            set r [::tacky::core::keyring::unwrap [$self KeyringPath] [SecretDict $kind $secret $device]]
         }
-        return $dek
+        set AutolockVerified [dict get $r autolock_verified]
+        return [dict get $r dek]
     }
 
     # Unlock with exactly one of -passphrase, -pin or -key. At startup this
@@ -672,6 +696,8 @@ snit::type tacky_storage {
         $self RemoveLockedStand-in
         set Store [tacky_store ${selfns}::store -path $path -rawkey $dek]
         set Dek $dek
+        # A keyring written just now vouches for its delay.
+        set AutolockVerified 1
         return [$self FinishAdoption $passphrase $dek]
     }
 
@@ -820,12 +846,14 @@ snit::type tacky_storage {
         return
     }
 
-    # Remove a slot; the keyring refuses the last one in its own words.
+    # Remove a slot; the keyring refuses the last one in its own words. With
+    # the DEK, so a delay vouched for stays so when removing the pin slot
+    # changes the default (900 s with a pin, never without).
     method ClearSlot {slot} {
         if {$slot ni [dict get [$self KeyringInfo] slots]} {
             error "storage has no $slot slot"
         }
-        ::tacky::core::keyring::clear_slot [$self KeyringPath] $slot
+        ::tacky::core::keyring::clear_slot [$self KeyringPath] $slot $Dek
         $self RefreshAutolock
         $self ArmTimer
     }
@@ -833,7 +861,9 @@ snit::type tacky_storage {
     # -- the inactivity timer ------------------------------------------------
 
     # Set the inactivity delay in seconds; 0 = never. Persisted in the
-    # keyring, so it is readable while locked and settable then too.
+    # keyring, so it is readable while locked and settable then too. Set
+    # while unlocked it is vouched for with the DEK; set while locked it is
+    # not, and the next unlock finds it unvouched (see the header).
     tackymethod set_autolock {args} {
         set seconds [dict get $args -seconds]
         if {![string is integer -strict $seconds] || $seconds < 0} {
@@ -845,7 +875,12 @@ snit::type tacky_storage {
         if {![$self HasKeyring]} {
             error "storage has no keyring yet; unlock it first"
         }
-        ::tacky::core::keyring::set_autolock [$self KeyringPath] $seconds
+        if {$State eq "unlocked" && $Dek ne ""} {
+            ::tacky::core::keyring::set_autolock [$self KeyringPath] $seconds $Dek
+            set AutolockVerified 1
+        } else {
+            ::tacky::core::keyring::set_autolock [$self KeyringPath] $seconds
+        }
         $self RefreshAutolock
         $self ArmTimer
         return
@@ -858,8 +893,14 @@ snit::type tacky_storage {
         return
     }
 
+    # The delay in force: the keyring's while it is vouched for, else the
+    # stricter of it and DEFAULT_AUTOLOCK (0 being "never", the loosest).
     method RefreshAutolock {} {
-        set AutolockSecs [dict get [$self KeyringInfo] autolock]
+        set secs [dict get [$self KeyringInfo] autolock]
+        if {!$AutolockVerified && [$self HasKeyring] && ($secs == 0 || $secs > $DEFAULT_AUTOLOCK)} {
+            set secs $DEFAULT_AUTOLOCK
+        }
+        set AutolockSecs $secs
     }
 
     # (Re)start the timer from now. A no-op unless the store is unlocked and
