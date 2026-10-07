@@ -246,7 +246,7 @@ Two things the session relies on that the section leaves open:
 `tacky::stream new -command PREFIX` calls `{*}PREFIX H KIND DATA`, KIND and DATA:
 
     open     link dict {transport host port endpoint_source direct_tls encrypted
-             tls_version cipher exception pinned opened certificate}
+             tls_version cipher exception pinned certificate}
     header   the server's header as a childless node dict (attrs include xmlns)
     element  a node dict {tag ns body tail attrs children}
     footer   the node dict of a WebSocket <close/>, else ""

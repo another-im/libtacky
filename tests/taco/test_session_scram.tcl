@@ -145,36 +145,26 @@ test scram-verify-refuses-what-does-not-prove {v= other than ours, none, an e= a
     }
 } -result {1 0 0 0 0 0}
 
-test scram-keys-cached-per-hash-salt-count-and-password {the derived keys are kept: a second exchange under the same salt and count derives nothing, another password or count derives anew (design §3.4)} -setup {
-    ::tacky::session::scram::Forget
-} -body {
+test scram-keys-handed-back-and-taken-in {ClientFinal hands back {ClientKey ServerKey} and, given them again, derives nothing and gives the same proof; the keys are those RFC 7677's exchange derives (design §3.4: the caller keeps them per hash, salt and count)} -body {
     namespace eval ::scramtest {
         set sf "r=abcdsrv,s=[binary encode base64 cache-salt],i=200000"
         set t0 [clock microseconds]
-        lassign [ClientFinal sha-256 pw "n,,n=u,r=abcd" $sf ""] a
+        lassign [ClientFinal sha-256 pw "n,,n=u,r=abcd" $sf ""] a sa keys
         set first [expr {[clock microseconds] - $t0}]
         set t0 [clock microseconds]
-        lassign [ClientFinal sha-256 pw "n,,n=u,r=abcd" $sf ""] b
+        lassign [ClientFinal sha-256 pw "n,,n=u,r=abcd" $sf "" $keys] b sb keys2
         set second [expr {[clock microseconds] - $t0}]
-        set n1 [dict size $::tacky::session::scram::Cache]
-        lassign [ClientFinal sha-256 other "n,,n=u,r=abcd" $sf ""] c
-        ClientFinal sha-1 pw "n,,n=u,r=abcd" $sf ""
-        list [expr {$a eq $b}] [expr {$a ne $c}] [expr {$second * 5 < $first}] $n1 [dict size $::tacky::session::scram::Cache]
+        lassign [ClientFinal sha-256 pencil "n,,n=user,r=$nonce256" $first256 ""] - - k7677
+        set salted [tclcrypto::pbkdf2 sha-256 pencil [binary decode base64 W22ZaJ0SNY7soEsUEjb6gQ==] 4096 32]
+        list [expr {$a eq $b && $sa eq $sb && $keys eq $keys2}] [expr {$second * 5 < $first}] \
+            [expr {$k7677 eq [list [tclcrypto::hmac sha-256 $salted "Client Key"] [tclcrypto::hmac sha-256 $salted "Server Key"]]}] \
+            [Salt "r=x,s=c2FsdA==,i=1"] [Salt "r=x,i=1"] [Salt "r=x,s=***,i=1"]
     }
-} -result {1 1 1 1 3}
+} -result {1 1 1 salt {} {}}
 
-test scram-cache-is-bounded {the cache keeps at most CACHE_MAX entries, the oldest dropped} -setup {
-    ::tacky::session::scram::Forget
-} -body {
-    namespace eval ::scramtest {
-        for {set k 0} {$k < $::tacky::session::scram::CACHE_MAX + 4} {incr k} {
-            Keys sha-256 pw salt$k 1
-        }
-        list [dict size $::tacky::session::scram::Cache] [llength [lsearch -all -index 1 [dict keys $::tacky::session::scram::Cache] salt0]]
-    }
-} -cleanup {
-    ::tacky::session::scram::Forget
-} -result {16 0}
+test scram-keeps-no-state {scram.tcl keeps nothing between calls: no namespace variable but the bound} -body {
+    lsort [info vars ::tacky::session::scram::*]
+} -result ::tacky::session::scram::MAX_ITERATIONS
 
 test scram-salted-is-pbkdf2-for-xep-0480 {Salted is Hi(password, salt, i), XEP-0480's task data (sasl2_stream.rs's known answer), and keeps to the same bounds} -body {
     namespace eval ::scramtest {
@@ -202,7 +192,6 @@ test scram-errors-carry-no-secret {no error a server can provoke repeats the pas
 
 test scram-non-ascii-password-is-utf-8 {a password above ASCII is its UTF-8 bytes, as the Rust session's sasl crate took it (no SASLprep)} -body {
     namespace eval ::scramtest {
-        Forget
         set want [tclcrypto::pbkdf2 sha-256 [encoding convertto utf-8 "pässwörd"] salt 1 32]
         expr {[Salted sha-256 "pässwörd" salt 1] eq $want}
     }

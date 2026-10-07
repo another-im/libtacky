@@ -3,53 +3,53 @@
 # procedures over tclcrypto. sasl.tcl drives the exchange and decides the
 # channel binding; nothing here knows of a session, a stream or a socket.
 #
-#   Hash MECHANISM                     -> sha-1 | sha-256 (tclcrypto's names)
+#   Hash NAME                          -> sha-1 | sha-256 (tclcrypto's names)
+#                                         for a SCRAM mechanism, an XEP-0480
+#                                         task or XEP-0474's hash
 #   Nonce                              -> a fresh client nonce
 #   Name USER                          -> USER as `n=` writes it (= and , escaped)
 #   ClientFirst HASH USER NONCE GS2    -> the client-first message; GS2 is the
 #                                         flag: n, y or p=<binding type>
 #   Iterations SERVERFIRST             -> the i= it asks for, "" when none parses
-#   ClientFinal HASH PASSWORD CLIENTFIRST SERVERFIRST CBDATA
-#                                      -> {client-final message, server signature}
+#   ClientFinal HASH PASSWORD CLIENTFIRST SERVERFIRST CBDATA ?KEYS?
+#                                      -> {client-final, server signature, keys}
+#                                         KEYS: {ClientKey ServerKey} derived
+#                                         before under this salt and count
+#   Salt SERVERFIRST                   -> the salt's bytes, "" when none
 #   Verify SERVERFINAL SERVERSIG       -> 1 when v= is SERVERSIG, else 0
 #   Salted HASH PASSWORD SALT ITER     -> Hi(password, salt, i), for XEP-0480
 #
 # Messages in and out are Tcl strings, their UTF-8 bytes being what goes on
-# the wire; CBDATA and the signature are byte strings. The password is
-# encoded to UTF-8 and nothing more: no SASLprep, as the Rust session's sasl
-# crate did none, so a password that signed in before signs in now.
+# the wire; CBDATA, the keys and the signature are byte strings. The password
+# is encoded to UTF-8 and nothing more: no SASLprep, as the Rust session's
+# sasl crate did none, so a password that signed in before signs in now.
 #
 # The iteration count is the server's to choose, and PBKDF2 runs on the
 # event loop's thread: a count outside 1..1,000,000 is refused before any
-# derivation (MAX_ITERATIONS, the Rust session's MAX_SCRAM_ITERATIONS), and
-# {ClientKey ServerKey} are cached per hash, salt, count and password
-# (RFC 5802 §5.1 allows a client to keep them), so the cost is paid once
-# per password and not on every reconnect. The cache holds what proves the
-# password and nothing that reveals it: a key is never logged, and the
-# password is in the cache's index only as its SHA-256.
+# derivation (MAX_ITERATIONS, the Rust session's MAX_SCRAM_ITERATIONS, and
+# XEP-0480's bound too). ClientFinal hands back {ClientKey ServerKey} and
+# takes them in again, so that its caller can keep them per hash, salt and
+# count (RFC 5802 §5.1 allows it) and pay the derivation once per password,
+# not on every reconnect: sasl.tcl keeps them in the session's state, never
+# here, and never in a log.
 #
 # Errors raise with -errorcode {TACKY SCRAM <WHAT>} and a message that names
 # the fault and never a secret.
 
 namespace eval ::tacky::session::scram {
     variable MAX_ITERATIONS 1000000
-    # {hash salt iterations password-digest} -> {ClientKey ServerKey}, at most
-    # CACHE_MAX of them, the oldest dropped first: one account has one salt
-    # per mechanism, and a process seldom holds more than a few accounts.
-    variable CACHE_MAX 16
-    variable Cache [dict create]
 }
 
 proc ::tacky::session::scram::Fail {what message} {
     return -code error -level 2 -errorcode [list TACKY SCRAM $what] $message
 }
 
-proc ::tacky::session::scram::Hash {mechanism} {
-    switch -- $mechanism {
-        SCRAM-SHA-1 - SCRAM-SHA-1-PLUS { return sha-1 }
-        SCRAM-SHA-256 - SCRAM-SHA-256-PLUS { return sha-256 }
+proc ::tacky::session::scram::Hash {name} {
+    switch -- $name {
+        SCRAM-SHA-1 - SCRAM-SHA-1-PLUS - UPGR-SCRAM-SHA-1 { return sha-1 }
+        SCRAM-SHA-256 - SCRAM-SHA-256-PLUS - UPGR-SCRAM-SHA-256 { return sha-256 }
     }
-    Fail MECHANISM "not a SCRAM mechanism this client speaks: $mechanism"
+    Fail MECHANISM "not a SCRAM mechanism this client speaks: $name"
 }
 
 # 18 random bytes in base64: 24 printable characters, none of them a comma.
@@ -94,32 +94,6 @@ proc ::tacky::session::scram::IterationsOk {i} {
     return [expr {[string is entier -strict $i] && $i >= 1 && $i <= $MAX_ITERATIONS}]
 }
 
-# {ClientKey ServerKey} for a password under a salt and count, from the cache
-# when this password was derived under them before.
-proc ::tacky::session::scram::Keys {hash password salt iterations} {
-    variable Cache
-    variable CACHE_MAX
-    set pw [encoding convertto utf-8 $password]
-    set key [list $hash $salt $iterations [tclcrypto::digest sha-256 $pw]]
-    if {[dict exists $Cache $key]} {
-        return [dict get $Cache $key]
-    }
-    set salted [Salted $hash $password $salt $iterations]
-    set keys [list [tclcrypto::hmac $hash $salted "Client Key"] \
-                   [tclcrypto::hmac $hash $salted "Server Key"]]
-    if {[dict size $Cache] >= $CACHE_MAX} {
-        set Cache [dict remove $Cache [lindex [dict keys $Cache] 0]]
-    }
-    dict set Cache $key $keys
-    return $keys
-}
-
-# Forget every cached key: for a test, or a host that wants nothing kept.
-proc ::tacky::session::scram::Forget {} {
-    variable Cache
-    set Cache [dict create]
-}
-
 proc ::tacky::session::scram::Salted {hash password salt iterations} {
     if {![IterationsOk $iterations]} {
         variable MAX_ITERATIONS
@@ -129,7 +103,7 @@ proc ::tacky::session::scram::Salted {hash password salt iterations} {
     return [tclcrypto::pbkdf2 $hash [encoding convertto utf-8 $password] $salt $iterations $len]
 }
 
-proc ::tacky::session::scram::ClientFinal {hash password clientFirst serverFirst cbdata} {
+proc ::tacky::session::scram::ClientFinal {hash password clientFirst serverFirst cbdata {keys {}}} {
     if {![regexp {^((?:[ny]|p=[^,]+),[^,]*,)(.*)$} $clientFirst -> gs2header bare]} {
         Fail CLIENTFIRST "not a client-first message"
     }
@@ -157,10 +131,17 @@ proc ::tacky::session::scram::ClientFinal {hash password clientFirst serverFirst
         set shown [dict get $attrs i]
         Fail ITERATIONS "the server asks for $shown SCRAM iterations; this client spends between 1 and $MAX_ITERATIONS"
     }
-    if {[catch {binary decode base64 -strict [dict get $attrs s]} salt] || $salt eq ""} {
+    set salt [Salt $serverFirst]
+    if {$salt eq ""} {
         Fail SALT "the server-first message's salt is not base64"
     }
-    lassign [Keys $hash $password $salt $i] clientKey serverKey
+    if {[llength $keys] == 2} {
+        lassign $keys clientKey serverKey
+    } else {
+        set salted [Salted $hash $password $salt $i]
+        set clientKey [tclcrypto::hmac $hash $salted "Client Key"]
+        set serverKey [tclcrypto::hmac $hash $salted "Server Key"]
+    }
 
     # c= is base64(gs2-header || cb-data): the binding, signed in.
     set withoutProof "c=[binary encode base64 [encoding convertto utf-8 $gs2header]$cbdata],r=$nonce"
@@ -169,7 +150,15 @@ proc ::tacky::session::scram::ClientFinal {hash password clientFirst serverFirst
     set clientSignature [tclcrypto::hmac $hash $storedKey $authMessage]
     set proof [Xor $clientKey $clientSignature]
     return [list "$withoutProof,p=[binary encode base64 $proof]" \
-                 [tclcrypto::hmac $hash $serverKey $authMessage]]
+                 [tclcrypto::hmac $hash $serverKey $authMessage] [list $clientKey $serverKey]]
+}
+
+proc ::tacky::session::scram::Salt {serverFirst} {
+    set attrs [Attrs $serverFirst]
+    if {![dict exists $attrs s] || [catch {binary decode base64 -strict [dict get $attrs s]} salt]} {
+        return ""
+    }
+    return $salt
 }
 
 # The server-final message proves the server knew the password too. Not

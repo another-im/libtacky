@@ -54,9 +54,12 @@
 # token, not a SCRAM message.
 #
 # The `sasl` key holds this file's state for the dial: mech kind sasl2 offer
-# offered cbtypes ssdp scram (hash clientfirst serversig verified) bearer
-# (errored status discovered) upgrades task done, and oauth_dead -- the OAuth
-# token refused, kept across dials so that none presents it again.
+# offered cbtypes ssdp scram (hash clientfirst cb serversig) bearer (errored
+# status discovered) verified upgrades task done, and oauth_dead -- the OAuth
+# token refused, kept across dials so that none presents it again. The
+# session's `scramkeys` key holds {hash salt iterations} -> {ClientKey
+# ServerKey} for the configured password (ForgetKeys drops it when the
+# password changes; the session's state goes with destroy).
 
 package require json
 
@@ -67,12 +70,10 @@ namespace eval ::tacky::session::sasl {
     variable NS_SASL_CB urn:xmpp:sasl-cb:0
     variable NS_FAST urn:xmpp:fast:0
     variable NS_SM urn:xmpp:sm:3
-    variable NS_BIND urn:ietf:params:xml:ns:xmpp-bind
     variable NS_UPGRADE urn:xmpp:sasl:upgrade:0
     variable NS_SCRAM_UPGRADE urn:xmpp:scram-upgrade:0
     variable NS_STREAM http://etherx.jabber.org/streams
     variable UPGRADES {UPGR-SCRAM-SHA-256 UPGR-SCRAM-SHA-1}
-    variable MAX_UPGRADE_ITERATIONS 1000000
     variable EXCEPTION_ONLY "the server's certificate is accepted only by an exception; only a channel-bound mechanism is used on it"
 }
 
@@ -118,11 +119,12 @@ proc ::tacky::session::sasl::Bearer {S key} {
 
 proc ::tacky::session::sasl::Encrypted {S} { return [expr {[Get $S encrypted] eq "1"}] }
 
-# A certificate accepted only by an exception; a pin is not one.
+# A certificate accepted only by an exception; a pin is not one. fast.tcl
+# asks this too.
 proc ::tacky::session::sasl::Exception {S} {
     set link [Get $S link]
-    return [expr {[dict exists $link exception] && [dict get $link exception] eq "1"
-                  && !([dict exists $link pinned] && [dict get $link pinned] eq "1")}]
+    return [expr {[dict exists $link exception] && [string is true -strict [dict get $link exception]]
+                  && !([dict exists $link pinned] && [string is true -strict [dict get $link pinned]])}]
 }
 
 # The bytes of a channel binding this stream has, or "" (tacky::stream says
@@ -385,7 +387,7 @@ proc ::tacky::session::sasl::Initial {S pick} {
             set hash [scram::Hash [dict get $pick mech]]
             set first [scram::ClientFirst $hash $user [scram::Nonce] [dict get $pick gs2]]
             Put $S scram [dict create hash $hash clientfirst $first cb [dict get $pick cb] \
-                serversig "" verified 0]
+                serversig ""]
             Put $S ssdp 1
             return [encoding convertto utf-8 $first]
         }
@@ -414,7 +416,7 @@ proc ::tacky::session::sasl::Begin {S features} {
     variable NS_SASL2
     set dead [Take $S oauth_dead]
     Set $S sasl [dict create mech "" kind "" sasl2 0 offer "" offered {} cbtypes absent \
-        ssdp 0 scram "" bearer "" upgrades {} task "" verified 0 done 0 retry_offered {} \
+        ssdp 0 scram "" bearer "" upgrades {} task "" verified 0 done 0 \
         oauth_dead $dead]
     set offer [Child $features authentication $NS_SASL2]
     set cbtypes [CbTypes $features]
@@ -670,16 +672,20 @@ proc ::tacky::session::sasl::Challenge {S node ns} {
                     Fail $S "authentication failed: server signature rejected"
                     return
                 }
-                Dset $S sasl verified 1
+                Put $S verified 1
                 set response ""
             } else {
                 if {![CheckServerFirst $S $text]} return
+                set k [list [dict get $sc hash] [scram::Salt $text] [scram::Iterations $text]]
+                set cache [Get $S scramkeys]
+                set keys [expr {[dict exists $cache $k] ? [dict get $cache $k] : {}}]
                 if {[catch {scram::ClientFinal [dict get $sc hash] [Cfg $S -password] \
-                        [dict get $sc clientfirst] $text [dict get $sc cb]} result]} {
+                        [dict get $sc clientfirst] $text [dict get $sc cb] $keys} result]} {
                     Fail $S "authentication failed: $result"
                     return
                 }
-                lassign $result final sig
+                lassign $result final sig keys
+                KeepKeys $S $k $keys
                 dict set sc serversig $sig
                 Put $S scram $sc
                 set response [encoding convertto utf-8 $final]
@@ -696,6 +702,21 @@ proc ::tacky::session::sasl::Challenge {S node ns} {
         }
     }
     session::Send $S [E response $ns {} {} [B64 $response]]
+}
+
+# The derived SCRAM keys under {hash salt iterations}, sixteen sets at most,
+# the oldest dropped: one account has one salt per mechanism.
+proc ::tacky::session::sasl::KeepKeys {S k keys} {
+    set cache [Get $S scramkeys]
+    if {[dict exists $cache $k]} return
+    if {[dict size $cache] >= 16} { set cache [dict remove $cache [lindex [dict keys $cache] 0]] }
+    dict set cache $k $keys
+    Set $S scramkeys $cache
+}
+
+# The password changed: what was derived from the old one goes.
+proc ::tacky::session::sasl::ForgetKeys {S} {
+    Set $S scramkeys {}
 }
 
 # The first SCRAM challenge: an iteration count this client will spend, and
@@ -727,14 +748,16 @@ proc ::tacky::session::sasl::SsdpHash {mechanism offered cbtypes} {
     if {$cbtypes ne "absent"} {
         append s \x1f [join [lsort $cbtypes] \x1e]
     }
-    set hash [expr {[string match SCRAM-SHA-1* $mechanism] ? "sha-1" : "sha-256"}]
-    return [tclcrypto::digest $hash [encoding convertto utf-8 $s]]
+    return [tclcrypto::digest [scram::Hash $mechanism] [encoding convertto utf-8 $s]]
 }
 
 # RFC 7628 §3.2.2's error report: its status for the failure it announces,
 # and on a discovery dial the provider's URL, which is what the dial is for.
 proc ::tacky::session::sasl::OAuthChallenge {S data} {
-    set c [JsonObject [encoding convertfrom utf-8 $data]]
+    # The error object is the server's text: one that is not UTF-8 reads as
+    # no object at all, and the ^A that ends the exchange goes out anyway.
+    if {[catch {encoding convertfrom -profile strict utf-8 $data} text]} { set text "" }
+    set c [JsonObject $text]
     set status [expr {[dict exists $c status] ? [dict get $c status] : ""}]
     Put $S bearer [dict create errored 1 status $status discovered [Bearer $S discovered]]
     if {![Take $S discover 0]} return
@@ -931,7 +954,7 @@ proc ::tacky::session::sasl::Continue {S node} {
 proc ::tacky::session::sasl::TaskData {S node} {
     variable NS_SASL2
     variable NS_SCRAM_UPGRADE
-    variable MAX_UPGRADE_ITERATIONS
+    set max $::tacky::session::scram::MAX_ITERATIONS
     set task [Take $S task]
     if {$task eq ""} {
         Fail $S "authentication failed: task data for no task under way"
@@ -949,8 +972,8 @@ proc ::tacky::session::sasl::TaskData {S node} {
         return
     }
     set i [scan $i %lld]
-    if {$i > $MAX_UPGRADE_ITERATIONS} {
-        Fail $S "authentication failed: $task: $i iterations, more than the $MAX_UPGRADE_ITERATIONS this client spends"
+    if {$i > $max} {
+        Fail $S "authentication failed: $task: $i iterations, more than the $max this client spends"
         return
     }
     if {[catch {Unb64 [dict get $salt body]} bytes]} {
@@ -961,7 +984,7 @@ proc ::tacky::session::sasl::TaskData {S node} {
         Fail $S "authentication failed: $task: an empty salt"
         return
     }
-    set hash [expr {$task eq "UPGR-SCRAM-SHA-1" ? "sha-1" : "sha-256"}]
+    set hash [scram::Hash $task]
     set salted [scram::Salted $hash [Cfg $S -password] $bytes $i]
     session::Send $S [E task-data $NS_SASL2 {} [list [E hash $NS_SCRAM_UPGRADE {} {} [B64 $salted]]]]
 }
@@ -973,7 +996,6 @@ proc ::tacky::session::sasl::Success2 {S node} {
     variable NS_SASL2
     variable NS_FAST
     variable NS_SM
-    variable NS_BIND2
     if {[Take $S mech] eq ""} {
         Fail $S "authentication failed: no SASL2 exchange in progress"
         return
@@ -1015,7 +1037,9 @@ proc ::tacky::session::sasl::Success2 {S node} {
     # the token in its <success/> is dropped with it, as the Rust session's
     # queued event was, and never reaches the host after its auth_error.
     if {![Get $S conn]} return
-    if {$token ne ""} {
+    # A <token/> naming no token is none: a login that presented its token
+    # with invalidate is told it is spent all the same.
+    if {$token ne "" && [dict exists $token attrs token] && [dict get $token attrs token] ne ""} {
         fast::Issued $S $token
     } else {
         fast::Invalidated $S

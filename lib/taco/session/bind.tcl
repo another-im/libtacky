@@ -31,22 +31,12 @@ namespace eval ::tacky::session::bind {
     variable NS_SM urn:xmpp:sm:3
     variable NS_CARBONS urn:xmpp:carbons:2
     variable NS_CSI urn:xmpp:csi:0
-    variable NS_STANZAS urn:ietf:params:xml:ns:xmpp-stanzas
     variable DEFAULT_SOFTWARE libtacky
 }
 
-proc ::tacky::session::bind::E {tag ns {attrs {}} {children {}} {body ""}} {
-    return [dict create tag $tag ns $ns attrs $attrs children $children body $body tail ""]
-}
-
-# The first child of NODE named TAG in NS ("" for any namespace), or "".
-proc ::tacky::session::bind::Child {node tag {ns ""}} {
-    if {$node eq ""} { return "" }
-    foreach c [dict get $node children] {
-        if {[dict get $c tag] eq $tag && ($ns eq "" || [dict get $c ns] eq $ns)} { return $c }
-    }
-    return ""
-}
+# The node builder and lookup are sasl.tcl's.
+proc ::tacky::session::bind::E {args} { tailcall sasl::E {*}$args }
+proc ::tacky::session::bind::Child {args} { tailcall sasl::Child {*}$args }
 
 # The text of NODE, "" for no node.
 proc ::tacky::session::bind::Body {node} {

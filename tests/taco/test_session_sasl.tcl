@@ -95,16 +95,10 @@ test sasl2-user-agent-id-stable-and-the-hosts {the user-agent id is a UUID deriv
         [regexp {^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$} [lindex $ids 0]]
 } -result {1 1 11111111-2222-4333-8444-555555555555 1}
 
-test sasl2-user-agent-id-is-the-rust-sessions {the derived id is byte for byte the Rust session's (a v8 UUID of SHA-256 over "tacky-xmpp user-agent\0user@domain/resource"), so the FAST tokens a server keyed on it keep working} -body {
+test sasl2-user-agent-id-is-the-rust-sessions {the derived id for me@example.test/desk is the one the Rust session derived, pinned (a v8 UUID of SHA-256 over "tacky-xmpp user-agent\0user@domain/resource"), so the FAST tokens a server keyed on it keep working} -body {
     arig::new
-    set seed [encoding convertto utf-8 "tacky-xmpp user-agent\x00me@example.test/desk"]
-    binary scan [string range [tclcrypto::digest sha-256 $seed] 0 15] cu* b
-    lset b 6 [expr {([lindex $b 6] & 0x0f) | 0x80}]
-    lset b 8 [expr {([lindex $b 8] & 0x3f) | 0x80}]
-    set hex [binary encode hex [binary format cu* $b]]
-    set want "[string range $hex 0 7]-[string range $hex 8 11]-[string range $hex 12 15]-[string range $hex 16 19]-[string range $hex 20 end]"
-    expr {[::tacky::session::sasl::UserAgent $::arig::S] eq $want}
-} -result 1
+    ::tacky::session::sasl::UserAgent $::arig::S
+} -result ae321a48-2d7e-89f9-b623-4ac67ce7d25e
 
 test sasl2-device-and-software-named {-device-name and -software go into <user-agent/> and the Bind 2 tag} -body {
     arig::new -device-name "Ann's phone" -software anotherim
@@ -1141,3 +1135,36 @@ test policy-refusal-says-no-authenticating {a policy refusal ends the sign-in wi
     }
     set out
 } -result {disconnected 1 disconnected 1 authenticating 0}
+
+# -- the audit of 2026-10-07 ----------------------------------------------------------------
+
+test oauth-challenge-not-utf-8 {an OAUTHBEARER error challenge that is not UTF-8 reads as no object: the lone ^A still goes out, and the failure follows as for any refused token} -body {
+    arig::new -oauth-token tok
+    arig::open
+    feats [mechs OAUTHBEARER]
+    out
+    el "<challenge xmlns='$NS_SASL'>[binary encode base64 \xff\xfe\x80]</challenge>"
+    set w [out]
+    el "<failure xmlns='$NS_SASL'><not-authorized/></failure>"
+    list [shape $w] [binary decode base64 [dict get [lindex $w 0] body]] [lmap e [notable] {dict get $e type}]
+} -result [list response \x01 {oauth_token_rejected auth_error}]
+
+test scram-keys-kept-per-session-and-dropped-with-the-password {the SCRAM keys are kept in the session's state under {hash salt iterations}: a second sign-in derives nothing new and proves the same; a configure with another password drops them} -body {
+    arig::new
+    set p [peer -iterations 4096]
+    linked $p
+    until {[st ready]}
+    set k1 [::tacky::session::Get $::arig::S scramkeys]
+    $p drop
+    until {[st state] ne "connected"}
+    linked $p
+    set ok [until {[st ready]}]
+    set k2 [::tacky::session::Get $::arig::S scramkeys]
+    tacky::session::configure $::arig::S -domain example.test -host 127.0.0.1 -port 1 -username me -password secret -resource desk
+    set same [::tacky::session::Get $::arig::S scramkeys]
+    tacky::session::configure $::arig::S -domain example.test -host 127.0.0.1 -port 1 -username me -password other -resource desk
+    list [dict size $k1] [lindex [dict keys $k1] 0 0] [lindex [dict keys $k1] 0 2] $ok [expr {$k1 eq $k2}] \
+        [expr {$same eq $k1}] [::tacky::session::Get $::arig::S scramkeys]
+} -cleanup {
+    cut
+} -result {1 sha-256 4096 1 1 1 {}}

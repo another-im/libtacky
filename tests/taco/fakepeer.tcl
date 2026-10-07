@@ -96,7 +96,9 @@
 #   -offer-fast 0|1          XEP-0484 HT-SHA-256-NONE, -EXPR and -ENDP under
 #                            <fast/>, a token on <request-token/>, token logins
 #                            checked against what was issued
-#   -fast-tokens L           tokens taken as issued already
+#   -fast-tokens L           tokens taken as issued already: a token alone
+#                            (any HT mechanism may present it), or {TOKEN
+#                            MECHANISM}, which only that one may
 #   -rotate-tokens 0|1       every token login gets a new token, the old one
 #                            forgotten; with -rotate-keeps-current 1,
 #                            ejabberd's mod_auth_fast instead: a current and a
@@ -235,12 +237,20 @@ snit::type fakepeer {
     variable Proof ""
     # FAST: the tokens accepted, the next number, ejabberd's current/next.
     variable Tokens {}
+    # token -> the HT-SHA-256-* mechanism it was issued for, "" for one taken
+    # as issued (-fast-tokens) without naming it, which any mechanism the
+    # peer can bind may present.
+    variable TokenMech {}
     variable NextToken 1
     variable FastPair {}
 
     constructor {args} {
         $self configurelist $args
-        set Tokens $options(-fast-tokens)
+        foreach entry $options(-fast-tokens) {
+            lassign $entry token mech
+            lappend Tokens $token
+            dict set TokenMech $token $mech
+        }
         array set Sessions {}
         set Listener [socket -server [mymethod Accept] -myaddr 127.0.0.1 0]
     }
@@ -448,8 +458,14 @@ snit::type fakepeer {
     # relay transport=tcp|websocket tls=TLSv1.3|TLSv1.2|- exporter=HEX|-
     # tls12-exporter=HEX|- end-point=HEX|-
     method RelayLine {chan} {
-        fconfigure $chan -blocking 1 -translation lf -encoding iso8859-1
-        gets $chan line
+        fconfigure $chan -blocking 0 -translation lf -encoding iso8859-1
+        set end [expr {[clock milliseconds] + 10000}]
+        while {[gets $chan line] < 0} {
+            if {[eof $chan] || [clock milliseconds] > $end} {
+                error "fakepeer: no relay line within 10 s"
+            }
+            after 5
+        }
         set b [dict create]
         set tls 0
         foreach part [lrange [split [string trim $line]] 1 end] {
@@ -567,9 +583,9 @@ snit::type fakepeer {
                 # RFC 7628 §3.2.3: the client's ^A, and the failure the
                 # challenge announced.
                 if {$tag eq "response"} {
-                    $self Write "<failure xmlns='$ns'><not-authorized[expr {$ns eq "urn:xmpp:sasl:2" ?
-                        " xmlns='urn:ietf:params:xml:ns:xmpp-sasl'" : ""}]/></failure>"
-                    set Phase preauth
+                    # Only a lone ^A answers RFC 7628's error report.
+                    set cond [expr {[binary decode base64 [dict get $node body]] eq "\x01" ? "not-authorized" : "malformed-request"}]
+                    $self Failure $cond $ns
                 }
             }
             sasl2scram {
@@ -898,14 +914,15 @@ snit::type fakepeer {
 
     method OnAuthenticate {node} {
         set mech [dict get $node attrs mechanism]
-        set ua [fpeer::Child $node user-agent]
+        set ua [fpeer::Child $node user-agent urn:xmpp:sasl:2]
         set bind [fpeer::Child $node bind urn:xmpp:bind:0]
         set resume [fpeer::Child $node resume urn:xmpp:sm:3]
         set fast [fpeer::Child $node fast urn:xmpp:fast:0]
         set rt [fpeer::Child $node request-token urn:xmpp:fast:0]
         set upgrades {}
         foreach u [dict get $node children] {
-            if {[dict get $u tag] eq "upgrade" && [string trim [dict get $u body]] in $options(-offer-upgrades)} {
+            if {[dict get $u tag] eq "upgrade" && [dict get $u ns] eq "urn:xmpp:sasl:upgrade:0"
+                    && [string trim [dict get $u body]] in $options(-offer-upgrades)} {
                 lappend upgrades [string trim [dict get $u body]]
             }
         }
@@ -918,10 +935,10 @@ snit::type fakepeer {
         set Req [dict create \
             mechanism $mech \
             user_agent_id [fpeer::Attr $ua id] \
-            software [fpeer::Body [fpeer::Child $ua software]] \
-            device [fpeer::Body [fpeer::Child $ua device]] \
+            software [fpeer::Body [fpeer::Child $ua software urn:xmpp:sasl:2]] \
+            device [fpeer::Body [fpeer::Child $ua device urn:xmpp:sasl:2]] \
             bind [expr {$bind ne ""}] \
-            bind_tag [fpeer::Body [fpeer::Child $bind tag]] \
+            bind_tag [fpeer::Body [fpeer::Child $bind tag urn:xmpp:bind:0]] \
             sm_inline [expr {[fpeer::Child $bind enable urn:xmpp:sm:3] ne ""}] \
             carbons_inline [expr {[fpeer::Child $bind enable urn:xmpp:carbons:2] ne ""}] \
             csi_inline $csi \
@@ -934,7 +951,7 @@ snit::type fakepeer {
             upgrades $upgrades]
         $self Record [list sasl2 $Req]
         set initial ""
-        set ir [fpeer::Child $node initial-response]
+        set ir [fpeer::Child $node initial-response urn:xmpp:sasl:2]
         if {$ir ne ""} { set initial [binary decode base64 [dict get $ir body]] }
         set ns urn:xmpp:sasl:2
         if {$mech in $options(-offer-oauth)} {
@@ -983,7 +1000,7 @@ snit::type fakepeer {
 
     method OnTaskData {node} {
         set task [lindex [dict get $Req upgrades] 0]
-        set got [fpeer::Body [fpeer::Child $node hash]]
+        set got [fpeer::Body [fpeer::Child $node hash urn:xmpp:scram-upgrade:0]]
         set hash [expr {$task eq "UPGR-SCRAM-SHA-1" ? "sha-1" : "sha-256"}]
         set len [expr {$hash eq "sha-1" ? 20 : 32}]
         set want [binary encode base64 [fpeer::Pbkdf2 $hash [encoding convertto utf-8 $options(-password)] \
@@ -1024,6 +1041,10 @@ snit::type fakepeer {
         set matched ""
         if {$ok && $i > 0 && $user eq $options(-username)} {
             foreach t $Tokens {
+                # A token is presented under the mechanism it was issued for:
+                # its binding is part of what it proves.
+                set issuedFor [expr {[dict exists $TokenMech $t] ? [dict get $TokenMech $t] : ""}]
+                if {$issuedFor ne "" && $issuedFor ne $mech} continue
                 if {[fpeer::Hmac sha-256 [encoding convertto utf-8 $t] "Initiator$cb"] eq $proof} {
                     set matched $t
                     break
@@ -1031,6 +1052,12 @@ snit::type fakepeer {
             }
         }
         if {$matched eq ""} { $self Failure not-authorized $ns; return }
+        # XEP-0484 §3.3: the count is a positive integer.
+        set count [dict get $Req count]
+        if {[dict get $Req fast] && ($count eq "" || ![string is entier -strict $count] || $count < 1)} {
+            $self Failure malformed-request $ns
+            return
+        }
         if {$options(-rotate-tokens) && $options(-rotate-keeps-current)} {
             # ejabberd's mod_auth_fast: the next one used retires the current;
             # the current one used again replaces the next.
@@ -1112,10 +1139,12 @@ snit::type fakepeer {
         set body "<additional-data>[binary encode base64 $data]</additional-data>"
         append body "<authorization-identifier>$authz</authorization-identifier>$inner"
         set mech [dict get $Req request_token]
-        if {$mech ne "" && $options(-offer-fast) && [string match HT-SHA-256-* $mech]} {
+        # Only under a mechanism the offer lists, and recorded with it.
+        if {$mech in {HT-SHA-256-NONE HT-SHA-256-EXPR HT-SHA-256-ENDP} && $options(-offer-fast)} {
             set token fast-token-$NextToken
             incr NextToken
             lappend Tokens $token
+            dict set TokenMech $token $mech
             $self Record [list token-issued $token]
             append body "<token xmlns='urn:xmpp:fast:0' token='$token' expiry='2036-01-01T00:00:00Z'/>"
         }

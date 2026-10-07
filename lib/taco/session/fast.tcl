@@ -123,6 +123,13 @@ proc ::tacky::session::fast::Higher {a b} {
 }
 
 proc ::tacky::session::fast::Configure {S new} {
+    # Not the token's, but the configure's one hook: SCRAM keys derived from
+    # a password that has changed are of no use and are dropped (sasl.tcl).
+    set before [Get $S config]
+    if {$before ne "" && [dict exists $new -password]
+            && (![dict exists $before -password] || [dict get $before -password] ne [dict get $new -password])} {
+        sasl::ForgetKeys $S
+    }
     set old [StoredOf [Get $S config]]
     set want [StoredOf $new]
     if {$want eq ""} {
@@ -157,22 +164,15 @@ proc ::tacky::session::fast::Configure {S new} {
 # nothing else would otherwise lose its account on a server that exports
 # under TLS 1.2, ejabberd's).
 proc ::tacky::session::fast::Binding {S mechanism {request 0}} {
-    variable NONE
-    variable EXPR
-    variable ENDP
     switch -- $mechanism {
         HT-SHA-256-NONE { return [list 1 ""] }
-        HT-SHA-256-EXPR {
-            set types [expr {$request ? {exporter} : {exporter tls12-exporter}}]
-        }
+        HT-SHA-256-EXPR { set types [expr {$request ? {exporter} : {exporter tls12-exporter}}] }
         HT-SHA-256-ENDP { set types end-point }
         default { return [list 0 ""] }
     }
-    set h [Get $S stream]
     foreach type $types {
-        if {$h ne "" && ![catch {tacky::stream binding $h $type} bytes] && $bytes ne ""} {
-            return [list 1 $bytes]
-        }
+        set bytes [sasl::Binding $S $type]
+        if {$bytes ne ""} { return [list 1 $bytes] }
     }
     return [list 0 ""]
 }
@@ -181,10 +181,7 @@ proc ::tacky::session::fast::Binding {S mechanism {request 0}} {
 # only an exception let through (the same bytes every time could be
 # collected there and replayed to the real server).
 proc ::tacky::session::fast::NoneOk {S} {
-    set link [Get $S link]
-    set exception [expr {[dict exists $link exception] && [dict get $link exception]
-                         && !([dict exists $link pinned] && [dict get $link pinned])}]
-    return [expr {[Get $S encrypted] eq "1" && !$exception}]
+    return [expr {[Get $S encrypted] eq "1" && ![sasl::Exception $S]}]
 }
 
 # The stored token's mechanism when one is held, else "".
@@ -382,6 +379,4 @@ proc ::tacky::session::fast::Mechanisms {offer} {
     return $out
 }
 
-proc ::tacky::session::fast::Log {S text} {
-    session::Emit $S [dict create type log level debug text $text]
-}
+proc ::tacky::session::fast::Log {S text} { session::Log $S debug $text }

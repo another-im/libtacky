@@ -524,3 +524,34 @@ test relay-wrong-binding-refused {over the relay, a token bound to another conne
     arig::unrelay
     catch {::arig::rpeer destroy}
 } -result {not-authorized 1}
+
+# -- the audit of 2026-10-07 ----------------------------------------------------------------
+
+test ht-peer-token-only-under-its-mechanism {against the peer: a token issued for -EXPR presented under -NONE is refused, its binding being part of what it proves; under -EXPR it signs in} -body {
+    set b [dict create exporter $::arig::EX]
+    set out {}
+    foreach m {HT-SHA-256-NONE HT-SHA-256-EXPR} {
+        arig::new -password "" -fast-token pre -fast-token-mechanism $m
+        set p [peer -offer-sasl2 1 -offer-fast 1 -tls 1 -bindings $b -fast-tokens {{pre HT-SHA-256-EXPR}}]
+        linked $p {} $b
+        if {$m eq "HT-SHA-256-NONE"} {
+            set e [wait auth_error]
+            lappend out [dict get $e condition] [dict get $e relink]
+        } else {
+            lappend out [until {[st ready]}]
+        }
+        cut
+        $p destroy
+        set ::arig::Peer ""
+    }
+    set out
+} -result {not-authorized 1 1}
+
+test life-empty-token-after-invalidate-is-no-replacement {a <token/> naming no token after a login with invalidate is no replacement: the spent token is reported dead and dropped} -body {
+    arig::new -password "" -fast-token secret-token -fast-token-mechanism HT-SHA-256-NONE -fast-token-invalidate 1
+    arig::open
+    feats [sasl2 1]
+    el [token_success secret-token "<token xmlns='$NS_FAST'/>"]
+    set ev [without_used [notable]]
+    list [lmap e $ev {dict get $e type}] [dict get [lindex $ev 1] condition] [lindex [stored] 0]
+} -result {{ready fast_token_rejected} invalidated {}}

@@ -71,7 +71,6 @@ proc arig::new {args} {
     mockstream::install
     mockstream::clock virtual
     mockstream::orphans
-    ::tacky::session::scram::Forget
     set Events {}
     set Seen {}
     set S [tacky::session::open -command ::arig::OnEvent]
@@ -300,9 +299,15 @@ proc arig::relay {} {
 }
 set ::arig::RelayBin [arig::relay]
 
-# Whether the real stream and the relay are both here.
-::tcltest::testConstraint relay [expr {$::arig::RelayBin ne ""
+# Whether the real stream and the relay are both here. Under REQUIRE=1 (the
+# gate, make test-tacky) their absence fails the suite rather than skipping
+# the relay's cases.
+set ::arig::HaveRelay [expr {$::arig::RelayBin ne ""
     && ![catch {package require tackycore}] && [info commands ::tacky::stream] ne ""}]
+if {!$::arig::HaveRelay && [info exists ::env(REQUIRE)] && $::env(REQUIRE) eq "1"} {
+    error "REQUIRE=1: the stream core's relay (STREAM_RELAY) or the real tacky::stream is missing"
+}
+::tcltest::testConstraint relay $::arig::HaveRelay
 
 proc arig::relayed {peer mode {relayArgs {}} {options {}} {pemVar ""}} {
     variable S
@@ -314,7 +319,12 @@ proc arig::relayed {peer mode {relayArgs {}} {options {}} {pemVar ""}} {
     set pem [file join [::tcltest::temporaryDirectory] relay-[pid]-[clock microseconds].pem]
     set chan [::open |[list $RelayBin --mode $mode --peer 127.0.0.1:[$peer port] --cert $pem \
         --name example.test --domain example.test {*}$relayArgs] r+]
-    gets $chan line
+    fconfigure $chan -blocking 0
+    set end [expr {[clock milliseconds] + 10000}]
+    while {[gets $chan line] < 0} {
+        if {[eof $chan] || [clock milliseconds] > $end} { error "the relay printed no port within 10 s" }
+        after 5
+    }
     regexp {^port (\d+)$} $line -> port
     lappend Relays $chan
     set f [::open $pem]

@@ -1034,8 +1034,12 @@ test-tclemnotify-native:
 # On a webrtc build the suites that need a native backend for real run over
 # WEBRTC_SO through the binding (tests/taco/helpers.tcl: TACKY_WEBRTC_LIB).
 TACO_MEDIA_ENV := $(if $(MEDIA_WEBRTC),TACKY_WEBRTC_LIB=$(abspath $(WEBRTC_SO)))
-test-tacky: another-tacky
-	cd $(TACKY_DIR) && $(TACO_MEDIA_ENV) $(TCLSH9) tests/run.tcl -j $(JOBS)
+# The sign-in's suites run their TLS cases over the stream core's relay
+# (tests/taco/session_auth_rig.tcl): built first, named in STREAM_RELAY, and
+# with REQUIRE=1 a suite that cannot find it fails rather than skipping them.
+test-tacky: another-tacky stream-relay
+	cd $(TACKY_DIR) && $(TACO_MEDIA_ENV) STREAM_RELAY=$(abspath $(STREAM_RELAY)) REQUIRE=$(REQUIRE) \
+		$(TCLSH9) tests/run.tcl -j $(JOBS)
 	cd $(TACKY_DIR) && $(TCLSH9) tests/run.tcl -j $(JOBS) -integration -load-only
 
 # ---------------------------------------------------------------------------
