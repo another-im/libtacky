@@ -1,8 +1,9 @@
-# tclcrypto
+# tackycrypto
 
-Bytes-in, bytes-out crypto calls for Tcl 9, over libcrypto (LibreSSL,
-or OpenSSL 3). No handles, no state, no JSON: a Tcl byte array is the whole
-marshalling layer.
+The Tcl 9 binding of tacky-crypto (`native/tacky-crypto`): bytes-in,
+bytes-out crypto calls as the package `tclcrypto`, the name and the commands
+it had over LibreSSL's libcrypto until 2026-10-07. No handles, no state, no
+JSON: a Tcl byte array is the whole marshalling layer.
 
 ```tcl
 package require tclcrypto
@@ -15,6 +16,9 @@ set plain [tclcrypto::aead_open $key $iv $aad $sealed]
 set bytes [tclcrypto::random 32]
 set n [tclcrypto::hashcash_solve $prefix $suffix]       ;# XEP-0158 SHA-256 hashcash
 set d [tclcrypto::digest sha-256 $bytes]                ;# XEP-0300 functions
+set t [tclcrypto::hmac sha-256 $key $bytes]             ;# RFC 2104
+set k [tclcrypto::pbkdf2 sha-256 $password $salt 4096 32] ;# RFC 8018
+if {[tclcrypto::equal $t $expected]} { ... }            ;# constant time
 ```
 
 - `generate_keypair` -- a fresh X25519 keypair; the private half is the raw
@@ -30,26 +34,50 @@ set d [tclcrypto::digest sha-256 $bytes]                ;# XEP-0300 functions
   key and nonce each time.
 - `aead_seal KEY IV AAD PLAIN` / `aead_open KEY IV AAD SEALED` -- AES-256-GCM
   under a 32-byte key and a 12-byte IV, the 16-byte tag after the ciphertext.
-- `random N` -- N (1 to 65536) bytes from libcrypto's generator.
+- `random N` -- N (1 to 65536) bytes from the operating system's generator.
 - `hashcash_solve PREFIX SUFFIX ?START? ?MAX?` -- the first counter from START
   (0) within MAX tries (1000000) whose lowercase hex SHA-256 of
   `<PREFIX><counter>` ends with SUFFIX; out of tries is the error `NOTFOUND`,
   so a caller can go on from START+MAX between event-loop turns.
+- `digest ALGO BYTES` -- the digest of BYTES under a XEP-0300 hash function
+  named as XEP-0300 names it: `sha-256`, `sha-512`, `sha3-256`, `sha3-512`.
+  Any other name, `sha-1` included, is an `ARG` error.
+- `hmac ALGO KEY BYTES` -- HMAC (RFC 2104) of BYTES under KEY, a byte string
+  of any length (the empty one too), ALGO one of `digest`'s names or `sha-1`
+  (SCRAM-SHA-1's). The result is the hash's size: 20, 32 or 64 bytes. An
+  unknown ALGO is an `ARG` error.
+- `pbkdf2 ALGO PASSWORD SALT ROUNDS LENGTH` -- PBKDF2-HMAC (RFC 8018) of
+  PASSWORD under SALT, ALGO as for `hmac`, ROUNDS iterations (1 to
+  4294967295), LENGTH bytes out (1 to 65536). PASSWORD and SALT are byte
+  strings: a password is encoded (to UTF-8, after SASLprep for SCRAM's `Hi`)
+  before it is passed, and a character above `\xff` is a Tcl error, never a
+  silent truncation. A count or length out of range, or an unknown ALGO, is
+  an `ARG` error; a count that is no integer is Tcl's own error. The call
+  runs to the end in the caller's thread: a large count blocks the event
+  loop that long.
+- `equal A B` -- 1 when the byte strings A and B are equal, 0 when not, in
+  time that depends on their lengths alone and not on where they differ: for
+  comparing a MAC, a SCRAM server signature or any other secret-derived
+  value. Strings of different lengths are unequal.
 
 Errors raise with `-errorcode {ATCL tclcrypto <code> <NAME>}`, NAME one of
-`ARG`, `CRYPTO`, `NOTFOUND`.
+`ARG` (1), `CRYPTO` (2), `NOTFOUND` (3). Every `CRYPTO` error leaves no bytes
+behind: nothing half-made is returned.
 
 ## Build and test
 
 ```sh
-make                 # tclcrypto.so + pkgIndex.tcl (OUTDIR=... to build elsewhere)
-make test            # tests/test_tclcrypto.tcl against that build
+docker/run.sh docker/in-image.sh tackycrypto       # _build/ext/tackycrypto/tackycrypto.so + pkgIndex.tcl
+docker/run.sh docker/in-image.sh test-tackycrypto  # tests/test_tackycrypto.tcl, then the fault suite
 ```
 
-Tcl 9 is found through its `tclConfig.sh` (or `TCL_INCLUDE` / `TCL_STUB_LIB`),
-libcrypto through pkg-config (or `CRYPTO_CFLAGS` / `CRYPTO_LIBS`; a static
-`libcrypto.a` leaves the .so depending on the Tcl stubs alone). Built with
-`-DUSE_TCL_STUBS`, so one binary loads into any Tcl 9; an embedder linking it
-statically registers `Tclcrypto_Init`.
-
-GPL-3.0, see LICENSE.
+`deps.mk` builds tacky-crypto's static library first (`make tacky-crypto`,
+cargo in release) and links it into the extension, its symbols hidden, so the
+`.so` depends on the Tcl stubs and the C runtime alone (libgcc_s among it,
+for Rust's unwinder). The fault suite,
+`tests/test_tackycrypto_faults.tcl`, runs against a second link of the same
+object beside `tests/crypto_faults.c`, which wraps the tacky-crypto calls no
+input makes fail and fails them while `::env(TCLCRYPTO_FAULT)` names them:
+tacky-crypto's own tests prove each error code, this proves the binding fails
+closed on it. An embedder linking the extension statically registers
+`Tclcrypto_Init`.

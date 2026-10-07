@@ -17,7 +17,7 @@ fn flipped(bytes: &[u8], at: usize) -> Vec<u8> {
     bytes
 }
 
-// ---- tclcrypto's envelopes (ext/tclcrypto/tclcrypto.c) ----------------------
+// ---- tclcrypto's envelopes (ext/tackycrypto/tackycrypto.c) ------------------
 // version || ephemeral public key || nonce || tag || ciphertext, 1 + 32 + 12 +
 // 16 + n bytes; the label is both the HKDF info and the GCM AAD.
 
@@ -57,7 +57,7 @@ fn open(label: &[u8], private: &[u8; 32], envelope: &[u8]) -> Result<Vec<u8>, Er
 
 #[test]
 fn tclcrypto_opens_the_pinned_push_envelope() {
-    // ext/tclcrypto/tests/test_tclcrypto.tcl's fixed vector, sealed once by an
+    // ext/tackycrypto/tests/test_tackycrypto.tcl's fixed vector, sealed once by an
     // independent implementation of the push server's seal.
     let private = hex("0f861ecb838d61aee6f0e098e154ee9cf121f1a118bf0dd6533df3a84e6b6eb3").try_into().unwrap();
     let envelope = hex(concat!(
@@ -156,11 +156,12 @@ fn omemo_legacy_payload_carries_its_tag_with_the_key() {
     }
 }
 
-// ---- SQLCipher's provider (ext/sqlite3/sqlcipher_libressl.c) -----------------
-// Provider-shaped only: with no SQLCipher vector at hand to hold a page against,
-// this shows the calls compose, not that a real database file opens.
+// ---- SQLCipher's provider (ext/sqlite3/sqlcipher_tacky.c) --------------------
+// Provider-shaped only: this shows the calls compose; that real database
+// files open is ext/sqlite3/tests' (SQLCipher's reference databases and files
+// the LibreSSL provider wrote).
 
-/// `libressl_kdf` with SQLCipher 4's defaults: PBKDF2-HMAC-SHA512 to a
+/// `tacky_kdf` with SQLCipher 4's defaults: PBKDF2-HMAC-SHA512 to a
 /// 32-byte key. SQLCipher asks for 256,000 rounds; the count only sets the
 /// cost, and two keep a debug build fast. Two is also what SQLCipher itself
 /// passes when it derives the HMAC key from the cipher key.
@@ -173,7 +174,7 @@ fn sqlcipher_kdf(password: &[u8], salt: &[u8]) -> [u8; 32] {
 #[test]
 fn sqlcipher_page_encrypts_authenticates_and_restores() {
     // A 4,096-byte page reserves 16 bytes of IV and 64 of HMAC-SHA512 at its
-    // end; `libressl_cipher` runs AES-256-CBC without padding over the rest.
+    // end; `tacky_cipher` runs AES-256-CBC without padding over the rest.
     const PAGE: usize = 4096;
     let salt = [0x5a; 16];
     let key = sqlcipher_kdf(b"passphrase", &salt);
@@ -181,7 +182,7 @@ fn sqlcipher_page_encrypts_authenticates_and_restores() {
     assert_ne!(key, sqlcipher_kdf(b"passphrase", &[0xa5; 16]));
     let hmac_key = sqlcipher_kdf(&key, &salt.map(|b| b ^ 0x3a));
 
-    // `libressl_hmac` over ciphertext || IV, then the page number SQLCipher
+    // `tacky_hmac` over ciphertext || IV, then the page number SQLCipher
     // passes as its second input.
     let page_hmac = |page: &[u8]| {
         let mut mac = Hmac::new(Hash::Sha512, &hmac_key);

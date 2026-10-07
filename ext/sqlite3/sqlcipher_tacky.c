@@ -1,18 +1,15 @@
-/* SQLCipher's crypto provider over LibreSSL.
+/* SQLCipher's crypto provider over tacky-crypto (native/tacky-crypto).
  *
- * SQLCipher 4.6 moved its OpenSSL provider to OpenSSL 3's EVP_MAC and
- * OSSL_PARAM, which LibreSSL does not have, so the bundled provider no longer
- * compiles against the tree's crypto library (ROBOTS.md 10.41). SQLCipher
- * leaves a door for exactly this: built with -DSQLCIPHER_CRYPTO_CUSTOM=<fn>
- * (deps.mk's SQLCIPHER_CFLAGS sets it, for every build of the sqlite3 Tcl
- * package), it calls <fn> to fill in its provider table instead of compiling
- * one of its own.
- *
- * This is that provider: SQLCipher 4.14.0's crypto_openssl.c, function for
- * function, with the one difference that HMAC goes through HMAC_CTX -- the
- * API LibreSSL and OpenSSL 1.1+ share -- rather than EVP_MAC. Everything else
- * it used (EVP ciphers and digests, PKCS5_PBKDF2_HMAC, RAND_bytes, the error
- * queue) LibreSSL has as it is.
+ * SQLCipher leaves a door for a provider of one's own: built with
+ * -DSQLCIPHER_CRYPTO_CUSTOM=<fn> (deps.mk's SQLCIPHER_CFLAGS sets it, for
+ * every build of the sqlite3 Tcl package), it calls <fn> to fill in its
+ * provider table instead of compiling one of its own. This is that provider,
+ * the one the tree's LibreSSL filled until 2026-10-07 (sqlcipher_libressl.c,
+ * SQLCipher 4.14.0's crypto_openssl.c function for function), moved onto
+ * tacky-crypto with the same answers: AES-256-CBC without padding over a
+ * page, HMAC and PBKDF2 over SHA-1, SHA-256 and SHA-512. A file either
+ * provider wrote opens under the other (ext/sqlite3/tests: fixtures the
+ * LibreSSL provider wrote, and SQLCipher's own reference databases).
  *
  * The provider table and the constants below are SQLCipher's own, copied from
  * its crypto.h because the amalgamation does not install a header for them.
@@ -22,31 +19,20 @@
  * silent layout mismatch.
  *
  * Compiled with the amalgamation and tclsqlite.c into _build/ext/sqlite3/
- * sqlite3.so and the static libsqlite3tcl.a (deps.mk, Makefile); it was the
- * storage crate's src/sqlite/sqlcipher_libressl.c until Tcl took SQLite on
- * 2026-09-29 (docs/LOCALSTORE.md §2).
+ * sqlite3.so and the static libsqlite3tcl.a (deps.mk, Makefile).
  */
 
-#include <assert.h>
 #include <stddef.h>
 
 #include <sqlite3.h>
 
-#include <openssl/crypto.h>
-#include <openssl/err.h>
-#include <openssl/evp.h>
-#include <openssl/hmac.h>
-#include <openssl/objects.h>
-#include <openssl/rand.h>
+#include "tacky_crypto.h"
 
 /* ---- SQLCipher's provider contract (crypto.h, 4.14.0) --------------------- */
 
 #define SQLCIPHER_HMAC_SHA1   0
 #define SQLCIPHER_HMAC_SHA256 1
 #define SQLCIPHER_HMAC_SHA512 2
-
-#define SQLCIPHER_MUTEX_PROVIDER_ACTIVATE 1
-#define SQLCIPHER_MUTEX_PROVIDER_RAND     2
 
 #define SQLCIPHER_LOG_ERROR    (1 << 0)
 #define SQLCIPHER_LOG_PROVIDER (1 << 3)
@@ -85,266 +71,163 @@ struct sqlcipher_provider {
     sqlcipher_provider *next;
 };
 
-/* Both have external linkage in the amalgamation. */
-extern sqlite3_mutex *sqlcipher_mutex(int mutex);
+/* External linkage in the amalgamation. */
 extern void sqlcipher_log(unsigned int level, unsigned int source, const char *message, ...);
 
-int sqlcipher_libressl_setup(sqlcipher_provider *p);
+int sqlcipher_tacky_setup(sqlcipher_provider *p);
 
 /* ---- the provider --------------------------------------------------------- */
 
-#define LIBRESSL_CIPHER EVP_aes_256_cbc()
-
-static unsigned int libressl_init_count = 0;
-
-static void libressl_log_errors(void) {
-    unsigned long err;
-    while ((err = ERR_get_error()) != 0) {
-        sqlcipher_log(SQLCIPHER_LOG_ERROR, SQLCIPHER_LOG_PROVIDER,
-                      "sqlcipher_libressl: ERR_get_error() returned %lx: %s",
-                      err, ERR_error_string(err, NULL));
-    }
+/* SQLITE_OK for tacky-crypto's 0, else SQLITE_ERROR with the code logged
+ * the way SQLCipher's own providers log a failing call. */
+static int tacky_status(const char *what, int rc) {
+    if (rc == 0) return SQLITE_OK;
+    sqlcipher_log(SQLCIPHER_LOG_ERROR, SQLCIPHER_LOG_PROVIDER, "sqlcipher_tacky: %s returned %d", what, rc);
+    return SQLITE_ERROR;
 }
 
-static int libressl_add_random(void *ctx, const void *buffer, int length) {
-    (void)ctx;
-    sqlite3_mutex_enter(sqlcipher_mutex(SQLCIPHER_MUTEX_PROVIDER_RAND));
-    RAND_add(buffer, length, 0);
-    sqlite3_mutex_leave(sqlcipher_mutex(SQLCIPHER_MUTEX_PROVIDER_RAND));
-    return SQLITE_OK;
-}
-
-/* SQLCipher counts activations per codec so that only the last deactivation
- * tears anything down; LibreSSL needs no initialisation, so the count is
- * kept for parity and nothing hangs off it. */
-static int libressl_activate(void *ctx) {
-    (void)ctx;
-    sqlite3_mutex_enter(sqlcipher_mutex(SQLCIPHER_MUTEX_PROVIDER_ACTIVATE));
-    libressl_init_count++;
-    sqlite3_mutex_leave(sqlcipher_mutex(SQLCIPHER_MUTEX_PROVIDER_ACTIVATE));
-    return SQLITE_OK;
-}
-
-static int libressl_deactivate(void *ctx) {
-    (void)ctx;
-    sqlite3_mutex_enter(sqlcipher_mutex(SQLCIPHER_MUTEX_PROVIDER_ACTIVATE));
-    libressl_init_count--;
-    sqlite3_mutex_leave(sqlcipher_mutex(SQLCIPHER_MUTEX_PROVIDER_ACTIVATE));
-    return SQLITE_OK;
-}
-
-static const char *libressl_get_provider_name(void *ctx) {
-    (void)ctx;
-    return "libressl";
-}
-
-static const char *libressl_get_provider_version(void *ctx) {
-    (void)ctx;
-    return OpenSSL_version(OPENSSL_VERSION);
-}
-
-static int libressl_random(void *ctx, void *buffer, int length) {
-    (void)ctx;
-    /* The mutex is SQLCipher's habit from OpenSSL 1.0; kept, it costs nothing. */
-    sqlite3_mutex_enter(sqlcipher_mutex(SQLCIPHER_MUTEX_PROVIDER_RAND));
-    int rc = RAND_bytes((unsigned char *)buffer, length);
-    sqlite3_mutex_leave(sqlcipher_mutex(SQLCIPHER_MUTEX_PROVIDER_RAND));
-    if (rc != 1) {
-        sqlcipher_log(SQLCIPHER_LOG_ERROR, SQLCIPHER_LOG_PROVIDER,
-                      "sqlcipher_libressl_random: RAND_bytes() returned %d", rc);
-        libressl_log_errors();
-        return SQLITE_ERROR;
-    }
-    return SQLITE_OK;
-}
-
-static const EVP_MD *libressl_md(int algorithm) {
+/* SQLCipher's algorithm number as tacky-crypto's hash, 0 for none. */
+static int tacky_hash(int algorithm) {
     switch (algorithm) {
-    case SQLCIPHER_HMAC_SHA1:   return EVP_sha1();
-    case SQLCIPHER_HMAC_SHA256: return EVP_sha256();
-    case SQLCIPHER_HMAC_SHA512: return EVP_sha512();
-    default:                    return NULL;
+    case SQLCIPHER_HMAC_SHA1:   return TACKY_CRYPTO_SHA1;
+    case SQLCIPHER_HMAC_SHA256: return TACKY_CRYPTO_SHA256;
+    case SQLCIPHER_HMAC_SHA512: return TACKY_CRYPTO_SHA512;
+    default:                    return 0;
     }
 }
 
-static int libressl_hmac(void *ctx, int algorithm,
-                         const unsigned char *hmac_key, int key_sz,
-                         const unsigned char *in, int in_sz,
-                         const unsigned char *in2, int in2_sz,
-                         unsigned char *out) {
+static const char *tacky_get_provider_name(void *ctx) {
     (void)ctx;
-    const EVP_MD *md = libressl_md(algorithm);
-    if (md == NULL) {
-        sqlcipher_log(SQLCIPHER_LOG_ERROR, SQLCIPHER_LOG_PROVIDER,
-                      "sqlcipher_libressl_hmac: invalid algorithm %d", algorithm);
-        return SQLITE_ERROR;
-    }
-    if (in == NULL) return SQLITE_ERROR;
-
-    HMAC_CTX *hctx = HMAC_CTX_new();
-    if (hctx == NULL) {
-        sqlcipher_log(SQLCIPHER_LOG_ERROR, SQLCIPHER_LOG_PROVIDER,
-                      "sqlcipher_libressl_hmac: HMAC_CTX_new() failed");
-        libressl_log_errors();
-        return SQLITE_ERROR;
-    }
-    int rc = SQLITE_ERROR;
-    unsigned int outlen = 0;
-    if (HMAC_Init_ex(hctx, hmac_key, key_sz, md, NULL) != 1) {
-        sqlcipher_log(SQLCIPHER_LOG_ERROR, SQLCIPHER_LOG_PROVIDER,
-                      "sqlcipher_libressl_hmac: HMAC_Init_ex() with key size %d and algorithm %d failed",
-                      key_sz, algorithm);
-        goto done;
-    }
-    if (HMAC_Update(hctx, in, (size_t)in_sz) != 1) {
-        sqlcipher_log(SQLCIPHER_LOG_ERROR, SQLCIPHER_LOG_PROVIDER,
-                      "sqlcipher_libressl_hmac: HMAC_Update() on 1st input buffer of %d bytes failed", in_sz);
-        goto done;
-    }
-    if (in2 != NULL && HMAC_Update(hctx, in2, (size_t)in2_sz) != 1) {
-        sqlcipher_log(SQLCIPHER_LOG_ERROR, SQLCIPHER_LOG_PROVIDER,
-                      "sqlcipher_libressl_hmac: HMAC_Update() on 2nd input buffer of %d bytes failed", in2_sz);
-        goto done;
-    }
-    if (HMAC_Final(hctx, out, &outlen) != 1) {
-        sqlcipher_log(SQLCIPHER_LOG_ERROR, SQLCIPHER_LOG_PROVIDER,
-                      "sqlcipher_libressl_hmac: HMAC_Final() failed");
-        goto done;
-    }
-    rc = SQLITE_OK;
-done:
-    if (rc != SQLITE_OK) libressl_log_errors();
-    HMAC_CTX_free(hctx);
-    return rc;
+    return "tacky-crypto";
 }
 
-static int libressl_kdf(void *ctx, int algorithm,
-                        const unsigned char *pass, int pass_sz,
-                        const unsigned char *salt, int salt_sz,
-                        int workfactor,
-                        int key_sz, unsigned char *key) {
+static const char *tacky_get_provider_version(void *ctx) {
     (void)ctx;
-    const EVP_MD *md = libressl_md(algorithm);
-    if (md == NULL) return SQLITE_ERROR;
-    int rc = PKCS5_PBKDF2_HMAC((const char *)pass, pass_sz, salt, salt_sz, workfactor, md, key_sz, key);
-    if (rc != 1) {
-        sqlcipher_log(SQLCIPHER_LOG_ERROR, SQLCIPHER_LOG_PROVIDER,
-                      "sqlcipher_libressl_kdf: PKCS5_PBKDF2_HMAC() for algorithm %d, workfactor %d and key size %d returned %d",
-                      algorithm, workfactor, key_sz, rc);
-        libressl_log_errors();
-        return SQLITE_ERROR;
-    }
+    return tacky_crypto_version();
+}
+
+/* The operating system's generator takes no entropy from outside; what
+ * SQLCipher offers (PRAGMA cipher_add_random) is accepted and dropped. */
+static int tacky_add_random(void *ctx, const void *buffer, int length) {
+    (void)ctx;
+    (void)buffer;
+    (void)length;
     return SQLITE_OK;
 }
 
-static int libressl_cipher(void *ctx, int mode,
-                           const unsigned char *key, int key_sz,
-                           const unsigned char *iv,
-                           const unsigned char *in, int in_sz,
-                           unsigned char *out) {
+static int tacky_random(void *ctx, void *buffer, int length) {
     (void)ctx;
-    (void)key_sz;
-    int tmp_csz = 0, csz = 0, rc = SQLITE_ERROR;
-    EVP_CIPHER_CTX *ectx = EVP_CIPHER_CTX_new();
-    if (ectx == NULL) {
-        sqlcipher_log(SQLCIPHER_LOG_ERROR, SQLCIPHER_LOG_PROVIDER,
-                      "sqlcipher_libressl_cipher: EVP_CIPHER_CTX_new failed");
-        libressl_log_errors();
+    if (length < 0) return SQLITE_ERROR;
+    return tacky_status("tacky_crypto_random", tacky_crypto_random(buffer, (size_t)length));
+}
+
+/* SQLCipher MACs a page as two inputs: the page body, then its IV and page
+ * number. */
+static int tacky_hmac(void *ctx, int algorithm,
+                      const unsigned char *hmac_key, int key_sz,
+                      const unsigned char *in, int in_sz,
+                      const unsigned char *in2, int in2_sz,
+                      unsigned char *out) {
+    (void)ctx;
+    int hash = tacky_hash(algorithm);
+    if (hash == 0 || in == NULL || key_sz < 0 || in_sz < 0 || in2_sz < 0) return SQLITE_ERROR;
+    tacky_crypto_hmac_t *mac = tacky_crypto_hmac_new(hash, hmac_key, (size_t)key_sz);
+    if (mac == NULL) {
+        sqlcipher_log(SQLCIPHER_LOG_ERROR, SQLCIPHER_LOG_PROVIDER, "sqlcipher_tacky: tacky_crypto_hmac_new returned NULL");
         return SQLITE_ERROR;
     }
-    if (EVP_CipherInit_ex(ectx, LIBRESSL_CIPHER, NULL, NULL, NULL, mode) != 1) {
-        sqlcipher_log(SQLCIPHER_LOG_ERROR, SQLCIPHER_LOG_PROVIDER,
-                      "sqlcipher_libressl_cipher: EVP_CipherInit_ex for mode %d failed", mode);
-        goto done;
-    }
-    if (EVP_CIPHER_CTX_set_padding(ectx, 0) != 1) { /* no padding */
-        sqlcipher_log(SQLCIPHER_LOG_ERROR, SQLCIPHER_LOG_PROVIDER,
-                      "sqlcipher_libressl_cipher: EVP_CIPHER_CTX_set_padding 0 failed");
-        goto done;
-    }
-    if (EVP_CipherInit_ex(ectx, NULL, NULL, key, iv, mode) != 1) {
-        sqlcipher_log(SQLCIPHER_LOG_ERROR, SQLCIPHER_LOG_PROVIDER,
-                      "sqlcipher_libressl_cipher: EVP_CipherInit_ex with key and iv for mode %d failed", mode);
-        goto done;
-    }
-    if (EVP_CipherUpdate(ectx, out, &tmp_csz, in, in_sz) != 1) {
-        sqlcipher_log(SQLCIPHER_LOG_ERROR, SQLCIPHER_LOG_PROVIDER,
-                      "sqlcipher_libressl_cipher: EVP_CipherUpdate failed");
-        goto done;
-    }
-    csz = tmp_csz;
-    out += tmp_csz;
-    if (EVP_CipherFinal_ex(ectx, out, &tmp_csz) != 1) {
-        sqlcipher_log(SQLCIPHER_LOG_ERROR, SQLCIPHER_LOG_PROVIDER,
-                      "sqlcipher_libressl_cipher: EVP_CipherFinal_ex failed");
-        goto done;
-    }
-    csz += tmp_csz;
-    assert(in_sz == csz);
-    rc = SQLITE_OK;
-done:
-    if (rc != SQLITE_OK) libressl_log_errors();
-    EVP_CIPHER_CTX_free(ectx);
-    return rc;
+    tacky_crypto_hmac_update(mac, in, (size_t)in_sz);
+    if (in2 != NULL) tacky_crypto_hmac_update(mac, in2, (size_t)in2_sz);
+    return tacky_status("tacky_crypto_hmac_finish", tacky_crypto_hmac_finish(mac, out, tacky_crypto_hash_len(hash)));
 }
 
-static const char *libressl_get_cipher(void *ctx) {
+static int tacky_kdf(void *ctx, int algorithm,
+                     const unsigned char *pass, int pass_sz,
+                     const unsigned char *salt, int salt_sz,
+                     int workfactor,
+                     int key_sz, unsigned char *key) {
     (void)ctx;
-    return OBJ_nid2sn(EVP_CIPHER_nid(LIBRESSL_CIPHER));
+    int hash = tacky_hash(algorithm);
+    if (hash == 0 || pass_sz < 0 || salt_sz < 0 || workfactor < 1 || key_sz < 0) return SQLITE_ERROR;
+    return tacky_status("tacky_crypto_pbkdf2",
+                        tacky_crypto_pbkdf2(hash, pass, (size_t)pass_sz, salt, (size_t)salt_sz,
+                                            (uint32_t)workfactor, key, (size_t)key_sz));
 }
 
-static int libressl_get_key_sz(void *ctx) {
+/* mode is SQLCipher's CIPHER_ENCRYPT (1) or CIPHER_DECRYPT (0). Whole
+ * blocks in, as many bytes out. */
+static int tacky_cipher(void *ctx, int mode,
+                        const unsigned char *key, int key_sz,
+                        const unsigned char *iv,
+                        const unsigned char *in, int in_sz,
+                        unsigned char *out) {
     (void)ctx;
-    return EVP_CIPHER_key_length(LIBRESSL_CIPHER);
+    size_t out_len = 0;
+    if (key_sz < 0 || in_sz < 0) return SQLITE_ERROR;
+    return tacky_status(mode ? "tacky_crypto_aes_encrypt" : "tacky_crypto_aes_decrypt",
+                        (mode ? tacky_crypto_aes_encrypt : tacky_crypto_aes_decrypt)(
+                            TACKY_CRYPTO_AES_CBC_NOPAD, key, (size_t)key_sz, iv,
+                            in, (size_t)in_sz, out, (size_t)in_sz, &out_len));
 }
 
-static int libressl_get_iv_sz(void *ctx) {
+static const char *tacky_get_cipher(void *ctx) {
     (void)ctx;
-    return EVP_CIPHER_iv_length(LIBRESSL_CIPHER);
+    return "AES-256-CBC";
 }
 
-static int libressl_get_block_sz(void *ctx) {
+static int tacky_get_key_sz(void *ctx) {
     (void)ctx;
-    return EVP_CIPHER_block_size(LIBRESSL_CIPHER);
+    return 32;
 }
 
-static int libressl_get_hmac_sz(void *ctx, int algorithm) {
+static int tacky_get_iv_sz(void *ctx) {
     (void)ctx;
-    const EVP_MD *md = libressl_md(algorithm);
-    return md ? EVP_MD_size(md) : 0;
+    return 16;
 }
 
-static int libressl_ctx_init(void **ctx) {
-    return libressl_activate(*ctx);
-}
-
-static int libressl_ctx_free(void **ctx) {
+static int tacky_get_block_sz(void *ctx) {
     (void)ctx;
-    return libressl_deactivate(NULL);
+    return 16;
 }
 
-static int libressl_fips_status(void *ctx) {
+static int tacky_get_hmac_sz(void *ctx, int algorithm) {
+    (void)ctx;
+    return (int)tacky_crypto_hash_len(tacky_hash(algorithm));
+}
+
+/* Nothing to set up per codec, nothing to tear down. */
+static int tacky_ctx_init(void **ctx) {
+    (void)ctx;
+    return SQLITE_OK;
+}
+
+static int tacky_ctx_free(void **ctx) {
+    (void)ctx;
+    return SQLITE_OK;
+}
+
+static int tacky_fips_status(void *ctx) {
     (void)ctx;
     return 0;
 }
 
-int sqlcipher_libressl_setup(sqlcipher_provider *p) {
+int sqlcipher_tacky_setup(sqlcipher_provider *p) {
     p->init = NULL;
     p->shutdown = NULL;
-    p->get_provider_name = libressl_get_provider_name;
-    p->random = libressl_random;
-    p->hmac = libressl_hmac;
-    p->kdf = libressl_kdf;
-    p->cipher = libressl_cipher;
-    p->get_cipher = libressl_get_cipher;
-    p->get_key_sz = libressl_get_key_sz;
-    p->get_iv_sz = libressl_get_iv_sz;
-    p->get_block_sz = libressl_get_block_sz;
-    p->get_hmac_sz = libressl_get_hmac_sz;
-    p->ctx_init = libressl_ctx_init;
-    p->ctx_free = libressl_ctx_free;
-    p->add_random = libressl_add_random;
-    p->fips_status = libressl_fips_status;
-    p->get_provider_version = libressl_get_provider_version;
+    p->get_provider_name = tacky_get_provider_name;
+    p->random = tacky_random;
+    p->hmac = tacky_hmac;
+    p->kdf = tacky_kdf;
+    p->cipher = tacky_cipher;
+    p->get_cipher = tacky_get_cipher;
+    p->get_key_sz = tacky_get_key_sz;
+    p->get_iv_sz = tacky_get_iv_sz;
+    p->get_block_sz = tacky_get_block_sz;
+    p->get_hmac_sz = tacky_get_hmac_sz;
+    p->ctx_init = tacky_ctx_init;
+    p->ctx_free = tacky_ctx_free;
+    p->add_random = tacky_add_random;
+    p->fips_status = tacky_fips_status;
+    p->get_provider_version = tacky_get_provider_version;
     return SQLITE_OK;
 }

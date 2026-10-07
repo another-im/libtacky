@@ -1,5 +1,7 @@
-# Test of the tclcrypto extension under tclsh 9. Plain asserts, no tcltest.
-# Usage: tclsh9.0 test_tclcrypto.tcl /path/to/the/directory/of/tclcrypto.so
+# Test of the tclcrypto package (ext/tackycrypto, over tacky-crypto) under
+# tclsh 9. Plain asserts, no tcltest. The cases above "hmac" are the ones the
+# package had over LibreSSL, kept as they were: the commands did not change.
+# Usage: tclsh9.0 test_tackycrypto.tcl /path/to/the/directory/of/tackycrypto.so
 lappend auto_path [lindex $argv 0]
 package require tclcrypto
 
@@ -210,6 +212,74 @@ set rc [catch {tclcrypto::aead_seal $gKey [string range $gIv 0 10] "" x} msg]
 check "an 11-byte iv is an ARG error" {$rc == 1 && [lindex $::errorCode 3] eq "ARG"}
 set rc [catch {tclcrypto::aead_open $gKey $gIv ""} msg]
 check "aead_open wants four arguments" {$rc == 1 && [string match "wrong # args*" $msg]}
+
+# -- hmac: RFC 4231 (SHA-256, SHA-512) and RFC 2202 (SHA-1) -------------------
+set key1 [string repeat \x0b 20]
+set key6 [string repeat \xaa 131]
+set jefe "what do ya want for nothing?"
+set long "Test Using Larger Than Block-Size Key - Hash Key First"
+foreach {what algo key data hex} {
+    "RFC 2202 case 1"  sha-1   $key1 "Hi There" b617318655057264e28bc0b6fb378c8ef146be00
+    "RFC 2202 case 2"  sha-1   Jefe  $jefe      effcdf6ae5eb2fa2d27416d5f184df9c259a7c79
+    "RFC 4231 case 1"  sha-256 $key1 "Hi There" b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7
+    "RFC 4231 case 2"  sha-256 Jefe  $jefe      5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843
+    "RFC 4231 case 6"  sha-256 $key6 $long      60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54
+    "RFC 4231 case 2"  sha-512 Jefe  $jefe      164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea2505549758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737
+    "RFC 4231 case 6"  sha-512 $key6 $long      80b24263c7c1a3ebb71493c1dd7be8b49b46d1f41b4aeec1121b013783f8f3526b56d037e05f2598bd0fd2215d6a1e5295e64f73f63f0aec8b915a985d786598
+} {
+    set key [subst $key]; set data [subst $data]
+    check "hmac $algo, $what" {[binary encode hex [tclcrypto::hmac $algo $key $data]] eq $hex}
+}
+check "hmac sha3-256, NIST's keylen<blocklen example" \
+    {[binary encode hex [tclcrypto::hmac sha3-256 [binary format c* [lseq 32]] "Sample message for keylen<blocklen"]]
+     eq "4fe8e202c4f058e8dddc23d8c34e467343e23555e24fc2f025d598f558f67205"}
+check "hmac under an empty key and over nothing is defined (RFC 2104)" {[string length [tclcrypto::hmac sha-256 "" ""]] == 32}
+set rc [catch {tclcrypto::hmac md5 k d} msg]
+check "hmac with an unknown hash function is an ARG error" {$rc == 1 && [lindex $::errorCode 3] eq "ARG"}
+set rc [catch {tclcrypto::digest sha-1 abc} msg]
+check "sha-1 is hmac's and pbkdf2's, not digest's (no XEP-0300 file hash)" {$rc == 1 && [lindex $::errorCode 3] eq "ARG"}
+set rc [catch {tclcrypto::hmac sha-256 \u0100 d} msg]
+check "hmac takes bytes: a character above \\xff in the key is an error" {$rc == 1}
+set rc [catch {tclcrypto::hmac sha-256 k} msg]
+check "hmac wants three arguments" {$rc == 1 && [string match "wrong # args*" $msg]}
+
+# -- pbkdf2: RFC 6070 (SHA-1), and the same inputs' published SHA-256 and
+#    SHA-512 answers (tacky-crypto's hash.rs cites them) --------------------
+foreach {what algo pw salt rounds len hex} {
+    "RFC 6070 case 1" sha-1 password salt 1    20 0c60c80f961f0e71f3a9b524af6012062fe037a6
+    "RFC 6070 case 2" sha-1 password salt 2    20 ea6c014dc72d6f8ccd1ed92ace1d41f0d8de8957
+    "RFC 6070 case 3" sha-1 password salt 4096 20 4b007901b765489abead49d926f721d065a429c1
+    "RFC 6070 case 5" sha-1 passwordPASSWORDpassword saltSALTsaltSALTsaltSALTsaltSALTsalt 4096 25 3d2eec4fe41c849b80c8d83662c0e44a8b291a964cf2f07038
+    "1 round"         sha-256 password salt 1  32 120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b
+    "1 round"         sha-512 password salt 1  64 867f70cf1ade02cff3752599a3a53dc4af34c7a669815ae5d513554e1c8cf252c02d470a285a0501bad999bfe943c08f050235d7d68b1da55e63f73b60a57fce
+} {
+    check "pbkdf2 $algo, $what" {[binary encode hex [tclcrypto::pbkdf2 $algo $pw $salt $rounds $len]] eq $hex}
+}
+check "pbkdf2, RFC 6070 case 6: a NUL in the password and the salt" \
+    {[binary encode hex [tclcrypto::pbkdf2 sha-1 pass\x00word sa\x00lt 4096 16]] eq "56fa6aa75548099dcc37d7f03425e0c3"}
+foreach {what args} {
+    "zero rounds"           {sha-256 p s 0 32}
+    "2^32 rounds"           {sha-256 p s 4294967296 32}
+    "zero bytes out"        {sha-256 p s 1 0}
+    "65537 bytes out"       {sha-256 p s 1 65537}
+    "an unknown hash"       {md5 p s 1 16}
+} {
+    set rc [catch {tclcrypto::pbkdf2 {*}$args} msg]
+    check "pbkdf2 with $what is an ARG error" {$rc == 1 && [lindex $::errorCode 3] eq "ARG"}
+}
+set rc [catch {tclcrypto::pbkdf2 sha-256 p s many 32} msg]
+check "pbkdf2 rounds that are no integer are an error" {$rc == 1 && [string match "expected integer*" $msg]}
+set rc [catch {tclcrypto::pbkdf2 sha-256 p s 1} msg]
+check "pbkdf2 wants five arguments" {$rc == 1 && [string match "wrong # args*" $msg]}
+
+# -- equal --------------------------------------------------------------------
+check "equal bytes are equal" {[tclcrypto::equal [binary decode hex 00ff10] [binary decode hex 00ff10]] == 1}
+check "one byte apart is unequal" {[tclcrypto::equal [binary decode hex 00ff10] [binary decode hex 00ff11]] == 0}
+check "a prefix is unequal" {[tclcrypto::equal abc ab] == 0}
+check "two empty strings are equal" {[tclcrypto::equal "" ""] == 1}
+check "the answer is 1 or 0, not a boolean word" {[tclcrypto::equal a a] eq "1" && [tclcrypto::equal a b] eq "0"}
+set rc [catch {tclcrypto::equal a} msg]
+check "equal wants two arguments" {$rc == 1 && [string match "wrong # args*" $msg]}
 
 # -- random -------------------------------------------------------------------
 check "random 32 is 32 bytes" {[string length [tclcrypto::random 32]] == 32}

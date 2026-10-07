@@ -1,4 +1,4 @@
-# The sqlite3 package (ext/sqlite3: SQLCipher over LibreSSL) under the
+# The sqlite3 package (ext/sqlite3: SQLCipher over tacky-crypto) under the
 # machine's tclsh. Plain asserts, the shape of the other extension suites.
 # Usage: tclsh9.0 test_sqlite3.tcl /path/to/_build/ext/sqlite3 ?/path/to/sqlcipher-src?
 # The SQLCipher tree (deps.mk passes SQLCIPHER_SRC) holds the reference
@@ -54,8 +54,8 @@ db close
 fresh $db1
 sqlite3 db $db1
 db eval "PRAGMA key = \"$key1\""
-check "the provider is ours" {[db eval {PRAGMA cipher_provider}] eq "libressl"}
-check "the provider reports LibreSSL's version" {[string match {LibreSSL *} [lindex [db eval {PRAGMA cipher_provider_version}] 0]]}
+check "the provider is ours" {[db eval {PRAGMA cipher_provider}] eq "tacky-crypto"}
+check "the provider reports tacky-crypto's version" {[string match {tacky-crypto *} [lindex [db eval {PRAGMA cipher_provider_version}] 0]]}
 check "journal_mode=WAL takes on a keyed file" {[db eval {PRAGMA journal_mode=WAL}] eq "wal"}
 db eval {PRAGMA foreign_keys = ON; PRAGMA synchronous = FULL}
 db eval {CREATE TABLE t(id INTEGER PRIMARY KEY, body TEXT)}
@@ -202,6 +202,42 @@ db close
 sqlite3 db $f
 db eval "PRAGMA key = \"$key1\""
 check "the raw key alone reads back too (the salt comes from the file)" {[db eval {SELECT a FROM s}] == 42}
+db close
+
+# ---- files the LibreSSL provider wrote ------------------------------------
+# tests/fixtures/*.db were written once by sqlcipher_libressl.c, the provider
+# before this one (develop at e42b238d, LibreSSL 4.3.2), forty rows each:
+# passphrase.db under SQLCipher 4's defaults (PBKDF2-HMAC-SHA512 of 256,000
+# rounds, HMAC-SHA512, 4096-byte pages), rawkey-sha256.db under a raw key
+# with HMAC-SHA256 and 1024-byte pages. Every store written before the move
+# has to open the same way.
+proc fixture {name} {
+    set f [file join $::dir $name]
+    file copy -force [file join [file dirname [info script]] fixtures $name] $f
+    return $f
+}
+proc rows {db} { $db eval {SELECT count(*), sum(length(b)), max(body) FROM t} }
+sqlite3 db [fixture passphrase.db]
+db eval {PRAGMA key = 'written by libressl'}
+check "LibreSSL's passphrase file opens: 40 rows, as written" {[rows db] eq {40 5740 {row 9}}}
+check "... every page's HMAC-SHA512 verifies" {[db eval {PRAGMA cipher_integrity_check}] eq ""}
+check "... and SQLite's own check passes" {[db eval {PRAGMA integrity_check}] eq "ok"}
+db eval {INSERT INTO t(body, b) VALUES('row 41', zeroblob(1))}
+db close
+sqlite3 db [file join $dir passphrase.db]
+db eval {PRAGMA key = 'written by libressl'}
+check "... and takes a write that reads back" {[rows db] eq {41 5741 {row 9}}}
+db close
+sqlite3 db [fixture passphrase.db]
+db eval {PRAGMA key = 'written by tacky'}
+check "... and refuses another passphrase" \
+    {[catch {db eval {SELECT count(*) FROM t}} e] && [string match {*file is not a database*} $e]}
+db close
+sqlite3 db [fixture rawkey-sha256.db]
+db eval "PRAGMA key = \"x'[string repeat 5c 32]'\"; PRAGMA cipher_page_size = 1024;
+         PRAGMA cipher_hmac_algorithm = HMAC_SHA256; PRAGMA cipher_kdf_algorithm = PBKDF2_HMAC_SHA256"
+check "LibreSSL's raw-key file opens under HMAC-SHA256: 40 rows" {[rows db] eq {40 5740 {row 9}}}
+check "... every page's HMAC-SHA256 verifies" {[db eval {PRAGMA cipher_integrity_check}] eq ""}
 db close
 
 # ---- known answers: SQLCipher's reference databases -----------------------

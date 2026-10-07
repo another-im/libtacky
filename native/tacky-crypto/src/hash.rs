@@ -1,8 +1,10 @@
 //! Digests and what is built on them: HMAC, HKDF and PBKDF2.
 //!
-//! Three hashes are enough for the whole tree: SHA-1 only because SQLCipher's
+//! Five hashes are enough for the whole tree: SHA-1 only because SQLCipher's
 //! provider table offers it, SHA-256 for HMAC, HKDF and PBKDF2 everywhere
-//! else, SHA-512 for libomemo-c's fingerprints and SQLCipher's default KDF.
+//! else, SHA-512 for libomemo-c's fingerprints and SQLCipher's default KDF,
+//! and SHA3-256 and SHA3-512 because XEP-0300 names them for the files Tacky
+//! hashes (tclcrypto's `digest`).
 
 use std::fmt;
 
@@ -10,6 +12,7 @@ use hmac::Mac;
 use sha1::Sha1;
 use sha2::digest::{FixedOutput, Update};
 use sha2::{Sha256, Sha512};
+use sha3::{Sha3_256, Sha3_512};
 
 use crate::Error;
 
@@ -22,6 +25,10 @@ pub enum Hash {
     Sha256,
     /// SHA-512, 64 bytes.
     Sha512,
+    /// SHA3-256 (FIPS 202), 32 bytes.
+    Sha3_256,
+    /// SHA3-512 (FIPS 202), 64 bytes.
+    Sha3_512,
 }
 
 impl Hash {
@@ -29,8 +36,8 @@ impl Hash {
     pub fn output_len(self) -> usize {
         match self {
             Hash::Sha1 => 20,
-            Hash::Sha256 => 32,
-            Hash::Sha512 => 64,
+            Hash::Sha256 | Hash::Sha3_256 => 32,
+            Hash::Sha512 | Hash::Sha3_512 => 64,
         }
     }
 }
@@ -57,7 +64,7 @@ impl<T: Update + FixedOutput + Send> Streaming for T {
 }
 
 /// A digest or an HMAC under way, the choice of hash made once, when the
-/// state is built, so feeding and finishing are the same code for all six.
+/// state is built, so feeding and finishing are the same code for all ten.
 struct Running {
     hash: Hash,
     state: Box<dyn Streaming>,
@@ -100,6 +107,8 @@ impl Digest {
             Hash::Sha1 => Box::new(Sha1::default()),
             Hash::Sha256 => Box::new(Sha256::default()),
             Hash::Sha512 => Box::new(Sha512::default()),
+            Hash::Sha3_256 => Box::new(Sha3_256::default()),
+            Hash::Sha3_512 => Box::new(Sha3_512::default()),
         };
         Digest(Running { hash, state })
     }
@@ -138,6 +147,8 @@ impl Hmac {
             Hash::Sha1 => Box::new(hmac::Hmac::<Sha1>::new_from_slice(key).expect(ANY_KEY)),
             Hash::Sha256 => Box::new(hmac::Hmac::<Sha256>::new_from_slice(key).expect(ANY_KEY)),
             Hash::Sha512 => Box::new(hmac::Hmac::<Sha512>::new_from_slice(key).expect(ANY_KEY)),
+            Hash::Sha3_256 => Box::new(hmac::Hmac::<Sha3_256>::new_from_slice(key).expect(ANY_KEY)),
+            Hash::Sha3_512 => Box::new(hmac::Hmac::<Sha3_512>::new_from_slice(key).expect(ANY_KEY)),
         };
         Hmac(Running { hash, state })
     }
@@ -179,6 +190,8 @@ pub fn pbkdf2(hash: Hash, password: &[u8], salt: &[u8], rounds: u32, out: &mut [
         Hash::Sha1 => pbkdf2::pbkdf2_hmac::<Sha1>(password, salt, rounds, out),
         Hash::Sha256 => pbkdf2::pbkdf2_hmac::<Sha256>(password, salt, rounds, out),
         Hash::Sha512 => pbkdf2::pbkdf2_hmac::<Sha512>(password, salt, rounds, out),
+        Hash::Sha3_256 => pbkdf2::pbkdf2_hmac::<Sha3_256>(password, salt, rounds, out),
+        Hash::Sha3_512 => pbkdf2::pbkdf2_hmac::<Sha3_512>(password, salt, rounds, out),
     }
     Ok(())
 }
@@ -191,7 +204,7 @@ mod tests {
         (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
     }
 
-    const ALL: [Hash; 3] = [Hash::Sha1, Hash::Sha256, Hash::Sha512];
+    const ALL: [Hash; 5] = [Hash::Sha1, Hash::Sha256, Hash::Sha512, Hash::Sha3_256, Hash::Sha3_512];
 
     // "abc": the one-block examples of FIPS 180-2 appendices A.1, B.1 and C.1
     // (NIST's examples for FIPS 180-4), RFC 6234 §8.4 TEST1.
@@ -199,6 +212,15 @@ mod tests {
     const SHA256_ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
     const SHA512_ABC: &str = "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a\
                               2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f";
+    // "abc" and the empty message for SHA-3: NIST's FIPS 202 examples
+    // (SHA3-256_Msg0, SHA3-512_Msg0 and the "abc" ones in the CSRC example
+    // values), cross-checked against Python's hashlib.
+    const SHA3_256_ABC: &str = "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532";
+    const SHA3_512_ABC: &str = "b751850b1a57168a5693cd924b6b096e08f621827444f70d884f5d0240d2712e\
+                                10e116e9192af3c91a7ec57647e3934057340b4cf408d5a56592f8274eec53f0";
+    const SHA3_256_EMPTY: &str = "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a";
+    const SHA3_512_EMPTY: &str = "a69f73cca23a9ac5c8b567dc185a756e97c982164fe25859e0d1dcc1475c80a6\
+                                  15b2123af1f5f94c11e3e9402c3ac558f500199d95b6d3e301758586281dcd26";
     // The empty message: NIST CAVP SHAVS, byte-oriented ShortMsg, Len = 0.
     const SHA1_EMPTY: &str = "da39a3ee5e6b4b0d3255bfef95601890afd80709";
     const SHA256_EMPTY: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
@@ -209,10 +231,14 @@ mod tests {
     const SHA256_MILLION_A: &str = "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0";
     const SHA512_MILLION_A: &str = "e718483d0ce769644e2e42c7bc15b4638e1f98b13b2044285632a803afa973eb\
                                     de0ff244877ea60a4cb0432ce577c31beb009c5c2c49aa2e4eadb217ad8cc09b";
+    // FIPS 202 publishes no million-"a" vector; these are Python's hashlib's.
+    const SHA3_256_MILLION_A: &str = "5c8875ae474a3634ba4fd55ec85bffd661f32aca75c6d699d0cdcb6c115891c1";
+    const SHA3_512_MILLION_A: &str = "3c3a876da14034ab60627c077bb98f7e120a2a5370212dffb3385a18d4f38859\
+                                      ed311d0a9d5141ce9cc5c66ee689b266a8aa18ace8282a0e0db596c90b0a7b87";
 
     #[test]
     fn output_len_is_the_digest_size() {
-        assert_eq!(ALL.map(Hash::output_len), [20, 32, 64]);
+        assert_eq!(ALL.map(Hash::output_len), [20, 32, 64, 32, 64]);
         for hash in ALL {
             assert_eq!(digest(hash, b"").len(), hash.output_len());
         }
@@ -224,6 +250,8 @@ mod tests {
             (Hash::Sha1, SHA1_ABC, SHA1_EMPTY),
             (Hash::Sha256, SHA256_ABC, SHA256_EMPTY),
             (Hash::Sha512, SHA512_ABC, SHA512_EMPTY),
+            (Hash::Sha3_256, SHA3_256_ABC, SHA3_256_EMPTY),
+            (Hash::Sha3_512, SHA3_512_ABC, SHA3_512_EMPTY),
         ];
         for (hash, abc, empty) in cases {
             assert_eq!(digest(hash, b"abc"), hex(abc), "{hash:?}");
@@ -232,7 +260,8 @@ mod tests {
     }
 
     /// 997 is prime, so the pieces end at every offset within the 64- and
-    /// 128-byte blocks in turn: where the input is cut must not matter.
+    /// 128-byte blocks (and SHA-3's 136- and 72-byte rates) in turn: where
+    /// the input is cut must not matter.
     #[test]
     fn digest_in_pieces() {
         let message = vec![b'a'; 1_000_000];
@@ -240,6 +269,8 @@ mod tests {
             (Hash::Sha1, SHA1_MILLION_A),
             (Hash::Sha256, SHA256_MILLION_A),
             (Hash::Sha512, SHA512_MILLION_A),
+            (Hash::Sha3_256, SHA3_256_MILLION_A),
+            (Hash::Sha3_512, SHA3_512_MILLION_A),
         ];
         for (hash, expected) in cases {
             let mut digest = Digest::new(hash);
@@ -266,12 +297,19 @@ mod tests {
                                  9758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737";
     const HMAC_SHA512_6: &str = "80b24263c7c1a3ebb71493c1dd7be8b49b46d1f41b4aeec1121b013783f8f352\
                                  6b56d037e05f2598bd0fd2215d6a1e5295e64f73f63f0aec8b915a985d786598";
+    // NIST's HMAC-SHA3 examples (CSRC example values, "keylen<blocklen": the
+    // key 00 01 .. of the digest's size), cross-checked against Python's hmac.
+    const SAMPLE: &[u8] = b"Sample message for keylen<blocklen";
+    const HMAC_SHA3_256_SAMPLE: &str = "4fe8e202c4f058e8dddc23d8c34e467343e23555e24fc2f025d598f558f67205";
+    const HMAC_SHA3_512_SAMPLE: &str = "4efd629d6c71bf86162658f29943b1c308ce27cdfa6db0d9c3ce81763f9cbce5\
+                                        f7ebe9868031db1a8f8eb7b6b95e5c5e3f657a8996c86a2f6527e307f0213196";
 
     #[test]
     fn hmac_known_answers() {
         let key_1 = [0x0b; 20];
         let key_6 = [0xaa; 131];
-        let cases: [(Hash, &[u8], &[u8], &str); 8] = [
+        let counting: Vec<u8> = (0..64).collect();
+        let cases: [(Hash, &[u8], &[u8], &str); 10] = [
             (Hash::Sha1, &key_1, HI_THERE, HMAC_SHA1_1),
             (Hash::Sha1, b"Jefe", JEFE, HMAC_SHA1_2),
             (Hash::Sha256, &key_1, HI_THERE, HMAC_SHA256_1),
@@ -280,6 +318,8 @@ mod tests {
             (Hash::Sha512, &key_1, HI_THERE, HMAC_SHA512_1),
             (Hash::Sha512, b"Jefe", JEFE, HMAC_SHA512_2),
             (Hash::Sha512, &key_6, LONG_KEY, HMAC_SHA512_6),
+            (Hash::Sha3_256, &counting[..32], SAMPLE, HMAC_SHA3_256_SAMPLE),
+            (Hash::Sha3_512, &counting, SAMPLE, HMAC_SHA3_512_SAMPLE),
         ];
         for (hash, key, data, expected) in cases {
             assert_eq!(hmac(hash, key, data), hex(expected), "{hash:?} {key:02x?}");
@@ -349,10 +389,14 @@ mod tests {
                                    c02d470a285a0501bad999bfe943c08f050235d7d68b1da55e63f73b60a57fce";
     const PBKDF2_SHA512_4096: &str = "d197b1b33db0143e018b12f3d1d1479e6cdebdcc97c5c0f87f6902e072f457b5\
                                       143f30602641b3d55cd335988cb36b84376060ecd532e039b742a239434af2d5";
+    // No published vector for SHA-3; Python's hashlib.pbkdf2_hmac is the referee.
+    const PBKDF2_SHA3_256_1: &str = "94613f3ee2ea730e0b06754f3fc816d4f87c9be9cbd8556b5d59b52330e333a8";
+    const PBKDF2_SHA3_512_1: &str = "f7a2684630ec0f81f23abbf606278deeaad1a35053db3c066903d9114ed3fd6e\
+                                     44c23dd5bddbe4e81626880cef267ef7dcf13b183194a5530f154ec57f646e2d";
 
     #[test]
     fn pbkdf2_known_answers() {
-        let cases: [(Hash, &[u8], u32, &str); 7] = [
+        let cases: [(Hash, &[u8], u32, &str); 9] = [
             (Hash::Sha1, b"password", 1, PBKDF2_SHA1_1),
             (Hash::Sha1, b"password", 4096, PBKDF2_SHA1_4096),
             (Hash::Sha256, b"password", 1, PBKDF2_SHA256_1),
@@ -360,6 +404,8 @@ mod tests {
             (Hash::Sha256, b"passwd", 1, PBKDF2_SHA256_RFC7914),
             (Hash::Sha512, b"password", 1, PBKDF2_SHA512_1),
             (Hash::Sha512, b"password", 4096, PBKDF2_SHA512_4096),
+            (Hash::Sha3_256, b"password", 1, PBKDF2_SHA3_256_1),
+            (Hash::Sha3_512, b"password", 1, PBKDF2_SHA3_512_1),
         ];
         for (hash, password, rounds, expected) in cases {
             let mut out = vec![0; expected.len() / 2];

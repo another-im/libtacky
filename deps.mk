@@ -1,8 +1,9 @@
 # another-tacky/deps.mk -- the floor under libtacky.a, buildable from this clone.
 #
 # Everything the archive merges that is not a Tcl script: the crypto library
-# (LibreSSL, from a pinned tarball), the sqlite3 Tcl package (SQLCipher, from
-# a pinned tarball, over LibreSSL), libomemo-c and tacky-omemo, the Rust
+# (LibreSSL, from a pinned tarball), tacky-crypto (the Rust crate that is
+# replacing it), the sqlite3 Tcl package (SQLCipher, from a pinned tarball,
+# over tacky-crypto), libomemo-c and tacky-omemo, the Rust
 # FFI archive (the keyring and session crates), the one native media backend
 # MEDIA_BACKEND names (webrtc: platforms/webrtc.mk's library; another-rtc: the
 # another-rtc repository's three Tcl extensions), and the shared Tcl 9
@@ -25,11 +26,14 @@
 # build.mk has had since the beginning, so its callers (docker/in-image-*.sh,
 # the clients' Flatpak manifests, DEPLOY.md) are unchanged.
 #
-# One crypto library for the whole tree: LibreSSL, built here for every build
-# alike, since no distribution we build on packages it. tacky-omemo uses it
-# directly, another-rtc's libdatachannel is built against it for DTLS-SRTP
-# (ANOTHER_RTC_MAKE hands it the prefix), the sqlite3
-# package's SQLCipher runs on it (ext/sqlite3/sqlcipher_libressl.c), and the
+# Two crypto libraries while the one replaces the other (the user's plan of
+# 2026-10-07: LibreSSL leaves the tree). tacky-crypto (native/tacky-crypto,
+# Rust over the RustCrypto crates, a C ABI) is what the tclcrypto package
+# (ext/tackycrypto) and the sqlite3 package's SQLCipher
+# (ext/sqlite3/sqlcipher_tacky.c) run on since then. LibreSSL, built here for
+# every build alike since no distribution we build on packages it, is left to
+# tacky-omemo, which uses it directly, and to another-rtc's libdatachannel,
+# built against it for DTLS-SRTP (ANOTHER_RTC_MAKE hands it the prefix). The
 # XMPP stream's TLS is rustls inside
 # tacky-xmpp. OpenSSL left on 2026-09-19 (ROBOTS.md 10.41), and
 # the builtin transfer backend's client (lib/tackyhttp, Tcl) runs its https
@@ -162,6 +166,12 @@ TACKY_KEYRING_DIR := $(TACKY_DIR)/native/tacky-keyring
 TACKY_XMPP_DIR    := $(TACKY_DIR)/native/tacky-xmpp
 TACKY_CORE_DIR    := $(TACKY_DIR)/native/tacky-core
 FFI_DIR           := $(TACKY_CORE_DIR)
+# tacky-crypto is a workspace of its own (its Cargo.toml says why), so its
+# cargo calls name its manifest; it builds into the same CARGO_TARGET_DIR,
+# always in release whatever CARGO_PROFILE says: SQLCipher runs 256,000
+# rounds of PBKDF2 on every passphrase open, a second in a debug build.
+TACKY_CRYPTO_DIR  := $(TACKY_DIR)/native/tacky-crypto
+TACKY_CRYPTO_WS   := --manifest-path $(TACKY_CRYPTO_DIR)/Cargo.toml $(CARGO_LOCKED)
 OMEMO_DIR     := $(TACKY_DIR)/native/tacky-omemo
 LIBOMEMO_DIR  := $(OMEMO_DIR)/third_party/libomemo-c
 # Tcl extensions of our own (ROBOTS.md §7.1; ARCHITECTURE.md §9 for where
@@ -169,19 +179,18 @@ LIBOMEMO_DIR  := $(OMEMO_DIR)/third_party/libomemo-c
 #   ext/<name>        the bindings of this repository's own components --
 #                     tackycore, tackykeyring, tackyxml, tackytls -- over the
 #                     FFI, on the shared header layer in ext/common;
+#   ext/tackycrypto   the `tclcrypto` package over tacky-crypto;
 #   ext/sqlite3       the `sqlite3` Tcl package itself: SQLCipher's
 #                     amalgamation and tclsqlite.c from the pinned tarball,
-#                     with our LibreSSL provider (LOCALSTORE.md §2);
+#                     with our tacky-crypto provider (LOCALSTORE.md §2);
 #   native/tacky-omemo/tcl   tackyomemo, the binding beside the C library it binds;
-#   ext/tclcrypto/ ext/tclemnotify/
-#                     general-purpose extensions, each a directory with its own
-#                     Makefile and suite that needs nothing of Tacky's (future
-#                     repositories of their own); built here through those
-#                     Makefiles.
+#   ext/tclemnotify/  a general-purpose extension, a directory with its own
+#                     Makefile and suite that needs nothing of Tacky's (a
+#                     future repository of its own); built here through that
+#                     Makefile.
 EXT_SRC         := $(TACKY_DIR)/ext
 EXT_COMMON      := $(EXT_SRC)/common
 TACKYOMEMO_TCL  := $(TACKY_DIR)/native/tacky-omemo/tcl
-TCLCRYPTO_DIR   := $(TACKY_DIR)/ext/tclcrypto
 TCLEMNOTIFY_DIR := $(TACKY_DIR)/ext/tclemnotify
 EXT_DIR         := $(TACKY_DIR)/_build/ext
 # The C ABI header, generated from the Rust by `headers` and checked in.
@@ -206,9 +215,10 @@ RUST_TARGET   := $(CARGO_TARGET_DIR)/$(CARGO_PROFILE)
 CARGO_FLAGS   := $(if $(filter release,$(CARGO_PROFILE)),--release,)
 TCLEXT_CFLAGS := -std=c11 -O2 -fPIC -fvisibility=hidden -DUSE_TCL_STUBS \
                  -I$(TCL9_INCLUDE) -I$(EXT_COMMON) -Wall -Wextra -Werror
-# The optimisation the standalone extensions' Makefiles are handed (their
-# OPT); coverage-c replaces it.
-TCLEXT_OPT    ?= -O2
+# tacky-crypto's static library and what a link of it needs beside libc (its
+# `--print native-static-libs`, less what every link has).
+TACKY_CRYPTO_A    := $(CARGO_TARGET_DIR)/release/libtacky_crypto.a
+TACKY_CRYPTO_LIBS := $(TACKY_CRYPTO_A) -lpthread -ldl -lm
 
 # Every build tree below is overridable, and that is what lets a containerised
 # build run over this same checkout without meeting a host-native build in it:
@@ -273,7 +283,7 @@ endif
 # It is the whole SQLite tree as SQLCipher forks it, so src/tclsqlite.c is in
 # it and `make sqlite3.c` (a tclsh generates it: TCLSH9) produces the
 # amalgamation with the codec. 4.14.0 is the release
-# ext/sqlite3/sqlcipher_libressl.c was read against -- its provider table is
+# ext/sqlite3/sqlcipher_tacky.c was read against -- its provider table is
 # that release's crypto.h -- and the amalgamation rule refuses another. The
 # variables are named up here for the same reason LibreSSL's are: the
 # Makefile's static rules list the amalgamation as a prerequisite.
@@ -286,11 +296,11 @@ SQLCIPHER_TAR    := $(SQLCIPHER_BUILD)/sqlcipher-$(SQLCIPHER_VER).tar.gz
 SQLCIPHER_SRC    := $(SQLCIPHER_BUILD)/sqlcipher-$(SQLCIPHER_VER)
 SQLCIPHER_AMALG  := $(SQLCIPHER_SRC)/sqlite3.c
 SQLCIPHER_TCLSRC := $(SQLCIPHER_SRC)/src/tclsqlite.c
-SQLITE3_PROVIDER := $(EXT_SRC)/sqlite3/sqlcipher_libressl.c
+SQLITE3_PROVIDER := $(EXT_SRC)/sqlite3/sqlcipher_tacky.c
 # What the amalgamation, tclsqlite.c and the provider are compiled with, in
 # every build of the package (the shared object here, the static archives in
 # the Makefile, native and cross); the wasm worker compiles the same two
-# files without the codec, the provider and LibreSSL (LOCALSTORE.md §2).
+# files without the codec and the provider (LOCALSTORE.md §2).
 #   SQLITE_HAS_CODEC, TEMP_STORE=2, THREADSAFE=1, EXTRA_INIT/EXTRA_SHUTDOWN:
 #     what SQLCipher 4.14 #errors without.
 #   SQLCIPHER_CRYPTO_CUSTOM: our provider fills the table (no OpenSSL 3 EVP_MAC).
@@ -306,14 +316,14 @@ SQLITE3_PROVIDER := $(EXT_SRC)/sqlite3/sqlcipher_libressl.c
 SQLCIPHER_CFLAGS := -DSQLITE_HAS_CODEC -DSQLITE_TEMP_STORE=2 -DSQLITE_THREADSAFE=1 -DSQLITE_DQS=0 \
                     -DSQLITE_ENABLE_FTS5 \
                     -DSQLITE_EXTRA_INIT=sqlcipher_extra_init -DSQLITE_EXTRA_SHUTDOWN=sqlcipher_extra_shutdown \
-                    -DSQLCIPHER_CRYPTO_CUSTOM=sqlcipher_libressl_setup \
+                    -DSQLCIPHER_CRYPTO_CUSTOM=sqlcipher_tacky_setup \
                     -DSQLITE_OMIT_CODEC_FROM_TCL -DSQLCIPHER_OMIT_DEFAULT_LOGGING -DHAVE_STDINT_H=1
 
 .PHONY: rust omemo libomemo \
-        sqlite3 tackykeyring tackyxml tackytls tls-test-server tackycore tclcrypto tackyomemo libressl sqlcipher-sources libtacky \
+        tacky-crypto sqlite3 tackykeyring tackyxml tackytls tls-test-server tackycore tackycrypto tackyomemo libressl sqlcipher-sources libtacky \
         floor floor-test floor-clean floor-distclean \
         test-rust test-rust-full test-omemo test-media test-media-webrtc test-sqlite3 test-tackykeyring test-tackyxml test-tackytls test-tackycore \
-        test-tclcrypto test-libressl test-tackyomemo test-tclemnotify test-tclemnotify-native \
+        test-tackycrypto test-libressl test-tackyomemo test-tclemnotify test-tclemnotify-native \
         test-tacky test-tacky-prosody test-tacky-ejabberd test-integration test-tackyd-json test-lib \
         headers check-headers doc check-api gen-api
 
@@ -321,13 +331,21 @@ SQLCIPHER_CFLAGS := -DSQLITE_HAS_CODEC -DSQLITE_TEMP_STORE=2 -DSQLITE_THREADSAFE
 ##   the crates, tacky-omemo, the media backend MEDIA_BACKEND names, the
 ##   shared extensions in _build/ext/, and the load check. What build.mk's `all` and this
 ##   repository's `make` build before the archive itself.
-floor: rust omemo media sqlite3 tackykeyring tackyxml tackytls tackycore tclcrypto tackyomemo another-tacky
+floor: rust tacky-crypto omemo media sqlite3 tackykeyring tackyxml tackytls tackycore tackycrypto tackyomemo another-tacky
 
 ## rust: the keyring, session and core crates
 ##   Pure Rust and rustls: nothing here reads the LibreSSL prefix since the
 ##   storage crate went (2026-09-29).
 rust:
 	$(CARGO) build $(CARGO_WS) --workspace
+
+## tacky-crypto: the crypto crate's static library, release -> $(TACKY_CRYPTO_A)
+##   What the tclcrypto package and SQLCipher's provider link (and, once
+##   tacky-omemo moves, everything that takes LibreSSL's libcrypto today).
+tacky-crypto: $(TACKY_CRYPTO_A)
+
+$(TACKY_CRYPTO_A): $(wildcard $(TACKY_CRYPTO_DIR)/src/*.rs) $(TACKY_CRYPTO_DIR)/Cargo.toml $(TACKY_CRYPTO_DIR)/Cargo.lock
+	$(CARGO) build $(TACKY_CRYPTO_WS) --release --lib
 
 ## libomemo: the ratchet backend, vendored
 libomemo: $(LIBOMEMO_BUILD)/src/libomemo-c.a
@@ -463,13 +481,14 @@ define fetch
 	mv $@.part $@
 endef
 
-## sqlite3: the `sqlite3` Tcl package, SQLCipher over LibreSSL -> _build/ext/sqlite3/
+## sqlite3: the `sqlite3` Tcl package, SQLCipher over tacky-crypto -> _build/ext/sqlite3/
 ##   Tcl owns SQLite (the user's ruling, 2026-09-29; LOCALSTORE.md §2): the
 ##   SQLCipher amalgamation and its tclsqlite.c from the pinned tarball,
 ##   compiled with SQLCIPHER_CFLAGS and our provider
-##   ext/sqlite3/sqlcipher_libressl.c against the LibreSSL prefix, into one
-##   shared object that depends on nothing but the Tcl stubs (libcrypto.a is
-##   linked in and its symbols hidden). The package version is the
+##   ext/sqlite3/sqlcipher_tacky.c against tacky_crypto.h, into one
+##   shared object that depends on nothing but the Tcl stubs and the C
+##   runtime (libtacky_crypto.a is linked in and its symbols hidden; Rust's
+##   unwinder brings libgcc_s). The package version is the
 ##   amalgamation's SQLITE_VERSION, as tclsqlite.c provides it. Tcl's own
 ##   tarball ships a plain pkgs/sqlite3 (no codec); the interpreter build
 ##   leaves it out, and this is the only `sqlite3` package anywhere.
@@ -488,7 +507,7 @@ $(SQLCIPHER_TAR):
 # generation, and the tempstore and fts5 switches only shape the Makefile it
 # writes (which nothing here uses beyond `sqlite3.c`); the flags that matter
 # are SQLCIPHER_CFLAGS at compile time. The version check is the provider's
-# pin: a bump of SQLCIPHER_VER is a re-read of sqlcipher_libressl.c against
+# pin: a bump of SQLCIPHER_VER is a re-read of sqlcipher_tacky.c against
 # the new crypto.h, not a silent layout mismatch.
 # SQLCIPHER_TCLSH is the tclsh that runs the code generation: the machine's
 # Tcl 9 here; the Makefile hands it the one tcl.mk builds when the machine has
@@ -502,7 +521,7 @@ $(SQLCIPHER_AMALG): $(SQLCIPHER_TAR)
 	    --with-tempstore=yes --fts5 > configure.log
 	$(MAKE) -C $(SQLCIPHER_SRC) sqlite3.c > $(SQLCIPHER_SRC)/amalgamation.log
 	@grep -q '^#define CIPHER_VERSION_NUMBER $(SQLCIPHER_VER)$$' $@ || { \
-	    echo "sqlcipher: $@ is not SQLCipher $(SQLCIPHER_VER); ext/sqlite3/sqlcipher_libressl.c is written against that release's crypto.h"; \
+	    echo "sqlcipher: $@ is not SQLCipher $(SQLCIPHER_VER); ext/sqlite3/sqlcipher_tacky.c is written against that release's crypto.h"; \
 	    rm -f $@; exit 1; }
 
 SQLITE3_TCL9_OBJ := $(SQLCIPHER_BUILD)/tcl9
@@ -512,17 +531,17 @@ SQLITE3_TCL9_OBJ := $(SQLCIPHER_BUILD)/tcl9
 # declared with Tcl's EXTERN (plain `extern` for a stubs build) and has to
 # stay exported; the amalgamation and the provider are hidden, and the
 # linker hides everything from the archives (--exclude-libs), so the .so
-# exports the package's entry points and nothing of libcrypto.
+# exports the package's entry points and nothing of tacky-crypto.
 SQLITE3_CFLAGS := -std=c11 -O2 -fPIC -DUSE_TCL_STUBS -I$(TCL9_INCLUDE) -I$(SQLCIPHER_SRC) \
-                  -I$(LIBRESSL_PREFIX)/include $(SQLCIPHER_CFLAGS)
+                  -I$(TACKY_CRYPTO_DIR)/include $(SQLCIPHER_CFLAGS)
 
-$(EXT_DIR)/sqlite3/sqlite3.so: $(SQLCIPHER_AMALG) $(SQLITE3_PROVIDER) $(LIBRESSL_LIB)
+$(EXT_DIR)/sqlite3/sqlite3.so: $(SQLCIPHER_AMALG) $(SQLITE3_PROVIDER) $(TACKY_CRYPTO_DIR)/include/tacky_crypto.h $(TACKY_CRYPTO_A)
 	mkdir -p $(EXT_DIR)/sqlite3 $(SQLITE3_TCL9_OBJ)
 	$(CC) $(SQLITE3_CFLAGS) -fvisibility=hidden -c -o $(SQLITE3_TCL9_OBJ)/sqlite3.o $(SQLCIPHER_AMALG)
 	$(CC) $(SQLITE3_CFLAGS) -c -o $(SQLITE3_TCL9_OBJ)/tclsqlite.o $(SQLCIPHER_TCLSRC)
-	$(CC) $(SQLITE3_CFLAGS) -fvisibility=hidden -Wall -Wextra -Werror -c -o $(SQLITE3_TCL9_OBJ)/sqlcipher_libressl.o $(SQLITE3_PROVIDER)
-	$(CC) -shared -o $@ $(SQLITE3_TCL9_OBJ)/sqlite3.o $(SQLITE3_TCL9_OBJ)/tclsqlite.o $(SQLITE3_TCL9_OBJ)/sqlcipher_libressl.o \
-	    $(LIBRESSL_PREFIX)/lib/libcrypto.a $(TCL9_STUB) -lpthread -lm -ldl -Wl,--exclude-libs,ALL
+	$(CC) $(SQLITE3_CFLAGS) -fvisibility=hidden -Wall -Wextra -Werror -c -o $(SQLITE3_TCL9_OBJ)/sqlcipher_tacky.o $(SQLITE3_PROVIDER)
+	$(CC) -shared -o $@ $(SQLITE3_TCL9_OBJ)/sqlite3.o $(SQLITE3_TCL9_OBJ)/tclsqlite.o $(SQLITE3_TCL9_OBJ)/sqlcipher_tacky.o \
+	    $(TACKY_CRYPTO_LIBS) $(TCL9_STUB) -Wl,--exclude-libs,ALL
 	printf 'package ifneeded sqlite3 %s [list load [file join $$dir sqlite3[info sharedlibextension]] Sqlite3]\n' \
 	    "$$(sed -n 's/^#define SQLITE_VERSION *"\([^"]*\)".*/\1/p' $(SQLCIPHER_AMALG))" \
 	    > $(EXT_DIR)/sqlite3/pkgIndex.tcl
@@ -624,24 +643,33 @@ $(EXT_DIR)/tackycore/tackycore.so: $(EXT_SRC)/tackycore/tackycore.c $(EXT_SRC)/t
 	printf 'package ifneeded tackycore 0.1 [list load [file join $$dir tackycore[info sharedlibextension]] Tackycore]\n' \
 	    > $(EXT_DIR)/tackycore/pkgIndex.tcl
 
-## tclcrypto: the `tclcrypto` Tcl 9 extension -> _build/ext/tclcrypto/
-##   ext/tclcrypto/ (standalone, its own Makefile): the push envelope's
-##   X25519/HKDF-SHA256/AES-256-GCM and XEP-0158's hashcash, C over
-##   LibreSSL's libcrypto, bytes in and bytes out, linked statically so the
-##   .so depends only on the Tcl stubs. push.tcl and register.tcl are the
-##   callers. It was `axcrypto`, over the FFI's Rust crypto, until
-##   2026-09-29.
-tclcrypto: $(EXT_DIR)/tclcrypto/tclcrypto.so
+## tackycrypto: the `tclcrypto` Tcl 9 package over tacky-crypto -> _build/ext/tackycrypto/
+##   ext/tackycrypto/tackycrypto.c: the push envelope's X25519/HKDF-SHA256/
+##   AES-256-GCM, the boxes, AEAD, random bytes, XEP-0158's hashcash, digests,
+##   HMAC, PBKDF2 and a constant-time comparison, bytes in and bytes out, with
+##   libtacky_crypto.a linked in and its symbols hidden, so the .so depends
+##   only on the Tcl stubs and the C runtime (libgcc_s for Rust's unwinder).
+##   The package keeps the name it had as
+##   ext/tclcrypto over LibreSSL until 2026-10-07 (`axcrypto` over the FFI's
+##   Rust crypto until 2026-09-29): push.tcl, register.tcl, keypair.tcl,
+##   chatsync.tcl and file.tcl require it as `tclcrypto`. One object, linked
+##   twice: here, and with tests/crypto_faults.c for the fault suite
+##   (TACKYCRYPTO_FAULTS), so a coverage build counts both runs in one place.
+tackycrypto: $(EXT_DIR)/tackycrypto/tackycrypto.so
 
-# What the standalone Makefiles are told: the Tcl 9 headers and stubs, the
-# tree's LibreSSL, and an OPT a coverage build replaces.
-TCLEXT_MAKE_FLAGS = TCL_INCLUDE=-I$(TCL9_INCLUDE) TCL_STUB_LIB=$(TCL9_STUB) TCLSH=$(TCLSH9) \
-                    CRYPTO_CFLAGS=-I$(LIBRESSL_PREFIX)/include \
-                    'CRYPTO_LIBS=$(LIBRESSL_PREFIX)/lib/libcrypto.a -lpthread' \
-                    'OPT=$(TCLEXT_OPT)'
+TACKYCRYPTO_OBJ := $(EXT_DIR)/tackycrypto/tackycrypto.o
+# $(1) the .so, $(2) what it links besides the object and tacky-crypto.
+tackycrypto-link = $(CC) $(TCLEXT_CFLAGS) -shared -o $(1) $(TACKYCRYPTO_OBJ) $(2) \
+    $(TACKY_CRYPTO_LIBS) $(TCL9_STUB) -Wl,--exclude-libs,ALL && \
+    printf 'package ifneeded tclcrypto 0.2 [list load [file join $$dir tackycrypto[info sharedlibextension]] Tclcrypto]\n' \
+        > $(dir $(1))pkgIndex.tcl
 
-$(EXT_DIR)/tclcrypto/tclcrypto.so: $(TCLCRYPTO_DIR)/tclcrypto.c $(TCLCRYPTO_DIR)/Makefile $(LIBRESSL_LIB)
-	$(MAKE) -C $(TCLCRYPTO_DIR) OUTDIR=$(abspath $(EXT_DIR)/tclcrypto) $(TCLEXT_MAKE_FLAGS)
+$(TACKYCRYPTO_OBJ): $(EXT_SRC)/tackycrypto/tackycrypto.c $(TACKY_CRYPTO_DIR)/include/tacky_crypto.h $(EXT_COMMON)/another_tcl.h
+	mkdir -p $(@D)
+	$(CC) $(TCLEXT_CFLAGS) -I$(TACKY_CRYPTO_DIR)/include -c -o $@ $<
+
+$(EXT_DIR)/tackycrypto/tackycrypto.so: $(TACKYCRYPTO_OBJ) $(TACKY_CRYPTO_A)
+	$(call tackycrypto-link,$@,)
 
 ## tackyomemo: the `tackyomemo` Tcl 9 extension over tacky-omemo -> _build/ext/tackyomemo/
 ##   native/tacky-omemo/tcl since 2026-09-29: the binding lives with the library.
@@ -668,9 +696,9 @@ $(EXT_DIR)/tackyomemo/tackyomemo.so: $(TACKYOMEMO_TCL)/tackyomemo.c $(OMEMO_DIR)
 # auto_path and nothing else, so a directory a removed extension left in
 # _build/ext/ (tackystorage, tclwuffs, the C tackyhttp: the 2026-09-29 review,
 # L2) cannot answer a `package require` here that libtacky.a would fail.
-EXT_NAMES := sqlite3 tackykeyring tackyxml tackytls tackycore tclcrypto tackyomemo $(if $(MEDIA_ANOTHER_RTC),another_rtc/rtc another_rtc/audio another_rtc/video)
+EXT_NAMES := sqlite3 tackykeyring tackyxml tackytls tackycore tackycrypto tackyomemo $(if $(MEDIA_ANOTHER_RTC),another_rtc/rtc another_rtc/audio another_rtc/video)
 
-another-tacky: rust omemo sqlite3 tackykeyring tackyxml tackytls tackycore tclcrypto tackyomemo
+another-tacky: rust omemo sqlite3 tackykeyring tackyxml tackytls tackycore tackycrypto tackyomemo
 	@printf 'lappend auto_path [file normalize %s/lib] [file normalize %s/lib/stubs]\n' \
 	    "$(TACKY_DIR)" "$(TACKY_DIR)" > .tacky-load.tcl
 	@printf 'foreach e {$(EXT_NAMES)} { if {[file isdirectory [file join %s $$e]]} { lappend auto_path [file normalize [file join %s $$e]] } }\n' \
@@ -751,7 +779,7 @@ $(LIBRESSL_LIB): $(LIBRESSL_TAR) $(LIBRESSL_PATCHES)
 ##   without dist/libtacky_webrtc.so (MEDIA_BACKEND=webrtc), test-tk-example without wish9.0 or
 ##   xvfb-run, test-tclemnotify without emcc, node or the Tcl tarball,
 ##   test-lib without dist/libtacky.a.
-floor-test: test-rust test-omemo test-sqlite3 test-libressl test-tackykeyring test-tackyxml test-tackytls test-tackycore test-tclcrypto \
+floor-test: test-rust test-omemo test-sqlite3 test-libressl test-tackykeyring test-tackyxml test-tackytls test-tackycore test-tackycrypto \
             test-tackyomemo test-tclemnotify test-tclemnotify-native \
             $(if $(MEDIA_ANOTHER_RTC),test-media) \
             $(if $(MEDIA_WEBRTC),test-media-webrtc) \
@@ -809,6 +837,7 @@ gen-api:
 ##   would break a file a shipped build wrote -- and before a release.
 test-rust:
 	$(CARGO) test $(CARGO_WS) --workspace --features tacky-keyring/fast-kdf
+	$(CARGO) test $(TACKY_CRYPTO_WS)
 
 test-rust-full:
 	$(CARGO) test $(CARGO_WS) --workspace
@@ -876,26 +905,26 @@ test-media-webrtc:
 ##   key writes a file the wrong key and no key cannot read ("file is not a
 ##   database") and the right key reads back, PRAGMA rekey, WAL, FTS5,
 ##   DQS off, the provider's name; SQLCipher's reference databases of every
-##   major format (the tarball's sqlcipher-resources/) as known answers, the
+##   major format (the tarball's sqlcipher-resources/) and two files the
+##   LibreSSL provider wrote (tests/fixtures/) as known answers, the
 ##   three digests and page sizes. Then test_provider.c: the provider's table
 ##   called directly, against the RFC and NIST vectors and the inputs
 ##   SQLCipher never passes.
 test-sqlite3: sqlite3
 	$(TCLSH9) $(EXT_SRC)/sqlite3/tests/test_sqlite3.tcl $(abspath $(EXT_DIR)/sqlite3) $(SQLCIPHER_SRC)
-	$(call sqlite3-provider-test,$(SQLITE3_TCL9_OBJ)/sqlcipher_libressl.o,$(SQLITE3_TCL9_OBJ)/test_provider,)
+	$(call sqlite3-provider-test,$(SQLITE3_TCL9_OBJ)/sqlcipher_tacky.o,$(SQLITE3_TCL9_OBJ)/test_provider,)
 	$(SQLITE3_TCL9_OBJ)/test_provider
 
 # $(1) the provider's object, $(2) the test binary, $(3) extra flags (coverage.mk:
-# --coverage). The amalgamation's object brings sqlcipher_mutex and
-# sqlcipher_log. The libcrypto calls the provider checks are wrapped, so the
+# --coverage). The amalgamation's object brings sqlcipher_log. The
+# tacky-crypto calls whose status the provider checks are wrapped, so the
 # test can make one fail (test_provider.c's fail_next); a wrapper passes
 # every other call to the real function.
-SQLITE3_PROVIDER_WRAP := $(foreach f,RAND_bytes HMAC_CTX_new HMAC_Update HMAC_Final \
-                           EVP_CIPHER_CTX_new EVP_CipherInit_ex EVP_CIPHER_CTX_set_padding,-Wl,--wrap=$(f))
+SQLITE3_PROVIDER_WRAP := $(foreach f,random hmac_new hmac_finish pbkdf2 aes_encrypt aes_decrypt,-Wl,--wrap=tacky_crypto_$(f))
 define sqlite3-provider-test
-$(CC) -std=c11 -O0 -g -Wall -Wextra -Werror $(3) -I$(SQLCIPHER_SRC) -I$(LIBRESSL_PREFIX)/include \
+$(CC) -std=c11 -O0 -g -Wall -Wextra -Werror $(3) -I$(SQLCIPHER_SRC) -I$(TACKY_CRYPTO_DIR)/include \
     -o $(2) $(EXT_SRC)/sqlite3/tests/test_provider.c $(1) $(SQLITE3_TCL9_OBJ)/sqlite3.o \
-    $(LIBRESSL_PREFIX)/lib/libcrypto.a -lpthread -lm -ldl $(SQLITE3_PROVIDER_WRAP)
+    $(TACKY_CRYPTO_LIBS) $(SQLITE3_PROVIDER_WRAP)
 endef
 
 ## test-tackykeyring: the keyring extension and the Tcl store over it
@@ -973,15 +1002,23 @@ test-libressl: $(LIBRESSL_LIB)
 	    -I$(LIBRESSL_PREFIX)/include $(LIBRESSL_PREFIX)/lib/libssl.a $(LIBRESSL_PREFIX)/lib/libcrypto.a -lpthread
 	$(LIBRESSL_BUILD)/tests/test_libressl_dtls_mtu
 
-## test-tclcrypto: keypair shape, a fixed real-envelope vector decrypts, and
-##   the failure paths (short/wrong-version envelope, wrong key, tampered
-##   ciphertext/tag) all fail closed with the right -errorcode; the hashcash
-##   against tcllib's SHA-256. Then libcrypto failing (no entropy, an
-##   allocation refused, a digest), through the Makefile's test-faults.
-test-tclcrypto: tclcrypto
-	$(TCLSH9) $(TCLCRYPTO_DIR)/tests/test_tclcrypto.tcl $(abspath $(EXT_DIR)/tclcrypto)
-	$(MAKE) -C $(TCLCRYPTO_DIR) test-faults OUTDIR=$(abspath $(EXT_DIR)/tclcrypto) \
-	    FAULTS=$(abspath $(TACKY_DIR)/_build/fault/tclcrypto) $(TCLEXT_MAKE_FLAGS)
+## test-tackycrypto: the tclcrypto package (ext/tackycrypto/tests): keypair
+##   shape, a fixed real-envelope vector decrypts, and the failure paths
+##   (short/wrong-version envelope, wrong key, tampered ciphertext/tag) all
+##   fail closed with the right -errorcode; the hashcash against tcllib's
+##   SHA-256; HMAC and PBKDF2 against RFC 4231, 2202 and 6070; `equal`. Then
+##   tacky-crypto failing (no entropy, a key derivation, GCM, a digest, HMAC,
+##   PBKDF2) under the fault link: the same object with tests/crypto_faults.c
+##   and the calls it wraps, in TACKYCRYPTO_FAULTS, which no auto_path
+##   reaches (its index provides tclcrypto too).
+TACKYCRYPTO_FAULTS ?= $(TACKY_DIR)/_build/fault/tackycrypto
+TACKYCRYPTO_FAULT_WRAP := $(foreach f,random hkdf_sha256 aes_gcm_seal aes_gcm_open digest hmac pbkdf2,-Wl,--wrap=tacky_crypto_$(f))
+test-tackycrypto: tackycrypto
+	$(TCLSH9) $(EXT_SRC)/tackycrypto/tests/test_tackycrypto.tcl $(abspath $(EXT_DIR)/tackycrypto)
+	mkdir -p $(TACKYCRYPTO_FAULTS)
+	$(call tackycrypto-link,$(TACKYCRYPTO_FAULTS)/tackycrypto.so,-I$(TACKY_CRYPTO_DIR)/include \
+	    $(EXT_SRC)/tackycrypto/tests/crypto_faults.c $(TACKYCRYPTO_FAULT_WRAP))
+	$(TCLSH9) $(EXT_SRC)/tackycrypto/tests/test_tackycrypto_faults.tcl $(abspath $(TACKYCRYPTO_FAULTS))
 
 ## test-tclemnotify: the Emscripten notifier under node (ext/tclemnotify/tests,
 ##   through its own Makefile: a wasm Tcl from the pinned tarball, a test
@@ -1028,7 +1065,7 @@ test-tacky: another-tacky
 ##   own target tree under COV_DIR), merged with llvm-profdata and summarised
 ##   by llvm-cov export over every test binary; the image has llvm-19, which
 ##   is rustc 1.85's LLVM, and no cargo-llvm-cov
-## coverage-c: tackykeyring, tackyxml, tackytls, tackycore, tclcrypto,
+## coverage-c: tackykeyring, tackyxml, tackytls, tackycore, tackycrypto,
 ##   and tackyomemo rebuilt -O0 --coverage into COV_DIR/ext, their own
 ##   suites run against that tree, then gcov per object
 ## coverage-tcl: tests/run.tcl with TACO_COVER set: each suite records which
@@ -1040,7 +1077,7 @@ override COV_DIR := $(abspath $(COV_DIR))
 LLVM_PROFDATA ?= $(if $(shell command -v llvm-profdata-19 2>/dev/null),llvm-profdata-19,llvm-profdata)
 LLVM_COV      ?= $(if $(shell command -v llvm-cov-19 2>/dev/null),llvm-cov-19,llvm-cov)
 GCOV          ?= gcov
-COV_EXTS      := tackykeyring tackyxml tackytls tackycore tclcrypto tackyomemo
+COV_EXTS      := tackykeyring tackyxml tackytls tackycore tackycrypto tackyomemo
 
 .PHONY: coverage coverage-rust coverage-c coverage-tcl coverage-tclemnotify
 
@@ -1067,8 +1104,7 @@ coverage-rust:
 coverage-c: tls-test-server $(FAULT_SHIM)
 	rm -rf $(COV_DIR)/ext $(COV_DIR)/c && mkdir -p $(COV_DIR)/c
 	$(MAKE) -f $(firstword $(MAKEFILE_LIST)) EXT_DIR=$(COV_DIR)/ext \
-	    TCLEXT_CFLAGS='$(subst -O2,-O0 -g --coverage,$(TCLEXT_CFLAGS))' \
-	    TCLEXT_OPT='-O0 -g --coverage' $(COV_EXTS)
+	    TCLEXT_CFLAGS='$(subst -O2,-O0 -g --coverage,$(TCLEXT_CFLAGS))' $(COV_EXTS)
 	$(TCLSH9) $(EXT_SRC)/tackykeyring/tests/test_tackykeyring.tcl $(COV_DIR)/ext/tackykeyring
 	$(FAULT_RUN) $(EXT_SRC)/tackykeyring/tests/test_tackykeyring_faults.tcl $(COV_DIR)/ext/tackykeyring
 	$(TCLSH9) $(EXT_SRC)/tackyxml/tests/test_tackyxml.tcl $(COV_DIR)/ext/tackyxml
@@ -1077,9 +1113,8 @@ coverage-c: tls-test-server $(FAULT_SHIM)
 	$(FAULT_RUN) $(EXT_SRC)/tackytls/tests/test_tackytls_faults.tcl $(COV_DIR)/ext/tackytls $(TLS_TEST_SERVER)
 	$(TCLSH9) $(EXT_SRC)/tackycore/tests/test_tackycore.tcl $(COV_DIR)/ext/tackycore
 	$(FAULT_RUN) $(EXT_SRC)/tackycore/tests/test_tackycore_faults.tcl $(COV_DIR)/ext/tackycore
-	$(TCLSH9) $(TCLCRYPTO_DIR)/tests/test_tclcrypto.tcl $(COV_DIR)/ext/tclcrypto
-	$(MAKE) -C $(TCLCRYPTO_DIR) test-faults OUTDIR=$(COV_DIR)/ext/tclcrypto FAULTS=$(COV_DIR)/fault/tclcrypto \
-	    $(TCLEXT_MAKE_FLAGS) 'OPT=-O0 -g --coverage'
+	$(MAKE) -f $(firstword $(MAKEFILE_LIST)) EXT_DIR=$(COV_DIR)/ext TACKYCRYPTO_FAULTS=$(COV_DIR)/fault/tackycrypto \
+	    TCLEXT_CFLAGS='$(subst -O2,-O0 -g --coverage,$(TCLEXT_CFLAGS))' test-tackycrypto
 	$(TCLSH9) $(TACKYOMEMO_TCL)/tests/test_tackyomemo.tcl $(COV_DIR)/ext/tackyomemo
 	for e in $(COV_EXTS); do \
 	    ( cd $(COV_DIR)/ext/$$e && $(GCOV) -n *.gcda ) > $(COV_DIR)/c/$$e.gcov.txt 2>&1 || exit 1; \

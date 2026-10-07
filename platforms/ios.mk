@@ -46,9 +46,10 @@
 #                     libprotobuf-c-runtime.a   cmake
 #   Rust FFI          libtacky_core.a           cargo --target aarch64-apple-ios[-sim],
 #                                               --features bundled-roots (see below)
+#   tacky-crypto      libtacky_crypto.a         cargo --target aarch64-apple-ios[-sim]
 #
 # The store is none of these: it is the sqlite3 Tcl package (LOCALSTORE.md
-# §2), SQLCipher over the LibreSSL above, which the Makefile's ios-lib
+# §2), SQLCipher over tacky-crypto, which the Makefile's ios-lib
 # compiles per slice from the shared amalgamation -- see SQLCIPHER_BUILD
 # below. The Rust archive is tacky-core: the keyring and the session.
 #
@@ -98,8 +99,8 @@ SHA256SUM    := shasum -a 256
 
 # SQLCipher, the source of the sqlite3 Tcl package (deps.mk: SQLCIPHER_VER,
 # `sqlcipher-sources`). Not built here: the Makefile's ios-lib compiles the
-# amalgamation, its tclsqlite.c and the tree's LibreSSL provider per slice
-# against that slice's prefix. The amalgamation is generated C, platform-
+# amalgamation, its tclsqlite.c and the tree's tacky-crypto provider per
+# slice. The amalgamation is generated C, platform-
 # neutral, so every slice shares the one deps.mk generates at its default
 # location (as the LibreSSL tarball above is shared), and the sub-make
 # generates it there when missing -- with a tclsh, hence HOST_TCLSH passed
@@ -120,6 +121,7 @@ clang_target = $(if $(filter iphonesimulator,$(1)),arm64-apple-ios$(IOS_MIN)-sim
 sdkroot = $(shell xcrun --sdk $(1) --show-sdk-path 2>/dev/null)
 prefix_of = $(I_OUT)/$(1)/prefix
 rust_ffi_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_core.a
+tacky_crypto_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_crypto.a
 omemo_of = $(I_OUT)/$(1)/omemo/libtacky-omemo.a
 libomemo_of = $(I_OUT)/$(1)/libomemo-c/src/libomemo-c.a
 protobuf_of = $(I_OUT)/$(1)/omemo/libprotobuf-c-runtime.a
@@ -138,7 +140,7 @@ openssl_flags = -DOPENSSL_ROOT_DIR=$(call prefix_of,$(1)) -DOPENSSL_USE_STATIC_L
     -DOPENSSL_SSL_LIBRARY=$(call prefix_of,$(1))/lib/libssl.a
 
 ALL_ARCHIVES := $(foreach s,$(IOS_SDKS),$(call prefix_of,$(s))/lib/libssl.a \
-    $(call libomemo_of,$(s)) $(call omemo_of,$(s)) $(call rust_ffi_of,$(s)))
+    $(call libomemo_of,$(s)) $(call omemo_of,$(s)) $(call rust_ffi_of,$(s)) $(call tacky_crypto_of,$(s)))
 
 .PHONY: help check-xcode ios-deps libtacky-ios xcframework ios-check clean-ios FORCE
 FORCE:
@@ -147,7 +149,7 @@ FORCE:
 help:
 	@echo "ios.mk - the backend cross-built for iOS (slices: $(IOS_SDKS), min $(IOS_MIN))"
 	@echo
-	@echo "  ios-deps        LibreSSL, tacky-omemo and the Rust archive, per slice"
+	@echo "  ios-deps        LibreSSL, tacky-omemo and the two Rust archives, per slice"
 	@echo "  libtacky-ios    those, libtacky's archive per slice, then"
 	@echo "                  another-tacky/dist/ios/AnotherTacky.xcframework and its Swift package"
 	@echo "  ios-check       lipo/nm over every archive built"
@@ -238,14 +240,23 @@ $(call rust_ffi_of,$(1)): $(RUST_SRCS)
 	  $(CARGO) build $(CARGO_LOCKED) --manifest-path $(CARGO_MANIFEST) --release --target $(call rust_triple,$(1)) \
 	    -p tacky-core --features bundled-roots
 
+# tacky-crypto for the slice: a workspace of its own, so its manifest is
+# named; always release (deps.mk says why).
+$(call tacky_crypto_of,$(1)): $(CRYPTO_SRCS)
+	env CARGO_TARGET_DIR=$(I_OUT)/target \
+	    SDKROOT=$(call sdkroot,$(1)) IPHONEOS_DEPLOYMENT_TARGET=$(IOS_MIN) \
+	  $(CARGO) build $(CARGO_LOCKED) --manifest-path $(TACKY_DIR)/native/tacky-crypto/Cargo.toml \
+	    --release --lib --target $(call rust_triple,$(1))
+
 # libtacky's archive for the slice. FORCE: this file cannot see the Tcl
 # scripts, the shim or the interpreter that go into it, so it always asks ios-lib, whose
 # own passes are incremental (android.mk's libtacky-android does the same).
-$(IOS_LIB_OUT)/libtacky-$(1).a: $(call prefix_of,$(1))/lib/libssl.a $(call omemo_of,$(1)) $(call rust_ffi_of,$(1)) $(SQLCIPHER_TAR) FORCE
+$(IOS_LIB_OUT)/libtacky-$(1).a: $(call prefix_of,$(1))/lib/libssl.a $(call omemo_of,$(1)) $(call rust_ffi_of,$(1)) $(call tacky_crypto_of,$(1)) $(SQLCIPHER_TAR) FORCE
 	$$(MAKE) -C $(TACKY_DIR) ios-lib IOS_LIB_OUT=$(IOS_LIB_OUT) \
 	    IOS_SDK=$(1) IOS_MIN=$(IOS_MIN) \
 	    IOS_PREFIX=$(call prefix_of,$(1)) \
 	    IOS_RUST_FFI=$(call rust_ffi_of,$(1)) \
+	    IOS_CRYPTO_A=$(call tacky_crypto_of,$(1)) \
 	    IOS_OMEMO_A=$(call omemo_of,$(1)) \
 	    IOS_LIBOMEMO_A=$(call libomemo_of,$(1)) \
 	    IOS_PROTOBUF_A=$(call protobuf_of,$(1)) \
@@ -256,6 +267,8 @@ endef
 RUST_SRCS := $(shell find $(TACKY_DIR)/native/tacky-core $(TACKY_DIR)/native/tacky-keyring \
                  $(TACKY_DIR)/native/tacky-xmpp -name '*.rs' -o -name 'Cargo.toml' 2>/dev/null) \
              $(CARGO_MANIFEST) $(TACKY_DIR)/Cargo.lock
+CRYPTO_SRCS := $(wildcard $(TACKY_DIR)/native/tacky-crypto/src/*.rs) \
+               $(TACKY_DIR)/native/tacky-crypto/Cargo.toml $(TACKY_DIR)/native/tacky-crypto/Cargo.lock
 
 $(foreach s,$(IOS_SDKS),$(eval $(call slice,$(s))))
 

@@ -44,6 +44,7 @@
 #   tacky-omemo     libtacky-omemo.a
 #                     libprotobuf-c-runtime.a             cmake
 #   Rust FFI          libtacky_core.a                     cargo --target x86_64-pc-windows-gnu
+#   tacky-crypto      libtacky_crypto.a                   cargo --target x86_64-pc-windows-gnu
 #
 # WHAT IS NOT HERE: the archive itself. libtacky's `win-lib` (since
 # 2026-09-22; see docs/DEPLOY.md) takes every path below the way `android-lib`
@@ -57,9 +58,8 @@
 # `net` feature, since tacky-xmpp's runner got a Windows wakeup and wait,
 # src/wakeup.rs); see "The Rust FFI archive" below for what is checked. The
 # store is not in it: since 2026-09-29 (LOCALSTORE.md) it is the sqlite3 Tcl
-# package, SQLCipher over the LibreSSL above, which the Makefile's win-lib
-# compiles from the shared amalgamation and the archive links LibreSSL's
-# crypto for, as it did for the storage crate -- see SQLCIPHER_BUILD below.
+# package, SQLCipher over tacky-crypto, which the Makefile's win-lib
+# compiles from the shared amalgamation -- see SQLCIPHER_BUILD below.
 
 WIN_TRIPLE  ?= x86_64-w64-mingw32
 RUST_TRIPLE ?= x86_64-pc-windows-gnu
@@ -128,9 +128,8 @@ LIBRESSL_SRC := $(W_OUT)/libressl-$(LIBRESSL_VER)
 
 # SQLCipher, the source of the sqlite3 Tcl package (deps.mk: SQLCIPHER_VER,
 # `sqlcipher-sources`; LOCALSTORE.md §2). Not built here: the Makefile's
-# win-lib compiles the amalgamation, its tclsqlite.c and the tree's LibreSSL
-# provider with MinGW against $(W_PREFIX)'s headers (libsqlite3tcl.a in its
-# cross tree). The amalgamation itself is generated C, platform-neutral, so
+# win-lib compiles the amalgamation, its tclsqlite.c and the tree's
+# tacky-crypto provider with MinGW (libsqlite3tcl.a in its cross tree). The amalgamation itself is generated C, platform-neutral, so
 # the cross build shares the one deps.mk generates at its default location
 # -- the way the LibreSSL tarball above is shared -- rather than unpacking
 # and configuring a second SQLCipher tree; the sub-make generates it there
@@ -154,9 +153,11 @@ W_CARGO_TARGET_DIR ?= $(W_OUT)/target
 W_CARGO_HOME       ?= $(W_OUT)/.cargo
 W_RUST_PROFILE     ?= release
 W_RUST_FFI := $(W_CARGO_TARGET_DIR)/$(RUST_TRIPLE)/$(W_RUST_PROFILE)/libtacky_core.a
+# tacky-crypto, always release (deps.mk says why).
+W_TACKY_CRYPTO := $(W_CARGO_TARGET_DIR)/$(RUST_TRIPLE)/release/libtacky_crypto.a
 
 WINDOWS_ARCHIVES := $(W_SSL) $(W_CRYPTO) $(W_TLS) $(W_LIBOMEMO) $(W_OMEMO) \
-                    $(W_PROTOBUF) $(W_RUST_FFI)
+                    $(W_PROTOBUF) $(W_RUST_FFI) $(W_TACKY_CRYPTO)
 
 .PHONY: help windows-deps verify-windows clean-windows check-mingw \
         libressl-win omemo-win rust-ffi-win libtacky-win
@@ -168,7 +169,7 @@ WINDOWS_ARCHIVES := $(W_SSL) $(W_CRYPTO) $(W_TLS) $(W_LIBOMEMO) $(W_OMEMO) \
 help:
 	@echo "windows.mk - the backend's dependencies cross-built for Windows x64 ($(WIN_TRIPLE))"
 	@echo
-	@echo "  windows-deps        LibreSSL, tacky-omemo and the Rust archive"
+	@echo "  windows-deps        LibreSSL, tacky-omemo and the two Rust archives"
 	@echo "  verify-windows      list every archive with its size and object format"
 	@echo "  libressl-win        one component at a time: also omemo-win,"
 	@echo "  rust-ffi-win        rust-ffi-win"
@@ -344,6 +345,15 @@ $(W_RUST_FFI): $(W_RUST_SRCS) | check-mingw
 	  echo "  net feature) is missing from the archive. W_RUST_FEATURES=$(W_RUST_FEATURES)"; \
 	  exit 1; }
 
+# tacky-crypto: a workspace of its own (native/tacky-crypto/Cargo.toml), so
+# its manifest is named; pure Rust, so the linker is all it needs.
+W_TACKY_CRYPTO_DIR := $(TACKY_DIR)/native/tacky-crypto
+$(W_TACKY_CRYPTO): $(wildcard $(W_TACKY_CRYPTO_DIR)/src/*.rs) $(W_TACKY_CRYPTO_DIR)/Cargo.toml $(W_TACKY_CRYPTO_DIR)/Cargo.lock | check-mingw
+	$(check-rust-target)
+	mkdir -p $(W_CARGO_HOME)
+	env $(W_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) --manifest-path $(W_TACKY_CRYPTO_DIR)/Cargo.toml \
+	    --release --lib --target $(RUST_TRIPLE)
+
 # ---------------------------------------------------------------------------
 # The archive itself: libtacky's win-lib, handed everything above under
 # the names below -- one place for the paths, so docker/in-image-windows.sh
@@ -379,6 +389,7 @@ libtacky-win: windows-deps
 	    WIN_DEPS_DIR=$(WIN_DEPS_DIR) \
 	    WIN_PREFIX=$(W_PREFIX) \
 	    WIN_RUST_FFI=$(W_RUST_FFI) \
+	    WIN_CRYPTO_A=$(W_TACKY_CRYPTO) \
 	    WIN_OMEMO_A=$(W_OMEMO) \
 	    WIN_LIBOMEMO_A=$(W_LIBOMEMO) \
 	    WIN_PROTOBUF_A=$(W_PROTOBUF) \

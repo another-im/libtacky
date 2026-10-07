@@ -11,7 +11,7 @@
 // would only move the count into the header.
 #![allow(clippy::too_many_arguments)]
 
-use std::ffi::c_int;
+use std::ffi::{c_char, c_int};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::{mem, ptr, slice};
 
@@ -39,6 +39,10 @@ pub const TACKY_CRYPTO_SHA1: c_int = 1;
 pub const TACKY_CRYPTO_SHA256: c_int = 2;
 /// [`Hash::Sha512`].
 pub const TACKY_CRYPTO_SHA512: c_int = 3;
+/// [`Hash::Sha3_256`].
+pub const TACKY_CRYPTO_SHA3_256: c_int = 4;
+/// [`Hash::Sha3_512`].
+pub const TACKY_CRYPTO_SHA3_512: c_int = 5;
 
 /// [`Mode::CbcPkcs7`].
 pub const TACKY_CRYPTO_AES_CBC_PKCS7: c_int = 1;
@@ -67,6 +71,8 @@ fn hash_of(hash: c_int) -> Result<Hash, c_int> {
         TACKY_CRYPTO_SHA1 => Ok(Hash::Sha1),
         TACKY_CRYPTO_SHA256 => Ok(Hash::Sha256),
         TACKY_CRYPTO_SHA512 => Ok(Hash::Sha512),
+        TACKY_CRYPTO_SHA3_256 => Ok(Hash::Sha3_256),
+        TACKY_CRYPTO_SHA3_512 => Ok(Hash::Sha3_512),
         _ => Err(TACKY_CRYPTO_E_ARG),
     }
 }
@@ -209,6 +215,13 @@ unsafe fn finish<T>(ctx: *mut Stream<T>, out: *mut u8, out_len: usize, done: fn(
 pub unsafe extern "C" fn tacky_crypto_random(buf: *mut u8, len: usize) -> c_int {
     // SAFETY: the header asks for `len` writable bytes at `buf`.
     run(|| random::fill(unsafe { bytes_mut(buf, len) }?).map_err(code))
+}
+
+/// The crate and its version, for a consumer that reports what it runs on
+/// (SQLCipher's `PRAGMA cipher_provider_version`).
+#[unsafe(no_mangle)]
+pub extern "C" fn tacky_crypto_version() -> *const c_char {
+    concat!("tacky-crypto ", env!("CARGO_PKG_VERSION"), "\0").as_ptr().cast()
 }
 
 /// The digest length of a hash number, 0 for an unknown one.

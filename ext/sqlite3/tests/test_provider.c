@@ -1,25 +1,26 @@
-/* The SQLCipher crypto provider (ext/sqlite3/sqlcipher_libressl.c) called
+/* The SQLCipher crypto provider (ext/sqlite3/sqlcipher_tacky.c) called
  * through its table, the way SQLCipher calls it, with known answers from the
  * standards and with the inputs SQLCipher never passes -- an unknown digest,
- * a NULL buffer, a length that is not whole blocks -- which must come back
- * as SQLITE_ERROR and not as bytes. test_sqlite3.tcl reaches the provider
- * only through SQL, where SQLCipher has already validated everything.
+ * a NULL buffer, a negative length, a length that is not whole blocks --
+ * which must come back as SQLITE_ERROR and not as bytes. test_sqlite3.tcl
+ * reaches the provider only through SQL, where SQLCipher has already
+ * validated everything.
  *
- * And with libcrypto failing where it never fails on its own -- RAND_bytes
- * out of entropy, an allocation refused, an init, update or final step
- * that says no -- each of which must come back as SQLITE_ERROR with the
- * error logged: the link wraps those calls (-Wl,--wrap, below), and
+ * And with tacky-crypto failing where it never fails on its own -- the
+ * generator out of entropy, an HMAC that cannot start or finish, a PBKDF2 or
+ * a cipher call that says no -- each of which must come back as
+ * SQLITE_ERROR: the link wraps those calls (-Wl,--wrap, below), and
  * fail_next() makes the Nth call of one fail once, every other call going
  * to the real function.
  *
- * Linked with the provider's object, the amalgamation's (sqlcipher_mutex
- * and sqlcipher_log live there) and libcrypto.a, by deps.mk's test-sqlite3
- * and coverage.mk's coverage-embed:
+ * Linked with the provider's object, the amalgamation's (sqlcipher_log
+ * lives there) and libtacky_crypto.a, by deps.mk's test-sqlite3 and
+ * coverage.mk's coverage-embed:
  *
- *     cc -I<sqlcipher-src> -I<libressl>/include -o test_provider test_provider.c \
- *        sqlcipher_libressl.o sqlite3.o libcrypto.a -lpthread -lm -ldl \
- *        -Wl,--wrap=RAND_bytes,--wrap=HMAC_CTX_new,--wrap=HMAC_Update,--wrap=HMAC_Final \
- *        -Wl,--wrap=EVP_CIPHER_CTX_new,--wrap=EVP_CipherInit_ex,--wrap=EVP_CIPHER_CTX_set_padding
+ *     cc -I<sqlcipher-src> -I<tacky-crypto>/include -o test_provider test_provider.c \
+ *        sqlcipher_tacky.o sqlite3.o libtacky_crypto.a -lpthread -lm -ldl \
+ *        -Wl,--wrap=tacky_crypto_random,--wrap=tacky_crypto_hmac_new,--wrap=tacky_crypto_hmac_finish \
+ *        -Wl,--wrap=tacky_crypto_pbkdf2,--wrap=tacky_crypto_aes_encrypt,--wrap=tacky_crypto_aes_decrypt
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,11 +28,9 @@
 
 #include <sqlite3.h>
 
-#include <openssl/evp.h>
-#include <openssl/hmac.h>
-#include <openssl/rand.h>
+#include "tacky_crypto.h"
 
-/* ---- libcrypto, failing on demand ------------------------------------------ */
+/* ---- tacky-crypto, failing on demand ---------------------------------------- */
 
 static const char *fail_fn = NULL;
 static int fail_nth = 0;
@@ -49,43 +48,53 @@ static int failing(const char *fn) {
     return 1;
 }
 
-int __real_RAND_bytes(unsigned char *buf, int num);
-int __wrap_RAND_bytes(unsigned char *buf, int num);
-int __wrap_RAND_bytes(unsigned char *buf, int num) {
-    return failing("RAND_bytes") ? 0 : __real_RAND_bytes(buf, num);
+int __real_tacky_crypto_random(uint8_t *buf, size_t len);
+int __wrap_tacky_crypto_random(uint8_t *buf, size_t len);
+int __wrap_tacky_crypto_random(uint8_t *buf, size_t len) {
+    return failing("random") ? TACKY_CRYPTO_E_RANDOM : __real_tacky_crypto_random(buf, len);
 }
-HMAC_CTX *__real_HMAC_CTX_new(void);
-HMAC_CTX *__wrap_HMAC_CTX_new(void);
-HMAC_CTX *__wrap_HMAC_CTX_new(void) {
-    return failing("HMAC_CTX_new") ? NULL : __real_HMAC_CTX_new();
+tacky_crypto_hmac_t *__real_tacky_crypto_hmac_new(int hash, const uint8_t *key, size_t key_len);
+tacky_crypto_hmac_t *__wrap_tacky_crypto_hmac_new(int hash, const uint8_t *key, size_t key_len);
+tacky_crypto_hmac_t *__wrap_tacky_crypto_hmac_new(int hash, const uint8_t *key, size_t key_len) {
+    return failing("hmac_new") ? NULL : __real_tacky_crypto_hmac_new(hash, key, key_len);
 }
-int __real_HMAC_Update(HMAC_CTX *ctx, const unsigned char *data, size_t len);
-int __wrap_HMAC_Update(HMAC_CTX *ctx, const unsigned char *data, size_t len);
-int __wrap_HMAC_Update(HMAC_CTX *ctx, const unsigned char *data, size_t len) {
-    return failing("HMAC_Update") ? 0 : __real_HMAC_Update(ctx, data, len);
+/* A refused finish still frees the context, as the real one does. */
+int __real_tacky_crypto_hmac_finish(tacky_crypto_hmac_t *ctx, uint8_t *out, size_t out_len);
+int __wrap_tacky_crypto_hmac_finish(tacky_crypto_hmac_t *ctx, uint8_t *out, size_t out_len);
+int __wrap_tacky_crypto_hmac_finish(tacky_crypto_hmac_t *ctx, uint8_t *out, size_t out_len) {
+    if (!failing("hmac_finish")) return __real_tacky_crypto_hmac_finish(ctx, out, out_len);
+    tacky_crypto_hmac_free(ctx);
+    return TACKY_CRYPTO_E_INVALID;
 }
-int __real_HMAC_Final(HMAC_CTX *ctx, unsigned char *md, unsigned int *len);
-int __wrap_HMAC_Final(HMAC_CTX *ctx, unsigned char *md, unsigned int *len);
-int __wrap_HMAC_Final(HMAC_CTX *ctx, unsigned char *md, unsigned int *len) {
-    return failing("HMAC_Final") ? 0 : __real_HMAC_Final(ctx, md, len);
+int __real_tacky_crypto_pbkdf2(int hash, const uint8_t *password, size_t password_len,
+                               const uint8_t *salt, size_t salt_len, uint32_t rounds,
+                               uint8_t *out, size_t out_len);
+int __wrap_tacky_crypto_pbkdf2(int hash, const uint8_t *password, size_t password_len,
+                               const uint8_t *salt, size_t salt_len, uint32_t rounds,
+                               uint8_t *out, size_t out_len);
+int __wrap_tacky_crypto_pbkdf2(int hash, const uint8_t *password, size_t password_len,
+                               const uint8_t *salt, size_t salt_len, uint32_t rounds,
+                               uint8_t *out, size_t out_len) {
+    return failing("pbkdf2") ? TACKY_CRYPTO_E_INVALID
+        : __real_tacky_crypto_pbkdf2(hash, password, password_len, salt, salt_len, rounds, out, out_len);
 }
-EVP_CIPHER_CTX *__real_EVP_CIPHER_CTX_new(void);
-EVP_CIPHER_CTX *__wrap_EVP_CIPHER_CTX_new(void);
-EVP_CIPHER_CTX *__wrap_EVP_CIPHER_CTX_new(void) {
-    return failing("EVP_CIPHER_CTX_new") ? NULL : __real_EVP_CIPHER_CTX_new();
+int __real_tacky_crypto_aes_encrypt(int mode, const uint8_t *key, size_t key_len, const uint8_t iv[16],
+                                    const uint8_t *in, size_t in_len, uint8_t *out, size_t out_cap, size_t *out_len);
+int __wrap_tacky_crypto_aes_encrypt(int mode, const uint8_t *key, size_t key_len, const uint8_t iv[16],
+                                    const uint8_t *in, size_t in_len, uint8_t *out, size_t out_cap, size_t *out_len);
+int __wrap_tacky_crypto_aes_encrypt(int mode, const uint8_t *key, size_t key_len, const uint8_t iv[16],
+                                    const uint8_t *in, size_t in_len, uint8_t *out, size_t out_cap, size_t *out_len) {
+    return failing("aes") ? TACKY_CRYPTO_E_INVALID
+        : __real_tacky_crypto_aes_encrypt(mode, key, key_len, iv, in, in_len, out, out_cap, out_len);
 }
-int __real_EVP_CipherInit_ex(EVP_CIPHER_CTX *ctx, const EVP_CIPHER *cipher, ENGINE *impl,
-                             const unsigned char *key, const unsigned char *iv, int enc);
-int __wrap_EVP_CipherInit_ex(EVP_CIPHER_CTX *ctx, const EVP_CIPHER *cipher, ENGINE *impl,
-                             const unsigned char *key, const unsigned char *iv, int enc);
-int __wrap_EVP_CipherInit_ex(EVP_CIPHER_CTX *ctx, const EVP_CIPHER *cipher, ENGINE *impl,
-                             const unsigned char *key, const unsigned char *iv, int enc) {
-    return failing("EVP_CipherInit_ex") ? 0 : __real_EVP_CipherInit_ex(ctx, cipher, impl, key, iv, enc);
-}
-int __real_EVP_CIPHER_CTX_set_padding(EVP_CIPHER_CTX *c, int pad);
-int __wrap_EVP_CIPHER_CTX_set_padding(EVP_CIPHER_CTX *c, int pad);
-int __wrap_EVP_CIPHER_CTX_set_padding(EVP_CIPHER_CTX *c, int pad) {
-    return failing("EVP_CIPHER_CTX_set_padding") ? 0 : __real_EVP_CIPHER_CTX_set_padding(c, pad);
+int __real_tacky_crypto_aes_decrypt(int mode, const uint8_t *key, size_t key_len, const uint8_t iv[16],
+                                    const uint8_t *in, size_t in_len, uint8_t *out, size_t out_cap, size_t *out_len);
+int __wrap_tacky_crypto_aes_decrypt(int mode, const uint8_t *key, size_t key_len, const uint8_t iv[16],
+                                    const uint8_t *in, size_t in_len, uint8_t *out, size_t out_cap, size_t *out_len);
+int __wrap_tacky_crypto_aes_decrypt(int mode, const uint8_t *key, size_t key_len, const uint8_t iv[16],
+                                    const uint8_t *in, size_t in_len, uint8_t *out, size_t out_cap, size_t *out_len) {
+    return failing("aes") ? TACKY_CRYPTO_E_INVALID
+        : __real_tacky_crypto_aes_decrypt(mode, key, key_len, iv, in, in_len, out, out_cap, out_len);
 }
 
 /* SQLCipher 4.14.0's provider table (crypto.h), as the provider copies it;
@@ -117,7 +126,7 @@ struct sqlcipher_provider {
     sqlcipher_provider *next;
 };
 
-int sqlcipher_libressl_setup(sqlcipher_provider *p);
+int sqlcipher_tacky_setup(sqlcipher_provider *p);
 
 #define SHA1   0
 #define SHA256 1
@@ -153,22 +162,23 @@ int main(void) {
     void *ctx = NULL;
 
     setvbuf(stdout, NULL, _IONBF, 0);  /* a crash still shows the last check */
-    /* sqlcipher_mutex() hands out mutexes SQLCipher's extra init allocates. */
+    /* SQLCipher's extra init, which runs before any provider call in SQLite too. */
     if (sqlite3_initialize() != SQLITE_OK) {
         printf("FAIL sqlite3_initialize\n");
         return 1;
     }
     memset(&p, 0xa5, sizeof p);
-    check("setup fills the table and answers SQLITE_OK", sqlcipher_libressl_setup(&p) == SQLITE_OK);
-    check("... with no init or shutdown hook (LibreSSL needs none)", p.init == NULL && p.shutdown == NULL);
+    check("setup fills the table and answers SQLITE_OK", sqlcipher_tacky_setup(&p) == SQLITE_OK);
+    check("... with no init or shutdown hook (tacky-crypto needs none)", p.init == NULL && p.shutdown == NULL);
     check("... and every entry SQLCipher calls",
           p.get_provider_name && p.add_random && p.random && p.hmac && p.kdf && p.cipher &&
           p.get_cipher && p.get_key_sz && p.get_iv_sz && p.get_block_sz && p.get_hmac_sz &&
           p.ctx_init && p.ctx_free && p.fips_status && p.get_provider_version);
 
-    check("ctx_init counts an activation", p.ctx_init(&ctx) == SQLITE_OK);
-    check("the name is libressl", strcmp(p.get_provider_name(ctx), "libressl") == 0);
-    check("the version is LibreSSL's", strncmp(p.get_provider_version(ctx), "LibreSSL ", 9) == 0);
+    check("ctx_init answers SQLITE_OK", p.ctx_init(&ctx) == SQLITE_OK);
+    check("the name is tacky-crypto", strcmp(p.get_provider_name(ctx), "tacky-crypto") == 0);
+    check("the version is tacky-crypto's", strcmp(p.get_provider_version(ctx), tacky_crypto_version()) == 0 &&
+                                           strncmp(p.get_provider_version(ctx), "tacky-crypto ", 13) == 0);
     check("the cipher is AES-256-CBC", strcmp(p.get_cipher(ctx), "AES-256-CBC") == 0);
     check("key 32, iv 16, block 16",
           p.get_key_sz(ctx) == 32 && p.get_iv_sz(ctx) == 16 && p.get_block_sz(ctx) == 16);
@@ -200,8 +210,11 @@ int main(void) {
         check("HMAC with an unknown algorithm fails",
               p.hmac(ctx, 7, key, 4, msg, n, NULL, 0, out) == SQLITE_ERROR);
         check("HMAC with no input fails", p.hmac(ctx, SHA512, key, 4, NULL, 0, NULL, 0, out) == SQLITE_ERROR);
-        check("HMAC under a key LibreSSL refuses (a negative length) fails",
+        check("HMAC under a negative key length fails",
               p.hmac(ctx, SHA256, key, -2, msg, n, NULL, 0, out) == SQLITE_ERROR);
+        check("HMAC over a negative length fails",
+              p.hmac(ctx, SHA256, key, 4, msg, -1, NULL, 0, out) == SQLITE_ERROR &&
+              p.hmac(ctx, SHA256, key, 4, msg, n, msg, -1, out) == SQLITE_ERROR);
     }
 
     /* ---- PBKDF2: RFC 6070 for SHA-1, the same inputs' published answers for
@@ -224,9 +237,13 @@ int main(void) {
                               "c02d470a285a0501bad999bfe943c08f050235d7d68b1da55e63f73b60a57fce"));
         check("PBKDF2 with an unknown algorithm fails",
               p.kdf(ctx, 9, pw, 8, salt, 4, 1, 32, out) == SQLITE_ERROR);
-        /* -1 means "strlen" to LibreSSL; any other negative length is refused. */
-        check("PBKDF2 over a passphrase LibreSSL refuses (a negative length) fails",
-              p.kdf(ctx, SHA512, pw, -2, salt, 4, 1, 64, out) == SQLITE_ERROR);
+        check("PBKDF2 over a negative length fails",
+              p.kdf(ctx, SHA512, pw, -2, salt, 4, 1, 64, out) == SQLITE_ERROR &&
+              p.kdf(ctx, SHA512, pw, 8, salt, -1, 1, 64, out) == SQLITE_ERROR &&
+              p.kdf(ctx, SHA512, pw, 8, salt, 4, 1, -64, out) == SQLITE_ERROR);
+        check("PBKDF2 with no rounds fails, never a key of none",
+              p.kdf(ctx, SHA512, pw, 8, salt, 4, 0, 64, out) == SQLITE_ERROR &&
+              p.kdf(ctx, SHA512, pw, 8, salt, 4, -1, 64, out) == SQLITE_ERROR);
     }
 
     /* ---- AES-256-CBC: NIST SP 800-38A F.2.5/F.2.6, two blocks, no padding
@@ -246,7 +263,8 @@ int main(void) {
         check("a length that is not whole blocks fails, padding being off",
               p.cipher(ctx, ENCRYPT, key, 32, iv, pt, 15, out) == SQLITE_ERROR);
         check("a negative length fails before a byte is written",
-              p.cipher(ctx, DECRYPT, key, 32, iv, pt, -16, out) == SQLITE_ERROR);
+              p.cipher(ctx, DECRYPT, key, 32, iv, pt, -16, out) == SQLITE_ERROR &&
+              p.cipher(ctx, DECRYPT, key, -32, iv, pt, 16, out) == SQLITE_ERROR);
     }
 
     /* ---- random */
@@ -255,11 +273,12 @@ int main(void) {
         memset(out2, 0, 64);
         check("random fills the buffer", p.random(ctx, out, 64) == SQLITE_OK && p.random(ctx, out2, 64) == SQLITE_OK);
         check("... with different bytes each time", memcmp(out, out2, 64) != 0);
-        check("add_random takes entropy", p.add_random(ctx, out, 64) == SQLITE_OK);
+        check("add_random answers SQLITE_OK (the generator takes none)", p.add_random(ctx, out, 64) == SQLITE_OK);
+        check("random of a negative length fails", p.random(ctx, out, -1) == SQLITE_ERROR);
     }
 
-    /* ---- libcrypto failing: every step's refusal is SQLITE_ERROR, and the
-     * call after it works again (nothing half-made is left behind). */
+    /* ---- tacky-crypto failing: every step's refusal is SQLITE_ERROR, and
+     * the call after it works again (nothing half-made is left behind). */
     {
         const unsigned char *key = (const unsigned char *)"Jefe";
         const unsigned char *msg = (const unsigned char *)"what do ya want for nothing?";
@@ -267,42 +286,33 @@ int main(void) {
         memset(k, 7, sizeof k);
         memset(iv, 9, sizeof iv);
         memset(pt, 1, sizeof pt);
-        fail_next("RAND_bytes", 1);
-        check("random fails when RAND_bytes does", p.random(ctx, out, 16) == SQLITE_ERROR);
+        fail_next("random", 1);
+        check("random fails when the generator does", p.random(ctx, out, 16) == SQLITE_ERROR);
         check("... and works again after", p.random(ctx, out, 16) == SQLITE_OK);
-        fail_next("HMAC_CTX_new", 1);
-        check("HMAC fails when its context cannot be allocated",
+        fail_next("hmac_new", 1);
+        check("HMAC fails when its context cannot be made",
               p.hmac(ctx, SHA256, key, 4, msg, 28, NULL, 0, out) == SQLITE_ERROR);
-        fail_next("HMAC_Update", 1);
-        check("HMAC fails when the update over the first buffer does",
-              p.hmac(ctx, SHA256, key, 4, msg, 28, msg, 4, out) == SQLITE_ERROR);
-        fail_next("HMAC_Update", 2);
-        check("HMAC fails when the update over the second buffer does",
-              p.hmac(ctx, SHA256, key, 4, msg, 28, msg, 4, out) == SQLITE_ERROR);
-        fail_next("HMAC_Final", 1);
+        fail_next("hmac_finish", 1);
         check("HMAC fails when the final step does",
               p.hmac(ctx, SHA256, key, 4, msg, 28, NULL, 0, out) == SQLITE_ERROR);
         check("... and the next HMAC is the known answer again",
               p.hmac(ctx, SHA256, key, 4, msg, 28, NULL, 0, out) == SQLITE_OK &&
               equals_hex(out, "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"));
-        fail_next("EVP_CIPHER_CTX_new", 1);
-        check("the cipher fails when its context cannot be allocated",
+        fail_next("pbkdf2", 1);
+        check("PBKDF2 fails when the derivation does",
+              p.kdf(ctx, SHA1, (const unsigned char *)"password", 8, (const unsigned char *)"salt", 4, 1, 20, out) == SQLITE_ERROR);
+        fail_next("aes", 1);
+        check("the cipher fails when encrypting does",
               p.cipher(ctx, ENCRYPT, k, 32, iv, pt, 32, out) == SQLITE_ERROR);
-        fail_next("EVP_CipherInit_ex", 1);
-        check("the cipher fails when choosing AES-256-CBC does",
-              p.cipher(ctx, ENCRYPT, k, 32, iv, pt, 32, out) == SQLITE_ERROR);
-        fail_next("EVP_CIPHER_CTX_set_padding", 1);
-        check("the cipher fails when turning padding off does",
-              p.cipher(ctx, ENCRYPT, k, 32, iv, pt, 32, out) == SQLITE_ERROR);
-        fail_next("EVP_CipherInit_ex", 2);
-        check("the cipher fails when setting the key and iv does",
+        fail_next("aes", 1);
+        check("the cipher fails when decrypting does",
               p.cipher(ctx, DECRYPT, k, 32, iv, pt, 32, out) == SQLITE_ERROR);
         check("... and the next cipher call works",
               p.cipher(ctx, ENCRYPT, k, 32, iv, pt, 32, out) == SQLITE_OK &&
               p.cipher(ctx, DECRYPT, k, 32, iv, out, 32, out2) == SQLITE_OK && memcmp(out2, pt, 32) == 0);
     }
 
-    check("ctx_free counts the deactivation", p.ctx_free(&ctx) == SQLITE_OK);
+    check("ctx_free answers SQLITE_OK", p.ctx_free(&ctx) == SQLITE_OK);
     sqlite3_shutdown();
     printf("sqlcipher provider: %d passed, %d failed\n", passes, fails);
     return fails > 0;

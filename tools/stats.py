@@ -78,10 +78,11 @@ PARTS = [
     ('tacky-xmpp (Rust)', ('native/tacky-xmpp/',)),
     ('tacky-core (Rust)', ('native/tacky-core/',)),
     ('tacky-keyring (Rust)', ('native/tacky-keyring/',)),
+    ('tacky-crypto (Rust)', ('native/tacky-crypto/',)),
     ('tacky-omemo (C)', ('native/tacky-omemo/',)),
     ('tacky-media (C, C++)', ('native/tacky-media/',)),
     # Before ext/: first match wins.
-    ('tclcrypto', ('ext/tclcrypto/',)),
+    ('tackycrypto', ('ext/tackycrypto/',)),
     ('tclemnotify', ('ext/tclemnotify/',)),
     ("ext/another_rtc (the another-rtc backend's Tcl bindings)", ('ext/another_rtc/',)),
     ('ext/ (the Tcl bindings)', ('ext/',)),
@@ -319,6 +320,14 @@ COMPONENTS = [
      'JIDs (RFC 7622), the stanza node, length-prefixed framing, the boot procedures a host calls',
      ('lib/jid/', 'lib/xmppnode/', 'lib/lenpipe/', 'lib/libtacky/')),
     # Before the `ext/` catch-all below: the first matching prefix wins.
+    ('`ext/tackycrypto`, `native/tacky-crypto`', 'C, Rust',
+     "the crypto the store and the `tclcrypto` package run on: SHA-1/2/3, HMAC, HKDF, PBKDF2, "
+     "AES (CBC, CTR, GCM) and X25519 over the RustCrypto crates with a C ABI, and the Tcl binding "
+     "(the push envelope, boxes, AEAD, hashcash, digests, HMAC, PBKDF2)",
+     ('ext/tackycrypto/', 'native/tacky-crypto/', 'lib/tclcrypto/')),
+    ('`ext/tclemnotify`', 'C',
+     "the browser's event notifier",
+     ('ext/tclemnotify/',)),
     ('`ext/another_rtc`', 'C, Tcl',
      "the another-rtc backend's Tcl 9 bindings: `another_rtc::rtc` over libdatachannel "
      "(`rtc/gen.tcl` writes most of it from its header), `another_rtc::audio` and `another_rtc::video` "
@@ -328,9 +337,6 @@ COMPONENTS = [
      'the Tcl bindings of tacky-core and tacky-keyring, the XML boundary, and the JSON helpers they share',
      # after ext/sqlite3 and ext/tackytls above: ext/common and the three
      ('ext/', 'lib/tackycore/', 'lib/tackykeyring/', 'lib/tackyxml/')),
-    ('`ext/tclcrypto`, `ext/tclemnotify`', 'C',
-     "the push envelope, the browser's event notifier",
-     ('ext/tclcrypto/', 'ext/tclemnotify/', 'lib/tclcrypto/')),
     # The webrtc backend only since 2026-10-05: the in-process stack
     # (libdatachannel, rtc-ma, rtc-mv: the `another-rtc` backend) is the
     # another-rtc repository's, and only its Tcl adapter is counted here.
@@ -663,7 +669,7 @@ def c_rows(cov):
         for m in re.finditer(r"File '([^']+)'\nLines executed:([0-9.]+)% of (\d+)", text):
             src, p, n = m.group(1), float(m.group(2)), int(m.group(3))
             # The extensions' own sources: ext/<name>/ (the standalone
-            # tclcrypto and tclemnotify among them), native/tacky-omemo/tcl/, the OMEMO C library
+            # tclemnotify among them), native/tacky-omemo/tcl/, the OMEMO C library
             # (native/tacky-omemo/src/, coverage.mk's coverage-omemo), the embedding's
             # embed/ (coverage.mk's coverage-embed); not the headers of the
             # libraries under them. The another-rtc backend's rtc-ma, rtc-mv,
