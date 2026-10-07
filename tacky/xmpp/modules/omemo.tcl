@@ -2850,7 +2850,20 @@ snit::type tacky_omemo {
         } trap {TACKY tacky::omemo} {err opts} {
             switch -- [lindex [dict get $opts -errorcode] 3] {
                 CRYPTO { return [dict set d status crypto] }
-                STATE  { return [dict set d status duplicate] }
+                STATE  {
+                    # A key exchange on a pre-key already spent is a repeat
+                    # -- unless it comes under another identity than the
+                    # device's pinned one: that is a key change, and is
+                    # told as one, not dropped as a duplicate.
+                    if {$kex && $row ne "" && ![catch {binary encode hex \
+                            [tacky::omemo::ratchet session prekey_identity [dict get $mine data]]} key]
+                            && [dict get $row key] ne $key} {
+                        set changed [$self KeyChanged $jid $dev $key]
+                        return [dict replace $d status untrusted sender_trust [$self trustOf $jid $dev] \
+                            trust_changed $changed key_changed $changed sender_fingerprint $key]
+                    }
+                    return [dict set d status duplicate]
+                }
             }
             return -options $opts $err
         }

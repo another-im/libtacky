@@ -35,17 +35,17 @@ set common [list -setup {
 
 # One cleanup for every test, so no test can leave a client or server behind
 # for the next one. Anything a test creates beyond the common set (c2, ::J2,
-# ::R2) is torn down here too, which is why no test carries its own -cleanup:
+# ::R2, ::R3) is torn down here too, which is why no test carries its own -cleanup:
 # tcltest keeps only the last -cleanup given, and a per-test one would replace
 # this, not add to it.
 proc ::test::omemo::cleanup {} {
-    foreach v {::R ::J2 ::R2} {
+    foreach v {::R ::J2 ::R2 ::R3} {
         if {[info exists $v]} { catch {[set $v] destroy} }
     }
     catch {c2 destroy}
     catch {c destroy}
     catch {srv destroy}
-    unset -nocomplain ::R ::J2 ::R2 ::got
+    unset -nocomplain ::R ::J2 ::R2 ::R3 ::got
     set ::xmpp::client::omemo::BUNDLE_FETCH_TIMEOUT_MS 10000
     set ::xmpp::client::omemo::NEW_DEVICE_RETRY_MS 5000
     set ::xmpp::client::omemo::LIST_RETRY_MS 5000
@@ -1510,6 +1510,29 @@ test omemo-inbound-from-changed-identity-leaves-the-session {a key exchange unde
             [dict get $row trust] [expr {[dict get $row new_fingerprint] eq [$::R2 fingerprint]}]
     } \
     -result {{{[OMEMO] Sender's identity key changed - possible MITM}} 1 1 compromised 1}
+
+# A key exchange on a pre-key already spent is a repeat -- unless it comes
+# under another identity than the device's pinned one, which is a key change
+# and is told as one rather than dropped as a duplicate.
+test omemo-inbound-spent-prekey-under-a-new-identity-is-a-key-change {an exchange under another identity on a spent pre-key marks the device changed, not a silent duplicate} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        ::test::omemo::warm
+        c omemo ApplyDevicelist $::test::omemo::ROMEO legacy [list $::test::omemo::RDEV 5151]
+        set ::R3 [omemo_peer $::test::omemo::ROMEO 5151]
+        ::test::omemo::learnsJulietWithPrekey $::R3 0
+        $::R3 set_device_list $::test::omemo::ROMEO legacy {5151}
+        c feed [::test::omemo::romeoSends "spends it" legacy $::R3]
+        set ::R2 [omemo_peer $::test::omemo::ROMEO $::test::omemo::RDEV]
+        ::test::omemo::learnsJulietWithPrekey $::R2 0
+        c clear
+        c feed [::test::omemo::romeoSends impostor legacy $::R2]
+        ::test::omemo::settle
+        set row [::test::omemo::romeoRow]
+        list [::test::omemo::bodies] [dict get $row trust] \
+            [expr {[dict get $row new_fingerprint] eq [$::R2 fingerprint]}]
+    } -result {{{[OMEMO] Sender's identity key changed - possible MITM}} compromised 1}
 
 test omemo-accept-identity-pins-the-key-shown {accept_identity with the fingerprint the user was shown is refused when the device has claimed another key since, changing nothing, and pins the key shown otherwise (written in any case, with spaces)} \
     {*}$common -body {
