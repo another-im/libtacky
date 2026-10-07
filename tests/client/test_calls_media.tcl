@@ -190,6 +190,33 @@ test media-ice-server-with-a-bad-port-transport-or-host-is-left-out {a service w
         media_opt [lindex [mockrtc::calls create-peer] 0] -ice-servers
     } -result {stun:stun.example.com:3478}
 
+# Audit S10: a backend refusing the pc (an ICE URL it cannot parse, say)
+# fails the call at once, with <Failed> and a terminate, on either side,
+# rather than leave it to the setup timer a minute on.
+test media-pc-refused-fails-the-caller-at-once {a createPeer the backend refuses after the proceed fails the call with <Failed> and leaves no call} \
+    {*}$media_env -body {
+        mockrtc::fail create-peer "bad ICE server URL"
+        set sid [c.calls start -to peer@example.com]
+        c.conn feed [calls_jmi_in proceed $sid $::MEDIA_PEER]
+        media_answer_extdisco
+        set failed [lsearch -inline -index 0 [calls_events] <Failed>]
+        string map [list $sid SID] [list [lindex $failed 0] [dict get [lrange $failed 1 end] -sid] \
+            [regexp {media setup failed: bad ICE server URL} [dict get [lrange $failed 1 end] -reason]] \
+            [dict exists [calls_state] $sid] \
+            [xsearch [media_jingle_sent] -get @action]]
+    } -result {<Failed> SID 1 0 session-terminate}
+
+test media-pc-refused-fails-the-callee-at-once {a createPeer the backend refuses after the initiate fails the call with <Failed> and leaves no call} \
+    {*}$media_env -body {
+        mockrtc::fail create-peer "bad ICE server URL"
+        c.conn feed [calls_jmi_in propose tk-s10 $::MEDIA_PEER]
+        c.calls accept -sid tk-s10
+        c.conn feed [media_session_initiate tk-s10 $::MEDIA_PEER]
+        media_answer_extdisco
+        set failed [lsearch -inline -index 0 [calls_events] <Failed>]
+        list [lindex $failed 0] [dict exists [calls_state] tk-s10]
+    } -result {<Failed> 0}
+
 # -- Offer and answer --
 
 test media-offer-becomes-session-initiate {a local offer ships as session-initiate} \

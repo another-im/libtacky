@@ -910,9 +910,11 @@ snit::type tacky_calls {
     # Create a fresh pc and bind its events to this sid. Caller side then
     # adds tracks and attaches media; callee side drives
     # setRemoteDescription and attaches from the `track` events.
+    # The pc is the call's only once createPeer took it: a backend that
+    # refuses it (an ICE URL it cannot parse) raises, and the call is then
+    # failed by its caller with no pc of its own to close.
     method CreatePc {sid iceServers} {
         set pc $self/$sid
-        dict set Calls $sid pc $pc
         # -sid, -emit and -video are for the remote backend, whose events
         # go out on this client's `calls` module under the call's sid; the
         # others ignore them (media.tcl, createPeer).
@@ -927,6 +929,7 @@ snit::type tacky_calls {
             -command [mymethod OnMediaEvent $sid] -ice-servers $iceServers \
             -sid $sid -emit [list $client emit calls] \
             -video [dict get $Calls $sid video_local] {*}$group
+        dict set Calls $sid pc $pc
         return $pc
     }
 
@@ -1759,8 +1762,27 @@ snit::type tacky_calls {
     # adds the sendrecv audio track, attaches media, and kicks off
     # offer generation. A hangup arriving during the fetch can have
     # removed this sid from Calls — bail in that case.
+    #
+    # Run from the extdisco callback, after the proceed was taken: a media
+    # setup that raises (the backend refusing the pc, a track, the offer)
+    # fails the call at once (MediaSetupFailed) rather than reach bgerror
+    # and leave the call to the setup timer, a minute on with no event.
     method StartOutgoingMedia {sid iceServers} {
         if {![dict exists $Calls $sid]} return
+        if {[catch {$self SetUpOutgoingMedia $sid $iceServers} err]} {
+            $self MediaSetupFailed $sid $err
+        }
+    }
+
+    # A call whose media could not be set up: failed, the peer told.
+    method MediaSetupFailed {sid err} {
+        jlog warn "call $sid: media setup failed: $err"
+        if {[dict exists $Calls $sid]} {
+            $self FailCall $sid "media setup failed: $err" general-error
+        }
+    }
+
+    method SetUpOutgoingMedia {sid iceServers} {
         set pc [$self CreatePc $sid $iceServers]
         ::tacky::media addTrack $pc $MID -kind audio -direction sendrecv
         $self AttachMedia $sid $MID
@@ -2386,8 +2408,16 @@ snit::type tacky_calls {
     # remote offer, and drains any transport-info that arrived while
     # the fetch was outstanding. A hangup during the fetch can have
     # removed this sid — bail then.
+    # A media setup that raises fails the call at once, as the caller's
+    # does (StartOutgoingMedia): the initiate is acked already.
     method StartIncomingMedia {sid sdp iceServers} {
         if {![dict exists $Calls $sid]} return
+        if {[catch {$self SetUpIncomingMedia $sid $sdp $iceServers} err]} {
+            $self MediaSetupFailed $sid $err
+        }
+    }
+
+    method SetUpIncomingMedia {sid sdp iceServers} {
         # A fingerprint the offer lacked and a transport-info brought
         # while the fetch ran (XEP-0320 allows either) goes into the offer
         # before it is applied.
