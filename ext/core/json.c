@@ -1,6 +1,6 @@
 /*
  * json.c - the JSON commands of the `tacky::core` package (the
- * tackycore extension): tacky-core's parser (tacky_json_*, tacky_stream.h)
+ * tackycore extension): tacky-core's parser (tacky_json_*, tacky_core.h)
  * and the writer, which is only quoting and so is done here.
  *
  *   tacky::core::json::parse TEXT        -> value  exactly one JSON value

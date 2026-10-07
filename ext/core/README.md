@@ -1,7 +1,7 @@
 # ext/core -- the Tcl 9 binding of tacky-core
 
 One stubs-linked extension over the C ABI of `tacky-core`
-(`tacky_stream.h`, and `tacky_ffi.h`, which includes it), providing one
+(`tacky_core.h`, and `tacky_ffi.h`, which includes it), providing one
 package, `tacky::core` 0.1, from its one Init, `Tackycore_Init`. Its errors
 are `{TACKY tacky::core <code> <NAME>}`. Until 2026-10-07 it provided three
 packages, `tackycore`, `tackyxml` and `tackytls` (the last two extensions
@@ -57,7 +57,7 @@ plain script that takes the extension's directory:
     tacky::core::stream destroy H
     tacky::core::stream now                            -> ms on a monotonic clock
 
-One handle is one connection of the stream core (`tacky_stream.h`): it
+One handle is one connection of the stream core (`tacky_core.h`): it
 resolves, connects, secures and turns bytes into elements and back; what an
 element means is the Tcl session's (`tacky/xmpp/session/`). CONFIG is a dict
 of `tacky_stream_config_t`'s fields: `domain`, `endpoint srv|tcp|websocket`

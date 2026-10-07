@@ -1,5 +1,5 @@
 /*
- * view.h - the element view (tacky_stream.h's tacky_xml_node_t) and the
+ * view.h - the element view (tacky_core.h's tacky_xml_node_t) and the
  * stream core's report structs as Tcl values, both ways where both are
  * needed; view.c holds them, for core.c's tacky::core::stream commands,
  * xml.c and tls.c. Needs ext/common.h and core.h first.

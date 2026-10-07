@@ -1,4 +1,4 @@
-//! tacky_stream.h's `tacky_stream_*`: one connection per handle, over
+//! tacky_core.h's `tacky_stream_*`: one connection per handle, over
 //! [`crate::stream::Stream`].
 //!
 //! Each function is the header's, under the boundary's panic guard (a panic is
@@ -233,7 +233,7 @@ impl std::fmt::Debug for tacky_stream {
 /// host promise the wake may run there.
 struct Ud(*mut c_void);
 // SAFETY: the pointer is only handed back to the host's own callback, which
-// tacky_stream.h says runs on the I/O thread.
+// tacky_core.h says runs on the I/O thread.
 unsafe impl Send for Ud {}
 // SAFETY: as above; the core never dereferences it.
 unsafe impl Sync for Ud {}
@@ -720,7 +720,7 @@ pub unsafe extern "C" fn tacky_stream_destroy(s: *mut tacky_stream) {
 mod tests {
     use super::*;
 
-    /// Every struct of tacky_stream.h, its size and its last field's offset
+    /// Every struct of tacky_core.h, its size and its last field's offset
     /// as a C compiler lays the header's declaration out on an LP64 target
     /// (the hosts' and the tests'), so a field added, moved or retyped on
     /// one side only is caught here, not in a host reading garbage.

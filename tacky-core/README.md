@@ -36,7 +36,7 @@ and none of rustls, tungstenite or hickory.
 
 ## The C ABI (`src/ffi/`)
 
-- **Stream** (`src/ffi/stream.rs`, header `include/tacky_stream.h`, written
+- **Stream** (`src/ffi/stream.rs`, header `include/tacky_core.h`, written
   by hand): `tacky_stream_new` / `_connect` / `_open` / `_send` / `_poll` /
   `_release` / `_close` / `_binding` / `_info` / `_stats` / `_destroy` and
   `tacky_stream_now_ms`, the events and the element as the plain C structs
@@ -57,7 +57,7 @@ and none of rustls, tungstenite or hickory.
   `_read` / `_state` / `_info` / `_close` / `_eof` / `_free` / `_destroy`,
   one `rustls::ClientConnection` per handle over the stream's own
   `tls_config`, its trust overrides and its info the structs of
-  tacky_stream.h, no socket: the host moves the bytes, and runs its own
+  tacky_core.h, no socket: the host moves the bytes, and runs its own
   HTTP over it for https.
 - **No crypto.** The stateless routines the crate carried until 2026-09-29
   (`axcrypto_*`: the push envelope, the X25519 keypair, the hashcash) went
@@ -84,7 +84,7 @@ and none of rustls, tungstenite or hickory.
 
 ## The headers
 
-`include/tacky_stream.h` is written by hand (the stream, the fragments, the
+`include/tacky_core.h` is written by hand (the stream, the fragments, the
 view and their codes) and held to the Rust by `tools/check-core-header.py`;
 `include/tacky_ffi.h` is **generated** from the Rust doc comments and
 signatures with cbindgen and checked in, so a C reader and a Rust reader

@@ -15,7 +15,7 @@ sys_includes = ["stddef.h", "stdint.h"]
 # with it (tacky_trust_override_t, tacky_tls_info_t, tacky_cert_report_t)
 # are declared there once, and the modules defining them in Rust are kept
 # out of this header (cbindgen:ignore).
-includes = ["tacky_stream.h"]
+includes = ["tacky_core.h"]
 line_length = 80
 header = """/*
  * tacky_ffi.h - the C ABI of tacky-core.
@@ -25,7 +25,7 @@ header = """/*
  * for any call is `cargo doc -p tacky-core` and this file agree by
  * construction.
  *
- * Two subsystems here, beside the two of tacky_stream.h:
+ * Two subsystems here, beside the two of tacky_core.h:
  *
  *   tacky_keyring_*   keyring  (tacky-keyring): the <store>.keys file beside
  *            the host's SQLite store and the sealing primitives, as one
@@ -35,15 +35,15 @@ header = """/*
  *            handle; feed it ciphertext, take ciphertext out, write and
  *            read plaintext. No socket: the host moves the bytes. Life
  *            and codes: the module docs of src/ffi/tls.rs. Its trust
- *            overrides and info are structs of tacky_stream.h.
+ *            overrides and info are structs of tacky_core.h.
  *
  * The stream core (tacky_stream_*) and the fragment API (tacky_xml_*) are
- * declared in tacky_stream.h, written by hand and included below.
+ * declared in tacky_core.h, written by hand and included below.
  *
- * Conventions, for the two subsystems here (tacky_stream.h states its own,
+ * Conventions, for the two subsystems here (tacky_core.h states its own,
  * which agree):
  *   - A call that can fail returns an int code, 0 on success: TACKY_TLS_*
- *     and TACKY_KEYRING_* are positive, tacky_stream.h's negative. On a
+ *     and TACKY_KEYRING_* are positive, tacky_core.h's negative. On a
  *     failure tacky_keyring_last_error() (or tacky_tls_last_error(),
  *     tacky_stream_last_error(): one slot) holds a NUL-terminated message
  *     for the calling thread, valid until the next failing call on it.
@@ -61,7 +61,7 @@ header = """/*
  *     at a time, the caller serialising, and its destroy overlapping no
  *     other call on it. A tacky_stream_t is not synchronised either, and
  *     stricter: one host thread for the handle's whole life (its wake alone
- *     runs elsewhere), as tacky_stream.h says; the tacky_xml_* calls may be
+ *     runs elsewhere), as tacky_core.h says; the tacky_xml_* calls may be
  *     made from any thread. Handles are opaque and destroyed exactly once.
  *   - A Rust panic inside any call is caught at the boundary and reported as
  *     the subsystem's *_E_PANIC code with the message in *_last_error();

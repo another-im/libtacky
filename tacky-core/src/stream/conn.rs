@@ -869,7 +869,7 @@ fn dial(ctx: &Ctx) -> Result<Dialled, Fail> {
 /// What the candidates of a walk said, for the CLOSED that ends it: the
 /// last failure's words, and a code that is the walk's, not the last
 /// candidate's. REFUSED is "every candidate refused us" and RESOLVE "no
-/// address for the domain" (tacky_stream.h): a walk whose first target
+/// address for the domain" (tacky_core.h): a walk whose first target
 /// timed out and whose last refused, or did not resolve, is neither, and
 /// a host keying its retry on the code (back off on refused, give up on
 /// resolve) must not act on one target's failure.

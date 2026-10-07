@@ -1,7 +1,7 @@
-//! What every function of tacky_stream.h shares: the status codes, the last
+//! What every function of tacky_core.h shares: the status codes, the last
 //! error, the panic guard and the monotonic clock.
 //!
-//! The codes are tacky_stream.h's `TACKY_STREAM_*`, negative as
+//! The codes are tacky_core.h's `TACKY_STREAM_*`, negative as
 //! tacky_crypto.h's are; they are defined there by hand, so this module is
 //! kept out of cbindgen's tacky_ffi.h. The last error is the library's one
 //! thread-local slot (`tacky_tls_last_error` and `tacky_keyring_last_error` read the same), so a

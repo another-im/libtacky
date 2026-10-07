@@ -13,7 +13,7 @@
 //! authentication, binding, stream management, every stanza -- is the
 //! host's.
 //!
-//! The C ABI over it is `ffi::stream` (`include/tacky_stream.h`).
+//! The C ABI over it is `ffi::stream` (`include/tacky_core.h`).
 //!
 //! | module | holds |
 //! |---|---|

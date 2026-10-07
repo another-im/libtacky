@@ -10,7 +10,7 @@ is dropped there: if it does not build from source it is not reproducible.
 |---|---|---|---|
 | `common.h` | — | — | the header layer every binding shares |
 | `sqlite3/` | `sqlite3` | `make sqlite3` | SQLCipher's amalgamation and `tclsqlite.c` from the pinned tarball (`deps.mk`, `SQLCIPHER_VER`), with our provider over `tacky-crypto` (`tacky-crypto/sqlcipher/sqlcipher_tacky.c`) |
-| `core/` | `tacky::core` | `make core` | the binding of `tacky-core`, one shared object (`core/README.md`): the stream core (`tacky_stream.h`, `tacky::core::stream`) with its delivery on the Tcl event loop, the XML fragments (`tacky_xml_*`), and TLS as a Tcl stacked channel over the sans-io rustls (`tacky_tls_*`) |
+| `core/` | `tacky::core` | `make core` | the binding of `tacky-core`, one shared object (`core/README.md`): the stream core (`tacky_core.h`, `tacky::core::stream`) with its delivery on the Tcl event loop, the XML fragments (`tacky_xml_*`), and TLS as a Tcl stacked channel over the sans-io rustls (`tacky_tls_*`) |
 | `keyring/` | `tacky::keyring::native` | `make keyring` | `tacky-core`'s keyring (`tacky_keyring_*`); `libtacky_core.so` lands beside it |
 | `omemo/` | `tacky::omemo` | `make omemo` | the OMEMO ratchet of `tacky-omemo` (`tacky_omemo.h`), its archive linked in; one command per ABI function (`omemo/README.md`) |
 | `crypto/` | `tacky::crypto` | `make crypto` | `tacky-crypto` (`tacky_crypto.h`, its static library linked in); `tackycrypto` until 2026-10-07 (README beside it) |

@@ -1,6 +1,6 @@
 /*
  * xml.c - the XML commands of the `tacky::core` package (the tackycore
- * extension): the fragments of tacky-core (tacky_xml_*, tacky_stream.h).
+ * extension): the fragments of tacky-core (tacky_xml_*, tacky_core.h).
  *
  *   tacky::core::xml::parse TEXT     -> node   XML a stanza carries (an OMEMO SCE
  *                                        envelope, a bookmark's extension

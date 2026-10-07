@@ -1,4 +1,4 @@
-//! The wake contract of tacky_stream.h: it fires when poll goes from
+//! The wake contract of tacky_core.h: it fires when poll goes from
 //! nothing to something, again only after poll has once answered nothing,
 //! and never once destroy has returned; destroy cuts without waiting.
 

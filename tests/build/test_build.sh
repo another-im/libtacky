@@ -201,20 +201,20 @@ test_the_header_check_refuses_a_cbindgen_of_another_version() {
 }
 
 test_the_stream_header_check_passes_on_the_checked_in_header() {
-    python3 tools/check-core-header.py >/dev/null || { echo "tacky_stream.h does not match the Rust"; return 1; }
+    python3 tools/check-core-header.py >/dev/null || { echo "tacky_core.h does not match the Rust"; return 1; }
 }
 
 test_the_stream_header_check_fails_on_a_parameter_the_rust_lacks() {
     sed 's/int tacky_stream_close(tacky_stream_t \*s, int polite);/int tacky_stream_close(tacky_stream_t *s, int polite, int extra);/' \
-        tacky-core/include/tacky_stream.h > "$tmp/tacky_stream.h"
-    cmp -s "$tmp/tacky_stream.h" tacky-core/include/tacky_stream.h && { echo "the edit did not apply"; return 1; }
-    if python3 tools/check-core-header.py "$tmp/tacky_stream.h" tacky-core/src >/dev/null 2>&1; then
+        tacky-core/include/tacky_core.h > "$tmp/tacky_core.h"
+    cmp -s "$tmp/tacky_core.h" tacky-core/include/tacky_core.h && { echo "the edit did not apply"; return 1; }
+    if python3 tools/check-core-header.py "$tmp/tacky_core.h" tacky-core/src >/dev/null 2>&1; then
         echo "a parameter the Rust lacks passed"; return 1; fi
 }
 
 test_the_stream_header_check_fails_on_a_function_the_header_lacks() {
-    grep -v 'tacky_stream_last_error(void);' tacky-core/include/tacky_stream.h > "$tmp/tacky_stream.h"
-    if python3 tools/check-core-header.py "$tmp/tacky_stream.h" tacky-core/src >/dev/null 2>&1; then
+    grep -v 'tacky_stream_last_error(void);' tacky-core/include/tacky_core.h > "$tmp/tacky_core.h"
+    if python3 tools/check-core-header.py "$tmp/tacky_core.h" tacky-core/src >/dev/null 2>&1; then
         echo "a missing prototype passed"; return 1; fi
 }
 

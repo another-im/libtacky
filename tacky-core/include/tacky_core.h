@@ -1,5 +1,5 @@
 /*
- * tacky_stream.h - the C ABI of the stream core, in libtacky_core.
+ * tacky_core.h - the C ABI of tacky-core, libtacky_core: the stream core, the XML view, TLS and JSON (tacky_stream.h until 2026-10-08).
  *
  * Written by hand, not generated: the Rust behind it (src/ffi/stream.rs,
  * src/ffi/xml.rs, src/ffi/json.rs, src/view.rs) is kept out of cbindgen's tacky_ffi.h, which
@@ -55,8 +55,8 @@
  *     may live on different threads. The tacky_xml_* and tacky_json_*
  *     functions may be called from any thread.
  */
-#ifndef TACKY_STREAM_H
-#define TACKY_STREAM_H
+#ifndef TACKY_CORE_H
+#define TACKY_CORE_H
 
 #include <stddef.h>
 #include <stdint.h>
@@ -582,4 +582,4 @@ void tacky_json_free(tacky_json_doc_t *d);
 }
 #endif
 
-#endif /* TACKY_STREAM_H */
+#endif /* TACKY_CORE_H */

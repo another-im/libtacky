@@ -24,7 +24,7 @@
  * dict {host reason sha256 subject issuer not_before not_after detail}.
  * Both cross as structs, no JSON: the pin and the exception as one
  * tacky_trust_override_t, the status as the tacky_tls_info_t
- * tacky_tls_info fills, its certificate read by view.c (tacky_stream.h
+ * tacky_tls_info fills, its certificate read by view.c (tacky_core.h
  * declares the three; JSON until 2026-10-07).
  *
  * `socket` is `::socket` (options passed through, -async included) and then

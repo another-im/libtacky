@@ -390,7 +390,7 @@ headers: check-cbindgen
 
 ## check-headers: fail if a checked-in C header no longer matches the Rust:
 ##   tacky_ffi.h against what the pinned cbindgen generates, the
-##   hand-written tacky_stream.h against the `extern "C" fn tacky_stream_*`
+##   hand-written tacky_core.h against the `extern "C" fn tacky_stream_*`
 ##   and `tacky_xml_*` it declares (tools/check-core-header.py: the
 ##   functions both ways, every parameter's and return's C type), and the
 ##   two headers compiled together as C11 with -Werror. embed/tacky.h is C over C
@@ -401,10 +401,10 @@ check-headers: check-cbindgen
 	if cmp -s .ffi-header.tmp $(FFI_HEADER); then rm -f .ffi-header.tmp; echo "$(FFI_HEADER) is up to date"; \
 	else diff -u $(FFI_HEADER) .ffi-header.tmp | head -40; rm -f .ffi-header.tmp; \
 	     echo "$(FFI_HEADER) is stale: run 'make headers'" >&2; exit 1; fi
-	@python3 $(TACKY_DIR)/tools/check-core-header.py $(FFI_DIR)/include/tacky_stream.h $(FFI_DIR)/src
-	@printf '#include "tacky_ffi.h"\n#include "tacky_stream.h"\n' | \
+	@python3 $(TACKY_DIR)/tools/check-core-header.py $(FFI_DIR)/include/tacky_core.h $(FFI_DIR)/src
+	@printf '#include "tacky_ffi.h"\n#include "tacky_core.h"\n' | \
 	 $(CC) -std=c11 -Wall -Wextra -Wpedantic -Werror -fsyntax-only -I$(FFI_DIR)/include -x c - && \
-	 echo "tacky_ffi.h and tacky_stream.h compile as C11 with -Werror"
+	 echo "tacky_ffi.h and tacky_core.h compile as C11 with -Werror"
 
 ## check-native-neutral: nothing under a tacky-*/ directory knows Tcl: no
 ##   file includes tcl.h or tk.h or names a Tcl_ or Tk_ identifier, and no
@@ -617,7 +617,7 @@ $(EXT_DIR)/keyring/tackykeyring.so: $(EXT_SRC)/keyring/keyring.c $(EXT_SRC)/keyr
 ## core: the `tackycore` Tcl 9 extension, the binding of tacky-core -> _build/ext/core/
 ##   One shared object, one package `tacky::core` from its one Init
 ##   (ext/core/): the stream core's connections (`tacky::core::stream`,
-##   over tacky_stream.h, the elements crossing as the C view view.c reads
+##   over tacky_core.h, the elements crossing as the C view view.c reads
 ##   and builds, the events delivered on the Tcl event loop); the XML
 ##   fragments (tacky::core::xml::parse / write: the XML a stanza carries,
 ##   over tacky_xml_*); TLS as a Tcl stacked channel
@@ -628,12 +628,12 @@ $(EXT_DIR)/keyring/tackykeyring.so: $(EXT_SRC)/keyring/keyring.c $(EXT_SRC)/keyr
 ##   tackycore until the rename that day. The C ABI (tacky_stream_*,
 ##   tacky_xml_*, tacky_tls_*) is in the same shared Rust library as
 ##   keyring (RUNPATH $ORIGIN/../keyring), headers
-##   tacky-core/include/tacky_stream.h and tacky_ffi.h.
+##   tacky-core/include/tacky_core.h and tacky_ffi.h.
 TACKYCORE_SRCS := $(addprefix $(EXT_SRC)/core/,core.c xml.c json.c tls.c view.c)
 core: $(EXT_DIR)/core/tackycore.so
 
 $(EXT_DIR)/core/tackycore.so: $(TACKYCORE_SRCS) $(EXT_SRC)/core/core.h $(EXT_SRC)/core/view.h \
-                                   $(FFI_DIR)/include/tacky_stream.h $(FFI_DIR)/include/tacky_ffi.h $(EXT_COMMON_H) \
+                                   $(FFI_DIR)/include/tacky_core.h $(FFI_DIR)/include/tacky_ffi.h $(EXT_COMMON_H) \
                                    $(EXT_DIR)/keyring/libtacky_core.so
 	mkdir -p $(EXT_DIR)/core
 	$(CC) $(TCLEXT_CFLAGS) -shared -o $@ $(TACKYCORE_SRCS) \
@@ -717,7 +717,7 @@ another-tacky: rust sqlite3 keyring core crypto omemo
 FAULT_SHIM ?= $(TACKY_DIR)/_build/fault/libtackyfault.so
 FAULT_RUN   = LD_PRELOAD=$(abspath $(FAULT_SHIM)) $(TCLSH9)
 fault-shim: $(FAULT_SHIM)
-$(FAULT_SHIM): $(TACKY_DIR)/tests/c/fault_shim.c $(FFI_DIR)/include/tacky_stream.h $(FFI_DIR)/include/tacky_ffi.h $(TACKY_OMEMO_DIR)/include/tacky_omemo.h
+$(FAULT_SHIM): $(TACKY_DIR)/tests/c/fault_shim.c $(FFI_DIR)/include/tacky_core.h $(FFI_DIR)/include/tacky_ffi.h $(TACKY_OMEMO_DIR)/include/tacky_omemo.h
 	mkdir -p $(dir $@)
 	$(CC) -std=c11 -O2 -fPIC -shared -Wall -Wextra -Werror -o $@ $< -ldl
 

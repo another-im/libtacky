@@ -1,6 +1,6 @@
 /*
  * view.c - the element view and the stream core's reports as Tcl values
- * (view.h): what crosses tacky-core's tacky_stream.h, the XML
+ * (view.h): what crosses tacky-core's tacky_core.h, the XML
  * fragments of tacky_xml_* and tacky_tls_info's certificate. No text crosses
  * between the two sides: an inbound element is read out of the core's view
  * into a node dict in one walk, and an outbound node dict is walked into a

@@ -183,7 +183,7 @@ fn server_hello() -> Vec<u8> {
     out
 }
 
-/// tacky_stream.h bounds each step, a TLS handshake among them, by the
+/// tacky_core.h bounds each step, a TLS handshake among them, by the
 /// step timeout as a whole: a server that sends its handshake a byte at a
 /// time, each well inside the timeout, is given up on at it.
 #[test]

@@ -21,7 +21,7 @@
  *   tacky::core::stream destroy HANDLE
  *   tacky::core::stream now                                 -> monotonic ms
  *
- * One handle is one connection of the stream core (tacky_stream.h): CONFIG
+ * One handle is one connection of the stream core (tacky_core.h): CONFIG
  * is tacky_stream_config_t as a dict (domain, endpoint srv|tcp|websocket,
  * host, port, url, direct_tls, tls required|prefer|none, ca_pem, overrides
  * as a list of {host sha256 ignore_until} dicts, discover_websocket,

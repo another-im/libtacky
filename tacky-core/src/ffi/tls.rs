@@ -32,7 +32,7 @@
 //!    [`TACKY_TLS_EOF`] when the peer sent close_notify, and
 //!    [`TACKY_TLS_E_TLS`] ("truncated") when the socket ended without it: a
 //!    cut connection is reported, never passed off as a complete one. The
-//!    stream core (tacky_stream.h) keeps the same rule with the one
+//!    stream core (tacky_core.h) keeps the same rule with the one
 //!    exception its protocol makes: after the server's XMPP footer, the
 //!    stream's own close, an end without close_notify is a clean CLOSED
 //!    eof; before it, CLOSED io, truncated. Both send close_notify when
@@ -465,7 +465,7 @@ pub unsafe extern "C" fn tacky_tls_new(server_name: *const c_char, ca_file: *con
 /// for none), each the pin of one exact leaf (`sha256_hex`), an exception
 /// until a moment (`ignore_until`, seconds since the epoch, 0 or less for
 /// none), or both, for the server name `host` (`tacky_trust_override_t` in
-/// tacky_stream.h; `crate::stream::certtrust`). Consulted only after the normal
+/// tacky_core.h; `crate::stream::certtrust`). Consulted only after the normal
 /// verification refused; the handshake signature is checked as always. A
 /// refusal they do not answer fails the handshake as before, and
 /// [`tacky_tls_info`]'s `certificate` then holds the report. An entry with
@@ -695,7 +695,7 @@ pub unsafe extern "C" fn tacky_tls_state(t: *const TackyTls) -> c_int {
 }
 
 /// What was negotiated, into `*info` (`tacky_tls_info_t` in
-/// tacky_stream.h): `protocol` ("TLSv1_3", ...), `cipher`, `alpn`
+/// tacky_core.h): `protocol` ("TLSv1_3", ...), `cipher`, `alpn`
 /// ("http/1.1" or ""), `server_name`, `error` (the failure, "" when none),
 /// `handshaking` and `peer_closed` (0 or 1), and `certificate`: NULL, or
 /// the report of the certificate the verifier refused. The empty strings

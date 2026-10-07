@@ -1,6 +1,6 @@
 //! The element view: an XML element as plain C structs, both ways.
 //!
-//! What `include/tacky_stream.h` declares as `tacky_str_t`,
+//! What `include/tacky_core.h` declares as `tacky_str_t`,
 //! `tacky_xml_attr_t` and `tacky_xml_node_t`, laid out here with
 //! `#[repr(C)]` under the same names, and the two conversions:
 //!
@@ -35,7 +35,7 @@
 //! carbons, MAM, MUC history) is that payload's own and crosses as it is,
 //! either way.
 //!
-//! The certificate report and the trust overrides that tacky_stream.h shares
+//! The certificate report and the trust overrides that tacky_core.h shares
 //! with `tacky_tls_*` are here too, as [`CertReportView`](crate::view::CertReportView) and
 //! [`trust_overrides`](crate::view::trust_overrides), for the TLS ABI and the stream's alike.
 
@@ -431,7 +431,7 @@ unsafe fn items<'a, T>(p: *const T, n: usize, what: &str) -> Result<&'a [T], Str
 ///
 /// # Safety
 ///
-/// `node` NULL or a view readable for the whole call, as tacky_stream.h
+/// `node` NULL or a view readable for the whole call, as tacky_core.h
 /// says.
 pub unsafe fn element_from_view(node: *const tacky_xml_node_t, parent_ns: &str, map: Option<NsMap>) -> Result<Element, String> {
     if node.is_null() {
@@ -697,7 +697,7 @@ impl LentView<'_> {
 // ---------------------------------------------------------------------------
 // Certificates and trust (the `net` feature: the verifier is rustls's)
 
-/// A refused certificate's report, `tacky_cert_report_t` in tacky_stream.h.
+/// A refused certificate's report, `tacky_cert_report_t` in tacky_core.h.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct tacky_cert_report_t {
@@ -734,7 +734,7 @@ impl tacky_cert_report_t {
 }
 
 /// A certificate the user accepted, `tacky_trust_override_t` in
-/// tacky_stream.h.
+/// tacky_core.h.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct tacky_trust_override_t {
@@ -748,7 +748,7 @@ pub struct tacky_trust_override_t {
 }
 
 /// What a `tacky_tls_*` connection negotiated, `tacky_tls_info_t` in
-/// tacky_stream.h, filled by `tacky_tls_info`.
+/// tacky_core.h, filled by `tacky_tls_info`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct tacky_tls_info_t {

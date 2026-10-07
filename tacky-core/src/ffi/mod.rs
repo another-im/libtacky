@@ -12,8 +12,8 @@
 //!
 //! | Subsystem | Module | Prefix | What it is |
 //! |---|---|---|---|
-//! | stream | `stream` (`net`, or `browser` on Emscripten) | `tacky_stream_` | one connection per handle: connect, open, send, poll, close, the link and the channel bindings, over the element view (include/tacky_stream.h) |
-//! | xml | `xml` | `tacky_xml_` | XML a stanza carries, text to the element view and back, under the stream reader's bounds (include/tacky_stream.h) |
+//! | stream | `stream` (`net`, or `browser` on Emscripten) | `tacky_stream_` | one connection per handle: connect, open, send, poll, close, the link and the channel bindings, over the element view (include/tacky_core.h) |
+//! | xml | `xml` | `tacky_xml_` | XML a stanza carries, text to the element view and back, under the stream reader's bounds (include/tacky_core.h) |
 //! | keyring | [`keyring`] | `tacky_keyring_` | `tacky-keyring`: the `.keys` file and the sealing primitives, one stateless JSON call, no handle |
 //! | tls | [`tls`] (the `net` feature; refuses otherwise) | `tacky_tls_` | rustls, sans-io, over the stream's `tls_config`: TLS for a host that owns its socket and runs its own HTTP over it |
 //!
@@ -23,7 +23,7 @@
 //!
 //! # The C headers
 //!
-//! `include/tacky_stream.h` is written by hand (the stream, the fragments,
+//! `include/tacky_core.h` is written by hand (the stream, the fragments,
 //! the view and the codes they share); `include/tacky_ffi.h` is generated
 //! from these doc comments and signatures by cbindgen (`make headers` at
 //! the repository root, checked by `make check-headers`), so that header
@@ -62,23 +62,23 @@ use std::cell::RefCell;
 use std::ffi::{c_char, c_int};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-/// The codes, last error, panic guard and clock of tacky_stream.h, whose
+/// The codes, last error, panic guard and clock of tacky_core.h, whose
 /// constants are written there by hand.
 ///
 /// cbindgen:ignore
 pub mod err;
-/// JSON text as a view (`tacky_json_*`), declared in tacky_stream.h.
+/// JSON text as a view (`tacky_json_*`), declared in tacky_core.h.
 ///
 /// cbindgen:ignore
 pub mod json;
 pub mod keyring;
-/// The stream ABI of tacky_stream.h (`tacky_stream_*`), declared there.
+/// The stream ABI of tacky_core.h (`tacky_stream_*`), declared there.
 ///
 /// cbindgen:ignore
 #[cfg(any(feature = "net", all(feature = "browser", target_os = "emscripten")))]
 pub mod stream;
 pub mod tls;
-/// The fragment API of tacky_stream.h (`tacky_xml_*`), declared there.
+/// The fragment API of tacky_core.h (`tacky_xml_*`), declared there.
 ///
 /// cbindgen:ignore
 pub mod xml;

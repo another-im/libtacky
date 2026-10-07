@@ -1,5 +1,5 @@
 # Test of the tacky::core::stream commands of the tackycore extension under tclsh 9:
-# the binding of the stream core (tacky-core/include/tacky_stream.h),
+# the binding of the stream core (tacky-core/include/tacky_core.h),
 # not the core under it, whose own suites are tacky-core's. Plain
 # asserts like the sibling suites.
 #

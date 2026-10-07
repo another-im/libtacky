@@ -1,4 +1,4 @@
-//! JSON text as a view: tacky_stream.h's `tacky_json_*`.
+//! JSON text as a view: tacky_core.h's `tacky_json_*`.
 //!
 //! What a host reads as JSON (an OAuth discovery document, a request on the
 //! wire, a backup file) is parsed here by serde_json and handed out as a

@@ -1,4 +1,4 @@
-//! The element view through the C surface, tacky_stream.h's fragment API:
+//! The element view through the C surface, tacky_core.h's fragment API:
 //! the conversion tests of the JSON tree (src/tree.rs, src/ffi/session.rs)
 //! ported to the view that replaces it, the same cases and the same bounds.
 
