@@ -451,11 +451,14 @@ proc ::tacky::session::liveness::Soonest {S} {
     return $best
 }
 
-# One timer per session, for the soonest deadline; it is only a wake-up.
+# One timer per session, for the soonest deadline; it is only a wake-up. A
+# timer already set for earlier than that is left to fire (it settles and
+# sets the next): under a flood every element moves the keepalive's
+# deadline, and re-arming on each would cost a timer per element.
 proc ::tacky::session::liveness::Arm {S now} {
     set at [Soonest $S]
     set timer [G $S timer]
-    if {$at eq [G $S timer_at] && ($timer ne "" || $at eq "")} return
+    if {$timer ne "" && ($at eq "" || $at >= [G $S timer_at])} return
     if {$timer ne ""} { after cancel $timer }
     P $S timer_at $at
     if {$at eq ""} {

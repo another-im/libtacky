@@ -34,9 +34,10 @@ proc ready {args} {
     return $S
 }
 proc drop {{why gone}} { mockstream::closed [rig::h] eof $why; rig::drain }
-# The deadline the session's timer is set for, from now; "" for none.
+# The soonest deadline the session is under, from now (the Rust session's
+# Sleep); "" for none.
 proc sleep {S} {
-    set at [::tacky::session::Dget $S liveness timer_at]
+    set at [::tacky::session::liveness::Soonest $S]
     if {$at eq ""} { return "" }
     return [expr {$at - [tacky::stream now]}]
 }
@@ -399,3 +400,31 @@ test live-r20-no-credential-in-the-logs {the logs of a sign-in, a resume and an 
     list [expr {[llength $logs] > 5}] [string match *hunter2* $logs] [string match *secret-resume-id* $logs] \
         [string match *[binary encode base64 "\0me\0hunter2"]* $logs]
 } -result {1 0 0 0}
+
+# -- the timer itself, on real time ------------------------------------------------------
+
+proc wait_until {script {ms 2000}} {
+    set end [expr {[clock milliseconds] + $ms}]
+    while {![uplevel 1 [list expr $script]] && [clock milliseconds] < $end} {
+        after 10 {set ::_w 1}
+        vwait ::_w
+    }
+    uplevel 1 [list expr $script]
+}
+
+test live-the-timer-fires-on-real-time {with the real clock the one timer wakes the session for the backoff's redial and for a probe's grace, with no tick from outside} -cleanup {
+    mockstream::clock virtual
+} -body {
+    set S [rig::new -autoreconnect 1 -backoff {50} -probe-grace 80]
+    mockstream::clock real
+    rig::connect
+    set h1 [rig::h]
+    mockstream::closed $h1 eof gone
+    set out [wait_until {[rig::h] ne "" && [rig::h] ne $h1}]
+    rig::open
+    rig::login
+    rig::events
+    tacky::session::network_changed $S
+    set h2 [rig::h]
+    lappend out [wait_until {[rig::h] ne $h2}] [string match *probe* [lsearch -inline -index 1 [rig::notable] conn_error]]
+} -result {1 1 1}
