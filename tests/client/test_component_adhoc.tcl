@@ -7,8 +7,9 @@
 # (session-expired), a malformed and a bad action, each with their XEP-0050
 # app condition, a stage naming execute among its actions, forbidden from -allow, an unknown node,
 # -session-timeout calling CMD with action cancel and sending nothing,
-# -max-sessions and -max-sessions-per-jid, a reply's actions/notes/form, and
-# destroy leaving no timer.
+# -max-sessions and -max-sessions-per-jid, a reply's actions/notes/form,
+# destroy leaving no timer, and deferred stages (adhoc resume and fail,
+# -defer-timeout, a busy session) under the same rules as any other.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::xmpp::component
@@ -639,3 +640,197 @@ test adhoc-destroy-leaves-no-timer {destroy with a session's timeout timer still
     settle 400
     list $atOnce [leftTimers $H $S] [catch {tacky::xmpp::component status $H}]
 } -result {{} {} 1}
+
+# -- deferred stages: {status deferred}, then adhoc resume / adhoc fail ----------------
+
+# The ticket of CMD's Nth REQ (1-based), once CMD has been called that often
+# (each request crosses the stream first).
+proc ticketOf {n} {
+    set end [expr {[clock milliseconds] + 2000}]
+    while {[llength $::calls] < $n} {
+        if {[clock milliseconds] > $end} { error "CMD was called [llength $::calls] times, not $n" }
+        settle 10
+    }
+    dict get [lindex $::calls [expr {$n - 1}]] ticket
+}
+proc nothingFor {{ms 150}} { expr {[peer wait stanza $ms] eq ""} }
+
+test adhoc-deferred-fresh-execute-is-answered-by-resume {a CMD returning {status deferred} leaves the request open, REQ carries a ticket, and resume with a STAGE sends that stage as the reply (a session opened when it is executing); a second resume of the same ticket returns 0 and sends nothing} {*}$common -body {
+    up
+    reset
+    tacky::xmpp::component adhoc $::H command slow -name Slow -command scriptedCmd
+    pushStage {status deferred}
+    peer send-xml [commandXml d1 slow -action execute]
+    set quiet [nothingFor]
+    set t [ticketOf 1]
+    set ok [tacky::xmpp::component adhoc $::H resume $t {status executing actions {complete} default complete state s1}]
+    set r [readReply]
+    set again [tacky::xmpp::component adhoc $::H resume $t {status completed}]
+    list $quiet [regexp {^[0-9a-f]{32}$} $t] $ok [lrange $r 2 4] $again [nothingFor] \
+        [dict get [tacky::xmpp::component status $::H] sessions]
+} -result {1 1 1 {executing complete complete} 0 1 1}
+
+test adhoc-deferred-continuing-stage-is-resumed-and-the-session-moves-on {a deferred next is answered by resume with the next stage; the session's state is the resumed STAGE's, and a completed resume closes the session} {*}$common -body {
+    up
+    reset
+    tacky::xmpp::component adhoc $::H command slow -name Slow -command scriptedCmd
+    pushStage {status executing actions {next} default next state one}
+    peer send-xml [commandXml d1 slow -action execute]
+    set sid [lindex [readReply] 1]
+    pushStage {status deferred}
+    peer send-xml [commandXml d2 slow -sessionid $sid -action next]
+    set quiet [nothingFor]
+    tacky::xmpp::component adhoc $::H resume [ticketOf 2] {status executing actions {complete} default complete state two}
+    set r2 [readReply]
+    pushStage {status completed}
+    peer send-xml [commandXml d3 slow -sessionid $sid -action complete]
+    set r3 [readReply]
+    list $quiet [lrange $r2 2 4] [dict get [lindex $::calls end] state] [lindex $r3 2] \
+        [dict get [tacky::xmpp::component status $::H] sessions] [expr {[lindex $r2 1] eq $sid}]
+} -result {1 {executing complete complete} two completed 0 1}
+
+test adhoc-deferred-stage-not-resumed-times-out-remote-server-timeout {a ticket not resumed within -defer-timeout answers remote-server-timeout (type wait), logs a warning, and is spent (resume returns 0); a continuing session stays at its last stage and takes the action again} {*}$common -body {
+    up -defer-timeout 100
+    reset
+    tacky::xmpp::component adhoc $::H command slow -name Slow -command scriptedCmd
+    pushStage {status executing actions {next} default next state one}
+    peer send-xml [commandXml d1 slow -action execute]
+    set sid [lindex [readReply] 1]
+    pushStage {status deferred}
+    peer send-xml [commandXml d2 slow -sessionid $sid -action next]
+    set t [ticketOf 2]
+    set e [got 2000]
+    set late [tacky::xmpp::component adhoc $::H resume $t {status completed}]
+    pushStage {status completed}
+    peer send-xml [commandXml d3 slow -sessionid $sid -action next]
+    set r3 [readReply]
+    list [attr $e id] [condition $e] $late [lindex $r3 2] [dict get [lindex $::calls end] state] \
+        [expr {[llength [lsearch -all [logs warn] "*not*resumed*"]] == 1}]
+} -result {d2 {wait remote-server-timeout} 0 completed one 1}
+
+test adhoc-deferred-fresh-run-that-times-out-opens-no-session {a fresh run whose ticket times out leaves no session behind} {*}$common -body {
+    up -defer-timeout 80
+    reset
+    tacky::xmpp::component adhoc $::H command slow -name Slow -command scriptedCmd
+    pushStage {status deferred}
+    peer send-xml [commandXml d1 slow -action execute]
+    set e [got 2000]
+    list [condition $e] [dict get [tacky::xmpp::component status $::H] sessions]
+} -result {{wait remote-server-timeout} 0}
+
+test adhoc-busy-session-refuses-other-actions-and-cancel-answers-both-requests {while a session's stage is deferred another next is bad-request and CMD is not called; cancel reaches CMD, the open request is answered canceled first and the cancel after it, and resume of the dropped ticket returns 0} {*}$common -body {
+    up
+    reset
+    tacky::xmpp::component adhoc $::H command slow -name Slow -command scriptedCmd
+    pushStage {status executing actions {next} default next}
+    peer send-xml [commandXml d1 slow -action execute]
+    set sid [lindex [readReply] 1]
+    pushStage {status deferred}
+    peer send-xml [commandXml d2 slow -sessionid $sid -action next]
+    set t [ticketOf 2]
+    set n [llength $::calls]
+    peer send-xml [commandXml d3 slow -sessionid $sid -action next]
+    set busy [got]
+    set called [expr {[llength $::calls] - $n}]
+    pushStage {status canceled}
+    peer send-xml [commandXml d4 slow -sessionid $sid -action cancel]
+    set c1 [got]
+    set c2 [got]
+    list [attr $busy id] [condition $busy] $called \
+        [attr $c1 id] [xsearch $c1 command -get @status] [attr $c2 id] [xsearch $c2 command -get @status] \
+        [dict get [lindex $::calls end] action] [tacky::xmpp::component adhoc $::H resume $t {status completed}] \
+        [nothingFor]
+} -result {d3 {modify bad-request} 0 d2 canceled d4 canceled cancel 0 1}
+
+test adhoc-deferred-session-is-not-timed-out-while-its-ticket-is-open {-session-timeout does not run while a stage is deferred; resume restarts it} {*}$common -body {
+    up -session-timeout 100 -defer-timeout 5000
+    reset
+    tacky::xmpp::component adhoc $::H command slow -name Slow -command scriptedCmd
+    pushStage {status executing actions {next} default next}
+    peer send-xml [commandXml d1 slow -action execute]
+    set sid [lindex [readReply] 1]
+    pushStage {status deferred}
+    peer send-xml [commandXml d2 slow -sessionid $sid -action next]
+    settle 300
+    set before [llength $::calls]
+    tacky::xmpp::component adhoc $::H resume [ticketOf 2] {status executing actions {next} default next}
+    readReply
+    pushStage {status canceled}
+    settle 300
+    list $before [llength $::calls] [dict get [lindex $::calls end] action] [dict exists [lindex $::calls end] timeout]
+} -result {2 3 cancel 1}
+
+test adhoc-fail-answers-a-deferred-request-with-an-iq-error {adhoc fail TICKET CONDITION answers the open request with that error (and its text) and returns 1, a second fail returns 0; a condition outside RFC 6120 is a Tcl error that leaves the ticket open} {*}$common -body {
+    up
+    reset
+    tacky::xmpp::component adhoc $::H command slow -name Slow -command scriptedCmd
+    pushStage {status deferred}
+    peer send-xml [commandXml d1 slow -action execute]
+    set t [ticketOf 1]
+    set bad [catch {tacky::xmpp::component adhoc $::H fail $t no-such-condition} err]
+    set ok [tacky::xmpp::component adhoc $::H fail $t not-acceptable -text "wrong code"]
+    set e [got]
+    list $bad $ok [attr $e id] [condition $e] [xsearch $e error text -get body] \
+        [tacky::xmpp::component adhoc $::H fail $t not-acceptable]
+} -result {1 1 d1 {modify not-acceptable} {wrong code} 0}
+
+test adhoc-resume-with-an-unusable-stage-answers-internal-server-error {resume with a STAGE the wire cannot carry (or one deferred again) answers the open request internal-server-error and is a Tcl error} {*}$common -body {
+    up
+    reset
+    tacky::xmpp::component adhoc $::H command slow -name Slow -command scriptedCmd
+    pushStage {status deferred}
+    pushStage {status deferred}
+    peer send-xml [commandXml d1 slow -action execute]
+    set t1 [ticketOf 1]
+    set c1 [catch {tacky::xmpp::component adhoc $::H resume $t1 {status nonsense}}]
+    set e1 [got]
+    peer send-xml [commandXml d2 slow -action execute]
+    set t2 [ticketOf 2]
+    set c2 [catch {tacky::xmpp::component adhoc $::H resume $t2 {status deferred}} m2]
+    set e2 [got]
+    list $c1 [condition $e1] $c2 $m2 [condition $e2]
+} -result {1 {cancel internal-server-error} 1 {adhoc: a resumed STAGE cannot be deferred again} {cancel internal-server-error}}
+
+# -- deferred stages under the same rules as any other ---------------------------------
+
+test adhoc-a-resumed-stage-meets-the-same-rules-as-a-returned-one {a resumed STAGE naming execute among its actions is refused (internal-server-error, a Tcl error); a session a resumed completed STAGE ends answers session-expired after; a resumed canceled STAGE goes out without its form, its notes kept} {*}$common -body {
+    up
+    reset
+    tacky::xmpp::component adhoc $::H command slow -name Slow -command scriptedCmd
+    pushStage {status deferred}
+    peer send-xml [commandXml r1 slow -action execute]
+    set c1 [catch {tacky::xmpp::component adhoc $::H resume [ticketOf 1] {status executing actions {execute next} default next}} m1]
+    set e1 [got]
+    pushStage {status executing actions {next} default next}
+    peer send-xml [commandXml r2 slow -action execute]
+    set sid [lindex [readReply] 1]
+    pushStage {status deferred}
+    peer send-xml [commandXml r3 slow -sessionid $sid -action next]
+    tacky::xmpp::component adhoc $::H resume [ticketOf 3] {status completed}
+    readReply
+    peer send-xml [commandXml r4 slow -sessionid $sid -action next]
+    set e4 [got]
+    pushStage {status deferred}
+    peer send-xml [commandXml r5 slow -action execute]
+    tacky::xmpp::component adhoc $::H resume [ticketOf 4] \
+        {status canceled notes {{type info text gone}} form {type form fields {{var x}}}}
+    set r5 [readReply]
+    list $c1 [string match *implicit* $m1] [condition $e1] [condition $e4] [appcond $e4] [lrange $r5 2 end]
+} -result {1 1 {cancel internal-server-error} {cancel not-allowed} session-expired {canceled {} {} {{info gone}} {}}}
+
+test adhoc-an-open-fresh-ticket-counts-against-the-session-limits {a fresh run deferred and not answered yet counts as a session of its requester for -max-sessions-per-jid and as one for -max-sessions, though status still counts live sessions only} {*}$common -body {
+    up -max-sessions-per-jid 1 -max-sessions 2
+    reset
+    tacky::xmpp::component adhoc $::H command slow -name Slow -command scriptedCmd
+    pushStage {status deferred}
+    peer send-xml [commandXml q1 slow -action execute -from mallory@example.test/a]
+    ticketOf 1
+    peer send-xml [commandXml q2 slow -action execute -from mallory@example.test/b]
+    set e2 [got]
+    pushStage {status deferred}
+    peer send-xml [commandXml q3 slow -action execute -from alice@example.test]
+    ticketOf 2
+    peer send-xml [commandXml q4 slow -action execute -from bob@example.test]
+    set e4 [got]
+    list [condition $e2] [condition $e4] [llength $::calls] [dict get [tacky::xmpp::component status $::H] sessions]
+} -result {{wait resource-constraint} {wait resource-constraint} 2 0}

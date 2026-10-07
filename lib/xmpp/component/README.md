@@ -37,7 +37,7 @@ close's grace (`destroy` below).
         ?-port 5347? ?-server SERVER? ?-name "Human name"? ?-reconnect 1?
         ?-connect-timeout MS? ?-backoff {MS ..}? ?-ping-interval MS?
         ?-ack-timeout MS? ?-request-timeout 30000? ?-session-timeout 600000?
-        ?-max-sessions 1000? ?-max-sessions-per-jid 10?
+        ?-max-sessions 1000? ?-max-sessions-per-jid 10? ?-defer-timeout 30000?
             -> H (tackycomponentN)
     tacky::xmpp::component connect H      dial; nothing while connecting or connected
     tacky::xmpp::component close H        polite close, no reconnect; `disconnected` follows
@@ -186,7 +186,7 @@ one key of a file's own dict). component.tcl's keys:
     domain       D, as given
     server       the server's domain
     opts         {name reconnect request_timeout session_timeout max_sessions
-                  max_sessions_per_jid backoff}
+                  max_sessions_per_jid defer_timeout backoff}
     state        the module's state word (the last `state` event)
     ready        1 while the stream is ready
     ever_ready   1 once any dial of this connect has been ready
@@ -231,7 +231,7 @@ component.tcl provides, in `::tacky::xmpp::component::component` (called as
     Cancel H ID                        cancel it (an unknown or fired ID is fine)
     Domain H -> D;  Server H -> the server's domain
     Opt H KEY -> request_timeout | session_timeout | max_sessions |
-                 max_sessions_per_jid | name | reconnect | backoff
+                 max_sessions_per_jid | defer_timeout | name | reconnect | backoff
 
 Every timer of every file goes through After/Cancel, so `destroy` cancels
 them all: after `destroy`, `after info` holds nothing of this handle, and
@@ -329,12 +329,15 @@ carries the root defaults below).
     tacky::xmpp::component adhoc H command NODE -name NAME -command CMD
         ?-allow CMD? ?-features {VAR ..}?
     tacky::xmpp::component adhoc H forget NODE
+    tacky::xmpp::component adhoc H resume TICKET STAGE                    -> 1|0
+    tacky::xmpp::component adhoc H fail TICKET CONDITION ?-type T? ?-text T? ?-app NODE?  -> 1|0
 
 CMD is called once per stage, `{*}CMD H REQ -> STAGE`:
 
     REQ   {node N sessionid S action execute|next|prev|complete|cancel
-           from JID first 0|1 form FORMDICT|"" values {var {v ..} ..} state X}
-    STAGE {status executing|completed|canceled actions {next prev complete ..}
+           from JID first 0|1 form FORMDICT|"" values {var {v ..} ..} state X
+           ticket T}
+    STAGE {status executing|completed|canceled|deferred actions {next prev complete ..}
            default ACTION form FORMDICT|"" notes {{type info|warn|error text T} ..}
            state X}
 
@@ -359,8 +362,9 @@ CMD is called once per stage, `{*}CMD H REQ -> STAGE`:
 - `cancel` always reaches CMD, whatever the last stage allowed (even a
   fresh one with no session yet: REQ's `first 1`, `sessionid ""`); the
   reply's status is forced to `canceled` regardless of what CMD returns,
-  without any form STAGE carries (STAGE's notes go out), and the session,
-  if any, is gone after.
+  without any form STAGE carries (STAGE's notes go out; no canceled reply,
+  a resumed one included, carries a form), and the session, if any, is
+  gone after.
 - `state` is opaque to the module, kept per session and handed back with
   the next REQ exactly as the previous STAGE set it (`""` on a fresh
   `execute`). A STAGE's `actions` while `executing`, if given, is drawn
@@ -374,7 +378,9 @@ CMD is called once per stage, `{*}CMD H REQ -> STAGE`:
   cancel` and `timeout 1` in REQ so it can clean up, and sends nothing; a
   fresh `execute` past `-max-sessions` live sessions in all, or past
   `-max-sessions-per-jid` live sessions of the same requester (its
-  prepared bare JID, any resource), is `resource-constraint`.
+  prepared bare JID, any resource), is `resource-constraint`; a fresh run
+  deferred and not answered yet counts as a session for both (`status`'s
+  `sessions` still counts live sessions only).
 - The reply is `<command xmlns='http://jabber.org/protocol/commands'
   node=N sessionid=S status=..>` with `<actions execute=DEFAULT>` (only
   when STAGE named real actions), one `<note type=..>` per STAGE note, and
@@ -391,6 +397,37 @@ CMD is called once per stage, `{*}CMD H REQ -> STAGE`:
   the error rule, the reason only in a `log error` event. REQ's `from` is
   the requester's JID as it came (the full JID), the timeout's REQ included;
   only `-allow` and the session binding use the prepared bare JID.
+- **Deferred stages.** A CMD that cannot answer at once (it waits on
+  another process, a network call) returns `{status deferred}` and answers
+  later with `adhoc H resume TICKET STAGE`, TICKET being REQ's `ticket` (32
+  hex characters, minted per request; a `cancel` REQ has none and cannot be
+  deferred). Until then the request is open: nothing is sent.
+  - `resume` does what returning STAGE would have done (the session opened,
+    moved on or closed, its timer restarted, the reply sent) and returns 1;
+    it returns 0, sending nothing, for a ticket that is unknown, already
+    answered, cancelled or timed out. A STAGE the wire cannot carry, or one
+    deferred again, answers the request internal-server-error and is a Tcl
+    error, as from CMD.
+  - `fail TICKET CONDITION ..` answers the request with that iq error, as
+    `fail` from CMD would have, and returns 1 (0 as for resume). A condition
+    outside RFC 6120 8.3.3 is a Tcl error that leaves the ticket open.
+  - A ticket not answered within `-defer-timeout` ms (default 30000, under
+    common client iq timeouts) is answered remote-server-timeout (type
+    wait) and logged at warn.
+  - While a continuing session has a ticket open it is busy: its
+    `-session-timeout` is suspended; any action but `cancel` on it is
+    bad-request and CMD is not called; `cancel` reaches CMD as always,
+    after the open request is answered `canceled`. A session whose ticket
+    is failed or timed out stays at its last stage, and a fresh run's
+    makes no session.
+  - `destroy` drops open tickets unanswered, like pending requests.
+  - A deferred stage meets every rule above: a resumed STAGE is checked as
+    one CMD returns (`execute` among its actions refused), a session a
+    resumed STAGE ends (completed, canceled) or that a busy `cancel` ends
+    is remembered for `<session-expired/>`, a timed-out ticket leaves its
+    session to its own `-session-timeout` (and that to session-expired),
+    and open fresh tickets count against `-max-sessions` and
+    `-max-sessions-per-jid`.
 - Disco: the commands node (`http://jabber.org/protocol/commands`) gets
   identity `automation`/`command-list`, its own feature, and `disco#items`
   with one entry per command the requester's `-allow` admits (`jid` the

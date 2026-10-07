@@ -59,7 +59,7 @@ namespace eval ::tacky::xmpp::component {
     variable Defaults {
         -domain "" -secret "" -host "" -port 5347 -command "" -server "" -name ""
         -reconnect 1 -request-timeout 30000 -session-timeout 600000 -max-sessions 1000
-        -max-sessions-per-jid 10
+        -max-sessions-per-jid 10 -defer-timeout 30000
     }
     variable PASSED {-connect-timeout -backoff -ping-interval -ack-timeout}
 }
@@ -155,7 +155,7 @@ proc ::tacky::xmpp::component::api::New {args} {
     set reconnect [dict get $o -reconnect]
     if {![string is boolean -strict $reconnect]} { Arg "-reconnect: expected boolean value but got \"$reconnect\"" }
     set reconnect [expr {$reconnect ? 1 : 0}]
-    foreach k {-request-timeout -session-timeout -max-sessions -max-sessions-per-jid} {
+    foreach k {-request-timeout -session-timeout -max-sessions -max-sessions-per-jid -defer-timeout} {
         set v [dict get $o $k]
         if {![string is entier -strict $v]} { Arg "$k: expected integer but got \"$v\"" }
         if {$v < 1} { Arg "$k must be >= 1" }
@@ -178,7 +178,8 @@ proc ::tacky::xmpp::component::api::New {args} {
             request_timeout [dict get $o -request-timeout] \
             session_timeout [dict get $o -session-timeout] \
             max_sessions [dict get $o -max-sessions] \
-            max_sessions_per_jid [dict get $o -max-sessions-per-jid] backoff $backoff] \
+            max_sessions_per_jid [dict get $o -max-sessions-per-jid] \
+            defer_timeout [dict get $o -defer-timeout] backoff $backoff] \
         state disconnected ready 0 ever_ready 0 fatal 0 conflicts 0 redial "" redial_at "" \
         pending {} routes {} handlers {} timers {} tseq 0 \
         events {} deliver "" current {}]

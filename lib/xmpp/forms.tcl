@@ -266,10 +266,59 @@ proc ::tacky::forms::serialize {form} {
 # 3.2 lets it have none: a heading, a line of text) is written without one. A result form's <reported> and <item> rows (XEP-0004 3.4)
 # are appended, through the same TableNodes serialize uses.
 #
-# Media (XEP-0221) is not written here: offer builds the fields an entity
-# hands out fresh, and nothing here holds the BOB payload or the https
-# rendering a `media` dict names -- whoever built the form dict (parse's
-# comment on `media`, above) kept those, and re-offers them its own way.
+# A field's `media` (XEP-0221) is written as a <media
+# xmlns='urn:xmpp:media-element'> after <desc> and <required/>, one <uri
+# type=T> per rendering (MediaUris), with width and height when the dict has
+# them: parse's own shape, so parse[offer[form]] keeps it. The payload is
+# not here: a cid: rendering's bytes are the host's to serve (XEP-0231,
+# urn:xmpp:bob), an https one's the host's server's.
+# A field's `media` dict (parse's shape, above) as what offer writes:
+# {{{uri U type T} ..} {-width W -height H}}. The cid: rendering first (the
+# payload the host serves over XEP-0231), then every one in `uris`, else the
+# single `uri`/`uri_type`. Every rendering needs its MIME type (XEP-0221's
+# <uri type>), and a media dict with none to write is the host's bug: an
+# error, like any other form that cannot go on the wire.
+proc ::tacky::forms::MediaUris {field} {
+    set media [dict get $field media]
+    set var [dict get $field var]
+    set uris {}
+    if {[dict exists $media cid] && [dict get $media cid] ne ""} {
+        set type [expr {[dict exists $media type] ? [dict get $media type] : ""}]
+        lappend uris [dict create uri cid:[dict get $media cid] type $type]
+    }
+    if {[dict exists $media uris] && [llength [dict get $media uris]]} {
+        foreach u [dict get $media uris] {
+            if {[catch {dict size $u}] || ![dict exists $u uri]} {
+                error "offer: field \"$var\": every media uris entry needs a uri"
+            }
+            lappend uris [dict create uri [dict get $u uri] \
+                type [expr {[dict exists $u type] ? [dict get $u type] : ""}]]
+        }
+    } elseif {[dict exists $media uri] && [dict get $media uri] ne ""} {
+        lappend uris [dict create uri [dict get $media uri] \
+            type [expr {[dict exists $media uri_type] ? [dict get $media uri_type] : ""}]]
+    }
+    if {![llength $uris]} {
+        error "offer: field \"$var\": its media names no cid, uri or uris"
+    }
+    foreach u $uris {
+        if {[dict get $u type] eq ""} {
+            error "offer: field \"$var\": media \"[dict get $u uri]\" has no type"
+        }
+    }
+    set dims {}
+    foreach dim {width height} {
+        if {[dict exists $media $dim]} {
+            set v [dict get $media $dim]
+            if {![string is entier -strict $v] || $v <= 0} {
+                error "offer: field \"$var\": media $dim must be a positive integer"
+            }
+            lappend dims -$dim $v
+        }
+    }
+    return [list $uris $dims]
+}
+
 proc ::tacky::forms::offer {form} {
     set type [expr {[dict exists $form type] && [dict get $form type] ne "" ? [dict get $form type] : "form"}]
     j x -ns jabber:x:data -type $type {
@@ -293,10 +342,17 @@ proc ::tacky::forms::offer {form} {
                     && [dict get $field label] ne ""} {
                 lappend opts -label [dict get $field label]
             }
+            set media [expr {[dict exists $field media] ? [MediaUris $field] : ""}]
             j field {*}$opts {
                 set desc [dict get $field desc]
                 if {$desc ne ""} { j desc -body $desc }
                 if {[dict get $field required]} { j required }
+                if {$media ne ""} {
+                    lassign $media muris mdims
+                    j media -ns urn:xmpp:media-element {*}$mdims {
+                        foreach u $muris { j uri -type [dict get $u type] -body [dict get $u uri] }
+                    }
+                }
                 foreach v [dict get $field value] { j value -body $v }
                 if {[dict exists $field options]} {
                     foreach opt [dict get $field options] {

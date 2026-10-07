@@ -18,7 +18,13 @@
 #
 # `cancel` always reaches CMD, whatever the last stage allowed, and its
 # answer's status is forced to `canceled` regardless of what CMD returns,
-# without the form CMD may have returned (its notes go out).
+# without the form CMD may have returned (its notes go out); so is every
+# canceled reply, a resumed one included (SendStage).
+# A CMD may also answer later: {status deferred} now, `adhoc H resume TICKET
+# STAGE` (or `adhoc H fail TICKET ..`) when it can, within -defer-timeout
+# ("deferred stages" below). A resumed STAGE goes through the same checks,
+# session-expired record and limits as one CMD returns.
+#
 # A session that falls silent for `-session-timeout` ms calls CMD with
 # action `cancel` and `timeout 1` in REQ so it can clean up, and sends
 # nothing. A CMD that throws is not caught here: the dispatcher's own error
@@ -49,12 +55,14 @@ namespace eval ::tacky::xmpp::component::adhoc {
 # -- the public ensemble: `tacky::xmpp::component adhoc H ...` ---------------------
 
 proc ::tacky::xmpp::component::adhoc::Cmd {H args} {
-    if {![llength $args]} { Arg "wrong # args: should be \"adhoc H command|forget ...\"" }
+    if {![llength $args]} { Arg "wrong # args: should be \"adhoc H command|forget|resume|fail ...\"" }
     set sub [lindex $args 0]
     set rest [lrange $args 1 end]
     switch -- $sub {
         command { tailcall Command $H {*}$rest }
         forget  { tailcall Forget $H {*}$rest }
+        resume  { tailcall Resume $H {*}$rest }
+        fail    { tailcall FailTicket $H {*}$rest }
         default { Arg "adhoc: unknown subcommand \"$sub\"" }
     }
 }
@@ -171,7 +179,10 @@ proc ::tacky::xmpp::component::adhoc::Register {H} {
 #
 #   commands   node -> {name NAME cmd CMD allow ALLOWCMD features {VAR ..}}
 #   sessions   sessionid -> {node N requester BARE from FULLJID timer TID
-#                            actions {..} default ACTION state X cmd CMD}
+#                            actions {..} default ACTION state X cmd CMD
+#                            busy TICKET|""}
+#   tickets    ticket -> the open request of a deferred stage ("deferred
+#              stages" below)
 #   ended      sessionid -> {requester BARE node N at MS}: the sessions that
 #              completed, were canceled or timed out, oldest first, each kept
 #              for -session-timeout ms and never more than -max-sessions of
@@ -258,10 +269,24 @@ proc ::tacky::xmpp::component::adhoc::Expired {H sid requester node} {
 }
 
 # The live sessions of one requester (a prepared bare JID).
+# A busy session (a continuation deferred) is a session already; a fresh
+# run deferred has none until it is resumed, so its open ticket counts too.
 proc ::tacky::xmpp::component::adhoc::CountOf {H bare} {
     set n 0
     dict for {sid sess} [Dget $H adhoc sessions {}] {
         if {[DGet $sess requester] eq $bare} { incr n }
+    }
+    dict for {t rec} [Dget $H adhoc tickets {}] {
+        if {[dict get $rec fresh] && [dict get $rec bare] eq $bare} { incr n }
+    }
+    return $n
+}
+
+# The fresh runs deferred and not answered yet (for -max-sessions).
+proc ::tacky::xmpp::component::adhoc::FreshTickets {H} {
+    set n 0
+    dict for {t rec} [Dget $H adhoc tickets {}] {
+        if {[dict get $rec fresh]} { incr n }
     }
     return $n
 }
@@ -394,7 +419,9 @@ proc ::tacky::xmpp::component::adhoc::NormalizeActions {stage} {
 proc ::tacky::xmpp::component::adhoc::SendStage {H request sid cnode status actions default stage} {
     variable NS_COMMANDS
     set notes [DGet $stage notes {}]
-    set form [DGet $stage form ""]
+    # A canceled command reads no more input: a form CMD returned with it
+    # (a cancel's forced status, or a resumed canceled STAGE) is not sent.
+    set form [expr {$status eq "canceled" ? "" : [DGet $stage form ""]}]
     set payload [j command -ns $NS_COMMANDS -node $cnode -sessionid $sid -status $status {
         if {[llength $actions]} {
             j actions -execute $default {
@@ -420,6 +447,140 @@ proc ::tacky::xmpp::component::adhoc::SessionTimeout {H sid} {
         from [DGet $sess from] first 0 form "" values {} state [DGet $sess state] timeout 1]
     {*}[DGet $sess cmd] $H $req
     return
+}
+
+# -- deferred stages ------------------------------------------------------------------
+#
+# A CMD that cannot answer at once returns {status deferred}; REQ's `ticket`
+# names the request, and the host answers it later with `adhoc H resume
+# TICKET STAGE` (or `adhoc H fail TICKET CONDITION ..`). Until then the
+# request is open: the dispatcher answers nothing for a handler that returns
+# without answering. A ticket's record, in the adhoc dict's `tickets`:
+#
+#   {request NODE sid S cnode N cmd CMD bare B from F fresh 0|1 timer T}
+#
+# A continuing session with a ticket open is `busy` (its record's `busy`
+# key): its -session-timeout is suspended, every action but cancel on it is
+# bad-request, and cancel answers the open request canceled before its own.
+# A ticket not resumed within -defer-timeout answers remote-server-timeout;
+# a continuing session is back at its last stage, a fresh run made none.
+
+proc ::tacky::xmpp::component::adhoc::GetTicket {H ticket} {
+    set a [Get $H adhoc]
+    if {[dict exists $a tickets $ticket]} { return [dict get $a tickets $ticket] }
+    return ""
+}
+
+proc ::tacky::xmpp::component::adhoc::TakeTicket {H ticket} {
+    set a [Get $H adhoc]
+    if {![dict exists $a tickets $ticket]} { return "" }
+    set rec [dict get $a tickets $ticket]
+    dict unset a tickets $ticket
+    Set $H adhoc $a
+    component::Cancel $H [dict get $rec timer]
+    return $rec
+}
+
+proc ::tacky::xmpp::component::adhoc::Defer {H ticket request sid cnode cmd bare from fresh} {
+    set timer [component::After $H [component::Opt $H defer_timeout] \
+        [list ::tacky::xmpp::component::adhoc::DeferTimeout $H $ticket]]
+    set a [Get $H adhoc]
+    dict set a tickets $ticket [dict create request $request sid $sid cnode $cnode cmd $cmd \
+        bare $bare from $from fresh $fresh timer $timer]
+    Set $H adhoc $a
+    if {!$fresh} {
+        set sess [GetSession $H $sid]
+        component::Cancel $H [DGet $sess timer]
+        dict set sess timer ""
+        dict set sess busy $ticket
+        SetSession $H $sid $sess
+    }
+}
+
+# A continuing session whose ticket is gone without a new stage: back at its
+# last stage, with its -session-timeout running again.
+proc ::tacky::xmpp::component::adhoc::Unbusy {H sid} {
+    set sess [GetSession $H $sid]
+    if {$sess eq ""} return
+    dict set sess busy ""
+    dict set sess timer [component::After $H [component::Opt $H session_timeout] \
+        [list ::tacky::xmpp::component::adhoc::SessionTimeout $H $sid]]
+    SetSession $H $sid $sess
+}
+
+proc ::tacky::xmpp::component::adhoc::DeferTimeout {H ticket} {
+    set rec [TakeTicket $H $ticket]
+    if {$rec eq ""} return
+    component::Log $H warn "ad-hoc command [dict get $rec cnode]: a deferred stage was not\
+        resumed in [component::Opt $H defer_timeout] ms: answered remote-server-timeout"
+    component::Error $H [dict get $rec request] remote-server-timeout
+    if {![dict get $rec fresh]} { Unbusy $H [dict get $rec sid] }
+}
+
+# `adhoc H resume TICKET STAGE` -> 1, or 0 for a ticket that is unknown,
+# answered, cancelled or timed out (nothing is sent then). A STAGE the wire
+# cannot carry answers the open request internal-server-error and is a Tcl
+# error here, the host's bug, as it would have been from CMD.
+proc ::tacky::xmpp::component::adhoc::Resume {H args} {
+    if {[llength $args] != 2} { Arg "wrong # args: should be \"adhoc H resume TICKET STAGE\"" }
+    lassign $args ticket stage
+    set rec [TakeTicket $H $ticket]
+    if {$rec eq ""} { return 0 }
+    dict with rec {}
+    if {[catch {
+        if {[DGet $stage status] eq "deferred"} { error "adhoc: a resumed STAGE cannot be deferred again" }
+        CheckStage $stage
+    } err]} {
+        component::Error $H $request internal-server-error
+        if {!$fresh} { Unbusy $H $sid }
+        error $err
+    }
+    Apply $H $request $sid $cnode $cmd $bare $from $stage ""
+    return 1
+}
+
+# `adhoc H fail TICKET CONDITION ?-type T? ?-text T? ?-app NODE?` -> 1 | 0: the
+# open request answered with that iq error, as `fail` from CMD would have; a
+# continuing session stays at its last stage.
+proc ::tacky::xmpp::component::adhoc::FailTicket {H args} {
+    if {[llength $args] < 2} {
+        Arg "wrong # args: should be \"adhoc H fail TICKET CONDITION ?-type T? ?-text T? ?-app NODE?\""
+    }
+    set rest [lassign $args ticket cond]
+    set rec [GetTicket $H $ticket]
+    if {$rec eq ""} { return 0 }
+    # Checked before the ticket is spent: a bad condition is the host's error
+    # and leaves the request open for a correct call.
+    component::Error $H [dict get $rec request] $cond {*}$rest
+    TakeTicket $H $ticket
+    if {![dict get $rec fresh]} { Unbusy $H [dict get $rec sid] }
+    return 1
+}
+
+# A STAGE (checked) applied: the session opened, moved on or closed, its
+# timer restarted, the <command/> reply sent. OLDTIMER is the continuing
+# session's timer to cancel ("" for none).
+proc ::tacky::xmpp::component::adhoc::Apply {H request sid cnode cmd bare from stage oldTimer} {
+    set status [DGet $stage status]
+    if {$oldTimer ne ""} { component::Cancel $H $oldTimer }
+    if {$status eq "executing"} {
+        lassign [NormalizeActions $stage] xmlActions xmlDefault validActions validDefault
+        set timer [component::After $H [component::Opt $H session_timeout] \
+            [list ::tacky::xmpp::component::adhoc::SessionTimeout $H $sid]]
+        SetSession $H $sid [dict create node $cnode requester $bare from $from timer $timer \
+            actions $validActions default $validDefault state [DGet $stage state ""] cmd $cmd busy ""]
+    } else {
+        set xmlActions {}
+        set xmlDefault ""
+        # Remembered as ended (session-expired) either way: DropSession for
+        # a session, Tombstone for a single-stage run that never had one.
+        if {[GetSession $H $sid] ne ""} {
+            DropSession $H $sid
+        } else {
+            Tombstone $H $sid $bare $cnode
+        }
+    }
+    SendStage $H $request $sid $cnode $status $xmlActions $xmlDefault $stage
 }
 
 # -- the responder -------------------------------------------------------------------
@@ -459,35 +620,29 @@ proc ::tacky::xmpp::component::adhoc::Handler {H node} {
             if {![Exists $H]} return
             CheckStage $stage
             Tombstone $H $sid $bare $cnode
-            SendStage $H $node $sid $cnode canceled {} "" [dict remove $stage form]
+            SendStage $H $node $sid $cnode canceled {} "" $stage
             return
         }
 
         # One requester may not take every session (-max-sessions-per-jid),
         # nor all of them together more than -max-sessions.
-        if {[Count $H] >= [component::Opt $H max_sessions]
+        # A fresh run deferred and not yet answered counts as a session.
+        if {[Count $H] + [FreshTickets $H] >= [component::Opt $H max_sessions]
                 || [CountOf $H $bare] >= [component::Opt $H max_sessions_per_jid]} {
             component::Fail resource-constraint
         }
 
+        set ticket [NewSessionid]
         set req [dict create node $cnode sessionid "" action execute from $from \
-            first 1 form $form values $values state ""]
+            first 1 form $form values $values state "" ticket $ticket]
         set stage [{*}$cmd $H $req]
         if {![Exists $H]} return
-        CheckStage $stage
-        set status [DGet $stage status]
-        if {$status eq "executing"} {
-            lassign [NormalizeActions $stage] xmlActions xmlDefault validActions validDefault
-            set timer [component::After $H [component::Opt $H session_timeout] \
-                [list ::tacky::xmpp::component::adhoc::SessionTimeout $H $sid]]
-            SetSession $H $sid [dict create node $cnode requester $bare from $from timer $timer \
-                actions $validActions default $validDefault state [DGet $stage state ""] cmd $cmd]
-        } else {
-            set xmlActions {}
-            set xmlDefault ""
-            Tombstone $H $sid $bare $cnode
+        if {[DGet $stage status] eq "deferred"} {
+            Defer $H $ticket $node $sid $cnode $cmd $bare $from 1
+            return
         }
-        SendStage $H $node $sid $cnode $status $xmlActions $xmlDefault $stage
+        CheckStage $stage
+        Apply $H $node $sid $cnode $cmd $bare $from $stage ""
         return
     }
 
@@ -504,7 +659,16 @@ proc ::tacky::xmpp::component::adhoc::Handler {H node} {
     set cmd [DGet $sess cmd]
     set sid $sessionid
 
+    set busy [DGet $sess busy ""]
     if {$action eq "cancel"} {
+        if {$busy ne ""} {
+            # The open request is answered canceled first; a later resume of
+            # its ticket finds nothing and sends nothing.
+            set rec [TakeTicket $H $busy]
+            if {$rec ne ""} {
+                SendStage $H [dict get $rec request] $sid $cnode canceled {} "" {}
+            }
+        }
         component::Cancel $H [DGet $sess timer]
         DropSession $H $sid
         set req [dict create node $cnode sessionid $sid action cancel from $from \
@@ -512,8 +676,12 @@ proc ::tacky::xmpp::component::adhoc::Handler {H node} {
         set stage [{*}$cmd $H $req]
         if {![Exists $H]} return
         CheckStage $stage
-        SendStage $H $node $sid $cnode canceled {} "" [dict remove $stage form]
+        SendStage $H $node $sid $cnode canceled {} "" $stage
         return
+    }
+
+    if {$busy ne ""} {
+        component::Fail bad-request -text "this session's last request is still being answered"
     }
 
     # XEP-0050 3.4: `execute` is the default action, which <actions
@@ -527,23 +695,16 @@ proc ::tacky::xmpp::component::adhoc::Handler {H node} {
     # stage that named none (NormalizeActions).
     if {$action ni [DGet $sess actions]} { component::Fail bad-request -app [BadAction] }
 
+    set ticket [NewSessionid]
     set req [dict create node $cnode sessionid $sid action $action from $from \
-        first 0 form $form values $values state [DGet $sess state]]
+        first 0 form $form values $values state [DGet $sess state] ticket $ticket]
     set stage [{*}$cmd $H $req]
     if {![Exists $H]} return
-    CheckStage $stage
-    set status [DGet $stage status]
-    component::Cancel $H [DGet $sess timer]
-    if {$status eq "executing"} {
-        lassign [NormalizeActions $stage] xmlActions xmlDefault validActions validDefault
-        set timer [component::After $H [component::Opt $H session_timeout] \
-            [list ::tacky::xmpp::component::adhoc::SessionTimeout $H $sid]]
-        SetSession $H $sid [dict create node $cnode requester $bare from $from timer $timer \
-            actions $validActions default $validDefault state [DGet $stage state ""] cmd $cmd]
-    } else {
-        set xmlActions {}
-        set xmlDefault ""
-        DropSession $H $sid
+    if {[DGet $stage status] eq "deferred"} {
+        if {[GetSession $H $sid] eq ""} { component::Error $H $node item-not-found; return }
+        Defer $H $ticket $node $sid $cnode $cmd $bare $from 0
+        return
     }
-    SendStage $H $node $sid $cnode $status $xmlActions $xmlDefault $stage
+    CheckStage $stage
+    Apply $H $node $sid $cnode $cmd $bare $from $stage [DGet $sess timer]
 }
