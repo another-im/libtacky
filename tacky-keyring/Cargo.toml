@@ -1,11 +1,17 @@
+# Its own workspace root: there is no Cargo workspace in this repository
+# since the restructure of 2026-10-07; deps.mk builds each of the four
+# crates here (tacky-core, tacky-keyring, tacky-crypto, tacky-omemo) by its
+# own manifest, all into one shared target tree (CARGO_TARGET_DIR).
+[workspace]
+
 [package]
 name = "tacky-keyring"
 description = "The client's keyring: a store's data-encryption key wrapped once per way of unlocking it (passphrase, PIN, device) in a JSON file beside the database, and the Argon2id / XChaCha20-Poly1305 primitives the sealed backup is built from"
-version.workspace = true
-edition.workspace = true
-rust-version.workspace = true
-license.workspace = true
-repository.workspace = true
+version = "1.0.0-beta1"
+edition = "2024"
+rust-version = "1.85"
+license = "GPL-3.0-or-later"
+repository = "https://dev.another.im/another-im/libtacky"
 readme = "README.md"
 
 [package.metadata.docs.rs]
@@ -30,5 +36,33 @@ zeroize = "1"
 ## every slot records its parameters.
 fast-kdf = []
 
-[lints]
-workspace = true
+[lints.rust]
+missing_debug_implementations = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+# Every public item is documented: these crates are the API third parties see.
+missing_docs = "warn"
+# `docsrs` is set by docs.rs (rustdoc-args in the crates' metadata) and gates
+# the doc(cfg(...)) feature markers; declare it so the check-cfg lint knows it.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(docsrs)'] }
+
+[lints.rustdoc]
+# `make doc` builds with -D warnings; these make the same rules bite in cargo
+# check and clippy too, where they are seen first.
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "warn"
+bare_urls = "warn"
+
+[lints.clippy]
+indexing_slicing = "warn"
+
+[profile.release]
+debug = 1
+
+# The KDF underneath the keyring, optimised even in debug builds: a
+# memory-hard function interpreted rather than compiled made every unlock in
+# a debug `cargo test` take about a second (the storage suite took minutes
+# of it on 2026-09-24). Nothing of ours is optimised here, so the crates
+# under test keep their debug assertions and overflow checks; only the
+# library they call runs at the speed a shipped build has.
+[profile.dev.package.argon2]
+opt-level = 3

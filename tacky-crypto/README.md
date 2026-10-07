@@ -36,10 +36,12 @@ AES where the target has it.
 
 ## Building and testing
 
-Its own workspace root, deliberately: libtacky's `Cargo.toml` is a workspace
-of the three backend crates. `deps.mk` names this manifest (`TACKY_CRYPTO_WS`):
-`make tacky-crypto` builds `libtacky_crypto.a` in release, and `test-rust`
-runs the suite below. Alone, in the build image:
+Its own workspace root, deliberately: there is no Cargo workspace in this
+repository since the restructure of 2026-10-07 (every crate here, this one
+included, stands alone, built into one shared target tree). `deps.mk`
+names this manifest (`TACKY_CRYPTO_CARGO`): `make tacky-crypto` builds
+`libtacky_crypto.a` in release, and `test-rust` runs the suite below.
+Alone, in the build image:
 
 ```sh
 docker/run.sh bash -c 'cd /src/tacky-crypto && \
@@ -53,8 +55,9 @@ HMAC-SHA3 examples for HMAC, RFC 5869 for HKDF, RFC 6070 and RFC 7914 for
 PBKDF2 (Python's hashlib the referee where no vector is published: PBKDF2
 over SHA-3), NIST SP 800-38A for CBC and CTR, McGrew and Viega's GCM test
 vectors, RFC 7748 and RFC 8032 for the curve. Coverage is measured the way
-`deps.mk`'s `coverage-rust` measures the workspace (`-C instrument-coverage`,
-`llvm-profdata-19`, `llvm-cov-19`) and is 100 % of lines in every file.
+`deps.mk`'s `coverage-rust` measures this crate, among the four
+(`-C instrument-coverage`, `llvm-profdata-19`, `llvm-cov-19`) and is 100 %
+of lines in every file.
 
 ## Not yet
 

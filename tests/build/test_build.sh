@@ -233,10 +233,15 @@ test_the_load_check_puts_only_built_extensions_on_auto_path() {
 }
 
 test_every_cargo_build_holds_to_the_lockfile() {
+    # rust: now builds tacky-keyring and tacky-core by their own manifests,
+    # neither a Cargo workspace member (two `cargo build` lines, not one):
+    # every one of them must hold --locked, not just one of the two.
     out=$($MAKE -n -B rust 2>&1 | grep 'cargo build')
-    printf '%s\n' "$out" | grep -q -e '--locked' || { echo "cargo build without --locked: $out"; return 1; }
+    [ -n "$out" ] || { echo "rust built nothing: $out"; return 1; }
+    printf '%s\n' "$out" | grep -v -e '--locked' && { echo "cargo build without --locked: $out"; return 1; }
     out=$($MAKE -n -B -f platforms/wasm.mk wasm-toolchain "$(pwd)/_build/wasm/target/wasm32-unknown-emscripten/release/libtacky_core.a" 2>&1 | grep 'rustc')
     printf '%s\n' "$out" | grep -q -e '--locked' || { echo "the wasm core without --locked: $out"; return 1; }
+    return 0
 }
 
 test_the_wasm_backend_builds_the_release_rust_core_by_default() {

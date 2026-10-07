@@ -7,9 +7,12 @@
 # picomemo;
 # C remains only as the Tcl glue over this crate's C ABI.
 #
-# Its own workspace root, like tacky-crypto: deps.mk builds it by its
-# manifest into a target tree of its own. Its only cryptography is tacky-crypto's, plus curve25519-dalek
-# for the Edwards arithmetic XEdDSA needs.
+# Its own workspace root, like tacky-crypto: there is no Cargo workspace in
+# this repository since the restructure of 2026-10-07, and deps.mk builds
+# this one by its own manifest into the shared target tree (CARGO_TARGET_DIR)
+# the other three crates build into too. Its only cryptography is
+# tacky-crypto's, plus curve25519-dalek for the Edwards arithmetic XEdDSA
+# needs.
 [workspace]
 
 [package]
@@ -43,4 +46,18 @@ cc = { version = "1", optional = true }
 [lints.rust]
 missing_debug_implementations = "warn"
 unsafe_op_in_unsafe_fn = "deny"
+# Every public item is documented: these crates are the API third parties see.
 missing_docs = "warn"
+# `docsrs` is set by docs.rs (rustdoc-args in the crates' metadata) and gates
+# the doc(cfg(...)) feature markers; declare it so the check-cfg lint knows it.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(docsrs)'] }
+
+[lints.rustdoc]
+# `make doc` builds with -D warnings; these make the same rules bite in cargo
+# check and clippy too, where they are seen first.
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "warn"
+bare_urls = "warn"
+
+[lints.clippy]
+indexing_slicing = "warn"

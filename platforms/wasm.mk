@@ -103,7 +103,7 @@ override WASM_TARGET_DIR := $(abspath $(WASM_TARGET_DIR))
 CARGO_LOCKED    ?= --locked
 RUST_TGT        := wasm32-unknown-emscripten
 RUST_A          := $(WASM_TARGET_DIR)/$(RUST_TGT)/$(WASM_PROFILE)/libtacky_core.a
-TACKY_OMEMO_A       := $(WASM_TARGET_DIR)-ratchet/$(RUST_TGT)/$(WASM_PROFILE)/libtacky_omemo.a
+TACKY_OMEMO_A       := $(WASM_TARGET_DIR)/$(RUST_TGT)/$(WASM_PROFILE)/libtacky_omemo.a
 CRYPTO_A        := $(WASM_TARGET_DIR)/$(RUST_TGT)/$(WASM_PROFILE)/libtacky_crypto.a
 
 EXT       := $(TACKY_DIR)/ext
@@ -116,7 +116,7 @@ CRYPTO_RS := $(TACKY_DIR)/tacky-crypto
 NOTIFY    := $(TACKY_DIR)/embed
 RUST_SRCS := $(shell find $(FFI)/src $(KEYRING)/src -name '*.rs' 2>/dev/null) \
              $(FFI)/Cargo.toml $(KEYRING)/Cargo.toml \
-             $(TACKY_DIR)/Cargo.toml $(TACKY_DIR)/Cargo.lock
+             $(FFI)/Cargo.lock
 TACKY_OMEMO_SRCS := $(shell find $(TACKY_OMEMO)/src $(TACKY_DIR)/tacky-crypto/src -name '*.rs' 2>/dev/null) \
                 $(TACKY_OMEMO)/Cargo.toml $(TACKY_OMEMO)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml
 
@@ -349,10 +349,10 @@ $(CRYPTO_A): $(wildcard $(CRYPTO_RS)/src/*.rs) $(CRYPTO_RS)/Cargo.toml $(CRYPTO_
 	    $(if $(filter release,$(WASM_PROFILE)),--release) --crate-type staticlib
 
 # The OMEMO ratchet, a workspace of its own (tacky-crypto beside it by
-# path), with the same panic=abort and its own target tree; it declares no
-# cdylib, so a plain build.
+# path), with the same panic=abort, into the same shared target tree as the
+# two above; it declares no cdylib, so a plain build.
 $(TACKY_OMEMO_A): $(TACKY_OMEMO_SRCS) | $(EM_READY)
-	CARGO_TARGET_DIR=$(WASM_TARGET_DIR)-ratchet \
+	CARGO_TARGET_DIR=$(WASM_TARGET_DIR) \
 	    $(if $(WASM_RUSTC),RUSTC=$(WASM_RUSTC)) RUSTFLAGS="-C panic=abort" \
 	    $(WASM_CARGO) build $(CARGO_LOCKED) --manifest-path $(TACKY_OMEMO)/Cargo.toml --lib --target $(RUST_TGT) \
 	    $(if $(filter release,$(WASM_PROFILE)),--release)

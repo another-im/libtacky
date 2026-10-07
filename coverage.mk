@@ -52,14 +52,11 @@ coverage-all: coverage-all-build coverage-all-run coverage-all-report
 coverage-all-build: $(LIBRESSL_LIB)
 	rm -rf $(COV_DIR)/rust $(COV_DIR)/c $(COV_DIR)/tcl $(COV_DIR)/ext
 	mkdir -p $(COV_ALL_PROF) $(COV_DIR)/c $(COV_DIR)/tcl
-	RUSTFLAGS='-C instrument-coverage' CARGO_TARGET_DIR=$(COV_DIR)/target \
-	LLVM_PROFILE_FILE=$(COV_ALL_PROF)/cargo-%p-%m.profraw \
-	    $(CARGO) test $(CARGO_WS) --workspace --features tacky-keyring/fast-kdf
-	RUSTFLAGS='-C instrument-coverage' CARGO_TARGET_DIR=$(COV_DIR)/target \
-	    $(CARGO) test $(CARGO_WS) --workspace --features tacky-keyring/fast-kdf \
-	    --no-run --message-format=json 2>/dev/null \
-	  | python3 -c 'import json,sys; [print(m["executable"]) for m in map(json.loads, sys.stdin) if m.get("reason") == "compiler-artifact" and m.get("executable") and m.get("profile", {}).get("test")]' \
-	  > $(COV_DIR)/rust/objects.txt
+	: > $(COV_DIR)/rust/objects.txt
+	$(call cov-rust-crate,$(TACKY_KEYRING_DIR),--features fast-kdf)
+	$(call cov-rust-crate,$(TACKY_CORE_DIR),--features tacky-keyring/fast-kdf)
+	$(call cov-rust-crate,$(TACKY_CRYPTO_DIR),)
+	$(call cov-rust-crate,$(TACKY_OMEMO_DIR),--features oracle)
 	RUSTFLAGS='-C instrument-coverage' \
 	LLVM_PROFILE_FILE=$(COV_ALL_PROF)/build-%p-%m.profraw \
 	$(MAKE) -f $(firstword $(MAKEFILE_LIST)) EXT_DIR=$(COV_DIR)/ext \

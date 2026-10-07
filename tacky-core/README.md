@@ -94,7 +94,7 @@ make -f deps.mk check-headers    # fail if either header no longer matches
 
 ## Tests
 
-`cargo test -p tacky-core`: the modules' own tests, and under `tests/` the
+`cargo test`: the modules' own tests, and under `tests/` the
 stream ABI end to end (`stream_*.rs`) against the TLS and WebSocket relay
 of `examples/stream_relay.rs`, the view both ways, the transport's dial and
 the host-meta reads. `examples/tls_test_server.rs` is the HTTPS peer of the
@@ -103,12 +103,12 @@ host's tests of the TLS client.
 ## Documentation
 
 ```sh
-cargo doc -p tacky-core --open
+cargo doc --open
 ```
 
 ## Building
 
-`cargo build -p tacky-core` produces `libtacky_core.{a,so}`. A host links
+`cargo build` produces `libtacky_core.{a,so}`. A host links
 the static archive (as `libtacky.a` does) or the shared object (as a host
 whose several extensions load into one process does, sharing one copy).
 Pure Rust throughout: no C library is linked beyond what aws-lc-rs builds,
@@ -116,4 +116,4 @@ and the same crate builds for the browser worker.
 
 ## License
 
-GPL-3.0 (the workspace's LICENSE, at libtacky's root).
+GPL-3.0 (the repository's LICENSE, at libtacky's root).

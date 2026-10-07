@@ -89,8 +89,10 @@ A_PREFIX    := $(A_OUT)/prefix
 # The sources, shared with the native build: the same checkouts and the same
 # pinned tarballs, so a cross build cannot drift from what the tree tests.
 # The floor is under libtacky since 2026-09-24 (ROBOTS.md §10.103): the
-# C library, the Tcl extensions and the Cargo workspace are its submodules.
-CARGO_MANIFEST := $(TACKY_DIR)/Cargo.toml
+# C library, the Tcl extensions and the Rust crates are its submodules. No
+# crate is a Cargo workspace member since 2026-10-07 (deps.mk says why), so
+# this names tacky-core's own manifest.
+CARGO_MANIFEST := $(TACKY_DIR)/tacky-core/Cargo.toml
 TACKY_OMEMO_DIR    := $(TACKY_DIR)/tacky-omemo
 
 LIBRESSL_VER    ?= 4.3.2
@@ -125,9 +127,10 @@ A_RUST_PROFILE     ?= release
 A_RUST_FFI := $(A_CARGO_TARGET_DIR)/$(ANDROID_TRIPLE)/$(A_RUST_PROFILE)/libtacky_core.a
 # tacky-crypto, always release (deps.mk says why).
 A_TACKY_CRYPTO := $(A_CARGO_TARGET_DIR)/$(ANDROID_TRIPLE)/release/libtacky_crypto.a
-# The OMEMO ratchet (with tacky-crypto), a workspace of its own: its own
-# target dir too, always release.
-A_OMEMO_TARGET_DIR ?= $(A_OUT)/target-ratchet
+# The OMEMO ratchet (with tacky-crypto), a workspace of its own (its
+# Cargo.toml says why), always release; the same target tree as the two
+# above, since it is one CARGO_TARGET_DIR now, not a tree of its own.
+A_OMEMO_TARGET_DIR ?= $(A_CARGO_TARGET_DIR)
 A_OMEMO := $(A_OMEMO_TARGET_DIR)/$(ANDROID_TRIPLE)/release/libtacky_omemo.a
 
 ANDROID_ARCHIVES := $(A_SSL) $(A_CRYPTO) $(A_RUST_FFI) $(A_TACKY_CRYPTO) $(A_OMEMO)
@@ -199,15 +202,16 @@ CARGO ?= cargo
 # Cargo.lock is the pin (deps.mk says why); CARGO_LOCKED= to re-resolve on purpose.
 CARGO_LOCKED ?= --locked
 
-# Every Rust source in the workspace, so a change anywhere in the two crates
-# this archive rolls up (tacky-core, tacky-keyring) re-runs cargo.
+# Every Rust source either crate has, so a change anywhere in the two
+# crates this archive rolls up (tacky-core, tacky-keyring, the latter
+# through the former's path dependency) re-runs cargo.
 # Without them the rule has no prerequisite that changes, and make skips
 # cargo entirely after a source change -- the archive then links with
 # whatever it held, and the first symptom is an undefined symbol from a
 # module that was added upstream.
 A_RUST_SRCS := $(shell find $(TACKY_DIR)/tacky-core $(TACKY_DIR)/tacky-keyring \
                    -name '*.rs' -o -name 'Cargo.toml' 2>/dev/null) \
-               $(CARGO_MANIFEST) $(TACKY_DIR)/Cargo.lock
+               $(CARGO_MANIFEST) $(TACKY_DIR)/tacky-core/Cargo.lock
 
 $(A_RUST_FFI): $(A_RUST_SRCS)
 	@$(CARGO) --version >/dev/null
@@ -218,7 +222,7 @@ $(A_RUST_FFI): $(A_RUST_SRCS)
 	  exit 1; }
 	env $(A_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) --manifest-path $(CARGO_MANIFEST) \
 	    $(if $(filter release,$(A_RUST_PROFILE)),--release,) \
-	    --target $(ANDROID_TRIPLE) -p tacky-core
+	    --target $(ANDROID_TRIPLE)
 
 # tacky-crypto: a workspace of its own (tacky-crypto/Cargo.toml), so
 # its manifest is named; pure Rust, so nothing but the linker is needed.
@@ -229,7 +233,7 @@ $(A_TACKY_CRYPTO): $(wildcard $(A_TACKY_CRYPTO_DIR)/src/*.rs) $(A_TACKY_CRYPTO_D
 
 $(A_OMEMO): $(shell find $(TACKY_OMEMO_DIR)/src $(TACKY_DIR)/tacky-crypto/src -name '*.rs' 2>/dev/null) \
               $(TACKY_OMEMO_DIR)/Cargo.toml $(TACKY_OMEMO_DIR)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml
-	env $(A_CARGO_ENV) CARGO_TARGET_DIR=$(A_OMEMO_TARGET_DIR) $(CARGO) build $(CARGO_LOCKED) \
+	env $(A_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) \
 	    --manifest-path $(TACKY_OMEMO_DIR)/Cargo.toml --release --target $(ANDROID_TRIPLE) --lib
 
 # ---------------------------------------------------------------------------

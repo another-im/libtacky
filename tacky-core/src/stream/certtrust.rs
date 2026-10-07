@@ -347,7 +347,7 @@ fn reason_of(e: &TlsError, self_signed: bool) -> &'static str {
 // -- the few fields of a certificate a user is shown --------------------------
 //
 // A DER walk over TBSCertificate (RFC 5280 §4.1) to the issuer, the validity
-// and the subject, rather than an X.509 crate: the workspace links none
+// and the subject, rather than an X.509 crate: this crate links none
 // outside its dev-dependencies, and these three fields are all a dialog
 // shows. Anything unexpected is `None`, and the report goes out without them.
 

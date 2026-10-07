@@ -55,11 +55,11 @@ pub fn random(n: usize) -> Vec<u8>
 ## Feature
 
 - `fast-kdf`: Argon2id at 8 MiB and one pass instead of 64 MiB and three,
-  for the short test suite (`cargo test --workspace --features
-  tacky-keyring/fast-kdf`). A release build with it on does not compile.
-  Reading follows the parameters recorded in the file, so a fast-kdf build
-  opens what a full one wrote and the other way round.
+  for the short test suite (`cargo test --features fast-kdf`). A release
+  build with it on does not compile. Reading follows the parameters
+  recorded in the file, so a fast-kdf build opens what a full one wrote and
+  the other way round.
 
 ## License
 
-GPL-3.0 (the workspace's LICENSE, at libtacky's root).
+GPL-3.0 (the repository's LICENSE, at libtacky's root).

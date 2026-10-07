@@ -244,7 +244,7 @@ const ANDROID_CA_DIRS: &[&str] = &[
     "/system/etc/security/cacerts",
 ];
 
-/// The rustls client configuration every TLS connection of the workspace is
+/// The rustls client configuration every TLS connection this crate makes is
 /// built from: the platform's roots (Android's directories, Mozilla's with
 /// `bundled-roots`) plus `trust`'s extra anchors, no client certificate,
 /// verified by the normal WebPKI verifier behind `trust`'s overrides

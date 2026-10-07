@@ -15,12 +15,6 @@ tacky
 # one checkout do not share it.
 tests/.run-one.tcl
 tests/.run-one-*.tcl
-# The Cargo workspace (Cargo.toml at this root, the three crates as
-# submodules) builds into target/ here.
-/target/
-# tacky-omemo is a workspace of its own (deps.mk's TACKY_OMEMO_TARGET_DIR).
-/target-ratchet/
-
 # Build products (an Android build once got committed with them; see 2026-09-25)
 /build/
 # tests/run.tcl -j: per-suite tcltest tmpdirs, removed after a run

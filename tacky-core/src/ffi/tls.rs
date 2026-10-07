@@ -847,7 +847,7 @@ mod tests {
         Peer { pem, der, config: Arc::new(config) }
     }
 
-    /// DER to PEM: rcgen's own `pem` is behind a feature this workspace
+    /// DER to PEM: rcgen's own `pem` is behind a feature this crate
     /// leaves off.
     fn pem_of(der: &[u8]) -> String {
         use base64::Engine as _;

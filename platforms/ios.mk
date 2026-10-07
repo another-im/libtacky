@@ -84,9 +84,11 @@ I_OUT   := $(abspath $(IOS_OUT))
 IOS_LIB_OUT ?= $(abspath $(TACKY_DIR)/dist)
 
 # The floor is under libtacky since 2026-09-24 (ROBOTS.md §10.103): the
-# C library, the Tcl extensions and the Cargo workspace (with the FFI crate
-# this build takes) are its submodules.
-CARGO_MANIFEST := $(TACKY_DIR)/Cargo.toml
+# C library, the Tcl extensions and the Rust crates (with the FFI crate
+# this build takes) are its submodules. No crate is a Cargo workspace
+# member since 2026-10-07 (deps.mk says why), so this names tacky-core's
+# own manifest.
+CARGO_MANIFEST := $(TACKY_DIR)/tacky-core/Cargo.toml
 TACKY_OMEMO_DIR    := $(TACKY_DIR)/tacky-omemo
 
 LIBRESSL_VER    ?= 4.3.2
@@ -119,7 +121,7 @@ sdkroot = $(shell xcrun --sdk $(1) --show-sdk-path 2>/dev/null)
 prefix_of = $(I_OUT)/$(1)/prefix
 rust_ffi_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_core.a
 tacky_crypto_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_crypto.a
-omemo_of = $(I_OUT)/target-ratchet/$(call rust_triple,$(1))/release/libtacky_omemo.a
+omemo_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_omemo.a
 
 # cmake for one slice. CMAKE_SYSTEM_NAME=iOS makes cmake pick the SDK by
 # CMAKE_OSX_SYSROOT and target it; the try-compile type is a static library
@@ -208,7 +210,7 @@ $(call rust_ffi_of,$(1)): $(RUST_SRCS)
 	env CARGO_TARGET_DIR=$(I_OUT)/target \
 	    SDKROOT=$(call sdkroot,$(1)) IPHONEOS_DEPLOYMENT_TARGET=$(IOS_MIN) \
 	  $(CARGO) build $(CARGO_LOCKED) --manifest-path $(CARGO_MANIFEST) --release --target $(call rust_triple,$(1)) \
-	    -p tacky-core --features bundled-roots
+	    --features bundled-roots
 
 # tacky-crypto for the slice: a workspace of its own, so its manifest is
 # named; always release (deps.mk says why).
@@ -221,7 +223,7 @@ $(call tacky_crypto_of,$(1)): $(CRYPTO_SRCS)
 # The OMEMO ratchet for the slice: pure Rust, nothing to point at the SDK
 # but what cc-rs would read, and nothing of the LibreSSL above.
 $(call omemo_of,$(1)): $(TACKY_OMEMO_SRCS)
-	env CARGO_TARGET_DIR=$(I_OUT)/target-ratchet \
+	env CARGO_TARGET_DIR=$(I_OUT)/target \
 	    SDKROOT=$(call sdkroot,$(1)) IPHONEOS_DEPLOYMENT_TARGET=$(IOS_MIN) \
 	  $(CARGO) build $(CARGO_LOCKED) --manifest-path $(TACKY_OMEMO_DIR)/Cargo.toml --release --target $(call rust_triple,$(1)) --lib
 
@@ -241,7 +243,7 @@ endef
 
 RUST_SRCS := $(shell find $(TACKY_DIR)/tacky-core $(TACKY_DIR)/tacky-keyring \
                  -name '*.rs' -o -name 'Cargo.toml' 2>/dev/null) \
-             $(CARGO_MANIFEST) $(TACKY_DIR)/Cargo.lock
+             $(CARGO_MANIFEST) $(TACKY_DIR)/tacky-core/Cargo.lock
 CRYPTO_SRCS := $(wildcard $(TACKY_DIR)/tacky-crypto/src/*.rs) \
                $(TACKY_DIR)/tacky-crypto/Cargo.toml $(TACKY_DIR)/tacky-crypto/Cargo.lock
 TACKY_OMEMO_SRCS := $(shell find $(TACKY_OMEMO_DIR)/src $(TACKY_DIR)/tacky-crypto/src -name '*.rs' 2>/dev/null) \

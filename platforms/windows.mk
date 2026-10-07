@@ -112,8 +112,10 @@ W_CMAKE := -DCMAKE_TOOLCHAIN_FILE=$(W_TOOLCHAIN) \
 # checkouts and the same pinned tarballs, so a cross build cannot drift from
 # what the tree tests.
 # The floor is under libtacky since 2026-09-24 (ROBOTS.md §10.103): the
-# C library, the Tcl extensions and the Cargo workspace are its submodules.
-CARGO_MANIFEST := $(TACKY_DIR)/Cargo.toml
+# C library, the Tcl extensions and the Rust crates are its submodules. No
+# crate is a Cargo workspace member since 2026-10-07 (deps.mk says why), so
+# this names tacky-core's own manifest.
+CARGO_MANIFEST := $(TACKY_DIR)/tacky-core/Cargo.toml
 TACKY_OMEMO_DIR    := $(TACKY_DIR)/tacky-omemo
 
 LIBRESSL_VER    ?= 4.3.2
@@ -149,9 +151,10 @@ W_RUST_PROFILE     ?= release
 W_RUST_FFI := $(W_CARGO_TARGET_DIR)/$(RUST_TRIPLE)/$(W_RUST_PROFILE)/libtacky_core.a
 # tacky-crypto, always release (deps.mk says why).
 W_TACKY_CRYPTO := $(W_CARGO_TARGET_DIR)/$(RUST_TRIPLE)/release/libtacky_crypto.a
-# The OMEMO ratchet (with tacky-crypto), a workspace of its own: its own
-# target dir too, always release.
-W_OMEMO_TARGET_DIR ?= $(W_OUT)/target-ratchet
+# The OMEMO ratchet (with tacky-crypto), a workspace of its own (its
+# Cargo.toml says why), always release; the same target tree as the two
+# above, since it is one CARGO_TARGET_DIR now, not a tree of its own.
+W_OMEMO_TARGET_DIR ?= $(W_CARGO_TARGET_DIR)
 W_OMEMO := $(W_OMEMO_TARGET_DIR)/$(RUST_TRIPLE)/release/libtacky_omemo.a
 
 WINDOWS_ARCHIVES := $(W_SSL) $(W_CRYPTO) $(W_TLS) $(W_RUST_FFI) $(W_TACKY_CRYPTO) $(W_OMEMO)
@@ -264,13 +267,14 @@ CARGO ?= cargo
 # Cargo.lock is the pin (deps.mk says why); CARGO_LOCKED= to re-resolve on purpose.
 CARGO_LOCKED ?= --locked
 
-# Every Rust source in the workspace, so a change anywhere in the two crates
-# this archive rolls up (tacky-core, tacky-keyring) re-runs cargo
+# Every Rust source either crate has, so a change anywhere in the two
+# crates this archive rolls up (tacky-core, tacky-keyring, the latter
+# through the former's path dependency) re-runs cargo
 # (android.mk explains the failure mode without them: an archive that
 # quietly keeps what it held).
 W_RUST_SRCS := $(shell find $(TACKY_DIR)/tacky-core $(TACKY_DIR)/tacky-keyring \
                    -name '*.rs' -o -name 'Cargo.toml' 2>/dev/null) \
-               $(CARGO_MANIFEST) $(TACKY_DIR)/Cargo.lock
+               $(CARGO_MANIFEST) $(TACKY_DIR)/tacky-core/Cargo.lock
 
 define check-rust-target
 	@$(CARGO) --version >/dev/null
@@ -288,7 +292,7 @@ $(W_RUST_FFI): $(W_RUST_SRCS) | check-mingw
 	mkdir -p $(W_CARGO_HOME)
 	env $(W_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) --manifest-path $(CARGO_MANIFEST) \
 	    $(if $(filter release,$(W_RUST_PROFILE)),--release,) \
-	    --target $(RUST_TRIPLE) -p tacky-core $(W_RUST_FEATURES)
+	    --target $(RUST_TRIPLE) $(W_RUST_FEATURES)
 	@$(W_NM) --defined-only $@ 2>/dev/null | grep -q ' T tacky_stream_new$$' || { \
 	  echo "windows.mk: $@ does not define tacky_stream_new: the stream core (tacky-core's"; \
 	  echo "  net feature) is missing from the archive. W_RUST_FEATURES=$(W_RUST_FEATURES)"; \
@@ -310,7 +314,7 @@ $(W_OMEMO): $(shell find $(TACKY_OMEMO_DIR)/src $(TACKY_DIR)/tacky-crypto/src -n
               $(TACKY_OMEMO_DIR)/Cargo.toml $(TACKY_OMEMO_DIR)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml | check-mingw
 	$(check-rust-target)
 	mkdir -p $(W_CARGO_HOME)
-	env $(W_CARGO_ENV) CARGO_TARGET_DIR=$(W_OMEMO_TARGET_DIR) $(CARGO) build $(CARGO_LOCKED) \
+	env $(W_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) \
 	    --manifest-path $(TACKY_OMEMO_DIR)/Cargo.toml --release --target $(RUST_TRIPLE) --lib
 
 # ---------------------------------------------------------------------------

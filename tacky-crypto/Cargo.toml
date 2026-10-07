@@ -6,10 +6,12 @@
 # the same day. One Rust crate over the RustCrypto
 # family, with a C ABI (src/ffi.rs, include/tacky_crypto.h).
 #
-# Its own workspace root, deliberately, like embed/rust: libtacky's root
-# Cargo.toml is a workspace of the three backend crates, and deps.mk builds
-# this one by its manifest (TACKY_CRYPTO_WS) into libtacky_crypto.a, always
-# in release; `cargo test` here runs its suite, as deps.mk's test-rust does.
+# Its own workspace root, like every crate here: there is no Cargo workspace
+# in this repository since the restructure of 2026-10-07, and deps.mk builds
+# this one by its own manifest (TACKY_CRYPTO_CARGO) into libtacky_crypto.a,
+# always in release, into the shared target tree (CARGO_TARGET_DIR) the
+# other three crates build into too; `cargo test` here runs its suite, as
+# deps.mk's test-rust does.
 [workspace]
 
 [package]
@@ -44,4 +46,18 @@ zeroize = "1"
 [lints.rust]
 missing_debug_implementations = "warn"
 unsafe_op_in_unsafe_fn = "deny"
+# Every public item is documented: these crates are the API third parties see.
 missing_docs = "warn"
+# `docsrs` is set by docs.rs (rustdoc-args in the crates' metadata) and gates
+# the doc(cfg(...)) feature markers; declare it so the check-cfg lint knows it.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(docsrs)'] }
+
+[lints.rustdoc]
+# `make doc` builds with -D warnings; these make the same rules bite in cargo
+# check and clippy too, where they are seen first.
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "warn"
+bare_urls = "warn"
+
+[lints.clippy]
+indexing_slicing = "warn"

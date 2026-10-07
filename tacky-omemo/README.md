@@ -99,10 +99,10 @@ callbacks drop the keys it skips.
 licence (`tests/picomemo/LICENSE`). It is compiled only with `oracle`, for
 the tests; the library has no C in it.
 
-Coverage is measured the way `deps.mk`'s `coverage-rust` measures the
-workspace: `-C instrument-coverage`, `llvm-profdata-19` and `llvm-cov-19`,
-over every test binary with `--features oracle`. The result is 100 % of
-lines in every file of `src/`; regions fall short on `?` returns the tests
+Coverage is measured the way `deps.mk`'s `coverage-rust` measures each of
+the four crates: `-C instrument-coverage`, `llvm-profdata-19` and
+`llvm-cov-19`, over every test binary with `--features oracle`. The result
+is 100 % of lines in every file of `src/`; regions fall short on `?` returns the tests
 do not provoke one by one. One catch: the `#[no_mangle]` functions exist,
 uncalled, in every test binary that links the crate, and llvm-cov takes
 their counts from the first object it is given. Give it the `ffi` test

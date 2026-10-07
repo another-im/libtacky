@@ -1,4 +1,4 @@
-//! The C ABI of the workspace: the stream core, the fragment parser, the
+//! The C ABI of this crate: the stream core, the fragment parser, the
 //! keyring and a sans-io TLS client (the crate another-xmpp-ffi until
 //! 2026-09-29, folded into tacky-core as this module).
 //!

@@ -358,8 +358,7 @@ help:
 ##   it is not included here. COV_TACKY_FLAGS hands that half this make's trees,
 ##   so embed/tacky.c and embed/tackyd.c are measured too.
 COV_TACKY_FLAGS ?= BUILDDIR=$(BUILDDIR) DEPSDIR=$(DEPSDIR) CARGO_TARGET_DIR=$(CARGO_TARGET_DIR) \
-    CARGO_PROFILE=$(CARGO_PROFILE) OMEMO_BUILD=$(OMEMO_BUILD) LIBOMEMO_BUILD=$(LIBOMEMO_BUILD) \
-    LIBRESSL_BUILD=$(LIBRESSL_BUILD)
+    CARGO_PROFILE=$(CARGO_PROFILE) LIBRESSL_BUILD=$(LIBRESSL_BUILD)
 coverage-all:
 	$(MAKE) -f $(TACKY_DIR)/deps.mk -f $(TACKY_DIR)/coverage.mk coverage-all COV_TACKY_FLAGS='$(COV_TACKY_FLAGS)'
 
@@ -499,7 +498,7 @@ A_EXT_DIR := $(A_BASEDIR)/ext-static
 ANDROID_PREFIX     ?= $(abspath _build/android/deps/prefix)
 ANDROID_RUST_FFI   ?= $(abspath _build/android/deps/target/aarch64-linux-android/release/libtacky_core.a)
 ANDROID_CRYPTO_A   ?= $(abspath _build/android/deps/target/aarch64-linux-android/release/libtacky_crypto.a)
-ANDROID_OMEMO_A  ?= $(abspath _build/android/deps/target-ratchet/aarch64-linux-android/release/libtacky_omemo.a)
+ANDROID_OMEMO_A  ?= $(abspath _build/android/deps/target/aarch64-linux-android/release/libtacky_omemo.a)
 
 # Our Tcl extensions, compiled against the *bionic* interpreter's headers.
 # Same sources and same flags as the native rules above; only the compiler and
@@ -640,7 +639,7 @@ I_EXT_DIR := $(I_BASEDIR)/ext-static
 IOS_PREFIX     ?= $(abspath _build/ios/$(IOS_SDK)/prefix)
 IOS_RUST_FFI   ?= $(abspath _build/ios/target/$(if $(filter iphonesimulator,$(IOS_SDK)),aarch64-apple-ios-sim,aarch64-apple-ios)/release/libtacky_core.a)
 IOS_CRYPTO_A   ?= $(abspath _build/ios/target/$(if $(filter iphonesimulator,$(IOS_SDK)),aarch64-apple-ios-sim,aarch64-apple-ios)/release/libtacky_crypto.a)
-IOS_OMEMO_A  ?= $(abspath _build/ios/target-ratchet/$(if $(filter iphonesimulator,$(IOS_SDK)),aarch64-apple-ios-sim,aarch64-apple-ios)/release/libtacky_omemo.a)
+IOS_OMEMO_A  ?= $(abspath _build/ios/target/$(if $(filter iphonesimulator,$(IOS_SDK)),aarch64-apple-ios-sim,aarch64-apple-ios)/release/libtacky_omemo.a)
 
 # Our extensions against the cross interpreter's headers: the Android rules'
 # flags with the iOS compiler. -fvisibility=hidden as everywhere; the
@@ -802,7 +801,7 @@ WIN_DEPS_OUT     ?= $(abspath _build/windows/deps)
 WIN_PREFIX       ?= $(WIN_DEPS_OUT)/prefix
 WIN_RUST_FFI     ?= $(WIN_DEPS_OUT)/target/x86_64-pc-windows-gnu/release/libtacky_core.a
 WIN_CRYPTO_A     ?= $(WIN_DEPS_OUT)/target/x86_64-pc-windows-gnu/release/libtacky_crypto.a
-WIN_OMEMO_A    ?= $(WIN_DEPS_OUT)/target-ratchet/x86_64-pc-windows-gnu/release/libtacky_omemo.a
+WIN_OMEMO_A    ?= $(WIN_DEPS_OUT)/target/x86_64-pc-windows-gnu/release/libtacky_omemo.a
 
 # Our Tcl extensions, compiled against the MinGW interpreter's headers.
 # Same sources as the native rules above; the compiler, the include root and

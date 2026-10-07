@@ -129,18 +129,22 @@ override TACKY_MEDIA_DL := $(abspath $(TACKY_MEDIA_DL))
 WEBRTC_DIR        ?= $(TACKY_DIR)/_build/webrtc
 override WEBRTC_DIR := $(abspath $(WEBRTC_DIR))
 
-# The Cargo workspace is this repository's root (Cargo.toml here, the three
-# crates as submodules). Every cargo call names its manifest; the target tree
-# is CARGO_TARGET_DIR, exported absolute so the extension and archive rules
-# and cargo agree on it wherever make runs.
-CARGO_MANIFEST := $(TACKY_DIR)/Cargo.toml
-# --locked on every cargo call: Cargo.lock is the pin, and a manifest edit
-# that would re-resolve it inside a build (the gate's included) is an error
-# rather than a lockfile quietly rewritten (the 2026-09-29 review, M5).
-# CARGO_LOCKED= for the one run that means to update it.
+# No crate here is a Cargo workspace member: since the restructure of
+# 2026-10-07 there is no root Cargo.toml, and each crate is its own
+# workspace root (every Cargo.toml says so). Every cargo call names its own
+# crate's manifest (cargo-in, below); the target tree is CARGO_TARGET_DIR,
+# shared by all four crates and exported absolute so the extension and
+# archive rules and cargo agree on it wherever make runs.
+# --locked on every cargo call: each crate's Cargo.lock is its pin, and a
+# manifest edit that would re-resolve it inside a build (the gate's
+# included) is an error rather than a lockfile quietly rewritten (the
+# 2026-09-29 review, M5). CARGO_LOCKED= for the one run that means to
+# update it.
 CARGO_LOCKED  ?= --locked
-CARGO_WS      := --manifest-path $(CARGO_MANIFEST) $(CARGO_LOCKED)
-# The two crates are directories of this repository (plain directories with
+# cargo-in: $(call cargo-in,DIR) -> --manifest-path DIR/Cargo.toml plus
+# --locked, for one crate's own cargo calls.
+cargo-in       = --manifest-path $(1)/Cargo.toml $(CARGO_LOCKED)
+# The four crates are directories of this repository (plain directories with
 # their history since 2026-09-29, ARCHITECTURE.md §9.1): the keyring (what
 # remains of the storage crate since Tcl took SQLite, LOCALSTORE.md) and the
 # core, the stream core whose `ffi` module (src/ffi/, the crate
@@ -149,13 +153,15 @@ CARGO_WS      := --manifest-path $(CARGO_MANIFEST) $(CARGO_LOCKED)
 # crate tacky-xmpp until 2026-10-07; it is Tcl's now (lib/taco/session).
 TACKY_KEYRING_DIR := $(TACKY_DIR)/tacky-keyring
 TACKY_CORE_DIR    := $(TACKY_DIR)/tacky-core
+TACKY_CORE_CARGO     := $(call cargo-in,$(TACKY_CORE_DIR))
+TACKY_KEYRING_CARGO  := $(call cargo-in,$(TACKY_KEYRING_DIR))
 FFI_DIR           := $(TACKY_CORE_DIR)
-# tacky-crypto is a workspace of its own (its Cargo.toml says why), so its
-# cargo calls name its manifest; it builds into the same CARGO_TARGET_DIR,
-# always in release whatever CARGO_PROFILE says: SQLCipher runs 256,000
-# rounds of PBKDF2 on every passphrase open, a second in a debug build.
+# tacky-crypto is a workspace of its own too (its Cargo.toml says why), and
+# builds into the same CARGO_TARGET_DIR, always in release whatever
+# CARGO_PROFILE says: SQLCipher runs 256,000 rounds of PBKDF2 on every
+# passphrase open, a second in a debug build.
 TACKY_CRYPTO_DIR  := $(TACKY_DIR)/tacky-crypto
-TACKY_CRYPTO_WS   := --manifest-path $(TACKY_CRYPTO_DIR)/Cargo.toml $(CARGO_LOCKED)
+TACKY_CRYPTO_CARGO   := $(call cargo-in,$(TACKY_CRYPTO_DIR))
 # Tcl extensions of our own (ROBOTS.md §7.1; ARCHITECTURE.md §9 for where
 # each lives since 2026-09-29), all stubs-linked:
 #   ext/<name>        the bindings of this repository's own components --
@@ -192,7 +198,7 @@ TCL9_STUB     ?= $(if $(ANOTHER_IM_TCL9_STUB),$(ANOTHER_IM_TCL9_STUB),/usr/lib/x
 # CARGO_PROFILE picks the Rust build the extensions and the archive link:
 # debug for iteration, release for a shippable _build/ext/ and libtacky.a.
 CARGO_PROFILE ?= debug
-CARGO_TARGET_DIR ?= $(TACKY_DIR)/target
+CARGO_TARGET_DIR ?= $(TACKY_DIR)/_build/target
 override CARGO_TARGET_DIR := $(abspath $(CARGO_TARGET_DIR))
 export CARGO_TARGET_DIR
 RUST_TARGET   := $(CARGO_TARGET_DIR)/$(CARGO_PROFILE)
@@ -315,9 +321,11 @@ floor: rust tacky-crypto media sqlite3 tackykeyring tackycore tackycrypto tackyo
 
 ## rust: the keyring and core crates (the core is the stream core and the C ABI)
 ##   Pure Rust and rustls: nothing here reads the LibreSSL prefix since the
-##   storage crate went (2026-09-29).
+##   storage crate went (2026-09-29). Each by its own manifest: neither is a
+##   Cargo workspace member.
 rust:
-	$(CARGO) build $(CARGO_WS) --workspace
+	$(CARGO) build $(TACKY_KEYRING_CARGO)
+	$(CARGO) build $(TACKY_CORE_CARGO)
 
 ## tacky-crypto: the crypto crate's static library, release -> $(TACKY_CRYPTO_A)
 ##   What the tackycrypto package and SQLCipher's provider link. The OMEMO
@@ -326,7 +334,7 @@ rust:
 tacky-crypto: $(TACKY_CRYPTO_A)
 
 $(TACKY_CRYPTO_A): $(wildcard $(TACKY_CRYPTO_DIR)/src/*.rs) $(TACKY_CRYPTO_DIR)/Cargo.toml $(TACKY_CRYPTO_DIR)/Cargo.lock
-	$(CARGO) build $(TACKY_CRYPTO_WS) --release --lib
+	$(CARGO) build $(TACKY_CRYPTO_CARGO) --release --lib
 
 ## media: the one media backend MEDIA_BACKEND names, under the one binding
 ##   ext/tackymedia in _build/ext/tackymedia -- webrtc: libtackymedia_webrtc.so
@@ -551,10 +559,10 @@ RUST_FFI_SO   := $(RUST_TARGET)/libtacky_core.so
 RUST_FFI_SRCS := $(wildcard $(TACKY_CORE_DIR)/src/*.rs $(TACKY_CORE_DIR)/src/*/*.rs $(TACKY_CORE_DIR)/src/*/*/*.rs) \
                  $(wildcard $(TACKY_KEYRING_DIR)/src/*.rs) \
                  $(TACKY_CORE_DIR)/Cargo.toml $(TACKY_KEYRING_DIR)/Cargo.toml \
-                 $(CARGO_MANIFEST) $(TACKY_DIR)/Cargo.lock
+                 $(TACKY_CORE_DIR)/Cargo.lock
 
 $(RUST_TARGET)/libtacky_core.a $(RUST_FFI_SO) &: $(RUST_FFI_SRCS)
-	$(CARGO) build $(CARGO_WS) $(CARGO_FLAGS) -p tacky-core
+	$(CARGO) build $(TACKY_CORE_CARGO) $(CARGO_FLAGS)
 
 $(EXT_DIR)/tackykeyring/libtacky_core.so: $(RUST_FFI_SO)
 	mkdir -p $(EXT_DIR)/tackykeyring
@@ -581,7 +589,7 @@ $(EXT_DIR)/tackykeyring/tackykeyring.so: $(EXT_SRC)/tackykeyring/tackykeyring.c 
 ##   `port N`, and exits when its stdin ends.
 TLS_TEST_SERVER := $(RUST_TARGET)/examples/tls-test-server
 tls-test-server:
-	$(CARGO) build $(CARGO_WS) $(CARGO_FLAGS) -p tacky-core --example tls-test-server
+	$(CARGO) build $(TACKY_CORE_CARGO) $(CARGO_FLAGS) --example tls-test-server
 
 ## stream-relay: the stream core's TLS and WebSocket relay
 ##   (tacky-core/examples/stream_relay.rs) -> $(STREAM_RELAY): the
@@ -591,7 +599,7 @@ tls-test-server:
 ##   it prints `port N` and exits when its stdin ends.
 STREAM_RELAY := $(RUST_TARGET)/examples/stream-relay
 stream-relay:
-	$(CARGO) build $(CARGO_WS) $(CARGO_FLAGS) -p tacky-core --example stream-relay
+	$(CARGO) build $(TACKY_CORE_CARGO) $(CARGO_FLAGS) --example stream-relay
 
 ## tackycore: the `tackycore` Tcl 9 extension, the binding of tacky-core -> _build/ext/tackycore/
 ##   One shared object, three packages from its one Init (ext/tackycore/):
@@ -655,18 +663,17 @@ tackyomemo: $(EXT_DIR)/tackyomemo/tackyomemo.so
 
 # tacky-omemo is a workspace root of its own (tacky-omemo/
 # Cargo.toml), with tacky-crypto beside it by path, which cargo builds along
-# into the same archive; hence its own manifest, lock and target tree. Always
-# release: a debug ratchet is slow enough to matter to the suites, and there
-# is no debug build of it anyone steps through from here.
+# into the same archive; hence its own manifest and lock, but the one shared
+# CARGO_TARGET_DIR, not a target tree of its own. Always release: a debug
+# ratchet is slow enough to matter to the suites, and there is no debug
+# build of it anyone steps through from here.
 TACKY_OMEMO_DIR        := $(TACKY_DIR)/tacky-omemo
-TACKY_OMEMO_TARGET_DIR ?= $(CARGO_TARGET_DIR)-ratchet
-override TACKY_OMEMO_TARGET_DIR := $(abspath $(TACKY_OMEMO_TARGET_DIR))
-TACKY_OMEMO_A          := $(TACKY_OMEMO_TARGET_DIR)/release/libtacky_omemo.a
+TACKY_OMEMO_A          := $(CARGO_TARGET_DIR)/release/libtacky_omemo.a
 TACKY_OMEMO_SRCS       := $(wildcard $(TACKY_OMEMO_DIR)/src/*.rs $(TACKY_DIR)/tacky-crypto/src/*.rs) \
                       $(TACKY_OMEMO_DIR)/Cargo.toml $(TACKY_OMEMO_DIR)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml
 
 $(TACKY_OMEMO_A): $(TACKY_OMEMO_SRCS)
-	CARGO_TARGET_DIR=$(TACKY_OMEMO_TARGET_DIR) $(CARGO) build --manifest-path $(TACKY_OMEMO_DIR)/Cargo.toml $(CARGO_LOCKED) --release --lib
+	$(CARGO) build --manifest-path $(TACKY_OMEMO_DIR)/Cargo.toml $(CARGO_LOCKED) --release --lib
 	touch $@
 
 # The version script exports the init and the ABI and hides the crate's
@@ -806,20 +813,29 @@ check-api:
 gen-api:
 	@python3 $(TACKY_DIR)/tools/api/api.py gen
 
-## test-rust: the short suite -- the whole workspace, with the keyring crate's
-##   key derivation at the test cost (`fast-kdf`: Argon2id 8 MiB x 1 instead of
+## test-rust: the short suite -- all four crates, each by its own manifest
+##   (none is a Cargo workspace member), with the keyring crate's key
+##   derivation at the test cost (`fast-kdf`: Argon2id 8 MiB x 1 instead of
 ##   64 MiB x 3, which in a debug build is a second per derivation and dozens of
-##   derivations per suite). Every code path runs; only a guess is cheaper.
-##   The gate runs this one.
+##   derivations per suite). tacky-omemo's `oracle` feature holds it against
+##   the vendored picomemo, so its suite needs a C compiler (the build images
+##   have one). Every code path runs; only a guess is cheaper. The gate runs
+##   this one.
 ## test-rust-full: the same at the shipped cost. Run it for a change to the
 ##   keyring, the backups, the portable backup or the Argon2 parameters -- what
 ##   would break a file a shipped build wrote -- and before a release.
+##   tacky-omemo keeps `oracle`: the interop suite is the point of running it.
 test-rust:
-	$(CARGO) test $(CARGO_WS) --workspace --features tacky-keyring/fast-kdf
-	$(CARGO) test $(TACKY_CRYPTO_WS)
+	$(CARGO) test $(TACKY_KEYRING_CARGO) --features fast-kdf
+	$(CARGO) test $(TACKY_CORE_CARGO) --features tacky-keyring/fast-kdf
+	$(CARGO) test $(TACKY_CRYPTO_CARGO)
+	$(CARGO) test $(call cargo-in,$(TACKY_OMEMO_DIR)) --features oracle
 
 test-rust-full:
-	$(CARGO) test $(CARGO_WS) --workspace
+	$(CARGO) test $(TACKY_KEYRING_CARGO)
+	$(CARGO) test $(TACKY_CORE_CARGO)
+	$(CARGO) test $(TACKY_CRYPTO_CARGO)
+	$(CARGO) test $(call cargo-in,$(TACKY_OMEMO_DIR)) --features oracle
 
 ## test-media: MEDIA_BACKEND=tacky-media's suites -- tacky-media's
 ##   `make test` (its C ctest programs, against the same build tree: the
@@ -1028,10 +1044,12 @@ test-tacky: another-tacky stream-relay
 # into COV_DIR only, so the ordinary trees and _build/ext/ are untouched.
 #
 ## coverage: coverage-rust, coverage-c and coverage-tcl, then the table
-## coverage-rust: the workspace's tests with -C instrument-coverage (cargo's
-##   own target tree under COV_DIR), merged with llvm-profdata and summarised
-##   by llvm-cov export over every test binary; the image has llvm-19, which
-##   is rustc 1.85's LLVM, and no cargo-llvm-cov
+## coverage-rust: all four crates' tests, each by its own manifest (none is a
+##   Cargo workspace member), with -C instrument-coverage (cargo's own target
+##   tree under COV_DIR), merged with llvm-profdata and summarised by
+##   llvm-cov export over every crate's test binaries; the image has
+##   llvm-19, which is rustc 1.85's LLVM, and no cargo-llvm-cov. Measures
+##   tacky-crypto and tacky-omemo too now, not only the keyring and the core.
 ## coverage-c: tackykeyring, tackycore, tackycrypto,
 ##   and tackyomemo rebuilt -O0 --coverage into COV_DIR/ext, their own
 ##   suites run against that tree, then gcov per object
@@ -1051,16 +1069,28 @@ COV_EXTS      := tackykeyring tackycore tackycrypto tackyomemo
 coverage: coverage-rust coverage-c coverage-tclemnotify coverage-tcl
 	python3 $(TACKY_DIR)/tools/stats.py coverage $(COV_DIR) $(TACKY_DIR)
 
-coverage-rust:
-	rm -rf $(COV_DIR)/rust && mkdir -p $(COV_DIR)/rust/prof
+# cov-rust-crate: $(call cov-rust-crate,DIR,FEATURES) runs one crate's test
+# suite instrumented for coverage (one shared CARGO_TARGET_DIR and profraw
+# directory, so llvm-profdata merges every crate's profiles together), and
+# appends its test binaries to objects.txt for the llvm-cov export below.
+define cov-rust-crate
 	RUSTFLAGS='-C instrument-coverage' CARGO_TARGET_DIR=$(COV_DIR)/target \
 	LLVM_PROFILE_FILE=$(COV_DIR)/rust/prof/%p-%m.profraw \
-	    $(CARGO) test $(CARGO_WS) --workspace --features tacky-keyring/fast-kdf
+	    $(CARGO) test --manifest-path $(1)/Cargo.toml $(CARGO_LOCKED) $(2)
 	RUSTFLAGS='-C instrument-coverage' CARGO_TARGET_DIR=$(COV_DIR)/target \
-	    $(CARGO) test $(CARGO_WS) --workspace --features tacky-keyring/fast-kdf \
+	    $(CARGO) test --manifest-path $(1)/Cargo.toml $(CARGO_LOCKED) $(2) \
 	    --no-run --message-format=json 2>/dev/null \
 	  | python3 -c 'import json,sys; [print(m["executable"]) for m in map(json.loads, sys.stdin) if m.get("reason") == "compiler-artifact" and m.get("executable") and m.get("profile", {}).get("test")]' \
-	  > $(COV_DIR)/rust/objects.txt
+	  >> $(COV_DIR)/rust/objects.txt
+endef
+
+coverage-rust:
+	rm -rf $(COV_DIR)/rust && mkdir -p $(COV_DIR)/rust/prof
+	: > $(COV_DIR)/rust/objects.txt
+	$(call cov-rust-crate,$(TACKY_KEYRING_DIR),--features fast-kdf)
+	$(call cov-rust-crate,$(TACKY_CORE_DIR),--features tacky-keyring/fast-kdf)
+	$(call cov-rust-crate,$(TACKY_CRYPTO_DIR),)
+	$(call cov-rust-crate,$(TACKY_OMEMO_DIR),--features oracle)
 	$(LLVM_PROFDATA) merge -sparse $(COV_DIR)/rust/prof/*.profraw -o $(COV_DIR)/rust/merged.profdata
 	$(LLVM_COV) export -summary-only -instr-profile=$(COV_DIR)/rust/merged.profdata \
 	    '--ignore-filename-regex=(/\.cargo/|/rustc/|/tests/|/target/)' \
@@ -1213,7 +1243,8 @@ test-lib:
 ## headers: regenerate tacky-core/include/tacky_ffi.h with cbindgen
 ##   The C ABI header is derived from the Rust doc comments and signatures,
 ##   never edited. ext/*/*.h only forward to it. cbindgen is handed the
-##   workspace directory and the crate's name.
+##   crate's own directory (no Cargo workspace to look for since 2026-10-07)
+##   and its name.
 ## cbindgen: the pinned cbindgen (CBINDGEN_VER), `cargo install --locked` into
 ##   CBINDGEN_ROOT (CARGO_HOME, else ~/.cargo) when it is not there: another
 ##   version formats the header differently, so the check is only
@@ -1235,7 +1266,7 @@ check-cbindgen: $(CBINDGEN)
 
 headers: check-cbindgen
 	mkdir -p $(dir $(FFI_HEADER))
-	$(CBINDGEN) --config $(FFI_DIR)/cbindgen.toml --crate tacky-core --output $(FFI_HEADER) $(TACKY_DIR)
+	$(CBINDGEN) --config $(FFI_DIR)/cbindgen.toml --crate tacky-core --output $(FFI_HEADER) $(FFI_DIR)
 
 ## check-headers: fail if a checked-in C header no longer matches the Rust:
 ##   tacky_ffi.h against what the pinned cbindgen generates, the
@@ -1246,7 +1277,7 @@ headers: check-cbindgen
 ##   (embed/tacky.c includes it, and tests/embed_host.c compiles against it),
 ##   so its compiler is its check.
 check-headers: check-cbindgen
-	@$(CBINDGEN) --config $(FFI_DIR)/cbindgen.toml --crate tacky-core --output .ffi-header.tmp $(TACKY_DIR) 2>/dev/null; \
+	@$(CBINDGEN) --config $(FFI_DIR)/cbindgen.toml --crate tacky-core --output .ffi-header.tmp $(FFI_DIR) 2>/dev/null; \
 	if cmp -s .ffi-header.tmp $(FFI_HEADER); then rm -f .ffi-header.tmp; echo "$(FFI_HEADER) is up to date"; \
 	else diff -u $(FFI_HEADER) .ffi-header.tmp | head -40; rm -f .ffi-header.tmp; \
 	     echo "$(FFI_HEADER) is stale: run 'make headers'" >&2; exit 1; fi
@@ -1276,14 +1307,17 @@ check-native-neutral:
 	 echo "check-native-neutral: nothing under a tacky-*/ directory knows Tcl"
 
 ## doc: API documentation for the two Rust crates (rustdoc, all features)
-##   Warnings are errors: a broken intra-doc link or an undocumented public
-##   item fails the build. Entry points afterwards, under CARGO_TARGET_DIR:
+##   Neither is a Cargo workspace member, so this is two runs, one per
+##   manifest, with the same flags. Warnings are errors: a broken intra-doc
+##   link or an undocumented public item fails the build. Entry points
+##   afterwards, under CARGO_TARGET_DIR:
 ##     doc/tacky_keyring/index.html
 ##     doc/tacky_core/index.html
 ##   The C side of the FFI is tacky-core/include/tacky_ffi.h,
 ##   generated from the same doc comments; `doc` checks it is current.
 doc: check-headers
-	RUSTDOCFLAGS="-D warnings" $(CARGO) doc $(CARGO_WS) --workspace --no-deps --all-features
+	RUSTDOCFLAGS="-D warnings" $(CARGO) doc $(TACKY_KEYRING_CARGO) --no-deps --all-features
+	RUSTDOCFLAGS="-D warnings" $(CARGO) doc $(TACKY_CORE_CARGO) --no-deps --all-features
 	@echo
 	@echo "open $(CARGO_TARGET_DIR)/doc/tacky_keyring/index.html (keyring), .../tacky_core (the stream core and its C ABI, module ffi)"
 
@@ -1315,15 +1349,15 @@ docs: gen-api doc stats doap
 
 
 ## floor-clean: remove what the floor builds, keep what it fetched
-##   Cargo's target trees (the workspace's and the ratchet's), the tacky-media build tree, every extension in
+##   The one shared Cargo target tree (CARGO_TARGET_DIR: no crate here has a
+##   tree of its own), the tacky-media build tree, every extension in
 ##   _build/ext/, libtacky.a and dist/ (the engine with it), the LibreSSL
 ##   build, the SQLCipher tree and objects, and the zipfs image. Kept: tcl.mk's
 ##   Tcl toolchain and its downloaded sources under _build/{local,deps} (a long
 ##   rebuild), the LibreSSL and SQLCipher tarballs, the Go build cache, and the
 ##   pinned third_party/ clones. `floor-distclean` drops those too.
 floor-clean:
-	$(CARGO) clean $(CARGO_WS) 2>/dev/null || true
-	rm -rf $(TACKY_OMEMO_TARGET_DIR)
+	rm -rf $(CARGO_TARGET_DIR)
 	rm -rf $(TACKY_MEDIA_BUILD)
 	@# Every extension directory, not only today's names: one a removed
 	@# extension left behind stays on the suites' auto_path otherwise

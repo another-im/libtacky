@@ -1,11 +1,21 @@
+# Its own workspace root: there is no Cargo workspace in this repository
+# since the restructure of 2026-10-07 (before that, since 2026-09-24, the
+# workspace lived at libtacky's root). deps.mk builds each of the four
+# crates here (tacky-core, tacky-keyring, tacky-crypto, tacky-omemo) by its
+# own manifest, all into one shared target tree (CARGO_TARGET_DIR), so a
+# caller moves it once and every build follows. tacky-core is the stream
+# core with the C ABI every host links; the XMPP session was the crate
+# tacky-xmpp until 2026-10-07, and is the host's now, in Tcl.
+[workspace]
+
 [package]
 name = "tacky-core"
 description = "The native half under every host: the stream core (resolve, connect, TLS, WebSocket, the bounded XML stream) and the C ABI every host links (tacky_stream_*, tacky_xml_*, tacky_keyring_*, and a sans-io TLS client)"
-version.workspace = true
-edition.workspace = true
-rust-version.workspace = true
-license.workspace = true
-repository.workspace = true
+version = "1.0.0-beta1"
+edition = "2024"
+rust-version = "1.85"
+license = "GPL-3.0-or-later"
+repository = "https://dev.another.im/another-im/libtacky"
 readme = "README.md"
 
 [package.metadata.docs.rs]
@@ -83,7 +93,7 @@ windows-sys = { version = "0.61", optional = true, features = ["Win32_Networking
 # Certificates for the TLS tests, generated in the test rather than checked
 # in: a fixture on disk expires, and a private key in a repository is a
 # smell even when it only ever signs for 127.0.0.1. `aws_lc_rs` rather than
-# rcgen's default `ring`, so the whole workspace holds one crypto backend --
+# rcgen's default `ring`, so this crate holds one crypto backend --
 # rustls already pulls aws-lc-rs.
 rcgen = { version = "0.14.7", default-features = false, features = ["aws_lc_rs"] }
 # The TLS peers of the tests (src/ffi/tls.rs, tests/stream_*.rs) and of the
@@ -109,5 +119,33 @@ browser = []
 ## is the user's to manage.
 bundled-roots = ["dep:webpki-roots"]
 
-[lints]
-workspace = true
+[lints.rust]
+missing_debug_implementations = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+# Every public item is documented: these crates are the API third parties see.
+missing_docs = "warn"
+# `docsrs` is set by docs.rs (rustdoc-args in the crates' metadata) and gates
+# the doc(cfg(...)) feature markers; declare it so the check-cfg lint knows it.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(docsrs)'] }
+
+[lints.rustdoc]
+# `make doc` builds with -D warnings; these make the same rules bite in cargo
+# check and clippy too, where they are seen first.
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "warn"
+bare_urls = "warn"
+
+[lints.clippy]
+indexing_slicing = "warn"
+
+[profile.release]
+debug = 1
+
+# The KDF underneath the keyring, optimised even in debug builds: a
+# memory-hard function interpreted rather than compiled made every unlock in
+# a debug `cargo test` take about a second (the storage suite took minutes
+# of it on 2026-09-24). Nothing of ours is optimised here, so the crates
+# under test keep their debug assertions and overflow checks; only the
+# library they call runs at the speed a shipped build has.
+[profile.dev.package.argon2]
+opt-level = 3

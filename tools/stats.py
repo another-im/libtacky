@@ -42,7 +42,7 @@ Coverage (`coverage`): Rust and C count lines, Tcl counts procedures (a
 procedure is covered when any suite called it). The inputs:
 
   rust/summary.json   `llvm-cov export` over every test binary of the
-                      workspace (coverage-rust), or tools/cov-union.py's
+                      four crates (coverage-rust), or tools/cov-union.py's
                       union of that and the suites' profile (coverage-all)
   c/<ext>.gcov.txt    gcov's per-file summaries for one extension or library
   tcl/<suite>.tsv     one line per lib/ procedure per suite: file, name,
@@ -549,6 +549,8 @@ CRATES = [  # (name, path prefix relative to ROOT)
     ('tacky-keyring', 'tacky-keyring/src/'),
     ('tacky-core (ffi)', 'tacky-core/src/ffi/'),
     ('tacky-core', 'tacky-core/src/'),
+    ('tacky-crypto', 'tacky-crypto/src/'),
+    ('tacky-omemo', 'tacky-omemo/src/'),
 ]
 
 
