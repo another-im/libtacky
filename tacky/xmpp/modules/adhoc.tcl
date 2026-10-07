@@ -317,7 +317,7 @@ snit::type taco_adhoc {
     # for a service the discovery walk knows as a gateway; anything else's
     # `register` command is its own business. A component has no roster.
     method GatewayRegistered {service} {
-        if {[$self Kind] ne "client"} return
+        if {[$client kind] ne "client"} return
         set svc [$client search Service $service]
         if {$svc eq "" || [dict get $svc category] ne "gateway"} return
         if {[$client roster subscription -jid $service] in {to both}} return
@@ -463,28 +463,30 @@ snit::type taco_adhoc {
 
     # -- the entity's other parts ---------------------------------------------
 
-    method Kind {} {
-        if {[catch {$client kind} k]} { return client }
-        return $k
-    }
+    method Log {level text} { $client log $level $text }
 
-    method Log {level text} {
-        if {[catch {$client log $level $text}]} { catch {jlog $level $text} }
-    }
+    method After {ms script} { return [$client after $ms $script] }
 
     method Cancel {token} {
         if {$token ne ""} { $client cancel $token }
     }
 
-    # One registration on the entity's disco module (verbs: identity-add,
-    # identity-remove, feature-add, feature-remove, items-set).
+    # One registration on the entity's disco module under NODE ("" the
+    # entity itself): identity-add, identity-remove, feature-add,
+    # feature-remove, items-set (CMD, or "" to drop the listing).
     method Disco {verb node args} {
         switch -- $verb {
-            identity-add    { $client disco identity $node {*}$args }
-            identity-remove { $client disco identity $node {*}$args -remove 1 }
-            feature-add     { $client disco feature $node {*}$args }
-            feature-remove  { $client disco feature $node {*}$args -remove 1 }
-            items-set       { $client disco items $node {*}$args }
+            identity-add    { $client disco identity {*}$args -node $node }
+            identity-remove { $client disco remove identity {*}$args -node $node }
+            feature-add     { $client disco feature {*}$args -node $node }
+            feature-remove  { $client disco remove feature {*}$args -node $node }
+            items-set {
+                if {[lindex $args 0] eq ""} {
+                    $client disco remove listing -node $node
+                } else {
+                    $client disco listing -command [lindex $args 0] -node $node
+                }
+            }
         }
     }
 
@@ -600,15 +602,10 @@ snit::type taco_adhoc {
     }
 
     # The open REQUEST answered with an iq error. CONDITION and its options
-    # are checked by ::tacky::xmpp::fail: one outside RFC 6120 is a Tcl
-    # error here and nothing is sent.
+    # are checked by ::tacky::xmpp::fail::error_node: one outside RFC 6120 is
+    # a Tcl error here ({TACKY XMPP ARG}) and nothing is sent.
     method SendError {request condition args} {
-        lassign [FailArgs $condition {*}$args] type text app
-        set err [j error -type $type {
-            j $condition -ns $NS_STANZAS
-            if {$text ne ""} { j text -ns $NS_STANZAS -body $text }
-            if {$app ne ""} { j #as-is $app }
-        }]
+        set err [::tacky::xmpp::fail::error_node $condition {*}$args]
         $client iq respond -for $request -type error -payload $err
     }
 
@@ -621,7 +618,7 @@ snit::type taco_adhoc {
         $self Cancel $oldTimer
         if {$status eq "executing"} {
             lassign [NormalizeActions $stage] xmlActions xmlDefault validActions validDefault
-            set timer [$client after $options(-session-timeout) [mymethod SessionTimeout $sid]]
+            set timer [$self After $options(-session-timeout) [mymethod SessionTimeout $sid]]
             dict set sessions $sid [dict create node $cnode requester $bare from $from timer $timer \
                 actions $validActions default $validDefault state [Get $stage state] cmd $cmd busy ""]
         } else {
@@ -648,7 +645,7 @@ snit::type taco_adhoc {
     }
 
     method Defer {ticket request sid cnode cmd bare from fresh} {
-        set timer [$client after $options(-defer-timeout) [mymethod DeferTimeout $ticket]]
+        set timer [$self After $options(-defer-timeout) [mymethod DeferTimeout $ticket]]
         dict set tickets $ticket [dict create request $request sid $sid cnode $cnode cmd $cmd \
             bare $bare from $from fresh $fresh timer $timer]
         if {!$fresh} {
@@ -666,7 +663,7 @@ snit::type taco_adhoc {
         if {![dict exists $sessions $sid]} return
         set sess [dict get $sessions $sid]
         dict set sess busy ""
-        dict set sess timer [$client after $options(-session-timeout) [mymethod SessionTimeout $sid]]
+        dict set sess timer [$self After $options(-session-timeout) [mymethod SessionTimeout $sid]]
         dict set sessions $sid $sess
     }
 
@@ -857,20 +854,6 @@ snit::type taco_adhoc {
     # Raised from the handler: the entity's router answers with this error.
     proc Refuse {condition args} {
         tailcall ::tacky::xmpp::fail $condition {*}$args
-    }
-
-    # {type text app} of a condition and its options, checked as
-    # ::tacky::xmpp::fail checks them (an argument error is the caller's).
-    proc FailArgs {condition args} {
-        if {![catch {::tacky::xmpp::fail $condition {*}$args} msg opts]} {
-            error "::tacky::xmpp::fail did not raise"
-        }
-        set ec [dict get $opts -errorcode]
-        if {[lrange $ec 0 2] ne {TACKY XMPP FAIL}} {
-            return -code error -errorcode $ec $msg
-        }
-        lassign [lrange $ec 4 end] type text app
-        return [list $type $text $app]
     }
 
     proc AppCondition {name} {

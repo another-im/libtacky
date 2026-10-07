@@ -457,3 +457,35 @@ test adhoc-execute-with-an-empty-required-field-sends-nothing {a form whose requ
             -values {passphrase ""} -command {apply {{s} {}}} -onerror {apply {{m} { set ::err $m }}}
         list $::err [llength [c.conn get_written]]
     } -result {{Passphrase is required} 0}
+
+# -- the client offering commands of its own (the shared responder, Tcl API) -----
+
+test adhoc-a-client-offers-a-command {a client registers a command and answers an inbound <command/> set with the stage CMD returns, a session id minted and its timer running until the session completes} \
+    {*}$adhoc_common \
+    -body {
+        set ::reqs {}
+        c adhoc command hello -name Hello -command {apply {{req} {
+            lappend ::reqs [dict get $req action]
+            if {[dict get $req action] eq "execute"} {
+                return {status executing actions {complete} notes {{type info text hi}}}
+            }
+            return {status completed}
+        }}}
+        c.conn clear
+        c.conn feed [j iq -type set -id h1 -from friend@test.example.com/pc -to user@test.example.com/res {
+            j command -ns $ns_cmd -node hello
+        }]
+        update idletasks
+        set r [lindex [c.conn get_written] end]
+        set sid [xsearch $r command -get @sessionid]
+        set live [c adhoc sessions]
+        c.conn clear
+        c.conn feed [j iq -type set -id h2 -from friend@test.example.com/pc -to user@test.example.com/res {
+            j command -ns $ns_cmd -node hello -sessionid $sid -action complete
+        }]
+        update idletasks
+        set r2 [lindex [c.conn get_written] end]
+        list [xsearch $r -get @type] [xsearch $r -get @id] [xsearch $r command -get @status] \
+            [xsearch $r command note -get body] $live [xsearch $r2 command -get @status] \
+            [c adhoc sessions] $::reqs
+    } -result {result h1 executing hi 1 completed 0 {execute complete}}

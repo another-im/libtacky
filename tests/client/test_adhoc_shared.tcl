@@ -94,23 +94,33 @@ snit::type fake_entity {
     }
     method cancel {t} { dict unset timers $t }
 
-    method disco {what node args} {
-        set remove [expr {[lindex $args end-1] eq "-remove"}]
-        if {$remove} { set args [lrange $args 0 end-2] }
+    # The shared disco module's registration verbs, as a table.
+    method disco {what args} {
+        set remove [expr {$what eq "remove"}]
+        if {$remove} { set args [lassign $args what] }
+        set node ""
+        if {[lindex $args end-1] eq "-node"} {
+            set node [lindex $args end]
+            set args [lrange $args 0 end-2]
+        }
         switch -- $what {
-            identity { set key [list identity $node]; set v [list [lrange $args 0 1]] }
-            feature  { set key [list feature $node]; set v [list [lindex $args 0]] }
-            items {
-                if {[lindex $args 0] eq ""} { dict unset disco [list items $node] } else { dict set disco [list items $node] [lindex $args 0] }
+            identity { set key [list identity $node]; set v [lrange $args 0 1] }
+            feature  { set key [list feature $node]; set v [lindex $args 0] }
+            listing {
+                if {$remove} {
+                    dict unset disco [list items $node]
+                } else {
+                    dict set disco [list items $node] [lindex $args 1]
+                }
                 return
             }
         }
         set cur [expr {[dict exists $disco $key] ? [dict get $disco $key] : {}}]
         if {$remove} {
-            set cur [lsearch -all -inline -not -exact $cur [lindex $v 0]]
+            set cur [lsearch -all -inline -not -exact $cur $v]
             if {![llength $cur]} { dict unset disco $key; return }
-        } elseif {[lindex $v 0] ni $cur} {
-            lappend cur [lindex $v 0]
+        } elseif {$v ni $cur} {
+            lappend cur $v
         }
         dict set disco $key $cur
     }
