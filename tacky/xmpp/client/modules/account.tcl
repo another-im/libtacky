@@ -173,8 +173,7 @@
 # the domain and redialled with, and the account `add` makes there starts
 # with it.
 
-package require json
-package require json::write
+package require tacky::core
 package require sha256
 
 snit::type taco_account {
@@ -975,15 +974,15 @@ snit::type taco_account {
         } else {
             # RFC 7591 §2: a native client of the code flow, its secret (if
             # the server issues one) sent in the token request's form.
-            set body [json::write object \
-                client_name [json::write string [dict get $st client_name]] \
-                client_uri [json::write string [dict get $st client_uri]] \
-                redirect_uris [json::write array [json::write string [dict get $st redirect_uri]]] \
-                grant_types [json::write array [json::write string authorization_code] \
-                    [json::write string refresh_token]] \
-                response_types [json::write array [json::write string code]] \
-                token_endpoint_auth_method [json::write string client_secret_post] \
-                application_type [json::write string native]]
+            set body [::tacky::core::json::object \
+                client_name [::tacky::core::json::string [dict get $st client_name]] \
+                client_uri [::tacky::core::json::string [dict get $st client_uri]] \
+                redirect_uris [::tacky::core::json::array [::tacky::core::json::string [dict get $st redirect_uri]]] \
+                grant_types [::tacky::core::json::array [::tacky::core::json::string authorization_code] \
+                    [::tacky::core::json::string refresh_token]] \
+                response_types [::tacky::core::json::array [::tacky::core::json::string code]] \
+                token_endpoint_auth_method [::tacky::core::json::string client_secret_post] \
+                application_type [::tacky::core::json::string native]]
             if {[catch {
                 $options(-taco) http request -method POST -url $reg {*}[$self HttpAcc $jid] \
                     -type application/json -body $body -headers {Accept application/json} \
@@ -1184,7 +1183,7 @@ snit::type taco_account {
     # gave them, else the status.
     proc OAuthJson {what r} {
         set status [dict get $r status]
-        if {[catch {::json::json2dict [dict get $r body]} m] || [catch {dict size $m}]} {
+        if {[catch {::tacky::core::json::parse [dict get $r body]} m] || [catch {dict size $m}]} {
             set m {}
         }
         if {$status < 200 || $status >= 300} {

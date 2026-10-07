@@ -10,7 +10,6 @@
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
-package require json
 package require tacky::wire
 
 set acc user@test.example.com
@@ -154,7 +153,7 @@ test stubs-a-wire-frame-gets-the-reserved-error-on-its-token \
         ::tacky::wire::dispatch {["payment","invoices",{"acc":"u@example.com"},"t9"]}
         update
         lmap f $::smFrames {
-            set d [::json::json2dict $f]
+            set d [::tacky::core::json::parse $f]
             if {[lindex $d 0] ne "error"} continue
             lrange $d 0 2
         }

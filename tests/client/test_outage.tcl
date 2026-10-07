@@ -9,7 +9,6 @@
 # and the event on the wire. The session is the mock conn.
 package require tcltest
 namespace import ::tcltest::*
-package require json
 package require tacky::wire
 package require tacky::testhelpers
 

@@ -21,7 +21,7 @@
 # broker (the base URL), token, rate (lookups per asker per minute,
 # default 10), domain-rate (per asker's domain, default 30) and global-rate
 # (for everyone together, default 100).
-package require json
+package require tacky::core
 
 snit::type taco_directory {
     option -taco -default ""
@@ -242,7 +242,7 @@ snit::type taco_directory {
         }
         set jid ""
         if {$code == 200} {
-            catch { set jid [dict get [::json::json2dict $body] jid] }
+            catch { set jid [dict get [::tacky::core::json::parse $body] jid] }
         } elseif {$code != 404} {
             jlog warn "directory: broker answered $code"
             $self Error $stanza cancel internal-server-error

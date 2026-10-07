@@ -57,8 +57,10 @@ tacky-keyring = { path = "../tacky-keyring" }
 # The keyring ABI's bytes (base64 inside JSON, the alphabet the keyring file
 # itself uses), and the PEM anchors' (src/stream/transport.rs).
 base64 = "0.23"
-# The keyring ABI's arguments and answers, JSON text.
+# The keyring ABI's arguments and answers, JSON text; and the JSON a host
+# reads, parsed into the view of src/ffi/json.rs by a serde visitor.
 serde_json = "1.0"
+serde = "1.0"
 # The element a stream carries, both ways (src/view.rs), and the bounded
 # incremental reader under it (src/stream/xml.rs).
 minidom = "0.19"

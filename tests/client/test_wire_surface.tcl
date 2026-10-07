@@ -8,7 +8,6 @@
 
 package require tcltest
 namespace import ::tcltest::*
-package require json
 package require tacky::xmpp::client
 package require tacky::wire
 
@@ -29,7 +28,7 @@ apply {{} {
     set f [open [file join [file dirname [file normalize [info script]]] \
                      .. .. schema tacky.schema.json]]
     fconfigure $f -encoding utf-8
-    set schema [::json::json2dict [read $f]]
+    set schema [::tacky::core::json::parse [read $f]]
     close $f
     dict for {module mod} [dict get $schema modules] {
         dict for {method m} [dict getdef $mod methods {}] {
@@ -382,20 +381,21 @@ proc isStorageOrder {} {
 proc isJsonArgs {d} {
     set pairs {}
     dict for {k v} $d {
-        if {[string is entier -strict $v]} {
+        # A number as JSON writes one (Tcl's entier also takes +1 and 0x1).
+        if {[regexp {^-?(0|[1-9][0-9]*)$} $v]} {
             lappend pairs $k $v
         } else {
-            lappend pairs $k [::json::write string $v]
+            lappend pairs $k [::tacky::core::json::string $v]
         }
     }
-    return [::json::write object {*}$pairs]
+    return [::tacky::core::json::object {*}$pairs]
 }
 
 # Returns "" when no reply arrived inside $ms, else the frame.
 proc isRequest {module method token {ms 3000}} {
-    set frame [::json::write array \
-        [::json::write string $module] \
-        [::json::write string $method] \
+    set frame [::tacky::core::json::array \
+        [::tacky::core::json::string $module] \
+        [::tacky::core::json::string $method] \
         [isJsonArgs [isArgs $module $method]] \
         $token]
     # A throw out of dispatch is a reply as far as the host is concerned only
@@ -406,7 +406,7 @@ proc isRequest {module method token {ms 3000}} {
     set deadline [expr {[clock milliseconds] + $ms}]
     while {[clock milliseconds] < $deadline} {
         foreach f $::isFrames {
-            set parts [::json::json2dict $f]
+            set parts [::tacky::core::json::parse $f]
             if {[lindex $parts 0] in {result error} && [lindex $parts 1] == $token} {
                 return $parts
             }
@@ -511,9 +511,9 @@ test wire-surface-notifies-all-exist \
             # and without -acc the frame fails in the routing, before the
             # method is looked up -- which checks nothing.
             set args [expr {$module in [isHostModules] ? {} : [list acc $::isAcc]}]
-            set frame [::json::write array \
-                [::json::write string $module] \
-                [::json::write string $method] \
+            set frame [::tacky::core::json::array \
+                [::tacky::core::json::string $module] \
+                [::tacky::core::json::string $method] \
                 [isJsonArgs $args]]
             if {![catch {::tacky::wire::dispatch $frame} err]} { continue }
             foreach pat $shapes {
@@ -530,8 +530,8 @@ test wire-surface-omemo-pull {omemo pull with each event a host names reaches th
     -setup isSetup -cleanup isCleanup -body {
         set errs {}
         foreach ev {TrustList Enabled BlindTrust} {
-            set frame [::json::write array \
-                [::json::write string omemo] [::json::write string pull] \
+            set frame [::tacky::core::json::array \
+                [::tacky::core::json::string omemo] [::tacky::core::json::string pull] \
                 [isJsonArgs [list acc $::isAcc jid $::isPeer event $ev]]]
             if {[catch {::tacky::wire::dispatch $frame} err]} { lappend errs "$ev: $err" }
         }

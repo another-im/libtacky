@@ -67,7 +67,7 @@ PACKAGES = [
     ('tacky::wire', 'tacky/wire', ['tacky/wire/wire.tcl'], None),
     ('tacky::driver', 'tests/driver', ['tests/driver/driver.tcl'], None),
     ('tacky::core', 'ext/core',
-     ['ext/core/core.c', 'ext/core/tls.c', 'ext/core/xml.c'], None),
+     ['ext/core/core.c', 'ext/core/json.c', 'ext/core/tls.c', 'ext/core/xml.c'], None),
     ('tacky::crypto', 'ext/crypto', ['ext/crypto/crypto.c'], None),
     ('tacky::omemo', 'ext/omemo', ['ext/omemo/omemo.c'], None),
     ('tacky::keyring::native', 'ext/keyring', ['ext/keyring/keyring.c'], None),

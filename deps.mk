@@ -202,7 +202,7 @@ floor-clean:
 	@# The archive and its objects are tcl.mk's, under its BUILDDIR (the
 	@# Makefile's; _build when this file is read alone).
 	rm -rf $(TACKY_DIR)/dist $(addprefix $(or $(BUILDDIR),$(TACKY_DIR)/_build)/,libtacky.a \
-	       scripts.o scripts.zip shim.o ext-static tackyd.o)
+	       scripts.o scripts.zip shim.o ext-static tackyd.o tackyd_main.o)
 	rm -rf $(LIBRESSL_SRC) $(LIBRESSL_BUILD)/build $(LIBRESSL_PREFIX)
 	rm -rf $(SQLCIPHER_SRC) $(SQLITE3_TCL9_OBJ)
 	rm -f .tacky-load.tcl .rtc-load.tcl $(TACKY_DIR)/tests/.run-one.tcl
@@ -629,7 +629,7 @@ $(EXT_DIR)/keyring/tackykeyring.so: $(EXT_SRC)/keyring/keyring.c $(EXT_SRC)/keyr
 ##   tacky_xml_*, tacky_tls_*) is in the same shared Rust library as
 ##   keyring (RUNPATH $ORIGIN/../keyring), headers
 ##   tacky-core/include/tacky_stream.h and tacky_ffi.h.
-TACKYCORE_SRCS := $(addprefix $(EXT_SRC)/core/,core.c xml.c tls.c view.c)
+TACKYCORE_SRCS := $(addprefix $(EXT_SRC)/core/,core.c xml.c json.c tls.c view.c)
 core: $(EXT_DIR)/core/tackycore.so
 
 $(EXT_DIR)/core/tackycore.so: $(TACKYCORE_SRCS) $(EXT_SRC)/core/core.h $(EXT_SRC)/core/view.h \
@@ -766,7 +766,7 @@ define tackykeyring-suite
 	$(FAULT_RUN) $(EXT_SRC)/keyring/tests/test_keyring_faults.tcl $(1)
 endef
 
-test-keyring: keyring sqlite3 omemo $(FAULT_SHIM)
+test-keyring: keyring core sqlite3 omemo $(FAULT_SHIM)
 	$(call tackykeyring-suite,$(abspath $(EXT_DIR)/keyring))
 	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_storage_package.tcl
 	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_boot.tcl
@@ -776,7 +776,8 @@ test-keyring: keyring sqlite3 omemo $(FAULT_SHIM)
 ## test-core: the binding of tacky-core and the sessions on it. Its
 ##   three suites, each followed by its fault suite under the fault shim
 ##   (the codes no input makes the FFI answer), all in ext/core/tests:
-##   the XML boundary both ways (test_xml.tcl); the TLS channel against
+##   the XML boundary both ways (test_xml.tcl); JSON read and written
+##   (test_json.tcl); the TLS channel against
 ##   tls-test-server (test_tls.tcl: the commands, handshakes blocking
 ##   and not, verification failures as channel errors, truncation against
 ##   close_notify, the http package over tacky::core::tls::socket, a channel below
@@ -798,6 +799,8 @@ test-keyring: keyring sqlite3 omemo $(FAULT_SHIM)
 define tackycore-suite
 	$(TCLSH9) $(EXT_SRC)/core/tests/test_xml.tcl $(1)
 	$(FAULT_RUN) $(EXT_SRC)/core/tests/test_xml_faults.tcl $(1)
+	$(TCLSH9) $(EXT_SRC)/core/tests/test_json.tcl $(1)
+	$(FAULT_RUN) $(EXT_SRC)/core/tests/test_json_faults.tcl $(1)
 	$(TCLSH9) $(EXT_SRC)/core/tests/test_tls.tcl $(1) $(TLS_TEST_SERVER)
 	$(FAULT_RUN) $(EXT_SRC)/core/tests/test_tls_faults.tcl $(1) $(TLS_TEST_SERVER)
 	$(TCLSH9) $(EXT_SRC)/core/tests/test_stream.tcl $(1) $(STREAM_RELAY)

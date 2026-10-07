@@ -7,7 +7,6 @@
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
-package require json
 package require tacky::wire
 
 
@@ -219,7 +218,7 @@ test transfer-json-frames {the event is JSON with numbers and an object, the not
         set ev [lsearch -inline $::jsonFrames {*"Transfer"*}]
         ::tacky::wire::dispatch [format {["file","transfer_progress",{"id":"%s","received":5,"total":10}]} $tok]
         ::tacky::wire::dispatch [format {["file","transfer_done",{"id":"%s","status":200,"error":""}]} $tok]
-        set d [lindex [::json::json2dict $ev] 3]
+        set d [lindex [::tacky::core::json::parse $ev] 3]
         list [string match {*"timeout_ms":5000*"max_bytes":10*} $ev] \
             [string match {*"headers":\{"X-One":"1"\}*} $ev] [dict get $d id] $::_res
     } -result {1 1 t1 {status ok code 200}}
@@ -526,7 +525,7 @@ test transfer-http-request-json {the same verb through tackyd-json: a typed resu
         set frame [lsearch -inline -glob $::jsonFrames {*"result",7,*}]
         ::tacky::wire::dispatch [format {["http","request",{"method":"GET","url":"http://127.0.0.1:%d/echo"},8]} $port]
         set failed [until {[lsearch -glob $::jsonFrames {*"error",8,*}] >= 0} 10000]
-        set d [lindex [::json::json2dict $frame] 2]
+        set d [lindex [::tacky::core::json::parse $frame] 2]
         # A request the transfer object refuses before any socket (a PUT
         # with neither -file nor -body, a CR in a header) is an error frame
         # on the same token, not a background error and not a hang.

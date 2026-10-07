@@ -5,7 +5,6 @@
 # console's text) runs for real in test_conn_console.tcl.
 package require tcltest
 namespace import ::tcltest::*
-package require json
 package require tacky::wire
 package require tacky::testhelpers
 
@@ -244,7 +243,7 @@ test serverinfo-an-upload-service-without-a-limit-has-none \
         set info [server_info]
         set json [::tacky::wire::jsonify convert account/server_info $info string]
         list [dict get $info http_upload] \
-            [dict get [::json::json2dict $json] http_upload]
+            [dict get [::tacky::core::json::parse $json] http_upload]
     } -result {{service upload.example.test max_file_size {}} {service upload.example.test max_file_size null}}
 
 test serverinfo-tells-the-servers-software-identities-features-and-forms \

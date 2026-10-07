@@ -40,13 +40,11 @@
 #   ::tacky::wire::jsonify to_json|convert|decode_args ..   the converter (below)
 
 package provide tacky::wire 0.1
-package require json
-package require json::write
+package require tacky::core
 package require snit
 package require tacky::xmpp::client
 
 namespace eval ::tacky::wire {}
-json::write indented false
 
 # -- jsonify: Tcl-to-JSON converter with schema-based type hints --------
 #
@@ -101,7 +99,7 @@ snit::type ::tacky::wire::jsonify_type {
         set base [lindex $hint 0]
         switch $base {
             string {
-                return [json::write string $value]
+                return [::tacky::core::json::string $value]
             }
             int {
                 # A value that is not a finite number is null, never a throw
@@ -125,7 +123,7 @@ snit::type ::tacky::wire::jsonify_type {
                 return [expr {$value ? "true" : "false"}]
             }
             base64 {
-                return [json::write string [binary encode base64 $value]]
+                return [::tacky::core::json::string [binary encode base64 $value]]
             }
             tuples {
                 set schema [lindex $hint 1]
@@ -138,12 +136,12 @@ snit::type ::tacky::wire::jsonify_type {
                     }
                     lappend items [$self to_json $d [list dict $schema]]
                 }
-                return [json::write array {*}$items]
+                return [::tacky::core::json::array {*}$items]
             }
             list {
                 set subhint [lindex $hint 1]
                 if {$subhint eq ""} { set subhint string }
-                return [json::write array {*}[lmap v $value {
+                return [::tacky::core::json::array {*}[lmap v $value {
                     $self to_json $v $subhint
                 }]]
             }
@@ -157,7 +155,7 @@ snit::type ::tacky::wire::jsonify_type {
                     }
                     lappend pairs $k [$self to_json $v $vhint]
                 }
-                return [json::write object {*}$pairs]
+                return [::tacky::core::json::object {*}$pairs]
             }
             map {
                 set vhint [lindex $hint 1]
@@ -166,7 +164,7 @@ snit::type ::tacky::wire::jsonify_type {
                 dict for {k v} $value {
                     lappend pairs $k [$self to_json $v $vhint]
                 }
-                return [json::write object {*}$pairs]
+                return [::tacky::core::json::object {*}$pairs]
             }
             default {
                 # Named type lookup
@@ -174,7 +172,7 @@ snit::type ::tacky::wire::jsonify_type {
                     return [$self to_json $value [list dict [dict get $types $base]]]
                 }
                 # Unknown type -> string fallback
-                return [json::write string $value]
+                return [::tacky::core::json::string $value]
             }
         }
     }
@@ -651,7 +649,7 @@ proc token_json {token} {
     if {[regexp {^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?$} $token]} {
         return $token
     }
-    return [json::write string $token]
+    return [::tacky::core::json::string $token]
 }
 
 proc strip_dashes {d} {
@@ -777,13 +775,13 @@ proc install_emit {sink} {
                 set result [dict get $args -result]
                 set token [::tacky::wire::token_json $token]
                 if {$event eq "<Error>"} {
-                    {*}$sink [json::write array \
-                        [json::write string error] \
+                    {*}$sink [::tacky::core::json::array \
+                        [::tacky::core::json::string error] \
                         $token \
-                        [json::write string $result]]
+                        [::tacky::core::json::string $result]]
                 } else {
-                    {*}$sink [json::write array \
-                        [json::write string result] \
+                    {*}$sink [::tacky::core::json::array \
+                        [::tacky::core::json::string result] \
                         $token \
                         [::tacky::wire::jsonify convert $schema $result string]]
                 }
@@ -793,10 +791,10 @@ proc install_emit {sink} {
             # $event stays bracketed as the schema key.
             set args [::tacky::wire::strip_dashes $args]
             set json_args [::tacky::wire::jsonify convert $module/$event $args]
-            {*}$sink [json::write array \
-                [json::write string event] \
-                [json::write string $module] \
-                [json::write string [::tacky::wire::wire_event $event]] \
+            {*}$sink [::tacky::core::json::array \
+                [::tacky::core::json::string event] \
+                [::tacky::core::json::string $module] \
+                [::tacky::core::json::string [::tacky::wire::wire_event $event]] \
                 $json_args]
         }
     }
@@ -836,7 +834,7 @@ proc scrub_surrogates {s} {
 # Dispatch one JSON request array.
 #   ["chatlist","search",{"acc":"a@b"},5] -> taco chatlist search -acc a@b (token 5)
 proc dispatch {msg} {
-    set parts [::json::json2dict $msg]
+    set parts [::tacky::core::json::parse $msg]
     # A lone UTF-16 surrogate (JSON.stringify writes one for a string cut
     # with .slice, and tcllib's parser decodes `\ud83d` to it) is no
     # character: stored, it made every reply and event that later carried the

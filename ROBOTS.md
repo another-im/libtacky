@@ -234,8 +234,11 @@ tacky-xmpp, the `Backend` trait, the JSON tree commands and
 `ext/common/atcl_json.h` are deleted; the gate was the integration suite at
 develop's counts (Prosody 134/0/10, ejabberd 130/0/14), twice. Still to
 come: the keyring's JSON boundary (`tacky::keyring::native::call METHOD JSON`)
-becomes a typed C ABI on its own branch, and tcllib's json leaves the
-archive.
+becomes a typed C ABI on its own branch. tcllib's json has left the
+archive: JSON is read by tacky-core's serde_json through a C view
+(`tacky_json_*`, the same shape as the element view) and written by quoting
+in C, the commands `tacky::core::json::parse|string|object|array`
+(`ext/core/json.c`).
 
 **The component host (2026-10-07).** `tacky/xmpp/component` (`tacky::xmpp::component`)
 is Tcl over the same `tacky::xmpp::session` a client signs in with (`-mode

@@ -146,7 +146,7 @@ check "ten commands in ::tacky::core::stream" {[lsort [lmap c [info commands ::t
 check "::tacky::core::stream is an ensemble over them" {[namespace ensemble exists ::tacky::core::stream] && [lsort [namespace eval ::tacky::core::stream {namespace export}]] eq $cmds}
 check "package version" {[package present tacky::core] eq "0.1"}
 # The Rust session's frame commands went with it on 2026-10-07.
-check "and no frame commands beside the stream's: ::tacky::core holds only stream (an ensemble), tls and xml" {[lsort [lmap n [namespace children ::tacky::core] {namespace tail $n}]] eq {stream tls xml} && [info commands ::tacky::core::*] eq "::tacky::core::stream"}
+check "and no frame commands beside the stream's: ::tacky::core holds only stream (an ensemble), json, tls and xml" {[lsort [lmap n [namespace children ::tacky::core] {namespace tail $n}]] eq {json stream tls xml} && [info commands ::tacky::core::*] eq "::tacky::core::stream"}
 
 puts "-- now"
 set t0 [tacky::core::stream now]

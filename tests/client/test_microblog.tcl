@@ -6,7 +6,6 @@
 # through urn:xmpp:microblog:0+notify that we read posts we do not.
 package require tcltest
 namespace import ::tcltest::*
-package require json
 package require tacky::testhelpers
 package require tacky::wire
 
@@ -33,7 +32,7 @@ proc mb_reserved {method} {
 proc mb_schema {} {
     set f [open $::mbSchemaFile]
     fconfigure $f -encoding utf-8
-    set doc [::json::json2dict [read $f]]
+    set doc [::tacky::core::json::parse [read $f]]
     close $f
     dict get $doc modules microblog
 }

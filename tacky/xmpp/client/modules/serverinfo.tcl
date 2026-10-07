@@ -344,7 +344,7 @@ snit::type taco_serverinfo {
     proc ParseStatus {body} {
         set body [string trim $body]
         if {[string index $body 0] ne "\{"
-                || [catch {::json::json2dict $body} doc]
+                || [catch {::tacky::core::json::parse $body} doc]
                 || [catch {dict size $doc}]} {
             error "not a JSON object"
         }

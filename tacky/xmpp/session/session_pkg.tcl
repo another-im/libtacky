@@ -13,14 +13,13 @@
 #
 # What the session files need to load standalone, checked file by file: no
 # snit type, no call into jlog, redact.tcl or any ::taco:: command. sasl.tcl
-# calls tcllib's json directly (an OAuth discovery document); stream.tcl and
-# session.tcl reach tackycrypto and tackycore through the session's own
-# requires below. tacky::xmpp (jid.tcl, node.tcl) is required too, for whichever
+# reads JSON (an OAuth discovery document) with tacky::core::json, and
+# stream.tcl and session.tcl reach tacky::crypto and tacky::core, through the
+# session's own requires below; nothing from tcllib. tacky::xmpp (jid.tcl, node.tcl) is required too, for whichever
 # file builds or reads a node the way the rest of the tree does.
 package require tacky::core
 package require tacky::crypto
 package require tacky::xmpp
-package require json
 
 package provide tacky::xmpp::session 0.1
 

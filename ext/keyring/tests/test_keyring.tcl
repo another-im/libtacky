@@ -12,7 +12,9 @@
 #
 # Usage: tclsh9.0 test_keyring.tcl /path/to/_build/ext/keyring
 set extdir [file normalize [lindex $argv 0]]
-lappend auto_path $extdir
+# The core binding beside it: the typed layer writes and reads the keyring's
+# JSON with tacky::core::json.
+lappend auto_path $extdir [file join [file dirname $extdir] core]
 set here [file dirname [file normalize [info script]]]
 # The typed layer, from the checkout (its package index is tacky/'s, which is
 # not on this suite's path).
