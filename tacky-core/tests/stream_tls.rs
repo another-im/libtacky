@@ -80,6 +80,20 @@ fn a_pinned_certificate_passes_and_is_said_to_be_pinned() {
     c.open_and_read();
 }
 
+/// `pinned` says the certificate passed by the user's pin, not that a pin
+/// for it exists: one that verifies against the roots passed on its own,
+/// and the pin was never asked.
+#[test]
+fn a_pinned_certificate_that_verifies_anyway_is_not_said_to_be_pinned() {
+    let r = relay::spawn(RelayConfig::echo(Mode::Direct));
+    let c = Client::new();
+    let mut cfg = Cfg::relay(&r, Mode::Direct, TLS_REQUIRED);
+    cfg.overrides = vec![("localhost".into(), hexs(&tacky_core::stream::certtrust::fingerprint(&r.cert_der)), 0)];
+    c.connect(&cfg);
+    let link = c.expect_open();
+    assert!(!link.pinned && !link.exception && link.encrypted, "{link:?}");
+}
+
 #[test]
 fn an_exception_passes_and_is_said_to_be_one() {
     let r = relay::spawn(RelayConfig::echo(Mode::StartTls));

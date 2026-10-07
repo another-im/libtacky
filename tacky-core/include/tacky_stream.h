@@ -320,7 +320,12 @@ typedef struct {
     const tacky_trust_override_t *overrides;
     size_t n_overrides;
     int discover_websocket;                 /* SRV: 1 to try XEP-0156's
-                                             * wss:// last */
+                                             * wss:// last. The host-meta
+                                             * document is fetched under the
+                                             * roots, ca_pem and the pins,
+                                             * never an exception: what it
+                                             * names is dialled verified for
+                                             * its own host */
     uint32_t step_timeout_ms;               /* each connect step: a TCP
                                              * connect (per address), a
                                              * WebSocket's handshake, the
@@ -347,7 +352,9 @@ typedef struct {
     uint8_t encrypted;                      /* 1: the stream is under TLS */
     uint8_t exception;                      /* 1: the certificate passed only
                                              * by a user's exception */
-    uint8_t pinned;                         /* 1: it passed by a user's pin */
+    uint8_t pinned;                         /* 1: it passed by a user's pin
+                                             * (0 for a pinned certificate
+                                             * that verified on its own) */
     uint8_t opened;                         /* 1: the core has already written
                                              * the client's stream header and
                                              * read the server's, which happens

@@ -132,6 +132,25 @@ impl ExceptionFlag {
     }
 }
 
+/// Set by a connection's verifier when the certificate it accepted was
+/// accepted by one of the user's pins, after the normal verification
+/// refused it: what the link's `pinned` reports. A pinned certificate
+/// that verifies against the roots on its own never asks the pin, and
+/// raises nothing. One flag per connection, as [`ExceptionFlag`].
+#[derive(Debug, Clone, Default)]
+pub struct PinnedFlag(Arc<AtomicBool>);
+
+impl PinnedFlag {
+    /// Whether the certificate was accepted by a pin.
+    pub fn get(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+
+    fn set(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
 /// The SHA-256 of a certificate's DER.
 pub fn fingerprint(der: &[u8]) -> [u8; 32] {
     Sha256::digest(der).into()
@@ -219,16 +238,7 @@ pub fn fingerprint_hex(d: &[u8; 32]) -> String {
 /// A SHA-256 fingerprint in hex, with or without colons or spaces, either
 /// case; `None` when it is not 32 bytes of hex.
 pub fn parse_fingerprint(s: &str) -> Option<[u8; 32]> {
-    let hex: Vec<u8> = s.bytes().filter(|c| !matches!(c, b':' | b' ')).collect();
-    if hex.len() != 64 {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    for (o, pair) in out.iter_mut().zip(hex.chunks(2)) {
-        let text = std::str::from_utf8(pair).ok()?;
-        *o = u8::from_str_radix(text, 16).ok()?;
-    }
-    Some(out)
+    crate::view::parse_sha256_hex(s)
 }
 
 /// The normal verifier, and the overrides consulted only when it refuses.
@@ -238,18 +248,26 @@ pub struct TrustingVerifier {
     overrides: Vec<CertOverride>,
     slot: RejectionSlot,
     excepted: ExceptionFlag,
+    pinned: PinnedFlag,
 }
 
 impl TrustingVerifier {
     /// Wrap `inner`; a refusal no override answers is reported to `slot`.
     pub fn new(inner: Arc<WebPkiServerVerifier>, overrides: Vec<CertOverride>, slot: RejectionSlot) -> Self {
-        Self { inner, overrides, slot, excepted: ExceptionFlag::default() }
+        Self { inner, overrides, slot, excepted: ExceptionFlag::default(), pinned: PinnedFlag::default() }
     }
 
     /// Raise `flag` when a certificate is accepted by an exception (see
     /// [`ExceptionFlag`]).
     pub fn with_exception_flag(mut self, flag: ExceptionFlag) -> Self {
         self.excepted = flag;
+        self
+    }
+
+    /// Raise `flag` when a certificate is accepted by a pin (see
+    /// [`PinnedFlag`]).
+    pub fn with_pin_flag(mut self, flag: PinnedFlag) -> Self {
+        self.pinned = flag;
         self
     }
 }
@@ -278,6 +296,7 @@ impl ServerCertVerifier for TrustingVerifier {
         // well as a CA-verified one -- and the self-hosted servers that pins
         // are for are the ones most likely to offer no `-PLUS`.
         if mine().any(|o| o.sha256 == Some(digest)) {
+            self.pinned.set();
             return Ok(ServerCertVerified::assertion());
         }
         // An exception accepts whatever is presented, an attacker's

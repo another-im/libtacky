@@ -990,10 +990,6 @@ fn link_of(cfg: &Config, t: &Transport, source: &'static str) -> Link {
     let l = t.link();
     let der = t.peer_certificate();
     let name = if t.is_websocket() { l.host.clone() } else { cfg.domain.clone() };
-    let pinned = der.as_ref().is_some_and(|d| {
-        let digest = super::certtrust::fingerprint(d);
-        cfg.trust.overrides.iter().any(|o| o.host.eq_ignore_ascii_case(&name) && o.sha256 == Some(digest))
-    });
     Link {
         transport: l.transport,
         host: l.host,
@@ -1004,7 +1000,9 @@ fn link_of(cfg: &Config, t: &Transport, source: &'static str) -> Link {
         direct_tls: t.direct_tls(),
         encrypted: t.is_encrypted(),
         exception: t.accepted_by_exception(),
-        pinned,
+        // The verifier's word, not a fingerprint match: a pinned
+        // certificate that verifies on its own did not pass by the pin.
+        pinned: t.accepted_by_pin(),
         certificate: der.map(|d| super::certtrust::describe(&name, &d)),
         opened: false,
     }

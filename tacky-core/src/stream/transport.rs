@@ -87,8 +87,8 @@ pub struct Transport {
     /// The host and port dialled, for [`Transport::link`].
     peer: (String, u16),
     /// Raised by this connection's verifier when its certificate was
-    /// accepted only by an exception ([`super::certtrust::ExceptionFlag`]).
-    excepted: super::certtrust::ExceptionFlag,
+    /// accepted only by an exception or by a pin.
+    verdicts: Verdicts,
     /// TLS came through STARTTLS, not before the first XMPP byte.
     upgraded: bool,
 }
@@ -148,13 +148,33 @@ impl TlsTrust {
 
     /// The same roots, pins and exceptions, with a rejection slot of its
     /// own: for a connection whose refused certificate is not the account's
-    /// to report. The XEP-0156 host-meta fetch is one: a domain whose web
-    /// front serves a certificate for another name is not the XMPP server
-    /// presenting it, and a report of it in the account's slot would be
-    /// shown as the stream's refusal -- and an exception taken on it would
-    /// cover every later XMPP handshake to the domain.
+    /// to report.
     pub fn with_fresh_rejections(&self) -> Self {
         Self { extra_roots: self.extra_roots.clone(), overrides: self.overrides.clone(), rejected: Default::default() }
+    }
+
+    /// The trust of the XEP-0156 host-meta fetch: the same roots and pins,
+    /// no exception, and a rejection slot of its own.
+    ///
+    /// No exception, because what the fetch answers is where the stream
+    /// goes next, verified for *that* host: an exception accepts any
+    /// certificate for the domain, an attacker's included, so under one
+    /// whoever answers on 443 could name a `wss://` host with a real
+    /// certificate of its own, and the stream would open there with
+    /// nothing saying an exception was ever involved. A pin names one key
+    /// and stays. A slot of its own, because a domain whose web front
+    /// serves a certificate for another name is not the XMPP server
+    /// presenting it: a report of it in the account's slot would be shown
+    /// as the stream's refusal, and an exception taken on it would cover
+    /// every later XMPP handshake to the domain.
+    pub fn for_host_meta(&self) -> Self {
+        let overrides = self
+            .overrides
+            .iter()
+            .filter(|o| o.sha256.is_some())
+            .map(|o| super::certtrust::CertOverride { ignore_until: None, ..o.clone() })
+            .collect();
+        Self { extra_roots: self.extra_roots.clone(), overrides, rejected: Default::default() }
     }
 
     /// The native store plus every `CERTIFICATE` block in a PEM text.
@@ -181,31 +201,7 @@ impl TlsTrust {
 /// trust anchor that silently added nothing would leave the handshake failing
 /// for a reason nothing names.
 fn pem_certificates(pem: &str) -> Result<Vec<Vec<u8>>, Error> {
-    use base64::Engine;
-    use base64::prelude::BASE64_STANDARD;
-
-    let mut certs = Vec::new();
-    let mut body: Option<String> = None;
-    for line in pem.lines() {
-        let line = line.trim();
-        if line == "-----BEGIN CERTIFICATE-----" {
-            body = Some(String::new());
-        } else if line == "-----END CERTIFICATE-----" {
-            let b64 = body
-                .take()
-                .ok_or_else(|| Error::tls("pem: END CERTIFICATE without BEGIN"))?;
-            let der = BASE64_STANDARD
-                .decode(b64)
-                .map_err(|e| Error::tls(format!("pem: bad base64 in certificate: {e}")))?;
-            certs.push(der);
-        } else if let Some(b) = body.as_mut() {
-            b.push_str(line);
-        }
-    }
-    if body.is_some() {
-        return Err(Error::tls("pem: BEGIN CERTIFICATE without END"));
-    }
-    Ok(certs)
+    super::common::pem_certificates(pem).map_err(Error::tls)
 }
 
 /// The certificates in a directory of PEM files, as DER: one file per
@@ -253,13 +249,21 @@ const ANDROID_CA_DIRS: &[&str] = &[
 /// HTTP for the transfers), which clones it to set ALPN: one set of roots
 /// for the XMPP connection and the transfers alike.
 pub fn tls_config(trust: &TlsTrust) -> Result<Arc<rustls::ClientConfig>, Error> {
-    tls_config_flagged(trust, super::certtrust::ExceptionFlag::default())
+    tls_config_flagged(trust, &Verdicts::default())
 }
 
-/// [`tls_config`], its verifier raising `excepted` when a certificate is
-/// accepted by an exception: one flag per XMPP connection, which the
-/// stream reads to keep to mechanisms bound to the channel.
-fn tls_config_flagged(trust: &TlsTrust, excepted: super::certtrust::ExceptionFlag) -> Result<Arc<rustls::ClientConfig>, Error> {
+/// What a connection's verifier says beyond accepting or refusing: the
+/// certificate passed only by an exception (which the stream reads to keep
+/// to mechanisms bound to the channel), or by a pin. One pair per
+/// connection, never shared between connections.
+#[derive(Debug, Clone, Default)]
+struct Verdicts {
+    excepted: super::certtrust::ExceptionFlag,
+    pinned: super::certtrust::PinnedFlag,
+}
+
+/// [`tls_config`], its verifier raising `verdicts`' flags.
+fn tls_config_flagged(trust: &TlsTrust, verdicts: &Verdicts) -> Result<Arc<rustls::ClientConfig>, Error> {
     let mut roots = platform_roots().clone();
     for der in &trust.extra_roots {
         roots
@@ -273,7 +277,8 @@ fn tls_config_flagged(trust: &TlsTrust, excepted: super::certtrust::ExceptionFla
         .build()
         .map_err(|e| Error::tls(format!("tls verifier: {e}")))?;
     let verifier = super::certtrust::TrustingVerifier::new(webpki, trust.overrides.clone(), trust.rejected.clone())
-        .with_exception_flag(excepted);
+        .with_exception_flag(verdicts.excepted.clone())
+        .with_pin_flag(verdicts.pinned.clone());
     let mut config = rustls::ClientConfig::builder()
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(verifier))
@@ -337,11 +342,11 @@ fn wrap_tls(
     domain: &str,
     trust: &TlsTrust,
     direct: bool,
-    excepted: &super::certtrust::ExceptionFlag,
+    verdicts: &Verdicts,
 ) -> Result<Box<Tls>, Error> {
     let name = ServerName::try_from(domain.to_owned())
         .map_err(|e| Error::tls(format!("bad server name {domain:?}: {e}")))?;
-    let mut config = tls_config_flagged(trust, excepted.clone())?;
+    let mut config = tls_config_flagged(trust, verdicts)?;
     if direct {
         let mut c = (*config).clone();
         c.alpn_protocols = vec![ALPN_XMPP_CLIENT.to_vec()];
@@ -428,15 +433,16 @@ pub const HOST_META_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// XEP-0156: the `wss://` endpoint `domain`'s host-meta document names,
 /// fetched from `https://<domain>/.well-known/host-meta` over rustls with
-/// `trust` (the account's roots, pins and exceptions), the certificate
-/// verified for the domain. No redirect is followed: the answer must be the
-/// domain's own.
+/// `trust`'s roots and pins and never its exceptions
+/// ([`TlsTrust::for_host_meta`]), the certificate verified for the domain.
+/// No redirect is followed: the answer must be the domain's own.
 ///
 /// A certificate refused here is named in the error and nowhere else: the
-/// fetch runs on a copy of `trust` with a rejection slot of its own
-/// ([`TlsTrust::with_fresh_rejections`]), so the account's slot -- what the
-/// host turns into `CertificateUntrusted` -- only ever holds a certificate
-/// the XMPP stream itself was offered.
+/// fetch runs on a copy of `trust` with a rejection slot of its own, so the
+/// account's slot -- what the host turns into `CertificateUntrusted` --
+/// only ever holds a certificate the XMPP stream itself was offered. And
+/// should the fetch's verifier ever accept a certificate by an exception,
+/// the answer is refused rather than dialled.
 pub fn discover_websocket(domain: &str, trust: &TlsTrust, trace: &dyn Fn(String)) -> Result<String, Error> {
     discover_websocket_at(domain, 443, domain, trust, trace)
 }
@@ -450,12 +456,13 @@ pub fn discover_websocket_at(
     trust: &TlsTrust,
     trace: &dyn Fn(String),
 ) -> Result<String, Error> {
-    let trust = trust.with_fresh_rejections();
+    let trust = trust.for_host_meta();
     let addrs = resolve(host, port, trace)?;
     let tcp = try_each(host, port, &addrs, HOST_META_TIMEOUT, &|| false, trace)?;
     tcp.set_read_timeout(Some(HOST_META_TIMEOUT))?;
     tcp.set_write_timeout(Some(HOST_META_TIMEOUT))?;
-    let mut tls = wrap_tls(tcp, domain, &trust, false, &Default::default())?;
+    let verdicts = Verdicts::default();
+    let mut tls = wrap_tls(tcp, domain, &trust, false, &verdicts)?;
     // An I/O failure that the verifier's refusal caused says so, with the
     // facts the slot holds; the connection logs it, and that is all it is for.
     let failed = |e: std::io::Error| match trust.rejected.take() {
@@ -501,6 +508,11 @@ pub fn discover_websocket_at(
             }
             Err(e) => return Err(failed(e)),
         }
+    }
+    // Not reachable while the trust above holds no exception; kept so that
+    // a change there cannot quietly launder one into a verified link.
+    if verdicts.excepted.get() {
+        return Err(Error::tls("host-meta: the certificate passed only by an exception, so its answer is not taken"));
     }
     let body = super::hostmeta::response_body(&raw).map_err(|e| Error::io(format!("host-meta: {e}")))?;
     super::hostmeta::websocket_from_xrd(&body)
@@ -570,7 +582,7 @@ impl Transport {
         stop: &dyn Fn() -> bool,
     ) -> Result<Self, Error> {
         let peer: (String, u16);
-        let excepted = super::certtrust::ExceptionFlag::default();
+        let verdicts = Verdicts::default();
         let inner = match endpoint {
             Candidate::StartTls { host, port } => {
                 peer = (host.clone(), *port);
@@ -582,7 +594,7 @@ impl Transport {
                 peer = (host.clone(), *port);
                 let tcp = dial_bounded(host, *port, step, stop, trace)?;
                 dialled(&tcp);
-                Inner::Tls(wrap_tls(tcp, domain, trust, true, &excepted)?)
+                Inner::Tls(wrap_tls(tcp, domain, trust, true, &verdicts)?)
             }
             Candidate::WebSocket { url } => {
                 // RFC 7395 requires this subprotocol; a server that does not see
@@ -639,7 +651,7 @@ impl Transport {
                 tcp.set_read_timeout(Some(step))?;
                 tcp.set_write_timeout(Some(step))?;
                 let connector = if secure {
-                    tungstenite::Connector::Rustls(tls_config_flagged(trust, excepted.clone())?)
+                    tungstenite::Connector::Rustls(tls_config_flagged(trust, &verdicts)?)
                 } else {
                     tungstenite::Connector::Plain
                 };
@@ -676,7 +688,7 @@ impl Transport {
             inner,
             peer,
             domain: domain.to_owned(),
-            excepted,
+            verdicts,
             upgraded: false,
         })
     }
@@ -762,7 +774,7 @@ impl Transport {
             self.inner = taken;
             return Err(Error::tls("transport is already encrypted"));
         };
-        self.inner = Inner::Tls(wrap_tls(tcp, &self.domain, trust, false, &self.excepted)?);
+        self.inner = Inner::Tls(wrap_tls(tcp, &self.domain, trust, false, &self.verdicts)?);
         self.upgraded = true;
         Ok(())
     }
@@ -773,7 +785,15 @@ impl Transport {
     /// is done; false before it, on a plain connection, for a certificate
     /// that verified and for a pinned one.
     pub fn accepted_by_exception(&self) -> bool {
-        self.excepted.get()
+        self.verdicts.excepted.get()
+    }
+
+    /// Whether this connection's certificate was accepted by one of the
+    /// user's pins after the normal verification refused it (see
+    /// [`super::certtrust::PinnedFlag`]). False before the handshake, on a
+    /// plain connection, and for a pinned certificate that verified anyway.
+    pub fn accepted_by_pin(&self) -> bool {
+        self.verdicts.pinned.get()
     }
 
     /// Whether the transport was TLS before the first XMPP byte (direct
@@ -1117,7 +1137,7 @@ mod cov_tests {
             inner,
             domain: "localhost".into(),
             peer: ("localhost".into(), 0),
-            excepted: Default::default(),
+            verdicts: Default::default(),
             upgraded: false,
         }
     }

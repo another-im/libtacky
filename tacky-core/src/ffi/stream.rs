@@ -36,7 +36,7 @@ use crate::view::{
 // the native build's: the browser verifies the certificate itself and tells
 // the page nothing about it (crate::stream's browser module).
 #[cfg(not(target_os = "emscripten"))]
-use crate::view::{CertReportView, trust_overrides};
+use crate::view::CertReportView;
 
 /// `tacky_stream_config_t`.
 #[repr(C)]
@@ -324,24 +324,74 @@ unsafe fn config_of(c: &tacky_stream_config_t) -> Result<Config, String> {
         n => return Err(format!("connect: no such TLS policy {n}")),
     };
     let mut cfg = Config::new(domain, endpoint, tls);
-    let pem = unsafe { c.ca_pem.as_str("ca_pem") }?;
+    // SAFETY: per contract.
+    let trust = unsafe { trust_of(c) }?;
     #[cfg(not(target_os = "emscripten"))]
     {
-        if !pem.is_empty() {
-            cfg.trust =
-                crate::stream::transport::TlsTrust::from_pem(pem).map_err(|e| format!("connect: ca_pem: {e}"))?;
-        }
-        cfg.trust.overrides = unsafe { trust_overrides(c.overrides, c.n_overrides) }?;
+        cfg.trust = trust;
     }
-    // The browser's trust is the browser's: anchors and overrides are
-    // read (a bad string is still E_ARG) and have nothing to apply to.
     #[cfg(target_os = "emscripten")]
-    let _ = (pem, c.overrides, c.n_overrides);
+    let () = trust;
     cfg.discover_websocket = c.discover_websocket != 0;
     if c.step_timeout_ms != 0 {
         cfg.step_timeout = Duration::from_millis(c.step_timeout_ms.into());
     }
     Ok(cfg)
+}
+
+/// The roots, pins and exceptions a C config names, checked the same on
+/// every build: a `ca_pem` with no certificate block (or a broken one),
+/// an override with no host or a `sha256_hex` that is not one, is refused.
+/// The native build answers the trust they make; the browser's trust is
+/// the browser's, so there the checked config has nothing to apply to,
+/// and a config the native build refuses is not dialled there either.
+///
+/// # Safety
+///
+/// `c`'s strings and arrays readable during the call.
+#[cfg(not(target_os = "emscripten"))]
+pub(crate) unsafe fn trust_of(c: &tacky_stream_config_t) -> Result<crate::stream::transport::TlsTrust, String> {
+    // SAFETY: per contract.
+    let (roots, entries) = unsafe { checked_trust(c) }?;
+    let mut trust = crate::stream::transport::TlsTrust::native();
+    trust.extra_roots = roots;
+    trust.overrides = entries
+        .into_iter()
+        .map(|e| crate::stream::certtrust::CertOverride { host: e.host, sha256: e.sha256, ignore_until: e.ignore_until })
+        .collect();
+    Ok(trust)
+}
+
+/// [`trust_of`] in the browser: checked and dropped.
+///
+/// # Safety
+///
+/// As the native one.
+#[cfg(target_os = "emscripten")]
+pub(crate) unsafe fn trust_of(c: &tacky_stream_config_t) -> Result<(), String> {
+    // SAFETY: per contract.
+    unsafe { checked_trust(c) }.map(|_| ())
+}
+
+/// The anchors and the overrides of `c`, read and checked.
+///
+/// # Safety
+///
+/// As [`trust_of`].
+unsafe fn checked_trust(c: &tacky_stream_config_t) -> Result<(Vec<Vec<u8>>, Vec<crate::view::OverrideEntry>), String> {
+    // SAFETY (both reads): per contract.
+    let pem = unsafe { c.ca_pem.as_str("ca_pem") }?;
+    let roots = if pem.is_empty() {
+        Vec::new()
+    } else {
+        let roots = crate::stream::common::pem_certificates(pem).map_err(|e| format!("connect: ca_pem: {e}"))?;
+        if roots.is_empty() {
+            return Err("connect: ca_pem: pem: no CERTIFICATE block".into());
+        }
+        roots
+    };
+    let overrides = unsafe { crate::view::override_entries(c.overrides, c.n_overrides) }?;
+    Ok((roots, overrides))
 }
 
 /// Start the connection `cfg` describes; OPEN or CLOSED follows.

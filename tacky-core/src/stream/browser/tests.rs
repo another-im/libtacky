@@ -226,6 +226,65 @@ fn srv_with_discovery_dials_what_host_meta_names_first() {
     assert!(matches!(&evs[0], Event::Open(l) if l.endpoint_source == "manual" && l.port == 443 && l.encrypted));
 }
 
+/// A host-meta answer past what a document may be is no answer: the
+/// native fetch stops reading at [`hostmeta::MAX_BYTES`], and the page's,
+/// which has buffered it all by then, refuses it the same, so what it names
+/// is not dialled.
+#[test]
+fn a_host_meta_answer_past_the_documents_bound_is_no_answer() {
+    let (mut s, _) = stream();
+    let mut cfg = Config::new("example.org", Endpoint::Srv, TlsPolicy::Required);
+    cfg.discover_websocket = true;
+    s.connect(cfg).unwrap();
+    let fetch = page(|p| p.fetches[0].0);
+    let xrd = format!(
+        "<XRD xmlns='http://docs.oasis-open.org/ns/xri/xrd-1.0'>\
+         <Link rel='urn:xmpp:alt-connections:websocket' href='wss://ws.example.org:5443/xmpp'/>{}</XRD>",
+        " ".repeat(hostmeta::MAX_BYTES)
+    );
+    on_fetched(ud(), fetch, Ok(xrd.into_bytes()));
+    let evs = drain(&mut s);
+    assert!(evs.iter().any(|e| matches!(e, Event::Log(_, t) if t.contains("more than"))), "{evs:?}");
+    assert_eq!(sockets()[0].1, "wss://example.org/xmpp-websocket");
+}
+
+/// The page's config is checked as the native one is: an override with no
+/// host or a fingerprint that is not one, and a `ca_pem` without a
+/// certificate, are E_ARG, though a browser has nothing to apply them to.
+#[test]
+fn trust_the_native_build_refuses_is_refused_in_the_browser_too() {
+    use crate::ffi::stream::{tacky_stream_config_t, trust_of};
+    use crate::view::{tacky_str_t, tacky_trust_override_t};
+    let check = |pem: &str, ov: &[tacky_trust_override_t]| {
+        let c = tacky_stream_config_t {
+            domain: tacky_str_t::of("example.org"),
+            endpoint: 2,
+            host: tacky_str_t::EMPTY,
+            url: tacky_str_t::of("wss://example.org/ws"),
+            port: 0,
+            direct_tls: 0,
+            tls: 0,
+            ca_pem: tacky_str_t::of(pem),
+            overrides: if ov.is_empty() { std::ptr::null() } else { ov.as_ptr() },
+            n_overrides: ov.len(),
+            discover_websocket: 0,
+            step_timeout_ms: 0,
+        };
+        // SAFETY: a config readable for the call.
+        unsafe { trust_of(&c) }.map(|_| ())
+    };
+    let ov = |host: &'static str, hex: &'static str| tacky_trust_override_t {
+        host: tacky_str_t::of(host),
+        sha256_hex: tacky_str_t::of(hex),
+        ignore_until: 0,
+    };
+    assert!(check("", &[]).is_ok());
+    assert!(check("", &[ov("example.org", "")]).is_ok());
+    assert!(check("", &[ov("", "")]).unwrap_err().contains("names no host"));
+    assert!(check("", &[ov("example.org", "abcd")]).unwrap_err().contains("not a SHA-256"));
+    assert!(check("not a certificate", &[]).unwrap_err().contains("ca_pem"));
+}
+
 #[test]
 fn no_host_meta_or_none_in_time_is_the_conventional_url() {
     // A refusal (CORS is status 0).

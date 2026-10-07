@@ -803,17 +803,43 @@ impl Drop for CertReportView {
     }
 }
 
-/// The overrides of a `tacky_trust_override_t` array as the verifier takes
-/// them. An entry with no host, or a `sha256_hex` that is not 32 bytes of
-/// hex, is refused, not dropped: a pin that pinned nothing would fail the
-/// connection for a reason nothing names. An `ignore_until` of 0 or less is
-/// no exception.
+/// A SHA-256 fingerprint in hex, with or without colons or spaces, either
+/// case; `None` when it is not 32 bytes of hex.
+pub fn parse_sha256_hex(s: &str) -> Option<[u8; 32]> {
+    let hex: Vec<u8> = s.bytes().filter(|c| !matches!(c, b':' | b' ')).collect();
+    if hex.len() != 64 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (o, pair) in out.iter_mut().zip(hex.chunks(2)) {
+        let text = std::str::from_utf8(pair).ok()?;
+        *o = u8::from_str_radix(text, 16).ok()?;
+    }
+    Some(out)
+}
+
+/// One `tacky_trust_override_t`, read and checked: the host, the pin, the
+/// end of the exception. What [`trust_overrides`] hands the verifier, and
+/// what the browser build checks and drops (it has no verifier of its own).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OverrideEntry {
+    /// The server name.
+    pub host: String,
+    /// The pinned leaf's SHA-256.
+    pub sha256: Option<[u8; 32]>,
+    /// Seconds since the epoch until which any certificate passes.
+    pub ignore_until: Option<u64>,
+}
+
+/// The entries of a `tacky_trust_override_t` array. An entry with no host,
+/// or a `sha256_hex` that is not 32 bytes of hex, is refused, not dropped:
+/// a pin that pinned nothing would fail the connection for a reason
+/// nothing names. An `ignore_until` of 0 or less is no exception.
 ///
 /// # Safety
 ///
 /// `p` readable for `n` entries, and each entry's strings, during the call.
-#[cfg(feature = "net")]
-pub unsafe fn trust_overrides(p: *const tacky_trust_override_t, n: usize) -> Result<Vec<crate::stream::certtrust::CertOverride>, String> {
+pub unsafe fn override_entries(p: *const tacky_trust_override_t, n: usize) -> Result<Vec<OverrideEntry>, String> {
     // SAFETY: per contract.
     let entries = unsafe { items(p, n, "overrides") }?;
     entries
@@ -829,13 +855,26 @@ pub unsafe fn trust_overrides(p: *const tacky_trust_override_t, n: usize) -> Res
             let sha256 = if hex.is_empty() {
                 None
             } else {
-                Some(
-                    crate::stream::certtrust::parse_fingerprint(hex)
-                        .ok_or_else(|| format!("tls_overrides: {hex:?} is not a SHA-256 fingerprint"))?,
-                )
+                Some(parse_sha256_hex(hex).ok_or_else(|| format!("tls_overrides: {hex:?} is not a SHA-256 fingerprint"))?)
             };
             let ignore_until = (o.ignore_until > 0).then_some(o.ignore_until as u64);
-            Ok(crate::stream::certtrust::CertOverride { host: host.to_owned(), sha256, ignore_until })
+            Ok(OverrideEntry { host: host.to_owned(), sha256, ignore_until })
         })
         .collect()
+}
+
+/// The overrides of a `tacky_trust_override_t` array as the verifier takes
+/// them ([`override_entries`], refusing what it refuses).
+///
+/// # Safety
+///
+/// `p` readable for `n` entries, and each entry's strings, during the call.
+#[cfg(feature = "net")]
+pub unsafe fn trust_overrides(p: *const tacky_trust_override_t, n: usize) -> Result<Vec<crate::stream::certtrust::CertOverride>, String> {
+    // SAFETY: per contract.
+    let entries = unsafe { override_entries(p, n) }?;
+    Ok(entries
+        .into_iter()
+        .map(|e| crate::stream::certtrust::CertOverride { host: e.host, sha256: e.sha256, ignore_until: e.ignore_until })
+        .collect())
 }

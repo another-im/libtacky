@@ -26,7 +26,12 @@
 //! the page's origin), the `wss://` URL it names is dialled first, and
 //! the conventional URL on the domain follows it -- also when the document
 //! is not there, or not within [`super::hostmeta::FETCH_TIMEOUT`],
-//! as the Rust session's browser driver did until 2026-10-07.
+//! as the Rust session's browser driver did until 2026-10-07. Two
+//! differences from the native fetch remain, both the page's: the request
+//! follows a redirect (XMLHttpRequest does so before the page hears of it,
+//! where the native fetch refuses a 3xx), and the body is buffered whole
+//! before it is looked at (one past [`super::hostmeta::MAX_BYTES`] is then
+//! refused, as the native one is part way).
 //!
 //! **The TLS policy**, where this module picks the scheme (a named host,
 //! the conventional URL): `Required` is `wss://` only, `None` is `ws://`
@@ -676,12 +681,19 @@ impl Stream {
             Item::Failed(h) if self.live(h) => self.dropped(ClosedCode::Io, "the connection failed".into()),
             Item::Fetched(h, result) if self.fetch.as_ref().is_some_and(|f| f.is(h)) => {
                 let domain = self.cfg.as_ref().map(|c| c.domain.clone()).unwrap_or_default();
+                // The page's request has buffered the whole body by now,
+                // where the native fetch stops reading past the bound; a
+                // document past it is no answer here either.
+                let too_long = matches!(&result, Ok(body) if body.len() > hostmeta::MAX_BYTES);
                 let named = match &result {
-                    Ok(body) => hostmeta::websocket_from_xrd(&String::from_utf8_lossy(body)),
-                    Err(_) => None,
+                    Ok(body) if !too_long => hostmeta::websocket_from_xrd(&String::from_utf8_lossy(body)),
+                    _ => None,
                 };
                 let line = match (&named, &result) {
                     (Some(u), _) => format!("XEP-0156: {domain}'s host-meta names {u}"),
+                    (None, Ok(_)) if too_long => {
+                        format!("XEP-0156: {domain}'s host-meta is a document of more than {} bytes", hostmeta::MAX_BYTES)
+                    }
                     (None, Ok(_)) => format!("XEP-0156: {domain}'s host-meta names no wss:// endpoint"),
                     (None, Err(status)) => format!("XEP-0156: no host-meta from {domain} (status {status})"),
                 };
