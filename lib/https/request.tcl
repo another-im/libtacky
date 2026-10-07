@@ -36,6 +36,12 @@
 # event loop (`after 0`), never from inside a command; nothing is delivered
 # for a handle once it is closed.
 #
+# Plain http goes only to this machine (127.0.0.0/8, ::1, localhost): a
+# start with an http URL for any other host, and a redirect to one, end in a
+# done whose error is "plain http only to this machine: URL", the words the
+# client module http.tcl uses for the same refusal (since 2026-10-07; a
+# redirect from https to http is refused as before).
+#
 # Until 2026-09-29 this was ext/tackyhttp, a C binding over tacky-core's
 # Rust client (src/http.rs, one thread per transfer; both gone, HTTP-TCL.md
 # §4). The rules are that
@@ -65,7 +71,8 @@ namespace eval ::tacky::https::request {
     # answer is a few hundred bytes, and nothing that goes to memory should
     # be an attachment.
     variable MEMORY_BOUND [expr {1 << 20}]
-    # Redirects followed before giving up; https -> http is never followed.
+    # Redirects followed before giving up; https -> http is never followed,
+    # nor plain http to another machine (Allowed).
     variable MAX_REDIRECTS 10
     # The response head (status line and headers) may not exceed this.
     variable HEAD_BOUND [expr {64 << 10}]
@@ -434,6 +441,17 @@ proc ::tacky::https::request::RemoveDots {path} {
 }
 
 # Same scheme, host and port: where the caller's headers may go.
+# Whether a parsed URL may be dialled: https anywhere, plain http only to
+# this machine (127.0.0.0/8, ::1, localhost), so nothing leaves it in the
+# clear. The client module http.tcl keeps the same rule and the same words
+# (taco_http_url_refusal) for what a host asks.
+proc ::tacky::https::request::Allowed {u} {
+    if {[dict get $u https]} { return 1 }
+    set host [string tolower [dict get $u host]]
+    expr {$host in {localhost ::1}
+        || [regexp {^127\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$} $host]}
+}
+
 proc ::tacky::https::request::SameOrigin {a b} {
     expr {[dict get $a https] == [dict get $b https]
         && [string equal -nocase [dict get $a host] [dict get $b host]]
@@ -502,6 +520,7 @@ proc ::tacky::https::request::Begin {t} {
     CheckCaFile $T(ca)
     CheckHeaders $T(headers) $T(type)
     set T(origin) [ParseUrl $T(url)]
+    if {![Allowed $T(origin)]} { Abort "plain http only to this machine: $T(url)" }
     set T(cur) $T(origin)
     if {$T(bodyKind) eq "bytes"} {
         set T(bytes) [encoding convertto utf-8 $T(text)]
@@ -751,6 +770,8 @@ proc ::tacky::https::request::Redirect {t loc} {
     if {[dict get $T(cur) https] && ![dict get $next https]} {
         Abort "redirect from https to http refused: $loc"
     }
+    # Nor from this machine's plain http to another's.
+    if {![Allowed $next]} { Abort "plain http only to this machine: [Render $next]" }
     # The caller's rule about where a redirect may lead (an automatic fetch
     # stays within the account's domain), judged on the resolved URL before
     # anything is dialed: a refused hop is never connected to. A rule that

@@ -680,6 +680,43 @@ test http-redirect-bad-location {a Location that does not parse ends the transfe
 } -result {unsupported scheme in ftp://elsewhere/x}
 
 # An interim response is not the answer (review 2026-09-29 tcl L2): 100
+# Plain http only to this machine (2026-10-07): 127.0.0.0/8, ::1 and
+# localhost. On Linux 0.0.0.0 reaches the loopback, so a refused URL that were
+# dialled would land on the suite's server and count an accept.
+test http-plain-http-hosts {https goes anywhere; plain http to 127.0.0.0/8, ::1 and localhost only} -body {
+    lmap u {https://example.com/ http://127.0.0.1/ http://127.255.0.9:81/x {http://[::1]:81/} http://LocalHost/
+            http://0.0.0.0/ http://128.0.0.1/ http://127.0.0.1.example/ {http://[::2]/} http://localhost.example/} {
+        ::tacky::https::request::Allowed [P $u]
+    }
+} -result {1 1 1 1 1 0 0 0 0 0}
+
+test http-plain-http-to-another-machine-is-refused {an http URL whose host is not this machine ends in the http module's refusal and is never dialled} -setup reset -body {
+    set port [srv_new [list [list send $::OK2]]]
+    set d [run [list url http://0.0.0.0:$port/x]]
+    set d2 [run {url http://example.com/x}]
+    pump 50
+    list [status $d] [expr {[err $d] eq "plain http only to this machine: http://0.0.0.0:$port/x"}] \
+        [srv_accepts $port] [err $d2]
+} -result {0 1 0 {plain http only to this machine: http://example.com/x}}
+
+test http-redirect-to-another-machine-in-the-clear-is-refused {a redirect from this machine's http to another's is refused the same way, and the other is never dialled} -setup reset -body {
+    set p2 [srv_new [list [list send $::OK2]]]
+    set p1 [srv_new [list [list send [redirect_to http://0.0.0.0:$p2/away]]]]
+    set d [run [list url [url $p1 /x]]]
+    pump 50
+    list [status $d] [expr {[err $d] eq "plain http only to this machine: http://0.0.0.0:$p2/away"}] \
+        [srv_accepts $p1] [srv_accepts $p2]
+} -result {0 1 1 0}
+
+test http-plain-http-to-this-machine-is-accepted {http to localhost, in any case, is dialled, and a redirect from 127.0.0.1 to localhost is followed} -setup reset -body {
+    set p1 [srv_new [list [list send $::OK2]]]
+    set d1 [run [list url http://LocalHost:$p1/x]]
+    set p3 [srv_new [list [list send $::OK2]]]
+    set p2 [srv_new [list [list send [redirect_to http://localhost:$p3/there]]]]
+    set d2 [run [list url [url $p2 /x]]]
+    list [status $d1] [dict get $d1 body] [status $d2] [dict get $d2 url] [srv_accepts $p3]
+} -match glob -result {200 ok 200 http://localhost:*/there 1}
+
 # unasked and 103 are read past, 101 is refused.
 test http-interim-responses-are-read-past {a 100 and a 103 before the final head are skipped; a 101 ends the transfer} -setup reset -body {
     set p1 [srv_new [list [list send "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\nLink: </s.css>\r\n\r\nHTTP/1.1 201 Created\r\nContent-Length: 2\r\n\r\nok"]]]
@@ -999,7 +1036,7 @@ test http-unsupported-scheme {a scheme the client does not speak} -setup reset -
 } -result {unsupported scheme in ftp://127.0.0.1/x}
 
 test http-unresolvable-host {a host that does not resolve is a done error} -setup reset -body {
-    set d [run {url http://no-such-host.invalid/ timeout_ms 5000} 10000]
+    set d [run {url https://no-such-host.invalid/ timeout_ms 5000} 10000]
     list [status $d] [expr {[err $d] ne ""}]
 } -result {0 1}
 
