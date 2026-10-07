@@ -331,6 +331,49 @@ test form-offer-takes-a-form-built-by-hand {offer takes a form built by hand, wi
          [dict get [lindex [xsearch [lindex $fields 2] option] 0] attrs]
 } -result {form {type text-single var name} 0 _fixed9 {}}
 
+# -- offer: XEP-0221 media ------------------------------------------------------
+
+proc media_node {x} { xsearch $x field media -get node }
+
+test form-offer-writes-a-cid-media-after-desc-and-required {a field's media {cid type width height} is written as <media xmlns='urn:xmpp:media-element' width height> holding one <uri type>cid:..</uri>, after <desc> and <required/> and before the values} -body {
+    set x [::tacky::forms::offer {type form fields {
+        {var qr type fixed label "Scan" desc "the code" required 1 value {code}
+         media {cid sha1+abc@bob.xmpp.org type image/png width 264 height 264}}
+    }}]
+    set m [media_node $x]
+    list [dict get $m ns] [dict get $m attrs] \
+        [lmap u [xsearch $m uri] {list [dict get $u attrs type] [dict get $u body]}] \
+        [lmap c [dict get [xsearch $x field -get node] children] {dict get $c tag}]
+} -result {urn:xmpp:media-element {width 264 height 264} {{image/png cid:sha1+abc@bob.xmpp.org}} {desc required media value}}
+
+test form-offer-writes-every-uri-of-a-media-cid-first {media with a cid and https uris is written cid first, then every uris entry in order; width and height only when given} -body {
+    set x [::tacky::forms::offer {fields {
+        {var ocr media {cid c1@bob.xmpp.org type image/png
+            uris {{type image/png uri https://a.example/1.png} {type image/jpeg uri https://a.example/1.jpg}}}}
+    }}]
+    set m [media_node $x]
+    list [dict get $m attrs] [lmap u [xsearch $m uri] {list [dict get $u attrs type] [dict get $u body]}]
+} -result {{} {{image/png cid:c1@bob.xmpp.org} {image/png https://a.example/1.png} {image/jpeg https://a.example/1.jpg}}}
+
+test form-offer-writes-a-single-uri-media {media with only uri and uri_type (no uris list) is one <uri>} -body {
+    set x [::tacky::forms::offer {fields {{var pic media {uri https://a.example/p.png uri_type image/png}}}}]
+    lmap u [xsearch [media_node $x] uri] {list [dict get $u attrs type] [dict get $u body]}
+} -result {{image/png https://a.example/p.png}}
+
+test form-offer-media-roundtrips-through-parse {parse[offer[form]] keeps a field's media: cid, type, uris, width and height} -body {
+    set f [::tacky::forms::parse $::media_x]
+    set back [::tacky::forms::parse [::tacky::forms::offer $f]]
+    expr {[lmap fl [dict get $back fields] {expr {[dict exists $fl media] ? [dict get $fl media] : ""}}]
+        eq [lmap fl [dict get $f fields] {expr {[dict exists $fl media] ? [dict get $fl media] : ""}}]}
+} -result 1
+
+test form-offer-refuses-media-it-cannot-write {a media dict that names no rendering, or one without a type, or a bad width, is an error naming the field, not a <media/> no client can use} -body {
+    list \
+        [catch {::tacky::forms::offer {fields {{var a media {width 10}}}}} e1] $e1 \
+        [catch {::tacky::forms::offer {fields {{var b media {cid x@bob.xmpp.org}}}}} e2] $e2 \
+        [catch {::tacky::forms::offer {fields {{var c media {cid x@bob.xmpp.org type image/png width -1}}}}} e3] $e3
+} -result {1 {offer: field "a": its media names no cid, uri or uris} 1 {offer: field "b": media "cid:x@bob.xmpp.org" has no type} 1 {offer: field "c": media width must be a positive integer}}
+
 test form-offer-roundtrips-through-parse {parse[offer[form]] keeps the title, every instructions line, and each field's var, type, label, required, desc, value and options} -body {
     set back [::tacky::forms::parse [::tacky::forms::offer [::tacky::forms::parse $::offer_x]]]
     list [dict get $back title] [dict get $back instructions] [dict get $back fields]
