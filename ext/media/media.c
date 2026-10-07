@@ -1,5 +1,5 @@
 /*
- * tackymedia.c - Tcl 9 extension: libtacky's one native media binding, over
+ * media.c - Tcl 9 extension: libtacky's one native media binding, over
  * the media library's C ABI (tacky-media/include/tacky_media.h), as the
  * package `tacky::media::rtc` (view.c is `tacky::media::view`); until
  * 2026-10-07 the packages were `tackymedia::rtc` and `tackymedia::view` and

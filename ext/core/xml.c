@@ -1,5 +1,5 @@
 /*
- * tackyxml.c - the XML commands of the `tacky::core` package (the tackycore
+ * xml.c - the XML commands of the `tacky::core` package (the tackycore
  * extension): the fragments of tacky-core (tacky_xml_*, tacky_stream.h).
  *
  *   tacky::core::xml::parse TEXT     -> node   XML a stanza carries (an OMEMO SCE
@@ -25,7 +25,7 @@
  * Its own extension until 2026-10-07, then the package `tackyxml` beside
  * `tackycore` from the same Init, with the commands ::tacky::xml::* and the
  * errorcode {ATCL tackyxml ...}, until the rename later that day; now part
- * of the one package `tacky::core` Tackycore_Init provides (tackycore.c).
+ * of the one package `tacky::core` Tackycore_Init provides (core.c).
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -33,7 +33,7 @@
 #include <string.h>
 
 #include "../common.h"
-#include "tackycore.h"
+#include "core.h"
 #include "view.h"
 
 #define PKG "tacky::core"

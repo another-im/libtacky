@@ -1,6 +1,6 @@
 # keyring.tcl (tackykeyring.tcl until 2026-10-07) - the typed Tcl layer over
 # the `tackykeyring` extension (the package `tacky::keyring::native`)
-# (ext/keyring/tackykeyring.c; docs/LOCALSTORE.md §3): the <store>.keys
+# (ext/keyring/keyring.c; docs/LOCALSTORE.md §3): the <store>.keys
 # file, Argon2id, XChaCha20-Poly1305 and random bytes, as procedures with
 # dicts in and out and byte arrays for bytes. The extension has one command,
 # ::tacky::keyring::native::call METHOD JSON -> JSON; everything typed is here, so the

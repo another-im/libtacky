@@ -584,7 +584,7 @@ $(EXT_DIR)/sqlite3/sqlite3.so: $(SQLCIPHER_AMALG) $(SQLITE3_PROVIDER) $(TACKY_CR
 ## keyring: the `tackykeyring` Tcl 9 extension over tacky-keyring -> _build/ext/keyring/
 ##   The keyring's C ABI (tacky_keyring_call: one stateless JSON call per
 ##   method, LOCALSTORE.md §3) as a Tcl command. See ext/keyring/
-##   tackykeyring.c and tacky-core/src/ffi/keyring.rs. Replaces
+##   keyring.c and tacky-core/src/ffi/keyring.rs. Replaces
 ##   tackystorage (2026-09-29): the store itself is the sqlite3 package.
 ##
 ##   The Rust-backed extensions (keyring, core) link ONE shared copy of the FFI
@@ -608,8 +608,8 @@ $(EXT_DIR)/keyring/libtacky_core.so: $(RUST_FFI_SO)
 # extension here has (the one tackystorage lacked until 2026-09-18, when a
 # `make clean && make all` could not produce a loadable tree).
 
-$(EXT_DIR)/keyring/tackykeyring.so: $(EXT_SRC)/keyring/tackykeyring.c $(EXT_SRC)/keyring/tackykeyring.h $(EXT_COMMON_H) $(EXT_DIR)/keyring/libtacky_core.so
-	$(CC) $(TCLEXT_CFLAGS) -shared -I$(EXT_SRC)/keyring -o $@ $(EXT_SRC)/keyring/tackykeyring.c \
+$(EXT_DIR)/keyring/tackykeyring.so: $(EXT_SRC)/keyring/keyring.c $(EXT_SRC)/keyring/keyring.h $(EXT_COMMON_H) $(EXT_DIR)/keyring/libtacky_core.so
+	$(CC) $(TCLEXT_CFLAGS) -shared -I$(EXT_SRC)/keyring -o $@ $(EXT_SRC)/keyring/keyring.c \
 	    -L$(EXT_DIR)/keyring -ltacky_core $(TCL9_STUB) '-Wl,-rpath,$$ORIGIN'
 	printf 'package ifneeded tacky::keyring::native 0.1 [list load [file join $$dir tackykeyring[info sharedlibextension]] Tackykeyring]\n' \
 	    > $(EXT_DIR)/keyring/pkgIndex.tcl
@@ -629,10 +629,10 @@ $(EXT_DIR)/keyring/tackykeyring.so: $(EXT_SRC)/keyring/tackykeyring.c $(EXT_SRC)
 ##   tacky_xml_*, tacky_tls_*) is in the same shared Rust library as
 ##   keyring (RUNPATH $ORIGIN/../keyring), headers
 ##   tacky-core/include/tacky_stream.h and tacky_ffi.h.
-TACKYCORE_SRCS := $(addprefix $(EXT_SRC)/core/,tackycore.c tackyxml.c tackytls.c view.c)
+TACKYCORE_SRCS := $(addprefix $(EXT_SRC)/core/,core.c xml.c tls.c view.c)
 core: $(EXT_DIR)/core/tackycore.so
 
-$(EXT_DIR)/core/tackycore.so: $(TACKYCORE_SRCS) $(EXT_SRC)/core/tackycore.h $(EXT_SRC)/core/view.h \
+$(EXT_DIR)/core/tackycore.so: $(TACKYCORE_SRCS) $(EXT_SRC)/core/core.h $(EXT_SRC)/core/view.h \
                                    $(FFI_DIR)/include/tacky_stream.h $(FFI_DIR)/include/tacky_ffi.h $(EXT_COMMON_H) \
                                    $(EXT_DIR)/keyring/libtacky_core.so
 	mkdir -p $(EXT_DIR)/core
@@ -642,7 +642,7 @@ $(EXT_DIR)/core/tackycore.so: $(TACKYCORE_SRCS) $(EXT_SRC)/core/tackycore.h $(EX
 	    > $(EXT_DIR)/core/pkgIndex.tcl
 
 ## crypto: the `tacky::crypto` Tcl 9 package over tacky-crypto -> _build/ext/crypto/
-##   ext/crypto/tackycrypto.c: the push envelope's X25519/HKDF-SHA256/
+##   ext/crypto/crypto.c: the push envelope's X25519/HKDF-SHA256/
 ##   AES-256-GCM, the boxes, AEAD, random bytes, XEP-0158's hashcash, digests,
 ##   HMAC, PBKDF2 and a constant-time comparison, bytes in and bytes out, with
 ##   libtacky_crypto.a linked in and its symbols hidden, so the .so depends
@@ -661,7 +661,7 @@ tackycrypto-link = $(CC) $(TCLEXT_CFLAGS) -shared -o $(1) $(TACKYCRYPTO_OBJ) $(2
     printf 'package ifneeded tacky::crypto 0.2 [list load [file join $$dir tackycrypto[info sharedlibextension]] Tackycrypto]\n' \
         > $(dir $(1))pkgIndex.tcl
 
-$(TACKYCRYPTO_OBJ): $(EXT_SRC)/crypto/tackycrypto.c $(TACKY_CRYPTO_DIR)/include/tacky_crypto.h $(EXT_COMMON_H)
+$(TACKYCRYPTO_OBJ): $(EXT_SRC)/crypto/crypto.c $(TACKY_CRYPTO_DIR)/include/tacky_crypto.h $(EXT_COMMON_H)
 	mkdir -p $(@D)
 	$(CC) $(TCLEXT_CFLAGS) -I$(TACKY_CRYPTO_DIR)/include -c -o $@ $<
 
@@ -679,10 +679,10 @@ omemo: $(EXT_DIR)/omemo/tackyomemo.so
 # Rust runtime. The ABI stays exported, and called through the PLT, so the
 # fault shim preloaded under test-omemo answers it; the soname is how
 # the shim finds the real functions in an object Tcl loaded RTLD_LOCAL.
-$(EXT_DIR)/omemo/tackyomemo.so: $(EXT_SRC)/omemo/tackyomemo.c $(TACKY_OMEMO_DIR)/include/tacky_omemo.h $(EXT_COMMON_H) $(TACKY_OMEMO_A)
+$(EXT_DIR)/omemo/tackyomemo.so: $(EXT_SRC)/omemo/omemo.c $(TACKY_OMEMO_DIR)/include/tacky_omemo.h $(EXT_COMMON_H) $(TACKY_OMEMO_A)
 	mkdir -p $(EXT_DIR)/omemo
 	printf '{ global: Tackyomemo_Init; tacky_omemo_*; local: *; };\n' > $(EXT_DIR)/omemo/exports.map
-	$(CC) $(TCLEXT_CFLAGS) -shared -I$(TACKY_OMEMO_DIR)/include -o $@ $(EXT_SRC)/omemo/tackyomemo.c \
+	$(CC) $(TCLEXT_CFLAGS) -shared -I$(TACKY_OMEMO_DIR)/include -o $@ $(EXT_SRC)/omemo/omemo.c \
 	    $(TACKY_OMEMO_A) $(TCL9_STUB) -lpthread -ldl -lm \
 	    -Wl,-soname,tackyomemo.so -Wl,--version-script,$(EXT_DIR)/omemo/exports.map
 	printf 'package ifneeded tacky::omemo 0.2 [list load [file join $$dir tackyomemo[info sharedlibextension]] Tackyomemo]\n' \
@@ -952,7 +952,7 @@ tacky-media-checkout:
 	 || { echo "deps.mk: $(TACKY_MEDIA_LIBDC) is not checked out (libtackymedia's libdatachannel); on the host:"; \
 	      echo "    git submodule update --init --recursive $(TACKY_MEDIA_LIBDC)"; exit 1; }
 
-## tacky-media: the binding tacky::media::rtc (ext/media/tackymedia.c)
+## tacky-media: the binding tacky::media::rtc (ext/media/media.c)
 ##   into _build/ext/media (MEDIA_BACKEND=datachannel's `media`):
 ##   tacky-media's `install` first, through its own make, against the
 ##   tree's LibreSSL (its make decides what of that is up to date); the
@@ -966,7 +966,7 @@ tacky-media: tacky-media-checkout $(LIBRESSL_LIB)
 	rm -rf $(TACKYMEDIA_DIR) && mkdir -p $(TACKYMEDIA_DIR)
 	cp -a $(TACKY_MEDIA_STAGE)/lib/libtackymedia.so* $(TACKY_MEDIA_STAGE)/lib/libdatachannel.so* $(TACKYMEDIA_DIR)/
 	$(CC) $(TCLEXT_CFLAGS) -shared -I$(TACKY_MEDIA_STAGE)/include -o $(TACKYMEDIA_DIR)/tackymedia.so \
-	    $(TACKYMEDIA_SRC)/tackymedia.c -L$(TACKY_MEDIA_STAGE)/lib -ltackymedia -ldl $(TCL9_STUB) '-Wl,-rpath,$$ORIGIN'
+	    $(TACKYMEDIA_SRC)/media.c -L$(TACKY_MEDIA_STAGE)/lib -ltackymedia -ldl $(TCL9_STUB) '-Wl,-rpath,$$ORIGIN'
 	$(if $(TACKYMEDIA_VIEW),$(CC) $(TCLEXT_CFLAGS) -DUSE_TK_STUBS -shared -I$(TK9_INCLUDE) \
 	    -I$(TACKY_MEDIA_DIR)/rtc-mv/include -o $(TACKYMEDIA_VIEW) $(TACKYMEDIA_SRC)/view.c \
 	    $(TACKY_MEDIA_RTCMV_TREE)/librtcmv.a $(TK9_STUB) $(TCL9_STUB) -lpthread,\
@@ -1026,7 +1026,7 @@ webrtc:
 	$(TACKY_MEDIA_MAKE) webrtc-verify
 	rm -rf $(TACKYMEDIA_DIR) && mkdir -p $(TACKYMEDIA_DIR)
 	$(CC) $(TCLEXT_CFLAGS) -DTACKYMEDIA_NO_LINKED -shared -I$(TACKY_MEDIA_DIR)/include \
-	    -o $(TACKYMEDIA_DIR)/tackymedia.so $(TACKYMEDIA_SRC)/tackymedia.c -ldl $(TCL9_STUB)
+	    -o $(TACKYMEDIA_DIR)/tackymedia.so $(TACKYMEDIA_SRC)/media.c -ldl $(TCL9_STUB)
 	$(call tackymedia_pkgindex,$(TACKYMEDIA_DIR))
 endif
 

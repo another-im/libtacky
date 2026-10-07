@@ -167,7 +167,7 @@ EXT_STATIC_DIR := $(BUILDDIR)/ext-static
 EXT_CFLAGS     := $(TCL_CFLAGS) -DUSE_TCL_STUBS -O2 -fPIC \
                   -fvisibility=hidden -Wall -Wextra
 
-$(EXT_STATIC_DIR)/libtackykeyring.a: $(EXT_SRC)/keyring/tackykeyring.c $(EXT_SRC)/keyring/tackykeyring.h $(EXT_COMMON_H) $(TCLSH)
+$(EXT_STATIC_DIR)/libtackykeyring.a: $(EXT_SRC)/keyring/keyring.c $(EXT_SRC)/keyring/keyring.h $(EXT_COMMON_H) $(TCLSH)
 	mkdir -p $(@D)
 	$(CC) $(EXT_CFLAGS) -I$(EXT_SRC)/keyring -c -o $(@D)/tackykeyring.o $<
 	rm -f $@ && $(AR) rcs $@ $(@D)/tackykeyring.o
@@ -198,22 +198,22 @@ endif
 
 # core: the binding of tacky-core, the package tacky::core (the core's
 # commands, the XML boundary, the TLS channel) over the same Rust archive.
-$(EXT_STATIC_DIR)/libtackycore.a: $(TACKYCORE_SRCS) $(EXT_SRC)/core/tackycore.h $(EXT_SRC)/core/view.h $(EXT_COMMON_H) $(TCLSH)
+$(EXT_STATIC_DIR)/libtackycore.a: $(TACKYCORE_SRCS) $(EXT_SRC)/core/core.h $(EXT_SRC)/core/view.h $(EXT_COMMON_H) $(TCLSH)
 	mkdir -p $(@D)
-	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackycore.o $(EXT_SRC)/core/tackycore.c
-	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackyxml.o $(EXT_SRC)/core/tackyxml.c
-	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/core/tackytls.c
+	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackycore.o $(EXT_SRC)/core/core.c
+	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackyxml.o $(EXT_SRC)/core/xml.c
+	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/core/tls.c
 	$(CC) $(EXT_CFLAGS) -c -o $(@D)/view.o $(EXT_SRC)/core/view.c
 	rm -f $@ && $(AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackytls.o $(@D)/view.o
 
 # omemo: the ratchet's commands (tacky::omemo::ratchet), over the crate's own
 # archive, merged below beside the core's.
-$(EXT_STATIC_DIR)/libtackyomemo.a: $(EXT_SRC)/omemo/tackyomemo.c $(TACKY_OMEMO_DIR)/include/tacky_omemo.h $(EXT_COMMON_H) $(TCLSH)
+$(EXT_STATIC_DIR)/libtackyomemo.a: $(EXT_SRC)/omemo/omemo.c $(TACKY_OMEMO_DIR)/include/tacky_omemo.h $(EXT_COMMON_H) $(TCLSH)
 	mkdir -p $(@D)
 	$(CC) $(EXT_CFLAGS) -I$(TACKY_OMEMO_DIR)/include -c -o $(@D)/tackyomemo.o $<
 	rm -f $@ && $(AR) rcs $@ $(@D)/tackyomemo.o
 
-$(EXT_STATIC_DIR)/libtackycrypto.a: $(EXT_SRC)/crypto/tackycrypto.c $(TACKY_CRYPTO_DIR)/include/tacky_crypto.h $(EXT_COMMON_H) $(TCLSH)
+$(EXT_STATIC_DIR)/libtackycrypto.a: $(EXT_SRC)/crypto/crypto.c $(TACKY_CRYPTO_DIR)/include/tacky_crypto.h $(EXT_COMMON_H) $(TCLSH)
 	mkdir -p $(@D)
 	$(CC) $(EXT_CFLAGS) -I$(TACKY_CRYPTO_DIR)/include -c -o $(@D)/tackycrypto.o $<
 	rm -f $@ && $(AR) rcs $@ $(@D)/tackycrypto.o
@@ -236,7 +236,7 @@ EXT_STATIC_LIBS := $(EXT_STATIC_DIR)/libsqlite3tcl.a $(EXT_STATIC_DIR)/libtackyk
 # `package require tacky::media::rtc` in the image finds it when the host puts
 # it on auto_path, or nothing, and the backend says it is not in the build.
 ifneq ($(MEDIA_WEBRTC),)
-$(EXT_STATIC_DIR)/libtackymedia_ext.a: $(EXT_SRC)/media/tackymedia.c $(EXT_COMMON_H) $(TCLSH)
+$(EXT_STATIC_DIR)/libtackymedia_ext.a: $(EXT_SRC)/media/media.c $(EXT_COMMON_H) $(TCLSH)
 	mkdir -p $(@D)
 	$(CC) $(EXT_CFLAGS) -DTACKYMEDIA_NO_LINKED -I$(TACKY_MEDIA_DIR)/include -c -o $(@D)/tackymedia.o $<
 	rm -f $@ && $(AR) rcs $@ $(@D)/tackymedia.o
@@ -511,7 +511,7 @@ A_EXT_CFLAGS := -I$(A_ZPREFIX)/include -DUSE_TCL_STUBS -O2 -fPIC \
 A_EXT_LIBS := $(A_EXT_DIR)/libsqlite3tcl.a $(A_EXT_DIR)/libtackykeyring.a $(A_EXT_DIR)/libtackycore.a $(A_EXT_DIR)/libtackyomemo.a \
               $(A_EXT_DIR)/libtackycrypto.a
 
-$(A_EXT_DIR)/libtackykeyring.a: $(EXT_SRC)/keyring/tackykeyring.c
+$(A_EXT_DIR)/libtackykeyring.a: $(EXT_SRC)/keyring/keyring.c
 	mkdir -p $(@D)
 	$(A_CC) $(A_EXT_CFLAGS) -I$(EXT_SRC)/keyring -c -o $(@D)/tackykeyring.o $<
 	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackykeyring.o
@@ -528,18 +528,18 @@ $(A_EXT_DIR)/libsqlite3tcl.a: $(SQLCIPHER_AMALG) $(SQLITE3_PROVIDER)
 
 $(A_EXT_DIR)/libtackycore.a: $(TACKYCORE_SRCS)
 	mkdir -p $(@D)
-	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/tackycore.o $(EXT_SRC)/core/tackycore.c
-	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/tackyxml.o $(EXT_SRC)/core/tackyxml.c
-	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/core/tackytls.c
+	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/tackycore.o $(EXT_SRC)/core/core.c
+	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/tackyxml.o $(EXT_SRC)/core/xml.c
+	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/core/tls.c
 	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/view.o $(EXT_SRC)/core/view.c
 	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackytls.o $(@D)/view.o
 
-$(A_EXT_DIR)/libtackyomemo.a: $(EXT_SRC)/omemo/tackyomemo.c
+$(A_EXT_DIR)/libtackyomemo.a: $(EXT_SRC)/omemo/omemo.c
 	mkdir -p $(@D)
 	$(A_CC) $(A_EXT_CFLAGS) -I$(TACKY_OMEMO_DIR)/include -c -o $(@D)/tackyomemo.o $<
 	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackyomemo.o
 
-$(A_EXT_DIR)/libtackycrypto.a: $(EXT_SRC)/crypto/tackycrypto.c
+$(A_EXT_DIR)/libtackycrypto.a: $(EXT_SRC)/crypto/crypto.c
 	mkdir -p $(@D)
 	$(A_CC) $(A_EXT_CFLAGS) -I$(TACKY_CRYPTO_DIR)/include -c -o $(@D)/tackycrypto.o $<
 	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackycrypto.o
@@ -651,7 +651,7 @@ I_EXT_CFLAGS := $(I_CFLAGS) -I$(I_ZPREFIX)/include -DUSE_TCL_STUBS -O2 -fPIC \
 I_EXT_LIBS := $(I_EXT_DIR)/libsqlite3tcl.a $(I_EXT_DIR)/libtackykeyring.a $(I_EXT_DIR)/libtackycore.a $(I_EXT_DIR)/libtackyomemo.a \
               $(I_EXT_DIR)/libtackycrypto.a
 
-$(I_EXT_DIR)/libtackykeyring.a: $(EXT_SRC)/keyring/tackykeyring.c
+$(I_EXT_DIR)/libtackykeyring.a: $(EXT_SRC)/keyring/keyring.c
 	mkdir -p $(@D)
 	$(I_CC) $(I_EXT_CFLAGS) -I$(EXT_SRC)/keyring -c -o $(@D)/tackykeyring.o $<
 	rm -f $@ && $(I_AR) rcs $@ $(@D)/tackykeyring.o
@@ -668,18 +668,18 @@ $(I_EXT_DIR)/libsqlite3tcl.a: $(SQLCIPHER_AMALG) $(SQLITE3_PROVIDER)
 
 $(I_EXT_DIR)/libtackycore.a: $(TACKYCORE_SRCS)
 	mkdir -p $(@D)
-	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/tackycore.o $(EXT_SRC)/core/tackycore.c
-	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/tackyxml.o $(EXT_SRC)/core/tackyxml.c
-	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/core/tackytls.c
+	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/tackycore.o $(EXT_SRC)/core/core.c
+	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/tackyxml.o $(EXT_SRC)/core/xml.c
+	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/core/tls.c
 	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/view.o $(EXT_SRC)/core/view.c
 	rm -f $@ && $(I_AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackytls.o $(@D)/view.o
 
-$(I_EXT_DIR)/libtackyomemo.a: $(EXT_SRC)/omemo/tackyomemo.c
+$(I_EXT_DIR)/libtackyomemo.a: $(EXT_SRC)/omemo/omemo.c
 	mkdir -p $(@D)
 	$(I_CC) $(I_EXT_CFLAGS) -I$(TACKY_OMEMO_DIR)/include -c -o $(@D)/tackyomemo.o $<
 	rm -f $@ && $(I_AR) rcs $@ $(@D)/tackyomemo.o
 
-$(I_EXT_DIR)/libtackycrypto.a: $(EXT_SRC)/crypto/tackycrypto.c
+$(I_EXT_DIR)/libtackycrypto.a: $(EXT_SRC)/crypto/crypto.c
 	mkdir -p $(@D)
 	$(I_CC) $(I_EXT_CFLAGS) -I$(TACKY_CRYPTO_DIR)/include -c -o $(@D)/tackycrypto.o $<
 	rm -f $@ && $(I_AR) rcs $@ $(@D)/tackycrypto.o
@@ -814,7 +814,7 @@ W_EXT_CFLAGS := -I$(W_ZPREFIX)/include -DUSE_TCL_STUBS -DSTATIC_BUILD \
 W_EXT_LIBS := $(W_EXT_DIR)/libsqlite3tcl.a $(W_EXT_DIR)/libtackykeyring.a $(W_EXT_DIR)/libtackycore.a $(W_EXT_DIR)/libtackyomemo.a \
               $(W_EXT_DIR)/libtackycrypto.a
 
-$(W_EXT_DIR)/libtackykeyring.a: $(EXT_SRC)/keyring/tackykeyring.c
+$(W_EXT_DIR)/libtackykeyring.a: $(EXT_SRC)/keyring/keyring.c
 	mkdir -p $(@D)
 	$(W_CC) $(W_EXT_CFLAGS) -I$(EXT_SRC)/keyring -c -o $(@D)/tackykeyring.o $<
 	rm -f $@ && $(W_AR) rcs $@ $(@D)/tackykeyring.o
@@ -831,18 +831,18 @@ $(W_EXT_DIR)/libsqlite3tcl.a: $(SQLCIPHER_AMALG) $(SQLITE3_PROVIDER)
 
 $(W_EXT_DIR)/libtackycore.a: $(TACKYCORE_SRCS)
 	mkdir -p $(@D)
-	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/tackycore.o $(EXT_SRC)/core/tackycore.c
-	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/tackyxml.o $(EXT_SRC)/core/tackyxml.c
-	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/core/tackytls.c
+	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/tackycore.o $(EXT_SRC)/core/core.c
+	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/tackyxml.o $(EXT_SRC)/core/xml.c
+	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/core/tls.c
 	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/view.o $(EXT_SRC)/core/view.c
 	rm -f $@ && $(W_AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackytls.o $(@D)/view.o
 
-$(W_EXT_DIR)/libtackyomemo.a: $(EXT_SRC)/omemo/tackyomemo.c
+$(W_EXT_DIR)/libtackyomemo.a: $(EXT_SRC)/omemo/omemo.c
 	mkdir -p $(@D)
 	$(W_CC) $(W_EXT_CFLAGS) -I$(TACKY_OMEMO_DIR)/include -c -o $(@D)/tackyomemo.o $<
 	rm -f $@ && $(W_AR) rcs $@ $(@D)/tackyomemo.o
 
-$(W_EXT_DIR)/libtackycrypto.a: $(EXT_SRC)/crypto/tackycrypto.c
+$(W_EXT_DIR)/libtackycrypto.a: $(EXT_SRC)/crypto/crypto.c
 	mkdir -p $(@D)
 	$(W_CC) $(W_EXT_CFLAGS) -I$(TACKY_CRYPTO_DIR)/include -c -o $(@D)/tackycrypto.o $<
 	rm -f $@ && $(W_AR) rcs $@ $(@D)/tackycrypto.o

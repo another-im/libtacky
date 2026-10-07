@@ -158,7 +158,7 @@ EMFLAGS  := -O2 -fexceptions -sUSE_ZLIB=1
 INCLUDES := -I$(TCL_SRC)/generic -I$(TCL_SRC)/unix -I$(TCL_OBJ) -I$(NOTIFY)
 EXT_INCLUDES := -I$(EXT)/keyring -I$(EXT)/core
 
-PKG_OBJS := $(OBJ)/tackykeyring.o $(OBJ)/tackyxml.o $(OBJ)/tackycore.o $(OBJ)/view.o $(OBJ)/tackyomemo.o \
+PKG_OBJS := $(OBJ)/tackykeyring.o $(OBJ)/xml.o $(OBJ)/core.o $(OBJ)/view.o $(OBJ)/tackyomemo.o \
             $(OBJ)/tackycrypto.o $(OBJ)/sqlite3.o $(OBJ)/tclsqlite.o \
             $(OBJ)/tclemnotify.o
 
@@ -286,11 +286,11 @@ $(SSL_LIB): $(SSL_TAR) | $(EM_READY)
 	$(CMAKE) --build $(SSL_OBJ) --target crypto -j $(JOBS)
 
 # Our packages, for the interpreter above.
-$(OBJ)/tackyomemo.o: $(EXT)/omemo/tackyomemo.c $(TACKY_OMEMO)/include/tacky_omemo.h $(EXT_COMMON_H) $(TCL_LIB) | $(EM_READY)
+$(OBJ)/tackyomemo.o: $(EXT)/omemo/omemo.c $(TACKY_OMEMO)/include/tacky_omemo.h $(EXT_COMMON_H) $(TCL_LIB) | $(EM_READY)
 	mkdir -p $(@D)
 	$(EMCC) $(EMFLAGS) $(INCLUDES) -I$(TACKY_OMEMO)/include -c $< -o $@
 
-$(OBJ)/tackycrypto.o: $(TACKYCRYPTO)/tackycrypto.c $(CRYPTO_RS)/include/tacky_crypto.h $(EXT_COMMON_H) $(TCL_LIB) | $(EM_READY)
+$(OBJ)/tackycrypto.o: $(TACKYCRYPTO)/crypto.c $(CRYPTO_RS)/include/tacky_crypto.h $(EXT_COMMON_H) $(TCL_LIB) | $(EM_READY)
 	mkdir -p $(@D)
 	$(EMCC) $(EMFLAGS) $(INCLUDES) -I$(CRYPTO_RS)/include -c $< -o $@
 
@@ -302,17 +302,17 @@ $(OBJ)/tclsqlite.o: $(SQLCIPHER_AMALG) $(TCL_LIB) | $(EM_READY)
 	mkdir -p $(@D)
 	$(EMCC) $(EMFLAGS) $(SQLITE_CFLAGS) $(INCLUDES) -I$(SQLCIPHER_SRC) -c $(SQLCIPHER_TCLSRC) -o $@
 
-$(OBJ)/tackykeyring.o: $(EXT)/keyring/tackykeyring.c $(EXT)/keyring/tackykeyring.h $(EXT_COMMON_H) \
+$(OBJ)/tackykeyring.o: $(EXT)/keyring/keyring.c $(EXT)/keyring/keyring.h $(EXT_COMMON_H) \
                        $(FFI)/include/tacky_ffi.h $(TCL_LIB) | $(EM_READY)
 	mkdir -p $(@D)
 	$(EMCC) $(EMFLAGS) $(INCLUDES) $(EXT_INCLUDES) -c $< -o $@
 
-# ext/core without tackytls.c: the browser's core is built without
+# ext/core without tls.c: the browser's core is built without
 # `net` and has no tacky_tls_*, so TACKY_WITHOUT_TLS keeps Tackycore_Init
 # from providing that package and nothing else. The tacky::core::stream commands
 # are here: the core's stream is the page's WebSocket (tacky-core's
 # src/stream/browser), and view.c serves them and tackyxml.
-$(OBJ)/tackycore.o $(OBJ)/tackyxml.o $(OBJ)/view.o: $(OBJ)/%.o: $(EXT)/core/%.c $(EXT)/core/tackycore.h \
+$(OBJ)/core.o $(OBJ)/xml.o $(OBJ)/view.o: $(OBJ)/%.o: $(EXT)/core/%.c $(EXT)/core/core.h \
         $(EXT)/core/view.h $(FFI)/include/tacky_stream.h \
         $(EXT_COMMON_H) $(FFI)/include/tacky_ffi.h $(TCL_LIB) | $(EM_READY)
 	mkdir -p $(@D)

@@ -256,7 +256,7 @@ ifneq (,$(MEDIA_DATACHANNEL))
 	mkdir -p $(COV_TACKYMEDIA)
 	cp -a $(COV_DIR)/media/tacky_media/libtackymedia.so* $(TACKY_MEDIA_PREFIX)/lib/libdatachannel.so* $(COV_TACKYMEDIA)/
 	cd $(COV_TACKYMEDIA) && $(CC) $(subst $(HARDEN_O2),-O0 -g --coverage,$(TCLEXT_CFLAGS)) -shared \
-	    -I$(TACKY_MEDIA_DIR)/include -o tackymedia.so $(abspath $(TACKYMEDIA_SRC))/tackymedia.c \
+	    -I$(TACKY_MEDIA_DIR)/include -o tackymedia.so $(abspath $(TACKYMEDIA_SRC))/media.c \
 	    -L. -ltackymedia -ldl $(TCL9_STUB) '-Wl,-rpath,$$ORIGIN'
 	$(call tackymedia_pkgindex,$(COV_TACKYMEDIA))
 else

@@ -67,11 +67,11 @@ PACKAGES = [
     ('tacky::wire', 'tacky/wire', ['tacky/wire/wire.tcl'], None),
     ('tacky::driver', 'tests/driver', ['tests/driver/driver.tcl'], None),
     ('tacky::core', 'ext/core',
-     ['ext/core/tackycore.c', 'ext/core/tackytls.c', 'ext/core/tackyxml.c'], None),
-    ('tacky::crypto', 'ext/crypto', ['ext/crypto/tackycrypto.c'], None),
-    ('tacky::omemo', 'ext/omemo', ['ext/omemo/tackyomemo.c'], None),
-    ('tacky::keyring::native', 'ext/keyring', ['ext/keyring/tackykeyring.c'], None),
-    ('tacky::media::rtc', 'ext/media', ['ext/media/tackymedia.c'], None),
+     ['ext/core/core.c', 'ext/core/tls.c', 'ext/core/xml.c'], None),
+    ('tacky::crypto', 'ext/crypto', ['ext/crypto/crypto.c'], None),
+    ('tacky::omemo', 'ext/omemo', ['ext/omemo/omemo.c'], None),
+    ('tacky::keyring::native', 'ext/keyring', ['ext/keyring/keyring.c'], None),
+    ('tacky::media::rtc', 'ext/media', ['ext/media/media.c'], None),
     ('tacky::media::view', 'ext/media', ['ext/media/view.c'], None),
 ]
 

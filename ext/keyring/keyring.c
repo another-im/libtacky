@@ -1,5 +1,5 @@
 /*
- * tackykeyring.c - Tcl 9 extension over the keyring half of tacky-core
+ * keyring.c - Tcl 9 extension over the keyring half of tacky-core
  * (docs/LOCALSTORE.md §3): the <store>.keys file, Argon2id,
  * XChaCha20-Poly1305 and random bytes, through one stateless call.
  *
@@ -45,7 +45,7 @@
 #endif
 
 #include "../common.h"
-#include "tackykeyring.h"
+#include "keyring.h"
 
 #include <errno.h>
 #include <stdio.h>

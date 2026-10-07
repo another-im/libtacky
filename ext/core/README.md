@@ -11,9 +11,9 @@ the codes and names are unchanged.
 
 | file | commands | over |
 |---|---|---|
-| `tackycore.c` | `tacky::core::stream new/connect/open/send/close/binding/info/stats/destroy/now` | the stream core (`tacky_stream_*`), each handle an event source of its thread |
-| `tackyxml.c` | `tacky::core::xml::parse`, `tacky::core::xml::write` | the XML fragments (`tacky_xml_*`) |
-| `tackytls.c` | `tacky::core::tls::import/socket/handshake/status` | the sans-io TLS object (`tacky_tls_*`) |
+| `core.c` | `tacky::core::stream new/connect/open/send/close/binding/info/stats/destroy/now` | the stream core (`tacky_stream_*`), each handle an event source of its thread |
+| `xml.c` | `tacky::core::xml::parse`, `tacky::core::xml::write` | the XML fragments (`tacky_xml_*`) |
+| `tls.c` | `tacky::core::tls::import/socket/handshake/status` | the sans-io TLS object (`tacky_tls_*`) |
 | `view.c` | -- | the element view to and from a node dict, the certificate report, link and counters as dicts, for the other three |
 
 `deps.mk`'s `core` (`make core`) builds `_build/ext/core/`:
@@ -24,9 +24,9 @@ that names `tacky::core`, loaded as `Tackycore`. In
 registered by `embed/tacky.c` directly (`embed/extensions.h`'s
 `TACKY_EXTENSIONS` list), so `package require` finds it already provided
 with no index at all. The browser build (`platforms/wasm.mk`) compiles
-`tackycore.c`, `tackyxml.c` and `view.c` with `-DTACKY_WITHOUT_TLS`, which
+`core.c`, `xml.c` and `view.c` with `-DTACKY_WITHOUT_TLS`, which
 means only "no `tacky::core::tls`": the browser's core has no sans-io TLS object
-(the page's WebSocket does the TLS), so `tackytls.c` is left out, while
+(the page's WebSocket does the TLS), so `tls.c` is left out, while
 `tacky::core::stream` is there as everywhere, over the browser's stream core
 under the same ABI. No JSON crosses into the binding: an element is the
 element view both ways. Until 2026-10-07 the extension also carried the

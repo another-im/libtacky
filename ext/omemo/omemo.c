@@ -1,5 +1,5 @@
 /*
- * tackyomemo.c - the `tackyomemo` Tcl 9 extension, the package
+ * omemo.c - the `tackyomemo` Tcl 9 extension, the package
  * `tacky::omemo`: the OMEMO ratchet of tacky-omemo through its C ABI
  * (tacky_omemo.h), one command per function. Until 2026-10-07 the package
  * `tackyomemo`, its commands ::tacky::ratchet and its errorcode

@@ -1,9 +1,9 @@
 /*
- * tackycore.c - the `tackycore` Tcl 9 extension, the binding of tacky-core,
+ * core.c - the `tackycore` Tcl 9 extension, the binding of tacky-core,
  * which provides the one package `tacky::core`: the stream core through the
  * commands here (::tacky::core::stream), and two more of the crate's C ABIs
- * from the same Init -- ::tacky::core::xml (tackyxml.c, the XML fragments)
- * and ::tacky::core::tls (tackytls.c, the TLS channel). view.c converts the
+ * from the same Init -- ::tacky::core::xml (xml.c, the XML fragments)
+ * and ::tacky::core::tls (tls.c, the TLS channel). view.c converts the
  * element view and the reports for all of them. Until 2026-10-07 these were
  * the packages `tackycore`, `tackyxml` and `tackytls`, with the commands
  * ::tacky::stream, ::tacky::xml and ::tacky::tls and the errorcode word ATCL.
@@ -42,7 +42,7 @@
  * names: ARG, STATE, CLOSED, LENGTH, UNAVAILABLE, PANIC, OTHER, and
  * BAD_HANDLE. Every build has them, the browser's too: its core is the
  * stream core over the page's WebSocket (TACKY_WITHOUT_TLS leaves out only
- * the TLS commands, tackytls.c).
+ * the TLS commands, tls.c).
  *
  * Delivery. The stream's wake (which runs on the stream's I/O thread)
  * marks the handle as having events and alerts the interpreter's thread
@@ -74,7 +74,7 @@
 #include <string.h>
 
 #include "../common.h"
-#include "tackycore.h"
+#include "core.h"
 #include "view.h"
 
 #define PKG "tacky::core"

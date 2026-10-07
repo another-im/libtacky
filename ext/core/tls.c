@@ -1,5 +1,5 @@
 /*
- * tackytls.c - the TLS commands of the `tacky::core` package (the tackycore
+ * tls.c - the TLS commands of the `tacky::core` package (the tackycore
  * extension): TLS as a stacked channel, over tacky-core's sans-io rustls
  * object (tacky_tls_*, src/ffi/tls.rs). The transport under
  * the transfers' HTTP client (tacky/https, in Tcl over a plain socket,
@@ -69,7 +69,7 @@
  * Its own extension until 2026-10-07, then the package `tackytls` beside
  * `tackycore` from the same Init, with the commands ::tacky::tls::* and the
  * errorcode {ATCL tackytls ...}, until the rename later that day; now part
- * of the one package `tacky::core` Tackycore_Init provides (tackycore.c).
+ * of the one package `tacky::core` Tackycore_Init provides (core.c).
  */
 #include <errno.h>
 #include <stdint.h>
@@ -81,7 +81,7 @@
 #endif
 
 #include "../common.h"
-#include "tackycore.h"
+#include "core.h"
 #include "view.h"
 
 #define PKG "tacky::core"

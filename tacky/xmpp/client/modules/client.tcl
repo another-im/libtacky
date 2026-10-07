@@ -108,7 +108,7 @@ snit::type taco_client {
     # next one -- releases exactly the stanzas already handled.
     #
     # When it is said. Once per batch, from an idle callback the batch's
-    # first stanza arms (DurableAfter): the core's delivery (tackycore.c)
+    # first stanza arms (DurableAfter): the core's delivery (core.c)
     # hands the frames over from Tcl events, so the callback runs once the
     # backlog is drained -- one durable for a burst, not one per stanza.
     # That alone does not hold under a flood: while frames keep arriving the
@@ -122,7 +122,7 @@ snit::type taco_client {
     #     holds whatever the deliverer's batching or the loop do; and
     #   - from a timer, DURABLE_MS after the first stanza not yet covered
     #     (DurableTimer): a timer event, unlike an idle callback, is served
-    #     between the deliverer's batches (tackycore.c), so a trickle the
+    #     between the deliverer's batches (core.c), so a trickle the
     #     count does not reach is not held behind a busy queue either.
     # Each of the three cancels the other two: a durable covers everything
     # handled before it. The pending callbacks are cancelled by the

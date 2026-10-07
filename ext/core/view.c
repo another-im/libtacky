@@ -14,7 +14,7 @@
 #include <string.h>
 
 #include "../common.h"
-#include "tackycore.h"
+#include "core.h"
 #include "view.h"
 
 static const char XML_NS[] = "http://www.w3.org/XML/1998/namespace";

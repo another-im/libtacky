@@ -97,7 +97,7 @@ test_the_datachannel_build_installs_libtackymedia_with_the_tree_s_libressl_then_
         *TCL*) echo "the sub-make names Tcl: $sub"; return 1 ;;
     esac
     # The compile is one recipe line continued over three.
-    cc=$(printf '%s\n' "$out" | sed -e ':a' -e '/\\$/N; s/\\\n//; ta' | grep -E "tackymedia\.c")
+    cc=$(printf '%s\n' "$out" | sed -e ':a' -e '/\\$/N; s/\\\n//; ta' | grep -E "media\.c")
     for want in "-I$root/_build/tacky-media/stage/include" "-o ./_build/ext/media/tackymedia.so" \
                 "-L$root/_build/tacky-media/stage/lib -ltackymedia" "/x/libtclstub.a" '$ORIGIN'; do
         case $cc in *"$want"*) ;; *) echo "the binding's compile lacks $want: $cc"; return 1 ;; esac
@@ -119,7 +119,7 @@ test_a_webrtc_build_builds_the_webrtc_lane_and_a_binding_that_links_none() {
     esac
     printf '%s\n' "$out" | grep -q "cp -f $root/_build/tacky-media/webrtc/libtackymedia_webrtc.so ./dist/libtackymedia_webrtc.so" || {
         echo "the library is not copied to dist/: $out"; return 1; }
-    cc=$(printf '%s\n' "$out" | sed -e ':a' -e '/\\$/N; s/\\\n//; ta' | grep -E "tackymedia\.c")
+    cc=$(printf '%s\n' "$out" | sed -e ':a' -e '/\\$/N; s/\\\n//; ta' | grep -E "media\.c")
     case $cc in *-DTACKYMEDIA_NO_LINKED*"-I$n/include"*) ;; *) echo "the binding links an implementation: $cc"; return 1 ;; esac
     case $cc in *-ltackymedia*) echo "the binding links libtackymedia: $cc"; return 1 ;; esac
 }

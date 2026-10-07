@@ -1,5 +1,5 @@
 /*
- * tackycrypto.c - the Tcl 9 binding of tacky-crypto (tacky-crypto,
+ * crypto.c - the Tcl 9 binding of tacky-crypto (tacky-crypto,
  * include/tacky_crypto.h): bytes-in, bytes-out crypto calls as the package
  * `tacky::crypto`, the calls tackycrypto.c had over LibreSSL's libcrypto,
  * word for word; until 2026-10-07 the package `tackycrypto`, its commands

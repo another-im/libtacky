@@ -434,7 +434,7 @@ snit::type taco_type {
         # two at once bind the same full JID and the server drops one. taco
         # answers <conflict/> by minting a fresh resource, but persists it to
         # this same store, so the rival reads it and they never diverge: they
-        # knock each other offline for as long as both run. tackykeyring.c's profile
+        # knock each other offline for as long as both run. keyring.c's profile
         # lock comment has the full account. Prevented, because it cannot be
         # recovered from.
         if {$options(-config-dir) ne ""} {
