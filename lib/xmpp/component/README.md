@@ -359,7 +359,8 @@ CMD is called once per stage, `{*}CMD H REQ -> STAGE`:
 - `cancel` always reaches CMD, whatever the last stage allowed (even a
   fresh one with no session yet: REQ's `first 1`, `sessionid ""`); the
   reply's status is forced to `canceled` regardless of what CMD returns,
-  and the session, if any, is gone after.
+  without any form STAGE carries (STAGE's notes go out), and the session,
+  if any, is gone after.
 - `state` is opaque to the module, kept per session and handed back with
   the next REQ exactly as the previous STAGE set it (`""` on a fresh
   `execute`). A STAGE's `actions` while `executing`, if given, is drawn

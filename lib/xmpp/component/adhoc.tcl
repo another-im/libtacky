@@ -17,7 +17,8 @@
 # nothing outside `::tacky::xmpp::component::State(H)`'s own `adhoc` key.
 #
 # `cancel` always reaches CMD, whatever the last stage allowed, and its
-# answer's status is forced to `canceled` regardless of what CMD returns.
+# answer's status is forced to `canceled` regardless of what CMD returns,
+# without the form CMD may have returned (its notes go out).
 # A session that falls silent for `-session-timeout` ms calls CMD with
 # action `cancel` and `timeout 1` in REQ so it can clean up, and sends
 # nothing. A CMD that throws is not caught here: the dispatcher's own error
@@ -458,7 +459,7 @@ proc ::tacky::xmpp::component::adhoc::Handler {H node} {
             if {![Exists $H]} return
             CheckStage $stage
             Tombstone $H $sid $bare $cnode
-            SendStage $H $node $sid $cnode canceled {} "" $stage
+            SendStage $H $node $sid $cnode canceled {} "" [dict remove $stage form]
             return
         }
 
@@ -511,7 +512,7 @@ proc ::tacky::xmpp::component::adhoc::Handler {H node} {
         set stage [{*}$cmd $H $req]
         if {![Exists $H]} return
         CheckStage $stage
-        SendStage $H $node $sid $cnode canceled {} "" $stage
+        SendStage $H $node $sid $cnode canceled {} "" [dict remove $stage form]
         return
     }
 

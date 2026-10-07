@@ -308,6 +308,22 @@ test adhoc-cancel-always-reaches-cmd-with-status-forced-to-canceled {cancel reac
     list [lrange $r1 2 4] [lrange $r2 2 4] [llength $::calls] [condition $r3] [appcond $r3]
 } -result {{executing next next} {canceled {} {}} 2 {cancel not-allowed} session-expired}
 
+test adhoc-a-canceled-reply-carries-no-form {a cancel's reply, its status forced to canceled, leaves out a form CMD returned with it (nothing is left to fill in) and keeps its notes} {*}$common -body {
+    up
+    reset
+    tacky::xmpp::component adhoc $::H command cf -name CF -command scriptedCmd
+    pushStage {status executing actions {next} default next}
+    peer send-xml [commandXml cf1 cf -action execute]
+    set sid [lindex [readReply] 1]
+    pushStage {status executing notes {{type info text bye}} form {type form fields {{var x}}}}
+    peer send-xml [commandXml cf2 cf -sessionid $sid -action cancel]
+    set r [readReply]
+    pushStage {status executing form {type form fields {{var y}}}}
+    peer send-xml [commandXml cf3 cf -action cancel]
+    set fresh [readReply]
+    list [lrange $r 2 end] [lrange $fresh 2 end]
+} -result {{canceled {} {} {{info bye}} {}} {canceled {} {} {} {}}}
+
 # -- a fresh cancel with no session is still answered, calling CMD once -------------
 
 test adhoc-a-fresh-cancel-with-no-session-still-reaches-cmd {canceling a command never opened still calls CMD (first 1, no sessionid) and is answered canceled with a sessionid} {*}$common -body {
