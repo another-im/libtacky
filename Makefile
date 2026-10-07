@@ -233,6 +233,19 @@ else
 EMBED_CFLAGS += -DTACKY_WITHOUT_AV
 endif
 
+# The shim's flags name the backend (TACKY_WITHOUT_AV, hence whether
+# extensions.h lists Tackymedia), and one build tree serves either
+# MEDIA_BACKEND: the stamp holds the flags the shim was last compiled with
+# and changes only when they do, so a build on the other backend recompiles
+# it instead of merging a shim that calls the wrong set of Inits.
+EMBED_FLAGS_STAMP := $(BUILDDIR)/embed-cflags
+$(EMBED_FLAGS_STAMP): FORCE
+	@mkdir -p $(@D)
+	@echo '$(EMBED_CFLAGS)' | cmp -s - $@ || echo '$(EMBED_CFLAGS)' > $@
+$(SHIM_OBJ): $(EMBED_FLAGS_STAMP)
+.PHONY: FORCE
+FORCE:
+
 # Everything the archive merges besides the interpreter, named once; `lib`
 # takes it through EXTRA_LIBS.
 TACKY_STATIC_LIBS := $(abspath $(EXT_STATIC_LIBS)) \
@@ -292,7 +305,7 @@ $(EMBED_HOST_OBJ): tests/embed_host.c embed/tacky.h $(TCLSH)
 $(EMBED_HOST_HOOKS_OBJ): tests/embed_host.c embed/tacky.h $(TCLSH)
 	mkdir -p $(@D)
 	$(CC) $(EMBED_HOST_CFLAGS) -DTACKY_TEST_HOOKS -c -o $@ tests/embed_host.c
-$(EMBED_HOST_HOOKS_SHIM): embed/tacky.c embed/tacky.h embed/extensions.h $(TCLSH)
+$(EMBED_HOST_HOOKS_SHIM): embed/tacky.c embed/tacky.h embed/extensions.h $(EMBED_FLAGS_STAMP) $(TCLSH)
 	mkdir -p $(@D)
 	$(CC) $(TCL_CFLAGS) $(EMBED_CFLAGS) -DTACKY_TEST_HOOKS -O0 -g -Wall -Wextra -c -o $@ embed/tacky.c
 
