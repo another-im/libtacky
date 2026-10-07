@@ -57,10 +57,74 @@
 #                            byte is exchanged; each is recorded as
 #                            {refused MS} with the clock
 #
+# What the Tcl session negotiates since the session moved out of Rust
+# (lib/taco/session/, the stream-core design of 2026-10-07), all opt-in and
+# off by default, so a suite that names none of it gets the peer it had:
+#   -password-mechanisms L   the password mechanisms listed, in place of
+#                            SCRAM-SHA-256 (and -PLUS first under -tls with a
+#                            binding): PLAIN, SCRAM-SHA-1, SCRAM-SHA-1-PLUS ...
+#                            each played for real
+#   -iterations N -salt S    the SCRAM count (1) and salt
+#   -tls 0|1                 the stream is encrypted (the relay's, or what the
+#                            test told the mock stream): -PLUS is offered when
+#                            -bindings has bytes for it, and PLAIN is played
+#   -bindings DICT           {exporter BYTES end-point BYTES}: this end's
+#                            channel-binding bytes, which a -PLUS c= and an
+#                            HT-*-EXPR/-ENDP proof must match
+#   -channel-binding-types L the XEP-0440 types named beside the mechanisms;
+#                            "absent" (the default) names none
+#   -ssdp 0|1                send XEP-0474's h= in the SCRAM server-first;
+#                            -ssdp-offer L hashes that list instead of the one
+#                            offered (a server that saw another offer)
+#   -offer-sasl2 0|1         XEP-0388 beside the RFC 6120 list, with XEP-0386
+#                            Bind 2 (carbons and, with -offer-sm, XEP-0198
+#                            inside it) and inline resume, as ejabberd 26
+#                            offers it; the <success/> binds or resumes and
+#                            nothing restarts
+#   -offer-bind2 0|1         with -offer-sasl2, Bind 2 at all (1)
+#   -offer-csi-inline 0|1    urn:xmpp:csi:0 among Bind 2's inline features
+#   -features-after-bound 0|1  Prosody's shape: <stream:features/> of the
+#                            bound session's own right behind a <success/>
+#                            that bound or resumed (-post-features and a
+#                            roster-versioning <ver/>, no <bind/>, no <sm/>)
+#   -offer-fast 0|1          XEP-0484 HT-SHA-256-NONE, -EXPR and -ENDP under
+#                            <fast/>, a token on <request-token/>, token logins
+#                            checked against what was issued
+#   -fast-tokens L           tokens taken as issued already
+#   -rotate-tokens 0|1       every token login gets a new token, the old one
+#                            forgotten; with -rotate-keeps-current 1,
+#                            ejabberd's mod_auth_fast instead: a current and a
+#                            next token, the current one good until the next
+#                            has been used once, a login with the current one
+#                            replacing the next
+#   -refuse-tokens-with C    refuse every token login with condition C
+#   -offer-upgrades L        XEP-0480 upgrades offered (UPGR-SCRAM-SHA-256 ...);
+#                            a SCRAM login asking for one gets <continue/>, the
+#                            salt, and <success/> for the right salted password
+#   -offer-oauth L           OAUTHBEARER and/or X-OAUTH2 (XEP-0493) in both lists
+#   -oauth-tokens L          the access tokens it accepts; an unknown one under
+#                            OAUTHBEARER gets RFC 7628's error challenge naming
+#                            fpeer::OAUTH_DISCOVERY_URL
+#   -bind-as JID             bind this bare JID instead of the account's
+#   -refuse-bind C           refuse the RFC 6120 bind with stanza error C
+#   $peer tokens             the FAST tokens it would accept now
+#
+#   fakepeer_link H PEER ?LINK?    connect a tests/taco/mock_stream.tcl handle
+#                            to the peer over loopback: what the session writes
+#                            goes to the peer as XML, what the peer writes comes
+#                            back as the mock's header, element and footer
+#                            events; LINK is the `open` link (encrypted ...)
+#
 # Recorded events, each a list starting with its type:
 #   connected | authenticated | {ready RESUMED} | {stanza NODE} | {ack H SID}
 #   | {ack-requested H} | closed | {resume H PREVID} | {replayed N}
-#   | {refused MS}
+#   | {refused MS} | {auth MECHANISM} | {sasl2 DICT} | {scram BINDING}
+#   | {oauth MECHANISM TOKEN AUTHZID} | {token-issued TOKEN}
+#   | {upgraded TASK OK} | {bind RESOURCE}
+# {sasl2 DICT} has mechanism user_agent_id software device bind bind_tag
+# sm_inline carbons_inline csi_inline resume (the previd or "") fast count
+# invalidate request_token upgrades; {scram BINDING} names the channel binding
+# the -PLUS c= carried ("" for none).
 package provide tacky::fakepeer 0.1
 package require snit
 package require sha256
@@ -103,6 +167,29 @@ snit::type fakepeer {
     option -on-stanza -default ""
     option -on-write -default ""
     option -refuse-dials -default 0
+    # The session's own negotiation (header); all off by default.
+    option -password-mechanisms -default ""
+    option -iterations -default 1
+    option -salt -default "fixed-salt-for-tests"
+    option -tls -default 0
+    option -bindings -default {}
+    option -channel-binding-types -default absent
+    option -ssdp -default 0
+    option -ssdp-offer -default ""
+    option -offer-sasl2 -default 0
+    option -offer-bind2 -default 1
+    option -offer-csi-inline -default 0
+    option -features-after-bound -default 0
+    option -offer-fast -default 0
+    option -fast-tokens -default {}
+    option -rotate-tokens -default 0
+    option -rotate-keeps-current -default 0
+    option -refuse-tokens-with -default ""
+    option -offer-upgrades -default {}
+    option -offer-oauth -default {}
+    option -oauth-tokens -default {}
+    option -bind-as -default ""
+    option -refuse-bind -default ""
 
     variable Listener ""
     variable Chan ""
@@ -128,10 +215,22 @@ snit::type fakepeer {
     variable ClientFirstBare ""
     variable ServerFirst ""
     variable Nonce ""
-    variable Salt "fixed-salt-for-tests"
+    variable Gs2 ""
+    variable ScramMech ""
+    # The mechanism list each offer carried, for XEP-0474's hash.
+    variable Offered {}
+    # The SASL2 request under way: {resume {PREVID H}|"" bind 0|1 sm_inline
+    # 0|1 request_token M upgrades L}, and the proof its success carries.
+    variable Req {}
+    variable Proof ""
+    # FAST: the tokens accepted, the next number, ejabberd's current/next.
+    variable Tokens {}
+    variable NextToken 1
+    variable FastPair {}
 
     constructor {args} {
         $self configurelist $args
+        set Tokens $options(-fast-tokens)
         array set Sessions {}
         set Listener [socket -server [mymethod Accept] -myaddr 127.0.0.1 0]
     }
@@ -318,19 +417,70 @@ snit::type fakepeer {
         switch -- $Phase {
             start {
                 set feats $options(-features)
-                append feats "<mechanisms xmlns='urn:ietf:params:xml:ns:xmpp-sasl'>\
-                    <mechanism>SCRAM-SHA-256</mechanism></mechanisms>"
+                set mechs [concat [$self PasswordMechanisms] $options(-offer-oauth)]
+                set Offered $mechs
+                set m ""
+                foreach x $mechs { append m "<mechanism>$x</mechanism>" }
+                append feats "<mechanisms xmlns='urn:ietf:params:xml:ns:xmpp-sasl'>$m</mechanisms>"
+                append feats [$self CbTypesXml]
+                if {$options(-offer-sasl2)} { append feats [$self Sasl2Offer] }
                 $self Write "[$self Header]<stream:features>$feats</stream:features>"
                 set Phase preauth
             }
             authdone {
-                set sm ""
-                if {$options(-offer-sm)} { set sm "<sm xmlns='urn:xmpp:sm:3'/>" }
-                $self Write "[$self Header]<stream:features>\
-                    <bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/>$sm$options(-post-features)</stream:features>"
+                $self Write "[$self Header][$self PostAuthFeatures]"
                 set Phase postauth
             }
         }
+    }
+
+    method PostAuthFeatures {} {
+        set sm ""
+        if {$options(-offer-sm)} { set sm "<sm xmlns='urn:xmpp:sm:3'/>" }
+        return "<stream:features><bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/>$sm$options(-post-features)</stream:features>"
+    }
+
+    # The password mechanisms listed: the test's, or SCRAM-SHA-256 with its
+    # -PLUS first where there is a channel to bind.
+    method PasswordMechanisms {} {
+        if {$options(-password-mechanisms) ne ""} { return $options(-password-mechanisms) }
+        if {[$self Plus]} { return {SCRAM-SHA-256-PLUS SCRAM-SHA-256} }
+        return SCRAM-SHA-256
+    }
+
+    method Plus {} {
+        return [expr {$options(-tls) && [dict size $options(-bindings)] > 0}]
+    }
+
+    method CbTypesXml {} {
+        if {$options(-channel-binding-types) eq "absent"} { return "" }
+        set x "<sasl-channel-binding xmlns='urn:xmpp:sasl-cb:0'>"
+        foreach t $options(-channel-binding-types) { append x "<channel-binding type='$t'/>" }
+        return "$x</sasl-channel-binding>"
+    }
+
+    # The SASL2 offer, in the shape ejabberd 26 sends.
+    method Sasl2Offer {} {
+        set m ""
+        foreach x [concat [$self PasswordMechanisms] $options(-offer-oauth)] {
+            append m "<mechanism>$x</mechanism>"
+        }
+        foreach u $options(-offer-upgrades) {
+            append m "<upgrade xmlns='urn:xmpp:sasl:upgrade:0'>$u</upgrade>"
+        }
+        set inline ""
+        if {$options(-offer-bind2)} {
+            set f "<feature var='urn:xmpp:carbons:2'/>"
+            if {$options(-offer-sm)} { append f "<feature var='urn:xmpp:sm:3'/>" }
+            if {$options(-offer-csi-inline)} { append f "<feature var='urn:xmpp:csi:0'/>" }
+            append inline "<bind xmlns='urn:xmpp:bind:0'><inline>$f</inline></bind>"
+        }
+        if {$options(-offer-sm)} { append inline "<sm xmlns='urn:xmpp:sm:3'/>" }
+        if {$options(-offer-fast)} {
+            append inline "<fast xmlns='urn:xmpp:fast:0'><mechanism>HT-SHA-256-NONE</mechanism>\
+                <mechanism>HT-SHA-256-EXPR</mechanism><mechanism>HT-SHA-256-ENDP</mechanism></fast>"
+        }
+        return "<authentication xmlns='urn:xmpp:sasl:2'>$m<inline>$inline</inline></authentication>"
     }
 
     method OnFooter {args} {
@@ -357,6 +507,10 @@ snit::type fakepeer {
                     $self OnAuth $node
                     return
                 }
+                if {$tag eq "authenticate" && $ns eq "urn:xmpp:sasl:2" && $options(-offer-sasl2)} {
+                    $self OnAuthenticate $node
+                    return
+                }
                 if {$tag eq "handshake"} {
                     package require sha1
                     set want [::sha1::sha1 -hex "peer$options(-component-secret)"]
@@ -378,6 +532,26 @@ snit::type fakepeer {
             }
             scramfinal {
                 if {$tag eq "response"} { $self OnResponse $node }
+            }
+            oautherror {
+                # RFC 7628 §3.2.3: the client's ^A, and the failure the
+                # challenge announced.
+                if {$tag eq "response"} {
+                    $self Write "<failure xmlns='$ns'><not-authorized[expr {$ns eq "urn:xmpp:sasl:2" ?
+                        " xmlns='urn:ietf:params:xml:ns:xmpp-sasl'" : ""}]/></failure>"
+                    set Phase preauth
+                }
+            }
+            sasl2scram {
+                if {$tag eq "response"} { $self OnResponse2 $node }
+            }
+            sasl2task {
+                if {$tag eq "next"} {
+                    $self Write "<task-data xmlns='urn:xmpp:sasl:2'><salt xmlns='urn:xmpp:scram-upgrade:0'\
+                        iterations='4096'>[binary encode base64 upgrade-salt]</salt></task-data>"
+                } elseif {$tag eq "task-data"} {
+                    $self OnTaskData $node
+                }
             }
             postauth {
                 if {$tag eq "resume" && $ns eq "urn:xmpp:sm:3"} {
@@ -409,10 +583,18 @@ snit::type fakepeer {
                     }
                 } elseif {$tag eq "iq"} {
                     set res [xsearch $node bind resource -get body]
+                    $self Record [list bind $res]
                     if {$res eq ""} { set res peer-res }
                     set id [xsearch $node -get @id]
+                    if {$options(-refuse-bind) ne ""} {
+                        # The request echoed before the error, as ejabberd does.
+                        $self Write "<iq type='error' id='$id'><bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'>\
+                            <resource>$res</resource></bind><error type='cancel'><$options(-refuse-bind)\
+                            xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>"
+                        return
+                    }
                     $self Write "<iq type='result' id='$id'><bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'>\
-                        <jid>$options(-username)@$options(-domain)/$res</jid></bind></iq>"
+                        <jid>[$self Bare]/$res</jid></bind></iq>"
                     if {$options(-offer-sm)} {
                         set Phase bound
                     } else {
@@ -508,68 +690,566 @@ snit::type fakepeer {
         $self Record [list replayed $n]
     }
 
-    # -- SCRAM-SHA-256, server side (RFC 5802 / 7677) -------------------------
+    # -- SASL, server side ----------------------------------------------------
+
+    method Bare {} {
+        if {$options(-bind-as) ne ""} { return $options(-bind-as) }
+        return $options(-username)@$options(-domain)
+    }
+
+    method tokens {} { return $Tokens }
+
+    method Failure {{cond not-authorized} {ns urn:ietf:params:xml:ns:xmpp-sasl}} {
+        if {$ns eq "urn:xmpp:sasl:2"} {
+            $self Write "<failure xmlns='urn:xmpp:sasl:2'><$cond xmlns='urn:ietf:params:xml:ns:xmpp-sasl'/></failure>"
+        } else {
+            $self Write "<failure xmlns='urn:ietf:params:xml:ns:xmpp-sasl'><$cond/></failure>"
+        }
+        set Phase preauth
+    }
 
     method OnAuth {node} {
-        if {[dict get $node attrs mechanism] ne "SCRAM-SHA-256"} {
-            $self Write "<failure xmlns='urn:ietf:params:xml:ns:xmpp-sasl'><invalid-mechanism/></failure>"
+        set mech [dict get $node attrs mechanism]
+        $self Record [list auth $mech]
+        set initial [binary decode base64 [dict get $node body]]
+        set ns urn:ietf:params:xml:ns:xmpp-sasl
+        if {$mech in $options(-offer-oauth)} {
+            switch -- [$self CheckOAuth $mech $initial] {
+                ok        { $self Rfc6120Success "" }
+                challenge {
+                    $self Write "<challenge xmlns='$ns'>[$self OAuthChallenge]</challenge>"
+                    set Phase oautherror
+                }
+                default   { $self Failure }
+            }
             return
         }
-        set first [encoding convertfrom utf-8 [binary decode base64 [dict get $node body]]]
-        # gs2 header ends at the second comma: "n,," or "y,,".
-        if {![regexp {^([ny],[^,]*,)(.*)$} $first -> gs2 bare]} {
-            $self Failure
+        if {$mech ni [$self PasswordMechanisms]} {
+            $self Failure invalid-mechanism
             return
         }
-        set user ""; set cnonce ""
-        foreach part [split $bare ,] {
-            if {[string match n=* $part]} { set user [string range $part 2 end] }
-            if {[string match r=* $part]} { set cnonce [string range $part 2 end] }
-        }
-        if {$user ne $options(-username) || $cnonce eq ""} {
-            $self Failure
+        if {$mech eq "PLAIN"} {
+            if {[$self CheckPlain $initial]} { $self Rfc6120Success "" } else { $self Failure }
             return
         }
-        set Nonce ${cnonce}peer-nonce-0123456789
-        set ClientFirstBare $bare
-        set ServerFirst "r=$Nonce,s=[binary encode base64 $Salt],i=1"
-        $self Write "<challenge xmlns='urn:ietf:params:xml:ns:xmpp-sasl'>[binary encode base64 $ServerFirst]</challenge>"
+        set first [$self ScramFirst $mech $initial]
+        if {$first eq ""} { $self Failure; return }
+        $self Write "<challenge xmlns='$ns'>[binary encode base64 $first]</challenge>"
         set Phase scramfinal
     }
 
     method OnResponse {node} {
-        set final [encoding convertfrom utf-8 [binary decode base64 [dict get $node body]]]
-        set idx [string last ",p=" $final]
-        if {$idx < 0} { $self Failure; return }
-        set withoutProof [string range $final 0 [expr {$idx - 1}]]
-        set proof [binary decode base64 [string range $final [expr {$idx + 3}] end]]
-        set nonceOk 0
-        foreach part [split $withoutProof ,] {
-            if {[string match r=* $part]} { set nonceOk [expr {[string range $part 2 end] eq $Nonce}] }
-        }
-        if {!$nonceOk} { $self Failure; return }
+        set v [$self ScramFinal [binary decode base64 [dict get $node body]]]
+        if {$v eq ""} { $self Failure; return }
+        $self Rfc6120Success "v=[binary encode base64 $v]"
+    }
 
-        # PBKDF2 with one iteration is a single HMAC over salt || INT(1).
-        set salted [::sha2::hmac -bin -key $options(-password) "$Salt\x00\x00\x00\x01"]
-        set clientKey [::sha2::hmac -bin -key $salted "Client Key"]
-        set storedKey [::sha2::sha256 -bin $clientKey]
-        set authMessage "$ClientFirstBare,$ServerFirst,$withoutProof"
-        set clientSig [::sha2::hmac -bin -key $storedKey $authMessage]
-        binary scan $clientKey cu* a
-        binary scan $clientSig cu* b
-        set expected [binary format cu* [lmap x $a y $b {expr {$x ^ $y}}]]
-        if {$expected ne $proof} { $self Failure; return }
-        set serverKey [::sha2::hmac -bin -key $salted "Server Key"]
-        set serverSig [::sha2::hmac -bin -key $serverKey $authMessage]
-        $self Write "<success xmlns='urn:ietf:params:xml:ns:xmpp-sasl'>[binary encode base64 "v=[binary encode base64 $serverSig]"]</success>"
+    method Rfc6120Success {data} {
+        set body [expr {$data eq "" ? "" : [binary encode base64 $data]}]
+        $self Write "<success xmlns='urn:ietf:params:xml:ns:xmpp-sasl'>$body</success>"
         $self Record authenticated
         # The client restarts the stream: a fresh parser for a fresh document.
         set Phase authdone
         $self NewReader
     }
 
-    method Failure {} {
-        $self Write "<failure xmlns='urn:ietf:params:xml:ns:xmpp-sasl'><not-authorized/></failure>"
-        set Phase preauth
+    method CheckPlain {initial} {
+        set parts [split [encoding convertfrom utf-8 $initial] \x00]
+        return [expr {[llength $parts] == 3 && [lindex $parts 1] eq $options(-username)
+                      && [lindex $parts 2] eq $options(-password)}]
     }
+
+    # An OAuth initial response read the way Prosody (OAUTHBEARER) and
+    # ejabberd (X-OAUTH2) read it: ok, challenge (an unknown OAUTHBEARER
+    # token) or refused.
+    method CheckOAuth {mech initial} {
+        set text [encoding convertfrom utf-8 $initial]
+        if {$mech eq "OAUTHBEARER"} {
+            if {![regexp {^n,(?:a=([^,]*))?,\x01(.*)\x01\x01$} $text -> authzid kv]} { return refused }
+            set token ""
+            foreach p [split $kv \x01] {
+                if {[string match auth=Bearer* $p]} { set token [string range $p 12 end] }
+            }
+        } else {
+            set parts [split $text \x00]
+            set authzid [lindex $parts 1]
+            set token [lindex $parts 2]
+            if {$authzid ne $options(-username)} { return refused }
+        }
+        $self Record [list oauth $mech $token $authzid]
+        if {$token ne "" && $token in $options(-oauth-tokens)} { return ok }
+        if {$mech eq "OAUTHBEARER"} { return challenge }
+        return refused
+    }
+
+    method OAuthChallenge {} {
+        return [binary encode base64 "{\"status\":\"invalid_token\",\"openid-configuration\":\"$::fpeer::OAUTH_DISCOVERY_URL\"}"]
+    }
+
+    # The binding bytes for a channel-binding type, "" when this end has none.
+    method CbData {cbtype} {
+        if {$cbtype ni {tls-exporter tls-server-end-point}} { return "" }
+        set key [dict get {tls-exporter exporter tls-server-end-point end-point} $cbtype]
+        if {[dict exists $options(-bindings) $key]} { return [dict get $options(-bindings) $key] }
+        return ""
+    }
+
+    # SCRAM's server-first for the client-first INITIAL under MECH, "" when it
+    # is refused: a -PLUS header naming a binding this end lacks, `y` from a
+    # client that was offered -PLUS (a stripped list), another user.
+    method ScramFirst {mech initial} {
+        set first [encoding convertfrom utf-8 $initial]
+        if {![regexp {^((n|y|p=([^,]+)),[^,]*,)(.*)$} $first -> gs2 flag cbtype bare]} { return "" }
+        set plus [string match *-PLUS $mech]
+        if {$plus} {
+            if {![string match p=* $flag] || [$self CbData $cbtype] eq ""} { return "" }
+        } elseif {[string match p=* $flag]} {
+            return ""
+        } elseif {$flag eq "y" && [lsearch -glob [$self PasswordMechanisms] *-PLUS] >= 0} {
+            return ""
+        }
+        set user ""; set cnonce ""
+        foreach part [split $bare ,] {
+            if {[string match n=* $part]} { set user [string map {=2C , =3D =} [string range $part 2 end]] }
+            if {[string match r=* $part]} { set cnonce [string range $part 2 end] }
+        }
+        if {$user ne $options(-username) || $cnonce eq ""} { return "" }
+        set Gs2 $gs2
+        set ScramMech $mech
+        set Nonce ${cnonce}peer-nonce-0123456789
+        set ClientFirstBare $bare
+        set ServerFirst "r=$Nonce,s=[binary encode base64 $options(-salt)],i=$options(-iterations)"
+        if {$options(-ssdp)} {
+            set list [expr {$options(-ssdp-offer) ne "" ? $options(-ssdp-offer) : $Offered}]
+            append ServerFirst ",h=[binary encode base64 [fpeer::SsdpHash $mech $list $options(-channel-binding-types)]]"
+        }
+        return [encoding convertto utf-8 $ServerFirst]
+    }
+
+    # The client-final checked: the binding in c=, the nonce, the proof. The
+    # server signature on success, "" on refusal.
+    method ScramFinal {bytes} {
+        set final [encoding convertfrom utf-8 $bytes]
+        set idx [string last ",p=" $final]
+        if {$idx < 0} { return "" }
+        set withoutProof [string range $final 0 [expr {$idx - 1}]]
+        set proof [binary decode base64 [string range $final [expr {$idx + 3}] end]]
+        set c ""; set r ""
+        foreach part [split $withoutProof ,] {
+            if {[string match c=* $part]} { set c [binary decode base64 [string range $part 2 end]] }
+            if {[string match r=* $part]} { set r [string range $part 2 end] }
+        }
+        if {$r ne $Nonce} { return "" }
+        set binding ""
+        if {[regexp {^p=([^,]+),} $Gs2 -> binding]} {
+            set want "[encoding convertto utf-8 $Gs2][$self CbData $binding]"
+        } else {
+            set want [encoding convertto utf-8 $Gs2]
+        }
+        if {$c ne $want} { return "" }
+        set hash [expr {[string match SCRAM-SHA-1* $ScramMech] ? "sha-1" : "sha-256"}]
+        set len [expr {$hash eq "sha-1" ? 20 : 32}]
+        set salted [fpeer::Pbkdf2 $hash [encoding convertto utf-8 $options(-password)] \
+            $options(-salt) $options(-iterations) $len]
+        set clientKey [fpeer::Hmac $hash $salted "Client Key"]
+        set storedKey [fpeer::Digest $hash $clientKey]
+        set authMessage [encoding convertto utf-8 "$ClientFirstBare,$ServerFirst,$withoutProof"]
+        set clientSig [fpeer::Hmac $hash $storedKey $authMessage]
+        binary scan $clientKey cu* a
+        binary scan $clientSig cu* b
+        set expected [binary format cu* [lmap x $a y $b {expr {$x ^ $y}}]]
+        if {$expected ne $proof} { return "" }
+        $self Record [list scram $binding]
+        set serverKey [fpeer::Hmac $hash $salted "Server Key"]
+        return [fpeer::Hmac $hash $serverKey $authMessage]
+    }
+
+    # -- XEP-0388 SASL2, server side -------------------------------------------
+
+    method OnAuthenticate {node} {
+        set mech [dict get $node attrs mechanism]
+        set ua [fpeer::Child $node user-agent]
+        set bind [fpeer::Child $node bind urn:xmpp:bind:0]
+        set resume [fpeer::Child $node resume urn:xmpp:sm:3]
+        set fast [fpeer::Child $node fast urn:xmpp:fast:0]
+        set rt [fpeer::Child $node request-token urn:xmpp:fast:0]
+        set upgrades {}
+        foreach u [dict get $node children] {
+            if {[dict get $u tag] eq "upgrade" && [string trim [dict get $u body]] in $options(-offer-upgrades)} {
+                lappend upgrades [string trim [dict get $u body]]
+            }
+        }
+        set csi ""
+        if {$bind ne ""} {
+            foreach c [dict get $bind children] {
+                if {[dict get $c ns] eq "urn:xmpp:csi:0"} { set csi [dict get $c tag] }
+            }
+        }
+        set Req [dict create \
+            mechanism $mech \
+            user_agent_id [fpeer::Attr $ua id] \
+            software [fpeer::Body [fpeer::Child $ua software]] \
+            device [fpeer::Body [fpeer::Child $ua device]] \
+            bind [expr {$bind ne ""}] \
+            bind_tag [fpeer::Body [fpeer::Child $bind tag]] \
+            sm_inline [expr {[fpeer::Child $bind enable urn:xmpp:sm:3] ne ""}] \
+            carbons_inline [expr {[fpeer::Child $bind enable urn:xmpp:carbons:2] ne ""}] \
+            csi_inline $csi \
+            resume [fpeer::Attr $resume previd] \
+            resume_h [fpeer::Attr $resume h] \
+            fast [expr {$fast ne ""}] \
+            count [fpeer::Attr $fast count] \
+            invalidate [fpeer::Attr $fast invalidate] \
+            request_token [fpeer::Attr $rt mechanism] \
+            upgrades $upgrades]
+        $self Record [list sasl2 $Req]
+        set initial ""
+        set ir [fpeer::Child $node initial-response]
+        if {$ir ne ""} { set initial [binary decode base64 [dict get $ir body]] }
+        set ns urn:xmpp:sasl:2
+        if {$mech in $options(-offer-oauth)} {
+            switch -- [$self CheckOAuth $mech $initial] {
+                ok        { $self Finish2 "" }
+                challenge {
+                    $self Write "<challenge xmlns='$ns'>[$self OAuthChallenge]</challenge>"
+                    set Phase oautherror
+                }
+                default   { $self Failure not-authorized $ns }
+            }
+            return
+        }
+        if {[string match HT-SHA-256-* $mech] && $options(-offer-fast)} {
+            $self OnToken $mech $initial
+            return
+        }
+        if {$mech ni [$self PasswordMechanisms]} {
+            $self Failure invalid-mechanism $ns
+            return
+        }
+        if {$mech eq "PLAIN"} {
+            if {[$self CheckPlain $initial]} { $self Finish2 "" } else { $self Failure not-authorized $ns }
+            return
+        }
+        set first [$self ScramFirst $mech $initial]
+        if {$first eq ""} { $self Failure not-authorized $ns; return }
+        $self Write "<challenge xmlns='$ns'>[binary encode base64 $first]</challenge>"
+        set Phase sasl2scram
+    }
+
+    method OnResponse2 {node} {
+        set v [$self ScramFinal [binary decode base64 [dict get $node body]]]
+        if {$v eq ""} { $self Failure not-authorized urn:xmpp:sasl:2; return }
+        if {[llength [dict get $Req upgrades]]} {
+            # XEP-0480: the proof now, the task next.
+            set Proof $v
+            $self Write "<continue xmlns='urn:xmpp:sasl:2'><additional-data>[binary encode base64 $v]</additional-data>\
+                <tasks><task>[lindex [dict get $Req upgrades] 0]</task></tasks></continue>"
+            set Phase sasl2task
+            return
+        }
+        $self Finish2 $v
+    }
+
+    method OnTaskData {node} {
+        set task [lindex [dict get $Req upgrades] 0]
+        set got [fpeer::Body [fpeer::Child $node hash]]
+        set hash [expr {$task eq "UPGR-SCRAM-SHA-1" ? "sha-1" : "sha-256"}]
+        set len [expr {$hash eq "sha-1" ? 20 : 32}]
+        set want [binary encode base64 [fpeer::Pbkdf2 $hash [encoding convertto utf-8 $options(-password)] \
+            upgrade-salt 4096 $len]]
+        set ok [expr {$got eq $want}]
+        $self Record [list upgraded $task $ok]
+        if {$ok} {
+            # The proof was in the <continue/>: nothing more to give.
+            $self Finish2 ""
+        } else {
+            $self Failure malformed-request urn:xmpp:sasl:2
+        }
+    }
+
+    # An HT-SHA-256-* login: the token that gives this proof under this
+    # end's binding, answered with the responder proof for it.
+    method OnToken {mech initial} {
+        set ns urn:xmpp:sasl:2
+        if {$options(-refuse-tokens-with) ne ""} {
+            $self Failure $options(-refuse-tokens-with) $ns
+            return
+        }
+        switch -- $mech {
+            HT-SHA-256-NONE { set cb "" ; set ok 1 }
+            HT-SHA-256-EXPR { set cb [$self CbData tls-exporter] ; set ok [expr {$cb ne ""}] }
+            HT-SHA-256-ENDP { set cb [$self CbData tls-server-end-point] ; set ok [expr {$cb ne ""}] }
+            default { set ok 0 }
+        }
+        set i [string first \x00 $initial]
+        set user [encoding convertfrom utf-8 [string range $initial 0 [expr {$i - 1}]]]
+        set proof [string range $initial [expr {$i + 1}] end]
+        set matched ""
+        if {$ok && $i > 0 && $user eq $options(-username)} {
+            foreach t $Tokens {
+                if {[fpeer::Hmac sha-256 [encoding convertto utf-8 $t] "Initiator$cb"] eq $proof} {
+                    set matched $t
+                    break
+                }
+            }
+        }
+        if {$matched eq ""} { $self Failure not-authorized $ns; return }
+        if {$options(-rotate-tokens) && $options(-rotate-keeps-current)} {
+            # ejabberd's mod_auth_fast: the next one used retires the current;
+            # the current one used again replaces the next.
+            if {[llength $FastPair]} {
+                lassign $FastPair cur nxt
+                if {$nxt eq $matched} {
+                    set Tokens [lsearch -all -inline -exact -not $Tokens $cur]
+                    set cur $matched
+                } else {
+                    set Tokens [lsearch -all -inline -exact -not $Tokens $nxt]
+                }
+            } else {
+                set cur $matched
+            }
+            set FastPair [list $cur fast-token-$NextToken]
+            if {[dict get $Req request_token] eq ""} { dict set Req request_token $mech }
+        } elseif {$options(-rotate-tokens)} {
+            set Tokens [lsearch -all -inline -exact -not $Tokens $matched]
+            if {[dict get $Req request_token] eq ""} { dict set Req request_token $mech }
+        }
+        $self Finish2 [fpeer::Hmac sha-256 [encoding convertto utf-8 $matched] "Responder$cb"]
+    }
+
+    # The <success/> for an authenticated client: the resume, else the bind,
+    # the token asked for, and what follows -- nothing (bound or resumed),
+    # Prosody's features (-features-after-bound), or the post-authentication
+    # features on the same stream when nothing was bound.
+    method Finish2 {data} {
+        $self Record authenticated
+        set inner ""
+        set resumed 0
+        set previd [dict get $Req resume]
+        if {$previd ne ""} {
+            if {[info exists Sessions($previd)] && !$options(-refuse-resume)} {
+                set saved $Sessions($previd)
+                unset Sessions($previd)
+                set Handled [dict get $saved handled]
+                set Sent [dict get $saved sent]
+                set OutQueue [dict get $saved queue]
+                set Sid $previd
+                set SmOn 1
+                set LastSentAck $Handled
+                $self Record [list resume [dict get $Req resume_h] $previd]
+                append inner "<resumed xmlns='urn:xmpp:sm:3' previd='$previd'[$self ResumeH resumed $Handled]/>"
+                set resumed 1
+            } elseif {[info exists Sessions($previd)]} {
+                set h [dict get $Sessions($previd) handled]
+                unset Sessions($previd)
+                append inner "<failed xmlns='urn:xmpp:sm:3'[$self ResumeH failed $h]><item-not-found\
+                    xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></failed>"
+            } else {
+                append inner "<failed xmlns='urn:xmpp:sm:3'><item-not-found\
+                    xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></failed>"
+            }
+        }
+        set bound 0
+        if {$resumed} {
+            set authz "[$self Bare]/peer-res"
+        } elseif {[dict get $Req bind]} {
+            set b ""
+            if {[dict get $Req sm_inline] && $options(-offer-sm)} {
+                if {$options(-refuse-enable)} {
+                    append b "<failed xmlns='urn:xmpp:sm:3'/>"
+                } else {
+                    set Sid sid-[incr NextSid]
+                    set Handled 0
+                    set Sent 0
+                    set OutQueue {}
+                    set SmOn 1
+                    append b "<enabled xmlns='urn:xmpp:sm:3' id='$Sid' resume='true'/>"
+                }
+            }
+            append inner "<bound xmlns='urn:xmpp:bind:0'>$b</bound>"
+            set bound 1
+            set authz "[$self Bare]/peer-res"
+        } else {
+            set authz [$self Bare]
+        }
+        set body "<additional-data>[binary encode base64 $data]</additional-data>"
+        append body "<authorization-identifier>$authz</authorization-identifier>$inner"
+        set mech [dict get $Req request_token]
+        if {$mech ne "" && $options(-offer-fast) && [string match HT-SHA-256-* $mech]} {
+            set token fast-token-$NextToken
+            incr NextToken
+            lappend Tokens $token
+            $self Record [list token-issued $token]
+            append body "<token xmlns='urn:xmpp:fast:0' token='$token' expiry='2036-01-01T00:00:00Z'/>"
+        }
+        $self Write "<success xmlns='urn:xmpp:sasl:2'>$body</success>"
+        if {$resumed || $bound} {
+            set Phase active
+            $self Record [list ready $resumed]
+            if {$options(-features-after-bound)} {
+                $self Write "<stream:features><ver xmlns='urn:xmpp:features:rosterver'/>$options(-post-features)</stream:features>"
+            }
+            if {$resumed && $options(-replay)} { $self Replay [dict get $Req resume_h] }
+        } else {
+            # Authenticated, not bound: the features follow, no restart.
+            $self Write [$self PostAuthFeatures]
+            set Phase postauth
+        }
+    }
+}
+
+namespace eval fpeer {
+    variable OAUTH_DISCOVERY_URL https://example.test/.well-known/oauth-authorization-server
+    # tclcrypto where it loads (the taco suites), tcllib's otherwise (the
+    # contract suite under test-tackycore, which loads neither taco nor it).
+    variable Crypto [expr {![catch {package require tclcrypto}]}]
+    if {!$Crypto} { package require sha1 }
+}
+
+proc fpeer::Digest {hash data} {
+    variable Crypto
+    if {$Crypto} { return [tclcrypto::digest $hash $data] }
+    if {$hash eq "sha-1"} { return [::sha1::sha1 -bin $data] }
+    return [::sha2::sha256 -bin $data]
+}
+
+proc fpeer::Hmac {hash key data} {
+    variable Crypto
+    if {$Crypto} { return [tclcrypto::hmac $hash $key $data] }
+    if {$hash eq "sha-1"} { return [::sha1::hmac -bin -key $key $data] }
+    return [::sha2::hmac -bin -key $key $data]
+}
+
+proc fpeer::Pbkdf2 {hash password salt iterations len} {
+    variable Crypto
+    if {$Crypto} { return [tclcrypto::pbkdf2 $hash $password $salt $iterations $len] }
+    # RFC 8018 with one block, which both hashes' key lengths fit in.
+    set u [Hmac $hash $password "$salt\x00\x00\x00\x01"]
+    set t $u
+    for {set i 1} {$i < $iterations} {incr i} {
+        set u [Hmac $hash $password $u]
+        binary scan $t cu* a
+        binary scan $u cu* b
+        set t [binary format cu* [lmap x $a y $b {expr {$x ^ $y}}]]
+    }
+    return [string range $t 0 [expr {$len - 1}]]
+}
+
+# XEP-0474: the offer sorted and joined by U+001E, then U+001F and the
+# channel-binding types the same way when named, under the mechanism's hash.
+proc fpeer::SsdpHash {mech offered cbtypes} {
+    set s [join [lsort $offered] \x1e]
+    if {$cbtypes ne "absent"} { append s \x1f [join [lsort $cbtypes] \x1e] }
+    return [Digest [expr {[string match SCRAM-SHA-1* $mech] ? "sha-1" : "sha-256"}] \
+        [encoding convertto utf-8 $s]]
+}
+
+proc fpeer::Child {node tag {ns ""}} {
+    if {$node eq ""} { return "" }
+    foreach c [dict get $node children] {
+        if {[dict get $c tag] eq $tag && ($ns eq "" || [dict get $c ns] eq $ns)} { return $c }
+    }
+    return ""
+}
+
+proc fpeer::Attr {node name} {
+    if {$node eq "" || ![dict exists $node attrs $name]} { return "" }
+    return [dict get $node attrs $name]
+}
+
+proc fpeer::Body {node} {
+    if {$node eq ""} { return "" }
+    return [string trim [dict get $node body]]
+}
+
+# -- the mock stream, linked to the peer -----------------------------------------
+#
+# tests/taco/mock_stream.tcl plays the stream core with scripted events; this
+# puts the peer behind it instead, over a loopback socket, so a session test
+# runs a whole negotiation against the peer with no TLS and no Rust: what the
+# session writes (the mock's wire text) goes to the peer, what the peer
+# writes is parsed and delivered as the core's header, element and footer
+# events. The channel-binding bytes the peer holds (-bindings) are the ones
+# the test gives the mock (mockstream::binding), standing in for the relay's.
+
+namespace eval fpeer::link {
+    variable Links
+    array set Links {}
+}
+
+proc fakepeer_link {h peer {link {}}} {
+    variable ::fpeer::link::Links
+    set chan [socket 127.0.0.1 [$peer port]]
+    fconfigure $chan -blocking 0 -buffering none -encoding utf-8 -translation lf
+    set Links($h) $chan
+    ::jab::readChannel $chan \
+        -command [list fpeer::link::Element $h] \
+        -header-command [list fpeer::link::Header $h] \
+        -footer-command [list fpeer::link::Footer $h] \
+        -error-command [list fpeer::link::Gone $h]
+    fpeer::link::Pump $h
+    mockstream::opened $h $link
+}
+
+proc fakepeer_unlink {h} {
+    variable ::fpeer::link::Links
+    if {![info exists Links($h)]} return
+    ::jab::cancelRead $Links($h)
+    catch {close $Links($h)}
+    unset Links($h)
+}
+
+# What the session wrote since the last look, to the peer; every few
+# milliseconds while linked (a restart header has no element after it to
+# carry it).
+proc fpeer::link::Pump {h} {
+    variable Links
+    if {![info exists Links($h)]} return
+    if {![mockstream::exists $h]} {
+        fakepeer_unlink $h
+        return
+    }
+    set text [mockstream::wire $h]
+    if {$text ne ""} {
+        if {[catch {puts -nonewline $Links($h) $text}]} {
+            fakepeer_unlink $h
+            return
+        }
+        if {[string match *</stream:stream>* $text]} {
+            fakepeer_unlink $h
+            return
+        }
+    }
+    after 2 [list fpeer::link::Pump $h]
+}
+
+proc fpeer::link::Header {h node} {
+    if {[mockstream::exists $h]} { mockstream::header $h [dict get $node attrs] }
+}
+
+proc fpeer::link::Element {h node} {
+    if {![mockstream::exists $h]} return
+    # The reader names the stream's own namespace in full and leaves
+    # jabber:client stanzas without one; the core gives both.
+    if {[dict get $node ns] eq ""} { dict set node ns jabber:client }
+    mockstream::element $h [fpeer::link::Ns $node]
+}
+
+# Children the reader left without a namespace inherit their parent's.
+proc fpeer::link::Ns {node {parent jabber:client}} {
+    if {[dict get $node ns] eq ""} { dict set node ns $parent }
+    set kids {}
+    foreach c [dict get $node children] { lappend kids [Ns $c [dict get $node ns]] }
+    dict set node children $kids
+    return $node
+}
+
+proc fpeer::link::Footer {h args} {
+    if {[mockstream::exists $h]} { mockstream::footer $h }
+}
+
+proc fpeer::link::Gone {h args} {
+    variable Links
+    fakepeer_unlink $h
+    if {[mockstream::exists $h]} { mockstream::closed $h eof "the peer closed the connection" }
 }
