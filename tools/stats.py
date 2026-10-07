@@ -84,7 +84,7 @@ PARTS = [
     ('tclcrypto', ('ext/tclcrypto/',)),
     ("ext/another_rtc (the another-rtc backend's Tcl bindings)", ('ext/another_rtc/',)),
     ('ext/ (the Tcl bindings)', ('ext/',)),
-    ('tclemnotify', ('embed/tclemnotify/',)),
+    ('emnotify', ('embed/emnotify/',)),
     ('embed/', ('embed/',)),
     ('tools/', ('tools/',)),
     ('build files', ('Makefile', 'deps.mk', 'tcl.mk', 'coverage.mk', 'release.mk',
@@ -353,7 +353,7 @@ COMPONENTS = [
      '`remote` backends share',
      ('native/tacky-media/', 'lib/tackymedia/', 'lib/stubs/another_rtc_')),
     ('`embed/`', 'C, Rust, Tcl',
-     '`tacky.h`: the three functions a host links against, a Rust binding of them, the entry script of the embedded backend, and the browser host\'s event notifier (`tclemnotify/`, compiled into the wasm binary)',
+     '`tacky.h`: the three functions a host links against, a Rust binding of them, the entry script of the embedded backend, and the browser host\'s event notifier (`emnotify/`, compiled into the wasm binary)',
      ('embed/',)),
 ]
 # Whatever no component claims: examples/, tools/, the build files,
