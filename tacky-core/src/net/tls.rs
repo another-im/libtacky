@@ -2,7 +2,7 @@
 //! rustls `ClientConnection` the host feeds ciphertext and takes it from,
 //! over the stream core's own `tls_config` (the platform's roots, a PEM
 //! anchor beside them, the pins and exceptions), ALPN `http/1.1`. No
-//! socket: the host's own connection (`ffi::net::connect`, or any other)
+//! socket: the host's own connection (`ffi::net::socket`, or any other)
 //! carries the bytes.
 
 use std::io::{ErrorKind, Read, Write};

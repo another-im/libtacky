@@ -4,10 +4,10 @@
 //!
 //! | module | holds |
 //! |---|---|
-//! | [`connect`] | a connected TCP socket by the stream core's resolve and RFC 8305 dial, within one timeout, cancellable (not in the browser build) |
+//! | [`socket`] | a connected TCP socket by the stream core's resolve and RFC 8305 dial, within one timeout, cancellable (not in the browser build) |
 //! | `tls` | the sans-io TLS client: one rustls connection the host moves the bytes of, under the stream core's `tls_config` and `TlsTrust` |
 
 #[cfg(all(feature = "net", not(target_os = "emscripten")))]
-pub mod connect;
+pub mod socket;
 #[cfg(feature = "net")]
 pub(crate) mod tls;

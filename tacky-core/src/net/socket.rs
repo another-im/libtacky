@@ -4,7 +4,7 @@
 //! way (staggered 250 ms apart, the families interleaved, the first to
 //! connect winning), the whole within one timeout. What runs over the
 //! socket -- TLS through the sans-io client (`tacky_net_tls_*`), HTTP, anything
-//! else -- is the host's. Its C ABI is `ffi::net::connect`.
+//! else -- is the host's. Its C ABI is `ffi::net::socket`.
 //!
 //! Blocking: [`connect`] runs on the caller's thread; [`Control`] ends it
 //! from another, before the resolver answers or between the attempts.

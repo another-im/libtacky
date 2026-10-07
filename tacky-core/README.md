@@ -55,13 +55,13 @@ and none of rustls, tungstenite or hickory.
   (LOCALSTORE.md §3). JSON text, its bytes base64 inside it.
 - **Net** (`src/ffi/net/`, over `src/net/`): what a host needs for a
   protocol of its own, over the stream core's resolver, dial and trust.
-  - **Connect** (`connect.rs`; the `net` feature, not in the browser
-    build): `tacky_net_connect_new(host, port, timeout_ms, wake, ud)` /
+  - **Socket** (`socket.rs`; the `net` feature, not in the browser
+    build): `tacky_net_socket_new(host, port, timeout_ms, wake, ud)` /
     `_poll` / `_cancel` / `_release` / `_destroy` and
     `tacky_net_last_error`, one TCP connect per handle by the stream
     core's resolve and RFC 8305 dial within one timeout (30 s by default),
     on a thread of its own behind the stream's wake; its one event, DONE
-    (`tacky_net_event_t`: `ok`, the socket `fd`, `peer`, `port`, or a
+    (`tacky_net_socket_event_t`: `ok`, the socket `fd`, `peer`, `port`, or a
     `TACKY_NET_K_*` kind and the reason), hands the socket over
     non-blocking, the host's from then on.
   - **TLS** (`tls.rs`; the `net` feature, refuses otherwise):
@@ -119,8 +119,8 @@ stream ABI end to end (`stream_*.rs`) against the TLS and WebSocket relay
 of `examples/stream_relay.rs`, the view both ways, the transport's dial and
 the host-meta reads; the connect against loopback listeners (a closed port,
 a black hole, a slow lookup cancelled, literal IPv4 and IPv6, `localhost`)
-in `src/net/connect/tests.rs` and through its ABI in
-`src/ffi/net/connect/tests.rs`. `examples/tls_test_server.rs` is the HTTPS
+in `src/net/socket/tests.rs` and through its ABI in
+`src/ffi/net/socket/tests.rs`. `examples/tls_test_server.rs` is the HTTPS
 peer of the host's tests of the TLS client.
 
 ## Documentation

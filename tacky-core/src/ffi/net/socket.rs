@@ -1,14 +1,14 @@
-//! The connect: the C ABI over [`crate::net::connect`], a connected TCP socket for a host's
+//! The connect: the C ABI over [`crate::net::socket`], a connected TCP socket for a host's
 //! own protocol by the stream core's resolve and dial. The `net` build
 //! only: the browser build has no sockets.
 //!
-//! One handle per connect. [`tacky_net_connect_new`] starts it and returns
+//! One handle per connect. [`tacky_net_socket_new`] starts it and returns
 //! at once; the connect runs on a thread of its own, and its one event,
-//! DONE, is taken with [`tacky_net_connect_poll`] on the host's thread,
+//! DONE, is taken with [`tacky_net_socket_poll`] on the host's thread,
 //! woken by the handle's wake exactly as a stream's is
 //! (`tacky_stream_wake_fn`, tacky_core.h): the wake runs on the connect's
 //! thread when DONE is queued, must only nudge the host's loop, and never
-//! runs once [`tacky_net_connect_destroy`] has returned.
+//! runs once [`tacky_net_socket_destroy`] has returned.
 //!
 //! # DONE
 //!
@@ -36,7 +36,7 @@ use std::time::Duration;
 
 use crate::ffi::set_error;
 use crate::ffi::stream::tacky_stream_wake_fn;
-use crate::net::connect::{self as engine, Control, Kind};
+use crate::net::socket::{self as engine, Control, Kind};
 use crate::view::tacky_str_t;
 
 /// Success.
@@ -51,7 +51,7 @@ pub const TACKY_NET_E_IO: c_int = 3;
 /// [`tacky_net_last_error`]. See the crate docs, "Panics".
 pub const TACKY_NET_E_PANIC: c_int = 4;
 
-/// [`tacky_net_event_t`] `kind` of a success.
+/// [`tacky_net_socket_event_t`] `kind` of a success.
 pub const TACKY_NET_K_NONE: c_int = 0;
 /// The name did not resolve, or to no address.
 pub const TACKY_NET_K_RESOLVE: c_int = 1;
@@ -61,13 +61,13 @@ pub const TACKY_NET_K_REFUSED: c_int = 2;
 pub const TACKY_NET_K_TIMEOUT: c_int = 3;
 /// Anything else on the way.
 pub const TACKY_NET_K_IO: c_int = 4;
-/// [`tacky_net_connect_cancel`] (or destroy) came first.
+/// [`tacky_net_socket_cancel`] (or destroy) came first.
 pub const TACKY_NET_K_CANCELLED: c_int = 5;
 
-/// A connect's one event, filled by [`tacky_net_connect_poll`].
+/// A connect's one event, filled by [`tacky_net_socket_poll`].
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
-pub struct tacky_net_event_t {
+pub struct tacky_net_socket_event_t {
     /// 1: this is DONE; 0: nothing yet (or DONE was polled already).
     pub done: c_int,
     /// 1: connected, `fd` the socket; 0: failed, `kind` and `error` why.
@@ -85,8 +85,8 @@ pub struct tacky_net_event_t {
     pub error: tacky_str_t,
 }
 
-impl tacky_net_event_t {
-    const NONE: tacky_net_event_t = tacky_net_event_t {
+impl tacky_net_socket_event_t {
+    const NONE: tacky_net_socket_event_t = tacky_net_socket_event_t {
         done: 0,
         ok: 0,
         fd: -1,
@@ -143,17 +143,17 @@ impl Shared {
     }
 }
 
-/// `tacky_net_connect_t`: one connect, opaque to the host.
-pub struct tacky_net_connect_t {
+/// `tacky_net_socket_t`: one connect, opaque to the host.
+pub struct tacky_net_socket_t {
     shared: Arc<Shared>,
     ctl: Control,
     /// What the last DONE's strings point into.
     last: Option<(String, String)>,
 }
 
-impl std::fmt::Debug for tacky_net_connect_t {
+impl std::fmt::Debug for tacky_net_socket_t {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("tacky_net_connect_t").finish_non_exhaustive()
+        f.debug_struct("tacky_net_socket_t").finish_non_exhaustive()
     }
 }
 
@@ -205,15 +205,15 @@ fn kind_code(k: Kind) -> c_int {
 /// # Safety
 ///
 /// `host` readable during the call; `wake`, when not NULL, callable with
-/// `ud` from another thread until [`tacky_net_connect_destroy`] returns.
+/// `ud` from another thread until [`tacky_net_socket_destroy`] returns.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_net_connect_new(
+pub unsafe extern "C" fn tacky_net_socket_new(
     host: tacky_str_t,
     port: u16,
     timeout_ms: u32,
     wake: tacky_stream_wake_fn,
     ud: *mut c_void,
-) -> *mut tacky_net_connect_t {
+) -> *mut tacky_net_socket_t {
     let made = std::panic::catch_unwind(move || {
         // SAFETY: per contract.
         let host = match unsafe { host.as_str("host") } {
@@ -247,7 +247,7 @@ pub unsafe extern "C" fn tacky_net_connect_new(
                 });
             })
             .map_err(|e| format!("connect: cannot start its thread: {e}"))?;
-        Ok(Box::into_raw(Box::new(tacky_net_connect_t { shared, ctl, last: None })))
+        Ok(Box::into_raw(Box::new(tacky_net_socket_t { shared, ctl, last: None })))
     });
     match made {
         Ok(Ok(p)) => p,
@@ -268,14 +268,14 @@ pub unsafe extern "C" fn tacky_net_connect_new(
 ///
 /// `h` a live handle; `ev` writable.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_net_connect_poll(h: *mut tacky_net_connect_t, ev: *mut tacky_net_event_t) -> c_int {
+pub unsafe extern "C" fn tacky_net_socket_poll(h: *mut tacky_net_socket_t, ev: *mut tacky_net_socket_event_t) -> c_int {
     guard(|| {
         // SAFETY: per contract.
         let (Some(h), Some(ev)) = (unsafe { h.as_mut() }, unsafe { ev.as_mut() }) else {
             set_error("null pointer");
             return TACKY_NET_E_ARG;
         };
-        *ev = tacky_net_event_t::NONE;
+        *ev = tacky_net_socket_event_t::NONE;
         h.last = None;
         let o = {
             let mut s = lock(&h.shared.slot);
@@ -328,7 +328,7 @@ pub unsafe extern "C" fn tacky_net_connect_poll(h: *mut tacky_net_connect_t, ev:
 ///
 /// `h` a live handle.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_net_connect_cancel(h: *mut tacky_net_connect_t) -> c_int {
+pub unsafe extern "C" fn tacky_net_socket_cancel(h: *mut tacky_net_socket_t) -> c_int {
     guard(|| {
         // SAFETY: per contract.
         let Some(h) = (unsafe { h.as_mut() }) else {
@@ -347,7 +347,7 @@ pub unsafe extern "C" fn tacky_net_connect_cancel(h: *mut tacky_net_connect_t) -
 ///
 /// `h` NULL or a live handle.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_net_connect_release(h: *mut tacky_net_connect_t) {
+pub unsafe extern "C" fn tacky_net_socket_release(h: *mut tacky_net_socket_t) {
     crate::ffi::guarded_unit(|| {
         // SAFETY: per contract.
         if let Some(h) = unsafe { h.as_mut() } {
@@ -364,7 +364,7 @@ pub unsafe extern "C" fn tacky_net_connect_release(h: *mut tacky_net_connect_t) 
 ///
 /// `h` NULL or a live handle, not used again.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_net_connect_destroy(h: *mut tacky_net_connect_t) {
+pub unsafe extern "C" fn tacky_net_socket_destroy(h: *mut tacky_net_socket_t) {
     crate::ffi::guarded_unit(|| {
         if h.is_null() {
             return;

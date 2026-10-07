@@ -3,7 +3,7 @@
 //! the socket taken over by its descriptor.
 
 use super::*;
-use crate::net::connect::tests::{black_hole, dead_port};
+use crate::net::socket::tests::{black_hole, dead_port};
 use std::ffi::CStr;
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -30,8 +30,8 @@ unsafe extern "C" fn wake(ud: *mut c_void) {
     f.cv.notify_all();
 }
 
-fn start(f: &'static Flag, host: &str, port: u16, timeout_ms: u32) -> *mut tacky_net_connect_t {
-    let h = unsafe { tacky_net_connect_new(tacky_str_t::of(host), port, timeout_ms, Some(wake), (f as *const Flag).cast_mut().cast()) };
+fn start(f: &'static Flag, host: &str, port: u16, timeout_ms: u32) -> *mut tacky_net_socket_t {
+    let h = unsafe { tacky_net_socket_new(tacky_str_t::of(host), port, timeout_ms, Some(wake), (f as *const Flag).cast_mut().cast()) };
     assert!(!h.is_null(), "{}", last_error());
     h
 }
@@ -59,9 +59,9 @@ struct Done {
     error: String,
 }
 
-fn poll(h: *mut tacky_net_connect_t) -> Option<Done> {
-    let mut ev = tacky_net_event_t::NONE;
-    assert_eq!(unsafe { tacky_net_connect_poll(h, &mut ev) }, TACKY_NET_OK);
+fn poll(h: *mut tacky_net_socket_t) -> Option<Done> {
+    let mut ev = tacky_net_socket_event_t::NONE;
+    assert_eq!(unsafe { tacky_net_socket_poll(h, &mut ev) }, TACKY_NET_OK);
     (ev.done == 1).then(|| Done { ok: ev.ok, fd: ev.fd, peer: read(ev.peer), port: ev.port, kind: ev.kind, error: read(ev.error) })
 }
 
@@ -76,7 +76,7 @@ fn woken(f: &Flag, timeout: Duration) {
     }
 }
 
-fn done(h: *mut tacky_net_connect_t, f: &Flag) -> Done {
+fn done(h: *mut tacky_net_socket_t, f: &Flag) -> Done {
     woken(f, Duration::from_secs(5));
     poll(h).expect("DONE after the wake")
 }
@@ -96,7 +96,7 @@ fn a_listener_is_reached_and_the_descriptor_is_the_hosts_non_blocking() {
     // After DONE: nothing more, ever.
     assert!(poll(h).is_none());
     // The descriptor outlives the handle: it is the host's.
-    unsafe { tacky_net_connect_destroy(h) };
+    unsafe { tacky_net_socket_destroy(h) };
     let fd = d.fd as i32;
     // SAFETY: plain fcntl on the descriptor the event handed over.
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
@@ -117,7 +117,7 @@ fn a_refused_port_a_black_hole_and_a_name_nobody_has_are_their_kinds() {
     let h = start(f, "127.0.0.1", dead_port(), 0);
     let d = done(h, f);
     assert_eq!(d, Done { ok: 0, fd: -1, peer: String::new(), port: 0, kind: TACKY_NET_K_REFUSED, error: "connection refused".into() });
-    unsafe { tacky_net_connect_destroy(h) };
+    unsafe { tacky_net_socket_destroy(h) };
 
     let (port, _fillers) = black_hole();
     let f = flag();
@@ -127,12 +127,12 @@ fn a_refused_port_a_black_hole_and_a_name_nobody_has_are_their_kinds() {
     assert_eq!((d.ok, d.fd, d.kind), (0, -1, TACKY_NET_K_TIMEOUT));
     assert!(d.error.starts_with("no answer within"), "{d:?}");
     assert!(t0.elapsed() < Duration::from_secs(1), "{:?}", t0.elapsed());
-    unsafe { tacky_net_connect_destroy(h) };
+    unsafe { tacky_net_socket_destroy(h) };
 
     let f = flag();
     let h = start(f, "no-such-host.invalid", 80, 0);
     assert_eq!(done(h, f).kind, TACKY_NET_K_RESOLVE);
-    unsafe { tacky_net_connect_destroy(h) };
+    unsafe { tacky_net_socket_destroy(h) };
 }
 
 #[test]
@@ -144,14 +144,14 @@ fn a_cancel_mid_connect_and_mid_lookup_is_done_cancelled_at_once() {
         thread::sleep(Duration::from_millis(150));
         assert!(poll(h).is_none(), "{host}: nothing before the end");
         let t0 = Instant::now();
-        assert_eq!(unsafe { tacky_net_connect_cancel(h) }, TACKY_NET_OK);
+        assert_eq!(unsafe { tacky_net_socket_cancel(h) }, TACKY_NET_OK);
         let d = done(h, f);
         assert_eq!((d.ok, d.fd, d.kind, d.error.as_str()), (0, -1, TACKY_NET_K_CANCELLED, "cancelled"), "{host}");
         assert!(t0.elapsed() < Duration::from_millis(500), "{host}: {:?}", t0.elapsed());
         // After DONE a cancel is nothing.
-        assert_eq!(unsafe { tacky_net_connect_cancel(h) }, TACKY_NET_OK);
+        assert_eq!(unsafe { tacky_net_socket_cancel(h) }, TACKY_NET_OK);
         assert!(poll(h).is_none());
-        unsafe { tacky_net_connect_destroy(h) };
+        unsafe { tacky_net_socket_destroy(h) };
     }
 }
 
@@ -162,14 +162,14 @@ fn a_cancel_after_the_connect_and_before_the_poll_closes_the_socket() {
     let f = flag();
     let h = start(f, "127.0.0.1", port, 0);
     woken(f, Duration::from_secs(5));
-    assert_eq!(unsafe { tacky_net_connect_cancel(h) }, TACKY_NET_OK);
+    assert_eq!(unsafe { tacky_net_socket_cancel(h) }, TACKY_NET_OK);
     let d = poll(h).unwrap();
     assert_eq!((d.ok, d.fd, d.kind), (0, -1, TACKY_NET_K_CANCELLED));
     let (mut s, _) = l.accept().unwrap();
     s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let mut b = [0u8; 1];
     assert_eq!(s.read(&mut b).unwrap(), 0, "the connected socket was closed");
-    unsafe { tacky_net_connect_destroy(h) };
+    unsafe { tacky_net_socket_destroy(h) };
 }
 
 #[test]
@@ -190,7 +190,7 @@ fn literal_ipv4_and_ipv6_with_or_without_brackets_and_localhost_by_name() {
         assert_eq!((d.ok, d.peer.as_str(), d.port), (1, peer, port), "{host}");
         // SAFETY: the descriptor the event handed over, closed by the drop.
         drop(unsafe { TcpStream::from_raw_fd(d.fd as i32) });
-        unsafe { tacky_net_connect_destroy(h) };
+        unsafe { tacky_net_socket_destroy(h) };
     }
 }
 
@@ -201,7 +201,7 @@ fn destroy_before_the_poll_closes_the_socket_and_no_wake_follows() {
     let f = flag();
     let h = start(f, "127.0.0.1", port, 0);
     woken(f, Duration::from_secs(5));
-    unsafe { tacky_net_connect_destroy(h) };
+    unsafe { tacky_net_socket_destroy(h) };
     let (mut s, _) = l.accept().unwrap();
     s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let mut b = [0u8; 1];
@@ -213,7 +213,7 @@ fn destroy_before_the_poll_closes_the_socket_and_no_wake_follows() {
     let h = start(f, "127.0.0.1", port, 20_000);
     thread::sleep(Duration::from_millis(100));
     let t0 = Instant::now();
-    unsafe { tacky_net_connect_destroy(h) };
+    unsafe { tacky_net_socket_destroy(h) };
     assert!(t0.elapsed() < Duration::from_millis(100), "{:?}", t0.elapsed());
     thread::sleep(Duration::from_millis(300));
     assert_eq!(*f.count.lock().unwrap(), 0, "a wake after destroy");
@@ -221,7 +221,7 @@ fn destroy_before_the_poll_closes_the_socket_and_no_wake_follows() {
 
 #[test]
 fn a_bad_argument_is_refused_with_its_reason_and_nulls_are_nothing() {
-    let new = |host: tacky_str_t, port: u16| unsafe { tacky_net_connect_new(host, port, 0, None, ptr::null_mut()) };
+    let new = |host: tacky_str_t, port: u16| unsafe { tacky_net_socket_new(host, port, 0, None, ptr::null_mut()) };
     assert!(new(tacky_str_t::EMPTY, 80).is_null());
     assert_eq!(last_error(), "connect: no host");
     assert!(new(tacky_str_t::of("[]"), 80).is_null());
@@ -230,18 +230,18 @@ fn a_bad_argument_is_refused_with_its_reason_and_nulls_are_nothing() {
     let bad = [0xffu8];
     assert!(new(tacky_str_t { p: bad.as_ptr().cast(), len: 1 }, 80).is_null());
     assert!(last_error().contains("not UTF-8"), "{}", last_error());
-    let mut ev = tacky_net_event_t::NONE;
+    let mut ev = tacky_net_socket_event_t::NONE;
     unsafe {
-        assert_eq!(tacky_net_connect_poll(ptr::null_mut(), &mut ev), TACKY_NET_E_ARG);
-        assert_eq!(tacky_net_connect_cancel(ptr::null_mut()), TACKY_NET_E_ARG);
-        tacky_net_connect_release(ptr::null_mut());
-        tacky_net_connect_destroy(ptr::null_mut());
+        assert_eq!(tacky_net_socket_poll(ptr::null_mut(), &mut ev), TACKY_NET_E_ARG);
+        assert_eq!(tacky_net_socket_cancel(ptr::null_mut()), TACKY_NET_E_ARG);
+        tacky_net_socket_release(ptr::null_mut());
+        tacky_net_socket_destroy(ptr::null_mut());
     }
     // A host that polls on its own schedule: no wake, DONE all the same.
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let h = new(tacky_str_t::of("127.0.0.1"), l.local_addr().unwrap().port());
     assert!(!h.is_null());
-    assert_eq!(unsafe { tacky_net_connect_poll(h, ptr::null_mut()) }, TACKY_NET_E_ARG);
+    assert_eq!(unsafe { tacky_net_socket_poll(h, ptr::null_mut()) }, TACKY_NET_E_ARG);
     let deadline = Instant::now() + Duration::from_secs(5);
     let d = loop {
         if let Some(d) = poll(h) {
@@ -251,10 +251,10 @@ fn a_bad_argument_is_refused_with_its_reason_and_nulls_are_nothing() {
         thread::sleep(Duration::from_millis(5));
     };
     assert_eq!(d.ok, 1);
-    unsafe { tacky_net_connect_release(h) };
+    unsafe { tacky_net_socket_release(h) };
     // SAFETY: the descriptor the event handed over, closed by the drop.
     drop(unsafe { TcpStream::from_raw_fd(d.fd as i32) });
-    unsafe { tacky_net_connect_destroy(h) };
+    unsafe { tacky_net_socket_destroy(h) };
 }
 
 /// The event as a C compiler lays tacky_ffi.h's declaration out on LP64.
@@ -263,28 +263,28 @@ fn a_bad_argument_is_refused_with_its_reason_and_nulls_are_nothing() {
 fn the_layout_is_the_headers() {
     use std::mem::{offset_of, size_of};
     // done, ok; fd; peer; port (padded to the next int); kind; error.
-    assert_eq!(offset_of!(tacky_net_event_t, fd), 8);
-    assert_eq!(offset_of!(tacky_net_event_t, peer), 16);
-    assert_eq!(offset_of!(tacky_net_event_t, port), 32);
-    assert_eq!(offset_of!(tacky_net_event_t, kind), 36);
-    assert_eq!((size_of::<tacky_net_event_t>(), offset_of!(tacky_net_event_t, error)), (56, 40));
+    assert_eq!(offset_of!(tacky_net_socket_event_t, fd), 8);
+    assert_eq!(offset_of!(tacky_net_socket_event_t, peer), 16);
+    assert_eq!(offset_of!(tacky_net_socket_event_t, port), 32);
+    assert_eq!(offset_of!(tacky_net_socket_event_t, kind), 36);
+    assert_eq!((size_of::<tacky_net_socket_event_t>(), offset_of!(tacky_net_socket_event_t, error)), (56, 40));
 }
 
 #[test]
 fn the_generated_header_declares_the_net_surface() {
     let header = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/include/tacky_ffi.h")).unwrap();
     for line in [
-        "typedef struct tacky_net_connect_t tacky_net_connect_t;",
-        "} tacky_net_event_t;",
-        "int tacky_net_connect_poll(tacky_net_connect_t *h, tacky_net_event_t *ev);",
-        "int tacky_net_connect_cancel(tacky_net_connect_t *h);",
-        "void tacky_net_connect_release(tacky_net_connect_t *h);",
-        "void tacky_net_connect_destroy(tacky_net_connect_t *h);",
+        "typedef struct tacky_net_socket_t tacky_net_socket_t;",
+        "} tacky_net_socket_event_t;",
+        "int tacky_net_socket_poll(tacky_net_socket_t *h, tacky_net_socket_event_t *ev);",
+        "int tacky_net_socket_cancel(tacky_net_socket_t *h);",
+        "void tacky_net_socket_release(tacky_net_socket_t *h);",
+        "void tacky_net_socket_destroy(tacky_net_socket_t *h);",
         "const char *tacky_net_last_error(void);",
     ] {
         assert!(header.contains(line), "missing from the header: {line}");
     }
-    assert!(header.contains("tacky_net_connect_t *tacky_net_connect_new(tacky_str_t host,"), "tacky_net_connect_new");
+    assert!(header.contains("tacky_net_socket_t *tacky_net_socket_new(tacky_str_t host,"), "tacky_net_socket_new");
     for (name, value) in [
         ("TACKY_NET_OK", TACKY_NET_OK),
         ("TACKY_NET_E_ARG", TACKY_NET_E_ARG),
