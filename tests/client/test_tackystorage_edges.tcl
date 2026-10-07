@@ -1,4 +1,4 @@
-# tackystorage's op builders and the store's edges that tests/tcl/test_tackystorage.tcl
+# tacky::storage's op builders and the store's edges that tests/tcl/test_tackystorage.tcl
 # covers only outside tcltest: each op submitted against a real transient
 # store and read back through the store's own methods, since the point of
 # the layer is the SQL boundary and a mock would agree with it.

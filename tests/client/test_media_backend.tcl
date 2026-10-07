@@ -11,7 +11,7 @@
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
-package require tackymedia
+package require tacky::media
 
 # Make the datachannel binding count as there (1: tests/client/mock_rtc.tcl in
 # its place) or not (0: the adapter told it did not load, as in a build made

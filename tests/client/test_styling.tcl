@@ -474,7 +474,7 @@ test styling-me-send-goes-as-typed {message send sends "/me waves" as the body, 
 test styling-me-crosses-the-wire {me is a JSON boolean on a history row and on a chat entry's last_message, me_text a string} \
     {*}$st_me \
     -body {
-        package require tackywire
+        package require tacky::wire
         st_feed_chat m1 "/me waves"
         set row [st_live_latest alice@example.com]
         set entry [st_chat_entry alice@example.com]

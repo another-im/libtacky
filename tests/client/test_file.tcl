@@ -1852,7 +1852,7 @@ test file-read-cache-and-uncache {read keeps one decrypt per file until uncache,
 test file-read-crosses-the-json-wire {tackyd-json carries the raw bytes of `file read` as one base64 string} \
     {*}$file_env -body {
         package require json
-        package require tackywire
+        package require tacky::wire
         # 0.15.0-alpha1 on the desktop: no picture showed, every picture
         # request failed with "dict element in braces followed by ..." -- the
         # wire schema said the verb answers {bytes b64} while it answers

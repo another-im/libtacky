@@ -23,8 +23,8 @@
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
-package require tackymedia
-package require tackymedia::native
+package require tacky::media
+package require tacky::media::native
 package require tacky::omemoharness
 
 # rtc-mv's synthetic camera. Read by rtcmv when a sender opens the default

@@ -53,7 +53,7 @@ proc tacky_test_backend {} {
     # (its loaders, lib/xmpp/client/modules/media.tcl); the question here is
     # whether to ask, so the adapter is loaded to answer it -- over the
     # real binding or mock_rtc.tcl's.
-    catch {package require tackymedia::native}
+    catch {package require tacky::media::native}
     if {![catch {::tacky::media::native::Compiled} c] && $c} { return datachannel }
     set native [tacky_native_backend]
     if {$native ne ""} { return $native }

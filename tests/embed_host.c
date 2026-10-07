@@ -265,8 +265,8 @@ static int init_failures(void) {
     if (!dies_at("Tcl_Init", make_args(g_dir, NULL), &c)) return 0;
 
     ctx_init(&c);
-    CHECK(swap_in("no-tackywire", "tcl_library/init.tcl", "# usable, and nothing else\n"), "swap");
-    if (!dies_at("package require tackywire", make_args(g_dir, NULL), &c)) return 0;
+    CHECK(swap_in("no-tacky-wire", "tcl_library/init.tcl", "# usable, and nothing else\n"), "swap");
+    if (!dies_at("package require tacky::wire", make_args(g_dir, NULL), &c)) return 0;
 
     CHECK(TclZipfs_Unmount(NULL, "//zipfs:/app") == TCL_OK && mount_image(), "the image back");
 

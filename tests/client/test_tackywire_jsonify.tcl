@@ -1,11 +1,11 @@
-# ::tacky::wire::jsonify_type (tackywire.tcl) beyond the shared
+# ::tacky::wire::jsonify_type (wire.tcl) beyond the shared
 # ::tacky::wire::jsonify instance: a private converter built from its own
 # tables serialises by them, and going
 # away takes only itself -- the daemon's shared converter keeps working.
 package require tcltest
 namespace import ::tcltest::*
 package require json
-package require tackywire
+package require tacky::wire
 
 set private {
     -setup {

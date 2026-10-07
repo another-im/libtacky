@@ -72,7 +72,7 @@
 # falls back to HTTP, which has its own aesgcm) and answers a JET offer
 # with security-error.
 
-package require tackymedia
+package require tacky::media
 
 snit::type taco_jinglefile {
     option -client -readonly yes

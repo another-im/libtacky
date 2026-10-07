@@ -736,12 +736,12 @@ test caps-time-spoofed-answer-is-ignored {an answer from another JID than the on
     set ::ct
 } -result NONE
 
-# The method as a host calls it: a request frame through tackywire's
+# The method as a host calls it: a request frame through tacky::wire's
 # dispatch, answered on its token with a typed reply or an error frame.
 test caps-time-through-the-wire {a caps/time frame reaches the account's caps, the answer comes back on its token with offset_ms a JSON number, and a refusal as an error frame} \
     -setup {
         package require json
-        package require tackywire
+        package require tacky::wire
         set ::ctFrames {}
         set ::ctSent {}
         ::tacky::wire::install_emit {apply {{json} {lappend ::ctFrames $json}}}

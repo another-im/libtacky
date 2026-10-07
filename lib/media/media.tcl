@@ -176,7 +176,7 @@
 # Backends implement the same verbs, capitalised, behind their command prefix
 # (Open, CreatePeer, AddTrack, ...) and push events with ::tacky::media::emit.
 
-package provide tackymedia 0.1
+package provide tacky::media 0.1
 
 namespace eval ::tacky::media {
     variable Backends {}   ;# name -> command prefix

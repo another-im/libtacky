@@ -8,7 +8,7 @@ lappend auto_path [file join $root lib] [file join $root lib stubs] \
                   {*}[glob -nocomplain -type d [file join $root _build ext *]]
 package require tacky::xmpp::client
 
-# taco_type's `emit` hands events to the tackywire transport's global `tacky`
+# taco_type's `emit` hands events to the tacky::wire transport's global `tacky`
 # command. The transport is not under test here, so record instead of dispatch.
 set ::events {}
 proc tacky {sub args} {

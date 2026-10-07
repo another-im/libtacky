@@ -20,7 +20,7 @@
 package provide tacky::mockrtc 0.1
 # The adapter the mock sits under, loaded first so nothing sources it later
 # over the mock. taco requires it only when datachannel is asked for.
-package require tackymedia::native
+package require tacky::media::native
 
 namespace eval mockrtc {
     variable Log {}

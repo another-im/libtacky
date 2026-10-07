@@ -55,9 +55,9 @@
 # four `calls` reports in (lib/media/media_remote.tcl); taco_type's
 # `-media remote` is its older spelling.
 
-package require tackymedia
-package require tackymedia::host
-package require tackymedia::remote
+package require tacky::media
+package require tacky::media::host
+package require tacky::media::remote
 
 snit::type taco_media {
     # The backend names -media-backend takes, and the old names read as one
@@ -204,7 +204,7 @@ snit::type taco_media {
     # The webrtc backend is compiled in when its library is where it is
     # looked for (a bare name is the dynamic linker's to find, as on
     # Android, and counts as there) and the binding that opens it is here;
-    # loading it registers it over that binding (tackymedia::native).
+    # loading it registers it over that binding (tacky::media::native).
     method WebrtcPath {} {
         set path $options(-webrtc-lib)
         if {$path eq ""} { set path [$self DefaultWebrtcLib] }
@@ -224,22 +224,22 @@ snit::type taco_media {
     }
 
     method LoadWebrtc {} {
-        package require tackymedia::native
+        package require tacky::media::native
         ::tacky::media::native::RegisterWebrtc
         # -webrtc-debug-level was applied before the library existed.
         catch {jlog applynative -source webrtc}
         return
     }
 
-    # Both native backends are the adapter tackymedia::native over the
+    # Both native backends are the adapter tacky::media::native over the
     # binding tackymedia::rtc, required only when one of them is asked for
     # (or `auto` gets that far): a build with neither does not carry it.
     method ProbeNative {} {
-        if {[package versions tackymedia::native] eq ""
-                && [catch {package present tackymedia::native}]} {
+        if {[package versions tacky::media::native] eq ""
+                && [catch {package present tacky::media::native}]} {
             return "not in this build"
         }
-        if {[catch {package require tackymedia::native} err]} {
+        if {[catch {package require tacky::media::native} err]} {
             return "would not load: $err"
         }
         return ""
@@ -256,7 +256,7 @@ snit::type taco_media {
     }
 
     method LoadDatachannel {} {
-        package require tackymedia::native
+        package require tacky::media::native
         # The native log levels set before the binding was there.
         catch {jlog applynative -source libdatachannel}
         catch {jlog applynative -source rtcma}

@@ -1,4 +1,4 @@
-# Tests the tackystorage layer against a real store -- no mocks, because the point
+# Tests the tacky::storage layer against a real store -- no mocks, because the point
 # of this layer is the SQL, the binding of bytes and integers into STRICT
 # tables and the exact Tcl shapes it hands back, and a mock would agree with
 # it by construction. Run from anywhere:

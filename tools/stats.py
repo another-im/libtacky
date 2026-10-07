@@ -27,7 +27,7 @@ sources, lockfiles, and prose and data
 (Markdown, text, JSON, YAML, images). A line is blank, comment or code;
 a file under a tests/ directory is test code, and so is a Rust
 `#[cfg(test)]` module inside a source file. Generated files (the C ABI
-header cbindgen writes, tackywire's method table) are not counted. The
+header cbindgen writes, tacky::wire's method table) are not counted. The
 counting is this file's own, not cloc's: the build images carry no cloc, and
 a count must not depend on which machine made it.
 

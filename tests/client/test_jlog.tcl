@@ -308,7 +308,7 @@ test log-set_enabled-uses-taco-cache-dir {the module logs into taco's cache dir}
 # -- native loggers --------------------------------------------------------
 #
 # libdatachannel, rtcma and rtcmv are the datachannel backend's engines, one
-# sink split by the adapter (tackymedia::native); a source whose command is
+# sink split by the adapter (tacky::media::native); a source whose command is
 # not there keeps its level for later, so only the refiltering test needs the
 # real binding.
 
@@ -344,7 +344,7 @@ test jlog-set_native_level-none-turns-off {none reads back as off} \
 
 test jlog-set_native_level-stops-jlog-refiltering {the library's own filter is the only one} \
     -constraints nativeMedia {*}$native -body {
-        package require tackymedia::native
+        package require tacky::media::native
         jprobe set_native_level -source rtcma -level debug
         jprobe getLevel ::rtcma
     } -result verbose
@@ -664,7 +664,7 @@ tacky_test log-read-over-the-wire {a host reads back a line it wrote} \
     } -match glob -result {1 */jlog-wire/wire.log}
 
 test log-read-json-shape {log read's reply goes over the wire typed} \
-    -setup {package require tackywire} \
+    -setup {package require tacky::wire} \
     -body {
         ::tacky::wire::jsonify convert log/read [dict create text "a\nb" truncated 1 path /x/tacky.log]
     } -result {{"text":"a\nb","truncated":true,"path":"/x/tacky.log"}}

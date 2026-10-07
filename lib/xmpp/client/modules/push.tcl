@@ -281,7 +281,7 @@ snit::type taco_push {
     }
 
     # The wire's decryptEnvelope: -envelope is the raw envelope (base64 on
-    # the wire, tackywire's argument table decodes it).
+    # the wire, tacky::wire's argument table decodes it).
     tackymethod decrypt_envelope {args} {
         if {![dict exists $args -envelope] || [dict get $args -envelope] eq ""} {
             error "push decrypt_envelope: -envelope is required"

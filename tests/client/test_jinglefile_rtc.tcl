@@ -14,8 +14,8 @@
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
-package require tackymedia
-package require tackymedia::native
+package require tacky::media
+package require tacky::media::native
 package require tacky::omemoharness
 
 # Loopback candidates only (media_rtc.tcl, BindAddress): this host's IPv6

@@ -12,8 +12,8 @@
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
-package require tackymedia
-package require tackymedia::native
+package require tacky::media
+package require tacky::media::native
 
 
 namespace eval ::dr {

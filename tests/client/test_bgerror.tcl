@@ -2,7 +2,7 @@ package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 
-# taco_bg::report is what every boot of taco installs as bgerror (tackywire, tacky_init).
+# taco_bg::report is what every boot of taco installs as bgerror (tacky::wire, tacky_init).
 # Drive it directly: provoking a real background error would need a real bug.
 
 proc _bgLogCapture {record} {

@@ -34,7 +34,7 @@
 # them: one the active backend does not recognise falls back to that
 # backend's default device, and the call it happens on gets a <Warning>.
 
-package require tackymedia
+package require tacky::media
 
 snit::type taco_audio {
     option -taco -default ""

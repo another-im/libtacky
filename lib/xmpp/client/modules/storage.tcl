@@ -852,7 +852,7 @@ snit::type taco_storage {
     }
 
     # The UI reports user activity that caused no request. Every request
-    # counts too: tackywire's dispatcher calls this before routing one.
+    # counts too: tacky::wire's dispatcher calls this before routing one.
     tackymethod touch {args} {
         $self ArmTimer
         return

@@ -210,7 +210,7 @@
 # in the signalling whether or not OMEMO sealed it -- ZRTP's idea, Jitsi's
 # emoji -- and give an OMEMO-verified call the words the badge stands on.
 
-package require tackymedia
+package require tacky::media
 
 snit::type taco_calls {
     option -client -readonly yes

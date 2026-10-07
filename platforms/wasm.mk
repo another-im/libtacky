@@ -401,7 +401,7 @@ $(OUT_FS): $(TCL_SRC)/unix/configure $(TCLLIB_DIR) $(STAGED_SRCS)
 	# boot is the one libtacky.a runs (lib/wire, ::tacky::wire::boot).
 	printf '%s\n' \
 	    '# Written by platforms/wasm.mk: the worker boots the backend as libtacky.a does.' \
-	    'package require tackywire' \
+	    'package require tacky::wire' \
 	    'proc tacky_embed_init {args} { ::tacky::wire::boot tacky_native_emit {*}$$args }' \
 	    > $(@D)/tcl/bin/tacky-embed.tcl
 	touch $@

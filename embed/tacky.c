@@ -214,8 +214,8 @@ static const char *BackendInit(tacky *t) {
 #undef INIT
     /* Before the boot: taco's constructor emits for the accounts it knows. */
     Tcl_CreateObjCommand(interp, "tacky_native_emit", EmitCmd, t, NULL);
-    if (Tcl_EvalEx(interp, "package require tackywire", -1, TCL_EVAL_GLOBAL) != TCL_OK) {
-        return "package require tackywire";
+    if (Tcl_EvalEx(interp, "package require tacky::wire", -1, TCL_EVAL_GLOBAL) != TCL_OK) {
+        return "package require tacky::wire";
     }
     /* A list, so each argument is one word whatever it holds. */
     if (Tcl_EvalEx(interp, Tcl_DStringValue(&t->boot), -1, TCL_EVAL_GLOBAL) != TCL_OK) {

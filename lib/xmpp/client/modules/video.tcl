@@ -18,7 +18,7 @@
 # An id the active backend does not recognise falls back to that backend's
 # default camera, the same way audio device preferences do.
 
-package require tackymedia
+package require tacky::media
 
 snit::type taco_video {
     option -taco -default ""

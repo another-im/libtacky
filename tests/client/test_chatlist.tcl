@@ -649,14 +649,14 @@ test chatlist-draft-or-mute-keeps-closed {a draft or a mute from another device 
     } -result {alice@example.com 1}
 
 test chatlist-json-closed-typed {closed goes over the wire as a boolean} \
-    -setup {package require tackywire} \
+    -setup {package require tacky::wire} \
     -body {
         ::tacky::wire::jsonify convert chatlist/<Item> [dict create jid a@b item [dict create \
             jid a@b closed 1]]
     } -result {{"jid":"a@b","item":{"jid":"a@b","closed":true}}}
 
 test chatlist-json-pinned-typed {pinned goes over the wire as a number} \
-    -setup {package require tackywire} \
+    -setup {package require tacky::wire} \
     -body {
         ::tacky::wire::jsonify convert chatlist/<Item> [dict create jid a@b item [dict create \
             jid a@b unread 0 last_activity 0 pinned 2]]
@@ -665,7 +665,7 @@ test chatlist-json-pinned-typed {pinned goes over the wire as a number} \
 # --- On the JSON wire, the tail is a typed message, nested --------------------
 
 test chatlist-json-last-message-typed {a chat entry's last_message is typed as a message, nested} \
-    -setup {package require tackywire} \
+    -setup {package require tacky::wire} \
     -body {
         ::tacky::wire::jsonify convert chatlist/<Item> [dict create jid a@b item [dict create \
             jid a@b unread 2 last_activity 1700 \
@@ -674,7 +674,7 @@ test chatlist-json-last-message-typed {a chat entry's last_message is typed as a
     } -result {{"jid":"a@b","item":{"jid":"a@b","unread":2,"last_activity":1700,"last_message":{"timestamp":1700,"is_outgoing":true,"retracted":false,"content":{"type":"text","body":"hi"}}}}}
 
 test chatlist-json-no-last-message {a chat with no history has no last_message key, not a null} \
-    -setup {package require tackywire} \
+    -setup {package require tacky::wire} \
     -body {
         ::tacky::wire::jsonify convert chatlist/get [list [dict create jid a@b last_activity 0 unread 0]]
     } -result {[{"jid":"a@b","last_activity":0,"unread":0}]}
@@ -848,7 +848,7 @@ test chatlist-callable-item-path {the event path carries the same callable as ge
     } -result {1}
 
 test chatlist-json-callable-typed {callable goes over the wire as a boolean} \
-    -setup {package require tackywire} \
+    -setup {package require tacky::wire} \
     -body {
         ::tacky::wire::jsonify convert chatlist/<Item> [dict create jid a@b item [dict create \
             jid a@b unread 0 last_activity 0 callable 1]]
@@ -883,7 +883,7 @@ test chatlist-item-path-carries-kind {the event path carries kind like get} \
     } -result {muc 1}
 
 test chatlist-json-kind-and-encrypted-typed {kind is a string and encrypted_possible a boolean on the wire} \
-    -setup {package require tackywire} \
+    -setup {package require tacky::wire} \
     -body {
         ::tacky::wire::jsonify convert chatlist/<Item> [dict create jid a@b item [dict create \
             jid a@b unread 0 last_activity 0 kind muc encrypted_possible 0]]
@@ -1021,7 +1021,7 @@ test chatlist-notify-follows-the-mute {a mute change re-emits the row with notif
     } -result {all mentions}
 
 test chatlist-json-presence-notify-strings {presence and notify go over the wire as strings} \
-    -setup {package require tackywire} \
+    -setup {package require tacky::wire} \
     -body {
         ::tacky::wire::jsonify convert chatlist/<Item> [dict create jid a@b item [dict create \
             jid a@b unread 0 last_activity 0 presence away notify all]]

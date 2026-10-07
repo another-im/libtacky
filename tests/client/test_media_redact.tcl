@@ -6,9 +6,9 @@
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
-package require tackymedia
-package require tackymedia::native
-package require tackymedia::host
+package require tacky::media
+package require tacky::media::native
+package require tacky::media::host
 
 test media-redact-sdp {an SDP's ice-pwd, and its ufrag beside it} -body {
     ::tacky::media redact "v=0\r\na=ice-ufrag:Ab1x\r\na=ice-pwd:S3cretPwd0123456789abcd\r\n"

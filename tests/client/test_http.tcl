@@ -8,7 +8,7 @@ package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 package require json
-package require tackywire
+package require tacky::wire
 
 proc until {script {ms 5000}} {
     set deadline [expr {[clock milliseconds] + $ms}]

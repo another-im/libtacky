@@ -144,17 +144,17 @@ test color-batch-empty {an empty batch is an empty dict} {*}$color_env -body {
 } -result {}
 
 # =============================================================================
-# The JSON wire (tackywire): the angle is a number, the bytes a list of ints
+# The JSON wire (tacky::wire): the angle is a number, the bytes a list of ints
 # =============================================================================
 
 test color-json-of {color/of serialises angle as a number and rgb as ints} -setup {
-    package require tackywire
+    package require tacky::wire
 } -body {
     ::tacky::wire::jsonify convert color/of {text Romeo angle 327.255249 hex #dd00af rgb {221 0 175}}
 } -result {{"text":"Romeo","angle":327.255249,"hex":"#dd00af","rgb":[221,0,175]}}
 
 test color-json-batch {color/batch is an object of strings} -setup {
-    package require tackywire
+    package require tacky::wire
 } -body {
     ::tacky::wire::jsonify convert color/batch {Romeo #dd00af Board #008675}
 } -result {{"Romeo":"#dd00af","Board":"#008675"}}

@@ -8,7 +8,7 @@
 # the same driver interface the conformance script asks every backend for.
 package provide tacky::mockmedia 0.1
 
-package require tackymedia
+package require tacky::media
 
 namespace eval mockmedia {
     variable Log {}

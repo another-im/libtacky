@@ -5,8 +5,8 @@
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
-package require tackymedia
-package require tackymedia::host
+package require tacky::media
+package require tacky::media::host
 
 proc hc_sink {args} { lappend ::hc_cmds $args }
 proc hc_pc_sink {ev} { lappend ::hc_events $ev }

@@ -26,7 +26,7 @@
 # time the driver returns, since that is the only ordering the API promises.
 package provide tacky::mediaconformance 0.1
 
-package require tackymedia
+package require tacky::media
 
 namespace eval mediaconform {
     variable Failures {}

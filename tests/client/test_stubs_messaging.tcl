@@ -11,7 +11,7 @@ package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 package require json
-package require tackywire
+package require tacky::wire
 
 set acc user@test.example.com
 set common [tacky_env -mock conn -account $acc]
@@ -70,7 +70,7 @@ test stubs-every-reserved-method-raises-the-reserved-error \
     } -result {31 {}}
 
 test stubs-a-tokened-call-answers-the-error-on-onerror-and-never-the-command \
-    {with -command and -onerror, as tackywire calls a request, the error reaches -onerror and -command never runs} \
+    {with -command and -onerror, as tacky::wire calls a request, the error reaches -onerror and -command never runs} \
     {*}$common -body {
         set ::sm_got {}
         foreach {call opts want} $::sm_calls {
@@ -129,7 +129,7 @@ test stubs-send-with-explicit-mention-fields-sends-the-plain-message \
     } -result {{hi Bob} {mention 3 6 xmpp:bob@example.com} 1 {{begin 3 end 6 uri xmpp:bob@example.com}} 0}
 
 test stubs-a-wire-frame-gets-the-reserved-error-on-its-token \
-    {a request frame for a reserved method, through tackywire's dispatch, is answered with an error frame carrying the reserved error} \
+    {a request frame for a reserved method, through tacky::wire's dispatch, is answered with an error frame carrying the reserved error} \
     -setup {
         set ::smFrames {}
         ::tacky::wire::install_emit {apply {{json} {lappend ::smFrames $json}}}

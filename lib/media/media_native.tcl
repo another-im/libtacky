@@ -23,8 +23,8 @@
 # another_rtc::{rtc,audio,video}), and webrtc was a Tcl extension of its own;
 # both are C now, behind the one header.
 
-package provide tackymedia::native 0.1
-package require tackymedia
+package provide tacky::media::native 0.1
+package require tacky::media
 
 namespace eval ::tacky::media::native {
     # The binding is in this build when its package loads (webrtc's

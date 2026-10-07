@@ -39,9 +39,9 @@
 #
 # `close` ends every preview along with every pc.
 
-package provide tackymedia::host 0.1
+package provide tacky::media::host 0.1
 
-package require tackymedia
+package require tacky::media
 
 namespace eval ::tacky::media::host {
     variable Emit {}   ;# command prefix commands for the app go out on

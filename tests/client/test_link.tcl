@@ -601,7 +601,7 @@ tacky_test link-add-from-uri-register-link-makes-no-account {add_from_uri of an 
     } -result {juliet@example.com {} {token tok username juliet}}
 
 test link-parse-uri-json {account/parse_uri crosses the wire as an object, ibr a boolean} -setup {
-    package require tackywire
+    package require tacky::wire
 } -body {
     ::tacky::wire::jsonify convert account/parse_uri \
         {action roster jid romeo@example.com domain example.com username romeo preauth T ibr 1 name {}}

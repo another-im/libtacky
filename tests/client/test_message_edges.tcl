@@ -144,7 +144,7 @@ test message-pending-uploads-of-nothing-is-empty {pending_uploads answers an emp
     } -result {}
 
 test message-pending-uploads-json-shape {pending_uploads' reply goes over the wire typed} \
-    -setup {package require tackywire} \
+    -setup {package require tacky::wire} \
     -body {
         ::tacky::wire::jsonify convert message/pending_uploads [list \
             [dict create chat bob@example.com timestamp 1000000 path /outbox/one.png server_status failed]]

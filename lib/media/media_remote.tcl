@@ -67,9 +67,9 @@
 # a 1:1 call's events carry neither. The reports come back by sid alone,
 # which is unique across calls and pairs.
 
-package provide tackymedia::remote 0.1
+package provide tacky::media::remote 0.1
 
-package require tackymedia
+package require tacky::media
 
 namespace eval ::tacky::media::remote {
     variable Peer   ;# pc -> dict: sid emit iceServers video opened

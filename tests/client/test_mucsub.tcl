@@ -2,7 +2,7 @@
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
-package require tackywire
+package require tacky::wire
 
 set NS urn:xmpp:mucsub:0
 set ROOM coven@conference.test.example.com

@@ -158,7 +158,7 @@ failures for the host for 7 days.
 2. Handle stanzas through the client bus (`OnMessage` / IQ handlers). Check
    who sent each one.
 3. Expose methods and events in the schema, run `make gen-api`, and give
-   tackywire the reply types.
+   tacky::wire the reply types.
 4. Test with `mock_conn` in `tests/client/test_<name>.tcl`: the happy path, a
    spoofed sender, and errors.
 5. Run `make test` and `make check-api` in the container.
@@ -291,7 +291,13 @@ are tests/client/ and tests/integration/. lib/xmpp/pkgIndex.tcl registers
 level below lib/. lib/http/client.tcl (`tacky::http`, `::tacky::http::*`,
 handles httpN) is lib/https/request.tcl (`tacky::https::request`,
 `::tacky::https::request::*`, handles httpsN), its suite
-tests/client/test_https_request.tcl.
+tests/client/test_https_request.tcl. The package `tackywire`
+(lib/wire/tackywire.tcl) is `tacky::wire` (lib/wire/wire.tcl); `tackymedia`
+and `tackymedia::native`, `::host` and `::remote` are `tacky::media` and
+`tacky::media::native`, `::host` and `::remote` (the files keep their
+names); lib/storage/tackystorage.tcl and lib/keyring/tackykeyring.tcl are
+storage.tcl and keyring.tcl (the packages `tacky::storage` and
+`tacky::keyring` as before).
 
 **Releases.** Tags `v1.0.0-alpha1` to `alpha5`; alpha5 (2026-10-07) is
 pushed. The API is frozen except where the user accepts a break (it is

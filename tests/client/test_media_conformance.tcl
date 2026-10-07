@@ -6,10 +6,10 @@
 # there is no taco here to have opened one.
 package require tcltest
 namespace import ::tcltest::*
-package require tackymedia
-package require tackymedia::native
-package require tackymedia::host
-package require tackymedia::remote
+package require tacky::media
+package require tacky::media::native
+package require tacky::media::host
+package require tacky::media::remote
 package require tacky::mockmedia
 package require tacky::mockrtc
 package require tacky::mediaconformance

@@ -4,8 +4,8 @@
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
-package require tackymedia
-package require tackymedia::remote
+package require tacky::media
+package require tacky::media::remote
 
 # What the backend tells the page lands in ::rb_page, events for a pc in
 # ::rb_events.

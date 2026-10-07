@@ -1,4 +1,4 @@
-# ::tacky::wire::dispatch (tackywire.tcl), the one entry every JSON host
+# ::tacky::wire::dispatch (wire.tcl), the one entry every JSON host
 # (tacky_send in libtacky.a, the browser worker's queue) hands a frame to:
 # what a frame may reach, and what the reply frame looks like. taco itself is
 # a recording stub here -- what is under test is what dispatch lets through
@@ -6,7 +6,7 @@
 package require tcltest
 namespace import ::tcltest::*
 package require json
-package require tackywire
+package require tacky::wire
 
 proc dwSink {msg} { lappend ::dwFrames $msg }
 

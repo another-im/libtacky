@@ -1,14 +1,14 @@
 # The transfer object (lib/xmpp/client/modules/transfer.tcl, TRANSFER.md): the
 # request/cancel API over its three backends. The host backend against the
 # captured emit stream and the two notifies, the same frames through
-# tackywire's JSON front, `none`, and the builtin backend (Tacky's own
+# tacky::wire's JSON front, `none`, and the builtin backend (Tacky's own
 # client, TRANSFER.md §8) with the `http request` verb over it -- against an
 # in-process HTTP server.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 package require json
-package require tackywire
+package require tacky::wire
 
 
 proc until {script {ms 4000}} {

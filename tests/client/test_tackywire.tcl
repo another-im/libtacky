@@ -1,4 +1,4 @@
-# tackywire's argv handling and boot: the directory role's secrets (the
+# tacky::wire's argv handling and boot: the directory role's secrets (the
 # component password, the broker token) come in through a file or the
 # environment and never have to be on the command line, where every user of
 # the host reads them (::tacky::wire::fill_secrets); ::tacky::wire::boot is
@@ -6,7 +6,7 @@
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::xmpp::client
-package require tackywire
+package require tacky::wire
 
 set secretFile [makeFile "hunter2\n" tackyd-secret.txt]
 set tokenFile [makeFile "tok-123" tackyd-token.txt]
@@ -64,7 +64,7 @@ test tackyd-1.8 {::tacky::wire::split_argv still hands the file options to the t
 
 proc wireBgLog {record} { lappend ::wireBgLog $record }
 
-test tackyd-2.1 {loading tackywire installs the bgerror that logs: a real background error reaches jlog} -setup {
+test tackyd-2.1 {loading tacky::wire installs the bgerror that logs: a real background error reaches jlog} -setup {
     set ::wireBgLog {}
     set saved [jlog cget -logproc]
     jlog configure -logproc wireBgLog

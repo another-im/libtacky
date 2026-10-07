@@ -3,16 +3,17 @@
 What a frame ["module","method",{args},token?] reaches is decided in three
 places, and this module reads all three the way they route:
 
-  lib/wire/tackywire.tcl           `::tacky::wire::dispatch`: every frame becomes
+  lib/wire/wire.tcl                `::tacky::wire::dispatch`: every frame becomes
                                    `taco_call ::taco <module> <method> -k v ...`
-  lib/xmpp/client/client.tcl                taco_type: a `component X -public X` is a
+  lib/xmpp/client/client.tcl       taco_type: a `component X -public X` is a
                                    process-wide module (account, storage, ...);
                                    `method conn` fans five verbs out over the
                                    accounts and routes the rest; every
                                    other module goes through `delegate method
                                    *` to `_routeToClient`, i.e. to
                                    `[taco client -acc] <module> <method>`
-  lib/xmpp/client/modules/client.tcl      taco_client: its `mods` list (each a
+  lib/xmpp/client/modules/client.tcl
+                                   taco_client: its `mods` list (each a
                                    taco_<mod> component) plus conn, iq and bus
 
 A method is reachable over the wire when its name starts with a lower-case
@@ -340,8 +341,8 @@ class TclTree:
 
 
 def reply_table(tacky_dir):
-    """tackywire's -types and -schemas tables, parsed as Tcl lists."""
-    path = os.path.join(tacky_dir, 'lib', 'wire', 'tackywire.tcl')
+    """tacky::wire's -types and -schemas tables, parsed as Tcl lists."""
+    path = os.path.join(tacky_dir, 'lib', 'wire', 'wire.tcl')
     src = open(path, encoding='utf-8').read()
     out = {}
     for opt in ('-types', '-schemas', '-argschemas'):

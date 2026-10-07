@@ -5,8 +5,8 @@
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
-package require tackymedia
-package require tackymedia::host
+package require tacky::media
+package require tacky::media::host
 
 # Commands for the app land in ::host_cmds, events for a pc in ::host_events.
 proc host_sink {args} { lappend ::host_cmds $args }

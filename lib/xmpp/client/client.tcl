@@ -55,7 +55,7 @@ proc stanza_error {stanza} {
         text [xsearch $stanza error text -get body]]
 }
 
-# `PRAGMA key` is issued by tackystorage.tcl (tacky::storage over the sqlite3
+# `PRAGMA key` is issued by lib/storage/storage.tcl (tacky::storage over the sqlite3
 # package, LOCALSTORE.md §5) as the connection's first statement, before
 # anything else touches the file -- which is the only order that works against
 # an encrypted database. The key reaches it as `-rawkey` (a DEK, bound as a raw

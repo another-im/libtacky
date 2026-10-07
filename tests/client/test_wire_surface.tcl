@@ -10,12 +10,12 @@ package require tcltest
 namespace import ::tcltest::*
 package require json
 package require tacky::xmpp::client
-package require tackywire
+package require tacky::wire
 
 # ---------------------------------------------------------------------------
 # The environment. Not tacky_env: that installs libtacky's `tacky` front end,
 # and what is under test here is the JSON dispatcher a host's transport
-# drives, which needs tackywire's `tacky` instead.
+# drives, which needs tacky::wire's `tacky` instead.
 # ---------------------------------------------------------------------------
 
 set ::isAcc  alice@example.com

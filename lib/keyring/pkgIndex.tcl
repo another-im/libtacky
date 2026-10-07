@@ -3,4 +3,4 @@
 # whose own index names it; inside libtacky.a and the browser worker the host
 # calls Tackykeyring_Init, which provides it.
 set dir [file dirname [info script]]
-package ifneeded tacky::keyring 0.1 [list source [file join $dir tackykeyring.tcl]]
+package ifneeded tacky::keyring 0.1 [list source [file join $dir keyring.tcl]]

@@ -4,7 +4,7 @@
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
-package require tackymedia
+package require tacky::media
 
 set ::wd_expected [file join [file dirname [info nameofexecutable]] \
     libtackymedia_webrtc[info sharedlibextension]]

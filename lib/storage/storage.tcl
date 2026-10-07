@@ -1,4 +1,5 @@
-# tackystorage - Tacky's local store: `taco_store` over the sqlite3 Tcl package.
+# storage.tcl - Tacky's local store: `taco_store` over the sqlite3 Tcl package
+# (the file tackystorage.tcl until 2026-10-07).
 #
 # One SQLite (SQLCipher) file per store, opened, keyed and checked here; the
 # modules hold a `taco_store` and call typed methods, or run their own SQL
@@ -11,7 +12,7 @@
 # Layering:
 #
 #   sqlite3        the Tcl package over the SQLCipher amalgamation (ext/sqlite3)
-#   tackystorage        this file: the schema, one method per read, one arm per
+#   tacky::storage this file: the schema, one method per read, one arm per
 #                  op; no JSON, no base64
 #   taco modules   business logic, no storage vocabulary
 #

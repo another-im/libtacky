@@ -1,4 +1,5 @@
-# tackykeyring.tcl - the typed Tcl layer over the `tackykeyring` extension
+# keyring.tcl (tackykeyring.tcl until 2026-10-07) - the typed Tcl layer over
+# the `tackykeyring` extension
 # (ext/tackykeyring/tackykeyring.c; docs/LOCALSTORE.md §3): the <store>.keys
 # file, Argon2id, XChaCha20-Poly1305 and random bytes, as procedures with
 # dicts in and out and byte arrays for bytes. The extension has one command,

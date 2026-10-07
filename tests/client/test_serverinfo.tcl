@@ -6,7 +6,7 @@
 package require tcltest
 namespace import ::tcltest::*
 package require json
-package require tackywire
+package require tacky::wire
 package require tacky::testhelpers
 
 set ACC me@example.test

@@ -1,4 +1,4 @@
-package provide tackywire 0.1
+package provide tacky::wire 0.1
 package require json
 package require json::write
 package require snit
@@ -602,7 +602,7 @@ proc fill_secrets {tacoArgs} {
             set i [lsearch -exact -start [expr {$i + 1}] $rest $role]
         }
         if {$i < 0} {
-            ::jlog warn "tackywire: $envName / $fileOpt given but no $role role: ignored"
+            ::jlog warn "tacky::wire: $envName / $fileOpt given but no $role role: ignored"
             continue
         }
         set cfg [lindex $rest [expr {$i + 1}]]

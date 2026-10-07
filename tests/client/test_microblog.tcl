@@ -8,7 +8,7 @@ package require tcltest
 namespace import ::tcltest::*
 package require json
 package require tacky::testhelpers
-package require tackywire
+package require tacky::wire
 
 set acc user@example.com
 set mbSchemaFile [file join [file dirname [file dirname \
@@ -122,7 +122,7 @@ test microblog-the-schemas-events-are-reserved \
     } -result {{Comment true} {Post true} {Retracted true}}
 
 test microblog-list-replies-and-post-events-are-typed-on-the-wire \
-    {posts and comments answer list<MicroblogPost> and <Post>/<Comment> carry one, so tackywire types them rather than sending a Tcl dict as text} \
+    {posts and comments answer list<MicroblogPost> and <Post>/<Comment> carry one, so tacky::wire types them rather than sending a Tcl dict as text} \
     -body {
         lmap key {microblog/posts microblog/comments microblog/<Post> microblog/<Comment>} {
             ::tacky::wire::jsonify has_schema $key
