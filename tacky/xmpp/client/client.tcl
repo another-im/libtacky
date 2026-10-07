@@ -357,7 +357,7 @@ snit::type tacky_type {
     option -client-uri -readonly yes -default ""
     # Who moves the bytes of an HTTP transfer (TRANSFER.md §1, §8, §9):
     # `builtin`, the default since 2026-09-27, Tacky itself
-    # (tacky::core::net::http::*, tacky/core/net in Tcl, dialing over
+    # (tacky::http::*, the Tcl library tacky/http, dialing over
     # tacky::core::net::socket::connect and, for https, wrapping the
     # channel in tacky::core::net::tls: the rustls and the trust of the
     # XMPP connection); `host`,

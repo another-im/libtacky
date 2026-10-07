@@ -242,9 +242,7 @@ COMPONENTS = [
         'Tcl': "`tacky/core`: `tacky::core::wire`, the wire, a host's calls dispatched through the schema's "
                'allow-list, replies, events; `tacky::core::storage`, the store, `taco_store` over the '
                '`sqlite3` package, keyed with the key the keyring wraps; `tacky::core::keyring`, the typed '
-               "layer over the vault: the `.keys` file, its slots and autolock, with dicts in and out; "
-               '`tacky::core::net` (net/), the protocols over the core\'s sockets; so far `https` (get, '
-               'post and put), HTTP/1.1 over a tls-wrapped channel',
+               "layer over the vault: the `.keys` file, its slots and autolock, with dicts in and out",
         'C': '`ext/core`: `tacky::core`, the binding of tacky-core: the stream, the TLS channel, the XML '
              'fragments crossing as node dicts, `json` over serde_json, and the keyring\'s native calls '
              'and the profile lock; `ext/common.h`, shared by the bindings; `tacky-crypto/sqlcipher`: the '
@@ -261,6 +259,12 @@ COMPONENTS = [
         'C': '`ext/crypto`: the `tacky::crypto` binding: the push envelope, boxes, AEAD, hashcash, '
              'digests, HMAC, PBKDF2',
     }, ('tacky-crypto/', 'ext/crypto/')),
+    ('http', {
+        'Tcl': '`tacky/http`: `tacky::http`, HTTP/1.1 for uploads and downloads over '
+               '`tacky::core::net`\'s socket and a pluggable TLS wrap (rustls by default): handles, '
+               'transfers side by side on the event loop, redirects, the loopback rule for plain '
+               'http, the one-call verbs',
+    }, ('tacky/http/',)),
     ('media', {
         'Tcl': '`tacky/media`: the `tacky::media` contract calls run on, and its backends: the native '
                'adapter over `ext/media` (`webrtc` or `datachannel`, one per build), `host` and `remote`',
@@ -297,14 +301,16 @@ REST = ('everything else', 'C, Tcl, Python, sh, make, CMake',
 # first match wins. (regex, component or None, language or None): None
 # keeps the file's own component (by prefix) or language. tests/client/
 # and tests/tcl/ are the client's suites, peers and helpers unless a suite's
-# name says it is about another component; tests/integration/ drives the
+# name says it is about another component; tests/http/ and the conformance
+# suite tests/client/test_https.tcl are tacky/http's; tests/integration/ drives the
 # client against a real server; an extension's Tcl suites test its C.
 TEST_RULES = [
     (r'^tests/client/test_wire', 'core', None),
     (r'^tests/(client|tcl)/test_storage_package', 'core', None),
     (r'^tests/client/test_keyring_layer', 'core', None),
     (r'^tests/tcl/test_profile_lock\.tcl$', 'core', 'C'),
-    (r'^tests/client/test_https', 'core', None),
+    (r'^tests/client/test_https', 'http', None),
+    (r'^tests/http/', 'http', None),
     (r'^tests/client/(test_media_|media_conformance|mock_media|mock_rtc)', 'media', None),
     (r'^tests/c/fault_shim\.c$', 'core', 'C'),
     (r'^tests/(client|integration|tcl)/', 'xmpp', None),
@@ -513,7 +519,8 @@ RUST_CASE = re.compile(r'^\s*#\[(tokio::)?test\]', re.M)
 C_CASE = re.compile(r'^int\s+main\s*\(', re.M)
 
 FAMILIES = [
-    ('Tacky unit suites (tests/client, tests/tcl)', re.compile(r'^tests/(client|tcl)/test_[^/]+\.tcl$'), TCL_CASE),
+    ('Tacky unit suites (tests/client, tests/http, tests/tcl)',
+     re.compile(r'^tests/(client|http|tcl)/test_[^/]+\.tcl$'), TCL_CASE),
     ('Tacky integration suites (tests/integration, need a server)',
      re.compile(r'^tests/integration/test_[^/]+\.tcl$'), TCL_CASE),
     ('Rust: tacky-core', re.compile(r'^tacky-core/.*\.rs$'), RUST_CASE),

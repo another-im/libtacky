@@ -23,8 +23,9 @@ Version 1.0.0, alpha: the wire API is frozen but may still change before
   without the client's apps: `tacky::xmpp::session` and
   `tacky::xmpp::client`; `tacky::xmpp::component` for an XEP-0114 external
   component, which is how a gateway or a service bot is written;
-  `tacky::core` for the stream, the socket dial, TLS, XML, JSON and HTTP
-  (`tacky::core::net`, HTTPS). `dist/tackyd` runs such a program on a machine with no Tcl,
+  `tacky::core` for the stream, XML, JSON and `tacky::core::net` (the
+  socket dial and TLS); `tacky::http` for HTTP uploads and downloads over
+  them. `dist/tackyd` runs such a program on a machine with no Tcl,
   either a script or the `main.tcl` of a zip appended to a copy of it. The
   handbook's Tcl reference lists every public command.
 - **The native parts** as crates with C ABIs: `tacky-core` (the stream
@@ -48,8 +49,8 @@ Version 1.0.0, alpha: the wire API is frozen but may still change before
    ├── tacky/core/storage   one SQLCipher store per account (ext/sqlite3)
    ├── tacky::core::keyring tacky-keyring (Rust): the key vault
    ├── tacky::omemo         tacky-omemo (Rust): the OMEMO ratchet
-   ├── tacky/core/net        HTTP/1.1: socket::connect, a tls-wrapped
-   │                        channel for https, http.tcl speaking it
+   ├── tacky/http           HTTP/1.1 in Tcl over tacky::core::net: its
+   │                        socket, its TLS (pluggable) for https
    └── tacky::media         calls: webrtc | datachannel | host | remote
 
  tacky/xmpp/component      an XEP-0114 component over the same session,
@@ -74,10 +75,13 @@ allow-list, the handbook and the hosts' bindings are generated from it.
 data key sealed in the keyring with Argon2id. A stanza is acknowledged to
 the server only after it is stored.
 
-**HTTP.** Every HTTP exchange is the library's own, over the connection's
-TLS roots and the user's pins: plain http goes only to this machine, and
-https never downgrades. Apps reach it through the `http` module, Tcl
-programs through `tacky::core::net::http::get`, `post` and `put`.
+**HTTP.** Every HTTP exchange is the library's own: `tacky/http`, a Tcl
+library speaking HTTP/1.1 over `tacky::core::net` (its socket, and its TLS
+with the connection's roots and the user's pins, pluggable). Plain http
+goes only to this machine, https never downgrades, and any number of
+uploads and downloads run side by side without stalling the event loop.
+Apps reach it through the `http` module, Tcl programs through
+`tacky::http::get`, `post` and `put`.
 
 **Media.** Calls are Jingle in Tcl; the media engine is one of tacky-media's
 two implementations of one C API, libwebrtc (`webrtc`, the default) or

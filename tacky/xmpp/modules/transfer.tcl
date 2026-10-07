@@ -6,14 +6,15 @@
 # answers it through one of three backends, the backend's `-transfer` option:
 #
 #   builtin  the default (TRANSFER.md §8, 2026-09-27). Tacky moves the bytes
-#            itself: a Tcl HTTP engine, reached as tacky::core::net::http::*
-#            (tacky/core/net), dialing over tacky::core::net::socket::connect
-#            (the stream core's resolve and connect, since 2026-10-07) and,
-#            for https, wrapping the channel in tacky::core::net::tls --
-#            the same rustls, the same platform roots and the same user
-#            anchor as the XMPP connection -- one client handle, each
-#            transfer an event-driven state machine on the interpreter's
-#            own loop. No host stack, no child, no OpenSSL anywhere.
+#            itself: the Tcl HTTP library tacky::http (tacky/http),
+#            dialing over tacky::core::net::socket::connect (the stream
+#            core's resolve and connect) and, for https, wrapping the
+#            channel in tacky::core::net::tls -- the same rustls, the same
+#            platform roots and the same user anchor as the XMPP
+#            connection -- one client handle, its transfers running side
+#            by side, each an event-driven state machine on the
+#            interpreter's own loop. No host stack, no child, no OpenSSL
+#            anywhere.
 #   host     The transfer is handed to the host program as the
 #            event `file <Transfer>` and the host moves the bytes with its own
 #            HTTP stack and trust store (QNetworkAccessManager, the GTK
@@ -79,13 +80,13 @@
 #   file transfer_done    id status error ?url?    (status 0 when none; url the
 #                                                  one that answered, if known)
 
-# The builtin backend's client is tacky::core::net::http::* (package
-# tacky::core::net, tacky/core/net), Tcl dialing over
-# tacky::core::net::socket::connect (the stream core's resolve, happy
-# eyeballs and deadline); for https it wraps the channel in
+# The builtin backend's client is tacky::http::* (tacky/http, Tcl; the
+# engine tacky::core::net::http in tacky/core/net until 2026-10-08),
+# dialing over tacky::core::net::socket::connect (the stream core's
+# resolve, happy eyeballs and deadline); for https it wraps the channel in
 # tacky::core::net::tls (the TLS channel over tacky-core's rustls, the
 # XMPP connection's roots and anchors), loaded at the first dial only.
-package require tacky::core::net
+package require tacky::http
 
 # Where this file is, for finding a checkout's dist/ (snit compiles the type
 # body in an interpreter of its own, where [info script] is empty).
@@ -104,7 +105,7 @@ snit::type tacky_transfer {
 
     variable Transfers -array {}
     variable Seq 0
-    # The builtin backend's client (tacky::core::net::http::open), made on the first
+    # The builtin backend's client (tacky::http::open), made on the first
     # request: a backend that transfers nothing opens nothing.
     variable Http ""
 
@@ -117,14 +118,14 @@ snit::type tacky_transfer {
 
     destructor {
         foreach tok [array names Transfers] { catch {$self forget $tok} }
-        if {$Http ne ""} { catch {tacky::core::net::http::close $Http} }
+        if {$Http ne ""} { catch {tacky::http::close $Http} }
     }
 
     method backend {} { return $options(-backend) }
 
     method HttpClient {} {
         if {$Http eq ""} {
-            set Http [tacky::core::net::http::open -command [mymethod OnHttpEvents]]
+            set Http [tacky::http::open -command [mymethod OnHttpEvents]]
         }
         return $Http
     }
@@ -195,7 +196,7 @@ snit::type tacky_transfer {
                 if {$o(-redirect-allowed) ne ""} {
                     dict set spec redirect_allowed $o(-redirect-allowed)
                 }
-                if {[catch {tacky::core::net::http::start [$self HttpClient] $spec} err]} {
+                if {[catch {tacky::http::start [$self HttpClient] $spec} err]} {
                     after 0 [mymethod done -id $tok -status 0 -error $err]
                 }
             }
@@ -221,7 +222,7 @@ snit::type tacky_transfer {
 
     method Withdraw {tok} {
         switch -- $options(-backend) {
-            builtin { if {$Http ne ""} { catch {tacky::core::net::http::cancel $Http $tok} } }
+            builtin { if {$Http ne ""} { catch {tacky::http::cancel $Http $tok} } }
             host    { catch {$options(-owner) emit file <TransferCancel> -id $tok} }
         }
     }

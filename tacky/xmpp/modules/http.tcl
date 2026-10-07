@@ -38,7 +38,7 @@
 #
 # - https, or http to this machine (127.0.0.0/8, ::1, localhost) only:
 #   nothing a host asks for goes out in the clear, and redirects never go
-#   down from https (tacky/core/net/http.tcl).
+#   down from https (tacky/http, url.tcl and redirect.tcl).
 # - `-acc` makes the exchange that account's: its certificate answers
 #   apply, and a certificate its TLS refuses is `account
 #   <CertificateUntrusted>` (source https). Without it the installation's
@@ -227,7 +227,7 @@ snit::type tacky_http {
     }
 
     # A Content-Type among the headers (a slot's list, a page's object) is
-    # the body's type: tacky/core/net/http.tcl writes that header itself and refuses it
+    # the body's type: tacky::http (tacky/http) writes that header itself and refuses it
     # as a caller's, so it moves to -type, which it fills when empty.
     method TypeFromHeaders {var} {
         upvar 1 $var o
