@@ -241,8 +241,17 @@ snit::type tacky_file {
         [$client cget -owner] transfer {*}$args
     }
 
+    # A caller's id (an upload's row) that is still live is refused: taking
+    # it over would hand the first transfer's stall timer and completions to
+    # the second, so the wrong file got the url or the failure (the audit of
+    # 2026-10-08, S6). The first one finishes and reports as it would have.
     method NewTransfer {direction url {id ""} {maxbytes 0}} {
-        if {$id eq ""} { set id [incr Counter] }
+        if {$id eq ""} {
+            set id [incr Counter]
+        } elseif {[info exists Transfers($id)]} {
+            return -code error -errorcode {TACKY FILE BUSY} \
+                "transfer $id is already in progress"
+        }
         set Transfers($id) [dict create \
             direction $direction state active loaded 0 total 0 \
             url $url localpath "" encrypted 0 error "" \
@@ -359,11 +368,23 @@ snit::type tacky_file {
         } else {
             set res ""
         }
-        foreach c [dict get $t cmds] { {*}$c $res }
-        if {[dict get $t direction] eq "download"} {
-            catch {unset DownloadByUrl([dict get $t url])}
+        # The entry goes before the callbacks run: one of them may start the
+        # next transfer under this id (an album's next file, message.tcl
+        # AlbumNext) or download this url again, and that one must neither
+        # be deleted here nor join this finished one (the audit of
+        # 2026-10-08, S5). A callback's error is logged, and the others still
+        # run.
+        if {[dict get $t direction] eq "download"
+                && [info exists DownloadByUrl([dict get $t url])]
+                && $DownloadByUrl([dict get $t url]) eq $id} {
+            unset DownloadByUrl([dict get $t url])
         }
         unset Transfers($id)
+        foreach c [dict get $t cmds] {
+            if {[catch {{*}$c $res} err]} {
+                jlog error "file transfer $id: a completion callback failed: $err"
+            }
+        }
     }
 
     method cancel {args} {
@@ -651,10 +672,16 @@ snit::type tacky_file {
         set cmd $opts(-command)
         set srcKey [$self SourceKey $opts(-url) $opts(-path)]
 
-        # Join an in-flight download of the same source.
+        # Join an in-flight download of the same source. The user's own
+        # download that joins an automatic one lifts the autofetch gates from
+        # it (LiftAutofetch): what the user asked for is never gated.
         if {[info exists DownloadByUrl($srcKey)]} {
+            set live $DownloadByUrl($srcKey)
             if {$cmd ne ""} {
-                dict lappend Transfers($DownloadByUrl($srcKey)) cmds $cmd
+                dict lappend Transfers($live) cmds $cmd
+            }
+            if {!$opts(-auto) && [dict get $Transfers($live) auto]} {
+                $self LiftAutofetch $live
             }
             return
         }
@@ -741,25 +768,50 @@ snit::type tacky_file {
         # cancel. The size cap goes along as -max-bytes so a backend stops
         # reading at it; ProgressCb judges the Content-Length first.
         dict set Transfers($id) tmpfile $full.part
+        dict set Transfers($id) fetchurl $fetchUrl
         $self EmitUpdate $id
-        # An automatic fetch may be redirected only within the gate above:
-        # each hop is judged before it is dialed (the builtin backend), so no
-        # connection is made to a host the gate refuses. The user's own
-        # download follows any redirect.
+        $self StartFetch $id $full
+    }
+
+    # The GET of a fresh download, with the gates its transfer carries: the
+    # size cap (maxbytes) and, for an automatic fetch, the redirect rule.
+    # An automatic fetch may be redirected only within the autofetch gate:
+    # each hop is judged before it is dialed (the builtin backend), so no
+    # connection is made to a host the gate refuses. The user's own download
+    # follows any redirect.
+    method StartFetch {id full} {
+        set t $Transfers($id)
         set rule {}
-        if {$opts(-auto)} {
+        if {[dict get $t auto]} {
             set rule [list -redirect-allowed [mymethod AutofetchHostAllowed]]
         }
         if {[catch {
             $self Watch $id
-            set tok [$self Transfer request -method GET -url $fetchUrl \
-                -file $full.part -timeout $BACKSTOP_MS -max-bytes $max \
+            set tok [$self Transfer request -method GET -url [dict get $t fetchurl] \
+                -file $full.part -timeout $BACKSTOP_MS -max-bytes [dict get $t maxbytes] \
                 -progress [mymethod ProgressCb $id] {*}$rule \
                 -command [mymethod OnDownloaded $id $full]]
             dict set Transfers($id) httptoken $tok
         } err]} {
             $self Terminal $id failed "download: $err"
         }
+    }
+
+    # The user asked for a file an automatic fetch is already getting: the
+    # fetch becomes the user's, with no size cap and no foreign-host rule
+    # (the audit of 2026-10-08, N13). The backend was given those gates with
+    # the request, so the request is withdrawn silently and made again under
+    # the same transfer id; the host sees one transfer start over.
+    method LiftAutofetch {id} {
+        dict set Transfers($id) auto 0
+        dict set Transfers($id) maxbytes 0
+        set tok [dict get $Transfers($id) httptoken]
+        if {$tok eq "" || ![dict exists $Transfers($id) fetchurl]} return
+        dict set Transfers($id) httptoken ""
+        catch {$self Transfer forget $tok}
+        dict set Transfers($id) loaded 0
+        dict set Transfers($id) lastfrac -1
+        $self StartFetch $id [file rootname [dict get $Transfers($id) tmpfile]]
     }
 
     # A completed exchange arrives as status ok with the HTTP code, whatever
@@ -1661,11 +1713,17 @@ snit::type tacky_file {
             $self Terminal $id failed [expr {$why ne "" ? $why : "server returned no slot"}]
             return
         }
+        # The upload's same-origin redirect rule (ROBOTS.md, as http.tcl's
+        # host-made uploads have it): the PUT carries the file, and a slot
+        # service redirecting it to another origin would hand a plain share
+        # to a host the user never chose (the audit of 2026-10-08, S7).
+        dict set Transfers($id) puturl $putUrl
         if {[catch {
             $self Watch $id
             set tok [$self Transfer request -method PUT -url $putUrl -file $path \
                 -type $mime -headers $headers -timeout $BACKSTOP_MS \
                 -progress [mymethod ProgressCb $id] \
+                -redirect-allowed [list tacky_http_same_origin $putUrl] \
                 -command [mymethod OnPutDone $id $getUrl]]
             dict set Transfers($id) httptoken $tok
         } err]} {
@@ -1677,6 +1735,14 @@ snit::type tacky_file {
         set st [dict get $result status]
         set nc [dict get $result code]
         if {![info exists Transfers($id)]} return
+        # The host backend cannot be told the redirect rule; the URL that
+        # answered is its backstop: a PUT that ended on another origin did
+        # not fill the slot it was given.
+        set answered [dict getdef $result url ""]
+        if {$answered ne "" && ![tacky_http_same_origin $answered [dict getdef $Transfers($id) puturl $answered]]} {
+            $self Terminal $id failed "PUT redirected to another origin"
+            return
+        }
         if {$st eq "ok" && $nc >= 200 && $nc < 300} {
             set key [dict get $Transfers($id) mediakey]
             if {$key ne ""} {
