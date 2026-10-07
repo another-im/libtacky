@@ -268,8 +268,14 @@ check "hmac sha3-256, NIST's keylen<blocklen example" \
 check "hmac under an empty key and over nothing is defined (RFC 2104)" {[string length [tclcrypto::hmac sha-256 "" ""]] == 32}
 set rc [catch {tclcrypto::hmac md5 k d} msg]
 check "hmac with an unknown hash function is an ARG error" {$rc == 1 && [lindex $::errorCode 3] eq "ARG"}
-set rc [catch {tclcrypto::digest sha-1 abc} msg]
-check "sha-1 is hmac's and pbkdf2's, not digest's (no XEP-0300 file hash)" {$rc == 1 && [lindex $::errorCode 3] eq "ARG"}
+# SHA-1 for SCRAM-SHA-1's StoredKey and the XEP-0114 handshake: FIPS 180's
+# "abc" and the empty message.
+check "digest sha-1 of abc is the FIPS vector (SCRAM-SHA-1, XEP-0114)" \
+    {[binary encode hex [tclcrypto::digest sha-1 abc]] eq "a9993e364706816aba3e25717850c26c9cd0d89d"}
+check "digest sha-1 of nothing is the empty-message digest" \
+    {[binary encode hex [tclcrypto::digest sha-1 ""]] eq "da39a3ee5e6b4b0d3255bfef95601890afd80709"}
+set rc [catch {tclcrypto::digest SHA-1 abc} msg]
+check "hash names are XEP-0300's, case and all: SHA-1 is an ARG error" {$rc == 1 && [lindex $::errorCode 3] eq "ARG"}
 set rc [catch {tclcrypto::hmac sha-256 \u0100 d} msg]
 check "hmac takes bytes: a character above \\xff in the key is an error" {$rc == 1}
 set rc [catch {tclcrypto::hmac sha-256 k} msg]

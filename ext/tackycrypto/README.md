@@ -45,11 +45,12 @@ if {[tclcrypto::equal $t $expected]} { ... }            ;# constant time
   `<PREFIX><counter>` ends with SUFFIX; out of tries is the error `NOTFOUND`,
   so a caller can go on from START+MAX between event-loop turns.
 - `digest ALGO BYTES` -- the digest of BYTES under a XEP-0300 hash function
-  named as XEP-0300 names it: `sha-256`, `sha-512`, `sha3-256`, `sha3-512`.
-  Any other name, `sha-1` included, is an `ARG` error.
+  named as XEP-0300 names it: `sha-256`, `sha-512`, `sha3-256`, `sha3-512`,
+  and `sha-1`, which SCRAM-SHA-1's StoredKey and the XEP-0114 component
+  handshake need (no file hash is checked with it). Any other name is an
+  `ARG` error.
 - `hmac ALGO KEY BYTES` -- HMAC (RFC 2104) of BYTES under KEY, a byte string
-  of any length (the empty one too), ALGO one of `digest`'s names or `sha-1`
-  (SCRAM-SHA-1's). The result is the hash's size: 20, 32 or 64 bytes. An
+  of any length (the empty one too), ALGO one of `digest`'s names. The result is the hash's size: 20, 32 or 64 bytes. An
   unknown ALGO is an `ARG` error.
 - `pbkdf2 ALGO PASSWORD SALT ROUNDS LENGTH` -- PBKDF2-HMAC (RFC 8018) of
   PASSWORD under SALT, ALGO as for `hmac`, ROUNDS iterations (1 to

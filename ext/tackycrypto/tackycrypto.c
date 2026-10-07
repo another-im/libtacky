@@ -412,7 +412,9 @@ HashcashSolveCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const obj
 
 /* A hash function by its IANA text name (the names XEP-0300 uses), as a
  * TACKY_CRYPTO_* number; 0 for a name this build does not know. SHA-1 only
- * where WITH_SHA1 says: it is SCRAM-SHA-1's, and no file hash's. */
+ * where WITH_SHA1 says: SCRAM-SHA-1's HMAC, PBKDF2 and StoredKey and the
+ * XEP-0114 handshake use it; every command takes it now, and the flag stays
+ * so that a command that must refuse it (a file hash) can say so. */
 static int
 hash_named(Tcl_Obj *obj, int withSha1)
 {
@@ -434,7 +436,7 @@ DigestCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     int hash;
     (void) cd;
     if (objc != 3) return atcl_wrong_args(interp, 1, objv, "algo bytes");
-    if ((hash = hash_named(objv[1], 0)) == 0) return fail(interp, TCLCRYPTO_E_ARG, "unknown hash function");
+    if ((hash = hash_named(objv[1], 1)) == 0) return fail(interp, TCLCRYPTO_E_ARG, "unknown hash function");
     if ((bytes = atcl_bytes(interp, objv[2], &len)) == NULL) return TCL_ERROR;
     if (tacky_crypto_digest(hash, bytes, (size_t) len, out, tacky_crypto_hash_len(hash)) != 0) {
         return fail(interp, TCLCRYPTO_E_CRYPTO, "digest failed");
