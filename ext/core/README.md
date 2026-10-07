@@ -13,6 +13,7 @@ the codes and names are unchanged.
 |---|---|---|
 | `tackycore.c` | `tacky::core::stream new/connect/open/send/close/binding/info/stats/destroy/now` | the stream core (`tacky_stream_*`), each handle an event source of its thread |
 | `tackyxml.c` | `tacky::core::xml::parse`, `tacky::core::xml::write` | the XML fragments (`tacky_xml_*`) |
+| `tackyjson.c` | `tacky::core::json::parse`, `tacky::core::json::string/object/array` | JSON read through the crate's serde_json (`tacky_json_*`), written by quoting |
 | `tackytls.c` | `tacky::core::tls::import/socket/handshake/status` | the sans-io TLS object (`tacky_tls_*`) |
 | `view.c` | -- | the element view to and from a node dict, the certificate report, link and counters as dicts, for the other three |
 
@@ -20,11 +21,11 @@ the codes and names are unchanged.
 `tackycore.so`, linked against the one `libtacky_core.so` beside
 tackykeyring.so (RUNPATH `$ORIGIN/../keyring`), and a `pkgIndex.tcl`
 that names `tacky::core`, loaded as `Tackycore`. In
-`libtacky.a` it is one static library, `libtackycore.a` of four objects,
+`libtacky.a` it is one static library, `libtackycore.a` of five objects,
 registered by `embed/tacky.c` directly (`embed/extensions.h`'s
 `TACKY_EXTENSIONS` list), so `package require` finds it already provided
 with no index at all. The browser build (`platforms/wasm.mk`) compiles
-`tackycore.c`, `tackyxml.c` and `view.c` with `-DTACKY_WITHOUT_TLS`, which
+`tackycore.c`, `tackyxml.c`, `tackyjson.c` and `view.c` with `-DTACKY_WITHOUT_TLS`, which
 means only "no `tacky::core::tls`": the browser's core has no sans-io TLS object
 (the page's WebSocket does the TLS), so `tackytls.c` is left out, while
 `tacky::core::stream` is there as everywhere, over the browser's stream core
@@ -33,13 +34,14 @@ element view both ways. Until 2026-10-07 the extension also carried the
 Rust session's frame commands, over the same delivery; the Tcl session
 (`tacky/xmpp/session/`) took their place.
 
-`make test-core` runs the three suites under `tests/`, each followed
+`make test-core` runs the four suites under `tests/`, each followed
 by its fault suite under `tests/c/fault_shim.c` (what no input makes
 the FFI say), then Tacky's `tests/tcl/test_session.tcl`. Each suite is a
 plain script that takes the extension's directory:
 
     tclsh9.0 tests/test_stream.tcl _build/ext/core ?<relay>?
     tclsh9.0 tests/test_xml.tcl    _build/ext/core
+    tclsh9.0 tests/test_json.tcl   _build/ext/core
     tclsh9.0 tests/test_tls.tcl    _build/ext/core <tls-test-server>
 
 ## tacky::core::stream: the stream
@@ -108,6 +110,28 @@ element view as `tacky::core::stream`'s do. A node is the `{tag ns attrs childre
 body tail}` dict of `tacky/xmpp`. Errors: `{TACKY tacky::core <code> <NAME>}`,
 ARG (1), PANIC (4), the numbers these calls had before 2026-10-07; a value
 that is no node is Tcl's own error.
+
+## tacky::core::json: JSON
+
+    tacky::core::json::parse TEXT              -> value
+    tacky::core::json::string S                -> "S", quoted
+    tacky::core::json::object ?KEY JSON ...?   -> {"KEY":JSON,...}
+    tacky::core::json::array ?JSON ...?        -> [JSON,...]
+
+`parse` reads exactly one JSON value with tacky-core's serde_json and
+builds the Tcl value from the crate's view (`tacky_json_node_t`): an object
+is a dict (a repeated key keeps its first place and its last value), an
+array a list, a string its text, a number its text (an integer as written,
+any other number the shortest text of the same double: `1.50` is `1.5`),
+`true`, `false` and `null` the words; a lone surrogate escape (what
+JavaScript's `JSON.stringify` writes for a string cut inside a pair) reads
+as U+FFFD. Past 128 levels, a number too large for a double or anything
+that is not JSON is ARG.
+The writers take values that are JSON already, so a number or a word is
+written as itself and a string goes through `string`, which escapes the
+quote, the backslash and the controls, and U+0000 and a lone surrogate as
+`\uXXXX`; nothing is indented. They replace tcllib's `json::json2dict` and
+`json::write`, which left the archive with them.
 
 ## tacky::core::tls: the TLS channel
 

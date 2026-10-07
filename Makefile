@@ -90,7 +90,7 @@ APP_EXCLUDE  := tests dist
 #
 # Transitive deps are not resolved automatically, so every tcllib module taco
 # requires has to be listed. See the `package require` scan in ROBOTS.md §9.
-TCLLIB_INCLUDE := snit base64 json control sha1 md5 uuid
+TCLLIB_INCLUDE := snit base64 control sha1 md5 uuid
 
 # The floor: LibreSSL, tacky-crypto, the Rust FFI and ratchet archives, the media
 # backend MEDIA_BACKEND names and the shared Tcl 9 extensions, with their
@@ -201,9 +201,10 @@ $(EXT_STATIC_DIR)/libtackycore.a: $(TACKYCORE_SRCS) $(EXT_SRC)/core/tackycore.h 
 	mkdir -p $(@D)
 	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackycore.o $(EXT_SRC)/core/tackycore.c
 	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackyxml.o $(EXT_SRC)/core/tackyxml.c
+	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackyjson.o $(EXT_SRC)/core/tackyjson.c
 	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/core/tackytls.c
 	$(CC) $(EXT_CFLAGS) -c -o $(@D)/view.o $(EXT_SRC)/core/view.c
-	rm -f $@ && $(AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackytls.o $(@D)/view.o
+	rm -f $@ && $(AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackyjson.o $(@D)/tackytls.o $(@D)/view.o
 
 # omemo: the ratchet's commands (tacky::omemo::ratchet), over the crate's own
 # archive, merged below beside the core's.
@@ -529,9 +530,10 @@ $(A_EXT_DIR)/libtackycore.a: $(TACKYCORE_SRCS)
 	mkdir -p $(@D)
 	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/tackycore.o $(EXT_SRC)/core/tackycore.c
 	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/tackyxml.o $(EXT_SRC)/core/tackyxml.c
+	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/tackyjson.o $(EXT_SRC)/core/tackyjson.c
 	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/core/tackytls.c
 	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/view.o $(EXT_SRC)/core/view.c
-	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackytls.o $(@D)/view.o
+	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackyjson.o $(@D)/tackytls.o $(@D)/view.o
 
 $(A_EXT_DIR)/libtackyomemo.a: $(EXT_SRC)/omemo/tackyomemo.c
 	mkdir -p $(@D)
@@ -669,9 +671,10 @@ $(I_EXT_DIR)/libtackycore.a: $(TACKYCORE_SRCS)
 	mkdir -p $(@D)
 	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/tackycore.o $(EXT_SRC)/core/tackycore.c
 	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/tackyxml.o $(EXT_SRC)/core/tackyxml.c
+	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/tackyjson.o $(EXT_SRC)/core/tackyjson.c
 	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/core/tackytls.c
 	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/view.o $(EXT_SRC)/core/view.c
-	rm -f $@ && $(I_AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackytls.o $(@D)/view.o
+	rm -f $@ && $(I_AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackyjson.o $(@D)/tackytls.o $(@D)/view.o
 
 $(I_EXT_DIR)/libtackyomemo.a: $(EXT_SRC)/omemo/tackyomemo.c
 	mkdir -p $(@D)
@@ -832,9 +835,10 @@ $(W_EXT_DIR)/libtackycore.a: $(TACKYCORE_SRCS)
 	mkdir -p $(@D)
 	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/tackycore.o $(EXT_SRC)/core/tackycore.c
 	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/tackyxml.o $(EXT_SRC)/core/tackyxml.c
+	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/tackyjson.o $(EXT_SRC)/core/tackyjson.c
 	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/core/tackytls.c
 	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/view.o $(EXT_SRC)/core/view.c
-	rm -f $@ && $(W_AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackytls.o $(@D)/view.o
+	rm -f $@ && $(W_AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackyjson.o $(@D)/tackytls.o $(@D)/view.o
 
 $(W_EXT_DIR)/libtackyomemo.a: $(EXT_SRC)/omemo/tackyomemo.c
 	mkdir -p $(@D)

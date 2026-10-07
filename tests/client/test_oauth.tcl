@@ -10,7 +10,6 @@ package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 package require tacky::mocksession
-package require json
 package require sha256
 
 # --- the authorization server -------------------------------------------------
@@ -254,7 +253,7 @@ tacky_test oauth-begin-discovers-registers-and-answers-the-url {oauth_begin dial
         array set cfg [mocksession::config $h]
         discover $h
         set q [qparse [lindex [split [dict get $::_begin url] ?] 1]]
-        set reg [::json::json2dict [lindex [seen /register] 0 1]]
+        set reg [::tacky::core::json::parse [lindex [seen /register] 0 1]]
         list $cfg(-domain) $cfg(-username) $cfg(-password) $cfg(-oauth-discover) \
             [expr {"close" in [mocksession::lastcalls]}] \
             [string match "http://127.0.0.1:*/authorize?x=1&*" [dict get $::_begin url]] \
@@ -274,7 +273,7 @@ tacky_test oauth-begin-registers-the-hosts-name-and-page {the client is register
     -body {
         set h [begin o@example.com]
         discover $h
-        set reg [::json::json2dict [lindex [seen /register] 0 1]]
+        set reg [::tacky::core::json::parse [lindex [seen /register] 0 1]]
         list [dict get $reg client_name] [dict get $reg client_uri]
     } -result {{Example (Qt)} https://example.org/app}
 

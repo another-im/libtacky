@@ -61,7 +61,7 @@
 # ServerKey} for the configured password (ForgetKeys drops it when the
 # password changes; the session's state goes with destroy).
 
-package require json
+package require tacky::core
 
 namespace eval ::tacky::xmpp::session::sasl {
     namespace path ::tacky::xmpp::session
@@ -772,10 +772,10 @@ proc ::tacky::xmpp::session::sasl::OAuthChallenge {S data} {
 }
 
 # The members of RFC 7628's error object as a dict, {} for anything that is
-# not a JSON object. tcllib's json reads it: what a server sends is JSON, and
-# reading it is the session's protocol work.
+# not a JSON object. tacky::core::json reads it: what a server sends is JSON,
+# and reading it is the session's protocol work.
 proc ::tacky::xmpp::session::sasl::JsonObject {text} {
-    if {[catch {::json::json2dict $text} d] || [catch {dict size $d}]
+    if {[catch {::tacky::core::json::parse $text} d] || [catch {dict size $d}]
             || [string index [string trim $text] 0] ne "\{"} {
         return [dict create]
     }

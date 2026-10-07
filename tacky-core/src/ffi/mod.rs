@@ -67,6 +67,10 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 ///
 /// cbindgen:ignore
 pub mod err;
+/// JSON text as a view (`tacky_json_*`), declared in tacky_stream.h.
+///
+/// cbindgen:ignore
+pub mod json;
 pub mod keyring;
 /// The stream ABI of tacky_stream.h (`tacky_stream_*`), declared there.
 ///

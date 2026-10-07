@@ -7,7 +7,6 @@
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
-package require json
 package require tacky::wire
 
 proc until {script {ms 5000}} {
@@ -465,14 +464,14 @@ test http-verbs-as-json-frames {upload's data and download's data cross as base6
             && [lsearch -glob $::jsonFrames {*"result",2,*}] >= 0
             && [lsearch -glob $::jsonFrames {*"error",3,*}] >= 0}]
         srv_stop $srv
-        set up [lindex [::json::json2dict [lsearch -inline -glob $::jsonFrames {*"result",1,*}]] 2]
+        set up [lindex [::tacky::core::json::parse [lsearch -inline -glob $::jsonFrames {*"result",1,*}]] 2]
         set dl [lsearch -inline -glob $::jsonFrames {*"result",2,*}]
-        set cancelled [lindex [::json::json2dict [lsearch -inline -glob $::jsonFrames {*"error",3,*}]] 2]
+        set cancelled [lindex [::tacky::core::json::parse [lsearch -inline -glob $::jsonFrames {*"error",3,*}]] 2]
         set prog [lsearch -inline -glob $::jsonFrames {*"Progress"*"j3"*}]
         set echo [lsearch -inline -index 1 $::_seen /echo]
         list $got [lindex $echo 0] [expr {[lindex $echo 2] eq $::BIN}] [dict get $up status] \
             [string match {*"status":200,*"size":256*} $dl] \
-            [expr {[binary decode base64 [dict get [lindex [::json::json2dict $dl] 2] data]] eq $::BIN}] \
+            [expr {[binary decode base64 [dict get [lindex [::tacky::core::json::parse $dl] 2] data]] eq $::BIN}] \
             $cancelled [regexp {"loaded":\d+,"total":100000000} $prog]
     } -result {1 POST 1 200 1 1 cancelled 1}
 

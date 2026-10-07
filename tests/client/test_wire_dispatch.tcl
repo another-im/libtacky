@@ -5,7 +5,6 @@
 # to it and what it answers on the token.
 package require tcltest
 namespace import ::tcltest::*
-package require json
 package require tacky::wire
 
 proc dwSink {msg} { lappend ::dwFrames $msg }
@@ -50,7 +49,7 @@ test dispatch-an-onerror-key-is-refused-on-the-token-and-never-runs \
     {*}$dw -body {
         ::tacky::wire::dispatch {["account","exists",{"acc":"a@b","onerror":"set ::dwRan 1"},4]}
         update
-        set f [::json::json2dict [lindex $::dwFrames 0]]
+        set f [::tacky::core::json::parse [lindex $::dwFrames 0]]
         list [lrange $f 0 1] [info exists ::dwRan] $::dwCalls \
             [string match {*argument "onerror" is not accepted*} [lindex $f 2]]
     } -result {{error 4} 0 {} 1}
@@ -67,7 +66,7 @@ test dispatch-an-internal-method-is-unknown-to-a-frame \
     {transfer request, whose -progress is a command prefix, is internal and a frame cannot name it} \
     {*}$dw -body {
         ::tacky::wire::dispatch {["transfer","request",{"url":"http://x/","method":"GET"},7]}
-        set f [::json::json2dict [lindex $::dwFrames 0]]
+        set f [::tacky::core::json::parse [lindex $::dwFrames 0]]
         list [lrange $f 0 2] $::dwCalls
     } -result {{error 7 {unknown method: transfer request}} {}}
 
@@ -91,7 +90,7 @@ test dispatch-a-request-missing-a-required-argument-is-refused-on-its-token \
     {account exists without acc gets an error reply naming the argument, and taco never sees it} \
     {*}$dw -body {
         ::tacky::wire::dispatch {["account","exists",{},5]}
-        list [::json::json2dict [lindex $::dwFrames 0]] $::dwCalls
+        list [::tacky::core::json::parse [lindex $::dwFrames 0]] $::dwCalls
     } -result {{error 5 {account exists: missing argument "acc"}} {}}
 
 test dispatch-a-notify-missing-a-required-argument-is-refused \
@@ -170,7 +169,7 @@ test dispatch-a-string-token-comes-back-quoted \
     {*}$dw -body {
         ::tacky::wire::dispatch {["account","user_agent_id",{"acc":"a@b"},"t1"]}
         ::tacky::wire::dispatch {["nope","nope",{},"t\"2"]}
-        list {*}$::dwFrames [lmap f $::dwFrames { lindex [::json::json2dict $f] 1 }]
+        list {*}$::dwFrames [lmap f $::dwFrames { lindex [::tacky::core::json::parse $f] 1 }]
     } -result {{["result","t1","ok"]} {["error","t\"2","unknown method: nope nope"]} {t1 t\"2}}
 
 test dispatch-a-number-token-stays-a-number \

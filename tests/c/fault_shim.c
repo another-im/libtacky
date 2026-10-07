@@ -82,6 +82,15 @@ tacky_xml_parse(const uint8_t *text, size_t len, tacky_xml_doc_t **out)
     return real(text, len, out);
 }
 
+int
+tacky_json_parse(const uint8_t *text, size_t len, tacky_json_doc_t **out)
+{
+    int code;
+    REAL(tacky_json_parse);
+    if (fault(__func__, &code)) { *out = NULL; return code; }
+    return real(text, len, out);
+}
+
 tacky_stream_t *
 tacky_stream_new(tacky_stream_wake_fn wake, void *ud)
 {

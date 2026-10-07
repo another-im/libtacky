@@ -629,7 +629,7 @@ $(EXT_DIR)/keyring/tackykeyring.so: $(EXT_SRC)/keyring/tackykeyring.c $(EXT_SRC)
 ##   tacky_xml_*, tacky_tls_*) is in the same shared Rust library as
 ##   keyring (RUNPATH $ORIGIN/../keyring), headers
 ##   tacky-core/include/tacky_stream.h and tacky_ffi.h.
-TACKYCORE_SRCS := $(addprefix $(EXT_SRC)/core/,tackycore.c tackyxml.c tackytls.c view.c)
+TACKYCORE_SRCS := $(addprefix $(EXT_SRC)/core/,tackycore.c tackyxml.c tackyjson.c tackytls.c view.c)
 core: $(EXT_DIR)/core/tackycore.so
 
 $(EXT_DIR)/core/tackycore.so: $(TACKYCORE_SRCS) $(EXT_SRC)/core/tackycore.h $(EXT_SRC)/core/view.h \
@@ -766,7 +766,7 @@ define tackykeyring-suite
 	$(FAULT_RUN) $(EXT_SRC)/keyring/tests/test_keyring_faults.tcl $(1)
 endef
 
-test-keyring: keyring sqlite3 omemo $(FAULT_SHIM)
+test-keyring: keyring core sqlite3 omemo $(FAULT_SHIM)
 	$(call tackykeyring-suite,$(abspath $(EXT_DIR)/keyring))
 	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_storage_package.tcl
 	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_boot.tcl
@@ -776,7 +776,8 @@ test-keyring: keyring sqlite3 omemo $(FAULT_SHIM)
 ## test-core: the binding of tacky-core and the sessions on it. Its
 ##   three suites, each followed by its fault suite under the fault shim
 ##   (the codes no input makes the FFI answer), all in ext/core/tests:
-##   the XML boundary both ways (test_xml.tcl); the TLS channel against
+##   the XML boundary both ways (test_xml.tcl); JSON read and written
+##   (test_json.tcl); the TLS channel against
 ##   tls-test-server (test_tls.tcl: the commands, handshakes blocking
 ##   and not, verification failures as channel errors, truncation against
 ##   close_notify, the http package over tacky::core::tls::socket, a channel below
@@ -798,6 +799,8 @@ test-keyring: keyring sqlite3 omemo $(FAULT_SHIM)
 define tackycore-suite
 	$(TCLSH9) $(EXT_SRC)/core/tests/test_xml.tcl $(1)
 	$(FAULT_RUN) $(EXT_SRC)/core/tests/test_xml_faults.tcl $(1)
+	$(TCLSH9) $(EXT_SRC)/core/tests/test_json.tcl $(1)
+	$(FAULT_RUN) $(EXT_SRC)/core/tests/test_json_faults.tcl $(1)
 	$(TCLSH9) $(EXT_SRC)/core/tests/test_tls.tcl $(1) $(TLS_TEST_SERVER)
 	$(FAULT_RUN) $(EXT_SRC)/core/tests/test_tls_faults.tcl $(1) $(TLS_TEST_SERVER)
 	$(TCLSH9) $(EXT_SRC)/core/tests/test_stream.tcl $(1) $(STREAM_RELAY)

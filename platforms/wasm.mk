@@ -131,7 +131,7 @@ TCL_LIB    := $(TCL_OBJ)/libtcl9.0.a
 
 # Only the tcllib modules the Tcl tree requires (`grep -rhoE 'package require
 # +[A-Za-z0-9_:.-]+' tacky/ bin/`): all of tcllib is 56 MB, these under 1.5.
-TCLLIB_MODULES ?= snit json base64 sha1 control
+TCLLIB_MODULES ?= snit base64 sha1 control
 
 SSL_TAR := $(LIBRESSL_BUILD)/libressl-$(LIBRESSL_VER).tar.gz
 SSL_SRC := $(WASM_BUILD)/libressl-$(LIBRESSL_VER)
@@ -158,7 +158,7 @@ EMFLAGS  := -O2 -fexceptions -sUSE_ZLIB=1
 INCLUDES := -I$(TCL_SRC)/generic -I$(TCL_SRC)/unix -I$(TCL_OBJ) -I$(NOTIFY)
 EXT_INCLUDES := -I$(EXT)/keyring -I$(EXT)/core
 
-PKG_OBJS := $(OBJ)/tackykeyring.o $(OBJ)/tackyxml.o $(OBJ)/tackycore.o $(OBJ)/view.o $(OBJ)/tackyomemo.o \
+PKG_OBJS := $(OBJ)/tackykeyring.o $(OBJ)/tackyxml.o $(OBJ)/tackyjson.o $(OBJ)/tackycore.o $(OBJ)/view.o $(OBJ)/tackyomemo.o \
             $(OBJ)/tackycrypto.o $(OBJ)/sqlite3.o $(OBJ)/tclsqlite.o \
             $(OBJ)/tclemnotify.o
 
@@ -312,7 +312,7 @@ $(OBJ)/tackykeyring.o: $(EXT)/keyring/tackykeyring.c $(EXT)/keyring/tackykeyring
 # from providing that package and nothing else. The tacky::core::stream commands
 # are here: the core's stream is the page's WebSocket (tacky-core's
 # src/stream/browser), and view.c serves them and tackyxml.
-$(OBJ)/tackycore.o $(OBJ)/tackyxml.o $(OBJ)/view.o: $(OBJ)/%.o: $(EXT)/core/%.c $(EXT)/core/tackycore.h \
+$(OBJ)/tackycore.o $(OBJ)/tackyxml.o $(OBJ)/tackyjson.o $(OBJ)/view.o: $(OBJ)/%.o: $(EXT)/core/%.c $(EXT)/core/tackycore.h \
         $(EXT)/core/view.h $(FFI)/include/tacky_stream.h \
         $(EXT_COMMON_H) $(FFI)/include/tacky_ffi.h $(TCL_LIB) | $(EM_READY)
 	mkdir -p $(@D)

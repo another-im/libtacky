@@ -118,8 +118,6 @@
 package require tacky::keyring
 package require tacky::core
 package require tacky::xmpp
-package require json
-package require json::write
 package require sqlite3
 
 namespace eval ::taco_backup {
@@ -898,27 +896,18 @@ proc ::taco_backup::WriteChunk {fh dek stream counter flag plain} {
 
 # Line 2 of a sealed file, as one line of JSON.
 proc ::taco_backup::HeaderJson {h} {
-    set indented [::json::write indented]
-    set aligned [::json::write aligned]
-    ::json::write indented 0
-    ::json::write aligned 0
-    try {
-        set kdf [dict get $h kdf]
-        set dek [dict get $h dek]
-        return [::json::write object \
-            v [dict get $h v] created [dict get $h created] accounts [dict get $h accounts] \
-            format [::json::write string [dict get $h format]] \
-            compression [::json::write string [dict get $h compression]] \
-            kdf [::json::write object alg [::json::write string [dict get $kdf alg]] \
-                m [dict get $kdf m] t [dict get $kdf t] p [dict get $kdf p] \
-                salt [::json::write string [B64 [dict get $kdf salt]]]] \
-            dek [::json::write object nonce [::json::write string [B64 [dict get $dek nonce]]] \
-                ct [::json::write string [B64 [dict get $dek ct]]]] \
-            stream [::json::write string [B64 [dict get $h stream]]]]
-    } finally {
-        ::json::write indented $indented
-        ::json::write aligned $aligned
-    }
+    set kdf [dict get $h kdf]
+    set dek [dict get $h dek]
+    return [::tacky::core::json::object \
+        v [dict get $h v] created [dict get $h created] accounts [dict get $h accounts] \
+        format [::tacky::core::json::string [dict get $h format]] \
+        compression [::tacky::core::json::string [dict get $h compression]] \
+        kdf [::tacky::core::json::object alg [::tacky::core::json::string [dict get $kdf alg]] \
+            m [dict get $kdf m] t [dict get $kdf t] p [dict get $kdf p] \
+            salt [::tacky::core::json::string [B64 [dict get $kdf salt]]]] \
+        dek [::tacky::core::json::object nonce [::tacky::core::json::string [B64 [dict get $dek nonce]]] \
+            ct [::tacky::core::json::string [B64 [dict get $dek ct]]]] \
+        stream [::tacky::core::json::string [B64 [dict get $h stream]]]]
 }
 
 # ---------------------------------------------------------------------------
@@ -968,7 +957,7 @@ proc ::taco_backup::ReadSealedHeader {bytes} {
     if {$magic ne $Magic} { Format "the file does not start with the backup magic" }
     lassign [ReadLine $bytes $pos] line pos
     if {[catch {
-        set h [::json::json2dict [FromUtf8 $line]]
+        set h [::tacky::core::json::parse [FromUtf8 $line]]
         if {![string is entier -strict [dict get $h v]]} { error "v is not a number" }
         set kdf [dict get $h kdf]
         set dek [dict get $h dek]

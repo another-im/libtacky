@@ -101,7 +101,7 @@ if 0 {
 }
 
 package require tacky::crypto
-package require json
+package require tacky::core
 
 snit::type taco_push {
     typevariable NS urn:xmpp:push:0
@@ -272,7 +272,7 @@ snit::type taco_push {
         $self EnsureEncryptionKeypair
         set text [encoding convertfrom utf-8 \
             [tacky::crypto::box_open $ENVELOPE_LABEL $EncPriv $envelope]]
-        if {[catch {json::json2dict $text} summary] || [catch {dict size $summary}]
+        if {[catch {::tacky::core::json::parse $text} summary] || [catch {dict size $summary}]
                 || ![dict exists $summary kind]} {
             return -code error -errorcode {TACKY push SUMMARY} \
                 "push: the envelope's summary is not a JSON object with a kind"

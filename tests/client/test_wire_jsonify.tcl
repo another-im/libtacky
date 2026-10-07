@@ -4,7 +4,6 @@
 # away takes only itself -- the daemon's shared converter keeps working.
 package require tcltest
 namespace import ::tcltest::*
-package require json
 package require tacky::wire
 
 set private {

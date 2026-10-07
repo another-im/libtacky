@@ -740,7 +740,6 @@ test caps-time-spoofed-answer-is-ignored {an answer from another JID than the on
 # dispatch, answered on its token with a typed reply or an error frame.
 test caps-time-through-the-wire {a caps/time frame reaches the account's caps, the answer comes back on its token with offset_ms a JSON number, and a refusal as an error frame} \
     -setup {
-        package require json
         package require tacky::wire
         set ::ctFrames {}
         set ::ctSent {}
@@ -771,10 +770,10 @@ test caps-time-through-the-wire {a caps/time frame reaches the account's caps, t
         update
         set ok [lsearch -inline -glob $::ctFrames {*"result","t1",*}]
         set bad [lsearch -inline -glob $::ctFrames {*"error","t2",*}]
-        set reply [lindex [::json::json2dict $ok] 2]
+        set reply [lindex [::tacky::core::json::parse $ok] 2]
         list [xsearch $q1 -get @to] [xsearch $q1 time -get ns] [dict get $reply tzo] \
             [dict get $reply utc] [regexp {"offset_ms":-?\d+[,\}]} $ok] \
-            [lindex [::json::json2dict $bad] 2]
+            [lindex [::tacky::core::json::parse $bad] 2]
     } -result {peer@example.com/x urn:xmpp:time +05:30 2006-12-19T17:58:35Z 1 {The entity did not say its time (service-unavailable)}}
 
 # -- a presence flood: queries bounded, misses remembered, oldest evicted ------

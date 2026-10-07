@@ -1381,6 +1381,7 @@ dependencies = [
  "rustls",
  "rustls-native-certs",
  "rxml",
+ "serde",
  "serde_json",
  "sha2",
  "tacky-keyring",

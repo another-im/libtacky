@@ -45,8 +45,7 @@
 # {ATCL tackykeyring ...}.
 
 package require tacky::keyring::native
-package require json
-package require json::write
+package require tacky::core
 
 namespace eval ::tacky::keyring {
     variable Kinds {passphrase pin device pin_device}
@@ -61,7 +60,7 @@ proc ::tacky::keyring::Arg {msg} {
 
 # A base64 JSON string of a byte array.
 proc ::tacky::keyring::B64 {bytes} {
-    return [::json::write string [binary encode base64 $bytes]]
+    return [::tacky::core::json::string [binary encode base64 $bytes]]
 }
 
 # The bytes a base64 field decodes to.
@@ -69,7 +68,7 @@ proc ::tacky::keyring::Bytes {b64} {
     return [binary decode base64 $b64]
 }
 
-# json2dict spells JSON true/false as the strings true/false.
+# tacky::core::json::parse spells JSON true/false as the strings true/false.
 proc ::tacky::keyring::Bool {v} {
     return [expr {[string is true -strict $v] ? 1 : 0}]
 }
@@ -86,9 +85,9 @@ proc ::tacky::keyring::SecretJson {secret} {
     if {$kind ni $Kinds} {
         Arg "secret: unknown kind \"$kind\": expected [join $Kinds {, }]"
     }
-    set fields [list kind [::json::write string $kind]]
+    set fields [list kind [::tacky::core::json::string $kind]]
     if {[dict exists $secret secret]} {
-        lappend fields secret [::json::write string [dict get $secret secret]]
+        lappend fields secret [::tacky::core::json::string [dict get $secret secret]]
     }
     if {[dict exists $secret device]} {
         set device [dict get $secret device]
@@ -99,16 +98,16 @@ proc ::tacky::keyring::SecretJson {secret} {
     } elseif {$kind in {device pin_device}} {
         Arg "secret: a $kind secret needs its device key"
     }
-    return [::json::write object {*}$fields]
+    return [::tacky::core::json::object {*}$fields]
 }
 
 # One call, the reply as a dict.
 proc ::tacky::keyring::Call {method json} {
-    return [::json::json2dict [::tacky::keyring::native::call $method $json]]
+    return [::tacky::core::json::parse [::tacky::keyring::native::call $method $json]]
 }
 
 proc ::tacky::keyring::PathJson {path args} {
-    return [::json::write object path [::json::write string $path] {*}$args]
+    return [::tacky::core::json::object path [::tacky::core::json::string $path] {*}$args]
 }
 
 proc ::tacky::keyring::Int {name v} {
@@ -154,7 +153,7 @@ proc ::tacky::keyring::clear_slot {path slot} {
     if {$slot ni $Slots} {
         Arg "clear_slot: unknown slot \"$slot\": expected [join $Slots {, }]"
     }
-    Call clear_slot [PathJson $path slot [::json::write string $slot]]
+    Call clear_slot [PathJson $path slot [::tacky::core::json::string $slot]]
     return
 }
 
@@ -179,26 +178,26 @@ proc ::tacky::keyring::delete {path} {
 # -- the primitives the sealed backup is built from -------------------------------
 
 proc ::tacky::keyring::argon2id {text salt m t p} {
-    set r [Call argon2id [::json::write object \
-        secret [::json::write string $text] salt [B64 $salt] \
+    set r [Call argon2id [::tacky::core::json::object \
+        secret [::tacky::core::json::string $text] salt [B64 $salt] \
         m [Int m $m] t [Int t $t] p [Int p $p]]]
     return [Bytes [dict get $r key]]
 }
 
 proc ::tacky::keyring::seal {key nonce aad plain} {
-    set r [Call seal [::json::write object \
+    set r [Call seal [::tacky::core::json::object \
         key [B64 $key] nonce [B64 $nonce] aad [B64 $aad] plain [B64 $plain]]]
     return [Bytes [dict get $r sealed]]
 }
 
 proc ::tacky::keyring::open {key nonce aad sealed} {
-    set r [Call open [::json::write object \
+    set r [Call open [::tacky::core::json::object \
         key [B64 $key] nonce [B64 $nonce] aad [B64 $aad] sealed [B64 $sealed]]]
     return [Bytes [dict get $r plain]]
 }
 
 proc ::tacky::keyring::random {n} {
-    return [Bytes [dict get [Call random [::json::write object n [Int n $n]]] bytes]]
+    return [Bytes [dict get [Call random [::tacky::core::json::object n [Int n $n]]] bytes]]
 }
 
 package provide tacky::keyring 0.1

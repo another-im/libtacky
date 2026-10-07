@@ -1851,7 +1851,6 @@ test file-read-cache-and-uncache {read keeps one decrypt per file until uncache,
 
 test file-read-crosses-the-json-wire {tackyd-json carries the raw bytes of `file read` as one base64 string} \
     {*}$file_env -body {
-        package require json
         package require tacky::wire
         # 0.15.0-alpha1 on the desktop: no picture showed, every picture
         # request failed with "dict element in braces followed by ..." -- the
@@ -1861,7 +1860,7 @@ test file-read-crosses-the-json-wire {tackyd-json carries the raw bytes of `file
         set png $::png8
         set fh [open $src wb]; puts -nonewline $fh $png; close $fh
         set rj [::tacky::wire::jsonify convert file/read [$::_client file read -path $src]]
-        list read=[expr {[binary decode base64 [json::json2dict $rj]] eq $png}] \
+        list read=[expr {[binary decode base64 [::tacky::core::json::parse $rj]] eq $png}] \
             strings=[expr {[string index $rj 0] eq "\""}]
     } -result {read=1 strings=1}
 

@@ -2,7 +2,7 @@
  * tacky_stream.h - the C ABI of the stream core, in libtacky_core.
  *
  * Written by hand, not generated: the Rust behind it (src/ffi/stream.rs,
- * src/ffi/xml.rs, src/view.rs) is kept out of cbindgen's tacky_ffi.h, which
+ * src/ffi/xml.rs, src/ffi/json.rs, src/view.rs) is kept out of cbindgen's tacky_ffi.h, which
  * includes this file for the types the two share (the certificate report
  * and the trust overrides of tacky_tls_*).
  *
@@ -23,6 +23,8 @@
  *            open (and restart) the stream, send elements, close.
  *   tacky_xml_*        the same view for XML that never was on a wire (an
  *            OMEMO envelope, a bookmark's extensions): parse and write.
+ *   tacky_json_*       JSON text parsed into a view of the same kind
+ *            (tacky_json_node_t), for a host with no parser of its own.
  *
  * Conventions, for every function below:
  *   - Statuses are TACKY_STREAM_OK (0) or a negative TACKY_STREAM_E_* code.
@@ -50,8 +52,8 @@
  *     functions returning void record it and return.
  *   - Every tacky_stream_* function on one handle is called from one host
  *     thread, the same one for the handle's whole life. Different handles
- *     may live on different threads. The tacky_xml_* functions may be
- *     called from any thread.
+ *     may live on different threads. The tacky_xml_* and tacky_json_*
+ *     functions may be called from any thread.
  */
 #ifndef TACKY_STREAM_H
 #define TACKY_STREAM_H
@@ -498,6 +500,49 @@ int tacky_xml_write(const tacky_xml_node_t *el, uint8_t **out, size_t *out_len);
 
 /* Zero and free what tacky_xml_write handed out; NULL is ignored. */
 void tacky_xml_bytes_free(uint8_t *p, size_t len);
+
+/* ------------------------------------------------------------------------
+ * JSON: text to a view, for a host that reads JSON without a parser of its
+ * own (an OAuth discovery document, a request on the wire, a backup file)
+ *
+ * Exactly one value, whitespace around it, parsed by serde_json; nesting
+ * past 128 levels is refused. An object's members keep their document order
+ * and a repeated key stays repeated. A number's text is an integer as it
+ * was written when it fits 64 bits, any other number the shortest text that
+ * reads back as the same double (1.50 is "1.5", 1e300 is "1e300"); a number
+ * too large for a double is refused. A string's text is unescaped UTF-8 and
+ * may hold U+0000; a lone surrogate escape reads as U+FFFD. Writing JSON is the
+ * host's. The codes are the stream's: TACKY_STREAM_E_ARG for anything
+ * refused (the reason in tacky_stream_last_error()), TACKY_STREAM_E_PANIC.
+ */
+
+#define TACKY_JSON_NULL   0
+#define TACKY_JSON_FALSE  1
+#define TACKY_JSON_TRUE   2
+#define TACKY_JSON_NUMBER 3                 /* text is the number */
+#define TACKY_JSON_STRING 4                 /* text is the string */
+#define TACKY_JSON_ARRAY  5                 /* children are the elements */
+#define TACKY_JSON_OBJECT 6                 /* children are the members' values */
+
+typedef struct tacky_json_node {
+    uint32_t kind;                          /* TACKY_JSON_* */
+    tacky_str_t key;                        /* the member's name in an object; "" otherwise */
+    tacky_str_t text;                       /* NUMBER and STRING; "" otherwise */
+    const struct tacky_json_node *children; /* contiguous, in document order */
+    size_t n_children;
+} tacky_json_node_t;
+
+typedef struct tacky_json_doc tacky_json_doc_t;
+
+/* Parse exactly one JSON value from `len` bytes of UTF-8 at `text` into
+ * *out, freed with tacky_json_free. *out is NULL on failure. */
+int tacky_json_parse(const uint8_t *text, size_t len, tacky_json_doc_t **out);
+
+/* The parsed value, valid until tacky_json_free. NULL for a NULL doc. */
+const tacky_json_node_t *tacky_json_root(const tacky_json_doc_t *d);
+
+/* Zero and free a parsed document; NULL is ignored. */
+void tacky_json_free(tacky_json_doc_t *d);
 
 #ifdef __cplusplus
 }
