@@ -297,7 +297,7 @@ SQLCIPHER_CFLAGS := -DSQLITE_HAS_CODEC -DSQLITE_TEMP_STORE=2 -DSQLITE_THREADSAFE
                     -DSQLITE_OMIT_CODEC_FROM_TCL -DSQLCIPHER_OMIT_DEFAULT_LOGGING -DHAVE_STDINT_H=1
 
 .PHONY: rust \
-        tacky-crypto sqlite3 tackykeyring tls-test-server tackycore tackycrypto tackyomemo libressl sqlcipher-sources libtacky \
+        tacky-crypto sqlite3 tackykeyring tls-test-server stream-relay tackycore tackycrypto tackyomemo libressl sqlcipher-sources libtacky \
         floor floor-test floor-clean floor-distclean \
         test-rust test-rust-full test-media test-media-webrtc test-sqlite3 test-tackykeyring test-tackycore \
         test-tackycrypto test-libressl test-tackyomemo test-tclemnotify test-tclemnotify-native \
@@ -579,6 +579,16 @@ $(EXT_DIR)/tackykeyring/tackykeyring.so: $(EXT_SRC)/tackykeyring/tackykeyring.c 
 TLS_TEST_SERVER := $(RUST_TARGET)/examples/tls-test-server
 tls-test-server:
 	$(CARGO) build $(CARGO_WS) $(CARGO_FLAGS) -p tacky-core --example tls-test-server
+
+## stream-relay: the stream core's TLS and WebSocket relay
+##   (native/tacky-core/examples/stream_relay.rs) -> $(STREAM_RELAY): the
+##   server end of the tacky::stream suites (`--echo`) and the TLS in front of
+##   the Tcl peer (`--peer HOST:PORT`). Run as `stream-relay --mode
+##   plain|starttls|direct|ws|wss (--echo | --peer HOST:PORT) [--cert PEM]`:
+##   it prints `port N` and exits when its stdin ends.
+STREAM_RELAY := $(RUST_TARGET)/examples/stream-relay
+stream-relay:
+	$(CARGO) build $(CARGO_WS) $(CARGO_FLAGS) -p tacky-core --example stream-relay
 
 ## tackycore: the `tackycore` Tcl 9 extension, the binding of tacky-core -> _build/ext/tackycore/
 ##   One shared object, three packages from its one Init (ext/tackycore/):
@@ -936,7 +946,7 @@ $(FAULT_SHIM): $(EXT_COMMON)/tests/fault_shim.c $(FFI_DIR)/include/tacky_ffi.h $
 ##   (tests/tcl/test_session.tcl over tests/taco/fakepeer.tcl): a session as
 ##   connection.tcl drives it -- SCRAM, bind, SM, acks, drop and resume,
 ##   backoff, bare mode, suspend, CSI, interpreter teardown. No network.
-test-tackycore: tackycore tackykeyring tls-test-server $(FAULT_SHIM)
+test-tackycore: tackycore tackykeyring tls-test-server stream-relay $(FAULT_SHIM)
 	$(TCLSH9) $(EXT_SRC)/tackycore/tests/test_tackyxml.tcl $(abspath $(EXT_DIR)/tackycore)
 	$(FAULT_RUN) $(EXT_SRC)/tackycore/tests/test_tackyxml_faults.tcl $(abspath $(EXT_DIR)/tackycore)
 	$(TCLSH9) $(EXT_SRC)/tackycore/tests/test_tackytls.tcl $(abspath $(EXT_DIR)/tackycore) $(TLS_TEST_SERVER)
@@ -1066,7 +1076,7 @@ coverage-rust:
 	    $$(sed -n '2,$$s/^/-object=/p' $(COV_DIR)/rust/objects.txt) \
 	    > $(COV_DIR)/rust/summary.json
 
-coverage-c: tls-test-server $(FAULT_SHIM)
+coverage-c: tls-test-server stream-relay $(FAULT_SHIM)
 	rm -rf $(COV_DIR)/ext $(COV_DIR)/c && mkdir -p $(COV_DIR)/c
 	$(MAKE) -f $(firstword $(MAKEFILE_LIST)) EXT_DIR=$(COV_DIR)/ext \
 	    TCLEXT_CFLAGS='$(subst -O2,-O0 -g --coverage,$(TCLEXT_CFLAGS))' $(COV_EXTS)

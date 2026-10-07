@@ -56,6 +56,7 @@
 //! | `<bottomless/>` | 200 nested `<a>` that never close |
 //! | `<binding/>` | `<binding exporter='HEX' tls12-exporter='HEX' end-point='HEX'/>`, its view of the channel |
 //! | `<garbage/>` | bytes that are not XML |
+//! | `<ping/>` | a WebSocket Ping (on a WebSocket), then `<pinged/>` |
 
 #![allow(missing_docs, missing_debug_implementations, dead_code, clippy::indexing_slicing)]
 
@@ -566,6 +567,12 @@ fn command(
             sock.write(deep.as_bytes())?;
         }
         "garbage" => sock.write(b"<<<&&&not xml")?,
+        "ping" => {
+            if let Sock::Ws(ws) = sock {
+                ws.send(tungstenite::Message::Ping(b"relay".to_vec().into())).map_err(|e| std::io::Error::other(e.to_string()))?;
+            }
+            sock.write(format!("<pinged xmlns='{NS_RELAY}'/>").as_bytes())?;
+        }
         "binding" => {
             let (_, e13, e12, ep) = channel(ctx, sock);
             let reply = format!("<binding xmlns='{NS_RELAY}' exporter='{e13}' tls12-exporter='{e12}' end-point='{ep}'/>");

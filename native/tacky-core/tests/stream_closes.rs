@@ -1,0 +1,235 @@
+//! Where the connection ends under the I/O thread (tacky-xmpp's
+//! runner_closes.rs over the ABI): a close while a long write is under way,
+//! a server that never answers the footer or resets instead, a WebSocket
+//! write cut short, a STARTTLS that cannot be set up, a frame cut halfway,
+//! a WebSocket handshake that stalls. The server is a few lines of script
+//! on loopback, in the clear, so it can stop reading, stay silent or hang
+//! up exactly where a test needs it to.
+
+mod stream_support;
+
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use stream_support::*;
+use tacky_core::stream::{CLOSE_GRACE, ClosedCode, Config, Endpoint, Event, Stream, TlsPolicy};
+use tacky_core::view::OwnedNode;
+
+/// More than loopback's socket buffers hold, so a write of it blocks until
+/// the server reads.
+const BIG: usize = 16 * 1024 * 1024;
+
+fn big_message() -> OwnedNode {
+    OwnedNode::new("message", "jabber:client").attr("id", "big").child(OwnedNode::new("body", "").text(&"x".repeat(BIG)))
+}
+
+/// The host closes while the thread is still writing an element the server
+/// is slow to read: the footer still goes out after it, and the server's
+/// own footer ends the connection at once.
+fn a_close_during_a_long_write_still_sends_the_footer_after_it(framed: bool) {
+    let (l, port) = listener();
+    let (go_tx, go_rx) = mpsc::channel::<()>();
+    let server = std::thread::spawn(move || {
+        let mut w = Wire::accept(&l, framed);
+        w.answer_open();
+        go_rx.recv().unwrap();
+        w.wait_for("id='big'");
+        w.wait_for("</message>");
+        let footer = w.footer();
+        w.wait_for(&footer);
+        w.send(&footer);
+        let t0 = Instant::now();
+        w.until_gone();
+        t0.elapsed()
+    });
+    let c = scripted(port, framed);
+    c.send_ok(&big_message());
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(c.close(true), OK);
+    assert_eq!(c.send(&message("late", "x")).0, E_CLOSED);
+    go_tx.send(()).unwrap();
+    let gone_after = server.join().unwrap();
+    assert!(gone_after < CLOSE_GRACE, "our footer answered, the socket went at once: {gone_after:?}");
+    assert_eq!(c.expect_closed().0, CLOSED_EOF);
+}
+
+#[test]
+fn a_close_during_a_long_write_still_sends_the_footer_after_it_over_tcp() {
+    a_close_during_a_long_write_still_sends_the_footer_after_it(false);
+}
+
+#[test]
+fn a_close_during_a_long_write_still_sends_the_footer_after_it_over_a_websocket() {
+    a_close_during_a_long_write_still_sends_the_footer_after_it(true);
+}
+
+/// The server resets the WebSocket while a frame is still going out: the
+/// write fails, and that is the end of the connection, CLOSED io.
+#[test]
+fn a_websocket_write_the_server_resets_ends_the_connection() {
+    let (l, port) = listener();
+    let (go_tx, go_rx) = mpsc::channel::<()>();
+    let server = std::thread::spawn(move || {
+        let mut w = Wire::accept(&l, true);
+        w.answer_open();
+        go_rx.recv().unwrap();
+        drop(w);
+    });
+    let c = scripted(port, true);
+    c.send_ok(&big_message());
+    std::thread::sleep(Duration::from_millis(300));
+    go_tx.send(()).unwrap();
+    server.join().unwrap();
+    let (code, reason) = c.expect_closed();
+    assert!(code == CLOSED_IO || code == CLOSED_EOF, "{code} {reason}");
+}
+
+/// A polite close to a server that reads the footer and then says nothing:
+/// the core waits CLOSE_GRACE for the answer, no longer, and hangs up.
+#[test]
+fn a_footer_nobody_answers_is_waited_for_the_grace_and_no_longer() {
+    let (l, port) = listener();
+    let server = std::thread::spawn(move || {
+        let mut w = Wire::accept(&l, false);
+        w.answer_open();
+        w.wait_for("</stream:stream>");
+        let t0 = Instant::now();
+        w.until_gone();
+        t0.elapsed()
+    });
+    let c = scripted(port, false);
+    assert_eq!(c.close(true), OK);
+    let waited = server.join().unwrap();
+    assert!(waited >= CLOSE_GRACE - Duration::from_millis(200), "{waited:?}");
+    assert!(waited < CLOSE_GRACE + Duration::from_secs(3), "{waited:?}");
+    assert_eq!(c.expect_closed().0, CLOSED_EOF);
+}
+
+/// A server that resets instead of answering the footer: the wait ends
+/// there, well inside the grace.
+#[test]
+fn a_footer_answered_with_a_reset_ends_the_wait() {
+    let (l, port) = listener();
+    let server = std::thread::spawn(move || {
+        let mut w = Wire::accept(&l, false);
+        w.answer_open();
+        let mut one = [0u8; 1];
+        w.tcp().peek(&mut one).unwrap();
+        drop(w);
+    });
+    let c = scripted(port, false);
+    let t0 = Instant::now();
+    assert_eq!(c.close(true), OK);
+    server.join().unwrap();
+    assert_eq!(c.expect_closed().0, CLOSED_EOF);
+    assert!(t0.elapsed() < CLOSE_GRACE, "{:?}", t0.elapsed());
+}
+
+/// A trust anchor that is not a certificate is caught when the STARTTLS
+/// upgrade builds its TLS configuration: CLOSED tls, saying why. (The C
+/// config refuses such a PEM at connect; the Rust config can carry one.)
+#[test]
+fn a_starttls_upgrade_that_cannot_be_set_up_ends_the_connection() {
+    let r = relay::spawn(RelayConfig::echo(Mode::StartTls));
+    let mut cfg = Config::new("localhost", Endpoint::Tcp { host: "127.0.0.1".into(), port: r.port, direct_tls: false }, TlsPolicy::Required);
+    cfg.trust.extra_roots = vec![b"not a certificate".to_vec()];
+    let mut s = Stream::new(None);
+    s.connect(cfg).unwrap();
+    let deadline = Instant::now() + T;
+    loop {
+        match s.poll() {
+            Some(Event::Closed(code, reason)) => {
+                assert_eq!(code, ClosedCode::Tls, "{reason}");
+                assert!(reason.contains("bad trust anchor"), "{reason}");
+                break;
+            }
+            Some(_) => {}
+            None => {
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+}
+
+/// A WebSocket frame that stops halfway holds the I/O thread in its read;
+/// the host's watchdog (Tcl's now) gives up with close(0): CLOSED at once,
+/// and the socket cut is what returns the read.
+#[test]
+fn a_websocket_frame_cut_off_halfway_is_cut_by_an_impolite_close() {
+    let (l, port) = listener();
+    let server = std::thread::spawn(move || {
+        let mut w = Wire::accept(&l, true);
+        w.wait_for("<open ");
+        if let Sock::Ws(ws) = &mut w.sock {
+            use std::io::Write;
+            ws.get_mut().write_all(b"\x81\x64<open xmln").unwrap();
+        }
+        w.tcp().set_read_timeout(Some(T)).unwrap();
+        let t0 = Instant::now();
+        w.until_gone();
+        t0.elapsed()
+    });
+    let c = Client::new();
+    c.connect(&Cfg::ws(format!("ws://127.0.0.1:{port}/xmpp-websocket"), TLS_NONE));
+    c.expect_open();
+    assert_eq!(c.open(), OK);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(c.close(false), OK);
+    assert_eq!(c.expect_closed(), (CLOSED_EOF, "closed by the host".to_owned()));
+    let gone = server.join().unwrap();
+    assert!(gone < Duration::from_secs(3), "{gone:?}");
+}
+
+/// An endpoint that takes the TCP connection and says nothing, where a
+/// WebSocket's TLS and HTTP Upgrade run inside the dial: destroy lets the
+/// socket go at once rather than when the handshake's timeout ends it.
+fn a_stalled_websocket_handshake_is_cut_by_destroy(secure: bool) {
+    let (l, port) = listener();
+    let server = stall_one(l);
+    let scheme = if secure { "wss" } else { "ws" };
+    let c = Client::new();
+    c.connect(&Cfg::ws(format!("{scheme}://127.0.0.1:{port}/xmpp-websocket"), TLS_NONE));
+    std::thread::sleep(Duration::from_millis(300));
+    let t0 = Instant::now();
+    drop(c);
+    let gone = server.join().unwrap().map(|at| at.saturating_duration_since(t0));
+    assert!(gone.is_some_and(|d| d < Duration::from_secs(2)), "the socket was let go after {gone:?}");
+}
+
+#[test]
+fn a_stalled_websocket_handshake_is_cut_by_destroy_over_tls() {
+    a_stalled_websocket_handshake_is_cut_by_destroy(true);
+}
+
+#[test]
+fn a_stalled_websocket_handshake_is_cut_by_destroy_in_the_clear() {
+    a_stalled_websocket_handshake_is_cut_by_destroy(false);
+}
+
+/// Left alone, the stalled handshake ends at the transport's connect
+/// timeout (10 s), CLOSED timeout.
+#[test]
+fn a_stalled_websocket_handshake_left_alone_ends_at_the_connect_timeout() {
+    let (l, port) = listener();
+    // Held well past the timeout, so the end is the client's.
+    let _server = std::thread::spawn(move || {
+        let (sock, _) = l.accept().unwrap();
+        std::thread::sleep(Duration::from_secs(20));
+        drop(sock);
+    });
+    let c = Client::new();
+    c.connect(&Cfg::ws(format!("ws://127.0.0.1:{port}/xmpp-websocket"), TLS_NONE));
+    let t0 = Instant::now();
+    let deadline = t0 + Duration::from_secs(15);
+    let (code, reason) = loop {
+        let seen = c.wakes();
+        if let Some(Ev::Closed(code, reason)) = std::iter::from_fn(|| c.poll()).find(|e| matches!(e, Ev::Closed(..))) {
+            break (code, reason);
+        }
+        assert!(Instant::now() < deadline);
+        c.wait(seen, deadline - Instant::now());
+    };
+    assert_eq!(code, CLOSED_TIMEOUT, "{reason}");
+    assert!(t0.elapsed() >= Duration::from_secs(9), "{:?}", t0.elapsed());
+}

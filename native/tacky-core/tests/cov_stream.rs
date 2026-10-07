@@ -1,0 +1,323 @@
+//! The stream core's less travelled paths, for the coverage lane: connect's
+//! refusals, the candidate walk (SRV, a refused port, a name that does not
+//! resolve, host-meta's WebSocket last), the preamble's failures and its
+//! step timeout, and the Rust handle's own surface.
+
+mod stream_support;
+
+use std::io::{Read, Write};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use stream_support::*;
+use tacky_core::stream::{ClosedCode, Config, Endpoint, Event, Header, Stream, StreamError, TlsPolicy};
+use tacky_xmpp::srv::{SrvLookup, SrvRecord};
+use tacky_xmpp::transport::TlsTrust;
+
+/// Poll a Rust handle until `pred`, sleeping between empty polls.
+fn rust_until(s: &mut Stream, mut pred: impl FnMut(&Event) -> bool) -> (Event, Vec<Event>) {
+    let deadline = Instant::now() + T;
+    let mut seen = Vec::new();
+    loop {
+        match s.poll() {
+            Some(ev) if pred(&ev) => return (ev, seen),
+            Some(ev) => seen.push(ev),
+            None => {
+                assert!(Instant::now() < deadline, "{seen:?}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+}
+
+fn closed(s: &mut Stream) -> (ClosedCode, String) {
+    match rust_until(s, |e| matches!(e, Event::Closed(..))).0 {
+        Event::Closed(c, r) => (c, r),
+        _ => unreachable!(),
+    }
+}
+
+fn srv(records: Vec<SrvRecord>) -> SrvLookup {
+    let records = Arc::new(records);
+    SrvLookup(Arc::new(move |name: &str| {
+        let direct = name.starts_with("_xmpps");
+        Ok(records.iter().filter(|r| r.direct_tls == direct).cloned().collect())
+    }))
+}
+
+fn record(target: &str, port: u16, direct_tls: bool) -> SrvRecord {
+    SrvRecord { priority: 0, weight: 0, port, target: target.into(), direct_tls }
+}
+
+#[test]
+fn connect_refuses_a_config_that_cannot_work() {
+    let c = Client::new();
+    let mut cfg = Cfg::tcp(1, TLS_NONE);
+    cfg.domain.clear();
+    assert_eq!(c.connect(&cfg), E_ARG);
+    assert!(last_error().contains("domain"), "{}", last_error());
+    let mut cfg = Cfg::tcp(1, TLS_NONE);
+    cfg.endpoint = 9;
+    assert_eq!(c.connect(&cfg), E_ARG);
+    let mut cfg = Cfg::tcp(1, 9);
+    cfg.tls = 9;
+    assert_eq!(c.connect(&cfg), E_ARG);
+    let mut cfg = Cfg::tcp(1, TLS_NONE);
+    cfg.host.clear();
+    assert_eq!(c.connect(&cfg), E_ARG);
+    assert_eq!(c.connect(&Cfg::ws(String::new(), TLS_NONE)), E_ARG);
+    // Not UTF-8.
+    let bad = [0xffu8, 0xfe];
+    let mut raw = tacky_core::ffi::stream::tacky_stream_config_t {
+        domain: tacky_core::view::tacky_str_t { p: bad.as_ptr().cast(), len: 2 },
+        endpoint: 0,
+        host: tacky_core::view::tacky_str_t::EMPTY,
+        url: tacky_core::view::tacky_str_t::EMPTY,
+        port: 0,
+        direct_tls: 0,
+        tls: 0,
+        ca_pem: tacky_core::view::tacky_str_t::EMPTY,
+        overrides: std::ptr::null(),
+        n_overrides: 0,
+        discover_websocket: 0,
+        step_timeout_ms: 0,
+    };
+    // SAFETY: a live handle and a readable config.
+    assert_eq!(unsafe { tacky_core::ffi::stream::tacky_stream_connect(c.s, &raw) }, E_ARG);
+    raw.domain = tacky_core::view::tacky_str_t::EMPTY;
+    raw.n_overrides = 1;
+    // SAFETY: as above; a NULL array with a count is refused, not read.
+    assert_eq!(unsafe { tacky_core::ffi::stream::tacky_stream_connect(c.s, &raw) }, E_ARG);
+    // The Rust config is checked the same way.
+    let mut s = Stream::default();
+    let mut rc = Config::new("", Endpoint::Srv, TlsPolicy::Required);
+    assert!(matches!(s.connect(rc.clone()), Err(StreamError::Arg(_))));
+    rc.domain = "x".into();
+    rc.endpoint = Endpoint::Tcp { host: String::new(), port: 0, direct_tls: false };
+    assert!(matches!(s.connect(rc.clone()), Err(StreamError::Arg(_))));
+    rc.endpoint = Endpoint::WebSocket { url: String::new() };
+    assert!(matches!(s.connect(rc), Err(StreamError::Arg(_))));
+    assert_eq!(StreamError::Closed.to_string(), "the connection has ended");
+}
+
+#[test]
+fn a_port_nobody_listens_on_is_closed_refused() {
+    let c = Client::new();
+    c.connect(&Cfg::tcp(closed_port(), TLS_NONE));
+    let (code, reason) = c.expect_closed();
+    assert_eq!(code, CLOSED_REFUSED, "{reason}");
+}
+
+#[test]
+fn a_name_that_does_not_resolve_is_closed_resolve() {
+    let c = Client::new();
+    let mut cfg = Cfg::tcp(5222, TLS_NONE);
+    cfg.host = "no-such-host.invalid".into();
+    c.connect(&cfg);
+    let (code, reason) = c.expect_closed();
+    assert_eq!(code, CLOSED_RESOLVE, "{reason}");
+}
+
+#[test]
+fn an_srv_set_that_says_no_service_is_closed_resolve() {
+    let mut cfg = Config::new("localhost", Endpoint::Srv, TlsPolicy::Required);
+    cfg.srv_lookup = Some(srv(vec![record(".", 0, false)]));
+    cfg.discover_websocket = true;
+    let mut s = Stream::new(None);
+    s.connect(cfg).unwrap();
+    let (code, reason) = closed(&mut s);
+    assert_eq!(code, ClosedCode::Resolve, "{reason}");
+}
+
+/// The walk steps over a target that refuses, and secures the next: a
+/// direct-TLS SRV target behind a dead one.
+#[test]
+fn the_srv_walk_steps_over_a_dead_target_to_the_next() {
+    let r = relay::spawn(RelayConfig::echo(Mode::Direct));
+    let mut cfg = Config::new("localhost", Endpoint::Srv, TlsPolicy::Required);
+    cfg.trust = TlsTrust::from_pem(&r.cert_pem).unwrap();
+    let mut dead = record("127.0.0.1", closed_port(), true);
+    dead.priority = 0;
+    let mut live = record("127.0.0.1", r.port, true);
+    live.priority = 5;
+    cfg.srv_lookup = Some(srv(vec![dead, live]));
+    let mut s = Stream::new(None);
+    s.connect(cfg).unwrap();
+    let (open, logs) = rust_until(&mut s, |e| matches!(e, Event::Open(_) | Event::Closed(..)));
+    let Event::Open(link) = open else { panic!("{open:?}") };
+    assert_eq!((link.endpoint_source, link.direct_tls), ("srv", true));
+    assert!(logs.iter().any(|e| matches!(e, Event::Log(_, t) if t.contains("SRV lookup"))), "{logs:?}");
+    assert_eq!(s.link().map(|l| l.port), Some(r.port));
+    assert!(s.binding(3).is_ok());
+}
+
+/// Every TCP candidate refuses; the domain's host-meta names a wss://
+/// endpoint, and that is where the stream goes.
+#[test]
+fn host_meta_names_the_websocket_when_every_target_refuses() {
+    let r = relay::spawn(RelayConfig::echo(Mode::Wss));
+    // The host-meta server: HTTPS with a certificate of its own.
+    let mut params = rcgen::CertificateParams::new(vec!["localhost".to_string()]).unwrap();
+    params.subject_alt_names.push(rcgen::SanType::IpAddress(std::net::IpAddr::from([127, 0, 0, 1])));
+    let key = rcgen::KeyPair::generate().unwrap();
+    let cert = params.self_signed(&key).unwrap();
+    let server_cfg = Arc::new(
+        rustls::ServerConfig::builder()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![rustls::pki_types::CertificateDer::from(cert.der().to_vec())],
+                rustls::pki_types::PrivateKeyDer::try_from(key.serialize_der()).unwrap(),
+            )
+            .unwrap(),
+    );
+    let (l, hm_port) = listener();
+    let url = format!("wss://localhost:{}/xmpp-websocket", r.port);
+    let xrd = format!(
+        "<?xml version='1.0'?><XRD xmlns='http://docs.oasis-open.org/ns/xri/xrd-1.0'>\
+         <Link rel='urn:xmpp:alt-connections:websocket' href='{url}'/></XRD>"
+    );
+    std::thread::spawn(move || {
+        let (tcp, _) = l.accept().unwrap();
+        let mut tls = rustls::StreamOwned::new(rustls::ServerConnection::new(server_cfg).unwrap(), tcp);
+        let mut req = Vec::new();
+        let mut buf = [0u8; 4096];
+        while !req.windows(4).any(|w| w == b"\r\n\r\n") {
+            let n = tls.read(&mut buf).unwrap();
+            assert!(n > 0);
+            req.extend_from_slice(&buf[..n]);
+        }
+        let reply = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{xrd}", xrd.len());
+        tls.write_all(reply.as_bytes()).unwrap();
+        tls.conn.send_close_notify();
+        tls.flush().unwrap();
+    });
+    let pem = format!("{}{}", r.cert_pem, relay::pem_of(cert.der()));
+    let mut cfg = Config::new("localhost", Endpoint::Srv, TlsPolicy::Required);
+    cfg.trust = TlsTrust::from_pem(&pem).unwrap();
+    cfg.srv_lookup = Some(srv(vec![record("127.0.0.1", closed_port(), false)]));
+    cfg.discover_websocket = true;
+    cfg.host_meta_at = Some(("127.0.0.1".into(), hm_port));
+    let mut s = Stream::new(None);
+    s.connect(cfg).unwrap();
+    let (open, logs) = rust_until(&mut s, |e| matches!(e, Event::Open(_) | Event::Closed(..)));
+    let Event::Open(link) = open else { panic!("{open:?} after {logs:?}") };
+    assert_eq!((link.transport, link.endpoint_source, link.encrypted), ("websocket", "host-meta", true));
+    // The stream runs.
+    s.open(&Header { attrs: vec![(String::new(), "to".into(), "localhost".into())], ..Header::default() }).unwrap();
+    let (h, _) = rust_until(&mut s, |e| matches!(e, Event::Header(_)));
+    let Event::Header(h) = h else { unreachable!() };
+    assert_eq!((h.tag.as_str(), h.attr("id")), ("open", Some("r1")));
+}
+
+/// Without a host-meta to ask, every target refusing ends the walk refused.
+#[test]
+fn a_walk_whose_targets_all_refuse_is_closed_refused_even_after_host_meta() {
+    let mut cfg = Config::new("localhost", Endpoint::Srv, TlsPolicy::Required);
+    cfg.srv_lookup = Some(srv(vec![record("127.0.0.1", closed_port(), false), record("127.0.0.1", closed_port(), true)]));
+    cfg.discover_websocket = true;
+    cfg.host_meta_at = Some(("127.0.0.1".into(), closed_port()));
+    let mut s = Stream::new(None);
+    s.connect(cfg).unwrap();
+    let (code, reason) = closed(&mut s);
+    assert_eq!(code, ClosedCode::Refused, "{reason}");
+}
+
+/// A scripted pre-TLS server, answering the client's preamble header with
+/// `reply`.
+fn preamble_server(reply: &'static str, then: &'static str) -> u16 {
+    let (l, port) = listener();
+    std::thread::spawn(move || {
+        let mut w = Wire::accept(&l, false);
+        w.wait_for("'>");
+        w.send(&format!("<stream:stream xmlns='jabber:client' xmlns:stream='{STREAMS}' id='p' from='localhost' version='1.0'>{reply}"));
+        if !then.is_empty() {
+            w.wait_for("<starttls");
+            w.send(then);
+        }
+        w.until_gone();
+    });
+    port
+}
+
+#[test]
+fn a_starttls_the_server_refuses_is_closed_tls() {
+    let port = preamble_server(
+        "<stream:features><starttls xmlns='urn:ietf:params:xml:ns:xmpp-tls'/></stream:features>",
+        "<failure xmlns='urn:ietf:params:xml:ns:xmpp-tls'/>",
+    );
+    let c = Client::new();
+    c.connect(&Cfg::tcp(port, TLS_REQUIRED));
+    let (code, reason) = c.expect_closed();
+    assert_eq!(code, CLOSED_TLS, "{reason}");
+}
+
+#[test]
+fn a_stream_error_in_the_preamble_is_closed_io_naming_it() {
+    let port = preamble_server("<stream:error><host-unknown xmlns='urn:ietf:params:xml:ns:xmpp-streams'/></stream:error>", "");
+    let c = Client::new();
+    c.connect(&Cfg::tcp(port, TLS_REQUIRED));
+    let (code, reason) = c.expect_closed();
+    assert_eq!(code, CLOSED_IO, "{reason}");
+    assert!(reason.contains("host-unknown"), "{reason}");
+}
+
+#[test]
+fn something_else_before_tls_is_closed_io() {
+    let port = preamble_server("<message xmlns='jabber:client'/>", "");
+    let c = Client::new();
+    c.connect(&Cfg::tcp(port, TLS_REQUIRED));
+    assert_eq!(c.expect_closed().0, CLOSED_IO);
+}
+
+#[test]
+fn a_server_closing_in_the_preamble_is_closed_eof() {
+    let port = preamble_server("</stream:stream>", "");
+    let c = Client::new();
+    c.connect(&Cfg::tcp(port, TLS_REQUIRED));
+    assert_eq!(c.expect_closed().0, CLOSED_EOF);
+}
+
+#[test]
+fn a_preamble_the_server_never_answers_ends_at_the_step_timeout() {
+    let (l, port) = listener();
+    let _server = stall_one(l);
+    let c = Client::new();
+    let mut cfg = Cfg::tcp(port, TLS_REQUIRED);
+    cfg.step_timeout_ms = 300;
+    let t0 = Instant::now();
+    c.connect(&cfg);
+    let (code, reason) = c.expect_closed();
+    assert_eq!(code, CLOSED_TIMEOUT, "{reason}");
+    assert!(t0.elapsed() < Duration::from_secs(3), "{:?}", t0.elapsed());
+}
+
+#[test]
+fn the_rust_handle_answers_state_before_and_closed_after() {
+    let mut s = Stream::new(None);
+    assert!(format!("{s:?}").contains("Idle"));
+    assert!(s.poll().is_none());
+    assert!(matches!(s.close(true), Err(StreamError::State(_))));
+    assert!(matches!(s.binding(0), Err(StreamError::Arg(_))));
+    assert!(matches!(s.open(&Header::default()), Err(StreamError::State(_))));
+    assert!(s.link().is_none() && !s.component());
+    assert_eq!(s.stats().bytes_in, 0);
+    let r = relay::spawn(RelayConfig::echo(Mode::Plain));
+    s.connect(Config::new("localhost", Endpoint::Tcp { host: "127.0.0.1".into(), port: r.port, direct_tls: false }, TlsPolicy::None))
+        .unwrap();
+    rust_until(&mut s, |e| matches!(e, Event::Open(_)));
+    let bad = Header { attrs: vec![(String::new(), "bad name".into(), "x".into())], ..Header::default() };
+    assert!(matches!(s.open(&bad), Err(StreamError::Arg(_))));
+    let bad = Header { attrs: vec![(String::new(), "to".into(), "\u{1}".into())], ..Header::default() };
+    assert!(matches!(s.open(&bad), Err(StreamError::Arg(_))));
+    let lang = Header {
+        attrs: vec![("http://www.w3.org/XML/1998/namespace".into(), "lang".into(), "en".into())],
+        ..Header::default()
+    };
+    assert!(s.open(&lang).is_ok());
+    s.close(false).unwrap();
+    assert!(matches!(s.close(false), Err(StreamError::Closed)));
+    assert!(matches!(closed(&mut s), (ClosedCode::Eof, _)));
+    assert!(s.poll().is_none());
+    assert!(s.link().is_some());
+    assert!(tacky_core::stream::now_ms() >= 1);
+}

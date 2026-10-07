@@ -422,8 +422,9 @@ int tacky_stream_open(tacky_stream_t *s, const tacky_xml_node_t *header);
 int tacky_stream_send(tacky_stream_t *s, const tacky_xml_node_t *el, size_t *wire_len);
 
 /* End the connection. `polite` 1 writes the stream footer and waits (2 s at
- * most) for the server's before cutting; 0 cuts at once. CLOSED follows
- * either way. */
+ * most) for the server's before cutting; 0 cuts at once, dropping what was
+ * not polled yet. CLOSED follows either way, with code
+ * TACKY_STREAM_CLOSED_EOF and the text "closed by the host". */
 int tacky_stream_close(tacky_stream_t *s, int polite);
 
 /* The channel binding `type` (TACKY_STREAM_CB_*) of the secured connection,
