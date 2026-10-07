@@ -54,6 +54,13 @@
 #   STALL_MS with no progress ends it ("stalled").
 # - A Content-Type among an upload's or a request's -headers is its -type
 #   (when -type is empty); the header itself is the client's to write.
+# - Under a certificate only an exception of the account's let through (a
+#   pin does not count), a request or upload that would send a credential
+#   (an Authorization, Proxy-Authorization or Cookie header, or a body with
+#   an OAuth secret: the SSO broker's code exchange) fails with "the
+#   server's certificate is accepted only by an exception; no credential is
+#   sent over it" before any of it goes out: tacky/http's exception rule,
+#   the session's own (session/sasl.tcl, R3).
 
 snit::type tacky_http {
     option -owner -default ""

@@ -71,6 +71,18 @@ driven by the library, so a refusal is reported with its reason and its
 certificate; another library's channel does its handshake inside the first
 reads and writes. A plug that raises ends the transfer with `https: MESSAGE`.
 
+**The exception rule.** An exception accepts any certificate for its host,
+an attacker's included, so over a `tacky::core::net::tls` channel whose
+certificate passed only by one (`-ignore-until`; a pin does not count), a
+request that would send a credential ends, after the handshake and before
+any of it goes out, with `the server's certificate is accepted only by an
+exception; no credential is sent over it`. A credential is an
+`Authorization`, `Proxy-Authorization` or `Cookie` header among those this
+exchange sends (the origin's only), or a text body carrying an OAuth secret
+(the SSO code exchange, a refresh). It is the XMPP session's rule, which
+keeps such a stream to channel-bound mechanisms; HTTP has none, so the
+credential stays home. A request without one goes ahead.
+
 **The loopback rule.** Plain http goes only to this machine (127.0.0.0/8,
 `::1`, `localhost`): an http URL for any other host, by the spec or by a
 redirect, ends the transfer with `plain http only to this machine: URL` and

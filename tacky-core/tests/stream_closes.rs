@@ -16,11 +16,22 @@ use tacky_core::stream::{CLOSE_GRACE, ClosedCode, Config, Endpoint, Event, Strea
 use tacky_core::view::OwnedNode;
 
 /// More than loopback's socket buffers hold, so a write of it blocks until
-/// the server reads.
-const BIG: usize = 16 * 1024 * 1024;
+/// the server reads: sixteen elements of nearly a mebibyte each. It was one
+/// element of 16 MiB until the writer was held to the reader's stanza
+/// bound (2026-10-07), which refuses an element written longer than 1 MiB.
+const BIG: usize = 16;
 
-fn big_message() -> OwnedNode {
-    OwnedNode::new("message", "jabber:client").attr("id", "big").child(OwnedNode::new("body", "").text(&"x".repeat(BIG)))
+fn big_message(i: usize) -> OwnedNode {
+    OwnedNode::new("message", "jabber:client")
+        .attr("id", &format!("big{i}"))
+        .child(OwnedNode::new("body", "").text(&"x".repeat(1_000_000)))
+}
+
+/// Queue the BIG elements, which the I/O thread is then still writing.
+fn send_big(c: &Client) {
+    for i in 0..BIG {
+        c.send_ok(&big_message(i));
+    }
 }
 
 /// The host closes while the thread is still writing an element the server
@@ -33,7 +44,7 @@ fn a_close_during_a_long_write_still_sends_the_footer_after_it(framed: bool) {
         let mut w = Wire::accept(&l, framed);
         w.answer_open();
         go_rx.recv().unwrap();
-        w.wait_for("id='big'");
+        w.wait_for(&format!("id='big{}'", BIG - 1));
         w.wait_for("</message>");
         let footer = w.footer();
         w.wait_for(&footer);
@@ -43,7 +54,7 @@ fn a_close_during_a_long_write_still_sends_the_footer_after_it(framed: bool) {
         t0.elapsed()
     });
     let c = scripted(port, framed);
-    c.send_ok(&big_message());
+    send_big(&c);
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(c.close(true), OK);
     assert_eq!(c.send(&message("late", "x")).0, E_CLOSED);
@@ -76,7 +87,7 @@ fn a_websocket_write_the_server_resets_ends_the_connection() {
         drop(w);
     });
     let c = scripted(port, true);
-    c.send_ok(&big_message());
+    send_big(&c);
     std::thread::sleep(Duration::from_millis(300));
     go_tx.send(()).unwrap();
     server.join().unwrap();
@@ -284,7 +295,7 @@ fn a_polite_close_to_a_server_that_stops_reading_ends_at_the_grace() {
         drop(w);
     });
     let c = scripted(port, false);
-    c.send_ok(&big_message());
+    send_big(&c);
     std::thread::sleep(Duration::from_millis(200));
     let t0 = Instant::now();
     assert_eq!(c.close(true), OK);
@@ -316,7 +327,7 @@ fn an_impolite_close_cuts_a_polite_one_short() {
         drop(w);
     });
     let c = scripted(port, false);
-    c.send_ok(&big_message());
+    send_big(&c);
     assert_eq!(c.close(true), OK);
     assert_eq!(c.close(true), E_CLOSED);
     let t0 = Instant::now();

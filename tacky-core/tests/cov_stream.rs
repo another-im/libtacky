@@ -250,6 +250,31 @@ fn host_meta_under_an_exception_is_not_trusted() {
     assert!(!logs.iter().any(|e| matches!(e, Event::Cert(_))), "host-meta's refusal is not the stream's: {logs:?}");
 }
 
+/// S1 of the alpha7 core audit: the host-meta fetch's socket was never
+/// published, so a destroy could not reach it, and the I/O thread and its
+/// socket stayed for as long as the server held them. Now a destroy while
+/// the fetch waits on a server that says nothing ends it at once: the
+/// server sees its connection closed, not the fetch's deadline.
+#[test]
+fn a_destroy_during_the_host_meta_fetch_cuts_its_socket() {
+    let (l, port) = listener();
+    let server = stall_one(l);
+    let mut cfg = Config::new("localhost", Endpoint::Srv, TlsPolicy::Required);
+    cfg.srv_lookup = Some(srv(vec![record("127.0.0.1", closed_port(), false)]));
+    cfg.discover_websocket = true;
+    cfg.host_meta_at = Some(("127.0.0.1".into(), port));
+    let mut s = Stream::new(None);
+    s.connect(cfg).unwrap();
+    let connected = format!("tcp 127.0.0.1:{port}: connected");
+    rust_until(&mut s, |e| matches!(e, Event::Log(_, t) if t.starts_with(&connected)));
+    // The ClientHello is out and the fetch waits for an answer.
+    std::thread::sleep(Duration::from_millis(100));
+    let t0 = Instant::now();
+    drop(s);
+    let eof = server.join().unwrap().expect("the server saw the connection end");
+    assert!(eof.duration_since(t0) < Duration::from_secs(1), "{:?}", eof.duration_since(t0));
+}
+
 /// Without a host-meta to ask, every target refusing ends the walk refused.
 #[test]
 fn a_walk_whose_targets_all_refuse_is_closed_refused_even_after_host_meta() {

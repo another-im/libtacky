@@ -1420,6 +1420,33 @@ test https-pin-lets-it-through {the tls_overrides entry of the dialled host pins
     list [status $d1] [dict get $d1 body] [dict exists $d1 certificate] [status $d2] [status $d3] [status $d4] [dict exists $d4 certificate]
 } -result {200 {hello over tls} 0 0 200 0 1}
 
+# The exception rule (S2 of the alpha7 core audit): an exception accepts any
+# certificate for its host, an attacker's included, so a request carrying a
+# credential is refused over a certificate only an exception let through, as
+# the XMPP session keeps to channel-bound mechanisms on such a stream. A
+# request without one goes ahead, and so does one whose certificate a pin
+# accepted or that verified on its own.
+test https-exception-keeps-credentials-home {over a certificate only an exception let through, an Authorization or Cookie header or an OAuth secret in the body ends the transfer; other requests, a pin and a certificate that verifies go ahead} -constraints tlsServer -setup reset -body {
+    set sha [dict get [run [list url [surl /hello]]] certificate sha256]
+    set exc [list [dict create host localhost ignore_until [expr {[clock seconds] + 60}]]]
+    set both [list [dict create host localhost sha256 $sha ignore_until [expr {[clock seconds] + 60}]]]
+    set pin [list [dict create host localhost sha256 $sha]]
+    set form "grant_type=authorization_code&code=abc&code_verifier=xyz"
+    set d1 [run [list url [surl /headers] tls_overrides $exc headers {Authorization {Bearer x}}]]
+    set d2 [run [list url [surl /headers] tls_overrides $exc headers {cookie a=b}]]
+    set d3 [run [list url [surl /headers] tls_overrides $exc headers {Proxy-Authorization {Basic eA==}}]]
+    set d4 [run [list method POST url [surl /echo] tls_overrides $exc body $form type application/x-www-form-urlencoded]]
+    set d5 [run [list url [surl /headers] tls_overrides $exc headers {X-Custom 1}]]
+    set d6 [run [list method POST url [surl /echo] tls_overrides $exc body "{\"a\":1}" type application/json]]
+    set d7 [run [list url [surl /headers] tls_overrides $pin headers {Authorization {Bearer x}}]]
+    set d8 [run [list url [surl /headers] tls_overrides $both headers {Authorization {Bearer x}}]]
+    set d9 [srun [list url [surl /headers] tls_overrides $exc headers {Authorization {Bearer x}}]]
+    set refused "the server's certificate is accepted only by an exception; no credential is sent over it"
+    list [lmap d [list $d1 $d2 $d3 $d4] {expr {[status $d] == 0 && [err $d] eq $refused && ![dict exists $d certificate]}}] \
+        [status $d5] [string match "*X-Custom: 1\r\n*" [dict get $d5 body]] [status $d6] [dict get $d6 body] \
+        [status $d7] [string match "*Authorization: Bearer x\r\n*" [dict get $d7 body]] [status $d8] [status $d9]
+} -result {{1 1 1 1} 200 1 200 {{"a":1}} 200 1 200 200}
+
 test https-other-failures-carry-no-certificate {a failure that is not a certificate has no report} -constraints tlsServer -setup reset -body {
     set d [srun [list url [surl /truncate]]]
     list [status $d] [dict exists $d certificate]

@@ -1,7 +1,8 @@
 //! The sans-io TLS client under `tacky_net_tls_*` (`ffi::net::tls`): one
 //! rustls `ClientConnection` the host feeds ciphertext and takes it from,
 //! over the stream core's own `tls_config` (the platform's roots, a PEM
-//! anchor beside them, the pins and exceptions), ALPN `http/1.1`. No
+//! anchor beside them, the pins and exceptions, and the verdicts saying
+//! which of them let a certificate through), ALPN `http/1.1`. No
 //! socket: the host's own connection (`ffi::net::socket`, or any other)
 //! carries the bytes.
 
@@ -10,7 +11,7 @@ use std::sync::Arc;
 
 use rustls::ClientConnection;
 use rustls::pki_types::ServerName;
-use crate::stream::transport::{TlsTrust, tls_config};
+use crate::stream::transport::{TlsTrust, Verdicts, tls_config_flagged};
 
 use crate::view::{CertReportView, tacky_str_t, tacky_net_tls_info_t};
 
@@ -45,6 +46,11 @@ pub(crate) struct Tls {
     /// Where the verifier leaves a refused certificate's report, for
     /// `info` (CERTPIN).
     rejected: crate::stream::certtrust::RejectionSlot,
+    /// Raised by this connection's verifier when the certificate passed
+    /// only by an exception or by a pin, as the stream's link says: `info`
+    /// hands them on, so that a host can keep credentials off a connection
+    /// whose certificate anyone on the path could have presented.
+    verdicts: Verdicts,
     /// What the last `tacky_net_tls_info` handed out points into, kept
     /// until the next one or the handle's end. A cell because the call
     /// takes a const handle; the handle is one thread's at a time.
@@ -78,7 +84,8 @@ pub(crate) fn new(
     };
     trust.overrides = overrides;
     let rejected = trust.rejected.clone();
-    let base = tls_config(&trust).map_err(|e| (TACKY_NET_TLS_E_TLS, format!("tls: {e}")))?;
+    let verdicts = Verdicts::default();
+    let base = tls_config_flagged(&trust, &verdicts).map_err(|e| (TACKY_NET_TLS_E_TLS, format!("tls: {e}")))?;
     let mut config = (*base).clone();
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
     let mut conn = ClientConnection::new(Arc::new(config), name).map_err(|e| (TACKY_NET_TLS_E_TLS, format!("tls: {e}")))?;
@@ -97,6 +104,7 @@ pub(crate) fn new(
         closed: false,
         failed: None,
         rejected,
+        verdicts,
         info: std::cell::RefCell::new(None),
     })
 }
@@ -288,6 +296,8 @@ impl Tls {
             error,
             handshaking: u8::from(self.conn.is_handshaking()),
             peer_closed: u8::from(self.peer_closed),
+            exception: u8::from(self.verdicts.excepted.get()),
+            pinned: u8::from(self.verdicts.pinned.get()),
             certificate: store.cert.as_ref().map_or(ptr::null(), CertReportView::as_ptr),
         };
         *self.info.borrow_mut() = Some(store);

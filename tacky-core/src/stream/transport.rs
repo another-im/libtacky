@@ -259,13 +259,15 @@ pub fn tls_config(trust: &TlsTrust) -> Result<Arc<rustls::ClientConfig>, Error> 
 /// to mechanisms bound to the channel), or by a pin. One pair per
 /// connection, never shared between connections.
 #[derive(Debug, Clone, Default)]
-struct Verdicts {
-    excepted: super::certtrust::ExceptionFlag,
-    pinned: super::certtrust::PinnedFlag,
+pub(crate) struct Verdicts {
+    pub(crate) excepted: super::certtrust::ExceptionFlag,
+    pub(crate) pinned: super::certtrust::PinnedFlag,
 }
 
-/// [`tls_config`], its verifier raising `verdicts`' flags.
-fn tls_config_flagged(trust: &TlsTrust, verdicts: &Verdicts) -> Result<Arc<rustls::ClientConfig>, Error> {
+/// [`tls_config`], its verifier raising `verdicts`' flags: the stream's
+/// transports and the sans-io TLS client (`net::tls`), which reports them
+/// in `tacky_net_tls_info_t`.
+pub(crate) fn tls_config_flagged(trust: &TlsTrust, verdicts: &Verdicts) -> Result<Arc<rustls::ClientConfig>, Error> {
     let mut roots = platform_roots().clone();
     for der in &trust.extra_roots {
         roots
@@ -509,6 +511,14 @@ pub fn dial_addresses(
 /// closed). It was one address after another, the whole step each, so a
 /// broken IPv6 route cost every AAAA address ten seconds before the first
 /// IPv4 attempt. `stop` is asked between the waits.
+///
+/// A losing attempt is not cut when another wins or `stop` fires: std's
+/// `connect_timeout` hands out no socket until it returns, so the thread
+/// and its half-open socket last until that attempt's own bound (`step`
+/// at most, what was left of it when the attempt began). Ending them at
+/// once needs a non-blocking connect of our own, polled by one thread
+/// (libc on Unix, WinSock on Windows): a redesign of this function, not
+/// done (N2 of the alpha7 core audit). The bound holds either way.
 fn try_each(
     host: &str,
     port: u16,
@@ -594,9 +604,12 @@ fn try_each(
     Err(Error::Io(kind, format!("connecting to {host}:{port}: {e}")))
 }
 
-/// How long the XEP-0156 lookup may take, each of the connect, the TLS
-/// handshake and every read: it runs only after every TCP endpoint failed,
-/// inside the connect watchdog.
+/// How long the XEP-0156 lookup may take as a whole: the name's
+/// resolution, the connect, the TLS handshake, the request and every read
+/// of the answer together. It runs only after every TCP endpoint failed,
+/// inside the connect watchdog. It was the bound of each of those steps
+/// alone, so a server answering a byte every few seconds held the fetch
+/// (and the handle, Connecting) for days.
 pub const HOST_META_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// XEP-0156: the `wss://` endpoint `domain`'s host-meta document names,
@@ -611,6 +624,9 @@ pub const HOST_META_TIMEOUT: Duration = Duration::from_secs(5);
 /// only ever holds a certificate the XMPP stream itself was offered. And
 /// should the fetch's verifier ever accept a certificate by an exception,
 /// the answer is refused rather than dialled.
+///
+/// Within [`HOST_META_TIMEOUT`] as a whole; [`discover_websocket_bounded`]
+/// takes a bound, a stop and a hook for the socket.
 pub fn discover_websocket(domain: &str, trust: &TlsTrust, trace: &dyn Fn(String)) -> Result<String, Error> {
     discover_websocket_at(domain, 443, domain, trust, trace)
 }
@@ -624,13 +640,69 @@ pub fn discover_websocket_at(
     trust: &TlsTrust,
     trace: &dyn Fn(String),
 ) -> Result<String, Error> {
+    discover_websocket_bounded(host, port, domain, trust, HOST_META_TIMEOUT, &|| false, &|_| (), trace)
+}
+
+/// [`discover_websocket`] from `host:port` within `within` as a whole (the
+/// resolution, the connect, the handshake, the request and the answer:
+/// every read and write is given what is left of it, and none starts once
+/// it is spent), given up as soon as `stop` says so (asked while the name
+/// resolves and the addresses are tried, and between reads), with
+/// `dialled` handed the socket once it is connected so that a driver's cut
+/// reaches it: the stream core publishes it, as it does a candidate's,
+/// and a destroy shuts it down under a read that is waiting.
+#[allow(clippy::too_many_arguments)]
+pub fn discover_websocket_bounded(
+    host: &str,
+    port: u16,
+    domain: &str,
+    trust: &TlsTrust,
+    within: Duration,
+    stop: &dyn Fn() -> bool,
+    dialled: &dyn Fn(&TcpStream),
+    trace: &dyn Fn(String),
+) -> Result<String, Error> {
     let trust = trust.for_host_meta();
-    let addrs = resolve(host, port, HOST_META_TIMEOUT, &|| false, trace)?;
-    let tcp = try_each(host, port, &addrs, HOST_META_TIMEOUT, &|| false, trace)?;
-    tcp.set_read_timeout(Some(HOST_META_TIMEOUT))?;
-    tcp.set_write_timeout(Some(HOST_META_TIMEOUT))?;
+    let deadline = std::time::Instant::now() + within;
+    let left = || deadline.saturating_duration_since(std::time::Instant::now()).max(Duration::from_millis(1));
+    let addrs = resolve(host, port, within, stop, trace)?;
+    let mut tcp = try_each(host, port, &addrs, left(), stop, trace)?;
+    dialled(&tcp);
+    let fetched = fetch_host_meta(&mut tcp, domain, &trust, within, deadline, stop);
+    // Done with either way, and the driver may hold a clone of it.
+    let _ = tcp.shutdown(std::net::Shutdown::Both);
+    fetched
+}
+
+/// The exchange of [`discover_websocket_bounded`] over its connected
+/// socket.
+fn fetch_host_meta(
+    tcp: &mut TcpStream,
+    domain: &str,
+    trust: &TlsTrust,
+    within: Duration,
+    deadline: std::time::Instant,
+    stop: &dyn Fn() -> bool,
+) -> Result<String, Error> {
+    let given_up = || Error::io("host-meta: given up");
+    let timed_out = || Error::Io(Kind::TimedOut, format!(
+        "host-meta: no complete response within {}s",
+        within.as_secs_f32()
+    ));
+    if stop() {
+        return Err(given_up());
+    }
     let verdicts = Verdicts::default();
-    let mut tls = wrap_tls(tcp, domain, &trust, false, &verdicts)?;
+    let name = ServerName::try_from(domain.to_owned())
+        .map_err(|e| Error::tls(format!("bad server name {domain:?}: {e}")))?;
+    let mut conn = ClientConnection::new(tls_config_flagged(trust, &verdicts)?, name)
+        .map_err(|e| Error::tls(format!("tls setup: {e}")))?;
+    // Every read and write, the handshake's among them (rustls drives it
+    // inside the first write), is given what is left of the deadline and
+    // refused once it has passed: a server that dribbles its handshake or
+    // its answer a byte at a time ends here at the bound.
+    let mut io = DeadlineIo { sock: tcp, deadline };
+    let mut tls = rustls::Stream::new(&mut conn, &mut io);
     // An I/O failure that the verifier's refusal caused says so, with the
     // facts the slot holds; the connection logs it, and that is all it is for.
     let failed = |e: std::io::Error| match trust.rejected.take() {
@@ -641,16 +713,23 @@ pub fn discover_websocket_at(
             r.detail,
             r.sha256_hex()
         )),
+        // The deadline, which the socket reports as EAGAIN or DeadlineIo as
+        // TimedOut: named, rather than "resource temporarily unavailable".
+        None if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => timed_out(),
+        None if stop() => given_up(),
         None => Error::Io(kind_of(&e), format!("host-meta: {e}")),
     };
     tls.write_all(super::hostmeta::request(domain).as_bytes()).map_err(&failed)?;
     // Read until the response's own framing says it is whole, or the
     // server closes: a keep-alive front end that ignores `Connection:
     // close` holds the socket open after a complete answer, and waiting for
-    // its EOF was waiting for the read timeout.
+    // its EOF was waiting for the deadline.
     let mut raw = Vec::new();
     let mut chunk = [0u8; 8192];
     loop {
+        if stop() {
+            return Err(given_up());
+        }
         match tls.read(&mut chunk) {
             Ok(0) => break,
             Ok(n) => {
@@ -664,18 +743,13 @@ pub fn discover_websocket_at(
             }
             // A close without close_notify is the end, as for the stream.
             Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
-            // The read timeout, which the socket reports as EAGAIN: the
-            // response is still not whole by its framing and the server has
-            // not closed. Named, rather than "resource temporarily
-            // unavailable".
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
-                return Err(Error::Io(Kind::TimedOut, format!(
-                    "host-meta: no complete response within {}s",
-                    HOST_META_TIMEOUT.as_secs()
-                )));
-            }
             Err(e) => return Err(failed(e)),
         }
+    }
+    // A cut lands here as the end of the answer: whatever came before it
+    // is not taken.
+    if stop() {
+        return Err(given_up());
     }
     // Not reachable while the trust above holds no exception; kept so that
     // a change there cannot quietly launder one into a verified link.
@@ -792,8 +866,15 @@ impl Transport {
                 // difference nobody notices until a private CA works on one
                 // port and not the other.
                 let uri = request.uri().clone();
+                // An IPv6 literal is bracketed in a URL and `Uri::host`
+                // keeps the brackets ("[2001:db8::1]"), which neither the
+                // address parse nor getaddrinfo takes, and which is no
+                // server name for the TLS either: bare for the dial, the
+                // name verified and the link (N1 of the alpha7 core
+                // audit); the Host header keeps the URL's own spelling.
                 let host = uri
                     .host()
+                    .map(crate::net::socket::bare_host)
                     .ok_or_else(|| Error::io(format!("websocket url has no host: {url}")))?;
                 let secure = match uri.scheme_str() {
                     Some("wss") => true,
@@ -823,12 +904,19 @@ impl Transport {
                 tcp.set_read_timeout(Some(step))?;
                 tcp.set_write_timeout(Some(step))?;
                 let guard = StepGuard::new(&tcp, std::time::Instant::now() + step);
-                let connector = if secure {
-                    tungstenite::Connector::Rustls(tls_config_flagged(trust, &verdicts)?)
+                // TLS wrapped here rather than by tungstenite, which would
+                // take the server name from the URL as written, brackets
+                // and all.
+                let stream = if secure {
+                    let name = ServerName::try_from(host.to_owned())
+                        .map_err(|e| Error::tls(format!("bad server name {host:?}: {e}")))?;
+                    let conn = ClientConnection::new(tls_config_flagged(trust, &verdicts)?, name)
+                        .map_err(|e| Error::tls(format!("tls setup: {e}")))?;
+                    tungstenite::stream::MaybeTlsStream::Rustls(StreamOwned::new(conn, tcp))
                 } else {
-                    tungstenite::Connector::Plain
+                    tungstenite::stream::MaybeTlsStream::Plain(tcp)
                 };
-                let shaken = tungstenite::client_tls_with_config(request, tcp, Some(ws_config()), Some(connector));
+                let shaken = tungstenite::client::client_with_config(request, stream, Some(ws_config()));
                 let timed_out = guard.finish();
                 let (ws, _) = shaken.map_err(|e| match e {
                     // A timed-out read or write is WouldBlock to
@@ -1744,6 +1832,63 @@ mod cov_tests {
         assert!(l.tls_version.is_empty() && l.cipher.is_empty(), "{l:?}");
         assert!(t.tls_exporter().is_none());
         assert!(t.tls12_exporter().is_none() && t.tls_server_end_point().is_none());
+        t.shutdown();
+        h.join().unwrap();
+    }
+
+    /// N1 of the alpha7 core audit: a `ws://` or `wss://` URL naming an
+    /// IPv6 literal is dialled at that address (the URL's brackets went to
+    /// the resolver, which took them for no name at all: CLOSED resolve),
+    /// verified for it, and named bare in the link. Skipped where the
+    /// machine has no IPv6 loopback.
+    #[test]
+    fn a_websocket_url_with_an_ipv6_literal_is_dialled_and_verified_bare() {
+        let Ok(l) = TcpListener::bind("[::1]:0") else {
+            eprintln!("no IPv6 loopback here: skipped");
+            return;
+        };
+        let port = l.local_addr().unwrap().port();
+        // A certificate for the address itself, trusted as a root.
+        let mut params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+        params.subject_alt_names = vec![rcgen::SanType::IpAddress("::1".parse().unwrap())];
+        let key = rcgen::KeyPair::generate().unwrap();
+        let cert = params.self_signed(&key).unwrap();
+        let cfg = std::sync::Arc::new(
+            rustls::ServerConfig::builder()
+                .with_no_client_auth()
+                .with_single_cert(
+                    vec![cert.der().clone()],
+                    rustls::pki_types::PrivateKeyDer::try_from(key.serialize_der()).unwrap(),
+                )
+                .unwrap(),
+        );
+        let h = std::thread::spawn(move || {
+            for secure in [false, true] {
+                let (s, _) = l.accept().unwrap();
+                let answer = |_req: &tungstenite::handshake::server::Request,
+                              mut res: tungstenite::handshake::server::Response| {
+                    res.headers_mut().insert("Sec-WebSocket-Protocol", tungstenite::http::HeaderValue::from_static("xmpp"));
+                    Ok(res)
+                };
+                if secure {
+                    let tls = rustls::StreamOwned::new(rustls::ServerConnection::new(cfg.clone()).unwrap(), s);
+                    let mut ws = tungstenite::accept_hdr(tls, answer).unwrap();
+                    let _ = ws.read();
+                } else {
+                    let mut ws = tungstenite::accept_hdr(s, answer).unwrap();
+                    let _ = ws.read();
+                }
+            }
+        });
+        let t = ws_client(&format!("ws://[::1]:{port}/xmpp-websocket"));
+        assert_eq!((t.link().host.as_str(), t.link().port), ("::1", port));
+        t.shutdown();
+        let trust = TlsTrust { extra_roots: vec![cert.der().to_vec()], ..Default::default() };
+        let url = format!("wss://[::1]:{port}/xmpp-websocket");
+        let t = Transport::connect(&Candidate::WebSocket { url }, "localhost", &trust, &|_| ())
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(t.is_encrypted());
+        assert_eq!(t.link().host, "::1");
         t.shutdown();
         h.join().unwrap();
     }

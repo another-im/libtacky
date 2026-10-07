@@ -70,6 +70,11 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "tacky_core.h"
+/* The `net` feature, on in every native build of the library: a host
+ * linking one built without it defines TACKY_FFI_NO_NET first. */
+#if !defined(TACKY_FFI_NO_NET) && !defined(TACKY_FFI_NET)
+#define TACKY_FFI_NET 1
+#endif
 
 /*
  Success.
@@ -106,61 +111,83 @@
  */
 #define TACKY_KEYRING_E_PANIC 5
 
+#if (defined(TACKY_FFI_NET) && !defined(__EMSCRIPTEN__))
 /*
  Success.
  */
 #define TACKY_NET_OK 0
+#endif
 
+#if (defined(TACKY_FFI_NET) && !defined(__EMSCRIPTEN__))
 /*
  Bad argument: a NULL, a host that is empty or not UTF-8, port 0.
  */
 #define TACKY_NET_E_ARG 1
+#endif
 
+#if (defined(TACKY_FFI_NET) && !defined(__EMSCRIPTEN__))
 /*
  Not in this state (reserved).
  */
 #define TACKY_NET_E_STATE 2
+#endif
 
+#if (defined(TACKY_FFI_NET) && !defined(__EMSCRIPTEN__))
 /*
  The connect's thread could not be started.
  */
 #define TACKY_NET_E_IO 3
+#endif
 
+#if (defined(TACKY_FFI_NET) && !defined(__EMSCRIPTEN__))
 /*
  A Rust panic below the ABI, caught at the boundary; the message is in
  [`tacky_net_last_error`]. See the crate docs, "Panics".
  */
 #define TACKY_NET_E_PANIC 4
+#endif
 
+#if (defined(TACKY_FFI_NET) && !defined(__EMSCRIPTEN__))
 /*
  [`tacky_net_socket_event_t`] `kind` of a success.
  */
 #define TACKY_NET_K_NONE 0
+#endif
 
+#if (defined(TACKY_FFI_NET) && !defined(__EMSCRIPTEN__))
 /*
  The name did not resolve, or to no address.
  */
 #define TACKY_NET_K_RESOLVE 1
+#endif
 
+#if (defined(TACKY_FFI_NET) && !defined(__EMSCRIPTEN__))
 /*
  Every address refused the connection.
  */
 #define TACKY_NET_K_REFUSED 2
+#endif
 
+#if (defined(TACKY_FFI_NET) && !defined(__EMSCRIPTEN__))
 /*
  The timeout passed, resolving or connecting.
  */
 #define TACKY_NET_K_TIMEOUT 3
+#endif
 
+#if (defined(TACKY_FFI_NET) && !defined(__EMSCRIPTEN__))
 /*
  Anything else on the way.
  */
 #define TACKY_NET_K_IO 4
+#endif
 
+#if (defined(TACKY_FFI_NET) && !defined(__EMSCRIPTEN__))
 /*
  [`tacky_net_socket_cancel`] (or destroy) came first.
  */
 #define TACKY_NET_K_CANCELLED 5
+#endif
 
 /*
  Success.
@@ -229,10 +256,12 @@
  */
 #define TACKY_NET_TLS_FAILED 16
 
+#if (defined(TACKY_FFI_NET) && !defined(__EMSCRIPTEN__))
 /*
  `tacky_net_socket_t`: one connect, opaque to the host.
  */
 typedef struct tacky_net_socket_t tacky_net_socket_t;
+#endif
 
 /*
  One TLS client connection. Opaque to C; not synchronised, so one thread
@@ -240,6 +269,7 @@ typedef struct tacky_net_socket_t tacky_net_socket_t;
  */
 typedef struct tacky_net_tls_t tacky_net_tls_t;
 
+#if (defined(TACKY_FFI_NET) && !defined(__EMSCRIPTEN__))
 /*
  A connect's one event, filled by [`tacky_net_socket_poll`].
  */
@@ -274,6 +304,7 @@ typedef struct {
    */
   tacky_str_t error;
 } tacky_net_socket_event_t;
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -314,6 +345,7 @@ void tacky_keyring_free(char *p);
  */
 const char *tacky_keyring_last_error(void);
 
+#if (defined(TACKY_FFI_NET) && !defined(__EMSCRIPTEN__))
 /*
  Start connecting to `host` (a name or a literal address; an IPv6 one with
  or without brackets) on `port`, resolving and connecting within
@@ -333,7 +365,9 @@ tacky_net_socket_t *tacky_net_socket_new(tacky_str_t host,
                                          uint32_t timeout_ms,
                                          tacky_stream_wake_fn wake,
                                          void *ud);
+#endif
 
+#if (defined(TACKY_FFI_NET) && !defined(__EMSCRIPTEN__))
 /*
  DONE into `*ev` when it is there (`done` 1), else `done` 0 (module docs).
 
@@ -342,7 +376,9 @@ tacky_net_socket_t *tacky_net_socket_new(tacky_str_t host,
  `h` a live handle; `ev` writable.
  */
 int tacky_net_socket_poll(tacky_net_socket_t *h, tacky_net_socket_event_t *ev);
+#endif
 
+#if (defined(TACKY_FFI_NET) && !defined(__EMSCRIPTEN__))
 /*
  End the connect: its DONE says `cancelled` unless DONE was polled
  already, when this is nothing.
@@ -352,7 +388,9 @@ int tacky_net_socket_poll(tacky_net_socket_t *h, tacky_net_socket_event_t *ev);
  `h` a live handle.
  */
 int tacky_net_socket_cancel(tacky_net_socket_t *h);
+#endif
 
+#if (defined(TACKY_FFI_NET) && !defined(__EMSCRIPTEN__))
 /*
  Drop the last DONE's strings now rather than at the next poll. NULL is
  ignored.
@@ -362,7 +400,9 @@ int tacky_net_socket_cancel(tacky_net_socket_t *h);
  `h` NULL or a live handle.
  */
 void tacky_net_socket_release(tacky_net_socket_t *h);
+#endif
 
+#if (defined(TACKY_FFI_NET) && !defined(__EMSCRIPTEN__))
 /*
  Cancel a connect in flight and free the handle; NULL is ignored. The
  wake never runs once this returns; a socket connected and not polled is
@@ -373,13 +413,16 @@ void tacky_net_socket_release(tacky_net_socket_t *h);
  `h` NULL or a live handle, not used again.
  */
 void tacky_net_socket_destroy(tacky_net_socket_t *h);
+#endif
 
+#if (defined(TACKY_FFI_NET) && !defined(__EMSCRIPTEN__))
 /*
  The message of the last failure on the calling thread, NUL-terminated;
  "" when there has been none. The library's one slot (the same as
  `tacky_stream_last_error`'s and `tacky_net_tls_last_error`'s).
  */
 const char *tacky_net_last_error(void);
+#endif
 
 /*
  A new client connection for `server_name` (a DNS name, verified against
@@ -488,8 +531,11 @@ int tacky_net_tls_state(const tacky_net_tls_t *t);
  What was negotiated, into `*info` (`tacky_net_tls_info_t` in
  tacky_core.h): `protocol` ("TLSv1_3", ...), `cipher`, `alpn`
  ("http/1.1" or ""), `server_name`, `error` (the failure, "" when none),
- `handshaking` and `peer_closed` (0 or 1), and `certificate`: NULL, or
- the report of the certificate the verifier refused. The empty strings
+ `handshaking` and `peer_closed` (0 or 1), `exception` and `pinned` (0 or
+ 1: the certificate passed only by the user's time-limited exception, or
+ by the user's pin, the stream link's verdicts; a host keeps credentials
+ off a connection with `exception` and not `pinned`), and `certificate`:
+ NULL, or the report of the certificate the verifier refused. The empty strings
  stand for what is not known yet. Everything it points at is the
  handle's, valid until the next call of this on it or its destroy.
 

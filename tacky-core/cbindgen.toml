@@ -82,5 +82,25 @@ header = """/*
  *     nothing unwinds into C and the handle stays valid.
  */
 """
+# An item the library defines only in some builds is declared only there:
+# tacky_net_socket_* (src/ffi/net/socket.rs) is `net` and not the browser
+# build, cfg(all(feature = "net", not(target_os = "emscripten"))), so its
+# declarations sit under #if defined(TACKY_FFI_NET) &&
+# !defined(__EMSCRIPTEN__). __EMSCRIPTEN__ is the browser build's
+# compiler's own; TACKY_FFI_NET is on unless a host linking a library
+# built without `net` defines TACKY_FFI_NO_NET (after_includes below). Until
+# 2026-10-07 the header declared them for every build, and a wasm host
+# calling one met a link error instead of an undeclared function.
+after_includes = """
+/* The `net` feature, on in every native build of the library: a host
+ * linking one built without it defines TACKY_FFI_NO_NET first. */
+#if !defined(TACKY_FFI_NO_NET) && !defined(TACKY_FFI_NET)
+#define TACKY_FFI_NET 1
+#endif"""
+
+[defines]
+"feature = net" = "TACKY_FFI_NET"
+"target_os = emscripten" = "__EMSCRIPTEN__"
+
 [fn]
 sort_by = "None"

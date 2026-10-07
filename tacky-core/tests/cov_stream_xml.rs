@@ -338,3 +338,103 @@ fn a_char_ref_outside_xml_char_is_refused() {
     assert_eq!(el.attr("id"), Some("\t"));
     assert_eq!(el.get_child("body", "jabber:client").map(|b| b.text()), Some("\t\n\r\u{10FFFF}".to_owned()));
 }
+
+/// Feeds `text` to `r`, whole or in 8 KiB pieces, and answers the first
+/// thing that is not "more, please".
+fn read_fed(r: &mut Reader, text: &str, pieces: bool) -> Result<Option<Incoming>, Error> {
+    if !pieces {
+        r.feed(text.as_bytes());
+        return r.next();
+    }
+    for piece in text.as_bytes().chunks(8192) {
+        r.feed(piece);
+        match r.next() {
+            Ok(None) => {}
+            other => return other,
+        }
+    }
+    Ok(None)
+}
+
+/// A reader of either framing, past its header.
+fn reader(framing: Framing) -> Reader {
+    match framing {
+        Framing::Open => opened(),
+        Framing::Framed => Reader::new(Framing::Framed),
+    }
+}
+
+/// B1 of the alpha7 audit: rxml's default token bound (8 KiB) ended the
+/// stream on any stanza with a longer attribute value, far below the
+/// stanza bound, and a server relays such a stanza from anyone. An
+/// attribute of 64 KiB and one of 512 KiB inside one stanza are read, in
+/// both framings, fed whole or as they trickle in, and so are they by
+/// `parse_element` (`tacky_xml_parse`, tests/cov_xml.rs).
+#[test]
+fn an_attribute_value_of_64_kib_or_512_kib_inside_one_stanza_is_read() {
+    for size in [64 * 1024, 512 * 1024] {
+        let value = "A".repeat(size);
+        let stanza = format!("<message xmlns='jabber:client' to='victim@example.test' id='{value}'><body>hi</body></message>");
+        for framing in [Framing::Open, Framing::Framed] {
+            for pieces in [false, true] {
+                let mut r = reader(framing);
+                let got = read_fed(&mut r, &stanza, pieces);
+                let Ok(Some(Incoming::Stanza(el))) = &got else {
+                    panic!("{size} bytes, {framing:?}, pieces {pieces}: {:?}", got.map(|_| ()))
+                };
+                assert_eq!(el.attr("id").map(str::len), Some(size), "{framing:?}");
+                assert_eq!(el.get_child("body", "jabber:client").map(|b| b.text()), Some("hi".into()));
+                // The stream goes on after it.
+                let got = read_fed(&mut r, "<message xmlns='jabber:client' id='next'/>", false);
+                assert!(matches!(&got, Ok(Some(Incoming::Stanza(el))) if el.attr("id") == Some("next")), "{framing:?}: {got:?}");
+            }
+        }
+        let el = tacky_core::stream::xml::parse_element(&stanza).unwrap();
+        assert_eq!(el.attr("id").map(str::len), Some(size));
+        // An element name and an attribute name are tokens too.
+        let name = "n".repeat(size);
+        let el = tacky_core::stream::xml::parse_element(&format!("<a xmlns='x' {name}='v'/>")).unwrap();
+        assert_eq!(el.attr(name.as_str()), Some("v"));
+    }
+}
+
+/// An attribute past the stanza bound is refused as a stanza past the
+/// stanza bound is, in both framings and by `parse_element`: never as
+/// rxml's "long name or reference", whose bound now sits at the stanza's.
+#[test]
+fn an_attribute_value_past_the_stanza_bound_is_refused_by_the_stanza_bound() {
+    let value = "A".repeat(MAX_STANZA_BYTES + 1);
+    let stanza = format!("<message xmlns='jabber:client' id='{value}'/>");
+    for framing in [Framing::Open, Framing::Framed] {
+        for pieces in [false, true] {
+            let mut r = reader(framing);
+            let got = read_fed(&mut r, &stanza, pieces);
+            assert!(
+                matches!(&got, Err(Error::Xml(m)) if m.contains("stanza exceeds") && !m.contains("long name")),
+                "{framing:?}, pieces {pieces}: {got:?}"
+            );
+        }
+    }
+    let e = tacky_core::stream::xml::parse_element(&stanza).unwrap_err().to_string();
+    assert!(e.contains("stanza exceeds") && !e.contains("long name"), "{e}");
+    // A value just inside: the stanza around it is what passes the bound.
+    let fits = MAX_STANZA_BYTES - "<message xmlns='jabber:client' id=''/>".len();
+    let el = tacky_core::stream::xml::parse_element(&format!("<message xmlns='jabber:client' id='{}'/>", "A".repeat(fits))).unwrap();
+    assert_eq!(el.attr("id").map(str::len), Some(fits));
+    let e = tacky_core::stream::xml::parse_element(&format!("<message xmlns='jabber:client' id='{}'/>", "A".repeat(fits + 1)))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("stanza exceeds"), "{e}");
+}
+
+/// The writer's side: an element that writes to more than the stanza
+/// bound is refused before anything is handed out, and the reader takes
+/// every length up to it. `check_written` is what the stream's send and
+/// `tacky_xml_write` ask (tests/cov_xml.rs, tests/stream_echo.rs).
+#[test]
+fn the_writer_is_held_to_the_stanza_bound_the_reader_takes() {
+    use tacky_core::stream::xml::check_written;
+    assert!(check_written(MAX_STANZA_BYTES).is_ok());
+    let e = check_written(MAX_STANZA_BYTES + 1).unwrap_err();
+    assert!(e.contains(&MAX_STANZA_BYTES.to_string()), "{e}");
+}

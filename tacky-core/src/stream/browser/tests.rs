@@ -520,3 +520,27 @@ impl Link {
         !self.exception && !self.pinned && !self.direct_tls && self.cipher.is_empty()
     }
 }
+
+/// B1 of the alpha7 audit in the browser build: a frame whose attribute
+/// is far past rxml's default token bound (8 KiB) is read, one past the
+/// stanza bound ends the stream as the stanza bound does, and the writer
+/// refuses an element longer than that bound with nothing sent.
+#[test]
+fn a_frame_with_a_512_kib_attribute_is_read_and_the_bound_is_the_stanzas() {
+    let (mut s, _) = connected();
+    msg(&server_open("1"));
+    let value = "A".repeat(512 * 1024);
+    msg(&format!("<message xmlns='jabber:client' id='{value}'/>"));
+    let evs = quiet(drain(&mut s));
+    assert!(matches!(&evs[1], Event::Element(e) if e.attr("id").map(str::len) == Some(value.len())), "{:?}", evs.len());
+    let before = sent().len();
+    let big = Element::builder("message", "jabber:client").attr(nc("data"), "A".repeat(1 << 20)).build();
+    assert!(matches!(s.send(&big), Err(StreamError::Arg(m)) if m.contains("bytes written")));
+    assert_eq!(sent().len(), before, "nothing went out");
+    msg(&format!("<message xmlns='jabber:client' id='{}'/>", "A".repeat(1 << 20)));
+    let evs = quiet(drain(&mut s));
+    assert!(
+        matches!(evs.last(), Some(Event::Closed(ClosedCode::Io, r)) if r.contains("stanza exceeds") && !r.contains("long name")),
+        "{evs:?}"
+    );
+}
