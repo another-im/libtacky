@@ -234,7 +234,7 @@ COMPONENTS = [
      'stdin/stdout) and `tackyd` (a Tcl program, or one appended to it), the image builder '
      '`tclimage.tcl`, and the browser host\'s event notifier (`tclemnotify.c`)',
      ('embed/',)),
-    ('`ext/`', 'C, Tcl',
+    ('`ext/`', 'C',
      'the Tcl 9 bindings: `tacky::core` (the stream, XML, JSON, the TLS channel), `tacky::crypto`, '
      'the keyring, `tacky::omemo`, `tacky::media::rtc` and its viewer, and the `sqlite3` package '
      'over SQLCipher with its tacky-crypto provider',
