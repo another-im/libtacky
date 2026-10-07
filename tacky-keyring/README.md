@@ -41,7 +41,7 @@ device secret (`"hw": true`), in which case the PIN alone is refused.
 }
 ```
 
-`autolock` is seconds of inactivity before the store locks (0 = never;
+`autolock` is seconds of inactivity before the host locks the store (0 = never;
 `null` until chosen, then 900 while a `pin` slot exists). `check` is an
 empty message sealed under the DEK: a slot that opens to another key (one
 copied from another keyring) is refused. `policy` is the same over the

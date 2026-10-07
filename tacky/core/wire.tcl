@@ -885,12 +885,6 @@ proc dispatch {msg} {
         dict set args -onerror \
             [list tacky emit callback <Error> -token $token -result]
     }
-    # Every request is user activity as far as the storage lock is concerned:
-    # the inactivity timer restarts here, before the request runs, so the UI
-    # only has to report the taps that cause no request (`storage touch`).
-    # A request that arrives while locked restarts nothing, and `lock`
-    # itself cancels the timer it just restarted.
-    catch {::tacky::backend storage touch}
     # tacky_call, not backend: it routes a synchronous error to -onerror, and lets a
     # tokenless one reach bgerror instead of dropping it.
     tacky_call ::tacky::backend $module $method {*}$args

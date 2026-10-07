@@ -22,7 +22,7 @@
 # Tcl has freed: the variable's and the statement's bytes are released at
 # lock, not zeroed.
 #
-# Locking. `lock` (the client's request, or the inactivity timer below)
+# Locking. `lock` (the host's request)
 # destroys every client - a live session with nowhere to write is worse than
 # none; MAM catches up on unlock - then closes the accounts store and drops
 # the DEK (SQLCipher zeroises its copy of the key as a connection closes).
@@ -31,20 +31,21 @@
 # arranges; what the lock screen needs (`lock_info`) is read from the keyring
 # file, never from the database.
 #
-# Inactivity. Every request the client sends resets the timer (tackyd-json's
-# dispatcher calls `touch`; the UI calls it too for taps that cause no
-# request). The delay is the keyring's `autolock` metadata - readable while
-# locked, defaulting to 15 minutes once a `pin` slot exists and never
-# otherwise - so it survives a relaunch and can be shown on the lock screen.
-# The keyring vouches for it with the DEK (its `policy`): the delay is set
-# with the key whenever the store is unlocked, a slot is cleared with it,
-# and every unlock says whether the delay in effect is still the one set
-# that way. When it is not -- the file edited by hand (to "never", say),
-# the pin slot deleted from it, the delay set while locked, or a keyring
-# from before the policy -- the store does not obey it as it stands: it
-# locks after the stricter of it and 15 minutes until the delay is set
-# again while unlocked, and `storage info` says `autolockVerified` false so
-# the UI can ask (audit of 2026-10-08, S1).
+# The autolock delay. Locking after inactivity is the host's job: it runs
+# its own timer and calls `lock` (the user's ruling, 2026-10-08: "timers
+# etc - remove. purely client job"; until then this module ran the timer,
+# restarted by every request through `touch`). What stays here is the
+# delay as data the host owns: the keyring's `autolock` metadata, readable
+# while locked (`storage info`), defaulting to 15 minutes once a `pin` slot
+# exists and never otherwise, so it survives a relaunch and can be shown
+# on the lock screen. The keyring vouches for it with the DEK (its
+# `policy`): the delay is set with the key whenever the store is unlocked,
+# a slot is cleared with it, and every unlock says whether the delay in
+# effect is still the one set that way. When it is not -- the file edited
+# by hand (to "never", say), the pin slot deleted from it, the delay set
+# while locked, or a keyring from before the policy -- `storage info` says
+# `autolockVerified` false and the host decides whether to trust it (audit
+# of 2026-10-08, S1).
 #
 # Migration from before the keyring. A store encrypted with a passphrase
 # directly (SQLCipher's own PBKDF2) has no `.keys` file and does not open
@@ -120,21 +121,12 @@ snit::type tacky_storage {
     # one copy in Tcl: `lock` and `CloseStore` clear it.
     variable Dek ""
     # Why the store is locked: startup (found locked at construction),
-    # autolock, manual (the client's `lock`), or "" while not locked.
+    # manual (the host's `lock`), or "" while not locked.
     variable LockedBy ""
-    # The pending `after` id of the inactivity timer, or "".
-    variable Timer ""
-    # The autolock delay in force, cached so `touch` costs no file read: the
-    # keyring's, or the stricter of it and DEFAULT_AUTOLOCK while it is not
-    # vouched for (RefreshAutolock).
-    variable AutolockSecs 0
     # Whether the last unlock in this process found the keyring's delay
     # vouched for by the key (the keyring's `autolock_verified`); 1 before
     # any unlock and for a keyring this process wrote.
     variable AutolockVerified 1
-    # The delay a store whose keyring delay is not vouched for locks after at
-    # most: tacky-keyring's DEFAULT_AUTOLOCK_WITH_PIN, 15 minutes.
-    typevariable DEFAULT_AUTOLOCK 900
     # Whether tacky_type's CompleteUnlock has run in this process. The
     # constructor gate in tacky/xmpp/client/client.tcl defers it while the store is locked or an
     # encrypt is pending, and it is this module that ends the deferral; any
@@ -155,13 +147,11 @@ snit::type tacky_storage {
         # deleting it.
         set State [$self OpenStore]
         if {$State eq "locked"} { set LockedBy startup }
-        $self RefreshAutolock
         $self CleanStaleMarker
         set Booted [expr {[$self status] ni {locked pending-encrypt}}]
     }
 
     destructor {
-        $self CancelTimer
         $self CloseStore
     }
 
@@ -535,8 +525,8 @@ snit::type tacky_storage {
         # The client reads this before prompting: a bound pin slot refuses
         # the PIN on its own, so the device key has to be fetched first.
         # `autolockVerified`: whether the last unlock found the delay set
-        # with the key; false means the store locks after the stricter of
-        # `autolock` and 15 minutes until the delay is set again unlocked.
+        # with the key; false is the host's to act on, since the host runs
+        # the timer.
         dict create status [$self status] slots [dict get $li slots] \
             hardware [dict get $li hardware] autolock [dict get $li autolock] lockedBy $LockedBy \
             autolockVerified $AutolockVerified
@@ -640,8 +630,6 @@ snit::type tacky_storage {
         }
         set State unlocked
         set LockedBy ""
-        $self RefreshAutolock
-        $self ArmTimer
         # A pending decrypt means the gate isn't done yet - the caller has
         # to run it before normal boot proceeds, same as pending-encrypt
         # defers CompleteUnlock at construction time.
@@ -730,7 +718,6 @@ snit::type tacky_storage {
         if {$State eq "locked"} {
             error "storage is already locked"
         }
-        $self CancelTimer
         $options(-owner) DisconnectAllAccounts
         $self CloseStore
         $self InstallLockedStand-in
@@ -765,7 +752,6 @@ snit::type tacky_storage {
         if {$State eq "plaintext"} {
             error "storage is plaintext"
         }
-        $self CancelTimer
         $options(-owner) DisconnectAllAccounts
         $self CloseStore
         file delete -force -- [$self KeyringPath]
@@ -820,8 +806,6 @@ snit::type tacky_storage {
             }
         }
         ::tacky::core::keyring::set_slot [$self KeyringPath] [SecretDict pin $pin $device] $Dek
-        $self RefreshAutolock
-        $self ArmTimer
         return
     }
 
@@ -854,16 +838,16 @@ snit::type tacky_storage {
             error "storage has no $slot slot"
         }
         ::tacky::core::keyring::clear_slot [$self KeyringPath] $slot $Dek
-        $self RefreshAutolock
-        $self ArmTimer
     }
 
-    # -- the inactivity timer ------------------------------------------------
+    # -- the autolock delay ------------------------------------------------
 
-    # Set the inactivity delay in seconds; 0 = never. Persisted in the
-    # keyring, so it is readable while locked and settable then too. Set
-    # while unlocked it is vouched for with the DEK; set while locked it is
-    # not, and the next unlock finds it unvouched (see the header).
+    # Store the host's inactivity delay in seconds; 0 = never. libtacky runs
+    # no timer: the host reads the delay (`storage info`) and locks with
+    # `lock`. Persisted in the keyring, so it is readable while locked and
+    # settable then too. Set while unlocked it is vouched for with the DEK;
+    # set while locked it is not, and the next unlock finds it unvouched
+    # (see the header).
     tackymethod set_autolock {args} {
         set seconds [dict get $args -seconds]
         if {![string is integer -strict $seconds] || $seconds < 0} {
@@ -881,44 +865,7 @@ snit::type tacky_storage {
         } else {
             ::tacky::core::keyring::set_autolock [$self KeyringPath] $seconds
         }
-        $self RefreshAutolock
-        $self ArmTimer
         return
-    }
-
-    # The UI reports user activity that caused no request. Every request
-    # counts too: tacky::core::wire's dispatcher calls this before routing one.
-    tackymethod touch {args} {
-        $self ArmTimer
-        return
-    }
-
-    # The delay in force: the keyring's while it is vouched for, else the
-    # stricter of it and DEFAULT_AUTOLOCK (0 being "never", the loosest).
-    method RefreshAutolock {} {
-        set secs [dict get [$self KeyringInfo] autolock]
-        if {!$AutolockVerified && [$self HasKeyring] && ($secs == 0 || $secs > $DEFAULT_AUTOLOCK)} {
-            set secs $DEFAULT_AUTOLOCK
-        }
-        set AutolockSecs $secs
-    }
-
-    # (Re)start the timer from now. A no-op unless the store is unlocked and
-    # a delay is set, so calling it on every request is cheap.
-    method ArmTimer {} {
-        $self CancelTimer
-        if {$State ne "unlocked" || $AutolockSecs <= 0} return
-        set Timer [after [expr {$AutolockSecs * 1000}] [mymethod AutoLock]]
-    }
-
-    method CancelTimer {} {
-        if {$Timer ne ""} { after cancel $Timer; set Timer "" }
-    }
-
-    method AutoLock {} {
-        set Timer ""
-        if {$State ne "unlocked"} return
-        $self Lock autolock
     }
 
     # -- the backup file ---------------------------------------------------------
@@ -1004,7 +951,6 @@ snit::type tacky_storage {
             if {[dict get $args -pin] eq ""} { error "pin must not be empty" }
             lappend slots [SecretDict pin [dict get $args -pin]]
         }
-        $self CancelTimer
         $options(-owner) DisconnectAllAccounts
         $self CloseStore
         if {[catch {
@@ -1023,8 +969,6 @@ snit::type tacky_storage {
         $self OpenWithDek $dek passphrase $passphrase
         set State unlocked
         set LockedBy ""
-        $self RefreshAutolock
-        $self ArmTimer
         $self Resume
         $options(-owner) emit storage <Imported> -accounts [dict get $r accounts]
         return $r
@@ -1097,7 +1041,6 @@ snit::type tacky_storage {
     # file, updates State, clears the pending marker, and finishes the boot
     # or reconnects - no restart needed.
     method FinishMigration {direction secretKind secret newState} {
-        $self CancelTimer
         $options(-owner) DisconnectAllAccounts
         $self Migrate $direction $secretKind $secret
         if {$direction eq "decrypt"} {
@@ -1111,8 +1054,6 @@ snit::type tacky_storage {
         set State $newState
         set LockedBy ""
         $self MarkerDelete
-        $self RefreshAutolock
-        $self ArmTimer
         $self Resume
     }
 

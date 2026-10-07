@@ -555,18 +555,25 @@ Facts for a host moving its libtacky pin past `v1.0.0-alpha6`, read from
   `tacky::core::keyring` is 0.2, its `unwrap` answers `{dek ..
   autolock_verified ..}` rather than the DEK, and `clear_slot` and
   `set_autolock` take an optional DEK.
-- **The autolock policy is enforced (2026-10-08).** The keyring's policy
+- **No auto-lock timer in libtacky (2026-10-08).** The user: "timers etc
+  - remove. purely client job". The storage module runs no inactivity
+  timer any more and `storage touch` is gone (the wire no longer calls it
+  before every request); `<Locked>`'s reason is `manual` or `startup`,
+  never `autolock`. A host that wants the store to lock after inactivity
+  runs its own timer, reading the delay from `storage info`'s `autolock`
+  (still stored in the keyring by `storage set_autolock`, readable while
+  locked), and calls `storage lock` when it fires.
+- **The autolock policy is reported (2026-10-08).** The keyring's policy
   covers the delay in effect (a `null` delay is 900 s beside a pin slot, 0
   without), and a format 1 file's delay, or a delay set while locked, is
   never vouched for. The storage module sets the delay with the key while
-  unlocked, and when an unlock finds the delay unvouched it locks after
-  the stricter of it and 900 s until the delay is set again; `storage
-  info` carries `autolockVerified`. An alpha6 keyring's policy counts only
-  for a `null` delay beside a pin slot, so after the pin bump most
-  existing keyrings report `autolockVerified` false once, and a
-  passphrase-only store with no delay set starts locking after 900 s until
-  the user sets the delay. No file format change: the file is still
-  version 2 and an alpha6 build reads what this one writes.
+  unlocked and clears slots with it; `storage info` carries
+  `autolockVerified`, and whether to trust a false one is the host's. An
+  alpha6 keyring's policy counts only for a `null` delay beside a pin
+  slot, so after the pin bump most existing keyrings report
+  `autolockVerified` false until the delay is set again while unlocked. No
+  file format change: the file is still version 2 and an alpha6 build
+  reads what this one writes.
 - **Argon2 bounds lowered (2026-10-08).** A keyring slot or a backup may
   ask for at most 256 MiB and 8 passes (1 GiB and 32 before); no build
   ever wrote more than 64 MiB and 3.

@@ -186,8 +186,7 @@ namespace eval ::tacky::core::wire {
         storage {
             cancel_pending clear_device_key clear_pin decrypt destroy encrypt
             export import info inspect_backup lock request_decrypt
-            request_encrypt set_autolock set_device_key set_pin status touch
-            unlock
+            request_encrypt set_autolock set_device_key set_pin status unlock
         }
         stories {
             delete list mark_viewed publish
