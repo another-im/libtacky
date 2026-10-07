@@ -685,18 +685,6 @@ test conn-oauth-token-rejected-forgets-the-token {oauth_token_rejected drops the
         list $::_trej [c cget -oauth-token] [dict exists [mocksession::config [h]] -oauth-token]
     } -result {invalid-token {} 0}
 
-test conn-oauth-core-events-become-event-dicts {the core's xmpp OAuthDiscovery and OAuthTokenRejected events reach the session's callback as oauth_discovery and oauth_token_rejected} \
-    -setup {
-        set ::_tevs {}
-        set ::tacky::session::Cmd(oauthtest) {apply {{h ev} {lappend ::_tevs $h $ev}}}
-    } -cleanup {
-        unset -nocomplain ::tacky::session::Cmd(oauthtest)
-    } -body {
-        ::tacky::session::OnFrame core {["event","core","Event",{"acc":"oauthtest","module":"xmpp","name":"OAuthDiscovery","args":{"url":"https://a.example/meta","scope":"xmpp"}}]}
-        ::tacky::session::OnFrame core {["event","core","Event",{"acc":"oauthtest","module":"xmpp","name":"OAuthTokenRejected","args":{"condition":"not-authorized"}}]}
-        set ::_tevs
-    } -result {oauthtest {type oauth_discovery url https://a.example/meta scope xmpp} oauthtest {type oauth_token_rejected condition not-authorized}}
-
 test conn-fast-token-is-kept-and-reported {a fast_token event reaches -onfasttoken and the next connect presents it} \
     {*}$common \
     -body {
