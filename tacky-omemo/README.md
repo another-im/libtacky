@@ -18,7 +18,7 @@ here stores, fetches or trusts anything.
 
 | file | what |
 |---|---|
-| `src/lib.rs` | `Key`, `KeyPair`, `Error` (`Random`, `Encoding`, `Crypto`, `State`), the `Profile` trait and `Legacy`, OMEMO 0.3's constants |
+| `src/lib.rs` | `Key`, `KeyPair`, `Error` (`Random`, `Encoding`, `Crypto`, `State`, `Identity`), the `Profile` trait and `Legacy`, OMEMO 0.3's constants |
 | `src/protobuf.rs` | the varints and length-delimited fields OMEMO uses, written and read without a schema compiler |
 | `src/wire.rs` | the ratchet message and the pre-key message, with the profile's version byte, key prefix and MAC |
 | `src/xeddsa.rs` | `sign` and `verify` as libsignal makes them, over curve25519-dalek |
@@ -52,6 +52,12 @@ In short:
   kept as the previous one and tried when the current one refuses a message,
   libsignal's archive cut to one state, so two devices that initiated at once
   converge.
+- A restart under another identity key than the session's is refused as
+  `Identity` (`TACKY_OMEMO_E_IDENTITY`) once it has verified, with nothing
+  changed, where libsignal asks its identity store: a new identity under a
+  device goes through the host's trust and `accept`, never silently into an
+  existing session. `tacky_omemo_prekey_message_identity` names the key it
+  claims.
 - A pre-key message whose key exchange was accepted before and is neither
   state's any longer is a replay, `State`: the session remembers the last 40
   base keys, the store those of key exchanges without a one-time pre-key for

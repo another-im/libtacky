@@ -62,6 +62,12 @@ extern "C" {
 #define TACKY_OMEMO_E_NULL     (-5)
 /* An `out_cap` too small for the result. */
 #define TACKY_OMEMO_E_LENGTH   (-6)
+/* A pre-key message that verified but would restart an existing session
+ * under another identity key than the session's (decrypt_key). Nothing was
+ * changed: the key it claims (tacky_omemo_prekey_message_identity) is a new
+ * identity under that device, for the caller's trust decision, and a
+ * session with it is started only through tacky_omemo_session_accept. */
+#define TACKY_OMEMO_E_IDENTITY (-7)
 
 /* A device's keys: the identity, the signed pre-key (and the one before it,
  * kept through one rotation), and the one-time pre-keys. */
@@ -185,13 +191,22 @@ int tacky_omemo_session_encrypt_key(tacky_omemo_session_t *session,
  * previous one: a message the current state refuses is tried on it, which
  * is how two devices that initiated at once converge. A pre-key message
  * whose key exchange was accepted before and is no longer either state's
- * is a replay, TACKY_OMEMO_E_STATE. `*used_prekey` is as for _accept. */
+ * is a replay, TACKY_OMEMO_E_STATE; one that would restart the session
+ * under another identity key is TACKY_OMEMO_E_IDENTITY, with nothing
+ * changed. `*used_prekey` is as for _accept. */
 int tacky_omemo_session_decrypt_key(tacky_omemo_session_t *session,
                                       tacky_omemo_store_t *store,
                                       const uint8_t *message, size_t len,
                                       int prekey,
                                       uint8_t *key, size_t key_cap, size_t *key_len,
                                       uint32_t *used_prekey);
+
+/* The identity key a pre-key message claims, raw, into `out`, without
+ * verifying anything: for a caller told TACKY_OMEMO_E_IDENTITY to record
+ * the key the device now claims. TACKY_OMEMO_E_ENCODING when the bytes are
+ * not a pre-key message. */
+int tacky_omemo_prekey_message_identity(const uint8_t *message, size_t len,
+                                        uint8_t out[32]);
 
 /* 1 when 53 messages have been unwrapped since the session last wrapped one:
  * send the peer a heartbeat, an empty encrypt_key in a message without

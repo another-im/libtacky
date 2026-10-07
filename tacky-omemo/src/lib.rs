@@ -70,9 +70,9 @@ impl std::fmt::Debug for KeyPair {
     }
 }
 
-/// What can go wrong. Four kinds, because a host acts differently on each:
+/// What can go wrong. Five kinds, because a host acts differently on each:
 /// retry randomness, drop a malformed message, treat a failed check as the
-/// peer's fault or ours, or start the session over.
+/// peer's fault or ours, start the session over, or ask whom to trust.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     /// The operating system gave no random bytes.
@@ -89,6 +89,11 @@ pub enum Error {
     /// encrypt before it was started, a pre-key message whose key exchange
     /// was accepted before and is no longer the session's.
     State,
+    /// A pre-key message that would restart a session under another
+    /// identity key than the session's: it verified, and was refused with
+    /// nothing changed, so that a new identity reaches the host's trust
+    /// decision instead of replacing a session it trusts.
+    Identity,
 }
 
 impl std::fmt::Display for Error {
@@ -98,6 +103,7 @@ impl std::fmt::Display for Error {
             Error::Encoding => "malformed bytes",
             Error::Crypto => "a MAC, tag, signature or key agreement did not verify",
             Error::State => "the ratchet cannot take this step",
+            Error::Identity => "a key exchange under another identity than the session's",
         })
     }
 }
@@ -165,7 +171,7 @@ mod tests {
 
     #[test]
     fn errors_say_what_went_wrong() {
-        for (error, word) in [(Error::Random, "random"), (Error::Encoding, "malformed"), (Error::Crypto, "verify"), (Error::State, "step")] {
+        for (error, word) in [(Error::Random, "random"), (Error::Encoding, "malformed"), (Error::Crypto, "verify"), (Error::State, "step"), (Error::Identity, "identity")] {
             assert!(error.to_string().contains(word), "{error:?}: {error}");
         }
     }

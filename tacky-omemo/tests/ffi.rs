@@ -267,6 +267,37 @@ fn accept_and_decrypt_refuse_and_change_nothing() {
 }
 
 #[test]
+fn a_restart_from_another_identity_is_refused() {
+    let (alice, bob, mallory) = (new_store(), new_store(), new_store());
+    let a = initiate(alice, bob);
+    let (first, _) = encrypt(a, alice, b"first");
+    let mut b = null_mut();
+    let mut used = 0;
+    fetch(|out, cap, len| unsafe { tacky_omemo_session_accept(bob, first.as_ptr(), first.len(), &mut b, out, cap, len, &mut used) }).unwrap();
+    let m = initiate(mallory, bob);
+    let (claim, prekey) = encrypt(m, mallory, b"it is me, alice");
+    assert_eq!(prekey, 1);
+    let (session, store) = (session_bytes(b), store_bytes(bob));
+    let (mut key, mut len, mut identity) = ([0; 32], 0, [0; 32]);
+    let rc = unsafe { tacky_omemo_session_decrypt_key(b, bob, claim.as_ptr(), claim.len(), 1, key.as_mut_ptr(), 32, &mut len, &mut used) };
+    assert_eq!(rc, TACKY_OMEMO_E_IDENTITY);
+    assert_eq!((session_bytes(b), store_bytes(bob)), (session, store), "nothing changed, no pre-key spent");
+    unsafe {
+        assert_eq!(tacky_omemo_session_remote_identity(b, &mut identity), 0);
+        assert_eq!(identity, self::identity(alice));
+        // What it claims, for the host to record.
+        assert_eq!(tacky_omemo_prekey_message_identity(claim.as_ptr(), claim.len(), &mut identity), 0);
+        assert_eq!(identity, self::identity(mallory));
+        assert_eq!(tacky_omemo_prekey_message_identity(b"\x33".as_ptr(), 1, &mut identity), TACKY_OMEMO_E_ENCODING);
+        assert_eq!(tacky_omemo_prekey_message_identity(claim.as_ptr(), claim.len(), null_mut()), TACKY_OMEMO_E_NULL);
+        for (session, store) in [(a, alice), (b, bob), (m, mallory)] {
+            tacky_omemo_session_free(session);
+            tacky_omemo_store_free(store);
+        }
+    }
+}
+
+#[test]
 fn sessions_refuse_null_and_what_they_did_not_write() {
     let (alice, bob) = (new_store(), new_store());
     let a = initiate(alice, bob);
@@ -343,7 +374,7 @@ fn header_and_source_name_the_same_functions() {
     let header = include_str!("../include/tacky_omemo.h");
     let code: String = header.split("/*").map(|s| s.split_once("*/").map_or(s, |(_, code)| code)).collect();
     let declared: BTreeSet<&str> = code.split('(').filter_map(|s| s.rsplit(ident).next()).filter(|name| name.starts_with("tacky_omemo_")).collect();
-    assert_eq!(defined.len(), 22);
+    assert_eq!(defined.len(), 23);
     assert_eq!(defined, declared);
 }
 

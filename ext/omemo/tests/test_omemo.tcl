@@ -40,7 +40,7 @@ puts "-- package and command surface"
 check "package version" {[package present tacky::omemo] eq "0.2"}
 check "tacky::omemo::ratchet is an ensemble of five" {[namespace ensemble exists ::tacky::omemo::ratchet] && [lsort [namespace eval ::tacky::omemo::ratchet {namespace export}]] eq {fingerprint payload session store verify}}
 check "store has nine subcommands" {[lsort [info commands ::tacky::omemo::ratchet::store::*]] eq [lsort [lmap c {bundle free from_bytes identity new refill_prekeys rotate_signed_prekey sign to_bytes} {string cat ::tacky::omemo::ratchet::store:: $c}]]}
-check "session has nine" {[llength [info commands ::tacky::omemo::ratchet::session::*]] == 9}
+check "session has ten" {[lsort [info commands ::tacky::omemo::ratchet::session::*]] eq [lsort [lmap c {accept decrypt_key encrypt_key free from_bytes initiate prekey_identity remote_identity to_bytes wants_heartbeat} {string cat ::tacky::omemo::ratchet::session:: $c}]]}
 check "payload has two" {[lsort [info commands ::tacky::omemo::ratchet::payload::*]] eq {::tacky::omemo::ratchet::payload::open ::tacky::omemo::ratchet::payload::seal}}
 check "the long names work" {[string length [::tacky::omemo::ratchet::fingerprint [string repeat \x09 32]]] == 64}
 
@@ -181,6 +181,19 @@ check "PREKEY must be a boolean" {[errname {session decrypt_key $b_ $bob [dict g
 set got [session decrypt_key $b_ $bob [dict get $second bytes] yes]
 check "decrypt_key: key_material, used_prekey 0 for a repeat of the base key" {[dict get $got key_material] eq [utf8 second] && [dict get $got used_prekey] == 0}
 check "unwrapped twice is STATE" {[errname {session decrypt_key $b_ $bob [dict get $second bytes] 1}] eq "STATE"}
+
+# Mallory's key exchange under Alice's device: verified, refused, nothing moved.
+set mallory [store new]
+set m [session initiate $mallory -identity $ikb -signed_prekey [dict get $bb signed_prekey]]
+set claim [dict get [session encrypt_key $m $mallory [utf8 "it is me"]] bytes]
+set kept [list [session to_bytes $b_] [store to_bytes $bob]]
+check "a restart under another identity is IDENTITY" {[errname {session decrypt_key $b_ $bob $claim 1}] eq "IDENTITY"}
+check "errorcode {TACKY tacky::omemo -7 IDENTITY}" {$::errorCode eq {TACKY tacky::omemo -7 IDENTITY}}
+check "and changes nothing" {[list [session to_bytes $b_] [store to_bytes $bob]] eq $kept && [session remote_identity $b_] eq $ika}
+check "prekey_identity names the key it claims" {[session prekey_identity $claim] eq [store identity $mallory]}
+check "of a pre-key message only: ENCODING" {[errname {session prekey_identity \x33}] eq "ENCODING"}
+session free $m
+store free $mallory
 
 set reply [session encrypt_key $b_ $bob [utf8 reply]]
 check "Bob's reply is a plain message" {[dict get $reply prekey] == 0}

@@ -219,7 +219,12 @@ impl<P: Profile> Session<P> {
     /// the previous. A ratchet message the current state refuses is tried
     /// on the previous one, which becomes current if it opens it. The MAC
     /// is checked before anything is believed ([`Error::Crypto`]); a
-    /// message too far ahead is [`Error::State`].
+    /// message too far ahead is [`Error::State`]. A restart under another
+    /// identity key than the session's is [`Error::Identity`], once the
+    /// message has verified, and changes nothing: anyone can make a valid
+    /// key exchange from our public bundle, so a new identity under a
+    /// device we have a session with is for the host to decide on, through
+    /// [`Session::accept`] and its trust, as for a device it never saw.
     pub fn decrypt_key(&mut self, store: &mut Store, bytes: &[u8], prekey: bool) -> Result<Unwrapped, Error> {
         let our_identity = store.identity().public;
         if prekey {
@@ -238,6 +243,9 @@ impl<P: Profile> Session<P> {
                 return Err(Error::State);
             }
             let (state, next_store, unwrapped) = State::accept::<P>(store, &message)?;
+            if state.remote_identity != self.state.remote_identity {
+                return Err(Error::Identity);
+            }
             self.previous = Some(std::mem::replace(&mut self.state, state));
             self.accepted.push(message.base);
             let excess = self.accepted.len().saturating_sub(MAX_ACCEPTED_BASES);
@@ -1103,6 +1111,29 @@ mod tests {
         assert_eq!(Omemo::accept(&mut bob.clone(), &first).unwrap_err(), Error::State);
         bob.rotate_signed_prekey().unwrap();
         assert_eq!(Omemo::accept(&mut bob, &first).unwrap_err(), Error::State);
+    }
+
+    #[test]
+    fn a_restart_from_another_identity_is_refused() {
+        for with_prekey in [false, true] {
+            let (mut alice, mut a, mut bob, mut b) = established();
+            let mallory = Store::generate().unwrap();
+            let mut m = Omemo::initiate(&mallory, &bundle_of(&bob, with_prekey)).unwrap();
+            let (bytes, prekey) = m.encrypt_key(&mallory, b"it is me, alice").unwrap();
+            assert!(prekey);
+            let (session, store) = (b.to_bytes(), bob.clone());
+            assert_eq!(b.decrypt_key(&mut bob, &bytes, true).unwrap_err(), Error::Identity);
+            assert_eq!(b.remote_identity(), &alice.identity().public);
+            assert_eq!((b.to_bytes(), &bob), (session, &store), "nothing changed, no pre-key spent");
+            // A tampered one is no identity claim: it fails the MAC first.
+            let mut tampered = bytes.clone();
+            *tampered.last_mut().unwrap() ^= 1;
+            assert_eq!(b.decrypt_key(&mut bob, &tampered, true).unwrap_err(), Error::Crypto);
+            // The host may accept it as the new device it is.
+            assert_eq!(Omemo::accept(&mut bob.clone(), &bytes).unwrap().0.remote_identity(), &mallory.identity().public);
+            deliver(&alice, &mut a, &mut bob, &mut b, b"the real alice");
+            deliver(&bob, &mut b, &mut alice, &mut a, b"still hers");
+        }
     }
 
     #[test]

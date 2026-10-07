@@ -32,6 +32,8 @@ pub const TACKY_OMEMO_E_STATE: c_int = -4;
 pub const TACKY_OMEMO_E_NULL: c_int = -5;
 /// An output buffer too small for the result.
 pub const TACKY_OMEMO_E_LENGTH: c_int = -6;
+/// [`Error::Identity`].
+pub const TACKY_OMEMO_E_IDENTITY: c_int = -7;
 
 /// The one profile the ABI speaks for now (`tacky_omemo_session_t`).
 type Omemo = Session<Legacy>;
@@ -52,6 +54,7 @@ fn code(error: Error) -> c_int {
         Error::Encoding => TACKY_OMEMO_E_ENCODING,
         Error::Crypto => TACKY_OMEMO_E_CRYPTO,
         Error::State => TACKY_OMEMO_E_STATE,
+        Error::Identity => TACKY_OMEMO_E_IDENTITY,
     }
 }
 
@@ -365,6 +368,20 @@ pub unsafe extern "C" fn tacky_omemo_session_decrypt_key(session: *mut Omemo, st
     })
 }
 
+/// The identity key a pre-key message claims.
+///
+/// # Safety
+/// As the header states for `tacky_omemo_prekey_message_identity`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_omemo_prekey_message_identity(message: *const u8, len: usize, out: *mut Key) -> c_int {
+    run(|| {
+        // SAFETY: the header asks for `len` readable bytes at `message` and 32 writable ones at `out`.
+        let (message, out) = unsafe { (bytes(message, len)?, get_mut(out)?) };
+        *out = crate::wire::parse_prekey_message::<Legacy>(message).map_err(code)?.identity;
+        Ok(())
+    })
+}
+
 /// 1 when a heartbeat is due, else 0.
 ///
 /// # Safety
@@ -468,7 +485,7 @@ mod tests {
 
     #[test]
     fn errors_map_to_their_codes() {
-        let codes = [Error::Random, Error::Encoding, Error::Crypto, Error::State].map(code);
-        assert_eq!(codes, [TACKY_OMEMO_E_RANDOM, TACKY_OMEMO_E_ENCODING, TACKY_OMEMO_E_CRYPTO, TACKY_OMEMO_E_STATE]);
+        let codes = [Error::Random, Error::Encoding, Error::Crypto, Error::State, Error::Identity].map(code);
+        assert_eq!(codes, [TACKY_OMEMO_E_RANDOM, TACKY_OMEMO_E_ENCODING, TACKY_OMEMO_E_CRYPTO, TACKY_OMEMO_E_STATE, TACKY_OMEMO_E_IDENTITY]);
     }
 }

@@ -1502,6 +1502,30 @@ proc ::test::omemo::romeoDevices {} {
     lsort -integer [lmap row [c omemo trust_list -jid $::test::omemo::ROMEO] { dict get $row device }]
 }
 
+test omemo-inbound-from-changed-identity-leaves-the-session {a key exchange under a new identity to a device we have a session with is refused by the ratchet itself (IDENTITY), which moves nothing: the session and the store are as they were, no pre-key is spent, and the device is marked as changed as before} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        ::test::omemo::romeoLearnsJuliet
+        c feed [::test::omemo::romeoSends first]
+        ::test::omemo::settle
+        set sess [c omemo Session $::test::omemo::ROMEO $::test::omemo::RDEV]
+        set before [list [tacky::omemo::ratchet session to_bytes $sess] \
+            [llength [dict get [c omemo OwnBundle legacy] prekeys]]]
+        set ::R2 [omemo_peer $::test::omemo::ROMEO $::test::omemo::RDEV]
+        ::test::omemo::romeoLearnsJuliet legacy $::R2
+        c clear
+        c feed [::test::omemo::romeoSends impostor legacy $::R2]
+        ::test::omemo::settle
+        set now [c omemo Session $::test::omemo::ROMEO $::test::omemo::RDEV]
+        set after [list [tacky::omemo::ratchet session to_bytes $now] \
+            [llength [dict get [c omemo OwnBundle legacy] prekeys]]]
+        set row [::test::omemo::romeoRow]
+        list [::test::omemo::bodies] [expr {$now eq $sess}] [expr {$after eq $before}] \
+            [dict get $row trust] [expr {[dict get $row new_fingerprint] eq [$::R2 fingerprint]}]
+    } \
+    -result {{{[OMEMO] Sender's identity key changed - possible MITM}} 1 1 compromised 1}
+
 test omemo-accept-identity-pins-the-key-shown {accept_identity with the fingerprint the user was shown is refused when the device has claimed another key since, changing nothing, and pins the key shown otherwise (written in any case, with spaces)} \
     {*}$common -body {
         ::test::omemo::up

@@ -22,6 +22,7 @@
  *                        -> {key_material BYTES used_prekey N}
  *   tacky::omemo::ratchet session wants_heartbeat | remote_identity | to_bytes |
  *                        free  SESSION;  from_bytes BYTES      -> SESSION
+ *   tacky::omemo::ratchet session prekey_identity BYTES        -> KEY
  *   tacky::omemo::ratchet payload seal PLAINTEXT -> {iv IV ciphertext BYTES key_material BYTES}
  *   tacky::omemo::ratchet payload open MATERIAL IV CIPHERTEXT         -> PLAINTEXT
  *
@@ -38,7 +39,7 @@
  *
  * Errors raise with -errorcode {TACKY tacky::omemo <code> <NAME>}, the ABI's
  * status and its TACKY_OMEMO_E_* name without the prefix (RANDOM,
- * ENCODING, CRYPTO, STATE, NULL, LENGTH; OTHER for a code this file does
+ * ENCODING, CRYPTO, STATE, NULL, LENGTH, IDENTITY; OTHER for a code this file does
  * not know), and BAD_HANDLE for a handle this interpreter does not have.
  *
  * Built with -DUSE_TCL_STUBS against the Tcl 9 stub library (ROBOTS.md §7.1).
@@ -62,6 +63,7 @@ code_name(int rc)
     case TACKY_OMEMO_E_STATE:    return "STATE";
     case TACKY_OMEMO_E_NULL:     return "NULL";
     case TACKY_OMEMO_E_LENGTH:   return "LENGTH";
+    case TACKY_OMEMO_E_IDENTITY: return "IDENTITY";
     default:                       return "OTHER";
     }
 }
@@ -77,6 +79,7 @@ code_text(int rc)
     case TACKY_OMEMO_E_STATE:    return "the ratchet cannot take this step";
     case TACKY_OMEMO_E_NULL:     return "a NULL where the ratchet wanted a pointer";
     case TACKY_OMEMO_E_LENGTH:   return "a result larger than its buffer";
+    case TACKY_OMEMO_E_IDENTITY: return "a key exchange under another identity than the session's";
     default:                       return "a status the binding does not know";
     }
 }
@@ -573,6 +576,24 @@ SessionRemoteIdentityCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *c
     return TCL_OK;
 }
 
+/* tacky::omemo::ratchet session prekey_identity BYTES -> KEY: the identity a
+ * pre-key message claims, for a decrypt_key refused with IDENTITY. */
+static int
+SessionPrekeyIdentityCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    const unsigned char *message;
+    Tcl_Size len;
+    uint8_t key[32];
+    int rc;
+    (void) cd;
+    if (objc != 2) return atcl_wrong_args(interp, 1, objv, "bytes");
+    if ((message = atcl_bytes(interp, objv[1], &len)) == NULL) return TCL_ERROR;
+    rc = tacky_omemo_prekey_message_identity(message, (size_t) len, key);
+    if (rc != 0) return fail(interp, objv, rc);
+    Tcl_SetObjResult(interp, atcl_new_bytes(key, sizeof key));
+    return TCL_OK;
+}
+
 /* tacky::omemo::ratchet session to_bytes SESSION -> BYTES */
 static int
 SessionToBytesCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
@@ -708,6 +729,7 @@ Tackyomemo_Init(Tcl_Interp *interp)
         {"::tacky::omemo::ratchet::session::decrypt_key",        SessionDecryptCmd},
         {"::tacky::omemo::ratchet::session::wants_heartbeat",    SessionHeartbeatCmd},
         {"::tacky::omemo::ratchet::session::remote_identity",    SessionRemoteIdentityCmd},
+        {"::tacky::omemo::ratchet::session::prekey_identity",    SessionPrekeyIdentityCmd},
         {"::tacky::omemo::ratchet::session::to_bytes",           SessionToBytesCmd},
         {"::tacky::omemo::ratchet::session::from_bytes",         SessionFromBytesCmd},
         {"::tacky::omemo::ratchet::session::free",               SessionFreeCmd},
