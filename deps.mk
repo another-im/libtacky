@@ -2,8 +2,8 @@
 #
 # Everything the archive merges that is not a Tcl script: the crypto library
 # (LibreSSL, from a pinned tarball), the sqlite3 Tcl package (SQLCipher, from
-# a pinned tarball, over LibreSSL), libomemo-c and tacky-omemo, the Rust
-# FFI archive (the keyring and session crates), the one native media backend
+# a pinned tarball, over LibreSSL), the Rust FFI archive (the keyring and
+# session crates), the OMEMO ratchet's archive (tacky-ratchet), the one native media backend
 # MEDIA_BACKEND names (webrtc: platforms/webrtc.mk's library; another-rtc: the
 # another-rtc repository's three Tcl extensions), and the shared Tcl 9
 # extensions in _build/ext/ that the test suites load into the machine's own
@@ -26,8 +26,7 @@
 # the clients' Flatpak manifests, DEPLOY.md) are unchanged.
 #
 # One crypto library for the whole tree: LibreSSL, built here for every build
-# alike, since no distribution we build on packages it. tacky-omemo uses it
-# directly, another-rtc's libdatachannel is built against it for DTLS-SRTP
+# alike, since no distribution we build on packages it. another-rtc's libdatachannel is built against it for DTLS-SRTP
 # (ANOTHER_RTC_MAKE hands it the prefix), the sqlite3
 # package's SQLCipher runs on it (ext/sqlite3/sqlcipher_libressl.c), and the
 # XMPP stream's TLS is rustls inside
@@ -162,17 +161,15 @@ TACKY_KEYRING_DIR := $(TACKY_DIR)/native/tacky-keyring
 TACKY_XMPP_DIR    := $(TACKY_DIR)/native/tacky-xmpp
 TACKY_CORE_DIR    := $(TACKY_DIR)/native/tacky-core
 FFI_DIR           := $(TACKY_CORE_DIR)
-OMEMO_DIR     := $(TACKY_DIR)/native/tacky-omemo
-LIBOMEMO_DIR  := $(OMEMO_DIR)/third_party/libomemo-c
 # Tcl extensions of our own (ROBOTS.md §7.1; ARCHITECTURE.md §9 for where
 # each lives since 2026-09-29), all stubs-linked:
 #   ext/<name>        the bindings of this repository's own components --
 #                     tackycore, tackykeyring, tackyxml, tackytls -- over the
-#                     FFI, on the shared header layer in ext/common;
+#                     FFI, and tackyomemo over the ratchet's, on the shared
+#                     header layer in ext/common;
 #   ext/sqlite3       the `sqlite3` Tcl package itself: SQLCipher's
 #                     amalgamation and tclsqlite.c from the pinned tarball,
 #                     with our LibreSSL provider (LOCALSTORE.md §2);
-#   native/tacky-omemo/tcl   tackyomemo, the binding beside the C library it binds;
 #   ext/tclcrypto/ ext/tclemnotify/
 #                     general-purpose extensions, each a directory with its own
 #                     Makefile and suite that needs nothing of Tacky's (future
@@ -180,7 +177,6 @@ LIBOMEMO_DIR  := $(OMEMO_DIR)/third_party/libomemo-c
 #                     Makefiles.
 EXT_SRC         := $(TACKY_DIR)/ext
 EXT_COMMON      := $(EXT_SRC)/common
-TACKYOMEMO_TCL  := $(TACKY_DIR)/native/tacky-omemo/tcl
 TCLCRYPTO_DIR   := $(TACKY_DIR)/ext/tclcrypto
 TCLEMNOTIFY_DIR := $(TACKY_DIR)/ext/tclemnotify
 EXT_DIR         := $(TACKY_DIR)/_build/ext
@@ -218,13 +214,6 @@ TCLEXT_OPT    ?= -O2
 # tcl.mk nor the Makefile can place it elsewhere, is
 # {libtacky.a,dist/,_build/ext/}; a container run therefore replaces those, and
 # the next host build remakes them.
-OMEMO_BUILD    ?= $(OMEMO_DIR)/build
-LIBOMEMO_BUILD ?= $(LIBOMEMO_DIR)/build
-# Absolute, like CARGO_TARGET_DIR: the archive rules name these outputs
-# through $(abspath), and make matches a prerequisite to a rule by its text.
-override OMEMO_BUILD    := $(abspath $(OMEMO_BUILD))
-override LIBOMEMO_BUILD := $(abspath $(LIBOMEMO_BUILD))
-
 CARGO         ?= cargo
 CMAKE         ?= cmake
 NINJA         ?= ninja
@@ -309,60 +298,25 @@ SQLCIPHER_CFLAGS := -DSQLITE_HAS_CODEC -DSQLITE_TEMP_STORE=2 -DSQLITE_THREADSAFE
                     -DSQLCIPHER_CRYPTO_CUSTOM=sqlcipher_libressl_setup \
                     -DSQLITE_OMIT_CODEC_FROM_TCL -DSQLCIPHER_OMIT_DEFAULT_LOGGING -DHAVE_STDINT_H=1
 
-.PHONY: rust omemo libomemo \
+.PHONY: rust \
         sqlite3 tackykeyring tackyxml tackytls tls-test-server tackycore tclcrypto tackyomemo libressl sqlcipher-sources libtacky \
         floor floor-test floor-clean floor-distclean \
-        test-rust test-rust-full test-omemo test-media test-media-webrtc test-sqlite3 test-tackykeyring test-tackyxml test-tackytls test-tackycore \
+        test-rust test-rust-full test-media test-media-webrtc test-sqlite3 test-tackykeyring test-tackyxml test-tackytls test-tackycore \
         test-tclcrypto test-libressl test-tackyomemo test-tclemnotify test-tclemnotify-native \
         test-tacky test-tacky-prosody test-tacky-ejabberd test-integration test-tackyd-json test-lib \
         headers check-headers doc check-api gen-api
 
 ## floor: everything under the archive that a machine's own Tcl can load --
-##   the crates, tacky-omemo, the media backend MEDIA_BACKEND names, the
+##   the crates, the media backend MEDIA_BACKEND names, the
 ##   shared extensions in _build/ext/, and the load check. What build.mk's `all` and this
 ##   repository's `make` build before the archive itself.
-floor: rust omemo media sqlite3 tackykeyring tackyxml tackytls tackycore tclcrypto tackyomemo another-tacky
+floor: rust media sqlite3 tackykeyring tackyxml tackytls tackycore tclcrypto tackyomemo another-tacky
 
 ## rust: the keyring, session and core crates
 ##   Pure Rust and rustls: nothing here reads the LibreSSL prefix since the
 ##   storage crate went (2026-09-29).
 rust:
 	$(CARGO) build $(CARGO_WS) --workspace
-
-## libomemo: the ratchet backend, vendored
-libomemo: $(LIBOMEMO_BUILD)/src/libomemo-c.a
-
-$(LIBOMEMO_BUILD)/src/libomemo-c.a:
-	@test -d $(LIBOMEMO_DIR) || { \
-	  echo "error: $(LIBOMEMO_DIR) is missing. Clone it:"; \
-	  echo "  git clone --depth 1 --branch v0.5.1 \\"; \
-	  echo "      https://github.com/dino/libomemo-c.git $(LIBOMEMO_DIR)"; \
-	  exit 1; }
-	$(CMAKE) -S $(LIBOMEMO_DIR) -B $(LIBOMEMO_BUILD) -G Ninja \
-	    -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) \
-	    -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-	    -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-	    -DCMAKE_C_FLAGS="-I$(abspath $(OMEMO_DIR)/third_party/protobuf-c-runtime)"
-	$(NINJA) -C $(LIBOMEMO_BUILD) -j $(JOBS)
-	# ninja leaves an unchanged archive's mtime alone, so make saw it older
-	# than a prerequisite for ever and every recursive make rebuilt it again,
-	# racing a parallel one; the touch records that the rule ran.
-	touch $@
-
-## omemo: dual-stack OMEMO (needs libomemo)
-omemo: $(OMEMO_BUILD)/libtacky-omemo.a
-
-# One cmake tree, two archives the extensions and libtacky.a merge (the
-# library and the vendored protobuf-c runtime), hence the grouped target.
-# LibreSSL among the inputs, so a tree whose archive predates the crypto
-# library is reconfigured over it (with LIBRESSL_CMAKE_FLAGS) rather than
-# kept.
-$(OMEMO_BUILD)/libtacky-omemo.a $(OMEMO_BUILD)/libprotobuf-c-runtime.a &: $(OMEMO_DIR)/CMakeLists.txt $(wildcard $(OMEMO_DIR)/src/*.c) $(wildcard $(OMEMO_DIR)/src/*.h) $(OMEMO_DIR)/include/tacky_omemo.h $(LIBOMEMO_BUILD)/src/libomemo-c.a $(LIBRESSL_LIB)
-	$(CMAKE) -S $(OMEMO_DIR) -B $(OMEMO_BUILD) -G Ninja -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) \
-	    $(LIBRESSL_CMAKE_FLAGS) \
-	    -DLIBOMEMO_C_ARCHIVE=$(abspath $(LIBOMEMO_BUILD))/src/libomemo-c.a
-	$(NINJA) -C $(OMEMO_BUILD) -j $(JOBS)
-	touch $(OMEMO_BUILD)/libtacky-omemo.a $(OMEMO_BUILD)/libprotobuf-c-runtime.a
 
 ## media: the one media backend MEDIA_BACKEND names -- webrtc: its library,
 ##   dist/libtacky_webrtc.so (`webrtc` below); another-rtc: the three Tcl
@@ -687,7 +641,7 @@ $(EXT_DIR)/tackyomemo/tackyomemo.so: $(EXT_SRC)/tackyomemo/tackyomemo.c $(RATCHE
 # L2) cannot answer a `package require` here that libtacky.a would fail.
 EXT_NAMES := sqlite3 tackykeyring tackyxml tackytls tackycore tclcrypto tackyomemo $(if $(MEDIA_ANOTHER_RTC),another_rtc/rtc another_rtc/audio another_rtc/video)
 
-another-tacky: rust omemo sqlite3 tackykeyring tackyxml tackytls tackycore tclcrypto tackyomemo
+another-tacky: rust sqlite3 tackykeyring tackyxml tackytls tackycore tclcrypto tackyomemo
 	@printf 'lappend auto_path [file normalize %s/lib] [file normalize %s/lib/stubs]\n' \
 	    "$(TACKY_DIR)" "$(TACKY_DIR)" > .tacky-load.tcl
 	@printf 'foreach e {$(EXT_NAMES)} { if {[file isdirectory [file join %s $$e]]} { lappend auto_path [file normalize [file join %s $$e]] } }\n' \
@@ -768,7 +722,7 @@ $(LIBRESSL_LIB): $(LIBRESSL_TAR) $(LIBRESSL_PATCHES)
 ##   without dist/libtacky_webrtc.so (MEDIA_BACKEND=webrtc), test-tk-example without wish9.0 or
 ##   xvfb-run, test-tclemnotify without emcc, node or the Tcl tarball,
 ##   test-lib without dist/libtacky.a.
-floor-test: test-rust test-omemo test-sqlite3 test-libressl test-tackykeyring test-tackyxml test-tackytls test-tackycore test-tclcrypto \
+floor-test: test-rust test-sqlite3 test-libressl test-tackykeyring test-tackyxml test-tackytls test-tackycore test-tclcrypto \
             test-tackyomemo test-tclemnotify test-tclemnotify-native \
             $(if $(MEDIA_ANOTHER_RTC),test-media) \
             $(if $(MEDIA_WEBRTC),test-media-webrtc) \
@@ -829,9 +783,6 @@ test-rust:
 
 test-rust-full:
 	$(CARGO) test $(CARGO_WS) --workspace
-
-test-omemo: omemo
-	$(CTEST) --test-dir $(OMEMO_BUILD) --output-on-failure
 
 ## test-media: MEDIA_BACKEND=another-rtc's suites -- another-rtc's own `make test`
 ##   (its C ctest programs, against the same build tree), the bindings' suites
@@ -1309,7 +1260,7 @@ docs: gen-api doc stats doap
 
 
 ## floor-clean: remove what the floor builds, keep what it fetched
-##   Cargo's target tree, the OMEMO and another-rtc build trees, every extension in
+##   Cargo's target trees (the workspace's and the ratchet's), the another-rtc build tree, every extension in
 ##   _build/ext/, libtacky.a and dist/ (the engine with it), the LibreSSL
 ##   build, the SQLCipher tree and objects, and the zipfs image. Kept: tcl.mk's
 ##   Tcl toolchain and its downloaded sources under _build/{local,deps} (a long
@@ -1317,7 +1268,7 @@ docs: gen-api doc stats doap
 ##   pinned third_party/ clones. `floor-distclean` drops those too.
 floor-clean:
 	$(CARGO) clean $(CARGO_WS) 2>/dev/null || true
-	rm -rf $(OMEMO_BUILD) $(OMEMO_DIR)/build-asan
+	rm -rf $(RATCHET_TARGET_DIR)
 	rm -rf $(ANOTHER_RTC_BUILD)
 	@# Every extension directory, not only today's names: one a removed
 	@# extension left behind stays on the suites' auto_path otherwise
@@ -1334,8 +1285,7 @@ floor-clean:
 
 ## floor-distclean: floor-clean, then also the rebuilt-from-source dependencies
 ##   tcl.mk's whole _build (its Tcl 9.0 toolchain, the downloaded
-##   Tcl/tcllib sources, the LibreSSL tarball and the Go cache) and
-##   libomemo-c's build. The next build downloads and compiles all of it again.
+##   Tcl/tcllib sources, the LibreSSL tarball and the Go cache). The next
+##   build downloads and compiles all of it again.
 floor-distclean: floor-clean
-	rm -rf $(LIBOMEMO_BUILD)
 	rm -rf $(TACKY_DIR)/_build

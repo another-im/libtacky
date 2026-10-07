@@ -123,50 +123,6 @@ coverage-all-report:
 	done
 	python3 $(TACKY_DIR)/tools/stats.py coverage $(COV_DIR) $(TACKY_DIR)
 
-# ---- coverage-omemo: tacky-omemo's C library (src/*.c) -------------------
-#
-# The extension rebuilds above instrument tackyomemo.c only: the library it
-# links, native/tacky-omemo/src, comes from OMEMO_BUILD's uninstrumented archive,
-# so none of its lines were counted. This block builds the library -O0
-# --coverage in a cmake tree of its own (COV_DIR/omemo), runs its ctest
-# suite there, relinks COV_DIR/ext/tackyomemo/tackyomemo.so over that
-# archive when the extension tree exists (so the binding suite and the Tcl
-# suites that coverage-all-run starts write into the same objects), and
-# gcov's the library's objects into c/omemo-lib.gcov.txt. coverage-all
-# picks it up through the two prerequisites below: the build after the
-# extensions are made and before the suites, the gcov before the summary.
-# `make -f deps.mk -f coverage.mk coverage-omemo` alone is the ctest part.
-
-OMEMO_COV_BUILD := $(COV_DIR)/omemo
-
-.PHONY: coverage-omemo coverage-omemo-build coverage-omemo-report
-
-coverage-omemo: coverage-omemo-build coverage-omemo-report
-
-coverage-omemo-build: $(LIBOMEMO_BUILD)/src/libomemo-c.a $(LIBRESSL_LIB)
-	rm -rf $(OMEMO_COV_BUILD)
-	$(CMAKE) -S $(OMEMO_DIR) -B $(OMEMO_COV_BUILD) -G Ninja -DCMAKE_BUILD_TYPE=Debug \
-	    -DCMAKE_C_FLAGS='-O0 -g --coverage' -DCMAKE_EXE_LINKER_FLAGS=--coverage \
-	    $(LIBRESSL_CMAKE_FLAGS) \
-	    -DLIBOMEMO_C_ARCHIVE=$(abspath $(LIBOMEMO_BUILD))/src/libomemo-c.a
-	$(NINJA) -C $(OMEMO_COV_BUILD) -j $(JOBS)
-	$(CTEST) --test-dir $(OMEMO_COV_BUILD) -j $(JOBS) --output-on-failure \
-	    || echo "coverage-omemo: some ctest cases failed (above); the report counts what they ran"
-	if [ -d $(COV_DIR)/ext/tackyomemo ]; then \
-	    $(CC) $(subst -O2,-O0 -g --coverage,$(TCLEXT_CFLAGS)) -shared -I$(OMEMO_DIR)/include \
-	        -o $(COV_DIR)/ext/tackyomemo/tackyomemo.so $(TACKYOMEMO_TCL)/tackyomemo.c \
-	        $(subst $(OMEMO_BUILD)/,$(OMEMO_COV_BUILD)/,$(AOMEMO_LIBS)) $(TCL9_STUB) && \
-	    rm -f $(COV_DIR)/ext/tackyomemo/*.gcda; \
-	fi
-
-coverage-omemo-report:
-	mkdir -p $(COV_DIR)/c
-	( cd $(OMEMO_COV_BUILD)/CMakeFiles/tacky-omemo.dir/src && $(GCOV) *.gcda ) \
-	    > $(COV_DIR)/c/omemo-lib.gcov.txt 2>&1
-
-coverage-all-run: coverage-omemo-build
-coverage-all-report: coverage-omemo-report
-
 # The Emscripten notifier, natively (deps.mk's coverage-tclemnotify): after
 # the build, which empties COV_DIR/ext, and before the summary.
 ifneq (,$(filter coverage-all,$(MAKECMDGOALS)))
