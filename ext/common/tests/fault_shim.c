@@ -93,6 +93,15 @@ tacky_stream_new(tacky_stream_wake_fn wake, void *ud)
 }
 
 int
+tacky_stream_poll(tacky_stream_t *s, tacky_stream_event_t *ev)
+{
+    int code;
+    REAL(tacky_stream_poll);
+    if (fault(__func__, &code)) return code;
+    return real(s, ev);
+}
+
+int
 tacky_stream_connect(tacky_stream_t *s, const tacky_stream_config_t *cfg)
 {
     int code;

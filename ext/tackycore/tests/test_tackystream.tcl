@@ -269,30 +269,52 @@ set back [wait_kind $h element 3]
 check "a node through view, writer, reader and view again keeps every field" {[dict get $back tag] eq "x" && [dict get $back ns] eq "urn:x" && [dict get $back body] eq "léad" && [dict get $back attrs {urn:p a}] eq "1" && [dict get $back attrs {http://www.w3.org/XML/1998/namespace lang}] eq "fr" && [dict get $back attrs q] eq {a"b'<&>} && [dict get [lindex [dict get $back children] 0] ns] eq "urn:x" && [dict get [lindex [dict get $back children] 0] tail] eq "t\U0001F600il"}
 
 puts "-- the view's refusals: nothing is written"
-set out0 [dict get [tacky::stream stats $h] bytes_out]
-check "a node with no tag is Tcl's error" {[errname {tacky::stream send $h {ns jabber:client}}] eq "TCL" && [errmsg {tacky::stream send $h {ns jabber:client}}] eq "node has no tag"}
-check "attrs that are not a dict, children that are not a list" {[errname {tacky::stream send $h {tag x attrs {a}}}] eq "TCL" && [errname [list tacky::stream send $h [list tag x children "\{"]]] eq "TCL"}
-check "a node that is not a dict" {[errname {tacky::stream send $h {tag}}] eq "TCL"}
-check "an xmlns attribute is ARG" {[errname {tacky::stream send $h {tag x attrs {xmlns urn:y}}}] eq "ARG"}
-check "an element in the xmlns namespace is ARG" {[errname {tacky::stream send $h {tag x ns http://www.w3.org/2000/xmlns/}}] eq "ARG"}
-check "a tag that is no NCName is ARG" {[errname {tacky::stream send $h {tag {a b}}}] eq "ARG" && [errname {tacky::stream send $h {tag p:x}}] eq "ARG"}
-check "an attribute name that is no NCName is ARG" {[errname {tacky::stream send $h {tag x attrs {{1a} v}}}] eq "ARG"}
-check "Tcl 9's C0 80 for U+0000 is refused, in a body or an attribute" {[errname [list tacky::stream send $h [list tag x body "a\u0000b"]]] eq "ARG" && [errname [list tacky::stream send $h [list tag x attrs [list a "\u0000"]]]] eq "ARG"}
-check "a control character XML has no place for is ARG" {[errname [list tacky::stream send $h [list tag x body "a\u0001b"]]] eq "ARG"}
+# Every byte the core took has gone out and reached the peer: nothing
+# queued, and what the peer has read is what stats counts.
+proc settle {} {
+    wait_for {[dict get [tacky::stream stats $::h] queued_out] == 0 && [string length $::srv_in(1)] == [dict get [tacky::stream stats $::h] bytes_out]}
+    pump 20
+    wait_for {[dict get [tacky::stream stats $::h] queued_out] == 0 && [string length $::srv_in(1)] == [dict get [tacky::stream stats $::h] bytes_out]}
+    return [list [string length $::srv_in(1)] [dict get [tacky::stream stats $::h] bytes_out]]
+}
+# A refusal, checked to have written nothing: neither the counter nor the
+# peer moves across it (nor in the 30 ms after). Its error name, as errname.
+set ::noisy {}
+proc refused {script} {
+    set before [settle]
+    set name [uplevel 1 [list errname $script]]
+    pump 30
+    if {[settle] ne $before} { lappend ::noisy $script }
+    return $name
+}
+proc refused_msg {script} {
+    set before [settle]
+    set msg [uplevel 1 [list errmsg $script]]
+    pump 30
+    if {[settle] ne $before} { lappend ::noisy $script }
+    return $msg
+}
+check "a node with no tag is Tcl's error" {[refused {tacky::stream send $h {ns jabber:client}}] eq "TCL" && [errmsg {tacky::stream send $h {ns jabber:client}}] eq "node has no tag"}
+check "attrs that are not a dict, children that are not a list" {[refused {tacky::stream send $h {tag x attrs {a}}}] eq "TCL" && [refused [list tacky::stream send $h [list tag x children "\{"]]] eq "TCL"}
+check "a node that is not a dict" {[refused {tacky::stream send $h {tag}}] eq "TCL"}
+check "an xmlns attribute is ARG" {[refused {tacky::stream send $h {tag x attrs {xmlns urn:y}}}] eq "ARG"}
+check "an element in the xmlns namespace is ARG" {[refused {tacky::stream send $h {tag x ns http://www.w3.org/2000/xmlns/}}] eq "ARG"}
+check "a tag that is no NCName is ARG" {[refused {tacky::stream send $h {tag {a b}}}] eq "ARG" && [refused {tacky::stream send $h {tag p:x}}] eq "ARG"}
+check "an attribute name that is no NCName is ARG" {[refused {tacky::stream send $h {tag x attrs {{1a} v}}}] eq "ARG"}
+check "Tcl 9's C0 80 for U+0000 is refused, in a body or an attribute" {[refused [list tacky::stream send $h [list tag x body "a\u0000b"]]] eq "ARG" && [refused [list tacky::stream send $h [list tag x attrs [list a "\u0000"]]]] eq "ARG"}
+check "a control character XML has no place for is ARG" {[refused [list tacky::stream send $h [list tag x body "a\u0001b"]]] eq "ARG"}
 set deep {tag leaf}
 for {set i 1} {$i < 100} {incr i} { set deep [list tag n children [list $deep]] }
 set deeper [list tag n children [list $deep]]
 check "100 levels go out" {[tacky::stream send $h $deep] > 0}
-set out0 [dict get [tacky::stream stats $h] bytes_out]
-check "101 are ARG" {[errname {tacky::stream send $h $deeper}] eq "ARG"}
+check "101 are ARG" {[refused {tacky::stream send $h $deeper}] eq "ARG"}
 set deepest $deep
 for {set i 0} {$i < 110} {incr i} { set deepest [list tag n children [list $deepest]] }
-check "past the binding's own guard (200) it is refused before the core: Tcl's error" {[errmsg {tacky::stream send $h $deepest}] eq "stanza tree too deep"}
+check "past the binding's own guard (200) it is refused before the core: Tcl's error" {[refused_msg {tacky::stream send $h $deepest}] eq "stanza tree too deep"}
 set wide [list tag x children [lrepeat 65535 {tag y}]]
 check "65,536 elements go out" {[tacky::stream send $h $wide] > 0}
-set out0 [dict get [tacky::stream stats $h] bytes_out]
-check "65,537 are ARG" {[errname [list tacky::stream send $h [list tag x children [lrepeat 65536 {tag y}]]]] eq "ARG"}
-check "and none of the refused wrote a byte" {[dict get [tacky::stream stats $h] bytes_out] == $out0}
+check "65,537 are ARG" {[refused [list tacky::stream send $h [list tag x children [lrepeat 65536 {tag y}]]]] eq "ARG"}
+check "and none of the refused wrote a byte: the counter and the peer stood still across each" {[llength $::noisy] == 0}
 check "the stream still sends after them" {[tacky::stream send $h {tag presence}] > 0}
 
 puts "-- restart"
@@ -315,12 +337,21 @@ set ::timer_seen -1
 set base [llength [lsearch -all -index 0 [evs_of $h] element]]
 set burst ""
 for {set i 0} {$i < 200} {incr i} { append burst "<message id='b$i'><body>$i</body></message>" }
-after 0 {set ::timer_seen [llength $::evs]}
+# The timer is made inside the burst's first callback, so it comes due while
+# the burst is being delivered: it runs within the next batch or two only if
+# a delivery pass yields after its batch (TC_DELIVER_BATCH, 16); without the
+# yield it would wait for all 200.
+set ::hook {apply {{h kind data} {
+    if {$kind eq "element" && [dict get $data attrs id] eq "b0"} {
+        after 0 {set ::timer_seen [llength [lsearch -all -index 0 [evs_of $::h] element]]}
+    }
+}}}
 srv_send 1 $burst
 wait_for [format {[llength [lsearch -all -index 0 [evs_of %s] element]] >= %d} $h [expr {$base + 200}]]
 set ids [lmap e [lrange [lmap e [evs_of $h] {if {[lindex $e 0] ne "element"} continue; set e}] $base end] {dict get [lindex $e 1] attrs id}]
 check "a burst of 200 arrives whole and in order" {[llength $ids] == 200 && [lindex $ids 0] eq "b0" && [lindex $ids end] eq "b199"}
-check "and a timer due meanwhile ran before the burst was all in" {$::timer_seen >= 0 && $::timer_seen < [llength $::evs]}
+unset ::hook
+check "and a timer made in the first callback ran within two batches, not after the burst" {$::timer_seen > $base && $::timer_seen <= $base + 32}
 
 puts "-- the end"
 srv_send 1 "</stream:stream>"
@@ -331,7 +362,11 @@ close $::srv_chan(1)
 set cl [wait_kind $h closed]
 check "then CLOSED: a reason and words" {[dict keys $cl] eq {reason text} && [dict get $cl reason] in {eof io}}
 check "CLOSED is the last event" {[lindex [not_log [kinds $h]] end] eq "closed" && [lsearch [not_log [kinds $h]] footer] < [lsearch [not_log [kinds $h]] closed]}
-check "after it send, open and close are CLOSED" {[errname {tacky::stream send $h {tag presence}}] eq "CLOSED" && [errname {tacky::stream open $h {to x}}] eq "CLOSED" && [errname {tacky::stream close $h}] in {CLOSED OK}}
+set nclosed [llength [lsearch -all [kinds $h] closed]]
+check "after it send and open are CLOSED, {ATCL tackycore -3 CLOSED}" {[errname {tacky::stream send $h {tag presence}}] eq "CLOSED" && [catch {tacky::stream open $h {to x}}] && $::errorCode eq {ATCL tackycore -3 CLOSED}}
+set cr [errname {tacky::stream close $h}]
+pump 50
+check "and a close is CLOSED or nothing to do: no second CLOSED event" {$cr in {CLOSED OK} && [llength [lsearch -all [kinds $h] closed]] == $nclosed}
 check "info and stats still answer" {[dict get [tacky::stream info $h] transport] eq "tcp" && [dict exists [tacky::stream stats $h] bytes_in]}
 tacky::stream destroy $h
 
@@ -391,12 +426,16 @@ $kid eval [list lappend auto_path $extdir]
 $kid eval {package require tackycore}
 interp alias $kid ::report {} on_ev kid
 $kid eval [list set plain $plain]
+set before $::nconn
 $kid eval {
     set a [tacky::stream new -command report]
     set b [tacky::stream new -command report]
     tacky::stream connect $b $plain
 }
-wait_for {[llength [lsearch -all -index 2 $::evs open]] > 0 && [lsearch -all -index 0 $::evs kid] ne ""}
+# The kid's handles are named from its own table (tackystream1 again), so
+# its events are told by their tag.
+set mark [llength $::evs]
+check "the kid's stream is accepted and opened" {[wait_for {$::nconn > $before}] && [wait_for {[lsearch -exact [lmap e [lrange $::evs $mark end] {if {[lindex $e 0] ne "kid"} continue; lindex $e 2}] open] >= 0}]}
 set nk $::nconn
 srv_send $nk "<stream:stream xmlns='jabber:client' xmlns:stream='http://etherx.jabber.org/streams'>"
 interp delete $kid
@@ -481,7 +520,8 @@ if {$relay eq ""} {
     tacky::stream close $h
     set cl [wait_kind $h closed]
     check "a polite close ends in CLOSED eof, closed by the host" {$cl eq {reason eof text {closed by the host}} && [lindex [not_log [kinds $h]] end] eq "closed"}
-    check "after CLOSED a binding is CLOSED (or still the bytes, never other ones)" {[errname {tacky::stream binding $h exporter}] in {CLOSED OK}}
+    set after [catch {tacky::stream binding $h exporter} late]
+    check "after CLOSED a binding is CLOSED, or still the same bytes, never other ones" {($after && [lindex $::errorCode 3] eq "CLOSED") || (!$after && $late eq $ex)}
     tacky::stream destroy $h
 
     lassign [relay_stream t2 $direct] h link

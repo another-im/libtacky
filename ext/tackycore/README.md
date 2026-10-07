@@ -19,13 +19,14 @@ commands and error codes are unchanged.
 `tackycore.so`, linked against the one `libtacky_core.so` beside
 tackykeyring.so (RUNPATH `$ORIGIN/../tackykeyring`), and a `pkgIndex.tcl`
 that names the three packages, each loaded as `Tackycore`. In
-`libtacky.a` it is one static library, `libtackycore.a` of three objects,
+`libtacky.a` it is one static library, `libtackycore.a` of four objects,
 registered by `embed/tacky.c` and reached through `lib/tackycore`'s
 zipfs-only index. The browser build (`platforms/wasm.mk`) compiles
-`tackycore.c`, `tackyxml.c` and `view.c` with `-DTACKY_WITHOUT_TLS`: its
-core is built without `net` and has no TLS object, so there is no
-`tackytls` there, and no `tacky::stream` until the browser has a stream
-core (the stream design's milestone 3). No JSON crosses into the binding
+`tackycore.c`, `tackyxml.c` and `view.c` with `-DTACKY_WITHOUT_TLS`, which
+means only "no `tackytls`": the browser's core has no sans-io TLS object
+(the page's WebSocket does the TLS), so `tackytls.c` is left out, while
+`tacky::stream` is there as everywhere, over the browser's stream core
+under the same ABI. No JSON crosses into the binding
 any more except the `tacky::core` frames, whose conversions are
 `../common/atcl_json.h`'s and go with them.
 
@@ -82,10 +83,16 @@ each DATA built from the core's view before the next poll:
 
 `binding` hands out the channel-binding bytes, which no event carries, or
 raises UNAVAILABLE. Errors: `{ATCL tackycore <code> <NAME>}` with the
-header's names, ARG, STATE, CLOSED, LENGTH, UNAVAILABLE, PANIC, and
-BAD_HANDLE. Destroying a handle (or the interpreter, which destroys all of
-its streams) cuts the connection; a handle destroyed from its own callback
-delivers nothing more.
+header's names, ARG, STATE, CLOSED, LENGTH, UNAVAILABLE, PANIC, OTHER
+(a code the binding does not know, with its number), and BAD_HANDLE.
+Destroying a handle (or the interpreter, which destroys all of its
+streams) cuts the connection; a handle destroyed from its own callback
+delivers nothing more. A poll that fails in the delivery pass (a panic
+caught below) is a background error with the core's message, then the
+stream's `closed {reason io text "poll failed: ..."}`, and the handle is
+polled no more. Events arrive between callbacks: a callback that runs
+`vwait` or `update` gets no further event of its own stream until it
+returns, though other handles and the loop's timers go on.
 
 ## tackycore: the core's frames (until the Tcl session replaces them)
 

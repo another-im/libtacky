@@ -29,7 +29,14 @@
  * KIND one of open (DATA the link dict), header and element (a node),
  * footer (a node or ""), cert (the report dict), log {level L text T},
  * trace {dir in|out text T}, closed {reason R text T}; DATA is built from
- * the core's view in the delivery pass, before the next poll drops it.
+ * the core's view in the delivery pass, and the view is released at once
+ * (an element may carry a token). A poll that fails (a panic caught below)
+ * is a background error with the core's message and then the stream's
+ * closed {reason io text "poll failed: ..."}; the handle is polled no more.
+ * Events arrive between callbacks, never inside one: a callback that runs
+ * `vwait` or `update` gets no further event of its own stream until it
+ * returns (the delivery pass it runs in is that stream's), though other
+ * handles' events and the loop's timers do run.
  * Errors raise {ATCL tackycore <code> <NAME>} with the header's codes and
  * names: ARG, STATE, CLOSED, LENGTH, UNAVAILABLE, PANIC, OTHER, and
  * BAD_HANDLE. Every build has them, the browser's too: its core is the
@@ -140,6 +147,9 @@ typedef struct tc_handle {
     uintptr_t id;
     int wake_pending;          /* a DeliverFrames event is queued; g_mutex */
     int more;                  /* frames may be waiting; g_mutex */
+    int failed;                /* a stream whose poll failed: its closed
+                                * went out, nothing more is polled (the
+                                * host thread only) */
     struct tc_handle *next;
 } tc_handle;
 
@@ -367,11 +377,14 @@ stream_event(const tacky_stream_event_t *ev, const char **kind)
     }
 }
 
+static int ts_fail(Tcl_Interp *interp, int rc);
+
 /* The next delivery of handle h's core or stream as the arguments to append
- * to the prefix: KIND DATA for a stream, FRAME for a core. 0 when nothing
- * waits. */
+ * to the prefix: KIND DATA for a stream, FRAME for a core. 1 with them set,
+ * 0 when nothing waits, -1 when a stream's poll failed (*rc its code, the
+ * message in tacky_stream_last_error()). */
 static int
-next_delivery(TackyCore *c, tacky_stream_t *s, Tcl_Obj **a1, Tcl_Obj **a2)
+next_delivery(TackyCore *c, tacky_stream_t *s, Tcl_Obj **a1, Tcl_Obj **a2, int *rc)
 {
     *a1 = *a2 = NULL;
     if (s) {
@@ -380,8 +393,13 @@ next_delivery(TackyCore *c, tacky_stream_t *s, Tcl_Obj **a1, Tcl_Obj **a2)
             const char *kind = NULL;
             Tcl_Obj *data;
             memset(&ev, 0, sizeof ev);
-            if (tacky_stream_poll(s, &ev) != TACKY_STREAM_OK || ev.kind == TACKY_STREAM_EV_NONE) return 0;
+            *rc = tacky_stream_poll(s, &ev);
+            if (*rc != TACKY_STREAM_OK) return -1;
+            if (ev.kind == TACKY_STREAM_EV_NONE) return 0;
             data = stream_event(&ev, &kind);
+            /* Copied: the view (an element may carry a token) goes now,
+             * not at the next poll. */
+            tacky_stream_release(s);
             if (data == NULL) continue;
             *a1 = Tcl_NewStringObj(kind, -1);
             *a2 = data;
@@ -431,7 +449,7 @@ DeliverFrames(Tcl_Event *evPtr, int flags)
     Tcl_Preserve(interp);
     for (int delivered = 0;; delivered++) {
         Tcl_Obj *cmd, *a1, *a2;
-        int rc;
+        int rc, got, prc = 0;
 
         /* The script may have destroyed the handle from inside the previous
          * callback: look it up again before touching it. */
@@ -447,7 +465,27 @@ DeliverFrames(Tcl_Event *evPtr, int flags)
         Tcl_MutexUnlock(&g_mutex);
         if (!h || Tcl_InterpDeleted(interp)) break;
 
-        if (!next_delivery(c, s, &a1, &a2)) break;
+        if (h->failed) break;
+        got = next_delivery(c, s, &a1, &a2, &prc);
+        if (got == 0) break;
+        if (got < 0) {
+            /* A poll that failed (a panic caught below; the handle stays
+             * valid) answered no "nothing waiting", so no wake would come
+             * again and the stream would go silent for good. The script
+             * hears of it twice: a background error with the core's
+             * message, and the stream's end, closed {reason io}; nothing
+             * is polled on this handle after it. */
+            Tcl_Obj *d = Tcl_NewDictObj();
+            char text[300];
+            snprintf(text, sizeof text, "poll failed: %s", tacky_stream_last_error());
+            h->failed = 1;
+            (void) ts_fail(interp, prc);
+            Tcl_BackgroundException(interp, TCL_ERROR);
+            Tcl_DictObjPut(NULL, d, Tcl_NewStringObj("reason", 6), Tcl_NewStringObj("io", 2));
+            Tcl_DictObjPut(NULL, d, Tcl_NewStringObj("text", 4), Tcl_NewStringObj(text, -1));
+            a1 = Tcl_NewStringObj("closed", 6);
+            a2 = d;
+        }
         cmd = Tcl_DuplicateObj(command);
         Tcl_IncrRefCount(cmd);
         Tcl_ListObjAppendElement(NULL, cmd, name);
@@ -1060,7 +1098,10 @@ StreamNewCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 
     h->s = tacky_stream_new(tc_notify, (void *) h->id);
     if (h->s == NULL) {
-        int rc = ts_fail(interp, TACKY_STREAM_E_PANIC);
+        /* NULL is out of memory, and leaves no message of its own: the
+         * slot may hold an older call's. */
+        int rc = atcl_error(interp, PKG, TACKY_STREAM_E_PANIC, "PANIC",
+                            "tacky_stream_new: out of memory");
         table_remove(h);
         Tcl_DeleteEventSource(SourceSetup, SourceCheck, (void *) h->id);
         Tcl_DecrRefCount(command);
@@ -1260,7 +1301,7 @@ StreamBindingCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const obj
                                 TACKY_STREAM_CB_END_POINT};
     tc_handle *h;
     uint8_t buf[64], *out = buf;
-    size_t len = 0;
+    size_t len = 0, cap = sizeof buf;
     int which, rc;
     (void) cd;
     if (objc != 3) return atcl_wrong_args(interp, 1, objv, "handle type");
@@ -1270,17 +1311,15 @@ StreamBindingCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const obj
     if (rc == TACKY_STREAM_E_LENGTH) {
         /* A hash longer than SHA-512's (end-point over an unusual
          * signature): ask again with room. */
-        out = (uint8_t *) Tcl_Alloc(len ? len : 1);
-        rc = tacky_stream_binding(h->s, codes[which], out, len, &len);
+        cap = len ? len : 1;
+        out = (uint8_t *) Tcl_Alloc(cap);
+        rc = tacky_stream_binding(h->s, codes[which], out, cap, &len);
     }
     if (rc == TACKY_STREAM_OK) Tcl_SetObjResult(interp, atcl_new_bytes(out, len));
-    /* The bytes are key material: the copies here go zeroed. */
-    if (out == buf) {
-        memset(buf, 0, sizeof buf);
-    } else {
-        memset(out, 0, len);
-        Tcl_Free((char *) out);
-    }
+    /* The bytes are key material: the copies here go zeroed, the whole
+     * buffer (a second call may have answered another length). */
+    memset(out, 0, cap);
+    if (out != buf) Tcl_Free((char *) out);
     return rc == TACKY_STREAM_OK ? TCL_OK : ts_fail(interp, rc);
 }
 

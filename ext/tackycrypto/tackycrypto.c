@@ -40,13 +40,15 @@
  *       NOTFOUND, so a caller can go on from START+MAX and keep its event
  *       loop turning between slices.
  *   tclcrypto::digest ALGO BYTES            -> digestBytes
- *       A XEP-0300 hash function by its text name: sha-256, sha-512,
- *       sha3-256, sha3-512 (its MUST and SHOULD functions but BLAKE2).
+ *       A hash function by its text name: XEP-0300's sha-256, sha-512,
+ *       sha3-256, sha3-512 (its MUST and SHOULD functions but BLAKE2), and
+ *       sha-1, which SCRAM-SHA-1's StoredKey and the XEP-0114 handshake
+ *       need.
  *       Another name is an ARG error, so a caller can ask `digest` itself
  *       which names this build knows.
  *   tclcrypto::hmac ALGO KEY BYTES          -> tagBytes
  *       HMAC (RFC 2104) under a KEY of any length, ALGO one of digest's
- *       names or sha-1, which SCRAM-SHA-1 needs.
+ *       names (sha-1 among them).
  *   tclcrypto::pbkdf2 ALGO PASSWORD SALT ROUNDS LENGTH -> keyBytes
  *       PBKDF2-HMAC (RFC 8018), ALGO as for hmac, ROUNDS 1 to 4294967295,
  *       LENGTH 1 to 65536 bytes out. PASSWORD and SALT are bytes: a caller
@@ -410,20 +412,19 @@ HashcashSolveCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const obj
 
 /* ---- digest, hmac, pbkdf2 ------------------------------------------------- */
 
-/* A hash function by its IANA text name (the names XEP-0300 uses), as a
- * TACKY_CRYPTO_* number; 0 for a name this build does not know. SHA-1 only
- * where WITH_SHA1 says: SCRAM-SHA-1's HMAC, PBKDF2 and StoredKey and the
- * XEP-0114 handshake use it; every command takes it now, and the flag stays
- * so that a command that must refuse it (a file hash) can say so. */
+/* A hash function by its IANA text name (the names XEP-0300 uses, and
+ * sha-1, which SCRAM-SHA-1's HMAC, PBKDF2 and StoredKey and the XEP-0114
+ * handshake need), as a TACKY_CRYPTO_* number; 0 for a name this build does
+ * not know. Every command takes all of them. */
 static int
-hash_named(Tcl_Obj *obj, int withSha1)
+hash_named(Tcl_Obj *obj)
 {
     const char *name = Tcl_GetString(obj);
     if (strcmp(name, "sha-256") == 0)  return TACKY_CRYPTO_SHA256;
     if (strcmp(name, "sha-512") == 0)  return TACKY_CRYPTO_SHA512;
     if (strcmp(name, "sha3-256") == 0) return TACKY_CRYPTO_SHA3_256;
     if (strcmp(name, "sha3-512") == 0) return TACKY_CRYPTO_SHA3_512;
-    if (withSha1 && strcmp(name, "sha-1") == 0) return TACKY_CRYPTO_SHA1;
+    if (strcmp(name, "sha-1") == 0)    return TACKY_CRYPTO_SHA1;
     return 0;
 }
 
@@ -436,7 +437,7 @@ DigestCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     int hash;
     (void) cd;
     if (objc != 3) return atcl_wrong_args(interp, 1, objv, "algo bytes");
-    if ((hash = hash_named(objv[1], 1)) == 0) return fail(interp, TCLCRYPTO_E_ARG, "unknown hash function");
+    if ((hash = hash_named(objv[1])) == 0) return fail(interp, TCLCRYPTO_E_ARG, "unknown hash function");
     if ((bytes = atcl_bytes(interp, objv[2], &len)) == NULL) return TCL_ERROR;
     if (tacky_crypto_digest(hash, bytes, (size_t) len, out, tacky_crypto_hash_len(hash)) != 0) {
         return fail(interp, TCLCRYPTO_E_CRYPTO, "digest failed");
@@ -454,7 +455,7 @@ HmacCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     int hash;
     (void) cd;
     if (objc != 4) return atcl_wrong_args(interp, 1, objv, "algo key bytes");
-    if ((hash = hash_named(objv[1], 1)) == 0) return fail(interp, TCLCRYPTO_E_ARG, "unknown hash function");
+    if ((hash = hash_named(objv[1])) == 0) return fail(interp, TCLCRYPTO_E_ARG, "unknown hash function");
     if ((key = atcl_bytes(interp, objv[2], &keyLen)) == NULL) return TCL_ERROR;
     if ((bytes = atcl_bytes(interp, objv[3], &len)) == NULL) return TCL_ERROR;
     if (tacky_crypto_hmac(hash, key, (size_t) keyLen, bytes, (size_t) len,
@@ -476,7 +477,7 @@ Pbkdf2Cmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     int hash, ok;
     (void) cd;
     if (objc != 6) return atcl_wrong_args(interp, 1, objv, "algo password salt rounds length");
-    if ((hash = hash_named(objv[1], 1)) == 0) return fail(interp, TCLCRYPTO_E_ARG, "unknown hash function");
+    if ((hash = hash_named(objv[1])) == 0) return fail(interp, TCLCRYPTO_E_ARG, "unknown hash function");
     if ((password = atcl_bytes(interp, objv[2], &passwordLen)) == NULL) return TCL_ERROR;
     if ((salt = atcl_bytes(interp, objv[3], &saltLen)) == NULL) return TCL_ERROR;
     if (get_length(interp, objv[4], UINT32_MAX, "pbkdf2: 1 to 4294967295 rounds", &rounds) != TCL_OK
