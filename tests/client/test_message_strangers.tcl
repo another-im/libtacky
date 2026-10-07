@@ -259,3 +259,70 @@ test strangers-affiliation-change-from-an-unknown-room-is-dropped \
         }
         list [st_muc_events <AffiliationChanged>] [st_blocked]
     } -result {1 unknown@muc.example.org}
+
+# The archive meets the rule as live does (audit S2): a stranger's message
+# the server kept while we were away is not stored, not alerted on and,
+# sealed, never opened (no pre-key spent, nothing sent back); a contact's
+# in the same page is.
+proc st_mam {id from body {sealed 0}} {
+    j result -ns urn:xmpp:mam:2 -id $id {
+        j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp 2024-01-01T00:00:00Z
+            j message -type chat -from $from -to $::acc -id $id {
+                if {$sealed} {
+                    j encrypted -ns urn:xmpp:omemo:2 {
+                        j header -sid 4242 {
+                            j keys -jid $::acc {
+                                j key -rid 1 -kex true -body AAAA
+                            }
+                        }
+                        j payload -body AAAA
+                    }
+                }
+                j body -body $body
+            }
+        }
+    }
+}
+
+test strangers-archive-is-gated \
+    {catch-up stores a contact's archived message and drops a stranger's, plain or sealed, unopened and untold per chat} \
+    {*}$st_common -body {
+        st_closed
+        $::_client roster StoreItem [j item -jid friend@example.org -subscription both]
+        set ::_opened {}
+        set probe {apply {{cmd op} {lappend ::_opened [xsearch [lindex $cmd 5] -get @from]}}}
+        trace add execution ::tacky_omemo::Snit_methoddecryptForwarded enter $probe
+        try {
+            $::_client message OnCatchup [dict create counts {} mins {} floor ""] 1 \
+                [dict create complete 1 messages [list \
+                    [st_mam a1 stranger@example.org/pc "buy now"] \
+                    [st_mam a2 sealed@example.org/pc "sealed spam" 1] \
+                    [st_mam a3 friend@example.org/pc "hi"]]]
+        } finally {
+            trace remove execution ::tacky_omemo::Snit_methoddecryptForwarded enter $probe
+        }
+        set done [lmap e [lsearch -all -inline -index 1 $::_emitted <CatchupDone>] {
+            dict get [lrange $e 2 end] -jid
+        }]
+        list [st_rows stranger@example.org] [st_rows sealed@example.org] \
+            [st_rows friend@example.org] [lsort -unique $::_opened] $done
+    } -result {0 0 1 friend@example.org/pc friend@example.org}
+
+# A room's occupant is not a caller (audit S9): a bodyless JMI propose from
+# room/nick, which the room's bare JID would carry past the stranger rule,
+# rings nobody, sends no <ringing/> and logs no call, with the rule closed
+# or open; the same propose from a contact still rings.
+test strangers-call-propose-from-a-room-occupant-is-dropped \
+    {a propose from an occupant of a joined room does not ring, answer or log a call, whatever the rule} \
+    {*}$st_common -body {
+        st_join room@muc.example.com
+        st_closed
+        st_propose room@muc.example.com/eve st-r1
+        st_open
+        st_propose room@muc.example.com/eve st-r2
+        set out [list [st_ringing_sent] [st_events <Incoming>] \
+            [llength [$::_client calls list]] [st_blocked]]
+        st_propose friend@example.org/pc st-r3
+        lappend out [st_ringing_sent] [st_events <Incoming>]
+    } -result {0 0 0 {} 1 1}

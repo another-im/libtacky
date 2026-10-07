@@ -74,7 +74,8 @@
 # broadcast of the presence that announces them: the two travel different
 # paths. An initiate naming a call we are in, from a full JID that is not
 # (yet) an announced participant's, is therefore not refused at once: the
-# IQ is held for HOLD_MS, at most MAX_HELD per call, and answered once that
+# IQ is held for HOLD_MS, at most MAX_HELD per call (MAX_HELD_UNSEEN of them
+# for senders not in the room at all, one per account), and answered once that
 # presence arrives (the leg opens) or the wait runs out (item-not-found, as
 # for any unknown sid).
 #
@@ -133,6 +134,8 @@ snit::type tacky_groupcall {
     typevariable ECHO_TIMEOUT_MS 10000
     typevariable HOLD_MS 5000
     typevariable MAX_HELD 16
+    # Of those, the most held for senders not in the room at all (Hold).
+    typevariable MAX_HELD_UNSEEN 4
     typevariable EXPECT_MS 4000
     # How often in a row a leg that ended is dialled again (MaybeRedial).
     typevariable MAX_REDIALS 3
@@ -454,7 +457,7 @@ snit::type tacky_groupcall {
                          && [dict exists $Muji($room) $nick]
                          && ![dict get $Muji($room) $nick preparing]}]
         if {!$ready || [dict get $Rooms($room) state] ne "announced"} {
-            return [$self Hold $room $opts(-sid) $opts(-peer)]
+            return [$self Hold $room $opts(-sid) $opts(-peer) [expr {$nick eq ""}]]
         }
         if {[dict exists $Rooms($room) peers $nick]} {
             set old [dict get $Rooms($room) peers $nick sid]
@@ -488,11 +491,27 @@ snit::type tacky_groupcall {
     }
 
     # Keep an initiate from someone not (yet) an announced participant
-    # until their presence arrives or HOLD_MS passes.
-    method Hold {room sid from} {
+    # until their presence arrives or HOLD_MS passes. $unseen: the sender
+    # is not in the room at all yet (their initiate overtook their
+    # presence, or they are no participant and never will be). Anyone can
+    # send that, so such holds share MAX_HELD_UNSEEN of the MAX_HELD slots,
+    # one per sender's account, and cannot crowd out the occupants still
+    # preparing.
+    method Hold {room sid from {unseen 0}} {
         if {![info exists Held($room)]} { set Held($room) {} }
         if {[dict size $Held($room)] >= $MAX_HELD} { return "" }
-        dict set Held($room) $sid [dict create from $from \
+        set from [jid norm $from]
+        if {$unseen} {
+            set bare [jid bare $from]
+            set n 0
+            dict for {- h} $Held($room) {
+                if {![dict get $h unseen]} continue
+                if {[jid bare [dict get $h from]] eq $bare} { return "" }
+                incr n
+            }
+            if {$n >= $MAX_HELD_UNSEEN} { return "" }
+        }
+        dict set Held($room) $sid [dict create from $from unseen $unseen \
             timer [after $HOLD_MS [mymethod OnHoldTimeout $room $sid]]]
         jlog debug "groupcall: $room: holding $from's initiate ($sid) for their presence"
         return hold
@@ -508,6 +527,9 @@ snit::type tacky_groupcall {
     # initiates are taken up again.
     method ReleaseHeld {room real} {
         if {![info exists Held($room)]} return
+        # Both sides normalised (Hold keeps the sender so): a room that
+        # writes the real JID in another case is still the same sender.
+        set real [jid norm $real]
         dict for {sid h} $Held($room) {
             if {[dict get $h from] ne $real} continue
             after cancel [dict get $h timer]

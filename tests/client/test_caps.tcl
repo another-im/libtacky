@@ -558,6 +558,58 @@ test caps-hash-mismatch-is-not-cached {an answer that does not hash to the ver t
     c.caps discoFor $ver
 } -result {}
 
+# Audit S17: a <feature/> or a FORM_TYPE'd form's <field/> with no var is
+# a malformed answer, refused, not a throw on every presence naming the ver.
+test caps-feature-without-var-is-not-cached {an answer with a bare <feature/>, or a form field with no var, is malformed: nothing is cached and nothing throws} {*}$caps_common -body {
+    set real [j query -ns http://jabber.org/protocol/disco#info {
+        j identity -category client -type pc -name X
+        j feature -var urn:xmpp:jingle:1
+    }]
+    set ver [c.caps HashDiscoQuery $real]
+    set bare [j query -ns http://jabber.org/protocol/disco#info {
+        j identity -category client -type pc -name X
+        j feature
+    }]
+    set noVarField [j query -ns http://jabber.org/protocol/disco#info {
+        j identity -category client -type pc -name X
+        j x -ns jabber:x:data -type result {
+            j field -var FORM_TYPE -type hidden { j value -body urn:x }
+            j field { j value -body y }
+        }
+    }]
+    list [catch {caps_resolve $ver $bare} e1] [catch {caps_resolve $ver $noVarField} e2] \
+        [c.caps discoFor $ver] [tacky_caps::Malformed $bare] [tacky_caps::Malformed $noVarField]
+} -result {0 0 {} {a feature with no var} {a form field with no var}}
+
+# Audit S18: a ver is not bound to the first JID that named it; when that
+# one gives no answer, the next who named it is asked, and both are told.
+test caps-ver-asked-of-the-next-who-named-it {a ver whose first JID answers an error is asked of another that named it, which resolves it} {*}$caps_common -body {
+    set q [j query -ns http://jabber.org/protocol/disco#info {
+        j identity -category client -type pc -name X
+        j feature -var urn:xmpp:jingle:1
+    }]
+    set ver [c.caps HashDiscoQuery $q]
+    set ::resolved {}
+    c bus subscribe capstest <CapsResolved> {apply {{args} {lappend ::resolved [dict get $args -jid]}}}
+    c.conn clear
+    foreach who {lurker@example.com/x friend@example.com/y} {
+        c.conn feed [j presence -from $who {
+            j c -ns http://jabber.org/protocol/caps -hash sha-1 -node http://example.com -ver $ver
+        }]
+    }
+    set first [lindex [c.conn get_written] end]
+    c.conn feed [j iq -type error -from lurker@example.com/x -id [xsearch $first -get @id] {
+        j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+    }]
+    set second [lindex [c.conn get_written] end]
+    c.conn feed [j iq -type result -from friend@example.com/y -id [xsearch $second -get @id] {
+        j #as-is $q
+    }]
+    c bus unsubscribe capstest
+    list [xsearch $first -get @to] [xsearch $second -get @to] \
+        [dict get [c.caps discoFor $ver] features] $::resolved
+} -result {lurker@example.com/x friend@example.com/y urn:xmpp:jingle:1 friend@example.com/y}
+
 test caps-answer-from-another-jid-is-not-taken {an answer carrying the query's id but from another JID than the one asked is not the answer, and nothing is cached} {*}$caps_common -body {
     set q [j query -ns http://jabber.org/protocol/disco#info {
         j identity -category client -type pc -name X

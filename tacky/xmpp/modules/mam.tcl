@@ -29,6 +29,13 @@ snit::type tacky_mam {
     variable Results     ;# array: Results($queryId) = list of <result> node dicts
     variable Callbacks   ;# array: Callbacks($queryId) = command prefix
     variable Archives    ;# array: Archives($queryId) = bare archive JID ("" = own archive)
+    # Limits($queryId): the most <result/>s a query's page takes, its -max
+    # plus RESULT_MARGIN (DEFAULT_RESULT_CAP without one): an archive that
+    # streams more for a query id it knows is not buffered without bound
+    # until the <fin/> (or the IQ timeout); the rest are dropped.
+    variable Limits -array {}
+    typevariable RESULT_MARGIN 10
+    typevariable DEFAULT_RESULT_CAP 1000
     variable FieldCache  ;# array: FieldCache($target) = fulltext field name or ""
 
     # The resource is persisted (account.tcl `resource`), so a later run or a
@@ -92,6 +99,9 @@ snit::type tacky_mam {
         }
 
         set Results($queryId) {}
+        set maxAsked [dict get $opts -max]
+        set Limits($queryId) [expr {[string is integer -strict $maxAsked] && $maxAsked >= 0
+            ? $maxAsked + $RESULT_MARGIN : $DEFAULT_RESULT_CAP}]
         set Callbacks($queryId) [dict get $opts -command]
         set archiveTo [dict get $opts -to]
         set Archives($queryId) [expr {$archiveTo eq "" \
@@ -193,6 +203,7 @@ snit::type tacky_mam {
         unset -nocomplain Results($queryId)
         unset -nocomplain Callbacks($queryId)
         unset -nocomplain Archives($queryId)
+        unset -nocomplain Limits($queryId)
     }
 
     # =================================================================
@@ -230,6 +241,7 @@ snit::type tacky_mam {
             unset -nocomplain Results($queryId)
             unset -nocomplain Callbacks($queryId)
             unset -nocomplain Archives($queryId)
+            unset -nocomplain Limits($queryId)
             {*}$callback [dict create messages {} complete 0 first "" last "" \
                 error 1 error_condition fulltext-unsupported]
             $client emit mam <QueryEnd> -id $queryId
@@ -495,6 +507,14 @@ snit::type tacky_mam {
             return 1
         }
 
+        if {[info exists Limits($queryId)] && [llength $Results($queryId)] >= $Limits($queryId)} {
+            # Said once a query: the limit is lowered past what it holds.
+            if {$Limits($queryId) > 0} {
+                jlog warn "MAM query $queryId: more than $Limits($queryId) results; the rest dropped"
+                set Limits($queryId) [expr {-[llength $Results($queryId)]}]
+            }
+            return 1
+        }
         lappend Results($queryId) $resultNode
         return 1
     }
@@ -539,6 +559,7 @@ snit::type tacky_mam {
         unset -nocomplain Results($queryId)
         unset -nocomplain Callbacks($queryId)
         unset -nocomplain Archives($queryId)
+        unset -nocomplain Limits($queryId)
 
         if {$iqType eq "error"} {
             set errCond ""

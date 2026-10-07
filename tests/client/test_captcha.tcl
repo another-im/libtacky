@@ -240,7 +240,7 @@ test captcha-another-rooms-challenge-does-not-hold-the-join \
 # -- Who may ask (the stranger rule) ---------------------------------------------
 
 test captcha-from-our-server-and-a-joining-room-is-taken \
-    {with the stranger rule closed a challenge from our server, and one from a room we are joining (from its bare JID or room/nick, before it has answered the join), are taken as known, and nothing is told as blocked} \
+    {with the stranger rule closed a challenge from our server, and one from a room we are joining (from its bare JID or our own occupant JID, before it has answered the join), are taken as known, and nothing is told as blocked} \
     {*}$captcha_common \
     -body {
         captcha_closed
@@ -251,7 +251,7 @@ test captcha-from-our-server-and-a-joining-room-is-taken \
             $::_client.conn feed [captcha_msg room@conference.example.com ch13]
             set ::room [list [dict get $::ch -id] [dict get $::ch -known]]
             set ::ch {}
-            $::_client.conn feed [captcha_msg room@conference.example.com/room ch14]
+            $::_client.conn feed [captcha_msg room@conference.example.com/me ch14]
             set ::roomnick [list [dict get $::ch -id] [dict get $::ch -known]]
             tacky captcha cancel -acc user@example.com -id ch13
             tacky captcha cancel -acc user@example.com -id ch14
@@ -259,6 +259,19 @@ test captcha-from-our-server-and-a-joining-room-is-taken \
         }]
         list $server $::room $::roomnick $::blocked $join
     } -result {{ch12 1} {ch13 1} {ch14 1} {} {{The room did not answer} 0}}
+
+# Audit S19: another occupant of the room being joined may not ask in the
+# room's name: no <Challenge>, no answer to it, the join not held.
+test captcha-from-another-occupant-of-a-joining-room-is-no-challenge \
+    {a challenge from room/nick of a room we are joining, the nick not ours, reaches no host, holds no join and cannot be answered} \
+    {*}$captcha_common \
+    -body {
+        set join [captcha_join_with_timeout 30 {
+            $::_client.conn feed [captcha_msg room@conference.example.com/mallory ch20]
+            captcha_wait 150
+        }]
+        list $::ch [captcha_answer ch20] $join
+    } -result {{} {No such challenge (it expired or was answered)} {{The room did not answer} 0}}
 
 test captcha-a-strangers-flood-cannot-evict-a-rooms-challenge-nor-take-its-id \
     {with the table filled by admitted strangers' challenges the room's stays pending (the oldest of theirs goes instead), a stranger reusing the room's id is ignored, and the answer still goes to the room} \

@@ -21,9 +21,12 @@ if 0 {
     and then told to roster contacts and our own resources only) and time
     (XEP-0202: told to roster contacts and our own resources, the audience
     a told version has). The client installs caps before disco, so what
-    caps registers waits for the disco module's <DiscoReady>. On a
-    component caps advertises nothing of its own: it hashes what the
-    component's disco answers, nothing it cannot answer.
+    caps registers waits for the disco module's <DiscoReady>. caps is a
+    client module: it logs through jlog and reads the account's store,
+    settings and presence, which a component entity
+    (tacky/xmpp/component/entity.tcl) does not provide, and no component
+    loads it. The hash itself (VerificationString, HashDiscoQuery,
+    Malformed) is procs that need none of that.
 
     Peers' caps are asked at most -max-queries (4) at a time; up to
     -max-queued (256) more wait, a roster contact's, a known room's and our
@@ -31,6 +34,11 @@ if 0 {
     dropped (asked again when a later presence names it). The cache keeps
     MaxCached (500) vers, evicting the least recently used, and remembers
     up to MaxMissing (4096) vers found absent so a repeat costs no lookup.
+    A ver is asked of one JID at a time; up to MaxOthers (8) others that
+    named it meanwhile are kept, and when the one asked does not give an
+    answer that hashes to it, the next is asked (a peer that names a
+    popular ver and never answers no longer leaves it unresolved for
+    everyone else until they send a new presence).
 
     Usage:
         Instantiated by Client, not directly.
@@ -81,6 +89,12 @@ snit::type tacky_caps {
     # Resolving.
     variable Wanted {}
     variable Strangers {}
+    # ver -> {{node jid} ...}: others that named a ver while it was asked or
+    # queued, wanted ones first, at most MaxOthers; asked in turn when the
+    # one before gives no answer that hashes to the ver, and told the ver
+    # is resolved when one does.
+    variable Others -array {}
+    typevariable MaxOthers 8
 
     # The most verification strings kept; past it the least recently used
     # go. A roster sees tens; only a peer minting feature sets reaches this.
@@ -198,6 +212,7 @@ snit::type tacky_caps {
         # and free their slots then.
         set Wanted {}
         set Strangers {}
+        array unset Others
         set ServerQuery ""
         if {[llength $ServerFeatures] == 0 && [llength $ServerIdentities] == 0} return
         set ServerFeatures {}
@@ -570,6 +585,9 @@ snit::type tacky_caps {
         set seen {}
         foreach n [xsearch $queryNode feature] {
             set var [xsearch $n -get @var]
+            # §5.4 needs a var to hash; a bare <feature/> has none, and
+            # VerificationString would throw on it.
+            if {$var eq ""} { return "a feature with no var" }
             if {[string first < $var] >= 0} { return "a delimiter in a feature" }
             if {[dict exists $seen $var]} { return "a repeated feature" }
             dict set seen $var 1
@@ -585,6 +603,7 @@ snit::type tacky_caps {
             if {[dict exists $seen $ft]} { return "a repeated FORM_TYPE" }
             dict set seen $ft 1
             foreach field [xsearch $form field] {
+                if {[xsearch $field -get @var] eq ""} { return "a form field with no var" }
                 set parts [list [xsearch $field -get @var]]
                 foreach v [xsearch $field value] { lappend parts [dict get $v body] }
                 foreach v $parts {
@@ -625,12 +644,31 @@ snit::type tacky_caps {
 
         # Nothing is cached until the first reply lands, so without this a
         # roomful of occupants running one client asks each of them.
-        if {[info exists Resolving($ver)] || [dict exists $Wanted $ver]} return
+        if {[info exists Resolving($ver)] || [dict exists $Wanted $ver]} {
+            $self NoteOther $ver $node $from
+            return
+        }
 
         # Check cache
         if {[$self Cached $ver] ne ""} return
 
+        if {[dict exists $Strangers $ver]} { $self NoteOther $ver $node $from }
         $self Enqueue $ver $node $from
+    }
+
+    # $from named $ver, which is being asked of someone else or waits:
+    # kept to ask next should that one not answer, wanted senders first.
+    method NoteOther {ver node from} {
+        set others [expr {[info exists Others($ver)] ? $Others($ver) : {}}]
+        if {[info exists Resolving($ver)] && $Resolving($ver) eq $from} return
+        foreach o $others { if {[lindex $o 1] eq $from} return }
+        if {[llength $others] >= $MaxOthers} return
+        if {[$self IsWanted $from]} {
+            set others [linsert $others 0 [list $node $from]]
+        } else {
+            lappend others [list $node $from]
+        }
+        set Others($ver) $others
     }
 
     # Whether a presence from $from is worth asking before a stranger's:
@@ -715,31 +753,46 @@ snit::type tacky_caps {
     # and the next queued ver is asked.
     method OnDiscoInfoResult {expectedVer from stanza} {
         unset -nocomplain Resolving($expectedVer)
+        set stored 0
         try {
-            $self TakeDiscoInfo $expectedVer $from $stanza
+            set stored [$self TakeDiscoInfo $expectedVer $from $stanza]
         } finally {
+            set others [expr {[info exists Others($expectedVer)] ? $Others($expectedVer) : {}}]
+            unset -nocomplain Others($expectedVer)
+            if {$stored} {
+                # The others named the same ver: theirs is resolved too.
+                foreach o $others {
+                    $client bus publish <CapsResolved> -jid [lindex $o 1]
+                }
+            } elseif {[llength $others] && ![info exists Known($expectedVer)]} {
+                # No answer that hashes to it: the next who named it is asked.
+                set rest [lassign $others next]
+                if {[llength $rest]} { set Others($expectedVer) $rest }
+                $self Ask $expectedVer $next
+            }
             $self Pump
         }
     }
 
+    # 1 when the answer was the ver's and is stored, else 0.
     method TakeDiscoInfo {expectedVer from stanza} {
         set type_ [xsearch $stanza -get @type]
-        if {$type_ eq "error"} return
+        if {$type_ eq "error"} { return 0 }
 
         set queryNode [lindex [xsearch $stanza query] 0]
-        if {$queryNode eq ""} return
+        if {$queryNode eq ""} { return 0 }
 
         set why [Malformed $queryNode]
         if {$why ne ""} {
             jlog debug "Caps answer from $from for $expectedVer has $why; not cached"
-            return
+            return 0
         }
 
         # Validate: recompute hash and compare
         set computedVer [HashDiscoQuery $queryNode]
         if {$computedVer ne $expectedVer} {
             jlog debug "Caps hash mismatch from $from: expected $expectedVer got $computedVer"
-            return
+            return 0
         }
 
         # Extract and store
@@ -757,6 +810,7 @@ snit::type tacky_caps {
             stored [clock milliseconds]]
 
         $client bus publish <CapsResolved> -jid $from
+        return 1
     }
 
     # The cached disco#info for a verification string, as a dict

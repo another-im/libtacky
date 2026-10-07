@@ -366,6 +366,23 @@ tacky_test cert-global-ignore-change-untrust {the week's exception keeps the pin
             [wait_call tacky setting certificates] [tacky transfer TlsOverrides ""]
     } -result {1 1 1 1 1 {} {}}
 
+# Audit N17 (the installation's half): the refusals remembered are capped,
+# the oldest going, however many hosts refuse.
+tacky_test cert-global-asked-is-bounded {past CERT_ASKED_MAX remembered refusals the oldest is forgotten and asked about again} \
+    {*}$common \
+    -body {
+        set old [expr {[info exists ::tacky_setting::CERT_ASKED_MAX] ? $::tacky_setting::CERT_ASKED_MAX : 64}]
+        set ::tacky_setting::CERT_ASKED_MAX 2
+        try {
+            foreach h {a b c} {
+                tacky setting CertificateRejected https [dict replace [sso_report $::SHA1] host $h.example.com]
+            }
+            set asked [llength [dict keys [set [tacky setting info vars CertAsked]]]]
+            tacky setting CertificateRejected https [dict replace [sso_report $::SHA1] host a.example.com]
+            list $asked [llength [untrusted_global]]
+        } finally { set ::tacky_setting::CERT_ASKED_MAX $old }
+    } -result {2 4}
+
 tacky_test cert-global-answer-asks-again {an answer lets the next refusal through at once} \
     {*}$common \
     -body {

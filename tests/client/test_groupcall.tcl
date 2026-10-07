@@ -1879,6 +1879,39 @@ test groupcall-held-initiates-are-bounded {at most MAX_HELD initiates wait at on
         } finally { set ::tacky_groupcall::MAX_HELD 16 }
     } -result item-not-found
 
+# Audit N5: anyone can send an initiate naming the call, so senders not in
+# the room share MAX_HELD_UNSEEN slots, one each, and an occupant still
+# preparing is held whatever they sent.
+test groupcall-held-strangers-cannot-crowd-out-occupants {senders not in the room hold at most MAX_HELD_UNSEEN slots, one per account; an occupant preparing is still held} \
+    {*}$groupcall_env -body {
+        gc_room [gc_presence bob -jid $BOB -preparing 1]
+        c.groupcall join -jid $ROOM
+        gc_echo_preparing
+        set n 0
+        foreach who {x1 x2 x3 x4 x5} {
+            c.conn feed [gc_session_initiate s-$who $who@example.com/r $ROOM si[incr n]]
+        }
+        c.conn feed [gc_session_initiate s-x1b x1@example.com/other $ROOM si[incr n]]
+        c.conn feed [gc_session_initiate bob-sid $BOB $ROOM si[incr n]]
+        lmap i {1 2 3 4 5 6 7} {
+            set w [gc_written_id si$i]
+            expr {$w eq "" ? "held" : [gc_error_condition $w]}
+        }
+    } -result {held held held held item-not-found item-not-found held}
+
+# Audit N7: the held initiate is matched to the participant's presence with
+# both JIDs normalised.
+test groupcall-held-initiate-released-across-case {a held initiate is taken up when the room writes the sender's real JID in another case} \
+    {*}$groupcall_env -body {
+        gc_room [gc_presence bob -jid Bob@Example.COM/desk -preparing 1]
+        c.groupcall join -jid $ROOM
+        gc_echo_preparing
+        c.conn feed [gc_session_initiate bob-sid $BOB $ROOM]
+        set before [gc_written_id si1]
+        c.conn feed [gc_presence bob -jid Bob@Example.COM/desk -contents [list audio [list $OPUS_111]]]
+        list $before [xsearch [gc_written_id si1] -get @type] [gc_sid_of bob]
+    } -result {{} result bob-sid}
+
 test groupcall-leave-refuses-held {leaving refuses what is held} \
     {*}$groupcall_env -body {
         gc_room

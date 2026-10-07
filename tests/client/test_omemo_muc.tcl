@@ -315,6 +315,47 @@ test omemo-muc-public-room-is-refused {a room anyone may join, or that hides rea
             $r $err [llength [xsearch $s encrypted]] [xsearch $s body -get body]
     } -result {0 {not_members_only anonymous} 0 1 {OMEMO needs a members-only, non-anonymous room; lab@chat.capulet.lit is not (not_members_only, anonymous)} 0 {hello all}}
 
+# Audit S13: a room that cannot use OMEMO drives no key fetches and keeps
+# no occupant-ids, whoever it names; an eligible room's are forgotten when we
+# leave it on purpose.
+proc ::t::fetchedFrom {jid} {
+    llength [lmap s [c conn get_written] {
+        if {[dict get $s tag] ne "iq" || [xsearch $s -get @to] ne $jid} continue
+        set s
+    }]
+}
+proc ::t::occRows {} {
+    lmap {k v} [[c store] module_prefix [c account_id] omemo_muc occ/] { set k }
+}
+
+test omemo-muc-public-room-fetches-and-keeps-nothing {a non-anonymous public room's occupants are not fetched from, and their occupant-ids are not kept} \
+    {*}$::t::common -body {
+        ::t::up
+        ::t::join {http://jabber.org/protocol/muc muc_open muc_nonanonymous urn:xmpp:occupant-id:0} \
+            [list [list mal $::t::MAL/x member occ-mal] [list romeo $::t::ROMEO/garden owner occ-romeo]]
+        list [::t::fetchedFrom $::t::MAL] [::t::fetchedFrom $::t::ROMEO] [::t::occRows] \
+            [dict get [c omemo room_status -jid $::t::ROOM] members]
+    } -result {0 0 {} {}}
+
+test omemo-muc-left-room-forgets-occupant-ids {leaving an eligible room on purpose drops the occupant-ids kept for it} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        set before [::t::occRows]
+        c muc leave -jid $::t::ROOM
+        c conn feed [::t::presence juliet $::t::JFULL none occ-juliet 1 unavailable]
+        list $before [::t::occRows]
+    } -result [list [list occ/$::t::ROOM/occ-juliet occ/$::t::ROOM/occ-romeo] {}]
+
+test omemo-muc-occupant-ids-are-capped {a room's occupant-ids are kept up to MAX_ROOM_OCCUPANT_IDS} \
+    {*}$::t::common -body {
+        set ::tacky_omemo::MAX_ROOM_OCCUPANT_IDS 2
+        try {
+            ::t::privateRoom v2
+            c conn feed [::t::presence mal $::t::MAL/x member occ-mal]
+            ::t::occRows
+        } finally { set ::tacky_omemo::MAX_ROOM_OCCUPANT_IDS 2000 }
+    } -result [list occ/$::t::ROOM/occ-juliet occ/$::t::ROOM/occ-romeo]
+
 test omemo-muc-switched-off-and-on {a private room can be switched off, and back on} \
     {*}$::t::common -body {
         ::t::privateRoom legacy

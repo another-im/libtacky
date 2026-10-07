@@ -39,9 +39,13 @@ snit::type tacky_setting {
     # announced, for the owner that keeps state derived from a setting
     # (backend's tls_ca_file). "" for none.
     option -onchange -default ""
-    # report key -> when it was last asked about (the header's CERTPIN).
-    variable CertAsked -array {}
+    # report key -> when it was last asked about (the header's CERTPIN),
+    # oldest first.
+    variable CertAsked {}
     typevariable CERT_ASK_AGAIN_SECONDS 60
+    # The most refusals remembered: each distinct host and fingerprint adds
+    # one, and auto-fetch reaches hosts a peer names; past it the oldest goes.
+    typevariable CERT_ASKED_MAX 64
 
     # Values are stored as UTF-8 bytes. Settings are text as far as every
     # caller is concerned, so the encoding is applied here rather than leaking
@@ -138,7 +142,7 @@ snit::type tacky_setting {
     method PutCert {host rec} {
         $options(-store) commit [list [::tacky::core::storage::op_app_put certificate $host \
             [encoding convertto utf-8 $rec]]]
-        array unset CertAsked
+        set CertAsked {}
     }
 
     # What a request of no account hands the HTTPS client (transfer.tcl).
@@ -174,7 +178,7 @@ snit::type tacky_setting {
         $self RequireInstallation untrust_certificate
         set host [::tacky_cert::host {*}$args]
         $options(-store) commit [list [::tacky::core::storage::op_app_delete certificate $host]]
-        array unset CertAsked
+        set CertAsked {}
         return ""
     }
 
@@ -184,8 +188,13 @@ snit::type tacky_setting {
     method CertificateRejected {source report} {
         set key [::tacky_cert::key $source $report]
         set now [clock seconds]
-        if {[info exists CertAsked($key)] && $now - $CertAsked($key) < $CERT_ASK_AGAIN_SECONDS} return
-        set CertAsked($key) $now
+        if {[dict exists $CertAsked $key] && $now - [dict get $CertAsked $key] < $CERT_ASK_AGAIN_SECONDS} return
+        # Oldest first: the one asked about again moves to the end.
+        dict unset CertAsked $key
+        while {[dict size $CertAsked] >= $CERT_ASKED_MAX} {
+            dict unset CertAsked [lindex [dict keys $CertAsked] 0]
+        }
+        dict set CertAsked $key $now
         $options(-owner) emit setting <CertificateUntrusted> \
             {*}[::tacky_cert::judge [$self CertRecords] $source $report]
     }
