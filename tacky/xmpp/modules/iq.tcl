@@ -335,7 +335,28 @@ snit::type iq {
                                 -id $opts(-id) {
                                     j #as-is $opts(-payload)
                                 }]
-        {*}$options(-send-command) $_iq
+        if {[catch {{*}$options(-send-command) $_iq} err opts_]} {
+            # A request the stream refuses to write (ARG: over the
+            # server's XEP-0478 limit, or past the writer's own bounds) is
+            # never in flight: it is answered at once, after this call has
+            # returned, as a server refusing it would, with the
+            # policy-violation XEP-0478 names and the refusal's words, so
+            # every caller's error branch reports it and no timeout
+            # answers it a second time. Anything else is raised as before.
+            $self Forget $key
+            if {[lindex [dict get $opts_ -errorcode] end] ne "ARG"} {
+                return -options $opts_ $err
+            }
+            set optionalFrom [expr {$opts(-to) eq "" ? {} : [list -from $opts(-to)]}]
+            set answer [j iq {*}$optionalFrom -type error -id $opts(-id) {
+                j error -type modify {
+                    j policy-violation -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                    j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body "Not sent: $err"
+                }
+            }]
+            after idle [list {*}$opts(-command) $answer]
+            return
+        }
     }
 
     # Use: $client iq respond result|error -for $stanza -payload $payload

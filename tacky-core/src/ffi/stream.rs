@@ -585,6 +585,25 @@ pub unsafe extern "C" fn tacky_stream_send(s: *mut tacky_stream, el: *const tack
     })
 }
 
+/// The most bytes one element may take on the wire from now on (XEP-0478's
+/// `max-bytes`); 0 none beyond the writer's own 1 MiB.
+///
+/// # Safety
+///
+/// `s` a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_stream_set_max_bytes(s: *mut tacky_stream, max_bytes: usize) -> c_int {
+    err::guard(|| {
+        // SAFETY: per contract.
+        let h = match unsafe { handle(s) } {
+            Ok(h) => h,
+            Err(rc) => return rc,
+        };
+        h.stream.set_max_bytes(max_bytes);
+        TACKY_STREAM_OK
+    })
+}
+
 /// End the connection, politely (the footer, up to 2 s for the server's)
 /// or at once.
 ///
@@ -795,6 +814,7 @@ mod tests {
             assert_eq!(tacky_stream_open(ptr::null_mut(), ptr::null()), TACKY_STREAM_E_ARG);
             assert_eq!(tacky_stream_send(ptr::null_mut(), ptr::null(), ptr::null_mut()), TACKY_STREAM_E_ARG);
             assert_eq!(tacky_stream_close(ptr::null_mut(), 1), TACKY_STREAM_E_ARG);
+            assert_eq!(tacky_stream_set_max_bytes(ptr::null_mut(), 4096), TACKY_STREAM_E_ARG);
             let mut n = 0usize;
             assert_eq!(tacky_stream_binding(ptr::null_mut(), 1, ptr::null_mut(), 0, &mut n), TACKY_STREAM_E_ARG);
             let mut l = ptr::null();
@@ -818,6 +838,21 @@ mod tests {
             assert_eq!(tacky_stream_binding(s, 1, ptr::null_mut(), 0, ptr::null_mut()), TACKY_STREAM_E_ARG);
             assert_eq!(tacky_stream_info(s, ptr::null_mut()), TACKY_STREAM_E_ARG);
             assert_eq!(tacky_stream_stats(s, ptr::null_mut()), TACKY_STREAM_E_ARG);
+            tacky_stream_destroy(s);
+        }
+    }
+
+    /// The limit is the handle's, set in any state (here before connect)
+    /// and cleared by 0.
+    #[test]
+    fn the_server_limit_is_set_on_the_handle_and_cleared_by_zero() {
+        unsafe {
+            let s = tacky_stream_new(None, ptr::null_mut());
+            assert_eq!((*s).stream.max_bytes(), None);
+            assert_eq!(tacky_stream_set_max_bytes(s, 4096), TACKY_STREAM_OK);
+            assert_eq!((*s).stream.max_bytes(), Some(4096));
+            assert_eq!(tacky_stream_set_max_bytes(s, 0), TACKY_STREAM_OK);
+            assert_eq!((*s).stream.max_bytes(), None);
             tacky_stream_destroy(s);
         }
     }

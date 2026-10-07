@@ -118,7 +118,8 @@ proc ::tacky::xmpp::session::open {args} {
         state disconnected events {} evhead 0 deliver "" \
         pending {} opseq 0 attempt 0 last_error "" \
         conn 0 opened 0 ready 0 resumed 0 framed 0 \
-        dialled "" redirect "" redirects 0 relink 0 bound_jid "" dying {} bury {}]
+        dialled "" redirect "" redirects 0 relink 0 bound_jid "" dying {} bury {} \
+        max_bytes ""]
     sm::Init $S
     liveness::Init $S
     console::Init $S
@@ -304,6 +305,17 @@ proc ::tacky::xmpp::session::send {S node} {
         if {[dict get $probe ns] eq ""} { dict set probe ns jabber:client }
         if {[catch {tacky::core::xml::write $probe} err]} {
             return -code error -errorcode {TACKY tacky::core 1 ARG} $err
+        }
+        # And the server's limit the last features set (XEP-0478,
+        # stream.tcl's Limits; the fallback before any), which the stream
+        # would refuse it by once this call had returned; the probe is the
+        # stream's own text. A component's stream has no such limit.
+        set max [Get $S max_bytes]
+        if {$max eq ""} { set max $stream::FALLBACK_MAX_BYTES }
+        set len [string length [encoding convertto utf-8 $err]]
+        if {[Get $S mode] ne "component" && $len > $max} {
+            return -code error -errorcode {TACKY tacky::core 1 ARG} \
+                "send: the element is $len bytes written, over the $max this stream's server accepts in one element"
         }
     }
     if {[catch {session::Queue $S $node} err opts]} {

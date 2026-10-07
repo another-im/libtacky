@@ -141,8 +141,8 @@ proc plain_stream {tag} {
 
 # =============================================================================
 puts "-- package and command surface"
-set cmds {binding close connect destroy info new now open send stats}
-check "ten commands in ::tacky::core::stream" {[lsort [lmap c [info commands ::tacky::core::stream::*] {namespace tail $c}]] eq $cmds}
+set cmds {binding close connect destroy info limit new now open send stats}
+check "eleven commands in ::tacky::core::stream" {[lsort [lmap c [info commands ::tacky::core::stream::*] {namespace tail $c}]] eq $cmds}
 check "::tacky::core::stream is an ensemble over them" {[namespace ensemble exists ::tacky::core::stream] && [lsort [namespace eval ::tacky::core::stream {namespace export}]] eq $cmds}
 check "package version" {[package present tacky::core] eq "0.1"}
 # The Rust session's frame commands went with it on 2026-10-07; tls moved
@@ -175,8 +175,8 @@ check "a -command that is not a list is Tcl's error" {[errname [list tacky::core
 set h1 [tacky::core::stream new -command {on_ev a}]
 set h2 [tacky::core::stream new -command {on_ev b}]
 check "handles look like tackystreamN, each its own" {[regexp {^tackystream\d+$} $h1] && [regexp {^tackystream\d+$} $h2] && $h1 ne $h2}
-foreach c {connect open send close binding info stats destroy} {
-    set a [expr {$c in {connect open send binding} ? [list tackystream999 x] : [list tackystream999]}]
+foreach c {connect open send limit close binding info stats destroy} {
+    set a [expr {$c in {connect open send limit binding} ? [list tackystream999 x] : [list tackystream999]}]
     if {$c eq "binding"} { set a {tackystream999 exporter} }
     check "$c on an unknown handle is BAD_HANDLE" {[errname [list tacky::core::stream $c {*}$a]] eq "BAD_HANDLE"}
 }
@@ -195,6 +195,8 @@ check "send before open is STATE" {[errname {tacky::core::stream send $h1 {tag p
 check "binding before a connection is refused" {[errname {tacky::core::stream binding $h1 exporter}] in {STATE UNAVAILABLE}}
 check "binding names the three types" {[errname {tacky::core::stream binding $h1 tls-unique}] eq "TCL" && [string match {*exporter, tls12-exporter, or end-point*} [errmsg {tacky::core::stream binding $h1 tls-unique}]]}
 check "close wants a boolean" {[errname {tacky::core::stream close $h1 maybe}] eq "TCL"}
+check "limit any time: a count, 0 for none" {[tacky::core::stream limit $h1 4096] eq "" && [tacky::core::stream limit $h1 0] eq ""}
+check "limit refuses what is no count, as ARG" {[errname {tacky::core::stream limit $h1 -1}] eq "ARG" && [errname {tacky::core::stream limit $h1 lots}] eq "ARG" && [string match {wrong # args*} [errmsg {tacky::core::stream limit $h1}]]}
 
 puts "-- connect's config"
 check "connect wants a dict" {[errname {tacky::core::stream connect $h1 {domain}}] eq "TCL"}
@@ -317,6 +319,16 @@ check "past the binding's own guard (200) it is refused before the core: Tcl's e
 set wide [list tag x children [lrepeat 65535 {tag y}]]
 check "65,536 elements go out" {[tacky::core::stream send $h $wide] > 0}
 check "65,537 are ARG" {[refused [list tacky::core::stream send $h [list tag x children [lrepeat 65536 {tag y}]]]] eq "ARG"}
+
+puts "-- the server's limit (XEP-0478 max-bytes)"
+tacky::core::stream limit $h 4096
+set big [list tag message ns {} attrs {to a@b} children [list [list tag body body [string repeat x 5000]]]]
+set fits [list tag message ns {} attrs {to a@b} children [list [list tag body body [string repeat x 4000]]]]
+check "over it is ARG" {[refused [list tacky::core::stream send $h $big]] eq "ARG"}
+check "naming both lengths" {[string match {*bytes written, over the 4096 this stream's server accepts*} [refused_msg [list tacky::core::stream send $h $big]]]}
+check "under it goes out" {[set n [tacky::core::stream send $h $fits]] > 4000 && $n <= 4096}
+tacky::core::stream limit $h 0
+check "and 0 lifts it" {[tacky::core::stream send $h $big] > 5000}
 check "and none of the refused wrote a byte: the counter and the peer stood still across each" {[llength $::noisy] == 0}
 check "the stream still sends after them" {[tacky::core::stream send $h {tag presence}] > 0}
 

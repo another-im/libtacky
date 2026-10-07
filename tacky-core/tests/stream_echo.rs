@@ -394,6 +394,42 @@ fn what_the_reader_would_refuse_is_never_written() {
     echoed(&c, "fine");
 }
 
+/// XEP-0478: once the host set the server's `max-bytes`, an element longer
+/// written than it is refused with nothing written, and one inside it goes
+/// out; 0 lifts the limit again (the writer's own 1 MiB stays), and a
+/// limit above 1 MiB does not lift that bound. Both framings.
+#[test]
+fn an_element_over_the_servers_limit_is_refused_and_one_under_it_goes() {
+    use tacky_core::ffi::stream::tacky_stream_set_max_bytes;
+    for mode in [Mode::Plain, Mode::Ws] {
+        let (_r, c, _) = echo(mode, TLS_NONE);
+        c.open_and_read();
+        // SAFETY: a live handle.
+        assert_eq!(unsafe { tacky_stream_set_max_bytes(c.s, 4096) }, OK);
+        let before = c.stats().bytes_out;
+        let over = message("over", &"x".repeat(5000));
+        assert_eq!(c.send(&over), (E_ARG, 0), "{mode:?}");
+        let said = last_error();
+        assert!(said.contains("over the 4096 this stream's server accepts"), "{said}");
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(c.stats().bytes_out, before, "{mode:?}: nothing of it written");
+        let under = message("under", &"x".repeat(4000));
+        let wire = c.send_ok(&under);
+        assert!(wire > 4000 && wire <= 4096, "{wire}");
+        let back = c.expect_element();
+        assert_eq!(back.children[0].body.len(), 4000);
+        // SAFETY: as above.
+        assert_eq!(unsafe { tacky_stream_set_max_bytes(c.s, 0) }, OK);
+        c.send_ok(&over);
+        assert_eq!(c.expect_element().children[0].body.len(), 5000);
+        // SAFETY: as above.
+        assert_eq!(unsafe { tacky_stream_set_max_bytes(c.s, 4 << 20) }, OK);
+        let big = OwnedNode::new("message", "jabber:client").attr("data", &"A".repeat(1 << 20));
+        assert_eq!(c.send(&big).0, E_ARG);
+        assert!(last_error().contains("over the 1048576"), "{}", last_error());
+    }
+}
+
 #[test]
 fn stats_count_both_ways_and_the_last_read() {
     let (_r, c, _) = echo(Mode::Plain, TLS_NONE);

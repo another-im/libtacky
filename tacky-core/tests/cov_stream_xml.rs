@@ -438,3 +438,16 @@ fn the_writer_is_held_to_the_stanza_bound_the_reader_takes() {
     let e = check_written(MAX_STANZA_BYTES + 1).unwrap_err();
     assert!(e.contains(&MAX_STANZA_BYTES.to_string()), "{e}");
 }
+
+/// XEP-0478: the server's limit is checked after the writer's own bound,
+/// at its exact length; no limit leaves the writer's bound alone.
+#[test]
+fn the_servers_limit_holds_to_the_byte_and_never_lifts_the_writers_bound() {
+    use tacky_core::stream::xml::check_sent;
+    assert!(check_sent(4096, Some(4096)).is_ok());
+    let e = check_sent(4097, Some(4096)).unwrap_err();
+    assert!(e.contains("4097 bytes written, over the 4096"), "{e}");
+    assert!(check_sent(MAX_STANZA_BYTES, None).is_ok());
+    let e = check_sent(MAX_STANZA_BYTES + 1, Some(usize::MAX)).unwrap_err();
+    assert!(e.contains(&MAX_STANZA_BYTES.to_string()), "{e}");
+}

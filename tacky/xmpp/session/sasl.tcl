@@ -642,6 +642,7 @@ proc ::tacky::xmpp::session::sasl::PostAuth {S features} {
     variable NS_SM
     Set $S features $features
     Set $S provisional 0
+    stream::Limits $S $features
     if {[sm::Resumable $S] && [Child $features sm $NS_SM] ne ""} {
         sm::Begin $S
         return

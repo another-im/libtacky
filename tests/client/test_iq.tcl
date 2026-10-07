@@ -420,3 +420,47 @@ test iq-timeout-held-time-moves-the-deadline \
         iqTestWait iq_to 2000
         list $early [xsearch $::iq_to error * -get tag]
     } -result {{} remote-server-timeout}
+
+# --- a request the stream refuses to write (XEP-0478) ---
+
+# The session's refusal as it raises it: ARG with the stream's words.
+proc iqTestRefusingSend {stanza} {
+    return -code error -errorcode {TACKY tacky::core 1 ARG} \
+        "send: the element is 5000 bytes written, over the 4096 this stream's server accepts in one element"
+}
+
+test iq-request-refused-by-the-stream-is-answered-policy-violation-once \
+    "a request the stream refuses is answered once, policy-violation with the refusal's words, and never times out" \
+    -setup {
+        iq .iq -send-command iqTestRefusingSend -own-jid-command iqTestOwnJid
+    } -cleanup {
+        .iq destroy
+    } -body {
+        set ::iq_calls {}
+        .iq live 1
+        set r [.iq request -to peer@example.org -timeout 30 -payload [j query -ns urn:test] \
+            -command {apply {{stanza} {lappend ::iq_calls $stanza}}}]
+        set sync [llength $::iq_calls]
+        set ::iq_idle 0
+        iqTestWait iq_idle 200
+        set a [lindex $::iq_calls 0]
+        list $r $sync [llength $::iq_calls] [xsearch $a -get @type] [xsearch $a -get @from] \
+            [xsearch $a error -get @type] [xsearch $a error * -get tag] \
+            [string match "Not sent: send: the element is 5000 bytes*over the 4096*" [xsearch $a error text -get body]]
+    } -result {{} 0 1 error peer@example.org modify policy-violation 1}
+
+test iq-request-other-send-failures-still-raise "a send failure that is no refusal is raised, and nothing answers later" \
+    -setup {
+        iq .iq -send-command {apply {{stanza} { return -code error -errorcode {TACKY tacky::core -3 CLOSED} gone }}} \
+            -own-jid-command iqTestOwnJid
+    } -cleanup {
+        .iq destroy
+    } -body {
+        set ::iq_calls {}
+        .iq live 1
+        set c [catch {.iq request -to peer@example.org -timeout 30 -payload [j query -ns urn:test] \
+            -command {apply {{stanza} {lappend ::iq_calls $stanza}}}} err]
+        set ::iq_idle 0
+        iqTestWait iq_idle 200
+        list $c $err [llength $::iq_calls]
+    } -result {1 gone 0}

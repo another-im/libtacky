@@ -491,6 +491,16 @@ int tacky_stream_open(tacky_stream_t *s, const tacky_xml_node_t *header);
  * TACKY_STREAM_E_ARG with nothing written. */
 int tacky_stream_send(tacky_stream_t *s, const tacky_xml_node_t *el, size_t *wire_len);
 
+/* The most bytes one element may take on the wire from now on: the
+ * server's XEP-0478 <max-bytes/>, which the host reads from the stream
+ * features and sets again from each new set of them (2026-10-08). An
+ * element written longer is TACKY_STREAM_E_ARG from tacky_stream_send,
+ * nothing written, its message naming both lengths, instead of a stream
+ * the server closes with policy-violation. 0 sets no limit beyond the
+ * writer's own 1 MiB, which a larger limit does not lift; a new handle has
+ * none. Any state, the closed one included; it holds for this handle only. */
+int tacky_stream_set_max_bytes(tacky_stream_t *s, size_t max_bytes);
+
 /* End the connection. `polite` 1 writes the stream footer and waits (2 s at
  * most, counted from this call, whatever is still being written) for the
  * server's, then ends the TLS with close_notify before cutting; what the
