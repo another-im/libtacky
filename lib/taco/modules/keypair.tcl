@@ -6,7 +6,7 @@
 # The pair is read from the module_state rows MODULE/PRIVKEY and MODULE/PUBKEY
 # (raw 32-byte values) and, when either is missing, generated with tackycrypto
 # and committed there in one transaction. One pair per purpose: push.tcl keeps
-# the fpush envelope key under push/encryption_*, chatsync.tcl the drafts key
+# the push envelope key under push/encryption_*, chatsync.tcl the drafts key
 # under chatsync/drafts_*, and neither ever reads the other's.
 package require tackycrypto
 

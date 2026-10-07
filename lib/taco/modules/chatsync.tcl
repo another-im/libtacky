@@ -27,7 +27,7 @@
 #     microseconds, decimal>
 #   so neither the node, the item, nor the stamp can be changed; the
 #   content key sealed to each recipient's drafts key (urn:libtacky:
-#   drafts-keys:0, below) with tackycrypto box_seal (the fpush envelope:
+#   drafts-keys:0, below) with tackycrypto box_seal (the push envelope:
 #   X25519, HKDF-SHA256, AES-256-GCM) under the label
 #   "urn:libtacky:sealed:1 key"; and the whole signed by this device's OMEMO
 #   identity (omemo sign) over (::taco::drafts::sigMessage)
@@ -136,7 +136,7 @@
 #         <pub>B64 X25519 public key</pub><sig>B64 XEdDSA signature</sig>
 #       </key>
 #     Each device's drafts key, the one every sealed item's content key is
-#     sealed to: an X25519 pair of its own, made the way the fpush envelope
+#     sealed to: an X25519 pair of its own, made the way the push envelope
 #     key is (keypair.tcl) but never the same key, and kept in the module
 #     store (chatsync/drafts_private_key, drafts_public_key).
 #     sig is the device's OMEMO identity key over

@@ -422,7 +422,7 @@ snit::type ::tacky::wire::jsonify_type {
         omemo/set_enabled       bool
         chatlist/get            {list chat_entry}
         notify/get              {dict {muted bool mentions bool}}
-        push/decrypt_envelope   {dict {kind string ns string attrs {map string} fields {map string} xml string}}
+        push/decrypt_envelope   {dict {v int kind string account string chat string name string nick string count int id string archive_id string media {list string}}}
         storage/info            {dict {autolock int slots list hardware list}}
         storage/lock_info       {dict {autolock int slots list hardware list}}
         storage/export          {dict {bytes int accounts list entries {list {dict {size int}}}}}

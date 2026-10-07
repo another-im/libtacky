@@ -21,6 +21,7 @@ fn flipped(bytes: &[u8], at: usize) -> Vec<u8> {
 // version || ephemeral public key || nonce || tag || ciphertext, 1 + 32 + 12 +
 // 16 + n bytes; the label is both the HKDF info and the GCM AAD.
 
+// fpush's label, the one the fixed vector below was sealed under.
 const FPUSH_LABEL: &[u8] = b"anotherim-fpush-encrypted-v1";
 const HEADER_LEN: usize = 1 + 32 + 12 + 16;
 
@@ -43,7 +44,7 @@ fn seal(label: &[u8], public: &[u8; 32], plain: &[u8]) -> Result<Vec<u8>, Error>
     Ok([&[1][..], &curve::x25519_public(&ephemeral), &nonce, tag, ciphertext].concat())
 }
 
-/// `box_open`, which `fpush_decrypt` is under the push label.
+/// `box_open`: the envelope opened under its label.
 fn open(label: &[u8], private: &[u8; 32], envelope: &[u8]) -> Result<Vec<u8>, Error> {
     if envelope.len() < HEADER_LEN || envelope[0] != 1 {
         return Err(Error::Length);

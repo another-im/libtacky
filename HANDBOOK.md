@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make gen-api`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 58 modules, 479 methods, 153 events, 132 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 58 modules, 478 methods, 153 events, 132 types.
 
 ## Contents
 
@@ -1880,19 +1880,19 @@ XEP-0357 push targets this device wants registered with the account's server.
     push set_target {acc: jid, node: string, options?: dict, serviceJid?: jid} -> string
     push supported {acc: jid}                                   -> string
 
-    PushEnvelope = {attrs: {string: string}, fields: {string: string}, kind: string, ns: string,
-                    xml: string, ...}
+    PushEnvelope = {account: jid, kind: string, v: int, archive_id?: string, chat?: string,
+                    count?: int, id?: string, media?: [string], name?: string, nick?: string, ...}
 
-- `decrypt_envelope`: Open one fpushEncrypted push envelope with this account's key and answer what it holds. An envelope that does not open (not ours, forged, malformed) is an error.
+- `decrypt_envelope`: Open one apushEncrypted push envelope with this account's key and answer the summary in it. An envelope that does not open (not ours, forged, malformed) or whose summary is no JSON object with a kind is an error. Until 2026-10-07 the envelope was fpush's (label anotherim-fpush-encrypted-v1) and the reply its XML element (kind form\|call\|other, ns, attrs, fields, xml).
 - `disable`: Send a XEP-0357 disable now.
 - `enable`: Send a XEP-0357 enable now. Before 1.0.0-beta2 -node was optional and an enable without it went out node-less, which XEP-0357 does not allow.
 - `remove_target`: Withdraw a declared push target.
 - `set_target`: Declare a push target this device wants registered, persistently. Answers "" once the target is persisted (a tackymethod since 0.18.0-alpha1; before, a request sent with a token was answered only on an error).
 - `supported`: Whether the server supports XEP-0357.
 
-Internal, the modules' own plumbing rather than an API: `call_push_supported`, `encryption_public_key_base64`, `targets`.
+Internal, the modules' own plumbing rather than an API: `encryption_public_key_base64`, `targets`.
 
-`PushEnvelope`: The plaintext of an fpush envelope (`push decrypt_envelope`). `attrs`: The plaintext element's attributes (a call's id and from). `fields`: `form` only: each field's values by var, newline-joined; FORM_TYPE left out. `kind`: `form` (a jabber:x:data summary), `call` (a urn:xmpp:call-push:0 call) or `other`. `ns`: The plaintext element's namespace. `xml`: The plaintext element as XML text.
+`PushEnvelope`: The summary sealed in an apush envelope (`push decrypt_envelope`), as anotherim-server's mod_apush writes it. `account`: The account the push is for. `archive_id`: A message: its archive id (XEP-0359 stanza-id), when it has one. `chat`: A message or a call: the chat, a bare JID, or room@service/nick for a room's private message. `count`: A message: how many from this chat the user was told of since they last wrote or read there. `id`: A message: its id; a call: the XEP-0353 session id. `kind`: `message`, `call` or `wake` (the server's keepalive, nothing to show). `media`: A call: `audio`, `video`. `name`: The user's roster name for the contact, else the sender's nick (XEP-0172); a room's name in the user's bookmarks. `nick`: A room's message: the occupant's nick. `v`: The summary's version, 2.
 
 ## log
 

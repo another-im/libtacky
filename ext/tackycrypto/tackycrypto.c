@@ -8,24 +8,19 @@
  *       A fresh X25519 keypair, 32 raw bytes each. The private half is the
  *       raw scalar (clamped at use, not here), so a key stored by an earlier
  *       implementation of the same call loads unchanged.
- *   tackycrypto::fpush_decrypt PRIV ENVELOPE -> plaintextBytes
- *       Opens one push envelope, version 1:
+ *   tackycrypto::box_seal LABEL PUB PLAIN     -> envelopeBytes
+ *   tackycrypto::box_open LABEL PRIV ENVELOPE -> plaintextBytes
+ *       An envelope sealed to an X25519 public key, version 1:
  *
  *         version(1) || ephemeral X25519 public key(32) || nonce(12)
  *           || AES-256-GCM tag(16) || ciphertext
  *
  *       (the tag before the ciphertext). Key agreement X25519, refused when
  *       the shared secret is all zero; KDF HKDF-SHA256 with a salt of 32
- *       zero bytes, info = the AAD string below and 32 bytes out; AEAD
- *       AES-256-GCM with that same AAD.
- *   tackycrypto::box_seal LABEL PUB PLAIN     -> envelopeBytes
- *   tackycrypto::box_open LABEL PRIV ENVELOPE -> plaintextBytes
- *       The same envelope under a caller's label (1 to 255 bytes, the HKDF
- *       info and the AEAD's AAD in place of the push string), so one
- *       purpose's envelope never opens as another's: box_seal draws a fresh
- *       ephemeral X25519 key and nonce and seals PLAIN to the X25519 public
- *       key PUB; box_open is fpush_decrypt with LABEL, and fpush_decrypt is
- *       box_open with the push label.
+ *       zero bytes, info = LABEL (1 to 255 bytes) and 32 bytes out; AEAD
+ *       AES-256-GCM with LABEL as the AAD too, so one purpose's envelope
+ *       never opens as another's (a push summary's is "apush-v2").
+ *       box_seal draws a fresh ephemeral key and nonce.
  *   tackycrypto::aead_seal KEY IV AAD PLAIN   -> ciphertext || tag(16)
  *   tackycrypto::aead_open KEY IV AAD SEALED  -> plaintextBytes
  *       AES-GCM, AES-128 or AES-256 by KEY's length (16 or 32 bytes), under
@@ -94,8 +89,6 @@
 #define HEADER_LEN    (1 + KEY_LEN + NONCE_LEN + TAG_LEN)
 #define LABEL_MAX     255
 #define BYTES_MAX     65536
-static const unsigned char AAD[] = "anotherim-fpush-encrypted-v1";
-#define AAD_LEN (sizeof AAD - 1)
 
 /* ---- the helpers every command uses --------------------------------------- */
 
@@ -203,14 +196,6 @@ box_open(Tcl_Interp *interp, const unsigned char *label, size_t labelLen,
     if (ok) Tcl_SetObjResult(interp, atcl_new_bytes(pt, ptLen));
     scratch_free(pt, ctLen);
     return ok ? TCL_OK : fail(interp, TACKYCRYPTO_E_CRYPTO, "envelope authentication failed");
-}
-
-static int
-FpushDecryptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
-{
-    (void) cd;
-    if (objc != 3) return atcl_wrong_args(interp, 1, objv, "privKey envelope");
-    return box_open(interp, AAD, AAD_LEN, objv[1], objv[2]);
 }
 
 /* A label from a Tcl value: 1 to LABEL_MAX bytes. */
@@ -562,7 +547,6 @@ Tackycrypto_Init(Tcl_Interp *interp)
 {
     ATCL_INIT_STUBS(interp, "9.0");
     Tcl_CreateObjCommand2(interp, "::tackycrypto::generate_keypair", GenerateKeypairCmd, NULL, NULL);
-    Tcl_CreateObjCommand2(interp, "::tackycrypto::fpush_decrypt", FpushDecryptCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tackycrypto::box_seal", BoxSealCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tackycrypto::box_open", BoxOpenCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tackycrypto::aead_seal", AeadCmd, (void *) 1, NULL);

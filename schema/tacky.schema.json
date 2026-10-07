@@ -1145,19 +1145,20 @@
       }
     },
     "PushEnvelope": {
-      "doc": "The plaintext of an fpush envelope (`push decrypt_envelope`).",
+      "doc": "The summary sealed in an apush envelope (`push decrypt_envelope`), as anotherim-server's mod_apush writes it.",
       "kind": "object",
       "open": true,
       "fields": {
-        "attrs": {"type": "map<string>", "required": true, "doc": "The plaintext element's attributes (a call's id and from)."},
-        "fields": {
-          "type": "map<string>",
-          "required": true,
-          "doc": "`form` only: each field's values by var, newline-joined; FORM_TYPE left out."
-        },
-        "kind": {"type": "string", "required": true, "doc": "`form` (a jabber:x:data summary), `call` (a urn:xmpp:call-push:0 call) or `other`."},
-        "ns": {"type": "string", "required": true, "doc": "The plaintext element's namespace."},
-        "xml": {"type": "string", "required": true, "doc": "The plaintext element as XML text."}
+        "account": {"type": "jid", "required": true, "doc": "The account the push is for."},
+        "archive_id": {"type": "string", "doc": "A message: its archive id (XEP-0359 stanza-id), when it has one."},
+        "chat": {"type": "string", "doc": "A message or a call: the chat, a bare JID, or room@service/nick for a room's private message."},
+        "count": {"type": "int", "doc": "A message: how many from this chat the user was told of since they last wrote or read there."},
+        "id": {"type": "string", "doc": "A message: its id; a call: the XEP-0353 session id."},
+        "kind": {"type": "string", "required": true, "doc": "`message`, `call` or `wake` (the server's keepalive, nothing to show)."},
+        "media": {"type": "list<string>", "doc": "A call: `audio`, `video`."},
+        "name": {"type": "string", "doc": "The user's roster name for the contact, else the sender's nick (XEP-0172); a room's name in the user's bookmarks."},
+        "nick": {"type": "string", "doc": "A room's message: the occupant's nick."},
+        "v": {"type": "int", "required": true, "doc": "The summary's version, 2."}
       }
     },
     "Reaction": {
@@ -7467,26 +7468,16 @@
       "scope": "account",
       "tcl": ["lib/taco/modules/push.tcl"],
       "methods": {
-        "call_push_supported": {
-          "kind": "notify",
-          "doc": "Whether the server announced call push support.",
-          "since": "0.18.0-alpha1",
-          "internal": true,
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
-          },
-          "notes": "A plain method that returns its value to Tcl callers; a frame gets no answer."
-        },
         "decrypt_envelope": {
           "kind": "request",
-          "doc": "Open one fpushEncrypted push envelope with this account's key and answer what it holds.",
+          "doc": "Open one apushEncrypted push envelope with this account's key and answer the summary in it.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "envelope": {"type": "base64", "required": true, "doc": "The envelope bytes, as the push payload carried them."}
           },
           "reply": "PushEnvelope",
-          "notes": "An envelope that does not open (not ours, forged, malformed) is an error."
+          "notes": "An envelope that does not open (not ours, forged, malformed) or whose summary is no JSON object with a kind is an error. Until 2026-10-07 the envelope was fpush's (label anotherim-fpush-encrypted-v1) and the reply its XML element (kind form|call|other, ns, attrs, fields, xml)."
         },
         "disable": {
           "kind": "request",
@@ -7514,7 +7505,7 @@
         },
         "encryption_public_key_base64": {
           "kind": "notify",
-          "doc": "The key to register as fpushEncryptionPublicKey.",
+          "doc": "The key to register as apushEncryptionPublicKey.",
           "since": "0.18.0-alpha1",
           "internal": true,
           "args": {
