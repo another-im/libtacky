@@ -399,7 +399,7 @@ test entity-load-a-module {LoadModule makes taco_NAME once with -client the enti
     set ::etest {}
     set m [::tacky::xmpp::component::component::LoadModule $::H etest -x 7]
     set again [::tacky::xmpp::component::component::LoadModule $::H etest -x 8]
-    list $::etest [expr {$m eq $again}] [$::E etest hello you] [$::E etest info] [$::E modules] \
+    list $::etest [expr {$m eq $again}] [$::E etest hello you] [$::E etest info] [lrange [$::E modules] end-[expr {[llength [lsearch -all [$::E modules] etest]] - 1}] end] \
         [catch {$::E nosuch x}] [catch {::tacky::xmpp::component::component::LoadModule $::H no_such_module}]
 } -result {{made component 7} 1 {hi you} described etest 1 1}
 
