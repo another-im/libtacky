@@ -18,7 +18,7 @@ still reproduces.
 
 The SQLCipher provider itself lives in `sqlcipher/sqlcipher_tacky.c`, beside
 this crate rather than under it (it is Tcl-free C over `tacky_crypto.h`, not
-Rust); the sqlite3 Tcl package's build (`ext/sqlite3`, `deps.mk`) compiles it
+Rust); the sqlite3 Tcl package's build (`deps.mk`'s `sqlite3`) compiles it
 into the `sqlite3` package alongside SQLCipher's own amalgamation.
 
 ## Layout

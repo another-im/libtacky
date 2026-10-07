@@ -33,7 +33,7 @@
 # the prefix). The
 # XMPP stream's TLS is rustls inside
 # tacky-core's stream core. OpenSSL left on 2026-09-19 (ROBOTS.md 10.41), and
-# the builtin transfer backend's client (tacky/https, Tcl) runs its https
+# the builtin transfer backend's client (tacky/net, Tcl) runs its https
 # over tacky::core::tls, the same rustls.
 # Nothing here needs mbedtls.
 
@@ -161,7 +161,7 @@ skip = { if [ "$(REQUIRE)" = 1 ]; then echo "FAIL (REQUIRE=1): $(1)" >&2; exit 1
 ##   the crates, the media backend MEDIA_BACKEND names, the
 ##   shared extensions in _build/ext/, and the load check. What this repository's `make`
 ##   builds before the archive itself.
-floor: rust tacky-crypto media sqlite3 keyring core crypto omemo another-tacky
+floor: rust tacky-crypto media sqlite3 core crypto omemo another-tacky
 
 # ---------------------------------------------------------------------------
 # The suites. Every one runs in-process and needs no network (ROBOTS.md §8);
@@ -177,7 +177,7 @@ floor: rust tacky-crypto media sqlite3 keyring core crypto omemo another-tacky
 ##   without WEBRTC_SO (MEDIA_BACKEND=webrtc), test-tk-example without wish9.0 or
 ##   xvfb-run, test-tclemnotify without emcc, node or the Tcl tarball,
 ##   test-lib without dist/libtacky.a.
-floor-test: test-rust test-sqlite3 test-libressl test-keyring test-core test-crypto \
+floor-test: test-rust test-sqlite3 test-libressl test-core test-crypto \
             test-omemo test-tclemnotify test-tclemnotify-native \
             $(if $(MEDIA_DATACHANNEL),test-media) \
             $(if $(MEDIA_WEBRTC),test-media-webrtc) \
@@ -317,8 +317,8 @@ tacky-crypto: $(TACKY_CRYPTO_A)
 $(TACKY_CRYPTO_A): $(wildcard $(TACKY_CRYPTO_DIR)/src/*.rs) $(TACKY_CRYPTO_DIR)/Cargo.toml $(TACKY_CRYPTO_DIR)/Cargo.lock
 	$(CARGO) build $(TACKY_CRYPTO_CARGO) --release --lib
 
-## tls-test-server: the HTTPS peer of the tacky::core::tls and tacky::https suites (the
-##   latter is tests/client/test_https.tcl, tacky/https's)
+## tls-test-server: the HTTPS peer of the tacky::core::tls and tacky::net suites (the
+##   latter is tests/client/test_https.tcl, tacky/net's)
 ##   (tacky-core/examples/tls_test_server.rs) -> $(TLS_TEST_SERVER). Run as
 ##   `tls-test-server --cert PEM`: it writes its certificate to PEM, prints
 ##   `port N`, and exits when its stdin ends.
@@ -443,7 +443,7 @@ doc: check-headers
 
 # ---------------------------------------------------------------------------
 # The Tcl 9 extensions in _build/ext/: the sqlite3 package (SQLCipher over
-# tacky-crypto), keyring, core, crypto and omemo, the
+# tacky-crypto), core, crypto and omemo, the
 # fault shim their fault suites run under, and the load check
 # (another-tacky). Each extension's own suite sits beside the rules it
 # tests.
@@ -451,11 +451,13 @@ doc: check-headers
 # Tcl extensions of our own (ROBOTS.md §7.1; ARCHITECTURE.md §9 for where
 # each lives since 2026-09-29), all stubs-linked:
 #   ext/<name>        the bindings of this repository's own components --
-#                     core (the package tacky::core),
-#                     keyring -- over the FFI, and omemo over the
+#                     core (the package tacky::core, the keyring's commands
+#                     with it) over the FFI, and omemo over the
 #                     ratchet's, on the shared header layer in ext/common.h;
+#                     ext/core/tests also holds the sqlite3 package's suites;
 #   ext/crypto   the `tacky::crypto` package over tacky-crypto;
-#   ext/sqlite3       the `sqlite3` Tcl package itself: SQLCipher's
+#   sqlite3           the `sqlite3` Tcl package itself, with no directory
+#                     under ext/ (its suites are in ext/core/tests): SQLCipher's
 #                     amalgamation and tclsqlite.c from the pinned tarball,
 #                     with our tacky-crypto provider (LOCALSTORE.md §2);
 #   ext/media    tacky::media::rtc, the binding of tacky-media's C
@@ -513,8 +515,8 @@ SQLCIPHER_CFLAGS := -DSQLITE_HAS_CODEC -DSQLITE_TEMP_STORE=2 -DSQLITE_THREADSAFE
                     -DSQLCIPHER_CRYPTO_CUSTOM=sqlcipher_tacky_setup \
                     -DSQLITE_OMIT_CODEC_FROM_TCL -DSQLCIPHER_OMIT_DEFAULT_LOGGING -DHAVE_STDINT_H=1
 
-.PHONY: sqlite3 sqlcipher-sources keyring core crypto omemo libtacky \
-        test-sqlite3 test-keyring test-core test-crypto test-omemo
+.PHONY: sqlite3 sqlcipher-sources core crypto omemo libtacky \
+        test-sqlite3 test-core test-crypto test-omemo
 
 ## sqlite3: the `sqlite3` Tcl package, SQLCipher over tacky-crypto -> _build/ext/sqlite3/
 ##   Tcl owns SQLite (the user's ruling, 2026-09-29; LOCALSTORE.md §2): the
@@ -581,39 +583,6 @@ $(EXT_DIR)/sqlite3/sqlite3.so: $(SQLCIPHER_AMALG) $(SQLITE3_PROVIDER) $(TACKY_CR
 	    "$$(sed -n 's/^#define SQLITE_VERSION *"\([^"]*\)".*/\1/p' $(SQLCIPHER_AMALG))" \
 	    > $(EXT_DIR)/sqlite3/pkgIndex.tcl
 
-## keyring: the `tackykeyring` Tcl 9 extension over tacky-keyring -> _build/ext/keyring/
-##   The keyring's C ABI (tacky_keyring_call: one stateless JSON call per
-##   method, LOCALSTORE.md §3) as a Tcl command. See ext/keyring/
-##   keyring.c and tacky-core/src/ffi/keyring.rs. Replaces
-##   tackystorage (2026-09-29): the store itself is the sqlite3 package.
-##
-##   The Rust-backed extensions (keyring, core) link ONE shared copy of the FFI
-##   crate, the cdylib cargo already emits, kept beside tackykeyring.so with an
-##   $ORIGIN RUNPATH. Statically linking the .a into each .so gave the process
-##   two copies of the Rust library, and a handle boxed by one was read
-##   through the other's layout: a segfault the first time a session took -store.
-##   The bundled libtacky.a build merges the .a once and has no such split.
-keyring: $(EXT_DIR)/keyring/tackykeyring.so
-
-$(EXT_DIR)/keyring/libtacky_core.so: $(RUST_FFI_SO)
-	mkdir -p $(EXT_DIR)/keyring
-	cp -f $< $@
-
-# The C ABI header the Rust-backed extensions include is checked in
-# and not a prerequisite here: naming it would run `headers` (cbindgen, which
-# the build images lack) whenever a .rs file is newer, and `check-headers` is
-# the guard that it matches the Rust.
-# tacky/keyring/pkgIndex.tcl registers the *static* package and is inert outside a
-# zipfs image, so a checkout needs an index of its own -- as every other
-# extension here has (the one tackystorage lacked until 2026-09-18, when a
-# `make clean && make all` could not produce a loadable tree).
-
-$(EXT_DIR)/keyring/tackykeyring.so: $(EXT_SRC)/keyring/keyring.c $(EXT_SRC)/keyring/keyring.h $(EXT_COMMON_H) $(EXT_DIR)/keyring/libtacky_core.so
-	$(CC) $(TCLEXT_CFLAGS) -shared -I$(EXT_SRC)/keyring -o $@ $(EXT_SRC)/keyring/keyring.c \
-	    -L$(EXT_DIR)/keyring -ltacky_core $(TCL9_STUB) '-Wl,-rpath,$$ORIGIN'
-	printf 'package ifneeded tacky::keyring::native 0.1 [list load [file join $$dir tackykeyring[info sharedlibextension]] Tackykeyring]\n' \
-	    > $(EXT_DIR)/keyring/pkgIndex.tcl
-
 ## core: the `tackycore` Tcl 9 extension, the binding of tacky-core -> _build/ext/core/
 ##   One shared object, one package `tacky::core` from its one Init
 ##   (ext/core/): the stream core's connections (`tacky::core::stream`,
@@ -622,22 +591,45 @@ $(EXT_DIR)/keyring/tackykeyring.so: $(EXT_SRC)/keyring/keyring.c $(EXT_SRC)/keyr
 ##   fragments (tacky::core::xml::parse / write: the XML a stanza carries,
 ##   over tacky_xml_*); TLS as a Tcl stacked channel
 ##   (tacky::core::tls::import/socket/handshake/status, HTTP-TCL.md §2) over
-##   the sans-io rustls object, the transport of tacky/https's https with the
+##   the sans-io rustls object, the transport of tacky/net's https with the
 ##   XMPP connection's roots. The XML and TLS halves were extensions of their
 ##   own until 2026-10-07, then the packages tackyxml and tackytls beside
-##   tackycore until the rename that day. The C ABI (tacky_stream_*,
-##   tacky_xml_*, tacky_tls_*) is in the same shared Rust library as
-##   keyring (RUNPATH $ORIGIN/../keyring), headers
-##   tacky-core/include/tacky_core.h and tacky_ffi.h.
-TACKYCORE_SRCS := $(addprefix $(EXT_SRC)/core/,core.c xml.c json.c tls.c view.c)
+##   tackycore until the rename that day. The keyring (keyring.c:
+##   tacky::core::keyring::native::call, one stateless JSON call per method
+##   over tacky_keyring_call, LOCALSTORE.md §3, and the profile lock,
+##   lock_profile and unlock_profile) was the extension
+##   tacky::keyring::native, tackykeyring.so in _build/ext/keyring/, until the
+##   core/net regrouping later that day; it provides no package of its own.
+##   The C ABI (tacky_stream_*, tacky_xml_*, tacky_tls_*, tacky_keyring_*)
+##   is the shared Rust library libtacky_core.so beside tackycore.so
+##   (RUNPATH $ORIGIN), headers tacky-core/include/tacky_core.h and
+##   tacky_ffi.h.
+##
+##   The binding links the cdylib cargo already emits, not the .a: when the
+##   keyring was an extension of its own, statically linking the .a into
+##   each .so gave the process two copies of the Rust library, and a handle
+##   boxed by one was read through the other's layout (a segfault the first
+##   time a session took -store). One .so keeps it so for whatever else ever
+##   links the crate; the bundled libtacky.a build merges the .a once and has
+##   no such split.
+TACKYCORE_SRCS := $(addprefix $(EXT_SRC)/core/,core.c xml.c json.c keyring.c tls.c view.c)
+TACKYCORE_HDRS := $(addprefix $(EXT_SRC)/core/,core.h view.h keyring.h)
 core: $(EXT_DIR)/core/tackycore.so
 
-$(EXT_DIR)/core/tackycore.so: $(TACKYCORE_SRCS) $(EXT_SRC)/core/core.h $(EXT_SRC)/core/view.h \
+$(EXT_DIR)/core/libtacky_core.so: $(RUST_FFI_SO)
+	mkdir -p $(EXT_DIR)/core
+	cp -f $< $@
+
+# The C ABI header the binding includes is checked in and not a prerequisite
+# of the Rust here: naming it would run `headers` (cbindgen, which the build
+# images lack) whenever a .rs file is newer, and `check-headers` is the guard
+# that it matches the Rust.
+$(EXT_DIR)/core/tackycore.so: $(TACKYCORE_SRCS) $(TACKYCORE_HDRS) \
                                    $(FFI_DIR)/include/tacky_core.h $(FFI_DIR)/include/tacky_ffi.h $(EXT_COMMON_H) \
-                                   $(EXT_DIR)/keyring/libtacky_core.so
+                                   $(EXT_DIR)/core/libtacky_core.so
 	mkdir -p $(EXT_DIR)/core
 	$(CC) $(TCLEXT_CFLAGS) -shared -o $@ $(TACKYCORE_SRCS) \
-	    -L$(EXT_DIR)/keyring -ltacky_core $(TCL9_STUB) '-Wl,-rpath,$$ORIGIN/../keyring'
+	    -L$(EXT_DIR)/core -ltacky_core $(TCL9_STUB) '-Wl,-rpath,$$ORIGIN'
 	printf 'package ifneeded tacky::core 0.1 [list load [file join $$dir tackycore[info sharedlibextension]] Tackycore]\n' \
 	    > $(EXT_DIR)/core/pkgIndex.tcl
 
@@ -689,20 +681,20 @@ $(EXT_DIR)/omemo/tackyomemo.so: $(EXT_SRC)/omemo/omemo.c $(TACKY_OMEMO_DIR)/incl
 	    > $(EXT_DIR)/omemo/pkgIndex.tcl
 
 ## libtacky: Tcl library -- verify every package loads
-##   Needs the sqlite3, keyring and omemo extensions: backend requires them at load time.
+##   Needs the sqlite3, core and omemo extensions: backend requires them at load time.
 # The extensions deps.mk builds, by name: the load check puts these on
 # auto_path and nothing else, so a directory a removed extension left in
 # _build/ext/ (tackystorage, tclwuffs, the C tackyhttp: the 2026-09-29 review,
 # L2) cannot answer a `package require` here that libtacky.a would fail.
-EXT_NAMES := sqlite3 keyring core crypto omemo $(if $(MEDIA_DATACHANNEL)$(MEDIA_WEBRTC),media)
+EXT_NAMES := sqlite3 core crypto omemo $(if $(MEDIA_DATACHANNEL)$(MEDIA_WEBRTC),media)
 
-another-tacky: rust sqlite3 keyring core crypto omemo
+another-tacky: rust sqlite3 core crypto omemo
 	@printf 'lappend auto_path [file normalize %s/tacky]\n' \
 	    "$(TACKY_DIR)" > .tacky-load.tcl
 	@printf 'foreach e {$(EXT_NAMES)} { if {[file isdirectory [file join %s $$e]]} { lappend auto_path [file normalize [file join %s $$e]] } }\n' \
 	    "$(EXT_DIR)" "$(EXT_DIR)" >> .tacky-load.tcl
 	@printf 'set bad 0\n' >> .tacky-load.tcl
-	@printf 'foreach p {tacky::xmpp tacky::xmpp::client tacky::wire} {\n' >> .tacky-load.tcl
+	@printf 'foreach p {tacky::xmpp tacky::xmpp::client tacky::core::wire} {\n' >> .tacky-load.tcl
 	@printf '  if {[catch {package require $$p} e]} { puts "FAIL $$p: $$e"; incr bad } \\\n' >> .tacky-load.tcl
 	@printf '  else { puts "ok   $$p" }\n}\n' >> .tacky-load.tcl
 	@printf 'exit $$bad\n' >> .tacky-load.tcl
@@ -722,62 +714,43 @@ $(FAULT_SHIM): $(TACKY_DIR)/tests/c/fault_shim.c $(FFI_DIR)/include/tacky_core.h
 	$(CC) -std=c11 -O2 -fPIC -shared -Wall -Wextra -Werror -o $@ $< -ldl
 
 ## test-sqlite3: the sqlite3 package under the machine's tclsh
-##   (ext/sqlite3/tests): it loads and reports SQLCipher's version, a raw
+##   (its suites live in ext/core/tests since 2026-10-07: test_sqlite3.tcl,
+##   test_sqlite3_provider.c, fixtures/; the package is still built into
+##   _build/ext/sqlite3/ by `sqlite3`): it loads and reports SQLCipher's version, a raw
 ##   key writes a file the wrong key and no key cannot read ("file is not a
 ##   database") and the right key reads back, PRAGMA rekey, WAL, FTS5,
 ##   DQS off, the provider's name; SQLCipher's reference databases of every
 ##   major format (the tarball's sqlcipher-resources/) and two files the
-##   LibreSSL provider wrote (tests/fixtures/) as known answers, the
-##   three digests and page sizes. Then test_provider.c: the provider's table
+##   LibreSSL provider wrote (fixtures/) as known answers, the
+##   three digests and page sizes. Then test_sqlite3_provider.c: the provider's table
 ##   called directly, against the RFC and NIST vectors and the inputs
 ##   SQLCipher never passes.
 test-sqlite3: sqlite3
-	$(TCLSH9) $(EXT_SRC)/sqlite3/tests/test_sqlite3.tcl $(abspath $(EXT_DIR)/sqlite3) $(SQLCIPHER_SRC)
-	$(call sqlite3-provider-test,$(SQLITE3_TCL9_OBJ)/sqlcipher_tacky.o,$(SQLITE3_TCL9_OBJ)/test_provider,)
-	$(SQLITE3_TCL9_OBJ)/test_provider
+	$(TCLSH9) $(EXT_SRC)/core/tests/test_sqlite3.tcl $(abspath $(EXT_DIR)/sqlite3) $(SQLCIPHER_SRC)
+	$(call sqlite3-provider-test,$(SQLITE3_TCL9_OBJ)/sqlcipher_tacky.o,$(SQLITE3_TCL9_OBJ)/test_sqlite3_provider,)
+	$(SQLITE3_TCL9_OBJ)/test_sqlite3_provider
 
 # $(1) the provider's object, $(2) the test binary, $(3) extra flags (coverage.mk:
 # --coverage). The amalgamation's object brings sqlcipher_log. The
 # tacky-crypto calls whose status the provider checks are wrapped, so the
-# test can make one fail (test_provider.c's fail_next); a wrapper passes
+# test can make one fail (test_sqlite3_provider.c's fail_next); a wrapper passes
 # every other call to the real function.
 SQLITE3_PROVIDER_WRAP := $(foreach f,random hmac_new hmac_finish pbkdf2 aes_encrypt aes_decrypt,-Wl,--wrap=tacky_crypto_$(f))
 define sqlite3-provider-test
 $(CC) -std=c11 -O0 -g -Wall -Wextra -Werror $(3) -I$(SQLCIPHER_SRC) -I$(TACKY_CRYPTO_DIR)/include \
-    -o $(2) $(EXT_SRC)/sqlite3/tests/test_provider.c $(1) $(SQLITE3_TCL9_OBJ)/sqlite3.o \
+    -o $(2) $(EXT_SRC)/core/tests/test_sqlite3_provider.c $(1) $(SQLITE3_TCL9_OBJ)/sqlite3.o \
     $(TACKY_CRYPTO_LIBS) $(SQLITE3_PROVIDER_WRAP)
 endef
 
-## test-keyring: the keyring extension and the Tcl store over it
-##   test_keyring.tcl covers the C binding, test_keyring_faults.tcl
-##   (under the fault shim) its answers to a panic, an unknown code, an OK
-##   with no document and a refused flock; then the store's suites,
-##   which ran under test-tackystorage until 2026-09-29: test_storage_package.tcl
-##   the typed Tcl API over sqlite3, test_boot.tcl boots backend itself
-##   (accounts, settings, surviving a restart), test_profile_lock.tcl holds
-##   one profile against a second process, and test_driver.tcl drives the
-##   whole stack through the in-process driver (tests/driver).
-# tackykeyring-suite: $(call tackykeyring-suite,DIR) runs the binding's own
-# suite and its fault half against the keyring built in DIR; deps.mk's
-# coverage-c calls it a second time, against the instrumented tree, so the two
-# never drift apart.
-define tackykeyring-suite
-	$(TCLSH9) $(EXT_SRC)/keyring/tests/test_keyring.tcl $(1)
-	$(FAULT_RUN) $(EXT_SRC)/keyring/tests/test_keyring_faults.tcl $(1)
-endef
-
-test-keyring: keyring core sqlite3 omemo $(FAULT_SHIM)
-	$(call tackykeyring-suite,$(abspath $(EXT_DIR)/keyring))
-	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_storage_package.tcl
-	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_boot.tcl
-	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_profile_lock.tcl
-	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_driver.tcl
-
-## test-core: the binding of tacky-core and the sessions on it. Its
-##   three suites, each followed by its fault suite under the fault shim
+## test-core: the binding of tacky-core and the sessions and the store on
+##   it. Its suites, each followed by its fault suite under the fault shim
 ##   (the codes no input makes the FFI answer), all in ext/core/tests:
 ##   the XML boundary both ways (test_xml.tcl); JSON read and written
-##   (test_json.tcl); the TLS channel against
+##   (test_json.tcl); the keyring (test_keyring.tcl: the binding's three
+##   commands and the typed Tcl layer over them, the keyring file through
+##   every secret kind, the primitives, the profile lock; its fault half a
+##   panic, an unknown code, an OK with no document and a refused flock --
+##   test-keyring's until 2026-10-07); the TLS channel against
 ##   tls-test-server (test_tls.tcl: the commands, handshakes blocking
 ##   and not, verification failures as channel errors, truncation against
 ##   close_notify, the http package over tacky::core::tls::socket, a channel below
@@ -792,7 +765,13 @@ test-keyring: keyring core sqlite3 omemo $(FAULT_SHIM)
 ##   (tests/tcl/test_session.tcl over tests/client/fakepeer.tcl): a session as
 ##   connection.tcl drives it -- SCRAM, bind, SM, acks, drop and resume,
 ##   backoff, bare mode, suspend, CSI, interpreter teardown. No network.
-# tackycore-suite: $(call tackycore-suite,DIR) runs the binding's three
+##   Then the store's suites, which test-keyring ran until 2026-10-07:
+##   test_storage_package.tcl the typed Tcl API over sqlite3, test_boot.tcl
+##   boots the backend itself (accounts, settings, surviving a restart),
+##   test_profile_lock.tcl holds one profile against a second process, and
+##   test_driver.tcl drives the whole stack through the in-process driver
+##   (tests/driver).
+# tackycore-suite: $(call tackycore-suite,DIR) runs the binding's
 # suites and their fault halves against the core built in DIR;
 # deps.mk's coverage-c calls it a second time, against the instrumented
 # tree, so the two never drift apart.
@@ -801,15 +780,21 @@ define tackycore-suite
 	$(FAULT_RUN) $(EXT_SRC)/core/tests/test_xml_faults.tcl $(1)
 	$(TCLSH9) $(EXT_SRC)/core/tests/test_json.tcl $(1)
 	$(FAULT_RUN) $(EXT_SRC)/core/tests/test_json_faults.tcl $(1)
+	$(TCLSH9) $(EXT_SRC)/core/tests/test_keyring.tcl $(1)
+	$(FAULT_RUN) $(EXT_SRC)/core/tests/test_keyring_faults.tcl $(1)
 	$(TCLSH9) $(EXT_SRC)/core/tests/test_tls.tcl $(1) $(TLS_TEST_SERVER)
 	$(FAULT_RUN) $(EXT_SRC)/core/tests/test_tls_faults.tcl $(1) $(TLS_TEST_SERVER)
 	$(TCLSH9) $(EXT_SRC)/core/tests/test_stream.tcl $(1) $(STREAM_RELAY)
 	$(FAULT_RUN) $(EXT_SRC)/core/tests/test_stream_faults.tcl $(1)
 endef
 
-test-core: core keyring tls-test-server stream-relay $(FAULT_SHIM)
+test-core: core sqlite3 omemo tls-test-server stream-relay $(FAULT_SHIM)
 	$(call tackycore-suite,$(abspath $(EXT_DIR)/core))
 	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_session.tcl
+	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_storage_package.tcl
+	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_boot.tcl
+	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_profile_lock.tcl
+	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_driver.tcl
 
 ## test-omemo: the ratchet's extension (ext/omemo/tests): every
 ##   command and every refusal, Alice and Bob from a bundle through accept,
@@ -1204,7 +1189,7 @@ test-tclemnotify-native:
 ## test-tacky: Tacky's own suite, one process per suite, under Tcl 9.
 ##   Green since Phase 3 (2026-09-17). `tclsh9.0 tests/run.tcl -v` in this
 ##   directory prints each failure's detail. The file suites transfer over
-##   Tacky's own client (TRANSFER.md §8), tacky/https over tackytls.
+##   Tacky's own client (TRANSFER.md §8), tacky/net over tackytls.
 # On a webrtc build the suites that need a native backend for real run over
 # WEBRTC_SO through the binding (tests/client/helpers.tcl: TACKY_WEBRTC_LIB).
 TACKY_MEDIA_ENV := $(if $(MEDIA_WEBRTC),TACKY_WEBRTC_LIB=$(abspath $(WEBRTC_SO)))
@@ -1229,7 +1214,7 @@ test-tacky: another-tacky stream-relay
 ##   llvm-cov export over every crate's test binaries; the image has
 ##   llvm-19, which is rustc 1.85's LLVM, and no cargo-llvm-cov. Measures
 ##   tacky-crypto and tacky-omemo too now, not only the keyring and the core.
-## coverage-c: keyring, core, crypto,
+## coverage-c: core, crypto,
 ##   and omemo rebuilt -O0 --coverage into COV_DIR/ext, their own
 ##   suites run against that tree, then gcov per object
 ## coverage-tcl: tests/run.tcl with TACKY_COVER set: each suite records which
@@ -1241,7 +1226,7 @@ override COV_DIR := $(abspath $(COV_DIR))
 LLVM_PROFDATA ?= $(if $(shell command -v llvm-profdata-19 2>/dev/null),llvm-profdata-19,llvm-profdata)
 LLVM_COV      ?= $(if $(shell command -v llvm-cov-19 2>/dev/null),llvm-cov-19,llvm-cov)
 GCOV          ?= gcov
-COV_EXTS      := keyring core crypto omemo
+COV_EXTS      := core crypto omemo
 
 .PHONY: coverage coverage-rust coverage-c coverage-tcl coverage-tclemnotify
 
@@ -1281,7 +1266,6 @@ coverage-c: tls-test-server stream-relay $(FAULT_SHIM)
 	rm -rf $(COV_DIR)/ext $(COV_DIR)/c && mkdir -p $(COV_DIR)/c
 	$(MAKE) -f $(firstword $(MAKEFILE_LIST)) EXT_DIR=$(COV_DIR)/ext \
 	    TCLEXT_CFLAGS='$(subst $(HARDEN_O2),-O0 -g --coverage,$(TCLEXT_CFLAGS))' $(COV_EXTS)
-	$(call tackykeyring-suite,$(COV_DIR)/ext/keyring)
 	$(call tackycore-suite,$(COV_DIR)/ext/core)
 	$(MAKE) -f $(firstword $(MAKEFILE_LIST)) EXT_DIR=$(COV_DIR)/ext TACKYCRYPTO_FAULTS=$(COV_DIR)/fault/crypto \
 	    TCLEXT_CFLAGS='$(subst -O2,-O0 -g --coverage,$(TCLEXT_CFLAGS))' test-crypto
@@ -1420,10 +1404,10 @@ test-lib:
 
 .PHONY: check-api gen-api
 
-## check-api: schema/tacky.schema.json against the Tcl modules, tacky::wire's
-##   reply table and tacky/wire/methods.tcl, the file generated from it
+## check-api: schema/tacky.schema.json against the Tcl modules, tacky::core::wire's
+##   reply table and tacky/core/methods.tcl, the file generated from it
 ##   (tools/api/api.py check)
-## gen-api: rewrite tacky/wire/methods.tcl from the schema. A program
+## gen-api: rewrite tacky/core/methods.tcl from the schema. A program
 ##   embedding libtacky writes its own bindings with
 ##   `tools/api/api.py gen --ts FILE` or `--swift FILE`.
 check-api:
@@ -1437,10 +1421,10 @@ gen-api:
 ##   coverage section only from a finished run named by STATS_COV (e.g.
 ##   `make stats STATS_COV=_build/cov` after coverage-all), so a tree whose
 ##   README is current is left unchanged whatever an old COV_DIR holds
-## docs: every generated document at once -- gen-api (tacky/wire/methods.tcl),
+## docs: every generated document at once -- gen-api (tacky/core/methods.tcl),
 ##   doc (rustdoc of the three crates into $(CARGO_TARGET_DIR)/doc, never
 ##   committed; it checks tacky_ffi.h first), stats, doap and handbook.
-##   Generated files are never edited by hand. tacky/wire/methods.tcl is held
+##   Generated files are never edited by hand. tacky/core/methods.tcl is held
 ##   to the schema by check-api, in the gate; README.md's counts move with
 ##   every change to the code, so they are refreshed by `make docs` for a
 ##   release or a docs commit (tools/stats.py --readme --check says whether

@@ -14,8 +14,9 @@
 #   WASM_OUT/lib/libtcl9.0.a        Tcl 9 for wasm32-unknown-emscripten, static,
 #                                   no loading (tcl.mk's pinned tarball)
 #   WASM_OUT/lib/libtacky-wasm.a    our C, as static packages without stubs:
-#                                   keyring, core (tacky::core
-#                                   without tacky::core::tls: the core here
+#                                   core (tacky::core with the
+#                                   keyring's commands, without
+#                                   tacky::core::tls: the core here
 #                                   has no TLS of its own),
 #                                   omemo, crypto (ext/crypto),
 #                                   the sqlite3 package
@@ -143,7 +144,7 @@ OBJ          := $(WASM_BUILD)/obj
 # The sqlite3 package without the codec: deps.mk's SQLCIPHER_CFLAGS minus
 # SQLITE_HAS_CODEC, EXTRA_INIT and the provider; THREADSAFE=0 (one thread,
 # no pthreads), OMIT_LOAD_EXTENSION (nothing to dlopen). A `PRAGMA key`
-# against it is an unknown pragma, which tacky/storage refuses up front.
+# against it is an unknown pragma, which tacky::core::storage refuses up front.
 SQLCIPHER_SRC    := $(SQLCIPHER_BUILD)/sqlcipher-$(SQLCIPHER_VER)
 SQLCIPHER_AMALG  := $(SQLCIPHER_SRC)/sqlite3.c
 SQLCIPHER_TCLSRC := $(SQLCIPHER_SRC)/src/tclsqlite.c
@@ -156,9 +157,9 @@ SQLITE_CFLAGS := -DSQLITE_TEMP_STORE=2 -DSQLITE_THREADSAFE=0 -DSQLITE_DQS=0 -DSQ
 # libtcl9.0.a provides.
 EMFLAGS  := -O2 -fexceptions -sUSE_ZLIB=1
 INCLUDES := -I$(TCL_SRC)/generic -I$(TCL_SRC)/unix -I$(TCL_OBJ) -I$(NOTIFY)
-EXT_INCLUDES := -I$(EXT)/keyring -I$(EXT)/core
+EXT_INCLUDES := -I$(EXT)/core
 
-PKG_OBJS := $(OBJ)/tackykeyring.o $(OBJ)/xml.o $(OBJ)/json.o $(OBJ)/core.o $(OBJ)/view.o $(OBJ)/tackyomemo.o \
+PKG_OBJS := $(OBJ)/keyring.o $(OBJ)/xml.o $(OBJ)/json.o $(OBJ)/core.o $(OBJ)/view.o $(OBJ)/tackyomemo.o \
             $(OBJ)/tackycrypto.o $(OBJ)/sqlite3.o $(OBJ)/tclsqlite.o \
             $(OBJ)/tclemnotify.o
 
@@ -302,18 +303,15 @@ $(OBJ)/tclsqlite.o: $(SQLCIPHER_AMALG) $(TCL_LIB) | $(EM_READY)
 	mkdir -p $(@D)
 	$(EMCC) $(EMFLAGS) $(SQLITE_CFLAGS) $(INCLUDES) -I$(SQLCIPHER_SRC) -c $(SQLCIPHER_TCLSRC) -o $@
 
-$(OBJ)/tackykeyring.o: $(EXT)/keyring/keyring.c $(EXT)/keyring/keyring.h $(EXT_COMMON_H) \
-                       $(FFI)/include/tacky_ffi.h $(TCL_LIB) | $(EM_READY)
-	mkdir -p $(@D)
-	$(EMCC) $(EMFLAGS) $(INCLUDES) $(EXT_INCLUDES) -c $< -o $@
-
 # ext/core without tls.c: the browser's core is built without
 # `net` and has no tacky_tls_*, so TACKY_WITHOUT_TLS keeps Tackycore_Init
 # from providing that package and nothing else. The tacky::core::stream commands
 # are here: the core's stream is the page's WebSocket (tacky-core's
-# src/stream/browser), and view.c serves them and tackyxml.
-$(OBJ)/core.o $(OBJ)/xml.o $(OBJ)/json.o $(OBJ)/view.o: $(OBJ)/%.o: $(EXT)/core/%.c $(EXT)/core/core.h \
-        $(EXT)/core/view.h $(FFI)/include/tacky_core.h \
+# src/stream/browser), and view.c serves them and tackyxml. keyring.c is
+# the keyring's commands (tacky::core::keyring::native), the object
+# tackykeyring.o of an extension of its own until 2026-10-07.
+$(OBJ)/core.o $(OBJ)/xml.o $(OBJ)/json.o $(OBJ)/keyring.o $(OBJ)/view.o: $(OBJ)/%.o: $(EXT)/core/%.c $(EXT)/core/core.h \
+        $(EXT)/core/view.h $(EXT)/core/keyring.h $(FFI)/include/tacky_core.h \
         $(EXT_COMMON_H) $(FFI)/include/tacky_ffi.h $(TCL_LIB) | $(EM_READY)
 	mkdir -p $(@D)
 	$(EMCC) $(EMFLAGS) -DTACKY_WITHOUT_TLS $(INCLUDES) $(EXT_INCLUDES) -c $< -o $@

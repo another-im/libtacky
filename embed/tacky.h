@@ -1,7 +1,7 @@
 /*
  * tacky.h - C ABI for driving the tacky XMPP backend as a linked library.
  *
- * The library runs a Tcl interpreter (the backend and the tacky::wire JSON
+ * The library runs a Tcl interpreter (the backend and the tacky::core::wire JSON
  * contract) on a dedicated backend thread. The host talks to it purely in JSON:
  *
  *   - tacky_send()  feeds a request  ["module","method",{args}]        (or +token)

@@ -117,7 +117,11 @@ failures for the host for 7 days.
   X25519) the tacky::crypto package, SQLCipher and the ratchet run on.
   `tacky-omemo`: OMEMO 0.3's X3DH, Double Ratchet and XEdDSA,
   with a C ABI; everything else of OMEMO is `tacky/xmpp/modules/omemo.tcl`.
-- `ext/*`: the C Tcl bindings for the Rust crates, SQLCipher and TLS.
+- `ext/*`: the C Tcl bindings, four of them: `core` (tacky-core: the
+  stream, XML, JSON, TLS, and the keyring with the profile lock),
+  `crypto`, `media` and `omemo`. `ext/core/tests` also holds the `sqlite3`
+  package's suites (the package itself is SQLCipher's amalgamation, built
+  into `_build/ext/sqlite3/`).
   `embed/`: the host-facing C API (`tacky.h`), the daemon `tackyd.c` that
   hosts it on stdin/stdout, and `tclimage.tcl`, which zips `tacky/` into the
   archive.
@@ -187,7 +191,7 @@ even in comments (`make check-native-neutral` enforces it, today's
 reorganisation included: a `tacky-*/` directory may not include `tcl.h` or
 `tk.h`, name a `Tcl_` or `Tk_` identifier, or point into `ext/` or `tacky/`).
 Each native part has one binding directory under `ext/` with its C glue and
-Tcl side by side; `tacky/` is the Tcl packages; `embed/` is the C a host
+Tcl side by side (the keyring's binding is part of core's since 2026-10-07); `tacky/` is the Tcl packages; `embed/` is the C a host
 links. The long-term rule: C is only glue between Tcl and Rust. The
 superproject that once held clients and libraries is gone; separable parts
 become their own repositories. Build outputs land only under `_build/` and
@@ -234,7 +238,7 @@ builds node dicts from the ABI's C element view (`ext/core/view.c`).
 tacky-xmpp, the `Backend` trait, the JSON tree commands and
 `ext/common/atcl_json.h` are deleted; the gate was the integration suite at
 develop's counts (Prosody 134/0/10, ejabberd 130/0/14), twice. Still to
-come: the keyring's JSON boundary (`tacky::keyring::native::call METHOD JSON`)
+come: the keyring's JSON boundary (`tacky::core::keyring::native::call METHOD JSON`)
 becomes a typed C ABI on its own branch. tcllib's json has left the
 archive: JSON is read by tacky-core's serde_json through a C view
 (`tacky_json_*`, the same shape as the element view) and written by quoting
@@ -357,6 +361,17 @@ suites test_keyring and test_keyring_faults). ext/tackyomemo is ext/omemo
 (`_build/ext/omemo/`, `make omemo`, `test-omemo`, its suites test_omemo and
 test_omemo_faults). ext/tackymedia is ext/media (`_build/ext/media/`, its
 suite test_media; the goals `media` and `test-media` were already so).
+Later that day ext/ became core, crypto, media and omemo: ext/keyring is
+ext/core/keyring.c, compiled into tackycore.so, whose Init creates
+`::tacky::core::keyring::native::{call,lock_profile,unlock_profile}`
+(errorcode `{TACKY tacky::core::keyring::native ...}`) with no package of
+its own; tackykeyring.so, Tackykeyring_Init and the goals `keyring` and
+`test-keyring` are gone, libtacky_core.so lands in `_build/ext/core/`
+(tackycore.so's RUNPATH `$ORIGIN`), and test_keyring and
+test_keyring_faults run under `test-core`, which also runs the store's
+suites test-keyring ran. ext/sqlite3/tests is ext/core/tests
+(test_sqlite3.tcl, test_sqlite3_provider.c, fixtures/), still run by
+`test-sqlite3` against `_build/ext/sqlite3/`.
 
 **Releases.** Tags `v1.0.0-alpha1` to `alpha5`; alpha5 (2026-10-07) is
 pushed. The API is frozen except where the user accepts a break (it is
@@ -519,7 +534,7 @@ problem on a test server is `<CertificateUntrusted>` with its reason and
 Build trees are under `_build/` (`_build/linux/` in the container), outputs
 under `dist/`. The floor (`make floor`) is the Rust crates, tacky-crypto,
 the media backend and the shared extensions under `_build/ext/`
-(`sqlite3`, `tackykeyring`, `tackycore` as the package `tacky::core`,
+(`sqlite3`, `tackycore` as the package `tacky::core` with the keyring's commands,
 `tackycrypto` as the package `tacky::crypto`, `tackyomemo` as the package `tacky::omemo` with the ratchet
 linked in). The archive also carries LibreSSL's libssl and libcrypto for
 the media stack's DTLS. The webrtc backend's libwebrtc is fetched by

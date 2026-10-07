@@ -117,7 +117,7 @@ SpikeMessageProc(Tcl_Event *evPtr, int flags)
  *
  * The spike understands one message, `stop`, because that is all it needs to
  * show the mechanism. The real worker will parse a lenpipe frame here and hand
- * it to `::tacky::wire::dispatch` instead.
+ * it to `::tacky::core::wire::dispatch` instead.
  */
 static void
 SpikePump(void *clientData)

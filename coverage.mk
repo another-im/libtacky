@@ -27,7 +27,7 @@
 
 COV_ALL_TARGET := $(COV_DIR)/target-ext
 COV_ALL_PROF   := $(COV_DIR)/rust/prof
-COV_ALL_FFI_SO := $(COV_DIR)/ext/keyring/libtacky_core.so
+COV_ALL_FFI_SO := $(COV_DIR)/ext/core/libtacky_core.so
 # The commit the run measured, for COV_DIR/RUN (tools/stats.py dates the
 # README's coverage column by it). Named on the command line where git
 # cannot see the repository, as in a worktree whose .git is outside the
@@ -70,8 +70,8 @@ coverage-all-build: $(LIBRESSL_LIB)
 # The extension suites and Tacky's, all against the instrumented tree.
 coverage-all-run: tls-test-server stream-relay $(FAULT_SHIM)
 	cd $(COV_DIR) && export LLVM_PROFILE_FILE=$(COV_ALL_PROF)/ext-%p-%m.profraw; \
-	$(TCLSH9) $(abspath $(EXT_SRC))/keyring/tests/test_keyring.tcl $(COV_DIR)/ext/keyring && \
-	$(FAULT_RUN) $(abspath $(EXT_SRC))/keyring/tests/test_keyring_faults.tcl $(COV_DIR)/ext/keyring && \
+	$(TCLSH9) $(abspath $(EXT_SRC))/core/tests/test_keyring.tcl $(COV_DIR)/ext/core && \
+	$(FAULT_RUN) $(abspath $(EXT_SRC))/core/tests/test_keyring_faults.tcl $(COV_DIR)/ext/core && \
 	$(TCLSH9) $(abspath $(EXT_SRC))/core/tests/test_xml.tcl $(COV_DIR)/ext/core && \
 	$(FAULT_RUN) $(abspath $(EXT_SRC))/core/tests/test_xml_faults.tcl $(COV_DIR)/ext/core && \
 	$(TCLSH9) $(abspath $(EXT_SRC))/core/tests/test_tls.tcl $(COV_DIR)/ext/core $(abspath $(TLS_TEST_SERVER)) && \
@@ -154,7 +154,7 @@ coverage-cext-lines:
 #       compiled --coverage; tests/run.tcl takes it from there through
 #       TACKY_EXT_DIR like the other instrumented extensions, so every suite
 #       that opens a store counts, and its own two run beside them
-#       (test_sqlite3.tcl through SQL, test_provider.c through the table).
+#       (test_sqlite3.tcl through SQL, test_sqlite3_provider.c through the table).
 #   embed/tacky.c  the archive's C ABI, through tests/embed_host.c's hooks
 #       build (every case of the test; the Makefile's test-embed-host).
 #   embed/tackyd.c  the daemon, through examples/tackyd-json/test.tcl and
@@ -211,9 +211,9 @@ endif
 	find $(COV_SQLITE3_DIR) $(COV_EMBED_DIR) -name '*.gcda' -delete
 
 coverage-embed-run:
-	$(TCLSH9) $(EXT_SRC)/sqlite3/tests/test_sqlite3.tcl $(COV_SQLITE3_DIR) $(SQLCIPHER_SRC)
-	$(call sqlite3-provider-test,$(COV_SQLITE3_DIR)/sqlcipher_tacky.o,$(COV_EMBED_DIR)/test_provider,--coverage)
-	$(COV_EMBED_DIR)/test_provider
+	$(TCLSH9) $(EXT_SRC)/core/tests/test_sqlite3.tcl $(COV_SQLITE3_DIR) $(SQLCIPHER_SRC)
+	$(call sqlite3-provider-test,$(COV_SQLITE3_DIR)/sqlcipher_tacky.o,$(COV_EMBED_DIR)/test_sqlite3_provider,--coverage)
+	$(COV_EMBED_DIR)/test_sqlite3_provider
 	if [ -x $(COV_EMBED_DIR)/embed_host_hooks ]; then timeout 300 $(COV_EMBED_DIR)/embed_host_hooks; fi
 	if [ -x $(COV_EMBED_DIR)/tackyd-json ]; then \
 	    $(TCLSH9) $(TACKY_DIR)/examples/tackyd-json/test.tcl $(COV_EMBED_DIR)/tackyd-json && \

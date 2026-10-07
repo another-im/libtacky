@@ -268,7 +268,7 @@ static int init_failures(void) {
      * whose name carries each character the Dead event escapes by hand. */
     CHECK(TclZipfs_Unmount(NULL, IMAGE_ROOT) == TCL_OK, "unmount");
     ctx_init(&c);
-    if (!dies_at("::tacky::wire::boot", make_args(g_dir, bad_option), &c)) return 0;
+    if (!dies_at("::tacky::core::wire::boot", make_args(g_dir, bad_option), &c)) return 0;
     CHECK(strstr(c.dead, "-no-such\\u0009\\\"opt\\\\ion"), "the error is not escaped as JSON");
 
     ctx_init(&c);
@@ -277,7 +277,7 @@ static int init_failures(void) {
 
     ctx_init(&c);
     CHECK(swap_in("no-tacky-wire", "tcl_library/init.tcl", "# usable, and nothing else\n"), "swap");
-    if (!dies_at("package require tacky::wire", make_args(g_dir, NULL), &c)) return 0;
+    if (!dies_at("package require tacky::core::wire", make_args(g_dir, NULL), &c)) return 0;
 
     CHECK(TclZipfs_Unmount(NULL, IMAGE_ROOT) == TCL_OK && mount_image(), "the image back");
 
@@ -481,7 +481,7 @@ static int failing_stop_script(void) {
     return 1;
 }
 
-/* A request whose handler runs a nested event loop (a vwait, as tacky::wire
+/* A request whose handler runs a nested event loop (a vwait, as tacky::core::wire
  * and backend do) while tacky_destroy is called: `tacky::backend destroy` runs once the
  * request has returned, not underneath it. The init script wraps the
  * dispatch so one request waits 400 ms in vwait; the stop script says when
@@ -490,9 +490,9 @@ static int nested_stop(void) {
     struct ctx c;
     static const char *const hook[] = {
         "-test-init-script",
-        "rename ::tacky::wire::dispatch ::tacky::wire::Dispatch0\n"
-        "proc ::tacky::wire::dispatch {json} {\n"
-        "    if {$json ne \"nested\"} { return [::tacky::wire::Dispatch0 $json] }\n"
+        "rename ::tacky::core::wire::dispatch ::tacky::core::wire::Dispatch0\n"
+        "proc ::tacky::core::wire::dispatch {json} {\n"
+        "    if {$json ne \"nested\"} { return [::tacky::core::wire::Dispatch0 $json] }\n"
         "    after 400 {set ::nestedDone 1}\n"
         "    vwait ::nestedDone\n"
         "    tacky_native_emit {[\"event\",\"test\",\"NestedDone\",{}]}\n"
