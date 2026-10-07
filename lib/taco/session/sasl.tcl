@@ -109,6 +109,13 @@ proc ::tacky::session::sasl::Refuse {reason} {
     return -code error -level 2 -errorcode {TACKY SASL REFUSED} $reason
 }
 
+# One key of the bearer mechanism's state: errored status discovered.
+proc ::tacky::session::sasl::Bearer {S key} {
+    set b [Take $S bearer]
+    if {$b eq "" || ![dict exists $b $key]} { return [expr {$key eq "status" ? "" : 0}] }
+    return [dict get $b $key]
+}
+
 proc ::tacky::session::sasl::Encrypted {S} { return [expr {[Get $S encrypted] eq "1"}] }
 
 # A certificate accepted only by an exception; a pin is not one.
@@ -719,12 +726,14 @@ proc ::tacky::session::sasl::SsdpHash {mechanism offered cbtypes} {
 proc ::tacky::session::sasl::OAuthChallenge {S data} {
     set c [JsonObject [encoding convertfrom utf-8 $data]]
     set status [expr {[dict exists $c status] ? [dict get $c status] : ""}]
-    Dset $S sasl bearer [dict create errored 1 status $status discovered [Dget $S sasl bearer discovered 0]]
+    Put $S bearer [dict create errored 1 status $status discovered [Bearer $S discovered]]
     if {![Take $S discover 0]} return
     set url [expr {[dict exists $c openid-configuration] ? [dict get $c openid-configuration] : ""}]
     if {![DiscoveryUrlOk $url]} return
     set scope [expr {[dict exists $c scope] ? [dict get $c scope] : ""}]
-    Dset $S sasl bearer discovered 1
+    set b [Take $S bearer]
+    dict set b discovered 1
+    Put $S bearer $b
     session::Emit $S [dict create type oauth_discovery url $url scope $scope]
 }
 
@@ -771,7 +780,7 @@ proc ::tacky::session::sasl::Proved {S data} {
             return [scram::Verify $text $sig]
         }
         ht { return [fast::Check $S $data] }
-        bearer { return [expr {![Dget $S sasl bearer errored 0]}] }
+        bearer { return [expr {![Bearer $S errored]}] }
         default { return 1 }
     }
 }
@@ -822,9 +831,9 @@ proc ::tacky::session::sasl::Failure {S node} {
 # try next. Any other condition says nothing against the token: kept, and
 # the failure is the end. 0 when the attempt has ended.
 proc ::tacky::session::sasl::OAuthFailure {S cond} {
-    set status [Dget $S sasl bearer status]
+    set status [Bearer $S status]
     if {[Take $S discover 0]} {
-        if {[Dget $S sasl bearer discovered 0]} {
+        if {[Bearer $S discovered]} {
             Fail $S "authentication failed: OAuth discovery complete: the server answered $cond" $cond
         } else {
             Fail $S "authentication failed: OAuth discovery failed: the server named no openid-configuration ($cond)" $cond

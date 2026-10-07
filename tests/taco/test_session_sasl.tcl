@@ -1,0 +1,1006 @@
+# lib/taco/session/sasl.tcl: RFC 6120 SASL and XEP-0388 SASL2, the mechanism
+# policy and what rides on it (R1-R4, R8 and R9 of the stream-core design).
+# The cases are the Tcl ports of the Rust session's: the transcript ones
+# (sasl2_stream.rs, spec_stream.rs, negotiate.rs, stream_edges.rs) against a
+# scripted server over mock_stream.tcl, PLAIN on an encrypted stream keeping
+# them deterministic as there; the exchange ones (sasl2.rs, tls.rs's policy
+# cases) against fakepeer.tcl linked over loopback, which checks SCRAM and
+# -PLUS for real against the binding bytes both ends are given. Each case
+# names the Rust test it ports.
+package require tcltest
+namespace import ::tcltest::*
+source [file join [file dirname [file normalize [info script]]] session_auth_rig.tcl]
+
+namespace eval ::arig {
+    namespace export out feats el child attr body initial shape of notable types events st \
+        peer linked until wait cut sasl2 bound_success token_success ht
+}
+namespace import ::arig::*
+
+set NS_SASL urn:ietf:params:xml:ns:xmpp-sasl
+set NS_SASL2 urn:xmpp:sasl:2
+set NS_BIND2 urn:xmpp:bind:0
+set NS_SM urn:xmpp:sm:3
+set NS_FAST urn:xmpp:fast:0
+set NS_CARBONS urn:xmpp:carbons:2
+set NS_CSI urn:xmpp:csi:0
+set NS_UPGRADE urn:xmpp:sasl:upgrade:0
+set NS_SCRAM_UPGRADE urn:xmpp:scram-upgrade:0
+
+# The pre-auth features with only an RFC 6120 list.
+proc mechs {args} {
+    set m ""
+    foreach x $args { append m "<mechanism>$x</mechanism>" }
+    return "<mechanisms xmlns='urn:ietf:params:xml:ns:xmpp-sasl'>$m</mechanisms>"
+}
+
+proc cbtypes {args} {
+    set x "<sasl-channel-binding xmlns='urn:xmpp:sasl-cb:0'>"
+    foreach t $args { append x "<channel-binding type='$t'/>" }
+    return "$x</sasl-channel-binding>"
+}
+
+# The reason of the auth_error among the events, "" when none.
+proc auth_reason {events} {
+    set e [lindex [of $events auth_error] 0]
+    if {$e eq ""} { return "" }
+    return [dict get $e reason]
+}
+
+# What a session picks for FEATURES (XML) on a stream opened with LINK and
+# BINDINGS, without sending anything: sasl::Mechanisms.
+proc pick {features {link {}} {bindings {}} args} {
+    arig::new {*}$args
+    tacky::session::connect $::arig::S
+    set h [arig::h]
+    dict for {t b} $bindings { mockstream::binding $h $t $b }
+    mockstream::opened $h [arig::link $link]
+    arig::drain
+    set node [mockstream::Parse "<stream:features>$features</stream:features>"]
+    return [::tacky::session::sasl::Mechanisms $::arig::S $node]
+}
+
+# -- R1: SASL2 in one round trip -------------------------------------------------
+
+test sasl2-one-element-binds-and-asks-for-a-token {a password login authenticates, binds and asks for a token in one <authenticate/> (sasl2_stream.rs a_password_login_authenticates_binds_and_asks_for_a_token_in_one_element)} -body {
+    arig::new
+    arig::open
+    arig::feats [sasl2 1]
+    set w [out]
+    set a [lindex $w 0]
+    set ua [child $a user-agent $NS_SASL2]
+    set bind [child $a bind $NS_BIND2]
+    set r [list [llength $w] [dict get $a tag] [attr $a mechanism] [initial $a] \
+        [string length [attr $ua id]] [regexp -all -- - [attr $ua id]] \
+        [body [child $ua software $NS_SASL2]] [body [child $bind tag $NS_BIND2]] \
+        [attr [child $bind enable $NS_SM] resume] [expr {[child $bind enable $NS_CARBONS] ne ""}] \
+        [attr [child $a request-token $NS_FAST] mechanism] [child $a fast $NS_FAST] [child $a resume $NS_SM]]
+    el [bound_success]
+    set ev [notable]
+    lappend r [lmap e $ev {dict get $e type}] [dict get [lindex [of $ev ready] 0] jid] \
+        [dict get [lindex [of $ev ready] 0] inline] [dict get [lindex [of $ev fast_token] 0] mechanism] \
+        [st sm_enabled] [st resumable] [dict get [st link] sasl2] [dict get [st link] bind2]
+} -result [list 1 authenticate PLAIN "\x00me\x00secret" 36 4 libtacky libtacky true 1 HT-SHA-256-NONE {} {} \
+    {ready fast_token} me@example.test/abc {urn:xmpp:sm:3 urn:xmpp:carbons:2} HT-SHA-256-NONE 1 1 1 1]
+
+test sasl2-user-agent-id-stable-and-the-hosts {the user-agent id is a UUID derived from the account and resource, the same every time, the host's when it gives one (sasl2_stream.rs the_user_agent_id_is_stable_and_the_hosts_when_given)} -body {
+    set ids {}
+    foreach {res given} {desk "" desk "" phone "" desk 11111111-2222-4333-8444-555555555555} {
+        arig::new -resource $res -user-agent-id $given
+        arig::open
+        arig::feats [sasl2 0]
+        lappend ids [attr [child [lindex [out] 0] user-agent $NS_SASL2] id]
+    }
+    list [expr {[lindex $ids 0] eq [lindex $ids 1]}] [expr {[lindex $ids 0] ne [lindex $ids 2]}] [lindex $ids 3] \
+        [regexp {^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$} [lindex $ids 0]]
+} -result {1 1 11111111-2222-4333-8444-555555555555 1}
+
+test sasl2-user-agent-id-is-the-rust-sessions {the derived id is byte for byte the Rust session's (a v8 UUID of SHA-256 over "tacky-xmpp user-agent\0user@domain/resource"), so the FAST tokens a server keyed on it keep working} -body {
+    arig::new
+    set seed [encoding convertto utf-8 "tacky-xmpp user-agent\x00me@example.test/desk"]
+    binary scan [string range [tclcrypto::digest sha-256 $seed] 0 15] cu* b
+    lset b 6 [expr {([lindex $b 6] & 0x0f) | 0x80}]
+    lset b 8 [expr {([lindex $b 8] & 0x3f) | 0x80}]
+    set hex [binary encode hex [binary format cu* $b]]
+    set want "[string range $hex 0 7]-[string range $hex 8 11]-[string range $hex 12 15]-[string range $hex 16 19]-[string range $hex 20 end]"
+    expr {[::tacky::session::sasl::UserAgent $::arig::S] eq $want}
+} -result 1
+
+test sasl2-device-and-software-named {-device-name and -software go into <user-agent/> and the Bind 2 tag} -body {
+    arig::new -device-name "Ann's phone" -software anotherim
+    arig::open
+    arig::feats [sasl2 0]
+    set a [lindex [out] 0]
+    set ua [child $a user-agent $NS_SASL2]
+    list [body [child $ua software $NS_SASL2]] [body [child $ua device $NS_SASL2]] \
+        [body [child [child $a bind $NS_BIND2] tag $NS_BIND2]]
+} -result {anotherim {Ann's phone} anotherim}
+
+test sasl2-success-without-bound-continues-with-features {a <success/> that binds nothing is followed by the features on the same stream and the RFC 6120 bind, no header between (sasl2_stream.rs a_success_without_bound_continues_with_the_features_and_no_restart)} -body {
+    arig::new
+    arig::open
+    arig::feats [sasl2 0]
+    out
+    el "<success xmlns='$NS_SASL2'><authorization-identifier>me@example.test</authorization-identifier></success>"
+    set w1 [out]
+    feats "<bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/><sm xmlns='$NS_SM'/>"
+    set w2 [out]
+    list [llength $w1] [shape $w2] [llength [mockstream::headers [arig::h]]] [::tacky::session::Get $::arig::S phase] [types]
+} -result {0 iq 1 bind {}}
+
+test sasl2-resume-goes-inline-and-resumed-is-ready-at-once {a held id rides inside the <authenticate/> with a bind behind it, and <resumed/> is Ready at once; a refusal keeps the bind (sasl2_stream.rs a_resume_goes_inline_and_a_resumed_stream_is_ready_at_once; sasl2.rs a_dropped_session_resumes_inside_the_next_authenticate)} -body {
+    set p [peer -offer-sasl2 1 -answer-r 0 -tls 1]
+    linked $p
+    until {[st ready]}
+    tacky::session::send $::arig::S [dict create tag message ns jabber:client attrs {id m1 to you@example.test} body {} tail {} children {}]
+    tacky::session::send $::arig::S [dict create tag message ns jabber:client attrs {id m2 to you@example.test} body {} tail {} children {}]
+    until {[llength [lsearch -all -index 0 [$p events] stanza]] == 2}
+    $p drop 1
+    until {![st connected] || [st state] in {waiting disconnected}}
+    set resumable [st resumable]
+    events
+    linked $p
+    until {[st ready]}
+    set s2 [lindex [lsearch -all -inline -index 0 [$p events] sasl2] end]
+    set d [lindex $s2 1]
+    set ev [notable]
+    set acked [lindex [of $ev acked] 0]
+    list $resumable [dict get $d resume] [dict get $d bind] \
+        [dict get [lindex [of $ev ready] 0] resumed] [dict get [lindex [of $ev ready] 0] inline] \
+        [lmap n [dict get $acked stanzas] {dict get $n attrs id}] [dict get [st link] resumed] \
+        [until {[lsearch -index 0 -all [$p events] stanza] ne "" && [llength [lsearch -all -index 0 [$p events] stanza]] >= 3}]
+} -cleanup {
+    cut
+} -result {1 sid-2 1 1 {} m1 1 1}
+
+test sasl2-refused-inline-resume-binds-and-keeps-failed-h {an inline resume the server refuses with <failed h/> beside <bound/> is a fresh bind, the count confirming what it had (sasl2_stream.rs, the refusal half)} -body {
+    arig::new
+    ::tacky::session::Dset $::arig::S sm id prev-1
+    ::tacky::session::Dset $::arig::S sm durable_h 5
+    arig::open
+    arig::feats [sasl2 0]
+    set a [lindex [out] 0]
+    set r [child $a resume $NS_SM]
+    set before [list [attr $r previd] [attr $r h] [attr [child [child $a bind $NS_BIND2] enable $NS_SM] resume]]
+    el "<success xmlns='$NS_SASL2'><authorization-identifier>me@example.test/abc</authorization-identifier>\
+        <failed xmlns='$NS_SM' h='0'><item-not-found xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></failed>\
+        <bound xmlns='$NS_BIND2'><enabled xmlns='$NS_SM' id='resume-2' resume='true'/></bound></success>"
+    set ev [notable]
+    list {*}$before [dict get [lindex [of $ev ready] 0] resumed] [::tacky::session::Dget $::arig::S sm id]
+} -result {prev-1 5 true 0 resume-2}
+
+test sasl2-resume-without-room-goes-out-after-success {a server whose offer has no inline <sm/> is not asked about the resume inside the <authenticate/>; it goes out once the post-auth features offer <sm/> (sasl2_stream.rs a_resume_the_sasl2_offer_had_no_room_for_goes_out_after_the_success)} -body {
+    arig::new
+    ::tacky::session::Dset $::arig::S sm id sid-1
+    ::tacky::session::Dset $::arig::S sm durable_h 7
+    arig::open
+    feats "<authentication xmlns='$NS_SASL2'><mechanism>PLAIN</mechanism></authentication>"
+    set a [lindex [out] 0]
+    set inline [child $a resume $NS_SM]
+    el "<success xmlns='$NS_SASL2'><authorization-identifier>me@example.test</authorization-identifier></success>"
+    set w1 [out]
+    set ev1 [types]
+    feats "<bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/><sm xmlns='$NS_SM'/>"
+    set w2 [out]
+    list $inline [llength $w1] $ev1 [shape $w2] [attr [lindex $w2 0] previd] [attr [lindex $w2 0] h] [st resumable]
+} -result {{} 0 {} resume sid-1 7 1}
+
+test sasl2-server-without-sasl2-gets-rfc-6120 {a server without SASL2 gets the RFC 6120 <auth/> (sasl2_stream.rs a_server_without_sasl2_gets_the_rfc_6120_login)} -body {
+    arig::new
+    arig::open
+    feats [mechs PLAIN]
+    shape [out]
+} -result auth:PLAIN
+
+test sasl2-peer-without-sasl2-binds-the-old-way {against the peer: RFC 6120 SCRAM for real, the restart, the bind with the resource asked for, SM, and no <authenticate/> (sasl2.rs a_peer_without_sasl2_still_binds_the_old_way)} -body {
+    set p [peer]
+    linked $p
+    until {[st ready]}
+    set ev [notable]
+    set r [lindex [of $ev ready] 0]
+    list [dict get $r jid] [dict get $r resumed] [dict get $r inline] [st sm_enabled] \
+        [llength [lsearch -all -index 0 [$p events] sasl2]] [lindex [lsearch -inline -index 0 [$p events] auth] 1] \
+        [dict get [st link] sasl_mechanism]
+} -cleanup {
+    cut
+} -result {me@example.test/desk 0 {} 1 0 SCRAM-SHA-256 SCRAM-SHA-256}
+
+test sasl2-peer-scram-plus-binds-inline-and-gets-an-expr-token {against the peer over TLS 1.3: SCRAM-SHA-256-PLUS over the exporter checked for real, Bind 2 with SM and carbons, a token asked for -EXPR, stanzas both ways (sasl2.rs a_password_login_binds_inline_and_receives_an_exporter_bound_token, and over STARTTLS)} -body {
+    set out {}
+    foreach direct {1 0} {
+        arig::new
+        set p [peer -offer-sasl2 1 -offer-fast 1 -tls 1 -bindings [dict create exporter $::arig::EX end-point $::arig::EP]]
+        linked $p [dict create direct_tls $direct] [dict create exporter $::arig::EX end-point $::arig::EP]
+        until {[st ready]}
+        set tok [wait fast_token]
+        set d [lindex [lsearch -inline -index 0 [$p events] sasl2] 1]
+        set ev [notable]
+        tacky::session::send $::arig::S [dict create tag message ns jabber:client attrs {id out to you@example.test} body {} tail {} children {}]
+        set got [until {[llength [lsearch -all -index 0 [$p events] stanza]] == 1}]
+        $p send message -to me@example.test/peer-res -id in
+        set in [wait stanza]
+        lappend out [list [dict get $d mechanism] [dict get $d bind] [dict get $d sm_inline] [dict get $d carbons_inline] \
+            [dict get $d request_token] [lindex [lsearch -inline -index 0 [$p events] scram] 1] \
+            [dict get $tok mechanism] [expr {[dict get $tok token] in [$p tokens]}] \
+            [dict get [st link] channel_binding] $got [dict get $in node attrs id]]
+        cut
+        $p destroy
+        set ::arig::Peer ""
+    }
+    set out
+} -result [lrepeat 2 {SCRAM-SHA-256-PLUS 1 1 1 HT-SHA-256-EXPR tls-exporter HT-SHA-256-EXPR 1 tls-exporter 1 in}]
+
+
+# A SCRAM server-first answering the client-first in NODE (an <auth/> or an
+# <authenticate/>), as a challenge in NS, with EXTRA after i=.
+proc challenge {node ns {i 4096} {extra ""}} {
+    set first [encoding convertfrom utf-8 [initial $node]]
+    regexp {r=([^,]+)} $first -> nonce
+    set sf "r=${nonce}srv,s=[binary encode base64 salt],i=$i$extra"
+    return "<challenge xmlns='$ns'>[binary encode base64 $sf]</challenge>"
+}
+
+# -- R2: the mechanism policy ------------------------------------------------------
+
+test policy-order-plus-then-plain-scram-then-plain {-PLUS (SHA-256, then SHA-1) before any unbound SCRAM, SHA-1 after every SHA-256, PLAIN last; y when bindable and not offered -PLUS (auth.rs scram_sha_1_is_taken_after_every_sha_256_and_its_plus_before_them_unbound)} -body {
+    set ex [dict create exporter $::arig::EX]
+    list [pick [mechs PLAIN SCRAM-SHA-1 SCRAM-SHA-1-PLUS SCRAM-SHA-256 SCRAM-SHA-256-PLUS] {} $ex] \
+         [pick [mechs SCRAM-SHA-1-PLUS SCRAM-SHA-256 SCRAM-SHA-1] {} $ex] \
+         [pick [mechs SCRAM-SHA-1-PLUS SCRAM-SHA-256] {} {}] \
+         [pick [mechs SCRAM-SHA-1 PLAIN] {} $ex] \
+         [pick [mechs PLAIN] {} {}]
+} -result {SCRAM-SHA-256-PLUS SCRAM-SHA-1-PLUS SCRAM-SHA-256 SCRAM-SHA-1 PLAIN}
+
+test policy-gs2-flags {the gs2 flag: p=tls-exporter for -PLUS, y for a bindable stream not offered -PLUS, n with nothing to bind (auth.rs, the same case's headers)} -body {
+    set out {}
+    foreach {offer bindings} [list [mechs SCRAM-SHA-1-PLUS SCRAM-SHA-1] [dict create exporter $::arig::EX] \
+                                   [mechs SCRAM-SHA-1 PLAIN] [dict create exporter $::arig::EX] \
+                                   [mechs SCRAM-SHA-1 PLAIN] {}] {
+        arig::new
+        arig::open {} $bindings
+        feats $offer
+        lappend out [lindex [split [encoding convertfrom utf-8 [initial [lindex [out] 0]]] ,] 0]
+    }
+    set out
+} -result {p=tls-exporter y n}
+
+test policy-plus-only-for-a-named-type {XEP-0440: -PLUS for the exporter when named; tls-server-end-point alone (ejabberd) binds -PLUS to the certificate's hash, signed into c=; that list without the hash, or naming only tls-unique, is refused before anything is sent; no types named takes the list at its word (spec_stream.rs plus_is_taken_only_for_a_channel_binding_type_the_server_named)} -body {
+    set plus [mechs SCRAM-SHA-256-PLUS SCRAM-SHA-256]
+    set both [dict create exporter $::arig::EX end-point $::arig::EP]
+    set r [list [pick "$plus[cbtypes tls-exporter]" {} [dict create exporter $::arig::EX]]]
+    arig::new
+    arig::open {} $both
+    feats "$plus[cbtypes tls-server-end-point]"
+    set a [lindex [out] 0]
+    set first [encoding convertfrom utf-8 [initial $a]]
+    el [challenge $a $NS_SASL]
+    set resp [lindex [out] 0]
+    set final [encoding convertfrom utf-8 [binary decode base64 [dict get $resp body]]]
+    regexp {^c=([^,]+),} $final -> c
+    lappend r [attr $a mechanism] [string range $first 0 23] \
+        [expr {[binary decode base64 $c] eq "p=tls-server-end-point,,$::arig::EP"}]
+    foreach {feat bindings} [list "$plus[cbtypes tls-server-end-point]" [dict create exporter $::arig::EX] \
+                                  "$plus[cbtypes tls-unique]" $both "$plus[cbtypes tls-unique]" [dict create exporter $::arig::EX]] {
+        arig::new
+        arig::open {} $bindings
+        feats $feat
+        set w [out]
+        set reason [auth_reason [notable]]
+        lappend r [llength $w] [regexp {binds SCRAM only to (tls-server-end-point|tls-unique)} $reason]
+    }
+    lappend r [pick $plus {} [dict create exporter $::arig::EX]]
+} -result {SCRAM-SHA-256-PLUS SCRAM-SHA-256-PLUS p=tls-server-end-point,, 1 0 1 0 1 0 1 SCRAM-SHA-256-PLUS}
+
+test policy-end-point-select-with-cases {the end-point rules beside the exporter: both named takes the exporter; TLS 1.2 with the end point named binds to it; TLS 1.2 naming nothing is n; not offered -PLUS is y; an empty list is refused (auth.rs a_server_binding_only_to_tls_server_end_point_gets_scram_plus_bound_to_its_certificate)} -body {
+    set offer [mechs SCRAM-SHA-1-PLUS SCRAM-SHA-1 PLAIN]
+    set out {}
+    foreach {feat bindings} [list \
+            "$offer[cbtypes tls-server-end-point tls-exporter]" [dict create exporter $::arig::EX end-point $::arig::EP] \
+            "$offer[cbtypes tls-server-end-point]" [dict create end-point $::arig::EP] \
+            $offer [dict create end-point $::arig::EP] \
+            [mechs SCRAM-SHA-1 PLAIN] [dict create end-point $::arig::EP] \
+            "$offer[cbtypes]" [dict create exporter $::arig::EX end-point $::arig::EP]] {
+        arig::new
+        arig::open {} $bindings
+        feats $feat
+        set w [out]
+        if {[llength $w]} {
+            lappend out [attr [lindex $w 0] mechanism]:[lindex [split [encoding convertfrom utf-8 [initial [lindex $w 0]]] ,] 0]
+        } else {
+            lappend out [string match *only*no\ type* [auth_reason [notable]]]
+        }
+    }
+    set out
+} -result {SCRAM-SHA-1-PLUS:p=tls-exporter SCRAM-SHA-1-PLUS:p=tls-server-end-point SCRAM-SHA-1:n SCRAM-SHA-1:y 1}
+
+test policy-plain-refused-in-the-clear {PLAIN offered on an unencrypted stream is refused, the password never sent (negotiate.rs plain_is_refused_on_an_unencrypted_stream)} -body {
+    arig::new
+    arig::open {encrypted 0 tls_version ""}
+    feats [mechs PLAIN]
+    list [llength [out]] [auth_reason [notable]]
+} -result {0 {authentication failed: server offered only PLAIN on an unencrypted stream}}
+
+test policy-nothing-usable {an offer of nothing this client speaks is "no supported SASL mechanism offered"} -body {
+    arig::new
+    arig::open
+    feats [mechs DIGEST-MD5 CRAM-MD5]
+    list [llength [out]] [auth_reason [notable]]
+} -result {0 {no supported SASL mechanism offered}}
+
+test policy-peer-tls12-scram-n-and-an-endp-token {against the peer over TLS 1.2 (no exporter): plain SCRAM with n, the token asked for -ENDP, and that token signs in over TLS 1.2 checked against the peer's certificate hash (sasl2.rs over_tls_1_2_nothing_is_bound_to_the_exporter_and_the_token_to_the_certificate)} -body {
+    set b [dict create end-point $::arig::EP]
+    arig::new
+    set p [peer -offer-sasl2 1 -offer-fast 1 -tls 1 -bindings $b]
+    linked $p {tls_version TLSv1.2} [dict create end-point $::arig::EP tls12-exporter $::arig::EX]
+    until {[st ready]}
+    set tok [wait fast_token]
+    set d [lindex [lsearch -inline -index 0 [$p events] sasl2] 1]
+    set r [list [dict get $d mechanism] [lindex [lsearch -inline -index 0 [$p events] scram] 1] [dict get $d request_token] [dict get $tok mechanism]]
+    cut
+    set ::arig::Peer ""
+    arig::new -password "" -fast-token [dict get $tok token] -fast-token-mechanism [dict get $tok mechanism]
+    set ::arig::Peer $p
+    linked $p {tls_version TLSv1.2} [dict create end-point $::arig::EP tls12-exporter $::arig::EX]
+    lappend r [until {[st ready]}] [dict get [lindex [lsearch -inline -all -index 0 [$p events] sasl2] end 1] mechanism]
+} -cleanup {
+    cut
+} -result {SCRAM-SHA-256 {} HT-SHA-256-ENDP HT-SHA-256-ENDP 1 HT-SHA-256-ENDP}
+
+test policy-peer-end-point-only-gets-plus-on-its-certificate {against the peer naming tls-server-end-point alone: -PLUS bound to the certificate's hash over TLS 1.3 and 1.2, checked by the peer; naming the exporter as well takes the exporter (sasl2.rs a_server_naming_only_tls_server_end_point_gets_scram_plus_bound_to_its_certificate)} -body {
+    set out {}
+    foreach {types bindings} [list tls-server-end-point [dict create exporter $::arig::EX end-point $::arig::EP] \
+                                   tls-server-end-point [dict create end-point $::arig::EP] \
+                                   {tls-server-end-point tls-exporter} [dict create exporter $::arig::EX end-point $::arig::EP]] {
+        arig::new
+        set p [peer -offer-sasl2 1 -tls 1 -channel-binding-types $types -bindings $bindings]
+        linked $p {} $bindings
+        lappend out [until {[st ready]}] [lindex [lsearch -inline -index 0 [$p events] scram] 1]
+        cut
+        $p destroy
+        set ::arig::Peer ""
+    }
+    set out
+} -result {1 tls-server-end-point 1 tls-server-end-point 1 tls-exporter}
+
+test policy-peer-naming-a-binding-the-stream-lacks-is-refused {against the peer naming only tls-unique: refused before any <authenticate/> goes out, the reason naming it (sasl2.rs a_server_naming_only_a_binding_this_stream_lacks_is_refused)} -body {
+    set b [dict create exporter $::arig::EX end-point $::arig::EP]
+    arig::new
+    set p [peer -offer-sasl2 1 -tls 1 -channel-binding-types tls-unique -bindings $b]
+    linked $p {} $b
+    set e [wait auth_error]
+    list [string match *tls-unique* [dict get $e reason]] [llength [lsearch -all -index 0 [$p events] sasl2]] [st ready]
+} -cleanup {
+    cut
+} -result {1 0 0}
+
+# -- R3: a certificate an exception let through ---------------------------------
+
+proc refused_for_exception {} {
+    set e [lindex [of [notable] auth_error] 0]
+    expr {$e ne "" && [string match "*accepted only by an exception*" [dict get $e reason]]}
+}
+
+test exception-only-plain-is-not-sent-the-password {under an exception, a server offering only PLAIN is refused with the reason and sent nothing, direct TLS or STARTTLS (tls.rs a_peer_trusted_by_an_exception_that_offers_only_plain_is_not_sent_the_password)} -body {
+    set out {}
+    foreach direct {1 0} {
+        arig::new
+        arig::open [dict create exception 1 direct_tls $direct] [dict create exporter $::arig::EX end-point $::arig::EP]
+        feats [mechs PLAIN]
+        lappend out [llength [out]] [refused_for_exception]
+    }
+    set out
+} -result {0 1 0 1}
+
+test exception-scram-without-plus-gets-no-proof {under an exception, SCRAM without -PLUS (gs2 y or n alike) is refused before any proof (tls.rs a_peer_trusted_by_an_exception_that_offers_scram_without_plus_gets_no_proof)} -body {
+    arig::new
+    arig::open {exception 1} [dict create exporter $::arig::EX end-point $::arig::EP]
+    feats [mechs SCRAM-SHA-256 SCRAM-SHA-1 PLAIN]
+    list [llength [out]] [refused_for_exception]
+} -result {0 1}
+
+test exception-oauth-token-not-sent {under an exception, OAUTHBEARER and X-OAUTH2 are not sent the token, on SASL2 or RFC 6120 (tls.rs a_peer_trusted_by_an_exception_that_offers_an_oauth_mechanism_is_not_sent_the_token)} -body {
+    set out {}
+    foreach f [list [mechs OAUTHBEARER X-OAUTH2 SCRAM-SHA-256] [sasl2 0 "" {OAUTHBEARER X-OAUTH2}]] {
+        arig::new -password "" -oauth-token the-token
+        arig::open {exception 1} [dict create exporter $::arig::EX]
+        feats $f
+        lappend out [llength [out]] [refused_for_exception]
+    }
+    set out
+} -result {0 1 0 1}
+
+test exception-select-bound-cases {the exception's other refusals and passes: nothing offered; -PLUS with nothing to bind; the end point alone with no types named (n would follow, refused); no password for -PLUS; an OAuth token held beside a password is left unsent and -PLUS proves the password; a pin is no exception (auth.rs a_stream_an_exception_let_through_uses_only_scram_plus)} -body {
+    set both [dict create exporter $::arig::EX end-point $::arig::EP]
+    list \
+        [string match *offers\ nothing* [pick "" {exception 1} $both]] \
+        [string match {*nothing to bind*} [pick [mechs SCRAM-SHA-256-PLUS SCRAM-SHA-256] {exception 1} {}]] \
+        [string match {*nothing to bind*} [pick [mechs SCRAM-SHA-1-PLUS SCRAM-SHA-1] {exception 1} [dict create end-point $::arig::EP]]] \
+        [string match {*no password*} [pick [mechs OAUTHBEARER SCRAM-SHA-256-PLUS] {exception 1} $both -password "" -oauth-token tok]] \
+        [pick [mechs OAUTHBEARER SCRAM-SHA-256-PLUS SCRAM-SHA-256 PLAIN] {exception 1} $both -oauth-token tok] \
+        [pick "[mechs OAUTHBEARER SCRAM-SHA-256-PLUS SCRAM-SHA-256 PLAIN][cbtypes tls-server-end-point]" {exception 1} [dict create end-point $::arig::EP]] \
+        [pick [mechs SCRAM-SHA-256] {exception 1 pinned 1} $both] \
+        [pick [mechs PLAIN] {} $both] \
+        [pick [mechs OAUTHBEARER SCRAM-SHA-256-PLUS] {} $both -oauth-token tok]
+} -result {1 1 1 1 SCRAM-SHA-256-PLUS SCRAM-SHA-256-PLUS SCRAM-SHA-256 PLAIN OAUTHBEARER}
+
+test exception-peer-scram-plus-signs-in-bound {under an exception, a peer offering -PLUS gets the login bound to the exporter, checked by the peer (tls.rs a_peer_trusted_by_an_exception_that_offers_scram_plus_is_signed_in_to_bound)} -body {
+    set b [dict create exporter $::arig::EX end-point $::arig::EP]
+    arig::new
+    set p [peer -tls 1 -bindings $b]
+    linked $p {exception 1 direct_tls 1} $b
+    list [until {[st ready]}] [lindex [lsearch -inline -index 0 [$p events] scram] 1] [dict get [st link] sasl_mechanism]
+} -cleanup {
+    cut
+} -result {1 tls-exporter SCRAM-SHA-256-PLUS}
+
+test exception-peer-pinned-is-not-held-to-binding {a pinned certificate is trusted as a verified one: SCRAM without -PLUS is used (tls.rs a_pinned_certificate_is_not_held_to_channel_bound_mechanisms)} -body {
+    arig::new
+    set p [peer -tls 1 -password-mechanisms SCRAM-SHA-256]
+    linked $p {exception 0 pinned 1} [dict create exporter $::arig::EX]
+    list [until {[st ready]}] [dict get [st link] sasl_mechanism]
+} -cleanup {
+    cut
+} -result {1 SCRAM-SHA-256}
+
+test exception-peer-verified-plain-still-plain {a certificate that verifies: a server offering only PLAIN gets PLAIN on the encrypted stream, checked by the peer (tls.rs a_verified_peer_that_offers_only_plain_still_gets_plain)} -body {
+    arig::new
+    set p [peer -tls 1 -password-mechanisms PLAIN]
+    linked $p {} [dict create exporter $::arig::EX]
+    list [until {[st ready]}] [lindex [lsearch -inline -index 0 [$p events] auth] 1]
+} -cleanup {
+    cut
+} -result {1 PLAIN}
+
+# -- R4: XEP-0474 -------------------------------------------------------------------
+
+test ssdp-hash-matches-the-xep-example {XEP-0474's own example hashes to its value (auth.rs the_downgrade_hash_matches_the_xep_example)} -body {
+    binary encode base64 [::tacky::session::sasl::SsdpHash SCRAM-SHA-1 {SCRAM-SHA-1-PLUS SCRAM-SHA-1} {tls-server-end-point tls-exporter}]
+} -result G6k/rBLDqgOhRRaCuuatSDFkJ08=
+
+test ssdp-matching-hash-is-answered {a server-first whose h= is the hash of the offer seen is answered; the peer signs in (spec_stream.rs a_server_first_whose_downgrade_hash_matches_the_offer_is_answered)} -body {
+    arig::new
+    set p [peer -ssdp 1 -password-mechanisms {SCRAM-SHA-256 SCRAM-SHA-1 PLAIN} -tls 1]
+    linked $p
+    until {[st ready]}
+} -cleanup {
+    cut
+} -result 1
+
+test ssdp-hash-of-another-offer-ends-the-authentication {an h= over another list (somebody took -PLUS out) ends the authentication, naming XEP-0474, and no proof goes out (spec_stream.rs a_server_first_whose_downgrade_hash_names_another_offer_ends_the_authentication)} -body {
+    arig::new
+    set p [peer -ssdp 1 -password-mechanisms {SCRAM-SHA-256 SCRAM-SHA-1 PLAIN} -tls 1 \
+        -ssdp-offer {SCRAM-SHA-256-PLUS SCRAM-SHA-256 SCRAM-SHA-1 PLAIN}]
+    linked $p
+    set e [wait auth_error]
+    list [string match *XEP-0474* [dict get $e reason]] [llength [lsearch -all -index 0 [$p events] scram]] [st ready]
+} -cleanup {
+    cut
+} -result {1 0 0}
+
+test ssdp-no-hash-is-answered-as-before {a server-first without h= is answered as before (spec_stream.rs a_server_first_without_a_downgrade_hash_is_answered_as_before)} -body {
+    arig::new
+    arig::open
+    feats [mechs SCRAM-SHA-256 SCRAM-SHA-1 PLAIN]
+    el [challenge [lindex [out] 0] $NS_SASL]
+    shape [out]
+} -result response
+
+test ssdp-hash-covers-the-channel-binding-types {the types named are part of what is hashed: a hash without them is refused, one with them answered (spec_stream.rs the_downgrade_hash_covers_the_channel_binding_types_the_server_named)} -body {
+    set b [dict create exporter $::arig::EX end-point $::arig::EP]
+    set offer "[mechs SCRAM-SHA-1-PLUS SCRAM-SHA-1][cbtypes tls-exporter tls-server-end-point]"
+    set out {}
+    foreach types [list absent {tls-exporter tls-server-end-point}] {
+        arig::new
+        arig::open {} $b
+        feats $offer
+        set a [lindex [out] 0]
+        set h [binary encode base64 [fpeer::SsdpHash SCRAM-SHA-1-PLUS {SCRAM-SHA-1-PLUS SCRAM-SHA-1} $types]]
+        el [challenge $a $NS_SASL 4096 ",h=$h"]
+        lappend out [attr $a mechanism] [shape [out]] [string match *XEP-0474* [auth_reason [notable]]]
+    }
+    set out
+} -result {SCRAM-SHA-1-PLUS {} 1 SCRAM-SHA-1-PLUS response 0}
+
+# -- R5 at the SASL level: the iteration count on both paths ----------------------
+
+test iterations-refused-at-once-on-both-paths {a server-first asking for 2^32-1, 1000001 or 0 iterations ends the authentication at once, on RFC 6120 and SASL2, naming the count, with no proof (spec_stream.rs a_server_first_asking_for_too_many_or_no_iterations_ends_the_authentication_at_once)} -body {
+    set out {}
+    foreach sasl2 {0 1} {
+        foreach i {4294967295 1000001 0} {
+            arig::new
+            arig::open
+            if {$sasl2} {
+                feats "<authentication xmlns='$NS_SASL2'><mechanism>SCRAM-SHA-256</mechanism></authentication>"
+                set ns $NS_SASL2
+            } else {
+                feats [mechs SCRAM-SHA-256 SCRAM-SHA-1 PLAIN]
+                set ns $NS_SASL
+            }
+            set t0 [clock milliseconds]
+            el [challenge [lindex [out] 0] $ns $i]
+            lappend out [llength [out]] [string match "*asks for $i SCRAM iterations*" [auth_reason [notable]]] \
+                [expr {[clock milliseconds] - $t0 < 2000}]
+        }
+    }
+    set out
+} -result [lrepeat 6 0 1 1]
+
+test iterations-missing-or-not-a-number-refused {a count that is missing, not a number or past any integer is refused on both paths (spec_stream.rs a_server_first_whose_iteration_count_is_missing_or_not_a_number_is_still_refused)} -body {
+    set out {}
+    foreach sasl2 {0 1} {
+        foreach i {"" many 99999999999} {
+            arig::new
+            arig::open
+            if {$sasl2} {
+                feats "<authentication xmlns='$NS_SASL2'><mechanism>SCRAM-SHA-256</mechanism></authentication>"
+                set ns $NS_SASL2
+            } else {
+                feats [mechs SCRAM-SHA-256]
+                set ns $NS_SASL
+            }
+            el [challenge [lindex [out] 0] $ns $i]
+            lappend out [llength [out]] [expr {[of [notable] auth_error] ne ""}]
+        }
+    }
+    set out
+} -result [lrepeat 6 0 1]
+
+test iterations-ordinary-count-answered-on-both-paths {an ordinary count is answered on both paths (spec_stream.rs a_server_first_asking_for_an_ordinary_count_is_answered_on_both_paths)} -body {
+    set out {}
+    foreach sasl2 {0 1} {
+        arig::new
+        arig::open
+        if {$sasl2} {
+            feats "<authentication xmlns='$NS_SASL2'><mechanism>SCRAM-SHA-256</mechanism></authentication>"
+            set ns $NS_SASL2
+        } else {
+            feats [mechs SCRAM-SHA-256]
+            set ns $NS_SASL
+        }
+        el [challenge [lindex [out] 0] $ns 4096]
+        lappend out [shape [out]]
+    }
+    set out
+} -result {response response}
+
+test scram-peer-sha-1-and-escaped-name {SCRAM-SHA-1 against the peer, with a localpart holding , and = escaped in n= (auth.rs a_scram_username_with_a_comma_or_an_equals_sign_is_escaped_in_n)} -body {
+    arig::new -username "x,y=z"
+    set p [fakepeer create ::arig::thepeer -username "x,y=z" -password secret -domain example.test \
+        -password-mechanisms SCRAM-SHA-1 -iterations 4096]
+    set ::arig::Peer $p
+    linked $p
+    list [until {[st ready]}] [lindex [lsearch -inline -index 0 [$p events] auth] 1]
+} -cleanup {
+    cut
+} -result {1 SCRAM-SHA-1}
+
+test scram-wrong-server-signature-refused {a <success/> whose v= is not the server signature is refused: SCRAM proves the server too} -body {
+    arig::new
+    arig::open
+    feats [mechs SCRAM-SHA-256]
+    el [challenge [lindex [out] 0] $NS_SASL 1]
+    out
+    set h [arig::h]
+    el "<success xmlns='$NS_SASL'>[binary encode base64 v=AAAA]</success>"
+    list [auth_reason [notable]] [expr {![mockstream::exists $h] || [llength [mockstream::headers $h]] == 1}]
+} -result {{authentication failed: server signature rejected} 1}
+
+
+# -- R8: OAuth (XEP-0493) -------------------------------------------------------------
+
+# ejabberd's offer with MECHS beside PLAIN in both lists, FAST inline.
+proc oauth_features {mechs sasl2} {
+    set m "<mechanism>PLAIN</mechanism>"
+    foreach x $mechs { append m "<mechanism>$x</mechanism>" }
+    set a ""
+    if {$sasl2} {
+        set a "<authentication xmlns='urn:xmpp:sasl:2'>$m<inline><bind xmlns='urn:xmpp:bind:0'/>\
+            <fast xmlns='urn:xmpp:fast:0'><mechanism>HT-SHA-256-NONE</mechanism></fast></inline></authentication>"
+    }
+    return "<mechanisms xmlns='urn:ietf:params:xml:ns:xmpp-sasl'>$m</mechanisms>$a"
+}
+
+# RFC 7628 §3.2.2's error challenge, as Prosody sends it.
+proc oauth_challenge {ns} {
+    set json {{"status":"invalid_token","scope":"xmpp","openid-configuration":"https:\/\/example.com\/.well-known\/oauth-authorization-server"}}
+    return "<challenge xmlns='$ns'>[binary encode base64 $json]</challenge>"
+}
+
+proc failure {ns {cond not-authorized}} {
+    if {$ns eq "urn:xmpp:sasl:2"} {
+        return "<failure xmlns='urn:xmpp:sasl:2'><$cond xmlns='urn:ietf:params:xml:ns:xmpp-sasl'/></failure>"
+    }
+    return "<failure xmlns='urn:ietf:params:xml:ns:xmpp-sasl'><$cond/></failure>"
+}
+
+test oauth-bearer-signs-in-and-asks-for-a-fast-token {an OAuth token signs in with OAUTHBEARER (the GS2 header naming the bare JID) and asks for a FAST token, so the device stops needing OAuth (sasl2_stream.rs an_oauth_token_signs_in_with_oauthbearer_and_asks_for_a_fast_token)} -body {
+    arig::new -password "" -oauth-token oauth-tok
+    arig::open
+    feats [oauth_features {OAUTHBEARER X-OAUTH2} 1]
+    set a [lindex [out] 0]
+    el [bound_success]
+    list [attr $a mechanism] [initial $a] [attr [child $a request-token $NS_FAST] mechanism] \
+        [child $a fast $NS_FAST] [expr {[child $a bind $NS_BIND2] ne ""}] [types]
+} -result [list OAUTHBEARER "n,a=me@example.test,\x01auth=Bearer oauth-tok\x01\x01" HT-SHA-256-NONE {} 1 {ready fast_token}]
+
+test oauth-x-oauth2-when-no-oauthbearer {X-OAUTH2 is PLAIN's shape with the token, used when the server has no OAUTHBEARER, on both paths, and an OAuth login asks for no SCRAM upgrade (sasl2_stream.rs x_oauth2_is_used_when_the_server_has_no_oauthbearer)} -body {
+    set out {}
+    foreach sasl2 {1 0} {
+        arig::new -oauth-token oauth-tok
+        arig::open
+        feats [oauth_features X-OAUTH2 $sasl2]
+        set a [lindex [out] 0]
+        lappend out [attr $a mechanism] [expr {[initial $a] eq "\x00me\x00oauth-tok"}] [child $a upgrade $NS_UPGRADE]
+    }
+    set out
+} -result {X-OAUTH2 1 {} X-OAUTH2 1 {}}
+
+test oauth-no-mechanism-and-no-password-says-so {a token the server has no mechanism for, and no password, is an explicit error (sasl2_stream.rs an_oauth_token_with_no_mechanism_for_it_and_no_password_is_an_explicit_error)} -body {
+    arig::new -password "" -oauth-token oauth-tok
+    arig::open
+    feats [oauth_features {} 1]
+    list [llength [out]] [string match *neither\ OAUTHBEARER\ nor\ X-OAUTH2* [auth_reason [notable]]]
+} -result {0 1}
+
+test oauth-refused-answers-the-challenge-and-falls-back {a refused token's challenge is answered with a lone ^A, the failure reports it dead, and the password signs in on the same stream asking for a token (sasl2_stream.rs a_refused_oauth_token_answers_the_challenge_and_falls_back_to_the_password)} -body {
+    arig::new -oauth-token oauth-tok
+    arig::open
+    feats [oauth_features OAUTHBEARER 1]
+    out
+    el [oauth_challenge $NS_SASL2]
+    set w1 [out]
+    set e1 [types]
+    el [failure $NS_SASL2]
+    set w2 [out]
+    set e2 [notable]
+    el [bound_success]
+    list [shape $w1] [binary decode base64 [dict get [lindex $w1 0] body]] $e1 \
+        [lmap e $e2 {dict get $e type}] [dict get [lindex $e2 0] condition] \
+        [attr [lindex $w2 0] mechanism] [initial [lindex $w2 0]] [expr {[child [lindex $w2 0] request-token $NS_FAST] ne ""}] \
+        [lindex [types] 0] [::tacky::session::sasl::OAuth $::arig::S]
+} -result [list response "\x01" {} oauth_token_rejected not-authorized PLAIN "\x00me\x00secret" 1 ready {}]
+
+test oauth-refused-without-password-is-final {a refused token with no password: the rejection, then the auth error, on both paths (sasl2_stream.rs a_refused_oauth_token_with_no_password_is_final)} -body {
+    set out {}
+    foreach sasl2 {1 0} {
+        set ns [expr {$sasl2 ? $NS_SASL2 : $NS_SASL}]
+        arig::new -password "" -oauth-token oauth-tok
+        arig::open
+        feats [oauth_features OAUTHBEARER $sasl2]
+        el [oauth_challenge $ns]
+        set w [out]
+        el [failure $ns]
+        set ev [notable]
+        lappend out [llength $w] [lmap e $ev {dict get $e type}] [dict get [lindex $ev end] reason]
+    }
+    set out
+} -result {2 {oauth_token_rejected auth_error} {authentication failed: not-authorized} 2 {oauth_token_rejected auth_error} {authentication failed: not-authorized}}
+
+test oauth-rfc-6120-and-retry-with-the-password {over RFC 6120: OAUTHBEARER, a refusal answered and followed by another <auth/> with the password (§6.4.5); accepted, the stream restarts (sasl2_stream.rs an_oauth_token_signs_in_over_rfc_6120_sasl_and_a_refused_one_retries_with_the_password)} -body {
+    arig::new -oauth-token oauth-tok
+    arig::open
+    feats [oauth_features OAUTHBEARER 0]
+    set a [lindex [out] 0]
+    el [oauth_challenge $NS_SASL]
+    el [failure $NS_SASL]
+    set w [out]
+    set r [list [shape [list $a]] [shape $w] [lmap e [notable] {dict get $e type}]]
+    arig::new -password "" -oauth-token oauth-tok
+    arig::open
+    feats [oauth_features OAUTHBEARER 0]
+    out
+    set h [arig::h]
+    el "<success xmlns='$NS_SASL'/>"
+    lappend r [llength [mockstream::headers $h]] [::tacky::session::Get $::arig::S phase]
+} -result {auth:OAUTHBEARER {response auth:PLAIN} oauth_token_rejected 2 header}
+
+test oauth-discovery-reports-the-url-and-sends-no-credential {a discovery dial presents an empty token and nothing else, reports the URL and scope, and ends with "OAuth discovery complete"; the password, the OAuth token and the FAST token never go out, on both paths (sasl2_stream.rs a_discovery_dial_reports_the_providers_url_and_never_sends_a_credential)} -body {
+    set out {}
+    foreach sasl2 {1 0} {
+        set ns [expr {$sasl2 ? $NS_SASL2 : $NS_SASL}]
+        arig::new -oauth-token oauth-tok -oauth-discover 1 -fast-token secret-token -fast-token-mechanism HT-SHA-256-NONE
+        arig::open
+        feats [oauth_features {OAUTHBEARER X-OAUTH2} $sasl2]
+        set w [out]
+        el [oauth_challenge $ns]
+        lappend w {*}[out]
+        el [failure $ns]
+        set ev [notable]
+        set text [string map {\x00 . \x01 .} "$w"]
+        set leaked 0
+        foreach secret [list secret oauth-tok [binary encode base64 secret]] {
+            if {[string first $secret $text] >= 0} { incr leaked }
+        }
+        lappend out [llength $w] [attr [lindex $w 0] mechanism] [initial [lindex $w 0]] \
+            [lmap c [dict get [lindex $w 0] children] {dict get $c tag}] \
+            [lmap e $ev {dict get $e type}] [dict get [lindex $ev 0] url] [dict get [lindex $ev 0] scope] \
+            [string match "*OAuth discovery complete: the server answered not-authorized" [dict get [lindex $ev 1] reason]] \
+            $leaked
+    }
+    set out
+} -result [list \
+    2 OAUTHBEARER "n,a=me@example.test,\x01auth=Bearer \x01\x01" initial-response {oauth_discovery auth_error} \
+        https://example.com/.well-known/oauth-authorization-server xmpp 1 0 \
+    2 OAUTHBEARER "n,a=me@example.test,\x01auth=Bearer \x01\x01" {} {oauth_discovery auth_error} \
+        https://example.com/.well-known/oauth-authorization-server xmpp 1 0]
+
+test oauth-discovery-url-only-https-or-loopback {the URL a discovery dial reports is https, or http to this machine, with no control character (sasl2_stream.rs a_discovery_dial_reports_only_an_https_or_loopback_url; stream.rs a_discovery_url_is_https_or_http_to_this_machine)} -body {
+    set out {}
+    foreach url {https://example.com/m http://127.0.0.1:5280/.well-known/oauth-authorization-server http://localhost/m
+                 http://example.com/m javascript:alert(1) file:///etc/passwd "https://example.com/\nforged log line"
+                 http://127.0.0.1.evil.com/m} {
+        arig::new -password "" -oauth-token "" -oauth-discover 1
+        arig::open
+        feats [oauth_features OAUTHBEARER 1]
+        set json "{\"status\":\"invalid_token\",\"openid-configuration\":\"[string map {\n \\n} $url]\"}"
+        el "<challenge xmlns='$NS_SASL2'>[binary encode base64 $json]</challenge>"
+        el [failure $NS_SASL2]
+        lappend out [expr {[of [notable] oauth_discovery] ne ""}]
+    }
+    set p ::tacky::session::sasl::DiscoveryUrlOk
+    lappend out [$p {http://[::1]:5280/x}] [$p {http://[::1]/x}] [$p http://127.0.0.1:8080/x] [$p {http://[::2]:5280/x}] [$p https://]
+} -result {1 1 1 0 0 0 0 0 1 1 1 0 0}
+
+test oauth-discovery-without-oauthbearer-ends-before-sending {a discovery dial to a server without OAUTHBEARER ends before anything is sent, on both paths (sasl2_stream.rs a_discovery_dial_to_a_server_without_oauthbearer_ends_before_sending_anything)} -body {
+    set out {}
+    foreach sasl2 {1 0} {
+        arig::new -oauth-token oauth-tok -oauth-discover 1
+        arig::open
+        feats [oauth_features X-OAUTH2 $sasl2]
+        lappend out [llength [out]] [auth_reason [notable]]
+    }
+    set out
+} -result [lrepeat 2 0 {authentication failed: the server offers no OAUTHBEARER (XEP-0493)}]
+
+test oauth-failure-saying-nothing-against-the-token-keeps-it {temporary-auth-failure, aborted, account-disabled and malformed-request say nothing against the token: no rejection, the password not tried; credentials-expired is dead and the password follows; an unnamed failure after an invalid_token challenge is named by the status (sasl2_stream.rs a_failure_that_says_nothing_against_the_oauth_token_keeps_it_and_tries_nothing_else)} -body {
+    set out {}
+    foreach cond {temporary-auth-failure aborted account-disabled malformed-request} {
+        arig::new -oauth-token oauth-tok
+        arig::open
+        feats [oauth_features OAUTHBEARER 1]
+        out
+        el [failure $NS_SASL2 $cond]
+        lappend out [types] [llength [out]] [::tacky::session::sasl::OAuth $::arig::S]
+    }
+    arig::new -oauth-token oauth-tok
+    arig::open
+    feats [oauth_features OAUTHBEARER 1]
+    out
+    el [failure $NS_SASL2 credentials-expired]
+    set ev [notable]
+    lappend out [lmap e $ev {dict get $e type}] [dict get [lindex $ev 0] condition] [attr [lindex [out] 0] mechanism]
+    arig::new -password "" -oauth-token oauth-tok
+    arig::open
+    feats [oauth_features OAUTHBEARER 1]
+    el [oauth_challenge $NS_SASL2]
+    el "<failure xmlns='$NS_SASL2'/>"
+    set ev [notable]
+    lappend out [dict get [lindex $ev 0] condition] [dict get [lindex $ev 1] reason]
+} -result {auth_error 0 oauth-tok auth_error 0 oauth-tok auth_error 0 oauth-tok auth_error 0 oauth-tok oauth_token_rejected credentials-expired PLAIN invalid_token {authentication failed: undefined-condition}}
+
+test oauth-discovery-refused-in-the-clear {a discovery dial is refused on an unencrypted stream, on both paths (sasl2_stream.rs a_discovery_dial_is_refused_on_an_unencrypted_stream)} -body {
+    set out {}
+    foreach sasl2 {1 0} {
+        arig::new -password "" -oauth-discover 1
+        arig::open {encrypted 0 tls_version ""}
+        feats [oauth_features OAUTHBEARER $sasl2]
+        lappend out [llength [out]] [string match *OAuth\ discovery\ needs\ TLS* [auth_reason [notable]]]
+    }
+    set out
+} -result {0 1 0 1}
+
+test oauth-refusal-reported-before-the-retry-error {a refused credential is reported even when the retry behind it cannot start: a refused FAST token then an OAuth token with no mechanism; a refused OAuth token then a password no mechanism takes (sasl2_stream.rs a_refusal_is_reported_before_the_error_of_a_retry_that_cannot_start)} -body {
+    arig::new -password "" -oauth-token oauth-tok -fast-token secret-token -fast-token-mechanism HT-SHA-256-NONE
+    arig::open
+    feats [oauth_features {} 1]
+    el [failure $NS_SASL2]
+    set ev [lsearch -all -inline -not -index 1 [notable] fast_token_used]
+    set r [list [lmap e $ev {dict get $e type}] [string match *neither* [dict get [lindex $ev 1] reason]]]
+    arig::new -oauth-token oauth-tok
+    arig::open
+    feats [mechs OAUTHBEARER]
+    el [failure $NS_SASL]
+    set ev [notable]
+    lappend r [lmap e $ev {dict get $e type}] [dict get [lindex $ev 1] reason]
+} -result {{fast_token_rejected auth_error} 1 {oauth_token_rejected auth_error} {no supported SASL mechanism offered}}
+
+test oauth-discovery-never-signs-in {a discovery dial never signs in, even when the server takes the empty token: no Ready, no restart (sasl2_stream.rs a_discovery_dial_never_signs_in_even_when_the_server_takes_the_empty_token)} -body {
+    set out {}
+    foreach sasl2 {1 0} {
+        arig::new -password "" -oauth-discover 1
+        arig::open
+        feats [oauth_features OAUTHBEARER $sasl2]
+        set h [arig::h]
+        el [expr {$sasl2 ? [bound_success] : "<success xmlns='$NS_SASL'/>"}]
+        set ev [notable]
+        lappend out [lmap e $ev {dict get $e type}] [string match *accepted\ an\ empty\ token* [dict get [lindex $ev 0] reason]] \
+            [expr {![mockstream::exists $h] || [llength [mockstream::headers $h]] == 1}]
+    }
+    set out
+} -result {auth_error 1 1 auth_error 1 1}
+
+test oauth-token-and-username-control-characters {a control character in the token or the username is refused (RFC 7628 §3.1); what servers hand out is taken (auth.rs an_oauth_token_or_username_that_would_split_the_message_is_refused)} -body {
+    set out {}
+    foreach bad [list "tok\x01host=evil" "tok\x00x" "tok\x7f" "tok\n"] {
+        lappend out [string match *RFC\ 7628* [pick [mechs OAUTHBEARER X-OAUTH2] {} {} -oauth-token $bad]]
+    }
+    foreach good {secret-token:abc.def-ghi_jkl aZ09-._~+/== "a b" tök} {
+        lappend out [pick [mechs OAUTHBEARER] {} {} -oauth-token $good]
+    }
+    lappend out [string match *RFC\ 7628* [pick [mechs X-OAUTH2] {} {} -username "me\x00x" -oauth-token tok]]
+} -result {1 1 1 1 OAUTHBEARER OAUTHBEARER OAUTHBEARER OAUTHBEARER 1}
+
+test oauth-before-the-password-never-in-the-clear {no token: the password; a token with no mechanism for it: the password, or an error saying so; in the clear never the token; an empty token is none (auth.rs the_oauth_token_comes_before_the_password_and_never_in_the_clear)} -body {
+    set clear {encrypted 0 tls_version ""}
+    list [pick [mechs OAUTHBEARER SCRAM-SHA-256] {} {}] \
+         [pick [mechs SCRAM-SHA-256] {} {} -oauth-token tok] \
+         [string match *neither* [pick [mechs SCRAM-SHA-256 PLAIN] {} {} -password "" -oauth-token tok]] \
+         [pick [mechs OAUTHBEARER SCRAM-SHA-256] $clear {} -oauth-token tok -allow-plain 1] \
+         [string match *unencrypted* [pick [mechs OAUTHBEARER X-OAUTH2] $clear {} -password "" -oauth-token tok]] \
+         [pick [mechs OAUTHBEARER SCRAM-SHA-256] {} {} -oauth-token ""] \
+         [::tacky::session::sasl::Authzid a,b=c d]
+} -result {SCRAM-SHA-256 SCRAM-SHA-256 1 SCRAM-SHA-256 1 SCRAM-SHA-256 a=2Cb=3Dc@d}
+
+test oauth-error-challenge-json {the error object read for status, scope and the URL, escaped slashes and all; what is not an object gives nothing (auth.rs the_error_challenge_is_read_for_status_scope_and_discovery_url, the_error_challenge_reads_json_escapes_...)} -body {
+    set j ::tacky::session::sasl::JsonObject
+    set c [$j "\{ \"status\":\"invalid_token\", \"scope\":\"example_scope\", \"n\": 3, \"x\": \{\"a\":\[1,\"\x7d\"\]\}, \"openid-configuration\":\"https://example.com/.well-known/openid-configuration\" \}"]
+    set d [$j {{"status":"invalid_token","openid-configuration":"https:\/\/x.test\/.well-known\/oauth-authorization-server"}}]
+    list [dict get $c status] [dict get $c scope] [dict get $c openid-configuration] [dict get $d openid-configuration] \
+        [$j ""] [$j {[]}] [$j {{"a"}}] [$j "\{\"a\":1"] [$j "\xff"]
+} -result {invalid_token example_scope https://example.com/.well-known/openid-configuration https://x.test/.well-known/oauth-authorization-server {} {} {} {} {}}
+
+test oauth-bearer-refuses-success-after-the-error-challenge {after RFC 7628's error challenge only a failure may follow: a <success/> is refused (auth.rs oauthbearer_refuses_a_success_after_the_error_challenge)} -body {
+    arig::new -oauth-token tok
+    arig::open
+    feats [mechs OAUTHBEARER]
+    el [oauth_challenge $NS_SASL]
+    el "<success xmlns='$NS_SASL'/>"
+    auth_reason [notable]
+} -result {authentication failed: server signature rejected}
+
+test oauth-peer-sasl2-signs-in-and-gets-a-fast-token {against the peer: the OAuth token under SASL2 (the authzid the bare JID), the bind, a FAST token in the same <success/>, stanzas both ways; X-OAUTH2 where there is no OAUTHBEARER; RFC 6120 OAuth (sasl2.rs an_oauth_token_signs_in_under_sasl2_and_gets_a_fast_token_inline, x_oauth2_signs_in_when_the_server_has_no_oauthbearer, an_oauth_token_signs_in_over_rfc_6120_sasl)} -body {
+    set b [dict create exporter $::arig::EX]
+    set out {}
+    foreach {sasl2 offer} {1 {OAUTHBEARER X-OAUTH2} 1 X-OAUTH2 0 OAUTHBEARER} {
+        arig::new -password "" -oauth-token sso-token
+        set p [peer -offer-sasl2 $sasl2 -offer-fast 1 -tls 1 -bindings $b -offer-oauth $offer -oauth-tokens sso-token]
+        linked $p {} $b
+        set ok [until {[st ready]}]
+        set o [lindex [lsearch -inline -index 0 [$p events] oauth] 1 end]
+        lappend out $ok [lrange [lsearch -inline -index 0 [$p events] oauth] 1 end] [dict get [lindex [of [notable] ready] 0] jid]
+        if {$sasl2 && [llength $offer] == 2} {
+            set d [lindex [lsearch -inline -index 0 [$p events] sasl2] 1]
+            lappend out [dict get $d request_token] [llength [lsearch -all -index 0 [$p events] token-issued]]
+        }
+        cut
+        $p destroy
+        set ::arig::Peer ""
+    }
+    set out
+} -result {1 {OAUTHBEARER sso-token me@example.test} me@example.test/peer-res HT-SHA-256-EXPR 1 1 {X-OAUTH2 sso-token me} me@example.test/peer-res 1 {OAUTHBEARER sso-token me@example.test} me@example.test/desk}
+
+test oauth-peer-refused-falls-back-and-is-forgotten {against the peer: a stale token is refused, reported, the password signs in, and no redial presents the token again, on both paths (sasl2.rs a_refused_oauth_token_falls_back_to_the_password_and_is_forgotten)} -body {
+    set out {}
+    foreach sasl2 {1 0} {
+        arig::new -oauth-token stale
+        set p [peer -offer-sasl2 $sasl2 -tls 1 -offer-oauth OAUTHBEARER]
+        linked $p
+        lappend out [until {[st ready]}] [dict get [wait oauth_token_rejected] condition] \
+            [::tacky::session::sasl::OAuth $::arig::S]
+        $p drop
+        until {[st state] ne "connected"}
+        linked $p
+        lappend out [until {[st ready]}] [llength [lsearch -all -index 0 [$p events] oauth]]
+        cut
+        $p destroy
+        set ::arig::Peer ""
+    }
+    set out
+} -result {1 not-authorized {} 1 1 1 not-authorized {} 1 1}
+
+test oauth-peer-refused-without-password-is-an-auth-error-after-the-event {against the peer: no password behind a refused token: the rejection, then the auth error with its condition (sasl2.rs a_refused_oauth_token_without_a_password_is_an_auth_error_after_the_event)} -body {
+    arig::new -password "" -oauth-token stale
+    set p [peer -offer-sasl2 1 -tls 1 -offer-oauth OAUTHBEARER]
+    linked $p
+    set r [wait oauth_token_rejected]
+    set e [wait auth_error]
+    list [dict get $e condition] [dict get $r condition]
+} -cleanup {
+    cut
+} -result {not-authorized not-authorized}
+
+test oauth-peer-discovery-sends-no-credential {against the peer: the discovery dial reports the peer's URL with no scope, ends saying discovery is complete, and the peer saw one empty token and no sign-in, on both paths (sasl2.rs a_discovery_dial_reports_the_providers_url_and_sends_no_credential)} -body {
+    set out {}
+    foreach sasl2 {1 0} {
+        arig::new -oauth-token sso-token -oauth-discover 1 -fast-token pre-issued -fast-token-mechanism HT-SHA-256-EXPR
+        set p [peer -offer-sasl2 $sasl2 -offer-fast 1 -tls 1 -bindings [dict create exporter $::arig::EX] \
+            -offer-oauth OAUTHBEARER -fast-tokens pre-issued]
+        linked $p {} [dict create exporter $::arig::EX]
+        set d [wait oauth_discovery]
+        set e [wait auth_error]
+        set oauth [lsearch -all -inline -index 0 [$p events] oauth]
+        lappend out [dict get $d url] [dict get $d scope] [string match *OAuth\ discovery\ complete* [dict get $e reason]] \
+            [llength $oauth] [lindex $oauth 0 2] [llength [lsearch -all -index 0 [$p events] authenticated]]
+        cut
+        $p destroy
+        set ::arig::Peer ""
+    }
+    set out
+} -result {https://example.test/.well-known/oauth-authorization-server {} 1 1 {} 0 https://example.test/.well-known/oauth-authorization-server {} 1 1 {} 0}
+
+# -- R9: XEP-0480 upgrade tasks ----------------------------------------------------------
+
+proc upgrade_features {} {
+    return "<authentication xmlns='urn:xmpp:sasl:2'><mechanism>PLAIN</mechanism>\
+        <upgrade xmlns='urn:xmpp:sasl:upgrade:0'>UPGR-SCRAM-SHA-256</upgrade>\
+        <upgrade xmlns='urn:xmpp:sasl:upgrade:0'>UPGR-SCRAM-SHA-512</upgrade></authentication>"
+}
+
+proc continue_with {task} {
+    return "<continue xmlns='urn:xmpp:sasl:2'><tasks><task>$task</task></tasks></continue>"
+}
+
+test upgrade-asked-and-salt-answered {the upgrades this client can compute are asked for, <next/> names the one the <continue/> chose, the salt is answered with PBKDF2-HMAC-SHA-256 of the password, and the <success/> after binds (sasl2_stream.rs an_upgrade_is_asked_for_and_its_salt_answered_with_the_salted_password)} -body {
+    arig::new
+    arig::open
+    feats [upgrade_features]
+    set a [lindex [out] 0]
+    set ups [lmap c [dict get $a children] {if {[dict get $c tag] ne "upgrade"} continue; dict get $c body}]
+    el [continue_with UPGR-SCRAM-SHA-256]
+    set n [lindex [out] 0]
+    el "<task-data xmlns='$NS_SASL2'><salt xmlns='$NS_SCRAM_UPGRADE' iterations='4096'>[binary encode base64 salt]</salt></task-data>"
+    set td [lindex [out] 0]
+    el "<success xmlns='$NS_SASL2'><authorization-identifier>me@example.test/abc</authorization-identifier><bound xmlns='$NS_BIND2'/></success>"
+    list $ups [dict get $n tag] [attr $n task] [body [child $td hash $NS_SCRAM_UPGRADE]] [types]
+} -result {UPGR-SCRAM-SHA-256 next UPGR-SCRAM-SHA-256 YJpitbaHumWSsSpVLHn+O/GeThRaFnt5W3rKteifoPY= ready}
+
+test upgrade-too-many-iterations-refused {task data asking for 2000000 iterations is refused, naming the bound, with no hash sent (sasl2_stream.rs an_upgrade_that_would_cost_too_many_iterations_is_refused)} -body {
+    arig::new
+    arig::open
+    feats [upgrade_features]
+    el [continue_with UPGR-SCRAM-SHA-256]
+    out
+    el "<task-data xmlns='$NS_SASL2'><salt xmlns='$NS_SCRAM_UPGRADE' iterations='2000000'>c2FsdA==</salt></task-data>"
+    list [llength [out]] [string match "*more than the 1000000*" [auth_reason [notable]]]
+} -result {0 1}
+
+test upgrade-unknown-task-is-a-failure {a <continue/> naming a task this client did not ask for ends the authentication, naming it (sasl2_stream.rs a_continue_with_an_unknown_task_is_a_failure)} -body {
+    arig::new
+    arig::open
+    feats [sasl2 0]
+    el [continue_with UPGR-SCRAM-SHA-512]
+    auth_reason [notable]
+} -result {authentication failed: server requires a SASL2 task this client does not support: UPGR-SCRAM-SHA-512}
+
+test upgrade-task-data-before-any-task-refused {task data before a task was started is refused, nothing salted (stream_edges.rs task_data_before_any_task_is_refused)} -body {
+    arig::new
+    arig::open
+    feats [upgrade_features]
+    out
+    el "<task-data xmlns='$NS_SASL2'><salt xmlns='$NS_SCRAM_UPGRADE' iterations='4096'>c2FsdA==</salt></task-data>"
+    list [llength [out]] [auth_reason [notable]]
+} -result {0 {authentication failed: task data for no task under way}}
+
+test upgrade-second-continue-and-empty-salt {a second <continue/> starts its task again without checking the proof twice; an empty salt is refused rather than salted with nothing (stream_edges.rs a_second_continue_starts_its_task_and_an_empty_salt_is_refused)} -body {
+    arig::new
+    arig::open
+    feats [upgrade_features]
+    out
+    el [continue_with UPGR-SCRAM-SHA-256]
+    set a [shape [out]]
+    el [continue_with UPGR-SCRAM-SHA-256]
+    set b [shape [out]]
+    el "<task-data xmlns='$NS_SASL2'><salt xmlns='$NS_SCRAM_UPGRADE' iterations='4096'></salt></task-data>"
+    list $a $b [llength [out]] [auth_reason [notable]]
+} -result {next next 0 {authentication failed: UPGR-SCRAM-SHA-256: an empty salt}}
+
+test upgrade-peer-performed-inside-the-login {against the peer: a SCRAM login asking for UPGR-SCRAM-SHA-256 checks the proof in the <continue/>, sends the salted password the peer computes, and is signed in (sasl2.rs a_scram_upgrade_task_is_performed_inside_the_login)} -body {
+    arig::new
+    set p [peer -offer-sasl2 1 -offer-upgrades {UPGR-SCRAM-SHA-256 UPGR-UNKNOWN}]
+    linked $p
+    list [until {[st ready]}] [lrange [lsearch -inline -index 0 [$p events] upgraded] 1 end] \
+        [dict get [lindex [of [notable] ready] 0] jid]
+} -cleanup {
+    cut
+} -result {1 {UPGR-SCRAM-SHA-256 1} me@example.test/peer-res}
+

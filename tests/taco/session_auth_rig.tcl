@@ -1,0 +1,262 @@
+# session_auth_rig.tcl - what test_session_sasl, test_session_fast and
+# test_session_bind share: the Tcl session of lib/taco/session/ with its real
+# sign-in (sasl.tcl, scram.tcl, fast.tcl, bind.tcl), over mock_stream.tcl,
+# against either a scripted server (the suite writes each element, as the
+# Rust session's transcript tests did) or tests/taco/fakepeer.tcl linked over
+# loopback (fakepeer_link), which checks SCRAM, -PLUS and the HT proofs for
+# real against the binding bytes the suite gives both ends.
+#
+#   arig::new ?-option value ...?  a fresh session (example.test, me/secret,
+#                                  resource desk, STARTTLS 127.0.0.1:1)
+#   arig::open ?LINK? ?BINDINGS?   connect, the core's `open` with LINK over
+#                                  an encrypted TLS 1.3 link, BINDINGS
+#                                  ({exporter BYTES end-point BYTES ...}) for
+#                                  `tacky::stream binding`, the server's header
+#   arig::feats XML                <stream:features>XML</stream:features>
+#   arig::el XML                   one element from the server
+#   arig::out                      the elements the session wrote since the
+#                                  last call (nodes), events delivered first
+#   arig::events / arig::notable / arig::types   as session_rig.tcl's
+#   arig::peer ?opts?              a fakepeer for the session's account
+#   arig::linked PEER ?LINK? ?BINDINGS?  connect and link to PEER
+#   arig::until SCRIPT ?MS?        run the loop until SCRIPT is true
+#   arig::wait TYPE ?MS?           the next delivered event of TYPE, or ""
+#   arig::child NODE TAG ?NS?      a child, "" when none
+#   arig::initial NODE             an <auth/>'s or <authenticate/>'s first
+#                                  message, decoded
+#   arig::st KEY                   a key of `status`
+package require taco
+package require tacky::mockstream
+package require tacky::fakepeer
+package require tclcrypto
+
+namespace eval arig {
+    variable S ""
+    variable Events {}
+    variable Seen {}
+    variable Peer ""
+    variable NS_SASL urn:ietf:params:xml:ns:xmpp-sasl
+    variable NS_SASL2 urn:xmpp:sasl:2
+    variable NS_BIND urn:ietf:params:xml:ns:xmpp-bind
+    variable NS_BIND2 urn:xmpp:bind:0
+    variable NS_SM urn:xmpp:sm:3
+    variable NS_FAST urn:xmpp:fast:0
+    variable NS_CARBONS urn:xmpp:carbons:2
+    variable NS_CSI urn:xmpp:csi:0
+    variable EX [binary format cu* [lrepeat 32 5]]
+    variable EP [binary format cu* [lrepeat 32 9]]
+}
+
+proc arig::new {args} {
+    variable S
+    variable Events
+    variable Seen
+    variable Peer
+    if {$S ne "" && [::tacky::session::Exists $S]} { catch {tacky::session::destroy $S} }
+    if {$Peer ne ""} { catch {$Peer destroy}; set Peer "" }
+    foreach h [mockstream::handles] { fakepeer_unlink $h }
+    mockstream::install
+    mockstream::clock virtual
+    mockstream::orphans
+    ::tacky::session::scram::Forget
+    set Events {}
+    set Seen {}
+    set S [tacky::session::open -command ::arig::OnEvent]
+    tacky::session::configure $S -domain example.test -host 127.0.0.1 -port 1 \
+        -username me -password secret -resource desk {*}$args
+    return $S
+}
+
+proc arig::OnEvent {h ev} {
+    variable Events
+    lappend Events $ev
+}
+
+proc arig::drain {} {
+    for {set i 0} {$i < 5} {incr i} { update }
+}
+
+proc arig::events {} {
+    variable Events
+    drain
+    set e $Events
+    set Events {}
+    return $e
+}
+
+proc arig::notable {} {
+    set out {}
+    foreach e [events] {
+        if {[dict get $e type] ni {log console state}} { lappend out $e }
+    }
+    return $out
+}
+
+proc arig::types {} { return [lmap e [notable] { dict get $e type }] }
+
+proc arig::h {} {
+    variable S
+    return [::tacky::session::Get $S stream]
+}
+
+# Every element written since the last call, on any handle.
+proc arig::out {} {
+    drain
+    set out {}
+    foreach h [mockstream::handles] { lappend out {*}[mockstream::take $h] }
+    return $out
+}
+
+proc arig::link {{link {}}} {
+    return [dict merge [dict create encrypted 1 tls_version TLSv1.3 exception 0 pinned 0] $link]
+}
+
+proc arig::open {{link {}} {bindings {}}} {
+    variable S
+    tacky::session::connect $S
+    set h [h]
+    dict for {type bytes} $bindings { mockstream::binding $h $type $bytes }
+    mockstream::opened $h [link $link]
+    mockstream::header $h
+    drain
+    mockstream::take $h
+}
+
+proc arig::feats {xml} { mockstream::features [h] $xml; drain }
+proc arig::el {xml} { mockstream::element [h] $xml; drain }
+proc arig::st {key} { variable S; return [dict get [tacky::session::status $S] $key] }
+
+proc arig::peer {args} {
+    variable Peer
+    set Peer [fakepeer create ::arig::thepeer -username me -password secret -domain example.test {*}$args]
+    return $Peer
+}
+
+proc arig::linked {peer {link {}} {bindings {}}} {
+    variable S
+    tacky::session::connect $S
+    set h [h]
+    dict for {type bytes} $bindings { mockstream::binding $h $type $bytes }
+    fakepeer_link $h $peer [link $link]
+}
+
+proc arig::until {script {ms 5000}} {
+    set end [expr {[clock milliseconds] + $ms}]
+    while {![uplevel 1 [list expr $script]]} {
+        if {[clock milliseconds] > $end} { return 0 }
+        after 5 [list set ::arig::tick 1]
+        vwait ::arig::tick
+    }
+    return 1
+}
+
+# The next delivered event of TYPE (a glob), kept apart from `events`.
+proc arig::wait {type {ms 5000}} {
+    variable Events
+    set end [expr {[clock milliseconds] + $ms}]
+    while 1 {
+        drain
+        set i 0
+        foreach e $Events {
+            if {[string match $type [dict get $e type]]} {
+                set Events [lreplace $Events 0 $i]
+                return $e
+            }
+            incr i
+        }
+        if {[clock milliseconds] > $end} { return "" }
+        after 5 [list set ::arig::tick 1]
+        vwait ::arig::tick
+    }
+}
+
+proc arig::child {node tag {ns ""}} {
+    if {$node eq ""} { return "" }
+    foreach c [dict get $node children] {
+        if {[dict get $c tag] eq $tag && ($ns eq "" || [dict get $c ns] eq $ns)} { return $c }
+    }
+    return ""
+}
+
+proc arig::attr {node name} {
+    if {$node eq "" || ![dict exists $node attrs $name]} { return "" }
+    return [dict get $node attrs $name]
+}
+
+proc arig::body {node} {
+    if {$node eq ""} { return "" }
+    return [dict get $node body]
+}
+
+proc arig::initial {node} {
+    variable NS_SASL2
+    if {[dict get $node tag] eq "authenticate"} {
+        return [binary decode base64 [body [child $node initial-response $NS_SASL2]]]
+    }
+    return [binary decode base64 [dict get $node body]]
+}
+
+# The tag (and the mechanism attribute, if any) of each node.
+proc arig::shape {nodes} {
+    return [lmap n $nodes {
+        set m [attr $n mechanism]
+        expr {$m eq "" ? [dict get $n tag] : "[dict get $n tag]:$m"}
+    }]
+}
+
+# The events of a type among EVENTS.
+proc arig::of {events type} {
+    return [lsearch -all -inline -index 1 $events $type]
+}
+
+# The SASL2 offer ejabberd makes: PLAIN in both lists, Bind 2 with carbons
+# and SM inline, inline resume, and FAST when asked (sasl2_stream.rs's).
+proc arig::sasl2 {{fast 1} {extraBind ""} {mechs PLAIN}} {
+    variable NS_SASL
+    variable NS_SASL2
+    variable NS_BIND2
+    variable NS_SM
+    variable NS_FAST
+    variable NS_CARBONS
+    set m ""
+    foreach x $mechs { append m "<mechanism>$x</mechanism>" }
+    set f ""
+    if {$fast} {
+        set f "<fast xmlns='$NS_FAST'><mechanism>HT-SHA-256-NONE</mechanism><mechanism>HT-SHA-256-EXPR</mechanism></fast>"
+    }
+    return "<mechanisms xmlns='$NS_SASL'>$m</mechanisms><authentication xmlns='$NS_SASL2'>$m<inline>\
+        <bind xmlns='$NS_BIND2'><inline><feature var='$NS_CARBONS'/><feature var='$NS_SM'/>$extraBind</inline></bind>\
+        <sm xmlns='$NS_SM'/>$f</inline></authentication>"
+}
+
+proc arig::bound_success {} {
+    variable NS_SASL2
+    variable NS_BIND2
+    variable NS_SM
+    variable NS_FAST
+    return "<success xmlns='$NS_SASL2'><authorization-identifier>me@example.test/abc</authorization-identifier>\
+        <bound xmlns='$NS_BIND2'><enabled xmlns='$NS_SM' id='resume-1' resume='true'/></bound>\
+        <token xmlns='$NS_FAST' token='tok-1' expiry='2036-01-01T00:00:00Z'/></success>"
+}
+
+# HMAC-SHA-256(token, ROLE || cb), as the HT mechanisms compute it.
+proc arig::ht {token role {cb ""}} {
+    return [tclcrypto::hmac sha-256 [encoding convertto utf-8 $token] $role$cb]
+}
+
+# A token login's <success/>, carrying the right responder proof.
+proc arig::token_success {token {extra ""} {cb ""}} {
+    variable NS_SASL2
+    variable NS_BIND2
+    return "<success xmlns='$NS_SASL2'><additional-data>[binary encode base64 [ht $token Responder $cb]]</additional-data>\
+        <authorization-identifier>me@example.test/abc</authorization-identifier><bound xmlns='$NS_BIND2'/>$extra</success>"
+}
+
+# Cut the link and the session's stream, as a lost connection.
+proc arig::cut {} {
+    foreach h [mockstream::handles] {
+        fakepeer_unlink $h
+        catch {mockstream::closed $h eof "the link went away"}
+    }
+    drain
+}

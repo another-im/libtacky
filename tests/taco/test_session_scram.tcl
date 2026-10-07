@@ -208,4 +208,3 @@ test scram-non-ascii-password-is-utf-8 {a password above ASCII is its UTF-8 byte
     }
 } -result 1
 
-cleanupTests
