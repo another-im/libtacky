@@ -191,7 +191,9 @@ proc ::tacky::forms::Boolean {v} {
 
 # Shared by serialize and offer: a result form's <reported> columns and
 # <item> rows (XEP-0004 3.4), as ready-made nodes for `j #as-is`. Empty for
-# any other type.
+# any other type. A table built by hand may leave out what parse always
+# fills in: a column's type is text-single then, an empty label is not
+# written, and a row's field without a value has no <value/>.
 proc ::tacky::forms::TableNodes {form} {
     if {![dict exists $form type] || [dict get $form type] ne "result"} { return {} }
     set nodes {}
@@ -199,13 +201,17 @@ proc ::tacky::forms::TableNodes {form} {
     if {[llength $reported]} {
         lappend nodes [j reported {
             foreach col $reported {
-                j field -var [dict get $col var] -type [dict get $col type] -label [dict get $col label]
+                set col [dict merge {var "" type text-single label ""} $col]
+                set colArgs [list -var [dict get $col var] -type [dict get $col type]]
+                if {[dict get $col label] ne ""} { lappend colArgs -label [dict get $col label] }
+                j field {*}$colArgs
             }
         }]
     }
     foreach row [expr {[dict exists $form items] ? [dict get $form items] : {}}] {
         lappend nodes [j item {
             foreach f $row {
+                set f [dict merge {var "" value {}} $f]
                 j field -var [dict get $f var] {
                     foreach v [dict get $f value] { j value -body $v }
                 }
@@ -249,13 +255,15 @@ proc ::tacky::forms::serialize {form} {
 # (form or result; "form" when absent), <title>, one <instructions> per
 # line (the reverse of parse's join), every field including fixed ones --
 # a synthetic _fixedN var (parse's own marker for a fixed field the XML
-# gave none) is never written as `var`, and a field whose var is truly ""
-# (nothing could ever answer it) is left out entirely, as serialize does.
+# gave none) is never written as `var`, and any other field whose var is
+# truly "" (nothing could ever answer it) is left out entirely, as
+# serialize does.
 # Each field carries its type, var, a label only when it differs from the
 # var (parse's fallback made them equal otherwise), <desc> when it has
 # one, <required/> when set, every value (a fixed field's constant one
 # included), and one <option label=L><value>V</value></option> per option
-# (XEP-0004 3.3). A result form's <reported> and <item> rows (XEP-0004 3.4)
+# (XEP-0004 3.3). A fixed field built by hand with no var at all (XEP-0004
+# 3.2 lets it have none: a heading, a line of text) is written without one. A result form's <reported> and <item> rows (XEP-0004 3.4)
 # are appended, through the same TableNodes serialize uses.
 #
 # Media (XEP-0221) is not written here: offer builds the fields an entity
@@ -278,10 +286,11 @@ proc ::tacky::forms::offer {form} {
             set field [dict merge {var "" type text-single desc "" required 0 value {}} $field]
             set var [dict get $field var]
             set ftype [dict get $field type]
-            if {$var eq ""} continue
+            if {$var eq "" && $ftype ne "fixed"} continue
             set opts [list -type $ftype]
-            if {!($ftype eq "fixed" && [regexp {^_fixed[0-9]+$} $var])} { lappend opts -var $var }
-            if {[dict exists $field label] && [dict get $field label] ne $var} {
+            if {$var ne "" && !($ftype eq "fixed" && [regexp {^_fixed[0-9]+$} $var])} { lappend opts -var $var }
+            if {[dict exists $field label] && [dict get $field label] ne $var
+                    && [dict get $field label] ne ""} {
                 lappend opts -label [dict get $field label]
             }
             j field {*}$opts {

@@ -242,7 +242,9 @@ exists:
 
     disco::Cmd H ARGS                  `tacky::xmpp::component disco H ...`
     adhoc::Cmd H ARGS                  `tacky::xmpp::component adhoc H ...`
-    disco::Destroy H, adhoc::Destroy H at `destroy`, before State(H) goes
+    disco::Destroy H, adhoc::Destroy H at `destroy`, before State(H) goes,
+                                       each only when it exists (today only
+                                       adhoc.tcl has one, and it does nothing)
                                        (their sessions die; their timers are
                                        cancelled by component.tcl anyway)
     adhoc::Count H -> live sessions    for `status`'s `sessions`
@@ -296,6 +298,10 @@ carries the root defaults below).
   `::tacky::forms::offer` as a result form. A node nobody registered is
   item-not-found; disco#items on the root with nothing registered is an
   empty list.
+- `form`: FORMDICT is offered (as a result) once at registration, and one
+  `::tacky::forms::offer` cannot write is refused there as an ARG error
+  ("form: FORMDICT cannot be offered: ..."), so a bad form never turns
+  the node's (or the root's) disco#info into internal-server-error.
 - **The root** (D with no node) always lists the features
   `http://jabber.org/protocol/disco#info` and `disco#items`, and while no
   identity is registered there it carries `category component type
@@ -379,7 +385,8 @@ CMD is called once per stage, `{*}CMD H REQ -> STAGE`:
   choice, not the module's: a command may accept a partial form on `prev`.
   A STAGE the wire cannot carry (an unknown status or action, `execute`
   among the actions or as their default, a default it does not list, a note type outside info/warn/error, a form that is not a
-  form dict) is the host's bug: a Tcl error, so internal-server-error under
+  form dict: one with `fields`, or a result built by hand with only
+  `reported` and `items`) is the host's bug: a Tcl error, so internal-server-error under
   the error rule, the reason only in a `log error` event. REQ's `from` is
   the requester's JID as it came (the full JID), the timeout's REQ included;
   only `-allow` and the session binding use the prepared bare JID.

@@ -360,8 +360,10 @@ proc ::tacky::xmpp::component::adhoc::CheckStage {stage} {
             error "adhoc: CMD returned a note that is not {type info|warn|error text T}"
         }
     }
+    # A form dict has fields, or (a result built by hand) only its table.
     set form [DGet $stage form ""]
-    if {$form ne "" && ([catch {dict size $form}] || ![dict exists $form fields])} {
+    if {$form ne "" && ([catch {dict size $form}]
+            || !([dict exists $form fields] || [dict exists $form reported] || [dict exists $form items]))} {
         error "adhoc: CMD returned a form that is not a form dict"
     }
 }

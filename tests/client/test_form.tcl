@@ -331,6 +331,27 @@ test form-offer-takes-a-form-built-by-hand {offer takes a form built by hand, wi
          [dict get [lindex [xsearch [lindex $fields 2] option] 0] attrs]
 } -result {form {type text-single var name} 0 _fixed9 {}}
 
+test form-offer-keeps-a-fixed-field-built-without-var {offer writes a fixed field built by hand with no var (XEP-0004 3.2 lets it have none) with its text and no var attribute, and still leaves out any other field without one} -body {
+    set node [::tacky::forms::offer [dict create fields [list \
+        [dict create type fixed value {{Read this}}] \
+        [dict create var "" type text-single] \
+        [dict create var name]]]]
+    set fields [xsearch $node field]
+    list [llength $fields] [dict get [lindex $fields 0] attrs] [xsearch [lindex $fields 0] value -get body] \
+        [xsearch [lindex $fields 1] -get @var]
+} -result {2 {type fixed} {Read this} name}
+
+test form-offer-takes-a-table-built-by-hand {offer takes a result form built by hand with only reported and items: a column without a type is text-single, one without a label (or an empty one) has no label attribute, and a row's field without a value has no <value/>} -body {
+    set node [::tacky::forms::offer [dict create type result \
+        reported [list [dict create var name] [dict create var age type text-single label ""] \
+            [dict create var mail label Mail]] \
+        items [list [list [dict create var name value {alice}] [dict create var age]]]]]
+    set cols [xsearch $node reported field]
+    set row [xsearch $node item field]
+    list [lmap c $cols {dict get $c attrs}] [llength [xsearch $node field]] \
+        [lmap f $row {list [xsearch $f -get @var] [xsearch $f value -gather body]}]
+} -result {{{var name type text-single} {var age type text-single} {var mail type text-single label Mail}} 0 {{name alice} {age {}}}}
+
 test form-offer-roundtrips-through-parse {parse[offer[form]] keeps the title, every instructions line, and each field's var, type, label, required, desc, value and options} -body {
     set back [::tacky::forms::parse [::tacky::forms::offer [::tacky::forms::parse $::offer_x]]]
     list [dict get $back title] [dict get $back instructions] [dict get $back fields]

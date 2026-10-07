@@ -18,11 +18,10 @@
 # is only ever "a node" with identities, features, forms and items like any
 # other.
 #
-# disco.tcl installs its own routes (disco#info, disco#items) into the
-# handle's handler table the first time any disco command runs for that
-# handle, whether that is a host's `tacky::xmpp::component disco H ...` call
-# or adhoc.tcl's first AddIdentity/AddFeature/SetItems: a component with
-# ad-hoc commands and no disco call of its own still answers disco.
+# disco.tcl's routes (disco#info, disco#items) are installed in the
+# handle's handler table when the handle is made (`new` calls EnsureRoutes),
+# so a component that never calls disco, ad-hoc commands or not, still
+# answers it.
 
 namespace eval ::tacky::xmpp::component::disco {
     namespace path ::tacky::xmpp::component
@@ -241,6 +240,11 @@ proc ::tacky::xmpp::component::disco::Form {H args} {
             -node { set node $v }
             default { Arg "form: unknown option $k" }
         }
+    }
+    # Offered on every disco#info of the node (the root's too): one offer
+    # cannot write is the host's error here, not internal-server-error there.
+    if {[catch {::tacky::forms::offer [dict merge $formdict {type result}]} e]} {
+        Arg "form: FORMDICT cannot be offered: $e"
     }
     set nd [NodeOf $H $node]
     dict lappend nd forms $formdict

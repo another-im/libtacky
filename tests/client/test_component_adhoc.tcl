@@ -551,6 +551,20 @@ test adhoc-the-reply-carries-actions-notes-and-a-form {an executing stage's acti
     readReply
 } -result {form1 * executing {next complete} next {{info {fill it in}} {warn careful}} {name ok}} -match glob
 
+test adhoc-a-result-form-built-with-reported-and-items-is-offered {a STAGE whose form is a result built by hand with only reported and items (no fields key) goes on the wire with its columns and rows} {*}$common -body {
+    up
+    reset
+    tacky::xmpp::component adhoc $::H command list -name List -command scriptedCmd
+    pushStage {status completed form {type result reported {{var name label Name}} \
+        items {{{var name value {alice}}} {{var name value {bob}}}}}}
+    peer send-xml [commandXml rl1 list -action execute]
+    set r [got]
+    set x [xsearch $r command x -ns jabber:x:data -get node]
+    list [xsearch [lindex [dict get $r children] 0] -get @status] [xsearch $x -get @type] \
+        [lmap c [xsearch $x reported field] {lsort -stride 2 [dict get $c attrs]}] \
+        [lmap i [xsearch $x item] {xsearch $i field value -get body}]
+} -result {completed result {{label Name type text-single var name}} {alice bob}}
+
 # -- disco wiring: the commands node, the root feature, each command's own node ------
 
 test adhoc-wires-the-commands-node-the-root-feature-and-each-commands-own-node {the commands node gets identity automation/command-list and its own feature, the root gets the commands feature, and a command's own node gets identity automation/command-node plus its features, the commands namespace and jabber:x:data} {*}$common -body {

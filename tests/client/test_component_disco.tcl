@@ -157,6 +157,13 @@ test disco-info-on-the-domain-lists-identities-features-sorted-and-forms {disco#
         [dict get $f type] [dict get $f title]
 } -result {result {} {{automation command-list {} {}} {client bot Bot {}}} {http://jabber.org/protocol/disco#info http://jabber.org/protocol/disco#items urn:xmpp:ping} result Config}
 
+test disco-a-form-offer-cannot-write-is-refused-at-registration {disco form refuses a form dict offer cannot write (a field that is not a dict) as the host's error at once, registers nothing, and disco#info on the domain still answers} {*}$common -body {
+    up
+    set c [catch {tacky::xmpp::component disco $::H form [dict create type form fields {notadict}]} e opts]
+    set r [getInfo $::D]
+    list $c [lrange [dict get $opts -errorcode] 0 2] [string match form:* $e] [attr $r type] [forms [query $r]]
+} -result {1 {TACKY COMPONENT ARG} 1 result {}}
+
 test disco-a-component-that-never-calls-disco-still-answers-it {a component whose host registered nothing answers disco#info on its domain with the default identity and the disco features, not service-unavailable} {*}$common -body {
     up -name Bare
     peer send-xml "<iq type='get' id='nd1' from='u@example.test' to='comp.example.test'><query xmlns='http://jabber.org/protocol/disco#info'/></iq>"
