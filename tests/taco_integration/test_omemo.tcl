@@ -7,12 +7,12 @@
 #   - The front end has to trust the launcher's certificate: tacky_env takes
 #     `-taco-args [server_args taco]`, and the one test that builds its own
 #     `tacky` goes through server_tacky.
-#   - There is no sqlite. Sessions, identities and trust live inside the
-#     tackyomemo extension, reached through the account's handle (omemoHandle);
-#     message rows are read back through the messagestore (rowWithBody,
-#     chatRows); the persisted ratchet is a module_state row named
-#     session/<legacy|v2>/<jid>/<dev> in the account's store (sessionRecord). Every SQL
-#     assertion is re-expressed against those.
+#   - There is no sqlite. Sessions, identities and trust are the omemo
+#     module's (its Session, trust_list, SetBundle, trustOf); message rows
+#     are read back through the messagestore (rowWithBody, chatRows); the
+#     persisted ratchet is a module_state row named session/legacy/<jid>/<dev>
+#     in the account's store (sessionRecord). Every SQL assertion is
+#     re-expressed against those.
 #   - `Heal` takes a profile (`legacy`), and `DoPublishDevicelist` is now
 #     `PublishDevicelist legacy ...`.
 #   - The store is transient by default, so every test is a fresh identity
@@ -29,7 +29,7 @@
 #   - omemo-int-compromised-drops used to rewrite the identity key by SQL.
 #     The library has no lever to corrupt a key, but it has the path a real
 #     key change takes: a bundle with a different identity key flips the
-#     device to compromised (tacky::omemo::set_bundle raises UNTRUSTED). That is
+#     device to compromised (omemo SetBundle raises UNTRUSTED). That is
 #     what the test now feeds it, and what the distrust test uses to force
 #     the sticky state.
 #
@@ -44,6 +44,7 @@ package require tacky::testhelpers
 package require tacky::testhelpers::integration
 package require libtacky
 package require taco
+package require tacky::omemoharness
 
 namespace import ::tcltest::*
 
@@ -127,14 +128,7 @@ namespace eval ::test::omemo_int {
         return $ev
     }
 
-    # ---- the account's OMEMO state, as the extension holds it -------------
-
-    # The account's tackyomemo handle. Sessions, identities and trust are the
-    # extension's and nowhere in Tcl; the module keeps the handle in an
-    # instance variable with no accessor, and snit's introspection reaches it.
-    proc omemoHandle {client} {
-        return [$client omemo handle]
-    }
+    # ---- the account's OMEMO state, as the module holds it ----------------
 
     # Every device of $jid the account has a key for.
     proc knownDevices {client jid} {
@@ -143,35 +137,34 @@ namespace eval ::test::omemo_int {
 
     # A bot device we hold a session with, or "".
     proc sessionDevice {client jid} {
-        foreach row [tacky::omemo::peer_devices [omemoHandle $client] $jid] {
-            if {[dict get $row has_session]} { return [dict get $row device] }
+        foreach dev [knownDevices $client $jid] {
+            if {[$client omemo Session $jid $dev] ne ""} { return $dev }
         }
         return ""
     }
 
     # A well-formed legacy bundle from an identity nobody has: a throwaway
-    # account's. Fed to set_bundle for a device whose key is already known,
-    # it is exactly what a changed identity key looks like to the library.
+    # device's. Fed to SetBundle for a device whose key is already known,
+    # it is exactly what a changed identity key looks like to the module.
     proc foreignBundle {jid} {
-        set h [tacky::omemo::new $jid 0 5 [clock seconds]]
+        set h [omemo_peer $jid 1]
         try {
-            return [tacky::omemo::bundle $h legacy]
+            return [$h bundle legacy]
         } finally {
-            tacky::omemo::close $h
+            $h destroy
         }
     }
 
     # Flip every known device of $jid to compromised through the identity
-    # change path. set_bundle raises UNTRUSTED as it does so; that error is
+    # change path. SetBundle raises UNTRUSTED as it does so; that error is
     # the flip, not a failure.
     proc compromiseDevices {client jid} {
-        set H [omemoHandle $client]
         set bundle [foreignBundle $jid]
         foreach dev [knownDevices $client $jid] {
-            catch {tacky::omemo::set_bundle $H $jid $dev $bundle}
+            catch {$client omemo SetBundle $jid $dev $bundle}
         }
         return [lsort -unique [lmap dev [knownDevices $client $jid] {
-            tacky::omemo::trust $H $jid $dev
+            $client omemo trustOf $jid $dev
         }]]
     }
 

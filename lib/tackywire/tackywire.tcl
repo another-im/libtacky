@@ -285,7 +285,6 @@ snit::type ::tacky::wire::jsonify_type {
         bookmarks/default_nick  string
         bookmarks/get_notification string
         stickers/packs          {list sticker_pack}
-        autotrust/enabled       bool
         stories/list            {list story}
         otr/state               {dict {}}
         otr/resources           list
@@ -419,6 +418,7 @@ snit::type ::tacky::wire::jsonify_type {
         omemo/reset_sessions    int
         omemo/account_jid       string
         omemo/blind_trust       bool
+        omemo/auto_trust        bool
         omemo/is_enabled        bool
         omemo/set_blind_trust   bool
         omemo/set_enabled       bool
@@ -487,6 +487,7 @@ snit::type ::tacky::wire::jsonify_type {
         omemo/<FingerprintChanged> {dict {device int}}
         omemo/<DecryptFailed>      {dict {device int}}
         omemo/<IdentityReady>      {dict {device int}}
+        omemo/<TrustSynced>        {dict {device_ids {list int}}}
 
         audio/<Volume>          {dict {volume double}}
         calls/<Incoming>        {dict {video bool}}
@@ -498,7 +499,6 @@ snit::type ::tacky::wire::jsonify_type {
         calls/<MediaData>       {dict {b64 string}}
         calls/<PeerState>       {dict {held bool audio_muted bool video_muted bool}}
         calls/<ScreenShare>     {dict {enabled bool}}
-        autotrust/<TrustSynced> {dict {device_ids {list int}}}
         payment/<InvoiceRequired> {dict {expires int options {list payment_option} retry_after int}}
         payment/<PaymentPending> {dict {retry_after int}}
         payment/<Receipt>       {dict {settled int}}

@@ -1,7 +1,7 @@
 # OMEMO in group chats (XEP-0384 §5.7) under a real taco_client.
 #
-# Juliet is the client; the room's other members are bare tackyomemo
-# accounts -- the library another client would use -- one per device, which
+# Juliet is the client; the room's other members are omemo_test_peers --
+# another client's devices on the same ratchet -- one per device, which
 # publish their keys to `omemo_fake_server` and read what Juliet sends. The
 # room is played by hand: its disco#info, its presences, its affiliation
 # lists (answerAdmin) and its archive, each fed at the connection so the
@@ -29,16 +29,15 @@ namespace eval ::t {
     variable refuse 0
     variable answered
     array set answered {}
-    # jid,dev -> library handle of that device
+    # jid,dev -> omemo_test_peer of that device
     variable H
     array set H {}
     variable Owner
     array set Owner {}
 }
 
-# The profile a room of members on both stacks is written in: :2, or 0.3
-# while :2 is off (omemo.tcl V2_ENABLED). The tests about rooms rather than
-# about a profile run under it.
+# The profile a room is written in (omemo.tcl PROFILES). The tests about
+# rooms rather than about a profile run under it.
 set ::t::P [lindex $::taco::omemo::PROFILES 0]
 
 snit::type omemo_client_probe {
@@ -100,8 +99,7 @@ proc ::t::settle {} {
 # A device of $jid, as another client would have it.
 proc ::t::device {jid dev} {
     variable H
-    set h [tacky::omemo::new $jid $dev 10 [clock seconds]]
-    tacky::omemo::pending_clear $h
+    set h [omemo_peer $jid $dev]
     set H($jid,$dev) $h
     set ::t::Owner($h) $jid
     return $h
@@ -110,12 +108,12 @@ proc ::t::device {jid dev} {
 # $jid publishes $devs (each a device made by `device`) under profile $p.
 proc ::t::publish {jid p devs} {
     variable H
-    srv put $jid [tacky::omemo::devices_node $p] current \
+    srv put $jid [::taco::omemo::devicesNode $p] current \
         [::taco::omemo::deviceListToNode $p $devs]
     foreach dev $devs {
-        srv put $jid [tacky::omemo::bundles_node $p $dev] \
+        srv put $jid [::taco::omemo::bundlesNode $p $dev] \
             [expr {$p eq "v2" ? $dev : "current"}] \
-            [::taco::omemo::bundleToNode [tacky::omemo::bundle $H($jid,$dev) $p]]
+            [::taco::omemo::bundleToNode [$H($jid,$dev) bundle $p]]
     }
 }
 
@@ -124,11 +122,11 @@ proc ::t::learnJuliet {h p} {
     variable JBARE
     set dev [c omemo device_id]
     # Its own list names itself alone, so it encrypts to no other device.
-    tacky::omemo::set_device_list $h $::t::Owner($h) $p [list [tacky::omemo::device_id $h]]
-    tacky::omemo::set_device_list $h $JBARE $p [list $dev]
-    set bundle [srv item $JBARE [tacky::omemo::bundles_node $p $dev] \
+    $h set_device_list $::t::Owner($h) $p [list [$h device_id]]
+    $h set_device_list $JBARE $p [list $dev]
+    set bundle [srv item $JBARE [::taco::omemo::bundlesNode $p $dev] \
                     [expr {$p eq "v2" ? $dev : "current"}]]
-    tacky::omemo::set_bundle $h $JBARE $dev [::taco::omemo::bundleFromNode $bundle $p]
+    $h set_bundle $JBARE $dev [::taco::omemo::bundleFromNode $bundle $p]
 }
 
 proc ::t::presence {nick real affil {occ ""} {self 0} {type ""} {codes {}}} {
@@ -191,13 +189,12 @@ proc ::t::groupchat {h real nick occ text p {affixFrom ""} {outer {}}} {
     } else {
         set pt $text
     }
-    set r [tacky::omemo::encrypt $h $p [list $JBARE] [encoding convertto utf-8 $pt]]
+    set r [$h encrypt $p [list $JBARE] [encoding convertto utf-8 $pt]]
     if {[dict get $r status] ne "ok"} { error "cannot encrypt: $r" }
-    tacky::omemo::pending_clear $h
     set n [incr ::t::seq]
     return [j message -from $ROOM/$nick -to $JFULL -type groupchat -id g$n {
         j #as-is [::taco::omemo::encToNode [dict get $r enc]]
-        j encryption -ns urn:xmpp:eme:0 -namespace [tacky::omemo::profile_namespace $p] -name OMEMO
+        j encryption -ns urn:xmpp:eme:0 -namespace [::taco::omemo::ns $p] -name OMEMO
         j body -body "I sent you an OMEMO encrypted message but your client doesn't support OMEMO."
         j stanza-id -ns urn:xmpp:sid:0 -id rs$n -by $ROOM
         if {$occ ne ""} { j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ }
@@ -238,7 +235,7 @@ proc ::t::keyed {stanza} {
 proc ::t::readAs {h stanza} {
     variable JBARE
     set enc [lindex [xsearch $stanza encrypted] 0]
-    set d [tacky::omemo::decrypt $h $JBARE [::taco::omemo::encFromNode $enc]]
+    set d [$h decrypt $JBARE [::taco::omemo::encFromNode $enc]]
     if {[dict get $d status] ne "ok"} { return [dict get $d status] }
     set text [encoding convertfrom utf-8 [dict get $d plaintext]]
     if {[dict get $enc ns] eq "urn:xmpp:omemo:2"} {
@@ -270,7 +267,7 @@ set ::t::common [tacky_env \
         set ::t::refuse 0
         array unset ::t::answered *
     } -extra-cleanup {
-        foreach k [array names ::t::H] { catch {tacky::omemo::close $::t::H($k)} }
+        foreach k [array names ::t::H] { catch {$::t::H($k) destroy} }
         array unset ::t::H *
         array unset ::t::Owner *
         catch {probe destroy}
@@ -330,10 +327,10 @@ test omemo-muc-switched-off-and-on {a private room can be switched off, and back
 
 # -- Sending ------------------------------------------------------------------
 
-foreach ::p {legacy v2} {
+foreach ::p $::taco::omemo::PROFILES {
     test omemo-muc-sends-to-every-device-of-every-member-$::p \
         "a room message is encrypted to each device of each member, and ours ($::p)" \
-        -constraints [expr {$::p eq "v2" ? "omemoV2" : ""}] {*}$::t::common -body {
+        {*}$::t::common -body {
             ::t::privateRoom $::p
             set s [::t::say "to the lab"]
             set me [c omemo device_id]
@@ -353,33 +350,6 @@ foreach ::p {legacy v2} {
 }
 unset ::p
 
-# The user's ruling of 2026-10-01: a room with a member on OMEMO 0.3 alone
-# goes out in 0.3 as a whole, to devices proven to speak OMEMO 2 as well --
-# the room is 0.3 for everyone, as every dual-stack client writes it. Until
-# then it failed closed, naming romeo `downgrade`.
-test omemo-muc-mixed-room-goes-out-legacy-to-everyone {a member on OMEMO 0.3 alone makes the room 0.3, sent to every member's devices, those proven to speak OMEMO 2 included} \
-    -constraints omemoV2 {*}$::t::common -body {
-        ::t::up
-        ::t::device $::t::ROMEO 11; ::t::device $::t::MERC 21
-        ::t::publish $::t::ROMEO v2 {11}
-        ::t::publish $::t::ROMEO legacy {11}
-        ::t::publish $::t::MERC legacy {21}
-        set ::t::MEMBERS [list $::t::ROMEO member $::t::MERC member]
-        ::t::join $::t::PRIVATE {}
-        set proven [lsort -unique [lmap r [tacky::omemo::peer_devices [c omemo handle] $::t::ROMEO] {
-            expr {"v2" in [dict get $r proven]}
-        }]]
-        set s [::t::say "old and new"]
-        ::t::learnJuliet $::t::H($::t::ROMEO,11) legacy
-        ::t::learnJuliet $::t::H($::t::MERC,21) legacy
-        set me [c omemo device_id]
-        list $proven [lmap e [xsearch $s encrypted] {dict get $e ns}] \
-            [expr {[::t::keyed $s] eq [lsort -integer [list 11 21 $me]]}] \
-            [::t::readAs $::t::H($::t::ROMEO,11) $s] [::t::readAs $::t::H($::t::MERC,21) $s] \
-            [llength [xsearch $s encryption]] \
-            [dict get [c omemo room_status -jid $::t::ROOM] unreachable] \
-            [dict get [c omemo room_status -jid $::t::ROOM] profile]
-    } -result {1 eu.siacs.conversations.axolotl 1 {{old and new}} {{old and new}} 1 {} legacy}
 
 test omemo-muc-legacy-room-goes-out-legacy {a room whose members speak only OMEMO 0.3 is written in 0.3} \
     {*}$::t::common -body {
@@ -427,16 +397,6 @@ test omemo-muc-member-without-devices-fails-closed {a member with no OMEMO devic
         [list [list -jid $::t::ROOM -members [list [list jid $::t::MERC reason no_devices]]]] \
         [list [list jid $::t::MERC reason no_devices]]]
 
-test omemo-muc-no-common-profile-fails-closed {members on OMEMO 2 alone and on 0.3 alone share no profile: nothing is sent} \
-    -constraints omemoV2 {*}$::t::common -body {
-        ::t::up
-        ::t::device $::t::ROMEO 11; ::t::device $::t::MERC 21
-        ::t::publish $::t::ROMEO v2 {11}
-        ::t::publish $::t::MERC legacy {21}
-        set ::t::MEMBERS [list $::t::ROMEO member $::t::MERC member]
-        ::t::join $::t::PRIVATE {}
-        list [::t::say "hm"] [dict get [c omemo room_status -jid $::t::ROOM] unreachable]
-    } -result [list {} [list [list jid $::t::MERC reason no_common_profile]]]
 
 test omemo-muc-untrusted-member-fails-closed {a member whose every device is untrusted is not reached, and the send fails} \
     {*}$::t::common -body {
@@ -509,10 +469,10 @@ test omemo-muc-new-member-from-presence {an occupant the room makes a member is 
 
 # -- Receiving ----------------------------------------------------------------
 
-foreach ::p {legacy v2} {
+foreach ::p $::taco::omemo::PROFILES {
     test omemo-muc-receives-from-an-occupant-$::p \
         "a member's room message is decrypted as the real JID its presence gave ($::p)" \
-        -constraints [expr {$::p eq "v2" ? "omemoV2" : ""}] {*}$::t::common -body {
+        {*}$::t::common -body {
             ::t::privateRoom $::p
             ::t::learnJuliet $::t::H($::t::ROMEO,11) $::p
             c conn feed [::t::groupchat $::t::H($::t::ROMEO,11) $::t::ROMEO romeo occ-romeo \
@@ -520,7 +480,7 @@ foreach ::p {legacy v2} {
             ::t::settle
             set row [lindex [::t::rows] end]
             list [dict get $row body] [dict get $row encryption] \
-                [expr {[dict get $row sender_fp] eq [tacky::omemo::fingerprint $::t::H($::t::ROMEO,11)]}]
+                [expr {[dict get $row sender_fp] eq [$::t::H($::t::ROMEO,11) fingerprint]}]
         } -result {{hello lab} omemo 1}
 }
 unset ::p
@@ -547,47 +507,10 @@ test omemo-muc-occupant-id-mismatch-is-not-decrypted {a message under a nick who
             [dict get [lindex [::t::events <DecryptFailed>] end] -reason]
     } -result {{[OMEMO] Could not decrypt message: the room did not say who sent it} unknown_sender}
 
-test omemo-muc-spoofed-sender-is-read-as-the-occupant {an occupant claiming another's JID, beside the ciphertext and in the envelope, is read as itself and refused} \
-    -constraints omemoV2 {*}$::t::common -body {
-        ::t::privateRoom v2
-        set h [::t::device $::t::MAL 31]
-        c conn feed [::t::presence mallory $::t::MAL/x member occ-mal]
-        ::t::settle
-        ::t::learnJuliet $h v2
-        c conn feed [::t::groupchat $h $::t::MAL mallory occ-mal "I am romeo" v2 $::t::ROMEO \
-            [list [j x -ns http://jabber.org/protocol/muc#user { j item -jid $::t::ROMEO/garden }]]]
-        ::t::settle
-        set ev [lindex [::t::events <DecryptFailed>] end]
-        list [dict get [lindex [::t::rows] end] body] [dict get $ev -reason] [dict get $ev -jid] \
-            [lsearch -all -inline [::t::bodies] "I am romeo"]
-    } -result [list {[OMEMO] Refused: the message names another sender or recipient} sce $::t::MAL {}]
-
-test omemo-muc-envelope-for-another-conversation-is-refused {an OMEMO 2 envelope whose <to/> is not the room is refused} \
-    -constraints omemoV2 {*}$::t::common -body {
-        ::t::privateRoom v2
-        set h $::t::H($::t::ROMEO,11)
-        ::t::learnJuliet $h v2
-        set pt [::tacky::xml::write [j envelope -ns urn:xmpp:sce:1 {
-            j content { j body -ns jabber:client -body "for juliet alone" }
-            j rpad -body abc
-            j to -jid $::t::JBARE
-            j from -jid $::t::ROMEO
-        }]]
-        set r [tacky::omemo::encrypt $h v2 [list $::t::JBARE] [encoding convertto utf-8 $pt]]
-        tacky::omemo::pending_clear $h
-        c conn feed [j message -from $::t::ROOM/romeo -to $::t::JFULL -type groupchat -id replay {
-            j #as-is [::taco::omemo::encToNode [dict get $r enc]]
-            j body -body fallback
-            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-romeo
-        }]
-        ::t::settle
-        dict get [lindex [::t::events <DecryptFailed>] end] -reason
-    } -result sce
-
-foreach ::p {legacy v2} {
+foreach ::p $::taco::omemo::PROFILES {
     test omemo-muc-own-reflection-confirms-the-row-$::p \
         "our own message coming back from the room confirms its row and keeps its text ($::p)" \
-        -constraints [expr {$::p eq "v2" ? "omemoV2" : ""}] {*}$::t::common -body {
+        {*}$::t::common -body {
             ::t::privateRoom $::p
             set s [::t::say "echo me"]
             dict set s attrs from $::t::ROOM/juliet
@@ -649,10 +572,10 @@ proc ::t::mamPage {msgs} {
     settle
 }
 
-foreach ::p {legacy v2} {
+foreach ::p $::taco::omemo::PROFILES {
     test omemo-muc-archive-is-read-by-occupant-id-$::p \
         "the room's archive is decrypted by the occupant-id the room vouched for, never the nick ($::p)" \
-        -constraints [expr {$::p eq "v2" ? "omemoV2" : ""}] {*}$::t::common -body {
+        {*}$::t::common -body {
             ::t::privateRoom $::p
             ::t::learnJuliet $::t::H($::t::ROMEO,11) $::p
             # romeo left; mallory has his nick now. The archive's ids say who wrote what.
@@ -668,19 +591,7 @@ foreach ::p {legacy v2} {
 }
 unset ::p
 
-# -- Downgrade in a room ------------------------------------------------------
-
-test omemo-muc-legacy-from-a-v2-device-is-refused {in a room whose members all speak OMEMO 2, a 0.3 message from a device proven to speak it is refused} \
-    -constraints omemoV2 {*}$::t::common -body {
-        ::t::privateRoom v2
-        # Juliet fetched romeo's :2 bundle at the join: device 11 is proven.
-        ::t::publish $::t::ROMEO legacy {11 12}
-        ::t::learnJuliet $::t::H($::t::ROMEO,11) legacy
-        c conn feed [::t::groupchat $::t::H($::t::ROMEO,11) $::t::ROMEO romeo occ-romeo "weaker" legacy]
-        ::t::settle
-        list [dict get [lindex [::t::rows] end] body] \
-            [dict get [lindex [::t::events <DecryptFailed>] end] -reason]
-    } -result {{[OMEMO] Refused: sent with OMEMO 0.3 by a device that speaks OMEMO 2} downgrade}
+# -- OMEMO 2 devices in a room ------------------------------------------------
 
 test omemo-muc-legacy-from-a-v2-device-in-a-mixed-room {where a member speaks only 0.3, the room is written in 0.3 by everyone and a v2 device's 0.3 message is read} \
     {*}$::t::common -body {
@@ -691,46 +602,26 @@ test omemo-muc-legacy-from-a-v2-device-in-a-mixed-room {where a member speaks on
         list [dict get [lindex [::t::rows] end] body] [::t::events <DecryptFailed>]
     } -result {{for everyone} {}}
 
-# A member proven to speak OMEMO 2 whose :2 keys go missing, in a room where
-# every other member speaks OMEMO 2 as well: nothing makes the room 0.3 but
-# the missing keys, so it fails closed, for mercutio too, whom 0.3 would
-# reach but who is proven to speak OMEMO 2 (he is on both stacks here;
-# with a member on 0.3 alone the room would go out 0.3 to romeo's devices
-# too, omemo-muc-withheld-v2-keys-in-a-mixed-room-go-out-legacy).
+# Romeo's :2 list emptied by his server, his 0.3 one naming both his
+# devices: what a server withholding his :2 keys would serve.
 proc ::t::withholdRomeoV2 {} {
     ::t::publish $::t::ROMEO legacy {11 12}
     c conn feed [j message -from $::t::ROMEO -to $::t::JFULL -type headline {
         j event -ns http://jabber.org/protocol/pubsub#event {
-            j items -node [tacky::omemo::devices_node v2] {
+            j items -node [::taco::omemo::devicesNode v2] {
                 j item -id current { j #as-is [::taco::omemo::deviceListToNode v2 {}] }
             }
         }
     }]
     c conn feed [j message -from $::t::ROMEO -to $::t::JFULL -type headline {
         j event -ns http://jabber.org/protocol/pubsub#event {
-            j items -node [tacky::omemo::devices_node legacy] {
+            j items -node [::taco::omemo::devicesNode legacy] {
                 j item -id current { j #as-is [::taco::omemo::deviceListToNode legacy {11 12}] }
             }
         }
     }]
     ::t::settle
 }
-
-test omemo-muc-withheld-v2-keys-fail-closed {a member proven to speak OMEMO 2 whose :2 keys are withheld gets no 0.3 in their place: the send fails} \
-    -constraints omemoV2 {*}$::t::common -body {
-        ::t::up
-        ::t::device $::t::ROMEO 11; ::t::device $::t::ROMEO 12; ::t::device $::t::MERC 21
-        ::t::publish $::t::ROMEO v2 {11 12}
-        ::t::publish $::t::MERC v2 {21}
-        ::t::publish $::t::MERC legacy {21}
-        set ::t::MEMBERS [list $::t::JBARE owner $::t::ROMEO member $::t::MERC admin]
-        ::t::join $::t::PRIVATE [list [list romeo $::t::ROMEO/garden member occ-romeo]]
-        # romeo's devices are proven :2 (their bundles verified at the join);
-        # the server then withholds his :2 list and serves a 0.3 one.
-        ::t::withholdRomeoV2
-        list [::t::say "downgrade me"] [dict get [c omemo room_status -jid $::t::ROOM] unreachable] \
-            [lsort -unique [lmap r [c omemo trust_list -jid $::t::ROMEO] {dict get $r downgrade}]]
-    } -result [list {} [list [list jid $::t::MERC reason downgrade] [list jid $::t::ROMEO reason downgrade]] 1]
 
 # -- Before the join ----------------------------------------------------------
 
@@ -786,9 +677,8 @@ proc ::t::pm {h real nick text p} {
     } else {
         set pt $text
     }
-    set r [tacky::omemo::encrypt $h $p [list $JBARE] [encoding convertto utf-8 $pt]]
+    set r [$h encrypt $p [list $JBARE] [encoding convertto utf-8 $pt]]
     if {[dict get $r status] ne "ok"} { error "cannot encrypt: $r" }
-    tacky::omemo::pending_clear $h
     # The fallback body every OMEMO message carries (XEP-0384 §4.7, what
     # Conversations and Gajim send and what BuildMessageStanza writes).
     return [j message -from $ROOM/$nick -to $JFULL -type chat -id pm[incr ::t::seq] {
@@ -799,10 +689,10 @@ proc ::t::pm {h real nick text p} {
     }]
 }
 
-foreach ::p {legacy v2} {
+foreach ::p $::taco::omemo::PROFILES {
     test omemo-muc-private-message-is-read-as-the-occupant-$::p \
         "a room's private message is decrypted as the occupant's real JID and filed under room/nick, and nothing is pinned or answered under the room's JID ($::p)" \
-        -constraints [expr {$::p eq "v2" ? "omemoV2" : ""}] {*}$::t::common -body {
+        {*}$::t::common -body {
             ::t::privateRoom $::p
             ::t::learnJuliet $::t::H($::t::ROMEO,11) $::p
             c conn clear
@@ -811,7 +701,7 @@ foreach ::p {legacy v2} {
             list [lmap r [c message messagestore rows $::t::ROOM/romeo] {
                     list [dict get $r body] [dict get $r encryption]
                 }] \
-                [tacky::omemo::peer_devices [c omemo handle] $::t::ROOM] \
+                [c omemo Devices $::t::ROOM] \
                 [lsort -unique [lmap s [c conn get_written] {
                     if {[xsearch $s -get @to] ne $::t::ROOM} continue
                     dict get $s tag
@@ -852,28 +742,26 @@ test omemo-muc-private-message-from-an-unnamed-occupant {a private message from 
         set ev [lindex [::t::events <DecryptFailed>] end]
         list [lmap r [c message messagestore rows $::t::ROOM/ghost] {dict get $r body}] \
             [dict get $ev -reason] [dict get $ev -room] \
-            [tacky::omemo::peer_devices [c omemo handle] $::t::ROOM] \
-            [tacky::omemo::peer_devices [c omemo handle] $::t::MAL]
+            [c omemo Devices $::t::ROOM] \
+            [c omemo Devices $::t::MAL]
     } -result {{{[OMEMO] Could not decrypt message: the room did not say who sent it}} unknown_sender lab@chat.capulet.lit {} {}}
 
-# -- OMEMO 2 switched off (omemo.tcl V2_ENABLED) ----------------------------------
+# -- OMEMO 0.3 alone ----------------------------------------------------------------
 #
-# Every room is 0.3, and the downgrade rule is lifted: a member's device we
-# once saw speak :2 (the proof the library keeps with its trust row) is
-# written and read in 0.3 like any other, and a :2 message in the room is
-# not read.
+# Every room is 0.3: a member's device once proven to speak :2 (a proof kept
+# with its row, from an earlier version) is written and read in 0.3 like any
+# other, and a :2 message in the room is not read.
 
 # Device $dev of $jid proven to speak :2 in Juliet's stored rows, as an
 # earlier version of this client would have left it.
 proc ::t::provenV2 {jid dev} {
     variable H
-    tacky::omemo::set_bundle [c omemo handle] $jid $dev [tacky::omemo::bundle $H($jid,$dev) v2]
-    c omemo Commit
-    if {"v2" ni [c omemo Proven $jid $dev]} { error "$jid/$dev is not proven :2" }
+    c omemo SetBundle $jid $dev [$H($jid,$dev) bundle legacy]
+    c omemo PutRow $jid $dev [dict replace [c omemo Row $jid $dev] proven {v2 legacy}]
 }
 
 test omemo-muc-legacy-only-proven-v2-member-is-sent-0.3 {with :2 off a member's device proven to speak :2 in the stored rows is sent the room's 0.3 message} \
-    -constraints omemoLegacyOnly {*}$::t::common -body {
+    {*}$::t::common -body {
         ::t::privateRoom legacy
         ::t::provenV2 $::t::ROMEO 11
         set s [::t::say "still in the room"]
@@ -886,7 +774,7 @@ test omemo-muc-legacy-only-proven-v2-member-is-sent-0.3 {with :2 off a member's 
     } -result {eu.siacs.conversations.axolotl 1 {{still in the room}} 1 {}}
 
 test omemo-muc-legacy-only-proven-v2-member-is-read {with :2 off a 0.3 room message from a device proven to speak :2 in the stored rows is read} \
-    -constraints omemoLegacyOnly {*}$::t::common -body {
+    {*}$::t::common -body {
         ::t::privateRoom legacy
         ::t::provenV2 $::t::ROMEO 11
         ::t::learnJuliet $::t::H($::t::ROMEO,11) legacy
@@ -896,14 +784,13 @@ test omemo-muc-legacy-only-proven-v2-member-is-read {with :2 off a 0.3 room mess
     } -result {{as ever} {}}
 
 test omemo-muc-legacy-only-v2-message-is-not-read {with :2 off a member's :2 room message, keyed for this device, is a placeholder and a <DecryptFailed> not_for_us} \
-    -constraints omemoLegacyOnly {*}$::t::common -body {
+    {*}$::t::common -body {
         ::t::privateRoom legacy
         set h $::t::H($::t::ROMEO,11)
         # Romeo's device still has Juliet's :2 keys from before the switch.
         set dev [c omemo device_id]
-        tacky::omemo::set_device_list $h $::t::ROMEO v2 {11}
-        tacky::omemo::set_device_list $h $::t::JBARE v2 [list $dev]
-        tacky::omemo::set_bundle $h $::t::JBARE $dev [tacky::omemo::bundle [c omemo handle] v2]
+        $h set_device_list $::t::ROMEO v2 {11}
+        $h set_device_list $::t::JBARE v2 [list $dev]
         c conn feed [::t::groupchat $h $::t::ROMEO romeo occ-romeo "newer" v2]
         ::t::settle
         list [dict get [lindex [::t::rows] end] body] \

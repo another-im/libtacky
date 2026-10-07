@@ -2157,49 +2157,6 @@
         }
       }
     },
-    "autotrust": {
-      "doc": "`autotrust`: XEP-0450 Automatic Trust Management over XEP-0434 Trust Messages: when the user authenticates an OMEMO device by hand, the trust decision is sent (OMEMO-encrypted, urn:xmpp:tm:1 with urn:xmpp:atm:1) to the user's other devices and to the device's owner, and trust messages from authenticated senders are applied to omemo's trust store. Reserved in the API at 0.9.9-alpha6, not implemented: every method answers \"not implemented: autotrust <method> (XEP-0450; reserved in the API at 0.9.9-alpha6)\", nothing is sent, no disco feature is advertised and omemo's manual trust is unchanged.",
-      "scope": "account",
-      "tcl": ["lib/taco/modules/autotrust.tcl"],
-      "methods": {
-        "enabled": {
-          "kind": "request",
-          "doc": "Whether automatic trust management is on for the account.",
-          "since": "1.0.0-beta2",
-          "hosts": ["desktop", "swift", "web"],
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
-          },
-          "reply": "bool",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: autotrust enabled (XEP-0450; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
-        },
-        "set_enabled": {
-          "kind": "request",
-          "doc": "Turn automatic trust management on or off for the account (kept in its store).",
-          "since": "1.0.0-beta2",
-          "hosts": ["desktop", "swift", "web"],
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "enabled": {"type": "bool", "required": true, "doc": "On (1) or off (0)."}
-          },
-          "reply": "string",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: autotrust set_enabled (XEP-0450; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
-        }
-      },
-      "events": {
-        "TrustSynced": {
-          "doc": "Trust messages from an authenticated sender changed the trust of devices of one JID; omemo trust has the new state.",
-          "since": "1.0.0-beta2",
-          "dead": true,
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "device_ids": {"type": "list<int>", "required": true, "doc": "The OMEMO device ids whose trust changed."},
-            "jid": {"type": "jid", "required": true, "doc": "Whose devices they are."}
-          },
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
-        }
-      }
-    },
     "avatar": {
       "doc": "XEP-0084 avatars: our own (publish, disable) and the cache of everyone else's.",
       "scope": "account",
@@ -6858,6 +6815,17 @@
           },
           "reply": "string"
         },
+        "auto_trust": {
+          "kind": "request",
+          "doc": "Whether automatic trust management is on for the account: XEP-0450 Automatic Trust Management over XEP-0434 Trust Messages, where a device the user authenticates by hand has the decision sent (OMEMO-encrypted, urn:xmpp:tm:1 with urn:xmpp:atm:1) to the user's other devices and to the device's owner, and trust messages from authenticated senders are applied to the trust store.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "bool",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: omemo auto_trust (XEP-0450; reserved in the API at 0.9.9-alpha6)\" and sends nothing; no disco feature is advertised and manual trust is unchanged. Until 2026-10-07 the module `autotrust`'s `enabled`."
+        },
         "blind_trust": {
           "kind": "request",
           "doc": "Whether Blind Trust Before Verification is on.",
@@ -7011,6 +6979,18 @@
             "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."}
           },
           "reply": "OmemoRoomStatus"
+        },
+        "set_auto_trust": {
+          "kind": "request",
+          "doc": "Turn automatic trust management (see auto_trust) on or off for the account (kept in its store).",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "enabled": {"type": "bool", "required": true, "doc": "On (1) or off (0)."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: omemo set_auto_trust (XEP-0450; reserved in the API at 0.9.9-alpha6)\" and sends nothing. Until 2026-10-07 the module `autotrust`'s `set_enabled`."
         },
         "set_blind_trust": {
           "kind": "request",
@@ -7202,6 +7182,17 @@
             "jid": {"type": "jid"},
             "trustList": {"type": "list<OmemoTrust>"}
           }
+        },
+        "TrustSynced": {
+          "doc": "Trust messages from an authenticated sender changed the trust of devices of one JID (automatic trust management, see auto_trust); trust_list has the new state.",
+          "since": "1.0.0-beta2",
+          "dead": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "device_ids": {"type": "list<int>", "required": true, "doc": "The OMEMO device ids whose trust changed."},
+            "jid": {"type": "jid", "required": true, "doc": "Whose devices they are."}
+          },
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now. Until 2026-10-07 the module `autotrust`'s."
         }
       }
     },

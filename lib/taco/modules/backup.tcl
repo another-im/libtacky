@@ -179,7 +179,7 @@ namespace eval ::taco_backup {
     # travels in <module-state/>: the user's own decisions, never a cache and
     # never this device's keys. OMEMO is listed by key prefix.
     variable ModulesKept   {setting roster bookmarks}
-    variable OmemoKeysKept {peer/ trust/}
+    variable OmemoKeysKept {device/}
     # PEP nodes that are device state and stay out.
     variable PepNodesSkipped {eu.siacs.conversations.axolotl urn:xmpp:omemo}
 

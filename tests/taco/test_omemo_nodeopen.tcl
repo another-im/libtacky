@@ -2,7 +2,7 @@
 # refused publish-options the keys sit at the default access model, readable
 # only by presence subscribers, so the node's configuration is fetched and,
 # unless it is open already, submitted back with pubsub#access_model=open.
-# Also the `handle` accessor the other suites read the library through.
+# Also the `handle` accessor chatsync signs and checks with.
 #
 # The harness (omemo_harness.tcl) plays the client; this file answers the
 # configuration IQs itself, since the fake server always reports "open".
@@ -75,12 +75,12 @@ proc ::test::omnode::warnings {} {
 
 # -- handle ---------------------------------------------------------------------
 
-test omemo-handle-appears-at-ready {handle is empty before the identity exists and names the library's account after} \
+test omemo-handle-appears-at-ready {handle is empty before the identity exists and is the module after, answering for this device} \
     {*}$common -body {
         set before [c omemo handle]
         ::test::omnode::up
         set h [c omemo handle]
-        list $before [expr {$h ne ""}] [expr {[tacky::omemo::device_id $h] == [c omemo device_id]}]
+        list $before [expr {$h ne ""}] [expr {[$h device_id] == [c omemo device_id]}]
     } -result {{} 1 1}
 
 # -- MakeNodeOpen -------------------------------------------------------------------

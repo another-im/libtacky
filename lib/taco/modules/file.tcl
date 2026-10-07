@@ -1,6 +1,6 @@
 package require sha1
 # XEP-0300's other hash functions (tclcrypto::digest); a build without the
-# extension computes sha-256 alone, through tackyomemo.
+# extension computes sha-256 alone, through ::tacky::omemo::sha256.
 catch {package require tclcrypto}
 
 # File transfers (XEP-0363 upload + download). Every transfer has an id and
@@ -2421,7 +2421,7 @@ proc esfs_url {encNode} {
 }
 
 # XEP-0300 sha-256 of a file, base64 as the <hash/> element carries it. The
-# digest is the OMEMO library's (tacky::omemo::sha256); a build without the
+# digest is ::tacky::omemo::sha256 (omemo.tcl, over tclcrypto); a build without the
 # extension has none, and the caller treats that as "no hash", which
 # XEP-0447 allows.
 proc sha256_file_b64 {path} {

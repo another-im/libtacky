@@ -88,8 +88,6 @@ proc isArgs {module method} {
         adhoc/execute               { return [list acc $A jid sip.example.com node register] }
         adhoc/list                  { return [list acc $A jid sip.example.com] }
         author/get                  { return [list acc $A chat $P] }
-        autotrust/enabled           { return [list acc $A] }
-        autotrust/set_enabled       { return [list acc $A enabled 1] }
         avatar/data                 { return [list acc $A hash 0123456789abcdef] }
         avatar/disable              { return [list acc $A] }
         avatar/publish              { return [list acc $A type image/png \
@@ -163,6 +161,7 @@ proc isArgs {module method} {
         nick/get                    { return [list acc $A jid $P] }
         nick/publish                { return [list acc $A nick Alice] }
         nick/set                    { return [list acc $A nick Alice] }
+        omemo/auto_trust            { return [list acc $A] }
         omemo/blind_trust           { return [list acc $A] }
         omemo/device_id             { return [list acc $A] }
         omemo/device_label          { return [list acc $A jid $A device 1] }
@@ -170,6 +169,7 @@ proc isArgs {module method} {
         omemo/mode                  { return [list acc $A jid $P] }
         omemo/own_fingerprint       { return [list acc $A] }
         omemo/reset_sessions        { return [list acc $A jid $P] }
+        omemo/set_auto_trust        { return [list acc $A enabled 1] }
         omemo/set_mode              { return [list acc $A jid $P mode auto] }
         omemo/trust_list            { return [list acc $A jid $P] }
         otr/end                     { return [list acc $A jid $P/phone] }
@@ -324,7 +324,7 @@ proc isScalarReplies {} {
         storage/request_encrypt storage/set_autolock storage/set_device_key
         storage/set_pin storage/status storage/unlock storage/destroy
         vcard/clear_name
-        autotrust/set_enabled blocking/report bookmarks/pin calls/set_screen_share
+        omemo/set_auto_trust blocking/report bookmarks/pin calls/set_screen_share
         clients/revoke ephemeral/set_timer message/send_contact
         message/send_location muc/create_invite_link muc/join_by_link
         muc/revoke_invite_link mucsub/subscribe mucsub/subscribe_user

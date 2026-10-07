@@ -7,7 +7,7 @@
 # plaintext stranger's is. A contact's is read and answered; a stranger
 # admitted later is read from then on; our own devices' copies and a room's
 # private messages are not a stranger's. test_omemo_client.tcl's stand-ins
-# (romeo as a bare tackyomemo account, omemo_fake_server) play the other
+# (romeo as an omemo_test_peer, omemo_fake_server) play the other
 # side. Beside test_message_strangers.tcl, which holds the plaintext side.
 
 package require tcltest
@@ -24,8 +24,8 @@ namespace eval ::os {
     variable seq    0
 }
 
-# The profile romeo writes in: :2, or 0.3 while :2 is off (omemo.tcl
-# V2_ENABLED); the rule is the same under either.
+# The profile romeo writes in (omemo.tcl PROFILES); the rule is the same
+# under either.
 set ::os::P [lindex $::taco::omemo::PROFILES 0]
 
 # `omemo_fake_server answer` asks a client for what it wrote and feeds it
@@ -41,11 +41,10 @@ set ::os::common [tacky_env -mock conn -account $::os::JBARE -capture-emit 1 \
     -extra-setup {
         omemo_fake_server create srv
         omemo_strangers_probe create probe -client $::_client
-        set ::R [tacky::omemo::new $::os::ROMEO $::os::RDEV 10 [clock seconds]]
-        tacky::omemo::pending_clear $::R
+        set ::R [omemo_peer $::os::ROMEO $::os::RDEV]
         tacky setting set -key messages_from_strangers -value 0
     } -extra-cleanup {
-        catch {tacky::omemo::close $::R}
+        catch {$::R destroy}
         unset -nocomplain ::R
         catch {probe destroy}
         catch {srv destroy}
@@ -77,22 +76,22 @@ proc ::os::settle {} {
 # published.
 proc ::os::romeoOffers {} {
     variable ROMEO; variable RDEV; variable P
-    srv put $ROMEO [tacky::omemo::devices_node $P] current \
+    srv put $ROMEO [::taco::omemo::devicesNode $P] current \
         [::taco::omemo::deviceListToNode $P [list $RDEV]]
-    srv put $ROMEO [tacky::omemo::bundles_node $P $RDEV] \
+    srv put $ROMEO [::taco::omemo::bundlesNode $P $RDEV] \
         [expr {$P eq "v2" ? $RDEV : "current"}] \
-        [::taco::omemo::bundleToNode [tacky::omemo::bundle $::R $P]]
+        [::taco::omemo::bundleToNode [$::R bundle $P]]
 }
 
 proc ::os::romeoLearnsJuliet {} {
     variable JBARE; variable ROMEO; variable RDEV; variable P
     set dev [$::_client omemo device_id]
-    tacky::omemo::set_device_list $::R $JBARE $P [list $dev]
-    tacky::omemo::set_device_list $::R $ROMEO $P [list $RDEV]
-    set bundle [srv item $JBARE [tacky::omemo::bundles_node $P $dev] \
+    $::R set_device_list $JBARE $P [list $dev]
+    $::R set_device_list $ROMEO $P [list $RDEV]
+    set bundle [srv item $JBARE [::taco::omemo::bundlesNode $P $dev] \
                     [expr {$P eq "v2" ? $dev : "current"}]]
     if {$bundle eq ""} { error "juliet published no $P bundle" }
-    tacky::omemo::set_bundle $::R $JBARE $dev [::taco::omemo::bundleFromNode $bundle $P]
+    $::R set_bundle $JBARE $dev [::taco::omemo::bundleFromNode $bundle $P]
 }
 
 # The <encrypted/> romeo's device writes for juliet, carrying $text.
@@ -110,9 +109,8 @@ proc ::os::romeoSeals {text {to ""}} {
     } else {
         set pt $text
     }
-    set r [tacky::omemo::encrypt $::R $P [list $JBARE] [encoding convertto utf-8 $pt]]
+    set r [$::R encrypt $P [list $JBARE] [encoding convertto utf-8 $pt]]
     if {[dict get $r status] ne "ok"} { error "romeo cannot encrypt: $r" }
-    tacky::omemo::pending_clear $::R
     return [::taco::omemo::encToNode [dict get $r enc]]
 }
 
@@ -123,7 +121,7 @@ proc ::os::romeoSends {text} {
     set enc [romeoSeals $text]
     return [j message -from $ROMEO/garden -to $JFULL -type chat -id m[incr ::os::seq] {
         j #as-is $enc
-        j encryption -ns urn:xmpp:eme:0 -namespace [tacky::omemo::profile_namespace $P] -name OMEMO
+        j encryption -ns urn:xmpp:eme:0 -namespace [::taco::omemo::ns $P] -name OMEMO
         j body -body $::taco::omemo::FALLBACK_BODY
         j stanza-id -ns urn:xmpp:sid:0 -id sid-$::os::seq -by $JBARE
     }]
@@ -238,8 +236,8 @@ test omemo-strangers-an-undecryptable-message-from-a-stranger-is-not-healed \
         ::os::romeoOffers
         ::os::romeoLearnsJuliet
         # Keyed for a device of juliet's that is not this one.
-        tacky::omemo::set_device_list $::R $::os::JBARE $::os::P [list 31337]
-        tacky::omemo::set_bundle $::R $::os::JBARE 31337 [tacky::omemo::bundle $::R $::os::P]
+        $::R set_device_list $::os::JBARE $::os::P [list 31337]
+        $::R set_bundle $::os::JBARE 31337 [$::R bundle $::os::P]
         $::_client conn clear
         $::_client conn feed [::os::romeoSends "psst"]
         ::os::settle
@@ -285,13 +283,13 @@ test omemo-strangers-our-other-devices-copy-to-a-stranger-is-read \
         ::os::up
         ::os::romeoOffers
         set me [$::_client omemo device_id]
-        set J2 [tacky::omemo::new $::os::JBARE 777 10 [clock seconds]]
-        tacky::omemo::set_device_list $J2 $::os::JBARE $::os::P [list 777 $me]
-        tacky::omemo::set_device_list $J2 $::os::ROMEO $::os::P [list $::os::RDEV]
-        set bundle [srv item $::os::JBARE [tacky::omemo::bundles_node $::os::P $me] \
+        set J2 [omemo_peer $::os::JBARE 777]
+        $J2 set_device_list $::os::JBARE $::os::P [list 777 $me]
+        $J2 set_device_list $::os::ROMEO $::os::P [list $::os::RDEV]
+        set bundle [srv item $::os::JBARE [::taco::omemo::bundlesNode $::os::P $me] \
                         [expr {$::os::P eq "v2" ? $me : "current"}]]
-        tacky::omemo::set_bundle $J2 $::os::JBARE $me [::taco::omemo::bundleFromNode $bundle $::os::P]
-        tacky::omemo::set_bundle $J2 $::os::ROMEO $::os::RDEV [tacky::omemo::bundle $::R $::os::P]
+        $J2 set_bundle $::os::JBARE $me [::taco::omemo::bundleFromNode $bundle $::os::P]
+        $J2 set_bundle $::os::ROMEO $::os::RDEV [$::R bundle $::os::P]
         set text "sent from the phone"
         set pt $text
         if {$::os::P eq "v2"} {
@@ -303,8 +301,8 @@ test omemo-strangers-our-other-devices-copy-to-a-stranger-is-read \
                 j from -jid $::os::JBARE
             }]]
         }
-        set r [tacky::omemo::encrypt $J2 $::os::P [list $::os::ROMEO] [encoding convertto utf-8 $pt]]
-        tacky::omemo::close $J2
+        set r [$J2 encrypt $::os::P [list $::os::ROMEO] [encoding convertto utf-8 $pt]]
+        $J2 destroy
         set inner [j message -from $::os::JBARE/phone -to $::os::ROMEO -type chat -id phone1 {
             j #as-is [::taco::omemo::encToNode [dict get $r enc]]
             j body -body $::taco::omemo::FALLBACK_BODY

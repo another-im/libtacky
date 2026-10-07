@@ -1,6 +1,6 @@
 # Helpers for the sealed-drafts suites (chatsync.tcl): a client brought up
 # with an OMEMO identity against omemo_fake_server's PEP, and other devices
-# of the same account played with a bare tackyomemo handle and a drafts
+# of the same account played with an omemo_test_peer and a drafts
 # keypair of their own, sealing and opening with ::taco::drafts the way the
 # module does: in the form of v0.9.9-alpha3/alpha4 (fromOther, a
 # urn:libtacky:drafts:1 envelope) or as this release's XEP-0477 item
@@ -50,7 +50,7 @@ proc ::drafts_h::settle {acc} {
 
 proc ::drafts_h::cleanup {} {
     variable Others
-    dict for {dev o} $Others { catch {tacky::omemo::close [dict get $o h]} }
+    dict for {dev o} $Others { catch {[dict get $o h] destroy} }
     set Others {}
     catch {::drafts_probe_c destroy}
     catch {::drafts_srv destroy}
@@ -62,31 +62,30 @@ proc ::drafts_h::cleanup {} {
 proc ::drafts_h::other {acc dev} {
     variable Others
     if {[info commands ::drafts_srv] eq ""} { omemo_fake_server create ::drafts_srv }
-    set h [tacky::omemo::new $acc $dev 10 [clock seconds]]
-    tacky::omemo::pending_clear $h
+    set h [omemo_peer $acc $dev]
     lassign [tclcrypto::generate_keypair] priv pub
     set devices [list $dev]
-    set node [::drafts_srv item $acc [tacky::omemo::devices_node legacy] current]
+    set node [::drafts_srv item $acc [::taco::omemo::devicesNode legacy] current]
     if {$node ne ""} {
         set devices [concat [::taco::omemo::deviceListFromNode $node] $dev]
     }
-    ::drafts_srv put $acc [tacky::omemo::devices_node legacy] current \
+    ::drafts_srv put $acc [::taco::omemo::devicesNode legacy] current \
         [::taco::omemo::deviceListToNode legacy $devices]
-    ::drafts_srv put $acc [tacky::omemo::bundles_node legacy $dev] current \
-        [::taco::omemo::bundleToNode [tacky::omemo::bundle $h legacy]]
+    ::drafts_srv put $acc [::taco::omemo::bundlesNode legacy $dev] current \
+        [::taco::omemo::bundleToNode [$h bundle legacy]]
     set o [dict create h $h dev $dev priv $priv pub $pub]
     dict set Others $dev $o
     return $o
 }
 
-# The key item for device $o; $signer (an omemo handle) signs it, $o's own
-# identity by default, and $pub stands in for its key when given.
+# The key item for device $o; $signer (a peer) signs it, $o's own identity
+# by default, and $pub stands in for its key when given.
 proc ::drafts_h::keyItem {acc o {signer ""} {pub ""}} {
     variable NS_KEYS
     if {$signer eq ""} { set signer [dict get $o h] }
     if {$pub eq ""} { set pub [dict get $o pub] }
     set dev [dict get $o dev]
-    set sig [tacky::omemo::sign $signer [::taco::drafts::keyMessage $acc $dev $pub]]
+    set sig [$signer sign [::taco::drafts::keyMessage $acc $dev $pub]]
     return [j key -ns $NS_KEYS -device $dev {
         j pub -body [binary encode base64 $pub]
         j sig -body [binary encode base64 $sig]
@@ -184,7 +183,7 @@ proc ::drafts_h::draftXml {ts text} {
 proc ::drafts_h::pteFromOther {client o node itemId ts text {by ""}} {
     variable NS_SEALED1
     set me [self $client]
-    if {$by eq ""} { set by [tacky::omemo::jid [dict get $o h]] }
+    if {$by eq ""} { set by [[dict get $o h] account_jid] }
     ::taco::pte::wrap $by $NS_SEALED1 [::taco::drafts::seal [list $node $itemId] $ts $text \
         [list [list [dict get $me dev] [dict get $me pub]] [list [dict get $o dev] [dict get $o pub]]] \
         [dict get $o h] $NS_SEALED1]

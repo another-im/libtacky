@@ -67,13 +67,12 @@
 # message's header IV; the wire carries AES-128-GCM(key, iv, file) with the
 # 16-byte tag appended, so the wire size is the size plus sixteen and the
 # <size> stays the file's. The primitives are the omemo module's
-# `keyTransport` / `openKeyTransport` and tackyomemo's `media_encrypt_with`;
+# `keyTransport` / `openKeyTransport` and its `::tacky::omemo::media_encrypt_with`;
 # a build without them sends nothing direct in an OMEMO chat (the caller
 # falls back to HTTP, which has its own aesgcm) and answers a JET offer
 # with security-error.
 
 package require tackymedia
-package require tackyomemo
 
 snit::type taco_jinglefile {
     option -client -readonly yes
@@ -164,7 +163,7 @@ snit::type taco_jinglefile {
         return [expr {![catch {::tacky::media capability dataChannel} v] && $v}]
     }
 
-    # JET needs the omemo module's key-transport pair and tackyomemo's keyed
+    # JET needs the omemo module's key-transport pair and its keyed
     # cipher (stream O of JINGLE-FT.md); a build without either sends no
     # direct file in an OMEMO chat.
     method HaveJet {} {

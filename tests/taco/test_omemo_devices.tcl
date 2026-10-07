@@ -2,7 +2,7 @@
 # node is the list, whose events count, how many bundle fetches are out at
 # once, the device id a fresh identity may take, and our own devices that are
 # gone. The harness (omemo_harness.tcl) plays the client and the PEP service;
-# the peer and our other devices are bare tackyomemo accounts.
+# the peer and our other devices are omemo_test_peers.
 #
 # JIDs follow test_omemo.tcl: juliet@capulet.lit is the account under test,
 # romeo@montague.lit the peer.
@@ -23,8 +23,7 @@ namespace eval ::test::omdev {
 set common [list -setup {
     omemo_fake_server create srv
     omemo_test_client create c -jid $::test::omdev::JULIET
-    set ::R [tacky::omemo::new $::test::omdev::ROMEO $::test::omdev::RDEV 10 [clock seconds]]
-    tacky::omemo::pending_clear $::R
+    set ::R [omemo_peer $::test::omdev::ROMEO $::test::omdev::RDEV]
     set ::test::omdev::events {}
 } -cleanup {
     ::test::omdev::cleanup
@@ -34,7 +33,7 @@ set common [list -setup {
 # beyond the common set, and the module variables a test may have turned.
 proc ::test::omdev::cleanup {} {
     foreach v {::R ::J2} {
-        if {[info exists $v]} { catch {tacky::omemo::close [set $v]} }
+        if {[info exists $v]} { catch {[set $v] destroy} }
     }
     catch {c destroy}
     catch {srv destroy}
@@ -50,23 +49,23 @@ proc ::test::omdev::cleanup {} {
     ::test::omdev::realTime
 }
 
-# Have the library's device id draws come out as $ids, in order (a draw past
-# them is the library's own); realDraws puts the real proc back.
+# Have the device id draws come out as $ids, in order (a draw past them is
+# the module's own); realDraws puts the real proc back.
 proc ::test::omdev::draws {ids} {
     set ::test::omdev::drawIds $ids
-    if {[info commands ::taco::omemo::realNewAccount] eq ""} {
-        rename ::taco::omemo::newAccount ::taco::omemo::realNewAccount
+    if {[info commands ::taco::omemo::realDrawDeviceId] eq ""} {
+        rename ::taco::omemo::drawDeviceId ::taco::omemo::realDrawDeviceId
     }
-    proc ::taco::omemo::newAccount {jid} {
-        if {![llength $::test::omdev::drawIds]} { return [realNewAccount $jid] }
+    proc ::taco::omemo::drawDeviceId {} {
+        if {![llength $::test::omdev::drawIds]} { return [realDrawDeviceId] }
         set ::test::omdev::drawIds [lassign $::test::omdev::drawIds id]
-        tacky::omemo::new $jid $id 5 [clock seconds]
+        return $id
     }
 }
 proc ::test::omdev::realDraws {} {
-    if {[info commands ::taco::omemo::realNewAccount] eq ""} return
-    rename ::taco::omemo::newAccount {}
-    rename ::taco::omemo::realNewAccount ::taco::omemo::newAccount
+    if {[info commands ::taco::omemo::realDrawDeviceId] eq ""} return
+    rename ::taco::omemo::drawDeviceId {}
+    rename ::taco::omemo::realDrawDeviceId ::taco::omemo::drawDeviceId
 }
 
 # ---- helpers ------------------------------------------------------------------
@@ -194,7 +193,7 @@ proc ::test::omdev::listNode {p devices} {
 
 # What the server holds as $jid's list under $p (the item `current`).
 proc ::test::omdev::served {jid p} {
-    set node [srv item $jid [tacky::omemo::devices_node $p] current]
+    set node [srv item $jid [::taco::omemo::devicesNode $p] current]
     if {$node eq ""} { return {} }
     lsort -integer [::taco::omemo::deviceListFromNode $node]
 }
@@ -207,15 +206,15 @@ proc ::test::omdev::event {from inner} {
         j event -ns $NS_EVENT { j #as-is $inner }
     }
 }
-proc ::test::omdev::dnode {p} { tacky::omemo::devices_node $p }
+proc ::test::omdev::dnode {p} { ::taco::omemo::devicesNode $p }
 
 # Romeo's keys on the server under $p, his list being $devices.
 proc ::test::omdev::romeoOffers {p {devices ""}} {
     variable ROMEO; variable RDEV
     if {$devices eq ""} { set devices [list $RDEV] }
-    srv put $ROMEO [tacky::omemo::devices_node $p] current [listNode $p $devices]
-    srv put $ROMEO [tacky::omemo::bundles_node $p $RDEV] [expr {$p eq "v2" ? $RDEV : "current"}] \
-        [::taco::omemo::bundleToNode [tacky::omemo::bundle $::R $p]]
+    srv put $ROMEO [::taco::omemo::devicesNode $p] current [listNode $p $devices]
+    srv put $ROMEO [::taco::omemo::bundlesNode $p $RDEV] [expr {$p eq "v2" ? $RDEV : "current"}] \
+        [::taco::omemo::bundleToNode [$::R bundle $p]]
 }
 
 # ---- which item is the list -------------------------------------------------------
@@ -223,14 +222,14 @@ proc ::test::omdev::romeoOffers {p {devices ""}} {
 test omemo-devicelist-prefers-the-current-item {of two items on a device list node, the one with id current is the list, wherever it stands} \
     {*}$common -body {
         ::test::omdev::up
-        set node [tacky::omemo::devices_node legacy]
+        set node [::taco::omemo::devicesNode legacy]
         # An older item under another id, first on the node, then the list.
         srv put $::test::omdev::ROMEO $node 5c0ffee [::test::omdev::listNode legacy {111 222}]
         ::test::omdev::romeoOffers legacy
         catch {c omemo encrypt $::test::omdev::ROMEO x}
         ::test::omdev::settle
         list [c omemo device_list -jid $::test::omdev::ROMEO] \
-            [::test::omdev::fetchesOf $::test::omdev::ROMEO [tacky::omemo::bundles_node legacy 111]] \
+            [::test::omdev::fetchesOf $::test::omdev::ROMEO [::taco::omemo::bundlesNode legacy 111]] \
             [::test::omdev::errcode {c omemo encrypt $::test::omdev::ROMEO x}]
     } -result {4242 0 OK}
 
@@ -238,7 +237,7 @@ test omemo-devicelist-opaque-item-id-is-read {a list published under an item id 
     {*}$common -body {
         set p [lindex $::taco::omemo::PROFILES 0]
         ::test::omdev::up
-        srv put $::test::omdev::ROMEO [tacky::omemo::devices_node $p] 2026-10-01T10:00:00Z \
+        srv put $::test::omdev::ROMEO [::taco::omemo::devicesNode $p] 2026-10-01T10:00:00Z \
             [::test::omdev::listNode $p {4242 4243}]
         c omemo prepare_chat -jid $::test::omdev::ROMEO
         ::test::omdev::settle
@@ -260,7 +259,7 @@ test omemo-devicelist-retraction-is-not-an-empty-list {a retraction of our own l
         ::test::omdev::up
         set dev [c omemo device_id]
         foreach p {legacy v2} {
-            srv put $::test::omdev::JBARE [tacky::omemo::devices_node $p] current \
+            srv put $::test::omdev::JBARE [::taco::omemo::devicesNode $p] current \
                 [::test::omdev::listNode $p [list $dev 777]]
             c feed [::test::omdev::event $::test::omdev::JBARE [j items -node [::test::omdev::dnode $p] {
                 j retract -id old
@@ -285,7 +284,7 @@ test omemo-devicelist-payloadless-event-refetches {a +notify without its payload
         }]]
         set during [lsort -integer [c omemo device_list -jid $::test::omdev::ROMEO]]
         ::test::omdev::settle
-        list $during [::test::omdev::fetchesOf $::test::omdev::ROMEO [tacky::omemo::devices_node legacy]]
+        list $during [::test::omdev::fetchesOf $::test::omdev::ROMEO [::taco::omemo::devicesNode legacy]]
     } -result {{4242 4243} 1}
 
 
@@ -368,12 +367,12 @@ proc ::test::omdev::romeoMany {count} {
     for {set i 1} {$i <= $count} {incr i} {
         set d [expr {5000 + $i}]
         lappend devs $d
-        set acct [tacky::omemo::new $ROMEO $d 2 [clock seconds]]
-        srv put $ROMEO [tacky::omemo::bundles_node legacy $d] current \
-            [::taco::omemo::bundleToNode [tacky::omemo::bundle $acct legacy]]
-        tacky::omemo::close $acct
+        set acct [omemo_peer $ROMEO $d]
+        srv put $ROMEO [::taco::omemo::bundlesNode legacy $d] current \
+            [::taco::omemo::bundleToNode [$acct bundle legacy]]
+        $acct destroy
     }
-    srv put $ROMEO [tacky::omemo::devices_node legacy] current [listNode legacy $devs]
+    srv put $ROMEO [::taco::omemo::devicesNode legacy] current [listNode legacy $devs]
     return $devs
 }
 
@@ -473,7 +472,7 @@ test omemo-peer-bundle-published-after-its-list-still-gets-the-send {a peer devi
         ::test::omdev::settle
         list $first [::test::omdev::sendToRomeo] \
             [::test::omdev::fetchesOf $::test::omdev::ROMEO \
-                [tacky::omemo::bundles_node $p $::test::omdev::RDEV]]
+                [::taco::omemo::bundlesNode $p $::test::omdev::RDEV]]
     } -result {TACO_OMEMO_NOT_READY {to 4242} 2}
 
 test omemo-peer-bundle-not-there-is-asked-for-again-shortly {a peer device's bundle the server said is not there is fetched again a little later, unasked, and a send then goes out at once} \
@@ -485,7 +484,7 @@ test omemo-peer-bundle-not-there-is-asked-for-again-shortly {a peer device's bun
         ::test::omdev::pause 80
         ::test::omdev::settle
         list [::test::omdev::fetchesOf $::test::omdev::ROMEO \
-                [tacky::omemo::bundles_node $p $::test::omdev::RDEV]] \
+                [::taco::omemo::bundlesNode $p $::test::omdev::RDEV]] \
             [::test::omdev::sendToRomeo]
     } -result {2 {to 4242}}
 
@@ -498,30 +497,14 @@ test omemo-peer-bundle-still-missing-fails-the-send-after-one-more-try {a send w
         set second [::test::omdev::sendToRomeo]
         ::test::omdev::settle
         list $first $second [::test::omdev::fetchesOf $::test::omdev::ROMEO \
-            [tacky::omemo::bundles_node $p $::test::omdev::RDEV]]
+            [::taco::omemo::bundlesNode $p $::test::omdev::RDEV]]
     } -result {TACO_OMEMO_NOT_READY TACO_OMEMO_TERMINAL 2}
 
 # ---- a fresh device id --------------------------------------------------------------
 
-test omemo-new-device-id-on-our-list-is-drawn-again {a fresh identity whose device id one of our published lists already holds draws again, and publishes nothing under the taken id} \
-    -constraints omemoV2 {*}$common -body {
-        srv put $::test::omdev::JBARE [::test::omdev::dnode legacy] current [::test::omdev::listNode legacy {777}]
-        srv put $::test::omdev::JBARE [::test::omdev::dnode v2] current [::test::omdev::listNode v2 {888}]
-        ::test::omdev::draws {777 888 999}
-        ::test::omdev::up
-        set bundles [lmap pub [srv publishes] {
-            lassign $pub jid node
-            if {![string match *bundles* $node]} continue
-            set node
-        }]
-        list [c omemo device_id] [lsort $bundles] \
-            [::test::omdev::served $::test::omdev::JBARE legacy] \
-            [::test::omdev::served $::test::omdev::JBARE v2]
-    } -result [list 999 [lsort [list [tacky::omemo::bundles_node legacy 999] [tacky::omemo::bundles_node v2 999]]] \
-        {777 999} {888 999}]
 
 test omemo-new-device-id-on-the-legacy-list-is-drawn-again {with :2 off a fresh identity draws again over an id on our 0.3 list, publishes under 0.3 alone, and leaves our :2 list as it is} \
-    -constraints omemoLegacyOnly {*}$common -body {
+    {*}$common -body {
         srv put $::test::omdev::JBARE [::test::omdev::dnode legacy] current [::test::omdev::listNode legacy {777}]
         srv put $::test::omdev::JBARE [::test::omdev::dnode v2] current [::test::omdev::listNode v2 {888}]
         ::test::omdev::draws {777 999}
@@ -534,7 +517,7 @@ test omemo-new-device-id-on-the-legacy-list-is-drawn-again {with :2 off a fresh 
         list [c omemo device_id] $bundles \
             [::test::omdev::served $::test::omdev::JBARE legacy] \
             [::test::omdev::served $::test::omdev::JBARE v2]
-    } -result [list 999 [list [tacky::omemo::bundles_node legacy 999]] {777 999} 888]
+    } -result [list 999 [list [::taco::omemo::bundlesNode legacy 999]] {777 999} 888]
 
 test omemo-new-device-waits-for-both-lists {a fresh identity is made only once both of our lists have answered, and encrypt says NOT_READY until then} \
     {*}$common -body {
@@ -578,7 +561,7 @@ test omemo-new-device-publishes-its-bundle-before-its-list {a fresh identity's d
         }]
         set out {}
         foreach p $::taco::omemo::PROFILES {
-            set b [lsearch -exact $order [tacky::omemo::bundles_node $p $dev]]
+            set b [lsearch -exact $order [::taco::omemo::bundlesNode $p $dev]]
             set l [lsearch -exact $order [::test::omdev::dnode $p]]
             lappend out [expr {$b >= 0 && $l > $b}]
         }
@@ -589,10 +572,10 @@ test omemo-new-device-list-waits-for-an-unanswered-bundle-publish {while the new
     {*}$common -body {
         set p [lindex $::taco::omemo::PROFILES 0]
         ::test::omdev::draws {999}
-        srv hold [tacky::omemo::bundles_node $p 999]
+        srv hold [::taco::omemo::bundlesNode $p 999]
         ::test::omdev::up
         set before [list [c omemo device_id] [::test::omdev::served $::test::omdev::JBARE $p]]
-        srv unhold [tacky::omemo::bundles_node $p 999]
+        srv unhold [::taco::omemo::bundlesNode $p 999]
         ::test::omdev::settle
         list $before [::test::omdev::served $::test::omdev::JBARE $p]
     } -result {{999 {}} 999}
@@ -641,7 +624,7 @@ proc ::test::omdev::newDeviceWithUnreadList {} {
 # What was published, by kind: bundle (this device's) or list.
 proc ::test::omdev::publishedKinds {} {
     set dev [c omemo device_id]
-    set bundles [lmap p $::taco::omemo::PROFILES { tacky::omemo::bundles_node $p $dev }]
+    set bundles [lmap p $::taco::omemo::PROFILES { ::taco::omemo::bundlesNode $p $dev }]
     lsort -unique [lmap pub [srv publishes] {
         expr {[lindex $pub 1] in $bundles ? "bundle" : "list"}
     }]
@@ -752,7 +735,7 @@ proc ::test::omdev::timeoutReply {jid id} {
 proc ::test::omdev::bundleFetchAcrossReconnect {{disconnect 1}} {
     variable ROMEO; variable RDEV
     set p [lindex $::taco::omemo::PROFILES 0]
-    set bnode [tacky::omemo::bundles_node $p $RDEV]
+    set bnode [::taco::omemo::bundlesNode $p $RDEV]
     up
     romeoOffers $p
     srv mute $bnode
@@ -868,10 +851,10 @@ proc ::test::omdev::ownLists {others {ps {legacy v2}}} {
 # Another device of ours, 777, with a bundle under each profile in $ps.
 proc ::test::omdev::otherDevice {ps} {
     variable JBARE
-    if {![info exists ::J2]} { set ::J2 [tacky::omemo::new $JBARE 777 5 [clock seconds]] }
+    if {![info exists ::J2]} { set ::J2 [omemo_peer $JBARE 777] }
     foreach p $ps {
-        srv put $JBARE [tacky::omemo::bundles_node $p 777] [expr {$p eq "v2" ? 777 : "current"}] \
-            [::taco::omemo::bundleToNode [tacky::omemo::bundle $::J2 $p]]
+        srv put $JBARE [::taco::omemo::bundlesNode $p 777] [expr {$p eq "v2" ? 777 : "current"}] \
+            [::taco::omemo::bundleToNode [$::J2 bundle $p]]
     }
 }
 
@@ -892,7 +875,7 @@ test omemo-own-device-without-a-bundle-is-pruned {another device of ours whose b
         ::test::omdev::otherDevice {legacy v2}
         # 778 has never published a bundle; 777 has both.
         ::test::omdev::reconnectAndWait
-        set v2 [expr {$::taco::omemo::V2_ENABLED ? [list $dev 777] : [list $dev 777 778]}]
+        set v2 [list $dev 777 778]
         list [expr {[::test::omdev::served $::test::omdev::JBARE legacy] eq [lsort -integer [list $dev 777]]}] \
             [expr {[::test::omdev::served $::test::omdev::JBARE v2] eq [lsort -integer $v2]}]
     } -result {1 1}
@@ -905,7 +888,7 @@ test omemo-own-device-pruned-only-where-its-bundle-is-gone {a device of ours wit
         ::test::omdev::ownLists {777}
         ::test::omdev::otherDevice legacy
         ::test::omdev::reconnectAndWait
-        set v2 [expr {$::taco::omemo::V2_ENABLED ? [list $dev] : [list $dev 777]}]
+        set v2 [list $dev 777]
         list [expr {[::test::omdev::served $::test::omdev::JBARE legacy] eq [lsort -integer [list $dev 777]]}] \
             [expr {[::test::omdev::served $::test::omdev::JBARE v2] eq [lsort -integer $v2]}]
     } -result {1 1}
@@ -922,7 +905,7 @@ test omemo-own-device-that-publishes-in-time-is-kept {a device of ours whose bun
         ::test::omdev::otherDevice {legacy v2}
         ::test::omdev::pause 150
         ::test::omdev::settle
-        list [::test::omdev::fetchesOf $::test::omdev::JBARE [tacky::omemo::bundles_node legacy 777]] \
+        list [::test::omdev::fetchesOf $::test::omdev::JBARE [::taco::omemo::bundlesNode legacy 777]] \
             [expr {[::test::omdev::served $::test::omdev::JBARE legacy] eq [lsort -integer [list $dev 777]]}] \
             [expr {[::test::omdev::served $::test::omdev::JBARE v2] eq [lsort -integer [list $dev 777]]}]
     } -result {2 1 1}
@@ -934,8 +917,8 @@ test omemo-own-device-not-pruned-on-a-failed-fetch {a bundle fetch that times ou
         set ::taco::omemo::BUNDLE_FETCH_TIMEOUT_MS 30
         set dev [c omemo device_id]
         ::test::omdev::ownLists {777}
-        srv mute [tacky::omemo::bundles_node legacy 777]
-        srv mute [tacky::omemo::bundles_node v2 777]
+        srv mute [::taco::omemo::bundlesNode legacy 777]
+        srv mute [::taco::omemo::bundlesNode v2 777]
         c disconnect
         ::test::omdev::up
         ::test::omdev::pause 120
@@ -959,10 +942,10 @@ test omemo-own-device-not-pruned-on-a-failed-fetch {a bundle fetch that times ou
 # account is ::test::omdev::owns($id).
 proc ::test::omdev::ownDevice {id {ps {legacy v2}}} {
     variable JBARE; variable owns
-    set owns($id) [tacky::omemo::new $JBARE $id 5 [clock seconds]]
+    set owns($id) [omemo_peer $JBARE $id]
     foreach p $ps {
-        srv put $JBARE [tacky::omemo::bundles_node $p $id] [expr {$p eq "v2" ? $id : "current"}] \
-            [::taco::omemo::bundleToNode [tacky::omemo::bundle $owns($id) $p]]
+        srv put $JBARE [::taco::omemo::bundlesNode $p $id] [expr {$p eq "v2" ? $id : "current"}] \
+            [::taco::omemo::bundleToNode [$owns($id) bundle $p]]
     }
 }
 
@@ -971,11 +954,10 @@ proc ::test::omdev::ownSends {id text} {
     variable JBARE; variable JULIET; variable owns
     set dev [c omemo device_id]
     set acct $owns($id)
-    tacky::omemo::set_device_list $acct $JBARE legacy [list $id $dev]
-    tacky::omemo::set_bundle $acct $JBARE $dev [::taco::omemo::bundleFromNode \
-        [srv item $JBARE [tacky::omemo::bundles_node legacy $dev] current] legacy]
-    set r [tacky::omemo::encrypt $acct legacy [list $JBARE] [encoding convertto utf-8 $text]]
-    tacky::omemo::pending_clear $acct
+    $acct set_device_list $JBARE legacy [list $id $dev]
+    $acct set_bundle $JBARE $dev [::taco::omemo::bundleFromNode \
+        [srv item $JBARE [::taco::omemo::bundlesNode legacy $dev] current] legacy]
+    set r [$acct encrypt legacy [list $JBARE] [encoding convertto utf-8 $text]]
     j message -from $JBARE/d$id -to $JULIET -type chat -id own[incr ::test::omdev::ownSeq] {
         j #as-is [::taco::omemo::encToNode [dict get $r enc]]
     }
@@ -984,7 +966,7 @@ proc ::test::omdev::ownSends {id text} {
 # $field of our device $id's row ("" when it has none).
 proc ::test::omdev::ownRow {id field} {
     variable JBARE
-    foreach row [tacky::omemo::peer_devices [c omemo handle] $JBARE] {
+    foreach row [c omemo Devices $JBARE] {
         if {[dict get $row device] == $id} { return [dict get $row $field] }
     }
     return ""
@@ -1002,7 +984,7 @@ proc ::test::omdev::listPublishes {p} {
 proc ::test::omdev::daysAgo {n} { expr {[clock seconds] - $n * 86400} }
 
 set idle [list -setup [dict get $common -setup] -cleanup {
-    foreach id [array names ::test::omdev::owns] { catch {tacky::omemo::close $::test::omdev::owns($id)} }
+    foreach id [array names ::test::omdev::owns] { catch {$::test::omdev::owns($id) destroy} }
     array unset ::test::omdev::owns
     ::test::omdev::cleanup
 }]
@@ -1038,7 +1020,7 @@ test omemo-own-device-idle-for-the-window-is-pruned {our devices neither heard f
         ::test::omdev::reconnectAndWait
         # Watched for 200 days: 777 last spoke 100 days ago, 779 never, and
         # 778 spoke just now.
-        tacky::omemo::note_seen [c omemo handle] $::test::omdev::JBARE [::test::omdev::daysAgo 200]
+        c omemo NoteSeen $::test::omdev::JBARE [::test::omdev::daysAgo 200]
         # The live one first, and settled (see
         # omemo-own-device-message-time-is-its-last-activity).
         c feed [::test::omdev::ownSends 778 new]
@@ -1047,11 +1029,11 @@ test omemo-own-device-idle-for-the-window-is-pruned {our devices neither heard f
             [expr {[::test::omdev::daysAgo 100] * 1000000}]
         srv clear_publishes
         ::test::omdev::reconnectAndWait
-        set v2 [expr {$::taco::omemo::V2_ENABLED ? [list $dev 778] : [list $dev 777 778 779]}]
+        set v2 [list $dev 777 778 779]
         list [expr {[::test::omdev::served $::test::omdev::JBARE legacy] eq [lsort -integer [list $dev 778]]}] \
             [expr {[::test::omdev::served $::test::omdev::JBARE v2] eq [lsort -integer $v2]}] \
             [::test::omdev::listPublishes legacy] [::test::omdev::listPublishes v2]
-    } -result [list 1 1 1 $::taco::omemo::V2_ENABLED]
+    } -result {1 1 1 0}
 
 # This device back after a long time offline: what our other devices did
 # meanwhile was not seen here, so the time away does not count towards their
@@ -1073,7 +1055,7 @@ test omemo-own-device-not-pruned-for-the-time-this-device-was-away {back after 9
         ::test::omdev::ownDevice 777
         ::test::omdev::ownLists {777}
         ::test::omdev::reconnectAndWait
-        tacky::omemo::note_seen [c omemo handle] $::test::omdev::JBARE [::test::omdev::daysAgo 200]
+        c omemo NoteSeen $::test::omdev::JBARE [::test::omdev::daysAgo 200]
         c omemo decryptForwarded [::test::omdev::ownSends 777 old] \
             [expr {[::test::omdev::daysAgo 100] * 1000000}]
         ::test::omdev::awayFor 95
@@ -1090,7 +1072,7 @@ test omemo-own-device-not-pruned-without-a-watch-record {with no record of when 
         ::test::omdev::ownDevice 777
         ::test::omdev::ownLists {777}
         ::test::omdev::reconnectAndWait
-        tacky::omemo::note_seen [c omemo handle] $::test::omdev::JBARE [::test::omdev::daysAgo 200]
+        c omemo NoteSeen $::test::omdev::JBARE [::test::omdev::daysAgo 200]
         c disconnect
         [c store] commit [list [::tacky::storage::op_module_delete [c account_id] \
             $::taco::omemo::OWN_MODULE watched]]
@@ -1138,7 +1120,7 @@ test omemo-own-device-that-puts-itself-back-is-left-alone {an idle device of our
         ::test::omdev::ownDevice 777
         ::test::omdev::ownLists {777}
         ::test::omdev::reconnectAndWait
-        tacky::omemo::note_seen [c omemo handle] $::test::omdev::JBARE [::test::omdev::daysAgo 200]
+        c omemo NoteSeen $::test::omdev::JBARE [::test::omdev::daysAgo 200]
         ::test::omdev::reconnectAndWait
         set pruned [::test::omdev::served $::test::omdev::JBARE legacy]
         # 777 is in use after all: it puts itself back on both lists.
@@ -1164,13 +1146,13 @@ test omemo-own-idle-prune-keeps-this-device-on-a-list-that-lacked-it {an idle de
         ::test::omdev::ownDevice 777
         ::test::omdev::ownLists {777}
         ::test::omdev::reconnectAndWait
-        tacky::omemo::note_seen [c omemo handle] $::test::omdev::JBARE [::test::omdev::daysAgo 200]
+        c omemo NoteSeen $::test::omdev::JBARE [::test::omdev::daysAgo 200]
         # Another client of ours republished the lists without this device.
         foreach p {legacy v2} {
             srv put $::test::omdev::JBARE [::test::omdev::dnode $p] current [::test::omdev::listNode $p {777}]
         }
         ::test::omdev::reconnectAndWait
-        set v2 [expr {$::taco::omemo::V2_ENABLED ? [list $dev] : {777}}]
+        set v2 {777}
         list [expr {[::test::omdev::served $::test::omdev::JBARE legacy] eq [list $dev]}] \
             [expr {[::test::omdev::served $::test::omdev::JBARE v2] eq $v2}]
     } -result {1 1}

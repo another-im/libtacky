@@ -293,9 +293,20 @@ close $silent
 # (`bundleToNode` / `bundleFromNode`). They live here because what is under
 # test is the transport, not the module:
 # the assertion is that the dict recovered on the far side is the one the
-# library exported, byte for byte.
+# ratchet exported, byte for byte.
 
-package require tackyomemo
+package require tackyomemo 0.2
+
+# A device's bundle as OMEMO 0.3 publishes it: the ratchet's raw keys with
+# their 0x05.
+proc bundle_of {store} {
+    set b [tacky::ratchet store bundle $store]
+    set spk [dict get $b signed_prekey]
+    dict create profile legacy identity_key \x05[tacky::ratchet store identity $store] \
+        signed_pre_key \x05[dict get $spk key] signed_pre_key_id [dict get $spk id] \
+        signature [dict get $spk signature] \
+        prekeys [lmap k [dict get $b prekeys] { dict create id [dict get $k id] key \x05[dict get $k key] }]
+}
 
 proc bundle_node {b} {
     j bundle -ns eu.siacs.conversations.axolotl {
@@ -334,10 +345,10 @@ tacky::session::configure $h -domain example.test -host 127.0.0.1 -port [peer po
     -username me -password secret
 tacky::session::connect $h
 wait_event $h ready
-set A [tacky::omemo::new me@example.test 0 10 1000]
-set B [tacky::omemo::new you@example.test 0 10 1000]
-set bdev [tacky::omemo::device_id $B]
-set bundle [tacky::omemo::bundle $B legacy]
+set A [tacky::ratchet store new]
+set B [tacky::ratchet store new]
+set bdev 4242
+set bundle [bundle_of $B]
 set bnodeLocal [bundle_node $bundle]
 foreach {label payload} [list compact [jwrite $bnodeLocal] pretty [jwrite -pretty $bnodeLocal]] {
     peer send-xml "<iq xmlns='jabber:client' type='result' id='b-$label'\
@@ -348,18 +359,20 @@ foreach {label payload} [list compact [jwrite $bnodeLocal] pretty [jwrite -prett
     set ev [wait_event $h stanza]
     set bnode [lindex [xsearch [dict get $ev node] pubsub items item bundle] 0]
     check "$label bundle arrives as a node" {$bnode ne "" && [dict get $bnode ns] eq "eu.siacs.conversations.axolotl"}
-    check "$label bundle keeps its pre-keys" {[llength [xsearch $bnode prekeys preKeyPublic]] == 10}
+    check "$label bundle keeps its pre-keys" {[llength [xsearch $bnode prekeys preKeyPublic]] == 100}
     check "$label bundle survives the trip byte for byte" {[bundle_dict $bnode] eq $bundle}
-    set acct [tacky::omemo::new me@example.test 0 10 1000]
-    check "$label bundle is accepted after the round trip" \
-        {![catch {tacky::omemo::set_bundle $acct you@example.test $bdev [bundle_dict $bnode]} err] || $err eq ""}
-    tacky::omemo::close $acct
+    set got [bundle_dict $bnode]
+    set pk [lindex [dict get $got prekeys] 0]
+    set raw {apply {{k} {string range $k 1 end}}}
+    check "$label bundle starts a session after the round trip" {![catch {
+        tacky::ratchet session free [tacky::ratchet session initiate $A \
+            -identity [{*}$raw [dict get $got identity_key]] \
+            -signed_prekey [dict create id [dict get $got signed_pre_key_id] \
+                key [{*}$raw [dict get $got signed_pre_key]] signature [dict get $got signature]] \
+            -prekey [dict create id [dict get $pk id] key [{*}$raw [dict get $pk key]]]]
+    } err]}
 }
-# The failure the log reports for a peer that has run dry, with its own name.
-set emptyNode [bundle_node [dict replace $bundle prekeys {}]]
-catch {tacky::omemo::set_bundle $A you@example.test $bdev [bundle_dict $emptyNode]} err
-check "a bundle without pre-keys is NO_PREKEYS, not PARSE" {[lindex $::errorCode 3] eq "NO_PREKEYS"}
-tacky::omemo::close $A; tacky::omemo::close $B
+tacky::ratchet store free $A; tacky::ratchet store free $B
 tacky::session::destroy $h
 peer destroy
 

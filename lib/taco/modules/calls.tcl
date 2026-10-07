@@ -211,7 +211,6 @@
 # emoji -- and give an OMEMO-verified call the words the badge stands on.
 
 package require tackymedia
-package require tackyomemo
 
 snit::type taco_calls {
     option -client -readonly yes
