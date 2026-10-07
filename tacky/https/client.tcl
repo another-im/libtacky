@@ -1,7 +1,7 @@
 # client.tcl - the engine of the package `tacky::https` (https.tcl sources
 # it): the HTTP client of the builtin transfer backend and of any Tcl
 # program, in Tcl (HTTP-TCL.md §3; TRANSFER.md §8; the transfer object,
-# tacky/xmpp/client/modules/transfer.tcl, drives the handle API). A server
+# tacky/xmpp/modules/transfer.tcl, drives the handle API). A server
 # half may join it one day beside it in tacky/https.
 #
 # Its commands are ::tacky::https::* and its handles https1, https2, ...;

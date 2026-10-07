@@ -19,7 +19,7 @@
 #   ;# -> one dict per live call: sid peer direction state peer_ringing
 #
 # Enumeration and the persisted preferred device + volume live on the
-# process-global `audio` module (see tacky/xmpp/client/modules/audio.tcl). Volume
+# process-global `audio` module (see tacky/xmpp/modules/audio.tcl). Volume
 # has no per-call override — `tacky audio set_volume` is the only knob.
 #
 # tacky listen calls <Outgoing>        $cmd  ;# -sid $sid -to $jid

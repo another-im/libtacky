@@ -1,5 +1,5 @@
 # The messaging features reserved in the wire API at 0.9.9-alpha6 and not
-# implemented yet (tacky/xmpp/client/modules/reserved.tcl): ephemeral messages
+# implemented yet (tacky/xmpp/modules/reserved.tcl): ephemeral messages
 # (XEP-0466), spam reporting (XEP-0377), location (XEP-0080), contact cards,
 # polls, WebXDC (XEP-0491), OTR v3 secret chats (module otr; the
 # implementation is on branch otr-v3-secret-chats), the SOCKS5 path of direct

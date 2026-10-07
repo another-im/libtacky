@@ -6,7 +6,7 @@
 # (`first 1`); a sessionid continues a session already open, bound to the
 # requester's prepared bare JID, until a stage comes back completed or
 # canceled. The host's CMD is called once per stage with a REQ dict and
-# answers with a STAGE dict (mirroring tacky/xmpp/client/modules/adhoc.tcl, the
+# answers with a STAGE dict (mirroring tacky/xmpp/modules/adhoc.tcl, the
 # client half, which reads exactly this shape back); this file turns that
 # into the `<command/>` reply (`<actions execute=DEFAULT>`, `<note type=..>`,
 # the form through `::tacky::forms::offer`, never `serialize`, which is the

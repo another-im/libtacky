@@ -68,7 +68,7 @@ Status, per specification:
 - 🔵 **MOSTLY**: implemented and its tests pass, but not verified by hand against real servers and clients.
 - 🟢 **DONE**: verified and stabilised. Only a maintainer sets this, by hand.
 
-The statuses come from a code-and-test audit on 2026-10-01, revised on 2026-10-02 and, with the coverage push, on 2026-10-05. OMEMO 2 (`urn:xmpp:omemo:2`) is not spoken in this release: the ratchet (`tacky-omemo`) has the OMEMO 0.3 profile alone and `tacky/xmpp/client/modules/omemo.tcl` keeps OMEMO 2's place in its records only, so OMEMO is 0.3 alone, both ways, and the rows below say so.
+The statuses come from a code-and-test audit on 2026-10-01, revised on 2026-10-02 and, with the coverage push, on 2026-10-05. OMEMO 2 (`urn:xmpp:omemo:2`) is not spoken in this release: the ratchet (`tacky-omemo`) has the OMEMO 0.3 profile alone and `tacky/xmpp/modules/omemo.tcl` keeps OMEMO 2's place in its records only, so OMEMO is 0.3 alone, both ways, and the rows below say so.
 
 | Spec | Description | Status |
 |---|---|---|

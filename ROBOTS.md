@@ -23,9 +23,10 @@ Dates are when a decision was made; check `git log` for what landed since.
  tacky/wire        dispatch: only methods in the schema (tacky/wire/methods.tcl,
    │             generated); arguments typed; replies and events jsonified
    ▼
- tacky/xmpp/client the client object and one module per area (account,
-   │             connection, roster, message, muc, omemo, calls, groupcall,
-   │             file, …)
+ tacky/xmpp/client the client object, over tacky/xmpp/modules: one module
+   │             per area (account, connection, roster, message, muc, omemo,
+   │             calls, groupcall, file, …), the XEP modules a component
+   │             (tacky/xmpp/component) loads too
    ├── tacky/xmpp/session: the XMPP session, Tcl
    │     └── tacky::core ─ tacky-core (Rust): the stream core, one connection
    │                      per handle (resolve, connect, TLS, XML)
@@ -99,7 +100,7 @@ failures for the host for 7 days.
 
 ## Where things are
 
-- `tacky/xmpp/client/modules/*.tcl`: one module per protocol area. Most features
+- `tacky/xmpp/modules/*.tcl`: one module per protocol area. Most features
   are Tcl.
 - `tacky/xmpp/session/*.tcl`: the XMPP session (stream, SASL, bind, FAST, SM,
   CSI, liveness, console); its README is the contract with connection.tcl.
@@ -115,7 +116,7 @@ failures for the host for 7 days.
   `tacky-crypto`: the primitives (digests, HMAC, HKDF, PBKDF2, AES,
   X25519) the tacky::crypto package, SQLCipher and the ratchet run on.
   `tacky-omemo`: OMEMO 0.3's X3DH, Double Ratchet and XEdDSA,
-  with a C ABI; everything else of OMEMO is `tacky/xmpp/client/modules/omemo.tcl`.
+  with a C ABI; everything else of OMEMO is `tacky/xmpp/modules/omemo.tcl`.
 - `ext/*`: the C Tcl bindings for the Rust crates, SQLCipher and TLS.
   `embed/`: the host-facing C API (`tacky.h`), the daemon `tackyd.c` that
   hosts it on stdin/stdout, and `tclimage.tcl`, which zips `tacky/` into the
@@ -159,7 +160,7 @@ failures for the host for 7 days.
 
 ## Adding a XEP, in short
 
-1. Write a module in `tacky/xmpp/client/modules/<name>.tcl` (a snit type like its
+1. Write a module in `tacky/xmpp/modules/<name>.tcl` (a snit type like its
    neighbours), register it in `tacky/xmpp/client/client.tcl`, and add its disco
    feature to `caps.tcl`.
 2. Handle stanzas through the client bus (`OnMessage` / IQ handlers). Check
@@ -172,7 +173,7 @@ failures for the host for 7 days.
 
 XEP-0333 chat markers are a complete worked example: inbound parsing,
 storage, the `message mark_displayed` method and the `<OwnRead>` event are
-all in `tacky/xmpp/client/modules/message.tcl`, and their tests are in
+all in `tacky/xmpp/modules/message.tcl`, and their tests are in
 `tests/client/test_message*.tcl`.
 
 ## Decisions and direction
@@ -259,7 +260,7 @@ its leftmost label); a component with no `-ping-to` is not probed.
 **OMEMO (2026-10-07).** The ratchet is Rust, `tacky-omemo`: X3DH,
 the Double Ratchet, XEdDSA, OMEMO 0.3's framing and payload cipher, over
 tacky-crypto, with a C ABI bound by `ext/omemo`. Everything else (device
-lists, bundles, trust, stanzas) is `tacky/xmpp/client/modules/omemo.tcl`.
+lists, bundles, trust, stanzas) is `tacky/xmpp/modules/omemo.tcl`.
 libomemo-c and the old C OMEMO glue over it (native/tacky-omemo, a
 different, deleted crate that once held this name) are deleted; upgrading
 from them means a new OMEMO identity. picomemo is not a dependency: it is
@@ -314,7 +315,9 @@ archive (embed/tclimage.tcl). The
 old names, each used until that date, and the new: lib/taco/session/
 (`tacky::session`) is tacky/xmpp/session/ (`tacky::xmpp::session`, package and
 namespace); lib/taco/ (taco.tcl, redact.tcl, modules/; package `taco`) is
-tacky/xmpp/client/ (client.tcl, redact.tcl, modules/; `tacky::xmpp::client`);
+tacky/xmpp/client/ (client.tcl, redact.tcl; `tacky::xmpp::client`), its modules
+tacky/xmpp/modules/ (tacky/xmpp/client/modules/ until the shared-modules work of
+2026-10-07);
 the package `xmpp` is `tacky::xmpp`; tests/taco/ and tests/taco_integration/
 are tests/client/ and tests/integration/. tacky/xmpp/pkgIndex.tcl registers
 `tacky::xmpp` and its three subpackages, since pkgUnknown looks only one

@@ -242,7 +242,7 @@ proc taco_call {taco module method args} {
 # Its own package now (session_pkg.tcl), so a host with no taco can load it
 # alone.
 package require tacky::xmpp::session
-set _taco_dir [file join [file dirname [info script]] modules]
+set _taco_dir [file join [file dirname [info script]] .. modules]
 foreach script [lsort [glob [file join $_taco_dir *.tcl]]] {
     source $script
 }
@@ -305,7 +305,7 @@ snit::type taco_type {
     # exactly one, and required -- the embedder was built for one of them and
     # names it (auto: whichever of webrtc and datachannel this build carries);
     # nothing here remembers or falls back (ROBOTS.md §10.80,
-    # tacky/xmpp/client/modules/media.tcl). Constructing without it, or naming a
+    # tacky/xmpp/modules/media.tcl). Constructing without it, or naming a
     # backend that will not open, is an error. The datachannel backend's old
     # names (taco_media's OLD_NAMES: its first name, another-rtc and rtc) are
     # read as datachannel for one release.

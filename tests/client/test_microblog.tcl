@@ -1,5 +1,5 @@
 # XEP-0277 Microblogging over XMPP, reserved in the wire API and not
-# implemented (tacky/xmpp/client/modules/microblog.tcl, reserved.tcl). Every method of
+# implemented (tacky/xmpp/modules/microblog.tcl, reserved.tcl). Every method of
 # the microblog module is on the wire and answers one error through the
 # ordinary error path, the schema and the dispatch table name the same
 # methods, and nothing is sent, emitted or advertised: no peer may be told

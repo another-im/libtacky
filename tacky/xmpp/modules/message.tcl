@@ -2063,7 +2063,7 @@ snit::type taco_message {
     #            its `parent` attribute, the thread this one branched from.
     #
     # OMEMO fail-closed: the wire form encrypts or throws, never cleartext.
-    # See security invariant #2 in tacky/xmpp/client/modules/omemo.tcl.
+    # See security invariant #2 in tacky/xmpp/modules/omemo.tcl.
     method BuildMessageStanza {mode chatJid body oid msgType toJid encMode \
             {replyId ""} {replyTo ""} {fbEnd 0} {replaceId ""} {oobUrl ""} \
             {share {}} {extra {}} {thread ""} {threadParent ""}} {

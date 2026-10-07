@@ -12,7 +12,7 @@ places, and this module reads all three the way they route:
                                    other module goes through `delegate method
                                    *` to `_routeToClient`, i.e. to
                                    `[taco client -acc] <module> <method>`
-  tacky/xmpp/client/modules/client.tcl
+  tacky/xmpp/modules/client.tcl
                                    taco_client: its `mods` list (each a
                                    taco_<mod> component) plus conn, iq and bus
 
@@ -171,7 +171,7 @@ class TclTree:
     def __init__(self, tacky_dir):
         self.root = tacky_dir
         self.types = {}
-        mod_dir = os.path.join(tacky_dir, 'tacky', 'xmpp', 'client', 'modules')
+        mod_dir = os.path.join(tacky_dir, 'tacky', 'xmpp', 'modules')
         files = [os.path.join(tacky_dir, 'tacky', 'xmpp', 'client', 'client.tcl')]
         files += sorted(os.path.join(mod_dir, f) for f in os.listdir(mod_dir)
                         if f.endswith('.tcl'))

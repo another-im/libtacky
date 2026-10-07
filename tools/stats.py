@@ -233,8 +233,9 @@ COMPONENTS = [
      'liveness and reconnects, the XML console',
      ('tacky/xmpp/session/',)),
     ('`tacky/xmpp/client`', 'Tcl 9',
-     'the client: accounts, roster, messages, MUC, OMEMO, calls, files; one module per area',
-     ('tacky/xmpp/client/',)),
+     'the client: accounts, roster, messages, MUC, OMEMO, calls, files; one module per area '
+     '(tacky/xmpp/modules, which the component loads too)',
+     ('tacky/xmpp/client/', 'tacky/xmpp/modules/')),
     ('`tacky/wire`', 'Tcl',
      "the wire: dispatch through the schema's allow-list, replies, events",
      ('tacky/wire/',)),

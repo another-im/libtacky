@@ -50,7 +50,7 @@ if {[tacky_native_backend] eq "webrtc"} {
 # after building its tacky_env still gets datachannel.
 proc tacky_test_backend {} {
     # taco requires the native backends' adapter only when one is asked for
-    # (its loaders, tacky/xmpp/client/modules/media.tcl); the question here is
+    # (its loaders, tacky/xmpp/modules/media.tcl); the question here is
     # whether to ask, so the adapter is loaded to answer it -- over the
     # real binding or mock_rtc.tcl's.
     catch {package require tacky::media::native}

@@ -40,7 +40,7 @@
 TACKY_DIR     ?= .
 
 # MEDIA_BACKEND: the one native media backend this build carries, never two
-# (tacky/xmpp/client/modules/media.tcl: one per build, no fallback between them):
+# (tacky/xmpp/modules/media.tcl: one per build, no fallback between them):
 #
 #   webrtc   libwebrtc: tacky-media's libtackymedia_webrtc.so (its
 #            webrtc.mk: tacky_media.h over a pinned prebuilt libwebrtc) in
@@ -670,7 +670,7 @@ $(EXT_DIR)/crypto/tackycrypto.so: $(TACKYCRYPTO_OBJ) $(TACKY_CRYPTO_A)
 
 ## omemo: the `tackyomemo` Tcl 9 extension over tacky-omemo -> _build/ext/omemo/
 ##   One command per function of the ratchet's C ABI (ext/omemo/README.md);
-##   OMEMO above the ratchet is tacky/xmpp/client/modules/omemo.tcl. The crate is linked
+##   OMEMO above the ratchet is tacky/xmpp/modules/omemo.tcl. The crate is linked
 ##   in statically: no handle crosses to another extension, so the reason the
 ##   others share libtacky_core.so does not apply.
 omemo: $(EXT_DIR)/omemo/tackyomemo.so

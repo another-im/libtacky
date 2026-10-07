@@ -158,7 +158,7 @@ CallCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
  * once therefore bind the same full JID, and the server drops one of them.
  *
  * That alone would be survivable, because taco already answers <conflict/> by
- * minting a fresh resource (tacky/xmpp/client/modules/client.tcl, OnResourceConflict). The
+ * minting a fresh resource (tacky/xmpp/modules/client.tcl, OnResourceConflict). The
  * reason it is not survivable: reroll_resource persists the new resource into
  * the *shared* store, which is exactly where the rival reads it from, so the
  * two can never diverge -- they take turns knocking each other offline for as

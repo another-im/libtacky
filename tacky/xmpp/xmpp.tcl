@@ -7,6 +7,8 @@
 #               the `j` builder that makes one
 #   xsearch.tcl `xsearch`: search and filter over node dicts
 #   forms.tcl   `::tacky::forms::*`: XEP-0004 data forms over node dicts
+#   bob.tcl     `::tacky::bob::*`: XEP-0231 bits of binary, the cid, its check,
+#               the <data/> node and a store of what an entity serves
 #
 # Until 2026-10-07 jid.tcl and node.tcl were the packages `jid` and
 # `xmppnode`; the commands are the same. xsearch.tcl and forms.tcl (named
@@ -19,3 +21,4 @@ source [file join [file dirname [info script]] jid.tcl]
 source [file join [file dirname [info script]] node.tcl]
 source [file join [file dirname [info script]] xsearch.tcl]
 source [file join [file dirname [info script]] forms.tcl]
+source [file join [file dirname [info script]] bob.tcl]

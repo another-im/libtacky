@@ -95,7 +95,7 @@ proc condition {node} {
 set common {-cleanup cleanup}
 set ::H ""
 
-# -- parsing a disco answer (the client half's own shapes, tacky/xmpp/client/modules/disco.tcl) --
+# -- parsing a disco answer (the client half's own shapes, tacky/xmpp/modules/disco.tcl) --
 
 proc query {r} { return [lindex [dict get $r children] 0] }
 
