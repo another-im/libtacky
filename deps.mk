@@ -393,7 +393,9 @@ headers: check-cbindgen
 ##   hand-written tacky_core.h against the `extern "C" fn tacky_stream_*`
 ##   and `tacky_xml_*` it declares (tools/check-core-header.py: the
 ##   functions both ways, every parameter's and return's C type), and the
-##   two headers compiled together as C11 with -Werror. embed/tacky.h is C over C
+##   two headers compiled together as C11 with -Werror, and tacky_ffi.h's
+##   build conditions (tacky_net_socket_* declared natively, not under
+##   __EMSCRIPTEN__, the browser build that does not define it). embed/tacky.h is C over C
 ##   (embed/tacky.c includes it, and tests/embed_host.c compiles against it),
 ##   so its compiler is its check.
 check-headers: check-cbindgen
@@ -405,6 +407,11 @@ check-headers: check-cbindgen
 	@printf '#include "tacky_ffi.h"\n#include "tacky_core.h"\n' | \
 	 $(CC) -std=c11 -Wall -Wextra -Wpedantic -Werror -fsyntax-only -I$(FFI_DIR)/include -x c - && \
 	 echo "tacky_ffi.h and tacky_core.h compile as C11 with -Werror"
+	@printf '#include "tacky_ffi.h"\n#if defined(TACKY_NET_OK) || !defined(TACKY_NET_TLS_OK)\n#error the browser build declares the socket, or not the TLS client\n#endif\n' | \
+	 $(CC) -std=c11 -Wall -Wextra -Wpedantic -Werror -D__EMSCRIPTEN__ -fsyntax-only -I$(FFI_DIR)/include -x c - && \
+	 printf '#include "tacky_ffi.h"\n#if !defined(TACKY_NET_OK)\n#error a native build lacks the socket\n#endif\n' | \
+	 $(CC) -std=c11 -Wall -Wextra -Wpedantic -Werror -fsyntax-only -I$(FFI_DIR)/include -x c - && \
+	 echo "tacky_ffi.h declares tacky_net_socket_* natively and not under __EMSCRIPTEN__"
 
 ## check-native-neutral: nothing under a tacky-*/ directory knows Tcl: no
 ##   file includes tcl.h or tk.h or names a Tcl_ or Tk_ identifier, and no
