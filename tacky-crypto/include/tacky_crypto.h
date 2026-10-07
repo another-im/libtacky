@@ -51,14 +51,16 @@ extern "C" {
 /* A key, IV, input or output length the primitive does not take, or an
  * `out_cap` too small for the result. */
 #define TACKY_CRYPTO_E_LENGTH  (-2)
-/* Padding or a tag did not verify, a public key is not a point on the curve,
- * a shared secret came out all zero; also an internal failure (a Rust panic,
- * caught before it reaches the caller). */
+/* Padding or a tag did not verify, a public key is not a point on the curve
+ * or is of small order, a shared secret came out all zero. */
 #define TACKY_CRYPTO_E_INVALID (-3)
 /* A NULL pointer where bytes were expected. */
 #define TACKY_CRYPTO_E_NULL    (-4)
 /* A hash or mode number not defined below. */
 #define TACKY_CRYPTO_E_ARG     (-5)
+/* An internal failure: a Rust panic, caught before it reaches the caller.
+ * TACKY_CRYPTO_E_INVALID until 2026-10-07, which read as a forgery. */
+#define TACKY_CRYPTO_E_INTERNAL (-6)
 
 /* Hashes: SHA-1 (20 bytes, for SQLCipher alone), SHA-256 (32), SHA-512 (64),
  * SHA3-256 (32) and SHA3-512 (64), the last two for XEP-0300's file hashes. */
@@ -173,9 +175,9 @@ int tacky_crypto_aes_gcm_open(const uint8_t *key, size_t key_len,
                               uint8_t *out, size_t out_cap, size_t *out_len);
 
 /* The X25519 public key of a 32-byte secret (RFC 7748), which is clamped
- * as it is used, not as it is stored. Nothing is written when either
- * pointer is NULL: there is no status to report it through. */
-void tacky_crypto_x25519_public(const uint8_t secret[32], uint8_t out[32]);
+ * as it is used, not as it is stored; 0, or TACKY_CRYPTO_E_NULL with
+ * nothing written when either pointer is NULL (void until 2026-10-07). */
+int tacky_crypto_x25519_public(const uint8_t secret[32], uint8_t out[32]);
 
 /* The X25519 shared secret of `secret` and `their_public` into `out`, or
  * TACKY_CRYPTO_E_INVALID when it is all zero (a low-order public key), which
@@ -185,7 +187,8 @@ int tacky_crypto_x25519(const uint8_t secret[32], const uint8_t their_public[32]
 
 /* The X25519 (Montgomery u) form of an Ed25519 public key, or
  * TACKY_CRYPTO_E_INVALID when the bytes are not a canonically encoded point
- * on the curve, or are the identity. */
+ * on the curve, or are a point of small order (the identity among them):
+ * none is a key. */
 int tacky_crypto_ed25519_to_x25519(const uint8_t ed_public[32], uint8_t out[32]);
 
 /* 1 when `a` and `b` are equal, 0 when not, in time that depends on the

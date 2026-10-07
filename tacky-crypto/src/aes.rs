@@ -414,6 +414,115 @@ mod tests {
         assert_eq!(gcm_open(&key, &nonce, &flipped(&aad, 0), &sealed), Err(Error::Invalid));
     }
 
+    /// Project Wycheproof's aes_gcm_test.json (testvectors/aes_gcm_test.json,
+    /// AeadTest), the cases by their tcId: 128-bit IVs, which take the GHASH
+    /// path to the counter, under AES-128 and AES-256, with and without
+    /// associated data, an empty plaintext, and counters that wrap at 32
+    /// and at 128 bits; a tag flipped at its first and last bit, all bits,
+    /// all zero and all one under 96-bit IVs, refused; and an empty IV,
+    /// refused as a length (review of tacky-crypto and tacky-keyring,
+    /// 2026-10-07: the 16-byte path was pinned only by a vector Python
+    /// derived). Python's cryptography (OpenSSL) gives the same for every
+    /// valid case.
+    #[test]
+    fn wycheproof_gcm_cases() {
+        let cases: [(u32, bool, &str, &str, &str, &str, &str, &str); 20] = [
+            // tcId 41: AES-128, 96-bit IV, invalid, Flipped bit 0 in tag.
+            (41, false, "000102030405060708090a0b0c0d0e0f", "505152535455565758595a5b",
+             "", "202122232425262728292a2b2c2d2e2f",
+             "eb156d081ed6b6b55f4612f021d87b39", "d9847dbc326a06e988c77ad3863e6083"),
+            // tcId 59: AES-128, 96-bit IV, invalid, Flipped bit 127 in tag.
+            (59, false, "000102030405060708090a0b0c0d0e0f", "505152535455565758595a5b",
+             "", "202122232425262728292a2b2c2d2e2f",
+             "eb156d081ed6b6b55f4612f021d87b39", "d8847dbc326a06e988c77ad3863e6003"),
+            // tcId 63: AES-128, 96-bit IV, invalid, all bits of tag flipped.
+            (63, false, "000102030405060708090a0b0c0d0e0f", "505152535455565758595a5b",
+             "", "202122232425262728292a2b2c2d2e2f",
+             "eb156d081ed6b6b55f4612f021d87b39", "277b8243cd95f9167738852c79c19f7c"),
+            // tcId 64: AES-128, 96-bit IV, invalid, Tag changed to all zero.
+            (64, false, "000102030405060708090a0b0c0d0e0f", "505152535455565758595a5b",
+             "", "202122232425262728292a2b2c2d2e2f",
+             "eb156d081ed6b6b55f4612f021d87b39", "00000000000000000000000000000000"),
+            // tcId 65: AES-128, 96-bit IV, invalid, tag changed to all 1.
+            (65, false, "000102030405060708090a0b0c0d0e0f", "505152535455565758595a5b",
+             "", "202122232425262728292a2b2c2d2e2f",
+             "eb156d081ed6b6b55f4612f021d87b39", "ffffffffffffffffffffffffffffffff"),
+            // tcId 71: AES-128, 128-bit IV, valid.
+            (71, true, "2034a82547276c83dd3212a813572bce", "3254202d854734812398127a3d134421",
+             "1a0293d8f90219058902139013908190bc490890d3ff12a3", "02efd2e5782312827ed5d230189a2a342b277ce048462193",
+             "64069c2d58690561f27ee199e6b479b6369eec688672bde9", "9b7abadd6e69c1d9ec925786534f5075"),
+            // tcId 72: AES-128, 128-bit IV, valid.
+            (72, true, "b67b1a6efdd40d37080fbe8f8047aeb9", "fa294b129972f7fc5bbd5b96bba837c9",
+             "", "",
+             "", "a2cf26481517ec25085c5b17d0786183"),
+            // tcId 79: AES-128, 128-bit IV, valid, J0:ffffffffffffffffffffffffffffffff.
+            (79, true, "00112233445566778899aabbccddeeff", "1a552e67cdc4dc1a33b824874ebf0bed",
+             "", "00000000000000000000000000000000000000000000000000000000000000000000000000000000",
+             "948ca37a8e6649e88aeffb1c598f3607007702417ea0e0bc3c60ad5a949886de968cf53ea6462aed", "99b381bfa2af9751c39d1b6e86d1be6a"),
+            // tcId 82: AES-128, 128-bit IV, valid, J0:000102030405060708090a0bffffffff.
+            (82, true, "00112233445566778899aabbccddeeff", "99821c2dd5daecded07300f577f7aff1",
+             "", "00000000000000000000000000000000000000000000000000000000000000000000000000000000",
+             "127af9b39ecdfc57bb11a2847c7c2d3d8f938f40f877e0c4af37d0fe9af033052bd537c4ae978f60", "07eb2fe4a958f8434d40684899507c7c"),
+            // tcId 130: AES-256, 96-bit IV, invalid, Flipped bit 0 in tag.
+            (130, false, "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", "505152535455565758595a5b",
+             "", "202122232425262728292a2b2c2d2e2f",
+             "b2061457c0759fc1749f174ee1ccadfa", "9de8fef6d8ab1bf1bf887232eab590dd"),
+            // tcId 148: AES-256, 96-bit IV, invalid, Flipped bit 127 in tag.
+            (148, false, "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", "505152535455565758595a5b",
+             "", "202122232425262728292a2b2c2d2e2f",
+             "b2061457c0759fc1749f174ee1ccadfa", "9ce8fef6d8ab1bf1bf887232eab5905d"),
+            // tcId 152: AES-256, 96-bit IV, invalid, all bits of tag flipped.
+            (152, false, "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", "505152535455565758595a5b",
+             "", "202122232425262728292a2b2c2d2e2f",
+             "b2061457c0759fc1749f174ee1ccadfa", "631701092754e40e40778dcd154a6f22"),
+            // tcId 153: AES-256, 96-bit IV, invalid, Tag changed to all zero.
+            (153, false, "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", "505152535455565758595a5b",
+             "", "202122232425262728292a2b2c2d2e2f",
+             "b2061457c0759fc1749f174ee1ccadfa", "00000000000000000000000000000000"),
+            // tcId 154: AES-256, 96-bit IV, invalid, tag changed to all 1.
+            (154, false, "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", "505152535455565758595a5b",
+             "", "202122232425262728292a2b2c2d2e2f",
+             "b2061457c0759fc1749f174ee1ccadfa", "ffffffffffffffffffffffffffffffff"),
+            // tcId 241: AES-256, 128-bit IV, valid, J0:00000000000000000000000000000000.
+            (241, true, "00112233445566778899aabbccddeeff102132435465768798a9bacbdcedfe0f", "57b3a81f2c36b6b06577ca0fbab8fa8e",
+             "", "00000000000000000000000000000000000000000000000000000000000000000000000000000000",
+             "cceebeb4fe4cd90c514e52d2327a2ecd75393661006cf2476d8620149aef3d1cdce491fff3e7a7a3", "8132e865b69d64ef37db261f80cbbe24"),
+            // tcId 245: AES-256, 128-bit IV, valid, J0:000102030405060708090a0bffffffff.
+            (245, true, "00112233445566778899aabbccddeeff102132435465768798a9bacbdcedfe0f", "ecd52120af240e9b4bf3b9d1eeb49434",
+             "", "00000000000000000000000000000000000000000000000000000000000000000000000000000000",
+             "36b3fbecd09178d04527fb37544f5579d20d60a41266f685c48098e1a52804ca387d90709d3268dd", "033e0ef2953ebfd8425737c7d393f89a"),
+            // tcId 254: AES-256, 128-bit IV, valid.
+            (254, true, "b4cd11db0b3e0b9b34eafd9fe027746976379155e76116afde1b96d21298e34f", "00c49f4ebb07393f07ebc3825f7b0830",
+             "", "",
+             "", "306fe8c9645cc849823e333a685b90b2"),
+            // tcId 258: AES-256, 128-bit IV, valid.
+            (258, true, "4f84782bfbb64a973c3de3dcfa3430367fd68bc0b4c3b31e5d7c8141ba3e6a67", "5d1bde6fa0994b33efd8f23f531248a7",
+             "", "78cb6650a1908a842101ea85804fed00cc56fbdafafba0ef4d1ca607dcae57b6",
+             "cb960201fa5ad41d41d1c2c8037c71d52b72e76b16b589d71b976627c9734c9d", "8dfce16467c3a6ebb3e7242c9a551962"),
+            // tcId 311: AES-128, 0-bit IV, invalid, 0 size IV is not valid.
+            (311, false, "8f3f52e3c75c58f5cb261f518f4ad30a", "",
+             "", "",
+             "", "cf71978ffcc778f3c85ac9c31b6fe191"),
+            // tcId 315: AES-256, 0-bit IV, invalid, 0 size IV is not valid.
+            (315, false, "3f8ca47b9a940582644e8ecf9c2d44e8138377a8379c5c11aafe7fec19856cf1", "",
+             "", "",
+             "", "1726aa695fbaa21a1db88455c670a4b0"),
+        ];
+        for (tc, valid, key, iv, aad, msg, ct, tag) in cases {
+            let (key, iv, aad) = (hex(key), hex(iv), hex(aad));
+            let sealed = [hex(ct), hex(tag)].concat();
+            if iv.is_empty() {
+                assert_eq!(gcm_seal(&key, &iv, &aad, &hex(msg)), Err(Error::Length), "tcId {tc}");
+                assert_eq!(gcm_open(&key, &iv, &aad, &sealed), Err(Error::Length), "tcId {tc}");
+            } else if valid {
+                assert_eq!(gcm_seal(&key, &iv, &aad, &hex(msg)), Ok(sealed.clone()), "tcId {tc}");
+                assert_eq!(gcm_open(&key, &iv, &aad, &sealed), Ok(hex(msg)), "tcId {tc}");
+            } else {
+                assert_eq!(gcm_open(&key, &iv, &aad, &sealed), Err(Error::Invalid), "tcId {tc}");
+            }
+        }
+    }
+
     #[test]
     fn gcm_refuses_short_sealed() {
         let key = [0; 16];

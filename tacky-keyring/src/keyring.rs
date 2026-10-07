@@ -15,23 +15,43 @@
 //! | `pin`        | Argon2id(pin, salt), the same memory-hard parameters       |
 //! | `device`     | 32 bytes the host hands in; on Android they sit behind the Android Keystore and a biometric prompt |
 //!
-//! The slot name is the AEAD's associated data, so a blob cannot be moved
-//! from one slot to another. The file is JSON:
+//! The slot's name and its whole `kdf` (kind, salt, parameters, `hw`) are
+//! the AEAD's associated data (`"aad": 2`; see `slot_aad`), so a blob
+//! cannot be moved from one slot to another and no field of its derivation
+//! can be changed without the slot failing to open. The file is JSON:
 //!
 //! ```json
 //! {
-//!   "version": 1,
+//!   "version": 2,
 //!   "autolock": 900,
+//!   "check": {"nonce": "…", "sealed": "…"},
+//!   "policy": {"nonce": "…", "sealed": "…"},
 //!   "slots": {
 //!     "pin": {
 //!       "kdf": {"kind": "argon2id", "salt": "<b64 16 bytes>", "m_kib": 65536, "t": 3, "p": 1},
+//!       "aad": 2,
 //!       "nonce": "<b64 24 bytes>",
 //!       "wrapped": "<b64 48 bytes: 32 of DEK + 16 of tag>"
 //!     },
-//!     "device": {"kdf": {"kind": "none"}, "nonce": "…", "wrapped": "…"}
+//!     "device": {"kdf": {"kind": "none"}, "aad": 2, "nonce": "…", "wrapped": "…"}
 //!   }
 //! }
 //! ```
+//!
+//! **Format 1 and the move to 2** (review of tacky-crypto and
+//! tacky-keyring, 2026-10-07, S5 and S6). A version 1 file's slots bound
+//! their name alone (no `"aad"`), it had no `policy`, and its `check` could
+//! be missing. This build reads it and writes it back as version 1 for as
+//! long as nothing but metadata changes; the first unlock of a slot
+//! ([`Keyring::unwrap_recording`]) records the check and the policy if they
+//! are missing and wraps that slot again under the binding of format 2 --
+//! and under this build's Argon2 parameters, when the slot was written at
+//! cheaper ones -- and from then on the file is version 2. A slot not yet
+//! unlocked keeps its format 1 binding inside a version 2 file until it is.
+//! A build from before this refuses a version 2 file ("keyring format v2,
+//! this build reads v1"). A version 2 file always carries its check and
+//! policy, and a version 1 file never a format 2 slot: a file stripped back
+//! to look older is refused at load, not migrated again.
 //!
 //! `autolock` (seconds of inactivity before the store locks itself; 0 =
 //! never) lives here rather than in the database because it has to be read
@@ -43,10 +63,19 @@
 //! says which key the slots wrap without wrapping it again, so
 //! [`Keyring::set_slot`] can refuse a key that is not that one -- a stale
 //! DEK after a rekey or another profile's, which would otherwise be wrapped
-//! silently and leave the store unreachable once the right slot is cleared.
-//! Written with the first slot, and by [`Keyring::unwrap_recording`] into a
-//! keyring from before it existed, which older builds read as they always
-//! did.
+//! silently and leave the store unreachable once the right slot is cleared
+//! -- and [`Keyring::unwrap`] refuses a slot that opens to another key: a
+//! slot copied in from another profile's keyring under a passphrase both
+//! share (review of 2026-10-07, S6). Written with the first slot, and by
+//! [`Keyring::unwrap_recording`] into a keyring from before it existed.
+//!
+//! `"policy"` is the same under the label `tacky-keyring autolock` and the
+//! autolock value: whoever holds the DEK vouches for the delay, so one
+//! changed by hand in the file is seen at the next unlock
+//! ([`Keyring::autolock_verified`]) rather than silently obeyed. The delay
+//! is still settable while locked ([`Keyring::set_autolock`]); a value set
+//! that way is unvouched until it is set again with the key
+//! ([`Keyring::set_autolock_vouched`]).
 //!
 //! `"pending_rekey": true` is present only between the two halves of
 //! `Vault::adopt` -- the keyring written, the file not yet moved off its
@@ -85,8 +114,11 @@ pub const SLOT_PIN: &str = "pin";
 /// The slot a host-held 32-byte key unlocks.
 pub const SLOT_DEVICE: &str = "device";
 
-/// The file format this build writes and the only one it reads.
-const VERSION: u32 = 1;
+/// The file format of a keyring whose slots bind their derivation and that
+/// carries the vouched autolock; see the module docs.
+const VERSION: u32 = 2;
+/// The format before it, which this build reads and migrates.
+const VERSION_1: u32 = 1;
 
 /// Seconds of inactivity before a store with a `pin` slot locks, when the
 /// user has not chosen otherwise.
@@ -190,8 +222,12 @@ pub const ARGON2_FULL: Argon2Params = Argon2Params {
 /// Reading follows the parameters recorded in the file, so a fast-kdf build
 /// still opens what a full one wrote and the other way round.
 ///
-/// A release build with the feature on does not compile (below): the
-/// feature must never reach a shipped client.
+/// A release or optimised build with the feature on does not build: the
+/// crate's build script refuses it whatever the profile's debug assertions
+/// are (review of 2026-10-07, S4), and the `compile_error!` below refuses a
+/// build without debug assertions. The feature must never reach a shipped
+/// client; the ABI's `params` method says which parameters a library was
+/// built with, for a smoke test of what ships.
 #[cfg(not(feature = "fast-kdf"))]
 pub const ARGON2: Argon2Params = ARGON2_FULL;
 /// See [`ARGON2_FULL`]: the short test suite's parameters.
@@ -218,9 +254,28 @@ impl Dek {
         Self(k)
     }
 
-    /// A key from bytes already held.
+    /// A key from bytes already held. The array is moved in by value, so
+    /// the caller's copy is the caller's to wipe; [`Dek::from_zeroizing`]
+    /// takes one that wipes itself.
     pub fn from_bytes(bytes: [u8; 32]) -> Self {
         Self(Zeroizing::new(bytes))
+    }
+
+    /// A key from bytes already held in a wiping wrapper, kept in it: no
+    /// unwiped copy is made on the way in.
+    pub fn from_zeroizing(bytes: Zeroizing<[u8; 32]>) -> Self {
+        Self(bytes)
+    }
+
+    /// A key from a slice of exactly 32 bytes, copied straight into the
+    /// wrapper, or `None` for another length.
+    fn from_slice(bytes: &[u8]) -> Option<Self> {
+        let mut k = Zeroizing::new([0u8; 32]);
+        if bytes.len() != k.len() {
+            return None;
+        }
+        k.copy_from_slice(bytes);
+        Some(Self(k))
     }
 
     /// The raw key bytes.
@@ -323,10 +378,57 @@ enum Kdf {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Slot {
     kdf: Kdf,
+    /// What the AEAD binds: 1 (absent from the file) the slot name alone,
+    /// as format 1 wrote it; 2 the name and the whole `kdf` ([`slot_aad`]).
+    #[serde(default = "aad_1", skip_serializing_if = "is_aad_1")]
+    aad: u32,
     #[serde(with = "crate::b64")]
     nonce: Vec<u8>,
     #[serde(with = "crate::b64")]
     wrapped: Vec<u8>,
+}
+
+/// The binding every slot this build writes has.
+const AAD_2: u32 = 2;
+
+fn aad_1() -> u32 {
+    1
+}
+
+fn is_aad_1(aad: &u32) -> bool {
+    *aad == 1
+}
+
+/// The associated data a slot's wrapped DEK is sealed with.
+///
+/// Format 1 bound the slot name alone, so nothing in the AEAD covered the
+/// salt, the Argon2 parameters or `hw` (review of 2026-10-07, S6). Format 2
+/// binds a label, the name and every field of the derivation, each length
+/// prefixed or fixed in size so no two slots encode alike. A slot whose
+/// `aad` is neither is refused rather than guessed at.
+fn slot_aad(name: &str, slot: &Slot) -> Result<Vec<u8>> {
+    match slot.aad {
+        1 => Ok(name.as_bytes().to_vec()),
+        AAD_2 => {
+            let mut a = b"tacky-keyring slot v2\0".to_vec();
+            a.extend_from_slice(&u32::try_from(name.len()).unwrap_or(u32::MAX).to_le_bytes());
+            a.extend_from_slice(name.as_bytes());
+            match &slot.kdf {
+                Kdf::None => a.push(0),
+                Kdf::Argon2id { salt, params, hw } => {
+                    a.push(1);
+                    a.extend_from_slice(&u32::try_from(salt.len()).unwrap_or(u32::MAX).to_le_bytes());
+                    a.extend_from_slice(salt);
+                    for n in [params.m_kib, params.t, params.p] {
+                        a.extend_from_slice(&n.to_le_bytes());
+                    }
+                    a.push(u8::from(*hw));
+                }
+            }
+            Ok(a)
+        }
+        other => Err(KeyringError::Format(format!("{name} slot has an unknown binding (aad {other})"))),
+    }
 }
 
 /// Which DEK the slots wrap: an empty message sealed under it. See the
@@ -344,13 +446,42 @@ const CHECK_AAD: &[u8] = b"tacky-keyring check";
 
 impl Check {
     fn of(dek: &Dek) -> Result<Self> {
-        let (nonce, sealed) = seal(dek.as_bytes(), CHECK_AAD, b"")?;
-        Ok(Self { nonce, sealed })
+        Self::sealed(dek, CHECK_AAD)
     }
 
     fn matches(&self, dek: &Dek) -> bool {
-        open_sealed(dek.as_bytes(), CHECK_AAD, &self.nonce, &self.sealed).is_ok()
+        self.opens(dek, CHECK_AAD)
     }
+
+    /// The autolock policy: the same empty message under the DEK, its
+    /// associated data the label and the value vouched for.
+    fn policy(dek: &Dek, autolock: Option<u32>) -> Result<Self> {
+        Self::sealed(dek, &policy_aad(autolock))
+    }
+
+    fn vouches(&self, dek: &Dek, autolock: Option<u32>) -> bool {
+        self.opens(dek, &policy_aad(autolock))
+    }
+
+    fn sealed(dek: &Dek, aad: &[u8]) -> Result<Self> {
+        let (nonce, sealed) = seal(dek.as_bytes(), aad, b"")?;
+        Ok(Self { nonce, sealed })
+    }
+
+    fn opens(&self, dek: &Dek, aad: &[u8]) -> bool {
+        open_sealed(dek.as_bytes(), aad, &self.nonce, &self.sealed).is_ok()
+    }
+}
+
+/// `tacky-keyring autolock`, a NUL, and the value as the file writes it
+/// (`null` for none chosen).
+fn policy_aad(autolock: Option<u32>) -> Vec<u8> {
+    let mut a = b"tacky-keyring autolock\0".to_vec();
+    match autolock {
+        Some(n) => a.extend_from_slice(n.to_string().as_bytes()),
+        None => a.extend_from_slice(b"null"),
+    }
+    a
 }
 
 /// The file.
@@ -367,7 +498,20 @@ struct File {
     /// Absent in a keyring from before the check; see [`Check`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     check: Option<Check>,
+    /// The autolock vouched for by the DEK; absent in format 1. See the
+    /// module docs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    policy: Option<Check>,
     slots: BTreeMap<String, Slot>,
+}
+
+impl File {
+    /// The version this file is written as: 2 once it carries the policy
+    /// or a slot bound as format 2, else 1, so that a format 1 keyring
+    /// whose metadata alone changed stays readable by the builds before.
+    fn format(&self) -> u32 {
+        if self.policy.is_some() || self.slots.values().any(|s| s.aad != 1) { VERSION } else { VERSION_1 }
+    }
 }
 
 /// The keyring file and what it holds.
@@ -380,6 +524,9 @@ struct File {
 pub struct Keyring {
     path: PathBuf,
     file: File,
+    /// Made by [`Keyring::new`] and not saved yet: the first save must not
+    /// replace a keyring another process wrote at the path meanwhile.
+    fresh: bool,
 }
 
 impl Keyring {
@@ -401,8 +548,10 @@ impl Keyring {
                 autolock: None,
                 pending_rekey: false,
                 check: None,
+                policy: None,
                 slots: BTreeMap::new(),
             },
+            fresh: true,
         }
     }
 
@@ -423,14 +572,30 @@ impl Keyring {
         };
         let file: File = serde_json::from_slice(&bytes)
             .map_err(|e| KeyringError::Format(format!("{} is not a keyring: {e}", path.display())))?;
-        if file.version != VERSION {
+        if file.version != VERSION && file.version != VERSION_1 {
             return Err(KeyringError::Format(format!(
-                "{} is keyring format v{}, this build reads v{VERSION}",
+                "{} is keyring format v{}, this build reads v{VERSION_1} and v{VERSION}",
                 path.display(),
                 file.version
             )));
         }
-        Ok(Some(Self { path, file }))
+        // A file that says less than its format promises was cut back by
+        // hand: a version 2 keyring without its check or its policy, or a
+        // version 1 keyring with a slot only version 2 writes. Migrating it
+        // again would vouch for whatever the editor left (review of
+        // 2026-10-07, S6).
+        let stripped = match file.version {
+            VERSION => file.check.is_none() || file.policy.is_none(),
+            _ => file.policy.is_some() || file.slots.values().any(|s| s.aad != 1),
+        };
+        if stripped {
+            return Err(KeyringError::Format(format!(
+                "{} is keyring format v{} without what that format carries",
+                path.display(),
+                file.version
+            )));
+        }
+        Ok(Some(Self { path, file, fresh: false }))
     }
 
     /// Whether a keyring exists at `path`.
@@ -496,10 +661,43 @@ impl Keyring {
         }
     }
 
-    /// Set the autolock delay and save. Allowed while locked: it is metadata.
+    /// Set the autolock delay and save. Allowed while locked: it is
+    /// metadata. Nothing vouches for a delay set this way
+    /// ([`Keyring::autolock_verified`] answers false for it) until it is set
+    /// with the key, [`Keyring::set_autolock_vouched`].
     pub fn set_autolock(&mut self, seconds: u32) -> Result<()> {
         self.file.autolock = Some(seconds);
         self.save()
+    }
+
+    /// Set the autolock delay with the DEK at hand, which vouches for it
+    /// (the file's `policy`), and save.
+    ///
+    /// # Errors
+    ///
+    /// [`KeyringError::Arg`] when `dek` is not the key this keyring wraps,
+    /// or when the keyring does not yet record which key that is (a format
+    /// 1 keyring before its first unlock): a policy must not be vouched for
+    /// by a key nobody checked.
+    pub fn set_autolock_vouched(&mut self, seconds: u32, dek: &Dek) -> Result<()> {
+        match &self.file.check {
+            Some(check) if check.matches(dek) => {}
+            Some(_) => return Err(KeyringError::Arg("the key given is not the one this keyring wraps".into())),
+            None => return Err(KeyringError::Arg("this keyring does not record its key yet; unlock it first".into())),
+        }
+        let before = self.file.clone();
+        self.file.autolock = Some(seconds);
+        self.file.policy = Some(Check::policy(dek, Some(seconds))?);
+        self.save().inspect_err(|_| self.file = before)
+    }
+
+    /// Whether the autolock delay in the file is the one the holder of
+    /// `dek` last set: false for a delay changed in the file by hand, set
+    /// while locked, or in a keyring that has no policy yet (review of
+    /// 2026-10-07, S6). A host decides what to do about a false; the delay
+    /// [`Keyring::autolock`] reports is the file's either way.
+    pub fn autolock_verified(&self, dek: &Dek) -> bool {
+        self.file.policy.as_ref().is_some_and(|p| p.vouches(dek, self.file.autolock))
     }
 
     /// Whether the database beside this keyring is still under the
@@ -533,6 +731,7 @@ impl Keyring {
     /// existed takes any key until [`Keyring::unwrap_recording`] has
     /// recorded it.
     pub fn set_slot(&mut self, secret: &Secret, dek: &Dek) -> Result<()> {
+        let before = self.file.clone();
         match &self.file.check {
             Some(check) if !check.matches(dek) => {
                 return Err(KeyringError::Arg("the key given is not the one this keyring wraps".into()));
@@ -541,17 +740,18 @@ impl Keyring {
             None if self.file.slots.is_empty() => self.file.check = Some(Check::of(dek)?),
             None => {}
         }
-        let (kdf, kek) = derive_new(secret)?;
-        let (nonce, wrapped) = seal(&kek, secret.slot().as_bytes(), dek.as_bytes())?;
-        self.file.slots.insert(
-            secret.slot().to_owned(),
-            Slot {
-                kdf,
-                nonce,
-                wrapped,
-            },
-        );
-        self.save()
+        // A keyring that knows its key (it was checked just above) and has
+        // no policy yet gets one, vouching for the delay it has: the first
+        // slot of a new keyring, or a format 1 keyring being migrated.
+        if self.file.check.is_some() && self.file.policy.is_none() {
+            self.file.policy = Some(Check::policy(dek, self.file.autolock)?);
+        }
+        // A format 1 keyring that does not know its key yet stays format 1
+        // until its first unlock records it; see the module docs.
+        let aad = if self.file.check.is_some() { AAD_2 } else { 1 };
+        let slot = wrap(secret, dek, aad)?;
+        self.file.slots.insert(secret.slot().to_owned(), slot);
+        self.save().inspect_err(|_| self.file = before)
     }
 
     /// Remove `slot` and save.
@@ -582,42 +782,81 @@ impl Keyring {
     /// [`KeyringError::Arg`] when the slot does not exist at all, which
     /// a caller should report differently ("no PIN is set" rather than
     /// "wrong PIN").
+    ///
+    /// [`KeyringError::Format`] when the slot opens but to a key that is
+    /// not the one the keyring records (its check): a slot copied in from
+    /// another keyring under a secret both share, which used to unwrap to
+    /// that keyring's key and leave the host with "file is not a database"
+    /// (review of 2026-10-07, S6).
     pub fn unwrap(&self, secret: &Secret) -> Result<Dek> {
         let slot = self
             .file
             .slots
             .get(secret.slot())
             .ok_or_else(|| KeyringError::Arg(format!("no {} slot", secret.slot())))?;
+        let aad = slot_aad(secret.slot(), slot)?;
         let kek = derive_existing(secret, &slot.kdf)?;
         if slot.nonce.len() != NONCE_LEN {
             return Err(KeyringError::Format(format!("{} slot has a malformed nonce", secret.slot())));
         }
-        let plain = open_sealed(&kek, secret.slot().as_bytes(), &slot.nonce, &slot.wrapped)?;
-        let bytes: [u8; 32] = plain
-            .as_slice()
-            .try_into()
-            .map_err(|_| KeyringError::Format(format!("{} slot wraps a key of the wrong size", secret.slot())))?;
-        Ok(Dek::from_bytes(bytes))
+        let plain = open_sealed(&kek, &aad, &slot.nonce, &slot.wrapped)?;
+        // Straight from the AEAD's wiping buffer into the DEK's: no bare
+        // array on the stack between them (review of tacky-keyring, S3).
+        let dek = Dek::from_slice(&plain)
+            .ok_or_else(|| KeyringError::Format(format!("{} slot wraps a key of the wrong size", secret.slot())))?;
+        match &self.file.check {
+            Some(check) if !check.matches(&dek) => Err(KeyringError::Format(format!(
+                "the {} slot does not wrap this keyring's key",
+                secret.slot()
+            ))),
+            _ => Ok(dek),
+        }
     }
 
-    /// [`Keyring::unwrap`], and then, in a keyring from before the key check
-    /// existed, record which key its slots wrap -- the one just unwrapped,
-    /// which is the only moment the key is known to be the right one. The
-    /// record is best effort: a keyring that cannot be rewritten still
-    /// unlocks.
+    /// [`Keyring::unwrap`], and then bring the keyring up to date with the
+    /// key just unwrapped, which is the only moment it is known to be the
+    /// right one:
+    ///
+    /// - in a keyring from before the key check, record which key its slots
+    ///   wrap, and in one from before the policy, vouch for its autolock as
+    ///   it stands (format 1, migrating; see the module docs);
+    /// - wrap the slot just opened again when it is bound as format 1, or
+    ///   was derived at Argon2 parameters below this build's [`ARGON2`] --
+    ///   an older build's, a `fast-kdf` build's, or a hand-edited file's --
+    ///   so a slot written cheap does not stay cheap (review of 2026-10-07,
+    ///   S5). That costs one more derivation, once.
+    ///
+    /// All of it is best effort and saved together: a keyring that cannot be
+    /// rewritten still unlocks, and is left as it was. A wrong secret
+    /// changes nothing.
     ///
     /// # Errors
     ///
     /// As [`Keyring::unwrap`].
     pub fn unwrap_recording(&mut self, secret: &Secret) -> Result<Dek> {
         let dek = self.unwrap(secret)?;
+        let before = self.file.clone();
+        let mut changed = false;
         if self.file.check.is_none() {
             if let Ok(check) = Check::of(&dek) {
                 self.file.check = Some(check);
-                if self.save().is_err() {
-                    self.file.check = None;
-                }
+                changed = true;
             }
+        }
+        if self.file.check.is_some() && self.file.policy.is_none() {
+            if let Ok(policy) = Check::policy(&dek, self.file.autolock) {
+                self.file.policy = Some(policy);
+                changed = true;
+            }
+        }
+        if self.file.check.is_some() && self.file.slots.get(secret.slot()).is_some_and(Slot::is_dated) {
+            if let Ok(slot) = wrap(secret, &dek, AAD_2) {
+                self.file.slots.insert(secret.slot().to_owned(), slot);
+                changed = true;
+            }
+        }
+        if changed && self.save().is_err() {
+            self.file = before;
         }
         Ok(dek)
     }
@@ -642,11 +881,20 @@ impl Keyring {
     /// the pid and random bytes appended, so two writers never share one.
     /// Two writers of one keyring still race on the read-modify-write around
     /// this; the ABI serialises its calls for that.
-    fn save(&self) -> Result<()> {
+    ///
+    /// The first save of a keyring made by [`Keyring::new`] puts the file in
+    /// place only if nothing is at the path ([`publish_new`]): the ABI's
+    /// `new` checked that before deriving, and a rename would replace a
+    /// keyring another process wrote in between, orphaning its store's key
+    /// (review of tacky-crypto and tacky-keyring, 2026-10-07, nit 13). That
+    /// is [`KeyringError::Arg`], as the ABI's own check is.
+    fn save(&mut self) -> Result<()> {
         if self.file.slots.is_empty() {
             return Err(KeyringError::Arg("a keyring with no slots is never written".into()));
         }
-        let json = serde_json::to_vec_pretty(&self.file)
+        let mut file = self.file.clone();
+        file.version = file.format();
+        let json = serde_json::to_vec_pretty(&file)
             .map_err(|e| KeyringError::Format(format!("cannot encode keyring: {e}")))?;
         let mut tmp = self.path.clone().into_os_string();
         tmp.push(format!(".tmp.{}.", std::process::id()));
@@ -667,14 +915,38 @@ impl Keyring {
             f.write_all(&json)?;
             f.sync_all()?;
             drop(f);
-            fs::rename(&tmp, &self.path)
+            if self.fresh { publish_new(&tmp, &self.path) } else { fs::rename(&tmp, &self.path) }
         })();
         if let Err(e) = written {
             let _ = fs::remove_file(&tmp);
+            if self.fresh && e.kind() == std::io::ErrorKind::AlreadyExists {
+                return Err(KeyringError::Arg(format!("a keyring exists at {}; delete it first", self.path.display())));
+            }
             return Err(io(e));
         }
+        self.fresh = false;
         sync_parent(&self.path);
         Ok(())
+    }
+}
+
+/// Put the written temporary `tmp` at `path` only if nothing is there yet:
+/// a hard link, which fails on an existing name as a rename does not, and
+/// then the temporary's own name removed. Where the file system has no hard
+/// links (Emscripten's), the name is claimed with an O_EXCL create instead
+/// and the temporary renamed over the claim, which leaves an empty file
+/// rather than a keyring if the process dies between the two.
+fn publish_new(tmp: &Path, path: &Path) -> std::io::Result<()> {
+    match fs::hard_link(tmp, path) {
+        Ok(()) => {
+            let _ = fs::remove_file(tmp);
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
+        Err(_) => {
+            fs::OpenOptions::new().write(true).create_new(true).open(path)?;
+            fs::rename(tmp, path)
+        }
     }
 }
 
@@ -788,6 +1060,32 @@ fn pin_and_device(pin: &[u8], device: &[u8; 32]) -> Zeroizing<Vec<u8>> {
     v.extend_from_slice(pin);
     v.extend_from_slice(device);
     v
+}
+
+impl Slot {
+    /// Whether the slot should be wrapped again the next time it is opened:
+    /// bound as format 1, or derived at less memory or fewer passes than
+    /// this build's [`ARGON2`].
+    fn is_dated(&self) -> bool {
+        self.aad != AAD_2
+            || matches!(&self.kdf, Kdf::Argon2id { params, .. } if params.m_kib < ARGON2.m_kib || params.t < ARGON2.t)
+    }
+}
+
+/// `dek` wrapped under `secret` as a fresh slot: a new salt and this build's
+/// parameters, a new nonce, bound as `aad` says.
+fn wrap(secret: &Secret, dek: &Dek, aad: u32) -> Result<Slot> {
+    let (kdf, kek) = derive_new(secret)?;
+    let mut slot = Slot {
+        kdf,
+        aad,
+        nonce: Vec::new(),
+        wrapped: Vec::new(),
+    };
+    let (nonce, wrapped) = seal(&kek, &slot_aad(secret.slot(), &slot)?, dek.as_bytes())?;
+    slot.nonce = nonce;
+    slot.wrapped = wrapped;
+    Ok(slot)
 }
 
 /// A fresh KDF description for `secret` and the KEK it yields.
@@ -1005,20 +1303,19 @@ mod tests {
             ("p", Argon2Params { p: 0, ..ARGON2 }),
             ("m", Argon2Params { m_kib: 4, ..ARGON2 }),
         ] {
-            let (nonce, wrapped) = seal(&zeros, SLOT_PASSPHRASE.as_bytes(), planted.as_bytes()).unwrap();
-            let mut file = k.file.clone();
-            file.slots.insert(
-                SLOT_PASSPHRASE.to_owned(),
-                Slot {
-                    kdf: Kdf::Argon2id {
-                        salt: fresh_salt(),
-                        params,
-                        hw: false,
-                    },
-                    nonce,
-                    wrapped,
+            let mut slot = Slot {
+                kdf: Kdf::Argon2id {
+                    salt: fresh_salt(),
+                    params,
+                    hw: false,
                 },
-            );
+                aad: AAD_2,
+                nonce: Vec::new(),
+                wrapped: Vec::new(),
+            };
+            (slot.nonce, slot.wrapped) = seal(&zeros, &slot_aad(SLOT_PASSPHRASE, &slot).unwrap(), planted.as_bytes()).unwrap();
+            let mut file = k.file.clone();
+            file.slots.insert(SLOT_PASSPHRASE.to_owned(), slot);
             fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
             let loaded = Keyring::load(&path).unwrap().unwrap();
             for pw in ["correct horse", "whatever", ""] {
@@ -1039,9 +1336,11 @@ mod tests {
         k.set_slot(&Secret::key([1u8; 32]), &dek).unwrap();
         let v: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         let at = |p: &str| v.pointer(p).cloned().unwrap_or(serde_json::Value::Null);
-        assert_eq!(at("/version"), 1);
+        assert_eq!(at("/version"), 2);
         assert!(at("/autolock").is_null());
         assert_eq!(at("/slots/pin/kdf/kind"), "argon2id");
+        assert_eq!((at("/slots/pin/aad"), at("/slots/device/aad")), (2.into(), 2.into()));
+        assert!(at("/policy/nonce").is_string() && at("/policy/sealed").is_string());
         assert_eq!(at("/slots/pin/kdf/m_kib"), ARGON2.m_kib);
         assert_eq!(at("/slots/device/kdf/kind"), "none");
         assert!(at("/slots/device/kdf/salt").is_null());
@@ -1104,15 +1403,27 @@ mod tests {
         let _ = fs::remove_file(&path);
     }
 
+    /// A keyring as format 1 wrote it before the key check existed: one
+    /// device slot under `key`, bound by its name alone, no check, no
+    /// policy, `autolock` as given.
+    fn format_1(path: &Path, key: [u8; 32], dek: &Dek, autolock: Option<u32>) -> Keyring {
+        use base64::Engine as _;
+        let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+        let (nonce, wrapped) = seal(&key, SLOT_DEVICE.as_bytes(), dek.as_bytes()).unwrap();
+        let v = serde_json::json!({
+            "version": 1,
+            "autolock": autolock,
+            "slots": {"device": {"kdf": {"kind": "none"}, "nonce": b64(&nonce), "wrapped": b64(&wrapped)}},
+        });
+        fs::write(path, serde_json::to_vec_pretty(&v).unwrap()).unwrap();
+        Keyring::load(path).unwrap().unwrap()
+    }
+
     #[test]
     fn a_keyring_from_before_the_check_records_it_at_its_first_unwrap() {
         let path = temp("late-check");
         let dek = Dek::generate();
-        let mut k = Keyring::new(&path);
-        k.set_slot(&Secret::key([6u8; 32]), &dek).unwrap();
-        let mut k = edited(&path, |v| {
-            v.as_object_mut().unwrap().remove("check");
-        });
+        let mut k = format_1(&path, [6u8; 32], &dek, None);
         assert_eq!(k.unwrap_recording(&Secret::key([6u8; 32])).unwrap().as_bytes(), dek.as_bytes());
         let v: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert!(v.pointer("/check/sealed").is_some(), "recorded on disk");
@@ -1120,17 +1431,72 @@ mod tests {
         assert!(matches!(k.set_slot(&Secret::pin("1234"), &Dek::generate()), Err(KeyringError::Arg(_))));
         k.set_slot(&Secret::pin("1234"), &dek).unwrap();
         // A wrong secret records nothing, and changes nothing.
-        let mut k = edited(&path, |v| {
-            v.as_object_mut().unwrap().remove("check");
-        });
+        let mut k = format_1(&path, [6u8; 32], &dek, None);
+        let before = fs::read(&path).unwrap();
         assert_eq!(k.unwrap_recording(&Secret::key([9u8; 32])).unwrap_err(), KeyringError::WrongSecret);
-        let v: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        assert!(v.pointer("/check").is_none());
+        assert_eq!(fs::read(&path).unwrap(), before);
         let _ = fs::remove_file(&path);
     }
 
+    /// Review of tacky-crypto and tacky-keyring, 2026-10-07, S6: the
+    /// migration. A format 1 keyring unlocks; its first unlock records the
+    /// check and the policy and wraps the slot again bound as format 2, and
+    /// the file is version 2 from then on, opening as before.
     #[test]
-    fn unlock_cost_is_what_the_module_doc_claims() {
+    fn a_format_1_keyring_unlocks_and_moves_to_format_2_at_its_first_unlock() {
+        let path = temp("format-1");
+        let dek = Dek::generate();
+        let mut k = format_1(&path, [6u8; 32], &dek, Some(60));
+        assert_eq!(k.unwrap(&Secret::key([6u8; 32])).unwrap().as_bytes(), dek.as_bytes(), "read as it is");
+        // Metadata alone keeps it format 1, for the builds before this one.
+        k.set_autolock(120).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!((v["version"].clone(), v.pointer("/slots/device/aad").cloned()), (1.into(), None));
+        assert_eq!(k.unwrap_recording(&Secret::key([6u8; 32])).unwrap().as_bytes(), dek.as_bytes());
+        let v: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!((v["version"].clone(), v["slots"]["device"]["aad"].clone()), (2.into(), 2.into()));
+        let k = Keyring::load(&path).unwrap().unwrap();
+        assert_eq!(k.unwrap(&Secret::key([6u8; 32])).unwrap().as_bytes(), dek.as_bytes());
+        assert!(k.autolock_verified(&dek), "the delay it had is vouched for from here on");
+        assert_eq!(k.autolock(), 120);
+        let _ = fs::remove_file(&path);
+    }
+
+    /// A file cut back to look older is refused, not migrated again: a
+    /// version 2 keyring without its check or its policy, and a version 1
+    /// keyring holding a slot only version 2 writes.
+    #[test]
+    fn a_keyring_stripped_of_what_its_format_carries_is_refused_at_load() {
+        let path = temp("stripped");
+        let mut k = Keyring::new(&path);
+        k.set_slot(&Secret::key([6u8; 32]), &Dek::generate()).unwrap();
+        let pristine: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let edits: [(&str, fn(&mut serde_json::Value)); 3] = [
+            ("v2 without check", |v| drop(v.as_object_mut().unwrap().remove("check"))),
+            ("v2 without policy", |v| drop(v.as_object_mut().unwrap().remove("policy"))),
+            ("v1 with a v2 slot", |v| {
+                let o = v.as_object_mut().unwrap();
+                o.remove("check");
+                o.remove("policy");
+                o.insert("version".into(), 1.into());
+            }),
+        ];
+        for (what, edit) in edits {
+            let mut v = pristine.clone();
+            edit(&mut v);
+            fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+            let err = Keyring::load(&path).unwrap_err();
+            assert!(matches!(&err, KeyringError::Format(m) if m.contains("without what that format carries")), "{what}: {err:?}");
+        }
+        let _ = fs::remove_file(&path);
+    }
+
+    /// A regression guard, not the module doc's claim (64 MiB, about 0.3 s
+    /// on a phone): under `fast-kdf` it times 8 MiB and one pass. Named for
+    /// what it checks since 2026-10-07 (review of tacky-crypto and
+    /// tacky-keyring, nit 11: it was `unlock_cost_is_what_the_module_doc_claims`).
+    #[test]
+    fn one_unwrap_at_this_build_s_parameters_takes_under_five_seconds() {
         let dek = Dek::generate();
         let mut k = Keyring::new(temp("cost"));
         k.set_slot(&Secret::pin("1234"), &dek).unwrap();
@@ -1269,11 +1635,7 @@ mod tests {
     fn a_keyring_from_before_the_check_takes_a_new_slot_for_any_key() {
         let path = temp("pre-check-slot");
         let dek = Dek::generate();
-        let mut k = Keyring::new(&path);
-        k.set_slot(&Secret::key([6u8; 32]), &dek).unwrap();
-        let mut k = edited(&path, |v| {
-            v.as_object_mut().unwrap().remove("check");
-        });
+        let mut k = format_1(&path, [6u8; 32], &dek, None);
         // Nothing records which key the slots wrap, so nothing can refuse
         // one -- and nothing is recorded by the write either.
         let other = Dek::generate();
@@ -1293,17 +1655,14 @@ mod tests {
         fs::create_dir(&dir).unwrap();
         let path = dir.join("store.keys");
         let dek = Dek::generate();
-        let mut k = Keyring::new(&path);
-        k.set_slot(&Secret::key([6u8; 32]), &dek).unwrap();
-        let mut k = edited(&path, |v| {
-            v.as_object_mut().unwrap().remove("check");
-        });
+        let mut k = format_1(&path, [6u8; 32], &dek, None);
         // The directory goes and a plain file takes its name: no write
         // under it can succeed, whoever runs this.
         fs::remove_dir_all(&dir).unwrap();
         fs::write(&dir, b"not a directory").unwrap();
         assert_eq!(k.unwrap_recording(&Secret::key([6u8; 32])).unwrap().as_bytes(), dek.as_bytes());
-        assert!(k.file.check.is_none(), "a record that was not saved is not kept");
+        assert!(k.file.check.is_none() && k.file.policy.is_none(), "a record that was not saved is not kept");
+        assert_eq!(k.file.slots[SLOT_DEVICE].aad, 1, "nor the slot wrapped again");
         let err = k.set_autolock(60).unwrap_err();
         assert!(matches!(&err, KeyringError::Io(m) if m.starts_with("cannot write ")), "{err:?}");
         fs::remove_file(&dir).unwrap();
@@ -1334,7 +1693,7 @@ mod tests {
         let mut k = edited(&path, |v| {
             for at in ["/slots/device", "/check"] {
                 let o = v.pointer(at).unwrap().as_object().unwrap().clone();
-                let fields: &[&str] = if at == "/check" { &["nonce", "sealed"] } else { &["kdf", "nonce", "wrapped"] };
+                let fields: &[&str] = if at == "/check" { &["nonce", "sealed"] } else { &["kdf", "aad", "nonce", "wrapped"] };
                 *v.pointer_mut(at).unwrap() = fields.iter().map(|f| o[*f].clone()).collect();
             }
         });
@@ -1380,10 +1739,10 @@ mod tests {
         k.set_slot(&Secret::key([1u8; 32]), &Dek::generate()).unwrap();
         assert_eq!(Keyring::load(&path).unwrap().unwrap().slots(), vec!["device"]);
         let mut v: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        v["version"] = 2.into();
+        v["version"] = 3.into();
         fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
         let err = Keyring::load(&path).unwrap_err();
-        assert_eq!(err, KeyringError::Format(format!("{} is keyring format v2, this build reads v1", path.display())));
+        assert_eq!(err, KeyringError::Format(format!("{} is keyring format v3, this build reads v1 and v2", path.display())));
         fs::write(&path, b"{\"version\": 1").unwrap();
         let err = Keyring::load(&path).unwrap_err();
         assert!(matches!(&err, KeyringError::Format(m) if m.contains("is not a keyring")), "{err:?}");
@@ -1414,16 +1773,175 @@ mod tests {
         let _ = fs::remove_file(&path);
     }
 
+    /// Review of tacky-crypto and tacky-keyring, 2026-10-07, S6: a slot
+    /// copied from another profile's keyring, under a passphrase both
+    /// share, opens -- its KEK is the passphrase's -- but to the other
+    /// profile's key, which the key check refuses by name.
+    #[test]
+    fn a_slot_copied_from_another_keyring_is_refused_not_unwrapped_to_its_key() {
+        let (a, b) = (temp("copied-a"), temp("copied-b"));
+        let (dek_a, dek_b) = (Dek::generate(), Dek::generate());
+        let mut ka = Keyring::new(&a);
+        ka.set_slot(&Secret::passphrase("shared horse"), &dek_a).unwrap();
+        let mut kb = Keyring::new(&b);
+        kb.set_slot(&Secret::passphrase("shared horse"), &dek_b).unwrap();
+        kb.set_slot(&Secret::key([7u8; 32]), &dek_b).unwrap();
+        let from_a: serde_json::Value = serde_json::from_slice(&fs::read(&a).unwrap()).unwrap();
+        let mut kb = edited(&b, |v| v["slots"]["passphrase"] = from_a["slots"]["passphrase"].clone());
+        let refused = KeyringError::Format("the passphrase slot does not wrap this keyring's key".into());
+        assert_eq!(kb.unwrap(&Secret::passphrase("shared horse")).unwrap_err(), refused);
+        let before = fs::read(&b).unwrap();
+        assert_eq!(kb.unwrap_recording(&Secret::passphrase("shared horse")).unwrap_err(), refused);
+        assert_eq!(fs::read(&b).unwrap(), before, "and nothing is recorded from it");
+        assert_eq!(kb.unwrap(&Secret::key([7u8; 32])).unwrap().as_bytes(), dek_b.as_bytes(), "the keyring's own slot still opens");
+        for p in [&a, &b] {
+            let _ = fs::remove_file(p);
+        }
+    }
+
+    /// Format 2 binds every field of a slot's derivation, and the binding
+    /// itself: each one changed gives other associated data, and a slot
+    /// whose `aad` is taken off reads as format 1 and does not open.
+    #[test]
+    fn every_field_of_a_slot_s_derivation_is_in_its_associated_data() {
+        let slot = |kdf: Kdf| Slot { kdf, aad: AAD_2, nonce: vec![], wrapped: vec![] };
+        let argon = |salt: &[u8], m_kib, t, p, hw| slot(Kdf::Argon2id { salt: salt.to_vec(), params: Argon2Params { m_kib, t, p }, hw });
+        let base = slot_aad("pin", &argon(b"0123456789abcdef", 65536, 3, 1, false)).unwrap();
+        for other in [
+            argon(b"0123456789abcdeF", 65536, 3, 1, false),
+            argon(b"0123456789abcde", 65536, 3, 1, false),
+            argon(b"0123456789abcdef", 8192, 3, 1, false),
+            argon(b"0123456789abcdef", 65536, 1, 1, false),
+            argon(b"0123456789abcdef", 65536, 3, 2, false),
+            argon(b"0123456789abcdef", 65536, 3, 1, true),
+            slot(Kdf::None),
+        ] {
+            assert_ne!(slot_aad("pin", &other).unwrap(), base, "{other:?}");
+        }
+        assert_ne!(slot_aad("passphrase", &argon(b"0123456789abcdef", 65536, 3, 1, false)).unwrap(), base);
+        assert_eq!(slot_aad("pin", &Slot { aad: 1, ..argon(b"x", 1, 1, 1, false) }).unwrap(), b"pin");
+        assert!(matches!(slot_aad("pin", &Slot { aad: 3, ..slot(Kdf::None) }), Err(KeyringError::Format(_))));
+
+        let path = temp("binding");
+        let mut k = Keyring::new(&path);
+        k.set_slot(&Secret::key([4u8; 32]), &Dek::generate()).unwrap();
+        let k = edited(&path, |v| drop(v["slots"]["device"].as_object_mut().unwrap().remove("aad")));
+        assert_eq!(k.unwrap(&Secret::key([4u8; 32])).unwrap_err(), KeyringError::WrongSecret);
+        let _ = fs::remove_file(&path);
+    }
+
+    /// Review of tacky-crypto and tacky-keyring, 2026-10-07, S6: the
+    /// autolock delay changed in the file by hand is seen at the next
+    /// unlock; one set with the key is vouched for.
+    #[test]
+    fn a_tampered_autolock_is_seen_at_the_next_unlock() {
+        let path = temp("autolock-tamper");
+        let dek = Dek::generate();
+        let mut k = Keyring::new(&path);
+        k.set_slot(&Secret::pin("1234"), &dek).unwrap();
+        assert!(k.autolock_verified(&dek), "the first slot vouches for the default");
+        k.set_autolock_vouched(60, &dek).unwrap();
+        let k = Keyring::load(&path).unwrap().unwrap();
+        assert!(k.autolock_verified(&dek) && k.autolock() == 60);
+        let mut k = edited(&path, |v| v["autolock"] = 0.into());
+        let unlocked = k.unwrap_recording(&Secret::pin("1234")).unwrap();
+        assert_eq!(k.autolock(), 0, "the file's delay is the one reported");
+        assert!(!k.autolock_verified(&unlocked), "but not vouched for");
+        assert!(!Keyring::load(&path).unwrap().unwrap().autolock_verified(&dek), "and the unlock did not vouch for it either");
+        // Set while locked: the same, until it is set with the key.
+        k.set_autolock(30).unwrap();
+        assert!(!k.autolock_verified(&dek));
+        k.set_autolock_vouched(30, &dek).unwrap();
+        assert!(k.autolock_verified(&dek));
+        assert!(!k.autolock_verified(&Dek::generate()), "vouched for by this keyring's key alone");
+        assert_eq!(
+            k.set_autolock_vouched(5, &Dek::generate()).unwrap_err(),
+            KeyringError::Arg("the key given is not the one this keyring wraps".into())
+        );
+        assert_eq!(Keyring::load(&path).unwrap().unwrap().autolock(), 30, "a refused vouch changes nothing");
+        let _ = fs::remove_file(&path);
+    }
+
+    /// A pin slot as an older or a `fast-kdf` build wrote it: Argon2id at
+    /// `params`, bound as format 2.
+    fn plant_pin(k: &mut Keyring, pin: &[u8], dek: &Dek, params: Argon2Params) {
+        let salt = fresh_salt();
+        let kek = argon2id(pin, &salt, params).unwrap();
+        let mut slot = Slot {
+            kdf: Kdf::Argon2id { salt, params, hw: false },
+            aad: AAD_2,
+            nonce: Vec::new(),
+            wrapped: Vec::new(),
+        };
+        (slot.nonce, slot.wrapped) = seal(&kek, &slot_aad(SLOT_PIN, &slot).unwrap(), dek.as_bytes()).unwrap();
+        k.file.slots.insert(SLOT_PIN.to_owned(), slot);
+        k.save().unwrap();
+    }
+
+    /// Review of tacky-crypto and tacky-keyring, 2026-10-07, S5: a slot
+    /// derived at less memory or fewer passes than this build's is wrapped
+    /// again at this build's on its next unlock, and still opens; a wrong
+    /// PIN leaves the file as it was.
+    #[test]
+    fn a_slot_written_at_cheaper_argon2_parameters_is_raised_when_it_is_unlocked() {
+        let path = temp("raise");
+        let dek = Dek::generate();
+        let mut k = Keyring::new(&path);
+        k.set_slot(&Secret::key([2u8; 32]), &dek).unwrap();
+        let cheap = Argon2Params { m_kib: 1024, t: 1, p: 1 };
+        plant_pin(&mut k, b"482913", &dek, cheap);
+        let mut k = Keyring::load(&path).unwrap().unwrap();
+        let before = fs::read(&path).unwrap();
+        assert_eq!(k.unwrap_recording(&Secret::pin("482914")).unwrap_err(), KeyringError::WrongSecret);
+        assert_eq!(fs::read(&path).unwrap(), before, "a wrong PIN changes nothing");
+        assert_eq!(k.unwrap_recording(&Secret::pin("482913")).unwrap().as_bytes(), dek.as_bytes());
+        let v: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!((v["slots"]["pin"]["kdf"]["m_kib"].clone(), v["slots"]["pin"]["kdf"]["t"].clone()), (ARGON2.m_kib.into(), ARGON2.t.into()));
+        let k = Keyring::load(&path).unwrap().unwrap();
+        assert_eq!(k.unwrap(&Secret::pin("482913")).unwrap().as_bytes(), dek.as_bytes());
+        // At this build's parameters already, the slot is left alone.
+        let mut k = k;
+        let before = fs::read(&path).unwrap();
+        k.unwrap_recording(&Secret::pin("482913")).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), before);
+        let _ = fs::remove_file(&path);
+    }
+
+    /// Review of tacky-crypto and tacky-keyring, 2026-10-07, nit 13: two
+    /// processes that each found no keyring and each made one -- the second
+    /// to save is refused, and the first one's keyring stands.
+    #[test]
+    fn a_new_keyring_never_replaces_one_written_at_its_path_meanwhile() {
+        let path = temp("raced");
+        let (ours, theirs) = (Dek::generate(), Dek::generate());
+        let mut late = Keyring::new(&path);
+        let mut early = Keyring::new(&path);
+        early.set_slot(&Secret::key([1u8; 32]), &theirs).unwrap();
+        assert_eq!(
+            late.set_slot(&Secret::key([2u8; 32]), &ours).unwrap_err(),
+            KeyringError::Arg(format!("a keyring exists at {}; delete it first", path.display()))
+        );
+        let k = Keyring::load(&path).unwrap().unwrap();
+        assert_eq!(k.slots(), vec!["device"]);
+        assert_eq!(k.unwrap(&Secret::key([1u8; 32])).unwrap().as_bytes(), theirs.as_bytes(), "the first keyring stands");
+        // No temporary is left beside it, and later saves replace as before.
+        let dir = path.parent().unwrap();
+        let stem = path.file_name().unwrap().to_str().unwrap().to_owned();
+        let left = fs::read_dir(dir).unwrap().filter_map(|e| e.ok()).filter(|e| e.file_name().to_string_lossy().starts_with(&format!("{stem}.tmp."))).count();
+        assert_eq!(left, 0);
+        early.set_autolock(60).unwrap();
+        assert_eq!(Keyring::load(&path).unwrap().unwrap().autolock(), 60);
+        let _ = fs::remove_file(&path);
+    }
+
     #[test]
     fn a_slot_that_opens_to_a_key_of_the_wrong_size_is_a_format_error() {
         let path = temp("wrong-size");
         let mut k = Keyring::new(&path);
         k.set_slot(&Secret::key([3u8; 32]), &Dek::generate()).unwrap();
         // Sealed correctly under the slot's KEK, but 31 bytes.
-        let (nonce, wrapped) = seal(&[3u8; 32], SLOT_DEVICE.as_bytes(), &[0u8; 31]).unwrap();
         let slot = k.file.slots.get_mut(SLOT_DEVICE).unwrap();
-        slot.nonce = nonce;
-        slot.wrapped = wrapped;
+        (slot.nonce, slot.wrapped) = seal(&[3u8; 32], &slot_aad(SLOT_DEVICE, slot).unwrap(), &[0u8; 31]).unwrap();
         assert_eq!(
             k.unwrap(&Secret::key([3u8; 32])).unwrap_err(),
             KeyringError::Format("device slot wraps a key of the wrong size".into())

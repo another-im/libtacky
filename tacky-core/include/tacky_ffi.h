@@ -6,7 +6,7 @@
  * for any call is `cargo doc -p tacky-core` and this file agree by
  * construction.
  *
- * Two subsystems here, beside the two of tacky_stream.h:
+ * Two subsystems here, beside the two of tacky_core.h:
  *
  *   tacky_keyring_*   keyring  (tacky-keyring): the <store>.keys file beside
  *            the host's SQLite store and the sealing primitives, as one
@@ -16,27 +16,37 @@
  *            handle; feed it ciphertext, take ciphertext out, write and
  *            read plaintext. No socket: the host moves the bytes. Life
  *            and codes: the module docs of src/ffi/tls.rs. Its trust
- *            overrides and info are structs of tacky_stream.h.
+ *            overrides and info are structs of tacky_core.h.
  *
  * The stream core (tacky_stream_*) and the fragment API (tacky_xml_*) are
- * declared in tacky_stream.h, written by hand and included below.
+ * declared in tacky_core.h, written by hand and included below.
  *
- * Conventions:
- *   - Every function returns an int code; 0 is success. On failure
- *     tacky_keyring_last_error() (or tacky_tls_last_error(),
+ * Conventions, for the two subsystems here (tacky_core.h states its own,
+ * which agree):
+ *   - A call that can fail returns an int code, 0 on success: TACKY_TLS_*
+ *     and TACKY_KEYRING_* are positive, tacky_core.h's negative. On a
+ *     failure tacky_keyring_last_error() (or tacky_tls_last_error(),
  *     tacky_stream_last_error(): one slot) holds a NUL-terminated message
- *     for the calling thread, valid until the next failing call.
- *   - Buffers the library hands out (uint8_t **out, size_t *out_len) are
- *     freed with the matching *_free(p, len), exactly once.
- *   - Handles are opaque; destroy/close them exactly once. Every handle is
- *     internally synchronised and may be used from any thread, calls on one
- *     handle serialising against each other; only its destroy/close must not
- *     overlap another call on it. The one exception is TackyTls (tacky_tls_*),
- *     which is not synchronised: one thread at a time, the caller serialising.
+ *     for the calling thread, valid until the next failing call on it.
+ *     The destroys and frees return nothing; tacky_tls_state answers bits.
+ *   - What the library hands out is freed exactly once by its own call:
+ *     tacky_tls_take's bytes with tacky_tls_free(p, len), and the keyring's
+ *     JSON, a NUL-terminated string, with tacky_keyring_free(p), which takes
+ *     no length.
+ *   - Strings are UTF-8. The keyring's method and JSON, both ways, are
+ *     NUL-terminated; tacky_tls_* names its server with a NUL-terminated
+ *     string and moves bytes with a length.
+ *   - Threads. The keyring has no handle and no state between calls: any
+ *     thread may call it, and calls naming one keyring file serialise
+ *     inside it. A TackyTls (tacky_tls_*) is not synchronised: one thread
+ *     at a time, the caller serialising, and its destroy overlapping no
+ *     other call on it. A tacky_stream_t is not synchronised either, and
+ *     stricter: one host thread for the handle's whole life (its wake alone
+ *     runs elsewhere), as tacky_core.h says; the tacky_xml_* calls may be
+ *     made from any thread. Handles are opaque and destroyed exactly once.
  *   - A Rust panic inside any call is caught at the boundary and reported as
  *     the subsystem's *_E_PANIC code with the message in *_last_error();
  *     nothing unwinds into C and the handle stays valid.
- *   - Strings are UTF-8; JSON is not NUL-terminated and carries its length.
  */
 
 
@@ -45,7 +55,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
-#include "tacky_stream.h"
+#include "tacky_core.h"
 
 /*
  Success.
@@ -217,7 +227,7 @@ int tacky_tls_new(const char *server_name, const char *ca_file, TackyTls **out);
  for none), each the pin of one exact leaf (`sha256_hex`), an exception
  until a moment (`ignore_until`, seconds since the epoch, 0 or less for
  none), or both, for the server name `host` (`tacky_trust_override_t` in
- tacky_stream.h; `crate::stream::certtrust`). Consulted only after the normal
+ tacky_core.h; `crate::stream::certtrust`). Consulted only after the normal
  verification refused; the handshake signature is checked as always. A
  refusal they do not answer fails the handshake as before, and
  [`tacky_tls_info`]'s `certificate` then holds the report. An entry with
@@ -294,7 +304,7 @@ int tacky_tls_state(const TackyTls *t);
 
 /*
  What was negotiated, into `*info` (`tacky_tls_info_t` in
- tacky_stream.h): `protocol` ("TLSv1_3", ...), `cipher`, `alpn`
+ tacky_core.h): `protocol` ("TLSv1_3", ...), `cipher`, `alpn`
  ("http/1.1" or ""), `server_name`, `error` (the failure, "" when none),
  `handshaking` and `peer_closed` (0 or 1), and `certificate`: NULL, or
  the report of the certificate the verifier refused. The empty strings

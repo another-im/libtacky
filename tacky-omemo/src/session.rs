@@ -27,7 +27,21 @@
 //! - *Restart*: a pre-key message with a base key other than the one this
 //!   session was accepted from is the peer having started over; the session
 //!   is accepted from it anew, as libsignal does (picomemo keeps the old
-//!   state and fails the MAC).
+//!   state and fails the MAC). The state it replaces is kept as the
+//!   *previous* one, libsignal's archived session state cut to one: a
+//!   message the current state refuses is tried on it, and whichever opens
+//!   it becomes current. That is what lets two devices that initiated at
+//!   once, each restarting from the other's key exchange, find each other
+//!   again: each one's next message opens on the other's previous state.
+//! - *Replay*: the base keys of the last [`MAX_ACCEPTED_BASES`] key
+//!   exchanges the session was accepted or restarted from are kept, and a
+//!   pre-key message naming one that is no longer the current or the
+//!   previous state's is [`Error::State`]. A one-time pre-key cannot be
+//!   used twice anyway, but a key exchange without one (a bundle that had
+//!   none left) could otherwise be replayed after the peer restarted,
+//!   showing its message again and replacing the live session with one the
+//!   peer no longer has. The store keeps the same for a session the host
+//!   dropped ([`Store`]'s accepted base keys, per signed pre-key).
 //!
 //! A refused message changes nothing: every decrypt works on a copy of the
 //! session (and of the store, whose one-time pre-key an X3DH consumes) and
@@ -59,6 +73,15 @@ pub const MAX_SKIP: u32 = 2000;
 /// How many skipped message keys a session keeps, oldest dropped first.
 pub const MAX_SKIPPED_KEYS: usize = 1000;
 
+/// How many base keys of accepted key exchanges a session remembers to
+/// refuse their replay: libsignal's count of archived session states.
+pub const MAX_ACCEPTED_BASES: usize = 40;
+
+/// The version of [`Session::to_bytes`]'s record: 2 since the previous
+/// state and the accepted base keys were added (2026-10-07). A record
+/// without a version is version 1, read and upgraded in place.
+pub const SESSION_FORMAT: u32 = 2;
+
 /// After how many received messages without a reply a heartbeat is due
 /// (an empty key message, so the receiving chain is ratcheted and old
 /// keys can go): picomemo's and Conversations' practice.
@@ -80,7 +103,7 @@ pub struct PeerBundle {
 }
 
 /// What a wrapped key came with.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Unwrapped {
     /// The key material the sender wrapped: empty for our heartbeats, not
     /// for every client's (picomemo's are 32 zero bytes); a heartbeat is
@@ -91,10 +114,23 @@ pub struct Unwrapped {
     pub used_prekey: Option<u32>,
 }
 
+/// The key material stays out of every debug print: its length is shown.
+impl std::fmt::Debug for Unwrapped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Unwrapped").field("key_material_len", &self.key_material.len()).field("used_prekey", &self.used_prekey).finish()
+    }
+}
+
 /// The Double Ratchet state with one peer device.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Session<P: Profile> {
     state: State,
+    /// The state the last restart replaced, tried when the current one
+    /// refuses a message.
+    previous: Option<State>,
+    /// The base keys of the key exchanges this session was accepted or
+    /// restarted from, oldest first, at most [`MAX_ACCEPTED_BASES`].
+    accepted: Vec<Key>,
     profile: PhantomData<P>,
 }
 
@@ -156,7 +192,7 @@ impl<P: Profile> Session<P> {
     /// results become the root key, and the first message out will be a
     /// pre-key message until the peer replies.
     pub fn initiate(store: &Store, bundle: &PeerBundle) -> Result<Self, Error> {
-        State::initiate::<P>(store, bundle).map(Self::typed)
+        Ok(Self::typed(State::initiate::<P>(store, bundle)?, None, Vec::new()))
     }
 
     /// Accept a session as the responder (Bob) from the first message a
@@ -165,9 +201,10 @@ impl<P: Profile> Session<P> {
     /// longer has it or the signed pre-key), X3DH runs with our keys, and
     /// the message inside is unwrapped at once.
     pub fn accept(store: &mut Store, prekey_message: &[u8]) -> Result<(Self, Unwrapped), Error> {
-        let (state, next_store, unwrapped) = State::receive_prekey::<P>(None, store, prekey_message)?;
+        let message = wire::parse_prekey_message::<P>(prekey_message)?;
+        let (state, next_store, unwrapped) = State::accept::<P>(store, &message)?;
         *store = next_store;
-        Ok((Self::typed(state), unwrapped))
+        Ok((Self::typed(state, None, vec![message.base]), unwrapped))
     }
 
     /// Wrap `key_material` for the peer: the bytes for the `<key>` element,
@@ -181,20 +218,75 @@ impl<P: Profile> Session<P> {
     /// pre-key message. A pre-key message whose base key is the one this
     /// session was accepted from is the peer repeating the key exchange
     /// because they have not seen a reply yet, and its inner message is
-    /// taken as is; one with another base key restarts the session from
-    /// our side with the store's keys, as the peer evidently did from
-    /// theirs. The MAC is checked before anything is believed
-    /// ([`Error::Crypto`]); a message too far ahead is [`Error::State`].
+    /// taken as is (so is one from the previous state's, which then
+    /// becomes current); one with a base key accepted before and no longer
+    /// either state's is a replay, [`Error::State`]; one with a new base key
+    /// restarts the session from our side with the store's keys, as the
+    /// peer evidently did from theirs, and the state it replaces is kept as
+    /// the previous. A ratchet message the current state refuses is tried
+    /// on the previous one, which becomes current if it opens it. The MAC
+    /// is checked before anything is believed ([`Error::Crypto`]); a
+    /// message too far ahead is [`Error::State`]. A restart under another
+    /// identity key than the session's is [`Error::Identity`], once the
+    /// message has verified, and changes nothing: anyone can make a valid
+    /// key exchange from our public bundle, so a new identity under a
+    /// device we have a session with is for the host to decide on, through
+    /// [`Session::accept`] and its trust, as for a device it never saw.
     pub fn decrypt_key(&mut self, store: &mut Store, bytes: &[u8], prekey: bool) -> Result<Unwrapped, Error> {
+        let our_identity = store.identity().public;
         if prekey {
-            let (state, next_store, unwrapped) = State::receive_prekey::<P>(Some(&self.state), store, bytes)?;
-            (self.state, *store) = (state, next_store);
+            let message = wire::parse_prekey_message::<P>(bytes)?;
+            // The key exchange of the current state, or of the previous one,
+            // repeated by a peer that has not seen an answer yet.
+            for current in [true, false] {
+                let candidate = if current { Some(&self.state) } else { self.previous.as_ref() };
+                let Some(candidate) = candidate.filter(|state| state.accepted_base == Some(message.base)) else { continue };
+                let mut state = candidate.clone();
+                let key_material = state.receive_from::<P>(&our_identity, &message.message, true)?;
+                self.keep(state, current);
+                return Ok(Unwrapped { key_material, used_prekey: None });
+            }
+            if self.accepted.contains(&message.base) {
+                return Err(Error::State);
+            }
+            let (state, next_store, unwrapped) = State::accept::<P>(store, &message)?;
+            if state.remote_identity != self.state.remote_identity {
+                return Err(Error::Identity);
+            }
+            self.previous = Some(std::mem::replace(&mut self.state, state));
+            self.accepted.push(message.base);
+            let excess = self.accepted.len().saturating_sub(MAX_ACCEPTED_BASES);
+            self.accepted.drain(..excess);
+            *store = next_store;
             return Ok(unwrapped);
         }
         let mut state = self.state.clone();
-        let key_material = state.receive::<P>(&store.identity().public, bytes)?;
-        self.state = state;
-        Ok(Unwrapped { key_material, used_prekey: None })
+        let refused = match state.receive::<P>(&our_identity, bytes) {
+            Ok(key_material) => {
+                self.state = state;
+                return Ok(Unwrapped { key_material, used_prekey: None });
+            }
+            Err(error) => error,
+        };
+        if let Some(previous) = self.previous.as_ref().filter(|_| refused != Error::Encoding) {
+            let mut state = previous.clone();
+            if let Ok(key_material) = state.receive::<P>(&our_identity, bytes) {
+                self.keep(state, false);
+                return Ok(Unwrapped { key_material, used_prekey: None });
+            }
+        }
+        Err(refused)
+    }
+
+    /// `state`, advanced past a message, in place of the current state or
+    /// (`current` false) of the previous one, which then becomes current
+    /// and the current one previous.
+    fn keep(&mut self, state: State, current: bool) {
+        if current {
+            self.state = state;
+        } else {
+            self.previous = Some(std::mem::replace(&mut self.state, state));
+        }
     }
 
     /// Whether a heartbeat is due: [`HEARTBEAT_AFTER`] messages received
@@ -210,22 +302,80 @@ impl<P: Profile> Session<P> {
 
     /// The session as bytes for the host to keep: a protobuf of this
     /// module's own field numbers, documented in the function. The secrets
-    /// are in it; the host stores it as it stores the store.
-    ///
-    /// 1 the peer's identity, 2 the root key, 3 our ratchet secret (its
-    /// public half is recomputed), 4 the sending chain key, 5 its message
-    /// count, 6 the previous sending chain's, 7 the peer's ratchet key
-    /// (absent until known), 8 the receiving chain key, 9 its message
-    /// count, 10 a skipped key, repeated oldest first (a message of 1 the
-    /// ratchet key, 2 the message number, 3 the seed), 11 the pending key
-    /// exchange (a message of 1 the base key, 2 the one-time pre-key id if
-    /// any, 3 the signed pre-key id), 12 the accepted base key, 13 the
-    /// messages received since our last send. The keys are 32 raw bytes,
-    /// the counts varints. Nothing in it depends on the profile. It wipes
+    /// are in it; the host stores it as it stores the store. It wipes
     /// itself when dropped.
+    ///
+    /// The current state's fields: 1 the peer's identity, 2 the root key,
+    /// 3 our ratchet secret (its public half is recomputed), 4 the sending
+    /// chain key, 5 its message count, 6 the previous sending chain's, 7
+    /// the peer's ratchet key (absent until known), 8 the receiving chain
+    /// key, 9 its message count, 10 a skipped key, repeated oldest first (a
+    /// message of 1 the ratchet key, 2 the message number, 3 the seed), 11
+    /// the pending key exchange (a message of 1 the base key, 2 the
+    /// one-time pre-key id if any, 3 the signed pre-key id), 12 the
+    /// accepted base key, 13 the messages received since our last send.
+    /// Then the session's: 14 the format, [`SESSION_FORMAT`]; 15 the
+    /// profile's [`Profile::ID`]; 16 the previous state, if any, a message
+    /// of fields 1 to 13; 17 an accepted base key, repeated oldest first.
+    /// The keys are 32 raw bytes, the counts varints.
+    ///
+    /// A record without field 14 is version 1, written before 2026-10-07:
+    /// fields 1 to 13 alone, of OMEMO 0.3. [`Session::from_bytes`] reads it
+    /// as a session with no previous state whose one accepted base key is
+    /// field 12, and `to_bytes` writes it back as version 2.
     pub fn to_bytes(&self) -> Zeroizing<Vec<u8>> {
-        let state = &self.state;
         let mut writer = protobuf::Writer::new();
+        self.state.write(&mut writer);
+        writer.uint(14, SESSION_FORMAT.into()).uint(15, P::ID.into());
+        if let Some(previous) = &self.previous {
+            let mut entry = protobuf::Writer::new();
+            previous.write(&mut entry);
+            writer.bytes(16, &entry.finish_secret());
+        }
+        for base in &self.accepted {
+            writer.bytes(17, base);
+        }
+        writer.finish_secret()
+    }
+
+    /// The inverse of [`Session::to_bytes`], version 1 records included;
+    /// anything else, another version or another profile's record among
+    /// them, is [`Error::Encoding`].
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let fields = protobuf::fields(bytes)?;
+        let state = State::read(&fields)?;
+        let Some(format) = optional_number(&fields, 14)? else {
+            // Version 1: OMEMO 0.3's, and nothing but the one state.
+            if P::ID != crate::Legacy::ID || [15, 16, 17].iter().any(|number| fields.iter().any(|(n, _)| n == number)) {
+                return Err(Error::Encoding);
+            }
+            let accepted = state.accepted_base.into_iter().collect();
+            return Ok(Self::typed(state, None, accepted));
+        };
+        if format != SESSION_FORMAT || required_number(&fields, 15)? != P::ID {
+            return Err(Error::Encoding);
+        }
+        let previous = protobuf::bytes(&fields, 16)?.map(|entry| State::read(&protobuf::fields(entry)?)).transpose()?;
+        let accepted = crate::read_repeated(&fields, 17, |value| match value {
+            Value::Bytes(base) => Key::try_from(*base).map_err(|_| Error::Encoding),
+            Value::Varint(_) => Err(Error::Encoding),
+        })?;
+        if accepted.len() > MAX_ACCEPTED_BASES {
+            return Err(Error::Encoding);
+        }
+        Ok(Self::typed(state, previous, accepted))
+    }
+
+    /// The states under this session's profile.
+    fn typed(state: State, previous: Option<State>, accepted: Vec<Key>) -> Self {
+        Session { state, previous, accepted, profile: PhantomData }
+    }
+}
+
+impl State {
+    /// Fields 1 to 13 of [`Session::to_bytes`] into `writer`.
+    fn write(&self, writer: &mut protobuf::Writer) {
+        let state = self;
         writer
             .bytes(1, &state.remote_identity)
             .bytes(2, &state.root)
@@ -255,23 +405,16 @@ impl<P: Profile> Session<P> {
         if let Some(base) = &state.accepted_base {
             writer.bytes(12, base);
         }
-        writer.finish_secret()
     }
 
-    /// The inverse of [`Session::to_bytes`]; anything else is
-    /// [`Error::Encoding`].
-    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
-        let fields = protobuf::fields(bytes)?;
-        let skipped = fields
-            .iter()
-            .filter(|(number, _)| *number == 10)
-            .map(|(_, value)| {
-                let Value::Bytes(entry) = value else { return Err(Error::Encoding) };
-                let entry = protobuf::fields(entry)?;
-                Ok(SkippedKey { dh: required_key(&entry, 1)?, n: required_number(&entry, 2)?, seed: required_key(&entry, 3)? })
-            })
-            .collect::<Result<_, _>>()?;
-        let pending = protobuf::bytes(&fields, 11)?
+    /// Fields 1 to 13 of [`Session::to_bytes`] out of `fields`.
+    fn read(fields: &[(u32, Value<'_>)]) -> Result<Self, Error> {
+        let skipped = crate::read_repeated(fields, 10, |value| {
+            let Value::Bytes(entry) = value else { return Err(Error::Encoding) };
+            let entry = protobuf::fields(entry)?;
+            Ok(SkippedKey { dh: required_key(&entry, 1)?, n: required_number(&entry, 2)?, seed: required_key(&entry, 3)? })
+        })?;
+        let pending = protobuf::bytes(fields, 11)?
             .map(|entry| {
                 let entry = protobuf::fields(entry)?;
                 Ok::<_, Error>(Pending {
@@ -281,41 +424,51 @@ impl<P: Profile> Session<P> {
                 })
             })
             .transpose()?;
-        Ok(Self::typed(State {
-            remote_identity: required_key(&fields, 1)?,
-            root: required_key(&fields, 2)?,
-            ratchet: KeyPair::from_secret(required_key(&fields, 3)?),
-            sending: required_key(&fields, 4)?,
-            sent: required_number(&fields, 5)?,
-            previous_sent: required_number(&fields, 6)?,
-            their_ratchet: optional_key(&fields, 7)?,
-            receiving: required_key(&fields, 8)?,
-            received: required_number(&fields, 9)?,
+        // What to_bytes never writes: more skipped keys than are kept, a
+        // count of keys received with no chain to receive on, a pending key
+        // exchange of ours beside an accepted one of theirs.
+        let state = State {
+            remote_identity: required_key(fields, 1)?,
+            root: required_key(fields, 2)?,
+            ratchet: KeyPair::from_secret(required_key(fields, 3)?),
+            sending: required_key(fields, 4)?,
+            sent: required_number(fields, 5)?,
+            previous_sent: required_number(fields, 6)?,
+            their_ratchet: optional_key(fields, 7)?,
+            receiving: required_key(fields, 8)?,
+            received: required_number(fields, 9)?,
             skipped,
             pending,
-            accepted_base: optional_key(&fields, 12)?,
-            since_sent: required_number(&fields, 13)?,
-        }))
+            accepted_base: optional_key(fields, 12)?,
+            since_sent: required_number(fields, 13)?,
+        };
+        if state.skipped.len() > MAX_SKIPPED_KEYS
+            || (state.received > 0 && state.their_ratchet.is_none())
+            || (state.pending.is_some() && state.accepted_base.is_some())
+        {
+            return Err(Error::Encoding);
+        }
+        Ok(state)
     }
 
-    /// The state under this session's profile.
-    fn typed(state: State) -> Self {
-        Session { state, profile: PhantomData }
-    }
-}
-
-impl State {
     /// X3DH as Alice, against the peer's bundle.
     fn initiate<P: Profile>(store: &Store, bundle: &PeerBundle) -> Result<Self, Error> {
-        let (signed_prekey_id, signed_prekey) = bundle.signed_prekey;
+        let signed_prekey = bundle.signed_prekey.1;
         crate::xeddsa::verify(&bundle.identity, &wire::encode_key::<P>(&signed_prekey), &bundle.signature)?;
-        let base = KeyPair::generate()?;
-        let identity = store.identity();
-        let mut agreements = Zeroizing::new(vec![
-            dh(&identity.secret, &signed_prekey)?,
-            dh(&base.secret, &bundle.identity)?,
-            dh(&base.secret, &signed_prekey)?,
-        ]);
+        State::initiate_with::<P>(store.identity(), bundle, KeyPair::generate()?, KeyPair::generate()?)
+    }
+
+    /// X3DH as Alice with the base pair and first ratchet pair given, the
+    /// bundle's signature taken as checked: [`State::initiate`]'s body, and
+    /// what the known-answer tests drive.
+    fn initiate_with<P: Profile>(identity: &KeyPair, bundle: &PeerBundle, base: KeyPair, ratchet: KeyPair) -> Result<Self, Error> {
+        let (signed_prekey_id, signed_prekey) = bundle.signed_prekey;
+        // Room for all four at once: a push past the capacity would free
+        // the first three unwiped.
+        let mut agreements = Zeroizing::new(Vec::with_capacity(4));
+        agreements.push(dh(&identity.secret, &signed_prekey)?);
+        agreements.push(dh(&base.secret, &bundle.identity)?);
+        agreements.push(dh(&base.secret, &signed_prekey)?);
         if let Some((_, prekey)) = &bundle.prekey {
             agreements.push(dh(&base.secret, prekey)?);
         }
@@ -323,7 +476,7 @@ impl State {
         // libsignal's Alice: the X3DH chain receives under the signed
         // pre-key, and a ratchet pair of her own, not the base key as
         // picomemo has it, sends.
-        let mut state = State::fresh(bundle.identity, root, KeyPair::generate()?);
+        let mut state = State::fresh(bundle.identity, root, ratchet);
         state.their_ratchet = Some(signed_prekey);
         state.receiving = chain;
         state.sending = state.root_step::<P>(&signed_prekey)?;
@@ -336,13 +489,20 @@ impl State {
     /// and base key.
     fn respond<P: Profile>(store: &mut Store, message: &PreKeyMessage) -> Result<Self, Error> {
         let signed = store.signed_prekey(message.signed_prekey_id).ok_or(Error::State)?.clone();
-        let prekey = message.prekey_id.map(|id| store.take_prekey(id).ok_or(Error::State)).transpose()?;
+        let prekey = match message.prekey_id {
+            Some(id) => Some(store.take_prekey(id).ok_or(Error::State)?),
+            // Nothing is consumed, so the store remembers the base key
+            // instead, for as long as the signed pre-key lives.
+            None => {
+                store.note_accepted_base(message.signed_prekey_id, &message.base)?;
+                None
+            }
+        };
         let identity = store.identity();
-        let mut agreements = Zeroizing::new(vec![
-            dh(&signed.secret, &message.identity)?,
-            dh(&identity.secret, &message.base)?,
-            dh(&signed.secret, &message.base)?,
-        ]);
+        let mut agreements = Zeroizing::new(Vec::with_capacity(4));
+        agreements.push(dh(&signed.secret, &message.identity)?);
+        agreements.push(dh(&identity.secret, &message.base)?);
+        agreements.push(dh(&signed.secret, &message.base)?);
         if let Some(prekey) = &prekey {
             agreements.push(dh(&prekey.secret, &message.base)?);
         }
@@ -376,31 +536,29 @@ impl State {
         }
     }
 
-    /// The pre-key message in `bytes` unwrapped: by `current` when it is
-    /// the state accepted from that very key exchange, else by a state
-    /// accepted from it now. The state, the store and what was unwrapped
-    /// are returned for the caller to keep, so a failure leaves it its own.
-    fn receive_prekey<P: Profile>(current: Option<&Self>, store: &Store, bytes: &[u8]) -> Result<(Self, Store, Unwrapped), Error> {
-        let message = wire::parse_prekey_message::<P>(bytes)?;
+    /// A state accepted from `message` now, with what it unwrapped and the
+    /// store with the one-time pre-key consumed (or the base key noted), for
+    /// the caller to keep, so a failure leaves it its own.
+    fn accept<P: Profile>(store: &Store, message: &PreKeyMessage) -> Result<(Self, Store, Unwrapped), Error> {
         let mut store = store.clone();
-        let (mut state, used_prekey) = match current {
-            Some(current) if current.accepted_base == Some(message.base) => (current.clone(), None),
-            _ => (State::respond::<P>(&mut store, &message)?, message.prekey_id),
-        };
+        let mut state = State::respond::<P>(&mut store, message)?;
         let key_material = state.receive::<P>(&store.identity().public, &message.message)?;
-        Ok((state, store, Unwrapped { key_material, used_prekey }))
+        Ok((state, store, Unwrapped { key_material, used_prekey: message.prekey_id }))
     }
 
     /// RatchetEncrypt: the sending chain stepped once for a message, which
     /// carries the key exchange while it is pending.
     fn send<P: Profile>(&mut self, our_identity: &Key, key_material: &[u8]) -> Result<(Vec<u8>, bool), Error> {
+        // A counter at its end refuses (a peer's forged one, or a chain
+        // 2^32 messages long) rather than wrapping.
+        let sent = self.sent.checked_add(1).ok_or(Error::State)?;
         let (seed, sending) = chain_step(&self.sending);
         let keys = message_keys::<P>(&seed)?;
         let ciphertext = aes::encrypt(Mode::CbcPkcs7, &keys[..32], &iv(&keys), key_material).map_err(crypto)?;
         let header = Header { dh: self.ratchet.public, n: self.sent, pn: self.previous_sent };
-        let message = wire::encode_message::<P>(&header, &ciphertext, &key(&keys[32..64]), our_identity, &self.remote_identity);
-        self.sending = sending;
-        self.sent += 1;
+        let message = wire::encode_message::<P>(&header, &ciphertext, &Zeroizing::new(key(&keys[32..64])), our_identity, &self.remote_identity);
+        self.sending = *sending;
+        self.sent = sent;
         self.since_sent = 0;
         Ok(match &self.pending {
             None => (message, false),
@@ -421,11 +579,24 @@ impl State {
     /// advanced past it. On failure the state is left half-stepped, so the
     /// callers run this on a copy.
     fn receive<P: Profile>(&mut self, our_identity: &Key, bytes: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
+        self.receive_from::<P>(our_identity, bytes, false)
+    }
+
+    /// [`State::receive`] for the message inside a repeat of the key
+    /// exchange this state was accepted from (`repeat`): the initiator
+    /// sends those only on its first chain, so one under another ratchet
+    /// key than the peer's current one, and not among the skipped keys, is
+    /// a replay from a chain this state has left, [`Error::State`], rather
+    /// than a ratchet step to try.
+    fn receive_from<P: Profile>(&mut self, our_identity: &Key, bytes: &[u8], repeat: bool) -> Result<Zeroizing<Vec<u8>>, Error> {
         let message = wire::parse_message::<P>(bytes)?;
         let Header { dh: their_ratchet, n, pn } = message.header;
         let seed = match self.take_skipped(&their_ratchet, n) {
             Some(seed) => seed,
             None => {
+                if repeat && self.their_ratchet.is_some_and(|current| current != their_ratchet) {
+                    return Err(Error::State);
+                }
                 if self.their_ratchet != Some(their_ratchet) {
                     self.skip(pn)?;
                     self.dh_ratchet::<P>(their_ratchet)?;
@@ -435,11 +606,11 @@ impl State {
                     return Err(Error::State);
                 }
                 self.skip(n)?;
-                self.next_receiving_seed()
+                self.next_receiving_seed()?
             }
         };
         let keys = message_keys::<P>(&seed)?;
-        let mac = wire::mac::<P>(&key(&keys[32..64]), &self.remote_identity, our_identity, &message.signed);
+        let mac = wire::mac::<P>(&Zeroizing::new(key(&keys[32..64])), &self.remote_identity, our_identity, &message.signed);
         if !tacky_crypto::ct_eq(&mac, &message.mac) {
             return Err(Error::Crypto);
         }
@@ -482,10 +653,13 @@ impl State {
         if until.saturating_sub(self.received) > MAX_SKIP {
             return Err(Error::State);
         }
+        // Room first: the state is a clone whose vector is full, and a
+        // push past it would free every seed in it unwiped.
+        crate::reserve_wiped(&mut self.skipped, until.saturating_sub(self.received) as usize);
         while self.received < until {
             let n = self.received;
-            let seed = self.next_receiving_seed();
-            self.skipped.push(SkippedKey { dh, n, seed });
+            let seed = self.next_receiving_seed()?;
+            self.skipped.push(SkippedKey { dh, n, seed: *seed });
         }
         let excess = self.skipped.len().saturating_sub(MAX_SKIPPED_KEYS);
         self.skipped.drain(..excess);
@@ -494,17 +668,20 @@ impl State {
 
     /// The skipped key for message `n` under ratchet key `dh`, removed: a
     /// key opens one message.
-    fn take_skipped(&mut self, dh: &Key, n: u32) -> Option<Key> {
+    fn take_skipped(&mut self, dh: &Key, n: u32) -> Option<Zeroizing<Key>> {
         let index = self.skipped.iter().position(|skipped| skipped.dh == *dh && skipped.n == n)?;
-        Some(self.skipped.remove(index).seed)
+        Some(Zeroizing::new(self.skipped.remove(index).seed))
     }
 
     /// The receiving chain stepped once; the step's message key seed.
-    fn next_receiving_seed(&mut self) -> Key {
+    /// [`Error::State`] at the end of the counter: a wrapped count would
+    /// let a message behind the chain read as ahead of it.
+    fn next_receiving_seed(&mut self) -> Result<Zeroizing<Key>, Error> {
+        let received = self.received.checked_add(1).ok_or(Error::State)?;
         let (seed, receiving) = chain_step(&self.receiving);
-        self.receiving = receiving;
-        self.received += 1;
-        seed
+        self.receiving = *receiving;
+        self.received = received;
+        Ok(seed)
     }
 }
 
@@ -512,7 +689,8 @@ impl State {
 /// input off any valid curve point) and the agreements, into the root key
 /// and the first chain key.
 fn x3dh<P: Profile>(agreements: &[Key]) -> Result<(Key, Key), Error> {
-    let mut master = Zeroizing::new(vec![0xFF; 32]);
+    let mut master = Zeroizing::new(Vec::with_capacity(32 * (1 + agreements.len())));
+    master.extend([0xFF; 32]);
     master.extend(agreements.iter().flatten());
     let out = hkdf::<64>(&[], &master, P::INFO_X3DH)?;
     Ok((key(&out[..32]), key(&out[32..])))
@@ -547,10 +725,10 @@ fn hkdf<const N: usize>(salt: &[u8], ikm: &[u8], info: &[u8]) -> Result<Zeroizin
 /// KDF_CK: a chain key gives a message key seed (HMAC over 0x01) and the
 /// next chain key (HMAC over 0x02).
 /// The HMACs' own buffers are wiped once the keys are out of them.
-fn chain_step(chain: &Key) -> (Key, Key) {
+fn chain_step(chain: &Key) -> (Zeroizing<Key>, Zeroizing<Key>) {
     let seed = Zeroizing::new(hash::hmac(Hash::Sha256, chain, &[1]));
     let next = Zeroizing::new(hash::hmac(Hash::Sha256, chain, &[2]));
-    (key(&seed), key(&next))
+    (Zeroizing::new(key(&seed)), Zeroizing::new(key(&next)))
 }
 
 /// A seed's 80 bytes of message keys: the AES-256 key, the MAC key and the
@@ -722,6 +900,133 @@ mod tests {
         let before = b.to_bytes();
         assert_eq!(b.decrypt_key(&mut bob, &bytes, false).unwrap_err(), Error::Crypto);
         assert_eq!(b.to_bytes(), before);
+
+        // And after the session has been put away and taken out again.
+        let (again, _) = a.encrypt_key(&alice, b"once more").unwrap();
+        b.decrypt_key(&mut bob, &again, false).unwrap();
+        let mut restored = Omemo::from_bytes(&b.to_bytes()).unwrap();
+        let before = restored.to_bytes();
+        assert_eq!(restored.decrypt_key(&mut bob, &again, false).unwrap_err(), Error::State);
+        assert_eq!(restored.to_bytes(), before);
+        // A message opened from a skipped key, and a pre-key message after
+        // a restart: replay_of_a_message_opened_from_a_skipped_key_is_refused
+        // and a_replayed_prekey_message_without_a_prekey_is_refused.
+    }
+
+    #[test]
+    fn a_replayed_prekey_message_after_the_ratchet_moved_on_is_state() {
+        let mut alice = Store::generate().unwrap();
+        let mut bob = Store::generate().unwrap();
+        let mut a = Omemo::initiate(&alice, &bundle_of(&bob, true)).unwrap();
+        let (first, _) = a.encrypt_key(&alice, b"first").unwrap();
+        let (mut b, _) = Omemo::accept(&mut bob, &first).unwrap();
+        deliver(&bob, &mut b, &mut alice, &mut a, b"reply");
+        deliver(&alice, &mut a, &mut bob, &mut b, b"on a new chain");
+        // The exchange is the session's own, but its chain is left: not a
+        // ratchet step to try (which would be Crypto), a replay.
+        let before = b.to_bytes();
+        assert_eq!(b.decrypt_key(&mut bob, &first, true).unwrap_err(), Error::State);
+        assert_eq!(b.to_bytes(), before);
+    }
+
+    #[test]
+    fn replay_of_a_message_opened_from_a_skipped_key_is_refused() {
+        let (alice, mut a, mut bob, mut b) = established();
+        let sent: Vec<_> = (0..2).map(|i| a.encrypt_key(&alice, &[i]).unwrap().0).collect();
+        b.decrypt_key(&mut bob, &sent[1], false).unwrap();
+        assert_eq!(*b.decrypt_key(&mut bob, &sent[0], false).unwrap().key_material, [0], "late, from its skipped key");
+        let before = b.to_bytes();
+        for message in &sent {
+            assert_eq!(b.decrypt_key(&mut bob, message, false).unwrap_err(), Error::State);
+            assert_eq!(b.to_bytes(), before);
+        }
+    }
+
+    #[test]
+    fn a_gap_past_max_skip_in_the_previous_chain_is_refused() {
+        let (mut alice, mut a, mut bob, mut b) = established();
+        deliver(&alice, &mut a, &mut bob, &mut b, b"seen");
+        for _ in 0..MAX_SKIP + 2 {
+            a.encrypt_key(&alice, b"never delivered").unwrap();
+        }
+        // Alice ratchets on Bob's answer; her next message says her last
+        // chain was MAX_SKIP + 3 long, of which Bob has seen one.
+        deliver(&bob, &mut b, &mut alice, &mut a, b"answer");
+        let (next, _) = a.encrypt_key(&alice, b"new chain").unwrap();
+        assert_eq!(wire::parse_message::<Legacy>(&next).unwrap().header.pn, MAX_SKIP + 3);
+        let before = b.to_bytes();
+        assert_eq!(b.decrypt_key(&mut bob, &next, false).unwrap_err(), Error::State);
+        assert_eq!(b.to_bytes(), before);
+    }
+
+    #[test]
+    fn skipped_keys_are_capped_across_several_chains() {
+        let (mut alice, mut a, mut bob, mut b) = established();
+        let first: Vec<_> = (0..601).map(|_| a.encrypt_key(&alice, b"chain one").unwrap().0).collect();
+        b.decrypt_key(&mut bob, &first[600], false).unwrap();
+        assert_eq!(b.state.skipped.len(), 600);
+        deliver(&bob, &mut b, &mut alice, &mut a, b"answer");
+        let second: Vec<_> = (0..601).map(|_| a.encrypt_key(&alice, b"chain two").unwrap().0).collect();
+        b.decrypt_key(&mut bob, &second[600], false).unwrap();
+        assert_eq!(b.state.skipped.len(), MAX_SKIPPED_KEYS, "1200 skipped, the oldest 200 gone");
+        // The first chain's oldest are gone; its key, no longer the peer's,
+        // reads as a new one whose step fails the MAC.
+        assert_eq!(b.decrypt_key(&mut bob, &first[199], false).unwrap_err(), Error::Crypto);
+        assert_eq!(*b.decrypt_key(&mut bob, &first[200], false).unwrap().key_material, b"chain one");
+        assert_eq!(*b.decrypt_key(&mut bob, &second[0], false).unwrap().key_material, b"chain two");
+    }
+
+    #[test]
+    fn a_prekey_message_against_the_previous_signed_prekey_opens_and_one_two_rotations_old_is_state() {
+        let alice = Store::generate().unwrap();
+        let mut bob = Store::generate().unwrap();
+        let mut a = Omemo::initiate(&alice, &bundle_of(&bob, true)).unwrap();
+        let (first, _) = a.encrypt_key(&alice, b"first").unwrap();
+        bob.rotate_signed_prekey().unwrap();
+        let (_, unwrapped) = Omemo::accept(&mut bob.clone(), &first).unwrap();
+        assert_eq!(*unwrapped.key_material, b"first", "one rotation old");
+        bob.rotate_signed_prekey().unwrap();
+        let store = bob.clone();
+        assert_eq!(Omemo::accept(&mut bob, &first).unwrap_err(), Error::State, "two rotations old");
+        assert_eq!(bob, store);
+    }
+
+    #[test]
+    fn forgotten_previous_signed_prekey_refuses_a_late_prekey_message() {
+        let alice = Store::generate().unwrap();
+        let mut bob = Store::generate().unwrap();
+        let mut a = Omemo::initiate(&alice, &bundle_of(&bob, true)).unwrap();
+        let (late, _) = a.encrypt_key(&alice, b"late").unwrap();
+        bob.rotate_signed_prekey().unwrap();
+        assert!(Omemo::accept(&mut bob.clone(), &late).is_ok(), "within the window");
+        bob.forget_previous_signed_prekey();
+        let store = bob.clone();
+        assert_eq!(Omemo::accept(&mut bob, &late).unwrap_err(), Error::State);
+        assert_eq!(bob, store);
+    }
+
+    #[test]
+    fn tampered_header_fields_fail_the_mac() {
+        let (alice, mut a, mut bob, mut b) = established();
+        let (bytes, _) = a.encrypt_key(&alice, b"intact").unwrap();
+        let message = wire::parse_message::<Legacy>(&bytes).unwrap();
+        // The header changed inside the MACed protobuf, the MAC kept.
+        let with = |header: Header| {
+            let mut forged = wire::encode_message::<Legacy>(&header, &message.ciphertext, &[0; 32], &[0; 32], &[0; 32]);
+            let at = forged.len() - 8;
+            forged[at..].copy_from_slice(&message.mac);
+            forged
+        };
+        let header = message.header;
+        let mut dh = header.dh;
+        dh[5] ^= 1;
+        let (session, store) = (b.to_bytes(), bob.clone());
+        for forged in [with(Header { n: header.n + 1, ..header }), with(Header { pn: header.pn + 1, ..header }), with(Header { dh, ..header })] {
+            assert_eq!(b.decrypt_key(&mut bob, &forged, false).unwrap_err(), Error::Crypto);
+            assert_eq!((b.to_bytes(), &bob), (session.clone(), &store));
+        }
+        assert_eq!(with(header), bytes, "re-encoded unchanged, the same bytes");
+        assert_eq!(*b.decrypt_key(&mut bob, &bytes, false).unwrap().key_material, b"intact");
     }
 
     #[test]
@@ -780,7 +1085,7 @@ mod tests {
         let keys = message_keys::<Legacy>(&seed).unwrap();
         let ciphertext = aes::encrypt(Mode::CbcNoPadding, &keys[..32], &iv(&keys), &[0; 16]).unwrap();
         let header = Header { dh: a.state.ratchet.public, n: a.state.sent, pn: a.state.previous_sent };
-        let bytes = wire::encode_message::<Legacy>(&header, &ciphertext, &key(&keys[32..64]), &alice.identity().public, &bob.identity().public);
+        let bytes = wire::encode_message::<Legacy>(&header, &ciphertext, &Zeroizing::new(key(&keys[32..64])), &alice.identity().public, &bob.identity().public);
         let before = b.to_bytes();
         assert_eq!(b.decrypt_key(&mut bob, &bytes, false).unwrap_err(), Error::Crypto);
         assert_eq!(b.to_bytes(), before);
@@ -902,6 +1207,49 @@ mod tests {
         for bytes in bad {
             assert_eq!(Omemo::from_bytes(&bytes).unwrap_err(), Error::Encoding);
         }
+
+        // Records whole but for a state to_bytes never makes.
+        let (_, _, _, b) = started();
+        let mut state = b.state.clone();
+        let refused = |state: &State| {
+            let mut writer = protobuf::Writer::new();
+            state.write(&mut writer);
+            Omemo::from_bytes(&writer.finish())
+        };
+        state.skipped = (0..MAX_SKIPPED_KEYS as u32).map(|n| SkippedKey { dh: [1; 32], n, seed: [2; 32] }).collect();
+        assert!(refused(&state).is_ok(), "as many skipped keys as are kept");
+        state.skipped.push(SkippedKey { dh: [1; 32], n: 5000, seed: [2; 32] });
+        assert_eq!(refused(&state).unwrap_err(), Error::Encoding, "one more");
+        let mut state = b.state.clone();
+        (state.their_ratchet, state.received) = (None, 1);
+        assert_eq!(refused(&state).unwrap_err(), Error::Encoding, "received with no chain");
+        let mut state = b.state.clone();
+        state.pending = Some(Pending { base: [3; 32], prekey_id: None, signed_prekey_id: 1 });
+        assert_eq!(refused(&state).unwrap_err(), Error::Encoding, "pending beside accepted");
+    }
+
+    #[test]
+    fn counters_at_u32_max_are_refused() {
+        let (alice, mut a, mut bob, mut b) = established();
+        deliver(&alice, &mut a, &mut bob, &mut b, b"on Alice's chain");
+        let with = |session: &Omemo, field: fn(&mut protobuf::Writer)| {
+            let mut writer = protobuf::Writer::new();
+            field(&mut writer);
+            Omemo::from_bytes(&[&session.to_bytes()[..], &writer.finish()[..]].concat()).unwrap()
+        };
+        // Bob one message from the end of Alice's chain; hers says u32::MAX.
+        let mut b = with(&b, |w| _ = w.uint(9, u64::from(u32::MAX) - 1));
+        let (bytes, _) = a.encrypt_key(&alice, b"far").unwrap();
+        let header = Header { n: u32::MAX, ..wire::parse_message::<Legacy>(&bytes).unwrap().header };
+        let forged = wire::encode_message::<Legacy>(&header, &[0; 16], &[0; 32], &alice.identity().public, &bob.identity().public);
+        let before = b.to_bytes();
+        assert_eq!(b.decrypt_key(&mut bob, &forged, false).unwrap_err(), Error::State);
+        assert_eq!(b.to_bytes(), before);
+        // Alice with a sending chain at its end.
+        let mut a = with(&a, |w| _ = w.uint(5, u32::MAX.into()));
+        let before = a.to_bytes();
+        assert_eq!(a.encrypt_key(&alice, b"one too many").unwrap_err(), Error::State);
+        assert_eq!(a.to_bytes(), before);
     }
 
     #[test]
@@ -919,14 +1267,265 @@ mod tests {
         assert_eq!(*again.decrypt_key(&mut alice, &reply, false).unwrap().key_material, b"welcome back");
     }
 
-    /// What holds a secret wipes it when dropped: the state, a skipped key
-    /// taken out of it or dropped as the oldest, what a message unwrapped,
-    /// and the session's bytes.
+    include!("../tests/vectors/libsignal.rs");
+
+    fn hex32(text: &str) -> Key {
+        std::array::from_fn(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap())
+    }
+
+    /// Bob's half of libsignal's RatchetingSessionTest: his sending chain is
+    /// the vector's; Alice's half from her keys, against values computed
+    /// apart (tests/vectors/libsignal.rs says why the two differ).
     #[test]
-    fn secrets_are_wiped_when_dropped() {
+    fn x3dh_and_first_chain_match_libsignal_without_a_prekey() {
+        let bob = Store::with_keys(KeyPair::from_secret(hex32(BOB_IDENTITY_PRIVATE)), (1, KeyPair::from_secret(hex32(BOB_SIGNED_PREKEY_PRIVATE))), None);
+        assert_eq!(bob.identity().public, hex32(BOB_IDENTITY_PUBLIC));
+        let message = |base: &str, prekey_id| PreKeyMessage { prekey_id, signed_prekey_id: 1, identity: hex32(ALICE_IDENTITY_PUBLIC), base: hex32(base), message: Vec::new() };
+        let state = State::respond::<Legacy>(&mut bob.clone(), &message(ALICE_BASE_PUBLIC, None)).unwrap();
+        assert_eq!(state.sending, hex32(SENDER_AND_RECEIVER_CHAIN), "libsignal's Bob");
+        x3dh_matches(0, &bob, None);
+    }
+
+    #[test]
+    fn x3dh_and_first_chain_match_libsignal_with_a_prekey() {
+        let prekey = KeyPair::from_secret(hex32(ONE_TIME_PREKEY_PRIVATE));
+        assert_eq!(prekey.public, hex32(ONE_TIME_PREKEY_PUBLIC));
+        let bob = Store::with_keys(KeyPair::from_secret(hex32(BOB_IDENTITY_PRIVATE)), (1, KeyPair::from_secret(hex32(BOB_SIGNED_PREKEY_PRIVATE))), Some((7, prekey)));
+        x3dh_matches(1, &bob, Some((7, hex32(ONE_TIME_PREKEY_PUBLIC))));
+    }
+
+    /// Alice's X3DH from the vector's keys, and Bob's against her clamped
+    /// base key, give X3DH[case]'s root and chain, and Alice's first step
+    /// its second root and sending chain.
+    fn x3dh_matches(case: usize, bob: &Store, prekey: Option<(u32, Key)>) {
+        let (root, chain, root2, sending) = X3DH[case];
+        let alice = KeyPair::from_secret(hex32(ALICE_IDENTITY_PRIVATE));
+        assert_eq!(alice.public, hex32(ALICE_IDENTITY_PUBLIC));
+        let base = KeyPair::from_secret(hex32(ALICE_BASE_PRIVATE));
+        assert_eq!(base.public, hex32(CLAMPED_ALICE_BASE_PUBLIC));
+        let ratchet = KeyPair::from_secret(hex32(ALICE_EPHEMERAL_PRIVATE));
+        assert_eq!(ratchet.public, hex32(ALICE_EPHEMERAL_PUBLIC));
+        let bundle = PeerBundle { identity: hex32(BOB_IDENTITY_PUBLIC), signed_prekey: (1, hex32(BOB_SIGNED_PREKEY_PUBLIC)), signature: [0; 64], prekey };
+        let a = State::initiate_with::<Legacy>(&alice, &bundle, base, ratchet).unwrap();
+        assert_eq!((a.receiving, a.root, a.sending), (hex32(chain), hex32(root2), hex32(sending)), "case {case}: Alice");
+        assert_eq!(a.their_ratchet, Some(hex32(BOB_SIGNED_PREKEY_PUBLIC)));
+        let message = PreKeyMessage { prekey_id: prekey.map(|(id, _)| id), signed_prekey_id: 1, identity: alice.public, base: hex32(CLAMPED_ALICE_BASE_PUBLIC), message: Vec::new() };
+        let b = State::respond::<Legacy>(&mut bob.clone(), &message).unwrap();
+        assert_eq!((b.root, b.sending), (hex32(root), hex32(chain)), "case {case}: Bob");
+    }
+
+    #[test]
+    fn chain_and_message_keys_match_libsignal() {
+        let (seed, next) = chain_step(&hex32(CHAIN_SEED));
+        let keys = message_keys::<Legacy>(&seed).unwrap();
+        assert_eq!((key(&keys[..32]), key(&keys[32..64]), *next), (hex32(CHAIN_MESSAGE_KEY), hex32(CHAIN_MAC_KEY), hex32(CHAIN_NEXT)));
+    }
+
+    /// Alice initiates from Bob's bundle without a one-time pre-key and
+    /// Bob accepts: the key exchange consumes nothing.
+    fn started_without_a_prekey() -> (Store, Omemo, Store, Omemo, Vec<u8>) {
+        let alice = Store::generate().unwrap();
+        let mut bob = Store::generate().unwrap();
+        let mut a = Omemo::initiate(&alice, &bundle_of(&bob, false)).unwrap();
+        let (first, _) = a.encrypt_key(&alice, b"first").unwrap();
+        let (b, unwrapped) = Omemo::accept(&mut bob, &first).unwrap();
+        assert_eq!(unwrapped.used_prekey, None);
+        (alice, a, bob, b, first)
+    }
+
+    /// Alice starts over, without a one-time pre-key, and Bob takes the
+    /// restart; her new session is returned.
+    fn restart(alice: &Store, bob: &mut Store, b: &mut Omemo) -> Omemo {
+        let mut again = Omemo::initiate(alice, &bundle_of(bob, false)).unwrap();
+        let (bytes, _) = again.encrypt_key(alice, b"from the top").unwrap();
+        assert_eq!(*b.decrypt_key(bob, &bytes, true).unwrap().key_material, b"from the top");
+        again
+    }
+
+    #[test]
+    fn a_replayed_prekey_message_without_a_prekey_is_refused() {
+        let (mut alice, _, mut bob, mut b, first) = started_without_a_prekey();
+        // One restart: the first exchange is the previous state's, whose
+        // key for it is spent. Two: it is neither state's, only remembered.
+        for restarts in 1..=2 {
+            let mut a = restart(&alice, &mut bob, &mut b);
+            for _ in 1..restarts {
+                a = restart(&alice, &mut bob, &mut b);
+            }
+            let (session, store) = (b.to_bytes(), bob.clone());
+            assert_eq!(b.decrypt_key(&mut bob, &first, true).unwrap_err(), Error::State, "after {restarts} restarts");
+            assert_eq!((b.to_bytes(), &bob), (session, &store), "nothing changed");
+            deliver(&bob, &mut b, &mut alice, &mut a, b"still talking");
+            deliver(&alice, &mut a, &mut bob, &mut b, b"to the restarted session");
+        }
+    }
+
+    #[test]
+    fn a_replayed_prekey_message_without_a_prekey_is_refused_once_the_session_is_dropped() {
+        let (_, _, mut bob, b, first) = started_without_a_prekey();
+        drop(b);
+        let store = bob.clone();
+        assert_eq!(Omemo::accept(&mut bob, &first).unwrap_err(), Error::State);
+        assert_eq!(bob, store);
+        // Remembered for as long as the signed pre-key it was made against:
+        // after the rotation that forgets that key it is refused for that.
+        bob.rotate_signed_prekey().unwrap();
+        assert_eq!(Omemo::accept(&mut bob.clone(), &first).unwrap_err(), Error::State);
+        bob.rotate_signed_prekey().unwrap();
+        assert_eq!(Omemo::accept(&mut bob, &first).unwrap_err(), Error::State);
+    }
+
+    #[test]
+    fn debug_hides_key_material() {
+        let (alice, mut a, mut bob, mut b) = started();
+        let sealed = crate::payload::seal(b"text").unwrap();
+        let (bytes, _) = a.encrypt_key(&alice, &sealed.key_material).unwrap();
+        let unwrapped = b.decrypt_key(&mut bob, &bytes, true).unwrap();
+        let material = format!("{:?}", sealed.key_material);
+        let inner = format!("{:?}", &sealed.key_material[..]);
+        for debug in [format!("{sealed:?}"), format!("{unwrapped:?}")] {
+            assert!(!debug.contains(&material) && !debug.contains(&inner) && debug.contains("key_material_len: 32"), "{debug}");
+        }
+        assert!(format!("{sealed:?}").contains(&format!("{:?}", sealed.iv)));
+    }
+
+    #[test]
+    fn a_restart_from_another_identity_is_refused() {
+        for with_prekey in [false, true] {
+            let (mut alice, mut a, mut bob, mut b) = established();
+            let mallory = Store::generate().unwrap();
+            let mut m = Omemo::initiate(&mallory, &bundle_of(&bob, with_prekey)).unwrap();
+            let (bytes, prekey) = m.encrypt_key(&mallory, b"it is me, alice").unwrap();
+            assert!(prekey);
+            let (session, store) = (b.to_bytes(), bob.clone());
+            assert_eq!(b.decrypt_key(&mut bob, &bytes, true).unwrap_err(), Error::Identity);
+            assert_eq!(b.remote_identity(), &alice.identity().public);
+            assert_eq!((b.to_bytes(), &bob), (session, &store), "nothing changed, no pre-key spent");
+            // A tampered one is no identity claim: it fails the MAC first.
+            let mut tampered = bytes.clone();
+            *tampered.last_mut().unwrap() ^= 1;
+            assert_eq!(b.decrypt_key(&mut bob, &tampered, true).unwrap_err(), Error::Crypto);
+            // The host may accept it as the new device it is.
+            assert_eq!(Omemo::accept(&mut bob.clone(), &bytes).unwrap().0.remote_identity(), &mallory.identity().public);
+            deliver(&alice, &mut a, &mut bob, &mut b, b"the real alice");
+            deliver(&bob, &mut b, &mut alice, &mut a, b"still hers");
+        }
+    }
+
+    #[test]
+    fn both_sides_initiating_at_once_converge() {
+        for with_prekey in [true, false] {
+            let mut alice = Store::generate().unwrap();
+            let mut bob = Store::generate().unwrap();
+            let mut a = Omemo::initiate(&alice, &bundle_of(&bob, with_prekey)).unwrap();
+            let mut b = Omemo::initiate(&bob, &bundle_of(&alice, with_prekey)).unwrap();
+            let (from_alice, _) = a.encrypt_key(&alice, b"hello from alice").unwrap();
+            let (from_bob, _) = b.encrypt_key(&bob, b"hello from bob").unwrap();
+            assert_eq!(*b.decrypt_key(&mut bob, &from_alice, true).unwrap().key_material, b"hello from alice");
+            assert_eq!(*a.decrypt_key(&mut alice, &from_bob, true).unwrap().key_material, b"hello from bob");
+            for i in 0..3 {
+                deliver(&alice, &mut a, &mut bob, &mut b, format!("alice {i}").as_bytes());
+            }
+            for i in 0..3 {
+                deliver(&bob, &mut b, &mut alice, &mut a, format!("bob {i}").as_bytes());
+            }
+            // And interleaved, and across to_bytes, from then on.
+            for i in 0..4 {
+                deliver(&alice, &mut a, &mut bob, &mut b, format!("ping {i}").as_bytes());
+                deliver(&bob, &mut b, &mut alice, &mut a, format!("pong {i}").as_bytes());
+                (a, b) = (Omemo::from_bytes(&a.to_bytes()).unwrap(), Omemo::from_bytes(&b.to_bytes()).unwrap());
+            }
+        }
+    }
+
+    #[test]
+    fn the_accepted_base_keys_are_capped() {
+        let (alice, _, mut bob, mut b, first) = started_without_a_prekey();
+        for _ in 0..MAX_ACCEPTED_BASES + 5 {
+            restart(&alice, &mut bob, &mut b);
+        }
+        assert_eq!(b.accepted.len(), MAX_ACCEPTED_BASES);
+        assert!(!b.accepted.contains(&wire::parse_prekey_message::<Legacy>(&first).unwrap().base));
+        // Forgotten by the session, the first key exchange is still the
+        // store's to refuse.
+        assert_eq!(b.decrypt_key(&mut bob, &first, true).unwrap_err(), Error::State);
+        let b2 = Omemo::from_bytes(&b.to_bytes()).unwrap();
+        assert_eq!(b2, b);
+    }
+
+    /// A record written before 2026-10-07 (version 1, no format field),
+    /// kept in tests/fixtures: Alice pending after three messages, Bob
+    /// having accepted the first and read the third, the second held back.
+    #[test]
+    fn a_version_1_record_loads_and_is_upgraded_in_place() {
+        const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/");
+        let read = |name: &str| std::fs::read(format!("{DIR}v1-{name}")).unwrap();
+        let (mut alice, mut bob) = (Store::from_bytes(&read("alice.store")).unwrap(), Store::from_bytes(&read("bob.store")).unwrap());
+        let (old_a, old_b) = (read("alice.session"), read("bob.session"));
+        assert!(protobuf::uint(&protobuf::fields(&old_b).unwrap(), 14).unwrap().is_none(), "the fixture is version 1");
+        let mut a = Omemo::from_bytes(&old_a).unwrap();
+        let mut b = Omemo::from_bytes(&old_b).unwrap();
+        let first = read("first.prekey");
+        let base = wire::parse_prekey_message::<Legacy>(&first).unwrap().base;
+        assert_eq!((b.accepted.clone(), b.previous.is_none()), (vec![base], true));
+        assert!(a.accepted.is_empty() && a.state.pending.is_some());
+
+        // Written back as version 2, of OMEMO 0.3, and read as the same.
+        let upgraded = b.to_bytes();
+        let fields = protobuf::fields(&upgraded).unwrap();
+        assert_eq!((protobuf::uint(&fields, 14), protobuf::uint(&fields, 15)), (Ok(Some(2)), Ok(Some(1))));
+        assert_eq!(Omemo::from_bytes(&upgraded).unwrap(), b);
+
+        // The session goes on: the held message opens from its skipped key,
+        // the first is a replay, and the two sides talk.
+        assert_eq!(*b.decrypt_key(&mut bob, &read("held.prekey"), true).unwrap().key_material, b"held back");
+        assert_eq!(b.decrypt_key(&mut bob, &first, true).unwrap_err(), Error::State);
+        deliver(&bob, &mut b, &mut alice, &mut a, b"answer");
+        deliver(&alice, &mut a, &mut bob, &mut b, b"onwards");
+    }
+
+    #[test]
+    fn from_bytes_refuses_another_version_or_profile() {
+        let (_, a, _, mut b) = started();
+        let (_, _, mut bob, _) = started();
+        let _ = &mut bob;
+        let good = a.to_bytes();
+        let with = |record: &[u8], field: &dyn Fn(&mut protobuf::Writer)| {
+            let mut writer = protobuf::Writer::new();
+            field(&mut writer);
+            Omemo::from_bytes(&[record, &writer.finish()[..]].concat())
+        };
+        assert!(Omemo::from_bytes(&good).is_ok());
+        assert_eq!(with(&good, &|w| _ = w.uint(14, 3)), Err(Error::Encoding), "a version to come");
+        assert_eq!(with(&good, &|w| _ = w.uint(14, 1)), Err(Error::Encoding), "version 1 has no number");
+        assert_eq!(with(&good, &|w| _ = w.uint(15, 2)), Err(Error::Encoding), "another profile's");
+        assert_eq!(with(&good, &|w| _ = w.bytes(17, &[0; 31])), Err(Error::Encoding), "a base key of 31 bytes");
+        assert_eq!(with(&good, &|w| _ = w.bytes(16, b"\xff")), Err(Error::Encoding), "a previous state that does not parse");
+
+        // Version 1 is fields 1 to 13 alone.
+        let mut v1 = protobuf::Writer::new();
+        b.state.write(&mut v1);
+        let v1 = v1.finish();
+        assert!(Omemo::from_bytes(&v1).is_ok());
+        for number in [15, 16, 17] {
+            assert_eq!(with(&v1, &|w| _ = w.bytes(number, &[0; 32])), Err(Error::Encoding), "field {number} in version 1");
+        }
+        // No more accepted base keys than a session keeps.
+        b.accepted = vec![[7; 32]; MAX_ACCEPTED_BASES];
+        assert!(Omemo::from_bytes(&b.to_bytes()).is_ok());
+        assert_eq!(with(&b.to_bytes(), &|w| _ = w.bytes(17, &[8; 32])), Err(Error::Encoding));
+    }
+
+    /// What holds a secret is of a type that wipes itself when dropped:
+    /// the state, a skipped key taken out of it or dropped as the oldest,
+    /// what a message unwrapped, and the session's bytes. That nothing is
+    /// left in freed memory is observed in tests/wipe.rs.
+    #[test]
+    fn what_holds_a_secret_is_zeroize_on_drop() {
         fn wiped_on_drop<T: ZeroizeOnDrop>() {}
         wiped_on_drop::<State>();
         wiped_on_drop::<SkippedKey>();
+        wiped_on_drop::<Store>();
         wiped_on_drop::<Zeroizing<Vec<u8>>>();
         let (alice, mut a, mut bob, mut b) = started();
         let (bytes, _) = a.encrypt_key(&alice, b"second").unwrap();

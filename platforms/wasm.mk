@@ -313,7 +313,7 @@ $(OBJ)/tackykeyring.o: $(EXT)/keyring/keyring.c $(EXT)/keyring/keyring.h $(EXT_C
 # are here: the core's stream is the page's WebSocket (tacky-core's
 # src/stream/browser), and view.c serves them and tackyxml.
 $(OBJ)/core.o $(OBJ)/xml.o $(OBJ)/json.o $(OBJ)/view.o: $(OBJ)/%.o: $(EXT)/core/%.c $(EXT)/core/core.h \
-        $(EXT)/core/view.h $(FFI)/include/tacky_stream.h \
+        $(EXT)/core/view.h $(FFI)/include/tacky_core.h \
         $(EXT_COMMON_H) $(FFI)/include/tacky_ffi.h $(TCL_LIB) | $(EM_READY)
 	mkdir -p $(@D)
 	$(EMCC) $(EMFLAGS) -DTACKY_WITHOUT_TLS $(INCLUDES) $(EXT_INCLUDES) -c $< -o $@

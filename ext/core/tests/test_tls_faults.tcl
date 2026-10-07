@@ -55,7 +55,10 @@ puts "-- the end of the stream"
 set s [tacky::core::tls::socket -cafile $pem localhost $port]
 request $s /truncate
 set r [faulted tacky_tls_eof=2 {read $s}]
-check "an end the library refuses is the read's TLS error" {[lindex $r 0] eq {TACKY tacky::core 2 TLS}}
+# The real path gives the same errorcode (the end accepted, then the read's
+# truncation), so the message tells the branches apart: this one is the
+# refusal of the end, not the library's truncation.
+check "an end the library refuses is the read's TLS error, named as the end's refusal" {[lindex $r 0] eq {TACKY tacky::core 2 TLS} && [string match {tls: the end of the stream was refused*} [lindex $r 1]]}
 check "and stands: the next read raises it too" {[catch {read $s} m o] && [dict get $o -errorcode] eq {TACKY tacky::core 2 TLS}}
 close $s
 # The end told, and the library still with nothing to say about it: the

@@ -33,26 +33,35 @@ extern const unsigned char _binary_scripts_zip_end[];
 #define TACKY_REAP_MS 2000
 #endif
 
+/* Where the image is mounted: a root of libtacky's own, so a host with a
+ * zipfs mount of its own (Tcl's app hook mounts //zipfs:/app) keeps it and
+ * the backend still finds its scripts. //zipfs:/app until 2026-10-07. */
+#define TACKY_ZIPFS_ROOT "//zipfs:/libtacky"
+
 struct tacky {
     Tcl_ThreadId  tid;
     Tcl_DString   boot;       /* ::tacky::wire::boot tacky_native_emit {*}backend_args */
 #ifdef TACKY_TEST_HOOKS
     Tcl_DString   testStop;   /* Tcl the stop event runs before `tacky::backend destroy` */
+    Tcl_DString   testInit;   /* Tcl run after the boot */
 #endif
 
     /* Backend thread only. */
     Tcl_Interp   *interp;     /* NULL once the backend is dead */
     Tcl_Encoding  utf8;
     int           stop;       /* the stop event ran: leave the loop */
+    int           depth;      /* requests on the stack (a nested event loop) */
 
-    /* Guarded by lock. Every emit runs with it held, so once reap has
-     * cleared emit no call into the host is in flight or still to come; the
-     * callback may not re-enter tacky (tacky.h), so holding it through the
-     * call cannot deadlock. */
+    /* Guarded by lock. An emit takes the callback out under it and counts
+     * itself in flight (emitting), then calls the host without it, so a
+     * callback that is slow to return holds up no reap: once reap has
+     * cleared emit and seen emitting fall to 0, no call into the host is in
+     * flight or still to come. */
     Tcl_Mutex     lock;
     Tcl_Condition cond;
     tacky_emit_fn emit;
     void         *ud;
+    int           emitting;   /* a call into the host in flight (0 or 1) */
     int           ready;      /* the backend thread can take events */
     int           done;       /* the backend thread is finished with *t */
 };
@@ -64,13 +73,22 @@ struct tacky {
  * it reaches the host as U+FFFD. */
 static void Emit(tacky *t, const char *s, Tcl_Size len) {
     Tcl_DString ds;
+    tacky_emit_fn emit;
+    void *ud;
 
     Tcl_UtfToExternalDStringEx(NULL, t->utf8, s, len, TCL_ENCODING_PROFILE_REPLACE, &ds, NULL);
     Tcl_MutexLock(&t->lock);
-    if (t->emit) {
-        t->emit(t->ud, Tcl_DStringValue(&ds), (size_t)Tcl_DStringLength(&ds));
-    }
+    emit = t->emit;
+    ud = t->ud;
+    if (emit) t->emitting = 1;
     Tcl_MutexUnlock(&t->lock);
+    if (emit) {
+        emit(ud, Tcl_DStringValue(&ds), (size_t)Tcl_DStringLength(&ds));
+        Tcl_MutexLock(&t->lock);
+        t->emitting = 0;
+        Tcl_ConditionNotify(&t->cond);
+        Tcl_MutexUnlock(&t->lock);
+    }
     Tcl_DStringFree(&ds);
 }
 
@@ -152,9 +170,11 @@ static int DispatchEventProc(Tcl_Event *evPtr, int flags) {
     Tcl_IncrRefCount(cmd[1]);
     /* A request it cannot take (not JSON, say) goes to bgerror, and so to
      * the log; the loop keeps serving the next one. */
+    t->depth++;
     if (Tcl_EvalObjv(t->interp, 2, cmd, TCL_EVAL_GLOBAL) != TCL_OK) {
         Tcl_BackgroundException(t->interp, TCL_ERROR);
     }
+    t->depth--;
     Tcl_DecrRefCount(cmd[0]);
     Tcl_DecrRefCount(cmd[1]);
     return 1;
@@ -164,6 +184,11 @@ static int StopEventProc(Tcl_Event *evPtr, int flags) {
     tacky *t = ((StopEvent *)evPtr)->t;
 
     (void)flags;
+    /* A request on the stack runs a nested event loop (a vwait in
+     * tacky::wire or backend): `tacky::backend destroy` is not run underneath it. The
+     * event stays queued (0: not handled) and runs once that request has
+     * returned to the loop. */
+    if (t->depth > 0) return 0;
     if (t->interp) {
 #ifdef TACKY_TEST_HOOKS
         /* tests/embed_host.c: a destroy that outlasts the reap bound and
@@ -193,7 +218,7 @@ static int MountImage(Tcl_Interp *interp) {
     if (!mounted) {
         rc = TclZipfs_MountBuffer(interp, _binary_scripts_zip_start,
                                   (size_t)(_binary_scripts_zip_end - _binary_scripts_zip_start),
-                                  "//zipfs:/app", 0);
+                                  TACKY_ZIPFS_ROOT, 0);
         mounted = (rc == TCL_OK);
     }
     Tcl_MutexUnlock(&mountLock);
@@ -206,7 +231,7 @@ static const char *BackendInit(tacky *t) {
     Tcl_Interp *interp = t->interp = Tcl_CreateInterp();
 
     if (MountImage(interp) != TCL_OK) return "TclZipfs_MountBuffer";
-    Tcl_SetVar2(interp, "tcl_library", NULL, "//zipfs:/app/tcl_library", TCL_GLOBAL_ONLY);
+    Tcl_SetVar2(interp, "tcl_library", NULL, TACKY_ZIPFS_ROOT "/tcl_library", TCL_GLOBAL_ONLY);
     if (Tcl_Init(interp) != TCL_OK) return "Tcl_Init";
     /* Each provides its package, so the image needs no index for them. */
 #define INIT(name) if (name##_Init(interp) != TCL_OK) return #name "_Init";
@@ -221,6 +246,12 @@ static const char *BackendInit(tacky *t) {
     if (Tcl_EvalEx(interp, Tcl_DStringValue(&t->boot), -1, TCL_EVAL_GLOBAL) != TCL_OK) {
         return "::tacky::wire::boot";
     }
+#ifdef TACKY_TEST_HOOKS
+    /* tests/embed_host.c: a request that runs a nested event loop. */
+    if (Tcl_EvalEx(interp, Tcl_DStringValue(&t->testInit), -1, TCL_EVAL_GLOBAL) != TCL_OK) {
+        return "the test init script";
+    }
+#endif
     return NULL;
 }
 
@@ -277,6 +308,7 @@ static void FreeHandle(tacky *t) {
     Tcl_DStringFree(&t->boot);
 #ifdef TACKY_TEST_HOOKS
     Tcl_DStringFree(&t->testStop);
+    Tcl_DStringFree(&t->testInit);
 #endif
     Tcl_Free(t);
 }
@@ -285,7 +317,9 @@ static void FreeHandle(tacky *t) {
  * TACKY_REAP_MS (a destroy held up by a network, a wedged interpreter),
  * disarm the callback and leak the handle rather than free it under a
  * thread that still runs. Whatever that thread emits later finds no
- * callback: the host frees `ud` as soon as tacky_destroy returns. */
+ * callback: the host frees `ud` as soon as tacky_destroy returns. A call
+ * into the host already in flight at the bound is waited for (it returns
+ * promptly, as tacky.h asks), so none is running when this returns. */
 static void Reap(tacky *t) {
     int done, waited = 0;
 
@@ -299,6 +333,10 @@ static void Reap(tacky *t) {
     if (!done) {
         t->emit = NULL;
         t->ud = NULL;
+        while (t->emitting) {
+            Tcl_Time slice = { 0, 100000 };
+            Tcl_ConditionWait(&t->cond, &t->lock, &slice);
+        }
     }
     Tcl_MutexUnlock(&t->lock);
     if (done) {
@@ -325,11 +363,16 @@ tacky *tacky_create(const char *const *backend_args, tacky_emit_fn emit, void *u
     Tcl_DStringAppendElement(&t->boot, "tacky_native_emit");
 #ifdef TACKY_TEST_HOOKS
     Tcl_DStringInit(&t->testStop);
+    Tcl_DStringInit(&t->testInit);
 #endif
     for (size_t i = 0; backend_args && backend_args[i]; i++) {
 #ifdef TACKY_TEST_HOOKS
         if (strcmp(backend_args[i], "-test-stop-script") == 0 && backend_args[i + 1]) {
             Tcl_DStringAppend(&t->testStop, backend_args[++i], -1);
+            continue;
+        }
+        if (strcmp(backend_args[i], "-test-init-script") == 0 && backend_args[i + 1]) {
+            Tcl_DStringAppend(&t->testInit, backend_args[++i], -1);
             continue;
         }
 #endif

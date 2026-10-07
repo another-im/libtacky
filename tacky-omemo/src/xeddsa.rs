@@ -43,13 +43,15 @@ pub fn sign(secret: &Key, message: &[u8], random: &[u8; 64]) -> Signature {
     clamped[0] &= 0xf8;
     clamped[31] &= 0x7f;
     clamped[31] |= 0x40;
-    let a = Scalar::from_bytes_mod_order(*clamped);
+    // The secret scalar and the nonce wipe themselves: dalek's Scalar is
+    // Zeroize but does not wipe on drop.
+    let a = Zeroizing::new(Scalar::from_bytes_mod_order(*clamped));
     let public = EdwardsPoint::mul_base(&a).compress();
 
-    let r = hash_to_scalar(&[&HASH_1_PREFIX, &clamped[..], message, random]);
+    let r = Zeroizing::new(hash_to_scalar(&[&HASH_1_PREFIX, &clamped[..], message, random]));
     let big_r = EdwardsPoint::mul_base(&r).compress();
     let h = hash_to_scalar(&[big_r.as_bytes(), public.as_bytes(), message]);
-    let s = r + h * a;
+    let s = *r + h * *a;
 
     let mut signature = [0; 64];
     signature[..32].copy_from_slice(big_r.as_bytes());
@@ -61,14 +63,15 @@ pub fn sign(secret: &Key, message: &[u8], random: &[u8; 64]) -> Signature {
 
 /// Verify `signature` over `message` under the X25519 `public` key, as
 /// [`sign`] makes them. [`Error::Crypto`] when it does not verify,
-/// [`Error::Encoding`] when the key is not a point.
+/// [`Error::Encoding`] when the key is not a point or is one of small
+/// order, under which a forged signature verifies about every other time.
 pub fn verify(public: &Key, message: &[u8], signature: &Signature) -> Result<(), Error> {
     let sign_bit = signature[63] >> 7;
     let point = MontgomeryPoint(*public).to_edwards(sign_bit).ok_or(Error::Encoding)?;
     // dalek reduces a u at or above p and ignores bit 255; neither is a key
     // any client makes, so a key is taken only in the encoding it maps back
     // to, as tacky-crypto's ed25519_to_x25519 takes a y.
-    if point.to_montgomery().as_bytes() != public {
+    if point.to_montgomery().as_bytes() != public || point.is_small_order() {
         return Err(Error::Encoding);
     }
     let a = point.compress();
@@ -229,6 +232,35 @@ mod tests {
         let unreduced = h("f6ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f");
         assert_eq!(verify(&unreduced, &message, &signature), Err(Error::Encoding));
         assert_eq!(verify(&[0xff; 32], &message, &signature), Err(Error::Encoding));
+    }
+
+    /// u = 0 is the Edwards point of order two: h·A is A or nothing as h is
+    /// odd or even, so R = sB with an even h verifies for any s, no secret
+    /// needed. Such a key is refused before the equation.
+    #[test]
+    fn refuses_a_small_order_key_under_which_a_forgery_would_verify() {
+        let zero = [0; 32];
+        let message = b"Sig(IK, data)";
+        let mut forged = None;
+        for i in 0u8..=255 {
+            let s = Scalar::from_bytes_mod_order([i; 32]);
+            let big_r = EdwardsPoint::mul_base(&s).compress();
+            let a = MontgomeryPoint(zero).to_edwards(0).unwrap().compress();
+            let h = hash_to_scalar(&[big_r.as_bytes(), a.as_bytes(), message]);
+            if h.as_bytes()[0] & 1 == 0 {
+                let mut signature = [0; 64];
+                signature[..32].copy_from_slice(big_r.as_bytes());
+                signature[32..].copy_from_slice(s.as_bytes());
+                forged = Some(signature);
+                break;
+            }
+        }
+        let forged = forged.expect("an even h among 256 tries");
+        assert_eq!(verify(&zero, message, &forged), Err(Error::Encoding));
+        // The other small-order u that are points: 1 (order four) among them.
+        let mut one = [0; 32];
+        one[0] = 1;
+        assert_eq!(verify(&one, message, &forged), Err(Error::Encoding));
     }
 
     #[test]

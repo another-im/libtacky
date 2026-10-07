@@ -32,7 +32,7 @@
 #include <string.h>
 #include <sys/file.h>
 
-#include "../../tacky-core/include/tacky_stream.h"
+#include "../../tacky-core/include/tacky_core.h"
 #include "../../tacky-core/include/tacky_ffi.h"
 #include "../../tacky-omemo/include/tacky_omemo.h"
 

@@ -2786,7 +2786,24 @@ snit::type tacky_omemo {
                 set sess [dict get $r session]
                 $self SetSession $jid $dev $sess
             } else {
-                set r [tacky::omemo::ratchet session decrypt_key $sess $Keys [dict get $mine data] $kex]
+                try {
+                    set r [tacky::omemo::ratchet session decrypt_key $sess $Keys [dict get $mine data] $kex]
+                } trap {TACKY tacky::omemo -7 IDENTITY} {} {
+                    # The ratchet refused to restart the session under another
+                    # identity than the session's, and moved nothing. Under
+                    # another key than the pin, it is the key change below;
+                    # under the pin, the session was the stale one, and the
+                    # exchange starts a session afresh.
+                    set key [binary encode hex [tacky::omemo::ratchet session prekey_identity [dict get $mine data]]]
+                    if {$row ne "" && [dict get $row key] ne $key} {
+                        set changed [$self KeyChanged $jid $dev $key]
+                        return [dict replace $d status untrusted sender_trust [$self trustOf $jid $dev] \
+                            trust_changed $changed key_changed $changed sender_fingerprint $key]
+                    }
+                    set r [tacky::omemo::ratchet session accept $Keys [dict get $mine data]]
+                    set sess [dict get $r session]
+                    $self SetSession $jid $dev $sess
+                }
             }
         } trap {TACKY tacky::omemo} {err opts} {
             switch -- [lindex [dict get $opts -errorcode] 3] {

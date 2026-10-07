@@ -151,12 +151,10 @@ fn the_srv_walk_steps_over_a_dead_target_to_the_next() {
     assert!(s.binding(3).is_ok());
 }
 
-/// Every TCP candidate refuses; the domain's host-meta names a wss://
-/// endpoint, and that is where the stream goes.
-#[test]
-fn host_meta_names_the_websocket_when_every_target_refuses() {
-    let r = relay::spawn(RelayConfig::echo(Mode::Wss));
-    // The host-meta server: HTTPS with a certificate of its own.
+/// An HTTPS server on loopback with a certificate of its own for
+/// `localhost`, answering one request for host-meta with an XRD naming
+/// `url`; its port and its certificate, DER.
+fn host_meta_server(url: &str) -> (u16, Vec<u8>) {
     let mut params = rcgen::CertificateParams::new(vec!["localhost".to_string()]).unwrap();
     params.subject_alt_names.push(rcgen::SanType::IpAddress(std::net::IpAddr::from([127, 0, 0, 1])));
     let key = rcgen::KeyPair::generate().unwrap();
@@ -171,7 +169,6 @@ fn host_meta_names_the_websocket_when_every_target_refuses() {
             .unwrap(),
     );
     let (l, hm_port) = listener();
-    let url = format!("wss://localhost:{}/xmpp-websocket", r.port);
     let xrd = format!(
         "<?xml version='1.0'?><XRD xmlns='http://docs.oasis-open.org/ns/xri/xrd-1.0'>\
          <Link rel='urn:xmpp:alt-connections:websocket' href='{url}'/></XRD>"
@@ -182,16 +179,27 @@ fn host_meta_names_the_websocket_when_every_target_refuses() {
         let mut req = Vec::new();
         let mut buf = [0u8; 4096];
         while !req.windows(4).any(|w| w == b"\r\n\r\n") {
-            let n = tls.read(&mut buf).unwrap();
-            assert!(n > 0);
-            req.extend_from_slice(&buf[..n]);
+            // A client that refused the certificate hangs up here.
+            match tls.read(&mut buf) {
+                Ok(n) if n > 0 => req.extend_from_slice(&buf[..n]),
+                _ => return,
+            }
         }
         let reply = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{xrd}", xrd.len());
         tls.write_all(reply.as_bytes()).unwrap();
         tls.conn.send_close_notify();
         tls.flush().unwrap();
     });
-    let pem = format!("{}{}", r.cert_pem, relay::pem_of(cert.der()));
+    (hm_port, cert.der().to_vec())
+}
+
+/// Every TCP candidate refuses; the domain's host-meta names a wss://
+/// endpoint, and that is where the stream goes.
+#[test]
+fn host_meta_names_the_websocket_when_every_target_refuses() {
+    let r = relay::spawn(RelayConfig::echo(Mode::Wss));
+    let (hm_port, hm_cert) = host_meta_server(&format!("wss://localhost:{}/xmpp-websocket", r.port));
+    let pem = format!("{}{}", r.cert_pem, relay::pem_of(&hm_cert));
     let mut cfg = Config::new("localhost", Endpoint::Srv, TlsPolicy::Required);
     cfg.trust = TlsTrust::from_pem(&pem).unwrap();
     cfg.srv_lookup = Some(srv(vec![record("127.0.0.1", closed_port(), false)]));
@@ -202,11 +210,44 @@ fn host_meta_names_the_websocket_when_every_target_refuses() {
     let (open, logs) = rust_until(&mut s, |e| matches!(e, Event::Open(_) | Event::Closed(..)));
     let Event::Open(link) = open else { panic!("{open:?} after {logs:?}") };
     assert_eq!((link.transport, link.endpoint_source, link.encrypted), ("websocket", "host-meta", true));
+    assert!(!link.exception && !link.pinned, "{link:?}");
     // The stream runs.
     s.open(&Header { attrs: vec![(String::new(), "to".into(), "localhost".into())], ..Header::default() }).unwrap();
     let (h, _) = rust_until(&mut s, |e| matches!(e, Event::Header(_)));
     let Event::Header(h) = h else { unreachable!() };
     assert_eq!((h.tag.as_str(), h.attr("id")), ("open", Some("r1")));
+}
+
+/// A time-limited exception for the domain accepts any certificate the
+/// XMPP server shows, an attacker's included, and the link says so. It
+/// must not reach the host-meta fetch: there it would let whoever answers
+/// on 443 name a `wss://` host with a real certificate of its own, and the
+/// stream would open there saying `exception=0`. The host-meta server's
+/// certificate is untrusted, an exception covers `localhost`, and the
+/// WebSocket the document names verifies: the walk does not land on it.
+#[test]
+fn host_meta_under_an_exception_is_not_trusted() {
+    let r = relay::spawn(RelayConfig::echo(Mode::Wss));
+    let (hm_port, _) = host_meta_server(&format!("wss://localhost:{}/xmpp-websocket", r.port));
+    let mut cfg = Config::new("localhost", Endpoint::Srv, TlsPolicy::Required);
+    // The WebSocket's certificate verifies; the host-meta server's does not.
+    cfg.trust = TlsTrust::from_pem(&r.cert_pem).unwrap();
+    cfg.trust.overrides = vec![tacky_core::stream::certtrust::CertOverride {
+        host: "localhost".into(),
+        sha256: None,
+        ignore_until: Some(4_000_000_000),
+    }];
+    cfg.srv_lookup = Some(srv(vec![record("127.0.0.1", closed_port(), false)]));
+    cfg.discover_websocket = true;
+    cfg.host_meta_at = Some(("127.0.0.1".into(), hm_port));
+    let mut s = Stream::new(None);
+    s.connect(cfg).unwrap();
+    let (end, logs) = rust_until(&mut s, |e| matches!(e, Event::Open(_) | Event::Closed(..)));
+    let Event::Closed(code, reason) = end else { panic!("the stream went where host-meta said: {end:?} after {logs:?}") };
+    assert_eq!(code, ClosedCode::Refused, "{reason}");
+    let said = |e: &Event| matches!(e, Event::Log(_, t) if t.contains("XEP-0156") && t.contains("was refused"));
+    assert!(logs.iter().any(said), "{logs:?}");
+    assert!(!logs.iter().any(|e| matches!(e, Event::Cert(_))), "host-meta's refusal is not the stream's: {logs:?}");
 }
 
 /// Without a host-meta to ask, every target refusing ends the walk refused.
@@ -220,6 +261,31 @@ fn a_walk_whose_targets_all_refuse_is_closed_refused_even_after_host_meta() {
     s.connect(cfg).unwrap();
     let (code, reason) = closed(&mut s);
     assert_eq!(code, ClosedCode::Refused, "{reason}");
+}
+
+/// TACKY_STREAM_CLOSED_REFUSED is "every candidate refused us": a walk
+/// whose first target timed out and whose last refused is not that, and a
+/// host keying its retry on the code must not back off as if the domain
+/// were down. Nor is a last target that does not resolve CLOSED resolve,
+/// "no address for the domain", when the first one did.
+#[test]
+fn a_walk_with_one_refusal_among_timeouts_is_not_closed_refused() {
+    for (last, not) in [(record("127.0.0.1", closed_port(), false), ClosedCode::Refused), (record("no-such-host.invalid", 5222, false), ClosedCode::Resolve)] {
+        let (l, port) = listener();
+        let _server = stall_one(l);
+        let mut first = record("127.0.0.1", port, false);
+        first.priority = 0;
+        let mut last = last;
+        last.priority = 5;
+        let mut cfg = Config::new("localhost", Endpoint::Srv, TlsPolicy::Required);
+        cfg.step_timeout = Duration::from_millis(300);
+        cfg.srv_lookup = Some(srv(vec![first, last]));
+        let mut s = Stream::new(None);
+        s.connect(cfg).unwrap();
+        let (code, reason) = closed(&mut s);
+        assert_ne!(code, not, "{reason}");
+        assert_eq!(code, ClosedCode::Io, "{reason}");
+    }
 }
 
 /// A scripted pre-TLS server, answering the client's preamble header with

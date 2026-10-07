@@ -257,14 +257,20 @@ puts "-- a channel below that stalls or fails"
 # time (stall), to take only `budget` bytes more and then answer EAGAIN
 # (partial), to fail, or to answer EAGAIN until it is asked to take 256 KiB
 # and fail the time after (failhigh); its reads can be made to fail
-# (readfail). It records the interest the layer asks of it.
-namespace eval relay { variable mode pass until 0 sent 0 watch {} sock {} budget 0 armed 0 }
+# (readfail). Its writes can also post a writable event on itself from
+# inside the layer's write, once (notify), as a TCP socket ending an async
+# connect notifies from inside a raw call; or block while the channel is
+# blocking (two seconds, standing in for a peer that stopped reading) and
+# answer EAGAIN while it is not (blockstall). It records the interest the
+# layer asks of it, and the blocking mode it is given.
+namespace eval relay { variable mode pass until 0 sent 0 watch {} sock {} budget 0 armed 0 blocking 1 posted 0 }
 proc relay::cmd {op chan args} {
     variable mode; variable until; variable sent; variable watch; variable sock; variable budget; variable armed
+    variable blocking; variable posted
     switch -- $op {
         initialize { return {initialize finalize watch read write blocking} }
         finalize { catch {close $sock} }
-        blocking {}
+        blocking { set blocking [lindex $args 0] }
         watch { set watch [lindex $args 0] }
         read {
             if {$mode eq "readfail"} { error "the relay's read failed" }
@@ -275,6 +281,14 @@ proc relay::cmd {op chan args} {
         write {
             set data [lindex $args 0]
             if {$mode eq "fail"} { error "the relay failed" }
+            if {$mode eq "notify" && !$posted} {
+                set posted 1
+                chan postevent $chan write
+            }
+            if {$mode eq "blockstall"} {
+                if {!$blocking} { return -code error EAGAIN }
+                after 2000
+            }
             if {$mode eq "stall" && [clock milliseconds] < $until} { return -code error EAGAIN }
             if {$mode eq "failhigh"} {
                 if {[string length $data] >= 262144} {
@@ -295,14 +309,15 @@ proc relay::cmd {op chan args} {
         }
     }
 }
-proc relay_open {} {
+proc relay_open {args} {
     set relay::sock [socket localhost $::port]
     fconfigure $relay::sock -blocking 0 -translation binary
     set relay::mode pass
     set relay::sent 0
     set relay::watch {}
+    set relay::posted 0
     set r [chan create {read write} relay::cmd]
-    tacky::core::tls::import $r -servername localhost -cafile $::pem
+    tacky::core::tls::import $r -servername localhost -cafile $::pem {*}$args
     return $r
 }
 # A non-blocking write is done once rustls has the plaintext; the ciphertext
@@ -432,6 +447,52 @@ fconfigure $r -buffering full -translation binary
 puts -nonewline $r "pending"
 check "import over a channel that cannot flush what it holds fails" {[catch {tacky::core::tls::import $r -servername localhost -cafile $::pem}] && [errname {tacky::core::tls::status $r}] eq "BAD_CHANNEL"}
 catch {close $r}
+set relay::mode pass
+
+# A channel below that notifies from inside the layer's own raw write: the
+# script's writable handler, which closes the channel, runs from the event
+# loop once the write is over -- not inside it, where the close freed the
+# layer under the write and waited out the close bound first.
+set r [relay_open]
+tacky::core::tls::handshake $r
+fconfigure $r -blocking 0 -translation binary
+set ::inside 0
+set ::ran {}
+set ::closeMs -1
+fileevent $r writable [list apply {{r} {
+    lappend ::ran $::inside
+    fileevent $r writable {}
+    set t0 [clock milliseconds]
+    close $r
+    set ::closeMs [expr {[clock milliseconds] - $t0}]
+}} $r]
+set relay::mode notify
+set ::inside 1
+puts -nonewline $r "GET /hello HTTP/1.1\r\nHost: localhost\r\n\r\n"
+flush $r
+set ::inside 0
+wait_for {[llength $::ran]} 5000
+check "an event from below inside the layer's write reaches the handlers afterwards, from the event loop" {$relay::posted && $::ran eq {0}}
+check "and the close the handler makes is prompt" {$::closeMs >= 0 && $::closeMs < 1000}
+set relay::mode pass
+
+# The close's bound on a blocking stack: ciphertext the channel below would
+# not take waits in the layer, the stack is made blocking, and the channel
+# below now blocks on a write. The close waits -close-wait-ms, not the block.
+set r [relay_open -close-wait-ms 300]
+tacky::core::tls::handshake $r
+fconfigure $r -blocking 0 -translation binary
+set relay::mode stall
+set relay::until [expr {[clock milliseconds] + 100000}]
+puts -nonewline $r "GET /hello HTTP/1.1\r\nHost: localhost\r\n\r\n"
+flush $r
+fconfigure $r -blocking 1
+set relay::mode blockstall
+set t0 [clock milliseconds]
+close $r
+set ms [expr {[clock milliseconds] - $t0}]
+check "a close on a blocking stack keeps -close-wait-ms too ($ms ms)" {$ms < 1500}
+check "and leaves the channel below in the mode it was in" {$relay::blocking == 1}
 set relay::mode pass
 
 puts "-- plaintext held in the library"

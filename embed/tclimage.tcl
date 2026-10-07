@@ -9,7 +9,8 @@
 #               are copied as tcl_library and the Tcl Modules directory
 #   --root      what --sources are relative to
 #   --out       the zip written; the archive parks it in .rodata and mounts
-#               it with TclZipfs_MountBuffer at //zipfs:/app
+#               it with TclZipfs_MountBuffer (embed/tacky.c at
+#               //zipfs:/libtacky, //zipfs:/app until 2026-10-07)
 #   --libs      library directories copied under lib/ (the tcllib modules)
 #   --sources   the script tree (tacky): a directory's contents, or a file,
 #               copied into the image's lib/ beside the tcllib modules
@@ -19,7 +20,8 @@
 # *_Init, which provides the package, so no index has to name them.
 #
 # The checkout's tree is tacky/ (lib/ until 2026-10-07); inside the image it
-# stays //zipfs:/app/lib, the one directory init.tcl below puts on auto_path,
+# stays lib/ beside tcl_library/, the one directory init.tcl below puts on
+# auto_path (found from [info library], so wherever the image is mounted),
 # so the archive's layout did not change with the checkout's.
 #
 # SOURCE_DATE_EPOCH in the environment stamps every entry with that time.
@@ -99,7 +101,7 @@ set fd [open [file join $tmpDir tcl_library init.tcl] a]
 puts $fd {
 	# Added by tclimage.tcl: restrict auto_path to the zipfs image
 	set auto_path [lsearch -all -inline $auto_path //zipfs:*]
-	lappend auto_path //zipfs:/app/lib
+	lappend auto_path [file join [file dirname [info library]] lib]
 }
 close $fd
 

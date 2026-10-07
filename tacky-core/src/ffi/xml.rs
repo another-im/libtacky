@@ -1,4 +1,4 @@
-//! Fragments: tacky_stream.h's `tacky_xml_*`, the element view for XML that
+//! Fragments: tacky_core.h's `tacky_xml_*`, the element view for XML that
 //! never was an element on the wire.
 //!
 //! An OMEMO SCE envelope recovered from a decrypted payload, a bookmark's
@@ -11,7 +11,7 @@
 //! as JSON text.
 //!
 //! The codes are the stream's ([`crate::ffi::err`]); the view's ownership is
-//! tacky_stream.h's: a parsed document holds its arena until
+//! tacky_core.h's: a parsed document holds its arena until
 //! [`tacky_xml_free`](crate::ffi::xml::tacky_xml_free), which zeroes it, and the bytes [`tacky_xml_write`](crate::ffi::xml::tacky_xml_write)
 //! hands out are zeroed by [`tacky_xml_bytes_free`](crate::ffi::xml::tacky_xml_bytes_free). Every function may be
 //! called from any thread.
@@ -23,7 +23,7 @@ use crate::ffi::err::{TACKY_STREAM_E_ARG, TACKY_STREAM_OK, fail, guard, guard_un
 use crate::view::{View, element_from_view, tacky_xml_node_t};
 
 /// One parsed element and the arena its view lives in; `tacky_xml_doc_t`,
-/// opaque, in tacky_stream.h.
+/// opaque, in tacky_core.h.
 #[allow(non_camel_case_types)]
 #[derive(Debug)]
 pub struct tacky_xml_doc {

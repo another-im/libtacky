@@ -72,6 +72,22 @@ check "a wrong passphrase is WRONG_SECRET" {[errname {tacky::keyring::unwrap $ke
 check "a slot that is not there is ARG, not WRONG_SECRET" {[errname {tacky::keyring::unwrap $keys {kind pin secret 1234}}] eq "ARG"}
 check "the dek is not derived from the passphrase: a second keyring differs" {[tacky::keyring::new [file join $dir other.keys] $pass] ne $dek}
 
+puts "-- the document crosses in one buffer each way"
+# The binding converts the document into a buffer sized once from it (and the
+# answer back the same way), not a Tcl_DString that grows and leaves each
+# smaller copy of the passphrase behind (review of the C bindings,
+# 2026-10-07). A document far past any first guess, with text that is not
+# ASCII and a NUL (C0 80 inside Tcl, one byte to the crate), still crosses
+# whole both ways.
+set long [dict create kind passphrase secret "[string repeat "é\u0000ж" 2000] end"]
+set longKeys [file join $dir long.keys]
+set longDek [tacky::keyring::new $longKeys $long]
+check "a passphrase of 10,004 characters with a NUL in it wraps and unwraps" {[tacky::keyring::unwrap $longKeys $long] eq $longDek}
+check "and one character fewer does not" {[errname {tacky::keyring::unwrap $longKeys [dict create kind passphrase secret [string range [dict get $long secret] 1 end]]}] eq "WRONG_SECRET"}
+set big [string repeat "\u2603" 30000]
+set sealed [tacky::keyring::seal [string repeat k 32] [string repeat n 24] "" [encoding convertto utf-8 $big]]
+check "an answer of 120 KiB comes back whole" {[encoding convertfrom utf-8 [tacky::keyring::open [string repeat k 32] [string repeat n 24] "" $sealed]] eq $big}
+
 puts "-- pin, device, pin_device"
 set pin [dict create kind pin secret 1234]
 tacky::keyring::set_slot $keys $pin $dek
@@ -128,6 +144,15 @@ check "deleting again is not an error" {[errname {tacky::keyring::delete $keys}]
 check "new on a path whose directory is missing is IO" {[errname {tacky::keyring::new [file join $dir nowhere deep.keys] $pass}] eq "IO"}
 
 # =============================================================================
+puts "-- the parameters this library writes slots with"
+# Review of tacky-crypto and tacky-keyring, 2026-10-07, S4: the library this
+# suite loads is the one deps.mk builds for the extensions, never with
+# fast-kdf, so new slots get the shipped cost: 64 MiB, three passes, one lane.
+set params [tacky::keyring::native::call params "{}"]
+check "params reports Argon2id at 65536 KiB, t=3, p=1" {
+    [regexp {"m_kib":65536\y} $params] && [regexp {"t":3\y} $params] && [regexp {"p":1\y} $params]
+}
+
 puts "-- argon2id"
 # The secret is text (a passphrase, as the crate derives from it), the
 # salt bytes.
@@ -234,6 +259,26 @@ check "a profile whose name is not ASCII is locked where Tcl put it" {$r eq "OK"
 check "and a second lock on it is LOCK_HELD, naming the holder" {[errname {tacky::keyring::native::lock_profile $wide}] eq "LOCK_HELD" && [string match "*(pid [pid])*" [errmsg {tacky::keyring::native::lock_profile $wide}]]}
 catch {tacky::keyring::native::unlock_profile $L5}
 encoding system $savedEnc
+
+# Review of tacky-crypto and tacky-keyring, 2026-10-07, S8: the stamp
+# truncates and rewrites .lock, so a link planted there must not be followed
+# and nothing but a regular file may be stamped.
+if {$tcl_platform(platform) eq "unix"} {
+    set planted [file join $dir planted]
+    file mkdir $planted
+    set victim [file join $dir victim]
+    set f [open $victim w]; puts -nonewline $f untouched; close $f
+    file link -symbolic [file join $planted .lock] $victim
+    set r [errname {tacky::keyring::native::lock_profile $planted}]
+    set f [open $victim]; set left [read $f]; close $f
+    check "a symlink planted at .lock is LOCK_IO, and the file it names is untouched" {$r eq "LOCK_IO" && $left eq "untouched"}
+    file delete [file join $planted .lock]
+    exec mkfifo [file join $planted .lock]
+    check "a FIFO at .lock is LOCK_IO, not a regular file" {[errname {tacky::keyring::native::lock_profile $planted}] eq "LOCK_IO" && [string match {cannot lock *: not a regular file} [errmsg {tacky::keyring::native::lock_profile $planted}]]}
+    file delete [file join $planted .lock]
+    check "and with the plant gone the profile locks" {[errname {set L6 [tacky::keyring::native::lock_profile $planted]}] eq "OK"}
+    catch {tacky::keyring::native::unlock_profile $L6}
+}
 
 file delete -force $dir
 puts ""

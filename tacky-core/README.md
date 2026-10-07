@@ -25,13 +25,18 @@ bounded reader of `xml.rs` (1 MiB a stanza, 100 levels, 65,536 elements, 256
 attributes; both framings), so a stream restart resets the reader at the
 element boundary. A failure of the dial carries its kind (`error.rs`), and
 the connection's end is reported as one of io, tls, cert, timeout, resolve,
-eof or refused from that kind. In the browser the same interface runs over
+eof or refused from that kind, refused and resolve only when every candidate
+failed so. Each connect step (a name and its addresses, tried RFC 8305's way
+250 ms apart; the STARTTLS preamble; a TLS or WebSocket handshake) is bounded
+by the step timeout as a whole; a polite close ends the TLS with close_notify,
+and a server's TLS that ends without one before its XMPP footer is reported
+as cut (io), after it as the end it is (eof). In the browser the same interface runs over
 the page's WebSocket, XMLHttpRequest and timers (`browser/`), with no thread
 and none of rustls, tungstenite or hickory.
 
 ## The C ABI (`src/ffi/`)
 
-- **Stream** (`src/ffi/stream.rs`, header `include/tacky_stream.h`, written
+- **Stream** (`src/ffi/stream.rs`, header `include/tacky_core.h`, written
   by hand): `tacky_stream_new` / `_connect` / `_open` / `_send` / `_poll` /
   `_release` / `_close` / `_binding` / `_info` / `_stats` / `_destroy` and
   `tacky_stream_now_ms`, the events and the element as the plain C structs
@@ -52,7 +57,7 @@ and none of rustls, tungstenite or hickory.
   `_read` / `_state` / `_info` / `_close` / `_eof` / `_free` / `_destroy`,
   one `rustls::ClientConnection` per handle over the stream's own
   `tls_config`, its trust overrides and its info the structs of
-  tacky_stream.h, no socket: the host moves the bytes, and runs its own
+  tacky_core.h, no socket: the host moves the bytes, and runs its own
   HTTP over it for https.
 - **No crypto.** The stateless routines the crate carried until 2026-09-29
   (`axcrypto_*`: the push envelope, the X25519 keypair, the hashcash) went
@@ -79,7 +84,7 @@ and none of rustls, tungstenite or hickory.
 
 ## The headers
 
-`include/tacky_stream.h` is written by hand (the stream, the fragments, the
+`include/tacky_core.h` is written by hand (the stream, the fragments, the
 view and their codes) and held to the Rust by `tools/check-core-header.py`;
 `include/tacky_ffi.h` is **generated** from the Rust doc comments and
 signatures with cbindgen and checked in, so a C reader and a Rust reader

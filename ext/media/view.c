@@ -21,6 +21,12 @@
  * frame is converted I420 -> RGBA (the same BT.601 integer math as
  * quack_qml's VideoSurface) and handed straight to Tk_PhotoPutBlock.
  * No timer, no GPU surface (would need something like Togl).
+ *
+ * Errors raise with -errorcode {TACKY tacky::media::view <code> <NAME>},
+ * the codes tacky_media.h gives the same refusals (mirrored below: this
+ * file needs only rtcmv.h): INVALID (-1) for a handle that is not a view
+ * of this interp, FAILURE (-8) for a stream that will not open. Until
+ * 2026-10-07 they were {TACKYMEDIA invalid-handle} and {TACKYMEDIA failure}.
  */
 
 #include "rtcmv.h"
@@ -39,6 +45,21 @@
 
 #define PKG "tacky::media::view"
 #define PKG_VERSION "0.1"
+
+/* tacky_media.h's TACKY_MEDIA_E_INVALID and TACKY_MEDIA_E_FAILURE. */
+#define VIEW_E_INVALID (-1)
+#define VIEW_E_FAILURE (-8)
+
+/* The largest side a frame is shown at: rtc-mv's reader refuses a header
+ * past it (rtcmv_stream_reader.c), and it keeps width * 4, the photo
+ * block's pitch, well inside an int. Restated here so this file does not
+ * rest on the reader for the bound its arithmetic needs. */
+#define VIEW_MAX_SIDE 16384
+
+static void ViewError(Tcl_Interp *interp, int code, const char *name, Tcl_Obj *msg) {
+    Tcl_SetObjResult(interp, msg);
+    Tcl_SetObjErrorCode(interp, Tcl_ObjPrintf("TACKY %s %d %s", PKG, code, name));
+}
 
 /* -- handle registry --
  *
@@ -102,10 +123,7 @@ static View *LookupView(Tcl_Interp *interp, Tcl_Obj *o) {
     Tcl_HashEntry *he = Tcl_FindHashEntry(&Views()->views, (void *)(intptr_t)id);
     View *v = he ? (View *)Tcl_GetHashValue(he) : NULL;
     if (v && v->interp != interp) v = NULL;
-    if (!v) {
-        Tcl_SetObjResult(interp, Tcl_ObjPrintf("invalid view handle: %d", id));
-        Tcl_SetErrorCode(interp, "TACKYMEDIA", "invalid-handle", (char *)NULL);
-    }
+    if (!v) ViewError(interp, VIEW_E_INVALID, "INVALID", Tcl_ObjPrintf("invalid view handle: %d", id));
     return v;
 }
 
@@ -145,6 +163,7 @@ static void i420_to_rgba(const uint8_t *y, const uint8_t *u, const uint8_t *v,
 static void OnReadable(void *cd, int mask);
 
 static void Blit(View *v, const uint8_t *planes, const RtcmvFrameMeta *m) {
+    if (m->width <= 0 || m->height <= 0 || m->width > VIEW_MAX_SIDE || m->height > VIEW_MAX_SIDE) return;
     Tk_PhotoHandle photo = Tk_FindPhoto(v->interp, Tcl_GetString(v->photo));
     if (!photo) return;
     const size_t need = (size_t)m->width * m->height * 4;
@@ -204,9 +223,8 @@ static int Cmd_view_open(void *cd, Tcl_Interp *interp, int objc, Tcl_Obj *const 
 
     const intptr_t h = rtcmv_stream_connect(Tcl_GetString(objv[1]));
     if (h == -1) {
-        Tcl_SetObjResult(interp, Tcl_ObjPrintf("could not connect to stream: %s",
-                                               Tcl_GetString(objv[1])));
-        Tcl_SetErrorCode(interp, "TACKYMEDIA", "failure", (char *)NULL);
+        ViewError(interp, VIEW_E_FAILURE, "FAILURE",
+                  Tcl_ObjPrintf("could not connect to stream: %s", Tcl_GetString(objv[1])));
         return TCL_ERROR;
     }
     Tcl_Channel chan = Tcl_MakeFileChannel((void *)h, TCL_READABLE);
@@ -216,8 +234,8 @@ static int Cmd_view_open(void *cd, Tcl_Interp *interp, int objc, Tcl_Obj *const 
 #else
         close((int)h);
 #endif
-        Tcl_SetObjResult(interp, Tcl_NewStringObj("could not wrap stream in a channel", -1));
-        Tcl_SetErrorCode(interp, "TACKYMEDIA", "failure", (char *)NULL);
+        ViewError(interp, VIEW_E_FAILURE, "FAILURE",
+                  Tcl_NewStringObj("could not wrap stream in a channel", -1));
         return TCL_ERROR;
     }
     Tcl_RegisterChannel(NULL, chan);

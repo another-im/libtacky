@@ -112,7 +112,7 @@ failures for the host for 7 days.
   the contract between its files.
 - `tacky-core/src`: the stream core (`stream/`: resolve, connect,
   TLS, the XML reader), the element view, the C ABI (`ffi/`, headers
-  `include/tacky_stream.h` and `tacky_ffi.h`). `tacky-keyring`: the vault.
+  `include/tacky_core.h` and `tacky_ffi.h`). `tacky-keyring`: the vault.
   `tacky-crypto`: the primitives (digests, HMAC, HKDF, PBKDF2, AES,
   X25519) the tacky::crypto package, SQLCipher and the ratchet run on.
   `tacky-omemo`: OMEMO 0.3's X3DH, Double Ratchet and XEdDSA,

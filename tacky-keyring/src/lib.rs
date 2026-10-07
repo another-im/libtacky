@@ -28,6 +28,10 @@ pub mod error;
 pub mod keyring;
 
 pub use error::{KeyringError, Result};
+/// The crate the keyring wipes its secrets with, re-exported so that a
+/// binding over it (tacky-core's C ABI) wipes its own copies with the same
+/// `Zeroizing` and `Zeroize` without a dependency of its own.
+pub use zeroize;
 pub use keyring::{
     ARGON2, ARGON2_FULL, Argon2Params, DEFAULT_AUTOLOCK_WITH_PIN, Dek, Keyring, SLOT_DEVICE,
     SLOT_PASSPHRASE, SLOT_PIN, Secret,
@@ -73,9 +77,13 @@ pub const NONCE_LEN: usize = keyring::NONCE_LEN;
 /// `p >= 1`, 8 KiB per lane) -- and for a salt argon2 refuses (shorter than
 /// 8 bytes). Never a key of zeros: a parameter set that derives nothing is
 /// an error, not a default (review 2026-09-25, M1).
-pub fn argon2id(secret: &[u8], salt: &[u8], m_kib: u32, t: u32, p: u32) -> Result<[u8; 32]> {
+///
+/// The key comes back in [`zeroize::Zeroizing`], wiped when dropped: it is a
+/// KEK. Until 2026-10-07 this returned the bare array, a copy out of the
+/// wrapper the derivation fills (review of tacky-keyring, S3).
+pub fn argon2id(secret: &[u8], salt: &[u8], m_kib: u32, t: u32, p: u32) -> Result<zeroize::Zeroizing<[u8; 32]>> {
     let params = Argon2Params { m_kib, t, p }.checked().map_err(KeyringError::Arg)?;
-    Ok(*keyring::argon2id(secret, salt, params)?)
+    keyring::argon2id(secret, salt, params)
 }
 
 /// Seal `plain` under `key` with XChaCha20-Poly1305 and this `nonce`,
@@ -86,17 +94,18 @@ pub fn seal(key: &[u8; 32], nonce: &[u8; NONCE_LEN], aad: &[u8], plain: &[u8]) -
     keyring::seal_with_nonce(key, nonce, aad, plain)
 }
 
-/// The inverse of [`seal`].
+/// The inverse of [`seal`]. The plaintext comes back in
+/// [`zeroize::Zeroizing`], wiped when dropped, as the AEAD hands it over;
+/// until 2026-10-07 it was copied out into a plain `Vec` (review of
+/// tacky-keyring, S3).
 ///
 /// # Errors
 ///
 /// [`KeyringError::Tampered`] when the bytes do not authenticate: the
 /// ciphertext, the nonce, the associated data or the key differ from what
 /// sealed them. Which of the four it was is not said, and cannot be.
-pub fn open(key: &[u8; 32], nonce: &[u8; NONCE_LEN], aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>> {
-    keyring::open_sealed(key, aad, nonce, sealed)
-        .map(|z| z.to_vec())
-        .map_err(|_| KeyringError::Tampered)
+pub fn open(key: &[u8; 32], nonce: &[u8; NONCE_LEN], aad: &[u8], sealed: &[u8]) -> Result<zeroize::Zeroizing<Vec<u8>>> {
+    keyring::open_sealed(key, aad, nonce, sealed).map_err(|_| KeyringError::Tampered)
 }
 
 /// `n` bytes from the operating system's generator: a DEK, a salt, a nonce.
@@ -114,7 +123,7 @@ mod tests {
         let nonce: [u8; NONCE_LEN] = random(NONCE_LEN).try_into().unwrap();
         let sealed = seal(&key, &nonce, b"label", b"the plaintext");
         assert_eq!(sealed.len(), b"the plaintext".len() + 16, "ciphertext plus the tag");
-        assert_eq!(open(&key, &nonce, b"label", &sealed).unwrap(), b"the plaintext");
+        assert_eq!(open(&key, &nonce, b"label", &sealed).unwrap().as_slice(), b"the plaintext");
 
         // A changed byte anywhere is refused, and refused the same way.
         let mut flipped = sealed.clone();
@@ -134,7 +143,32 @@ mod tests {
         // An empty message is a valid message: sixteen bytes of tag.
         let empty = seal(&key, &nonce, b"", b"");
         assert_eq!(empty.len(), 16);
-        assert_eq!(open(&key, &nonce, b"", &empty).unwrap(), b"");
+        assert_eq!(open(&key, &nonce, b"", &empty).unwrap().as_slice(), b"");
+    }
+
+    /// draft-irtf-cfrg-xchacha-03, appendix A.3.1: AEAD_XCHACHA20_POLY1305
+    /// with its key, 24-byte nonce, associated data and the sunscreen
+    /// plaintext, the ciphertext and tag the draft gives -- the AEAD every
+    /// slot and the sealed backup are made with (review of tacky-crypto and
+    /// tacky-keyring, 2026-10-07: the crate had no AEAD known answer).
+    #[test]
+    fn xchacha20_poly1305_draft_a_3_1() {
+        let hex = |s: &str| -> Vec<u8> { (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect() };
+        let key: [u8; 32] = hex("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f").try_into().unwrap();
+        let nonce: [u8; NONCE_LEN] = hex("404142434445464748494a4b4c4d4e4f5051525354555657").try_into().unwrap();
+        let aad = hex("50515253c0c1c2c3c4c5c6c7");
+        let plain = b"Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.";
+        let sealed = hex(concat!(
+            "bd6d179d3e83d43b9576579493c0e939572a1700252bfaccbed2902c21396cbb",
+            "731c7f1b0b4aa6440bf3a82f4eda7e39ae64c6708c54c216cb96b72e1213b452",
+            "2f8c9ba40db5d945b11b69b982c1bb9e3f3fac2bc369488f76b2383565d3fff9",
+            "21f9664c97637da9768812f615c68b13b52e",
+            "c0875924c1c7987947deafd8780acf49",
+        ));
+        assert_eq!(seal(&key, &nonce, &aad, plain), sealed);
+        assert_eq!(open(&key, &nonce, &aad, &sealed).unwrap().as_slice(), plain);
+        // And the keyring's own wrap opens the same bytes the same way.
+        assert_eq!(keyring::open_sealed(&key, &aad, &nonce, &sealed).unwrap().as_slice(), plain);
     }
 
     /// The Argon2id reference implementation's own vector
@@ -150,11 +184,11 @@ mod tests {
         assert_eq!(hex, "9dfeb910e80bad0311fee20f9c0e2b12c17987b4cac90c2ef54d5b3021c68bfe");
         // Deterministic, and every parameter changes the answer.
         assert_eq!(argon2id(b"password", b"somesalt", 256, 2, 1).unwrap(), key);
-        assert_ne!(argon2id(b"password", b"somesalt", 256, 3, 1).unwrap(), key);
-        assert_ne!(argon2id(b"password", b"somesalt", 512, 2, 1).unwrap(), key);
-        assert_ne!(argon2id(b"password", b"somesalt", 256, 2, 2).unwrap(), key);
-        assert_ne!(argon2id(b"passwore", b"somesalt", 256, 2, 1).unwrap(), key);
-        assert_ne!(argon2id(b"password", b"somesalu", 256, 2, 1).unwrap(), key);
+        assert_ne!(*argon2id(b"password", b"somesalt", 256, 3, 1).unwrap(), *key);
+        assert_ne!(*argon2id(b"password", b"somesalt", 512, 2, 1).unwrap(), *key);
+        assert_ne!(*argon2id(b"password", b"somesalt", 256, 2, 2).unwrap(), *key);
+        assert_ne!(*argon2id(b"passwore", b"somesalt", 256, 2, 1).unwrap(), *key);
+        assert_ne!(*argon2id(b"password", b"somesalu", 256, 2, 1).unwrap(), *key);
     }
 
     #[test]
@@ -164,6 +198,26 @@ mod tests {
         }
         // argon2's own floor on the salt.
         assert!(matches!(argon2id(b"x", b"short", 256, 1, 1), Err(KeyringError::Arg(_))));
+    }
+
+    /// Review of tacky-keyring, S3: what the root functions hand back is a
+    /// key or a plaintext, so it comes in a wrapper that zeroes it when
+    /// dropped (the bindings, tacky-core's ABI, keep it in one). The types
+    /// are the check, with what a wipe leaves: the crate forbids the unsafe
+    /// code it would take to look at a buffer after it is freed.
+    #[test]
+    fn a_derived_key_and_an_opened_plaintext_come_in_wiping_wrappers() {
+        use zeroize::{Zeroize, Zeroizing};
+        let mut key: Zeroizing<[u8; 32]> = argon2id(b"password", b"somesalt", 256, 2, 1).unwrap();
+        assert_ne!(*key, [0u8; 32]);
+        key.zeroize();
+        assert_eq!(*key, [0u8; 32], "the key, in place");
+        let nonce = [1u8; NONCE_LEN];
+        let sealed = seal(&[2u8; 32], &nonce, b"", b"a plaintext worth wiping");
+        let mut plain: Zeroizing<Vec<u8>> = open(&[2u8; 32], &nonce, b"", &sealed).unwrap();
+        assert_eq!(plain.as_slice(), b"a plaintext worth wiping");
+        plain.zeroize();
+        assert!(plain.is_empty(), "zeroed, then cleared");
     }
 
     #[test]

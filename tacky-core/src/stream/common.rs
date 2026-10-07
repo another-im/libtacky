@@ -196,14 +196,50 @@ pub(crate) fn escape(s: &str) -> Result<String, String> {
     Ok(out)
 }
 
+/// Every CERTIFICATE block in a PEM text, as DER. Text outside the blocks is
+/// ignored, which is what lets a file that carries a human-readable dump
+/// beside each certificate (Android's system store does) be read as it is.
+/// A block that does not close, or one that is not base64, is an error: a
+/// trust anchor that silently added nothing would leave the handshake failing
+/// for a reason nothing names. Here rather than beside the native trust, so
+/// that the browser build refuses the `ca_pem` the native one does.
+pub(crate) fn pem_certificates(pem: &str) -> Result<Vec<Vec<u8>>, String> {
+    use base64::Engine;
+    use base64::prelude::BASE64_STANDARD;
+
+    let mut certs = Vec::new();
+    let mut body: Option<String> = None;
+    for line in pem.lines() {
+        let line = line.trim();
+        if line == "-----BEGIN CERTIFICATE-----" {
+            body = Some(String::new());
+        } else if line == "-----END CERTIFICATE-----" {
+            let b64 = body.take().ok_or("pem: END CERTIFICATE without BEGIN")?;
+            let der = BASE64_STANDARD.decode(b64).map_err(|e| format!("pem: bad base64 in certificate: {e}"))?;
+            certs.push(der);
+        } else if let Some(b) = body.as_mut() {
+            b.push_str(line);
+        }
+    }
+    if body.is_some() {
+        return Err("pem: BEGIN CERTIFICATE without END".into());
+    }
+    Ok(certs)
+}
+
 /// The text of a stream header in `framing` from the host's `header`
 /// (only its attributes are read; an unqualified `xmlns` is the content
 /// namespace, `jabber:client` when absent), and whether that namespace is
-/// `jabber:component:accept`.
+/// `jabber:component:accept`. An attribute given twice is refused.
 pub(crate) fn header_text(header: &Header, framing: Framing) -> Result<(String, bool), StreamError> {
     let mut content = NS_CLIENT.to_owned();
     let mut attrs = String::new();
+    let mut names = std::collections::HashSet::new();
     for (ns, name, value) in &header.attrs {
+        // Written as given, a name twice is a header no server parses.
+        if !names.insert((ns.as_str(), name.as_str())) {
+            return Err(StreamError::Arg(format!("open: attribute {name} given twice")));
+        }
         if ns.is_empty() && name == "xmlns" {
             content.clone_from(value);
             continue;

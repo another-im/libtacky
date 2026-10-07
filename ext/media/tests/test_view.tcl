@@ -98,21 +98,36 @@ set view [::tacky::media::view::open $::stream view_test]
 check [wait_for {[shows_a_frame view_test]}] "a reopened view shows the stream again"
 ::tacky::media::view::close $view
 
-check [catch {::tacky::media::view::close $view} err] "a closed view's handle is refused ($err)"
-check [catch {::tacky::media::view::open [file join $dir tv-none.sock] view_test}] \
-    "a stream nobody serves is refused"
+check [expr {[catch {::tacky::media::view::close $view} err] && $::errorCode eq {TACKY tacky::media::view -1 INVALID}}] \
+    "a closed view's handle is refused, INVALID ($err)"
+check [expr {[catch {::tacky::media::view::open [file join $dir tv-none.sock] view_test}] && $::errorCode eq {TACKY tacky::media::view -8 FAILURE}}] \
+    "a stream nobody serves is refused, FAILURE"
 
-# A view opened by an interpreter that is then deleted is closed with it: the
+# A view opened by an interpreter that is then deleted is closed with it: its
+# stream (the socket the view opened, seen in /proc/self/fd) is gone, so the
 # frames that keep coming run no channel handler against the dead
-# interpreter, and this interpreter's own view still works.
+# interpreter; and this interpreter's own view still works.
+proc sockets {} {
+    set out {}
+    foreach fd [glob -nocomplain -directory /proc/self/fd *] {
+        if {![catch {file readlink $fd} l] && [string match socket:* $l]} { lappend out $l }
+    }
+    return $out
+}
 interp create viewchild
 viewchild eval [list set auto_path $auto_path]
 viewchild eval {package require Tk; package require tacky::media::view; image create photo childphoto}
+set before [sockets]
 viewchild eval [list ::tacky::media::view::open $::stream childphoto]
+set opened [lmap s [sockets] {expr {$s in $before ? [continue] : $s}}]
+check [wait_for {[viewchild eval {image width childphoto}] > 0}] "the child's view shows the stream"
 interp delete viewchild
 after 300
 update
-check 1 "frames after the view's interpreter was deleted run nothing against it"
+set now [sockets]
+set gone [lmap s $opened {expr {$s in $now ? [continue] : $s}}]
+check [expr {[llength $opened] >= 1 && [llength $gone] >= 1}] \
+    "deleting the view's interpreter closes the view's stream: no frame after it runs anything against that interpreter"
 image delete view_test
 image create photo view_test
 set view [::tacky::media::view::open $::stream view_test]

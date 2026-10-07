@@ -7,7 +7,8 @@
  *
  *   - a wait with no timeout sleeps the 20 ms idle slice;
  *   - a timeout is that many ms, one already past 0, a long one at most 50
- *     (Tacky's minutes-long backoff timers are chopped into slices);
+ *     (Tacky's minutes-long backoff timers are chopped into slices), and so
+ *     is one too far away for its ms to fit a long (wasm32's is 32 bits);
  *   - the pump runs after every sleep, on Tcl's stack, and can be removed;
  *   - `after` + `vwait`, and a `vwait` ended by an event the pump queued,
  *     work over it as in the browser;
@@ -18,6 +19,7 @@
  *   cc -I<tcl9 include> -Itests/native -I. -o test_native tests/test_native.c \
  *      tclemnotify.c -ltcl9.0
  */
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -139,6 +141,14 @@ main(int argc, char **argv)
     t.sec = 300; t.usec = 0;
     Tcl_WaitForEvent(&t);
     check("a timeout of minutes is chopped to the 50 ms slice", last_sleep() == 50);
+    t.sec = 2147484; t.usec = 0;
+    Tcl_WaitForEvent(&t);
+    check("one about 25 days away is the 50 ms slice too (in ms it is past a 32-bit long, wasm32's)",
+          last_sleep() == 50);
+    t.sec = LLONG_MAX / 1000 + 1; t.usec = 0;
+    Tcl_WaitForEvent(&t);
+    check("one whose ms are past any long is the 50 ms slice, never an overflow slept as 0 ms",
+          last_sleep() == 50);
 
     check("without a pump nothing was pumped", pumped == 0);
     TclEm_SetPump(Pump, interp);

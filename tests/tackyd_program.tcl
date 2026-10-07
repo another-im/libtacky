@@ -71,7 +71,7 @@ puts "-- a script"
 write $dir/s.tcl {
     package require tacky::xmpp::component
     puts [list $argv [package present tacky::core] [tacky::core::json::object a 1] \
-        [string match //zipfs:/app/* [info library]] [llength [lsearch -all -not -glob $auto_path //zipfs:*]]]
+        [string match //zipfs:/libtacky/* [info library]] [llength [lsearch -all -not -glob $auto_path //zipfs:*]]]
 }
 lassign [run $bin $dir/s.tcl -data x y] status out
 check "runs with its arguments" {$status == 0 && [lindex $out 0] eq {-data x y}}

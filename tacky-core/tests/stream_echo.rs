@@ -162,7 +162,8 @@ fn a_websocket_restart_is_another_open() {
 }
 
 /// XEP-0114: the host speaks jabber:client, the wire jabber:component:accept,
-/// at every depth, both ways.
+/// for the stanza and what inherits its namespace, both ways; a payload in a
+/// namespace of its own (a forwarded message) is left as it is.
 #[test]
 fn a_component_stream_maps_its_namespace_both_ways() {
     let (l, port) = listener();
@@ -173,10 +174,19 @@ fn a_component_stream_maps_its_namespace_both_ways() {
         w.send(&format!(
             "<stream:stream xmlns='jabber:component:accept' xmlns:stream='{STREAMS}' id='c1' from='localhost'>"
         ));
-        let got = w.read_until("</message>");
+        let got = w.read_until("id='out'");
+        let got = got + &w.read_until("</message>");
         assert!(got.contains("<message xmlns='jabber:component:accept'"), "{got}");
         assert!(!got.contains("jabber:client"), "{got}");
+        // The forwarding one: its own message stays jabber:client.
+        let got = w.read_until("</forwarded></message>");
+        assert!(got.contains("<message xmlns='jabber:component:accept'"), "{got}");
+        assert!(got.contains("<message xmlns='jabber:client' id='inner'"), "{got}");
         w.send("<message xmlns='jabber:component:accept' id='in'><body>hi</body></message>");
+        w.send(
+            "<message xmlns='jabber:component:accept' id='in2'><forwarded xmlns='urn:xmpp:forward:0'>\
+             <message xmlns='jabber:client' id='carried'><body>x</body></message></forwarded></message>",
+        );
         w.until_gone();
     });
     let c = Client::new();
@@ -186,8 +196,13 @@ fn a_component_stream_maps_its_namespace_both_ways() {
     let Ev::Header(h) = c.next() else { panic!("HEADER") };
     assert_eq!(attr(&h, "xmlns"), Some("jabber:component:accept"));
     c.send_ok(&message("out", "x"));
+    let fwd = OwnedNode::new("forwarded", "urn:xmpp:forward:0").child(message("inner", "y"));
+    c.send_ok(&OwnedNode::new("message", "").attr("id", "fwd").child(fwd));
     let m = c.expect_element();
     assert_eq!((m.ns.as_str(), m.children[0].ns.as_str()), ("jabber:client", "jabber:client"));
+    let m = c.expect_element();
+    let carried = &m.children[0].children[0];
+    assert_eq!((m.ns.as_str(), carried.ns.as_str(), attr(carried, "id")), ("jabber:client", "jabber:client", Some("carried")));
     assert_eq!(c.close(false), OK);
     drop(c);
     server.join().unwrap();
@@ -251,13 +266,22 @@ fn a_websocket_footer_carries_its_close_element() {
     }
 }
 
+/// The relay's `<drop/>` cuts the connection with no footer: in the clear
+/// that is the server's EOF; under TLS, with no close_notify either, it is
+/// a cut connection, and says so (stream_tls_close.rs has the rest).
 #[test]
-fn the_server_hanging_up_is_closed_eof() {
-    let (_r, c, _) = echo(Mode::Direct, TLS_REQUIRED);
+fn the_server_hanging_up_is_closed_eof_in_the_clear_and_io_under_tls() {
+    let (_r, c, _) = echo(Mode::Plain, TLS_NONE);
     c.open_and_read();
     c.send_ok(&cmd("drop"));
     let (code, reason) = c.expect_closed();
     assert_eq!(code, CLOSED_EOF, "{reason}");
+    let (_r, c, _) = echo(Mode::Direct, TLS_REQUIRED);
+    c.open_and_read();
+    c.send_ok(&cmd("drop"));
+    let (code, reason) = c.expect_closed();
+    assert_eq!(code, CLOSED_IO, "{reason}");
+    assert!(reason.contains("close_notify"), "{reason}");
 }
 
 #[test]
@@ -294,6 +318,16 @@ fn views_the_writer_refuses_are_refused_with_nothing_written() {
     assert_eq!(c.send(&OwnedNode::new("bad name", "jabber:client")).0, E_ARG);
     assert_eq!(c.send(&OwnedNode::new("m", "jabber:client").attr("xmlns", "x")).0, E_ARG);
     assert_eq!(c.send(&OwnedNode::new("m", "jabber:client").text("\u{1}")).0, E_ARG);
+    // An attribute given twice is not well-formed, and minidom would keep
+    // one of them: refused, as the reader refuses it inbound.
+    assert_eq!(c.send(&OwnedNode::new("m", "jabber:client").attr("to", "a@b").attr("to", "c@d")).0, E_ARG);
+    assert!(last_error().contains("given twice"), "{}", last_error());
+    assert_eq!(c.send(&OwnedNode::new("m", "jabber:client").attr_ns("urn:x", "k", "1").attr_ns("urn:x", "k", "2")).0, E_ARG);
+    let doubled = OwnedNode::new("stream", STREAMS).attr("to", "localhost").attr("to", "elsewhere");
+    let v = doubled.view();
+    // SAFETY: a live handle, a readable view.
+    assert_eq!(unsafe { tacky_core::ffi::stream::tacky_stream_open(c.s, v.root()) }, E_ARG);
+    assert!(last_error().contains("given twice"), "{}", last_error());
     let header_with_child = OwnedNode::new("stream", STREAMS).child(OwnedNode::new("x", ""));
     let v = header_with_child.view();
     // SAFETY: a live handle, a readable view.

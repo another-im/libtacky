@@ -18,17 +18,20 @@ here stores, fetches or trusts anything.
 
 | file | what |
 |---|---|
-| `src/lib.rs` | `Key`, `KeyPair`, `Error` (`Random`, `Encoding`, `Crypto`, `State`), the `Profile` trait and `Legacy`, OMEMO 0.3's constants |
+| `src/lib.rs` | `Key`, `KeyPair`, `Error` (`Random`, `Encoding`, `Crypto`, `State`, `Identity`), the `Profile` trait and `Legacy`, OMEMO 0.3's constants |
 | `src/protobuf.rs` | the varints and length-delimited fields OMEMO uses, written and read without a schema compiler |
 | `src/wire.rs` | the ratchet message and the pre-key message, with the profile's version byte, key prefix and MAC |
 | `src/xeddsa.rs` | `sign` and `verify` as libsignal makes them, over curve25519-dalek |
 | `src/store.rs` | `Store`: identity, signed pre-key and the one before it, 100 one-time pre-keys, `Bundle`, `to_bytes` |
-| `src/session.rs` | `Session<P>`: `initiate`, `accept`, `encrypt_key`, `decrypt_key`, `wants_heartbeat`, `to_bytes` |
+| `src/session.rs` | `Session<P>`: `initiate`, `accept`, `encrypt_key`, `decrypt_key`, `wants_heartbeat`, `to_bytes` and its versions |
 | `src/payload.rs` | `seal` and `open`: AES-128-GCM with the key and tag wrapped together |
 | `src/ffi.rs`, `include/tacky_omemo.h` | the C ABI: opaque store and session handles, status codes, every result into a caller's buffer |
 | `tests/ffi.rs` | the C ABI called as C would, a whole exchange through it alone, every code provoked, the header compiled with `-Werror` |
 | `tests/interop.rs` | the picomemo oracle (feature `oracle`) |
+| `tests/wipe.rs` | a global allocator that looks through freed memory for the secrets a case watches: what the crate frees holds none |
 | `tests/picomemo/` | picomemo, vendored, and `shim.c`, the sizes of its structs |
+| `tests/vectors/libsignal.rs` | libsignal's known answers for the X3DH and the first chains, included by `src/session.rs`'s tests |
+| `tests/fixtures/` | stores, sessions and messages written by the version 1 code, for the upgrade test |
 
 The ratchet is generic over a `Profile`: OMEMO 2 differs from 0.3 in
 constants and encodings, not in the ratchet, and will be a second type.
@@ -47,10 +50,27 @@ In short:
   difference.
 - A pre-key message with a new base key on an existing session means the peer
   started over. The session is accepted from it anew, as libsignal does;
-  picomemo keeps the old state and fails the MAC.
+  picomemo keeps the old state and fails the MAC. The state it replaces is
+  kept as the previous one and tried when the current one refuses a message,
+  libsignal's archive cut to one state, so two devices that initiated at once
+  converge.
+- A restart under another identity key than the session's is refused as
+  `Identity` (`TACKY_OMEMO_E_IDENTITY`) once it has verified, with nothing
+  changed, where libsignal asks its identity store: a new identity under a
+  device goes through the host's trust and `accept`, never silently into an
+  existing session. `tacky_omemo_prekey_message_identity` names the key it
+  claims.
+- A pre-key message whose key exchange was accepted before and is neither
+  state's any longer is a replay, `State`: the session remembers the last 40
+  base keys, the store those of key exchanges without a one-time pre-key for
+  as long as their signed pre-key lives (at most 2000), so a dropped session
+  cannot be recreated from one either.
+- The session's bytes carry a format version (2) and the profile; a record
+  of version 1, from before 2026-10-07, is read and written back as 2.
 - A message replayed in the current chain is `State`. One from a chain the
-  ratchet has left is `Crypto`. libsignal remembers five old chains to tell
-  them apart; this crate and picomemo do not.
+  ratchet has left is `Crypto`, but for a repeated key exchange, which an
+  initiator sends only on its first chain: `State`. libsignal remembers
+  five old chains to tell the rest apart; this crate and picomemo do not.
 - Skipped message keys live in the session: up to 1000 of them, and at most
   2000 skipped in one go (libsignal's limit). picomemo hands them to callbacks.
 - A bundle without one-time pre-keys can still start a session. picomemo
@@ -60,6 +80,16 @@ In short:
 - XEdDSA follows libsignal rather than the specification: the secret is never
   negated, and the sign bit of the Edwards point travels in the signature's
   top bit, as every OMEMO 0.3 client expects.
+- The version byte is read as libsignal reads it, the message version in
+  the high nibble (3), with the sender's version in the low one taken when
+  it is 3 or more: 0x34 is read, 0x32 is not.
+- XEdDSA verification refuses a key of small order, under which a forged
+  signature would verify every other time; signing refuses 33 bytes
+  beginning 0x05, a key as the wire encodes it.
+- A store record is checked as it is read: no id 0 or twice, a next id above
+  every id, signed pre-keys whose signatures verify. The previous signed
+  pre-key can be forgotten before the next rotation
+  (`forget_previous_signed_prekey`).
 - Our heartbeat wraps empty key material. picomemo's wraps 32 zero bytes.
   Either is accepted; what marks a heartbeat is the missing `<payload>`.
 
@@ -88,8 +118,25 @@ both directions:
   the other's;
 - payloads sealed on one side open on the other;
 - picomemo's messages arrive out of order and with a gap;
+- picomemo starts over against our session, and its two key exchanges
+  replayed are refused;
+- both sides initiate at once, and converge on picomemo's session (picomemo
+  refuses a key exchange while its own is unanswered);
+- picomemo refuses a key exchange without a one-time pre-key, which it
+  cannot make either;
 - heartbeats go both ways;
 - a session restored from `to_bytes` keeps talking.
+
+What picomemo cannot check, it shares or lacks: its symmetric half is
+tacky-crypto here, its XEdDSA signer is reached through a transcription of
+its private signing function (its verifier only through
+`omemoInitiateSession`), and it has no X3DH without a one-time pre-key.
+`src/session.rs` holds the X3DH and the first chains against
+libsignal-protocol-java's RatchetingSessionTest and libsignal-protocol-c's
+chain-key vector (`tests/vectors/libsignal.rs`, where their source and the
+one difference, an unclamped key in Alice's half, are written down), and
+the variant with a one-time pre-key against values computed apart with
+pyca/cryptography.
 
 Out-of-order delivery is tested only where we receive. picomemo's default
 callbacks drop the keys it skips.

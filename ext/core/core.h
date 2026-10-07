@@ -1,12 +1,12 @@
 /*
  * core.h - forwarder. The crate's C ABI headers are
- * tacky-core/include/tacky_stream.h (the stream core, the element
+ * tacky-core/include/tacky_core.h (the stream core, the element
  * view, the XML fragments, the JSON view) and tacky_ffi.h (the TLS object and the
  * keyring); this file only keeps the include path the extension is built
  * against, as keyring.h does, and declares how core.c reaches the
  * other files of the binding (view.h is the fourth).
  */
-#include "../../tacky-core/include/tacky_stream.h"
+#include "../../tacky-core/include/tacky_core.h"
 #include "../../tacky-core/include/tacky_ffi.h"
 
 /* The XML, JSON and TLS parts of `tacky::core` (xml.c, json.c, tls.c):

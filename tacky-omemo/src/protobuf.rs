@@ -215,10 +215,12 @@ mod tests {
         assert_eq!(bytes(&fields, 7), Ok(None));
     }
 
-    /// What a store or a session is written with wipes what it held, and
-    /// its secret form hands over a buffer that wipes itself too.
+    /// What a store or a session is written with is of a type that wipes
+    /// what it held, and its secret form hands over one that wipes itself
+    /// too; that the buffers it outgrows are wiped is observed in
+    /// tests/wipe.rs.
     #[test]
-    fn the_writer_wipes_its_buffers() {
+    fn the_writer_and_its_secret_form_are_zeroize_on_drop() {
         fn wiped_on_drop<T: ZeroizeOnDrop>(_: &T) {}
         let mut writer = Writer::new();
         writer.bytes(1, &[0xab; 300]);

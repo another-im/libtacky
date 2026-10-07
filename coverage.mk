@@ -96,8 +96,14 @@ coverage-all-run: tls-test-server stream-relay $(FAULT_SHIM)
 # binaries and the two are unioned by line.
 COV_ALL_IGNORE := '--ignore-filename-regex=(/\.cargo/|/rustc[-/]|/tests/|/target/)'
 
+# The cargo test profiles are the ones without a lane's prefix: deps.mk's
+# cov-rust-crate, which coverage-all-build shares with coverage-rust since
+# 61ee893c, names them %p-%m.profraw, not cargo-%p-%m.profraw as this lane
+# once did, and a cargo-*.profraw glob found none.
+COV_ALL_CARGO_PROF = $(filter-out $(addprefix $(COV_ALL_PROF)/,build-% ext-% tcl-%),$(wildcard $(COV_ALL_PROF)/*.profraw))
+
 coverage-all-report:
-	$(LLVM_PROFDATA) merge -sparse $(COV_ALL_PROF)/cargo-*.profraw -o $(COV_DIR)/rust/tests.profdata
+	$(LLVM_PROFDATA) merge -sparse $(COV_ALL_CARGO_PROF) -o $(COV_DIR)/rust/tests.profdata
 	$(LLVM_PROFDATA) merge -sparse $(wildcard $(COV_ALL_PROF)/ext-*.profraw) $(wildcard $(COV_ALL_PROF)/tcl-*.profraw) \
 	    -o $(COV_DIR)/rust/suites.profdata
 	$(LLVM_COV) export -instr-profile=$(COV_DIR)/rust/tests.profdata $(COV_ALL_IGNORE) \
@@ -265,7 +271,7 @@ endif
 coverage-tacky-media-run: coverage-tacky-media-build $(if $(MEDIA_DATACHANNEL),tacky-media-testnull)
 ifneq (,$(MEDIA_DATACHANNEL))
 	$(TACKY_MEDIA_COV_MAKE) coverage-run
-	RTCMV_CAMERA=test TACKYMEDIA_TESTNULL=$(TACKY_MEDIA_TESTNULL) \
+	RTCMV_CAMERA=test TACKYMEDIA_TESTNULL=$(TACKY_MEDIA_TESTNULL) TACKYMEDIA_NOFD=$(TACKY_MEDIA_TESTNULL_NOFD) \
 	    $(TCLSH9) $(abspath $(TACKYMEDIA_SRC))/tests/test_media.tcl $(COV_TACKYMEDIA) \
 	    || echo "coverage-tacky-media: the binding's suite failed (above); the report counts what it ran"
 else

@@ -201,20 +201,20 @@ test_the_header_check_refuses_a_cbindgen_of_another_version() {
 }
 
 test_the_stream_header_check_passes_on_the_checked_in_header() {
-    python3 tools/check-core-header.py >/dev/null || { echo "tacky_stream.h does not match the Rust"; return 1; }
+    python3 tools/check-core-header.py >/dev/null || { echo "tacky_core.h does not match the Rust"; return 1; }
 }
 
 test_the_stream_header_check_fails_on_a_parameter_the_rust_lacks() {
     sed 's/int tacky_stream_close(tacky_stream_t \*s, int polite);/int tacky_stream_close(tacky_stream_t *s, int polite, int extra);/' \
-        tacky-core/include/tacky_stream.h > "$tmp/tacky_stream.h"
-    cmp -s "$tmp/tacky_stream.h" tacky-core/include/tacky_stream.h && { echo "the edit did not apply"; return 1; }
-    if python3 tools/check-core-header.py "$tmp/tacky_stream.h" tacky-core/src >/dev/null 2>&1; then
+        tacky-core/include/tacky_core.h > "$tmp/tacky_core.h"
+    cmp -s "$tmp/tacky_core.h" tacky-core/include/tacky_core.h && { echo "the edit did not apply"; return 1; }
+    if python3 tools/check-core-header.py "$tmp/tacky_core.h" tacky-core/src >/dev/null 2>&1; then
         echo "a parameter the Rust lacks passed"; return 1; fi
 }
 
 test_the_stream_header_check_fails_on_a_function_the_header_lacks() {
-    grep -v 'tacky_stream_last_error(void);' tacky-core/include/tacky_stream.h > "$tmp/tacky_stream.h"
-    if python3 tools/check-core-header.py "$tmp/tacky_stream.h" tacky-core/src >/dev/null 2>&1; then
+    grep -v 'tacky_stream_last_error(void);' tacky-core/include/tacky_core.h > "$tmp/tacky_core.h"
+    if python3 tools/check-core-header.py "$tmp/tacky_core.h" tacky-core/src >/dev/null 2>&1; then
         echo "a missing prototype passed"; return 1; fi
 }
 
@@ -250,6 +250,23 @@ test_the_wasm_backend_builds_the_release_rust_core_by_default() {
     out=$($MAKE -n -B -f platforms/wasm.mk WASM_PROFILE=debug "$(pwd)/_build/wasm/target/wasm32-unknown-emscripten/debug/libtacky_core.a" 2>&1)
     printf '%s\n' "$out" | grep -q -e '--release' && { echo "WASM_PROFILE=debug still built release"; return 1; }
     return 0
+}
+
+# tacky-keyring's fast-kdf (8 MiB, one pass) never builds optimised or in
+# release (review of tacky-crypto and tacky-keyring, 2026-10-07, S4): its
+# build script refuses, whatever the profile's debug assertions. The one
+# case here that runs cargo, as a check (nothing is linked) into a scratch
+# target tree; the build script's own message is required, so a cargo that
+# failed for another reason (no registry, no network) does not pass.
+test_a_release_build_of_the_keyring_with_fast_kdf_is_refused() {
+    command -v cargo >/dev/null 2>&1 || { echo "no cargo on PATH"; return 1; }
+    for flags in "" "-C debug-assertions"; do
+        out=$(RUSTFLAGS="$flags" CARGO_TARGET_DIR="$tmp/fast-kdf-target" cargo check --release --locked \
+            --manifest-path tacky-keyring/Cargo.toml --features fast-kdf 2>&1) && {
+            echo "a release build with fast-kdf (RUSTFLAGS=$flags) succeeded"; return 1; }
+        case $out in *"it is refused in a release or optimised build"*) ;;
+            *) echo "RUSTFLAGS=$flags failed, but not by the build script: $out"; return 1 ;; esac
+    done
 }
 
 # The cases are read from this file by its absolute path: the cd above

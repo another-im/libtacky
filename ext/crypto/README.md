@@ -11,7 +11,7 @@ JSON: a Tcl byte array is the whole marshalling layer.
 ```tcl
 package require tacky::crypto
 lassign [tacky::crypto::generate_keypair] priv pub          ;# X25519, 32 raw bytes each
-set env [tacky::crypto::box_seal $label $pub $plain]        ;# an envelope, version 1
+set env [tacky::crypto::box_seal $label $pub $plain]        ;# an envelope, version 2
 set plain [tacky::crypto::box_open $label $priv $env]
 set sealed [tacky::crypto::aead_seal $key $iv $aad $plain]  ;# AES-GCM, tag appended
 set plain [tacky::crypto::aead_open $key $iv $aad $sealed]
@@ -28,10 +28,19 @@ if {[tacky::crypto::equal $t $expected]} { ... }            ;# constant time
 - `box_seal LABEL PUB PLAIN` / `box_open LABEL PRIV ENVELOPE` -- an
   envelope sealed to an X25519 public key, `version(1) || ephemeral X25519
   public key(32) || nonce(12) || AES-256-GCM tag(16) || ciphertext`: X25519,
-  HKDF-SHA256 (32 zero bytes of salt, LABEL as info), AES-256-GCM with LABEL
-  as the AAD, so one purpose's envelope never opens as another's (a push
-  summary's label is `apush-v2`). `box_seal` draws a fresh ephemeral key and
-  nonce each time. An all-zero shared secret is refused; an AEAD failure
+  HKDF-SHA256 (32 zero bytes of salt), AES-256-GCM with LABEL as the AAD, so
+  one purpose's envelope never opens as another's (a push summary's label is
+  `apush-v2`). The HKDF info is LABEL, the ephemeral public key and the
+  recipient's public key in version 2, which `box_seal` writes since
+  2026-10-07, and LABEL alone in version 1, which `box_open` still reads (the
+  push server seals it, and drafts' wrapped keys sealed before then are in
+  the account's PEP nodes). Version 1 bound neither key, so an envelope had
+  re-encoded twins that opened to the same plaintext; `box_open` refuses an
+  ephemeral key that is not canonical (bit 255 set, or u at or above p) in
+  either version, and only version 2 also refuses the twin a low-order point
+  makes. A build from before version 2 answers a version 2 envelope with
+  "unsupported envelope version 2". `box_seal` draws a fresh ephemeral key
+  and nonce each time. An all-zero shared secret is refused; an AEAD failure
   never says which check failed. Until 2026-10-07 `fpush_decrypt PRIV
   ENVELOPE` was `box_open anotherim-fpush-encrypted-v1`.
 - `aead_seal KEY IV AAD PLAIN` / `aead_open KEY IV AAD SEALED` -- AES-GCM,

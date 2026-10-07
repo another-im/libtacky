@@ -25,6 +25,8 @@ pub const NS_FRAMING: &str = "urn:ietf:params:xml:ns:xmpp-framing";
 pub const NS_CLIENT: &str = "jabber:client";
 /// The XEP-0114 component stanza namespace.
 pub const NS_COMPONENT: &str = "jabber:component:accept";
+/// The namespace the `xml` prefix is bound to.
+const NS_XML: &str = "http://www.w3.org/XML/1998/namespace";
 
 /// Which wire framing is in use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,13 +98,25 @@ pub struct Reader {
     /// `<message to='a' to='b'>` was delivered to `b` where a parser that
     /// keeps the first reads `a`. RFC 6120 §11.4 answers such input with a
     /// not-well-formed stream error, which is what an `Error::Xml` becomes.
-    /// This is the literal rule; two prefixes bound to one namespace naming
-    /// the same attribute (Namespaces in XML §6.3) still reach minidom,
-    /// which then holds one of them. A set, not a list: a scan per attribute
-    /// made one tag cost the square of its attribute count (80,000 of them
-    /// in a 1 MiB stanza took seconds on the host's thread), and
-    /// [`MAX_ATTRIBUTES`] bounds its size.
+    /// A set, not a list: a scan per attribute made one tag cost the square
+    /// of its attribute count (80,000 of them in a 1 MiB stanza took seconds
+    /// on the host's thread), and [`MAX_ATTRIBUTES`] bounds its size.
     head_attrs: HashSet<RawQName>,
+    /// The start tag's prefixed attributes, `(prefix, local)`, and its
+    /// prefix declarations, `(prefix, namespace)`: two prefixes bound to one
+    /// namespace naming the same local attribute (Namespaces in XML §6.3)
+    /// are one attribute given twice, which the literal check above cannot
+    /// see and minidom, keying by the resolved name, would collapse. Checked
+    /// when the head closes, against `scopes`.
+    head_prefixed: Vec<(String, String)>,
+    head_decls: Vec<(String, String)>,
+    /// The prefix declarations of every element open in the builder, one
+    /// entry per element (most of them empty), in the builder's order.
+    scopes: Vec<Vec<(String, String)>>,
+    /// Bytes fed since the stream ended (see [`Reader::feed`]), and whether
+    /// their excess has been reported.
+    after_close: usize,
+    overrun_said: bool,
 }
 
 impl core::fmt::Debug for Reader {
@@ -127,6 +141,11 @@ impl Reader {
             stanza_bytes: 0,
             stanza_elements: 0,
             head_attrs: HashSet::new(),
+            head_prefixed: Vec::new(),
+            head_decls: Vec::new(),
+            scopes: Vec::new(),
+            after_close: 0,
+            overrun_said: false,
         }
     }
 
@@ -175,6 +194,9 @@ impl Reader {
         self.parser = RawParser::new();
         self.builder = TreeBuilder::new();
         self.head_attrs.clear();
+        self.head_prefixed.clear();
+        self.head_decls.clear();
+        self.scopes.clear();
     }
 
     /// The framing this reader parses.
@@ -182,15 +204,42 @@ impl Reader {
         self.framing
     }
 
-    /// Add bytes from the transport.
+    /// Add bytes from the transport. Once the stream has ended (the
+    /// server's `</stream:stream>`, or a WebSocket's `<close/>`) nothing
+    /// fed is kept, only counted: a server that goes on sending after its
+    /// footer grows nothing here, and past [`MAX_STANZA_BYTES`] of it
+    /// [`Reader::next`] says so, once.
     pub fn feed(&mut self, bytes: &[u8]) {
+        if self.closed {
+            self.after_close = self.after_close.saturating_add(bytes.len());
+            return;
+        }
         self.pending.extend_from_slice(bytes);
+    }
+
+    /// Whether the stream has ended: the server's footer was read.
+    pub fn is_closed(&self) -> bool {
+        self.closed
+    }
+
+    /// The stream is over: what is still unparsed goes, counted as fed
+    /// after it.
+    fn close(&mut self) {
+        self.closed = true;
+        self.after_close = self.after_close.saturating_add(self.pending.len());
+        self.pending = Vec::new();
     }
 
     /// Take the next complete item, if one is available.
     pub fn next(&mut self) -> Result<Option<Incoming>, Error> {
         loop {
             if self.closed {
+                if self.after_close > MAX_STANZA_BYTES && !self.overrun_said {
+                    self.overrun_said = true;
+                    return Err(Error::Xml(format!(
+                        "more than {MAX_STANZA_BYTES} bytes after the end of the stream"
+                    )));
+                }
                 return Ok(None);
             }
 
@@ -222,7 +271,7 @@ impl Reader {
             let event = match result {
                 Ok(Some(ev)) => ev,
                 Ok(None) => {
-                    self.closed = true;
+                    self.close();
                     return Ok(Some(Incoming::Closed));
                 }
                 // rxml reports "not enough input yet" as a variant rather
@@ -247,9 +296,27 @@ impl Reader {
                 Err(rxml::error::EndOrError::Error(e)) => return Err(Error::Xml(e.to_string())),
             };
 
+            // A new top-level entity begins with its start tag's name: its
+            // cost is counted from here, so the bytes its attributes spend
+            // before the head closes are the stanza's too (they were
+            // zeroed when the depth changed, which let one stanza spend a
+            // mebibyte in its start tag and another in its content).
+            let starts_entity = matches!(event, RawEvent::ElementHeadOpen(..)) && depth_before == self.content_depth();
             match &event {
-                RawEvent::ElementHeadOpen(..) | RawEvent::ElementHeadClose(..) => self.head_attrs.clear(),
-                RawEvent::Attribute(_, name, _) => {
+                RawEvent::ElementHeadOpen(..) => {
+                    self.head_attrs.clear();
+                    self.head_prefixed.clear();
+                    self.head_decls.clear();
+                }
+                RawEvent::ElementHeadClose(..) => {
+                    self.head_attrs.clear();
+                    self.check_resolved_attributes()?;
+                    self.scopes.push(core::mem::take(&mut self.head_decls));
+                }
+                RawEvent::ElementFoot(..) => {
+                    self.scopes.pop();
+                }
+                RawEvent::Attribute(_, name, value) => {
                     if self.head_attrs.len() >= MAX_ATTRIBUTES {
                         return Err(Error::Xml(format!(
                             "a start tag with more than {MAX_ATTRIBUTES} attributes"
@@ -264,6 +331,13 @@ impl Reader {
                         return Err(Error::Xml(format!("attribute {shown} given twice in one tag")));
                     }
                     self.head_attrs.insert(name.clone());
+                    match name {
+                        (Some(p), local) if p.as_str() == "xmlns" => {
+                            self.head_decls.push((local.to_string(), value.to_string()));
+                        }
+                        (Some(p), local) => self.head_prefixed.push((p.to_string(), local.to_string())),
+                        (None, _) => {}
+                    }
                 }
                 _ => {}
             }
@@ -279,7 +353,7 @@ impl Reader {
             // any) was already handed to the caller by `unshift_child`/`root`
             // above in an earlier iteration, so nothing of its cost belongs
             // here.
-            if depth_before == content_depth && depth_after > depth_before {
+            if starts_entity {
                 self.stanza_bytes = 0;
                 self.stanza_elements = 0;
             }
@@ -314,6 +388,15 @@ impl Reader {
             if self.framing == Framing::Open && !self.header_seen && self.builder.depth() == 1 {
                 self.header_seen = true;
                 if let Some(top) = self.builder.top() {
+                    // The root of an RFC 6120 stream is its header and
+                    // nothing else; a `<message/>` there is not a stream.
+                    if !top.is("stream", NS_STREAM) {
+                        return Err(Error::Xml(format!(
+                            "<{}/> in {} is not a stream header",
+                            top.name(),
+                            top.ns()
+                        )));
+                    }
                     return Ok(Some(Incoming::Header(top.clone())));
                 }
             }
@@ -321,18 +404,18 @@ impl Reader {
             // In Framed mode each frame is a whole element, so it lands as root.
             if let Some(root) = self.builder.root.take() {
                 if self.framing == Framing::Open {
-                    self.closed = true;
+                    self.close();
                     return Ok(Some(Incoming::Closed));
                 }
                 self.next_document();
                 return Ok(Some(if root.is("open", NS_FRAMING) {
                     Incoming::Header(root)
                 } else if root.is("close", NS_FRAMING) {
+                    // Either way the stream is over, as after
+                    // `</stream:stream>`: frames behind it are nothing.
+                    self.close();
                     match root.attr("see-other-uri") {
-                        Some(uri) => {
-                            self.closed = true;
-                            Incoming::Redirect(uri.to_owned())
-                        }
+                        Some(uri) => Incoming::Redirect(uri.to_owned()),
                         None => Incoming::Closed,
                     }
                 } else {
@@ -340,6 +423,33 @@ impl Reader {
                 }));
             }
         }
+    }
+
+    /// The closing start tag's prefixed attributes by their resolved names:
+    /// two prefixes bound to one namespace naming one local attribute are
+    /// that attribute given twice. A prefix nothing declares is left to the
+    /// builder, which refuses it.
+    fn check_resolved_attributes(&self) -> Result<(), Error> {
+        if self.head_prefixed.len() < 2 {
+            return Ok(());
+        }
+        fn find<'a>(decls: &'a [(String, String)], prefix: &str) -> Option<&'a str> {
+            decls.iter().rev().find(|(p, _)| p == prefix).map(|(_, ns)| ns.as_str())
+        }
+        let resolve = |prefix: &str| -> Option<&str> {
+            if prefix == "xml" {
+                return Some(NS_XML);
+            }
+            find(&self.head_decls, prefix).or_else(|| self.scopes.iter().rev().find_map(|d| find(d, prefix)))
+        };
+        let mut seen = HashSet::new();
+        for (prefix, local) in &self.head_prefixed {
+            let Some(ns) = resolve(prefix) else { continue };
+            if !seen.insert((ns, local.as_str())) {
+                return Err(Error::Xml(format!("attribute {prefix}:{local} given twice in one tag (as {{{ns}}}{local})")));
+            }
+        }
+        Ok(())
     }
 }
 

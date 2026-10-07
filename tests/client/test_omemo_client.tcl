@@ -930,3 +930,57 @@ test omemo-client-file-message-leaves-no-key-or-text-in-any-log \
             [expr {[regexp -all {stanza out\n<message } $text] >= 2}] \
             [expr {[llength $tapped] > 10}]
     } -result {{} 1 1 1 1 1}
+
+# A note to oneself from another device of ours, under OMEMO: the server
+# routes it to this resource directly and, since this resource did not send
+# it, once more as a <sent/> carbon (stock mod_carboncopy does both). The
+# second copy is the same ciphertext, which the ratchet has already moved
+# past: it must fold into the first as one row, never open as a second
+# message or leave a "could not decrypt" placeholder -- whichever copy comes
+# first.
+proc ::test::omemoclient::noteToSelf {p text} {
+    variable JBARE
+    set me [c omemo device_id]
+    srv put $JBARE [::xmpp::client::omemo::devicesNode $p] current \
+        [::xmpp::client::omemo::deviceListToNode $p [list $me 777]]
+    c omemo FetchDevicelist $JBARE $p [list apply {args {}}]
+    settleClient
+    set J2 [omemo_peer $JBARE 777]
+    $J2 set_device_list $JBARE $p [list 777 $me]
+    set bundle [srv item $JBARE [::xmpp::client::omemo::bundlesNode $p $me] \
+                    [expr {$p eq "v2" ? $me : "current"}]]
+    $J2 set_bundle $JBARE $me [::xmpp::client::omemo::bundleFromNode $bundle $p]
+    set pt [expr {$p eq "v2" ? [envelope $text $JBARE $JBARE] : $text}]
+    set r [$J2 encrypt $p [list $JBARE] [encoding convertto utf-8 $pt]]
+    $J2 destroy
+    if {[dict get $r status] ne "ok"} { error "the phone cannot encrypt: $r" }
+    return [j message -from $JBARE/phone -to $JBARE -type chat -id note1 {
+        j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]]
+        j origin-id -ns urn:xmpp:sid:0 -id note1
+        j body -body "I sent you an OMEMO encrypted message but your client doesn't support OMEMO."
+    }]
+}
+
+foreach ::p $::xmpp::client::omemo::PROFILES {
+    foreach ::order {direct-first carbon-first} {
+        test omemo-client-note-to-self-twice-is-one-row-$::p-$::order \
+            "an OMEMO note to self delivered directly and as a sent carbon is one row with its text, no placeholder ($::p, $::order)" \
+            {*}$::test::omemoclient::common -body {
+                ::test::omemoclient::up
+                set note [::test::omemoclient::noteToSelf $::p "remember the milk"]
+                set direct [dict replace $note attrs [dict replace [dict get $note attrs] \
+                    to $::test::omemoclient::JFULL]]
+                set copies [list $direct [::test::omemoclient::carbon sent $note]]
+                if {$::order eq "carbon-first"} { set copies [lreverse $copies] }
+                foreach m $copies {
+                    c conn feed $m
+                    ::test::omemoclient::settleClient
+                }
+                set rows [c message messagestore rows $::test::omemoclient::JBARE]
+                list [llength $rows] [::test::omemoclient::storedBodies $::test::omemoclient::JBARE] \
+                    [lmap e [lsearch -all -inline -index 1 $::_emitted <DecryptFailed>] {
+                        dict get [lrange $e 2 end] -reason }]
+            } -result {1 {{remember the milk}} {}}
+    }
+}
+unset ::p ::order

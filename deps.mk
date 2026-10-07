@@ -390,7 +390,7 @@ headers: check-cbindgen
 
 ## check-headers: fail if a checked-in C header no longer matches the Rust:
 ##   tacky_ffi.h against what the pinned cbindgen generates, the
-##   hand-written tacky_stream.h against the `extern "C" fn tacky_stream_*`
+##   hand-written tacky_core.h against the `extern "C" fn tacky_stream_*`
 ##   and `tacky_xml_*` it declares (tools/check-core-header.py: the
 ##   functions both ways, every parameter's and return's C type), and the
 ##   two headers compiled together as C11 with -Werror. embed/tacky.h is C over C
@@ -401,10 +401,10 @@ check-headers: check-cbindgen
 	if cmp -s .ffi-header.tmp $(FFI_HEADER); then rm -f .ffi-header.tmp; echo "$(FFI_HEADER) is up to date"; \
 	else diff -u $(FFI_HEADER) .ffi-header.tmp | head -40; rm -f .ffi-header.tmp; \
 	     echo "$(FFI_HEADER) is stale: run 'make headers'" >&2; exit 1; fi
-	@python3 $(TACKY_DIR)/tools/check-core-header.py $(FFI_DIR)/include/tacky_stream.h $(FFI_DIR)/src
-	@printf '#include "tacky_ffi.h"\n#include "tacky_stream.h"\n' | \
+	@python3 $(TACKY_DIR)/tools/check-core-header.py $(FFI_DIR)/include/tacky_core.h $(FFI_DIR)/src
+	@printf '#include "tacky_ffi.h"\n#include "tacky_core.h"\n' | \
 	 $(CC) -std=c11 -Wall -Wextra -Wpedantic -Werror -fsyntax-only -I$(FFI_DIR)/include -x c - && \
-	 echo "tacky_ffi.h and tacky_stream.h compile as C11 with -Werror"
+	 echo "tacky_ffi.h and tacky_core.h compile as C11 with -Werror"
 
 ## check-native-neutral: nothing under a tacky-*/ directory knows Tcl: no
 ##   file includes tcl.h or tk.h or names a Tcl_ or Tk_ identifier, and no
@@ -617,7 +617,7 @@ $(EXT_DIR)/keyring/tackykeyring.so: $(EXT_SRC)/keyring/keyring.c $(EXT_SRC)/keyr
 ## core: the `tackycore` Tcl 9 extension, the binding of tacky-core -> _build/ext/core/
 ##   One shared object, one package `tacky::core` from its one Init
 ##   (ext/core/): the stream core's connections (`tacky::core::stream`,
-##   over tacky_stream.h, the elements crossing as the C view view.c reads
+##   over tacky_core.h, the elements crossing as the C view view.c reads
 ##   and builds, the events delivered on the Tcl event loop); the XML
 ##   fragments (tacky::core::xml::parse / write: the XML a stanza carries,
 ##   over tacky_xml_*); TLS as a Tcl stacked channel
@@ -628,12 +628,12 @@ $(EXT_DIR)/keyring/tackykeyring.so: $(EXT_SRC)/keyring/keyring.c $(EXT_SRC)/keyr
 ##   tackycore until the rename that day. The C ABI (tacky_stream_*,
 ##   tacky_xml_*, tacky_tls_*) is in the same shared Rust library as
 ##   keyring (RUNPATH $ORIGIN/../keyring), headers
-##   tacky-core/include/tacky_stream.h and tacky_ffi.h.
+##   tacky-core/include/tacky_core.h and tacky_ffi.h.
 TACKYCORE_SRCS := $(addprefix $(EXT_SRC)/core/,core.c xml.c json.c tls.c view.c)
 core: $(EXT_DIR)/core/tackycore.so
 
 $(EXT_DIR)/core/tackycore.so: $(TACKYCORE_SRCS) $(EXT_SRC)/core/core.h $(EXT_SRC)/core/view.h \
-                                   $(FFI_DIR)/include/tacky_stream.h $(FFI_DIR)/include/tacky_ffi.h $(EXT_COMMON_H) \
+                                   $(FFI_DIR)/include/tacky_core.h $(FFI_DIR)/include/tacky_ffi.h $(EXT_COMMON_H) \
                                    $(EXT_DIR)/keyring/libtacky_core.so
 	mkdir -p $(EXT_DIR)/core
 	$(CC) $(TCLEXT_CFLAGS) -shared -o $@ $(TACKYCORE_SRCS) \
@@ -717,7 +717,7 @@ another-tacky: rust sqlite3 keyring core crypto omemo
 FAULT_SHIM ?= $(TACKY_DIR)/_build/fault/libtackyfault.so
 FAULT_RUN   = LD_PRELOAD=$(abspath $(FAULT_SHIM)) $(TCLSH9)
 fault-shim: $(FAULT_SHIM)
-$(FAULT_SHIM): $(TACKY_DIR)/tests/c/fault_shim.c $(FFI_DIR)/include/tacky_stream.h $(FFI_DIR)/include/tacky_ffi.h $(TACKY_OMEMO_DIR)/include/tacky_omemo.h
+$(FAULT_SHIM): $(TACKY_DIR)/tests/c/fault_shim.c $(FFI_DIR)/include/tacky_core.h $(FFI_DIR)/include/tacky_ffi.h $(TACKY_OMEMO_DIR)/include/tacky_omemo.h
 	mkdir -p $(dir $@)
 	$(CC) -std=c11 -O2 -fPIC -shared -Wall -Wextra -Werror -o $@ $< -ldl
 
@@ -996,6 +996,12 @@ endef
 # own tacky_media_* functions stay inside it rather than binding to the
 # libtackymedia the binding loaded first.
 TACKY_MEDIA_TESTNULL := $(TACKY_MEDIA_BUILD)/testnull/libtackymedia_testnull.so
+# And the same implementation with no poll descriptor
+# (ext/media/tests/nofd.c, its one tacky_media_poll_fd answering -1, the
+# rest found in testnull through its DT_NEEDED, kept with --no-as-needed
+# though no symbol of it is used), which the binding polls
+# from its timer.
+TACKY_MEDIA_TESTNULL_NOFD := $(TACKY_MEDIA_BUILD)/testnull/libtackymedia_nofd.so
 tacky-media-testnull: tacky-media
 	mkdir -p $(dir $(TACKY_MEDIA_TESTNULL))
 	$(CC) -std=gnu11 -O2 -fPIC -fvisibility=hidden -shared -DTACKY_MEDIA_BUILDING \
@@ -1006,6 +1012,8 @@ tacky-media-testnull: tacky-media
 	    $(TACKY_MEDIA_RTCMV_TREE)/librtcmv.a $(TACKY_MEDIA_RTCMV_TREE)/vendor/lib/libvpx.a \
 	    -L$(TACKY_MEDIA_PREFIX)/lib -ldatachannel -lpthread -ldl -lm \
 	    -Wl,-Bsymbolic -Wl,--exclude-libs,ALL '-Wl,-rpath,$(TACKY_MEDIA_PREFIX)/lib'
+	$(CC) -std=gnu11 -O2 -fPIC -fvisibility=hidden -shared -I$(TACKY_MEDIA_DIR)/include \
+	    -o $(TACKY_MEDIA_TESTNULL_NOFD) $(TACKYMEDIA_SRC)/tests/nofd.c -Wl,--no-as-needed $(TACKY_MEDIA_TESTNULL)
 
 ## webrtc: MEDIA_BACKEND=webrtc's `media`: tacky-media's webrtc lane
 ##   (its webrtc.mk: the pinned libwebrtc prebuilt, Chromium's clang and the
@@ -1107,6 +1115,7 @@ XVFB_RUN := $(shell command -v xvfb-run 2>/dev/null)
 test-media: tacky-media tacky-media-testnull
 	$(TACKY_MEDIA_MAKE) test
 	RTCMV_CAMERA=test TACKYMEDIA_TESTNULL=$(TACKY_MEDIA_TESTNULL) \
+	    TACKYMEDIA_NOFD=$(TACKY_MEDIA_TESTNULL_NOFD) \
 	    $(TCLSH9) $(TACKYMEDIA_SRC)/tests/test_media.tcl $(TACKYMEDIA_DIR)
 	$(if $(and $(TACKYMEDIA_VIEW),$(XVFB_RUN)),RTCMV_CAMERA=test $(XVFB_RUN) -a wish9.0 \
 	    $(TACKYMEDIA_SRC)/tests/test_view.tcl $(TACKYMEDIA_DIR),\
@@ -1123,8 +1132,12 @@ test-media: tacky-media tacky-media-testnull
 ##   the tree's LibreSSL). The Tcl media suites under tests/client (test-tacky)
 ##   then run over the same library through the binding. Skips with a note
 ##   when WEBRTC_SO is not built (`make webrtc` fetches the pinned libwebrtc
-##   and its clang: not something a test should start).
-test-media-webrtc:
+##   and its clang: not something a test should start). When the same make
+##   also builds webrtc (make all test, make media test), the suite waits
+##   for it: tacky-media's test-webrtc configures and builds the same CMake
+##   tree, and two of those at once in one directory lose the library
+##   between them (seen twice on 2026-10-07 and 10-08 under -j).
+test-media-webrtc: | $(if $(filter all dist media webrtc,$(MAKECMDGOALS)),webrtc)
 	@test -f $(WEBRTC_SO) || $(call skip,$(WEBRTC_SO) is not built (make webrtc)); \
 	 set -e; \
 	 $(MAKE) -f $(firstword $(MAKEFILE_LIST)) tacky-media-checkout libressl; \
@@ -1432,7 +1445,7 @@ gen-api:
 ##   every change to the code, so they are refreshed by `make docs` for a
 ##   release or a docs commit (tools/stats.py --readme --check says whether
 ##   they are current) and are not a gate
-## doap: schema/tacky.doap (XEP-0453), generated from README.md's feature
+## doap: schema/tacky.doap (XEP-0453), generated from docs/features.md's feature
 ##   table by tools/doap.py; `python3 tools/doap.py --check` says whether it
 ##   is current. Part of `docs`; like stats, not a gate
 ## handbook: dist/HANDBOOK.md, the schema's methods and events with the
