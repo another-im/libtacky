@@ -1,7 +1,9 @@
 # The tackyxml package's answers to what no XML or node can make the FFI
-# say: every code of axs_parse_element mapped to its name -- PANIC (a Rust
-# panic caught at the boundary), the two the HTTP client used to answer and
-# that stay reserved (CLOSED, IO), and one this file does not know (OTHER).
+# say: tacky_xml_parse's codes mapped to the names and numbers the axs_*
+# calls had -- ARG (1) and PANIC (4, a Rust panic caught at the boundary) --
+# and one this file does not know (OTHER, with the core's number). CLOSED
+# and IO, which only the HTTP client ever answered, went with axs_* on
+# 2026-10-07.
 # Run under ext/common/tests/fault_shim.c, which answers a call named in
 # ::env(TACKY_FAULT) without calling the library (deps.mk test-tackycore):
 #
@@ -23,11 +25,11 @@ proc faulted {spec script} {
 }
 
 puts "-- the shim is in place"
-check "a parse fails when the shim says so, and only then" {[faulted axs_parse_element=1 {tacky::xml::parse {<a xmlns='urn:t'/>}}] ne "" && [dict get [tacky::xml::parse {<a xmlns='urn:t'/>}] tag] eq "a"}
+check "a parse fails when the shim says so, and only then" {[faulted tacky_xml_parse=-1 {tacky::xml::parse {<a xmlns='urn:t'/>}}] ne "" && [dict get [tacky::xml::parse {<a xmlns='urn:t'/>}] tag] eq "a"}
 
 puts "-- every code has its name"
-foreach {code name} {1 ARG 2 CLOSED 3 IO 4 PANIC 99 OTHER} {
-    check "code $code is $name" {[faulted axs_parse_element=$code {tacky::xml::parse {<a xmlns='urn:t'/>}}] eq [list ATCL tackyxml $code $name]}
+foreach {code want} {-1 {1 ARG} -6 {4 PANIC} -9 {-9 OTHER} 7 {7 OTHER}} {
+    check "code $code is $want" {[faulted tacky_xml_parse=$code {tacky::xml::parse {<a xmlns='urn:t'/>}}] eq [list ATCL tackyxml {*}$want]}
 }
 
 puts ""

@@ -1,11 +1,16 @@
-# Test of the tackyxml package under tclsh 9: the XML boundary
+# Test of the tackyxml package under tclsh 9: the XML fragments
 # (tacky::xml::parse / tacky::xml::write), both ways. Plain asserts like the
 # sibling suites. Self-contained: nothing from another-tacky/lib is needed.
 # The two commands were the `axs` extension's parse_element/write_element
-# until 2026-09-29.
+# until 2026-09-29, and crossed as JSON until 2026-10-07; now a node crosses
+# as the element view (view.c).
 # Covered: carried elements both ways, awkward text (quotes, backslashes,
-# the controls XML allows, non-ASCII) through both JSON halves, namespaced
-# and xml: attributes, and the writer's refusals (depth, attrs, children).
+# the controls XML allows, non-ASCII), namespaced and xml: attributes, the
+# writer's refusals (depth, attrs, children), and the view round trips: a
+# node dict through view, writer, reader and view again (mixed content,
+# empty and missing fields, namespaced attributes), the caps both ways
+# (100 levels, 65,536 elements, the binding's own depth guard), names XML
+# refuses, and Tcl 9's C0 80 for U+0000.
 #
 # Usage: tclsh9.0 test_tackyxml.tcl /path/to/_build/ext/tackycore
 set extdir [file normalize [lindex $argv 0]]
@@ -86,6 +91,40 @@ check "a tree too deep to write is refused before the core sees it" {[errmsg {ta
 check "attrs that are not a dict are a Tcl error" {[errname {tacky::xml::write {tag x attrs {a}}}] eq "TCL"}
 check "children that are not a list are a Tcl error" {[errname [list tacky::xml::write [list tag x children "\{"]]] eq "TCL"}
 
+# The view both ways: what a node dict says survives view.c's walk into the
+# core's view, the writer, the reader and the walk back out.
+puts "-- the view round trips"
+proc rt {node} { tacky::xml::parse [tacky::xml::write $node] }
+set mixed {tag p ns urn:x body lead tail {} attrs {} children {{tag b ns urn:x body bold tail { middle } attrs {} children {}} {tag i ns urn:x body {} tail end attrs {} children {}}}}
+check "mixed content: body, then each child's tail, exactly (and the keys in the stanza dict's order)" {[rt $mixed] eq $mixed}
+check "missing fields are empty ones" {[rt {tag x ns urn:x}] eq {tag x ns urn:x body {} tail {} attrs {} children {}}}
+check "a child's ns of \"\" inherits its parent's" {[dict get [lindex [dict get [rt {tag x ns urn:x children {{tag y}}}] children] 0] ns] eq "urn:x"}
+check "a child in another namespace keeps it" {[dict get [lindex [dict get [rt {tag x ns urn:x children {{tag y ns urn:y}}}] children] 0] ns] eq "urn:y"}
+set nsattrs {tag x ns urn:x body {} tail {} attrs {{urn:p a} 1 {urn:q a} 2 a 3 {http://www.w3.org/XML/1998/namespace lang} de} children {}}
+check "namespaced attributes of one name in two namespaces, and a plain one" {[lsort -stride 2 [dict get [rt $nsattrs] attrs]] eq [lsort -stride 2 [dict get $nsattrs attrs]]}
+check "an empty attribute value, an empty body" {[dict get [rt {tag x ns urn:x attrs {a {}}}] attrs] eq {a {}}}
+check "a tail on the root is not the root's to write" {[dict get [rt {tag x ns urn:x tail after}] tail] eq ""}
+check "a root with no ns still writes, as it did" {[string match {<x*/>} [tacky::xml::write {tag x}]] || [string match {<x*></x>} [tacky::xml::write {tag x}]]}
+check "an element in the xmlns namespace is ARG" {[errname {tacky::xml::write {tag x ns http://www.w3.org/2000/xmlns/}}] eq "ARG"}
+check "an xmlns attribute is ARG" {[errname {tacky::xml::write {tag x ns urn:x attrs {xmlns urn:y}}}] eq "ARG"}
+check "a tag that is no NCName is ARG" {[errname {tacky::xml::write {tag {a b} ns urn:x}}] eq "ARG" && [errname {tacky::xml::write {tag 1x ns urn:x}}] eq "ARG"}
+check "an attribute name that is no NCName is ARG" {[errname {tacky::xml::write {tag x ns urn:x attrs {{a b c} 1}}}] eq "ARG"}
+check "Tcl 9's C0 80 for U+0000 is ARG: a body, an attribute, a tail" {[errname [list tacky::xml::write [list tag x ns urn:x body "a\u0000"]]] eq "ARG" && [errname [list tacky::xml::write [list tag x ns urn:x attrs [list a "\u0000"]]]] eq "ARG" && [errname [list tacky::xml::write [list tag x ns urn:x children [list [list tag y tail "\u0000"]]]]] eq "ARG"}
+check "and in the text parsed" {[errname [list tacky::xml::parse "<x xmlns='urn:x'>\u0000</x>"]] eq "ARG"}
+check "a control character XML has no place for is ARG" {[errname [list tacky::xml::write [list tag x ns urn:x body "\u0001"]]] eq "ARG"}
+set deep {tag leaf ns urn:x}
+for {set i 1} {$i < 100} {incr i} { set deep [list tag n ns urn:x children [list $deep]] }
+check "100 levels go both ways" {[rt $deep] eq [rt [rt $deep]] && [string length [tacky::xml::write $deep]] > 0}
+check "101 are ARG writing" {[errname [list tacky::xml::write [list tag n ns urn:x children [list $deep]]]] eq "ARG"}
+check "and parsing" {[errname [list tacky::xml::parse "<n xmlns='urn:x'>[tacky::xml::write $deep]</n>"]] eq "ARG"}
+set wide [list tag x ns urn:x children [lrepeat 65535 {tag y}]]
+set back [rt $wide]
+check "65,536 elements go both ways" {[llength [dict get $back children]] == 65535}
+check "65,537 are ARG writing" {[errname [list tacky::xml::write [list tag x ns urn:x children [lrepeat 65536 {tag y}]]]] eq "ARG"}
+check "and parsing" {[errname [list tacky::xml::parse "<x xmlns='urn:x'>[string repeat <y/> 65536]</x>"]] eq "ARG"}
+check "more than 1 MiB of text is ARG" {[errname [list tacky::xml::parse "<x xmlns='urn:x'>[string repeat a 1048577]</x>"]] eq "ARG"}
+check "two elements are not one" {[errname {tacky::xml::parse "<a xmlns='urn:x'/><b xmlns='urn:x'/>"}] eq "ARG"}
+check "the ARG errorcode is the one axs_* gave: {ATCL tackyxml 1 ARG}" {[catch {tacky::xml::parse "<open"}] && $::errorCode eq {ATCL tackyxml 1 ARG}}
 
 puts ""
 if {$fails} { puts "$fails FAILED"; exit 1 }

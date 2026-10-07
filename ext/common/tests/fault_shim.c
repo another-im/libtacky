@@ -32,6 +32,7 @@
 #include <string.h>
 #include <sys/file.h>
 
+#include "../../../native/tacky-core/include/tacky_stream.h"
 #include "../../../native/tacky-core/include/tacky_ffi.h"
 #include "../../../native/tacky-core/include/tacky_core.h"
 #include "../../../native/tacky-ratchet/include/tacky_ratchet.h"
@@ -74,12 +75,30 @@ real_fn(const char *name)
 #define REAL(fn) static __typeof__(fn) *real; if (!real) real = (__typeof__(fn) *) real_fn(#fn)
 
 int
-axs_parse_element(const uint8_t *text, size_t len, uint8_t **out, size_t *out_len)
+tacky_xml_parse(const uint8_t *text, size_t len, tacky_xml_doc_t **out)
 {
     int code;
-    REAL(axs_parse_element);
+    REAL(tacky_xml_parse);
+    if (fault(__func__, &code)) { *out = NULL; return code; }
+    return real(text, len, out);
+}
+
+tacky_stream_t *
+tacky_stream_new(tacky_stream_wake_fn wake, void *ud)
+{
+    int code;
+    REAL(tacky_stream_new);
+    if (fault(__func__, &code)) return NULL;
+    return real(wake, ud);
+}
+
+int
+tacky_stream_connect(tacky_stream_t *s, const tacky_stream_config_t *cfg)
+{
+    int code;
+    REAL(tacky_stream_connect);
     if (fault(__func__, &code)) return code;
-    return real(text, len, out, out_len);
+    return real(s, cfg);
 }
 
 int
@@ -119,12 +138,13 @@ tacky_core_call(TackyCore *c, const uint8_t *json, size_t len, uint8_t **out, si
 }
 
 int
-tacky_tls_new_trusting(const char *server_name, const char *ca_file, const char *overrides, TackyTls **out)
+tacky_tls_new_trusting(const char *server_name, const char *ca_file,
+                       const tacky_trust_override_t *overrides, size_t n_overrides, TackyTls **out)
 {
     int code;
     REAL(tacky_tls_new_trusting);
     if (fault(__func__, &code)) return code;
-    return real(server_name, ca_file, overrides, out);
+    return real(server_name, ca_file, overrides, n_overrides, out);
 }
 
 int

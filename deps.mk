@@ -592,24 +592,26 @@ stream-relay:
 
 ## tackycore: the `tackycore` Tcl 9 extension, the binding of tacky-core -> _build/ext/tackycore/
 ##   One shared object, three packages from its one Init (ext/tackycore/):
-##   `tackycore`, the core's frames through two commands (`tacky::core call`
-##   and `tacky::core poll`, plus open/destroy/durable and the settings,
-##   tree and decode conversions), the notify delivered on the Tcl event
-##   loop, what lib/taco's conn drives since 2026-09-29; `tackyxml`, the XML
-##   boundary (tacky::xml::parse / tacky::xml::write: the XML a stanza
-##   carries, through the minidom the wire uses); `tackytls`, TLS as a Tcl
+##   `tackycore`, the stream core's connections (`tacky::stream`, over
+##   tacky_stream.h, the elements crossing as the C view view.c reads and
+##   builds) beside the core's frames through two commands (`tacky::core
+##   call` and `tacky::core poll`, plus open/destroy/durable and the
+##   settings, tree and decode conversions, until the Tcl session replaces
+##   them), both delivered on the Tcl event loop; `tackyxml`, the XML
+##   fragments (tacky::xml::parse / tacky::xml::write: the XML a stanza
+##   carries, over tacky_xml_*); `tackytls`, TLS as a Tcl
 ##   stacked channel (tacky::tls::import/socket/handshake/status,
 ##   HTTP-TCL.md §2) over the sans-io rustls object, the transport of
 ##   lib/tackyhttp's https with the XMPP connection's roots. The last two
-##   were extensions of their own until 2026-10-07. The C ABI (tacky_core_*,
-##   axs_*, tacky_tls_*) is in the same shared Rust library as tackykeyring
-##   (RUNPATH $ORIGIN/../tackykeyring), header
-##   native/tacky-core/include/tacky_core.h.
-TACKYCORE_SRCS := $(addprefix $(EXT_SRC)/tackycore/,tackycore.c tackyxml.c tackytls.c)
+##   were extensions of their own until 2026-10-07. The C ABI (tacky_stream_*,
+##   tacky_xml_*, tacky_core_*, tacky_tls_*) is in the same shared Rust
+##   library as tackykeyring (RUNPATH $ORIGIN/../tackykeyring), headers
+##   native/tacky-core/include/tacky_stream.h and tacky_core.h.
+TACKYCORE_SRCS := $(addprefix $(EXT_SRC)/tackycore/,tackycore.c tackyxml.c tackytls.c view.c)
 tackycore: $(EXT_DIR)/tackycore/tackycore.so
 
-$(EXT_DIR)/tackycore/tackycore.so: $(TACKYCORE_SRCS) $(EXT_SRC)/tackycore/tackycore.h \
-                                   $(FFI_DIR)/include/tacky_core.h $(EXT_COMMON)/another_tcl.h $(EXT_COMMON)/atcl_json.h \
+$(EXT_DIR)/tackycore/tackycore.so: $(TACKYCORE_SRCS) $(EXT_SRC)/tackycore/tackycore.h $(EXT_SRC)/tackycore/view.h \
+                                   $(FFI_DIR)/include/tacky_stream.h $(FFI_DIR)/include/tacky_core.h $(EXT_COMMON)/another_tcl.h $(EXT_COMMON)/atcl_json.h \
                                    $(EXT_DIR)/tackykeyring/libtacky_core.so
 	mkdir -p $(EXT_DIR)/tackycore
 	$(CC) $(TCLEXT_CFLAGS) -shared -o $@ $(TACKYCORE_SRCS) \
@@ -927,7 +929,7 @@ test-tackykeyring: tackykeyring sqlite3 tackyomemo $(FAULT_SHIM)
 FAULT_SHIM ?= $(TACKY_DIR)/_build/fault/libtackyfault.so
 FAULT_RUN   = LD_PRELOAD=$(abspath $(FAULT_SHIM)) $(TCLSH9)
 fault-shim: $(FAULT_SHIM)
-$(FAULT_SHIM): $(EXT_COMMON)/tests/fault_shim.c $(FFI_DIR)/include/tacky_ffi.h $(FFI_DIR)/include/tacky_core.h $(RATCHET_DIR)/include/tacky_ratchet.h
+$(FAULT_SHIM): $(EXT_COMMON)/tests/fault_shim.c $(FFI_DIR)/include/tacky_stream.h $(FFI_DIR)/include/tacky_ffi.h $(FFI_DIR)/include/tacky_core.h $(RATCHET_DIR)/include/tacky_ratchet.h
 	mkdir -p $(dir $@)
 	$(CC) -std=c11 -O2 -fPIC -shared -Wall -Wextra -Werror -o $@ $< -ldl
 
@@ -942,7 +944,13 @@ $(FAULT_SHIM): $(EXT_COMMON)/tests/fault_shim.c $(FFI_DIR)/include/tacky_ffi.h $
 ##   lifecycle (test_tackycore.tcl: frames both ways, the settings object and
 ##   the node tree, delivery on the Tcl event loop, and XMPP accounts
 ##   against the Tcl peer beside it, tests/peer.tcl; under the shim, a core
-##   that cannot open and the call's codes no frame produces). Then Tacky's
+##   that cannot open and the call's codes no frame produces); the stream
+##   commands (test_tackystream.tcl: the handle table, connect's config, a
+##   connection's events and their shapes, the element view both ways and
+##   its refusals, delivery, destroy with events queued, `now`, against a
+##   Tcl socket server for `tls none` and the stream core's relay
+##   ($(STREAM_RELAY)) for TLS and WebSocket; under the shim, a stream that cannot be
+##   made and connect's codes no config produces). Then Tacky's
 ##   (tests/tcl/test_session.tcl over tests/taco/fakepeer.tcl): a session as
 ##   connection.tcl drives it -- SCRAM, bind, SM, acks, drop and resume,
 ##   backoff, bare mode, suspend, CSI, interpreter teardown. No network.
@@ -951,6 +959,8 @@ test-tackycore: tackycore tackykeyring tls-test-server stream-relay $(FAULT_SHIM
 	$(FAULT_RUN) $(EXT_SRC)/tackycore/tests/test_tackyxml_faults.tcl $(abspath $(EXT_DIR)/tackycore)
 	$(TCLSH9) $(EXT_SRC)/tackycore/tests/test_tackytls.tcl $(abspath $(EXT_DIR)/tackycore) $(TLS_TEST_SERVER)
 	$(FAULT_RUN) $(EXT_SRC)/tackycore/tests/test_tackytls_faults.tcl $(abspath $(EXT_DIR)/tackycore) $(TLS_TEST_SERVER)
+	$(TCLSH9) $(EXT_SRC)/tackycore/tests/test_tackystream.tcl $(abspath $(EXT_DIR)/tackycore) $(STREAM_RELAY)
+	$(FAULT_RUN) $(EXT_SRC)/tackycore/tests/test_tackystream_faults.tcl $(abspath $(EXT_DIR)/tackycore)
 	$(TCLSH9) $(EXT_SRC)/tackycore/tests/test_tackycore.tcl $(abspath $(EXT_DIR)/tackycore)
 	$(FAULT_RUN) $(EXT_SRC)/tackycore/tests/test_tackycore_faults.tcl $(abspath $(EXT_DIR)/tackycore)
 	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_session.tcl
@@ -1086,6 +1096,8 @@ coverage-c: tls-test-server stream-relay $(FAULT_SHIM)
 	$(FAULT_RUN) $(EXT_SRC)/tackycore/tests/test_tackyxml_faults.tcl $(COV_DIR)/ext/tackycore
 	$(TCLSH9) $(EXT_SRC)/tackycore/tests/test_tackytls.tcl $(COV_DIR)/ext/tackycore $(TLS_TEST_SERVER)
 	$(FAULT_RUN) $(EXT_SRC)/tackycore/tests/test_tackytls_faults.tcl $(COV_DIR)/ext/tackycore $(TLS_TEST_SERVER)
+	$(TCLSH9) $(EXT_SRC)/tackycore/tests/test_tackystream.tcl $(COV_DIR)/ext/tackycore $(STREAM_RELAY)
+	$(FAULT_RUN) $(EXT_SRC)/tackycore/tests/test_tackystream_faults.tcl $(COV_DIR)/ext/tackycore
 	$(TCLSH9) $(EXT_SRC)/tackycore/tests/test_tackycore.tcl $(COV_DIR)/ext/tackycore
 	$(FAULT_RUN) $(EXT_SRC)/tackycore/tests/test_tackycore_faults.tcl $(COV_DIR)/ext/tackycore
 	$(MAKE) -f $(firstword $(MAKEFILE_LIST)) EXT_DIR=$(COV_DIR)/ext TACKYCRYPTO_FAULTS=$(COV_DIR)/fault/tackycrypto \

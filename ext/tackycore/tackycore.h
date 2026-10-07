@@ -1,11 +1,13 @@
 /*
- * tackycore.h - forwarder. The core's C ABI header is
- * native/tacky-core/include/tacky_core.h, which includes the rest of the
- * crate's C ABI (tacky_ffi.h: the XML boundary, the TLS object); this file
- * only keeps the include path the extension is built against, as
- * tackykeyring.h does, and declares how tackycore.c reaches the other two
- * files of the binding.
+ * tackycore.h - forwarder. The crate's C ABI headers are
+ * native/tacky-core/include/tacky_stream.h (the stream core, the element
+ * view, the XML fragments) and tacky_core.h, which includes the rest
+ * (tacky_ffi.h: the TLS object, and the frames of `tacky::core` until they
+ * go); this file only keeps the include path the extension is built
+ * against, as tackykeyring.h does, and declares how tackycore.c reaches the
+ * other files of the binding (view.h is the fourth).
  */
+#include "../../native/tacky-core/include/tacky_stream.h"
 #include "../../native/tacky-core/include/tacky_core.h"
 
 /* docs/LOCALSTORE.md §4: release the acks of every account of the core --

@@ -1,10 +1,42 @@
 /*
  * tackycore.c - the `tackycore` Tcl 9 extension, the binding of tacky-core:
- * the core through two commands, here, and two more of the crate's C ABIs as
- * packages of their own from the same Init -- `tackyxml` (tackyxml.c, the
- * XML boundary) and `tackytls` (tackytls.c, the TLS channel) -- so a
- * `package require` of any of the three loads the one shared object and
- * provides all three.
+ * the stream core and the core's frames through the commands here, and two
+ * more of the crate's C ABIs as packages of their own from the same Init --
+ * `tackyxml` (tackyxml.c, the XML fragments) and `tackytls` (tackytls.c,
+ * the TLS channel) -- so a `package require` of any of the three loads the
+ * one shared object and provides all three. view.c converts the element
+ * view and the reports for all of them.
+ *
+ *   tacky::stream new -command PREFIX                 -> handle
+ *   tacky::stream connect HANDLE CONFIG
+ *   tacky::stream open HANDLE ATTRS                   header; restart
+ *   tacky::stream send HANDLE NODE                    -> wire bytes
+ *   tacky::stream close HANDLE ?polite?
+ *   tacky::stream binding HANDLE exporter|tls12-exporter|end-point -> bytes
+ *   tacky::stream info HANDLE                         -> link dict
+ *   tacky::stream stats HANDLE                        -> counters dict
+ *   tacky::stream destroy HANDLE
+ *   tacky::stream now                                 -> monotonic ms
+ *
+ * One handle is one connection of the stream core (tacky_stream.h): CONFIG
+ * is tacky_stream_config_t as a dict (domain, endpoint srv|tcp|websocket,
+ * host, port, url, direct_tls, tls required|prefer|none, ca_pem, overrides
+ * as a list of {host sha256 ignore_until} dicts, discover_websocket,
+ * step_timeout_ms), ATTRS the header's attribute dict, NODE the
+ * {tag ns attrs children body tail} dict, which crosses as the element view
+ * (view.c), never as text. Events are delivered as
+ *   {*}PREFIX HANDLE KIND DATA
+ * KIND one of open (DATA the link dict), header and element (a node),
+ * footer (a node or ""), cert (the report dict), log {level L text T},
+ * trace {dir in|out text T}, closed {reason R text T}; DATA is built from
+ * the core's view in the delivery pass, before the next poll drops it.
+ * Errors raise {ATCL tackycore <code> <NAME>} with the header's codes and
+ * names: ARG, STATE, CLOSED, LENGTH, UNAVAILABLE, PANIC, OTHER, and
+ * BAD_HANDLE. A build without TLS (the browser's) has no tacky::stream yet.
+ *
+ * The frame commands below stay until the Tcl session replaces the Rust one
+ * (the stream design's milestone 4), and with them this file's use of
+ * ../common/atcl_json.h:
  *
  *   tacky::core open ?-command PREFIX?                -> handle
  *   tacky::core call HANDLE FRAME                     -> reply frame | ""
@@ -25,8 +57,9 @@
  * are tacky-core's (its src/host.rs module docs). Nothing here parses JSON:
  * the frames cross as text, converted to and from UTF-8 at the boundary.
  *
- * Delivery. With -command, the core's notify (which may run on a transport
- * thread) marks the handle as having frames and alerts the interpreter's
+ * Delivery, of frames and of stream events alike. With -command, the
+ * core's notify or the stream's wake (which may run on a transport thread)
+ * marks the handle as having frames and alerts the interpreter's
  * thread (Tcl_ThreadAlert), through a mutex-guarded id table, so a handle
  * destroyed while a wakeup is in flight is simply not found. Each handle is
  * an event source of that thread: its check proc turns the mark into a
@@ -53,8 +86,7 @@
  * handled (taco's client.tcl); nothing is acked without it.
  *
  * The other three are the conversions a Tcl caller needs to speak frames
- * (the shared code of ../common/atcl_json.h, which tackyxml.c and
- * tackytls.c use too):
+ * (../common/atcl_json.h's, which nothing else in ext/ uses any more):
  *   settings  the XMPP account settings object (account.add's `config`,
  *             account.configure's) from the options lib/taco's conn type
  *             speaks -- -domain -host -port -tls -url -username -password
@@ -75,8 +107,8 @@
  *             handler reads ["event","core","Stanza",{acc h node}] as
  *             {event core Stanza {acc A h N node NODE}}.
  *
- * Errors raise with -errorcode {ATCL tackycore <code> <NAME>}: ARG, PANIC,
- * BAD_HANDLE.
+ * The frame commands' errors raise with -errorcode
+ * {ATCL tackycore <code> <NAME>}: ARG, PANIC, BAD_HANDLE.
  *
  * Built with -DUSE_TCL_STUBS against the Tcl 9 stub library (ROBOTS.md §7.1).
  */
@@ -88,6 +120,7 @@
 #include "another_tcl.h"
 #include "atcl_json.h"
 #include "tackycore.h"
+#include "view.h"
 
 #define PKG "tackycore"
 #define PKG_VERSION "0.1"
@@ -96,7 +129,8 @@
 #define TC_DELIVER_BATCH 16
 
 typedef struct tc_handle {
-    TackyCore *c;
+    TackyCore *c;              /* a tacky::core handle's core, or NULL */
+    tacky_stream_t *s;         /* a tacky::stream handle's stream, or NULL */
     Tcl_Interp *interp;
     Tcl_ThreadId thread;
     Tcl_Obj *command;          /* prefix, or NULL */
@@ -236,6 +270,12 @@ handle_free(void *p)
     /* A no-op on another thread than the one that opened it; the source
      * left behind finds no handle by its id and does nothing. */
     Tcl_DeleteEventSource(SourceSetup, SourceCheck, (void *) h->id);
+    /* The stream's destroy cuts without joining, and its wake never runs
+     * once it has returned. */
+#ifndef TACKY_WITHOUT_TLS
+    if (h->s) tacky_stream_destroy(h->s);
+    else
+#endif
     tacky_core_destroy(h->c);
     if (h->command) Tcl_DecrRefCount(h->command);
     Tcl_DecrRefCount(h->name);
@@ -277,6 +317,93 @@ frame_out(uint8_t *p, size_t len)
     return o;
 }
 
+#ifndef TACKY_WITHOUT_TLS
+/* One tacky::stream event as {*}PREFIX H KIND DATA's KIND and DATA, built
+ * from the view before the next poll drops it; NULL for a kind this file
+ * does not know (skipped). */
+static Tcl_Obj *
+stream_event(const tacky_stream_event_t *ev, const char **kind)
+{
+    static const char *const levels[] = {"", "error", "warn", "info", "debug"};
+    static const char *const reasons[] = {"", "io", "tls", "cert", "timeout", "resolve", "eof", "refused"};
+    Tcl_Obj *d;
+    switch (ev->kind) {
+    case TACKY_STREAM_EV_OPEN:
+        *kind = "open";
+        return ev->link ? view_link(ev->link) : Tcl_NewDictObj();
+    case TACKY_STREAM_EV_HEADER:
+        *kind = "header";
+        return ev->node ? view_node(ev->node) : Tcl_NewDictObj();
+    case TACKY_STREAM_EV_ELEMENT:
+        *kind = "element";
+        return ev->node ? view_node(ev->node) : Tcl_NewDictObj();
+    case TACKY_STREAM_EV_FOOTER:
+        *kind = "footer";
+        return ev->node ? view_node(ev->node) : Tcl_NewObj();
+    case TACKY_STREAM_EV_CERT:
+        *kind = "cert";
+        return ev->cert ? view_cert(ev->cert) : Tcl_NewDictObj();
+    case TACKY_STREAM_EV_LOG:
+        *kind = "log";
+        d = Tcl_NewDictObj();
+        Tcl_DictObjPut(NULL, d, Tcl_NewStringObj("level", 5), ev->code >= 1 && ev->code <= 4
+                       ? Tcl_NewStringObj(levels[ev->code], -1) : Tcl_NewIntObj(ev->code));
+        Tcl_DictObjPut(NULL, d, Tcl_NewStringObj("text", 4), view_str(ev->text));
+        return d;
+    case TACKY_STREAM_EV_TRACE:
+        *kind = "trace";
+        d = Tcl_NewDictObj();
+        Tcl_DictObjPut(NULL, d, Tcl_NewStringObj("dir", 3),
+                       Tcl_NewStringObj(ev->code == TACKY_STREAM_TRACE_OUT ? "out" : "in", -1));
+        Tcl_DictObjPut(NULL, d, Tcl_NewStringObj("text", 4), view_str(ev->text));
+        return d;
+    case TACKY_STREAM_EV_CLOSED:
+        *kind = "closed";
+        d = Tcl_NewDictObj();
+        Tcl_DictObjPut(NULL, d, Tcl_NewStringObj("reason", 6), ev->code >= 1 && ev->code <= 7
+                       ? Tcl_NewStringObj(reasons[ev->code], -1) : Tcl_NewIntObj(ev->code));
+        Tcl_DictObjPut(NULL, d, Tcl_NewStringObj("text", 4), view_str(ev->text));
+        return d;
+    default:
+        return NULL;
+    }
+}
+#endif
+
+/* The next delivery of handle h's core or stream as the arguments to append
+ * to the prefix: KIND DATA for a stream, FRAME for a core. 0 when nothing
+ * waits. */
+static int
+next_delivery(TackyCore *c, tacky_stream_t *s, Tcl_Obj **a1, Tcl_Obj **a2)
+{
+    *a1 = *a2 = NULL;
+#ifdef TACKY_WITHOUT_TLS
+    (void) s;
+    {
+#else
+    if (s) {
+        for (;;) {
+            tacky_stream_event_t ev;
+            const char *kind = NULL;
+            Tcl_Obj *data;
+            memset(&ev, 0, sizeof ev);
+            if (tacky_stream_poll(s, &ev) != TACKY_STREAM_OK || ev.kind == TACKY_STREAM_EV_NONE) return 0;
+            data = stream_event(&ev, &kind);
+            if (data == NULL) continue;
+            *a1 = Tcl_NewStringObj(kind, -1);
+            *a2 = data;
+            return 1;
+        }
+    } else {
+#endif
+        uint8_t *out = NULL;
+        size_t outLen = 0;
+        if (tacky_core_poll(c, &out, &outLen) != TACKY_CORE_OK || out == NULL) return 0;
+        *a1 = frame_out(out, outLen);
+        return 1;
+    }
+}
+
 static int
 DeliverFrames(Tcl_Event *evPtr, int flags)
 {
@@ -284,6 +411,7 @@ DeliverFrames(Tcl_Event *evPtr, int flags)
     tc_handle *h;
     Tcl_Interp *interp = NULL;
     TackyCore *c = NULL;
+    tacky_stream_t *s = NULL;
     Tcl_Obj *command = NULL, *name = NULL;
     uintptr_t id = e->id;
 
@@ -297,6 +425,7 @@ DeliverFrames(Tcl_Event *evPtr, int flags)
         h->wake_pending = 0;
         interp = h->interp;
         c = h->c;
+        s = h->s;
         /* Never NULL: SourceCheck queues nothing for a handle
          * without a command, and a handle's command is fixed at open. */
         command = h->command;
@@ -309,9 +438,7 @@ DeliverFrames(Tcl_Event *evPtr, int flags)
 
     Tcl_Preserve(interp);
     for (int delivered = 0;; delivered++) {
-        uint8_t *out = NULL;
-        size_t outLen = 0;
-        Tcl_Obj *cmd;
+        Tcl_Obj *cmd, *a1, *a2;
         int rc;
 
         /* The script may have destroyed the handle from inside the previous
@@ -328,11 +455,12 @@ DeliverFrames(Tcl_Event *evPtr, int flags)
         Tcl_MutexUnlock(&g_mutex);
         if (!h || Tcl_InterpDeleted(interp)) break;
 
-        if (tacky_core_poll(c, &out, &outLen) != TACKY_CORE_OK || out == NULL) break;
+        if (!next_delivery(c, s, &a1, &a2)) break;
         cmd = Tcl_DuplicateObj(command);
         Tcl_IncrRefCount(cmd);
         Tcl_ListObjAppendElement(NULL, cmd, name);
-        Tcl_ListObjAppendElement(NULL, cmd, frame_out(out, outLen));
+        Tcl_ListObjAppendElement(NULL, cmd, a1);
+        if (a2) Tcl_ListObjAppendElement(NULL, cmd, a2);
         rc = Tcl_EvalObjEx(interp, cmd, TCL_EVAL_GLOBAL);
         Tcl_DecrRefCount(cmd);
         if (rc != TCL_OK) Tcl_BackgroundException(interp, rc);
@@ -871,6 +999,359 @@ DecodeCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     return TCL_OK;
 }
 
+/* The browser's core has no stream yet (its transport is the stream
+ * design's milestone 3): a build without TLS has no tacky::stream. */
+#ifndef TACKY_WITHOUT_TLS
+/* ------------------------------------------------------------------------- */
+/* tacky::stream: one connection of the stream core per handle               */
+
+static const char *
+ts_code_name(int rc)
+{
+    switch (rc) {
+    case TACKY_STREAM_E_ARG:         return "ARG";
+    case TACKY_STREAM_E_STATE:       return "STATE";
+    case TACKY_STREAM_E_CLOSED:      return "CLOSED";
+    case TACKY_STREAM_E_LENGTH:      return "LENGTH";
+    case TACKY_STREAM_E_UNAVAILABLE: return "UNAVAILABLE";
+    case TACKY_STREAM_E_PANIC:       return "PANIC";
+    default:                         return "OTHER";
+    }
+}
+
+static int
+ts_fail(Tcl_Interp *interp, int rc)
+{
+    return atcl_error(interp, PKG, rc, ts_code_name(rc), tacky_stream_last_error());
+}
+
+static int
+ts_arg(Tcl_Interp *interp, const char *msg)
+{
+    return atcl_error(interp, PKG, TACKY_STREAM_E_ARG, "ARG", msg);
+}
+
+static atcl_handles *
+stream_handles(Tcl_Interp *interp)
+{
+    return atcl_handles_get(interp, "tackystream", "tackystream", handle_free);
+}
+
+static tc_handle *
+get_stream(Tcl_Interp *interp, Tcl_Obj *nameObj)
+{
+    return (tc_handle *) atcl_handle_get(interp, stream_handles(interp), nameObj, PKG);
+}
+
+/* tacky::stream new -command PREFIX */
+static int
+StreamNewCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    Tcl_Obj *command;
+    tc_handle *h;
+    Tcl_Size n;
+    (void) cd;
+    if (objc != 3 || strcmp(Tcl_GetString(objv[1]), "-command") != 0) {
+        return atcl_wrong_args(interp, 1, objv, "-command prefix");
+    }
+    command = objv[2];
+    /* The prefix gets the handle, the kind and the data appended at each
+     * delivery: it must be a list, and something. */
+    if (Tcl_ListObjLength(interp, command, &n) != TCL_OK) return TCL_ERROR;
+    if (n == 0) return ts_arg(interp, "-command is required");
+
+    h = (tc_handle *) Tcl_Alloc(sizeof *h);
+    memset(h, 0, sizeof *h);
+    h->interp = interp;
+    h->thread = Tcl_GetCurrentThread();
+    h->command = command;
+    Tcl_IncrRefCount(command);
+    table_add(h);
+    Tcl_CreateEventSource(SourceSetup, SourceCheck, (void *) h->id);
+
+    h->s = tacky_stream_new(tc_notify, (void *) h->id);
+    if (h->s == NULL) {
+        int rc = ts_fail(interp, TACKY_STREAM_E_PANIC);
+        table_remove(h);
+        Tcl_DeleteEventSource(SourceSetup, SourceCheck, (void *) h->id);
+        Tcl_DecrRefCount(command);
+        Tcl_Free((char *) h);
+        return rc;
+    }
+    h->name = atcl_handle_new(stream_handles(interp), h);
+    Tcl_IncrRefCount(h->name);
+    Tcl_SetObjResult(interp, h->name);
+    return TCL_OK;
+}
+
+static tacky_str_t
+ts_str(Tcl_Obj *o)
+{
+    tacky_str_t s;
+    Tcl_Size n;
+    s.p = Tcl_GetStringFromObj(o, &n);
+    s.len = (size_t) n;
+    return s;
+}
+
+/* One entry of connect's `overrides`: a dict {host H ?sha256 HEX?
+ * ?ignore_until SECONDS?} (the -tls-overrides entries lib/taco keeps;
+ * sha256_hex is taken for sha256 too). The fingerprint and the host are the
+ * core's to check. */
+static int
+ts_override(Tcl_Interp *interp, Tcl_Obj *entry, tacky_trust_override_t *o)
+{
+    Tcl_DictSearch search;
+    Tcl_Obj *k, *v;
+    int done;
+    memset(o, 0, sizeof *o);
+    if (Tcl_DictObjFirst(interp, entry, &search, &k, &v, &done) != TCL_OK) return TCL_ERROR;
+    for (; !done; Tcl_DictObjNext(&search, &k, &v, &done)) {
+        const char *key = Tcl_GetString(k);
+        if (strcmp(key, "host") == 0) {
+            o->host = ts_str(v);
+        } else if (strcmp(key, "sha256") == 0 || strcmp(key, "sha256_hex") == 0) {
+            o->sha256_hex = ts_str(v);
+        } else if (strcmp(key, "ignore_until") == 0) {
+            Tcl_WideInt w = 0;
+            if (Tcl_GetCharLength(v) > 0 && Tcl_GetWideIntFromObj(interp, v, &w) != TCL_OK) {
+                Tcl_DictObjDone(&search);
+                return TCL_ERROR;
+            }
+            o->ignore_until = (int64_t) w;
+        } else {
+            char msg[160];
+            snprintf(msg, sizeof msg, "overrides: unknown key \"%.80s\"", key);
+            Tcl_DictObjDone(&search);
+            return ts_arg(interp, msg);
+        }
+    }
+    Tcl_DictObjDone(&search);
+    return TCL_OK;
+}
+
+/* tacky::stream connect H DICT
+ *
+ * DICT's keys are tacky_stream_config_t's: domain, endpoint srv|tcp|
+ * websocket, host, port, url, direct_tls, tls required|prefer|none, ca_pem,
+ * overrides, discover_websocket, step_timeout_ms; absent is the zeroed
+ * config's (SRV, TLS required). */
+static int
+StreamConnectCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    tc_handle *h;
+    tacky_stream_config_t cfg;
+    tacky_trust_override_t *ov = NULL;
+    Tcl_DictSearch search;
+    Tcl_Obj *k, *v;
+    int done, rc = TCL_OK;
+    (void) cd;
+    if (objc != 3) return atcl_wrong_args(interp, 1, objv, "handle config");
+    if ((h = get_stream(interp, objv[1])) == NULL) return TCL_ERROR;
+    memset(&cfg, 0, sizeof cfg);
+    if (Tcl_DictObjFirst(interp, objv[2], &search, &k, &v, &done) != TCL_OK) return TCL_ERROR;
+    for (; !done && rc == TCL_OK; Tcl_DictObjNext(&search, &k, &v, &done)) {
+        const char *key = Tcl_GetString(k), *val;
+        int b;
+        Tcl_WideInt w;
+        if (strcmp(key, "domain") == 0) cfg.domain = ts_str(v);
+        else if (strcmp(key, "host") == 0) cfg.host = ts_str(v);
+        else if (strcmp(key, "url") == 0) cfg.url = ts_str(v);
+        else if (strcmp(key, "ca_pem") == 0) cfg.ca_pem = ts_str(v);
+        else if (strcmp(key, "endpoint") == 0) {
+            val = Tcl_GetString(v);
+            if (strcmp(val, "srv") == 0) cfg.endpoint = TACKY_STREAM_ENDPOINT_SRV;
+            else if (strcmp(val, "tcp") == 0) cfg.endpoint = TACKY_STREAM_ENDPOINT_TCP;
+            else if (strcmp(val, "websocket") == 0) cfg.endpoint = TACKY_STREAM_ENDPOINT_WEBSOCKET;
+            else rc = ts_arg(interp, "endpoint must be srv, tcp or websocket");
+        } else if (strcmp(key, "tls") == 0) {
+            val = Tcl_GetString(v);
+            if (strcmp(val, "required") == 0) cfg.tls = TACKY_STREAM_TLS_REQUIRED;
+            else if (strcmp(val, "prefer") == 0) cfg.tls = TACKY_STREAM_TLS_PREFER;
+            else if (strcmp(val, "none") == 0) cfg.tls = TACKY_STREAM_TLS_NONE;
+            else rc = ts_arg(interp, "tls must be required, prefer or none");
+        } else if (strcmp(key, "port") == 0) {
+            if (Tcl_GetWideIntFromObj(interp, v, &w) != TCL_OK) rc = TCL_ERROR;
+            else if (w < 0 || w > 65535) rc = ts_arg(interp, "port must be 0 to 65535");
+            else cfg.port = (uint16_t) w;
+        } else if (strcmp(key, "step_timeout_ms") == 0) {
+            if (Tcl_GetWideIntFromObj(interp, v, &w) != TCL_OK) rc = TCL_ERROR;
+            else if (w < 0 || w > 4294967295LL) rc = ts_arg(interp, "step_timeout_ms must be 0 to 4294967295");
+            else cfg.step_timeout_ms = (uint32_t) w;
+        } else if (strcmp(key, "direct_tls") == 0) {
+            if (Tcl_GetBooleanFromObj(interp, v, &b) != TCL_OK) rc = TCL_ERROR;
+            else cfg.direct_tls = b;
+        } else if (strcmp(key, "discover_websocket") == 0) {
+            if (Tcl_GetBooleanFromObj(interp, v, &b) != TCL_OK) rc = TCL_ERROR;
+            else cfg.discover_websocket = b;
+        } else if (strcmp(key, "overrides") == 0) {
+            Tcl_Size n, i;
+            Tcl_Obj **elems;
+            if (Tcl_ListObjGetElements(interp, v, &n, &elems) != TCL_OK) {
+                rc = TCL_ERROR;
+            } else if (n > 0) {
+                if (ov) Tcl_Free((char *) ov);
+                ov = (tacky_trust_override_t *) Tcl_Alloc((size_t) n * sizeof *ov);
+                for (i = 0; i < n && rc == TCL_OK; i++) rc = ts_override(interp, elems[i], &ov[i]);
+                cfg.overrides = ov;
+                cfg.n_overrides = (size_t) n;
+            }
+        } else {
+            char msg[160];
+            snprintf(msg, sizeof msg, "unknown config key \"%.80s\"", key);
+            rc = ts_arg(interp, msg);
+        }
+    }
+    Tcl_DictObjDone(&search);
+    if (rc == TCL_OK) {
+        int r = tacky_stream_connect(h->s, &cfg);
+        if (r != TACKY_STREAM_OK) rc = ts_fail(interp, r);
+    }
+    if (ov) Tcl_Free((char *) ov);
+    return rc;
+}
+
+/* tacky::stream open H ATTRS -- the header (to from id version xml:lang
+ * xmlns), first and at every restart */
+static int
+StreamOpenCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    tc_handle *h;
+    view_buf vb;
+    int rc;
+    (void) cd;
+    if (objc != 3) return atcl_wrong_args(interp, 1, objv, "handle attrs");
+    if ((h = get_stream(interp, objv[1])) == NULL) return TCL_ERROR;
+    if (view_header(interp, objv[2], &vb) != TCL_OK) return TCL_ERROR;
+    rc = tacky_stream_open(h->s, vb.root);
+    view_buf_free(&vb);
+    return rc == TACKY_STREAM_OK ? TCL_OK : ts_fail(interp, rc);
+}
+
+/* tacky::stream send H NODE -> the bytes it took on the wire */
+static int
+StreamSendCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    tc_handle *h;
+    view_buf vb;
+    size_t wire = 0;
+    int rc;
+    (void) cd;
+    if (objc != 3) return atcl_wrong_args(interp, 1, objv, "handle node");
+    if ((h = get_stream(interp, objv[1])) == NULL) return TCL_ERROR;
+    if (view_from_node(interp, objv[2], &vb) != TCL_OK) return TCL_ERROR;
+    rc = tacky_stream_send(h->s, vb.root, &wire);
+    view_buf_free(&vb);
+    if (rc != TACKY_STREAM_OK) return ts_fail(interp, rc);
+    Tcl_SetObjResult(interp, Tcl_NewWideIntObj((Tcl_WideInt) wire));
+    return TCL_OK;
+}
+
+/* tacky::stream close H ?polite? -- polite (the default) writes the footer
+ * and waits for the server's; 0 cuts at once */
+static int
+StreamCloseCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    tc_handle *h;
+    int polite = 1, rc;
+    (void) cd;
+    if (objc != 2 && objc != 3) return atcl_wrong_args(interp, 1, objv, "handle ?polite?");
+    if ((h = get_stream(interp, objv[1])) == NULL) return TCL_ERROR;
+    if (objc == 3 && Tcl_GetBooleanFromObj(interp, objv[2], &polite) != TCL_OK) return TCL_ERROR;
+    rc = tacky_stream_close(h->s, polite);
+    return rc == TACKY_STREAM_OK ? TCL_OK : ts_fail(interp, rc);
+}
+
+/* tacky::stream binding H exporter|tls12-exporter|end-point -> bytes */
+static int
+StreamBindingCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    static const char *const types[] = {"exporter", "tls12-exporter", "end-point", NULL};
+    static const int codes[] = {TACKY_STREAM_CB_EXPORTER, TACKY_STREAM_CB_TLS12_EXPORTER,
+                                TACKY_STREAM_CB_END_POINT};
+    tc_handle *h;
+    uint8_t buf[64], *out = buf;
+    size_t len = 0;
+    int which, rc;
+    (void) cd;
+    if (objc != 3) return atcl_wrong_args(interp, 1, objv, "handle type");
+    if ((h = get_stream(interp, objv[1])) == NULL) return TCL_ERROR;
+    if (Tcl_GetIndexFromObj(interp, objv[2], types, "type", 0, &which) != TCL_OK) return TCL_ERROR;
+    rc = tacky_stream_binding(h->s, codes[which], buf, sizeof buf, &len);
+    if (rc == TACKY_STREAM_E_LENGTH) {
+        /* A hash longer than SHA-512's (end-point over an unusual
+         * signature): ask again with room. */
+        out = (uint8_t *) Tcl_Alloc(len ? len : 1);
+        rc = tacky_stream_binding(h->s, codes[which], out, len, &len);
+    }
+    if (rc == TACKY_STREAM_OK) Tcl_SetObjResult(interp, atcl_new_bytes(out, len));
+    /* The bytes are key material: the copies here go zeroed. */
+    if (out == buf) {
+        memset(buf, 0, sizeof buf);
+    } else {
+        memset(out, 0, len);
+        Tcl_Free((char *) out);
+    }
+    return rc == TACKY_STREAM_OK ? TCL_OK : ts_fail(interp, rc);
+}
+
+/* tacky::stream info H -> the link dict */
+static int
+StreamInfoCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    tc_handle *h;
+    const tacky_stream_link_t *link = NULL;
+    int rc;
+    (void) cd;
+    if (objc != 2) return atcl_wrong_args(interp, 1, objv, "handle");
+    if ((h = get_stream(interp, objv[1])) == NULL) return TCL_ERROR;
+    rc = tacky_stream_info(h->s, &link);
+    if (rc != TACKY_STREAM_OK) return ts_fail(interp, rc);
+    Tcl_SetObjResult(interp, link ? view_link(link) : Tcl_NewDictObj());
+    return TCL_OK;
+}
+
+/* tacky::stream stats H -> {bytes_in bytes_out last_read_ms queued_out} */
+static int
+StreamStatsCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    tc_handle *h;
+    tacky_stream_stats_t st;
+    int rc;
+    (void) cd;
+    if (objc != 2) return atcl_wrong_args(interp, 1, objv, "handle");
+    if ((h = get_stream(interp, objv[1])) == NULL) return TCL_ERROR;
+    memset(&st, 0, sizeof st);
+    rc = tacky_stream_stats(h->s, &st);
+    if (rc != TACKY_STREAM_OK) return ts_fail(interp, rc);
+    Tcl_SetObjResult(interp, view_stats(&st));
+    return TCL_OK;
+}
+
+/* tacky::stream destroy H */
+static int
+StreamDestroyCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    atcl_handles *hs = stream_handles(interp);
+    (void) cd;
+    if (objc != 2) return atcl_wrong_args(interp, 1, objv, "handle");
+    if (atcl_handle_get(interp, hs, objv[1], PKG) == NULL) return TCL_ERROR;
+    handle_free(atcl_handle_take(hs, objv[1]));
+    return TCL_OK;
+}
+
+/* tacky::stream now -> ms on a monotonic clock */
+static int
+StreamNowCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    (void) cd;
+    if (objc != 1) return atcl_wrong_args(interp, 1, objv, "");
+    Tcl_SetObjResult(interp, Tcl_NewWideIntObj((Tcl_WideInt) tacky_stream_now_ms()));
+    return TCL_OK;
+}
+
+#endif /* !TACKY_WITHOUT_TLS */
+
 #ifdef _WIN32
 #define TC_EXPORT __declspec(dllexport)
 #else
@@ -895,6 +1376,24 @@ Tackycore_Init(Tcl_Interp *interp)
             " namespace ensemble create }", -1, TCL_EVAL_GLOBAL) != TCL_OK) {
         return TCL_ERROR;
     }
+#ifndef TACKY_WITHOUT_TLS
+    Tcl_CreateObjCommand2(interp, "::tacky::stream::new",     StreamNewCmd,     NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::stream::connect", StreamConnectCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::stream::open",    StreamOpenCmd,    NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::stream::send",    StreamSendCmd,    NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::stream::close",   StreamCloseCmd,   NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::stream::binding", StreamBindingCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::stream::info",    StreamInfoCmd,    NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::stream::stats",   StreamStatsCmd,   NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::stream::destroy", StreamDestroyCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::stream::now",     StreamNowCmd,     NULL, NULL);
+    if (Tcl_EvalEx(interp,
+            "namespace eval ::tacky::stream {"
+            " namespace export new connect open send close binding info stats destroy now;"
+            " namespace ensemble create }", -1, TCL_EVAL_GLOBAL) != TCL_OK) {
+        return TCL_ERROR;
+    }
+#endif
     if (tackyxml_init(interp) != TCL_OK) return TCL_ERROR;
 #ifndef TACKY_WITHOUT_TLS
     if (tackytls_init(interp) != TCL_OK) return TCL_ERROR;

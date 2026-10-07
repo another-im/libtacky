@@ -1,22 +1,26 @@
 /*
  * tackyxml.c - the `tackyxml` package of the tackycore extension: the XML
- * boundary of tacky-core.
+ * fragments of tacky-core (tacky_xml_*, tacky_stream.h).
  *
  *   tacky::xml::parse TEXT     -> node   XML a stanza carries (an OMEMO SCE
  *                                        envelope, a bookmark's extension
  *                                        blob, a decrypted push payload),
- *                                        parsed by the same minidom the wire
- *                                        uses
+ *                                        parsed under the stream reader's
+ *                                        bounds
  *   tacky::xml::write NODE     -> text   the other way
  *
- * A node is the {tag ns attrs children body tail} dict xmpprw defines; the
- * conversions to and from the JSON tree the FFI speaks are
- * ../common/atcl_json.h's, shared with tackycore.c. Until 2026-09-29 these
- * two commands were half of the `axs` extension, whose other half became
- * tackyhttp (and that, the same day, Tcl in lib/tackyhttp).
+ * A node is the {tag ns attrs children body tail} dict lib/xmpp's node.tcl
+ * defines; it crosses as the element view, read and built by view.c, with
+ * no text between (until 2026-10-07 it crossed as JSON, through
+ * ../common/atcl_json.h). Until 2026-09-29 these two commands were half of
+ * the `axs` extension, whose other half became tackyhttp (and that, the
+ * same day, Tcl in lib/tackyhttp).
  *
- * Errors raise with -errorcode {ATCL tackyxml <code> <NAME>}: ARG, CLOSED,
- * IO, PANIC.
+ * Errors raise with -errorcode {ATCL tackyxml <code> <NAME>}: ARG (1) for
+ * XML or a node the core refuses, PANIC (4), OTHER for a code this file
+ * does not know -- the codes the axs_* calls had, kept for the scripts that
+ * match them. A node that is not one (no tag, attrs not a dict, children
+ * not a list, deeper than view.h's guard) is Tcl's error, as it always was.
  *
  * Its own extension until 2026-10-07; now one of the three packages
  * Tackycore_Init provides (tackycore.c).
@@ -27,63 +31,42 @@
 #include <string.h>
 
 #include "another_tcl.h"
-#include "atcl_json.h"
 #include "tackycore.h"
+#include "view.h"
 
 #define PKG "tackyxml"
 #define PKG_VERSION "0.1"
 
-static const char *
-xml_code_name(int rc)
-{
-    switch (rc) {
-    case AXS_E_ARG:    return "ARG";
-    case AXS_E_CLOSED: return "CLOSED";
-    case AXS_E_IO:     return "IO";
-    case AXS_E_PANIC:  return "PANIC";
-    default:           return "OTHER";
-    }
-}
-
 static int
 xml_fail(Tcl_Interp *interp, int rc)
 {
-    return atcl_error(interp, PKG, rc, xml_code_name(rc), axs_last_error());
+    switch (rc) {
+    case TACKY_STREAM_E_ARG:
+        return atcl_error(interp, PKG, 1, "ARG", tacky_stream_last_error());
+    case TACKY_STREAM_E_PANIC:
+        return atcl_error(interp, PKG, 4, "PANIC", tacky_stream_last_error());
+    default:
+        return atcl_error(interp, PKG, rc, "OTHER", tacky_stream_last_error());
+    }
 }
 
-/* ------------------------------------------------------------------------- */
-/* The XML boundary                                                           */
-
-/* tacky::xml::parse TEXT -> node
- *
- * The XML boundary, and the only one left in the tree. The stream belongs to
- * tacky-xmpp, so a stanza arrives as a node and leaves as a node;
- * what still arrives as text is the XML a stanza *carries* -- an OMEMO SCE
- * envelope out of a decrypted payload, a bookmark's <extensions/> blob kept
- * for another client. Tcl used to parse those with expat and write them with
- * its own serialiser; both now go through the same minidom the wire does. */
+/* tacky::xml::parse TEXT -> node */
 static int
 XmlParseCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    uint8_t *out = NULL;
-    size_t outLen = 0;
+    tacky_xml_doc_t *doc = NULL;
+    const tacky_xml_node_t *root;
     const char *text;
     Tcl_Size textLen;
-    Tcl_Obj *tree, *node;
     int rc;
     (void) cd;
     if (objc != 2) return atcl_wrong_args(interp, 1, objv, "xml");
     text = Tcl_GetStringFromObj(objv[1], &textLen);
-    rc = axs_parse_element((const uint8_t *) text, (size_t) textLen, &out, &outLen);
-    if (rc != AXS_OK) return xml_fail(interp, rc);
-    tree = json_parse(interp, out, outLen);
-    axs_free(out, outLen);
-    if (tree == NULL) return TCL_ERROR;
-    Tcl_IncrRefCount(tree);
-    node = tree_to_node(interp, tree);
-    Tcl_DecrRefCount(tree);
-    if (node == NULL) return TCL_ERROR;
-    Tcl_SetObjResult(interp, node);
+    rc = tacky_xml_parse((const uint8_t *) text, (size_t) textLen, &doc);
+    if (rc != TACKY_STREAM_OK) return xml_fail(interp, rc);
+    root = tacky_xml_root(doc);
+    Tcl_SetObjResult(interp, root ? view_node(root) : Tcl_NewDictObj());
+    tacky_xml_free(doc);
     return TCL_OK;
 }
 
@@ -91,23 +74,18 @@ XmlParseCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 static int
 XmlWriteCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    Tcl_DString ds;
+    view_buf vb;
     uint8_t *out = NULL;
     size_t outLen = 0;
     int rc;
     (void) cd;
     if (objc != 2) return atcl_wrong_args(interp, 1, objv, "node");
-    Tcl_DStringInit(&ds);
-    if (node_to_json(interp, objv[1], &ds, 0) != TCL_OK) {
-        Tcl_DStringFree(&ds);
-        return TCL_ERROR;
-    }
-    rc = axs_write_element((const uint8_t *) Tcl_DStringValue(&ds),
-                           (size_t) Tcl_DStringLength(&ds), &out, &outLen);
-    Tcl_DStringFree(&ds);
-    if (rc != AXS_OK) return xml_fail(interp, rc);
+    if (view_from_node(interp, objv[1], &vb) != TCL_OK) return TCL_ERROR;
+    rc = tacky_xml_write(vb.root, &out, &outLen);
+    view_buf_free(&vb);
+    if (rc != TACKY_STREAM_OK) return xml_fail(interp, rc);
     Tcl_SetObjResult(interp, Tcl_NewStringObj((const char *) out, (Tcl_Size) outLen));
-    axs_free(out, outLen);
+    tacky_xml_bytes_free(out, outLen);
     return TCL_OK;
 }
 

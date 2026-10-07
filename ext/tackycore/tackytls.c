@@ -21,6 +21,10 @@
  * refused, and the handshake signature is checked as always. `certificate`
  * in the status is "" or, after a refusal, the refused leaf's report: a
  * dict {host reason sha256 subject issuer not_before not_after detail}.
+ * Both cross as structs, no JSON: the pin and the exception as one
+ * tacky_trust_override_t, the status as the tacky_tls_info_t
+ * tacky_tls_info fills, its certificate read by view.c (tacky_stream.h
+ * declares the three; JSON until 2026-10-07).
  *
  * `socket` is `::socket` (options passed through, -async included) and then
  * `import -servername HOST`: what `http::register https 443
@@ -74,8 +78,8 @@
 #endif
 
 #include "another_tcl.h"
-#include "atcl_json.h"
 #include "tackycore.h"
+#include "view.h"
 
 #define PKG "tackytls"
 #define PKG_VERSION "0.1"
@@ -687,39 +691,35 @@ close_wait_ms(Tcl_Interp *interp, const trust_opts *t, int *ms)
     return TCL_OK;
 }
 
-/* The one-entry overrides array for `server`, or "" for none. */
+/* The one-entry overrides array for `server`: *n 0 for none. The strings
+ * point at the options' own, valid for the call. */
 static int
-trust_json(Tcl_Interp *interp, const char *server, const trust_opts *t, Tcl_DString *ds)
+trust_entry(Tcl_Interp *interp, const char *server, const trust_opts *t,
+            tacky_trust_override_t *o, size_t *n)
 {
     Tcl_WideInt secs;
-    Tcl_Obj *o;
-    char num[48];
+    Tcl_Obj *obj;
     int has_pin = t->pin && *t->pin, has_until = t->until && *t->until;
+    *n = 0;
+    memset(o, 0, sizeof *o);
     if (!has_pin && !has_until) return TCL_OK;
-    Tcl_DStringAppend(ds, "[{\"host\":", -1);
-    o = Tcl_NewStringObj(server, -1);
-    Tcl_IncrRefCount(o);
-    json_string(ds, o);
-    Tcl_DecrRefCount(o);
+    o->host.p = server;
+    o->host.len = strlen(server);
     if (has_pin) {
-        Tcl_DStringAppend(ds, ",\"sha256\":", -1);
-        o = Tcl_NewStringObj(t->pin, -1);
-        Tcl_IncrRefCount(o);
-        json_string(ds, o);
-        Tcl_DecrRefCount(o);
+        o->sha256_hex.p = t->pin;
+        o->sha256_hex.len = strlen(t->pin);
     }
     if (has_until) {
-        o = Tcl_NewStringObj(t->until, -1);
-        Tcl_IncrRefCount(o);
-        if (Tcl_GetWideIntFromObj(NULL, o, &secs) != TCL_OK || secs < 0) {
-            Tcl_DecrRefCount(o);
+        obj = Tcl_NewStringObj(t->until, -1);
+        Tcl_IncrRefCount(obj);
+        if (Tcl_GetWideIntFromObj(NULL, obj, &secs) != TCL_OK || secs < 0) {
+            Tcl_DecrRefCount(obj);
             return atcl_error(interp, PKG, TACKY_TLS_E_ARG, "ARG", "-ignore-until takes seconds since the epoch");
         }
-        Tcl_DecrRefCount(o);
-        snprintf(num, sizeof num, ",\"ignore_until\":%lld", (long long) secs);
-        Tcl_DStringAppend(ds, num, -1);
+        Tcl_DecrRefCount(obj);
+        o->ignore_until = (int64_t) secs;
     }
-    Tcl_DStringAppend(ds, "}]", 2);
+    *n = 1;
     return TCL_OK;
 }
 
@@ -729,6 +729,8 @@ do_import(Tcl_Interp *interp, Tcl_Channel ch, const char *server, const char *ca
     TackyTls *t = NULL;
     tls_chan *c;
     Tcl_DString ds;
+    tacky_trust_override_t ov;
+    size_t nov;
     Tcl_Channel top;
     int mode;
     int rc, wait_ms;
@@ -740,13 +742,8 @@ do_import(Tcl_Interp *interp, Tcl_Channel ch, const char *server, const char *ca
         return atcl_error(interp, PKG, TACKY_TLS_E_ARG, "ARG", "the channel must be readable and writable");
     }
     if (close_wait_ms(interp, trust, &wait_ms) != TCL_OK) return TCL_ERROR;
-    Tcl_DStringInit(&ds);
-    if (trust_json(interp, server, trust, &ds) != TCL_OK) {
-        Tcl_DStringFree(&ds);
-        return TCL_ERROR;
-    }
-    rc = tacky_tls_new_trusting(server, cafile, Tcl_DStringValue(&ds), &t);
-    Tcl_DStringFree(&ds);
+    if (trust_entry(interp, server, trust, &ov, &nov) != TCL_OK) return TCL_ERROR;
+    rc = tacky_tls_new_trusting(server, cafile, nov ? &ov : NULL, nov, &t);
     if (rc != TACKY_TLS_OK) return tls_fail(interp, rc);
     c = (tls_chan *) Tcl_Alloc(sizeof *c);
     memset(c, 0, sizeof *c);
@@ -885,13 +882,18 @@ HandshakeCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     return TCL_OK;
 }
 
+static void
+status_put(Tcl_Obj *d, const char *key, Tcl_Obj *v)
+{
+    Tcl_DictObjPut(NULL, d, Tcl_NewStringObj(key, -1), v);
+}
+
 static int
 StatusCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
     tls_chan *c;
-    uint8_t *p = NULL;
-    size_t n = 0;
-    Tcl_Obj *d;
+    tacky_tls_info_t info;
+    Tcl_Obj *d, *error;
     int rc;
     (void) cd;
     if (objc != 2) {
@@ -900,18 +902,23 @@ StatusCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     }
     c = find_layer(interp, objv[1]);
     if (!c) return TCL_ERROR;
-    rc = tacky_tls_info(c->tls, &p, &n);
+    memset(&info, 0, sizeof info);
+    rc = tacky_tls_info(c->tls, &info);
     if (rc != TACKY_TLS_OK) return tls_fail(interp, rc);
-    d = json_parse(interp, p, n);
-    tacky_tls_free(p, n);
-    if (!d) return TCL_ERROR;
     /* A failure found at this layer (a cut during the handshake) that the
      * library did not see. */
-    if (c->failed && c->error) {
-        Tcl_Obj *e = NULL;
-        (void) dict_get_or_empty(NULL, d, "error", &e);
-        if (!e || !*Tcl_GetString(e)) Tcl_DictObjPut(NULL, d, Tcl_NewStringObj("error", -1), c->error);
-    }
+    error = info.error.len == 0 && c->failed && c->error ? c->error : view_str(info.error);
+    /* The keys in the order the JSON object had them, so the dict reads as
+     * it did. */
+    d = Tcl_NewDictObj();
+    status_put(d, "alpn", view_str(info.alpn));
+    status_put(d, "certificate", info.certificate ? view_cert(info.certificate) : Tcl_NewObj());
+    status_put(d, "cipher", view_str(info.cipher));
+    status_put(d, "error", error);
+    status_put(d, "handshake", Tcl_NewStringObj(info.handshaking ? "pending" : "done", -1));
+    status_put(d, "peer_closed", Tcl_NewBooleanObj(info.peer_closed));
+    status_put(d, "protocol", view_str(info.protocol));
+    status_put(d, "server_name", view_str(info.server_name));
     Tcl_SetObjResult(interp, d);
     return TCL_OK;
 }

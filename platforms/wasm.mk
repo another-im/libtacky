@@ -157,7 +157,7 @@ EMFLAGS  := -O2 -fexceptions -sUSE_ZLIB=1
 INCLUDES := -I$(TCL_SRC)/generic -I$(TCL_SRC)/unix -I$(TCL_OBJ) -I$(NOTIFY)
 EXT_INCLUDES := -I$(EXT_COMMON) -I$(EXT)/tackykeyring -I$(EXT)/tackycore
 
-PKG_OBJS := $(OBJ)/tackykeyring.o $(OBJ)/tackyxml.o $(OBJ)/tackycore.o $(OBJ)/tackyomemo.o \
+PKG_OBJS := $(OBJ)/tackykeyring.o $(OBJ)/tackyxml.o $(OBJ)/tackycore.o $(OBJ)/view.o $(OBJ)/tackyomemo.o \
             $(OBJ)/tackycrypto.o $(OBJ)/sqlite3.o $(OBJ)/tclsqlite.o \
             $(OBJ)/tclemnotify.o
 
@@ -308,8 +308,11 @@ $(OBJ)/tackykeyring.o: $(EXT)/tackykeyring/tackykeyring.c $(EXT)/tackykeyring/ta
 
 # ext/tackycore without tackytls.c: the browser's core is built without
 # `net` and has no tacky_tls_*, so TACKY_WITHOUT_TLS keeps Tackycore_Init
-# from providing the package.
-$(OBJ)/tackycore.o $(OBJ)/tackyxml.o: $(OBJ)/%.o: $(EXT)/tackycore/%.c $(EXT)/tackycore/tackycore.h \
+# from providing the package -- and, until the stream design's milestone 3
+# gives the browser its stream core, from making the tacky::stream commands
+# (view.c is here for tackyxml).
+$(OBJ)/tackycore.o $(OBJ)/tackyxml.o $(OBJ)/view.o: $(OBJ)/%.o: $(EXT)/tackycore/%.c $(EXT)/tackycore/tackycore.h \
+        $(EXT)/tackycore/view.h $(FFI)/include/tacky_stream.h \
         $(EXT_COMMON)/atcl_json.h $(EXT_COMMON)/another_tcl.h $(FFI)/include/tacky_core.h \
         $(FFI)/include/tacky_ffi.h $(TCL_LIB) | $(EM_READY)
 	mkdir -p $(@D)
