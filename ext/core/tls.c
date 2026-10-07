@@ -15,13 +15,17 @@
  *   tacky::core::net::tls::handshake CHAN   -> 1 done, 0 in progress; raises on failure
  *   tacky::core::net::tls::status CHAN      -> dict {handshake done|pending protocol
  *                                   cipher alpn server_name peer_closed error
- *                                   certificate}
+ *                                   exception pinned certificate}
  *
  * -pin and -ignore-until are the certificates the user accepted for HOST
  * although they do not verify (CERTPIN; tacky_net_tls_new_trusting): the SHA-256
  * of the one leaf accepted, and/or the moment until which any failing
  * certificate is. They are consulted only after the normal verification
- * refused, and the handshake signature is checked as always. `certificate`
+ * refused, and the handshake signature is checked as always. `exception`
+ * and `pinned` in the status say which of them let the certificate
+ * through, as the stream's link does under the same names (booleans, 0
+ * before the handshake): with `exception` and not `pinned` the certificate
+ * may be anyone's, and tacky::http sends no credential over it. `certificate`
  * in the status is "" or, after a refusal, the refused leaf's report: a
  * dict {host reason sha256 subject issuer not_before not_after detail}.
  * Both cross as structs, no JSON: the pin and the exception as one
@@ -992,8 +996,10 @@ StatusCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     status_put(d, "certificate", info.certificate ? view_cert(info.certificate) : Tcl_NewObj());
     status_put(d, "cipher", view_str(info.cipher));
     status_put(d, "error", error);
+    status_put(d, "exception", Tcl_NewBooleanObj(info.exception));
     status_put(d, "handshake", Tcl_NewStringObj(info.handshaking ? "pending" : "done", -1));
     status_put(d, "peer_closed", Tcl_NewBooleanObj(info.peer_closed));
+    status_put(d, "pinned", Tcl_NewBooleanObj(info.pinned));
     status_put(d, "protocol", view_str(info.protocol));
     status_put(d, "server_name", view_str(info.server_name));
     Tcl_SetObjResult(interp, d);

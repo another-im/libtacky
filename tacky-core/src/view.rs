@@ -791,6 +791,13 @@ pub struct tacky_net_tls_info_t {
     pub handshaking: u8,
     /// 1 once close_notify arrived.
     pub peer_closed: u8,
+    /// 1: the certificate passed only by a user's time-limited exception,
+    /// which accepts any certificate for the host (the stream link's
+    /// `exception`); 0 before the handshake.
+    pub exception: u8,
+    /// 1: it passed by a user's pin after the normal verification refused
+    /// it (the link's `pinned`; 0 for a pinned certificate that verified).
+    pub pinned: u8,
     /// NULL, or the report of the certificate the verifier refused.
     pub certificate: *const tacky_cert_report_t,
 }

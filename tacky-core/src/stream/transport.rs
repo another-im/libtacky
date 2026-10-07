@@ -259,13 +259,15 @@ pub fn tls_config(trust: &TlsTrust) -> Result<Arc<rustls::ClientConfig>, Error> 
 /// to mechanisms bound to the channel), or by a pin. One pair per
 /// connection, never shared between connections.
 #[derive(Debug, Clone, Default)]
-struct Verdicts {
-    excepted: super::certtrust::ExceptionFlag,
-    pinned: super::certtrust::PinnedFlag,
+pub(crate) struct Verdicts {
+    pub(crate) excepted: super::certtrust::ExceptionFlag,
+    pub(crate) pinned: super::certtrust::PinnedFlag,
 }
 
-/// [`tls_config`], its verifier raising `verdicts`' flags.
-fn tls_config_flagged(trust: &TlsTrust, verdicts: &Verdicts) -> Result<Arc<rustls::ClientConfig>, Error> {
+/// [`tls_config`], its verifier raising `verdicts`' flags: the stream's
+/// transports and the sans-io TLS client (`net::tls`), which reports them
+/// in `tacky_net_tls_info_t`.
+pub(crate) fn tls_config_flagged(trust: &TlsTrust, verdicts: &Verdicts) -> Result<Arc<rustls::ClientConfig>, Error> {
     let mut roots = platform_roots().clone();
     for der in &trust.extra_roots {
         roots

@@ -25,6 +25,22 @@
 # Any other plug's channel is taken as ready: its library does its
 # handshake inside the first reads and writes, and a failure there is a
 # sending or receiving error.
+#
+# The exception rule. A certificate accepted only by the user's
+# time-limited exception (the status's `exception`, a pin not counting)
+# may be anyone's on the path, so a request that carries a credential is
+# not sent over it: the transfer ends, once the handshake is done and
+# before a byte of the request goes out, with EXCEPTION_ONLY. A credential
+# is what this exchange would send of the caller's Authorization,
+# Proxy-Authorization and Cookie headers (they go to the origin only,
+# request.tcl), or a text body carrying an OAuth secret (redirect.tcl's
+# CarriesOAuthSecret: the SSO broker's code exchange, a refresh). This is
+# the XMPP session's rule (session/sasl.tcl, R3), which keeps such a
+# stream to channel-bound mechanisms; HTTP has no channel binding, so it
+# keeps the credential home. A request without one goes ahead, as a
+# stream under an exception still runs. Another plug's channel says
+# nothing of how it trusted, so the rule is the tacky::core::net::tls
+# channel's only.
 
 # The step that opens the connection of the exchange in progress.
 proc ::tacky::http::Dial {t} {
@@ -122,6 +138,10 @@ proc ::tacky::http::Handshake {t} {
         Abort $done
     }
     if {$done} {
+        if {[ExceptionOnly $s] && [CarriesCredential $t]} {
+            variable EXCEPTION_ONLY
+            Abort $EXCEPTION_ONLY
+        }
         SendHead $t
     } else {
         fileevent $s readable [list [namespace current]::Step $t Handshake]
@@ -144,4 +164,26 @@ proc ::tacky::http::TrustOptions {overrides host} {
         return $options
     }
     return {}
+}
+
+# Whether the certificate of the tacky::core::net::tls channel CHAN, its
+# handshake done, passed only by an exception: `exception` and not
+# `pinned`, as session/sasl.tcl's Exception reads the stream's link.
+proc ::tacky::http::ExceptionOnly {chan} {
+    set st [::tacky::core::net::tls::status $chan]
+    expr {[dict exists $st exception] && [string is true -strict [dict get $st exception]]
+          && !([dict exists $st pinned] && [string is true -strict [dict get $st pinned]])}
+}
+
+# Whether the exchange in progress of T would send a credential: one of
+# CREDENTIAL_HEADERS among the caller's headers that go to this URL (the
+# origin's only), or a text body carrying an OAuth secret.
+proc ::tacky::http::CarriesCredential {t} {
+    variable CREDENTIAL_HEADERS
+    if {[SameOrigin [Get $t origin] [Get $t cur]]} {
+        foreach {name value} [Get $t headers] {
+            if {[string tolower $name] in $CREDENTIAL_HEADERS} { return 1 }
+        }
+    }
+    expr {[Get $t body_kind] eq "bytes" && [CarriesOAuthSecret [Get $t text]]}
 }

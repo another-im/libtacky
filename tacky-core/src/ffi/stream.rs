@@ -739,6 +739,8 @@ mod tests {
         assert_eq!((size_of::<tacky_trust_override_t>(), offset_of!(tacky_trust_override_t, ignore_until)), (40, 32));
         assert_eq!((size_of::<tacky_net_tls_info_t>(), offset_of!(tacky_net_tls_info_t, certificate)), (96, 88));
         assert_eq!(offset_of!(tacky_net_tls_info_t, peer_closed), 81);
+        // The two verdicts sit in what was the padding before the pointer.
+        assert_eq!((offset_of!(tacky_net_tls_info_t, exception), offset_of!(tacky_net_tls_info_t, pinned)), (82, 83));
         // domain; endpoint (int, padded); host; url; port (uint16) and
         // direct_tls (int) in one eight; tls (int, padded); ca_pem;
         // overrides; n_overrides; discover_websocket and step_timeout_ms.

@@ -650,6 +650,7 @@ puts "-- certificates the user accepted (CERTPIN)"
 set s [tacky::core::net::tls::socket -cafile $pem localhost $port]
 tacky::core::net::tls::handshake $s
 check "a certificate that verifies leaves no report" {[dict get [tacky::core::net::tls::status $s] certificate] eq ""}
+check "and passes by neither a pin nor an exception" {![dict get [tacky::core::net::tls::status $s] exception] && ![dict get [tacky::core::net::tls::status $s] pinned]}
 close $s
 set s [tacky::core::net::tls::socket localhost $port]
 catch {tacky::core::net::tls::handshake $s}
@@ -659,6 +660,7 @@ check "a refused certificate is reported: host, reason, fingerprint, names, vali
 set sha [dict get $cert sha256]
 set s [tacky::core::net::tls::socket -pin $sha localhost $port]
 check "the pin of that certificate lets the handshake through" {[tacky::core::net::tls::handshake $s] == 1 && [string match "*hello over tls" [get_blocking $s /hello]]}
+check "and the status says it was the pin" {[dict get [tacky::core::net::tls::status $s] pinned] && ![dict get [tacky::core::net::tls::status $s] exception]}
 close $s
 set s [socket localhost $port]
 tacky::core::net::tls::import $s -servername localhost -pin [string tolower [string map {: ""} $sha]]
@@ -671,7 +673,9 @@ set s [tacky::core::net::tls::socket -pin $sha -servername elsewhere.test localh
 check "a pin accepts its certificate under a name the certificate does not carry" {[tacky::core::net::tls::handshake $s] == 1}
 close $s
 set s [tacky::core::net::tls::socket -ignore-until [expr {[clock seconds] + 7 * 86400}] localhost $port]
+check "the status says nothing of an exception before the handshake" {![dict get [tacky::core::net::tls::status $s] exception]}
 check "an exception lets any failing certificate through" {[tacky::core::net::tls::handshake $s] == 1}
+check "and the status says it was the exception" {[dict get [tacky::core::net::tls::status $s] exception] && ![dict get [tacky::core::net::tls::status $s] pinned]}
 close $s
 set s [tacky::core::net::tls::socket -ignore-until [expr {[clock seconds] - 1}] localhost $port]
 check "an exception that has ended does not, and the refusal is reported again" {[errname {tacky::core::net::tls::handshake $s}] eq "TLS" && [dict get [tacky::core::net::tls::status $s] certificate reason] eq "self_signed"}

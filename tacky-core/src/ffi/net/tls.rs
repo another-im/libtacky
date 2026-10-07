@@ -409,8 +409,11 @@ pub unsafe extern "C" fn tacky_net_tls_state(t: *const tacky_net_tls_t) -> c_int
 /// What was negotiated, into `*info` (`tacky_net_tls_info_t` in
 /// tacky_core.h): `protocol` ("TLSv1_3", ...), `cipher`, `alpn`
 /// ("http/1.1" or ""), `server_name`, `error` (the failure, "" when none),
-/// `handshaking` and `peer_closed` (0 or 1), and `certificate`: NULL, or
-/// the report of the certificate the verifier refused. The empty strings
+/// `handshaking` and `peer_closed` (0 or 1), `exception` and `pinned` (0 or
+/// 1: the certificate passed only by the user's time-limited exception, or
+/// by the user's pin, the stream link's verdicts; a host keeps credentials
+/// off a connection with `exception` and not `pinned`), and `certificate`:
+/// NULL, or the report of the certificate the verifier refused. The empty strings
 /// stand for what is not known yet. Everything it points at is the
 /// handle's, valid until the next call of this on it or its destroy.
 ///
@@ -817,6 +820,16 @@ mod tests {
         if rc == TACKY_NET_TLS_OK { Ok(t) } else { Err((rc, last_error())) }
     }
 
+    /// The info of a handle trusting `overrides` once it has shaken hands
+    /// with `p`.
+    fn shaken_info(p: &Peer, overrides: &[(&str, &str, i64)]) -> Info {
+        let t = new_trusting_c("localhost", overrides).unwrap();
+        assert_eq!(shuttle(t, &mut server(p), usize::MAX), TACKY_NET_TLS_OK, "{}", last_error());
+        let i = info_c(t);
+        unsafe { tacky_net_tls_destroy(t) };
+        i
+    }
+
     /// The struct form: what `tacky_net_tls_info` fills, its strings and report
     /// read back as a host reads them.
     struct Info {
@@ -825,6 +838,8 @@ mod tests {
         server_name: String,
         error: String,
         handshaking: u8,
+        exception: u8,
+        pinned: u8,
         cert: Option<(String, String, [u8; 32], i64)>,
     }
 
@@ -841,6 +856,8 @@ mod tests {
             server_name: s(&i.server_name),
             error: s(&i.error),
             handshaking: i.handshaking,
+            exception: i.exception,
+            pinned: i.pinned,
             cert: (!i.certificate.is_null()).then(|| {
                 // SAFETY: the handle's report, alive until the next info.
                 let c = unsafe { &*i.certificate };
@@ -885,6 +902,28 @@ mod tests {
         unsafe { tacky_net_tls_destroy(t) };
         let t = new_trusting_c("localhost", &[("localhost", "", -1)]).unwrap();
         assert_eq!(shuttle(t, &mut server(&p), usize::MAX), TACKY_NET_TLS_E_TLS);
+        unsafe { tacky_net_tls_destroy(t) };
+        // S2 of the alpha7 core audit: the info says which of them let the
+        // certificate through, as the stream's link does.
+        let i = shaken_info(&p, &[("localhost", "", 99_999_999_999)]);
+        assert_eq!((i.exception, i.pinned, i.handshaking), (1, 0, 0));
+        let i = shaken_info(&p, &[("localhost", &sha, 0)]);
+        assert_eq!((i.exception, i.pinned), (0, 1));
+        // Both given: the pin answers first, and it is no exception.
+        let i = shaken_info(&p, &[("localhost", &sha, 99_999_999_999)]);
+        assert_eq!((i.exception, i.pinned), (0, 1));
+        // A certificate that verifies needs neither, whatever is held.
+        let ca = pem_file(&p, "verdicts");
+        let t = new("localhost", Some(&ca)).unwrap();
+        assert_eq!(shuttle(t, &mut server(&p), usize::MAX), TACKY_NET_TLS_OK);
+        let i = info_c(t);
+        assert_eq!((i.exception, i.pinned), (0, 0));
+        unsafe { tacky_net_tls_destroy(t) };
+        let _ = std::fs::remove_file(ca);
+        // Before any handshake, nothing is said.
+        let t = new_trusting_c("localhost", &[("localhost", "", 99_999_999_999)]).unwrap();
+        let i = info_c(t);
+        assert_eq!((i.exception, i.pinned), (0, 0));
         unsafe { tacky_net_tls_destroy(t) };
         // Refused by name: no host, a hash that is not one.
         assert_eq!(new_trusting_c("localhost", &[("", &sha, 0)]).unwrap_err().0, TACKY_NET_TLS_E_ARG);

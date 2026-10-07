@@ -205,9 +205,16 @@ typedef struct {
 /* What a tacky_net_tls_* connection negotiated (tacky_ffi.h), filled by its
  * info call. The strings are "" for what is not known yet: `protocol`
  * ("TLSv1_3", ...), `cipher`, `alpn` ("http/1.1" or ""), `server_name`,
- * `error` (the failure that ended the connection). `certificate` is NULL, or
- * the report of the certificate the verifier refused. Everything it points
- * at is the TLS handle's, valid until the next call on that handle. */
+ * `error` (the failure that ended the connection). `exception` and `pinned`
+ * are the verdicts of tacky_stream_link_t under the same names: an
+ * exception accepts any certificate for its host, an attacker's included,
+ * so a host sends no credential over a connection that has `exception` and
+ * not `pinned`, as the XMPP session keeps to channel-bound mechanisms on
+ * such a stream. `certificate` is NULL, or the report of the certificate the
+ * verifier refused. Everything it points at is the TLS handle's, valid
+ * until the next call on that handle. (`exception` and `pinned` since
+ * 2026-10-07, in what was padding before `certificate`: the size and every
+ * other offset are as they were.) */
 typedef struct {
     tacky_str_t protocol;
     tacky_str_t cipher;
@@ -216,6 +223,12 @@ typedef struct {
     tacky_str_t error;
     uint8_t handshaking;                    /* 1 until the handshake completes */
     uint8_t peer_closed;                    /* 1 once close_notify arrived */
+    uint8_t exception;                      /* 1: the certificate passed only
+                                             * by a user's exception; 0
+                                             * before the handshake */
+    uint8_t pinned;                         /* 1: it passed by a user's pin
+                                             * (0 for a pinned certificate
+                                             * that verified on its own) */
     const tacky_cert_report_t *certificate;
 } tacky_net_tls_info_t;
 

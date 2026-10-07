@@ -79,7 +79,14 @@
 # tacky::core::net::tls knows has its handshake driven here, so a refusal is
 # reported with its reason and its certificate; any other plug's channel is
 # taken as ready and does its handshake inside the first reads and writes.
-# A plug that raises ends the transfer with "https: MESSAGE".
+# A plug that raises ends the transfer with "https: MESSAGE". Over a
+# tacky::core::net::tls channel whose certificate passed only by the
+# user's exception (`-ignore-until`; a pin does not count), a request that
+# would send a credential (an Authorization, Proxy-Authorization or Cookie
+# header, or a text body carrying an OAuth secret) ends with "the server's
+# certificate is accepted only by an exception; no credential is sent over
+# it" before any of it goes out, as the XMPP session keeps to channel-bound
+# mechanisms on such a stream (connect.tcl).
 #
 # Plain http goes only to this machine (127.0.0.0/8, ::1, localhost): any
 # other host, by the spec's URL or a redirect's, ends the transfer with
@@ -123,6 +130,12 @@ namespace eval ::tacky::http {
     variable MAX_REDIRECTS 10
     # Progress at most this often per transfer (ms), and always at the end.
     variable PROGRESS_MS 200
+    # The exception rule (connect.tcl): the caller's headers that are
+    # credentials, lower case, and the done error of a request carrying
+    # one, or an OAuth secret, over a certificate only an exception let
+    # through.
+    variable CREDENTIAL_HEADERS {authorization proxy-authorization cookie}
+    variable EXCEPTION_ONLY "the server's certificate is accepted only by an exception; no credential is sent over it"
 
     # The handles, by name: the command (-command), the TLS plug (-tls),
     # the events queued for the next delivery, the pending delivery (an
