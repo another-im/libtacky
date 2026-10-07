@@ -91,27 +91,22 @@ pin or a time-limited exception; secrets never reach a log.
 <!-- stats:architecture -->
 | component | language | what it is | code | tests | coverage |
 |---|---|---|---:|---:|---|
-| **core** | Tcl | `tacky/wire`: the wire, a host's calls dispatched through the schema's allow-list, replies, events | 705 | 753 | 95.7 % procs |
-|  | C | `ext/core`: `tacky::core`, the binding of tacky-core: the stream, the TLS channel, the XML fragments crossing as node dicts, and `json` over serde_json; `ext/common.h`, shared by the bindings | 2,283 | 1,681 | 98.2 % lines |
-|  | Rust | `tacky-core`: the stream core: SRV and host-meta, TCP, STARTTLS, direct TLS and WebSocket over rustls, the certificate verdicts, the bounded XML stream; sans-io TLS and the C ABI, which also carries tacky-keyring's | 8,502 | 5,235 | 97.7 % lines |
+| **core** | Tcl | `tacky/core`: `tacky::core::wire`, the wire, a host's calls dispatched through the schema's allow-list, replies, events; `tacky::core::storage`, the store, `taco_store` over the `sqlite3` package, keyed with the key the keyring wraps; `tacky::core::keyring`, the typed layer over the vault: the `.keys` file, its slots and autolock, with dicts in and out | 1,690 | 1,340 | 98.9 % procs |
+|  | C | `ext/core`: `tacky::core`, the binding of tacky-core: the stream, the TLS channel, the XML fragments crossing as node dicts, `json` over serde_json, and the keyring's native calls and the profile lock; `ext/common.h`, shared by the bindings; `tacky-crypto/sqlcipher`: the SQLCipher provider on tacky-crypto (the `sqlite3` package itself is the SQLCipher amalgamation, built and not counted) | 2,778 | 2,543 | 97.8 % lines |
+|  | Rust | `tacky-core`: the stream core: SRV and host-meta, TCP, STARTTLS, direct TLS and WebSocket over rustls, the certificate verdicts, the bounded XML stream; sans-io TLS and the C ABI, which also carries the keyring's; `tacky-keyring`: the key vault: Argon2id, XChaCha20-Poly1305 | 9,229 | 6,016 | 98.0 % lines |
 | **crypto** | C | `ext/crypto`: the `tacky::crypto` binding: the push envelope, boxes, AEAD, hashcash, digests, HMAC, PBKDF2 | 528 | 407 | 96.9 % lines |
 |  | Rust | `tacky-crypto`: SHA-1/2/3, HMAC, HKDF, PBKDF2, AES (CBC, CTR, GCM) and X25519 over the RustCrypto crates, with a C ABI | 543 | 1,375 | 91.5 % lines |
-| **https** | Tcl | `tacky/https`: `tacky::https` get, post and put, HTTP/1.1 over libtacky's TLS channel | 820 | 1,205 | 100.0 % procs |
-| **keyring** | Tcl | `tacky/keyring`: `tacky::keyring`, the typed layer over the native binding: the `.keys` file, its slots and autolock, with dicts in and out | 123 | 90 | 100.0 % procs |
-|  | C | `ext/keyring`: `tacky::keyring::native`, one stateless call into the vault, and the profile lock | 330 | 336 | 94.4 % lines |
-|  | Rust | `tacky-keyring`: the key vault: Argon2id, XChaCha20-Poly1305 | 727 | 781 | 99.8 % lines |
 | **media** | Tcl | `tacky/media`: the `tacky::media` contract calls run on, and its backends: the native adapter over `ext/media` (`webrtc` or `datachannel`, one per build), `host` and `remote` | 990 | 1,769 | 96.3 % procs |
 |  | C | `ext/media`: `tacky::media::rtc` over tacky-media's C ABI and `tacky::media::view`, the Tk viewer of a frame stream; `tacky-media`: libtackymedia, the media library's C API (`tacky_media.h`) over libdatachannel, rtc-ma (miniaudio devices, Opus, the jitter buffer, RTP) and rtc-mv (V4L2 and test cameras, VP8 over libvpx, RTP, frame streams) | 9,133 | 9,944 | -- |
 |  | C++ | `tacky-media/webrtc`: libtackymedia_webrtc, the same C API over libwebrtc, with its frame stream writer | 3,676 | 271 | -- |
+| **net** | Tcl | `tacky/net`: `tacky::net`, the protocols over the core's sockets; so far `https` (get, post and put), HTTP/1.1 over libtacky's TLS channel | 820 | 1,205 | 100.0 % procs |
 | **omemo** | C | `ext/omemo`: the `tacky::omemo` binding of the ratchet; its Tcl side, `omemo.tcl`, is the client's | 730 | 271 | 98.3 % lines |
 |  | Rust | `tacky-omemo`: the OMEMO ratchet: X3DH, the Double Ratchet, XEdDSA, the wire framing and payload cipher of OMEMO 0.3, with a C ABI | 1,394 | 2,437 | 97.2 % lines |
-| **storage** | Tcl | `tacky/storage`: the store, `tacky_store` over the `sqlite3` package | 864 | 497 | 100.0 % procs |
-|  | C | `tacky-crypto/sqlcipher`: the SQLCipher provider on tacky-crypto; the `sqlite3` package itself is the SQLCipher amalgamation, built and not counted (`ext/sqlite3` holds its tests) | 169 | 527 | -- |
-| **xmpp** | Tcl | `tacky/xmpp`: JIDs (RFC 7622), the stanza node, `xsearch` and data forms; `session`, the XMPP session over the stream core (SASL2, Bind 2, FAST, SCRAM, stream management, CSI, liveness and reconnects, the XML console); `client`, one module per area (accounts, roster, messages, MUC, OMEMO, calls, files); `component`, the XEP-0114 host with its iq router and the XEP-0030 and XEP-0050 responders; and `tests/driver`, backend driven in process | 43,792 | 74,856 | 99.8 % procs |
-| everything else | C, Tcl, Python, sh, make, CMake | embed/ (the host side: `tacky.h`, `tackyd`, the image builder, the browser notifier), examples/, tools/, the test runner and server scripts, the build files (tacky-media's among them); not in the total | 9,400 | 2,638 | -- |
-| **total** (without *everything else*) | Tcl 47,294 · C/C++ 16,849 · Rust 11,166 | | **75,309** | **102,435** | Tcl 99.6 % procs · Rust 97.3 % lines · C 97.6 % lines |
+| **xmpp** | Tcl | `tacky/xmpp`: JIDs (RFC 7622), the stanza node, `xsearch` and data forms; `session`, the XMPP session over the stream core (SASL2, Bind 2, FAST, SCRAM, stream management, CSI, liveness and reconnects, the XML console); `client`, one module per area (accounts, roster, messages, MUC, OMEMO, calls, files); `component`, the XEP-0114 host with its iq router and the XEP-0030 and XEP-0050 responders; and `tests/driver`, backend driven in process | 43,792 | 74,856 | 99.7 % procs |
+| everything else | C, Tcl, Python, sh, make, CMake | embed/ (the host side: `tacky.h`, `tackyd`, the image builder, the browser notifier), examples/, tools/, the test runner and server scripts, the build files (tacky-media's among them); not in the total | 9,374 | 2,638 | -- |
+| **total** (without *everything else*) | Tcl 47,292 · C/C++ 16,845 · Rust 11,166 | | **75,303** | **102,434** | Tcl 99.6 % procs · Rust 97.3 % lines · C 97.6 % lines |
 
-One row per component and language, the component named on its first row. *code*: lines of code, without blank lines, comments and generated files; the total counts the components alone, by language in its second column, and leaves the *everything else* row out. *tests*: the lines of test code that exercise that part (tools/stats.py's `COMPONENTS` and `TEST_RULES` say which go where; an extension's Tcl suites count as tests of its C). The total and the summary count the library alone, its Tcl, C, C++ and Rust and their tests; the *everything else* row is shown but not counted. *coverage*: Tcl the procedures of tacky/ some suite called, Rust and C the lines run, from the `make coverage-all` run on 2026-10-07 at commit `835ccc80`.
+One row per component and language, the component named on its first row. *code*: lines of code, without blank lines, comments and generated files; the total counts the components alone, by language in its second column, and leaves the *everything else* row out. *tests*: the lines of test code that exercise that part (tools/stats.py's `COMPONENTS` and `TEST_RULES` say which go where; an extension's Tcl suites count as tests of its C). The total and the summary count the library alone, its Tcl, C, C++ and Rust and their tests; the *everything else* row is shown but not counted. *coverage*: Tcl the procedures of tacky/ some suite called, Rust and C the lines run, from the `make coverage-all` run on 2026-10-07 at commit `6de84bad`.
 <!-- /stats:architecture -->
 
 The architecture in detail, the decisions behind it and the rules for
@@ -158,7 +153,7 @@ Nothing has yet been verified by hand against public servers or other
 clients, which is why no feature row is DONE.
 
 <!-- stats:summary -->
-75,309 lines of code and 102,435 lines of tests (the table under Architecture), 5,170 of them the integration suites run against a real server; 6,288 test cases defined (below). Coverage: Tcl 99.6 % procs · Rust 97.3 % lines · C 97.6 % lines (the `make coverage-all` run on 2026-10-07 at commit `835ccc80`).
+75,303 lines of code and 102,434 lines of tests (the table under Architecture), 5,170 of them the integration suites run against a real server; 6,288 test cases defined (below). Coverage: Tcl 99.6 % procs · Rust 97.3 % lines · C 97.6 % lines (the `make coverage-all` run on 2026-10-07 at commit `6de84bad`).
 <!-- /stats:summary -->
 
 The figures here and under Architecture are generated by `tools/stats.py`
