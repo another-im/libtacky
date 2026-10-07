@@ -97,7 +97,7 @@ pub mod keyring;
 /// The stream ABI of tacky_stream.h (`tacky_stream_*`), declared there.
 ///
 /// cbindgen:ignore
-#[cfg(feature = "net")]
+#[cfg(any(feature = "net", all(feature = "browser", target_os = "emscripten")))]
 pub mod stream;
 pub mod tls;
 /// The fragment API of tacky_stream.h (`tacky_xml_*`), declared there.

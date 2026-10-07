@@ -17,15 +17,38 @@
 //!
 //! | module | holds |
 //! |---|---|
-//! | [`crate::stream::conn`] | [`crate::stream::Stream`]: the handle, the I/O thread, the candidate walk, the preamble, the wake gate, the reader on the host's side |
+//! | [`crate::stream::common`] | what both implementations share: [`Endpoint`](crate::stream::Endpoint), [`TlsPolicy`](crate::stream::TlsPolicy), [`ClosedCode`](crate::stream::ClosedCode), [`Header`](crate::stream::Header), [`Stats`](crate::stream::Stats), [`StreamError`](crate::stream::StreamError), the header's text |
+//! | `conn` (every build but the browser's) | [`Stream`](crate::stream::Stream) over an I/O thread: the handle, the thread, the candidate walk, the preamble, the wake gate, the reader on the host's side |
+//! | `browser` (`wasm32-unknown-emscripten`) | [`Stream`](crate::stream::Stream) over the page's WebSocket and timers, on the host's one thread: the mailbox, the same wake gate, the same reader |
+//!
+//! The two are one interface: `ffi::stream` is written once over it, and
+//! this module's one switch picks the implementation by the target, so the
+//! browser's archive carries neither the thread nor rustls, tungstenite or
+//! hickory. What only the native build has -- a certificate and its report,
+//! the roots, pins and exceptions, the channel bindings -- is the native
+//! [`Config`](crate::stream::Config)'s, [`Link`](crate::stream::Link)'s and [`Event`](crate::stream::Event)'s alone.
 //!
 //! For milestone M1 the transport, the certificate trust, SRV, host-meta,
 //! the wakeup and the XML reader are tacky-xmpp's modules, used in place;
 //! they move here when that crate goes (M4).
 
+pub mod common;
+#[cfg(not(target_os = "emscripten"))]
 pub mod conn;
+/// The browser's [`Stream`]; on the host only for its tests, over a
+/// stand-in for the page (browser/fake.rs). Its Emscripten structs are
+/// private bindings, not the library's ABI.
+///
+/// cbindgen:ignore
+#[cfg(any(target_os = "emscripten", test))]
+pub mod browser;
 
-pub use conn::{
-    Bindings, CLOSE_GRACE, ClosedCode, Config, Endpoint, Event, Header, INPUT_CAP, LogLevel, StreamError, Link,
-    Stats, Stream, TlsPolicy, TraceDir, now_ms,
-};
+#[cfg(target_os = "emscripten")]
+use browser as imp;
+#[cfg(not(target_os = "emscripten"))]
+use conn as imp;
+
+pub use common::{CLOSE_GRACE, ClosedCode, Endpoint, Header, LogLevel, Stats, StreamError, TlsPolicy, TraceDir, now_ms};
+#[cfg(not(target_os = "emscripten"))]
+pub use conn::{Bindings, INPUT_CAP};
+pub use imp::{Config, Event, Link, Stream};

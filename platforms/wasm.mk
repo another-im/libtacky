@@ -14,8 +14,9 @@
 #   WASM_OUT/lib/libtcl9.0.a        Tcl 9 for wasm32-unknown-emscripten, static,
 #                                   no loading (tcl.mk's pinned tarball)
 #   WASM_OUT/lib/libtacky-wasm.a    our C, as static packages without stubs:
-#                                   tackykeyring, tackycore (with tackyxml;
-#                                   no tackytls, the core here has no TLS),
+#                                   tackykeyring, tackycore (with tackyxml
+#                                   and tacky::stream; no tackytls, the
+#                                   core here has no TLS of its own),
 #                                   tackyomemo, tclcrypto (ext/tackycrypto),
 #                                   the sqlite3 package
 #                                   (SQLCipher's amalgamation and tclsqlite.c
@@ -26,8 +27,10 @@
 #                                   tacky-crypto), -C panic=abort, WASM_PROFILE
 #   WASM_OUT/lib/libtacky_crypto.a  tacky-crypto, what tclcrypto calls,
 #                                   -C panic=abort, WASM_PROFILE
-#   WASM_OUT/lib/libtacky_core.a    tacky-core with the session's browser
-#                                   driver and the keyring, -C panic=abort,
+#   WASM_OUT/lib/libtacky_core.a    tacky-core with the stream core over
+#                                   the page's WebSocket (src/stream/browser),
+#                                   the session's browser driver until it
+#                                   goes, and the keyring, -C panic=abort,
 #                                   WASM_PROFILE (release unless told debug)
 #   WASM_OUT/include/               tcl.h and the headers it includes,
 #                                   tclemnotify.h
@@ -308,9 +311,9 @@ $(OBJ)/tackykeyring.o: $(EXT)/tackykeyring/tackykeyring.c $(EXT)/tackykeyring/ta
 
 # ext/tackycore without tackytls.c: the browser's core is built without
 # `net` and has no tacky_tls_*, so TACKY_WITHOUT_TLS keeps Tackycore_Init
-# from providing the package -- and, until the stream design's milestone 3
-# gives the browser its stream core, from making the tacky::stream commands
-# (view.c is here for tackyxml).
+# from providing that package and nothing else. The tacky::stream commands
+# are here: the core's stream is the page's WebSocket (tacky-core's
+# src/stream/browser), and view.c serves them and tackyxml.
 $(OBJ)/tackycore.o $(OBJ)/tackyxml.o $(OBJ)/view.o: $(OBJ)/%.o: $(EXT)/tackycore/%.c $(EXT)/tackycore/tackycore.h \
         $(EXT)/tackycore/view.h $(FFI)/include/tacky_stream.h \
         $(EXT_COMMON)/atcl_json.h $(EXT_COMMON)/another_tcl.h $(FFI)/include/tacky_core.h \
@@ -326,7 +329,9 @@ $(OBJ)/tclemnotify.o: $(NOTIFY)/tclemnotify.c $(NOTIFY)/tclemnotify.h $(TCL_LIB)
 # rather than `cargo build`: the crate also declares a cdylib, and a cdylib
 # for wasm has to be a position-independent side module; everything here
 # links into one binary. `--no-default-features --features browser` is the
-# session driver the page's WebSocket and timer callbacks wake. `-C
+# stream core (and, until it goes, the session driver) over the page's
+# WebSocket, XMLHttpRequest and timers, whose callbacks wake the host:
+# no rustls, tungstenite, hickory or I/O thread. `-C
 # panic=abort` is not a size tweak: Rust's emscripten target unwinds with
 # the wasm exception proposal, which leaves __cpp_exception undefined against
 # the runtime emcc links, and a browser backend has no thread boundary for a

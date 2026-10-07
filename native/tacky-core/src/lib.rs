@@ -34,8 +34,9 @@ pub mod backend;
 pub mod ffi;
 pub mod host;
 /// The stream core: one connection per handle, bytes to elements and back
-/// (the C ABI is `ffi::stream`, declared by include/tacky_stream.h).
-#[cfg(feature = "net")]
+/// (the C ABI is `ffi::stream`, declared by include/tacky_stream.h): over
+/// an I/O thread with `net`, over the page's WebSocket in the browser.
+#[cfg(any(feature = "net", all(feature = "browser", target_os = "emscripten")))]
 pub mod stream;
 pub mod tree;
 /// The element view of tacky_stream.h, hand-written there, so the generated

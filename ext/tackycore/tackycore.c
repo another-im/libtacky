@@ -32,7 +32,9 @@
  * the core's view in the delivery pass, before the next poll drops it.
  * Errors raise {ATCL tackycore <code> <NAME>} with the header's codes and
  * names: ARG, STATE, CLOSED, LENGTH, UNAVAILABLE, PANIC, OTHER, and
- * BAD_HANDLE. A build without TLS (the browser's) has no tacky::stream yet.
+ * BAD_HANDLE. Every build has them, the browser's too: its core is the
+ * stream core over the page's WebSocket (TACKY_WITHOUT_TLS leaves out only
+ * the tackytls package, tackytls.c).
  *
  * The frame commands below stay until the Tcl session replaces the Rust one
  * (the stream design's milestone 4), and with them this file's use of
@@ -272,11 +274,8 @@ handle_free(void *p)
     Tcl_DeleteEventSource(SourceSetup, SourceCheck, (void *) h->id);
     /* The stream's destroy cuts without joining, and its wake never runs
      * once it has returned. */
-#ifndef TACKY_WITHOUT_TLS
     if (h->s) tacky_stream_destroy(h->s);
-    else
-#endif
-    tacky_core_destroy(h->c);
+    else tacky_core_destroy(h->c);
     if (h->command) Tcl_DecrRefCount(h->command);
     Tcl_DecrRefCount(h->name);
     Tcl_Free((char *) h);
@@ -317,7 +316,6 @@ frame_out(uint8_t *p, size_t len)
     return o;
 }
 
-#ifndef TACKY_WITHOUT_TLS
 /* One tacky::stream event as {*}PREFIX H KIND DATA's KIND and DATA, built
  * from the view before the next poll drops it; NULL for a kind this file
  * does not know (skipped). */
@@ -368,7 +366,6 @@ stream_event(const tacky_stream_event_t *ev, const char **kind)
         return NULL;
     }
 }
-#endif
 
 /* The next delivery of handle h's core or stream as the arguments to append
  * to the prefix: KIND DATA for a stream, FRAME for a core. 0 when nothing
@@ -377,10 +374,6 @@ static int
 next_delivery(TackyCore *c, tacky_stream_t *s, Tcl_Obj **a1, Tcl_Obj **a2)
 {
     *a1 = *a2 = NULL;
-#ifdef TACKY_WITHOUT_TLS
-    (void) s;
-    {
-#else
     if (s) {
         for (;;) {
             tacky_stream_event_t ev;
@@ -395,7 +388,6 @@ next_delivery(TackyCore *c, tacky_stream_t *s, Tcl_Obj **a1, Tcl_Obj **a2)
             return 1;
         }
     } else {
-#endif
         uint8_t *out = NULL;
         size_t outLen = 0;
         if (tacky_core_poll(c, &out, &outLen) != TACKY_CORE_OK || out == NULL) return 0;
@@ -999,9 +991,6 @@ DecodeCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     return TCL_OK;
 }
 
-/* The browser's core has no stream yet (its transport is the stream
- * design's milestone 3): a build without TLS has no tacky::stream. */
-#ifndef TACKY_WITHOUT_TLS
 /* ------------------------------------------------------------------------- */
 /* tacky::stream: one connection of the stream core per handle               */
 
@@ -1350,8 +1339,6 @@ StreamNowCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     return TCL_OK;
 }
 
-#endif /* !TACKY_WITHOUT_TLS */
-
 #ifdef _WIN32
 #define TC_EXPORT __declspec(dllexport)
 #else
@@ -1376,7 +1363,6 @@ Tackycore_Init(Tcl_Interp *interp)
             " namespace ensemble create }", -1, TCL_EVAL_GLOBAL) != TCL_OK) {
         return TCL_ERROR;
     }
-#ifndef TACKY_WITHOUT_TLS
     Tcl_CreateObjCommand2(interp, "::tacky::stream::new",     StreamNewCmd,     NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::stream::connect", StreamConnectCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::stream::open",    StreamOpenCmd,    NULL, NULL);
@@ -1393,7 +1379,6 @@ Tackycore_Init(Tcl_Interp *interp)
             " namespace ensemble create }", -1, TCL_EVAL_GLOBAL) != TCL_OK) {
         return TCL_ERROR;
     }
-#endif
     if (tackyxml_init(interp) != TCL_OK) return TCL_ERROR;
 #ifndef TACKY_WITHOUT_TLS
     if (tackytls_init(interp) != TCL_OK) return TCL_ERROR;

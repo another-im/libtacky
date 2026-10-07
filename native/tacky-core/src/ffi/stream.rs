@@ -29,9 +29,14 @@ use crate::ffi::err::{
 };
 use crate::stream::{Config, Endpoint, Event, Header, Link, Stream, StreamError, TlsPolicy};
 use crate::view::{
-    CertReportView, NS_CLIENT, NsMap, View, element_from_view, header_from_view, tacky_cert_report_t,
-    tacky_str_t, tacky_trust_override_t, tacky_xml_node_t, trust_overrides, wipe,
+    NS_CLIENT, NsMap, View, element_from_view, header_from_view, tacky_cert_report_t, tacky_str_t,
+    tacky_trust_override_t, tacky_xml_node_t, wipe,
 };
+// The certificate, its report and the host's roots, pins and exceptions are
+// the native build's: the browser verifies the certificate itself and tells
+// the page nothing about it (crate::stream's browser module).
+#[cfg(not(target_os = "emscripten"))]
+use crate::view::{CertReportView, trust_overrides};
 
 /// `tacky_stream_config_t`.
 #[repr(C)]
@@ -144,6 +149,7 @@ const EV_OPEN: c_int = 1;
 const EV_HEADER: c_int = 2;
 const EV_ELEMENT: c_int = 3;
 const EV_FOOTER: c_int = 4;
+#[cfg(not(target_os = "emscripten"))]
 const EV_CERT: c_int = 5;
 const EV_LOG: c_int = 6;
 const EV_TRACE: c_int = 7;
@@ -156,6 +162,7 @@ enum Last {
     None,
     View(View),
     Text(Vec<u8>),
+    #[cfg(not(target_os = "emscripten"))]
     Cert(CertReportView),
 }
 
@@ -170,6 +177,7 @@ impl Drop for Last {
 /// The link and the strings it points at, kept until destroy.
 struct LinkView {
     _text: Vec<String>,
+    #[cfg(not(target_os = "emscripten"))]
     _cert: Option<CertReportView>,
     link: Box<tacky_stream_link_t>,
 }
@@ -177,7 +185,12 @@ struct LinkView {
 impl LinkView {
     fn new(l: &Link) -> LinkView {
         let text = vec![l.host.clone(), l.tls_version.clone(), l.cipher.clone()];
+        #[cfg(not(target_os = "emscripten"))]
         let cert = l.certificate.as_ref().map(CertReportView::new);
+        #[cfg(not(target_os = "emscripten"))]
+        let certificate = cert.as_ref().map_or(tacky_cert_report_t::EMPTY, CertReportView::get);
+        #[cfg(target_os = "emscripten")]
+        let certificate = tacky_cert_report_t::EMPTY;
         let link = Box::new(tacky_stream_link_t {
             transport: tacky_str_t::of(l.transport),
             host: tacky_str_t::of(&text[0]),
@@ -190,9 +203,14 @@ impl LinkView {
             exception: l.exception.into(),
             pinned: l.pinned.into(),
             opened: l.opened.into(),
-            certificate: cert.as_ref().map_or(tacky_cert_report_t::EMPTY, CertReportView::get),
+            certificate,
         });
-        LinkView { _text: text, _cert: cert, link }
+        LinkView {
+            _text: text,
+            #[cfg(not(target_os = "emscripten"))]
+            _cert: cert,
+            link,
+        }
     }
 }
 
@@ -306,10 +324,18 @@ unsafe fn config_of(c: &tacky_stream_config_t) -> Result<Config, String> {
     };
     let mut cfg = Config::new(domain, endpoint, tls);
     let pem = unsafe { c.ca_pem.as_str("ca_pem") }?;
-    if !pem.is_empty() {
-        cfg.trust = tacky_xmpp::transport::TlsTrust::from_pem(pem).map_err(|e| format!("connect: ca_pem: {e}"))?;
+    #[cfg(not(target_os = "emscripten"))]
+    {
+        if !pem.is_empty() {
+            cfg.trust =
+                tacky_xmpp::transport::TlsTrust::from_pem(pem).map_err(|e| format!("connect: ca_pem: {e}"))?;
+        }
+        cfg.trust.overrides = unsafe { trust_overrides(c.overrides, c.n_overrides) }?;
     }
-    cfg.trust.overrides = unsafe { trust_overrides(c.overrides, c.n_overrides) }?;
+    // The browser's trust is the browser's: anchors and overrides are
+    // read (a bad string is still E_ARG) and have nothing to apply to.
+    #[cfg(target_os = "emscripten")]
+    let _ = (pem, c.overrides, c.n_overrides);
     cfg.discover_websocket = c.discover_websocket != 0;
     if c.step_timeout_ms != 0 {
         cfg.step_timeout = Duration::from_millis(c.step_timeout_ms.into());
@@ -402,6 +428,7 @@ pub unsafe extern "C" fn tacky_stream_poll(s: *mut tacky_stream, ev: *mut tacky_
                     }
                 }
             }
+            #[cfg(not(target_os = "emscripten"))]
             Event::Cert(r) => {
                 let cv = CertReportView::new(&r);
                 ev.kind = EV_CERT;
