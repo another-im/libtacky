@@ -1,16 +1,121 @@
-# webrtc — the libwebrtc media backend
+# webrtc — another_rtc.h over libwebrtc
 
-`libtacky_webrtc.so`: tacky's `webrtc` media backend, libwebrtc as a Tcl 9 stubs
-extension. It exports only `Tackymediawebrtc_Init`; libwebrtc and its bundled libc++
-stay private, so it loads next to libstdc++ (Qt). This directory was the
-repository rtc-webrtc until 2026-09-23, when it was folded into the media repository then named another-rtc (tacky-media since 2026-09-29; not today's another-rtc, the in-process stack).
+`libanother_rtc_webrtc.so`: the second implementation of `include/another_rtc.h`,
+over the prebuilt libwebrtc, beside the libdatachannel one in `src/`. A host
+links either and calls the same functions. It exports the `another_rtc_*`
+functions of the header and the test hooks of `src/test_hooks.h`, nothing
+else; libwebrtc and its bundled libc++ stay private, so it loads next to
+libstdc++ (Qt). It has no soname: a host loads it by path.
+
+This directory was libtacky's `webrtc` media backend (`libtacky_webrtc.so`,
+a Tcl 9 stubs extension whose `Op` command took each verb of
+`lib/tackymedia/media.tcl`), imported here with its history. The verbs are the
+header's functions now (`CreatePeer` is `another_rtc_create_peer`, ...), and
+its events the header's `another_rtc_event`; the libwebrtc side -- threads,
+observers, the data-channel glare rule and receive budget, the camera's
+fan-out, the microphone gain policy, the frame stream writer -- is what it
+was. There is no Tcl anywhere.
+
+## What differs from libanother_rtc
+
+Both keep the header; where the header leaves room, this one does:
+
+- Capabilities: `sharedCapture`, `preview` and `iceRestart` (one camera for
+  the process, held while any sender or preview uses it; libwebrtc answers a
+  second offer with new ICE credentials); no `autoAnswer` (the callee calls
+  `another_rtc_set_local_description` for its answer) and no `sdpSanitize`
+  (`ANOTHER_RTC_FLAG_SANITIZE_SDP` is accepted and changes nothing), and no
+  `dataBackpressure` (below). `another_rtc_status.name` is `webrtc`.
+- Codecs: audio `opus`, video `vp8 vp9 av1` (H.264 is off in the prebuilt);
+  payload types are libwebrtc's defaults, 111 opus 48000/2, 96 VP8, 98 VP9,
+  35 AV1. The SDP is libwebrtc's own: every codec it has, with header
+  extensions and transport-cc.
+- The audio device module is the process's, and plays every remote audio
+  track by itself: `another_rtc_attach_audio` checks the track and sets the
+  devices and levels, `another_rtc_set_audio_device` moves every pc's audio.
+  Mute is the track disabled; the OS microphone level is written only for a
+  new positive level (`src/mic_gain.h`). An id the module does not know, or
+  that will not open, is `deviceFallback`, as at attach. `deviceLost` never
+  comes: the module says nothing when a device goes. When no platform module
+  opens at all (no sound server), libwebrtc's dummy stands in so calls still
+  connect; it moves no audio, so every `another_rtc_attach_audio` says
+  `error op attachAudio kind capture` and `kind playback fatal 0`, and the
+  stats' audio sides are 0.
+- `another_rtc_peer_config.bind_address` is ignored: libwebrtc gathers on
+  every interface it uses (loopback not among them).
+- The peer's tracks are named by libwebrtc's track id (the peer's msid).
+- `another_rtc_set_local_description` makes libwebrtc's implicit
+  description (offer or answer by the signaling state); the `sdp` argument
+  is not applied. A data pc's first `another_rtc_open_data_channel` makes the
+  offer by itself, as libdatachannel does, and a later
+  `another_rtc_set_local_description` other than `answer` is then a no-op.
+- Incoming data messages: no `dataBackpressure`
+  (`ANOTHER_RTC_CAP_DATA_BACKPRESSURE`, ABI 1.2). libwebrtc hands each
+  message to the channel's observer as it arrives and has no way to pause
+  it, so messages cannot wait in the engine with the peer held back by flow
+  control, as they do in libdatachannel. They wait in the backend's queue,
+  counted against the channel's receive budget (16 MiB,
+  `src/recv_budget.h`); past it the channel is closed with
+  `error op dataChannel fatal 1`, after an unbroken prefix of the stream. A
+  host that stops polling for long loses the transfer, never a piece of it:
+  it must poll at the pace of the wire.
+- `another_rtc_pc_stats` counts RTP (libwebrtc's stats, at most 5 s for its
+  answer) and reports the selected candidate pair in attribute form.
+- A preview that finds no camera says `error op openPreview fatal 1` under
+  its name, which stays taken until `another_rtc_close_preview`.
+
+## Threads
+
+libwebrtc's network, worker and signaling threads, its device module and
+factory, and the shared camera are one engine for the process: the first
+`another_rtc_open` starts it, the last `another_rtc_close` stops it, and every
+backend open in between uses it. Each backend has its own event queue, pcs
+and frame directory.
+
+The queue is `src/common.c`'s, the libdatachannel implementation's own:
+libwebrtc's threads only copy what they have into an item and push it;
+`another_rtc_poll` on the caller's thread, or the backend's thread with
+`ANOTHER_RTC_FLAG_EVENT_THREAD`, delivers it. An item is addressed by its
+pc's tag through a registry, and a tag leaves the registry before its pc is
+torn down, so a libwebrtc callback that comes after the pc (or its backend)
+closed finds nothing and is dropped.
+
+Every call that touches a pc or the engine holds one lock (`g_ops`), where
+every verb used to run on the one Tcl thread: the engine and the camera are
+the process's. It is never held while the event callback runs and never
+taken on a libwebrtc thread, so a call may wait on one of them (the
+device module's calls on the worker, `SetRemoteDescription`'s offer, which
+waits up to 5 s for the description to apply before sending on the offered
+lines, `GetStats`). The enumerations run without it: PulseAudio's round
+trips and the V4L2 scan took seconds on some systems.
+
+The audio log is the one periodic job: every 10 s, on the signaling thread,
+one line per pc on incoming audio and one on the device's playout delay, to
+the host's `on_log` (prefix `webrtc: `), which takes libwebrtc's log and the
+frame stream writer's, never stderr.
+
+## Test hooks
+
+`src/test_hooks.h`, exported as `another_rtc_test_*`, are the Tcl tests' `Op`
+hooks in C: `another_rtc_test_drive` queues any event as if libwebrtc had made
+it (test-drive), `another_rtc_test_recv_cap` lowers the receive budget of new
+channels (test-recv-cap), `another_rtc_test_camera` reports the shared camera
+(test-camera) and `another_rtc_test_streams` a pc's frame counts
+(test-streams). test-stats is `another_rtc_pc_stats`'s RTP counters.
+
+`ANOTHER_RTC_WEBRTC_DUMMY_AUDIO=1` puts a null audio module in place of the
+platform's (`src/null_adm.cc`; a container has no sound server): one device
+each way, "null", which takes silence in and plays out on a 10 ms clock, as
+rtc-ma's null backend does, so audio really flows over libwebrtc and the
+stats say it runs (libwebrtc's own dummy moves nothing, and the prebuilt
+carries no TestAudioDeviceModule). And `ANOTHER_RTC_WEBRTC_FAKE_CAMERA=1`, or the camera id
+`test`, opens a synthetic 640x480 camera.
 
 ## third_party/
 
-Not in git. The workspace's `webrtc.mk` fetches and checksums each piece
-(`make -f webrtc.mk fetch-linux|fetch-android|fetch-windows|fetch-macos`,
-`xwin`) and symlinks it in here under the names below (`stage-*`); building
-this directory standalone means unpacking them by hand instead.
+Not in git. The repository's `webrtc.mk` fetches and checksums each piece
+and symlinks it in here under the names below (`make webrtc-stage`);
+building this directory standalone means unpacking them by hand instead.
 
 The four webrtc archives are assets of one release,
 <https://github.com/shiguredo-webrtc-build/webrtc-build/releases/tag/m154.8037.1.1>.
@@ -33,7 +138,7 @@ MSVC CRT and Windows SDK into place. The libc++ sources are
   `7ed43bad348830f8d70e8d2be414274aa5bd07c0838cb8086162990c8c8671c9`
 - `webrtc-macos/`: the same release's `webrtc.macos_arm64.tar.gz`, sha256
   `ece889e21009d7c545d61bfcd5f86a73b632744c5c398501a9a18421c1bd94b3`
-  (its `Frameworks/WebRTC.xcframework` is not unpacked: the wrapper links
+  (its `Frameworks/WebRTC.xcframework` is not unpacked: the library links
   `lib/libwebrtc.a`, as on every other platform)
 - `xwin/`: the MSVC CRT and Windows SDK, from xwin 0.10.0:
   `xwin --accept-license --arch x86_64 splat --output third_party/xwin`
@@ -47,66 +152,54 @@ MSVC CRT and Windows SDK into place. The libc++ sources are
 
 ## Build
 
-    cmake -S . -B build -DTCL_PREFIX=<tcl 9 prefix>
+    cmake -S . -B build -G Ninja
     cmake --build build
 
-libtacky's `make webrtc` (platforms/webrtc.mk) does the same with tcl.mk's
-Tcl, into `dist/libtacky_webrtc.so`. The video frame stream writer is this
-directory's own (`framestream/`): nothing of another-rtc is needed.
-Build releases in the workspace's `common` image
-(`docker/run.sh common make -f webrtc.mk linux-so`): a host
-build takes the host's glibc floor.
+in the repository's image (`docker/run.sh linux ...`; `make webrtc` does this
+into `_build/webrtc`): a host build takes the host's glibc floor. Chromium's
+clang compiles it all, against the libc++ the archive was built with; it
+compiles `../src/common.c` in, with `../include` and `../src` on the include
+path. The video frame stream writer is this directory's own (`framestream/`,
+rtc-mv's wire format): nothing of rtc-mv is linked.
 
-`-DWEBRTC_ANDROID_NDK=<ndk>` builds for Android arm64-v8a, with `TCL_PREFIX`
-from tacky's Android build (`docker/run.sh android make -f
-webrtc.mk android`, which also stages `webrtc-android.jar`). The app must
-ship `webrtc-android/jar/webrtc.jar`, load the library with
-`System.loadLibrary`, and call `org.webrtc.ContextUtils.initialize` before tacky
-opens the backend: audio and the camera go through libwebrtc's Java classes.
+`-DWEBRTC_ANDROID_NDK=<ndk>` builds for Android arm64-v8a against
+`third_party/webrtc-android`. The app must ship
+`webrtc-android/jar/webrtc.jar`, load the library with `System.loadLibrary`,
+and call `org.webrtc.ContextUtils.initialize` before `another_rtc_open`: audio
+and the camera go through libwebrtc's Java classes. `JNI_OnLoad` and the
+archive's `Java_*` natives are exported beside `another_rtc_*`.
 
-`-DWEBRTC_MACOS=ON` builds `libtacky_webrtc.dylib` for macOS arm64 against
-`third_party/webrtc-macos` (`make -f webrtc.mk macos-dylib`, into
-`dist/libtacky_webrtc.dylib`). It runs on a Mac and nowhere else: `src/
-macos_camera.mm` is Objective-C++ against AVFoundation, which is the camera on
-this platform because libwebrtc's own `modules/video_capture` has no macOS
-implementation at all. The link takes `ld` from `xcrun` by absolute path --
-an older ld64 earlier on PATH does not synthesise the `_objc_msgSend$` stubs
-this clang emits -- and the app that loads the library must be a bundle whose
-Info.plist carries `NSCameraUsageDescription`, or macOS refuses the camera
-without ever asking the person.
+`-DWEBRTC_MACOS=ON` builds `libanother_rtc_webrtc.dylib` for macOS arm64
+against `third_party/webrtc-macos`. It runs on a Mac and nowhere else:
+`src/macos_camera.mm` is Objective-C++ against AVFoundation, which is the
+camera on this platform because libwebrtc's own `modules/video_capture` has
+no macOS implementation at all. The link takes `ld` from `xcrun` by absolute
+path -- an older ld64 earlier on PATH does not synthesise the
+`_objc_msgSend$` stubs this clang emits -- and the app that loads the
+library must be a bundle whose Info.plist carries `NSCameraUsageDescription`,
+or macOS refuses the camera without ever asking the person. `src/common.c`
+asks for `pthread_condattr_setclock`, which macOS does not have: that wants
+a fix there before this branch builds.
 
-`-DWEBRTC_WINDOWS_SDK=third_party/xwin -DTCL_SRC=<tcl source>` builds
-`libtacky_webrtc.dll` with clang-cl, compiling in Tcl's stubs library (`make
--f webrtc.mk win-dll`, into `dist/libtacky_webrtc-win.dll`). It imports only
-system DLLs and talks to Tcl only through the stubs, so tacky's MinGW build
-loads it.
+`-DWEBRTC_WINDOWS_SDK=third_party/xwin` builds `libanother_rtc_webrtc.dll`
+with clang-cl against the static MSVC runtime; it imports only system DLLs.
+It is pending: `src/common.c` is pthreads, which that runtime does not have,
+so the branch needs a pthreads for it (winpthreads built against the MSVC
+runtime, or a shim over SRWLOCK and CONDITION_VARIABLE) first.
 
 ## Tests
 
     ctest --test-dir build --output-on-failure
-    TACKY_WEBRTC_FAKE_CAMERA=1 TACKY_WEBRTC_DUMMY_AUDIO=1 tclsh tests/loopback.tcl build/libtacky_webrtc.so
-    TACKY_WEBRTC_FAKE_CAMERA=1 TACKY_WEBRTC_DUMMY_AUDIO=1 tclsh tests/peer_handles.tcl build/libtacky_webrtc.so
-    TACKY_WEBRTC_DUMMY_AUDIO=1 tclsh tests/datachannel_glare.tcl build/libtacky_webrtc.so
-    TACKY_WEBRTC_DUMMY_AUDIO=1 tclsh tests/ice_servers.tcl build/libtacky_webrtc.so
-    tclsh tests/repeat_calls.tcl build/libtacky_webrtc.so
 
-`repeat_calls.tcl` runs three calls on one open backend with the real audio
-device (it skips without a PulseAudio server, so it is not in
-`make test-media-webrtc`, whose image has none): each must connect without
-the device stalling.
-
-The ctest is `tests/fanout_test.cc`, a plain C++ program (no libwebrtc) that
-holds `src/fanout.h` -- the camera's fan-out to its sinks, what libwebrtc's
-VideoBroadcaster does -- to the contract libwebrtc relies on: `RemoveSink`
-returns only once no delivery to that sink is in progress, since
+runs the three C++ programs of `tests/`, which need no libwebrtc: each holds
+a header of `src/` to its contract. `fanout_test.cc`: the camera's fan-out to
+its sinks (`src/fanout.h`, what libwebrtc's VideoBroadcaster does) returns
+from `RemoveSink` only once no delivery to that sink is in progress, since
 `PeerConnection::Close` destroys the encoder straight after detaching it.
-`peer_handles.tcl` has a second `createPeer` under a live handle refused and
-`attachVideoSender` twice on one peer still publishing into the new preview
-stream. `make test-media-webrtc` in libtacky runs all five.
+`mic_gain_test.cc`: mute and hold never write the OS microphone level
+(`src/mic_gain.h`). `recv_budget_test.cc`: the receive budget counts what
+waits for the host, trips once and refuses after (`src/recv_budget.h`).
 
-`TACKY_LIB` points at tacky's `lib/`; set it to `another-tacky/lib` (the
-scripts' built-in default still names a `tacky_t` checkout beside the
-workspace, which this tree does not have).
-`TACKY_WEBRTC_FAKE_CAMERA` and `TACKY_WEBRTC_DUMMY_AUDIO` keep a run off the real
-camera and microphone. tacky's `-webrtc-debug-level` sends libwebrtc's log to
-jlog.
+The library itself is held to the header by the repository's C tests
+(`tests/`, built against it by path: `make test-webrtc`), the same programs
+that test libanother_rtc, with the hooks above for what only this one has.

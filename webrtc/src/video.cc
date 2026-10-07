@@ -76,9 +76,9 @@ class Fanout : public VideoSourceInterface<VideoFrame> {
 
 class Stream {
  public:
-    bool Create(const char* what) {
+    bool Create(const char* what, const std::string& dir) {
         what_ = what;
-        stream_ = tfs_stream_create(B()->frame_dir.c_str());
+        stream_ = tfs_stream_create(dir.c_str());
         if (stream_ == nullptr) {
             RTC_LOG(LS_ERROR) << "tacky: " << what_ << " frame stream could not be created";
             return false;
@@ -109,14 +109,8 @@ class Stream {
 
     uint64_t published() const { return published_.load(); }
 
-    // Same keys as the rtc backend's StreamDescriptor.
-    Tcl_Obj* Descriptor() const {
-        Tcl_Obj* d = Tcl_NewDictObj();
-        Tcl_DictObjPut(nullptr, d, Tcl_NewStringObj("kind", -1), Tcl_NewStringObj("stream", -1));
-        Tcl_DictObjPut(nullptr, d, Tcl_NewStringObj("name", -1),
-                       Tcl_NewStringObj(tfs_stream_name(stream_), -1));
-        return d;
-    }
+    // What a reader connects to: videoChannel's {kind stream, name}.
+    const char* name() const { return tfs_stream_name(stream_); }
 
  private:
     TfsStream* stream_ = nullptr;
@@ -182,7 +176,7 @@ class CameraSource : public VideoTrackSource, public VideoSinkInterface<VideoFra
     bool Open(const std::string& device_id) {
         Close();
         // Synthetic camera for tests.
-        if (device_id == "test" || getenv("TACKY_WEBRTC_FAKE_CAMERA") != nullptr) {
+        if (device_id == "test" || getenv("ANOTHER_RTC_WEBRTC_FAKE_CAMERA") != nullptr) {
             RTC_LOG(LS_INFO) << "tacky: camera opened (synthetic)";
             device_id_ = "test";
             SetState(kLive);
@@ -300,35 +294,12 @@ class StreamSink : public VideoSinkInterface<VideoFrame> {
     Stream* stream_;
 };
 
-// videoChannel carries a dict, which Emit cannot; Tcl thread only.
-void EmitChannel(const std::string& handle, const std::string& track,
-                 const char* direction, Tcl_Obj* descriptor, const char* mid = "video") {
-    Tcl_Interp* ip = B()->interp;
-    if (ip == nullptr) return;
-    Tcl_Obj* cmd = Tcl_NewListObj(0, nullptr);
-    auto add = [&](Tcl_Obj* o) { Tcl_ListObjAppendElement(ip, cmd, o); };
-    add(Tcl_NewStringObj("::tacky::media::emit", -1));
-    add(Tcl_NewStringObj(handle.c_str(), -1));
-    add(Tcl_NewStringObj("videoChannel", -1));
-    add(Tcl_NewStringObj("track", -1));
-    add(Tcl_NewStringObj(track.c_str(), -1));
-    add(Tcl_NewStringObj("direction", -1));
-    add(Tcl_NewStringObj(direction, -1));
-    add(Tcl_NewStringObj("mid", -1));
-    add(Tcl_NewStringObj(mid, -1));
-    add(Tcl_NewStringObj("channel", -1));
-    add(descriptor);
-    Tcl_IncrRefCount(cmd);
-    if (Tcl_GlobalEvalObj(ip, cmd) != TCL_OK) Tcl_BackgroundException(ip, TCL_ERROR);
-    Tcl_DecrRefCount(cmd);
-}
-
 // The camera: one for the process, as a device opens once. Every pc's video
 // track is made on it; it captures while any sender or preview holds it, and
-// its one preview stream is everyone's self-view. Tcl thread only.
+// its one preview stream is everyone's self-view. Under g_ops.
 struct SharedCamera {
     scoped_refptr<CameraSource> source;  // made on first use; tracks hold it
-    std::set<std::string> users;         // pc handles and preview names
+    std::set<uint64_t> users;            // the tags of pcs and previews
     std::unique_ptr<Stream> preview;
     bool open = false;
     int opens = 0;                       // for tests
@@ -344,16 +315,17 @@ scoped_refptr<CameraSource> CameraSourceShared() {
     return Cam().source;
 }
 
-// Holds the camera for $user, opening it if nobody does yet. An id that will
-// not open falls back to the default and tells $user so.
-bool AcquireCamera(const std::string& user, const std::string& device, std::string* why) {
+// Holds the camera for `user`, opening it if nobody does yet, its preview
+// stream in `dir`. An id that will not open falls back to the default and
+// tells `user` so.
+bool AcquireCamera(uint64_t user, const std::string& device, const std::string& dir,
+                   std::string* why) {
     SharedCamera& c = Cam();
     scoped_refptr<CameraSource> src = CameraSourceShared();
     if (!c.open) {
         if (!src->Open(device)) {
             if (!device.empty()) {
-                Emit(user, "deviceFallback",
-                     {{"kind", "camera"}, {"id", device}, {"reason", "camera did not open"}});
+                EmitFallback(user, ANOTHER_RTC_DEVICE_CAMERA, device, "camera did not open");
             }
             if (device.empty() || !src->Open("")) {
                 *why = "no camera could be opened";
@@ -368,14 +340,14 @@ bool AcquireCamera(const std::string& user, const std::string& device, std::stri
         // into freed memory.
         src->EnablePreview(nullptr);
         c.preview = std::make_unique<Stream>();
-        if (!c.preview->Create("preview")) c.preview.reset();
+        if (!c.preview->Create("preview", dir)) c.preview.reset();
         src->EnablePreview(c.preview.get());
     }
     c.users.insert(user);
     return true;
 }
 
-void ReleaseCamera(const std::string& user) {
+void ReleaseCamera(uint64_t user) {
     SharedCamera& c = Cam();
     if (c.users.erase(user) == 0 || !c.users.empty() || !c.open) return;
     c.source->EnablePreview(nullptr);
@@ -410,7 +382,7 @@ PeerVideo* VideoOf(Peer* peer) {
 // A transceiver from the peer's offer is sent on instead of adding one.
 bool VideoAddTrack(Peer* peer, const std::string& track,
                    scoped_refptr<RtpTransceiverInterface> transceiver) {
-    Backend* b = B();
+    Engine* b = E();
     PeerVideo* v = VideoOf(peer);
     if (v->sender != nullptr) return false;
     if (v->camera == nullptr) v->camera = CameraSourceShared();
@@ -437,62 +409,47 @@ bool VideoAddTrack(Peer* peer, const std::string& track,
     return true;
 }
 
-void VideoAttachSender(int objc, Tcl_Obj* const objv[]) {
-    std::string handle = Tcl_GetString(objv[2]);
-    std::string track = Tcl_GetString(objv[3]);
-    std::string device = Opt(objc, objv, 4, "-device-id");
-    Peer* peer = Find(handle);
-    if (peer == nullptr) return;
+void VideoAttachSender(Peer* peer, const std::string& track, const std::string& device,
+                       const std::string& dir) {
     PeerVideo* v = VideoOf(peer);
     if (v->camera == nullptr) {
-        EmitError(handle, "attachVideoSender", "no such track: " + track, false);
+        EmitError(peer->tag(), "attachVideoSender", "no such track: " + track, false);
         return;
     }
     if (v->holds_camera) return;
     std::string why;
-    if (!AcquireCamera(handle, device, &why)) {
-        EmitError(handle, "attachVideoSender", why, false);
+    if (!AcquireCamera(peer->tag(), device, dir, &why)) {
+        EmitError(peer->tag(), "attachVideoSender", why, false);
         return;
     }
     v->holds_camera = true;
     if (Cam().preview == nullptr) {
-        EmitError(handle, "attachVideoSender", "frame stream could not be created", false);
+        EmitError(peer->tag(), "attachVideoSender", "frame stream could not be created", false);
         return;
     }
-    EmitChannel(handle, track, "preview", Cam().preview->Descriptor());
+    EmitVideoChannel(peer->tag(), track, ANOTHER_RTC_VIDEO_PREVIEW, "video", Cam().preview->name());
 }
 
-// The camera on its own: a self-view nothing is sending, held under $name
-// the way a pc holds it.
-void VideoOpenPreview(int objc, Tcl_Obj* const objv[]) {
-    std::string name = Tcl_GetString(objv[2]);
-    // A closed backend has no signaling thread to make the camera on, and
-    // nothing would close the camera again.
-    if (!B()->open) {
-        EmitError(name, "openPreview", "webrtc backend is not open", true);
-        return;
-    }
-    std::string device = Opt(objc, objv, 3, "-device-id");
+// The camera on its own: a self-view nothing is sending, held under the
+// preview's tag the way a pc holds it.
+bool VideoOpenPreview(uint64_t tag, const std::string& device, const std::string& dir) {
     std::string why;
-    if (!AcquireCamera(name, device, &why)) {
-        EmitError(name, "openPreview", why, true);
-        return;
+    if (!AcquireCamera(tag, device, dir, &why)) {
+        EmitError(tag, "openPreview", why, true);
+        return false;
     }
     if (Cam().preview == nullptr) {
-        ReleaseCamera(name);
-        EmitError(name, "openPreview", "frame stream could not be created", true);
-        return;
+        ReleaseCamera(tag);
+        EmitError(tag, "openPreview", "frame stream could not be created", true);
+        return false;
     }
-    EmitChannel(name, "", "preview", Cam().preview->Descriptor(), "");
+    EmitVideoChannel(tag, "", ANOTHER_RTC_VIDEO_PREVIEW, "", Cam().preview->name());
+    return true;
 }
 
-void VideoClosePreview(const std::string& name) { ReleaseCamera(name); }
+void VideoClosePreview(uint64_t tag) { ReleaseCamera(tag); }
 
-void VideoAttachReceiver(int objc, Tcl_Obj* const objv[]) {
-    std::string handle = Tcl_GetString(objv[2]);
-    std::string track = Tcl_GetString(objv[3]);
-    Peer* peer = Find(handle);
-    if (peer == nullptr) return;
+void VideoAttachReceiver(Peer* peer, const std::string& track, const std::string& dir) {
     PeerVideo* v = VideoOf(peer);
     if (v->incoming != nullptr) return;
 
@@ -516,9 +473,9 @@ void VideoAttachReceiver(int objc, Tcl_Obj* const objv[]) {
     }
 
     v->incoming = std::make_unique<Stream>();
-    if (!v->incoming->Create("incoming")) {
+    if (!v->incoming->Create("incoming", dir)) {
         v->incoming.reset();
-        EmitError(handle, "attachVideoReceiver", "frame stream could not be created", false);
+        EmitError(peer->tag(), "attachVideoReceiver", "frame stream could not be created", false);
         return;
     }
     v->sink = std::make_unique<StreamSink>(v->incoming.get());
@@ -529,48 +486,27 @@ void VideoAttachReceiver(int objc, Tcl_Obj* const objv[]) {
     } else {
         RTC_LOG(LS_WARNING) << "tacky: attachVideoReceiver: no remote video track " << track
                             << "; its stream will stay empty";
-        EmitError(handle, "attachVideoReceiver", "no such track: " + track, false);
+        EmitError(peer->tag(), "attachVideoReceiver", "no such track: " + track, false);
     }
-    EmitChannel(handle, track, "incoming", v->incoming->Descriptor());
+    EmitVideoChannel(peer->tag(), track, ANOTHER_RTC_VIDEO_INCOMING, "video", v->incoming->name());
 }
 
-void VideoSetEnabled(int objc, Tcl_Obj* const objv[]) {
-    std::string handle = Tcl_GetString(objv[2]);
-    Peer* peer = Find(handle);
-    if (peer == nullptr || peer->video == nullptr) return;
-    bool on = Opt(objc, objv, 3, "-on", "1") != "0";
+void VideoSetEnabled(Peer* peer, bool on) {
+    if (peer->video == nullptr) return;
     if (peer->video->local_track != nullptr) peer->video->local_track->set_enabled(on);
 }
 
-void VideoSetDevice(int objc, Tcl_Obj* const objv[]) {
-    std::string handle = Tcl_GetString(objv[2]);
-    std::string id = Opt(objc, objv, 3, "-id");
-    Peer* peer = Find(handle);
-    if (peer == nullptr || peer->video == nullptr || peer->video->camera == nullptr) return;
+void VideoSetDevice(Peer* peer, const std::string& id) {
+    if (peer->video == nullptr || peer->video->camera == nullptr) return;
     // The shared camera: every sender and preview moves with it.
     if (!peer->video->holds_camera || !Cam().open) return;
     std::string previous = peer->video->camera->device_id();
     if (peer->video->camera->Open(id)) return;
-    Emit(handle, "deviceFallback",
-         {{"kind", "camera"}, {"id", id}, {"reason", "camera did not open"}});
+    EmitFallback(peer->tag(), ANOTHER_RTC_DEVICE_CAMERA, id, "camera did not open");
     peer->video->camera->Open(previous);
 }
 
 namespace {
-
-Tcl_Obj* CameraList(const std::vector<CameraInfo>& cams) {
-    Tcl_Obj* list = Tcl_NewListObj(0, nullptr);
-    for (const CameraInfo& c : cams) {
-        Tcl_Obj* item = Tcl_NewDictObj();
-        Tcl_DictObjPut(nullptr, item, Tcl_NewStringObj("name", -1),
-                       Tcl_NewStringObj(c.name.c_str(), -1));
-        Tcl_DictObjPut(nullptr, item, Tcl_NewStringObj("id", -1),
-                       Tcl_NewStringObj(c.id.c_str(), -1));
-        Tcl_DictObjPut(nullptr, item, Tcl_NewStringObj("facing", -1), Tcl_NewIntObj(c.facing));
-        Tcl_ListObjAppendElement(nullptr, list, item);
-    }
-    return list;
-}
 
 #if !defined(WEBRTC_ANDROID) && !defined(WEBRTC_MAC)
 // libwebrtc's own capture module: on Linux every /dev/video* is opened and
@@ -593,27 +529,22 @@ std::vector<CameraInfo> CaptureModuleCameras() {
 
 }  // namespace
 
-// On Linux the V4L2 scan runs on a thread of its own and is answered on the
-// Tcl thread when it is done: opening every camera node took seconds on
-// some systems, and the Tcl thread -- every request of every account --
-// waited for it (the user, 2026-10-05: the first chat after a cold start
-// "hangs on a/v devices enumerate"). Windows' DirectShow wants COM set up
-// on the thread that asks, Android's and macOS's cameras are their own: as
-// before there.
-void VideoEnumerate(int objc, Tcl_Obj* const objv[]) {
-    std::string command = Opt(objc, objv, 2, "-command");
+// Synchronous, as another_rtc_enumerate_cameras is: the V4L2 scan opens every
+// camera node, which took seconds on some systems, so the host calls it
+// where waiting is fine (it holds no lock of ours meanwhile).
+std::vector<CameraInfo> VideoEnumerate() {
 #if defined(WEBRTC_ANDROID)
-    CallWithResult(command, CameraList(AndroidCamera::Enumerate()));
+    return AndroidCamera::Enumerate();
 #elif defined(WEBRTC_MAC)
-    CallWithResult(command, CameraList(MacCamera::Enumerate()));
-#elif defined(WEBRTC_LINUX)
-    std::thread([command] {
-        std::vector<CameraInfo> cams = CaptureModuleCameras();
-        OnTclThread([command, cams] { CallWithResult(command, CameraList(cams)); });
-    }).detach();
+    return MacCamera::Enumerate();
 #else
-    CallWithResult(command, CameraList(CaptureModuleCameras()));
+    return CaptureModuleCameras();
 #endif
+}
+
+void VideoState(Peer* peer, bool* sending, bool* receiving) {
+    *sending = peer->video != nullptr && peer->video->holds_camera;
+    *receiving = peer->video != nullptr && peer->video->incoming != nullptr;
 }
 
 void VideoStreamCounts(Peer* peer, uint64_t* preview, uint64_t* incoming) {
@@ -632,7 +563,7 @@ void VideoClosePeer(Peer* peer) {
     if (v->remote_track != nullptr && v->sink != nullptr) {
         v->remote_track->RemoveSink(v->sink.get());
     }
-    if (v->holds_camera) ReleaseCamera(peer->handle());
+    if (v->holds_camera) ReleaseCamera(peer->tag());
     delete v;
     peer->video = nullptr;
 }

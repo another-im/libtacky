@@ -90,7 +90,7 @@ std::vector<CameraInfo> AndroidCamera::Enumerate() {
 
 AndroidCamera::AndroidCamera() {
     if (!jvm_ready) return;
-    source_ = CreateJavaVideoSource(AttachCurrentThreadIfNeeded(), B()->signaling.get(),
+    source_ = CreateJavaVideoSource(AttachCurrentThreadIfNeeded(), E()->signaling.get(),
                                     /*is_screencast=*/false, /*align_timestamps=*/true,
                                     std::nullopt);
 }

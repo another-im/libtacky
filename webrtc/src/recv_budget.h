@@ -1,5 +1,5 @@
-// How many bytes of a data channel's incoming messages wait on the Tcl
-// thread's queue, and when that is too many, for webrtc_backend.cc's channel
+// How many bytes of a data channel's incoming messages wait in the backend's
+// event queue for the host, and when that is too many, for webrtc_backend.cc's channel
 // observer. Header-only and free of libwebrtc so that tests/recv_budget_test.cc
 // can hold it to its contract without the prebuilt.
 #ifndef TACKY_WEBRTC_RECV_BUDGET_H
@@ -12,9 +12,9 @@
 namespace tackywebrtc {
 
 // libwebrtc hands every SCTP message to the observer as soon as it arrives
-// and the observer copies it into an event on the Tcl thread's queue, so the
+// and the observer copies it into an event on the backend's queue, so the
 // SCTP window never pushes back on the peer: a sender faster than the host
-// drains (a long Tcl callback, disk writes, a paused event loop) grew memory
+// drains (a long event callback, disk writes, a host that stops polling) grew memory
 // by the wire rate times the stall, without limit (review 2026-10-05
 // media-webrtc L5). Pausing delivery is not possible: DataChannelObserver
 // has no flow control and dcSCTP no pause, so the receiver cannot simply stop
@@ -24,7 +24,7 @@ namespace tackywebrtc {
 // already queued, and nothing more of it is queued.
 //
 // One budget per channel. Charge is called on one thread only (the signaling
-// thread, where OnMessage runs); Release on another (the Tcl thread, once the
+// thread, where OnMessage runs); Release on another (the polling thread, once the
 // event has been handled). The counter is atomic for that pair; the cap
 // check is not a compare-and-swap because nothing else adds.
 class RecvBudget {
@@ -35,8 +35,8 @@ class RecvBudget {
     // paced by the sender's dataLow, never by this; reaching it means the host
     // has stopped reading for good, or nearly.
     static constexpr uint64_t kDefaultCap = 16ull * 1024 * 1024;
-    // What an event costs beyond its payload (the Tcl_Event, the heap strings
-    // for handle, type, key and bytes, the Kv): a flood of one-byte messages
+    // What an event costs beyond its payload (the queued item and its
+    // strings): a flood of one-byte messages
     // must hit the cap too, not grow by hundreds of bytes per byte counted.
     static constexpr uint64_t kPerMessage = 256;
 
@@ -62,7 +62,7 @@ class RecvBudget {
         return Verdict::kQueue;
     }
 
-    // An event that Add let through was handled (or dropped) on the Tcl thread.
+    // An event that Add let through was delivered (or dropped) by the polling thread.
     void Release(uint64_t charge) { queued_.fetch_sub(charge); }
 
     uint64_t queued() const { return queued_.load(); }

@@ -6,6 +6,8 @@
 #   make lib         libanother_rtc.so.1 and libanother_rtc.a into BUILD_DIR/another_rtc
 #   make install     PREFIX=... : the library, libdatachannel, another_rtc.h, another_rtc.pc
 #   make test        the engines' ctest suites and libanother_rtc's
+#   make webrtc      libanother_rtc_webrtc.so, another_rtc.h over a prebuilt
+#                    libwebrtc (webrtc.mk; opt-in: it fetches 1.4 GB)
 #
 # Nothing here is Tcl (since v0.2; the user: "make another-rtc pure C, while
 # move tcl part to libtacky repo"): the Tcl 9 bindings over the engines and
@@ -39,7 +41,8 @@ ANOTHER_RTC_DIR   := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 IN_CONTAINER  := $(or $(ANOTHER_RTC_IN_CONTAINER),$(LIBTACKY_IN_CONTAINER),$(ANOTHERIM_IN_CONTAINER),$(wildcard /.dockerenv),$(wildcard /run/.containerenv))
 HOST_OS       := $(shell uname -s 2>/dev/null)
 HOST_GOALS    := help docs
-WINDOWS_GOALS := win-lib win-engines win-libressl win-libdatachannel win-codecs win-verify win-clean
+WINDOWS_GOALS := win-lib win-engines win-libressl win-libdatachannel win-codecs win-verify win-clean \
+                 win-webrtc win-webrtc-stage win-webrtc-fetch
 GOALS         := $(or $(MAKECMDGOALS),help)
 ON_HOST       := $(or $(IN_CONTAINER),$(HOST),$(filter Darwin,$(HOST_OS)),$(filter-out 0,$(MAKELEVEL)))
 DELEGATE      := $(if $(ON_HOST),,$(filter-out $(HOST_GOALS),$(GOALS)))
@@ -81,7 +84,7 @@ override COV_DIR := $(abspath $(COV_DIR))
 LIBRESSL_OWN_PREFIX := $(BUILD_DIR)/libressl/prefix
 LIBRESSL_PREFIX ?= $(if $(ANOTHER_RTC_IN_CONTAINER),own)
 override LIBRESSL_PREFIX := $(if $(filter own,$(LIBRESSL_PREFIX)),$(LIBRESSL_OWN_PREFIX),$(if $(LIBRESSL_PREFIX),$(abspath $(LIBRESSL_PREFIX))))
-JOBS          ?= $(shell n=$$(nproc 2>/dev/null || echo 4); echo $$(( n > 1 ? n - 1 : 1 )))
+JOBS          ?= $(shell nproc 2>/dev/null || echo 4)
 CMAKE         ?= cmake
 NINJA         ?= ninja
 CTEST         ?= ctest
@@ -194,7 +197,7 @@ help:
 	@echo "  now: $(if $(ON_HOST),$(if $(IN_CONTAINER),in a container,$(if $(filter Darwin,$(HOST_OS)),on the macOS host,$(if $(HOST),on the host (HOST=1),on the host (a sub-make)))),on a $(HOST_OS) host: goals go to the container)"
 	@echo
 	@echo "goals:"
-	@sed -n 's/^## \{0,1\}/  /p' $(firstword $(MAKEFILE_LIST))
+	@sed -n 's/^## \{0,1\}/  /p' $(ANOTHER_RTC_DIR)/Makefile $(ANOTHER_RTC_DIR)/webrtc.mk
 	@echo
 	@echo "variables (now):"
 	@echo "  BUILD_DIR=$(BUILD_DIR)"
@@ -204,6 +207,8 @@ help:
 	@echo "  WIN_BUILD_DIR=$(WIN_BUILD_DIR) W_LIB_DIR=$(W_LIB_DIR)"
 	@echo "  JOBS=$(JOBS) BUILD_TYPE=$(BUILD_TYPE) VPX_TARGET=$(if $(VPX_TARGET),$(VPX_TARGET),(native))"
 	@echo "  CMAKE=$(CMAKE) NINJA=$(NINJA) CTEST=$(CTEST) GCOV=$(GCOV)"
+	@echo "  WEBRTC_PREBUILT=$(WEBRTC_PREBUILT)"
+	@echo "  WEBRTC_SRC=$(WEBRTC_SRC) WEBRTC_CMAKE_FLAGS=$(WEBRTC_CMAKE_FLAGS)"
 
 # ---- sources -------------------------------------------------------------
 # Every download one way: curl -f, into <target>.part, checked, and only then
@@ -431,11 +436,13 @@ test-video: $(RTCMV_STAMP)
 
 ## test-another-rtc: libanother_rtc's C tests: test_another_rtc (a loopback call between two
 ##   backends in one process on rtc-ma's null backend and rtc-mv's test
-##   camera, the data channel, every error path) and test_another_rtc_shared
-##   (the shared library through another_rtc.h alone)
+##   camera, the data channel, every error path), test_another_rtc_shared
+##   (the shared library through another_rtc.h alone) and test_contract (the
+##   header's contract, the program test-webrtc runs against the other
+##   implementation too; the _webrtc twins are left to that goal)
 test-another-rtc: lib
 	$(CMAKE_ENV) $(NINJA) -C $(BUILD_DIR)/another_rtc -j $(JOBS)
-	$(TEST_LDPATH) $(CTEST) --test-dir $(BUILD_DIR)/another_rtc --output-on-failure -j $(JOBS)
+	$(TEST_LDPATH) $(CTEST) --test-dir $(BUILD_DIR)/another_rtc -E _webrtc --output-on-failure -j $(JOBS)
 
 # ---- coverage ------------------------------------------------------------
 # Our C (rtc-ma, rtc-mv, libanother_rtc), each configured as the build does
@@ -682,6 +689,10 @@ endef
 ## win-clean: drop WIN_BUILD_DIR
 win-clean:
 	rm -rf $(WIN_BUILD_DIR)
+
+# ---- libanother_rtc_webrtc ------------------------------------------------
+# The other implementation of another_rtc.h, over libwebrtc: webrtc.mk.
+include $(ANOTHER_RTC_DIR)/webrtc.mk
 
 # ---- cleaning ------------------------------------------------------------
 ##

@@ -1,7 +1,7 @@
 # another-rtc's Windows x64 cross-build image: what `make win-lib`
 # (libanother_rtc.dll over a MinGW-w64 libdatachannel and LibreSSL)
 # needs, and nothing else. It is the toolchain half of libtacky's
-# docker/windows.Dockerfile, without its Rust and xwin: the same Fedora
+# docker/windows.Dockerfile, without its Rust: the same Fedora
 # mingw64 packages (posix threads, which libdatachannel wants; the
 # libstdc++-6.dll, libgcc_s_seh-1.dll and libwinpthread-1.dll a client ships
 # are linked in statically here, see the Makefile), the same sysroot layout
@@ -17,6 +17,10 @@
 #                        interpreter, and Tcl's own win/configure for the
 #                        MinGW stub library runs one; /usr/local/bin/tclsh9.0
 #                        is the Makefile's WIN_TCLSH
+#   xwin                 lays the MSVC CRT and Windows SDK down for
+#                        libanother_rtc_webrtc.dll (win-webrtc-fetch), at build
+#                        time and into the build tree: licensed material,
+#                        never baked into the image (webrtc.mk says more)
 #
 # No OpenSSL: the crypto library is LibreSSL, built from its tarball
 # (win-libressl). Everything is pinned: the base by digest, the userspace by
@@ -60,6 +64,16 @@ RUN curl -fsSL -o /tmp/tcl.tar.gz \
     && ./configure --prefix=/usr/local --disable-shared \
     && make -j"$(nproc)" && make install \
     && rm -rf /tmp/tcl.tar.gz /tmp/tcl${TCL_VERSION}
+
+ARG XWIN_VERSION=0.10.0
+ARG XWIN_SHA256=d870eb4b2f390878af6da1ccd3cf321d22fcb72720984853b4be732ae597fc88
+RUN curl -fsSL -o /tmp/xwin.tar.gz \
+        https://github.com/Jake-Shadle/xwin/releases/download/${XWIN_VERSION}/xwin-${XWIN_VERSION}-x86_64-unknown-linux-musl.tar.gz \
+    && printf '%s  %s\n' "${XWIN_SHA256}" /tmp/xwin.tar.gz | sha256sum -c - \
+    && tar xzf /tmp/xwin.tar.gz -C /tmp \
+    && install -m 755 /tmp/xwin-${XWIN_VERSION}-x86_64-unknown-linux-musl/xwin /usr/local/bin/xwin \
+    && rm -rf /tmp/xwin.tar.gz /tmp/xwin-${XWIN_VERSION}-x86_64-unknown-linux-musl \
+    && xwin --version
 
 # The ccache shims first (they cover x86_64-w64-mingw32-gcc/g++ too), then
 # the host tclsh9.0.

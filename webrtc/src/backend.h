@@ -1,11 +1,12 @@
-// Shared state for the webrtc backend.
-#ifndef TACKY_WEBRTC_BACKEND_H
-#define TACKY_WEBRTC_BACKEND_H
+// Shared state of the libwebrtc implementation of another_rtc.h.
+#ifndef ANOTHER_RTC_WEBRTC_BACKEND_H
+#define ANOTHER_RTC_WEBRTC_BACKEND_H
 
-#include <tcl.h>
+#include "another_rtc.h"
+#include "common.h"
 
-#include <functional>
 #include <atomic>
+#include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -31,8 +32,66 @@
 #include "api/video/video_sink_interface.h"
 
 namespace tackywebrtc {
+class Peer;
+class RecvBudget;
+}
 
-using Kv = std::vector<std::pair<std::string, std::string>>;
+// A pc of the caller's, or the name of an open preview (another_rtc_open_preview),
+// which has no Peer and is addressed by events the same way. The memory stays
+// until another_rtc_close, so a handle the caller still holds after
+// another_rtc_close_peer answers ANOTHER_RTC_E_CLOSED instead of being freed.
+struct another_rtc_pc {
+    another_rtc_backend* b = nullptr;
+    std::string id;
+    void* user = nullptr;
+    uint64_t tag = 0;                     // the registry's key (Emit)
+    bool preview = false;
+    std::atomic<bool> closed{false};
+    std::unique_ptr<tackywebrtc::Peer> peer;
+    another_rtc_role role = ANOTHER_RTC_ROLE_AUTO;
+    bool data = false;
+    bool no_video = false;
+    bool audio = false;                   // another_rtc_attach_audio done
+    bool offered = false;                 // a data pc whose channel made our offer
+    std::atomic<bool> low_queued{false};  // a dataLow waits for delivery
+    std::atomic<int64_t> msgs_sent{0}, bytes_sent{0}, msgs_received{0}, bytes_received{0};
+};
+
+// One event on its way to the caller, with the strings and bytes it points
+// to. An arq_node first, so common.c's queue carries it as it is.
+struct Item : arq_node {
+    another_rtc_pc* pc = nullptr;
+    another_rtc_event ev{};
+    std::deque<std::string> strs;  // a deque: what ev points to never moves
+    // A data message's receive budget and its charge, given back once the
+    // item is delivered or dropped.
+    std::shared_ptr<tackywebrtc::RecvBudget> budget;
+    uint64_t charge = 0;
+
+    explicit Item(another_rtc_event_type type) : arq_node{} { ev.type = type; }
+    ~Item();
+    const char* Keep(std::string s) {
+        strs.push_back(std::move(s));
+        return strs.back().c_str();
+    }
+};
+
+struct another_rtc_backend {
+    arq q{};
+    another_rtc_config cfg{};
+    std::string frame_dir;
+    // Every pc and preview opened, live or closed, until another_rtc_close.
+    std::vector<std::unique_ptr<another_rtc_pc>> pcs;
+};
+
+namespace tackywebrtc {
+
+// Every another_rtc_* call that touches a pc or the engine holds this, as
+// every Op once ran on the one Tcl thread: the engine and the camera are the
+// process's, so the lock is too. Never held while the event callback runs,
+// and never taken on a libwebrtc thread (they only queue), so an op may wait
+// on one (BlockingCall) while holding it.
+extern std::mutex g_ops;
 
 struct PeerVideo;
 class ChannelObs;
@@ -42,20 +101,22 @@ class Peer : public webrtc::PeerConnectionObserver {
     // Out of line: the channel observer is a complete type only in
     // webrtc_backend.cc, and an inline constructor would instantiate the
     // member's destructor in every file that includes this header.
-    explicit Peer(std::string handle);
+    Peer(uint64_t tag, std::string handle);
     ~Peer() override;
 
+    // What its events are addressed by (Emit), and the caller's id, for logs.
+    uint64_t tag() const { return tag_; }
     const std::string& handle() const { return handle_; }
     webrtc::PeerConnectionInterface* pc() { return pc_.get(); }
     void set_pc(webrtc::scoped_refptr<webrtc::PeerConnectionInterface> pc) {
         pc_ = std::move(pc);
     }
 
-    // Tracks the caller added, under the handle it chose. Tcl thread only.
+    // Tracks the caller added, under the handle it chose. Under g_ops.
     std::map<std::string, webrtc::scoped_refptr<webrtc::MediaStreamTrackInterface>> local_tracks;
 
     // Tracks the peer added, under libwebrtc's own track id. OnTrack adds them
-    // on the signaling thread while the Tcl thread looks them up, so they are
+    // on the signaling thread while the ops look them up, so they are
     // reached through these.
     void AddRemoteTrack(webrtc::scoped_refptr<webrtc::MediaStreamTrackInterface> track);
     webrtc::scoped_refptr<webrtc::MediaStreamTrackInterface> FindRemoteTrack(
@@ -64,14 +125,12 @@ class Peer : public webrtc::PeerConnectionObserver {
 
     PeerVideo* video = nullptr;  // owned by video.cc
 
-    // The one data channel of a `-data 1` pc (JINGLE-FT.md §2.5): the one
+    // The one data channel of a data pc (JINGLE-FT.md §2.5): the one
     // OpenDataChannel created, or the peer's, whichever SetChannel's glare
-    // rule keeps. Set on the Tcl thread by the op or on the signaling thread
-    // by OnDataChannel; read by SendData/CloseData on the Tcl thread, so it
-    // is reached through the lock. The lock covers the fields only: never a
-    // call on the channel (every one is a blocking proxy to the signaling
-    // thread, which takes this lock itself, see SetChannel).
-    bool data_only = false;
+    // rule keeps. Set by the op or on the signaling thread by OnDataChannel;
+    // read by the ops, so it is reached through the lock. The lock covers the
+    // fields only: never a call on the channel (every one is a blocking proxy
+    // to the signaling thread, which takes this lock itself, see SetChannel).
     void SetChannel(webrtc::scoped_refptr<webrtc::DataChannelInterface> channel);
     webrtc::scoped_refptr<webrtc::DataChannelInterface> Channel() const;
     void DropChannel();
@@ -90,6 +149,7 @@ class Peer : public webrtc::PeerConnectionObserver {
     void OnTrack(webrtc::scoped_refptr<webrtc::RtpTransceiverInterface>) override;
 
  private:
+    const uint64_t tag_;
     std::string handle_;
     webrtc::scoped_refptr<webrtc::PeerConnectionInterface> pc_;
     mutable std::mutex remote_mu_;
@@ -100,53 +160,53 @@ class Peer : public webrtc::PeerConnectionObserver {
 };
 
 // dataLow fires when the send buffer falls below this many bytes (§2).
-constexpr uint64_t DATA_LOW_MARK = 64 * 1024;
+constexpr uint64_t DATA_LOW_MARK = ANOTHER_RTC_DATA_LOW;
 
-// One process-global backend: tacky::media opens exactly one.
-struct Backend {
-    Tcl_Interp* interp = nullptr;
-    Tcl_ThreadId tcl_thread = nullptr;
+// libwebrtc's threads, device module and factory: one for the process,
+// started by the first another_rtc_open and stopped by the last
+// another_rtc_close. Under g_ops.
+struct Engine {
     std::unique_ptr<webrtc::Thread> network, worker, signaling;
     webrtc::scoped_refptr<webrtc::AudioDeviceModule> adm;
+    // No platform module opened: adm is libwebrtc's dummy, which moves no
+    // audio, and every attachAudio says so.
+    bool no_audio_device = false;
     webrtc::scoped_refptr<webrtc::PeerConnectionFactoryInterface> factory;
-    std::map<std::string, std::unique_ptr<Peer>> peers;
-    std::string frame_dir;   // where video frame streams listen
-    bool open = false;
+    std::vector<another_rtc_backend*> backends;  // open
+    size_t live = 0;                             // pcs open, of every backend
 };
 
-Backend* B();
-Peer* Find(const std::string& handle);
+Engine* E();
 
-// Queue an event to the Tcl thread; safe from any libwebrtc thread.
-void Emit(const std::string& pc, const std::string& type, Kv kv);
-// Emit on the current thread; only correct when already on the Tcl thread.
-void EmitNow(const std::string& pc, const std::string& type, const Kv& kv);
-// As Emit, with one more field carried as a Tcl byte array rather than a
-// string: a data channel message is bytes, and Tcl_NewStringObj would stop at
-// the first NUL. Safe from any thread.
-void EmitBytes(const std::string& pc, const std::string& type, Kv kv,
-               const std::string& key, std::string bytes);
-void EmitNowBytes(const std::string& pc, const std::string& type, const Kv& kv,
-                  const std::string& key, const std::string& bytes);
-void EmitError(const std::string& pc, const std::string& op, const std::string& reason,
-               bool fatal, Kv extra = {});
-// Invoke a Tcl command prefix with one argument, at global level.
-void CallWithResult(const std::string& cmd_prefix, Tcl_Obj* arg);
-// Run fn on the Tcl thread, from any thread: what a slow piece of work done
-// elsewhere (the device enumerations) answers through. Dropped once the
-// backend has no Tcl thread.
-void OnTclThread(std::function<void()> fn);
-
-std::string Opt(int objc, Tcl_Obj* const objv[], int from, const char* name,
-                const std::string& dflt = "");
-double OptDouble(int objc, Tcl_Obj* const objv[], int from, const char* name, double dflt);
+// Queue an event for the pc or preview `tag` names; from any thread. Dropped
+// once that is closed (its tag left the registry).
+void Emit(uint64_t tag, std::unique_ptr<Item> it);
+void EmitError(uint64_t tag, const char* op, const std::string& reason, bool fatal,
+               another_rtc_device_kind kind = ANOTHER_RTC_DEVICE_NONE,
+               const char* sdp_type = nullptr);
+void EmitFallback(uint64_t tag, another_rtc_device_kind kind, const std::string& id,
+                  const std::string& reason);
+void EmitVideoChannel(uint64_t tag, const std::string& track, another_rtc_video_direction dir,
+                      const std::string& mid, const char* stream);
+void EmitDataLow(uint64_t tag);
 
 // audio.cc
+struct AudioDevice {
+    std::string name;
+    std::string id;
+    bool is_default;
+};
 webrtc::scoped_refptr<webrtc::AudioDeviceModule> CreateAdm(const webrtc::Environment& env);
-void AudioAttach(int objc, Tcl_Obj* const objv[]);
-void AudioSetDevice(int objc, Tcl_Obj* const objv[]);
-void AudioSetVolume(int objc, Tcl_Obj* const objv[]);
-void AudioEnumerate(int objc, Tcl_Obj* const objv[]);
+// null_adm.cc: the module of ANOTHER_RTC_WEBRTC_DUMMY_AUDIO, silence on a 10 ms clock.
+webrtc::scoped_refptr<webrtc::AudioDeviceModule> CreateNullAdm();
+void AudioAttach(Peer* peer, const another_rtc_audio_options& o);
+void AudioSetDevice(Peer* peer, bool capture, const std::string& id);
+void AudioSetVolume(Peer* peer, bool capture, float volume);
+// The devices `adm` has, on the engine's worker thread; without g_ops.
+std::vector<AudioDevice> AudioDevices(webrtc::scoped_refptr<webrtc::AudioDeviceModule> adm,
+                                      bool capture);
+// Whether the device module records or plays now.
+bool AudioRunning(bool capture);
 
 // facing: 0 unknown, 1 front, 2 back, as in rtc-mv.
 struct CameraInfo {
@@ -210,23 +270,30 @@ class MacCamera {
 };
 #endif
 
-// logging.cc
-int LogSetLevelCmd(void* cd, Tcl_Interp* ip, int objc, Tcl_Obj* const objv[]);
-void LogDetach();
+// logging.cc: libwebrtc's log (and the frame stream writer's, through it) to
+// the host's on_log. Process-wide: the last open with an on_log owns it.
+void LogOpen(const another_rtc_backend* owner, another_rtc_log_fn fn, void* user,
+             another_rtc_log_level level);
+void LogSetLevel(const another_rtc_backend* owner, another_rtc_log_level level);
+void LogClose(const another_rtc_backend* owner);
 
-// video.cc
+// video.cc. `dir` is the frame directory the streams listen in.
 bool VideoAddTrack(Peer* peer, const std::string& track,
                    webrtc::scoped_refptr<webrtc::RtpTransceiverInterface> transceiver = nullptr);
-void VideoAttachSender(int objc, Tcl_Obj* const objv[]);
-void VideoAttachReceiver(int objc, Tcl_Obj* const objv[]);
-void VideoSetEnabled(int objc, Tcl_Obj* const objv[]);
-void VideoSetDevice(int objc, Tcl_Obj* const objv[]);
-void VideoEnumerate(int objc, Tcl_Obj* const objv[]);
-void VideoOpenPreview(int objc, Tcl_Obj* const objv[]);
-void VideoClosePreview(const std::string& name);
+void VideoAttachSender(Peer* peer, const std::string& track, const std::string& device,
+                       const std::string& dir);
+void VideoAttachReceiver(Peer* peer, const std::string& track, const std::string& dir);
+void VideoSetEnabled(Peer* peer, bool on);
+void VideoSetDevice(Peer* peer, const std::string& id);
+std::vector<CameraInfo> VideoEnumerate();
+// The preview `tag` names holds the camera; false when it said why not.
+bool VideoOpenPreview(uint64_t tag, const std::string& device, const std::string& dir);
+void VideoClosePreview(uint64_t tag);
 void VideoClosePeer(Peer* peer);
-// Drops the shared camera; before the backend's threads go.
+// Drops the shared camera; before the engine's threads go.
 void VideoCloseAll();
+// Whether the peer sends its camera and receives video.
+void VideoState(Peer* peer, bool* sending, bool* receiving);
 // Frames published into this peer's preview and incoming streams, for tests.
 void VideoStreamCounts(Peer* peer, uint64_t* preview, uint64_t* incoming);
 // The shared camera, for tests: open now, times opened, holders, preview frames.
@@ -234,4 +301,4 @@ void VideoCameraState(int* open, int* opens, int* users, uint64_t* preview);
 
 }  // namespace tackywebrtc
 
-#endif  // TACKY_WEBRTC_BACKEND_H
+#endif  // ANOTHER_RTC_WEBRTC_BACKEND_H

@@ -1,10 +1,10 @@
-// The data channel receive budget (src/recv_budget.h): bytes queued to the Tcl
-// thread are counted until handled, the message that would pass the cap trips
+// The data channel receive budget (src/recv_budget.h): bytes queued for the host
+// are counted until delivered, the message that would pass the cap trips
 // it once, nothing is queued after, and a channel kept under the cap by a host
 // that drains never trips however much goes through it.
 //
 // Plain C++17, no libwebrtc, run as a ctest like fanout_test. The last case
-// has the signaling thread's adds and the Tcl thread's releases on two real
+// has the signaling thread's adds and the polling thread's releases on two real
 // threads. A failed check names itself and the program exits 1.
 #include "recv_budget.h"
 
@@ -72,7 +72,7 @@ int main() {
         Check(b.queued() == 0, "and the count comes back to zero");
     }
     {
-        // One thread adds (the signaling thread), another releases (Tcl), with
+        // One thread adds (the signaling thread), another releases (the poller), with
         // a hand-off between them as the event queue is. 100 MiB through a
         // 16 MiB cap while the reader keeps up: no trip, nothing left over.
         const size_t msg = 64 * 1024;

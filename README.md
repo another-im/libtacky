@@ -32,11 +32,12 @@ sounded like, we fart on WebRTC ☺. Until 2026-10-05 the code was
 <!-- stats:architecture -->
 | component | language | what it is | code | tests | coverage |
 |---|---|---|---:|---:|---|
-| `include/`, `src/` | C | libanother_rtc: the C API over libdatachannel, rtc-ma and rtc-mv | 2,249 | 1,520 | C 100.0 % lines |
+| `include/`, `src/` | C | libanother_rtc: the C API over libdatachannel, rtc-ma and rtc-mv | 1,981 | 1,546 | C 100.0 % lines |
 | `rtc-ma/` | C, CMake | the audio engine: miniaudio devices, Opus, the jitter buffer, RTP | 2,253 | 2,632 | C 99.9 % lines |
 | `rtc-mv/` | C, CMake | the video engine: V4L2 and test cameras, VP8 over libvpx, RTP, frame streams | 2,972 | 3,529 | C 98.8 % lines |
-| everything else | Python, make, CMake, sh, Docker | the Makefile, the CMake projects, docker/, tools/ | 1,191 | 0 | -- |
-| **total** (without *everything else*) | C 7,127 | | **7,474** | **7,681** | C 99.5 % lines |
+| `webrtc/` | C++, C, CMake | libanother_rtc_webrtc: the same C API over libwebrtc, with its frame stream writer | 3,703 | 271 | -- |
+| everything else | Python, make, CMake, sh, Docker | the Makefile, the CMake projects, docker/, tools/ | 1,237 | 0 | -- |
+| **total** (without *everything else*) | C 7,860 · C++ 2,471 | | **10,909** | **7,978** | C 99.5 % lines |
 
 *code*: lines of code, without blank lines, comments, the vendored sources (libdatachannel, speexdsp, miniaudio); the total counts the components alone, by language in its second column, and leaves the *everything else* row out. *tests*: the lines of test code that exercise the component. *coverage*: the lines of the component's C that `make coverage` ran, on 2026-10-05 at commit `780be5a`.
 <!-- /stats:architecture -->
@@ -49,7 +50,7 @@ sounded like, we fart on WebRTC ☺. Until 2026-10-05 the code was
 | `CMakeLists.txt`, `cmake/` | libanother_rtc's CMake project, its archive merge and `another_rtc.pc` |
 | `tests/` | libanother_rtc's tests; the engines' are in their own `tests/` |
 | `third_party/libdatachannel` | the submodule (v0.24.6, unpatched); `patches/` the one LibreSSL patch |
-| `Makefile`, `docker/` | the build, on the host or in this repository's own images |
+| `Makefile`, `webrtc.mk`, `docker/` | the build, on the host or in this repository's own images |
 | `tools/` | coverage and statistics scripts |
 
 How the pieces fit: a host opens a *backend* with one event callback, creates
@@ -96,7 +97,7 @@ Status, per feature:
 ## Status and tests
 
 <!-- stats:summary -->
-7,474 lines of code and 7,681 lines of tests (the table under Architecture); 40 test cases defined (below). Coverage: C 99.5 % lines (the `make coverage` run on 2026-10-05 at commit `780be5a`).
+10,909 lines of code and 7,978 lines of tests (the table under Architecture); 40 test cases defined (below). Coverage: C 99.5 % lines (the `make coverage` run on 2026-10-05 at commit `780be5a`).
 <!-- /stats:summary -->
 
 `make test` runs the engines' ctest suites and libanother_rtc's, all
@@ -262,6 +263,16 @@ runs and never starts a container of its own. libtacky's webrtc backend
 compiles rtc-mv's frame-stream sources too (its `RTCMV_SRC`); its adapter over
 the three packages is `lib/tackymedia/media_another_rtc.tcl`.
 
+That is the arrangement being replaced. Since 2026-10-07 libtacky's libwebrtc
+wrapper (its `native/tacky-media/webrtc`, a Tcl extension) is this
+repository's `webrtc/`, turned into a second implementation of
+`another_rtc.h`: `libanother_rtc_webrtc.so`, the same `another_rtc_*`
+symbols over libwebrtc ("The webrtc implementation" below). libtacky is to
+bind `another_rtc.h` once, as one extension, and load either library by
+path, `libanother_rtc.so.1` or `libanother_rtc_webrtc.so`, as it loaded
+`libtacky_webrtc.so`; which one is still the build's choice, one per build,
+with no fallback from one to the other.
+
 ## Building
 
 Where `make` runs depends on the machine, as in libtacky:
@@ -326,7 +337,7 @@ as a label):
 | profile | image | from | what is in it |
 |---|---|---|---|
 | `linux` | `another-rtc-build:linux` | `docker/linux.Dockerfile` (Debian trixie, pinned by digest) | gcc, cmake, ninja, ccache, nasm, python3 (Tcl 9.0 and Tk 9.0 with their headers are still in it from the time the bindings were here; nothing uses them); no OpenSSL |
-| `windows` | `another-rtc-build:windows` | `docker/windows.Dockerfile` (Rocky 9, the vault snapshot) | MinGW-w64 (Fedora's packages: gcc, posix threads, winpthreads-static), cmake, ninja, nasm (and a native `tclsh9.0`, unused since v0.2) |
+| `windows` | `another-rtc-build:windows` | `docker/windows.Dockerfile` (Rocky 9, the vault snapshot) | MinGW-w64 (Fedora's packages: gcc, posix threads, winpthreads-static), cmake, ninja, nasm, unzip, xwin 0.10.0 (the MSVC CRT and SDK for `win-webrtc`; and a native `tclsh9.0`, unused since v0.2) |
 
 The toolchains are the ones libtacky's own images carry for the same
 sources (the same Debian digest, the same Rocky snapshot and MinGW
@@ -344,6 +355,67 @@ the image carries no OpenSSL, so `make libressl` builds LibreSSL 4.3.2
 the default stays empty, the system's OpenSSL through CMake's
 `find_package(OpenSSL)`; `LIBRESSL_PREFIX=own` builds ours there too. The
 Windows build always builds its own (`win-libressl`).
+
+### The webrtc implementation
+
+`webrtc/` builds `libanother_rtc_webrtc.so`, the other implementation of
+`another_rtc.h`, over libwebrtc. Nothing else reaches it -- not `lib`, not
+`test`, not `coverage` -- because its first build downloads 1.4 GB:
+
+```sh
+make webrtc            # fetch, stage, build: _build/linux/webrtc/libanother_rtc_webrtc.so
+make test-webrtc       # its ctest suite
+make webrtc-verify     # its exports, what it links, its glibc floor
+```
+
+What it is built from, and why, is libtacky's recipe (its
+`platforms/webrtc.mk`) without the Tcl, now `webrtc.mk` here:
+
+- **libwebrtc**, prebuilt and static, never from source (that is a 30 GB
+  depot_tools checkout and hours of compiling): the release assets of
+  [shiguredo webrtc-build](https://github.com/shiguredo-webrtc-build/webrtc-build/releases/tag/m154.8037.1.1)
+  **m154.8037.1.1**, each pinned by sha256 in `webrtc.mk`:
+  `webrtc.ubuntu-22.04_x86_64.tar.gz` (`e750206b…`; the oldest Ubuntu they
+  build, for the oldest glibc), `webrtc.android.tar.gz` (`4bd95b1d…`, with
+  libwebrtc's `webrtc.jar`), `webrtc.windows_x86_64.zip` (`7ed43bad…`) and
+  `webrtc.macos_arm64.tar.gz` (`ece889e2…`).
+- **Chromium's clang**, `clang-llvmorg-24-init-3796-g20e97c4b-2.tar.xz` from
+  `commondatastorage.googleapis.com/chromium-browser-clang/` (`Linux_x64`,
+  `86d53b33…`; `Mac_arm64`, `50946ba4…`), and **the libc++ sources**
+  (`libcxx`, `libcxxabi`, buildtools' `third_party/libc++`) from
+  `chromium.googlesource.com` at the commits the prebuilt's own `VERSIONS`
+  names. libwebrtc.a carries its own libc++, built with Chromium's
+  `__config_site` (`std::__Cr`, ABI v2), so `webrtc/` is compiled by that
+  clang against those headers and linked `-nostdlib++`: with the image's
+  gcc it does not link, with another libc++ it links and disagrees about
+  every `std::string`. The library needs no C++ runtime of the system's,
+  so it loads beside Qt's libstdc++. The gitiles tarballs are generated per
+  request and carry no stable checksum: the commit is their pin.
+
+`webrtc-fetch` downloads them into `_build/webrtc/m154.8037.1.1/`
+(`WEBRTC_PREBUILT`; one directory per release, shared by both images,
+checked by sha256 before a tarball is kept and again before each unpack;
+`OFFLINE=1` applies). An existing directory of that layout is taken as it
+is -- libtacky's `_build/webrtc/m154.8037.1.1`, copied in or mounted with
+`ANOTHER_RTC_RUN_ARGS` -- its tarballs' checksums checked again.
+`webrtc-stage` symlinks it into `webrtc/third_party/` (gitignored) under
+the names `webrtc/CMakeLists.txt` looks for; the links are absolute, `/src/…`
+when made in the container, and followed there. `webrtc` configures
+`webrtc/` with CMake and Ninja into `BUILD_DIR/webrtc` and builds it; the
+library has no soname (a host loads it by path, as libtacky loaded
+`libtacky_webrtc.so`). The image needs nothing more: the clang package
+brings its own `ld.lld`, and the static unwinder is gcc's `libgcc_eh.a`.
+
+The other platforms carry over as lanes of their own, each with a fetch, a
+stage and a build goal: **Android** arm64-v8a (`webrtc-android`, in the linux
+image with an NDK mounted, `ANDROID_NDK=`; the NDK gives the sysroot, the
+clang is still Chromium's; a debug-stripped copy and `webrtc.jar` land in
+`BUILD_DIR/webrtc-android/out`), **Windows** x64 (`win-webrtc`, in the
+windows image: Chromium's clang as clang-cl with lld-link, the static MSVC
+runtime as in `webrtc.lib`, over the MSVC CRT and Windows SDK that xwin lays
+down from Microsoft's feed -- running it accepts Microsoft's licence; the
+CRT 14.44.17.14 and SDK 10.0.26100 are pinned) and **macOS** arm64
+(`webrtc-macos`, on the Mac, against Xcode's SDK).
 
 ## Goals and variables
 
@@ -373,6 +445,15 @@ Windows build always builds its own (`win-libressl`).
 | `win-engines`, `win-libressl`, `win-libdatachannel`, `win-codecs` | its parts: the engines' archives for MinGW, LibreSSL for MinGW, `libdatachannel.dll`, the unpacked codecs |
 | `win-verify` | every DLL under `W_LIB_DIR` is PE32+ x86-64 and imports only Windows' DLLs and `libdatachannel.dll` |
 | `win-clean` | drop `WIN_BUILD_DIR` |
+| `webrtc-fetch` | the Linux prebuilt libwebrtc, Chromium's clang and the libc++ sources into `WEBRTC_PREBUILT`; an existing one is kept, its tarballs checked again |
+| `webrtc-stage` | link them into `WEBRTC_SRC/third_party/{webrtc,clang,libcxx,libcxxabi,buildtools-libcxx}` |
+| `webrtc` | `libanother_rtc_webrtc.so` into `BUILD_DIR/webrtc` (after `webrtc-stage`) |
+| `test-webrtc` | that tree's ctest suite, the library on the tests' library path |
+| `webrtc-verify` | the library's exports (`another_rtc_*` alone), its `NEEDED` (no C++ runtime) and its glibc floor |
+| `webrtc-clean` | drop the webrtc build trees (not `WEBRTC_PREBUILT`) |
+| `webrtc-android-fetch`, `webrtc-android-stage`, `webrtc-android` | the same for Android arm64-v8a into `BUILD_DIR/webrtc-android` (`ANDROID_NDK=`) |
+| `win-webrtc-fetch`, `win-webrtc-stage`, `win-webrtc` | the same for Windows x64, with xwin's CRT and SDK, `libanother_rtc_webrtc.dll` into `WIN_BUILD_DIR/webrtc` (windows image) |
+| `webrtc-macos-fetch`, `webrtc-macos-stage`, `webrtc-macos` | the same for macOS arm64, `libanother_rtc_webrtc.dylib` into `BUILD_DIR/webrtc-macos` (on a Mac) |
 | `clean` | the cmake trees, the hard-linked libdatachannel copy, the prefixes (our LibreSSL's too) and the unpacked codecs |
 | `distclean` | `clean` and the tarballs |
 
@@ -400,6 +481,12 @@ A host that wants its own suites to run against the instrumented build calls
 | `W_LIB_DIR` | `WIN_BUILD_DIR/lib` | where `win-lib` puts the DLLs, the archive and the header |
 | `WIN_TRIPLE`, `WIN_SYSROOT` | `x86_64-w64-mingw32`, `/usr/<triple>/sys-root/mingw` | the MinGW toolchain (Fedora's layout) |
 | `WIN_VPX_TARGET` | `x86_64-win64-gcc` | libvpx's configure target for Windows |
+| `WEBRTC_PREBUILT` | `_build/webrtc/<release>` | the fetched libwebrtc, clang and libc++ sources; any existing directory of that layout |
+| `WEBRTC_SRC` | `webrtc` | the CMake project the webrtc goals stage into and build |
+| `WEBRTC_CMAKE_FLAGS` | empty | extra `-D` flags for it |
+| `WEBRTC_RELEASE` and the `WEBRTC_*_ASSET`, `WEBRTC_*_SHA256`, `WEBRTC_CLANG_*` pins | `m154.8037.1.1`, … | the prebuilt and the clang; a new release moves the libc++ commits with it |
+| `ANDROID_NDK` | empty | the NDK `webrtc-android` takes its sysroot from |
+| `XWIN_CRT_VERSION`, `XWIN_SDK_VERSION` | `14.44.17.14`, `10.0.26100` | the MSVC CRT and Windows SDK `win-webrtc-fetch` lays down |
 | `HOST` | empty | `1`: run every goal here, never in a container |
 
 `CMAKE_POLICY_VERSION_MINIMUM=3.5` is set in the environment of every cmake

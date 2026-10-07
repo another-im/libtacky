@@ -1,13 +1,12 @@
-# libtacky_webrtc.so, the webrtc media backend.
+# libanother_rtc_webrtc.so: another_rtc.h (../include) over libwebrtc.
 #
-#   cmake -S . -B build -DTCL_PREFIX=<tcl 9 prefix>
+#   cmake -S . -B build -G Ninja
 #   cmake --build build
 #
 # -DWEBRTC_ANDROID_NDK=<ndk> builds it for Android arm64-v8a instead,
-# -DWEBRTC_WINDOWS_SDK=<xwin splat> -DTCL_SRC=<tcl source> builds
-# libtacky_webrtc.dll for Windows x64, and -DWEBRTC_MACOS=ON builds
-# libtacky_webrtc.dylib for macOS arm64 (on a Mac: it compiles Objective-C++
-# against the platform SDK).
+# -DWEBRTC_WINDOWS_SDK=<xwin splat> builds libanother_rtc_webrtc.dll for
+# Windows x64, and -DWEBRTC_MACOS=ON builds libanother_rtc_webrtc.dylib for
+# macOS arm64 (on a Mac: it compiles Objective-C++ against the platform SDK).
 
 cmake_minimum_required(VERSION 3.20)
 
@@ -55,8 +54,7 @@ elseif(WEBRTC_MACOS)
     set(WEBRTC_LIB ${WEBRTC_PREBUILT_DIR}/lib/libwebrtc.a)
     set(CMAKE_OSX_ARCHITECTURES arm64 CACHE STRING "")
     # No CMAKE_OSX_DEPLOYMENT_TARGET: the default is the running system's, which
-    # is what libtacky.a beside this was built with, and this library is only
-    # ever loaded into that interpreter. Naming an older floor here does not
+    # is what the host loading this library was built with. Naming an older floor here does not
     # lower anything -- the prebuilt libwebrtc.a is itself built for macOS 14 --
     # it only fills the link with "built for newer macOS version" warnings. A
     # release that wants a floor sets it for the whole tree, not for this file.
@@ -83,18 +81,15 @@ endif()
 # and adding the language elsewhere would ask CMake for a compiler that is not
 # there.
 if(WEBRTC_MACOS)
-    project(tacky_webrtc C CXX OBJCXX)
+    project(another_rtc_webrtc C CXX OBJCXX)
     # Everything the C++ half is compiled with -- the pinned libc++, the
     # visibility, the defines -- applies to the Objective-C++ half too, or the
     # .mm objects would carry a different std::string than the archive.
     set(WEBRTC_CXX_LANGS "CXX,OBJCXX")
 else()
-    project(tacky_webrtc C CXX)
+    project(another_rtc_webrtc C CXX)
     set(WEBRTC_CXX_LANGS "CXX")
 endif()
-
-set(TCL_PREFIX ""
-    CACHE PATH "Tcl 9 install providing include/tcl.h and lib/libtclstub.a")
 
 set(WEBRTC_REQUIRED ${WEBRTC_LIB} ${WEBRTC_PREBUILT_DIR}/include)
 if(NOT WIN32)
@@ -109,22 +104,14 @@ foreach(f ${WEBRTC_REQUIRED})
     endif()
 endforeach()
 
-# Windows compiles Tcl's stubs library from source: MinGW's wants MinGW's printf.
-set(TCL_SRC "" CACHE PATH "Tcl 9 source tree; Windows only")
-if(WIN32)
-    if(NOT EXISTS ${TCL_SRC}/generic/tclStubLib.c)
-        message(FATAL_ERROR "TCL_SRC=${TCL_SRC} is not a Tcl source tree.")
-    endif()
-    set(TCL_STUB_SOURCES ${TCL_SRC}/generic/tclStubLib.c ${TCL_SRC}/generic/tclStubLibTbl.c)
-elseif(NOT EXISTS ${TCL_PREFIX}/include/tcl.h OR NOT EXISTS ${TCL_PREFIX}/lib/libtclstub.a)
-    message(FATAL_ERROR
-        "TCL_PREFIX=${TCL_PREFIX} has no include/tcl.h and lib/libtclstub.a. "
-        "Pass -DTCL_PREFIX=<tacky>/build/linux/_build/local.")
-endif()
+# The repository: the header, and src/common.c with what both
+# implementations share (the names, the config check, the event queue
+# behind another_rtc_poll).
+set(ANOTHER_RTC_DIR ${CMAKE_CURRENT_LIST_DIR}/..)
 
-# The frame stream writer (framestream/), the backend's own: a decoded
-# frame and the camera preview go to the frontend over it, in the format
-# every client's reader takes (framestream/README.md).
+# The frame stream writer (framestream/), this implementation's own: a
+# decoded frame and the camera preview go to the frontend over it, in the
+# format every client's reader takes (framestream/README.md).
 set(TFS_DIR ${CMAKE_CURRENT_LIST_DIR}/framestream)
 
 # libwebrtc.a's libc++ was built with this __config_site.
@@ -156,33 +143,42 @@ else()
     set(WEBRTC_EXPORTS ${CMAKE_CURRENT_LIST_DIR}/src/exports.map)
 endif()
 
-set(TFS_SOURCES ${TFS_DIR}/framestream.c ${TFS_DIR}/framestream_log.c)
+set(C_SOURCES ${TFS_DIR}/framestream.c ${TFS_DIR}/framestream_log.c ${ANOTHER_RTC_DIR}/src/common.c)
 
-add_library(tacky_webrtc SHARED
+add_library(another_rtc_webrtc SHARED
     ${WEBRTC_BACKEND_SOURCES}
     ${WEBRTC_PLATFORM_SOURCES}
-    ${TFS_SOURCES}
-    ${TCL_STUB_SOURCES})
+    ${C_SOURCES})
 
 if(NOT WIN32)
-    set_source_files_properties(${TFS_SOURCES} PROPERTIES COMPILE_OPTIONS -std=c11)
+    set_source_files_properties(${C_SOURCES} PROPERTIES COMPILE_OPTIONS -std=c11)
 endif()
 
 # Loaded by path, so no soname. The flags below are complete; no build type.
-set_target_properties(tacky_webrtc PROPERTIES
-    OUTPUT_NAME tacky_webrtc
+set_target_properties(another_rtc_webrtc PROPERTIES
+    OUTPUT_NAME another_rtc_webrtc
     POSITION_INDEPENDENT_CODE ON
     NO_SONAME TRUE
     LINK_DEPENDS "${WEBRTC_EXPORTS}")
 
+target_include_directories(another_rtc_webrtc PRIVATE
+    ${ANOTHER_RTC_DIR}/include
+    ${ANOTHER_RTC_DIR}/src
+    ${TFS_DIR})
+
 if(WIN32)
+    # src/common.c and common.h are pthreads (the event queue), which
+    # clang-cl with the MSVC runtime does not have: this branch needs a
+    # pthreads (winpthreads built for the MSVC runtime, or a shim over
+    # SRWLOCK and CONDITION_VARIABLE) before it builds; see README.md.
     # Chromium's flags that reach the ABI: no RTTI, no exceptions.
-    target_compile_options(tacky_webrtc PRIVATE
+    target_compile_options(another_rtc_webrtc PRIVATE
         /O2 /w
         $<$<COMPILE_LANGUAGE:CXX>:/std:c++20>
         $<$<COMPILE_LANGUAGE:CXX>:/GR->
         $<$<COMPILE_LANGUAGE:CXX>:/EHs-c->)
-    target_compile_definitions(tacky_webrtc PRIVATE
+    target_compile_definitions(another_rtc_webrtc PRIVATE
+        ANOTHER_RTC_BUILDING
         _HAS_EXCEPTIONS=0
         NOMINMAX
         WIN32_LEAN_AND_MEAN
@@ -192,20 +188,14 @@ if(WIN32)
         WINVER=0x0A00
         _CRT_SECURE_NO_WARNINGS
         $<$<COMPILE_LANGUAGE:CXX>:WEBRTC_WIN>
-        $<$<COMPILE_LANGUAGE:CXX>:NDEBUG>
-        $<$<COMPILE_LANGUAGE:CXX>:USE_TCL_STUBS>)
-    target_include_directories(tacky_webrtc SYSTEM PRIVATE
+        $<$<COMPILE_LANGUAGE:CXX>:NDEBUG>)
+    target_include_directories(another_rtc_webrtc SYSTEM PRIVATE
         $<$<COMPILE_LANGUAGE:CXX>:${WEBRTC_PREBUILT_DIR}/include>
         $<$<COMPILE_LANGUAGE:CXX>:${WEBRTC_PREBUILT_DIR}/include/third_party/abseil-cpp>)
-    target_include_directories(tacky_webrtc PRIVATE
-        ${TCL_SRC}/generic
-        ${TFS_DIR})
-    set_target_properties(tacky_webrtc PROPERTIES PREFIX lib)
-    target_link_options(tacky_webrtc PRIVATE /OPT:REF /OPT:ICF)
-    set_source_files_properties(${TCL_STUB_SOURCES} PROPERTIES
-        COMPILE_DEFINITIONS STATIC_BUILD
-        INCLUDE_DIRECTORIES ${TCL_SRC}/win)
-    target_link_libraries(tacky_webrtc PRIVATE
+    # ANOTHER_RTC_API is dllexport there: the DLL exports another_rtc_* alone.
+    set_target_properties(another_rtc_webrtc PROPERTIES PREFIX lib)
+    target_link_options(another_rtc_webrtc PRIVATE /OPT:REF /OPT:ICF)
+    target_link_libraries(another_rtc_webrtc PRIVATE
         ${WEBRTC_LIB}
         winmm secur32 iphlpapi ws2_32 crypt32 advapi32 strmiids dmoguids msdmo wmcodecdspuuid)
     return()
@@ -231,8 +221,8 @@ if(NOT WEBRTC_ANDROID_NDK)
     target_include_directories(mic_gain_test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src)
     target_compile_features(mic_gain_test PRIVATE cxx_std_17)
     add_test(NAME mic_gain COMMAND mic_gain_test)
-    # The data channel receive budget (src/recv_budget.h): bytes queued to
-    # the Tcl thread are counted, the cap trips once and closes the channel.
+    # The data channel receive budget (src/recv_budget.h): bytes queued for
+    # the host are counted, the cap trips once and closes the channel.
     add_executable(recv_budget_test ${CMAKE_CURRENT_LIST_DIR}/tests/recv_budget_test.cc)
     target_include_directories(recv_budget_test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src)
     target_compile_features(recv_budget_test PRIVATE cxx_std_17)
@@ -240,11 +230,14 @@ if(NOT WEBRTC_ANDROID_NDK)
     add_test(NAME recv_budget COMMAND recv_budget_test)
 endif()
 
-# C++ (and, on macOS, Objective-C++); x11_stubs.c and rtc-mv are plain C.
-target_compile_options(tacky_webrtc PRIVATE
-    -O2 -g0 -w
+# C++ (and, on macOS, Objective-C++); x11_stubs.c, the frame stream writer and
+# common.c are plain C. Hidden by default: what is exported carries
+# ANOTHER_RTC_API, and the export list below says the same. libwebrtc's
+# headers are system headers, so the warnings are ours.
+target_compile_options(another_rtc_webrtc PRIVATE
+    -O2 -g0 -Wall -Wextra
+    -fvisibility=hidden
     $<$<COMPILE_LANGUAGE:${WEBRTC_CXX_LANGS}>:-std=c++20>
-    $<$<COMPILE_LANGUAGE:${WEBRTC_CXX_LANGS}>:-fvisibility=hidden>
     $<$<COMPILE_LANGUAGE:${WEBRTC_CXX_LANGS}>:-fvisibility-inlines-hidden>
     $<$<COMPILE_LANGUAGE:${WEBRTC_CXX_LANGS}>:-nostdinc++>
     # Chromium builds arm64 Android with relative vtables.
@@ -252,7 +245,7 @@ target_compile_options(tacky_webrtc PRIVATE
     # The camera file owns its AVFoundation objects through ARC.
     $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
 
-target_compile_definitions(tacky_webrtc PRIVATE
+target_compile_definitions(another_rtc_webrtc PRIVATE
     $<$<COMPILE_LANGUAGE:${WEBRTC_CXX_LANGS}>:_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_EXTENSIVE>
     $<$<COMPILE_LANGUAGE:${WEBRTC_CXX_LANGS}>:_LIBCPP_DISABLE_VISIBILITY_ANNOTATIONS>
     $<$<COMPILE_LANGUAGE:${WEBRTC_CXX_LANGS}>:_LIBCXXABI_DISABLE_VISIBILITY_ANNOTATIONS>
@@ -260,19 +253,14 @@ target_compile_definitions(tacky_webrtc PRIVATE
     $<$<AND:$<COMPILE_LANGUAGE:${WEBRTC_CXX_LANGS}>,$<NOT:$<BOOL:${WEBRTC_MACOS}>>>:WEBRTC_LINUX>
     $<$<AND:$<COMPILE_LANGUAGE:${WEBRTC_CXX_LANGS}>,$<BOOL:${WEBRTC_MACOS}>>:WEBRTC_MAC>
     $<$<AND:$<COMPILE_LANGUAGE:${WEBRTC_CXX_LANGS}>,$<BOOL:${WEBRTC_ANDROID_NDK}>>:WEBRTC_ANDROID>
-    $<$<COMPILE_LANGUAGE:${WEBRTC_CXX_LANGS}>:NDEBUG>
-    $<$<COMPILE_LANGUAGE:${WEBRTC_CXX_LANGS}>:USE_TCL_STUBS>)
+    $<$<COMPILE_LANGUAGE:${WEBRTC_CXX_LANGS}>:NDEBUG>)
 
-target_include_directories(tacky_webrtc SYSTEM PRIVATE
+target_include_directories(another_rtc_webrtc SYSTEM PRIVATE
     $<$<COMPILE_LANGUAGE:${WEBRTC_CXX_LANGS}>:${WEBRTC_CFG_DIR}>
     $<$<COMPILE_LANGUAGE:${WEBRTC_CXX_LANGS}>:${CMAKE_CURRENT_LIST_DIR}/third_party/libcxx/include>
     $<$<COMPILE_LANGUAGE:${WEBRTC_CXX_LANGS}>:${CMAKE_CURRENT_LIST_DIR}/third_party/libcxxabi/include>
     $<$<COMPILE_LANGUAGE:${WEBRTC_CXX_LANGS}>:${WEBRTC_PREBUILT_DIR}/include>
-    $<$<COMPILE_LANGUAGE:${WEBRTC_CXX_LANGS}>:${WEBRTC_PREBUILT_DIR}/include/third_party/abseil-cpp>
-    $<$<COMPILE_LANGUAGE:${WEBRTC_CXX_LANGS}>:${TCL_PREFIX}/include>)
-
-target_include_directories(tacky_webrtc PRIVATE
-    ${TFS_DIR})
+    $<$<COMPILE_LANGUAGE:${WEBRTC_CXX_LANGS}>:${WEBRTC_PREBUILT_DIR}/include/third_party/abseil-cpp>)
 
 # libwebrtc.a carries its own libc++, and on Android its unwinder too.
 if(WEBRTC_MACOS)
@@ -286,18 +274,18 @@ if(WEBRTC_MACOS)
                     COMMAND_ERROR_IS_FATAL ANY)
     message(STATUS "macOS linker: ${WEBRTC_MACOS_LD}")
     # ld64's spellings of the same two things: export exactly the listed
-    # symbol and drop what nothing reaches. (An undefined symbol is an error
+    # symbols and drop what nothing reaches. (An undefined symbol is an error
     # here without asking; the flag that says so is deprecated.) The frameworks
     # below are a superset of what the archive turns out to call, so the
     # load commands are trimmed to the ones actually used.
-    target_link_options(tacky_webrtc PRIVATE
+    target_link_options(another_rtc_webrtc PRIVATE
         -nostdlib++
         -fuse-ld=${WEBRTC_MACOS_LD}
         -Wl,-exported_symbols_list,${WEBRTC_EXPORTS}
         -Wl,-dead_strip
         -Wl,-dead_strip_dylibs)
 else()
-    target_link_options(tacky_webrtc PRIVATE
+    target_link_options(another_rtc_webrtc PRIVATE
         -nostdlib++
         -fuse-ld=lld
         -Wl,--version-script=${WEBRTC_EXPORTS}
@@ -317,11 +305,10 @@ if(WEBRTC_ANDROID_NDK)
     list(JOIN _jni_natives " " _jni_natives)
     file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/jni_natives.ld "EXTERN(${_jni_natives})\n")
 
-    target_link_options(tacky_webrtc PRIVATE --unwindlib=none -Wl,-z,max-page-size=16384)
-    target_link_libraries(tacky_webrtc PRIVATE
+    target_link_options(another_rtc_webrtc PRIVATE --unwindlib=none -Wl,-z,max-page-size=16384)
+    target_link_libraries(another_rtc_webrtc PRIVATE
         ${CMAKE_CURRENT_BINARY_DIR}/jni_natives.ld
         ${WEBRTC_LIB}
-        ${TCL_PREFIX}/lib/libtclstub.a
         -llog -lOpenSLES -lEGL -lGLESv2 -landroid -ldl -lm -lc)
 elseif(WEBRTC_MACOS)
     # What libwebrtc reaches for on this platform: CoreAudio and AudioToolbox
@@ -330,9 +317,8 @@ elseif(WEBRTC_MACOS)
     # hardware codecs, CoreGraphics and AppKit for the screen and window
     # metrics, IOKit and SystemConfiguration for the device and network
     # queries, Security for the TLS roots. Foundation underneath all of it.
-    target_link_libraries(tacky_webrtc PRIVATE
+    target_link_libraries(another_rtc_webrtc PRIVATE
         ${WEBRTC_LIB}
-        ${TCL_PREFIX}/lib/libtclstub.a
         "-framework Foundation" "-framework CoreFoundation"
         "-framework CoreAudio" "-framework AudioToolbox"
         "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo"
@@ -341,10 +327,9 @@ elseif(WEBRTC_MACOS)
         "-framework Metal" "-framework QuartzCore"
         "-framework Security" "-framework SystemConfiguration")
 else()
-    target_link_options(tacky_webrtc PRIVATE -Wl,--exclude-libs,ALL)
+    target_link_options(another_rtc_webrtc PRIVATE -Wl,--exclude-libs,ALL)
     # Static unwinder.
-    target_link_libraries(tacky_webrtc PRIVATE
+    target_link_libraries(another_rtc_webrtc PRIVATE
         ${WEBRTC_LIB}
-        ${TCL_PREFIX}/lib/libtclstub.a
         -l:libgcc_eh.a -lgcc -lpthread -ldl -lm -lc)
 endif()

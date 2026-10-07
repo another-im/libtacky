@@ -64,7 +64,7 @@ def syntax(path):
         return 'tcl'
     if path.endswith('.pc.in'):
         return 'hash'
-    return {'.c': 'c', '.h': 'c', '.cc': 'c', '.cpp': 'c', '.hpp': 'c',
+    return {'.c': 'c', '.h': 'c', '.cc': 'c', '.cpp': 'c', '.hpp': 'c', '.mm': 'c',
             '.tcl': 'tcl', '.py': 'hash', '.sh': 'hash', '.mk': 'hash',
             '.Dockerfile': 'hash', '': 'hash' if base in ('Makefile',) else None}.get(ext)
 
@@ -73,7 +73,7 @@ def language(path):
     s = syntax(path)
     base = os.path.basename(path)
     if s == 'c':
-        return 'C'
+        return 'C++' if path.endswith(('.cc', '.cpp', '.hpp', '.mm')) else 'C'
     if s == 'tcl':
         return 'Tcl'
     if path.endswith('.py'):
@@ -163,6 +163,8 @@ COMPONENTS = [
      ('rtc-ma/',), r'^rtc-ma/tests/'),
     ('`rtc-mv/`', 'the video engine: V4L2 and test cameras, VP8 over libvpx, RTP, frame streams',
      ('rtc-mv/',), r'^rtc-mv/tests/'),
+    ('`webrtc/`', 'libanother_rtc_webrtc: the same C API over libwebrtc, with its frame stream writer',
+     ('webrtc/',), r'^webrtc/tests/'),
 ]
 OTHER = ('everything else', 'the Makefile, the CMake projects, docker/, tools/')
 
@@ -283,7 +285,7 @@ def architecture(root, cells, total_cell, run):
         lines.append('| %s | %s | %s | %s%s | %s | %s |' % (
             name, ', '.join(c['langs']), what, fmt(c['code']), gen, fmt(c['tests']),
             cells.get(name, '--')))
-    split = ' \u00b7 '.join('%s %s' % (l, fmt(by_lang[l])) for l in ('C', 'Tcl') if by_lang.get(l))
+    split = ' \u00b7 '.join('%s %s' % (l, fmt(by_lang[l])) for l in ('C', 'C++', 'Tcl') if by_lang.get(l))
     lines.append('| **total** (without *everything else*) | %s | | **%s** | **%s** | %s |'
                  % (split, fmt(code), fmt(tests), total_cell))
     lines.append('')
