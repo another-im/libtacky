@@ -48,6 +48,7 @@ proc ::tacky::session::stream::Dial {S} {
     Set $S stream $h
     Set $S authenticated 0
     Set $S negstate ""
+    Set $S heldtrace ""
     if {[catch {tacky::stream connect $h [ConnectDict $S]} err]} {
         session::End $S transport "cannot dial: $err"
     }
@@ -143,9 +144,11 @@ proc ::tacky::session::stream::OnStream {S gen h kind data} {
         }
         cert    { OnCert $S $data }
         log     {
-            session::Log $S [dict get $data level] [dict get $data text]
+            # The core's levels in jlog's words.
+            set level [string map {warn warning} [dict get $data level]]
+            session::Log $S $level [dict get $data text]
         }
-        trace   { console::Trace $S [dict get $data dir] [dict get $data text] }
+        trace   { OnTrace $S [dict get $data dir] [dict get $data text] }
         closed  {
             set text [dict get $data text]
             if {$text eq ""} { set text "connection closed ([dict get $data reason])" }
@@ -155,11 +158,28 @@ proc ::tacky::session::stream::OnStream {S gen h kind data} {
     if {[Exists $S]} { liveness::Settle $S }
 }
 
+# What the core said and heard before the host's stream (the STARTTLS
+# preamble), for the console. The server's stream header in it is held
+# until OPEN says whether the core opened the stream itself, in which case
+# the same header comes as HEADER and is shown from there.
+proc ::tacky::session::stream::OnTrace {S dir text} {
+    if {$dir eq "in" && [regexp {^\s*(<\?xml[^>]*\?>)?\s*<stream:stream} $text]} {
+        Set $S heldtrace $text
+        return
+    }
+    console::Trace $S $dir $text
+}
+
 # The connection is up and secured. The stream is opened now, unless the
 # core opened it itself in the clear (TLS preferred, a server with no
 # <starttls/>), in which case its header and features are on their way.
 proc ::tacky::session::stream::OnOpen {S link} {
     if {[Get $S opened]} return
+    set held [Get $S heldtrace]
+    if {$held ne "" && !([dict exists $link opened] && [dict get $link opened])} {
+        console::Trace $S in $held
+    }
+    Set $S heldtrace ""
     Set $S link $link
     Set $S encrypted [expr {[dict exists $link encrypted] && [dict get $link encrypted] ? 1 : 0}]
     Set $S framed [expr {[dict exists $link transport] && [dict get $link transport] eq "websocket"}]
@@ -168,6 +188,9 @@ proc ::tacky::session::stream::OnOpen {S link} {
     Phase $S header
     if {[dict exists $link opened] && [dict get $link opened]} {
         Set $S opened 1
+        # The server's header the core read in the clear comes again as
+        # HEADER: its trace is not shown twice.
+        Set $S heldtrace ""
         return
     }
     Open $S

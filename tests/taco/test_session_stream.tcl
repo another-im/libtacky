@@ -407,3 +407,26 @@ test stream-r10-the-bound-jid-any-case {the bound JID is compared with user@doma
     set e [first auth_error]
     lappend out [dict get $e reason] [rig::st state]
 } -result {1 {Server bound an unexpected JID} disconnected}
+
+test stream-the-core-trace-and-log {the core's preamble shows in the console; the server's header it read in the clear is shown once, from HEADER; the core's warn is jlog's warning} -body {
+    set out {}
+    foreach opened {0 1} {
+        set S [rig::new -allow-plain 1]
+        tacky::session::console $S 1
+        tacky::session::connect $S
+        set h [rig::h]
+        mockstream::Deliver $h trace {dir out text {<?xml version='1.0'?><stream:stream to='example.test'>}}
+        mockstream::Deliver $h trace {dir in text {<?xml version='1.0'?><stream:stream from='example.test' id='p'>}}
+        mockstream::Deliver $h log {level warn text slow}
+        mockstream::opened $h [list encrypted [expr {!$opened}] opened $opened]
+        mockstream::header $h
+        set ins 0
+        set lvl ""
+        foreach e [rig::events] {
+            if {[dict get $e type] eq "console" && [dict get $e dir] eq "in"} { incr ins }
+            if {[dict get $e type] eq "log" && [dict get $e text] eq "slow"} { set lvl [dict get $e level] }
+        }
+        lappend out $ins $lvl
+    }
+    set out
+} -result {2 warning 1 warning}
