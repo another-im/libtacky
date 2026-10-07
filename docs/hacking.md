@@ -41,3 +41,15 @@ Never edit these by hand; `make docs` rewrites them all.
   tracked in git. Its Tcl reference part comes from the file headers of the
   `tacky::*` packages: a public command goes in its file's header, or
   `make check-api` fails
+
+## The crate repositories
+
+`tacky-core`, `tacky-crypto`, `tacky-keyring`, `tacky-omemo` and
+`tacky-media` are also published as repositories of their own. They are
+mirrors made from this one, not places to commit: change a crate here, and
+the next publish carries the change over.
+
+    make subtree-dry-run    # split each crate, print what would be pushed
+    make subtree-push       # split and push each one as its repository's main
+
+Both run on the host, from a clean tree (`tools/subtree.sh`).

@@ -1447,3 +1447,19 @@ handbook:
 	python3 $(TACKY_DIR)/tools/api/api.py handbook $(TACKY_DIR)/dist/HANDBOOK.md
 
 docs: gen-api doc stats doap handbook
+
+## subtree-push: publish tacky-core, tacky-crypto, tacky-keyring, tacky-omemo
+##   and tacky-media as standalone repositories (tools/subtree.sh): each is
+##   split out with `git subtree split` into the local branch split/<crate>
+##   and pushed to $(SUBTREE_REMOTE)/<crate>.git as main, forced with a lease
+##   on that main only. The mirrors are made here, never committed to. On the
+##   host, from a clean tree; SUBTREE_CRATES names a subset
+## subtree-dry-run: the same splits, nothing pushed: prints each split's head
+SUBTREE_REMOTE ?= ssh://git@dev.another.im:3022/another-im
+SUBTREE_CRATES ?=
+.PHONY: subtree-push subtree-dry-run
+subtree-push:
+	SUBTREE_REMOTE=$(SUBTREE_REMOTE) sh $(TACKY_DIR)/tools/subtree.sh $(SUBTREE_CRATES)
+
+subtree-dry-run:
+	SUBTREE_REMOTE=$(SUBTREE_REMOTE) sh $(TACKY_DIR)/tools/subtree.sh --dry-run $(SUBTREE_CRATES)

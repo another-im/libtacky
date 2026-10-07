@@ -193,6 +193,19 @@ become their own repositories. Build outputs land only under `_build/` and
 `dist/`. Candidates to split out once their ABIs settle: `tacky-crypto` and
 `tacky-omemo`.
 
+**The crate mirrors (2026-10-07).** The five crates are published as
+standalone repositories, ssh://git@dev.another.im:3022/another-im/<crate>.git,
+by `tools/subtree.sh` (`make subtree-push`, on the host, from a clean tree):
+`git subtree split --prefix=<crate> -b split/<crate>`, pushed as the
+mirror's `main` with a lease on that ref alone (the value `git ls-remote`
+read just before), never on a libtacky branch. They are published mirrors,
+not places to commit: a change goes into libtacky and the next push carries
+it; a commit made in a mirror is overwritten. `make subtree-dry-run` splits
+and prints without pushing. tacky-media carries its libdatachannel
+submodule as a gitlink, and `tacky-media/.gitmodules` (the same URL, its
+path relative to tacky-media) becomes the mirror's own; libtacky reads only
+its root `.gitmodules`, so that nested file changes nothing here.
+
 **libtacky does not know its hosts (2026-10-07).** No code, check or
 generator here names a client application. The schema has no per-method
 `hosts` list. `tools/api/api.py gen --ts FILE --swift FILE` writes typed

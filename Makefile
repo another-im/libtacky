@@ -22,7 +22,8 @@
 # launch with all its work in there (the build image has no engine to start
 # it from), and the integration runs, which launch their server's container
 # and run the suites in the build image (tests/servers/in_image.sh). Really
-# on the host: help, the iOS and macOS
+# on the host: help, subtree-push and subtree-dry-run (git runs on the
+# host; a worktree's .git is outside the container's /src), the iOS and macOS
 # slices (Xcode only runs on a Mac; a container engine there runs Linux) and
 # the android ones (a client's android image builds them, with its NDK),
 # webrtc-macos and webrtc-android among them.
@@ -33,7 +34,7 @@ ifeq ($(shell uname -s),Darwin)
 HOST          ?= 1
 endif
 IN_CONTAINER  := $(or $(LIBTACKY_IN_CONTAINER),$(ANOTHERIM_IN_CONTAINER),$(wildcard /.dockerenv),$(wildcard /run/.containerenv))
-HOST_GOALS    := help docker-windows test-tacky-prosody test-tacky-ejabberd \
+HOST_GOALS    := help subtree-push subtree-dry-run docker-windows test-tacky-prosody test-tacky-ejabberd \
                  test-integration host-swift ios-ext-libs ios-lib \
                  android-ext-libs android-lib webrtc-android webrtc-macos
 WINDOWS_GOALS := win-ext-libs win-lib
