@@ -2,9 +2,9 @@
  * tls.c - the TLS commands of the `tacky::core` package (the tackycore
  * extension), under its net part: TLS as a stacked channel, over
  * tacky-core's sans-io rustls object (tacky_net_tls_*, src/ffi/net/tls.rs;
- * tacky_tls_* until 2026-10-07). The https of the HTTP engine
- * tacky::core::net::http (tacky/core/net/http.tcl), which wraps the socket
- * tacky::core::net::socket::connect hands it (net.c, HTTP-TCL.md §2): the
+ * tacky_tls_* until 2026-10-07). The https of the HTTP library
+ * tacky::http (tacky/http/), which wraps the socket
+ * tacky::core::net::socket::connect hands it (net.c) through its -tls plug: the
  * XMPP connection's own roots and anchors, from Tcl.
  *
  *   tacky::core::net::tls::import CHAN -servername HOST ?-cafile PATH? ?-pin SHA256?

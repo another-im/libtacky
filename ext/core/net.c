@@ -2,11 +2,10 @@
  * net.c - the socket commands of the `tacky::core` package (the tackycore
  * extension): a TCP connect done by tacky-core's net subsystem
  * (tacky_net_socket_*, src/ffi/net/socket.rs) and handed to Tcl as an
- * ordinary socket. ::tacky::core::net has three children: socket (this
- * file), tls (tls.c, the TLS channel stacked on such a socket) and http
- * (Tcl, at package load: the HTTP engine tacky::core::net::http,
- * tacky/core/net/http.tcl, which dials with socket::connect and wraps the
- * socket with tls::import for https).
+ * ordinary socket. ::tacky::core::net has two children: socket (this
+ * file) and tls (tls.c, the TLS channel stacked on such a socket). HTTP is
+ * the Tcl library tacky::http (tacky/http/), which dials with
+ * socket::connect and wraps the socket with tls::import for https.
  *
  *   tacky::core::net::socket::connect HOST PORT ?-timeout MS? -command CB  -> TOKEN
  *   tacky::core::net::socket::cancel TOKEN                       (no-op when done)

@@ -210,7 +210,7 @@ while {![set done [tacky::core::net::tls::handshake $c]] && $n < 500} { incr n; 
 check "a non-blocking handshake: 0 while running, then 1" {$done == 1 && $n > 0}
 close $c
 
-# The shape tacky/net uses: its own connect, import on the connected
+# The shape tacky/http uses: its own connect, import on the connected
 # socket, and tacky::core::net::tls::handshake called on each readable event until it
 # answers 1; only then the request.
 array unset ::got

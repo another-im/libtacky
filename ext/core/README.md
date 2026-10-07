@@ -231,9 +231,8 @@ poll that fails and a cancel refused.
 TLS as a stacked channel over any byte channel, in the manner of `zlib
 push`, with the XMPP connection's roots and the user's accepted
 certificates (`-pin`, `-ignore-until`; CERTPIN): the https of the HTTP
-library `tacky::http` (`tacky/http/`; the interim engine
-`tacky::core::net::http`, `tacky/core/net/http.tcl`, until it is
-replaced -- see `tacky/http/README.md`).
+library `tacky::http` (`tacky/http/`, see its README; the interim engine
+`tacky::core::net::http` in tacky/core/net/ lasted one day, 2026-10-07).
 `socket` is `::socket` and then `import`, what `http::register
 https 443 tacky::core::net::tls::socket` calls. Non-blocking mode and the readable
 and writable events work as on a socket; a TLS failure is a channel error with

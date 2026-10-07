@@ -798,7 +798,7 @@ ios-lib:
 #   file and pipe calls; the one the first link proof added) -- and naming
 #   them is the host's business (the Tauri shell's Windows link); an archive
 #   records no such thing.
-# * The transfers' HTTP client is Tcl (tacky/net, in the image) over
+# * The transfers' HTTP client is Tcl (tacky/http, in the image) over
 #   tacky::core::net and its tls (in the archive), as on every other target; which backend a
 #   Windows host picks is TRANSFER.md §3's.
 #

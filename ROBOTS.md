@@ -79,6 +79,14 @@ it. A Tcl program calls its one-call verbs (`tacky::http::get`, `post`,
 request spec and the events. (The engine was `tacky::core::net::http`, a
 third child of `net`, `tacky/core/net/http.tcl`, until the library
 replaced it with a rewrite for readability, documentation and tests.)
+The library moves at most 64 KiB per event-loop turn (`CHUNK` in
+`tacky/http/transfer.tcl`: one read, one text-body write or one `fcopy
+-size`), so transfers side by side never stall the interpreter;
+`tests/http/test_http_parallel.tcl` measures the worst stall under its
+`WORST_STALL_MS` bound of 50 ms (0 to 9 ms measured). `tests/run.tcl` runs
+tests/client and tests/http; `run.tcl http` runs that directory, `run.tcl
+http/test_x.tcl` one suite, and the suites never call `cleanupTests`,
+which would zero the counts the runner reads.
 Tacky's own transfers
 (file.tcl, the directory) use it through the
 transfer object's `builtin` backend, and a host makes its own through the
@@ -375,9 +383,9 @@ library of its own, `tacky::http` (`tacky/http/`) -- the name
 HTTP/1.1 over `tacky::core::net::socket` with TLS still plugged in by
 `tacky::core::net::tls::import` by default. Unlike every rename before it,
 this one is a rewrite for readability, documentation and tests, not a
-plain move: `tacky::core::net::http` (`tacky/core/net/http.tcl`) stays the
-reference for behaviour, and test_https.tcl the conformance suite, until
-the library replaces it, and `tacky::core::net` keeps only `socket` and
+plain move: `tacky::core::net::http` (`tacky/core/net/http.tcl`) was the
+reference for behaviour, and test_https.tcl stayed the conformance suite
+(99 cases, unchanged but for names), and `tacky::core::net` keeps only `socket` and
 `tls` from here on. See `tacky/http/README.md`. The package `tackywire`
 (lib/wire/tackywire.tcl) is `tacky::wire` (tacky/wire/wire.tcl); `tackymedia`
 and `tackymedia::native`, `::host` and `::remote` are `tacky::media` and
@@ -467,8 +475,8 @@ Facts for a host moving its libtacky pin past `v1.0.0-alpha6`, read from
   `ext/keyring` is gone). `tacky::core::tls` is `tacky::core::net::tls`.
   HTTP's package has moved more than once since: `tacky::https`
   (`tacky/https/`) became `tacky::net` (`tacky::net::https::*`), then
-  `tacky::core::net::http` (`tacky/core/net/http.tcl`, the engine today),
-  and is being replaced by the standalone library `tacky::http`
+  `tacky::core::net::http` (`tacky/core/net/http.tcl`, for one day),
+  and then the standalone library `tacky::http`
   (`tacky/http/`, over `tacky::core::net::socket` with TLS plugged in) --
   see `tacky/http/README.md` once it lands.
 - **Errorcodes follow each move.** A command's errorcode names its own

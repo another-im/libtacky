@@ -33,7 +33,7 @@
 # the prefix). The
 # XMPP stream's TLS is rustls inside
 # tacky-core's stream core. OpenSSL left on 2026-09-19 (ROBOTS.md 10.41), and
-# the builtin transfer backend's client (tacky/net, Tcl) runs its https
+# the builtin transfer backend's client (tacky/http, Tcl) runs its https
 # over tacky::core::net::tls, the same rustls.
 # Nothing here needs mbedtls.
 
@@ -317,8 +317,8 @@ tacky-crypto: $(TACKY_CRYPTO_A)
 $(TACKY_CRYPTO_A): $(wildcard $(TACKY_CRYPTO_DIR)/src/*.rs) $(TACKY_CRYPTO_DIR)/Cargo.toml $(TACKY_CRYPTO_DIR)/Cargo.lock
 	$(CARGO) build $(TACKY_CRYPTO_CARGO) --release --lib
 
-## tls-test-server: the HTTPS peer of the tacky::core::net::tls and tacky::net suites (the
-##   latter is tests/client/test_https.tcl, tacky/net's)
+## tls-test-server: the HTTPS peer of the tacky::core::net::tls and tacky::http suites (the
+##   latter are tests/client/test_https.tcl and tests/http/)
 ##   (tacky-core/examples/tls_test_server.rs) -> $(TLS_TEST_SERVER). Run as
 ##   `tls-test-server --cert PEM`: it writes its certificate to PEM, prints
 ##   `port N`, and exits when its stdin ends.
@@ -595,7 +595,7 @@ $(EXT_DIR)/sqlite3/sqlite3.so: $(SQLCIPHER_AMALG) $(SQLITE3_PROVIDER) $(TACKY_CR
 ##   TLS as a Tcl stacked channel
 ##   (tacky::core::net::tls::import/socket/handshake/status, HTTP-TCL.md §2;
 ##   tacky::core::tls until 2026-10-07) over
-##   the sans-io rustls object, the transport of tacky/net's https with the
+##   the sans-io rustls object, the transport of tacky/http's https with the
 ##   XMPP connection's roots. The XML and TLS halves were extensions of their
 ##   own until 2026-10-07, then the packages tackyxml and tackytls beside
 ##   tackycore until the rename that day. The keyring (keyring.c:
@@ -1199,7 +1199,7 @@ test-tclemnotify-native:
 ## test-tacky: Tacky's own suite, one process per suite, under Tcl 9.
 ##   Green since Phase 3 (2026-09-17). `tclsh9.0 tests/run.tcl -v` in this
 ##   directory prints each failure's detail. The file suites transfer over
-##   Tacky's own client (TRANSFER.md §8), tacky/net over tackytls.
+##   Tacky's own client (TRANSFER.md §8), tacky/http over tacky::core::net.
 # On a webrtc build the suites that need a native backend for real run over
 # WEBRTC_SO through the binding (tests/client/helpers.tcl: TACKY_WEBRTC_LIB).
 TACKY_MEDIA_ENV := $(if $(MEDIA_WEBRTC),TACKY_WEBRTC_LIB=$(abspath $(WEBRTC_SO)))

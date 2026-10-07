@@ -24,7 +24,7 @@ connection.tcl, omemo.tcl, transfer.tcl, push.tcl), and the HTTP library
 `tacky::core::net::socket::connect` and wraps https with
 `tacky::core::net::tls::import` by default (a pluggable `-tls`); see
 `tacky/http/README.md`. (The interim engine `tacky::core::net::http`,
-`tacky/core/net/http.tcl`, is the stepping stone the library replaces.)
+`tacky/core/net/http.tcl`, lasted one day, 2026-10-07.)
 `tacky::media::rtc`
 is loaded by the native media backends only (`webrtc` or `datachannel`; a
 build with neither has no `_build/ext/media/` at all). They are built under

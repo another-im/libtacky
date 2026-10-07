@@ -3,7 +3,7 @@
 # A host moves no bytes over HTTP of its own: an upload into a XEP-0363
 # slot, the download of an attachment, the SSO broker's token exchange all
 # go through this module and the transfer object under it, so they get
-# tacky/core/net over tacky::core::net::socket::connect, wrapped for https
+# tacky/http over tacky::core::net::socket::connect, wrapped for https
 # in tacky::core::net::tls -- rustls, the platform's roots and the user's
 # anchor (tls_ca_file) -- the
 # certificate answers of the account they are made for (CERTPIN: its pins
