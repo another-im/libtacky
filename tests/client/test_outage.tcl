@@ -27,7 +27,7 @@ proc pump {ms} { after $ms {set ::_pumped 1}; vwait ::_pumped }
 
 # -- the HTTPS server ------------------------------------------------------------
 
-testConstraint coreTls [expr {![catch {package require tacky::core}] && [info commands ::tacky::core::tls::import] ne ""}]
+testConstraint coreTls [expr {![catch {package require tacky::core}] && [info commands ::tacky::core::net::tls::import] ne ""}]
 set tlsServerBin ""
 if {[info exists ::env(TLS_TEST_SERVER)] && [file executable $::env(TLS_TEST_SERVER)]} {
     set tlsServerBin $::env(TLS_TEST_SERVER)

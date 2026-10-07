@@ -10,7 +10,7 @@
  * real function (dlsym RTLD_NEXT) unless the environment variable
  * TACKY_FAULT names it:
  *
- *     TACKY_FAULT="tacky_tls_eof=2 flock=5"
+ *     TACKY_FAULT="tacky_net_tls_eof=2 flock=5 tacky_net_socket_new=0"
  *
  * a space-separated list of NAME=CODE; a named function returns CODE without
  * calling the real one -- or, for one that returns a pointer, NULL; for
@@ -118,6 +118,34 @@ tacky_stream_connect(tacky_stream_t *s, const tacky_stream_config_t *cfg)
     return real(s, cfg);
 }
 
+tacky_net_socket_t *
+tacky_net_socket_new(tacky_str_t host, uint16_t port, uint32_t timeout_ms,
+                      tacky_stream_wake_fn wake, void *ud)
+{
+    int code;
+    REAL(tacky_net_socket_new);
+    if (fault(__func__, &code)) return NULL;
+    return real(host, port, timeout_ms, wake, ud);
+}
+
+int
+tacky_net_socket_poll(tacky_net_socket_t *h, tacky_net_socket_event_t *ev)
+{
+    int code;
+    REAL(tacky_net_socket_poll);
+    if (fault(__func__, &code)) return code;
+    return real(h, ev);
+}
+
+int
+tacky_net_socket_cancel(tacky_net_socket_t *h)
+{
+    int code;
+    REAL(tacky_net_socket_cancel);
+    if (fault(__func__, &code)) return code;
+    return real(h);
+}
+
 int
 tacky_keyring_call(const char *method, const char *json_in, char **json_out)
 {
@@ -137,38 +165,38 @@ flock(int fd, int op)
 }
 
 int
-tacky_tls_new_trusting(const char *server_name, const char *ca_file,
-                       const tacky_trust_override_t *overrides, size_t n_overrides, TackyTls **out)
+tacky_net_tls_new_trusting(const char *server_name, const char *ca_file,
+                       const tacky_trust_override_t *overrides, size_t n_overrides, tacky_net_tls_t **out)
 {
     int code;
-    REAL(tacky_tls_new_trusting);
+    REAL(tacky_net_tls_new_trusting);
     if (fault(__func__, &code)) return code;
     return real(server_name, ca_file, overrides, n_overrides, out);
 }
 
 int
-tacky_tls_write(TackyTls *t, const uint8_t *plain, size_t len)
+tacky_net_tls_write(tacky_net_tls_t *t, const uint8_t *plain, size_t len)
 {
     int code;
-    REAL(tacky_tls_write);
+    REAL(tacky_net_tls_write);
     if (fault(__func__, &code)) return code;
     return real(t, plain, len);
 }
 
 int
-tacky_tls_read(TackyTls *t, uint8_t *buf, size_t cap, size_t *got)
+tacky_net_tls_read(tacky_net_tls_t *t, uint8_t *buf, size_t cap, size_t *got)
 {
     int code;
-    REAL(tacky_tls_read);
+    REAL(tacky_net_tls_read);
     if (fault(__func__, &code)) return code;
     return real(t, buf, cap, got);
 }
 
 int
-tacky_tls_eof(TackyTls *t)
+tacky_net_tls_eof(tacky_net_tls_t *t)
 {
     int code;
-    REAL(tacky_tls_eof);
+    REAL(tacky_net_tls_eof);
     if (fault(__func__, &code)) return code;
     return real(t);
 }

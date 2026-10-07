@@ -34,7 +34,7 @@
 # XMPP stream's TLS is rustls inside
 # tacky-core's stream core. OpenSSL left on 2026-09-19 (ROBOTS.md 10.41), and
 # the builtin transfer backend's client (tacky/net, Tcl) runs its https
-# over tacky::core::tls, the same rustls.
+# over tacky::core::net::tls, the same rustls.
 # Nothing here needs mbedtls.
 
 TACKY_DIR     ?= .
@@ -317,7 +317,7 @@ tacky-crypto: $(TACKY_CRYPTO_A)
 $(TACKY_CRYPTO_A): $(wildcard $(TACKY_CRYPTO_DIR)/src/*.rs) $(TACKY_CRYPTO_DIR)/Cargo.toml $(TACKY_CRYPTO_DIR)/Cargo.lock
 	$(CARGO) build $(TACKY_CRYPTO_CARGO) --release --lib
 
-## tls-test-server: the HTTPS peer of the tacky::core::tls and tacky::net suites (the
+## tls-test-server: the HTTPS peer of the tacky::core::net::tls and tacky::net suites (the
 ##   latter is tests/client/test_https.tcl, tacky/net's)
 ##   (tacky-core/examples/tls_test_server.rs) -> $(TLS_TEST_SERVER). Run as
 ##   `tls-test-server --cert PEM`: it writes its certificate to PEM, prints
@@ -589,8 +589,12 @@ $(EXT_DIR)/sqlite3/sqlite3.so: $(SQLCIPHER_AMALG) $(SQLITE3_PROVIDER) $(TACKY_CR
 ##   over tacky_core.h, the elements crossing as the C view view.c reads
 ##   and builds, the events delivered on the Tcl event loop); the XML
 ##   fragments (tacky::core::xml::parse / write: the XML a stanza carries,
-##   over tacky_xml_*); TLS as a Tcl stacked channel
-##   (tacky::core::tls::import/socket/handshake/status, HTTP-TCL.md §2) over
+##   over tacky_xml_*); a TCP connect handed over as a Tcl socket
+##   (tacky::core::net::socket::connect / cancel, net.c, over tacky_net_socket_*:
+##   the stream core's resolve and RFC 8305 dial; not in the browser build);
+##   TLS as a Tcl stacked channel
+##   (tacky::core::net::tls::import/socket/handshake/status, HTTP-TCL.md §2;
+##   tacky::core::tls until 2026-10-07) over
 ##   the sans-io rustls object, the transport of tacky/net's https with the
 ##   XMPP connection's roots. The XML and TLS halves were extensions of their
 ##   own until 2026-10-07, then the packages tackyxml and tackytls beside
@@ -600,7 +604,7 @@ $(EXT_DIR)/sqlite3/sqlite3.so: $(SQLCIPHER_AMALG) $(SQLITE3_PROVIDER) $(TACKY_CR
 ##   lock_profile and unlock_profile) was the extension
 ##   tacky::keyring::native, tackykeyring.so in _build/ext/keyring/, until the
 ##   core/net regrouping later that day; it provides no package of its own.
-##   The C ABI (tacky_stream_*, tacky_xml_*, tacky_tls_*, tacky_keyring_*)
+##   The C ABI (tacky_stream_*, tacky_xml_*, tacky_net_socket_*, tacky_net_tls_*, tacky_keyring_*)
 ##   is the shared Rust library libtacky_core.so beside tackycore.so
 ##   (RUNPATH $ORIGIN), headers tacky-core/include/tacky_core.h and
 ##   tacky_ffi.h.
@@ -612,7 +616,7 @@ $(EXT_DIR)/sqlite3/sqlite3.so: $(SQLCIPHER_AMALG) $(SQLITE3_PROVIDER) $(TACKY_CR
 ##   time a session took -store). One .so keeps it so for whatever else ever
 ##   links the crate; the bundled libtacky.a build merges the .a once and has
 ##   no such split.
-TACKYCORE_SRCS := $(addprefix $(EXT_SRC)/core/,core.c xml.c json.c keyring.c tls.c view.c)
+TACKYCORE_SRCS := $(addprefix $(EXT_SRC)/core/,core.c xml.c json.c keyring.c net.c tls.c view.c)
 TACKYCORE_HDRS := $(addprefix $(EXT_SRC)/core/,core.h view.h keyring.h)
 core: $(EXT_DIR)/core/tackycore.so
 
@@ -753,8 +757,12 @@ endef
 ##   test-keyring's until 2026-10-07); the TLS channel against
 ##   tls-test-server (test_tls.tcl: the commands, handshakes blocking
 ##   and not, verification failures as channel errors, truncation against
-##   close_notify, the http package over tacky::core::tls::socket, a channel below
-##   that stalls, takes part, fails or is a pipe); the stream commands
+##   close_notify, the http package over tacky::core::net::tls::socket, a channel below
+##   that stalls, takes part, fails or is a pipe); the connect (test_net.tcl:
+##   its arguments, a loopback listener by IPv4, IPv6 and localhost, a
+##   refused port, a timeout, cancel, the channel carrying a line and TLS
+##   stacked on it against tls-test-server; under the shim, a connect that
+##   cannot start and a poll that fails); the stream commands
 ##   (test_stream.tcl: the handle table, connect's config, a
 ##   connection's events and their shapes, the element view both ways and
 ##   its refusals, delivery on the Tcl event loop in batches with the
@@ -784,6 +792,8 @@ define tackycore-suite
 	$(FAULT_RUN) $(EXT_SRC)/core/tests/test_keyring_faults.tcl $(1)
 	$(TCLSH9) $(EXT_SRC)/core/tests/test_tls.tcl $(1) $(TLS_TEST_SERVER)
 	$(FAULT_RUN) $(EXT_SRC)/core/tests/test_tls_faults.tcl $(1) $(TLS_TEST_SERVER)
+	$(TCLSH9) $(EXT_SRC)/core/tests/test_net.tcl $(1) $(TLS_TEST_SERVER)
+	$(FAULT_RUN) $(EXT_SRC)/core/tests/test_net_faults.tcl $(1)
 	$(TCLSH9) $(EXT_SRC)/core/tests/test_stream.tcl $(1) $(STREAM_RELAY)
 	$(FAULT_RUN) $(EXT_SRC)/core/tests/test_stream_faults.tcl $(1)
 endef

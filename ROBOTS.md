@@ -32,7 +32,9 @@ Dates are when a decision was made; check `git log` for what landed since.
    │                      per handle (resolve, connect, TLS, XML)
    ├── tacky::core::keyring ─ tacky-keyring (Rust): the key vault
    ├── sqlite3 (SQLCipher) ─ tacky/core/storage.tcl: one encrypted store per account
-   ├── tacky::core::tls ─ tacky/net: HTTP uploads and downloads
+   ├── tacky::core::net ─ three children: socket (tacky-core (Rust): connect,
+   │             cancel), tls (rustls) and http (tacky/core/net, Tcl: HTTP
+   │             uploads and downloads over a socket-dialed, tls-wrapped channel)
    ├── tacky::omemo ─ tacky-omemo (Rust): the OMEMO ratchet; device lists,
    │             bundles, trust and the stanzas are omemo.tcl's
    └── tacky::media: webrtc | datachannel | host | remote backend for calls
@@ -60,11 +62,14 @@ tacky-xmpp, did this until 2026-10-07). Everything above the session
 data key sealed in the keyring (`<store>.keys`, Argon2id) unlocks them.
 Acks to the server are released only after a stanza is stored.
 
-**HTTP.** Every HTTP exchange is Tacky's: tacky/net (`tacky::net`, the
-library's network protocols in Tcl, https being the only one so far) over
-tacky::core::tls (rustls, the connection's roots and the user's anchor),
-which sends plain http only to this machine and never follows https down
-to http. A Tcl program calls its one-call verbs (`tacky::net::https::get`,
+**HTTP.** Every HTTP exchange is Tacky's: `tacky::core::net` has three
+children, `socket` (connect, cancel: the stream core's own resolve, happy
+eyeballs and deadline, since 2026-10-07), `tls` (rustls, the connection's
+roots and the user's anchor) and `http` (tacky/core/net, Tcl, https being
+the only protocol so far) -- https is just http over a channel `tls` has
+wrapped (the handle's `-tls`, pluggable, `tls::import` by default), which
+sends plain http only to this machine and never follows https down to
+http. A Tcl program calls its one-call verbs (`tacky::core::net::http::get`,
 `post`, `put`, `cancel ID`). Tacky's own transfers
 (file.tcl, the directory) use it through the
 transfer object's `builtin` backend, and a host makes its own through the
@@ -336,8 +341,16 @@ client.tcl, the engine; `::tacky::https::*`, handles httpsN; plus the
 one-call verbs get, post, put and cancel by id over one shared handle), its
 suite tests/client/test_https.tcl -- renamed the same day to tacky/net
 (`tacky::net`, the library's network protocols, https being the only one so
-far; commands `::tacky::net::https::*`), the suite keeping its name. The
-package `tackywire`
+far; commands `::tacky::net::https::*`), then, still that day, folded into
+the C extension's own namespace as `tacky::core::net` (tacky/core/net/,
+net.tcl sourcing http.tcl; net/ cannot carry its own pkgIndex.tcl for the
+one-level-below rule above, so tacky/core/pkgIndex.tcl registers it too, as
+it does the wire, storage and keyring packages): the engine's commands
+became `::tacky::core::net::http::*`, and https became just http dialed
+over the C extension's own `tacky::core::net::socket::connect` and wrapped
+in TLS by its `tacky::core::net::tls::import` (pluggable, the handle's
+`-tls`) rather than a plain Tcl `socket -async`; the suite kept its name,
+test_https.tcl. The package `tackywire`
 (lib/wire/tackywire.tcl) is `tacky::wire` (tacky/wire/wire.tcl); `tackymedia`
 and `tackymedia::native`, `::host` and `::remote` are `tacky::media` and
 `tacky::media::native`, `::host` and `::remote` (the files keep their
@@ -356,7 +369,10 @@ test_tackystorage*.tcl test_storage_package*.tcl (test_storage*.tcl being
 the client module's); the bindings' suites under ext/ keep theirs. The C
 bindings provide packages named after their crates: tackycore, tackyxml and
 tackytls are the one package `tacky::core` (commands `tacky::core::stream`,
-`tacky::core::xml::*`, `tacky::core::tls::*`), tackycrypto is
+`tacky::core::xml::*`, `tacky::core::net::socket::*` -- `connect`/`cancel`
+-- and, since 2026-10-07, TLS under net too, `tacky::core::net::tls::*`
+(`tacky::core::tls::*` until then); `tacky::core::net::http::*`, the third
+child of `tacky::core::net`, is Tcl, not this binding's), tackycrypto is
 `tacky::crypto`, tackyomemo `tacky::omemo` (`tacky::omemo::ratchet`),
 tackymedia::rtc and ::view `tacky::media::rtc` and `::view`, tackykeyring
 `tacky::keyring::native` (the typed layer's commands `::tacky::keyring::*`);

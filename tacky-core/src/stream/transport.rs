@@ -247,7 +247,7 @@ const ANDROID_CA_DIRS: &[&str] = &[
 /// `bundled-roots`) plus `trust`'s extra anchors, no client certificate,
 /// verified by the normal WebPKI verifier behind `trust`'s overrides
 /// ([`super::certtrust::TrustingVerifier`]).
-/// Public for tacky-core's sans-io TLS object (`ffi::tls`, under the host's
+/// Public for tacky-core's sans-io TLS object (`ffi::net::tls`, under the host's
 /// HTTP for the transfers), which clones it to set ALPN: one set of roots
 /// for the XMPP connection and the transfers alike.
 pub fn tls_config(trust: &TlsTrust) -> Result<Arc<rustls::ClientConfig>, Error> {
@@ -305,7 +305,7 @@ static PLATFORM_LOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::Atomi
 
 /// The platform's roots, read and parsed on first use and kept for the
 /// process. They were reloaded for every XMPP dial and STARTTLS and, since
-/// the transfers' HTTP moved to the host over `ffi::tls`, for every HTTPS request:
+/// the transfers' HTTP moved to the host over `ffi::net::tls`, for every HTTPS request:
 /// a gallery of thumbnails re-parsed the whole system bundle per picture. A
 /// bundle changed while running is seen at the next start.
 fn platform_roots() -> &'static rustls::RootCertStore {
@@ -384,17 +384,45 @@ fn dial_bounded(
     trace: &dyn Fn(String),
 ) -> Result<TcpStream, Error> {
     let deadline = std::time::Instant::now() + step;
-    let addrs = resolve(host, port, step, trace)?;
+    let addrs = resolve(host, port, step, stop, trace)?;
     let left = deadline.saturating_duration_since(std::time::Instant::now()).max(Duration::from_millis(1));
     try_each(host, port, &addrs, left, stop, trace)
 }
+
+/// [`dial_bounded`] for the HTTP client (`crate::http`): the stream's own
+/// resolve-and-connect, RFC 8305's staggered attempts within `step`,
+/// given up on as soon as `stop` says so (a cancelled request, a handle
+/// destroyed). One connection per request, so the client trusts the same
+/// resolver and the same dial as the XMPP connection.
+pub(crate) fn dial(
+    host: &str,
+    port: u16,
+    step: Duration,
+    stop: &dyn Fn() -> bool,
+    trace: &dyn Fn(String),
+) -> Result<TcpStream, Error> {
+    dial_bounded(host, port, step, stop, trace)
+}
+
+/// A name whose resolution takes five seconds in the tests (and then fails:
+/// `.invalid` names nothing, RFC 2606).
+#[cfg(test)]
+pub(crate) const SLOW_RESOLVE_HOST: &str = "slow-resolve.invalid";
 
 /// The addresses of `host`, the families interleaved (RFC 8305 §4: the
 /// first address's family first, then the other, and so on), within
 /// `within`: getaddrinfo blocks for as long as the system's resolver
 /// likes, so it runs on a thread of its own and is given up on (left to
-/// finish by itself) at the bound. An address literal needs no thread.
-fn resolve(host: &str, port: u16, within: Duration, trace: &dyn Fn(String)) -> Result<Vec<std::net::SocketAddr>, Error> {
+/// finish by itself) at the bound, or as soon as `stop` says so (asked
+/// every 50 ms: a cancelled HTTP request is not held for a resolver's
+/// timeout). An address literal needs no thread.
+fn resolve(
+    host: &str,
+    port: u16,
+    within: Duration,
+    stop: &dyn Fn() -> bool,
+    trace: &dyn Fn(String),
+) -> Result<Vec<std::net::SocketAddr>, Error> {
     let found = if host.parse::<std::net::IpAddr>().is_ok() {
         (host, port).to_socket_addrs().map(Iterator::collect::<Vec<_>>)
     } else {
@@ -403,16 +431,33 @@ fn resolve(host: &str, port: u16, within: Duration, trace: &dyn Fn(String)) -> R
         std::thread::Builder::new()
             .name("tacky-resolve".into())
             .spawn(move || {
+                // A resolver that takes its time, for the tests of the
+                // stop and the bound: no network involved.
+                #[cfg(test)]
+                if name == SLOW_RESOLVE_HOST {
+                    std::thread::sleep(Duration::from_secs(5));
+                }
                 let _ = tx.send((name.as_str(), port).to_socket_addrs().map(Iterator::collect::<Vec<_>>));
             })
             .map_err(|e| Error::io(format!("resolving {host}: {e}")))?;
-        match rx.recv_timeout(within) {
-            Ok(r) => r,
-            Err(_) => {
+        let deadline = std::time::Instant::now() + within;
+        loop {
+            if stop() {
+                return Err(Error::io(format!("resolving {host}: given up")));
+            }
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
                 return Err(Error::Io(Kind::TimedOut, format!(
                     "resolving {host}: no answer within {}s",
                     within.as_secs_f32()
                 )));
+            }
+            match rx.recv_timeout(left.min(Duration::from_millis(50))) {
+                Ok(r) => break r,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(Error::Io(Kind::Resolve, format!("resolving {host}: the resolver thread ended")));
+                }
             }
         }
     };
@@ -580,7 +625,7 @@ pub fn discover_websocket_at(
     trace: &dyn Fn(String),
 ) -> Result<String, Error> {
     let trust = trust.for_host_meta();
-    let addrs = resolve(host, port, HOST_META_TIMEOUT, trace)?;
+    let addrs = resolve(host, port, HOST_META_TIMEOUT, &|| false, trace)?;
     let tcp = try_each(host, port, &addrs, HOST_META_TIMEOUT, &|| false, trace)?;
     tcp.set_read_timeout(Some(HOST_META_TIMEOUT))?;
     tcp.set_write_timeout(Some(HOST_META_TIMEOUT))?;
@@ -1245,7 +1290,7 @@ fn read_into<R: Read>(r: &mut R, buf: &mut Vec<u8>) -> Result<usize, Error> {
         // the connection either way; whether it is a clean one is the
         // stream's to say: after the server's XMPP footer, the stream's own
         // close, servers and middleboxes skip close_notify all the time,
-        // and before it the stream was cut (ffi::tls reports the same case
+        // and before it the stream was cut (ffi::net::tls reports the same case
         // as truncation).
         Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Err(Error::Io(Kind::Io, TRUNCATED.into())),
         Err(e) => return Err(e.into()),
@@ -1525,7 +1570,7 @@ mod cov_tests {
     }
 
     /// The platform's roots are read once per process, not per connection:
-    /// every dial and every HTTPS request through `ffi::tls` builds its
+    /// every dial and every HTTPS request through `ffi::net::tls` builds its
     /// config from the one parsed store, extra anchors added to a copy.
     /// RFC 9266 §4.2: the TLS 1.2 exporter binds the channel only under
     /// the extended master secret, which rustls offers but by default does

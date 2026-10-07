@@ -477,7 +477,7 @@ test http-verbs-as-json-frames {upload's data and download's data cross as base6
 
 # --- https: the account's certificate answers, the installation's -----------------
 
-testConstraint coreTls [expr {![catch {package require tacky::core}] && [info commands ::tacky::core::tls::import] ne ""}]
+testConstraint coreTls [expr {![catch {package require tacky::core}] && [info commands ::tacky::core::net::tls::import] ne ""}]
 set tlsServerBin ""
 if {[info exists ::env(TLS_TEST_SERVER)] && [file executable $::env(TLS_TEST_SERVER)]} {
     set tlsServerBin $::env(TLS_TEST_SERVER)

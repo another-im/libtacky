@@ -36,7 +36,7 @@
 //! either way.
 //!
 //! The certificate report and the trust overrides that tacky_core.h shares
-//! with `tacky_tls_*` are here too, as [`CertReportView`](crate::view::CertReportView) and
+//! with `tacky_net_tls_*` are here too, as [`CertReportView`](crate::view::CertReportView) and
 //! [`trust_overrides`](crate::view::trust_overrides), for the TLS ABI and the stream's alike.
 
 #![allow(non_camel_case_types)]
@@ -747,11 +747,11 @@ pub struct tacky_trust_override_t {
     pub ignore_until: i64,
 }
 
-/// What a `tacky_tls_*` connection negotiated, `tacky_tls_info_t` in
-/// tacky_core.h, filled by `tacky_tls_info`.
+/// What a `tacky_net_tls_*` connection negotiated, `tacky_net_tls_info_t` in
+/// tacky_core.h, filled by `tacky_net_tls_info`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
-pub struct tacky_tls_info_t {
+pub struct tacky_net_tls_info_t {
     /// "TLSv1_3", ...; "" before the handshake.
     pub protocol: tacky_str_t,
     /// The cipher suite as rustls names it, or "".

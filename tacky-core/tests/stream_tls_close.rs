@@ -107,7 +107,7 @@ fn a_polite_close_over_tls_sends_close_notify() {
 
 /// The server ends the TLS without close_notify before its XMPP footer:
 /// the stream was cut, and CLOSED says so rather than passing it off as
-/// the server's orderly end (what ffi::tls reports as truncation).
+/// the server's orderly end (what ffi::net::tls reports as truncation).
 #[test]
 fn the_server_hanging_up_without_close_notify_is_named_so() {
     let (port, pem, server) = tls_server(|tls, _| {

@@ -4,7 +4,7 @@
 //! The codes are tacky_core.h's `TACKY_STREAM_*`, negative as
 //! tacky_crypto.h's are; they are defined there by hand, so this module is
 //! kept out of cbindgen's tacky_ffi.h. The last error is the library's one
-//! thread-local slot (`tacky_tls_last_error` and `tacky_keyring_last_error` read the same), so a
+//! thread-local slot (`tacky_net_tls_last_error` and `tacky_keyring_last_error` read the same), so a
 //! stream function and a fragment function fail into the same place as the
 //! TLS and keyring ones.
 //!
