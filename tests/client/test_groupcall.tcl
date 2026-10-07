@@ -18,6 +18,7 @@ set groupcall_env [tacky_env -mock conn -capture-emit 1 -backend-client {
     set ::tacky_groupcall::ECHO_TIMEOUT_MS 10000
     set ::tacky_groupcall::HOLD_MS 5000
     set ::tacky_groupcall::EXPECT_MS 4000
+    set ::tacky_groupcall::ASK_TIMEOUT_MS 5000
 }]
 
 set ROOM room@muc.example.com
@@ -1409,6 +1410,22 @@ test groupcall-live-room-unsure {an answer that says neither is not kept: the ro
         set first [gc_live $ROOM?join]
         list $first [llength [gc_disco_asks call@muc.example.com]]
     } -result {? 2}
+
+test groupcall-live-room-silent {a room that never answers is asked again once the wait runs out, and its answer patches the row} \
+    {*}$groupcall_env -body {
+        set ::tacky_groupcall::ASK_TIMEOUT_MS 30
+        gc_room [gc_presence bob -jid $BOB]
+        c.conn feed [gc_call_invite $ROOM/bob groupchat]
+        set before [list [gc_live $ROOM?join] [llength [gc_disco_asks call@muc.example.com]]]
+        # The question asked again waits as long as any.
+        set ::tacky_groupcall::ASK_TIMEOUT_MS 5000
+        gc_wait 100
+        set asks [llength [gc_disco_asks call@muc.example.com]]
+        set ::_emitted {}
+        gc_answer_room call@muc.example.com item-not-found
+        list $before $asks [gc_live $ROOM?join] \
+            [llength [lsearch -all -index 1 $::_emitted <Edited>]]
+    } -result {{? 1} 2 0 1}
 
 test groupcall-live-asked-once {reading the row again while the room has not answered asks once} \
     {*}$groupcall_env -body {
