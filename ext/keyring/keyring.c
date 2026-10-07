@@ -57,6 +57,7 @@
 #else
 #  include <fcntl.h>
 #  include <sys/file.h>
+#  include <sys/stat.h>
 #  include <unistd.h>
 #endif
 
@@ -224,6 +225,15 @@ CallCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
  * The file carries the holder's pid and label only so the refusal can name who
  * holds it. Nothing reads it to make a decision, so a torn or stale one costs
  * a vaguer message and nothing else.
+ *
+ * It is opened without following a link and must be a regular file, or the
+ * lock is refused (LOCK_IO) before anything is written: the stamp truncates
+ * and rewrites the file, so a symlink planted at <profile>/.lock by anyone
+ * who can write the profile directory had the next client start clobber
+ * whatever file the link named (review of tacky-crypto and tacky-keyring,
+ * 2026-10-07, S8; the keyring's own save refuses the same with O_EXCL).
+ * On Windows the same with FILE_FLAG_OPEN_REPARSE_POINT: a reparse point
+ * (a symlink or a junction) is opened as itself and refused.
  */
 
 typedef struct {
@@ -361,12 +371,23 @@ LockProfileCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
     /* Shared for reading so a refused starter can still name the holder. */
     L->h = CreateFileW((const WCHAR *) native, GENERIC_READ | GENERIC_WRITE,
                        FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
-                       OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+                       OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
     if (L->h == INVALID_HANDLE_VALUE) {
         snprintf(msg, sizeof msg, "cannot open %s", path);
         Tcl_Free((char *) L);
         Tcl_DecrRefCount(pathObj);
         return atcl_error(interp, PKG, TACKYKEYRING_E_LOCK_IO, "LOCK_IO", msg);
+    }
+    {
+        BY_HANDLE_FILE_INFORMATION info;
+        if (GetFileType(L->h) != FILE_TYPE_DISK || !GetFileInformationByHandle(L->h, &info)
+            || (info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY))) {
+            CloseHandle(L->h);
+            snprintf(msg, sizeof msg, "cannot lock %s: not a regular file", path);
+            Tcl_Free((char *) L);
+            Tcl_DecrRefCount(pathObj);
+            return atcl_error(interp, PKG, TACKYKEYRING_E_LOCK_IO, "LOCK_IO", msg);
+        }
     }
     {
         OVERLAPPED ov;
@@ -384,13 +405,26 @@ LockProfileCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
         }
     }
 #else
-    /* O_CLOEXEC so an exec'd child cannot outlive us still holding it. */
-    L->fd = open((const char *) native, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    /* O_CLOEXEC so an exec'd child cannot outlive us still holding it;
+     * O_NOFOLLOW so a link at the name is refused (ELOOP), not followed;
+     * O_NONBLOCK so a FIFO planted there cannot hold the open, and the
+     * fstat below refuses it and every other file that is not regular. */
+    L->fd = open((const char *) native, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
     if (L->fd < 0) {
         snprintf(msg, sizeof msg, "cannot open %s: %s", path, strerror(errno));
         Tcl_Free((char *) L);
         Tcl_DecrRefCount(pathObj);
         return atcl_error(interp, PKG, TACKYKEYRING_E_LOCK_IO, "LOCK_IO", msg);
+    }
+    {
+        struct stat st;
+        if (fstat(L->fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+            close(L->fd);
+            snprintf(msg, sizeof msg, "cannot lock %s: not a regular file", path);
+            Tcl_Free((char *) L);
+            Tcl_DecrRefCount(pathObj);
+            return atcl_error(interp, PKG, TACKYKEYRING_E_LOCK_IO, "LOCK_IO", msg);
+        }
     }
     if (flock(L->fd, LOCK_EX | LOCK_NB) != 0) {
         int e = errno;

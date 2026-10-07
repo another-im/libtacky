@@ -258,6 +258,26 @@ check "and a second lock on it is LOCK_HELD, naming the holder" {[errname {tacky
 catch {tacky::keyring::native::unlock_profile $L5}
 encoding system $savedEnc
 
+# Review of tacky-crypto and tacky-keyring, 2026-10-07, S8: the stamp
+# truncates and rewrites .lock, so a link planted there must not be followed
+# and nothing but a regular file may be stamped.
+if {$tcl_platform(platform) eq "unix"} {
+    set planted [file join $dir planted]
+    file mkdir $planted
+    set victim [file join $dir victim]
+    set f [open $victim w]; puts -nonewline $f untouched; close $f
+    file link -symbolic [file join $planted .lock] $victim
+    set r [errname {tacky::keyring::native::lock_profile $planted}]
+    set f [open $victim]; set left [read $f]; close $f
+    check "a symlink planted at .lock is LOCK_IO, and the file it names is untouched" {$r eq "LOCK_IO" && $left eq "untouched"}
+    file delete [file join $planted .lock]
+    exec mkfifo [file join $planted .lock]
+    check "a FIFO at .lock is LOCK_IO, not a regular file" {[errname {tacky::keyring::native::lock_profile $planted}] eq "LOCK_IO" && [string match {cannot lock *: not a regular file} [errmsg {tacky::keyring::native::lock_profile $planted}]]}
+    file delete [file join $planted .lock]
+    check "and with the plant gone the profile locks" {[errname {set L6 [tacky::keyring::native::lock_profile $planted]}] eq "OK"}
+    catch {tacky::keyring::native::unlock_profile $L6}
+}
+
 file delete -force $dir
 puts ""
 if {$fails} { puts "$fails FAILED"; exit 1 }
