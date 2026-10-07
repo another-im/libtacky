@@ -137,6 +137,10 @@ snit::type tacky_groupcall {
     # Of those, the most held for senders not in the room at all (Hold).
     typevariable MAX_HELD_UNSEEN 4
     typevariable EXPECT_MS 4000
+    # How long a room's disco#info is waited for (AskRoom), and how often
+    # in a row one that went unanswered is asked again (OnRoomInfo).
+    typevariable ASK_TIMEOUT_MS 5000
+    typevariable ASK_RETRIES 2
     # How often in a row a leg that ended is dialled again (MaybeRedial).
     typevariable MAX_REDIALS 3
 
@@ -1301,25 +1305,27 @@ snit::type tacky_groupcall {
 
     # Ask $room, then call $cmd with the answer: 1, 0, or "" for an answer
     # that says neither (anything but a result, item-not-found or gone).
-    # Questions in flight are shared.
-    method AskRoom {room {cmd ""}} {
+    # Questions in flight are shared. $tries: how often this question went
+    # unanswered already (OnRoomInfo).
+    method AskRoom {room {cmd ""} {tries 0}} {
         set inFlight [info exists Asking($room)]
         lappend Asking($room)
         if {$cmd ne ""} { lappend Asking($room) $cmd }
         if {$inFlight} return
         if {![$client iq IsLive]} {
-            after idle [mymethod OnRoomInfo $room "" ""]
+            after idle [mymethod OnRoomInfo $room "" $tries ""]
             return
         }
         set gen [expr {[info exists Gen($room)] ? $Gen($room) : 0}]
-        $client iq request -type get -to $room \
+        $client iq request -type get -to $room -timeout $ASK_TIMEOUT_MS \
             -payload [j query -ns http://jabber.org/protocol/disco#info] \
-            -command [mymethod OnRoomInfo $room $gen]
+            -command [mymethod OnRoomInfo $room $gen $tries]
     }
 
-    method OnRoomInfo {room gen stanza} {
+    method OnRoomInfo {room gen tries stanza} {
         if {![info exists Asking($room)]} return
         set live ""
+        set cond ""
         if {$stanza ne "" && [xsearch $stanza -get @type] eq "result"} {
             set features [xsearch $stanza query -ns http://jabber.org/protocol/disco#info feature -gather @var]
             set live [expr {[HostedShape $features] ? 1 : "room"}]
@@ -1329,6 +1335,20 @@ snit::type tacky_groupcall {
         }
         set waiters $Asking($room)
         unset Asking($room)
+        # No answer within ASK_TIMEOUT_MS (the iq module's timeout answers
+        # remote-server-timeout): ask again at once, so the rows and the
+        # waiters get the room's word instead of waiting on a lost
+        # question. Servers do lose them: ejabberd leaves unanswered a
+        # disco#info that reaches a temporary room while the last
+        # occupant's leave is tearing it down, which is when everyone
+        # leaving a call asks; under the iq's one-minute default the call's
+        # rows read unknown, and `start` waited, that long.
+        if {$cond eq "remote-server-timeout" && $tries < $ASK_RETRIES} {
+            incr tries
+            $self AskRoom $room "" $tries
+            foreach cmd $waiters { $self AskRoom $room $cmd $tries }
+            return
+        }
         set now [expr {[info exists Gen($room)] ? $Gen($room) : 0}]
         if {$live ne "" && $gen ne "" && $gen != $now} {
             $self AskRoom $room
