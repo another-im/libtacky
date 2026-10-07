@@ -3,8 +3,10 @@
 # Usage: tests/servers/with_ejabberd.sh <command> [args...]
 #   e.g. tests/servers/with_ejabberd.sh tclsh9.0 tests/run.tcl -integration
 # Run from the libtacky root. Needs podman or docker; nothing needs
-# root (see _lib.sh). Starts MySQL beside ejabberd, as the legacy
-# script did, so mod_mam runs on the SQL backend it is deployed with.
+# root (see _lib.sh). mod_mam runs on SQLite inside the container, as
+# anotherim-server deploys it (mnesia for the rest, SQLite for the archive);
+# no database server beside it (MySQL until 2026-10-08, which also made two
+# ejabberd rigs share one database through host port 3306).
 #
 # Sign-in (2026-10-05). SASL2 (XEP-0388) and Bind 2 (XEP-0386) are built
 # into ejabberd's c2s and need no module; mod_auth_fast adds XEP-0484 FAST
@@ -29,18 +31,14 @@ DISPLAY_NAME="ejabberd"
 # change the ejabberd_service option syntax or a refusal under the suites
 # unnoticed. Move it on purpose.
 IMAGE="ghcr.io/processone/ejabberd:26.09"
-MYSQL_IMAGE="docker.io/library/mysql:8.0"
 MAX_WAIT=90
 INTERVAL=2
 CONTAINER_NAME="ejabberd-test-$$"
-MYSQL_CONTAINER_NAME="ejabberd-mysql-$$"
 TEST_DIR="/tmp/ejabberd-test-$$"
 
-MYSQL_DB="ejabberd"
-MYSQL_USER="ejabberd"
-MYSQL_PASS="ejabberd"
-MYSQL_ROOT_PASS="root"
-MYSQL_PORT=3306
+# The Erlang distribution port (see ERL_DIST_PORT below), derived from the
+# client port so two ejabberd rigs side by side do not share it.
+ERL_DIST_PORT=$((PORT_HOST - 12))
 
 export XMPP_SERVER="ejabberd"
 
@@ -70,8 +68,7 @@ _register_user() {
 # ─── Setup ───────────────────────────────────────────────────────────────────
 
 lib_cleanup_stale "$TEST_DIR" "$CONTAINER_NAME"
-"$CTR" rm -f "$MYSQL_CONTAINER_NAME" >/dev/null 2>&1 || true
-trap 'lib_cleanup "$CONTAINER_NAME" "$TEST_DIR" "$DISPLAY_NAME"; "$CTR" rm -f "$MYSQL_CONTAINER_NAME" >/dev/null 2>&1 || true' EXIT INT TERM HUP
+trap 'lib_cleanup "$CONTAINER_NAME" "$TEST_DIR" "$DISPLAY_NAME"' EXIT INT TERM HUP
 
 lib_generate_certs "$TEST_DIR"
 
@@ -91,12 +88,9 @@ hosts:
 certfiles:
   - /opt/ejabberd/certs/${DOMAIN}.pem
 
-sql_type: mysql
-sql_server: "127.0.0.1"
-sql_port: ${MYSQL_PORT}
-sql_database: "${MYSQL_DB}"
-sql_username: "${MYSQL_USER}"
-sql_password: "${MYSQL_PASS}"
+sql_type: sqlite
+sql_database: /opt/ejabberd/database/ejabberd.sqlite
+sql_schema_multihost: true
 
 listen:
   -
@@ -264,39 +258,6 @@ api_permissions:
       - "!start"
 EOF
 
-# ─── Start MySQL ─────────────────────────────────────────────────────────────
-
-lib_pull_image "$MYSQL_IMAGE"
-
-"$CTR" run -d \
-  --name "${MYSQL_CONTAINER_NAME}" \
-  --network host \
-  -e MYSQL_ROOT_PASSWORD="${MYSQL_ROOT_PASS}" \
-  -e MYSQL_DATABASE="${MYSQL_DB}" \
-  -e MYSQL_USER="${MYSQL_USER}" \
-  -e MYSQL_PASSWORD="${MYSQL_PASS}" \
-  "${MYSQL_IMAGE}" \
-  --character-set-server=utf8mb4 \
-  --collation-server=utf8mb4_unicode_ci >/dev/null
-
-# Wait for MySQL to accept connections with the application user
-_mysql_elapsed=0
-until "$CTR" exec "${MYSQL_CONTAINER_NAME}" \
-  mysql -u "${MYSQL_USER}" -p"${MYSQL_PASS}" "${MYSQL_DB}" -e "SELECT 1" >/dev/null 2>&1; do
-  sleep 2
-  _mysql_elapsed=$((_mysql_elapsed + 2))
-  if [ "$_mysql_elapsed" -ge 180 ]; then
-    echo "ERROR: MySQL did not start within 180s."
-    exit 1
-  fi
-done
-
-# Load ejabberd SQL schema
-"$CTR" run --rm --network none --entrypoint cat \
-  "${IMAGE}" /opt/ejabberd/sql/mysql.sql \
-  | "$CTR" exec -i "${MYSQL_CONTAINER_NAME}" \
-    mysql -u "${MYSQL_USER}" -p"${MYSQL_PASS}" "${MYSQL_DB}"
-
 # ─── Start ejabberd ──────────────────────────────────────────────────────────
 
 lib_pull_image "$IMAGE"
@@ -311,7 +272,7 @@ lib_pull_image "$IMAGE"
 "$CTR" run -d \
   --name "${CONTAINER_NAME}" \
   --network host \
-  -e ERL_DIST_PORT=5210 \
+  -e ERL_DIST_PORT="${ERL_DIST_PORT}" \
   -v "${TEST_DIR}/conf/ejabberd.yml":/opt/ejabberd/conf/ejabberd.yml:ro \
   -v "${TEST_DIR}/certs":/opt/ejabberd/certs:ro \
   "${IMAGE}" >/dev/null
