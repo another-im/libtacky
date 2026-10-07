@@ -64,7 +64,7 @@ coverage-all-build: $(LIBRESSL_LIB)
 	LLVM_PROFILE_FILE=$(COV_ALL_PROF)/build-%p-%m.profraw \
 	$(MAKE) -f $(firstword $(MAKEFILE_LIST)) EXT_DIR=$(COV_DIR)/ext \
 	    CARGO_TARGET_DIR=$(COV_ALL_TARGET) \
-	    TCLEXT_CFLAGS='$(subst -O2,-O0 -g --coverage,$(TCLEXT_CFLAGS))' $(COV_EXTS)
+	    TCLEXT_CFLAGS='$(subst $(HARDEN_O2),-O0 -g --coverage,$(TCLEXT_CFLAGS))' $(COV_EXTS)
 	@# Whatever the build itself ran (build scripts, a load check) is not a
 	@# suite's work.
 	rm -f $(COV_ALL_PROF)/build-*.profraw
@@ -83,7 +83,7 @@ coverage-all-run: tls-test-server $(FAULT_SHIM)
 	$(FAULT_RUN) $(abspath $(EXT_SRC))/tackycore/tests/test_tackycore_faults.tcl $(COV_DIR)/ext/tackycore && \
 	$(MAKE) -C $(abspath $(TACKY_DIR)) -f $(abspath $(firstword $(MAKEFILE_LIST))) EXT_DIR=$(COV_DIR)/ext \
 	    CARGO_TARGET_DIR=$(COV_ALL_TARGET) TACKYCRYPTO_FAULTS=$(COV_DIR)/fault/tackycrypto \
-	    TCLEXT_CFLAGS='$(subst -O2,-O0 -g --coverage,$(TCLEXT_CFLAGS))' test-tackycrypto && \
+	    TCLEXT_CFLAGS='$(subst $(HARDEN_O2),-O0 -g --coverage,$(TCLEXT_CFLAGS))' test-tackycrypto && \
 	$(TCLSH9) $(abspath $(EXT_SRC))/tackyomemo/tests/test_tackyomemo.tcl $(COV_DIR)/ext/tackyomemo && \
 	$(FAULT_RUN) $(abspath $(EXT_SRC))/tackyomemo/tests/test_tackyomemo_faults.tcl $(COV_DIR)/ext/tackyomemo
 	@# A suite that fails still measures what it ran, and the instrumented
@@ -193,7 +193,7 @@ coverage-embed-report: coverage-embed-run
 coverage-embed-build: sqlite3
 	rm -rf $(COV_SQLITE3_DIR) $(COV_EMBED_DIR)
 	mkdir -p $(COV_SQLITE3_DIR) $(COV_EMBED_DIR)
-	$(CC) $(SQLITE3_CFLAGS) -fvisibility=hidden -Wall -Wextra -Werror -O0 -g --coverage \
+	$(CC) $(subst $(HARDEN_O2),,$(SQLITE3_CFLAGS)) -fvisibility=hidden -Wall -Wextra -Werror -O0 -g --coverage \
 	    -c -o $(COV_SQLITE3_DIR)/sqlcipher_tacky.o $(abspath $(SQLITE3_PROVIDER))
 	$(CC) -shared --coverage -o $(COV_SQLITE3_DIR)/sqlite3.so \
 	    $(SQLITE3_TCL9_OBJ)/sqlite3.o $(SQLITE3_TCL9_OBJ)/tclsqlite.o $(COV_SQLITE3_DIR)/sqlcipher_tacky.o \
@@ -258,7 +258,7 @@ ifneq (,$(MEDIA_DATACHANNEL))
 	rm -rf $(COV_TACKYMEDIA)
 	mkdir -p $(COV_TACKYMEDIA)
 	cp -a $(COV_DIR)/media/tacky_media/libtackymedia.so* $(TACKY_MEDIA_PREFIX)/lib/libdatachannel.so* $(COV_TACKYMEDIA)/
-	cd $(COV_TACKYMEDIA) && $(CC) $(subst -O2,-O0 -g --coverage,$(TCLEXT_CFLAGS)) -shared \
+	cd $(COV_TACKYMEDIA) && $(CC) $(subst $(HARDEN_O2),-O0 -g --coverage,$(TCLEXT_CFLAGS)) -shared \
 	    -I$(TACKY_MEDIA_DIR)/include -o tackymedia.so $(abspath $(TACKYMEDIA_SRC))/tackymedia.c \
 	    -L. -ltackymedia -ldl $(TCL9_STUB) '-Wl,-rpath,$$ORIGIN'
 	$(call tackymedia_pkgindex,$(COV_TACKYMEDIA))

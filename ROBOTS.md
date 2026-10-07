@@ -285,131 +285,36 @@ is not release material. Check with `objdump -T | grep GLIBC_`.
 
 ## Open findings
 
-What remains open of the audits of 2026-10-02 and 2026-10-05 (both files
-are folded in here and gone), re-checked against develop on 2026-10-07,
-plus what the offline probes of that day found. Everything fixed or moot is
-left out; tacky-xmpp's findings are left out too, since the stream core
-rework replaces that code (its requirements R1..R24 carry them). Paths are
-as of develop 9c23843b; line numbers drift. Each fix gets a failing-first
-test (rule 4).
+What remains of the audits of 2026-10-02 and 2026-10-05 and the offline
+probes of 2026-10-07, after the fix round of 2026-10-07 (each fix landed
+with a test that fails without it). tacky-xmpp's findings are left out: the
+stream core rework replaces that code, and its requirements R1..R24 carry
+them. Line numbers drift.
 
-**Wire and probes.**
-- `account link_device` and `account oauth_begin` stay silent for 1.5 s and
-  more with junk string arguments (likely a network wait; unconfirmed).
-- After `conn set_online 0`, `account disable` and similar, requests to that
-  account wait instead of answering; decide whether the offline hold should
-  answer a token.
-
-**OMEMO, `lib/taco/modules/omemo.tcl`.**
-- `accept_identity` pins `new_key`, the last key claimed, not the one the
-  user was shown; it takes no fingerprint (~5182; `new_key` overwritten at
-  SetBundle ~2490 and Unwrap ~2686).
-- A key exchange from anyone who can send from the peer's JID flips the
-  device to compromised (Unwrap ~2686); SetBundle ~2490 also overrides an
-  explicit *untrusted* when a fetched bundle carries another key (reachable
-  through `reset_sessions`). Undocumented.
-- Duplicate device ids in a list are kept and wrapped twice
-  (deviceListFromNode ~405, Encrypt ~2534).
-- Signed pre-key rotation stops while the clock is behind the stamp
-  (Maintain ~1158, no `now < Rotated` case); a clock stepped back also
-  blocks heals for the whole step (Heal ~4111).
-- Peer-chosen device ids grow state: Unwrap checks the sid's range only,
-  never the sender's list (~2637), and each heal adds a HealAt entry kept
-  across disconnects (~4115, ~1286).
-- Own-device prunes bypass the bundle-before-list hold (FlushOwnPrunes
-  ~2156, retireDevice ~1567).
-- Room sends get no send-time bundle re-ask (EncryptRoom ~3978; only
-  EncryptWith ~2873 has RefetchForSend).
-- Two `<encrypted/>` of one namespace, or a malformed one, vanish in a live
-  chat with a log line only (FindEncrypted ~3066, DispatchDecrypt ~3282); no
-  placeholder.
-- Header to-do: blind trust follows the server's device list (~2328);
-  `media_encrypt_with` reuses the caller's key and IV (~143).
-
-**OMEMO, `native/tacky-ratchet`, `ext/tackyomemo`, `ext/tackycrypto`.**
-- Secrets not wiped: chain_step's HMAC Vecs (session.rs ~546), skipped keys
-  (Zeroize without ZeroizeOnDrop, ~135), the `to_bytes` Vecs, unwrapped key
-  material, `tackyomemo.c` PayloadSealCmd's stack `material[32]` (~630).
-- `aead_seal` leaves nonce uniqueness to the caller, undocumented
-  (`tackycrypto.c` ~29, AeadCmd ~282).
-
-**Messages, drafts, push, social (`lib/taco/modules/`).**
-- A retraction leaves the downloaded attachment and its key row on disk
-  (messagestore.tcl applyRetract ~1091; callers message.tcl ~4451, ~5837).
-- One room occupant can evict everyone's pending patches (cap 500 per chat,
-  no per-sender cap; messagestore.tcl ~1024).
-- A thread-scoped first open pages from the chat's oldest id (message.tcl
-  ~4761).
-- `reaction_is_one_emoji` accepts unassigned, private-use and lone-surrogate
-  code points (message.tcl ~6420).
-- `MentionsMe` does not strip an xmpp: URI's `?query` (message.tcl ~6318).
-- The debug tap does not blank `<password/>` or `<secret/>` (debugtap.tcl
-  ~56; `RedactXml` in jlog.tcl is used for the log file only).
-- A replayed sealed draft comes back after a restart: `Cleared` is in memory
-  only (chatsync.tcl ~221, ~747, ~829).
-- Old drafts-key items are never retracted after an identity renewal
-  (chatsync.tcl PublishOwnKey ~1077).
-- A refused fpush enable is recorded as sent (push.tcl ~500, ~668).
-- The default room push level discloses rooms and nicks to the App Server;
-  undocumented (push.tcl ~62).
-- PEP avatar-metadata and nick events from strangers are acted on
-  (pubsub.tcl ~147, avatar.tcl ~342, nick.tcl ~136).
-- IQ answer keys and the blocklist keep IDN A-labels while comparisons
-  decode them (iq.tcl ~155, blocking.tcl ~91; register.tcl ~676 compares
-  with `string equal -nocase`).
-
-**Files and calls (`lib/taco/modules/`).**
-- A download without `-from` combines every sender's expected hashes, so a
-  stranger's bogus hash blocks a hash-less share; `uncache` never drops
-  them (file.tcl ~985, ~2084).
-- Room hash records are keyed by room/nick, so a reused nick is judged as
-  the old sender (message.tcl ~7055, ~6135).
-- Whole files are read into memory to verify and land (file.tcl ~833, ~456;
-  jinglefile.tcl ~1691).
-- A file offer's thumbnail is fetched from the offerer before acceptance,
-  whatever the autofetch policy, and HandleSessionInitiate has no stranger
-  check (jinglefile.tcl ~589, ~460; compare calls.tcl ~1609).
-- The caller side of an ICE restart applies the responder's description as
-  an offer (calls.tcl ~2564); the datachannel backend declares no
-  `iceRestart` (tacky_media.h ~406).
-
-**Media (`native/tacky-media`, `ext/tackymedia`, `lib/tackymedia`).**
-- Logs unredacted: libwebrtc's (ICE pwd at info; webrtc/logging.cc ~68),
-  libdatachannel's (ice-pwd, and a TURN URL with credentials at ERROR,
-  which also becomes an error event's reason; src/tacky_media.c ~141, ~1353,
-  ~155), and none in lib/tackymedia.
-- webrtc: statics destroyed at exit under live threads (webrtc_backend.cc
-  ~36, video.cc ~308); dataChannel open/dataLow can be emitted twice
-  (~339, ~196); `GetStringUTFChars` unchecked (android.cc ~77); LocalObs may
-  drop the last PeerConnection ref inside libwebrtc's callback (~94,
-  unverified).
-- libtackymedia: peer-created tracks and channels leak when the pc closes
-  before poll (~930, ~839); capture starts before its volume is set, result
-  ignored (~1760); a track with several VP8 payload types is refused
-  (~1902); `log_level` unchecked at open (~1180); a log flood under a global
-  lock on the audio thread during DTLS warm-up (rtc-ma/src/rtcma_track.c
-  ~508).
-- rtc-ma: Opus payloads over 1500 B dropped (counted; rtcma_internal.h
-  ~120); about 46 KB of stack on the playback thread (rtcma_audio.c ~415).
-- rtc-mv: the stream sweep disconnects a live reader, so a second backend
-  on one frame dir freezes views (rtcmv_stream.c ~448); V4L2
-  `bytesperline` unchecked (over-read; rtcmv_camera_v4l2.c ~284); REMB has
-  no ceiling and is applied under the registry lock (rtcmv_sender.c ~76,
-  rtcmv_reg.c ~69); keyframe-gate edge cases (rtcmv_receiver.c ~122, ~200);
-  reordering across a frame boundary costs a frame (rtcmv_rtp.c ~360); any
-  VP8 parse failure taken as padding (rtcmv_receiver.c ~239); attach chains
-  handlers again and leaks on a thread-creation failure (~327, ~329,
-  rtcmv_sender.c ~265); V4L2 error paths do not recover and the device
-  path is cut at 63 bytes (rtcmv_camera_v4l2.c ~126, ~143, ~174, ~199); a
-  mid-call camera unplug raises no host event; frame-size arithmetic could
-  wrap on 32-bit (framestream_internal.h ~21).
-- ext/tackymedia: `view.c` keeps g_views and g_next_id without a mutex
-  (~58); the log sink re-registered from another thread runs queued lines
-  in the wrong interp (tackymedia.c ~239, ~869); libdatachannel threads can
-  log after Tcl_Finalize (~259).
-
-**Build.** No `cargo audit` or `cargo deny` in the gate; no
-`-D_FORTIFY_SOURCE` or `-fstack-protector` in any C build.
+- **Encrypted files are opened whole.** A plain download is hashed and
+  landed in 64 KiB pieces (`tackycrypto::digest_file`), but an OMEMO or
+  aesgcm one is still decrypted in memory, since the AES-GCM open is
+  one-shot (file.tcl OnDownloaded, `p2p_land`). Needs a streaming open in
+  tacky-crypto.
+- **By design, noted.** `account link_device` and `oauth_begin` with junk
+  device or client names dial and answer after the 20 s connect timeout.
+  The 16-sender cap on expected hashes fails open to "unverified"
+  (file.tcl). Room eligibility and membership rest on the room's word
+  (omemo.tcl header). A trust row that does not decode is pinned afresh at
+  the next sighting (omemo.tcl LoadDevices).
+- **Media, untested parts of the fixes.** webrtc's LocalObs release on the
+  signaling thread has no ASAN test; the log sink's cross-thread case is
+  untested (the image has no Thread package); `view.c` and `android.cc` are
+  not built in the image. libtackymedia_webrtc does not raise a camera
+  `deviceLost` yet. The log sink still runs under `g_log_lock`, which is
+  what makes `tacky_media_close` wait for a line in progress. rtc-mv's
+  tests behind the RTCMV_TESTING seams (`test_camera_v4l2`,
+  `test_receiver_queue`, `test_enc_errors`) run in the coverage build only,
+  not in `make test`.
+- **Build.** No `cargo audit` or `cargo deny` in the gate (both need the
+  network). libtacky's own C is built with `_FORTIFY_SOURCE=2` and
+  `-fstack-protector-strong` (deps.mk `HARDEN_O2`); vendored CMake builds
+  and the wasm and MinGW targets are not.
 
 ## Details the handbook leaves out
 

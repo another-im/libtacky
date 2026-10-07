@@ -197,7 +197,10 @@ override CARGO_TARGET_DIR := $(abspath $(CARGO_TARGET_DIR))
 export CARGO_TARGET_DIR
 RUST_TARGET   := $(CARGO_TARGET_DIR)/$(CARGO_PROFILE)
 CARGO_FLAGS   := $(if $(filter release,$(CARGO_PROFILE)),--release,)
-TCLEXT_CFLAGS := -std=c11 -O2 -fPIC -fvisibility=hidden -DUSE_TCL_STUBS \
+# Our own native C is built hardened; coverage swaps HARDEN_O2 for -O0, which
+# _FORTIFY_SOURCE refuses.
+HARDEN_O2     := -O2 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2 -fstack-protector-strong
+TCLEXT_CFLAGS := -std=c11 $(HARDEN_O2) -fPIC -fvisibility=hidden -DUSE_TCL_STUBS \
                  -I$(TCL9_INCLUDE) -I$(EXT_COMMON) -Wall -Wextra -Werror
 # tacky-crypto's static library and what a link of it needs beside libc (its
 # `--print native-static-libs`, less what every link has).
@@ -516,7 +519,7 @@ SQLITE3_TCL9_OBJ := $(SQLCIPHER_BUILD)/tcl9
 # stay exported; the amalgamation and the provider are hidden, and the
 # linker hides everything from the archives (--exclude-libs), so the .so
 # exports the package's entry points and nothing of tacky-crypto.
-SQLITE3_CFLAGS := -std=c11 -O2 -fPIC -DUSE_TCL_STUBS -I$(TCL9_INCLUDE) -I$(SQLCIPHER_SRC) \
+SQLITE3_CFLAGS := -std=c11 $(HARDEN_O2) -fPIC -DUSE_TCL_STUBS -I$(TCL9_INCLUDE) -I$(SQLCIPHER_SRC) \
                   -I$(TACKY_CRYPTO_DIR)/include $(SQLCIPHER_CFLAGS)
 
 $(EXT_DIR)/sqlite3/sqlite3.so: $(SQLCIPHER_AMALG) $(SQLITE3_PROVIDER) $(TACKY_CRYPTO_DIR)/include/tacky_crypto.h $(TACKY_CRYPTO_A)
@@ -1052,7 +1055,7 @@ coverage-rust:
 coverage-c: tls-test-server $(FAULT_SHIM)
 	rm -rf $(COV_DIR)/ext $(COV_DIR)/c && mkdir -p $(COV_DIR)/c
 	$(MAKE) -f $(firstword $(MAKEFILE_LIST)) EXT_DIR=$(COV_DIR)/ext \
-	    TCLEXT_CFLAGS='$(subst -O2,-O0 -g --coverage,$(TCLEXT_CFLAGS))' $(COV_EXTS)
+	    TCLEXT_CFLAGS='$(subst $(HARDEN_O2),-O0 -g --coverage,$(TCLEXT_CFLAGS))' $(COV_EXTS)
 	$(TCLSH9) $(EXT_SRC)/tackykeyring/tests/test_tackykeyring.tcl $(COV_DIR)/ext/tackykeyring
 	$(FAULT_RUN) $(EXT_SRC)/tackykeyring/tests/test_tackykeyring_faults.tcl $(COV_DIR)/ext/tackykeyring
 	$(TCLSH9) $(EXT_SRC)/tackycore/tests/test_tackyxml.tcl $(COV_DIR)/ext/tackycore
