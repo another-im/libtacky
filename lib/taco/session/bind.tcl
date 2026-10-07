@@ -216,11 +216,15 @@ proc ::tacky::session::bind::Inline {S success} {
     Set $S provisional 1
     set failed [Child $success failed $NS_SM]
     if {$failed ne ""} { sm::Inline $S $failed }
+    if {![Get $S conn]} return
     if {$resumed ne ""} {
         # The bind was not used: nothing is enabled anew, and the host says
-        # its CSI word again over the resumed stream (csi.tcl).
+        # its CSI word again over the resumed stream (csi.tcl). A <resumed/>
+        # for another session, or without a count, ends the connection in
+        # sm.tcl.
         Set $S inline {}
         sm::Inline $S $resumed
+        if {![Get $S conn]} return
         session::Ready $S 1
         return
     }
@@ -237,6 +241,7 @@ proc ::tacky::session::bind::Inline {S success} {
     foreach c [dict get $bound children] {
         if {[dict get $c ns] eq $NS_SM} { sm::Inline $S $c }
     }
+    if {![Get $S conn]} return
     session::Ready $S 0
 }
 

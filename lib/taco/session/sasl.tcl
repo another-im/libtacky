@@ -58,6 +58,8 @@
 # (errored status discovered) upgrades task done, and oauth_dead -- the OAuth
 # token refused, kept across dials so that none presents it again.
 
+package require json
+
 namespace eval ::tacky::session::sasl {
     namespace path ::tacky::session
     variable NS_SASL urn:ietf:params:xml:ns:xmpp-sasl
@@ -712,7 +714,7 @@ proc ::tacky::session::sasl::SsdpHash {mechanism offered cbtypes} {
 # RFC 7628 §3.2.2's error report: its status for the failure it announces,
 # and on a discovery dial the provider's URL, which is what the dial is for.
 proc ::tacky::session::sasl::OAuthChallenge {S data} {
-    set c [JsonStrings [encoding convertfrom utf-8 $data]]
+    set c [JsonObject [encoding convertfrom utf-8 $data]]
     set status [expr {[dict exists $c status] ? [dict get $c status] : ""}]
     Dset $S sasl bearer [dict create errored 1 status $status discovered [Dget $S sasl bearer discovered 0]]
     if {![Take $S discover 0]} return
@@ -723,81 +725,15 @@ proc ::tacky::session::sasl::OAuthChallenge {S data} {
     session::Emit $S [dict create type oauth_discovery url $url scope $scope]
 }
 
-# The string members of a flat JSON object, name -> value; members that are
-# not strings are stepped over, and anything that is not an object gives an
-# empty dict. Enough for RFC 7628's error object.
-proc ::tacky::session::sasl::JsonStrings {text} {
-    set out [dict create]
-    set text [string trim $text]
-    if {[string index $text 0] ne "\{"} { return $out }
-    set i 1
-    set n [string length $text]
-    while {$i < $n} {
-        regexp -start $i -indices {\A\s*} $text ws
-        set i [expr {[lindex $ws 1] + 1}]
-        set c [string index $text $i]
-        if {$c eq "\}"} { return $out }
-        if {$c eq ","} { incr i; continue }
-        if {$c ne "\""} { return [dict create] }
-        if {[catch {JsonString $text $i} r]} { return [dict create] }
-        lassign $r key i
-        if {![regexp -start $i -indices {\A\s*:\s*} $text sep]} { return [dict create] }
-        set i [expr {[lindex $sep 1] + 1}]
-        if {[string index $text $i] eq "\""} {
-            if {[catch {JsonString $text $i} r]} { return [dict create] }
-            lassign $r value i
-            dict set out $key $value
-            continue
-        }
-        # Not a string: step over it to the , or } that ends it.
-        set depth 0
-        while {$i < $n} {
-            set c [string index $text $i]
-            if {$c eq "\""} {
-                if {[catch {JsonString $text $i} r]} { return [dict create] }
-                set i [lindex $r 1]
-                continue
-            }
-            if {$c in {\{ \[}} { incr depth }
-            if {$c in {\} \]} && $depth > 0} { incr depth -1; incr i; continue }
-            if {$c in {, \}} && $depth == 0} break
-            incr i
-        }
+# The members of RFC 7628's error object as a dict, {} for anything that is
+# not a JSON object. tcllib's json reads it: what a server sends is JSON, and
+# reading it is the session's protocol work.
+proc ::tacky::session::sasl::JsonObject {text} {
+    if {[catch {::json::json2dict $text} d] || [catch {dict size $d}]
+            || [string index [string trim $text] 0] ne "\{"} {
+        return [dict create]
     }
-    return [dict create]
-}
-
-# The JSON string starting at I (its opening quote): {value index-after}.
-proc ::tacky::session::sasl::JsonString {text i} {
-    set out ""
-    incr i
-    set n [string length $text]
-    while {$i < $n} {
-        set c [string index $text $i]
-        incr i
-        if {$c eq "\""} { return [list $out $i] }
-        if {$c ne "\\"} { append out $c; continue }
-        set e [string index $text $i]
-        incr i
-        switch -- $e {
-            n { append out \n }
-            t { append out \t }
-            r { append out \r }
-            b { append out \b }
-            f { append out \f }
-            u {
-                set hex [string range $text $i [expr {$i + 3}]]
-                if {![regexp {^[0-9A-Fa-f]{4}$} $hex]} { error "bad \\u escape" }
-                scan $hex %x cp
-                if {$cp >= 0xD800 && $cp <= 0xDFFF} { set cp 0xFFFD }
-                append out [format %c $cp]
-                incr i 4
-            }
-            "" { error "unterminated escape" }
-            default { append out $e }
-        }
-    }
-    error "unterminated string"
+    return $d
 }
 
 # What a discovery challenge may hand the host: https, or http to this
