@@ -29,6 +29,9 @@
  *             quickly, and no pc or descriptor outlives its call
  *   redact    the log at debug through a call and TURN URLs with
  *             credentials: neither side's ICE pwd nor a TURN password in it
+ *   logsink   the process-wide sink outlives its owner: closing the
+ *             backend that holds it hands it to the other one opened with
+ *             an on_log, and set_log_level on that one takes it back
  *   callback  close and poll refused inside the callback; no event of a
  *             pc closed with events on their way
  *   hooks     (test_contract_webrtc only, through webrtc/src/test_hooks.h)
@@ -56,6 +59,7 @@
 #include <poll.h>
 #include <signal.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1219,11 +1223,72 @@ static void t_exit(void)
     CHECK(got == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
 }
 
+/* ------------------------------------------------------------------ */
+/* logsink                                                              */
+/* ------------------------------------------------------------------ */
+
+static atomic_int g_sink_lines[3];
+
+static void count_log(void *user, tacky_media_log_level level, const char *line)
+{
+    (void)level;
+    (void)line;
+    atomic_fetch_add((atomic_int *)user, 1);
+}
+
+static void open_logging(side *s, int i)
+{
+    tacky_media_config c;
+    memset(&c, 0, sizeof(c));
+    c.abi = TACKY_MEDIA_ABI_VERSION;
+    c.frame_dir = g_frame_dir;
+    c.on_event = on_event;
+    c.user = s;
+    c.on_log = count_log;
+    c.log_user = &g_sink_lines[i];
+    c.log_level = TACKY_MEDIA_LOG_DEBUG;
+    EQ(tacky_media_open(&c, &s->b), TACKY_MEDIA_OK);
+}
+
+/* Lines from the engines: a pc made, its offer and its gathering. */
+static void some_lines(void)
+{
+    for (int i = 0; i < 3; i++) atomic_store(&g_sink_lines[i], 0);
+    tacky_media_peer_config c = local_cfg(0, TACKY_MEDIA_ROLE_OFFERER);
+    tacky_media_pc *a;
+    EQ(tacky_media_create_peer(A.b, "ls", &c, &a), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_track(a, "mic", TACKY_MEDIA_AUDIO, TACKY_MEDIA_SENDRECV), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_local_description(a, NULL, NULL), TACKY_MEDIA_OK);
+    settle(1.0);
+    EQ(tacky_media_close_peer(a), TACKY_MEDIA_OK);
+    settle(0.2);
+}
+
+static void t_logsink(void)
+{
+    side L0 = { .name = "L0" }, L1 = { .name = "L1" }, L2 = { .name = "L2" };
+    open_logging(&L0, 0);
+    open_logging(&L1, 1);              /* the newest: it holds the sink */
+    EQ(tacky_media_close(L1.b), TACKY_MEDIA_OK);
+    some_lines();
+    CHECK(atomic_load(&g_sink_lines[0]) > 0);   /* handed to L0, not silenced */
+    EQ(atomic_load(&g_sink_lines[1]), 0);
+    open_logging(&L2, 2);              /* L2 holds it now */
+    EQ(tacky_media_set_log_level(L0.b, TACKY_MEDIA_LOG_DEBUG), TACKY_MEDIA_OK);
+    some_lines();
+    CHECK(atomic_load(&g_sink_lines[0]) > 0);   /* L0 took it back */
+    EQ(atomic_load(&g_sink_lines[2]), 0);
+    EQ(tacky_media_close(L2.b), TACKY_MEDIA_OK);
+    EQ(tacky_media_close(L0.b), TACKY_MEDIA_OK);
+    printf("  logsink: the sink passed on at close and taken by set_log_level\n");
+}
+
 /* Each test in order; `test_contract name...` runs only those (after open
  * and caps, which every other one needs). */
 static const struct { const char *name; void (*fn)(void); } tests[] = {
     { "handles", t_handles }, { "preview", t_preview }, { "ice", t_ice }, { "call", t_call },
-    { "glare", t_glare }, { "repeat", t_repeat }, { "redact", t_redact }, { "callback", t_callback },
+    { "glare", t_glare }, { "repeat", t_repeat }, { "redact", t_redact }, { "logsink", t_logsink },
+    { "callback", t_callback },
 #ifdef TEST_WEBRTC_HOOKS
     { "hooks", t_hooks },
 #endif

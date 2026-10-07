@@ -271,7 +271,8 @@ class MacCamera {
 #endif
 
 // logging.cc: libwebrtc's log (and the frame stream writer's, through it) to
-// the host's on_log. Process-wide: the last open with an on_log owns it.
+// the host's on_log. Process-wide: the last open with an on_log owns it; its
+// close hands it to the newest other one, and set_log_level on one takes it.
 void LogOpen(const tacky_media_backend* owner, tacky_media_log_fn fn, void* user,
              tacky_media_log_level level);
 void LogSetLevel(const tacky_media_backend* owner, tacky_media_log_level level);

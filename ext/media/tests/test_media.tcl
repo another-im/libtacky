@@ -30,6 +30,10 @@ testConstraint testnull [expr {$TESTNULL ne "" && [file exists $TESTNULL]}]
 # which the binding polls from its timer.
 set NOFD [expr {[info exists env(TACKYMEDIA_NOFD)] ? $env(TACKYMEDIA_NOFD) : ""}]
 testConstraint nofd [expr {$NOFD ne "" && [file exists $NOFD]}]
+# libtackymedia_oldabi.so: testnull as an ABI 1.1 library answers
+# (tests/oldabi.c): no name for 1.2's dataBackpressure.
+set OLDABI [expr {[info exists env(TACKYMEDIA_OLDABI)] ? $env(TACKYMEDIA_OLDABI) : ""}]
+testConstraint oldabi [expr {$OLDABI ne "" && [file exists $OLDABI]}]
 testConstraint testCamera [expr {[info exists env(RTCMV_CAMERA)] && $env(RTCMV_CAMERA) eq "test"}]
 # libtackymedia_webrtc.so, the one implementation with test hooks: this
 # build's, when it is a webrtc build (TACKY_WEBRTC_LIB, else dist/).
@@ -151,6 +155,14 @@ test tackymedia-capabilities {every flag of the header, 0 or 1: datachannel's} -
 } -body {
     rtc capabilities $h
 } -cleanup { rtc close $h } -result {audioDevices 1 audioVolume 1 cameras 1 videoDevice 1 videoChannel 1 autoAnswer 1 sdpSanitize 1 trickleIce 1 sharedCapture 0 dataChannel 1 audioCalls 1 videoCalls 1 iceRestart 0 preview 0 dataBackpressure 1}
+
+test tackymedia-capabilities-older-minor {an ABI 1.1 library: the flags 1.1 defines, by its names, and no later one asked for} -constraints oldabi -setup {
+    set h [rtc open -lib $OLDABI -command ev]
+} -body {
+    # (status's abi is what the library's status says: testnull's own.)
+    list [dict size [rtc capabilities $h]] [dict exists [rtc capabilities $h] dataBackpressure] \
+        [dict get [rtc capabilities $h] preview]
+} -cleanup { rtc close $h } -result {14 0 0}
 
 test tackymedia-sanitize-sdp {-sanitize-sdp 1: the implementation strips, so the caller need not} -setup {
     set h [rtc open -command ev -sanitize-sdp 1]
@@ -679,6 +691,29 @@ test tackymedia-log-level-every-backend {log-level tells the backend another int
     waitFor {[llength $::lines]} 5000
     expr {[llength $::lines] > 0}
 } -cleanup { rtc log-level none; interp delete child } -result 1
+
+test tackymedia-log-after-a-close {closing the backend that holds the native sink leaves another's lines flowing, and log-level reaches it after} -body {
+    # b, opened last, holds the library's one sink; closing it handed the
+    # sink to nobody, and log-level afterwards only told a non-owner.
+    set ::lines {}
+    set a [rtc open -command ev]
+    set b [rtc open -command ev]
+    rtc log-level debug {apply {{level line} { lappend ::lines $line }}}
+    rtc close $b
+    rtc create-peer $a p -bind-address 127.0.0.1
+    rtc add-track $a p a
+    rtc set-local-description $a p
+    set first [expr {[waitFor {[llength $::lines]} 5000] > 0}]
+    rtc close-peer $a p
+    rtc log-level none
+    rtc log-level debug {apply {{level line} { lappend ::lines $line }}}
+    after 300 {set ::tick 1}; vwait ::tick
+    set ::lines {}
+    rtc create-peer $a q -bind-address 127.0.0.1
+    rtc add-track $a q a
+    rtc set-local-description $a q
+    list $first [expr {[waitFor {[llength $::lines]} 5000] > 0}]
+} -cleanup { rtc log-level none; rtc close $a } -result {1 1}
 
 test tackymedia-log-bad-level {log-level takes the header's levels} -body {
     rtc log-level loud {apply {{l m} {}}}

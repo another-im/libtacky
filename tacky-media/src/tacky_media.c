@@ -111,6 +111,9 @@ static pthread_mutex_t g_log_lock = PTHREAD_MUTEX_INITIALIZER;
 static tacky_media_log_fn    g_log_fn;
 static void           *g_log_user;
 static tacky_media_backend  *g_log_owner;
+/* Every open backend, newest first (log_next), for the one the sink passes
+ * to when its owner closes: the newest other opened with an on_log. */
+static tacky_media_backend  *g_log_backends;
 /* Written under g_log_lock, read without it first: a line above the level
  * (most of them) never takes the lock. */
 static _Atomic int     g_log_level;
@@ -234,6 +237,7 @@ struct tacky_media_backend {
     tacky_media_pc       *pcs;
     size_t          live;
     uint64_t        rng;
+    tacky_media_backend *log_next; /* g_log_backends (g_log_lock) */
 };
 
 /* ------------------------------------------------------------------ */
@@ -1233,6 +1237,8 @@ int tacky_media_open(const tacky_media_config *config, tacky_media_backend **out
      * gone before this backend opens its own, as the libwebrtc one does. */
     if (*b->frame_dir) rtcmv_stream_sweep(b->frame_dir);
     pthread_mutex_lock(&g_log_lock);
+    b->log_next = g_log_backends;
+    g_log_backends = b;
     int apply = config->on_log || !g_ldc_logger;
     if (config->on_log) {
         g_log_fn = config->on_log;
@@ -1269,16 +1275,26 @@ int tacky_media_close(tacky_media_backend *b)
         free(pc->id);
         free(pc);
     }
+    /* The sink of a closing owner passes to the newest other backend
+     * opened with an on_log, at the level set: closing one backend must
+     * not silence the others' engines (the sink is process-wide). With no
+     * such backend left it is silenced, as before. */
     pthread_mutex_lock(&g_log_lock);
+    for (tacky_media_backend **pp = &g_log_backends; *pp; pp = &(*pp)->log_next) {
+        if (*pp == b) { *pp = b->log_next; break; }
+    }
     int owner = g_log_owner == b;
     if (owner) {
-        g_log_fn = NULL;
-        g_log_user = NULL;
-        g_log_owner = NULL;
-        g_log_level = TACKY_MEDIA_LOG_NONE;
+        tacky_media_backend *heir = g_log_backends;
+        while (heir && !heir->cfg.on_log) heir = heir->log_next;
+        g_log_fn = heir ? heir->cfg.on_log : NULL;
+        g_log_user = heir ? heir->cfg.log_user : NULL;
+        g_log_owner = heir;
+        if (!heir) g_log_level = TACKY_MEDIA_LOG_NONE;
     }
+    int level = g_log_level, sink = g_log_fn != NULL;
     pthread_mutex_unlock(&g_log_lock);
-    if (owner) apply_log_level(TACKY_MEDIA_LOG_NONE, 0);
+    if (owner) apply_log_level(level, sink);
     pthread_mutex_destroy(&b->lock);
     free(b->frame_dir);
     free(b);
@@ -1291,8 +1307,16 @@ arq *ar_queue(tacky_media_backend *b) { return &b->q; }
 int tacky_media_set_log_level(tacky_media_backend *b, tacky_media_log_level level)
 {
     if (!b || (int)level < TACKY_MEDIA_LOG_NONE || level > TACKY_MEDIA_LOG_VERBOSE) return TACKY_MEDIA_E_INVALID;
+    /* A backend opened with an on_log takes the sink if another holds it
+     * (or none does): the level is meant for the sink the caller gave. */
     pthread_mutex_lock(&g_log_lock);
     int owner = g_log_owner == b;
+    if (!owner && b->cfg.on_log) {
+        g_log_fn = b->cfg.on_log;
+        g_log_user = b->cfg.log_user;
+        g_log_owner = b;
+        owner = 1;
+    }
     if (owner) g_log_level = (int)level;
     pthread_mutex_unlock(&g_log_lock);
     if (owner) apply_log_level((int)level, 1);

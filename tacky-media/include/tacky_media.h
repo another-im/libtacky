@@ -375,8 +375,10 @@ typedef struct tacky_media_config {
 /* Open a backend. The strings are copied. The log sink
  * is process-wide (libdatachannel, rtc-ma and rtc-mv log through one): the
  * last tacky_media_open with an on_log wins, and tacky_media_close of that backend
- * silences it. A frame_dir given is swept of the frame streams a process
- * that died left there (tv-*.sock sockets that refuse connections).
+ * hands it to the newest other open backend opened with an on_log, at the
+ * level then set, or silences it when there is none. A frame_dir given is
+ * swept of the frame streams a process that died left there (tv-*.sock
+ * sockets that refuse connections).
  * TACKY_MEDIA_E_VERSION for a config of another ABI, TACKY_MEDIA_E_INVALID
  * without on_event or with an on_log whose log_level is not a level. */
 TACKY_MEDIA_API int tacky_media_open(const tacky_media_config *config, tacky_media_backend **out);
@@ -402,7 +404,9 @@ TACKY_MEDIA_API int tacky_media_poll_fd(tacky_media_backend *b);
 /* Make a tacky_media_poll that waits return now. Any thread. */
 TACKY_MEDIA_API int tacky_media_wakeup(tacky_media_backend *b);
 
-/* The log level, process-wide as tacky_media_open's. */
+/* The log level, process-wide as tacky_media_open's. Called on a backend
+ * opened with an on_log, that on_log becomes the sink if another was; on one
+ * opened without, it is a no-op unless that backend holds the sink. */
 TACKY_MEDIA_API int tacky_media_set_log_level(tacky_media_backend *b, tacky_media_log_level level);
 
 /* The TACKY_MEDIA_CAP_* bits this backend declares, and one of them: 1 or 0, TACKY_MEDIA_E_INVALID for a value that is not one flag.

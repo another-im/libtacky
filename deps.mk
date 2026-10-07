@@ -997,6 +997,10 @@ TACKY_MEDIA_TESTNULL := $(TACKY_MEDIA_BUILD)/testnull/libtackymedia_testnull.so
 # though no symbol of it is used), which the binding polls
 # from its timer.
 TACKY_MEDIA_TESTNULL_NOFD := $(TACKY_MEDIA_BUILD)/testnull/libtackymedia_nofd.so
+# And the same implementation as an ABI 1.1 library answers
+# (ext/media/tests/oldabi.c: its version and capability names, the rest
+# testnull's as for nofd), for the binding's older-minor path.
+TACKY_MEDIA_TESTNULL_OLDABI := $(TACKY_MEDIA_BUILD)/testnull/libtackymedia_oldabi.so
 tacky-media-testnull: tacky-media
 	mkdir -p $(dir $(TACKY_MEDIA_TESTNULL))
 	$(CC) -std=gnu11 -O2 -fPIC -fvisibility=hidden -shared -DTACKY_MEDIA_BUILDING \
@@ -1009,6 +1013,8 @@ tacky-media-testnull: tacky-media
 	    -Wl,-Bsymbolic -Wl,--exclude-libs,ALL '-Wl,-rpath,$(TACKY_MEDIA_PREFIX)/lib'
 	$(CC) -std=gnu11 -O2 -fPIC -fvisibility=hidden -shared -I$(TACKY_MEDIA_DIR)/include \
 	    -o $(TACKY_MEDIA_TESTNULL_NOFD) $(TACKYMEDIA_SRC)/tests/nofd.c -Wl,--no-as-needed $(TACKY_MEDIA_TESTNULL)
+	$(CC) -std=gnu11 -O2 -fPIC -fvisibility=hidden -shared -I$(TACKY_MEDIA_DIR)/include \
+	    -o $(TACKY_MEDIA_TESTNULL_OLDABI) $(TACKYMEDIA_SRC)/tests/oldabi.c -Wl,--no-as-needed $(TACKY_MEDIA_TESTNULL)
 
 ## webrtc: MEDIA_BACKEND=webrtc's `media`: tacky-media's webrtc lane
 ##   (its webrtc.mk: the pinned libwebrtc prebuilt, Chromium's clang and the
@@ -1110,7 +1116,7 @@ XVFB_RUN := $(shell command -v xvfb-run 2>/dev/null)
 test-media: tacky-media tacky-media-testnull
 	$(TACKY_MEDIA_MAKE) test
 	RTCMV_CAMERA=test TACKYMEDIA_TESTNULL=$(TACKY_MEDIA_TESTNULL) \
-	    TACKYMEDIA_NOFD=$(TACKY_MEDIA_TESTNULL_NOFD) \
+	    TACKYMEDIA_NOFD=$(TACKY_MEDIA_TESTNULL_NOFD) TACKYMEDIA_OLDABI=$(TACKY_MEDIA_TESTNULL_OLDABI) \
 	    $(TCLSH9) $(TACKYMEDIA_SRC)/tests/test_media.tcl $(TACKYMEDIA_DIR)
 	$(if $(and $(TACKYMEDIA_VIEW),$(XVFB_RUN)),RTCMV_CAMERA=test $(XVFB_RUN) -a wish9.0 \
 	    $(TACKYMEDIA_SRC)/tests/test_view.tcl $(TACKYMEDIA_DIR),\

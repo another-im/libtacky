@@ -25,7 +25,8 @@
  *                           ?-sanitize-sdp BOOL?                    -> handle
  *   tacky::media::rtc::close H
  *   tacky::media::rtc::status H          -> {abi name peers frameDir}
- *   tacky::media::rtc::capabilities H    -> {flag 0|1 ...}, every flag
+ *   tacky::media::rtc::capabilities H    -> {flag 0|1 ...}, every flag of
+ *                                           the ABI minor spoken
  *   tacky::media::rtc::codecs H          -> {audio {opus} video {vp8}}
  *   tacky::media::rtc::payload-types H   -> {audio {{id name clockrate channels}}
  *                                            video {{id name clockrate}}}
@@ -197,6 +198,7 @@ typedef struct Backend {
     const Api *api;           /* &linkedApi, or &loaded */
     Api loaded;
     void *dl;                 /* the -lib library, NULL for the linked one */
+    uint32_t abi;             /* the ABI spoken with it (config.abi) */
     TestCameraFn test_camera; /* the hooks, or NULL */
     TestStreamsFn test_streams;
     tacky_media_backend *b;
@@ -785,6 +787,7 @@ OpenCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     }
     memset(&cfg, 0, sizeof cfg);
     cfg.abi = abi < TACKY_MEDIA_ABI_VERSION ? abi : TACKY_MEDIA_ABI_VERSION;
+    be->abi = cfg.abi;
     cfg.frame_dir = Str(v[2]);
     cfg.on_event = OnEvent;
     cfg.user = be;
@@ -847,7 +850,18 @@ StatusCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     return TCL_OK;
 }
 
-/* tacky::media::rtc::capabilities H -> every flag, 0 or 1 */
+/* How many of the TACKY_MEDIA_CAP_* bits the ABI minor `abi` defines: an
+ * older library knows no name for a later one (tacky_media_capability_name
+ * answers NULL), so it is not asked. */
+static int
+CapCount(uint32_t abi)
+{
+    if ((abi & 0xffffu) < 2) return 14;     /* DATA_BACKPRESSURE is 1.2's */
+    return TACKY_MEDIA_CAP_COUNT;
+}
+
+/* tacky::media::rtc::capabilities H -> every flag the ABI spoken defines,
+ * 0 or 1 */
 static int
 CapabilitiesCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -861,9 +875,10 @@ CapabilitiesCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv
     rc = be->api->tacky_media_capabilities(be->b, &flags);
     if (rc != TACKY_MEDIA_OK) return Refused(interp, be, rc, "capabilities");
     d = Tcl_NewListObj(0, NULL);
-    for (i = 0; i < TACKY_MEDIA_CAP_COUNT; i++) {
-        Put(d, be->api->tacky_media_capability_name((tacky_media_cap) (1u << i)),
-            Tcl_NewBooleanObj((flags >> i) & 1u));
+    for (i = 0; i < CapCount(be->abi); i++) {
+        const char *name = be->api->tacky_media_capability_name((tacky_media_cap) (1u << i));
+        if (name == NULL) continue;     /* one the library does not name */
+        Put(d, name, Tcl_NewBooleanObj((flags >> i) & 1u));
     }
     Tcl_SetObjResult(interp, d);
     return TCL_OK;
@@ -995,7 +1010,11 @@ EnumerateCamerasCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const 
  * more severe, each line to `{*}CMD level line` on this thread; none, or no
  * CMD, silences it. Process-wide, as the header's sink is: every open
  * backend's library is told, this interp's, another's and another
- * thread's alike (beAll), and the next one opened. */
+ * thread's alike (beAll), and the next one opened. Each library keeps it
+ * when the backend holding its sink closes (it passes the sink to another
+ * open backend, tacky_media.h's tacky_media_open), and a backend told here
+ * takes the sink over (tacky_media_set_log_level), so a close never leaves
+ * the others silent. */
 static int
 LogLevelCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
